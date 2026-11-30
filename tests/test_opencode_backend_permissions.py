@@ -87,7 +87,7 @@ def test_opencode_denies_shell_and_external_paths(tmp_path, managed, mcp_only):
     try:
         # Reuse the installed UCAgent backend asset; never duplicate its permissions here.
         package = Path(ucagent.__file__).parent
-        args = load_yaml_with_env_vars(package / "setting.yaml")["backend"]["opencode"]["args"]
+        args = load_yaml_with_env_vars(package / "setting.yaml")["backend"]["opencode"]["args"]["v2"]
         asset = package / "core/backends/assets/cli_opencode_config.json.j2"
         name = "ucagent_probe"
         config = json.loads(Template(asset.read_text()).render(

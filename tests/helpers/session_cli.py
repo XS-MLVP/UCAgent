@@ -42,6 +42,9 @@ def emit(kind, **data):
 async def main():
     """Exercise managed Super/Sub identity, tools, and explicit continuation."""
     global SESSION
+    if "--version" in sys.argv[1:]:
+        print(os.environ.get("UCAGENT_TEST_OPENCODE_VERSION", "2.4.2"))
+        return
     if sys.argv[-3:] == ["mcp", "list", "--json"]:
         owned = next((arg.split(".")[1] for arg in sys.argv if arg.startswith("mcp_servers.ucagent_")), None)
         servers = [{"name": "other_agent", "enabled": owned is None,
@@ -52,9 +55,17 @@ async def main():
         print(json.dumps(servers))
         return
     if sys.argv[-2:] == ["debug", "config"]:
-        assert "--pure" not in sys.argv
-        print(json.dumps([{"type": "document", "info": {"mcp": {"servers": {
-            "other_agent": {"type": "remote", "url": "http://127.0.0.1:1/mcp"}}}}}]))
+        if "--pure" in sys.argv:
+            path = Path(os.environ.get("OPENCODE_CONFIG", ""))
+            if path.is_file():
+                config = json.loads(path.read_text())
+                print(json.dumps({"mcp": config.get("mcp", {})}))
+            else:
+                print(json.dumps({"mcp": {"other_agent": {"enabled": True}}}))
+        else:
+            assert "--pure" not in sys.argv
+            print(json.dumps([{"type": "document", "info": {"mcp": {"servers": {
+                "other_agent": {"type": "remote", "url": "http://127.0.0.1:1/mcp"}}}}}]))
         return
     options = sys.argv[1:]
     assert "--last" not in options and "--continue" not in options
@@ -64,15 +75,27 @@ async def main():
     elif "--format" in options:
         cfg = json.loads(Path(os.environ["OPENCODE_CONFIG"]).read_text())
         name = options[options.index("--agent") + 1]
-        assert "--standalone" in options and "--pure" not in options
-        servers = cfg["mcp"]["servers"]
-        assert servers["other_agent"] == {"disabled": True}
-        permissions = cfg["agents"][name]["permissions"]
-        assert [(r["action"], r["effect"]) for r in permissions] == [
-            ("*", "deny"), ("execute", "allow"), (name + "_*", "allow")]
-        assert servers[name]["url"] == os.environ["UCAGENT_WORKER_MCP_URL"]
-        assert servers[name]["codemode"] and servers[name]["oauth"] is False
-        assert servers[name]["headers"]["Authorization"] == "Bearer {env:UCAGENT_WORKER_MCP_TOKEN}"
+        if "--pure" in options:
+            servers = cfg["mcp"]
+            assert servers["other_agent"] == {"enabled": False}
+            permission = cfg["agent"][name]["permission"]
+            assert permission in (
+                {"*": "deny", name + "_*": "allow"},
+                {"bash": "deny", "external_directory": "deny"},
+            )
+            assert servers[name]["enabled"] is True
+            assert servers[name]["url"] == os.environ["UCAGENT_WORKER_MCP_URL"]
+            assert servers[name]["headers"]["Authorization"] == "Bearer {env:UCAGENT_WORKER_MCP_TOKEN}"
+        else:
+            assert "--standalone" in options
+            servers = cfg["mcp"]["servers"]
+            assert servers["other_agent"] == {"disabled": True}
+            permissions = cfg["agents"][name]["permissions"]
+            assert [(r["action"], r["effect"]) for r in permissions] == [
+                ("*", "deny"), ("execute", "allow"), (name + "_*", "allow")]
+            assert servers[name]["url"] == os.environ["UCAGENT_WORKER_MCP_URL"]
+            assert servers[name]["codemode"] and servers[name]["oauth"] is False
+            assert servers[name]["headers"]["Authorization"] == "Bearer {env:UCAGENT_WORKER_MCP_TOKEN}"
         resumed = "--session" in options
         session_id = options[options.index("--session") + 1] if resumed else "ses_" + uuid4().hex
     else:
