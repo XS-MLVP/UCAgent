@@ -412,12 +412,16 @@ class SessionCommandBackend(AgentBackendBase):
 
     def _context(self):
         """Expose declared connection and session data to trusted configuration templates."""
+        try:
+            mcp_only = self.config.get_value("tools.mcp_only", False) is True
+        except AttributeError:
+            mcp_only = False
         return {"executable": self.executable, "workspace": str(self.vagent.workspace),
                 "session_dir": str(self.directory), "prompt_file": str(self.prompt_file),
                 "session_id": self.cli_session_id, "server_name": "ucagent_" + self.session_key,
                 "mcp_url": self.endpoint["url"], "mcp_token": self.endpoint["token"],
                 "managed": getattr(self.vagent, "execution_session", None) is not None,
-                "mcp_only": self.config.get_value("tools.mcp_only", False) is True,
+                "mcp_only": mcp_only,
                 "tools": [tool.name for tool in getattr(self.vagent, "test_tools", ())],
                 "tool_timeout": self.config.get_value("call_time_out", 300),
                 "inherited": self._inherited}
