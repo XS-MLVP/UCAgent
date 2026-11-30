@@ -11,8 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 import yaml
 
-from ucagent.core.checkers.base import Checker
-from ucagent.core.tools.uctool import UCTool
+from ucagent import Checker, UCTool
 
 from .audit import ContractLoader, case_slug, contracts, read_spec, scan_current_issues
 from .bug_review import review_decisions
