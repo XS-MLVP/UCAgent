@@ -48,8 +48,7 @@ metadata:
 | ruled-out | 针对原假设有具体反证和适用范围，不泛化为没有其他缺陷 |
 
 记录原假设、证明/反证、变更理由、修前/修后运行、注入层、持续检查位置和残余。
-按独立根因统计问题，失败节点与重复症状数量另列。问题归 docs/bugs/open，复验关闭后保留
-历史并移 closed。请求 seed 不证明 native argv 生效，收据完整不证明 oracle 独立。
+按 `Guide_Doc/ut-results.md` 用 `UTProject(action="export_case", report=..., markdown=...)` 将每个失败 nodeid 发布到自己的 `docs/bugs/open/BUG-001-CASE-001-具体症状/report.md`。疑似同源只共用 BUG 号，不共用报告、波形或结论。修复方向写明能恢复哪个不变量、哪个相邻行为应保持、什么观察能否定建议；证据不足只列判别实验。定向复验不自动关闭。请求 seed 不证明 native argv 生效，收据完整不证明 oracle 独立。
 
 ## 如何验收
 

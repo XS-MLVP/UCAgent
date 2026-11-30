@@ -26,9 +26,13 @@ class ToffeeUTChecker(Checker):
 
     def do_check(self, is_complete=False, **kwargs):
         """Check actual artifacts and signed execution evidence for the current phase."""
+        from .tools import registered_build_options
+
         result = audit_project(self.workspace, self.dut, self.project, self.phase,
-                               line_coverage_required=self.cfg.get_value("runtime_options.ut_line_coverage", True)
-                               if self.cfg is not None else None)
+                                line_coverage_required=self.cfg.get_value("runtime_options.ut_line_coverage", True)
+                                if self.cfg is not None else None,
+                                build_options=registered_build_options(self.cfg)
+                                if self.cfg is not None and self.phase == "wrapper" else None)
         return result["ok"], result
 
 
@@ -64,7 +68,7 @@ class ToffeeUTBatchChecker(Checker):
         """Compute unique source identities and independently verified completed items."""
         layout = project_layout(self.workspace, self.dut, self.project)
         root = layout["root"]
-        bench = root / "testbenches" / layout["testbench"]
+        from .paths import verification_sources
         if self.phase in {"static", "line_map"}:
             inventory = json.loads((root / "results/input_inventory.json").read_text())
             field = "rtl" if self.phase == "static" else "documents"
@@ -115,14 +119,15 @@ class ToffeeUTBatchChecker(Checker):
         if self.phase == "coverage_checks":
             design = read_spec(root / layout["design_spec"], "design", self.dut)
             source = sorted({row["id"] for row in design.get("checkpoints", [])})
-            files = [path for path in bench.rglob("*.py") if "tests" not in path.parts]
+            files = [path for path in verification_sources(root, layout['bench']) if "tests" not in path.relative_to(root).parts]
             covered = {node.value for path in files if "coverage" in path.parts or path.stem == "coverage"
                        for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
             sample = any(isinstance(node, ast.Attribute) and node.attr == "sample"
                          for path in files for node in ast.walk(ast.parse(path.read_text())))
             return source, sorted(set(source) & covered) if sample else []
         if self.phase == "mock_batch":
-            source = sorted(path.stem for path in bench.rglob("*.py") if "tests" not in path.parts and "mock" in path.stem)
+            source = sorted(path.stem for path in verification_sources(root, layout['bench'])
+                            if "tests" not in path.relative_to(root).parts and "mock" in path.stem)
             try:
                 cases = current_run(self.workspace, self.project)["cases"]["cases"]
             except FileNotFoundError:

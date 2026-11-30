@@ -196,7 +196,7 @@ def test_summary_captured_text_is_covered_by_the_existing_full_block_gate(projec
     path.write_text(original.replace("synthetic runtime message", "invented message", 1))
     result = audit_project(project, "Block", phase="final")
     assert not result["ok"] and "summary" in result["error"]
-    path.write_text(original.replace('&quot;omitted_chars&quot;: 0', '&quot;omitted_chars&quot;: 9', 1))
+    path.write_text(original.replace('omitted_chars: 0', 'omitted_chars: 9', 1))
     result = audit_project(project, "Block", phase="final")
     assert not result["ok"] and "summary" in result["error"]
     path.write_text(original)

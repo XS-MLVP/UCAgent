@@ -1,6 +1,8 @@
 """Temporary, pure-Python contract fixtures; these tests make no hardware PASS claim."""
 
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 
 import pytest
@@ -30,8 +32,12 @@ def project(tmp_path):
     inputs.mkdir()
     (inputs / "interface.md").write_text("\n# Independent test fixture contract\n\nIdentity is preserved.\n")
     (inputs / "Block.sv").write_text("// Inventory fixture only, never compiled.\n")
-    scaffold(tmp_path, "Block")
     root = tmp_path / "ut_project"
+    # An existing grouped project, not an alternate production scaffold.
+    (root / 'testbenches/block/tests').mkdir(parents=True)
+    (root / '__init__.py').touch()
+    (root / 'testbenches/block/env.py').write_text('"""Fixture environment placeholder, no hardware."""\n')
+    scaffold(tmp_path, "Block")
     (root / "conftest.py").write_text('"""Pure-Python adapter self-test; deliberately no native DUT."""\n')
     (root / "testbenches/block/tests/test_contract.py").write_text(
         '"""Pure adapter test, not hardware evidence."""\nimport pytest\n'
@@ -84,6 +90,81 @@ def checked_evidence(project, monkeypatch):
                                         {"kind": "functional", "path": str(coverage)}]}}
     monkeypatch.setattr("toffee_ut.audit.current_run", lambda workspace, project: data)
     return data
+
+
+@pytest.fixture
+def audit_case_writer(project):
+    """Sign a typed audit fixture without claiming that any synthetic DUT was compiled or run."""
+    from toffee_ut.case_history import origin_path, original_receipt
+    from toffee_ut.runner import _signature
+
+    root = project / 'ut_project'
+    prose = (root / 'docs/bugs/issue-template.md').read_text().split('\n## 机器关联', 1)[0]
+
+    def write_case(path, issue):
+        from toffee_ut.audit import current_run
+
+        assert path.name == 'report.md'
+        _signature(project, {}, create=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(prose)
+        log = path.with_name('original.log')
+        log.write_text('Synthetic audit diagnostic\n')
+        files = {p.name: digest(p) for p in (path, log)}
+        record = {**current_run(project, 'ut_project')['record'], 'run': issue['run']}
+        receipt = original_receipt(project, 'ut_project', 'Block', path, record, issue, files, 'fixture-only')
+        write_json(origin_path(root, path), receipt)
+        return path
+
+    return write_case
+
+
+@pytest.fixture
+def attach_wave(project, checked_evidence):
+    """Attach a known four-state trace to one exact case and return its expected sample."""
+    def attach(node, filename="test.vcd", *, trace=None):
+        """Create physical waveform bytes independently of the decoder under test."""
+        relative = f"{checked_evidence['record']['run']}/waveforms/{filename}"
+        path = project / "ut_project" / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        vcd = path.with_suffix(".vcd")
+        vcd.write_text(trace if trace is not None else '''$timescale 1ns $end
+$scope module TOP $end
+$var wire 1 ! clk $end
+$var wire 1 " request $end
+$var wire 4 # response [3:0] $end
+$upscope $end
+$enddefinitions $end
+#0
+0!
+0"
+b0000 #
+#5
+1!
+1"
+b10xz #
+#10
+0!
+#15
+1!
+b0011 #
+#20
+0!
+''')
+        if path != vcd:
+            converter = shutil.which("vcd2fst")
+            if converter is None:
+                pytest.skip("Generating the FST fixture requires vcd2fst")
+            subprocess.run([converter, str(vcd), str(path)], check=True, capture_output=True)
+            vcd.unlink()
+        case = checked_evidence["cases"]["cases"][node]
+        case.setdefault("waveforms", []).append({"path": relative, "native_dut": case["native_duts"][0]})
+        checked_evidence["record"].setdefault("waveforms", {})[relative] = digest(path)
+        return {"nodeid": node, "waveform": relative, "at_time": 5,
+                "signal_groups": {"inputs": ["TOP.request"], "outputs": ["TOP.response"], "clocks": ["TOP.clk"]},
+                "values": {"TOP.clk": "1", "TOP.request": "1", "TOP.response": "10xz"},
+                "analysis": "The synthetic request is asserted while two output bits remain unknown or undriven."}
+    return attach
 
 
 @pytest.fixture(scope="session", autouse=True)

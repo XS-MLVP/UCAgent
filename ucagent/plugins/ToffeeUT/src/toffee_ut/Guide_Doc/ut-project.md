@@ -4,8 +4,8 @@
 ## 当前阶段的操作
 
 1. 调用 `UTProject(action="inspect")`，阅读返回的资料、RTL 和 DUT 映射。
-2. 调用 `UTProject(action="scaffold")`。已有文件不覆盖，已登记的工程直接采用原有
-   testbench、规格路径和 fixtures，不向真实测试集插入占位用例。
+2. 调用 `UTProject(action="scaffold")`。新工程由 Toffee 初始化；已有工程先执行 Toffee
+   布局和引用检查，直接沿用原有目录、规格和 fixtures，不插入占位 Python。此时不要求已经实现环境或用例。
 3. 阅读 `results/input_inventory.json`，确认实际 top、参数和可驱动/可观察接口。
    显式配置的路径缺失时修正配置；没有 RTL 输入时请操作者补齐，不编造输入。
    输入指纹包含所选路径内的 `.v`、`.sv`、`.vh`、`.svh` 和 `.scala`；头文件变化也须重新盘点和复验。
@@ -21,33 +21,26 @@
 
 ```text
 ut_project/
-├── __init__.py
 ├── conftest.py
 ├── pytest.ini
-├── requirements.txt
-├── README.md
+├── toffee.toml
 ├── workspace.json
 ├── docs/
 │   ├── README.md
 │   ├── spec/design/Queue.md
 │   ├── spec/verification/Queue.md
-│   └── bugs/open/response-order.md
-├── testbenches/
+│   └── bugs/open/BUG-001-CASE-001-response-order/report.md
+├── env/
 │   ├── __init__.py
-│   └── queue/
-│       ├── __init__.py
-│       ├── README.md
-│       ├── transactions.py
-│       ├── env/
-│       │   ├── __init__.py
-│       │   ├── agent.py
-│       │   ├── bundle.py
-│       │   ├── driver.py
-│       │   └── monitor.py
-│       ├── model.py
-│       ├── checker.py
-│       ├── coverage.py
-│       └── tests/test_response.py
+│   ├── agent.py
+│   ├── bundle.py
+│   ├── driver.py
+│   └── monitor.py
+├── transactions.py
+├── model.py
+├── checker.py
+├── coverage.py
+├── tests/test_response.py
 ├── rtl/
 ├── dut/Queue/
 └── results/<run-id>/
@@ -58,8 +51,7 @@ env 负责如何交互，transactions 负责身份/数据，model 负责独立�
 `.py`，复杂才展开包；同一职责不能同时存在文件和目录。根 `conftest.py` 是唯一
 fixture 注册点，不在 DUT 子目录放另一份 `conftest.py` 或 `pytest.ini`。
 
-真正跨 DUT 共享时才建立 `testbenches/shared/`，同样按六类职责归属，不反向依赖
-具体 DUT 的实现。shared 自检不是 DUT 功能通过证据。
+现有 `testbenches/<DUT>/` 工程沿用其登记的入口。已存在的 shared 自检不是本 DUT 的功能通过证据；不要把新单 DUT 工程搬成分组工程。
 
 ## workspace.json 完整示例
 
@@ -70,8 +62,8 @@ fixture 注册点，不在 DUT 子目录放另一份 `conftest.py` 或 `pytest.i
   "duts": {
     "Queue": {
       "testbench": "queue",
-      "environment": "testbenches/queue/env/__init__.py",
-      "tests": ["testbenches/queue/tests"],
+      "environment": "env/__init__.py",
+      "tests": ["tests"],
       "design_spec": "docs/spec/design/Queue.md",
       "verification_spec": "docs/spec/verification/Queue.md"
     }
@@ -80,6 +72,7 @@ fixture 注册点，不在 DUT 子目录放另一份 `conftest.py` 或 `pytest.i
 ```
 
 已有 ucv4xs 工程保留自己的 `workspace.json`、`ucv.json`、命名空间和构建配方。
+登记的输入和构建参数都是相对引用；再次打开先核对，不靠改签或补输出解决原路径失效。
 规格字段可以是路径列表；在列出的首个 Markdown 文档中维护本 DUT 的结构化合同，
 保留其他正文和其他 DUT 的内容。不能另建平行计划 JSON。
 
@@ -87,7 +80,12 @@ fixture 注册点，不在 DUT 子目录放另一份 `conftest.py` 或 `pytest.i
 调用 `BuildToffeeDUT(source_file="inputs/Queue.sv", top="Queue")`。已有包不覆盖；
 不为验证插件而创建演示 DUT。构建输出只写入当前工程 `dut/<DUT>` 和 `results/build-*`。
 
-构建参数为 `source_file`（必填的工作区相对 `.v/.sv` 路径）、`top=None`（默认采用工程
+操作者可在 `runtime_options.ut_native_build_recipe` 登记以下构建参数。构建子阶段调用
+`BuildToffeeDUT()`：缺包则按登记配方构建；已有包须匹配输入、配方和输出哈希才能复用，
+否则保留原包和诊断。没有登记配方时，仍可显式传参。Global 只调度对应的 Super，
+构建和 wrapper 检查由 Super 的 ToffeeUT 工作流完成。
+
+构建参数为 `source_file`（构建配方必填的工作区相对 `.v/.sv` 路径）、`top=None`（默认采用工程
 top）、`filelist=[]`（附加的显式 `.v/.sv` 文件）、`jobs=2`（1–32）、`timing=False`、
 `build_timeout=None`（省略时沿用 `ut_timeout`；显式值为 1–14400 的整数秒）、
 `rtl_defines=[]` 和 `include_dirs=[]`。例如：
@@ -123,6 +121,12 @@ ASCII 标识符；拒绝空项、空值、重名和控制字符。值只接受�
 `include_directories`、`generated_inputs`、实际 `timeout` 秒数及执行结果。取消、超时、输入变化或构建失败
 都保留 `stdout.log`、`stderr.log` 和明确诊断；部分原生包也不自动删除或覆盖。纯替身
 工具回归不能证明实际工具链已构建成功，真实原生重构仍须由已授权执行者调用本工具。
+
+新回执用 `path_format: workspace-relative` 标识。命令涉及的工程文件以工作区为基准，
+`cwd` 记录执行目录；生成的 `inputs.f` 按其所在目录解析相对路径。构建检查仍逐项重算
+输入、链接目标、清单和输出哈希。回执记录可识别的工具可执行文件哈希，并以工作区路径
+的哈希检查构建地点。旧格式回执继续按原有路径规则读取；迁移后可复核原来源，但须重建
+才能取得新工作区的构建信用。相对路径不保证第三方生成的二进制可以跨机器运行。
 
 ## 历史构建与当前包证据
 

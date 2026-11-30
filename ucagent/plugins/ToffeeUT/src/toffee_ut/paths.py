@@ -25,6 +25,26 @@ def local_path(workspace, relative, *, allow_root=False):
     return target
 
 
+def direct_path(path):
+    """Reject symbolic aliases and traversal, including inside a workspace."""
+    path = Path(path).absolute()
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError) as error:
+        raise ValueError(f'Cannot resolve path: {path}') from error
+    if path != resolved or '..' in path.parts:
+        raise ValueError(f'Use the original path, without traversal or symbolic links: {path}')
+    return path
+
+
+def write_once(path, content):
+    """Publish complete bytes at a new name, without replacing concurrent contents."""
+    with tempfile.NamedTemporaryFile(dir=path.parent) as draft:
+        draft.write(content)
+        draft.flush()
+        os.link(draft.name, path)
+
+
 def digest(path):
     """Hash actual file bytes, including empty files."""
     with Path(path).open("rb") as stream:
@@ -45,12 +65,26 @@ def write_json(path, data):
         Path(name).unlink(missing_ok=True)
 
 
+def verification_sources(project, bench='.'):
+    """Enumerate Python verification sources, not native assets or generated artifacts."""
+    project = Path(project)
+    start = project / bench
+    excluded = {'docs', 'dut', 'results', 'rtl', 'inputs', 'Guide_Doc', 'tools', 'build', 'output'}
+    for directory, dirs, files in os.walk(start):
+        base = Path(directory)
+        dirs[:] = sorted(n for n in dirs if n != '__pycache__' and not n.startswith('.')
+                         and (base != project or n not in excluded))
+        yield from (base / name for name in sorted(files) if name.endswith('.py'))
+
+
 def source_identity(project, workspace=None, extra_paths=()):
     """Hash source assets and declared input bytes, following only workspace-local links."""
     project = Path(project).resolve()
     workspace = Path(workspace or project).resolve()
     files = {}
-    for folder in ("testbenches", "docs/spec", "rtl", "dut", "tools"):
+    grouped = (project / 'testbenches').is_dir()
+    code = ('testbenches',) if grouped else ('env', 'tests')
+    for folder in (*code, "docs/spec", "rtl", "dut", "tools"):
         root = project / folder
         if not root.exists():
             continue
@@ -67,7 +101,13 @@ def source_identity(project, workspace=None, extra_paths=()):
                     raise ValueError(f"Source file escapes the workspace: {path}")
                 if path.suffix not in {".pyc", ".pyo"}:
                     files[path.relative_to(project).as_posix()] = digest(path)
-    for name in ("__init__.py", "conftest.py", "pytest.ini", "workspace.json", "ucv.json", "requirements.txt",
+    if not grouped:
+        for path in verification_sources(project):
+            relative = path.relative_to(project).as_posix()
+            if not path.resolve().is_relative_to(project):
+                raise ValueError(f'Python input escapes its project: {relative}')
+            files[relative] = digest(path)
+    for name in ("__init__.py", "conftest.py", "pytest.ini", "workspace.json", "ucv.json", "toffee.toml", "requirements.txt",
                  "results/input_inventory.json"):
         path = project / name
         if path.is_file():

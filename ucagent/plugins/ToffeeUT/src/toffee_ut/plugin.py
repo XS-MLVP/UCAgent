@@ -1,5 +1,7 @@
-"""Declare the independent UT workflow and resolve its document input mode."""
+"""Bind verification, review and authorized candidate work to one maintained project."""
 
+import hashlib
+import json
 from pathlib import Path
 
 from ucagent import Plugin, PluginWorkflow
@@ -7,10 +9,69 @@ from ucagent import Plugin, PluginWorkflow
 from . import __version__
 from .adoption import ToffeeUTAdoptionChecker, stage_catalog, validate_task_selection
 from .checkers import ToffeeUTBatchChecker, ToffeeUTChecker
+from .bug_review import ToffeeUTReviewChecker, prepare_bug_review
+from .case_followup import ToffeeUTFollowupChecker, case_bindings, check_case_start, publication_outputs
+from .case_history import read_publication, select_history
 from .handoff import ToffeeUTHandoff
 from .paths import local_path
-from .project import inspect_inputs
-from .tools import RunToffee, create_tools
+from .project import check_layout, has_layout, inspect_inputs
+from .tools import RunToffee, create_tools, registered_build, require_writable
+
+
+CASE_READ_TOOLS = ('ReadTextFile', 'PathList', 'SearchText', 'FindFiles', 'GetFileInfo')
+CASE_TOOLS = (*CASE_READ_TOOLS, 'ReviewUTCase', 'CurrentTips', 'RoleInfo', 'Status', 'Detail', 'Check',
+              'Complete', 'SetCurrentStageJournal', 'StageJournal', 'Exit')
+
+
+def _prepare_case_workflow(cfg, context, mode):
+    """Apply the workflow's fixed authority and validate only the selected CASE prerequisites."""
+    workspace, project, dut = Path(context['WORKSPACE']), context['OUT'], context['DUT']
+    authorization = cfg.get_value('runtime_options.ut_authorize_fix', False)
+    if type(authorization) is not bool or (mode == 'fix') != authorization:
+        raise ValueError('试修需由操作者选 toffee-ut:fix 并设置 ut_authorize_fix=true；review 不接受试修授权。')
+    if cfg.get_value('backend.key_name') not in {'langchain', 'blank', 'opencode'}:
+        raise ValueError('此工作流需要只暴露 UCA 工具的后端：LangChain 或 UCA 配置的 OpenCode。')
+    timeout = cfg.get_value('runtime_options.ut_timeout', 1200)
+    if type(timeout) is not int or not 1 <= timeout <= 3600:
+        raise ValueError('ut_timeout 必须是 1 到 3600 秒的整数。')
+    selectors = cfg.get_value('runtime_options.ut_review_cases', None)
+    check_layout(local_path(workspace, project, allow_root=True))
+    cases = select_history(workspace, project, dut, selectors)
+    accepted = []
+    for node, (original, row) in cases.items():
+        replay = read_publication(workspace, project, original, row, node, 'reproduce')
+        try:
+            state = check_case_start(workspace, project, dut, original, row, node, mode, replay)
+            if state['availability'] == 'replayable':
+                require_writable(workspace, cfg, publication_outputs(workspace, project, original, row, node, mode))
+        except (ValueError, OSError) as error:
+            raise ValueError(f'{row["path"]}：{error}') from error
+        accepted.append(f'- {row["path"]} · `{node}` · `{original["run"]}` · {state["availability"]}')
+
+    cfg.un_freeze()
+    cfg.set_value('runtime_options.ut_case_followup', mode)
+    cfg.set_value('runtime_options.ut_review_standalone', True)
+    cfg.set_value('runtime_options.ut_case_bindings', case_bindings(cases))
+    cfg.set_value('runtime_options.ut_review_session', False)
+    cfg.set_value('runtime_options.required_mcp_tools', ['ReviewUTCase', 'Check'])
+    cfg.set_value('tools.selected_tools', list(CASE_TOOLS))
+    cfg.set_value('tools.mcp_only', True)
+    cfg.set_value('manager_tools', [])
+    cfg.set_value('skill.use_skill', False)
+    scope = hashlib.sha256(json.dumps([project, dut, sorted(case_bindings(cases))]).encode()).hexdigest()[:24]
+    cfg.set_value('vmanager.progress_file', f'toffee-ut-{mode}-{scope}.json')
+    cfg.freeze()
+    return {'UT_REVIEW_SELECTION': '\n'.join(accepted)}
+
+
+def prepare_case_review(cfg, context):
+    """Select historical CASEs without granting candidate authority."""
+    return _prepare_case_workflow(cfg, context, 'reproduce')
+
+
+def prepare_case_fix(cfg, context):
+    """Require the operator opt-in and a checked replay for each selected CASE."""
+    return _prepare_case_workflow(cfg, context, 'fix')
 
 
 def prepare_workflow(cfg, context):
@@ -37,13 +98,40 @@ def prepare_workflow(cfg, context):
     native = cfg.get_value("runtime_options.ut_dut_package", None)
     if native is not None and not isinstance(native, str):
         raise ValueError("runtime_options.ut_dut_package must be null or a relative path")
+    run_seed = cfg.get_value("runtime_options.ut_run_seed", None)
+    if run_seed is not None and (type(run_seed) is not int or run_seed < 0):
+        raise ValueError("ut_run_seed must be null or a non-negative integer")
+    recipe = registered_build(cfg)
     task = cfg.get_value("runtime_options.ut_task", "")
     selected = validate_task_selection(task, cfg.get_value("runtime_options.ut_task_stages", None),
                                        stage_catalog([stage.as_dict() for stage in cfg.stage]))
     inventory = inspect_inputs(context["WORKSPACE"], context["DUT"], context["OUT"], documents, rtl_dirs, mode)
+    root = local_path(context['WORKSPACE'], context['OUT'], allow_root=True)
+    if has_layout(root):
+        check_layout(root)
     cfg.un_freeze()
+    cfg.set_value('runtime_options.ut_review_standalone', False)
+    cfg.set_value('runtime_options.ut_review_session', False)
+    followup = cfg.get_value("runtime_options.ut_case_followup", "none")
+    nodes = cfg.get_value("runtime_options.ut_followup_cases", None)
+    if followup not in ("none", "reproduce", "fix"):
+        raise ValueError("ut_case_followup must be none, reproduce or fix")
+    if nodes is not None and (followup == "none" or not isinstance(nodes, list) or not nodes
+            or any(not isinstance(n, str) or "::" not in n for n in nodes) or len(set(nodes)) != len(nodes)):
+        raise ValueError("ut_followup_cases must list distinct exact nodeids with case follow-up enabled")
+    if followup != 'none':
+        if cfg.get_value('backend.key_name') not in {'langchain', 'blank', 'opencode'}:
+            raise ValueError('UT case follow-up requires LangChain or the UCA OpenCode backend')
+        cfg.set_value('tools.mcp_only', True)
+        # UT retains its authoring tools; neither those tools nor the case tail
+        # may write the inventoried RTL. Candidate edits have a separate path.
+        from glob import escape
+        protected = list(cfg.get_value('un_write_dirs', []))
+        protected.extend(escape(path) for path in inventory['rtl'])
+        protected.append(escape((Path(context['OUT']) / 'rtl').as_posix()))
+        cfg.set_value('un_write_dirs', list(dict.fromkeys(protected)))
+    next(stage for stage in cfg.stage if stage.name == "follow_up_failed_cases").skip = followup == "none"
     cfg.set_value("runtime_options.ut_document_mode", inventory["document_mode"])
-    cfg.set_value("runtime_options.ut_documents", list(inventory["documents"]))
     optional_stages = {
         "reference_model_implementation": "ut_reference_model",
         "reference_model_fixture_imp": "ut_reference_model",
@@ -63,12 +151,16 @@ def prepare_workflow(cfg, context):
             if stage.has_attr("stage"):
                 configure_optional_stages(stage.stage)
     configure_optional_stages(cfg.stage)
-    if not inventory["documents"]:
-        specification = next(stage for stage in cfg.stage if stage.name == "functional_specification_analysis")
-        mapping = next(stage for stage in specification.stage if stage.name == "functional_line_mapping_gap_analysis")
+    specification = next(stage for stage in cfg.stage if stage.name == "functional_specification_analysis")
+    source_review = next(stage for stage in specification.stage if stage.name == "functional_source_review")
+    mapping, review = source_review.stage
+    if inventory["documents"]:
+        line_map = Path(context["OUT"]) / "docs/spec/verification" / f"{context['DUT']}-line-map.md"
+        review.reference_files = [*review.reference_files, line_map.as_posix()]
+    else:
         # Keep the stage visible but never claim to have mapped non-existent input lines.
         mapping.skip = True
-        specification.checker[0].args.phase = "checkpoints"
+        review.checker[0].args.phase = "checkpoints"
     if selected is not None:
         unavailable = set()
 
@@ -102,13 +194,24 @@ def prepare_workflow(cfg, context):
             return active
 
         scope_stages(cfg.stage)
+        if set(selected) == {'follow_up_failed_cases'}:
+            cfg.set_value('tools.selected_tools', list(CASE_TOOLS))
     # Both document modes traverse the full verification lifecycle. Inferred
     # behavior stays unconfirmed; neither path silently skips a review stage.
     if Path(context["OUT"]).as_posix() == "." and cfg.get_value("write_dirs") == ["."]:
-        cfg.set_value("write_dirs", ["testbenches", "tools", "docs", "dut", "results", "__init__.py",
-                                     "conftest.py", "pytest.ini", "README.md", "workspace.json", "requirements.txt"])
+        cfg.set_value("write_dirs", ["testbenches", "env", "env.py", "tests", "agent", "agent.py",
+                                     "driver", "driver.py", "monitor", "monitor.py", "transactions", "transactions.py",
+                                     "model", "model.py", "checker", "checker.py", "scoreboard", "scoreboard.py",
+                                     "bundle", "bundle.py", "ports", "ports.py", "coverage", "coverage.py",
+                                     "tools", "docs", "dut", "results", "__init__.py", "toffee.toml",
+                                     "conftest.py", "pytest.ini", "README.md", "workspace.json", "ucv.json", "requirements.txt"])
     cfg.freeze()
     return {"TB": inventory["testbench"], "DOCUMENT_MODE": inventory["document_mode"],
+            "UT_NATIVE_BUILD_GUIDANCE": (
+                "已登记构建配方。调用不带参数的 BuildToffeeDUT()，由工具构建或核验复用。" if recipe else
+                "未登记构建配方。沿用工程的构建授权和配方；没有明确配方时报告阻塞。"),
+             "UT_BENCH": (Path(context['OUT']) / inventory['bench']).as_posix(),
+             "UT_TESTS": ', '.join((Path(context['OUT']) / name).as_posix() for name in inventory['tests']),
             "UT_TASK": task or "Complete the configured verification workflow",
             "UT_TASK_SCOPE": "full configured scope" if selected is None else ", ".join(selected),
             "DESIGN_SPEC": (Path(context["OUT"]) / inventory["design_spec"]).as_posix(),
@@ -120,6 +223,7 @@ def prepare_adoption(cfg, context):
     root = local_path(context["WORKSPACE"], context["OUT"], allow_root=True)
     if not root.is_dir():
         raise ValueError("Task adoption needs an existing project; select its path with --output")
+    check_layout(root)
     catalog = stage_catalog()
     task = cfg.get_value("runtime_options.ut_task", "")
     validate_task_selection(task, cfg.get_value("runtime_options.ut_task_stages", None), catalog)
@@ -136,18 +240,28 @@ def get_plugin():
     return Plugin(
         name="toffee-ut", version=__version__, root=root,
         requires_ucagent=">=26.9.2.dev14",
-        python_requirements=("uc-toffee", "wavekit", "PyYAML>=6,<7", "Jinja2>=3.1.6,<4"),
+        python_requirements=("uc-toffee", "pywellen>=0.25.7,<0.26", "PyYAML>=6,<7", "Jinja2>=3.1.6,<4", "markdown-it-py>=3,<5"),
         description="Toffee 2 UT projects with document-aware preparation and deterministic automation",
         tool_factories=(create_tools,), manager_tools=(RunToffee,),
         runtime_hooks=(ToffeeUTHandoff,),
-        checkers=(ToffeeUTChecker, ToffeeUTBatchChecker, ToffeeUTAdoptionChecker),
+        checkers=(ToffeeUTChecker, ToffeeUTBatchChecker, ToffeeUTAdoptionChecker,
+                  ToffeeUTReviewChecker, ToffeeUTFollowupChecker),
         workflows=(PluginWorkflow(
             name="ut", config_file=root / "workflows/ut.yaml",
             guide_doc_paths=(root / "Guide_Doc",), skill_paths=(root / "skills",),
             template_context_factory=prepare_workflow,
+         ), PluginWorkflow(
+            name="review", config_file=root / "workflows/review.yaml",
+            guide_doc_paths=(root / "Guide_Doc",), template_context_factory=prepare_case_review,
+        ), PluginWorkflow(
+            name="fix", config_file=root / "workflows/fix.yaml",
+            guide_doc_paths=(root / "Guide_Doc",), template_context_factory=prepare_case_fix,
         ), PluginWorkflow(
             name="adopt", config_file=root / "workflows/adopt.yaml",
             guide_doc_paths=(root / "Guide_Doc",), skill_paths=(root / "skills",),
             template_context_factory=prepare_adoption,
+        ), PluginWorkflow(
+            name="bug_review", config_file=root / "workflows/bug_review.yaml",
+            guide_doc_paths=(root / "Guide_Doc",), template_context_factory=prepare_bug_review,
         )),
     )

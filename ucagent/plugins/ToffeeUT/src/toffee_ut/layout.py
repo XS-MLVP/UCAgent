@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import re
+import tomllib
 
 from .paths import local_path
 
@@ -29,9 +30,14 @@ def project_layout(workspace, dut, project="ut_project"):
     bench = row.get("testbench", dut.lower())
     if not isinstance(bench, str) or not bench.isidentifier() or bench == "shared":
         raise ValueError("Each DUT requires a testbench identifier other than shared")
-    result = {"root": root, "dut": dut, "testbench": bench, "registered": registered,
-              "environment": row.get("environment", f"testbenches/{bench}/env.py"),
-              "tests": row.get("tests", [f"testbenches/{bench}/tests"]),
+    grouped = (root / 'testbenches').exists() or any(
+        isinstance(path, str) and Path(path).is_relative_to('testbenches')
+        for path in (row.get('environment'),))
+    base = Path('testbenches') / bench if grouped else Path('.')
+    env = base / ('env.py' if (root / base / 'env.py').is_file() or grouped else 'env/__init__.py')
+    result = {"root": root, "dut": dut, "testbench": bench, "registered": registered, "bench": base.as_posix(),
+              "environment": row.get("environment", env.as_posix()),
+              "tests": row.get("tests", [(base / 'tests').as_posix()]),
               "design_specs": row.get("design_spec", [f"docs/spec/design/{dut}.md"]),
               "verification_specs": row.get("verification_spec", [f"docs/spec/verification/{dut}.md"])}
     for kind in ("design", "verification"):
@@ -52,9 +58,18 @@ def project_layout(workspace, dut, project="ut_project"):
     if not isinstance(result["tests"], list) or not result["tests"]:
         raise ValueError("DUT tests must be a nonempty list of project-relative paths")
     for path in [result["environment"], *result["tests"]]:
-        if not isinstance(path, str) or not Path(path).is_relative_to(f"testbenches/{bench}"):
-            raise ValueError("DUT environment and tests must remain in its declared testbench")
-        local_path(workspace, (Path(project) / path).as_posix())
+        if not isinstance(path, str) or not Path(path).is_relative_to(base):
+            raise ValueError("DUT environment and tests must remain in its declared verification source tree")
+        local_path(root, path)
+    toml = root / 'toffee.toml'
+    if toml.exists() or toml.is_symlink():
+        if toml.is_symlink():
+            raise ValueError('toffee.toml must not be a symbolic link')
+        with toml.open('rb') as stream:
+            package = tomllib.load(stream).get('dut_package')
+        if package not in ('dut', f'dut/{dut}'):
+            raise ValueError(f'toffee.toml dut_package must identify this DUT at dut/ or dut/{dut}; '
+                             'preserve the existing package and resolve the registration before adopting it')
     config = local_path(workspace, (Path(project) / "ucv.json").as_posix())
     native = {}
     if config.is_file():

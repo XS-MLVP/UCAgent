@@ -13,11 +13,14 @@ from ucagent.util.file_policy import deepest_matching_write_entry, is_file_write
 
 from .audit import audit_project, summarize
 from .build import build_dut
+from .build_receipts import validate_package_receipts
+from .case_pack import export_case
 from .coverage import coverage_data
 from .coverage_preflight import check_coverage_batch
 from .layout import project_layout
 from .paths import local_path, write_json
-from .project import inspect_inputs, scaffold
+from .project import check_layout, has_layout, inspect_inputs, scaffold
+from .reports import SUMMARY_JSON
 from .runner import archived_run, current_run, default_targets, run_tests
 from .sources import capture_source_documents, record_source_documents
 from .waveform import WaveInfo
@@ -47,7 +50,10 @@ class ProjectArgs(BaseModel):
     """Select a deterministic operation on the active UT project."""
 
     model_config = ConfigDict(extra="forbid")
-    action: Literal["inspect", "scaffold", "audit", "summary"] = Field(description="Inspect inputs, create only missing files, audit a phase, or derive the delivery summary.")
+    action: Literal["inspect", "scaffold", "audit", "summary", "export_case"] = Field(description="Inspect inputs, initialize a project, audit a phase, derive the summary, or publish one CASE at its maintained path.")
+    report: str | None = Field(default=None, description="For export_case only: project-relative docs/bugs/open/BUG-…-CASE-…-description/report.md.")
+    markdown: str | None = Field(default=None, min_length=1, max_length=80000,
+                                 description="For a new export_case: complete KMH report with its kind: issue block. Omit to recheck an already published CASE in place.")
     phase: Literal["inputs", "design", "plan", "environment", "tests", "triage", "final",
                    "requirements", "dut", "groups", "points", "checkpoints", "line_map",
                    "refine", "static", "wrapper", "fixture", "coverage_groups",
@@ -63,7 +69,7 @@ class UTProject(UCTool):
     """Create and inspect project artifacts without requiring a generation Skill."""
 
     name: str = "UTProject"
-    description: str = "Inspect the active DUT inputs; scaffold missing ucv4xs-style project files without overwriting existing work; audit artifacts; derive a report from actual tests. Call inspect and scaffold first. Summary preserves raw failures and unresolved scope."
+    description: str = "Inspect registered inputs, initialize or reuse the Toffee project, audit and summarize real evidence, or publish one self-contained CASE without replacing prior contents."
     args_schema: type[BaseModel] = ProjectArgs
     workspace: str
     project: str
@@ -77,21 +83,30 @@ class UTProject(UCTool):
         self._source_documents = capture_source_documents(
             self.workspace, self.dut, self.project, self.cfg.get_value("runtime_options.ut_documents", None))
 
-    def _run(self, action, phase="tests", run_manager=None):
+    def _run(self, action, phase="tests", run_manager=None, report=None, markdown=None):
         """Dispatch a fixed operation under the configured workspace write policy."""
         try:
-            args = ProjectArgs(action=action, phase=phase)
+            args = ProjectArgs(action=action, phase=phase, report=report, markdown=markdown)
+            if (args.report is not None) != (action == "export_case") or (args.markdown is not None and action != "export_case"):
+                raise ValueError("Provide report and optional markdown only for action=export_case")
             if args.action == "audit":
                 return audit_project(self.workspace, self.dut, self.project, args.phase,
-                                     line_coverage_required=self.cfg.get_value("runtime_options.ut_line_coverage", True))
-            root = local_path(self.workspace, self.project, allow_root=True)
+                                     line_coverage_required=self.cfg.get_value("runtime_options.ut_line_coverage", True),
+                                     build_options=registered_build_options(self.cfg) if args.phase == "wrapper" else None)
+            if action == "export_case":
+                return export_case(self.workspace, self.project, self.dut, args.report, args.markdown,
+                                   authorize=lambda paths, **flags: require_writable(self.workspace, self.cfg, paths, **flags))
             if action == "scaffold":
                 return {"ok": True, **scaffold(self.workspace, self.dut, self.project,
                                                self.cfg.get_value("runtime_options.ut_dut_package", None),
                                                authorize=lambda paths: require_writable(self.workspace, self.cfg, paths))}
-            candidates = [root / "results/input_inventory.json"] if action == "inspect" else [root / "docs/README.md"]
+            root = local_path(self.workspace, self.project, allow_root=True)
+            candidates = ([root / "results/input_inventory.json"] if action == "inspect"
+                          else [root / "docs/README.md", root / SUMMARY_JSON])
             require_writable(self.workspace, self.cfg, candidates)
             if action == "inspect":
+                if has_layout(root):
+                    check_layout(root)
                 data = inspect_inputs(self.workspace, self.dut, self.project,
                                       self.cfg.get_value("runtime_options.ut_documents", None),
                                       self.cfg.get_value("runtime_options.ut_rtl_dirs", None),
@@ -102,7 +117,10 @@ class UTProject(UCTool):
             data = summarize(self.workspace, self.dut, self.project,
                              line_coverage_required=self.cfg.get_value("runtime_options.ut_line_coverage", True))
             return {"ok": True, "status": data["status"], "run": data["run"], "tests": data["tests"],
-                    "report": f"{self.project}/docs/README.md", "problems": data["problems"],
+                    "report": f"{self.project}/docs/README.md", "machine_report": f"{self.project}/{SUMMARY_JSON}",
+                    "problems": data["problems"],
+                    "issue_problems": data["issue_problems"][:12],
+                    "unclassified_failures": data["unclassified_failures"][:12],
                     "missing_scenarios": data["missing_scenarios"][:12],
                     "unconfirmed_requirements": data["unconfirmed_requirements"][:12],
                     "scope_exclusions": data["scope_exclusions"][:12], "issues_total": len(data["issues"])}
@@ -145,7 +163,7 @@ class RunArgs(BaseModel):
     """Use explicit test selectors rather than arbitrary shell or pytest options."""
 
     model_config = ConfigDict(extra="forbid")
-    targets: list[str] = Field(default_factory=list, description="Paths or exact node IDs relative to the UT project, below testbenches. Empty runs the current DUT plus shared tests.")
+    targets: list[str] = Field(default_factory=list, description="Paths or exact node IDs in the registered project-relative test selection. Empty runs the current DUT plus applicable shared tests.")
     keyword: str = Field(default="", description="Optional pytest -k selection expression; empty for final full regression.")
     markers: str = Field(default="", description="Optional pytest -m expression; empty for final full regression.")
     timeout: int = Field(default=0, ge=0, le=3600, description="Seconds; zero uses the configured test timeout.")
@@ -215,7 +233,7 @@ class BuildArgs(BaseModel):
     """Select existing workspace RTL, not shell commands or arbitrary build flags."""
 
     model_config = ConfigDict(extra="forbid")
-    source_file: str = Field(description="Workspace-relative top-level .v or .sv source.")
+    source_file: str | None = Field(default=None, description="Workspace-relative top-level .v or .sv source. Omit all arguments to use the registered recipe.")
     top: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$", description="RTL top name; defaults to the active DUT name.")
     filelist: list[str] = Field(default_factory=list, description="Additional explicit workspace-relative .v/.sv dependencies.")
     jobs: int = Field(default=2, ge=1, le=32, description="Native build parallelism.")
@@ -225,18 +243,40 @@ class BuildArgs(BaseModel):
     include_dirs: list[str] = Field(default_factory=list, description="Workspace-relative include directories; files and linked inputs must remain inside the workspace and are fingerprinted before/after building.")
 
 
+def registered_build(cfg):
+    """Read the operator's recipe from resolved configuration, if supplied."""
+    runtime = cfg.get_value("runtime_options", None)
+    recipe = runtime.get_value("ut_native_build_recipe", None) if runtime is not None else None
+    if recipe is None:
+        return None
+    if hasattr(recipe, "as_dict"):
+        recipe = recipe.as_dict()
+    args = BuildArgs.model_validate(recipe, strict=True)
+    if not args.source_file:
+        raise ValueError("ut_native_build_recipe requires source_file")
+    return args
+
+
+def registered_build_options(cfg, args=None):
+    """Project a configured recipe onto the semantic build receipt fields."""
+    args = args if args is not None else registered_build(cfg)
+    if args is None:
+        return None
+    return args.model_dump(exclude={"build_timeout", "jobs"})
+
+
 class BuildToffeeDUT(UCTool):
     """Build the actual supplied DUT package with predictable, bounded Picker options."""
 
     name: str = "BuildToffeeDUT"
-    description: str = "Build supplied RTL into the active project's dut directory with Verilator. Supports an explicit bounded build_timeout independent of tests, timing, shared RTL macros and workspace-local include directories. Inputs/options and effective budget are recorded with build logs. Refuses to replace existing packages; never builds an example design."
+    description: str = "Build supplied RTL with Verilator. With an operator-registered recipe, call without arguments to build or reuse an output-bound matching package. Otherwise provide explicit RTL inputs and options. Refuses to replace existing packages."
     args_schema: type[BaseModel] = BuildArgs
     workspace: str
     project: str
     dut: str
     cfg: Any
 
-    def _run(self, source_file, top=None, filelist=None, jobs=2, run_manager=None,
+    def _run(self, source_file=None, top=None, filelist=None, jobs=2, run_manager=None,
              timing=False, rtl_defines=None, include_dirs=None, build_timeout=None):
         """Validate arguments and native-output permissions before invoking Picker."""
         try:
@@ -244,8 +284,23 @@ class BuildToffeeDUT(UCTool):
                               filelist=[] if filelist is None else filelist, jobs=jobs,
                               timing=timing, rtl_defines=[] if rtl_defines is None else rtl_defines,
                               include_dirs=[] if include_dirs is None else include_dirs, build_timeout=build_timeout)
+            registered = registered_build(self.cfg)
+            if registered is not None:
+                if args != BuildArgs() and args != registered:
+                    raise ValueError("Use BuildToffeeDUT() with the registered recipe; overrides are not allowed")
+                args = registered
+            if not args.source_file:
+                raise ValueError("Provide source_file or configure ut_native_build_recipe")
+            root = local_path(self.workspace, self.project, allow_root=True)
+            if has_layout(root):
+                check_layout(root)
+            package = root / "dut" / self.dut
+            if registered is not None and (package.exists() or package.is_symlink()):
+                evidence = validate_package_receipts(self.workspace, project_layout(self.workspace, self.dut, self.project),
+                                                     expected_options=registered_build_options(self.cfg, registered))
+                return {"ok": True, "reused": True, "build_evidence": evidence}
             require_writable(self.workspace, self.cfg, [local_path(self.workspace, relative) for relative in
-                             (f"{self.project}/dut/{self.dut}", f"{self.project}/results")], tree=True)
+                              (f"{self.project}/dut/{self.dut}", f"{self.project}/results")], tree=True)
             timeout = self.cfg.get_value("runtime_options.ut_timeout", 1200) if args.build_timeout is None else args.build_timeout
             if args.build_timeout is not None and self.get_call_time_out() < timeout + 60:
                 raise ValueError(f"Build budget {timeout}s needs a BuildToffeeDUT call window of at least {timeout + 60}s; "
@@ -264,7 +319,7 @@ class RunToffee(ManagerTool):
     """Run real tests with the selected interpreter and expose verifiable outcomes."""
 
     name: str = "RunToffee"
-    description: str = "Execute actual DUT tests and collect exact case outcomes, native and functional coverage. Targets are project-relative testbenches paths. Empty targets select the entire active DUT. Native coverage review can require signed targeted evidence (coverage_batch) before full execution. Fix verification errors; retain reproducible DUT failures. UNCERTAIN is not PASS."
+    description: str = "Execute registered DUT tests and collect exact case outcomes, native and functional coverage. Empty targets select the entire active DUT. Native coverage review can require signed targeted evidence (coverage_batch) before full execution. Fix verification errors; retain reproducible DUT failures. UNCERTAIN is not PASS."
     args_schema: type[BaseModel] = RunArgs
     manager: Any = None
     workspace: str = ""
@@ -289,7 +344,12 @@ class RunToffee(ManagerTool):
             root = local_path(self.workspace, self.project, allow_root=True)
             require_writable(self.workspace, self.manager.cfg, [root / "results"], tree=True)
             cfg = self.manager.cfg
-            requested_seed = args.seed if args.seed is not None else cfg.seed
+            configured_seed = cfg.get_value("runtime_options.ut_run_seed", None)
+            if configured_seed is not None and args.seed not in (None, configured_seed):
+                raise ValueError(f"This task requires the registered seed {configured_seed}")
+            requested_seed = configured_seed if configured_seed is not None else args.seed
+            if requested_seed is None:
+                requested_seed = cfg.seed
             line_required = cfg.get_value("runtime_options.ut_line_coverage", True)
             expected_sources = None
             if cfg.get_value("runtime_options.ut_coverage_batch_preflight", False) and line_required:
@@ -326,4 +386,14 @@ class RunToffee(ManagerTool):
 def create_tools(context):
     """Build task-bound tools without registering any Legacy workflow capability."""
     values = dict(workspace=str(context.workspace), project=context.output_dir, dut=context.dut_name, cfg=context.cfg)
-    return [UTProject(**values), BuildToffeeDUT(**values), WaveInfo(**values), CoverageInfo(**values)]
+    if context.cfg.get_value('runtime_options.ut_review_standalone', False):
+        from .case_followup import ReviewUTCase
+        return [ReviewUTCase(**values)]
+    if context.cfg.get_value('runtime_options.ut_review_session', False):
+        from .bug_review import ReviewCase
+        return [ReviewCase(workspace=str(context.workspace), cfg=context.cfg)]
+    tools = [UTProject(**values), BuildToffeeDUT(**values), WaveInfo(**values), CoverageInfo(**values)]
+    if context.cfg.get_value('runtime_options.ut_case_followup', 'none') != 'none':
+        from .case_followup import ReviewUTCase
+        tools.append(ReviewUTCase(**values))
+    return tools

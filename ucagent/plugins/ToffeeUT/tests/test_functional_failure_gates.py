@@ -1,7 +1,6 @@
 """Exercise functional FAIL acceptance with synthetic evidence, never a DUT run."""
 
 from copy import deepcopy
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -15,8 +14,8 @@ from toffee_ut.waveform import validate_waveform_evidence as validate_production
 
 
 @pytest.fixture
-def functional_evidence(project, checked_evidence, contract_writer, monkeypatch):
-    """Provide a directed raw FAIL and an explicit controlled WaveInfo validation boundary."""
+def functional_evidence(project, checked_evidence, attach_wave, audit_case_writer, contract_writer, monkeypatch):
+    """Provide a directed raw FAIL whose sample is replayable from controlled waveform bytes."""
     root = project / "ut_project"
     checked = checked_evidence
     node, case = next(iter(checked["cases"]["cases"].items()))
@@ -25,13 +24,12 @@ def functional_evidence(project, checked_evidence, contract_writer, monkeypatch)
     checked["record"].update(full_selection=False, line_coverage_required=True)
     checked["manifest"]["artifacts"] = checked["manifest"]["artifacts"][:1]
     monkeypatch.setattr("toffee_ut.stage_audit.current_run", lambda workspace, project: checked)
-    issue_path = root / "docs/bugs/open/functional.md"
+    issue_path = root / "docs/bugs/open/BUG-001-CASE-001-functional/report.md"
     issue = {"kind": "issue", "run": checked["record"]["run"], "nodeids": [node],
              "classification": "rtl", "requirement": "R1", "evidence": "Controlled call-phase mismatch",
              "next_action": "Keep the assertion and request a design fix",
-             "waveform_evidence": [{"nodeid": node, "receipt": "controlled-waveinfo-boundary",
-                                    "at_time": 5, "analysis": "Synthetic event-level analysis"}]}
-    contract_writer(issue_path, issue)
+             "waveform_evidence": [attach_wave(node)]}
+    audit_case_writer(issue_path, issue)
     source = project / "inputs/interface.md"
     review_path = root / "docs/reviews/Block-stage-evidence.md"
     contract_writer(review_path, {"kind": "stage_evidence", "dut": "Block", "reviews": {"random": {
@@ -39,21 +37,11 @@ def functional_evidence(project, checked_evidence, contract_writer, monkeypatch)
         "next_action": "Preserve the failing result", "strategies": [
             {"scenario": "S1", "status": "tested", "nodeid": node}]}}})
 
-    def validate_receipts(workspace, project_name, dut, actual, nodes, entries):
-        """Model accepted receipts explicitly, rejecting missing per-node observations or analysis."""
-        assert Path(workspace) == project
-        assert (project_name, dut, actual) == ("ut_project", "Block", checked)
-        if not isinstance(entries, list) or {row.get("nodeid") for row in entries} != set(nodes):
-            raise ValueError("RTL classification needs waveform_evidence for every exact failing node; call WaveInfo")
-        if any(row.get("receipt") != "controlled-waveinfo-boundary" or not row.get("analysis")
-               or row.get("at_time") != 5 for row in entries):
-            raise ValueError("WaveInfo receipt or event-level analysis is invalid")
-
-    validator = Mock(side_effect=validate_receipts)
+    validator = Mock(wraps=validate_production_waveform)
     monkeypatch.setattr("toffee_ut.waveform.validate_waveform_evidence", validator)
     return SimpleNamespace(workspace=project, root=root, checked=checked, node=node, case=case,
                            issue_path=issue_path, issue=issue, review_path=review_path,
-                           writer=contract_writer, validator=validator)
+                            writer=contract_writer, write_case=audit_case_writer, validator=validator)
 
 
 def check_gate(evidence, phase):
@@ -93,7 +81,7 @@ def test_confirmed_rtl_fail_is_executed_without_changing_raw_verdict(functional_
 @pytest.mark.parametrize("phase", ["api_tests", "random"])
 @pytest.mark.parametrize("invalid", [
     "unconfirmed", "verification", "missing_issue", "closed_issue", "historical_issue", "other_issue_node",
-    "inferred_requirement", "missing_waveform", "missing_analysis", "ERROR", "INCOMPLETE", "UNCERTAIN",
+    "inferred_requirement", "missing_waveform", "missing_analysis", "wrong_value", "ERROR", "INCOMPLETE", "UNCERTAIN",
     "missing_native", "other_native_class", "unmanifested_source", "other_manifest_class", "missing_manifest",
     "wrong_role", "wrong_scenario", "missing_scenario", "selftest", "other_dut",
 ])
@@ -105,9 +93,9 @@ def test_unproved_or_infrastructure_failures_are_not_functional_credit(functiona
     elif invalid == "missing_issue":
         evidence.issue_path.unlink()
     elif invalid == "closed_issue":
-        destination = evidence.root / "docs/bugs/closed/functional.md"
+        destination = evidence.root / "docs/bugs/closed" / evidence.issue_path.parent.name
         destination.parent.mkdir(parents=True, exist_ok=True)
-        evidence.issue_path.rename(destination)
+        evidence.issue_path.parent.rename(destination)
     elif invalid == "historical_issue":
         evidence.issue["run"] = "results/another-run"
     elif invalid == "other_issue_node":
@@ -121,6 +109,8 @@ def test_unproved_or_infrastructure_failures_are_not_functional_credit(functiona
         evidence.issue.pop("waveform_evidence")
     elif invalid == "missing_analysis":
         evidence.issue["waveform_evidence"][0]["analysis"] = ""
+    elif invalid == "wrong_value":
+        evidence.issue["waveform_evidence"][0]["values"]["TOP.response"] = "10zx"
     elif invalid in {"ERROR", "INCOMPLETE", "UNCERTAIN"}:
         evidence.case["status"] = invalid
     elif invalid == "missing_native":
@@ -144,11 +134,11 @@ def test_unproved_or_infrastructure_failures_are_not_functional_credit(functiona
     elif invalid == "other_dut":
         evidence.checked["record"]["dut"] = "Other"
     if invalid not in {"missing_issue", "closed_issue"}:
-        evidence.writer(evidence.issue_path, evidence.issue)
+        evidence.write_case(evidence.issue_path, evidence.issue)
     passed, result = check_gate(evidence, phase)
     assert not passed, (invalid, result)
     assert result["error_code"] == "UT_STAGE_EVIDENCE_MISSING"
-    if invalid in {"missing_waveform", "missing_analysis"}:
+    if invalid in {"missing_waveform", "missing_analysis", "wrong_value"}:
         evidence.validator.assert_called_once()
 
 
@@ -186,66 +176,74 @@ def test_infrastructure_selftests_still_require_pass(functional_evidence, phase,
 
 
 @pytest.mark.parametrize("phase", ["api_tests", "random"])
-def test_production_waveinfo_validator_rejects_missing_receipts(functional_evidence, phase, monkeypatch):
-    """Exercise the actual WaveInfo validator's missing-evidence branch, not a permissive stub."""
+def test_signed_receipt_only_cannot_give_functional_credit(functional_evidence, phase):
+    """A correctly signed old observation must not substitute for the replayable fields."""
     evidence = functional_evidence
-    evidence.issue.pop("waveform_evidence")
-    evidence.writer(evidence.issue_path, evidence.issue)
-    validator = Mock(wraps=validate_production_waveform)
-    monkeypatch.setattr("toffee_ut.waveform.validate_waveform_evidence", validator)
-    passed, result = check_gate(evidence, phase)
-    assert not passed and "waveform_evidence" in result["error"]
-    validator.assert_called_once()
-
-
-@pytest.mark.parametrize("phase", ["api_tests", "random"])
-@pytest.mark.parametrize("fault", [None, "tampered_receipt", "missing_analysis"])
-def test_signed_synthetic_receipt_uses_production_waveinfo_validation(functional_evidence, phase, fault, monkeypatch):
-    """Check real receipt signatures and analysis with synthetic protocol data, not hardware observations."""
-    evidence = functional_evidence
+    sample, = evidence.issue["waveform_evidence"]
     payload = {"dut": "Block", "project": "ut_project", "nodeid": evidence.node,
-               "run_signature": evidence.checked["record"]["signature"], "timeline": [{"time": 5}]}
+               "run_signature": evidence.checked["record"]["signature"],
+               "timeline": [{"time": sample["at_time"], "values": sample["values"]}]}
     signature = _signature(evidence.workspace, payload, create=True)
-    if fault == "tampered_receipt":
-        payload["timeline"][0]["time"] = 6
     reference = "results/waveform-evidence/synthetic.json"
     write_json(evidence.root / reference, {**payload, "signature": signature})
-    evidence.issue["waveform_evidence"][0]["receipt"] = reference
-    if fault == "missing_analysis":
-        evidence.issue["waveform_evidence"][0]["analysis"] = ""
-    evidence.writer(evidence.issue_path, evidence.issue)
-    validator = Mock(wraps=validate_production_waveform)
-    monkeypatch.setattr("toffee_ut.waveform.validate_waveform_evidence", validator)
+    evidence.issue["waveform_evidence"] = [{"nodeid": evidence.node, "receipt": reference,
+                                            "at_time": sample["at_time"], "analysis": sample["analysis"]}]
+    evidence.write_case(evidence.issue_path, evidence.issue)
     passed, result = check_gate(evidence, phase)
-    assert passed == (fault is None), result
+    assert not passed, result
     assert evidence.case["status"] == "FAIL"
-    validator.assert_called_once()
+    evidence.validator.assert_called_once()
 
 
-@pytest.mark.parametrize("phase", ["api_tests", "random"])
-@pytest.mark.parametrize("complete", [False, True])
-def test_every_issue_node_requires_its_own_waveinfo_evidence(functional_evidence, phase, complete):
-    """One node's receipt cannot stand in for another failing node associated with the same issue."""
+@pytest.mark.parametrize("sample", ["missing", "borrowed", "correct"])
+def test_each_case_report_needs_its_own_waveinfo_evidence(functional_evidence, attach_wave, sample):
+    """Separate CASE reports cannot borrow another failing node's waveform, even with identical bytes."""
     evidence = functional_evidence
     other = evidence.node + "[second]"
     evidence.checked["cases"]["cases"][other] = deepcopy(evidence.case)
-    evidence.issue["nodeids"].append(other)
-    if complete:
-        evidence.issue["waveform_evidence"].append({**evidence.issue["waveform_evidence"][0], "nodeid": other})
-    evidence.writer(evidence.issue_path, evidence.issue)
-    passed, result = check_gate(evidence, phase)
-    assert passed == complete, result
-    evidence.validator.assert_called_once()
+    evidence.checked["cases"]["cases"][other]["waveforms"] = []
+    other_sample = attach_wave(other, "second.vcd")
+    second = deepcopy(evidence.issue)
+    second["nodeids"] = [other]
+    if sample == "correct":
+        second["waveform_evidence"] = [other_sample]
+    elif sample == "borrowed":
+        second["waveform_evidence"] = [{**second["waveform_evidence"][0], "nodeid": other}]
+    else:
+        second.pop("waveform_evidence")
+    evidence.write_case(evidence.root / "docs/bugs/open/BUG-001-CASE-002-second/report.md", second)
+    passed, result = check_gate(evidence, "api_tests")
+    assert passed == (sample == "correct"), result
+    assert evidence.validator.call_count == 2
     assert all(case["status"] == "FAIL" for case in evidence.checked["cases"]["cases"].values())
 
 
 @pytest.mark.parametrize("phase", ["api_tests", "random"])
-def test_a_second_rtl_issue_cannot_waive_a_known_facility_failure(functional_evidence, phase):
-    """A validated RTL attribution cannot override a current verification repair obligation."""
+def test_directed_stage_requires_case_report_naming_for_current_failures(functional_evidence, phase):
+    """Directed functional FAIL credit uses the same one-CASE-per-node report gate as delivery."""
     evidence = functional_evidence
-    evidence.writer(evidence.root / "docs/bugs/open/facility.md", {
+    legacy = evidence.root / "docs/bugs/open/legacy-directed.md"
+    evidence.writer(legacy, evidence.issue)
+    evidence.issue_path.unlink()
+    evidence.issue_path.with_name('original.log').unlink()
+    evidence.issue_path.parent.rmdir()
+    original = legacy.read_bytes()
+    passed, result = check_gate(evidence, phase)
+    assert not passed and "case reports" in result["error"]
+    assert legacy.read_bytes() == original
+    evidence.validator.assert_not_called()
+
+
+@pytest.mark.parametrize("phase", ["api_tests", "random"])
+def test_duplicate_current_open_case_reports_cannot_waive_a_failure(functional_evidence, phase):
+    """The same run/node cannot be registered twice as a current open classification."""
+    evidence = functional_evidence
+    evidence.write_case(evidence.root / "docs/bugs/open/BUG-001-CASE-002-facility/report.md", {
         **evidence.issue, "classification": "verification", "evidence": "Known checker decoding error"})
-    assert not check_gate(evidence, phase)[0]
+    passed, result = check_gate(evidence, phase)
+    assert not passed
+    assert "already registered" in result["error"]
+    assert evidence.validator.call_count == 1
 
 
 def test_delivery_uses_the_same_rtl_waveinfo_validation(functional_evidence):
@@ -254,7 +252,7 @@ def test_delivery_uses_the_same_rtl_waveinfo_validation(functional_evidence):
     assert delivery_data(evidence.workspace, "Block", "ut_project")["status"] == "FAIL"
     evidence.validator.assert_called_once()
     evidence.issue.pop("waveform_evidence")
-    evidence.writer(evidence.issue_path, evidence.issue)
+    evidence.write_case(evidence.issue_path, evidence.issue)
     with pytest.raises(ValueError, match="waveform_evidence"):
         delivery_data(evidence.workspace, "Block", "ut_project")
 
@@ -306,7 +304,7 @@ def test_functional_failure_identity_handles_class_and_separator_in_parameter_id
     evidence.checked["cases"]["cases"] = {evidence.node: evidence.case}
     evidence.issue["nodeids"] = [evidence.node]
     evidence.issue["waveform_evidence"][0]["nodeid"] = evidence.node
-    evidence.writer(evidence.issue_path, evidence.issue)
+    evidence.write_case(evidence.issue_path, evidence.issue)
     review = read_spec(evidence.review_path, "stage_evidence", "Block")
     review["reviews"]["random"]["strategies"][0]["nodeid"] = evidence.node
     evidence.writer(evidence.review_path, review)

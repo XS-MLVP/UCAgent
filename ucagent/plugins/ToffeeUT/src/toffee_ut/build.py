@@ -1,6 +1,7 @@
 """Build supplied RTL with bounded Picker options and checked input identities."""
 
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 import re
 import shutil
@@ -9,7 +10,27 @@ from uuid import uuid4
 from .paths import digest, local_path, write_json
 from .layout import project_layout
 from .process import execute
-from .build_receipts import package_files
+from .build_receipts import package_files, workspace_origin
+
+
+def _filelist_text(includes, sources, render_path):
+    """Render a Picker filelist with its declared path convention."""
+    return ("".join(f'"+incdir+{render_path(path)}"\n' for path in includes)
+            + "".join(f'"{render_path(path)}"\n' for path in sources))
+
+
+def _picker_command(picker, source, recipe, destination, wave, options, render_path=str):
+    """Describe the same build for execution and receipt validation."""
+    command = [picker, "export", render_path(source)]
+    if recipe is not None:
+        command.extend(["--fs", render_path(recipe)])
+    if options["timing"]:
+        command.extend(["-V", "--timing"])
+    for define in options["rtl_defines"]:
+        command.extend(["--rtl-define", define])
+    return [*command, "--sim", "verilator", "--rw", "mem_direct",
+            "--sname", options["top"], "--tname", options["export_name"],
+            "--tdir", render_path(destination), "-c", "-w", render_path(wave), "-j", str(options["jobs"])]
 
 
 def _checked_path(workspace, path):
@@ -167,25 +188,21 @@ def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, 
     picker = shutil.which("picker")
     if picker is None:
         raise ValueError("Picker is unavailable; ask the operator to install the native toolchain")
+    tools = {"picker": picker, **{name: shutil.which(name) for name in ("verilator", "verilator_bin")}}
+    toolchain = {name: digest(path) for name, path in tools.items() if path and Path(path).is_file()}
     destination.parent.mkdir(parents=True, exist_ok=True)
     log = local_path(root, "results/build-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid4().hex[:8])
     log.mkdir(parents=True, exist_ok=False)
-    extra = []
+    recipe = None
     if sources[1:] or includes:
-        # Picker's .f tokenizer preserves double-quoted spaces; no user-supplied
-        # command file or arbitrary filelist option is accepted at this boundary.
+        # Picker resolves entries relative to the filelist, independently of cwd.
         recipe = log / "inputs.f"
-        recipe.write_text("".join(f'"+incdir+{path}"\n' for path in includes)
-                          + "".join(f'"{path}"\n' for path in sources[1:]))
-        extra.extend(["--fs", str(recipe)])
-    if timing:
-        extra.extend(["-V", "--timing"])
-    for entry in defines:
-        extra.extend(["--rtl-define", entry])
-    command = [picker, "export", str(source), *extra, "--sim", "verilator", "--rw", "mem_direct",
-               "--sname", top, "--tname", layout["export_name"], "--tdir", str(destination),
-               "-c", "-w", str(log / "layout.fst"), "-j", str(jobs)]
-    generated = {"inputs.f": digest(recipe)} if sources[1:] or includes else {}
+        recipe.write_text(_filelist_text(includes, sources[1:], lambda path: os.path.relpath(path, log)))
+    wave = log / "layout.fst"
+    command = _picker_command(picker, source, recipe, destination, wave, options)
+    receipt_command = _picker_command("picker", source, recipe, destination, wave, options,
+                                      lambda path: path.relative_to(workspace).as_posix())
+    generated = {"inputs.f": digest(recipe)} if recipe is not None else {}
     execution_error, input_error = "", ""
     returncode, interrupted = None, ""
     try:
@@ -206,7 +223,8 @@ def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, 
         for kind in before:
             changed_inputs.extend(name for name in before[kind].keys() | after[kind].keys()
                                   if before[kind].get(name) != after[kind].get(name))
-        changed_inputs.extend(str(log / name) for name, identity in generated.items() if digest(log / name) != identity)
+        changed_inputs.extend((log / name).relative_to(workspace).as_posix()
+                              for name, identity in generated.items() if digest(log / name) != identity)
         changed_inputs = sorted(set(changed_inputs))
         changed = bool(changed_inputs)
     except (OSError, ValueError, RuntimeError) as error:
@@ -216,7 +234,9 @@ def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, 
         (log / name).touch(exist_ok=True)
     ok = (not interrupted and not changed and not execution_error and returncode == 0
           and (destination / "__init__.py").is_file())
-    report = {"ok": ok, "command": command, "timeout": timeout, "returncode": returncode, "interrupted": interrupted,
+    report = {"ok": ok, "path_format": "workspace-relative", "cwd": root.relative_to(workspace).as_posix(),
+               "workspace_origin": workspace_origin(workspace), "toolchain_sha256": toolchain,
+               "command": receipt_command, "timeout": timeout, "returncode": returncode, "interrupted": interrupted,
               "source_changed": changed, **before, "options": options, "generated_inputs": generated,
               "changed_inputs": changed_inputs,
               "execution_error": execution_error, "input_error": input_error, "top": top,

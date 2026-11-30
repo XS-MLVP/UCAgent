@@ -1,8 +1,8 @@
 """Input discovery, safe paths and non-destructive project adoption contracts."""
 
-import ast
 import json
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -10,7 +10,7 @@ from toffee_ut.audit import audit_project
 from toffee_ut.cli import main
 from toffee_ut.layout import project_layout
 from toffee_ut.paths import local_path, source_identity, write_json
-from toffee_ut.project import inspect_inputs, package_root, scaffold
+from toffee_ut.project import check_layout, inspect_inputs, package_root, scaffold
 from toffee_ut.tools import UTProject
 from ucagent.util.config import Config
 
@@ -52,18 +52,31 @@ def test_explicit_missing_inputs_are_not_silently_ignored(tmp_path, kwargs):
 
 
 def test_scaffold_is_minimal_and_idempotent(tmp_path):
-    """A new project has editable entrypoints and no unnecessary shared/responsibility shells."""
+    """A new project uses the actual Toffee skeleton, not generated Python tests or fixtures."""
     result = scaffold(tmp_path, "Block")
     root = tmp_path / "ut_project"
     assert result["created"]
-    assert not (root / "testbenches/shared").exists()
-    assert not (root / "testbenches/block/model.py").exists()
+    assert not (root / 'testbenches').exists()
+    assert all((root / p).is_dir() for p in ['env', 'tests', 'dut'])
+    assert (root / 'toffee.toml').read_text() == 'dut_package = "dut"\n'
     before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
     assert scaffold(tmp_path, "Block")["created"] == []
     assert all(path.read_bytes() == contents for path, contents in before.items())
-    for path in root.rglob("*.py"):
-        ast.parse(path.read_text(), filename=str(path))
-    assert 'assert False, "Not implemented"' in (root / "testbenches/block/tests/test_contract.py").read_text()
+    assert not list(root.rglob('*.py'))
+
+
+def test_toffee_owns_reference_diagnostics_and_missing_api_fails_closed(tmp_path, monkeypatch):
+    """Exercise the actual public checker, then ensure the old runtime cannot silently bypass it."""
+    scaffold(tmp_path, 'Block')
+    root = tmp_path / 'ut_project'
+    (root / 'env/driver.py').write_text('VALUE = 1\n')
+    (root / 'model.py').write_text('from env.driver import VALUE\n')
+    with pytest.raises(ValueError, match=r'dependency.*model must not import driver'):
+        check_layout(root)
+    monkeypatch.setitem(sys.modules, 'toffee.project', None)
+    with pytest.raises(ValueError, match='toffee.project'):
+        scaffold(tmp_path, 'Other', 'other')
+    assert not (tmp_path / 'other').exists()
 
 
 def test_adoption_preserves_mapping_namespace_fixtures_and_tests(tmp_path):
@@ -112,7 +125,7 @@ def test_native_package_link_stays_in_workspace_and_is_hashed(tmp_path):
     assert source_identity(tmp_path / "ut_project", tmp_path) != first
 
 
-@pytest.mark.parametrize("protected", ["ut_project/conftest.py", "ut_project/testbenches/*/env.py"])
+@pytest.mark.parametrize("protected", ["ut_project/toffee.toml", "ut_project/*/spec/design/Block.md", "ut_project/env"])
 def test_scaffold_checks_entire_write_footprint_before_writing(tmp_path, protected):
     """Protected leaf files block the complete creation operation, including wildcard rules."""
     cfg = Config({"write_dirs": ["ut_project"], "un_write_dirs": [protected], "runtime_options": {}})
@@ -130,3 +143,26 @@ def test_cli_inspection_writes_auditable_inventory(project, capsys):
     assert audit_project(project, "Block", phase="inputs")["ok"]
     (project / "inputs/Block.sv").write_text("// input changed\n")
     assert not audit_project(project, "Block", phase="inputs")["ok"]
+
+
+@pytest.mark.parametrize("protected", ["ut_project/docs/README.md", "ut_project/docs/delivery-summary.json"])
+def test_summary_checks_both_outputs_before_writing(project, checked_evidence, protected):
+    """A blocked Markdown or machine artifact must leave both files unchanged."""
+    cfg = Config({"write_dirs": ["ut_project"], "un_write_dirs": [protected], "runtime_options": {}})
+    tool = UTProject(workspace=str(project), project="ut_project", dut="Block", cfg=cfg)
+    docs = project / "ut_project/docs"
+    for name in ("README.md", "delivery-summary.json"):
+        (docs / name).write_text("preexisting bytes")
+    assert not tool._run("summary")["ok"]
+    assert [(docs / name).read_text() for name in ("README.md", "delivery-summary.json")] == ["preexisting bytes"] * 2
+
+
+def test_summary_cli_json_and_tool_paths_identify_the_same_complete_evidence(project, checked_evidence, capsys):
+    """CLI consumers still receive full JSON; tool callers get paths for both durable views."""
+    cfg = Config({"write_dirs": ["ut_project"], "un_write_dirs": [], "runtime_options": {"ut_line_coverage": False}})
+    result = UTProject(workspace=str(project), project="ut_project", dut="Block", cfg=cfg)._run("summary")
+    assert result["ok"], result
+    assert "(delivery-summary.json)" in (project / result["report"]).read_text()
+    machine = json.loads((project / result["machine_report"]).read_text())
+    assert main(["summary", str(project), "Block"]) == 0
+    assert json.loads(capsys.readouterr().out) == machine

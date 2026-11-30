@@ -23,7 +23,7 @@ RESTORED_PHASES = frozenset({
 
 def _validate_functional_failures(workspace, dut, project, checked, requirements, scenarios, cases):
     """Reject vacuous cases and require native identity plus current attribution for RTL FAILs."""
-    from .audit import current_issues
+    from .audit import scan_current_issues
 
     empty = non_verifying_cases(workspace, project, cases)
     if empty:
@@ -46,7 +46,9 @@ def _validate_functional_failures(workspace, dut, project, checked, requirements
         if not case["scenarios"] or any(tag not in scenarios for tag in case["scenarios"]):
             raise ValueError(f"Functional FAIL needs declared scenario identities: {node}")
     # Reuse delivery's attribution without imposing full-selection, coverage or residual closure here.
-    issues = current_issues(workspace, dut, project, checked, requirements, nodeids=set(failures))
+    issues, problems = scan_current_issues(workspace, dut, project, checked, requirements, nodeids=set(failures))
+    if problems:
+        raise ValueError("Repair current failing-node case reports before advancing: " + " | ".join(problems[:6]))
     for node, case in failures.items():
         related = [issue for issue in issues if node in issue["nodeids"]]
         if any(issue["classification"] == "verification" for issue in related):
@@ -58,7 +60,8 @@ def _validate_functional_failures(workspace, dut, project, checked, requirements
                              f"and validated per-node WaveInfo evidence: {node}")
 
 
-def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_required=None):
+def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_required=None,
+                         build_options=None):
     """Validate the concrete artifact for one restored stage, never merely its name."""
     from .audit import audit_project, contracts, delivery_data, read_spec, verification_plan
 
@@ -68,7 +71,7 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
         acceptance = {}
         layout = project_layout(workspace, dut, project)
         root = layout["root"]
-        bench = root / "testbenches" / layout["testbench"]
+        bench = root / layout['bench']
         design_path = root / layout["design_spec"]
         verification_path = root / layout["verification_spec"]
         inventory_path = root / "results/input_inventory.json"
@@ -85,8 +88,10 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
         root, requirements = contracts(workspace, dut, project)
         design = read_spec(design_path, "design", dut)
         if phase == "dut":
-            if not (root / layout["environment"]).exists():
-                raise ValueError(f"Inspect the declared DUT interface at {layout['environment']}")
+            from .project import check_layout
+            check_layout(root)
+            if not bench.is_dir():
+                raise ValueError(f"No declared DUT source tree at {bench.relative_to(root)}")
         elif phase in {"groups", "points", "checkpoints", "line_map"}:
             groups = design.get("behavior_groups")
             if not isinstance(groups, list) or not groups:
@@ -240,14 +245,16 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                     if f"DUT{layout['export_name']}" not in native.read_text():
                         raise ValueError(f"Native package does not export DUT{layout['export_name']}: {native}")
                     from .build_receipts import validate_package_receipts
-                    acceptance["build_evidence"] = validate_package_receipts(workspace, layout)
+                    acceptance["build_evidence"] = validate_package_receipts(workspace, layout, expected_options=build_options)
                 if phase in {"fixture", "mock_fixture", "model_fixture"} and not (root / "conftest.py").is_file():
                     raise ValueError("The project root conftest.py must own fixture registration")
                 if phase == "fixture" and not any(token in (root / "conftest.py").read_text()
                                                    for token in ("native_dut", "pytest_plugins")):
                     raise ValueError("Register a native DUT fixture or explicit fixture plugin at the project root")
                 if phase in {"coverage_groups", "coverage_points", "coverage_checks"}:
-                    code = [path for path in bench.rglob("*.py") if path.stem == "coverage" or "coverage" in path.parts]
+                    from .paths import verification_sources
+                    code = [path for path in verification_sources(root, layout['bench'])
+                            if path.stem == 'coverage' or 'coverage' in path.relative_to(root).parts]
                     names = {node.id for path in code for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, ast.Name)}
                     if not code or "CoverGroupDef" not in names:
                         raise ValueError("Implement actual Toffee CoverGroupDef in the DUT coverage responsibility")
@@ -256,7 +263,8 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                 if phase in {"bundle", "environment_impl", "api", "fixture"} and not (root / layout["environment"]).is_file():
                     raise ValueError(f"Implement the declared DUT environment: {layout['environment']}")
                 if phase in {"bundle", "environment_impl", "api"}:
-                    paths = [path for path in bench.rglob("*.py") if "tests" not in path.parts]
+                    from .paths import verification_sources
+                    paths = [path for path in verification_sources(root, layout['bench']) if 'tests' not in path.relative_to(root).parts]
                     if not paths or any("NotImplementedError" in path.read_text() for path in paths):
                         raise ValueError("Complete the DUT environment; unimplemented methods cannot pass this stage")
                     trees = [ast.parse(path.read_text()) for path in paths]
@@ -280,13 +288,15 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                     if not any(row["status"] == "PASS" and row["selftest"] and "modelcheck" in row.get("roles", [])
                                for row in cases.values()):
                         raise ValueError("Run an independent modelcheck selftest with RunToffee before this stage")
-                if phase == "mock" and not any("mock" in path.stem for path in bench.rglob("*.py")):
-                    raise ValueError("Add the explicitly needed Mock/producer under the DUT environment")
+                if phase == "mock":
+                    from .paths import verification_sources
+                    if not any('mock' in path.stem for path in verification_sources(root, layout['bench'])):
+                        raise ValueError("Add the explicitly needed Mock/producer under the DUT environment")
                 if phase == "coverage_checks":
                     result = audit_project(workspace, dut, project, "environment")
                     if not result["ok"]:
                         return {**result, "phase": phase}
-                    paths = [path for path in bench.rglob("*.py") if path.is_file() and "tests" not in path.parts]
+                    paths = [path for path in verification_sources(root, layout['bench']) if 'tests' not in path.relative_to(root).parts]
                     if not any(isinstance(node, ast.Attribute) and node.attr == "sample" for path in paths
                                for node in ast.walk(ast.parse(path.read_text()))):
                         raise ValueError("Coverage needs a real sample call in the DUT observation path")
@@ -381,9 +391,19 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                         _validate_functional_failures(workspace, dut, project, checked, requirements, scenarios, tested)
                     if phase == "review":
                         data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required)
+                        if data["issue_problems"]:
+                            raise ValueError("Repair current failing-node case reports before review: "
+                                             + " | ".join(data["issue_problems"][:6]))
                         if any(problem.startswith("native_line_coverage_") for problem in data["problems"]):
                             raise ValueError("Use CoverageInfo to finish the current native coverage review and resolve required gaps; do not rerun an unchanged valid selection just to edit analysis")
-                        if (data["unclassified_failures"] or not data["full_selection"]
+                        if data["unclassified_failures"]:
+                            nodes = data["unclassified_failures"]
+                            return {"ok": False, "phase": phase, "error_code": "UT_REVIEW_UNCLASSIFIED_FAILURES",
+                                    "error": "Current failing tests have no valid case reports.",
+                                    "artifact": f"{project}/docs/bugs/open",
+                                    "observed": {"run": data["run"], "count": len(nodes), "nodeids": nodes[:12]},
+                                    "next_action": "Use Guide_Doc/ut-results.md to publish or refresh a case for each failing test in the current run, then Check again."}
+                        if (not data["full_selection"]
                                 or data["missing_scenarios"] or data["unregistered_cases"] or data["problems"]):
                             raise ValueError("Review a full current DUT run, its registered native cases, every scenario and all classified failures")
                         if entry.get("run") != data["run"]:

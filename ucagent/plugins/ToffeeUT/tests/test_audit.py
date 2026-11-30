@@ -1,6 +1,7 @@
 """Audit and delivery contracts using explicit typed evidence fixtures, not RTL simulation."""
 
 from copy import deepcopy
+import json
 
 import pytest
 
@@ -143,12 +144,12 @@ def test_skeleton_assertions_and_parallel_role_layout_are_rejected(project):
 
 
 @pytest.mark.parametrize("before,after", [
-    ('"status": "INCOMPLETE"', '"status": "PASS"'),
+    ("(delivery-summary.json)", "(unrelated.json)"),
     ("Delivery status: INCOMPLETE", "Delivery status: FAIL"),
     ("Full selection: true", "Full selection: false"),
     ("| functional | 1 |", "| functional | 9 |"),
     ("not established by this run receipt", "proved by this run receipt"),
-    ("On response", "Before request"),
+    ("[C1](#case-1)", "[C1](#case-9)"),
 ])
 def test_current_summary_is_machine_derived_and_manual_status_changes_fail(project, synthetic_report_evidence, before, after):
     """The final gate verifies the entire generated block, not just its structured totals."""
@@ -176,9 +177,13 @@ def test_summary_preserves_user_bytes_and_raw_evidence_and_is_idempotent(project
     run = project / "ut_project/results/report-fixture"
     raw_files = {path.name: path.read_bytes() for path in run.glob("*.json")}
     data = summarize(project, "Block", "ut_project")
+    machine = path.with_name("delivery-summary.json")
+    first_json = machine.read_bytes()
+    assert json.loads(first_json) == data
     first = path.read_bytes()
     assert first.startswith(prefix) and first.endswith(suffix)
     assert summarize(project, "Block", "ut_project") == data and path.read_bytes() == first
+    assert machine.read_bytes() == first_json
     assert synthetic_report_evidence == raw
     assert {path.name: path.read_bytes() for path in run.glob("*.json")} == raw_files
     path.write_bytes(prefix)
@@ -186,23 +191,51 @@ def test_summary_preserves_user_bytes_and_raw_evidence_and_is_idempotent(project
     assert path.read_bytes().startswith(prefix)
 
 
-def test_summary_binds_phases_and_multiple_issues_without_changing_verdicts(project, synthetic_report_evidence, contract_writer):
-    """Current issue links and captured diagnostics stay separate from planned obligations."""
+@pytest.mark.parametrize("damage", ["missing", "malformed", "hidden_field", "json_type"])
+def test_final_requires_the_complete_current_machine_report(project, synthetic_report_evidence, damage):
+    """Tampering with fields absent from the README must fail, including bool/int substitutions."""
+    from toffee_ut.reports import machine_summary
+
+    data = summarize(project, "Block", "ut_project")
+    sidecar = project / "ut_project/docs/delivery-summary.json"
+    if damage == "missing":
+        sidecar.unlink()
+    elif damage == "malformed":
+        sidecar.write_bytes(b"{invalid JSON")
+    else:
+        if damage == "hidden_field":
+            data["contracts"]["requirements"]["R1"]["timing"] = "invented"
+        else:
+            data["full_selection"] = 1
+        sidecar.write_bytes(machine_summary(data))
+    result = audit_project(project, "Block", phase="final")
+    assert not result["ok"] and "delivery-summary.json" in result["error"] and "summary" in result["error"]
+    summarize(project, "Block", "ut_project")
+    assert audit_project(project, "Block", phase="final")["ok"]
+
+
+def test_summary_binds_phases_and_multiple_case_reports_without_changing_verdicts(project, synthetic_report_evidence, audit_case_writer):
+    """Current per-node issue links and captured diagnostics stay separate from planned obligations."""
     node, case = next(iter(synthetic_report_evidence["cases"]["cases"].items()))
     case.update(status="FAIL", roles=["random"], declared_native_seed=19)
     case["phases"]["call"].update(outcome="failed", failure="Actual captured failure | </details>")
-    for name in ("first", "second"):
-        contract_writer(project / f"ut_project/docs/bugs/open/{name}.md", {
-            "kind": "issue", "run": synthetic_report_evidence["record"]["run"], "nodeids": [node],
+    other = node + "[second]"
+    synthetic_report_evidence["cases"]["cases"][other] = deepcopy(case)
+    for index, failing in enumerate((node, other), 1):
+        audit_case_writer(project / f"ut_project/docs/bugs/open/BUG-001-CASE-{index:02d}-failure/report.md", {
+            "kind": "issue", "run": synthetic_report_evidence["record"]["run"], "nodeids": [failing],
             "classification": "unconfirmed", "evidence": "Review claim, not captured diagnostic",
             "next_action": "Review original capture"})
     data = summarize(project, "Block", "ut_project")
     assert data["status"] == "FAIL" and len(data["issues"]) == 2
-    assert data["case_counts"]["functional"] == {"total": 1, "outcomes": {"FAIL": 1}}
+    assert data["issue_problems"] == []
+    assert data["case_counts"]["functional"] == {"total": 2, "outcomes": {"FAIL": 2}}
     path = project / "ut_project/docs/README.md"
-    assert "Actual captured failure | &lt;/details&gt;" in path.read_text()
+    report = path.read_text()
+    assert "Actual captured failure &#124; &lt;/details&gt;" in report
+    assert "BUG / CASE" in report and "sharing a BUG number is not a root-cause" in report
     assert audit_project(project, "Block", phase="final")["ok"]
-    path.write_text(path.read_text().replace("Actual captured failure | &lt;/details&gt;", "Invented failure", 1))
+    path.write_text(report.replace("Actual captured failure &#124; &lt;/details&gt;", "Invented failure", 1))
     assert not audit_project(project, "Block", phase="final")["ok"]
 
 
@@ -240,7 +273,7 @@ def test_final_rejects_a_summary_of_previous_projection_inputs(project, syntheti
         plan["scenarios"][0]["completion"] = "Changed planned obligation, not actual completion"
         contract_writer(path, plan)
     else:
-        contract_writer(project / "ut_project/docs/bugs/open/review.md", {
+        contract_writer(project / "ut_project/docs/bugs/open/BUG-001-CASE-001-review.md", {
             "kind": "issue", "run": synthetic_report_evidence["record"]["run"],
             "nodeids": list(synthetic_report_evidence["cases"]["cases"]), "classification": "unconfirmed",
             "evidence": "New synthetic review claim", "next_action": "Review source"})
@@ -295,35 +328,35 @@ def test_unproved_scope_never_becomes_a_pass(project, checked_evidence, contract
     assert delivery_data(project, "Block", "ut_project")["status"] == "INCOMPLETE"
 
 
-def test_real_failures_remain_fail_and_require_current_open_triage(project, checked_evidence, contract_writer):
+def test_real_failures_remain_fail_and_require_current_open_triage(project, checked_evidence, audit_case_writer):
     """A raw RTL FAIL is preserved but cannot claim verified waveform root cause."""
     node, case = next(iter(checked_evidence["cases"]["cases"].items()))
     case["status"] = "FAIL"
     case["phases"]["call"]["outcome"] = "failed"
     assert not audit_project(project, "Block", phase="triage")["ok"]
-    issue = project / "ut_project/docs/bugs/open/mismatch.md"
-    contract_writer(issue, {"kind": "issue", "run": checked_evidence["record"]["run"], "nodeids": [node],
+    issue = project / "ut_project/docs/bugs/open/BUG-001-CASE-001-mismatch/report.md"
+    audit_case_writer(issue, {"kind": "issue", "run": checked_evidence["record"]["run"], "nodeids": [node],
                            "classification": "rtl", "requirement": "R1", "evidence": "Original assertion mismatch",
                            "next_action": "Keep the failing check and request a DUT fix"})
     assert "waveform_evidence" in audit_project(project, "Block", phase="triage")["error"]
     assert "waveform_evidence" in audit_project(project, "Block", phase="final")["error"]
-    contract_writer(issue, {"kind": "issue", "run": checked_evidence["record"]["run"], "nodeids": [node],
+    audit_case_writer(issue, {"kind": "issue", "run": checked_evidence["record"]["run"], "nodeids": [node],
                             "classification": "unconfirmed", "evidence": "Original assertion mismatch; native waveform has not been reviewed",
                             "next_action": "Acquire real waveform evidence and retest the confirmed contract"})
     summarize(project, "Block", "ut_project")
     assert audit_project(project, "Block", phase="final")["ok"]
-    closed = issue.parent.parent / "closed/mismatch.md"
-    closed.parent.mkdir()
-    issue.rename(closed)
+    closed = issue.parent.parent.with_name('closed') / issue.parent.name
+    closed.parent.mkdir(exist_ok=True)
+    issue.parent.rename(closed)
     assert not audit_project(project, "Block", phase="triage")["ok"]
 
 
-def test_verification_error_cannot_be_delivered_as_a_dut_bug(project, checked_evidence, contract_writer):
+def test_verification_error_cannot_be_delivered_as_a_dut_bug(project, checked_evidence, audit_case_writer):
     """Infrastructure classification is a repair obligation, not a hardware FAIL waiver."""
     node, case = next(iter(checked_evidence["cases"]["cases"].items()))
     case["status"] = "FAIL"
     case["phases"]["call"]["outcome"] = "failed"
-    contract_writer(project / "ut_project/docs/bugs/open/fixture.md", {
+    audit_case_writer(project / "ut_project/docs/bugs/open/BUG-001-CASE-001-fixture/report.md", {
         "kind": "issue", "run": checked_evidence["record"]["run"], "nodeids": [node],
         "classification": "verification", "evidence": "Checker decoded a field incorrectly",
         "next_action": "Fix decoder and retest both controls"})

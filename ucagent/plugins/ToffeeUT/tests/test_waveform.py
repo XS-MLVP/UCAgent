@@ -1,151 +1,36 @@
-"""Actual waveform decoding and controlled receipts; no RTL or demo DUT is built."""
+"""Replay physical synthetic traces through WaveInfo and evidence gates; no DUT is built."""
 
-import json
+from copy import deepcopy
 from pathlib import Path
-import shutil
-import subprocess
+import sys
 
 import pytest
+import yaml
 
 from toffee_ut.audit import audit_project, read_spec, summarize
+from toffee_ut.case_pack import export_case
 from toffee_ut.paths import digest, source_identity, write_json
 from toffee_ut.runner import _signature, current_run, run_tests
-from toffee_ut.waveform import WaveArgs, WaveInfo, inspect_waveform
+from toffee_ut.waveform import WaveArgs, WaveInfo, inspect_waveform, validate_waveform_evidence
 from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.util.config import Config
 
 
-VCD = """$timescale 1ns $end
-$scope module TOP $end
-$var wire 1 ! clk $end
-$var wire 1 \" request $end
-$var wire 4 # response [3:0] $end
-$upscope $end
-$enddefinitions $end
-#0
-0!
-0\"
-b0000 #
-#5
-1!
-1\"
-b10xz #
-#10
-0!
-#15
-1!
-b0011 #
-#20
-0!
-"""
-
-
-@pytest.fixture(params=["vcd", "fst"])
-def waveform_input(project, checked_evidence, monkeypatch, request):
-    """Attach known physical VCD bytes to a controlled audit input, not a real DUT claim."""
+@pytest.fixture
+def waveform_input(project, checked_evidence, attach_wave, monkeypatch, request):
+    """Sign a temporary two-case run: both files exist but each belongs to one node."""
     data = checked_evidence
     root = project / "ut_project"
-    relative = data["record"]["run"] + "/waveforms/test.vcd"
-    path = root / relative
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(VCD)
-    if request.param == "fst":
-        converter = shutil.which("vcd2fst")
-        if converter is None:
-            pytest.skip("FST decoder test requires vcd2fst; no RTL is compiled")
-        target = path.with_suffix(".fst")
-        subprocess.run([converter, str(path), str(target)], check=True, capture_output=True)
-        path = target
-        relative = path.relative_to(root).as_posix()
     node, case = next(iter(data["cases"]["cases"].items()))
+    other = node + "[other]"
+    data["cases"]["cases"][other] = deepcopy(case)
     case["status"] = "FAIL"
     case["phases"]["call"]["outcome"] = "failed"
-    case["waveforms"] = [{"path": relative, "native_dut": case["native_duts"][0]}]
-    data["record"]["waveforms"] = {relative: digest(path)}
-    _signature(project, {"fixture": "decoder-only"}, create=True)
-    monkeypatch.setattr("toffee_ut.waveform.current_run", lambda workspace, project: data)
-    monkeypatch.setattr("toffee_ut.stage_audit.current_run", lambda workspace, project: data)
-    args = WaveArgs(test_case_name=node, signal_groups={"clocks": ["TOP.clk"],
-        "inputs": ["TOP.request"], "outputs": ["TOP.response"]}, begin_time=4, end_time=16)
-    return data, args, path
-
-
-def test_real_reader_preserves_unknowns_and_signed_analysis_unblocks_rtl(project, waveform_input, contract_writer):
-    """A valid per-node observation enables real evidence checking instead of a blanket ban."""
-    data, args, path = waveform_input
-    original_wave = path.read_bytes()
-    catalog = inspect_waveform(project, "ut_project", "Block", WaveArgs(test_case_name=args.test_case_name))
-    assert catalog["ok"] and catalog["total"] == 3 and "receipt" not in catalog
-    result = inspect_waveform(project, "ut_project", "Block", args)
-    event = next(row for row in result["timeline"] if row["time"] == 5)
-    assert event["values"]["TOP.response"] == "10xz"
-    reference = {"nodeid": args.test_case_name, "receipt": result["receipt"], "at_time": 5,
-                 "analysis": "Decoder fixture shows actual request=1 and response=10xz; unit test is not hardware verification"}
-    issue = project / "ut_project/docs/bugs/open/mismatch.md"
-    contract_writer(issue, {"kind": "issue", "run": data["record"]["run"], "nodeids": [args.test_case_name],
-        "classification": "rtl", "requirement": "R1", "evidence": "Controlled audit FAIL", "next_action": "Inspect actual DUT separately",
-        "waveform_evidence": [reference]})
-    assert audit_project(project, "Block", phase="triage")["ok"]
-    assert summarize(project, "Block", "ut_project")["status"] == "FAIL"
-    assert audit_project(project, "Block", phase="final")["ok"]
-    path.unlink()
-    assert audit_project(project, "Block", phase="final")["ok"]
-    path.write_bytes(original_wave)
-    static = project / "ut_project/docs/reviews/Block-static-review.md"
-    review = read_spec(static, "static_review", "Block")
-    review["candidates"] = [{"id": "candidate", "source": "inputs/Block.sv", "line": 1,
-        "hypothesis": "Controlled audit candidate", "status": "rtl", "evidence": "Controlled audit FAIL",
-        "requirement": "R1", "run": data["record"]["run"], "nodeids": [args.test_case_name],
-        "waveform_evidence": [reference]}]
-    contract_writer(static, review)
-    assert audit_project(project, "Block", phase="static_validation")["ok"]
-    receipt = project / "ut_project" / result["receipt"]
-    original = receipt.read_text()
-    modified = json.loads(original)
-    modified["timeline"][0]["values"]["TOP.response"] = "1111"
-    receipt.write_text(json.dumps(modified))
-    assert not audit_project(project, "Block", phase="triage")["ok"]
-    receipt.write_text(original)
-    for change in ({"at_time": 999}, {"nodeid": "another::case"}, {"analysis": ""}):
-        value = read_spec(issue, "issue")
-        value["waveform_evidence"] = [{**reference, **change}]
-        contract_writer(issue, value)
-        assert not audit_project(project, "Block", phase="triage")["ok"]
-    assert path.read_bytes() == original_wave
-
-
-@pytest.mark.parametrize("change", [{"begin_time": None}, {"end_time": 100},
-                                   {"test_case_name": "unknown"}, {"waveform": "../outside.vcd"}])
-def test_missing_or_wrong_context_never_creates_waveform_receipt(project, waveform_input, change):
-    """Unknown nodes and unsupported windows fail without inventing observations."""
-    _, args, _ = waveform_input
-    with pytest.raises(ValueError):
-        inspect_waveform(project, "ut_project", "Block", WaveArgs(**{**args.model_dump(), **change}))
-    assert not (project / "ut_project/results/waveform-evidence").exists()
-
-
-def test_waveform_tool_schema_permissions_and_run_identity(project, waveform_input):
-    """MCP and local calls share one schema, policy and signed-run association."""
-    data, args, _ = waveform_input
-    cfg = Config({"write_dirs": [], "un_write_dirs": []})
-    tool = WaveInfo(workspace=str(project), project="ut_project", dut="Block", cfg=cfg)
-    assert to_mcp_tool(tool).parameters["additionalProperties"] is False
-    assert not tool._run(**args.model_dump())["ok"]
-    cfg.set_value("write_dirs", ["ut_project/results"])
-    result = tool._run(**args.model_dump())
-    assert result["ok"]
-    data["record"]["dut"] = "Other"
-    assert not tool._run(**args.model_dump())["ok"]
-
-
-def test_waveinfo_archive_is_current_and_does_not_move_latest(project, waveform_input):
-    data, args, selected = waveform_input
-    root = project / "ut_project"
-    run = data["record"]["run"]
-    folder = root / run
-    node = args.test_case_name
-    cases = {**data["cases"], "collection": [node], "errors": [], "collect_only": False,
-             "exitstatus": 1, "counts": {"FAIL": 1}, "deselected": []}
+    sample = attach_wave(node, "test." + getattr(request, "param", "vcd"))
+    attach_wave(other, "other.vcd")
+    folder = root / data["record"]["run"]
+    cases = {**data["cases"], "rootdir": str(root), "collection": [node, other], "errors": [], "collect_only": False,
+             "exitstatus": 1, "counts": {"FAIL": 1, "PASS": 1}, "deselected": []}
     manifest = {**data["manifest"], "state": "committed", "coverage_complete": True,
                 "tests": cases["counts"], "pytest_exitstatus": 1}
     for artifact in manifest["artifacts"]:
@@ -155,27 +40,314 @@ def test_waveinfo_archive_is_current_and_does_not_move_latest(project, waveform_
     write_json(folder / "cases.json", cases)
     write_json(folder / "manifest.json", manifest)
     identity = source_identity(root, project)
-    record = {**data["record"], "files": {"cases.json": digest(folder / "cases.json"),
-              "manifest.json": digest(folder / "manifest.json")}, "extra_inputs": [],
-              "source_before": identity, "source_after": identity, "returncode": 1}
-    record.pop("signature")
-    record["signature"] = _signature(project, record)
-    receipt = folder / "receipt.json"
-    write_json(receipt, record)
+    record = {**data["record"], "files": {p.relative_to(folder).as_posix(): digest(p) for p in folder.rglob('*')
+                                          if p.is_file() and p.relative_to(root).as_posix() not in data['record']['waveforms']},
+              "extra_inputs": [], "source_before": identity, "source_after": identity, "returncode": 1}
+    del record["signature"]
+    record["signature"] = _signature(project, record, create=True)
+    write_json(folder / "receipt.json", record)
+    write_json(root / "results/latest.json", record)
+    monkeypatch.setattr("toffee_ut.audit.current_run", current_run)
+    return current_run(project, "ut_project"), sample
+
+
+@pytest.mark.parametrize("waveform_input", ["vcd", "fst"], indirect=True)
+def test_verified_observation_requires_original_wave_at_every_gate(project, waveform_input, contract_writer, reader_report):
+    """Static review, triage and final delivery rely on actual samples, including after an earlier success."""
+    data, reference = waveform_input
+    node = reference["nodeid"]
+    path = project / "ut_project" / reference["waveform"]
+    issue = 'docs/bugs/open/BUG-001-CASE-001-mismatch/report.md'
+    result = export_case(project, 'ut_project', 'Block', issue, case_markdown(reader_report, {
+        "kind": "issue", "run": data["record"]["run"], "nodeids": [node],
+        "classification": "rtl", "requirement": "R1", "evidence": "Controlled audit FAIL", "next_action": "Inspect actual DUT separately",
+        "waveform_evidence": [reference]}))
+    assert result['ok']
+    static = project / "ut_project/docs/reviews/Block-static-review.md"
+    review = read_spec(static, "static_review", "Block")
+    review["candidates"] = [{"id": "candidate", "source": "inputs/Block.sv", "line": 1,
+        "hypothesis": "Controlled audit candidate", "status": "rtl", "evidence": "Controlled audit FAIL",
+        "requirement": "R1", "run": data["record"]["run"], "nodeids": [node],
+        "waveform_evidence": [reference]}]
+    contract_writer(static, review)
+    assert audit_project(project, "Block", phase="static_validation")["ok"]
+    assert audit_project(project, "Block", phase="triage")["ok"]
+    assert summarize(project, "Block", "ut_project")["status"] == "FAIL"
+    assert audit_project(project, "Block", phase="final")["ok"]
+    path.unlink()
+    for phase in ("triage", "static_validation", "final"):
+        result = audit_project(project, "Block", phase=phase)
+        assert not result["ok"], (phase, result)
+
+
+@pytest.mark.parametrize("change", [{"begin_time": None}, {"end_time": 22}, {"end_time": 4},
+                                   {"test_case_name": "unknown"}, {"waveform": "../outside.vcd"},
+                                   {"signal_groups": {"inputs": ["TOP.missing"], "outputs": ["TOP.response"]}}])
+def test_wrong_context_cannot_produce_observations(project, waveform_input, change):
+    """Unknown signals or nodes and unsupported windows fail without inventing observations."""
+    _, sample = waveform_input
+    args = {"test_case_name": sample["nodeid"], "signal_groups": sample["signal_groups"], "begin_time": 4, "end_time": 16}
+    tool = WaveInfo(workspace=str(project), project="ut_project", dut="Block", cfg=Config({"write_dirs": []}))
+    assert not tool._run(**{**args, **change})["ok"]
+
+
+@pytest.mark.parametrize("at,request_bit,response", [(0, "0", "0000"), (9, "1", "10xz"), (20, "1", "0011")])
+def test_exact_samples_at_first_held_and_last_time(project, waveform_input, at, request_bit, response):
+    """A sample includes held values, the exact binary width, and both endpoint timestamps."""
+    checked, sample = waveform_input
+    groups = {"inputs": ["TOP.request"], "outputs": ["TOP.response"]}
+    values = {"TOP.request": request_bit, "TOP.response": response}
+    args = WaveArgs(test_case_name=sample["nodeid"], signal_groups=groups, begin_time=at, end_time=at + 1)
+    assert inspect_waveform(project, "ut_project", "Block", args)["timeline"] == [{"time": at, "values": values}]
+    validate_waveform_evidence(project, "ut_project", "Block", checked, [sample["nodeid"]],
+                               [{**sample, "signal_groups": groups, "at_time": at, "values": values}])
+
+
+@pytest.fixture
+def reader_report():
+    """Use the documented complete reader example when exercising synthetic export bindings."""
+    guide = Path(__file__).parents[1] / 'src/toffee_ut/Guide_Doc/ut-results.md'
+    return guide.read_text().split('````markdown\n', 1)[1].split('## 机器关联', 1)[0]
+
+
+def case_markdown(prose, issue):
+    """Build the public tool's complete proposal, without creating a maintained draft file."""
+    return prose.rstrip() + '\n\n## 机器关联\n\n```yaml\n' + yaml.safe_dump(issue, sort_keys=False) + '```\n'
+
+
+def test_export_design_case_verifies_original_and_preserves_existing_pack(project, waveform_input, reader_report):
+    """The maintained report and trace stand alone, without another reader copy."""
+    from toffee_ut.tools import UTProject
+    checked, sample = waveform_input
+    root = project / 'ut_project'
+    relative = 'docs/bugs/open/BUG-001-CASE-001-mismatch/report.md'
+    report = root / relative
+    issue = dict(kind='issue', run=checked['record']['run'], nodeids=[sample['nodeid']],
+                 classification='rtl', requirement='R1', waveform_evidence=[sample],
+                 evidence='Mismatch during request', next_action='Check the output')
+    markdown = case_markdown(reader_report + 'First mismatch on request. `docs/spec/design/Block.md`。', issue)
+    wave = root / sample['waveform']
+    kwargs = dict(workspace=str(project), dut='Block', project='ut_project')
+    args = dict(action='export_case', report=relative, markdown=markdown)
+    for protected in ('ut_project/docs/bugs/open', 'ut_project/results/case-reviews',
+                      'ut_project/docs/bugs/open/*/original.log'):
+        denied = UTProject(**kwargs, cfg=Config({'write_dirs': ['ut_project'], 'un_write_dirs': [protected]}))
+        assert not denied.invoke(args)['ok'] and not report.parent.exists()
+        assert not (root / 'results/case-reviews').exists()
+    tool = UTProject(**kwargs, cfg=Config({'write_dirs':['ut_project/docs/bugs/open', 'ut_project/results/case-reviews']}))
+    for link in ('../other/original.log', '%2e%2e/waveform.vcd', 'unshipped.log'):
+        bad = {**args, 'markdown': case_markdown(reader_report + f'\n\n[无关材料]({link})', issue)}
+        result = tool.invoke(bad)
+        assert not result['ok'] and 'not in this CASE' in result['error']
+        assert not report.parent.exists()
+    result = tool.invoke(args)
+    assert result['ok'], result
+    dest = Path(result['directory'])
+    assert dest == report.parent and result['report'] == relative and not (root / 'docs/case-packs').exists()
+    assert {p.name for p in dest.iterdir()} == {'report.md', 'waveform.vcd', 'original.log'}
+    assert (dest/'waveform.vcd').read_bytes() == wave.read_bytes()
+    text = (dest/'report.md').read_text()
+    assert '[打开 waveform.vcd](waveform.vcd)' in text and '时间戳 **5**' in text and sample['nodeid'] in text
+    assert 'First mismatch' in text and '```yaml' not in text and '## 机器关联' not in text
+    assert 'spec/design/Block.md' in text
+    assert tool.invoke(args) == result and tool.invoke(dict(action='export_case', report=relative)) == result
+    receipt = root / 'results/case-reviews' / dest.name / 'original.json'
+    assert receipt.is_file()
+    assert not tool.invoke({**args, 'markdown': markdown + '\nEdited'})['ok'] and report.read_text() == text
+    (dest / 'fix.md').write_text('Unaccepted claim')
+    assert not tool.invoke(args)['ok']
+    (dest / 'fix.md').unlink()
+    (dest/'report.md').write_text('Reviewer notes')
+    assert not tool.invoke(args)['ok'] and (dest/'report.md').read_text() == 'Reviewer notes'
+    report.write_text(text)
+    wave.unlink()
+    assert tool.invoke(dict(action='export_case', report=relative)) == result
+
+
+def test_export_unconfirmed_reports_missing_wave_and_refuses_pass(project, waveform_input, reader_report):
+    """A missing trace is a visible limitation; another node or a PASS cannot stand in."""
+    checked, sample = waveform_input
+    root = project/'ut_project'
+    report = 'docs/bugs/open/BUG-01-CASE-02-mismatch/report.md'
+    issue = dict(kind='issue', run=checked['record']['run'], nodeids=[sample['nodeid']], classification='unconfirmed',
+                 evidence='Original comparison did not match', next_action='Recover the optional waveform')
+    (root/sample['waveform']).unlink()
+    result = export_case(project, 'ut_project', 'Block', report, case_markdown(reader_report, issue))
+    assert result['waveforms'] == [] and '文件缺失' in (Path(result['directory'])/'report.md').read_text()
+    issue['nodeids'] = [sample['nodeid']+'[other]']
+    with pytest.raises(ValueError, match='No signed failure'):
+        export_case(project, 'ut_project', 'Block', 'docs/bugs/open/BUG-01-CASE-03-passed/report.md',
+                    case_markdown(reader_report, issue))
+
+
+@pytest.mark.parametrize('old,new', [('## 9. 根因分析', '## 原因是什么？'),
+                                      ('## 5. 当前 RTL 行为', '## 6. 缺陷触发过程'),
+                                      ('| 直接错误 |', '| 其他说明 |'),
+                                      ('**报告状态**：', '**备注**：')])
+def test_case_export_rejects_incomplete_reader_contract(reader_report, old, new):
+    """Out-of-order sections, missing required summary fields and invalid front matter block publication."""
+    from toffee_ut.case_pack import validate_reader_layout
+    with pytest.raises(ValueError, match='template'):
+        validate_reader_layout(reader_report.strip().replace(old, new))
+
+
+@pytest.mark.parametrize("change", [
+    {"nodeid": "unknown::node"}, {"waveform": "results/unit-audit-only/waveforms/other.vcd"},
+    {"waveform": "../outside.vcd"}, {"at_time": 15}, {"at_time": 21}, {"at_time": -1}, {"at_time": True},
+    {"at_time": "5"}, {"analysis": "  "}, {"unexpected": 0}, {"receipt": "extra-field"},
+    {"signal_groups": {"inputs": ["TOP.request", "TOP.request"], "outputs": ["TOP.response"], "clocks": ["TOP.clk"]}},
+    {"signal_groups": {"inputs": ["TOP.request", "TOP.clk"], "outputs": ["TOP.response"], "clocks": ["TOP.clk"]}},
+    {"signal_groups": {"inputs": [], "outputs": ["TOP.response"], "clocks": ["TOP.clk", "TOP.request"]}},
+    {"signal_groups": {"inputs": ["TOP.request"], "outputs": ["TOP.response"], "other": ["TOP.clk"]}},
+    {"values": {"TOP.clk": "1", "TOP.request": "1", "TOP.response": "10zx"}},
+    {"values": {"TOP.clk": "1", "TOP.request": "1", "TOP.response": "10xz", "extra": "0"}},
+    {"values": {"TOP.clk": "1", "TOP.request": "1"}},
+    {"values": {"TOP.clk": 1, "TOP.request": "1", "TOP.response": "10xz"}},
+    {"values": {"TOP.clk": "1", "TOP.request": "1", "TOP.response": "X"}},
+    {"values": {"TOP.clk": "1", "TOP.request": "1", "TOP.response": "10XZ"}},
+    {"values": {"TOP.clk": "1", "TOP.request": "1", "TOP.response": "010xz"}},
+], ids=["unknown-node", "other-case-file", "outside-path", "other-event", "past-end", "before-start", "bool-time",
+        "string-time", "blank-analysis", "extra-field", "extra-receipt", "duplicate-in-role", "duplicate-across-roles",
+        "empty-inputs", "unknown-role", "xz-swapped", "extra-signal", "missing-value", "numeric-value", "invalid-value",
+        "uppercase", "wrong-width"])
+def test_invalid_observations_fail_direct_replay(project, waveform_input, change):
+    """A signed run does not validate a claim with wrong provenance, schema, time or bits."""
+    checked, sample = waveform_input
+    with pytest.raises(ValueError):
+        validate_waveform_evidence(project, "ut_project", "Block", checked, [sample["nodeid"]], [{**sample, **change}])
+
+
+def test_duplicate_node_cannot_stand_in_for_another(project, waveform_input):
+    """Every requested node must have its own observation even when the entry count matches."""
+    checked, sample = waveform_input
+    with pytest.raises(ValueError):
+        validate_waveform_evidence(project, "ut_project", "Block", checked, list(checked["cases"]["cases"]), [sample, sample])
+
+
+def test_changed_waveform_hash_invalidates_even_an_identical_observation(project, waveform_input):
+    """Keeping all signal values intact cannot substitute for the exact signed bytes."""
+    checked, sample = waveform_input
+    path = project / "ut_project" / sample["waveform"]
+    path.write_bytes(path.read_bytes() + b"\n")
+    with pytest.raises(ValueError):
+        validate_waveform_evidence(project, "ut_project", "Block", checked, [sample["nodeid"]], [sample])
+
+
+@pytest.mark.parametrize("trace", ["", "not a waveform\n"])
+def test_unreadable_wave_cannot_produce_a_sample(project, checked_evidence, attach_wave, monkeypatch, trace):
+    """A matching file identity alone cannot turn empty or malformed bytes into observations."""
+    node = next(iter(checked_evidence["cases"]["cases"]))
+    sample = attach_wave(node, trace=trace)
+    monkeypatch.setattr("toffee_ut.waveform.current_run", lambda *args: checked_evidence)
+    tool = WaveInfo(workspace=str(project), project="ut_project", dut="Block", cfg=Config({"write_dirs": []}))
+    result = tool._run(test_case_name=node, signal_groups=sample["signal_groups"], begin_time=4, end_time=6)
+    assert not result["ok"] and result["next_action"] and "timeline" not in result
+
+
+@pytest.mark.parametrize("filename", ["quiet.vcd", "quiet.fst"])
+def test_nonzero_start_and_quiet_tail_are_part_of_the_recording(project, checked_evidence, attach_wave, monkeypatch, filename):
+    """Recorded timestamps bound the window even when no selected signal changes at its end."""
+    node = next(iter(checked_evidence["cases"]["cases"]))
+    attach_wave(node, filename, trace='''$timescale 1ns $end
+$scope module TOP $end
+$var wire 1 ! request $end
+$var wire 4 # response [3:0] $end
+$upscope $end
+$enddefinitions $end
+#7
+0!
+b0000 #
+#10
+1!
+b0011 #
+#20
+''')
+    monkeypatch.setattr("toffee_ut.waveform.current_run", lambda *args: checked_evidence)
+    tool = WaveInfo(workspace=str(project), project="ut_project", dut="Block", cfg=Config({"write_dirs": []}))
+    catalog = tool.invoke({"test_case_name": node})
+    assert (catalog["begin_time"], catalog["end_time"]) == (7, 20)
+    groups = {"inputs": ["TOP.request"], "outputs": ["TOP.response"]}
+    args = {"test_case_name": node, "signal_groups": groups, "begin_time": 20, "end_time": 21}
+    assert tool.invoke(args)["timeline"] == [{"time": 20, "values": {"TOP.request": "1", "TOP.response": "0011"}}]
+    assert not tool.invoke({**args, "begin_time": 6})["ok"]
+
+
+def test_waveinfo_runtime_unavailable(project, waveform_input, monkeypatch):
+    """A missing reader returns a task-level recovery action instead of a fabricated sample."""
+    _, sample = waveform_input
+    monkeypatch.setitem(sys.modules, "pywellen", None)
+    tool = WaveInfo(workspace=str(project), project="ut_project", dut="Block", cfg=Config({"write_dirs": []}))
+    result = tool.invoke({"test_case_name": sample["nodeid"]})
+    assert not result["ok"] and result["error_code"] == "UT_WAVEFORM_UNAVAILABLE" and result["next_action"]
+    assert "pywellen" not in str(result)
+
+
+@pytest.mark.parametrize("waveform_input", ["vcd", "fst"], indirect=True)
+def test_repeated_local_queries_on_read_only_workspace(project, waveform_input, monkeypatch):
+    """Catalog and half-open timeline stay deterministic without any writable directory."""
+    _, sample = waveform_input
+    cfg = Config({"write_dirs": [], "un_write_dirs": ["ut_project"]})
+    tool = WaveInfo(workspace=str(project), project="ut_project", dut="Block", cfg=cfg)
+    assert to_mcp_tool(tool).parameters["additionalProperties"] is False
+    monkeypatch.setitem(sys.modules, "wavekit", None)
+    monkeypatch.chdir(project)
+    paths = [project, *project.rglob("*")]
+    modes = {p: p.stat().st_mode for p in paths}
+    try:
+        for p, mode in modes.items():
+            p.chmod(mode & ~0o222)
+        before = {p: (p.stat().st_mtime_ns, digest(p) if p.is_file() else None) for p in paths}
+        for _ in range(2):
+            catalog = tool.invoke({"test_case_name": sample["nodeid"], "signal_query": "TOP.re*",
+                                   "signal_offset": 1, "signal_limit": 1})
+            assert catalog["ok"] and catalog["total"] == 2 and "receipt" not in catalog, catalog
+            assert catalog["signals"] == [{"name": "TOP.response", "width": 4}]
+            assert (catalog["begin_time"], catalog["end_time"]) == (0, 20)
+            result = tool.invoke({"test_case_name": sample["nodeid"], "signal_groups": sample["signal_groups"],
+                                  "begin_time": 4, "end_time": 15})
+            assert result["ok"] and "receipt" not in result and result["waveform"] == sample["waveform"], result
+            assert result["timeline"] == [
+                {"time": 4, "values": {"TOP.clk": "0", "TOP.request": "0", "TOP.response": "0000"}},
+                {"time": 5, "values": sample["values"]},
+                {"time": 10, "values": {**sample["values"], "TOP.clk": "0"}}]
+        after = {p: (p.stat().st_mtime_ns, digest(p) if p.is_file() else None) for p in [project, *project.rglob("*")]}
+        assert before == after
+    finally:
+        for p, mode in modes.items():
+            p.chmod(mode)
+
+
+def test_waveinfo_archive_is_current_and_does_not_move_latest(project, waveform_input):
+    """An explicit signed archive is inspected in place and stale inputs cannot reuse it."""
+    data, sample = waveform_input
+    root = project / "ut_project"
+    run = data["record"]["run"]
     latest = root / "results/latest.json"
     write_json(latest, {"run": "results/another-selection"})
-    before = digest(latest), digest(receipt), digest(selected)
+    before = digest(latest)
     tool = WaveInfo(workspace=str(project), project="ut_project", dut="Block",
-                    cfg=Config({"write_dirs": ["ut_project/results"], "un_write_dirs": []}))
-    response = tool._run(**{**args.model_dump(), "run": run})
-    assert response["ok"] and response["run"] == run and response["run_signature"] == record["signature"]
-    evidence = root / response["receipt"]
-    assert evidence.is_file() and (digest(latest), digest(receipt), digest(selected)) == before
-
+                    cfg=Config({"write_dirs": [], "un_write_dirs": []}))
+    args = {"test_case_name": sample["nodeid"], "signal_groups": sample["signal_groups"],
+            "run": run, "begin_time": 5, "end_time": 6}
+    response = tool.invoke(args)
+    assert response["ok"] and response["run"] == run and digest(latest) == before, response
+    assert response["timeline"] == [{"time": 5, "values": sample["values"]}]
     (root / "pytest.ini").write_text("[pytest]\n# input changed since this run\n")
-    stale = tool._run(**{**args.model_dump(), "run": run})
+    stale = tool.invoke(args)
     assert not stale["ok"] and "stale" in stale["error"]
-    assert list(evidence.parent.iterdir()) == [evidence]
+    assert digest(latest) == before
+
+
+def test_catalog_rejects_wrong_dut_and_modified_run_signature(project, waveform_input):
+    """Having a readable trace and a valid node name cannot authorize another DUT or forged run."""
+    checked, sample = waveform_input
+    query = {"test_case_name": sample["nodeid"]}
+    tool = WaveInfo(workspace=str(project), project="ut_project", dut="Other", cfg=Config({"write_dirs": []}))
+    assert not tool.invoke(query)["ok"]
+    latest = project / "ut_project/results/latest.json"
+    write_json(latest, {**checked["record"], "seed": checked["record"]["seed"] + 1})
+    tool = WaveInfo(workspace=str(project), project="ut_project", dut="Block", cfg=Config({"write_dirs": []}))
+    assert not tool.invoke(query)["ok"]
 
 
 @pytest.mark.parametrize("workers", [1, 2])
