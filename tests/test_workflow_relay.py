@@ -25,7 +25,7 @@ def relay_request(tmp_path, *, backend="langchain", goal="increment the supplied
     config = tmp_path / "launch.yaml"
     config.write_text("{}\n")
     overrides = {"backend.key_name": backend, "runtime_options.workflow_handoff_enabled": True,
-        "runtime_options.agent_mode": "multi", "agent_run.role": "super",
+        "runtime_options.agent_mode": "multi", "agent_run.role": "super", "multi_agent.max_workers": 1,
         "langfuse.enable": False, "workflow_handoff": {
             "goal": goal, "chain_root": str(tmp_path / "chain"),
             "plugin_selectors": [str(PLUGINS / "relay_sink")],
@@ -36,7 +36,7 @@ def relay_request(tmp_path, *, backend="langchain", goal="increment the supplied
         executable = tmp_path / "fixture-cli"
         executable.write_text(f"#!{sys.executable}\nimport runpy\nrunpy.run_path({str(helper)!r}, run_name='__main__')\n")
         executable.chmod(0o700)
-        overrides["backend.client_relay"] = {"clss": "ucagent.core.backends.cmdline.SessionCommandBackend", "args": {
+        overrides["backend.client_relay"] = {"clss": "ucagent.core.backends.cmdline.UCAgentCmdLineBackend", "args": {
             "argv": [str(executable), "--dialect-simple", "--relay-fixture"],
             "resume_args": ["--resume-id", "{{ session_id }}"],
             "output": {"format": "jsonl", "events": [

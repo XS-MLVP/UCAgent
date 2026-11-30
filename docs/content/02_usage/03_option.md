@@ -55,7 +55,7 @@ ucagent <workspace> <dut_name> [options]
 | --loop               | -l   | flag                       | 关闭     | 初始化时提交自动执行循环（可配合 --loop-msg） |
 | --loop-msg           |      | str                        | 空       | 进入循环时注入的首条消息                                      |
 | --agent-mode | | single / multi | 未指定 | 选择单 Agent 或 Global→Super→Sub 三层模式；覆盖配置。详见[多 Agent](11_multi_agent.md)与 [Global Agent](13_global_agent.md) |
-| --max-subagents | | int | 未指定 | 每个 Super 的 Sub 并发上限，范围 1—128 |
+| --max-subagents | | int | 未指定 | 每个 Super 的 Sub 并发上限，范围 0—128 |
 | --backend               |      | str                        | 无         | 指定后端（覆盖配置文件设置）                                    |
 | --icmd               |      | str（可多次）              | []       | 启动时执行的初始命令，可多次使用                              |
 | --exit-on-completion | -eoc | flag                       | 关闭     | 在当前模式的任务收尾条件满足后自动退出；multi 条件见 [Global Agent](13_global_agent.md) |
@@ -192,8 +192,8 @@ UCAgent 支持通过环境变量配置各类参数。环境变量用于覆盖内
 | `OPENAI_MODEL` | OpenAI 对话模型名称 | 无（需配置） |
 | `OPENAI_API_KEY` | OpenAI API 密钥 | 无（需配置） |
 | `OPENAI_API_BASE` | OpenAI API 基础 URL | 无（需配置） |
-| `OPENAI_CONTEXT_SIZE` | 命令行后端所用模型的上下文窗口大小（token 数），渲染进各后端的上下文窗口配置；未设置时使用后端默认值 | 未设置 |
-| `OPENAI_OUTPUT_SIZE` | 命令行后端所用模型的单次响应输出上限（token 数），仅 opencode/kilo 后端在已声明上下文窗口时生效 | 未设置 |
+| `OPENAI_CONTEXT_SIZE` | 支持此选项的命令行客户端的上下文窗口大小（token 数），也是 LangChain 摘要的默认触发阈值 | 命令行客户端默认值，LangChain 为 `204800` |
+| `OPENAI_OUTPUT_SIZE` | 模型单次响应的输出上限（token 数） | 未设置 |
 | `OPENAI_API_MODE` | LangChain 后端使用的 OpenAI API 模式：`auto`、`responses` 或 `chat_completions` | `auto` |
 | `OPENAI_RESPONSES_PROBE_TIMEOUT` | 首次模型工作前 Responses API 能力探测超时秒数，必须为正数 | `10` |
 | `OPENAI_REASONING_EFFORT` | LangChain 后端的思考程度；按当前 OpenAI 或兼容模型服务支持的字符串原样传递 | `xhigh` |

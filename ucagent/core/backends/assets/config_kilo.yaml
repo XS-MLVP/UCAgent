@@ -1,0 +1,19 @@
+executable: kilo
+argv: ["{{ executable }}", --pure]
+new_args: [run, --format, json, --agent, "{{ server_name }}"]
+resume_args: [run, --format, json, --agent, "{{ server_name }}", --session, "{{ session_id }}"]
+inspect: ["{{ executable }}", --pure, debug, config]
+validate:
+  argv: ["{{ executable }}", --pure, debug, config]
+  expect: "result.get('mcp', {}) | dictsort | selectattr('1.enabled', 'equalto', true) | map(attribute='0') | list == [server_name]"
+env:
+  KILO_CONFIG: "{{ session_dir }}/kilo.json"
+output:
+  format: jsonl
+  events:
+    - {match: {type: step_start}, session: sessionID}
+    - {match: {type: text}, session: sessionID, text: part.text}
+    - {match: {type: step_finish, part.reason: stop}, done: true}
+    - {match: {type: error}, error: error.data.message}
+files:
+  kilo.json: "{% include 'templates/kilo.json.j2' %}"

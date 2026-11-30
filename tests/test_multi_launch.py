@@ -12,6 +12,7 @@ from ucagent.interfaces.cli.options import parse_launch_options
 from ucagent.launcher.plan import LaunchRequest
 from ucagent.launcher.preparation import prepare_launch
 from ucagent.core.multi_agent.mode import agent_role
+from ucagent.core.multi_agent.super_agent.contracts import load_settings
 from ucagent.core.multi_agent.global_agent.session_contracts import load_global_settings, SuperSpec
 from ucagent.interfaces.server.super_launcher import SubprocessSuperLauncher
 
@@ -46,10 +47,12 @@ def test_idle_multi_has_global_only_and_no_business_resources(tmp_path, source):
 
 def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     """Preserve explicit task constraints while launching a non-recursive Super."""
-    launch = request(tmp_path, "Adder", "--agent-mode", "multi", "--backend", "codex",
+    example = yaml.safe_load((ROOT / "docs/examples/multi-agent.yaml").read_text())
+    launch = request(tmp_path, "Adder",
                      "--plugin-workflow", "unittest:unittest", "--max-subagents", "3",
                      "--loop-msg", "Keep exact instruction", "--output", "verification",
-                     "--override", "multi_agent.limits.worker_tool_calls=17", "--no-use-skill")
+                     "--override", "multi_agent.limits.worker_tool_calls=17", "--no-use-skill",
+                     config=example)
     prepared, plan, _ = prepare_launch(launch)
     assert prepared.initial_workflow == "unittest:unittest"
     assert launch.initial_instruction == "Keep exact instruction"
@@ -57,7 +60,8 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     settings = load_global_settings(prepared.cfg)
     assert settings.launch_profiles["standard"].backend == "codex"
     assert settings.launch_profiles["standard"].max_subagents == 3
-    assert prepared.output == "mission" and "mcp" in plan.services
+    assert plan.backend == "opencode"
+    assert prepared.output == "mission" and "mcp" not in plan.services
     child = tmp_path / "child"
     child.mkdir()
     launcher = SubprocessSuperLauncher(settings, tmp_path, tmp_path, config_file=str(tmp_path / "launch.yaml"))
@@ -73,6 +77,8 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     assert child_prepared.plugin_workflow == "unittest:unittest" and child_prepared.dut_name == "Adder"
     assert child_prepared.output == "verification"
     assert child_prepared.cfg.get_value("multi_agent.max_workers") == 3
+    assert child_plan.backend == "codex"
+    assert load_settings(child_prepared.cfg, child).roles["worker"].backend == "langchain"
     assert child_prepared.cfg.get_value("multi_agent.limits.worker_tool_calls") == 17
     assert child_prepared.cfg.get_value("skill.use_skill") is False
     assert child_plan.interface == "none" and "loop 'Keep exact instruction'" in child_plan.commands
@@ -96,8 +102,8 @@ def test_explicit_profile_backend_and_worker_limit(tmp_path, flags, configured, 
 
 @pytest.mark.parametrize("flags,error", [
     (["--agent-mode", "multi", "--plugin-workflow", "unittest:unittest"], "DUT name"),
-    (["DUT", "--agent-mode", "single", "--max-subagents", "2"], "multi mode"),
-    (["--agent-mode", "multi", "--max-subagents", "129"], "1..128"),
+    (["DUT", "--agent-mode", "single", "--max-subagents", "2"], "delegated execution"),
+    (["--agent-mode", "multi", "--max-subagents", "129"], "0..128"),
     (["DUT", "--internal-super"], "agent_run.id"),
     (["--agent-mode", "multi", "--as-master"], "Master"),
 ])
@@ -171,7 +177,7 @@ def get_plugin():
     (workspace / "DUT.v").write_text("module DUT; endmodule")
     config = tmp_path / "config.yaml"
     config.write_text(yaml.safe_dump({"backend": {"key_name": "fixture_multi", "fixture_multi": {
-        "clss": "ucagent.core.backends.cmdline.SessionCommandBackend", "args": {
+        "clss": "ucagent.core.backends.cmdline.UCAgentCmdLineBackend", "args": {
         "argv": [sys.executable, str(ROOT / "tests/helpers/session_cli.py"), "--dialect-simple"],
         "resume_args": ["--resume-id", "{{ session_id }}"],
         "output": {"format": "jsonl", "events": [{"match": {"event": "start"}, "session": "conversation"},
@@ -181,13 +187,15 @@ def get_plugin():
     return workspace, plugin, config
 
 
-@pytest.mark.parametrize("direct", [False, True])
-def test_real_cli_global_super_sub_completion(process_fixture, direct):
+@pytest.mark.parametrize("direct,max_subagents", [(False, 2), (True, 2), (True, 0)])
+def test_real_cli_global_super_sub_completion(process_fixture, direct, max_subagents):
     """Use real processes, MCP, delegation, Checker receipts and final Global delivery."""
     workspace, plugin, config = process_fixture
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
         "--plugin", str(plugin), "--config", str(config), "--override", 'global_agent.allowed_workflows=["multi-evidence:verify"]', "--exit-on-completion", "--no-embed-tools", "--no-history"]
     command += ["--plugin-workflow", "multi-evidence:verify"] if direct else ["--loop-msg", "Verify DUT using the evidence workflow"]
+    if max_subagents == 0:
+        command.extend(["--max-subagents", "0", "--override", "backend.fixture_multi.args.extra_args=--solo-fixture"])
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
     sessions = list((workspace / ".ucagent/global/sessions").glob("*/session.json"))
@@ -198,9 +206,9 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct):
     assert run["role"] == "super" and run["status"] == "succeeded" and run["workflow_ref"] == "multi-evidence:verify"
     child = Path(run["workspace"])
     assert (child / "out/result.txt").read_text() == "evidence"
-    assert len(list(child.glob(".ucagent/multi_agent/**/invocations.jsonl"))) == 2
+    assert len(list(child.glob(".ucagent/multi_agent/**/invocations.jsonl"))) == (2 if max_subagents else 1)
     assert not (child / ".ucagent/global").exists()
-    global_turns = [json.loads(line) for f in workspace.glob(".ucagent/global/sessions/*/global/.ucagent/cli/*/invocations.jsonl") for line in f.read_text().splitlines()]
+    global_turns = [json.loads(line) for f in workspace.glob(".ucagent/global/sessions/*/global/.ucagent/multi_agent/*/global/invocations.jsonl") for line in f.read_text().splitlines()]
     assert len(global_turns) == (1 if direct else 2)
     inbox = json.loads(sessions[0].with_name("inbox.json").read_text())
     assert all(item["state"] == "delivered" for item in inbox)

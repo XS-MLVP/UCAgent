@@ -28,7 +28,7 @@ def make_agent(tmp_path, *, stages=None, multi=True, config_overrides=None, **se
     cfg = {
         "workflow": None, "backend.key_name": "blank", "langfuse.enable": False,
         "skill.use_skill": False, "runtime_options.agent_mode": "multi" if multi else "single",
-        "agent_run.role": "super" if multi else None,
+        "agent_run.role": "super" if multi else None, "multi_agent.max_workers": int(multi),
         "output": "out", "write_dirs": ["out"], "un_write_dirs": [], "template": None,
         "stage": stages or [stage("one", output_files=["out/result.md"])],
         "vmanager.llm_suggestion.check_fail_refinement.enable": False,
@@ -92,8 +92,8 @@ def test_single_mode_and_configuration_validation(tmp_path):
         assert "Complete" in {t.name for t in single.test_tools}
     finally:
         single._startup_cleanup.close()
-    with pytest.raises(ValueError):
-        Settings.model_validate({"max_workers": 0, "roles": {}})
+    settings = Settings.model_validate({"max_workers": 0, "roles": {"worker": {"system": "Work"}}})
+    assert settings.max_workers == 0
 
 
 def test_cli_override_and_max_limit(tmp_path):
@@ -111,7 +111,7 @@ def test_cli_override_and_max_limit(tmp_path):
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert prepared.cfg.get_value("global_agent.launch_profiles.standard.max_subagents") == 2
     args = get_args([str(tmp_path), "DUT", "--agent-mode", "single", "--max-subagents", "2"])
-    with pytest.raises(ValueError, match="multi mode"):
+    with pytest.raises(ValueError, match="delegated execution"):
         parse_launch_options(args)
 
 
@@ -651,7 +651,8 @@ def test_batch_gate_remains_in_same_stage(tmp_path):
     agent.plugins = []
     agent.message_echo = lambda *args, **kwargs: None
     runtime.manager.stages[0].do_set_hmcheck_needed(False)
-    settings = Settings.model_validate({"roles": {"worker": {"system": "work", "backend": "langchain", "allowed_tools": []}}})
+    settings = Settings.model_validate({"max_workers": 1,
+        "roles": {"worker": {"system": "work", "backend": "langchain", "allowed_tools": []}}})
     service = MultiAgentService(agent, settings)
     agent.multi_agent = service
     observed = []
@@ -702,7 +703,7 @@ def test_role_files_and_model_overrides_are_resolved_without_widening_policy(tmp
     from ucagent.core.multi_agent.super_agent.contracts import Role
     (tmp_path / "role.md").write_text("custom role prompt")
     cfg = Config({"backend": {"key_name": "langchain", "langchain": {"clss": "ucagent.core.backends.langchain.UCAgentLangChainBackend", "args": {}}}, "runtime_options": {"agent_mode": "multi"}, "agent_run": {"role": "super"}, "multi_agent": {
-        "roles": {"worker": {"system_file": "role.md"}}}})
+        "max_workers": 1, "roles": {"worker": {"system_file": "role.md"}}}})
     assert load_settings(cfg, tmp_path).roles["worker"].system == "custom role prompt"
     with pytest.raises(ValueError, match="model_overrides"):
         Role(system="role", model_overrides={"write_dirs": ["."]})

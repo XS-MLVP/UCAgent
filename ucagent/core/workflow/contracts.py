@@ -111,7 +111,9 @@ def load_handoff_settings(cfg):
     if not enabled:
         return None
     from ucagent.core.multi_agent.mode import agent_role
-    if agent_role(cfg) != "super" or cfg.get_value("backend.key_name") == "blank":
+    multi = cfg.get_value("multi_agent", None)
+    if (agent_role(cfg) != "super" or multi is None or not multi.get_value("max_workers", 0)
+            or cfg.get_value("backend.key_name", None) == "blank"):
         raise ValueError("Workflow handoff requires an internal non-blank Super; multi workflow chaining belongs to Global")
     raw = cfg.get_value("workflow_handoff", {})
     return HandoffSettings.model_validate(raw.as_dict() if hasattr(raw, "as_dict") else raw)
@@ -180,7 +182,8 @@ class WorkflowCatalog:
 
 def execution_overrides(cfg):
     """Copy only connection/execution settings; never inherit source workflow policy or stages."""
-    keys = ("backend", "model_type", "openai", "anthropic", "rate_limiter", "conversation_summary", "langfuse", "lang")
+    keys = ("backend", "cli_backend", "agent_models", "model_type", "openai", "anthropic",
+            "google_genai", "rate_limiter", "conversation_summary", "langfuse", "lang")
     return {key: copy.deepcopy(value.as_dict() if hasattr(value, "as_dict") else value)
             for key in keys if (value := cfg.get_value(key, None)) is not None}
 

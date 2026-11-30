@@ -145,7 +145,8 @@ class WorkerSession:
         from .contracts import role_backend_config
         self.cfg = role_backend_config(self.parent.cfg, record.role)
         from ucagent.core.backends import get_backend_class
-        self.backend_class = get_backend_class(self.cfg)
+        from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
+        self.backend_class = UCAgentCmdLineBackend if record.role.command else get_backend_class(self.cfg)
         record.model_rounds_available = self.backend_class.capabilities.model_rounds
         self.isolated = record.split and self.backend_class.requires_mcp
         self.session_dir = service.workspace / ".ucagent" / "multi_agent" / self.parent.session_id.hex / record.plan_id / record.spec.id / str(record.attempt)
@@ -184,10 +185,12 @@ class WorkerSession:
             }
         self.stream_output = False
         self.context_management_strategy = "TrimAndSummaryMiddleware"
-        for key, default in [("max_tokens", 20480), ("max_summary_tokens", 8192),
+        self.max_token = self.cfg.get_value("conversation_summary.max_tokens")
+        if self.max_token is None:
+            self.max_token = self.cfg.get_value("conversation_summary.model_context_size", 204800)
+        for key, default in [("max_summary_tokens", 8192),
                              ("max_keep_msgs", 200), ("tail_keep_msgs", 20)]:
-            setattr(self, "max_token" if key == "max_tokens" else key,
-                    self.cfg.get_value("conversation_summary." + key, default))
+            setattr(self, key, self.cfg.get_value("conversation_summary." + key, default))
         self._tool__call_error = []
         self.backend = None
         self.closed = False
@@ -524,7 +527,9 @@ class WorkerSession:
         session = AgentSession(self, directory=self.session_dir,
             before_turn=self.before_backend_turn, before_model=self.before_model,
             yielded=lambda: self.record.result is not None,
-            endpoint_factory=lambda: self.service.endpoint_factory)
+            endpoint_factory=lambda: self.service.endpoint_factory,
+            yield_timeout_seconds=self.service.settings.cli.yield_timeout_seconds,
+            command=self.record.role.command)
         self.ensure_active()
         prompt = self.cfg.get_value("multi_agent_prompts.worker", "")
         system = getattr(self.parent, "_business_system_prompt", "") + "\n" + self.record.role.system + "\n" + prompt

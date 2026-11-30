@@ -1,7 +1,7 @@
 
 # 普通模式
 
-普通模式由一个 UCAgent 进程完成一个验证任务。默认后端是 `langchain`，UCAgent 直接连接模型；人工操作在当前终端的 Console/TUI 控制台完成，不需要外部 Code Agent 或 MCP。
+直接启动验证任务时，默认由一个 Super 执行。OpenCode 负责模型运行，并连接任务专属 MCP 端点。通过 Console 或 TUI 可以交互控制任务。
 
 本章使用一个有意截断 `sum` 位宽的 64 位加法器示例。示例用于说明流程，实际项目应替换为自己的 RTL 和验证需求。
 
@@ -88,7 +88,7 @@ PYTHON
 
 ## 2.3 配置模型
 
-LangChain 后端使用 OpenAI 兼容接口。最小配置是：
+使用 OpenAI 兼容服务时，可通过环境变量配置连接。
 
 ```bash
 export OPENAI_MODEL="<model_name>"
@@ -127,7 +127,7 @@ python3 ucagent.py output/workspace_Adder/ Adder \
   --config config.yaml -s -hm --tui -l
 ```
 
-在上述交互启动中，`-l/--loop` 在初始化且 TUI 就绪后提交模型循环；省略它且没有其他启动任务命令时，在控制台输入 `loop` 才会继续。普通模式不启动 MCP，因此不会自动运行 opencode 等外部 Code Agent。
+在上述交互启动中，`-l/--loop` 在初始化且 TUI 就绪后提交模型循环。省略它且没有其他启动任务命令时，在控制台输入 `loop` 即可开始。默认 OpenCode 后端会在执行模型前启动会话私有 MCP 端点。
 
 ## 2.5 运行中干预
 

@@ -27,11 +27,11 @@ When both a DUT and `--plugin-workflow` are supplied, Global automatically creat
 
 `--plugin` extends Global's workflow catalog without activating business tools, templates, or stages on Global. Startup discovers installed plugins, repository plugins, and plugins in configured search paths. Each Super loads only the plugin owning its selected workflow. `global_agent.allowed_workflows` can restrict the catalog further; explicit tasks cannot bypass this restriction.
 
-`--agent-mode single|multi` overrides `runtime_options.agent_mode`; the mode can also be set only in YAML or workspace configuration. `agent_run.role` identifies an internal child process, not another public mode. The mode cannot change during a run.
+Both entry points share the Agent runtime. `--agent-mode multi` starts Global. A direct task starts Super in its workspace. With `multi_agent.max_workers: 0`, the Super executes the workflow's business tools and Checker gates directly. `--agent-mode single` selects that direct layout and sets the worker limit to zero.
 
-By default, Global, Super, and Sub inherit `--backend`. A launch profile may explicitly select a Super backend, which its Subs also use. `--max-subagents` accepts 1–128 and overrides the per-Super concurrency limit in every profile. `global_agent.max_parallel_supers` separately limits Super concurrency. These are upper bounds; the Super decides how to split the work.
+Global uses `--backend`. A launch profile can select the Super backend, and each Sub role can select its own backend. A role inherits Super's backend when its configuration omits `backend`. `--max-subagents` accepts 0–128. `global_agent.max_parallel_supers` controls concurrent Supers.
 
-Global's MCP service starts automatically for CLI backends and uses a dynamically allocated local port by default. Super/Sub use their own session endpoints. A single Agent with a CLI backend still requires MCP to be enabled explicitly. Configure the selected backend's model connection or CLI login before execution.
+CLI model execution uses an authenticated, session-specific MCP endpoint. `--mcp-server` additionally exposes a service for separately started clients. Prepare the selected CLI's model connection or login before execution.
 
 `test_multi_*` defaults to `BACKEND=langchain`; `mcp_multi_*` defaults to `BACKEND=codex`. Both directly submit the specified workflow and support `CFG / SIM / CWD / ARGS / MULTI_WORKFLOW`. General `make multi` and workflow-specific targets use `MULTI_*` variables; see `make multi_help`. Targets such as `multi_unit` only select the first task, so later tasks may use another workflow. Only an explicit `MULTI_WORKFLOW` or `allowed_workflows` restricts the catalog. See [Global Agent](13_global_agent.md) for the catalog, profiles, navigation, and artifacts.
 
@@ -63,19 +63,24 @@ flowchart TB
 - `core/multi_agent/super_agent` manages stage authorization, roles, Sub tasks, queues, dependencies, and budgets. It neither launches CLIs nor accesses LangChain graphs directly.
 - `core/multi_agent/mode.py` resolves public modes and internal roles consistently.
 - `AgentBackendBase` provides `run_turn / cancel / wait_idle / close` and capability declarations. Only one turn runs at a time; a cancellation notification does not mean execution has actually exited.
-- The LangChain backend manages model graphs, middleware, context, and model cancellation. `SessionCommandBackend` manages argv, process groups, private files, and endpoint lifecycles. YAML/templates declare CLI startup, resumption, MCP configuration, and public event fields; a new CLI does not require a new Python backend class.
-- `application` injects the endpoint factory, `interfaces/server/worker_mcp.py` implements transport, and runtime manages shutdown. Core does not import outer-layer packages.
+- The LangChain backend manages model graphs, middleware, context, and model cancellation. `UCAgentCmdLineBackend` manages argv, process groups, private files, and endpoint lifecycles. YAML/templates declare CLI startup, resumption, MCP configuration, and public event fields; a new CLI does not require a new Python backend class.
+- `launcher` injects the endpoint factory, `interfaces/server/worker_mcp.py` implements transport, and runtime manages shutdown. Core does not import outer-layer packages.
 
-The scheduler does not branch on CLI brand or version. External CLIs register the shared `ucagent.core.backends.cmdline.SessionCommandBackend`; `backend=xx` selects their configuration. Codex/OpenCode already use this class. Built-in configurations still referencing the old `UCAgentCmdLineBackend` retain single-mode behavior; migration requires command and session configuration, not a new `XxxBackend`. The framework never silently falls back to LangChain.
+The six CLI clients share `UCAgentCmdLineBackend`. Each `config_<client>.yaml` in `ucagent/core/backends/assets` declares how that client starts, resumes and connects to its authenticated MCP endpoint.
+
+Clients that support these settings read the context window and output limit from `cli_backend.context_size` and `openai.max_tokens`, respectively. They default to the optional environment variables `OPENAI_CONTEXT_SIZE` and `OPENAI_OUTPUT_SIZE`. For Codex, the model service controls the output limit. Codex uses the Responses API and Claude uses the Anthropic Messages API.
 
 ## Configuration and Roles
 
+Put this configuration in the file you pass to `--config`. Global passes that file to Super. Use `global_agent.launch_profiles.<name>.config_ref` for a profile-specific file. A file selected by `global_agent.target_configs.<workflow_ref>` takes precedence for that workflow.
+
 ```yaml
-backend: {key_name: langchain}       # Default for all three tiers; --backend overrides it
+backend: {key_name: opencode}       # Global, can be overridden by --backend
 runtime_options: {agent_mode: multi}
 global_agent:
   launch_profiles:
     standard:
+      backend: codex                # Super
       max_subagents: 2
 multi_agent:
   default_role: analyst
@@ -99,6 +104,7 @@ multi_agent:
     task_max_attempts: 2        # Limits retries of failed tasks only
   roles:
     analyst:
+      backend: langchain           # Sub
       system: "Produce artifacts for the authorized task and submit the result."
       allowed_tools: [ReadTextFile, EditTextFile]
     reviewer:
@@ -106,15 +112,33 @@ multi_agent:
       allowed_tools: [ReadTextFile, EditTextFile]
 ```
 
-Roles no longer default to overriding the backend with LangChain. Managed mode inherits the top-level backend and rejects conflicting legacy role fields. Choose either `system` or `system_file`; relative paths are resolved from the task workspace. Role selection follows task `role` → `stage_roles` → `default_role`. LangChain roles may use `model_overrides` for model connection/context settings. External CLIs use their own configuration rather than UCAgent's OpenAI parameters.
+Set `multi_agent.roles.<role>.backend` to select a backend for a Sub role. Choose one prompt source, either `system` or a `system_file` path relative to the task workspace. Role selection follows task `role` → `stage_roles` → `default_role`.
 
 Cumulative tool calls, model rounds, backend turns, planning revisions, and total Super/Sub duration are optional safeguards. Use `0` to disable them. Consecutive tool errors, backend errors, and repeated identical Checker diagnostics stop the current attempt at their thresholds and show the category and count. An automatic workflow gives each stage one recovery for Sub tool errors and one for repeated Checker diagnostics. The framework preserves the existing budget and accepted steps. It gives Super the failure evidence for replanning or recovers the missing submission of a completed subtree. If the same category trips again after recovery, the workflow waits for the operator. `task_max_attempts` limits retries of a failed task within a plan. Individual tool-call timeouts still apply as configured.
 
 Tool permissions are the intersection of the role allowlist and workflow tools. The framework binds lifecycle tools to the session identity. Super has planning/status tools and limited read-only tools; Sub cannot delegate again or skip stages globally. Every Sub has independent tool objects, backend, session, and cancellation state.
 
-External backends do not yet support internal embeddings or stage-level LLM-assisted review. External execution automatically chooses tool paths without internal embeddings. Enabling incompatible `vmanager.llm_suggestion.*.enable` settings produces an explicit error rather than silently skipping review or starting LangChain. Use a supporting backend to retain those reviews.
+Global launches an external CLI Super with internal embedding tools disabled. StageManager configures stage-level LLM-assisted review separately through `vmanager.llm_suggestion`.
 
 See [multi-agent.yaml](../../examples/multi-agent.yaml) for a minimal three-tier configuration. The selected plugin workflow supplies the stages and acceptance criteria.
+
+### Model and API settings by Agent layer
+
+| Agent | Model name | API base URL | API key |
+| --- | --- | --- | --- |
+| Global | `GLOBAL_MODEL_NAME` | `GLOBAL_API_BASE` | `GLOBAL_API_KEY` |
+| Super (including single-Agent runs) | `SUPER_MODEL_NAME` | `SUPER_API_BASE` | `SUPER_API_KEY` |
+| Sub | `SUB_MODEL_NAME` | `SUB_API_BASE` | `SUB_API_KEY` |
+
+```bash
+export SUPER_MODEL_NAME=planning-model
+export SUB_MODEL_NAME=worker-model
+export SUB_API_BASE=https://worker.example.com/v1
+```
+
+Each unset field inherits its common model setting. CLI clients and LangChain's OpenAI provider use the `openai` section, which defaults to `OPENAI_MODEL`, `OPENAI_API_BASE`, and `OPENAI_API_KEY`. Other LangChain providers fall back to their respective sections. CLI clients use their native configuration for fields that also have no common value. A Sub that inherits its Super's backend still resolves the connection using the Sub settings.
+
+In YAML, set `model_name`, `api_base`, and `api_key` under `agent_models.global`, `agent_models.super`, or `agent_models.sub` using the normal config precedence. A Sub role can override those fields through `multi_agent.roles.<role>.model_connection`. LangChain's role-specific `model_overrides` apply last and can set the provider, connection, and context settings. Use `api_key: "$(REVIEW_API_KEY: )"` to load a role-specific key from the environment.
 
 ## Planning, Continuous Execution, and Acceptance
 
@@ -160,23 +184,33 @@ Normal batch advancement does not return to Super for replanning. If a real exec
 
 Session data lives under `.ucagent/multi_agent/<run>/super/` or `<run>/<plan>/<task>/<attempt>/`. Each CLI has its own prompt, stdout/stderr, MCP URL/credentials, and process group. The task cwd is not the session directory: exclusive tasks use the real workspace; parallel file tasks use private copies of declared inputs/existing outputs, then validate and publish declared artifacts after exit.
 
-All CLIs share `SessionCommandBackend` and describe the external program through configuration rather than brand-specific Python files:
+All CLIs share `UCAgentCmdLineBackend` and describe the external program through configuration rather than brand-specific Python files:
 
 | Configuration | Meaning |
 | --- | --- |
 | `executable / argv / new_args / resume_args` | Executable, shared arguments, new-session arguments, and resume arguments; always executed as argv, never through a shell |
 | `files / env` | Private configuration files in the session directory and process environment; support MCP URLs, credential environment variables, and role tool names |
+| `startup_bash_cmd` | With `cfg_bash_enable: true`, run once per selected backend during Global or Super startup. Sub roles that select the same backend share this setup |
+| `pre_bash_cmd / cfg_bash_cmd / cfg_bash_enable` | On first preparation, run `pre_bash_cmd` before rendering `files`. Run `cfg_bash_cmd` after rendering when `cfg_bash_enable: true` |
 | `output.format / output.events` | Optional JSONL mappings for text, session ID, completion, errors, and usage; raw dictionaries do not enter message logs |
-| `inspect / validate` | Optional JSON configuration inspection and validation commands; built-in configurations use them to disable other inherited MCP endpoints |
-| `yield_timeout` | Maximum wait after an accepted tool response for the CLI to save context; defaults to 5 seconds; active cancellation does not wait |
+| `inspect / validate` | Optional JSON configuration inspection and validation. File templates can use the `inspect` result |
+| `multi_agent.cli.yield_timeout_seconds` | Maximum wait after an accepted tool response for the CLI to save context; defaults to 5 seconds; active cancellation does not wait |
 
-Arguments and files use Jinja templates with `workspace / session_dir / prompt_file / session_id / mcp_url / server_name / tools / managed`. The child process receives its MCP token through `UCAGENT_WORKER_MCP_TOKEN`. Configuration is written only to the private session directory, never over project or user-global settings. A new CLI can declare these fields directly in user configuration, including inline templates for complex JSON/arguments, without installing files in UCAgent's assets directory.
+The client YAML's `output` describes the stdout protocol selected by its launch arguments. Each file defines the event names and field paths for its client. Shared extra arguments are configured under `cli_backend` in `setting.yaml`, with per-client overrides under `backend.<name>.args`.
+
+Arguments and files use Jinja templates with `workspace / session_dir / prompt_file / session_id / mcp_url / server_name / tools / managed`. The child process receives its MCP token through `UCAGENT_WORKER_MCP_TOKEN`. `files` renders into the private session directory. A new CLI can declare these fields and inline templates directly in user configuration.
+
+Built-in clients load configuration templates with references such as `{% include 'templates/kilo.json.j2' %}`. Template paths are relative to `ucagent/core/backends/assets`. Each key in `files` specifies the rendered filename.
+
+Set command lists in `backend.<name>.args`. `startup_bash_cmd` runs in the launching Agent's workspace and supports `{CWD}` and `{ASSETS}`. Each separately launched Super initializes its backend and the backends selected by its Sub roles. Session commands run in the current Agent workspace and also have access to `{PORT}` and `$UCAGENT_WORKER_SESSION_DIR`. The framework reports the failed command's position before starting model execution.
+
+Use `--override backend.codex.args.cfg_bash_enable=True` at launch to enable home configuration for Codex. The built-in script creates a base `config.toml` in `CODEX_HOME` or `~/.codex` when the file is absent. Each session passes its own model and MCP settings through its CLI arguments. Set `backend.codex.args.startup_bash_cmd` to supply custom installation commands.
 
 ```yaml
 backend:
   key_name: client_a
   client_a:
-    clss: ucagent.core.backends.cmdline.SessionCommandBackend
+    clss: ucagent.core.backends.UCAgentCmdLineBackend
     args:
       executable: cli-a
       argv: ["{{ executable }}", --config, "{{ session_dir }}/mcp.json"]
@@ -195,7 +229,7 @@ backend:
 
 This is an interface illustration. Adapt arguments, MCP configuration format, credential substitution, and event fields to the target CLI. MCP standardizes tool calls, not CLI startup/resume arguments. Prompts use stdin by default, with `prompt_file` also available. Plain-text CLIs are supported without JSONL; they may resume through independent history in `session_dir` and `resume_args`, but cannot use an unisolated "latest session" in a shared directory. Missing resume configuration or required session IDs produce explicit errors, not replacement sessions masquerading as resumed ones.
 
-The built-in Codex configuration declares explicit session IDs, a read-only native sandbox, and restricted tool permissions. Managed sessions set `include_permissions_instructions=false` to avoid applying the native process's read-only sandbox instructions to MCP file operations. The native sandbox remains active; UCAgent's task authorization and tool checks enforce MCP file permissions. OpenCode declares explicit session IDs, disables external plugins, and configures tool permissions for an independently named Agent. Both disable other inherited MCP endpoints while retaining the CLI's own model/login configuration. Single-Agent native tool policies are configured separately and are not inadvertently restricted by multi permissions. New CLIs also need native tool permissions: the MCP server can restrict only tools executed through itself, and a private cwd is not an operating-system sandbox.
+The managed Codex profile uses explicit session IDs and a read-only native sandbox. UCAgent authorizes MCP file operations through its own task and tool checks. The OpenCode profile uses an independently named Agent with session-scoped tool permissions. Both profiles disable inherited MCP endpoints. These policies also apply to a direct Super with delegation disabled. For a custom CLI, validate its native tool permissions alongside its MCP permissions.
 
 After submission, the MCP response settles before the generic CLI backend ends the turn. CLI cancellation targets its process group. While actual model requests, child processes, or in-flight tools have not exited, status remains pending and resources are not released early. See [Runtime Control](10_runtime_control.md) for Console shutdown grace periods and forced exit.
 

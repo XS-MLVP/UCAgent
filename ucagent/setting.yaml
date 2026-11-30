@@ -14,9 +14,19 @@ init_cmds: []
 # or "off" to disable.
 cmd_timeout: 1200
 
+# Defaults shared by external CLI clients.
+cli_backend:
+  context_size: $(OPENAI_CONTEXT_SIZE: null)
+  extra_args: >-
+    $(UC_ENV_CMD_BACKEND_EX_ARGS: )
+  extra_new_args: >-
+    $(UC_ENV_CMD_BACKEND_EX_ARGS_N: )
+  extra_resume_args: >-
+    $(UC_ENV_CMD_BACKEND_EX_ARGS_C: )
+
 # backend
 backend:
-  key_name: "langchain"  # options: blank, langchain, claude, opencode, copilot, etc.
+  key_name: "opencode"  # options: blank, langchain, claude, opencode, copilot, qwen, kilo, codex
   blank:
     clss: ucagent.core.backends.BlankBackend
   langchain:
@@ -24,123 +34,32 @@ backend:
   claude:
     clss: ucagent.core.backends.UCAgentCmdLineBackend
     args:
-      cli_cmd_new: "claude {UC_ENV_CMD_BACKEND_EX_ARGS} {UC_ENV_CMD_BACKEND_EX_ARGS_N} --dangerously-skip-permissions -p < {MSG_FILE}"
-      cli_cmd_ctx: "claude {UC_ENV_CMD_BACKEND_EX_ARGS} {UC_ENV_CMD_BACKEND_EX_ARGS_C} --dangerously-skip-permissions -c -p < {MSG_FILE}"
-      render_files:
-        "{ASSETS}/mcp_claude.json": "{CWD}/.mcp.json"
-      cfg_bash_enable: false
+      client_config: config_claude.yaml
 
   opencode:
-    clss: ucagent.core.backends.opencode.OpenCodeSessionCommandBackend
+    clss: ucagent.core.backends.UCAgentCmdLineBackend
     args:
-      executable: opencode
-      version: auto
-      v1:
-        argv: ["{{ executable }}", --pure]
-        new_args: [run, --format, json, --agent, "{{ server_name }}"]
-        resume_args: [run, --format, json, --agent, "{{ server_name }}", --session, "{{ session_id }}"]
-        inspect: ["{{ executable }}", --pure, debug, config]
-        files:
-          mcp.json: "{% include 'cli_opencode_config_v1.json.j2' %}"
-        validate:
-          argv: ["{{ executable }}", --pure, debug, config]
-          expect: "result.mcp | dictsort | selectattr('1.enabled', 'equalto', true) | map(attribute='0') | list == [server_name]"
-        output:
-          format: jsonl
-          events:
-            - {match: {type: step_start}, session: sessionID}
-            - {match: {type: text}, session: sessionID, text: part.text}
-            - {match: {type: step_finish, part.reason: stop}, done: true}
-            - {match: {type: error}, error: error.data.message}
-      v2:
-        argv: ["{{ executable }}", run]
-        new_args: [--standalone, --format, json, --agent, "{{ server_name }}"]
-        resume_args: [--standalone, --format, json, --agent, "{{ server_name }}", --session, "{{ session_id }}"]
-        inspect: ["{{ executable }}", debug, config]
-        files:
-          mcp.json: "{% include 'cli_opencode_config.json.j2' %}"
-        output:
-          format: jsonl
-          events:
-            - {match: {type: step_start}, session: sessionID}
-            - {match: {type: text}, session: sessionID, text: part.text}
-            - {match: {type: tool_use}, session: sessionID, tool: true}
-            - {match: {type: step_finish, part.reason: stop}, done: true}
-            - {match: {type: error}, error: error.message}
-      env:
-        OPENCODE_CONFIG: "{{ session_dir }}/mcp.json"
-      extra_args: "$(UC_ENV_CMD_BACKEND_EX_ARGS: )"
-      extra_new_args: "$(UC_ENV_CMD_BACKEND_EX_ARGS_N: )"
-      extra_resume_args: "$(UC_ENV_CMD_BACKEND_EX_ARGS_C: )"
+      client_config: config_opencode.yaml
 
   copilot:
     clss: ucagent.core.backends.UCAgentCmdLineBackend
     args:
-      cli_cmd_new: "copilot {UC_ENV_CMD_BACKEND_EX_ARGS} {UC_ENV_CMD_BACKEND_EX_ARGS_N} --allow-all-tools < {MSG_FILE}"
-      cli_cmd_ctx: "copilot {UC_ENV_CMD_BACKEND_EX_ARGS} {UC_ENV_CMD_BACKEND_EX_ARGS_C} --allow-all-tools --continue < {MSG_FILE}"
-      pre_bash_cmd:
-        - "mkdir -p {CWD}/.copilot/"
-      render_files:
-        "{ASSETS}/mcp_copilot.json": "{CWD}/.copilot/mcp-config.json"
-      cfg_bash_enable: false
+      client_config: config_copilot.yaml
 
   qwen:
     clss: ucagent.core.backends.UCAgentCmdLineBackend
     args:
-      cli_cmd_new: "qwen {UC_ENV_CMD_BACKEND_EX_ARGS} {UC_ENV_CMD_BACKEND_EX_ARGS_N} -y -p < {MSG_FILE}"
-      cli_cmd_ctx: "qwen {UC_ENV_CMD_BACKEND_EX_ARGS} {UC_ENV_CMD_BACKEND_EX_ARGS_C} -y -c -p < {MSG_FILE}"
-      pre_bash_cmd:
-        - "mkdir -p {CWD}/.qwen/"
-      render_files:
-        "{ASSETS}/mcp_qwen.json": "{CWD}/.qwen/settings.json"
-      cfg_bash_enable: false
-
-  iflow:
-    clss: ucagent.core.backends.UCAgentCmdLineBackend
-    args:
-      cli_cmd_new: "iflow {UC_ENV_CMD_BACKEND_EX_ARGS} {UC_ENV_CMD_BACKEND_EX_ARGS_N} -y < {MSG_FILE}"
-      cli_cmd_ctx: "iflow {UC_ENV_CMD_BACKEND_EX_ARGS} {UC_ENV_CMD_BACKEND_EX_ARGS_C} -y < {MSG_FILE}"
-      pre_bash_cmd:
-        - "mkdir -p {CWD}/.iflow/"
-      render_files:
-        "{ASSETS}/mcp_iflow.json": "{CWD}/.iflow/settings.json"
-      cfg_bash_enable: false
+      client_config: config_qwen.yaml
 
   kilo:
     clss: ucagent.core.backends.UCAgentCmdLineBackend
     args:
-      cli_cmd_new: "kilo run {UC_ENV_CMD_BACKEND_EX_ARGS} {UC_ENV_CMD_BACKEND_EX_ARGS_N} < {MSG_FILE}"
-      cli_cmd_ctx: "kilo run {UC_ENV_CMD_BACKEND_EX_ARGS} {UC_ENV_CMD_BACKEND_EX_ARGS_C} -c < {MSG_FILE}"
-      pre_bash_cmd:
-        - "mkdir -p {CWD}/.kilo/"
-      render_files:
-        "{ASSETS}/mcp_kilo.json": "{CWD}/.kilo/kilo.jsonc"
-      cfg_bash_enable: false
+      client_config: config_kilo.yaml
 
   codex:
-    clss: ucagent.core.backends.cmdline.SessionCommandBackend
+    clss: ucagent.core.backends.UCAgentCmdLineBackend
     args:
-      executable: codex
-      argv: "{% include 'cli_codex_args.json.j2' %}"
-      new_args: [exec, --json, --skip-git-repo-check, "-"]
-      resume_args: [exec, resume, "{{ session_id }}", --json, --skip-git-repo-check, "-"]
-      inspect: ["{{ executable }}", mcp, list, --json]
-      validate:
-        argv: "{{ (command + ['mcp', 'list', '--json']) | tojson }}"
-        expect: "result | selectattr('enabled', 'equalto', true) | map(attribute='name') | list == [server_name]"
-      output:
-        format: jsonl
-        events:
-          - {match: {type: thread.started}, session: thread_id}
-          - {match: {type: item.completed, item.type: agent_message}, text: item.text}
-          - {match: {type: item.completed, item.type: mcp_tool_call}, tool: true}
-          - match: {type: turn.completed}
-            done: true
-            usage: {input_tokens: usage.input_tokens, output_tokens: usage.output_tokens, cached_input_tokens: usage.cached_input_tokens}
-          - {match: {type: turn.failed}, error: error.message}
-      extra_args: "$(UC_ENV_CMD_BACKEND_EX_ARGS: )"
-      extra_new_args: "$(UC_ENV_CMD_BACKEND_EX_ARGS_N: )"
-      extra_resume_args: "$(UC_ENV_CMD_BACKEND_EX_ARGS_C: )"
+      client_config: config_codex.yaml
 
 mcp_server:
   host: 127.0.0.1
@@ -243,7 +162,7 @@ launch:
     stream_output: true               # -s flag
     human: true                       # -hm flag
     tui: true                         # --tui flag
-    backend: "opencode"               # --backend flag, options: langchain, claude, opencode, copilot, qwen, iflow, kilo, codex
+    backend: "opencode"               # --backend flag, options: langchain, claude, opencode, copilot, qwen, kilo, codex
     mcp_server: true                  # start MCP independently of file-tool visibility
     mcp_server_no_file_tools: false
     force_stage_index: 0              # stage index to start
@@ -328,10 +247,26 @@ launch:
 # Model support: openai, anthropic, google_genai
 model_type: $(UC_MODEL_TYPE: openai)
 
+# Optional per-layer overrides. An empty value inherits the matching provider setting.
+agent_models:
+  global:
+    model_name: "$(GLOBAL_MODEL_NAME: )"
+    api_base: "$(GLOBAL_API_BASE: )"
+    api_key: "$(GLOBAL_API_KEY: )"
+  super:
+    model_name: "$(SUPER_MODEL_NAME: )"
+    api_base: "$(SUPER_API_BASE: )"
+    api_key: "$(SUPER_API_KEY: )"
+  sub:
+    model_name: "$(SUB_MODEL_NAME: )"
+    api_base: "$(SUB_API_BASE: )"
+    api_key: "$(SUB_API_KEY: )"
+
 openai:
-  model_name: "$(OPENAI_MODEL: <your_chat_model_name>)"
-  openai_api_key: "$(OPENAI_API_KEY: [your_api_key])"
-  openai_api_base: "$(OPENAI_API_BASE: http://<your_chat_model_url>/v1)"
+  model_name: "$(OPENAI_MODEL: )"
+  openai_api_key: "$(OPENAI_API_KEY: )"
+  openai_api_base: "$(OPENAI_API_BASE: )"
+  max_tokens: $(OPENAI_OUTPUT_SIZE: null)
   api_mode: "$(OPENAI_API_MODE: auto)"
   responses_probe_timeout: $(OPENAI_RESPONSES_PROBE_TIMEOUT: 10)
   reasoning_effort: "$(OPENAI_REASONING_EFFORT: xhigh)"
@@ -358,10 +293,10 @@ embed:
   dims: 4096
 
 langfuse:
-  enable: $(ENABLE_LANGFUSE, false)
-  public_key: $(LANGFUSE_PUBLIC_KEY, <YOUR_LANGFUSE_PUBLIC_KEY>)
-  secret_key: $(LANGFUSE_SECRET_KEY, <YOUR_LANGFUSE_SECRET_KEY>)
-  base_url: $(LANGFUSE_URL, http://localhost:3000)
+  enable: $(ENABLE_LANGFUSE: false)
+  public_key: "$(LANGFUSE_PUBLIC_KEY: <YOUR_LANGFUSE_PUBLIC_KEY>)"
+  secret_key: "$(LANGFUSE_SECRET_KEY: <YOUR_LANGFUSE_SECRET_KEY>)"
+  base_url: "$(LANGFUSE_URL: http://localhost:3000)"
 
 skill:
   use_skill: true # Enable SKILL by default; override with --no-use-skill to disable
@@ -374,7 +309,8 @@ skill:
 # Automatic compression starts when either enabled limit is exceeded.
 conversation_summary:
   context_management_strategy: TrimAndSummaryMiddleware    # default use TrimAndSummaryMiddleware strategy to manage conversation history
-  max_tokens: $(SUMMARY_MAX_CTX_TOKEN: 204800)    # estimated input-token trigger; 0 disables this trigger
+  max_tokens: $(SUMMARY_MAX_CTX_TOKEN: null)    # estimated input-token trigger; 0 disables this trigger
+  model_context_size: $(OPENAI_CONTEXT_SIZE: 204800)
   max_summary_tokens: $(SUMMARY_MAX_SUM_TOKEN: 8192)  # positive output-token budget for each generated summary
   max_keep_msgs: $(SUMMARY_MAX_KEEP_MSG: 100)    # independent message-count trigger; 0 disables this trigger
   tail_keep_msgs: $(SUMMARY_TAIL_KEEP_MSG: 1)    # keep the last N messages to the LLM no matter what
@@ -566,10 +502,9 @@ vibe_coding:
     summarize: |
       Please summarize your task and your completion status.
 
-# Disabled mode retains the existing agent, tools and execution loop.
 runtime_options:
   required_mcp_tools: []  # exact tool names required by a single-agent workflow MCP endpoint
-  agent_mode: single  # multi starts Global; child roles are assigned internally
+  agent_mode: single  # direct Super by default; multi starts Global
   workflow_handoff_enabled: false
 
 global_agent:
@@ -584,7 +519,7 @@ global_agent:
   project_root: null  # resolved launch directory; independent of task workspaces
   launch_profiles:
     standard:
-      backend: null  # inherit the resolved Global backend
+      backend: null  # Super inherits the resolved Global backend
       max_subagents: 2
       max_attempts: 2
       preparation_timeout: 900
@@ -619,7 +554,9 @@ agent_run:
   result_path: null
 
 multi_agent:
-  max_workers: 1
+  max_workers: 0  # direct Super; Global-launched Supers use their profile's max_subagents
+  cli:
+    yield_timeout_seconds: 5
   default_role: worker
   delegation_scope: auto
   limits:
@@ -640,6 +577,7 @@ multi_agent:
     checker_repeat_failures: 8
   roles:
     worker:
+      backend: null  # Sub inherits its Super's backend
       description: "Execute the delegated workflow stage."
       system: "Complete the assigned task using its authorized tools and submit actual results."
       allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, RunTestCases, WaveInfo, ApplyWaveInfoEvidence, ReviewWaveInfoEvidenceBatch, RunSkillScript]

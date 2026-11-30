@@ -57,7 +57,7 @@ with the default environment.
 ### 3. Install OpenCode
 
 Please refer to [https://opencode.ai/](https://opencode.ai/) to install opencode.
-For other Code Agents, please refer to their documentation, e.g., [claude code](https://claude.com/product/claude-code), [copilot-cli](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/use-copilot-cli), [kilo-cli](https://kilo.ai/cli), [iflow](https://platform.iflow.cn/cli/quickstart), [qwen-code](https://qwenlm.github.io/qwen-code-docs/en/), etc.
+For other Code Agents, please refer to their documentation, e.g., [claude code](https://claude.com/product/claude-code), [copilot-cli](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/use-copilot-cli), [kilo-cli](https://kilo.ai/cli), [qwen-code](https://qwenlm.github.io/qwen-code-docs/en/), etc.
 
 ### 4. Configure LLM API
 
@@ -74,7 +74,7 @@ You can also write the above content into `~/.ucagent_env`, and then load it:
 source ~/.ucagent_env
 ```
 
-If no LLM API is configured, opencode automatically selects a free model. You can also pin a specific model through an environment variable (the variable is appended to the opencode command line as extra arguments):
+With no model connection overrides, the default OpenCode backend uses the client's own model and authentication settings. You can also select an OpenCode model explicitly:
 
 ```bash
 export UC_ENV_CMD_BACKEND_EX_ARGS="-m opencode/deepseek-v4.1-flash-free"
@@ -87,7 +87,7 @@ List available free models with `opencode models | grep free`.
 Taking `Adder` in examples as an illustration.
 
 ```bash
-# backend can be: langchain, claude, opencode, copilot, kilo, qwen, iflow, etc.
+# backend can be: langchain, claude, opencode, copilot, kilo, qwen, codex
 make mcp_Adder ARGS="--loop --backend=opencode"
 ```
 

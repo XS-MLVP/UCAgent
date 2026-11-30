@@ -14,6 +14,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import httpx
+import sys
+
 import pytest
 
 from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
@@ -217,14 +219,13 @@ def test_terminal_stop_can_be_retried_without_interrupting_cleanup(services, mon
     assert not thread.is_alive()
 
 
-def test_backend_waits_for_ready_mcp_and_renders_allocated_port(services, tmp_path):
+def test_backend_waits_for_ready_mcp_and_renders_allocated_port(services, monkeypatch):
     """A configuration port is never used to start commands before the actual MCP endpoint."""
-    template = tmp_path / "template.txt"
-    template.write_text("MCP={{PORT}}")
-    target = tmp_path / "rendered.txt"
-    backend = UCAgentCmdLineBackend(services.agent, services.agent.cfg, cli_cmd_ctx="",
-                                   render_files={str(template): str(target)})
+    monkeypatch.setattr(services.agent, "is_break", lambda: False)
+    backend = UCAgentCmdLineBackend(services.agent, services.agent.cfg, argv=[sys.executable],
+                                   files={"rendered.txt": "MCP={{ mcp_url }}"})
     backend.init()
+    target = backend.directory / "rendered.txt"
     assert not target.exists()
     with pytest.raises(ControlError):
         backend.prepare()
@@ -232,10 +233,11 @@ def test_backend_waits_for_ready_mcp_and_renders_allocated_port(services, tmp_pa
     assert services.start_mcp()["ok"]
     port = services.require_endpoint("mcp")["port"]
     backend.prepare()
-    assert target.read_text() == f"MCP={port}"
+    assert target.read_text() == f"MCP=http://127.0.0.1:{port}/mcp"
     services.stop("mcp")
     with pytest.raises(ControlError):
         backend.prepare()
+    backend.close()
 
 
 def test_starting_mcp_is_not_exposed_to_backend_and_close_retains_owner(services, monkeypatch):

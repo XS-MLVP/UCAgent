@@ -58,9 +58,16 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
 from pathlib import Path
 import ucagent
 from ucagent.core.plugins import load_plugin
+from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
+from ucagent.util.config import Config
 from ucagent.util.config import load_yaml_with_env_vars, resolve_workflow_pointer_path
 root = Path(ucagent.__file__).resolve().parent
 assert root == Path.cwd() / 'ucagent'
+for name in ('claude', 'codex', 'copilot', 'kilo', 'opencode', 'qwen'):
+    backend = UCAgentCmdLineBackend(None, Config({}), client_config=f'config_{name}.yaml')
+    assert backend.executable == name
+    if backend.files:
+        backend.templates.get_template(f'templates/{name}.json.j2')
 selector = load_yaml_with_env_vars(str(root / 'core/locales/zh.yaml'))['workflow']
 workflow = Path(resolve_workflow_pointer_path(selector, 'zh'))
 assert workflow.is_file() and workflow.is_relative_to(root)

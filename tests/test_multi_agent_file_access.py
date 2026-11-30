@@ -5,7 +5,6 @@ import stat
 from pathlib import Path
 
 import pytest
-from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from test_multi_agent import finish, make_agent, stage, submit_ready, tool
 
@@ -134,12 +133,14 @@ def test_unprotect_all_does_not_reprotect_previous_files(tmp_path):
 @pytest.mark.parametrize("managed", [True, False])
 def test_codex_managed_sandbox_banner_does_not_override_mcp_file_authority(managed):
     """Managed MCP authorization remains separate from native Codex sandbox presentation."""
-    assets = Path(__file__).parents[1] / "ucagent/core/backends/assets"
-    template = Environment(loader=FileSystemLoader(assets), undefined=StrictUndefined)
-    argv = json.loads(template.get_template("cli_codex_args.json.j2").render(
+    from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
+    from ucagent.util.config import Config
+
+    backend = UCAgentCmdLineBackend(None, Config({}), client_config="config_codex.yaml")
+    argv = json.loads(backend.templates.from_string(backend.argv).render(
         executable="codex", managed=managed, inherited=[], server_name="ucagent_test",
         mcp_url="http://127.0.0.1:12345/mcp", tool_timeout=300, mcp_token="test-token",
-        tools=["EditTextFile"]))
+        tools=["EditTextFile"], vars=backend.template_vars))
     if managed:
         assert 'sandbox_mode="read-only"' in argv
         assert 'features.shell_tool=false' in argv
@@ -161,11 +162,14 @@ def test_codex_inherited_servers_share_one_complete_override(managed):
         {"name": "remote.with.dot", "transport": {"type": "streamable_http", "url": "http://localhost:1/mcp"}},
         {"name": 'quoted"name', "transport": {"type": "stdio", "command": "mcp-other"}},
     ]
-    template = Environment(loader=FileSystemLoader(Path(__file__).parents[1] / "ucagent/core/backends/assets"),
-                           undefined=StrictUndefined)
-    argv = json.loads(template.get_template("cli_codex_args.json.j2").render(
+    from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
+    from ucagent.util.config import Config
+
+    backend = UCAgentCmdLineBackend(None, Config({}), client_config="config_codex.yaml")
+    argv = json.loads(backend.templates.from_string(backend.argv).render(
         executable="codex", managed=managed, inherited=inherited, server_name="ucagent_test",
-        mcp_url="http://localhost:12345/mcp", tool_timeout=300, mcp_token="", tools=[]))
+        mcp_url="http://localhost:12345/mcp", tool_timeout=300, mcp_token="", tools=[],
+        vars=backend.template_vars))
     overrides = [argument for argument in argv if argument.startswith("mcp_servers=")]
     assert len(overrides) == 1
     servers = tomllib.loads(overrides[0])["mcp_servers"]

@@ -890,13 +890,15 @@ def test_conversation_summary_defaults_and_disabled_limits_parse(monkeypatch):
         "SUMMARY_MAX_SUM_TOKEN",
         "SUMMARY_MAX_KEEP_MSG",
         "SUMMARY_TAIL_KEEP_MSG",
+        "OPENAI_CONTEXT_SIZE",
     )
     for name in env_names:
         monkeypatch.delenv(name, raising=False)
 
     defaults = load_yaml_with_env_vars(setting_path)["conversation_summary"]
 
-    assert defaults["max_tokens"] == 204800
+    assert defaults["max_tokens"] is None
+    assert defaults["model_context_size"] == 204800
     assert defaults["max_summary_tokens"] == 8192
     assert defaults["max_keep_msgs"] == 100
     assert defaults["tail_keep_msgs"] == 1

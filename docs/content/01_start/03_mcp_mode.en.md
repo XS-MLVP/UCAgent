@@ -51,7 +51,7 @@ ucagent output/ Adder -s -hm --tui \
   --mcp-server --loop --backend=opencode
 ```
 
-For the single-task command-line backend examples on this page, enable `--mcp-server`; the dependency check uses the final backend configuration. Client preparation and execution wait until MCP is ready. See the `backend` configuration in `ucagent/setting.yaml` for other backend names and client commands.
+The CLI backend starts a private authenticated MCP endpoint before model work. Use `--mcp-server` to additionally expose a listener for manually connected clients. Client profiles live under `ucagent/core/backends/assets`.
 
 ## 3.3 Manual Dual-Terminal Integration (Using Codex as an Example)
 

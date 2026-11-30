@@ -5,6 +5,7 @@ import os
 import sys
 import shlex
 
+from ucagent.core.multi_agent.global_agent.result import write_workflow_run_result
 from ucagent.launcher.preparation import prepare_launch
 from ucagent.launcher.plan import LaunchRequest
 from ucagent.launcher.global_agent import configure_agent_sessions
@@ -37,7 +38,7 @@ def run_application(request: LaunchRequest):
             mode = plan.mode
             host = RuntimeHost(agent, mode=mode, exit_on_completion=request.task_options.get("exit_on_completion", False), force_exit=os._exit)
             try:
-                configure_services(host.services)
+                configure_services(host.services, no_file_ops=request.mcp_no_file_tools)
                 configure_agent_sessions(agent, prepared)
                 session = RuntimeSession(host, result_formatter=format_result, operation_formatter=format_operation)
                 console = (Console(host, session=session, tui_factory=enter_tui)
@@ -96,11 +97,15 @@ def run_application(request: LaunchRequest):
                             # EOF is a launch-policy decision; detaching a view never shuts down its host.
                             if host.snapshot()["instance"] == "ready" and host.services.status("cmd")["state"] != "ready":
                                 host.request_shutdown("console_eof")
-                    state = host.wait()
-                    if state["exit_code"]:
-                        for error in state.get("errors", []):
-                            print(f"Cleanup failed ({error['step']}): {error['message']}")
-                        raise SystemExit(state["exit_code"])
+                state = host.wait()
+                if getattr(agent, "multi_agent", None) is None and isinstance(agent.cfg.get_value("agent_run.result_path"), str):
+                    completed = state.get("task_outcome") == "completed" and not state["exit_code"]
+                    write_workflow_run_result(agent, "succeeded" if completed else "failed",
+                        error=None if completed else state.get("stop_reason") or "Workflow did not complete.")
+                if state["exit_code"]:
+                    for error in state.get("errors", []):
+                        print(f"Cleanup failed ({error['step']}): {error['message']}")
+                    raise SystemExit(state["exit_code"])
             except BaseException:
                 host.request_shutdown("startup_or_runtime_failure", exit_code=1)
                 host.wait(host.shutdown_timeout)
@@ -108,16 +113,23 @@ def run_application(request: LaunchRequest):
 
 
 
-def configure_services(services):
+def configure_services(services, *, no_file_ops=False):
     """Bind concrete service constructors while runtime retains their lifetime ownership."""
     from ucagent.interfaces.server.api_master.client import MasterClient
     from ucagent.interfaces.server.api_master.server import MasterApiServer
     from ucagent.interfaces.server.api_mcp import McpServer, _collect_mcp_tools
     from ucagent.interfaces.server.api_terminal import WebTerminalServer
 
+    from ucagent.interfaces.server.worker_mcp import worker_endpoint
+    session = getattr(services.agent, "execution_session", None)
     if getattr(services.agent, "multi_agent", None) is not None:
-        from ucagent.interfaces.server.worker_mcp import worker_endpoint
         services.agent.multi_agent.endpoint_factory = worker_endpoint
+    elif session is not None and services.agent.backend.requires_mcp:
+        def endpoint(tools, cfg):
+            """Apply workflow tool requirements before exposing the private endpoint."""
+            visible = _collect_mcp_tools(services.agent, no_file_ops)
+            return worker_endpoint(visible if no_file_ops else tools, cfg)
+        session.mcp_factory = endpoint
     services.client_factory = MasterClient
     services.master_factory = MasterApiServer
     services.terminal_factory = WebTerminalServer

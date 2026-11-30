@@ -201,31 +201,34 @@ def test_session_directories_and_timeouts_are_isolated(runtime, tmp_path):
 def test_cancellation_context_reaches_cmdline_backend_without_async_exceptions(runtime):
     """The operation token cancels a CLI process even if pause state is cleared."""
     owner, _, _ = runtime
-    backend = UCAgentCmdLineBackend(owner.agent, owner.agent.cfg, cli_cmd_ctx="", command_idle_timeout=0)
-    backend.CWD = owner.agent.workspace
+    backend = UCAgentCmdLineBackend(owner.agent, owner.agent.cfg, command_idle_timeout=0,
+        argv=[sys.executable, "-u", "-c", "import time; print('ready'); time.sleep(30)"])
+    backend.init()
+    backend.endpoint = {"url": "http://127.0.0.1:1/mcp", "token": ""}
     ready = threading.Event()
 
     def echo(text):
-        """Synchronize on actual backend output rather than elapsed time."""
+        """Synchronize on actual backend output."""
         if text == "ready":
             ready.set()
 
     owner.agent.message_echo = echo
 
     def external_model(context):
-        """Run the real external-backend process on the operation worker."""
-        code, lines = backend.process_bash_cmd(python_command("import time;print('ready',flush=True);time.sleep(30)"))
-        return {"returncode": code, "lines": lines}
+        """Run the external CLI under the operation's cancellation token."""
+        backend.run_turn({"messages": ["work"]})
+        return (backend.directory / "stdout.log").read_text().splitlines()
 
-    operation = owner.submit("external_model", external_model, model=True)
-    assert ready.wait(3)
-    owner.cancel(operation["id"])
-    owner.agent.set_break(False)
-    result = owner.wait(operation["id"], 4)
-    assert result["state"] == "cancelled"
-    assert result["result"]["lines"] == ["ready"]
-    assert result["result"]["returncode"] != 0
-    assert backend._fail_count == 0
+    try:
+        operation = owner.submit("external_model", external_model, model=True)
+        assert ready.wait(3)
+        owner.cancel(operation["id"])
+        owner.agent.set_break(False)
+        result = owner.wait(operation["id"], 4)
+        assert result["state"] == "cancelled"
+        assert result["result"] == ["ready"]
+    finally:
+        backend.close()
 
 
 def test_runner_cleanup_on_output_callback_failure(tmp_path):
@@ -295,14 +298,12 @@ def test_file_activity_during_output_poll_refreshes_deadline(tmp_path, monkeypat
     marker = output_dir / "progress.txt"
     agent = Agent(tmp_path)
     agent.output_dir = str(output_dir)
-    backend = UCAgentCmdLineBackend(agent, agent.cfg, cli_cmd_ctx="", command_idle_timeout=0.3)
     now = [0.0]
     cancel = threading.Event()
     observed = []
     # Replace only this module's clock; subprocess waits keep their real clock.
     monkeypatch.setattr(runtime_functions, "time", SimpleNamespace(
         monotonic=lambda: now[0], time=time.time))
-    backend._workspace_files_changed()
 
     class FileActivitySelector(selectors.DefaultSelector):
         """Hold the first poll until the child has written, then cross the idle deadline."""
@@ -319,8 +320,10 @@ def test_file_activity_during_output_poll_refreshes_deadline(tmp_path, monkeypat
             return super().select(timeout)
 
     def activity(marks):
-        """Use the real cached backend probe and cancel only after observing its marks."""
-        active = backend._has_active_tool_call(marks)
+        """Record the file's first observed write before cancelling the command."""
+        active = marker.is_file()
+        if active:
+            marks.append("workspace_files_changed")
         if marks:
             observed.extend(marks)
             # Probe work may take time; the refreshed deadline uses its completion.

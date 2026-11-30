@@ -14,7 +14,9 @@ from langfuse.langchain import CallbackHandler
 
 import ucagent.core.tools
 import ucagent.util.functions as fc
-from ucagent.core.backends import get_backend
+from ucagent.core.agent.model_config import resolve_agent_model_config
+from ucagent.core.backends import get_backend, run_backend_startup
+from ucagent.core.multi_agent.mode import agent_role
 from ucagent.core.agent.configuration import resolve_task_configuration
 from ucagent.core.workspace.assets import prepare_resources
 from ucagent.core.workspace.permissions import apply_file_protection
@@ -308,7 +310,9 @@ def assemble_tools(agent, options):
 
 def initialize_execution(agent, options):
     """Initialize task execution state and interaction strategy before backend binding."""
-    agent.max_token = agent.cfg.get_value('conversation_summary.max_tokens', 20 * 1024)
+    agent.max_token = agent.cfg.get_value('conversation_summary.max_tokens', None)
+    if agent.max_token is None:
+        agent.max_token = agent.cfg.get_value('conversation_summary.model_context_size', 204800)
     agent.max_summary_tokens = agent.cfg.get_value('conversation_summary.max_summary_tokens', 8 * 1024)
     agent.context_management_strategy = agent.cfg.get_value('conversation_summary.context_management_strategy', 'TrimAndSummaryMiddleware')
     agent.max_keep_msgs = agent.cfg.get_value('conversation_summary.max_keep_msgs', 200)
@@ -348,7 +352,8 @@ def initialize_execution(agent, options):
 
 def assemble_backend(agent, options):
     """Bind the backend and context tools before initializing the active stage and telemetry."""
-    agent.backend = get_backend(agent, agent.cfg)
+    backend_config = resolve_agent_model_config(agent.cfg, agent_role(agent.cfg))
+    agent.backend = get_backend(agent, backend_config)
     agent._startup_cleanup.callback(close_agent_resource, agent, "model connections", agent.backend.close)
     agent.message_manage_node = agent.backend.get_message_manage_node()
     agent.context_tools = []
@@ -362,12 +367,18 @@ def assemble_backend(agent, options):
     agent.session_id = uuid4()
     langfuse_cfg = agent.cfg.get_value('langfuse', {})
     trace_models = agent.backend.capabilities.model_rounds
+    startup_configs = {backend_config.backend.key_name: backend_config}
     if agent.multi_agent_settings is not None:
         from ucagent.core.backends import get_backend_class
         from ucagent.core.multi_agent.super_agent.contracts import role_backend_config
-        trace_models = trace_models or any(
-            get_backend_class(role_backend_config(agent.cfg, role)).capabilities.model_rounds
-            for role in agent.multi_agent_settings.roles.values())
+        for role in agent.multi_agent_settings.roles.values():
+            if not role.command and role.backend not in startup_configs:
+                role_config = role_backend_config(agent.cfg, role)
+                startup_configs[role.backend] = role_config
+                trace_models = trace_models or get_backend_class(role_config).capabilities.model_rounds
+    if options._run_backend_startup:
+        for startup_config in startup_configs.values():
+            run_backend_startup(agent.workspace, startup_config)
     agent.langfuse_enable = langfuse_cfg.get_value('enable', False) is True and trace_models
     if agent.langfuse_enable:
         public_key = langfuse_cfg.get_value('public_key', '')
@@ -378,6 +389,8 @@ def assemble_backend(agent, options):
         agent._startup_cleanup.callback(close_agent_resource, agent, "Langfuse shutdown", release_trace)
         agent.langfuse_handler = CallbackHandler(public_key=public_key)
 
+    from ucagent.core.agent.session import AgentSession
+    from ucagent.core.backends.blank import BlankBackend
     if getattr(agent, "global_agent_settings", None) is not None:
         from ucagent.core.multi_agent.global_agent.service import GlobalAgentService
         from ucagent.core.tools.global_agent import global_tools
@@ -391,10 +404,17 @@ def assemble_backend(agent, options):
         agent.multi_agent = MultiAgentService(agent, agent.multi_agent_settings)
         agent._startup_cleanup.callback(close_agent_resource, agent, "Sub-Agent shutdown", agent.multi_agent.drain)
         agent.test_tools = supervisor_tools(agent)
-        from ucagent.core.agent.session import AgentSession
         AgentSession(agent, directory=Path(agent.workspace) / ".ucagent" / "multi_agent" / agent.session_id.hex / "super",
                      before_turn=agent.multi_agent.before_backend_turn, before_model=agent.multi_agent.before_model,
-                     yielded=agent.multi_agent.yielded, endpoint_factory=lambda: agent.multi_agent.endpoint_factory)
+                     yielded=agent.multi_agent.yielded, endpoint_factory=lambda: agent.multi_agent.endpoint_factory,
+                     yield_timeout_seconds=agent.multi_agent_settings.cli.yield_timeout_seconds)
+    if agent.multi_agent_settings is None and not isinstance(agent.backend, BlankBackend):
+        from ucagent.core.multi_agent.super_agent.contracts import CLISettings
+        cli = agent.cfg.get_value("multi_agent.cli", {})
+        settings = CLISettings.model_validate(cli.as_dict() if hasattr(cli, "as_dict") else cli)
+        role = "global" if agent.global_agent_settings is not None else "super"
+        AgentSession(agent, directory=Path(agent.workspace) / ".ucagent" / "multi_agent" / agent.session_id.hex / role,
+                     yield_timeout_seconds=settings.yield_timeout_seconds)
     agent.backend.init()
     agent.backend.set_debug(options.debug)
     agent.set_tool_call_time_out(agent.cfg.get_value('call_time_out', 300))

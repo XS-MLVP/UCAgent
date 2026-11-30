@@ -113,17 +113,15 @@ def test_blank_backend_does_not_require_mcp_server():
     assert args.backend == "blank"
 
 
-def test_command_backend_requires_mcp_after_final_config(tmp_path):
-    """Dependency validation uses the backend selected by merged configuration."""
+def test_command_backend_uses_private_mcp_after_final_config(tmp_path):
+    """Managed CLI execution can start with only its own private MCP listener."""
     from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     config = tmp_path / "launch.yaml"
     config.write_text("workflow: null\nbackend:\n  key_name: claude\n")
     args = _parse_args(str(tmp_path), "DUT", "--config", str(config))
-    with pytest.raises(ValueError, match="requires.*--mcp-server") as error:
-        prepare_launch(LaunchRequest(**parse_launch_options(args)))
-    assert "enable '--mcp-server' for the full configured tool set" in str(error.value)
-    assert "--mcp-server-no-file-tools' (recommended)" not in str(error.value)
+    _, plan, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
+    assert plan.backend == "claude" and plan.model_requested and "mcp" not in plan.services
 
 
 @pytest.mark.parametrize("mcp_option", ["--mcp-server", "--mcp-server-no-file-tools"])

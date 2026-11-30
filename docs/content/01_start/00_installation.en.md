@@ -66,10 +66,10 @@ See [Option Description](../02_usage/03_option.md) for grouped descriptions, def
 
 ## 1.3 Installing Code Agent (Optional)
 
-The default `langchain` backend in normal mode does not require an external Code Agent. You only need to install the corresponding client when selecting command-line backends such as `opencode`, `codex`, `claude`, or manually connecting to MCP. The built-in `opencode` backend uses OpenCode V2 and has been tested with `2.0.30`:
+OpenCode is the default backend. Install the corresponding client when using a CLI backend. The following examples use OpenCode. Pin the tested version:
 
 ```bash
 npm install -g @opencode/cli@2.0.30
 ```
 
-The command-line backends currently built into UCAgent include `claude`, `opencode`, `copilot`, `qwen`, `iflow`, `kilo`, and `codex`. After installing the client, select it via `--backend=<name>`; refer to the official documentation for client login, model, and version requirements.
+The command-line backends currently built into UCAgent include `claude`, `opencode`, `copilot`, `qwen`, `kilo`, and `codex`. After installing the client, select it via `--backend=<name>`; refer to the official documentation for client login, model, and version requirements.

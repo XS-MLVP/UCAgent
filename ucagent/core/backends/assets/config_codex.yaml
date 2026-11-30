@@ -1,0 +1,70 @@
+executable: codex
+argv: |-
+  [
+    {{ executable | tojson }},
+    "-c", {{ ('sandbox_mode=' ~ ('read-only' if managed else 'workspace-write') | tojson) | tojson }},
+    "-c", "approval_policy=\"never\""
+    {% if vars.model %}
+    , "-c", {{ ('model=' ~ (vars.model | tojson)) | tojson }}
+    {% endif %}
+    {% if vars.base_url %}
+    , "-c", "model_provider=\"ucagent\""
+    , "-c", "model_providers.ucagent.name=\"UCAgent\""
+    , "-c", {{ ('model_providers.ucagent.base_url=' ~ (vars.base_url | tojson)) | tojson }}
+    , "-c", "model_providers.ucagent.wire_api=\"responses\""
+    {% if vars.has_api_key %}
+    , "-c", "model_providers.ucagent.env_key=\"OPENAI_API_KEY\""
+    {% endif %}
+    {% endif %}
+    {% if vars.context_size %}
+    , "-c", "model_context_window={{ vars.context_size }}"
+    {% endif %}
+    {% if managed %}
+    {# MCP tools enforce task file policy; native sandbox limits must not describe their authority. #}
+    , "-c", "include_permissions_instructions=false"
+    , "-c", "web_search=\"disabled\""
+    {% for feature in ['shell_tool', 'unified_exec', 'apply_patch_freeform', 'apps', 'plugins', 'multi_agent', 'multi_agent_v2', 'js_repl', 'code_mode', 'code_mode_only', 'request_permissions_tool', 'image_generation', 'tool_search', 'goals', 'view_image'] %}
+    , "-c", {{ ('features.' ~ feature ~ '=false') | tojson }}
+    {% endfor %}
+    {% endif %}
+    {% if inherited %}
+    {% set disabled_servers %}{% for server in inherited %}{{ ',' if not loop.first }}{{ server.name | tojson }}={enabled=false{% if server.transport.type == 'stdio' %},command={{ server.transport.command | tojson }}{% else %},url={{ server.transport.url | tojson }}{% endif %}}{% endfor %}{% endset %}
+    , "-c", {{ ('mcp_servers={' ~ disabled_servers ~ '}') | tojson }}
+    {% endif %}
+    , "-c", {{ ('mcp_servers.' ~ server_name ~ '.url=' ~ (mcp_url | tojson)) | tojson }}
+    , "-c", {{ ('mcp_servers.' ~ server_name ~ '.enabled=true') | tojson }}
+    , "-c", {{ ('mcp_servers.' ~ server_name ~ '.tool_timeout_sec=' ~ tool_timeout) | tojson }}
+    {% if mcp_token %}
+    , "-c", {{ ('mcp_servers.' ~ server_name ~ '.bearer_token_env_var="UCAGENT_WORKER_MCP_TOKEN"') | tojson }}
+    {% endif %}
+    {% for tool in tools %}
+    , "-c", {{ ('mcp_servers.' ~ server_name ~ '.tools.' ~ tool ~ '.approval_mode="approve"') | tojson }}
+    {% endfor %}
+  ]
+new_args: [exec, --json, --skip-git-repo-check, "-"]
+resume_args: [exec, resume, "{{ session_id }}", --json, --skip-git-repo-check, "-"]
+cfg_bash_enable: false
+startup_bash_cmd:
+  - |-
+    set -eu
+    ucagent_config_dir=${CODEX_HOME:-"$HOME/.codex"}
+    mkdir -p "$ucagent_config_dir"
+    if [ -f "$ucagent_config_dir/config.toml" ]; then exit 0; fi
+    ucagent_config_tmp=$(mktemp "$ucagent_config_dir/.ucagent-config.XXXXXX")
+    trap 'rm -f "$ucagent_config_tmp"' EXIT
+    printf '%s\n' '# UCAgent supplies model, MCP and sandbox settings per session.' 'approval_policy = "never"' > "$ucagent_config_tmp"
+    ln "$ucagent_config_tmp" "$ucagent_config_dir/config.toml" || test -f "$ucagent_config_dir/config.toml"
+inspect: ["{{ executable }}", mcp, list, --json]
+validate:
+  argv: "{{ (command + ['mcp', 'list', '--json']) | tojson }}"
+  expect: "result | selectattr('enabled', 'equalto', true) | map(attribute='name') | list == [server_name]"
+output:
+  format: jsonl
+  events:
+    - {match: {type: thread.started}, session: thread_id}
+    - {match: {type: item.completed, item.type: agent_message}, text: item.text}
+    - {match: {type: item.completed, item.type: mcp_tool_call}, tool: true}
+    - match: {type: turn.completed}
+      done: true
+      usage: {input_tokens: usage.input_tokens, output_tokens: usage.output_tokens, cached_input_tokens: usage.cached_input_tokens}
+    - {match: {type: turn.failed}, error: error.message}

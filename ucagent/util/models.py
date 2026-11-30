@@ -43,6 +43,9 @@ def get_chat_model_openai(
     model_name = kw.pop("model_name")
     if model_name:
         kw["model"] = model_name
+    for key in ("openai_api_key", "openai_api_base"):
+        if kw.get(key) in (None, ""):
+            kw.pop(key, None)
     model_kwargs = kw.get("model_kwargs")
     if isinstance(model_kwargs, dict) and "stop" in model_kwargs:
         kw.setdefault("stop", model_kwargs.pop("stop"))

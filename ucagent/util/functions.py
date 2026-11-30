@@ -1345,7 +1345,7 @@ PROCESS_CANCELLATION = ContextVar("ucagent_process_cancellation", default=None)
 
 def run_shell_process(
     cwd, command, output_fc=None, *, cancel_event=None, interrupted_fc=None,
-    idle_timeout=0, activity_fc=None, termination_grace=1.0, output_limit=1048576,
+    idle_timeout=0, activity_fc=None, termination_grace=1.0, output_limit=1048576, env=None,
 ):
     """Run a POSIX shell process group and return its real exit and stream data.
 
@@ -1372,7 +1372,7 @@ def run_shell_process(
                 for name in ("stdout", "stderr")}
     process = subprocess.Popen(command, shell=True, cwd=cwd, stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               bufsize=0, start_new_session=True)
+                               bufsize=0, start_new_session=True, env=env)
     streams = {"stdout": process.stdout, "stderr": process.stderr}
     captured = {name: "" for name in streams}
     truncated = False

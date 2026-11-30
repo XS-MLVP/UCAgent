@@ -22,10 +22,18 @@ def get_backend_class(cfg: Config) -> type[AgentBackendBase]:
     return backend_class
 
 
+def _backend_options(cfg):
+    options = cfg.backend.get_value(cfg.backend.key_name).get_value("args", {})
+    return options.as_dict() if isinstance(options, Config) else options
+
+
+def run_backend_startup(workspace, cfg: Config):
+    """Prepare shared CLI configuration before any session uses the backend."""
+    backend_class = get_backend_class(cfg)
+    if issubclass(backend_class, UCAgentCmdLineBackend):
+        backend_class.run_startup(workspace, cfg, **_backend_options(cfg))
+
+
 def get_backend(vagent, cfg: Config) -> AgentBackendBase:
     """Construct the exact backend declared by the resolved configuration."""
-    backend_class = get_backend_class(cfg)
-    options = cfg.backend.get_value(cfg.backend.key_name).get_value("args", {})
-    if isinstance(options, Config):
-        options = options.as_dict()
-    return backend_class(vagent, cfg, **options)
+    return get_backend_class(cfg)(vagent, cfg, **_backend_options(cfg))

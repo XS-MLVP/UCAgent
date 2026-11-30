@@ -13,9 +13,23 @@
 {% set _ = servers.update({server_name: {
   'type': 'remote', 'url': mcp_url, 'oauth': false, 'codemode': true,
   'timeout': {'execution': tool_timeout * 1000},
-  'headers': {'Authorization': 'Bearer {env:UCAGENT_WORKER_MCP_TOKEN}'}
+  'headers': ({'Authorization': 'Bearer {env:UCAGENT_WORKER_MCP_TOKEN}'} if mcp_token else {})
 }}) %}
 {
+  {% if vars.base_url %}
+  "providers": { {{ ('ucagent' if vars.model else 'openai') | tojson }}: {
+    {% if vars.model %}
+    "package": "@opencode/ai/providers/openai-compatible",
+    {% endif %}
+    "settings": {"baseURL": {{ vars.base_url | tojson }}{% if vars.has_api_key %}, "apiKey": "{env:OPENAI_API_KEY}"{% endif %}}
+    {% if vars.model %}
+    , "models": { {{ vars.model | tojson }}: {"capabilities": {"tools": true}} }
+    {% endif %}
+  }},
+  {% endif %}
+  {% if vars.model %}
+  "model": {{ (('ucagent/' ~ vars.model) if vars.base_url else (vars.model if '/' in vars.model else 'openai/' ~ vars.model)) | tojson }},
+  {% endif %}
   "plugins": ["-*", "opencode.*"],
   "mcp": {"servers": {{ servers | tojson }}},
   "agents": {
@@ -29,6 +43,9 @@
         {% else %}
         {"action": "shell", "resource": "*", "effect": "deny"},
         {"action": "external_directory", "resource": "*", "effect": "deny"},
+        {"action": "edit", "resource": ".ucagent", "effect": "deny"},
+        {"action": "edit", "resource": ".ucagent/**", "effect": "deny"},
+        {"action": "edit", "resource": {{ (workspace ~ '/.ucagent/**') | tojson }}, "effect": "deny"},
         {% endif %}
         {"action": "execute", "resource": "*", "effect": "allow"},
         {"action": {{ (server_name ~ '_*') | tojson }}, "resource": "*", "effect": "allow"}

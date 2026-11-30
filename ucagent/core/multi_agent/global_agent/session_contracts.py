@@ -48,8 +48,8 @@ class SuperSpec(SuperRequest):
     agent_id: str = Field(pattern=ID_PATTERN)
 
 class SuperProfile(StrictContract):
-    backend: str = Field(default="langchain", min_length=1)
-    max_subagents: int = Field(default=2, ge=1, le=128)
+    backend: str = Field(default="opencode", min_length=1)
+    max_subagents: int = Field(default=2, ge=0, le=128)
     max_attempts: int = Field(default=2, ge=1, le=10)
     preparation_timeout: int = Field(default=900, ge=1, le=86400)
     config_ref: str | None = None
@@ -137,5 +137,5 @@ def load_global_settings(cfg):
     raw = copy.deepcopy(raw.as_dict() if hasattr(raw, "as_dict") else raw)
     for profile in raw.get("launch_profiles", {}).values():
         if profile.get("backend") is None:
-            profile["backend"] = cfg.get_value("backend.key_name", "langchain")
+            profile["backend"] = cfg.get_value("backend.key_name", "opencode")
     return GlobalSettings.model_validate(raw)

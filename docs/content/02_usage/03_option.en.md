@@ -55,7 +55,7 @@ ucagent <workspace> <dut_name> [options]
 | --loop | -l | flag | Off | Submit the automatic loop during initialization (supports --loop-msg) |
 | --loop-msg | | str | Empty | The first message injected when entering the loop |
 | --agent-mode | | single / multi | Unset | Select single Agent or three-layer Global/Super/Sub execution; overrides configuration. See [Multi-agent](11_multi_agent.md) and [Global Agent](13_global_agent.md). |
-| --max-subagents | | int | Unset | Per-Super limit for concurrently running Sub agents in multi mode (1–128) |
+| --max-subagents | | int | Unset | Per-Super limit for concurrently running Sub agents (0–128) |
 | --backend | | str | None | Specify backend (overrides configuration file settings) |
 | --icmd | | str (repeatable) | [] | Initial commands to execute at startup, can be used multiple times |
 | --exit-on-completion | -eoc | flag | Off | Exit when the current mode's task finalization conditions are met; see [Global Agent](13_global_agent.md) for multi |
@@ -192,8 +192,8 @@ UCAgent supports configuring various parameters via environment variables. Envir
 | `OPENAI_MODEL` | OpenAI chat model name | None (must be configured) |
 | `OPENAI_API_KEY` | OpenAI API key | None (must be configured) |
 | `OPENAI_API_BASE` | OpenAI API base URL | None (must be configured) |
-| `OPENAI_CONTEXT_SIZE` | Context window size (in tokens) for the model used by the command-line backend, rendered into the context window configuration of each backend; if not set, the backend default value is used | Not set |
-| `OPENAI_OUTPUT_SIZE` | Maximum output limit (in tokens) for a single response of the model used by the command-line backend, effective only for opencode/kilo backends when a context window is declared | Not set |
+| `OPENAI_CONTEXT_SIZE` | Context window size in tokens for CLI clients that support it. Also the default LangChain summary threshold | CLI client default, `204800` for LangChain |
+| `OPENAI_OUTPUT_SIZE` | Maximum model output per response, in tokens | Not set |
 | `OPENAI_API_MODE` | OpenAI API mode used by the LangChain backend: `auto`, `responses`, or `chat_completions` | `auto` |
 | `OPENAI_RESPONSES_PROBE_TIMEOUT` | Timeout in seconds for the Responses API capability probe before first model work, must be a positive number | `10` |
 | `OPENAI_REASONING_EFFORT` | Reasoning effort for the LangChain backend; passed as-is according to the string supported by the current OpenAI or compatible model service | `xhigh` |

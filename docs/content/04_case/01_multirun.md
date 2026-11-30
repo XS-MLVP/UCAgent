@@ -28,8 +28,8 @@ workspaces/
 分别启动：
 
 ```bash
-ucagent workspaces/adder Adder --output unit_test --tui --loop
-ucagent workspaces/mux Mux --output unit_test --tui --loop
+ucagent workspaces/adder Adder --backend langchain --output unit_test --tui --loop
+ucagent workspaces/mux Mux --backend langchain --output unit_test --tui --loop
 ```
 
 两个进程的 workspace 不同，即使都使用默认输出目录 `unit_test` 也不会冲突。生产脚本应记录每个任务的 PID、日志路径和退出码；不要在循环中删除共享的 `output/`。
@@ -45,31 +45,19 @@ make test_Mux CWD=output/mux
 
 ## 3. MCP/Code Agent 并发
 
-每个实例需要：
-
-1. 独立 workspace；
-2. 独立 MCP 端口；
-3. 独立客户端配置目录（例如 `.iflow/`、`.qwen/`、`.codex/`）；
-4. 独立日志和会话。
+内置命令行后端在各自的工作区内创建独立的会话目录，并自动分配私有 MCP 端点。
 
 示例：
 
 ```bash
 ucagent workspaces/adder Adder \
-  --mcp-server-no-file-tools --mcp-server-port 5001 --tui
+  --backend opencode --tui --loop
 
 ucagent workspaces/mux Mux \
-  --mcp-server-no-file-tools --mcp-server-port 5002 --tui
+  --backend opencode --tui --loop
 ```
 
-对应客户端必须分别指向：
-
-```text
-http://127.0.0.1:5001/mcp
-http://127.0.0.1:5002/mcp
-```
-
-不要复制一份包含旧端口的客户端配置后直接复用；启动前检查配置文件和命令预览。客户端超时应覆盖编译和测试可能需要的时间。
+如果客户端由你单独启动，为每个实例加 `--mcp-server`，再把各客户端连到对应实例的公开 MCP 端口。
 
 ## 4. 用 tmux 管理会话
 

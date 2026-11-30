@@ -1,7 +1,8 @@
 """Focused backend contract, inheritance and session lifecycle regressions."""
 
-import threading
 import sys
+import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +11,7 @@ from ucagent.core.backends.base import AgentBackendBase
 from test_multi_agent import make_agent
 
 
-@pytest.mark.parametrize('backend', ['langchain', 'codex', 'opencode'])
+@pytest.mark.parametrize('backend', ['langchain', 'claude', 'codex', 'copilot', 'kilo', 'opencode', 'qwen'])
 def test_worker_inherits_selected_backend_without_initializing_models(tmp_path, backend):
     """One resolved backend key controls both roles before model or CLI startup."""
     agent = make_agent(tmp_path, config_overrides={'backend.key_name': backend})
@@ -21,11 +22,104 @@ def test_worker_inherits_selected_backend_without_initializing_models(tmp_path, 
         agent._startup_cleanup.close()
 
 
-def test_conflicting_role_backend_fails_during_configuration(tmp_path):
-    """A legacy role default cannot silently turn Codex multi mode into a mixed run."""
-    with pytest.raises(ValueError, match='conflicts'):
-        make_agent(tmp_path, config_overrides={'backend.key_name': 'codex'},
-                   roles={'worker': {'backend': 'langchain', 'system': 'Work'}})
+def test_super_and_sub_can_use_different_backends(tmp_path):
+    """Role configuration can select either an internal model or an external CLI."""
+    from ucagent.core.backends import get_backend_class
+    from ucagent.core.multi_agent.super_agent.contracts import role_backend_config
+
+    agent = make_agent(tmp_path, config_overrides={"backend.key_name": "codex"}, roles={
+        "worker": {"backend": "langchain", "system": "Work"},
+        "reviewer": {"backend": "claude", "system": "Review"},
+        "inherited": {"system": "Follow Super configuration"},
+    })
+    try:
+        roles = agent.multi_agent.settings.roles
+        assert agent.backend.executable == "codex"
+        assert get_backend_class(role_backend_config(agent.cfg, roles["worker"])).capabilities.model_rounds
+        assert role_backend_config(agent.cfg, roles["reviewer"]).backend.key_name == "claude"
+        assert roles["inherited"].backend == "codex"
+    finally:
+        agent._startup_cleanup.close()
+
+
+@pytest.mark.parametrize("mode,role,workers,expected", [
+    ("multi", None, 0, "global"),
+    ("multi", "super", 2, "super"),
+    ("single", None, 0, "super"),
+])
+def test_agent_construction_selects_layer_model(tmp_path, monkeypatch, mode, role, workers, expected):
+    """Global and both Super entry points resolve the model used by their backend."""
+    for layer in ("global", "super", "sub"):
+        monkeypatch.setenv(f"{layer.upper()}_MODEL_NAME", f"{layer}-model")
+        monkeypatch.setenv(f"{layer.upper()}_API_BASE", f"https://{layer}.example.invalid/v1")
+        monkeypatch.setenv(f"{layer.upper()}_API_KEY", f"{layer}-fixture-key")
+    monkeypatch.setenv("OPENAI_MODEL", "common-model")
+    agent = make_agent(tmp_path, config_overrides={"backend.key_name": "opencode",
+        "runtime_options.agent_mode": mode, "agent_run.role": role, "multi_agent.max_workers": workers})
+    try:
+        assert agent.backend.model_name() == f"{expected}-model"
+        assert agent.backend.config.openai.openai_api_base == f"https://{expected}.example.invalid/v1"
+        assert agent.cfg.openai.model_name == "common-model"
+        assert "fixture-key" not in Path(agent.runtime_config_path).read_text()
+    finally:
+        agent._startup_cleanup.close()
+
+
+def test_sub_roles_resolve_connections_independently(tmp_path, monkeypatch):
+    """Omitted fields inherit common settings and typed role fields outrank the Sub defaults."""
+    from ucagent.core.multi_agent.super_agent.contracts import TaskSpec, role_backend_config
+    from ucagent.core.multi_agent.super_agent.service import TaskRecord
+    from ucagent.core.multi_agent.super_agent.worker import WorkerSession
+
+    monkeypatch.setenv("OPENAI_MODEL", "common-model")
+    monkeypatch.setenv("OPENAI_API_BASE", "https://common.example.invalid/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", 'common-"@-fixture-key')
+    monkeypatch.setenv("SUPER_API_BASE", "https://super.example.invalid/v1")
+    monkeypatch.setenv("SUPER_API_KEY", "super-fixture-key")
+    monkeypatch.setenv("SUB_MODEL_NAME", "sub-model")
+    monkeypatch.setenv("SUB_API_BASE", "")
+    monkeypatch.delenv("SUB_API_KEY", raising=False)
+    agent = make_agent(tmp_path, config_overrides={"backend.key_name": "opencode"}, roles={
+        "worker": {"backend": "langchain", "system": "Work"},
+        "reviewer": {"backend": "codex", "system": "Review",
+                     "model_connection": {"model_name": "review-model", "api_key": "review-fixture-key"}},
+    })
+    service = agent.multi_agent
+    lease = service.driver.acquire("stage")
+    try:
+        roles = service.settings.roles
+        record = TaskRecord("p/t", TaskSpec(id="t", instruction="work"), "p", lease, False, roles["worker"])
+        worker = WorkerSession(service, record)
+        reviewer = role_backend_config(agent.cfg, roles["reviewer"])
+        assert worker.cfg.openai.model_name == "sub-model"
+        assert worker.cfg.openai.openai_api_base == "https://common.example.invalid/v1"
+        assert worker.cfg.openai.openai_api_key == 'common-"@-fixture-key'
+        assert reviewer.backend.key_name == "codex"
+        assert reviewer.openai.model_name == "review-model"
+        assert reviewer.openai.openai_api_key == "review-fixture-key"
+        assert agent.backend.config.openai.openai_api_key == "super-fixture-key"
+        assert agent.cfg.openai.openai_api_key == 'common-"@-fixture-key'
+    finally:
+        service.driver.release(lease)
+        agent._startup_cleanup.close()
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "google_genai"])
+def test_sub_langchain_provider_connection_and_overrides(provider):
+    """Apply Sub defaults to the selected native provider before LangChain role overrides."""
+    from ucagent.core.multi_agent.super_agent.contracts import Role, role_backend_config
+    from ucagent.util.config import Config
+
+    cfg = Config({"backend": {"key_name": "langchain"}, "model_type": "openai",
+                  provider: {"model_name": "common", "api_key": "common"},
+                  "agent_models": {"sub": {"model_name": "sub", "api_base": "https://api.example.invalid",
+                                            "api_key": "sub-fixture-key"}}})
+    role = Role(backend="langchain", system="Work",
+                model_overrides={"model_type": provider, provider: {"model_name": "role"}})
+    resolved = role_backend_config(cfg, role)
+    assert resolved.get_value(provider).as_dict() == {
+        "model_name": "role", "base_url": "https://api.example.invalid", "api_key": "sub-fixture-key"}
+    assert cfg.get_value(provider).model_name == "common"
 
 
 def test_backend_turn_keeps_ownership_until_execution_returns():
@@ -61,7 +155,7 @@ def test_managed_backend_launch_does_not_depend_on_interface():
     from ucagent.launcher.plan import LaunchRequest, build_launch_plan
     from ucagent.util.config import Config
     cfg = Config({"backend": {"key_name": "external", "external": {
-        "clss": "ucagent.core.backends.cmdline.SessionCommandBackend", "args": {"argv": ["adapter"]}}},
+        "clss": "ucagent.core.backends.cmdline.UCAgentCmdLineBackend", "args": {"argv": ["adapter"]}}},
         "runtime_options": {"agent_mode": "multi"}, "agent_run": {"role": "super"},
         "vmanager": {"llm_suggestion": {"check_fail_refinement": {"enable": False},
                                            "check_pass_refinement": {"enable": False}}}})
@@ -70,17 +164,16 @@ def test_managed_backend_launch_does_not_depend_on_interface():
         assert plan.backend == "external" and plan.model_requested
     cfg.set_value("runtime_options.agent_mode", "single")
     cfg.set_value("agent_run.role", None)
-    with pytest.raises(ValueError, match="requires"):
-        build_launch_plan(LaunchRequest(task_options={}), cfg)
+    assert build_launch_plan(LaunchRequest(task_options={}), cfg).model_requested
 
 
 def test_single_cli_endpoint_uses_ready_service_url(tmp_path, monkeypatch):
     """Single CLI keeps the existing public-service contract and adds the MCP route once."""
-    from ucagent.core.backends.cmdline import SessionCommandBackend
+    from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
     from ucagent.util.config import Config
     owner = SimpleNamespace(workspace=str(tmp_path), is_break=lambda: False, services=SimpleNamespace(
         require_endpoint=lambda name: {"url": "http://127.0.0.1:12345", "port": 12345}))
-    backend = SessionCommandBackend(owner, Config({}), argv=[sys.executable])
+    backend = UCAgentCmdLineBackend(owner, Config({}), argv=[sys.executable])
     backend.init()
     try:
         backend.prepare()

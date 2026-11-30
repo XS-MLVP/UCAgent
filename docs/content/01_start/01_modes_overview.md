@@ -40,11 +40,11 @@ ucagent <workspace> <DUT> -s -hm --tui
 
 普通模式通过 `--backend=<name>` 选择驱动验证的大模型后端，后端列表定义于 `ucagent/setting.yaml` 的 `backend:` 段，目前内置：
 
-- `langchain`（默认）：UCAgent 进程通过 LangChain 库直连大模型，不依赖外部 code agent，适合探索自定义上下文服务等场景。
-- `codex`、`opencode`、`claude`、`copilot`、`qwen`、`iflow`、`kilo`：命令行 Code Agent 后端。UCAgent 启动 MCP Server，渲染对应客户端的配置文件，并调用该客户端；具体配置文件名和命令由 `ucagent/setting.yaml` 的 backend 条目决定。
+- `langchain` 通过 LangChain 库直连大模型并绑定进程内工具。
+- `opencode`（默认）、`codex`、`claude`、`copilot`、`qwen`、`kilo` 使用私有 MCP 端点。`ucagent/setting.yaml` 中的 backend 条目选择对应的客户端配置。
 - 当前不支持的后端，可参照相同格式在 `ucagent/setting.yaml` 中自行添加。
 
-> 上述单任务命令行后端需要 MCP 服务。本页的 UnitTest 示例使用 `--mcp-server`；不要关闭工作流必需的文件工具。配置要求见 [MCP 接入](03_mcp_mode.md)。
+> 命令行后端会为每个会话启动私有 MCP 端点。本页的 UnitTest 示例还使用 `--mcp-server` 为外部客户端开放监听。详见 [MCP 接入](03_mcp_mode.md)。
 
 例如 README 快速开始同款命令，使用 opencode 后端并立即自动执行：
 

@@ -1,0 +1,25 @@
+executable: claude
+argv: ["{{ executable }}", --print, --output-format, stream-json, --verbose,
+       --strict-mcp-config, --mcp-config, "{{ session_dir }}/mcp.json",
+       --tools=, --permission-mode, dontAsk,
+       --allowed-tools, "{{ mcp_tool_names | join(',') }}"]
+new_args: [--session-id, "{{ new_session_id }}"]
+resume_args: [--resume, "{{ session_id }}"]
+model_env:
+  ANTHROPIC_MODEL: "{{ vars.model }}"
+  ANTHROPIC_DEFAULT_SONNET_MODEL: "{{ vars.model }}"
+  ANTHROPIC_DEFAULT_OPUS_MODEL: "{{ vars.model }}"
+  ANTHROPIC_DEFAULT_HAIKU_MODEL: "{{ vars.model }}"
+  ANTHROPIC_BASE_URL: "{{ vars.base_url.rstrip('/').removesuffix('/v1') }}"
+  ANTHROPIC_AUTH_TOKEN: "{{ api_key }}"
+  CLAUDE_CODE_AUTO_COMPACT_WINDOW: "{{ vars.context_size }}"
+  CLAUDE_CODE_MAX_OUTPUT_TOKENS: "{{ vars.output_size }}"
+output:
+  format: jsonl
+  events:
+    - {match: {type: system, subtype: init}, session: session_id}
+    - {match: {type: assistant}, text_blocks: message.content}
+    - {match: {type: result, is_error: false}, done: true}
+    - {match: {type: result, is_error: true}, error: result}
+files:
+  mcp.json: "{% include 'templates/claude.json.j2' %}"

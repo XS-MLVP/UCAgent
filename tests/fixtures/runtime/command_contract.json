@@ -5655,7 +5655,7 @@
             "test_extra_skill_path_rejects_explicitly_disabled_skills",
             "test_langchain_backend_does_not_require_mcp_server",
             "test_blank_backend_does_not_require_mcp_server",
-            "test_command_backend_requires_mcp_after_final_config",
+            "test_command_backend_uses_private_mcp_after_final_config",
             "test_non_langchain_backend_accepts_either_mcp_server_option",
             "test_non_langchain_backend_allows_embed_tools_when_mcp_is_enabled",
             "test_cli_starts_mcp_before_headless_backend_run",
@@ -5690,20 +5690,13 @@
           "target_file": "tests/test_cmdline_backend.py",
           "contract": "Preserve backend process, template, idle/activity behavior; obtain actual MCP endpoints without PDB.",
           "tests": [
-            "test_process_bash_cmd_interrupts_silent_process",
-            "test_process_bash_cmd_interrupts_partial_line_output",
-            "test_process_bash_cmd_idle_timeout_is_a_retryable_failure",
-            "test_process_bash_cmd_idle_timeout_waits_for_active_tool",
-            "test_repeated_idle_timeouts_pause_after_failure_limit",
-            "test_process_bash_cmd_uses_configured_cmd_timeout",
-            "test_render_config_files_uses_context_and_creates_parent_dir",
-            "test_opencode_template_denies_shell_and_runtime_state_edits",
-            "test_codex_template_includes_env_key_only_when_openai_api_key_exists",
-            "test_backend_templates_declare_context_size_when_set",
-            "test_backend_templates_declare_output_size_with_context_size",
-            "test_backend_templates_omit_context_size_when_unset",
-            "test_idle_timeout_suppressed_by_workspace_file_changes",
-            "test_idle_timeout_fires_without_file_changes"
+            "test_client_configs_render_private_connection_and_explicit_resume",
+            "test_setup_commands_bracket_rendering_once_per_session",
+            "test_failed_setup_reports_command_and_blocks_model",
+            "test_text_output_keeps_split_utf8_characters",
+            "test_failed_first_process_can_retry_without_an_unrelated_session",
+            "test_cli_idle_deadline_observes_tool_and_file_activity",
+            "test_cancelled_cli_releases_its_process_group"
           ]
         },
         {
