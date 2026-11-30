@@ -1,8 +1,7 @@
 import os
 import pytest
-from toffee_test.reporter import get_file_in_tmp_dir, set_func_coverage, set_line_coverage
-from toffee_test.reporter import set_user_info, set_title_info
-from toffee import Bundle, Signals
+from unit_test.pytest_report import get_file_in_tmp_dir, set_func_coverage, set_line_coverage
+from toffee import Bundle
 
 
 def current_path_file(file_name):
@@ -10,8 +9,8 @@ def current_path_file(file_name):
 
 
 def get_coverage_data_path(request, new_path: bool):
-    # 通过toffee_test.reporter提供的get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
-    return get_file_in_tmp_dir(request, current_path_file("data/"), "ALU754.dat", new_path=new_path)
+    # 使用get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
+    return get_file_in_tmp_dir(request, current_path_file("data/"), f"{request.node.name}.dat", new_path=new_path)
 
 
 def create_dut(request):
@@ -37,7 +36,7 @@ def create_dut(request):
     return dut
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="function")
 def dut(request):
     # 1. 创建DUT实例
     dut = create_dut(request)
@@ -65,31 +64,26 @@ def dut(request):
     yield dut
 
     # 7. 测试后处理（清理阶段）
-    set_func_coverage(request, func_coverage_group)  # 向toffee_test传递功能覆盖率数据
+    set_func_coverage(request, func_coverage_group)  # 向UnitTest 报告传递功能覆盖率数据
 
-    # 8. 设置需要收集的代码行覆盖率文件(获取已有路径new_path=False) 向toffee_test传代码行递覆盖率数据
+    # 8. 设置需要收集的代码行覆盖率文件(获取已有路径new_path=False) 向UnitTest 报告传代码行递覆盖率数据
     # 代码行覆盖率 ignore 文件的固定路径为当前文件所在目录下的：ALU754.ignore，请不要改变
+    dut.Finish()   # 清理DUT资源
     set_line_coverage(request, get_coverage_data_path(request, new_path=False), ignore=current_path_file("ALU754.ignore"))
 
-    # 9. 设置用户信息到报告 (以下信息请使用模板中给出的值)
-    set_user_info("UCAgent-1.0", "user@example.com")
-    set_title_info("ALU754 Test Report")
 
     for g in func_coverage_group:
         g.clear()  # 清空覆盖率统计
-    dut.Finish()   # 清理DUT资源
 
 
 # 定义ALU754的输入Bundle
 class ALU754InputBundle(Bundle):
     """ALU754输入信号Bundle"""
-    a, b, op = Signals(3)
 
 
 # 定义ALU754的输出Bundle
 class ALU754OutputBundle(Bundle):
     """ALU754输出信号Bundle"""
-    result, overflow, underflow, gt, lt, eq = Signals(6)
 
 
 # 定义ALU754Env类，封装DUT的引脚和常用操作
@@ -100,12 +94,10 @@ class ALU754Env:
         self.dut = dut
         
         # 封装输入引脚
-        self.io_input = ALU754InputBundle()
-        self.io_input.bind(dut)
+        self.io_input = ALU754InputBundle.bind(dut, {name: name for name in ('a', 'b', 'op')})
         
         # 封装输出引脚
-        self.io_output = ALU754OutputBundle()
-        self.io_output.bind(dut)
+        self.io_output = ALU754OutputBundle.bind(dut, {name: name for name in ('result', 'overflow', 'underflow', 'gt', 'lt', 'eq')})
 
     def Step(self, i: int = 1):
         """推进DUT的时钟步数

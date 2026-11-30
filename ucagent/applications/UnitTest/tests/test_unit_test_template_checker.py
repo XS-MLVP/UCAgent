@@ -720,12 +720,13 @@ def test_load_toffee_report_optionally_extracts_failure_type(tmp_path):
                 "test_abstract_info": {test_id: "FAILED"},
                 "tests": [
                     {
+                        "nodeid": f"{test_file}::test_template",
+                        "source": test_id,
+                        "status": {"word": "FAILED"},
                         "phases": [
                             {
-                                "call": (
-                                    "<CallInfo when='call' excinfo=<ExceptionInfo "
-                                    "AssertionError('Not implemented') tblen=5>>"
-                                ),
+                                "phase": "call",
+                                "exception": {"type": "AssertionError", "message": "Not implemented"},
                                 "status": {"word": "FAILED"},
                             }
                         ]
@@ -816,11 +817,12 @@ def test_load_toffee_report_reads_transported_exception_fields(tmp_path, phase, 
     source.write_text("def test_worker():\n    assert False, 'Not implemented'\n", encoding="utf-8")
     key = f"{source}:1-2::test_worker"
     path = tmp_path / "toffee_report.json"
-    status = "FAILED" if phase == "call" else "ERROR"
+    status = "FAILED"
     path.write_text(json.dumps({
         "test_abstract_info": {key: status},
-        "tests": [{"phases": [{"status": {"word": status},
-            "exception": {"phase": phase, "type": exception_type, "message": message}}]}],
+        "tests": [{"nodeid": f"{source}::test_worker", "source": key, "status": {"word": status},
+            "phases": [{"phase": phase, "status": {"word": status},
+                        "exception": {"type": exception_type, "message": message}}]}],
         "coverages": {"functional": {}},
     }), encoding="utf-8")
     report = load_toffee_report(str(path), str(tmp_path), run_test_success=True,

@@ -2,9 +2,7 @@
 
 import argparse
 from pathlib import Path
-import re
 import subprocess
-import tempfile
 import venv
 
 
@@ -28,14 +26,9 @@ def main():
                             "in {'pytoffee', 'toffee-test'} for d in distributions()))"])
     if check.returncode:
         parser.error("This venv already contains Legacy Toffee; select a new --venv, do not alter the old environment")
-    rows = (source / "requirements.txt").read_text().splitlines()
-    requirements = [row for row in rows if not re.match(r"^\s*(pytoffee|toffee[-_.]test)(?=[@\s<>=!~\[]|$)", row, re.I)]
-    requirements += (plugin / "requirements.txt").read_text().splitlines()
-    preferred = Path("/tmp/opencode")
-    with tempfile.TemporaryDirectory(prefix="toffee-ut-install-", dir=preferred if preferred.is_dir() else None) as directory:
-        lock = Path(directory) / "requirements.txt"
-        lock.write_text("\n".join(requirements) + "\n")
-        subprocess.run([str(python), "-m", "pip", "install", "-r", str(lock), "build"], check=True)
+    subprocess.run([str(python), "-m", "pip", "install",
+                    "-r", str(source / "requirements.txt"),
+                    "-r", str(plugin / "requirements.txt"), "build"], check=True)
     subprocess.run([str(python), "-m", "pip", "install", "--no-deps", "-e", str(plugin)], check=True)
     location = subprocess.check_output(
         [str(python), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"], text=True

@@ -59,6 +59,28 @@ def test_all_pass_checker_explains_its_infrastructure_only_scope(tmp_path):
     assert "real DUT design Bugs" in message["error"]
 
 
+def test_all_pass_checker_rejects_a_skipped_parameter_even_if_another_passes(tmp_path):
+    test_dir = tmp_path / "tests"
+    test_dir.mkdir()
+    (test_dir / "test_mock.py").write_text(
+        "import pytest\n\n"
+        "@pytest.mark.parametrize('value', [1, pytest.param(2, marks=pytest.mark.skip)])\n"
+        "def test_mock(value):\n"
+        "    assert value == 1\n",
+        encoding="utf-8",
+    )
+    checker = UnityChipCheckerTestMustPass(
+        target_file="tests/test_mock.py",
+        test_dir="tests",
+        test_prefix="test_",
+    ).set_workspace(str(tmp_path))
+
+    passed, message = checker.do_check(timeout=10)
+
+    assert passed is False
+    assert list(message["nonpassing_tests"].values()) == ["SKIPPED"]
+
+
 def test_all_pass_checker_returns_all_test_function_contract_issues(tmp_path):
     test_dir = tmp_path / "tests"
     test_dir.mkdir()
@@ -135,6 +157,37 @@ def test_mock_batch_checker_uses_the_same_explicit_diagnostic_contract(tmp_path)
     assert message["diagnostic"]["next_action"].endswith(
         "call `Complete` again."
     )
+
+
+def test_mock_batch_checker_rejects_skipped_test(tmp_path):
+    test_dir = tmp_path / "tests"
+    test_dir.mkdir()
+    test_file = test_dir / "test_Demo_mock_unit.py"
+    test_file.write_text(
+        "import pytest\n\n"
+        "def test_api_Demo_mock_case(mock_dut):\n"
+        "    pytest.skip('missing setup')\n"
+        "    assert True\n",
+        encoding="utf-8",
+    )
+    (test_dir / "conftest.py").write_text(
+        "import pytest\n\n@pytest.fixture\ndef mock_dut():\n    return object()\n",
+        encoding="utf-8",
+    )
+    checker = UnityChipCheckerTestMockTestBatch(
+        target_file="tests/Demo_mock_*.py",
+        test_file_prefix="test_Demo_mock_",
+        test_prefix="test_api_Demo_mock_",
+        first_arg="mock_dut",
+        cfg={"_temp_cfg": {"DUT": "Demo"}},
+    ).set_workspace(str(tmp_path))
+
+    passed, message = checker.do_one_check(
+        ["tests/test_Demo_mock_unit.py"], str(test_dir), timeout=10,
+    )
+
+    assert passed is False
+    assert list(message["nonpassing_tests"].values()) == ["SKIPPED"]
 
 
 def test_mock_batch_checker_checks_only_current_batch(tmp_path):

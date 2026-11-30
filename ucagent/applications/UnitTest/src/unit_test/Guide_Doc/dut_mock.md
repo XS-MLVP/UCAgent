@@ -49,6 +49,9 @@
 ## 最小可用 Mock 模板
 
 ```python
+from toffee import Bundle
+
+
 class MockTemplate:
 	"""最小可用 Mock 模板
 
@@ -66,12 +69,12 @@ class MockTemplate:
 			'req': 0,
 			'rsp': 0,
 		}
-		self.io = IOBundle.from_prefix(io_prefix)
+		self.io_prefix = io_prefix
 
 	def bind(self, dut):
 		"""主要功能：1 引脚绑定，2 注册回调"""
 		self.dut = dut
-		self.io.bind(dut)
+		self.io = Bundle.bind(dut, {"valid": f"{self.io_prefix}valid", "data": f"{self.io_prefix}data"})
 		self.dut.StepRis(self.on_clock_edge)
 
 	def reset(self):
@@ -115,16 +118,7 @@ class MockTemplate:
 该示例展示如何用 Bundle 封装 DUT 端口，并实现带可配置延迟的读写存储。
 
 ```python
-from toffee import Bundle, Signals
-
-
-class AXI4LiteBundle(Bundle):
-	# 极简化信号：valid/ready/data 仅作示范，真实 AXI4-Lite 请按协议完整定义
-	aw_valid, aw_ready, aw_addr = Signals(3)
-	w_valid, w_ready, w_data = Signals(3)
-	b_valid, b_ready, b_resp = Signals(3)
-	ar_valid, ar_ready, ar_addr = Signals(3)
-	r_valid, r_ready, r_data, r_resp = Signals(4)
+from toffee import Bundle
 
 
 class MockAXI4LiteMemory:
@@ -146,12 +140,15 @@ class MockAXI4LiteMemory:
 		self._pending_w = []  # (ready_cycle, addr, data)
 		self._pending_r = []  # (ready_cycle, addr)
 		self.stats = {'read': 0, 'write': 0}
-		self.axi = AXI4LiteBundle.from_prefix(io_prefix)
+		self.io_prefix = io_prefix
 
 	def bind(self, dut):
 		# 通过前缀绑定：例如 DUT 端口以 io_axi_ 开头
 		self.dut = dut
-		self.axi.bind(dut)
+		ports = ("aw_valid", "aw_ready", "aw_addr", "w_valid", "w_ready", "w_data",
+                 "b_valid", "b_ready", "b_resp", "ar_valid", "ar_ready", "ar_addr",
+                 "r_valid", "r_ready", "r_data", "r_resp")
+		self.axi = Bundle.bind(dut, {port: f"{self.io_prefix}{port}" for port in ports})
 		self.dut.StepRis(self.on_clock_edge)
 
 	def reset(self):

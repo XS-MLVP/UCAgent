@@ -2,7 +2,7 @@
 
 import pytest
 from FSM_function_coverage_def import get_coverage_groups
-from toffee_test.reporter import set_func_coverage
+from unit_test.pytest_report import set_func_coverage
 
 # import your dut module here
 from FSM import DUTFSM  # Replace with the actual DUT class import
@@ -49,7 +49,7 @@ def dut(request):
     yield dut
     
     # 7. 测试后处理（清理阶段）
-    set_func_coverage(request, func_coverage_group)  # 向toffee_test传递覆盖率数据
+    set_func_coverage(request, func_coverage_group)  # 向UnitTest 报告传递覆盖率数据
     for g in func_coverage_group:
         g.clear()  # 清空覆盖率统计
     dut.Finish()   # 清理DUT资源

@@ -224,10 +224,14 @@ class UnityChipCheckerTestMockTestBatch(Checker):
                 "STD_ERR": str_err,
             }
         tc_total = report["tests"]["total"]
-        tc_failed = report["tests"]["fails"]
-        if tc_failed > 0:
+        nonpassing = {
+            case: status for case, status in report["tests"]["test_cases"].items()
+            if status != "PASSED"
+        }
+        if nonpassing:
             return False, {
-                "error": f"Test failed: {tc_failed}/{tc_total} test cases failed. Need all test cases to pass.",
+                "error": f"{len(nonpassing)}/{tc_total} Mock tests lack a passing result. Every Mock test must pass.",
+                "nonpassing_tests": dict(list(nonpassing.items())[:10]),
                 "STD_OUT": str_out,
                 "STD_ERR": str_err,
             }

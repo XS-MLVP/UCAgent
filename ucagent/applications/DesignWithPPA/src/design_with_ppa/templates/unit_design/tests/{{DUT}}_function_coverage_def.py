@@ -1,6 +1,6 @@
 """FG/FC/CK functional coverage for {{DUT}}."""
 
-from toffee.funcov import CovGroup
+from unit_test.coverage import CovGroup
 
 
 def get_coverage_groups(env):

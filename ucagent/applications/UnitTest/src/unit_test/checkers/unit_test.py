@@ -825,7 +825,7 @@ class FakeDut:
 
 
 try:
-    from toffee.funcov import CovGroup
+    from unit_test.coverage import CovGroup
 
     spec = importlib.util.spec_from_file_location(
         "_ucagent_coverage_probe_target", target_file

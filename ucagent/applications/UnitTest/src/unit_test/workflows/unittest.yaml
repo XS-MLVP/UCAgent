@@ -521,7 +521,7 @@ stage:
          - "实现dut fixture，包含完整的生命周期管理"
          - "请按已有模板确保:"
          - "- 确保在dut fixture的清理阶段，调用get_coverage_data_path(request, dut, new_path=False)，传入创建时的同一个dut实例获取已有覆盖率路径，并传递给 set_line_coverage"
-         - "- 确保在dut fixture的清理阶段（yield之后）调用set_func_coverage(request, func_coverage_group)，将功能覆盖率和mark_function映射传递给toffee-test"
+         - "- 确保在dut fixture的清理阶段（yield之后）调用set_func_coverage(request, func_coverage_group)，在报告中记录功能覆盖率和 mark_function 映射"
          - "- 确保dut fixture能正确初始化和清理芯片"
          - "- 确保dut fixture的scope设置为function"
        checker:
@@ -614,8 +614,8 @@ stage:
     task:
       - "目标：实现基础测试环境fixture，封装DUT引脚和上下游依赖"
       - "1. 分析{DUT}的引脚定义，确定引脚封装方式"
-      - "2. 如果存在多个分组，则按分组定义toffee.Bundle子类，通过from_prefix接口进行关联"
-      - "3. 如果不存在分组，则定义包含所有引脚的toffee.Bundle子类，通过from_dict接口进行关联"
+      - "2. 如果存在多个分组，则按分组定义toffee.Bundle子类，通过 Bundle.bind(dut, mapping) 将公开字段绑定到完整端口名"
+      - "3. 如果不存在分组，则定义包含所有引脚的toffee.Bundle子类，通过 Bundle.bind(dut, mapping) 显式绑定字段与端口"
       - "4. 确保引脚封装设计合理，便于理解和使用"
       - "5. 设计并实现Mock组件，模拟{DUT}的上下游依赖模块"
       - "6. 实现env fixture，包含需要的必要引脚封装和Mock组件"
@@ -652,12 +652,11 @@ stage:
          - "{OUT}/tests/{DUT}_api.py"
        task:
          - "分析{DUT}的引脚定义，确定引脚封装方式"
-         - "如果存在多个分组，且有共同前缀，则按分组定义toffee.Bundle子类，通过from_prefix接口进行关联"
-         - "如果不存在分组，或者没有共同前缀，则定义包含所有引脚的toffee.Bundle子类，通过from_dict接口进行关联"
+         - "如果存在多个分组，且有共同前缀，则按分组定义toffee.Bundle子类，通过 Bundle.bind(dut, mapping) 将公开字段绑定到完整端口名"
+         - "如果不存在分组，或者没有共同前缀，则定义包含所有引脚的toffee.Bundle子类，通过 Bundle.bind(dut, mapping) 显式绑定字段与端口"
          - "确保引脚封装设计合理，便于理解和使用"
          - "注意："
-         - " - toffee.Signal类没有位宽参数，会在bind到dut时自动获取位宽"
-         - " - toffee.Signals类用于一次定义多个信号，也不用位宽参数（其参数为一次定义信号的个数），会在bind到dut时自动获取位宽"
+         - " - Bundle.bind 默认读取端口位宽，需要校验时在映射中使用 Field(port, width=...)。"
        checker:
          - name: bundle_wrapper_check
            clss: "UnityChipCheckerBundleWrapper"
@@ -784,8 +783,8 @@ stage:
        task:
          - "实现env fixture，包含需要的必要引脚封装"
          - "1. 对dut的引脚进行分析，确定哪些是输入，哪些是输出，有哪些分组（请通过文件 {DUT}/__init__.py获取所有引脚）"
-         - "2. 如果存在多个分组，则按分组定义toffee.Bundle子类，通过from_prefix接口进行关联, 在env中按分组命名，例如io_group1.a, io_group2.b等"
-         - "3. 如果不存在分组，则定义包含所有引脚的toffee.Bundle子类，通过from_dict接口进行关联，在env中统一用io命名，例如io.a, io.b等"
+         - "2. 如果存在多个分组，则按分组定义toffee.Bundle子类，通过 Bundle.bind(dut, mapping) 将公开字段绑定到完整端口名, 在env中按分组命名，例如io_group1.a, io_group2.b等"
+         - "3. 如果不存在分组，则定义包含所有引脚的toffee.Bundle子类，通过 Bundle.bind(dut, mapping) 显式绑定字段与端口，在env中统一用io命名，例如io.a, io.b等"
          - "4. 如果需要，请务必在env fixture中添加必要的组件和功能，例如为{DUT}添加上下游依赖模块的Mock组件，并通过dut.StepRis进行Mock组件的驱动"
          - "5. 可以按dut功能需要，添加一些常用的操作方法,例如reset, Finish, Step等"
          - "6. 引脚封装要有意义，便于理解和使用"

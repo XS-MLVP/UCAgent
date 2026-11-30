@@ -129,7 +129,7 @@ Stopping retries does not clear the conversation, advance stages, or bypass Chec
 
 ## 5. Artifacts and Next Steps
 
-Default artifacts are located in `<workspace>/unit_test/`, and toffee-test reports (if tests have been run) are located in `<workspace>/uc_test_report/`. The workflow determines the specific documentation and test file names; do not assume that Bug, waveform, or coverage files will necessarily be generated.
+Default artifacts are located in `<workspace>/unit_test/`, and UnitTest reports (if tests have been run) are located in `<workspace>/uc_test_report/`. The workflow determines the specific documentation and test file names; do not assume that Bug, waveform, or coverage files will necessarily be generated.
 
 - To involve an external Code Agent: Read [MCP Integration](../01_start/03_mcp_mode.md).
 - To centrally manage multiple tasks: Read [Master Mode](../01_start/04_master_mode.md).

@@ -205,8 +205,8 @@ def test_direct_plugin_checker_diagnostics_have_location_and_repair_contract() -
 
 
 
-def test_final_toffee_cases_normalize_raw_phase_nodes(tmp_path: Path) -> None:
-    """Raw Toffee phase identities are normalized to the selected source set."""
+def test_final_toffee_cases_normalize_exact_nodes(tmp_path: Path) -> None:
+    """Report node IDs are normalized to the selected source set."""
 
     from design_with_ppa.checkers import _extract_final_toffee_cases
 
@@ -216,15 +216,8 @@ def test_final_toffee_cases_normalize_raw_phase_nodes(tmp_path: Path) -> None:
     report = {
         "tests": [
             {
+                "nodeid": f"{test_file}::test_dut_functional",
                 "status": {"word": "PASSED"},
-                "phases": [
-                    {
-                        "report": (
-                            "<TestReport 'output/tests/test_dut_functional.py::"
-                            "test_dut_functional' when='call' outcome='passed'>"
-                        )
-                    }
-                ],
             }
         ]
     }

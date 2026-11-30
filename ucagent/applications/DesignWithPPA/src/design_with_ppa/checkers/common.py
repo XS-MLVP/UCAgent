@@ -73,13 +73,6 @@ _PLUGIN_PYTHON_IMPORT_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_FUNCTIONAL_CK_EXCLUDE_PREFIXES = ("FG-PPA/", "FG-PPA-")
 
 
-_TOFFEE_NODE_RE = re.compile(
-    r"<TestReport\s+['\"](?P<node>[^'\"]+?)['\"]\s+when="
-)
-
-
-
-
 def _redact_backend_output(
     value: str,
     limit: int,

@@ -46,11 +46,8 @@ cd UCAgent
 ### 2. 安装依赖
 
 ```bash
-pip3 install -r requirements-legacy-unittest.txt
+pip3 install -r requirements.txt
 ```
-
-CLI 默认工作流为 `unittest:unittest`，使用 Toffee 1.x。使用 Toffee 2 时，在独立虚拟环境中安装
-`requirements.txt`，通过 `python -m ucagent toffee-ut` 启动。
 
 ### 3. 安装 OpenCode
 

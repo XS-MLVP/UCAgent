@@ -4434,169 +4434,47 @@ def load_toffee_report(
     return ret_data
 
 
-_TOFFEE_NODE_RE = re.compile(
-    r"<TestReport\s+['\"](?P<node>[^'\"]+?)['\"]\s+when=",
-)
-
-
 def _get_toffee_test_case_instances(
     data: dict, workspace: str, tests: list[tuple[str, str]]
 ) -> dict:
-    """Expose failed parameterized pytest nodes under function-level report keys.
-
-    Toffee's abstract map is intentionally used for coverage and line ranges,
-    while each raw phase report contains the parameterized node that actually
-    executed.  Only failed children are emitted to keep LLM-facing reports bounded.
-    The file path from the abstract key is authoritative; only the
-    node/class/function suffix is taken from the raw report, so a pytest cwd
-    prefix cannot silently change test identity.
-    """
-
-    raw_tests = data.get("tests", [])
-    if not isinstance(raw_tests, list):
-        return {}
-
-    # Abstract entries contain source ranges and are the canonical report keys.
-    # Indexing them against raw tests is invalid for parametrization because one
-    # abstract function expands to many raw pytest items.
-    abstract_by_parent = {}
-    for report_key, status in tests:
-        try:
-            report_file, _line_from, _line_to, report_node = parse_test_case_location(
-                report_key, workspace
-            )
-            parent = "::".join([report_file, *report_node.split("::")])
-        except Exception:
-            continue
-        abstract_by_parent.setdefault(test_case_parent(parent), []).append(
-            (parent, status)
-        )
-
+    """Expose failed parameterized pytest nodes under function-level keys."""
     instances = {}
-    for raw_test in raw_tests:
-        if not isinstance(raw_test, dict):
+    abstract_keys = dict(tests)
+    for item in data.get("tests", []):
+        if item["status"]["word"] != "FAILED":
             continue
-        raw_status_data = raw_test.get("status") or {}
-        raw_status = (
-            str(raw_status_data.get("word", "")).upper()
-            if isinstance(raw_status_data, dict)
-            else ""
-        )
-        if raw_status not in {"PASSED", "FAILED", "ERROR", "SKIPPED"}:
-            phase_words = []
-            for phase in raw_test.get("phases", []):
-                phase_status = phase.get("status") if isinstance(phase, dict) else {}
-                if isinstance(phase_status, dict):
-                    phase_words.append(str(phase_status.get("word", "")).upper())
-            raw_status = (
-                "FAILED"
-                if any(word in {"FAILED", "ERROR"} for word in phase_words)
-                else "PASSED"
-            )
-        nodes = []
-        for phase in raw_test.get("phases", []):
-            if not isinstance(phase, dict):
-                continue
-            match = _TOFFEE_NODE_RE.search(str(phase.get("report", "")))
-            if match and match.group("node") not in nodes:
-                nodes.append(match.group("node").strip())
-        for node in nodes:
-            node_parts = node.split("::")
-            if len(node_parts) not in (2, 3):
-                continue
-            raw_function = node_parts[-1]
-            if raw_function.endswith("]") and "[" in raw_function:
-                raw_function = raw_function[: raw_function.find("[")]
-            raw_tail = tuple([*node_parts[1:-1], raw_function])
-            candidates = []
-            for abstract_parent, entries in abstract_by_parent.items():
-                abstract_parts = abstract_parent.split("::")
-                if (
-                    os.path.basename(abstract_parts[0]) == os.path.basename(node_parts[0])
-                    and tuple(abstract_parts[1:]) == raw_tail
-                ):
-                    candidates.extend(entries)
-            if len(candidates) != 1:
-                # Raw pytest paths are relative to pytest's cwd, while abstract
-                # paths are workspace-relative.  A unique same-file-basename and
-                # exact class/function correlation selects the authoritative
-                # abstract entry; ambiguity is never resolved by path guessing.
-                continue
-            canonical_parent, _aggregate_status = candidates[0]
-            canonical_node = "::".join([canonical_parent.split("::", 1)[0], *node_parts[1:]])
-            if (
-                test_case_parent(canonical_node) == canonical_node
-                or raw_status not in {"FAILED", "ERROR"}
-            ):
-                continue
-            entries = instances.setdefault(canonical_parent, [])
-            item = {"node_id": canonical_node, "status": "FAILED"}
-            if item not in entries:
-                entries.append(item)
+        source = get_toffee_json_test_case(workspace, {item["source"]: "FAILED"})[0][0]
+        if source not in abstract_keys:
+            continue
+        file, separator, node = item["nodeid"].partition("::")
+        canonical_node = workspace_relative_path(workspace, file) + separator + node
+        parent = test_case_parent(canonical_node)
+        if canonical_node != parent:
+            instances.setdefault(parent, []).append({"node_id": canonical_node, "status": "FAILED"})
     return instances
 
 
-def _get_toffee_test_case_details(data: dict, tests: list) -> dict:
-    """Extract per-test exception information from a Toffee report."""
-    raw_tests = data.get("tests", [])
-    if not isinstance(raw_tests, list):
-        return {}
+def _get_toffee_test_case_details(data: dict, tests: list[tuple[str, str]]) -> dict:
+    """Extract structured failure phases grouped by the test's source identity."""
+    by_source = {}
+    for item in data.get("tests", []):
+        phases = by_source.setdefault(item["source"], [])
+        for phase in item["phases"]:
+            if phase["status"]["word"] != "FAILED":
+                continue
+            detail = {"status": "FAILED", "phase": phase["phase"]}
+            if failure := phase.get("exception"):
+                detail["exception_type"] = failure["type"]
+                detail["exception"] = f"{failure['type']}: {failure['message']}"[:1000]
+            phases.append(detail)
 
     details = {}
-    # Toffee builds test_abstract_info and tests from the same ordered context.
-    # Pairing them preserves the source-location key produced above while the raw
-    # test entry supplies phase and exception information.
-    for index, (test_key, status) in enumerate(tests):
+    for source, (key, status) in zip(data.get("test_abstract_info", {}), tests):
         detail = {"status": status}
-        if index >= len(raw_tests) or not isinstance(raw_tests[index], dict):
-            details[test_key] = detail
-            continue
-
-        failure_phases = []
-        for phase in raw_tests[index].get("phases", []):
-            if not isinstance(phase, dict):
-                continue
-            call_text = str(phase.get("call", ""))
-            phase_status = phase.get("status", {})
-            phase_status = phase_status.get("word", "") if isinstance(phase_status, dict) else ""
-            if "excinfo=<ExceptionInfo" not in call_text and phase_status not in {"FAILED", "ERROR"}:
-                continue
-
-            phase_detail = {"status": phase_status}
-            when_match = re.search(r"\bwhen=['\"]([^'\"]+)", call_text)
-            if when_match:
-                phase_detail["phase"] = when_match.group(1)
-
-            exception_match = re.search(
-                r"excinfo=<ExceptionInfo\s+(.+?)\s+tblen=\d+>>",
-                call_text,
-                re.DOTALL,
-            )
-            if exception_match:
-                exception = exception_match.group(1).strip()
-                phase_detail["exception"] = exception[:1000]
-                type_match = re.match(r"([A-Za-z_][A-Za-z0-9_.]*)", exception)
-                if type_match:
-                    phase_detail["exception_type"] = type_match.group(1)
-            failure = phase.get("exception")
-            if isinstance(failure, dict) and all(
-                isinstance(failure.get(key), str) and failure[key]
-                for key in ("phase", "type")
-            ) and isinstance(failure.get("message"), str):
-                # Plain exception fields survive pytest worker serialization;
-                # CallInfo does not exist in the parent with --forked/xdist.
-                phase_detail["phase"] = failure["phase"]
-                phase_detail["exception_type"] = failure["type"]
-                phase_detail["exception"] = f"{failure['type']}: {failure['message']}"[:1000]
-            failure_phases.append(phase_detail)
-
-        if failure_phases:
-            detail["failure_phases"] = failure_phases
-            primary = failure_phases[0]
-            for key in ("phase", "exception", "exception_type"):
-                if key in primary:
-                    detail[key] = primary[key]
-        details[test_key] = detail
+        if failures := by_source.get(source):
+            detail["failure_phases"] = failures
+            detail.update((field, value) for field, value in failures[0].items() if field != "status")
+        details[key] = detail
     return details
 
 

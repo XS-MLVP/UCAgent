@@ -1,5 +1,2 @@
-# Toffee 2 environment for the toffee-ut workflow.
-# Legacy UnitTest/DesignWithPPA must use requirements-legacy-unittest.txt in a
-# separate virtualenv; pytoffee and uc-toffee cannot share the `toffee` import.
 -r requirements-core.txt
-uc-toffee[runner]>=2.2.0
+uc-toffee[runner]>=2.3,<3

@@ -24,7 +24,7 @@ from unit_test.checkers.descriptions import description_mark_function_doc
 def _check_fixture(tmp_path, fixture_body):
     source = "\n".join([
         "import pytest",
-        "from toffee_test.reporter import set_func_coverage",
+        "from unit_test.pytest_report import set_func_coverage",
         "",
         "@pytest.fixture(scope='function')",
         "def dut(request):",

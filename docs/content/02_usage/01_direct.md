@@ -124,7 +124,7 @@ HTTP 408、409、429、5xx 以及未分类的连接/运行错误仍按现有重�
 
 ## 5. 产物和下一步
 
-默认产物位于 `<workspace>/unit_test/`，toffee-test 报告（若已运行测试）位于 `<workspace>/uc_test_report/`。工作流决定具体文档和测试文件名；不要预设一定会生成 Bug、波形或覆盖率文件。
+默认产物位于 `<workspace>/unit_test/`，UnitTest 报告（若已运行测试）位于 `<workspace>/uc_test_report/`。工作流决定具体文档和测试文件名；不要预设一定会生成 Bug、波形或覆盖率文件。
 
 - 想让外部 Code Agent 参与：阅读 [MCP 接入](../01_start/03_mcp_mode.md)。
 - 想集中管理多个任务：阅读 [Master 模式](../01_start/04_master_mode.md)。

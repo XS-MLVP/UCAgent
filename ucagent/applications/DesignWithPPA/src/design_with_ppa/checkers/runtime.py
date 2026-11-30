@@ -7,9 +7,10 @@ import importlib.machinery
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
+
+import unit_test
 from typing import Any
 from ucagent.util.test_tools import ucagent_lib_path
 from ..python_dut import (
@@ -123,6 +124,7 @@ def _probe_python_dut_subprocess(
     )
     environment = os.environ.copy()
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    environment["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     completed = subprocess.run(
         [
             sys.executable,
@@ -178,39 +180,18 @@ def _run_pytest(
             else [test_dir.relative_to(workspace).as_posix()]
         )
     )
-    # Use the console entry point when available.  ``python -m pytest`` puts
-    # the current working directory at ``sys.path[0]`` and can let a DUT
-    # input directory shadow the private generated Python-DUT package when
-    # both use the same module name.
-    pytest_entry = Path(sys.executable).with_name("pytest")
-    if not pytest_entry.is_file() or not os.access(pytest_entry, os.X_OK):
-        pytest_entry = Path(shutil.which("pytest") or "")
+    # Keep cwd behind the managed DUT import root.
     command = [
-        str(pytest_entry),
-        "--rootdir",
-        str(workspace),
-        *targets,
-        "-q",
-        "-x",
-        f"--design-backend={backend}",
-        *extra_args,
-    ] if pytest_entry.is_file() else [
-        sys.executable,
-        "-B",
-        "-m",
-        "pytest",
-        "--rootdir",
-        str(workspace),
-        *targets,
-        "-q",
-        "-x",
-        f"--design-backend={backend}",
-        *extra_args,
+        sys.executable, "-P", "-m", "pytest",
+        "-p", "unit_test.pytest_report", "-p", "pytest_asyncio.plugin",
+        "--rootdir", str(workspace), *targets, "-q", "-x",
+        f"--design-backend={backend}", *extra_args,
     ]
     environment = os.environ.copy()
     import_paths = [
         str(_workspace_python_dut_root(workspace)),
         str(_PLUGIN_PYTHON_IMPORT_ROOT),
+        str(Path(unit_test.__file__).resolve().parents[1]),
         str(Path(ucagent_lib_path()).resolve()),
         str(workspace),
         str(test_dir),
@@ -220,6 +201,7 @@ def _run_pytest(
         import_paths.append(current)
     environment["PYTHONPATH"] = os.pathsep.join(import_paths)
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    environment["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     if backend == "rtl":
         if (
             not isinstance(rtl_dut_identity, tuple)

@@ -13,7 +13,7 @@
 
 原始 ignore 文件和分析 Markdown 是两个不同的产物：
 
-- `{OUT}/tests/{DUT}.ignore` 由 Toffee 直接解析，只包含原始 glob/range 或独立 `#` 注释。
+- `{OUT}/tests/{DUT}.ignore` 只包含原始 glob/range 或独立 `#` 注释。行覆盖门禁验证排除规则后将其应用到原始 RTL 计数。
 - `{OUT}/{DUT}_line_coverage_analysis.md` 面向审查，每个原始模式用一个完全相同的
   `<LINE_IGNORE>...</LINE_IGNORE>` 标签，并提供可追溯的 `proof` 与 `evidence`。
 
@@ -22,7 +22,7 @@
 
 ## 覆盖率文件生命周期
 
-`Check` 会先运行完整的 RTL 共享测试，再读取 Toffee 生成的
+`Check` 会先运行完整的 RTL 共享测试，再读取本次生成的
 `{OUT}/uc_test_report/line_dat/code_coverage.json` 和 `merged.info`。fixture 必须在第一次
 reset/Step 之前调用 adapter 的覆盖率配置，让每个测试使用独立的 `.dat` 路径。测试收尾时按
 以下顺序执行：
@@ -31,14 +31,13 @@ reset/Step 之前调用 adapter 的覆盖率配置，让每个测试使用独立
 FlushWaveform()                 # 仅性能测试需要
 set_func_coverage(request, groups)
 adapter.finish()                # 关闭 RTL runtime，写完 .dat
-set_line_coverage(request, path, ignore=...)
+set_line_coverage(request, path, ignore=None)
 ```
 
-`set_line_coverage()` 只是向 Toffee 注册已经写完的文件；它不会替代 `SetCoverage()`，也不会
-自己生成覆盖率。若 RTL 测试断言失败，Toffee 会忽略失败测试的行覆盖记录，阶段必须先修复
+`set_line_coverage()` 注册已经写完的文件，并保留原始行计数供门禁审查。行覆盖报告只统计通过的测试。若 RTL 测试断言失败，阶段必须先修复
 功能回归，不能把此时的 `line.total: 0` 当作真实的零覆盖率。若全部测试通过但
 `code_coverage.json` 缺失，检查 fixture 是否确实执行了上述注册顺序、覆盖率路径是否位于
-当前测试目录的 Toffee 临时目录，以及 `toffee_report.json.coverages.line.error` 是否给出具体
+当前测试目录的本次运行目录，以及 `toffee_report.json.coverages.line.error` 是否给出具体
 转换错误。
 
 ## 覆盖率排障流程
@@ -62,9 +61,9 @@ set_line_coverage(request, path, ignore=...)
 4. fixture teardown 必须依次完成：性能 TC 先 `FlushWaveform()`，然后
    `set_func_coverage(request, groups)` 保存 FG/FC/CK 命中，调用 `adapter.finish()`（或
    `Finish()`）关闭 RTL runtime 并写完 `.dat`，最后调用
-   `set_line_coverage(request, coverage_path, ignore=...)` 注册已经完成的 `.dat`。不能在
+   `set_line_coverage(request, coverage_path, ignore=None)` 注册已经完成的 `.dat`。不能在
    `finish()` 前注册行覆盖，也不能在 `finish()` 后再次调用原生 DUT 的 coverage/waveform API。
-5. Toffee 汇总所有 TC 的结果并写出 `uc_test_report/toffee_report.json`。行覆盖转换随后产生
+5. 本次回归汇总所有 TC 的结果并写出 `uc_test_report/toffee_report.json`。行覆盖转换产生
    `uc_test_report/line_dat/code_coverage.json` 和同目录 `merged.info`；Checker 会把它们与
    当前 authored RTL 文件、源行数和 `.ignore` 精确匹配。三者缺一、为空、是符号链接、或
    `coverages.line.error` 非空，均属于生成失败，不是覆盖率百分比。
@@ -98,7 +97,7 @@ Check 返回的诊断包含 `error_code`、`error`、`observed`、`expected` 和
   `Check stage_args.test_target` 定点复现；检查 pin 宽度/signedness、打包解码、
   `RefreshComb`/`Step` 顺序、reset、握手、latency、舍入和饱和。保持 Spec、测试期望和断言不变，
   修复 RTL 或被证据指向的 adapter 后重新运行完整回归。
-- `rtl_line_coverage_generation_failed`：功能回归通过，但 Toffee 没有得到可用的
+- `rtl_line_coverage_generation_failed`：功能回归通过，但缺少可用的
   `code_coverage.json`/`merged.info`，或报告记录了转换错误。阅读 `observed.artifact_state`
   和 `toffee_report.json:coverages.line.error`，修复 fixture 的覆盖率绑定、dat 文件收尾或
   raw ignore 语法，然后重新运行完整 RTL TC；不要复制旧报告或手写机器 JSON。

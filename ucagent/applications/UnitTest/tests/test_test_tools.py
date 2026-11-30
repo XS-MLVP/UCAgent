@@ -206,34 +206,32 @@ def test_fixture_paths_round_trip_and_report(
     if simulator is not None:
         monkeypatch.setattr(_DUT, "SIMULATOR", simulator, raising=False)
     request = SimpleNamespace(
-        node=SimpleNamespace(name="test_operation"),
-        config=SimpleNamespace(_toffee_test_start_time=1700000000),
+        node=SimpleNamespace(name="test_operation", nodeid="test_demo.py::test_operation"),
+        config=SimpleNamespace(),
         scope="function",
     ) if with_request else None
     monkeypatch.setattr(rendered_api, "set_func_coverage", lambda *args: None)
-    monkeypatch.setattr(rendered_api, "set_user_info", lambda *args: None)
-    monkeypatch.setattr(rendered_api, "set_title_info", lambda *args: None)
     reports = []
-    if not with_request:
-        monkeypatch.setattr(
-            rendered_api, "set_line_coverage",
-            lambda req, path, **kwargs: reports.append(path),
-        )
+    monkeypatch.setattr(
+        rendered_api, "set_line_coverage",
+        lambda req, path, **kwargs: reports.append(path),
+    )
     fixture = rendered_api.dut.__wrapped__(request)
     dut = next(fixture)
     name = "test_operation" if with_request else "Demo"
     assert Path(dut.waveform_path).name == f"{name}.{waveform}"
-    assert Path(dut.coverage_path).name == f"{name}.{coverage}"
+    assert Path(dut.coverage_path).suffix == f".{coverage}"
+    if coverage == "vdb":
+        assert Path(dut.coverage_path).stem.startswith("case_")
+    else:
+        assert Path(dut.coverage_path).stem == name
     assert Path(dut.coverage_path).is_dir() == (coverage == "vdb")
     assert rendered_api.get_coverage_data_path(request, dut, new_path=False) == dut.coverage_path
     assert rendered_api.get_waveform_path(request, dut, new_path=False) == dut.waveform_path
-    assert rendered_api.get_coverage_data_path(request, dut, new_path=True) != dut.coverage_path
+    assert rendered_api.get_coverage_data_path(request, dut, new_path=True) == dut.coverage_path
     with pytest.raises(StopIteration):
         next(fixture)
-    if with_request:
-        assert json.loads(request.node.__line_coverage__)["datfile"] == dut.coverage_path
-    else:
-        assert reports == [dut.coverage_path]
+    assert reports == [dut.coverage_path]
     assert dut.finished is True
 
 
@@ -249,7 +247,7 @@ def test_factory_uses_instance_simulator_over_class_default(rendered_api, monkey
     monkeypatch.setattr(_DUT, "SIMULATOR", "verilator", raising=False)
     monkeypatch.setattr(_DUT, "__init__", initialize_vcs)
     dut = rendered_api.create_dut(None)
-    assert Path(dut.coverage_path).name == "Demo.vdb"
+    assert Path(dut.coverage_path).suffix == ".vdb"
     assert Path(dut.waveform_path).name == "Demo.fsdb"
 
 
@@ -270,9 +268,7 @@ def test_fake_dut_preserves_simulator_without_real_initialization(
     initializations = _DUT.initializations
     for dut in (rendered_api.create_dut(None), test_utils.get_mock_dut_from(_DUT)):
         assert getattr(dut, "SIMULATOR", None) == simulator
-        assert rendered_api.get_coverage_data_path(None, dut, new_path=False).endswith(
-            f"Demo.{coverage}"
-        )
+        assert rendered_api.get_coverage_data_path(None, dut, new_path=False).endswith(f".{coverage}")
     assert _DUT.initializations == initializations
 
 
@@ -282,7 +278,7 @@ def test_coverage_repair_tip_uses_dut_simulator(rendered_api, monkeypatch):
     tip = tips_of_get_coverage_data_path("Demo")
     namespace = dict(rendered_api.__dict__)
     exec(tip[tip.index("def get_coverage_data_path"):], namespace)
-    assert namespace["get_coverage_data_path"](None, _DUT(), new_path=True).endswith("Demo.vdb")
+    assert namespace["get_coverage_data_path"](None, _DUT(), new_path=True).endswith(".vdb")
 
 
 @pytest.fixture(params=["wrapped", "direct", "mixed"])

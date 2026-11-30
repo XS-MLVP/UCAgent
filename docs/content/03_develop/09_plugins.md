@@ -78,7 +78,7 @@ from ucagent.util.log import info, warning
 发行口径分两类：框架 wheel 把 ToffeeUT 和 UnitTest（含共享库 `common`）作为 package data 一并
 打入（由 `pyproject.toml` 的 `ucagent.applications` package-data 键、`packages.find`
 exclude 与 `MANIFEST.in` prune 共同圈定范围）。
-无需单独安装；UnitTest 需另建旧版依赖环境；其余插件不随核心安装，作为独立发行包按需发布。无论哪种口径，插件的
+UnitTest 和 ToffeeUT 随框架安装并使用 Toffee 2。其余插件不随核心安装，作为独立发行包按需发布。无论哪种口径，插件的
 日常开发都应限定在自己的目录中：依赖、入口、配置、资源、测试和维护命令均由插件
 管理，不向核心的依赖清单、默认配置或 Tool/Checker 导出表添加插件内容。
 

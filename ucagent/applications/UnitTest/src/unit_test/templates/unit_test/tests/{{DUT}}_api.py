@@ -4,9 +4,7 @@
 import pytest
 from unit_test import test_utils
 from {{DUT}}_function_coverage_def import get_coverage_groups
-from toffee_test.reporter import set_func_coverage, set_line_coverage, get_file_in_tmp_dir
-from toffee_test.reporter import set_user_info, set_title_info
-from toffee import Bundle, Signals, Signal
+from unit_test.pytest_report import set_func_coverage, set_line_coverage, get_file_in_tmp_dir
 
 # import your dut module here
 from {{DUT}} import DUT{{DUT}}  # Replace with the actual DUT class import
@@ -21,7 +19,7 @@ def current_path_file(file_name):
 
 def get_coverage_data_path(request, dut, new_path:bool):
     """Get a per-test coverage path using the DUT's simulator defaults."""
-    # 通过toffee_test.reporter提供的get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
+    # 使用get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
     # 获取测试用例名称，为每个测试用例创建对应的代码行覆盖率文件
     tc_name = request.node.name if request is not None else "{{DUT}}"
     suffix = test_utils.get_default_subfix(dut, "coverage")
@@ -30,7 +28,7 @@ def get_coverage_data_path(request, dut, new_path:bool):
 
 def get_waveform_path(request, dut, new_path:bool):
     """Get a per-test waveform path using the DUT's simulator defaults."""
-    # 通过toffee_test.reporter提供的get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
+    # 使用get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
     # 获取测试用例名称，为每个测试用例创建对应的波形
     tc_name = request.node.name if request is not None else "{{DUT}}"
     suffix = test_utils.get_default_subfix(dut, "waveform")
@@ -79,39 +77,22 @@ def dut(request):
     setattr(dut, "fc_cover",
             {g.name:g for g in func_coverage_group})
 
-    # 返回DUT实例
-    yield dut
-
-    # 测试后处理
-    # 需要在测试结束的时候，通过set_func_coverage把覆盖组传递给toffee_test*
-    set_func_coverage(request, func_coverage_group)
-
-    # 设置需要收集的代码行覆盖率文件(获取已有路径new_path=False) 向toffee_test传代码行递覆盖率数据
-    # 代码行覆盖率 ignore 文件的固定路径为当前文件所在目录下的：{{DUT}}.ignore，请不要改变
-    set_line_coverage(request, get_coverage_data_path(request, dut, new_path=False), ignore=current_path_file("{{DUT}}.ignore"))
-
-    # 设置用户信息到报告
-    set_user_info("UCAgent-{{Version}}", "{{Email}}")
-    set_title_info("{{DUT}} Test Report")
-
-    for g in func_coverage_group:                        # 采样覆盖组
-        g.clear()                                        # 清空统计
-    dut.Finish()                                         # 清理DUT，每个DUT class 都有 Finish 方法
+    try:
+        yield dut
+    finally:
+        try:
+            set_func_coverage(request, func_coverage_group)
+        finally:
+            dut.Finish()
+        if not test_utils.is_imp_test_template():
+            set_line_coverage(
+                request, get_coverage_data_path(request, dut, new_path=False),
+                ignore=current_path_file("{{DUT}}.ignore"), dut=dut,
+            )
 
 @pytest.fixture(scope="function") # 用scope="function"确保每个测试用例都创建了一个全新的 Mock DUT
 def mock_dut():
     return test_utils.get_mock_dut_from(DUT{{DUT}})
-
-# 根据需要定义子Bundle
-# class MyPort(Bundle):
-#     # 定义引脚多个引脚用Signals
-#     signal1, signal2 = Signals(2)
-#     # 定义单个引脚用Signal
-#     signal3 = Signal()
-#     # 根据需要定义Port对应的操作
-#     def some_operation(self):
-#         ...
-
 
 # 定义{{DUT}}Env类，封装DUT的引脚和常用操作
 class {{DUT}}Env:
@@ -119,19 +100,10 @@ class {{DUT}}Env:
 
     def __init__(self, dut):
         self.dut = dut
-        # 请在这里根据DUT的引脚定义，提供toffee.Bundle进行引脚封装
-        #  1.如果引脚有多组，且有不同前缀，请用from_prefix方法
-        # self.some_input1 = MyPort.from_prefix("some_input_") # 去掉前缀后的dut引脚必须和MyPort中的引脚成员同名，例如some_input_signal1和signal1对应
-        # self.some_input1.bind(dut)
-        #  2.如果引脚无法分组，请用from_dict方法进行映射
-        # self.some_input2 = MyPort.from_dict({...})
-        # self.some_input2.bind(dut)
-        # 根据需要添加StepRis回调:
-        # self.dut.StepRis(self.handle_axi_transactions)
-
-        # 在最后通过 Bundle 的 set_all(0) 方法, 把所有输入引脚赋值为0
-        # self.some_input1.set_all(0)
-        # self.some_input2.set_all(0)
+        # 按 DUT 端口定义组织信号。例如：
+        # from toffee import Bundle
+        # self.input = Bundle.bind(dut, {"value": "input_value"})
+        # self.input.drive({"value": 0})
 
     # 根据需要添加清空Env注册的回调函数
     # def clear_cbs(self):

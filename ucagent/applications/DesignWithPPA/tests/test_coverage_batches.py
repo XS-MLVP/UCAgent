@@ -93,7 +93,7 @@ def _write_coverage_fixture(
     )
     (root / "coverage.py").write_text(
         '"""Focused coverage fixture."""\n\n'
-        "from toffee.funcov import CovGroup\n\n\n"
+        "from unit_test.coverage import CovGroup\n\n\n"
         "def get_coverage_groups(env):\n"
         '    """Return the fixture coverage model."""\n\n'
         '    group = CovGroup("FG-ARITH")\n'

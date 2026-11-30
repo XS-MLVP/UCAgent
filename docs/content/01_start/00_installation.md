@@ -23,13 +23,10 @@ cd UCAgent
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -r requirements-legacy-unittest.txt
-python -m pip install --no-deps .
+python -m pip install .
 ```
 
 完整克隆源码仓库，本地保留 Makefile，后续可使用 `make` 系列快捷指令。
-
-此环境支持默认 UnitTest 工作流。使用 ToffeeUT 时，在独立虚拟环境执行 `python -m pip install .`，然后用 `ucagent toffee-ut <workspace> <DUT>` 启动验证。
 
 **方式二：pip 直接安装**
 
@@ -42,7 +39,7 @@ python -m pip install git+https://github.com/XS-MLVP/UCAgent@main
 
 仅安装 UCAgent 程序包，本地不保留源码，无 Makefile，无法使用 `make` 指令，需直接使用 `ucagent` 原生命令行参数启动。
 
-此方式安装 Toffee 2 依赖，验证时用 `ucagent toffee-ut <workspace> <DUT>`。使用默认 UnitTest 工作流时，按方式一安装依赖。
+两种方式都会安装 UnitTest 和 ToffeeUT 所需的 Toffee 2 运行依赖。从 Toffee 1 升级时，请使用新建的虚拟环境。旧发行包 `pytoffee` 与 `uc-toffee` 共用 `toffee` 导入名。
 
 ## 安装测试
 

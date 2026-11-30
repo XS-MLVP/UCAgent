@@ -28,48 +28,52 @@ DUT fixture负责：
 创建路径时使用 `new_path=True`，清理上报时传入同一个 `dut` 并使用 `new_path=False`。覆盖率路径可能指向目录，仍须将完整路径传给 `SetCoverage` 和 `set_line_coverage`。以下为从导入、路径生成、DUT 创建到 fixture 清理的完整参考示例：
 
 ```python
-from unit_test import test_utils
-import os
 import pytest
-from {{DUT}} import DUT{{DUT}}
+from unit_test import test_utils
 from {{DUT}}_function_coverage_def import get_coverage_groups
-from toffee_test.reporter import set_func_coverage, set_line_coverage, get_file_in_tmp_dir
-from toffee_test.reporter import set_user_info, set_title_info
+from unit_test.pytest_report import set_func_coverage, set_line_coverage, get_file_in_tmp_dir
+
+# import your dut module here
+from {{DUT}} import DUT{{DUT}}  # Replace with the actual DUT class import
+
+import os
 
 
 def current_path_file(file_name):
-    """获取当前 API 文件旁的路径。"""
+    """Resolve a path relative to this API module."""
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), file_name)
 
 
 def get_coverage_data_path(request, dut, new_path:bool):
-    """按当前 DUT 的默认后缀获取该用例的覆盖率路径。"""
-    # 通过toffee_test.reporter提供的get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
+    """Get a per-test coverage path using the DUT's simulator defaults."""
+    # 使用get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
     # 获取测试用例名称，为每个测试用例创建对应的代码行覆盖率文件
     tc_name = request.node.name if request is not None else "{{DUT}}"
     suffix = test_utils.get_default_subfix(dut, "coverage")
-    return get_file_in_tmp_dir(request, current_path_file("data/"), f"{tc_name}.{suffix}", new_path=new_path)
+    return get_file_in_tmp_dir(request, current_path_file("data/"), f"{tc_name}.{suffix}",  new_path=new_path)
 
 
 def get_waveform_path(request, dut, new_path:bool):
-    """按当前 DUT 的默认后缀获取该用例的波形路径。"""
-    # 通过toffee_test.reporter提供的get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
+    """Get a per-test waveform path using the DUT's simulator defaults."""
+    # 使用get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
     # 获取测试用例名称，为每个测试用例创建对应的波形
     tc_name = request.node.name if request is not None else "{{DUT}}"
     suffix = test_utils.get_default_subfix(dut, "waveform")
-    return get_file_in_tmp_dir(request, current_path_file("data/"), f"{tc_name}.{suffix}", new_path=new_path)
+    return get_file_in_tmp_dir(request, current_path_file("data/"), f"{tc_name}.{suffix}",  new_path=new_path)
 
 
 def create_dut(request):
-    """创建DUT实例的工厂函数
+    """
+    Create a new instance of the {{DUT}} for testing.
     
     Returns:
-        DUT实例，已完成基本初始化
+        dut_instance: An instance of the {{DUT}} class.
     """
     # 如果是正在生成测试模板，返回fake DUT用于提速（模板中不会真运行DUT）
     if test_utils.is_imp_test_template():
         return test_utils.get_fake_dut(DUT{{DUT}})
 
+    # Replace with the actual instantiation and initialization of your DUT
     dut = DUT{{DUT}}()
 
     # 设置覆盖率生成文件(必须设置覆盖率文件，否则无法统计覆盖率，导致测试失败)
@@ -77,51 +81,41 @@ def create_dut(request):
 
     # 设置波形生成文件
     dut.SetWaveform(get_waveform_path(request, dut, new_path=True))
-    
+
     return dut
 
 
 @pytest.fixture(scope="function") # 用scope="function"确保每个测试用例都创建了一个全新的DUT
 def dut(request):
-    """为每个用例创建 DUT，并在结束后上报覆盖率、释放资源。"""
-    # 1. 创建DUT实例
-    dut = create_dut(request)
-    
-    # 2. 获取功能覆盖组
+    """Create one DUT per test and report its functional and line coverage."""
+    # 以下覆盖组创建、fc_cover绑定、采样和teardown上报同时服务于真实DUT与模板阶段fake DUT，属于fixture结构契约，不得删除或绕过。
+    dut = create_dut(request)                         # 创建DUT
     func_coverage_group = get_coverage_groups(dut)
-    
-    # 3. 初始化时钟（仅时序电路需要）
-    # 确保DUT有对应的时钟引脚，常见名称：clock, clk, clk_i等
-    # 组合电路不需要InitClock
-    if hasattr(dut, 'clock'):
-        dut.InitClock("clock")
-    elif hasattr(dut, 'clk'):
-        dut.InitClock("clk")
-    
-    # 4. 设置覆盖率采样回调（在StepRis中调用sample采样，必须用dut.Step方法推进电路）
-    dut.StepRis(lambda _: [g.sample() for g in func_coverage_group])
-    
-    # 5. 将覆盖组绑定到DUT实例
-    setattr(dut, "fc_cover", {g.name: g for g in func_coverage_group})
-    
-    # 6. 返回DUT实例给测试函数
-    yield dut
-    
-    # 7. 测试后处理（清理阶段）
-    set_func_coverage(request, func_coverage_group)  # 向toffee_test传递功能覆盖率数据
+    # 请在这里根据DUT是否为时序电路判断是否需要调用 dut.InitClock
+    # dut.InitClock("clk")
 
-    # 8. 设置需要收集的代码行覆盖率文件(获取已有路径new_path=False) 向toffee_test传代码行递覆盖率数据
-    # 代码行覆盖率 ignore 文件的固定路径为当前文件所在目录下的：{{DUT}}.ignore，请不要改变
-    set_line_coverage(request, get_coverage_data_path(request, dut, new_path=False), ignore=current_path_file("{{DUT}}.ignore"))
+    # 上升沿采样，StepRis也适用于组合电路用dut.Step推进时采样.
+    # 必须要有g.sample()采样覆盖组, 如何不在StepRis/StepFal中采样，则需要在test function中手动调用，否则无法统计覆盖率导致失败
+    dut.StepRis(lambda _: [g.sample()
+                           for g in
+                           func_coverage_group])
 
-    # 9. 设置用户信息到报告 (以下信息请使用模板中给出的值)
-    set_user_info("UCAgent-{{Version}}", "{{Email}}")
-    set_title_info("{{DUT}} Test Report")
+    # 以属性名称fc_cover保存覆盖组到DUT
+    setattr(dut, "fc_cover",
+            {g.name:g for g in func_coverage_group})
 
-    for g in func_coverage_group:
-        g.clear()  # 清空覆盖率统计
-    dut.Finish()   # 清理DUT资源
-
+    try:
+        yield dut
+    finally:
+        try:
+            set_func_coverage(request, func_coverage_group)
+        finally:
+            dut.Finish()
+        if not test_utils.is_imp_test_template():
+            set_line_coverage(
+                request, get_coverage_data_path(request, dut, new_path=False),
+                ignore=current_path_file("{{DUT}}.ignore"), dut=dut,
+            )
 ```
 
 #### 时钟配置指南
@@ -170,369 +164,43 @@ def setup_clock(dut):
     print("警告：未找到时钟引脚，可能是组合电路")
 ```
 
-### env Fixture
+## Env 与端口绑定
 
-在DUT接口或者逻辑比较复杂时，或者需要依赖其他组件时，仅仅对DUT的接口进行操作可能无法满足验证需求，为此需要在DUT之上提供更高层次的抽象来简化测试用例（例如封装引脚、封装依赖组件、封装复杂逻辑、封装Reference Model等），该环境我们称为测试环境（Test Environment）。例如 Cache + Memory 构造的验证环境。env Fixture依赖 dut Fixture。
+使用 Bundle.bind(dut, mapping) 将公开字段绑定到真实的 DUT 端口。输入通过 value
+或 drive(mapping) 写入，输出通过 value 或 sample() 读取。初始化时只写输入引脚。
 
-在所有Env能提供的功能中，引脚封装为最基本的功能。基本模板如下：
+以下示例包含端口分组、DUT 步进接口和 env fixture。按实际 DUT 替换端口名。
 
 ```python
-...
-from toffee import Bundle, Signals, Signal
-...
+import pytest
+from toffee import Bundle
 
-# 根据需要定义子Bundle
-# class MyPort(Bundle):
-#     # 定义引脚多个引脚用Signals
-#     signal1, signal2 = Signals(2)
-#     # 定义单个引脚用Signal
-#     signal3 = Signal()
-#     # 根据需要定义Port对应的操作
-#     def some_operation(self):
-#         ...
 
-# 定义{{DUT}}Env类，封装DUT的引脚和常用操作
-class {{DUT}}Env:
-    '''请在这里对Env的功能进行描述'''
+class InputPorts(Bundle):
+    """DUT input interface."""
+
+
+class OutputPorts(Bundle):
+    """DUT output interface."""
+
+
+class DUTEnv:
+    """Group ports and expose the simulator step used by tests."""
 
     def __init__(self, dut):
         self.dut = dut
-        # 请在这里根据DUT的引脚定义，提供toffee.Bundle进行引脚封装
-        #  1.如果引脚有多组，且有不同前缀，请用from_prefix方法
-        # self.some_input1 = MyPort.from_prefix("some_input_") # 去掉前缀后的dut引脚必须和MyPort中的引脚成员同名，例如some_input_signal1和signal1对应
-        # self.some_input1.bind(dut)
-        #  2.如果引脚无法分组，请用from_dict方法进行映射
-        # self.some_input2 = MyPort.from_dict({...})
-        # self.some_input2.bind(dut)
-        # 根据需要添加StepRis回调:
-        # self.dut.StepRis(self.handle_axi_transactions)
-        
-        # 在最后通过 Bundle 的 set_all(0) 方法, 把所有输入引脚赋值为0
-        # self.some_input1.set_all(0)
-        # self.some_input2.set_all(0)
+        self.inputs = InputPorts.bind(dut, {"valid": "io_in_valid", "data": "io_in_data"})
+        self.outputs = OutputPorts.bind(dut, {"valid": "io_out_valid", "data": "io_out_data"})
+        self.inputs.drive({"valid": 0, "data": 0})
 
-    # 根据需要添加清空Env注册的回调函数
-    # def clear_cbs(self):
-    #     self.dut.xclock.RemoveStepRisCbByDesc(self.handle_axi_transactions.__name__)
-    #     ...
-
-    # 根据需要定义Env的常用操作
-    # def reset(self):
-    #    # 根据DUT的复位方式，完成复位操作
-    #    ...
-
-    # 直接导出DUT的通用操作Step
-    def Step(self, i:int = 1):
-        return self.dut.Step(i)
+    def Step(self, cycles=1):
+        return self.dut.Step(cycles)
 
 
-# 定义env fixture, 请取消下面的注释，并根据需要修改名称
-@pytest.fixture(scope="function") # 用scope="function"确保每个测试用例都创建了一个全新的Env
+@pytest.fixture(scope="function")
 def env(dut):
-     # 一般情况下为每个test都创建全新的 env 不需要 yield
-     return {{DUT}}Env(dut)
+    return DUTEnv(dut)
 ```
-
-#### Toffee中的Bundle介绍
-
-Bundle是对DUT引脚的抽象
-
-##### 一个简单的 Bundle 的定义
-
-为了定义一个 `Bundle`，需要自定义一个新类，并继承 toffee 中的 `Bundle` 类。下面是一个简单的 `Bundle` 的定义示例：
-
-```python
-from toffee import Bundle, Signals
-
-class AdderBundle(Bundle):
-    a, b, sum, cin, cout = Signals(5)
-```
-
-该 Bundle 定义了一个简单的加法器接口，在 `AdderBundle` 类中，我们定义了五个信号 `a`, `b`, `sum`, `cin`, `cout`，这五个信号分别代表了加法器的输入端口 `a`, `b`，输出端口 `sum`，以及进位输入端口 `cin` 和进位输出端口 `cout`。
-
-定义完成后，我们可以通过 `AdderBundle` 类的实例来访问这些信号，例如：
-
-```python
-adder_bundle = AdderBundle()
-
-adder_bundle.a.value = 1
-adder_bundle.b.value = 2
-adder_bundle.cin.value = 0
-print(adder_bundle.sum.value)
-print(adder_bundle.cout.value)
-```
-
-##### 将 DUT 绑定到 Bundle
-
-在上述代码中，我们虽然创建了一个 bundle 实例，并对他进行了驱动，但是我们并没有将这个 bundle 与任何 DUT 绑定，也就意味着对这个 bundle 的操作，无法真正影响到 DUT。
-
-使用 `bind` 方法，可以将一个 DUT 绑定到 bundle 上。例如我们有一个简单的加法器 DUT，其接口名称与 Bundle 中定义的名称相同。
-
-```python
-adder = DUTAdder()
-
-adder_bundle = AdderBundle()
-adder_bundle.bind(adder)
-```
-
-`bind` 函数会自动检索 DUT 中所有的接口，并将名称相同的接口进行绑定。绑定完成后，对 bundle 的操作，就会直接影响到 DUT。
-
-但是，如果 DUT 的接口名称与 Bundle 中定义的名称不同，直接使用 `bind` 则无法正确绑定。在 Bundle 中，我们提供多种绑定方法，以适应不同的绑定需求。
-
-###### 通过字典进行绑定
-
-在 `bind` 函数中，我们可以通过传入一个字典，来指定 DUT 中的接口名称与 Bundle 中的接口名称之间的映射关系。
-
-假设 Bundle 中的接口名称与 DUT 中的接口名称拥有如下对应关系：
-
-```
-a    -> a_in
-b    -> b_in
-sum  -> sum_out
-cin  -> cin_in
-cout -> cout_out
-```
-
-在实例化 `bundle` 时，我们可以通过 `from_dict` 方法创建，并传入一个字典，告知 `Bundle` 以字典的方式进行绑定。
-
-```python
-adder = DUTAdder()
-adder_bundle = AdderBundle.from_dict({
-    'a': 'a_in',
-    'b': 'b_in',
-    'sum': 'sum_out',
-    'cin': 'cin_in',
-    'cout': 'cout_out'
-})
-adder_bundle.bind(adder)
-```
-
-此时，`adder_bundle` 可正确绑定至 `adder`。
-
-###### 通过前缀进行绑定
-
-假设 Bundle 中的接口名称与 DUT 中的接口名称拥有如下对应关系：
-
-```
-a    -> io_a
-b    -> io_b
-sum  -> io_sum
-cin  -> io_cin
-cout -> io_cout
-```
-
-可以发现，实际 DUT 的接口名称相比于 Bundle 中的接口名称，都多了一个 `io_` 的前缀。在这种情况下，我们可以通过 `from_prefix` 方法创建 `Bundle`，并传入前缀名称，告知 `Bundle` 以前缀的方式进行绑定。
-
-```python
-adder = DUTAdder()
-adder_bundle = AdderBundle.from_prefix('io_')
-adder_bundle.bind(adder)
-```
-
-##### 创建子 Bundle
-
-很多时候，我们会需要一个 Bundle 包含一个或多个其他 Bundle 的情况，这时我们可以将其他已经定义好的 Bundle 作为当前 Bundle 的子 Bundle。
-
-```python
-from toffee import Bundle, Signal, Signals
-
-class AdderBundle(Bundle):
-    a, b, sum, cin, cout = Signals(5)
-
-class MultiplierBundle(Bundle):
-    a, b, product = Signals(3)
-
-class ArithmeticBundle(Bundle):
-    selector = Signal()
-
-    adder = AdderBundle.from_prefix('add_')
-    multiplier = MultiplierBundle.from_prefix('mul_')
-```
-
-在上面的代码中，我们定义了一个 `ArithmeticBundle`，它包含了自己的信号 `selector`。除此之外它还包含了一个 `AdderBundle` 和一个 `MultiplierBundle`，这两个子 Bundle 分别被命名为 `adder` 和 `multiplier`。
-
-当我们需要访问 `ArithmeticBundle` 中的子 Bundle 时，可以通过 `.` 运算符来访问：
-
-```python
-arithmetic_bundle = ArithmeticBundle()
-
-arithmetic_bundle.selector.value = 1
-arithmetic_bundle.adder.a.value = 1
-arithmetic_bundle.adder.b.value = 2
-arithmetic_bundle.multiplier.a.value = 3
-arithmetic_bundle.multiplier.b.value = 4
-```
-
-同时，当我们以这种定义方式进行定义后，在最顶层的 Bundle 进行绑定时，会同时将子 Bundle 也绑定到 DUT 上，在定义子 Bundle 时，依然可以使用前文提到的多种绑定方式。
-
-需要注意的是，子 Bundle 的创建方法去匹配的信号名称，是经过上一次 Bundle 的创建方法进行处理过后的名称。例如在上面的代码中，我们将顶层 Bundle 的匹配方式设置为 `from_prefix('io_')`，那么在 `AdderBundle` 中去匹配的信号，是去除了 `io_` 前缀后的名称。
-
-##### Bundle 中的实用操作
-
-1. 信号访问与赋值
-
-**访问信号值**
-
-在 Bundle 中，我们不仅可以通过 `.` 运算符来访问 Bundle 中的信号，也可以通过 `[]` 运算符来访问 Bundle 中的信号。
-
-```python
-adder_bundle = AdderBundle()
-adder_bundle['a'].value = 1
-```
-
-**访问未连接信号**
-
-```python
-def bind(self, dut, unconnected_signal_access=True)
-```
-
-在 `bind` 时，我们可以通过传入 `unconnected_signal_access` 参数来控制是否允许访问未连接的信号。默认为 `True`，即允许访问未连接的信号，此时当写入该信号时，该信号不会发生变化，当读取该信号时，会返回 `None`。 当 `unconnected_signal_access` 为 `False` 时，访问未连接的信号会抛出异常。
-
-**同时赋值所有信号**
-
-可以通过 `set_all` 方法同时将所有输入信号更改为某个值。
-
-```python
-adder_bundle.set_all(0)
-```
-
-**随机赋值所有信号**
-
-可以通过 `randomize_all` 方法随机赋值所有信号。"value_range" 参数用于指定随机值的范围，"exclude_signals" 参数用于指定不需要随机赋值的信号，"random_func" 参数用于指定随机函数。
-
-```python
-adder_bundle.randomize_all()
-```
-
-**默认消息类型赋值**
-
-toffee 支持一个默认的消息类型，可以通过 `assign` 方法将一个字典赋值给 Bundle 中的信号。
-
-```python
-adder_bundle.assign({
-    'a': 1,
-    'b': 2,
-    'cin': 0
-})
-```
-
-Bundle 将会自动将字典中的值赋值给对应的信号，当需要将未指定的信号赋值成某个默认值时，可以通过 `*` 来指定默认值：
-
-```python
-adder_bundle.assign({
-    '*': 0,
-    'a': 1,
-})
-```
-
-**子 Bundle 的默认消息赋值支持**
-
-如果希望通过默认消息类型同时赋值子 Bundle 中的信号，可以通过两种方式实现。当 `assign` 中的 `multilevel` 参数为 `True` 时，Bundle 支持多级字典赋值。
-
-```python
-arithmetic_bundle.assign({
-    'selector': 1,
-    'adder': {
-        '*': 0,
-        'cin': 0
-    },
-    'multiplier': {
-        'a': 3,
-        'b': 4
-    }
-}, multilevel=True)
-```
-
-当 `multilevel` 为 `False` 时，Bundle 支持通过 `.` 来指定子 Bundle 的赋值。
-
-```python
-arithmetic_bundle.assign({
-    '*': 0,
-    'selector': 1,
-    'adder.cin': 0,
-    'multiplier.a': 3,
-    'multiplier.b': 4
-}, multilevel=False)
-```
-
-**默认消息类型读取**
-
-在 Bundle 中可以使用，`as_dict` 方法将 Bundle 当前的信号值转换为字典。其同样支持两种格式，当 `multilevel` 为 `True` 时，返回多级字典；当 `multilevel` 为 `False` 时，返回扁平化的字典。
-
-```python
-> arithmetic_bundle.as_dict(multilevel=True)
-{
-    'selector': 1,
-    'adder': {
-        'a': 0,
-        'b': 0,
-        'sum': 0,
-        'cin': 0,
-        'cout': 0
-    },
-    'multiplier': {
-        'a': 0,
-        'b': 0,
-        'product': 0
-    }
-}
-```
-
-```python
-> arithmetic_bundle.as_dict(multilevel=False)
-{
-    'selector': 1,
-    'adder.a': 0,
-    'adder.b': 0,
-    'adder.sum': 0,
-    'adder.cin': 0,
-    'adder.cout': 0,
-    'multiplier.a': 0,
-    'multiplier.b': 0,
-    'multiplier.product': 0
-}
-```
-
-
-###### 举例
-
-```python
-from toffee import Bundle, Signals
-
-
-class AXI4LiteBundle(Bundle):
-    aw, w, b, ar, r, req, resp = Signals(7)
-
-
-class AXI4BasedDUTEnv:
-    def __init__(self, dut):
-        self.dut = dut
-        # 引脚封装（示例）
-        # AXI 接口封装
-        self.axi_sin_a = AXI4LiteBundle.from_prefix("io_axi_a_")
-        self.axi_sin_b = AXI4LiteBundle.from_prefix("io_axi_b_")
-        # 引脚绑定
-        self.axi_sin_a.bind(dut)
-        self.axi_sin_b.bind(dut)
-
-    # 把DUT非引脚相关通用函数进行env级暴露：例如 Step
-    def Step(self, c=1):
-        return self.dut.Step(c)
-
-    def reset(self):
-        """系统复位"""
-        self.dut.reset.value = 1
-        self.aix_sin_a.assign({"*":0}) # 通过Bundle接口全赋值为0
-        self.dut.Step()
-        self.dut.reset.value = 0
-        self.dut.Step()
-
-
-@pytest.fixture(scope="function") # 用scope="function"确保每个测试用例都创建了一个全新的Env
-def env(dut):
-    return AXI4BasedDUTEnv(dut) # 一般情况下为每个test都创建全新的 env 不需要 yield
-```
-
 
 #### StepRis 回调函数
 
@@ -615,11 +283,13 @@ def dut(request):
 使用 `StepRis` 驱动内存模型、总线模型等 Mock 组件：
 
 ```python
+from toffee import Bundle
+
+
 class MockMemory:
     def __init__(self):
         self.data = {}
         self.pending_writes = []
-        self.io = MemBundle.from_prefix("io_mem_")
     
     def on_clock_edge(self, cycles):
         """在时钟上升沿处理待处理的操作"""
@@ -630,7 +300,7 @@ class MockMemory:
 
     def bind(self, dut):
         self.dut = dut
-        self.io.bind(dut)
+        self.io = Bundle.bind(dut, {"req": "io_mem_req", "addr": "io_mem_addr", "data": "io_mem_data"})
         self.dut.StepRis(self.on_clock_edge)
 
 
@@ -764,70 +434,3 @@ def test_clear_env(env):
 2. **异常处理**：回调函数中的异常会中断仿真，建议添加异常处理
 3. **组合电路**：对于组合电路，虽然没有实际时钟，但仍然可以使用 `StepRis` 配合 `Step(1)` 实现统一的采样机制
 4. **与 RefreshComb 的关系**：`RefreshComb` 不会触发 `StepRis` 回调，只有 `Step` 才会触发
-
-
-##### 完整示例
-
-```python
-import ucagent
-from toffee import Bundle, Signals
-import pytest
-
-
-class AXIBundle(Bundle):
-    valid, ready, data = Signals(3)
-
-
-class AXIMemoryEnv:
-    def __init__(self, dut):
-        self.dut = dut
-        self.axi = AXIBundle.from_prefix("axi_")
-        self.axi.bind(dut)
-        
-        self.memory = {}
-        self.transaction_count = 0
-        
-        # 注册多个回调
-        self.dut.StepRis(self.handle_axi_transactions)
-        self.dut.StepRis(self.log_statistics, kwargs={'log_interval': 1000})
-    
-    def handle_axi_transactions(self, cycles):
-        """处理 AXI 事务"""
-        if self.axi.valid.value and self.axi.ready.value:
-            addr = self.axi.data.value
-            self.memory[addr] = addr  # 简化的写入
-            self.transaction_count += 1
-    
-    def log_statistics(self, cycles, log_interval=1000):
-        """记录统计信息"""
-        if cycles % log_interval == 0 and cycles > 0:
-            print(f"Cycle {cycles}: {self.transaction_count} transactions completed")
-    
-    def Step(self, c=1):
-        return self.dut.Step(c)
-
-
-@pytest.fixture(scope="function") # 用scope="function"确保每个测试用例都创建了一个全新的Env
-def env(dut):
-    return AXIMemoryEnv(dut)
-
-
-def test_axi_transactions(env):
-    # 运行测试
-    env.Step(10000)
-    
-    # 验证结果
-    assert env.transaction_count > 0, "No transactions completed"
-```
-
-
-**注意事项：**
-- 与 dut Fixture 不同，env Fixture 可以有多个（例如：`env`, `env_1`, `env_fast`, ...），其名称必须以 `env` 开头
-- env Fixture 的第一个参数必须为 `dut`，其他参数可按需添加
-- env Fixture必须返回一个Class实例，且必须有dut属性
-- 环境类应该封装复杂的DUT操作，提供高层次的API
-- 建议在环境类中实现自检和调试功能
-- 环境类应该负责自己的资源管理和清理
-- 考虑使用async/await支持异步操作（如果需要）
-- 在create_dut需要通过test_utils.is_imp_test_template判断当前是否是测试模板生成阶段
--  -是则需要通过test_utils.get_fake_dut返回fake dut用于提速

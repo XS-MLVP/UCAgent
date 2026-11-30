@@ -1,6 +1,6 @@
 #coding=utf-8
 
-import toffee.funcov as fc
+import unit_test.coverage as fc
 
 # 为测试点添加检测点举例：
 #def create_check_points_for_group_A(g, dut):

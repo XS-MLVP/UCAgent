@@ -1,6 +1,6 @@
 #coding=utf-8
 
-import toffee.funcov as fc
+import unit_test.coverage as fc
 
 def create_check_points_for_api_group(g, dut):
     """为API功能分组创建检查点"""

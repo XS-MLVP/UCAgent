@@ -1,5 +1,4 @@
-import toffee.funcov as fc
-from toffee import Bundle, Signals
+import unit_test.coverage as fc
 from typing import List
 
 

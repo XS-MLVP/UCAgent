@@ -26,6 +26,7 @@ import subprocess
 import json
 import re
 import shlex
+import sys
 
 from .report_store import save_current_test_report
 
@@ -255,10 +256,10 @@ class RunPyTest(UCTool):
             *self.extra_python_paths,
             *(python_paths or []),
         ]
-        import_roots = [os.path.abspath(os.getcwd()), ucagent_lib_path()]
-        for path in requested_python_paths:
+        import_roots = []
+        for path in [ucagent_lib_path(), *requested_python_paths, os.getcwd()]:
             if os.path.exists(path):
-                resolved = os.path.abspath(path)
+                resolved = os.path.realpath(path)
                 if resolved not in import_roots:
                     import_roots.append(resolved)
                     debug(f"Add python path: {path}")
@@ -270,6 +271,8 @@ class RunPyTest(UCTool):
             )
         env["PYTHONPATH"] = os.pathsep.join(import_roots)
         env.update(pytest_ex_env)
+        if pytest_ex_env.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD") == "1":
+            env.pop("PYTEST_PLUGINS", None)
         # Determine the correct working directory and test target
         abs_test_path = os.path.abspath(test_dir_or_file)
         if os.path.isdir(abs_test_path):
@@ -318,7 +321,7 @@ class RunPyTest(UCTool):
                 self._last_process_stderr if return_stderr else "",
             )
         ENV_ARGS = shlex.split(env.get("UCA_PYTEST_ARGS", "").replace(";", " ").strip())
-        cmd = ["pytest", *ENV_ARGS, "-s", *self.get_pytest_args(), *test_target]
+        cmd = [sys.executable, "-P", "-m", "pytest", *ENV_ARGS, "-s", *self.get_pytest_args(), *test_target]
         info(f"Run command: PYTHONPATH={env['PYTHONPATH']} {' '.join(cmd)} (in {work_dir})\n")
         try:
             worker = subprocess.Popen(
@@ -483,6 +486,7 @@ class RunUnityChipTest(RunPyTest):
         # The UnityChip simulator stack logs through XSPCOMM; default the child
         # pytest log level to ERROR unless the caller or environment set one.
         pytest_ex_env = dict(pytest_ex_env or {})
+        pytest_ex_env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
         if "XSPCOMM_LOG_LEVEL" not in os.environ:
             pytest_ex_env.setdefault("XSPCOMM_LOG_LEVEL", "4")
 
@@ -501,7 +505,8 @@ class RunUnityChipTest(RunPyTest):
                                           timeout,
                                           pytest_ex_env,
                                           run_manager,
-                                          python_paths = [self.workspace, os.path.join(self.workspace, test_dir_or_file)])
+                                          python_paths = [os.path.dirname(os.path.dirname(__file__)), self.workspace,
+                                                          os.path.join(self.workspace, test_dir_or_file)])
         result_json_path = os.path.join(self.result_dir, self.result_json_path)
         report_exists = os.path.exists(result_json_path)
         report_error_code = None
@@ -517,7 +522,7 @@ class RunUnityChipTest(RunPyTest):
                     return_all_checks,
                     return_test_details=return_test_details,
                 )
-            except (OSError, ValueError, RuntimeError, TypeError) as error:
+            except (OSError, ValueError, RuntimeError, TypeError, KeyError) as error:
                 ret_data = {
                     "run_test_success": False,
                     "execution_error": {
@@ -609,12 +614,6 @@ class RunUnityChipTest(RunPyTest):
     def __init__(self, workspace:str=None, report_dir: str = "uc_test_report", **kwargs):
         """Initialize the tool with custom arguments."""
         super().__init__(**kwargs)
-        self.set_pytest_args({
-            "toffee-report": True,
-            "report-dump-json": True,
-            "report-name": "index.html",
-            "report-custom": ["coverage-gui-xpra"],
-        })
         self.result_dir = report_dir
         if workspace is None:
             return
@@ -625,6 +624,11 @@ class RunUnityChipTest(RunPyTest):
         self.workspace = os.path.abspath(workspace)
         self.result_dir = os.path.join(self.workspace, self.result_dir)
         self.set_pytest_args({
-            "report-dir": self.result_dir
+            "ucagent-report-dir": self.result_dir,
         })
         return self
+
+    def get_pytest_args(self):
+        """Load the report collector, asyncio and xdist in the active interpreter."""
+        return ["-p", "unit_test.pytest_report", "-p", "pytest_asyncio.plugin",
+                "-p", "xdist", *super().get_pytest_args()]
