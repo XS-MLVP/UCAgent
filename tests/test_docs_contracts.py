@@ -30,7 +30,7 @@ def test_documented_default_workflow_matches_locale_and_workflow_defaults(locale
     selector = load_yaml_with_env_vars(str(ROOT / "ucagent/core/locales/zh.yaml"))["workflow"]
     workflow = load_yaml_with_env_vars(str(ROOT / selector))
     assert selector == "ucagent/plugins/ToffeeUT/src/toffee_ut/workflows/ut.yaml"
-    assert len(workflow["stage"]) == 20 and workflow["output"] == "ut_project"
+    assert len(workflow["stage"]) == 21 and workflow["output"] == "ut_project"
     assert workflow["runtime_options"]["ut_line_coverage"] is True
     for page in ("01_start/05_architecture", "03_develop/03_workflow"):
         text = (CONTENT / f"{page}{locale}.md").read_text(encoding="utf-8")

@@ -9,7 +9,7 @@ Before completing a stage, use `SetCurrentStageJournal` to record the work summa
 
 ## 1. Default Workflow
 
-The `workflow` selector in `ucagent/core/locales/zh.yaml` resolves to `ucagent/plugins/ToffeeUT/src/toffee_ut/workflows/ut.yaml` (`toffee-ut:ut`), with 20 top-level stages. ToffeeUT uses Toffee 2 and defaults to the `ut_project` output directory. UnitTest is an explicitly selected legacy-environment workflow; do not mix its dependencies with Toffee 2. The runtime Stage Manager flattens parent and child stages, so indices used by `--skip`, `hmcheck_set`, and `GoToStage` must come from `status` or `hmcheck_list` in the active run.
+The `workflow` selector in `ucagent/core/locales/zh.yaml` resolves to `ucagent/plugins/ToffeeUT/src/toffee_ut/workflows/ut.yaml` (`toffee-ut:ut`), with 21 top-level stages. ToffeeUT uses Toffee 2 and defaults to the `ut_project` output directory. UnitTest is an explicitly selected legacy-environment workflow; do not mix its dependencies with Toffee 2. The runtime Stage Manager flattens parent and child stages, so indices used by `--skip`, `hmcheck_set`, and `GoToStage` must come from `status` or `hmcheck_list` in the active run.
 
 | Top Index | Stage | Default Status |
 | ---: | --- | --- |
