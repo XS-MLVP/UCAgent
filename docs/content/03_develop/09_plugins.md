@@ -8,9 +8,9 @@ Guide_Doc 和工作流中的任意一种或多种能力；这些贡献都是一�
 各 Super 只激活选中的插件。UCAgent 不会扫描或执行任意 workspace Python 文件。
 
 显式 `--plugin <ID>` 优先解析已安装发行包与配置的搜索路径；两者均无匹配时，
-才按清单在框架随附的 `ucagent/plugins/` 集合中查找，不依赖当前工作目录。
+才按清单在框架随附的 `ucagent/applications/` 集合中查找，不依赖当前工作目录。
 
-`ucagent/plugins/RTL2Spec/` 提供文档生成插件；`ucagent/plugins/DesignWithPPA/` 展示自定义
+`ucagent/applications/RTL2Spec/` 提供文档生成插件；`ucagent/applications/DesignWithPPA/` 展示自定义
 Tool、Checker、模板、Skill 与工作流的组合。
 
 ## Python 导入与公共接口
@@ -74,9 +74,9 @@ from ucagent.util.log import info, warning
 
 ## 同仓维护的内置与可选插件
 
-同仓插件维护在 `ucagent/plugins/` 下（插件加载器即 `ucagent/core/plugins.py`）。
+同仓插件维护在 `ucagent/applications/` 下（插件加载器即 `ucagent/core/plugins.py`）。
 发行口径分两类：框架 wheel 把默认 ToffeeUT 和显式选择的 UnitTest（含共享库 `common`）作为 package data 一并
-打入（由 `pyproject.toml` 的 `ucagent.plugins` package-data 键、`packages.find`
+打入（由 `pyproject.toml` 的 `ucagent.applications` package-data 键、`packages.find`
 exclude 与 `MANIFEST.in` prune 共同圈定范围），安装核心即获得默认 ToffeeUT 工作流，
 无需单独安装；UnitTest 需另建旧版依赖环境；其余插件不随核心安装，作为独立发行包按需发布。无论哪种口径，插件的
 日常开发都应限定在自己的目录中：依赖、入口、配置、资源、测试和维护命令均由插件
@@ -99,22 +99,22 @@ exclude 与 `MANIFEST.in` prune 共同圈定范围），安装核心即获得默
 
 | 项目 | 插件 ID / 工作流 | 主要用途 |
 | :--- | :--- | :--- |
-| [unittest](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/plugins/UnitTest/README.md) | `unittest:unittest` / `unittest:incremental` / `unittest:vibe` | 默认单元验证工作流及增量验证、Vibe 协作两条同插件兄弟工作流 |
-| [formal](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/plugins/Formal/README.md) | `formal:formal` | SystemVerilog Assertions 形式化验证（规划/SVA/环境/覆盖率/反例/报告） |
-| [DesignWithPPA](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/plugins/DesignWithPPA/README.md) | `design-with-ppa:unit-design-tdd` | 测试驱动 RTL 设计与 PPA 优化 |
-| [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/plugins/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` | 基于 XiangShan 源码和生成 RTL 的证据，交付中文设计与功能检测点文档 |
+| [unittest](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) | `unittest:unittest` / `unittest:incremental` / `unittest:vibe` | 默认单元验证工作流及增量验证、Vibe 协作两条同插件兄弟工作流 |
+| [formal](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/Formal/README.md) | `formal:formal` | SystemVerilog Assertions 形式化验证（规划/SVA/环境/覆盖率/反例/报告） |
+| [DesignWithPPA](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/DesignWithPPA/README.md) | `design-with-ppa:unit-design-tdd` | 测试驱动 RTL 设计与 PPA 优化 |
+| [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` | 基于 XiangShan 源码和生成 RTL 的证据，交付中文设计与功能检测点文档 |
 
 UnitTest 及其共享库 `common` 已随核心包内置，无需单独安装。其余插件先安装核心，
 再从 UCAgent 仓库根目录按需安装，例如：
 
 ```bash
-python -m pip install ./ucagent/plugins/RTL2Spec
+python -m pip install ./ucagent/applications/RTL2Spec
 ucagent --validate-plugin rtl2spec
 ```
 
 运行时显式选择 `--plugin rtl2spec`
 和 `--plugin-workflow rtl2spec:xiangshan-design-document`。
-源码开发时可将插件 ID 换成 `--plugin ./ucagent/plugins/RTL2Spec`，无需先安装插件。
+源码开发时可将插件 ID 换成 `--plugin ./ucagent/applications/RTL2Spec`，无需先安装插件。
 工作区独立于插件实现；随包指导文档和其他资源由选中的工作流自动定位和复制。
 
 ### 仓库政策与插件专属说明
@@ -200,7 +200,7 @@ DesignWithPPA/
 只创建实际发布的资源目录。纯 Tool、纯 Checker、纯 Skill、纯 Guide_Doc 或纯工作流
 插件都是有效插件。后续可以在同一发行包中增加其他贡献，无需修改 UCAgent 核心包。
 运行时脚本可放在包内的 `scripts/`；测试和维护配置放在插件项目根目录。
-同仓插件遵守相同结构，项目根位于 `ucagent/plugins/<项目目录>/`。加载器按清单定位项目，
+同仓插件遵守相同结构，项目根位于 `ucagent/applications/<项目目录>/`。加载器按清单定位项目，
 不依赖父目录名称。标准结构不要求保留空目录。
 
 ## 本地引导清单
@@ -249,7 +249,7 @@ design-with-ppa = "design_with_ppa.plugin:get_plugin"
 安装后，Python 的 distribution metadata 会提供发现信息，例如从 UCAgent 根目录运行：
 
 ```bash
-python3 -m pip install ./ucagent/plugins/DesignWithPPA
+python3 -m pip install ./ucagent/applications/DesignWithPPA
 ucagent --list-plugins
 ucagent --validate-plugin design-with-ppa
 ucagent <workspace> <dut> --plugin design-with-ppa
@@ -285,9 +285,9 @@ plugin:
 需要强制调试某个源码副本时，直接传项目路径：
 
 ```bash
-ucagent --validate-plugin /opt/ucagent-ucagent/ucagent/plugins/DesignWithPPA
+ucagent --validate-plugin /opt/ucagent-ucagent/ucagent/applications/DesignWithPPA
 ucagent <workspace> <dut> \
-  --plugin /opt/ucagent-ucagent/ucagent/plugins/DesignWithPPA
+  --plugin /opt/ucagent-ucagent/ucagent/applications/DesignWithPPA
 ```
 
 使用稳定 ID 的配置示例：
@@ -527,7 +527,7 @@ guide_doc:
 ## 工作流及其专属资源
 
 插件可以声明一个或多个 `PluginWorkflow`，把工作流和发行包绑定。同一插件内的多条工作流
-共享插件的检查器与资产（如 `ucagent/plugins/UnitTest` 提供 `unittest`、`incremental`、`vibe`
+共享插件的检查器与资产（如 `ucagent/applications/UnitTest` 提供 `unittest`、`incremental`、`vibe`
 三条工作流）；兄弟工作流之间同样是整体替换关系，因此每条工作流都要自带完整的工具、
 运行时和 Skill 声明（自足基线）：
 
@@ -561,7 +561,7 @@ ucagent <workspace> <dut> \
 插件工作流，或启动时由 `workflow` 指针解析出的默认任务工作流）、workspace 设置、显式
 `--config`、CLI `--override`。`workflow` 指针是启动期选择数据，由命令行在启动时解析，
 任何后层（工作区配置、`--config`、`--override`）都可以重定义或置空它（置空即纯框架运
-行）。仓库自带的默认 UT 工作流本身就是一个本地插件（`ucagent/plugins/ToffeeUT`），由
+行）。仓库自带的默认 UT 工作流本身就是一个本地插件（`ucagent/applications/ToffeeUT`），由
 `ucagent/core/locales/zh.yaml` 的 `workflow` 指针自动解析并激活；pip 安装场景下指针可写成
 `<可导入模块>:<包内相对路径>`（如 `toffee_ut:workflows/ut.yaml`）以定
 位已安装插件包内的配置。显式选择某个插件工作流时，默认工作流被整体替换而非叠加，因此
@@ -634,11 +634,11 @@ sdist 还应通过 `MANIFEST.in` 递归包含同一资源集合以及本地 `uca
 ```bash
 python3 -m pip install -e .
 python3 -m pip install build pytest
-python3 -m pip install -e ./ucagent/plugins/DesignWithPPA
-python3 -m py_compile ucagent/plugins/DesignWithPPA/src/design_with_ppa/*.py
-python3 -m pytest -q ucagent/plugins/DesignWithPPA/tests
-ucagent --validate-plugin ./ucagent/plugins/DesignWithPPA
-python3 -m build ./ucagent/plugins/DesignWithPPA
+python3 -m pip install -e ./ucagent/applications/DesignWithPPA
+python3 -m py_compile ucagent/applications/DesignWithPPA/src/design_with_ppa/*.py
+python3 -m pytest -q ucagent/applications/DesignWithPPA/tests
+ucagent --validate-plugin ./ucagent/applications/DesignWithPPA
+python3 -m build ./ucagent/applications/DesignWithPPA
 ```
 
 其他插件将上述插件路径替换为自己的项目目录。`python3 -m build` 的默认流程先构建 sdist、再由
@@ -651,7 +651,7 @@ sdist 构建 wheel，可以隔离源码树中既有的 `build/` 缓存，避免�
 ```bash
 python3 -m venv /tmp/design-with-ppa-verify
 /tmp/design-with-ppa-verify/bin/python -m pip install .
-/tmp/design-with-ppa-verify/bin/python -m pip install ucagent/plugins/DesignWithPPA/dist/ucagent_design_with_ppa-*.whl
+/tmp/design-with-ppa-verify/bin/python -m pip install ucagent/applications/DesignWithPPA/dist/ucagent_design_with_ppa-*.whl
 /tmp/design-with-ppa-verify/bin/ucagent --list-plugins
 /tmp/design-with-ppa-verify/bin/ucagent --validate-plugin design-with-ppa
 /tmp/design-with-ppa-verify/bin/ucagent <workspace> <dut> \

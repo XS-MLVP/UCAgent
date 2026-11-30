@@ -127,7 +127,7 @@ def do_check() -> None:
     check_exist("user_config", default_user_config_path)
 
     check_exist("core_locales", os.path.join(current_dir, "core/locales/*.yaml"))
-    check_exist("application_presets", os.path.join(current_dir, "application/presets/*/*.yaml"))
+    check_exist("application_presets", os.path.join(current_dir, "launcher/presets/*/*.yaml"))
     check_exist("backend_assets", os.path.join(current_dir, "core/backends/assets/*"))
     # exit after check
     sys.exit(0)

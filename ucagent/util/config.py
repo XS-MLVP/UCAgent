@@ -988,7 +988,7 @@ def resolve_user_config_file(config_file, user_home, lang):
         target_file = 'config.yaml'  # Default configuration file
     return find_file_in_paths(target_file, [os.getcwd(),
                                              os.path.join(user_home, '.ucagent/'),
-                                             os.path.join(os.path.dirname(__file__), f"../application/presets/{lang}/"),
+                                             os.path.join(os.path.dirname(__file__), f"../launcher/presets/{lang}/"),
                                              os.path.join(os.path.dirname(__file__), "../..")
                                              ])
 

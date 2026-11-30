@@ -1,6 +1,6 @@
 """Regression tests for readiness-aware MCP server lifecycle management."""
 
-from ucagent.application.launch import configure_services
+from ucagent.launcher.launch import configure_services
 import asyncio
 from contextlib import asynccontextmanager
 import logging

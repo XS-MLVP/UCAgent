@@ -266,9 +266,9 @@ def test_framework_core_stays_test_domain_neutral():
         "test_output_dir",
     )
     offenders = []
-    # Bundled workflow trees under ucagent/plugins/ legitimately own the
+    # Bundled workflow trees under ucagent/applications/ legitimately own the
     # pytest protocol; this guard covers the framework core only.
-    bundled = REPO_ROOT / "ucagent" / "plugins"
+    bundled = REPO_ROOT / "ucagent" / "applications"
     for path in sorted((REPO_ROOT / "ucagent").rglob("*.py")):
         if path.is_relative_to(bundled):
             continue

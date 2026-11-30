@@ -9,8 +9,8 @@ import yaml
 
 from ucagent.interfaces.cli.arguments import get_args
 from ucagent.interfaces.cli.options import parse_launch_options
-from ucagent.application.plan import LaunchRequest
-from ucagent.application.preparation import prepare_launch
+from ucagent.launcher.plan import LaunchRequest
+from ucagent.launcher.preparation import prepare_launch
 from ucagent.core.multi_agent.mode import agent_role
 from ucagent.core.multi_agent.global_agent.session_contracts import load_global_settings, SuperSpec
 from ucagent.interfaces.server.super_launcher import SubprocessSuperLauncher
@@ -61,12 +61,12 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     child = tmp_path / "child"
     child.mkdir()
     launcher = SubprocessSuperLauncher(settings, tmp_path, tmp_path, config_file=str(tmp_path / "launch.yaml"))
-    spec = SuperSpec(plugin_selector=str(ROOT / "ucagent/plugins/UnitTest"), agent_id="super-one", workflow_ref=prepared.initial_workflow,
+    spec = SuperSpec(plugin_selector=str(ROOT / "ucagent/applications/UnitTest"), agent_id="super-one", workflow_ref=prepared.initial_workflow,
                      dut_name="Adder", instruction=launch.initial_instruction)
     argv = launcher.build_command(spec, child, tmp_path / "result.json", spec.instruction)
     assert "--internal-super" in argv and "--agent-mode" not in argv
     assert argv.count("--plugin") == 1
-    assert argv[argv.index("--plugin") + 1] == str(ROOT / "ucagent/plugins/UnitTest")
+    assert argv[argv.index("--plugin") + 1] == str(ROOT / "ucagent/applications/UnitTest")
     child_launch = LaunchRequest(**parse_launch_options(get_args(argv[2:])))
     child_prepared, child_plan, _ = prepare_launch(child_launch)
     assert agent_role(child_prepared.cfg) == "super" and child_prepared.initial_workflow is None

@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 repo_root = str(Path(__file__).resolve().parents[1])
 repo_package_root = os.path.join(repo_root, "ucagent")
 sys.path.insert(0, repo_root)
-sys.path.insert(0, os.path.join(repo_root, "ucagent", "plugins", "UnitTest", "src"))
+sys.path.insert(0, os.path.join(repo_root, "ucagent", "applications", "UnitTest", "src"))
 loaded_ucagent = sys.modules.get("ucagent")
 loaded_ucagent_path = os.path.abspath(getattr(loaded_ucagent, "__file__", "") or "")
 if loaded_ucagent is not None and not loaded_ucagent_path.startswith(

@@ -22,8 +22,8 @@ and fabricated evidence from being accepted.
 
 ## Repository Map
 
-- `ucagent/core/`: complete Agent capabilities; no imports from application,
-  runtime or interface packages. `agent/` owns execution, task configuration and
+- `ucagent/core/`: complete Agent capabilities. It does not import `launcher`,
+  `runtime` or `interfaces`. `agent/` owns execution, task configuration and
   construction; `backends/` owns concrete model/command backends and their
   `assets/`; `interaction/` owns enhanced task-execution strategies.
 - `ucagent/core/stage/`: StageManager, VerifyStage, Check/Complete, history and
@@ -40,39 +40,39 @@ and fabricated evidence from being accepted.
 - `ucagent/core/locales/zh.yaml`: generic Chinese framework prompts, hooks and
   default workflow selector. There are no framework Guide_Doc/template/Skill
   directories beneath locales; each selected workflow supplies its resources.
-- `ucagent/application/`: launch entry, workspace/logging preparation, execution
+- `ucagent/launcher/`: launch entry, workspace/logging preparation, execution
   plan and runtime assembly. `workspace.py` owns archive/temporary workspace
   sources; `presets/zh/master.yaml` is the Master launch preset.
 - `ucagent/runtime/`: instance lifetime, operation scheduling, cancellation,
   service management, shared sessions, startup commands and output buffers.
   `control/` owns Controller and command registration/dispatch. Concrete service
-  constructors and presentation callbacks are supplied by application/interfaces.
+  constructors and presentation callbacks are supplied by `launcher` and `interfaces`.
 - `ucagent/interfaces/`: CLI parsing and input adaptation (`cli/`), Console and
   result presentation (`terminal/`), TUI (`terminal/tui/`), and network services
   (`server/`: HTTP, MCP, Master, Web Terminal, static assets and page templates).
 - `ucagent/__init__.py`: public `from ucagent import VerifyAgent` export.
   `ucagent/__main__.py` and root `ucagent.py` are package/source entrypoints;
-  installed `ucagent` calls `ucagent.application.entry:main`.
+  installed `ucagent` calls `ucagent.launcher.entry:main`.
 - `ucagent/setting.yaml`: cross-layer global defaults. `ucagent/util/config.py`
   owns layered loading and `.ucagent/runtime_config.json`; `util/` contains only
-  shared foundations and does not import core/application/runtime/interfaces.
+  shared foundations and does not import `core`, `launcher`, `runtime` or `interfaces`.
 - `ucagent/util/waveform_viewer.py`: signed waveform metadata/link protocol and
   workspace-safe paths; toffee session discovery lives in UnitTest's WaveInfo.
-- `ucagent/plugins/`: independent workflow projects. Each plugin keeps its code,
+- `ucagent/applications/`: independent workflow projects. Each plugin keeps its code,
   workflows, Guide_Doc, templates, skills, dependencies and tests together.
   UnitTest owns verification-domain helpers imported as `unit_test.*` and
   the dynamic Bug contract. Other plugins declare sibling import roots when
   they use those helpers. Plugins copy optional skills to
   `.ucagent/skills/ext/<plugin_name>/`.
-- `ucagent/plugins/ToffeeUT/src/toffee_ut/workflows/`: default `ut.yaml` for Toffee 2.
-- `ucagent/plugins/UnitTest/src/unit_test/workflows/`: explicit legacy `unittest.yaml`
+- `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/`: default `ut.yaml` for Toffee 2.
+- `ucagent/applications/UnitTest/src/unit_test/workflows/`: explicit legacy `unittest.yaml`
   and self-contained `incremental.yaml`/`vibe.yaml` baselines. The sibling
   `presets/labeled_spec.yaml` is an overlapping `--config` preset, not a workflow.
-- ToffeeUT and UnitTest ship in the framework wheel. `ucagent.plugins` remains a data
+- ToffeeUT and UnitTest ship in the framework wheel. `ucagent.applications` is a data
   package; its package-data key, packages.find excludes and MANIFEST.in prunes
   exclude Formal, DesignWithPPA, RTL2Spec, ACT4 and plugin tests from the wheel.
 - `tests/`: framework and focused regression tests. Plugin tests stay under
-  `ucagent/plugins/<Plugin>/tests/`.
+  `ucagent/applications/<Plugin>/tests/`.
 - `docs/content/`: MkDocs developer/user documentation, distinct from runtime
   Guide_Doc. `examples/` contains DUT inputs and some generated outputs; generated
   example artifacts are not canonical source.
@@ -140,7 +140,7 @@ Configuration is loaded in this order:
    default task workflow the launcher resolved from the `workflow` selector
    (resolved relative to core/locales first, then to the repository
    root; currently
-   `ucagent/plugins/ToffeeUT/src/toffee_ut/workflows/ut.yaml`; a
+   `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml`; a
    `<importable-module>:<relative-path>` selector resolves inside an installed
    plugin package for pip-installed setups); `mission.prompt.system` and
    `mission.prompt.tips.*` append to the framework layer's values, and a
@@ -341,12 +341,12 @@ For functional line mapping specifically:
 
 These layers form one behavioral contract and often must change together:
 
-1. `ucagent/plugins/UnitTest/src/unit_test/workflows/unittest.yaml` task/system
+1. `ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml` task/system
    prompts
-2. `ucagent/plugins/UnitTest/src/unit_test/Guide_Doc/*` runtime user guidance
-3. `ucagent/plugins/UnitTest/src/unit_test/templates/unit_test/*`
+2. `ucagent/applications/UnitTest/src/unit_test/Guide_Doc/*` runtime user guidance
+3. `ucagent/applications/UnitTest/src/unit_test/templates/unit_test/*`
    generated-file skeletons
-4. `ucagent/plugins/UnitTest/src/unit_test/skills/*/SKILL.md` and skill scripts
+4. `ucagent/applications/UnitTest/src/unit_test/skills/*/SKILL.md` and skill scripts
    (workspace skill ids are `ext/unittest/<skill>`)
 5. checker/parser implementation
 6. focused tests
@@ -671,18 +671,18 @@ git diff --check
 Useful focused suites:
 
 - config/runtime prompts: `tests/test_config_loader.py`,
-  `ucagent/plugins/UnitTest/tests/test_waveform_prompt_config.py`,
-  `ucagent/plugins/UnitTest/tests/test_unittest_skill_runtime_options.py`
+  `ucagent/applications/UnitTest/tests/test_waveform_prompt_config.py`,
+  `ucagent/applications/UnitTest/tests/test_unittest_skill_runtime_options.py`
 - stages and batches: `tests/test_stage_manager.py`,
-  `ucagent/plugins/UnitTest/tests/test_file_linemap_batch_checker.py`, and the
-  relevant `ucagent/plugins/UnitTest/tests/test_unity_*_checker.py`
-- tools/MCP/waveforms: `ucagent/plugins/UnitTest/tests/test_waveform_tool.py`,
+  `ucagent/applications/UnitTest/tests/test_file_linemap_batch_checker.py`, and the
+  relevant `ucagent/applications/UnitTest/tests/test_unity_*_checker.py`
+- tools/MCP/waveforms: `ucagent/applications/UnitTest/tests/test_waveform_tool.py`,
   `tests/test_mcp_waveinfo_visibility.py`, `tests/test_mcps.py`
 - Bug formats/checkers:
-  `ucagent/plugins/UnitTest/tests/test_toffee_report_waveform_analysis.py`,
-  `ucagent/plugins/UnitTest/tests/test_toffee_report_mark_diagnostics.py`,
-  `ucagent/plugins/UnitTest/tests/test_dynamic_bug_record_scripts.py`,
-  `ucagent/plugins/UnitTest/tests/test_static_bug.py`
+  `ucagent/applications/UnitTest/tests/test_toffee_report_waveform_analysis.py`,
+  `ucagent/applications/UnitTest/tests/test_toffee_report_mark_diagnostics.py`,
+  `ucagent/applications/UnitTest/tests/test_dynamic_bug_record_scripts.py`,
+  `ucagent/applications/UnitTest/tests/test_static_bug.py`
 - server/TUI/backend changes: the matching `tests/test_api_*`,
   `tests/test_messages_panel*`, `tests/test_cmdline_backend.py`, or
   `tests/test_runtime_cli.py`

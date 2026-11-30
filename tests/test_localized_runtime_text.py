@@ -7,13 +7,13 @@ import sys
 REPOSITORY_ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(REPOSITORY_ROOT))
 sys.path.insert(
-    0, str(REPOSITORY_ROOT / "ucagent" / "plugins" / "Formal" / "src")
+    0, str(REPOSITORY_ROOT / "ucagent" / "applications" / "Formal" / "src")
 )
 sys.path.insert(
-    0, str(REPOSITORY_ROOT / "ucagent" / "plugins" / "UnitTest" / "src")
+    0, str(REPOSITORY_ROOT / "ucagent" / "applications" / "UnitTest" / "src")
 )
 sys.path.insert(
-    0, str(REPOSITORY_ROOT / "ucagent" / "plugins" / "common" / "src")
+    0, str(REPOSITORY_ROOT / "ucagent" / "applications" / "common" / "src")
 )
 
 from unit_test.bug_analysis_contract import (
@@ -37,15 +37,15 @@ from formal.skills.lib import formal_tools
 IMPLEMENTATION_ROOT = REPOSITORY_ROOT / "ucagent"
 LANGUAGE_ROOT = IMPLEMENTATION_ROOT / "core/locales"
 CHINESE_LANGUAGE_ROOT = LANGUAGE_ROOT
-UNITTEST_PLUGIN_ROOT = REPOSITORY_ROOT / "ucagent" / "plugins" / "UnitTest"
+UNITTEST_PLUGIN_ROOT = REPOSITORY_ROOT / "ucagent" / "applications" / "UnitTest"
 UNITTEST_PLUGIN_ASSETS = UNITTEST_PLUGIN_ROOT / "src" / "unit_test"
 FORMAL_PLUGIN_ASSETS = (
-    REPOSITORY_ROOT / "ucagent" / "plugins" / "Formal" / "src" / "formal"
+    REPOSITORY_ROOT / "ucagent" / "applications" / "Formal" / "src" / "formal"
 )
 LOCALE_CONTRACT = (
     REPOSITORY_ROOT
     / "ucagent"
-    / "plugins"
+    / "applications"
     / "UnitTest"
     / "src"
     / "unit_test"
@@ -79,10 +79,10 @@ def _contains_han(value: str) -> bool:
 
 def test_generic_implementation_python_has_no_chinese_literals():
     failures = []
-    # The bundled workflow trees under ucagent/plugins/ are plugin code with
+    # The bundled workflow trees under ucagent/applications/ are plugin code with
     # their own locale rules (plus unrendered {{DUT}} templates); this guard
     # covers the framework implementation only.
-    bundled_workflows = IMPLEMENTATION_ROOT / "plugins"
+    bundled_workflows = IMPLEMENTATION_ROOT / "applications"
     for path in sorted(IMPLEMENTATION_ROOT.rglob("*.py")):
         if path.is_relative_to(CHINESE_LANGUAGE_ROOT):
             continue

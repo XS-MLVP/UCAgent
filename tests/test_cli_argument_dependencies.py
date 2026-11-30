@@ -1,6 +1,6 @@
 """Validate CLI option dependencies and service startup ordering."""
 
-from ucagent.application.plan import LaunchRequest
+from ucagent.launcher.plan import LaunchRequest
 import os
 import sys
 from unittest import mock
@@ -20,7 +20,7 @@ if loaded_ucagent is not None and not loaded_ucagent_path.startswith(repo_packag
             del sys.modules[module_name]
 
 from ucagent.interfaces.cli.arguments import get_args
-from ucagent.application.entry import run
+from ucagent.launcher.entry import run
 
 pytestmark = pytest.mark.usefixtures("cli_runtime")
 
@@ -115,7 +115,7 @@ def test_blank_backend_does_not_require_mcp_server():
 
 def test_command_backend_requires_mcp_after_final_config(tmp_path):
     """Dependency validation uses the backend selected by merged configuration."""
-    from ucagent.application.preparation import prepare_launch
+    from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     config = tmp_path / "launch.yaml"
     config.write_text("workflow: null\nbackend:\n  key_name: claude\n")

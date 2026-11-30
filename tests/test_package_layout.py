@@ -1,6 +1,6 @@
 """Public entrypoints and architectural dependency boundaries for the package layout."""
 
-from ucagent.application.plan import LaunchRequest
+from ucagent.launcher.plan import LaunchRequest
 import ast
 from contextlib import ExitStack
 import importlib
@@ -39,13 +39,13 @@ def test_console_script_metadata_resolves_to_the_public_cli():
     """Installed console scripts have an importable destination in the entrypoint package."""
     metadata = tomllib.loads((ROOT / "pyproject.toml").read_text())
     path, symbol = metadata["project"]["scripts"]["ucagent"].split(":")
-    assert path == "ucagent.application.entry"
+    assert path == "ucagent.launcher.entry"
     assert callable(getattr(importlib.import_module(path), symbol))
 
 
 def test_shared_application_and_workspace_do_not_depend_on_cli():
     """Workspace and shared task preparation do not know argparse or CLI adapters."""
-    paths = [*ROOT.joinpath("ucagent/application").glob("*.py"),
+    paths = [*ROOT.joinpath("ucagent/launcher").glob("*.py"),
              *ROOT.joinpath("ucagent/core/workspace").glob("*.py")]
     for path in paths:
         if path.name == "entry.py":
@@ -70,7 +70,7 @@ def test_command_backend_assets_follow_the_package_root(tmp_path, monkeypatch):
 
 def test_workspace_source_lifetime_is_entrypoint_independent():
     """A Python caller can acquire and release a temporary DUT workspace without CLI state."""
-    from ucagent.application.workspace import prepare_workspace
+    from ucagent.launcher.workspace import prepare_workspace
     with ExitStack() as cleanup:
         workspace = Path(prepare_workspace(None, "DUT", temporary_prefix="ucagent-layout-",
                                            create_dut=True, cleanup=cleanup))
@@ -99,8 +99,8 @@ def test_public_package_import_does_not_load_execution_for_management():
 
 def test_python_launch_request_preserves_explicit_workflow_input(tmp_path):
     """A non-CLI caller's workflow and template context reach the shared resolver unchanged."""
-    from ucagent.application.plan import LaunchRequest
-    from ucagent.application.preparation import prepare_launch
+    from ucagent.launcher.plan import LaunchRequest
+    from ucagent.launcher.preparation import prepare_launch
     workflow = tmp_path / "workflow.yaml"
     workflow.write_text("output: generated\n")
 
@@ -124,7 +124,7 @@ def test_master_and_config_emulation_remain_independent_options():
     """Normalizing a request preserves both Master role and configuration-check intent."""
     from ucagent.interfaces.cli.arguments import get_args
     from ucagent.interfaces.cli.options import parse_launch_options
-    from ucagent.application.preparation import prepare_launch
+    from ucagent.launcher.preparation import prepare_launch
     args = get_args(["--as-master", "--emulate-config", "--config", "master.yaml"])
     request = LaunchRequest(**parse_launch_options(args))
     assert request.master and request.emulate_config
@@ -139,8 +139,8 @@ def test_master_and_config_emulation_remain_independent_options():
 
 def test_launch_logging_opens_after_workspace_source_is_ready(tmp_path, monkeypatch):
     """Workspace creation/extraction precedes opening logs that may live in that workspace."""
-    from ucagent.application.plan import LaunchRequest
-    from ucagent.application.preparation import prepare_launch
+    from ucagent.launcher.plan import LaunchRequest
+    from ucagent.launcher.preparation import prepare_launch
     workspace = tmp_path / "new-workspace"
     events = []
 
@@ -149,8 +149,8 @@ def test_launch_logging_opens_after_workspace_source_is_ready(tmp_path, monkeypa
         assert workspace.is_dir()
         events.append("log")
 
-    monkeypatch.setattr("ucagent.application.preparation.init_log_logger", open_log)
-    monkeypatch.setattr("ucagent.application.preparation.init_msg_logger", open_log)
+    monkeypatch.setattr("ucagent.launcher.preparation.init_log_logger", open_log)
+    monkeypatch.setattr("ucagent.launcher.preparation.init_msg_logger", open_log)
     request = LaunchRequest(task_options={"workspace": str(workspace), "dut_name": "empty", "output": None,
         "config_file": "master.yaml", "cfg_override": [{"backend.key_name": "blank"}], "no_embed_tools": True},
         create_workspace=True, log=True)
@@ -165,7 +165,7 @@ def test_core_locale_and_application_preset_have_distinct_owners(tmp_path, monke
     cfg = get_config("master.yaml", [{"backend.key_name": "blank"}], str(tmp_path))
     loaded = cfg.__dict__["_loaded_config_files"]
     locale = str(ROOT / "ucagent/core/locales/zh.yaml")
-    preset = str(ROOT / "ucagent/application/presets/zh/master.yaml")
+    preset = str(ROOT / "ucagent/launcher/presets/zh/master.yaml")
     assert locale in loaded and preset in loaded
     assert loaded.index(locale) < loaded.index(preset)
     assert cfg.workflow is None and cfg.stage == []
@@ -196,4 +196,4 @@ def test_plugin_discovery_group_is_independent_of_loader_module():
     from ucagent.core.plugins import PLUGIN_ENTRY_POINT_GROUP
     assert PLUGIN_ENTRY_POINT_GROUP == "ucagent.plugins"
     metadata = tomllib.loads((ROOT / "pyproject.toml").read_text())
-    assert "ucagent.plugins" in metadata["tool"]["setuptools"]["package-data"]
+    assert "ucagent.applications" in metadata["tool"]["setuptools"]["package-data"]

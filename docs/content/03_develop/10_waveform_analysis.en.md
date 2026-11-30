@@ -42,11 +42,11 @@ This function accepts a DUT instance or class, reads the simulator name from its
 
 `get_coverage_data_path(request, dut, new_path)` and `get_waveform_path(request, dut, new_path)` return the suffixes used for unique artifact paths for each test. When creating artifacts, use `new_path=True`; when reporting coverage, use the same DUT with `new_path=False` to obtain the original path. For VCS, `.vdb` may be a directory; pass the full path. The fake DUT in the template phase and independent Mock DUTs retain the `SIMULATOR` declared in the original DUT class without needing to start a real simulator.
 
-When adding a new simulator, add `waveform` and `coverage` to `_SIMULATOR_DEFAULT_SUFFIXES` in `ucagent/plugins/UnitTest/src/unit_test/test_utils.py` and add the corresponding tests; no branches need to be added to the path templates. This mapping only defines naming rules; actual artifacts depend on DUT build and simulator support. New waveform formats still require registration of a reader as described in this page. Coverage parsing is provided by `toffee-test`, and when using VCS, ensure the used version supports `.vdb`. Selecting suffixes itself does not add coverage parsing capabilities.
+When adding a new simulator, add `waveform` and `coverage` to `_SIMULATOR_DEFAULT_SUFFIXES` in `ucagent/applications/UnitTest/src/unit_test/test_utils.py` and add the corresponding tests; no branches need to be added to the path templates. This mapping only defines naming rules; actual artifacts depend on DUT build and simulator support. New waveform formats still require registration of a reader as described in this page. Coverage parsing is provided by `toffee-test`, and when using VCS, ensure the used version supports `.vdb`. Selecting suffixes itself does not add coverage parsing capabilities.
 
 ## Format Priority
 
-The default configuration is located in the UnitTest workflow `ucagent/plugins/UnitTest/src/unit_test/workflows/unittest.yaml`:
+The default configuration is located in the UnitTest workflow `ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml`:
 
 ```yaml
 runtime_options:
@@ -239,10 +239,10 @@ runtime_options:
 
 ## Registering Other Formats
 
-`ucagent/plugins/UnitTest/src/unit_test/waveform_formats/` is a Python package. Its public protocols and registry do not depend on a waveform parsing library. Each format implements its reader in a separate file; formats using the same library can share an adapter:
+`ucagent/applications/UnitTest/src/unit_test/waveform_formats/` is a Python package. Its public protocols and registry do not depend on a waveform parsing library. Each format implements its reader in a separate file; formats using the same library can share an adapter:
 
 ```text
-ucagent/plugins/UnitTest/src/unit_test/waveform_formats/
+ucagent/applications/UnitTest/src/unit_test/waveform_formats/
 ├── __init__.py          # Public exports and built-in registration
 ├── protocols.py         # Reader, factory, scope, signal, and result contracts
 ├── registry.py          # Priority validation and extension dispatch

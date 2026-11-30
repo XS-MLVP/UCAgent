@@ -46,11 +46,11 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
         installed = tmp_path / f"installed-{index}"
         with zipfile.ZipFile(wheel) as archive:
             names = archive.namelist()
-            assert "ucagent/plugins/ToffeeUT/src/toffee_ut/plugin.py" in names
-            assert "ucagent/plugins/UnitTest/src/unit_test/plugin.py" in names
-            assert not any(name.startswith("ucagent/plugins/" + plugin + "/") for name in names
+            assert "ucagent/applications/ToffeeUT/src/toffee_ut/plugin.py" in names
+            assert "ucagent/applications/UnitTest/src/unit_test/plugin.py" in names
+            assert not any(name.startswith("ucagent/applications/" + plugin + "/") for name in names
                            for plugin in ("Formal", "DesignWithPPA", "RTL2Spec", "ACT4"))
-            assert not any(name.startswith(f"ucagent/plugins/{plugin}/tests/") for name in names
+            assert not any(name.startswith(f"ucagent/applications/{plugin}/tests/") for name in names
                            for plugin in ("ToffeeUT", "UnitTest"))
             assert not any("/__pycache__/" in name for name in names)
             archive.extractall(installed)
@@ -64,7 +64,7 @@ assert root == Path.cwd() / 'ucagent'
 selector = load_yaml_with_env_vars(str(root / 'core/locales/zh.yaml'))['workflow']
 workflow = Path(resolve_workflow_pointer_path(selector, 'zh'))
 assert workflow.is_file() and workflow.is_relative_to(root)
-plugin = load_plugin(str(root / 'plugins/ToffeeUT'), check_dependencies=False)
+plugin = load_plugin(str(root / 'applications/ToffeeUT'), check_dependencies=False)
 assert plugin.plugin.name == 'toffee-ut'
 assert load_plugin('toffee-ut', check_dependencies=False).plugin.root == plugin.plugin.root
 assert any(entry.config_file.resolve() == workflow for entry in plugin.plugin.workflows)
@@ -79,8 +79,8 @@ assert any(entry.config_file.resolve() == workflow for entry in plugin.plugin.wo
 def test_standalone_plugin_builds_from_checkout_and_complete_sdist(tmp_path, name):
     """License roots survive both source-checkout and published-sdist build layouts."""
     repository = tmp_path / "repository"
-    project = repository / "ucagent/plugins" / name
-    shutil.copytree(ROOT / "ucagent/plugins" / name, project,
+    project = repository / "ucagent/applications" / name
+    shutil.copytree(ROOT / "ucagent/applications" / name, project,
                     ignore=shutil.ignore_patterns("__pycache__", ".venv", "build", "*.egg-info"))
     (repository / "ucagent/__init__.py").touch()
     for policy in ("LICENSE", "NOTICE.md"):

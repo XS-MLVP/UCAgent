@@ -125,5 +125,5 @@ import sys
 from ucagent import Checker, UCTool, Plugin, PluginWorkflow, Config, ManagerTool
 assert issubclass(ManagerTool, UCTool)
 for name in sys.modules:
-    assert not name.startswith(('ucagent.application', 'ucagent.interfaces', 'langchain_openai', 'torch', 'transformers')), name
+    assert not name.startswith(('ucagent.launcher', 'ucagent.interfaces', 'langchain_openai', 'torch', 'transformers')), name
 """], check=True, timeout=30, cwd=REPO_ROOT)

@@ -1,6 +1,6 @@
 """Real-listener coverage for service ownership, ready endpoints and Master integration."""
 
-from ucagent.application.launch import configure_services
+from ucagent.launcher.launch import configure_services
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path

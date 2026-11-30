@@ -74,7 +74,7 @@ def test_render_template_dir(tmp_path):
     """Test the render_template_dir function."""
     workspace = str(tmp_path)
     template = os.path.abspath(
-        os.path.join(current_dir, "../ucagent/plugins/UnitTest/src/unit_test/templates/unit_test")
+        os.path.join(current_dir, "../ucagent/applications/UnitTest/src/unit_test/templates/unit_test")
     )
     context = {"DUT": "alu"}
 

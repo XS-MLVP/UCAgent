@@ -30,7 +30,7 @@ Specific artifacts depend on the workflow, enabled stages, and test results. The
 
 A workflow is a sequence of ordered stages. Each stage specifies the task, reference files, expected output, and Checker. The Agent uses tools to complete the task, then calls `Check` to view the acceptance results; only after calling `Complete` and passing the final checks and applicable gates can it proceed to the next stage.
 
-Framework prompts and selection defaults live in `ucagent/core/locales/zh.yaml`. Its `workflow` selector points to `ucagent/plugins/ToffeeUT/src/toffee_ut/workflows/ut.yaml` (`toffee-ut:ut`). The framework bundles ToffeeUT and UnitTest resources; UnitTest requires explicit selection and a separate legacy environment. Install other plugins such as Formal separately or load them from source with `--plugin` and `--plugin-workflow`. Use `--config <file>` for configuration overrides. See [Workflow Configuration](../03_develop/03_workflow.md).
+Framework prompts and selection defaults live in `ucagent/core/locales/zh.yaml`. Its `workflow` selector points to `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml` (`toffee-ut:ut`). The framework bundles ToffeeUT and UnitTest resources; UnitTest requires explicit selection and a separate legacy environment. Install other plugins such as Formal separately or load them from source with `--plugin` and `--plugin-workflow`. Use `--config <file>` for configuration overrides. See [Workflow Configuration](../03_develop/03_workflow.md).
 
 ## Configuration and Launch Entry Points
 

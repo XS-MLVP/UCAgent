@@ -50,7 +50,7 @@ class TestConfigLoader(unittest.TestCase):
             current_dir,
             "..",
             "ucagent",
-            "plugins",
+            "applications",
             "UnitTest",
             "src",
             "unit_test",
@@ -120,7 +120,7 @@ class TestConfigLoader(unittest.TestCase):
         workflow = load_yaml_with_env_vars(
             os.path.join(
                 current_dir,
-                "..", "ucagent", "plugins", "UnitTest", "src", "unit_test",
+                "..", "ucagent", "applications", "UnitTest", "src", "unit_test",
                 "workflows", "unittest.yaml",
             )
         )
@@ -155,7 +155,7 @@ class TestConfigLoader(unittest.TestCase):
             current_dir,
             "..",
             "ucagent",
-            "plugins",
+            "applications",
             "UnitTest",
             "src",
             "unit_test",
@@ -196,7 +196,7 @@ class TestConfigLoader(unittest.TestCase):
             current_dir,
             "..",
             "ucagent",
-            "plugins",
+            "applications",
             "UnitTest",
             "src",
             "unit_test",

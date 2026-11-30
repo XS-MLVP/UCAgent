@@ -956,7 +956,7 @@ def load_plugin(
         if _read_local_manifest(manifest)["name"] == selector
     ]
     if not matches and not local_matches:
-        bundled = Path(__file__).resolve().parents[1] / "plugins"
+        bundled = Path(__file__).resolve().parents[1] / "applications"
         if bundled.is_dir():
             local_matches = [manifest for manifest in _local_plugin_manifests([bundled])
                              if _read_local_manifest(manifest)["name"] == selector]
@@ -1122,7 +1122,7 @@ def load_pointer_workflow_plugin(
     """Activate the local plugin that owns the framework pointer workflow.
 
     The default launch loads no explicit plugins, but the pointer workflow
-    config may live inside a local plugin project (ucagent/plugins/<name>/...); load
+    config may live inside a local plugin project (ucagent/applications/<name>/...); load
     that project so the workflow's template, skill, and guide-doc resources
     become available exactly as on the explicit --plugin-workflow path. A
     pointer file inside a pip-installed plugin package (no local manifest)

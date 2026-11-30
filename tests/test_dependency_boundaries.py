@@ -101,10 +101,10 @@ def test_framework_implementations_do_not_use_root_exports():
 
 
 @pytest.mark.parametrize("folder, forbidden", [
-    ("core", ("application", "runtime", "interfaces")),
-    ("runtime", ("application", "interfaces")),
-    ("interfaces", ("application",)),
-    ("util", ("application", "runtime", "interfaces", "core", "plugins")),
+    ("core", ("launcher", "runtime", "interfaces")),
+    ("runtime", ("launcher", "interfaces")),
+    ("interfaces", ("launcher",)),
+    ("util", ("launcher", "runtime", "interfaces", "core", "applications")),
 ])
 def test_lower_layers_do_not_import_upper_layers(folder, forbidden):
     """Late imports are subject to the same architectural boundary as module imports."""
@@ -117,24 +117,24 @@ def test_lower_layers_do_not_import_upper_layers(folder, forbidden):
     assert not failures, "\n".join(failures)
 
 
-def test_direct_agent_construction_does_not_load_application(tmp_path):
+def test_direct_agent_construction_does_not_load_launcher(tmp_path):
     """The public constructor works with application modules unavailable to imports."""
     source = r'''import importlib.abc
 from pathlib import Path
 import sys
 
-class ApplicationBlocked(importlib.abc.MetaPathFinder):
+class LauncherBlocked(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname == "ucagent.application" or fullname.startswith("ucagent.application."):
-            raise AssertionError("Agent construction imported application: " + fullname)
+        if fullname == "ucagent.launcher" or fullname.startswith("ucagent.launcher."):
+            raise AssertionError("Agent construction imported launcher: " + fullname)
 
-sys.meta_path.insert(0, ApplicationBlocked())
+sys.meta_path.insert(0, LauncherBlocked())
 from ucagent import VerifyAgent
 workspace = Path(sys.argv[1])
 agent = VerifyAgent(str(workspace), "DUT", None, config_file="master.yaml",
     cfg_override=[{"backend.key_name": "blank"}, {"langfuse.enable": False}, {"skill.use_skill": False}],
     no_embed_tools=True, no_history=True)
-assert not any(name.startswith("ucagent.application") for name in sys.modules)
+assert not any(name.startswith("ucagent.launcher") for name in sys.modules)
 agent._startup_cleanup.close()
 '''
     result = subprocess.run([sys.executable, "-c", source, str(tmp_path)], cwd=ROOT,
@@ -158,7 +158,7 @@ import sys
 class UpperLayersBlocked(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
         if any(fullname == prefix or fullname.startswith(prefix + ".")
-               for prefix in ("ucagent.core.tools", "ucagent.interfaces.server", "ucagent.application", "ucagent.core.agent")):
+               for prefix in ("ucagent.core.tools", "ucagent.interfaces.server", "ucagent.launcher", "ucagent.core.agent")):
             raise AssertionError("Utility imported upper layer: " + fullname)
 
 sys.meta_path.insert(0, UpperLayersBlocked())
@@ -195,10 +195,10 @@ assert not (protected / "signal.vcd.json").exists()
 def test_internal_modules_do_not_import_launch_entrypoints():
     """Path discovery and reusable modules cannot load application through an entrypoint."""
     failures = []
-    for folder in ("core", "runtime", "interfaces", "util", "application"):
+    for folder in ("core", "runtime", "interfaces", "util", "launcher"):
         for path in (ROOT / "ucagent" / folder).rglob("*.py"):
             for target, line in internal_imports(path):
-                if target in {"ucagent.__main__", "ucagent.application.entry"} or target.startswith(("ucagent.__main__.", "ucagent.application.entry.")):
+                if target in {"ucagent.__main__", "ucagent.launcher.entry"} or target.startswith(("ucagent.__main__.", "ucagent.launcher.entry.")):
                     failures.append(f"{path.relative_to(ROOT)}:{line}: {target}")
     assert not failures, "\n".join(failures)
 
@@ -221,7 +221,7 @@ import ucagent
 
 class EntryBlocked(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname == "ucagent.__main__" or fullname.startswith("ucagent.application"):
+        if fullname == "ucagent.__main__" or fullname.startswith("ucagent.launcher"):
             raise AssertionError("Path discovery loaded startup: " + fullname)
 
 sys.meta_path.insert(0, EntryBlocked())
@@ -231,7 +231,7 @@ assert _default_launch_root() == os.path.abspath(os.path.join(os.path.dirname(or
 ucagent.__file__ = "/installed/site-packages/ucagent/__init__.py"
 assert _default_launch_root() == "/installed/site-packages/examples"
 assert "ucagent.__main__" not in sys.modules
-assert not any(name.startswith("ucagent.application") for name in sys.modules)
+assert not any(name.startswith("ucagent.launcher") for name in sys.modules)
 '''
     result = subprocess.run([sys.executable, "-c", source], cwd=ROOT, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, (result.stdout + result.stderr)[-6000:]

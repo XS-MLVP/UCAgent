@@ -12,14 +12,14 @@ from ucagent.core.multi_agent.global_agent.duts import DUTCatalog
 from ucagent.core.plugins import load_plugin, PluginWorkflow, PluginError
 from ucagent.core.workspace.preparation import WorkspacePreparation, PreparationOptions
 from ucagent.runtime.workspace_preparation import PreparationJob
-from ucagent.application.prepare_workspace import prepare_workflow_workspace
+from ucagent.launcher.prepare_workspace import prepare_workflow_workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def workflow(plugin, name):
     """Load the real registered preparation implementation without instantiating Agents."""
-    loaded = load_plugin(str(ROOT / "ucagent/plugins" / plugin), check_dependencies=False)
+    loaded = load_plugin(str(ROOT / "ucagent/applications" / plugin), check_dependencies=False)
     return next(w for w in loaded.plugin.workflows if w.name == name)
 
 
@@ -165,7 +165,7 @@ def test_make_preparation_uses_hook_and_preserves_previous_assets(tmp_path):
     """Publish real Formal assets reversibly, leaving unrelated user files untouched."""
     source = raw_dut(tmp_path / "source")
     target = tmp_path / "prepared"
-    args = dict(plugin=str(ROOT / "ucagent/plugins/Formal"), workflow="formal", source=source, workspace=target, dut="Adder")
+    args = dict(plugin=str(ROOT / "ucagent/applications/Formal"), workflow="formal", source=source, workspace=target, dut="Adder")
     prepare_workflow_workspace(**args)
     (target / "notes.txt").write_text("keep")
     (target / "Adder/Adder.v").write_text("previous user modification")
@@ -213,7 +213,7 @@ def test_preparation_cli_loads_real_formal_hook(tmp_path):
     import subprocess
     source = raw_dut(tmp_path / "source")
     target = tmp_path / "task"
-    command = [sys.executable, "-m", "ucagent", "prepare-workspace", "--plugin", str(ROOT / "ucagent/plugins/Formal"),
+    command = [sys.executable, "-m", "ucagent", "prepare-workspace", "--plugin", str(ROOT / "ucagent/applications/Formal"),
         "--workflow", "formal", "--source", str(source), "--workspace", str(target), "--dut", "Adder"]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
