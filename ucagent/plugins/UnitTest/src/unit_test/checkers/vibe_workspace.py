@@ -6,7 +6,7 @@ import time
 import ucagent.util.diff_ops as diff_ops
 import ucagent.util.functions as fc
 from ucagent import Checker
-from ucagent import warning
+from ucagent.util.log import warning
 
 
 class VibeWorkSpaceInit(Checker):

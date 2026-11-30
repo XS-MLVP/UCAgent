@@ -10,10 +10,15 @@ from textual.containers import Horizontal, Vertical
 from textual.reactive import reactive
 from textual.widgets import HelpPanel
 
-from ucagent import KeyHandler
-from ucagent import ThemePickerScreen
-from ucagent import _clamp_split_value
-from ucagent import TaskPanel, StatusBar, MessagesPanel, ConsoleWidget, ConsoleInput, VerticalSplitter, HorizontalSplitter
+from ucagent.interfaces.terminal.tui.handlers import KeyHandler
+from ucagent.interfaces.terminal.tui.screens.theme_picker import ThemePickerScreen
+from ucagent.interfaces.terminal.tui.widgets.splitter import _clamp_split_value
+from ucagent.interfaces.terminal.tui.widgets.task_panel import TaskPanel
+from ucagent.interfaces.terminal.tui.widgets.status_bar import StatusBar
+from ucagent.interfaces.terminal.tui.widgets.messages_panel import MessagesPanel
+from ucagent.interfaces.terminal.tui.widgets.console import ConsoleWidget
+from ucagent.interfaces.terminal.tui.widgets.console_input import ConsoleInput
+from ucagent.interfaces.terminal.tui.widgets.splitter import VerticalSplitter, HorizontalSplitter
 
 
 class VerifyApp(App):

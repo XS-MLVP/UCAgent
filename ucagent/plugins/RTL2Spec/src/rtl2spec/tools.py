@@ -17,7 +17,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from ucagent import PluginContext
-from ucagent import is_file_writeable, wildcard_entry_overlaps, write_entry_has_wildcards
+from ucagent.util.file_policy import is_file_writeable, wildcard_entry_overlaps, write_entry_has_wildcards
 from ucagent import UCTool
 
 from .documents import artifact_paths

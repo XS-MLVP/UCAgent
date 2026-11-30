@@ -3,7 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
-from ucagent.core.checkers.base import Checker
+from ucagent import Checker
 
 
 class RelaySinkChecker(Checker):

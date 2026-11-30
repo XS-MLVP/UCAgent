@@ -2,12 +2,12 @@
 """File operations tools for UCAgent."""
 
 from typing import Annotated, Optional, List, Tuple, Union
-from ucagent import info, str_info, str_return, str_error, str_data, warning
-from ucagent import is_text_file, get_file_size, bytes_to_human_readable
-from ucagent import get_diff, match_pattern_list
-from ucagent import file_policy
-from ucagent import ensure_markdown_file_heading_spacing
-from ucagent import UCTool
+from ucagent.util.log import info, str_info, str_return, str_error, str_data, warning
+from ucagent.util.functions import is_text_file, get_file_size, bytes_to_human_readable
+from ucagent.util.functions import get_diff, match_pattern_list
+from ucagent.util import file_policy
+from ucagent.util.markdown import ensure_markdown_file_heading_spacing
+from ucagent.core.tools.uctool import UCTool
 
 from langchain_core.callbacks import (
     CallbackManagerForToolRun,

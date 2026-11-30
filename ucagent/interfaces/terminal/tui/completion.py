@@ -5,10 +5,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol
 from shlex import quote
 
-from ucagent import completion_base
+from ucagent.runtime.control.commands import completion_base
 
 if TYPE_CHECKING:
-    from ucagent import KeyHandler
+    from ucagent.interfaces.terminal.tui.handlers import KeyHandler
 
 
 class CompletionSource(Protocol):

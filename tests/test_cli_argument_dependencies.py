@@ -55,7 +55,7 @@ def test_skill_cli_only_overrides_config_when_explicit(
     tmp_path, arguments, expected_overrides
 ):
     with mock.patch("sys.argv", ["ucagent", str(tmp_path), "dut", *arguments]), \
-            mock.patch("ucagent.VerifyAgent") as verify_agent:
+            mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
         run()
 
     assert verify_agent.call_args.kwargs["cfg_override"] == expected_overrides
@@ -74,7 +74,7 @@ def test_extra_skill_path_enables_skill_support(tmp_path):
             "--extra-skill-path",
             str(skill_path),
         ],
-    ), mock.patch("ucagent.VerifyAgent") as verify_agent:
+    ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
         run()
 
     assert verify_agent.call_args.kwargs["cfg_override"] == [
@@ -169,7 +169,7 @@ def test_cli_starts_mcp_before_headless_backend_run(tmp_path, cli_runtime):
             "--mcp-server-port",
             "-1",
         ],
-    ), mock.patch("ucagent.VerifyAgent") as verify_agent:
+    ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
         agent = verify_agent.return_value
         agent.cfg.mcp_server.host = "127.0.0.1"
         lifecycle = []
@@ -206,7 +206,7 @@ def test_cli_aborts_before_backend_run_when_mcp_start_fails(tmp_path, cli_runtim
             "opencode",
             "--mcp-server-no-file-tools",
         ],
-    ), mock.patch("ucagent.VerifyAgent") as verify_agent:
+    ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
         agent = verify_agent.return_value
         cli_runtime.services.start_mcp.return_value = {"ok": False, "message": "MCP server failed to start"}
 

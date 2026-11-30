@@ -267,8 +267,8 @@ def test_startup_timeout_preserves_live_thread_until_it_exits(monkeypatch):
         """Remain alive through startup cleanup until explicitly released."""
         release.wait(timeout=3)
 
-    monkeypatch.setattr("ucagent.create_verify_mcps", create)
-    monkeypatch.setattr("ucagent.start_verify_mcps", serve)
+    monkeypatch.setattr("ucagent.interfaces.server.mcp_http.create_verify_mcps", create)
+    monkeypatch.setattr("ucagent.interfaces.server.mcp_http.start_verify_mcps", serve)
     server = McpServer(**_mcp_options(), port=_available_port())
     try:
         ok, message = server.start(timeout=0.01)
@@ -296,7 +296,7 @@ def test_services_retain_wrapper_when_failed_start_is_still_stopping(monkeypatch
         started_at=None, url=lambda: "http://127.0.0.1:5000",
         start=lambda timeout: (False, "shutdown pending"), stop=lambda timeout: (False, "shutdown pending"),
     )
-    monkeypatch.setattr("ucagent.McpServer", lambda *args, **kwargs: pending)
+    monkeypatch.setattr("ucagent.interfaces.server.api_mcp.McpServer", lambda *args, **kwargs: pending)
     agent = SimpleNamespace(workspace=str(tmp_path), cfg=_mcp_options()["cfg"], tool_list_base=[],
                             tool_list_task=[], tool_list_ext=[], tool_list_file=[])
     services = ServiceManager(agent)

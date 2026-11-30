@@ -7,7 +7,7 @@ from typing import Tuple
 
 import ucagent.util.functions as fc
 from ucagent import Checker
-from ucagent import info
+from ucagent.util.log import info
 from .unit_test import (
     UnityChipCheckerBaseFixture,
     _ast_qualified_name,

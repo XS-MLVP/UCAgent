@@ -18,7 +18,7 @@ from textual.geometry import Size
 from textual.scroll_view import ScrollView
 from textual.strip import Strip
 
-from ucagent import AutoScrollMixin
+from ucagent.interfaces.terminal.tui.mixins.auto_scroll import AutoScrollMixin
 
 
 @dataclass

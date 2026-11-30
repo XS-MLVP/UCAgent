@@ -132,8 +132,8 @@ def test_startup_modes_preserve_initial_command_order(tmp_path, cli_runtime, opt
     config.write_text(yaml.safe_dump({"workflow": None, "backend": {"key_name": "blank"}}))
     with mock.patch("sys.argv", ["ucagent", str(tmp_path), "DUT", "--config", str(config),
         *options, "--icmd", "pwd", "--icmd", "status"]), \
-         mock.patch("ucagent.VerifyAgent") as factory, \
-         mock.patch("ucagent.enter_tui", return_value="") as tui_entry:
+         mock.patch("ucagent.core.agent.execution.VerifyAgent") as factory, \
+         mock.patch("ucagent.interfaces.terminal.tui.enter_tui", return_value="") as tui_entry:
         factory.return_value.cfg.get_value.side_effect = lambda key, default=None: ["config-tail"] if key == "init_cmds" else default
         factory.return_value.cfg.backend.key_name = "blank"
         factory.return_value.emulate_config.return_value = None
@@ -147,14 +147,14 @@ def test_startup_modes_preserve_initial_command_order(tmp_path, cli_runtime, opt
     else:
         tui_entry.assert_not_called()
     factory.return_value.pre_run.assert_called_once()
-    from ucagent import RuntimeHost
+    from ucagent.runtime.host import RuntimeHost
     assert RuntimeHost.call_args.kwargs["mode"] == mode
 
 
 def test_failed_service_start_stops_startup_and_shuts_down(tmp_path, cli_runtime):
     """A failed listener never reaches model/user commands and is cleaned up."""
     with mock.patch("sys.argv", ["ucagent", str(tmp_path), "DUT", "--mcp-server"]), \
-         mock.patch("ucagent.VerifyAgent"):
+         mock.patch("ucagent.core.agent.execution.VerifyAgent"):
         cli_runtime.services.start_mcp.return_value = {"ok": False, "message": "listener failed"}
         with pytest.raises(RuntimeError, match="listener failed"):
             run()
@@ -168,7 +168,7 @@ def test_emulation_traverses_agent_checks(tmp_path, cli_runtime):
     config = tmp_path / "launch.yaml"
     config.write_text("workflow: null\n")
     with mock.patch("sys.argv", ["ucagent", "--config", str(config), "--emulate-config"]), \
-         mock.patch("ucagent.VerifyAgent") as factory:
+         mock.patch("ucagent.core.agent.execution.VerifyAgent") as factory:
         run()
     factory.return_value.emulate_config.assert_called_once()
     cli_runtime.startup.start.assert_not_called()
@@ -179,8 +179,8 @@ def test_emulation_traverses_agent_checks(tmp_path, cli_runtime):
 def test_management_does_not_construct_agent(option):
     """Task-free management succeeds without a workspace or Agent constructor."""
     with mock.patch("sys.argv", ["ucagent", option]), \
-         mock.patch("ucagent.VerifyAgent") as factory, \
-         mock.patch("ucagent.available_plugin_names", return_value=[]):
+         mock.patch("ucagent.core.agent.execution.VerifyAgent") as factory, \
+         mock.patch("ucagent.core.plugins.available_plugin_names", return_value=[]):
         if option == "--version":
             with pytest.raises(SystemExit) as error:
                 run()

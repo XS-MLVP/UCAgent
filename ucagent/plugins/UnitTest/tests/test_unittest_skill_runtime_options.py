@@ -16,13 +16,15 @@ sys.path.insert(0, str(REPO_ROOT))
 from unit_test.report_store import TestProtocolRuntimeHook
 from ucagent import (
     Config,
-    get_config,
     load_runtime_config,
+)
+from ucagent.util.config import (
+    get_config,
     load_yaml_with_env_vars,
     save_runtime_config,
 )
-from ucagent import VerifyStage, parse_vstage
-from ucagent import (
+from ucagent.core.stage.vstage import VerifyStage, parse_vstage
+from ucagent.core.tools.skill import (
     ArgsRunSkillScript,
     ListSkill,
     RunSkillScript,
@@ -30,7 +32,7 @@ from ucagent import (
     _get_skill_script_env,
     _scan_skills,
 )
-from ucagent import copytree_incremental
+from ucagent.util.functions import copytree_incremental
 
 
 CREATE_SCRIPT = (

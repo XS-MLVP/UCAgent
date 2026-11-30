@@ -406,7 +406,7 @@ def test_waveform_replay_guards_stage_tools_and_restores_state(
     waveform_runtime, failure
 ):
     """Stage callbacks stay blocked through direct/local calls and restore on every exit."""
-    from ucagent import ToolDoCheck, ToolDoComplete, ToolGoToStage, ToolDoExit, ToolCurrentTips
+    from ucagent.core.stage.vmanager import ToolDoCheck, ToolDoComplete, ToolGoToStage, ToolDoExit, ToolCurrentTips
 
     state = waveform_runtime
     state.test_result = (False, {"error": "Reanalyze the changed TC."})

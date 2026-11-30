@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """Toffee report checker for UCAgent verification."""
 
-from ucagent import warning, info
+from ucagent.util.log import warning, info
 import ucagent.util.functions as fc
 from unit_test.str_utils import list_str_abbr
-from ucagent import (
+from ucagent.util.waveform_viewer import (
     WaveformViewerProtocolError,
     WAVEFORM_VIEWER_MARKER,
     build_waveform_viewer_url,
@@ -57,7 +57,7 @@ from unit_test.bug_analysis_contract import (
 )
 from ucagent import Checker
 from unit_test.bug_analysis_contract import test_case_parent
-from ucagent import load_json_file
+from ucagent.util.functions import load_json_file
 from .descriptions import (
     description_bug_doc,
     description_checkpoint_association_missing,

@@ -26,7 +26,7 @@ from design_with_ppa.ppa.backends.yosys_opensta import YosysOpenSTABackend
 from design_with_ppa.ppa.config import resolve_pdk
 from design_with_ppa.ppa.process import ProcessRunner
 from ucagent import to_mcp_tool  # noqa: E402
-from ucagent import get_tools_from_cfg  # noqa: E402
+from ucagent.util.functions import get_tools_from_cfg  # noqa: E402
 
 
 def _write_vcd(

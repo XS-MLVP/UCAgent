@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from unit_test.checkers import UnityChipCheckerTestFree
-from ucagent import StageManager
+from ucagent.core.stage.vmanager import StageManager
 from ucagent import PluginContext
 from ucagent import Config
 from unit_test.test_runner import (

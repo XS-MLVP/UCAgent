@@ -18,13 +18,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import ucagent.util.functions as fc
 import ucagent.core.checkers
-from ucagent import get_root_stage, coordinated_stage_mutation
-from ucagent import UCTool, EmptyArgs
-from ucagent import import_class_from_str, make_llm_tool_ret
-from ucagent import Config
-from ucagent import info, warning
-from ucagent import get_llm_check_instance
-from ucagent import _list_skills, list_skills_in_format
+from ucagent.core.stage.vstage import get_root_stage, coordinated_stage_mutation
+from ucagent.core.tools.uctool import UCTool, EmptyArgs
+from ucagent.util.functions import import_class_from_str, make_llm_tool_ret
+from ucagent.util.config import Config
+from ucagent.util.log import info, warning
+from ucagent.core.stage.llm_suggestion.base_suggestion import get_llm_check_instance
+from ucagent.core.tools.skill import _list_skills, list_skills_in_format
 from ucagent.core.stage.work import StageWork, stage_work_handoff_blocker
 
 
@@ -371,7 +371,7 @@ class ToolDoCheck(ManagerTool):
 
     def display_result(self, content):
         """Render actionable validation context instead of the complete tool payload."""
-        from ucagent import format_check_result
+        from ucagent.core.stage.display import format_check_result
         return format_check_result(content)
 
     def _run(self, timeout=0, stage_args=None,
@@ -605,7 +605,7 @@ class StageManager(object):
         return True
 
     def init_stage(self):
-        from ucagent import VerifyStage
+        from ucagent.core.stage.vstage import VerifyStage
         self.root_stage = get_root_stage(
             self.cfg,
             self.workspace,

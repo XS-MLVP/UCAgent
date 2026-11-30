@@ -12,7 +12,7 @@ from textual.containers import VerticalScroll
 from textual.worker import Worker
 from textual.widgets import Static
 
-from ucagent import format_mission, format_status
+from ucagent.interfaces.terminal.presentation import format_mission, format_status
 
 
 class TaskPanel(VerticalScroll):
@@ -78,7 +78,7 @@ class TaskPanel(VerticalScroll):
     @work(group="changed-files", exit_on_error=False)
     async def _update_changed_files(self) -> None:
         """Scan off the UI thread, then render results on the event loop."""
-        from ucagent import fmt_time_stamp, fmt_time_deta
+        from ucagent.util.functions import fmt_time_stamp, fmt_time_deta
 
         rows = await asyncio.to_thread(self.app.frontend.controller.changed_files, 5)
         if not self.is_mounted:
@@ -118,7 +118,7 @@ class TaskPanel(VerticalScroll):
             self.query_one("#daemon-cmds", Static).update("")
             return
 
-        from ucagent import fmt_time_stamp, fmt_time_deta
+        from ucagent.util.functions import fmt_time_stamp, fmt_time_deta
 
         ntime = time.time()
         lines = ["\nDaemon Commands"]

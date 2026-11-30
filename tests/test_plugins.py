@@ -1188,7 +1188,7 @@ def test_plugin_workflow_keeps_declared_skills_optional_when_disabled(
             "--override",
             "workflow_only.value=selected",
         ],
-    ), mock.patch("ucagent.VerifyAgent") as verify_agent:
+    ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
         run()
 
     kwargs = verify_agent.call_args.kwargs
@@ -1250,7 +1250,7 @@ def test_cli_activates_plugin_level_docs_and_skills_without_a_workflow(
             str(project),
             "--no-use-skill",
         ],
-    ), mock.patch("ucagent.VerifyAgent") as verify_agent:
+    ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
         run()
 
     kwargs = verify_agent.call_args.kwargs

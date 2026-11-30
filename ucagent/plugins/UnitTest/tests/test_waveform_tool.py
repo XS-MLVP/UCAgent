@@ -34,9 +34,9 @@ from unit_test.bug_analysis_contract import (
     waveform_record_heading,
     waveform_reference,
 )
-from ucagent import get_tools_from_cfg
-from ucagent import ensure_markdown_file_heading_spacing
-from ucagent import load_waveform_metadata, parse_waveform_viewer_markdown_link
+from ucagent.util.functions import get_tools_from_cfg
+from ucagent.util.markdown import ensure_markdown_file_heading_spacing
+from ucagent.util.waveform_viewer import load_waveform_metadata, parse_waveform_viewer_markdown_link
 
 
 VCD_CONTENT = """$date

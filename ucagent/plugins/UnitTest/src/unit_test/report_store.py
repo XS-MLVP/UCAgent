@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from ucagent import load_runtime_config
-from ucagent import load_json_file, save_json_file
+from ucagent.util.functions import load_json_file, save_json_file
 
 
 CURRENT_TEST_REPORT_FILENAME = "current_test_report.json"

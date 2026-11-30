@@ -6,7 +6,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from ucagent import (
+from ucagent.core.plugins import (
     create_plugin_checker_registry,
     create_plugin_manager_tools_registry,
     create_plugin_runtime_hooks,
@@ -17,6 +17,8 @@ from ucagent import (
 )
 from ucagent import (
     Config,
+)
+from ucagent.util.config import (
     get_config,
     resolve_default_task_workflow,
     resolve_workflow_pointer_path,

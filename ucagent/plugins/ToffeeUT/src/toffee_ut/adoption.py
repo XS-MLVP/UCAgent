@@ -4,7 +4,7 @@ from pathlib import Path
 
 import yaml
 
-from ucagent.core.checkers.base import Checker
+from ucagent import Checker
 
 from .audit import read_spec
 from .paths import local_path

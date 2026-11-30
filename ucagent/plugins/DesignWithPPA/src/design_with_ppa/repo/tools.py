@@ -49,7 +49,7 @@ class RunRepoValidation(UCTool):
     def _run(self, action="validate", baseline=False, migration_script=False, **kwargs) -> dict:
         """Run the selected managed operation and return bounded actionable diagnostics."""
 
-        from ucagent import info
+        from ucagent.util.log import info
 
         try:
             args = RunRepoValidationArgs(action=action, baseline=baseline, migration_script=migration_script)

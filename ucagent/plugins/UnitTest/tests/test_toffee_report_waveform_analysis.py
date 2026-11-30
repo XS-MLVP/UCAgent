@@ -47,7 +47,7 @@ _WAVEFORM_REPLAY_REGISTRY = {
     )
 }
 from unit_test.waveform import ApplyWaveInfoEvidence, ReviewWaveInfoEvidenceBatch, WaveInfo
-from ucagent import load_yaml_with_env_vars
+from ucagent.util.config import load_yaml_with_env_vars
 from unit_test.bug_analysis_contract import (
     BUG_ANALYSIS_SECTION_TITLES,
     dynamic_bug_anchor_id,
@@ -59,7 +59,7 @@ from unit_test.bug_analysis_contract import (
     waveform_record_tag,
     waveform_reference,
 )
-from ucagent import build_waveform_viewer_markdown_link
+from ucagent.util.waveform_viewer import build_waveform_viewer_markdown_link
 
 
 VCD_CONTENT = """$date

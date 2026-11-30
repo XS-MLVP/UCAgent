@@ -9,7 +9,7 @@ import secrets
 import shutil
 from typing import Any, Dict, List, Optional, Tuple
 
-from ucagent import (
+from ucagent.interfaces.server.api_master.common import (
     _config_ref_name,
     _now,
     _path_is_under,

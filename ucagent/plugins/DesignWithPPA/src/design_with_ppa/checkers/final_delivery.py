@@ -10,7 +10,7 @@ import shutil
 from typing import Any
 import yaml
 from ucagent import Checker
-from ucagent import info
+from ucagent.util.log import info
 from ..contracts import (
     atomic_json,
     atomic_text,

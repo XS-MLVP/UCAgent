@@ -6,9 +6,9 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, WithJsonSchema, model_validator
 import yaml
 
-from ucagent.core.tools.uctool import UCTool
-from ucagent.core.stage.vmanager import ManagerTool
-from ucagent.util.config import load_runtime_config
+from ucagent import UCTool
+from ucagent import ManagerTool
+from ucagent import load_runtime_config
 from ucagent.util.file_policy import deepest_matching_write_entry, is_file_writeable, wildcard_entry_overlaps
 
 from .audit import audit_project, summarize

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from ucagent.core.plugins import Plugin, PluginWorkflow
+from ucagent import Plugin, PluginWorkflow
 
 from . import __version__
 from .adoption import ToffeeUTAdoptionChecker, stage_catalog, validate_task_selection

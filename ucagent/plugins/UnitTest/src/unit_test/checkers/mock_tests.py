@@ -12,7 +12,7 @@ from .unit_test import (
     _test_name_has_required_prefix,
 )
 from typing import Tuple
-from ucagent import info
+from ucagent.util.log import info
 from collections import OrderedDict
 from unit_test.test_report import check_has_assert_in_tc, is_run_report_pass
 

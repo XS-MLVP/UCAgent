@@ -3,10 +3,10 @@
 
 def enter_tui(session):
     """Detach back to the console while keeping host-owned operations alive."""
-    from ucagent import VerifyApp
+    from ucagent.interfaces.terminal.tui.app import VerifyApp
 
     if getattr(session.host, "agent_sessions", None) is not None:
-        from ucagent import GlobalApp
+        from ucagent.interfaces.terminal.tui.global_app import GlobalApp
         app = GlobalApp(session)
     else:
         app = VerifyApp(session)

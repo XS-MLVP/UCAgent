@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """Task execution, interaction, messages and statistics for one verification Agent."""
 
-from ucagent import echo_g, info, message, warning, msg_msg, MESSAGE_LOG_DEFERRED
-from ucagent import fmt_time_deta, fmt_time_stamp
-from ucagent import yam_str, make_llm_tool_ret
+from ucagent.util.log import echo_g, info, message, warning, msg_msg, MESSAGE_LOG_DEFERRED
+from ucagent.util.functions import fmt_time_deta, fmt_time_stamp
+from ucagent.util.functions import yam_str, make_llm_tool_ret
 import ucagent.util.functions as fc
 
-from ucagent import _list_skills, list_skills_in_format
-from ucagent import NonRetryableBackendError
+from ucagent.core.tools.skill import _list_skills, list_skills_in_format
+from ucagent.core.backends.base import NonRetryableBackendError
 
 import time
 import math
@@ -68,7 +68,7 @@ class VerifyAgent:
     ):
         """Construct a task through the shared preparation and component assembly path."""
         parameters = locals().copy()
-        from ucagent import initialize_agent
+        from ucagent.core.agent.construction import initialize_agent
         del parameters["self"]
         initialize_agent(self, parameters)
 
@@ -135,12 +135,12 @@ class VerifyAgent:
 
     def generate_instruction_file(self, file_path):
         """Generate workspace instructions using the shared resource writer."""
-        from ucagent import generate_instruction_file
+        from ucagent.core.workspace.assets import generate_instruction_file
         return generate_instruction_file(self.workspace, self.dut_name, self._default_system_prompt, file_path)
 
     def render_template(self, template_cfg=None, tmp_overwrite=False):
         """Refresh workflow templates using the shared resource renderer."""
-        from ucagent import render_workspace_template
+        from ucagent.core.workspace.assets import render_workspace_template
         return render_workspace_template(self.workspace, self.cfg, self.dut_name,
             self.template, self.template_target, self.workflow_template_context, template_cfg, tmp_overwrite)
 
@@ -754,7 +754,7 @@ class VerifyAgent:
         """Get a tool by its name."""
         tools = self.test_tools
         if getattr(self, "multi_agent", None) is not None:
-            from ucagent import STAGE_OWNER
+            from ucagent.core.multi_agent.super_agent.supervisor import STAGE_OWNER
             if STAGE_OWNER.get() is self.multi_agent.driver:
                 tools = self.multi_agent_business_tools
         tool = next((tool for tool in tools if tool.name == tool_name), None)

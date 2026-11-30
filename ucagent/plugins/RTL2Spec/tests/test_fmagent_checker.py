@@ -8,7 +8,8 @@ import yaml
 from rtl2spec.fmagent_checker import RTL2SpecFMAgentExportChecker, RTL2SpecFMAgentPrepareChecker
 from rtl2spec.plugin import get_plugin
 from rtl2spec import fmagent_workflow
-from ucagent import LoadedPlugin, VerifyAgent
+from ucagent.core.plugins import LoadedPlugin
+from ucagent import VerifyAgent
 from ucagent.util.config import get_config
 
 
@@ -326,7 +327,7 @@ def test_cached_prepare_failure_does_not_restart(tmp_path, monkeypatch):
 @pytest.mark.parametrize("saved", [{"stage_index": 2}, {"stage_index": 0, "stages_info": {"0": {"is_skipped": True}}}])
 def test_saved_stage_bypass_rejected_before_writes(tmp_path, saved):
     """Real StageManager rejects persisted downstream progress or skipped preparation."""
-    from ucagent import StageManager
+    from ucagent.core.stage.vmanager import StageManager
 
     root = tmp_path / "work"
     project = input_project(root, "generic")

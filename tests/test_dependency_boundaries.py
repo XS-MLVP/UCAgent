@@ -35,20 +35,69 @@ def internal_imports(path):
                 yield imported, node.lineno
 
 
+def root_facade_accesses(path):
+    """Find root symbol access while allowing package-location metadata."""
+    tree = ast.parse(path.read_text())
+    module = ".".join(path.relative_to(ROOT).with_suffix("").parts)
+    package = module.removesuffix(".__init__") if path.name == "__init__.py" else module.rsplit(".", 1)[0]
+    aliases = {alias.asname or alias.name for node in ast.walk(tree)
+               if isinstance(node, ast.Import) for alias in node.names if alias.name == "ucagent"}
+    failures = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            target = importlib.util.resolve_name("." * node.level + (node.module or ""), package) if node.level else node.module
+            if target == "ucagent":
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in aliases:
+            if node.attr not in {"__file__", "__path__", "__name__"}:
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr":
+            if node.args and isinstance(node.args[0], ast.Name) and node.args[0].id in aliases:
+                name = node.args[1] if len(node.args) > 1 else None
+                if not isinstance(name, ast.Constant) or name.value not in {"__file__", "__path__", "__name__"}:
+                    failures.append(node.lineno)
+    return failures
+
+
 @pytest.mark.parametrize("statement", [
-    "from ucagent import RuntimeHost as Host",
-    "from .. import RuntimeHost as Host",
-    "def construct():\n    from ucagent import RuntimeHost as Host",
+    "from ucagent import Checker as BaseChecker",
+    "from .. import Checker as BaseChecker",
+    "def construct():\n    from ucagent import Checker",
+    "import ucagent as framework\nframework.Checker",
+    "import ucagent as framework\ngetattr(framework, 'Checker')",
+    "from ucagent import *",
 ])
-def test_root_facade_imports_resolve_to_defining_layer(tmp_path, monkeypatch, statement):
-    """Absolute, relative, and deferred facade aliases retain their real layer."""
+def test_internal_root_access_is_rejected(tmp_path, monkeypatch, statement):
+    """Aliases, relative imports and deferred imports cannot hide facade access."""
     monkeypatch.setattr(sys.modules[__name__], "ROOT", tmp_path)
     source = tmp_path / "ucagent/core/probe.py"
     source.parent.mkdir(parents=True)
     source.write_text(statement, encoding="utf-8")
-    assert FACADE_EXPORTS["RuntimeHost"][0] in {
-        target for target, line in internal_imports(source)
-    }
+    assert root_facade_accesses(source)
+
+
+@pytest.mark.parametrize("statement", [
+    "import ucagent as framework\nframework.__file__",
+    "from ucagent.core.checkers.base import Checker",
+    "from .checkers.base import Checker",
+])
+def test_internal_direct_imports_and_package_location_are_allowed(tmp_path, monkeypatch, statement):
+    """Location discovery and direct implementation imports remain valid."""
+    monkeypatch.setattr(sys.modules[__name__], "ROOT", tmp_path)
+    source = tmp_path / "ucagent/core/probe.py"
+    source.parent.mkdir(parents=True)
+    source.write_text(statement, encoding="utf-8")
+    assert not root_facade_accesses(source)
+
+
+def test_framework_implementations_do_not_use_root_exports():
+    """Production modules depend on owners, including scripts and entrypoints."""
+    failures = []
+    for path in (ROOT / "ucagent").rglob("*.py"):
+        if "plugins" in path.relative_to(ROOT / "ucagent").parts or path == ROOT / "ucagent/__init__.py":
+            continue
+        failures.extend(f"{path.relative_to(ROOT)}:{line}" for line in root_facade_accesses(path))
+    assert not failures, "\n".join(failures)
 
 
 @pytest.mark.parametrize("folder, forbidden", [

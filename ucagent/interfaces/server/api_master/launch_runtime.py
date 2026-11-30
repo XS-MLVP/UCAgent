@@ -11,9 +11,9 @@ import subprocess
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
-from ucagent import warning
+from ucagent.util.log import warning
 
-from ucagent import (
+from ucagent.interfaces.server.api_master.common import (
     _LOCAL_HOSTS,
     _CONTAINER_LAUNCH_MODES,
     _LAUNCH_MODE_LABELS,

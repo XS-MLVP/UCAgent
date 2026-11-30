@@ -3,22 +3,22 @@
 
 import threading
 from concurrent.futures import CancelledError
-from ucagent import output_source, output_context
+from ucagent.util.output import output_source, output_context
 
-from ucagent import AgentBackendBase, BackendCapabilities
-from ucagent import AsyncModelView, CancellableModelCalls, ModelRequests
-from ucagent import content_text, format_message, new_messages
-from ucagent import info, warning
-from ucagent import (
+from ucagent.core.backends.base import AgentBackendBase, BackendCapabilities
+from ucagent.core.backends.langchain.cancellation import AsyncModelView, CancellableModelCalls, ModelRequests
+from ucagent.core.backends.langchain.content import content_text, format_message, new_messages
+from ucagent.util.log import info, warning
+from ucagent.core.backends.langchain.middleware import (
     MessageStatistic,
     TokenSpeedCallbackHandler,
     TrimAndSummaryMiddleware,
 )
 from langchain.agents import create_agent
 from langgraph.checkpoint.memory import MemorySaver
-from ucagent import get_chat_model, negotiate_openai_api_mode
+from ucagent.util.models import get_chat_model, negotiate_openai_api_mode
 from langchain_core.messages import HumanMessage, SystemMessage, AIMessage, ToolMessage
-from ucagent import get_ai_message_tool_call
+from ucagent.util.functions import get_ai_message_tool_call
 
 
 class UCAgentLangChainBackend(AgentBackendBase):

@@ -1,7 +1,7 @@
 #coding=utf-8
 """Custom tools for UCAgent."""
 
-from ucagent.core.tools.uctool import UCTool
+from ucagent import UCTool
 
 
 class MyCustomTool(UCTool):

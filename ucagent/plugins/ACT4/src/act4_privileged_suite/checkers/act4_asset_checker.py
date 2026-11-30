@@ -17,7 +17,7 @@ from . import act4_asset_consistency as core
 
 
 from ucagent import Checker
-from ucagent import info as _info
+from ucagent.util.log import info as _info
 
 
 class ACT4AssetChecker(Checker):

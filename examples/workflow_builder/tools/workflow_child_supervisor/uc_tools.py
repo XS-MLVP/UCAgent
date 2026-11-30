@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from ucagent.core.tools.uctool import UCTool
+from ucagent import UCTool
 
 from .core import ChildWorkflowError, child_workflow_action
 

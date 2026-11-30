@@ -1,9 +1,9 @@
 """TUI input dispatch and history; operations remain owned by the runtime host."""
 
-from ucagent import ControlError
-from ucagent import CommandResult
-from ucagent import ConsoleWidget
-from ucagent import ConfirmationScreen
+from ucagent.runtime.control.controller import ControlError
+from ucagent.runtime.control.commands import CommandResult
+from ucagent.interfaces.terminal.tui.widgets.console import ConsoleWidget
+from ucagent.interfaces.terminal.tui.screens.confirmation import ConfirmationScreen
 
 
 class KeyHandler:

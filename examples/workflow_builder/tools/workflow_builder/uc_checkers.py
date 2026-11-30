@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from ucagent.core.checkers.base import Checker
+from ucagent import Checker
 
 from .core import (
     WorkflowBuildError,
