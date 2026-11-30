@@ -1,10 +1,9 @@
 #coding=utf-8
 
 import pytest
+from toffee import Bundle
 from Uart_tx_function_coverage_def import get_coverage_groups
-from toffee_test.reporter import set_func_coverage, set_line_coverage, get_file_in_tmp_dir
-from toffee_test.reporter import set_user_info, set_title_info
-from toffee import Bundle, Signals, Signal
+from unit_test.pytest_report import set_func_coverage, set_line_coverage, get_file_in_tmp_dir
 
 # import your dut module here
 from Uart_tx import DUTUart_tx  # Replace with the actual DUT class import
@@ -17,14 +16,14 @@ def current_path_file(file_name):
 
 
 def get_coverage_data_path(request, new_path:bool):
-    # 通过toffee_test.reporter提供的get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
+    # 使用get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
     # 获取测试用例名称，为每个测试用例创建对应的代码行覆盖率文件
     tc_name = request.node.name if request is not None else "Uart_tx"
     return get_file_in_tmp_dir(request, current_path_file("data/"), f"{tc_name}.dat",  new_path=new_path)
 
 
 def get_waveform_path(request, new_path:bool):
-    # 通过toffee_test.reporter提供的get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
+    # 使用get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
     # 获取测试用例名称，为每个测试用例创建对应的波形
     tc_name = request.node.name if request is not None else "Uart_tx"
     return get_file_in_tmp_dir(request, current_path_file("data/"), f"{tc_name}.fst",  new_path=new_path)
@@ -79,55 +78,35 @@ def dut(request):
     yield dut
 
     # 测试后处理
-    # 需要在测试结束的时候，通过set_func_coverage把覆盖组传递给toffee_test*
+    # 需要在测试结束的时候，通过set_func_coverage把覆盖组传递给UnitTest 报告*
     set_func_coverage(request, func_coverage_group)
 
-    # 设置需要收集的代码行覆盖率文件(获取已有路径new_path=False) 向toffee_test传代码行递覆盖率数据
+    # 设置需要收集的代码行覆盖率文件(获取已有路径new_path=False) 向UnitTest 报告传代码行递覆盖率数据
     # 代码行覆盖率 ignore 文件的固定路径为当前文件所在目录下的：Uart_tx.ignore，请不要改变
+    dut.Finish()                                         # 清理DUT，每个DUT class 都有 Finish 方法
     set_line_coverage(request, get_coverage_data_path(request, new_path=False), ignore=current_path_file("Uart_tx.ignore"))
 
-    # 设置用户信息到报告
-    set_user_info("UCAgent-0.9.1.source-code", "unitychip@bosc.ac.cn")
-    set_title_info("Uart_tx Test Report")
 
     for g in func_coverage_group:                        # 采样覆盖组
         g.clear()                                        # 清空统计
-    dut.Finish()                                         # 清理DUT，每个DUT class 都有 Finish 方法
 
 
 # 根据需要定义子Bundle
-# class MyPort(Bundle):
-#     # 定义引脚多个引脚用Signals
-#     signal1, signal2 = Signals(2)
-#     # 定义单个引脚用Signal
-#     signal3 = Signal()
-#     # 根据需要定义Port对应的操作
-#     def some_operation(self):
-#         ...
 
 
 # 定义Uart_tx的引脚封装Bundle
 class FIFOBundle(Bundle):
     """FIFO相关引脚封装"""
     # FIFO数据和控制信号
-    PWDATA = Signal()          # 8位并行输入数据
-    tx_fifo_push = Signal()    # FIFO写入使能
     # FIFO状态信号
-    tx_fifo_empty = Signal()   # FIFO空标志
-    tx_fifo_full = Signal()    # FIFO满标志
-    tx_fifo_count = Signal()   # FIFO数据计数(5位)
 
 
 class ControlBundle(Bundle):
     """控制信号封装"""
-    LCR = Signal()      # 线控制寄存器(8位)
-    enable = Signal()   # 发送使能信号
 
 
 class OutputBundle(Bundle):
     """输出信号封装"""
-    TXD = Signal()      # 串行数据输出
-    busy = Signal()     # 发送忙标志
 
 
 # 定义Uart_txEnv类，封装DUT的引脚和常用操作
@@ -141,30 +120,27 @@ class Uart_txEnv:
     def __init__(self, dut):
         self.dut = dut
         
-        # 使用from_dict方法进行引脚映射
+        # 用 Bundle.bind 映射引脚
         # FIFO相关引脚封装
-        self.fifo = FIFOBundle.from_dict({
+        self.fifo = FIFOBundle.bind(dut, {
             "PWDATA": "PWDATA",
             "tx_fifo_push": "tx_fifo_push",
             "tx_fifo_empty": "tx_fifo_empty",
             "tx_fifo_full": "tx_fifo_full",
             "tx_fifo_count": "tx_fifo_count",
         })
-        self.fifo.bind(dut)
         
         # 控制信号封装
-        self.ctrl = ControlBundle.from_dict({
+        self.ctrl = ControlBundle.bind(dut, {
             "LCR": "LCR",
             "enable": "enable",
         })
-        self.ctrl.bind(dut)
         
         # 输出信号封装
-        self.output = OutputBundle.from_dict({
+        self.output = OutputBundle.bind(dut, {
             "TXD": "TXD",
             "busy": "busy",
         })
-        self.output.bind(dut)
         
         # 时钟和复位信号直接引用（不封装为Bundle）
         self.PRESETn = self.dut.PRESETn

@@ -157,7 +157,7 @@ def test_structured_authoring_skills_generate_only_declared_artifacts(
     coverage = tests / "dut_function_coverage_def.py"
     coverage.write_text(
         '"""Initial placeholder."""\n\n'
-        "from toffee.funcov import CovGroup\n\n\n"
+        "from unit_test.coverage import CovGroup\n\n\n"
         "def get_coverage_groups(env):\n"
         '    group = CovGroup("FG-DESIGN")\n'
         "    group.add_watch_point(env, {\"CK-EXPECTED\": lambda _env: False}, "
@@ -326,7 +326,7 @@ def test_structured_authoring_skills_reject_unsafe_or_stale_inputs(
     coverage = tests / "dut_function_coverage_def.py"
     implemented_coverage = (
         '\"\"\"Implemented coverage.\"\"\"\n\n'
-        "from toffee.funcov import CovGroup\n\n\n"
+        "from unit_test.coverage import CovGroup\n\n\n"
         "def observed(env):\n"
         "    \"\"\"Return a real observation.\"\"\"\n\n"
         "    return env.last_event == 'response_observed'\n\n\n"

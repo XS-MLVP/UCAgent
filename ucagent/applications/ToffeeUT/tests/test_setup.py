@@ -9,8 +9,8 @@ import pytest
 
 
 @pytest.mark.parametrize("legacy_present", [False, True])
-def test_installer_filters_legacy_and_refuses_an_existing_legacy_venv(tmp_path, monkeypatch, legacy_present):
-    """Filtering accepts requirement spelling variants and preflight protects old environments."""
+def test_installer_uses_toffee2_requirements_and_refuses_a_mixed_venv(tmp_path, monkeypatch, legacy_present):
+    """Install from both manifests and reject overlapping Toffee distributions."""
     script_path = Path(__file__).resolve().parents[1] / "scripts/setup_env.py"
     spec = importlib.util.spec_from_file_location("setup_toffee_ut_test", script_path)
     script = importlib.util.module_from_spec(spec)
@@ -19,7 +19,7 @@ def test_installer_filters_legacy_and_refuses_an_existing_legacy_venv(tmp_path, 
     marker = source / "ucagent/core/plugins.py"
     marker.parent.mkdir(parents=True)
     marker.write_text('"""Source-checkout marker, not imported."""\n')
-    (source / "requirements.txt").write_text("pytoffee @ git+https://invalid.test/legacy\nTOFFEE_TEST >= 1\nPyYAML>=6,<7\n")
+    (source / "requirements.txt").write_text("-r requirements-core.txt\nuc-toffee[runner]>=2.3,<3\n")
     plugin = source / "ucagent/applications/ToffeeUT"
     plugin.mkdir(parents=True)
     (plugin / "requirements.txt").write_text("uc-toffee[runner]\n")
@@ -35,7 +35,7 @@ def test_installer_filters_legacy_and_refuses_an_existing_legacy_venv(tmp_path, 
         if "distributions;" in command[-1]:
             return subprocess.CompletedProcess(command, int(legacy_present))
         if "-r" in command:
-            installed.append(Path(command[command.index("-r") + 1]).read_text())
+            installed.extend(Path(command[index + 1]) for index, arg in enumerate(command) if arg == "-r")
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(script, "__file__", str(plugin / "scripts/setup_env.py"))
@@ -49,7 +49,5 @@ def test_installer_filters_legacy_and_refuses_an_existing_legacy_venv(tmp_path, 
         assert not (purelib / "ucagent-source.pth").exists()
     else:
         script.main()
-        assert len(installed) == 1
-        assert "pytoffee" not in installed[0].lower() and "toffee_test" not in installed[0].lower()
-        assert "uc-toffee[runner]" in installed[0]
+        assert installed == [source / "requirements.txt", plugin / "requirements.txt"]
         assert (purelib / "ucagent-source.pth").read_text() == str(source) + "\n"

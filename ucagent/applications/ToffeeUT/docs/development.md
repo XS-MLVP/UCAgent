@@ -7,11 +7,9 @@
 `toffee-ut:ut`、`toffee-ut:review`、`toffee-ut:fix`；`adopt` 和 `bug_review` 分别供交接和独立调试。
 使用 `ucagent toffee-ut` 启动主工作流。UCAgent 主发行包以包数据附带 ToffeeUT 的工作流与运行资源。
 
-`scripts/setup_env.py` 创建插件目录内的一个 `.venv`，从指定 UCAgent 源码读取核心
-requirements，排除 pytoffee/toffee-test 后安装，加上插件的 Toffee 2 依赖，再通过
-`.pth` 引用该份 UCAgent 源码。没有第二个 runner 环境；所有工具与测试使用同一个
-`sys.executable`。脚本不安装旧 Toffee，不修改 Legacy 环境或 ucv4xs。默认
-`requirements.txt` 已使用 Toffee 2；该脚本主要用于与 Legacy 环境并存的独立 venv。
+运行 `scripts/setup_env.py` 可创建单独的插件虚拟环境。脚本从仓库和插件的
+requirements 文件安装 Toffee 2 依赖，并通过 `.pth` 引用所选 UCAgent 源码。
+工具和 pytest 都使用启动时的 `sys.executable`。
 
 需要实际提供 `toffee.project.check_project`、`init_project` 的版本；仅有 `toffee run`
 的 `uc-toffee 2.3.0` 无法执行工程检查和初始化。上游接口尚未发版时，在独立环境安装
@@ -25,11 +23,6 @@ python -m ucagent --validate-plugin ./ucagent/applications/ToffeeUT
 同一解释器要能导入选定 UCAgent、ToffeeUT 和 Toffee；重编还需核对 Picker 路径。用户级安装的工具回归
 若用临时 HOME 隔离配置，应保留原解释器的 PYTHONUSERBASE，避免子进程误换安装根。
 
-默认 `pip install UCAgent` 现在安装 Toffee 2；Legacy UnitTest/DesignWithPPA 必须在
-独立环境使用 `requirements-legacy-unittest.txt`，不能与默认环境混装。此源码接入
-不安装 UCAgent 发行包；源码树已有旧 egg-info 时，`pip check` 可能仍按旧元数据
-报告缺少 pytoffee/toffee-test，刷新 egg-info 后再核对。其余依赖错误仍需修复；
-发行版环境还需操作者提供匹配的 UCAgent 核心。
 需要编译实际 DUT 时，外部工具链为 Picker、Verilator、C/C++ 构建工具及
 verilator_coverage。Toffee 2 依赖提供 xspcomm 绑定；已有 DUT 包的 ABI 仍需与当前
 Python/绑定匹配。缺工具链不会阻止资料和规格工作，构建调用会返回具体阻塞。

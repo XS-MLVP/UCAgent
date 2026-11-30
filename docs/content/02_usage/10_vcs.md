@@ -113,19 +113,11 @@ picker export /path/to/Adder.v \
 
 ### 查看覆盖率
 
-在 toffee 报告的 **Line Coverage** 区域点击 **View Details**，即可打开 VCS 原生覆盖率报告。右侧 **Functional Coverage** 下的同名链接用于查看功能覆盖率，请注意区分。
+在工作区打开 `uc_test_report/index.html` 查看用例结果，打开 `uc_test_report/toffee_report.json` 检查功能覆盖与失败阶段。行覆盖明细位于 `uc_test_report/line_dat/code_coverage.json`。
 
-VCS 覆盖率原始产物通常为 `.vdb`，报告解析需要支持该格式的 toffee-test。没有覆盖率内容时，先确认测试是否启用覆盖率、数据库是否生成以及报告日志是否报错。完整产物说明见[结果分析与流程总结](../01_start/06_summary.md)。
+UnitTest 通过 Picker DUT 包内的 `coverage/coverage` 按本次通过的用例查询 VCS 行覆盖。在 UCAgent 工作区浏览器打开报告，点击 Verdi 按钮可查看原始 VDB 中的其他指标。若没有行覆盖，先检查本次报告中的 `coverages.line.error`，确认 DUT 导出时启用了覆盖率且包含查询工具。
 
-![toffee 测试报告及行覆盖率详情入口](resource/vcs_toffee_report.png)
-
-图 3：toffee 报告展示用例结果、行覆盖率与功能覆盖率，点击 Line Coverage 下的 View Details 进入原生报告。
-
-![VCS URG 覆盖率报告 Dashboard](resource/vcs_urg_report.png)
-
-图 4：VCS URG Dashboard 展示 LINE、COND、TOGGLE、FSM、BRANCH 等指标，可通过 **hierarchy** 或 **modlist** 进一步查看实例或模块详情。
-
-以上截图用于说明操作入口，来自不同测试运行，用例数量和覆盖率数值不作为同一次运行的对照。
+VCS 的行覆盖门禁使用 Picker 返回的原生统计，支持模板自带的生成 wrapper 排除项。需要对源文件或行段应用自定义 `.ignore` 规则时，请使用 Verilator 工作区。
 
 ### 查看波形
 

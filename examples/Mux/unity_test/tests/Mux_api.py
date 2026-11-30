@@ -2,8 +2,8 @@
 
 import pytest
 from Mux_function_coverage_def import get_coverage_groups
-from toffee_test.reporter import set_func_coverage, set_line_coverage, get_file_in_tmp_dir
-from toffee import Bundle, Signals
+from unit_test.pytest_report import set_func_coverage, set_line_coverage, get_file_in_tmp_dir
+from toffee import Bundle
 
 # import your dut module here
 from Mux import DUTMux  # Replace with the actual DUT class import
@@ -16,8 +16,8 @@ def current_path_file(file_name):
 
 
 def get_coverage_data_path(request, new_path:bool):
-    # 通过toffee_test.reporter提供的get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
-    return get_file_in_tmp_dir(request, current_path_file("data/"), "Mux.dat",  new_path=new_path)
+    # 使用get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
+    return get_file_in_tmp_dir(request, current_path_file("data/"), f"{request.node.name}.dat", new_path=new_path)
 
 
 def create_dut(request):
@@ -40,7 +40,7 @@ def create_dut(request):
     return dut
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="function")
 def dut(request):
     dut = create_dut(request)                         # 创建DUT
     func_coverage_group = get_coverage_groups(dut)
@@ -61,21 +61,21 @@ def dut(request):
     yield dut
 
     # 测试后处理
-    # 需要在测试结束的时候，通过set_func_coverage把覆盖组传递给toffee_test*
+    # 需要在测试结束的时候，通过set_func_coverage把覆盖组传递给UnitTest 报告*
     set_func_coverage(request, func_coverage_group)
 
-    # 设置需要收集的代码行覆盖率文件(获取已有路径new_path=False) 向toffee_test传代码行递覆盖率数据
+    # 设置需要收集的代码行覆盖率文件(获取已有路径new_path=False) 向UnitTest 报告传代码行递覆盖率数据
     # 代码行覆盖率 ignore 文件的固定路径为当前文件所在目录下的：Mux.ignore，请不要改变
+    dut.Finish()                                         # 清理DUT，每个DUT class 都有 Finish 方法
     set_line_coverage(request, get_coverage_data_path(request, new_path=False), ignore=current_path_file("Mux.ignore"))
 
     for g in func_coverage_group:                        # 采样覆盖组
         g.clear()                                        # 清空统计
-    dut.Finish()                                         # 清理DUT，每个DUT class 都有 Finish 方法
 
 
 # 定义Mux的引脚Bundle
 class MuxIO(Bundle):
-    in_data, sel, out = Signals(3)
+    """Group related DUT signals."""
     # 根据需要定义Port对应的操作
     def some_operation(self):
         pass
@@ -88,12 +88,11 @@ class MuxEnv:
     def __init__(self, dut):
         self.dut = dut
         # Mux的引脚封装
-        self.io = MuxIO.from_dict({
+        self.io = MuxIO.bind(dut, {
             'in_data': 'in_data',
             'sel': 'sel',
             'out': 'out'
         })
-        self.io.bind(dut)
 
     # 根据需要定义Env的常用操作
     def reset(self):

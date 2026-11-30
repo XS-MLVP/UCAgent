@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 import sys
@@ -23,6 +24,136 @@ from unit_test.report_store import (
 )
 from unit_test.checkers.toffee_report import load_toffee_report
 from unit_test.testops import RunUnityChipTest
+
+
+@pytest.mark.skipif(not shutil.which("verilator_coverage"), reason="Requires the Verilator coverage CLI")
+def test_line_report_excludes_toggle_hits(tmp_path):
+    """A toggle hit cannot turn an uncovered and executable source line into a hit."""
+    from unit_test.pytest_report import write_line_coverage
+
+    native = tmp_path / "test.dat"
+    native.write_bytes(
+        b"# SystemC::Coverage-3\n"
+        b"C '\x01f\x02DUT.v\x01l\x021\x01t\x02line\x01page\x02v_line/DUT\x01o\x02block' 0\n"
+        b"C '\x01f\x02DUT.v\x01l\x021\x01t\x02toggle\x01page\x02v_toggle/DUT\x01o\x02signal' 9\n"
+    )
+    report = write_line_coverage(tmp_path / "line_dat", [{"path": str(native), "ignore": None}])
+    assert report["total"] == 1 and report["hints"] == 0
+    assert "DA:1,0" in (tmp_path / "line_dat/merged.info").read_text()
+
+
+def test_vcs_report_requires_evidence_for_the_selected_cases(tmp_path, monkeypatch):
+    """Accept Picker evidence only when it covers exactly the requested test names."""
+    from unit_test.pytest_report import write_line_coverage
+    from unit_test.report_utils import parse_un_coverage_json
+
+    database = tmp_path / "DUT.vdb"
+    helper = tmp_path / "DUT" / "coverage" / "coverage"
+    source = tmp_path / "DUT.v"
+    source.write_text("module DUT;\nendmodule\n")
+    inputs = [
+        {"path": str(tmp_path / f"case_{case}.vdb"), "ignore": None,
+         "database": str(database), "helper": str(helper), "test": case}
+        for case in ("b", "a")
+    ]
+    evidence = {
+        "schema_version": 1, "success": True, "simulator": "vcs",
+        "query": {"tests": ["a", "b"]}, "errors": [],
+        "metrics": {"line": {"total": 2, "covered": 1, "uncovered": 1}},
+        "items": [{"kind": "line", "file": str(source), "line": 2, "module": "DUT"}],
+    }
+
+    def query(command, **kwargs):
+        assert command == [str(helper), "--database", str(database), "--kind", "line",
+                           "--test", "a", "--test", "b"]
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(evidence))
+
+    monkeypatch.setattr(subprocess, "run", query)
+    report = write_line_coverage(tmp_path / "line_dat", inputs)
+    assert report == {"total": 2, "hints": 1, "error": ""}
+    coverage = parse_un_coverage_json("line_dat/code_coverage.json", str(tmp_path))
+    assert coverage["uncoverage_detail"] == [{"module_name": "DUT", "lines_uncovered": "DUT.v:2-2"}]
+
+    ignore_file = tmp_path / "DUT.ignore"
+    for row in inputs:
+        row["ignore"] = str(ignore_file)
+    ignore_file.write_text("*/DUT/DUT_top.sv\n")
+    assert write_line_coverage(tmp_path / "line_dat", inputs) == report
+    ignore_file.write_text("*/DUT.v:1-2\n")
+    with pytest.raises(ValueError, match="cannot apply custom exclusions"):
+        write_line_coverage(tmp_path / "line_dat", inputs)
+
+    ignore_file.write_text("")
+    evidence["query"]["tests"] = ["a", "stale"]
+    with pytest.raises(ValueError, match="selected VCS cases"):
+        write_line_coverage(tmp_path / "line_dat", inputs)
+
+
+@pytest.mark.parametrize("workers", ["", "-n 2"])
+def test_toffee2_report_preserves_checkpoints_and_parameterized_failures(tmp_path, workers):
+    """Run the current interpreter's real pytest and Toffee with serial and xdist execution."""
+    test_dir = tmp_path / "tests"
+    test_dir.mkdir()
+    (test_dir / "test_signal.py").write_text(
+        '''
+import pytest
+from unit_test.coverage import CovGroup
+from unit_test.pytest_report import set_func_coverage
+
+@pytest.fixture
+def group(request):
+    coverage = CovGroup("FG-SIGNAL")
+    coverage.add_watch_point(1, {"CK-ONE": lambda value: value == 1}, name="FC-READ")
+    yield coverage
+    set_func_coverage(request, [coverage])
+
+@pytest.mark.parametrize("value", [1, 2])
+def test_signal(group, value):
+    group.mark_function("FC-READ", test_signal, ["CK-ONE"])
+    group.sample()
+    assert value == 1
+''',
+        encoding="utf-8",
+    )
+    tool = RunUnityChipTest(workspace=str(tmp_path))
+    report, _, _ = tool.do("tests", workers, timeout=30, return_all_checks=True, return_test_details=True)
+
+    assert report["run_test_success"]
+    assert report["tests"]["test_case_instances"] == {
+        "tests/test_signal.py::test_signal": [
+            {"node_id": "tests/test_signal.py::test_signal[2]", "status": "FAILED"}
+        ]
+    }
+    source, = report["tests"]["test_cases"]
+    assert report["tests"]["test_case_details"][source]["exception_type"] == "AssertionError"
+    assert report["test_case_with_check_point_list"] == {source: ["FG-SIGNAL/FC-READ/CK-ONE"]}
+    assert report["unhit_check_point"] == 0
+
+
+def test_collection_failure_invalidates_previous_direct_pytest_report(tmp_path):
+    """A failed rerun must leave no successful test or line-coverage evidence."""
+    from unit_test import pytest_report
+
+    report = tmp_path / "report"
+    report.mkdir()
+    (report / "line_dat").mkdir()
+    artifacts = ["toffee_report.json", "index.html", "coverage.html",
+                 "line_dat/code_coverage.json", "line_dat/merged.info"]
+    for artifact in artifacts:
+        (report / artifact).write_text("stale")
+    (report / "README.txt").write_text("keep")
+    (tmp_path / "test_broken.py").write_text("def test_broken(:\n    pass\n")
+    result = subprocess.run(
+        [sys.executable, "-P", "-m", "pytest", "-p", "unit_test.pytest_report",
+         f"--ucagent-report-dir={report}", "-q"],
+        cwd=tmp_path,
+        env={**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+             "PYTHONPATH": str(Path(pytest_report.__file__).resolve().parents[1])},
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert not any((report / artifact).exists() for artifact in artifacts)
+    assert (report / "README.txt").is_file()
 
 
 def test_run_pytest_rejects_repeated_test_directory_prefix(tmp_path):
@@ -72,11 +203,12 @@ def test_run_pytest_relative_target_executes_without_identity_rewrite(tmp_path):
     assert stderr == ""
 
 
-def test_run_pytest_trusted_import_root_precedes_workspace(tmp_path):
+def test_run_pytest_trusted_import_root_precedes_workspace(tmp_path, monkeypatch):
     """Internal generated packages must win over same-named input directories."""
 
     tests = tmp_path / "tests"
     tests.mkdir()
+    (tests / "pytest.py").write_text("raise AssertionError('shadowed pytest')\n")
     workspace_package = tmp_path / "dut"
     workspace_package.mkdir()
     (workspace_package / "__init__.py").write_text(
@@ -94,6 +226,7 @@ def test_run_pytest_trusted_import_root_precedes_workspace(tmp_path):
         encoding="utf-8",
     )
     tool = RunPyTest().set_extra_python_paths([str(private_root)])
+    monkeypatch.chdir(tmp_path)
 
     passed, stdout, stderr = tool.do(
         str(tests),
@@ -289,14 +422,12 @@ def test_toffee_report_lists_only_failed_parameterized_instances(tmp_path):
     abstract_key = f"{test_file}:1-2::test_value"
 
     def raw_test(node: str, status: str) -> dict:
-        outcome = status.lower()
         return {
+            "nodeid": f"{test_file}::{node}",
+            "source": abstract_key,
             "phases": [
                 {
-                    "report": (
-                        f"<TestReport 'tests/test_demo.py::{node}' "
-                        f"when='call' outcome='{outcome}'>"
-                    ),
+                    "phase": "call",
                     "status": {"word": status},
                 }
             ],
@@ -413,7 +544,8 @@ def test_run_unity_chip_test_defaults_simulator_log_level(tmp_path, monkeypatch)
 
     tool.do("tests", pytest_ex_env={"UC_IS_IMP_TEMPLATE": "true"})
 
-    assert captured == {"UC_IS_IMP_TEMPLATE": "true", "XSPCOMM_LOG_LEVEL": "4"}
+    assert captured == {"UC_IS_IMP_TEMPLATE": "true", "XSPCOMM_LOG_LEVEL": "4",
+                        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
 
 @pytest.mark.parametrize("raw_output", ["non-ASCII output: café".encode("utf-8"), b"native log: \xff"])
 @pytest.mark.parametrize("exit_code", [0, 1])
@@ -423,7 +555,7 @@ def test_run_pytest_decodes_native_output_independently_of_parent_locale(tmp_pat
     binary.write_text("#!" + sys.executable + "\nimport os\nos.write(1, " + repr(raw_output) +
                       ")\nos.write(2, " + repr(raw_output) + ")\nraise SystemExit(" + str(exit_code) + ")\n", encoding="utf-8")
     binary.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setattr(sys, "executable", str(binary))
     monkeypatch.setattr(subprocess, "_text_encoding", lambda: "ascii")
     tool = RunPyTest()
 

@@ -9,7 +9,7 @@ from design_with_ppa import (
     normalize_line_coverage_source_paths,
     register_managed_test_options,
 )
-from toffee_test.reporter import (
+from unit_test.pytest_report import (
     get_file_in_tmp_dir,
     set_func_coverage,
     set_line_coverage,
@@ -76,7 +76,7 @@ def env(request):
         set_func_coverage(request, groups)
     finally:
         # Finish writes the native coverage file.  Register it with Toffee only
-        # after the backend has closed the file, matching ToffeeRequest.finish.
+        # after the backend has closed the file.
         adapter.finish()
         if coverage_path is not None:
             # The native runtime records the ephemeral staging directory of the
@@ -86,5 +86,5 @@ def env(request):
             set_line_coverage(
                 request,
                 coverage_path,
-                ignore=str(Path(__file__).resolve().parent / "{{DUT}}.ignore"),
+                ignore=None,  # The RTL line checker validates and applies the exclusions.
             )

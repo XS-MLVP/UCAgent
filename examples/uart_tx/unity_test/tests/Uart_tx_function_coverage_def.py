@@ -1,59 +1,33 @@
 #coding=utf-8
 
-import toffee.funcov as fc
+import unit_test.coverage as fc
 
 # 创建所有功能覆盖组
 # 对应Uart_tx_functions_and_checks.md中定义的功能分组<FG-*>
 
 # FG-API: DUT测试API覆盖组
-funcov_api = fc.CovGroup("FG-API")
 
 # FG-FIFO: FIFO管理功能覆盖组
-funcov_fifo = fc.CovGroup("FG-FIFO")
 
 # FG-TRANSMISSION: 串行发送功能覆盖组
-funcov_transmission = fc.CovGroup("FG-TRANSMISSION")
 
 # FG-DATA-WIDTH: 数据位宽配置功能覆盖组
-funcov_data_width = fc.CovGroup("FG-DATA-WIDTH")
 
 # FG-PARITY: 校验位配置功能覆盖组
-funcov_parity = fc.CovGroup("FG-PARITY")
 
 # FG-STOP-BITS: 停止位配置功能覆盖组
-funcov_stop_bits = fc.CovGroup("FG-STOP-BITS")
 
 # FG-CONTROL: 控制信号功能覆盖组
-funcov_control = fc.CovGroup("FG-CONTROL")
 
 # FG-STATUS: 状态指示功能覆盖组
-funcov_status = fc.CovGroup("FG-STATUS")
 
 # FG-BOUNDARY: 边界条件处理覆盖组
-funcov_boundary = fc.CovGroup("FG-BOUNDARY")
 
 # FG-CONCURRENT: 并发操作功能覆盖组
-funcov_concurrent = fc.CovGroup("FG-CONCURRENT")
 
 # FG-PROTOCOL: 协议符合性覆盖组
-funcov_protocol = fc.CovGroup("FG-PROTOCOL")
 
 # 所有覆盖组列表
-funcov_groups = [
-    funcov_api,
-    funcov_fifo,
-    funcov_transmission,
-    funcov_data_width,
-    funcov_parity,
-    funcov_stop_bits,
-    funcov_control,
-    funcov_status,
-    funcov_boundary,
-    funcov_concurrent,
-    funcov_protocol
-]
-
-
 def init_coverage_group_api(g, dut):
     """初始化API覆盖组的检查点"""
     
@@ -513,6 +487,17 @@ def get_coverage_groups(dut):
     Returns:
         List[CovGroup]: 功能覆盖组列表
     """
+    funcov_api = fc.CovGroup("FG-API")
+    funcov_fifo = fc.CovGroup("FG-FIFO")
+    funcov_transmission = fc.CovGroup("FG-TRANSMISSION")
+    funcov_data_width = fc.CovGroup("FG-DATA-WIDTH")
+    funcov_parity = fc.CovGroup("FG-PARITY")
+    funcov_stop_bits = fc.CovGroup("FG-STOP-BITS")
+    funcov_control = fc.CovGroup("FG-CONTROL")
+    funcov_status = fc.CovGroup("FG-STATUS")
+    funcov_boundary = fc.CovGroup("FG-BOUNDARY")
+    funcov_concurrent = fc.CovGroup("FG-CONCURRENT")
+    funcov_protocol = fc.CovGroup("FG-PROTOCOL")
     # 初始化各覆盖组的检查点
     init_coverage_group_api(funcov_api, dut)
     init_coverage_group_boundary(funcov_boundary, dut)
@@ -527,4 +512,4 @@ def get_coverage_groups(dut):
     init_coverage_group_transmission(funcov_transmission, dut)
     
     # 返回所有覆盖组
-    return funcov_groups
+    return [funcov_api, funcov_fifo, funcov_transmission, funcov_data_width, funcov_parity, funcov_stop_bits, funcov_control, funcov_status, funcov_boundary, funcov_concurrent, funcov_protocol]

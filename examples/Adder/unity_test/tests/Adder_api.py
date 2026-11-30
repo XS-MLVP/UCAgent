@@ -1,7 +1,7 @@
 import os
 import pytest
-from toffee import Bundle, Signals
-from toffee_test.reporter import get_file_in_tmp_dir, set_func_coverage, set_line_coverage
+from toffee import Bundle
+from unit_test.pytest_report import get_file_in_tmp_dir, set_func_coverage, set_line_coverage
 from Adder_function_coverage_def import get_coverage_groups
 
 
@@ -10,8 +10,8 @@ def current_path_file(file_name):
 
 
 def get_coverage_data_path(request, new_path:bool):
-    # 通过toffee_test.reporter提供的get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
-    return get_file_in_tmp_dir(request, current_path_file("data/"), "Adder.dat",  new_path=new_path)
+    # 使用get_file_in_tmp_dir方法可以让各用例产生的文件名称不重复 (获取新路径需要new_path=True，获取已有路径new_path=False)
+    return get_file_in_tmp_dir(request, current_path_file("data/"), f"{request.node.name}.dat", new_path=new_path)
 
 
 def create_dut(request):
@@ -40,7 +40,7 @@ def create_dut(request):
 
 
 class AdderBundle(Bundle):
-    a, b, sum, cin, cout = Signals(5)
+    """Group related DUT signals."""
 
 
 class AdderEnv:
@@ -49,14 +49,13 @@ class AdderEnv:
     def __init__(self, dut):
         self.dut = dut
         # 引脚封装
-        self.io = AdderBundle.from_dict({
+        self.io = AdderBundle.bind(dut, {
             'a': 'a',
             'b': 'b',
             'sum': 'sum',
             'cin': 'cin',
             'cout': 'cout'
         })
-        self.io.bind(dut)
 
     # 导出DUT的通用操作
     def Step(self, i:int = 1):
@@ -109,7 +108,7 @@ def api_Adder_add(env, a: int, b: int, cin: int = 0) -> tuple:
     return env.io.sum.value, env.io.cout.value
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="function")
 def dut(request):
     # 1. 创建DUT实例
     dut = create_dut(request)
@@ -132,15 +131,15 @@ def dut(request):
     yield dut
     
     # 7. 测试后处理（清理阶段）
-    set_func_coverage(request, func_coverage_group)  # 向toffee_test传递功能覆盖率数据
+    set_func_coverage(request, func_coverage_group)  # 向UnitTest 报告传递功能覆盖率数据
 
-    # 8. 设置需要收集的代码行覆盖率文件(获取已有路径new_path=False) 向toffee_test传代码行递覆盖率数据
+    # 8. 设置需要收集的代码行覆盖率文件(获取已有路径new_path=False) 向UnitTest 报告传代码行递覆盖率数据
     # 代码行覆盖率 ignore 文件的固定路径为当前文件所在目录下的：Adder.ignore，请不要改变
+    dut.Finish()   # 清理DUT资源
     set_line_coverage(request, get_coverage_data_path(request, new_path=False), ignore=current_path_file("Adder.ignore"))
 
     for g in func_coverage_group:
         g.clear()  # 清空覆盖率统计
-    dut.Finish()   # 清理DUT资源
 
 
 @pytest.fixture()

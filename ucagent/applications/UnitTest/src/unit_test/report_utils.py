@@ -76,6 +76,8 @@ def parse_un_coverage_json(file_path: str, workspace: str) -> dict:
     Returns:
         dict: A dictionary with the coverage data and statistics.
     """
+    from .test_report import workspace_relative_path
+
     ret = OrderedDict({
         "lines_total": 0,
         "lines_covered": 0,
@@ -102,7 +104,7 @@ def parse_un_coverage_json(file_path: str, workspace: str) -> dict:
             for module_name, cover_lines in data["modules"].items():
                 if cover_lines["miss"]["line"] == 0:
                     continue
-                cpath = rm_workspace_prefix(workspace, cpath)
+                cpath = workspace_relative_path(workspace, cpath)
                 lines = cover_lines["line"]
                 ret["uncoverage_detail"].append(OrderedDict({
                         "module_name": module_name,

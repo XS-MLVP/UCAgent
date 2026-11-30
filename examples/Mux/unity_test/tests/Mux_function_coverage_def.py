@@ -1,15 +1,9 @@
 #coding=utf-8
 
-import toffee.funcov as fc
+import unit_test.coverage as fc
 
 
 # 创建功能覆盖组
-funcov_api = fc.CovGroup("FG-API")
-funcov_select = fc.CovGroup("FG-SELECT")
-funcov_boundary = fc.CovGroup("FG-BOUNDARY")
-funcov_groups = [funcov_api, funcov_select, funcov_boundary]
-
-
 # 为FG-API组添加检查点
 def init_coverage_group_api(g, dut):
     """初始化API功能覆盖组"""
@@ -78,7 +72,7 @@ def init_coverage_group_boundary(g, dut):
         name="FC-ALL-ZERO")
 
 
-def init_function_coverage(dut):
+def init_function_coverage(dut, funcov_api, funcov_select, funcov_boundary):
     """初始化所有功能覆盖组"""
     # 初始化各功能组的检查点
     init_coverage_group_api(funcov_api, dut)
@@ -88,5 +82,8 @@ def init_function_coverage(dut):
 
 def get_coverage_groups(dut):
     # 初始化功能覆盖组
-    init_function_coverage(dut)
-    return funcov_groups
+    funcov_api = fc.CovGroup("FG-API")
+    funcov_select = fc.CovGroup("FG-SELECT")
+    funcov_boundary = fc.CovGroup("FG-BOUNDARY")
+    init_function_coverage(dut, funcov_api, funcov_select, funcov_boundary)
+    return [funcov_api, funcov_select, funcov_boundary]

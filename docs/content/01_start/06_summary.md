@@ -13,7 +13,7 @@ output/
 ├── Guide_Doc/             # 运行时复制的指导文档
 ├── unit_test/            # 工作流生成的文档、测试和阶段产物
 │   └── tests/
-├── uc_test_report/        # toffee-test 报告（若已运行测试）
+├── uc_test_report/        # UnitTest 报告（若已运行测试）
 └── .ucagent/              # 配置快照、历史和运行状态
 ```
 
@@ -24,7 +24,7 @@ Makefile 示例会使用 `output/workspace_<DUT>/` 作为工作区，因此把�
 - `Guide_Doc/`：运行时参考文档和格式示例。它指导 Agent 编写产物，不是测试结果，也不应作为验证证据。
 - `unit_test/tests/`：DUT fixture、API、覆盖率模型和 pytest 用例。
 - `unit_test/*.md`：验证计划、基础信息、功能点、行覆盖率、Bug 分析和总结等文档，具体文件由工作流决定。
-- `uc_test_report/`：toffee-test 生成的 HTML/JSON 报告（若当前流程调用了 UnityChip 测试工具）。
+- `uc_test_report/`：UnitTest 生成的 HTML/JSON 报告（若当前流程调用了 UnityChip 测试工具）。
 - `.ucagent/runtime_config.json`：已解析的非敏感运行配置，供 Skill 和其他运行时脚本读取；不要把 API Key 写入其中。
 
 详细的模板和产物契约见[模板文件与生成产物](../03_develop/04_template.md)。

@@ -141,17 +141,21 @@ class UnityChipCheckerTestMustPass(Checker):
                 "STD_ERR": str_err,
             }
         tc_total = report["tests"]["total"]
-        tc_failed = report["tests"]["fails"]
-        if tc_failed > 0:
+        nonpassing = {
+            case: status for case, status in report["tests"]["test_cases"].items()
+            if status != "PASSED"
+        }
+        if nonpassing:
             return False, {
                 "error": (
-                    f"[Infrastructure Self-Test Failure] {tc_failed}/{tc_total} test "
-                    "case(s) failed. UnityChipCheckerTestMustPass validates mock, fixture, "
+                    f"[Infrastructure Self-Test Failure] {len(nonpassing)}/{tc_total} test "
+                    "case(s) lack a passing result. UnityChipCheckerTestMustPass validates mock, fixture, "
                     "or reference-model infrastructure, so every case in this stage must "
                     "pass. Fix the verification infrastructure; do not record these failures "
                     "as DUT Bugs. This all-Pass rule does not apply to correctly implemented "
                     "tests that reproduce real DUT design Bugs in DUT verification stages."
                 ),
+                "nonpassing_tests": dict(list(nonpassing.items())[:10]),
                 "STD_OUT": str_out,
                 "STD_ERR": str_err,
             }

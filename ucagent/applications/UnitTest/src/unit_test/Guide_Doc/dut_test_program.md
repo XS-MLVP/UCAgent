@@ -346,10 +346,9 @@ class SimpleBusASyncEnv:
 对于更复杂的DUT验证可以参考toffee框架的使用，相关文档和地址如下：
 
 - [toffee](https://github.com/XS-MLVP/toffee) 基于picker和异步编程的芯片验证框架
-- [toffee-test](https://github.com/XS-MLVP/toffee-test) toffee与pytest的结合
+- [Toffee](https://github.com/XS-MLVP/toffee) 仿真与覆盖率框架
 - [picker](https://github.com/XS-MLVP/picker) 基于多语言大芯片验证工具
 - [picker验证入门](https://open-verify.cc/mlvp/docs/) 如何使用picker进行芯片验证
-- [toffee doc](https://pytoffee.readthedocs.io/zh-cn/latest/) toffee使用帮助
 
 ## 总结与建议
 

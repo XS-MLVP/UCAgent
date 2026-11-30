@@ -118,6 +118,7 @@ def get_plugin() -> Plugin:
         version="0.1.0",
         description="UnitTest chip verification workflows (unit test, incremental, vibe)",
         root=root,
+        python_requirements=("uc-toffee[runner]>=2.3,<3",),
         tool_factories=(create_waveform_tools,),
         manager_tools=(RunTestCasesManagerTool,),
         runtime_hooks=(TestProtocolRuntimeHook,),

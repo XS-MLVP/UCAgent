@@ -1,14 +1,8 @@
-import toffee.funcov as fc
+import unit_test.coverage as fc
 
 # 1. 创建功能覆盖组
-funcov_api = fc.CovGroup("FG-API")
-funcov_arithmetic = fc.CovGroup("FG-ARITHMETIC")
-funcov_bit_width = fc.CovGroup("FG-BIT-WIDTH")
 
 # 覆盖组列表
-funcov_group = [funcov_api, funcov_arithmetic, funcov_bit_width]
-
-
 def init_coverage_group_api(g, dut):
     """初始化API覆盖组"""
     g.add_watch_point(dut,
@@ -111,5 +105,9 @@ def get_coverage_groups(dut):
     Returns:
         List[CovGroup]: 功能覆盖组列表
     """
-    init_function_coverage(dut, funcov_group)
-    return funcov_group
+    funcov_api = fc.CovGroup("FG-API")
+    funcov_arithmetic = fc.CovGroup("FG-ARITHMETIC")
+    funcov_bit_width = fc.CovGroup("FG-BIT-WIDTH")
+    groups = [funcov_api, funcov_arithmetic, funcov_bit_width]
+    init_function_coverage(dut, groups)
+    return groups

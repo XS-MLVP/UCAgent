@@ -16,8 +16,7 @@ python3 -m pip install dist/ucagent_unittest-0.1.0-py3-none-any.whl
 ucagent --validate-plugin unittest
 ```
 
-UCAgent 主发行包和源码树均附带本应用。运行 RTL 验证时，在独立环境安装仓库根目录的
-`requirements-legacy-unittest.txt`，并用 `python -m pip install --no-deps .` 安装 UCAgent。
+UCAgent 主发行包和源码树均附带本应用。使用 `python -m pip install .` 安装 UCAgent 和 Toffee 2 运行依赖。
 
 ## 选用方式
 

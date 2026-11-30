@@ -115,19 +115,11 @@ Locate the generated HTML report and click its **Open in browser** icon. Markdow
 
 ### Inspect Coverage
 
-In the toffee report, click **View Details** in the **Line Coverage** row to open the VCS native coverage report. The **View Details** link under **Functional Coverage** opens functional coverage details instead.
+Open `uc_test_report/index.html` in the workspace to inspect case outcomes and `uc_test_report/toffee_report.json` for functional coverage and failure phases. Line coverage details are in `uc_test_report/line_dat/code_coverage.json`.
 
-VCS raw coverage artifacts are typically `.vdb` databases. Report parsing requires a toffee-test version that supports this format. If coverage content is missing, check whether coverage was enabled, the database was generated, and report logs contain errors. See [Results and Workflow Summary](../01_start/06_summary.md) for the complete artifact overview.
+UnitTest uses the Picker DUT package’s `coverage/coverage` tool to query VCS line coverage for the passing cases in the current run. Open the report in the UCAgent workspace browser and click the Verdi button to inspect other metrics in the raw VDB. If line coverage is absent, check `coverages.line.error` in the current report and verify that the Picker export enabled coverage and included the query tool.
 
-![Toffee test report and line coverage details link](resource/vcs_toffee_report.png)
-
-Figure 3: The toffee report shows test outcomes, line coverage, and functional coverage. Use the Line Coverage link to open the native report.
-
-![VCS URG coverage dashboard](resource/vcs_urg_report.png)
-
-Figure 4: The VCS URG Dashboard shows LINE, COND, TOGGLE, FSM, and BRANCH metrics. Use **hierarchy** or **modlist** to inspect instance or module details.
-
-These screenshots illustrate navigation and come from different test runs. Their test counts and coverage percentages should not be compared as results from the same run.
+The VCS line coverage gate uses Picker's native counts and accepts the template's generated-wrapper exclusions. Use a Verilator workspace to apply custom `.ignore` rules for source files or line ranges.
 
 ### Inspect Waveforms
 

@@ -83,8 +83,8 @@ fixture 必须在 reset 或任何 `Step` 之前为 RTL DUT 调用 `SetCoverage`�
 `FlushWaveform()`；普通功能 TC 不需要额外 flush，由 `Finish()` 关闭仿真资源；不得在
 `Finish()` 之后再次调用原生波形 API。覆盖率注册有明确的顺序：先调用
 `set_func_coverage(request, groups)` 保存功能覆盖，再调用 `adapter.finish()` 让 native
-runtime 写完 `.dat`，最后调用 `set_line_coverage(request, coverage_path, ignore=...)` 将已完成的
-文件交给 Toffee。不能在 `Finish()` 前注册行覆盖，也不能省略 `set_line_coverage()`；Python
+runtime 写完 `.dat`，最后调用 `set_line_coverage(request, coverage_path, ignore=None)` 将已完成的
+文件交给报告工具，由行覆盖率 Checker 验证并应用排除规则。不能在 `Finish()` 前注册行覆盖，也不能省略 `set_line_coverage()`；Python
 reference 不产生 RTL 波形或行覆盖文件。
 
 `rtl_shared_regression` 的失败诊断会给出 `rtl_debug.test_target`、可直接传回 Check 的
@@ -415,7 +415,7 @@ from design_with_ppa import (
     managed_test_implementation,
     register_managed_test_options,
 )
-from toffee_test.reporter import get_file_in_tmp_dir, set_func_coverage, set_line_coverage
+from unit_test.pytest_report import get_file_in_tmp_dir, set_func_coverage, set_line_coverage
 
 from Adder_adapter import create_adapter
 from Adder_function_coverage_def import get_coverage_groups
@@ -465,7 +465,7 @@ def env(request):
     adapter.finish()
     if coverage_path is not None:
         # Register only the finalized dat file with Toffee.
-        set_line_coverage(request, coverage_path, ignore="Adder.ignore")
+        set_line_coverage(request, coverage_path, ignore=None)
 ```
 
 两种 backend 的 API 返回结构、异常和 timeout 必须一致。失败只能按权威需求修正当前 RTL

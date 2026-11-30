@@ -35,7 +35,7 @@ unittest: ## Run the Python and JavaScript test suites
 unitytest: unittest
 
 init: ## Install project dependencies
-	$(PYTHON) -m pip install -r requirements-legacy-unittest.txt
+	$(PYTHON) -m pip install -r requirements.txt
 
 clean: ## Remove caches, build artifacts, waveforms, and output directories
 	rm -rf .pytest_cache

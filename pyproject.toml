@@ -27,9 +27,7 @@ dependencies = [
     "psutil>=7.1.0",
     "langfuse>=3.9.1",
     "gitpython>=3.1.43",
-    # ToffeeUT runtime: Toffee 2. UnitTest and
-    # DesignWithPPA use requirements-legacy-unittest.txt in a separate venv.
-    "uc-toffee[runner]>=2.2.0",
+    "uc-toffee[runner]>=2.3,<3",
     "textual>=7.3.0",
     "Jinja2>=3.1.6",
     "fastapi>=0.135.0",

@@ -10,11 +10,14 @@
 - **验证完整性评估**：确保关键代码路径都被测试覆盖
 - **测试质量量化**：提供可量化的验证质量指标
 - **回归测试保障**：确保代码修改不会破坏已有功能
--## 覆盖率过滤：Ignore文件使用
+
+## 覆盖率过滤：Ignore文件使用
 
 在实际验证中，DUT模块可能引用其他模块，或者测试时仅关注特定功能，但代码行覆盖率统计了所有代码导致结果与预期不符。为此需要使用ignore文件来让测试报告忽略指定代码行的统计。
 
 ### Ignore文件基础语法
+
+自定义的文件或行段排除适用于 Verilator 回归。在 VCS 工作区，保留模板的生成 wrapper 排除项，通过补充用例提升覆盖率。报告提示排除项不受支持时，移除新增的规则后再运行测试。
 
 在unittest环境中可通过 `*.ignore` 文件来指定需要忽略的代码行。ignore文件支持以下语法：
 
@@ -123,7 +126,7 @@ error_correction.v
 performance_counters.v:*
 ```
 
-## Uniytest验证项目中对应的方法
+## UnitTest 验证项目中的配置
 
 ### 开启覆盖率生成
 
@@ -135,7 +138,7 @@ performance_counters.v:*
 ...
 ```
 
-在test case执行完成后，调用`toffee_test.reporter`包中的`set_line_coverage`方法，进行覆盖率收集，例如在`dut fixture`中的 `yield`之后调用：
+在test case执行完成后，调用`unit_test.pytest_report`包中的`set_line_coverage`方法，进行覆盖率收集，例如在`dut fixture`中的 `yield`之后调用：
 
 ```python
 @pytest.fixture()
@@ -143,7 +146,8 @@ def dut(request):
     ...
     yield dut
     ...
-    set_line_coverage(request, get_coverage_data_path(request, dut, new_path=False), ignore=[])
+    dut.Finish()
+    set_line_coverage(request, get_coverage_data_path(request, dut, new_path=False), ignore=current_path_file("{{DUT}}.ignore"), dut=dut)
     ...
 ```
 
@@ -153,7 +157,7 @@ def dut(request):
 - 路径辅助函数使用 `test_utils.get_default_subfix(dut, "coverage")` 选择后缀，完整写法见 `Guide_Doc/dut_fixture.md`
 
 
-在ignore参数中指定ignore文件(或者ignore表达式，或者ignore文件所在的文件夹)，支持以list格式传递多个值。
+将当前测试目录中的 `{DUT}.ignore` 文件路径传给 `ignore`。
 
 
 #### 覆盖率分析

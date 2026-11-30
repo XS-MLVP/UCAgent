@@ -1,7 +1,7 @@
-"""Provider-owned coverage links use the unmodified generic Xpra API."""
+"""UnitTest coverage reports use the generic Xpra sessions API."""
 
+import html
 import json
-from pathlib import Path
 import re
 import shlex
 import shutil
@@ -18,23 +18,16 @@ from test_waveform_routes import Sessions
 
 
 def application(root, simulator="vcs"):
-    """Let each provider build a page using its own command and database path."""
-    coverage = pytest.importorskip(
-        "toffee_test.utils.code_coverage", reason="Requires Toffee's coverage provider API",
-    )
-    pytest.importorskip(
-        f"toffee_test.utils.code_coverage.{simulator}",
-        reason=f"Requires Toffee's {simulator.upper()} coverage provider",
-    )
-    from urllib.parse import unquote
+    """Generate the native-viewer portion of the current UnitTest report."""
+    from unit_test.pytest_report import render_native_coverage_viewers
+
     database = root / ("DUT data.vdb" if simulator == "vcs" else "DUT data.cdb")
     database.mkdir(parents=True)
-    report = root / "report"
-    result = coverage.CodeCoverageResult(simulator, databases=[str(database)])
-    details = coverage.get_coverage_provider(simulator).build_details(result, report / "coverage_data")
-    link, = [item for item in details if item.href]
-    page = report / unquote(link.href)
-    payload = json.loads(re.search(r"const coverageRequest = (.*);", page.read_text())[1])
+    report = render_native_coverage_viewers([{"path": str(database), "database": str(database)}])
+    viewer, command = (html.unescape(value) for value in re.search(r'data-viewer="([^"]+)" data-command="([^"]+)"', report).groups())
+    page = root / "index.html"
+    page.write_text(report, encoding="utf-8")
+    payload = {"name": viewer, "command": command, "mode": "gui", "cwd": "."}
     return page, payload
 
 
@@ -58,7 +51,7 @@ def test_provider_page_uses_generic_authenticated_xpra_api(tmp_path, simulator):
         response = client.post("/api/xpra/sessions", json=payload)
         assert response.status_code == 201, response.text
         expected = (["verdi", "-cov", "-covdir", str(tmp_path / "nested/DUT data.vdb")]
-                    if simulator == "vcs" else ["uvd", "-geometry", "1500x740+0+0", "-ucdb", str(tmp_path / "nested/DUT data.cdb")])
+                    if simulator == "vcs" else ["uvd", "-ucdb", str(tmp_path / "nested/DUT data.cdb")])
         assert shlex.split(server._xpra.created[0]["command"]) == expected
     finally:
         server._running = True
@@ -77,19 +70,22 @@ def test_browser_bridge_preserves_proxy_prefix(tmp_path, prefix):
 const vm = require('vm');
 const assert = require('assert');
 const requests = [], navigations = [];
-const nodes = {status:{textContent:''}, retry:{hidden:true}};
-const location = {href:CURRENT, replace: value => navigations.push(value)};
-vm.runInNewContext(SCRIPT, {URL, location,
-  document:{getElementById: id => nodes[id]},
-  fetch: async (url, options) => {requests.push([String(url), options]);
-    return {ok:true, json:async()=>({viewer_path:'sessions/abc/view'})};}});
-setTimeout(() => {
+(async () => {
+  let click;
+  const node = {querySelector: () => ({textContent:''}), addEventListener: (_, cb) => {click = cb;}};
+  const location = {href:CURRENT, replace: value => navigations.push(String(value))};
+  vm.runInNewContext(SCRIPT, {URL, location, document:{getElementById: () => node},
+    fetch: async (url, options) => {requests.push([String(url), options]);
+      return {ok:true, json:async()=>({viewer_path:'sessions/abc/view'})};}});
+  assert.equal(requests.length, 0);
+  const button = {dataset:{viewer:PAYLOAD.name, command:PAYLOAD.command}};
+  await click({target:{closest: () => button}});
   assert.equal(requests.length, 1);
   assert.equal(requests[0][0], BASE + 'sessions?sub_workspace=child');
   assert.equal(requests[0][1].method, 'POST');
   assert.deepEqual(JSON.parse(requests[0][1].body), PAYLOAD);
   assert.equal(navigations[0], BASE + 'sessions/abc/view');
-}, 20);
+})().catch(error => {console.error(error); process.exitCode = 1;});
 '''
     declarations = '\n'.join('const ' + key + ' = ' + json.dumps(value) + ';' for key, value in {
         'CURRENT': current, 'SCRIPT': script, 'BASE': 'http://localhost:8765' + prefix + '/api/xpra/',
@@ -97,15 +93,13 @@ setTimeout(() => {
     }.items())
     completed = subprocess.run(['node', '-e', declarations + harness], text=True, capture_output=True)
     assert completed.returncode == 0, completed.stderr
-
-
-
-def test_test_tool_only_selects_gui_mode(tmp_path):
-    """Source-tree and installed runs need only the public Toffee GUI option."""
+def test_test_tool_loads_unit_test_report_plugin(tmp_path):
+    """Use the UnitTest report plugin and a workspace-local destination."""
     from unit_test.testops import RunUnityChipTest
     tool = RunUnityChipTest(workspace=str(tmp_path))
     args = tool.get_pytest_args()
-    assert "--report-custom=coverage-gui-xpra" in args
+    assert "unit_test.pytest_report" in args
+    assert f"--ucagent-report-dir={tmp_path / 'uc_test_report'}" in args
     assert not any(arg.startswith(("--coverage-application-", "--custom-key-value=")) for arg in args)
 
 
@@ -113,7 +107,7 @@ def test_test_tool_serializes_list_options(tmp_path):
     """List-valued pytest options become repeated flags, not Python list strings."""
     from unit_test.testops import RunUnityChipTest
     tool = RunUnityChipTest(workspace=str(tmp_path))
-    tool.set_pytest_args({'report-custom': ['coverage-gui-xpra', 'future-option']})
+    tool.set_pytest_args({'deselect': ['test_api.py::test_a', 'test_api.py::test_b']})
     args = tool.get_pytest_args()
-    assert [arg for arg in args if arg.startswith('--report-custom=')] == [
-        '--report-custom=coverage-gui-xpra', '--report-custom=future-option']
+    assert [arg for arg in args if arg.startswith('--deselect=')] == [
+        '--deselect=test_api.py::test_a', '--deselect=test_api.py::test_b']

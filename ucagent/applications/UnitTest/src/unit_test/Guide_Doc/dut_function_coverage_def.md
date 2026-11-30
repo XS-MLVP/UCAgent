@@ -3,7 +3,7 @@
 
 ## 概述
 
-功能覆盖率（Functional Coverage）是验证过程中的重要指标，用于衡量测试用例对设计功能的覆盖程度。本文档介绍如何使用 `toffee` 和 `toffee_test` 库定义和实现功能覆盖率。
+功能覆盖率（Functional Coverage）是验证过程中的重要指标，用于衡量测试用例对设计功能的覆盖程度。本文档介绍如何使用 `toffee` 的覆盖率计数与 UnitTest 接口定义和实现功能覆盖率。
 
 ## 核心概念
 
@@ -37,14 +37,14 @@ def get_coverage_groups(dut) -> List[CovGroup]:
     """
 ```
 
-**注意**：CovGroup类型为 toffee.funcov.CovGroup
+**注意**：CovGroup类型为 unit_test.coverage.CovGroup
 
 ## 常用功能覆盖接口
 
 ### 1. 创建覆盖组
 
 ```python
-import toffee.funcov as fc
+import unit_test.coverage as fc
 
 # 创建功能覆盖组，名称对应功能描述文档中的<FG-*>标签
 funcov_arithmetic = fc.CovGroup("FG-ARITHMETIC")
@@ -81,18 +81,18 @@ dut.StepRis(lambda _: [g.sample() for g in coverage_groups])
 ### 4. 关联测试用例
 
 ```python
-CovGroup.mark_function(watch_point_name: str, test_function_or_list, bins=[])
+CovGroup.mark_function(watch_point_name: str, test_function, bins)
 ```
 
 **参数说明：**
 - `watch_point_name`：功能点名称（如 "FC-ADD"）
-- `test_function_or_list`：测试函数或函数列表  
-- `bins`：指定的检查点列表（可选）
+- `test_function`：当前测试函数
+- `bins`：本测试覆盖的非空精确检查点列表
 
 ### 5. 生成测试报告
 
 ```python
-from toffee_test.reporter import set_func_coverage
+from unit_test.pytest_report import set_func_coverage
 
 # 在fixture的teardown阶段调用
 set_func_coverage(request, coverage_groups)
@@ -103,12 +103,9 @@ set_func_coverage(request, coverage_groups)
 ### 基础示例
 
 ```python
-import toffee.funcov as fc
+import unit_test.coverage as fc
 
 # 1. 创建覆盖组
-funcov_arithmetic = fc.CovGroup("FG-ARITHMETIC")
-funcov_logic = fc.CovGroup("FG-LOGIC")
-funcov_group = [funcov_arithmetic, funcov_logic]
 
 def init_coverage_group_arithmetic(g, dut):
     """初始化算术运算覆盖组"""
@@ -158,8 +155,9 @@ def init_function_coverage(dut, cover_group):
 
 def get_coverage_groups(dut):
     """获取功能覆盖组列表"""
-    init_function_coverage(dut, funcov_group)
-    return funcov_group
+    groups = [fc.CovGroup("FG-ARITHMETIC"), fc.CovGroup("FG-LOGIC")]
+    init_function_coverage(dut, groups)
+    return groups
 ```
 
 ### 高级示例：复杂检查条件

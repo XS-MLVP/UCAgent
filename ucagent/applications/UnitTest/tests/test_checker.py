@@ -286,7 +286,7 @@ def test_dut_api_checker_bounds_invalid_signature_details(tmp_path):
 def test_coverage_checker_uses_temporary_workspace(tmp_path):
     test_dir = _write_workspace_files(tmp_path)
     (test_dir / "Demo_function_coverage_def.py").write_text(
-        "from toffee.funcov import CovGroup\n\n"
+        "from unit_test.coverage import CovGroup\n\n"
         "def get_coverage_groups(dut):\n"
         "    group = CovGroup('FG-API')\n"
         "    group.add_watch_point(\n"

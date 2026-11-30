@@ -101,7 +101,7 @@ def test_Adder_add(env, a, b, expected):
 ```python
 """Functional coverage matching the complete Adder FG/FC/CK contract."""
 
-from toffee.funcov import CovGroup
+from unit_test.coverage import CovGroup
 
 
 def get_coverage_groups(env):

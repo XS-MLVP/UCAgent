@@ -310,7 +310,7 @@ def test_rtl_line_coverage_guide_separates_raw_and_analysis_contracts() -> None:
     assert "adapter.configure_test_artifacts(...)" in content
     assert "set_func_coverage(request, groups)" in content
     assert "adapter.finish()" in content
-    assert "set_line_coverage(request, coverage_path, ignore=...)" in content
+    assert "set_line_coverage(request, coverage_path, ignore=None)" in content
     assert "toffee_report.json:coverages.line.error" in content
     assert "line_dat/code_coverage.json" in content
     assert "merged.info" in content

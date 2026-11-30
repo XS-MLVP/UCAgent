@@ -14,7 +14,6 @@ from ..contracts import (
 )
 
 from .common import (
-    _TOFFEE_NODE_RE,
     _redact_backend_output,
 )
 from .runtime import (
@@ -71,59 +70,27 @@ _VERILOG_SYNTHESIS_HAZARDS = (
 
 
 
-def _toffee_status(value: Any) -> str:
-    """Normalize one Toffee status word while rejecting malformed values later."""
-
-    if isinstance(value, dict):
-        value = value.get("word")
-    return str(value).upper() if isinstance(value, str) else ""
-
-
-
-
 def _extract_final_toffee_cases(
     report: dict[str, Any],
     workspace: Path,
     test_files: list[Path],
 ) -> dict[str, str]:
-    """Extract exact executed pytest nodes and statuses from raw Toffee JSON."""
-
-    cases: dict[str, str] = {}
+    """Extract exact executed pytest nodes and statuses from the UnitTest report."""
     raw_tests = report.get("tests")
-    if isinstance(raw_tests, list):
-        for item in raw_tests:
-            if not isinstance(item, dict):
-                raise ValueError("Toffee report tests contains a non-object entry")
-            status = _toffee_status(item.get("status"))
-            nodes: set[str] = set()
-            for phase in item.get("phases", []):
-                if not isinstance(phase, dict):
-                    continue
-                match = _TOFFEE_NODE_RE.search(str(phase.get("report", "")))
-                if match:
-                    nodes.add(match.group("node"))
-            if not nodes:
-                raise ValueError("Toffee report test entry has no pytest node identity")
-            for node in nodes:
-                normalized = _normalize_final_test_node(node, workspace, test_files)
-                previous = cases.get(normalized)
-                if previous is not None and previous != status:
-                    raise ValueError(f"Toffee report has conflicting status for {normalized}")
-                cases[normalized] = status
-        return cases
-
-    abstract = report.get("test_abstract_info")
-    if not isinstance(abstract, dict):
-        tests = report.get("tests")
-        abstract = tests.get("test_cases") if isinstance(tests, dict) else None
-    if not isinstance(abstract, dict):
-        raise ValueError("Toffee report has no executable test result mapping")
-    for node, status in abstract.items():
-        normalized = _normalize_final_test_node(node, workspace, test_files)
-        cases[normalized] = _toffee_status(status)
+    if not isinstance(raw_tests, list):
+        raise ValueError("UnitTest report requires a tests list. Rerun the final RTL test suite.")
+    cases = {}
+    for item in raw_tests:
+        if not isinstance(item, dict) or not isinstance(item.get("nodeid"), str):
+            raise ValueError("UnitTest report requires an exact nodeid for each test. Rerun the final RTL test suite.")
+        status = item.get("status")
+        if not isinstance(status, dict) or not isinstance(status.get("word"), str):
+            raise ValueError("UnitTest report requires a status word for each test. Rerun the final RTL test suite.")
+        node = _normalize_final_test_node(item["nodeid"], workspace, test_files)
+        if node in cases:
+            raise ValueError(f"Duplicate test result for {node}")
+        cases[node] = status["word"]
     return cases
-
-
 
 
 def _load_final_toffee_report(

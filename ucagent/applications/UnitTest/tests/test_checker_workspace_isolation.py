@@ -88,7 +88,7 @@ def test_coverage_factory_runs_only_in_isolated_process(tmp_path, monkeypatch):
     coverage_file.write_text(
         "import os\n"
         f"os.environ[{pollution_key!r}] = 'child-only'\n"
-        "from toffee.funcov import CovGroup\n\n"
+        "from unit_test.coverage import CovGroup\n\n"
         "def get_coverage_groups(dut):\n"
         "    group = CovGroup('FG-API')\n"
         "    group.add_watch_point(\n"
@@ -141,7 +141,7 @@ def test_coverage_probe_inherits_active_source_import_roots(tmp_path, monkeypatc
     coverage_file = tmp_path / "source_plugin_coverage.py"
     coverage_file.write_text(
         "from probe_plugin import PROBE_VALUE\n"
-        "from toffee.funcov import CovGroup\n\n"
+        "from unit_test.coverage import CovGroup\n\n"
         "def get_coverage_groups(dut):\n"
         "    assert PROBE_VALUE\n"
         "    group = CovGroup('FG-API')\n"

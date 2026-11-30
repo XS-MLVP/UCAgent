@@ -46,11 +46,8 @@ cd UCAgent
 ### 2. Install Dependencies
 
 ```bash
-pip3 install -r requirements-legacy-unittest.txt
+pip3 install -r requirements.txt
 ```
-
-The default CLI workflow is `unittest:unittest` and uses Toffee 1.x. For Toffee 2,
-install `requirements.txt` in a separate virtualenv and start with `python -m ucagent toffee-ut`.
 
 ### 3. Install OpenCode
 
