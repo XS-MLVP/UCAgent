@@ -7,8 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 import yaml
 
-from ucagent.core.checkers.base import Checker
-from ucagent.core.tools.uctool import UCTool
+from ucagent import Checker, UCTool
 
 from .audit import read_spec
 from .paths import local_path
