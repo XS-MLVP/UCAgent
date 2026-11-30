@@ -66,10 +66,10 @@ cmake --version
 
 ## 1.3 安装 Code Agent（可选）
 
-普通模式的默认 `langchain` 后端不需要外部 Code Agent。选择 `opencode`、`codex`、`claude` 等命令行后端，或手动接入 MCP 时，才需要安装对应客户端。本章后续示例以 opencode 为例；建议固定已验证版本：
+普通模式的默认 `langchain` 后端不需要外部 Code Agent。选择 `opencode`、`codex`、`claude` 等命令行后端，或手动接入 MCP 时，才需要安装对应客户端。内置 `opencode` 后端使用 OpenCode V2，已验证版本为 `2.0.30`：
 
 ```bash
-curl -fsSL https://opencode.ai/install | bash -s -- --version 1.19.3
+npm install -g @opencode/cli@2.0.30
 ```
 
 UCAgent 当前内置的命令行后端包括 `claude`、`opencode`、`copilot`、`qwen`、`iflow`、`kilo` 和 `codex`。安装客户端后，通过 `--backend=<name>` 选择；客户端的登录、模型和版本要求以其官方文档为准。

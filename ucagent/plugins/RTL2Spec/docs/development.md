@@ -90,10 +90,10 @@ git diff --check
 | FM-Agent 管理 | `test_fmagent_config.py`、`test_fmagent.py`、`test_install_script.py`、`test_launch_fmagent.py`：分层配对、TOML 保留、本地 Git、原生调用桩、skip 编排、init隔离和exec选路 |
 | 自动规格准备 | `test_fmagent_workflow.py`、`test_fmagent_checker.py`：原生CLI桩、真实进程组取消、永久迁出、路径/权限/部分失败、真实blank VerifyAgent阶段与ReadTextFile gate、证据后导出和零/空spec |
 
-修改后端权限或升级 UCAgent/OpenCode 时，安装 OpenCode 并执行以下测试（已验证 OpenCode 1.18.26）：
+修改后端权限或升级 UCAgent/OpenCode 时，在 UCAgent 仓库根目录运行框架的实机测试：
 
 ```bash
-RTL2SPEC_TEST_OPENCODE=1 python -m pytest -q tests/test_backend_permissions.py
+UCAGENT_TEST_OPENCODE=1 python -m pytest -q tests/test_opencode_backend_permissions.py
 ```
 
 该测试用本地服务提供预设工具调用，无需模型密钥；真实 OpenCode 会话验证 Shell、工作区外读写被拒绝，工作区内读写成功。默认测试跳过此项。

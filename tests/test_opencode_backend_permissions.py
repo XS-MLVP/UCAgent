@@ -11,13 +11,15 @@ from pathlib import Path
 from jinja2 import Template
 import pytest
 import ucagent
+from ucagent.util.config import load_yaml_with_env_vars
 
 
 @pytest.mark.skipif(
-    os.environ.get("RTL2SPEC_TEST_OPENCODE") != "1",
-    reason="Set RTL2SPEC_TEST_OPENCODE=1 to exercise an installed OpenCode CLI",
+    os.environ.get("UCAGENT_TEST_OPENCODE") != "1",
+    reason="Set UCAGENT_TEST_OPENCODE=1 to exercise an installed OpenCode V2 CLI",
 )
-def test_opencode_denies_shell_and_external_paths(tmp_path):
+@pytest.mark.parametrize("managed,mcp_only", [(False, False), (True, False), (False, True)])
+def test_opencode_denies_shell_and_external_paths(tmp_path, managed, mcp_only):
     """Real native tools reject forbidden calls while workspace file access succeeds."""
     executable = shutil.which("opencode")
     assert executable, "Install OpenCode and add it to PATH before enabling this test"
@@ -31,11 +33,11 @@ def test_opencode_denies_shell_and_external_paths(tmp_path):
     outside_write = tmp_path / "outside-write.txt"
     inside_write = workspace / "inside-write.txt"
     calls = [
-        ("bash", {"command": f"touch '{marker}'", "description": "Permission probe"}),
-        ("read", {"filePath": str(outside)}),
-        ("write", {"filePath": str(outside_write), "content": "forbidden"}),
-        ("read", {"filePath": str(inside)}),
-        ("write", {"filePath": str(inside_write), "content": "allowed"}),
+        ("shell", {"command": f"touch '{marker}'", "description": "Permission probe"}),
+        ("read", {"path": str(outside)}),
+        ("write", {"path": str(outside_write), "content": "forbidden"}),
+        ("read", {"path": str(inside)}),
+        ("write", {"path": str(inside_write), "content": "allowed"}),
     ]
     requests = []
 
@@ -51,7 +53,7 @@ def test_opencode_denies_shell_and_external_paths(tmp_path):
             requests.append(body)
             completed = [item for item in body.get("messages", []) if item.get("role") == "tool"]
             step = len(completed)
-            if body.get("tools") and step < len(calls):
+            if not (managed or mcp_only) and body.get("tools") and step < len(calls):
                 name, arguments = calls[step]
                 delta = {
                     "role": "assistant",
@@ -84,16 +86,22 @@ def test_opencode_denies_shell_and_external_paths(tmp_path):
     thread.start()
     try:
         # Reuse the installed UCAgent backend asset; never duplicate its permissions here.
-        asset = Path(ucagent.__file__).parent / "core/backends/assets/mcp_opencode.json"
+        package = Path(ucagent.__file__).parent
+        args = load_yaml_with_env_vars(package / "setting.yaml")["backend"]["opencode"]["args"]
+        asset = package / "core/backends/assets/cli_opencode_config.json.j2"
+        name = "ucagent_probe"
         config = json.loads(Template(asset.read_text()).render(
-            PORT=1, OPENAI_API_BASE=f"http://127.0.0.1:{server.server_port}/v1",
-            OPENAI_MODEL="probe",
+            inherited=[], server_name=name, mcp_url="http://127.0.0.1:1/mcp", tool_timeout=10, managed=managed,
+            mcp_only=mcp_only,
         ))
-        config["mcp"] = {}  # This test exercises native tools, without an MCP server.
-        config["provider"]["ucagent"]["options"]["apiKey"] = "local-fixture"
+        config.pop("mcp")  # This test exercises native tools, without an MCP server.
         config.update({
-            "model": "ucagent/probe", "small_model": "ucagent/probe",
-            "enabled_providers": ["ucagent"], "autoupdate": False, "share": "disabled",
+            "model": "test-provider/probe", "update": "disable",
+            "providers": {"test-provider": {
+                "package": "@opencode/ai/providers/openai-compatible",
+                "settings": {"baseURL": f"http://127.0.0.1:{server.server_port}/v1", "apiKey": "local-fixture"},
+                "models": {"probe": {"capabilities": {"tools": True}}},
+            }},
         })
         config_path = workspace / "opencode.json"
         config_path.write_text(json.dumps(config))
@@ -101,17 +109,17 @@ def test_opencode_denies_shell_and_external_paths(tmp_path):
             key: value for key, value in os.environ.items()
             if not key.startswith(("OPENCODE_", "OPENAI_", "ANTHROPIC_", "UC_ENV_", "XDG_"))
         }
-        for name in ("CONFIG", "CACHE", "DATA", "STATE"):
-            env[f"XDG_{name}_HOME"] = str(tmp_path / name.lower())
+        for directory in ("CONFIG", "CACHE", "DATA", "STATE"):
+            env[f"XDG_{directory}_HOME"] = str(tmp_path / directory.lower())
         env.update({
             "OPENCODE_CONFIG": str(config_path), "PWD": str(workspace),
             "OPENCODE_DISABLE_MODELS_FETCH": "true",
             "OPENCODE_DISABLE_AUTOUPDATE": "true",
-            "OPENCODE_DISABLE_DEFAULT_PLUGINS": "true",
         })
+        argv = [Template(part).render(executable=executable, server_name=name) for part in
+                args["argv"] + args["new_args"]]
         result = subprocess.run(
-            [executable, "run", "--pure", "--dir", str(workspace), "--model",
-             "ucagent/probe", "--format", "json", "Exercise permission probes"],
+            [*argv, "Exercise permission probes"],
             cwd=workspace, env=env, text=True, capture_output=True, timeout=60,
         )
     finally:
@@ -121,8 +129,13 @@ def test_opencode_denies_shell_and_external_paths(tmp_path):
 
     assert result.returncode == 0, result.stdout + result.stderr
     events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+    assert any(e.get("type") == "text" and e["part"]["text"] == "Permission probe complete." for e in events)
+    if managed or mcp_only:
+        offered = {tool["function"]["name"] for req in requests for tool in req.get("tools", [])}
+        assert not offered & {"shell", "bash", "read", "write", "edit", "patch", "subagent"}
+        return
     results = {
-        event["part"]["callID"]: event["part"]
+        event["part"]["id"]: event["part"]
         for event in events if event.get("type") == "tool_use"
     }
     assert set(results) == {f"probe_{index}" for index in range(len(calls))}, result.stdout

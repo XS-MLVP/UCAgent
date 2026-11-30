@@ -52,10 +52,9 @@ async def main():
         print(json.dumps(servers))
         return
     if sys.argv[-2:] == ["debug", "config"]:
-        result = {"mcp": {"other_agent": {"enabled": True}}}
-        if "OPENCODE_CONFIG" in os.environ:
-            result = json.loads(Path(os.environ["OPENCODE_CONFIG"]).read_text())
-        print(json.dumps(result))
+        assert "--pure" not in sys.argv
+        print(json.dumps([{"type": "document", "info": {"mcp": {"servers": {
+            "other_agent": {"type": "remote", "url": "http://127.0.0.1:1/mcp"}}}}}]))
         return
     options = sys.argv[1:]
     assert "--last" not in options and "--continue" not in options
@@ -65,10 +64,15 @@ async def main():
     elif "--format" in options:
         cfg = json.loads(Path(os.environ["OPENCODE_CONFIG"]).read_text())
         name = options[options.index("--agent") + 1]
-        assert cfg["mcp"]["other_agent"] == {"enabled": False}
-        assert cfg["agent"][name]["permission"] == {"*": "deny", name + "_*": "allow"}
-        assert cfg["mcp"][name]["url"] == os.environ["UCAGENT_WORKER_MCP_URL"]
-        assert cfg["mcp"][name]["headers"]["Authorization"] == "Bearer {env:UCAGENT_WORKER_MCP_TOKEN}"
+        assert "--standalone" in options and "--pure" not in options
+        servers = cfg["mcp"]["servers"]
+        assert servers["other_agent"] == {"disabled": True}
+        permissions = cfg["agents"][name]["permissions"]
+        assert [(r["action"], r["effect"]) for r in permissions] == [
+            ("*", "deny"), ("execute", "allow"), (name + "_*", "allow")]
+        assert servers[name]["url"] == os.environ["UCAGENT_WORKER_MCP_URL"]
+        assert servers[name]["codemode"] and servers[name]["oauth"] is False
+        assert servers[name]["headers"]["Authorization"] == "Bearer {env:UCAGENT_WORKER_MCP_TOKEN}"
         resumed = "--session" in options
         session_id = options[options.index("--session") + 1] if resumed else "ses_" + uuid4().hex
     else:

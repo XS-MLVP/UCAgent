@@ -417,6 +417,7 @@ class SessionCommandBackend(AgentBackendBase):
                 "session_id": self.cli_session_id, "server_name": "ucagent_" + self.session_key,
                 "mcp_url": self.endpoint["url"], "mcp_token": self.endpoint["token"],
                 "managed": getattr(self.vagent, "execution_session", None) is not None,
+                "mcp_only": self.config.get_value("tools.mcp_only", False) is True,
                 "tools": [tool.name for tool in getattr(self.vagent, "test_tools", ())],
                 "tool_timeout": self.config.get_value("call_time_out", 300),
                 "inherited": self._inherited}
