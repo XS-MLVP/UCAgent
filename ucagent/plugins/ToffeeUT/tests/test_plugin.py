@@ -8,6 +8,7 @@ import tomllib
 
 import pytest
 import yaml
+from packaging.requirements import Requirement
 
 from toffee_ut.audit import summarize
 from toffee_ut.plugin import get_plugin
@@ -34,6 +35,12 @@ def test_descriptor_manifest_packaging_and_mcp_contracts(tmp_path):
     manifest = tomllib.loads((ROOT / "ucagent-plugin.toml").read_text())
     assert metadata["entry-points"]["ucagent.plugins"][plugin.name] == manifest["entry"]
     assert metadata["version"] == plugin.version
+    reader_specs = []
+    for requirements in (metadata["dependencies"], plugin.python_requirements, (ROOT / "requirements.txt").read_text().splitlines()):
+        packages = {item.name: item.specifier for item in map(Requirement, requirements)}
+        assert "wavekit" not in packages
+        reader_specs.append(packages["pywellen"])
+    assert reader_specs[0] == reader_specs[1] == reader_specs[2]
     cfg = Config({"runtime_options": {}, "write_dirs": ["ut_project"], "un_write_dirs": []})
     for cls in (UTProject, BuildToffeeDUT, WaveInfo, CoverageInfo):
         tool = cls(workspace=str(tmp_path), project="ut_project", dut="Block", cfg=cfg)
@@ -71,7 +78,8 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
         "line_coverage_analysis_and_improvement", "generate_random_test_cases",
         "verification_review_and_summary", "record_and_report_bugs",
     ]
-    assert list(stages) == original
+    assert list(stages) == original + ['follow_up_failed_cases']
+    assert stages['follow_up_failed_cases'].skip
     from ucagent.util.config import load_yaml_with_env_vars
     old_workflow = load_yaml_with_env_vars(str(ROOT.parent / "UnitTest/src/unit_test/workflows/unittest.yaml"))
     def stage_names(items):
@@ -84,7 +92,11 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
         for item in items:
             yield item["name"]
             yield from old_names(item.get("stage", []))
-    assert list(stage_names(result.cfg.stage)) == list(old_names(old_workflow["stage"]))
+    expected = list(old_names(old_workflow["stage"])) + ['follow_up_failed_cases']
+    at = expected.index("functional_line_mapping_gap_analysis")
+    expected[at:at + 1] = ["functional_source_review", "functional_line_mapping_gap_analysis",
+                           "functional_specification_review"]
+    assert list(stage_names(result.cfg.stage)) == expected
     assert result.cfg.get_value("runtime_options.ut_document_mode") == ("provided" if documents else "derive")
     assert result.template_context["DESIGN_SPEC"] == "ut_project/docs/spec/design/Block.md"
     assert result.cfg.manager_tools == ["RunToffee"]
@@ -106,8 +118,10 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
     from toffee_ut.stage_audit import RESTORED_PHASES
     for stage in all_stages(result.cfg.stage):
         checkers = stage.checker if stage.has_attr("checker") else []
-        assert all(row.clss in {"ToffeeUTChecker", "ToffeeUTBatchChecker", "HumanChecker"} for row in checkers)
-        assert all(row.args.phase in RESTORED_PHASES | {"inputs", "design", "plan", "environment", "tests", "triage", "final"} for row in checkers if row.clss != "HumanChecker")
+        assert all(row.clss in {"ToffeeUTChecker", "ToffeeUTBatchChecker", "ToffeeUTFollowupChecker", "HumanChecker"}
+                   for row in checkers)
+        assert all(row.args.phase in RESTORED_PHASES | {"inputs", "design", "plan", "environment", "tests", "triage", "final"}
+                   for row in checkers if row.clss in {"ToffeeUTChecker", "ToffeeUTBatchChecker"})
         if stage.has_attr("skill_list"):
             assert stage.force_use_skill is False
             assert set(stage.skill_list) <= available
@@ -149,6 +163,10 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
         stages = {stage.name: stage for stage in agent.stage_manager.stages}
         coverage_tasks = "\n".join(stages["line_coverage_analysis_and_improvement"].task_info()["description"])
         assert "同类缺口合批" in coverage_tasks
+        assert "首个定向命中不是开全量的理由" in coverage_tasks
+        assert "同批还有已知可独立做的项" in coverage_tasks
+        assert "最终输入对本批精确节点取得同一份签名定向" in coverage_tasks
+        assert "只跑一次完整选择" in coverage_tasks
         assert "只复核变动和受影响的审阅条目" in coverage_tasks
         assert "{OUT}" not in coverage_tasks and "{DUT}" not in coverage_tasks
         full_tasks = "\n".join(stages["comprehensive_verification_and_bug_analysis"].task())
@@ -231,7 +249,8 @@ def test_root_project_can_be_scaffolded_without_a_root_template_target(tmp_path,
     tool = UTProject(workspace=str(tmp_path), project=".", dut="Block", cfg=prepared.cfg)
     assert prepared.template_dir is None
     assert tool._run("scaffold")["ok"]
-    assert (tmp_path / "conftest.py").is_file()
+    assert (tmp_path / "toffee.toml").is_file() and (tmp_path / 'tests').is_dir()
+    assert not (tmp_path / 'conftest.py').exists()
     assert not (tmp_path / "ut_project").exists()
     assert ".ucagent" not in prepared.cfg.write_dirs and "inputs" not in prepared.cfg.write_dirs
 
@@ -239,6 +258,7 @@ def test_root_project_can_be_scaffolded_without_a_root_template_target(tmp_path,
 def test_guide_examples_obey_the_actual_contract_parser(tmp_path, checked_evidence, project):
     """Complete maintained guide examples are executable contract fixtures rather than fragments."""
     from toffee_ut.audit import audit_project, read_spec
+    from toffee_ut.case_pack import parse_case_submission, validate_case_links
     from toffee_ut.project import scaffold
     package = ROOT / "src/toffee_ut"
     guide = (package / "Guide_Doc/ut-contracts.md").read_text()
@@ -255,8 +275,18 @@ def test_guide_examples_obey_the_actual_contract_parser(tmp_path, checked_eviden
     assert audit_project(workspace, "Queue", phase="plan")["ok"]
     results = (package / "Guide_Doc/ut-results.md").read_text()
     issue, report = re.findall(r"````markdown\n(.*?)^````$", results, re.M | re.S)
-    issue_file = workspace / "issue.md"
-    issue_file.write_text(issue)
-    assert read_spec(issue_file, "issue")["classification"] == "unconfirmed"
-    fields = json.loads(re.search(r"```json\n(.*?)^```$", report, re.M | re.S)[1])
-    assert set(fields) == set(summarize(project, "Block", "ut_project"))
+    reader, binding = parse_case_submission(issue)
+    assert binding['classification'] == 'unconfirmed' and '## 机器关联' not in reader
+    validate_case_links(reader, {'report.md', 'original.log'}, 'original.log')
+    wave_guide = (package / "Guide_Doc/ut-waveform.md").read_text()
+    confirmed, = re.findall(r"````markdown\n(.*?)^````$", wave_guide, re.M | re.S)
+    reader, rtl = parse_case_submission(confirmed)
+    validate_case_links(reader, {'report.md', 'original.log', 'waveform.fst'}, 'original.log')
+    observation, = rtl["waveform_evidence"]
+    assert rtl["classification"] == "rtl" and rtl["nodeids"] == [observation["nodeid"]]
+    assert set(observation) == {"nodeid", "waveform", "at_time", "signal_groups", "values", "analysis"}
+    assert {name for group in observation["signal_groups"].values() for name in group} == set(observation["values"])
+    assert all(isinstance(bits, str) and re.fullmatch("[01xz]+", bits) for bits in observation["values"].values())
+    data = summarize(project, "Block", "ut_project")
+    assert "(delivery-summary.json)" in report and "```json" not in report
+    assert json.loads((project / "ut_project/docs/delivery-summary.json").read_text()) == data

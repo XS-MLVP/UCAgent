@@ -11,7 +11,9 @@ from toffee_ut.paths import digest, write_json
 from toffee_ut.project import inspect_inputs
 from toffee_ut.plugin import get_plugin
 from ucagent.core.agent.configuration import resolve_task_configuration
-from ucagent.core.plugins import LoadedPlugin
+from ucagent.core.plugins import LoadedPlugin, create_plugin_checker_registry
+from ucagent.core.stage.vstage import get_root_stage
+from ucagent.core.tools.fileops import ReadTextFile
 
 
 def prepare_design(project, contract_writer):
@@ -187,17 +189,35 @@ def test_static_batch_tracks_each_source_without_trusting_old_progress(project, 
     assert not result[0] and "UTProject(action='inspect')" in str(result)
 
 
-def test_no_document_has_explicit_line_map_skip_and_no_false_batch_success(project, monkeypatch):
-    """A missing source leaves a visible stage, not an invented mapping or an empty batch PASS."""
+@pytest.mark.parametrize("documents", [[], ["inputs/interface.md"]])
+def test_line_mapping_then_specification_review(project, monkeypatch, documents):
+    """Keep a separate review step even when mapping is inapplicable."""
     monkeypatch.chdir(project)
     monkeypatch.setenv("HOME", str(project / "home"))
-    result = resolve_task_configuration(str(project), "Block", plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")],
+    plugins = [LoadedPlugin(get_plugin(), "toffee-ut", "test")]
+    result = resolve_task_configuration(str(project), "Block", plugins=plugins,
                                         plugin_workflow="toffee-ut:ut",
-                                        cfg_override=[{"runtime_options.ut_documents": [],
+                                        cfg_override=[{"skill.use_skill": False,
+                                                       "runtime_options.ut_documents": documents,
                                                        "runtime_options.ut_rtl_dirs": ["inputs/Block.sv"]}])
-    parent = next(row for row in result.cfg.stage if row.name == "functional_specification_analysis")
-    child = next(row for row in parent.stage if row.name == "functional_line_mapping_gap_analysis")
-    assert child.skip is True and parent.checker[0].args.phase == "checkpoints"
+    stages = get_root_stage(result.cfg, str(project), ReadTextFile(str(project)),
+                            create_plugin_checker_registry(plugins)).get_substages()
+    mapping = next(stage for stage in stages if stage.name == "functional_line_mapping_gap_analysis")
+    index = stages.index(mapping)
+    review = stages[index + 1]
+    assert mapping.prefix == "3.4.1" and review.prefix == "3.4.2"
+    assert mapping.is_skipped() is (not documents)
+    assert review.name == "functional_specification_review" and not review.is_skipped()
+    assert stages[index + 2].name == "functional_specification_refine"
+    config = next(stage for stage in result.cfg.stage if stage.name == "functional_specification_analysis")
+    review_config = config.stage[-1].stage[-1]
+    assert review_config.checker[0].args.phase == ("line_map" if documents else "checkpoints")
+    line_map = "ut_project/docs/spec/verification/Block-line-map.md"
+    assert (line_map in review_config.reference_files) is bool(documents)
+
+
+def test_no_document_cannot_pass_line_map_batch(project):
+    """Absent text sources are not successful empty mapping batches."""
     root = project / "ut_project"
     write_json(root / "results/input_inventory.json", inspect_inputs(
         project, "Block", documents=[], rtl_dirs=["inputs/Block.sv"], mode="derive"))
@@ -205,6 +225,25 @@ def test_no_document_has_explicit_line_map_skip_and_no_false_batch_success(proje
     checker.set_workspace(str(project))
     passed, feedback = checker.do_check(is_complete=True)
     assert not passed and feedback["error_code"] == "UT_LINE_MAP_NO_DOCUMENTS"
+
+
+def test_final_review_identifies_current_unclassified_tests(project, checked_evidence, contract_writer, monkeypatch):
+    """The review gate names the current run and cases instead of a generic evidence error."""
+    root = prepare_design(project, contract_writer)
+    source = project / "inputs/interface.md"
+    run = checked_evidence["record"]["run"]
+    contract_writer(root / "docs/reviews/Block-stage-evidence.md", {
+        "kind": "stage_evidence", "dut": "Block", "reviews": {"review": {
+            "source": "inputs/interface.md", "sha256": digest(source), "run": run,
+            "observation": "One failure needs a case report", "next_action": "Review this run"}}})
+    node = "testbenches/block/tests/test_contract.py::test_value"
+    monkeypatch.setattr("toffee_ut.stage_audit.current_run", lambda *args: checked_evidence)
+    monkeypatch.setattr("toffee_ut.audit.delivery_data", lambda *args, **kwargs: {
+        "run": run, "issue_problems": [], "problems": [], "unclassified_failures": [node]})
+
+    result = audit_project(project, "Block", phase="review")
+    assert not result["ok"] and result["error_code"] == "UT_REVIEW_UNCLASSIFIED_FAILURES"
+    assert result["observed"] == {"run": run, "count": 1, "nodeids": [node]}
 
 
 def test_native_line_gap_and_random_seed_require_exact_run_evidence(project, checked_evidence, contract_writer, monkeypatch):

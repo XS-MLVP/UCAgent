@@ -6,16 +6,21 @@ import hashlib
 import json
 from pathlib import Path
 import re
+from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 
 import yaml
 
 from .layout import project_layout
 from .implementation import collect_test_files, non_verifying_cases, non_verifying_tests
-from .paths import digest, local_path
+from .paths import digest, direct_path, local_path
 from .runner import current_run
-from .reports import SUMMARY_END, SUMMARY_START, render_summary
+from .reports import SUMMARY_END, SUMMARY_JSON, SUMMARY_START, machine_summary, render_summary
 from .sources import confirmed_source_documents
+
+
+CASE_REPORT_PATTERN = re.compile(
+    r"^BUG-(?P<bug>[0-9]{2,})-CASE-(?P<case>[0-9]{2,})-(?P<description>[^\s/\\\x00-\x1f\x7f]+)$")
 
 
 class ContractLoader(yaml.SafeLoader):
@@ -123,15 +128,84 @@ def verification_plan(root, dut, requirements):
     return scenarios
 
 
-def current_issues(workspace, dut, project, checked, requirements, *, nodeids=None):
-    """Validate current issue attribution and per-node WaveInfo evidence, optionally for selected nodes."""
+def case_slug(path):
+    """Return the canonical directory name or the stem of a pre-existing flat report."""
+    path = Path(path)
+    if path.name == 'report.md':
+        return path.parent.name
+    return path.stem if path.suffix == '.md' else ''
+
+
+def case_report_identity(path):
+    """Parse the BUG/CASE pair from the report's directory (or legacy filename)."""
+    match = CASE_REPORT_PATTERN.fullmatch(case_slug(path))
+    if match is None:
+        return None
+    return {field: match.group(field) for field in ("bug", "case", "description")}
+
+
+def case_id(path):
+    """Identify a numbered CASE independently of the symptom in its path."""
+    if identity := case_report_identity(path):
+        return f"BUG-{identity['bug']}-CASE-{identity['case']}"
+    return None
+
+
+def case_reports(directory):
+    """Find direct CASEs, including incomplete directories and read-only flat history."""
+    directory = direct_path(directory)
+    canonical = set(directory.glob('*/report.md'))
+    canonical.update(path / 'report.md' for path in directory.glob('BUG-*-CASE-*-*')
+                     if (path.is_dir() or path.is_symlink()) and case_id(path / 'report.md'))
+    return sorted(canonical | {path for path in directory.glob('*.md') if path.is_symlink() or path.is_file()})
+
+
+def validate_rtl_issue(workspace, dut, project, checked, requirements, issue, path):
+    """Require the same independent requirement, raw failures and replay for audit and export."""
+    from .waveform import validate_waveform_evidence
+    if requirements.get(issue.get("requirement"), {}).get("basis") != "confirmed":
+        raise ValueError(f"RTL classification needs a confirmed requirement; otherwise use unconfirmed: {path}")
+    nodes = issue["nodeids"]
+    if any(checked["cases"]["cases"][node]["status"] != "FAIL" for node in nodes):
+        raise ValueError(f"RTL classification requires actual assertion failures, not setup/teardown errors: {path}")
+    validate_waveform_evidence(workspace, project, dut, checked, nodes, issue.get("waveform_evidence"))
+
+
+def scan_current_issues(workspace, dut, project, checked, requirements, *, nodeids=None):
+    """Validate current attribution, returning valid issues and actionable case-report problems.
+
+    A current failure needs a signed CASE directory per exact nodeid. Flat records
+    stay readable as history but cannot publish a new failing-node delivery.
+    """
     root = project_layout(workspace, dut, project)["root"]
     cases = checked["cases"]["cases"]
-    failures = {node for node, case in cases.items() if case["status"] in {"FAIL", "ERROR", "XPASS", "INCOMPLETE"}}
-    issues = []
-    for state in ("open", "closed"):
-        for path in sorted((root / f"docs/bugs/{state}").glob("*.md")):
-            issue = read_spec(path, "issue", required=False)
+    current = checked["record"]["run"]
+    failures = {node for node, case in cases.items()
+                if case["status"] in {"FAIL", "ERROR", "XPASS", "INCOMPLETE"}}
+    bugs_root = root / "docs/bugs"
+    issues, problems = [], []
+    registered = {}
+    from .case_history import check_origin_binding, read_origin, verified_publications, verify_origin_files
+
+    reports = {state: case_reports(bugs_root / state) for state in ("open", "closed")}
+    identities = {}
+    for path in (*reports['open'], *reports['closed']):
+        if identifier := case_id(path):
+            identities.setdefault(identifier, []).append(path)
+    for state, paths in reports.items():
+        directory = bugs_root / state
+        for path in paths:
+            canonical = path.parent != directory
+            relative = path.relative_to(root).as_posix()
+            if canonical:
+                try:
+                    origin = read_origin(workspace, project, path, verify_files=False)
+                    issue = origin['issue']
+                except (ValueError, KeyError, TypeError, OSError) as error:
+                    problems.append(f'{relative}: {error}')
+                    continue
+            else:
+                issue = read_spec(direct_path(path), "issue", required=False)
             if issue is None:
                 # Historical notes cannot classify this workflow's current run.
                 continue
@@ -143,26 +217,61 @@ def current_issues(workspace, dut, project, checked, requirements, *, nodeids=No
             if nodeids is not None and not set(nodes) & nodeids:
                 continue
             if any(node not in cases for node in nodes):
-                if issue.get("run") == checked["record"]["run"]:
+                if issue.get("run") == current:
                     raise ValueError(f"Issue references unknown current nodes: {path}")
                 continue
-            if issue.get("run") != checked["record"]["run"]:
+            if issue.get("run") != current:
+                # Older runs, including old-style multi-node reports, are history only.
                 continue
             for field in ("evidence", "next_action"):
                 if not isinstance(issue.get(field), str) or not issue[field].strip():
                     raise ValueError(f"Issue needs {field}: {path}")
             if state == "closed" and any(node in failures for node in nodes):
                 raise ValueError(f"A current failure cannot be classified by a closed issue: {path}")
+            identity = case_report_identity(path)
+            record = {**issue, "path": relative, "state": state}
+            if canonical:
+                try:
+                    if len(identities[case_id(path)]) > 1:
+                        other = next(p for p in identities[case_id(path)] if p != path)
+                        raise ValueError(f'{case_id(path)} conflicts with {other.relative_to(root)}')
+                    check_origin_binding(origin, project, dut, checked['record'], path, nodes[0])
+                    verify_origin_files(workspace, path, origin)
+                    record['report_sha256'] = origin['files']['report.md']
+                    verified_publications(workspace, project, checked['record'], record, nodes[0], originals=origin['files'])
+                except (ValueError, KeyError, TypeError, OSError) as error:
+                    problems.append(f'{relative}: {error}')
+                    continue
+            if state == "open" and any(node in failures for node in nodes):
+                if len(nodes) != 1:
+                    problems.append(
+                        f"{relative}: a current open report for failing nodes must bind exactly one nodeid; "
+                        "publish each exact nodeid to its own BUG-<2+ digits>-CASE-<2+ digits>-<description>/report.md")
+                    continue
+                node = nodes[0]
+                if not canonical:
+                    problems.append(
+                        f"{relative}: flat issue records are read-only; new delivery requires "
+                        "BUG-<2+ digits>-CASE-<2+ digits>-<no-whitespace description>/report.md; "
+                        f"keep the existing record and confirm how to proceed for {node}")
+                    continue
+                if node in registered:
+                    problems.append(
+                        f"{relative}: failing node {node} is already registered as a current open classification "
+                        f"by {registered[node]}; keep one report per exact nodeid for this run")
+                    continue
+                registered[node] = relative
             if issue["classification"] == "rtl":
-                requirement = issue.get("requirement")
-                if requirement not in requirements or requirements[requirement]["basis"] != "confirmed":
-                    raise ValueError(f"RTL classification needs a confirmed requirement; otherwise use unconfirmed: {path}")
-                if any(cases[node]["status"] != "FAIL" for node in nodes):
-                    raise ValueError(f"RTL classification requires actual assertion failures, not setup/teardown errors: {path}")
-                from .waveform import validate_waveform_evidence
-                validate_waveform_evidence(workspace, project, dut, checked, nodes, issue.get("waveform_evidence"))
-            issues.append({**issue, "path": path.relative_to(root).as_posix(), "state": state})
-    return issues
+                validate_rtl_issue(workspace, dut, project, checked, requirements, issue, path)
+            if identity is not None:
+                record.update(identity)
+            issues.append(record)
+    return issues, problems
+
+
+def current_issues(workspace, dut, project, checked, requirements, *, nodeids=None):
+    """Validate current issue attribution and per-node WaveInfo evidence, optionally for selected nodes."""
+    return scan_current_issues(workspace, dut, project, checked, requirements, nodeids=nodeids)[0]
 
 
 def delivery_data(workspace, dut, project, *, line_coverage_required=None):
@@ -231,7 +340,7 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None):
                                               for group in report["groups"]]}
     outcomes = Counter(case["status"] for case in cases.values())
     failures = [node for node, case in cases.items() if case["status"] in {"FAIL", "ERROR", "XPASS", "INCOMPLETE"}]
-    issues = current_issues(workspace, dut, project, checked, requirements)
+    issues, issue_problems = scan_current_issues(workspace, dut, project, checked, requirements)
     classified = {node for issue in issues if issue["state"] == "open" for node in issue["nodeids"]}
     unclassified = sorted(set(failures) - classified)
     if failures:
@@ -263,6 +372,7 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None):
             "missing_scenarios": missing, "unconfirmed_requirements": unproved,
              "scope_exclusions": excluded, "static_candidates": static_candidates, "unregistered_cases": native_missing,
             "unclassified_failures": unclassified, "failing_nodes": failures, "issues": issues,
+            "issue_problems": issue_problems,
              "scenarios": scenario_results, "functional_coverage": functional_coverage,
              "native_coverage": native_coverage,
             "requested_seed": checked["record"]["seed"],
@@ -278,9 +388,10 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None):
 
 
 def summarize(workspace, dut, project, *, line_coverage_required=None):
-    """Update only the owned block of docs/README.md; preserve user-authored text."""
+    """Publish the full machine projection and update only the owned block in the human report."""
     data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required)
     path = local_path(workspace, (Path(project) / "docs/README.md").as_posix())
+    machine = local_path(workspace, (Path(project) / SUMMARY_JSON).as_posix())
     start, end = SUMMARY_START, SUMMARY_END
     block = render_summary(data).encode("utf-8")
     # Byte slicing preserves user content, including CRLF and final whitespace.
@@ -294,15 +405,29 @@ def summarize(workspace, dut, project, *, line_coverage_required=None):
     else:
         text = original + b"\n\n" + block + b"\n"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(text)
+    # Publish complete files, machine evidence first. An interrupted or stale pair
+    # cannot pass final; replacing the names also avoids writing through hardlinks.
+    for target, content in ((machine, machine_summary(data)), (path, text)):
+        with NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
+            staged = Path(tmp.name)
+            try:
+                tmp.write(content)
+                tmp.close()
+                if target.is_file():
+                    staged.chmod(target.stat().st_mode & 0o777)
+                staged.replace(target)
+            finally:
+                staged.unlink(missing_ok=True)
     return data
 
 
-def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_coverage_required=None):
+def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_coverage_required=None,
+                  build_options=None):
     """Run deterministic phase checks, returning bounded repair instructions."""
     from .stage_audit import RESTORED_PHASES, audit_restored_phase
     if phase in RESTORED_PHASES:
-        return audit_restored_phase(workspace, dut, project, phase, line_coverage_required=line_coverage_required)
+        return audit_restored_phase(workspace, dut, project, phase, line_coverage_required=line_coverage_required,
+                                    build_options=build_options)
     try:
         if phase not in {"inputs", "design", "plan", "environment", "tests", "triage", "final"}:
             raise ValueError("Unknown UT audit phase")
@@ -317,31 +442,22 @@ def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_c
                 for path, expected in inventory[key].items():
                     if digest(local_path(workspace, path)) != expected:
                         raise ValueError(f"Input changed: {path}; call UTProject(action='inspect')")
-            for path in (root / "conftest.py", root / "pytest.ini"):
-                if not path.is_file():
-                    raise ValueError("Create or adopt the project pytest entrypoints with UTProject(action='scaffold')")
+            from .project import check_layout
+            check_layout(root)
+            if not (root / 'pytest.ini').is_file():
+                raise ValueError("Register pytest settings with UTProject(action='scaffold')")
         else:
             root, requirements = contracts(workspace, dut, project)
             if phase != "design":
                 verification_plan(root, dut, requirements)
             if phase in {"environment", "tests", "triage", "final"}:
                 layout = project_layout(workspace, dut, project)
-                bench = root / "testbenches" / layout["testbench"]
+                from .project import check_layout
+                check_layout(root)
                 required = [root / "conftest.py", root / "pytest.ini", root / layout["environment"],
                             *[root / path for path in layout["tests"]]]
                 if not all(path.exists() for path in required):
                     raise ValueError("Missing project pytest configuration, DUT environment or tests")
-                code = list(bench.rglob("*.py"))
-                if not code:
-                    raise ValueError("Testbench contains no Python implementation")
-                for path in [root / "conftest.py", *code]:
-                    local_path(workspace, path.relative_to(Path(workspace).resolve()).as_posix())
-                    ast.parse(path.read_text(), filename=str(path))
-                for role in ("env", "transactions", "model", "checker", "coverage"):
-                    if (bench / role).exists() and (bench / f"{role}.py").exists():
-                        raise ValueError(f"Use either {role}.py or {role}/, not both")
-                if list(bench.rglob("conftest.py")) or list(bench.rglob("pytest.ini")):
-                    raise ValueError("Keep pytest fixtures and configuration at the project root only")
                 if phase != "environment":
                     tests = collect_test_files(root, layout["tests"])
                     if not tests:
@@ -359,6 +475,9 @@ def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_c
                                              "implement real stimulus, comparison and completion obligations instead of relabeling its failure")
             if phase in {"triage", "final"}:
                 data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required)
+                if data["issue_problems"]:
+                    raise ValueError("Repair current failing-node case reports before triage/final: "
+                                     + " | ".join(data["issue_problems"][:8]))
                 if data["unclassified_failures"]:
                     raise ValueError(f"Classify failing nodes in docs/bugs/open: {data['unclassified_failures'][:12]}")
                 if phase == "final":
@@ -374,7 +493,11 @@ def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_c
                             or any(issue["classification"] == "verification" and set(issue["nodeids"]) & set(data["failing_nodes"])
                                    for issue in data["issues"] if issue["state"] == "open")):
                         raise ValueError("Fix current verification-infrastructure failures before delivery")
-                    text = (root / "docs/README.md").read_bytes()
+                    report = local_path(workspace, (Path(project) / "docs/README.md").as_posix())
+                    machine = local_path(workspace, (Path(project) / SUMMARY_JSON).as_posix())
+                    if (not machine.is_file() or digest(machine) != hashlib.sha256(machine_summary(data)).hexdigest()):
+                        raise ValueError(f"Missing or stale {SUMMARY_JSON}; call UTProject(action='summary') for the current run")
+                    text = report.read_bytes()
                     start, end = SUMMARY_START.encode(), SUMMARY_END.encode()
                     if (text.count(start) != 1 or text.count(end) != 1 or text.index(start) > text.index(end)
                             or text[text.index(start):text.index(end) + len(end)] != render_summary(data).encode("utf-8")):

@@ -91,14 +91,16 @@ def test_partial_selection_and_source_edits_cannot_reuse_full_green(project):
 
 @pytest.mark.parametrize("failure", ["no_tests", "collection", "runtime"])
 def test_failed_launch_invalidates_old_current_pointer(project, monkeypatch, failure):
-    """An empty selection, collection error or unavailable runtime never falls back to old evidence."""
+    """An actual failed run invalidates latest; rejected preflight leaves it intact."""
     assert run_tests(project, "Block")["ok"]
+    latest = project / 'ut_project/results/latest.json'
+    before = latest.read_bytes()
     test = project / "ut_project/testbenches/block/tests/test_contract.py"
     if failure == "no_tests":
         result = run_tests(project, "Block", keyword="does_not_exist")
         assert not result["ok"]
     elif failure == "collection":
-        test.write_text("invalid syntax !!\n")
+        test.write_text('raise RuntimeError("collection-time failure")\n')
         result = run_tests(project, "Block")
         assert not result["ok"]
     else:
@@ -108,7 +110,9 @@ def test_failed_launch_invalidates_old_current_pointer(project, monkeypatch, fai
         monkeypatch.setattr("toffee_ut.runner.runtime_info", unavailable)
         with pytest.raises(ValueError):
             run_tests(project, "Block")
-    assert not (project / "ut_project/results/latest.json").exists()
+        assert latest.read_bytes() == before
+        return
+    assert not latest.exists()
 
 
 def test_raw_artifact_and_receipt_changes_are_rejected(project):

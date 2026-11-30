@@ -77,14 +77,17 @@ def test_structured_recipe_uses_canonical_flags_and_quoted_filelist(recipe_works
         "FEATURE", "WIDTH=32", "RESET=1'b0"]
     assert "-S" not in command and not any(item.startswith("-D") or "Wno" in item for item in command)
     recipe = Path(command[command.index("--fs") + 1])
-    assert recipe.read_text().splitlines() == [f'"+incdir+{recipe_workspace}/provided/shared headers"',
-                                              f'"{recipe_workspace}/provided/Package.sv"']
+    assert recipe.read_text().splitlines() == ['"+incdir+../../../provided/shared headers"',
+                                              '"../../../provided/Package.sv"']
     assert result["generated_inputs"] == {"inputs.f": digest(recipe)}
     assert set(result["inputs"]) == {"provided/Top.sv", "provided/Package.sv",
                                       "provided/shared headers/config.svh", "provided/shared headers/legacy.vh"}
     assert calls[0]["timeout"] == 17
     persisted = json.loads((recipe.parent / "build.json").read_text())
     assert persisted == result
+    assert result['path_format'] == 'workspace-relative' and result['cwd'] == 'ut_project'
+    assert result['command'][:3] == ['picker', 'export', 'provided/Top.sv']
+    assert str(recipe_workspace) not in recipe.read_text() + json.dumps(result['command'])
     assert result["options"]["timing"] is True and result["options"]["jobs"] == 3
 
 

@@ -1,10 +1,17 @@
 """Audit native receipts at their explicit output-bound or legacy input/recipe level."""
 
 import json
+import os
+from hashlib import sha256
 from pathlib import Path
 import re
 
 from .paths import digest, local_path
+
+
+def workspace_origin(workspace):
+    """Bind a receipt to its build location without storing local absolute paths."""
+    return sha256(os.fsencode(workspace)).hexdigest()
 
 
 def package_files(workspace, package):
@@ -35,10 +42,10 @@ def _hash_map(value, label):
         raise ValueError(f"Build receipt needs nonempty SHA-256 {label}")
 
 
-def _current_contract(workspace, layout, receipt, record):
+def _current_contract(workspace, layout, receipt, record, recorded_at):
     """Recompute the producer's input closure and canonical argv for a matching output."""
     # Import lazily: build_dut uses package_files when emitting its receipt.
-    from .build import _input_snapshot
+    from .build import _filelist_text, _input_snapshot, _picker_command
 
     root = layout["root"]
     if record.get("package") != f"dut/{layout['dut']}":
@@ -84,28 +91,39 @@ def _current_contract(workspace, layout, receipt, record):
         raise ValueError("Matching build receipt inputs, input_targets or include_directories are stale/incomplete")
     if record.get("logs") != receipt.parent.relative_to(root).as_posix():
         raise ValueError("Matching build receipt logs path does not identify its own directory")
-    extra = []
+
+    def original_path(path):
+        """Expand the signed historical location as text, not a filesystem target."""
+        return str(recorded_at / path.relative_to(workspace))
+
+    path_format = record.get("path_format", "legacy")
+    if path_format not in {"legacy", "workspace-relative"}:
+        raise ValueError("Unknown build receipt path format")
+    relative = path_format == "workspace-relative"
+    if relative:
+        if record.get("cwd") != root.relative_to(workspace).as_posix():
+            raise ValueError("Matching build receipt cwd differs from its project")
+        if record.get("workspace_origin") != workspace_origin(recorded_at):
+            raise ValueError("Matching build receipt belongs to a different workspace")
+
+    recipe = None
     generated = {}
     if sources[1:] or includes:
         recipe = receipt.parent / "inputs.f"
         local_path(workspace, recipe.relative_to(workspace).as_posix())
-        content = "".join(f'"+incdir+{path}"\n' for path in includes) + "".join(f'"{path}"\n' for path in sources[1:])
+        filelist_path = (lambda path: os.path.relpath(path, receipt.parent)) if relative else original_path
+        content = _filelist_text(includes, sources[1:], filelist_path)
         if recipe.read_text() != content:
             raise ValueError("Matching build receipt generated inputs.f differs from its declared inputs")
         generated = {"inputs.f": digest(recipe)}
-        extra.extend(["--fs", str(recipe)])
     if record.get("generated_inputs") != generated:
         raise ValueError("Matching build receipt generated_inputs are changed or incomplete")
-    if options["timing"]:
-        extra.extend(["-V", "--timing"])
-    for define in options["rtl_defines"]:
-        extra.extend(["--rtl-define", define])
     command = record.get("command")
     if not isinstance(command, list) or not command or not isinstance(command[0], str) or not command[0]:
         raise ValueError("Matching build receipt needs the actual build command")
-    expected = [command[0], "export", str(sources[0]), *extra, "--sim", "verilator", "--rw", "mem_direct",
-                "--sname", options["top"], "--tname", options["export_name"], "--tdir", str(root / record["package"]),
-                "-c", "-w", str(receipt.parent / "layout.fst"), "-j", str(options["jobs"])]
+    command_path = (lambda path: path.relative_to(workspace).as_posix()) if relative else original_path
+    expected = _picker_command("picker" if relative else command[0], sources[0], recipe,
+                               root / record["package"], receipt.parent / "layout.fst", options, command_path)
     if command != expected:
         raise ValueError("Matching build receipt command differs from its declared build options/paths")
     # jobs and timeout are resource budgets, not native semantics. All other
@@ -114,15 +132,19 @@ def _current_contract(workspace, layout, receipt, record):
                        **snapshot}, sort_keys=True)
 
 
-def validate_package_receipts(workspace, layout):
+def validate_package_receipts(workspace, layout, *, recorded_at=None, expected_options=None):
     """Return explicit credit and checkable receipt references without upgrading legacy trust.
 
     Any same-package package_files field selects the strong mode, even on a failed
     attempt. Legacy-only success retains the original wrapper input/recipe level;
     it cannot rule out a same-class, same-input partial replacement. Neither mode
     sorts attempts by time, changes historical files, or proves hardware behavior.
+    A former signed workspace path is diagnostic only and cannot earn current credit.
     """
     workspace = Path(workspace).resolve()
+    recorded_at = workspace if recorded_at is None else Path(recorded_at)
+    if not recorded_at.is_absolute() or '..' in recorded_at.parts:
+        raise ValueError('Invalid recorded workspace for build provenance')
     root, dut = layout["root"], layout["dut"]
     package = root / "dut" / dut
     records = []
@@ -136,7 +158,9 @@ def validate_package_receipts(workspace, layout):
             raise ValueError(f"Build receipt is not an object: {receipt}")
         if record.get("package") != f"dut/{dut}":
             command = record.get("command")
-            if isinstance(command, list) and any(value == "--tdir" and command[index + 1] == str(package)
+            targets = {str(package), package.relative_to(workspace).as_posix()}
+            if isinstance(command, list) and any(value == "--tdir" and isinstance(command[index + 1], str)
+                    and command[index + 1] in targets
                     for index, value in enumerate(command[:-1])):
                 raise ValueError(f"Build receipt package conflicts with this DUT's command target: {receipt}")
             continue
@@ -154,9 +178,13 @@ def validate_package_receipts(workspace, layout):
             raise ValueError(f"Malformed native build receipt {receipt}: {error}") from error
         records.append((receipt, record))
     if not records:
+        if expected_options is not None:
+            raise ValueError("Registered build recipe requires a matching output-bound build receipt")
         return {"credit": "receipt-free-adoption", "package": f"dut/{dut}", "receipts": [],
                 "limitations": ["Native class/path structure only; no tool build receipt, build-time output SHA or hardware proof."]}
     output_bound = any("package_files" in record for _, record in records)
+    if expected_options is not None and not output_bound:
+        raise ValueError("Registered build recipe requires native package file hashes")
     credit = "package-files" if output_bound else "legacy-input-recipe"
     current = package_files(workspace, package) if output_bound else None
     contracts, errors, accepted = set(), [], []
@@ -164,7 +192,14 @@ def validate_package_receipts(workspace, layout):
         if not record["ok"] or output_bound and record.get("package_files") != current:
             continue
         try:
-            contracts.add(_current_contract(workspace, layout, receipt, record))
+            contract = _current_contract(workspace, layout, receipt, record, recorded_at)
+            if expected_options is not None:
+                if record.get("path_format") != "workspace-relative":
+                    raise ValueError("Registered build recipe requires a workspace-bound build receipt")
+                if any(record["options"][key] != (layout["top"] if key == "top" and value is None else value)
+                       for key, value in expected_options.items()):
+                    raise ValueError("Build receipt does not match the registered build recipe")
+            contracts.add(contract)
             accepted.append({"path": receipt.relative_to(root).as_posix(), "sha256": digest(receipt)})
         except (ValueError, KeyError, TypeError, OSError) as error:
             errors.append(f"{receipt}: {error}")
@@ -182,4 +217,5 @@ def validate_package_receipts(workspace, layout):
     limitations = (["Static native identity assets and current input/recipe only; not an ABI or hardware proof."]
                    if output_bound else ["No build-time output SHA; inherits the original wrapper class/path and input/recipe level.",
                    "A later partial package with the same class and inputs is indistinguishable at this legacy level; not a hardware proof."])
-    return {"credit": credit, "package": f"dut/{dut}", "receipts": accepted, "limitations": limitations}
+    return {"credit": credit if recorded_at == workspace else 'historical-' + credit, "package": f"dut/{dut}",
+            "receipts": accepted, "limitations": limitations}

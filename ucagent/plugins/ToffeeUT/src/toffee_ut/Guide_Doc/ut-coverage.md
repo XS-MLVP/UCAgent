@@ -4,7 +4,7 @@
 ## 覆盖组和真实检查
 
 读取 `Guide_Doc/ut-contracts.md` 的需求、行为类别、结果域矩阵和场景。按当前 DUT
-实际复杂度在 `testbenches/<testbench>/coverage.py` 或同名包定义 `CoverGroupDef`、
+在已登记验证源码目录的 `coverage.py` 或同名包定义 `CoverGroupDef`、
 `CoverPointDef`、`Bin`，必要时定义交叉。由 monitor 真实快照触发采样，不能在用例
 定义时人为 sample 取得全绿；selftest 共享覆盖组显式 `capture=False`。
 

@@ -1,17 +1,17 @@
-"""Read run-bound waveforms and persist verifiable, bounded signal observations."""
+"""Inspect signed run-bound waveforms and replay observations against their original bytes."""
 
 from bisect import bisect_right
-import hmac
-import json
-from pathlib import Path
+import gzip
+from operator import itemgetter
+import re
 from typing import Any
-from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 from ucagent import UCTool
 
-from .paths import digest, local_path, write_json
-from .runner import _signature, archived_run, current_run
+from .layout import project_layout
+from .paths import digest, local_path
+from .runner import archived_run, current_run
 
 
 class SignalGroups(BaseModel):
@@ -39,120 +39,259 @@ class WaveArgs(BaseModel):
     run: str | None = Field(default=None, min_length=1, description="Read an exact signed results/<run-id> for current inputs without updating latest.")
 
 
-def inspect_waveform(workspace, project, dut, args):
-    """Return real signal changes; only complete explicit windows produce receipts."""
-    checked = (current_run(workspace, project) if args.run is None
-               else archived_run(workspace, project, args.run))
-    if checked["record"]["dut"] != dut:
+class _WaveformUnavailable(ValueError):
+    """The observation cannot be made until the operator repairs the tool runtime."""
+
+
+def _selected_waveform(workspace, project, dut, checked, args):
+    """Bind a physical file to its signed run, executed case and registered native DUT."""
+    record = checked["record"]
+    if record["dut"] != dut:
         raise ValueError("The signed run belongs to another DUT")
     case = checked["cases"]["cases"].get(args.test_case_name)
     if not case or case["selftest"]:
         raise ValueError("Choose an actually executed DUT case, not a selftest or unknown node ID")
-    from .layout import project_layout
     expected = "DUT" + project_layout(workspace, dut, project)["export_name"]
-    waves = [row for row in case.get("waveforms", []) if row["native_dut"]["class"] == expected]
+    waves = [row for row in case.get("waveforms", []) if row["native_dut"]["class"] == expected
+             and row["native_dut"] in case["native_duts"]]
     if args.waveform is not None:
         waves = [row for row in waves if row["path"] == args.waveform]
     if len(waves) != 1:
         raise ValueError(f"Select one recorded waveform for this case: {[row['path'] for row in case.get('waveforms', [])]}; "
                          f"capture errors: {case.get('waveform_errors', [])[:3]}. "
                          "If none exists, register the native DUT before advancing it and call RunToffee(waveforms=true)")
-    wave = waves[0]
+    relative = waves[0]["path"]
     root = local_path(workspace, project, allow_root=True)
-    path = local_path(root, wave["path"])
-    run = local_path(root, checked["record"]["run"])
-    if not path.is_relative_to(run) or digest(path) != checked["record"].get("waveforms", {}).get(wave["path"]):
-        raise ValueError("The selected waveform is not part of this signed run")
-    # Inspect content, not an arbitrary extension used by a generated package.
-    import wavekit
+    path, run = local_path(root, relative), local_path(root, record["run"])
+    sha256 = record["waveforms"].get(relative)
+    if (not path.is_relative_to(run) or not path.resolve().is_relative_to(run.resolve())
+            or not path.is_file() or not sha256 or digest(path) != sha256):
+        raise ValueError(f"Waveform missing, changed or outside its signed run: {relative}")
+    return path, {"run": record["run"], "run_signature": record["signature"], "waveform": relative,
+                  "waveform_sha256": sha256, "test_case_name": args.test_case_name}
+
+
+def _time_bounds(path, file_format):
+    """Read container timestamps, including quiet intervals omitted by signal change lists."""
     with path.open("rb") as stream:
-        header = stream.read(256).lstrip()
-    reader_class = wavekit.VcdReader if header.startswith(b"$") else wavekit.FstReader
-    with reader_class(str(path)) as reader:
-        if args.signal_groups is None:
-            matches = reader.get_matched_signals(args.signal_query)
-            signals = sorted({signal.full_name: signal.width for signal in matches.values()}.items())
-            return {"ok": True, "run": checked["record"]["run"],
-                    "test_case_name": args.test_case_name, "waveform": wave["path"],
-                    "begin_time": int(reader.begin_time), "end_time": int(reader.end_time),
-                    "signals": [{"name": name, "width": width} for name, width in signals[args.signal_offset:args.signal_offset + args.signal_limit]],
-                    "total": len(signals), "note": "Catalog inspection is not final waveform evidence."}
-        if args.begin_time is None or args.end_time is None or args.begin_time >= args.end_time:
-            raise ValueError("Final observations require begin_time < end_time and explicit signal_groups")
-        if args.begin_time < reader.begin_time or args.end_time > reader.end_time + 1:
-            raise ValueError(f"Requested window is outside the waveform: {reader.begin_time}..{reader.end_time}")
+        if file_format == "FST":
+            # The public Signal API exposes changes, not the FST header's time bounds.
+            header = stream.read(25)
+            if header[:1] == b"\xfe":  # gzip-wrapped complete FST, after the two lengths
+                stream.seek(17)
+                with gzip.GzipFile(fileobj=stream) as wrapped:
+                    header = wrapped.read(25)
+            if len(header) != 25 or header[0] != 0:
+                raise ValueError("The waveform header is incomplete")
+            first, last = int.from_bytes(header[9:17], 'big'), int.from_bytes(header[17:25], 'big')
+            if first > last:
+                raise ValueError("The waveform has invalid time bounds")
+            return first, last
+        if file_format != "VCD":
+            raise ValueError("Unsupported waveform content; select an original recording from this run")
+        # Identifier codes (including '#123') and comments are not timestamps;
+        # multiple records can share a physical line. Retain no signal histories.
+        tokens = (token for line in stream for token in line.split())
+        for token in tokens:
+            if token == b"$enddefinitions":
+                if next(tokens, None) != b"$end":
+                    raise ValueError("Incomplete waveform declarations")
+                break
+            if not token.startswith(b"$") or b"$end" not in tokens:
+                raise ValueError("Incomplete waveform declarations")
+        else:
+            raise ValueError("Missing waveform declarations")
+        first = last = None
+        for token in tokens:
+            if token == b"$comment":
+                if b"$end" not in tokens:
+                    raise ValueError("Incomplete comment in waveform")
+            elif token.startswith(b"#"):
+                if not token[1:].isdigit():
+                    raise ValueError("Invalid waveform timestamp")
+                time = int(token[1:])
+                if last is not None and time < last:
+                    raise ValueError("Waveform timestamps are out of order")
+                first, last = time if first is None else first, time
+            elif not token.startswith(b"$"):
+                if first is None:  # An initial dump before an explicit time is at zero.
+                    first = last = 0
+                if token[:1] in b"bBrRsS" and next(tokens, None) is None:
+                    raise ValueError("Incomplete waveform value")
+        if first is None:
+            raise ValueError("The waveform has no recorded timestamps or values")
+        return first, last
+
+
+def _signal_query(query):
+    """Compile dotted paths with literal HDL indices, hierarchy globs, braces and /regex/."""
+    if not query.strip():
+        raise ValueError("signal_query must not be blank")
+    parts = []
+    globs = {"**.": r"(?:[^.]+\.)*", "**": ".*", "*": "[^.]*"}
+    for token in re.findall(r"\*\*\.|\*\*|\*|\{[^{}]*\}|/(?:\\.|[^/\\])*/|.", query, re.DOTALL):
+        if token in globs:
+            parts.append(globs[token])
+        elif token in {"{", "}", "/"}:
+            raise ValueError("Invalid signal_query: close each brace or /regex/ expression")
+        elif token.startswith("{"):
+            body = token[1:-1]
+            span = re.fullmatch(r"(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?", body)
+            if span:
+                start, end = map(int, span.groups()[:2])
+                step = int(span[3]) if span[3] else (1 if start <= end else -1)
+                if step == 0 or abs(end - start) > 10000 or (end - start) * step < 0:
+                    raise ValueError("Invalid or excessive signal_query range")
+                choices = map(str, range(start, end + (1 if step > 0 else -1), step))
+            else:
+                choices = body.split(",")
+                if not all(choices):
+                    raise ValueError("Empty signal_query alternative")
+            parts.append("(?:" + "|".join(map(re.escape, choices)) + ")")
+        elif token.startswith("/"):
+            parts.append("(?:" + token[1:-1] + ")")
+        else:
+            parts.append(re.escape(token))
+    try:
+        return re.compile("".join(parts)).fullmatch
+    except re.error as error:
+        raise ValueError(f"Invalid signal_query: {error}") from error
+
+
+def _decode(path, args):
+    """Read exact digital variables through pywellen, aligning final values at each timestamp."""
+    try:
+        from pywellen import Waveform
+    except ImportError as error:
+        raise _WaveformUnavailable("Waveform analysis is unavailable; ask the operator to repair the tool runtime") from error
+    reader = Waveform(str(path))  # Recognizes the content, irrespective of its extension.
+    first, last = _time_bounds(path, reader.file_format)
+    if args.signal_groups is None:
+        matches = _signal_query(args.signal_query)
+        stem = re.split(r"[*/{]", args.signal_query, maxsplit=1)[0]
+        names = None
+    else:
+        begin, end = args.begin_time, args.end_time
+        if begin is None or end is None or begin >= end:
+            raise ValueError("Observations require begin_time < end_time and explicit signal_groups")
+        if begin < first or end > last + 1:
+            raise ValueError(f"Requested window is outside the waveform: {first}..{last}")
         groups = args.signal_groups.model_dump()
-        names = list(dict.fromkeys(name for entries in groups.values() for name in entries))
-        if not names or len(names) > 32 or any(not name.strip() for name in names):
-            raise ValueError("Choose 1..32 exact relevant signal paths")
-        columns, timestamps = {}, {args.begin_time}
-        for name in names:
-            signal = reader.get_signal(name)
-            rows = []
-            # Keep X and Z separately rather than silently turning unknowns into zero.
-            for mapping in ({"0": 0, "1": 1, "x": 0, "z": 0},
-                            {"0": 0, "1": 0, "x": 1, "z": 0},
-                            {"0": 0, "1": 0, "x": 0, "z": 1}):
-                rows.append(reader._load_value_changes(signal, mapping, begin_time=args.begin_time, end_time=args.end_time))
-            times = [int(row[0]) for row in rows[0]]
-            if any([int(row[0]) for row in values] != times for values in rows):
-                raise ValueError(f"Signal value and unknown masks do not align: {name}")
-            values = []
-            for value, unknown_x, unknown_z in zip(*rows, strict=True):
-                number, xmask, zmask = int(value[1]), int(unknown_x[1]), int(unknown_z[1])
-                values.append("".join("x" if xmask & (1 << bit) else "z" if zmask & (1 << bit)
-                                      else str((number >> bit) & 1) for bit in reversed(range(signal.width))))
-            timestamps.update(time for time in times if args.begin_time <= time < args.end_time)
-            columns[name] = (times, values)
-        if len(timestamps) > 512:
-            raise ValueError("Window exceeds 512 signal events; narrow the window or signal selection, then retry WaveInfo")
-        timeline = []
-        for time in sorted(timestamps):
-            snapshot = {}
-            for name, (times, values) in columns.items():
-                index = bisect_right(times, time) - 1
-                snapshot[name] = values[index] if index >= 0 else None
-            timeline.append({"time": time, "values": snapshot})
-        if any(value is None for row in timeline for value in row["values"].values()):
-            raise ValueError("A selected signal has no value in the window; choose an initialized window")
-    if digest(path) != checked["record"]["waveforms"][wave["path"]]:
-        raise ValueError("Waveform changed during analysis; retry after the run has finished")
-    evidence = {"schema_version": 1, "dut": dut, "project": project,
-                "run": checked["record"]["run"], "run_signature": checked["record"]["signature"],
-                "nodeid": args.test_case_name, "waveform": wave["path"],
-                "waveform_sha256": checked["record"]["waveforms"][wave["path"]], "signal_groups": groups,
-                "begin_time": args.begin_time, "end_time": args.end_time, "timeline": timeline}
-    evidence["signature"] = _signature(workspace, evidence)
-    reference = f"results/waveform-evidence/{uuid4().hex}.json"
-    write_json(local_path(root, reference), evidence)
-    return {"ok": True, "receipt": reference, **{key: value for key, value in evidence.items() if key != "signature"},
-            "note": "Signal observations are real; root-cause interpretation must still be justified against the independent requirement."}
+        names = [name for entries in groups.values() for name in entries]
+        unique = set(names)
+        if len(names) > 32 or len(names) != len(unique) or any(not name.strip() for name in names):
+            raise ValueError("Choose 1..32 distinct, exact signal paths, each in one role")
+        matches = unique.__contains__
+
+    variables = {}
+    scopes = [reader]
+    while scopes:
+        scope = scopes.pop()
+        # Prune unrelated branches, but check every potential match: native
+        # keyed lookup alone may silently return a slice's base or an alias.
+        for child in scope.scopes():
+            prefix = child.full_name + "."
+            if (names is None and (prefix.startswith(stem) or stem.startswith(prefix))
+                    or names is not None and any(name.startswith(prefix) for name in names)):
+                scopes.append(child)
+        for var in scope.vars():
+            name = var.full_name
+            if matches(name) and var.is_bit_vector and var.bitwidth:
+                if name in variables:
+                    raise ValueError(f"Ambiguous digital signal path: {name}; narrow the signal selection")
+                variables[name] = var.bitwidth if names is None else var
+    if names is None:
+        page = sorted(variables)[args.signal_offset:args.signal_offset + args.signal_limit]
+        return {"begin_time": first, "end_time": last, "total": len(variables),
+                "signals": [{"name": name, "width": variables[name]} for name in page],
+                "note": "Catalog inspection is not final waveform evidence."}
+
+    changes = {begin: {}}
+    for name in names:
+        if name not in variables:
+            raise ValueError(f"Unknown digital signal {name!r}; use an exact name from the signal catalog")
+        var = variables[name]
+        rows = var.signal
+        # Binary search the native indexed trace rather than copying it. Include
+        # the last state at/before begin, even when no event occurs in the window.
+        index = bisect_right(rows, begin, key=itemgetter(0)) - 1
+        if index < 0:
+            raise ValueError(f"{name} is uninitialized at {begin}; choose a later window")
+        for i in range(index, len(rows)):
+            time, raw = rows[i]
+            if time >= end:
+                break
+            time = max(time, begin)
+            event = changes.setdefault(time, {})
+            if len(changes) > 512:
+                raise ValueError("Window exceeds 512 signal events; narrow the window or signal selection, then retry WaveInfo")
+            bits = format(raw, "b") if type(raw) is int else raw
+            if not isinstance(bits, str) or not re.fullmatch("[01xz]+", bits) or len(bits) > var.bitwidth:
+                raise ValueError(f"Invalid digital value for {name} at {time}")
+            event[name] = bits.rjust(var.bitwidth, bits[0] if bits[0] in "xz" else "0")
+    timeline, state = [], {}
+    for time, update in sorted(changes.items()):
+        state.update(update)
+        timeline.append({"time": time, "values": state.copy()})
+    return {"schema_version": 1, "nodeid": args.test_case_name, "signal_groups": groups, "begin_time": begin, "end_time": end,
+            "timeline": timeline,
+            "note": "Justify the root-cause interpretation against the independent requirement."}
+
+
+def _inspect_checked(workspace, project, dut, checked, args):
+    """Read one checked run in place, rechecking the selected file before returning any data."""
+    path, identity = _selected_waveform(workspace, project, dut, checked, args)
+    try:
+        result = _decode(path, args)
+    except BaseException as error:
+        # PyO3's PanicException is not an Exception and is not importable. Never
+        # suppress cancellation or interrupts while translating native parse errors.
+        if ((type(error).__module__, type(error).__name__) == ("pyo3_runtime", "PanicException")
+                or isinstance(error, (RuntimeError, IndexError, OverflowError, OSError, EOFError))):
+            raise ValueError(f"Cannot decode recorded waveform {identity['waveform']}; verify capture and retry WaveInfo") from error
+        raise
+    if _selected_waveform(workspace, project, dut, checked, args) != (path, identity):
+        raise ValueError("Waveform identity changed during analysis; retry after the run has finished")
+    return {"ok": True, "dut": dut, "project": project, **identity, **result}
+
+
+def inspect_waveform(workspace, project, dut, args):
+    """Return a catalog page or a bounded timeline from the requested signed run."""
+    checked = (current_run(workspace, project) if args.run is None
+               else archived_run(workspace, project, args.run))
+    return _inspect_checked(workspace, project, dut, checked, args)
 
 
 def validate_waveform_evidence(workspace, project, dut, checked, nodeids, entries):
-    """Require run-bound receipts and event-level analysis for every claimed RTL failure."""
-    if not isinstance(entries, list) or len(entries) != len(nodeids):
+    """Replay each claimed failing-node observation against its supplied checked run."""
+    if not isinstance(entries, list) or not nodeids or len(entries) != len(nodeids):
         raise ValueError("RTL classification needs waveform_evidence for every exact failing node; call WaveInfo")
     seen = set()
+    fields = {"nodeid", "waveform", "at_time", "signal_groups", "values", "analysis"}
     for entry in entries:
-        if not isinstance(entry, dict) or entry.get("nodeid") not in nodeids or entry["nodeid"] in seen:
+        if not isinstance(entry, dict) or entry.keys() != fields:
+            raise ValueError("Each waveform_evidence entry needs exactly nodeid, waveform, at_time, signal_groups, values and analysis")
+        node, time = entry["nodeid"], entry["at_time"]
+        if not isinstance(node, str) or node not in nodeids or node in seen:
             raise ValueError("waveform_evidence must name each failing node exactly once")
-        seen.add(entry["nodeid"])
-        reference = entry.get("receipt")
-        path = local_path(local_path(workspace, project, allow_root=True), reference)
-        if not path.resolve().is_relative_to(local_path(workspace, (Path(project) / "results/waveform-evidence").as_posix()).resolve()):
-            raise ValueError("Use a receipt returned by WaveInfo")
-        evidence = json.loads(path.read_text())
-        signature = evidence.pop("signature", "")
-        if not hmac.compare_digest(signature, _signature(workspace, evidence)):
-            raise ValueError("WaveInfo receipt is missing or changed; do not edit machine evidence")
-        if (evidence["dut"] != dut or evidence["project"] != project or evidence["nodeid"] != entry["nodeid"]
-                or evidence["run_signature"] != checked["record"]["signature"]):
-            raise ValueError("WaveInfo receipt belongs to another DUT, node or signed run")
-        if (not isinstance(entry.get("analysis"), str) or not entry["analysis"].strip()
-                or type(entry.get("at_time")) is not int
-                or not any(row["time"] == entry["at_time"] for row in evidence["timeline"])):
-            raise ValueError("Explain the root-cause analysis and reference an actual timeline at_time returned by WaveInfo")
+        if checked["cases"]["cases"].get(node, {}).get("status") != "FAIL":
+            raise ValueError(f"waveform_evidence requires an actual failing node: {node}")
+        seen.add(node)
+        if not isinstance(entry["analysis"], str) or not entry["analysis"].strip():
+            raise ValueError(f"Explain the root-cause analysis for {node} at the observed timestamp")
+        if (type(time) is not int or time < 0 or not isinstance(entry["waveform"], str)
+                or not entry["waveform"].strip() or not isinstance(entry["signal_groups"], dict)):
+            raise ValueError(f"Give the recorded waveform, exact signal_groups and integer at_time for {node}")
+        groups = SignalGroups.model_validate(entry["signal_groups"], strict=True)
+        args = WaveArgs(test_case_name=node, waveform=entry["waveform"], signal_groups=groups,
+                        begin_time=time, end_time=time + 1)
+        result = _inspect_checked(workspace, project, dut, checked, args)
+        observed = result["timeline"][0]["values"]
+        if not isinstance(entry["values"], dict) or entry["values"].keys() != observed.keys():
+            raise ValueError(f"waveform_evidence values must name exactly the selected signals for {node} at {time}")
+        for name, bits in observed.items():
+            if entry["values"][name] != bits:
+                raise ValueError(f"waveform_evidence mismatch for {node} at {time}: {name} is {bits}; copy the exact WaveInfo values")
 
 
 class WaveInfo(UCTool):
@@ -168,17 +307,13 @@ class WaveInfo(UCTool):
 
     def _run(self, test_case_name, waveform=None, signal_query="**", signal_offset=0, signal_limit=100,
              signal_groups=None, begin_time=None, end_time=None, run_manager=None, run=None):
-        """Validate the request and write only a new evidence receipt, never the original run."""
-        from .tools import require_writable
+        """Validate a read-only request and return a bounded result or actionable diagnostic."""
         try:
             args = WaveArgs(test_case_name=test_case_name, waveform=waveform, signal_query=signal_query,
                             signal_offset=signal_offset, signal_limit=signal_limit, signal_groups=signal_groups,
                             begin_time=begin_time, end_time=end_time, run=run)
-            if args.signal_groups is not None:
-                require_writable(self.workspace, self.cfg,
-                                 [local_path(self.workspace, (Path(self.project) / "results/waveform-evidence").as_posix())], tree=True)
             return inspect_waveform(self.workspace, self.project, self.dut, args)
-        except ImportError:
+        except (_WaveformUnavailable, ImportError):
             return {"ok": False, "error_code": "UT_WAVEFORM_UNAVAILABLE",
                     "error": "Waveform analysis is unavailable in the current tool runtime.",
                     "next_action": "Preserve the actual failure and ask the operator to repair the waveform tool before retrying WaveInfo."}

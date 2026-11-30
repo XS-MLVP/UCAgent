@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+from shutil import copytree
 import sys
 
 import pytest
@@ -11,6 +12,8 @@ import yaml
 
 from toffee_ut.audit import audit_project
 from toffee_ut.build import build_dut
+from toffee_ut.build_receipts import validate_package_receipts
+from toffee_ut.layout import project_layout
 from toffee_ut.paths import digest, write_json
 from toffee_ut.project import scaffold
 from toffee_ut.sources import capture_source_documents, record_source_documents
@@ -262,6 +265,14 @@ def test_build_producer_emits_output_identity_without_loading_it(workspace, monk
     result = build_dut(workspace, 'Block', 'ut_project', 'inputs/Block.sv')
     assert result['ok'] and result['package_files'] == files(workspace)
     assert audit(workspace)['ok']
+
+    copied = workspace / 'copied'
+    copytree(workspace / 'inputs', copied / 'inputs')
+    copytree(workspace / 'ut_project', copied / 'ut_project')
+    layout = project_layout(copied, 'Block')
+    with pytest.raises(ValueError, match='different workspace'):
+        validate_package_receipts(copied, layout)
+    assert validate_package_receipts(copied, layout, recorded_at=workspace)['credit'] == 'historical-package-files'
 
 
 @pytest.mark.parametrize('fault', ['corrupt', 'empty_inputs'])

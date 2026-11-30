@@ -8,7 +8,7 @@ from urllib.parse import unquote
 
 import pytest
 
-from toffee_ut.reports import SUMMARY_END, SUMMARY_START, render_summary, report_link
+from toffee_ut.reports import SUMMARY_END, SUMMARY_START, machine_summary, render_summary, report_link
 
 
 @pytest.fixture
@@ -59,8 +59,8 @@ def test_complete_view_is_deterministic_literal_and_does_not_mutate_evidence(rep
     text = render_summary(report_data)
     assert text == render_summary(report_data)
     assert report_data == before
-    structured = json.loads(re.search(r"```json\n(.*?)\n```", text, re.S)[1])
-    assert structured == report_data
+    assert "```json" not in text and "(delivery-summary.json)" in text
+    assert json.loads(machine_summary(report_data)) == report_data
     assert text.count("<details>") == 1
     for phrase in ("Full selection: true", "Delivery status: INCOMPLETE", "| functional | 1 |",
                    "| selftest | 0 |", "Independent root-cause count: not established",
@@ -75,7 +75,7 @@ def test_complete_view_is_deterministic_literal_and_does_not_mutate_evidence(rep
 
 
 def test_all_issue_links_and_unattributed_failures_survive_without_root_grouping(report_data):
-    """One case can link several issues while unclassified failures remain visible."""
+    """One case report per failing node while unclassified failures remain visible."""
     node, case = next(iter(report_data["case_details"].items()))
     case["status"] = "FAIL"
     case["phases"]["call"].update(outcome="failed", failure="identical assertion text")
@@ -83,14 +83,20 @@ def test_all_issue_links_and_unattributed_failures_survive_without_root_grouping
     report_data["case_details"][other] = deepcopy(case)
     report_data["failing_nodes"] = [node, other]
     report_data["unclassified_failures"] = [other]
-    report_data["issues"] = [{"path": f"docs/bugs/open/{name}.md", "classification": "unconfirmed",
-                              "state": "open", "run": "results/synthetic", "nodeids": [node],
-                              "requirement": "R1", "evidence": "Not a phase diagnostic"}
-                             for name in ("first", "second")]
+    report_data["issues"] = [{"path": f"docs/bugs/open/BUG-001-CASE-{index:03d}-failure/report.md",
+                              "classification": "unconfirmed", "state": "open", "run": "results/synthetic",
+                              "nodeids": [failing], "requirement": "R1", "evidence": "Not a phase diagnostic",
+                              "bug": "001", "case": f"{index:03d}"}
+                             for index, failing in enumerate((node,), 1)]
+    report_data["issue_problems"] = [
+        "bugs/open/BUG-001-CASE-002-other/report.md: failing node is already registered"]
     text = render_summary(report_data)
-    human = text.split("### Structured evidence summary")[0]
-    assert "Failed case count: 2. Current-run issue record count: 2." in human
-    assert "(bugs/open/first.md)" in human and "(bugs/open/second.md)" in human
+    human = text
+    assert "Failed case count: 2. Current-run issue record count: 1." in human
+    assert "(bugs/open/BUG-001-CASE-001-failure/report.md)" in human
+    assert "BUG / CASE" in human and "001 / 001" in human
+    assert "sharing a BUG number is not a root-cause" in human
+    assert "Failing-node case report diagnostics (triage/final remain closed)" in human
     assert human.count("identical assertion text") == 2
     assert "Not a phase diagnostic" not in human
     assert "Unattributed failing cases" in human and "-other" in human
@@ -103,15 +109,16 @@ def test_diagnostics_and_contracts_cannot_inject_markdown_html_or_markers(report
     payload = '\n</details><script>alert("x")</script>\n```\n# injected\n| a | b |\n' + SUMMARY_START
     node, case = report_data["case_details"].popitem()
     report_data["case_details"][node + payload] = case
+    report_data["scenarios"]["S1"]["nodeids"] = [node + payload]
     case["phases"]["call"].update(outcome="failed", failure=payload)
     report_data["contracts"]["scenarios"]["S1"]["expected"] = payload
     text = render_summary(report_data)
-    human = text.split("### Structured evidence summary")[0]
+    human = text
     assert "<script>" not in human and "\n# injected" not in human
     assert "&lt;script&gt;" in human and "&#96;&#96;&#96;" in human
     assert "&#124;" in human
     assert text.count(SUMMARY_START) == text.count(SUMMARY_END) == 1
-    assert json.loads(re.search(r"```json\n(.*?)\n```", text, re.S)[1]) == report_data
+    assert json.loads(machine_summary(report_data)) == report_data
 
 
 @pytest.mark.parametrize("path,workspace,expected", [
@@ -120,7 +127,6 @@ def test_diagnostics_and_contracts_cannot_inject_markdown_html_or_markers(report
     ("inputs/spec x.md#section(1)", True, "../../inputs/spec%20x.md#section%281%29"),
     ("docs/bugs/open/a.md", False, "bugs/open/a.md"),
     ('https://example.org/spec?q="x"&n=(1)#a', True, 'https://example.org/spec?q=%22x%22&n=%281%29#a'),
-    ("javascript:alert(1)", False, "../javascript%3Aalert%281%29"),
 ])
 def test_links_are_relative_to_report_and_special_characters_are_encoded(report_data, path, workspace, expected):
     """Local results, absolute artifacts, sources and URLs use safe report-relative targets."""
@@ -130,13 +136,20 @@ def test_links_are_relative_to_report_and_special_characters_are_encoded(report_
         assert unquote(expected) == "../" + path
 
 
+@pytest.mark.parametrize("path", ["javascript:alert(1)", "file:///etc/passwd", "../../outside",
+                                  "//example.org", "https://[", "a\\b", "a\nb"])
+def test_unusable_or_unsafe_sources_remain_nonclickable(report_data, path):
+    """Open requirements may lack a checked source; do not convert arbitrary input into a target."""
+    assert "](" not in report_link(report_data, path, workspace=True)
+
+
 def test_missing_metadata_and_blocking_text_do_not_create_proof_claims(report_data):
     """No test-name or error-string heuristic upgrades templates, oracles or completion."""
     case = next(iter(report_data["case_details"].values()))
     case.pop("declared_native_seed")
     case["phases"] = {"setup": {"outcome": "failed", "failure": 'pytest.fail("blocked template")'}}
     case["native_duts"] = []
-    text = render_summary(report_data).split("### Structured evidence summary")[0]
+    text = render_summary(report_data)
     assert "| call | not recorded |" in text and "| teardown | not recorded |" in text
     assert "declared_native_seed: not recorded" in text
     assert "blocked template" in text
@@ -152,23 +165,27 @@ def test_waveforms_and_setup_teardown_failures_retain_case_identity(report_data)
     case["phases"]["teardown"].update(outcome="failed", failure="original teardown mismatch")
     case["waveforms"] = [{"path": "results/synthetic/waves/a (b)|#.fst", "native_dut": identity}]
     case["waveform_errors"] = ["capture warning <unsafe>"]
-    human = render_summary(report_data).split("### Structured evidence summary")[0]
+    human = render_summary(report_data)
     assert "original setup mismatch" in human and "original teardown mismatch" in human
     assert "(../results/synthetic/waves/a%20%28b%29%7C%23.fst)" in human
     assert "capture warning &lt;unsafe&gt;" in human
     assert "links do not prove analysis or continued file availability" in human
+    case["phases"]["call"].update(outcome="failed", failure="original call mismatch")
+    assert render_summary(json.loads(machine_summary(report_data))) == render_summary(report_data)
 
 
 def test_selftest_without_scenario_does_not_acquire_planned_obligations(report_data):
     """Infrastructure selftests or unknown tags cannot borrow another case's planned oracle."""
     case = next(iter(report_data["case_details"].values()))
     case.update(selftest=True, scenarios=[])
-    human = render_summary(report_data).split("### Structured evidence summary")[0]
-    assert "selftest: true" in human and "No scenario tags recorded" in human
-    assert "Candidate interface contract" not in human
+    report_data["scenarios"]["S1"]["nodeids"] = []
+    human = render_summary(report_data)
+    assert "selftest: true" in human and "scenario tags: —" in human
+    assert "No matching call-phase candidates recorded" in human
     case["scenarios"] = ["selftest-only"]
-    human = render_summary(report_data).split("### Structured evidence summary")[0]
-    assert "No maintained scenario contract; no obligation inferred" in human
+    human = render_summary(report_data)
+    assert "scenario tags: selftest-only" in human
+    assert "No matching call-phase candidates recorded" in human
 
 
 def test_traceability_keeps_unexecuted_and_excluded_scenarios_visible(report_data):
@@ -188,7 +205,7 @@ def test_traceability_keeps_unexecuted_and_excluded_scenarios_visible(report_dat
     assert "Unresolved boundary &#124; no run &lt;yet&gt;" in human
     assert "not requirement verdicts" in human and "not proof of native execution" in human
     assert report_data == source
-    assert json.loads(re.search(r"```json\n(.*?)\n```", text, re.S)[1]) == source
+    assert json.loads(machine_summary(report_data)) == source
     assert before["status"] == report_data["status"] == "INCOMPLETE"
 
 
@@ -212,18 +229,23 @@ def test_traceability_preserves_many_to_many_case_links_without_adding_credit(re
     text = render_summary(report_data)
     human = text.split("### Scenario-to-case traceability\n", 1)[1].split("### Bug / issue records", 1)[0]
     assert "| S1 |" in human and "| S2 |" in human
-    assert human.count("other::parameter") == 2
-    assert "&quot;FAIL&quot;: 1" in human and "rows can share nodeids" in human
+    assert human.count("[C2](#case-2)") == 2
+    assert text.count('id="case-2"') == text.count("other::parameter") == 1
+    assert "FAIL: 1" in human and "rows can share nodeids" in human
     assert report_data["case_counts"]["functional"]["total"] == 2
     assert report_data["status"] == "FAIL"
 
 
-def test_guide_contains_the_complete_current_generated_example():
-    """The normative example includes all human views and exactly the canonical JSON block."""
+def test_guide_contains_the_complete_current_generated_example(report_data):
+    """Check the normative Markdown example against known synthetic inputs, without embedded JSON."""
     guide = Path(__file__).parents[2] / "src/toffee_ut/Guide_Doc/ut-results.md"
     example = guide.read_text().split(SUMMARY_START, 1)[1].split(SUMMARY_END, 1)[0]
-    data = json.loads(re.search(r"```json\n(.*?)\n```", example, re.S)[1])
-    assert SUMMARY_START + example + SUMMARY_END == render_summary(data)
+    capture = {"unit": "unicode_characters", "retention": "head",
+               "limits": {"section_chars": 6000, "phase_chars": 12000, "sections": 12},
+               "sections": [{"name": "Captured stdout call", "text": "runtime note\n", "original_chars": 13,
+                             "retained_chars": 13, "truncated": False}], "omitted_sections": 0, "omitted_chars": 0}
+    next(iter(report_data["case_details"].values()))["phases"]["call"]["captured_diagnostics"] = capture
+    assert SUMMARY_START + example + SUMMARY_END == render_summary(report_data)
 
 
 def test_runtime_captured_diagnostics_remain_literal_text_not_comparison_proof(report_data):
@@ -237,20 +259,39 @@ def test_runtime_captured_diagnostics_remain_literal_text_not_comparison_proof(r
     next(iter(report_data["case_details"].values()))["phases"]["call"]["captured_diagnostics"] = capture
     before = deepcopy(report_data)
     text = render_summary(report_data)
-    human = text.split("### Structured evidence summary")[0]
+    human = text
     assert "runtime captured diagnostics, not independent proof" in human
     assert "Captured stdout call" in human and "&lt;script&gt;" in human and "&#96;&#96;&#96;" in human
     assert "<script>" not in human and text.count(SUMMARY_START) == text.count(SUMMARY_END) == 1
     assert "\n# not a heading" not in human and "&#35; not a heading" in human
-    assert "original_chars" in human and "retained_chars" in human and "truncated" in human
+    assert f"retained/original chars: {len(payload)}/{len(payload) + 10}" in human and "truncated at capture: true" in human
     assert "omitted_sections" in human and "omitted_chars" in human
     assert "not parsed into comparisons, completion or effective seed evidence" in human
     assert report_data == before and render_summary(report_data) == text
-    assert json.loads(re.search(r"```json\n(.*?)\n```", text, re.S)[1]) == before
+    assert json.loads(machine_summary(report_data)) == before
 
 
 def test_case_without_capture_does_not_gain_runtime_diagnostic_claims(report_data):
     """Optional absence neither breaks older cases nor implies empty output or functional checking."""
-    human = render_summary(report_data).split("### Structured evidence summary")[0]
+    human = render_summary(report_data)
     assert "**call — runtime captured diagnostics" not in human
     assert "effective native seed: not proved" in human and "Implementation status" in human
+
+
+def test_many_zero_points_and_long_diagnostics_are_indexed_not_inlined(report_data):
+    """README size follows cases/metrics, not native bit width or retained diagnostic length."""
+    rows = [{"line": 9, "source": "Block.sv", "point": f"wire_bit_{bit}", "count": 0} for bit in range(8192)]
+    report_data["native_coverage"]["toggle"].update(state="collected", found=8193, hit=1,
+                                                   coverage=100/8193, uncovered=rows)
+    report_data["native_coverage"]["artifacts"] = ["/work/ut_project/results/synthetic/native/coverage.dat"]
+    case = next(iter(report_data["case_details"].values()))
+    case["phases"]["call"].update(outcome="failed", failure="x" * 5000 + "omitted middle" + "x" * 5000 + "diagnostic tail")
+    text = render_summary(report_data)
+    assert "| toggle | collected | 1 / 8193 | 8192 | 0.01% |" in text
+    assert "(../results/synthetic/native/coverage.dat)" in text
+    assert "(see cases.json)" in text and "(../results/synthetic/cases.json)" in text
+    assert "diagnostic tail" in text
+    for raw in ("omitted middle", "wire_bit_", '"case_details"', "```json"):
+        assert raw not in text
+    machine = json.loads(machine_summary(report_data))
+    assert machine == report_data and len(text.encode()) < len(machine_summary(report_data)) // 20

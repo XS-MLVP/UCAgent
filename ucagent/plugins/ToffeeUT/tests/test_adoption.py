@@ -43,7 +43,7 @@ def test_adoption_accepts_unregistered_project_and_has_no_execution_tools(tmp_pa
     assert len(result.cfg.stage) == 3 and not (root / "workspace.json").exists()
     assert not (root / "docs").exists() and original.read_text().startswith("# Existing")
     assert result.template_context["ADOPTION_REPORT"] == "ut_project/docs/reviews/Block-adoption.md"
-    assert len(stage_catalog()) == 39
+    assert stage_catalog()["functional_specification_review"]["parent"] == "functional_source_review"
     require_writable(str(tmp_path), result.cfg, [root / "docs/reviews/Block-adoption.md"])
     with pytest.raises(ValueError):
         require_writable(str(tmp_path), result.cfg, [original])
@@ -77,14 +77,15 @@ def test_adoption_accepts_unregistered_project_and_has_no_execution_tools(tmp_pa
 @pytest.mark.parametrize("chosen,phases", [
     (["env_fixture_implementation", "evaluate_env_fixture"], ["environment_impl", "env_selftest"]),
     (["implemente_function_checks_in_batch"], ["coverage_checks"]),
+    (["functional_specification_review"], ["checkpoints"]),
 ])
 def test_explicit_child_selection_does_not_run_parent_acceptance_or_siblings(tmp_path, monkeypatch, skills, chosen, phases):
     """Any task-selected child remains independent; omitted stages are skipped, not completed."""
     result = prepare(tmp_path, monkeypatch, **{
         "skill.use_skill": skills, "runtime_options.ut_task": "Repair monitor sampling",
         "runtime_options.ut_task_stages": list(reversed(chosen))})
-    assert len(result.cfg.stage) == 20
-    assert len(stage_catalog([row.as_dict() for row in result.cfg.stage])) == 39
+    assert len(result.cfg.stage) == 21
+    assert list(stage_catalog([row.as_dict() for row in result.cfg.stage])) == list(stage_catalog())
     resources = prepare_resources(result)
     try:
         registry = {checker.__name__: checker for checker in get_plugin().checkers}
@@ -105,9 +106,9 @@ def test_task_can_select_late_stage_without_a_skip_whitelist(tmp_path, monkeypat
     result = prepare(tmp_path, monkeypatch, **{
         "runtime_options.ut_task": "Review an existing delivery",
         "runtime_options.ut_task_stages": ["record_and_report_bugs"]})
-    assert not result.cfg.stage[-1].skip
-    assert result.cfg.stage[-1].checker[0].args.phase == "final"
-    assert all(row.skip for row in result.cfg.stage[:-1])
+    active = [row for row in result.cfg.stage if not row.skip]
+    assert [row.name for row in active] == ['record_and_report_bugs']
+    assert active[0].checker[0].args.phase == "final"
 
 
 def test_parent_selection_respects_disabled_optional_children(tmp_path, monkeypatch):

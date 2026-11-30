@@ -1,13 +1,37 @@
-"""Deterministic input discovery and non-destructive ucv4xs-style scaffolding."""
+"""Toffee project integration and non-destructive UT-specific input registration."""
 
 import json
-import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from .layout import project_layout
-from .paths import digest, local_path
+from .paths import digest, local_path, write_json
+
+
+def toffee_project_api():
+    """Require the public project interface instead of substituting a private scaffold or check."""
+    try:
+        from toffee.project import check_project, init_project
+    except ImportError as error:
+        raise ValueError('当前 Toffee 不提供工程 check/init；请操作者安装带 toffee.project 公开接口的 uc-toffee。') from error
+    return check_project, init_project
+
+
+def check_layout(root):
+    """Run Toffee's no-import structural check and report the actual diagnostics."""
+    check, _ = toffee_project_api()
+    report = check(root)
+    if not report.ok:
+        raise ValueError('Toffee 工程检查未通过：' + '; '.join(str(item) for item in report.diagnostics[:8]))
+    return report
+
+
+def has_layout(root):
+    """Distinguish existing source/configuration from inputs staged for a new project."""
+    return any((root / name).exists() or (root / name).is_symlink() for name in
+               ('workspace.json', 'toffee.toml', 'testbenches', 'env', 'env.py', 'tests', 'conftest.py', 'pytest.ini'))
 
 
 def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dirs=None, mode="auto"):
@@ -16,6 +40,18 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
     layout = project_layout(root, dut, project)
     if mode not in {"auto", "provided", "derive"}:
         raise ValueError("document mode must be auto, provided or derive")
+    inventory = local_path(root, (Path(project) / 'results/input_inventory.json').as_posix())
+    if inventory.is_file():
+        saved = json.loads(inventory.read_text())
+        if saved.get('dut') != dut or saved.get('project') != project:
+            raise ValueError('现有 input_inventory.json 不属于所选 DUT/工程；不要覆盖或移动原登记。')
+        if documents is None:
+            documents = saved.get('document_paths', list(saved['documents']) or None)
+        if rtl_dirs is None:
+            rtl_dirs = saved.get('rtl_paths', list(saved['rtl']) or None)
+    # Keep explicitly registered selectors relative; discovered defaults remain
+    # discoverable until the first real inventory is written.
+    registered = {key: paths for key, paths in (('document_paths', documents), ('rtl_paths', rtl_dirs)) if paths is not None}
     if documents is None:
         candidates = [f"{dut}/README.md", f"{dut}_Doc", "inputs/docs",
                       *[(Path(project) / path).as_posix() for path in layout["design_specs"]]]
@@ -49,18 +85,33 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
             raise FileNotFoundError(f"Explicit RTL input not found: {value}")
     if mode == "provided" and not found:
         raise ValueError("provided mode requires at least one nonempty document")
-    return {"dut": dut, "project": project, "testbench": layout["testbench"],
+    return {"dut": dut, "project": project, "testbench": layout["testbench"], "bench": layout['bench'],
             "document_mode": "provided" if (mode == "provided" or mode == "auto" and found) else "derive",
             "documents": found, "rtl": sources,
             "environment": layout["environment"], "tests": layout["tests"],
-            "design_spec": layout["design_spec"], "verification_spec": layout["verification_spec"]}
+            "design_spec": layout["design_spec"], "verification_spec": layout["verification_spec"], **registered}
+
+
+def save_inventory(path, inventory):
+    """Preserve unchanged registration bytes so inspection does not stale signed runs."""
+    if path.is_file():
+        previous = json.loads(path.read_text())
+        if all(key in inventory and inventory[key] == value for key, value in previous.items()):
+            return
+    write_json(path, inventory)
 
 
 def scaffold(workspace, dut, project="ut_project", native_package=None, *, authorize=lambda paths: None):
-    """Create only missing project files; preserve existing code, fixtures and metadata."""
+    """Use Toffee's init for a new layout; add only UT contracts to an existing layout."""
     root = Path(workspace).resolve()
     layout = project_layout(root, dut, project)
     target = layout["root"]
+    if target.resolve() != target:
+        raise ValueError('Choose the original project path, not a symbolic link')
+    check, init = toffee_project_api()
+    established = has_layout(target)
+    if established:
+        check_layout(target)
     package_parts = [target.name]
     parent = target.parent
     while (parent / "__init__.py").is_file():
@@ -70,12 +121,11 @@ def scaffold(workspace, dut, project="ut_project", native_package=None, *, autho
     template_root = Path(__file__).parent / "templates/project"
     renderer = Environment(loader=FileSystemLoader(template_root), undefined=StrictUndefined,
                            keep_trailing_newline=True, autoescape=False)
-    context = {"DUT": dut, "TB": layout["testbench"], "PACKAGE": package,
-               "EXPORT_NAME": layout["export_name"], "IMPORT_ROOT": os.path.relpath(parent, target)}
+    context = {"DUT": dut, "TESTS": ' '.join(layout['tests'])}
     created, preserved = [], []
     pending = {}
-    # A registered suite already owns its fixtures and tests. Adoption must not
-    # insert a failing placeholder or a second env.py beside a real env package.
+    # Toffee owns the verification source tree. These are UT contracts and
+    # runner settings only; no alternative Python scaffold is rendered here.
     for source in sorted(template_root.rglob("*")):
         if not source.is_file() or source.suffix != ".j2":
             continue
@@ -83,30 +133,24 @@ def scaffold(workspace, dut, project="ut_project", native_package=None, *, autho
         rendered_name = renderer.from_string(relative[:-3]).render(context)
         if layout["registered"]:
             continue
-        if rendered_name.endswith("/env.py") and (target / rendered_name[:-3]).is_dir():
-            continue
-        if rendered_name.endswith("/tests/test_contract.py") and any((target / f"testbenches/{layout['testbench']}/tests").rglob("test_*.py")):
-            continue
         destination = local_path(root, (Path(project) / rendered_name).as_posix())
         if destination.exists() or destination.is_symlink():
             preserved.append(destination.relative_to(root).as_posix())
             continue
         pending[destination] = renderer.get_template(relative).render(context)
-    if pending and not all(part.isidentifier() for part in package_parts):
-        raise ValueError("New project package directories must be Python identifiers")
     metadata = target / "workspace.json"
     if layout["registered"]:
         preserved.extend((path.relative_to(root).as_posix() for path in
                           (metadata, target / "ucv.json", target / "conftest.py", target / "pytest.ini") if path.exists()))
     elif not metadata.exists():
         environment = layout["environment"]
-        if (target / f"testbenches/{layout['testbench']}/env").is_dir():
-            environment = f"testbenches/{layout['testbench']}/env/__init__.py"
+        if (target / layout['bench'] / 'env').is_dir():
+            environment = (Path(layout['bench']) / 'env/__init__.py').as_posix()
         pending[metadata] = json.dumps({"schema": 2, "fixtures": "conftest.py", "duts": {dut: {
             "testbench": layout["testbench"], "environment": environment,
             "tests": layout["tests"], "design_spec": layout["design_spec"],
             "verification_spec": layout["verification_spec"]}}}, indent=2) + "\n"
-    if native_package is None and (root / dut / "__init__.py").is_file():
+    if not established and native_package is None and (root / dut / "__init__.py").is_file():
         native_package = dut
     link = local_path(root, (Path(project) / "dut" / dut).as_posix())
     native = None
@@ -117,7 +161,26 @@ def scaffold(workspace, dut, project="ut_project", native_package=None, *, autho
         if (link.exists() or link.is_symlink()) and link.resolve() != native.resolve():
             raise ValueError("The requested native package conflicts with the existing project DUT; nothing was replaced")
     new_link = native is not None and not link.exists() and not link.is_symlink()
-    authorize([*pending, *([link] if new_link else [])])
+    folders = []
+    if not established:
+        # Stage only the Toffee-owned skeleton to obtain its actual write set.
+        # No adopted sources or DUT bytes are copied into this temporary area.
+        with TemporaryDirectory(prefix='toffee-ut-init-') as scratch:
+            skeleton = init(scratch).root
+            if not check(skeleton).ok:
+                raise ValueError('Toffee init 生成的布局未通过 Toffee check；未修改工程。')
+            for source in sorted(skeleton.rglob('*')):
+                dest = local_path(target, source.relative_to(skeleton).as_posix())
+                if dest.exists() or dest.is_symlink():
+                    raise ValueError(f'保留现有文件：Toffee 骨架路径已被占用 {dest}')
+                if source.is_dir():
+                    folders.append(dest)
+                else:
+                    pending[dest] = source.read_text(encoding='utf-8')
+    authorize([*folders, *pending, *([link] if new_link else [])])
+    for folder in folders:
+        folder.mkdir(parents=True, exist_ok=False)
+        created.append(folder.relative_to(root).as_posix())
     for destination, contents in pending.items():
         destination.parent.mkdir(parents=True, exist_ok=True)
         with destination.open("x") as stream:
@@ -127,6 +190,7 @@ def scaffold(workspace, dut, project="ut_project", native_package=None, *, autho
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(native, target_is_directory=True)
         created.append(link.relative_to(root).as_posix())
+    check_layout(target)
     return {"project": project, "package": package, "created": created, "preserved": preserved,
             "adopted": layout["registered"], "testbench": layout["testbench"],
             "design_spec": layout["design_spec"], "verification_spec": layout["verification_spec"],

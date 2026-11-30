@@ -1,88 +1,41 @@
 
 # ToffeeUT
 
-独立的 UCAgent UT 插件，使用当前环境中的 `uc-toffee`，输出采用 ucv4xs 的工程结构。
-默认工作流指针已切换到 `toffee-ut:ut`；旧 UnitTest 和 DesignWithPPA 保留为 Legacy
-可选工作流，需要独立的 Toffee 1.x 环境。这里的 `env/agent` 指 DUT 事务环境，
-不是 LLM 子 Agent。
+一个 DUT 对应一个长期验证工程。规格、环境和用例就在工程里维护；复核和试修用的是同一工程、同一 CASE，不需要手工准备复跑目录或候选目录。
 
-## 安装
+## 开始验证
 
-默认的 `requirements.txt` 已使用 Toffee 2，因此仓库默认环境可以直接加载本插件。
-
-如需与 Legacy UnitTest 环境并存的独立插件 venv，可在仓库根运行：
+使用能导入 `toffee.project.check_project` 和 `init_project` 的 `uc-toffee`，与 Legacy Toffee 1.x 分开安装。`uc-toffee 2.3.0` 没有这两个接口；安装和验证方式见[开发和运行契约](docs/development.md#安装边界)。实际编译需要 Picker 和 Verilator。
 
 ```bash
-python3 ucagent/plugins/ToffeeUT/scripts/setup_env.py
-source ucagent/plugins/ToffeeUT/.venv/bin/activate
-python -m ucagent --validate-plugin ./ucagent/plugins/ToffeeUT
-```
-
-脚本把当前 UCAgent 源码加入此 venv，不改核心依赖文件、不升级 ucv4xs 的环境。
-不要在这个环境再执行普通的 `pip install UCAgent`，它会带入同样占用 `toffee`
-导入名的 Legacy 依赖。
-
-## 使用自己的 opencode 终端
-
-工作区应包含自己的 RTL/资料，若已有 Picker DUT 包，可放在 `<workspace>/<DUT>/`。
-启动时不自动编译 RTL，不调用任何示例 DUT：
-
-```bash
-python -m ucagent /abs/workspace MyDUT \
+python -m ucagent /abs/workspace MyDUT --output ut_project \
   --plugin ./ucagent/plugins/ToffeeUT --plugin-workflow toffee-ut:ut \
-  --mcp-server-no-file-tools --mcp-server-port 5000 -hm --tui
+  --agent-mode single --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --loop
 ```
 
-这条命令只启动阶段与工具服务，不启动模型回合。在任务工作区的另一个终端启动你
-自己的 opencode；将 MCP 地址接到 `http://127.0.0.1:5000/mcp`，用 `/models` 选择
-你已配置的模型。插件不指定模型，也不生成或改写你的 opencode 配置。完整接入示例
-及可选自动调用方式见 [开发和运行契约](docs/development.md)。
+首次可通过 `--config` 登记 `runtime_options.ut_documents` 和 `ut_rtl_dirs`（工作区相对路径）；已有原生 DUT 也可登记 `ut_dut_package`，或使用 `BuildToffeeDUT` 为真实 RTL 建包。新工程由 Toffee 初始化 `env/`、`tests/`、`dut/` 和 `toffee.toml`；ToffeeUT 创建验证规格模板和证据入口，不生成替身或占位 Python 用例。
 
-默认工程位于工作区 `ut_project/`。在已有 ucv4xs 工程内工作时，显式使用
-`--output <工程相对路径>`，保留其 `workspace.json`、`ucv.json`、包名及 fixtures。
-工程本身就是 workspace 时可用 `--output .`；若原生包/RTL 链接位于仓库缓存，
-workspace 应选仓库根，确保链接仍在工作区范围内。不复制平行工程，不在同一任务
-同时运行另一个 UCAgent 实例。
+## 继续已有工程
 
-## 按本次任务接入
+用相同 workspace、DUT 和 `--output` 重新打开。工程就是工作区时用 `--output .`。已有 `testbenches/<DUT>/` 工程先核验再沿用，不搬目录、不重写可以复用的规格和测试。只接手部分工作时，可用 `toffee-ut:adopt` 盘点，或在 `ut` 用 `ut_task` 和 `ut_task_stages` 指定范围。
 
-已有项目首次交接可选 `--plugin-workflow toffee-ut:adopt`。该流程只读相关成果，
-生成本次任务的阶段与复验建议，交用户确认；不要求先完成全部旧阶段或取得全量 PASS。
-主流程仍是 `toffee-ut:ut`，默认保留完整配置范围，也可用 `ut_task` 与
-`ut_task_stages` 明确只执行本次选定的父阶段或子阶段。
+已有问题时，在相同启动命令中**只换工作流和 CASE 选择**：
 
-接入不会自动切换流程或迁移阶段进度。切换前应保存需要的旧进度，再显式不加载另一
-流程的历史；配置和启动示例见[按任务接入与选择阶段](docs/development.md#按任务接入与选择阶段)。
+| 入口 | 操作者提供 | 工作内容 |
+|---|---|---|
+| `toffee-ut:review` | `--override "runtime_options.ut_review_cases=['BUG-001-CASE-001']"` | 核对原运行、精确用例、种子和首错；有已验收的复现就复用，不改 RTL。 |
+| `toffee-ut:fix` | 同一 CASE 选择，另加 `--override runtime_options.ut_authorize_fix=True` | 已确认是同一 RTL 失败且原构建配方可核验时，只改候选、实际重编、复验原例。 |
 
-## 文档分流
+选多个 CASE 时，用 `--config` 提供 `runtime_options.ut_review_cases` 的 YAML 列表，每例各自复核和交付。`fix` 不重走 UT，不重跑已经验收的原版，也不关闭缺陷。若一开始就希望在同一次 UT 中处理失败，可显式设置 `ut_case_followup: reproduce` 或 `fix`；默认 `none`。旧 `bug_review` / `prepare-review` 用于独立调试，不是前置步骤。
 
-`runtime_options.ut_document_mode` 为 `auto`（默认）、`provided` 或 `derive`。
-auto 根据非空资料选择“复核已有规格”或“从源码补建候选规格”的处理方式；两种
-输入都保留原工作流的 20 个独立顶层阶段及子阶段；模型、Mock、人工复核按明确的配置
-启用，原生行覆盖默认启用，不会因资料分流合并其他阶段。
-有文件不代表规格可信，RTL 推断不能自动升级为独立 oracle。
+## 去哪里看结果
 
-可用 `--config /abs/project.yaml` 覆盖：
+| 路径（相对工程） | 内容 |
+|---|---|
+| `docs/spec/design/`、`docs/spec/verification/` | 长期维护的设计依据和验证规格。 |
+| `docs/README.md`、`docs/delivery-summary.json` | 人读总览与独立机器摘要。 |
+| `docs/bugs/open/BUG-…-CASE-…-症状/report.md` | 一例一目录，既是在册问题，也可直接打包给设计。`report.md` 保留 UT 初判；同目录有本例原日志和原波形（如有），复核、试修验收后才追加各自的记录。 |
 
-```yaml
-runtime_options:
-  ut_document_mode: provided
-  ut_documents: [inputs/spec.md]
-  ut_rtl_dirs: [rtl]
-  ut_dut_package: MyDUT
-  ut_workers: 1
-  ut_timeout: 1200
-```
+`latest` 更新不改变历史 CASE 的来源。清除已验收步骤的临时副本不影响上述交付；不要清除签名运行、构建原件或工程验收记录。旧散档和旧交付包原样保留，不自动迁移。移动工作区后旧报告仍可读，但不能把旧绝对路径或一轮新构建当成原版复现。候选仅定向通过，不是全量回归通过。
 
-显式指定的资料路径必须存在；路径相对于 workspace。没有文档不阻止分析，但
-未确认依据和未验证范围不得算作 PASS。
-
-## 自动化与方法的边界
-
-- `UTProject` / `toffee-ut`：资料盘点、按需建目录、检查文档/实现、汇总报告。
-- `RunToffee`：使用当前 venv 执行真实测试，保留精确 nodeid、完整阶段判定和产物。
-- Skill：保留 10 个独立问题方法、3 个导航／项目入口，以及 P01–P12 速查卡和 4 篇待审参考；按问题读取，不承担生成、执行或计数。
-- 禁用 Skill 不改变阶段任务、工具和验收标准。
-
-方法入口见 [问题索引](src/toffee_ut/Guide_Doc/ut-methods.md)，详细规范见 [开发和运行契约](docs/development.md)。插件本身的回归为
-`python -m pytest -q ucagent/plugins/ToffeeUT/tests`；不运行 Adder 或额外仿真示例。
+上述命令直接打开指定工程；不依赖 Global 自动复制执行目录。工具、权限、入口及开发回归见[开发和运行契约](docs/development.md)。

@@ -1,6 +1,7 @@
 uc-toffee[runner]
-wavekit
+pywellen>=0.25.7,<0.26
 PyYAML>=6,<7
 packaging>=24,<27
 pydantic>=2.7,<3
 Jinja2>=3.1.6,<4
+markdown-it-py>=3,<5

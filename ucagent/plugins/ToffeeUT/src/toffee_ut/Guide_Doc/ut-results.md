@@ -3,8 +3,9 @@
 
 ## 使用真实结果
 
-调用 `RunToffee()` 执行当前 DUT 的声明测试及 shared 自检。定向调用可传 targets、
-keyword 或 markers；交付前空选择再跑一轮。源码、规格或构建改变后重跑，不沿用历史绿灯。
+`RunToffee()` 执行当前 DUT 的声明测试及 shared 自检。定向调用可传 targets、keyword 或
+markers。交付核对当前有效的完整选择；已有符合条件的签名原件直接复用。源码、规格或构建
+改变后按影响复验，不沿用历史绿灯，不为重写报告而运行 DUT。
 
 每次结果保存在新的 `results/<run-id>/`：cases.json 保留精确 nodeid 和 setup/call/
 teardown，manifest.json 列真实覆盖产物，stdout.log/stderr.log 留下执行诊断。JUnit
@@ -31,83 +32,177 @@ stderr/log 原始文本，顺序和重复段不变；不是新检查接口，不
 真实断言失败和清理错误仍优先成为 FAIL/ERROR。不可观察或未运行的范围留在规格中，
 不制造一个 UNCERTAIN 用例代替验证。
 
-## 失败归因
+## 在 `docs/bugs/open/` 写给接手者的缺陷报告
 
-先保存失败，再沿“实际执行 → 合法激励 → 正确采样/完成 → 实际比较 → 独立 oracle
-→ DUT 合同”反查。用邻近合法控制和单一变量实验排除其他解释。改时序后变绿只证明
-相关性，不能直接确认根因。真实合法输入下的设计失败保留 FAIL，不放宽断言。
+从当前签名运行的失败清单逐个核对，保留参数化后完整的 nodeid 和实际阶段。接手者只读
+Markdown 正文就应能了解复现条件、指出首错、决定谁做什么。提交时附 `kind: issue` YAML
+绑定证据，正式 `report.md` 不含机器关联块。一句“详见日志”、一张汇总表或一大段 YAML 都不能代替分析。
 
-问题归 `docs/bugs/open/`；复验完成后保留原文并移到 closed，不删除原始运行。分类为
-rtl、verification、unconfirmed、out-of-domain 或 ruled-out；证据不足使用 unconfirmed。
-rtl 分类还须给出 `requirement`，指向已确认要求；setup/teardown 错误不能分类成 rtl。
-closed 的历史记录不能替代当前失败的 open 处置。验证设施错误必须修复后再交付。
-`rtl` 分类必须按 `Guide_Doc/ut-waveform.md` 为每个失败节点引用真实 `WaveInfo`
-观察及事件级根因分析；缺少证据时保持原始 FAIL，记录缺失与下一实验，不能直接写
-`rtl` 或降级结论来冒充已经完成根因任务。
-静态候选另在 `docs/reviews/<DUT>-static-review.md` 逐项复核，未确认候选在交付范围
-中披露，不得因测试全绿而悄然消失。
+正式 CASE 报告以 `docs/bugs/issue-template.md` 为版式标准：一个文题、四项题录（项目/版本、主题、依据、报告状态）、十三个编号章节。沿用 KMH-V2 的概述、字段摘要、架构、正常语义、RTL、触发、意图边界、影响、根因、修复与对比的顺序，最后列结论和参考。保留摘要七行原名和次序；适用性受限时写明原因，不删节、改名或将正文折叠到验证附录。第 11 节把修前实测、修后预期与修后实测分列。第 13 节由工具添加本例日志和原波形的链接（有才附）。正文的本地链接只指向本目录内实际交付的文件；工程里的规格、源码和签名原件用路径或编号引用，不写跨目录链接。
 
-## 完整问题记录示例
+**从设计人员的第一步写起。** 对 DUT 功能失败，先给出模块/实例、输入端口及配置、事件的有效条件、预期与实测的输出。贴出受验 RTL 中决定这个结果的几行（工程相对路径和行号，标清当前实现或候选修法），用本笔具体数值解释判断为何走错。用带单位的波形时间区分组合误判、寄存器采样与顶层后果；列一次层次前缀，数组索引、lane、packed 字段写全。没有 ready 的事件口不能写成握手；接口激励不证明片外/上层事务也实际发生。黑盒、信号没有导出或仿真前失败时，交代证据止于哪里，不强行编造内部代码。复跑命令、nodeid、日志放在硬件经过之后。
+
+| 正文要回答的问题 | 写到什么程度 |
+|---|---|
+| 怎样复现这个节点？ | 给出 run、构建/配置原件、精确选择、有关种子、合法前态和触发步骤。区分原始失败、实际重现和待做实验。 |
+| 为什么期望是这个值？ | 指向独立合同的具体条款/要求和适用前提；说明按什么输入、在哪个事件、怎样推出 expected。依据待确认就写缺哪条。 |
+| 第一处偏差在哪里？ | 对到具体 phase、断言/事务、采样事件、字段及 expected→observed；链接同 run 的原始诊断。多阶段报错分开写。调用未到达、值未记录或日志截断时写明，不倒推 DUT 输出。 |
+| 谁受影响，现有证据排除了什么？ | 给出已观察的用例/行为和相邻对照；区分事实、仍可能的解释、没有测到的配置/边界。没有做过对照就说没有。 |
+| 现在如何处理，怎样才可关闭？ | 保留 raw 判定，说明 open 状态和分类依据；列出验证侧可做的下一实验，以及设计/接口侧在什么条件下需提供什么。给出原节点和邻近控制的复验标准；做过才引用新 run 和结果。 |
+
+**一例一档。** 当前签名 run 的每个失败 nodeid（含参数 ID，也含设施自检失败）各自发布到 `docs/bugs/open/BUG-001-CASE-001-具体症状/report.md`；`nodeids` 只列该节点。一个节点挂多个场景仍只有一档。目录名中 BUG、CASE 编号各用至少两位十进制数字，描述非空、不带空白。编号按 DUT 工程管理，分配前查 open/closed。同一 CASE 的复现和试修留在原目录；不能改绑原 run，也不能用前一轮波形分析当前失败。
+
+疑似同源只共享 BUG 号。例如短背压和长背压分别用 `BUG-001-CASE-001-短背压后第二条重复/`、`BUG-001-CASE-002-长背压后第二条重复/`。本例的合法输入、首错、独立判据、波形或缺口和复验结果各写各的。分组不是根因裁定；根因尚不清楚时允许暂用独立 BUG 号。静态候选另在 `docs/reviews/<DUT>-static-review.md` 维护。
+
+**有根据才给修复建议。** 说明被打破的不变量、候选责任位置、为什么这一改动会改变本例首错，以及哪项观察足以推翻建议。另给一个必须保持正确的相邻输入，防止粗粒度屏蔽把用例变绿。接口合同待定或尚未区分 DUT/monitor 时，明确请谁提供哪个版本的字段定义、或做哪个最小对照；不要求猜改法。把“修前已观察 / 修后应见 / 修后实测（或未复验）”分开写。
+
+分类取 `rtl`、`verification`、`unconfirmed`、`out-of-domain` 或 `ruled-out`；没有足够
+证据时保留原失败和 `unconfirmed`，不能用分类代替根因确认。`rtl` 还须指向 confirmed
+`requirement`，按 `Guide_Doc/ut-waveform.md` 为**每个**失败节点引用同 run、同 DUT 的
+原始波形、关键事件的时间与信号取值及分析。setup/teardown 设施错误不能分类为 RTL；已知验证
+错误必须修复并复验。复验记录不改原始判定、也不自动关闭。操作者确认关闭时保留整例原件，
+将整个 CASE 目录移到 `docs/bugs/closed/`；历史 closed 不抵当前失败。
+
+## 完整提交示例：短背压后重复读到第一条
+
+以下是玩具 Queue 的**教学算例**。路径、诊断和取值是为说明写法而设，不是任何工程的
+运行证据。发布路径为 `docs/bugs/open/BUG-001-CASE-001-短背压后第二条重复/report.md`。本例只有比较器诊断，没有独立引脚观察，故保留 `unconfirmed`。
 
 ````markdown
 
-# 背压恢复后的响应顺序待确认
+# BUG-001-CASE-001 · Queue：短背压解除后，比较器把第二次出队读成了第一条
 
-## 现象与依据
+**项目/版本**：Queue 教学样例，构建见 `toy-queue`。
 
-本次第二条返回值与独立输入历史不一致。已经检查 nodeid 确实执行，仍需排除 monitor
-把两个采样沿交换的可能。当前不能宣称 RTL 缺陷已确认。
+**主题**：短背压后第二笔比较得到第一笔数据。
+
+**依据**：FIFO 接口约定及本例 call 诊断。
+
+**报告状态**：FAIL / open / unconfirmed；未修复。
+
+## 1. Bug 概述
+
+消费者应依次收到两条不同的数据，本用例在第二条报错。当前只能确认比较器看到了重复值，还不能判定是 DUT 重发还是 monitor 重采。
+
+## 2. 问题摘要
+
+| 项目 | 内容 |
+|---|---|
+| 模块 | Queue 出队端口与对应 monitor |
+| 触发条件 | 依次入队 A、B，背压一拍后连续允许出队 |
+| 直接错误 | 第二次比较期望 0x52，实际样本为 0x31 |
+| 受影响机制 | FIFO 顺序交付或采样 |
+| 最终现象 | 第二项不能验收 |
+| Bug 类型 | 未确认 |
+| 修复原则 | 先区分 DUT 重发与 monitor 重采 |
+
+## 3. 相关硬件架构
+
+Queue 接收生产者的 `in_data`，消费者在出队端握手时接收 `out_data`。monitor 应只记录交易成立的沿。
+
+## 4. 正常行为与规范依据
+
+原件在 `results/toy-queue/`，其中 `cases.json` 保留原失败，回执和 `manifest.json`
+定位测试选择、源码和构建。从空队列开始，禁止出队时按握手依次送入 A、B；保持背压一拍后，连续允许两次出队。
+中途无复位。`docs/spec/design/Queue.md` 中的 Q-ORDER 引用 `inputs/queue-interface.md#fifo`：
+只在握手沿消费，已接受项恰好按顺序返回。因此第二次有效出队的预期是输入历史里的 B，
+不是根据 DUT 的读指针猜下一个数。定向复现选择如下；尚未执行独立复跑：
+
+```text
+RunToffee(targets=["testbenches/queue/tests/test_response.py::test_resume[stall-1]"], seed=17)
+```
+
+## 5. 当前 RTL 行为
+
+无本例独立引脚观察，当前不能定位读指针或数据选择逻辑，不能将比较器的值当作引脚值。
+
+## 6. 缺陷触发过程
+
+`testbenches/queue/tests/test_response.py::test_resume[stall-1]` — **FAIL / call**。
+入队 A=0x31、B=0x52，背压一拍。cases 的该节点 call 诊断记下第一次比较 0x31 相等，
+首错是 `pop #2: expected=0x52 observed=0x31`。第二条触发断言后用例停止；后续是否
+还能读到 0x52 没有观察。验证侧先用此最短历史核对恢复后的两个握手沿。
+
+## 7. 设计意图与边界
+
+背压期间保持首条合法；在它被接受后，不能将它作为第二条再次消费。本例不覆盖长背压及复位。
+
+## 8. 故障传播与影响
+
+若端口真的重复，消费者会把 A 处理两次，B 没有在约定的第二次握手交付；当前证据只到比较器。不能由这例推断最终丢数，或断言长背压的根因相同。
+
+## 9. 根因分析
+
+DUT 重发与 monitor 重采都能解释当前日志。须对齐本例两个出队握手沿的 `out_data` 与 monitor 样本才可区分。
+
+## 10. 修复建议
+
+暂无可确认的 RTL 改动。若引脚为 A、B 而 monitor 记录 A、A，应修采样；若引脚本身为 A、A，再核对条目选择。
+
+## 11. 修复前后行为对比
+
+| 条件 | 修前实测 | 修后预期 | 修后实测 |
+|---|---|---|---|
+| 短背压 | 比较器 A、A | 两次握手交付 A、B | 未复验 |
+| 无背压 | 本记录未测 | 仍按序交付 | 未复验 |
+
+## 12. 结论
+
+保留原失败，暂不申请 RTL 修改；同组长背压 CASE 须独立复验。
+
+## 13. 参考信息
+
+运行 `toy-queue`，seed 17；精确节点见第 6 节。本轮未取得该节点的独立波形，下一步应采集该节点的出队窗口。
+
+## 机器关联
 
 ```yaml
 kind: issue
-run: results/20261110T120000Z-1234abcd
+run: results/toy-queue
 nodeids:
-  - testbenches/queue/tests/test_response.py::test_order_after_backpressure
+  - testbenches/queue/tests/test_response.py::test_resume[stall-1]
 classification: unconfirmed
-evidence: cases.json 的 call 阶段记录了第二条 payload 不符，原执行日志保留同一事务身份
-next_action: 使用独立同拍快照对照 monitor 解码，保持原失败断言并重跑同一 nodeid
+requirement: Q-ORDER
+evidence: stall-1 的 call 诊断在第二次比较首次偏离，期望 0x52，比较器读到 0x31；尚无独立引脚采样
+next_action: 验证侧对齐本节点两个出队握手与 monitor 样本，以区分重发与重采
 ```
-
-## 对照与剩余范围
-
-尚未完成采样相位对照和波形分析。当前记录只支持“真实运行失败、根因待定”；没有
-波形观察的内容不得写成已验证证据。后续实验使用新运行目录并引用原 run。
 ````
 
-需要定位时调用 `WaveInfo` 读取本次实际 DUT 的对应节点与窗口，按
-`Guide_Doc/ut-waveform.md` 保存观察和分析。不得借用另一运行/另一 DUT 的波形；
-工具读取成功不自动证明根因推理正确。
+新工程可从 `docs/bugs/issue-template.md` 起稿；已登记工程也可直接按上例维护，无需重新建骨架。
+
+首次调用 `UTProject(action="export_case", report="docs/bugs/open/BUG-001-CASE-001-短背压后第二条重复/report.md", markdown=...)`，把上例这种完整 Markdown（含 `kind: issue`）传入 `markdown`，不要先建目标目录或写 `report.md`。只传 `report` 可复核已发布的材料，不重写。给设计直接发送返回的 CASE 目录：`report.md` 链接本例 `original.log` 和原波形（如有）。波形未登记、已缺失、已采集但未分析、来自其他运行或不适用，须分别说明；不拿日志代替采样沿。机器回执只留在工程 `results/`。
+
+`UTProject(action="summary")` 在 `docs/README.md` 逐例链接在册报告，例如 `[BUG-001-CASE-001：短背压后第二条重复](bugs/open/BUG-001-CASE-001-短背压后第二条重复/report.md)`。人工说明补充范围和下一步，不需再维护一份失败清单。若任务启用了后续处理，按 `Guide_Doc/ut-bug-review.md` 使用 `ReviewUTCase` 把验收后的记录追加到本例目录。已存在的历史报告和交付不得覆盖；若工具提示归属冲突，请操作者裁定。
 
 ## 生成交付报告
 
-调用 `UTProject(action="summary")` 更新 `docs/README.md` 的生成区块，保留其他人工
-说明的原始字节；不要手写测试计数、诊断或编辑原始产物。报告给出 PASS、FAIL 或
-INCOMPLETE、完整选择与真实 run、raw/功能候选/selftest 分层计数、范围缺口、当前问题
-记录链接和可折叠的精确 case。功能候选只表示非 selftest，不能自动说明已实现或已检查。
-失败 case 数与问题记录数都不是独立根因数；不按相同报错去重，每个 case 可关联多份
-问题记录，未归因失败仍列出。issue 不增加新的必填字段。
-场景到 case 表保留全部维护场景，包括无 call 候选、deferred 和 out-of-domain 项，
-展示要求/basis、范围与理由及原始结果。一个 case 可承接多个场景，不按表行累计通过数；
-标签和已记录的 call 结果不证明实际字段比较、原生执行或完成义务。
+`docs/README.md` 是交付入口。调用 `UTProject(action="summary")` 从当前有效运行更新生成
+内容。人工说明写在生成区外，先写可交付什么、哪些条件仍未达到，再链接到对应问题与
+原件。从报告出发，`bugs/open/` 指向详细分析，`../results/` 指向同轮证据。保留工具的
+机器产物和链接；不要在正文粘贴全量 JSON、原始日志、收据或手写生成区。
 
-逐例 setup/call/teardown 和诊断来自 cases；scenario 的 stimulus/expected/oracle/
-completion 与 requirement 来源/basis 是维护的计划合同，不证明运行时到达、比较、逐 UID
-完成或 oracle 独立性。没有逐事务实际值就明确未证明，不能补造 expected/observed。
-requested seed 与 declared_native_seed 不证明原生种子实际生效，也不保证跨版本同刺激。
-构建、源码映射、runtime、选择及原始 receipt/manifest/cases 链接用于身份追溯；只有
-收据已有的 runtime 字段才是本次运行证据。报告链接相对 docs/README.md，results 使用
-`../results/`。final 检查完整自动区块，手改人读统计或诊断同样拒绝；重新调用 summary 修复。
+核对失败清单：每个失败都能按 run/nodeid 找到问题正文，反向也能回到该节点的真实阶段
+和诊断。未归因、未执行和出域的项如实列出；未归因失败不因汇总或合并而消失。失败节点
+数、问题文档数和独立根因数不是同一个数。总数区分全体、非 selftest 功能候选和 selftest；
+一个 case 可对应多个场景，不按场景行数累计通过。合同里的 stimulus/expected/oracle/
+completion、标签和 call 通过不能证明已实际比较或逐条结清；请求与声明的种子不证明原生
+种子生效。功能覆盖命中不能代替此类证明，first/last metadata 也不是完整的逐例归因。
 
-完整交付入口如下。该例是工具合成输入，非真实 DUT 结果；自动区块和 JSON 均由同一
-渲染器生成，所有路径、声明种子、计数和签名只作格式示范，不得复制成运行证据：
+例如，上述 Queue 在交付入口的人工说明可以只写：「背压恢复后的第二次出队尚不能验收。
+短背压、长背压的比较器都记到重复值。BUG-001 下 CASE-001、CASE-002 两篇报告分别记录自己的复现和首错。验证侧先核对引脚和 monitor；根因数待定。」
+
+下面是另一份**合成输入**的完整交付入口：Block 的一个用例通过，但 R1 仅有推断依据，
+所以整体验收仍是 INCOMPLETE。生成区由 `summary` 写入，不是待填写的模板。这里的路径、
+数据和签名没有证据效力，实际任务应跟随本次工具生成的链接。
 
 ````markdown
 
-# Verification report
+# Block 验证报告
 
-## 人工复核说明
+## 当前结论
 
-说明本次责任边界、关键结论的依据和未完成实验。原始日志与构建身份以生成结果为准。
+返回值用例在当前判据下通过；但输入与输出应保持一致这一规则尚未经接口负责人确认。
+验证侧需取得 R1 的独立依据后再核对该判据。当前没有失败节点，不建空的问题报告。
 
 <!-- toffee-ut-summary:start -->
 
@@ -116,107 +211,54 @@ requested seed 与 declared_native_seed 不证明原生种子实际生效，也�
 **Delivery status: INCOMPLETE**
 
 - Run: [results/synthetic](../results/synthetic)
-- Full selection: true
-- Requested seed: 17
+- Full selection: true; requested seed: 17
+- Full machine evidence: [delivery-summary.json](delivery-summary.json)
 
-Counts are exact pytest nodeids, not requirements, iterations, transactions or RTL defects. Non-selftest means functional-candidate selection, not proof of implementation or checking. Committed artifacts, exit code 0 and coverage hits are not hardware PASS.
+Counts are exact pytest nodeids. Non-selftest means functional-candidate selection, not proof of implementation or checking. Exit code 0 and coverage hits are not hardware PASS.
 
 | Case population | Total | Raw outcomes |
 |---|---:|---|
-| all | 1 | {&quot;PASS&quot;: 1} |
-| functional | 1 | {&quot;PASS&quot;: 1} |
-| selftest | 0 | {} |
+| all | 1 | PASS: 1 |
+| functional | 1 | PASS: 1 |
+| selftest | 0 | — |
 
 ### Scope and evidence gaps
 
-- problems: &#91;&#93;
-- missing&#95;scenarios: &#91;&#93;
-- unconfirmed&#95;requirements: &#91;&quot;R1&quot;&#93;
-- scope&#95;exclusions: &#91;&#93;
-- unregistered&#95;cases: &#91;&#93;
-- unclassified&#95;failures: &#91;&#93;
-- static&#95;candidates: &#91;&#93;
-- Functional coverage target met: true
-- Native coverage required: false; review state: missing
-- Native line collection: not&#95;collected; coverage: not recorded (not functional proof)
-- Native branch collection: not&#95;collected; coverage: not recorded (not functional proof)
-- Native toggle collection: not&#95;collected; coverage: not recorded (not functional proof)
+- Unconfirmed requirements: R1
 
-Scenario tags and call-phase success do not prove field comparisons, independent oracle use, per-UID accounting or completion obligations were reached. Implementation status, actual accepted stimulus, expected/observed values and per-transaction checked/failed/not-reached/not-checked records are not established by this run receipt. No such results are inferred from test names, assertion text or aggregate counts.
+Functional coverage target met: true. Native coverage required: false; review state: missing.
 
-Maintained contracts: [design](spec/design/Block.md); [verification](spec/verification/Block.md); [manual reviews (not runtime proof)](reviews).
+| Native metric | Collection | Hit / found | Zero points | Coverage |
+|---|---|---:|---:|---:|
+| line | not&#95;collected | not recorded / not recorded | not recorded | — |
+| branch | not&#95;collected | not recorded / not recorded | not recorded | — |
+| toggle | not&#95;collected | not recorded / not recorded | not recorded | — |
 
 ### Scenario-to-case traceability
 
-All maintained scenarios remain visible, including those with no matching call-phase candidates and deferred or out-of-domain scope. Matches are non-selftest scenario tags with a recorded passed/failed call phase, not proof of native execution, implementation, field checking or completion. Raw outcomes are case outcomes, not requirement verdicts; rows can share nodeids.
+Each row is a planned contract. Matches are non-selftest cases with a tagged, passed/failed call phase, not proof of native execution or field checking. Raw outcomes are not requirement verdicts; rows can share nodeids.
 
-| Planned scenario | Requirement / basis | Maintained scope / reason | Call-phase candidate nodeids | Raw case outcomes |
-|---|---|---|---|---|
-| S1 | R1 / inferred | active | testbenches/block/tests/test&#95;contract.py::test&#95;value&#91;param&#93; | {&quot;PASS&quot;: 1} |
+Maintained contracts: [design](spec/design/Block.md); [verification](spec/verification/Block.md); [manual reviews](reviews).
+
+| Scenario | Requirement / basis | Source | Scope / reason | Call-phase cases | Raw outcomes |
+|---|---|---|---|---|---|
+| S1 | R1 / inferred | [inputs/interface.md&#35;identity](../../inputs/interface.md#identity) | active | [C1](#case-1) | PASS: 1 |
 
 ### Bug / issue records
 
-Failed case count: 0. Current-run issue record count: 0. Independent root-cause count: not established. Neither count is an independent root-cause count; matching diagnostics are not used to merge cases or issues.
-
-| Maintained issue | Classification | State | Run | Source requirement / basis | Case nodeids |
-|---|---|---|---|---|---|
-| No current-run typed issue records | — | — | — | — | — |
-
-Unattributed failing cases (never hidden by issue grouping): &#91;&#93;.
-
-Classifications and evidence explanations are maintained issue claims, not generated failure diagnostics. See each linked record for evidence, alternatives and next actions.
-
-### Runtime and source / build provenance
-
-Recorded test runtime (only fields present in the signed receipt):
-
-<pre>{
-  &quot;python&quot;: &quot;/runtime/bin/python&quot;,
-  &quot;toffee_version&quot;: &quot;synthetic&quot;
-}</pre>
-
-Recorded selection:
-
-<pre>{
-  &quot;keyword&quot;: &quot;&quot;,
-  &quot;markers&quot;: &quot;&quot;,
-  &quot;targets&quot;: [
-    &quot;testbenches/block/tests&quot;
-  ]
-}</pre>
-
-- Recorded process exit code: 0 (not a hardware verdict)
-- Source-map identity: {&quot;files&quot;: 3, &quot;sha256&quot;: &quot;synthetic-source-map-digest&quot;}
-- Receipt signature: synthetic-not-a-real-receipt
-
-The source-map digest identifies the sorted source_after mapping; full source hashes and build file identities remain in receipt.json and manifest.json, not duplicated here. Unrecorded tool commits, build options and native seed effectiveness are not proved. Equal requested or declared seeds do not establish identical native stimulus across versions.
-
-Native builds (manifest identities, not a claim that every case used every build):
-
-- {&quot;build&#95;id&quot;: &quot;synthetic-build&quot;, &quot;file&#95;count&quot;: 1, &quot;name&quot;: &quot;DUTBlock&quot;, &quot;native&#95;duts&quot;: &#91;{&quot;class&quot;: &quot;DUTBlock&quot;, &quot;source&quot;: &quot;/work/ut&#95;project/dut/Block/&#95;&#95;init&#95;&#95;.py&quot;}&#93;}
-
-Raw run artifacts (the receipt and manifest retain complete identities):
-
-- [results/synthetic/cases.json](../results/synthetic/cases.json)
-- [results/synthetic/manifest.json](../results/synthetic/manifest.json)
-- [results/synthetic/receipt.json](../results/synthetic/receipt.json)
-- [results/synthetic/stdout.log](../results/synthetic/stdout.log)
-
-Coverage artifacts:
-
-- None recorded.
+Failed case count: 0. Current-run issue record count: 0. Independent root-cause count: not established. Each current failure needs its own CASE report.
 
 ### Detailed cases
 
-Each scenario below is a **planned contract**, not a runtime comparison or completion record. Diagnostics come only from recorded case phases; actual values are not reconstructed from the plan. Captured messages are not parsed into comparisons, completion or effective seed evidence. Native seed declarations are not verified effective seeds.
+Look up the exact nodeid in [cases.json](../results/synthetic/cases.json) for full phase fields, capture text and truncation counts. Scenario tags refer to the planned contracts above. Implementation status, accepted stimulus, actual comparisons and per-UID completion are not established by this run receipt. Captured messages are not parsed into comparisons, completion or effective seed evidence. Waveform links do not prove analysis or continued file availability.
 
-<details><summary>testbenches/block/tests/test&#95;contract.py::test&#95;value&#91;param&#93; — PASS</summary>
+<a id="case-1"></a>
 
-- Exact nodeid: testbenches/block/tests/test&#95;contract.py::test&#95;value&#91;param&#93;
-- Run: [results/synthetic](../results/synthetic); raw phases: [results/synthetic/cases.json](../results/synthetic/cases.json)
-- selftest: false; roles: &#91;&quot;api&quot;&#93;
-- Requested seed: 17; declared_native_seed: 17; effective native seed: not proved by receipt.
-- Associated issues: none recorded
+<details><summary>C1 · PASS · testbenches/block/tests/test&#95;contract.py::test&#95;value&#91;param&#93;</summary>
+
+- selftest: false; roles: api; scenario tags: S1
+- declared_native_seed: 17; effective native seed: not proved by receipt.
+- Native DUT: class: DUTBlock; source: /work/ut&#95;project/dut/Block/&#95;&#95;init&#95;&#95;.py; matching build IDs: synthetic-build
 
 | Phase | Outcome | Duration (s) | wasxfail |
 |---|---|---:|---|
@@ -224,281 +266,29 @@ Each scenario below is a **planned contract**, not a runtime comparison or compl
 | call | passed | 0.01 | not recorded |
 | teardown | passed | 0.01 | not recorded |
 
-Recorded phases and diagnostics (verbatim fields; failure text may be bounded at capture):
-
-<pre>{
-  &quot;call&quot;: {
-    &quot;duration&quot;: 0.01,
-    &quot;outcome&quot;: &quot;passed&quot;,
-    &quot;wasxfail&quot;: null
-  },
-  &quot;setup&quot;: {
-    &quot;duration&quot;: 0.01,
-    &quot;outcome&quot;: &quot;passed&quot;,
-    &quot;wasxfail&quot;: null
-  },
-  &quot;teardown&quot;: {
-    &quot;duration&quot;: 0.01,
-    &quot;outcome&quot;: &quot;passed&quot;,
-    &quot;wasxfail&quot;: null
-  }
-}</pre>
-
-**call — runtime captured diagnostics, not independent proof**
-
-Optional text from standard pytest sections only. Absence does not prove silence or checking; retained text and truncation metadata do not prove its claims.
-
-<pre>{
-  &quot;limits&quot;: {
-    &quot;phase_chars&quot;: 12000,
-    &quot;section_chars&quot;: 6000,
-    &quot;sections&quot;: 12
-  },
-  &quot;omitted_chars&quot;: 0,
-  &quot;omitted_sections&quot;: 0,
-  &quot;retention&quot;: &quot;head&quot;,
-  &quot;unit&quot;: &quot;unicode_characters&quot;
-}</pre>
-
-- Captured stdout call; original_chars: 13; retained_chars: 13; truncated: false
-
-<pre>runtime note
-</pre>
-
-Native DUT registrations and matching build identities:
-
-- {&quot;class&quot;: &quot;DUTBlock&quot;, &quot;source&quot;: &quot;/work/ut&#95;project/dut/Block/&#95;&#95;init&#95;&#95;.py&quot;}; matching build IDs: &#91;&quot;synthetic-build&quot;&#93;
-
-Waveform files (links do not prove analysis or continued file availability):
-
-- None recorded.
-- Waveform capture diagnostics: &#91;&#93;
-
-#### Scenario contracts (planned, not runtime proof)
-
-- Scenario: S1
-  - status: active
-  - stimulus: Offer one legal input
-  - expected: Same value
-  - oracle: Candidate interface contract
-  - completion: Compare returned value
-  - Requirement: R1; basis: inferred; source: [inputs/interface.md&#35;identity](../../inputs/interface.md#identity)
-    - statement: Identity is preserved
-    - precondition: Legal input
-    - observation: Returned value
-    - timing: On response
-    - next_action: Confirm source
+**call — runtime captured diagnostics, not independent proof:** 1 retained sections; omitted_sections: 0; omitted_chars: 0.
+First section preview (Captured stdout call; retained/original chars: 13/13; truncated at capture: false): runtime note<br>
 
 </details>
 
-### Structured evidence summary
+### Run provenance and original artifacts
 
-```json
-{
-  "status": "INCOMPLETE",
-  "run": "results/synthetic",
-  "tests": {
-    "PASS": 1
-  },
-  "full_selection": true,
-  "problems": [],
-  "missing_scenarios": [],
-  "unconfirmed_requirements": [
-    "R1"
-  ],
-  "scope_exclusions": [],
-  "static_candidates": [],
-  "unregistered_cases": [],
-  "unclassified_failures": [],
-  "failing_nodes": [],
-  "issues": [],
-  "scenarios": {
-    "S1": {
-      "scope": "active",
-      "nodeids": [
-        "testbenches/block/tests/test_contract.py::test_value[param]"
-      ],
-      "outcomes": {
-        "PASS": 1
-      }
-    }
-  },
-  "functional_coverage": {
-    "covered": true,
-    "groups": []
-  },
-  "native_coverage": {
-    "required": false,
-    "review": {
-      "state": "missing"
-    },
-    "line": {
-      "state": "not_collected",
-      "coverage": null
-    },
-    "branch": {
-      "state": "not_collected",
-      "coverage": null
-    },
-    "toggle": {
-      "state": "not_collected",
-      "coverage": null
-    }
-  },
-  "requested_seed": 17,
-  "coverage_artifacts": [],
-  "receipt_signature": "synthetic-not-a-real-receipt",
-  "case_counts": {
-    "all": {
-      "total": 1,
-      "outcomes": {
-        "PASS": 1
-      }
-    },
-    "functional": {
-      "total": 1,
-      "outcomes": {
-        "PASS": 1
-      }
-    },
-    "selftest": {
-      "total": 0,
-      "outcomes": {}
-    }
-  },
-  "case_details": {
-    "testbenches/block/tests/test_contract.py::test_value[param]": {
-      "status": "PASS",
-      "phases": {
-        "setup": {
-          "outcome": "passed",
-          "duration": 0.01,
-          "wasxfail": null
-        },
-        "call": {
-          "outcome": "passed",
-          "duration": 0.01,
-          "wasxfail": null,
-          "captured_diagnostics": {
-            "unit": "unicode_characters",
-            "retention": "head",
-            "limits": {
-              "section_chars": 6000,
-              "phase_chars": 12000,
-              "sections": 12
-            },
-            "sections": [
-              {
-                "name": "Captured stdout call",
-                "text": "runtime note\n",
-                "original_chars": 13,
-                "retained_chars": 13,
-                "truncated": false
-              }
-            ],
-            "omitted_sections": 0,
-            "omitted_chars": 0
-          }
-        },
-        "teardown": {
-          "outcome": "passed",
-          "duration": 0.01,
-          "wasxfail": null
-        }
-      },
-      "selftest": false,
-      "roles": [
-        "api"
-      ],
-      "scenarios": [
-        "S1"
-      ],
-      "native_duts": [
-        {
-          "class": "DUTBlock",
-          "source": "/work/ut_project/dut/Block/__init__.py"
-        }
-      ],
-      "declared_native_seed": 17,
-      "waveforms": [],
-      "waveform_errors": []
-    }
-  },
-  "contracts": {
-    "design_path": "docs/spec/design/Block.md",
-    "verification_path": "docs/spec/verification/Block.md",
-    "requirements": {
-      "R1": {
-        "id": "R1",
-        "statement": "Identity is preserved",
-        "precondition": "Legal input",
-        "observation": "Returned value",
-        "timing": "On response",
-        "source": "inputs/interface.md#identity",
-        "basis": "inferred",
-        "next_action": "Confirm source"
-      }
-    },
-    "scenarios": {
-      "S1": {
-        "id": "S1",
-        "requirement": "R1",
-        "stimulus": "Offer one legal input",
-        "expected": "Same value",
-        "oracle": "Candidate interface contract",
-        "completion": "Compare returned value",
-        "status": "active"
-      }
-    }
-  },
-  "provenance": {
-    "project_root": "/work/ut_project",
-    "workspace_root": "/work",
-    "runtime": {
-      "python": "/runtime/bin/python",
-      "toffee_version": "synthetic"
-    },
-    "selection": {
-      "targets": [
-        "testbenches/block/tests"
-      ],
-      "keyword": "",
-      "markers": ""
-    },
-    "returncode": 0,
-    "source_identity": {
-      "files": 3,
-      "sha256": "synthetic-source-map-digest"
-    },
-    "native_builds": [
-      {
-        "name": "DUTBlock",
-        "build_id": "synthetic-build",
-        "file_count": 1,
-        "native_duts": [
-          {
-            "class": "DUTBlock",
-            "source": "/work/ut_project/dut/Block/__init__.py"
-          }
-        ]
-      }
-    ],
-    "raw_artifacts": [
-      "results/synthetic/cases.json",
-      "results/synthetic/manifest.json",
-      "results/synthetic/receipt.json",
-      "results/synthetic/stdout.log"
-    ]
-  }
-}
-```
+- Recorded runtime: python: /runtime/bin/python; toffee&#95;version: synthetic
+- Recorded selection: keyword: ; markers: ; targets: testbenches/block/tests
+- Recorded exit code: 0 (not a hardware verdict)
+- Source-map identity: files: 3; sha256: synthetic-source-map-digest
+- Receipt signature: synthetic-not-a-real-receipt
+
+The receipt and manifest retain source hashes and build identities. Equal requested or declared seeds do not establish identical native stimulus across versions.
+
+- [results/synthetic/cases.json](../results/synthetic/cases.json)
+- [results/synthetic/manifest.json](../results/synthetic/manifest.json)
+- [results/synthetic/receipt.json](../results/synthetic/receipt.json)
+- [results/synthetic/stdout.log](../results/synthetic/stdout.log)
 
 <!-- toffee-ut-summary:end -->
 ````
 
-上例展示完整自动区块，run、路径、计数和签名由本次 `summary` 填充，不能手动删改。
-功能覆盖统计保留 Toffee 的采样语义；first/last metadata 不是完整逐例归因，不代替
-逐事务比较或把每个 bin 归给所有标记场景。覆盖目标未达到时保持 INCOMPLETE。
-
-最后调用 `Check` 和 `Complete`。完成交付可以保留有证据的设计 FAIL 或披露未确认
-范围的 INCOMPLETE，不得因此把硬件结论改成 PASS。
+最后核对生成结果的运行、范围、失败与覆盖缺口，再调用 `Check` 和 `Complete`。生成内容
+与当前证据不符时核对原件、问题关联并重新调用 `summary`。允许交付报告，不等于 DUT
+通过或根因确认；原任务要求硬件通过而尚未达到时，明确报告未达成。
