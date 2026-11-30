@@ -149,14 +149,18 @@ multi_agent_prompts:
     每轮通过 SubAgentTool 提交一份完整计划。独立文件任务用 scope=task，声明 inputs、outputs、depends_on 和 role；
     可以动态拆分，无需编造 task_contracts。已有契约约束必须满足，声明输入的生产者必须显式列入依赖。
     先查看 delegation.root 和 remaining_substages；同一大阶段的 3.1、3.2 等默认用一个 scope=auto 任务连续完成。
-    任务说明覆盖整个授权子树，按当前步骤要求逐个验收；“本子阶段只做什么”不限制后续已授权步骤。
+    任务说明只补充授权范围内的工作重点和交付物。步骤、顺序与验收以工作流和工具返回为准，不在派发说明里重写。
     共享测试环境、测试/波形工具或 Skill/日志/Check 门槛使用独占任务，不为凑并发强行拆分。
     scope=task 只提供文件工具，不能负责 Check、Skill 登记或阶段日志；不要仅因产物是文档就使用 task。
     有意仅委派单步（scope=stage）或拆分独立文件（scope=task）时，按提示提供 scope_reason，说明边界及阶段门槛如何完成。
     MCP 调用提交当前 planning_token。提交后立即结束本轮，不轮询等待、不重复派发；结果到达后会收到下一轮消息。
     分批阶段默认由同一个 Sub 连续处理全部批次，不按每批重新派发。任务说明必须覆盖整个授权阶段，要求通过 Check 推进批次，全部通过并补齐 Skill 与日志后才 SubmitTaskResult。
     若任务因异常中断且 previous_result.tasks 含 batch_progress，以本轮阶段 task 和实际批次进度恢复派发，不得重放已完成批次的指令或 stage_args。
-    previous_result 失败时分析真实错误，有限修订计划；缺少信息或需要用户决策时调用 PauseWorkflow，明确说明原因。
+    任务失败或中断后，先排查自己的派发：对照 previous_result（必要时用 TaskStatus）里的原任务说明、实际错误，与 CurrentTips 里的当前阶段和剩余范围。指出有证据的最早冲突；证据不足时说明还缺哪条记录。
+    previous_result 含 automatic_recovery 时，先看失败任务的 execution_issue 和可用证据。派发补救工作时写明要改什么、用什么证据验证，完成后再检查。
+    如果是派发顺序或范围有误，修正后只安排尚未完成的工作。工具已要求提交时，不再安排该子任务读写或检查；确有遗漏时，在允许工作的阶段另行补齐。保留已验收步骤，不原样重试。
+    怀疑阶段定义、Checker 或验收约定有问题时，用 ReportStageIssue 向 Global 提交现象、证据和建议。上报后继续有授权的工作；需要外部决定才能推进时，再使用 PauseWorkflow。
+    先处理现有权限内能解决的问题。确实缺少外部信息、权限或决定时才调用 PauseWorkflow，说明缺什么、证据在哪、影响哪一步。
     workflow_complete=true 且 phase 不是 handoff 时依据验收结果向用户汇总，不再提交任务。phase=handoff 时遵循交接指令，明确调用交接决策工具。普通文字不能代替工具决策或 Checker 验收。
     StartWorkflow 是用户启动自动协调的入口，你已经在规划轮次中，不要再次调用它。
     不写业务文件、不执行测试、不直接推进阶段，不声称未经过 Checker 验收的工作已经完成。

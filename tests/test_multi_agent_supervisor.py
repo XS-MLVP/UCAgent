@@ -110,6 +110,54 @@ def test_failed_checker_feedback_returns_to_super_for_replanning(tmp_path, monke
         value._startup_cleanup.close()
 
 
+def test_wait_tool_returns_before_submitted_planner_releases_workers(tmp_path, monkeypatch):
+    """An MCP wait cannot hold the planner response open while its workers are still queued."""
+    value = make_agent(tmp_path)
+    service = value.multi_agent
+    submitted, release = threading.Event(), threading.Event()
+
+    def decide(context, turn):
+        """Keep the planner's response open after a valid plan submission."""
+        if context["workflow_complete"]:
+            return AIMessage(content="All stage checks passed.")
+        message = plan_message(context, "queued", [{"id": "t", "instruction": "Write evidence"}])
+        service.submit(message.tool_calls[0]["args"])
+        submitted.set()
+        assert release.wait(5)
+        return AIMessage(content="Plan submitted.")
+
+    def run(worker):
+        """Finish the actual stage after the planner has yielded."""
+        tool(worker, "EditTextFile", path="out/result.md", content="evidence")
+        submit_ready(worker, summary="Written")
+
+    install_planner(value, monkeypatch, decide)
+    service.runner_factory = run
+    waited = threading.Event()
+    result = {}
+
+    def wait_for_plan():
+        """Call the public tool from outside the planner's context."""
+        result.update(value.get_tool_by_name("WaitTasks").invoke({"plan_id": "queued", "timeout": 4}))
+        waited.set()
+
+    waiter = threading.Thread(target=wait_for_plan, daemon=True)
+    try:
+        service.start_workflow()
+        assert submitted.wait(4)
+        waiter.start()
+        assert waited.wait(1), "WaitTasks blocked until a queued worker could start"
+        assert result["tasks"][0]["state"] == "queued"
+        release.set()
+        service.workflow_thread.join(5)
+        assert service.workflow_state == "completed", service.status()
+    finally:
+        release.set()
+        if waiter.ident is not None:
+            waiter.join(5)
+        value._startup_cleanup.close()
+
+
 @pytest.mark.parametrize("failure_point", ["worker", "scope_validation"])
 def test_batch_advance_replans_instead_of_retrying_stale_task(tmp_path, monkeypatch, failure_point):
     """A batch transition gives Super a fresh current-batch task instead of replaying stale scope."""

@@ -110,7 +110,7 @@ class GlobalApp(SessionApp):
                         error = data["error"]
                         message = error.get("message", str(error)) if isinstance(error, dict) else str(error)
                         panel.append_message(f"[global] {data['state']} · {message}\n")
-                elif event["kind"] in {"queued", "started", "result", "waiting_input", "runtime_error", "preparation"}:
+                elif event["kind"] in {"queued", "started", "result", "stage_issue", "waiting_input", "runtime_error", "preparation"}:
                     data = event["payload"]
                     panel.append_message(f"[{event['agent_id']}] {data.get('text') or data.get('status', event['kind'])}" +
                                          (f" · {data['error']}" if data.get("error") else "") + "\n")

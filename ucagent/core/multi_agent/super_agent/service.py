@@ -1,6 +1,7 @@
 """In-memory run-wide task admission, bounded execution and verified stage delivery."""
 
 from contextvars import ContextVar
+import copy
 from dataclasses import dataclass, field
 import hashlib
 from glob import has_magic
@@ -15,7 +16,7 @@ from uuid import uuid4
 from ucagent.util.log import log_msg, warning
 from ucagent.util.file_policy import normalize_relative_path, is_file_writeable
 from .contracts import TaskPlan
-from .supervisor import StageDriver
+from .supervisor import StageDriver, StageLease
 from .recovery import RecoveryControl, BudgetExhausted, ExecutionCircuitOpen, ISSUE_POLICIES
 
 
@@ -138,6 +139,7 @@ class MultiAgentService(RecoveryControl):
         self._scheduler = None
         self._scope_revisions = {}
         self._task_budgets = {}
+        self._replanned_execution_failures = set()
         self._events = []
         self.on_change = lambda: None
         self.workflow_thread = None
@@ -148,6 +150,7 @@ class MultiAgentService(RecoveryControl):
         self._supervisor_failure_streaks = {"supervisor_tool": 0, "supervisor_backend": 0}
         self._workflow_stop = threading.Event()
         self._feedback = None
+        self._stage_issues = {}
         self._instruction = None
         self.operator_instructions = []
         self._supervisor_question = None
@@ -247,6 +250,9 @@ class MultiAgentService(RecoveryControl):
             return False
         issue = self._execution_failure_issue("checker_repeat", count, threshold,
                                               subject="The current stage", error_type=None)
+        issue["diagnostic"] = {key: summary[key] for key in
+                               ("error_code", "error", "location", "artifact", "observed", "expected", "next_action")
+                               if key in summary}
         diagnostic = summary.get("error_code") or summary.get("error")
         location = summary.get("location")
         if diagnostic or location:
@@ -496,6 +502,7 @@ class MultiAgentService(RecoveryControl):
                       "instruction": r.spec.instruction,
                       "summary": (r.result or {}).get("summary"), "artifacts": dict(r.artifacts),
                       "issue": (r.result or {}).get("issue"),
+                      "execution_issue": copy.deepcopy(r.execution_issue),
                       "batch_progress": r.batch_progress,
                       "evidence": list(r.tool_evidence[-10:]),
                       "error": r.error, "role": r.spec.role or self.settings.default_role,
@@ -534,7 +541,10 @@ class MultiAgentService(RecoveryControl):
         with self._cv:
             if plan_id not in self.plans:
                 raise ValueError("Unknown plan_id")
-            while self.plans[plan_id]["state"] == "running" and time.monotonic() < deadline:
+            # The scheduler waits for the planner response to drain before starting workers.
+            # A wait from that same MCP turn must return the queue state immediately.
+            while (self.plans[plan_id]["state"] == "running" and not self.yielded()
+                   and time.monotonic() < deadline):
                 self._cv.wait(deadline - time.monotonic())
             return self.status(plan_id)
 
@@ -830,8 +840,9 @@ class MultiAgentService(RecoveryControl):
                         "remaining_substages": [{"name": step.name, "title": step.title()} for step in steps],
                         "narrow_scope_requires_reason": bool(steps),
                         "scope_tools": {
-                            "auto/subtree": "One worker completes all listed substages with CompleteSubStage, "
-                                            "Check, per-step journals and enabled Skill tools before submitting.",
+                            "auto/subtree": "One worker handles the listed substages and follows the workflow's own checks. "
+                                            "Finish file review before completing the last substage. Once scope_done=true, "
+                                            "submit the result directly; any parent checks run separately.",
                             "stage": "One worker checks all batches of the current step, records required Skill evidence "
                                      "and a journal, then calls SubmitTaskResult.",
                             "task": "Independent file artifacts only; no Check, Skill or stage journal tools."}},
@@ -959,6 +970,26 @@ class MultiAgentService(RecoveryControl):
             self.set_issue(kind, reason, next_action, source="super_report")
             self.emit("supervisor_paused", reason=reason)
             return {"paused": True, "reason": reason}
+
+    def report_stage_issue(self, kind, summary, evidence, next_action, planning_token=None):
+        """Publish a bounded advisory for the current stage without changing its execution state."""
+        with self._cv:
+            self.validate_planning(planning_token, submitting=True)
+            stage = self.agent.stage_manager.get_current_stage()
+            index = self.agent.stage_manager.stage_index
+            key = (index, kind, evidence)
+            if key in self._stage_issues:
+                return {"reported": True, "duplicate": True, "issue_id": self._stage_issues[key]["id"]}
+            issue = {"id": uuid4().hex, "stage_index": index, "stage_name": stage.name, "kind": kind,
+                     "summary": summary, "evidence": evidence, "next_action": next_action}
+            self._stage_issues[key] = issue
+            self.emit("stage_issue", issue=copy.deepcopy(issue))
+            return {"reported": True, "issue_id": issue["id"]}
+
+    def stage_issues(self):
+        """Expose stage advisories to the owning Global through the session view."""
+        with self._cv:
+            return copy.deepcopy(list(self._stage_issues.values()))
 
     def planning_interrupted(self):
         """Stop an overdue model or a command planner immediately after it submits."""
@@ -1142,7 +1173,7 @@ class MultiAgentService(RecoveryControl):
                                source="runtime", category=issue["category"])
                 return self.status()
             if not self._closed and (self.agent.is_break() or self._workflow_stop.is_set()):
-                self.set_issue("operator", "Execution was paused by the operator.", "Continue when ready.")
+                self.set_issue("operator", "Execution was interrupted.", "Continue when ready.")
                 return self.status()
             try:
                 from ucagent.core.multi_agent.global_agent.result import write_workflow_run_result
@@ -1159,7 +1190,29 @@ class MultiAgentService(RecoveryControl):
             self._workflow_lock.release()
             self.emit("workflow_stopped", state=self.workflow_state)
 
-    def _handle_plan_interruption(self, plan_id):
+    def _queue_missing_submission(self, target, *, include_parent=False):
+        """Finish an interrupted submission after its descendants reached a different scope."""
+        current = self.agent.stage_manager.get_current_stage()
+        original = target.lease
+        if not original.steps or current in original.steps or (current is original.root and not include_parent):
+            return None
+        lease = StageLease(original.root, original.steps, self.agent.stage_manager.stage_index)
+        plan_id = "resume-" + uuid4().hex[:12]
+        key = plan_id + "/" + target.spec.id
+        spec = target.spec.model_copy(update={
+            "instruction": "The delegated steps passed. Submit the actual aggregate result based on the completed work."
+        })
+        self.driver.active_lease = lease
+        record = TaskRecord(key, spec, plan_id, lease, target.split, target.role, budget=target.budget)
+        record.feedback = {step.name: step.meta_get_journal()[:1500] for step in original.steps
+                           if step.meta_get_journal()}
+        self.records[key] = record
+        self.plans[plan_id] = {"fingerprint": "recovery", "state": "running", "lease": lease,
+                               "validation": None, "tasks": [key]}
+        self._cv.notify_all()
+        return key
+
+    def _handle_plan_interruption(self, plan_id, *, automatic=False):
         """Apply the same category policy before advancing or finalizing a scope."""
         self._feedback = self.status(plan_id)
         records = [self.records[key] for key in self.plans[plan_id]["tasks"]]
@@ -1167,13 +1220,31 @@ class MultiAgentService(RecoveryControl):
         if exhausted:
             self.pause_for_budget(exhausted)
             return True
+        report_record = next((r for r in records if (r.result or {}).get("issue") and ISSUE_POLICIES[r.result["issue"]["kind"]]["handling"] != "replan"), None)
         circuit_record = next((r for r in records if r.execution_issue), None)
         if circuit_record:
             issue = circuit_record.execution_issue
+            stage_index = self.agent.stage_manager.stage_index
+            recovery_key = (stage_index, issue["category"])
+            if (automatic and issue["category"] in {"tool_failure", "checker_repeat"}
+                    and report_record is None
+                    and not (self._closed or self.agent.is_break() or self._workflow_stop.is_set()
+                             or getattr(self.agent, "_need_human", False))
+                    and recovery_key not in self._replanned_execution_failures):
+                # The failed plan is terminal: its writer has stopped and its old lease was released.
+                with self._cv:
+                    self._replanned_execution_failures.add(recovery_key)
+                    circuit_record.budget.failure_streaks[issue["category"]] = 0
+                    resumed_key = self._queue_missing_submission(circuit_record, include_parent=True)
+                    self._feedback["automatic_recovery"] = {"task_id": circuit_record.key,
+                                                            "submission_only": bool(resumed_key)}
+                    self.emit("execution_recovery_started", task_id=circuit_record.key,
+                              stage_index=stage_index, category=issue["category"], submission_only=bool(resumed_key))
+                return False
             self.set_issue(issue["kind"], issue["summary"], issue["next_action"],
-                           source="runtime", task_id=circuit_record.key, category=issue["category"])
+                           source="runtime", task_id=circuit_record.key, category=issue["category"],
+                           evidence=circuit_record.tool_evidence[-10:], diagnostic=issue.get("diagnostic"))
             return True
-        report_record = next((r for r in records if (r.result or {}).get("issue") and ISSUE_POLICIES[r.result["issue"]["kind"]]["handling"] != "replan"), None)
         if report_record is not None:
             report = report_record.result["issue"]
             self.set_issue(report["kind"], report["summary"], report["next_action"], source=report["source"],
@@ -1201,8 +1272,10 @@ class MultiAgentService(RecoveryControl):
                         self._cv.wait(.1)
                     continue
                 if latest is not None and latest["state"] != "completed":
-                    if self._handle_plan_interruption(next(reversed(self.plans))):
+                    if self._handle_plan_interruption(next(reversed(self.plans)), automatic=True):
                         return self.status()
+                    if next(reversed(self.plans.values())) is not latest:
+                        continue
                     self.workflow_state = "failed"
                     self.emit("workflow_completion_rejected", error="The last delegated scope was not accepted")
                     return self.status()
@@ -1255,12 +1328,12 @@ class MultiAgentService(RecoveryControl):
                 with self._cv:
                     if self.plans[active]["state"] == "running":
                         self._cv.wait(0.2)
-            if self._handle_plan_interruption(active):
+            if self._handle_plan_interruption(active, automatic=True):
                 return self.status()
             # A failed or interrupted plan returns real task and Checker feedback to
             # Super. Per-stage planning and per-target work budgets remain spent.
         if not self._closed:
-            self.set_issue("operator", "Execution was paused by the operator.", "Continue when ready.")
+            self.set_issue("operator", "Execution was interrupted.", "Continue when ready.")
         else:
             self.workflow_state = "paused"
         return self.status()

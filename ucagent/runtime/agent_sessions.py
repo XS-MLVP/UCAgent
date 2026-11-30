@@ -156,7 +156,7 @@ class AgentSessions:
             history = run.pop("history")
             history.append(copy.deepcopy(run))
             run.update(history=history, attempt=attempt + 1, status="queued", error=None, artifacts={},
-                       children=[], stages=[], stage_index=0, request_id=request_id)
+                       children=[], stages=[], stage_index=0, stage_issues=[], request_id=request_id)
             for key in ("pid", "started_at", "finished_at", "workspace", "result_path", "exit_code", "preparation_progress"):
                 run.pop(key, None)
             self.request_counts[request_id] = self.request_counts.get(request_id, 0) + 1
@@ -193,6 +193,8 @@ class AgentSessions:
             run = self._run(agent_id)
             if run["status"] in TERMINAL_STATES | {"cancelling"}:
                 raise ValueError("Agent process has ended; retry or start a new Super")
+            if run["status"] == "waiting_input" and not self._available(run):
+                raise RuntimeError("No Super slot is available; resume this Agent after a running Super finishes")
             handle = self.handles.get(agent_id)
             if handle is None:
                 raise ValueError("Super is not ready for recovery")
@@ -233,7 +235,7 @@ class AgentSessions:
         profile = self.settings.launch_profiles[run["spec"]["launch_profile"]]
         used = {}
         for other in self.runs.values():
-            if other["status"] not in {"preparing", "starting", "running", "waiting_input", "cancelling"}: continue
+            if other["status"] not in {"preparing", "starting", "running", "cancelling"}: continue
             for r in self.settings.launch_profiles[other["spec"]["launch_profile"]].resources:
                 used[r] = used.get(r, 0) + 1
         return all(used.get(r, 0) < self.settings.resources[r] for r in profile.resources)
@@ -319,6 +321,20 @@ class AgentSessions:
                         snap = status["snapshot"]
                         for key in ("stages", "stage_index", "children", "recovery"):
                             if key in snap: run[key] = snap[key]
+                        if "stage_issues" in snap:
+                            known = {item["id"] for item in run.get("stage_issues", [])}
+                            run["stage_issues"] = snap["stage_issues"]
+                            for issue in run["stage_issues"]:
+                                if issue["id"] in known:
+                                    continue
+                                event = self.events.append(agent_id, "stage_issue", attempt=run["attempt"],
+                                                           parent_id="global", text=issue["summary"], issue=issue)
+                                if self.inbox:
+                                    self.inbox.submit(
+                                        f"Super {agent_id} reported a suspected stage problem. "
+                                        "Read AgentStatus.stage_issues for the stage, evidence and suggested action. "
+                                        "Keep independent work progressing and surface any required maintainer decision.",
+                                        request_id=run["request_id"], event_id=event["seq"])
                         waiting = snap.get("execution") == "waiting_human"
                         issue = snap.get("recovery", {}).get("issue") or {}
                         if waiting and (run["status"] != "waiting_input" or run.get("attention_id") != issue.get("id")):
@@ -352,7 +368,7 @@ class AgentSessions:
                     remaining = self.handles.pop(agent_id, None)
                     if remaining: self.launcher.cancel(remaining)
                     self._finish(run, "failed", error)
-            active = sum(r["status"] in {"preparing", "running", "starting", "waiting_input", "cancelling"} for r in self.runs.values())
+            active = sum(r["status"] in {"preparing", "running", "starting", "cancelling"} for r in self.runs.values())
             for run in self.runs.values():
                 if active >= self.settings.max_parallel_supers: break
                 if run["status"] != "queued" or not self._available(run): continue

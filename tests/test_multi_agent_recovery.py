@@ -256,6 +256,38 @@ def test_final_submission_is_recovered_without_reexecuting_completed_children(tm
         agent._startup_cleanup.close()
 
 
+def test_tool_circuit_recovers_final_subtree_submission(tmp_path, monkeypatch):
+    """An exhausted stage list still waits for a real submission after a tool circuit."""
+    agent = make_agent(tmp_path, stages=[stage("spec", stage=[stage("last", output_files=["out/result.md"])])],
+                       limits={"tool_error_streak": 1})
+    install_planner(agent, monkeypatch)
+    service = agent.multi_agent
+    starts = []
+
+    def run(worker):
+        """Complete the child once, then submit its result under the recovered lease."""
+        starts.append(worker)
+        tips = worker.get_current_tips()
+        if not tips["scope_done"]:
+            tool(worker, "EditTextFile", path="out/result.md", content="evidence")
+            tool(worker, "SetCurrentStageJournal", journal="Completed the child")
+            assert tool(worker, "CompleteSubStage", step_token=tips["step_token"])["scope_done"]
+            assert service.observe_worker_failure(worker.record, "tool_failure", subject="Tool")
+            return
+        assert "Completed the child" in worker.record.feedback.values()
+        assert worker.record.budget is starts[0].record.budget
+        assert tool(worker, "SubmitTaskResult", summary="Completed child evidence verified")["submitted"]
+
+    service.runner_factory = run
+    try:
+        agent.one_loop()
+        assert service.workflow_state == "completed", service.status()
+        assert len(starts) == 2 and service.issue is None
+        assert agent.stage_manager.stages[0].is_completed()
+    finally:
+        agent._startup_cleanup.close()
+
+
 def test_modified_accepted_artifacts_require_revalidation(tmp_path, monkeypatch):
     """Changing accepted evidence cannot preserve a stale completion or review."""
     agent = make_agent(tmp_path, stages=[stage("spec", stage=[
