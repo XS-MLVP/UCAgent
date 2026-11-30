@@ -29,7 +29,7 @@ def build_artifact(project, kind):
 
 
 def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout(tmp_path):
-    """Both build routes contain ToffeeUT code and assets, not independent plugins or tests."""
+    """Both build routes include the bundled applications and resolve the UnitTest default."""
     source = tmp_path / "source"
     source.mkdir()
     for name in ("pyproject.toml", "MANIFEST.in", "LICENSE", "NOTICE.md", "README.en.md"):
@@ -71,10 +71,13 @@ for name in ('claude', 'codex', 'copilot', 'kilo', 'opencode', 'qwen'):
 selector = load_yaml_with_env_vars(str(root / 'core/locales/zh.yaml'))['workflow']
 workflow = Path(resolve_workflow_pointer_path(selector, 'zh'))
 assert workflow.is_file() and workflow.is_relative_to(root)
-plugin = load_plugin(str(root / 'applications/ToffeeUT'), check_dependencies=False)
-assert plugin.plugin.name == 'toffee-ut'
-assert load_plugin('toffee-ut', check_dependencies=False).plugin.root == plugin.plugin.root
+plugin = load_plugin(str(root / 'applications/UnitTest'), check_dependencies=False)
+assert plugin.plugin.name == 'unittest'
+assert load_plugin('unittest', check_dependencies=False).plugin.root == plugin.plugin.root
 assert any(entry.config_file.resolve() == workflow for entry in plugin.plugin.workflows)
+from ucagent.interfaces.cli.arguments import get_args
+for app in ('unittest', 'toffee-ut'):
+    assert get_args([app, 'workspace', 'DUT']).application == app
 """
         result = subprocess.run([sys.executable, "-c", script], cwd=installed,
                                 env={**os.environ, "PYTHONPATH": str(installed)}, capture_output=True,

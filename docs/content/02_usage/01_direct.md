@@ -3,7 +3,7 @@
 
 使用 `--backend langchain` 时，UCAgent 在一个终端内直接连接模型，并在进程内绑定验证工具。
 
-> 当前默认工作流为 `toffee-ut:ut`，默认产物在 `<workspace>/ut_project/`。本文中的 `unit_test/` 产物示例对应显式选择的 Legacy UnitTest 工作流。
+> 本文使用默认的 UnitTest 工作流，产物位于 `<workspace>/unit_test/`。
 
 ## 1. 配置模型
 

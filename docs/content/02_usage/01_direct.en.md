@@ -3,7 +3,7 @@
 
 Use `--backend langchain` to connect UCAgent directly to a model in one terminal. This backend binds the verification tools in process.
 
-> The default workflow is now `toffee-ut:ut`, with default artifacts under `<workspace>/ut_project/`. The `unit_test/` examples below describe the explicitly selected Legacy UnitTest workflow.
+> This guide uses the default UnitTest workflow, which writes artifacts under `<workspace>/unit_test/`.
 
 ## 1. Configure the Model
 

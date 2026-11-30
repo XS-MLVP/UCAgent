@@ -27,7 +27,7 @@ dependencies = [
     "psutil>=7.1.0",
     "langfuse>=3.9.1",
     "gitpython>=3.1.43",
-    # Default toffee-ut workflow runtime: Toffee 2. Legacy UnitTest and
+    # ToffeeUT runtime: Toffee 2. UnitTest and
     # DesignWithPPA use requirements-legacy-unittest.txt in a separate venv.
     "uc-toffee[runner]>=2.2.0",
     "textual>=7.3.0",
@@ -37,7 +37,7 @@ dependencies = [
     "aiohttp>=3.13.5,<4",
     "docker>=7.1.0",
     "kubernetes>=33.1.0",
-    # UnitTest default-workflow waveform-analysis reader (see above).
+    # Waveform-analysis readers.
     "wavekit>=0.7.0,<0.8.0",
     "pywellen>=0.25.7,<0.26",
     "pylibfst>=0.2.1,<0.3",

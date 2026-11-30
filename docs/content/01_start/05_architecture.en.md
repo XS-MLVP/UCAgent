@@ -5,13 +5,13 @@ After completing the onboarding process, you can understand UCAgent through four
 
 ## Input Materials
 
-The default ToffeeUT workflow uses RTL and independent requirement documents, then simulates through a Picker-exported DUT Python package. Make or Master Launch can compile it beforehand, or the workflow can use `BuildToffeeDUT`. Starting `ucagent` alone does not mean compilation or verification has completed.
+The ToffeeUT workflow uses RTL and independent requirement documents, then simulates through a Picker-exported DUT Python package. Make or Master Launch can compile it beforehand, or the workflow can use `BuildToffeeDUT`. Starting `ucagent` alone does not mean compilation or verification has completed.
 
 `<workspace>/<DUT>/README.md` should describe the interfaces, timing, functionality, and verification goals. If the requirements are incomplete, the materials should be supplemented first to avoid letting the Agent guess the design behavior. Custom documentation workflows can use other types of inputs and do not necessarily require a DUT package.
 
 ## Workspace and Output Directory
 
-`workspace` is the permitted project directory; `--output` overrides the workflow's artifact directory. The default ToffeeUT workflow uses `ut_project`. For example:
+`workspace` is the permitted project directory. `--output` overrides the workflow's artifact directory. UnitTest defaults to `unit_test`. The following workspace uses ToffeeUT.
 
 ```text
 output/                     # workspace passed at startup
@@ -30,7 +30,7 @@ Specific artifacts depend on the workflow, enabled stages, and test results. The
 
 A workflow is a sequence of ordered stages. Each stage specifies the task, reference files, expected output, and Checker. The Agent uses tools to complete the task, then calls `Check` to view the acceptance results; only after calling `Complete` and passing the final checks and applicable gates can it proceed to the next stage.
 
-Framework prompts and selection defaults live in `ucagent/core/locales/zh.yaml`. Its `workflow` selector points to `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml` (`toffee-ut:ut`). The framework bundles ToffeeUT and UnitTest resources; UnitTest requires explicit selection and a separate legacy environment. Install other plugins such as Formal separately or load them from source with `--plugin` and `--plugin-workflow`. Use `--config <file>` for configuration overrides. See [Workflow Configuration](../03_develop/03_workflow.md).
+Framework prompts and selection defaults live in `ucagent/core/locales/zh.yaml`. Its `workflow` selector points to `ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml`. UnitTest uses Toffee 1.x. Use `ucagent toffee-ut` to select the Toffee 2 workflow. Use `--config <file>` for configuration overrides. See [Workflow Configuration](../03_develop/03_workflow.md).
 
 ## Configuration and Launch Entry Points
 

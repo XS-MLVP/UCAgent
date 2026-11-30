@@ -16,23 +16,16 @@ python3 -m pip install dist/ucagent_unittest-0.1.0-py3-none-any.whl
 ucagent --validate-plugin unittest
 ```
 
-源码树内无需安装：默认启动会通过 `ucagent/core/locales/zh.yaml` 的 `workflow` 指针自动激活本插件。
+UCAgent 主发行包和源码树均附带本应用。运行 RTL 验证时，在独立环境安装仓库根目录的
+`requirements-legacy-unittest.txt`，并用 `python -m pip install --no-deps .` 安装 UCAgent。
 
 ## 选用方式
 
 ```bash
-# 默认启动（源码树：指针指向 ucagent/applications/UnitTest/...，自动激活）
-ucagent <dut> <output>
+# 默认工作流
+ucagent <workspace> <dut>
 
-# 显式选择（源码树或安装后均可）
-ucagent <dut> <output> --plugin ucagent/applications/UnitTest --plugin-workflow unittest:unittest
-ucagent <dut> <output> --plugin unittest --plugin-workflow unittest:unittest
+# 显式选择应用与工作流
+ucagent unittest <workspace> <dut>
+ucagent unittest <workspace> <dut> --plugin-workflow incremental
 ```
-
-pip 安装（无源码树）时，把 `~/.ucagent/setting.yaml`（或 lang 层 `default.yaml`）中的 `workflow` 指针改为包内相对形式：
-
-```yaml
-workflow: "unit_test:workflows/unittest.yaml"
-```
-
-框架按 `<可导入模块>:<包内相对路径>` 解析该指针，并在已安装的 `ucagent.core.plugins` 入口点中定位归属插件。

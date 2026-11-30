@@ -23,10 +23,13 @@ cd UCAgent
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install .
+python -m pip install -r requirements-legacy-unittest.txt
+python -m pip install --no-deps .
 ```
 
 This fully clones the source code repository, retaining the Makefile locally, allowing the use of `make` shortcut commands subsequently.
+
+This environment supports the default UnitTest workflow. To run ToffeeUT, use a separate virtual environment, install with `python -m pip install .`, and run `ucagent toffee-ut <workspace> <DUT>`.
 
 **Method 2: Direct pip installation**
 
@@ -38,6 +41,8 @@ python -m pip install git+https://github.com/XS-MLVP/UCAgent@main
 ```
 
 This installs only the UCAgent program package. The source code is not retained locally, there is no Makefile, and `make` commands cannot be used. You must launch it directly using the native `ucagent` command-line arguments.
+
+This installation includes Toffee 2 dependencies. Run `ucagent toffee-ut <workspace> <DUT>` for verification or use Method 1 to install the default UnitTest workflow's dependencies.
 
 ## Installation Test
 

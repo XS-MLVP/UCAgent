@@ -63,10 +63,8 @@ _SERVER_DIR = pathlib.Path(__file__).resolve().parent
 _TEMPLATE_DIR = _SERVER_DIR / "templates"
 _STATIC_DIR = _SERVER_DIR / "static"
 
-def _build_web_console_command(argv: Optional[List[str]] = None) -> str:
+def _build_web_console_command(arguments: List[str]) -> str:
     """Build the subprocess command served by textual-serve."""
-    source_argv = list(sys.argv if argv is None else argv)
-    raw_args = source_argv[1:]
     import ucagent
     cli_path = str(pathlib.Path(ucagent.__file__).resolve().parent / "__main__.py")
     cmd = [
@@ -74,37 +72,9 @@ def _build_web_console_command(argv: Optional[List[str]] = None) -> str:
         "PYTHONWARNINGS=ignore",
         sys.executable,
         cli_path,
-        *raw_args,
+        *arguments,
     ]
     return shlex.join(cmd)
-
-
-def _extract_web_console_spec(argv: Optional[List[str]] = None) -> str:
-    """Extract web-console optional value from argv."""
-    source_argv = list(sys.argv if argv is None else argv)
-    raw_args = source_argv[1:]
-    for i, arg in enumerate(raw_args):
-        if arg == "--web-console":
-            if i + 1 < len(raw_args) and not raw_args[i + 1].startswith("-"):
-                return raw_args[i + 1]
-            return ""
-        if arg.startswith("--web-console="):
-            return arg.split("=", 1)[1]
-    return ""
-
-
-def _extract_web_console_capture_path(argv: Optional[List[str]] = None) -> str:
-    """Extract internal web-console capture path from argv."""
-    source_argv = list(sys.argv if argv is None else argv)
-    raw_args = source_argv[1:]
-    for i, arg in enumerate(raw_args):
-        if arg == "--web-console-capture-path":
-            if i + 1 < len(raw_args):
-                return raw_args[i + 1]
-            return ""
-        if arg.startswith("--web-console-capture-path="):
-            return arg.split("=", 1)[1]
-    return ""
 
 
 def _parse_web_console_spec(spec: str) -> tuple[str, int, str]:
@@ -233,12 +203,16 @@ def _get_web_console_exit_code(server: "WebTerminalServer") -> Optional[int]:
     return None
 
 
-def _serve_web_console(argv: Optional[List[str]] = None) -> None:
+def _serve_web_console(arguments: List[str], *, application: str | None,
+                       spec: str, capture_path: str | None) -> None:
     """Serve the UCAgent TUI in a browser via a PTY-based web terminal."""
-    command = _build_web_console_command(argv)
-    web_console_spec = _extract_web_console_spec(argv)
-    requested_capture_path = _extract_web_console_capture_path(argv).strip()
-    host, port, password = _resolve_web_console_bind(web_console_spec)
+    requested_capture_path = (capture_path or "").strip()
+    host, port, password = _resolve_web_console_bind(spec)
+    command = _build_web_console_command([
+        *([application] if application else []),
+        f"--web-console-session-host={host}", f"--web-console-session-port={port}",
+        *arguments,
+    ])
     cleanup_capture = False
     if requested_capture_path:
         capture_path = os.path.abspath(requested_capture_path)
@@ -255,7 +229,7 @@ def _serve_web_console(argv: Optional[List[str]] = None) -> None:
     replayed_abnormal = False
     try:
         server = WebTerminalServer(
-            command + f" --web-console-session-host={host} --web-console-session-port={port}",
+            command,
             host=host,
             port=port,
             password=password,

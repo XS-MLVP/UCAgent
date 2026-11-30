@@ -5582,6 +5582,15 @@
             "test_web_console_prints_traceback_even_when_exit_code_is_zero",
             "test_cli_writes_exception_to_web_console_capture_arg"
           ]
+        },
+        {
+          "disposition": "retain",
+          "batch": "B04",
+          "target_file": "tests/test_api_terminal_web_console.py",
+          "contract": "Pass the selected application and preserve the end-of-options marker when starting the Web Console child.",
+          "tests": [
+            "test_web_console_child_preserves_application_and_end_of_options"
+          ]
         }
       ]
     },

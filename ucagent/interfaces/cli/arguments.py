@@ -1,4 +1,4 @@
-"""Parse the flat public CLI with grouped help and stable argument semantics."""
+"""Parse applications, subcommands and grouped task options."""
 
 import argparse
 import ast
@@ -101,23 +101,22 @@ def parse_reference_files(ref_args: List[str]) -> Dict[int, List[str]]:
     return ref_dict
 
 
-def build_argument_parser() -> argparse.ArgumentParser:
+def build_argument_parser(prog="ucagent") -> argparse.ArgumentParser:
     """Build grouped help without reading arguments or constructing an Agent."""
-    # Determine the program name based on how it's called
-    prog_name = "ucagent"
-    if sys.argv[0].endswith("ucagent.py"):
-        prog_name = "ucagent.py"
-
+    examples = ("Examples:\n"
+                "  %(prog)s workspace Adder --tui\n"
+                "  %(prog)s workspace Adder --mcp-server")
+    if prog == "ucagent":
+        examples = ("Applications use their plugin ID. The default workflow is unittest:unittest.\n"
+                    "Subcommands: attach, prepare-workspace. Use --list-plugins to list applications.\n\n"
+                    + examples + "\n  %(prog)s --as-master\n  %(prog)s --list-plugins")
     parser = argparse.ArgumentParser(
         description="UCAgent - UnityChip Verification Agent",
-        prog=prog_name,
-        usage="%(prog)s [workspace] [dut] [options]",
+        prog=prog,
+        usage="%(prog)s [application | subcommand] [workspace] [dut] [options]" if prog == "ucagent"
+        else "%(prog)s [workspace] [dut] [options]",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=("Examples:\n"
-                "  %(prog)s workspace Adder --tui\n"
-                "  %(prog)s workspace Adder --mcp-server\n"
-                "  %(prog)s --as-master\n"
-                "  %(prog)s --list-plugins")
+        epilog=examples,
     )
 
     task = parser.add_argument_group('Task and workspace')
@@ -192,7 +191,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
         "--list-plugins",
         action="store_true",
         default=False,
-        help="List installed UCAgent plugin entry-point names and exit",
+        help="List bundled, installed and configured local plugin IDs and exit",
     )
 
     management.add_argument(
@@ -650,8 +649,35 @@ def build_argument_parser() -> argparse.ArgumentParser:
 
 def get_args(argv=None) -> argparse.Namespace:
     """Parse supplied arguments, preserving explicit flags and override order."""
-    parser = build_argument_parser()
-    args = parser.parse_args(argv)
+    from ucagent.core.plugins import available_plugin_names
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    # Optional app names share the first positional slot with workspace paths.
+    # Ask argparse for the leading positional and preserve the full task parser
+    # when an option or the end-of-options marker comes first.
+    selector = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    selector.add_argument("arguments", nargs=argparse.REMAINDER)
+    parsed, leading_options = selector.parse_known_args(arguments)
+    name, *remaining = parsed.arguments or [""]
+    if not leading_options and name in {"attach", "prepare-workspace"}:
+        from .attach import add_attach_arguments
+        from .workspace_preparation import add_preparation_arguments
+
+        commands = argparse.ArgumentParser(prog="ucagent")
+        subparsers = commands.add_subparsers(dest="subcommand", required=True)
+        add_attach_arguments(subparsers.add_parser("attach", description="Connect to an existing Agent session"))
+        add_preparation_arguments(subparsers.add_parser("prepare-workspace", description="Prepare a workspace for a workflow"))
+        return commands.parse_args(arguments)
+
+    application = None
+    if not leading_options and name and not name.startswith("-"):
+        candidate = name.casefold()
+        if candidate in available_plugin_names(include_bundled=True):
+            application = candidate
+    parser = build_argument_parser(f"ucagent {application}" if application else "ucagent")
+    task_arguments = remaining if application else arguments
+    args = parser.parse_args(task_arguments)
+    args.application = application
+    args._task_arguments = task_arguments
     args._no_embed_tools_explicit = hasattr(args, "no_embed_tools")
     if not args._no_embed_tools_explicit:
         args.no_embed_tools = True

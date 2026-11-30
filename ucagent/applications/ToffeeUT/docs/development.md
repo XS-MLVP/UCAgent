@@ -3,10 +3,9 @@
 
 ## 安装边界
 
-插件与 UnitTest 同级，独立包名 `ucagent-toffee-ut`，导入 `toffee_ut`。日常工作流是
-`toffee-ut:ut`、`toffee-ut:review`、`toffee-ut:fix`；`adopt` 和 `bug_review` 分别供交接和独立调试。它不依赖 UnitTest；默认工作流
-指针已切换到 `toffee-ut:ut`，UnitTest/DesignWithPPA 保留为 Legacy 可选工作流。
-UCAgent 主发行包仅增加 ToffeeUT 的打包排除项，避免把独立插件与本地 venv 带进主包。
+应用与 UnitTest 同级，独立包名 `ucagent-toffee-ut`，导入 `toffee_ut`。日常工作流是
+`toffee-ut:ut`、`toffee-ut:review`、`toffee-ut:fix`；`adopt` 和 `bug_review` 分别供交接和独立调试。
+使用 `ucagent toffee-ut` 启动主工作流。UCAgent 主发行包以包数据附带 ToffeeUT 的工作流与运行资源。
 
 `scripts/setup_env.py` 创建插件目录内的一个 `.venv`，从指定 UCAgent 源码读取核心
 requirements，排除 pytoffee/toffee-test 后安装，加上插件的 Toffee 2 依赖，再通过

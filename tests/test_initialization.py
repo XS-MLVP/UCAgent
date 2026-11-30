@@ -224,6 +224,73 @@ def test_parser_accepts_explicit_vector_without_reading_process_argv():
     assert args.workspace == "workspace" and args.seed == 12
 
 
+@pytest.mark.parametrize(("prefix", "selection", "workflow"), [
+    ([], [], "unittest:unittest"),
+    (["UnitTest"], [], "unittest:unittest"),
+    (["unittest"], ["--plugin", "unittest"], "unittest:unittest"),
+    (["unittest"], ["--plugin-workflow", "vibe"], "unittest:vibe"),
+    (["toffee-ut"], [], "toffee-ut:ut"),
+])
+def test_application_prefix_selects_workflow(tmp_path, prefix, selection, workflow):
+    from ucagent.interfaces.cli.options import parse_launch_options
+    from ucagent.launcher.preparation import prepare_launch
+
+    config = tmp_path / "launch.yaml"
+    config.write_text("{}\n")
+    args = get_args([*prefix, str(tmp_path), "DUT", "--config", str(config), *selection])
+    prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
+    assert prepared.plugin_workflow == workflow
+
+
+def test_application_resolves_in_workspace_with_templated_plugin_paths(tmp_path, monkeypatch):
+    from ucagent.interfaces.cli.options import parse_launch_options
+    from ucagent.launcher.preparation import prepare_launch
+
+    monkeypatch.chdir(tmp_path)
+    workspace = tmp_path / "unittest"
+    workspace.mkdir()
+    (workspace / "plugins").mkdir()
+    config = tmp_path / "launch.yaml"
+    config.write_text('plugin:\n  search_paths: ["{WORKSPACE}/plugins"]\n')
+    plugin_path = Path(__file__).resolve().parents[1] / "ucagent/applications/UnitTest"
+    for selection in ([], ["--plugin", str(plugin_path)]):
+        args = get_args(["unittest", str(workspace), "DUT", "--config", str(config), *selection])
+        prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
+        assert prepared.plugin_workflow == "unittest:unittest"
+        assert [item.plugin.name for item in prepared.plugins] == ["unittest"]
+
+
+def test_reserved_application_name_can_be_used_as_workspace():
+    assert get_args(["--", "unittest", "DUT"]).workspace == "unittest"
+    assert get_args(["--config", "unittest", "workspace", "DUT"]).config == "unittest"
+
+
+def test_attach_subcommand_dispatches_parsed_values():
+    with mock.patch("ucagent.interfaces.cli.attach.attach") as attach:
+        run(["attach", "session dir", "--agent", "super-1"])
+    attach.assert_called_once_with("session dir", "super-1")
+
+
+@pytest.mark.parametrize(("arguments", "required_option"), [
+    (["attach", "session"], "--agent"),
+    (["prepare-workspace", "--plugin", "unittest"], "--workflow"),
+])
+def test_subcommands_reject_missing_required_options(arguments, required_option, capsys):
+    with pytest.raises(SystemExit) as error:
+        run(arguments)
+    assert error.value.code == 2
+    assert required_option in capsys.readouterr().err
+
+
+def test_web_console_receives_parsed_options_and_application_prefix():
+    with mock.patch("ucagent.interfaces.server.api_terminal._serve_web_console") as serve:
+        run(["UnitTest", "workspace", "DUT", "--web-console=localhost:8443"])
+    serve.assert_called_once_with(
+        ["workspace", "DUT", "--web-console=localhost:8443"],
+        application="unittest", spec="localhost:8443", capture_path="",
+    )
+
+
 def test_workflow_selection_keeps_only_selected_resources(tmp_path):
     """Two workflows in one plugin preserve their own document/template pairing."""
     from ucagent.core.agent.configuration import resolve_task_configuration

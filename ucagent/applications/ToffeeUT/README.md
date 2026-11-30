@@ -8,8 +8,7 @@
 使用能导入 `toffee.project.check_project` 和 `init_project` 的 `uc-toffee`，与 Legacy Toffee 1.x 分开安装。`uc-toffee 2.3.0` 没有这两个接口；安装和验证方式见[开发和运行契约](docs/development.md#安装边界)。实际编译需要 Picker 和 Verilator。
 
 ```bash
-python -m ucagent /abs/workspace MyDUT --output ut_project \
-  --plugin ./ucagent/applications/ToffeeUT --plugin-workflow toffee-ut:ut \
+python -m ucagent toffee-ut /abs/workspace MyDUT --output ut_project \
   --agent-mode single --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --loop
 ```
 

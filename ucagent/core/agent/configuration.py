@@ -7,7 +7,7 @@ import random
 from typing import Callable
 
 from ucagent.core.plugins import (
-    collect_plugin_resources, configured_plugin_search_paths, load_plugins,
+    collect_plugin_resources, configured_plugin_search_paths, load_plugin, load_plugins,
     load_pointer_workflow_plugin, resolve_plugin_workflow, validate_workflow_dependencies,
     resolve_guide_doc_copy_policy, resolve_plugin_guide_doc_copy_policy,
     resolve_workflow_template_context,
@@ -42,16 +42,40 @@ class TaskConfiguration:
 def resolve_task_configuration(workspace, dut_name, output=None, config_file=None, cfg_override=None,
         *, plugin_selectors=(), plugins=None, workflow_config_file=None, plugin_workflow=None,
         plugin_guide_doc_paths=(), plugin_skill_paths=(), template_dir=None, template_target=None,
-        template_context_factory=None, plugin_runtime_config_keys=(), seed=None, configuration_workspace=None):
+        template_context_factory=None, plugin_runtime_config_keys=(), seed=None,
+        configuration_workspace=None, application=None):
     """Select a workflow once, then resolve configuration and the resource manifest."""
     workspace = os.path.abspath(workspace)
     configuration_workspace = configuration_workspace or workspace
     discovery = get_config(config_file, discovery_overrides(cfg_override), configuration_workspace)
-    discovery.update_template({"WORKSPACE": workspace, "DUT": dut_name, "OUT": output or ""})
     from ucagent.core.multi_agent.mode import agent_role
+    role = agent_role(discovery)
+    discovery.update_template({"WORKSPACE": configuration_workspace, "DUT": dut_name, "OUT": output or ""})
+    if application:
+        search_paths = configured_plugin_search_paths(discovery)
+        check_dependencies = role != "global"
+        plugins = [*(plugins or ()), *load_plugins(
+            plugin_selectors, search_paths=search_paths, check_dependencies=check_dependencies,
+        )]
+        plugin_selectors = ()
+        app = next((item for item in plugins if item.plugin.name == application), None)
+        if app is None:
+            app = load_plugin(application, search_paths=search_paths, check_dependencies=check_dependencies)
+            plugins.append(app)
+        if plugin_workflow:
+            owner, separator, workflow = plugin_workflow.strip().partition(":")
+            if separator and owner != application:
+                raise ValueError(f"Application {application} requires one of its own workflows")
+            plugin_workflow = f"{application}:{workflow if separator else owner}"
+        else:
+            workflows = app.plugin.workflows
+            if not workflows:
+                raise ValueError(f"Application {application} declares no workflows")
+            default_workflow = next((item for item in workflows if item.name == application), workflows[0])
+            plugin_workflow = f"{application}:{default_workflow.name}"
     initial_workflow = None
     global_catalog = None
-    if agent_role(discovery) == "global":
+    if role == "global":
         from ucagent.core.multi_agent.global_agent.catalog import GlobalWorkflowCatalog
         global_catalog = GlobalWorkflowCatalog(discovery, selectors=plugin_selectors, plugins=plugins or ())
         if plugin_workflow:

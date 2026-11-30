@@ -63,6 +63,10 @@ def parse_launch_options(args) -> dict:
         args.override = _append_override(args.override, "runtime_options.agent_mode", agent_mode)
     discovery = get_config(args.config, discovery_overrides(args.override), args.workspace)
     role = agent_role(discovery)
+    application = getattr(args, "application", None)
+    has_startup_workflow = bool(application or args.plugin_workflow)
+    if application and (internal_super or args.as_master is not None):
+        raise ValueError("An application name selects a task, so use it outside Master and internal Super launches")
     if discovery.get_value("agent_run.role", None) is not None and not internal_super:
         raise ValueError("agent_run.role is reserved for internal Super launches; use --agent-mode multi")
     if internal_super and not all(discovery.get_value("agent_run." + key, None) for key in ("id", "result_path")):
@@ -71,8 +75,8 @@ def parse_launch_options(args) -> dict:
     if role == "global" and args.workspace is None and temporary_prefix is None:
         args.workspace = os.getcwd()
     if args.dut is None and role == "global":
-        if args.plugin_workflow:
-            raise ValueError("A startup --plugin-workflow requires a DUT name")
+        if has_startup_workflow:
+            raise ValueError("A startup application or --plugin-workflow requires a DUT name")
         args.dut = "mission"
     if args.dut is None or (args.workspace is None and temporary_prefix is None):
         argparse.ArgumentParser(prog="ucagent").error("the following arguments are required: workspace, dut")
@@ -249,7 +253,7 @@ def parse_launch_options(args) -> dict:
     if args.icmd:
         init_cmds += args.icmd
 
-    if role == "global" and (args.loop_msg or args.loop) and not args.plugin_workflow:
+    if role == "global" and (args.loop_msg or args.loop) and not has_startup_workflow:
         message = args.loop_msg or f"Verify {args.dut} using an appropriate configured workflow."
         init_cmds += ["chat " + shlex.quote(message)]
     elif args.loop and role != "global":
@@ -303,7 +307,8 @@ def parse_launch_options(args) -> dict:
     if args.web_console_session_host is not None or args.web_console_session_port is not None:
         web_console_session = {"host": args.web_console_session_host, "port": args.web_console_session_port}
     return dict(
-        initial_instruction=args.loop_msg if role == "global" and args.plugin_workflow else None,
+        application=application,
+        initial_instruction=args.loop_msg if role == "global" and has_startup_workflow else None,
         task_options=agent_options, plugin_selectors=tuple(args.plugin), workspace_base=args.workspace_base,
         temporary_prefix=temporary_prefix, create_workspace=create_workspace, create_dut=create_dut,
         master=args.as_master is not None, emulate_config=args.emulate_config, interface="tui" if args.tui else "console" if args.human else "none",

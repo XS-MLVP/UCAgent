@@ -160,7 +160,7 @@ def run_management_commands(args):
             }
         )
         search_paths = configured_plugin_search_paths(discovery_cfg)
-        for plugin_name in available_plugin_names(search_paths):
+        for plugin_name in available_plugin_names(search_paths, include_bundled=True):
             print(plugin_name)
         return True
 
