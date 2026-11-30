@@ -64,8 +64,8 @@ and fabricated evidence from being accepted.
   the dynamic Bug contract. Other plugins declare sibling import roots when
   they use those helpers. Plugins copy optional skills to
   `.ucagent/skills/ext/<plugin_name>/`.
-- `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/`: default `ut.yaml` for Toffee 2.
-- `ucagent/applications/UnitTest/src/unit_test/workflows/`: explicit legacy `unittest.yaml`
+- `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/`: `ut.yaml` for Toffee 2.
+- `ucagent/applications/UnitTest/src/unit_test/workflows/`: default `unittest.yaml`
   and self-contained `incremental.yaml`/`vibe.yaml` baselines. The sibling
   `presets/labeled_spec.yaml` is an overlapping `--config` preset, not a workflow.
 - ToffeeUT and UnitTest ship in the framework wheel. `ucagent.applications` is a data
@@ -140,7 +140,7 @@ Configuration is loaded in this order:
    default task workflow the launcher resolved from the `workflow` selector
    (resolved relative to core/locales first, then to the repository
    root; currently
-   `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml`; a
+   `ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml`; a
    `<importable-module>:<relative-path>` selector resolves inside an installed
    plugin package for pip-installed setups); `mission.prompt.system` and
    `mission.prompt.tips.*` append to the framework layer's values, and a

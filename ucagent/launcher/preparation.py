@@ -51,6 +51,7 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         options["workspace"], options["dut_name"], options.get("output"),
         options.get("config_file"), options.get("cfg_override"),
         plugin_selectors=request.plugin_selectors, configuration_workspace=configuration_workspace,
+        application=request.application,
         **{key: options[key] for key in (
             "plugins", "workflow_config_file", "plugin_workflow", "plugin_guide_doc_paths",
             "plugin_skill_paths", "template_dir", "template_target", "template_context_factory",

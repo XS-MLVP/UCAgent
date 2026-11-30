@@ -33,6 +33,7 @@ class LaunchRequest:
     log_file: str | None = None
     msg_file: str | None = None
     web_console_session: dict | None = None
+    application: str | None = None
 
 
 @dataclass(frozen=True)

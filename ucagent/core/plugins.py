@@ -415,10 +415,14 @@ def _read_local_manifest(manifest_path: Path) -> dict[str, Any]:
     return manifest
 
 
-def available_plugin_names(search_paths: Sequence[str | Path] = ()) -> list[str]:
-    """List installed and configured local plugin IDs without importing providers."""
+def available_plugin_names(search_paths: Sequence[str | Path] = (), *, include_bundled: bool = False) -> list[str]:
+    """List plugin IDs from the requested sources without importing providers."""
 
     names = set(installed_plugin_names())
+    if include_bundled:
+        bundled = Path(__file__).resolve().parents[1] / "applications"
+        if bundled.is_dir():
+            search_paths = (*search_paths, bundled)
     for manifest_path in _local_plugin_manifests(search_paths):
         names.add(_read_local_manifest(manifest_path)["name"])
     return sorted(names)
@@ -944,8 +948,7 @@ def load_plugin(
         separator for separator in ("/", "\\", os.sep, os.altsep) if separator
     )
     if (
-        path.exists()
-        or path.name == LOCAL_PLUGIN_MANIFEST
+        path.name == LOCAL_PLUGIN_MANIFEST
         or any(separator in selector for separator in path_separators)
     ):
         return _load_local_plugin(path, check_dependencies=check_dependencies)
@@ -980,7 +983,9 @@ def load_plugin(
                 f"Local UCAgent plugin selector is ambiguous: {selector}; "
                 f"manifests={[str(path) for path in local_matches]}"
             )
-        available = available_plugin_names(search_paths)
+        if path.exists():
+            return _load_local_plugin(path, check_dependencies=check_dependencies)
+        available = available_plugin_names(search_paths, include_bundled=True)
         raise PluginError(
             f"UCAgent plugin was not found: {selector}; available={available}"
         )

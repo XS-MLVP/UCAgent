@@ -4,11 +4,39 @@ import shlex
 import sys
 import tempfile
 
+import pytest
+
 current_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.abspath(os.path.join(current_dir, "..")))
 
 from ucagent.interfaces.server import api_terminal
 from ucagent.interfaces.server.api_terminal import WebTerminalServer, _get_web_console_exit_code
+
+
+@pytest.mark.parametrize("application", [None, "unittest"])
+def test_web_console_child_preserves_application_and_end_of_options(application, tmp_path, monkeypatch):
+    from ucagent.interfaces.cli.arguments import get_args
+
+    class Server:
+        def __init__(self, command, **kwargs):
+            argv = shlex.split(command)
+            entrypoint = argv.index(sys.executable) + 1
+            args = get_args(argv[entrypoint + 1:])
+            assert args.application == application
+            assert args.web_console_session_host == "localhost"
+            assert args.web_console_session_port == 8443
+            assert args.workspace == "workspace with spaces"
+            assert args.dut == "DUT"
+            self._process_exit_code = 0
+
+        def start_blocking(self):
+            pass
+
+    monkeypatch.setattr(api_terminal, "WebTerminalServer", Server)
+    api_terminal._serve_web_console(
+        ["--web-console=localhost:8443", "--", "workspace with spaces", "DUT"],
+        application=application, spec="localhost:8443", capture_path=str(tmp_path / "console.log"),
+    )
 
 
 def test_web_console_process_capture_records_traceback_from_pty():

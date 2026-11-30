@@ -6,8 +6,12 @@
 The usage of UCAgent is:
 
 ```bash
-ucagent <workspace> <dut_name> [options]
+ucagent [application] <workspace> <dut_name> [options]
+ucagent attach <session_dir> --agent <agent_id>
+ucagent prepare-workspace --help
 ```
+
+Use the ID of a bundled or installed plugin as the application name, such as `unittest`, `toffee-ut`, or `formal`. A direct task defaults to `unittest:unittest` when no application or workflow is selected. An explicit application selects its namesake workflow or the first declared workflow if none has that name. Use `ucagent unittest ./workspace Adder --plugin-workflow vibe` to select a different workflow. For a workspace named after an app or subcommand, use `./unittest` or `ucagent -- unittest Adder`.
 
 ## Input and Output
 

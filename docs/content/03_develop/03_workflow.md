@@ -7,9 +7,9 @@
 
 完成阶段前须用 `SetCurrentStageJournal` 记录工作摘要、产物、检查结果及未解决事项。`Check` 通过但尚无 journal 时会提示先填写；`Complete` 缺少 journal 时直接返回，不运行 Checker。补齐后再调用 `Complete`，继续执行最终验收和适用门禁。
 
-## 1. 默认工作流
+## 1. ToffeeUT 工作流示例
 
-中文默认工作流由 `ucagent/core/locales/zh.yaml` 的 `workflow` 指针指向 `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml`（`toffee-ut:ut`），当前有 21 个顶层阶段。ToffeeUT 使用 Toffee 2，默认产物目录为 `ut_project`；UnitTest 是显式选择的旧环境工作流，不与 Toffee 2 混装。运行时 Stage Manager 会把父阶段和子阶段展平，因此 `--skip`、`hmcheck_set` 和 `GoToStage` 使用的索引必须以当前运行中的 `status` 或 `hmcheck_list` 为准。
+默认工作流 `unittest:unittest` 由 `ucagent/core/locales/zh.yaml` 的 `workflow` 指针选择。下表展示 ToffeeUT 的 21 个顶层阶段。使用 `ucagent toffee-ut` 选择该应用。运行时 Stage Manager 会把父阶段和子阶段展平，因此 `--skip`、`hmcheck_set` 和 `GoToStage` 使用的索引必须以当前运行中的 `status` 或 `hmcheck_list` 为准。
 
 | 顶层索引 | 阶段 | 默认状态 |
 | ---: | --- | --- |

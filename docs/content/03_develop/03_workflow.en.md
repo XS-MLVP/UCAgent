@@ -7,9 +7,9 @@ A workflow consists of a set of stages executed in sequence. Each stage describe
 
 Before completing a stage, use `SetCurrentStageJournal` to record the work summary, artifacts, check results, and unresolved issues. A successful `Check` prompts for a missing journal; `Complete` returns immediately without running Checkers when the journal is missing. Record it and call `Complete` again to run final validation and applicable gates.
 
-## 1. Default Workflow
+## 1. ToffeeUT Workflow Example
 
-The `workflow` selector in `ucagent/core/locales/zh.yaml` resolves to `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml` (`toffee-ut:ut`), with 21 top-level stages. ToffeeUT uses Toffee 2 and defaults to the `ut_project` output directory. UnitTest is an explicitly selected legacy-environment workflow; do not mix its dependencies with Toffee 2. The runtime Stage Manager flattens parent and child stages, so indices used by `--skip`, `hmcheck_set`, and `GoToStage` must come from `status` or `hmcheck_list` in the active run.
+The `workflow` selector in `ucagent/core/locales/zh.yaml` defaults to `unittest:unittest`. The table below shows the 21 top-level stages of ToffeeUT. Select that application with `ucagent toffee-ut`. The runtime Stage Manager flattens parent and child stages, so indices used by `--skip`, `hmcheck_set`, and `GoToStage` must come from `status` or `hmcheck_list` in the active run.
 
 | Top Index | Stage | Default Status |
 | ---: | --- | --- |

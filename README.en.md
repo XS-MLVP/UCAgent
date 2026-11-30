@@ -46,13 +46,11 @@ cd UCAgent
 ### 2. Install Dependencies
 
 ```bash
-pip3 install -r requirements.txt
+pip3 install -r requirements-legacy-unittest.txt
 ```
 
-The default environment uses Toffee 2 and the `toffee-ut:ut` workflow. Legacy
-UnitTest and DesignWithPPA require Toffee 1.x and must be installed with
-`requirements-legacy-unittest.txt` in a separate virtualenv; do not mix them
-with the default environment.
+The default CLI workflow is `unittest:unittest` and uses Toffee 1.x. For Toffee 2,
+install `requirements.txt` in a separate virtualenv and start with `python -m ucagent toffee-ut`.
 
 ### 3. Install OpenCode
 

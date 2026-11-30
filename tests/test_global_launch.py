@@ -20,6 +20,24 @@ def test_global_initial_prompt_is_one_turn(tmp_path):
     assert "chat 'do this'" in options["commands"]
     assert not any(c.startswith("loop") for c in options["commands"])
 
+
+def test_application_prefix_selects_global_startup_task(tmp_path):
+    from ucagent.launcher.plan import LaunchRequest
+    from ucagent.launcher.preparation import prepare_launch
+
+    (tmp_path / "plugins").mkdir()
+    config = tmp_path / "config.yaml"
+    config.write_text('plugin:\n  search_paths: ["{WORKSPACE}/plugins"]\n')
+    args = get_args(["unittest", str(tmp_path), "DUT", "--config", str(config),
+                     "--agent-mode", "multi", "--loop-msg", "Verify the DUT"])
+    request = LaunchRequest(**parse_launch_options(args))
+    prepared, _, _ = prepare_launch(request)
+
+    assert prepared.initial_workflow == "unittest:unittest"
+    assert request.initial_instruction == "Verify the DUT"
+    assert not any(command.startswith("chat ") for command in request.commands)
+
+
 def test_global_root_override_does_not_create_project_ucagent(tmp_path):
     """Global session output honors global_agent.root without creating a project state directory."""
     from ucagent.launcher.plan import LaunchRequest

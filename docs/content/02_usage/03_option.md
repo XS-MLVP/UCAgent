@@ -6,8 +6,12 @@
 UCAgent 的使用方式为：
 
 ```bash
-ucagent <workspace> <dut_name> [options]
+ucagent [application] <workspace> <dut_name> [options]
+ucagent attach <session_dir> --agent <agent_id>
+ucagent prepare-workspace --help
 ```
+
+应用名使用内置或已安装插件的 ID，例如 `unittest`、`toffee-ut` 和 `formal`。普通任务省略应用名与工作流选择时默认使用 `unittest:unittest`。指定应用后，默认选用同名工作流，应用中无同名工作流时选用首个声明的工作流。可用 `ucagent unittest ./workspace Adder --plugin-workflow vibe` 选择其他工作流。遇到与应用名或子命令同名的工作目录时，可写 `./unittest` 或 `ucagent -- unittest Adder`。
 
 ## 输入与输出
 
