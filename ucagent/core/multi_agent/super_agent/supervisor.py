@@ -112,15 +112,20 @@ class StageDriver:
         with self.ownership():
             self.validate(lease)
             if step_token != lease.token:
+                tips = self.tips(lease)
                 return {"validation": {"complete": False}, "error_code": "STALE_STEP_TOKEN",
-                        "error": "Stale step_token; use the returned current step_token",
-                        **self.tips(lease)}
+                        "error": ("The delegated substages are complete. Call SubmitTaskResult now."
+                                  if tips["scope_done"] else "Stale step_token; use the returned current step_token"),
+                        **tips}
             if self.manager.get_current_stage() not in lease.steps:
                 raise PermissionError("Only delegated descendants can be completed")
             result = self.manager.complete(timeout, stage_args=stage_args, actor=actor)
             lease.expected_index = self.manager.stage_index
             lease.token = uuid4().hex
-            return {"validation": result, **self.tips(lease)}
+            tips = self.tips(lease)
+            if tips["scope_done"] and result.get("complete"):
+                result = {**result, "message": "All delegated substages are complete. Call SubmitTaskResult now."}
+            return {"validation": result, **tips}
 
     def finish(self, lease, timeout, *, summaries=(), stage_args=None):
         """Apply parent gates only after all workers relinquish write access."""

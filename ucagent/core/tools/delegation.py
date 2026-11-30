@@ -45,6 +45,16 @@ class PauseArgs(StrictModel):
     next_action: str = Field(default="Reply with the missing information or decision.", min_length=1, max_length=2000)
 
 
+class StageIssueArgs(StrictModel):
+    """Send a suspected stage problem to Global from a planning turn."""
+
+    kind: Literal["stage_definition", "checker", "stage_contract"]
+    summary: str = Field(min_length=1, max_length=1000)
+    evidence: str = Field(min_length=1, max_length=2000, description="Exact diagnostic, step, or relevant artifact and location")
+    next_action: str = Field(min_length=1, max_length=1000)
+    planning_token: str | None = None
+
+
 class SupervisorTool(UCTool):
     """Keep orchestration implementation out of the transport adapter."""
 
@@ -112,12 +122,13 @@ def supervisor_tools(agent):
                             service=agent.multi_agent, action="read", delegate=tool)
              for tool in agent.test_tools if tool.name in readonly]
     definitions = [
-        ("SubAgentTool", "Submit one plan. Use auto for continuous substages in one worker; task has file tools only. See CurrentTips.delegation before narrowing scope.", TaskPlan, "submit"),
+        ("SubAgentTool", "Submit one plan and end this planning turn when accepted. Workers start after the turn ends. Use auto for continuous substages in one worker. See CurrentTips.delegation before narrowing scope.", TaskPlan, "submit"),
         ("TaskStatus", "Read task results and authoritative validation status.", StatusArgs, "status"),
-        ("WaitTasks", "Wait at most 60 seconds for a submitted plan.", WaitArgs, "wait"),
+        ("WaitTasks", "Check a submitted plan. Returns immediately while an accepted planning turn ends. Otherwise waits up to 60 seconds.", WaitArgs, "wait"),
         ("CancelTask", "Cancel a plan; capacity is retained until its workers exit.", PlanArgs, "cancel"),
         ("ListAgentRoles", "List configured worker roles and their available capabilities.", NoArgs, "roles"),
         ("CurrentTips", "Read the active stage and trusted split-task acceptance contracts.", NoArgs, "tips"),
+        ("ReportStageIssue", "Report a suspected stage definition, Checker, or contract problem to Global and continue authorized work.", StageIssueArgs, "report_stage_issue"),
         ("StartWorkflow", "Start the configured Super model's planning/execution loop. Requires a non-blank supervisor backend.", WorkflowArgs, "start_workflow"),
         ("PauseWorkflow", "Stop planning and ask the user for missing information or a decision.", PauseArgs, "pause_workflow"),
     ]

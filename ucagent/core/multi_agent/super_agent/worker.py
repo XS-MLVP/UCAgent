@@ -95,6 +95,9 @@ class BoundTool(UCTool):
             try:
                 result = self.worker.invoke(self.action, self.delegate, kwargs)
                 if self.delegate is not None:
+                    # The finished scope supplies a next action without executing the tool.
+                    if isinstance(result, dict) and result.get("error_code") == "SUBTREE_FINISHED":
+                        return result
                     failed = (isinstance(result, dict) and (result.get("error") or result.get("success") is False))
                     failed = failed or (isinstance(result, str) and result.startswith("[ERROR]"))
                     self._record_evidence("error" if failed else "returned")
@@ -255,13 +258,15 @@ class WorkerSession:
 
     def get_current_tips(self):
         """Expose the authorized step and cumulative budgets without changing ownership."""
+        scope = self.service.driver.tips(self.record.lease)
         submission = self.submission_state()
-        return {**self.service.driver.tips(self.record.lease),
+        return {**scope,
                 "submission": submission, "next_action": submission["next_action"],
                 "handoff_inputs": self.service.handoff.run["input_manifest"] if self.service.handoff else [],
                 "file_access": self.file_access_policy(),
-                "available_tools": list(self.record.available_tools),
-                "available_capabilities": dict(self.record.capabilities),
+                "available_tools": (["CurrentTips", "SubmitTaskResult"] if scope["scope_done"]
+                                    else list(self.record.available_tools)),
+                "available_capabilities": {} if scope["scope_done"] else dict(self.record.capabilities),
                 "requirement_checks": list(self.service.requirement_checks.checks),
                 "recent_tool_evidence": list(self.record.tool_evidence[-10:]),
                 "task": {"id": self.record.key, "role": self.record.spec.role,
@@ -362,7 +367,9 @@ class WorkerSession:
                             "Continue after batch_advanced; after all checks pass, finish required Skill evidence and journal, "
                             "then follow next_action to complete the substage or submit the task.", ArgsDoCheck, "check"))
             if r.lease.steps:
-                actions.append(("CompleteSubStage", "Validate and complete only the authorized current descendant. Use the latest step_token.", SubstageArgs, "substage"))
+                actions.append(("CompleteSubStage", "Validate and complete the authorized current substage with the latest step_token. "
+                                "Finish required file review before completing the last substage. "
+                                "If scope_done=true, call SubmitTaskResult directly.", SubstageArgs, "substage"))
         self.test_tools += [BoundTool(name=n, description=d, args_schema=a, worker=self, action=k)
                             for n, d, a, k in actions]
         r.available_tools = [tool.name for tool in self.test_tools]
@@ -440,6 +447,10 @@ class WorkerSession:
                     raise ExecutionCircuitOpen("checker_repeat", r.key)
                 return {**result, "budget": r.budget_status(self.service.settings.limits)}
             if r.lease.steps and self.stage_manager.get_current_stage() not in r.lease.steps:
+                if tool.name in {"ReadTextFile", "PathList", "FindFiles", "GetFileInfo", "SearchText",
+                                 "StageJournal", "AllStageJournal"}:
+                    return {**driver.tips(r.lease), "success": False, "error_code": "SUBTREE_FINISHED",
+                            "error": "The delegated substages are complete. Call SubmitTaskResult now."}
                 raise PermissionError("Subtree finished; only SubmitTaskResult is available")
             # Validate every write target against the run policy as well as the task
             # allowlist; tool-local write_dirs alone could widen a parent restriction.

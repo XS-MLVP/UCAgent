@@ -7,7 +7,7 @@ import time
 import pytest
 from ucagent.core.multi_agent.global_agent.session_contracts import GlobalSettings, SuperRequest, SuperSpec
 from ucagent.core.multi_agent.global_agent.service import GlobalAgentService
-from ucagent.core.multi_agent.global_agent.result import verify_workflow_run_result
+from ucagent.core.multi_agent.global_agent.result import verify_workflow_run_result, write_workflow_run_result
 from ucagent.core.tools.global_agent import global_tools
 from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.runtime.agent_sessions import AgentSessions
@@ -82,6 +82,29 @@ def prepare(runtime):
         runtime.tick()
         assert time.monotonic() < deadline
 
+def test_runtime_result_discovery_skips_pytest_cache(tmp_path):
+    """An undeclared output tree can contain pytest's hidden files alongside deliverables."""
+    workspace = tmp_path / "workspace"
+    output = workspace / "ut_project"
+    cache = output / ".pytest_cache"
+    cache.mkdir(parents=True)
+    (cache / ".gitignore").write_text("*")
+    (output / "report.md").write_text("Verified evidence")
+    result_path = tmp_path / "run_result.json"
+    spec = SuperSpec(workflow_ref="p:produce", plugin_selector="p", agent_id="super-test",
+                     dut_name="dut", instruction="Write a report")
+    values = {"agent_run.id": spec.agent_id, "agent_run.result_path": str(result_path)}
+    stage = SimpleNamespace(name="verify", is_completed=lambda: True)
+    workflow = SimpleNamespace(name="produce", outputs={})
+    plugin = SimpleNamespace(plugin=SimpleNamespace(name="p", workflows=[workflow]))
+    agent = SimpleNamespace(workspace=workspace, output_dir=output, plugin_workflow=spec.workflow_ref,
+                            plugins=[plugin], cfg=SimpleNamespace(get_value=values.get),
+                            stage_manager=SimpleNamespace(stages=[stage]))
+
+    write_workflow_run_result(agent, "succeeded")
+    result = verify_workflow_run_result(result_path, workspace, spec, [])
+    assert [artifact.path for artifact in result.artifacts] == ["ut_project/report.md"]
+
 def test_idle_and_multiple_requests(runtime):
     assert not runtime.list_agents()["agents"]
     first = start(runtime)
@@ -117,6 +140,53 @@ def test_profile_resource_capacity(runtime):
     start(runtime, "a"); start(runtime, "b")
     prepare(runtime)
     assert len(runtime.handles) == 1
+
+def test_waiting_for_input_releases_super_slot(runtime):
+    """A paused Agent needs no compute slot; queued work may use its released capacity."""
+    first = start(runtime, "first")
+    second = start(runtime, "second")
+    runtime.tick()
+    for job in list(runtime.preparations.values()):
+        assert job.done.wait(5)
+        assert job.error is None
+    runtime.tick()
+    assert len(runtime.handles) == 2
+    runtime.runs[first]["status"] = "waiting_input"
+    for handle in runtime.handles.values():
+        handle["polls"] = -10
+    third = start(runtime, "third")
+    runtime.tick()
+    assert runtime.agent_status(first)["status"] == "waiting_input"
+    assert third in runtime.preparations
+    assert runtime.agent_status(third)["status"] == "preparing"
+    assert runtime.agent_status(second)["status"] == "running"
+
+
+def test_stage_issue_notifies_global_without_pausing_super(runtime, monkeypatch):
+    """A repeated snapshot delivers one advisory and keeps the run active."""
+    from threading import Event
+
+    from ucagent.runtime.agent_events import GlobalInbox
+
+    agent_id = start(runtime)
+    prepare(runtime)
+    inbox_host = SimpleNamespace(_wake=Event())
+    runtime.inbox = GlobalInbox(inbox_host, runtime.root, runtime.events)
+    monkeypatch.setattr(runtime.inbox, "tick", lambda: None)
+    monkeypatch.setattr(runtime, "host", SimpleNamespace(exit_on_completion=False))
+    report = {"id": "issue-1", "stage_index": 0, "stage_name": "one", "kind": "checker",
+              "summary": "A valid artifact is rejected", "evidence": "Check identifies out/result.md",
+              "next_action": "Compare the gate with the published format"}
+    monkeypatch.setattr(runtime.launcher, "poll", lambda handle: {
+        "state": "running", "snapshot": {"execution": "running", "stage_issues": [report]}})
+    runtime.tick()
+    runtime.tick()
+    assert runtime.agent_status(agent_id)["status"] == "running"
+    assert runtime.agent_status(agent_id)["stage_issues"] == [report]
+    assert len(runtime.inbox.items) == 1
+    advisory, = [event for event in runtime.events.read()["events"] if event["kind"] == "stage_issue"]
+    assert advisory["payload"]["issue"] == report
+
 
 def test_request_budget(runtime):
     runtime.settings.max_runs_per_request = 1

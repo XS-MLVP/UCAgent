@@ -173,7 +173,18 @@ def test_subtree_continuous_scope_and_automatic_workflow(tmp_path, group, monkey
                 stale = tool(worker, "CompleteSubStage", step_token=current["step_token"])
                 assert stale["error_code"] == "STALE_STEP_TOKEN"
                 assert not stale["validation"]["complete"]
-            assert outcome["scope_done"]
+            assert outcome["scope_done"] and outcome["next_action"] == "SubmitTaskResult"
+            assert "SubmitTaskResult" in outcome["validation"]["message"]
+            assert "CurrentTips" not in outcome["validation"]["message"]
+            assert stale["scope_done"] and "SubmitTaskResult" in stale["error"]
+            assert tool(worker, "CurrentTips")["available_tools"] == ["CurrentTips", "SubmitTaskResult"]
+            for _ in range(10):
+                read = tool(worker, "ReadTextFile", path="out/0.txt")
+                assert read["error_code"] == "SUBTREE_FINISHED"
+                assert read["success"] is False and read["next_action"] == "SubmitTaskResult"
+                assert "content" not in read
+            assert worker.record.budget.failure_streaks.get("tool_failure", 0) == 0
+            assert worker.record.execution_issue is None
             with pytest.raises(PermissionError):
                 tool(worker, "CompleteSubStage", step_token=worker.record.lease.token)
             with pytest.raises(PermissionError):
@@ -400,6 +411,98 @@ def test_consecutive_tool_errors_open_recoverable_circuit_after_success_resets_s
         assert service._handle_plan_interruption("circuit")
         assert service.issue["kind"] == "execution"
         assert service.issue["category"] == "tool_failure"
+    finally:
+        value._startup_cleanup.close()
+
+
+@pytest.mark.parametrize("repair_succeeds", [True, False])
+def test_worker_circuit_gives_super_one_repair_turn(tmp_path, monkeypatch, repair_succeeds):
+    """The Super sees the concrete failure before any external pause, with a bounded retry."""
+    from langchain_core.messages import AIMessage
+
+    value = make_agent(tmp_path, limits={"checker_repeat_failures": 1})
+    service = value.multi_agent
+    instructions = []
+
+    def decide(context, turn):
+        """Use prior evidence to change the work assigned to the next worker."""
+        if context["workflow_complete"]:
+            return AIMessage(content="Evidence accepted.")
+        instruction = "Produce evidence"
+        if turn == 2:
+            feedback = context["previous_result"]
+            task = feedback["tasks"][0]
+            assert feedback["automatic_recovery"]["task_id"] == task["task_id"]
+            assert task["instruction"] == instruction
+            assert task["execution_issue"]["diagnostic"]["observed"] == {"missing": "out/result.md"}
+            instruction = "Write the missing out/result.md and check it"
+        instructions.append(instruction)
+        return AIMessage(content="", tool_calls=[{"name": "SubAgentTool", "id": f"dispatch-{turn}", "args": {
+            "plan_id": f"plan-{turn}", "planning_token": context["planning_token"],
+            "tasks": [{"id": "worker", "instruction": instruction}]}}])
+
+    install_planner(value, monkeypatch, decide)
+
+    def run(worker):
+        """Stop at a repeated check unless the second plan can fix the evidence."""
+        if len(instructions) == 2 and repair_succeeds:
+            tool(worker, "EditTextFile", path="out/result.md", content="Real evidence")
+            submit_ready(worker, summary="Wrote and verified the missing evidence")
+        else:
+            failure = {"failure_summary": {"repeat_failure_count": 1, "error_code": "EVIDENCE_MISSING",
+                                           "observed": {"missing": "out/result.md"}}}
+            assert service.observe_checker_result(worker.record, failure)
+
+    service.runner_factory = run
+    try:
+        value.one_loop()
+        assert len(instructions) == 2
+        if repair_succeeds:
+            assert service.workflow_state == "completed" and service.issue is None
+        else:
+            assert service.workflow_state == "waiting_human"
+            assert service.issue["category"] == "checker_repeat"
+            assert service.issue["diagnostic"]["observed"] == {"missing": "out/result.md"}
+    finally:
+        value._startup_cleanup.close()
+
+
+def test_super_reports_stage_issue_and_delegates_in_the_same_turn(tmp_path, monkeypatch):
+    """Reporting uses the current stage and leaves the planning turn open for work."""
+    from langchain_core.messages import AIMessage
+
+    value = make_agent(tmp_path)
+    service = value.multi_agent
+
+    def decide(context, turn):
+        """Report an advisory, repeat it once, then delegate normally."""
+        if turn == 3:
+            assert service.issue is None
+            assert len(service.stage_issues()) == 1
+            return AIMessage(content="", tool_calls=[{"name": "SubAgentTool", "id": "dispatch", "args": {
+                "plan_id": "work", "planning_token": context["planning_token"],
+                "tasks": [{"id": "worker", "instruction": "Produce evidence"}]}}])
+        if context["workflow_complete"]:
+            return AIMessage(content="Evidence accepted.")
+        return AIMessage(content="", tool_calls=[{"name": "ReportStageIssue", "id": f"report-{turn}", "args": {
+            "kind": "checker", "summary": "The checker rejected a valid example",
+            "evidence": "Check identified out/result.md", "next_action": "Ask the maintainer to review the format",
+            "planning_token": context["planning_token"]}}])
+
+    install_planner(value, monkeypatch, decide)
+
+    def run(worker):
+        """Produce evidence for the original Checker after the advisory."""
+        tool(worker, "EditTextFile", path="out/result.md", content="Real evidence")
+        submit_ready(worker, summary="Wrote and verified the evidence")
+
+    service.runner_factory = run
+    try:
+        value.one_loop()
+        assert service.workflow_state == "completed"
+        report, = service.stage_issues()
+        assert (report["stage_index"], report["stage_name"], report["kind"]) == (0, "one", "checker")
+        assert sum(event["event"] == "stage_issue" for event in service.status()["events"]) == 1
     finally:
         value._startup_cleanup.close()
 

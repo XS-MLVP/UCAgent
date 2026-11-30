@@ -108,7 +108,7 @@ multi_agent:
 
 Roles no longer default to overriding the backend with LangChain. Managed mode inherits the top-level backend and rejects conflicting legacy role fields. Choose either `system` or `system_file`; relative paths are resolved from the task workspace. Role selection follows task `role` → `stage_roles` → `default_role`. LangChain roles may use `model_overrides` for model connection/context settings. External CLIs use their own configuration rather than UCAgent's OpenAI parameters.
 
-Cumulative tool calls, model rounds, backend turns, planning revisions, and total Super/Sub duration are optional safeguards; `0` disables them. Healthy execution does not pause merely because it runs for a long time or makes many successful calls. Consecutive tool errors, backend errors, or repeated identical Checker diagnostics pause execution at their thresholds and show the category and count. A successful corresponding operation resets its failure streak. `task_max_attempts` only limits failed-task retries. Individual tool-call timeouts still apply as configured.
+Cumulative tool calls, model rounds, backend turns, planning revisions, and total Super/Sub duration are optional safeguards. Use `0` to disable them. Consecutive tool errors, backend errors, and repeated identical Checker diagnostics stop the current attempt at their thresholds and show the category and count. An automatic workflow gives each stage one recovery for Sub tool errors and one for repeated Checker diagnostics. The framework preserves the existing budget and accepted steps. It gives Super the failure evidence for replanning or recovers the missing submission of a completed subtree. If the same category trips again after recovery, the workflow waits for the operator. `task_max_attempts` limits retries of a failed task within a plan. Individual tool-call timeouts still apply as configured.
 
 Tool permissions are the intersection of the role allowlist and workflow tools. The framework binds lifecycle tools to the session identity. Super has planning/status tools and limited read-only tools; Sub cannot delegate again or skip stages globally. Every Sub has independent tool objects, backend, session, and cancellation state.
 
@@ -214,6 +214,8 @@ Sub queue recovery after restart, nested Subs, and combining multi with Master a
 For cross-workflow chains, Global creates a subsequent Super after upstream acceptance; see [Workflow Handoff](12_workflow_handoff.md).
 
 ## Issue Categories, Pausing, and Recovery
+
+During planning, Super can call `ReportStageIssue` to send Global a suspected stage definition, Checker, or acceptance contract problem with evidence and a suggested action. Global reads the report in `AgentStatus.stage_issues`. After reporting, Super can continue delegating or call `PauseWorkflow` if an external decision is required.
 
 Policies depend on issue categories rather than specific tool names or error strings:
 

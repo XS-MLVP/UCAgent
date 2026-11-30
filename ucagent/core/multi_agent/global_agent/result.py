@@ -7,8 +7,8 @@ import json
 import os
 from pathlib import Path
 
-from ucagent.core.multi_agent.global_agent.session_contracts import SuperSpec
-from ucagent.core.multi_agent.global_agent.contracts import (
+from ucagent import SuperSpec, canonical_file
+from ucagent import (
     ArtifactReceipt,
     StageReceipt,
     WorkflowRunResult,
@@ -52,7 +52,7 @@ def _declared_outputs(agent) -> list[str]:
 
 
 def _collect_artifacts(agent, result_path: Path) -> list[ArtifactReceipt]:
-    """Capture declared outputs, or the workflow output tree when none are declared."""
+    """Capture declared outputs, or discover canonical files in the workflow output tree."""
     workspace = Path(agent.workspace).resolve()
     declared = _declared_outputs(agent)
     candidates: list[str] = []
@@ -61,11 +61,16 @@ def _collect_artifacts(agent, result_path: Path) -> list[ArtifactReceipt]:
     else:
         output = Path(agent.output_dir).resolve()
         if output.is_relative_to(workspace) and output.is_dir():
-            candidates.extend(
-                str(path.relative_to(workspace))
-                for path in sorted(output.rglob("*"))
-                if path.is_file() and not path.is_symlink() and path.resolve() != result_path
-            )
+            for path in sorted(output.rglob("*")):
+                if not path.is_file() or path.is_symlink() or path.resolve() == result_path:
+                    continue
+                relative = path.relative_to(workspace).as_posix()
+                try:
+                    canonical_file(relative)
+                except ValueError:
+                    # Local tool caches and other non-deliverable files can share the output tree.
+                    continue
+                candidates.append(relative)
     receipts = []
     for relative in dict.fromkeys(candidates):
         path = _artifact_path(workspace, relative)

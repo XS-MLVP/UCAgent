@@ -74,7 +74,8 @@ class LocalAgentView:
                 "parent_id": "global", "workflow_ref": getattr(agent, "plugin_workflow", ""),
                 "status": state["task_outcome"] or state["execution"], "execution": state["execution"],
                 "instance": state["instance"], **stages, **details, "children": children, "inputs": inputs,
-                "recovery": multi.recovery_status() if multi else {},
+                 "recovery": multi.recovery_status() if multi else {},
+                 "stage_issues": multi.stage_issues() if multi else [],
                 "instructions": copy.deepcopy(multi.operator_instructions[-100:]) if multi else [],
                 "operations": [{k: r[k] for k in ("id", "command", "state", "model")} for r in host.operations.list()[-100:]]}
 

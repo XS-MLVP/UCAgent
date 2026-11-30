@@ -11,7 +11,7 @@ from textual.widgets import Static, Button, Input
 REASONS = {
     "repairable": "Repairable failure", "capability": "Capability unavailable", "environment": "Missing prerequisite",
     "input": "Decision needed", "review": "Review required", "budget": "Budget exhausted",
-    "operator": "Paused by operator", "execution": "Repeated execution failure",
+    "operator": "Execution interrupted", "execution": "Repeated execution failure",
 }
 BUDGET_LABELS = {
     "planning_revisions": "Additional planning revisions", "supervisor_backend_turns": "Super backend turns",

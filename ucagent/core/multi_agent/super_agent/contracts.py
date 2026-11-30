@@ -103,7 +103,9 @@ class TaskSpec(StrictModel):
     """Planner-provided file ownership and dependencies; stage gates remain authoritative."""
 
     id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")
-    instruction: str = Field(min_length=1, max_length=32000)
+    instruction: str = Field(min_length=1, max_length=32000, description=
+        "Work to accomplish within this scope: focus, inputs, expected outputs, and relevant prior feedback. "
+        "Do not restate or override the workflow's tool sequence or completion rules.")
     role: str | None = None
     depends_on: list[str] = Field(default_factory=list)
     inputs: list[str] = Field(default_factory=list, description=

@@ -146,7 +146,7 @@ class RecoveryControl:
         return error
 
     def set_issue(self, kind, summary, next_action, *, source="runtime", task_id=None,
-                  evidence=None, budget=None, conditions=None, checks=None, category=None):
+                  evidence=None, budget=None, conditions=None, checks=None, category=None, diagnostic=None):
         """Publish one actionable interruption after writers have drained."""
         with self._cv:
             self.issue = {"id": uuid4().hex, "kind": kind, "summary": summary,
@@ -157,6 +157,8 @@ class RecoveryControl:
                           "created_at": time.time()}
             if category:
                 self.issue["category"] = category
+            if diagnostic:
+                self.issue["diagnostic"] = copy.deepcopy(diagnostic)
             self._paused_at = time.monotonic()
             self._accepted_at_pause = self.accepted_files()
             self.workflow_state = "waiting_human"
@@ -285,22 +287,7 @@ class RecoveryControl:
             self._supervisor_question = None
             if request.message.strip():
                 self.queue_instruction(request.message)
-            # A subtree may have advanced its last child before submitting. Recover that
-            # missing submission under a fresh lease, not by declaring the scope accepted.
-            resumed_key = None
-            if not changed and target and target.lease.steps and current not in target.lease.steps and current is not target.lease.root:
-                from .supervisor import StageLease
-                lease = StageLease(target.lease.root, target.lease.steps, self.agent.stage_manager.stage_index)
-                self.driver.active_lease = lease
-                plan_id = "resume-" + uuid4().hex[:12]
-                key = plan_id + "/" + target.spec.id
-                record = type(target)(key, target.spec, plan_id, lease, target.split, target.role, budget=target.budget)
-                record.feedback = "The authorized descendants have passed. Submit the actual aggregate result; do not modify completed artifacts."
-                self.records[key] = record
-                resumed_key = key
-                self.plans[plan_id] = {"fingerprint": "recovery", "state": "running", "lease": lease,
-                                       "validation": None, "tasks": [key]}
-                self._cv.notify_all()
+            resumed_key = self._queue_missing_submission(target) if target and not changed else None
             self.emit("workflow_resumed", issue_id=issue["id"], grant=additions)
             if start:
                 try:
