@@ -22,8 +22,8 @@ def test_global_initial_prompt_is_one_turn(tmp_path):
 
 def test_global_root_override_does_not_create_project_ucagent(tmp_path):
     """Global session output honors global_agent.root without creating a project state directory."""
-    from ucagent.application.plan import LaunchRequest
-    from ucagent.application.preparation import prepare_launch
+    from ucagent.launcher.plan import LaunchRequest
+    from ucagent.launcher.preparation import prepare_launch
 
     config = tmp_path / "config.yaml"
     config.write_text("backend: {key_name: langchain}\n")
@@ -47,7 +47,7 @@ def test_documented_policy_loads_unittest_catalog(backend, external):
     from ucagent.util.config import Config
     document = (ROOT / "docs/content/02_usage/13_global_agent.md").read_text()
     policy = yaml.safe_load(document.split("```yaml\n", 1)[1].split("```", 1)[0])["global_agent"]
-    policy["plugin_selectors"] = [str(ROOT / "ucagent/plugins/UnitTest")]
+    policy["plugin_selectors"] = [str(ROOT / "ucagent/applications/UnitTest")]
     policy["launch_profiles"]["standard"].update(backend=backend, no_embed_tools=external)
     settings = GlobalSettings.model_validate(policy)
     catalog = GlobalWorkflowCatalog(Config({"global_agent": settings.model_dump()}))

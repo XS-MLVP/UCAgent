@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 _REPO_ROOT = str(Path(__file__).resolve().parents[1])
-_UNITTEST_SRC = str(Path(_REPO_ROOT) / "ucagent" / "plugins" / "UnitTest" / "src")
+_UNITTEST_SRC = str(Path(_REPO_ROOT) / "ucagent" / "applications" / "UnitTest" / "src")
 
 for _entry in (_REPO_ROOT, _UNITTEST_SRC):
     if _entry not in sys.path:
@@ -26,7 +26,7 @@ from unittest.mock import patch
 def cli_runtime(tmp_path):
     """Isolate argument-plumbing tests; real CLI lifecycle lives in test_runtime_cli."""
     with patch("ucagent.runtime.host.RuntimeHost") as factory, patch("ucagent.interfaces.terminal.console.Console") as console, \
-         patch("ucagent.application.launch.configure_agent_sessions"):
+         patch("ucagent.launcher.launch.configure_agent_sessions"):
 
         host = factory.return_value
         host.agent.workspace = str(tmp_path)

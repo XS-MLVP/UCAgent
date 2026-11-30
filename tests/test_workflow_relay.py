@@ -9,8 +9,8 @@ import threading
 
 import pytest
 
-from ucagent.application.launch import run_application
-from ucagent.application.plan import LaunchRequest
+from ucagent.launcher.launch import run_application
+from ucagent.launcher.plan import LaunchRequest
 from relay_fakes import RelayModel
 
 

@@ -48,7 +48,7 @@ dependencies = [
 dynamic = ["version"]
 
 [project.scripts]
-ucagent = "ucagent.application.entry:main"
+ucagent = "ucagent.launcher.entry:main"
 
 [project.urls]
 Homepage = "https://github.com/XS-MLVP/UCAgent"
@@ -64,23 +64,23 @@ include-package-data = true
 
 [tool.setuptools.packages.find]
 include = ["ucagent*"]
-# The bundled workflow-plugin projects under ucagent/plugins/ carry their own
+# The bundled workflow-plugin projects under ucagent/applications/ carry their own
 # src layouts and must never be discovered as ucagent subpackages (their code
-# imports through the plugin manifest roots, not as ucagent.plugins.<P>.src.*).
+# imports through the plugin manifest roots, not as ucagent.applications.<P>.src.*).
 exclude = [
-    "ucagent.plugins.UnitTest*",
-    "ucagent.plugins.Formal*",
-    "ucagent.plugins.DesignWithPPA*",
-    "ucagent.plugins.RTL2Spec*",
-    "ucagent.plugins.ACT4*",
-    "ucagent.plugins.ToffeeUT*",
+    "ucagent.applications.UnitTest*",
+    "ucagent.applications.Formal*",
+    "ucagent.applications.DesignWithPPA*",
+    "ucagent.applications.RTL2Spec*",
+    "ucagent.applications.ACT4*",
+    "ucagent.applications.ToffeeUT*",
 ]
 
 [tool.setuptools.package-data]
 ucagent = [
     "setting.yaml",
     "SKILL.md",
-    "application/presets/**/*.yaml",
+    "launcher/presets/**/*.yaml",
     "core/locales/*.yaml",
     "core/multi_agent/global_agent/workflow.yaml",
     "core/backends/assets/**/*",
@@ -94,9 +94,9 @@ ucagent = [
 # project manifest and the full src tree (workflows, presets, templates,
 # skills, docs) ship as package data; tests do not. The other plugin projects
 # stay source-tree only and are distributed as their own packages. The key is quoted because the package name contains a
-# dot; an unquoted `ucagent.plugins` would try to mutate the plain `ucagent`
+# dot; an unquoted `ucagent.applications` would try to mutate the plain `ucagent`
 # array above, which TOML forbids.
-"ucagent.plugins" = [
+"ucagent.applications" = [
     "ToffeeUT/ucagent-plugin.toml",
     "ToffeeUT/src/**/*",
     "UnitTest/ucagent-plugin.toml",

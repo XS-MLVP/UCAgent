@@ -17,7 +17,7 @@ refresh_%: ## Remove copied Guide_Doc and skills; restart UCAgent to refresh
 	$(PYTHON) ucagent/scripts/refresh_workspace_assets.py --workspace "$(CWD)" --guide-doc-cache "$(GUIDE_DOC_CACHE)"
 
 init_%: ## Prepare the DUT workspace and export the simulator interface
-	$(PYTHON) -m ucagent prepare-workspace --plugin ucagent/plugins/UnitTest --workflow unittest --source "$(SRC)/$*" --workspace "$(CWD)" --dut "$*" --options '{"simulator":"$(SIM)","blackbox":$(BBV)}'
+	$(PYTHON) -m ucagent prepare-workspace --plugin ucagent/applications/UnitTest --workflow unittest --source "$(SRC)/$*" --workspace "$(CWD)" --dut "$*" --options '{"simulator":"$(SIM)","blackbox":$(BBV)}'
 
 # Verification modes
 test_%: init_% ## Run verification in automatic loop mode

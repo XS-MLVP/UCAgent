@@ -12,7 +12,7 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 repo_root = os.path.abspath(os.path.join(current_dir, ".."))
 repo_package_root = os.path.join(repo_root, "ucagent")
 sys.path.insert(0, repo_root)
-sys.path.insert(0, os.path.join(repo_root, "ucagent/plugins/UnitTest/src"))
+sys.path.insert(0, os.path.join(repo_root, "ucagent/applications/UnitTest/src"))
 
 loaded_ucagent = sys.modules.get("ucagent")
 loaded_ucagent_path = os.path.abspath(getattr(loaded_ucagent, "__file__", "") or "")

@@ -20,7 +20,7 @@ if loaded_ucagent is not None and not loaded_ucagent_path.startswith(
             del sys.modules[module_name]
 
 from ucagent.core.backends.blank import BlankBackend
-from ucagent.application.entry import run
+from ucagent.launcher.entry import run
 from ucagent import VerifyAgent
 
 

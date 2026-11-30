@@ -63,22 +63,22 @@ multi_interactive: multi ## Launch Global Agent with the interactive console
 multi_tui: MULTI_UI := --tui
 multi_tui: multi ## Launch Global Agent with the TUI
 
-multi_unit: MULTI_PLUGIN := $(ROOT_DIR)/ucagent/plugins/UnitTest
+multi_unit: MULTI_PLUGIN := $(ROOT_DIR)/ucagent/applications/UnitTest
 multi_unit: MULTI_TASK_WORKFLOW := unittest:unittest
 multi_unit: MULTI_PROMPT := 使用指定的 UnitTest 工作流验证当前 DUT，并完成任务
 multi_unit: multi ## Launch the bundled UnitTest workflow explicitly
 
-multi_formal: MULTI_PLUGIN := $(ROOT_DIR)/ucagent/plugins/Formal
+multi_formal: MULTI_PLUGIN := $(ROOT_DIR)/ucagent/applications/Formal
 multi_formal: MULTI_TASK_WORKFLOW := formal:formal
 multi_formal: MULTI_PROMPT := 为当前 DUT 生成形式化属性、脚本和覆盖证据，并完成验证
 multi_formal: multi ## Launch the Formal workflow
 
-multi_rtl2spec: MULTI_PLUGIN := $(ROOT_DIR)/ucagent/plugins/RTL2Spec
+multi_rtl2spec: MULTI_PLUGIN := $(ROOT_DIR)/ucagent/applications/RTL2Spec
 multi_rtl2spec: MULTI_TASK_WORKFLOW := rtl2spec:generic-design-document
 multi_rtl2spec: MULTI_PROMPT := 为当前 RTL 生成有证据支撑的设计与功能检查点文档
 multi_rtl2spec: multi ## Launch the RTL2Spec generic document workflow
 
-multi_ppa: MULTI_PLUGIN := $(ROOT_DIR)/ucagent/plugins/DesignWithPPA
+multi_ppa: MULTI_PLUGIN := $(ROOT_DIR)/ucagent/applications/DesignWithPPA
 multi_ppa: MULTI_TASK_WORKFLOW := design-with-ppa:unit-design-tdd
 multi_ppa: MULTI_PROMPT := 通过 TDD、覆盖率和 PPA 迭代完成当前单元设计
 multi_ppa: multi ## Launch the DesignWithPPA unit-design workflow

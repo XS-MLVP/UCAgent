@@ -100,8 +100,8 @@ def test_cli_override_and_max_limit(tmp_path):
     """Mode has one resolved source and explicit concurrency cannot be ignored in single mode."""
     from ucagent.interfaces.cli.arguments import get_args
     from ucagent.interfaces.cli.options import parse_launch_options
-    from ucagent.application.preparation import prepare_launch
-    from ucagent.application.plan import LaunchRequest
+    from ucagent.launcher.preparation import prepare_launch
+    from ucagent.launcher.plan import LaunchRequest
     config = tmp_path / "launch.yaml"
     config.write_text("workflow: null\nbackend: {key_name: langchain}\nruntime_options: {agent_mode: multi}\nmulti_agent: {roles: {worker: {backend: langchain}}}\n")
     args = get_args([str(tmp_path), "DUT", "--config", str(config), "--agent-mode", "single"])

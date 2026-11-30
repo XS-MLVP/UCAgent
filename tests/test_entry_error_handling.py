@@ -2,8 +2,8 @@
 
 import pytest
 
-from ucagent.application.workspace import WorkspaceArchiveError as ApplicationWorkspaceArchiveError
-from ucagent.application import entry
+from ucagent.launcher.workspace import WorkspaceArchiveError as ApplicationWorkspaceArchiveError
+from ucagent.launcher import entry
 
 
 def test_main_handles_workspace_archive_error_without_name_error(monkeypatch, capsys):

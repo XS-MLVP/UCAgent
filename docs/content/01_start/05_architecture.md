@@ -30,7 +30,7 @@ output/                     # 启动时传入的 workspace
 
 工作流是一组有顺序的阶段。每个阶段规定任务、参考文件、预期输出和 Checker。Agent 使用工具完成任务，再调用 `Check` 查看验收结果；调用 `Complete` 通过最终检查和适用门禁后，才能推进到下一阶段。
 
-框架提示与默认选择在 `ucagent/core/locales/zh.yaml`，其 `workflow` 指针指向 `ucagent/plugins/ToffeeUT/src/toffee_ut/workflows/ut.yaml`（`toffee-ut:ut`）。框架包附带 ToffeeUT 和 UnitTest 资源；后者使用独立旧环境并需显式选择。Formal 等其他插件需另行安装或从源码加载，经 `--plugin` 和 `--plugin-workflow` 选用。自定义配置可通过 `--config <file>` 覆盖，具体配置方法见[工作流配置](../03_develop/03_workflow.md)。
+框架提示与默认选择在 `ucagent/core/locales/zh.yaml`，其 `workflow` 指针指向 `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml`（`toffee-ut:ut`）。框架包附带 ToffeeUT 和 UnitTest 资源；后者使用独立旧环境并需显式选择。Formal 等其他插件需另行安装或从源码加载，经 `--plugin` 和 `--plugin-workflow` 选用。自定义配置可通过 `--config <file>` 覆盖，具体配置方法见[工作流配置](../03_develop/03_workflow.md)。
 
 ## 配置与启动入口
 

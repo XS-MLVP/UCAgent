@@ -17,7 +17,7 @@ def make_host(tmp_path, **kwargs):
     runtime = build_runtime(tmp_path)
     runtime.agent.cfg.set_value("master_api", {"sync_workspace": {"on_exit": True}})
     host = RuntimeHost(runtime.agent, controller=runtime.control, operations=runtime.owner, **kwargs)
-    from ucagent.application.launch import configure_services
+    from ucagent.launcher.launch import configure_services
     configure_services(host.services)
     return host, runtime
 

@@ -58,7 +58,7 @@ def test_backend_turn_keeps_ownership_until_execution_returns():
 
 def test_managed_backend_launch_does_not_depend_on_interface():
     """The same backend works with or without a public MCP service or TUI selection."""
-    from ucagent.application.plan import LaunchRequest, build_launch_plan
+    from ucagent.launcher.plan import LaunchRequest, build_launch_plan
     from ucagent.util.config import Config
     cfg = Config({"backend": {"key_name": "external", "external": {
         "clss": "ucagent.core.backends.cmdline.SessionCommandBackend", "args": {"argv": ["adapter"]}}},

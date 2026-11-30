@@ -5,7 +5,7 @@ Later batches add final-config validation, failed-start cleanup, and lazy models
 known eager-model/service-autostart behavior is deliberately not frozen here.
 """
 
-from ucagent.application.plan import LaunchRequest
+from ucagent.launcher.plan import LaunchRequest
 import argparse
 import json
 from pathlib import Path
@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from ucagent.interfaces.cli.arguments import get_args
-from ucagent.application.entry import run
+from ucagent.launcher.entry import run
 from ucagent.util.config import get_config
 
 
@@ -253,7 +253,7 @@ def test_workflow_selection_keeps_only_selected_resources(tmp_path):
 
 def test_cli_prepared_configuration_is_reused_by_direct_construction(tmp_path):
     """Constructing from a prepared launch never reloads configuration or resources."""
-    from ucagent.application.preparation import prepare_launch
+    from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent import VerifyAgent
     args = get_args([str(tmp_path), "empty", "--config", "master.yaml", "--no-history", "--as-master"])
@@ -268,7 +268,7 @@ def test_cli_prepared_configuration_is_reused_by_direct_construction(tmp_path):
 
 def test_final_config_backend_override_determines_dependency(tmp_path):
     """An explicit local backend override supersedes a configured MCP backend."""
-    from ucagent.application.preparation import prepare_launch
+    from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     config = tmp_path / "launch.yaml"
     config.write_text("workflow: null\nbackend:\n  key_name: codex\n")
@@ -361,7 +361,7 @@ def blank_launch_args(tmp_path, *options):
 def test_component_failure_restores_prepared_permissions(tmp_path, boundary):
     """Failures after resource preparation restore input modes and close created backends."""
     import stat
-    from ucagent.application.preparation import prepare_launch
+    from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent import VerifyAgent
     args = blank_launch_args(tmp_path)
@@ -382,7 +382,7 @@ def test_application_failure_releases_resources_and_host_threads(tmp_path, bound
     """Failures before and after Host ownership leave no runtime thread or permission changes."""
     import stat
     import threading
-    from ucagent.application.launch import run_application
+    from ucagent.launcher.launch import run_application
     from ucagent.interfaces.cli.options import parse_launch_options
     options = ["--mcp-server"] if boundary == "mcp" else ["--icmd", "quit"]
     if boundary == "command":
@@ -410,7 +410,7 @@ def test_application_failure_releases_resources_and_host_threads(tmp_path, bound
 def test_host_takes_constructor_cleanup_once(tmp_path):
     """A directly constructed Agent transfers backend and exact permission cleanup to Host."""
     import stat
-    from ucagent.application.preparation import prepare_launch
+    from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent.runtime.host import RuntimeHost
     from ucagent import VerifyAgent
@@ -436,7 +436,7 @@ def test_host_takes_constructor_cleanup_once(tmp_path):
 ])
 def test_model_launch_policy_requires_explicit_service_work(tmp_path, options, automatic, requested):
     """A service or view alone never schedules an internal model operation."""
-    from ucagent.application.preparation import prepare_launch
+    from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     args = blank_launch_args(tmp_path, *options, "--backend", "langchain")
     _, plan, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
@@ -448,7 +448,7 @@ def test_model_free_queries_and_first_work_prepare_once(tmp_path):
     """Status, messages and context tools stay local; first work prepares one model pair."""
     from concurrent.futures import ThreadPoolExecutor
     from types import SimpleNamespace
-    from ucagent.application.preparation import prepare_launch
+    from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent import VerifyAgent
     args = blank_launch_args(tmp_path, "--mcp-server", "--backend", "langchain", "--enable-context-manage-tools")
@@ -483,7 +483,7 @@ def test_model_free_queries_and_first_work_prepare_once(tmp_path):
 
 def test_invalid_model_config_fails_only_when_model_is_requested(tmp_path):
     """An invalid model setup never blocks deterministic state access or silently degrades."""
-    from ucagent.application.preparation import prepare_launch
+    from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent import VerifyAgent
     args = blank_launch_args(tmp_path, "--mcp-server", "--backend", "langchain")
@@ -505,7 +505,7 @@ def test_invalid_model_config_fails_only_when_model_is_requested(tmp_path):
 @pytest.mark.parametrize("capability", ["embedding", "check_fail_refinement", "check_pass_refinement"])
 def test_optional_model_capabilities_keep_their_own_dependency_gate(tmp_path, capability):
     """Explicit embedding/review requirements cannot be silently disabled by MCP startup."""
-    from ucagent.application.preparation import prepare_launch
+    from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent import VerifyAgent
     options = ["--mcp-server", "--backend", "langchain"]
@@ -538,7 +538,7 @@ def test_live_mcp_tool_call_needs_no_main_model(tmp_path):
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
     from ucagent.runtime.host import RuntimeHost
-    from ucagent.application.preparation import prepare_launch
+    from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent import VerifyAgent
     args = blank_launch_args(tmp_path, "--mcp-server", "--mcp-server-port", "0", "--backend", "langchain")
@@ -549,7 +549,7 @@ def test_live_mcp_tool_call_needs_no_main_model(tmp_path):
         host = RuntimeHost(agent, mode=plan.mode)
         host.start()
         try:
-            from ucagent.application.launch import configure_services
+            from ucagent.launcher.launch import configure_services
             configure_services(host.services)
             result = host.services.start_mcp(host="127.0.0.1", port=0)
             assert result["ok"], result
@@ -578,7 +578,7 @@ def test_initialization_imports_are_explicit_and_not_exception_fallbacks():
     """Startup and model setup use exact imports, with no wildcard or try-import paths."""
     import ast
     root = Path(__file__).resolve().parents[1]
-    files = [*root.joinpath("ucagent/application").rglob("*.py"),
+    files = [*root.joinpath("ucagent/launcher").rglob("*.py"),
              *root.joinpath("ucagent/core/workspace").rglob("*.py"),
              *root.joinpath("ucagent/core/agent/interaction").rglob("*.py"),
              root / "ucagent/__main__.py", root / "ucagent/core/agent/execution.py",
@@ -695,7 +695,7 @@ def test_file_protection_rejects_link_targets_outside_workspace(tmp_path, direct
 def test_agent_with_picker_library_link_restores_modes_on_shutdown(tmp_path):
     """Actual Agent and Host startup accept the shared-library layout reported by make."""
     import stat
-    from ucagent.application.preparation import prepare_launch
+    from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent.runtime.host import RuntimeHost
     from ucagent import VerifyAgent

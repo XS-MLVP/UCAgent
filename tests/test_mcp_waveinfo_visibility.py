@@ -123,7 +123,7 @@ def test_supervisor_endpoint_keeps_delegation_permissions():
 def test_unittest_workflows_declare_required_mcp_tools(monkeypatch):
     """Standalone UnitTest workflows declare file tools in both supported runtime boolean modes."""
 
-    root = Path(__file__).parents[1] / "ucagent/plugins/UnitTest/src/unit_test/workflows"
+    root = Path(__file__).parents[1] / "ucagent/applications/UnitTest/src/unit_test/workflows"
     for enabled in ("true", "false"):
         monkeypatch.setenv("NEED_REF_MODEL", enabled)
         monkeypatch.setenv("IGNORE_MOCK_COMPONENT", enabled)

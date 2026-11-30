@@ -1,7 +1,7 @@
 
 # 架构与工作原理
 
-UCAgent 通过工作流定义任务，由 Agent 和工具执行，通过阶段与 Checker 验收产物。目录按现有能力的职责组织：`core/` 是完整 Agent，`application/` 负责启动，`runtime/` 托管实例，`interfaces/` 提供人机和网络接入。
+UCAgent 通过工作流定义任务，由 Agent 和工具执行，通过阶段与 Checker 验收产物。目录按现有能力的职责组织：`core/` 是完整 Agent，`launcher/` 负责启动，`runtime/` 托管实例，`interfaces/` 提供人机和网络接入。
 
 ## 目录职责
 
@@ -18,14 +18,14 @@ UCAgent 通过工作流定义任务，由 Agent 和工具执行，通过阶段�
 | `core/workspace/` | 任务文档、模板、技能、指令文件与权限恢复 |
 | `core/plugins.py` | 插件声明、发现、校验与能力注册 |
 | `core/locales/` | 框架语言配置，中文默认配置为 `zh.yaml` |
-| `application/` | 入口编排、启动请求与计划、工作区来源、日志和运行组件连接 |
-| `application/presets/` | 应用模式预设，包括 `zh/master.yaml` |
+| `launcher/` | 入口编排、启动请求与计划、工作区来源、日志和运行组件连接 |
+| `launcher/presets/` | 应用模式预设，包括 `zh/master.yaml` |
 | `runtime/` | Host 生命周期、操作调度与取消、服务管理、会话与输出缓冲 |
 | `runtime/control/` | Controller、命令参数与分派、插件命令注册 |
 | `interfaces/cli/` | CLI 语法、管理操作和启动数据转换 |
 | `interfaces/terminal/` | Console 与结果展示，`tui/` 提供可视化终端 |
 | `interfaces/server/` | HTTP、MCP、Master、Web Terminal、页面、静态资源和查看器转换 |
-| `plugins/` | 独立工作流项目及其文档、模板、技能和领域实现 |
+| `applications/` | 独立工作流项目及其文档、模板、技能和领域实现 |
 | `util/` | 配置加载、文件策略、日志等共享基础能力 |
 
 `core/` 包含完整 Agent 实现，包括具体后端和工具，并非只有抽象接口。插件资源仍随工作流保存，核心准备逻辑按同一任务契约选择并落地。根目录 `setting.yaml` 保留跨层全局默认配置。
@@ -36,10 +36,10 @@ UCAgent 通过工作流定义任务，由 Agent 和工具执行，通过阶段�
 
 ```mermaid
 flowchart TB
-    APP["application/<br/>启动准备与组装"] --> IFACE["interfaces/<br/>CLI、终端和网络接入"]
+    APP["launcher/<br/>启动准备与组装"] --> IFACE["interfaces/<br/>CLI、终端和网络接入"]
     APP --> RUNTIME["runtime/<br/>控制、调度与生命周期"]
     APP --> CORE["core/<br/>完整 Agent 能力"]
-    APP --> PLUGINS["plugins/<br/>具体工作流项目"]
+    APP --> PLUGINS["applications/<br/>具体工作流项目"]
     IFACE --> RUNTIME
     IFACE --> CORE
     RUNTIME --> CORE
@@ -50,14 +50,14 @@ flowchart TB
     IFACE --> UTIL
 ```
 
-核心包不导入 `application`、`runtime` 或 `interfaces`；运行时不导入应用启动和具体接入实现；接入层不反向调用应用启动；基础函数不导入上述业务包。`tests/test_dependency_boundaries.py` 检查绝对、相对和函数内导入。这些包边界不代表所有内部模块和动态插件都构成全局无环图。
+`tests/test_dependency_boundaries.py` 检查图中的包依赖边界，覆盖绝对导入、相对导入和函数内导入。检查针对包边界，允许动态加载插件。
 
 服务构造器由应用层传入。运行会话由终端或应用调用者提供结果格式化回调，因此共享会话状态不导入前端。插件命令声明由运行控制层注册，核心插件加载器不依赖运行控制实现。
 
 ## 从启动到执行与退出
 
-1. `ucagent`、`python -m ucagent` 和源码 `ucagent.py` 均进入 `application/entry.py`，由它调用 CLI 解析，并在构造 Agent 前处理管理请求。
-2. CLI 转换得到普通启动数据，应用层建立 `LaunchRequest`，准备工作区来源和日志，再调用核心任务配置。`core/locales/<语言>.yaml` 提供框架提示词，`application/presets/<语言>/` 提供应用预设。[配置优先级](03_workflow.md#3-配置加载和模板变量)保持不变。
+1. `ucagent`、`python -m ucagent` 和源码 `ucagent.py` 均进入 `launcher/entry.py`，由它调用 CLI 解析，并在构造 Agent 前处理管理请求。
+2. CLI 转换得到启动数据。`launcher` 建立 `LaunchRequest`，准备工作区和日志，再调用核心任务配置。`core/locales/<语言>.yaml` 提供框架提示词，`launcher/presets/<语言>/` 提供启动预设。[配置优先级](03_workflow.md#3-配置加载和模板变量)
 3. `core/agent/construction.py` 准备选定工作流资源，构造阶段、工具、后端和执行状态。Python 调用者通过 `from ucagent import VerifyAgent` 使用同一路径，不需要导入应用启动层。
 4. 应用层创建 RuntimeHost 和会话，传入具体服务构造器与展示回调，再交接清理责任。MCP 和其他要求的服务就绪后，才执行用户或模型启动命令。
 5. 初始命令保留顺序。TUI 就绪释放显示门闩，命令仍由运行时执行。无界面、无服务的普通任务默认执行；服务和交互启动等待明确模型工作请求。

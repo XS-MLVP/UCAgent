@@ -29,7 +29,7 @@ def test_documented_default_workflow_matches_locale_and_workflow_defaults(locale
     """Authoritative architecture and lifecycle pages follow the actual default selector."""
     selector = load_yaml_with_env_vars(str(ROOT / "ucagent/core/locales/zh.yaml"))["workflow"]
     workflow = load_yaml_with_env_vars(str(ROOT / selector))
-    assert selector == "ucagent/plugins/ToffeeUT/src/toffee_ut/workflows/ut.yaml"
+    assert selector == "ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml"
     assert len(workflow["stage"]) == 21 and workflow["output"] == "ut_project"
     assert workflow["runtime_options"]["ut_line_coverage"] is True
     for page in ("01_start/05_architecture", "03_develop/03_workflow"):
@@ -44,7 +44,7 @@ def test_documented_default_workflow_matches_locale_and_workflow_defaults(locale
 @pytest.mark.parametrize("locale", ("", ".en"))
 def test_unittest_mcp_examples_keep_required_tools(page, locale, monkeypatch):
     """Copyable single-task examples satisfy the real business MCP preflight."""
-    workflow = ROOT / "ucagent/plugins/UnitTest/src/unit_test/workflows/unittest.yaml"
+    workflow = ROOT / "ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml"
     monkeypatch.setenv("NEED_REF_MODEL", "false")
     monkeypatch.setenv("IGNORE_MOCK_COMPONENT", "false")
     required = load_yaml_with_env_vars(str(workflow))["runtime_options"]["required_mcp_tools"]

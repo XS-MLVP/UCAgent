@@ -22,7 +22,7 @@ class GlobalWorkflowCatalog:
         self.plugins = {item.plugin.name: item for item in plugins}
         explicit = list(dict.fromkeys([*selectors, *cfg.get_value("global_agent.plugin_selectors", [])]))
         roots = list(configured_plugin_search_paths(cfg))
-        bundled = Path(__file__).resolve().parents[3] / "plugins"
+        bundled = Path(__file__).resolve().parents[3] / "applications"
         if bundled.is_dir():
             roots.append(bundled)
         discovered = []

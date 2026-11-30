@@ -1,7 +1,7 @@
 
 # Architecture and Operation
 
-UCAgent defines tasks through workflows, executes them through an Agent and its tools, and accepts artifacts through stages and Checkers. The package groups existing capabilities by responsibility: a complete Agent in `core/`, startup in `application/`, instance ownership in `runtime/`, and human/network access in `interfaces/`.
+UCAgent defines tasks through workflows, executes them through an Agent and its tools, and accepts artifacts through stages and Checkers. The package groups existing capabilities by responsibility: a complete Agent in `core/`, startup in `launcher/`, instance ownership in `runtime/`, and human/network access in `interfaces/`.
 
 ## Directory Responsibilities
 
@@ -18,48 +18,48 @@ UCAgent defines tasks through workflows, executes them through an Agent and its 
 | `core/workspace/` | Task documents/templates/skills, instruction generation and permission restoration |
 | `core/plugins.py` | Plugin declarations, discovery, validation and capability registries |
 | `core/locales/` | Framework language configuration; Chinese defaults are `zh.yaml` |
-| `application/` | Entry orchestration, launch requests/plans, workspace sources, logging and runtime wiring |
-| `application/presets/` | Application-mode presets, including `zh/master.yaml` |
+| `launcher/` | Entry orchestration, launch requests/plans, workspace sources, logging and runtime wiring |
+| `launcher/presets/` | Application-mode presets, including `zh/master.yaml` |
 | `runtime/` | Host lifetime, operation scheduling/cancellation, service ownership, sessions and output buffers |
 | `runtime/control/` | Controller, command schemas, dispatch and plugin command registration |
 | `interfaces/cli/` | CLI syntax, management actions and conversion to launch data |
 | `interfaces/terminal/` | Console and result formatting; TUI lives in `tui/` |
 | `interfaces/server/` | HTTP, MCP, Master, Web Terminal, pages, static assets and viewer conversion |
-| `plugins/` | Independently owned workflow projects and their documents/templates/skills and domain implementations |
+| `applications/` | Independently owned workflow projects and their documents/templates/skills and domain implementations |
 | `util/` | Shared configuration, file policy, logging and other foundation functions |
 
 `core/` contains the full Agent implementation, including concrete backends and tools. It is not limited to abstract interfaces. Plugin resources stay with their workflow; core preparation selects and materializes them as one task contract. Root `setting.yaml` remains the cross-layer defaults file.
 
 ## Directory Dependency Direction
 
-The arrows below describe the main source dependency direction, not runtime callbacks. The application selects and wires existing concrete implementations; no new execution framework is introduced.
+The arrows show source dependency direction. The launcher selects the service and presentation implementations and supplies them to the runtime.
 
 ```mermaid
 flowchart TB
-    APP["application/<br/>Startup and wiring"] --> IFACE["interfaces/<br/>CLI, terminal and network access"]
-    APP --> RUNTIME["runtime/<br/>Control, scheduling and lifetime"]
-    APP --> CORE["core/<br/>Complete Agent capabilities"]
-    APP --> PLUGINS["plugins/<br/>Workflow projects"]
-    IFACE --> RUNTIME
-    IFACE --> CORE
+    LAUNCHER["launcher/<br/>Startup and wiring"] --> APPS["interfaces/<br/>CLI, terminal and network access"]
+    LAUNCHER --> RUNTIME["runtime/<br/>Control, scheduling and lifetime"]
+    LAUNCHER --> CORE["core/<br/>Complete Agent capabilities"]
+    LAUNCHER --> PLUGINS["applications/<br/>Workflow projects"]
+    APPS --> RUNTIME
+    APPS --> CORE
     RUNTIME --> CORE
     PLUGINS --> CORE
     CORE --> UTIL["util/<br/>Shared foundations"]
-    APP --> UTIL
+    LAUNCHER --> UTIL
     RUNTIME --> UTIL
-    IFACE --> UTIL
+    APPS --> UTIL
 ```
 
-The core package does not import `application`, `runtime` or `interfaces`. Runtime does not import application or concrete interfaces. Interfaces do not call back into application startup. Utilities do not import these business packages. `tests/test_dependency_boundaries.py` checks absolute, relative and function-local imports. These package boundaries do not claim that every internal module or dynamically loaded plugin is globally acyclic.
+`tests/test_dependency_boundaries.py` checks the package boundaries in the diagram across absolute, relative and function-local imports. The checks apply to package boundaries and allow dynamic plugin loading.
 
-Service constructors are supplied by application wiring. Runtime sessions receive result-formatting callbacks from terminal/application callers, so shared session state has no frontend import. Plugin command declarations are registered by runtime control rather than the core plugin loader.
+The launcher supplies service constructors. Runtime sessions receive result-formatting callbacks from the launcher and terminal interfaces. Runtime control registers plugin commands.
 
 ## Startup, Execution and Shutdown
 
-1. `ucagent`, `python -m ucagent`, and source `ucagent.py` reach `application/entry.py`, which calls CLI parsing and handles management requests before constructing an Agent.
-2. CLI conversion supplies plain launch data; application creates a `LaunchRequest`, resolves workspace sources and logging, and invokes core task configuration. `core/locales/<language>.yaml` supplies framework prompts; `application/presets/<language>/` supplies named application presets. The [configuration precedence](03_workflow.md#3-configuration-loading-and-template-variables) is preserved.
+1. `ucagent`, `python -m ucagent`, and source `ucagent.py` reach `launcher/entry.py`, which calls CLI parsing and handles management requests before constructing an Agent.
+2. CLI conversion supplies launch data. The launcher creates a `LaunchRequest`, prepares the workspace and logging, and invokes core task configuration. Framework prompts and named launch presets come from `core/locales/<language>.yaml` and `launcher/presets/<language>/`, respectively. [Configuration precedence](03_workflow.md#3-configuration-loading-and-template-variables)
 3. `core/agent/construction.py` prepares selected workflow resources and constructs stages, tools, backends and execution state. Python callers use the same path through `from ucagent import VerifyAgent`, without importing application startup.
-4. Application creates RuntimeHost and sessions, supplies concrete service constructors and presentation callbacks, and hands over cleanup. MCP and other requested services become ready before user/model startup commands execute.
+4. The launcher creates RuntimeHost and sessions, supplies concrete service constructors and presentation callbacks, and hands over cleanup. MCP and other requested services become ready before user/model startup commands execute.
 5. Startup commands retain their ordering. TUI readiness releases the display gate; runtime owns their execution. Tasks without an interface or service default to execution; service and interactive launches wait for explicit model work.
 6. Runtime schedules Agent work. Backends invoke tools; stage tools enter the same StageManager and Checkers. HTTP controls the runtime, while MCP exposes the same task tools. MCP calls do not automatically create HTTP operation IDs.
 7. TUI detaches without closing the task. Instance shutdown drains work and services, persists state, and restores acquired resources. Workspace-contained shared-library links retain their original target permissions.

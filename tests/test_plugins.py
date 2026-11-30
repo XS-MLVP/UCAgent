@@ -13,7 +13,7 @@ from unittest import mock
 import pytest
 from ucagent.runtime.host import RuntimeHost
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ucagent/plugins/UnitTest/src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ucagent/applications/UnitTest/src"))
 
 from unit_test.report_store import TestProtocolRuntimeHook
 from unit_test.test_runner import RunTestCasesManagerTool
@@ -44,7 +44,7 @@ from ucagent.core.plugins import (
 )
 import ucagent.core.plugins as plugin_module
 from ucagent.core.checkers.base import Checker
-from ucagent.application.entry import run
+from ucagent.launcher.entry import run
 from ucagent.util.config import discovery_overrides
 from ucagent.core.stage.vstage import parse_vstage
 from ucagent.core.tools.uctool import UCTool, to_mcp_tool
@@ -2004,7 +2004,7 @@ def test_design_with_ppa_local_plugin_creates_mcp_compatible_tool(tmp_path: Path
     """The shipped DesignWithPPA project must load, locate assets, and convert to MCP."""
 
     repository = Path(__file__).resolve().parent.parent
-    project = repository / "ucagent" / "plugins" / "DesignWithPPA"
+    project = repository / "ucagent" / "applications" / "DesignWithPPA"
     # Resource discovery and MCP schemas do not execute the external PPA tools.
     loaded = load_plugin(str(project), check_dependencies=False)
     tools = create_plugin_tools([loaded], _context(tmp_path))
