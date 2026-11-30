@@ -7,8 +7,9 @@ import json
 import os
 from pathlib import Path
 
-from ucagent import SuperSpec, canonical_file
-from ucagent import (
+from ucagent.core.workflow.contracts import canonical_file
+from ucagent.core.multi_agent.global_agent.session_contracts import SuperSpec
+from ucagent.core.multi_agent.global_agent.contracts import (
     ArtifactReceipt,
     StageReceipt,
     WorkflowRunResult,
