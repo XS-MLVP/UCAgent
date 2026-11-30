@@ -96,27 +96,12 @@ def initialize_agent(agent, parameters):
 
 def prepare_task(agent, options):
     """Resolve task resources and history before constructing stage or tool instances."""
-    saved_info = {}
-    if not options.no_history:
-        saved_info = fc.load_ucagent_info(options.workspace)
-    force_stage_index_explicit = options.force_stage_index != 0
-    if options.force_stage_index == 0:
-        options.force_stage_index = saved_info.get('stage_index', options.force_stage_index)
-        if options.force_stage_index > 0:
-            warning(f'Resuming from saved stage index: {options.force_stage_index}')
     agent.workspace = os.path.abspath(options.workspace)
     agent.__version__ = __version__
     agent.config_file = '' if options.config_file is None else str(options.config_file)
     agent.workflow_config_file = '' if options.workflow_config_file is None else str(options.workflow_config_file)
     agent.plugin_workflow = '' if options.plugin_workflow is None else str(options.plugin_workflow)
     agent.template_target = options.template_target
-    saved_meta = saved_info.get('meta') if isinstance(saved_info.get('meta'), dict) else {}
-    agent.meta = copy.deepcopy(saved_meta)
-    if options.meta:
-        agent.meta.update(copy.deepcopy(options.meta))
-        updated_info = copy.deepcopy(saved_info)
-        updated_info['meta'] = copy.deepcopy(agent.meta)
-        fc.save_ucagent_info(agent.workspace, updated_info)
     prepared = options._task_configuration or resolve_task_configuration(
         options.workspace, options.dut_name, options.output, options.config_file,
         options.cfg_override, plugins=options.plugins,
@@ -127,6 +112,20 @@ def prepare_task(agent, options):
         plugin_runtime_config_keys=options.plugin_runtime_config_keys, seed=options.seed,
     )
     agent.cfg = prepared.cfg
+    progress_file = agent.cfg.get_value('vmanager.progress_file', None)
+    saved_info = {} if options.no_history else fc.load_ucagent_info(agent.workspace, file_name=progress_file)
+    force_stage_index_explicit = options.force_stage_index != 0
+    if not force_stage_index_explicit:
+        options.force_stage_index = saved_info.get('stage_index', 0)
+        if options.force_stage_index > 0:
+            warning(f'Resuming from saved stage index: {options.force_stage_index}')
+    saved_meta = saved_info.get('meta') if isinstance(saved_info.get('meta'), dict) else {}
+    agent.meta = copy.deepcopy(saved_meta)
+    if options.meta:
+        agent.meta.update(copy.deepcopy(options.meta))
+        updated_info = copy.deepcopy(saved_info)
+        updated_info['meta'] = copy.deepcopy(agent.meta)
+        fc.save_ucagent_info(agent.workspace, updated_info, file_name=progress_file)
     agent.global_catalog = prepared.global_catalog
     from ucagent.core.multi_agent.super_agent.contracts import load_settings
     agent.multi_agent_settings = load_settings(agent.cfg, agent.workspace)

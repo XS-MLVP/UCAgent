@@ -195,18 +195,32 @@ def get_abs_path_cwd_ucagent(workspace, path):
     return os.path.abspath(ucagent_path + os.sep + path)
 
 
-def save_ucagent_info(workspace, info: dict):
+def _ucagent_info_path(workspace, file_name):
+    """Resolve a workflow's optional progress filename, never an arbitrary path."""
+    if file_name is None:
+        return get_abs_path_cwd_ucagent(workspace, 'ucagent_info.json')
+    if not isinstance(file_name, str) or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*\.json', file_name) is None:
+        raise ValueError('vmanager.progress_file must be a JSON filename in .ucagent')
+    directory = Path(workspace).resolve() / '.ucagent'
+    path = directory / file_name
+    if path.resolve() != path:
+        raise ValueError('Workflow progress must not use a symbolic link')
+    directory.mkdir(exist_ok=True)
+    return str(path)
+
+
+def save_ucagent_info(workspace, info: dict, *, file_name=None):
     """
     Save UCAgent information to a JSON file in the workspace.
     :param workspace: The workspace directory where the file will be saved.
     :param info: The UCAgent information to be saved.
     """
     assert os.path.exists(workspace), f"Workspace {workspace} does not exist."
-    info_path = get_abs_path_cwd_ucagent(workspace, "ucagent_info.json")
+    info_path = _ucagent_info_path(workspace, file_name)
     save_json_file(info_path, info)
 
 
-def load_ucagent_info(workspace) -> dict:
+def load_ucagent_info(workspace, *, file_name=None) -> dict:
     """
     Load UCAgent information from a JSON file in the workspace.
     :param workspace: The workspace directory where the file is located.
@@ -214,7 +228,7 @@ def load_ucagent_info(workspace) -> dict:
     """
     if not os.path.exists(workspace):
         return {}
-    info_path = get_abs_path_cwd_ucagent(workspace, "ucagent_info.json")
+    info_path = _ucagent_info_path(workspace, file_name)
     if not os.path.exists(info_path):
         return {}
     if os.path.getsize(info_path) == 0:
