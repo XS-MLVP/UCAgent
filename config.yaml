@@ -65,7 +65,7 @@
 #  dims: 4096
 
 #langfuse:
-#  enable: $(ENABLE_LANGFUSE, false)
-#  public_key: $(LANGFUSE_PUBLIC_KEY, <YOUR_LANGFUSE_PUBLIC_KEY>)
-#  secret_key: $(LANGFUSE_SECRET_KEY, <YOUR_LANGFUSE_SECRET_KEY>)
-#  base_url: $(LANGFUSE_URL, http://localhost:3000)
+#  enable: $(ENABLE_LANGFUSE: false)
+#  public_key: "$(LANGFUSE_PUBLIC_KEY: <YOUR_LANGFUSE_PUBLIC_KEY>)"
+#  secret_key: "$(LANGFUSE_SECRET_KEY: <YOUR_LANGFUSE_SECRET_KEY>)"
+#  base_url: "$(LANGFUSE_URL: http://localhost:3000)"

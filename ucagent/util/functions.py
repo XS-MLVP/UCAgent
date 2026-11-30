@@ -921,22 +921,32 @@ def get_str_array_diff(str_list1, str_list2):
     return only_in_1, only_in_2
 
 
-def replace_bash_var(in_str, data: dict):
+def replace_bash_var(in_str, data: dict, *, yaml_quoted=False):
     """
     Replace bash-like variables in the input string with values from the data dictionary.
 
     Args:
         in_str (str): template str, eg: "Hello, $(name: Bob)!"
         data (dict): data eg: {'name': 'Alice'}
+        yaml_quoted (bool): preserve literal values in double-quoted YAML placeholders.
 
     Returns:
         str: replaced str eg: "Hello, Alice!"
     """
-    pattern = r"\$\(\s*(?P<key>\w+)\s*:\s*(?P<default>.*?)\s*\)"
+    pattern = r"\$\(\s*(?P<key>\w+)\s*:\s*(?P<default>[^)\r\n]*?)\s*\)"
+    if yaml_quoted:
+        # Match surrounding quotes only when one placeholder fills the scalar.
+        opening_quote = r'(?P<quoted>(?<![^\s:\[{,])")?'
+        closing_quote = r'(?(quoted)"(?=\s|[\]},]|$))'
+        pattern = opening_quote + pattern + closing_quote
 
     def replace_match(match):
-        key = match.group("key").strip()
+        key = match.group("key")
         default = match.group("default").strip()
+        if yaml_quoted and match.group("quoted"):
+            if key in data:
+                return yaml.safe_dump(str(data[key]), default_style='"', width=float("inf")).rstrip("\n")
+            return f'"{default}"'
         return str(data[key]) if key in data else default
 
     return re.sub(pattern, replace_match, in_str)
