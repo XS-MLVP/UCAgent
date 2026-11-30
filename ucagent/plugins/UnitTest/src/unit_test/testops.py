@@ -16,8 +16,8 @@ from langchain_core.tools.base import ArgsSchema
 from pydantic import BaseModel, Field
 
 
-from ucagent import ucagent_lib_path
-from ucagent import debug, info, warning
+from ucagent.util.test_tools import ucagent_lib_path
+from ucagent.util.log import debug, info, warning
 import os
 import psutil
 import shutil

@@ -3,7 +3,7 @@
 
 
 from ucagent import Checker
-from ucagent import info
+from ucagent.util.log import info
 import ucagent.util.diff_ops as diff_ops
 
 

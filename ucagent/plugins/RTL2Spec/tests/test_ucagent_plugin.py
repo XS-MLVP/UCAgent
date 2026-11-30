@@ -11,10 +11,8 @@ import pytest
 from rtl2spec.plugin import get_plugin
 from rtl2spec.checkers import RTL2SpecArtifactsChecker
 from rtl2spec.tools import RTL2SpecCommand, create_tools
-from ucagent import (
+from ucagent.core.plugins import (
     LoadedPlugin,
-    PluginContext,
-    PluginError,
     collect_plugin_resources,
     create_plugin_checker_registry,
     create_plugin_tools,
@@ -22,9 +20,13 @@ from ucagent import (
     validate_workflow_dependencies,
     validate_plugin,
 )
+from ucagent import (
+    PluginContext,
+    PluginError,
+)
 from ucagent import to_mcp_tool
-from ucagent import is_file_writeable
-from ucagent import get_tools_from_cfg
+from ucagent.util.file_policy import is_file_writeable
+from ucagent.util.functions import get_tools_from_cfg
 
 
 def test_plugin_descriptor_validates() -> None:

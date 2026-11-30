@@ -7,8 +7,8 @@ import time
 
 from ucagent import Argument, CommandSpec
 from ucagent import OperationCancelled, OperationFailure
-from ucagent import info, echo, echo_r, echo_g, echo_y
-from ucagent import dump_as_json
+from ucagent.util.log import info, echo, echo_r, echo_g, echo_y
+from ucagent.util.functions import dump_as_json
 from unit_test.checkers.waveform import UnityChipCheckerWaveformBugAnalysis
 from unit_test.checkers.unit_test import UnityChipCheckerTestCase
 from unit_test.checkers.recorder import Recorder

@@ -9,9 +9,9 @@ import re
 import secrets
 import shutil
 from typing import Any, Dict, List, Optional, Tuple
-from ucagent import warning
+from ucagent.util.log import warning
 
-from ucagent import (
+from ucagent.interfaces.server.api_master.common import (
     _CATEGORY_DIRS,
     _FILELIST_EXTS,
     _LAUNCH_STATUS_EXPIRE_SECONDS,

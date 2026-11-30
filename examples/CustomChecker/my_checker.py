@@ -1,6 +1,6 @@
 #coding=utf-8
 
-from ucagent.core.checkers.base import Checker
+from ucagent import Checker
 
 class MyChecker(Checker):
 

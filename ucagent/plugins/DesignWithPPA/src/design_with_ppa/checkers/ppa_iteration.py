@@ -1137,7 +1137,7 @@ class PPAIterationChecker(Checker):
         state["ledger_sha256"] = sha256_file(ledger_path)
         atomic_json(state_path, state)
         log_path = write_unit_optimization_log(workspace, ledger, self.ledger_file)
-        from ucagent import info
+        from ucagent.util.log import info
 
         info(f"[PPA optimization] v{record['iteration']} "
              f"{'accepted' if record['accepted'] else 'rejected'}; "

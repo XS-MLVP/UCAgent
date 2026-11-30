@@ -599,6 +599,32 @@ Preserve these established semantics unless the task explicitly changes them:
   `bug_evidence` item. Keep shared receipt, viewer, alignment, and signals only
   in the TC's central waveform record.
 
+## Python Import Contracts
+
+- Framework implementations in `ucagent/`, excluding independent plugins, import
+  symbols from their owning modules, not from the `ucagent` root facade. Explicit
+  relative imports are allowed within a package. Keep deferred imports deferred.
+- `import ucagent` for package metadata such as `ucagent.__file__` is allowed;
+  internal version imports come from `ucagent.version`. Subpackage initializers
+  export their own implementations without routing back through the root facade.
+- `ucagent/api.py` contains only declared root API exports. The root remains lazy;
+  do not forward internal helpers, UI components, or third-party symbols there.
+- Plugin implementations, copied Skill scripts, maintained extension examples,
+  and third-party plugin fixtures use root exports for extension types. Specialized
+  module interfaces are limited to the exact names documented in
+  `docs/content/03_develop/09_plugins.md` and checked by
+  `tests/test_plugin_import_boundaries.py`; importing a module does not make all
+  its attributes public. Plugin-to-plugin imports use the plugin's own package.
+- Internal unit tests may import their implementation modules directly. Public
+  API tests exercise the supported entrypoints. Update mocks at the actual lookup
+  location when changing an import, including imports inside functions.
+- Preserve object identity, shared locks, exception types, configuration class
+  paths and import isolation. Do not introduce compatibility aliases or catch
+  implementation import errors to hide a broken export.
+- Import changes must cover executable templates and generated-code strings as
+  well as ordinary source. Test representative rendered output; do not edit
+  existing generated workspaces.
+
 ## Code Style and Scope
 
 - Match nearby style; the repository is not uniformly autoformatted.

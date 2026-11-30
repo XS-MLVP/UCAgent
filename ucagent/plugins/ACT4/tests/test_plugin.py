@@ -9,15 +9,17 @@ import pytest
 import yaml
 
 from act4_privileged_suite.plugin import get_plugin
-from ucagent import (
+from ucagent.core.plugins import (
     LoadedPlugin,
     collect_plugin_resources,
     configured_plugin_search_paths,
     create_plugin_checker_registry,
     load_plugin,
-    PluginError,
     validate_plugin,
     validate_workflow_dependencies,
+)
+from ucagent import (
+    PluginError,
 )
 from ucagent import Config
 from ucagent import VerifyAgent

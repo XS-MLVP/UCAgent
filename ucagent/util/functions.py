@@ -6,8 +6,8 @@ import shutil
 import socket
 import stat
 from collections.abc import Sequence
-from ucagent import info, warning
-from ucagent import is_file_writeable
+from ucagent.util.log import info, warning
+from ucagent.util.file_policy import is_file_writeable
 import os
 from typing import List, Union
 import json
@@ -967,7 +967,7 @@ def get_ucagent_hook_msg(
 def get_interaction_messages(key, config_file=None):
     """Get interaction prompts from default cfg"""
     # [config_file.yaml::]continue_prompt_keys[|stop_prompt_keys]
-    from ucagent import get_config, resolve_default_task_workflow
+    from ucagent.util.config import get_config, resolve_default_task_workflow
     import os
 
     if "::" in key:

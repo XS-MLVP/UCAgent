@@ -4,7 +4,7 @@
 
 from ucagent import Checker, BatchTask
 import ucagent.util.functions as fc
-from ucagent import info
+from ucagent.util.log import info
 from collections import OrderedDict
 import hashlib
 import os

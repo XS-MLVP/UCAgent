@@ -2,7 +2,7 @@
 
 import pytest
 
-from ucagent import ApplicationWorkspaceArchiveError
+from ucagent.application.workspace import WorkspaceArchiveError as ApplicationWorkspaceArchiveError
 from ucagent.application import entry
 
 

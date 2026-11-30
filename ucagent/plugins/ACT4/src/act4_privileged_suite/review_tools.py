@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 import yaml
 
 from ucagent import PluginContext
-from ucagent import is_file_writeable
+from ucagent.util.file_policy import is_file_writeable
 from ucagent import UCTool
 
 from .checkers.act4_review_checker import (

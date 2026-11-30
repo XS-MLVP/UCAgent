@@ -33,7 +33,7 @@ from unit_test.checkers import (
 )
 from unit_test.checkers.toffee_report import check_line_coverage
 
-from ucagent import warning as log_warning
+from ucagent.util.log import warning as log_warning
 from ..contracts import (
     atomic_json,
     atomic_text,

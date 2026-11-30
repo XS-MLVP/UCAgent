@@ -29,7 +29,7 @@ def test_cli_master_selects_blank_backend_and_starts_owned_service(tmp_path, cli
     with mock.patch(
         "sys.argv",
         ["ucagent", str(tmp_path), "empty", "--as-master", "127.0.0.1:9900"],
-    ), mock.patch("ucagent.VerifyAgent") as verify_agent:
+    ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
         run()
 
     kwargs = verify_agent.call_args.kwargs
@@ -52,7 +52,7 @@ def test_cli_master_backend_is_a_child_default_without_mcp_requirement(tmp_path,
     with mock.patch(
         "sys.argv",
         ["ucagent", "--as-master-persist", str(tmp_path), "--as-master", "--backend", "codex"],
-    ), mock.patch("ucagent.VerifyAgent") as verify_agent:
+    ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
         run()
 
     kwargs = verify_agent.call_args.kwargs
@@ -67,7 +67,7 @@ def test_cli_master_waits_for_host_shutdown(tmp_path, cli_runtime):
     with mock.patch(
         "sys.argv",
         ["ucagent", str(tmp_path), "empty", "--as-master", "127.0.0.1:9900"],
-    ), mock.patch("ucagent.VerifyAgent") as verify_agent:
+    ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
         agent = verify_agent.return_value
         agent.is_exit.side_effect = [False, True]
         agent.services.get.return_value = None

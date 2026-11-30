@@ -15,7 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from unit_test.testops import RunPyTest, classify_pytest_execution
-from ucagent import Config, save_runtime_config
+from ucagent import Config
+from ucagent.util.config import save_runtime_config
 from unit_test.report_store import (
     TestProtocolRuntimeHook,
     load_current_test_report,

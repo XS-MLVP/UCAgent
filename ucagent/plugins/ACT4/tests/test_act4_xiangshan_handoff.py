@@ -19,7 +19,8 @@ from act4_privileged_suite import environment
 from act4_privileged_suite.checkers.act4_xiangshan_checker import ACT4XiangShanChecker, TARGET_TOPICS
 from act4_privileged_suite.plugin import get_plugin
 from act4_privileged_suite.workspace import validate_xiangshan_paths
-from ucagent import PluginError, load_plugin
+from ucagent import PluginError
+from ucagent.core.plugins import load_plugin
 from ucagent import VerifyAgent
 
 

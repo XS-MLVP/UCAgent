@@ -12,8 +12,8 @@ import threading
 import time
 from uuid import uuid4
 
-from ucagent import log_msg, warning
-from ucagent import normalize_relative_path, is_file_writeable
+from ucagent.util.log import log_msg, warning
+from ucagent.util.file_policy import normalize_relative_path, is_file_writeable
 from .contracts import TaskPlan
 from .supervisor import StageDriver
 from .recovery import RecoveryControl, BudgetExhausted, ExecutionCircuitOpen, ISSUE_POLICIES
@@ -885,7 +885,7 @@ class MultiAgentService(RecoveryControl):
 
     def request_next_workflow(self, **arguments):
         """Accept a structured peer request and yield without starting a candidate inline."""
-        from ucagent import NextWorkflow
+        from ucagent.core.workflow.contracts import NextWorkflow
         request = NextWorkflow.model_validate(arguments)
         with self._cv:
             self.validate_handoff(request.transition_token)
@@ -895,7 +895,7 @@ class MultiAgentService(RecoveryControl):
 
     def complete_workflow_chain(self, **arguments):
         """Record a final Super decision after real business acceptance."""
-        from ucagent import EndChain
+        from ucagent.core.workflow.contracts import EndChain
         request = EndChain.model_validate(arguments)
         with self._cv:
             self.validate_handoff(request.transition_token)
@@ -1000,7 +1000,7 @@ class MultiAgentService(RecoveryControl):
 
     def plan_turn(self, *, final=False, handoff=False, chat=None):
         """Run one real bounded Super model turn; only its tools may produce a plan."""
-        from ucagent import BlankBackend
+        from ucagent.core.backends.blank import BlankBackend
         if isinstance(self.agent.backend, BlankBackend):
             raise ValueError("Automatic multi-agent planning requires a non-blank Super backend; "
                              "an external MCP Super may submit plans through SubAgentTool instead")
@@ -1081,7 +1081,7 @@ class MultiAgentService(RecoveryControl):
 
     def start_workflow(self, instruction=None):
         """Start one managed Super loop; MCP clients need not poll to advance it."""
-        from ucagent import BlankBackend
+        from ucagent.core.backends.blank import BlankBackend
         with self._cv:
             if self._closed:
                 raise RuntimeError("Multi-agent service is closing")
@@ -1145,7 +1145,7 @@ class MultiAgentService(RecoveryControl):
                 self.set_issue("operator", "Execution was paused by the operator.", "Continue when ready.")
                 return self.status()
             try:
-                from ucagent import write_workflow_run_result
+                from ucagent.core.multi_agent.global_agent.result import write_workflow_run_result
                 write_workflow_run_result(self.agent, "failed", error=str(exc))
             except Exception:
                 pass
@@ -1227,7 +1227,7 @@ class MultiAgentService(RecoveryControl):
                     break
                 with self.driver.ownership():
                     result = self.agent.stage_manager.exit()
-                from ucagent import write_workflow_run_result
+                from ucagent.core.multi_agent.global_agent.result import write_workflow_run_result
                 write_workflow_run_result(
                     self.agent,
                     "succeeded" if result.get("exit") else "failed",

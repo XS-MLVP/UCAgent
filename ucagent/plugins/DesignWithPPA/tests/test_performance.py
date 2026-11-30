@@ -78,6 +78,8 @@ from design_with_ppa.performance import (  # noqa: E402
 )
 from ucagent import (  # noqa: E402
     Config,
+)
+from ucagent.util.config import (  # noqa: E402
     build_runtime_config,
     get_config,
     load_yaml_with_env_vars,

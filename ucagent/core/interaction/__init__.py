@@ -6,8 +6,8 @@ Provides enhanced interaction logic, advanced adaptive strategies, and tool orch
 """
 
 # Import interaction logic classes
-from ucagent import EnhancedInteractionLogic, InteractionState
-from ucagent import (
+from ucagent.core.interaction.enhanced import EnhancedInteractionLogic, InteractionState
+from ucagent.core.interaction.advanced import (
     AdvancedInteractionLogic, 
     AdvancedInteractionState,
     ContextAnalyzer,
@@ -15,7 +15,7 @@ from ucagent import (
     AdaptiveStrategy,
     ContextComplexity
 )
-from ucagent import (
+from ucagent.core.interaction.orchestrator import (
     ToolOrchestrator,
     ToolRecommendationEngine,
     ToolUsageTracker,

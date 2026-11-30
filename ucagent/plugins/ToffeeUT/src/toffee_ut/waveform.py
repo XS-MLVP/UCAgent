@@ -8,7 +8,7 @@ from typing import Any
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
-from ucagent.core.tools.uctool import UCTool
+from ucagent import UCTool
 
 from .paths import digest, local_path, write_json
 from .runner import _signature, archived_run, current_run

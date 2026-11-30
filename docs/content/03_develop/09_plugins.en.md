@@ -5,6 +5,72 @@ UCAgent plugins are designed for independent delivery of domain capabilities. A 
 
 The `ucagent/plugins/RTL2Spec/` directory provides a documentation generation plugin; `ucagent/plugins/DesignWithPPA/` demonstrates combinations of custom Tools, Checkers, templates, Skills, and workflows.
 
+## Python imports and public interfaces
+
+Framework implementations import their owning modules directly. Plugins use the
+explicit interfaces below; path depth does not determine whether an interface is
+public. Relative imports are appropriate within a plugin. Internal unit tests may
+import implementations directly; public contract tests exercise these entrypoints.
+
+The package root exports:
+
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `to_mcp_tool`.
+
+Version and package information retains `__version__`, `__author__`, `__email__`,
+`__description__`, `banner`, and `SOURCE_TREE_RUNTIME`. Package-location discovery
+may read `ucagent.__file__`; framework code imports version information from
+`ucagent.version`.
+
+```python
+from ucagent import Checker, UCTool, Plugin, PluginWorkflow
+from ucagent import OperationCancelled, OperationFailure
+from ucagent.util.file_policy import is_file_writeable
+from ucagent.util.log import info, warning
+```
+
+`BlankBackend` is the supported no-model backend type. Plugin commands use
+`OperationCancelled` and `OperationFailure` for runtime cancellation and failure;
+these are the exact types handled by the runtime. Root exports load on demand;
+basic extension imports must not initialize application, UI, or model providers.
+
+Specialized modules support only the names listed below. Use the root entrypoint
+for types already exported there. The `ucagent.core.checkers` namespace can be
+passed to short-class-name resolution. Existing fully qualified configuration
+class paths remain valid.
+
+| Module | Supported names |
+| :--- | :--- |
+| `ucagent.core.checkers` | `BashScriptChecker`, `BatchTask`, `Checker` |
+| `ucagent.core.checkers.base` | `format_stage_args_examples` |
+| `ucagent.core.workspace.preparation` | `rtl_source` |
+| `ucagent.util.config` | `get_config` |
+| `ucagent.util.diff_ops` | `append_ignore_file`, `get_current_branch`, `get_dirty_files`, `get_untracked_files`, `git_add_and_commit`, `has_untracked_files`, `init_git_repo`, `is_dirty`, `new_branch` |
+| `ucagent.util.file_policy` | `deepest_matching_write_entry`, `is_file_writeable`, `wildcard_entry_overlaps`, `write_entry_has_wildcards` |
+| `ucagent.util.functions` | `dump_as_json`, `find_files_by_glob`, `find_files_by_pattern`, `fmt_time_stamp`, `import_class_from_str`, `load_json_file`, `load_ucagent_info`, `make_llm_tool_ret`, `match_pattern_list`, `rm_workspace_prefix`, `save_json_file` |
+| `ucagent.util.log` | `debug`, `echo`, `echo_g`, `echo_r`, `echo_y`, `error`, `info`, `log_msg`, `str_error`, `str_info`, `warning` |
+| `ucagent.util.markdown` | `ensure_markdown_file_heading_spacing`, `ensure_markdown_heading_spacing` |
+| `ucagent.util.test_tools` | `ucagent_lib_path` |
+| `ucagent.util.waveform_viewer` | `WAVEFORM_METADATA_LOCK`, `WAVEFORM_VIEWER_MARKER`, `WaveformViewerProtocolError`, `build_waveform_metadata`, `build_waveform_viewer_markdown_link`, `build_waveform_viewer_url`, `normalize_waveform_viewer_payload`, `parse_waveform_viewer_markdown_link`, `resolve_workspace_path`, `validate_waveform_metadata`, `waveform_viewer_semantics`, `write_waveform_metadata` |
+
+`WAVEFORM_METADATA_LOCK` is the same shared lock in the framework and plugins;
+plugins must not copy it or create a substitute during import. Module aliases for
+`functions`, `diff_ops`, and other listed modules may access the supported names;
+importing a module does not make all its attributes public.
+
+Code using internal root forwarding must migrate: for example,
+`from ucagent import info` becomes `from ucagent.util.log import info`, and waveform
+path resolution uses its original name,
+`ucagent.util.waveform_viewer.resolve_workspace_path`. `RuntimeHost`, `Console`,
+and private UI components are no longer root exports. Framework code and internal
+tests import their owning modules; plugins use the public extension protocols.
+Resolution does not guess a submodule when an export is missing.
+
+Plugin templates, Skill source scripts, and generated Python strings follow the
+same contract. `tests/test_plugin_import_boundaries.py` checks plugin sources and
+the supported-name inventory; `tests/test_public_api.py` checks object identity,
+error propagation, and cold imports.
+
+
 ## Co-located Bundled and Optional Plugins
 
 An explicit `--plugin <ID>` first resolves installed distributions and configured search

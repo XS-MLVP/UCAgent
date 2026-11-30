@@ -13,7 +13,8 @@ import yaml
 from unit_test.waveform import WaveInfo
 from unit_test.waveform import ArgWaveInfo, WaveInfoAnalysisArgs
 from ucagent import to_mcp_tool
-from ucagent import Config, load_runtime_config, load_yaml_with_env_vars, save_runtime_config
+from ucagent import Config, load_runtime_config
+from ucagent.util.config import load_yaml_with_env_vars, save_runtime_config
 from unit_test.waveform_formats import (
     DEFAULT_WAVEFORM_ANALYSIS_BACKEND_PRIORITY,
     open_waveform_reader, register_waveform_reader, registered_waveform_backends,
@@ -554,7 +555,7 @@ $enddefinitions $end
 @pytest.mark.parametrize('enabled', [False, True])
 def test_resolved_yaml_backend_order_overrides_per_format(tmp_path, monkeypatch, enabled):
     """YAML list replacement is stable across environment/runtime boolean choices."""
-    from ucagent import _merge_config_file
+    from ucagent.util.config import _merge_config_file
 
     root = Path(__file__).resolve().parents[4]
     workflow = Path(__file__).resolve().parents[1] / 'src/unit_test/workflows/unittest.yaml'

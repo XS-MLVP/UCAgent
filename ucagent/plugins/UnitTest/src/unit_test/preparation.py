@@ -7,7 +7,8 @@ import json
 import sys
 
 from pydantic import Field
-from ucagent import PreparationOptions, rtl_source
+from ucagent import PreparationOptions
+from ucagent.core.workspace.preparation import rtl_source
 
 
 class UnitTestPreparationOptions(PreparationOptions):

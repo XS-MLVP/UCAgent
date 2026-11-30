@@ -1,8 +1,8 @@
 """CMD API server and its separately maintained feature routes."""
 
-from ucagent import (
+from ucagent.interfaces.server.api_cmd.server import (
     ControlApiServer,
-    CommandApiStripAnsi,
+    _strip_ansi as CommandApiStripAnsi,
 )
 
 __all__ = ["ControlApiServer"]

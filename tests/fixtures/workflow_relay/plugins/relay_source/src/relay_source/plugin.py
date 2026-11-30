@@ -1,7 +1,7 @@
 """Declare the independent relay source workflow and its exact file contracts."""
 
 from pathlib import Path
-from ucagent.core.plugins import Plugin, PluginWorkflow
+from ucagent import Plugin, PluginWorkflow
 from .checker import RelaySourceChecker
 
 

@@ -1,6 +1,12 @@
 """The package root exposes a small, lazy framework API."""
 
+import importlib
+import json
 import subprocess
+from pathlib import Path
+
+import pytest
+import ucagent
 import sys
 
 from ucagent import (
@@ -26,6 +32,10 @@ from ucagent.core.checkers.base import Checker as CheckerImplementation
 from ucagent.core.tools.uctool import UCTool as ToolImplementation
 
 
+# Child interpreters do not inherit the sys.path setup from conftest.py.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
 def test_root_exports_stable_extension_contract():
     """Public names resolve to the existing implementations."""
     assert Checker is CheckerImplementation
@@ -44,4 +54,76 @@ def test_importing_ucagent_does_not_eagerly_load_agent_execution():
         [sys.executable, "-c",
          "import sys, ucagent; assert 'ucagent.core.agent.execution' not in sys.modules"],
         check=True,
+        cwd=REPO_ROOT,
     )
+
+
+def test_root_api_contains_only_declared_extension_types_and_metadata():
+    """Users see the supported contract without internal UI/runtime aliases."""
+    expected = {
+        "VerifyAgent", "AgentBackendBase", "BlankBackend", "Argument", "BaseReadWrite",
+        "BatchTask", "Checker", "CommandRequirement", "CommandSpec", "Config",
+        "EmptyArgs", "ManagerTool", "OperationCancelled", "OperationFailure",
+        "PLUGIN_API_VERSION", "Plugin", "PluginContext", "PluginError", "PluginWorkflow",
+        "PreparationOptions", "UCTool", "WorkspacePreparation", "load_runtime_config", "to_mcp_tool",
+        "__version__", "__author__", "__email__", "__description__", "banner", "SOURCE_TREE_RUNTIME",
+    }
+    assert set(ucagent.__all__) == expected
+    assert expected <= set(dir(ucagent))
+    for name in ("RuntimeHost", "Console", "_XpraRoute", "ApplicationWorkspaceArchiveError", "info"):
+        with pytest.raises(AttributeError, match=name):
+            getattr(ucagent, name)
+
+
+def test_public_exports_resolve_in_fresh_process_in_both_orders():
+    """Cold imports cannot rely on cached symbols or one fortunate import order."""
+    for order in (ucagent.__all__, list(reversed(ucagent.__all__))):
+        subprocess.run([sys.executable, "-c", """
+import json
+import sys
+import ucagent
+for name in json.loads(sys.argv[1]):
+    value = getattr(ucagent, name)
+    assert getattr(ucagent, name) is value
+""", json.dumps(order)], check=True, timeout=30, cwd=REPO_ROOT)
+
+
+def test_extension_errors_and_backend_keep_implementation_identity():
+    """Plugin cancellation and failure must be caught by the runtime's exact types."""
+    from ucagent import AgentBackendBase, BlankBackend, OperationCancelled, OperationFailure
+    from ucagent.runtime.operations import OperationCancelled as Cancelled, OperationFailure as Failure
+    from ucagent.core.backends.blank import BlankBackend as Implementation
+
+    assert BlankBackend is Implementation
+    assert issubclass(BlankBackend, AgentBackendBase)
+    assert OperationCancelled is Cancelled
+    assert OperationFailure is Failure
+    with pytest.raises(Cancelled):
+        raise OperationCancelled()
+
+
+@pytest.mark.parametrize("error", [ImportError("missing dependency"), AttributeError("broken export"), KeyError("broken module")])
+def test_public_resolution_preserves_implementation_errors(monkeypatch, error):
+    """An existing export's load failure must not masquerade as an unknown name."""
+    api = importlib.import_module("ucagent.api")
+    monkeypatch.delitem(vars(ucagent), "Checker", raising=False)
+
+    def fail_import(module_name):
+        """Represent a failure inside the implementing module."""
+        raise error
+
+    monkeypatch.setattr(api, "import_module", fail_import)
+    with pytest.raises(type(error)) as caught:
+        ucagent.Checker
+    assert caught.value is error
+
+
+def test_public_basic_extensions_do_not_load_application_or_model_providers():
+    """Plugin declarations and ordinary tools are usable without launch/model stacks."""
+    subprocess.run([sys.executable, "-c", """
+import sys
+from ucagent import Checker, UCTool, Plugin, PluginWorkflow, Config, ManagerTool
+assert issubclass(ManagerTool, UCTool)
+for name in sys.modules:
+    assert not name.startswith(('ucagent.application', 'ucagent.interfaces', 'langchain_openai', 'torch', 'transformers')), name
+"""], check=True, timeout=30, cwd=REPO_ROOT)

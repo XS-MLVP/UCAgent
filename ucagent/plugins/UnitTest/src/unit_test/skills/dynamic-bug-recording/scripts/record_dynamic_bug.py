@@ -36,7 +36,7 @@ from unit_test.bug_analysis_contract import (
     waveform_anchor_id,
     waveform_reference,
 )
-from ucagent import ensure_markdown_heading_spacing
+from ucagent.util.markdown import ensure_markdown_heading_spacing
 
 DYNAMIC_BUGS_MARKER = "<DYNAMIC-BUGS>"
 DYNAMIC_BUGS_END_MARKER = "</DYNAMIC-BUGS>"

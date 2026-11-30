@@ -13,6 +13,65 @@ Guide_Doc 和工作流中的任意一种或多种能力；这些贡献都是一�
 `ucagent/plugins/RTL2Spec/` 提供文档生成插件；`ucagent/plugins/DesignWithPPA/` 展示自定义
 Tool、Checker、模板、Skill 与工作流的组合。
 
+## Python 导入与公共接口
+
+框架实现直接从所属模块导入。插件通过下面明确公开的入口使用框架；
+是否属于公共 API 由接口约定决定，不由路径长度决定。插件自己的模块之间
+可以使用相对导入。内部单元测试可以直接导入被测实现，公共接口测试应使用
+这里列出的入口。
+
+根包公开以下接口：
+
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `to_mcp_tool`。
+
+版本和包信息保留 `__version__`、`__author__`、`__email__`、`__description__`、
+`banner` 和 `SOURCE_TREE_RUNTIME`。需要定位运行中的安装时，可以读取
+`ucagent.__file__`；框架内部从 `ucagent.version` 导入版本信息。
+
+```python
+from ucagent import Checker, UCTool, Plugin, PluginWorkflow
+from ucagent import OperationCancelled, OperationFailure
+from ucagent.util.file_policy import is_file_writeable
+from ucagent.util.log import info, warning
+```
+
+`BlankBackend` 是公开的空后端类型。插件命令使用 `OperationCancelled` 和
+`OperationFailure` 表达运行时取消与失败；这些对象与运行时处理的类型完全相同。
+根包按需加载接口，导入基础扩展类型不应初始化应用入口、界面或模型提供方。
+
+下列专业模块仅支持表中列出的名字；未列出的属性不属于插件公共接口。
+根包已经提供的类型仍使用根包入口。`ucagent.core.checkers` 可以作为短类名解析的
+命名空间传给解析函数，已有配置中的完整类路径保持有效。
+
+| 模块 | 支持的名字 |
+| :--- | :--- |
+| `ucagent.core.checkers` | `BashScriptChecker`, `BatchTask`, `Checker` |
+| `ucagent.core.checkers.base` | `format_stage_args_examples` |
+| `ucagent.core.workspace.preparation` | `rtl_source` |
+| `ucagent.util.config` | `get_config` |
+| `ucagent.util.diff_ops` | `append_ignore_file`, `get_current_branch`, `get_dirty_files`, `get_untracked_files`, `git_add_and_commit`, `has_untracked_files`, `init_git_repo`, `is_dirty`, `new_branch` |
+| `ucagent.util.file_policy` | `deepest_matching_write_entry`, `is_file_writeable`, `wildcard_entry_overlaps`, `write_entry_has_wildcards` |
+| `ucagent.util.functions` | `dump_as_json`, `find_files_by_glob`, `find_files_by_pattern`, `fmt_time_stamp`, `import_class_from_str`, `load_json_file`, `load_ucagent_info`, `make_llm_tool_ret`, `match_pattern_list`, `rm_workspace_prefix`, `save_json_file` |
+| `ucagent.util.log` | `debug`, `echo`, `echo_g`, `echo_r`, `echo_y`, `error`, `info`, `log_msg`, `str_error`, `str_info`, `warning` |
+| `ucagent.util.markdown` | `ensure_markdown_file_heading_spacing`, `ensure_markdown_heading_spacing` |
+| `ucagent.util.test_tools` | `ucagent_lib_path` |
+| `ucagent.util.waveform_viewer` | `WAVEFORM_METADATA_LOCK`, `WAVEFORM_VIEWER_MARKER`, `WaveformViewerProtocolError`, `build_waveform_metadata`, `build_waveform_viewer_markdown_link`, `build_waveform_viewer_url`, `normalize_waveform_viewer_payload`, `parse_waveform_viewer_markdown_link`, `resolve_workspace_path`, `validate_waveform_metadata`, `waveform_viewer_semantics`, `write_waveform_metadata` |
+
+波形接口中的 `WAVEFORM_METADATA_LOCK` 是框架和插件共享的同一个锁对象；
+插件不得复制锁或在导入时创建替代锁。`functions`、`diff_ops` 等模块可以通过
+模块别名调用表中函数，但模块导入不代表其全部属性都受支持。
+
+依赖内部根包转发的代码需要迁移：例如 `from ucagent import info` 改为
+`from ucagent.util.log import info`，波形路径函数使用
+`ucagent.util.waveform_viewer.resolve_workspace_path` 的原始名字。
+`RuntimeHost`、`Console` 和私有界面组件不再从根包导出；框架实现与内部测试
+应从所属模块导入，插件应使用公开的扩展协议。不会保留猜测子模块的导入回退。
+
+插件模板、Skill 源脚本和生成 Python 的字符串遵守同一约定。
+`tests/test_plugin_import_boundaries.py` 检查实际插件源码和支持名单，
+`tests/test_public_api.py` 检查公共对象身份、异常传播和冷启动导入。
+
+
 ## 同仓维护的内置与可选插件
 
 同仓插件维护在 `ucagent/plugins/` 下（插件加载器即 `ucagent/core/plugins.py`）。

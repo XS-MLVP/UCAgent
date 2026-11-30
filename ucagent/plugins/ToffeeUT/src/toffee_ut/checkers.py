@@ -4,7 +4,7 @@ import ast
 import json
 from pathlib import Path
 
-from ucagent.core.checkers.base import BatchTask, Checker
+from ucagent import BatchTask, Checker
 
 from .audit import audit_project, read_spec
 from .layout import project_layout
