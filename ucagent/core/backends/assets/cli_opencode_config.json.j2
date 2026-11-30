@@ -1,25 +1,38 @@
+{% set servers = {} %}
+{% for source in inherited if source.type == 'document' %}
+{% set mcp = source.info.get('mcp', {}) %}
+{# Accept legacy server declarations when inspecting a V2 user's config. #}
+{% set entries = (mcp.get('servers') or {}) %}
+{% for name in entries if entries[name] is mapping and name != server_name %}
+{% set _ = servers.update({name: {'disabled': true}}) %}
+{% endfor %}
+{% for name, entry in mcp.items() if entry is mapping and entry.get('type') in ('remote', 'local') and name != server_name %}
+{% set _ = servers.update({name: {'disabled': true}}) %}
+{% endfor %}
+{% endfor %}
+{% set _ = servers.update({server_name: {
+  'type': 'remote', 'url': mcp_url, 'oauth': false, 'codemode': true,
+  'timeout': {'execution': tool_timeout * 1000},
+  'headers': {'Authorization': 'Bearer {env:UCAGENT_WORKER_MCP_TOKEN}'}
+}}) %}
 {
-  "mcp": {
-    {% for name in (inherited or {}).get('mcp', {}) %}
-    {{ name | tojson }}: {"enabled": false},
-    {% endfor %}
-    {{ server_name | tojson }}: {
-      "type": "remote", "url": {{ mcp_url | tojson }}, "enabled": true,
-      "timeout": {{ tool_timeout * 1000 }},
-      "headers": {"Authorization": "Bearer {env:UCAGENT_WORKER_MCP_TOKEN}"}
-    }
-  },
-  "agent": {
+  "plugins": ["-*", "opencode.*"],
+  "mcp": {"servers": {{ servers | tojson }}},
+  "agents": {
     {{ server_name | tojson }}: {
       "mode": "primary",
       "description": "UCAgent session with its own MCP tool permissions",
-      "permission": {
-        {% if managed %}
-        "*": "deny", {{ (server_name ~ '_*') | tojson }}: "allow"
+      "system": {{ ('Use execute to call UCAgent MCP functions under tools.' ~ server_name ~ '. Use exact names and input schemas from the catalog. Do not print a simulated tool invocation.') | tojson }},
+      "permissions": [
+        {% if managed or mcp_only %}
+        {"action": "*", "resource": "*", "effect": "deny"},
         {% else %}
-        "bash": "deny", "external_directory": "deny"
+        {"action": "shell", "resource": "*", "effect": "deny"},
+        {"action": "external_directory", "resource": "*", "effect": "deny"},
         {% endif %}
-      }
+        {"action": "execute", "resource": "*", "effect": "allow"},
+        {"action": {{ (server_name ~ '_*') | tojson }}, "resource": "*", "effect": "allow"}
+      ]
     }
   }
 }

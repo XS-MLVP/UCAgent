@@ -34,24 +34,22 @@ backend:
     clss: ucagent.core.backends.cmdline.SessionCommandBackend
     args:
       executable: opencode
-      argv: ["{{ executable }}", --pure]
-      new_args: [run, --format, json, --agent, "{{ server_name }}"]
-      resume_args: [run, --format, json, --agent, "{{ server_name }}", --session, "{{ session_id }}"]
-      inspect: ["{{ executable }}", --pure, debug, config]
+      argv: ["{{ executable }}", run]
+      new_args: [--standalone, --format, json, --agent, "{{ server_name }}"]
+      resume_args: [--standalone, --format, json, --agent, "{{ server_name }}", --session, "{{ session_id }}"]
+      inspect: ["{{ executable }}", debug, config]
       files:
         mcp.json: "{% include 'cli_opencode_config.json.j2' %}"
       env:
         OPENCODE_CONFIG: "{{ session_dir }}/mcp.json"
-      validate:
-        argv: ["{{ executable }}", --pure, debug, config]
-        expect: "result.mcp | dictsort | selectattr('1.enabled', 'equalto', true) | map(attribute='0') | list == [server_name]"
       output:
         format: jsonl
         events:
           - {match: {type: step_start}, session: sessionID}
           - {match: {type: text}, session: sessionID, text: part.text}
+          - {match: {type: tool_use}, session: sessionID, tool: true}
           - {match: {type: step_finish, part.reason: stop}, done: true}
-          - {match: {type: error}, error: error.data.message}
+          - {match: {type: error}, error: error.message}
       extra_args: "$(UC_ENV_CMD_BACKEND_EX_ARGS: )"
       extra_new_args: "$(UC_ENV_CMD_BACKEND_EX_ARGS_N: )"
       extra_resume_args: "$(UC_ENV_CMD_BACKEND_EX_ARGS_C: )"

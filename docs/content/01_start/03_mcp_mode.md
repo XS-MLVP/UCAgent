@@ -24,18 +24,10 @@ make init_Adder
 
 ## 3.2 使用命令行后端
 
-以 opencode 为例安装客户端（版本可按项目验证结果调整）：
+先[安装 OpenCode V2](00_installation.md#13-安装-code-agent可选)，按 [OpenCode 文档](https://opencode.ai/v2/docs/providers)配置模型和凭据。UCAgent 使用 OpenCode 的模型配置；也可以显式指定模型：
 
 ```bash
-curl -fsSL https://opencode.ai/install | bash -s -- --version 1.19.3
-```
-
-配置客户端使用的 OpenAI 兼容 API：
-
-```bash
-export OPENAI_MODEL="<model_name>"
-export OPENAI_API_KEY="<api_key>"
-export OPENAI_API_BASE="https://<provider>/v1"
+export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 ```
 
 在源码仓库中启动：

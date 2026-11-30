@@ -24,18 +24,10 @@ When using `ucagent` directly, you need to prepare `workspace/<DUT>` first. See 
 
 ## 3.2 Using the Command-line Backend
 
-Install the client using opencode as an example (the version can be adjusted based on project verification results):
+First [install OpenCode V2](00_installation.en.md), then configure its model and credentials as described in the [OpenCode provider guide](https://opencode.ai/v2/docs/providers). UCAgent uses OpenCode's model configuration; to select a model explicitly:
 
 ```bash
-curl -fsSL https://opencode.ai/install | bash -s -- --version 1.19.3
-```
-
-Configure the OpenAI-compatible API used by the client:
-
-```bash
-export OPENAI_MODEL="<model_name>"
-export OPENAI_API_KEY="<api_key>"
-export OPENAI_API_BASE="https://<provider>/v1"
+export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 ```
 
 Start it in the source repository:
