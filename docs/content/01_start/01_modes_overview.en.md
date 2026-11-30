@@ -40,11 +40,11 @@ ucagent <workspace> <DUT> -s -hm --tui
 
 Normal mode uses `--backend=<name>` to select the large language model backend that drives the verification. The backend list is defined in the `backend:` section of `ucagent/setting.yaml`. Currently built-in options include:
 
-- `langchain` (default): The UCAgent process connects directly to the large model via the LangChain library, without relying on external code agents. This is suitable for scenarios such as exploring custom context services.
-- `codex`, `opencode`, `claude`, `copilot`, `qwen`, `iflow`, `kilo`: Command-line Code Agent backends. UCAgent starts an MCP Server, renders the configuration file for the corresponding client, and invokes that client; the specific configuration file name and command are determined by the backend entries in `ucagent/setting.yaml`.
+- `langchain` connects directly to the model and binds in-process tools.
+- `opencode` (default), `codex`, `claude`, `copilot`, `qwen`, and `kilo` use private MCP endpoints. The backend entries in `ucagent/setting.yaml` select their client configurations.
 - For currently unsupported backends, you can add them yourself in `ucagent/setting.yaml` by referring to the same format.
 
-> These single-task command-line backends require MCP. The UnitTest examples on this page use `--mcp-server`; do not disable workflow-required file tools. See [MCP Integration](03_mcp_mode.md).
+> Command-line backends start a private MCP endpoint for each session. The UnitTest examples on this page also expose a listener for external clients with `--mcp-server`. See [MCP Integration](03_mcp_mode.md).
 
 For example, the same command as the README Quick Start, using the opencode backend and immediately executing automatically:
 

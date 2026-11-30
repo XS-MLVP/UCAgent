@@ -123,7 +123,7 @@ def test_internal_plugin_dependencies_are_rejected(source):
 def test_maintained_plugin_sources_use_supported_interfaces():
     """Plugin implementations and copied scripts use the same public contract."""
     failures = []
-    for folder in (ROOT / "ucagent/plugins", ROOT / "tests/fixtures/workflow_relay/plugins"):
+    for folder in (ROOT / "ucagent/applications", ROOT / "tests/fixtures/workflow_relay/plugins"):
         for path in folder.rglob("*.py"):
             relative = path.relative_to(folder)
             if "tests" in relative.parts or path.is_symlink():

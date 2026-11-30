@@ -51,7 +51,7 @@ ucagent output/ Adder -s -hm --tui \
   --mcp-server --loop --backend=opencode
 ```
 
-本页的单任务命令行后端需要同时启用 `--mcp-server`；依赖校验依据最终 backend 配置。客户端配置准备和执行必须等 MCP 就绪。其他后端名称和客户端命令见 `ucagent/setting.yaml` 的 `backend` 配置。
+命令行后端在模型工作前启动私有的认证 MCP 端点。需要独立客户端手动连接时，使用 `--mcp-server` 另外开放监听。客户端配置位于 `ucagent/core/backends/assets`。
 
 ## 3.3 手动双终端接入（以 Codex 为例）
 

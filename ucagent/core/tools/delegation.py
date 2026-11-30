@@ -98,7 +98,7 @@ class SupervisorTool(UCTool):
             from ucagent.core.multi_agent.super_agent.contracts import role_backend_config
             return {name: {"description": role.description, "backend": role.backend,
                            "allowed_tools": sorted(set(role.allowed_tools) & self.service.agent.multi_agent_business_names),
-                           "budgets": {"model_rounds": get_backend_class(
+                           "budgets": {"model_rounds": not role.command and get_backend_class(
                                role_backend_config(self.service.agent.cfg, role)).capabilities.model_rounds,
                                        "mcp_tool_calls": True,
                                        "absolute_timeout": self.service.settings.limits.worker_timeout_seconds > 0},

@@ -51,7 +51,57 @@ enabled = false
         backend.exit()
 
 
-@pytest.mark.parametrize("backend_name", ["codex", "opencode", "client_a"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_codex_setup_override_installs_home_config(tmp_path, monkeypatch, existing):
+    """Exercise the Master-compatible CLI override with an isolated native Codex home."""
+    import shutil
+    from ucagent.interfaces.cli.arguments import get_override_dict
+
+    if shutil.which("codex") is None:
+        pytest.skip("Codex CLI is not installed")
+    codex_home = tmp_path / "codex home"
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
+    home_config = codex_home / "config.toml"
+    initial = '# operator configuration\nmodel = "existing-model"\n'
+    if existing:
+        codex_home.mkdir()
+        home_config.write_text(initial)
+    overrides = get_override_dict("backend.key_name=codex,backend.codex.args.cfg_bash_enable=True")
+    agent = make_agent(tmp_path, multi=False, config_overrides=overrides)
+    try:
+        if existing:
+            assert home_config.read_text() == initial
+        else:
+            import tomllib
+            assert tomllib.loads(home_config.read_text()) == {"approval_policy": "never"}
+            assert home_config.stat().st_mode & 0o777 == 0o600
+        agent.backend.endpoint = {"url": "http://127.0.0.1:12345/mcp", "token": "test-mcp-token"}
+        assert agent.backend.prepare() is not None
+    finally:
+        agent._startup_cleanup.close()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_sub_backend_startup_script_runs_once_before_any_sub(tmp_path, enabled):
+    """Two Codex roles under an OpenCode Super share startup work."""
+    log = tmp_path / "startup-runs"
+    agent = make_agent(tmp_path, config_overrides={
+        "backend.key_name": "opencode",
+        "backend.codex.args.cfg_bash_enable": enabled,
+        "backend.codex.args.startup_bash_cmd": ["echo codex >> {CWD}/startup-runs"],
+    }, roles={"worker": {"backend": "codex", "system": "Work"},
+              "reviewer": {"backend": "codex", "system": "Review"}})
+    try:
+        assert not agent.multi_agent.records
+        if enabled:
+            assert log.read_text().splitlines() == ["codex"]
+        else:
+            assert not log.exists()
+    finally:
+        agent._startup_cleanup.close()
+
+
+@pytest.mark.parametrize("backend_name", ["claude", "codex", "copilot", "kilo", "opencode", "qwen", "client_a"])
 def test_managed_cli_super_and_subtree_resume_without_langchain(tmp_path, monkeypatch, backend_name):
     """One factory controls Super/Sub; ordinary child replies preserve the worker session."""
     import ucagent.core.backends.langchain.agent as langchain
@@ -80,13 +130,16 @@ def test_managed_cli_super_and_subtree_resume_without_langchain(tmp_path, monkey
     if backend_name == "client_a":
         overrides.pop("backend.client_a.args.executable")
         overrides["backend.client_a"] = {
-            "clss": "ucagent.core.backends.cmdline.SessionCommandBackend",
+            "clss": "ucagent.core.backends.cmdline.UCAgentCmdLineBackend",
             "args": {"argv": [str(launcher), "--dialect-simple"],
                      "resume_args": ["--resume-id", "{{ session_id }}"],
                      "output": {"format": "jsonl", "events": [
                          {"match": {"event": "start"}, "session": "conversation"},
                          {"match": {"event": "message"}, "text": "body.text"},
                          {"match": {"event": "done"}, "done": True}]}}}
+    if backend_name == "codex":
+        overrides["backend.codex.args.cfg_bash_enable"] = True
+        overrides["backend.codex.args.startup_bash_cmd"] = ["echo startup >> {CWD}/startup-runs"]
     agent = make_agent(tmp_path, stages=[stage("root", stage=[
         stage("first", output_files=["out/first.txt"]), stage("second", output_files=["out/second.txt"])]),
         stage("next", output_files=["out/next.txt"])], config_overrides=overrides)
@@ -107,6 +160,8 @@ def test_managed_cli_super_and_subtree_resume_without_langchain(tmp_path, monkey
         assert agent.backend._call_count == 3
         assert agent.backend.get_statistics()["model_rounds"] is None
         assert all((tmp_path / f"out/{name}.txt").exists() for name in ("first", "second", "next"))
+        if backend_name == "codex":
+            assert (tmp_path / "startup-runs").read_text().splitlines() == ["startup"]
     finally:
         agent.set_break(True)
         agent._startup_cleanup.close()
@@ -173,8 +228,11 @@ def test_cli_events_do_not_leak_raw_structures_or_switch_identity(tmp_path):
         backend.exit()
 
 
-@pytest.mark.parametrize("backend", ["langchain", "opencode"])
-def test_backends_share_dependency_validation_and_capacity(tmp_path, monkeypatch, backend):
+@pytest.mark.parametrize("backend,worker_backend", [
+    ("langchain", "langchain"), ("opencode", "opencode"), ("opencode", "langchain"),
+    ("langchain", "opencode"),
+])
+def test_backends_share_dependency_validation_and_capacity(tmp_path, monkeypatch, backend, worker_backend):
     """Actual backend instances execute A/B then C through the same bounded scheduler."""
     from langchain_core.language_models import BaseChatModel
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -212,7 +270,7 @@ def test_backends_share_dependency_validation_and_capacity(tmp_path, monkeypatch
 
     def model_factory(*args, **kwargs):
         """Fail a CLI fallback; allocate a fresh scripted model for LangChain sessions."""
-        assert backend == "langchain"
+        assert worker_backend == "langchain"
         return FileModel()
 
     monkeypatch.setattr(langchain, "get_chat_model", model_factory)
@@ -222,6 +280,7 @@ def test_backends_share_dependency_validation_and_capacity(tmp_path, monkeypatch
     executable.write_text(f"#!{sys.executable}\nimport runpy\nrunpy.run_path({str(helper)!r}, run_name='__main__')\n")
     executable.chmod(0o700)
     agent = make_agent(tmp_path, max_workers=2, stages=[stage("files", output_files=[f"out/{n}.txt" for n in "abc"])],
+                       roles={"worker": {"backend": worker_backend, "system": "Produce checked evidence"}},
                        config_overrides={"backend.key_name": backend, "backend.opencode.args.executable": str(executable)})
     agent.multi_agent.endpoint_factory = worker_endpoint
     try:
@@ -243,7 +302,8 @@ def test_backends_share_dependency_validation_and_capacity(tmp_path, monkeypatch
                 verified.add(event["task_id"])
                 active -= 1
         assert peak == 2 and active == 0
-        assert all((task["budget"]["model_rounds_used"] is None) == (backend != "langchain") for task in result["tasks"])
+        assert all((task["budget"]["model_rounds_used"] is None) == (worker_backend != "langchain")
+                   for task in result["tasks"])
     finally:
         agent._startup_cleanup.close()
 
@@ -254,7 +314,7 @@ def test_cli_configuration_failure_never_starts_model(tmp_path, mode):
     import threading
     import time
     from types import SimpleNamespace
-    from ucagent.core.backends.cmdline import SessionCommandBackend
+    from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
     from ucagent.util.config import Config
 
     started, model = tmp_path / "probe-started", tmp_path / "model-started"
@@ -265,7 +325,7 @@ def test_cli_configuration_failure_never_starts_model(tmp_path, mode):
     if mode == "cancel":
         options = {"inspect": [sys.executable, "-c",
                    f"from pathlib import Path; import time; Path({str(started)!r}).touch(); time.sleep(30)"]}
-    backend = SessionCommandBackend(owner, Config({}), argv=[sys.executable, "-c",
+    backend = UCAgentCmdLineBackend(owner, Config({}), argv=[sys.executable, "-c",
                                     f"from pathlib import Path; Path({str(model)!r}).touch()"], **options)
     backend.init()
     backend.endpoint = {"url": "http://127.0.0.1:12345/mcp", "token": "test-only"}
@@ -297,14 +357,14 @@ def test_generic_cli_keeps_idle_timeout_and_tool_activity(tmp_path, busy_seconds
     """Single and multi CLI execution share silence timeout while honoring in-flight tools."""
     import time
     from types import SimpleNamespace
-    from ucagent.core.backends.cmdline import SessionCommandBackend
+    from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
     from ucagent.util.config import Config
 
     started = time.monotonic()
     owner = SimpleNamespace(workspace=str(tmp_path), is_break=lambda: False,
                             message_echo=lambda text: None,
                             test_tools=[SimpleNamespace(name="Check", is_busy=lambda: time.monotonic() < started + busy_seconds)])
-    backend = SessionCommandBackend(owner, Config({"cmd_timeout": 0.15}),
+    backend = UCAgentCmdLineBackend(owner, Config({"cmd_timeout": 0.15}),
                                     argv=[sys.executable, "-c", "import time; time.sleep(30)"])
     backend.init()
     backend.endpoint = {"url": "http://127.0.0.1:12345/mcp", "token": "test-only"}
@@ -313,6 +373,6 @@ def test_generic_cli_keeps_idle_timeout_and_tool_activity(tmp_path, busy_seconds
             backend.run_turn({"messages": ["test"]})
         elapsed = time.monotonic() - started
         assert busy_seconds + 0.1 <= elapsed < 3
-        assert backend.process.poll() is not None and backend.wait_idle(0)
+        assert backend.process is None and backend.wait_idle(0)
     finally:
         backend.close()

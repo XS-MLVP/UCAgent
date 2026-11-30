@@ -28,8 +28,8 @@ workspaces/
 Start them separately:
 
 ```bash
-ucagent workspaces/adder Adder --output unit_test --tui --loop
-ucagent workspaces/mux Mux --output unit_test --tui --loop
+ucagent workspaces/adder Adder --backend langchain --output unit_test --tui --loop
+ucagent workspaces/mux Mux --backend langchain --output unit_test --tui --loop
 ```
 
 Since the workspaces of the two processes are different, there will be no conflict even if both use the default output directory `unit_test`. Production scripts should record the PID, log path, and exit code for each task; do not delete the shared `output/` directory within a loop.
@@ -45,31 +45,19 @@ make test_Mux CWD=output/mux
 
 ## 3. MCP/Code Agent Concurrent Execution
 
-Each instance requires:
-
-1. An independent workspace;
-2. An independent MCP port;
-3. An independent client configuration directory (e.g., `.iflow/`, `.qwen/`, `.codex/`);
-4. Independent logs and sessions.
+Built-in CLI backends allocate a private session directory and MCP endpoint for each task.
 
 Example:
 
 ```bash
 ucagent workspaces/adder Adder \
-  --mcp-server-no-file-tools --mcp-server-port 5001 --tui
+  --backend opencode --tui --loop
 
 ucagent workspaces/mux Mux \
-  --mcp-server-no-file-tools --mcp-server-port 5002 --tui
+  --backend opencode --tui --loop
 ```
 
-The corresponding clients must point to:
-
-```text
-http://127.0.0.1:5001/mcp
-http://127.0.0.1:5002/mcp
-```
-
-Do not reuse a client configuration that contains an old port simply by copying it; check the configuration files and command preview before starting. The client timeout may cover the time required for compilation and testing.
+If you launch clients separately, add `--mcp-server` to each instance and connect each client to that instance's public MCP port.
 
 ## 4. Managing Sessions with tmux
 

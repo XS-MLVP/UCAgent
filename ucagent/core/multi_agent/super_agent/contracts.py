@@ -4,12 +4,13 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from ucagent.core.agent.model_config import ModelConnection, resolve_agent_model_config
 
 
 class StrictModel(BaseModel):
     """Reject ambiguous fields instead of silently weakening a task contract."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
 
 class Limits(StrictModel):
@@ -39,6 +40,7 @@ class Role(StrictModel):
     backend: str | None = None
     system: str = ""
     system_file: str | None = None
+    model_connection: ModelConnection = Field(default_factory=ModelConnection, repr=False)
     model_overrides: dict = Field(default_factory=dict, repr=False)
     allowed_tools: list[str] = Field(default_factory=lambda: [
         "ReadTextFile", "PathList", "SearchText", "FindFiles", "GetFileInfo",
@@ -55,7 +57,8 @@ class Role(StrictModel):
             raise ValueError("A command role requires a nonempty argv command")
         if self.backend != "command" and self.command:
             raise ValueError("command is only valid for backend=command")
-        if set(self.model_overrides) - {"model_type", "openai", "anthropic", "rate_limiter", "conversation_summary"}:
+        if set(self.model_overrides) - {"model_type", "openai", "anthropic", "google_genai",
+                                        "rate_limiter", "conversation_summary"}:
             raise ValueError("model_overrides may only change model provider and context settings")
         if self.model_overrides and self.backend not in (None, "langchain"):
             raise ValueError("model_overrides is only valid for backend=langchain")
@@ -78,10 +81,17 @@ class TaskContract(StrictModel):
     allowed_roles: list[str] = Field(default_factory=list)
 
 
+class CLISettings(StrictModel):
+    """Time allowed for a CLI to save its state after a submitted MCP response."""
+
+    yield_timeout_seconds: float = Field(default=5, ge=0, le=60, strict=True)
+
+
 class Settings(StrictModel):
     """Run-level concurrency and role settings; loaded only in multi mode."""
 
-    max_workers: int = Field(default=1, gt=0, le=128, strict=True)
+    max_workers: int = Field(default=0, ge=0, le=128, strict=True)
+    cli: CLISettings = Field(default_factory=CLISettings)
     default_role: str = "worker"
     delegation_scope: Literal["auto", "stage", "subtree"] = "auto"
     limits: Limits = Field(default_factory=Limits)
@@ -135,48 +145,43 @@ class TaskPlan(StrictModel):
 
 
 def role_backend_config(cfg, role):
-    """Resolve inherited model settings and the bounded legacy argv configuration once."""
-    from ucagent.util.config import Config
-    resolved = Config(cfg.as_dict())
-    resolved.merge_from(Config(role.model_overrides))
+    """Resolve a role's inherited backend and model settings."""
+    resolved = resolve_agent_model_config(cfg, "sub", connection=role.model_connection,
+                                          model_overrides=role.model_overrides)
     resolved.set_value("backend.key_name", role.backend)
-    if role.command:
-        resolved.set_value("backend.command", {"clss": "ucagent.core.backends.cmdline.SessionCommandBackend",
-                                               "args": {"argv": role.command}})
     return resolved
 
 
 def load_settings(cfg, workspace):
-    """Validate the mode first; disabled mode never loads or reads role resources."""
+    """Resolve delegation settings for a Super that can dispatch Subs."""
     from ucagent.core.multi_agent.mode import agent_role
     if agent_role(cfg) != "super":
         return None
-    raw = cfg.get_value("multi_agent", {})
+    raw = cfg.get_value("multi_agent", None)
+    if raw is None:
+        return None
+    max_workers = raw.get_value("max_workers", 0)
+    if type(max_workers) is int and max_workers == 0:
+        return None
     settings = Settings.model_validate(raw.as_dict() if hasattr(raw, "as_dict") else raw)
     root = Path(workspace).resolve()
-    selected = cfg.get_value("backend.key_name", "langchain")
+    selected = cfg.get_value("backend.key_name", "opencode")
+    from ucagent.core.backends import get_backend_class
+    from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
+    if selected != "blank" and not get_backend_class(cfg).capabilities.managed_sessions:
+        raise ValueError(f"Super backend {selected!r} does not implement managed Agent sessions")
     for name, role in settings.roles.items():
-        if selected == "blank":
-            if role.backend is None:
-                raise ValueError(f"Role {name}: blank has no worker backend; set an explicit registered backend")
-        elif role.backend is not None and role.backend != selected:
-            raise ValueError(f"Role {name}: backend {role.backend} conflicts with {selected}; remove the role backend override")
+        if selected == "blank" and role.backend is None:
+            raise ValueError(f"Role {name}: blank has no worker backend; set an explicit registered backend")
         role.backend = role.backend or selected
         if role.backend == "blank":
             raise ValueError(f"Role {name}: blank cannot execute a worker")
         if role.model_overrides and role.backend != "langchain":
             raise ValueError(f"Role {name}: model_overrides require the langchain backend")
-        from ucagent.core.backends import get_backend_class
         resolved = role_backend_config(cfg, role)
-        backend_class = get_backend_class(resolved)
+        backend_class = UCAgentCmdLineBackend if role.command else get_backend_class(resolved)
         if not backend_class.capabilities.managed_sessions:
             raise ValueError(f"Backend {role.backend!r} does not implement managed Agent sessions")
-        if not backend_class.capabilities.model_rounds and any(
-            cfg.get_value(f"vmanager.llm_suggestion.{gate}.enable", False)
-            for gate in ("check_fail_refinement", "check_pass_refinement")
-        ):
-            raise ValueError("Selected backend does not support the configured model-based stage reviewer; "
-                             "configure a compatible reviewer before enabling managed CLI sessions")
         if role.system_file:
             source = Path(role.system_file)
             source = source if source.is_absolute() else root / source

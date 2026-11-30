@@ -59,13 +59,13 @@ def test_shared_application_and_workspace_do_not_depend_on_cli():
 
 def test_command_backend_assets_follow_the_package_root(tmp_path, monkeypatch):
     """Moving a backend or changing cwd cannot change the installed asset directory."""
-    import ucagent
     from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
+    from ucagent.util.config import Config
+
     monkeypatch.chdir(tmp_path)
-    backend = UCAgentCmdLineBackend.__new__(UCAgentCmdLineBackend)
-    assets = Path(backend._get_assets_path())
-    assert assets == Path(ucagent.__file__).resolve().parent / "core/backends/assets"
-    assert (assets / "mcp_opencode.json").is_file()
+    backend = UCAgentCmdLineBackend(None, Config({}), client_config="config_opencode.yaml")
+    assert backend.executable == "opencode"
+    assert "mcp.json" in backend.files
 
 
 def test_workspace_source_lifetime_is_entrypoint_independent():

@@ -56,7 +56,7 @@ DesignWithPPA 需要 Toffee 1.x，必须在独立虚拟环境中安装
 ### 3. 安装 OpenCode
 
 请参考 [https://opencode.ai/](https://opencode.ai/) 安装opencode。
-其他 Code Agent 请参考对应文档，例如 [claude code](https://claude.com/product/claude-code), [copilot-cli](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/use-copilot-cli), [kilo-cli](https://kilo.ai/cli), [iflow](https://platform.iflow.cn/cli/quickstart), [qwen-code](https://qwenlm.github.io/qwen-code-docs/en/) 等。
+其他 Code Agent 请参考对应文档，例如 [claude code](https://claude.com/product/claude-code), [copilot-cli](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/use-copilot-cli), [kilo-cli](https://kilo.ai/cli), [qwen-code](https://qwenlm.github.io/qwen-code-docs/en/) 等。
 
 ### 4. 配置 LLM API
 
@@ -73,7 +73,7 @@ export OPENAI_OUTPUT_SIZE=<max_output_size>   # 可选，例如 131072 （128k�
 source ~/.ucagent_env
 ```
 
-如果未配置 LLM API，opencode 会自动选择一个免费模型。也可以通过环境变量显式指定模型（该变量会作为额外参数追加到 opencode 的启动命令中）：
+未配置模型连接时，默认后端 OpenCode 使用客户端自身的模型和认证设置。也可以指定 OpenCode 的模型标识：
 
 ```bash
 export UC_ENV_CMD_BACKEND_EX_ARGS="-m opencode/deepseek-v4.1-flash-free"
@@ -86,7 +86,7 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="-m opencode/deepseek-v4.1-flash-free"
 以 example 中的 Adder 为例。
 
 ```bash
-# backend can be: langchain, claude, opencode, copilot, kilo, qwen, iflow, etc.
+# backend can be: langchain, claude, opencode, copilot, kilo, qwen, codex
 make mcp_Adder ARGS="--loop --backend=opencode"
 ```
 

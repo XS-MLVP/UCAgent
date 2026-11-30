@@ -1,0 +1,48 @@
+{
+  {% if vars.base_url %}
+  "provider": { {{ ('ucagent' if vars.model else 'openai') | tojson }}: {
+    {% if vars.model %}
+    "npm": "@ai-sdk/openai-compatible", "name": "UCAgent",
+    {% endif %}
+    "options": {"baseURL": {{ vars.base_url | tojson }}{% if vars.has_api_key %}, "apiKey": "{env:OPENAI_API_KEY}"{% endif %}}
+    {% if vars.model %}
+    , "models": { {{ vars.model | tojson }}: {"name": {{ vars.model | tojson }}
+      {% if vars.context_size or vars.output_size %},
+      "limit": {"context": {{ vars.context_size or 128000 }}, "output": {{ vars.output_size or 32000 }}}
+      {% endif %}
+    }}
+    {% endif %}
+  }},
+  {% endif %}
+  {% if vars.model %}
+  "model": {{ (('ucagent/' ~ vars.model) if vars.base_url else (vars.model if '/' in vars.model else 'openai/' ~ vars.model)) | tojson }},
+  {% endif %}
+  "mcp": {
+    {% for name in (inherited or {}).get('mcp', {}) %}
+    {{ name | tojson }}: {"enabled": false},
+    {% endfor %}
+    {{ server_name | tojson }}: {
+      "type": "remote", "url": {{ mcp_url | tojson }}, "enabled": true,
+      "timeout": {{ tool_timeout * 1000 }},
+      "headers": { {% if mcp_token %}"Authorization": "Bearer {env:UCAGENT_WORKER_MCP_TOKEN}"{% endif %} }
+    }
+  },
+  "agent": {
+    {{ server_name | tojson }}: {
+      "mode": "primary",
+      "description": "UCAgent session with its own MCP tool permissions",
+      "permission": {
+        {% if managed or mcp_only %}
+        "*": "deny", {{ (server_name ~ '_*') | tojson }}: "allow"
+        {% else %}
+        "bash": "deny", "external_directory": "deny",
+        "edit": {
+          ".ucagent": "deny", ".ucagent/**": "deny",
+          {{ (workspace ~ '/.ucagent') | tojson }}: "deny",
+          {{ (workspace ~ '/.ucagent/**') | tojson }}: "deny"
+        }
+        {% endif %}
+      }
+    }
+  }
+}

@@ -1,13 +1,17 @@
 # Interactive: ucagent ./workspace --config docs/examples/multi-agent.yaml
 # Direct task: ucagent ./workspace Adder --config docs/examples/multi-agent.yaml --plugin-workflow unittest:unittest
-# Configure model credentials separately; --backend codex selects the CLI backend for all three layers by default.
-backend: {key_name: langchain}
+# Configure model credentials separately.
+backend: {key_name: opencode}  # Global
 runtime_options: {agent_mode: multi}
 global_agent:
   allowed_workflows: [unittest:unittest]
   max_parallel_supers: 2
   launch_profiles:
     standard:
-      backend: null
+      backend: codex  # Super
       max_subagents: 2
       no_embed_tools: true
+multi_agent:
+  roles:
+    worker:
+      backend: langchain  # Sub

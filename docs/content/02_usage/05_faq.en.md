@@ -74,11 +74,11 @@ CK stands for functional check point, and TC stands for test case. Dynamic Bug e
 
 If no model call started or a task stopped, first use [Runtime Troubleshooting](14_troubleshooting.md) to distinguish configuration preflight, backend execution, and business acceptance failures rather than assuming a network disconnection.
 
-Confirm:
+Check the following settings when connecting a client manually.
 
 1. MCP started successfully; UnitTest requires `--mcp-server`, not `--mcp-server-no-file-tools`. See [MCP Integration](../01_start/03_mcp_mode.md) for required-tool validation;
 2. The client address is `http://<host>:<port>/mcp`;
 3. The client port matches `--mcp-server-port`;
 4. For remote scenarios, `--mcp-server-host`, firewall, and permissions allow the connection.
 
-The command-line backend must also have MCP parameters enabled; otherwise, the CLI will refuse to start.
+Built-in CLI backends start a private MCP endpoint for the session. If endpoint setup or client configuration validation fails, check the backend error for that session.

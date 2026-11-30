@@ -63,7 +63,7 @@ def parse_launch_options(args) -> dict:
         args.override = _append_override(args.override, "runtime_options.agent_mode", agent_mode)
     discovery = get_config(args.config, discovery_overrides(args.override), args.workspace)
     role = agent_role(discovery)
-    if role == "super" and not internal_super:
+    if discovery.get_value("agent_run.role", None) is not None and not internal_super:
         raise ValueError("agent_run.role is reserved for internal Super launches; use --agent-mode multi")
     if internal_super and not all(discovery.get_value("agent_run." + key, None) for key in ("id", "result_path")):
         raise ValueError("Internal Super launches require agent_run.id and agent_run.result_path")
@@ -103,13 +103,17 @@ def parse_launch_options(args) -> dict:
     if args.as_master is not None and agent_mode == "multi":
         raise ValueError("Multi-agent execution is not supported in Master mode")
     if max_subagents is not None:
-        if not 1 <= max_subagents <= 128 or agent_mode != "multi":
-            raise ValueError("--max-subagents requires multi mode and an integer in 1..128")
+        if not 0 <= max_subagents <= 128:
+            raise ValueError("--max-subagents requires an integer in 0..128")
+        if args.as_master is not None or (agent_mode == "single" and getattr(args, "agent_mode", None) == "single" and max_subagents):
+            raise ValueError("--max-subagents requires delegated execution for a nonzero value")
         if role == "global":
             for name in profile_names:
                 args.override = _append_override(args.override, f"global_agent.launch_profiles.{name}.max_subagents", max_subagents)
         else:
             args.override = _append_override(args.override, "multi_agent.max_workers", max_subagents)
+    elif getattr(args, "agent_mode", None) == "single":
+        args.override = _append_override(args.override, "multi_agent.max_workers", 0)
     if role == "global":
         child_no_embed_tools = args.no_embed_tools
         # Global's CLI backend needs its tools even when the first task comes later.
@@ -117,10 +121,6 @@ def parse_launch_options(args) -> dict:
         backend_cfg = get_config(args.config, _append_override(args.override, "backend.key_name", args.backend)
                                  if args.backend else args.override, args.workspace)
         backend_class = get_backend_class(backend_cfg)
-        if backend_class.requires_mcp:
-            args.mcp_server = True
-            if args.mcp_server_port is None:
-                args.mcp_server_port = 0
         if not backend_class.capabilities.model_rounds:
             args.no_embed_tools = True
         from ucagent.core.multi_agent.global_agent.session_contracts import PROTECTED_OVERRIDES

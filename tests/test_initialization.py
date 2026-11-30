@@ -171,6 +171,7 @@ def test_emulation_traverses_agent_checks(tmp_path, cli_runtime):
          mock.patch("ucagent.core.agent.execution.VerifyAgent") as factory:
         run()
     factory.return_value.emulate_config.assert_called_once()
+    assert factory.call_args.kwargs["_run_backend_startup"] is False
     cli_runtime.startup.start.assert_not_called()
     cli_runtime.request_shutdown.assert_called_once_with("emulation_finished")
 

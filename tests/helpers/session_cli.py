@@ -25,6 +25,21 @@ def emit(kind, **data):
             event = {"event": "message", "body": data["item"]}
         else:
             event = {"event": "done"}
+    elif "--output-format=json" in sys.argv:
+        if kind == "thread.started":
+            event = {"type": "session.start", "data": {"sessionId": data["thread_id"]}}
+        elif kind == "item.completed":
+            event = {"type": "assistant.message", "data": {"content": data["item"].get("text")}}
+        else:
+            event = {"type": "result"}
+    elif "stream-json" in sys.argv:
+        if kind == "thread.started":
+            event = {"type": "system", "subtype": "init", "session_id": data["thread_id"]}
+        elif kind == "item.completed":
+            event = {"type": "assistant", "message": {"content": [
+                {"type": "text", "text": data["item"].get("text")}]}}
+        else:
+            event = {"type": "result", "is_error": False}
     elif "--format" in sys.argv:
         if kind == "thread.started":
             event = {"type": "step_start", "sessionID": data["thread_id"]}
@@ -56,7 +71,7 @@ async def main():
         return
     if sys.argv[-2:] == ["debug", "config"]:
         if "--pure" in sys.argv:
-            path = Path(os.environ.get("OPENCODE_CONFIG", ""))
+            path = Path(os.getenv("KILO_CONFIG") or os.getenv("OPENCODE_CONFIG", ""))
             if path.is_file():
                 config = json.loads(path.read_text())
                 print(json.dumps({"mcp": config.get("mcp", {})}))
@@ -72,16 +87,37 @@ async def main():
     if "--dialect-simple" in options:
         resumed = "--resume-id" in options
         session_id = options[options.index("--resume-id") + 1] if resumed else "conversation-" + uuid4().hex
+    elif "--output-format=json" in options:
+        config_file = next(option.split("@", 1)[1] for option in options if option.startswith("--additional-mcp-config=@"))
+        cfg = json.loads(Path(config_file).read_text())
+        own = next(iter(cfg["mcpServers"].values()))
+        assert own["url"] == os.environ["UCAGENT_WORKER_MCP_URL"]
+        assert own["headers"]["Authorization"] == "Bearer " + os.environ["UCAGENT_WORKER_MCP_TOKEN"]
+        resumed = any(option.startswith("--resume=") for option in options)
+        prefix = "--resume=" if resumed else "--session-id="
+        session_id = next(option.removeprefix(prefix) for option in options if option.startswith(prefix))
+    elif "stream-json" in options:
+        if "--mcp-config" in options:
+            config_file = options[options.index("--mcp-config") + 1]
+        else:
+            config_file = os.environ["QWEN_CODE_SYSTEM_SETTINGS_PATH"]
+        cfg = json.loads(Path(config_file).read_text())
+        own = next(iter(cfg["mcpServers"].values()))
+        assert own.get("url", own.get("httpUrl")) == os.environ["UCAGENT_WORKER_MCP_URL"]
+        assert "Authorization" in own["headers"]
+        resumed = "--resume" in options
+        first_id = options[options.index("--session-id") + 1] if "--session-id" in options else str(uuid4())
+        session_id = options[options.index("--resume") + 1] if resumed else first_id
     elif "--format" in options:
-        cfg = json.loads(Path(os.environ["OPENCODE_CONFIG"]).read_text())
+        config_file = os.getenv("KILO_CONFIG") or os.environ["OPENCODE_CONFIG"]
+        cfg = json.loads(Path(config_file).read_text())
         name = options[options.index("--agent") + 1]
         if "--pure" in options:
             servers = cfg["mcp"]
             assert servers["other_agent"] == {"enabled": False}
             permission = cfg["agent"][name]["permission"]
-            assert permission in (
-                {"*": "deny", name + "_*": "allow"},
-                {"bash": "deny", "external_directory": "deny"},
+            assert permission == {"*": "deny", name + "_*": "allow"} or (
+                permission.get("bash") == "deny" and permission.get("external_directory") == "deny"
             )
             assert servers[name]["enabled"] is True
             assert servers[name]["url"] == os.environ["UCAGENT_WORKER_MCP_URL"]
@@ -185,6 +221,15 @@ async def main():
                         await call("SubAgentTool", plan_id=f"cli-{tips['stage_index']}-{uuid4().hex[:8]}",
                                    planning_token=tips["planning_token"],
                                    tasks=[{"id": "work", "instruction": "Complete the authorized stage"}])
+                elif "Complete" in names:
+                    paths = set(re.findall(r'out/[A-Za-z0-9_.-]+', json.dumps(tips)))
+                    assert paths, tips
+                    for path in paths:
+                        await call("EditTextFile", path=path, content="evidence")
+                    await call("SetCurrentStageJournal", journal="Produced required evidence")
+                    await call("Complete")
+                    if resumed or "--solo-fixture" in options:
+                        await call("Exit")
                 else:
                     assert "SubmitTaskResult" in names and "SubAgentTool" not in names
                     assert "Complete" not in names

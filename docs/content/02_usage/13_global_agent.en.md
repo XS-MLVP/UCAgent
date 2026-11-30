@@ -43,7 +43,7 @@ global_agent:
 
 - Startup discovers installed plugins, repository plugins, and plugins in `plugin.search_paths`. `--plugin` / `plugin_selectors` can explicitly select sources and resolve name conflicts. Catalog discovery imports plugin declarations without activating business tools or stages; configure only trusted plugin paths. One plugin's loading failure does not prevent using others.
 - An empty `allowed_workflows` allows all discovered workflows; a nonempty list explicitly restricts them to the listed `plugin:workflow` values. The catalog lists purposes, inputs, outputs, preparation parameters, and reasons for unavailability. Installed distributions bundle only UnitTest; plugins such as Formal must be installed or available in configured search paths. Restart Global after adding plugins to discover them.
-- A profile's default `backend: null` inherits Global's backend. An explicit value fixes the backend for that profile's Super/Sub.
+- A profile with `backend: null` inherits Global's backend. A Sub role can select its own backend and otherwise inherits Super's.
 - Operators define `launch_profiles`. Global selects a profile name rather than supplying arbitrary shell commands, argv, or configuration overrides. Catalog queries do not return secret profile values.
 - Child configuration precedence is `target_configs[workflow]`, the profile's `config_ref`, then Global's launch configuration. CLI task overrides, output directory, and explicit Skill switches pass to children. The framework fixes launch mode and process identity.
 - `no_embed_tools: false` selects tool paths according to backend capabilities; `true` forces external tools. When MCP is needed, it listens on a dynamically allocated local port.

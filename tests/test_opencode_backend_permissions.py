@@ -8,10 +8,11 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from jinja2 import Template
 import pytest
-import ucagent
-from ucagent.util.config import load_yaml_with_env_vars
+from jinja2 import Template
+
+from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
+from ucagent.util.config import Config
 
 
 @pytest.mark.skipif(
@@ -85,14 +86,13 @@ def test_opencode_denies_shell_and_external_paths(tmp_path, managed, mcp_only):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        # Reuse the installed UCAgent backend asset; never duplicate its permissions here.
-        package = Path(ucagent.__file__).parent
-        args = load_yaml_with_env_vars(package / "setting.yaml")["backend"]["opencode"]["args"]["v2"]
-        asset = package / "core/backends/assets/cli_opencode_config.json.j2"
+        backend = UCAgentCmdLineBackend(None, Config({}), client_config="config_opencode.yaml", version=2)
+        backend._select_cli_version()
         name = "ucagent_probe"
-        config = json.loads(Template(asset.read_text()).render(
-            inherited=[], server_name=name, mcp_url="http://127.0.0.1:1/mcp", tool_timeout=10, managed=managed,
-            mcp_only=mcp_only,
+        config = json.loads(backend.templates.from_string(backend.files["mcp.json"]).render(
+            inherited=[], server_name=name, mcp_url="http://127.0.0.1:1/mcp", tool_timeout=10,
+            managed=managed, mcp_only=mcp_only, workspace=str(workspace), mcp_token="",
+            vars=backend.template_vars,
         ))
         config.pop("mcp")  # This test exercises native tools, without an MCP server.
         config.update({
@@ -117,7 +117,7 @@ def test_opencode_denies_shell_and_external_paths(tmp_path, managed, mcp_only):
             "OPENCODE_DISABLE_AUTOUPDATE": "true",
         })
         argv = [Template(part).render(executable=executable, server_name=name) for part in
-                args["argv"] + args["new_args"]]
+                backend.argv + backend.new_args]
         result = subprocess.run(
             [*argv, "Exercise permission probes"],
             cwd=workspace, env=env, text=True, capture_output=True, timeout=60,

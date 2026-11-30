@@ -74,11 +74,11 @@ CK 表示功能检测点，TC 表示测试用例。动态 Bug 条目应同时关
 
 若尚未调用模型或任务已经停止，先按[运行排障](14_troubleshooting.md)区分配置预检、后端执行和业务验收失败，不要直接归因为网络中断。
 
-确认：
+手动连接客户端时，检查以下设置。
 
 1. MCP 已成功启动；UnitTest 使用 `--mcp-server`，不能使用 `--mcp-server-no-file-tools`。必需工具校验见 [MCP 接入](../01_start/03_mcp_mode.md)；
 2. 客户端地址是 `http://<host>:<port>/mcp`；
 3. 客户端端口和 `--mcp-server-port` 一致；
 4. 远程场景的 `--mcp-server-host`、防火墙和权限允许连接。
 
-命令行后端还必须启用 MCP 参数，否则 CLI 会拒绝启动。
+内置命令行后端自动使用私有 MCP 端点。若端点或客户端配置校验失败，查看该会话的后端错误。

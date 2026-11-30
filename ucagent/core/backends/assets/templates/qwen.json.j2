@@ -1,0 +1,29 @@
+{
+  "mcpServers": { {{ server_name | tojson }}: {
+    "httpUrl": {{ mcp_url | tojson }}, "trust": true, "timeout": {{ tool_timeout * 1000 }},
+    "headers": { {% if mcp_token %}"Authorization": {{ ('Bearer ' ~ mcp_token) | tojson }}{% endif %} }
+  }},
+  "mcp": {"allowed": [{{ server_name | tojson }}]},
+  "tools": {"toolSearch": {"enabled": false}, "computerUse": {"enabled": false},
+            "visible": {{ mcp_tool_names | tojson }},
+            "disabled": ["agent", "ask_user_question", "enter_plan_mode", "exit_plan_mode",
+                         "enter_worktree", "exit_worktree", "send_message", "skill", "task_stop"]},
+  "permissions": {"allow": {{ mcp_tool_names | tojson }}}
+  {% if vars.base_url and vars.model %},
+  "modelProviders": {"openai": [{
+    "id": {{ vars.model | tojson }}, "name": {{ vars.model | tojson }},
+    "baseUrl": {{ vars.base_url | tojson }}, "envKey": "OPENAI_API_KEY"
+    {% if vars.context_size or vars.output_size %},
+    "generationConfig": {
+      {% if vars.context_size %}"contextWindowSize": {{ vars.context_size }}{% endif %}
+      {% if vars.context_size and vars.output_size %},{% endif %}
+      {% if vars.output_size %}"maxOutputTokens": {{ vars.output_size }}{% endif %}
+    }
+    {% endif %}
+  }]},
+  "security": {"auth": {"selectedType": "openai"}},
+  "model": {"name": {{ vars.model | tojson }}, "baseUrl": {{ vars.base_url | tojson }}}
+  {% elif vars.model %},
+  "model": {"name": {{ vars.model | tojson }}}
+  {% endif %}
+}

@@ -94,7 +94,7 @@ def test_framework_implementations_do_not_use_root_exports():
     """Production modules depend on owners, including scripts and entrypoints."""
     failures = []
     for path in (ROOT / "ucagent").rglob("*.py"):
-        if "plugins" in path.relative_to(ROOT / "ucagent").parts or path == ROOT / "ucagent/__init__.py":
+        if "applications" in path.relative_to(ROOT / "ucagent").parts or path == ROOT / "ucagent/__init__.py":
             continue
         failures.extend(f"{path.relative_to(ROOT)}:{line}" for line in root_facade_accesses(path))
     assert not failures, "\n".join(failures)

@@ -27,7 +27,7 @@ class SubprocessSuperLauncher:
         self.source_workspace = Path(source_workspace).resolve()
         self.config_file = str(Path(config_file).resolve()) if config_file and Path(config_file).is_file() else config_file
         self.python_executable = python_executable or sys.executable
-        self._backend_traits: dict[tuple[str, bool, str | None, str | None], tuple[bool, bool]] = {}
+        self._backend_traits: dict[tuple[str, bool, str | None, str | None], bool] = {}
 
     def _resolve_plugin(self, selector: str) -> str:
         """Keep local plugin selectors meaningful after the child changes directory."""
@@ -57,9 +57,9 @@ class SubprocessSuperLauncher:
             raise ValueError(f"Launch override {key!r} cannot contain a comma")
         return f"{key}={rendered}"
 
-    def _backend_traits_for(self, profile: SuperProfile, run: SuperSpec,
-                            workspace: str | Path) -> tuple[bool, bool]:
-        """Return (external tools, MCP required) for the exact child backend."""
+    def _uses_external_tools(self, profile: SuperProfile, run: SuperSpec,
+                             workspace: str | Path) -> bool:
+        """Resolve whether the selected child requires its external tool path."""
         config_file = self._config_for(run)
         config_key = config_file if config_file and Path(config_file).is_file() else None
         workspace_path = Path(workspace).resolve()
@@ -76,7 +76,7 @@ class SubprocessSuperLauncher:
             )
             backend_class = get_backend_class(cfg)
             external_tools = profile.no_embed_tools or not backend_class.capabilities.model_rounds
-            self._backend_traits[cache_key] = (external_tools, bool(backend_class.requires_mcp))
+            self._backend_traits[cache_key] = external_tools
         return self._backend_traits[cache_key]
 
     def build_command(self, run: SuperSpec, workspace: str | Path,
@@ -103,16 +103,11 @@ class SubprocessSuperLauncher:
             "--max-subagents", str(profile.max_subagents),
             "--plugin-workflow", run.workflow_ref,
             "--no-history",
-            "--mcp-server-host", "127.0.0.1",
-            "--mcp-server-port", "0",
             "--exit-on-completion",
             "--loop",
             "--loop-msg", instruction,
         ]
-        external_tools, requires_mcp = self._backend_traits_for(profile, run, workspace)
-        if requires_mcp and "--mcp-server" not in argv:
-            argv.append("--mcp-server")
-        if external_tools:
+        if self._uses_external_tools(profile, run, workspace):
             argv.append("--no-embed-tools")
         else:
             argv.extend(["--no-embed-tools", "false"])

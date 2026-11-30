@@ -28,11 +28,11 @@ make multi_unit MULTI_WORKSPACE=examples/Adder MULTI_DUT=Adder MULTI_BACKEND=cod
 
 `--plugin` 扩展 Global 的工作流目录，不在 Global 上激活业务工具、模板或阶段。启动时自动发现已安装插件、仓库插件和配置搜索路径内的插件；每个 Super 只加载所选工作流所属插件。`global_agent.allowed_workflows` 可进一步限制目录；显式任务不得超出限制。
 
-`--agent-mode single|multi` 覆盖 `runtime_options.agent_mode`，也可仅在 YAML 或工作区配置中设置模式。`agent_run.role` 是内部子进程身份，不是另一个公开模式。运行中不能切换模式。
+两种启动入口共用 Agent 运行时。`--agent-mode multi` 启动 Global。直接启动任务时，从任务工作区启动 Super。`multi_agent.max_workers: 0` 时，Super 直接使用工作流工具和 Checker。`--agent-mode single` 选择直接执行，并把 Sub 上限设为零。
 
-`--backend` 默认由 Global、Super、Sub 继承；启动 profile 可显式指定 Super 后端，其 Subs 使用同一后端。`--max-subagents` 范围为 1—128，覆盖各 profile 的每个 Super 并发上限；`global_agent.max_parallel_supers` 单独限制 Super 并发。并发数是上限，实际任务拆分由 Super 决定。
+Global 使用 `--backend`。启动 profile 可以设置 Super 的后端，每个 Sub 角色也可以独立选择后端。角色省略 `backend` 时继承 Super 的配置。`--max-subagents` 范围为 0—128。`global_agent.max_parallel_supers` 控制 Super 并发。
 
-CLI 后端的 Global MCP 服务自动启用，默认分配本机端口；Super/Sub 使用各自的会话端点。单 Agent 的 CLI 后端仍需显式启用 MCP。执行前须准备所选后端的模型连接或 CLI 登录配置。
+CLI 模型执行使用经认证的会话 MCP 端点。`--mcp-server` 另外为独立启动的客户端开放工具服务。执行前须准备所选 CLI 的模型连接或登录配置。
 
 `test_multi_*` 默认 `BACKEND=langchain`，`mcp_multi_*` 默认 `BACKEND=codex`，两者均直接提交指定工作流，支持 `CFG / SIM / CWD / ARGS / MULTI_WORKFLOW`。通用 `make multi` 及工作流专用目标使用 `MULTI_*` 变量，详见 `make multi_help`。`multi_unit` 等目标只指定首个任务，后续仍可切换工作流；只有显式设置 `MULTI_WORKFLOW` 或 `allowed_workflows` 才限制目录。工作流目录、profile、界面导航和产物管理见 [Global Agent](13_global_agent.md)。
 
@@ -64,19 +64,24 @@ flowchart TB
 - `core/multi_agent/super_agent` 管理阶段授权、角色、Sub 任务、队列、依赖和预算；不启动 CLI、不直接访问 LangChain 图。
 - `core/multi_agent/mode.py` 统一解析公开模式与内部角色。
 - `AgentBackendBase` 提供 `run_turn / cancel / wait_idle / close` 和能力声明。一次只执行一轮，取消通知不等于实际退出。
-- LangChain backend 管理模型图、中间件、上下文与模型取消；`SessionCommandBackend` 管理 argv、进程组、私有文件与端点生命周期。CLI 的启动、恢复、MCP 配置和公开事件字段由 YAML/模板声明；新增 CLI 无需新增 Python 后端类。
-- `application` 注入端点工厂，`interfaces/server/worker_mcp.py` 实现传输，runtime 管理统一退出；core 不反向导入外层包。
+- LangChain backend 管理模型图、中间件、上下文与模型取消；`UCAgentCmdLineBackend` 管理 argv、进程组、私有文件与端点生命周期。CLI 的启动、恢复、MCP 配置和公开事件字段由 YAML/模板声明；新增 CLI 无需新增 Python 后端类。
+- `launcher` 注入端点工厂，`interfaces/server/worker_mcp.py` 实现传输，runtime 管理统一退出；core 不反向导入外层包。
 
-调度层没有 CLI 品牌或版本判断。外部 CLI 统一注册 `ucagent.core.backends.cmdline.SessionCommandBackend`，`backend=xx` 选择其配置。Codex/OpenCode 已使用这个公共类；其他仍指向旧 `UCAgentCmdLineBackend` 的内置配置保留 single 行为，迁移时只需补齐命令和会话配置，无需创建 `XxxBackend`。框架不会暗中回退 LangChain。
+六个 CLI 共用 `UCAgentCmdLineBackend`。每个客户端在 `ucagent/core/backends/assets` 中对应一份 `config_<client>.yaml`，声明启动、续接与认证 MCP 接入方式。
+
+支持这些设置的客户端从 `cli_backend.context_size` 和 `openai.max_tokens` 读取上下文窗口和输出上限。两项分别默认读取可选环境变量 `OPENAI_CONTEXT_SIZE` 和 `OPENAI_OUTPUT_SIZE`。Codex 的输出上限由模型服务控制。自定义服务需要支持客户端使用的协议，Codex 使用 Responses API，Claude 使用 Anthropic Messages API。
 
 ## 配置与角色
 
+把以下配置写入 `--config` 指定的文件，Global 启动 Super 时会使用该文件。需要给某个 Super 单独指定文件时，可设置 `global_agent.launch_profiles.<name>.config_ref`，也可用 `global_agent.target_configs.<workflow_ref>` 为工作流指定优先级更高的文件。
+
 ```yaml
-backend: {key_name: langchain}       # 默认作用于三层，可用 --backend 覆盖
+backend: {key_name: opencode}       # Global，可用 --backend 覆盖
 runtime_options: {agent_mode: multi}
 global_agent:
   launch_profiles:
     standard:
+      backend: codex                # Super
       max_subagents: 2
 multi_agent:
   default_role: analyst
@@ -100,6 +105,7 @@ multi_agent:
     task_max_attempts: 2        # 仅限制失败任务的重试次数
   roles:
     analyst:
+      backend: langchain           # Sub
       system: "根据授权任务生成产物并提交结果。"
       allowed_tools: [ReadTextFile, EditTextFile]
     reviewer:
@@ -107,15 +113,33 @@ multi_agent:
       allowed_tools: [ReadTextFile, EditTextFile]
 ```
 
-角色不再默认覆盖为 LangChain；托管模式继承顶层 backend，旧角色字段与顶层冲突时报错。`system/system_file` 二选一，相对路径以业务工作区为基准。角色选择顺序：任务 `role` → `stage_roles` → `default_role`。LangChain 角色可用 `model_overrides` 修改模型连接/上下文设置；外部 CLI 使用自身配置，不套用 UCAgent 的 OpenAI 参数。
+用 `multi_agent.roles.<role>.backend` 为 Sub 角色选择后端。提示词来源可选 `system` 或相对任务工作区的 `system_file`。角色选择顺序为任务 `role` → `stage_roles` → `default_role`。
 
 累计工具调用、模型轮次、后端轮次、规划次数和 Super/Sub 总时长都是可选保险丝，`0` 表示关闭。连续工具错误、后端错误及相同 Checker 诊断达到阈值后会停止本次执行并显示异常类别与计数。自动工作流中的 Sub 工具错误或重复 Checker 诊断，当前阶段每类有一次自动补救机会。框架保留原有额度和已验收步骤，在下一次规划时向 Super 提供失败证据，或补交已完成子树的结果。补救后同类问题再次触发停止时，等待操作员处理。`task_max_attempts` 限制同一计划内失败任务的重试次数。单次工具调用自身的超时仍按工具配置生效。
 
 工具权限取角色白名单与工作流工具交集，生命周期工具由框架绑定身份。Super 仅有规划/状态和有限只读工具；Sub 不能再委派或全局跳阶段。每个 Sub 都有独立工具对象、backend、会话及取消状态。
 
-外部 backend 尚未适配内部 embedding 与阶段 LLM 辅助审核。外部执行自动选择不使用内部 embedding 的工具路径；启用不兼容的 `vmanager.llm_suggestion.*.enable` 会明确报错，不静默跳过审核或启动 LangChain。要保留这些审核，应使用支持它们的后端。
+Global 启动外部 CLI Super 时会关闭内部 embedding 工具。阶段 LLM 辅助审核由 StageManager 使用 `vmanager.llm_suggestion` 单独配置。
 
 最小三层启动配置见 [multi-agent.yaml](../../examples/multi-agent.yaml)。阶段和验收条件由选定的插件工作流提供。
+
+### 各层 Agent 的模型和 API
+
+| Agent | 模型名 | API 地址 | API 密钥 |
+| --- | --- | --- | --- |
+| Global | `GLOBAL_MODEL_NAME` | `GLOBAL_API_BASE` | `GLOBAL_API_KEY` |
+| Super（含单 Agent 启动） | `SUPER_MODEL_NAME` | `SUPER_API_BASE` | `SUPER_API_KEY` |
+| Sub | `SUB_MODEL_NAME` | `SUB_API_BASE` | `SUB_API_KEY` |
+
+```bash
+export SUPER_MODEL_NAME=planning-model
+export SUB_MODEL_NAME=worker-model
+export SUB_API_BASE=https://worker.example.com/v1
+```
+
+每个字段独立回退。未设置的字段沿用公共模型配置。CLI 和 OpenAI LangChain 使用 `openai` 中的公共连接参数，默认来自 `OPENAI_MODEL`、`OPENAI_API_BASE`、`OPENAI_API_KEY`。其他 LangChain provider 使用各自的公共配置。CLI 在公共设置也缺省时使用客户端原生配置。Sub 继承 Super 的 backend 时，模型连接仍按 Sub 的字段解析。
+
+YAML 中可用 `agent_models.global`、`agent_models.super`、`agent_models.sub` 配置 `model_name`、`api_base`、`api_key`，遵循正常配置加载顺序。某个 Sub 角色可通过 `multi_agent.roles.<role>.model_connection` 覆盖同名字段。LangChain 角色的 `model_overrides` 最后应用，可设置 provider、连接及上下文。可用 `api_key: "$(REVIEW_API_KEY: )"` 从角色专用环境变量加载密钥。
 
 ## 规划、连续执行与验收
 
@@ -161,23 +185,33 @@ Sub 不暴露 `Complete`。`Check` 负责检查和批次推进，不自动提交
 
 会话资料位于 `.ucagent/multi_agent/<run>/super/` 或 `<run>/<plan>/<task>/<attempt>/`。每个 CLI 独立 prompt、stdout/stderr、MCP URL/凭据和进程组。业务 cwd 不等于会话目录：独占任务使用真实工作区；并行文件任务使用声明输入/已有输出的私有副本，退出后验证并发布声明产物。
 
-所有 CLI 共用 `SessionCommandBackend`，通过以下配置描述外部程序，不新增品牌专属 Python 文件：
+所有 CLI 共用 `UCAgentCmdLineBackend`，通过以下配置描述外部程序，不新增品牌专属 Python 文件：
 
 | 配置 | 含义 |
 | --- | --- |
 | `executable / argv / new_args / resume_args` | 可执行文件、公共参数、新会话参数、续接参数；始终以 argv 执行，不经过 shell |
 | `files / env` | 会话目录内的私有配置文件与进程环境；支持 MCP URL、凭据环境变量和角色工具名 |
+| `startup_bash_cmd` | `cfg_bash_enable: true` 时，在 Global 或 Super 启动期间为每个选用的 backend 执行一次。多个 Sub 角色选用同一个 backend 时共享这次初始化 |
+| `pre_bash_cmd / cfg_bash_cmd / cfg_bash_enable` | 首次准备会话时，在渲染 `files` 前执行 `pre_bash_cmd`。`cfg_bash_enable: true` 时在渲染后执行 `cfg_bash_cmd` |
 | `output.format / output.events` | 可选的 JSONL 字段映射：正文、会话 ID、结束、错误、用量；原始字典不进入消息日志 |
-| `inspect / validate` | 可选的 JSON 配置探测和验证命令；内置配置用它关闭继承的其他 MCP 端点 |
-| `yield_timeout` | 已接收工具响应后，最多等多久让 CLI 保存上下文，默认 5 秒；主动取消不等待 |
+| `inspect / validate` | 可选的 JSON 配置探测与验证。文件模板可以使用 `inspect` 的结果 |
+| `multi_agent.cli.yield_timeout_seconds` | 已接收工具响应后，最多等多久让 CLI 保存上下文，默认 5 秒；主动取消不等待 |
 
-参数和文件使用 Jinja 模板，可引用 `workspace / session_dir / prompt_file / session_id / mcp_url / server_name / tools / managed`。MCP token 通过 `UCAGENT_WORKER_MCP_TOKEN` 提供给子进程。配置内容只写入私有会话目录，不覆盖项目配置或用户全局配置。新 CLI 可以直接在用户配置中声明这些字段，复杂 JSON/命令参数也可内联模板，不必向 UCAgent 的 assets 目录安装文件。
+客户端 YAML 中的 `output` 对应其启动参数选择的 stdout 协议。客户端的事件名和字段路径由该 YAML 声明。通用附加参数在 `setting.yaml` 的 `cli_backend` 下配置，可在 `backend.<name>.args` 中为某个客户端覆盖。
+
+参数和文件使用 Jinja 模板，可引用 `workspace / session_dir / prompt_file / session_id / mcp_url / server_name / tools / managed`。MCP token 通过 `UCAGENT_WORKER_MCP_TOKEN` 提供给子进程。`files` 渲染到私有会话目录。新 CLI 可在用户配置中直接声明这些字段和内联模板。
+
+内置客户端通过 `{% include 'templates/kilo.json.j2' %}` 这样的引用加载配置模板。引用路径相对于 `ucagent/core/backends/assets`，`files` 的键指定渲染后的文件名。
+
+在 `backend.<name>.args` 设置脚本列表。`startup_bash_cmd` 在启动方的工作区执行，可用 `{CWD}` 和 `{ASSETS}`。每个独立启动的 Super 会初始化自身及其 Sub 角色选用的后端。会话脚本在当前 Agent 的工作区执行，还可用 `{PORT}` 和 `$UCAGENT_WORKER_SESSION_DIR`。脚本失败时，框架会在 CLI 启动模型前报告失败的命令位置。
+
+启动时加 `--override backend.codex.args.cfg_bash_enable=True` 可启用 Codex 的 home 配置部署。内置脚本在 `CODEX_HOME` 或 `~/.codex` 下缺少 `config.toml` 时创建基础配置。各会话的模型和 MCP 选项通过各自的启动参数提供。可以通过 `backend.codex.args.startup_bash_cmd` 替换部署命令。
 
 ```yaml
 backend:
   key_name: client_a
   client_a:
-    clss: ucagent.core.backends.cmdline.SessionCommandBackend
+    clss: ucagent.core.backends.UCAgentCmdLineBackend
     args:
       executable: cli-a
       argv: ["{{ executable }}", --config, "{{ session_dir }}/mcp.json"]
@@ -196,7 +230,7 @@ backend:
 
 上例是接口示意；命令参数、MCP 配置格式、凭据替换语法和事件字段应按目标 CLI 填写。MCP 统一工具调用，不统一 CLI 的启动与恢复参数。提示词默认经 stdin 传入，同时提供 `prompt_file`。支持纯文本 CLI，无需实现 JSONL；这类客户端可通过 `session_dir` 内独立的历史存储及 `resume_args` 续接，不能在共享目录中无隔离地使用“最近会话”。缺少续接配置或需要的 session ID 时明确报错，不创建替代会话冒充恢复。
 
-内置 Codex 配置声明明确 session ID、只读原生沙箱、受限工具授权。托管会话设置 `include_permissions_instructions=false`，避免将原生进程的只读沙箱提示误用于 MCP 文件操作；原生沙箱仍生效，MCP 文件权限由 UCAgent 的任务授权与工具校验执行。OpenCode 配置声明明确 session ID、关闭外部插件、独立命名 Agent 的工具权限。两者都禁用继承的其他 MCP 端点，保留 CLI 自身的模型/登录配置。单 Agent 的原生工具策略单独配置，不被 multi 权限误伤。新增 CLI 还应配置原生工具权限：MCP 服务端只能限制经自身执行的工具，私有 cwd 本身不是系统沙箱。
+内置客户端配置限制该会话可用的原生工具与 MCP 权限。端点按工作流或角色发布工具。调整自定义客户端配置时，应以实际 CLI 版本校验权限。
 
 提交后先等 MCP 响应收拢，再让通用 CLI 后端结束本轮；CLI 取消作用于其进程组。实际模型请求、子进程、在途工具未退出时继续显示 pending，不提前释放资源。Console 的退出宽限与强退见[运行控制](10_runtime_control.md)。
 

@@ -1,7 +1,7 @@
 
 # Direct Usage
 
-Direct usage is suitable for scenarios where you want UCAgent to connect to the model itself and complete verification within a single terminal. It uses the default `langchain` backend and does not require an external Code Agent or MCP.
+Use `--backend langchain` to connect UCAgent directly to a model in one terminal. This backend binds the verification tools in process.
 
 > The default workflow is now `toffee-ut:ut`, with default artifacts under `<workspace>/ut_project/`. The `unit_test/` examples below describe the explicitly selected Legacy UnitTest workflow.
 

@@ -8,17 +8,24 @@ from ucagent.core.backends import get_backend
 class AgentSession:
     """Bind one owner, tool view and execution lifecycle without rebuilding workflow resources."""
 
-    def __init__(self, owner, *, directory, before_turn, before_model, yielded, endpoint_factory):
+    def __init__(self, owner, *, directory, endpoint_factory=None, before_turn=None,
+                 before_model=None, yielded=None, yield_timeout_seconds=5, command=()):
         """Reuse the owner's backend when present; otherwise use the shared backend factory."""
         self.owner = owner
         self.directory = Path(directory)
         self.before_turn = before_turn
-        self.before_model = before_model
-        self.yielded = yielded
-        self.endpoint_factory = endpoint_factory
+        self.before_model = before_model or (lambda: None)
+        self.yielded = yielded or (lambda: False)
+        self.endpoint_factory = endpoint_factory or (lambda: self.mcp_factory)
+        self.mcp_factory = None
+        self.yield_timeout_seconds = yield_timeout_seconds
         owner.execution_session = self
         if owner.backend is None:
-            owner.backend = get_backend(owner, owner.cfg)
+            if command:
+                from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
+                owner.backend = UCAgentCmdLineBackend(owner, owner.cfg, argv=command)
+            else:
+                owner.backend = get_backend(owner, owner.cfg)
             owner.backend.init()
 
     @property
@@ -28,7 +35,8 @@ class AgentSession:
 
     def run_turn(self, instructions, config=None, *, stream=False):
         """Count a backend turn and observe managed CLI errors without setting a run deadline."""
-        self.before_turn()
+        if self.before_turn is not None:
+            self.before_turn()
         try:
             result = self.backend.run_turn(instructions, config, stream=stream)
         except Exception as error:

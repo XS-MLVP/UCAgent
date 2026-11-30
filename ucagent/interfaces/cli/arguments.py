@@ -462,10 +462,10 @@ def build_argument_parser() -> argparse.ArgumentParser:
     )
 
     execution.add_argument("--agent-mode", choices=["single", "multi"], default=None,
-                        help="Select single Agent or multi (Global/Super/Sub) execution")
+                        help="Select a direct Super with no Subs, or start Global")
     parser.add_argument("--internal-super", action="store_true", help=argparse.SUPPRESS)
     execution.add_argument("--max-subagents", type=int, default=None,
-                        help="Maximum concurrently running Sub agents per Super in multi mode")
+                        help="Maximum concurrent Subs per Super (0 disables delegation)")
     execution.add_argument(
         "--backend",
         type=str,

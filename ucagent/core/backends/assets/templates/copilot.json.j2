@@ -1,0 +1,4 @@
+{"mcpServers": { {{ server_name | tojson }}: {
+  "type": "http", "url": {{ mcp_url | tojson }}, "tools": {{ tools | tojson }},
+  "headers": { {% if mcp_token %}"Authorization": {{ ('Bearer ' ~ mcp_token) | tojson }}{% endif %} }
+}}}

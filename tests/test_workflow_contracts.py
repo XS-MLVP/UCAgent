@@ -99,9 +99,13 @@ def test_policy_is_finite_and_strict(tmp_path, changes):
 def test_successor_inherits_connections_but_no_workflow_config():
     """Source stages, roles and file permissions never become successor overrides."""
     cfg = Config({"backend": {"key_name": "langchain"}, "openai": {"model_name": "fixture"},
+                  "cli_backend": {"extra_args": "--flag"},
+                  "agent_models": {"super": {"model_name": "review"}},
                   "stage": [{"name": "a"}], "write_dirs": ["result_a"], "output": "result_a",
                   "multi_agent": {"roles": {"source": {"system": "source"}}}})
     overrides = execution_overrides(cfg)
-    assert set(overrides) == {"backend", "openai"}
+    assert set(overrides) == {"backend", "cli_backend", "agent_models", "openai"}
+    assert overrides["agent_models"] == {"super": {"model_name": "review"}}
+    assert overrides["cli_backend"] == {"extra_args": "--flag"}
     overrides["backend"]["key_name"] = "changed"
     assert cfg.backend.key_name == "langchain"

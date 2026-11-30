@@ -1,0 +1,18 @@
+executable: qwen
+argv: ["{{ executable }}", --output-format, stream-json,
+       --allowed-mcp-server-names, "{{ server_name }}",
+       --core-tools, "{{ mcp_tool_names | join(',') }}"]
+new_args: []
+resume_args: [--resume, "{{ session_id }}"]
+env:
+  QWEN_CODE_SYSTEM_SETTINGS_PATH: "{{ session_dir }}/settings.json"
+  QWEN_RUNTIME_DIR: "{{ session_dir }}/runtime"
+output:
+  format: jsonl
+  events:
+    - {match: {type: system, subtype: init}, session: session_id}
+    - {match: {type: assistant}, text_blocks: message.content}
+    - {match: {type: result, is_error: false}, done: true}
+    - {match: {type: result, is_error: true}, error: result}
+files:
+  settings.json: "{% include 'templates/qwen.json.j2' %}"

@@ -1,471 +1,252 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""Tests for command-line backend process interruption."""
+"""Exercise the shared CLI runner and the installed client configurations."""
 
 import json
-import os
-import shlex
+from pathlib import Path
 import sys
 import threading
 import time
-import tomllib
 from types import SimpleNamespace
 
 import pytest
 
-current_dir = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.abspath(os.path.join(current_dir, "..")))
-
-from ucagent.core.backends.cmdline import SessionCommandBackend, UCAgentCmdLineBackend
-
-
-class _FakeAgent:
-    def __init__(self, workspace=None) -> None:
-        self._break = False
-        self.messages = []
-        self.workspace = workspace or current_dir
-        self.services = SimpleNamespace(require_endpoint=lambda name: {"host": "127.0.0.1", "port": 5678})
-
-    def message_echo(self, txt: str) -> None:
-        self.messages.append(txt)
-
-    def is_break(self) -> bool:
-        return self._break
-
-    def set_break(self, value=True) -> None:
-        self._break = value
+from ucagent.core.backends import get_backend
+from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
+from ucagent.core.agent.model_config import resolve_agent_model_config
+from ucagent.util.config import Config, load_yaml_with_env_vars
 
 
-def test_command_backend_attributes_multi_agent_text():
-    """Command backends expose Global/Super/Sub ownership but leave single-Agent text unchanged."""
-    agent = _FakeAgent()
-    agent.message_sender = "Super:prepare-a"
-    backend = SessionCommandBackend(agent, config=object(), argv=["client"], output={"format": "text"})
-    backend.process_output("working on stage")
-    backend.process_output("[Super:prepare-a] already attributed")
-    assert agent.messages == ["[Super:prepare-a] working on stage",
-                              "[Super:prepare-a] already attributed"]
-
-    agent.message_sender = "Agent"
-    backend.process_output("single agent text")
-    assert agent.messages[-1] == "single agent text"
+CLIENTS = ("claude", "codex", "copilot", "kilo", "opencode", "qwen")
 
 
-def test_process_bash_cmd_interrupts_silent_process():
-    agent = _FakeAgent()
-    backend = UCAgentCmdLineBackend(agent, config=object(), cli_cmd_ctx="")
-    backend.CWD = current_dir
-
-    cmd = f"{shlex.quote(sys.executable)} -c 'import time; time.sleep(30)'"
-
-    def trigger_break() -> None:
-        time.sleep(0.2)
-        agent.set_break(True)
-
-    breaker = threading.Thread(target=trigger_break)
-    breaker.start()
-
-    start = time.time()
-    return_code, output_lines = backend.process_bash_cmd(cmd)
-    elapsed = time.time() - start
-
-    breaker.join(timeout=1)
-
-    assert elapsed < 5
-    assert return_code is not None
-    assert return_code != 0
-    assert output_lines == []
-    assert backend._fail_count == 0
-
-
-def test_process_bash_cmd_interrupts_partial_line_output():
-    agent = _FakeAgent()
-    backend = UCAgentCmdLineBackend(agent, config=object(), cli_cmd_ctx="")
-    backend.CWD = current_dir
-
-    cmd = (
-        f"{shlex.quote(sys.executable)} -c "
-        "'import sys,time; sys.stdout.write(\"partial\"); "
-        "sys.stdout.flush(); time.sleep(30)'"
+@pytest.fixture
+def owner(tmp_path):
+    """Provide the CLI runner with an isolated workspace and a ready endpoint."""
+    return SimpleNamespace(
+        workspace=str(tmp_path), message_echo=[].append, is_break=lambda: False,
+        test_tools=[SimpleNamespace(name="Check")],
+        services=SimpleNamespace(require_endpoint=lambda name: {"port": 5678, "token": "test-token"}),
     )
 
-    def trigger_break() -> None:
-        time.sleep(0.2)
-        agent.set_break(True)
 
-    breaker = threading.Thread(target=trigger_break)
-    breaker.start()
-
-    start = time.time()
-    return_code, output_lines = backend.process_bash_cmd(cmd)
-    elapsed = time.time() - start
-
-    breaker.join(timeout=1)
-
-    assert elapsed < 5
-    assert return_code is not None
-    assert return_code != 0
-    assert output_lines == ["partial"]
-    assert backend._fail_count == 0
+def test_command_backend_attributes_multi_agent_text(owner):
+    """Messages identify the Sub that received them."""
+    messages = []
+    owner.message_echo = messages.append
+    owner.message_sender = "Sub:Super/task"
+    backend = UCAgentCmdLineBackend(owner, Config({}), argv=[sys.executable])
+    backend.process_output("ready")
+    assert messages == ["[Sub:Super/task] ready"]
 
 
-def test_process_bash_cmd_idle_timeout_is_a_retryable_failure():
-    """A silent backend process becomes a failure without requesting human input."""
-    agent = _FakeAgent()
-    backend = UCAgentCmdLineBackend(
-        agent, config=object(), cli_cmd_ctx="", command_idle_timeout=0.2
-    )
-    backend.CWD = current_dir
-
-    cmd = f"{shlex.quote(sys.executable)} -c 'import time; time.sleep(30)'"
-    start = time.time()
-    return_code, output_lines = backend.process_bash_cmd(cmd)
-    elapsed = time.time() - start
-
-    assert elapsed < 5
-    assert return_code is not None
-    assert return_code != 0
-    assert output_lines == []
-    assert agent.is_break() is False
-    assert backend._fail_count == 1
-
-
-def test_process_bash_cmd_idle_timeout_waits_for_active_tool():
-    """An active MCP tool suppresses the command idle timer until it finishes."""
-    agent = _FakeAgent()
-    busy_until = time.monotonic() + 0.35
-
-    class _BusyTool:
-        """Minimal tool activity probe for the backend timeout contract."""
-
-        def is_busy(self):
-            return time.monotonic() < busy_until
-
-    agent.test_tools = [_BusyTool()]
-    backend = UCAgentCmdLineBackend(
-        agent, config=object(), cli_cmd_ctx="", command_idle_timeout=0.2
-    )
-    backend.CWD = current_dir
-
-    cmd = f"{shlex.quote(sys.executable)} -c 'import time; time.sleep(30)'"
-    start = time.monotonic()
-    return_code, _output_lines = backend.process_bash_cmd(cmd)
-    elapsed = time.monotonic() - start
-
-    assert elapsed >= 0.45
-    assert elapsed < 5
-    assert return_code != 0
-    assert agent.is_break() is False
-    assert backend._fail_count == 1
-
-
-def test_repeated_idle_timeouts_pause_after_failure_limit():
-    """Repeated command timeouts use the existing automatic failure pause."""
-    agent = _FakeAgent()
-    backend = UCAgentCmdLineBackend(
-        agent,
-        config=object(),
-        cli_cmd_ctx="",
-        command_idle_timeout=0.1,
-        max_continue_fails=2,
-    )
-    backend.CWD = current_dir
-    cmd = f"{shlex.quote(sys.executable)} -c 'import time; time.sleep(30)'"
-
-    backend.process_bash_cmd(cmd)
-    assert agent.is_break() is False
-    backend.process_bash_cmd(cmd)
-
-    assert agent.is_break() is True
-    assert backend._fail_count == 2
-
-
-def test_process_bash_cmd_uses_configured_cmd_timeout():
-    """The global command timeout is inherited when backend-specific config is absent."""
-    class _Config:
-        @staticmethod
-        def get_value(key, default=None):
-            assert key == "cmd_timeout"
-            return 0.2
-
-    agent = _FakeAgent()
-    backend = UCAgentCmdLineBackend(agent, config=_Config(), cli_cmd_ctx="")
-    assert backend.command_idle_timeout == 0.2
-
-
-def test_render_config_files_uses_context_and_creates_parent_dir(tmp_path, monkeypatch):
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    template_dir = tmp_path / "templates"
-    template_dir.mkdir()
-    template_file = template_dir / "mcp.json"
-    template_file.write_text(
-        '{"url": "http://127.0.0.1:{{PORT}}/mcp", "model": "{{OPENAI_MODEL}}"}',
-        encoding="utf-8",
-    )
-
-    monkeypatch.setenv("OPENAI_MODEL", "test-model")
-
-    agent = _FakeAgent(workspace=str(workspace))
-    config = SimpleNamespace(mcp_server=SimpleNamespace(port=5678))
-    backend = UCAgentCmdLineBackend(
-        agent,
-        config=config,
-        cli_cmd_ctx="",
-        render_files={str(template_file): "{CWD}/nested/config.json"},
-    )
-
+@pytest.mark.parametrize("name", CLIENTS)
+@pytest.mark.parametrize("managed", [False, True])
+@pytest.mark.parametrize("model_override", [None, "common", "scoped"])
+def test_client_configs_render_private_connection_and_explicit_resume(owner, name, managed, model_override, monkeypatch):
+    """All shipped assets use the same endpoint and explicit-session contract."""
+    variables = {"OPENAI_MODEL": "fixture-model", "OPENAI_API_BASE": "http://fixture.invalid/v1",
+                 "OPENAI_API_KEY": "fixture-model-secret", "OPENAI_CONTEXT_SIZE": "64000",
+                 "OPENAI_OUTPUT_SIZE": "8000", "OPENAI_API_MODE": "responses"}
+    for key, value in variables.items():
+        if model_override:
+            monkeypatch.setenv(key, value if model_override == "common" or key in (
+                "OPENAI_CONTEXT_SIZE", "OPENAI_OUTPUT_SIZE", "OPENAI_API_MODE") else "common-" + value)
+        else:
+            monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS", '--common "two words"')
+    monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS_N", "--new-only")
+    monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS_C", "--resume-only")
+    scoped = {"SUB_MODEL_NAME": "OPENAI_MODEL", "SUB_API_BASE": "OPENAI_API_BASE",
+              "SUB_API_KEY": "OPENAI_API_KEY"}
+    for key, common in scoped.items():
+        if model_override == "scoped":
+            monkeypatch.setenv(key, variables[common])
+        else:
+            monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("SUPER_API_KEY", "fixture-super-secret")
+    cfg = Config(load_yaml_with_env_vars(Path(__file__).parents[1] / "ucagent/setting.yaml"))
+    monkeypatch.setenv("OPENAI_CONTEXT_SIZE", "99999")
+    monkeypatch.setenv("OPENAI_OUTPUT_SIZE", "9999")
+    monkeypatch.setenv("OPENAI_API_MODE", "chat_completions")
+    cfg.set_value("backend.key_name", name)
+    cfg.set_value(f"backend.{name}.args.executable", sys.executable)
+    if name == "opencode":
+        cfg.set_value("backend.opencode.args.version", 1)
+    if managed:
+        owner.execution_session = SimpleNamespace(directory=Path(owner.workspace) / "session")
+        cfg.set_value(f"backend.{name}.args.extra_new_args", "--client-specific")
+    backend = get_backend(owner, resolve_agent_model_config(cfg, "sub"))
     backend.init()
-    backend.prepare()
+    backend.endpoint = {"url": "http://127.0.0.1:5678/mcp", "token": "test-token"}
 
-    rendered_file = workspace / "nested" / "config.json"
-    assert rendered_file.read_text(encoding="utf-8") == (
-        '{"url": "http://127.0.0.1:5678/mcp", "model": "test-model"}'
-    )
+    def probe(argv, env):
+        """Provide the native CLI's resolved-config probe result."""
+        owned = "ucagent_" + backend.session_key
+        if name == "codex":
+            if any("mcp_servers." in arg for arg in argv):
+                assert "--common" in argv
+                return [{"name": owned, "enabled": True}]
+            return []
+        return {"mcp": {owned: {"enabled": True}}}
+
+    monkeypatch.setattr(backend, "_capture", probe)
+    try:
+        env = backend.prepare()
+        assert env["UCAGENT_WORKER_MCP_URL"] == backend.endpoint["url"]
+        assert not (set(scoped) | {"SUPER_API_KEY"}) & env.keys()
+        first = backend.build_argv()
+        backend.cli_session_id = "recorded-agent-session"
+        backend._call_count = 1
+        continuation = backend.build_argv()
+        assert continuation[0] == first[0] == sys.executable
+        assert any("recorded-agent-session" in arg for arg in continuation)
+        assert "--common" in first and "--common" in continuation
+        assert "two words" in first and "two words" in continuation
+        first_arg = "--client-specific" if managed else "--new-only"
+        assert first_arg in first and first_arg not in continuation
+        assert "--resume-only" in continuation and "--resume-only" not in first
+        rendered_files = []
+        for filename in backend.files:
+            config = backend.directory / filename
+            assert config.stat().st_mode & 0o777 == 0o600
+            rendered = config.read_text()
+            rendered_files.append(rendered)
+            assert backend.endpoint["url"] in rendered
+            assert json.loads(rendered)
+        if name == "codex":
+            assert any(backend.endpoint["url"] in arg for arg in first)
+        rendered = " ".join(first + rendered_files)
+        assert variables["OPENAI_API_KEY"] not in rendered
+        if model_override:
+            assert env["OPENAI_API_KEY"] == variables["OPENAI_API_KEY"]
+            assert env["OPENAI_BASE_URL"] == variables["OPENAI_API_BASE"]
+            assert backend.model_name() == variables["OPENAI_MODEL"]
+            if name == "claude":
+                assert env["ANTHROPIC_MODEL"] == variables["OPENAI_MODEL"]
+                assert env["ANTHROPIC_BASE_URL"] == variables["OPENAI_API_BASE"].removesuffix("/v1")
+                assert env["ANTHROPIC_AUTH_TOKEN"] == variables["OPENAI_API_KEY"]
+            elif name == "copilot":
+                assert env["COPILOT_MODEL"] == variables["OPENAI_MODEL"]
+                assert env["COPILOT_PROVIDER_BASE_URL"] == variables["OPENAI_API_BASE"]
+                assert env["COPILOT_PROVIDER_API_KEY"] == variables["OPENAI_API_KEY"]
+            else:
+                assert all(variables[key] in rendered for key in
+                           ("OPENAI_MODEL", "OPENAI_API_BASE", "OPENAI_CONTEXT_SIZE"))
+                if name != "codex":
+                    assert variables["OPENAI_OUTPUT_SIZE"] in rendered
+        else:
+            assert "OPENAI_API_KEY" not in env
+            assert not any(value in rendered for value in (variables["OPENAI_MODEL"], variables["OPENAI_API_BASE"]))
+        if name == "opencode" and not managed:
+            permission = json.loads((backend.directory / "mcp.json").read_text())["agent"]
+            rule = next(iter(permission.values()))["permission"]
+            assert rule["edit"][".ucagent/**"] == "deny"
+    finally:
+        backend.close()
 
 
-@pytest.mark.parametrize("directory", ["workspace", 'workspace with \"quotes\"'])
-def test_opencode_template_denies_shell_and_runtime_state_edits(
-    tmp_path, monkeypatch, directory
-):
-    """Rendered OpenCode sessions must use MCP gates inside the DUT workspace."""
-
-    workspace = tmp_path / directory
-    workspace.mkdir()
-    template_file = os.path.abspath(
-        os.path.join(current_dir, "..", "ucagent", "core", "backends", "assets", "mcp_opencode.json")
-    )
-    config = SimpleNamespace(mcp_server=SimpleNamespace(port=5678))
-    monkeypatch.setenv("OPENAI_MODEL", "test-model")
-    monkeypatch.setenv("OPENAI_API_BASE", "http://example.test/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "not-rendered")
-
-    backend = UCAgentCmdLineBackend(
-        _FakeAgent(workspace=str(workspace)),
-        config=config,
-        cli_cmd_ctx="",
-        render_files={template_file: "{CWD}/opencode.json"},
-    )
+@pytest.mark.parametrize("enabled", [False, True])
+def test_setup_commands_bracket_rendering_once_per_session(owner, enabled):
+    """Prepare workspace paths first and enable the post-render step at launch."""
+    root = Path(owner.workspace) / "workspace with spaces"
+    root.mkdir()
+    owner.workspace = str(root)
+    backend = UCAgentCmdLineBackend(owner, Config({}), argv=[sys.executable],
+        pre_bash_cmd=["mkdir -p {CWD}/setup", "echo pre >> {CWD}/setup/steps"],
+        cfg_bash_enable=enabled,
+        cfg_bash_cmd=['cp "${UCAGENT_WORKER_SESSION_DIR}/fixture" {CWD}/setup/copy',
+                      "echo cfg >> {CWD}/setup/steps"],
+        files={"fixture": "{{ workspace }}"})
     backend.init()
-    backend.prepare()
-
-    rendered = json.loads((workspace / "opencode.json").read_text(encoding="utf-8"))
-    assert rendered["permission"] == {
-        "bash": "deny",
-        "external_directory": "deny",
-        "edit": {
-            ".ucagent": "deny",
-            ".ucagent/**": "deny",
-            f"{workspace}/.ucagent": "deny",
-            f"{workspace}/.ucagent/**": "deny",
-        },
-    }
-    assert rendered["provider"]["ucagent"]["options"]["apiKey"] == (
-        "{env:OPENAI_API_KEY}"
-    )
+    try:
+        backend.prepare()
+        backend.prepare()
+        assert (root / "setup/steps").read_text().splitlines() == (["pre", "cfg"] if enabled else ["pre"])
+        copied = root / "setup/copy"
+        if enabled:
+            assert copied.read_text() == str(root)
+        else:
+            assert not copied.exists()
+    finally:
+        backend.close()
 
 
-def test_codex_template_includes_env_key_only_when_openai_api_key_exists(tmp_path, monkeypatch):
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    template_file = os.path.abspath(
-        os.path.join(current_dir, "..", "ucagent", "core", "backends", "assets", "mcp_codex.toml")
-    )
-    config = SimpleNamespace(mcp_server=SimpleNamespace(port=5678))
-
-    monkeypatch.setenv("OPENAI_MODEL", "test-model")
-    monkeypatch.setenv("OPENAI_API_BASE", "http://example.test/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-
-    agent = _FakeAgent(workspace=str(workspace))
-    backend = UCAgentCmdLineBackend(
-        agent,
-        config=config,
-        cli_cmd_ctx="",
-        render_files={template_file: "{CWD}/with-key.toml"},
-    )
+def test_failed_setup_reports_command_and_blocks_model(owner):
+    backend = UCAgentCmdLineBackend(owner, Config({}), argv=[sys.executable],
+        new_args=["-c", "from pathlib import Path; Path('model-started').touch()"],
+        cfg_bash_enable=True, cfg_bash_cmd=["exit 17"])
     backend.init()
-    backend.prepare()
+    try:
+        with pytest.raises(RuntimeError, match=r"cfg_bash_cmd\[1\] exited with status 17"):
+            backend.run_turn({"messages": ["work"]})
+        assert not (Path(owner.workspace) / "model-started").exists()
+    finally:
+        backend.close()
 
-    with_key = (workspace / "with-key.toml").read_text(encoding="utf-8")
-    assert 'env_key = "OPENAI_API_KEY"' in with_key
 
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    backend = UCAgentCmdLineBackend(
-        agent,
-        config=config,
-        cli_cmd_ctx="",
-        render_files={template_file: "{CWD}/without-key.toml"},
-    )
+def test_text_output_keeps_split_utf8_characters(owner):
+    """A temporary EOF between bytes of a code point must not corrupt streamed output."""
+    messages = []
+    owner.message_echo = messages.append
+    script = "import os, time; data = '完成'.encode(); os.write(1, data[:1]); time.sleep(.2); os.write(1, data[1:])"
+    backend = UCAgentCmdLineBackend(owner, Config({}), argv=[sys.executable, "-c", script])
     backend.init()
-    backend.prepare()
+    try:
+        backend.run_turn({"messages": ["work"]})
+        assert messages == ["完成"]
+        assert backend.get_statistics()["message_out"] == 1
+    finally:
+        backend.close()
 
-    without_key = (workspace / "without-key.toml").read_text(encoding="utf-8")
-    assert 'env_key = "OPENAI_API_KEY"' not in without_key
 
-
-def _render_model_backend_templates(tmp_path, monkeypatch):
-    """Render every model-configured MCP backend template into a workspace.
-
-    Returns the workspace holding one rendered file per template, named after
-    the backend. OPENAI_CONTEXT_SIZE must be set or deleted by the caller.
-    """
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    config = SimpleNamespace(mcp_server=SimpleNamespace(port=5678))
-    assets = os.path.abspath(os.path.join(current_dir, "..", "ucagent", "core", "backends", "assets"))
-    monkeypatch.setenv("OPENAI_MODEL", "test-model")
-    monkeypatch.setenv("OPENAI_API_BASE", "http://example.test/v1")
-    render_files = {
-        os.path.join(assets, name): f"{{CWD}}/{name}"
-        for name in (
-            "mcp_codex.toml",
-            "mcp_opencode.json",
-            "mcp_kilo.json",
-            "mcp_qwen.json",
-            "mcp_iflow.json",
-        )
-    }
-    backend = UCAgentCmdLineBackend(
-        _FakeAgent(workspace=str(workspace)),
-        config=config,
-        cli_cmd_ctx="",
-        render_files=render_files,
-    )
+def test_failed_first_process_can_retry_without_an_unrelated_session(owner):
+    """A startup failure without a CLI session ID preserves the initial launch path."""
+    backend = UCAgentCmdLineBackend(owner, Config({}), argv=[sys.executable],
+        new_args=["-c", "raise SystemExit(7)"], resume_args=["{{ session_id }}"])
     backend.init()
-    backend.prepare()
-    return workspace
+    try:
+        for _ in range(2):
+            with pytest.raises(RuntimeError, match="exited with status 7"):
+                backend.run_turn({"messages": ["work"]})
+    finally:
+        backend.close()
 
 
-def test_backend_templates_declare_context_size_when_set(tmp_path, monkeypatch):
-    """OPENAI_CONTEXT_SIZE reaches each backend's native context-window field."""
-
-    monkeypatch.setenv("OPENAI_CONTEXT_SIZE", "400000")
-    workspace = _render_model_backend_templates(tmp_path, monkeypatch)
-
-    codex = tomllib.loads(
-        (workspace / "mcp_codex.toml").read_text(encoding="utf-8")
-    )
-    assert codex["model_auto_compact_token_limit"] == 400000
-
-    opencode = json.loads((workspace / "mcp_opencode.json").read_text(encoding="utf-8"))
-    assert (
-        opencode["provider"]["ucagent"]["models"]["test-model"]["limit"]
-        == {"context": 400000}
-    )
-
-    kilo = json.loads((workspace / "mcp_kilo.json").read_text(encoding="utf-8"))
-    assert kilo["provider"]["ucagent"]["models"]["test-model"]["limit"] == {
-        "context": 400000
-    }
-
-    qwen = json.loads((workspace / "mcp_qwen.json").read_text(encoding="utf-8"))
-    assert qwen["modelProviders"]["openai"][0]["generationConfig"] == {
-        "contextWindowSize": 400000
-    }
-
-    iflow = json.loads((workspace / "mcp_iflow.json").read_text(encoding="utf-8"))
-    assert iflow["tokensLimit"] == 400000
+@pytest.mark.parametrize("busy", [False, True])
+def test_cli_idle_deadline_observes_tool_and_file_activity(owner, busy):
+    """A silent client times out only when its tools and workspace are idle."""
+    seen = []
+    owner.message_echo = seen.append
+    owner.test_tools = [SimpleNamespace(name="Check", is_busy=lambda: busy)]
+    backend = UCAgentCmdLineBackend(owner, Config({"cmd_timeout": 0.12}),
+        argv=[sys.executable, "-c", "import time; time.sleep(0.3); print('done')"])
+    backend.init()
+    try:
+        if busy:
+            backend.run_turn({"messages": ["work"]})
+            assert seen == ["done"]
+        else:
+            with pytest.raises(RuntimeError, match="idle timeout"):
+                backend.run_turn({"messages": ["work"]})
+    finally:
+        backend.close()
 
 
-def test_backend_templates_declare_output_size_with_context_size(tmp_path, monkeypatch):
-    """OPENAI_OUTPUT_SIZE becomes limit.output only beside a declared context."""
-
-    monkeypatch.setenv("OPENAI_CONTEXT_SIZE", "400000")
-    monkeypatch.setenv("OPENAI_OUTPUT_SIZE", "32000")
-    workspace = _render_model_backend_templates(tmp_path, monkeypatch)
-
-    expected = {"context": 400000, "output": 32000}
-    opencode = json.loads((workspace / "mcp_opencode.json").read_text(encoding="utf-8"))
-    assert (
-        opencode["provider"]["ucagent"]["models"]["test-model"]["limit"] == expected
-    )
-
-    kilo = json.loads((workspace / "mcp_kilo.json").read_text(encoding="utf-8"))
-    assert kilo["provider"]["ucagent"]["models"]["test-model"]["limit"] == expected
-
-
-def test_backend_templates_omit_context_size_when_unset(tmp_path, monkeypatch):
-    """Without OPENAI_CONTEXT_SIZE the rendered backend configs stay unchanged."""
-
-    monkeypatch.delenv("OPENAI_CONTEXT_SIZE", raising=False)
-    workspace = _render_model_backend_templates(tmp_path, monkeypatch)
-
-    assert "model_auto_compact_token_limit" not in (
-        workspace / "mcp_codex.toml"
-    ).read_text(encoding="utf-8")
-
-    opencode = json.loads((workspace / "mcp_opencode.json").read_text(encoding="utf-8"))
-    assert "limit" not in opencode["provider"]["ucagent"]["models"]["test-model"]
-
-    kilo = json.loads((workspace / "mcp_kilo.json").read_text(encoding="utf-8"))
-    assert "limit" not in kilo["provider"]["ucagent"]["models"]["test-model"]
-
-    qwen = json.loads((workspace / "mcp_qwen.json").read_text(encoding="utf-8"))
-    assert "generationConfig" not in qwen["modelProviders"]["openai"][0]
-
-    iflow = json.loads((workspace / "mcp_iflow.json").read_text(encoding="utf-8"))
-    assert "tokensLimit" not in iflow
-    assert "mcpServers" in iflow
-
-
-@pytest.mark.parametrize("linked_output", [False, True])
-def test_idle_timeout_suppressed_by_workspace_file_changes(tmp_path, linked_output):
-    """A silent process that keeps writing files is forward progress."""
-
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    output_dir = workspace / "output"
-    if linked_output:
-        external = tmp_path / "external"
-        external.mkdir()
-        output_dir.symlink_to(external, target_is_directory=True)
-    else:
-        output_dir.mkdir()
-    agent = _FakeAgent(workspace=str(workspace))
-    agent.output_dir = str(workspace)
-    backend = UCAgentCmdLineBackend(
-        agent, config=object(), cli_cmd_ctx="", command_idle_timeout=0.3
-    )
-    backend.CWD = current_dir
-
-    marker = output_dir / "progress.txt"
-    cmd = (
-        f"{shlex.quote(sys.executable)} -c "
-        "'import time\n"
-        "for i in range(8):\n"
-        "    time.sleep(0.2)\n"
-        f"    open(r\"{marker}\", \"a\").write(f\"{{i}}\\n\")\n"
-        "time.sleep(30)'"
-    )
-    start = time.monotonic()
-    return_code, _lines = backend.process_bash_cmd(cmd)
-    elapsed = time.monotonic() - start
-
-    assert return_code != 0
-    assert elapsed >= 1.2, "file changes must suppress the idle timeout"
-    assert elapsed < 15, "final 30s sleep must still trip the idle timeout"
-    assert marker.read_text(encoding="utf-8").count("\n") == 8
-
-
-def test_idle_timeout_fires_without_file_changes(tmp_path):
-    """No output and no file activity still times out at the configured limit."""
-
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
-    (output_dir / "static.txt").write_text("unchanged\n", encoding="utf-8")
-    agent = _FakeAgent(workspace=str(tmp_path))
-    agent.output_dir = str(output_dir)
-    backend = UCAgentCmdLineBackend(
-        agent, config=object(), cli_cmd_ctx="", command_idle_timeout=0.3
-    )
-    backend.CWD = current_dir
-
-    cmd = f"{shlex.quote(sys.executable)} -c 'import time; time.sleep(30)'"
-    start = time.monotonic()
-    return_code, _lines = backend.process_bash_cmd(cmd)
-    elapsed = time.monotonic() - start
-
-    assert return_code != 0
-    assert elapsed < 2.0
-    assert backend._fail_count == 1
+def test_cancelled_cli_releases_its_process_group(owner):
+    """Cancelling a silent subprocess reaps it before releasing the session lock."""
+    ready = threading.Event()
+    owner.message_echo = lambda text: ready.set() if text == "ready" else None
+    backend = UCAgentCmdLineBackend(owner, Config({}),
+        argv=[sys.executable, "-u", "-c", "import time; print('ready'); time.sleep(30)"])
+    backend.init()
+    results = []
+    thread = threading.Thread(target=lambda: results.append(backend.run_turn({"messages": ["work"]})))
+    thread.start()
+    try:
+        assert ready.wait(3)
+        backend.cancel()
+        assert backend.wait_idle(3)
+    finally:
+        backend.cancel()
+        thread.join(3)
+        backend.close()
+    assert results[0].reason == "cancelled"

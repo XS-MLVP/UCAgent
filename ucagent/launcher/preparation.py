@@ -46,6 +46,7 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
 
     if request.emulate_config:
         print(f"Check config file: {options['config_file']}")
+        options["_run_backend_startup"] = False
     prepared = resolve_task_configuration(
         options["workspace"], options["dut_name"], options.get("output"),
         options.get("config_file"), options.get("cfg_override"),

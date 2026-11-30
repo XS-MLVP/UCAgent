@@ -1,0 +1,26 @@
+executable: copilot
+argv: ["{{ executable }}", "--additional-mcp-config=@{{ session_dir }}/mcp.json",
+       --disable-builtin-mcps, --disable-mcp-server=computer-use,
+       --no-ask-user, --no-auto-update, --no-custom-instructions, --output-format=json,
+       "--available-tools={{ copilot_tool_names | join(',') }}",
+       "--allow-tool={{ server_name }}"]
+new_args: ["--session-id={{ new_session_id }}"]
+resume_args: ["--resume={{ session_id }}"]
+prompt_arg: "--prompt="
+model_env:
+  COPILOT_MODEL: "{{ vars.model }}"
+  COPILOT_PROVIDER_BASE_URL: "{{ vars.base_url }}"
+  COPILOT_PROVIDER_TYPE: "{% if vars.base_url %}openai{% endif %}"
+  COPILOT_PROVIDER_API_KEY: "{% if vars.base_url %}{{ api_key }}{% endif %}"
+  COPILOT_PROVIDER_WIRE_API: "{% if vars.base_url and vars.api_mode == 'responses' %}responses{% elif vars.base_url %}completions{% endif %}"
+  COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "{{ vars.context_size }}"
+  COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "{{ vars.output_size }}"
+output:
+  format: jsonl
+  events:
+    - {match: {type: session.start}, session: data.sessionId}
+    - {match: {type: assistant.message}, text: data.content}
+    - {match: {type: session.error}, error: data.message}
+    - {match: {type: result}, done: true}
+files:
+  mcp.json: "{% include 'templates/copilot.json.j2' %}"

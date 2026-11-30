@@ -261,12 +261,12 @@ def test_tools_are_direct_and_mcp_convertible(runtime):
 
 def test_launcher_uses_exact_running_package_and_ephemeral_port(runtime):
     launcher = SubprocessSuperLauncher(runtime.settings, runtime.root, runtime.workspace)
-    launcher._backend_traits_for = lambda *args: (False, False)
+    launcher._uses_external_tools = lambda *args: False
     spec = SuperSpec(plugin_selector="p", agent_id="super-1", workflow_ref="p:produce", instruction="go", dut_name="dut")
     argv = launcher.build_command(spec, runtime.workspace, runtime.root / "receipt.json", "go")
     import ucagent
     assert argv[1] == str(Path(ucagent.__file__).with_name("__main__.py"))
-    assert argv[argv.index("--mcp-server-port") + 1] == "0"
+    assert "--mcp-server" not in argv and "--mcp-server-port" not in argv
     assert "agent_run.id=super-1" in argv
 
 def test_global_inbox_serializes_and_stays_alive(runtime, tmp_path):
