@@ -421,7 +421,7 @@ def _config_default_env_bool_literals(config_files: List[str]) -> Dict[str, str]
             continue
         try:
             with open(config_file, "r", encoding="utf-8") as fh:
-                node = yaml.compose(replace_bash_var(fh.read(), os.environ))
+                node = yaml.compose(replace_bash_var(fh.read(), os.environ, yaml_quoted=True))
         except Exception:
             continue
         launch_node = _yaml_mapping_node_value(node, "launch")

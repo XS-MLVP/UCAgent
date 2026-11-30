@@ -61,6 +61,7 @@ def _construct_negated_bool(loader, node):
 UCAgentConfigLoader.add_implicit_resolver('!negated_bool', _NEGATED_BOOL_PATTERN, ['-', 'n', 'N'])
 UCAgentConfigLoader.add_constructor('!negated_bool', _construct_negated_bool)
 
+
 class Config:
     """Configuration class for UCAgent settings."""
 
@@ -825,7 +826,7 @@ def load_yaml_with_env_vars(file_path):
     """
     with open(file_path, 'r', encoding='utf-8') as file:
         content = file.read()
-        rendered_content = replace_bash_var(content, os.environ)
+        rendered_content = replace_bash_var(content, os.environ, yaml_quoted=True)
         return yaml.load(rendered_content, Loader=UCAgentConfigLoader)
 
 
@@ -951,7 +952,7 @@ def resolve_workflow_pointer_path(workflow_selector, lang):
 
     Relative selectors resolve against core/locales first, then the
     repository root, so the pointer can name workflow configs owned by
-    in-repo plugin projects (plugins/<name>/config/...). A
+    in-repo workflow projects (ucagent/applications/<name>/...). A
     "<importable-module>:<relative-path>" selector resolves inside an
     installed plugin package, which keeps the pointer working when the
     repository tree is absent (pip-installed UCAgent plus a plugin wheel).
@@ -981,7 +982,7 @@ def resolve_workflow_pointer_path(workflow_selector, lang):
 
 def resolve_user_config_file(config_file, user_home, lang):
     """Resolve the explicit --config file (default: config.yaml) against the
-    standard search paths: cwd, ~/.ucagent/, application presets for the selected language, repo root.
+    standard search paths: cwd, ~/.ucagent/, launcher presets for the selected language, repo root.
     """
     target_file = config_file
     if config_file is None:
