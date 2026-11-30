@@ -1705,7 +1705,7 @@ class StageManager(object):
         provider = getattr(self.agent, "runtime_status_provider", None)
         if provider is not None:
             info["runtime"] = provider()
-        fc.save_ucagent_info(self.workspace, info)
+        fc.save_ucagent_info(self.workspace, info, file_name=self.cfg.get_value('vmanager.progress_file', None))
 
     @coordinated_stage_mutation("human", manager=True)
     def next_stage(self):
