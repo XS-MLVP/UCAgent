@@ -182,21 +182,21 @@ launch:
     configs:                          # predefined config options for dropdown
       UT:
         plugin: ["toffee-ut"]
-        plugin_workflow: "toffee-ut:ut"
+        workflow: "toffee-ut:ut"
       Formal:
         plugin: ["formal"]
-        plugin_workflow: "formal:formal"
+        workflow: "formal:formal"
         use_skill: true
       Vibe:
         plugin: ["unittest"]
-        plugin_workflow: "unittest:vibe"
+        workflow: "unittest:vibe"
         tui: false
         exit_on_completion: false
         use_skill: true
         loop: false
       Increment:
         plugin: ["unittest"]
-        plugin_workflow: "unittest:incremental"
+        workflow: "unittest:incremental"
   cluster:
     image: "ghcr.nju.edu.cn/xs-mlvp/ucagent:latest" # container image used by docker, docker_swarm, and k8s launch modes
     container_command: "ucagent"                    # command inside the image; local python/cli prefix is replaced with this command

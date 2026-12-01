@@ -45,7 +45,7 @@ MULTI_LAUNCH = $(MULTI_UCAGENT) "$(MULTI_WORKSPACE_ABS)/" $(if $(MULTI_DUT),"$(M
 	--agent-mode multi \
 	--config "$(MULTI_CONFIG)" \
 	$(MULTI_POLICY_OVERRIDES) \
-	$(if $(MULTI_TASK_WORKFLOW),--plugin-workflow $(MULTI_TASK_WORKFLOW),) \
+	$(if $(MULTI_TASK_WORKFLOW),--workflow $(MULTI_TASK_WORKFLOW),) \
 	$(MULTI_LIMIT_OVERRIDES) \
 	$(MULTI_OVERRIDES) \
 	$(MULTI_MCP_SERVER) \

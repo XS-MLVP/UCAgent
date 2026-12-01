@@ -299,7 +299,7 @@ def test_two_missions_default_workflow_isolation(tmp_path, monkeypatch, mode, ex
         events.append("downstream")
         execs.append(command)
         assert command[:4] == [sys.executable, "-P", "-m", "ucagent"]
-        assert "--plugin" not in command and "--plugin-workflow" not in command
+        assert "--plugin" not in command and "--workflow" not in command
         assert command[command.index("--mcp-server-port") + 1] == "-1"
         selected_config = Path(command[command.index("--config") + 1])
         data = yaml.safe_load(selected_config.read_text())

@@ -10,7 +10,7 @@ ucagent --agent-mode multi --backend codex --config ./config.yaml
 
 # Specify a DUT and workflow; Global automatically creates a Super
 ucagent ./examples/Adder Adder --agent-mode multi --backend codex \
-  --plugin-workflow unittest:unittest --max-subagents 2 --config ./config.yaml
+  --workflow unittest:unittest --max-subagents 2 --config ./config.yaml
 
 # Prepare an Adder workspace and run the same three-tier chain
 make test_multi_Adder BACKEND=langchain MAX_SUBAGENTS=2
@@ -23,7 +23,7 @@ make multi_unit MULTI_WORKSPACE=examples/Adder MULTI_DUT=Adder MULTI_BACKEND=cod
 
 Without an initial task, only Global starts. It opens the TUI by default, does not call the model, and creates no Super/Sub. `--human` selects the Console. `--loop-msg "task"` supplies one initial natural-language request; `--loop` without an explicit workflow submits one request to verify the current DUT.
 
-When both a DUT and `--plugin-workflow` are supplied, Global automatically creates a task for that workflow. It neither waits for input nor asks the model to select the workflow again. In this case, `--loop-msg` adds requirements to that task. After the task ends, Global normally continues accepting instructions. With `--exit-on-completion`, it exits after child tasks finish, results are accepted, and Global sends its final reply; failures return a nonzero exit code.
+When both a DUT and `--workflow` are supplied, Global automatically creates a task for that workflow. It neither waits for input nor asks the model to select the workflow again. In this case, `--loop-msg` adds requirements to that task. After the task ends, Global normally continues accepting instructions. With `--exit-on-completion`, it exits after child tasks finish, results are accepted, and Global sends its final reply; failures return a nonzero exit code.
 
 `--plugin` extends Global's workflow catalog without activating business tools, templates, or stages on Global. Startup discovers installed plugins, repository plugins, and plugins in configured search paths. Each Super loads only the plugin owning its selected workflow. `global_agent.allowed_workflows` can restrict the catalog further; explicit tasks cannot bypass this restriction.
 

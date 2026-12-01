@@ -99,25 +99,25 @@ for (const selector of ['toffee-ut:ut', 'formal:formal', 'unittest:vibe', 'unitt
     page.evaluate(`
       state.launchBaseConfig = {mcp_server: true};
       state.configOptions = [normalizeConfigOptionFromApi({name: 'Workflow', value: '${selector}',
-        source: 'predefined', defaults: {plugin: ['${plugin}'], plugin_workflow: '${selector}'}})];
+        source: 'predefined', defaults: {plugin: ['${plugin}'], workflow: '${selector}'}})];
       document.getElementById('config-path').value = '${selector}';
       applySelectedConfigDefaults();
     `);
     for (const expression of ['collectLaunchPayload()', 'collectBatchLaunchPayload(state.batchItems[0])']) {
       const payload = page.evaluate(expression);
       assert.equal(payload.config, 'config.yaml');
-      assert.equal(payload.plugin_workflow, selector);
+      assert.equal(payload.workflow, selector);
       assert.deepEqual(Array.from(payload.plugin), [plugin]);
       assert.equal(payload.output, '');
     }
     for (const expression of ['buildCommandPreview()', 'state.batchMode = true; buildBatchCommandPreview()']) {
       const preview = page.evaluate(expression);
-      assert.ok(preview.includes(`--plugin-workflow ${selector}`));
+      assert.ok(preview.includes(`--workflow ${selector}`));
       assert.ok(preview.includes(`--plugin ${plugin}`));
       assert.ok(!preview.includes(`--config ${selector}`));
       assert.ok(!preview.includes('--output'));
     }
-    const option = page.evaluate(`configPresetToOption('Workflow', {plugin: ['${plugin}'], plugin_workflow: '${selector}'})`);
+    const option = page.evaluate(`configPresetToOption('Workflow', {plugin: ['${plugin}'], workflow: '${selector}'})`);
     assert.equal(option.value, selector);
     assert.equal(option.defaults.config, undefined);
   });

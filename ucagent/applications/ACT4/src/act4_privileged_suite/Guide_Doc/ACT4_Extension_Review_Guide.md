@@ -883,7 +883,7 @@ ACT4_REVIEW_ROOT；不要用逃逸路径或符号链接绕过工作区限制。
 ```bash
 ACT4_REVIEW_ROOT=my-assets ucagent /path/to/workspace Sstc \
   --plugin act4-privileged-suite \
-  --plugin-workflow act4-privileged-suite:extension-review \
+  --workflow act4-privileged-suite:extension-review \
   --output act4_review --backend langchain --tui
 ```
 

@@ -2,10 +2,11 @@
 
 import argparse
 import ast
+import re
 import sys
 from typing import Any, Dict, List, Optional, Union
 
-from ucagent.interfaces.cli.actions import CheckAction, HookMessageAction
+from ucagent.interfaces.cli.actions import CheckAction, HookMessageAction, discovery_search_paths
 from ucagent.version import __version__
 
 OverrideDict = Dict[str, Any]
@@ -101,15 +102,16 @@ def parse_reference_files(ref_args: List[str]) -> Dict[int, List[str]]:
     return ref_dict
 
 
-def build_argument_parser(prog="ucagent") -> argparse.ArgumentParser:
+def build_argument_parser(prog="ucagent", *, discovery=False) -> argparse.ArgumentParser:
     """Build grouped help without reading arguments or constructing an Agent."""
     examples = ("Examples:\n"
                 "  %(prog)s workspace Adder --tui\n"
                 "  %(prog)s workspace Adder --mcp-server")
     if prog == "ucagent":
-        examples = ("Applications use their plugin ID. The default workflow is unittest:unittest.\n"
-                    "Subcommands: attach, prepare-workspace. Use --list-plugins to list applications.\n\n"
-                    + examples + "\n  %(prog)s --as-master\n  %(prog)s --list-plugins")
+        examples = ("The default workflow is unittest:unittest.\n"
+                    "Subcommands: attach, prepare-workspace. Use --list-apps to list applications.\n\n"
+                    + examples + "\n  %(prog)s unittest workspace Adder --workflow vibe"
+                    "\n  %(prog)s --as-master\n  %(prog)s --list-apps")
     parser = argparse.ArgumentParser(
         description="UCAgent - UnityChip Verification Agent",
         prog=prog,
@@ -117,6 +119,8 @@ def build_argument_parser(prog="ucagent") -> argparse.ArgumentParser:
         else "%(prog)s [workspace] [dut] [options]",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=examples,
+        add_help=not discovery,
+        exit_on_error=not discovery,
     )
 
     task = parser.add_argument_group('Task and workspace')
@@ -181,10 +185,16 @@ def build_argument_parser(prog="ucagent") -> argparse.ArgumentParser:
     )
 
     configuration.add_argument(
-        "--plugin-workflow",
+        "--workflow",
         type=str,
         default=None,
-        help="Use a selected plugin workflow as [plugin-name:]workflow-name",
+        help="Select a workflow as [app-ID:]workflow-name",
+    )
+
+    management.add_argument(
+        "--list-apps",
+        action="store_true",
+        help="List available applications that declare workflows and exit",
     )
 
     management.add_argument(
@@ -581,12 +591,6 @@ def build_argument_parser(prog="ucagent") -> argparse.ArgumentParser:
 
 
     management.add_argument(
-        "--version",
-        action="version",
-        version="UCAgent Version: " + __version__,
-    )
-
-    management.add_argument(
         "--upgrade",
         nargs="?",
         const="",
@@ -597,21 +601,18 @@ def build_argument_parser(prog="ucagent") -> argparse.ArgumentParser:
              "workspace and dut positional args are not required when this flag is used."
     )
 
-    management.add_argument(
-        "--check",
-        action=CheckAction,
-        help="Check current default configurations and exit"
-    )
-
-    management.add_argument(
-        "--hook-message",
-        type=str,
-        default=None,
-        action=HookMessageAction,
-        help=("Hook continue | complete key for custom prompt processing (For Code Agent use)"
-              " Format: [config_file.yaml::]continue_prompt_key[|stop_prompt_key]"
-              )
-    )
+    if not discovery:
+        management.add_argument(
+            "--version", action="version", version="UCAgent Version: " + __version__,
+        )
+        management.add_argument(
+            "--check", action=CheckAction, help="Check current default configurations and exit",
+        )
+        management.add_argument(
+            "--hook-message", type=str, default=None, action=HookMessageAction,
+            help=("Hook continue | complete key for custom prompt processing (For Code Agent use)"
+                  " Format: [config_file.yaml::]continue_prompt_key[|stop_prompt_key]"),
+        )
 
     # Internal transport options remain hidden and colocated.
     parser.add_argument(
@@ -649,7 +650,7 @@ def build_argument_parser(prog="ucagent") -> argparse.ArgumentParser:
 
 def get_args(argv=None) -> argparse.Namespace:
     """Parse supplied arguments, preserving explicit flags and override order."""
-    from ucagent.core.plugins import available_plugin_names
+    from ucagent.core.plugins import PluginError, available_plugin_names, load_plugin, load_plugins
     arguments = list(sys.argv[1:] if argv is None else argv)
     # Optional app names share the first positional slot with workspace paths.
     # Ask argparse for the leading positional and preserve the full task parser
@@ -668,12 +669,32 @@ def get_args(argv=None) -> argparse.Namespace:
         add_preparation_arguments(subparsers.add_parser("prepare-workspace", description="Prepare a workspace for a workflow"))
         return commands.parse_args(arguments)
 
+    parser = build_argument_parser()
     application = None
-    if not leading_options and name and not name.startswith("-"):
+    if not leading_options and re.fullmatch(r"[a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)*", name):
         candidate = name.casefold()
-        if candidate in available_plugin_names(include_bundled=True):
-            application = candidate
-    parser = build_argument_parser(f"ucagent {application}" if application else "ucagent")
+        known = candidate in available_plugin_names(include_bundled=True)
+        try:
+            probe, _ = build_argument_parser(discovery=True).parse_known_args(remaining)
+        except argparse.ArgumentError as error:
+            parser.error(str(error))
+        if known or probe.dut is not None:
+            paths = discovery_search_paths(probe)
+            discovered = known or candidate in available_plugin_names(paths)
+            if discovered or probe.plugin:
+                if probe.append_py_path:
+                    from ucagent.util.functions import append_python_path
+                    append_python_path(probe.append_py_path)
+                try:
+                    explicit = load_plugins(probe.plugin, search_paths=paths, check_dependencies=False)
+                    loaded = next((item for item in explicit if item.plugin.name == candidate), None)
+                    if loaded is None and discovered:
+                        loaded = load_plugin(candidate, search_paths=paths, check_dependencies=False)
+                except PluginError as error:
+                    parser.error(str(error))
+                if loaded is not None and loaded.plugin.workflows:
+                    application = candidate
+                    parser = build_argument_parser(f"ucagent {application}")
     task_arguments = remaining if application else arguments
     args = parser.parse_args(task_arguments)
     args.application = application

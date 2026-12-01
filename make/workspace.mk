@@ -17,7 +17,7 @@ refresh_%: ## Remove copied Guide_Doc and skills; restart UCAgent to refresh
 	$(PYTHON) ucagent/scripts/refresh_workspace_assets.py --workspace "$(CWD)" --guide-doc-cache "$(GUIDE_DOC_CACHE)"
 
 init_%: ## Prepare the DUT workspace and export the simulator interface
-	$(PYTHON) -m ucagent prepare-workspace --plugin ucagent/applications/UnitTest --workflow unittest --source "$(SRC)/$*" --workspace "$(CWD)" --dut "$*" --options '{"simulator":"$(SIM)","blackbox":$(BBV)}'
+	$(PYTHON) -m ucagent prepare-workspace --app ucagent/applications/UnitTest --workflow unittest --source "$(SRC)/$*" --workspace "$(CWD)" --dut "$*" --options '{"simulator":"$(SIM)","blackbox":$(BBV)}'
 
 # Verification modes
 test_%: init_% ## Run verification in automatic loop mode
@@ -25,7 +25,7 @@ test_%: init_% ## Run verification in automatic loop mode
 
 test_multi_%: BACKEND ?= langchain
 test_multi_%: init_% ## Run Global/Super/Sub verification; MAX_SUBAGENTS caps each Super
-	$(WORKSPACE_CMD) -l --agent-mode multi --plugin-workflow $(or $(MULTI_WORKFLOW),unittest:unittest) --backend $(BACKEND) --max-subagents $(MAX_SUBAGENTS) --no-embed-tools --log ${ARGS}
+	$(WORKSPACE_CMD) -l --agent-mode multi --workflow $(or $(MULTI_WORKFLOW),unittest:unittest) --backend $(BACKEND) --max-subagents $(MAX_SUBAGENTS) --no-embed-tools --log ${ARGS}
 
 test_with_master_%: init_% ## Run verification connected to MASTER_IP
 	$(WORKSPACE_CMD) -l --master ${MASTER_IP} --export-cmd-api  ${ARGS}
@@ -35,7 +35,7 @@ mcp_%: init_% ## Start MCP mode with workflow-required file tools
 
 mcp_multi_%: BACKEND ?= codex
 mcp_multi_%: init_% ## Run Global/Super/Sub verification and expose Global MCP tools
-	$(WORKSPACE_CMD) -l --mcp-server --agent-mode multi --plugin-workflow $(or $(MULTI_WORKFLOW),unittest:unittest) --backend $(BACKEND) --max-subagents $(MAX_SUBAGENTS) --no-embed-tools --log ${ARGS}
+	$(WORKSPACE_CMD) -l --mcp-server --agent-mode multi --workflow $(or $(MULTI_WORKFLOW),unittest:unittest) --backend $(BACKEND) --max-subagents $(MAX_SUBAGENTS) --no-embed-tools --log ${ARGS}
 
 mcp_with_master_%: init_% ## Start MCP mode connected to MASTER_IP
 	$(WORKSPACE_CMD) --mcp-server --master ${MASTER_IP} --export-cmd-api ${ARGS}

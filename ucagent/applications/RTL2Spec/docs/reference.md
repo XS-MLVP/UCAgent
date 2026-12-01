@@ -148,7 +148,7 @@ RTL2SpecCommand(action="generic_related_sources", module="GenericBlock", config=
 
 通用工作流的 `related_files` 必须是 `inputs/GenericBlock/` 下的相对 POSIX 路径；工具会拒绝绝对路径、路径穿越、重复路径和顶层 RTL。输入目录发生变化后，旧 evidence 会失效，必须选择空的输出目录并重新开始一轮生成。
 
-单次工具调用默认上限为 3660 秒。只加载 `--plugin` 可复用工具和 Checker；选择 `--plugin-workflow` 才会启用文档工作流并复制 Guide_Doc。修改插件资源后必须重新启动工作流，重新加载工作流 YAML 并更新工作区中的 Guide_Doc。
+单次工具调用默认上限为 3660 秒。只加载 `--plugin` 可复用工具和 Checker；选择 `--workflow` 才会启用文档工作流并复制 Guide_Doc。修改插件资源后必须重新启动工作流，重新加载工作流 YAML 并更新工作区中的 Guide_Doc。
 
 ## 常见问题
 

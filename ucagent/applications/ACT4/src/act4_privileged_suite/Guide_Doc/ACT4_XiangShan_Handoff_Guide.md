@@ -88,7 +88,7 @@ MissingPrivSuite 只是字段示例，不能凭空指定不存在的 CTP。scope
 ACT4_INPUT_ROOT=local-assets/Sstc \
 ucagent "$ACT4_WORKSPACE" Timer \
   --plugin act4-privileged-suite \
-  --plugin-workflow act4-privileged-suite:xiangshan-v3-handoff \
+  --workflow act4-privileged-suite:xiangshan-v3-handoff \
   --output act4_xiangshan --backend langchain --tui
 ```
 

@@ -135,14 +135,14 @@ prepare-repo-demo-source:
 run-repo: validate check-deps prepare-repo-case
 	SOURCE_PATH="$(SOURCE_PATH)" PATH="$(PYTHON_BIN_DIR):$${PATH}" $(UCAGENT) "$(REPO_WORKSPACE)" "$(CASE)" \
 		--plugin "$(PLUGIN)" \
-		--plugin-workflow design-with-ppa:repo-module-tdd \
+		--workflow design-with-ppa:repo-module-tdd \
 		--backend "$(BACKEND)" --mcp-server-no-file-tools --output "$(OUTPUT)" \
 		--stream-output --loop $(DF_ARGS) $(ARGS)
 
 run: validate check-deps prepare-verilog-case
 	PATH="$(PYTHON_BIN_DIR):$${PATH}" $(UCAGENT) "$(VERILOG_WORKSPACE)" "$(CASE)" \
 		--plugin "$(PLUGIN)" \
-		--plugin-workflow design-with-ppa:unit-design-tdd \
+		--workflow design-with-ppa:unit-design-tdd \
 		--backend "$(BACKEND)" \
 		--mcp-server-no-file-tools \
 		--output "$(OUTPUT)" \
@@ -160,7 +160,7 @@ chisel-toolchain:
 run-chisel: validate check-deps chisel-toolchain prepare-chisel-case
 	PATH="$(PYTHON_BIN_DIR):$${PATH}" JAVA_HOME="$(CHISEL_JAVA_HOME)" $(UCAGENT) "$(CHISEL_WORKSPACE)" "$(CASE)" \
 		--plugin "$(PLUGIN)" \
-		--plugin-workflow design-with-ppa:unit-design-tdd \
+		--workflow design-with-ppa:unit-design-tdd \
 		--backend "$(BACKEND)" \
 		--mcp-server-no-file-tools \
 		--output "$(OUTPUT)" \

@@ -1,5 +1,5 @@
 # Increment 增量验证工作流配置（任务工作流层，属 ucagent/applications/UnitTest 插件）。
-# 与 unittest.yaml 同插件共存：显式选择本工作流（--plugin-workflow
+# 与 unittest.yaml 同插件共存：显式选择本工作流（--workflow
 # unittest:incremental）或将框架层 workflow 指针指向本文件时，整体替换默认
 # 工作流、不叠加 unittest.yaml——因此本文件按自足基线原则自带全部工具/
 # 运行时/技能/mission 声明。mission 提示词与 unittest.yaml 的领域提示词

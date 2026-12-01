@@ -98,6 +98,10 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     loaded = list(plugins or ())
     if plugin_selectors:
         loaded.extend(load_plugins(plugin_selectors, search_paths=configured_plugin_search_paths(discovery)))
+    if plugin_workflow and ":" in plugin_workflow:
+        owner = plugin_workflow.strip().split(":", 1)[0]
+        if owner and not any(item.plugin.name == owner for item in loaded):
+            loaded.append(load_plugin(owner, search_paths=configured_plugin_search_paths(discovery)))
     selected = resolve_plugin_workflow(loaded, plugin_workflow) if plugin_workflow else None
     if selected is None:
         selector = workflow_config_file or discovery.get_value("workflow", None)

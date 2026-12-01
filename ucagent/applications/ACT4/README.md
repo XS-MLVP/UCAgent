@@ -21,7 +21,7 @@
 ```bash
 python3 -m pip install .
 python3 -m pip install ./ucagent/applications/ACT4
-ucagent --list-plugins
+ucagent --list-apps
 ucagent --validate-plugin act4-privileged-suite
 ```
 

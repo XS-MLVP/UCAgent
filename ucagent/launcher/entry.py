@@ -19,8 +19,8 @@ def info(*k, **w):
     print(*k, **w)
 
 
-def run(argv=None) -> None:
-    """Main entry point for UCAgent CLI."""
+def run(argv=None) -> bool | None:
+    """Dispatch the CLI and report whether a management command wrote the response."""
     args = get_args(argv)
     subcommand = getattr(args, "subcommand", None)
     if subcommand == "attach":
@@ -35,7 +35,7 @@ def run(argv=None) -> None:
         return
 
     if run_management_commands(args):
-        return
+        return True
 
     if args.web_console is not None and \
        args.web_console_session_host is None and \
@@ -68,7 +68,8 @@ def run(argv=None) -> None:
 def main() -> None:
     """Main entry point with exception handling."""
     try:
-        run()
+        if run() is True:
+            return
     except ApplicationWorkspaceArchiveError as e:
         info(f"Workspace archive error: {e}")
         sys.exit(1)

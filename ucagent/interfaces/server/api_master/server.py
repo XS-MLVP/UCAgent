@@ -595,7 +595,7 @@ class MasterApiServer(
 
         add_value("--config", req.get("config"))
         add_list("--plugin", req.get("plugin", []))
-        add_value("--plugin-workflow", req.get("plugin_workflow"))
+        add_value("--workflow", req.get("workflow"))
         add_value("--workspace-base", req.get("workspace_base"))
         add_value("--template-dir", req.get("template_dir"))
         add_flag("--template-overwrite", req.get("template_overwrite"))
@@ -1187,6 +1187,8 @@ class MasterApiServer(
             # A configured priority list must never become a task's selected simulator.
             default_args = {key: value for key, value in default_args.items() if key != "simulator"}
             req = _merge_launch_default_args(req, default_args)
+        if "plugin_workflow" in req:
+            raise ValueError("Select the application workflow with the 'workflow' field, as app-ID:workflow-name.")
         if req.get("simulator") is not None:
             req["simulator"] = self._effective_simulator(req["simulator"])
         enabled_launch_modes = self._enabled_launch_modes()

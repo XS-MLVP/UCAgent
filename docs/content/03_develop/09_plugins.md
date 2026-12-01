@@ -7,6 +7,9 @@ Guide_Doc 和工作流中的任意一种或多种能力；这些贡献都是一�
 发现；源码开发时也可以通过显式配置的搜索路径发现。单 Agent 执行只导入并激活选中的插件；Global 会导入发现的插件声明建立目录，
 各 Super 只激活选中的插件。UCAgent 不会扫描或执行任意 workspace Python 文件。
 
+声明了工作流的插件项目可以作为应用从 CLI 启动。`ucagent --list-apps` 列出这类项目，
+例如 `unittest` 和 `formal`。应用和其他扩展共用插件注册协议。
+
 显式 `--plugin <ID>` 优先解析已安装发行包与配置的搜索路径；两者均无匹配时，
 才按清单在框架随附的 `ucagent/applications/` 集合中查找，不依赖当前工作目录。
 
@@ -113,7 +116,7 @@ ucagent --validate-plugin rtl2spec
 ```
 
 运行时显式选择 `--plugin rtl2spec`
-和 `--plugin-workflow rtl2spec:xiangshan-design-document`。
+和 `--workflow rtl2spec:xiangshan-design-document`。
 源码开发时可将插件 ID 换成 `--plugin ./ucagent/applications/RTL2Spec`，无需先安装插件。
 工作区独立于插件实现；随包指导文档和其他资源由选中的工作流自动定位和复制。
 
@@ -454,7 +457,7 @@ Python DUT、coverage definition、测试配置或其他生成代码时，应使
 ## 独立 Guide_Doc 与 Skill
 
 `guide_doc_paths` 和 `skill_paths` 是插件级贡献，选中插件后即可生效，不要求选择
-`--plugin-workflow`。Guide_Doc 可以声明单个文件或目录；Skill 路径必须是包含至少一个
+`--workflow`。Guide_Doc 可以声明单个文件或目录；Skill 路径必须是包含至少一个
 有效 `SKILL.md` 的集合目录。每个 Skill 的 YAML frontmatter 必须包含规范的 `name` 和
 非空 `description`，且 `name` 必须与目录名一致。Guide_Doc 贡献要求最终配置的
 `guide_doc.enable` 为 `true`；禁用 runtime Guide_Doc 的特殊运行模式会明确拒绝 Doc
@@ -552,11 +555,11 @@ workflow = PluginWorkflow(
 ```bash
 ucagent <workspace> <dut> \
   --plugin design-with-ppa \
-  --plugin-workflow design-with-ppa:unit-design-tdd \
+  --workflow design-with-ppa:unit-design-tdd \
   --config config.yaml
 ```
 
-`--plugin-workflow` 和 `--config` 可以同时使用。工作流配置是独立基线层，不会冒充用户
+`--workflow` 和 `--config` 可以同时使用。工作流配置是独立基线层，不会冒充用户
 配置文件；最终优先级为：核心全局、用户全局、核心语言默认、任务工作流基线（显式选择的
 插件工作流，或启动时由 `workflow` 指针解析出的默认任务工作流）、workspace 设置、显式
 `--config`、CLI `--override`。`workflow` 指针是启动期选择数据，由命令行在启动时解析，
@@ -656,7 +659,7 @@ python3 -m venv /tmp/design-with-ppa-verify
 /tmp/design-with-ppa-verify/bin/ucagent --validate-plugin design-with-ppa
 /tmp/design-with-ppa-verify/bin/ucagent <workspace> <dut> \
   --plugin design-with-ppa \
-  --plugin-workflow design-with-ppa:unit-design-tdd
+  --workflow design-with-ppa:unit-design-tdd
 ```
 
 发布检查清单：

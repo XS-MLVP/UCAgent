@@ -60,7 +60,7 @@ act4-H/
 ```bash
 ucagent "$ACT4_WORKSPACE" H \
   --plugin act4-privileged-suite \
-  --plugin-workflow act4-privileged-suite:privileged-suite-generation \
+  --workflow act4-privileged-suite:privileged-suite-generation \
   --output act4_assets \
   --backend langchain \
   --tui
@@ -78,7 +78,7 @@ manual 默认从工作区的 `riscv-isa-manual/` 读取。复用外部只读规�
 ACT4_MANUAL_ROOT="$HOME/tmp/ITGen/itgen/spec/RISCV/origin_full/riscv-isa-manual" \
 ucagent "$ACT4_WORKSPACE" H \
   --plugin act4-privileged-suite \
-  --plugin-workflow act4-privileged-suite:privileged-suite-generation \
+  --workflow act4-privileged-suite:privileged-suite-generation \
   --output act4_assets --backend langchain --tui
 ```
 
@@ -99,7 +99,7 @@ ACT4 核心代码的完整性由基线及后续 checker 验证。
 ```bash
 ucagent "$ACT4_WORKSPACE" H \
   --plugin act4-privileged-suite \
-  --plugin-workflow act4-privileged-suite:privileged-suite-generation \
+  --workflow act4-privileged-suite:privileged-suite-generation \
   --output act4_assets \
   --mcp-server-no-file-tools --gen-instruct-file AGENTS.md --tui
 ```

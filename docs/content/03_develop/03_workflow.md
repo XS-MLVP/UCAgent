@@ -33,8 +33,9 @@
 | 17 | `generate_random_test_cases` | 执行 |
 | 18 | `verification_review_and_summary` | 执行 |
 | 19 | `record_and_report_bugs` | 执行 |
+| 20 | `follow_up_failed_cases` | `runtime_options.ut_case_followup` 为 `reproduce` 或 `fix` 时执行 |
 
-人工环境规格审核、人工环境实现审核和 Mock 阶段分别由 `runtime_options.ut_human_env_spec_review`、`runtime_options.ut_human_env_review`、`runtime_options.ut_mock_components` 控制，默认关闭。没有文档时生成的候选要求保持 inferred/open；阶段存在或被跳过不代表已验证。Formal、Vibe、Increment 是插件工作流（加载对应插件后分别经 `--plugin-workflow formal:formal`、`unittest:vibe`、`unittest:incremental` 选用），不能套用上表的验收配置。
+人工环境规格审核、人工环境实现审核和 Mock 阶段分别由 `runtime_options.ut_human_env_spec_review`、`runtime_options.ut_human_env_review`、`runtime_options.ut_mock_components` 控制，默认关闭。没有文档时生成的候选要求保持 inferred/open；阶段存在或被跳过不代表已验证。Formal、Vibe、Increment 是插件工作流（加载对应插件后分别经 `--workflow formal:formal`、`unittest:vibe`、`unittest:incremental` 选用），不能套用上表的验收配置。
 
 ## 2. 阶段字段
 

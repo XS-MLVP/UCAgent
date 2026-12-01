@@ -18,7 +18,7 @@ Python 发行包名为 `ucagent-design-with-ppa`，插件 ID 为 `design-with-pp
 
 ```bash
 python3 -m pip install ucagent-design-with-ppa
-ucagent --list-plugins
+ucagent --list-apps
 ucagent --validate-plugin design-with-ppa
 ```
 

@@ -3,10 +3,10 @@
 ## Formal verification
 FORMAL_DIR   := examples/Formal
 FORMAL_CWD   ?= $(FORMAL_DIR)/output/workspace_$*
-FORMAL_CMD = $(CMD) $(FORMAL_CWD)/ $* --plugin ucagent/applications/Formal --plugin-workflow formal:formal -s -hm --tui
+FORMAL_CMD = $(CMD) $(FORMAL_CWD)/ $* --plugin ucagent/applications/Formal --workflow formal:formal -s -hm --tui
 
 formal_init_%: ## Prepare a formal verification workspace
-	$(PYTHON) -m ucagent prepare-workspace --plugin ucagent/applications/Formal --workflow formal --source "$(FORMAL_DIR)/$*" --workspace "$(FORMAL_CWD)" --dut "$*"
+	$(PYTHON) -m ucagent prepare-workspace --app ucagent/applications/Formal --workflow formal --source "$(FORMAL_DIR)/$*" --workspace "$(FORMAL_CWD)" --dut "$*"
 
 formal_%: formal_init_% ## Start formal verification via the Formal plugin
 	$(FORMAL_CMD) --output formal_test $(ARGS)

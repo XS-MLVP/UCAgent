@@ -1,6 +1,6 @@
 # 适用于输入规格文档已经带有 <FG-*>/<FC-*>/<CK-*> 标签的场景。
 # 本配置是 unittest 工作流的预设覆盖（不是独立工作流）：用 --config 叠加在默认
-# UnitTest 工作流（或显式 --plugin-workflow unittest:unittest）之上，覆盖
+# UnitTest 工作流（或显式 --workflow unittest:unittest）之上，覆盖
 # unittest.yaml 中 stage[2]（functional_specification_analysis）的父阶段任务与
 # 父阶段 checker。父阶段 checker 会在 3 个子阶段完成后执行，用作最终验收：
 # 确保生成的 functions_and_checks 文档没有遗漏标注规格中的 CK。

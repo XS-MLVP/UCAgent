@@ -58,8 +58,10 @@ and fabricated evidence from being accepted.
   shared foundations and does not import `core`, `launcher`, `runtime` or `interfaces`.
 - `ucagent/util/waveform_viewer.py`: signed waveform metadata/link protocol and
   workspace-safe paths; toffee session discovery lives in UnitTest's WaveInfo.
-- `ucagent/applications/`: independent workflow projects. Each plugin keeps its code,
-  workflows, Guide_Doc, templates, skills, dependencies and tests together.
+- `ucagent/applications/`: independent workflow applications. Use the application ID
+  as the CLI prefix, `--workflow` to select a workflow, and `--list-apps` to discover
+  application IDs. Each application registers through the plugin protocol and keeps
+  its code, workflows, Guide_Doc, templates, skills, dependencies and tests together.
   UnitTest owns verification-domain helpers imported as `unit_test.*` and
   the dynamic Bug contract. Other plugins declare sibling import roots when
   they use those helpers. Plugins copy optional skills to

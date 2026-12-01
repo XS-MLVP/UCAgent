@@ -3,6 +3,10 @@
 
 UCAgent plugins are designed for independent delivery of domain capabilities. A single plugin may provide one or more of the following capabilities as needed: Tool, Checker, Skill, Guide_Doc, and workflow. These contributions are all first-level options, independent of one another, and do not require the plugin to provide a complete workflow. Plugins are standard Python distributions: they are automatically discovered via standard entry points after installation, and can also be discovered via explicitly configured search paths during source development. Single-Agent execution imports and activates selected plugins. Global imports discovered plugin declarations to build its catalog, and each Super activates only its selected plugin; UCAgent does not scan or execute arbitrary workspace Python files.
 
+Projects that declare workflows can launch from the CLI as applications. Run
+`ucagent --list-apps` to list them, including projects such as `unittest` and
+`formal`. Applications and other extensions share the plugin registration protocol.
+
 The `ucagent/applications/RTL2Spec/` directory provides a documentation generation plugin; `ucagent/applications/DesignWithPPA/` demonstrates combinations of custom Tools, Checkers, templates, Skills, and workflows.
 
 ## Python imports and public interfaces
@@ -103,7 +107,7 @@ python -m pip install ./ucagent/applications/RTL2Spec
 ucagent --validate-plugin rtl2spec
 ```
 
-Explicitly select `--plugin rtl2spec` and `--plugin-workflow rtl2spec:xiangshan-design-document` at runtime. During source development, you can replace the plugin ID with `--plugin ./ucagent/applications/RTL2Spec`; no prior installation of the plugin is required. The workspace is independent of the plugin implementation; selected workflows automatically locate and copy accompanying guide documents and other resources.
+Explicitly select `--plugin rtl2spec` and `--workflow rtl2spec:xiangshan-design-document` at runtime. During source development, you can replace the plugin ID with `--plugin ./ucagent/applications/RTL2Spec`; no prior installation of the plugin is required. The workspace is independent of the plugin implementation; selected workflows automatically locate and copy accompanying guide documents and other resources.
 
 ### Repository Policy and Plugin-Specific Notes
 
@@ -393,7 +397,7 @@ Testing for such Checkers must simultaneously prove: the source plugin can impor
 
 ## Independent Guide_Doc and Skill
 
-`guide_doc_paths` and `skill_paths` are plugin-level contributions that take effect upon selecting the plugin, without requiring the selection of `--plugin-workflow`. A `Guide_Doc` may declare a single file or directory; `Skill` paths must be collection directories containing at least one valid `SKILL.md`. Each Skill's YAML frontmatter must include a standardized `name` and a non-empty `description`, with `name` matching the directory name. `Guide_Doc` contributions require the final configuration's `guide_doc.enable` to be `true`; disabling the special runtime `Guide_Doc` mode will explicitly reject Doc plugins without copying files to unused locations. Plugin Skills are copied to:
+`guide_doc_paths` and `skill_paths` are plugin-level contributions that take effect upon selecting the plugin, without requiring the selection of `--workflow`. A `Guide_Doc` may declare a single file or directory; `Skill` paths must be collection directories containing at least one valid `SKILL.md`. Each Skill's YAML frontmatter must include a standardized `name` and a non-empty `description`, with `name` matching the directory name. `Guide_Doc` contributions require the final configuration's `guide_doc.enable` to be `true`; disabling the special runtime `Guide_Doc` mode will explicitly reject Doc plugins without copying files to unused locations. Plugin Skills are copied to:
 
 ```text
 <workspace>/.ucagent/skills/ext/<plugin-id>/
@@ -470,11 +474,11 @@ When calling, activate the plugin first, then select the workflow:
 ```bash
 ucagent <workspace> <dut> \
   --plugin design-with-ppa \
-  --plugin-workflow design-with-ppa:unit-design-tdd \
+  --workflow design-with-ppa:unit-design-tdd \
   --config config.yaml
 ```
 
-Both `--plugin-workflow` and `--config` can be used simultaneously. Workflow configuration is an independent baseline layer and does not impersonate user configuration files; the final priority order is: core global, user global, core language default, plugin workflow, workspace settings, explicit `--config`, CLI `--override`. Short workflow names without a specified plugin ID are only allowed if unique within the activated plugin. Runtime metadata separately preserves explicit configuration, plugin and workflow selector, and workflow configuration sources. The same information is also written to `launch_context` in `.ucagent/runtime_config.json`; non-secret final configuration scalars explicitly declared by the plugin are written separately to `plugin_options`, without copying the full configuration or credentials to the runtime snapshot.
+Both `--workflow` and `--config` can be used simultaneously. Workflow configuration is an independent baseline layer and does not impersonate user configuration files; the final priority order is: core global, user global, core language default, plugin workflow, workspace settings, explicit `--config`, CLI `--override`. Short workflow names without a specified plugin ID are only allowed if unique within the activated plugin. Runtime metadata separately preserves explicit configuration, plugin and workflow selector, and workflow configuration sources. The same information is also written to `launch_context` in `.ucagent/runtime_config.json`; non-secret final configuration scalars explicitly declared by the plugin are written separately to `plugin_options`, without copying the full configuration or credentials to the runtime snapshot.
 
 The default workflow is provided by UnitTest at `ucagent/applications/UnitTest` and selected
 by `workflow` in `ucagent/core/locales/zh.yaml`. For separately installed plugins, a selector
@@ -547,7 +551,7 @@ python3 -m venv /tmp/design-with-ppa-verify
 /tmp/design-with-ppa-verify/bin/ucagent --validate-plugin design-with-ppa
 /tmp/design-with-ppa-verify/bin/ucagent <workspace> <dut> \
   --plugin design-with-ppa \
-  --plugin-workflow design-with-ppa:unit-design-tdd
+  --workflow design-with-ppa:unit-design-tdd
 ```
 
 Release checklist:

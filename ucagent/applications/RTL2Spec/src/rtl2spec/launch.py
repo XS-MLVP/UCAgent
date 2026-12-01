@@ -64,7 +64,7 @@ def build_command(config_file: Path) -> list[str]:
     return [
         sys.executable, "-P", "-m", "ucagent", str(workspace), settings.module,
         "--plugin", "rtl2spec",
-        "--plugin-workflow", f"rtl2spec:{workflow}",
+        "--workflow", f"rtl2spec:{workflow}",
         "--config", str(config_file), "--output", settings.output,
         "--no-history", "--mcp-server-no-file-tools",
     ]

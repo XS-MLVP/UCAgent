@@ -101,7 +101,7 @@ class SubprocessSuperLauncher:
             "--internal-super",
             "--backend", profile.backend,
             "--max-subagents", str(profile.max_subagents),
-            "--plugin-workflow", run.workflow_ref,
+            "--workflow", run.workflow_ref,
             "--no-history",
             "--exit-on-completion",
             "--loop",

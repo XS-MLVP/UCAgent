@@ -16,7 +16,7 @@ ACT4_WORKSPACE="$PWD/output/xiangshan-Vector"
 mkdir -p "$ACT4_WORKSPACE"
 ucagent "$ACT4_WORKSPACE" Vector \
   --plugin act4-privileged-suite \
-  --plugin-workflow act4-privileged-suite:xiangshan-v3-handoff \
+  --workflow act4-privileged-suite:xiangshan-v3-handoff \
   --output act4_xiangshan --backend langchain --tui
 ```
 
