@@ -83,6 +83,12 @@ for app in ('unittest', 'toffee-ut'):
                                 env={**os.environ, "PYTHONPATH": str(installed)}, capture_output=True,
                                 text=True, timeout=30)
         assert result.returncode == 0, result.stdout + result.stderr
+        launcher = installed / "ucagent/scripts/uvd/launch_uvd.py"
+        result = subprocess.run([sys.executable, str(launcher), "--help"], cwd=tmp_path,
+                                env={**os.environ, "PYTHONPATH": ""}, capture_output=True,
+                                text=True, timeout=30)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "--meta" in result.stdout
 
 
 @pytest.mark.parametrize("name", ["RTL2Spec", "DesignWithPPA", "ACT4"])

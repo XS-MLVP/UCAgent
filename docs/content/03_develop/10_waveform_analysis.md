@@ -226,7 +226,9 @@ python -m pytest -q tests/test_waveform_xpra_browser.py
 
 `uvd` 后端通过 `usdbaccess` 和 `dap` 读取 `.usdb` 文件。将 `UVD_HOME`和 `UVS_HOME` 设为对应的安装根目录。工具仅按上述顺序在两个安装目录的 `bin` 子目录查找；缺少工具或工具不可用时返回分析错误。
 
-`Type:Real` 变量不参与数字信号分析。此后端没有高级选项，`backend_args` 接受 `{}` 使用默认行为，或接受 `"help"` 查询选项帮助。不支持在浏览器中查看 USDB 波形。
+`Type:Real` 变量不参与数字信号分析。此后端没有高级选项，`backend_args` 接受 `{}` 使用默认行为，或接受 `"help"` 查询选项帮助。
+
+在 Web 界面打开 USDB 链接时，CMD 服务按 `cmd_api.waveform_viewers.usdb` 通过 Xpra 启动 UVD。服务端需要可用的 `uvd`、UVS/UVD 工具及 [Xpra 运行环境](../02_usage/09_web_xpra.md)。启动器读取元数据中的信号和时间窗口，按波形原生刻度恢复视图。需要指定编译后的设计数据库时，可给查看器的 `args` 添加 `--dbdir` 和工作区内的数据库目录。
 
 默认格式优先级已包含 USDB。如需优先分析 USDB，可配置：
 
@@ -644,5 +646,7 @@ extensions:
 新增后端时，测试独立于 wavekit 的注册与分析、查询层级/关联信息、无匹配和无轨迹的元数据调用、四态映射、窗口边界、空轨迹、大整数、扩展省略/按需返回及异常清理。相关回归：
 
 ```bash
-python -m pytest -q tests/test_waveform_backends.py tests/test_waveform_formats.py tests/test_waveform_tool.py
+python -m pytest -q ucagent/applications/UnitTest/tests/test_waveform_backends.py \
+  ucagent/applications/UnitTest/tests/test_waveform_formats.py \
+  ucagent/applications/UnitTest/tests/test_waveform_tool.py tests/test_waveform_routes.py tests/test_launch_uvd.py
 ```

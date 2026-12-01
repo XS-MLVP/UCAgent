@@ -9,15 +9,18 @@ import sys
 import tempfile
 import time
 
+script_package = Path(__file__).resolve().parents[2]
 # Direct execution must import the exact package containing this installed script.
 if __package__ in {None, ""}:
-    script_package = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(script_package.parent))
-    sys.path.insert(0, str(script_package / "applications" / "UnitTest" / "src"))
 
-# _parse_hier produced the names in the metadata; UsdbReader would also run the slow dap query.
-from unit_test.waveform_formats.read_usdb import UsdbRuntimeError, _find_tool, _parse_hier, _run_tool
+from ucagent.core.plugins import load_plugin
 from ucagent.util.waveform_viewer import load_waveform_metadata, resolve_workspace_path
+
+# Load the bundled application through its manifest in both source and wheel layouts.
+load_plugin(str(script_package / "applications" / "UnitTest"), check_dependencies=False)
+# Use the same hierarchy parser as WaveInfo without running the reader's separate dap query.
+from unit_test.waveform_formats.read_usdb import UsdbRuntimeError, _find_tool, _parse_hier, _run_tool
 
 
 def tcl_word(value: str) -> str:
