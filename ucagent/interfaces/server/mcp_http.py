@@ -5,6 +5,8 @@ import secrets
 import threading
 
 import anyio
+from rich.console import Console
+from rich.logging import RichHandler
 from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.util.log import info
 import uvicorn
@@ -111,11 +113,18 @@ class McpHttpServer(uvicorn.Server):
 
 
 def create_verify_mcps(mcp_tools: list, host: str, port: int, logger=None, bearer_token=None):
-    """Build an instance-drained MCP server without replacing global logging."""
+    """Build an instance-drained MCP server while honoring host logging."""
     from mcp.server.mcpserver import MCPServer
 
     converted_tools = [to_mcp_tool(tool) for tool in mcp_tools]
     info(f"create MCP server with tools: {[tool.name for tool in converted_tools]}")
+    # The SDK sets up root logging on construction when the host has no handlers.
+    # Install our default first. basicConfig leaves existing host handlers in place.
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(message)s",
+        handlers=[RichHandler(console=Console(stderr=True), rich_tracebacks=True, show_path=False)],
+    )
     mcp = MCPServer("UCAgent", tools=converted_tools)
     app = mcp.streamable_http_app(host=host)
     if bearer_token is not None:
