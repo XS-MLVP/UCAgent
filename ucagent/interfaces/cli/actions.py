@@ -133,6 +133,25 @@ def do_check() -> None:
     sys.exit(0)
 
 
+def discovery_search_paths(args):
+    """Resolve configured plugin locations for app selection and plugin management."""
+    from ucagent.core.plugins import configured_plugin_search_paths
+    from ucagent.util.config import get_config
+
+    overrides = [
+        item for value in args.override or []
+        for item in (value if isinstance(value, list) else [value])
+    ]
+    with redirect_stdout(io.StringIO()):
+        cfg = get_config(args.config, discovery_overrides(overrides), args.workspace)
+    cfg.update_template({
+        "WORKSPACE": os.path.abspath(args.workspace) if args.workspace else "",
+        "DUT": args.dut or "",
+        "OUT": args.output or "",
+    })
+    return configured_plugin_search_paths(cfg)
+
+
 def run_management_commands(args):
     """Execute a task-free request and report whether startup is finished."""
     # --upgrade: run before workspace/dut validation, then exit
@@ -140,54 +159,28 @@ def run_management_commands(args):
         upgrade(args.upgrade)
         sys.exit(0)
 
-    if args.list_plugins:
-        from ucagent.core.plugins import (
-            available_plugin_names,
-            configured_plugin_search_paths,
-        )
-        from ucagent.util.config import get_config
+    if args.list_apps or args.list_plugins:
+        from ucagent.core.plugins import available_plugin_names, load_plugin
 
-        discovery_cfg = get_config(
-            args.config,
-            discovery_overrides(args.override),
-            args.workspace,
-        )
-        discovery_cfg.update_template(
-            {
-                "WORKSPACE": os.path.abspath(args.workspace) if args.workspace else "",
-                "DUT": args.dut or "",
-                "OUT": args.output or "",
-            }
-        )
-        search_paths = configured_plugin_search_paths(discovery_cfg)
-        for plugin_name in available_plugin_names(search_paths, include_bundled=True):
-            print(plugin_name)
+        search_paths = discovery_search_paths(args)
+        for name in available_plugin_names(search_paths, include_bundled=True):
+            if args.list_apps:
+                try:
+                    loaded = load_plugin(name, search_paths=search_paths, check_dependencies=False)
+                except Exception:
+                    print(f"Cannot inspect {name!r}. Run ucagent --validate-plugin {name} for details.", file=sys.stderr)
+                    continue
+                if not loaded.plugin.workflows:
+                    continue
+            print(name)
         return True
 
     if args.validate_plugin:
         from ucagent.core.plugins import (
-            configured_plugin_search_paths,
             load_plugins,
             plugin_summary,
         )
-        from ucagent.util.config import get_config
-
-        discovery_cfg = get_config(
-            args.config,
-            discovery_overrides(args.override),
-            args.workspace,
-        )
-        discovery_cfg.update_template(
-            {
-                "WORKSPACE": os.path.abspath(args.workspace) if args.workspace else "",
-                "DUT": args.dut or "",
-                "OUT": args.output or "",
-            }
-        )
-        search_paths = configured_plugin_search_paths(discovery_cfg)
-        validated = load_plugins(
-            args.validate_plugin, search_paths=search_paths
-        )
+        validated = load_plugins(args.validate_plugin, search_paths=discovery_search_paths(args))
         print(
             json.dumps(
                 [plugin_summary(plugin) for plugin in validated],

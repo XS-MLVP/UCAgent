@@ -47,7 +47,7 @@ def test_bundled_config_resolves_with_the_real_cli(tmp_path, monkeypatch, profil
     assert args.workspace == str(tmp_path / f"{profile}-spec-workspace")
     assert args.dut == ("GenericBlock" if profile == "generic" else "Sbuffer")
     assert args.plugin == ["rtl2spec"]
-    assert args.plugin_workflow == f"rtl2spec:{profile}-design-document"
+    assert args.workflow == f"rtl2spec:{profile}-design-document"
     assert args.config == str(config_file)
     assert args.output == "outputs"
     assert args.no_history and args.mcp_server_no_file_tools
@@ -203,6 +203,7 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
     """Startup config reaches actual stages and tools without relying on environment defaults."""
     from conftest import RTL
     from ucagent.core.plugins import collect_plugin_resources, load_plugin, resolve_plugin_workflow
+    from ucagent.runtime.host import RuntimeHost
     from ucagent import VerifyAgent
 
     config_file = tmp_path / "rtl2spec.yaml"
@@ -257,7 +258,10 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
         passed, result = stage.do_check(is_complete=True)
         assert passed, result
     finally:
-        agent.exit()
+        host = RuntimeHost(agent)
+        host.start()
+        host.request_shutdown()
+        assert host.wait(5)["instance"] == "closed"
 
 
 def test_readme_example_has_real_configured_ports(tmp_path):
@@ -282,7 +286,7 @@ def test_launch_does_not_import_an_uninstalled_core_from_the_current_directory(t
     command = build_command(config_file)
     result = subprocess.run([*command[:4], "--help"], cwd=tmp_path, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "--plugin-workflow" in result.stdout
+    assert "--workflow" in result.stdout
 
 
 @pytest.mark.parametrize("value", ["true", "false", 0, 1, None, [], {}])

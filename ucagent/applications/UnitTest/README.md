@@ -26,5 +26,5 @@ ucagent <workspace> <dut>
 
 # 显式选择应用与工作流
 ucagent unittest <workspace> <dut>
-ucagent unittest <workspace> <dut> --plugin-workflow incremental
+ucagent unittest <workspace> <dut> --workflow incremental
 ```

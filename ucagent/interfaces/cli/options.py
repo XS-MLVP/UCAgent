@@ -64,7 +64,7 @@ def parse_launch_options(args) -> dict:
     discovery = get_config(args.config, discovery_overrides(args.override), args.workspace)
     role = agent_role(discovery)
     application = getattr(args, "application", None)
-    has_startup_workflow = bool(application or args.plugin_workflow)
+    has_startup_workflow = bool(application or args.workflow)
     if application and (internal_super or args.as_master is not None):
         raise ValueError("An application name selects a task, so use it outside Master and internal Super launches")
     if discovery.get_value("agent_run.role", None) is not None and not internal_super:
@@ -76,7 +76,7 @@ def parse_launch_options(args) -> dict:
         args.workspace = os.getcwd()
     if args.dut is None and role == "global":
         if has_startup_workflow:
-            raise ValueError("A startup application or --plugin-workflow requires a DUT name")
+            raise ValueError("A startup application or --workflow requires a DUT name")
         args.dut = "mission"
     if args.dut is None or (args.workspace is None and temporary_prefix is None):
         argparse.ArgumentParser(prog="ucagent").error("the following arguments are required: workspace, dut")
@@ -296,7 +296,7 @@ def parse_launch_options(args) -> dict:
         enable_context_manage_tools=args.enable_context_manage_tools,
         exit_on_completion=args.exit_on_completion,
         meta=args.meta,
-        plugin_workflow=args.plugin_workflow,
+        plugin_workflow=args.workflow,
     )
     services = tuple(name for name, enabled in (
         ("mcp", args.mcp_server or args.mcp_server_no_file_tools),

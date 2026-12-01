@@ -49,7 +49,7 @@ def test_exec_routing_never_probes_environment(tmp_path, monkeypatch, profile, e
     assert main(["--config", str(target)]) == 0
     assert commands == [build_command(target)]
     command = commands[0]
-    assert command[command.index("--plugin-workflow") + 1] == f"rtl2spec:{profile}-design-document" + ("-fmagent" if enabled else "")
+    assert command[command.index("--workflow") + 1] == f"rtl2spec:{profile}-design-document" + ("-fmagent" if enabled else "")
     assert "--no-history" in command
 
 

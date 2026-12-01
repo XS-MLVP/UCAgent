@@ -1099,6 +1099,30 @@ def test_cli_discovers_plugin_id_from_configured_collection(
         run()
     assert "sample-plugin" in capsys.readouterr().out.splitlines()
 
+    app_project = collection / "SampleApp"
+    _write_local_plugin(app_project, plugin_name="sample-app", package_name="sample_app")
+    provider = app_project / "src/sample_app/provider.py"
+    provider.with_name("analyze.yaml").write_text("stage: []\n")
+    provider.write_text(provider.read_text().replace(
+        "Plugin, PluginContext", "Plugin, PluginContext, PluginWorkflow"
+    ).replace(
+        "tool_factories=(create_tools,),",
+        'workflows=(PluginWorkflow("analyze", root / "analyze.yaml"),),',
+    ))
+    run(["--config", str(config), "--list-apps"])
+    applications = capsys.readouterr().out.splitlines()
+    assert "sample-app" in applications
+    assert "sample-plugin" not in applications
+
+    from ucagent.interfaces.cli.arguments import get_args
+
+    args = get_args(["sample-app", str(tmp_path), "DUT", "--config", str(config), "--workflow", "analyze"])
+    assert args.application == "sample-app" and args.workflow == "analyze"
+    args = get_args(["sample-app", str(tmp_path), "DUT", "--plugin", str(app_project)])
+    assert args.application == "sample-app"
+    args = get_args(["sample-plugin", "DUT", "--config", str(config)])
+    assert args.application is None and args.workspace == "sample-plugin"
+
     with mock.patch(
         "sys.argv",
         [
@@ -1182,7 +1206,7 @@ def test_plugin_workflow_keeps_declared_skills_optional_when_disabled(
             "dut",
             "--plugin",
             str(project),
-            "--plugin-workflow",
+            "--workflow",
             "sample-plugin:analyze",
             "--no-use-skill",
             "--override",

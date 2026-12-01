@@ -68,14 +68,26 @@
     "required": false,
     "hidden": false
   },
-  "plugin_workflow": {
+  "workflow": {
     "options": [
-      "--plugin-workflow"
+      "--workflow"
     ],
     "default": null,
     "const": null,
     "nargs": null,
     "type": "str",
+    "choices": null,
+    "required": false,
+    "hidden": false
+  },
+  "list_apps": {
+    "options": [
+      "--list-apps"
+    ],
+    "default": false,
+    "const": true,
+    "nargs": 0,
+    "type": null,
     "choices": null,
     "required": false,
     "hidden": false

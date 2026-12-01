@@ -982,7 +982,7 @@ stem/XLEN、日志标记、signature 区间和受保护对象快照。05/06 已�
 ```bash
 ucagent /absolute/path/to/workspace H \
   --plugin act4-privileged-suite \
-  --plugin-workflow act4-privileged-suite:privileged-suite-generation \
+  --workflow act4-privileged-suite:privileged-suite-generation \
   --output act4_assets --mcp-server-no-file-tools --gen-instruct-file AGENTS.md --tui
 ```
 

@@ -38,3 +38,11 @@ def test_web_preset_resolves_to_real_plugin_workflow(tmp_path, name, selector, m
     plugin = load_plugin(request["plugin"][0], check_dependencies=False)
     owner, workflow = resolve_plugin_workflow([plugin], selector)
     assert owner is plugin and workflow.config_file.is_file()
+
+
+def test_launch_rejects_obsolete_workflow_key(tmp_path):
+    """A stale request must fail before it can launch the default workflow."""
+    settings = Path(__file__).resolve().parents[1] / "ucagent/setting.yaml"
+    server = MasterApiServer(workspace=str(tmp_path), cfg=Config(load_yaml_with_env_vars(str(settings))).freeze())
+    with pytest.raises(ValueError, match="'workflow' field"):
+        server._normalized_launch_request({"plugin_workflow": "unittest:vibe"})

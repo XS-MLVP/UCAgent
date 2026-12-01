@@ -1227,7 +1227,7 @@ class RoutesMixin:
                             defaults["config"] = cfg_value
                     options.append({
                         "name": name_str,
-                        "value": str(defaults.get("plugin_workflow") or cfg_value or name_str),
+                        "value": str(defaults.get("workflow") or cfg_value or name_str),
                         "source": "predefined",
                         "defaults": defaults,
                         "preset_name": name_str,

@@ -1,5 +1,5 @@
 # Interactive: ucagent ./workspace --config docs/examples/multi-agent.yaml
-# Direct task: ucagent ./workspace Adder --config docs/examples/multi-agent.yaml --plugin-workflow unittest:unittest
+# Direct task: ucagent unittest ./workspace Adder --config docs/examples/multi-agent.yaml
 # Configure model credentials separately.
 backend: {key_name: opencode}  # Global
 runtime_options: {agent_mode: multi}

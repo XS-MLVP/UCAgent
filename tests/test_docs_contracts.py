@@ -25,17 +25,18 @@ STARTUP_PAGES = (
 
 
 @pytest.mark.parametrize("locale", ("", ".en"))
-def test_documented_default_workflow_matches_locale_and_workflow_defaults(locale):
-    """Authoritative architecture and lifecycle pages follow the actual default selector."""
+def test_documented_default_and_toffeeut_workflows_match_configuration(locale):
+    """Keep the default UnitTest application and the explicit ToffeeUT example distinct."""
     selector = load_yaml_with_env_vars(str(ROOT / "ucagent/core/locales/zh.yaml"))["workflow"]
-    workflow = load_yaml_with_env_vars(str(ROOT / selector))
-    assert selector == "ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml"
-    assert len(workflow["stage"]) == 21 and workflow["output"] == "ut_project"
-    assert workflow["runtime_options"]["ut_line_coverage"] is True
-    for page in ("01_start/05_architecture", "03_develop/03_workflow"):
-        text = (CONTENT / f"{page}{locale}.md").read_text(encoding="utf-8")
-        assert selector in text and "toffee-ut:ut" in text and "ut_project" in text
+    assert selector == "ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml"
+    assert load_yaml_with_env_vars(str(ROOT / selector))["output"] == "unit_test"
+    architecture = (CONTENT / f"01_start/05_architecture{locale}.md").read_text(encoding="utf-8")
+    assert selector in architecture and "unit_test" in architecture and "ucagent toffee-ut" in architecture
+    toffeeut = load_yaml_with_env_vars(str(ROOT / "ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml"))
+    assert len(toffeeut["stage"]) == 21 and toffeeut["output"] == "ut_project"
+    assert toffeeut["runtime_options"]["ut_line_coverage"] is True
     text = (CONTENT / f"03_develop/03_workflow{locale}.md").read_text(encoding="utf-8")
+    assert "unittest:unittest" in text and "ucagent toffee-ut" in text
     assert "runtime_options.ut_line_coverage=true" in text
     assert "NEED_REF_MODEL=true" not in text
 

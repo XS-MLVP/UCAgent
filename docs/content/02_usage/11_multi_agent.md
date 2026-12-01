@@ -11,7 +11,7 @@ ucagent --agent-mode multi --backend codex --config ./config.yaml
 
 # 命令行指定模块和工作流，启动 Global 后自动创建 Super
 ucagent ./examples/Adder Adder --agent-mode multi --backend codex \
-  --plugin-workflow unittest:unittest --max-subagents 2 --config ./config.yaml
+  --workflow unittest:unittest --max-subagents 2 --config ./config.yaml
 
 # 准备 Adder 工作区并执行同一条三层链路
 make test_multi_Adder BACKEND=langchain MAX_SUBAGENTS=2
@@ -24,7 +24,7 @@ make multi_unit MULTI_WORKSPACE=examples/Adder MULTI_DUT=Adder MULTI_BACKEND=cod
 
 无初始任务时只有 Global，默认进入 TUI，不调用模型、不创建 Super/Sub。`--human` 选择 Console。`--loop-msg "任务"` 提供一次初始自然语言输入；没有指定工作流的 `--loop` 提交一次验证当前 DUT 的请求。
 
-同时给出 DUT 和 `--plugin-workflow` 时，Global 自动按指定工作流创建任务，不再等待输入，也不让模型重新选择工作流。此时 `--loop-msg` 是该任务的补充要求。任务结束后默认继续接收指令；加 `--exit-on-completion` 则在子任务完成、结果验收及 Global 最终回复后退出，失败返回非零退出码。
+同时给出 DUT 和 `--workflow` 时，Global 自动按指定工作流创建任务，不再等待输入，也不让模型重新选择工作流。此时 `--loop-msg` 是该任务的补充要求。任务结束后默认继续接收指令；加 `--exit-on-completion` 则在子任务完成、结果验收及 Global 最终回复后退出，失败返回非零退出码。
 
 `--plugin` 扩展 Global 的工作流目录，不在 Global 上激活业务工具、模板或阶段。启动时自动发现已安装插件、仓库插件和配置搜索路径内的插件；每个 Super 只加载所选工作流所属插件。`global_agent.allowed_workflows` 可进一步限制目录；显式任务不得超出限制。
 

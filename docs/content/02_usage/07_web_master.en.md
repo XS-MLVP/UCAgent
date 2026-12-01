@@ -115,10 +115,10 @@ Recommendations:
 4. Select the DUT name, module, and Picker simulator, then execute compilation
 5. Check the command preview and launch the hosted task
 
-Built-in presets use `plugin` / `plugin_workflow`: UT selects `toffee-ut:ut`, Formal
+Built-in presets use `plugin` / `workflow`: UT selects `toffee-ut:ut`, Formal
 selects `formal:formal`, Vibe selects `unittest:vibe`, and Increment selects
 `unittest:incremental`. They select independent baselines through `--plugin` and
-`--plugin-workflow`, not workflow identifiers passed as `--config` files. Separately
+`--workflow`, not workflow identifiers passed as `--config` files. Separately
 selected YAML remains a user configuration override. Leave output blank to use the
 workflow default. Formal requires its plugin; Vibe/Increment require the legacy UnitTest
 environment. Preset selection does not install or mix these dependencies.

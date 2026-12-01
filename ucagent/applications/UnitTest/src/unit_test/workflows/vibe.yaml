@@ -1,6 +1,6 @@
 
 # Vibe 通用协作工作流配置（任务工作流层，属 ucagent/applications/UnitTest 插件）。
-# 与 unittest.yaml 同插件共存：显式选择本工作流（--plugin-workflow unittest:vibe）
+# 与 unittest.yaml 同插件共存：显式选择本工作流（--workflow unittest:vibe）
 # 或将框架层 workflow 指针指向本文件时，整体替换默认工作流、不叠加 unittest.yaml；
 # 本文件按自足基线原则自带工具与运行时声明。mission 是轻量通用助手人设，作为
 # 领域层追加到框架层 mission 之后（框架层的阶段推进/技能体系说明继续生效）。

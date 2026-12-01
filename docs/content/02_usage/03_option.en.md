@@ -8,10 +8,10 @@ The usage of UCAgent is:
 ```bash
 ucagent [application] <workspace> <dut_name> [options]
 ucagent attach <session_dir> --agent <agent_id>
-ucagent prepare-workspace --help
+ucagent prepare-workspace --app <id_or_path> --workflow <name> --source <dir> --workspace <dir> --dut <name>
 ```
 
-Use the ID of a bundled or installed plugin as the application name, such as `unittest`, `toffee-ut`, or `formal`. A direct task defaults to `unittest:unittest` when no application or workflow is selected. An explicit application selects its namesake workflow or the first declared workflow if none has that name. Use `ucagent unittest ./workspace Adder --plugin-workflow vibe` to select a different workflow. For a workspace named after an app or subcommand, use `./unittest` or `ucagent -- unittest Adder`.
+Run `ucagent --list-apps` to see application IDs such as `unittest`, `toffee-ut`, or `formal`. A direct task defaults to `unittest:unittest` when no application or workflow is selected. An explicit application selects its namesake workflow or the first declared workflow if none has that name. Use `ucagent unittest ./workspace Adder --workflow vibe` to select a different workflow. For a workspace named after an app or subcommand, use `./unittest` or `ucagent -- unittest Adder`.
 
 ## Input and Output
 
@@ -46,7 +46,7 @@ Use the ID of a bundled or installed plugin as the application name, such as `un
 | --- | --- | --- | --- | --- |
 | --config | | path | None | Path to the configuration file, e.g., `--config config.yaml` |
 | --plugin | | name/path (repeatable) | [] | Activate installed plugin ID or local plugin project path |
-| --plugin-workflow | | [plugin:]workflow | None | Select a workflow declared by a plugin; can be used with `--config` |
+| --workflow | | [app:]workflow | None | Select an application's workflow. A qualified ID also selects the application, for example `unittest:vibe` |
 | --override | | A.B.C=VALUE[,X.Y=VAL2,...] | None | Override configuration using dot-path notation, can be used repeatedly; values are parsed as Python literals, booleans should be written as `True/False`, unparsed values are treated as strings |
 
 ### Execution and models
@@ -152,7 +152,8 @@ The ToDo tool is used to record plans and does not replace stage verification. S
 
 | Option | Short | Value/Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| --list-plugins | | flag | No | List plugins discoverable via entry points and `plugin.search_paths` then exit |
+| --list-apps | | flag | No | List applications that declare workflows, then exit |
+| --list-plugins | | flag | No | List discoverable plugins, then exit |
 | --validate-plugin | | name/path (repeatable) | [] | Validate plugin manifest, compatibility, dependencies, commands, and resources then exit |
 | --emulate-config | | flag | No | Traverse configured stages and run their checks |
 | --version     |      | flag        |        | Prints the version and exits                                          |

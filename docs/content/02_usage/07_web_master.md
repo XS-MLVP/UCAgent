@@ -110,9 +110,9 @@ ucagent ./output Adder --master 127.0.0.1:8800
 4. 选择 DUT 名称、模块与 Picker 仿真器后执行编译
 5. 检查命令预览并启动托管任务
 
-内置选择项使用 `plugin` / `plugin_workflow`：UT 为 `toffee-ut:ut`，Formal 为
+内置选择项使用 `plugin` / `workflow`：UT 为 `toffee-ut:ut`，Formal 为
 `formal:formal`，Vibe 为 `unittest:vibe`，Increment 为 `unittest:incremental`。
-它们通过 `--plugin` 和 `--plugin-workflow` 选择独立基线，不把工作流标识当作 `--config` 文件。
+它们通过 `--plugin` 和 `--workflow` 选择独立基线，不把工作流标识当作 `--config` 文件。
 另选 YAML 仍作为用户配置；产物目录留空时采用工作流默认值。Formal 需安装对应插件，
 Vibe/Increment 需旧版 UnitTest 环境，选择预设不会自动安装或混合依赖。
 

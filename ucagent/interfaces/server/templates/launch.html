@@ -1277,7 +1277,7 @@ function buildBatchCommandPreview() {
   const output = document.getElementById('output').value.trim();
   if (output) args.push('--output', output);
   for (const plugin of dynamicOptions.plugin || []) args.push('--plugin', plugin);
-  if (dynamicOptions.plugin_workflow) args.push('--plugin-workflow', dynamicOptions.plugin_workflow);
+  if (dynamicOptions.workflow) args.push('--workflow', dynamicOptions.workflow);
   if (useZipWorkspace && workspaceBase) args.push('--workspace-base', workspaceBase);
   if (dynamicOptions.stream_output) args.push('-s');
   if (dynamicOptions.human) args.push('-hm');
@@ -3352,7 +3352,7 @@ function configPresetToOption(name, preset) {
     }
     return {
       name: optionName,
-      value: String(defaults.plugin_workflow || cfgValue || optionName),
+      value: String(defaults.workflow || cfgValue || optionName),
       source: 'predefined',
       defaults,
       presetName: optionName,
@@ -3381,7 +3381,7 @@ function normalizeConfigOptionFromApi(item) {
   const name = String(item.name ?? item.value ?? '').trim();
   if (source === 'predefined') {
     if (isPlainObject(item.defaults)) {
-      const cfgValue = item.defaults.plugin_workflow
+      const cfgValue = item.defaults.workflow
         ? (item.defaults.config ?? item.defaults.cfg ?? '')
         : (item.value ?? item.cfg ?? item.config ?? item.defaults.config ?? item.defaults.cfg ?? '');
       const defaults = { ...item.defaults };
@@ -3391,7 +3391,7 @@ function normalizeConfigOptionFromApi(item) {
       }
       return {
         name,
-        value: String(defaults.plugin_workflow || cfgValue || name),
+        value: String(defaults.workflow || cfgValue || name),
         source,
         defaults,
         presetName: String(item.preset_name || item.presetName || name),
@@ -3419,7 +3419,7 @@ function getSelectedConfigOption() {
 function selectedConfigFile() {
   const value = document.getElementById('config-path').value.trim();
   const option = getSelectedConfigOption() || state.configOptions.find((item) => item.value === value);
-  return option?.defaults?.plugin_workflow ? String(option.defaults.config || '') : value;
+  return option?.defaults?.workflow ? String(option.defaults.config || '') : value;
 }
 
 function getRelaunchRecordedConfig() {
@@ -3505,7 +3505,7 @@ function mergeLaunchConfigForConfigOption(option) {
   const base = { ...(state.launchBaseConfig || {}) };
   const defaults = isPlainObject(option?.defaults) ? { ...option.defaults } : {};
   const merged = { ...base, ...defaults };
-  if (option?.value && !defaults.plugin_workflow) {
+  if (option?.value && !defaults.workflow) {
     merged.config = option.value;
   }
   return merged;
@@ -3521,7 +3521,7 @@ function applySelectedConfigDefaults(options = {}) {
   state.selectedConfigPresetName = selectedOption?.presetName || '';
   if (!selectedOption && select?.value) {
     effectiveConfig.config = select.value;
-  } else if (select?.value && !selectedOption?.defaults?.plugin_workflow) {
+  } else if (select?.value && !selectedOption?.defaults?.workflow) {
     effectiveConfig.config = select.value;
   }
   state.launchConfig = effectiveConfig;

@@ -49,7 +49,7 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     """Preserve explicit task constraints while launching a non-recursive Super."""
     example = yaml.safe_load((ROOT / "docs/examples/multi-agent.yaml").read_text())
     launch = request(tmp_path, "Adder",
-                     "--plugin-workflow", "unittest:unittest", "--max-subagents", "3",
+                     "--workflow", "unittest:unittest", "--max-subagents", "3",
                      "--loop-msg", "Keep exact instruction", "--output", "verification",
                      "--override", "multi_agent.limits.worker_tool_calls=17", "--no-use-skill",
                      config=example)
@@ -101,7 +101,7 @@ def test_explicit_profile_backend_and_worker_limit(tmp_path, flags, configured, 
 
 
 @pytest.mark.parametrize("flags,error", [
-    (["--agent-mode", "multi", "--plugin-workflow", "unittest:unittest"], "DUT name"),
+    (["--agent-mode", "multi", "--workflow", "unittest:unittest"], "DUT name"),
     (["DUT", "--agent-mode", "single", "--max-subagents", "2"], "delegated execution"),
     (["--agent-mode", "multi", "--max-subagents", "129"], "0..128"),
     (["DUT", "--internal-super"], "agent_run.id"),
@@ -135,7 +135,7 @@ def test_replaced_mode_fields_are_rejected(tmp_path, key, value):
 @pytest.mark.parametrize("allowed", ["unittest:unittest", ["unittest:incremental"]])
 def test_startup_workflow_obeys_catalog_policy(tmp_path, allowed):
     """Reject malformed policy and exact startup tasks outside the allowed catalog."""
-    launch = request(tmp_path, "Adder", "--agent-mode", "multi", "--plugin-workflow", "unittest:unittest",
+    launch = request(tmp_path, "Adder", "--agent-mode", "multi", "--workflow", "unittest:unittest",
                      config={"global_agent": {"allowed_workflows": allowed}})
     with pytest.raises(ValueError, match="global_agent.allowed_workflows"):
         prepare_launch(launch)
@@ -193,7 +193,7 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_subag
     workspace, plugin, config = process_fixture
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
         "--plugin", str(plugin), "--config", str(config), "--override", 'global_agent.allowed_workflows=["multi-evidence:verify"]', "--exit-on-completion", "--no-embed-tools", "--no-history"]
-    command += ["--plugin-workflow", "multi-evidence:verify"] if direct else ["--loop-msg", "Verify DUT using the evidence workflow"]
+    command += ["--workflow", "multi-evidence:verify"] if direct else ["--loop-msg", "Verify DUT using the evidence workflow"]
     if max_subagents == 0:
         command.extend(["--max-subagents", "0", "--override", "backend.fixture_multi.args.extra_args=--solo-fixture"])
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
@@ -303,7 +303,7 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
     cfg["backend"]["fixture_multi"]["args"]["argv"].append("--pause-fixture")
     config.write_text(yaml.safe_dump(cfg))
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
-               "--plugin", str(plugin), "--plugin-workflow", "multi-evidence:verify", "--config", str(config),
+               "--plugin", str(plugin), "--workflow", "multi-evidence:verify", "--config", str(config),
                "--exit-on-completion", "--no-history"]
     log = workspace / "process-test.log"
     with log.open("w") as output:

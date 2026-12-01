@@ -19,7 +19,7 @@
 
 | 配置项 | 原版 | ToffeeUT 当前 |
 |---|---|---|
-| 入口 | `--plugin-workflow bug_review:analysis` | `--plugin-workflow toffee-ut:bug_review --output review` |
+| 入口 | `--workflow bug_review:analysis` | `--workflow toffee-ut:bug_review --output review` |
 | 选择内容 | `runtime_options.bug_review_waveform_enabled: false`；`runtime_options.bug_review_full_regression_enabled: false`。控制调查深度和复跑范围。 | `prepare-review --review-mode reproduce\|fix`，默认 `reproduce`。模式写进签名 `review-plan.json`，控制能否修改和重建。`runtime_options.ut_review_session: true` 用来选择工具集，不是 fix 开关。 |
 | 执行工具 | `RunTestCases`、记录/裁决工具及按配置开放的波形工具；可选 `claim-review`、`targeted-review` Skills。 | 暴露 `ReviewCase`；`manager_tools: []`。Review 工具自己约束构建/复跑，通用 `RunToffee`、`BuildToffeeDUT` 不作为本会话的直接入口。 |
 | 文件权限 | 普通文件写入口为 `{OUT}/notes.md`；正式记录和报告由专用工具产生。 | 复现时只允许写 `<CASE>/reproduce.md`；`fix` 额外允许写 `<CASE>/fix.md` 和 `candidate/` 中签名计划列明的 RTL 文件。测试、模型和原构建保持不变。 |

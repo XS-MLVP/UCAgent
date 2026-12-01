@@ -21,7 +21,7 @@ git -C "$ACT4_WORKSPACE/riscv-arch-test" submodule update --init --recursive
 git clone https://github.com/riscv/riscv-isa-manual.git "$ACT4_WORKSPACE/riscv-isa-manual"
 ucagent "$ACT4_WORKSPACE" Sstc \
   --plugin act4-privileged-suite \
-  --plugin-workflow act4-privileged-suite:extension-review \
+  --workflow act4-privileged-suite:extension-review \
   --output act4_review --backend langchain --tui
 ```
 
@@ -32,7 +32,7 @@ ucagent "$ACT4_WORKSPACE" Sstc \
 ACT4_REVIEW_ROOT=local-assets/Sstc \
 ucagent "$ACT4_WORKSPACE" Sstc \
   --plugin act4-privileged-suite \
-  --plugin-workflow act4-privileged-suite:extension-review \
+  --workflow act4-privileged-suite:extension-review \
   --output local_review --backend langchain --tui
 ```
 

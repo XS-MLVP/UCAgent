@@ -1129,7 +1129,7 @@ def load_pointer_workflow_plugin(
     The default launch loads no explicit plugins, but the pointer workflow
     config may live inside a local plugin project (ucagent/applications/<name>/...); load
     that project so the workflow's template, skill, and guide-doc resources
-    become available exactly as on the explicit --plugin-workflow path. A
+    become available exactly as on the explicit --workflow path. A
     pointer file inside a pip-installed plugin package (no local manifest)
     activates the installed entry-point plugin that owns it. Returns the
     (plugin, workflow) pair matching the pointer file.

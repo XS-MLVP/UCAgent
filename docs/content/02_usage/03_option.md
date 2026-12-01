@@ -8,10 +8,10 @@ UCAgent 的使用方式为：
 ```bash
 ucagent [application] <workspace> <dut_name> [options]
 ucagent attach <session_dir> --agent <agent_id>
-ucagent prepare-workspace --help
+ucagent prepare-workspace --app <id_or_path> --workflow <name> --source <dir> --workspace <dir> --dut <name>
 ```
 
-应用名使用内置或已安装插件的 ID，例如 `unittest`、`toffee-ut` 和 `formal`。普通任务省略应用名与工作流选择时默认使用 `unittest:unittest`。指定应用后，默认选用同名工作流，应用中无同名工作流时选用首个声明的工作流。可用 `ucagent unittest ./workspace Adder --plugin-workflow vibe` 选择其他工作流。遇到与应用名或子命令同名的工作目录时，可写 `./unittest` 或 `ucagent -- unittest Adder`。
+使用 `ucagent --list-apps` 查看应用 ID，例如 `unittest`、`toffee-ut` 和 `formal`。普通任务省略应用名与工作流选择时默认使用 `unittest:unittest`。指定应用后，默认选用同名工作流，其次是应用声明的首个工作流。可用 `ucagent unittest ./workspace Adder --workflow vibe` 选择其他工作流。遇到与应用名或子命令同名的工作目录时，可写 `./unittest` 或 `ucagent -- unittest Adder`。
 
 ## 输入与输出
 
@@ -46,7 +46,7 @@ ucagent prepare-workspace --help
 | --- | --- | --- | --- | --- |
 | --config                |      | path                       | 无         | 配置文件路径，如 `--config config.yaml`                         |
 | --plugin                |      | name/path（可多次）        | []         | 激活已安装插件 ID 或本地插件项目路径                            |
-| --plugin-workflow       |      | [plugin:]workflow          | 无         | 选择插件声明的工作流；可与 `--config` 同时使用      |
+| --workflow              |      | [app:]workflow             | 无         | 选择应用声明的工作流。完整标识会同时选中应用，例如 `unittest:vibe` |
 | --override              |      | A.B.C=VALUE[,X.Y=VAL2,...] | 无         | 以点号路径覆盖配置，可重复使用；值按 Python 字面量解析，布尔值写 `True/False`，未解析的值作为字符串 |
 
 ### 执行与模型
@@ -152,7 +152,8 @@ ToDo 工具用于记录计划，不替代阶段验收。步骤索引从 1 开始
 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| --list-plugins          |      | flag                       | 否         | 列出 entry point 和 `plugin.search_paths` 可发现的插件后退出    |
+| --list-apps             |      | flag                       | 否         | 列出声明了工作流的应用后退出 |
+| --list-plugins          |      | flag                       | 否         | 列出可发现的插件后退出 |
 | --validate-plugin       |      | name/path（可多次）        | []         | 校验插件清单、兼容性、依赖、命令和资源后退出                    |
 | --emulate-config        |      | flag                       | 否         | 遍历配置中的阶段并执行检查                                |
 | --version     |      | flag        |        | 输出版本并退出                                          |

@@ -198,7 +198,7 @@ def test_grouped_help_covers_public_options_and_hides_internal_transport():
     groups = {group.title: group for group in parser._action_groups}
     expected = {
         "Task and workspace": {"workspace", "dut", "workspace_base", "output"},
-        "Configuration and workflows": {"config", "override", "plugin", "plugin_workflow"},
+        "Configuration and workflows": {"config", "override", "plugin", "workflow"},
             "Execution and models": {"agent_mode", "max_subagents", "backend", "loop", "loop_msg", "interaction_mode", "icmd", "exit_on_completion", "seed", "sys_tips"},
         "Interface and display": {"human", "tui", "stream_output", "web_console", "web_terminal"},
         "Stages and history": {"force_stage_index", "skip", "unskip", "ref", "no_history"},
@@ -207,7 +207,7 @@ def test_grouped_help_covers_public_options_and_hides_internal_transport():
         "MCP and HTTP services": {"mcp_server", "mcp_server_no_file_tools", "mcp_server_host", "mcp_server_port", "export_cmd_api"},
         "Master management and connections": {"as_master", "as_master_key", "as_master_password", "as_master_persist", "master", "client_id"},
         "Logs and recording": {"log", "log_file", "msg_file"},
-        "Checks and management": {"version", "check", "upgrade", "list_plugins", "validate_plugin", "emulate_config", "hook_message"},
+        "Checks and management": {"version", "check", "upgrade", "list_apps", "list_plugins", "validate_plugin", "emulate_config", "hook_message"},
     }
     for title, names in expected.items():
         assert {action.dest for action in groups[title]._group_actions} == names
@@ -228,7 +228,8 @@ def test_parser_accepts_explicit_vector_without_reading_process_argv():
     ([], [], "unittest:unittest"),
     (["UnitTest"], [], "unittest:unittest"),
     (["unittest"], ["--plugin", "unittest"], "unittest:unittest"),
-    (["unittest"], ["--plugin-workflow", "vibe"], "unittest:vibe"),
+    (["unittest"], ["--workflow", "vibe"], "unittest:vibe"),
+    ([], ["--workflow", "unittest:vibe"], "unittest:vibe"),
     (["toffee-ut"], [], "toffee-ut:ut"),
 ])
 def test_application_prefix_selects_workflow(tmp_path, prefix, selection, workflow):
@@ -273,7 +274,7 @@ def test_attach_subcommand_dispatches_parsed_values():
 
 @pytest.mark.parametrize(("arguments", "required_option"), [
     (["attach", "session"], "--agent"),
-    (["prepare-workspace", "--plugin", "unittest"], "--workflow"),
+    (["prepare-workspace", "--app", "unittest"], "--workflow"),
 ])
 def test_subcommands_reject_missing_required_options(arguments, required_option, capsys):
     with pytest.raises(SystemExit) as error:
