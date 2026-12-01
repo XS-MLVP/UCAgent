@@ -226,7 +226,9 @@ python -m pytest -q tests/test_waveform_xpra_browser.py
 
 The `uvd` backend reads `.usdb` files using `usdbaccess` and `dap`. Set `UVD_HOME` and `UVS_HOME` to their respective installation roots. Tools are located only in the `bin` directories under those roots, in that order. Missing or unusable tools produce an analysis error.
 
-`Type:Real` variables are excluded from digital analysis. This backend has no advanced options; `backend_args` accepts `{}` for defaults or `"help"` for option help. USDB browser viewing is not supported.
+`Type:Real` variables are excluded from digital analysis. This backend has no advanced options. `backend_args` accepts `{}` for defaults or `"help"` for option help.
+
+Opening a USDB waveform link in the web interface starts UVD through Xpra using `cmd_api.waveform_viewers.usdb`. The CMD server environment needs a working `uvd`, the UVS/UVD tools, and the [Xpra prerequisites](../02_usage/09_web_xpra.md). The launcher restores the signals and native-tick time window from the metadata. To select a specific compiled design database, add `--dbdir` and a workspace-contained database directory to the viewer's `args`.
 
 USDB is included in the default format priority. To prioritize it ahead of other formats:
 
@@ -644,5 +646,7 @@ Explicitly returned contents from all groups are stored with the tool call's sig
 When adding a backend, test registration and analysis without wavekit, query hierarchy/relationships, unmatched queries and metadata without traces, four-state mapping, window boundaries, empty traces, large integers, omitted/optional extension output, and cleanup after exceptions. Relevant regressions:
 
 ```bash
-python -m pytest -q tests/test_waveform_backends.py tests/test_waveform_formats.py tests/test_waveform_tool.py
+python -m pytest -q ucagent/applications/UnitTest/tests/test_waveform_backends.py \
+  ucagent/applications/UnitTest/tests/test_waveform_formats.py \
+  ucagent/applications/UnitTest/tests/test_waveform_tool.py tests/test_waveform_routes.py tests/test_launch_uvd.py
 ```
