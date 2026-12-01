@@ -296,7 +296,24 @@ generation_result:
 ```
 
 `validation_complete` 仅表示本次贡献范围已通过验证，不代表未选配置或可选 coverage 已验证。
+逐个选定 Sail 配置引用 `native-validation/receipt.json` 的 `coverage_<序号>`，并链接其读回日志。在 Coverage scope 中写出本次新增或修复覆盖点的命中数/总数、配置差异和剩余缺口；`passed` 表示数据库可读，不代表 100% 命中。工具对不可用时将对应 `coverage_<序号>` 列入 `limitations`，保留 `coverage_unavailable` 原因，不能宣称已测量。
 若原生收据标记 CTP 为 `baseline_limited`，较窄的套件表格 HTML/PDF 已通过，整书仍失败；在 `limitations` 中保留 `ctp`，并原样保留收据的 `source_limitations`。不得修改冻结规则来消除此限制。
 source_limitations 保留输入收据的来源边界，包括发布版本与原文独立、非文本规则需核对图表等。
-有不可用步骤时为 false，并在 limitations 中列其真实步骤名，同时在人类摘要中说明原因和
+必需步骤失败时为 false，并在 limitations 中列其真实步骤名，同时在人类摘要中说明原因和
 恢复办法。特权报告还保留其 validation state 与专用章节，不能用此汇总代替签名或范围验收。
+
+在 `final.md` 的摘要后为以下四段各保留一对独占行的标记。普通 `Check` 从已验证的收据填入内容。先完成报告正文与这些段落，再记录最终文件哈希。
+
+```markdown
+<!-- ACT4 checklist -->
+<!-- /ACT4 checklist -->
+
+<!-- ACT4 policies -->
+<!-- /ACT4 policies -->
+
+<!-- ACT4 scope_completion -->
+<!-- /ACT4 scope_completion -->
+
+<!-- ACT4 generation_result -->
+<!-- /ACT4 generation_result -->
+```

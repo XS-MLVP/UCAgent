@@ -12,6 +12,11 @@ import yaml
 
 from ucagent_act4.generation_assets import contribution_path_allowed, plan_records, validate_native_assets
 from ucagent_act4.checkers import act4_native_validation_checker as validation
+from ucagent_act4.checkers.act4_review_checker import digest, tree_state
+from ucagent_act4.checkers.act4_generation_run_checker import ACT4GenerationRunChecker
+from ucagent_act4.generation_run import git_source_files
+from ucagent_act4.run_config import resolve_run_config
+from ucagent.util.functions import chmode_ro_by_pattern, chmode_rw
 from ucagent_act4.checkers.act4_native_assets_checker import ACT4NativeAssetsChecker
 from ucagent_act4.checkers.act4_asset_consistency import parse_canonical_sheet
 from ucagent_act4.xiangshan_bundle import execute as execute_command
@@ -212,7 +217,7 @@ def runner(assets, monkeypatch):
     head = subprocess.check_output(["git", "-C", str(assets.root), "rev-parse", "HEAD"], text=True).strip()
     manifest = {"baseline": {"git_head": head}, "contribution_set": ["riscv-arch-test/" + name for name in result["required_sources"]]}
     manifest_path = write(assets.workspace, "out/manifest.yaml", yaml.safe_dump(manifest))
-    write(assets.workspace, "out/environment/receipt.json", "{}\n")
+    write(assets.workspace, "out/environment/receipt.json", '{"tools": {}}\n')
     captured = {"suite": "Example", "kind": assets.kind, "act4": {"path": str(assets.root), "head": head},
                 "limitations": ["Published rule text and pinned manual are separate snapshots; compare semantics before implementation."]}
     monkeypatch.setattr(validation, "read_generation_inputs", lambda directory, get_value: captured)
@@ -316,6 +321,30 @@ def test_aborted_native_attempt_withdraws_previous_receipt(runner, monkeypatch):
     assert not runner.checker.do_check(is_complete=True)[0]
 
 
+def test_repeated_isolation_permission_failure_has_stable_identity(runner, monkeypatch):
+    """Random checkout names must not reset the stalled-round budget."""
+    attempts = iter(['act4-native-111', 'act4-native-222'])
+
+    def denied(*args, **kwargs):
+        """Simulate an inaccessible native asset in successive isolated checkouts."""
+        raise PermissionError(13, 'Permission denied', f'/tmp/{next(attempts)}/checkout/plan.yaml')
+
+    monkeypatch.setattr(validation, 'replace_snapshot_file', denied)
+    results = [runner.checker.do_check(action='validate') for _ in range(2)]
+    assert all(not passed and failure['progress_requires_check'] for passed, failure in results)
+    assert results[0][1]['location'] == results[1][1]['location'] == 'checkout/plan.yaml'
+    assert results[0][1]['failure_key'] == results[1][1]['failure_key']
+
+
+def test_validator_change_requires_new_native_receipt(runner, monkeypatch):
+    """A receipt created under a different validator implementation cannot be reused."""
+    assert runner.checker.do_check(action='validate')[0]
+    calls = len(runner.controls['calls'])
+    monkeypatch.setattr(validation, 'validation_implementations', lambda *args: {'validator': 'changed'})
+    passed, error = runner.checker.do_check(is_complete=True)
+    assert not passed and 'validate' in error['error'] and len(runner.controls['calls']) == calls
+
+
 def test_cached_native_evidence_requires_current_schema(runner):
     """A registered digest cannot substitute for a receipt with the current evidence contract."""
     assert runner.checker.do_check(action="validate")[0]
@@ -325,6 +354,65 @@ def test_cached_native_evidence_requires_current_schema(runner):
     runner.state[f"act4_native_validation:{runner.receipt.parent}"] = validation.sha256(runner.receipt)
     passed, report = runner.checker.do_check(is_complete=True)
     assert not passed and 'action' in report['error'] and 'validate' in report['error']
+
+
+@pytest.mark.parametrize('case', ['partial', 'no_database', 'no_bins', 'failed_reader', 'unavailable'])
+def test_sail_coverage_independent_targets_and_bound_readback(runner, monkeypatch, case):
+    """Preserve compile diagnostics, reject vacuous evidence, and allow partial hits or a tool limitation."""
+    assets = runner.assets
+    configs = [f'config/sail/rv{xlen}/test_config.yaml' for xlen in (64, 32)]
+    for config in configs:
+        write(assets.root, config, 'name: test\n')
+        write(assets.root, str(Path(config).parent / 'run_cmd.txt'), 'sail_riscv_sim\n')
+    commit(assets.root)
+    head = validation.git_text(assets.root, 'rev-parse', 'HEAD')
+    validation.read_generation_inputs(None, None)['act4']['head'] = head
+    runner.manifest['baseline']['git_head'] = head
+    runner.manifest_path.write_text(yaml.safe_dump(runner.manifest))
+    contract = yaml.safe_load(assets.path.read_bytes())
+    contract['validation_configs'] = configs
+    assets.path.write_text(yaml.safe_dump(contract))
+    tools = {} if case == 'unavailable' else {name: {'status': 'ready'} for name in ('verilator', 'verilator_coverage')}
+    write(assets.workspace, 'out/environment/receipt.json', json.dumps({'tools': tools}))
+    simulated = validation.execute
+
+    def execute(argv, cwd, log, timeout, track, env):
+        """Mimic a fatal compiler warning on RV64 and independently observable RV32 readback."""
+        result = simulated(argv, cwd, log, timeout, track, env)
+        if log.stem == 'build_1':
+            write(cwd, 'work_native/rv32/elfs/test.elf', 'elf')
+        if argv[:2] == ['make', 'coverage']:
+            index = int(log.stem.split('_')[-1])
+            assert f'CONFIG_FILES={configs[index]}' in argv and 'COVERAGE_SIMULATOR=verilator' in argv
+            group = f'work_native_cov_{index}/{Path(configs[index]).parent.name}/coverage/priv/Example'
+            if index == 0:
+                write(cwd, group + '/dat_work/verilator.log', '%Warning-WIDTHEXPAND: example.svh:42')
+                result['status'] = 'failed'
+            elif case == 'no_database':
+                write(cwd, group + '/dat_work/obj_dir/Vtestbench__verFiles.dat', 'metadata')
+            else:
+                write(cwd, group + '/Example.dat', 'database')
+        if argv[0] == 'verilator_coverage':
+            log.write_text(' pkg::Example_cg : 50.0% ( 2/ 4)\n pkg::Example_cg.cp_rd : 50.0% (2/4)' if case != 'no_bins' else 'no covergroups')
+            if case == 'failed_reader':
+                result['status'] = 'failed'
+        return result
+
+    monkeypatch.setattr(validation, 'execute', execute)
+    passed, diagnosis = runner.checker.do_check(action='validate')
+    assert passed == (case == 'unavailable'), diagnosis
+    records = {item['config']: item for item in json.loads(runner.receipt.read_bytes())['results'] if 'config' in item}
+    if case == 'unavailable':
+        assert all(item['status'] == 'coverage_unavailable' for item in records.values())
+        return
+    assert diagnosis['artifact'].endswith('coverage_0-verilator-0.log')
+    record = records[configs[1]]
+    assert record['status'] == ('passed' if case == 'partial' else 'failed')
+    if case == 'partial':
+        database, = record['groups_by_database']
+        assert record['groups_by_database'][database] == {'pkg::Example_cg': {'hit': 2, 'total': 4}}
+        (runner.receipt.parent / database).write_bytes(b'changed')
+        assert 'evidence changed' in runner.checker.do_check(is_complete=True)[1]['error']
 
 
 @pytest.mark.parametrize("case", ["limited", "suite_error", "different_baseline", "other_error", "changed_chapter",
@@ -416,8 +504,11 @@ def test_incremental_native_validation_allows_unchanged_imported_sources(runner,
     state = validation.source_state(baseline)
     imported = {"repositories": {"act4": {"baseline": "selected-inputs", "working": "riscv-arch-test",
                 "baseline_state": state, "working_initial": state, "removed": []}}}
-    monkeypatch.setattr(validation, "run_settings", lambda cfg: {"suite": "Example"})
+    monkeypatch.setattr(validation, "run_settings", lambda cfg: {"suite": "Example", "output": "out"})
     monkeypatch.setattr(validation, "import_receipt", lambda *args: imported)
+    accepted = write(runner.assets.workspace, 'out/intermediate/Example/review/final-accepted.json', '{}')
+    runner.state['act4_review:out/intermediate/Example/review:Example'] = {'final_snapshot': validation.sha256(accepted),
+        'generation_snapshot': tree_state(runner.assets.root, git_source_files(runner.assets.root))}
     runner.manifest["contribution_set"] = []
     runner.manifest_path.write_text(yaml.safe_dump(runner.manifest))
     passed, report = runner.checker.do_check(action="validate")
@@ -425,6 +516,74 @@ def test_incremental_native_validation_allows_unchanged_imported_sources(runner,
     assert report["validation_complete"]
     assert runner.checker.do_check(is_complete=True)[0]
     assert validation.source_state(baseline) == state
+
+
+def test_protected_import_through_query_and_report(runner, monkeypatch, tmp_path_factory):
+    """Drive a real protected import, contribution overlay, query subprocess and cached report."""
+    assets = runner.assets
+    parameter_file = 'coverpoints/param/Example.yaml'
+    write(assets.root, parameter_file, "parameter_definitions: [{name: MXLEN, coverpoint: ['all tests'], effect: ['Width']}]\n")
+    assets.contract['parameters'] = {'status': 'required', 'names': ['MXLEN'], 'rationale': 'Select supported XLEN'}
+    assets.path.write_text(yaml.safe_dump(assets.contract))
+    commit(assets.root)
+    head = validation.git_text(assets.root, 'rev-parse', 'HEAD')
+    upstream = tmp_path_factory.mktemp('external-act4') / 'upstream'
+    assets.root.rename(upstream)
+    monkeypatch.setattr('ucagent_act4.run_config.validate_suite_target', lambda *args, **kwargs: None)
+    settings = resolve_run_config({'schema_version': 1, 'suite': 'Example', 'output': 'out',
+        'workflow': assets.kind + '-suite-generation', 'workspace': str(assets.workspace),
+        'upstream': {'act4_root': str(upstream)}}, assets.workspace.parent)
+    review_dir = 'out/intermediate/Example/review'
+    plan = {'plan': {'requirements': []}}
+    write(assets.workspace, review_dir + '/isa-plan-accepted.json', json.dumps(plan))
+    state = {'isa_plan': digest(plan)}
+    runner.state[f'act4_review:{review_dir}:Example'] = state
+    selection = {category: {'files': [], 'requirements': [], 'reason': 'Inspect native source'} for category in settings['assets']}
+    write(assets.workspace, 'out/intermediate/Example/asset-inputs/selection.yaml', yaml.safe_dump({
+        'schema_version': 1, 'suite': 'Example', 'repositories': {}, 'assets': selection}))
+    runner.checker.cfg = {'act4_run': settings}
+    importer = ACT4GenerationRunChecker('Example', 'out', cfg=runner.checker.cfg)
+    importer.set_workspace(str(assets.workspace)).set_stage_manager(runner.checker.stage_manager)
+    passed, report = importer.do_check(action='import')
+    assert passed, report
+    protected = chmode_ro_by_pattern(str(assets.workspace), ['act4-inputs'])
+    try:
+        original = assets.workspace / 'act4-inputs' / parameter_file
+        contents = original.read_bytes()
+        edited = contents.replace(b'Width', b'Reviewed width')
+        (assets.root / parameter_file).write_bytes(edited)
+        accepted = write(assets.workspace, review_dir + '/final-accepted.json', '{}')
+        state.update(final_snapshot=validation.sha256(accepted), generation_snapshot=tree_state(assets.root, git_source_files(assets.root)))
+        validation.read_generation_inputs(None, None)['act4']['head'] = head
+        runner.manifest.update(baseline={'git_head': head}, contribution_set=['riscv-arch-test/' + parameter_file])
+        runner.manifest_path.write_text(yaml.safe_dump(runner.manifest))
+        original_execute = validation.execute
+
+        def execute(argv, cwd, log, timeout, track, env, **kwargs):
+            """Query in the real overlay while recording stdout and stderr independently."""
+            if log.stem == 'udb_parameters':
+                assert argv == ['bundle', 'exec', 'udb', 'list', 'parameters', '-f', 'json']
+                assert (Path(env['MISE_TRUSTED_CONFIG_PATHS']) / parameter_file).read_bytes() == edited
+                return execute_command([sys.executable, '-c', 'print(\'[ {"name":"MXLEN"} ]\')'], cwd, log, timeout, env=env, **kwargs)
+            return original_execute(argv, cwd, log, timeout, track, env)
+
+        monkeypatch.setattr(validation, 'execute', execute)
+        passed, report = runner.checker.do_check(action='validate')
+        assert passed, report
+        assert original.read_bytes() == contents and original.stat().st_mode & 0o222 == 0
+        count = len(runner.controls['calls'])
+        runner.checker.final_report = 'out/final.md'
+        report_path = write(assets.workspace, runner.checker.final_report, 'Inspector notes\n\n<!-- ACT4 generation_result -->\n<!-- /ACT4 generation_result -->\n')
+        assert runner.checker.do_check()[0]
+        assert 'validation_complete: true' in report_path.read_text()
+        report_path.write_text(report_path.read_text().replace('Inspector notes', 'Revised notes'))
+        assert runner.checker.do_check(is_complete=True)[0]
+        assert len(runner.controls['calls']) == count
+        (assets.root / parameter_file).write_bytes(contents)
+        passed, error = runner.checker.do_check()
+        assert not passed and 'review_repair' in error['error']
+    finally:
+        chmode_rw(protected)
 
 
 def test_native_validation_accepts_deleted_source_from_pinned_git_baseline(runner):

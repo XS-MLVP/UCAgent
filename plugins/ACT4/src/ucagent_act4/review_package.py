@@ -1,0 +1,97 @@
+"""Publish the compact, offline expert handoff from a completed ACT4 generation run."""
+
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import zipfile
+
+from .xiangshan_bundle import safe_path
+
+
+def publish_review_package(workspace: Path, output: str, suite: str) -> Path:
+    """Atomically zip reviewed source bytes, patches and selected reports, never workspace trees."""
+    if not suite or Path(suite).name != suite or suite in {'.', '..'}:
+        raise ValueError(f'Invalid suite name: {suite!r}')
+    root = safe_path(workspace, output)
+    destination = safe_path(root, f'{suite}-expert-review.zip')
+    prefix = f'intermediate/{suite}/'
+    accepted = json.loads(safe_path(root, prefix + 'review/final-accepted.json').read_bytes())
+    native = json.loads(safe_path(root, prefix + 'native-validation/receipt.json').read_bytes())
+    validation = json.loads(safe_path(root, prefix + 'asset-validation/receipt.json').read_bytes())
+    files = {'final.md': safe_path(root, 'final.md'), 'changes.patch': safe_path(root, 'changes.patch')}
+    expected = {'changes.patch': accepted['patch_sha256'], prefix + 'review-results/final.md': accepted['report_sha256']}
+    files[prefix + 'review-results/changes.patch'] = files['changes.patch']
+    expected[prefix + 'review-results/changes.patch'] = accepted['patch_sha256']
+    for name in ('review-results/final.md', 'review/final-accepted.json', 'asset-inputs/selection.yaml',
+                 'asset-inputs/policies.md', 'asset-validation/checklist.md', 'asset-validation/receipt.json',
+                 'native-validation/receipt.json', 'completion-validation/receipt.json', 'environment/summary.md'):
+        files[prefix + name] = safe_path(root, prefix + name)
+    for name in (f'reports/{suite}_validation_state.yaml', 'reports/design_review.md'):
+        path = safe_path(root, prefix + name)
+        if path.exists():
+            files[prefix + name] = path
+
+    deleted = []
+    checkout = safe_path(workspace, 'riscv-arch-test')
+    for name in accepted['changed_paths']:
+        source = safe_path(checkout, name)
+        digest = native['basis']['sources'][name]
+        if digest is None:
+            if source.exists():
+                raise ValueError(f'Reviewed deletion no longer matches the checkout: {name}')
+            deleted.append(name)
+        else:
+            files['sources/' + name] = source
+            expected['sources/' + name] = digest
+    patch_dir = safe_path(root, 'dependency-patches')
+    for relative, facts in validation['evidence'].items():
+        path = workspace / relative
+        if path.parent == patch_dir and path.suffix == '.patch':
+            name = 'dependency-patches/' + path.name
+            files[name] = safe_path(root, name)
+            expected[name] = facts['sha256']
+
+    readme = (f'\n# {suite} expert review\n\nStart with [final.md](final.md) for scope, reproduction instructions and limitations. '
+              f'Read the [finding-by-finding review]({prefix}review-results/final.md) for unresolved issues.\n\n'
+              f'The [accepted review]({prefix}review/final-accepted.json) lists retained generator outputs and their SHA-256 hashes. '
+              'Its coverage_delta records lost and gained hits on common bins, plus added and removed bin definitions, for each target.\n\n'
+              'Review `changes.patch` against the input baseline identified in final.md. `sources/` contains the full '
+              'post-change ACT4 files for reading; an empty patch is valid. Independent validated dependency patches '
+              'are in `dependency-patches/` when applicable.\n\n'
+              f'See [native validation]({prefix}native-validation/receipt.json) for what actually ran. '
+              'This is a review snapshot, not a runnable workspace or a new validation. Some links in original reports '
+              'refer to the retained full workspace: checkouts, local inputs, tools, build products, raw logs and '
+              'coverage databases are not bundled. Verify extracted files with `sha256sum -c SHA256SUMS`.\n')
+    if deleted:
+        readme += '\nDeleted ACT4 files (see patch):\n\n' + ''.join(f'- `{name}`\n' for name in sorted(deleted))
+    with tempfile.NamedTemporaryFile(dir=root, prefix='.expert-review-', delete=False) as stream:
+        temporary = Path(stream.name)
+    try:
+        with zipfile.ZipFile(temporary, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+            checksums = []
+            for name in ['README.md', *sorted(files), 'SHA256SUMS']:
+                info = zipfile.ZipInfo(name)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                digest = hashlib.sha256()
+                with archive.open(info, 'w') as member:
+                    if name in files:
+                        path = files[name]
+                        if not path.is_file():
+                            raise ValueError(f'Missing regular review input: {path}')
+                        with path.open('rb') as source:
+                            while block := source.read(1024 * 1024):
+                                member.write(block)
+                                digest.update(block)
+                    else:
+                        data = (readme if name == 'README.md' else ''.join(checksums)).encode('utf-8')
+                        member.write(data)
+                        digest.update(data)
+                actual = digest.hexdigest()
+                if name in expected and expected[name] != actual:
+                    raise ValueError(f'Reviewed digest no longer matches: {name}')
+                checksums.append(f'{actual}  {name}\n')
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return destination

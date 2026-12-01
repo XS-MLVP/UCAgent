@@ -76,6 +76,8 @@ source act4_assets/intermediate/Sstc/environment/activate.sh
 最终报告应引用环境摘要，写明影响及用户能提供的帮助。安装耗时可通过 `StdCheck` 查看，
 `KillCheck` 会终止当前安装进程组，保留日志。中断后可重试，兼容的完整安装会被复用。
 
+生成流程从 PATH 或用户自有的 `~/.local/share/ucagent/act4/tools/verilator-*/bin` 复用同目录同版本的 `verilator` 和 `verilator_coverage`。工具必须接受 ACT4 原生编译和分层报告参数，`--version` 单独成功不够。两者通过后会优先进入本轮环境，原有系统安装不变。`act4-status` 在 `configs` 下按配置区分 `native_coverage` 实测、失败和工具限制；`reported_sail_coverage` 仅为文档声明。
+
 Questa/VCS/Xcelium 仅探测，不自动安装、不作为普通流程的必需依赖。review 还会执行最小
 covergroup 编译/仿真探测许可证与功能；这不等于 ACT 原生 coverage 验证通过。
 香山 emu 由用户提供，不由环境阶段自动构建整个 RTL 项目。

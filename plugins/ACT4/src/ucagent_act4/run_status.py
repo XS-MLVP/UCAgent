@@ -2,6 +2,7 @@
 
 import argparse
 import fcntl
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -45,7 +46,17 @@ def read_status(workspace: Path) -> dict:
     review_dir = f"{config['output']}/intermediate/{config['suite']}/review"
     review = safe_path(workspace, f"{review_dir}/final-accepted.json")
     result["finding_outcome"] = None
-    trusted = data.get(f"act4_review:{review_dir}:{config['suite']}", {}).get("final_snapshot")
+    state = data.get(f"act4_review:{review_dir}:{config['suite']}", {})
+    trusted = state.get("final_snapshot")
+    result['review_progress'] = None
+    for stage_name, phase in (('review_audit', 'audit'), ('review_repair', 'final')):
+        if stage_name not in (result['stage'] or ''):
+            continue
+        progress_path = safe_path(workspace, f'{review_dir}/progress-{phase}.json')
+        if progress_path.is_file() and state.get(f'progress-{phase}'):
+            progress = json.loads(progress_path.read_bytes())
+            if hashlib.sha256(json.dumps(progress, sort_keys=True).encode()).hexdigest() == state[f'progress-{phase}']:
+                result['review_progress'] = {key: progress[key] for key in ('phase', 'total', 'fresh', 'reused', 'remaining')}
     if trusted and review.is_file() and sha256(review) == trusted:
         result["finding_outcome"] = finding_outcome(json.loads(review.read_bytes())["findings"])
     paths = [safe_path(reports, f"{directory}/test-assets.json") for directory in ("native-selection", "act4_test_asset_check", "contribution-test-assets")]
@@ -71,6 +82,14 @@ def read_status(workspace: Path) -> dict:
     if receipt.is_file() and data.get(f"act4_native_validation:{native}") == sha256(receipt):
         jobs = {job["name"]: job for job in json.loads(receipt.read_bytes())["results"]}
         for name, job in jobs.items():
+            if name.startswith('coverage_') and job.get('config'):
+                entry = result['configs'].setdefault(job['config'], {})
+                outputs = job.get('outputs', {})
+                intact = all((path := safe_path(native, filename)).is_file() and sha256(path) == digest for filename, digest in outputs.items())
+                measured = bool(job.get('groups_by_database')) and bool(outputs) and intact
+                entry['native_coverage'] = {'status': ('measured' if measured else 'invalid_evidence') if job['status'] == 'passed' else job['status'],
+                                            'groups_by_database': job['groups_by_database'] if job['status'] == 'passed' and measured else {},
+                                            'reason': job.get('reason'), 'log': job.get('log')}
             if not name.startswith("build_") or job["status"] != "passed":
                 continue
             target = next((arg.split("=", 1)[1] for arg in job["argv"] if arg.startswith("CONFIG_FILES=")), None)
@@ -83,6 +102,7 @@ def read_status(workspace: Path) -> dict:
                         result["configs"].setdefault(target, {})["native_tests_passed"] = int(counts[0])
     reported = yaml.safe_load(validation.read_bytes()) if validation.is_file() else {}
     result["reported_sail_coverage"] = (reported or {}).get("sail_coverage", {}).get("passed")
+    result['reported_source_contribution_ready'] = (reported or {}).get('contribution_ready')
     return result
 
 

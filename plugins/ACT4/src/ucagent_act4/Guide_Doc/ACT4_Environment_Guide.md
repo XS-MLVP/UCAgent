@@ -28,6 +28,7 @@ pip install --prefix、cp、mkdir、chmod；不支持在这里运行 mise/Ruby �
 生成流程应按冻结的 `docs/ctp/Makefile` 核对渲染依赖；能运行 `asciidoctor-pdf --version` 不代表 Ruby 能加载该构建所要求的扩展（如 `asciidoctor-lists`）。
 
 两条生成路线的 `native_smoke` 选一个已有的小 suite 和一个 Sail 配置，不必使用待开发的扩展。
+不要在 `tools` 固定宿主机的 Verilator 版本。准备阶段会在 PATH 和用户工具目录 `~/.local/share/ucagent/act4/tools/verilator-*/bin` 中寻找同目录、同版本的 `verilator` 和 `verilator_coverage`，试用编译和分层读回参数，再执行冒烟测试。缺失时请操作者提供兼容的独立安装后重试，不修改系统默认版本。
 在导入基线的临时副本中实际编译并运行非空 ELF 集，再从独立工作目录收集并读回有 bin 的 Verilator 数据库。
 分别查看 `summary.md`、`smoke-*.log` 和 `receipt.json`。覆盖不可用不抵销成功的模型运行，也不是 0% 命中；
 准备阶段可以带此限制继续，本轮目标仍须做自己的原生验证。香山交付不要求该项。

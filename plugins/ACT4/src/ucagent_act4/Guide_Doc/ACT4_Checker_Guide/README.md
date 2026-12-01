@@ -9,6 +9,7 @@
 | 验收 | 检查内容 | 操作指南 |
 | --- | --- | --- |
 | 来源策略 | 九类来源选择、独立设计前置、导入基线与最终策略表 | [Run inputs](ACT4GenerationRunChecker.md) |
+| 专家审核包 | 最终报告、已验收补丁、改后源码和关键验证收据 | [Expert review ZIP](ACT4ReviewPackageChecker.md) |
 | 原生输入 | 固定计划、规范、公开规则与原文绑定 | [Generation inputs](ACT4GenerationInputsChecker.md) |
 | 缺项补全 | 从规范规划并实现缺失资产、免费模型/适配器及环境，验证真实结果 | [Generation completion](ACT4GenerationCompletionChecker.md) |
 | 九类资产 | 按范围复用、生成、修复或报告；变更归属、类别验证、依赖补丁和最终 checklist | [Asset checklist](ACT4AssetChecklistChecker.md) |

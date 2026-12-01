@@ -69,6 +69,7 @@ act4-run plugins/ACT4/examples/generation.yaml
 | `<OUT>/intermediate/<Suite>/capabilities/` | 新模型、激励/观察适配器、独立框架增强及其回归；不混入 suite 补丁 |
 | `<OUT>/final.md` | 人工复核入口、结论、复现命令及限制 |
 | `<OUT>/changes.patch` | 仅包含 contribution_set 的贡献补丁，不混入构建与工具产物 |
+| `<OUT>/<Suite>-expert-review.zip` | 发给专家的单个文件。解压后从 `README.md` 开始，查看最终报告、逐项审查、补丁、改后源码和关键验证收据。只包含本次验收的独立依赖补丁；工具链、仓库副本、构建产物和原始覆盖数据库留在工作区。 |
 | `<OUT>/dependency-patches/` | 按需生成、独立验证的规范/UDB/RVVI/平台支持/Sail 等仓库补丁，不混入 ACT suite patch |
 | `<OUT>/intermediate/<Suite>/asset_checklist.yaml` | 九类资产的复用、生成、修复、报告或不适用决策及类别检查 |
 | `<OUT>/intermediate/<Suite>/asset-validation/` | 隔离检查日志、结果收据及供 final.md 引用的 checklist |
@@ -80,6 +81,10 @@ act4-run plugins/ACT4/examples/generation.yaml
 | `riscv-arch-test/work_itgen_<Suite>/` | 独立构建目录、ELF、签名和参考模型日志 |
 
 先查看最终报告，再按 Report index 检查 validation state、AI review、清单及实际运行日志。
+
+两个生成流程先在 `review_repair` 确定最终源码，再依次验收九类资产、整理贡献集、执行干净副本验证和发布报告。修改已审源码时从修复复验继续。只改最终报告时使用普通 `Check`，已有收据会检查源码、配置、工具和验证器身份。`act4-status` 在审查阶段显示已复用、本轮新审和剩余任务数。
+
+专家包中的 `review/final-accepted.json` 含本轮成功生成命令留存的文件清单、目标和 SHA-256，以及各目标共同 bin 的命中增减和定义增减。每次实验的明细保存在工作区 `review/evidence-experiment-<ID>.json`。套件级命中与精确到用例的静态关联分别记录。
 `approved_with_limitations`、`contribution_ready`、参考模型执行和 Sail/RVVI coverage
 表示不同范围的结论。未运行的工具、未验证的目标、框架能力缺口和实验内容必须保留限制，
 不得宣称外部 DUT 验证、全量认证、远程 CI 通过或人工审批。

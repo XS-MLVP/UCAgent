@@ -75,6 +75,7 @@ scope 必须保留 isa-plan.yaml 中的 ISA reference_files 及原 reference_sco
 不能沿用外部 editable 安装或继承的 `PYTHONPATH` 指向另一份 ACT4；Python 依赖按选定版本锁文件
 在隔离命令副本中同步。`{TOOLS}` 仅供额外项目专属工具和临时文件，其 `bin` 位于共享工具 PATH 之前。
 所有安装不得写入原始输入或修改其版本校验。
+生成流程优先用原生 Sail/Verilator。每个适用 Sail 配置单独声明 `make coverage`、`CONFIG_FILES=<单个配置>`、`COVERAGE_SIMULATOR=verilator`，保留本套件的 `.dat`、逐点 hit/total 报告及失败的 `dat_work/verilator.log`；不能用构建目录里其他 `.dat` 或 Sail 通过数充当命中证据。新增/修复目标未命中时先检查采样、配置适用性和生成的激励；本地源码诊断（如 XLEN 位宽）应修复再测，不归为缺商业许可。不为未变更的整个 suite 设置 100% 门槛。
 商业仿真器的 coverage job 使用 `optional_tool: questa`、`vcs` 或 `xcelium`，保持
 `disposition: run` 和完整的原生命令、输入、产物；不要手写 unavailable 代替探测。也允许为
 额外 simulator environment job 标记 optional_tool，但不得带 install。可选工具不可用时
@@ -218,8 +219,10 @@ F1 的 classification 可以是 confirmed_defect；调查若已确认目标配�
 `static` 的 testcases 必须是 `evidence.testcase_links` 中的精确 `原文件路径::标签`，
 evidence 引用对应的保留源码路径；已证明不可达、条件未知或解析有疑点的标签不进入此集合。
 源码用例与本轮生成的 `.S` 都会检查，不能凭空填写 testcase；无法建立静态对应时记 unverified。
-静态字符串/标签/ELF 符号不能证明命中，条件可达也不能等同执行。`measured` 必须引用真实
-成功的 coverage purpose 命令保留的 coverage 产物路径，并确认目标、bin、采样和运行条件确实匹配。
+`measured` 引用 `evidence.coverage_points` 中有该点实际命中的原生详细报告路径。套件测量的 `testcases` 填 `[]`。
+精确到用例的静态关联使用 `static` 和对应的保留源码。测试覆盖整体通过还要求每个选定目标上每个点的所有 bin 都有命中。
+实验和正式修复的 `coverage_delta` 按目标、命令和报告比较基线。`lost` 和 `gained` 是共同 bin 的命中变化，
+`added` 和 `removed` 是定义变化。读取完整组名、点名和 bin，调查回退并在最终审查中说明取舍。缺少可比较的读回结果时记录 `unverified`。
 无法解析的宏生成点、动态 generator、外部计划或语义差异明确记为 unverified，人工补查，
 不得宣称静态 checker 已证明所有规范义务或实际命中。
 

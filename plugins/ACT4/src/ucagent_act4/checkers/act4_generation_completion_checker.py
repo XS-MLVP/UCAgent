@@ -11,6 +11,8 @@ from .act4_environment_checker import ACT4EnvironmentChecker
 from ..environment import COMMERCIAL, prepared_environment
 from ..finding_acceptance import check_finding_closure, check_finding_plan
 from ..generation_inputs import read_generation_inputs
+from ..generation_run import render_report_section, reviewed_generation, validation_implementations
+from ..run_config import run_settings
 from ..xiangshan_bundle import execute, safe_path, sha256, write_json
 
 
@@ -38,6 +40,8 @@ class ACT4GenerationCompletionChecker(ACT4EnvironmentChecker):
                     or type(timeout) is not int or not 1 <= timeout <= 86400 or self.stage_manager is None):
                 raise ValueError('Use Check(stage_args={"action":"validate","timeout":3600}) only in completion verification; Complete takes no action')
             workspace = Path(self.workspace).resolve()
+            settings = run_settings(getattr(self, 'cfg', None))
+            accepted_review = reviewed_generation(workspace, settings, self.smanager_get_value) if settings and self.phase == 'verify' else None
             inputs = safe_path(workspace, self.input_dir)
             prepared = read_generation_inputs(inputs, self.smanager_get_value)
             if prepared["suite"] != self.suite:
@@ -135,7 +139,9 @@ class ACT4GenerationCompletionChecker(ACT4EnvironmentChecker):
                 if unmet:
                     summary["scope_complete"] = False
                     summary["missing_witnesses"] = sorted(unmet)
-                    if self.final_report:
+                    if accepted_review is not None:
+                        check_finding_closure(accepted_review['findings'], unmet)
+                    elif self.final_report:
                         review = safe_path(workspace, self.review_dir)
                         accepted = safe_path(review, "final-accepted.json")
                         state = self.smanager_get_value(f"act4_review:{self.review_dir}:{self.suite}", {})
@@ -147,6 +153,7 @@ class ACT4GenerationCompletionChecker(ACT4EnvironmentChecker):
             environment_dir = safe_path(workspace, self.environment_dir)
             environment = prepared_environment(environment_dir, self.smanager_get_value)
             basis = {"plan": sha256(plan_path), "inputs": sha256(inputs / "receipt.json"), "artifacts": artifacts,
+                     "validators": validation_implementations(ACT4GenerationCompletionChecker, check_finding_plan, execute, prepared_environment, read_generation_inputs),
                      "environment": sha256(environment_dir / "receipt.json")}
             directory = safe_path(workspace, self.output_dir)
             directory.mkdir(parents=True, exist_ok=True)
@@ -179,7 +186,8 @@ class ACT4GenerationCompletionChecker(ACT4EnvironmentChecker):
             if failures:
                 raise ValueError(f"Completion checks failed or unavailable: {failures}; repair/install the noncommercial dependency and retry")
             if self.final_report:
-                text = safe_path(workspace, self.final_report).read_text(encoding="utf-8")
+                block = '```yaml\n' + yaml.safe_dump({'scope_completion': summary}, allow_unicode=True) + '```'
+                text = render_report_section(safe_path(workspace, self.final_report), 'scope_completion', block)
                 blocks = [yaml.safe_load(block) for block in re.findall(r"(?ms)^```yaml\s*\n(.*?)^```\s*$", text)]
                 reports = [block["scope_completion"] for block in blocks if isinstance(block, dict) and "scope_completion" in block]
                 if reports != [summary]:

@@ -3,7 +3,6 @@
 import json
 import hashlib
 from pathlib import Path
-import shutil
 import stat
 import subprocess
 import sys
@@ -19,8 +18,9 @@ from ..environment import prepared_environment
 from ..generation_assets import contribution_path_allowed, validate_native_assets
 from ..generation_inputs import native_plan_path, read_generation_inputs
 from ..native_ctp import missing_ctp_rules, validate_ctp_scope
+from ..native_coverage import measure_config
 from ..resources import clone_local, git_text
-from ..generation_run import clone_source_snapshot, import_receipt
+from ..generation_run import clone_source_snapshot, import_receipt, permission_diagnostic, render_report_section, replace_snapshot_file, reviewed_generation, validation_implementations
 from ..run_config import run_settings
 from .act4_asset_checklist_checker import source_state, udb_parameter_names
 from ..xiangshan_bundle import execute, safe_path, sha256, write_json
@@ -52,6 +52,8 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
             root = safe_path(workspace, self.act4_root)
             settings = run_settings(getattr(self, "cfg", None))
             imported = import_receipt(workspace, settings, self.smanager_get_value) if settings else None
+            if settings:
+                reviewed_generation(workspace, settings, self.smanager_get_value)
             input_baseline = safe_path(workspace, imported["repositories"]["act4"]["baseline"]) if imported else None
             inputs = safe_path(workspace, self.input_dir)
             prepared = read_generation_inputs(inputs, self.smanager_get_value)
@@ -141,6 +143,8 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
             environment_dir = safe_path(workspace, self.environment_dir)
             environment = prepared_environment(environment_dir, self.smanager_get_value)
             basis = {"sources": sources, "contract_sha256": sha256(contract_file),
+                     "validators": validation_implementations(ACT4NativeValidationChecker, udb_parameter_names, validate_native_assets,
+                         clone_source_snapshot, read_generation_inputs, measure_config, validate_ctp_scope, execute, prepared_environment),
                      "input_receipt": sha256(inputs / "receipt.json"), "head": prepared["act4"]["head"],
                      "baseline_sources": baseline_sources, "configs": config_sources,
                      "environment_receipt": sha256(environment_dir / "receipt.json"),
@@ -149,7 +153,7 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                 self.smanager_set_value(key, None)
                 self._cancelled = False
                 results = []
-                data = {"schema_version": 2, "basis": basis, "results": results, "validation_complete": False,
+                data = {"schema_version": 3, "basis": basis, "results": results, "validation_complete": False,
                         "asset_completeness": "complete", "source_limitations": list(prepared["limitations"]),
                         "submission_requirements": ["Real maintainer review", "SPDX/licensing review", "Contributor DCO sign-off and cryptographic commit signature"],
                         "non_claims": ["No DUT certification or 100% coverage claim", "Selected native configs only; not all upstream CI jobs"]}
@@ -162,7 +166,8 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                     def clone_baseline(target):
                         """Recreate the same pinned input, including its authenticated source overlay."""
                         if input_baseline:
-                            clone_source_snapshot(input_baseline, target, directory, deadline, self._track)
+                            clone_source_snapshot(input_baseline, target, directory, deadline, self._track,
+                                                  baseline_files=imported["repositories"]["act4"]["baseline_state"]["files"])
                         else:
                             clone_local(root, target, directory, deadline, self._track)
                             git_text(target, "checkout", "--detach", basis["head"])
@@ -170,11 +175,7 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                     clone_baseline(checkout)
                     for name in sources:
                         target = safe_path(checkout, name)
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        if sources[name] is None:
-                            target.unlink(missing_ok=True)
-                        else:
-                            shutil.copy2(safe_path(root, name), target)
+                        replace_snapshot_file(safe_path(root, name) if sources[name] is not None else None, target)
                     git_text(checkout, "add", "--all")
                     clean_env = {name: value for name, value in environment.items()
                                  if name not in {"PYTHONPATH", "VIRTUAL_ENV"} and not name.startswith(("ITGEN", "UCAGENT"))}
@@ -259,18 +260,27 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                                                        directory, run, results)
                                 except (ValueError, OSError, subprocess.SubprocessError) as error:
                                     result["reason"] = f"Could not verify suite CTP scope: {error}"
+                    tools = json.loads((environment_dir / 'receipt.json').read_bytes())['tools']
+                    for index, config in enumerate(configs):
+                        if not config.startswith('config/sail/'):
+                            continue
+                        if not all(tools.get(tool, {}).get('status') == 'ready' for tool in ('verilator', 'verilator_coverage')):
+                            results.append({'name': f'coverage_{index}', 'config': config, 'status': 'coverage_unavailable',
+                                            'reason': f'{config}: no compatible Verilator pair; prepare the tools and revalidate. No measured bins.'})
+                            continue
+                        results.append(measure_config(checkout, directory, index, config, assets['native_suites'], run))
                     modified = git_text(checkout, "diff", "--name-only").splitlines()
                     if modified:
                         results.append({"name": "source_integrity", "status": "failed", "reason": "Native hooks changed submitted sources",
                                         "files": modified[:40]})
-                data["validation_complete"] = all(item["status"] in {"passed", "baseline_limited"} for item in results)
-                data["source_limitations"].extend(item["reason"] for item in results if item["status"] == "baseline_limited")
+                data["validation_complete"] = all(item["status"] in {"passed", "baseline_limited", "coverage_unavailable"} for item in results)
+                data["source_limitations"].extend(item["reason"] for item in results if item["status"] in {"baseline_limited", "coverage_unavailable"})
                 write_json(receipt, data)
                 self.smanager_set_value(key, sha256(receipt))
             if not receipt.is_file() or self.smanager_get_value(key, None) != sha256(receipt):
                 raise ValueError('Run Check(stage_args={"action":"validate"}); hand-written success markers are not evidence')
             data = json.loads(receipt.read_text(encoding="utf-8"))
-            if data.get("schema_version") != 2:
+            if data.get("schema_version") != 3:
                 raise ValueError('Run Check(stage_args={"action":"validate"}) to record current native command and output evidence')
             if data["basis"] != basis:
                 raise ValueError("Contribution/configuration changed; validate the current contribution set again")
@@ -281,8 +291,8 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                     raise ValueError(f"Native stderr log changed: {result['stderr_log']}")
                 for filename, digest in result.get("outputs", {}).items():
                     if sha256(safe_path(directory, filename)) != digest:
-                        raise ValueError(f"Scoped CTP render changed: {filename}")
-            failures = [result for result in data["results"] if result["status"] not in {"passed", "baseline_limited"}]
+                        raise ValueError(f"Native evidence changed: {filename}")
+            failures = [result for result in data["results"] if result["status"] not in {"passed", "baseline_limited", "coverage_unavailable"}]
             if failures:
                 details = [{key: str(item[key])[:500] for key in ("name", "status", "reason", "log", "stderr_log", "missing_rules") if key in item}
                            for item in failures[:8]]
@@ -290,28 +300,33 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                 if repair["name"] == "ctp":
                     repair = next((item for item in failures if item["name"].startswith("ctp_")), repair)
                 log = (repair.get("stderr_log") if repair.get("exit_code") != 0 else None) or repair.get("log", "receipt.json")
+                if repair['name'].startswith('coverage_'):
+                    log = next((name for name in repair.get('outputs', {}) if name.endswith('.log')), log)
                 advice = ("Compare with the frozen input; do not remove rule references to force a full CTP pass."
                           if repair["name"] == "ctp" else "Repair the named native input or tool, not the frozen baseline.")
                 return False, {"error_code": "act4_native_validation", "error": f"Native validation failed: {', '.join(item['name'] for item in failures)}",
                                "artifact": f"{self.output_dir}/{log}", "observed": details, "failure_key": f"{repair['name']}:{repair['status']}",
+                               "location": log, "progress_requires_check": repair['status'] == 'unavailable' or repair['name'] == 'udb_parameters',
                                "next_action": f'Read {log}. {advice} Then Check(stage_args={{"action":"validate"}}).'}
             if self.final_report:
-                text = safe_path(workspace, self.final_report).read_text(encoding="utf-8")
+                expected = {"asset_completeness": data["asset_completeness"], "validation_complete": data["validation_complete"],
+                            "limitations": [result["name"] for result in data["results"] if result["status"] != "passed"],
+                            "source_limitations": data["source_limitations"], "submission_requirements": data["submission_requirements"]}
+                block = '```yaml\n' + yaml.safe_dump({'generation_result': expected}, allow_unicode=True) + '```'
+                text = render_report_section(safe_path(workspace, self.final_report), 'generation_result', block)
                 summaries = []
                 for block in re.findall(r"(?ms)^```yaml\s*\n(.*?)^```\s*$", text):
                     candidate = yaml.safe_load(block)
                     if isinstance(candidate, dict) and "generation_result" in candidate:
                         summaries.append(candidate["generation_result"])
-                expected = {"asset_completeness": data["asset_completeness"], "validation_complete": data["validation_complete"],
-                            "limitations": [result["name"] for result in data["results"] if result["status"] != "passed"],
-                            "source_limitations": data["source_limitations"],
-                            "submission_requirements": data["submission_requirements"]}
                 if summaries != [expected]:
                     raise ValueError(f"Final report must contain one generation_result YAML block matching actual evidence: {expected}")
             return True, {"asset_completeness": data["asset_completeness"], "validation_complete": data["validation_complete"],
                           "limitations": [result for result in data["results"] if result["status"] != "passed"],
                           "source_limitations": data["source_limitations"],
                           "submission_requirements": data["submission_requirements"], "receipt": str(receipt)}
+        except PermissionError as error:
+            return False, permission_diagnostic(error, self.output_dir, 'validate_native_contribution')
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, yaml.YAMLError, SchemaError, ValidationError) as error:
             return False, {"error_code": "act4_native_validation", "error": str(error)[:2000], "artifact": self.output_dir,
                            "next_action": 'Read the named native log, repair contribution sources or prepare the missing tool, then Check(stage_args={"action":"validate"}). Keep missing tools and human submission requirements separate from asset completeness.'}

@@ -1,6 +1,7 @@
 """Verify read-only reporting, process ownership, and distinct validation scopes."""
 
 import json
+import hashlib
 import os
 
 import pytest
@@ -16,6 +17,30 @@ def test_status_never_initializes_workspace(tmp_path):
     with pytest.raises(FileNotFoundError):
         read_status(tmp_path)
     assert not list(tmp_path.iterdir())
+
+
+def test_status_reads_only_current_authenticated_review_progress(tmp_path):
+    """Suppress old phases and modified progress counts even when their files still exist."""
+    runtime = tmp_path / '.ucagent'
+    runtime.mkdir()
+    (runtime / 'act4-run.yaml').write_text(yaml.safe_dump({'act4_run': {'suite': 'H', 'output': 'out', 'workspace': str(tmp_path)}}))
+    review_dir = 'out/intermediate/H/review'
+    review = tmp_path / review_dir
+    review.mkdir(parents=True)
+    progress = {'phase': 'final', 'total': 7, 'fresh': 2, 'reused': 1, 'remaining': 4}
+    record = review / 'progress-final.json'
+    record.write_text(json.dumps(progress))
+    info = {'stage_index': 4, 'stages_info': {'4': {'is_completed': False, 'task': {'title': '05-review_repair-review'}}},
+            'stage_data': {f'act4_review:{review_dir}:H': {'progress-final': hashlib.sha256(json.dumps(progress, sort_keys=True).encode()).hexdigest()}}}
+    checkpoint = runtime / 'ucagent_info.json'
+    checkpoint.write_text(json.dumps(info))
+    assert read_status(tmp_path)['review_progress'] == progress
+    record.write_text(json.dumps({**progress, 'remaining': 0}))
+    assert read_status(tmp_path)['review_progress'] is None
+    record.write_text(json.dumps(progress))
+    info['stages_info']['4']['task']['title'] = '06-verify_completed_capabilities-check'
+    checkpoint.write_text(json.dumps(info))
+    assert read_status(tmp_path)['review_progress'] is None
 
 
 def test_launch_lock_and_last_formal_validation(tmp_path, monkeypatch):
@@ -93,3 +118,26 @@ def test_stage_completion_is_independent_of_accepted_scope_and_runner_counts(tmp
     accepted.write_text('{"findings": []}')
     status = read_status(tmp_path)
     assert status["finding_outcome"] is None and not status["configs"]
+
+
+def test_status_separates_measured_failed_and_stale_coverage(tmp_path):
+    """Only authenticated, intact native evidence can publish per-configuration measurements."""
+    runtime = tmp_path / '.ucagent'
+    runtime.mkdir()
+    (runtime / 'act4-run.yaml').write_text(yaml.safe_dump({'act4_run': {'output': 'out', 'suite': 'Example', 'workspace': str(tmp_path)}}))
+    native = tmp_path / 'out/intermediate/Example/native-validation'
+    native.mkdir(parents=True)
+    database = native / 'coverage_1-0-Example.dat'
+    database.write_bytes(b'measurement')
+    groups = {database.name: {'example::Example_cg': {'hit': 2, 'total': 6}}}
+    receipt = native / 'receipt.json'
+    receipt.write_text(json.dumps({'results': [
+        {'name': 'coverage_0', 'config': 'rv64', 'status': 'failed', 'log': 'coverage_0.log'},
+        {'name': 'coverage_1', 'config': 'rv32', 'status': 'passed', 'outputs': {database.name: sha256(database)}, 'groups_by_database': groups}]}))
+    assert not read_status(tmp_path)['configs']
+    (runtime / 'ucagent_info.json').write_text(json.dumps({'stage_data': {f'act4_native_validation:{native}': sha256(receipt)}}))
+    configs = read_status(tmp_path)['configs']
+    assert configs['rv64']['native_coverage']['status'] == 'failed'
+    assert configs['rv32']['native_coverage']['groups_by_database'] == groups
+    database.unlink()
+    assert read_status(tmp_path)['configs']['rv32']['native_coverage']['status'] == 'invalid_evidence'

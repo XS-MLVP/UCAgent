@@ -26,6 +26,8 @@ from ucagent.checkers.base import Checker, UnityChipBatchTask
 from ucagent.util.log import warning
 from ..environment import prepared_environment
 from ..finding_acceptance import check_finding_closure, check_finding_plan
+from ..generation_run import reconcile_protected_modes, validation_implementations
+from ..native_coverage import compare_coverage, coverage_readbacks
 from ..run_config import run_settings
 from ..resources import copy_on_write, resolve_source
 
@@ -108,11 +110,32 @@ def digest(value: Any) -> str:
 def evidence_fingerprint(tree: Path, scope: dict[str, Any]) -> str:
     """Bind native evidence to executable inputs while allowing scope commentary edits."""
     return digest({"tree": tree_state(tree), "assets": scope["assets"],
+                   "validators": validation_implementations(evidence_fingerprint, ACT4AssetChecker, scan_systemverilog,
+                       inspect_source, inspect_test_header, prepared_environment, coverage_readbacks),
                    "targets": scope["targets"], "jobs": scope["jobs"],
                    "shared_assets": scope["shared_assets"],
                    "context_files": scope["context_files"],
                    "reference_scope": scope["reference_scope"],
                    "reference_files": scope["reference_files"]})
+
+
+def complete_point_coverage(trace: list, evidence: dict) -> bool:
+    """Require full measured bins for each claimed point on every selected target."""
+    if not trace or {item['coverpoint'] for item in trace} != set(evidence['coverpoints']):
+        return False
+    for item in trace:
+        if item['coverage'] != 'measured':
+            return False
+        targets = set()
+        for path, report in evidence['coverage_points'].items():
+            counts = report['points'].get(item['coverpoint'])
+            if counts is not None:
+                if path not in item['evidence'] or counts[0] != counts[1]:
+                    return False
+                targets.add(report['target'])
+        if targets != set(evidence['targets']):
+            return False
+    return True
 
 
 def safe_path(root: Path, value: str) -> Path:
@@ -263,6 +286,8 @@ def copy_sources(source: Path, target: Path, state: dict[str, Any]) -> None:
             destination.symlink_to(os.readlink(original))
         else:
             copy_on_write(original, destination)
+            if stat.S_IMODE(destination.stat().st_mode) != identity['mode']:
+                destination.chmod(identity['mode'])
 
 
 def artifact_paths(root: Path, artifact: dict[str, Any]) -> list[Path]:
@@ -655,6 +680,7 @@ class ACT4ReviewChecker(Checker):
                     paths.add(str(path.relative_to(self.source)))
         current = tree_state(self.source, sorted(paths) if git_input else None)
         if self.generation_root is not None:
+            reconcile_protected_modes(self.source, current, self._imported_files)
             state["generation_comparison"] = current
             current = {name: item for name, item in current.items() if name not in getattr(self, "_generation_excluded", set())}
         head = subprocess.check_output(["git", "-C", str(self.source), "rev-parse", "HEAD"], text=True, env=self.environment).strip() if git_input else None
@@ -1181,7 +1207,7 @@ class ACT4ReviewChecker(Checker):
         return [records[job["id"]] for job in scope["jobs"]]
 
     def _evidence(self, state: dict[str, Any], scope: dict[str, Any], tree: Path,
-                  label: str, run_commands: bool, deadline: float | None = None) -> dict[str, Any]:
+                  label: str, run_commands: bool, deadline: float | None = None, baseline=None) -> dict[str, Any]:
         """Reuse asset checks and record real isolated command results bound to input bytes."""
         fingerprint = digest({"sources": evidence_fingerprint(tree, scope),
                               "references": state["baseline"]["references"], "environment": state["environment"],
@@ -1194,6 +1220,8 @@ class ACT4ReviewChecker(Checker):
             evidence = json.loads(evidence_path.read_text())
             if evidence["fingerprint"] != fingerprint:
                 raise ValueError(f"{label} evidence is stale; rerun the declared commands")
+            if baseline is not None and evidence.get('baseline_digest') != baseline['review_digest']:
+                raise ValueError(f'{label} coverage comparison is stale. Collect fresh repair evidence.')
             for job in evidence["jobs"]:
                 if "log" in job and hashlib.sha256(safe_path(self.output, job["log"]).read_bytes()).hexdigest() != job["log_sha256"]:
                     raise ValueError(f"Command log changed: {job['log']}; rerun validation")
@@ -1245,6 +1273,20 @@ class ACT4ReviewChecker(Checker):
                     "duplicate_assets": [sorted(names) for names in duplicates.values() if len(names) > 1], "jobs": []}
         evidence["jobs"] = self._execute_jobs(state, scope, tree, label, validation_plan,
                                                evidence["environment"]["tools"], deadline=deadline)
+        reports = coverage_readbacks(self.output, evidence['jobs'])
+        evidence['coverage_points'] = {}
+        for (target, _, _), report in reports.items():
+            if 'bins' in report:
+                counts = {}
+                for name, hit in report['bins'].items():
+                    group, point, _ = name.split('.', 2)
+                    values = counts.setdefault(f'{group}/{point}', [0, 0])
+                    values[0] += hit
+                    values[1] += 1
+                evidence['coverage_points'][report['path']] = {'target': target, 'points': counts}
+        if baseline is not None:
+            evidence['baseline_digest'] = baseline['review_digest']
+            evidence['coverage_delta'] = compare_coverage(coverage_readbacks(self.output, baseline['jobs']), reports)
         source_prefix = str(tree.relative_to(self.output))
         evidence["source_files"] = {
             f"{source_prefix}/{name}": identity["sha256"]
@@ -1490,7 +1532,7 @@ class ACT4ReviewChecker(Checker):
             raise ValueError("CI cannot be passed with failed, unavailable, or unexecuted jobs")
         if checks["act4_compliance"]["status"] == "passed" and not evidence["static_passed"]:
             raise ValueError("ACT4 compliance cannot pass while deterministic checks report errors")
-        if checks["test_coverage"]["status"] == "passed" and (not review["traceability"] or any(item["coverage"] != "measured" for item in review["traceability"])):
+        if checks["test_coverage"]["status"] == "passed" and not complete_point_coverage(review['traceability'], evidence):
             raise ValueError("Test coverage cannot pass while coverpoints have gaps or only static/unverified evidence")
         self._semantic_review(review, evidence, partial=partial)
         return review
@@ -1667,7 +1709,7 @@ class ACT4ReviewChecker(Checker):
                 current_classes = {item["id"]: item["classification"] for item in document["findings"]}
                 previous_classes = {item["id"]: item["classification"] for item in previous["findings"]}
                 unchanged_run = before["fingerprint"] == evidence["fingerprint"] and signatures[0] == signatures[1]
-                if snapshot["evidence_digest"] == before["review_digest"] and current_classes == previous_classes:
+                if snapshot["evidence_digest"] == before["review_digest"]:
                     reason = "Only judgments with identical dependency inputs, task definitions and quoted sources are eligible; findings and changes always require fresh review"
                     for original in previous["semantic_review"]["judgments"]:
                         for subject in original["tasks"]:
@@ -1677,14 +1719,18 @@ class ACT4ReviewChecker(Checker):
                             expected_task = json.loads(json.dumps(before["review_tasks"][subject]).replace("baseline/", "candidate/"))
                             if expected_task != tasks[current_subject]:
                                 continue
-                            if not unchanged_run:
+                            if not unchanged_run or current_classes != previous_classes:
                                 source = expected_task.get("path", "")
                                 if (not subject.startswith("source:") or expected_task.get("kind") != "specification"
-                                        or original["findings"] or len(original["tasks"]) != 1
+                                        or original["findings"] or not all(other in before['obligation_sources'] and
+                                            before['obligation_sources'][other]['path'] == source for other in original['tasks'])
                                         or not source.startswith("references/") or not original["basis"]
                                         or any(citation["path"] != source for citation in original["basis"])):
                                     continue
-                                mappings = [[entry for entry in version["obligations"] if subject in entry["sources"]]
+                                if (before['targets'] != evidence['targets'] or before['isa_requirements'] != evidence['isa_requirements']
+                                        or any(before['review_tasks'].get(other) != tasks.get(other) for other in original['tasks'])):
+                                    continue
+                                mappings = [[entry for entry in version["obligations"] if set(original['tasks']).intersection(entry["sources"])]
                                             for version in (previous, document)]
                                 if (not mappings[0] or any(entry["findings"] or entry["implementation"] or entry["coverpoints"] for entry in mappings[0])
                                         or mappings[0] != mappings[1]):
@@ -1754,9 +1800,7 @@ class ACT4ReviewChecker(Checker):
                     job["status"] not in {"passed", "not_applicable"} for job in evidence["jobs"]
                 )):
                     raise ValueError("AI CI review cannot pass with failed, unavailable or unexecuted jobs")
-                if "topic:test_coverage" in subjects and (not document["traceability"] or any(
-                    item["coverage"] != "measured" for item in document["traceability"]
-                )):
+                if "topic:test_coverage" in subjects and not complete_point_coverage(document['traceability'], evidence):
                     raise ValueError("AI test coverage cannot pass without complete measured traceability")
             linked = judgment.get("findings")
             if not is_text_list(linked, allow_empty=True) or not set(linked) <= finding_ids or (status == "issues" and not linked):
@@ -1861,6 +1905,7 @@ class ACT4ReviewChecker(Checker):
         traced = {item["coverpoint"] for item in document["traceability"]}
         completed = observed - (source_ids - covered_sources) - {f"point:{point}" for point in evidence["coverpoints"] if point not in traced}
         self._review_tasks, self._review_completed = tasks, completed
+        self._review_reused = len(completed.intersection(requested_reuse))
 
     def _citations(self, basis: Any, allowed: dict[str, str], source_lines: dict[str, list[str]]) -> None:
         """Verify exact quotations for semantic judgments and documented investigation attempts."""
@@ -1892,17 +1937,18 @@ class ACT4ReviewChecker(Checker):
                 raise ValueError("Coverpoint coverage must distinguish measured/static/gap/unverified")
             if not is_text(item.get("obligation")) or not is_text_list(item.get("evidence")) or not is_text_list(item.get("testcases"), allow_empty=True):
                 raise ValueError("Each coverpoint needs a textual obligation, testcase string list, and nonempty evidence string list")
-            if item["coverage"] in {"measured", "static"} and not item["testcases"]:
+            if item["coverage"] == "static" and not item["testcases"]:
                 raise ValueError("Covered points require exact testcase identities")
             if item["coverage"] == "static":
                 links = evidence["testcase_links"].get(item["coverpoint"], [])
-                if not set(item["testcases"]) <= {link["testcase"] for link in links} or not {link["path"] for link in links}.intersection(item["evidence"]):
+                if not set(item["testcases"]) <= {link["testcase"] for link in links if link['path'] in item['evidence']}:
                     raise ValueError(f"Static traceability requires recorded descriptor/label links and their retained source paths: {item['coverpoint']}; otherwise report unverified")
             if item["coverage"] == "measured":
-                artifacts = {artifact["path"] for job in evidence["jobs"] if job["status"] == "passed" and job["purpose"] == "coverage"
-                             for artifact in job.get("artifacts", []) if artifact["kind"] == "coverage"}
-                if not artifacts.intersection(item["evidence"]):
-                    raise ValueError("Measured coverpoints must reference retained coverage artifacts from passing commands")
+                hits = [report['points'][item['coverpoint']][0] for path, report in evidence['coverage_points'].items()
+                        if path in item['evidence'] and item['coverpoint'] in report['points']]
+                if not any(hits) or item['testcases']:
+                    raise ValueError('Measured coverpoints must reference retained coverage artifacts with a positive bin for this point. '
+                                     'Suite readbacks require testcases: []. Use static links for named testcases.')
         if observed - set(evidence["coverpoints"]) or (not partial and observed != set(evidence["coverpoints"])):
             raise ValueError("Traceability must list every scanned group/coverpoint exactly once")
 
@@ -1924,12 +1970,14 @@ class ACT4ReviewChecker(Checker):
                 task["occurrences"] = task["occurrences"][:8]
                 task["full_evidence"] = "evidence-before.json" if self.phase == "audit" else "evidence-after.json"
         progress = {"schema_version": 1, "phase": self.phase, "total": len(tasks), "completed": len(completed),
-                    "remaining": len(missing), "current_batch": current, "missing_tasks": missing,
+                    "remaining": len(missing), "fresh": len(completed) - self._review_reused, "reused": self._review_reused,
+                    "current_batch": current, "missing_tasks": missing,
                     "tasks": current_inputs,
                     "requirements": {"source": "Provide both extracted obligations (or a justified exclusion) and a source judgment.",
                                      "point": "Provide both traceability and a definition-grounded judgment.",
                                      "other": "Provide a source-grounded judgment; use ACT4ReviewDocument for exact quotations and structured updates."}}
         self._write(f"progress-{self.phase}.json", progress)
+        self._state()[f'progress-{self.phase}'] = digest(progress)
         if self.batch.checkpoint_error:
             return False, result
         if passed and not missing:
@@ -2132,6 +2180,13 @@ class ACT4ReviewChecker(Checker):
         if name == "final.md":
             reused = sum(len(item["tasks"]) for item in judgments if "reused_from" in item)
             text += f"Reused unchanged judgments: **{reused}**; freshly assessed: **{sum(counts.values()) - reused}**. [Reuse provenance](reuse-final.json).\n\n"
+            text += '### Native bin changes by target\n\n'
+            for row in latest['coverage_delta']:
+                detail = ', '.join(f'{kind} {count}' for kind, count in row.get('counts', {}).items()) or row['reason']
+                text += f"- `{row['target']}` / `{row['job']}` / `{row['report']}` — {detail}\n"
+            if not latest['coverage_delta']:
+                text += 'No comparable coverage jobs.\n'
+            text += '\n'
             if self._state().get("experiments"):
                 text += "[Experimental attempts and budgets](experiments.json) are separate from formal repair validation.\n\n"
         text += f"Every judgment's reasoning, confidence, source quotations and limitations are in [{structured}]({structured}).\n"
@@ -2149,6 +2204,8 @@ class ACT4ReviewChecker(Checker):
                          ", ".join(sorted({finding for item in matches for finding in item["findings"]})) or "None"]
                 text += "| " + " | ".join(cells) + " |\n"
         text += "\n## Coverpoint traceability\n\n" + "; ".join(f"{status}: {count}" for status, count in counts.items()) + ".\n\n"
+        if counts['measured']:
+            text += 'Measured points have target-level bin hits. Individual testcase attribution remains unverified for these readbacks.\n\n'
         text += f"Every point's obligation, testcases and evidence are in [{structured}]({structured}).\n"
         text += f"\nSource-derived obligations: **{len(data['obligations'])}** across **{len(latest['obligation_sources'])}** source blocks; forward mappings and exclusions are in [{structured}]({structured}).\n"
         if not data.get("changes", data.get("changed_paths", [])):
@@ -2257,6 +2314,8 @@ class ACT4ReviewChecker(Checker):
             plan = yaml.safe_load(safe_path(Path(self.workspace), frozen["path"]).read_bytes())
             _, missing = check_finding_plan(self, plan, self.review_dir, verify=True, freeze=False)
             check_finding_closure(results, missing)
+        state = self._state()
+        base_files = state.get('generation_comparison', state['baseline']['files'])
         patch = []
         for name in changed:
             before = (self.source if self.generation_root is not None else self.output / "baseline") / name
@@ -2271,9 +2330,9 @@ class ACT4ReviewChecker(Checker):
             if not before.exists():
                 patch.append(f"new file mode {stat.S_IFREG | stat.S_IMODE(after.stat().st_mode):o}\n")
             elif not after.exists():
-                patch.append(f"deleted file mode {stat.S_IFREG | stat.S_IMODE(before.stat().st_mode):o}\n")
-            elif before.stat().st_mode != after.stat().st_mode:
-                patch.extend([f"old mode {stat.S_IFREG | stat.S_IMODE(before.stat().st_mode):o}\n",
+                patch.append(f"deleted file mode {stat.S_IFREG | base_files[name]['mode']:o}\n")
+            elif base_files[name]['mode'] != stat.S_IMODE(after.stat().st_mode):
+                patch.extend([f"old mode {stat.S_IFREG | base_files[name]['mode']:o}\n",
                               f"new mode {stat.S_IFREG | stat.S_IMODE(after.stat().st_mode):o}\n"])
             for line in difflib.unified_diff(old, new, fromfile=f"a/{name}" if before.exists() else "/dev/null",
                                              tofile=f"b/{name}" if after.exists() else "/dev/null"):
@@ -2286,6 +2345,10 @@ class ACT4ReviewChecker(Checker):
         self._markdown("final.md", "ACT4 Extension Review and Repair Report", final,
                        [("before", before_evidence), ("after", evidence)])
         self._write("final-accepted.json", {"summary": final["summary"], "findings": final["findings"],
+                                          "coverage_delta": evidence['coverage_delta'],
+                                          "generated_artifacts": [{"target": job['target'], "job": job['id'], "path": artifact['source_path'], "sha256": artifact['sha256']}
+                                              for job in evidence['jobs'] if job['purpose'] == 'generation' and job['status'] == 'passed'
+                                              for artifact in job.get('artifacts', []) if artifact['kind'] == 'generated'],
                                           "remaining_risks": final["remaining_risks"], "changed_paths": changed,
                                           "evidence_digest": evidence["review_digest"],
                                           "patch_sha256": hashlib.sha256(safe_path(self.results, "changes.patch").read_bytes()).hexdigest(),
@@ -2335,6 +2398,7 @@ class ACT4ReviewChecker(Checker):
                 self.max_experiment_seconds = settings["limits"]["experiment_seconds"]
                 if self.phase != "plan":
                     imported = import_receipt(workspace, settings, self.smanager_get_value)
+                    self._imported_files = imported['repositories']['act4']['baseline_state']['files']
                     self._generation_excluded = set(imported["repositories"]["act4"]["removed"])
             if experiment is not None and self.phase == "final":
                 if experiment["id"] not in state.get("experiments", {}):
@@ -2449,7 +2513,7 @@ class ACT4ReviewChecker(Checker):
                 label = f"experiment-{plan['id']}"
                 try:
                     receipt = self._evidence(state, experiment_scope, directory, label, True,
-                                             deadline=started + self.max_experiment_seconds - elapsed)
+                                             deadline=started + self.max_experiment_seconds - elapsed, baseline=before)
                     prepared.update(status="completed", jobs={job["id"]: job["status"] for job in receipt["jobs"]})
                     name = f"evidence-{label}.json"
                     state.setdefault("experiment_receipts", {})[name] = hashlib.sha256(safe_path(self.output, name).read_bytes()).hexdigest()
@@ -2463,6 +2527,7 @@ class ACT4ReviewChecker(Checker):
                     state["experiment_index"] = hashlib.sha256(safe_path(self.output, "experiments.json").read_bytes()).hexdigest()
                 self._baseline(state, scope)
                 return self._checked_result(True, {"experiment": plan["id"], "evidence": name, "jobs": prepared["jobs"],
+                    "coverage_delta": [{key: value for key, value in row.items() if key != 'bins'} for row in receipt['coverage_delta']],
                     "next_action": "Inspect generated sources, signatures and logs against success_criterion; update investigation before promoting a repair. This is not formal validation or stage completion."})
             if self.phase == "audit":
                 passed, result = self._review_batch(is_complete)
@@ -2535,7 +2600,7 @@ class ACT4ReviewChecker(Checker):
                 validate_references(workspace, self.output, scope["reference_files"], selections)
                 post_scope["reference_scope"] = selections
             self._validation_section, self._validation_location = "evidence", "evidence-after.json"
-            after = self._evidence(state, post_scope, candidate, "after", run_commands and self.phase == "repair")
+            after = self._evidence(state, post_scope, candidate, "after", run_commands and self.phase == "repair", baseline=before)
             if self.phase == "final":
                 self._validation_section, self._validation_location = "document", "final.yaml"
                 self._final(review, after, changed, publish=False)
@@ -2545,6 +2610,7 @@ class ACT4ReviewChecker(Checker):
                 self._final(review, after, changed)
             self._baseline(state, scope)
             return self._checked_result(True, {"report": str(self.results / "final.md") if self.phase == "final" else "evidence-after.json",
+                          "coverage_delta": [{key: value for key, value in row.items() if key != 'bins'} for row in after['coverage_delta']],
                           "changed_paths": changed, "ci": [{key: value for key, value in job.items()
                               if key in {"id", "status", "purpose", "log", "reason", "elf_count", "executed_tests"}}
                               for job in after["jobs"]]})

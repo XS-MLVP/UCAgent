@@ -274,6 +274,9 @@ def test_final_reuse_is_bound_to_accepted_dependency_inputs(tmp_path: Path, chan
     assert harness.checker("final").do_check(is_complete=True)[0]
     persisted = yaml.safe_load((harness.output / "final.yaml").read_text())
     assert persisted["semantic_review"]["reused_tasks"]
+    progress = json.loads((harness.output / 'progress-final.json').read_bytes())
+    assert progress['reused'] == len(persisted['semantic_review']['reused_tasks'])
+    assert progress['fresh'] + progress['reused'] == progress['total'] and progress['remaining'] == 0
     persisted["semantic_review"]["reused_tasks"].append("finding:F1")
     harness.write("final.yaml", persisted)
     passed, result = harness.checker("final").do_check(is_complete=True)

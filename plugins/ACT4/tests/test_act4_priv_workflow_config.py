@@ -269,11 +269,14 @@ def test_native_inputs_and_validation_are_gated():
     stages = workflow["stage"]
     assert stages[4]["name"] == "prepare_generation_inputs"
     assert stages[4]["checker"][0]["clss"] == "ACT4GenerationInputsChecker"
-    assert stages[-3]["checker"][0]["clss"] == "ACT4NativeValidationChecker"
+    assert stages[-2]["checker"][0]["clss"] == "ACT4NativeValidationChecker"
     assert stages[-1]["checker"][0]["args"]["final_report"] == "{OUT}/final.md"
     plan_stage = next(stage for stage in stages if stage["name"] == "coverpoints file generation and testplan optimization")
     assert _checker(plan_stage, "act4_native_plan_check")["args"]["phase"] == "plan"
-    assert _checker(stages[-4], "act4_native_contribution_assets")["args"]["kind"] == "privileged"
+    assert _checker(stages[-3], "act4_native_contribution_assets")["args"]["kind"] == "privileged"
+    for workflow_file in Path(WORKFLOW).parent.glob('*-suite-generation.yaml'):
+        assert [stage['name'] for stage in yaml.safe_load(workflow_file.read_bytes())['stage'][-5:]] == [
+            'review_repair', 'verify_completed_capabilities', 'prepare_to_contribute', 'validate_native_contribution', 'generate_final_human_report']
     for stage in stages:
         for reference in stage["reference_files"]:
             assert not any(token in reference for token in ("http://", "https://", "..", "*", "{OUT}", "{DUT}"))

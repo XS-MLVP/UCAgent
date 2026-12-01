@@ -20,6 +20,7 @@ import yaml
 from .xiangshan_bundle import execute, safe_path, sha256, write_json
 from .resources import discover_resources
 from .generation_run import clone_source_snapshot
+from .native_coverage import VERILATOR_OVERRIDES, covergroup_counts, select_verilator
 
 
 TOOL_IDS = {"python", "bash", "git", "curl", "make", "uv", "compiler", "reference", "lint"}
@@ -70,6 +71,8 @@ def read_plan(directory: Path, require_smoke: bool = False) -> dict:
         if required - tool.keys() or tool.keys() - required - {"unavailable_reason"}:
             raise ValueError(f"Tool requires {sorted(required)}; only unavailable_reason is optional")
         identifier = tool["id"]
+        if "native_smoke" in plan and identifier in ("verilator", "verilator_coverage"):
+            raise ValueError("Remove the Verilator tool entry; native_smoke selects the compiler and reader together")
         if not isinstance(identifier, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", identifier) or identifier in found or identifier in COMMERCIAL:
             raise ValueError("Use unique tool IDs; commercial simulators are probe-only")
         found.add(identifier)
@@ -147,6 +150,9 @@ def prepared_environment(directory: Path, get_value=None) -> dict[str, str]:
     if get_value is not None and get_value(state_key(directory), None) != sha256(receipt_path):
         raise ValueError("Environment receipt changed; return to prepare_environment and prepare again")
     receipt = json.loads(receipt_path.read_text())
+    if receipt['tools'].get('verilator_coverage', {}).get('status') == 'ready':
+        for key in VERILATOR_OVERRIDES:
+            environment.pop(key, None)
     environment["PATH"] = os.pathsep.join([*receipt["path"], environment.get("PATH", "")])
     for name, expected in receipt["files"].items():
         if sha256(safe_path(directory, name)) != expected:
@@ -158,10 +164,12 @@ def prepared_environment(directory: Path, get_value=None) -> dict[str, str]:
                 raise ValueError(f"Prepared tool changed or disappeared: {executable}; prepare again")
             if shutil.which(tool["command"], path=environment["PATH"]) != str(executable):
                 raise ValueError(f"Prepared tool is shadowed on PATH: {executable}; correct bin_dirs and prepare again")
+            if 'backend_sha256' in tool and sha256(executable.with_name(executable.name + '_bin')) != tool['backend_sha256']:
+                raise ValueError(f"Prepared tool backend changed: {executable}; prepare again")
     return environment
 
 
-def native_smoke(directory, baseline, spec, environment, deadline, process_started):
+def native_smoke(directory, baseline, spec, environment, deadline, process_started, *, coverage_enabled=True):
     """Build/run a baseline suite and independently collect and read back fresh Verilator data."""
     config = Path(spec["config"])
     results = {}
@@ -206,13 +214,14 @@ def native_smoke(directory, baseline, spec, environment, deadline, process_start
                 if elf_count and invoke("run", [sys.executable, "run_tests.py", runner.read_text().strip(), str(target / "elfs")], checkout):
                     counts = re.findall(r"(?m)^\s*RESULT: All ([1-9]\d*) tests? passed\.\s*$", (directory / "smoke-run.log").read_text(errors="replace"))
                     model = counts == [str(elf_count)]
-            if not safe_path(checkout, "work_smoke_cov").exists() and invoke("coverage", ["make", "coverage", *args, "WORKDIR=work_smoke_cov", "COVERAGE_SIMULATOR=verilator"], checkout):
-                databases = sorted((checkout / "work_smoke_cov" / config.parent.name / "coverage").rglob("*.dat"))
+            if coverage_enabled and not safe_path(checkout, "work_smoke_cov").exists() and invoke("coverage", ["make", "coverage", *args, "WORKDIR=work_smoke_cov", "COVERAGE_SIMULATOR=verilator"], checkout):
+                databases = sorted(path for path in (checkout / "work_smoke_cov" / config.parent.name / "coverage").glob("*/*/*.dat")
+                                   if path.stem == path.parent.name == spec['suite'])
                 for database in databases:
                     safe_path(checkout, str(database.relative_to(checkout)))
                 if databases and all(database.is_file() and database.stat().st_size for database in databases):
                     if invoke("readback", ["verilator_coverage", "--report", "hierarchy", "--filter-type", "covergroup", *map(str, databases)], checkout):
-                        coverage = bool(re.search(r"(?m)^\s*\S+::\w+_cg\s+:\s*[\d.]+%\s*\(\s*\d+/\s*[1-9]\d*\)", (directory / "smoke-readback.log").read_text(errors="replace")))
+                        coverage = bool(covergroup_counts(directory / "smoke-readback.log"))
     return {"suite": spec["suite"], "config": str(config), "model_passed": model, "coverage_readback_passed": coverage, "commands": results}
 
 
@@ -320,8 +329,20 @@ def prepare(directory: Path, plan: dict, timeout: int, process_started=None, smo
             raise
         except (OSError, ValueError) as error:
             record.update(status="unavailable", reason=str(error))
+    unset = ''
+    if smoke_root is not None:
+        pair, probes = select_verilator(directory, environment, deadline, process_started)
+        files.update(probes)
+        if pair:
+            records.update(pair)
+            paths = list(dict.fromkeys([str(Path(pair['verilator']['executable']).parent), *paths]))
+            unset = 'unset ' + ' '.join(VERILATOR_OVERRIDES) + '\n'
+            for key in VERILATOR_OVERRIDES:
+                environment.pop(key, None)
+        else:
+            records['verilator'] = {'status': 'unavailable', 'reason': 'No matching compiler/reader pair accepted native coverage flags; provide a compatible Verilator installation and repeat prepare'}
     activation = directory / "activate.sh"
-    activation.write_text('export PATH=' + shlex.quote(os.pathsep.join(paths)) + '${PATH:+:"$PATH"}\n', encoding="utf-8")
+    activation.write_text(unset + 'export PATH=' + shlex.quote(os.pathsep.join(paths)) + '${PATH:+:"$PATH"}\n', encoding="utf-8")
     files[activation.name] = sha256(activation)
     if (directory / "host.json").is_file():
         files["host.json"] = sha256(directory / "host.json")
@@ -342,7 +363,8 @@ def prepare(directory: Path, plan: dict, timeout: int, process_started=None, smo
     receipt = {"schema_version": 1, "tools": records, "path": paths, "files": files}
     if smoke_root is not None:
         smoke = native_smoke(directory, smoke_root, plan.get("native_smoke"),
-                             {**environment, "PATH": os.pathsep.join([*paths, environment.get("PATH", "")])}, deadline, process_started)
+                             {**environment, "PATH": os.pathsep.join([*paths, environment.get("PATH", "")])}, deadline, process_started,
+                             coverage_enabled=bool(pair))
         receipt["native_smoke"] = smoke
         files.update({entry["log"]: entry["sha256"] for entry in smoke["commands"].values()})
         with (directory / "summary.md").open("a", encoding="utf-8") as stream:

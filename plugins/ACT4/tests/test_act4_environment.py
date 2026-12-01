@@ -37,7 +37,7 @@ def test_native_smoke_separates_model_and_covergroup_readback(tmp_path, monkeypa
         elif "run_tests.py" in argv:
             text = f"RESULT: All {0 if scenario == 'empty_run' else 1} tests passed.\n"
         elif argv[:2] == ["make", "coverage"] and scenario != "no_database":
-            database = cwd / "work_smoke_cov/small/coverage/small.dat"
+            database = cwd / "work_smoke_cov/small/coverage/rv64i/Zifencei/Zifencei.dat"
             database.parent.mkdir(parents=True)
             database.write_bytes(b"fixture")
         elif argv[0] == "verilator_coverage":
@@ -159,6 +159,44 @@ def test_native_udb_version_probe(tmp_path, probe, valid):
     else:
         with pytest.raises(ValueError, match="probe"):
             environment.read_plan(tmp_path)
+
+
+@pytest.mark.parametrize('case', ['ready', 'mixed', 'missing_reader', 'old_only'])
+def test_generation_selects_one_capable_verilator_prefix(tmp_path, monkeypatch, case):
+    """Ignore incompatible PATH tools, do not combine prefixes, and bind both selected backends."""
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path / 'home')
+    monkeypatch.setenv('VERILATOR_ROOT', '/stale/root')
+    plan = plan_for(tmp_path)
+    host = tmp_path / 'host'
+    installed = Path.home() / '.local/share/ucagent/act4/tools/verilator-5.054/bin'
+    monkeypatch.setenv('PATH', str(host))
+    for folder in (host, installed):
+        folder.mkdir(parents=True)
+        for name in ('verilator', 'verilator_coverage'):
+            if folder == installed and (case == 'old_only' or (case == 'missing_reader' and name.endswith('coverage'))):
+                continue
+            path = folder / name
+            version = '5.056' if case == 'mixed' and name.endswith('coverage') else '5.054'
+            path.write_text('#!/bin/sh\n' + ('exit 1' if folder == host else f'test -z "$VERILATOR_ROOT" && echo Verilator {version}'))
+            path.chmod(0o755)
+            (folder / (name + '_bin')).write_text('backend')
+    plan['native_smoke'] = {'suite': 'Example', 'config': 'config/sail/foo/test_config.yaml'}
+
+    def smoke(directory, root, spec, env, deadline, process_started, *, coverage_enabled):
+        """Observe the same selected pair supplied to actual native smoke commands."""
+        assert coverage_enabled == (case == 'ready')
+        if coverage_enabled:
+            assert env['PATH'].split(':')[0] == str(installed) and 'VERILATOR_ROOT' not in env
+        return {'suite': 'Example', 'commands': {}, 'model_passed': True, 'coverage_readback_passed': coverage_enabled}
+
+    monkeypatch.setattr(environment, 'native_smoke', smoke)
+    receipt = environment.prepare(tmp_path, plan, 60, smoke_root=tmp_path)
+    assert (receipt['tools']['verilator']['status'] == 'ready') == (case == 'ready')
+    if case == 'ready':
+        assert environment.prepared_environment(tmp_path)['PATH'].split(':')[0] == str(installed)
+        (installed / 'verilator_bin').write_text('changed')
+        with pytest.raises(ValueError, match='backend changed'):
+            environment.prepared_environment(tmp_path)
 
 
 def test_temporary_installation_stays_under_system_temp(tmp_path, monkeypatch) -> None:

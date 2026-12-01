@@ -19,6 +19,8 @@ Complete()
 `Guide_Doc/ACT4_Generation_Guide.md section 6` 和
 `Guide_Doc/ACT4_Generation_Guide.md section 7`。
 
+每个 `config/sail/` 配置分别执行原生覆盖率测量。读回成功时查看 `coverage_<序号>-readback-*.log` 的覆盖组及逐点 hit/total；`.dat`、读回报告、失败的 Verilator 日志都有收据摘要。命中数不足不是采集失败：对本轮目标补激励、修复采样或记录有证据的排除，不宣称全部命中。编译、仿真或读回失败须修复；仅缺兼容工具时可带明确的 `coverage_unavailable` 限制交付。某配置失败不取消其他配置的测量。
+
 ## 结论
 
 失败、超时、零 ELF、未提交生成变更或 hooks 改写源码都不能通过。这里运行的原生消费者

@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 import pytest
 import yaml
@@ -13,9 +14,10 @@ from ucagent_act4.checkers.act4_generation_run_checker import ACT4GenerationRunC
 from ucagent_act4.checkers.act4_asset_checklist_checker import ACT4AssetChecklistChecker
 from ucagent_act4.checkers.act4_review_checker import ACT4ReviewChecker
 from ucagent_act4.checkers import act4_generation_run_checker as generation_run
-from ucagent_act4.generation_run import import_receipt
+from ucagent_act4.generation_run import clone_source_snapshot, import_receipt, replace_snapshot_file
 from ucagent_act4.plugin import get_plugin
 from ucagent_act4.resources import git_text
+from ucagent.util.functions import chmode_ro_by_pattern, chmode_rw
 from ucagent_act4.run_config import ASSET_TYPES, resolve_run_config
 from test_act4_review_checker import ReviewHarness
 from test_act4_review_checker import isolate_optional_simulators as isolate_optional_simulators
@@ -119,6 +121,67 @@ def test_dependency_repository_id_is_rejected_before_import_when_noncanonical(tm
     harness.selection["repositories"] = {"Sail": "intermediate/H/dependency-sources/Sail"}
     passed, result = harness.import_sources()
     assert not passed and "Dependency repository IDs must match" in result["error"]
+
+
+def test_restart_with_protected_import(tmp_path):
+    """Preserve source identities and patch modes across protection both before and after review."""
+    harness = GenerationHarness(tmp_path)
+    assert harness.import_sources()[0]
+    protected = chmode_ro_by_pattern(str(harness.root), ['act4-inputs'])
+    try:
+        review = harness.audit()
+        assert harness.checker('audit').do_check(is_complete=True)[0]
+        source = harness.source / 'generators/H.py'
+        original = import_receipt(harness.root, harness.settings, harness.data.get)['repositories']['act4']['baseline_state']['files']['generators/H.py']
+        assert (harness.output / 'baseline/generators/H.py').stat().st_mode & 0o777 == original['mode']
+        assert source.stat().st_mode & 0o777 == 0o444
+        assert review['changes']
+        passed, result = harness.checker('repair').do_check()
+        assert passed, result
+        source.chmod(0o555)
+        with pytest.raises(ValueError, match='baseline changed'):
+            import_receipt(harness.root, harness.settings, harness.data.get)
+        source.chmod(0o644)
+        source.write_text('different bytes')
+        source.chmod(0o444)
+        with pytest.raises(ValueError, match='baseline changed'):
+            import_receipt(harness.root, harness.settings, harness.data.get)
+    finally:
+        chmode_rw(protected)
+
+
+def test_validation_overlay_preserves_protected_import(tmp_path):
+    """Cloning restores recorded modes; edits, additions and removals affect only the candidate."""
+    harness = GenerationHarness(tmp_path)
+    assert harness.import_sources()[0]
+    protected = chmode_ro_by_pattern(str(harness.root), ['act4-inputs'])
+    try:
+        record = import_receipt(harness.root, harness.settings, harness.data.get)['repositories']['act4']
+        files = record['baseline_state']['files']
+        native = 'generators/H.py'
+        original = harness.source / native
+        candidate = tmp_path / 'candidate'
+        clone_source_snapshot(harness.source, candidate, tmp_path, time.monotonic() + 60, baseline_files=files)
+        target = candidate / native
+        assert target.read_bytes() == original.read_bytes()
+        assert target.stat().st_mode & 0o777 == files[native]['mode']
+        assert original.stat().st_mode & 0o777 == 0o444
+        target.chmod(0o444)
+        old = tmp_path / 'old'
+        old.hardlink_to(target)
+        new = tmp_path / 'replacement'
+        new.write_bytes(b'reviewed suite source')
+        new.chmod(0o755)
+        for destination in (target, candidate / 'extra' / 'new'):
+            replace_snapshot_file(new, destination)
+            assert destination.read_bytes() == new.read_bytes()
+            assert destination.stat().st_mode & 0o777 == 0o755
+            replace_snapshot_file(None, destination)
+            assert not destination.exists()
+        assert old.read_bytes() == original.read_bytes() and old.stat().st_mode & 0o777 == 0o444
+        assert import_receipt(harness.root, harness.settings, harness.data.get)['repositories']['act4'] == record
+    finally:
+        chmode_rw(protected)
 
 
 def test_missing_local_source_requires_generation_not_upstream_reuse(tmp_path):

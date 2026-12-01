@@ -180,7 +180,7 @@ signature 证据。参考模型可以是当前 ACT4 配置支持的 Sail，也�
 
 - Spike self-checking 通过：可作为功能运行证据；
 - Sail trace 或 RVVI 可用：说明覆盖采样链可能具备条件；
-- Questa UCDB 或 VCS VDB coverage 产生并分析：才是 coverage backend 证据。
+- 读回 Verilator `.dat`（或商业后端数据库）得到对应配置、覆盖点的命中数和总数：才是实测覆盖率。
 
 前一项不能冒充后一项。Sail/RVVI coverage 不可用但其他参考模型 self-checking 通过
 时，工作流允许带 limitation 继续，不允许写成 coverage passed。
@@ -590,16 +590,16 @@ Sail/RVVI coverage。若发现互斥值域是生成器错误，必须修复 gene
 
 ### 9.4 可选的 Sail/RVVI coverage
 
-只有冻结 HEAD 所需的 Sail 版本和 Questa/VCS coverage backend 可用时，才运行类似：
+对每个适用 Sail 配置单独运行原生验证，以实际工作目录保存数据库、读回报告和失败日志：
 
 ```bash
 WORKDIR=work_itgen_H \
-COVERAGE_CONFIG_FILES=<sail-config>/test_config.yaml \
+CONFIG_FILES=<sail-config>/test_config.yaml COVERAGE_SIMULATOR=verilator \
 EXTENSIONS=H \
 make coverage
 ```
 
-coverage 使用 `COVERAGE_CONFIG_FILES`，不能用 `CONFIG_FILES` 冒充。未执行时不要创建
+未执行时不要创建
 假的 `_overall_summary.txt`、suite summary/report/uncovered 文件。
 
 ### 9.5 validation state

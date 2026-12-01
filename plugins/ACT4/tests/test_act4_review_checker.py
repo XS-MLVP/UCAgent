@@ -1613,7 +1613,8 @@ def test_noncoverage_job_artifact_cannot_prove_measured_hits(tmp_path: Path) -> 
     assert not passed and "Measured coverpoints" in error["error"]
     review["traceability"][0]["evidence"] = [evidence["jobs"][3]["artifacts"][0]["path"]]
     harness.write("review.yaml", review)
-    assert harness.checker("audit").do_check()[0]
+    passed, error = harness.checker("audit").do_check()
+    assert not passed and 'testcases: []' in error['error']
 
 
 @pytest.mark.parametrize("defect", ["before_digest", "missing_finding", "missing_change", "fixed_unverified", "fixed_wrong_source", "change_wrong_source", "no_risks"])

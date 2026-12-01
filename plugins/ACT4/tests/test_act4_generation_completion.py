@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -9,6 +10,7 @@ import pytest
 import yaml
 
 from ucagent_act4.checkers import act4_generation_completion_checker as completion
+from ucagent_act4.checkers.act4_review_checker import tree_state
 from ucagent_act4.finding_acceptance import instruction_sequence
 from ucagent_act4.xiangshan_bundle import sha256
 
@@ -57,15 +59,16 @@ def test_same_case_behavior(steps, body, expected):
 
 def test_finding_contract_across_generation_and_delivery(scope):
     """Bind the audited IDs and native cases; refuse silent downgrades, stale evidence and false closure."""
-    review = scope.root / "review"
-    review.mkdir()
+    review_dir = 'out/intermediate/Example/review'
+    review = scope.root / review_dir
+    review.mkdir(parents=True)
     accepted = review / "review-accepted.json"
     accepted.write_text(json.dumps({"review": {"findings": [{"id": "F8", "classification": "confirmed_defect"},
         {"id": "F9", "classification": "not_a_defect"}]}}))
     state = {"audit_snapshot": sha256(accepted)}
-    scope.state["act4_review:review:Example"] = state
-    plan = scope.checker(review_dir="review")
-    generated = scope.checker("generated", review_dir="review")
+    scope.state[f"act4_review:{review_dir}:Example"] = state
+    plan = scope.checker(review_dir=review_dir)
+    generated = scope.checker("generated", review_dir=review_dir)
     config = "config/sail/rv64/test_config.yaml"
     source = "riscv-arch-test/tests/rv64i/Example/example.S"
     case = {"source": source, "label": "vector_store", "stimulus": ["vsse32.v *"], "observation": ["RVTEST_SIGUPD(*)"]}
@@ -73,7 +76,7 @@ def test_finding_contract_across_generation_and_delivery(scope):
     scope.plan["finding_checks"] = {"F8": {"item": "stimulus", "kind": "behavior", "configs": [config], "cases": [case]}}
     scope.path.write_text(yaml.safe_dump(scope.plan))
     assert plan.do_check(is_complete=True)[0]
-    (scope.root / "asset_contract.yaml").write_text(yaml.safe_dump({"suite": "Example", "validation_configs": [config]}))
+    (review.parent / "asset_contract.yaml").write_text(yaml.safe_dump({"suite": "Example", "validation_configs": [config]}))
     assembly = scope.root / source
     assembly.parent.mkdir(parents=True)
     assembly.write_text("vector_store:\nvlse32.v v1, (x6), x7\nRVTEST_SIGUPD(x2)\n")
@@ -83,17 +86,23 @@ def test_finding_contract_across_generation_and_delivery(scope):
     assert "changed after planning" in generated.do_check()[1]["error"]
     case["stimulus"] = ["vsse32.v *"]
     scope.path.write_text(yaml.safe_dump(scope.plan))
-    partial = {"act4_run": {"accepted_partial_findings": ["F8"]}}
-    verifier = scope.checker("verify", review_dir="review", cfg=partial)
+    partial = {"act4_run": {"suite": "Example", "output": "out", "accepted_partial_findings": ["F8"]}}
+    verifier = scope.checker("verify", review_dir=review_dir, cfg=partial)
+    assert 'Complete review_repair' in verifier.do_check(action='validate')[1]['error']
+    final = review / "final-accepted.json"
+    final.write_text(json.dumps({'findings': [{'id': 'F8', 'status': 'deferred'}]}))
+    checkout = scope.root / 'riscv-arch-test'
+    subprocess.run(['git', 'init', '-q', str(checkout)], check=True)
+    state.update(final_snapshot=sha256(final), generation_snapshot=tree_state(checkout))
     passed, result = verifier.do_check(action="validate")
     assert passed and not result["scope_complete"] and result["missing_witnesses"] == ["F8"]
-    final = review / "final-accepted.json"
     final.write_text(json.dumps({"findings": [{"id": "F8", "status": "fixed"}]}))
     state["final_snapshot"] = sha256(final)
-    assert "cannot be reported as closed" in scope.checker("verify", "final.md", "review", partial).do_check()[1]["error"]
+    assert "cannot be reported as closed" in scope.checker("verify", "final.md", review_dir, partial).do_check()[1]["error"]
     assembly.write_text(assembly.read_text().replace("vlse32", "vsse32"))
     assert generated.do_check()[0]
     assert "changed" in verifier.do_check()[1]["error"]
+    state['generation_snapshot'] = tree_state(checkout)
     assert verifier.do_check(action="validate")[0]
     accepted.write_text("{}")
     assert not generated.do_check()[0]

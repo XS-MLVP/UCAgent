@@ -16,10 +16,10 @@ executable 保存 `ref_model_exe` 原始值，config_file 保存命令中 CONFIG
 
 ```sh
 WORKDIR=work_itgen_{DUT} CONFIG_FILES=<actual-config>/test_config.yaml EXTENSIONS={DUT} CLEAN_INTERMEDIATES= make
-WORKDIR=work_itgen_{DUT} COVERAGE_CONFIG_FILES=<actual-sail-config>/test_config.yaml EXTENSIONS={DUT} make coverage
+WORKDIR=work_itgen_{DUT} CONFIG_FILES=<actual-sail-config>/test_config.yaml COVERAGE_SIMULATOR=verilator EXTENSIONS={DUT} make coverage
 ```
 
-coverage 命令只在对应 Sail/RVVI 与 Questa/VCS 链可用时执行。新鲜工作树可注明后跳过清理；
+按 Sail 配置分别记录实测 hit/total 和未命中项，区分未测量与零命中。商业后端不是先决条件。新鲜工作树可注明后跳过清理；
 重跑时先确认本版本原生清理入口，只清理本 suite WORKDIR，再由原生 testgen 重新生成 .S。
 
 ## 2. validation state 填写提纲

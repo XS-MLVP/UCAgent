@@ -18,7 +18,7 @@ from .act4_environment_checker import ACT4EnvironmentChecker
 from ..environment import prepared_environment
 from ..generation_inputs import load_rules, read_generation_inputs
 from ..resources import clone_local, git_text
-from ..generation_run import clone_source_snapshot, import_receipt
+from ..generation_run import clone_source_snapshot, import_receipt, permission_diagnostic, render_report_section, replace_snapshot_file, validation_implementations
 from ..run_config import run_settings
 from ..xiangshan_bundle import execute, safe_path, sha256, write_json
 
@@ -57,13 +57,21 @@ def source_state(root: Path) -> dict:
     return {"head": git_text(root, "rev-parse", "HEAD"), "files": files}
 
 
+class ParameterQueryError(ValueError):
+    """The selected UDB query produced output that cannot identify native parameters."""
+
+
 def udb_parameter_names(path: Path) -> set[str]:
     """Read unique parameter names from the native UDB query's JSON stdout."""
-    entries = json.loads(path.read_text(encoding="utf-8"))
+    expected = f"{path.name} requires the JSON list from `bundle exec udb list parameters -f json` with a unique name per entry. Save raw stdout here and diagnostics separately."
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise ParameterQueryError(expected) from error
     if (not isinstance(entries, list) or not entries
             or any(not isinstance(entry, dict) or not isinstance(entry.get("name"), str) or not entry["name"].strip() for entry in entries)
             or len({entry["name"] for entry in entries}) != len(entries)):
-        raise ValueError(f"Require nonempty native UDB parameter records with unique names: {path.name}")
+        raise ParameterQueryError(expected)
     return {entry["name"] for entry in entries}
 
 
@@ -398,7 +406,9 @@ class ACT4AssetChecklistChecker(ACT4EnvironmentChecker):
             baseline = {**baseline, "oracles": oracles, "defects": baseline_checks}
             environment_path = safe_path(workspace, self.environment_dir)
             proof = self.smanager_get_value(key + ":reproduction", {}) if baseline_checks else {}
+            validators = validation_implementations(verify_output, clone_source_snapshot, load_rules, execute, prepared_environment)
             current_proof = (bool(proof) and baseline_checks == proof["defects"] and proof["environment"] == sha256(environment_path / "receipt.json")
+                             and proof.get('validators') == validators
                              and all(safe_path(workspace, name).is_file() and sha256(safe_path(workspace, name)) == facts["sha256"] for name, facts in proof["evidence"].items()))
             if planning and (not baseline_checks or current_proof):
                 self.smanager_set_value(key + ":baseline", baseline)
@@ -417,6 +427,7 @@ class ACT4AssetChecklistChecker(ACT4EnvironmentChecker):
             environment["PATH"] = os.pathsep.join(part for part in environment.get("PATH", "").split(os.pathsep)
                                                   if part and not Path(part).resolve().is_relative_to(workspace))
             basis = {"plan": sha256(plan_path), "inputs": sha256(inputs / "receipt.json"), "states": states,
+                     "validators": validators,
                      "sources": snapshots, "environment": sha256(environment_path / "receipt.json")}
             if action:
                 self.smanager_set_value(key + ":receipt", None)
@@ -443,7 +454,8 @@ class ACT4AssetChecklistChecker(ACT4EnvironmentChecker):
                             patch_base = "HEAD"
                             if imported and name in imported["repositories"]:
                                 baseline_root = safe_path(workspace, imported["repositories"][name]["baseline"])
-                                clone_source_snapshot(baseline_root, target, directory, deadline, self._track)
+                                clone_source_snapshot(baseline_root, target, directory, deadline, self._track,
+                                                      baseline_files=imported["repositories"][name]["baseline_state"]["files"])
                                 git_text(target, "add", "--all")
                                 patch_base = git_text(target, "write-tree")
                                 for native in imported["repositories"][name]["removed"]:
@@ -452,11 +464,7 @@ class ACT4AssetChecklistChecker(ACT4EnvironmentChecker):
                                 clone_local(root, target, directory, deadline, self._track, require_submodules=name == "act4")
                             for native in (() if reproducing else changes[name]):
                                 source, destination = safe_path(root, native), safe_path(target, native)
-                                if source.exists():
-                                    destination.parent.mkdir(parents=True, exist_ok=True)
-                                    shutil.copy2(source, destination)
-                                elif destination.exists():
-                                    destination.unlink()
+                                replace_snapshot_file(source if source.exists() else None, destination)
                             if not reproducing and changes[name] and name != "act4":
                                 git_text(target, "add", "--all")
                                 patch = subprocess.run(
@@ -520,7 +528,7 @@ class ACT4AssetChecklistChecker(ACT4EnvironmentChecker):
                         or any(sha256(safe_path(workspace, name)) != facts["sha256"] for name, facts in snapshots.items() if facts)):
                     raise ValueError("Sources changed during validation; reconcile changes and rerun")
                 if planning:
-                    self.smanager_set_value(key + ":reproduction", {"defects": baseline_checks, "environment": basis["environment"], "results": results, "evidence": evidence})
+                    self.smanager_set_value(key + ":reproduction", {"defects": baseline_checks, "validators": validators, "environment": basis["environment"], "results": results, "evidence": evidence})
                     self.smanager_set_value(key + ":baseline", baseline)
                     return True, {"categories": 9, "items": len(identities), "reproduced": sorted(baseline_checks), "next_action": "Repair only the reproduced shared defects and run the same checks on the candidate."}
                 for name in patches:
@@ -575,7 +583,7 @@ class ACT4AssetChecklistChecker(ACT4EnvironmentChecker):
                 rows.append(f"| {label} | {decisions} | {active} checked; {len(reports)} reported, not verified | {notes} | {'; '.join(links)} |")
             table = "\n".join(rows) + "\n"
             if self.final_report:
-                text = safe_path(workspace, self.final_report).read_text(encoding="utf-8")
+                text = render_report_section(safe_path(workspace, self.final_report), 'checklist', table)
                 visible = re.sub(r"(?ms)^```[^\n]*\n.*?^```[^\n]*$", "", text)
                 if visible.count(table.strip()) != 1 or len(re.findall(r"(?m)^## Asset checklist$", visible)) != 1:
                     raise ValueError(f"Include the exact current Asset checklist from {self.output_dir}/checklist.md once in the final report")
@@ -589,6 +597,12 @@ class ACT4AssetChecklistChecker(ACT4EnvironmentChecker):
             return True, {"categories": 9, "items": len(identities), "unresolved_required": unresolved,
                           "scope_complete": not unresolved, "receipt": str(receipt),
                           "next_action": "Copy checklist.md into final.md; checked means these recorded checks passed, not upstream approval or full coverage."}
+        except PermissionError as error:
+            return False, permission_diagnostic(error, location, 'verify_completed_capabilities')
+        except ParameterQueryError as error:
+            return False, {'error_code': 'act4_udb_query_format', 'error': str(error), 'artifact': location, 'location': location,
+                           'failure_key': 'udb_parameters:format', 'progress_requires_check': True,
+                           'next_action': 'Fix the query output declaration in the named checklist item and revalidate.'}
         except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError, yaml.YAMLError, ET.ParseError, re.error) as error:
             return False, {"error_code": "act4_asset_checklist", "error": str(error)[:2400], "artifact": location,
                            "next_action": "Read Guide_Doc/ACT4_Checker_Guide/ACT4AssetChecklistChecker.md; repair the named item and rerun Check. Do not change receipts or downgrade modified sources to reuse/report."}

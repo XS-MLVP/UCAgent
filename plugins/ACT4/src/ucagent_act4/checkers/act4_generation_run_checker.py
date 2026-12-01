@@ -1,7 +1,6 @@
 """Gate source policy, selective local imports, regeneration isolation and final provenance."""
 
 import hashlib
-import json
 from pathlib import Path
 import re
 import shutil
@@ -14,7 +13,7 @@ import yaml
 
 from .act4_environment_checker import ACT4EnvironmentChecker
 from .act4_asset_checklist_checker import source_state
-from ..generation_run import accepted_design, clone_source_snapshot, import_receipt, source_inventory
+from ..generation_run import accepted_design, clone_source_snapshot, import_receipt, render_report_section, reviewed_generation, source_inventory
 from ..finding_acceptance import finding_outcome
 from ..resources import clone_local, git_text, resolve_source
 from ..run_config import ASSET_TYPES, run_settings
@@ -207,28 +206,17 @@ class ACT4GenerationRunChecker(ACT4EnvironmentChecker):
                 rows.extend(["", f"Patch base: `{baseline['baseline']}` (upstream `{baseline['upstream_head']}` plus the selected local inputs).",
                              f"Reconstruct that input using [source selection](intermediate/{self.suite}/asset-inputs/selection.yaml) and "
                              f"[provenance](intermediate/{self.suite}/asset-inputs/receipt.json) before applying `changes.patch`; it contains only this run's changes."])
-                review_path = safe_path(directory.parent, "review/final-accepted.json")
-                state = self.smanager_get_value(f"act4_review:{self.output}/intermediate/{self.suite}/review:{self.suite}", {})
-                content = review_path.read_bytes()
-                if state.get("final_snapshot") != hashlib.sha256(content).hexdigest():
-                    raise ValueError("Complete post-generation review before final delivery")
-                review = json.loads(content)
+                review = reviewed_generation(workspace, settings, self.smanager_get_value)
                 outcome = finding_outcome(review["findings"])
                 rows.extend(["", f"Finding scope: {outcome['finding_scope']}; fixed: {outcome['fixed']}; "
                              f"local pending: {len(outcome['local_pending'])}; external pending: {len(outcome['external_pending'])}."])
                 table = "\n".join(rows) + "\n"
                 (directory / "policies.md").write_text(table, encoding="utf-8")
-                report = safe_path(workspace, self.output + "/final.md").read_text(encoding="utf-8")
+                report = render_report_section(safe_path(workspace, self.output + "/final.md"), 'policies', table)
                 visible = re.sub(r"(?ms)^\s*(`{3,}|~{3,}).*?^\s*\1\s*$", "", report)
                 visible = re.sub(r"(?s)<!--.*?-->", "", visible)
                 if visible.count(table.strip()) != 1 or report.count(table.strip()) != 1 or len(re.findall(r"(?m)^## Asset input policies$", visible)) != 1:
                     raise ValueError(f"Include the exact Asset input policies table from {self.environment_dir}/policies.md once in final.md")
-                from .act4_review_checker import tree_state
-                from ..generation_run import git_source_files
-
-                working = safe_path(workspace, data["repositories"]["act4"]["working"])
-                if tree_state(working, git_source_files(working)) != state.get("generation_snapshot"):
-                    raise ValueError("Sources changed after post-generation review; collect fresh after evidence")
                 if review["summary"] not in report:
                     raise ValueError("Include the accepted review summary, including unresolved findings, in final.md")
                 review_report = directory.parent / "review-results/final.md"

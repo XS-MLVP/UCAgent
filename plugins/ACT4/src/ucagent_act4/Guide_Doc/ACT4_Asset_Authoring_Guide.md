@@ -96,7 +96,7 @@ NEEDS_SIGNATURE 在所选版本的原生解析器支持时使用；默认 true�
    扩展、XLEN、参数、hart 数、exclude 设置与命名，而不是扩大功能范围或改预期值。
 3. 按原生流程编译、参考模型生成签名、重编译自检 ELF，再用配置的 run_cmd 执行最终 ELF。
    `.sig.elf` 是中间阶段；运行日志与最终结果必须对应当前源文件和目标配置。
-4. 功能 coverage 需真实 trace 和 coverage 工具。Questa/VCS 等不可用时保留验证限制，
+4. 功能 coverage 需真实 trace 和覆盖数据库读回；优先按 Sail 配置分别执行原生 Verilator 命令。所有适用后端不可用时保留验证限制，
    不阻塞无关的生成、lint、编译和参考模型验证，也不声称已测覆盖率。
 5. 调试用该版本 run_tests.py 支持的 DEBUG 与 trace/summary 分离选项，避免 trace 淹没
    RVCP-SUMMARY；把日志留在 intermediate，不复制到最终交付包。工具未支持的选项不猜用。

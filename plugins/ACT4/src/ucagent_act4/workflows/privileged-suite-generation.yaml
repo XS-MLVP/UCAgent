@@ -319,6 +319,7 @@ stage:
         test_cases、mappings，列出所有选定 XLEN/目标配置及适用原生 CI jobs；shared_assets 写共享路径、消费者和审查边界，无共享项写 []。
       - 第四步：在 reference_files 中登记实际读取的规范/CTP/元数据文件；reference_scope 为每份文件填写
         reviewed_lines 和 excluded_reason。必须保留独立 ISA 计划的规范和原选区，可新增其他参考文件。保留完整原文，排除部分仍须核验。
+      - "每个适用 Sail target 独立使用原生 Verilator coverage job，不依赖商业工具。保留套件数据库、逐点 hit/total 与编译诊断；本地采样、位宽或激励问题纳入修复，再测受影响目标。"
       - 第五步：为公开工具配置 environment jobs 的 probe、install 和版本校验；依赖 Questa/VCS/Xcelium 的
         coverage job 用 optional_tool 声明具体工具，保留原生命令；由实际探测决定是否执行，不配置商业工具安装。
       - 第六步：为每个 target 声明 environment、generation、build、reference_model、coverage、lint 六类 lane，
@@ -754,7 +755,7 @@ stage:
       - "第2B步（fallback 门槛）：失败只可分类为 tool_unavailable、version_mismatch、configuration_mismatch、test_asset_defect、framework_gap、model_capability_gap 或 unknown。test_asset_defect、framework_gap 和 unknown 必须逐失败 target 完成 suite_local_resources、positive_subset、native_entrypoint、generation_vs_validation_scope 四项有证据的诊断；unknown 不允许触发 fallback。model_capability_gap 可逐 target 诊断，也可在至少两个 target 确实消费同一缺失模型能力时使用分组诊断 `{capability, affected_targets, common_cause_evidence}`；共同根因证据必须来自当前模型源码/配置、最小复现或同一失败边界，不能只凭一个失败、模型名称或 guest/VM 类别推断。分组中所有 target 必须在本次 failed_targets 内且共享同一 outcome；根因或 disposition 不同则拆组。确需改用 Spike 等其他模型时，先更新 switch audit，再记录 fallback model、原因、证据和仅由 fallback 验证的 generated targets；这些 affected_targets 必须出现在 fallback 模型 status=passed 的 attempt.passed_targets 中。fallback.scope_reduction 必须为 false：换模型只能改变验证后端，不能删除测试或缩减 generation_scope；模型不支持但仍可生成的独立候选按原有 experimental 规则隔离，不能把局部失败扩散到整个 guest/VM 类别。"
       - "第3步：使用 `WORKDIR=work_itgen_{DUT} CONFIG_FILES=<config>/test_config.yaml EXTENSIONS={DUT} CLEAN_INTERMEDIATES= make` 生成最终 self-checking ELF；验证流程必须保留 `.sig`、`.results` 和每个测试的 `.sig.log`，不得启用 `CLEAN_INTERMEDIATES=True`。必须从 test_config 的 `ref_model_exe` 记录真实参考模型，不得依据 config 目录名猜测；每个日志必须包含匹配源文件的 SIGRUN、唯一终态 SUCCESS 和 begin/end_signature；粒度可来自日志，或在当前冻结 ACT4 的 `_ref_model_sig_cmd` 已确认按 XLEN/8 传参时，来自同一构建下匹配最终 ELF 的 EI_CLASS；无法确定或证据冲突时仍报错，不得用现有记录数反推粒度；且 `.sig` 非空记录数及 `.results` 的 .word/.quad 操作数必须完整填满该区间，这些是硬门槛。`.sig` 必须是十六进制记录，长度不超过 granularity 对应位数，允许省略前导零；results 允许标签、空白、注释、逗号分隔整数及 .word/.quad 混用，不强制按 XLEN 选择指令，不增加逐值等价检查。SUCCESS 后允许普通统计输出。另以生成源中的唯一 testcase 描述符数量估算 `final_trap_sig_offset` 前的连续非 `deadbeef` 结果槽位；当前算法没有 testcase-to-slot 精确元数据，只作为 warning 级最小进度诊断，不得单独据此宣称逐 testcase 通过或阻塞有效结果。缺少或截短任一必需文件仍阻塞 self-checking，不得仅相信 make 汇总或手填 passed。ACT4 将产物置于 `riscv-arch-test/<WORKDIR>/<test_config.name>/build/`（`.sig.elf`、`.sig`、`.results`、`.sig.log`）和 `.../elfs/`（最终 `.elf`）；保留实际命令、模型和这些路径。按冻结的必验 build 配置逐项核对命令与适用源文件，只能在各自 WORKDIR/test_config.name 下匹配产物；选择信息无法解析时阻塞，不回退到其他配置的历史产物。ACT4 只生成 self-checking ELF，最终 ELF 在 DUT/testbench 上的执行应另行记录。"
       - "第3A步：在原生构建产物上用 nm/objdump 或同一编译命令的预处理结果，核对 testcase 入口标签实际保留情况。checker 的 testcase_reachability 分开报告 source_descriptors、impossible_testcases、各 ELF 的 compiled_testcases 和 excluded_labels；compiled_testcases 仅为已编译数量，不是执行命中。正常的 XLEN/目标能力排除可以保留，但空测试文件的框架 SUCCESS 不计入有效测试覆盖；缺工具、符号被剥离或宏展开无法关联时记录 unverified limitation，不能写成 0 或全部通过。来源已证明互斥的条件必须修复 generator 后重新生成；修复分文件结果变化时按第0B步的原生入口处理旧资产，不能手改 .S。统计与原因写入现有 generated_assets/self_checking_evidence 审查项，不新增报告或必填 schema。"
-      - "第4步：仅当所选 Sail 配置匹配且 Questa 或 VCS coverage backend 可用时，运行 `WORKDIR=work_itgen_{DUT} COVERAGE_CONFIG_FILES=<sail-config>/test_config.yaml EXTENSIONS={DUT} make coverage` 并读取 ACT4 coverage 报告。coverage target 会用 `COVERAGE_CONFIG_FILES` 覆盖 `CONFIG_FILES`；不得把后者用于选择 coverage 配置。coverage 报告必须逐项说明每个 normative rule / mapping target 的 hit、miss 或有审查证据的 BLOCKED；未覆盖项不得因 ELF 成功而视为通过。只有实际执行 coverage 时才会产生 `_overall_summary.txt`、`{DUT}_summary.txt`、`{DUT}_report.txt`、`{DUT}_uncovered.txt`，跳过 coverage 时不得创建占位文件，实际存在的报告路径记录到 05_build 审查 section。"
+      - "第4步：每个适用 Sail 配置单独运行 `make coverage WORKDIR=work_itgen_{DUT} CONFIG_FILES=<sail-config>/test_config.yaml EXTENSIONS={DUT} EXCLUDE_EXTENSIONS= COVERAGE_SIMULATOR=verilator`。保存可读的套件数据库和逐点命中/总数；注明本轮目标未覆盖的原因。未测不是 0%，源码失败须修复，不用全套件 100% 或商业工具作为统一门槛。"
       - "第5步：写入 `{OUT}/intermediate/{DUT}/reports/{DUT}_validation_state.yaml`，使用固定 schema：`source_generated: bool`，`supported_xlens: [32|64,...]`，`self_checking: {model: str, executable: str, config_file: str, passed: bool, command: str}`，`sail_coverage: {passed: bool, command: str, blocked_reason: str|null}`，`generation_scope: {status: complete|partial, generated_targets: [...], partial_targets: [...], blocked_targets: [...]}`，`reference_model_evaluation: {preferred: {model: str, executable: str, config_file: str, selection_basis: [str,...]}, attempts: [{model: str, executable: str, config_file: str, command: str, status: passed|failed|not_run, tested_targets: [...], passed_targets: [...], failed_targets: [...], failure_class: none|tool_unavailable|version_mismatch|configuration_mismatch|test_asset_defect|framework_gap|model_capability_gap|unknown, evidence: [str,...], diagnoses: [{target: str|null, capability: str|null, affected_targets: [...], common_cause_evidence: [...], first_failure: str, alternatives_evaluated: [suite_local_resources, positive_subset, native_entrypoint, generation_vs_validation_scope], outcome: fixed|retained|experimental|blocked, evidence: [str,...]}]}], fallback: {used: bool, model: str|null, reason: str|null, scope_reduction: false, affected_targets: [...], evidence: [str,...]}}`，`contribution_ready: bool`。diagnosis 使用二选一形式：单目标只填写 target；仅 model_capability_gap 可省略 target 并填写 capability、非空 affected_targets 和 common_cause_evidence。supported_xlens 必须与 VM contract 一致；self_checking.executable 保存 test_config 中 `ref_model_exe` 的原始值，不把路径转小写；config_file 保存 command 中 CONFIG_FILES 的原始值，相对路径以 ACT4 root 为基准。generated_targets 包含至少有一个已生成 profile 的目标；partial_targets 是同时有已生成与 blocked 子场景的目标；blocked_targets 只包含没有任何可生成 profile 的目标。首选模型每次实际尝试或因 tool/version/config 全局原因未运行都必须单独记录；失败必须由逐 target diagnosis 或符合上述条件的 capability group 完整覆盖。Sail coverage 可选；不可用时可使用配置中真实声明的其他参考模型完成 self-checking，令 `sail_coverage.passed=false`、`command=''` 并填写 blocked_reason；在 AI review 中对应检查必须使用 `status: not_run`、`workflow_blocking: false` 和 limitation，而不是会阻塞整个阶段的 `status: blocked`。`contribution_ready=true` 可表示明确标注 scope 的部分贡献，但 generation_scope.status 不得虚报 complete；fallback 只能在报告中明确模型和限制后作为本项目可贡献构建，不得描述为官方 coverage 通过。"
       - " - 状态解释沿用现有字段，不新增必填项或检查步骤：generation_scope.complete 只表示 contract 的正式 allowed/blocked 目标集合完整，不表示所有设想子场景都已实现；experimental 不进入该集合，其未生成/未验证范围继续记录在 VM contract、experimental manifest 和 AI review limitations。self_checking、sail_coverage 分别描述参考模型链路和 coverage，不能相互替代。两者可以使用各自的原生配置，不要求 self_checking.model 与 coverage 使用的 Sail 模型相同；必须分别保留命令和证据。checker 的 reference_runs_checked 是进入日志检查的数量，complete_reference_runs 仅计入日志、signature/results 格式和区间检查均无 error 的链路，不代表逐 testcase 语义或最终 ELF 的 DUT 执行。"
       - " - ACT4 的正式 self-checking 流程是 test.S -> build/*.sig.elf -> build/*.sig -> build/*.results -> elfs/*.elf。最终交付物是匹配源文件的 `elfs/*.elf`，绝不能把 `*.sig.elf` 当作最终产物。Spike 可生成该链路，但 ACT4 明确警告其未必按 DUT 配置且不支持 coverage；必须在 validation_state、开关/能力审计和报告中注明该限制，不影响满足其他门槛时基于 Spike self-checking 的可贡献状态。"
@@ -892,11 +893,64 @@ stage:
             - "03_vm_resources"
             - "04_generator"
 
+  - name: review_repair
+    desc: 修复有充分依据的问题，复验并交付最终报告及补丁
+    task:
+      - "先补齐 completion_plan.yaml 中的 generate 项，再做修复审查。本地未完成项必须先按退回的 F-ID 定向修复，再重新生成并验证；排除一种替代方法不等于无法实现。仅接受实际外部限制、有证据的预算耗尽或操作方明确接受的部分范围。"
+      - "源码唯一编辑位置为 riscv-arch-test；普通 Check 同步审查 candidate，不能直接编辑 candidate。先将生成路径、依赖和计划变更登记到 review.changes/post_assets，再 Check。九类依赖另由 asset_checklist 验证；审查后的源码修改必须重新验证。"
+      - "遵守 Guide_Doc/ACT4_Run_Guide.md：本阶段是生成流程的内置审查；重生成类别的旧设计不能作为输入。"
+      - 第一步：调用 Check 准备 candidate；此时提示缺少修复后证据或 final.yaml 时，按以下步骤继续。
+      - 第二步：在 riscv-arch-test 中修复 review.changes 声明且有充分依据的问题；修复生成器后，用原生入口重新生成 .S。
+        复用 Guide_Doc/ACT4_Asset_Authoring_Guide.md 和 Guide_Doc/act4_template/native_asset_design_template.md 的设计问题，填入既有 repair_plan，不另跑整套生成、不额外复制设计报告。
+        对尚无完整方案的 confirmed_defect，先按 repair_plan 核查已有 helper、目标能力和可观察结果，形成最小实验方案。
+        依次评估 suite-local 实现、可运行子集、已有原生入口、缺失能力是否只影响验证；更新实际调查证据后再决定修复或暂缓。
+        不能将“尚未编写测试”当作外部阻塞；保留未经验证的资产，不弱化正式修改的 repair_ready 要求。
+        在 review.yaml 声明 experiments 后，调用 Check(stage_args={"experiment":{"action":"prepare","id":"E1"}})，
+        只修改返回的实验副本和允许路径，再调用 action=run。它自动执行所选 jobs 及依赖，保留输入、日志和产物。
+        查看 experiments.json 与 evidence-experiment-E1.json；对照 success_criterion 更新 investigation，不能用实验成功代替正式 candidate 的复验。
+      - '比较每次实验的 coverage_delta，按目标、特权组和 bin 核查 lost/gained 及 added/removed。保留正式验证时间，用 Check(stage_args={"run_commands": true}) 对选定源码做全量复验。只改报告使用普通 Check。'
+      - 第四步：阅读 evidence-after.json，对修改的源码、受影响义务及剩余静态疑点重新进行语义审查，
+        为 final.yaml 准备本轮证据。
+      - 要求（修改与执行）：只编辑 review.changes 声明的 paths，不手工修改生成用例或弱化断言/coverage 掩盖缺陷；
+        不得修改 CI 命令来规避失败。命令只在隔离副本中执行。
+      - 要求（复核与范围）：初审判断不能替代修复后的复核。
+        唯一可复用的是 reuse-final.json 列出的依赖未变记录；在 final 普通 Check 后，
+        用 ACT4ReviewDocument(action='reuse', document='final', expected_sha256=当前摘要) 引用它们。
+        finding/change 必须重新判断；任何源码、配置、执行结果或产物变化导致依赖不明时，保守重审，不手工复制初审结论。
+        新发现的问题先更新 review.yaml 中的证据、修复计划及 post_assets，再 Check 校验；证据不足时保留待修复项。
+      - 第五步：按 Guide_Doc/ACT4_Extension_Review_Guide.md 创建 final.yaml，逐项交代所有 finding 的
+        fixed/deferred/not_fixed/dismissed 状态、classification、diagnosis、investigation、证据和 reason；
+        未修复项填写 blocker 的具体缺项、影响、未解决原因、owner 和 next_action，需要用户协助时才写 request 与 reason_user_needed。
+        stop_reason 区分 external_dependency、unfinished_work、budget_exhausted；外部阻塞必须对四种替代路径提供实际依据，不能用未完成设计冒充不可修复。
+        unfinished_work 是定向修复队列，不是结束理由；只有启动配置明确接受该 ID 的局部交付才可保留这一状态。
+        预算停止记录限额、实际用量和来源，next_action 给出可直接续跑的动作；允许诚实交付部分成果，不要求无限试错。
+      - 第六步：完成 semantic_review 中全部 after.review_tasks，另逐项审核 finding:<ID> 和 change:<确切变更路径>，
+        引用修改后源码并比较基线，删除项引用基线。使用 ACT4ReviewDocument(document="final") 更新记录；
+        普通 Check 返回 progress-final.json 当前批次，逐批复核，不为报告缺项反复重跑验证命令。
+      - 第七步：将未解决的语义疑点、推断及验证限制全部列入 remaining_risks，汇总修复前后证据、
+        每个目标的 CI 结果、coverpoint 覆盖变化、精确变更和应用补丁后的复验要求；保留原有 obligation ID 和全部独立 ISA 计划项的对照，更新映射和结论。
+      - 要求（摘要）：summary 用清晰的自然语言先说明检查了什么、发现什么、修复什么、还剩什么及原因；
+        区分真实资产问题、扫描限制和环境限制；写明具体用户协助或无需用户输入，不以任务计数或原始日志开篇。
+        每个 final finding 的 repair_progress 独立描述实施进度；有候选实现不等于验证通过。
+        共享问题可用稳定 root_cause_key 关联，但各模块的适用性、修复与验证证据分别保留。
+      - 第八步：调用 Check 生成 intermediate/{DUT}/review-results/ 中的报告和补丁；正式验收在本阶段之后执行，根目录最终报告在交付阶段汇总。
+        没有可安全修复的问题时允许空补丁；仅经验证的外部限制、预算停止或操作方明确接受的延期可作为部分交付。
+      - 要求（复核证据）：semantic_review 使用 after 的 review_digest。
+        finding 标为 fixed 时，其复核判断必须 passed/confirmed，且关联复验 jobs 均通过。
+      - 要求（结论与输入）：不得把环境限制当 DUT Bug，或把未执行 CI 标为通过；原始输入保持不变。
+    reference_files: ["Guide_Doc/ACT4_Extension_Review_Guide.md", "Guide_Doc/ACT4_Asset_Authoring_Guide.md", "Guide_Doc/act4_template/native_asset_design_template.md"]
+    checker:
+      - name: review_candidate_changes
+        clss: ACT4ReviewChecker
+        args: {phase: repair, suite: "{DUT}", review_dir: "{OUT}/intermediate/{DUT}/review", result_dir: "{OUT}/intermediate/{DUT}/review-results", act4_root: act4-inputs, generation_root: riscv-arch-test}
+      - name: review_final_report
+        clss: ACT4ReviewChecker
+        args: {phase: final, suite: "{DUT}", review_dir: "{OUT}/intermediate/{DUT}/review", result_dir: "{OUT}/intermediate/{DUT}/review-results", act4_root: act4-inputs, generation_root: riscv-arch-test}
   - name: verify_completed_capabilities
-    desc: 实现缺项并验证新增资产和免费验证能力
+    desc: 验证已审查的资产和免费验证能力
     task:
       - "按 Guide_Doc/ACT4_Checker_Guide/ACT4AssetChecklistChecker.md 实施九类资产清单。新增/修复必须包含该类别的原生检查、独立预期依据、反例及回归；验证命令输出实际非空结果，不用文件存在或退出码代替语义验证。已有规范索引、参数映射、签名检查或替代模型不能冒充新增 norm 标签、UDB 定义、RVVI 信号或 Sail 实现。无法在本轮完成的项报告影响和下一步，不虚构已验证状态。"
-      - "完成 completion_plan.yaml 中全部 generate 项。在 suite 范围内补齐模板、生成器、配置和刺激/观察适配器；现有共享依赖按 repair_only 处理，运行独立的边界、反例和回归验证。不得用同一 AI 解释的两个副本互相证明正确，也不得购买商业许可。"
+      - "验证 completion_plan.yaml 中全部 generate 项及其边界、反例和回归。需要修改源码时返回生成阶段和 review_repair，更新证据后再验收。现有共享依赖按 repair_only 处理。不得用同一 AI 解释的两个副本互相证明正确，也不得购买商业许可。"
       - "无法在 ACT 原生资产接口内实现的通用框架增强，生成独立补丁、最小复现和测试，放 {OUT}/intermediate/{DUT}/capabilities/，在独立副本验证，不混入 suite 的 changes.patch。尚待外部接口或规范澄清时保留可生成部分及精确帮助请求，不宣称完整端到端验证。"
       - '更新计划中的实际 artifacts 和 checks，调用 Check(stage_args={"action":"validate","timeout":3600})。免费工具缺失、命令失败或零产物不能当通过；修复后重试。验证通过后 Complete。'
     reference_files: ["Guide_Doc/ACT4_Checker_Guide/ACT4GenerationCompletionChecker.md", "Guide_Doc/ACT4_Generation_Guide.md", "Guide_Doc/ACT4_Checker_Guide/ACT4AssetChecklistChecker.md"]
@@ -924,6 +978,7 @@ stage:
   - name: prepare_to_contribute
     desc: "准备贡献生成的测试资产"
     task:
+      - "若发现已审源码需要修改，返回 review_repair 更新复验，再从 verify_completed_capabilities 继续。"
       - "目标：整理生成的测试资产，并在内部需要时记录生成来源"
       # VM resource contract 是生成阶段的内部审查产物，不作为 ACT4 源文件贡献；贡献前必须用它复核测试资产。
       - "第1步：确认冻结 Git HEAD 的生成路径实际产生的每个 `.S` 都与最终 ELF 一一对应；单文件或多文件都必须可追溯到 generator/TestChunk 编排。禁止在生成后复制、截取、重命名或手工编辑 `.S`。"
@@ -1071,6 +1126,7 @@ stage:
   - name: validate_native_contribution
     desc: "在干净贡献副本中复核原生生成、文档和所选运行配置"
     task:
+      - "若发现已审源码需要修改，返回 review_repair 更新复验，再从 verify_completed_capabilities 继续。"
       - "先完成 contribution_set 和 asset_contract.yaml，调用 Check(stage_args={action: validate, timeout: 3600})。工具在隔离副本中只应用贡献集，执行原生生成一致性、源码 hooks、参数名核验、CTP 渲染、所选配置构建与最终 ELF 执行。"
       - "查看 native-validation 的真实日志。源码、生成文件不同步或运行失败必须修复；更新贡献集/配置后重新 validate。工具不可用保留 limitation，不能改写为通过。准备结束后不带参数 Complete。"
     reference_files: ["Guide_Doc/ACT4_Checker_Guide/ACT4NativeValidationChecker.md", "Guide_Doc/ACT4_Generation_Guide.md"]
@@ -1085,62 +1141,10 @@ stage:
           manifest_file: "{OUT}/intermediate/{DUT}/reports/{DUT}_file_manifest.yaml"
           output_dir: "{OUT}/intermediate/{DUT}/native-validation"
           environment_dir: "{OUT}/intermediate/{DUT}/environment"
-  - name: review_repair
-    desc: 修复有充分依据的问题，复验并交付最终报告及补丁
-    task:
-      - "本地未完成项必须先按退回的 F-ID 定向修复，再重新生成并验证；排除一种替代方法不等于无法实现。仅接受实际外部限制、有证据的预算耗尽或操作方明确接受的部分范围。"
-      - "源码唯一编辑位置为 riscv-arch-test；普通 Check 同步审查 candidate，不能直接编辑 candidate。先将生成路径、依赖和计划变更登记到 review.changes/post_assets，再 Check。九类依赖另由 asset_checklist 验证；审查后的源码修改必须重新验证。"
-      - "遵守 Guide_Doc/ACT4_Run_Guide.md：本阶段是生成流程的内置审查；重生成类别的旧设计不能作为输入。"
-      - 第一步：调用 Check 准备 candidate；此时提示缺少修复后证据或 final.yaml 时，按以下步骤继续。
-      - 第二步：在 riscv-arch-test 中修复 review.changes 声明且有充分依据的问题；修复生成器后，用原生入口重新生成 .S。
-        复用 Guide_Doc/ACT4_Asset_Authoring_Guide.md 和 Guide_Doc/act4_template/native_asset_design_template.md 的设计问题，填入既有 repair_plan，不另跑整套生成、不额外复制设计报告。
-        对尚无完整方案的 confirmed_defect，先按 repair_plan 核查已有 helper、目标能力和可观察结果，形成最小实验方案。
-        依次评估 suite-local 实现、可运行子集、已有原生入口、缺失能力是否只影响验证；更新实际调查证据后再决定修复或暂缓。
-        不能将“尚未编写测试”当作外部阻塞；保留未经验证的资产，不弱化正式修改的 repair_ready 要求。
-        在 review.yaml 声明 experiments 后，调用 Check(stage_args={"experiment":{"action":"prepare","id":"E1"}})，
-        只修改返回的实验副本和允许路径，再调用 action=run。它自动执行所选 jobs 及依赖，保留输入、日志和产物。
-        查看 experiments.json 与 evidence-experiment-E1.json；对照 success_criterion 更新 investigation，不能用实验成功代替正式 candidate 的复验。
-      - '第三步：用 Check(stage_args={"run_commands": true}) 重新验证，读取本轮命令日志与执行结果。'
-      - 第四步：阅读 evidence-after.json，对修改的源码、受影响义务及剩余静态疑点重新进行语义审查，
-        为 final.yaml 准备本轮证据。
-      - 要求（修改与执行）：只编辑 review.changes 声明的 paths，不手工修改生成用例或弱化断言/coverage 掩盖缺陷；
-        不得修改 CI 命令来规避失败。命令只在隔离副本中执行。
-      - 要求（复核与范围）：初审判断不能替代修复后的复核。
-        唯一可复用的是 reuse-final.json 列出的依赖未变记录；在 final 普通 Check 后，
-        用 ACT4ReviewDocument(action='reuse', document='final', expected_sha256=当前摘要) 引用它们。
-        finding/change 必须重新判断；任何源码、配置、执行结果或产物变化导致依赖不明时，保守重审，不手工复制初审结论。
-        新发现的问题先更新 review.yaml 中的证据、修复计划及 post_assets，再 Check 校验；证据不足时保留待修复项。
-      - 第五步：按 Guide_Doc/ACT4_Extension_Review_Guide.md 创建 final.yaml，逐项交代所有 finding 的
-        fixed/deferred/not_fixed/dismissed 状态、classification、diagnosis、investigation、证据和 reason；
-        未修复项填写 blocker 的具体缺项、影响、未解决原因、owner 和 next_action，需要用户协助时才写 request 与 reason_user_needed。
-        stop_reason 区分 external_dependency、unfinished_work、budget_exhausted；外部阻塞必须对四种替代路径提供实际依据，不能用未完成设计冒充不可修复。
-        unfinished_work 是定向修复队列，不是结束理由；只有启动配置明确接受该 ID 的局部交付才可保留这一状态。
-        预算停止记录限额、实际用量和来源，next_action 给出可直接续跑的动作；允许诚实交付部分成果，不要求无限试错。
-      - 第六步：完成 semantic_review 中全部 after.review_tasks，另逐项审核 finding:<ID> 和 change:<确切变更路径>，
-        引用修改后源码并比较基线，删除项引用基线。使用 ACT4ReviewDocument(document="final") 更新记录；
-        普通 Check 返回 progress-final.json 当前批次，逐批复核，不为报告缺项反复重跑验证命令。
-      - 第七步：将未解决的语义疑点、推断及验证限制全部列入 remaining_risks，汇总修复前后证据、
-        每个目标的 CI 结果、coverpoint 覆盖变化、精确变更和应用补丁后的复验要求；保留原有 obligation ID 和全部独立 ISA 计划项的对照，更新映射和结论。
-      - 要求（摘要）：summary 用清晰的自然语言先说明检查了什么、发现什么、修复什么、还剩什么及原因；
-        区分真实资产问题、扫描限制和环境限制；写明具体用户协助或无需用户输入，不以任务计数或原始日志开篇。
-        每个 final finding 的 repair_progress 独立描述实施进度；有候选实现不等于验证通过。
-        共享问题可用稳定 root_cause_key 关联，但各模块的适用性、修复与验证证据分别保留。
-      - 第八步：调用 Check 生成 intermediate/{DUT}/review-results/ 中的报告和补丁；根目录最终报告在下一阶段汇总。
-        没有可安全修复的问题时允许空补丁；仅经验证的外部限制、预算停止或操作方明确接受的延期可作为部分交付。
-      - 要求（复核证据）：semantic_review 使用 after 的 review_digest。
-        finding 标为 fixed 时，其复核判断必须 passed/confirmed，且关联复验 jobs 均通过。
-      - 要求（结论与输入）：不得把环境限制当 DUT Bug，或把未执行 CI 标为通过；原始输入保持不变。
-    reference_files: ["Guide_Doc/ACT4_Extension_Review_Guide.md", "Guide_Doc/ACT4_Asset_Authoring_Guide.md", "Guide_Doc/act4_template/native_asset_design_template.md"]
-    checker:
-      - name: review_candidate_changes
-        clss: ACT4ReviewChecker
-        args: {phase: repair, suite: "{DUT}", review_dir: "{OUT}/intermediate/{DUT}/review", result_dir: "{OUT}/intermediate/{DUT}/review-results", act4_root: act4-inputs, generation_root: riscv-arch-test}
-      - name: review_final_report
-        clss: ACT4ReviewChecker
-        args: {phase: final, suite: "{DUT}", review_dir: "{OUT}/intermediate/{DUT}/review", result_dir: "{OUT}/intermediate/{DUT}/review-results", act4_root: act4-inputs, generation_root: riscv-arch-test}
   - name: generate_final_human_report
     desc: "生成供检查人员阅读的最终入口报告"
     task:
+      - "在 final.md 摘要后为 checklist、policies、scope_completion、generation_result 分别预留独立标记行，例如 <!-- ACT4 checklist --> 与 <!-- /ACT4 checklist -->。普通 Check 从当前验收收据填入四段内容。填好后记录 final.md 的最终 SHA-256。"
       - "分别报告运行结束、已修复、本地未完成、外部待验证、各配置实跑数和实测覆盖；写出当前验收的 Finding scope 汇总行。"
       - "根目录 final.md 先概述检查、生成、修复、未解决项及原因和所需协助；纳入 review/final-accepted.json 的摘要，链接 intermediate/{DUT}/review-results/final.md。Check 后将 asset-inputs/policies.md 的来源策略表完整可见地放入 final.md；保留九类资产结果 checklist。无需变更时允许空 changes.patch，不能制造修改。"
       - "把 {OUT}/intermediate/{DUT}/asset-validation/checklist.md 的完整 Asset checklist 放在 final.md 摘要之后，不改状态；逐类说明仅引用、复用、新增、修复、仅报告、不适用及未验证范围。关联独立 dependency-patches，报告所需上游协调或用户输入。required 的 report 项必须同时进入 completion_plan 的范围限制，不能报告 scope_complete=true；没有执行 Sail、动态覆盖、T-SBI 或双编译器验证就明确未验证。"
@@ -1149,7 +1153,7 @@ stage:
       - "目标：在所有生成、构建、coverage 复评和贡献检查完成后，生成唯一的人类审查入口 `{OUT}/final.md`。报告必须引用并解释权威状态、provenance、contract、manifest 和 machine-readable checker 结果；不要求重复索引同一 checker 的 Markdown 副本、临时辅助脚本或其他中间文件。"
       - "按 Guide_Doc/ACT4_Generation_Guide.md 填写 generation_result YAML。首先在摘要分别说明资产齐备程度、实际验证范围、未验证/失败原因和人工提交前提；引用 native-validation/receipt.json。AI 自审不是维护者审批，不生成他人的 DCO 或提交签名。contribution_ready 不代表可直接合并上游。"
       - "第1步：在 Report index 中索引 environment summary、validation state、AI review、file manifest、switch audit、原生计划/manual provenance、VM resource contract、experimental assets manifest，以及 `reports/act4_*_check/*.json` 的 machine-readable checker 结果。每项使用可点击的相对 Markdown 链接，写明用途、生成阶段和当前权威性。其他辅助材料可按审查价值选择性链接，不得为满足数量要求重复列出等价输出。"
-      - "第2步：从 validation state 提取 contribution_ready、self-checking、generation_scope 和 Sail/RVVI 状态作为最终权威结论。明确区分源码/构建/Spike self-checking、Sail trace/RVVI 管线可用性，以及 UCDB/VDB coverage database 是否实际生成；不得把 trace 生成或 Spike 通过表述为 UCDB/VDB coverage 通过。"
+      - "第2步：从 validation state 提取 contribution_ready、self-checking 和 generation_scope；逐个配置从 native-validation/receipt.json 引用覆盖数据库和读回报告，注明新增目标的 hit/total、未命中或未测原因。区分测量成功和命中完整；Sail trace 或自检通过都不是覆盖率。"
       - "第3步：读取 AllStageJournal，并对照当前阶段 journal，在既有 Workflow summary 中按阶段简述计划目标、实际完成结果、主要偏差及遗留限制；引用工作项 ID 和已有证据路径，不复制所有日志或另建计划台账。增加 Evidence chronology，按阶段解释证据的时间关系，保留重要方案调整的原因和处置；仅汇总已实际执行的内容，不预写本阶段 Complete 通过。旧报告与最终状态冲突时标记 historical 或 superseded，并指向取代它的报告；不得静默选择有利结论。任务完成后出现的 stage index out of range 只可在确有日志证据时说明为生命周期提示，不得当作 checker 通过证据。"
       - "第4步：使用以下稳定标题：Executive conclusion、Final validation state、Workflow summary、Report index、Coverage scope、Evidence chronology、Limitations and non-claims、Human inspector checklist、Reproduction。正文可使用 {DOC_GEN_LANG}，但这些标题必须保留以便 checker 定位。Final validation state 小节必须包含一个 fenced YAML block，至少精确记录 `source_contribution_ready: <bool>` 和 `generation_scope_status: complete|partial`，值必须来自 validation state；结构性阻塞以 contribution_ready=false、partial scope、blocking issue 和 limitation 表达。该结构化块用于 checker 比对，不能只在叙述中出现关键词。"
       - "第4A步：在既有结果与限制章节引用 test-assets checker 的 testcase_reachability，分别列出静态描述符、不可达用例、所选目标已编译用例及空测试文件；实际运行证据和功能覆盖率另行说明。不得用文件通过率掩盖条件排除或空执行；未确认的计数必须明确为 unverified。"
@@ -1158,7 +1162,9 @@ stage:
       - "第6步：在 AI review 的 stages 下新增 07_final_report，检查 report_index、state_consistency、evidence_chronology、limitations_and_nonclaims、human_review_entrypoint、file_manifest_update 和 framework_integrity；不得改写 01-06 已完成阶段。"
       - "第7步：把根目录 final.md 以及本阶段更新的 AI review、file manifest 记录为 07_final_report。manifest 自身保持 sha256_after=null 并注明 self-referential；最终报告必须记录稳定 SHA-256。Check 从 contribution_set 生成根目录 changes.patch，报告链接该补丁并说明适用的基线；补丁不包含工具与证据。首次生成补丁后，将其以 report 类别及稳定摘要记入 manifest，再普通 Check。"
       - "第8步：最终报告 checker、AI review checker 和 manifest completeness checker 全部通过后，本阶段才完成；completeness checker 同时复核 protected framework integrity。"
+      - "最终检查通过后自动生成 {OUT}/{DUT}-expert-review.zip。向专家发送此包并请其从 README.md 开始；无需手工打包，也不将压缩包列入贡献清单。"
     reference_files:
+      - "Guide_Doc/ACT4_Checker_Guide/ACT4ReviewPackageChecker.md"
       - "Guide_Doc/ACT4_Checker_Guide/ACT4GenerationRunChecker.md"
       - "Guide_Doc/ACT4_Run_Guide.md"
       - "Guide_Doc/ACT4_Generation_Guide.md"
@@ -1171,6 +1177,7 @@ stage:
       - "Guide_Doc/ACT4_Checker_Guide/ACT4AIReviewChecker.md"
     output_files:
       - "{OUT}/final.md"
+      - "{OUT}/{DUT}-expert-review.zip"
       - "{OUT}/intermediate/{DUT}/reports/{DUT}_ai_review.yaml"
       - "{OUT}/intermediate/{DUT}/reports/{DUT}_file_manifest.yaml"
     checker:
@@ -1207,6 +1214,9 @@ stage:
           patch_dir: "{OUT}/dependency-patches"
           phase: verify
           final_report: "{OUT}/final.md"
+      - name: generation_source_results
+        clss: ACT4GenerationRunChecker
+        args: {suite: "{DUT}", output: "{OUT}", phase: final}
       - name: act4_final_report_ai_review
         clss: "ACT4AIReviewChecker"
         args:
@@ -1244,10 +1254,6 @@ stage:
             - "{OUT}/intermediate/{DUT}/{DUT}_vm_resource_contract.yaml"
             - "{OUT}/intermediate/{DUT}/experimental/{DUT}_experimental_assets.yaml"
           required_sections: [Executive conclusion, Final validation state, Workflow summary, Report index, Coverage scope, Evidence chronology, Limitations and non-claims, Human inspector checklist, Reproduction]
-      - name: generation_source_results
-        clss: ACT4GenerationRunChecker
-        args: {suite: "{DUT}", output: "{OUT}", phase: final}
-      # 必须最后执行且不落盘；最终报告及本阶段更新后的审查报告必须已写入 manifest。
       - name: act4_final_report_manifest_completeness_check
         clss: "ACT4FileManifestChecker"
         args:
@@ -1275,3 +1281,6 @@ stage:
             - "riscv-arch-test/work_itgen_{DUT}/**/build/**/*.sig.log"
             - "riscv-arch-test/work_itgen_{DUT}/**/elfs/**/*.elf"
           require_contribution_set: true
+      - name: publish_expert_review_package
+        clss: ACT4ReviewPackageChecker
+        args: {suite: "{DUT}", output: "{OUT}"}

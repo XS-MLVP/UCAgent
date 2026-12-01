@@ -24,6 +24,7 @@ from .checkers.act4_native_validation_checker import ACT4NativeValidationChecker
 from .checkers.act4_generation_completion_checker import ACT4GenerationCompletionChecker
 from .checkers.act4_asset_checklist_checker import ACT4AssetChecklistChecker
 from .checkers.act4_generation_run_checker import ACT4GenerationRunChecker
+from .checkers.act4_review_package_checker import ACT4ReviewPackageChecker
 
 
 def get_plugin() -> Plugin:
@@ -55,6 +56,7 @@ def get_plugin() -> Plugin:
             ACT4GenerationCompletionChecker,
             ACT4AssetChecklistChecker,
             ACT4GenerationRunChecker,
+            ACT4ReviewPackageChecker,
         ),
         workflows=(
             PluginWorkflow(

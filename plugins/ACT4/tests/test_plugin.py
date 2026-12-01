@@ -71,6 +71,7 @@ def test_workflow_checker_names_are_plugin_short_names() -> None:
     assert classes == {
         "ACT4ReviewChecker",
         "ACT4GenerationRunChecker",
+        "ACT4ReviewPackageChecker",
         "ACT4AIReviewChecker",
         "ACT4AssetChecker",
         "ACT4GenerationInputsChecker",
@@ -248,7 +249,9 @@ def test_agent_starts_with_complete_workflow(
     )
     try:
         stages = agent.stage_manager.stages
-        expected_stages, expected_checkers = (17, 44) if workflow_name == "privileged-suite-generation" else (14, 22)
+        expected_stages, expected_checkers = (17, 45) if workflow_name == "privileged-suite-generation" else (14, 23)
+        assert stages[-1].checker[-1].__class__.__name__ == 'ACT4ReviewPackageChecker'
+        assert 'act4_assets/Sstc-expert-review.zip' in stages[-1].output_files
         assert len(stages) == expected_stages
         assert len([checker for stage in stages for checker in stage.checker]) == expected_checkers
         assert [checker.phase for stage in stages for checker in stage.checker if isinstance(checker, ACT4GenerationCompletionChecker)] == ["plan", "generated", "verify", "verify"]

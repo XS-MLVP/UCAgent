@@ -1,15 +1,60 @@
 """Import selected asset sources and preserve immutable, reproducible generation baselines."""
 
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
 import shutil
 import stat
 import subprocess
+import tempfile
 
 from .resources import clone_local
 from .xiangshan_bundle import safe_path, sha256
+
+
+def validation_implementations(*validators) -> dict:
+    """Bind cached execution to the bytes of the plugin modules that interpret its results."""
+    return {validator.__module__: sha256(Path(inspect.getfile(validator))) for validator in validators}
+
+
+def permission_diagnostic(error: PermissionError, artifact: str, stage: str) -> dict:
+    """Identify the same inaccessible input across randomly named validation checkouts."""
+    target = Path(error.filename or artifact)
+    parts = target.parts
+    checkout = next((index for index, part in enumerate(parts) if part.startswith(('act4-native-', 'act4-checklist-'))), None)
+    location = '/'.join(parts[checkout + 1:]) if checkout is not None else str(target)
+    return {'error_code': 'act4_validation_permission', 'error': f'Validation cannot access {location or artifact}',
+            'artifact': artifact, 'location': location or artifact, 'owner': 'environment',
+            'failure_key': f'{stage}:permission:{location}', 'progress_requires_check': True,
+            'next_action': f'Check permissions on the disposable validation checkout and its parent. Preserve the read-only import. Retry {stage} after correcting access.'}
+
+
+def render_report_section(path: Path, name: str, content: str) -> str:
+    """Fill an explicitly marked report section atomically, preserving surrounding human text."""
+    text = path.read_text(encoding='utf-8')
+    start, end = f'<!-- ACT4 {name} -->', f'<!-- /ACT4 {name} -->'
+    if start not in text and end not in text:
+        return text
+    lines = text.splitlines(keepends=True)
+    markers = [[index for index, line in enumerate(lines) if line.rstrip('\n') == marker] for marker in (start, end)]
+    if any(len(indices) != 1 for indices in markers) or markers[0][0] >= markers[1][0]:
+        raise ValueError(f'Use one ordered pair of {name} marker lines in {path.name}')
+    first, last = markers[0][0], markers[1][0]
+    if any('<!-- ACT4 ' in line or '<!-- /ACT4 ' in line for line in lines[first + 1:last]):
+        raise ValueError(f'Keep {name} separate from other report sections')
+    updated = ''.join(lines[:first + 1]) + '\n' + content.strip() + '\n\n' + ''.join(lines[last:])
+    if updated != text:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+        try:
+            temporary.write_text(updated, encoding='utf-8')
+            temporary.chmod(stat.S_IMODE(path.stat().st_mode))
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return updated
 
 
 def git_source_files(root: Path) -> list[str]:
@@ -27,27 +72,47 @@ def git_source_files(root: Path) -> list[str]:
     return result
 
 
-def copy_source_overlay(source: Path, target: Path) -> None:
-    """Overlay a dirty source snapshot on its pinned clone, including additions and deletions."""
+def reviewed_generation(workspace: Path, settings: dict, get_value) -> dict:
+    """Check the accepted review and the live generation checkout before formal acceptance."""
+    from .checkers.act4_review_checker import tree_state
+
+    suite = settings['suite']
+    review_dir = f"{settings['output']}/intermediate/{suite}/review"
+    state = get_value(f'act4_review:{review_dir}:{suite}', {})
+    accepted = safe_path(workspace, review_dir + '/final-accepted.json')
+    content = accepted.read_bytes() if accepted.is_file() else b''
+    if not content or hashlib.sha256(content).hexdigest() != state.get('final_snapshot'):
+        raise ValueError('Complete review_repair before validating the contribution')
+    working = safe_path(workspace, 'riscv-arch-test')
+    if tree_state(working, git_source_files(working)) != state.get('generation_snapshot'):
+        raise ValueError('Sources changed after post-generation review. Return to review_repair for fresh after evidence, then validate the reviewed sources.')
+    return json.loads(content)
+
+
+def replace_snapshot_file(source: Path | None, destination: Path) -> None:
+    """Replace or delete a disposable checkout entry without writing through its old inode."""
+    destination.unlink(missing_ok=True)
+    if source is not None:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+
+
+def clone_source_snapshot(source: Path, target: Path, logs: Path, deadline: float, process_started=None, *, baseline_files=None) -> None:
+    """Rebuild a pinned input and its overlay, restoring authenticated modes only in the clone."""
+    clone_local(source, target, logs, deadline, process_started)
+    entries = dict(imported_file_entries(baseline_files)) if baseline_files is not None else None
     for name in git_source_files(source):
         original, destination = source / name, target / name
         if original.is_dir():
             continue
         if original.is_symlink() and destination.is_symlink() and original.readlink() == destination.readlink():
             continue
-        if destination.exists() or destination.is_symlink():
-            destination.unlink()
         if original.is_symlink():
             raise ValueError(f"Modified source overlays require regular files: {name}")
-        if original.is_file():
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(original, destination)
-
-
-def clone_source_snapshot(source: Path, target: Path, logs: Path, deadline: float, process_started=None) -> None:
-    """Rebuild a pinned source plus its explicit uncommitted input overlay, without making commits."""
-    clone_local(source, target, logs, deadline, process_started)
-    copy_source_overlay(source, target)
+        present = original.is_file()
+        replace_snapshot_file(original if present else None, destination)
+        if present and entries is not None:
+            destination.chmod(entries[name]['mode'])
 
 
 def source_inventory(root: Path) -> list[str]:
@@ -76,6 +141,29 @@ def accepted_design(workspace: Path, output: str, suite: str, get_value) -> dict
     return document
 
 
+def imported_file_entries(files, prefix=''):
+    """Yield source entries by checkout-relative path, including nested Git submodules."""
+    for name, entry in files.items():
+        relative = prefix + name
+        if 'state' in entry:
+            yield from imported_file_entries(entry['state']['files'], relative + '/')
+        else:
+            yield relative, entry
+
+
+def reconcile_protected_modes(root, observed, original):
+    """Compare an imported tree using its recorded modes under UCAgent's read-only protection."""
+    if stat.S_IMODE(root.stat().st_mode) != 0o555:
+        return
+    expected = dict(imported_file_entries(original))
+    for name, entry in imported_file_entries(observed):
+        prior = expected.get(name, {})
+        if 'mode' not in prior or 'mode' not in entry or entry.get('sha256') != prior.get('sha256'):
+            continue
+        if entry['mode'] == (0o444 | (prior['mode'] & 0o111)):
+            entry['mode'] = prior['mode']
+
+
 def import_receipt(workspace: Path, settings: dict, get_value) -> dict:
     """Authenticate imported baselines and original input files before any later gate uses them."""
     from .checkers.act4_asset_checklist_checker import source_state
@@ -90,7 +178,10 @@ def import_receipt(workspace: Path, settings: dict, get_value) -> dict:
     if sha256(directory / "selection.yaml") != data["selection_sha256"]:
         raise ValueError("Source selection changed after import; use a new workspace")
     for record in data["repositories"].values():
-        if source_state(safe_path(workspace, record["baseline"])) != record["baseline_state"]:
+        baseline = safe_path(workspace, record["baseline"])
+        observed = source_state(baseline)
+        reconcile_protected_modes(baseline, observed['files'], record['baseline_state']['files'])
+        if observed != record["baseline_state"]:
             raise ValueError("Imported input baseline changed; restore it or start a new run")
     for name, facts in data["local_inputs"].items():
         path = Path(name)
