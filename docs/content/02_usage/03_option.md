@@ -152,8 +152,8 @@ ToDo 工具用于记录计划，不替代阶段验收。步骤索引从 1 开始
 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| --list-apps             |      | flag                       | 否         | 列出声明了工作流的应用后退出 |
-| --list-plugins          |      | flag                       | 否         | 列出可发现的插件后退出 |
+| --list-apps             |      | flag                       | 否         | 列出可发现的应用 ID、类型和简介后退出 |
+| --list-plugins          |      | flag                       | 否         | 列出可发现的扩展 ID、类型（`application` 或 `plugin`）和简介后退出 |
 | --validate-plugin       |      | name/path（可多次）        | []         | 校验插件清单、兼容性、依赖、命令和资源后退出                    |
 | --emulate-config        |      | flag                       | 否         | 遍历配置中的阶段并执行检查                                |
 | --version     |      | flag        |        | 输出版本并退出                                          |

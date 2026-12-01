@@ -1,19 +1,17 @@
 
-# 插件开发与发布
+# 应用与插件的开发和发布
 
-UCAgent 插件用于独立交付领域能力。一个插件可以按需提供 Tool、Checker、Skill、
-Guide_Doc 和工作流中的任意一种或多种能力；这些贡献都是一级可选项，互不依赖，也不
-要求插件提供完整工作流。插件是普通 Python 发行包：安装后通过标准 entry point 自动
-发现；源码开发时也可以通过显式配置的搜索路径发现。单 Agent 执行只导入并激活选中的插件；Global 会导入发现的插件声明建立目录，
-各 Super 只激活选中的插件。UCAgent 不会扫描或执行任意 workspace Python 文件。
+UCAgent 按扩展提供的能力区分两种项目。
 
-声明了工作流的插件项目可以作为应用从 CLI 启动。`ucagent --list-apps` 列出这类项目，
-例如 `unittest` 和 `formal`。应用和其他扩展共用插件注册协议。
+- **Application（应用）** 声明至少一个 `Plugin.workflows`，为完整任务提供工作流入口，例如 `unittest` 和 `formal`。可以用 `ucagent <app-id>` 启动。
+- **Plugin（插件）** 的 `Plugin.workflows` 为空，通过 `--plugin <id-or-path>` 接入任务，提供 Tool、Checker、Skill、Guide_Doc、命令或 hook 等能力。应用也可以贡献这些能力。
+
+两类项目共用 `Plugin` 描述符、`ucagent.plugins` entry point 和本地 `ucagent-plugin.toml` 清单。安装后通过 entry point 发现，源码开发时也可以配置搜索路径。Global 从发现的扩展声明建立工作流目录，实际任务激活所选的扩展及其工作流所属应用。
 
 显式 `--plugin <ID>` 优先解析已安装发行包与配置的搜索路径；两者均无匹配时，
 才按清单在框架随附的 `ucagent/applications/` 集合中查找，不依赖当前工作目录。
 
-`ucagent/applications/RTL2Spec/` 提供文档生成插件；`ucagent/applications/DesignWithPPA/` 展示自定义
+`ucagent/applications/RTL2Spec/` 提供文档生成应用，`ucagent/applications/DesignWithPPA/` 展示自定义
 Tool、Checker、模板、Skill 与工作流的组合。
 
 ## Python 导入与公共接口
@@ -258,9 +256,9 @@ ucagent --validate-plugin design-with-ppa
 ucagent <workspace> <dut> --plugin design-with-ppa
 ```
 
-`--list-plugins` 只读取 entry point 名称和本地清单，不导入 provider。
-`--validate-plugin` 才会导入被选择的 provider，并校验插件 API、UCAgent 版本、Python
-依赖、外部命令和资源。UCAgent 不会在运行时自动安装依赖；缺失项会作为可操作错误返回。
+`--list-plugins` 列出可发现的应用和插件，每行用 Tab 分隔 ID、类型（`application` 或 `plugin`）和简介。简介来自 `Plugin.description`，折叠为单行并限制在 80 个字符内。截断处显示 `...`。
+`--list-apps` 使用同样的格式，只列出应用。两个命令都会加载 provider 读取描述符，跳过依赖可用性检查。provider 的标准输出和加载失败诊断会写入 stderr。
+`--validate-plugin <id-or-path>` 校验所选扩展的 API、UCAgent 版本、Python 依赖、外部命令和资源，JSON 输出包含 `kind`。
 
 ## 源码态配置搜索
 
