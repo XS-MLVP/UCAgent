@@ -3,9 +3,10 @@
 from pathlib import Path
 
 import pytest
+from langchain_core.messages import AIMessage
 from langchain_openai import ChatOpenAI
 
-from ucagent.core.backends.langchain.agent import UCAgentLangChainBackend
+from ucagent.core.backends.langchain.content import message_display_text
 from ucagent.util.config import Config, load_yaml_with_env_vars
 from ucagent.util.models import get_chat_model_openai, negotiate_openai_api_mode
 
@@ -288,7 +289,6 @@ def test_responses_reasoning_effort_preserves_other_reasoning_options(monkeypatc
 
 
 def test_responses_content_blocks_render_without_protocol_dicts():
-    backend = UCAgentLangChainBackend.__new__(UCAgentLangChainBackend)
     content = [
         {
             "type": "reasoning",
@@ -303,10 +303,7 @@ def test_responses_content_blocks_render_without_protocol_dicts():
         },
     ]
 
-    assert (
-        backend._process_msg_content(content)
-        == "Reasoning summary. Final answer."
-    )
+    assert message_display_text(AIMessage(content=content)) == "Reasoning summary. Final answer."
 
 
 def test_default_openai_mode_environment_values_parse(monkeypatch):

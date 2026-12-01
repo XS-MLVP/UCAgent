@@ -29,7 +29,7 @@ The TUI interface components are illustrated in the figure below.
 
 - Messages Panel (Top Right Center)
 
-  - Real-time message stream (model replies, tool outputs, system prompts).
+  - Real-time message stream with model replies, reasoning text or summaries published by the backend, tool output, and system prompts. CLI reasoning text starts with `[Thinking]`.
   - Supports focus and scroll control; the title displays the "current/total" message position. For example: Messages (123/456).
 
 - Console (Bottom)

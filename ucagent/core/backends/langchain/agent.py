@@ -7,7 +7,7 @@ from ucagent.util.output import output_source, output_context
 
 from ucagent.core.backends.base import AgentBackendBase, BackendCapabilities
 from ucagent.core.backends.langchain.cancellation import AsyncModelView, CancellableModelCalls, ModelRequests
-from ucagent.core.backends.langchain.content import content_text, format_message, new_messages
+from ucagent.core.backends.langchain.content import content_text, format_message, message_display_text, new_messages
 from ucagent.util.log import info, warning
 from ucagent.core.backends.langchain.middleware import (
     MessageStatistic,
@@ -142,10 +142,6 @@ class UCAgentLangChainBackend(AgentBackendBase):
     def get_message_manage_node(self):
         return self.message_manage_node
 
-    def _process_msg_content(self, msg):
-        """Extract only text from provider content blocks."""
-        return content_text(msg)
-
     def _suppress_tool_result_messages(self):
         """Let a focused display surface route tool results through its own Check view."""
         setting = getattr(self.vagent, "suppress_tool_result_messages", None)
@@ -194,7 +190,7 @@ class UCAgentLangChainBackend(AgentBackendBase):
                         continue
                     if msg.id is not None and msg.id in seen:
                         continue
-                    text = self._process_msg_content(msg.content)
+                    text = message_display_text(msg)
                     if not text:
                         continue
                     # This graph has one serial main-model node. Its final values
@@ -213,7 +209,13 @@ class UCAgentLangChainBackend(AgentBackendBase):
                     if isinstance(msg, AIMessage) and streamed_text:
                         # A provider may only stream a prefix. Preserve the rest
                         # of the committed body without printing another heading.
-                        final_text = content_text(msg.content)
+                        final_text = message_display_text(msg)
+                        deferred_reasoning = ""
+                        if not final_text.startswith(streamed_text):
+                            answer = content_text(msg.content)
+                            if answer.startswith(streamed_text) and final_text.endswith(answer):
+                                deferred_reasoning = final_text.removesuffix(answer)
+                                final_text = answer
                         if final_text.startswith(streamed_text):
                             tail = final_text[len(streamed_text):]
                             if tail:
@@ -222,6 +224,8 @@ class UCAgentLangChainBackend(AgentBackendBase):
                         if line_open:
                             self.vagent.message_echo("")
                             line_open = False
+                        if deferred_reasoning.strip():
+                            self.vagent.message_echo(deferred_reasoning.rstrip("\n"))
                         tool_call = get_ai_message_tool_call(msg)
                         if tool_call:
                             with output_context(source="tool", kind="call"):

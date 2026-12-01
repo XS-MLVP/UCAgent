@@ -9,7 +9,7 @@ import math
 import os
 import re
 import subprocess
-from ucagent.util.output import output_source
+from ucagent.util.output import output_context, output_source
 
 import ucagent.util.functions as fc
 from ucagent.util.config import load_yaml_with_env_vars
@@ -445,11 +445,17 @@ class UCAgentCmdLineBackend(AgentBackendBase):
                 text = self._field(event, rule["text"])
                 if isinstance(text, str) and text:
                     self._emit_text(text)
+            if "reasoning" in rule:
+                self._emit_reasoning(self._field(event, rule["reasoning"]))
             if "text_blocks" in rule:
                 blocks = self._field(event, rule["text_blocks"])
                 for block in blocks if isinstance(blocks, list) else ():
-                    if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+                    if not isinstance(block, dict):
+                        continue
+                    if block.get("type") == "text" and isinstance(block.get("text"), str):
                         self._emit_text(block["text"])
+                    elif block.get("type") == "thinking":
+                        self._emit_reasoning(block.get("thinking"))
             if rule.get("tool"):
                 self._stat_msg_count_tool += 1
             if rule.get("done"):
@@ -465,6 +471,12 @@ class UCAgentCmdLineBackend(AgentBackendBase):
     def _emit_text(self, text):
         self.vagent.message_echo(_agent_text(self.vagent, text))
         self._stat_msg_count_ai += 1
+
+    def _emit_reasoning(self, text):
+        """Display only the thinking text published by the client."""
+        if isinstance(text, str) and text.strip():
+            with output_context(kind="reasoning"):
+                self.vagent.message_echo(_agent_text(self.vagent, f"[Thinking] {text}"))
 
     def yield_ready(self):
         """Drain the accepted MCP reply, then give the client a bounded chance to save history."""

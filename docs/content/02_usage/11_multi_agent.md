@@ -195,9 +195,10 @@ Sub 不暴露 `Complete`。`Check` 负责检查和批次推进，不自动提交
 | `pre_bash_cmd / cfg_bash_cmd / cfg_bash_enable` | 首次准备会话时，在渲染 `files` 前执行 `pre_bash_cmd`。`cfg_bash_enable: true` 时在渲染后执行 `cfg_bash_cmd` |
 | `output.format / output.events` | 可选的 JSONL 字段映射：正文、会话 ID、结束、错误、用量；原始字典不进入消息日志 |
 | `inspect / validate` | 可选的 JSON 配置探测与验证。文件模板可以使用 `inspect` 的结果 |
+| `version / versions` | 按客户端主版本选择启动参数、配置模板和输出映射。OpenCode 默认自动检测 V1 或 V2，可用 `--override backend.opencode.args.version=2` 指定版本 |
 | `multi_agent.cli.yield_timeout_seconds` | 已接收工具响应后，最多等多久让 CLI 保存上下文，默认 5 秒；主动取消不等待 |
 
-客户端 YAML 中的 `output` 对应其启动参数选择的 stdout 协议。客户端的事件名和字段路径由该 YAML 声明。通用附加参数在 `setting.yaml` 的 `cli_backend` 下配置，可在 `backend.<name>.args` 中为某个客户端覆盖。
+客户端 YAML 中的 `output` 对应其启动参数选择的 stdout 协议。客户端的事件名和字段路径由该 YAML 声明。用 `reasoning` 指定公开推理事件的文本字段路径。通用附加参数在 `setting.yaml` 的 `cli_backend` 下配置，可在 `backend.<name>.args` 中为某个客户端覆盖。
 
 参数和文件使用 Jinja 模板，可引用 `workspace / session_dir / prompt_file / session_id / mcp_url / server_name / tools / managed`。MCP token 通过 `UCAGENT_WORKER_MCP_TOKEN` 提供给子进程。`files` 渲染到私有会话目录。新 CLI 可在用户配置中直接声明这些字段和内联模板。
 

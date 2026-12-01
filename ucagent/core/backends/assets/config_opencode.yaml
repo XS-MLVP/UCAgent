@@ -1,8 +1,8 @@
 executable: opencode
 version: auto
 argv: ["{{ executable }}", --pure]
-new_args: [run, --format, json, --agent, "{{ server_name }}"]
-resume_args: [run, --format, json, --agent, "{{ server_name }}", --session, "{{ session_id }}"]
+new_args: [run, --format, json, --thinking, --agent, "{{ server_name }}"]
+resume_args: [run, --format, json, --thinking, --agent, "{{ server_name }}", --session, "{{ session_id }}"]
 inspect: ["{{ executable }}", --pure, debug, config]
 files:
   mcp.json: "{% include 'templates/opencode.json.j2' %}"
@@ -15,6 +15,7 @@ output:
   format: jsonl
   events:
     - {match: {type: step_start}, session: sessionID}
+    - {match: {type: reasoning}, session: sessionID, reasoning: part.text}
     - {match: {type: text}, session: sessionID, text: part.text}
     - {match: {type: step_finish, part.reason: stop}, done: true}
     - {match: {type: error}, error: error.data.message}
@@ -22,8 +23,8 @@ versions:
   "1": {}
   "2":
     argv: ["{{ executable }}", run]
-    new_args: [--standalone, --format, json, --agent, "{{ server_name }}"]
-    resume_args: [--standalone, --format, json, --agent, "{{ server_name }}", --session, "{{ session_id }}"]
+    new_args: [--standalone, --format, json, --thinking, --agent, "{{ server_name }}"]
+    resume_args: [--standalone, --format, json, --thinking, --agent, "{{ server_name }}", --session, "{{ session_id }}"]
     inspect: ["{{ executable }}", debug, config]
     validate: null
     files:
@@ -32,6 +33,7 @@ versions:
       format: jsonl
       events:
         - {match: {type: step_start}, session: sessionID}
+        - {match: {type: reasoning}, session: sessionID, reasoning: part.text}
         - {match: {type: text}, session: sessionID, text: part.text}
         - {match: {type: tool_use}, session: sessionID, tool: true}
         - {match: {type: step_finish, part.reason: stop}, done: true}

@@ -62,6 +62,7 @@ output:
   format: jsonl
   events:
     - {match: {type: thread.started}, session: thread_id}
+    - {match: {type: item.completed, item.type: reasoning}, reasoning: item.text}
     - {match: {type: item.completed, item.type: agent_message}, text: item.text}
     - {match: {type: item.completed, item.type: mcp_tool_call}, tool: true}
     - match: {type: turn.completed}

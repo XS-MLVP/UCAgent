@@ -75,7 +75,7 @@ def test_opencode_version_probe_failure_is_actionable(tmp_path, monkeypatch):
     monkeypatch.setattr("ucagent.core.backends.cmdline.subprocess.run",
                         lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout="", stderr=""))
     backend = make_backend(tmp_path, "auto")
-    with pytest.raises(RuntimeError, match="Unable to determine OpenCode version"):
+    with pytest.raises(RuntimeError, match="Unable to determine opencode version; run --version or set its backend version"):
         backend._select_cli_version()
 
 
@@ -93,8 +93,10 @@ def test_v1_template_uses_legacy_mcp_and_agent_schema():
         "*": "deny", "ucagent_test_*": "allow"}
 
 
-def test_v1_prepare_renders_legacy_config_with_fixture_client(tmp_path):
-    """The real prepare path must render V1 config and validate the successful probe."""
+@pytest.mark.parametrize("major", [1, 2])
+def test_prepare_renders_detected_config_with_fixture_client(tmp_path, monkeypatch, major):
+    """Auto-detection selects the matching launch flags, MCP config and model configuration."""
+    monkeypatch.setenv("UCAGENT_TEST_OPENCODE_VERSION", f"{major}.0.1")
     helper = Path(__file__).parent / "helpers/session_cli.py"
     launcher = tmp_path / "fixture-cli"
     launcher.write_text(
@@ -104,18 +106,34 @@ def test_v1_prepare_renders_legacy_config_with_fixture_client(tmp_path):
     launcher.chmod(0o700)
     backend = UCAgentCmdLineBackend(
         SimpleNamespace(workspace=str(tmp_path), test_tools=(), is_break=lambda: False),
-        Config({}), client_config="config_opencode.yaml", version=1, executable=str(launcher),
+        Config({"openai": {"model_name": "fixture-model", "openai_api_base": "https://example.invalid/v1",
+                           "openai_api_key": "fixture-secret"}}),
+        client_config="config_opencode.yaml", executable=str(launcher),
     )
     backend.init()
     backend.endpoint = {"url": "http://127.0.0.1:1/mcp", "token": "fixture-token"}
     try:
-        backend.prepare()
+        env = backend.prepare()
         name = "ucagent_" + backend.session_key
-        config = json.loads((backend.directory / "mcp.json").read_text(encoding="utf-8"))
-        assert config["mcp"]["other_agent"] == {"enabled": False}
-        assert config["mcp"][name]["enabled"] is True
-        assert config["agent"][name]["permission"]["edit"][".ucagent/**"] == "deny"
-        assert backend.build_argv()[1:3] == ["--pure", "run"]
-        assert "servers" not in config["mcp"]
+        raw = Path(env["OPENCODE_CONFIG"]).read_text(encoding="utf-8")
+        config = json.loads(raw)
+        argv = backend.build_argv()
+        assert config["model"] == "ucagent/fixture-model"
+        assert "fixture-secret" not in raw and env["OPENAI_API_KEY"] == "fixture-secret"
+        assert "--thinking" in argv
+        if major == 1:
+            assert argv[1:3] == ["--pure", "run"]
+            assert config["mcp"]["other_agent"] == {"enabled": False}
+            assert config["mcp"][name]["enabled"] is True
+            assert config["agent"][name]["permission"]["edit"][".ucagent/**"] == "deny"
+            assert "servers" not in config["mcp"]
+        else:
+            assert argv[1:3] == ["run", "--standalone"]
+            servers = config["mcp"]["servers"]
+            assert servers["other_agent"] == {"disabled": True}
+            assert servers[name]["url"] == backend.endpoint["url"]
+            assert config["providers"]["ucagent"]["settings"] == {
+                "baseURL": "https://example.invalid/v1", "apiKey": "{env:OPENAI_API_KEY}",
+            }
     finally:
         backend.exit()

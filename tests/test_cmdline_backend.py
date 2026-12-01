@@ -99,6 +99,8 @@ def test_client_configs_render_private_connection_and_explicit_resume(owner, nam
         continuation = backend.build_argv()
         assert continuation[0] == first[0] == sys.executable
         assert any("recorded-agent-session" in arg for arg in continuation)
+        if name in {"opencode", "kilo"}:
+            assert "--thinking" in first and "--thinking" in continuation
         assert "--common" in first and "--common" in continuation
         assert "two words" in first and "two words" in continuation
         first_arg = "--client-specific" if managed else "--new-only"
@@ -140,6 +142,45 @@ def test_client_configs_render_private_connection_and_explicit_resume(owner, nam
             permission = json.loads((backend.directory / "mcp.json").read_text())["agent"]
             rule = next(iter(permission.values()))["permission"]
             assert rule["edit"][".ucagent/**"] == "deny"
+    finally:
+        backend.close()
+
+
+@pytest.mark.parametrize("name", ("claude", "qwen", "codex", "opencode", "kilo"))
+def test_command_backend_displays_only_public_reasoning_text(owner, name):
+    """A thinking event reaches the message sink without exposing its envelope."""
+    from ucagent.util.output import OUTPUT_METADATA
+
+    messages = []
+    owner.message_sender = "Super:verify"
+    owner.message_echo = lambda text: messages.append((text, OUTPUT_METADATA.get()["kind"]))
+    backend = UCAgentCmdLineBackend(owner, Config({}), client_config=f"config_{name}.yaml")
+    backend.init()
+    try:
+        if name in {"claude", "qwen"}:
+            events = [{"type": "assistant", "message": {"content": [
+                {"type": "redacted_thinking", "data": "opaque"},
+                {"type": "thinking", "thinking": "Inspect the timing.", "signature": "opaque"},
+                {"type": "text", "text": "Ready."},
+            ]}}]
+        elif name == "codex":
+            events = [
+                {"type": "item.updated", "item": {"type": "reasoning", "text": "Inspect the"}},
+                {"type": "item.completed", "item": {"type": "reasoning", "text": "Inspect the timing."}},
+                {"type": "item.completed", "item": {"type": "agent_message", "text": "Ready."}},
+            ]
+        else:
+            events = [
+                {"type": "reasoning", "sessionID": "test-session", "part": {"text": "Inspect the timing."}},
+                {"type": "text", "sessionID": "test-session", "part": {"text": "Ready."}},
+            ]
+        for event in events:
+            backend.process_output(json.dumps(event))
+        assert messages == [
+            ("[Super:verify] [Thinking] Inspect the timing.", "reasoning"),
+            ("[Super:verify] Ready.", "message"),
+        ]
+        assert backend.get_statistics()["message_out"] == 1
     finally:
         backend.close()
 

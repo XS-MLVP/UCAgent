@@ -194,9 +194,10 @@ All CLIs share `UCAgentCmdLineBackend` and describe the external program through
 | `pre_bash_cmd / cfg_bash_cmd / cfg_bash_enable` | On first preparation, run `pre_bash_cmd` before rendering `files`. Run `cfg_bash_cmd` after rendering when `cfg_bash_enable: true` |
 | `output.format / output.events` | Optional JSONL mappings for text, session ID, completion, errors, and usage; raw dictionaries do not enter message logs |
 | `inspect / validate` | Optional JSON configuration inspection and validation. File templates can use the `inspect` result |
+| `version / versions` | Select launch arguments, config templates, and output mappings by CLI major version. OpenCode detects V1 or V2 by default. Use `--override backend.opencode.args.version=2` to select a version explicitly |
 | `multi_agent.cli.yield_timeout_seconds` | Maximum wait after an accepted tool response for the CLI to save context; defaults to 5 seconds; active cancellation does not wait |
 
-The client YAML's `output` describes the stdout protocol selected by its launch arguments. Each file defines the event names and field paths for its client. Shared extra arguments are configured under `cli_backend` in `setting.yaml`, with per-client overrides under `backend.<name>.args`.
+The client YAML's `output` describes the stdout protocol selected by its launch arguments. Each file defines the event names and field paths for its client. Set `reasoning` to the text field path of a public reasoning event. Shared extra arguments are configured under `cli_backend` in `setting.yaml`, with per-client overrides under `backend.<name>.args`.
 
 Arguments and files use Jinja templates with `workspace / session_dir / prompt_file / session_id / mcp_url / server_name / tools / managed`. The child process receives its MCP token through `UCAGENT_WORKER_MCP_TOKEN`. `files` renders into the private session directory. A new CLI can declare these fields and inline templates directly in user configuration.
 
