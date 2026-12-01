@@ -73,7 +73,8 @@ def test_mcp_http_discovery_and_call(mcp_server):
                 assert [tool.name for tool in tools.tools] == ["Echo"]
                 assert tools.tools[0].input_schema == to_mcp_tool(EchoTool()).parameters
 
-                result = await session.call_tool("Echo", {"text": "hello", "count": 2})
+                # The immediate result must arrive before the first one-second heartbeat tick.
+                result = await session.call_tool("Echo", {"text": "hello", "count": 2}, read_timeout_seconds=0.75)
                 assert not result.is_error
                 assert json.loads(result.content[0].text) == {"text": "hellohello"}
 
