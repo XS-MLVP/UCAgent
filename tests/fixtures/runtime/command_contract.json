@@ -5713,9 +5713,10 @@
           "batch": "B02",
           "target_file": "tests/test_cmdline_backend.py",
           "tests": [
-            "test_command_backend_attributes_multi_agent_text"
+            "test_command_backend_attributes_multi_agent_text",
+            "test_command_backend_displays_only_public_reasoning_text"
           ],
-          "contract": "Retain qualified Super/Sub identity in command backend messages."
+          "contract": "Retain qualified Super/Sub identity and display public reasoning text in command backend messages."
         }
       ]
     },
@@ -5815,6 +5816,7 @@
             "test_get_drain_completes_response_once_and_rejects_new_requests",
             "test_get_stream_preserves_external_failures",
             "test_embedded_api_start_preserves_shared_uvicorn_logging",
+            "test_default_mcp_access_log_omits_source_location",
             "test_mcp_logging_bridge_is_thread_scoped_and_removed_on_stop"
           ]
         }
@@ -5999,6 +6001,20 @@
             "test_verify_agent_renders_resolved_template_override_values",
             "test_verify_agent_renders_dynamic_workflow_template_context",
             "test_design_with_ppa_local_plugin_creates_mcp_compatible_tool"
+          ]
+        },
+        {
+          "disposition": "retain",
+          "batch": "B08",
+          "target_file": "tests/test_plugins.py",
+          "contract": "Verify optional extension help and startup hooks, startup cleanup, and application workflow selection.",
+          "tests": [
+            "test_extension_help_runs_only_on_request",
+            "test_launch_hook_receives_resolved_config_and_controls_startup",
+            "test_launch_hook_releases_temporary_workspace",
+            "test_config_emulation_skips_launch_hook",
+            "test_plugin_rejects_invalid_default_workflow",
+            "test_application_default_workflow_in_launch_and_preparation"
           ]
         }
       ]
