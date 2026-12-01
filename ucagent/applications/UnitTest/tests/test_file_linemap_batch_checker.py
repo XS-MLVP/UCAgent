@@ -10,7 +10,6 @@ from unit_test.checkers.file_linemap import (
     line_map_check_one_file,
 )
 from unit_test.checkers import UnityChipBatchCheckerFileLineMap
-from ucagent.util.config import load_yaml_with_env_vars
 
 
 class _Stage:
@@ -766,11 +765,8 @@ def test_batch_checker_treats_all_blank_files_as_complete(tmp_path):
     assert manager.data["CK_LIST"] == ["FG-API/FC-API/CK-API"]
 
 
-def test_default_config_defines_line_map_targets_only_in_checker_file_list():
-    project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
-    config = load_yaml_with_env_vars(
-        os.path.join(project_root, "ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml")
-    )
+def test_default_config_defines_line_map_targets_only_in_checker_file_list(load_workflow):
+    config = load_workflow()
     parent = next(
         stage
         for stage in config["stage"]

@@ -21,7 +21,7 @@ from ucagent.core.plugins import LoadedPlugin, load_plugin, validate_plugin
 from ucagent.core.tools.skill import _scan_skills
 from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.runtime.host import RuntimeHost
-from ucagent.util.config import Config
+from ucagent.util.config import Config, _merge_config_file
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,8 +80,9 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
     ]
     assert list(stages) == original + ['follow_up_failed_cases']
     assert stages['follow_up_failed_cases'].skip
-    from ucagent.util.config import load_yaml_with_env_vars
-    old_workflow = load_yaml_with_env_vars(str(ROOT.parent / "UnitTest/src/unit_test/workflows/unittest.yaml"))
+    old_workflow = _merge_config_file(
+        Config(), ROOT.parent / "UnitTest/src/unit_test/workflows/unittest.yaml", []
+    ).as_dict()
     def stage_names(items):
         """Yield every nested name to detect missing or silently merged stages."""
         for item in items:

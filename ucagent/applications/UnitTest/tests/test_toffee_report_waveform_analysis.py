@@ -47,7 +47,6 @@ _WAVEFORM_REPLAY_REGISTRY = {
     )
 }
 from unit_test.waveform import ApplyWaveInfoEvidence, ReviewWaveInfoEvidenceBatch, WaveInfo
-from ucagent.util.config import load_yaml_with_env_vars
 from unit_test.bug_analysis_contract import (
     BUG_ANALYSIS_SECTION_TITLES,
     dynamic_bug_anchor_id,
@@ -3859,11 +3858,8 @@ def test_plugin_waveform_reanalysis_preserves_supported_shared_findings(
     assert manager.stage_index == 0
 
 
-def test_configured_final_waveform_checker_has_startup_description(tmp_path):
-    config = load_yaml_with_env_vars(
-        Path(__file__).resolve().parents[1]
-        / "src/unit_test/workflows/unittest.yaml"
-    )
+def test_configured_final_waveform_checker_has_startup_description(tmp_path, load_workflow):
+    config = load_workflow()
     final_stage = config["stage"][-1]
     checker_config = next(
         item

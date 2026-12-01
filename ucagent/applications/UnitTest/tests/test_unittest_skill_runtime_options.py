@@ -704,10 +704,10 @@ def test_template_generator_uses_resolved_reference_model_contract(
     assert 'assert False, "Not implemented"' in generated
 
 
-def test_runtime_options_stay_internal_and_update_checker_contracts(monkeypatch):
+def test_runtime_options_stay_internal_and_update_checker_contracts(monkeypatch, load_workflow):
     monkeypatch.setenv("NEED_REF_MODEL", "true")
     monkeypatch.setenv("IGNORE_MOCK_COMPONENT", "false")
-    config = load_yaml_with_env_vars(str(CONFIG_PATH))
+    config = load_workflow()
     stages = _stage_map(config)
 
     assert config["runtime_options"] == {
@@ -868,10 +868,10 @@ def test_incremental_and_vibe_test_stages_keep_naming_contracts():
     assert vibe_checker["args"]["test_func_rules"] == "standard"
 
 
-def test_mock_stages_use_dedicated_skill_when_enabled(monkeypatch):
+def test_mock_stages_use_dedicated_skill_when_enabled(monkeypatch, load_workflow):
     monkeypatch.setenv("NEED_REF_MODEL", "true")
     monkeypatch.setenv("IGNORE_MOCK_COMPONENT", "false")
-    stages = _stage_map(load_yaml_with_env_vars(str(CONFIG_PATH)))
+    stages = _stage_map(load_workflow())
     env_stage = stages["test_environment_implementation"]
     nested = {stage["name"]: stage for stage in env_stage["stage"]}
 
@@ -988,12 +988,12 @@ def test_plugin_workflow_appends_mission_prompts_over_framework(tmp_path, monkey
     assert "ref_model fixture" not in cfg.mission.prompt.tips.always
 
 
-def test_default_workflow_requires_stage_skills_by_default(tmp_path, monkeypatch):
+def test_default_workflow_requires_stage_skills_by_default(tmp_path, monkeypatch, load_workflow):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("NEED_REF_MODEL", "false")
     monkeypatch.setenv("IGNORE_MOCK_COMPONENT", "true")
     cfg = get_config(config_file=str(CONFIG_PATH))
-    config = load_yaml_with_env_vars(str(CONFIG_PATH))
+    config = load_workflow()
     framework_system = load_yaml_with_env_vars(
         str(REPO_ROOT / "ucagent/core/locales/zh.yaml")
     )["mission"]["prompt"]["system"]
@@ -1347,10 +1347,10 @@ def test_shared_dynamic_bug_skill_is_copied_and_discoverable(tmp_path):
     }
 
 
-def test_batch_test_implementation_requires_ck_driven_tests(monkeypatch):
+def test_batch_test_implementation_requires_ck_driven_tests(monkeypatch, load_workflow):
     monkeypatch.setenv("NEED_REF_MODEL", "false")
     monkeypatch.setenv("IGNORE_MOCK_COMPONENT", "true")
-    stages = _stage_map(load_yaml_with_env_vars(str(CONFIG_PATH)))
+    stages = _stage_map(load_workflow())
     comprehensive = stages["comprehensive_verification_and_bug_analysis"]
     batch_stage = next(
         stage

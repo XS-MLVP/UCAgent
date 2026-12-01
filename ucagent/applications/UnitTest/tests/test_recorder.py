@@ -29,7 +29,6 @@ from ucagent.interfaces.server.api_master.server import MasterApiServer
 from ucagent.interfaces.server.api_master.client import MasterClient
 from ucagent.core.stage.vmanager import StageManager
 from ucagent import Config
-from ucagent.util.config import load_yaml_with_env_vars
 from ucagent.util.markdown import markdown_heading_spacing_errors
 
 
@@ -1362,10 +1361,8 @@ def test_bug_recorder_template_data_is_unknown_until_stage_on_init(tmp_path):
     load_expected_bugs.assert_called_once_with()
 
 
-def test_default_workflow_ends_with_record_and_report_bugs_stage():
-    config = load_yaml_with_env_vars(
-        os.path.join(repo_root, "ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml")
-    )
+def test_default_workflow_ends_with_record_and_report_bugs_stage(load_workflow):
+    config = load_workflow()
 
     stage = config["stage"][-1]
     assert stage["name"] == "record_and_report_bugs"

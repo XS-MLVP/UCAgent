@@ -70,8 +70,9 @@ and fabricated evidence from being accepted.
   they use those helpers. Plugins copy optional skills to
   `.ucagent/skills/ext/<plugin_name>/`.
 - `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/`: `ut.yaml` for Toffee 2.
-- `ucagent/applications/UnitTest/src/unit_test/workflows/`: default `unittest.yaml`
-  and self-contained `incremental.yaml`/`vibe.yaml` baselines. The sibling
+- `ucagent/applications/UnitTest/src/unit_test/workflows/`: default `unittest.yaml`,
+  its reusable stage definitions in `base.yaml`, and self-contained
+  `incremental.yaml`/`vibe.yaml` baselines. The sibling
   `presets/labeled_spec.yaml` is an overlapping `--config` preset, not a workflow.
 - ToffeeUT and UnitTest ship in the framework wheel. `ucagent.applications` is a data
   package; its package-data key, packages.find excludes and MANIFEST.in prunes
@@ -354,8 +355,8 @@ For functional line mapping specifically:
 
 These layers form one behavioral contract and often must change together:
 
-1. `ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml` task/system
-   prompts
+1. UnitTest task/system prompts in `ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml`
+   and the stages it references in `base.yaml`
 2. `ucagent/applications/UnitTest/src/unit_test/Guide_Doc/*` runtime user guidance
 3. `ucagent/applications/UnitTest/src/unit_test/templates/unit_test/*`
    generated-file skeletons

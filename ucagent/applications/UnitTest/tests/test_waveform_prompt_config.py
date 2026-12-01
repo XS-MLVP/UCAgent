@@ -42,11 +42,9 @@ def test_runtime_waveform_guidance_does_not_require_backend_or_format_knowledge(
         assert internal_terms.search(source.read_text(encoding="utf-8")) is None, source
 
 
-def test_api_test_prompt_and_guide_require_api_checkpoint_association():
+def test_api_test_prompt_and_guide_require_api_checkpoint_association(load_workflow):
     repo_root = Path(__file__).parents[4]
-    config = load_yaml_with_env_vars(
-        str(repo_root / "ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml")
-    )
+    config = load_workflow()
     stage = next(
         item for item in config["stage"]
         if item["name"] == "basic_api_functional_test"
@@ -79,11 +77,8 @@ def test_api_test_prompt_and_guide_require_api_checkpoint_association():
     assert 'fc_cover["FG-ARITHMETIC"].mark_function' in guide
 
 
-def test_default_prompt_requires_waveinfo_for_dynamic_bugs():
-    config_path = (
-        Path(__file__).parents[1] / "src/unit_test/workflows/unittest.yaml"
-    )
-    config = load_yaml_with_env_vars(str(config_path))
+def test_default_prompt_requires_waveinfo_for_dynamic_bugs(load_workflow):
+    config = load_workflow()
     system_prompt = config["mission"]["prompt"]["system"]
     framework_prompt = load_yaml_with_env_vars(
         str(Path(__file__).parents[4] / "ucagent/core/locales/zh.yaml")
@@ -308,11 +303,9 @@ def test_default_prompt_requires_waveinfo_for_dynamic_bugs():
     assert "LINK回填不依赖linkbug.py" in static_validation_task
 
 
-def test_dynamic_bug_target_tc_forms_and_no_bug_result_are_consistent():
+def test_dynamic_bug_target_tc_forms_and_no_bug_result_are_consistent(load_workflow):
     repo_root = Path(__file__).parents[4]
-    config = load_yaml_with_env_vars(
-        str(repo_root / "ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml")
-    )
+    config = load_workflow()
     system_prompt = config["mission"]["prompt"]["system"]
     parent_stage = next(
         stage
@@ -380,11 +373,9 @@ def test_dynamic_bug_target_tc_forms_and_no_bug_result_are_consistent():
         assert "三个" in skill and "空" in skill and "容器" in skill
 
 
-def test_partial_test_report_contract_is_consistent_across_runtime_guidance():
+def test_partial_test_report_contract_is_consistent_across_runtime_guidance(load_workflow):
     repo_root = Path(__file__).parents[4]
-    config = load_yaml_with_env_vars(
-        str(repo_root / "ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml")
-    )
+    config = load_workflow()
     random_stage = next(
         stage for stage in config["stage"]
         if stage["name"] == "generate_random_test_cases"
@@ -497,11 +488,9 @@ def test_fixture_guidance_is_consistent_across_runtime_docs_and_skills():
     assert "最早traceback明确证明API/fixture实现本身有缺陷" in update_api_test_task
 
 
-def test_current_replay_contract_is_synchronized_across_runtime_guidance():
+def test_current_replay_contract_is_synchronized_across_runtime_guidance(load_workflow):
     repo_root = Path(__file__).parents[4]
-    config = load_yaml_with_env_vars(
-        str(repo_root / "ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml")
-    )
+    config = load_workflow()
     final_stage = next(
         stage for stage in config["stage"]
         if stage["name"] == "record_and_report_bugs"
@@ -842,7 +831,7 @@ def test_dynamic_bug_template_has_canonical_root_cause_section():
     assert template.index("</ROOT-CAUSES>") < template.index("<WAVEFORM-EVIDENCE>")
 
 
-def test_bug_analysis_guide_requires_scaffold_completion_with_or_without_skill():
+def test_bug_analysis_guide_requires_scaffold_completion_with_or_without_skill(load_workflow):
     guide_path = (
         Path(__file__).parents[1]
         / "src/unit_test/Guide_Doc/dut_bug_analysis.md"
@@ -879,9 +868,7 @@ def test_bug_analysis_guide_requires_scaffold_completion_with_or_without_skill()
     assert "必须用真实结论替换全部`<BUG-TODO>`" not in guide
     assert "任何非零 BG 或 ROOT 残留`<BUG-TODO>`都不能完成阶段" in guide
 
-    config = load_yaml_with_env_vars(
-        str(Path(__file__).parents[1] / "src/unit_test/workflows/unittest.yaml")
-    )
+    config = load_workflow()
     rendered_config = str(config)
     assert "Guide第5.1节" not in rendered_config
     assert "Guide第 5.1 节" not in rendered_config
@@ -1051,11 +1038,8 @@ def test_bug_analysis_guide_canonical_example_is_checker_valid(tmp_path):
     }
 
 
-def test_dynamic_test_classification_precedes_global_waveform_sweep():
-    config_path = (
-        Path(__file__).parents[1] / "src/unit_test/workflows/unittest.yaml"
-    )
-    config = load_yaml_with_env_vars(str(config_path))
+def test_dynamic_test_classification_precedes_global_waveform_sweep(load_workflow):
+    config = load_workflow()
 
     stages = {stage["name"]: stage for stage in config["stage"]}
     comprehensive = stages["comprehensive_verification_and_bug_analysis"]
