@@ -2,6 +2,8 @@
 from pathlib import Path
 from types import SimpleNamespace
 import json
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -210,7 +212,6 @@ def test_dut_listing_is_bounded_and_does_not_guess_from_partial_search(tmp_path)
 
 def test_preparation_cli_loads_real_formal_hook(tmp_path):
     """Exercise the public parser, application entry and plugin preparation together."""
-    import subprocess
     source = raw_dut(tmp_path / "source")
     target = tmp_path / "task"
     command = [sys.executable, "-m", "ucagent", "prepare-workspace", "--app", str(ROOT / "ucagent/applications/Formal"),
@@ -218,3 +219,67 @@ def test_preparation_cli_loads_real_formal_hook(tmp_path):
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
     assert (target / "Adder/Adder.v").read_text() == (source / "Adder.v").read_text()
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="Requires make")
+@pytest.mark.parametrize("target, backend", [("api_batch", "langchain"), ("mcp_batch", "blank")])
+@pytest.mark.parametrize("failure", ["prepare", "launch", "incomplete"])
+def test_batch_example_retains_results_and_stops_on_failure(tmp_path, monkeypatch, target, backend, failure):
+    """Run the example with an isolated checkout and a recording CLI substitute."""
+    example = tmp_path / "examples/BatchRun"
+    example.mkdir(parents=True)
+    shutil.copyfile(ROOT / "examples/BatchRun/Makefile", example / "Makefile")
+    shutil.copyfile(ROOT / "examples/BatchRun/check_completion.py", example / "check_completion.py")
+    existing = tmp_path / "output/preserved.txt"
+    existing.parent.mkdir()
+    existing.write_text("existing work")
+    monkeypatch.setenv("BATCH_TEST_FAILURE", failure)
+    (tmp_path / "ucagent.py").write_text("""
+import json
+import os
+from pathlib import Path
+import sys
+
+args = sys.argv[1:]
+failure = os.environ["BATCH_TEST_FAILURE"]
+if args[0] == "prepare-workspace":
+    workspace = Path(args[args.index("--workspace") + 1])
+    workspace.mkdir()
+    (workspace / "prepared.json").write_text(json.dumps(args))
+    if workspace.name == "Mux" and failure == "prepare":
+        sys.exit("Preparation failed")
+else:
+    workspace = Path(args[0])
+    (workspace / "launch.json").write_text(json.dumps(args[2:]))
+    if workspace.name == "Mux" and failure == "launch":
+        sys.exit("Launch failed")
+    progress_file = args[args.index("--override") + 1].split("=", 1)[1]
+    (workspace / ".ucagent").mkdir()
+    (workspace / ".ucagent" / progress_file).write_text(json.dumps({
+        "all_completed": True, "is_agent_exit": workspace.name != "Mux"
+    }))
+""")
+    output = tmp_path / "new batches"
+    command = ["make", "-C", str(example), target, f"BATCH_OUTPUT={output}",
+               f"PYTHON={sys.executable}"]
+    dry_run = subprocess.run([*command, "-n"], capture_output=True, text=True, timeout=10)
+    assert dry_run.returncode == 0, dry_run.stdout + dry_run.stderr
+    assert not output.exists()
+    expected_error = {
+        "prepare": "Preparation failed", "launch": "Launch failed",
+        "incomplete": "Task did not complete and exit",
+    }[failure]
+    for _ in range(2):
+        failed = subprocess.run(command, capture_output=True, text=True, timeout=10)
+        assert failed.returncode != 0 and expected_error in failed.stderr, failed.stdout + failed.stderr
+    assert existing.read_text() == "existing work"
+    batches = list(output.iterdir())
+    assert len(batches) == 2
+    for batch in batches:
+        assert {path.name for path in batch.iterdir()} == {"Adder", "Mux"}
+        args = json.loads((batch / "Adder/launch.json").read_text())
+        assert args[args.index("--backend") + 1] == backend
+        assert "--exit-on-completion" in args and "--tui" not in args
+        assert ("--loop" in args) == (target == "api_batch")
+        if target == "mcp_batch":
+            assert "--mcp-server" in args and args[args.index("--mcp-server-port") + 1] == "-1"
