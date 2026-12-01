@@ -4,7 +4,9 @@ from ucagent.launcher.launch import configure_services
 import asyncio
 from contextlib import asynccontextmanager
 import logging
+import os
 import socket
+import subprocess
 import threading
 import sys
 import tempfile
@@ -67,6 +69,40 @@ def test_mcp_start_waits_until_http_endpoint_is_reachable():
     finally:
         if server.is_running:
             server.stop()
+
+
+def test_default_mcp_access_log_omits_source_location():
+    """The SDK logging configuration must be exercised in a fresh process."""
+    result = subprocess.run(
+        [sys.executable, "-c", """
+import httpx
+from ucagent.interfaces.server.api_mcp import McpServer
+from ucagent.util.config import Config
+
+server = McpServer([], cfg=Config({"mcp_server": {"init_prompt": ""}}), port=0)
+ok, message = server.start(timeout=5)
+assert ok, message
+try:
+    response = httpx.post(
+        server.url() + "/mcp",
+        headers={"Accept": "application/json, text/event-stream"},
+        json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25", "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"},
+        }},
+        timeout=3,
+    )
+    assert response.status_code == 200, response.text
+finally:
+    assert server.stop(timeout=5)[0]
+"""],
+        cwd=REPO_ROOT,
+        env={**os.environ, "COLUMNS": "140", "NO_COLOR": "1"},
+        capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+    assert 'POST /mcp HTTP/1.1" 200' in result.stderr
+    assert ".py:" not in result.stderr
 
 
 def test_mcp_start_reports_occupied_port_before_model_work():
