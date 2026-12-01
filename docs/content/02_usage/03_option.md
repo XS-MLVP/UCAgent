@@ -8,10 +8,10 @@ UCAgent 的使用方式为：
 ```bash
 ucagent [application] <workspace> <dut_name> [options]
 ucagent attach <session_dir> --agent <agent_id>
-ucagent prepare-workspace --app <id_or_path> --workflow <name> --source <dir> --workspace <dir> --dut <name>
+ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> --workspace <dir> --dut <name>
 ```
 
-使用 `ucagent --list-apps` 查看应用 ID，例如 `unittest`、`toffee-ut` 和 `formal`。普通任务省略应用名与工作流选择时默认使用 `unittest:unittest`。指定应用后，默认选用同名工作流，其次是应用声明的首个工作流。可用 `ucagent unittest ./workspace Adder --workflow vibe` 选择其他工作流。遇到与应用名或子命令同名的工作目录时，可写 `./unittest` 或 `ucagent -- unittest Adder`。
+使用 `ucagent --list-apps` 查看应用 ID，例如 `unittest`、`toffee-ut` 和 `formal`。普通任务省略应用名与工作流选择时默认使用 `unittest:unittest`。指定应用后，启动和 `prepare-workspace` 都使用应用的默认工作流。可用 `ucagent unittest ./workspace Adder --workflow vibe` 显式选择其他工作流。遇到与应用名或子命令同名的工作目录时，可写 `./unittest` 或 `ucagent -- unittest Adder`。
 
 ## 输入与输出
 
