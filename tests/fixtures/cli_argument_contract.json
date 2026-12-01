@@ -104,6 +104,18 @@
     "required": false,
     "hidden": false
   },
+  "plugin_help": {
+    "options": [
+      "--plugin-help"
+    ],
+    "default": null,
+    "const": null,
+    "nargs": null,
+    "type": null,
+    "choices": null,
+    "required": false,
+    "hidden": false
+  },
   "validate_plugin": {
     "options": [
       "--validate-plugin"

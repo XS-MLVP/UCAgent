@@ -19,7 +19,7 @@ import implementations directly; public contract tests exercise these entrypoint
 
 The package root exports:
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `to_mcp_tool`.
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `to_mcp_tool`.
 
 Version and package information retains `__version__`, `__author__`, `__email__`,
 `__description__`, `banner`, and `SOURCE_TREE_RUNTIME`. Package-location discovery
@@ -224,7 +224,7 @@ ucagent <workspace> <dut> --plugin design-with-ppa
 
 `--list-plugins` lists discoverable applications and plugins. Each row contains the extension ID, kind (`application` or `plugin`), and a brief description, separated by tabs. The description comes from `Plugin.description`. UCAgent folds whitespace onto one line and caps the description at 80 characters, with `...` marking truncation.
 `--list-apps` uses the same format and shows applications only. Both load providers to read their descriptors and skip dependency availability checks. Provider output and load failure diagnostics go to stderr.
-`--validate-plugin <id-or-path>` checks the selected extension's API, UCAgent version, Python dependencies, external commands, and resources. Its JSON includes `kind`.
+`--validate-plugin <id-or-path>` checks the selected extension's API, UCAgent version, Python dependencies, external commands, and resources. Its JSON includes `kind` and the declared `launch_hooks`.
 
 ## Source State Configuration Search
 
@@ -322,6 +322,7 @@ All `Plugin` capability fields default to empty:
 | `manager_tools` | Contribute stage manager tools selectable by workflows |
 | `runtime_hooks` | Explicitly contribute configuration snapshot and stage-start hooks |
 | `command_factories` | Contribute Console/TUI/HTTP commands to the instance's shared registry |
+| `launch_hooks` | Contribute custom help and a startup callback through `PluginLaunchHooks` |
 
 All capability fields are allowed to be empty, facilitating the initial release and validation of plugin metadata, dependencies, and asset contracts before gradually adding capabilities. Actual release versions should provide at least one capability or asset useful to the user.
 
@@ -337,6 +338,57 @@ All capability fields are allowed to be empty, facilitating the initial release 
 | `plugin_root` | Absolute `Path` of the current plugin provider package directory |
 
 Tools must inherit `UCTool`, use `Pydantic` `BaseModel` as `args_schema`, and adhere to workspace path and read/write strategies. A factory may return a single tool or a list of tools. UCAgent will reject non-`UCTool` instances, tools with duplicate names across plugins, and tools sharing names with core or external tools. Plugin tools enter the same standard filtering process as Agent and MCP tools; therefore, both `tools.ignore_tools` and `tools.selected_tools` will take effect.
+
+## Launch hooks and custom help
+
+Applications and plugins can set `Plugin.launch_hooks`. Both callbacks in `PluginLaunchHooks` default to `None`.
+
+| Callback | Timing and return value |
+| :--- | :--- |
+| `cli_help()` | Returns a string appended to `ucagent <app-id> --help`. `ucagent --plugin-help <id-or-path>` displays the extension description and this text for either kind. |
+| `before_launch(context)` | Runs after workspace preparation, configuration resolution, and launch plan validation, before constructing the Agent or starting services. Return `None` to continue startup. Return an integer in `0..255` to end this launch with that CLI exit status. |
+
+`PluginLaunchContext` exposes `cfg`, absolute `workspace` and `plugin_root` paths, `dut_name`, the resolved `output_dir` setting, and `workflow` (`app-id:workflow-name` or `None`). Read individual settings with `context.cfg.get_value(...)` after UCAgent has applied YAML layers, environment variables, template substitution, and CLI overrides. Treat this configuration as read-only and access only the fields the callback needs.
+
+Startup callbacks run synchronously in extension activation order. An exit status or exception stops further callbacks and releases temporary workspaces and other resources owned by startup. This hook applies to actual task launches through the launcher, including the selected workflow's Super process started by Global. Managed Supers must return `None` so the framework can complete verification and deliver its result. `runtime_hooks` covers extension points during Agent execution, including configuration snapshots and stage start.
+
+This provider reads a custom YAML setting and lists the DUT directory before startup. When `inventory.only` is `true`, the CLI exits after printing.
+
+```python
+from pathlib import Path
+
+from ucagent import Plugin, PluginLaunchContext, PluginLaunchHooks
+
+
+def cli_help() -> str:
+    """Describe the optional inventory-only mode."""
+    return "Set inventory.only in YAML to list the DUT directory and exit."
+
+
+def before_launch(context: PluginLaunchContext) -> int | None:
+    """Print the DUT files when inventory is configured."""
+    options = context.cfg.get_value("inventory")
+    if options is None:
+        return None
+    for path in sorted((context.workspace / context.dut_name).iterdir()):
+        print(path.name)
+    return 0 if options.get_value("only", False) else None
+
+
+def get_plugin() -> Plugin:
+    return Plugin(
+        name="inventory",
+        version="1.0.0",
+        description="List DUT workspace contents before launching a task.",
+        root=Path(__file__).resolve().parent,
+        launch_hooks=PluginLaunchHooks(cli_help=cli_help, before_launch=before_launch),
+    )
+```
+
+```yaml
+inventory:
+  only: true
+```
 
 ## Runtime Commands
 

@@ -23,7 +23,7 @@ Tool、Checker、模板、Skill 与工作流的组合。
 
 根包公开以下接口：
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `to_mcp_tool`。
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `to_mcp_tool`。
 
 版本和包信息保留 `__version__`、`__author__`、`__email__`、`__description__`、
 `banner` 和 `SOURCE_TREE_RUNTIME`。需要定位运行中的安装时，可以读取
@@ -258,7 +258,7 @@ ucagent <workspace> <dut> --plugin design-with-ppa
 
 `--list-plugins` 列出可发现的应用和插件，每行用 Tab 分隔 ID、类型（`application` 或 `plugin`）和简介。简介来自 `Plugin.description`，折叠为单行并限制在 80 个字符内。截断处显示 `...`。
 `--list-apps` 使用同样的格式，只列出应用。两个命令都会加载 provider 读取描述符，跳过依赖可用性检查。provider 的标准输出和加载失败诊断会写入 stderr。
-`--validate-plugin <id-or-path>` 校验所选扩展的 API、UCAgent 版本、Python 依赖、外部命令和资源，JSON 输出包含 `kind`。
+`--validate-plugin <id-or-path>` 校验所选扩展的 API、UCAgent 版本、Python 依赖、外部命令和资源，JSON 输出包含 `kind` 和已声明的 `launch_hooks`。
 
 ## 源码态配置搜索
 
@@ -360,6 +360,7 @@ def get_plugin():
 | `manager_tools` | 扩展可由工作流选择的阶段管理工具 |
 | `runtime_hooks` | 显式提供配置快照与阶段开始 hook |
 | `command_factories` | 向实例共享注册表贡献 Console/TUI/HTTP 命令 |
+| `launch_hooks` | 通过 `PluginLaunchHooks` 提供自定义帮助和启动前回调 |
 
 允许所有能力字段为空，便于先发布和验证插件的 metadata、依赖及资产合同，再逐步增加
 能力。实际发行版本应至少提供一种对用户有用的能力或资产。
@@ -379,6 +380,57 @@ def get_plugin():
 路径和读写策略。一个工厂可以返回一个工具或工具列表。UCAgent 会拒绝非 `UCTool`、
 插件间同名工具以及和核心/外部工具同名的工具。插件工具进入 Agent 与 MCP 的同一标准
 过滤流程，因此 `tools.ignore_tools` 和 `tools.selected_tools` 都会生效。
+
+## 启动 hook 与自定义帮助
+
+应用和插件都可以设置 `Plugin.launch_hooks`。`PluginLaunchHooks` 的两个回调默认为 `None`。
+
+| 回调 | 调用时机和返回值 |
+| :--- | :--- |
+| `cli_help()` | 查看 `ucagent <app-id> --help` 时，将返回的字符串追加到通用帮助。`ucagent --plugin-help <id-or-path>` 会显示扩展描述和这段帮助，适用于两种项目。 |
+| `before_launch(context)` | 启动器准备 workspace、完成配置解析与启动计划校验后调用，早于 Agent 和运行服务的构建。返回 `None` 继续默认启动。返回 `0` 到 `255` 的整数结束本次启动，作为 CLI 退出码。 |
+
+`PluginLaunchContext` 提供 `cfg`、绝对路径 `workspace` 和 `plugin_root`、`dut_name`、已解析的 `output_dir` 设置，以及 `workflow`（`app-id:workflow-name` 或 `None`）。通过 `context.cfg.get_value(...)` 读取已经合并 YAML 层、环境变量、模板和 CLI 覆盖的配置。请将配置视为只读，只读取回调需要的字段。
+
+启动回调按扩展激活顺序同步执行。任一回调返回退出码或抛出异常后，启动器停止调用后续回调并清理临时 workspace 等启动资源。启动回调仅用于启动器的真实任务启动，包括 Global 为所选工作流启动的 Super 进程。托管 Super 的回调须返回 `None`，使框架能完成验证并交付结果。`runtime_hooks` 负责配置快照和阶段开始等已进入运行期的扩展点。
+
+下例展示在启动前读取自定义 YAML 配置并列出 DUT 目录内容。`inventory.only` 为 `true` 时，CLI 打印后退出。
+
+```python
+from pathlib import Path
+
+from ucagent import Plugin, PluginLaunchContext, PluginLaunchHooks
+
+
+def cli_help() -> str:
+    """Describe the optional inventory-only mode."""
+    return "Set inventory.only in YAML to list the DUT directory and exit."
+
+
+def before_launch(context: PluginLaunchContext) -> int | None:
+    """Print the DUT files when inventory is configured."""
+    options = context.cfg.get_value("inventory")
+    if options is None:
+        return None
+    for path in sorted((context.workspace / context.dut_name).iterdir()):
+        print(path.name)
+    return 0 if options.get_value("only", False) else None
+
+
+def get_plugin() -> Plugin:
+    return Plugin(
+        name="inventory",
+        version="1.0.0",
+        description="List DUT workspace contents before launching a task.",
+        root=Path(__file__).resolve().parent,
+        launch_hooks=PluginLaunchHooks(cli_help=cli_help, before_launch=before_launch),
+    )
+```
+
+```yaml
+inventory:
+  only: true
+```
 
 ## 运行控制命令
 

@@ -25,6 +25,8 @@ _EXPORTS = {
     'Plugin': ('ucagent.core.plugins', 'Plugin'),
     'PluginContext': ('ucagent.core.plugins', 'PluginContext'),
     'PluginError': ('ucagent.core.plugins', 'PluginError'),
+    'PluginLaunchContext': ('ucagent.core.plugins', 'PluginLaunchContext'),
+    'PluginLaunchHooks': ('ucagent.core.plugins', 'PluginLaunchHooks'),
     'PluginWorkflow': ('ucagent.core.plugins', 'PluginWorkflow'),
     'PreparationOptions': ('ucagent.core.workspace.preparation', 'PreparationOptions'),
     'UCTool': ('ucagent.core.tools.uctool', 'UCTool'),

@@ -13,7 +13,7 @@ import os
 import subprocess
 import sys
 import tomllib
-from typing import Any, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
@@ -21,6 +21,9 @@ from packaging.version import InvalidVersion, Version
 import yaml
 
 from ucagent.version import SOURCE_TREE_RUNTIME, __version__
+
+if TYPE_CHECKING:
+    from ucagent.util.config import Config
 
 
 PLUGIN_API_VERSION = 1
@@ -127,6 +130,26 @@ class PluginWorkflow:
 
 
 @dataclass(frozen=True)
+class PluginLaunchContext:
+    """Give a launch hook the resolved task configuration and paths."""
+
+    cfg: Config = field(repr=False)
+    workspace: Path
+    dut_name: str
+    output_dir: str
+    workflow: str | None
+    plugin_root: Path
+
+
+@dataclass(frozen=True)
+class PluginLaunchHooks:
+    """Declare optional help and task-launch callbacks for an extension."""
+
+    cli_help: Callable[[], str] | None = None
+    before_launch: Callable[[PluginLaunchContext], int | None] | None = None
+
+
+@dataclass(frozen=True)
 class Plugin:
     """Describe one independently distributed UCAgent extension package."""
 
@@ -148,6 +171,7 @@ class Plugin:
     manager_tools: tuple[type[Any], ...] = ()
     runtime_hooks: tuple[Callable[[], Any], ...] = ()
     command_factories: tuple[Callable[[Any], Sequence[Any]], ...] = ()
+    launch_hooks: PluginLaunchHooks = field(default_factory=PluginLaunchHooks)
 
     @property
     def kind(self) -> str:
@@ -666,6 +690,12 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
         raise PluginError("Plugin entry must return ucagent.core.plugins.Plugin")
     if any(not callable(factory) for factory in plugin.command_factories):
         raise PluginError("Plugin command_factories must be callable")
+    if not isinstance(plugin.launch_hooks, PluginLaunchHooks):
+        raise PluginError(f"Plugin {plugin.name!r} launch_hooks must be a PluginLaunchHooks instance")
+    for name in ("cli_help", "before_launch"):
+        hook = getattr(plugin.launch_hooks, name)
+        if hook is not None and not callable(hook):
+            raise PluginError(f"Plugin {plugin.name!r} launch_hooks.{name} must be callable")
     if plugin.api_version != PLUGIN_API_VERSION:
         raise PluginError(
             f"Plugin {plugin.name!r} api_version must be {PLUGIN_API_VERSION}"
@@ -834,6 +864,7 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
         manager_tools=plugin.manager_tools,
         runtime_hooks=plugin.runtime_hooks,
         command_factories=plugin.command_factories,
+        launch_hooks=plugin.launch_hooks,
         guide_doc_paths=guide_doc_paths,
         skill_paths=skill_paths,
         workflows=tuple(workflows),
@@ -1369,6 +1400,10 @@ def plugin_summary(loaded: LoadedPlugin) -> dict[str, Any]:
         "manager_tools": [tool_class().name for tool_class in plugin.manager_tools],
         "runtime_hooks": [factory.__name__ for factory in plugin.runtime_hooks],
         "command_factories": [factory.__name__ for factory in plugin.command_factories],
+        "launch_hooks": [
+            name for name in ("cli_help", "before_launch")
+            if getattr(plugin.launch_hooks, name) is not None
+        ],
         "guide_docs": [
             str(path.relative_to(plugin.root)) for path in plugin.guide_doc_paths
         ],
