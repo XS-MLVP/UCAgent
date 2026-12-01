@@ -1,7 +1,7 @@
 executable: kilo
 argv: ["{{ executable }}", --pure]
-new_args: [run, --format, json, --agent, "{{ server_name }}"]
-resume_args: [run, --format, json, --agent, "{{ server_name }}", --session, "{{ session_id }}"]
+new_args: [run, --format, json, --thinking, --agent, "{{ server_name }}"]
+resume_args: [run, --format, json, --thinking, --agent, "{{ server_name }}", --session, "{{ session_id }}"]
 inspect: ["{{ executable }}", --pure, debug, config]
 validate:
   argv: ["{{ executable }}", --pure, debug, config]
@@ -12,6 +12,7 @@ output:
   format: jsonl
   events:
     - {match: {type: step_start}, session: sessionID}
+    - {match: {type: reasoning}, session: sessionID, reasoning: part.text}
     - {match: {type: text}, session: sessionID, text: part.text}
     - {match: {type: step_finish, part.reason: stop}, done: true}
     - {match: {type: error}, error: error.data.message}

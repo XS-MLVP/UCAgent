@@ -1,20 +1,24 @@
 """Regression contracts for the user-visible console/TUI behavior after runtime extraction."""
 
 import asyncio
+import json
 import shlex
 import sys
 import threading
+from types import SimpleNamespace
 
 import pytest
 from rich.text import Text
 from textual.widgets import Input, Static
 
 from test_console_runtime import console
+from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
 from ucagent.runtime.operations import TERMINAL_STATES
 from ucagent.interfaces.terminal.presentation import format_mission, format_status
 from ucagent.interfaces.terminal.tui.app import VerifyApp
 from ucagent.interfaces.terminal.tui.screens.confirmation import ConfirmationScreen
 from ucagent.interfaces.terminal.tui.widgets import ConsoleWidget, MessagesPanel, TaskPanel
+from ucagent.util.config import Config
 from ucagent.util.log import info
 
 
@@ -222,6 +226,32 @@ async def test_model_and_mcp_messages_during_detach_are_replayed_once(console):
         assert "mcp-between" not in text
         assert console.render_console_entries_since().count("mcp-between") == 1
         assert console.render_console_entries_since().count("output-between") == 1
+
+
+@pytest.mark.asyncio
+async def test_opencode_reasoning_reaches_tui_messages_before_answer(console):
+    """Exercise the configured CLI projection through the mounted Messages panel."""
+    owner = SimpleNamespace(workspace=console.agent.workspace, message_echo=console.host.message_echo)
+    backend = UCAgentCmdLineBackend(owner, Config({}), client_config="config_opencode.yaml")
+    backend.init()
+    app = VerifyApp(console)
+    try:
+        async with app.run_test(size=(160, 50)) as pilot:
+            panel = app.query_one(MessagesPanel)
+            thinking = "[Thinking] Inspect the timing."
+            backend.process_output(json.dumps({
+                "type": "reasoning", "sessionID": "test-session", "part": {"text": "Inspect the timing."},
+            }))
+            await observe(pilot, lambda: any(thinking in line.plain for line in panel._render_history))
+            backend.process_output(json.dumps({
+                "type": "text", "sessionID": "test-session", "part": {"text": "Ready."},
+            }))
+            await observe(pilot, lambda: any("Ready." in line.plain for line in panel._render_history))
+            rendered = "\n".join(line.plain for line in panel._render_history)
+            assert rendered.count(thinking) == 1
+            assert rendered.index(thinking) < rendered.index("Ready.")
+    finally:
+        backend.close()
 
 
 @pytest.mark.asyncio

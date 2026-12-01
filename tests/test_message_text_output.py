@@ -14,7 +14,7 @@ from test_langchain_message_accounting import _FakeSummaryModel, _middleware
 from test_multi_agent_worker_context import ContextModel
 from ucagent.core.agent.execution import VerifyAgent
 from ucagent.core.backends.langchain.agent import UCAgentLangChainBackend
-from ucagent.core.backends.langchain.content import content_text, format_message
+from ucagent.core.backends.langchain.content import content_text, format_message, text_message
 from ucagent.core.backends.langchain.middleware.messages import summarize_messages
 from ucagent.core.multi_agent.super_agent.worker import BoundTool, WorkerSession
 from ucagent.util.config import Config
@@ -224,6 +224,28 @@ def test_value_output_keeps_each_tool_result_and_deduplicates_updated_ids():
     assert text.count("first\nsecond") == 1 and "opaque" not in text
     assert text.count(" Tool Message ") == 2
     assert all(text.count(f"result-{i}") == 1 for i in (1, 2))
+
+
+@pytest.mark.parametrize("stream", ["values", "thinking_first", "thinking_at_completion"])
+def test_langchain_displays_provider_thinking_fields(stream):
+    """Provider-specific thinking text survives display formatting and state normalization."""
+    thinking = {"type": "thinking", "thinking": "Inspect the timing.\n", "signature": "opaque"}
+    answer = {"type": "text", "text": "Ready."}
+    committed = text_message(AIMessage(content=[thinking, answer], id="a"))
+    assert committed.content == "Ready."
+    human = HumanMessage(content="start", id="h")
+    events = [("values", {"messages": [human]})]
+    if stream == "thinking_first":
+        events.append(("messages", (AIMessageChunk(content=[thinking], id="a"), {"langgraph_node": "model"})))
+    if stream != "values":
+        events.append(("messages", (AIMessageChunk(content=[answer], id="a"), {"langgraph_node": "model"})))
+    events.append(("values", {"messages": [human, committed]}))
+    output = io.StringIO()
+    backend = make_output_backend(events, output)
+    (backend.do_work_values if stream == "values" else backend.do_work_stream)({}, {})
+    rendered = output.getvalue()
+    assert rendered.count("Inspect the timing.") == rendered.count("Ready.") == 1
+    assert "opaque" not in rendered
 
 
 def test_focused_tui_display_suppresses_raw_tool_results():
