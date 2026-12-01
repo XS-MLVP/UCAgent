@@ -15,7 +15,7 @@ Add the following when starting UCAgent:
 -eoc
 ```
 
-It exits only when the Agent successfully calls `Exit` and all phases are completed. It does not treat Checker failures, process crashes, or network disconnections as success; batch scripts must check exit codes and actual artifacts.
+This option exits the process when the workflow passes its checks and the Agent successfully calls `Exit`. Batch scripts should also check the exit code, stage status, and actual artifacts.
 
 Minimal serial example in normal mode:
 
@@ -31,20 +31,19 @@ Run with different workspaces; do not `rm -rf output` inside the loop while dire
 
 The repository provides [examples/BatchRun/README.md](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/README.md) and [Makefile](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/Makefile) that can be read and modified directly. They include:
 
-- `api_batch`: Runs Adder, Mux, and FSM sequentially, copying results after each task;
-- `mcp_batch`: Assigns ports for each MCP task and schedules them sequentially;
-- `iflow_batch_auto_tmux`: Uses tmux to drive both the UCAgent MCP process and the iFlow client simultaneously.
+- `make -C examples/BatchRun api_batch` verifies Adder, Mux, and FSM sequentially using LangChain.
+- `make -C examples/BatchRun mcp_batch` starts MCP on a free local port for the current DUT. Connect an external client to the address printed in the terminal.
 
-The `exited.txt` in the example is a completion marker written by the Makefile itself, not a generic status file from UCAgent. Production scripts should prioritize checking process exit codes, `.ucagent/ucagent_info.json`, and test reports.
+Each invocation creates a unique batch directory and prints each DUT's workspace path. The script checks the process exit code and confirms stage completion and `Exit` in `.ucagent/ucagent_info.json` before advancing. The task workspace retains its diagnostics, artifacts, and test report.
 
 ## 3. MCP + Hook
 
 MCP batching typically involves two terminals:
 
-1. UCAgent starts with `--mcp-server-no-file-tools` and `--exit-on-completion`;
+1. Start UCAgent with `--backend blank --mcp-server --exit-on-completion`. The UnitTest workflow requires the file tools exposed by `--mcp-server`.
 2. Code Agent connects to `/mcp` and, at each stop, retrieves the next prompt via the hook and sends it to the client.
 
-UCAgent provides:
+Run this command from the current task's workspace.
 
 ```bash
 ucagent --hook-message 'continue|quit'
@@ -65,7 +64,7 @@ Example command to add MCP for Claude Code:
 claude mcp add --transport http unittest http://127.0.0.1:5000/mcp
 ```
 
-For complete hook configurations in clients like iFlow, Claude Code, and Gemini CLI, refer to their respective documentation and the BatchRun examples in the repository; do not directly use one client's JSON for another.
+See the documentation for your client for its complete hook configuration.
 
 ## 4. Reliable Batch Verification
 

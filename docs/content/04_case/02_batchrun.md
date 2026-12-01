@@ -13,7 +13,7 @@
 -eoc
 ```
 
-它只在 Agent 成功调用 `Exit` 且所有阶段完成后退出。它不会把 Checker 失败、进程崩溃或网络断开当作成功；批处理脚本必须检查退出码和真实产物。
+Agent 通过验收并成功调用 `Exit` 时，此选项会结束进程。批处理脚本还需检查退出码、阶段状态和实际产物。
 
 普通模式的最小串行示例：
 
@@ -29,20 +29,19 @@ ucagent workspaces/mux Mux --tui --loop --exit-on-completion
 
 仓库提供了可直接阅读和修改的 [examples/BatchRun/README.md](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/README.md) 和 [Makefile](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/Makefile)。它们包含：
 
-- `api_batch`：依次运行 Adder、Mux、FSM，并在每个任务完成后复制结果；
-- `mcp_batch`：为每个 MCP 任务分配端口，再依次调度；
-- `iflow_batch_auto_tmux`：用 tmux 同时驱动 UCAgent MCP 进程和 iFlow 客户端。
+- `make -C examples/BatchRun api_batch` 使用 LangChain 依次验证 Adder、Mux、FSM。
+- `make -C examples/BatchRun mcp_batch` 为当前 DUT 启动 MCP，监听本机空闲端口；按终端输出连接外部客户端。
 
-示例中的 `exited.txt` 是 Makefile 自己写入的完成标记，不是 UCAgent 的通用状态文件。生产脚本应优先检查进程退出码、`.ucagent/ucagent_info.json` 和测试报告。
+每次执行创建唯一批次目录，终端会打印每个 DUT 的工作区位置。脚本检查进程退出码和 `.ucagent/ucagent_info.json` 中的阶段完成与 `Exit` 状态，通过后才启动下一项。诊断、产物和测试报告保存在对应工作区。
 
 ## 3. MCP + Hook
 
 MCP 批处理通常有两个终端：
 
-1. UCAgent 启动 `--mcp-server-no-file-tools` 和 `--exit-on-completion`；
+1. UCAgent 启动时传入 `--backend blank --mcp-server --exit-on-completion`。UnitTest 需要文件工具，请使用这组参数；
 2. Code Agent 连接 `/mcp`，在每轮停止时通过 hook 获取下一条提示并发送到客户端。
 
-UCAgent 提供：
+在当前任务的 workspace 内运行：
 
 ```bash
 ucagent --hook-message 'continue|quit'
@@ -63,7 +62,7 @@ Claude Code 的 MCP 添加命令示例：
 claude mcp add --transport http unittest http://127.0.0.1:5000/mcp
 ```
 
-iFlow、Claude Code、Gemini CLI 等客户端的完整 hook 配置请参考各自文档和仓库中的 BatchRun 示例，不要把一个客户端的 JSON 直接用于另一个客户端。
+完整 hook 配置见对应客户端的文档。
 
 ## 4. 可靠的批处理检查
 
