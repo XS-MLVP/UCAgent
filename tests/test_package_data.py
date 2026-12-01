@@ -26,6 +26,7 @@ def test_package_data_declares_every_runtime_resource_type() -> None:
     file_clients = ("claude", "copilot", "kilo", "opencode", "qwen")
     expected_backend_assets = {f"config_{name}.yaml" for name in (*file_clients, "codex")}
     expected_backend_assets.update(f"templates/{name}.json.j2" for name in file_clients)
+    expected_backend_assets.add("templates/opencode_v2.json.j2")
     asset_prefix = "core/backends/assets/"
     assert {path.removeprefix(asset_prefix) for path in included if path.startswith(asset_prefix)} == expected_backend_assets
     assert set(patterns["ucagent.applications"]) == {

@@ -78,6 +78,7 @@ class GlobalApp(SessionApp):
         self.conversation_panel = self.query_one("#global-conversation", MessagesPanel)
         self.agents_tree = self.query_one("#agent-tree", Tree)
         self.status_panel = self.query_one("#session-status", Static)
+        self.attention_panel = self.query_one("#global-attention", Static)
         self.previous_tool_suppression = getattr(self.host.agent, "suppress_tool_result_messages", False)
         self.host.agent.suppress_tool_result_messages = True
         self.previous_human_suppression = getattr(self.host.agent, "suppress_human_message_echo", False)
@@ -141,7 +142,7 @@ class GlobalApp(SessionApp):
             if waiting:
                 selected = waiting[0]
                 notice = f"⏸ {selected.get('dut_name', '')} · {reason_label(selected.get('recovery', {}).get('issue'))}   /open {selected['agent_id']} for details and recovery"
-            self.query_one("#global-attention", Static).update(Text(notice))
+            self.attention_panel.update(Text(notice))
             if self.host.snapshot()["instance"] in {"closed", "failed"}: self.exit()
         finally: self.refreshing = False
 
