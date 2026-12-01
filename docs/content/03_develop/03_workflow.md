@@ -92,7 +92,7 @@ stage:
 
 `workflow` 指针是启动期选择数据，由 `ucagent` 命令在启动时解析：任何后层（工作区配置、`--config`、`--override`）都可以重定义或置空它，置空即纯框架运行（master 模式即此形态）；配置装配本身不解释该键，直接调用 `get_config` 的库代码需自行解析（用 `resolve_default_task_workflow`）并把结果作为任务工作流传入。显式选择插件工作流时，其基线替换默认工作流（不是叠加在其下）、插在语言默认配置之后、工作区配置之前，详见[插件开发与发布](09_plugins.md)。项目配置的查找范围包括当前启动目录、`~/.ucagent/`、`ucagent/launcher/presets/<lang>/` 和仓库根目录；相对 `--config` 路径并非默认相对于 workspace。
 
-列表字段（尤其是 `stage`、`checker`、`reference_files`）整体替换，不会按项目名逐项合并。修改默认阶段时，应复制完整列表再编辑。
+列表字段（尤其是 `stage`、`checker`、`reference_files`）由后层整体替换。需要复用已有阶段时，可以用下文的 `ref` 和 `expand` 组成所需的完整列表。
 
 常用模板变量：
 
@@ -107,6 +107,46 @@ stage:
 `{OUT}` 在首轮配置渲染时由 `--output` 决定；未指定时取工作流 yaml 声明的 `output`（默认工作流为 `unit_test`），框架兜底值为 `output`。更改输出路径请使用该选项，不要仅修改 `template_overwrite.OUT`。
 
 环境变量替换发生在 YAML 加载时，例如 `$(NEED_REF_MODEL: false)`；`{DUT}` 和 `{OUT}` 等模板变量在配置解析后渲染。不要在运行时重新读取原始环境变量来推断已解析配置。
+
+### 组合 YAML 片段 { #yaml-fragments }
+
+将可复用的阶段放在声明文件旁的 `shared_stages.yaml` 中。目标文件以 YAML 映射为根，引用可以选取映射、列表或标量。
+
+```yaml
+stages:
+  inspect:
+    name: "inspect_{DUT}"
+    desc: "检查 {DUT} 的接口"
+    task:
+      - "阅读 {DUT}/README.md"
+  review:
+    - name: "review_{DUT}"
+      desc: "复核 {DUT} 的时钟和复位"
+      task:
+        - "记录时钟和复位信号，标签为 {LABEL}"
+    - name: "summarize_{DUT}"
+      desc: "汇总复核结果"
+      task:
+        - "将结果写入 {OUT}/{DUT}_review.md"
+```
+
+在工作流中组合一个阶段和一组阶段。下列 `stage` 依次包含 `inspect_Adder`、`review_Mux` 和 `summarize_Mux`。
+
+```yaml
+stage:
+  - '$(ref: ./shared_stages.yaml::stages.inspect, DUT=Adder)'
+  - '$(expand: ./shared_stages.yaml::stages.review, DUT=Mux, LABEL="fast,debug")'
+```
+
+- `$(ref: 文件.yaml::键路径)` 保留目标的 YAML 类型，适用于映射值和列表项。若目标是列表，`ref` 将它作为一个值放入当前位置。
+- `$(expand: 文件.yaml::键路径)` 在列表中使用，将目标列表的元素按原顺序插入当前位置，展开一层。空列表会移除该占位项。
+- 键路径用点分隔映射键，用从零开始的索引访问列表，例如 `stages.review[0].name`。每条指令占据一个完整的 YAML 标量。给指令加上 YAML 引号，指令内部的字符串可以用另一种引号。
+- `./` 和 `../` 从声明该指令的文件目录解析。普通相对路径先查该目录，再查启动目录、`~/.ucagent/`、当前语言的启动预设目录和仓库根目录。也支持绝对路径。
+- `$(expand: app1:workflows/shared.yaml::stages.review)` 从应用 `app1` 的 `Plugin.root` 读取。应用 ID 复用已选应用、安装入口点和 `plugin.search_paths` 的发现机制。路径和符号链接必须留在该应用根目录内。引用只读取配置，应用的工作流、工具和运行时 hook 由调用方另行选择。应用发布时应把引用文件作为包数据安装。
+- 在目标后追加 `NAME=value` 可覆盖本次渲染。值按 YAML 解析，例如 `CC=123` 为整数、`CC="123"` 为字符串、`PORTS=[clk, rst]` 为列表。参数右值都在调用方上下文中求值，例如 `SOURCE={DUT}, DUT=Mux` 使 `SOURCE` 保留调用方的 DUT。覆盖后的值用于文件名、键路径、目标内容和目标中的嵌套引用。示例中的 `DUT=Mux` 只影响该引用的渲染。
+- 加载时先替换环境变量，再渲染模板，随后取值和组合。工作区、`--config` 和 CLI 覆盖仍按原顺序生效。对 `stage[1]` 的按索引覆盖使用展开后的下标。
+
+启动期用于选择工作流、应用搜索目录或 Agent 角色的配置应直接提供。工作流的模板工厂可以为引用补充变量，其输入需要在这些变量生成前可用。`output` 可引用独立于 `{OUT}` 和工厂变量的路径。缺失的文件、键或索引、指向非列表的 `expand` 以及循环引用会在启动时报告声明文件和配置位置。
 
 ## 4. 跳过、回退和人工审核
 

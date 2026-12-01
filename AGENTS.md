@@ -161,6 +161,14 @@ Important rules:
   such as `not $(IGNORE_X: true)` use `UCAgentConfigLoader`.
 - Config lists are replaced as lists; they are not merged item-by-item. A custom
   `stage:` override generally needs the complete intended stage list.
+- YAML can compose reusable fragments with `$(ref: file.yaml::key.path)` or
+  `$(expand: app-id:file.yaml::key.path, NAME=value)`. Render the referenced
+  file with the caller's task context and per-reference overrides before
+  selecting the value. `ref` preserves the value's type, and `expand` splices a
+  list into its enclosing list. Resolve application paths within `Plugin.root`.
+  Reading configuration from an application does not activate its workflow or
+  runtime extensions. Keep startup selection data available before task
+  references are expanded.
 - The task workflow layer appends mission prompts instead of replacing them.
   `workflow` is launcher-side selection data: the cli resolves it at startup
   (any later layer — workspace settings, `--config`, overrides — may redefine

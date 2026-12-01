@@ -33,7 +33,11 @@ def configure_agent_sessions(agent, prepared):
     project = prepared.project_root or agent.workspace
     session_dir = Path(agent.workspace).parent if prepared.project_root else None
     launcher = SubprocessSuperLauncher(service.settings, session_dir or agent.workspace, project,
-                    config_file=getattr(agent, "config_file", None))
+                    config_file=getattr(agent, "config_file", None),
+                    config_applications={
+                        name: item.source if item.python_import_root is not None else item.selector
+                        for name, item in prepared.global_catalog.plugins.items() if item.plugin.kind == "application"
+                    })
     runtime = AgentSessions(service, project, launcher=launcher, host=host, session_dir=session_dir)
     service.attach_runtime(runtime)
     host.agent_sessions = runtime

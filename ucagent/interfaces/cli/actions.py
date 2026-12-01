@@ -144,7 +144,7 @@ def discovery_search_paths(args):
         for item in (value if isinstance(value, list) else [value])
     ]
     with redirect_stdout(io.StringIO()):
-        cfg = get_config(args.config, discovery_overrides(overrides), args.workspace)
+        cfg = get_config(args.config, discovery_overrides(overrides), args.workspace, discovery=True)
     cfg.update_template({
         "WORKSPACE": os.path.abspath(args.workspace) if args.workspace else "",
         "DUT": args.dut or "",

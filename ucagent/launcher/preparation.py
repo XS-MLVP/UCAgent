@@ -20,7 +20,8 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         create_dut=request.create_dut, cleanup=cleanup,
     )
     configuration_workspace = options["workspace"]
-    discovery = get_config(options.get("config_file"), discovery_overrides(options.get("cfg_override")), configuration_workspace)
+    discovery = get_config(options.get("config_file"), discovery_overrides(options.get("cfg_override")),
+                           configuration_workspace, discovery=True)
     if agent_role(discovery) == "global":
         project = Path(configuration_workspace).resolve()
         base = Path(discovery.get_value("global_agent.root") or project / ".ucagent/global")

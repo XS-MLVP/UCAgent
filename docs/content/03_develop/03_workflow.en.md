@@ -85,13 +85,14 @@ Configuration is loaded in the following order, with later layers overriding ear
 1. `ucagent/setting.yaml`
 2. `~/.ucagent/setting.yaml`
 3. `ucagent/core/locales/<lang>.yaml`
-4. Workspace `./.ucagent/setting.yaml`
-5. File specified by `--config` (defaults to `config.yaml` if not specified)
-6. CLI arguments and `--override`
+4. Task workflow baseline, selected explicitly or resolved from the `workflow` selector. It extends the framework mission prompts.
+5. Workspace `./.ucagent/setting.yaml`
+6. File specified by `--config` (defaults to `config.yaml` if omitted)
+7. CLI arguments and `--override`
 
 When selecting a plugin workflow, its configuration baseline is inserted after the language default configuration and before the workspace configuration; see [Plugin Development and Release](09_plugins.md). The project configuration search scope includes the current startup directory, `~/.ucagent/`, `ucagent/launcher/presets/<lang>/`, and the repository root; relative `--config` paths are not default relative to the workspace.
 
-List fields (especially `stage`, `checker`, `reference_files`) are replaced as a whole, not merged item by item by project name. When modifying default stages, copy the complete list and edit.
+Later configuration layers replace each list as a whole. Use `ref` and `expand` below to build a complete list from reusable stages.
 
 Common template variables:
 
@@ -103,9 +104,49 @@ Common template variables:
 | `{GUIDE_DOC}` | Runtime `Guide_Doc` path in the workspace |
 | `{DOC_GEN_LANG}` | Document language, from template configuration |
 
-`{OUT}` is determined by `--output` (default `unit_test`) during the first configuration render. To change the output path, use this option; do not just modify `template_overwrite.OUT`.
+`{OUT}` comes from `--output`, the workflow's `output` value, or the framework fallback `output`, in that order. The default workflow declares `unit_test`. Use `--output` to change the output path for a run.
 
 Environment variable substitution occurs during YAML loading, e.g., `$(NEED_REF_MODEL: false)`; template variables like `{DUT}` and `{OUT}` are rendered after configuration parsing. Do not re-read raw environment variables at runtime to infer the already-parsed configuration.
+
+### Compose YAML Fragments { #yaml-fragments }
+
+Place reusable stages in `shared_stages.yaml` alongside the declaring workflow. The target file has a YAML mapping at its root. A reference can select a mapping, list, or scalar.
+
+```yaml
+stages:
+  inspect:
+    name: "inspect_{DUT}"
+    desc: "Inspect the {DUT} interface"
+    task:
+      - "Read {DUT}/README.md"
+  review:
+    - name: "review_{DUT}"
+      desc: "Review the {DUT} clock and reset"
+      task:
+        - "Record the clock and reset signals with label {LABEL}"
+    - name: "summarize_{DUT}"
+      desc: "Summarize the review"
+      task:
+        - "Write the results to {OUT}/{DUT}_review.md"
+```
+
+Compose one stage and a group of stages in the workflow. The resulting `stage` contains `inspect_Adder`, `review_Mux`, and `summarize_Mux` in that order.
+
+```yaml
+stage:
+  - '$(ref: ./shared_stages.yaml::stages.inspect, DUT=Adder)'
+  - '$(expand: ./shared_stages.yaml::stages.review, DUT=Mux, LABEL="fast,debug")'
+```
+
+- `$(ref: file.yaml::key.path)` preserves the target's YAML type. Use it as a mapping value or a list item. A list target occupies one position as a single value.
+- `$(expand: file.yaml::key.path)` splices the target list's items into the enclosing list in order, one level deep. An empty list removes the placeholder item.
+- Separate mapping keys with dots and use zero-based list indexes, as in `stages.review[0].name`. Write each directive as a complete YAML scalar. Quote the scalar and use the other quote style for parameter strings inside it.
+- `./` and `../` resolve from the declaring file's directory. Other relative paths try that directory first, then the startup directory, `~/.ucagent/`, the launch presets for the current language, and the repository root. Absolute paths are also supported.
+- `$(expand: app1:workflows/shared.yaml::stages.review)` reads from the `Plugin.root` of application `app1`. Application IDs use the selected applications and the existing discovery rules for installed entry points and `plugin.search_paths`. Files and symlinks must stay inside the application root. A reference reads configuration data. The caller selects which workflows, tools, and runtime hooks to activate. Include shared YAML files as package data when publishing an application.
+- Append `NAME=value` parameters to override template values for the reference. Values use YAML types. For example, `CC=123` is an integer, `CC="123"` is a string, and `PORTS=[clk, rst]` is a list. Each right-hand side uses the caller's context, so `SOURCE={DUT}, DUT=Mux` keeps the original DUT in `SOURCE`. The resulting context applies to the filename, key path, target content, and nested references. `DUT=Mux` changes only that reference's rendering.
+- The loader substitutes environment variables, renders templates, then selects and combines the fragments. Workspace, `--config`, and CLI overrides retain their usual precedence. An indexed override such as `stage[1]` sees the expanded list.
+
+Supply startup settings such as the workflow selector, application search directories, and Agent role directly. A workflow template factory can supply variables for references. Its inputs must be available before it generates those variables. An `output` reference can select a path independent of `{OUT}` and factory variables. Missing files, keys or indexes, non-list `expand` targets, and cycles report the declaring file and configuration location at startup.
 
 ## 4. Skip, Rollback, and Human Review
 

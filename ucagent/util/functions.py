@@ -285,6 +285,9 @@ def append_python_path(py_path: list):
             sys.path.append(p)
 
 
+TEMPLATE_VARIABLE = re.compile(r"\{\s*([A-Za-z_][\w.-]*)\s*\}")
+
+
 def render_template(template: str, kwargs) -> str:
     """
     Render a template string with the provided keyword arguments.
@@ -315,6 +318,20 @@ def render_template(template: str, kwargs) -> str:
             if target is not None:
                 template = template.replace(k, str(target))
         return template
+
+
+def render_config_value(value, context):
+    """Render YAML values, including nulls supplied as standalone template variables."""
+    if isinstance(value, dict):
+        return {key: render_config_value(item, context) for key, item in value.items()}
+    if isinstance(value, list):
+        return [render_config_value(item, context) for item in value]
+    if isinstance(value, str):
+        variable = TEMPLATE_VARIABLE.fullmatch(value.strip())
+        if variable and variable[1] in context:
+            return context[variable[1]]
+        return render_template(value, context)
+    return value
 
 
 def fill_template(data, template_data):
@@ -935,6 +952,7 @@ def replace_bash_var(in_str, data: dict, *, yaml_quoted=False):
     """
     pattern = r"\$\(\s*(?P<key>\w+)\s*:\s*(?P<default>[^)\r\n]*?)\s*\)"
     if yaml_quoted:
+        pattern = pattern.replace(r"\s*(?P<key>", r"\s*(?!(?:ref|expand)\s*:)(?P<key>", 1)
         # Match surrounding quotes only when one placeholder fills the scalar.
         opening_quote = r'(?P<quoted>(?<![^\s:\[{,])")?'
         closing_quote = r'(?(quoted)"(?=\s|[\]},]|$))'
@@ -992,6 +1010,7 @@ def get_interaction_messages(key, config_file=None):
     """Get interaction prompts from default cfg"""
     # [config_file.yaml::]continue_prompt_keys[|stop_prompt_keys]
     from ucagent.util.config import get_config, resolve_default_task_workflow
+    from ucagent.util.config_references import ConfigFileRender
     import os
 
     if "::" in key:
@@ -1010,6 +1029,7 @@ def get_interaction_messages(key, config_file=None):
     cfg = get_config(
         config_file,
         workflow_config_file=resolve_default_task_workflow(config_file),
+        renderer=ConfigFileRender(discover=True, discovery_sections=("hooks",)),
     )
     continue_value = os.environ.get(continue_key, None)
     if continue_value is None:
