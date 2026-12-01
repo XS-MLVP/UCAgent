@@ -28,7 +28,7 @@
 
 | 工具 | 用途与关键参数 |
 | --- | --- |
-| `ReadTextFile` | 读取文本；`path`、`start`（从 1 开始）、`count`。也是阶段参考文件和技能阅读记录的来源 |
+| `ReadTextFile` | 按 `path`、`start`（从 1 开始）、`count` 读取文本。分页按提示或 `next_start` 继续；需要精确总行数时传 `include_total_lines=true`。也是阶段参考文件和技能阅读记录的来源 |
 | `ReadBinFile` | 读取二进制文件的字节范围 |
 | `PathList` | 按深度列出目录结构 |
 | `FindFiles` | 按文件名模式查找文件 |
@@ -39,11 +39,11 @@
 | `CopyFile` / `MoveFile` | 复制或移动文件，可指定是否覆盖 |
 | `DeleteFile` | 删除文件，按 schema 提供路径及确认参数 |
 | `CreateDirectory` | 创建目录 |
-| `GetFileInfo` | 查看文件大小、修改时间等信息 |
+| `GetFileInfo` | 查看文件大小、修改时间等信息；用 `include_line_count=true` 请求文本总行数，用 `include_sha256=true` 请求哈希 |
 
 `DeleteTextLines.line_blocks` 示例：`[1, [10, 20]]` 删除第 1 行及第 10–20 行；`[10, 20]` 只删除两个单行。全部范围都引用原文件，任意越界会拒绝整次操作。`ReplaceStringInFile` 的搜索块使用嵌套闭区间，如 `[[10, 20]]`，匹配在全部指定块中必须唯一。
 
-推荐先读文件并记录 SHA-256，再提交修改；并发冲突时重新读取后重做编辑。
+需要并发保护时，用 `ReadTextFile(include_sha256=true)` 读取内容和 SHA-256，再将其传给编辑工具的 `expected_sha256`。并发冲突时重新读取后重做编辑。
 
 ## 测试、命令和工作区
 

@@ -64,7 +64,7 @@ tool_invoke KillCheck
 - `ReplaceStringInFile`：替换已有文件中唯一的一段文本；
 - `DeleteTextLines`：一次删除多个完整行块。
 
-先用 `ReadTextFile` 获取当前内容；需要并发保护时传 `expected_sha256`。
+先用 `ReadTextFile` 获取当前内容；需要并发保护时同时传 `include_sha256=true`，再把返回的哈希作为编辑工具的 `expected_sha256`。
 
 ### 如何区分 CK、TC 和 Bug？
 
