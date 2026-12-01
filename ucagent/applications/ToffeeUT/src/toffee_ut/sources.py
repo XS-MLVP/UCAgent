@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from .layout import project_layout
-from .paths import digest, local_path, write_json
+from .paths import cached_digest, local_path, write_json
 from .project import inspect_inputs
 from .runner import _signature
 
@@ -22,7 +22,7 @@ def capture_source_documents(workspace, dut, project, documents=None):
         source = local_path(workspace, relative).resolve()
         if source in maintained or source.suffix.lower() in {".v", ".sv", ".vh", ".svh", ".scala"}:
             continue
-        sources[source.relative_to(Path(workspace).resolve()).as_posix()] = digest(source)
+        sources[source.relative_to(Path(workspace).resolve()).as_posix()] = cached_digest(source)
     return sources
 
 
@@ -37,7 +37,7 @@ def source_record_path(workspace, dut, project):
 def record_source_documents(workspace, dut, project, documents):
     """Persist only the captured inputs; inspect cannot promote newly written documents."""
     for relative, expected in documents.items():
-        if digest(local_path(workspace, relative)) != expected:
+        if cached_digest(local_path(workspace, relative)) != expected:
             raise ValueError(f"Independent input changed: {relative}; ask the operator to review and restart with the intended inputs")
     path, relative = source_record_path(workspace, dut, project)
     record = {"kind": "toffee-ut-input-sources", "dut": dut, "project": relative, "documents": documents}

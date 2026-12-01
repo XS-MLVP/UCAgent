@@ -3,14 +3,16 @@
 
 ## 使用真实结果
 
-`RunToffee()` 执行当前 DUT 的声明测试及 shared 自检。定向调用可传 targets、keyword 或
-markers。交付核对当前有效的完整选择；已有符合条件的签名原件直接复用。源码、规格或构建
-改变后按影响复验，不沿用历史绿灯，不为重写报告而运行 DUT。
+`RunToffee()` 执行当前 DUT 的声明测试及 shared 自检。传精确 `targets`、`keyword` 或
+`markers` 做定向测试，结果进入相应用例的 `delta`。用 `UTProject(action="runs")` 查看已发布的
+`full`、最新尝试和最近的定向结果。交付报告使用 `full`。改动稳定后或进入全量阶段需要新证据时，
+运行一次完整选择。覆盖补测后的全量按 `Guide_Doc/ut-coverage.md` 做预检。全量发布后，工具
+收起开跑前已有的同种子定向项，并删除已被替代且没有引用的旧运行目录。覆盖对比
+保留最近一次基线，CASE 和审阅引用的运行继续可读。中断记在最近尝试中，先前仍适用的结果可复用。
 
 每次结果保存在新的 `results/<run-id>/`：cases.json 保留精确 nodeid 和 setup/call/
-teardown，manifest.json 列真实覆盖产物，stdout.log/stderr.log 留下执行诊断。JUnit
-只是辅助视图，不能用来重建全部 pytest 身份或替换完整阶段判定。失败运行也可能
-正常提交覆盖；提交成功不代表测试通过。
+teardown，manifest.json 列真实覆盖产物。总日志、JUnit 和覆盖网页供排查，验收使用
+实际用例结果、覆盖数据和引用的波形。完整跑完且有 FAIL 的全量仍会发布，报告保留失败。
 
 cases 的阶段可附 `captured_diagnostics`，仅保存 pytest 当前阶段标准 Captured stdout/
 stderr/log 原始文本，顺序和重复段不变；不是新检查接口，不解析文本为比较、完成或种子
@@ -228,11 +230,11 @@ Counts are exact pytest nodeids. Non-selftest means functional-candidate selecti
 
 Functional coverage target met: true. Native coverage required: false; review state: missing.
 
-| Native metric | Collection | Hit / found | Zero points | Coverage |
-|---|---|---:|---:|---:|
-| line | not&#95;collected | not recorded / not recorded | not recorded | — |
-| branch | not&#95;collected | not recorded / not recorded | not recorded | — |
-| toggle | not&#95;collected | not recorded / not recorded | not recorded | — |
+| Native metric | Collection | Hit / found | Zero points | Raw | Effective | Justified | Optional gaps | Target |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| line | not&#95;collected | 0 / 0 | 0 | — | — | 0 | 0 | — |
+| branch | not&#95;collected | 0 / 0 | 0 | — | — | 0 | 0 | — |
+| toggle | not&#95;collected | 0 / 0 | 0 | — | — | 0 | 0 | — |
 
 ### Scenario-to-case traceability
 

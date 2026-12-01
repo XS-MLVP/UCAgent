@@ -87,7 +87,6 @@ def test_fail_only_template_cannot_supply_batch_completion_credit(project, check
     case = next(iter(checked_evidence["cases"]["cases"].values()))
     case["status"] = "FAIL"
     case["phases"]["call"]["outcome"] = "failed"
-    monkeypatch.setattr("toffee_ut.checkers.current_run", lambda workspace, project: checked_evidence)
     checker = ToffeeUTBatchChecker(phase="case_batch", dut="Block")
     checker.set_workspace(str(project))
     source, generated = checker._current_items()
@@ -105,7 +104,6 @@ def test_batch_keeps_real_failures_with_preceding_work(project, checked_evidence
     case["status"] = "FAIL"
     case["phases"]["call"]["outcome"] = "failed"
     checked_evidence["cases"]["cases"] = {node + "[parameter]": case}
-    monkeypatch.setattr("toffee_ut.checkers.current_run", lambda workspace, project: checked_evidence)
     checker = ToffeeUTBatchChecker(phase="case_batch", dut="Block")
     checker.set_workspace(str(project))
     assert checker._current_items() == (["S1"], ["S1"])
@@ -121,7 +119,6 @@ def test_batch_rejects_parameterized_class_template(project, checked_evidence, m
     case["phases"]["call"]["outcome"] = "failed"
     checked_evidence["cases"]["cases"] = {
         "testbenches/block/tests/test_contract.py::TestQueue::test_value[parameter]": case}
-    monkeypatch.setattr("toffee_ut.checkers.current_run", lambda workspace, project: checked_evidence)
     checker = ToffeeUTBatchChecker(phase="case_batch", dut="Block")
     checker.set_workspace(str(project))
     assert checker._current_items() == (["S1"], [])
@@ -167,7 +164,6 @@ def test_parameter_nodeids_cannot_change_template_or_real_failure_credit(
     case["phases"]["call"]["outcome"] = "failed"
     node = node.split("::", 1)[0] + "::" + ("TestQueue::" if class_method else "") + f"test_value[{parameter}]"
     checked_evidence["cases"]["cases"] = {node: case}
-    monkeypatch.setattr("toffee_ut.checkers.current_run", lambda workspace, project: checked_evidence)
     checker = ToffeeUTBatchChecker(phase="case_batch", dut="Block")
     checker.set_workspace(str(project))
     assert checker._current_items() == (["S1"], ["S1"] if real_work else [])
@@ -218,7 +214,6 @@ def test_batch_default_filename_and_function_prefix_match_implementation_audit(
     case["status"] = "FAIL"
     case["phases"]["call"]["outcome"] = "failed"
     checked_evidence["cases"]["cases"] = {f"testbenches/block/tests/{filename}::testValue": case}
-    monkeypatch.setattr("toffee_ut.checkers.current_run", lambda workspace, project: checked_evidence)
     checker = ToffeeUTBatchChecker(phase="case_batch", dut="Block")
     checker.set_workspace(str(project))
     assert checker._current_items() == (["S1"], [])

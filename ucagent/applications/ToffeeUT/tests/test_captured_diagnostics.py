@@ -22,7 +22,7 @@ def adapted_phase(sections, when="call"):
     report = TestReport("synthetic.py::test_value", ("synthetic.py", 0, "test_value"), {},
                         "passed", None, when, sections=sections, duration=0.01,
                         user_properties=[("custom_expected", "not automatically imported")])
-    collector = CaseEvidence(SimpleNamespace(option=SimpleNamespace(numprocesses=0)))
+    collector = CaseEvidence(SimpleNamespace(option=SimpleNamespace(numprocesses=0, collectonly=False)))
     collector.pytest_runtest_logreport(report)
     row = collector.cases[report.nodeid]["phases"][when]
     assert {key: value for key, value in row.items() if key != "captured_diagnostics"} == phase_record(report)

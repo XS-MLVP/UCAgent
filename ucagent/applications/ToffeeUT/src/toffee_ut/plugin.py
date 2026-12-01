@@ -12,9 +12,11 @@ from .checkers import ToffeeUTBatchChecker, ToffeeUTChecker
 from .bug_review import ToffeeUTReviewChecker, prepare_bug_review
 from .case_followup import ToffeeUTFollowupChecker, case_bindings, check_case_start, publication_outputs
 from .case_history import read_publication, select_history
+from .coverage import configured_thresholds
 from .handoff import ToffeeUTHandoff
 from .paths import local_path
 from .project import check_layout, has_layout, inspect_inputs
+from .runner import MAX_RUN_SEED
 from .tools import RunToffee, create_tools, registered_build, require_writable
 
 
@@ -89,18 +91,19 @@ def prepare_workflow(cfg, context):
         if key == "ut_timeout" and value > 3600:
             raise ValueError("runtime_options.ut_timeout must not exceed 3600 seconds")
     optional = {}
-    for key in ("ut_reference_model", "ut_mock_components", "ut_line_coverage",
+    for key in ("ut_reference_model", "ut_mock_components", "ut_line_coverage", "ut_coverage_batch_preflight",
                 "ut_human_env_spec_review", "ut_human_env_review"):
         value = cfg.get_value(f"runtime_options.{key}", key == "ut_line_coverage")
         if type(value) is not bool:
             raise ValueError(f"runtime_options.{key} must be true or false")
         optional[key] = value
+    configured_thresholds(cfg)
     native = cfg.get_value("runtime_options.ut_dut_package", None)
     if native is not None and not isinstance(native, str):
         raise ValueError("runtime_options.ut_dut_package must be null or a relative path")
     run_seed = cfg.get_value("runtime_options.ut_run_seed", None)
-    if run_seed is not None and (type(run_seed) is not int or run_seed < 0):
-        raise ValueError("ut_run_seed must be null or a non-negative integer")
+    if run_seed is not None and (type(run_seed) is not int or not 1 <= run_seed <= MAX_RUN_SEED):
+        raise ValueError(f"runtime_options.ut_run_seed must be null or an integer in [1, {MAX_RUN_SEED}]")
     recipe = registered_build(cfg)
     task = cfg.get_value("runtime_options.ut_task", "")
     selected = validate_task_selection(task, cfg.get_value("runtime_options.ut_task_stages", None),

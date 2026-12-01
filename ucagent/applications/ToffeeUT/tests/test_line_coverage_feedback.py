@@ -11,7 +11,7 @@ from toffee_ut.stage_checks import line_coverage
     (ValueError("Run receipt is missing or changed"), "run_invalid"),
 ])
 def test_missing_or_invalid_run_feedback(monkeypatch, error, expected):
-    def read(*args):
+    def read(*args, **kwargs):
         raise error
 
     monkeypatch.setattr(line_coverage, "current_run", read)
@@ -22,8 +22,8 @@ def test_missing_or_invalid_run_feedback(monkeypatch, error, expected):
 
 @pytest.mark.parametrize("kind", ["review_stale", "selector_mismatch", "review_incomplete", "coverage_gaps"])
 def test_review_feedback_reuses_verified_run(monkeypatch, kind):
-    monkeypatch.setattr(line_coverage, "current_run", lambda *_: {"record": {"run": "results/current"}})
-    monkeypatch.setattr("toffee_ut.coverage.coverage_data", lambda *_: {"review": {
+    monkeypatch.setattr(line_coverage, "current_run", lambda *args, **kwargs: {"record": {"run": "results/current"}})
+    monkeypatch.setattr("toffee_ut.coverage.coverage_data", lambda *_, **kwargs: {"review": {
         "state": "invalid", "issue_kind": kind, "error": "example", "location": "line:test.sv:10",
         "unreviewed_by_metric": {"line": 1},
     }})
@@ -35,7 +35,7 @@ def test_review_feedback_reuses_verified_run(monkeypatch, kind):
 
 
 def test_stale_source_diagnostic_separates_signed_specs_from_review_notes(monkeypatch):
-    def read(*_):
+    def read(*args, **kwargs):
         raise line_coverage.RunSourceStale("changed inputs", ("docs/spec/verification/Block.md",))
 
     monkeypatch.setattr(line_coverage, "current_run", read)

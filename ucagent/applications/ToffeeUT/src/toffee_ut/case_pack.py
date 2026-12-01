@@ -16,12 +16,72 @@ import yaml
 
 from .audit import ContractLoader, case_id, case_reports, contracts, read_spec, validate_rtl_issue
 from .layout import project_layout
-from .paths import digest, direct_path, local_path, write_once
+from .paths import cached_digest, direct_path, file_revision, local_path, write_once
 from .runner import archived_run
 
 
 MARKDOWN = MarkdownIt('commonmark').enable('table')
 FOLLOWUP_FILES = frozenset({'reproduce.md', 'reproduce.log', 'fix.md', 'fix.log', 'candidate.diff'})
+
+
+def review_note_title(report, dut, document):
+    """Build the public title from the maintained report's CASE identity."""
+    identifier = case_id(report)
+    if not identifier:
+        raise ValueError('Expected BUG-<id>-CASE-<id>-<description>/report.md for the selected case')
+    label = {'reproduce': '问题复核记录', 'fix': '修复验证记录'}[document]
+    return f'# {identifier} {dut} {label}'
+
+
+def parse_review_note(text, report, dut, node, document):
+    """Validate the visible title and per-case YAML before evidence checks."""
+    title = review_note_title(report, dut, document)
+    kind = 'review_decision' if document == 'reproduce' else 'review_result'
+    lines = text.replace('\r\n', '\n').replace('\r', '\n').split('\n')
+    tokens = MARKDOWN.parse(text)
+    headings = [token.map[0] for token in tokens if token.type == 'heading_open' and token.tag == 'h1']
+    if len(headings) != 1 or lines[headings[0]] != title or any(line.strip() for line in lines[:headings[0]]):
+        raise ValueError(f'{document}.md: use exactly one top-level title: {title}')
+    heading = headings[0]
+    if heading == 0 or lines[heading - 1].strip() or len(lines) <= heading + 1 or lines[heading + 1].strip():
+        raise ValueError(f'{document}.md: leave a blank line before and after the title')
+    found = []
+    for token in tokens:
+        if token.type != 'fence' or token.info.strip() != 'yaml':
+            continue
+        data = yaml.load(token.content, Loader=ContractLoader)
+        if not isinstance(data, dict) or data.get('kind') != kind:
+            continue
+        closing_line = lines[token.map[1] - 1]
+        fence_pattern = r' {0,3}' + re.escape(token.markup[0]) + r'{%d,}[ \t]*' % len(token.markup)
+        if not re.fullmatch(fence_pattern, closing_line):
+            raise ValueError(f'{document}.md: close the YAML code block')
+        found.append((token.map, data))
+    if len(found) != 1:
+        raise ValueError(f'{document}.md: expected exactly one YAML block with kind: {kind}')
+    (start, end), data = found[0]
+    prose_lines = lines[:start] + lines[end:]
+    if not any(line.strip() for line in prose_lines[heading + 1:]):
+        raise ValueError(f'{document}.md: add a readable account of the review or fix')
+    if document == 'reproduce':
+        cases = data.get('cases')
+        if not isinstance(cases, dict) or cases.keys() != {node}:
+            raise ValueError(f'reproduce.md: cases must contain only the selected nodeid {node}')
+        row = cases[node]
+        if not isinstance(row, dict) or row.get('verdict') not in ('rtl', 'verification', 'inconclusive'):
+            raise ValueError(f'reproduce.md: classify {node} as rtl, verification or inconclusive')
+        if type(row.get('same_failure')) is not bool:
+            raise ValueError('reproduce.md: set same_failure to true or false')
+        for field in ('first_mismatch', 'stimulus', 'oracle', 'sampling', 'next_action'):
+            if not isinstance(row.get(field), str) or not row[field].strip():
+                raise ValueError(f'reproduce.md: explain {field} for {node}')
+    else:
+        if 'nodeid' in data and data['nodeid'] != node:
+            raise ValueError(f'fix.md: nodeid must be {node}')
+        for field in ('expected', 'scope'):
+            if not isinstance(data.get(field), str) or not data[field].strip():
+                raise ValueError(f'fix.md: fill in {field} as shown in Guide_Doc/ut-bug-review.md')
+    return '\n'.join(prose_lines), data
 
 
 def validate_case_links(prose, names, logfile):
@@ -119,6 +179,8 @@ def parse_case_submission(text):
 
 def write_original_files(workspace, project, dut, report, prose, issue, checked, folder, *, historical=False):
     """Stage only this node's original log, checked waveform and portable report in a new directory."""
+    from .waveform import waveform_revision
+
     classification = issue['classification']
     run = issue['run']
     node, = issue['nodeids']
@@ -129,7 +191,8 @@ def write_original_files(workspace, project, dut, report, prose, issue, checked,
     layout = project_layout(workspace, dut, project)
     root = layout['root']
     waves = sorted({row['path'] for row in case.get('waveforms', [])
-                    if row['native_dut']['class'] == 'DUT' + layout['export_name']})
+                    if row['native_dut']['class'] == 'DUT' + layout['export_name']
+                    and row['native_dut'] in case['native_duts']})
     sample = None
     if classification == 'rtl':
         _, requirements = contracts(workspace, dut, project)
@@ -138,7 +201,7 @@ def write_original_files(workspace, project, dut, report, prose, issue, checked,
         waves = [sample['waveform']]
 
     folder.mkdir(parents=True, exist_ok=False)
-    links, bundled = [], {}
+    links, bundled, files = [], {}, {}
     for index, wave in enumerate(waves, 1):
         path = local_path(root, wave)
         if not path.is_file():
@@ -146,16 +209,21 @@ def write_original_files(workspace, project, dut, report, prose, issue, checked,
                 raise ValueError(f"Referenced RTL waveform is missing: {wave}")
             links.append(f"原轮已登记但文件缺失：`{wave}`")
             continue
-        with path.open('rb') as stream:
+        resolved, revision = waveform_revision(root.resolve(), checked['record'], wave)
+        with resolved.open('rb') as stream:
             header = stream.read(256)
         if not header or not (header[:1] in (b'\x00', b'\xfe') or header.lstrip().startswith(b'$')):
             raise ValueError(f"Unrecognized recorded waveform: {wave}")
         extension = 'vcd' if header.lstrip().startswith(b'$') else 'fst'
         name = ('waveform' if len(waves) == 1 else f'waveform-{index}') + '.' + extension
-        copyfile(path, folder / name)
-        if digest(folder / name) != checked['record']['waveforms'][wave]:
+        copyfile(resolved, folder / name)
+        if path.resolve(strict=True) != resolved or file_revision(resolved) != revision:
+            raise ValueError(f"Waveform changed while copying: {wave}")
+        files[name] = cached_digest(folder / name)
+        expected = checked['record']['waveforms'][wave]
+        if isinstance(expected, str) and files[name] != expected:
             raise ValueError(f"Copied waveform differs from its signed run: {wave}")
-        bundled[path.resolve()] = name
+        bundled[resolved] = name
         links.append(f"[打开 {name}]({name})" + (f"，看时间戳 **{sample['at_time']}**" if sample else
                      ("" if historical else '（原轮已采集，未核对采样）')))
     if not links:
@@ -186,7 +254,8 @@ def write_original_files(workspace, project, dut, report, prose, issue, checked,
     validate_case_links(text, names, 'original.log')
     (folder / 'report.md').write_text(text, encoding='utf-8')
     (folder / 'original.log').write_bytes(case_log(checked, node))
-    return {name: digest(folder / name) for name in sorted(names)}
+    files.update({name: cached_digest(folder / name) for name in ('report.md', 'original.log')})
+    return files
 
 
 @contextmanager
@@ -229,8 +298,12 @@ def _write_case(workspace, project, dut, root, report, path, markdown, claimed, 
     node, = issue['nodeids']
     checked = archived_run(workspace, project, run)
     for other, canonical in _other_cases(root, report):
-        bound = (read_origin(workspace, project, other, verify_files=False)['issue'] if canonical
-                 else read_spec(direct_path(other), 'issue', required=False))
+        try:
+            bound = (read_origin(workspace, project, other, verify_files=False)['issue'] if canonical
+                     else read_spec(direct_path(other), 'issue', required=False))
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
+            # A broken unrelated report is diagnosed when that CASE is selected.
+            continue
         if bound and bound.get('run') == run and node in bound.get('nodeids', []):
             raise ValueError(f'{node} 已在 {other.relative_to(root)} 登记为本轮 CASE；保留已有档。')
     folder.mkdir(exist_ok=False)

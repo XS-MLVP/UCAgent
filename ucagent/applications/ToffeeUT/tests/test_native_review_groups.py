@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -59,16 +60,22 @@ def native_review(project, checked_evidence, contract_writer, monkeypatch):
     lcov = native.with_suffix(".info")
     lcov.write_text("SF:inputs/Block.sv\nDA:1,0\nDA:2,5\nend_of_record\n")
     data["manifest"]["artifacts"].append({"kind": "lcov", "path": str(lcov)})
-    source = project / "inputs/interface.md"
-    entry = {"run": data["record"]["run"], "source": "inputs/interface.md", "sha256": digest(source),
+    entry = {"run": data["record"]["run"], "source": "inputs/interface.md",
              "observation": "Review every collected metric without modifying native counters",
              "next_action": "Retain the independent fixture scope and any unresolved gaps",
              "uncovered": [{"metric": "line", "build": "unit-only", "source": "inputs/Block.sv", "line": 1,
                             "status": "justified", "reason": "Independent fixture excludes this physical line"},
                            group("branch", 10), group("toggle", 10), group("toggle", 11)]}
-    monkeypatch.setattr("toffee_ut.tools.current_run", lambda *args: data)
-    monkeypatch.setattr("toffee_ut.stage_checks.line_coverage.current_run", lambda *args: data)
-    return {"workspace": project, "data": data, "native": native, "entry": entry, "writer": contract_writer}
+    def inspection_run(*args, **kwargs):
+        """Refresh fixture-only expected digests so parser tests can vary their counters."""
+        for row in data["manifest"]["artifacts"]:
+            row["sha256"] = digest(row["path"])
+        return data
+
+    monkeypatch.setattr("toffee_ut.tools.current_run", inspection_run)
+    monkeypatch.setattr("toffee_ut.stage_checks.line_coverage.current_run", inspection_run)
+    return {"workspace": project, "data": data, "native": native, "entry": entry, "writer": contract_writer,
+            "fixture_run": inspection_run}
 
 
 def save_review(fixture):
@@ -80,7 +87,7 @@ def save_review(fixture):
 
 def inspect_review(fixture):
     """Read the fixture's real counter files through the production parser."""
-    return coverage_data(fixture["workspace"], "ut_project", "Block", fixture["data"])
+    return coverage_data(fixture["workspace"], "ut_project", "Block", fixture["fixture_run"]())
 
 
 @pytest.fixture
@@ -128,14 +135,13 @@ def handoff(native_review):
 
     def row(state, item_id, **fields):
         return {"state": state, "id": item_id, "source": "inputs/interface.md#scope",
-                "sha256": digest(workspace / "inputs/interface.md"), "observation": "Exact fixture case",
+                "observation": "Exact fixture case",
                 **fields}
 
     def save_items(*rows):
         reviews = project / "docs/reviews"
         fixture["writer"](reviews / "Block-handoff-inventory.md", {
-            "kind": "handoff_inventory", "schema_version": 1, "dut": "Block", "run": receipt["run"],
-            "native_review_sha256": digest(reviews / "Block-stage-evidence.md"),
+            "kind": "handoff_inventory", "schema_version": 2, "dut": "Block", "run": receipt["run"],
             "scope_review": "Fixture reviewed the report, signed cases and all native gap dispositions.",
             "items": list(rows)})
 
@@ -179,20 +185,32 @@ def test_handoff_finds_omitted_or_misclassified_facility_work(handoff, registere
     if not registered:
         handoff.set_item("ready", "driver-phase")
     handoff.set_item("done", "driver-phase")
-    handoff.save_items(handoff.external, {**candidate, "state": "done", "result": "Verified from signed waveform"})
+    handoff.save_items(handoff.external, handoff.row("done", "driver-phase", result="Verified from signed waveform"))
     assert handoff.decision(loop) == ("human_input_required", None)
     assert digest(handoff.results / "latest.json") == before
 
 
 def test_handoff_requires_evidence_for_covered_and_unclassified_gaps(handoff):
-    handoff.entry["uncovered"][0]["status"] = "gap"
+    """Reference current gap identities rather than the position or formatting of a review."""
+    line = {"metric": "line", "build": "unit-only", "source": "inputs/Block.sv", "line": 1}
+    branch = {**line, "metric": "branch", "line": 10, "group": {"scope": "source-line"}}
+    for entry in handoff.entry["uncovered"][:2]:
+        entry["status"] = "gap"
     save_review(vars(handoff))
-    assert "待核对" in handoff.decision()[1]  # inventory hash is stale
-    handoff.save_items(handoff.external)
-    assert "1 组已审阅的原生 gap 未归到" in handoff.decision()[1]
-    handoff.save_items({**handoff.external, "native_gaps": [[1, 1]]})
-    assert handoff.decision() == ("human_input_required", None)  # still not coverage PASS
+    assert "2 组已审阅的原生 gap 未归到" in handoff.decision()[1]
+    handoff.save_items({**handoff.external, "native_gaps": [line, line]})
+    assert "assigned more than once" in handoff.decision()[1]
+    handoff.save_items({**handoff.external, "native_gaps": [line, branch]})
+    assert handoff.decision() == ("human_input_required", None)
+    handoff.entry["uncovered"].reverse()
+    save_review(vars(handoff))
+    review = handoff.results.parent / "docs/reviews/Block-stage-evidence.md"
+    review.write_text(review.read_text() + "\n")
+    assert handoff.decision() == ("human_input_required", None)
     assert inspect_review(vars(handoff))["review"]["state"] == "gaps"
+    handoff.entry["uncovered"][-1]["status"] = "justified"
+    save_review(vars(handoff))
+    assert "not an exact current gap" in handoff.decision()[1]
 
 
 def test_handoff_does_not_treat_native_review_itself_as_external_gap_evidence(handoff):
@@ -202,8 +220,9 @@ def test_handoff_does_not_treat_native_review_itself_as_external_gap_evidence(ha
     handoff.set_item("human", "all-remaining-coverage")
     handoff.save_items(handoff.external, handoff.row(
         "external", "all-remaining-coverage", source=f"{review.relative_to(handoff.workspace)}#uncovered",
-        sha256=digest(review), observation="The review includes unimplemented tests", owner="Design",
-        missing_input="Decide how to close coverage", impact="All native gaps remain", native_gaps=[[1, 1]]))
+        observation="The review includes unimplemented tests", owner="Design",
+        missing_input="Decide how to close coverage", impact="All native gaps remain", native_gaps=[{
+            "metric": "line", "build": "unit-only", "source": "inputs/Block.sv", "line": 1}]))
     before = {path: digest(path) for path in (review, handoff.results / "latest.json")}
     reason, prompt = handoff.decision()
     assert reason is None and "all-remaining-coverage" in prompt and "独立证据" in prompt
@@ -239,8 +258,8 @@ def test_handoff_reuses_current_archive_without_approving_latest(handoff):
     latest = handoff.results / "latest.json"
     latest.unlink()
     reason, prompt = handoff.decision()
-    assert reason is None and handoff.receipt["run"] in prompt and "不原样重跑" in prompt
-    assert "CoverageInfo(run=" in prompt and "不改 latest" in prompt
+    assert reason is None and handoff.receipt["run"] in prompt
+    assert "CoverageInfo(run=" in prompt and "全量回执" in prompt
     assert not latest.exists()
 
 
@@ -256,11 +275,57 @@ def test_coverage_archive_is_verified_without_reading_or_updating_latest(handoff
     assert latest.read_text() == "other latest bytes" and digest(archive) == before
 
 
-@pytest.mark.parametrize("fault", ["stale", "tamper", "wrong_path", "redirected"])
+def test_coverage_reuses_signed_index_but_reads_changed_review_and_counters(handoff, monkeypatch):
+    """A page reuses verified counters; a review edit and a same-size counter edit stay visible."""
+    from toffee_ut import paths, tools
+    from toffee_ut.runner import current_run
+
+    hashed, indexed = [], []
+    index_coverage = tools.coverage_index
+
+    def track_hash(path):
+        """Record an actual file read so a second page cannot hide full scans."""
+        hashed.append(Path(path))
+        return digest(path)
+
+    def track_index(*args, **kwargs):
+        """Count the parser and index builds while still using the real loader."""
+        indexed.append(True)
+        return index_coverage(*args, **kwargs)
+
+    monkeypatch.setattr(paths, "digest", track_hash)
+    monkeypatch.setattr(tools, "coverage_index", track_index)
+    log = handoff.results.parent / handoff.receipt["run"] / "functional-coverage.json"
+    log.write_text("Changed unrelated report")
+    tool = coverage_tool(vars(handoff))
+    query = {"run": handoff.receipt["run"], "view": "groups", "metric": "toggle", "limit": 1}
+    first = tool.invoke(query)
+    assert first["ok"] and first["review"]["state"] == "complete", first
+    assert hashed.count(handoff.native) == 1 and log not in hashed
+    hashed.clear()
+    handoff.entry["uncovered"][-1].update(status="gap", reason="Changed review disposition")
+    save_review(vars(handoff))
+    second = tool.invoke({**query, "offset": first["next_offset"]})
+    assert second["ok"] and second["review"]["state"] == "gaps" and second["groups"][0]["line"] == 11
+    assert not hashed and len(indexed) == 1
+
+    before = handoff.native.stat()
+    raw = handoff.native.read_bytes()
+    handoff.native.write_bytes(raw.replace(b"' 0\n", b"' 1\n", 1))
+    os.utime(handoff.native, ns=(before.st_atime_ns, before.st_mtime_ns))
+    rejected = tool.invoke(query)
+    assert not rejected["ok"] and "Coverage artifact changed" in rejected["error"], rejected
+    checked = current_run(handoff.workspace, "ut_project")
+    with pytest.raises(ValueError, match="Coverage artifact changed"):
+        coverage_data(handoff.workspace, "ut_project", "Block", checked)
+
+
+@pytest.mark.parametrize("fault", ["unpublished_stale", "tamper", "wrong_path", "redirected"])
 def test_coverage_archive_rejects_invalid_or_stale_receipt(handoff, fault):
     run = handoff.receipt["run"]
     archive = handoff.results.parent / run / "receipt.json"
-    if fault == "stale":
+    if fault == "unpublished_stale":
+        (handoff.results / "latest.json").unlink()
         (handoff.results.parent / "pytest.ini").write_text("[pytest]\n# changed since signing\n")
     elif fault == "tamper":
         write_json(archive, {**handoff.receipt, "seed": 99})
@@ -476,9 +541,9 @@ def test_not_collected_metric_cannot_be_reviewed_by_fabricated_group(native_revi
     assert result["review"]["state"] == "invalid" and "no actual zero points" in result["review"]["error"]
 
 
-@pytest.mark.parametrize("change", [{"run": "results/stale"}, {"sha256": "0" * 64}])
+@pytest.mark.parametrize("change", [{"run": "results/stale"}, {"source": "missing.md"}])
 def test_compact_reviews_do_not_bypass_run_or_source_freshness(native_review, change):
-    """Compact syntax uses the same exact current run and independent-source fingerprint."""
+    """Compact syntax uses a current run and an existing independent source."""
     native_review["entry"].update(change)
     save_review(native_review)
     assert inspect_review(native_review)["review"]["state"] == "invalid"
@@ -487,7 +552,7 @@ def test_compact_reviews_do_not_bypass_run_or_source_freshness(native_review, ch
 def test_tool_keeps_missing_metrics_wrong_dut_and_stale_run_invalid(project, checked_evidence, monkeypatch):
     """The directory view never supplies evidence absent from the checked current run."""
     tool = CoverageInfo(workspace=str(project), project="ut_project", dut="Block", cfg=Config({}))
-    monkeypatch.setattr("toffee_ut.tools.current_run", lambda *args: checked_evidence)
+    monkeypatch.setattr("toffee_ut.tools.current_run", lambda *args, **kwargs: checked_evidence)
     result = tool._run(metric="branch", view="groups")
     assert result["ok"] and result["metrics"]["branch"]["state"] == "not_collected"
     assert result["metrics"]["branch"]["coverage"] is None and result["groups"] == []
@@ -495,7 +560,7 @@ def test_tool_keeps_missing_metrics_wrong_dut_and_stale_run_invalid(project, che
     checked_evidence["record"]["dut"] = "Other"
     assert not tool._run(view="groups")["ok"]
 
-    def stale(*args):
+    def stale(*args, **kwargs):
         """Replace only signed-reader input, never create or accept a stale receipt."""
         raise ValueError("Run is stale for current sources")
 
@@ -507,9 +572,9 @@ def test_mcp_schema_exposes_one_finite_directory_view(native_review):
     """The read-only MCP schema exposes bounded pagination and exact filters, no alternate selectors."""
     schema = to_mcp_tool(coverage_tool(native_review)).parameters
     assert schema["additionalProperties"] is False
-    assert schema["properties"]["view"]["enum"] == ["points", "groups"]
+    assert schema["properties"]["view"]["enum"] == ["points", "groups", "delta"]
     assert schema["properties"]["limit"]["maximum"] == 200
-    assert {"build", "source", "line"} <= schema["properties"].keys()
+    assert {"build", "source", "line", "end_line"} <= schema["properties"].keys()
 
 
 def test_guide_compact_example_matches_the_same_review_contract(native_review):
@@ -562,7 +627,7 @@ def test_half_million_points_use_indexed_matching_and_bounded_output(native_revi
 
     monkeypatch.setattr(audit, "read_spec", counted)
     start = time.perf_counter()
-    report = coverage_data(native_review["workspace"], "ut_project", "Block", native_review["data"],
+    report = coverage_data(native_review["workspace"], "ut_project", "Block", native_review["fixture_run"](),
                            directory=("toggle", {}, 0, 10))
     assert report["review"]["state"] == "complete", report["review"]
     assert report["branch"]["found"] == report["toggle"]["found"] == 250_000

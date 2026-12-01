@@ -1,9 +1,11 @@
-"""Workspace-safe paths, immutable input fingerprints and atomic JSON files."""
+"""Workspace-safe paths, input fingerprints and atomic JSON files."""
 
+from functools import lru_cache
 import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import tempfile
 
 
@@ -37,6 +39,16 @@ def direct_path(path):
     return path
 
 
+def review_source(workspace, document, reference):
+    """Resolve a cited workspace file without allowing the review to cite itself."""
+    if not isinstance(reference, str) or not reference.strip():
+        raise ValueError("Cite an existing workspace file in source, optionally with a section anchor")
+    source = local_path(workspace, reference.split("#", 1)[0])
+    if not source.is_file() or source.samefile(document):
+        raise ValueError(f"Cite an existing independent source file: {reference}")
+    return source
+
+
 def write_once(path, content):
     """Publish complete bytes at a new name, without replacing concurrent contents."""
     with tempfile.NamedTemporaryFile(dir=path.parent) as draft:
@@ -49,6 +61,31 @@ def digest(path):
     """Hash actual file bytes, including empty files."""
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def file_revision(path):
+    """Identify a regular file revision, including changes that preserve its mtime."""
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"Expected a regular file: {path}")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def digest_revision(path, revision):
+    """Read a file's hash and reject a revision that changed during the read."""
+    result = digest(path)
+    if file_revision(path) != revision:
+        raise ValueError(f"File changed while reading: {path}")
+    return result
+
+
+_cached_digest = lru_cache(maxsize=8192)(digest_revision)
+
+
+def cached_digest(path, revision=None):
+    """Reuse a content digest while the same file revision is visible."""
+    path = Path(path).resolve(strict=True)
+    return _cached_digest(path, file_revision(path) if revision is None else revision)
 
 
 def write_json(path, data):
@@ -77,8 +114,8 @@ def verification_sources(project, bench='.'):
         yield from (base / name for name in sorted(files) if name.endswith('.py'))
 
 
-def source_identity(project, workspace=None, extra_paths=()):
-    """Hash source assets and declared input bytes, following only workspace-local links."""
+def source_identity(project, workspace=None, extra_paths=(), *, file_digest=cached_digest):
+    """Identify source assets and declared inputs, reusing unchanged file digests."""
     project = Path(project).resolve()
     workspace = Path(workspace or project).resolve()
     files = {}
@@ -100,26 +137,29 @@ def source_identity(project, workspace=None, extra_paths=()):
                 if not path.resolve().is_relative_to(workspace):
                     raise ValueError(f"Source file escapes the workspace: {path}")
                 if path.suffix not in {".pyc", ".pyo"}:
-                    files[path.relative_to(project).as_posix()] = digest(path)
+                    files[path.relative_to(project).as_posix()] = file_digest(path)
     if not grouped:
         for path in verification_sources(project):
             relative = path.relative_to(project).as_posix()
             if not path.resolve().is_relative_to(project):
                 raise ValueError(f'Python input escapes its project: {relative}')
-            files[relative] = digest(path)
+            if relative not in files:
+                files[relative] = file_digest(path)
     for name in ("__init__.py", "conftest.py", "pytest.ini", "workspace.json", "ucv.json", "toffee.toml", "requirements.txt",
                  "results/input_inventory.json"):
         path = project / name
         if path.is_file():
             if not path.resolve().is_relative_to(workspace):
                 raise ValueError(f"Project input escapes the workspace: {name}")
-            files[name] = digest(path)
+            files[name] = file_digest(path)
     inventory = project / "results/input_inventory.json"
     if inventory.is_file():
         value = json.loads(inventory.read_text())
         for key in ("documents", "rtl"):
             for relative in value[key]:
-                files["workspace:" + relative] = digest(local_path(workspace, relative))
+                files["workspace:" + relative] = file_digest(local_path(workspace, relative))
     for relative in extra_paths:
-        files["workspace:" + relative] = digest(local_path(workspace, relative))
+        key = "workspace:" + relative
+        if key not in files:
+            files[key] = file_digest(local_path(workspace, relative))
     return files

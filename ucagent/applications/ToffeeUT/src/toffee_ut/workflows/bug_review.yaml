@@ -34,7 +34,9 @@ stage:
     checker: [{name: intake_gate, clss: ToffeeUTReviewChecker, args: {phase: intake}}]
   - name: reproduce_and_diagnose
     desc: 用原版 DUT 复现并复核模型、激励与采样
-    task: ['调用 ReviewCase(action="reproduce")，分别在所选 CASE 的 report.md 旁写 reproduce.md，只记录本例。对照原首错与本次实测；核对规格、模型、激励和采样，说明判断依据。没看到同一个错误就写“本次未复现”，先遇到别的错误则说明发生在哪里。']
+    task:
+      - '调用 ReviewCase(action="reproduce")，分别在所选 CASE 的 report.md 旁写 reproduce.md，只记录本例。对照原首错与本次实测；核对规格、模型、激励和采样，说明判断依据。没看到同一个错误就写“本次未复现”，先遇到别的错误则说明发生在哪里。'
+      - '写好后用 ReviewCase(action="check_format", nodeid=..., document="reproduce") 检查文件名、标题和本例字段，再调用 Check。'
     reference_files: [Guide_Doc/ut-bug-review.md]
     checker: [{name: reproduction_gate, clss: ToffeeUTReviewChecker, args: {phase: reproduce}}]
   - name: rebuild_and_verify_fix
@@ -44,6 +46,8 @@ stage:
     checker: [{name: rebuilt_fix_gate, clss: ToffeeUTReviewChecker, args: {phase: fix}}]
   - name: publish_review
     desc: 交付复现或修复复验结论
-    task: ['仅复现或无需改 RTL 时交付各例的 reproduce.md。尝试修复时，在各自 CASE 目录写 fix.md：直接贴出实际补丁中与本例有关的改动，给出重编的 DUT、原例修前和修后实测；写清原本正确的情况是否仍通过，还有哪些没测。共用 BUG 号即可，各例不互链修复记录。']
+    task:
+      - '仅复现或无需改 RTL 时交付各例的 reproduce.md。尝试修复时，在各自 CASE 目录写 fix.md：直接贴出实际补丁中与本例有关的改动，给出重编的 DUT、原例修前和修后实测；写清原本正确的情况是否仍通过，还有哪些没测。共用 BUG 号即可，各例不互链修复记录。'
+      - '有 fix.md 时用 ReviewCase(action="check_format", nodeid=..., document="fix") 检查文件名、标题和本例字段，再调用 Check。'
     reference_files: [Guide_Doc/ut-bug-review.md]
     checker: [{name: review_result_gate, clss: ToffeeUTReviewChecker, args: {phase: publish}}]

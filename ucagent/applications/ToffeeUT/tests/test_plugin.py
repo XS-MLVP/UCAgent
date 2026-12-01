@@ -11,6 +11,7 @@ import yaml
 from packaging.requirements import Requirement
 
 from toffee_ut.audit import summarize
+from toffee_ut.coverage import configured_thresholds
 from toffee_ut.plugin import get_plugin
 from toffee_ut.tools import BuildToffeeDUT, CoverageInfo, RunToffee, UTProject
 from toffee_ut.waveform import WaveInfo
@@ -75,7 +76,7 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
         "reference_model_fixture_imp", "basic_api_functional_test",
         "create_test_case_templates", "comprehensive_verification_and_bug_analysis",
         "refine_test_cases_based_on_functional_points", "static_bug_validation",
-        "line_coverage_analysis_and_improvement", "generate_random_test_cases",
+        "generate_random_test_cases", "line_coverage_analysis_and_improvement",
         "verification_review_and_summary", "record_and_report_bugs",
     ]
     assert list(stages) == original + ['follow_up_failed_cases']
@@ -96,17 +97,20 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
     expected = list(old_names(old_workflow["stage"])) + ['follow_up_failed_cases']
     at = expected.index("functional_line_mapping_gap_analysis")
     expected[at:at + 1] = ["functional_source_review", "functional_line_mapping_gap_analysis",
-                           "functional_specification_review"]
+                            "functional_specification_review"]
+    at = expected.index("line_coverage_analysis_and_improvement")
+    expected[at:at + 2] = reversed(expected[at:at + 2])
     assert list(stage_names(result.cfg.stage)) == expected
     assert result.cfg.get_value("runtime_options.ut_document_mode") == ("provided" if documents else "derive")
     assert result.template_context["DESIGN_SPEC"] == "ut_project/docs/spec/design/Block.md"
     assert result.cfg.manager_tools == ["RunToffee"]
     assert result.cfg.runtime_options.ut_line_coverage is True
+    assert configured_thresholds(result.cfg) == "default"
     assert not stages["line_coverage_analysis_and_improvement"].skip
     prompt = result.cfg.mission.prompt.system
     assert "新增、删除、修改及受影响依赖" in prompt
-    assert "应变项、不得退化项、仍未知项" in prompt
-    assert "定向结果只证明受影响子集" in prompt
+    assert "预期变化、不得退化项和仍未知的范围" in prompt
+    assert 'UTProject(action="runs")' in prompt and "定向更新 delta" in prompt
     assert "同一证据引用同一原件" in prompt
     assert "不逐轮另存副本" in prompt
     assert "失败证据和已交付报告不可覆盖或删除" in prompt
@@ -130,7 +134,13 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
 
 
 @pytest.mark.parametrize("key,value", [("ut_workers", False), ("ut_timeout", 0), ("ut_timeout", 3601), ("ut_documents", "spec.md"),
-                                      ("ut_rtl_dirs", [1]), ("ut_document_mode", "guess"), ("ut_dut_package", 1)])
+                                      ("ut_rtl_dirs", [1]), ("ut_document_mode", "guess"), ("ut_dut_package", 1),
+                                      ("ut_run_seed", 0), ("ut_run_seed", 2147483648), ("ut_run_seed", True),
+                                      ("ut_coverage_batch_preflight", "false"), ("ut_coverage_batch_preflight", None),
+                                      ("ut_native_coverage_thresholds", {"line": True}),
+                                      ("ut_native_coverage_thresholds", {"line": 101}),
+                                      ("ut_native_coverage_thresholds", {"toggle": "98"}),
+                                      ("ut_native_coverage_thresholds", {"functional": 90})])
 def test_invalid_runtime_options_fail_before_agent_construction(tmp_path, monkeypatch, key, value):
     """Bad positive-int/path/routing options fail at the workflow boundary, not mid-run."""
     monkeypatch.chdir(tmp_path)
@@ -140,7 +150,49 @@ def test_invalid_runtime_options_fail_before_agent_construction(tmp_path, monkey
     # workflow factory runs; other invalid options reach the plugin's gate.
     with pytest.raises((ValueError, AssertionError)):
         resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], plugin_workflow="toffee-ut:ut",
-                                   cfg_override=[{f"runtime_options.{key}": value}])
+                                    cfg_override=[{f"runtime_options.{key}": value}])
+
+
+@pytest.mark.parametrize("seed, preflight, native, thresholds", [
+    (None, True, True, None), (1, False, False, "default"),
+    (2147483647, True, True, {"line": 95.5, "branch": 90, "toggle": 0}),
+])
+def test_valid_run_options_are_preserved(tmp_path, monkeypatch, seed, preflight, native, thresholds):
+    """Resolve seed bounds and optional native coverage targets through the normal workflow loader."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    loaded = LoadedPlugin(get_plugin(), "toffee-ut", "test")
+    result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], plugin_workflow="toffee-ut:ut",
+                                        cfg_override=[{"runtime_options.ut_run_seed": seed,
+                                                       "runtime_options.ut_coverage_batch_preflight": preflight,
+                                                       "runtime_options.ut_line_coverage": native,
+                                                       "runtime_options.ut_native_coverage_thresholds": thresholds}])
+    assert result.cfg.runtime_options.ut_run_seed == seed
+    assert result.cfg.runtime_options.ut_coverage_batch_preflight is preflight
+    expected = (thresholds or {}) if native else {}
+    assert configured_thresholds(result.cfg) == expected
+
+
+def test_reopened_workflow_does_not_map_its_own_design_spec(tmp_path, monkeypatch):
+    """A previously inventoried, filled-in design contract does not enable source line mapping."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    design = tmp_path / "ut_project/docs/spec/design/Block.md"
+    design.parent.mkdir(parents=True)
+    design.write_text("# Maintained design specification\n")
+    inventory = tmp_path / "ut_project/results/input_inventory.json"
+    inventory.parent.mkdir()
+    saved = json.dumps({"dut": "Block", "project": "ut_project", "rtl": {},
+                        "documents": {design.relative_to(tmp_path).as_posix(): "old digest"}})
+    inventory.write_text(saved)
+    loaded = LoadedPlugin(get_plugin(), "toffee-ut", "test")
+    result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], plugin_workflow="toffee-ut:ut")
+    specification = next(stage for stage in result.cfg.stage if stage.name == "functional_specification_analysis")
+    review = next(stage for stage in specification.stage if stage.name == "functional_source_review")
+    mapping, checks = review.stage
+    assert mapping.skip and checks.checker[0].args.phase == "checkpoints"
+    assert result.cfg.runtime_options.ut_document_mode == "derive"
+    assert inventory.read_text() == saved
 
 
 @pytest.mark.parametrize("skills", [True, False])
@@ -164,14 +216,16 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
         stages = {stage.name: stage for stage in agent.stage_manager.stages}
         coverage_tasks = "\n".join(stages["line_coverage_analysis_and_improvement"].task_info()["description"])
         assert "同类缺口合批" in coverage_tasks
-        assert "首个定向命中不是开全量的理由" in coverage_tasks
-        assert "同批还有已知可独立做的项" in coverage_tasks
-        assert "最终输入对本批精确节点取得同一份签名定向" in coverage_tasks
-        assert "只跑一次完整选择" in coverage_tasks
+        assert "划定涉及的构建和 RTL 行范围" in coverage_tasks
+        assert "补用例默认用 RunToffee(targets=[精确节点])" in coverage_tasks
+        assert 'CoverageInfo(view="delta", run=...)' in coverage_tasks
+        assert "继续处理必验缺口及尚未达到的目标" in coverage_tasks
+        assert "最终输入对相关精确节点取得同一份签名定向" in coverage_tasks
+        assert "将随机和原生覆盖改动合并跑一次 full" in coverage_tasks
         assert "只复核变动和受影响的审阅条目" in coverage_tasks
         assert "{OUT}" not in coverage_tasks and "{DUT}" not in coverage_tasks
         full_tasks = "\n".join(stages["comprehensive_verification_and_bug_analysis"].task())
-        assert "完整选择" in full_tasks and "已有当前有效完整签名" in full_tasks
+        assert "完整选择" in full_tasks and "复用 full" in full_tasks
         assert (project / "Guide_Doc/ut-contracts.md").is_file()
         assert (project / "Guide_Doc/ut-methods.md").is_file()
         skill_root = project / ".ucagent/skills"

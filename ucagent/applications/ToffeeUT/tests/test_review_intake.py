@@ -16,6 +16,7 @@ from toffee_ut.paths import digest, source_identity, write_json
 from toffee_ut.project import inspect_inputs
 from toffee_ut.review_intake import load_review, prepare_review
 from toffee_ut.runner import archived_run, run_tests
+from toffee_ut.sources import capture_source_documents, record_source_documents
 from ucagent.util.config import Config
 
 
@@ -74,7 +75,9 @@ def test_pass():
     (root / 'dut/__init__.py').touch()
     (root / 'dut/Block').symlink_to(package, target_is_directory=True)
     write_json(root / 'results/input_inventory.json', inspect_inputs(source, 'Block', documents=['inputs/interface.md'],
-                                                                     rtl_dirs=['inputs']))
+                                                                      rtl_dirs=['inputs']))
+    record_source_documents(source, 'Block', 'ut_project', capture_source_documents(
+        source, 'Block', 'ut_project', ['inputs/interface.md']))
     return source
 
 
@@ -85,6 +88,16 @@ def failing_reports(source):
     return [report_at(source, result['run']), report_at(source, result['run'], SECOND, 'BUG-001-CASE-002-teardown')]
 
 
+def test_full_cleanup_preserves_case_originals(original):
+    """An older signed CASE remains selectable after a new full replaces its run."""
+    reports = failing_reports(original)
+    historical = select_history(original, 'ut_project', 'Block', [reports[0].parent.name])
+    run = historical[FIRST][0]['run']
+    latest = run_tests(original, 'Block', seed=37, line_coverage_required=False)
+    assert latest['ok'] and latest['full_run'] != run
+    assert select_history(original, 'ut_project', 'Block', [reports[0].parent.name]) == historical
+
+
 def test_signs_selected_raw_failures_and_materializes_only_signed_files(original):
     """Baseline can rerun a non-native infrastructure failure; candidate is independent and package-free."""
     reports = failing_reports(original)
@@ -92,9 +105,10 @@ def test_signs_selected_raw_failures_and_materializes_only_signed_files(original
     key = '.ucagent/toffee_ut.key'
     (original / '.ucagent/settings.json').write_text('private')
     (original / 'inputs/unlisted.bin').write_text('not signed')
-    latest = original / 'ut_project/results/latest.json'
-    original_bytes = latest.read_bytes()
-    latest.unlink()  # signed archive is sufficient even without latest
+    index = original / 'ut_project/results/Block-runs.json'
+    run = json.loads(index.read_bytes())['full']['run']
+    original_bytes = (original / 'ut_project' / run / 'receipt.json').read_bytes()
+    index.unlink()  # signed archive is sufficient without the index
     before = {p: digest(p) for p in original.rglob('*') if p.is_file()}
     result = prepare_review(original, 'ut_project', 'Block', list(reversed(reports)), output)
     plan = load_review(output)
@@ -119,6 +133,7 @@ def test_signs_selected_raw_failures_and_materializes_only_signed_files(original
         assert list((target / 'ut_project/results').iterdir()) == [target / 'ut_project/results/input_inventory.json']
         assert digest(target / 'inputs/interface.md') == digest(original / 'inputs/interface.md')
     assert source_identity(output / 'baseline/ut_project', output / 'baseline', plan['extra_inputs']) == plan['source_identity']
+    record_source_documents(output / 'baseline', 'Block', 'ut_project', plan['independent_sources'])
     replay = run_tests(output / 'baseline', 'Block', targets=list(plan['nodes']), seed=plan['seed'], line_coverage_required=False)
     assert replay['ok'] and replay['tests'] == {'ERROR': 1, 'FAIL': 1}
     assert load_review(output) == plan
@@ -184,15 +199,24 @@ def test_followup_tool_replays_and_publishes_in_one_ut_workspace(original):
     assert listing['ok'] and [row['nodeid'] for row in listing['cases']] == [FIRST], listing
     assert not checker.do_check()[0]
     assert not tool.invoke({'action': 'reproduce', 'nodeid': SECOND})['ok']
-    original_latest = (original / 'ut_project/results/latest.json').read_bytes()
-    result = tool.invoke({'action': 'reproduce', 'nodeid': FIRST})
+    index = original / 'ut_project/results/Block-runs.json'
+    original_runs = index.read_bytes()
+    other_receipt = index.parent / 'case-reviews' / reports[1].parent.name / 'original.json'
+    original_other = other_receipt.read_bytes()
+    (index.parent.parent / listing['run'] / 'stdout.log').unlink()
+    other_receipt.write_text('{}')
+    try:
+        result = tool.invoke({'action': 'reproduce', 'nodeid': FIRST})
+    finally:
+        other_receipt.write_bytes(original_other)
     assert result['ok'] and result['statuses'] == {FIRST: 'FAIL'}, result
     assert not tool.invoke({'action': 'fix', 'nodeid': FIRST})['ok']
     decision = {'kind': 'review_decision', 'cases': {FIRST: {
         'verdict': 'verification', 'same_failure': True, 'first_mismatch': 'Same assertion',
         'stimulus': 'One test input', 'oracle': 'Fixture assertion', 'sampling': 'Call phase',
         'next_action': 'Inspect the assertion', 'refs': [f'baseline/ut_project/{TEST}']}}}
-    note = '\n# Reproduction\n\n[原报告](./report.md) · [复跑日志][log]\n\n```yaml\n' + yaml.safe_dump(decision) + '```\n'
+    title = listing['cases'][0]['reproduce_title']
+    note = f'\n{title}\n\n[原报告](./report.md) · [复跑日志][log]\n\n```yaml\n' + yaml.safe_dump(decision) + '```\n'
     for link in ('../../../baseline/run/stdout.log', '../other-case/reproduce.log', '%2e%2e/report.md', 'missing.log'):
         rejected = tool.invoke({'action': 'record_reproduction', 'nodeid': FIRST,
                                 'markdown': note + f'\n[log]: {link}\n'})
@@ -214,7 +238,7 @@ def test_followup_tool_replays_and_publishes_in_one_ut_workspace(original):
     assert FIRST in (folder / 'original.log').read_text() and SECOND not in (folder / 'original.log').read_text()
     assert folder == reports[0].parent
     assert not (original / 'ut_project/docs/case-packs').exists()
-    assert (original / 'ut_project/results/latest.json').read_bytes() == original_latest
+    assert index.read_bytes() == original_runs
     assert tool.invoke({'action': 'publish', 'nodeid': FIRST}) == published
     assert checker.do_check() == (True, {'reviewed': [FIRST]})
     delivered = (folder / 'reproduce.md').read_text()
@@ -244,7 +268,8 @@ def test_followup_tool_replays_and_publishes_in_one_ut_workspace(original):
 def test_standalone_review_pins_history_after_new_latest_and_distinguishes_relocation(original):
     """Moving or changing the worktree never redirects a CASE to the most recent run."""
     report, _ = failing_reports(original)
-    historical = json.loads((original / 'ut_project/results/latest.json').read_text())['run']
+    index = original / 'ut_project/results/Block-runs.json'
+    historical = json.loads(index.read_text())['full']['run']
     newer = run_tests(original, 'Block', targets=[TEST + '::test_pass'], seed=41, line_coverage_required=False)
     assert newer['ok'] and newer['run'] != historical
     cfg = Config({'runtime_options': {'ut_review_standalone': True, 'ut_review_cases': [report.parent.name],
@@ -254,7 +279,8 @@ def test_standalone_review_pins_history_after_new_latest_and_distinguishes_reloc
     assert listed['ok'] and listed['cases'][0]['run'] == historical, listed
     action = {'action': 'reproduce', 'nodeid': FIRST}
     assert tool.invoke(action)['seed'] == 37
-    assert json.loads((original / 'ut_project/results/latest.json').read_text())['run'] == newer['run']
+    assert json.loads(index.read_text())['latest']['run'] == newer['run']
+    assert json.loads(index.read_text())['full']['run'] == historical
     moved = original.parent / 'moved'
     shutil.copytree(original, moved, symlinks=False, ignore=shutil.ignore_patterns('toffee-ut-reviews', 'toffee-ut-case-locks'))
     assert export_case(moved, 'ut_project', 'Block', report.relative_to(original / 'ut_project').as_posix())['run'] == historical
@@ -324,7 +350,9 @@ def test_root_flat_project_can_run_and_replay_without_bootstrap_again(tmp_path, 
     contract_writer(tmp_path / 'docs/spec/design/Block.md', {
         'kind': 'design', 'dut': 'Block', 'requirements': [{'id': 'R1', 'statement': 'Fixture expectation',
         'precondition': 'One value', 'observation': 'Returned value', 'timing': 'On call',
-        'source': 'docs/spec/design/source.txt', 'basis': 'confirmed'}]})
+         'source': 'docs/spec/design/source.txt', 'basis': 'confirmed'}]})
+    record_source_documents(tmp_path, 'Block', '.', capture_source_documents(
+        tmp_path, 'Block', '.', ['docs/spec/design/source.txt']))
     run = run_tests(tmp_path, 'Block', '.', seed=19, line_coverage_required=False)
     assert run['ok'] and run['tests'] == {'FAIL': 1}, run
     report_at(tmp_path, run['run'], node, project='.')
@@ -346,6 +374,7 @@ def test_super_delegates_followup_to_a_tool_enabled_sub(original, monkeypatch):
     agent = VerifyAgent(workspace=str(original), dut_name='Block', output='ut_project',
         plugins=[LoadedPlugin(get_plugin(), 'toffee-ut', 'test')], plugin_workflow='toffee-ut:ut',
         cfg_override={'runtime_options.agent_mode': 'multi', 'agent_run.role': 'super',
+            'multi_agent.max_workers': 1,
             'runtime_options.ut_case_followup': 'reproduce', 'runtime_options.ut_task': 'Reproduce the recorded CASE',
             'runtime_options.ut_task_stages': ['follow_up_failed_cases'], 'backend.key_name': 'blank',
             'multi_agent.roles.worker.backend': 'langchain', 'multi_agent.roles.toffee_ut_runner.backend': 'langchain',
@@ -361,7 +390,8 @@ def test_super_delegates_followup_to_a_tool_enabled_sub(original, monkeypatch):
         assert not {'RunToffee', 'RunBashCommand', 'EditTextFile'} & tools.keys()
         tools['ReadTextFile'].invoke({'path': 'Guide_Doc/ut-bug-review.md'})
         case_tool = tools['ReviewUTCase']
-        assert [row['nodeid'] for row in case_tool.invoke({'action': 'list'})['cases']] == [FIRST]
+        listed, = case_tool.invoke({'action': 'list'})['cases']
+        assert listed['nodeid'] == FIRST
         replay = case_tool.invoke({'action': 'reproduce', 'nodeid': FIRST})
         assert replay['statuses'] == {FIRST: 'FAIL'}, replay
         decision = {'kind': 'review_decision', 'replay_run': replay['run'], 'cases': {FIRST: {
@@ -369,7 +399,8 @@ def test_super_delegates_followup_to_a_tool_enabled_sub(original, monkeypatch):
             'stimulus': 'One test input', 'oracle': 'Fixture assertion', 'sampling': 'Call phase',
             'next_action': 'Inspect the assertion', 'refs': [f'baseline/ut_project/{TEST}']}}}
         assert case_tool.invoke({'action': 'record_reproduction', 'nodeid': FIRST, 'markdown':
-            '\n# Reproduction\n\n```yaml\n' + yaml.safe_dump(decision) + '```\n'})['ok']
+            f'\n{listed["reproduce_title"]}\n\nObserved the original assertion.\n\n```yaml\n'
+            + yaml.safe_dump(decision) + '```\n'})['ok']
         assert case_tool.invoke({'action': 'publish', 'nodeid': FIRST})['ok']
         assert tools['Check'].invoke({})['check_pass']
         tools['SetCurrentStageJournal'].invoke({'journal': 'Replayed and published the CASE'})
@@ -392,7 +423,7 @@ def test_rejects_mixed_runs_duplicate_pairs_or_nodes_and_pass(original):
     first, second = failing_reports(original)
     output = original.parent / 'rejected'
     root = original / 'ut_project'
-    run = json.loads((root / 'results/latest.json').read_text())['run']
+    run = json.loads((root / 'results/Block-runs.json').read_text())['full']['run']
     for node, slug, message in ((SECOND, 'BUG-001-CASE-001-conflict', '编号重复'),
                                 (FIRST, 'BUG-001-CASE-003-duplicate', '本轮 CASE'),
                                 (TEST + '::test_pass', 'BUG-001-CASE-005-pass', 'No signed failure')):
@@ -412,7 +443,7 @@ def test_case_conflicts_and_receipts_fail_closed_without_rewriting(original, con
     """Reject hand-authored, redirected and ambiguous CASEs even when their bytes look plausible."""
     first, second = failing_reports(original)
     root = original / 'ut_project'
-    run = json.loads((root / 'results/latest.json').read_text())['run']
+    run = json.loads((root / 'results/Block-runs.json').read_text())['full']['run']
     relative = first.relative_to(root).as_posix()
     receipt = root / 'results/case-reviews' / first.parent.name / 'original.json'
     contents = receipt.read_bytes()
@@ -522,8 +553,8 @@ def test_rejects_unsigned_run_and_redirected_review_input(original):
     with pytest.raises(ValueError, match='linked'):
         load_review(output)
     root = original / 'ut_project'
-    data = json.loads((root / 'results/latest.json').read_bytes())
-    cases = root / data['run'] / 'cases.json'
+    data = json.loads((root / 'results/Block-runs.json').read_bytes())
+    cases = root / data['full']['run'] / 'cases.json'
     cases.write_bytes(cases.read_bytes() + b'\n')
     with pytest.raises(ValueError, match='artifact changed'):
         prepare_review(original, 'ut_project', 'Block', reports, original.parent / 'forged')
@@ -535,7 +566,8 @@ def test_signed_inventory_cannot_smuggle_original_key_or_result(original, privat
     root = original / 'ut_project'
     secret = original / private
     secret.parent.mkdir(exist_ok=True, parents=True)
-    secret.write_bytes(b'test-only-private')
+    if not secret.exists():
+        secret.write_bytes(b'test-only-private')
     inventory = root / 'results/input_inventory.json'
     data = json.loads(inventory.read_bytes())
     data['documents'][private] = digest(secret)

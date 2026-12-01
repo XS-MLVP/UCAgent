@@ -7,8 +7,9 @@ import yaml
 
 from .layout import project_layout
 from .implementation import collect_test_files, collected_scenarios, non_verifying_cases
-from .paths import digest, local_path
-from .runner import current_run
+from .paths import local_path, review_source
+from .runner import archived_run, current_case_runs, current_run
+from .source_review import source_review
 
 
 RESTORED_PHASES = frozenset({
@@ -19,6 +20,13 @@ RESTORED_PHASES = frozenset({
     "model_fixture", "api_tests", "templates", "case_batch", "refine_tests",
     "static_validation", "line_coverage", "random", "review", "comprehensive",
 })
+
+
+def requires_random_review(cfg):
+    """Recheck random strategies only when the random stage belongs to this task."""
+    return cfg is not None and any(
+        stage.name == "generate_random_test_cases" and not stage.get_value("skip", False)
+        and not stage.get_value("ignore", False) for stage in cfg.get_value("stage", []))
 
 
 def _validate_functional_failures(workspace, dut, project, checked, requirements, scenarios, cases):
@@ -61,7 +69,7 @@ def _validate_functional_failures(workspace, dut, project, checked, requirements
 
 
 def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_required=None,
-                         build_options=None):
+                         build_options=None, thresholds=None, random_required=False):
     """Validate the concrete artifact for one restored stage, never merely its name."""
     from .audit import audit_project, contracts, delivery_data, read_spec, verification_plan
 
@@ -74,9 +82,7 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
         bench = root / layout['bench']
         design_path = root / layout["design_spec"]
         verification_path = root / layout["verification_spec"]
-        inventory_path = root / "results/input_inventory.json"
         review_path = root / f"docs/reviews/{dut}-stage-evidence.md"
-        static_path = root / f"docs/reviews/{dut}-static-review.md"
         if phase == "requirements":
             result = audit_project(workspace, dut, project, "inputs")
             if not result["ok"]:
@@ -130,42 +136,11 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                 if covered != set(requirements):
                     raise ValueError(f"Requirements without checkpoints: {sorted(set(requirements) - covered)}")
             if phase == "line_map":
-                import json
-                inventory = json.loads(inventory_path.read_text())
-                paths = inventory["documents"]
-                if paths:
-                    lines = read_spec(root / f"docs/spec/verification/{dut}-line-map.md", "line_map", dut)
-                    rows = lines.get("sources")
-                    if (not isinstance(rows, list) or len(rows) != len(paths)
-                            or {row.get("path") for row in rows if isinstance(row, dict)} != set(paths)):
-                        raise ValueError("Map each inventoried source document in the line-map document")
-                    for row in rows:
-                        source = local_path(workspace, row["path"])
-                        if source.suffix.lower() not in {".md", ".txt", ".rst"}:
-                            raise ValueError(f"Line mapping needs stable physical text lines; convert {row['path']} to a text document before mapping")
-                        if digest(source) != row.get("sha256"):
-                            raise ValueError(f"Input changed; remap current source lines: {row['path']}")
-                        content = source.read_text().splitlines()
-                        segments = row.get("lines")
-                        if not isinstance(segments, list):
-                            raise ValueError(f"Missing source line mappings: {row['path']}")
-                        found = set()
-                        for segment in segments:
-                            if not isinstance(segment, dict) or type(segment.get("start")) is not int or type(segment.get("end")) is not int:
-                                raise ValueError("Line mappings require inclusive integer start and end")
-                            first, last = segment["start"], segment["end"]
-                            if first < 1 or last < first or last > len(content) or last - first >= 100:
-                                raise ValueError(f"Invalid line block in {row['path']}: {first}-{last}")
-                            if segment.get("checkpoint") not in seen and not (segment.get("checkpoint") == "IGNORE" and
-                                    isinstance(segment.get("reason"), str) and segment["reason"].strip()):
-                                raise ValueError(f"Line block needs a real checkpoint or reasoned IGNORE: {row['path']}:{first}-{last}")
-                            block = set(range(first, last + 1))
-                            if found & block:
-                                raise ValueError(f"Overlapping source mappings in {row['path']}: {first}-{last}")
-                            found.update(block)
-                        missing = [i for i, value in enumerate(content, 1) if value.strip() and i not in found]
-                        if missing:
-                            raise ValueError(f"Nonblank source lines remain unmapped in {row['path']}: {missing[:12]}")
+                review = source_review(workspace, layout, dut, "line_map", checkpoints=seen)
+                missing = sorted(set(review["paths"]) - set(review["completed"]))
+                if missing:
+                    raise ValueError(f"Source mappings need a current Check in the line mapping stage: {missing[:12]}. "
+                                     f"{next(iter(review['issues'].values()), '')}")
         else:
             scenarios = verification_plan(root, dut, requirements)
             if phase == "refine":
@@ -189,26 +164,20 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                 if set(scenarios) - covered:
                     raise ValueError(f"Scenarios missing from outcome matrix: {sorted(set(scenarios) - covered)}")
             elif phase in {"static", "static_validation"}:
-                import json
-                inventory = json.loads(inventory_path.read_text())
-                if not inventory["rtl"]:
+                sources = source_review(workspace, layout, dut, "static")
+                if not sources["paths"]:
                     raise ValueError("Static review requires actual inventoried RTL inputs")
-                review = read_spec(static_path, "static_review", dut)
-                sources = review.get("sources")
-                if (not isinstance(sources, list) or len(sources) != len(inventory["rtl"])
-                        or {row.get("path") for row in sources if isinstance(row, dict)} != set(inventory["rtl"])):
-                    raise ValueError("Static review must enumerate every inventoried RTL source")
-                for row in sources:
-                    source = local_path(workspace, row["path"])
-                    if (row.get("sha256") != inventory["rtl"][row["path"]] or row["sha256"] != digest(source)
-                            or not isinstance(row.get("review"), str) or not row["review"].strip()):
-                        raise ValueError(f"Static review source or analysis is stale/missing: {row['path']}")
-                candidates = review.get("candidates")
+                reviewed = set(sources["completed"])
+                missing = sorted(set(sources["paths"]) - reviewed)
+                if missing:
+                    raise ValueError(f"Static review needs a current Check in the static analysis stage: {missing[:12]}. "
+                                     f"{next(iter(sources['issues'].values()), '')}")
+                candidates = sources["document"].get("candidates")
                 if not isinstance(candidates, list):
                     raise ValueError("Static review candidates must be an array (empty when none found)")
                 ids = set()
                 for row in candidates:
-                    if not isinstance(row, dict) or not isinstance(row.get("id"), str) or row["id"] in ids or row.get("source") not in inventory["rtl"]:
+                    if not isinstance(row, dict) or not isinstance(row.get("id"), str) or row["id"] in ids or row.get("source") not in reviewed:
                         raise ValueError("Static candidate needs a unique ID and an inventoried source")
                     if type(row.get("line")) is not int or row["line"] < 1 or row["line"] > len(local_path(workspace, row["source"]).read_text().splitlines()):
                         raise ValueError(f"Static candidate needs a real source line: {row.get('id')}")
@@ -223,12 +192,16 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                     from .waveform import validate_waveform_evidence
                     if any(not row.get("nodeids") for row in candidates if row["status"] == "rtl"):
                         raise ValueError("Confirmed static candidates need actual failing nodeids and WaveInfo evidence")
-                    checked = current_run(workspace, project)
+                    runs = {}
                     for row in candidates:
                         if row["status"] != "rtl":
                             continue
                         nodes = row.get("nodeids", [])
-                        if (row.get("run") != checked["record"]["run"] or not nodes
+                        run = row.get("run")
+                        if run not in runs:
+                            runs[run] = archived_run(workspace, project, run)
+                        checked = runs[run]
+                        if (checked["record"]["dut"] != dut or not nodes
                                 or row.get("requirement") not in requirements
                                 or requirements[row["requirement"]]["basis"] != "confirmed"
                                 or any(checked["cases"]["cases"].get(node, {}).get("status") != "FAIL" for node in nodes)):
@@ -284,9 +257,8 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                 if phase == "model" and not any((bench / candidate).exists() for candidate in ("model.py", "model", "checker.py", "checker")):
                     raise ValueError("Implement an independent model or checker under the DUT testbench")
                 if phase == "model_fixture":
-                    cases = current_run(workspace, project)["cases"]["cases"]
                     if not any(row["status"] == "PASS" and row["selftest"] and "modelcheck" in row.get("roles", [])
-                               for row in cases.values()):
+                               for _, cases in current_case_runs(workspace, project, dut) for row in cases.values()):
                         raise ValueError("Run an independent modelcheck selftest with RunToffee before this stage")
                 if phase == "mock":
                     from .paths import verification_sources
@@ -313,8 +285,12 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                     raise ValueError("Each active scenario requires an implemented or explicitly failing test template: "
                                      + ", ".join(sorted(missing)))
                 if phase in {"case_batch", "refine_tests"}:
-                    checked = current_run(workspace, project)
-                    functional = [case for case in checked["cases"]["cases"].values() if not case["selftest"]]
+                    if phase == "refine_tests":
+                        checked = current_run(workspace, project, dut, full=True)
+                        batches = [(checked, checked["cases"]["cases"])]
+                    else:
+                        batches = current_case_runs(workspace, project, dut)
+                    functional = [case for _, cases in batches for case in cases.values() if not case["selftest"]]
                     if {name for name, row in scenarios.items() if row["status"] == "active"} - {tag for case in functional for tag in case["scenarios"]}:
                         raise ValueError("Execute all active scenarios using RunToffee before advancing")
                     if any(not case["native_duts"] for case in functional):
@@ -327,25 +303,30 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                         entry = review.get("reviews", {}).get(phase)
                         if not isinstance(entry, dict) or entry.get("run") != checked["record"]["run"]:
                             raise ValueError("Add a source-linked refine_tests review for this exact signed run")
+                        if set(entry) - {"run", "source", "observation", "next_action"}:
+                            raise ValueError("refine_tests uses run, source, observation and next_action")
                         if not isinstance(entry.get("observation"), str) or not entry["observation"].strip():
                             raise ValueError("Review the real assertions and completion obligations, not merely their labels")
-                        source = local_path(workspace, entry.get("source", "").split("#", 1)[0])
-                        if not source.is_file() or source.resolve() == review_path.resolve() or digest(source) != entry.get("sha256"):
-                            raise ValueError("The refine_tests review must cite a current independent source and its actual sha256")
+                        review_source(workspace, review_path, entry.get("source"))
             elif phase in {"env_selftest", "mock_tests", "mock_batch", "api_tests"}:
-                checked = current_run(workspace, project)
-                cases = checked["cases"]["cases"]
                 role = {"env_selftest": "envcheck", "mock_tests": "mockcheck",
                         "mock_batch": "mockcheck", "api_tests": "api"}[phase]
-                subset = {node: row for node, row in cases.items() if role in row.get("roles", [])
-                          and row["selftest"] == (phase != "api_tests")}
                 accepted = {"PASS", "FAIL"} if phase == "api_tests" else {"PASS"}
-                if not subset or any(row["status"] not in accepted for row in subset.values()):
+                found = False
+                for checked, cases in current_case_runs(workspace, project, dut):
+                    subset = {node: row for node, row in cases.items() if role in row.get("roles", [])
+                              and row["selftest"] == (phase != "api_tests")}
+                    if not subset:
+                        continue
+                    found = True
+                    if failed := [node for node, row in subset.items() if row["status"] not in accepted]:
+                        raise ValueError(f"Fix the failing {role} cases before continuing: {failed[:12]}")
+                    if phase == "api_tests":
+                        if any(not row["native_duts"] for row in subset.values()):
+                            raise ValueError("Every API functional test must execute a registered native DUT")
+                        _validate_functional_failures(workspace, dut, project, checked, requirements, scenarios, subset)
+                if not found:
                     raise ValueError("Execute the relevant real selftests or native API cases successfully with RunToffee")
-                if phase == "api_tests" and any(not row["native_duts"] for row in subset.values()):
-                    raise ValueError("Every API functional test must execute a registered native DUT")
-                if phase == "api_tests":
-                    _validate_functional_failures(workspace, dut, project, checked, requirements, scenarios, subset)
             elif phase == "comprehensive":
                 result = audit_project(workspace, dut, project, "triage")
                 if not result["ok"]:
@@ -358,44 +339,59 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
             elif phase == "line_coverage":
                 from .stage_checks.line_coverage import check
 
-                return check(workspace, dut, project)
+                return check(workspace, dut, project, thresholds=thresholds)
             elif phase in {"env_spec_review", "env_review", "random", "review"}:
                 review = read_spec(review_path, "stage_evidence", dut)
                 entry = review.get("reviews", {}).get(phase)
                 if not isinstance(entry, dict) or not all(isinstance(entry.get(field), str) and entry[field].strip()
                                                            for field in ("observation", "source", "next_action")):
                     raise ValueError(f"Record evidence, source and next action for {phase} in {review_path.relative_to(root)}")
-                source = local_path(workspace, entry["source"].split("#", 1)[0])
-                if not source.is_file() or source.resolve() == review_path.resolve() or digest(source) != entry.get("sha256"):
-                    raise ValueError(f"Review {phase} must cite a current independent input with its actual sha256")
+                fields = {"source", "observation", "next_action"}
                 if phase in {"random", "review"}:
-                    checked = current_run(workspace, project)
+                    fields.add("run")
+                if phase == "random":
+                    fields.add("strategies")
+                if set(entry) - fields:
+                    raise ValueError(f"Review {phase} uses only {', '.join(sorted(fields))}")
+                review_source(workspace, review_path, entry["source"])
+                if phase in {"random", "review"}:
                     if phase == "random":
                         strategies = entry.get("strategies")
                         if (not isinstance(strategies, list) or len(strategies) != len(scenarios)
                                 or {row.get("scenario") for row in strategies if isinstance(row, dict)} != set(scenarios)):
                             raise ValueError("Decide the random-testing strategy for every declared scenario")
+                        recorded = {node: (checked, row) for checked, cases in current_case_runs(workspace, project, dut)
+                                    for node, row in cases.items()}
                         tested = {}
                         for row in strategies:
                             if row.get("status") == "not-applicable":
                                 if not isinstance(row.get("reason"), str) or not row["reason"].strip():
                                     raise ValueError("Explain why random stimulus adds no useful verification to this scenario")
                             elif row.get("status") == "tested":
-                                case = checked["cases"]["cases"].get(row.get("nodeid"))
-                                if not case or case["selftest"] or row["scenario"] not in case["scenarios"] or "random" not in case.get("roles", []) or not case["native_duts"] or case["status"] not in {"PASS", "FAIL"} or case.get("declared_native_seed") != checked["record"]["seed"]:
+                                node = row.get("nodeid")
+                                checked, case = recorded.get(node, (None, None))
+                                if (not case or case["selftest"] or row["scenario"] not in case["scenarios"]
+                                        or "random" not in case.get("roles", []) or not case["native_duts"]
+                                        or case["status"] not in {"PASS", "FAIL"}
+                                        or case.get("declared_native_seed") != checked["record"]["seed"]):
                                     raise ValueError(f"Random scenario {row['scenario']} needs a current, native-seeded real DUT "
                                                      "PASS or evidence-validated RTL FAIL node")
-                                tested[row["nodeid"]] = case
+                                run = checked["record"]["run"]
+                                if entry.get("run", run) != run:
+                                    raise ValueError("Use the run of the cited random nodes or omit run when using multiple runs")
+                                tested.setdefault(run, (checked, {}))[1][node] = case
                             else:
                                 raise ValueError(f"Unknown random-test disposition for scenario: {row.get('scenario')}")
-                        _validate_functional_failures(workspace, dut, project, checked, requirements, scenarios, tested)
+                        for checked, cases in tested.values():
+                            _validate_functional_failures(workspace, dut, project, checked, requirements, scenarios, cases)
                     if phase == "review":
-                        data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required)
+                        data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required,
+                                             thresholds=thresholds)
                         if data["issue_problems"]:
                             raise ValueError("Repair current failing-node case reports before review: "
                                              + " | ".join(data["issue_problems"][:6]))
                         if any(problem.startswith("native_line_coverage_") for problem in data["problems"]):
-                            raise ValueError("Use CoverageInfo to finish the current native coverage review and resolve required gaps; do not rerun an unchanged valid selection just to edit analysis")
+                            raise ValueError("Use CoverageInfo to check the current native coverage targets and resolve required gaps; reuse the signed full to edit the review")
                         if data["unclassified_failures"]:
                             nodes = data["unclassified_failures"]
                             return {"ok": False, "phase": phase, "error_code": "UT_REVIEW_UNCLASSIFIED_FAILURES",
@@ -408,6 +404,10 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                             raise ValueError("Review a full current DUT run, its registered native cases, every scenario and all classified failures")
                         if entry.get("run") != data["run"]:
                             raise ValueError("Review must identify the exact current signed run")
+                        if random_required:
+                            random = audit_restored_phase(workspace, dut, project, "random")
+                            if not random["ok"]:
+                                raise ValueError(f"Recheck random strategies against current nodes: {random['error']}")
                         static_check = audit_restored_phase(workspace, dut, project, "static_validation")
                         if not static_check["ok"]:
                             raise ValueError(f"Resolve the separate static-validation gate: {static_check['error']}")

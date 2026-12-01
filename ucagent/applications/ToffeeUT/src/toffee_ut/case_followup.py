@@ -13,12 +13,12 @@ import yaml
 
 from ucagent import Checker, UCTool
 
-from .audit import ContractLoader, case_slug, contracts, read_spec, scan_current_issues
+from .audit import case_slug, contracts, scan_current_issues
 from .bug_review import review_decisions
 from .case_history import (accept_publication, case_folder, case_key, publication_path, read_publication,
                            select_history, verified_publications)
-from .case_pack import MARKDOWN, case_log, validate_case_links
-from .paths import digest, local_path, write_once
+from .case_pack import MARKDOWN, case_log, parse_review_note, review_note_title, validate_case_links
+from .paths import cached_digest, local_path, write_once
 from .review_execution import _inputs, _require_native, execute_review, verify_execution
 from .review_intake import ReviewUnavailable, _direct, case_directory, load_review, prepare_review
 from .runner import archived_run, current_run
@@ -41,22 +41,6 @@ def _review_run(root, plan, execution):
     return work, archived_run(work, plan['project'], run)
 
 
-def _split_note(prose, kind):
-    """Separate the exact private record from its public Markdown; leave examples alone."""
-    found = []
-    for token in MARKDOWN.parse(prose):
-        if token.type != 'fence' or token.info.strip() != 'yaml':
-            continue
-        data = yaml.load(token.content, Loader=ContractLoader)
-        if isinstance(data, dict) and data.get('kind') == kind:
-            found.append((token.map, data))
-    if len(found) != 1:
-        raise ValueError(f'Expected one YAML block with kind: {kind}')
-    (start, end), data = found[0]
-    lines = prose.replace('\r\n', '\n').replace('\r', '\n').split('\n')
-    return '\n'.join(lines[:start] + lines[end:]), data
-
-
 def _delivery_note(prose, names, logfile, wave_status=None):
     """Add the checked test evidence and validate links in the final Markdown."""
     public = prose.rstrip() + f'\n\n## 本次验证依据\n\n- [本例测试日志]({logfile})\n'
@@ -68,12 +52,13 @@ def _delivery_note(prose, names, logfile, wave_status=None):
 
 def _cases(workspace, project, dut, selected):
     """Discover eligible current failures from the signed run, not from generated prose."""
-    checked = current_run(workspace, project)
+    checked = current_run(workspace, project, dut, full=True)
     original = checked['record']
     if original['dut'] != dut or not original['full_selection']:
         raise ValueError('Case follow-up requires the current signed full run for this DUT')
     _, requirements = contracts(workspace, dut, project)
-    issues, problems = scan_current_issues(workspace, dut, project, checked, requirements)
+    issues, problems = scan_current_issues(workspace, dut, project, checked, requirements,
+                                           nodeids=None if selected is None else set(selected))
     if problems:
         raise ValueError('Correct the current CASE reports before review: ' + ' | '.join(problems[:4]))
     failing = {node for node, row in checked['cases']['cases'].items() if row['status'] == 'FAIL' and not row['selftest']}
@@ -88,15 +73,24 @@ def _cases(workspace, project, dut, selected):
     return original, cases
 
 
-def selected_cases(workspace, project, dut, cfg):
+def selected_cases(workspace, project, dut, cfg, *, nodeid=None):
     """Independent tasks select historical CASEs; the UT tail uses its own full run."""
     if cfg.get_value('runtime_options.ut_review_standalone', False):
-        cases = select_history(workspace, project, dut, cfg.get_value('runtime_options.ut_review_cases', None))
         pinned = cfg.get_value('runtime_options.ut_case_bindings', None)
+        selectors = cfg.get_value('runtime_options.ut_review_cases', None)
+        if pinned is not None and nodeid is not None:
+            pinned = [binding for binding in pinned if binding[1] == nodeid]
+            if not pinned:
+                return {}
+            selectors = [case_slug(Path(binding[2])) for binding in pinned]
+        cases = select_history(workspace, project, dut, selectors, nodeid=nodeid)
         if pinned is not None and pinned != case_bindings(cases):
             raise ValueError('所选 CASE 的在册绑定在任务启动后改变。请重新核对并启动任务。')
         return cases
-    original, rows = _cases(workspace, project, dut, cfg.get_value('runtime_options.ut_followup_cases', None))
+    selected = cfg.get_value('runtime_options.ut_followup_cases', None)
+    if nodeid is not None and selected is not None and nodeid not in selected:
+        return {}
+    original, rows = _cases(workspace, project, dut, [nodeid] if nodeid is not None else selected)
     return {node: (original, row) for node, row in rows.items()}
 
 
@@ -149,7 +143,7 @@ def _prepare_case(workspace, project, dut, root, original, row, node, mode, acce
     report = _direct(local_path(workspace, (Path(project) / row['path']).as_posix()))
     if accepted:
         _check_accepted_rtl(accepted)
-        if digest(report) != accepted['report_sha256']:
+        if cached_digest(report) != accepted['report_sha256']:
             raise ValueError(f'{report.name}：在册报告和已验收复现不一致，保留旧版本，不以它授权试修。')
     # In particular, do not fall back to a freshly compiled DUT or to a
     # different latest run when the signed original can only be read.
@@ -186,7 +180,7 @@ def _fix_inputs(root, plan, node, accepted, workspace, project, row):
     if accepted:
         _check_accepted_rtl(accepted)
         report = _direct(local_path(workspace, (Path(project) / row['path']).as_posix()))
-        if digest(report) != accepted['report_sha256']:
+        if cached_digest(report) != accepted['report_sha256']:
             raise ValueError(f'{report.name}：在册报告和已验收复现不一致。')
         replay = accepted['execution']
     else:
@@ -241,14 +235,13 @@ def _deliver(workspace, project, root, plan, row, node, cfg, action, execution, 
     public = case_folder(workspace, project, original, row)
     originals = {Path(name).name: sha for name, sha in plan['handoff_files'].items()
                  if (root / name).parent == private}
-    kind = 'review_decision' if action == 'reproduce' else 'review_result'
     name, logfile = action + '.md', action + '.log'
     note = _direct(private / name)
     report_hash = plan['reports'][node]
-    if digest(source) != report_hash:
+    if cached_digest(source) != report_hash:
         raise ValueError(f'{source.name}：在册报告在本次复核期间改变；保留旧原件，不发布混合证据。')
     work, checked = _review_run(root, plan, execution)
-    prose, _ = _split_note(note.read_text(encoding='utf-8'), kind)
+    prose, _ = parse_review_note(note.read_text(encoding='utf-8'), source, plan['dut'], node, action)
     entries, wave_status = [], None
     if action == 'reproduce':
         entries = decision.get('waveform_evidence', [])
@@ -276,7 +269,7 @@ def _deliver(workspace, project, root, plan, row, node, cfg, action, execution, 
         ref = execution['build_receipt']
         path = _direct(local_path(work / project, ref['path']))
         raw = path.read_bytes()
-        if digest(path) != ref['sha256']:
+        if hashlib.sha256(raw).hexdigest() != ref['sha256']:
             raise ValueError('本例实际构建记录在发布时被修改。')
         receipt = json.loads(raw)
         build = {key: receipt[key] for key in ('options', 'inputs', 'package_files', 'returncode')}
@@ -296,7 +289,7 @@ def _deliver(workspace, project, root, plan, row, node, cfg, action, execution, 
     require_writable(workspace, cfg, publication_outputs(workspace, project, original, row, node, action))
     for name, sha in originals.items():
         target = _direct(public / name)
-        if not target.is_file() or digest(target) != sha:
+        if not target.is_file() or cached_digest(target) != sha:
             raise ValueError(f'Original material differs in {public}; preserve the existing delivery')
     copies = {}
     for filename, data in outputs.items():
@@ -325,9 +318,10 @@ class FollowupArgs(BaseModel):
 
     model_config = ConfigDict(extra='forbid')
     action: Literal['list', 'reproduce', 'replay_wave', 'record_reproduction', 'prepare_fix', 'edit_rtl', 'fix', 'record_fix',
-                     'publish_reproduction', 'publish'] = Field(description='Select one action allowed by this workflow.')
+                     'publish_reproduction', 'publish', 'check_format'] = Field(description='Select one action allowed by this workflow.')
     nodeid: str | None = None
     markdown: str | None = Field(default=None, min_length=1, max_length=80000)
+    document: Literal['reproduce', 'fix'] | None = Field(default=None, description='Document type for check_format.')
     source: str | None = Field(default=None, description='Exact RTL path returned by the tool; edit_rtl only.')
     old: str | None = Field(default=None, min_length=1, max_length=20000, description='Text that appears exactly once in the candidate source.')
     new: str | None = Field(default=None, max_length=20000, description='Replacement text, edit_rtl only.')
@@ -338,8 +332,9 @@ class ReviewUTCase(UCTool):
     """Manage a signed case review in the same mission that ran UT."""
 
     name: str = 'ReviewUTCase'
-    description: str = ('List current failed cases, reproduce an exact nodeid with the original DUT, record the review, '
-                        'optionally edit signed candidate RTL and rebuild, and publish checked notes beside report.md. '
+    description: str = ('List selected cases, check Markdown format, reproduce an exact nodeid with the original DUT, '
+                        'record the review, optionally edit authorized candidate RTL and rebuild, '
+                        'and publish checked notes beside report.md. '
                         'The tool prepares its own isolated copy. See Guide_Doc/ut-bug-review.md.')
     args_schema: type[BaseModel] = FollowupArgs
     workspace: str
@@ -347,12 +342,16 @@ class ReviewUTCase(UCTool):
     dut: str
     cfg: Any
 
-    def _run(self, action, nodeid=None, markdown=None, source=None, old=None, new=None, wave=None, run_manager=None):
+    def _run(self, action, nodeid=None, markdown=None, source=None, old=None, new=None, wave=None, document=None, run_manager=None):
         """Execute one scoped action; report input or tool errors without claiming completion."""
         try:
-            args = FollowupArgs(action=action, nodeid=nodeid, markdown=markdown, source=source, old=old, new=new, wave=wave)
+            args = FollowupArgs(action=action, nodeid=nodeid, markdown=markdown, source=source, old=old, new=new, wave=wave,
+                                document=document)
             return self._dispatch(args)
         except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as error:
+            if action == 'check_format':
+                return {'ok': False, 'error_code': 'UT_REVIEW_FORMAT', 'error': str(error)[:2400],
+                        'next_action': 'Use the title returned by list and the template in Guide_Doc/ut-bug-review.md, then check again.'}
             return {'ok': False, 'error': str(error)[:2400]}
 
     def _dispatch(self, args):
@@ -364,8 +363,10 @@ class ReviewUTCase(UCTool):
         if standalone and mode == 'fix' and self.cfg.get_value('runtime_options.ut_authorize_fix', False) is not True:
             raise ValueError('操作者须在启动时明确设置 ut_authorize_fix=true，不能由工具追加授权。')
         workspace = Path(self.workspace).resolve()
-        cases = selected_cases(workspace, self.project, self.dut, self.cfg)
         node, action = args.nodeid, args.action
+        if action != 'list' and node is None:
+            raise ValueError('Select an exact nodeid returned by ReviewUTCase(action="list")')
+        cases = selected_cases(workspace, self.project, self.dut, self.cfg, nodeid=None if action == 'list' else node)
         if action == 'list':
             cases_list = []
             for n, (original, row) in cases.items():
@@ -377,6 +378,8 @@ class ReviewUTCase(UCTool):
                 cases_list.append({'nodeid': n, 'classification': row['classification'], 'report': row['path'],
                                    'run': original['run'], 'seed': original['seed'],
                                    'delivery_directory': public.relative_to(workspace).as_posix(),
+                                   'reproduce_title': review_note_title(row['path'], self.dut, 'reproduce'),
+                                   **({'fix_title': review_note_title(row['path'], self.dut, 'fix')} if mode == 'fix' else {}),
                                    'accepted_reproduction': replay['decision'] if replay else None, **status})
             runs = sorted({case['run'] for case in cases_list})
             return {'ok': True, 'mode': mode, 'run': runs[0] if len(runs) == 1 else None, 'cases': cases_list}
@@ -387,6 +390,18 @@ class ReviewUTCase(UCTool):
         if action in REPLAY_ACTIONS and mode == 'fix' and standalone:
             raise ValueError('独立试修只使用已验收的复现；请用 toffee-ut:review 复核原版。')
         original, row = cases[node]
+        if action == 'check_format':
+            if args.document is None or args.markdown is None:
+                raise ValueError('Supply document and markdown to check_format')
+            if args.document == 'fix' and mode != 'fix':
+                raise ValueError('Fix notes require fix mode')
+            document = args.document
+            if Path(row['path']).name != 'report.md':
+                raise ValueError(HISTORICAL_CASE)
+            folder = case_folder(workspace, self.project, original, row)
+            parse_review_note(args.markdown, row['path'], self.dut, node, document)
+            return {'ok': True, 'nodeid': node, 'path': (folder / (document + '.md')).relative_to(workspace).as_posix(),
+                    'title': review_note_title(row['path'], self.dut, document)}
         root = _review_root(workspace, original, node, mode)
         lock_path = _direct(Path(workspace) / '.ucagent/toffee-ut-case-locks' / f'{case_key(original, node)}.lock')
         lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -465,16 +480,11 @@ class ReviewUTCase(UCTool):
             prefix = 'reproduce' if action == 'record_reproduction' else 'fix'
             if accepted and prefix == 'reproduce':
                 raise ValueError('已交付的复核不能改写；可直接继续试修或查看原记录。')
+            prose, data = parse_review_note(args.markdown, row['path'], dut, node, prefix)
             execution = verify_execution(root, prefix, baseline=replay)
-            kind = 'review_decision' if prefix == 'reproduce' else 'review_result'
-            prose, data = _split_note(args.markdown, kind)
-            if not prose.strip():
-                raise ValueError('请为本例写可独立阅读的 Markdown 正文，不只提交机器字段。')
             note = _direct(folder / (prefix + '.md'))
             names = {Path(p).name for p in plan['handoff_files']} | {prefix + '.log'}
             if prefix == 'fix':
-                if any(not isinstance(data.get(k), str) or not data[k].strip() for k in ('expected', 'scope')):
-                    raise ValueError('按复验模板填写 expected（原断言预期）和 scope（本例所测与未测范围）。')
                 names.update({'reproduce.md', 'reproduce.log', 'candidate.diff'})
                 data.update(nodeid=node, replay_run=replay['run'], fix_run=execution['run'],
                             outcome='targeted_pass' if execution['statuses'][node] == 'PASS' else 'still_failing')
@@ -502,14 +512,13 @@ class ReviewUTCase(UCTool):
                 replay = execution
             if action == 'publish' and mode == 'fix' and accepted['decision']['verdict'] == 'rtl':
                 execution = verify_execution(root, 'fix', baseline=replay)
-                note = read_spec(_direct(folder / 'fix.md'), 'review_result')
+                prose, note = parse_review_note(_direct(folder / 'fix.md').read_text(encoding='utf-8'),
+                                                row['path'], dut, node, 'fix')
                 outcome = 'targeted_pass' if execution['statuses'][node] == 'PASS' else 'still_failing'
                 expected = {'nodeid': node, 'fix_run': execution['run'], 'outcome': outcome}
                 if (any(note.get(k) != v for k, v in expected.items()) or
-                        Path(note.get('replay_run', '')).name != Path(replay['run']).name or
-                        any(not isinstance(note.get(k), str) or not note[k].strip() for k in ('expected', 'scope'))):
+                        Path(note.get('replay_run', '')).name != Path(replay['run']).name):
                     raise ValueError(f'{node}：修复记录须符合实际复验，写明原断言预期和本次所测、未测范围。')
-                prose, _ = _split_note((folder / 'fix.md').read_text(encoding='utf-8'), 'review_result')
                 if not prose.rstrip().endswith(_candidate_patch(root, execution).rstrip()):
                     raise ValueError(f'{node}：修复记录缺少本例实际编译的 diff；重新调用 record_fix。')
                 fixed = _deliver(workspace, project, root, plan, row, node, self.cfg, 'fix', execution, note)

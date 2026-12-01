@@ -8,6 +8,7 @@ import sys
 import pytest
 import yaml
 
+from toffee_ut.checkers import ToffeeUTBatchChecker
 from toffee_ut.project import inspect_inputs, scaffold
 from toffee_ut.paths import digest, write_json
 from toffee_ut.sources import capture_source_documents, record_source_documents
@@ -62,11 +63,12 @@ def checked_evidence(project, monkeypatch):
     root = project / "ut_project"
     write_json(root / "results/input_inventory.json", inspect_inputs(
         project, "Block", documents=[], rtl_dirs=["inputs/Block.sv"], mode="derive"))
-    source_rtl = project / "inputs/Block.sv"
     write_contract(root / "docs/reviews/Block-static-review.md", {
         "kind": "static_review", "dut": "Block",
-        "sources": [{"path": "inputs/Block.sv", "sha256": digest(source_rtl),
+        "sources": [{"path": "inputs/Block.sv",
                      "review": "One-line inventory fixture has no actual simulator logic"}], "candidates": []})
+    passed, feedback = ToffeeUTBatchChecker("static", dut="Block").set_workspace(str(project)).do_check()
+    assert passed, feedback
     source = root / "dut/Block/__init__.py"
     source.parent.mkdir(parents=True)
     source.write_text('"""Audit input fixture, not a native simulator."""\n')
@@ -82,13 +84,16 @@ def checked_evidence(project, monkeypatch):
     native.parent.mkdir(parents=True, exist_ok=True)
     native.write_bytes(b"# SystemC::Coverage-3\nC '\x01f\x02inputs/Block.sv\x01l\x021\x01page\x02v_line' 1\n")
     data = {"record": {"dut": "Block", "run": "results/unit-audit-only", "full_selection": True,
-                       "seed": 17, "signature": "unit-audit-input-not-a-real-receipt", "line_coverage_required": False},
+                        "seed": 17, "signature": "unit-audit-input-not-a-real-receipt", "line_coverage_required": False,
+                        "files": {}},
             "cases": {"cases": {node: {"phases": phases, "scenarios": ["S1"], "selftest": False,
                                        "native_duts": [{"class": "DUTBlock", "source": str(source)}], "status": "PASS"}}},
-            "manifest": {"artifacts": [{"kind": "native", "path": str(native),
+             "manifest": {"artifacts": [{"kind": "native", "path": str(native), "sha256": digest(native),
                                          "build": {"name": "DUTBlock", "build_id": "unit-only", "files": {str(source): "unit-only"}}},
-                                        {"kind": "functional", "path": str(coverage)}]}}
-    monkeypatch.setattr("toffee_ut.audit.current_run", lambda workspace, project: data)
+                                         {"kind": "functional", "path": str(coverage), "sha256": digest(coverage)}]}}
+    monkeypatch.setattr("toffee_ut.audit.current_run", lambda *args, **kwargs: data)
+    monkeypatch.setattr("toffee_ut.stage_audit.current_case_runs", lambda *_: [(data, data["cases"]["cases"])])
+    monkeypatch.setattr("toffee_ut.checkers.current_case_runs", lambda *_: [(data, data["cases"]["cases"])])
     return data
 
 

@@ -1,6 +1,7 @@
 """Replay physical synthetic traces through WaveInfo and evidence gates; no DUT is built."""
 
 from copy import deepcopy
+import os
 from pathlib import Path
 import sys
 
@@ -11,7 +12,7 @@ from toffee_ut.audit import audit_project, read_spec, summarize
 from toffee_ut.case_pack import export_case
 from toffee_ut.paths import digest, source_identity, write_json
 from toffee_ut.runner import _signature, current_run, run_tests
-from toffee_ut.waveform import WaveArgs, WaveInfo, inspect_waveform, validate_waveform_evidence
+from toffee_ut.waveform import WaveArgs, WaveInfo, inspect_waveform, validate_waveform_evidence, waveform_revision
 from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.util.config import Config
 
@@ -131,10 +132,12 @@ def test_export_design_case_verifies_original_and_preserves_existing_pack(projec
     args = dict(action='export_case', report=relative, markdown=markdown)
     for protected in ('ut_project/docs/bugs/open', 'ut_project/results/case-reviews',
                       'ut_project/docs/bugs/open/*/original.log'):
-        denied = UTProject(**kwargs, cfg=Config({'write_dirs': ['ut_project'], 'un_write_dirs': [protected]}))
+        denied = UTProject(**kwargs, cfg=Config({'runtime_options': {}, 'write_dirs': ['ut_project'],
+                                               'un_write_dirs': [protected]}))
         assert not denied.invoke(args)['ok'] and not report.parent.exists()
         assert not (root / 'results/case-reviews').exists()
-    tool = UTProject(**kwargs, cfg=Config({'write_dirs':['ut_project/docs/bugs/open', 'ut_project/results/case-reviews']}))
+    tool = UTProject(**kwargs, cfg=Config({'runtime_options': {},
+                                         'write_dirs':['ut_project/docs/bugs/open', 'ut_project/results/case-reviews']}))
     for link in ('../other/original.log', '%2e%2e/waveform.vcd', 'unshipped.log'):
         bad = {**args, 'markdown': case_markdown(reader_report + f'\n\n[无关材料]({link})', issue)}
         result = tool.invoke(bad)
@@ -238,7 +241,7 @@ def test_unreadable_wave_cannot_produce_a_sample(project, checked_evidence, atta
     """A matching file identity alone cannot turn empty or malformed bytes into observations."""
     node = next(iter(checked_evidence["cases"]["cases"]))
     sample = attach_wave(node, trace=trace)
-    monkeypatch.setattr("toffee_ut.waveform.current_run", lambda *args: checked_evidence)
+    monkeypatch.setattr("toffee_ut.waveform.current_run", lambda *args, **kwargs: checked_evidence)
     tool = WaveInfo(workspace=str(project), project="ut_project", dut="Block", cfg=Config({"write_dirs": []}))
     result = tool._run(test_case_name=node, signal_groups=sample["signal_groups"], begin_time=4, end_time=6)
     assert not result["ok"] and result["next_action"] and "timeline" not in result
@@ -262,7 +265,7 @@ b0000 #
 b0011 #
 #20
 ''')
-    monkeypatch.setattr("toffee_ut.waveform.current_run", lambda *args: checked_evidence)
+    monkeypatch.setattr("toffee_ut.waveform.current_run", lambda *args, **kwargs: checked_evidence)
     tool = WaveInfo(workspace=str(project), project="ut_project", dut="Block", cfg=Config({"write_dirs": []}))
     catalog = tool.invoke({"test_case_name": node})
     assert (catalog["begin_time"], catalog["end_time"]) == (7, 20)
@@ -350,8 +353,67 @@ def test_catalog_rejects_wrong_dut_and_modified_run_signature(project, waveform_
     assert not tool.invoke(query)["ok"]
 
 
-@pytest.mark.parametrize("workers", [1, 2])
-def test_capture_hook_records_paths_without_advancing_a_dut(project, workers):
+def test_waveinfo_verifies_only_selected_recording_and_reuses_time_bounds(project, waveform_input, monkeypatch):
+    """Catalog and sample queries share verification while strict replay still reads originals."""
+    from toffee_ut import paths, waveform
+
+    checked, sample = waveform_input
+    root = project / "ut_project"
+    selected = root / sample["waveform"]
+    other, = (root / path for path in checked["record"]["waveforms"] if path != sample["waveform"])
+    other.write_text("Modified recording belonging to another case")
+    coverage = Path(checked["manifest"]["artifacts"][0]["path"])
+    assert current_run(project, "ut_project")["record"]["signature"] == checked["record"]["signature"]
+    coverage.write_text("Modified coverage does not affect a waveform query")
+    hashed, scanned = [], []
+    time_bounds = waveform._time_bounds
+
+    def track_hash(path):
+        """Record full-content reads through the real hash implementation."""
+        hashed.append(Path(path))
+        return digest(path)
+
+    def track_bounds(path, file_format):
+        """Record complete time-bound scans independently of catalog generation."""
+        scanned.append(path)
+        return time_bounds(path, file_format)
+
+    monkeypatch.setattr(paths, "digest", track_hash)
+    monkeypatch.setattr(waveform, "_time_bounds", track_bounds)
+    tool = WaveInfo(workspace=str(project), project="ut_project", dut="Block", cfg=Config({}))
+    catalog = tool.invoke({"test_case_name": sample["nodeid"]})
+    assert catalog["ok"], catalog
+    assert hashed.count(selected) == 1 and scanned == [selected]
+    assert other not in hashed and coverage not in hashed
+    hashed.clear()
+    args = {"test_case_name": sample["nodeid"], "signal_groups": sample["signal_groups"],
+            "begin_time": 5, "end_time": 6}
+    window = tool.invoke(args)
+    assert window["ok"] and window["timeline"][0]["values"] == sample["values"], window
+    assert not hashed and scanned == [selected]
+
+    decode = waveform._decode
+
+    def edit_while_reading(*args, **kwargs):
+        """Change the recording after consulting the verified warm revision."""
+        result = decode(*args, **kwargs)
+        before = selected.stat()
+        selected.write_bytes(selected.read_bytes().replace(b"#20", b"#21"))
+        os.utime(selected, ns=(before.st_atime_ns, before.st_mtime_ns))
+        return result
+
+    with monkeypatch.context() as during_decode:
+        during_decode.setattr(waveform, "_decode", edit_while_reading)
+        concurrent_edit = tool.invoke(args)
+        assert not concurrent_edit["ok"] and "changed during analysis" in concurrent_edit["error"]
+    rejected = tool.invoke(args)
+    assert not rejected["ok"] and "changed" in rejected["error"], rejected
+    with pytest.raises(ValueError, match="changed"):
+        validate_waveform_evidence(project, "ut_project", "Block", checked, [sample["nodeid"]], [sample])
+
+
+@pytest.mark.parametrize("workers,scope", [(1, "function"), (2, "function"), (1, "session")])
+def test_capture_hook_records_paths_without_advancing_a_dut(project, workers, scope, monkeypatch):
     """Serial/xdist adapter doubles test capture only, not native simulation correctness."""
     root = project / "ut_project"
     (root / "conftest.py").write_text('''import pytest
@@ -363,27 +425,46 @@ class CaptureDouble:
     def SetWaveform(self, path): self.path = path
     def Step(self, *args): raise AssertionError("Capture must not advance simulation")
     def Finish(self): Path(self.path).write_text("decoder-double-only")
-@pytest.fixture
-def native_dut(toffee_register_dut):
+@pytest.fixture(scope=SCOPE)
+def native_dut(request):
     dut = CaptureDouble()
-    toffee_register_dut(dut)
+    if request.scope == "function":
+        request.getfixturevalue("toffee_register_dut")(dut)
     yield dut
     dut.Finish()
-''')
+'''.replace('SCOPE', repr(scope)))
     (root / "testbenches/block/tests/test_contract.py").write_text('''import pytest
 @pytest.mark.scenario("S1")
 @pytest.mark.parametrize("value", [1, 2])
 def test_capture(native_dut, value):
     assert value in (1, 2)
 ''')
+    from toffee_ut import paths as path_helpers
+
+    hashed = []
+    def record_digest(path):
+        """Count actual content hashing done by the UT host."""
+        hashed.append(Path(path))
+        return digest(path)
+
+    monkeypatch.setattr(path_helpers, "digest", record_digest)
     result = run_tests(project, "Block", workers=workers)
     assert result["ok"], result
     checked = current_run(project, "ut_project")
     paths = [wave["path"] for case in checked["cases"]["cases"].values() for wave in case["waveforms"]]
+    assert all(path.suffix not in {".fst", ".log", ".xml", ".html"} for path in hashed)
+    if scope == "session":
+        assert not paths and checked["cases"]["counts"] == {"PASS": 2}
+        assert all("shared a DUT instance" in case["waveform_errors"][0] for case in checked["cases"]["cases"].values())
+        return
     assert len(paths) == len(set(paths)) == 2
     assert all((root / path).read_text() == "decoder-double-only" for path in paths)
+    assert all(isinstance(revision, list) for revision in checked["record"]["waveforms"].values())
+    assert set(checked["record"]["files"]) == {"cases.json", "manifest.json"}
     (root / paths[0]).unlink()
     assert current_run(project, "ut_project")["record"]["signature"] == checked["record"]["signature"]
     (root / paths[0]).write_text("changed")
-    with pytest.raises(ValueError, match="artifact"):
-        current_run(project, "ut_project")
+    assert current_run(project, "ut_project")["record"]["signature"] == checked["record"]["signature"]
+    with pytest.raises(ValueError, match="Waveform changed"):
+        waveform_revision(root, checked["record"], paths[0])
+    assert waveform_revision(root, checked["record"], paths[1])[0] == root / paths[1]

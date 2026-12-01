@@ -5,6 +5,8 @@
 
 在 `review`、`fix` 或 UT 的后续阶段，先调用 `ReviewUTCase(action="list")` 查看本次要处理的 CASE。所有后续调用都用返回的完整 `nodeid`。不用自己建目录或调用 CLI。
 
+沿用原报告目录的 `BUG-<编号>-CASE-<编号>-<描述>`，在 `report.md` 同目录使用 `reproduce.md` 或 `fix.md`。标题使用 `list` 返回的 `reproduce_title` 或 `fix_title`，标题前后各留一行空行。录入前可把草稿交给 `ReviewUTCase(action="check_format", document="reproduce" 或 "fix", nodeid=..., markdown=...)`，由工具返回应使用的路径和标题。录入、发布以及阶段验收仍会检查实际记录。
+
 1. **原版复核**：已验收的复现直接复用。其余调用 `reproduce` 用原 DUT、原测试、原种子复跑。查看本例原诊断和复跑结果，按模板用 `record_reproduction` 提交 Markdown。`refs` 从返回的 `review_root` 起算，如 `baseline/ut_project/...`；`replay_run` 由工具填写。调用 `publish_reproduction` 交付，不建 `fix.md`。
 2. **授权试修**：只处理已核验的 RTL 复现。调用 `prepare_fix` 取得 `candidate_directory` 和 `editable_rtl`；先读相关候选，再用 `edit_rtl` 指定 `source`、唯一的 `old` 与 `new`。用 `fix` 按原配方重编并复验原用例。编译并复验完成后，用 `record_fix` 提交本例预期和未测范围；工具附实际 diff，不手抄。缺构建记录或运行没完成时保留实际诊断，不填写已复验。
 3. **发布**：`publish` 验收试修，也可只发布复核。记录追加到 `list` 中 `report.md` 所在目录。仅复现新增 `reproduce.md`、`reproduce.log`；试修验收后追加 `fix.md`、`fix.log` 和 `candidate.diff`。只链接本例交付文件，不链接临时副本或其他 CASE。原版报告、波形、运行文件不改；流程 YAML 不交付。不同的已有记录不能覆盖。
@@ -15,6 +17,8 @@
 
 已有独立复核工作区时，`handoff/` 保存 UT 初判，`baseline/` 是原版的复现副本。使用 `ReviewCase` 和文件工具，按 CurrentTips 处理所选用例。下方的正文和字段与任务内复核共用。
 
+在原报告旁保存记录后，用 `ReviewCase(action="check_format", nodeid=..., document="reproduce" 或 "fix")` 检查。两个标题分别为 `# <BUG 编号>-<CASE 编号> <模块> 问题复核记录` 和 `# <BUG 编号>-<CASE 编号> <模块> 修复验证记录`，编号与原报告目录一致，无需带目录中的描述。格式检查只读文件，可在等待仿真结果时使用。
+
 ## 《问题复核记录》：每个 CASE 目录的 `reproduce.md`
 
 用旧 DUT 重跑原用例后，链接 `report.md`，只补这次查清的事。两个 run 都是 FAIL，并不一定是同一个错误：要比对哪笔事务、哪个采样沿、哪个字段先错。先核对输入是否合法、模型是否按规范算预期、监视器是否在正确的沿采样，再判断问题出在哪里。用到原报告的波形时注明来自哪次运行；这次只查了日志，就写日志，不写“本次波形显示”。
@@ -23,7 +27,7 @@
 
 ````markdown
 
-# Queue 问题复核记录
+# BUG-001-CASE-001 Queue 问题复核记录
 
 **BUG-001-CASE-001** · [原缺陷报告](report.md)
 
@@ -53,7 +57,7 @@ cases:
 
 ````markdown
 
-# <BUG 编号>-<CASE 编号> <模块> 修复验证记录
+# BUG-001-CASE-001 Queue 修复验证记录
 
 **改了哪里：** <文件、行号；原来怎么算，现在怎么算。受管流程会附实际编译的 diff。>
 

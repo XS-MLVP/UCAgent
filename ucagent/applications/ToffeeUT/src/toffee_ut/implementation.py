@@ -3,10 +3,12 @@
 import ast
 from configparser import ConfigParser, Error as ConfigError
 from fnmatch import fnmatchcase
+from functools import lru_cache
 from pathlib import Path
+import re
 import shlex
 
-from .paths import local_path
+from .paths import file_revision, local_path
 
 
 def collection_patterns(project=None):
@@ -33,6 +35,49 @@ def collect_test_files(project, locations):
         elif path.suffix == ".py":
             files.add(path)
     return sorted(files)
+
+
+@lru_cache(maxsize=2048)
+def _python_references(path, revision):
+    """Keep module names and literal references, including imports in test bodies."""
+    text = path.read_text(encoding="utf-8")
+    if file_revision(path) != revision:
+        raise ValueError(f"Dependency source changed while reading: {path}")
+    words = frozenset(re.findall(r"\b\w+\b", text))
+    dynamic = not words.isdisjoint({"__import__", "import_module", "run_module", "run_path", "exec", "eval",
+                                    "iter_modules", "walk_packages", "pytest_generate_tests",
+                                    "pytest_collect_file", "pytest_pycollect_makeitem", "pytest_collection_modifyitems"})
+    return words, dynamic
+
+
+def case_input_changes(root, workspace, previous, current, test_files):
+    """Return changed test files and their dependants, or None for a shared change."""
+    changed = {name for name in previous.keys() | current.keys() if previous.get(name) != current.get(name)}
+    if not changed:
+        return set()
+    if not changed <= test_files or any(root / name != (root / name).resolve() for name in changed):
+        return None
+    references = {}
+    for name in current:
+        if not name.endswith(".py"):
+            continue
+        external = name.startswith("workspace:")
+        path = local_path(workspace if external else root, name.removeprefix("workspace:"))
+        words, dynamic = _python_references(path, file_revision(path))
+        # Generated DUT wrappers are bound separately by the native build identity.
+        if dynamic and not Path(name).is_relative_to("dut"):
+            return None
+        references[name] = words
+    # An imported test module can be a helper for another test or for a shared fixture.
+    # Match module names conservatively even when they occur in a string or a comment.
+    while True:
+        modules = {Path(name).stem for name in changed}
+        affected = {name for name, words in references.items() if name not in changed and not words.isdisjoint(modules)}
+        if not affected:
+            return changed
+        if not affected <= test_files:
+            return None
+        changed.update(affected)
 
 
 def _final_assignment(body, name, *, owner=None):

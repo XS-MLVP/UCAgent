@@ -36,11 +36,16 @@ def test_inspection_routes_real_inputs_not_empty_skeleton(tmp_path):
     assert inspect_inputs(tmp_path, "Block")["document_mode"] == "derive"
     scaffold(tmp_path, "Block")
     assert inspect_inputs(tmp_path, "Block")["document_mode"] == "derive"
+    root = tmp_path / "ut_project"
+    design = root / "docs/spec/design/Block.md"
+    design.write_text("# Maintained design specification\n")
+    assert inspect_inputs(tmp_path, "Block")["documents"] == {}
     (tmp_path / "Block_Doc").mkdir()
     (tmp_path / "Block_Doc/interface.md").write_text("Independent contract\n")
+    (tmp_path / "Block_Doc/derived.md").symlink_to(design)
     found = inspect_inputs(tmp_path, "Block")
     assert found["document_mode"] == "provided"
-    assert "Block_Doc/interface.md" in found["documents"]
+    assert set(found["documents"]) == {"Block_Doc/interface.md"}
     assert inspect_inputs(tmp_path, "Block", mode="derive")["document_mode"] == "derive"
 
 

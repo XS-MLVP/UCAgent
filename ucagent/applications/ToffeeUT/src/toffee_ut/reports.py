@@ -107,13 +107,18 @@ def render_summary(data):
     native = data["native_coverage"]
     lines.extend(["", f"Functional coverage target met: {_text(data['functional_coverage']['covered'])}. "
                   f"Native coverage required: {_text(native['required'])}; review state: {_text(native['review']['state'])}.",
-                  "", "| Native metric | Collection | Hit / found | Zero points | Coverage |", "|---|---|---:|---:|---:|"])
+                   "", "| Native metric | Collection | Hit / found | Zero points | Raw | Effective | Justified | Optional gaps | Target |",
+                   "|---|---|---:|---:|---:|---:|---:|---:|---|"])
     for metric in ("line", "branch", "toggle"):
         row = native[metric]
-        hit, found, percent = row.get("hit"), row.get("found"), row["coverage"]
-        zero = found - hit if found is not None and hit is not None else None
-        lines.append(f"| {metric} | {_text(row['state'])} | {_text(hit)} / {_text(found)} | {_text(zero)} | "
-                     + (f"{percent:.2f}%" if percent is not None else "—") + " |")
+        policy = native["targets"][metric]
+        raw, effective = row["coverage"], policy["effective_coverage"]
+        threshold = policy["threshold"]
+        goal = "—" if threshold is None else f"{threshold:g}% ({_text(policy['state'])})"
+        lines.append("| " + " | ".join((metric, _text(row["state"]), f"{row['hit']} / {row['found']}",
+                     str(row["found"] - row["hit"]), f"{raw:.2f}%" if raw is not None else "—",
+                     f"{effective:.2f}%" if effective is not None else "—", str(policy["justified_points"]),
+                     str(policy["optional_points"]), goal)) + " |")
     artifacts = dict.fromkeys([*data["coverage_artifacts"], *native.get("artifacts", [])])
     if artifacts:
         lines.extend(["", "Coverage artifacts: " + "; ".join(report_link(data, path) for path in artifacts)])

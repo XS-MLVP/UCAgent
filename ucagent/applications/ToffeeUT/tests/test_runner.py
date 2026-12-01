@@ -6,7 +6,10 @@ from pathlib import Path
 import pytest
 
 from toffee_ut.audit import delivery_data
-from toffee_ut.runner import current_run, run_tests, runtime_info, validate_run
+from toffee_ut.run_state import read_run_state
+from toffee_ut.runner import current_case_runs, current_run, run_tests, runtime_info, validate_run
+from toffee_ut.tools import UTProject
+from ucagent.util.config import Config
 
 
 @pytest.mark.parametrize("workers", [1, 2])
@@ -90,12 +93,14 @@ def test_partial_selection_and_source_edits_cannot_reuse_full_green(project):
 
 
 @pytest.mark.parametrize("failure", ["no_tests", "collection", "runtime"])
-def test_failed_launch_invalidates_old_current_pointer(project, monkeypatch, failure):
-    """An actual failed run invalidates latest; rejected preflight leaves it intact."""
-    assert run_tests(project, "Block")["ok"]
-    latest = project / 'ut_project/results/latest.json'
-    before = latest.read_bytes()
+def test_failed_launch_preserves_full_and_reports_attempt(project, monkeypatch, failure):
+    """A failed attempt retains full history and any existing delta for other cases."""
+    full = run_tests(project, "Block")
+    assert full["ok"]
     test = project / "ut_project/testbenches/block/tests/test_contract.py"
+    node = test.relative_to(project / "ut_project").as_posix() + "::test_value"
+    assert run_tests(project, "Block", targets=[node])["ok"]
+    before = read_run_state(project, "ut_project", "Block")
     if failure == "no_tests":
         result = run_tests(project, "Block", keyword="does_not_exist")
         assert not result["ok"]
@@ -110,9 +115,105 @@ def test_failed_launch_invalidates_old_current_pointer(project, monkeypatch, fai
         monkeypatch.setattr("toffee_ut.runner.runtime_info", unavailable)
         with pytest.raises(ValueError):
             run_tests(project, "Block")
-        assert latest.read_bytes() == before
+        assert read_run_state(project, "ut_project", "Block") == before
         return
-    assert not latest.exists()
+    state = read_run_state(project, "ut_project", "Block")
+    assert state["full"] == before["full"] and state["delta"] == before["delta"]
+    assert state["latest"]["status"] == "RUN_INCOMPLETE"
+    with pytest.raises(ValueError, match="RUN_INCOMPLETE"):
+        current_run(project, "ut_project")
+
+
+def test_delta_keeps_failures_per_case_until_a_full_run_covers_them(project):
+    """Per-node updates survive separate calls and leave the published full counts intact."""
+    root = project / "ut_project"
+    test = root / "testbenches/block/tests/test_contract.py"
+    test.write_text('''def test_a(request):
+    assert not any('::test_a' in arg for arg in request.config.invocation_params.args)
+
+def test_b():
+    assert int('2') == 2
+''')
+    a, b = (test.relative_to(root).as_posix() + f"::test_{name}" for name in ("a", "b"))
+    first = run_tests(project, "Block")
+    full_receipt = root / first["run"] / "receipt.json"
+    original = full_receipt.read_bytes()
+    assert run_tests(project, "Block", targets=[a])["tests"] == {"FAIL": 1}
+    assert run_tests(project, "Block", targets=[b])["tests"] == {"PASS": 1}
+    tool = UTProject(workspace=str(project), project="ut_project", dut="Block", cfg=Config({"runtime_options": {}}))
+    runs = tool.invoke({"action": "runs"})
+    assert runs["full_run"] == first["run"]
+    assert {row["nodeid"]: row["result"] for row in runs["delta"]} == {a: "FAIL", b: "PASS"}
+    assert delivery_data(project, "Block", "ut_project")["tests"] == {"PASS": 2}
+    assert {node: case["status"] for _, cases in current_case_runs(project, "ut_project", "Block")
+            for node, case in cases.items()} == {a: "FAIL", b: "PASS"}
+    assert not run_tests(project, "Block", targets=[a], cancelled=lambda: True)["ok"]
+    runs = tool.invoke({"action": "runs"})
+    assert {row["nodeid"]: row["status"] for row in runs["delta"]} == {a: "complete", b: "complete"}
+    assert [(row["nodeid"], row["status"]) for row in runs["case_attempts"]] == [(a, "CANCELLED")]
+    selected = current_run(project, "ut_project", "Block", nodeid=a)
+    assert selected["cases"]["cases"][a]["status"] == "FAIL"
+    assert selected["case_attempt"]["status"] == "CANCELLED"
+    assert current_run(project, "ut_project", "Block", nodeid=b)["cases"]["counts"] == {"PASS": 1}
+    assert full_receipt.read_bytes() == original
+    review = root / "docs/reviews/pinned.md"
+    review.parent.mkdir(exist_ok=True)
+    review.write_text(f'Coverage evidence from {first["run"]}.\n')
+    assert not run_tests(project, "Block", cancelled=lambda: True)["ok"]
+    assert tool.invoke({"action": "runs"})["delta"] == runs["delta"]
+    final = run_tests(project, "Block")
+    assert final["full_run"] == final["run"] != first["run"] and final["delta_count"] == 0
+    assert all(not (root / row["run"]).exists() for row in runs["delta"] + runs["case_attempts"])
+    assert full_receipt.read_bytes() == original
+    review.unlink()
+    assert run_tests(project, "Block")["ok"]
+    assert not full_receipt.parent.exists() and not (root / final["run"]).exists()
+
+
+def test_full_publish_retains_delta_completed_after_it_started(project, monkeypatch):
+    """A late delta is preserved even when a full run publishes after it."""
+    from toffee_ut import runner
+
+    node = "testbenches/block/tests/test_contract.py::test_value"
+    execute = runner.execute
+    def interleave(command, *args):
+        """Complete another invocation after the full run has reserved its order."""
+        if node not in command:
+            assert run_tests(project, "Block", targets=[node])["ok"]
+        return execute(command, *args)
+
+    monkeypatch.setattr(runner, "execute", interleave)
+    full = run_tests(project, "Block")
+    state = read_run_state(project, "ut_project", "Block")
+    assert full["ok"] and state["full"]["run"] == full["run"]
+    assert state["delta"][node]["result"] == "PASS" and state["delta"][node]["run"] != full["run"]
+    assert (project / "ut_project" / state["delta"][node]["run"] / "receipt.json").is_file()
+
+
+def test_case_reuse_tracks_shared_dependencies_and_later_edits(project):
+    """A change in one test file invalidates that file and its known consumers."""
+    root = project / "ut_project"
+    tests = root / "testbenches/block/tests"
+    tests.joinpath("test_local.py").write_text('def test_independent():\n    assert int("1") == 1\n')
+    dependency = tests / "test_dependency.py"
+    dependency.write_text('VALUE = 1\n\ndef test_dependency():\n    assert VALUE > 0\n')
+    tests.joinpath("test_consumer.py").write_text('''from test_dependency import VALUE
+def test_consumer():
+    assert VALUE > 0
+''')
+    full = run_tests(project, "Block")
+    assert full["ok"] and full["tests"] == {"PASS": 4}, full
+    dependency.write_text(dependency.read_text().replace("VALUE = 1", "VALUE = 2"))
+    nodes = {node for _, rows in current_case_runs(project, "ut_project", "Block") for node in rows}
+    assert {node.partition("::")[2] for node in nodes} == {"test_value", "test_independent"}
+    changed = dependency.relative_to(root).as_posix() + "::test_dependency"
+    attempt = run_tests(project, "Block", targets=[changed], cancelled=lambda: True)
+    assert attempt["error_code"] == "CANCELLED", attempt
+    with pytest.raises(ValueError, match="CANCELLED"):
+        current_run(project, "ut_project", "Block", nodeid=changed)
+    with (root / "conftest.py").open("a") as stream:
+        stream.write("\n# Shared fixture definition changed\n")
+    assert not list(current_case_runs(project, "ut_project", "Block"))
 
 
 def test_raw_artifact_and_receipt_changes_are_rejected(project):
@@ -188,7 +289,7 @@ def test_sources_modified_during_execution_cannot_commit_current_evidence(projec
                     '    p.write_text(p.read_text() + "\\n# changed during execution\\n")\n    assert True\n')
     result = run_tests(project, "Block")
     assert not result["ok"] and "Sources changed during" in result["error"]
-    assert not (project / "ut_project/results/latest.json").exists()
+    assert read_run_state(project, "ut_project", "Block")["full"] is None
 
 
 @pytest.mark.parametrize("workers", [1, 2])
@@ -227,4 +328,5 @@ def test_run_timeout_keeps_logs_but_no_current_receipt(project):
     result = run_tests(project, "Block", timeout=1)
     assert not result["ok"] and result["error_code"] == "TIMEOUT"
     assert (project / "ut_project" / result["run"] / "stdout.log").exists()
-    assert not (project / "ut_project/results/latest.json").exists()
+    assert not (project / "ut_project" / result["run"] / "_workers").exists()
+    assert read_run_state(project, "ut_project", "Block")["full"] is None

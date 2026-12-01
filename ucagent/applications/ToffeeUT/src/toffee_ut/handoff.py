@@ -8,9 +8,10 @@ import yaml
 
 from .audit import read_spec
 from .checkers import ToffeeUTChecker
-from .paths import digest, local_path
+from .coverage import configured_thresholds, coverage_data
+from .paths import file_revision, local_path, review_source
 from .runner import RunSourceStale, archived_run, current_run
-from .stage_checks.line_coverage import check_signed
+from .stage_checks.line_coverage import check_review
 
 
 def _text(row, field):
@@ -38,17 +39,23 @@ def _archived_full(workspace, project, dut):
     return None
 
 
-def _read_tasks(workspace, path, dut, run, review_hash, gap_groups, *, native_review):
+def _read_tasks(workspace, path, dut, run, gaps, *, native_review):
+    """Match each handoff claim to an exact current gap, independent of document order."""
     table = read_spec(path, "handoff_inventory", dut)
-    if type(table.get("schema_version")) is not int or table["schema_version"] != 1:
-        raise ValueError("Inventory needs schema_version: 1")
+    if type(table.get("schema_version")) is not int or table["schema_version"] != 2:
+        raise ValueError("Inventory needs schema_version: 2 and exact native_gaps selectors")
+    if set(table) - {"kind", "dut", "schema_version", "run", "scope_review", "items"}:
+        raise ValueError("Inventory uses kind, dut, schema_version, run, scope_review and items")
     if table.get("run") != run:
         raise ValueError(f"Inventory run must exactly match the signed project-relative value: {run}")
-    if table.get("native_review_sha256") != review_hash:
-        raise ValueError("Inventory does not match the current native review")
     _text(table, "scope_review")
     if not isinstance(table.get("items"), list):
         raise ValueError("Inventory needs an explicit items list")
+    selector_fields = {"metric", "build", "source", "line", "point", "group"}
+    current_gaps = {
+        json.dumps({key: value for key, value in gap.items() if key in selector_fields and value is not None}, sort_keys=True)
+        for gap in gaps
+    }
     tasks, claimed = {}, set()
     for row in table["items"]:
         if not isinstance(row, dict):
@@ -58,37 +65,31 @@ def _read_tasks(workspace, path, dut, run, review_hash, gap_groups, *, native_re
             raise ValueError(f"Duplicate or invalid StageWork id: {item_id}")
         if state not in {"ready", "stalled", "external", "done"}:
             raise ValueError(f"{item_id}: invalid state")
-        source = _text(row, "source")
-        evidence = local_path(workspace, source.split("#", 1)[0])
-        if evidence.resolve() == path.resolve() or _text(row, "sha256") != digest(evidence):
-            raise ValueError(f"{item_id}: evidence source changed or cites the inventory itself")
+        required = ("owner", "missing_input", "impact") if state == "external" else (
+            ("result",) if state == "done" else ("next_action",))
+        if set(row) - {"id", "state", "source", "observation", "native_gaps", *required}:
+            raise ValueError(f"{item_id}: use only the fields for {state} in Guide_Doc/ut-coverage.md")
+        evidence = review_source(workspace, path, _text(row, "source"))
         _text(row, "observation")
-        if state == "external":
-            for field in ("owner", "missing_input", "impact"):
-                _text(row, field)
-        elif state == "done":
-            _text(row, "result")
-        else:
-            _text(row, "next_action")
-        # Index spans refer to gap dispositions in the exact hashed native review,
-        # not RTL line numbers. A completed follow-up cannot dispose of a live gap.
-        spans = row.get("native_gaps", [])
-        if not isinstance(spans, list) or (state == "done" and spans):
-            raise ValueError(f"{item_id}: invalid native gap spans")
-        if state == "external" and spans and native_review is not None and evidence.samefile(native_review):
-            raise ValueError(f"{item_id}: 不能用缺口编号所依据的同一份原生覆盖审阅证明外部依赖；"
+        for field in required:
+            _text(row, field)
+        selectors = row.get("native_gaps", [])
+        if not isinstance(selectors, list) or (state == "done" and selectors):
+            raise ValueError(f"{item_id}: native_gaps must contain current gap selectors; done items cannot claim gaps")
+        if state == "external" and selectors and native_review is not None and evidence.samefile(native_review):
+            raise ValueError(f"{item_id}: 不能用同一份原生覆盖审阅证明外部依赖；"
                              "请提供独立证据，或把可继续处理的缺口留在验证侧")
-        for span in spans:
-            if (not isinstance(span, list) or len(span) != 2
-                    or any(type(value) is not int for value in span)
-                    or not 1 <= span[0] <= span[1] <= gap_groups):
-                raise ValueError(f"{item_id}: invalid native gap span")
-            numbers = range(span[0], span[1] + 1)
-            if not claimed.isdisjoint(numbers):
-                raise ValueError(f"{item_id}: overlapping native gap spans")
-            claimed.update(numbers)
+        for selector in selectors:
+            if not isinstance(selector, dict):
+                raise ValueError(f"{item_id}: native_gaps needs exact selector objects")
+            identity = json.dumps(selector, sort_keys=True)
+            if identity not in current_gaps:
+                raise ValueError(f"{item_id}: selector is not an exact current gap: {str(selector)[:200]}")
+            if identity in claimed:
+                raise ValueError(f"{item_id}: the same native gap is assigned more than once")
+            claimed.add(identity)
         tasks[item_id] = row
-    return tasks, gap_groups - len(claimed)
+    return tasks, len(current_gaps - claimed)
 
 
 class ToffeeUTHandoff:
@@ -112,7 +113,7 @@ class ToffeeUTHandoff:
         workspace = Path(checker.workspace).resolve()
         dut, project = checker.dut, checker.project
         try:
-            checked = current_run(workspace, project)
+            checked = current_run(workspace, project, dut, full=True)
         except (FileNotFoundError, RunSourceStale):
             checked = None
         except (ValueError, KeyError, TypeError, OSError) as error:
@@ -123,40 +124,39 @@ class ToffeeUTHandoff:
         if checked is None or not checked["record"]["full_selection"]:
             reusable = _archived_full(workspace, project, dut)
             if reusable:
-                return (f"当前 latest 不是有效全量，但已有验证过且输入未变的全量 {reusable}。"
-                        f"用 CoverageInfo(run={reusable!r}) 复用其原生覆盖，单独核对最近定向或中断。"
-                        "不改 latest、不改签、不原样重跑、不把定向当作全量；正式阶段门禁不变。")
+                return (f"找到输入仍一致的全量归档 {reusable}。"
+                        f"用 CoverageInfo(run={reusable!r}) 查看这轮覆盖，并核对全量回执的登记状态。")
             return ("没有找到与当前输入匹配的签名全量。先查运行日志和输入变化；"
                     "确有必要且能执行时再用 RunToffee，不把未完成运行改列为缺设计输入。")
         run = checked["record"]["run"]
         review = None
-        review_hash = None
-        gap_groups = 0
+        gaps = []
         if native:
             review = local_path(workspace, (Path(project) / f"docs/reviews/{dut}-stage-evidence.md").as_posix())
             try:
-                review_hash = digest(review)
-            except FileNotFoundError:
-                pass
-            result = check_signed(workspace, dut, project, checked)
+                revision = file_revision(review) if review.is_file() else None
+                coverage = coverage_data(workspace, project, dut, checked,
+                                         thresholds=configured_thresholds(native.cfg))
+            except (ValueError, KeyError, TypeError, OSError) as error:
+                return f"{run} 的原生覆盖工件无法读取（{str(error)[:200]}）；先用 CoverageInfo 核对原件。"
+            result = check_review(run, coverage["review"], targets=coverage["targets"])
             kind = result.get("issue_kind")
             if not result["ok"] and kind != "coverage_gaps":
                 return (f"{run} 原生覆盖复核：{kind}。{result.get('location', '')} "
                         f"{result['next_action']} 先处理验证侧证据，不为审阅重跑。")
-            if digest(review) != review_hash:
-                return f"{run} 的覆盖审阅在核对期间变化；先对当前审阅重新核对，不交接。"
-            gap_groups = result.get("observed", {}).get("gap_groups", 0)
+            gaps = coverage["review"]["gaps"]
 
         relative = (Path(project) / f"docs/reviews/{dut}-handoff-inventory.md").as_posix()
         path = local_path(workspace, relative)
         try:
-            tasks, unassigned = _read_tasks(workspace, path, dut, run, review_hash, gap_groups,
-                                            native_review=review)
-        except (ValueError, OSError, yaml.YAMLError) as error:
+            tasks, unassigned = _read_tasks(workspace, path, dut, run, gaps, native_review=review)
+            if review is not None and file_revision(review) != revision:
+                return f"{run} 的覆盖审阅在核对期间变化；先对当前审阅重新核对，不交接。"
+        except (ValueError, TypeError, OSError, yaml.YAMLError) as error:
             reason = "未登记" if isinstance(error, FileNotFoundError) and error.filename == str(path) else str(error)[:300]
             return (f"{run} 的交接证据待核对（{reason}）：查当前报告、缺口清单和设施首错，"
                     f"在 {relative} 按 Guide_Doc/ut-coverage.md 分开登记。使用 Markdown 的单个 ```yaml 代码块，"
-                    f"其中 kind: handoff_inventory；不要写成裸 YAML。不把 {gap_groups} 组缺口一概交人或重跑。")
+                    f"其中 kind: handoff_inventory；不要写成裸 YAML。不把 {len(gaps)} 组缺口一概交人或重跑。")
 
         view = work.view(manager.stages, index)
         states = {}

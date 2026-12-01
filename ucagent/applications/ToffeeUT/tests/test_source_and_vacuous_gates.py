@@ -80,8 +80,6 @@ def test_signed_fixture_registration_cannot_credit_vacuous_pass(project, checked
     test.write_text('import pytest\n@pytest.mark.scenario("S1")\ndef test_value():\n    ' + body + '\n')
     for case in checked_evidence["cases"]["cases"].values():
         case["roles"] = ["api"]
-    monkeypatch.setattr("toffee_ut.stage_audit.current_run", lambda *args: checked_evidence)
-    monkeypatch.setattr("toffee_ut.checkers.current_run", lambda *args: checked_evidence)
     checker = ToffeeUTBatchChecker("case_batch", dut="Block")
     checker.set_workspace(str(project))
     assert checker._current_items() == (["S1"], [])

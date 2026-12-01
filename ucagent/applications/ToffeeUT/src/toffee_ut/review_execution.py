@@ -19,9 +19,10 @@ from uuid import uuid4
 from .build import _input_snapshot, build_dut
 from .build_receipts import package_files, validate_package_receipts
 from .layout import project_layout
-from .paths import digest, local_path, source_identity, write_json
+from .paths import cached_digest, local_path, source_identity, write_json
 from .review_intake import load_review
 from .runner import _signature, archived_run, run_tests
+from .sources import record_source_documents, source_record_path
 
 
 def _direct(root, name):
@@ -52,11 +53,18 @@ def _inputs(work, plan, *, side):
     rtl = plan['rtl_inputs']
     project = Path(plan['project'])
     results = project / 'results'
+    source_record, _ = source_record_path(work, plan['dut'], plan['project'])
     for name, sha in rtl.items():
         if expected.get(name) != sha or Path(name).suffix not in {'.sv', '.v', '.svh', '.vh'}:
             raise ValueError(f'Editable RTL is not an original signed build input: {name}')
     seen = {}
     for directory, folders, names in os.walk(work):
+        relative_dir = Path(directory).relative_to(work)
+        if side != 'candidate' and relative_dir.is_relative_to(results):
+            run_path = relative_dir.relative_to(results).parts
+            if len(run_path) >= 2 and run_path[1] in {'.pytest-tmp', '.pytest_cache'}:
+                folders.clear()
+                continue
         for entry in [*folders, *names]:
             path = Path(directory) / entry
             st = path.lstat()
@@ -74,10 +82,11 @@ def _inputs(work, plan, *, side):
                 raise ValueError(f'Unsafe link or special file in review inputs: {path}')
             if name not in expected:
                 if side != 'candidate' and (Path(name).is_relative_to(results) or name == '.ucagent/toffee_ut.key'
-                                             or Path(name).is_relative_to(project / '.pytest_cache')):
+                                              or path == source_record
+                                              or Path(name).is_relative_to(project / '.pytest_cache')):
                     continue
                 raise ValueError(f'Unexpected review input: {name}')
-            sha = seen[name] = digest(path)
+            sha = seen[name] = cached_digest(path)
             if sha != expected[name] and (baseline or name not in rtl):
                 raise ValueError(f'Original review input changed: {name}')
     missing = expected.keys() - seen.keys()
@@ -126,6 +135,9 @@ def _candidate(root, plan):
 def _worker(request, response, stop, parent):
     """Run pytest with an isolated import environment; cancel its process group on parent loss."""
     options = json.loads(Path(request).read_bytes())
+    independent_sources = options.pop('independent_sources')
+    if independent_sources:
+        record_source_documents(options['workspace'], options['dut'], options['project'], independent_sources)
     result = run_tests(**options, python_paths=[options['workspace']],
                        cancelled=lambda: Path(stop).exists() or os.getppid() != parent)
     write_json(response, result)
@@ -151,6 +163,7 @@ def _run(work, plan, attempt, expected, timeout, cancelled, progress):
     request, response, stop = (attempt / n for n in ('request.json', 'response.json', 'cancelled'))
     write_json(request, {'workspace': str(work), 'project': project, 'dut': plan['dut'], 'targets': list(plan['nodes']),
                          'expected_sources': expected, 'seed': plan['seed'], 'timeout': timeout,
+                         'independent_sources': plan.get('independent_sources', {}),
                          'line_coverage_required': plan['line_coverage_required']})
     env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
     env.update(PYTHONNOUSERSITE='1', PYTHONDONTWRITEBYTECODE='1', PYTHONPYCACHEPREFIX=str(attempt / 'pycache'))
@@ -192,7 +205,7 @@ def _build_evidence(work, plan, closure):
     path = _direct(layout['root'], ref['path'])
     receipt = json.loads(path.read_bytes())
     if ({k: v for k, v in receipt['options'].items() if k != 'export_name'} != plan['recipe']
-            or any(receipt[k] != v for k, v in closure.items()) or digest(path) != ref['sha256']):
+            or any(receipt[k] != v for k, v in closure.items()) or cached_digest(path) != ref['sha256']):
         raise ValueError('Rebuilt native package differs from the candidate inputs or original recipe')
     return ref
 
@@ -357,7 +370,7 @@ def execute_review(workspace, action, *, timeout=1200, cancelled=lambda: False, 
                 target = local_path(work, path)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(_direct(root / 'candidate', path), target)
-                if digest(target) != sha:
+                if cached_digest(target) != sha:
                     raise ValueError(f'Candidate input changed during staging: {path}')
             if _closure(work, plan) != closure:
                 raise ValueError('Staged inputs differ from the candidate build closure')

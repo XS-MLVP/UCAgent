@@ -30,7 +30,7 @@
 | DUT 功能理解 | 有来源的要求、已登记 DUT 环境、接口/位宽/时序缺口 |
 | 功能规格分析 | `behavior_groups`、`checkpoints`、原始文档物理行映射与规格复核记录 |
 | 规格细化 | 验证规格中完整的类别 × 结果域矩阵与场景处置 |
-| 静态 Bug 分析 | `Guide_Doc/ut-static-review.md` 的每份 RTL 来源哈希及候选 |
+| 静态 Bug 分析 | `Guide_Doc/ut-static-review.md` 的逐文件 RTL 分析及候选 |
 | DUT 创建与 fixture | 真实 DUT 包、根 fixture、注册与生命周期；不认纯 Python 替身为 RTL |
 | 覆盖组、覆盖点与批量检查 | 按 `Guide_Doc/ut-coverage.md` 建有语义的 bin 和观察路径 |
 | 环境及子阶段 | Bundle、唯一驱动、监视器、env 和有区分性的独立自检；Mock/人工审核依任务启用 |
@@ -92,9 +92,9 @@ checkpoints:
 
 已有非空输入文档时，在 `docs/spec/verification/<DUT>-line-map.md` 中按实际盘点路径
 记录每条非空物理行；映射可指检查点 ID 或 `IGNORE` 并说明理由。一次区间不超过 100
-物理行，内容变化后更新哈希与行号。没有输入文档时不制造行映射证据，仍须核对设计依据。
+物理行。内容变化时按实际原文重审相应文件的映射与行号。没有输入文档时核对设计依据即可。
 
-完整行映射示例（哈希仅说明格式；使用本次文件的真实 SHA-256）：
+完整行映射示例使用本轮盘点的来源路径和实际行号。
 
 ````markdown
 
@@ -109,7 +109,6 @@ kind: line_map
 dut: Queue
 sources:
   - path: inputs/queue-interface.md
-    sha256: <source-current-sha256>
     lines:
       - start: 1
         end: 1
@@ -123,17 +122,17 @@ sources:
 
 先完成逐行映射，再在规格复核子阶段对照原文、功能要求和检查点，检查引用的含义是否一致、
 一段原文里的独立要求是否都已纳入检查方案。修正后同步受影响的引用，在阶段日志记录核对范围、
-修正和未确认项。逐行脚本检查范围和哈希，不能代替内容复核；不要把整份规范一律标 IGNORE。
-机械清单、哈希和未映射行归工具，不用 Skill 代算。
+修正和未确认项。首次提交映射后调用 `Check`。如果它列出版本已变的来源，先按提示刷新盘点，
+读取并复核对应文件，修正受影响行，再调用 `Check(stage_args={"reviewed_sources":["inputs/queue-interface.md"]})`。
+只提交已复核的路径。同样的行号仍适用时，可以保留该条映射。
 
 ## 主观复核的来源
 
-人工审阅的环境、代码覆盖、约束随机和最终复核写到既有工程
-`docs/reviews/<DUT>-stage-evidence.md`，不写 PASS 计数。每项引用真实工作区内
-文件的当前 SHA-256。检查器核对引用、字节及同轮执行产物；文字不能代替真实运行。
+环境、补充测试、覆盖、随机和最终复核写到既有工程
+`docs/reviews/<DUT>-stage-evidence.md`。`source` 引用实际的工作区文件，可带 `#章节`。
+引用以当轮签名运行、具体用例及覆盖计数为依据，记录观察与下一步。
 
-以下是完整工件示例，哈希/观察内容是格式说明，必须换成当前实际文件的事实。只添加
-本任务真正执行的阶段条目，未执行的阶段不可事后伪造。
+完整示例中的路径、运行与观察应使用本任务实际完成的复核内容。
 
 ````markdown
 
@@ -151,7 +150,6 @@ reviews:
     run: results/<actual-run-id>
     observation: 当前 native 报告的零命中路径已逐项归因
     source: ut_project/docs/spec/verification/Queue.md
-    sha256: <source-current-sha256>
     next_action: 补充合法激励并重跑 DUT；若合同排除则记录依据
     uncovered:
       - source: inputs/queue.sv
@@ -170,14 +168,17 @@ reviews:
 
 同一条目可记录 `env_spec_review`、`env_review`、`line_coverage`、`random`、`review`。
 人工复核阶段默认跳过，只有明确启用才需真实人工反馈；不得仅写评语即声称人工已批准。
-`refine_tests` 还需写本轮 signed run 的 `run`、逐场景断言与完成性复核的 `observation`；
-`review` 也需要当前 `run`。
+`refine_tests`、`line_coverage` 和综合 `review` 使用当前签名运行的 `run`。`refine_tests` 的
+`observation` 记录逐场景断言与完成义务的复核结果。随机阶段按当前运行中的实际节点核对。
 
 随机阶段的 `random` 条目对每个已声明场景增加 `strategies`；`not-applicable` 需
 `reason`，`tested` 需当前运行中带 `@pytest.mark.random` 的真实 DUT `nodeid`，且
 原生 fixture 的已声明 seed 与请求值一致。声明值仍不能独自证明 native argv 生效。
+随机和原生覆盖一起收尾时，先定向运行随机场景，`random` 条目省略 `run`，由当前 `nodeid`
+的适用运行对账；合批全量发布后复核实际节点和 seed。
 原生覆盖阶段的 `line_coverage` 条目增加 `uncovered` 数组：本轮 LCOV 每个零计数
-`SF:`/`DA:` 仍逐物理行记录 `source`、`line`、`status: gap/justified` 与独立 `reason`。
+`SF:`/`DA:` 仍逐物理行记录 `source`、`line`、`status` 与独立 `reason`。`optional` 只能按
+`Guide_Doc/ut-coverage.md` 的项目依据及阈值处置，必验零点用 `gap`。
 全部已采集 branch/toggle 零点也需处置，可用精确 `metric/point`，或显式
 `metric/source/line/group: {scope: source-line}` 组。先用
 `CoverageInfo(metric="toggle", view="groups")` 的分页目录取得真实零点数及 selector，

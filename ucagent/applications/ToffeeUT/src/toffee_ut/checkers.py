@@ -2,16 +2,18 @@
 
 import ast
 import json
-from pathlib import Path
+
+import yaml
 
 from ucagent import BatchTask, Checker
 
 from .audit import audit_project, read_spec
+from .coverage import configured_thresholds
 from .layout import project_layout
 from .implementation import collect_test_files, non_verifying_tests
-from .paths import digest, local_path
-from .runner import current_run
-from .stage_audit import RESTORED_PHASES
+from .runner import current_case_runs
+from .source_review import source_review
+from .stage_audit import RESTORED_PHASES, requires_random_review
 
 
 class ToffeeUTChecker(Checker):
@@ -30,9 +32,11 @@ class ToffeeUTChecker(Checker):
 
         result = audit_project(self.workspace, self.dut, self.project, self.phase,
                                 line_coverage_required=self.cfg.get_value("runtime_options.ut_line_coverage", True)
-                                if self.cfg is not None else None,
-                                build_options=registered_build_options(self.cfg)
-                                if self.cfg is not None and self.phase == "wrapper" else None)
+                                 if self.cfg is not None else None,
+                                 thresholds=configured_thresholds(self.cfg),
+                                 random_required=self.phase in {"review", "final"} and requires_random_review(self.cfg),
+                                 build_options=registered_build_options(self.cfg)
+                                if self.cfg is not None and self.phase in {"wrapper", "final"} else None)
         return result["ok"], result
 
 
@@ -49,12 +53,14 @@ class ToffeeUTBatchChecker(Checker):
         self.phase, self.project, self.dut, self.cfg = phase, project, dut, cfg
         self.batch_size = batch_size
         self.batch_task = BatchTask(phase, self)
+        if phase in {"line_map", "static"}:
+            self.accepted_stage_args = ("reviewed_sources",)
 
     def on_init(self):
         """Derive initial work from current source and discard checkpoint-only progress."""
         try:
             source, generated = self._current_items()
-        except (OSError, ValueError, KeyError, TypeError, SyntaxError):
+        except (OSError, ValueError, KeyError, TypeError, SyntaxError, yaml.YAMLError):
             source, generated = [], []
         self.batch_task.source_task_list = source
         self.batch_task.gen_task_list = generated
@@ -64,58 +70,22 @@ class ToffeeUTBatchChecker(Checker):
         self.batch_task.update_current_tbd()
         return super().on_init()
 
+    def _review_items(self, layout, **options):
+        """Validate source review rows with current checkpoint IDs for a line map."""
+        checkpoints = set()
+        if self.phase == "line_map":
+            design = read_spec(layout["root"] / layout["design_spec"], "design", self.dut)
+            checkpoints = {row["id"] for row in design.get("checkpoints", [])}
+        return source_review(self.workspace, layout, self.dut, self.phase, checkpoints=checkpoints, **options)
+
     def _current_items(self):
         """Compute unique source identities and independently verified completed items."""
         layout = project_layout(self.workspace, self.dut, self.project)
         root = layout["root"]
         from .paths import verification_sources
         if self.phase in {"static", "line_map"}:
-            inventory = json.loads((root / "results/input_inventory.json").read_text())
-            field = "rtl" if self.phase == "static" else "documents"
-            source = sorted(inventory[field])
-            if self.phase == "line_map" and source and any(Path(name).suffix.lower() not in {".md", ".txt", ".rst"} for name in source):
-                raise ValueError("Line mapping needs physical text lines; convert PDF sources to text and refresh the input inventory")
-            location = (root / f"docs/reviews/{self.dut}-static-review.md" if self.phase == "static"
-                        else root / f"docs/spec/verification/{self.dut}-line-map.md")
-            try:
-                document = read_spec(location, "static_review" if self.phase == "static" else "line_map", self.dut)
-            except FileNotFoundError:
-                return source, []
-            generated = []
-            checkpoints = set()
-            if self.phase == "line_map":
-                design = read_spec(root / layout["design_spec"], "design", self.dut)
-                checkpoints = {row["id"] for row in design.get("checkpoints", [])}
-            for row in document.get("sources", []):
-                if not isinstance(row, dict) or row.get("path") not in inventory[field]:
-                    continue
-                name = row["path"]
-                path = local_path(self.workspace, name)
-                if digest(path) != inventory[field][name]:
-                    raise ValueError(f"Input changed: {name}; call UTProject(action='inspect') to refresh the inventory before continuing")
-                if row.get("sha256") != digest(path):
-                    continue
-                if self.phase == "static":
-                    valid = isinstance(row.get("review"), str) and bool(row["review"].strip())
-                else:
-                    text = path.read_text().splitlines()
-                    spans, valid = set(), isinstance(row.get("lines"), list)
-                    for item in row.get("lines", []):
-                        if not isinstance(item, dict) or type(item.get("start")) is not int or type(item.get("end")) is not int:
-                            valid = False
-                            break
-                        first, last = item["start"], item["end"]
-                        if not 1 <= first <= last <= len(text) or last - first >= 100 or set(range(first, last + 1)) & spans:
-                            valid = False
-                            break
-                        if item.get("checkpoint") not in checkpoints and not (item.get("checkpoint") == "IGNORE" and isinstance(item.get("reason"), str) and item["reason"].strip()):
-                            valid = False
-                            break
-                        spans.update(range(first, last + 1))
-                    valid = valid and all(not value.strip() or index in spans for index, value in enumerate(text, 1))
-                if valid:
-                    generated.append(name)
-            return source, sorted(set(generated))
+            review = self._review_items(layout)
+            return review["paths"], sorted(review["completed"])
         if self.phase == "coverage_checks":
             design = read_spec(root / layout["design_spec"], "design", self.dut)
             source = sorted({row["id"] for row in design.get("checkpoints", [])})
@@ -128,18 +98,14 @@ class ToffeeUTBatchChecker(Checker):
         if self.phase == "mock_batch":
             source = sorted(path.stem for path in verification_sources(root, layout['bench'])
                             if "tests" not in path.relative_to(root).parts and "mock" in path.stem)
-            try:
-                cases = current_run(self.workspace, self.project)["cases"]["cases"]
-            except FileNotFoundError:
-                return source, []
+            cases = {node: case for _, batch in current_case_runs(self.workspace, self.project, self.dut)
+                     for node, case in batch.items()}
             return source, [name for name in source if any(name in node and case["status"] == "PASS"
                 and case["selftest"] and "mockcheck" in case.get("roles", []) for node, case in cases.items())]
         specification = read_spec(root / layout["verification_spec"], "verification", self.dut)
         source = sorted(row["id"] for row in specification.get("scenarios", []) if row.get("status") == "active")
-        try:
-            cases = current_run(self.workspace, self.project)["cases"]["cases"]
-        except FileNotFoundError:
-            return source, []
+        cases = {node: case for _, batch in current_case_runs(self.workspace, self.project, self.dut)
+                 for node, case in batch.items()}
         empty_tests = {(path.relative_to(root).as_posix(), name)
                        for path in collect_test_files(root, layout["tests"])
                        for name in non_verifying_tests(path, project=root)}
@@ -149,10 +115,16 @@ class ToffeeUTBatchChecker(Checker):
             and case["native_duts"] and case["status"] in {"PASS", "FAIL", "UNCERTAIN"}
             for case in cases.values())]
 
-    def do_check(self, is_complete=False, **kwargs):
+    def do_check(self, is_complete=False, reviewed_sources=None, **kwargs):
         """Reconcile each batch with live files; enforce the full phase gate after all items."""
         try:
-            source, generated = self._current_items()
+            review = None
+            if self.phase in {"line_map", "static"} and self.batch_task.checkpoint_error is None:
+                layout = project_layout(self.workspace, self.dut, self.project)
+                review = self._review_items(layout, record=True, reviewed_sources=reviewed_sources)
+                source, generated = review["paths"], sorted(review["completed"])
+            else:
+                source, generated = self._current_items()
             if not source and self.phase == "line_map":
                 return False, {"error_code": "UT_LINE_MAP_NO_DOCUMENTS",
                                "error": "There are no input documents to map; do not claim line mapping was performed.",
@@ -167,15 +139,33 @@ class ToffeeUTBatchChecker(Checker):
             notes = []
             self.batch_task.sync_source_task(source, notes, "Batch source changed")
             self.batch_task.sync_gen_task(generated, notes, "Batch evidence changed")
+            if review is not None:
+                self.batch_task.cmp_task_list = [name for name in self.batch_task.cmp_task_list if name in generated]
             passed, result = self.batch_task.do_complete(
                 notes, is_complete, "current design, inventory or scenario IDs",
                 "verified line mappings, coverage points or signed test cases",
                 " Read Guide_Doc/ut-stages.md and handle the next reported batch.")
             if not passed:
+                if review is not None and isinstance(result, dict):
+                    current = self.batch_task.tbd_task_list
+                    stale = sorted(set(current) & set(review["stale"]))
+                    issues = {name: review["issues"][name] for name in current if name in review["issues"]}
+                    if stale or issues:
+                        action = "Correct the listed source entries using Guide_Doc/ut-stages.md and retry Check."
+                        if stale:
+                            submission = json.dumps({"reviewed_sources": stale}, ensure_ascii=False)
+                            action = ("Read the changed sources and correct the listed review entries. "
+                                      f"Then confirm the sources you reviewed with Check(stage_args={submission}).")
+                        result["diagnostic"] = {
+                            "error_code": "UT_SOURCE_REVIEW_PENDING",
+                            "error": "The current batch has changed source versions or incomplete entries.",
+                            "observed": {"changed_sources": stale, "invalid_entries": issues},
+                            "next_action": action,
+                        }
                 return passed, result
             final = audit_project(self.workspace, self.dut, self.project, self.phase)
             return final["ok"], final
-        except (OSError, ValueError, KeyError, TypeError, SyntaxError) as error:
+        except (OSError, ValueError, KeyError, TypeError, SyntaxError, yaml.YAMLError) as error:
             return False, {"error_code": "UT_BATCH_EVIDENCE_INVALID",
                            "error": str(error)[:2000], "artifact": self.phase,
                            "next_action": "Repair the current source or signed run and recheck this batch using Guide_Doc/ut-stages.md."}

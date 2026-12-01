@@ -6,8 +6,12 @@ import json
 import pytest
 
 from toffee_ut.audit import audit_project, delivery_data, read_spec, summarize
+from toffee_ut.build import build_dut
+from toffee_ut.checkers import ToffeeUTBatchChecker, ToffeeUTChecker
 from toffee_ut.paths import digest, source_identity, write_json
 from toffee_ut.project import inspect_inputs
+from toffee_ut.tools import UTProject
+from ucagent.util.config import Config
 
 
 @pytest.fixture
@@ -18,8 +22,10 @@ def synthetic_report_evidence(project, contract_writer, monkeypatch):
         project, "Block", documents=[], rtl_dirs=["inputs/Block.sv"], mode="derive"))
     contract_writer(root / "docs/reviews/Block-static-review.md", {
         "kind": "static_review", "dut": "Block", "candidates": [],
-        "sources": [{"path": "inputs/Block.sv", "sha256": digest(project / "inputs/Block.sv"),
-                     "review": "Inventory-only synthetic fixture; no hardware analysis performed"}]})
+        "sources": [{"path": "inputs/Block.sv",
+                      "review": "Inventory-only synthetic fixture; no hardware analysis performed"}]})
+    passed, feedback = ToffeeUTBatchChecker("static", dut="Block").set_workspace(str(project)).do_check()
+    assert passed, feedback
     source = root / "dut/Block/__init__.py"
     source.parent.mkdir(parents=True)
     source.write_text('"""Text identity fixture, never imported as a DUT."""\n')
@@ -36,15 +42,15 @@ def synthetic_report_evidence(project, contract_writer, monkeypatch):
                        "seed": 17, "signature": "unsigned-synthetic-projection-input", "line_coverage_required": False,
                        "runtime": {"python": "/synthetic/python", "toffee_version": "synthetic"},
                        "selection": {"targets": ["testbenches/block/tests"], "keyword": "", "markers": ""},
-                       "returncode": 0, "source_after": source_identity(root, project)},
+                       "returncode": 0, "source_after": source_identity(root, project), "files": {}},
             "cases": {"cases": {node: case}},
-            "manifest": {"artifacts": [{"kind": "native", "path": str(native), "build": {
+            "manifest": {"artifacts": [{"kind": "native", "path": str(native), "sha256": digest(native), "build": {
                 "name": "DUTBlock", "build_id": "synthetic-build", "files": {str(source): digest(source)}}}]}}
     # No functional coverage is invented: delivery stays INCOMPLETE in this fixture.
     for name, content in (("cases.json", data["cases"]), ("manifest.json", data["manifest"]),
                           ("receipt.json", data["record"])):
         write_json(root / "results/report-fixture" / name, content)
-    monkeypatch.setattr("toffee_ut.audit.current_run", lambda workspace, project: data)
+    monkeypatch.setattr("toffee_ut.audit.current_run", lambda *args, **kwargs: data)
     return data
 
 
@@ -212,6 +218,47 @@ def test_final_requires_the_complete_current_machine_report(project, synthetic_r
     assert not result["ok"] and "delivery-summary.json" in result["error"] and "summary" in result["error"]
     summarize(project, "Block", "ut_project")
     assert audit_project(project, "Block", phase="final")["ok"]
+
+
+def test_final_rechecks_registered_build_after_the_package_changes(project, synthetic_report_evidence, monkeypatch):
+    """A fresh run projection must not grant build credit to a replaced package."""
+    root = project / "ut_project"
+    package = root / "dut/Block"
+    package.rename(project / "previous-package-fixture")
+    library = package / "libUTBlock.so"
+    monkeypatch.setattr("toffee_ut.build.shutil.which", lambda name: "/controlled/picker")
+
+    def execute(*args):
+        """Produce byte-identity fixtures only; no native library is compiled or loaded."""
+        package.mkdir()
+        (package / "__init__.py").write_text("class DUTBlock:\n    pass\n")
+        library.write_bytes(b"\x7fELF original fixture")
+        return 0, ""
+
+    monkeypatch.setattr("toffee_ut.build.execute", execute)
+    recipe = {"source_file": "inputs/Block.sv"}
+    assert build_dut(project, "Block", "ut_project", **recipe)["ok"]
+    cfg = Config({"runtime_options": {"ut_native_build_recipe": recipe, "ut_line_coverage": False}})
+    checker = ToffeeUTChecker("final", dut="Block", cfg=cfg)
+    checker.set_workspace(str(project))
+    tool = UTProject(workspace=str(project), project="ut_project", dut="Block", cfg=cfg)
+    data = synthetic_report_evidence
+    data["manifest"]["artifacts"][0]["build"]["files"][str(package / "__init__.py")] = digest(package / "__init__.py")
+    data["record"]["source_after"] = source_identity(root, project)
+    summarize(project, "Block", "ut_project")
+    passed, result = checker.do_check()
+    assert passed, result
+    assert tool.invoke({"action": "audit", "phase": "final"})["ok"]
+
+    library.write_bytes(b"\x7fELF replacement fixture")
+    data["record"]["source_after"] = source_identity(root, project)
+    summarize(project, "Block", "ut_project")
+    assert audit_project(project, "Block", phase="final")["ok"]  # Without a registered recipe.
+    passed, result = checker.do_check()
+    assert not passed and result["error_code"] == "UT_FINAL_BUILD_MISMATCH", result
+    assert result["artifact"] == "ut_project/dut/Block"
+    assert "No current native build evidence" in result["error"]
+    assert tool.invoke({"action": "audit", "phase": "final"}) == result
 
 
 def test_summary_binds_phases_and_multiple_case_reports_without_changing_verdicts(project, synthetic_report_evidence, audit_case_writer):

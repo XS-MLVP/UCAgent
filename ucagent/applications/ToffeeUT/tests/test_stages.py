@@ -47,18 +47,53 @@ def test_original_design_gates_are_separate_and_fingerprint_current_sources(proj
     root = prepare_design(project, contract_writer)
     for phase in ("groups", "points", "checkpoints", "refine"):
         assert audit_project(project, "Block", phase=phase)["ok"], phase
+    design = root / "docs/spec/design/Block.md"
+    inventory["documents"][design.relative_to(project).as_posix()] = digest(design)
+    write_json(root / "results/input_inventory.json", inventory)
     assert not audit_project(project, "Block", phase="line_map")["ok"]
     input_file = project / "inputs/interface.md"
     contract_writer(root / "docs/spec/verification/Block-line-map.md", {
         "kind": "line_map", "dut": "Block",
-        "sources": [{"path": "inputs/interface.md", "sha256": digest(input_file),
+        "sources": [{"path": "inputs/interface.md",
                      "lines": [{"start": 1, "end": len(input_file.read_text().splitlines()),
                                 "checkpoint": "C1"}]}]})
+    assert not audit_project(project, "Block", phase="line_map")["ok"]
+    checker = ToffeeUTBatchChecker("line_map", dut="Block")
+    checker.set_workspace(str(project))
+    assert checker.do_check()[0]
     assert audit_project(project, "Block", phase="line_map")["ok"]
+    assert checker._current_items() == (["inputs/interface.md"], ["inputs/interface.md"])
     input_file.write_text(input_file.read_text() + "New requirement not mapped\n")
     result = audit_project(project, "Block", phase="line_map")
     assert not result["ok"] and "unchanged independent source" in result["error"]
     assert "inputs/interface.md" in result["error"]
+
+
+def test_line_mapping_requires_rechecking_the_changed_input_only(project, contract_writer):
+    """Updating the inventory cannot silently bind an old mapping to a changed input."""
+    root = prepare_design(project, contract_writer)
+    extra = project / "inputs/addendum.md"
+    extra.write_text("Additional supporting details\n")
+    files = ["inputs/interface.md", "inputs/addendum.md"]
+    inventory = root / "results/input_inventory.json"
+    write_json(inventory, inspect_inputs(project, "Block", documents=files, rtl_dirs=["inputs/Block.sv"]))
+    path = root / "docs/spec/verification/Block-line-map.md"
+    entry = {"kind": "line_map", "dut": "Block", "sources": [{"path": name, "lines": [{"start": 1,
+        "end": len((project / name).read_text().splitlines()), "checkpoint": "C1"}]} for name in files]}
+    contract_writer(path, entry)
+    checker = ToffeeUTBatchChecker("line_map", dut="Block").set_workspace(str(project))
+    assert checker.do_check()[0]
+    extra.write_text("Additional supporting details\nA new independently mapped detail\n")
+    write_json(inventory, inspect_inputs(project, "Block"))
+    assert not audit_project(project, "Block", phase="line_map")["ok"]
+    passed, result = checker.do_check()
+    assert not passed and result["diagnostic"]["observed"]["changed_sources"] == [files[1]]
+    passed, result = checker.do_check(reviewed_sources=[files[1]])
+    assert not passed and "lines remain unmapped: [2]" in str(result)
+    entry["sources"][1]["lines"][0]["end"] = 2
+    contract_writer(path, entry)
+    assert checker.do_check(reviewed_sources=[files[1]])[0]
+    assert audit_project(project, "Block", phase="line_map")["ok"]
 
 
 def test_static_review_requires_every_real_rtl_file_and_candidate_disposition(project, contract_writer):
@@ -69,11 +104,12 @@ def test_static_review_requires_every_real_rtl_file_and_candidate_disposition(pr
     path = root / "docs/reviews/Block-static-review.md"
     contract_writer(path, {"kind": "static_review", "dut": "Block", "sources": [], "candidates": []})
     assert not audit_project(project, "Block", phase="static")["ok"]
-    source = project / "inputs/Block.sv"
     review = {"kind": "static_review", "dut": "Block",
-              "sources": [{"path": "inputs/Block.sv", "sha256": digest(source),
-                           "review": "No state transition in the controlled fixture"}], "candidates": []}
+              "sources": [{"path": "inputs/Block.sv",
+                            "review": "No state transition in the controlled fixture"}], "candidates": []}
     contract_writer(path, review)
+    checker = ToffeeUTBatchChecker("static", dut="Block").set_workspace(str(project))
+    assert checker.do_check()[0]
     assert audit_project(project, "Block", phase="static")["ok"]
     assert audit_project(project, "Block", phase="static_validation")["ok"]
     review["candidates"] = [{"id": "S1", "source": "inputs/Block.sv",
@@ -83,10 +119,10 @@ def test_static_review_requires_every_real_rtl_file_and_candidate_disposition(pr
     review["candidates"][0].update(status="unconfirmed", evidence="No RTL execution for this hypothesis")
     contract_writer(path, review)
     assert audit_project(project, "Block", phase="static_validation")["ok"]
-    review["sources"][0]["sha256"] = "0" * 64
+    review["sources"][0]["review"] = ""
     contract_writer(path, review)
-    assert "stale" in audit_project(project, "Block", phase="static")["error"]
-    review["sources"][0]["sha256"] = digest(source)
+    assert "describe the actual RTL review" in audit_project(project, "Block", phase="static")["error"]
+    review["sources"][0]["review"] = "No state transition in the controlled fixture"
     review["candidates"][0].update(status="rtl", evidence="This comment looks wrong")
     contract_writer(path, review)
     assert "WaveInfo" in audit_project(project, "Block", phase="static_validation")["error"]
@@ -170,23 +206,31 @@ def test_static_batch_tracks_each_source_without_trusting_old_progress(project, 
     write_json(root / "results/input_inventory.json", inspect_inputs(
         project, "Block", documents=[], rtl_dirs=["inputs/Block.sv", "inputs/Other.sv"], mode="derive"))
     review_path = root / "docs/reviews/Block-static-review.md"
-    row = {"path": "inputs/Block.sv", "sha256": digest(project / "inputs/Block.sv"),
+    row = {"path": "inputs/Block.sv",
            "review": "No state transition in first source; no actual DUT assertion"}
     review = {"kind": "static_review", "dut": "Block", "sources": [row], "candidates": []}
     contract_writer(review_path, review)
     checker = ToffeeUTBatchChecker(phase="static", project="ut_project", dut="Block", batch_size=1)
     checker.set_workspace(str(project))
-    initial, completed = checker._current_items()
-    assert len(initial) == 2 and completed == ["inputs/Block.sv"]
     passed, progress = checker.do_check(is_complete=True)
     assert not passed and "Other.sv" in str(progress)
-    review["sources"].append({"path": "inputs/Other.sv", "sha256": digest(second),
+    assert checker._current_items()[1] == ["inputs/Block.sv"]
+    review["sources"].append({"path": "inputs/Other.sv",
                               "review": "Inspected the second source independently"})
     contract_writer(review_path, review)
     assert checker.do_check(is_complete=True)[0]
     second.write_text(second.read_text() + "// Source changed after review.\n")
     result = checker.do_check(is_complete=True)
     assert not result[0] and "UTProject(action='inspect')" in str(result)
+    write_json(root / "results/input_inventory.json", inspect_inputs(project, "Block"))
+    resumed = ToffeeUTBatchChecker("static", dut="Block", batch_size=1).set_workspace(str(project))
+    assert resumed._current_items()[1] == ["inputs/Block.sv"]
+    passed, result = resumed.do_check()
+    assert not passed and result["diagnostic"]["observed"]["changed_sources"] == ["inputs/Other.sv"]
+    assert not audit_project(project, "Block", phase="static_validation")["ok"]
+    assert not resumed.do_check(reviewed_sources=["inputs/Missing.sv"])[0]
+    assert resumed.do_check(reviewed_sources=["inputs/Other.sv"])[0]
+    assert audit_project(project, "Block", phase="static_validation")["ok"]
 
 
 @pytest.mark.parametrize("documents", [[], ["inputs/interface.md"]])
@@ -230,14 +274,12 @@ def test_no_document_cannot_pass_line_map_batch(project):
 def test_final_review_identifies_current_unclassified_tests(project, checked_evidence, contract_writer, monkeypatch):
     """The review gate names the current run and cases instead of a generic evidence error."""
     root = prepare_design(project, contract_writer)
-    source = project / "inputs/interface.md"
     run = checked_evidence["record"]["run"]
     contract_writer(root / "docs/reviews/Block-stage-evidence.md", {
         "kind": "stage_evidence", "dut": "Block", "reviews": {"review": {
-            "source": "inputs/interface.md", "sha256": digest(source), "run": run,
+             "source": "inputs/interface.md", "run": run,
             "observation": "One failure needs a case report", "next_action": "Review this run"}}})
     node = "testbenches/block/tests/test_contract.py::test_value"
-    monkeypatch.setattr("toffee_ut.stage_audit.current_run", lambda *args: checked_evidence)
     monkeypatch.setattr("toffee_ut.audit.delivery_data", lambda *args, **kwargs: {
         "run": run, "issue_problems": [], "problems": [], "unclassified_failures": [node]})
 
@@ -249,16 +291,14 @@ def test_final_review_identifies_current_unclassified_tests(project, checked_evi
 def test_native_line_gap_and_random_seed_require_exact_run_evidence(project, checked_evidence, contract_writer, monkeypatch):
     """A controlled receipt tests gate logic, not native hardware or waveform proof."""
     root = prepare_design(project, contract_writer)
-    monkeypatch.setattr("toffee_ut.stage_audit.current_run", lambda workspace, project: checked_evidence)
-    monkeypatch.setattr("toffee_ut.stage_checks.line_coverage.current_run", lambda workspace, project: checked_evidence)
-    source = project / "inputs/interface.md"
+    monkeypatch.setattr("toffee_ut.stage_checks.line_coverage.current_run", lambda *args, **kwargs: checked_evidence)
     review_file = root / "docs/reviews/Block-stage-evidence.md"
     lcov = root / "results/unit-audit-only/native/coverage.info"
     lcov.parent.mkdir(parents=True, exist_ok=True)
     lcov.write_text("SF:inputs/Block.sv\nDA:1,0\nDA:2,1\nend_of_record\n")
-    checked_evidence["manifest"]["artifacts"].append({"kind": "lcov", "path": str(lcov)})
+    checked_evidence["manifest"]["artifacts"].append({"kind": "lcov", "path": str(lcov), "sha256": digest(lcov)})
     review = {"kind": "stage_evidence", "dut": "Block", "reviews": {
-         "line_coverage": {"source": "inputs/interface.md", "sha256": digest(source),
+         "line_coverage": {"source": "inputs/interface.md",
                           "run": checked_evidence["record"]["run"],
                           "observation": "Line one is not reached in this fixture",
                           "next_action": "Determine whether the line is a legal DUT obligation",
@@ -276,7 +316,7 @@ def test_native_line_gap_and_random_seed_require_exact_run_evidence(project, che
     review["reviews"]["line_coverage"]["uncovered"][0].update(status="justified", reason="Independent fixture contract excludes this path")
     contract_writer(review_file, review)
     assert audit_project(project, "Block", phase="line_coverage")["ok"]
-    review["reviews"]["random"] = {"source": "inputs/interface.md", "sha256": digest(source),
+    review["reviews"]["random"] = {"source": "inputs/interface.md",
         "observation": "Random test may explore identities", "next_action": "Confirm native argv seed",
         "strategies": [{"scenario": "S1", "status": "tested",
                          "nodeid": "testbenches/block/tests/test_contract.py::test_value"}]}
@@ -286,5 +326,12 @@ def test_native_line_gap_and_random_seed_require_exact_run_evidence(project, che
     case["roles"] = ["random"]
     case["declared_native_seed"] = checked_evidence["record"]["seed"]
     assert audit_project(project, "Block", phase="random")["ok"]
+    review["reviews"]["review"] = {"source": "inputs/interface.md", "run": checked_evidence["record"]["run"],
+                                   "observation": "Combined random and coverage review", "next_action": "Publish the report"}
+    contract_writer(review_file, review)
+    result = audit_project(project, "Block", phase="review", random_required=True)
+    assert result["ok"], result
     case["declared_native_seed"] += 1
     assert not audit_project(project, "Block", phase="random")["ok"]
+    combined = audit_project(project, "Block", phase="review", random_required=True)
+    assert not combined["ok"] and "Recheck random strategies" in combined["error"]

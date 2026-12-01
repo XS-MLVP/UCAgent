@@ -8,7 +8,7 @@ import pytest
 
 from toffee_ut.audit import delivery_data, read_spec
 from toffee_ut.checkers import ToffeeUTChecker
-from toffee_ut.paths import digest, write_json
+from toffee_ut.paths import write_json
 from toffee_ut.runner import _signature
 from toffee_ut.waveform import validate_waveform_evidence as validate_production_waveform
 
@@ -23,17 +23,15 @@ def functional_evidence(project, checked_evidence, attach_wave, audit_case_write
     case["phases"]["call"]["outcome"] = "failed"
     checked["record"].update(full_selection=False, line_coverage_required=True)
     checked["manifest"]["artifacts"] = checked["manifest"]["artifacts"][:1]
-    monkeypatch.setattr("toffee_ut.stage_audit.current_run", lambda workspace, project: checked)
     issue_path = root / "docs/bugs/open/BUG-001-CASE-001-functional/report.md"
     issue = {"kind": "issue", "run": checked["record"]["run"], "nodeids": [node],
              "classification": "rtl", "requirement": "R1", "evidence": "Controlled call-phase mismatch",
              "next_action": "Keep the assertion and request a design fix",
              "waveform_evidence": [attach_wave(node)]}
     audit_case_writer(issue_path, issue)
-    source = project / "inputs/interface.md"
     review_path = root / "docs/reviews/Block-stage-evidence.md"
     contract_writer(review_path, {"kind": "stage_evidence", "dut": "Block", "reviews": {"random": {
-        "source": "inputs/interface.md", "sha256": digest(source), "observation": "Directed random mismatch",
+        "source": "inputs/interface.md", "observation": "Directed random mismatch",
         "next_action": "Preserve the failing result", "strategies": [
             {"scenario": "S1", "status": "tested", "nodeid": node}]}}})
 

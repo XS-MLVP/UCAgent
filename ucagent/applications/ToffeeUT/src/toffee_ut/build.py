@@ -7,7 +7,7 @@ import re
 import shutil
 from uuid import uuid4
 
-from .paths import digest, local_path, write_json
+from .paths import cached_digest, local_path, write_json
 from .layout import project_layout
 from .process import execute
 from .build_receipts import package_files, workspace_origin
@@ -78,7 +78,7 @@ def _input_snapshot(workspace, sources, include_dirs, cwd):
         if relative not in inputs:
             if not path.is_file():
                 raise ValueError(f"Build input is missing or not a regular file: {path}")
-            inputs[relative] = digest(path)
+            inputs[relative] = cached_digest(path)
             targets[relative] = path.resolve().relative_to(workspace).as_posix()
         if path not in parsed and path.suffix not in {".v", ".sv", ".vh", ".svh"}:
             continue
@@ -188,8 +188,6 @@ def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, 
     picker = shutil.which("picker")
     if picker is None:
         raise ValueError("Picker is unavailable; ask the operator to install the native toolchain")
-    tools = {"picker": picker, **{name: shutil.which(name) for name in ("verilator", "verilator_bin")}}
-    toolchain = {name: digest(path) for name, path in tools.items() if path and Path(path).is_file()}
     destination.parent.mkdir(parents=True, exist_ok=True)
     log = local_path(root, "results/build-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid4().hex[:8])
     log.mkdir(parents=True, exist_ok=False)
@@ -202,7 +200,7 @@ def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, 
     command = _picker_command(picker, source, recipe, destination, wave, options)
     receipt_command = _picker_command("picker", source, recipe, destination, wave, options,
                                       lambda path: path.relative_to(workspace).as_posix())
-    generated = {"inputs.f": digest(recipe)} if recipe is not None else {}
+    generated = {"inputs.f": cached_digest(recipe)} if recipe is not None else {}
     execution_error, input_error = "", ""
     returncode, interrupted = None, ""
     try:
@@ -224,7 +222,7 @@ def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, 
             changed_inputs.extend(name for name in before[kind].keys() | after[kind].keys()
                                   if before[kind].get(name) != after[kind].get(name))
         changed_inputs.extend((log / name).relative_to(workspace).as_posix()
-                              for name, identity in generated.items() if digest(log / name) != identity)
+                              for name, identity in generated.items() if cached_digest(log / name) != identity)
         changed_inputs = sorted(set(changed_inputs))
         changed = bool(changed_inputs)
     except (OSError, ValueError, RuntimeError) as error:
@@ -235,7 +233,7 @@ def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, 
     ok = (not interrupted and not changed and not execution_error and returncode == 0
           and (destination / "__init__.py").is_file())
     report = {"ok": ok, "path_format": "workspace-relative", "cwd": root.relative_to(workspace).as_posix(),
-               "workspace_origin": workspace_origin(workspace), "toolchain_sha256": toolchain,
+               "workspace_origin": workspace_origin(workspace),
                "command": receipt_command, "timeout": timeout, "returncode": returncode, "interrupted": interrupted,
               "source_changed": changed, **before, "options": options, "generated_inputs": generated,
               "changed_inputs": changed_inputs,

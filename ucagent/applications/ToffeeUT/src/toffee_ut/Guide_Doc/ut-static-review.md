@@ -3,7 +3,7 @@
 
 ## 当前阶段
 
-调用 `UTProject(action="inspect")` 确认本轮每份 RTL 的路径与哈希。逐文件阅读真实源，
+调用 `UTProject(action="inspect")` 确认本轮每份 RTL 的路径。逐文件阅读真实源，
 对照 `Guide_Doc/ut-contracts.md` 中的已确认合同、层级与合法输入，检查控制、位宽、
 状态与并发。疑点只是候选，不能由源码表象直接推断真实可达缺陷。
 
@@ -12,9 +12,11 @@ typed YAML；`sources` 一项一份已盘点 RTL，`candidates` 可以为空数�
 须有唯一 ID、已盘点的源码路径、真实物理行号和可证伪假设。动态复核逐项填状态、
 当前执行依据或缺少什么及下一实验；缺原生运行或独立判据保持 `unconfirmed`。
 
-## 完整工件示例
+提交逐文件分析后调用 `Check`。如果它提示某些来源版本已变，刷新盘点并重审列出的文件，
+更新受影响的分析或候选，再调用 `Check(stage_args={"reviewed_sources":["inputs/queue.sv"]})`。
+只提交本次已重审的路径。
 
-下列哈希只是格式占位，落地时替换为本次实际文件字节的 SHA-256；不要抄写示例的判断。
+## 完整工件示例
 
 ````markdown
 
@@ -29,7 +31,6 @@ kind: static_review
 dut: Queue
 sources:
   - path: inputs/queue.sv
-    sha256: <current-source-sha256>
     review: 已逐项检查复位、入队、出队和背压状态路径；候选见下方
 candidates:
   - id: S-RESET-1
