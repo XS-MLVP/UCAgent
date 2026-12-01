@@ -71,6 +71,8 @@ def main() -> int:
         )
     for relative in (
         "Guide_Doc/generation-guide.md",
+        "Guide_Doc/peripheral-example.md",
+        "Guide_Doc/counter-example.md",
         "Guide_Doc/generic-generation-guide.md",
         "Guide_Doc/xiangshan-input-guide.md",
         "Guide_Doc/source-review-guide.md",

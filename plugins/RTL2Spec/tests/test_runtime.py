@@ -9,7 +9,7 @@ import pytest
 from conftest import RTL, draft, complete_review
 from rtl2spec.checkers import RTL2SpecArtifactsChecker, RTL2SpecGenericArtifactsChecker
 from rtl2spec.evidence import read_json
-from rtl2spec.documents import METADATA_RE, artifact_paths
+from rtl2spec.documents import METADATA_RE, artifact_paths, template_version
 from rtl2spec.tools import RTL2SpecCommand
 from rtl2spec.validation import validate
 
@@ -250,7 +250,7 @@ def test_invalid_artifacts_fail_with_diagnostics(artifacts, target):
     elif target == "template":
         design.write_text(
             design.read_text().replace(
-                    "| 使用模板版本 | v6.0.0 |", "| 使用模板版本 | v2.0.0 |"
+                f"| 使用模板版本 | {template_version()} |", "| 使用模板版本 | v2.0.0 |"
             )
         )
     elif target == "empty":

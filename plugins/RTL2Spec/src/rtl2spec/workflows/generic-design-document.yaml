@@ -89,6 +89,8 @@ stage:
   desc: 编写设计文档和质量报告
   task:
   - 先读取本阶段参考文件；写作方法和完整例子见 Guide_Doc/generation-guide.md，固定结构见 Guide_Doc/chip_design_document_template_zh.md。
+  - 有软件寄存器、等待事务或配置门控时，按 Guide_Doc/peripheral-example.md 的适用部分写字段访问、逐拍结果、集成责任及操作步骤；不从示例推断 DUT 能力。
+  - 在附录 C 声明软件寄存器映射是否适用；有分次访问、计数边界时，参照 Guide_Doc/counter-example.md 核对快照、提交沿及定量算例。
   - 按模板生成 {OUT}/{DUT}_design_document_zh.md，删除模板说明和占位符；正文按 P-* 定义职责、激励、结果、时序、边界及配置行为。将 ports.md 表格填入附录 A，只补充逻辑分组和协议说明，不改变精确端口事实。
   - 按 Guide_Doc/generation-guide.md 的确定性验收规则填写七类行为字段、规范表和追溯关系；未知事实登记 OPEN-*，源位置使用有效行范围，签核状态与实际执行一致。
   - 逐个接口区分握手边界、资源占用和释放；明确旁路触发、配置锁存/实时属性、复位恢复及环境假设；Testplan、Coverage 和场景与 P-* 一致。等待/空选择覆盖按有效等待条件采样，不要求不存在的完成握手。
