@@ -61,7 +61,7 @@ def parse_launch_options(args) -> dict:
         args.override = _append_override(args.override, "agent_run.role", "super")
     elif agent_mode is not None:
         args.override = _append_override(args.override, "runtime_options.agent_mode", agent_mode)
-    discovery = get_config(args.config, discovery_overrides(args.override), args.workspace)
+    discovery = get_config(args.config, discovery_overrides(args.override), args.workspace, discovery=True)
     role = agent_role(discovery)
     application = getattr(args, "application", None)
     has_startup_workflow = bool(application or args.workflow)
@@ -122,8 +122,13 @@ def parse_launch_options(args) -> dict:
         child_no_embed_tools = args.no_embed_tools
         # Global's CLI backend needs its tools even when the first task comes later.
         from ucagent.core.backends import get_backend_class
-        backend_cfg = get_config(args.config, _append_override(args.override, "backend.key_name", args.backend)
-                                 if args.backend else args.override, args.workspace)
+        backend_overrides = [
+            {key: value for key, value in item.items() if key == "backend" or key.startswith("backend.")}
+            for item in args.override or ()
+        ]
+        if args.backend:
+            backend_overrides = _append_override(backend_overrides, "backend.key_name", args.backend)
+        backend_cfg = get_config(args.config, backend_overrides, args.workspace, discovery=True)
         backend_class = get_backend_class(backend_cfg)
         if not backend_class.capabilities.model_rounds:
             args.no_embed_tools = True

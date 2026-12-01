@@ -12,6 +12,7 @@ from ucagent.core.tools.global_agent import global_tools
 from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.runtime.agent_sessions import AgentSessions
 from ucagent.interfaces.server.super_launcher import SubprocessSuperLauncher
+from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
 
 class Entry:
     unavailable = None
@@ -268,6 +269,24 @@ def test_launcher_uses_exact_running_package_and_ephemeral_port(runtime):
     assert argv[1] == str(Path(ucagent.__file__).with_name("__main__.py"))
     assert "--mcp-server" not in argv and "--mcp-server-port" not in argv
     assert "agent_run.id=super-1" in argv
+
+
+def test_launcher_keeps_catalog_application_sources(runtime, monkeypatch):
+    """Forward installed IDs verbatim even when a same-named workspace path exists."""
+    (runtime.workspace / "installed").mkdir()
+    sources = {"installed": "installed", "local": str(runtime.root / "ucagent-plugin.toml")}
+    launcher = SubprocessSuperLauncher(runtime.settings, runtime.root, runtime.workspace,
+                                       config_applications=sources)
+    spec = SuperSpec(plugin_selector="p", agent_id="super-1", workflow_ref="p:produce",
+                     instruction="go", dut_name="dut")
+
+    def launch_process(_argv, *, env, **_kwargs):
+        assert json.loads(env[CONFIG_APPLICATION_SOURCES_ENV]) == sources
+        return SimpleNamespace(pid=1234)
+
+    monkeypatch.setattr(launcher, "_uses_external_tools", lambda *args: False)
+    monkeypatch.setattr("ucagent.interfaces.server.super_launcher.subprocess.Popen", launch_process)
+    launcher.start(spec, runtime.workspace, runtime.root / "receipt.json", "go")
 
 def test_global_inbox_serializes_and_stays_alive(runtime, tmp_path):
     from test_runtime_host import make_host

@@ -13,6 +13,7 @@ import time
 from ucagent.core.multi_agent.global_agent.session_contracts import (
     SuperProfile, PROTECTED_OVERRIDES, GlobalSettings, SuperSpec,
 )
+from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
 
 
 class SubprocessSuperLauncher:
@@ -20,13 +21,15 @@ class SubprocessSuperLauncher:
 
     def __init__(self, settings: GlobalSettings, session_root: str | Path,
                  source_workspace: str | Path, *, config_file: str | None = None,
-                 python_executable: str | None = None):
+                 python_executable: str | None = None, config_applications=None):
         """Retain only trusted policy and source locations; no Agent state is shared."""
         self.settings = settings
         self.session_root = Path(session_root).resolve()
         self.source_workspace = Path(source_workspace).resolve()
         self.config_file = str(Path(config_file).resolve()) if config_file and Path(config_file).is_file() else config_file
         self.python_executable = python_executable or sys.executable
+        # Catalog selectors are installed IDs or absolute local manifests.
+        self.config_applications = dict(config_applications or {})
         self._backend_traits: dict[tuple[str, bool, str | None, str | None], bool] = {}
 
     def _resolve_plugin(self, selector: str) -> str:
@@ -73,6 +76,7 @@ class SubprocessSuperLauncher:
                 config_key,
                 {"backend.key_name": profile.backend},
                 workspace=workspace_key,
+                discovery=True,
             )
             backend_class = get_backend_class(cfg)
             external_tools = profile.no_embed_tools or not backend_class.capabilities.model_rounds
@@ -141,6 +145,7 @@ class SubprocessSuperLauncher:
         stderr = stderr_path.open("w", encoding="utf-8")
         env = dict(os.environ)
         env["PYTHONUNBUFFERED"] = "1"
+        env[CONFIG_APPLICATION_SOURCES_ENV] = json.dumps(self.config_applications)
         try:
             process = subprocess.Popen(
                 self.build_command(run, workspace, result_path, instruction, attempt=attempt),

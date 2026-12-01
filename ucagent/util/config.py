@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Dict, Any, Optional, Union, List
 from yaml.constructor import SafeConstructor
 from .functions import (
+    render_config_value,
     render_template,
     dump_as_json,
     replace_bash_var,
@@ -17,6 +18,7 @@ from .functions import (
     save_json_file,
 )
 from .log import info
+from .config_references import ConfigFileRender, ReferencedValue, UnresolvedConfigTemplate, is_reference
 import base64
 
 
@@ -143,11 +145,6 @@ class Config:
                         list_val[i] = nval
                 elif isinstance(itm, list):
                     _update_list(itm)
-                else:
-                    assert False, (
-                        f"Unsupported list item type: {type(itm)}. "
-                        "Supported types are: str, Config, str, and list."
-                    )
         for key, value in self.__dict__.items():
             if isinstance(value, Config):
                 value.update_template(template_dict)
@@ -236,7 +233,7 @@ class Config:
             raise TypeError("Can only merge from another Config instance.")
         return self.merge_from_dict(other.as_dict())
 
-    def merge_from_dict(self, data, skip_include=False):
+    def merge_from_dict(self, data, skip_include=False, *, literal_values=False):
         """
         Merge configuration from a dictionary.
         :param data: Dictionary containing configuration.
@@ -248,13 +245,18 @@ class Config:
         for key, value in data.items():
             if skip_include and key == "include":
                 continue
-            if self._should_apply_merge_override(key, value):
+            literal = literal_values or isinstance(value, ReferencedValue)
+            if isinstance(value, ReferencedValue):
+                value = value.value
+            if literal and ("[" in key or "]" in key):
+                self._set_value_by_tokens(self._parse_override_key(key), value, literal=True)
+            elif not literal and self._should_apply_merge_override(key, value):
                 self.set_value(key, value)
             elif isinstance(value, dict):
                 if self.has_attr(key) and isinstance(getattr(self, key), Config):
-                    getattr(self, key).merge_from_dict(value)
+                    getattr(self, key).merge_from_dict(value, literal_values=literal)
                 else:
-                    setattr(self, key, Config().merge_from_dict(value))
+                    setattr(self, key, Config().merge_from_dict(value, literal_values=literal))
             else:
                 setattr(self, key, self._to_config_value(value))
         return self
@@ -337,7 +339,7 @@ class Config:
         self._set_value_by_tokens(tokens, value)
         return self
 
-    def _set_value_by_tokens(self, tokens, value):
+    def _set_value_by_tokens(self, tokens, value, *, literal=False):
         current = self
         for token in tokens[:-1]:
             if isinstance(token, str):
@@ -347,13 +349,13 @@ class Config:
 
         target = tokens[-1]
         if isinstance(target, str):
-            self._set_attr_value(current, target, value)
+            self._set_attr_value(current, target, value, literal=literal)
         elif value is _DELETE_OVERRIDE:
             self._delete_list_items(current, target)
         else:
             self._set_list_items(current, target, value)
 
-    def _set_attr_value(self, current, target_key, value):
+    def _set_attr_value(self, current, target_key, value, *, literal=False):
         if not isinstance(current, Config):
             raise TypeError(f"Cannot set attribute '{target_key}' on non-Config value.")
         if value is _DELETE_OVERRIDE:
@@ -362,7 +364,7 @@ class Config:
             delattr(current, target_key)
             return
         old_value = getattr(current, target_key, None)
-        if isinstance(old_value, list) and isinstance(value, str):
+        if not literal and isinstance(old_value, list) and isinstance(value, str):
             if value.startswith('+'):
                 value = old_value + [value[1:]]
         setattr(current, target_key, self._to_config_value(value))
@@ -890,14 +892,17 @@ def _set_config_path_value(cfg, dotted_key, value):
     setattr(target, keys[-1], value)
 
 
-def _merge_config_file(cfg, config_file, loaded_configs, loading_stack=None, append_keys=None):
+def _merge_config_file(cfg, config_file, loaded_configs, renderer=None, loading_stack=None, append_keys=None,
+                       application_root=None):
     """
     Merge a config file into cfg, honoring include directives and load dedup.
     :param append_keys: Dotted keys whose effective str/list values after this
         file and its includes are appended to the original configuration.
         Includes retain ordinary override semantics within that layer.
     """
-    config_file = os.path.abspath(config_file)
+    if renderer is None:
+        renderer = ConfigFileRender()
+    config_file = os.path.realpath(config_file)
     if config_file in loaded_configs:
         info(f"Config file '{config_file}' already loaded, ignore.")
         return cfg
@@ -909,17 +914,30 @@ def _merge_config_file(cfg, config_file, loaded_configs, loading_stack=None, app
 
     loading_stack.append(config_file)
     try:
-        data = load_yaml_with_env_vars(config_file) or {}
-        if not isinstance(data, dict):
-            raise TypeError(f"Config file '{config_file}' must contain a YAML mapping.")
+        data = renderer.prepare(config_file, renderer.read(config_file), application_root=application_root)
 
         append_bases = _get_config_path_values(cfg, append_keys or ())
 
         for include_file in _normalize_include_value(data.get("include"), config_file):
-            include_config_file = _resolve_include_file(include_file, config_file)
-            _merge_config_file(cfg, include_config_file, loaded_configs, loading_stack)
+            if "{" in include_file or "}" in include_file:
+                renderer.has_references = True
+            try:
+                include_config_file, include_root = renderer.locate(include_file, config_file, application_root, include=True)
+            except UnresolvedConfigTemplate:
+                if not (renderer.discover or renderer.preview):
+                    raise
+                continue
+            _merge_config_file(cfg, include_config_file, loaded_configs, renderer, loading_stack,
+                               application_root=include_root)
 
-        cfg.merge_from_dict(data, skip_include=True)
+        resolved = renderer.resolve_layer(data)
+        if renderer.discover or renderer.pending:
+            # Positions only become meaningful after all list splices have been rendered.
+            resolved = {
+                key: value for key, value in resolved.items()
+                if "[" not in key or (renderer.discover and _is_discovery_key(key))
+            }
+        cfg.merge_from_dict(resolved, skip_include=True)
 
         for dotted_key, base in append_bases.items():
             try:
@@ -927,6 +945,8 @@ def _merge_config_file(cfg, config_file, loaded_configs, loading_stack=None, app
             except AttributeError:
                 merged = None
             if base is None or merged is None or merged == base:
+                continue
+            if (renderer.discover or renderer.preview) and is_reference(merged):
                 continue
             if isinstance(base, str) and isinstance(merged, str):
                 value = base.rstrip("\n") + "\n\n" + merged.strip("\n") + "\n"
@@ -984,9 +1004,7 @@ def resolve_user_config_file(config_file, user_home, lang):
     """Resolve the explicit --config file (default: config.yaml) against the
     standard search paths: cwd, ~/.ucagent/, launcher presets for the selected language, repo root.
     """
-    target_file = config_file
-    if config_file is None:
-        target_file = 'config.yaml'  # Default configuration file
+    target_file = 'config.yaml' if config_file is None else os.fspath(config_file)
     return find_file_in_paths(target_file, [os.getcwd(),
                                              os.path.join(user_home, '.ucagent/'),
                                              os.path.join(os.path.dirname(__file__), f"../launcher/presets/{lang}/"),
@@ -999,6 +1017,7 @@ def get_config(
     cfg_override=None,
     workspace=None,
     workflow_config_file=None,
+    *, renderer=None, discovery=False,
 ):
     """
     Get the configuration for the agent.
@@ -1021,18 +1040,19 @@ def get_config(
     """
     # ignore repeated loaded configs
     loaded_configs = []
+    renderer = renderer or ConfigFileRender(discover=discovery)
 
     # 1. load default config
     default_config_file = os.path.abspath(os.path.join(os.path.dirname(__file__), "../setting.yaml"))
     assert os.path.isfile(default_config_file), f"Default configuration file '{default_config_file}' not found."
     cfg = Config()
-    _merge_config_file(cfg, default_config_file, loaded_configs)
+    _merge_config_file(cfg, default_config_file, loaded_configs, renderer)
 
     # 2. load user config
     user_home = os.path.expanduser('~')
     user_config_file = os.path.abspath(os.path.join(user_home, '.ucagent/setting.yaml'))
     if os.path.isfile(user_config_file):
-        _merge_config_file(cfg, user_config_file, loaded_configs)
+        _merge_config_file(cfg, user_config_file, loaded_configs, renderer)
     else:
         info(f"User config file '{user_config_file}' not found, touch an empty one.")
         os.makedirs(os.path.dirname(user_config_file), exist_ok=True)
@@ -1042,10 +1062,11 @@ def get_config(
 
     # 3. load lang config
     lang = cfg.get_value('lang', 'zh')
+    renderer.lang = lang
     lang_config_file = os.path.abspath(os.path.join(os.path.dirname(__file__), f"../core/locales/{lang}.yaml"))
     info(f"Load config from '{lang_config_file}'")
     assert os.path.isfile(lang_config_file), f"Language configuration file '{lang_config_file}' not found."
-    _merge_config_file(cfg, lang_config_file, loaded_configs)
+    _merge_config_file(cfg, lang_config_file, loaded_configs, renderer)
 
     # framework mission prompts before the task workflow layer extends them;
     # the workflow baseline appends to these values instead of replacing them
@@ -1064,12 +1085,12 @@ def get_config(
             raise FileNotFoundError(
                 f"Workflow config file '{workflow_config_file}' was not found."
             )
-        if workflow_config_path not in loaded_configs:
+        if os.path.realpath(workflow_config_path) not in loaded_configs:
             for dotted_key, framework_value in framework_mission_prompts.items():
                 if framework_value is not None:
                     _set_config_path_value(cfg, dotted_key, framework_value)
         _merge_config_file(
-            cfg, workflow_config_path, loaded_configs,
+            cfg, workflow_config_path, loaded_configs, renderer,
             append_keys=WORKFLOW_APPEND_KEYS,
         )
 
@@ -1077,7 +1098,7 @@ def get_config(
     if workspace is not None:
         cwd_setting_file = os.path.abspath(os.path.join(workspace, ".ucagent", "setting.yaml"))
         if os.path.isfile(cwd_setting_file):
-            _merge_config_file(cfg, cwd_setting_file, loaded_configs)
+            _merge_config_file(cfg, cwd_setting_file, loaded_configs, renderer)
         else:
             info(f"Workspace config file '{cwd_setting_file}' not found, ignore.")
 
@@ -1089,10 +1110,13 @@ def get_config(
         info(f"Default user config file '{config_file}' not found, ignore.")
     else:
         user_config_file_path = os.path.abspath(user_config_file_path)
-        _merge_config_file(cfg, user_config_file_path, loaded_configs)
+        _merge_config_file(cfg, user_config_file_path, loaded_configs, renderer)
 
     # 7. set override values
-    cfg.set_values(cfg_override)
+    if renderer.pending and cfg_override:
+        overrides = cfg_override if isinstance(cfg_override, list) else [cfg_override]
+        cfg_override = [{key: val for key, val in item.items() if "[" not in key} for item in overrides]
+    cfg.set_values(render_config_value(cfg_override, renderer.context) if renderer.context else cfg_override)
     object.__setattr__(cfg, "_loaded_config_files", list(loaded_configs))
     return cfg.freeze()
 
@@ -1108,7 +1132,7 @@ def resolve_default_task_workflow(config_file=None, cfg_override=None,
     makes the same decision and additionally activates the plugin owning the
     resolved file.
     """
-    cfg = get_config(config_file, cfg_override, workspace)
+    cfg = get_config(config_file, discovery_overrides(cfg_override), workspace, discovery=True)
     if lang is None:
         lang = cfg.get_value("lang", "zh")
     selector = cfg.get_value("workflow", None)
@@ -1125,19 +1149,11 @@ def discovery_overrides(
     if overrides is None:
         return []
     values = overrides if isinstance(overrides, list) else [overrides]
-    return [
-        {key: value}
-        for item in values
-        for key, value in item.items()
-        if (
-            key == "plugin.search_paths"
-            or key.startswith("plugin.search_paths[")
-            # the default-workflow pointer is selection data too: without it
-            # here, --override workflow=... could not redirect or null the
-            # default task workflow
-            or key == "workflow"
-            or key == "runtime_options" or key.startswith("runtime_options.")
-            or key == "agent_run" or key.startswith("agent_run.")
-            or key == "global_agent" or key.startswith("global_agent.")
-        )
-    ]
+    return [{key: value} for item in values for key, value in item.items() if _is_discovery_key(key)]
+
+
+def _is_discovery_key(key):
+    """Identify settings consumed while selecting a task or a launch mode."""
+    return key in {"lang", "workflow", "plugin.search_paths", "runtime_options", "agent_run", "global_agent"} or key.startswith(
+        ("plugin.search_paths[", "runtime_options.", "agent_run.", "global_agent.")
+    )
