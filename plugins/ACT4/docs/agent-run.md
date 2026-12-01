@@ -73,7 +73,7 @@ act4-run /absolute/path/run.yaml
 
 ## 4. 跟踪、恢复和完成判定
 
-- 用 `act4-status <工作区>` 查看最近正式 Check/Complete，结合最新日志区分正常长任务、等待输入、模型失败、阶段验证失败与已完成。
+- 用 `act4-status <工作区>` 查看阶段、审查批次和最近正式 Check/Complete，结合最新日志区分正常长任务、等待输入、模型失败、阶段验证失败与已完成。字段说明见[读取运行进度](run-configuration.md#读取运行进度)。
   正在运行只能报告进度，不能报告已经生成完毕。
 - 阶段由 UCAgent 内部使用 `CurrentTips`、`Check`、`Complete` 推进并维护 journal。
   不替它编辑完成标记、不使用强制跳阶段参数、不伪造命令日志或修改校验来掩盖失败。
@@ -93,8 +93,7 @@ act4-run /absolute/path/run.yaml
 
 先用几句话解释完成了什么、修复或生成了什么、仍有哪些限制及需要用户协助的事项，再给实际文件路径：
 
-- 两个生成工作流：向专家发送 `<工作区>/<输出目录>/<Suite>-expert-review.zip`；同目录保留 `final.md` 和 `changes.patch`。
-- Review：同样交付 `final.md`、`changes.patch`，说明发现、已修复、未修复及原因。
+- 两个生成工作流均交付 `<工作区>/<输出目录>/<Suite>-expert-review.zip`，并在同目录保留 `final.md` 和 `changes.patch`。包内文件与审阅顺序见[专家如何审核](generation.md#专家如何审核)。
 - 香山交付：报告中列出的实际交付目录及压缩包，并说明接收方操作指南的位置。
 - 计划、日志、验证证据位于输出中的 `intermediate/`，只在解释结论时引用，不重复打包给接收方。
 

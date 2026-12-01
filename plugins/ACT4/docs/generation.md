@@ -39,24 +39,18 @@ act4-run plugins/ACT4/examples/generation.yaml
 
 ## 3. 工作流与产物
 
-| 阶段 | 主要工作 |
+场景型路线共 17 个阶段，表驱动路线共 14 个阶段。两者共用前 7 个阶段和最后 5 个阶段，中间按生成机制分开。
+
+| 阶段（按执行顺序） | 主要工作 |
 | --- | --- |
-| 独立 ISA 计划与来源导入 | 资源准备后先冻结应测行为，再选择、导入和隔离输入 |
-| 基线审查 | 对照独立计划与允许复用资产，记录缺陷和生成项 |
-| 生成后复验 | 收集真实 after 证据；报告区分来源策略与实际结果 |
-| prepare_resources | 复用固定版本源码，为生成准备独立可写副本 |
-| prepare_environment | 复用工具、安装缺项并复验，保留环境报告 |
-| prepare_generation_inputs | 捕获计划和规范；优先用公开规则，缺标签时绑定真实原文并追踪待发布规则 |
-| plan_missing_capabilities | 独立从规范确定完整范围；把缺失资产、免费模型/适配器及环境列为实施任务 |
-| 01 coverpoints | 冻结 ACT4 基线，完善原生计划并生成 coverage；CSV/Markdown 自动派生 |
-| 02 norm mapping | 建立 normative rule 到 coverpoint 的映射 |
-| 03 VM resources | 按实际子场景建立 VM/resource 契约与能力处置 |
-| 04 generator | 用冻结版本的原生 API 生成正式汇编；逐个必验配置预检选中的源，并确认并集覆盖全部正式源，不运行 ELF |
-| 05 build | 每种必验 XLEN 先跑代表用例，再逐配置核对适用源的 ELF、签名、结果和签名日志；最终模型执行与 coverage 分开取证 |
-| verify_completed_capabilities | 补齐全部可生成项，实际执行各项检查，核验文件、命令和日志 |
-| 06 contribution | 整理贡献集，在干净副本复核独立生成和相关本地 CI 步骤 |
-| validate_native_contribution | 只应用贡献集，核对生成一致性、hooks、参数/CTP、选定原生配置编译运行 |
-| 07 final report | 生成最终报告并核对审查、状态及文件清单 |
+| `prepare_resources` → `review_plan` → `import_asset_sources` | 固定资源版本，只读 ISA 和用户范围来确定应测行为，再将所选资产导入独立副本。 |
+| `prepare_environment` → `prepare_generation_inputs` | 探测并准备工具，保存原生计划、规则与规范原文快照。 |
+| `review_audit` → `plan_missing_capabilities` | 在改动前按所选配置运行适用的生成、构建、模型和覆盖率检查。对照独立计划记录已有证据和缺口，将可修复的发现列入本轮计划。 |
+| 场景型第 8–12 阶段 | 优化原生 YAML 计划和 coverpoints → 映射规范规则 → 按子场景判定 VM 资源 → 实现 generator 并预检所选源码 → 生成汇编、编译 ELF 并检查签名。每个场景型 suite 都经过 VM 资源判定，仅需要地址翻译的子场景才规划页表。 |
+| 表驱动第 8–9 阶段 | `instruction_plan` 确定原生 CSV 中的指令、位宽和覆盖目标。`instruction_assets` 生成对应汇编与 coverage，完成规则、适用参数映射和 CTP 集成。 |
+| `review_repair` → `verify_completed_capabilities` | 逐项修复并复验问题，确定最终源码。随后按补全计划和九类资产清单核验文件与实际执行证据。 |
+| `prepare_to_contribute` → `validate_native_contribution` | 整理贡献文件，在干净副本应用贡献集，验证原生生成、源码检查、参数/CTP 和所选配置的编译运行。 |
+| `generate_final_human_report` | 核对报告、补丁和收据，在同一阶段发布专家审核包。 |
 
 以下路径均相对工作区，`<OUT>` 对应 `--output`，`<Suite>` 对应 suite 名：
 
@@ -68,8 +62,8 @@ act4-run plugins/ACT4/examples/generation.yaml
 | `<OUT>/intermediate/<Suite>/completion-validation/` | 补全任务的实际命令结果、日志和可复核收据 |
 | `<OUT>/intermediate/<Suite>/capabilities/` | 新模型、激励/观察适配器、独立框架增强及其回归；不混入 suite 补丁 |
 | `<OUT>/final.md` | 人工复核入口、结论、复现命令及限制 |
-| `<OUT>/changes.patch` | 仅包含 contribution_set 的贡献补丁，不混入构建与工具产物 |
-| `<OUT>/<Suite>-expert-review.zip` | 发给专家的单个文件。解压后从 `README.md` 开始，查看最终报告、逐项审查、补丁、改后源码和关键验证收据。只包含本次验收的独立依赖补丁；工具链、仓库副本、构建产物和原始覆盖数据库留在工作区。 |
+| `<OUT>/changes.patch` | 相对本轮输入基线的 ACT 贡献差异，包含纳入贡献集的新增、修改和删除。复用原文件且无需改动时可为空。 |
+| `<OUT>/<Suite>-expert-review.zip` | 可离线阅读的审核包，含报告、补丁、改后源码和关键收据。原始日志和覆盖数据库保留在工作区。 |
 | `<OUT>/dependency-patches/` | 按需生成、独立验证的规范/UDB/RVVI/平台支持/Sail 等仓库补丁，不混入 ACT suite patch |
 | `<OUT>/intermediate/<Suite>/asset_checklist.yaml` | 九类资产的复用、生成、修复、报告或不适用决策及类别检查 |
 | `<OUT>/intermediate/<Suite>/asset-validation/` | 隔离检查日志、结果收据及供 final.md 引用的 checklist |
@@ -77,14 +71,19 @@ act4-run plugins/ACT4/examples/generation.yaml
 | `<OUT>/intermediate/<Suite>/experimental/` | 与正式生成链隔离的实验资产 |
 | `riscv-arch-test/coverpoints/{priv,unpriv,norm,param}/` | 正式 coverage/init 和 normative mapping |
 | `asset_contract.yaml` 的 `extension_sources` 所列原生路径 | 正式 generator、模板等；允许已有、共享、子目录实现及独立新配置 |
-| `riscv-arch-test/tests/priv/<Suite>/` | ACT4 原生生成的汇编测试 |
+| `riscv-arch-test/tests/` | 场景型生成汇编位于 `priv/<Suite>/`。表驱动路线按目标生成到 `rv32i/`、`rv64i/` 或对应的 `rv32e/`、`rv64e/`。 |
 | `riscv-arch-test/work_itgen_<Suite>/` | 独立构建目录、ELF、签名和参考模型日志 |
 
-先查看最终报告，再按 Report index 检查 validation state、AI review、清单及实际运行日志。
+### 专家如何审核
 
-两个生成流程先在 `review_repair` 确定最终源码，再依次验收九类资产、整理贡献集、执行干净副本验证和发布报告。修改已审源码时从修复复验继续。只改最终报告时使用普通 `Check`，已有收据会检查源码、配置、工具和验证器身份。`act4-status` 在审查阶段显示已复用、本轮新审和剩余任务数。
+整轮完成后，发送 `<OUT>/<Suite>-expert-review.zip` 即可。例如工作区为 `output/act4-Zicfiss` 且沿用默认输出目录时，发送 `output/act4-Zicfiss/act4_assets/Zicfiss-expert-review.zip`。
 
-专家包中的 `review/final-accepted.json` 含本轮成功生成命令留存的文件清单、目标和 SHA-256，以及各目标共同 bin 的命中增减和定义增减。每次实验的明细保存在工作区 `review/evidence-experiment-<ID>.json`。套件级命中与精确到用例的静态关联分别记录。
+1. 解压后从 `README.md` 进入 `final.md`，确认输入基线、贡献范围、九类资产的处理结果和验证限制。在解压目录运行 `sha256sum -c SHA256SUMS` 可核对文件完整性。
+2. 用 `changes.patch` 审查完整差异，在 `sources/` 阅读改后仍存在的 ACT 源文件。若本轮验收了独立依赖补丁，可在 `dependency-patches/` 查看。
+3. 在包内 `intermediate/<Suite>/review-results/final.md` 逐项核对发现和修复，在同级 `native-validation/receipt.json` 查看各配置实际执行的任务。模型运行通过数按 ELF 计，覆盖率按测量目标和 bin 计。
+4. 在 `intermediate/<Suite>/review/final-accepted.json` 查看留存的生成文件摘要和 `coverage_delta`。`compared` 分列共同 bin 的命中变化（`gained`、`lost`）和定义变化（`added`、`removed`）。`unverified` 给出无法比较的原因，即使候选版本已采集覆盖率也可能出现。需要追查单次实验时，到完整工作区的 `<OUT>/intermediate/<Suite>/review/evidence-experiment-<ID>.json` 查看。
+
+修改已审源码时从 `review_repair` 复验。只改最终报告时使用普通 `Check`，按源码、配置、工具和验证器身份核对已有收据。
 `approved_with_limitations`、`contribution_ready`、参考模型执行和 Sail/RVVI coverage
 表示不同范围的结论。未运行的工具、未验证的目标、框架能力缺口和实验内容必须保留限制，
 不得宣称外部 DUT 验证、全量认证、远程 CI 通过或人工审批。
@@ -125,7 +124,6 @@ checker 边界见[checker 总览](../src/ucagent_act4/Guide_Doc/ACT4_Checker_Gui
 生成的九类 checklist，分别显示 referenced（仅核对来源）、reused、generated、repaired、reported、not applicable、范围和
 未解决事项的下一步。required 的报告项不能被写成完整范围已完成。
 
-配套项目修改按仓库交付独立补丁，既有原生 ACT 验收与源码保护门槛不变，review 和香山
-工作流不接入这套新增门槛。商业动态 coverage 仍可选；本地类别检查不代替维护者审查、
+配套项目修改按仓库交付独立补丁。商业动态 coverage 仍可选；本地类别检查不代替维护者审查、
 上游合入、全量 CI、100% 动态覆盖或真实 DUT 认证，也不是任意程序正确性的形式化证明。
 操作和完整格式见 [九类资产验收指南](../src/ucagent_act4/Guide_Doc/ACT4_Checker_Guide/ACT4AssetChecklistChecker.md)。

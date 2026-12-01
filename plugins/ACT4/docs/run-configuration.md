@@ -16,18 +16,23 @@ act4-status /absolute/path/to/workspace
 ```
 
 每次 `act4-run` 首先打印本轮解析后的配置（含九类策略、来源、限制、工作区）和实际启动参数，不打印 UCAgent 全局配置或认证环境。`--print-command` 打印同一份 JSON，不创建工作区、不启动模型。
-`act4-status` 只读，也可运行 `python -m ucagent_act4.run_status <workspace>`。输出启动器锁状态
-（未通过启动器记录时为 unknown）、阶段、最近正式 Check/Complete 和阻塞处置；配置矩阵分别列出
-适用源码数、完整签名链、runner 摘要中的通过条目。摘要计数不是对进程退出码的复验；
-reported_sail_coverage 是整次运行声明的 coverage 状态，不是按配置实测的命中数。
-`native_tests_passed` 只在原生构建、运行及日志摘要可核对时列出；没有该字段表示未知，不是零。
-`all_completed` 描述流程阶段；`finding_outcome` 单独列已修复数、本地与外部待办 ID，未取得可信终审时为 `null`。
-预检报告和独立诊断不推进正式阶段；不要因为后台进程存活就继续等待同一个阻塞。
 也可用 `python -m ucagent_act4.run_config <run.yaml>` 调用同一入口。
 启动器固定使用 Codex 后端、MCP、自动循环和完成退出；模型认证沿用 UCAgent 的设置，配置文件不放密钥。
 工作区保存解析后的 `.ucagent/act4-run.yaml`。恢复时使用同一配置；修改目标、来源、策略或限制时换新工作区，
 不要编辑旧运行的证据来强行续跑。配置中选择分支只代表版本选择策略，实际提交由资源阶段固定并记录；
 若要跨运行复现同一版本，请把 `act4_ref`、`manual_ref` 改为记录的提交 SHA。
+
+## 读取运行进度
+
+将工作区传给只读命令，例如 `act4-status output/act4-Zicfiss`。同一入口也可用 `python -m ucagent_act4.run_status <workspace>` 调用。
+
+| 想确认什么 | 查看哪些字段 |
+| --- | --- |
+| 是否还在运行、到了哪一步？ | `process` 来自启动器锁，`unknown` 表示缺少锁记录。`completed` / `total` 是已完成阶段数和总数，`stage` 是当前阶段。若 `process` 为 `stopped`，用 `all_completed` 区分正常完成和中断。 |
+| 当前检查要求做什么？ | `last_validation` 记录最近正式 `Check` 或 `Complete`。`current_blocker` 给出当前阶段最近一次失败检查的诊断，可结合日志查看后续处理进展。 |
+| 为什么审查阶段编号一直没变？ | `review_audit` 和 `review_repair` 分批审查。出现 `review_progress` 时，`fresh` 为本阶段新审数，`reused` 为复用数，`remaining` 为待审数。比较相邻两次查询可看出批次进展。 |
+| 发现的问题修完了吗？ | `finding_outcome.fixed` 为已修复数量，`local_pending` 和 `external_pending` 列出待办 ID。取得终审记录前 `finding_outcome` 为 `null`。 |
+| 哪个配置跑过测试和覆盖率？ | `configs` 按配置记录适用源码数、完整签名链和 runner 摘要。`native_tests_passed` 是经原生构建、运行及日志核实的通过数，缺失表示未知。`native_coverage.status` 为 `measured` 时，`groups_by_database` 给出对应数据库的实测结果。`reported_sail_coverage` 单独记录报告中的声明。 |
 
 ## 配置项
 
