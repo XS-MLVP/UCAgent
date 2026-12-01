@@ -111,7 +111,7 @@ Plugins explicitly contribute tools, Checkers, resources, stage hooks, and comma
 
 ## Public API and Role Assembly
 
-`PUBLIC_API_NAMES` in `ucagent/api.py` defines the stable public subset; `_EXPORTS` also contains lazy forwarding targets used internally. Being importable from the root package does not make a name a stable extension interface. Dependency checks must resolve root aliases to their defining modules, not merely inspect the `ucagent` import spelling.
+`PUBLIC_API_NAMES` in `ucagent/api.py` lists the root package's lazy public extension interfaces using all keys in `_EXPORTS`. Dependency checks resolve these names to their defining modules. [Public interfaces](09_plugins.md#python-imports-and-public-interfaces)
 
 Ordinary assembly selects services and tools by role during Agent construction: single retains business tools; Global exposes discovery, launch, and result tools; Super exposes delegation tools and assigns business tools to authorized Subs. The application injects process launchers, MCP endpoints, and presentation capabilities, without reverse imports from core. Global owns public multi workflow orchestration; see [Workflow Handoff](../02_usage/12_workflow_handoff.md) for the optional internal handoff startup branch.
 

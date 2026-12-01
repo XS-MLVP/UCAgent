@@ -90,7 +90,7 @@ stage:
 6. `--config` 指定的文件（未指定时会查找 `config.yaml`）
 7. CLI 参数和 `--override`
 
-`workflow` 指针是启动期选择数据，由 `ucagent` 命令在启动时解析：任何后层（工作区配置、`--config`、`--override`）都可以重定义或置空它，置空即纯框架运行（master 模式即此形态）；配置装配本身不解释该键，直接调用 `get_config` 的库代码需自行解析（用 `resolve_default_task_workflow`）并把结果作为任务工作流传入。显式选择插件工作流时，其基线替换默认工作流（不是叠加在其下）、插在语言默认配置之后、工作区配置之前，详见[插件开发与发布](09_plugins.md)。项目配置的查找范围包括当前启动目录、`~/.ucagent/`、`ucagent/application/presets/<lang>/` 和仓库根目录；相对 `--config` 路径并非默认相对于 workspace。
+`workflow` 指针是启动期选择数据，由 `ucagent` 命令在启动时解析：任何后层（工作区配置、`--config`、`--override`）都可以重定义或置空它，置空即纯框架运行（master 模式即此形态）；配置装配本身不解释该键，直接调用 `get_config` 的库代码需自行解析（用 `resolve_default_task_workflow`）并把结果作为任务工作流传入。显式选择插件工作流时，其基线替换默认工作流（不是叠加在其下）、插在语言默认配置之后、工作区配置之前，详见[插件开发与发布](09_plugins.md)。项目配置的查找范围包括当前启动目录、`~/.ucagent/`、`ucagent/launcher/presets/<lang>/` 和仓库根目录；相对 `--config` 路径并非默认相对于 workspace。
 
 列表字段（尤其是 `stage`、`checker`、`reference_files`）整体替换，不会按项目名逐项合并。修改默认阶段时，应复制完整列表再编辑。
 

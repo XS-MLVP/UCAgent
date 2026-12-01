@@ -76,11 +76,11 @@ First, prepare `workspace/<DUT>`, which must contain the Python DUT package expo
 
 # Run from source tree
 
-python3 ucagent.py output/ Adder -s -hm --tui -l
+python3 ucagent.py output/ Adder --backend langchain -s -hm --tui -l
 
 # Installed command
 
-ucagent output/ Adder -s -hm --tui -l
+ucagent output/ Adder --backend langchain -s -hm --tui -l
 ```
 
 Common parameters:

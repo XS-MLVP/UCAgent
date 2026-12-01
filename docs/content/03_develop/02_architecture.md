@@ -111,7 +111,7 @@ Checker 不会因为 Agent 声称“已完成”而自动通过。自定义 Chec
 
 ## 公开 API 与角色装配
 
-`ucagent/api.py` 的 `PUBLIC_API_NAMES` 定义稳定公开子集；`_EXPORTS` 还包含框架内部使用的延迟转发。一个名称可以从根包导入，不代表它属于稳定扩展接口。依赖边界检查需要把根包转发解析到真实定义模块，而不只检查导入语句中的 `ucagent`。
+`ucagent/api.py` 的 `PUBLIC_API_NAMES` 取自 `_EXPORTS` 的全部键，列出根包按需加载的公开扩展接口。依赖边界检查将这些名称解析到其定义模块。[公开接口清单](09_plugins.md#python-导入与公共接口)
 
 普通装配路径在构造 Agent 时按角色选择工具和服务：single 保留业务工具；Global 使用目录、启动和结果工具；Super 使用委派工具，业务工具交给授权 Sub。应用层再注入进程启动、MCP 端点和界面能力，核心不反向导入这些接入实现。公开 multi 的跨工作流编排由 Global 负责；可选的内部接力启动分支见 [工作流接力](../02_usage/12_workflow_handoff.md)。
 

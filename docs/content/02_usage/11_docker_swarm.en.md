@@ -146,7 +146,7 @@ make swarm_master UCAGENT_MASTER_SOURCE=/path/to/UCAgent
 ```
 
 The directory is mounted as `/UCAgent` and Master starts with
-`python3 /UCAgent/ucagent/cli.py`. The Master service is constrained to a
+`python3 /UCAgent/ucagent/__main__.py`. The Master service is constrained to a
 manager, so this path must exist on that manager; it is not copied to workers.
 The image must also contain Python dependencies compatible with the current
 source. An older image with newer source can repeatedly restart due to missing

@@ -74,10 +74,10 @@ python3 ucagent.py output/workspace_Adder/ Adder \
 
 ```bash
 # 源码树运行
-python3 ucagent.py output/ Adder -s -hm --tui -l
+python3 ucagent.py output/ Adder --backend langchain -s -hm --tui -l
 
 # 安装后的命令
-ucagent output/ Adder -s -hm --tui -l
+ucagent output/ Adder --backend langchain -s -hm --tui -l
 ```
 
 常用参数：

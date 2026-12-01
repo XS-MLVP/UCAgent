@@ -11,11 +11,11 @@ ucagent attach <session_dir> --agent <agent_id>
 ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> --workspace <dir> --dut <name>
 ```
 
-使用 `ucagent --list-apps` 查看应用 ID，例如 `unittest`、`toffee-ut` 和 `formal`。普通任务省略应用名与工作流选择时默认使用 `unittest:unittest`。指定应用后，启动和 `prepare-workspace` 都使用应用的默认工作流。可用 `ucagent unittest ./workspace Adder --workflow vibe` 显式选择其他工作流。遇到与应用名或子命令同名的工作目录时，可写 `./unittest` 或 `ucagent -- unittest Adder`。
+使用 `ucagent --list-apps` 查看应用 ID，例如 `unittest`、`toffee-ut` 和 `formal`。普通任务省略应用名与工作流选择时默认使用 `unittest:unittest`。指定应用后，省略 `--workflow` 会选择应用的默认工作流。`prepare-workspace` 要求所选工作流声明了工作区准备钩子。可用 `ucagent unittest ./workspace Adder --workflow vibe` 显式选择其他工作流。遇到与应用名或子命令同名的工作目录时，可写 `./unittest` 或 `ucagent -- unittest Adder`。
 
 ## 输入与输出
 
-- workspace：工作目录。`workspace/<DUT_DIR>` 应是由 picker 导出的 DUT Python 包目录，并包含 README 和验证所需的源文件；例如 `workspace/Adder/`。
+- workspace：工作流使用的目录。下面以 UnitTest 的 Picker 导出工作区为例，例如 `workspace/Adder/`。其他应用的输入布局见各自的工作流指南。
   - `workspace/<DUT_DIR>/README.md`：DUT 验证需求与目标
   - `workspace/<DUT_DIR>/*.md`：其他参考文件
   - `workspace/<DUT_DIR>/*.{v,sv,scala}`：源文件，用于进行 Bug 分析
@@ -77,8 +77,8 @@ ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> 
 `--web-console` 提供独立 Web 会话；`--web-terminal` 可与本地终端同时使用。例如：
 
 ```bash
-ucagent --web-console '127.0.0.1:8000 mysecret'
-ucagent ./output Adder --web-terminal '127.0.0.1:8818 mysecret'
+ucagent ./output Adder --tui --web-console '127.0.0.1:8000 mysecret'
+ucagent ./output Adder --human --web-terminal '127.0.0.1:8818 mysecret'
 ```
 
 Master 的 Dashboard、Launch、Task 和 Agent 页面见 [Web Master 使用指南](07_web_master.md)。

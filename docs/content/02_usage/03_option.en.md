@@ -11,11 +11,11 @@ ucagent attach <session_dir> --agent <agent_id>
 ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> --workspace <dir> --dut <name>
 ```
 
-Run `ucagent --list-apps` to see application IDs such as `unittest`, `toffee-ut`, or `formal`. A direct task defaults to `unittest:unittest` when no application or workflow is selected. When you select an application, both task launches and `prepare-workspace` use its default workflow. Use `ucagent unittest ./workspace Adder --workflow vibe` to select a different workflow explicitly. For a workspace named after an app or subcommand, use `./unittest` or `ucagent -- unittest Adder`.
+Run `ucagent --list-apps` to see application IDs such as `unittest`, `toffee-ut`, or `formal`. A direct task defaults to `unittest:unittest` when no application or workflow is selected. When you select an application, omitting `--workflow` selects its default workflow. `prepare-workspace` requires a workspace preparation hook on the selected workflow. Use `ucagent unittest ./workspace Adder --workflow vibe` to select a different workflow explicitly. For a workspace named after an app or subcommand, use `./unittest` or `ucagent -- unittest Adder`.
 
 ## Input and Output
 
-- workspace: The working directory. `workspace/<DUT_DIR>` should be the DUT Python package directory exported by the picker, containing the README and source files required for verification; for example, `workspace/Adder/`.
+- workspace: The directory used by the workflow. The following layout shows a UnitTest workspace with a DUT exported by Picker, such as `workspace/Adder/`. Other applications describe their inputs in their workflow guides.
   - `workspace/<DUT_DIR>/README.md`: DUT verification requirements and objectives
   - `workspace/<DUT_DIR>/*.md`: Other reference files
   - `workspace/<DUT_DIR>/*.{v,sv,scala}`: Source files used for Bug analysis
@@ -77,8 +77,8 @@ Run `ucagent --list-apps` to see application IDs such as `unittest`, `toffee-ut`
 `--web-console` provides a standalone Web session; `--web-terminal` can be used simultaneously with the local terminal. For example:
 
 ```bash
-ucagent --web-console '127.0.0.1:8000 mysecret'
-ucagent ./output Adder --web-terminal '127.0.0.1:8818 mysecret'
+ucagent ./output Adder --tui --web-console '127.0.0.1:8000 mysecret'
+ucagent ./output Adder --human --web-terminal '127.0.0.1:8818 mysecret'
 ```
 
 See [Web Master User Guide](07_web_master.md) for the Master's Dashboard, Launch, Task, and Agent pages.

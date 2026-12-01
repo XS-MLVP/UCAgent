@@ -11,7 +11,7 @@ Global 是 `multi` 的顶层角色。交互启动与命令行直接指定任务�
 
 - “用 unittest 工作流验证 examples/Adder 下的 Adder。”
 - “对同一个 Adder 再跑 formal 工作流。”
-- “接下来验证 examples/ALU 下的 ALU，使用 unittest。”（源目录须存在）
+- “接下来验证 examples/ALU754 下的 ALU754，使用 unittest。”（源目录须存在）
 
 Global 查询工作流和 DUT 来源；同名 DUT 存在多个目录时先澄清。每个任务独立准备工作区，再启动 Super；原始 DUT 来源保持不变。Super 在后台执行，Global 可继续接收任务和状态询问。结果自动返回，之后仍可输入。
 
@@ -43,7 +43,7 @@ global_agent:
 ```
 
 - 启动时发现安装的插件、仓库内插件及 `plugin.search_paths` 中的插件；`--plugin` / `plugin_selectors` 可显式指定来源并消除同名冲突。目录发现会导入插件声明，不激活业务工具或阶段；只配置可信插件路径。单个插件加载失败不会阻止其他插件使用。
-- `allowed_workflows` 留空表示全部发现的工作流；非空则显式限制为指定的 `plugin:workflow`。目录列出用途、输入、输出、准备参数及不可用原因。安装版只内置 UnitTest，Formal 等插件须已安装或位于配置的搜索路径。新增插件后重启 Global 重新发现。
+- `allowed_workflows` 留空表示全部发现的工作流；非空则显式限制为指定的 `plugin:workflow`。目录列出用途、输入、输出、准备参数及不可用原因。UCAgent wheel 内置 UnitTest 和 ToffeeUT，Formal 等插件须已安装或位于配置的搜索路径。新增插件后重启 Global 重新发现。
 - Profile 的 `backend: null` 继承 Global 的后端。Sub 角色可以指定后端，省略时继承 Super。
 - `launch_profiles` 是操作者定义的启动参数。Global 选择名称，不提供任意 shell、argv 或配置覆盖。目录查询不会返回 profile 的秘密配置值。
 - 子级配置文件优先级为 `target_configs[workflow]`、profile 的 `config_ref`、Global 启动配置。CLI 的任务配置覆盖、输出目录和显式 Skill 开关传给子级；启动模式与进程身份由框架固定。
