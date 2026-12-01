@@ -7,6 +7,7 @@ from langchain_core.tools.base import ArgsSchema
 from langchain_core.messages import ToolMessage
 from pydantic import Field, BaseModel, ConfigDict, PrivateAttr, ValidationError, create_model
 from typing import Callable, Optional, Any
+from anyio import CancelScope, to_thread
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata
 from mcp.server.mcpserver.tools import Tool as MCPTool
@@ -354,20 +355,18 @@ class UCTool(BaseTool):
         self.stream_queue.put(data)
 
     @output_source("tool")
-    def __alive_loop(self, timeout: int, ctx: Context):
+    def __alive_loop(self, timeout: int, ctx: Context, stopped: threading.Event):
         """Report tool progress on an isolated loop with inherited output ownership."""
-        import asyncio
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
+        self.is_alive_loop = True
         try:
-            loop.run_until_complete(self.__async_alive_loop(timeout, ctx))
+            asyncio.run(self.__async_alive_loop(timeout, ctx, stopped))
         except Exception as e:
             fc.info(f"Alive loop error: {e}")
         finally:
-            loop.close()
+            self.is_alive_loop = False
 
-    async def __async_alive_loop(self, timeout: int, ctx: Context):
-        self.is_alive_loop = True
+    async def __async_alive_loop(self, timeout: int, ctx: Context, stopped: threading.Event):
+        """Check for progress and timeouts until the owning call signals completion."""
         count_down = timeout
         # Spread the blocking notices over at most block_log_count lines
         # (interval = timeout/count), then clamp the interval into
@@ -379,11 +378,10 @@ class UCTool(BaseTool):
         log_interval = max(1, log_interval)
         next_log_at = count_down - log_interval
         while count_down > 0:
-            await asyncio.sleep(1)
-            msg = f"tool({self.__class__.__name__}) is blocking, wait {count_down}/{timeout} seconds"
-            if not self.is_in_streaming:
-                self.is_alive_loop = False
+            # This wait runs on the heartbeat thread and wakes when the call ends.
+            if stopped.wait(1):
                 return
+            msg = f"tool({self.__class__.__name__}) is blocking, wait {count_down}/{timeout} seconds"
             item = self.stream_queue.try_get()
             if item is None:
                 count_down -= 1
@@ -407,10 +405,10 @@ class UCTool(BaseTool):
                 except Exception as e:
                     fc.info(f"Failed to send ctx.info: {e}, may be connection failed ({msg})")
                     count_down -= 1
-        fc.info(f"Tool ({self.__class__.__name__}) call timed out after {timeout} seconds.")
-        fc.info(f"Mark tool ({self.__class__.__name__}) need force exit")
-        self.set_force_exit(True)
-        self.is_alive_loop = False
+        if not stopped.is_set():
+            fc.info(f"Tool ({self.__class__.__name__}) call timed out after {timeout} seconds.")
+            fc.info(f"Mark tool ({self.__class__.__name__}) need force exit")
+            self.set_force_exit(True)
 
     @output_source("tool")
     async def ainvoke(self, input, config = None, **kwargs):
@@ -421,40 +419,31 @@ class UCTool(BaseTool):
         call_locks = self._get_call_locks(input)
         acquired_locks = []
         try:
-            deadline = asyncio.get_running_loop().time() + self.lock_time_out
-            for call_lock in call_locks:
-                remaining = deadline - asyncio.get_running_loop().time()
-                await asyncio.wait_for(call_lock.acquire(), timeout=max(0, remaining))
-                acquired_locks.append(call_lock)
-        except asyncio.TimeoutError:
-            error_msg = f"[ERROR] Tool ({self.__class__.__name__}) is busy, get lock timeout ({self.lock_time_out} seconds). Please try again later."
-            fc.warning(error_msg)
-            for call_lock in reversed(acquired_locks):
-                call_lock.release()
-            return self._error_output(input, error_msg)
-        except Exception as e:
-            error_msg = f"[ERROR] Tool ({self.__class__.__name__}) acquire lock error: {str(e)}"
-            fc.warning(error_msg)
-            for call_lock in reversed(acquired_locks):
-                call_lock.release()
-            return self._error_output(input, error_msg)
-        alive_thread = None
-        try:
-            data, alive_thread = await self._ainvoke(input, config, **kwargs)
-            return data
+            try:
+                deadline = asyncio.get_running_loop().time() + self.lock_time_out
+                for call_lock in call_locks:
+                    remaining = deadline - asyncio.get_running_loop().time()
+                    await asyncio.wait_for(call_lock.acquire(), timeout=max(0, remaining))
+                    acquired_locks.append(call_lock)
+            except asyncio.TimeoutError:
+                error_msg = f"[ERROR] Tool ({self.__class__.__name__}) is busy, get lock timeout ({self.lock_time_out} seconds). Please try again later."
+                fc.warning(error_msg)
+                return self._error_output(input, error_msg)
+            except Exception as e:
+                error_msg = f"[ERROR] Tool ({self.__class__.__name__}) acquire lock error: {str(e)}"
+                fc.warning(error_msg)
+                return self._error_output(input, error_msg)
+            return await self._ainvoke(input, config, **kwargs)
         except Exception as e:
             error_msg = f"[ERROR] Tool ({self.__class__.__name__}) ainvoke error: {str(e)}"
             fc.warning(error_msg)
             return self._error_output(input, error_msg)
         finally:
-            try:
-                if alive_thread is not None:
-                    alive_thread.join()
-            finally:
-                for call_lock in reversed(acquired_locks):
-                    call_lock.release()
+            for call_lock in reversed(acquired_locks):
+                call_lock.release()
 
     async def _ainvoke(self, input, config = None, **kwargs):
+        """Invoke the tool and own its heartbeat through cleanup."""
         self.call_count += 1
         self.last_call_time = time.time()
         ctx = input.get("ctx", None)
@@ -465,7 +454,7 @@ class UCTool(BaseTool):
         if not isinstance(ctx, Context) or self.call_lock_arguments:
             try:
                 self.is_in_call = True
-                return await super().ainvoke(tool_input, config, **kwargs), None
+                return await super().ainvoke(tool_input, config, **kwargs)
             finally:
                 self.is_in_call = False
                 self.last_call_time = time.time()
@@ -479,27 +468,43 @@ class UCTool(BaseTool):
         if self.is_in_streaming:
             error_msg = f"[ERROR] Tool ({self.__class__.__name__}) is already running. Please wait until it finishes."
             fc.info(error_msg)
-            return error_msg, None
+            return error_msg
         if self.is_alive_loop:
             error_msg = f"[ERROR] Tool ({self.__class__.__name__}) is in the process of terminating. Please wait until it finishes."
             fc.info(error_msg)
-            return error_msg, None
+            return error_msg
+        self.reset_force_exit()
+        stopped = threading.Event()
+        alive_thread = threading.Thread(target=copy_context().run,
+                                        args=(self.__alive_loop, timeout, ctx, stopped), daemon=True)
+        alive_thread.start()
         self.is_in_streaming = True
         self.last_call_time = time.time()
-        self.reset_force_exit()
-        alive_thread = threading.Thread(target=copy_context().run, args=(self.__alive_loop, timeout, ctx), daemon=True)
-        alive_thread.start()
+        call = asyncio.create_task(super().ainvoke(tool_input, config, **kwargs))
         try:
-            data = await super().ainvoke(tool_input, config, **kwargs)
+            # A cancelled await does not stop a synchronous LangChain worker.
+            return await asyncio.shield(call)
         except Exception as e:
             import traceback
             fc.info(f"error: {e}")
             fc.info(traceback.format_exc())
-            data = f"[ERROR] {str(e)}"
-        self.is_in_streaming = False
-        self.last_call_time = time.time()
-        fc.info(f"call {self.__class__.__name__} exit Stream-MPC mode")
-        return data, alive_thread
+            return f"[ERROR] {str(e)}"
+        finally:
+            stopped.set()
+            try:
+                with CancelScope(shield=True):
+                    await to_thread.run_sync(alive_thread.join)
+                    # Keep the call lock until a cancelled worker has stopped using the tool.
+                    if not call.done() and not self.is_force_exit():
+                        try:
+                            await to_thread.run_sync(self.set_force_exit, True)
+                        except Exception as e:
+                            fc.info(f"Tool ({self.__class__.__name__}) cancellation error: {e}")
+                    await asyncio.gather(call, return_exceptions=True)
+            finally:
+                self.is_in_streaming = False
+                self.last_call_time = time.time()
+                fc.info(f"call {self.__class__.__name__} exit Stream-MPC mode")
 
     def pre_call(self, *args, **kwargs):
         if self.pre_call_back is None:
