@@ -190,7 +190,7 @@ class TestConfigLoader(unittest.TestCase):
             "workflows",
             "unittest.yaml",
         )
-        config_data = load_yaml_with_env_vars(config_path)
+        config_data = _merge_config_file(Config(), config_path, []).as_dict()
 
         self.assertEqual(config_data["template_overwrite"]["DOC_PATH"], "{DUT}_Doc")
         functional_stage = next(
@@ -237,6 +237,10 @@ class TestConfigLoader(unittest.TestCase):
             "{DOC_PATH}/*.md",
             labeled_spec["stage[2].checker"][1]["args"]["source_files"],
         )
+        with_preset = _merge_config_file(Config(config_data), labeled_spec_path, [])
+        self.assertEqual(with_preset.stage[2].name, "functional_specification_analysis")
+        self.assertEqual(with_preset.stage[2].task, labeled_spec["stage[2].task"])
+        self.assertEqual(with_preset.stage[2].checker[1].clss, "MustHaveCKs")
 
     def test_default_prompt_requires_stage_local_reference_file_reads(self):
         config_path = os.path.join(

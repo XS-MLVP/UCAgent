@@ -14,7 +14,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(current_dir, "..", "src")))
 
 from unit_test.checkers.unit_test import BaseUnityChipCheckerTestCase
 from unit_test.checkers import UnityChipCheckerTestTemplate
-from ucagent.util.config import load_yaml_with_env_vars
 from unit_test.str_utils import list_str_abbr
 from unit_test.checkers.toffee_report import load_toffee_report
 
@@ -655,14 +654,8 @@ def _iter_stage_checkers(stages, parent=""):
         yield from _iter_stage_checkers(stage.get("stage", []), stage_path)
 
 
-def test_workflows_keep_api_tests_and_ignore_only_infrastructure():
-    repo_root = os.path.abspath(os.path.join(current_dir, "..", "..", "..", ".."))
-    workflows_dir = os.path.join(
-        repo_root, "ucagent/applications/UnitTest/src/unit_test/workflows"
-    )
-    default_config = load_yaml_with_env_vars(
-        os.path.join(workflows_dir, "unittest.yaml")
-    )
+def test_workflows_keep_api_tests_and_ignore_only_infrastructure(load_workflow):
+    default_config = load_workflow()
     stages = {stage["name"]: stage for stage in default_config["stage"]}
     template_checker = next(
         checker
@@ -680,13 +673,8 @@ def test_workflows_keep_api_tests_and_ignore_only_infrastructure():
     checked_later_stages = []
     # incremental and vibe are sibling workflows of the plugin, replacing the
     # default workflow when selected; each declares the same ignore contract.
-    config_files = {
-        "unittest.yaml": os.path.join(workflows_dir, "unittest.yaml"),
-        "incremental.yaml": os.path.join(workflows_dir, "incremental.yaml"),
-        "vibe.yaml": os.path.join(workflows_dir, "vibe.yaml"),
-    }
     for config_name in ("unittest.yaml", "incremental.yaml", "vibe.yaml"):
-        config = load_yaml_with_env_vars(config_files[config_name])
+        config = load_workflow(config_name)
         for stage_path, checker in _iter_stage_checkers(config["stage"]):
             ignored_prefixes = checker.get("args", {}).get("ignore_tc_prefix")
             if ignored_prefixes is None or checker["clss"] == "UnityChipCheckerTestTemplate":

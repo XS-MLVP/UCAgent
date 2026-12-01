@@ -13,7 +13,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(current_dir, "..", "src")))
 
 from unit_test.checkers import UnityChipCheckerRefineTestCases
 from unit_test.testops import RunUnityChipTest
-from ucagent.util.config import load_yaml_with_env_vars
 
 
 class _FakeStageManager:
@@ -425,11 +424,8 @@ def test_refine_test_cases_complete_rejects_nested_json_string(tmp_path):
     assert checker.refine_result == {}
 
 
-def test_refine_test_stage_documents_unified_stage_args_fallback():
-    repo_root = os.path.abspath(os.path.join(current_dir, "..", "..", "..", ".."))
-    config = load_yaml_with_env_vars(
-        os.path.join(repo_root, "ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml")
-    )
+def test_refine_test_stage_documents_unified_stage_args_fallback(load_workflow):
+    config = load_workflow()
     stage = next(
         stage for stage in config["stage"]
         if stage["name"] == "refine_test_cases_based_on_functional_points"

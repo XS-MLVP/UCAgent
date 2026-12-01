@@ -1,6 +1,6 @@
 # UnitTest
 
-`UnitTest` 是面向 UCAgent 的可安装插件，提供 UCAgent 默认的芯片验证工作流：DUT 文档生成与精炼、测试模板与用例实现（含 must-pass / free / mock / 批量实现）、行覆盖映射、静态与动态 Bug 分析、波形证据链等。工作流资产（`workflows/unittest.yaml`、`templates/unit_test`、`skills/`、`Guide_Doc/`）随包分发。
+`UnitTest` 是面向 UCAgent 的可安装插件，提供 UCAgent 默认的芯片验证工作流：DUT 文档生成与精炼、测试模板与用例实现（含 must-pass / free / mock / 批量实现）、行覆盖映射、静态与动态 Bug 分析、波形证据链等。`workflows/`、`templates/unit_test`、`skills/` 和 `Guide_Doc/` 随包分发。
 
 Python 发行包名为 `ucagent-unittest`，插件 ID 为 `unittest`，要求 Python 3.11 及以上。
 
@@ -28,3 +28,17 @@ ucagent <workspace> <dut>
 ucagent unittest <workspace> <dut>
 ucagent unittest <workspace> <dut> --workflow incremental
 ```
+
+## 复用阶段
+
+`workflows/unittest.yaml` 编排默认工作流。`workflows/base.yaml` 提供按阶段名索引的 `stages`，以及可一次展开的 `stage_groups.functional_specification`。该组依次执行需求分析与验证规划、DUT 功能理解、功能规格分析与测试点定义、规格细化。
+
+同目录工作流可以使用 `./base.yaml`。其他应用可以用 `unittest:workflows/base.yaml` 引用同一份定义，例如：
+
+```yaml
+stage:
+  - '$(expand: unittest:workflows/base.yaml::stage_groups.functional_specification)'
+  - '$(ref: unittest:workflows/base.yaml::stages.static_bug_analysis)'
+```
+
+也可以单独引用 `stages.functional_specification_analysis` 或 `stages.coverage_model_implementation`。复用方需提供引用阶段所需的 UnitTest Checker、`Guide_Doc` 和前序产物。功能规格分析使用 `DOC_PATH`，静态 Bug 分析使用 `RTL_PATH`。启用 Skill 时，复用方需提供阶段声明的 UnitTest Skill。

@@ -12,7 +12,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(current_dir, "..", "..", "..", "
 sys.path.insert(0, os.path.abspath(os.path.join(current_dir, "..", "src")))
 
 from unit_test.checkers.unit_test_random import RandomTestCasesChecker
-from ucagent.util.config import load_yaml_with_env_vars
 
 
 class _FakeStageManager:
@@ -329,11 +328,8 @@ def test_random_test_cases_complete_rejects_nested_json_string(tmp_path):
     assert checker.random_result == {}
 
 
-def test_random_test_stage_documents_unified_stage_args_fallback():
-    repo_root = os.path.abspath(os.path.join(current_dir, "..", "..", "..", ".."))
-    config = load_yaml_with_env_vars(
-        os.path.join(repo_root, "ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml")
-    )
+def test_random_test_stage_documents_unified_stage_args_fallback(load_workflow):
+    config = load_workflow()
     stage = next(
         stage for stage in config["stage"]
         if stage["name"] == "generate_random_test_cases"
