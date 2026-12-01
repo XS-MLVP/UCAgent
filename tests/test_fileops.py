@@ -459,10 +459,25 @@ class TestFileOpsTools(unittest.TestCase):
         self.assertIn("3: Line 3", result)
         
         # Read partial file
-        result = tool._run(path="simple.txt", start=2, count=1)
-        self.assertIn("Read 1/3 lines", result)
+        with patch("ucagent.core.tools.fileops._sha256_file", side_effect=AssertionError("unexpected full hash")):
+            result = tool.invoke({"path": "simple.txt", "start": 2, "count": 1})
+        self.assertIn("Read 1 lines", result)
         self.assertIn("2: Line 2", result)
-        self.assertIn("SHA256:", result)
+        self.assertIn("Continue with start=3", result)
+        self.assertNotIn("SHA256:", result)
+
+    def test_read_text_file_counts_beyond_page_only_when_requested(self):
+        """A bounded page skips a malformed tail; an exact line count must read it."""
+        target = Path(self.workspace) / "large-tail.txt"
+        target.write_bytes(b"first\n" + b"next\n" * 3000 + b"\xff")
+        tool = ReadTextFile(workspace=self.workspace)
+        args = {"path": target.name, "count": 1, "structured_output": True}
+        result = tool.invoke(args)
+        self.assertEqual((result["content"], result["next_start"]), ("first\n", 2))
+        self.assertIsNone(result["total_lines"])
+        self.assertIsNone(result["remaining_lines"])
+        self.assertIsNone(result["sha256"])
+        self.assertIn("Failed to decode", tool.invoke({**args, "include_total_lines": True}))
 
     def test_read_text_file_can_return_reusable_raw_text(self):
         result = ReadTextFile(workspace=self.workspace)._run(
@@ -481,6 +496,8 @@ class TestFileOpsTools(unittest.TestCase):
             start=2,
             count=2,
             structured_output=True,
+            include_sha256=True,
+            include_total_lines=True,
         )
 
         self.assertTrue(result["ok"])
@@ -491,7 +508,11 @@ class TestFileOpsTools(unittest.TestCase):
         )
         self.assertEqual(result["newline"], "LF")
         self.assertTrue(result["has_final_newline"])
-        self.assertEqual(len(result["sha256"]), 64)
+        self.assertEqual(result["sha256"], hashlib.sha256(self.test_files["indented.py"].encode()).hexdigest())
+        self.assertEqual(result["remaining_lines"], result["total_lines"] - result["end_line"])
+        schema = to_mcp_tool(ReadTextFile(workspace=self.workspace)).parameters["properties"]
+        self.assertFalse(schema["include_sha256"]["default"])
+        self.assertFalse(schema["include_total_lines"]["default"])
 
     def test_read_text_file_zero_count_confirms_without_content(self):
         """A zero-line read should mark an already-known reference as read."""
@@ -503,7 +524,8 @@ class TestFileOpsTools(unittest.TestCase):
             )
         )
 
-        result = tool._run(path="simple.txt", start=1, count=0)
+        with patch("ucagent.core.tools.fileops._sha256_file", side_effect=AssertionError("unexpected full hash")):
+            result = tool._run(path="simple.txt", start=1, count=0)
 
         self.assertIn("Confirmed text file 'simple.txt'", result)
         self.assertIn("read 0 lines", result)
@@ -817,12 +839,22 @@ class TestFileOpsTools(unittest.TestCase):
         tool = GetFileInfo(workspace=self.workspace)
         
         # Get info for text file
-        result = tool._run(path="simple.txt", include_stats=True)
+        with patch("ucagent.core.tools.fileops._sha256_file", side_effect=AssertionError("unexpected full hash")):
+            result = tool.invoke({"path": "simple.txt"})
         self.assertIn("Type: File", result)
         self.assertIn("File type: Text", result)
-        self.assertIn("Line count: 3", result)
+        self.assertNotIn("Line count:", result)
+        self.assertNotIn("SHA256:", result)
         self.assertIn("Permissions:", result)
         self.assertIn("Modified:", result)
+        result = tool.invoke({"path": "simple.txt", "include_stats": False,
+                              "include_line_count": True, "include_sha256": True})
+        self.assertIn("Line count: 3", result)
+        self.assertIn(hashlib.sha256(self.test_files["simple.txt"].encode()).hexdigest(), result)
+        self.assertNotIn("Permissions:", result)
+        schema = to_mcp_tool(tool).parameters["properties"]
+        self.assertFalse(schema["include_sha256"]["default"])
+        self.assertFalse(schema["include_line_count"]["default"])
 
     def test_get_directory_info(self):
         """Test directory information retrieval"""

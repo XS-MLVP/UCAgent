@@ -28,7 +28,7 @@ All paths should be relative to the current workspace. Writes are subject to UCA
 
 | Tool | Purpose and Key Parameters |
 | --- | --- |
-| `ReadTextFile` | Read text; `path`, `start` (1-based), `count`. Also serves as phase reference files and skill read records |
+| `ReadTextFile` | Read text using `path`, `start` (1-based), and `count`. Continue with `next_start`; set `include_total_lines=true` for an exact total. Also records reference and skill reads |
 | `ReadBinFile` | Read byte range of binary files |
 | `PathList` | List directory structure by depth |
 | `FindFiles` | Find files by filename pattern |
@@ -39,11 +39,11 @@ All paths should be relative to the current workspace. Writes are subject to UCA
 | `CopyFile` / `MoveFile` | Copy or move files, with option to specify overwrite behavior |
 | `DeleteFile` | Delete file; path and confirmation parameters provided by schema |
 | `CreateDirectory` | Create directory |
-| `GetFileInfo` | View file size, modification time, and other information |
+| `GetFileInfo` | Inspect file size, modification time, and other metadata. Set `include_line_count=true` or `include_sha256=true` to request a text line count or hash |
 
 Example for `DeleteTextLines.line_blocks`: `[1, [10, 20]]` deletes line 1 and lines 10–20; `[10, 20]` deletes only two single lines. All ranges reference the original file; any out-of-bounds access will reject the entire operation. For `ReplaceStringInFile`, search blocks use nested closed intervals, e.g., `[[10, 20]]`, requiring uniqueness across all specified blocks.
 
-It is recommended to read files first and record SHA-256, then submit modifications; re-read and redo edits if concurrent conflicts occur.
+For concurrent edit protection, request the current SHA-256 with `ReadTextFile(include_sha256=true)` and pass it as `expected_sha256` to the editing tool. Re-read and redo the edit if a conflict occurs.
 
 ## Testing, Commands, and Workspace
 

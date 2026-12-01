@@ -64,7 +64,7 @@ The current text file tools are:
 - `ReplaceStringInFile`: Replace a unique segment of text in an existing file;
 - `DeleteTextLines`: Delete multiple complete line blocks at once.
 
-First use `ReadTextFile` to get the current content; pass `expected_sha256` when concurrent protection is required.
+First use `ReadTextFile` to get the current content. For concurrent protection, set `include_sha256=true` and pass the resulting hash to the editing tool as `expected_sha256`.
 
 ### How to distinguish between CK, TC, and Bug?
 

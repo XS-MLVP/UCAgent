@@ -921,7 +921,15 @@ class ArgReadTextFile(StrictToolArgs):
     )
     structured_output: bool = Field(
         default=False,
-        description="Return a dictionary containing raw text, range, SHA-256, and newline metadata instead of formatted text."
+        description="Return raw text, range, next_start, and newline metadata in a dictionary."
+    )
+    include_sha256: bool = Field(
+        default=False,
+        description="Read the full file to obtain SHA-256 for an edit or evidence reference."
+    )
+    include_total_lines: bool = Field(
+        default=False,
+        description="Count all lines even for a partial read. Otherwise use next_start to continue."
     )
 
 
@@ -932,10 +940,10 @@ class ReadTextFile(UCTool, BaseReadWrite):
     description: str = (
         "Read lines from a text file in the workspace. Supports start line and line count; "
         "count=0 validates the file and records a successful read without returning content. "
-        "Max read size is %d characters. The result includes the file SHA-256 for "
-        "conflict-safe editing. Set include_line_numbers=false to receive reusable raw "
-        "text without synthetic prefixes, or structured_output=true for raw text and file "
-        "metadata in a dictionary. Note: The file content in the default return data is after "
+        "Max read size is %d characters. Set include_sha256=true to get a file revision for an edit "
+        "or evidence reference, and include_total_lines=true if you need an exact total for a partial read. "
+        "Set include_line_numbers=false for reusable raw text or structured_output=true for raw text "
+        "and metadata in a dictionary. The file content in the default result is after "
         "prefix '[TXT_DATA]\\n' and, by default, each line has prefix '<index>: '.\n"
         "For example, the raw data in file is:\n"
         "line 1\nline 2\nline 3\n"
@@ -950,8 +958,9 @@ class ReadTextFile(UCTool, BaseReadWrite):
     def _run(self, path: str, start: int = 1, count: int = -1,
              include_line_numbers: bool = True,
              structured_output: bool = False,
-             run_manager: Optional[CallbackManagerForToolRun] = None) -> str:
-        """Read the content of a text file in the workspace."""
+             run_manager: Optional[CallbackManagerForToolRun] = None, *,
+             include_sha256: bool = False, include_total_lines: bool = False) -> str | dict:
+        """Read the requested page; only compute full-file metadata when needed."""
         success, msg, real_path = self.check_file(path)
         if not success:
             self.do_callback(False, path, msg)
@@ -969,135 +978,96 @@ class ReadTextFile(UCTool, BaseReadWrite):
             self.do_callback(False, path, emsg)
             return str_error(emsg)
         try:
-            file_sha256 = _sha256_file(real_path)
-            newline, has_final_newline = _text_file_metadata(real_path)
-            with open(real_path, 'r', encoding='utf-8', newline='') as f:
-                if count == 0:
-                    self.do_callback(True, path, "")
-                    if structured_output:
-                        return {
-                            "ok": True,
-                            "path": path,
-                            "start_line": None,
-                            "end_line": None,
-                            "line_count": 0,
-                            "total_lines": None,
-                            "remaining_lines": None,
-                            "content": "",
-                            "sha256": file_sha256,
-                            "newline": newline,
-                            "has_final_newline": has_final_newline,
-                        }
-                    return str_info(
-                        f"\nConfirmed text file '{path}'; read 0 lines and returned no content "
-                        f"(count=0). SHA256: {file_sha256}.\n\n"
-                    ) + str_data("", "TXT_DATA")
-                requested_start = max(1, start)
-                selected_lines = []
-                lines_count = 0
-                selected_size = 0
-                too_large = False
-                for line_number, line in enumerate(f, start=1):
-                    lines_count = line_number
-                    if line_number < requested_start:
-                        continue
-                    if count != -1 and len(selected_lines) >= count:
-                        continue
-                    selected_lines.append((line_number, line))
-                    selected_size += len(line) + len(str(line_number)) + 2
-                    if selected_size > self.max_read_size:
-                        too_large = True
-                        break
-                # Handle empty file
-                if lines_count == 0:
-                    self.do_callback(True, path, "")
-                    if structured_output:
-                        return {
-                            "ok": True,
-                            "path": path,
-                            "start_line": None,
-                            "end_line": None,
-                            "line_count": 0,
-                            "total_lines": 0,
-                            "remaining_lines": 0,
-                            "content": "",
-                            "sha256": file_sha256,
-                            "newline": newline,
-                            "has_final_newline": has_final_newline,
-                        }
-                    return str_info(
-                        f"\nFile {path} is empty (0 lines). SHA256: {file_sha256}.\n\n"
-                    ) + str_data("", "TXT_DATA")
-                if requested_start > lines_count:
-                    emsg = f"Start line {requested_start} is out of range (file has {lines_count} lines, valid range: 1-{lines_count})."
-                    self.do_callback(False, path, emsg)
-                    return str_error(emsg)
-                if too_large:
-                    safe_count = max(1, len(selected_lines) - 1)
-                    emsg = (
-                        f"Read size exceeds the maximum read size of {self.max_read_size} characters. "
-                        f"Retry with start={requested_start}, count={safe_count} or smaller. "
-                        f"SHA256: {file_sha256}."
-                    )
-                    self.do_callback(False, path, emsg)
-                    return str_error(emsg)
-                if not selected_lines:
-                    self.do_callback(True, path, "")
-                    return str_info(
-                        f"\nNo lines to read from position {requested_start} in file {path}. "
-                        f"SHA256: {file_sha256}.\n\n"
-                    ) + str_data("", "TXT_DATA")
-                # Format line numbers with appropriate padding
-                max_line_num = selected_lines[-1][0]
-                line_num_width = len(str(max_line_num))
-                fmt_index = f"%{line_num_width}d: %s"
-                if include_line_numbers:
-                    content = ''.join(
-                        fmt_index % (line_number, line)
-                        for line_number, line in selected_lines
-                    )
-                else:
-                    content = ''.join(line for _, line in selected_lines)
-                if len(content) > self.max_read_size:
-                    emsg = (
-                        f"Read size {len(content)} characters exceeds the maximum read size of "
-                        f"{self.max_read_size} characters. Retry with a smaller count. "
-                        f"SHA256: {file_sha256}."
-                    )
-                    self.do_callback(False, path, emsg)
-                    return str_error(emsg)
+            before = os.stat(real_path) if include_sha256 else None
+            requested_start = max(1, start)
+            selected_lines = []
+            lines_count = 0
+            selected_size = 0
+            total_known = count != 0 or include_total_lines
+            numbered = include_line_numbers and not structured_output
+            if total_known:
+                with open(real_path, 'r', encoding='utf-8', newline='') as stream:
+                    for lines_count, line in enumerate(stream, start=1):
+                        if lines_count < requested_start or len(selected_lines) == count:
+                            continue
+                        selected_lines.append((lines_count, line))
+                        selected_size += len(line) + (len(str(lines_count)) + 2 if numbered else 0)
+                        if selected_size > self.max_read_size:
+                            raise ValueError(
+                                f"Read size exceeds the maximum of {self.max_read_size} characters. "
+                                f"Retry with start={requested_start}, count={max(1, len(selected_lines) - 1)} or smaller."
+                            )
+                        if len(selected_lines) == count and not include_total_lines:
+                            total_known = not stream.read(1)
+                            break
 
-                first_line = selected_lines[0][0]
-                last_line = selected_lines[-1][0]
-                remaining_lines = lines_count - last_line
-                raw_content = ''.join(line for _, line in selected_lines)
-                if structured_output:
-                    self.do_callback(True, path, raw_content)
-                    return {
-                        "ok": True,
-                        "path": path,
-                        "start_line": first_line,
-                        "end_line": last_line,
-                        "line_count": len(selected_lines),
-                        "total_lines": lines_count,
-                        "remaining_lines": remaining_lines,
-                        "content": raw_content,
-                        "sha256": file_sha256,
-                        "newline": newline,
-                        "has_final_newline": has_final_newline,
-                    }
-                ret_head = str_info(
-                    f"\nRead {len(selected_lines)}/{lines_count} lines from '{path}' "
-                    f"(lines {first_line}-{last_line}), {remaining_lines} lines remain after "
-                    f"the read position. SHA256: {file_sha256}.\n\n"
+            if count != 0 and lines_count and requested_start > lines_count:
+                raise ValueError(
+                    f"Start line {requested_start} is out of range (file has {lines_count} lines, valid range: 1-{lines_count})."
                 )
-                self.do_callback(True, path, content)
-                return ret_head + str_data(content, "TXT_DATA")
+            first_line = selected_lines[0][0] if selected_lines else None
+            last_line = selected_lines[-1][0] if selected_lines else None
+            remaining = lines_count - (last_line or 0) if total_known and count != 0 else None
+            next_start = last_line + 1 if last_line is not None and (not total_known or remaining) else None
+            if numbered and last_line is not None:
+                width = len(str(last_line))
+                content = ''.join(f"{number:{width}d}: {line}" for number, line in selected_lines)
+            else:
+                content = ''.join(line for _, line in selected_lines)
+            if len(content) > self.max_read_size:
+                raise ValueError(
+                    f"Read size {len(content)} characters exceeds the maximum read size of "
+                    f"{self.max_read_size} characters. Retry with a smaller count."
+                )
+
+            file_sha256 = _sha256_file(real_path) if include_sha256 else None
+            if structured_output:
+                newline, has_final_newline = _text_file_metadata(real_path)
+            if before is not None:
+                after = os.stat(real_path)
+                if any(getattr(before, key) != getattr(after, key)
+                       for key in ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")):
+                    raise ValueError(f"File {path} changed while reading. Retry to get the current SHA-256 and content.")
+            self.do_callback(True, path, content)
+            if structured_output:
+                return {
+                    "ok": True,
+                    "path": path,
+                    "start_line": first_line,
+                    "end_line": last_line,
+                    "line_count": len(selected_lines),
+                    "total_lines": lines_count if total_known else None,
+                    "remaining_lines": remaining,
+                    "next_start": next_start,
+                    "content": content,
+                    "sha256": file_sha256,
+                    "newline": newline,
+                    "has_final_newline": has_final_newline,
+                }
+            if count == 0:
+                message = f"Confirmed text file '{path}'; read 0 lines and returned no content (count=0)."
+                if total_known:
+                    message += f" Total lines: {lines_count}."
+            elif not selected_lines:
+                message = f"File {path} is empty (0 lines)."
+            elif total_known:
+                message = (f"Read {len(selected_lines)}/{lines_count} lines from '{path}' "
+                           f"(lines {first_line}-{last_line}), {remaining} lines remain after the read position.")
+            else:
+                message = f"Read {len(selected_lines)} lines from '{path}' (lines {first_line}-{last_line})."
+            if next_start is not None:
+                message += f" Continue with start={next_start}."
+            if file_sha256 is not None:
+                message += f" SHA256: {file_sha256}."
+            return str_info(f"\n{message}\n\n") + str_data(content, "TXT_DATA")
 
         except UnicodeDecodeError as e:
             emsg = f"Failed to decode file {path} as UTF-8: {str(e)}. File might be binary or use different encoding."
             self.do_callback(False, path, emsg)
             return str_error(emsg)
+        except ValueError as e:
+            self.do_callback(False, path, str(e))
+            return str_error(str(e))
         except IOError as e:
             emsg = f"Failed to read file {path}: {str(e)}"
             self.do_callback(False, path, emsg)
@@ -1126,7 +1096,7 @@ class ArgEditTextFile(StrictToolArgs):
     )
     expected_sha256: Optional[str] = Field(
         default=None,
-        description="Optional SHA-256 returned by ReadTextFile. The edit fails if the file changed since it was read."
+        description="Optional SHA-256 from ReadTextFile(include_sha256=true). The edit fails if the file changed since it was read."
     )
 
 
@@ -1638,7 +1608,7 @@ class ArgDeleteTextLines(StrictToolArgs):
     expected_sha256: Optional[str] = Field(
         default=None,
         description=(
-            "Optional SHA-256 returned by ReadTextFile. Because line numbers depend on the "
+            "Optional SHA-256 from ReadTextFile(include_sha256=true). Because line numbers depend on the "
             "file snapshot, provide it when possible; deletion fails if the file changed."
         ),
     )
@@ -1858,7 +1828,7 @@ class ArgReplaceStringInFile(StrictToolArgs):
     )
     expected_sha256: Optional[str] = Field(
         default=None,
-        description="Optional SHA-256 returned by ReadTextFile. The replacement fails if the file changed since it was read."
+        description="Optional SHA-256 from ReadTextFile(include_sha256=true). The replacement fails if the file changed since it was read."
     )
     dry_run: bool = Field(
         default=False,
@@ -2082,7 +2052,15 @@ class ArgGetFileInfo(StrictToolArgs):
     )
     include_stats: bool = Field(
         default=True,
-        description="If True, include detailed file statistics (size, modification time, permissions, etc.)."
+        description="Include permissions, timestamps and ownership."
+    )
+    include_line_count: bool = Field(
+        default=False,
+        description="Count all lines when the path is a text file."
+    )
+    include_sha256: bool = Field(
+        default=False,
+        description="Read the full file to compute its SHA-256."
     )
 
 
@@ -2092,14 +2070,16 @@ class GetFileInfo(UCTool, BaseReadWrite):
     capabilities: tuple[str, ...] = ('inspect_file',)
     description: str = (
         "Get detailed information about a file or directory including size, type, "
-        "modification time, permissions, and other metadata."
+        "modification time, permissions, and other metadata. Request a line count "
+        "or SHA-256 explicitly if needed."
     )
     args_schema: Optional[ArgsSchema] = ArgGetFileInfo
     return_direct: bool = False
 
     def _run(self, path: str, include_stats: bool = True,
-             run_manager: Optional[CallbackManagerForToolRun] = None) -> str:
-        """Get information about a file or directory."""
+             run_manager: Optional[CallbackManagerForToolRun] = None, *,
+             include_line_count: bool = False, include_sha256: bool = False) -> str:
+        """Inspect a path without a content scan unless requested."""
         try:
             target_path = self.get_real_path(path, allow_workspace=True)
         except ValueError as exc:
@@ -2129,15 +2109,15 @@ class GetFileInfo(UCTool, BaseReadWrite):
                 is_text = is_text_file(target_path)
                 info_lines.append(f"File type: {'Text' if is_text else 'Binary'}")
                 
-                if is_text:
-                    # Line count for text files
+                if include_line_count and is_text:
                     try:
                         with open(target_path, 'r', encoding='utf-8') as f:
                             line_count = sum(1 for _ in f)
                         info_lines.append(f"Line count: {line_count}")
-                        info_lines.append(f"SHA256: {_sha256_file(target_path)}")
                     except (UnicodeDecodeError, IOError):
                         info_lines.append("Line count: Unable to determine (encoding error)")
+                if include_sha256:
+                    info_lines.append(f"SHA256: {_sha256_file(target_path)}")
                 
             elif os.path.isdir(target_path):
                 info_lines.append("Type: Directory")
