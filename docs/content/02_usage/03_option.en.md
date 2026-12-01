@@ -8,10 +8,10 @@ The usage of UCAgent is:
 ```bash
 ucagent [application] <workspace> <dut_name> [options]
 ucagent attach <session_dir> --agent <agent_id>
-ucagent prepare-workspace --app <id_or_path> --workflow <name> --source <dir> --workspace <dir> --dut <name>
+ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> --workspace <dir> --dut <name>
 ```
 
-Run `ucagent --list-apps` to see application IDs such as `unittest`, `toffee-ut`, or `formal`. A direct task defaults to `unittest:unittest` when no application or workflow is selected. An explicit application selects its namesake workflow or the first declared workflow if none has that name. Use `ucagent unittest ./workspace Adder --workflow vibe` to select a different workflow. For a workspace named after an app or subcommand, use `./unittest` or `ucagent -- unittest Adder`.
+Run `ucagent --list-apps` to see application IDs such as `unittest`, `toffee-ut`, or `formal`. A direct task defaults to `unittest:unittest` when no application or workflow is selected. When you select an application, both task launches and `prepare-workspace` use its default workflow. Use `ucagent unittest ./workspace Adder --workflow vibe` to select a different workflow explicitly. For a workspace named after an app or subcommand, use `./unittest` or `ucagent -- unittest Adder`.
 
 ## Input and Output
 

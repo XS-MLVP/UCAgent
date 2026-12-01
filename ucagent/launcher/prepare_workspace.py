@@ -3,16 +3,16 @@ from pathlib import Path
 import tempfile
 from uuid import uuid4
 
-from ucagent.core.plugins import load_plugin
+from ucagent.core.plugins import load_plugin, resolve_application_workflow
 from ucagent.runtime.workspace_preparation import PreparationJob
 
 
-def prepare_workflow_workspace(*, application, workflow, source, workspace, dut, options=None, timeout=900):
+def prepare_workflow_workspace(*, application, workflow=None, source, workspace, dut, options=None, timeout=900):
     """Prepare in a temporary sibling, then publish with reversible backups of replaced assets."""
     loaded = load_plugin(application)
-    selected = next((w for w in loaded.plugin.workflows if w.name == workflow), None)
-    if selected is None or selected.prepare_workspace is None:
-        raise ValueError(f"Application {loaded.plugin.name!r} has no preparation hook for workflow {workflow!r}")
+    selected = resolve_application_workflow(loaded, workflow)
+    if selected.prepare_workspace is None:
+        raise ValueError(f"Application {loaded.plugin.name!r} has no preparation hook for workflow {selected.name!r}")
     source, target = Path(source).resolve(), Path(workspace).resolve()
     if not source.is_dir() or target == source or source.is_relative_to(target) or target.is_relative_to(source):
         raise ValueError("Source and destination must be separate existing-source trees")

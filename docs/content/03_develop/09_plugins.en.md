@@ -10,6 +10,8 @@ Both use the `Plugin` descriptor, the `ucagent.plugins` entry point group, and t
 
 The `ucagent/applications/RTL2Spec/` directory provides a documentation generation application. `ucagent/applications/DesignWithPPA/` demonstrates custom Tools, Checkers, templates, Skills, and workflows.
 
+An application can set `default_workflow="review"` on its `Plugin` descriptor. The value must name a workflow in that application's `workflows` list. Launches and `prepare-workspace --app` use an explicit `--workflow` first, then the declared default, then the workflow matching the application ID, then the first declared workflow. The `default_workflow` field in `--validate-plugin` shows the effective default.
+
 ## Python imports and public interfaces
 
 Framework implementations import their owning modules directly. Plugins use the

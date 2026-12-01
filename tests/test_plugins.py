@@ -1160,6 +1160,7 @@ def test_cli_discovers_plugin_id_from_configured_collection(
     payload = json.loads(output[json_start:])
     assert payload[0]["name"] == "sample-plugin"
     assert payload[0]["kind"] == "plugin"
+    assert payload[0]["default_workflow"] is None
     assert payload[0]["launch_hooks"] == []
 
 
@@ -1332,6 +1333,64 @@ def test_config_emulation_skips_launch_hook(launch_extensions):
             run(["--config", str(config), "--workflow", "sample-app:analyze", "--emulate-config", "--backend", "blank"])
     assert [item.plugin.name for item in factory.call_args.kwargs["plugins"]] == ["sample-app"]
     startup.assert_not_called()
+
+
+@pytest.mark.parametrize("default", ["missing", "sample:review", "", 1, []])
+def test_plugin_rejects_invalid_default_workflow(tmp_path, default):
+    """Only an unqualified name declared by the application is accepted."""
+    config = tmp_path / "review.yaml"
+    config.write_text("stage: []\n")
+    plugin = Plugin("sample", "1.0", "Sample application.", tmp_path,
+                    workflows=(PluginWorkflow("review", config),), default_workflow=default)
+    with pytest.raises(PluginError, match="default_workflow must name one of its own workflows"):
+        validate_plugin(plugin, check_dependencies=False)
+    with pytest.raises(PluginError, match="declared workflows: \\[\\]"):
+        validate_plugin(replace(plugin, workflows=(), default_workflow="review"), check_dependencies=False)
+
+
+@pytest.mark.parametrize("declared, selector, expected", [
+    ("review", [], "review"),
+    ("review", ["--workflow", "sample-app:analyze"], "analyze"),
+    (None, [], "sample-app"),
+])
+def test_application_default_workflow_in_launch_and_preparation(tmp_path, monkeypatch, declared, selector, expected):
+    """Use the same workflow for CLI startup and workspace preparation."""
+    project = tmp_path / "application"
+    config = _write_local_app(project)
+    load_plugin(str(project), check_dependencies=False)
+    provider = importlib.import_module("sample_app.provider")
+    original = provider.get_plugin()
+
+    def prepare(context):
+        """Write the selected workflow's distinct fixture identity."""
+        (context.workspace / "workflow.txt").write_text(expected)
+
+    config.with_name("review.yaml").write_text("stage: []\n")
+    config.with_name("entry.yaml").write_text("stage: []\n")
+    # A preparation hook on only the expected workflow makes a wrong selection observable.
+    workflows = tuple(
+        PluginWorkflow(name, path, prepare_workspace=prepare if name == expected else None)
+        for name, path in (("analyze", config), ("sample-app", config.with_name("entry.yaml")),
+                           ("review", config.with_name("review.yaml")))
+    )
+    descriptor = replace(original, workflows=workflows, default_workflow=declared)
+    monkeypatch.setattr(provider, "get_plugin", lambda: descriptor)
+
+    loaded = load_plugin(str(project), check_dependencies=False)
+    assert plugin_summary(loaded)["default_workflow"] == (declared or "sample-app")
+    assert replace(loaded.plugin, workflows=workflows[::2], default_workflow=None).default_workflow_name == "analyze"
+
+    source = tmp_path / "source"
+    source.mkdir()
+    workspace = tmp_path / "prepared"
+    run(["prepare-workspace", "--app", str(project), "--source", str(source),
+         "--workspace", str(workspace), "--dut", "Adder", *selector])
+    assert (workspace / "workflow.txt").read_text() == expected
+    (workspace / "Adder").mkdir()
+    with mock.patch("ucagent.core.agent.execution.VerifyAgent", side_effect=RuntimeError("Agent reached")) as factory:
+        with pytest.raises(RuntimeError, match="Agent reached"):
+            run(["sample-app", str(workspace), "Adder", "--plugin", str(project), "--backend", "blank", *selector])
+    assert factory.call_args.kwargs["plugin_workflow"] == f"sample-app:{expected}"
 
 
 def test_plugin_discovery_uses_only_search_path_overrides() -> None:

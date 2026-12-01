@@ -28,7 +28,7 @@ def _positive_int(value):
 def add_preparation_arguments(parser):
     """Configure validation for the workspace preparation subcommand."""
     parser.add_argument("--app", dest="application", required=True, help="Application ID or local project path")
-    parser.add_argument("--workflow", required=True)
+    parser.add_argument("--workflow", help="Workflow name or app-ID:workflow-name (defaults to the application's default)")
     parser.add_argument("--source", required=True)
     parser.add_argument("--workspace", required=True)
     parser.add_argument("--dut", required=True)

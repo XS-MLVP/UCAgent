@@ -172,11 +172,19 @@ class Plugin:
     runtime_hooks: tuple[Callable[[], Any], ...] = ()
     command_factories: tuple[Callable[[Any], Sequence[Any]], ...] = ()
     launch_hooks: PluginLaunchHooks = field(default_factory=PluginLaunchHooks)
+    default_workflow: str | None = None
 
     @property
     def kind(self) -> str:
         """Classify extensions by whether they declare a workflow."""
         return "application" if self.workflows else "plugin"
+
+    @property
+    def default_workflow_name(self) -> str | None:
+        """Return the declared default, namesake workflow, or first workflow."""
+        if self.default_workflow is not None or not self.workflows:
+            return self.default_workflow
+        return next((workflow.name for workflow in self.workflows if workflow.name == self.name), self.workflows[0].name)
 
 
 @dataclass(frozen=True)
@@ -840,6 +848,13 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
                 prepare_workspace=workflow.prepare_workspace, preparation_schema=workflow.preparation_schema,
             )
         )
+    if plugin.default_workflow is not None and (
+        not isinstance(plugin.default_workflow, str) or plugin.default_workflow not in workflow_names
+    ):
+        raise PluginError(
+            f"Plugin {plugin.name!r} default_workflow must name one of its own workflows; "
+            f"declared workflows: {sorted(workflow_names)}"
+        )
     assets = tuple(
         _resolve_member(root, Path(path), "asset", directory=None)
         for path in plugin.assets
@@ -868,6 +883,7 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
         guide_doc_paths=guide_doc_paths,
         skill_paths=skill_paths,
         workflows=tuple(workflows),
+        default_workflow=plugin.default_workflow,
         requires_ucagent=plugin.requires_ucagent,
         python_requirements=requirements,
         command_requirements=commands,
@@ -1103,6 +1119,15 @@ def resolve_plugin_workflow(
             f"Plugin workflow {selector!r} is {reason}; available={available}"
         )
     return matches[0]
+
+
+def resolve_application_workflow(application: LoadedPlugin, selector: str | None = None) -> PluginWorkflow:
+    """Select a workflow from this application, applying its default when omitted."""
+    plugin = application.plugin
+    if not plugin.workflows:
+        raise PluginError(f"Application {plugin.name!r} declares no workflows")
+    _, workflow = resolve_plugin_workflow((application,), plugin.default_workflow_name if selector is None else selector)
+    return workflow
 
 
 def find_owning_plugin_project(workflow_file: str | Path) -> Path | None:
@@ -1392,6 +1417,7 @@ def plugin_summary(loaded: LoadedPlugin) -> dict[str, Any]:
     return {
         "name": plugin.name,
         "kind": plugin.kind,
+        "default_workflow": plugin.default_workflow_name,
         "version": plugin.version,
         "description": plugin.description,
         "source": loaded.source,
