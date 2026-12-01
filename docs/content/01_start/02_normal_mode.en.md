@@ -124,7 +124,7 @@ The Makefile uses a separate workspace `output/workspace_Adder/`, and the core c
 
 ```bash
 python3 ucagent.py output/workspace_Adder/ Adder \
-  --config config.yaml -s -hm --tui -l
+  --config config.yaml -s -hm --tui --mcp-server --loop
 ```
 
 In these interactive launches, `-l/--loop` submits the model loop after TUI is ready. Without a startup task command, enter `loop` in the console. The default OpenCode backend starts its private MCP endpoint before the model runs.

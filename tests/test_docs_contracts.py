@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from ucagent.interfaces.cli.arguments import get_args
 from ucagent.interfaces.server.api_mcp import _collect_mcp_tools
 from ucagent.util.config import load_yaml_with_env_vars
 
@@ -72,17 +73,34 @@ def test_unittest_mcp_examples_keep_required_tools(page, locale, monkeypatch):
 
 
 @pytest.mark.skipif(shutil.which("make") is None, reason="GNU Make is required for dry runs")
-@pytest.mark.parametrize("target", ("mcp_Adder", "mcp_with_master_Adder", "mcp_all_tools_Adder"))
-def test_documented_make_mcp_targets_enable_file_tools(target):
-    """Expand real recipes without preparing workspaces or launching any clients."""
+@pytest.mark.parametrize(("target", "variables", "loop", "backend"), (
+    ("test_Adder", ("BACKEND=",), True, None),
+    ("test_multi_Adder", ("BACKEND=",), True, None),
+    ("test_with_master_Adder", ("BACKEND=",), True, None),
+    ("test_Adder", ("BACKEND=codex", "LOOP=", "ARGS=--mcp-server-port -1"), False, "codex"),
+))
+def test_documented_make_targets_keep_mcp_and_startup_options(target, variables, loop, backend):
+    """Check the real Make recipes and CLI parser without preparing workspaces."""
     result = subprocess.run(
-        ["make", "--no-print-directory", "-n", target, "CMD=ucagent", "MASTER_IP=127.0.0.1"],
+        ["make", "--no-print-directory", "-n", target, "CMD=ucagent", "MASTER_IP=127.0.0.1", *variables],
         cwd=ROOT, capture_output=True, text=True, check=True, timeout=20,
     )
+    assert "-m ucagent prepare-workspace" in result.stdout
     commands = [shlex.split(line) for line in result.stdout.splitlines() if line.startswith("ucagent ")]
     assert len(commands) == 1, result.stdout
-    assert "--mcp-server" in commands[0]
-    assert "--mcp-server-no-file-tools" not in commands[0]
+    args = get_args(commands[0][1:])
+    assert args.dut == "Adder" and args.tui and args.human and args.stream_output
+    assert args.mcp_server and not args.mcp_server_no_file_tools
+    assert args.loop is loop and args.backend == backend
+    if backend is None:
+        settings = load_yaml_with_env_vars(str(ROOT / "ucagent/setting.yaml"))
+        assert settings["backend"]["key_name"] == "opencode"
+    else:
+        assert args.mcp_server_port == -1
+    if target == "test_multi_Adder":
+        assert args.agent_mode == "multi" and args.workflow == "unittest:unittest"
+    if target == "test_with_master_Adder":
+        assert args.master == [["127.0.0.1"]] and args.export_cmd_api == ""
 
 
 @pytest.mark.parametrize("source", sorted(

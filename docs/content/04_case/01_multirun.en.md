@@ -37,11 +37,11 @@ Since the workspaces of the two processes are different, there will be no confli
 The `CWD` override in the Makefile can also be used in the source repository:
 
 ```bash
-make test_Adder CWD=output/adder
-make test_Mux CWD=output/mux
+make test_Adder CWD=output/adder BACKEND=langchain ARGS="--mcp-server-port -1"
+make test_Mux CWD=output/mux BACKEND=langchain ARGS="--mcp-server-port -1"
 ```
 
-`test_<DUT>` will run `init_<DUT>` in their respective `CWD` and copy `examples/<DUT>`. If source files come from another location, manually prepare the workspace or modify `SRC` first.
+`test_<DUT>` runs `init_<DUT>` in each `CWD` and copies `examples/<DUT>`. The `--mcp-server-port -1` argument assigns a listener port to each instance automatically. If source files come from another location, manually prepare the workspace or modify `SRC` first.
 
 ## 3. MCP/Code Agent Concurrent Execution
 

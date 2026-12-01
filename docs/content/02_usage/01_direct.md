@@ -56,14 +56,14 @@ embed:
 仓库中的 `make test_<DUT>` 会完成示例初始化、picker 导出和 UCAgent 启动。以 Adder 为例：
 
 ```bash
-make test_Adder
+make test_Adder BACKEND=langchain
 ```
 
 它等价于：
 
 ```bash
 python3 ucagent.py output/workspace_Adder/ Adder \
-  --config config.yaml -s -hm --tui -l
+  --config config.yaml -s -hm --tui --mcp-server --backend langchain --loop
 ```
 
 `-l/--loop` 会立即进入自动循环；删除 `-l` 后，启动时在 TUI 输入 `loop` 才开始执行。Makefile 只存在于源码仓库；通过 pip 安装时请使用原生 CLI。

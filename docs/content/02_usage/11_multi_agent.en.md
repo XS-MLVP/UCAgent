@@ -13,8 +13,7 @@ ucagent ./examples/Adder Adder --agent-mode multi --backend codex \
   --workflow unittest:unittest --max-subagents 2 --config ./config.yaml
 
 # Prepare an Adder workspace and run the same three-tier chain
-make test_multi_Adder BACKEND=langchain MAX_SUBAGENTS=2
-make mcp_multi_Adder BACKEND=codex MAX_SUBAGENTS=2
+make test_multi_Adder MAX_SUBAGENTS=2
 
 # General interactive entry; DUT workspaces are prepared per task
 make multi MULTI_BACKEND=codex
@@ -33,7 +32,7 @@ Global uses `--backend`. A launch profile can select the Super backend, and each
 
 CLI model execution uses an authenticated, session-specific MCP endpoint. `--mcp-server` additionally exposes a service for separately started clients. Prepare the selected CLI's model connection or login before execution.
 
-`test_multi_*` defaults to `BACKEND=langchain`; `mcp_multi_*` defaults to `BACKEND=codex`. Both directly submit the specified workflow and support `CFG / SIM / CWD / ARGS / MULTI_WORKFLOW`. General `make multi` and workflow-specific targets use `MULTI_*` variables; see `make multi_help`. Targets such as `multi_unit` only select the first task, so later tasks may use another workflow. Only an explicit `MULTI_WORKFLOW` or `allowed_workflows` restricts the catalog. See [Global Agent](13_global_agent.md) for the catalog, profiles, navigation, and artifacts.
+`test_multi_*` submits the specified workflow using the configured backend, which defaults to OpenCode. Set `BACKEND` to override it and use `CFG / SIM / CWD / ARGS / MULTI_WORKFLOW` to customize the launch. General `make multi` and workflow-specific targets use `MULTI_*` variables; see `make multi_help`. Targets such as `multi_unit` only select the first task, so later tasks may use another workflow. Only an explicit `MULTI_WORKFLOW` or `allowed_workflows` restricts the catalog. See [Global Agent](13_global_agent.md) for the catalog, profiles, navigation, and artifacts.
 
 ## Architecture and Responsibilities
 

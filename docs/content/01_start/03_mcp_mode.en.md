@@ -18,7 +18,7 @@ In the source repository, you can prepare the DUT first. The following command o
 make init_Adder
 ```
 
-It copies `examples/Adder`, runs the picker, and places the DUT into `output/workspace_Adder/`. The subsequent `make mcp_Adder` will also automatically execute this step.
+It copies `examples/Adder`, runs the picker, and places the DUT into `output/workspace_Adder/`. The subsequent `make test_Adder` also performs this step.
 
 When using `ucagent` directly, you need to prepare `workspace/<DUT>` first. See [Normal Mode](02_normal_mode.md) for the steps.
 
@@ -33,7 +33,7 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 Start it in the source repository:
 
 ```bash
-make mcp_Adder ARGS="--loop --backend=opencode"
+make test_Adder
 ```
 
 The equivalent expanded command is:
@@ -41,7 +41,7 @@ The equivalent expanded command is:
 ```bash
 python3 ucagent.py output/workspace_Adder/ Adder \
   --config config.yaml -s -hm --tui \
-  --mcp-server --loop --backend=opencode
+  --mcp-server --loop
 ```
 
 When installed via pip:
@@ -55,10 +55,10 @@ The CLI backend starts a private authenticated MCP endpoint before model work. U
 
 ## 3.3 Manual Dual-Terminal Integration (Using Codex as an Example)
 
-In Terminal A, select the `codex` backend and start the MCP Server without using `--loop`:
+In Terminal A, select the `codex` backend and start the MCP Server. Pass `LOOP=` to Make so the instance waits for the client to connect.
 
 ```bash
-make mcp_Adder ARGS="--backend=codex"
+make test_Adder BACKEND=codex LOOP=
 
 # Or use the manually prepared output/Adder/:
 
@@ -82,7 +82,7 @@ tool_timeout_sec = 600
 
 Codex uses `url` to configure streamable HTTP MCP; there is no need to write `transport = "http"` separately. UCAgent's testing and compilation tools may take a long time to run, so the client timeout should be set sufficiently large.
 
-In Terminal B, first switch to the workspace for the current task, then start the client. For example, if Terminal A uses `make mcp_Adder`, Terminal B executes:
+In Terminal B, switch to the workspace created by the Makefile and start the client.
 
 ```bash
 cd output/workspace_Adder

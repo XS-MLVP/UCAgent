@@ -124,7 +124,7 @@ Makefile 使用独立工作区 `output/workspace_Adder/`，执行的核心命令
 
 ```bash
 python3 ucagent.py output/workspace_Adder/ Adder \
-  --config config.yaml -s -hm --tui -l
+  --config config.yaml -s -hm --tui --mcp-server --loop
 ```
 
 在上述交互启动中，`-l/--loop` 在初始化且 TUI 就绪后提交模型循环。省略它且没有其他启动任务命令时，在控制台输入 `loop` 即可开始。默认 OpenCode 后端会在执行模型前启动会话私有 MCP 端点。

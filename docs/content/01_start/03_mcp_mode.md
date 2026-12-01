@@ -18,7 +18,7 @@ MCP 接入有两种用法：
 make init_Adder
 ```
 
-它复制 `examples/Adder`、运行 picker，并把 DUT 放入 `output/workspace_Adder/`。后面的 `make mcp_Adder` 也会自动执行这一步。
+它复制 `examples/Adder`、运行 picker，并把 DUT 放入 `output/workspace_Adder/`。后面的 `make test_Adder` 也会自动执行这一步。
 
 直接使用 `ucagent` 时，需要先准备好 `workspace/<DUT>`，步骤见[普通模式](02_normal_mode.md)。
 
@@ -33,7 +33,7 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 在源码仓库中启动：
 
 ```bash
-make mcp_Adder ARGS="--loop --backend=opencode"
+make test_Adder
 ```
 
 等价的展开命令是：
@@ -41,7 +41,7 @@ make mcp_Adder ARGS="--loop --backend=opencode"
 ```bash
 python3 ucagent.py output/workspace_Adder/ Adder \
   --config config.yaml -s -hm --tui \
-  --mcp-server --loop --backend=opencode
+  --mcp-server --loop
 ```
 
 使用 pip 安装时：
@@ -55,10 +55,10 @@ ucagent output/ Adder -s -hm --tui \
 
 ## 3.3 手动双终端接入（以 Codex 为例）
 
-终端 A 选择 `codex` 后端并启动 MCP Server，不使用 `--loop`：
+终端 A 选择 `codex` 后端并启动 MCP Server。Makefile 的 `LOOP=` 让该实例等待客户端连接。
 
 ```bash
-make mcp_Adder ARGS="--backend=codex"
+make test_Adder BACKEND=codex LOOP=
 # 或使用已手动准备的 output/Adder/：
 ucagent output/ Adder -s -hm --tui \
   --mcp-server --backend=codex
@@ -80,7 +80,7 @@ tool_timeout_sec = 600
 
 Codex 使用 `url` 配置 streamable HTTP MCP；不需要另写 `transport = "http"`。UCAgent 的测试和编译工具可能运行较久，客户端超时应设置得足够大。
 
-在终端 B 先切换到本次任务的工作区，再启动客户端。例如，终端 A 使用 `make mcp_Adder` 时，终端 B 执行：
+在终端 B 先切换到 Makefile 创建的工作区，再启动客户端。
 
 ```bash
 cd output/workspace_Adder

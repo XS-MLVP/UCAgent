@@ -56,14 +56,14 @@ Run `make help` from the repository root to view available targets grouped by fu
 The `make test_<DUT>` command in the repository completes example initialization, picker export, and UCAgent startup. Taking Adder as an example:
 
 ```bash
-make test_Adder
+make test_Adder BACKEND=langchain
 ```
 
 It is equivalent to:
 
 ```bash
 python3 ucagent.py output/workspace_Adder/ Adder \
-  --config config.yaml -s -hm --tui -l
+  --config config.yaml -s -hm --tui --mcp-server --backend langchain --loop
 ```
 
 `-l/--loop` enters the automatic loop immediately; if you remove `-l`, you must type `loop` in the TUI at startup to begin execution. The Makefile exists only in the source repository; when installed via pip, please use the native CLI.

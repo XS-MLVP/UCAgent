@@ -8,7 +8,7 @@
 设置环境变量`NEED_REF_MODEL`为true即可开启，例如：
 
 ```bash
-NEED_REF_MODEL=true make mcp_ALU754
+NEED_REF_MODEL=true make test_ALU754
 ```
 
 #### 2 通过修改配置文件

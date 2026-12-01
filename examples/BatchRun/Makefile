@@ -22,7 +22,7 @@ api_batch: init
 mcp_one_%:
 	@echo "Selected MCP port: $(APORT)"
 	make -C ../../ clean
-	make -C ../../ mcp_$* ARGS="-eoc --mcp-server-port=$(APORT)"
+	make -C ../../ test_$* CWD=output LOOP= ARGS="-eoc --mcp-server-port=$(APORT)"
 	cp -r ../../output output/$*
 	@while [ ! -f "../../output/exited.txt" ]; do \
 		sleep 5; \
