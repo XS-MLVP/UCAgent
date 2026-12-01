@@ -1,8 +1,10 @@
 """Inspect signed run-bound waveforms and replay observations against their original bytes."""
 
 from bisect import bisect_right
+from functools import lru_cache
 import gzip
 from operator import itemgetter
+from pathlib import Path
 import re
 from typing import Any
 
@@ -10,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ucagent import UCTool
 
 from .layout import project_layout
-from .paths import digest, local_path
+from .paths import cached_digest, file_revision, local_path
 from .runner import archived_run, current_run
 
 
@@ -36,11 +38,26 @@ class WaveArgs(BaseModel):
     signal_groups: SignalGroups | None = Field(default=None, description="Relevant clocks, inputs, outputs and optional internal signals for final observations.")
     begin_time: int | None = Field(default=None, ge=0, description="Inclusive waveform timestamp, not a test log cycle count.")
     end_time: int | None = Field(default=None, ge=1, description="Exclusive waveform timestamp; final evidence requires an explicit window.")
-    run: str | None = Field(default=None, min_length=1, description="Read an exact signed results/<run-id> for current inputs without updating latest.")
+    run: str | None = Field(default=None, min_length=1, description="Read an exact results/<run-id> for current inputs. Omit to use this case's delta or the full run.")
 
 
 class _WaveformUnavailable(ValueError):
     """The observation cannot be made until the operator repairs the tool runtime."""
+
+
+def waveform_revision(root, record, relative):
+    """Check this recording's local version or the digest in a historical receipt."""
+    name = local_path(root, relative)
+    path = name.resolve(strict=True)
+    run = local_path(root, record["run"]).resolve()
+    expected = record["waveforms"].get(relative)
+    if not path.is_relative_to(run) or not name.is_relative_to(run) or expected is None:
+        raise ValueError(f"Waveform is outside its signed run: {relative}")
+    revision = file_revision(path)
+    matches = cached_digest(path, revision) == expected if isinstance(expected, str) else list(revision) == expected
+    if not matches:
+        raise ValueError(f"Waveform changed: {relative}")
+    return path, revision
 
 
 def _selected_waveform(workspace, project, dut, checked, args):
@@ -61,14 +78,7 @@ def _selected_waveform(workspace, project, dut, checked, args):
                          f"capture errors: {case.get('waveform_errors', [])[:3]}. "
                          "If none exists, register the native DUT before advancing it and call RunToffee(waveforms=true)")
     relative = waves[0]["path"]
-    root = local_path(workspace, project, allow_root=True)
-    path, run = local_path(root, relative), local_path(root, record["run"])
-    sha256 = record["waveforms"].get(relative)
-    if (not path.is_relative_to(run) or not path.resolve().is_relative_to(run.resolve())
-            or not path.is_file() or not sha256 or digest(path) != sha256):
-        raise ValueError(f"Waveform missing, changed or outside its signed run: {relative}")
-    return path, {"run": record["run"], "run_signature": record["signature"], "waveform": relative,
-                  "waveform_sha256": sha256, "test_case_name": args.test_case_name}
+    return relative
 
 
 def _time_bounds(path, file_format):
@@ -158,14 +168,25 @@ def _signal_query(query):
         raise ValueError(f"Invalid signal_query: {error}") from error
 
 
-def _decode(path, args):
+@lru_cache(maxsize=128)
+def _inspect_time_bounds(path, file_format, revision):
+    """Reuse the time bounds only for a verified unchanged recording."""
+    bounds = _time_bounds(path, file_format)
+    if file_revision(path) != revision:
+        raise ValueError("Waveform changed while reading its time bounds")
+    return bounds
+
+
+def _decode(path, args, *, revision=None):
     """Read exact digital variables through pywellen, aligning final values at each timestamp."""
     try:
         from pywellen import Waveform
     except ImportError as error:
         raise _WaveformUnavailable("Waveform analysis is unavailable; ask the operator to repair the tool runtime") from error
-    reader = Waveform(str(path))  # Recognizes the content, irrespective of its extension.
-    first, last = _time_bounds(path, reader.file_format)
+    # The catalog needs declarations, not decoded signal histories.
+    reader = Waveform(str(path), stream_only=args.signal_groups is None)
+    first, last = (_time_bounds(path, reader.file_format) if revision is None
+                   else _inspect_time_bounds(path, reader.file_format, revision))
     if args.signal_groups is None:
         matches = _signal_query(args.signal_query)
         stem = re.split(r"[*/{]", args.signal_query, maxsplit=1)[0]
@@ -238,28 +259,39 @@ def _decode(path, args):
             "note": "Justify the root-cause interpretation against the independent requirement."}
 
 
-def _inspect_checked(workspace, project, dut, checked, args):
-    """Read one checked run in place, rechecking the selected file before returning any data."""
-    path, identity = _selected_waveform(workspace, project, dut, checked, args)
+def _inspect_checked(workspace, project, dut, checked, args, *, inspection=False):
+    """Read the selected recording and reject changes while decoding it."""
+    relative = _selected_waveform(workspace, project, dut, checked, args)
+    record = checked["record"]
+    root = local_path(workspace, project, allow_root=True).resolve()
+    resolved, revision = waveform_revision(root, record, relative)
     try:
-        result = _decode(path, args)
+        result = _decode(resolved, args, revision=revision if inspection else None)
     except BaseException as error:
         # PyO3's PanicException is not an Exception and is not importable. Never
         # suppress cancellation or interrupts while translating native parse errors.
         if ((type(error).__module__, type(error).__name__) == ("pyo3_runtime", "PanicException")
                 or isinstance(error, (RuntimeError, IndexError, OverflowError, OSError, EOFError))):
-            raise ValueError(f"Cannot decode recorded waveform {identity['waveform']}; verify capture and retry WaveInfo") from error
+            raise ValueError(f"Cannot decode recorded waveform {relative}; verify capture and retry WaveInfo") from error
         raise
-    if _selected_waveform(workspace, project, dut, checked, args) != (path, identity):
+    if (Path(root, relative).resolve(strict=True) != resolved or file_revision(resolved) != revision):
         raise ValueError("Waveform identity changed during analysis; retry after the run has finished")
-    return {"ok": True, "dut": dut, "project": project, **identity, **result}
+    response = {"ok": True, "dut": dut, "project": project, "run": record["run"],
+                "run_signature": record["signature"], "waveform": relative, "test_case_name": args.test_case_name, **result}
+    expected = record["waveforms"][relative]
+    if isinstance(expected, str):
+        response["waveform_sha256"] = expected
+    return response
 
 
 def inspect_waveform(workspace, project, dut, args):
     """Return a catalog page or a bounded timeline from the requested signed run."""
-    checked = (current_run(workspace, project) if args.run is None
+    checked = (current_run(workspace, project, dut, nodeid=args.test_case_name) if args.run is None
                else archived_run(workspace, project, args.run))
-    return _inspect_checked(workspace, project, dut, checked, args)
+    result = _inspect_checked(workspace, project, dut, checked, args, inspection=True)
+    if attempt := checked.get("case_attempt"):
+        result["latest_case_attempt"] = {key: attempt[key] for key in ("run", "status", "seed")}
+    return result
 
 
 def validate_waveform_evidence(workspace, project, dut, checked, nodeids, entries):

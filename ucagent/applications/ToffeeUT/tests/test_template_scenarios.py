@@ -296,6 +296,7 @@ def test_implemented_multiarg_entry_still_requires_execution(scenario_project, m
         raise ValueError("Synthetic test has no execution evidence")
 
     monkeypatch.setattr("toffee_ut.stage_audit.current_run", no_execution)
+    monkeypatch.setattr("toffee_ut.stage_audit.current_case_runs", no_execution)
     result = audit_project(scenario_project, "Block", phase=phase)
     assert not result["ok"], result
     assert result["error"] == "Synthetic test has no execution evidence"

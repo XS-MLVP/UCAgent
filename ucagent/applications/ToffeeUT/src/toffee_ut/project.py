@@ -34,6 +34,15 @@ def has_layout(root):
                ('workspace.json', 'toffee.toml', 'testbenches', 'env', 'env.py', 'tests', 'conftest.py', 'pytest.ini'))
 
 
+def original_documents(workspace, layout, documents):
+    """Exclude the maintained design and verification contracts from a path-keyed inventory."""
+    if not isinstance(documents, dict):
+        raise ValueError("results/input_inventory.json: documents must be a mapping of workspace-relative paths")
+    maintained = {(layout['root'] / layout[key]).resolve() for key in ('design_spec', 'verification_spec')}
+    return {name: value for name, value in documents.items()
+            if local_path(workspace, name).resolve() not in maintained}
+
+
 def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dirs=None, mode="auto"):
     """Discover real inputs; document existence selects preparation, not specification trust."""
     root = Path(workspace).resolve()
@@ -46,7 +55,10 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
         if saved.get('dut') != dut or saved.get('project') != project:
             raise ValueError('现有 input_inventory.json 不属于所选 DUT/工程；不要覆盖或移动原登记。')
         if documents is None:
-            documents = saved.get('document_paths', list(saved['documents']) or None)
+            if 'document_paths' in saved:
+                documents = saved['document_paths']
+            else:
+                documents = list(original_documents(root, layout, saved['documents'])) or None
         if rtl_dirs is None:
             rtl_dirs = saved.get('rtl_paths', list(saved['rtl']) or None)
     # Keep explicitly registered selectors relative; discovered defaults remain
@@ -57,22 +69,22 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
                       *[(Path(project) / path).as_posix() for path in layout["design_specs"]]]
     else:
         candidates = documents
-    found = {}
+    files = {}
     for value in candidates:
         path = local_path(root, value)
         paths = path.rglob("*") if path.is_dir() else [path]
         for item in paths:
             if not item.resolve().is_relative_to(root):
                 raise ValueError(f"Input symlink escapes workspace: {item}")
-            if item.is_file() and item.suffix.lower() in {".md", ".txt", ".pdf", ".rst"}:
-                if item.stat().st_size:
-                    # Our unfilled skeleton must not turn an RTL-derived resume into
-                    # an apparent independent specification input.
-                    if item.suffix == ".md" and "<!-- toffee-ut:unfilled -->" in item.read_text():
-                        continue
-                    found[item.relative_to(root).as_posix()] = digest(item)
+            if item.is_file() and item.suffix.lower() in {".md", ".txt", ".pdf", ".rst"} and item.stat().st_size:
+                files[item.relative_to(root).as_posix()] = item
         if documents is not None and not path.exists():
             raise FileNotFoundError(f"Explicit document not found: {value}")
+    found = {}
+    for name, item in original_documents(root, layout, files).items():
+        if item.suffix == ".md" and "<!-- toffee-ut:unfilled -->" in item.read_text():
+            continue
+        found[name] = digest(item)
     sources = {}
     for value in rtl_dirs if rtl_dirs is not None else [f"{dut}_RTL", dut, f"{project}/rtl"]:
         path = local_path(root, value, allow_root=True)

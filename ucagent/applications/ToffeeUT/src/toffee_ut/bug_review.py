@@ -9,7 +9,7 @@ import yaml
 
 from ucagent import Checker, UCTool
 
-from .audit import read_spec
+from .case_pack import parse_review_note, review_note_title
 from .paths import local_path
 from .review_execution import execute_review, first_failure, verify_execution
 from .review_intake import case_directory, load_review
@@ -48,19 +48,12 @@ def review_decisions(workspace, plan, execution):
     """Check that the reviewer assessed the selected invocation, each original symptom and its oracle."""
     rows = {}
     for node in plan['nodes']:
-        name = case_directory(plan, node) + '/reproduce.md'
-        decision = read_spec(local_path(workspace, name), 'review_decision')
-        cases = decision.get('cases')
-        if decision.get('replay_run') != execution['run'] or not isinstance(cases, dict) or cases.keys() != {node}:
-            raise ValueError(f'{name}: reference the actual replay run and only {node}')
-        row = rows[node] = cases[node]
-        if not isinstance(row, dict) or row.get('verdict') not in {'rtl', 'verification', 'inconclusive'}:
-            raise ValueError(f'Classify {node} as rtl, verification or inconclusive')
-        for field in ('first_mismatch', 'stimulus', 'oracle', 'sampling', 'next_action'):
-            if not isinstance(row.get(field), str) or not row[field].strip():
-                raise ValueError(f'{node}: explain {field} in {name}')
-        if type(row.get('same_failure')) is not bool:
-            raise ValueError(f'{node}: state whether the original first mismatch was reproduced')
+        path = local_path(workspace, case_directory(plan, node) + '/reproduce.md')
+        _, decision = parse_review_note(path.read_text(encoding='utf-8'), path.with_name('report.md'),
+                                        plan['dut'], node, 'reproduce')
+        if decision.get('replay_run') != execution['run']:
+            raise ValueError(f'{path.name}: reference the actual replay run for {node}')
+        row = rows[node] = decision['cases'][node]
         if row['same_failure'] and execution['statuses'][node] != plan['nodes'][node]['status']:
             raise ValueError(f'{node}: replay outcome differs from the original')
         if row['same_failure']:
@@ -124,13 +117,12 @@ def review_gate(workspace, phase):
                 if path.exists():
                     raise ValueError(f'{name}: no verified RTL fix for this case')
                 continue
-            report = read_spec(path, 'review_result')
+            _, report = parse_review_note(path.read_text(encoding='utf-8'), path.with_name('report.md'),
+                                          plan['dut'], node, 'fix')
             expected = {**evidence, 'nodeid': node,
                         'outcome': 'targeted_pass' if fixed['statuses'][node] == 'PASS' else 'still_failing'}
             if any(report.get(k) != v for k, v in expected.items()):
                 raise ValueError(f'{name} must report the verified result: {expected}')
-            if not isinstance(report.get('scope'), str) or not report['scope'].strip():
-                raise ValueError(f'{name}: state what was tested and what was not regressed')
     return evidence
 
 
@@ -138,24 +130,37 @@ class ReviewArgs(BaseModel):
     """Run one scoped review operation."""
 
     model_config = ConfigDict(extra='forbid')
-    action: Literal['reproduce', 'fix'] = Field(description='Run the original selection or rebuild candidate RTL and rerun it.')
+    action: Literal['reproduce', 'fix', 'check_format'] = Field(description='Reproduce, test a rebuilt candidate, or check the format of one saved note.')
     timeout: int = Field(default=1200, ge=1, le=3600, description='Timeout budget in seconds for a build or test invocation.')
+    nodeid: str | None = Field(default=None, description='Exact selected nodeid for check_format.')
+    document: Literal['reproduce', 'fix'] | None = Field(default=None, description='Document type for check_format.')
 
 
 class ReviewCase(UCTool):
     """Operate on the immutable intake and its isolated baseline/candidate workspaces."""
 
     name: str = 'ReviewCase'
-    description: str = 'Reproduce selected UT failures on their baseline. In fix mode, after RTL attribution, compile the candidate and run the same tests.'
+    description: str = 'Reproduce selected UT failures, check a saved review note, or compile and test candidate RTL after attribution.'
     args_schema: type[BaseModel] = ReviewArgs
     workspace: str
     cfg: Any
 
-    def _run(self, action, timeout=1200, run_manager=None):
+    def _run(self, action, timeout=1200, nodeid=None, document=None, run_manager=None):
         """Authorize a fix only after independent per-case review and return real execution outcomes."""
         try:
-            args = ReviewArgs(action=action, timeout=timeout)
+            args = ReviewArgs(action=action, timeout=timeout, nodeid=nodeid, document=document)
             plan = load_review(self.workspace)
+            if args.action == 'check_format':
+                if args.nodeid not in plan['nodes'] or args.document is None:
+                    raise ValueError('Supply an exact selected nodeid and document to check_format')
+                if args.document == 'fix' and plan['mode'] != 'fix':
+                    raise ValueError('Fix notes require fix mode')
+                name = case_directory(plan, args.nodeid) + f'/{args.document}.md'
+                path = local_path(self.workspace, name)
+                report = path.with_name('report.md')
+                parse_review_note(path.read_text(encoding='utf-8'), report, plan['dut'], args.nodeid, args.document)
+                return {'ok': True, 'nodeid': args.nodeid, 'path': name,
+                        'title': review_note_title(report, plan['dut'], args.document)}
             if args.action == 'fix':
                 if plan['mode'] != 'fix':
                     raise ValueError('A reproduce-only workspace cannot build or apply a fix')
@@ -165,6 +170,9 @@ class ReviewCase(UCTool):
             return execute_review(self.workspace, args.action, timeout=args.timeout, cancelled=self.is_force_exit,
                                   progress=lambda message: self.stream_queue.put(message))
         except (KeyError, ValueError, OSError, TypeError, yaml.YAMLError) as error:
+            if action == 'check_format':
+                return {'ok': False, 'error_code': 'UT_REVIEW_FORMAT', 'error': str(error)[:2400],
+                        'next_action': 'Use the selected CASE path and the template in Guide_Doc/ut-bug-review.md, then check again.'}
             return {'ok': False, 'error_code': 'UT_REVIEW_EXECUTION', 'error': str(error)[:2400],
                     'next_action': 'Inspect the selected case, baseline/candidate inputs and attempt logs; preserve the raw outcome.'}
 

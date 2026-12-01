@@ -8,12 +8,12 @@ from pathlib import Path
 import re
 import shutil
 
-from .audit import case_report_identity, case_slug, read_spec
+from .audit import case_report_identity, case_slug, contracts, read_spec
 from .build_receipts import package_files, validate_package_receipts
 from .case_history import check_origin_binding, read_origin
 from .case_pack import FOLLOWUP_FILES, reader_report, write_original_files
 from .layout import project_layout
-from .paths import digest, direct_path as _direct, local_path, source_identity, write_json
+from .paths import cached_digest, direct_path as _direct, local_path, source_identity, write_json
 from .project import check_layout
 from .runner import RunSourceStale, _signature, archived_run
 
@@ -55,7 +55,7 @@ def _pack_files(folder):
     for path in folder.iterdir():
         if path.is_symlink() or not path.is_file():
             raise ValueError(f'Unexpected entry in exported CASE folder: {path}')
-        files[path.name] = digest(path)
+        files[path.name] = cached_digest(path)
     return files
 
 
@@ -107,8 +107,8 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
         if not report.is_file() or not given.exists():
             raise ValueError(f'Missing maintained CASE: {report}. {_SOURCE_NEEDED}')
         origin = read_origin(workspace, project, report) if report.name == 'report.md' else None
-        report_sha = origin['files']['report.md'] if origin else digest(report)
-        if not folder and given != report and digest(given) != report_sha:
+        report_sha = origin['files']['report.md'] if origin else cached_digest(report)
+        if not folder and given != report and cached_digest(given) != report_sha:
             raise ValueError(f'Maintained CASE differs from {report}')
         issue = origin['issue'] if origin else read_spec(report, 'issue')
         run, nodes = issue.get('run'), issue.get('nodeids')
@@ -229,7 +229,7 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
     # Project inputs can also appear as explicit inventory/requirement inputs.
     # Coalesce only an identical path + digest, never a conflicting namespace.
     copies = {}
-    private_hash = digest(key)
+    private_hash = cached_digest(key)
     result_dir = root / 'results'
     for label, sha in sources.items():
         name = _input_name(project, label)
@@ -293,6 +293,14 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
 
     if require_build and not rtl_inputs:
         raise ReviewUnavailable('incomparable', f'{run}：原配方未绑定可编辑的 RTL 输入。')
+    _, requirements = contracts(workspace, dut, project)
+    independent_sources = {}
+    for row in requirements.values():
+        if row['basis'] == 'confirmed':
+            name = row['source'].split('#', 1)[0]
+            if name not in copies:
+                raise ValueError(f'Original run did not bind the independent source: {name}')
+            independent_sources[name] = copies[name]
     if preflight:
         for report, _, _, _, origin in selected.values():
             if not origin:
@@ -315,7 +323,7 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
                 with source.open('rb') as reader, dest.open('xb') as writer:
                     shutil.copyfileobj(reader, writer)
                 dest.chmod(0o600 | (source.stat().st_mode & 0o111))
-                if digest(dest) != sha:
+                if cached_digest(dest) != sha:
                     raise ValueError(f'Copied input differs from original signed bytes: {name}')
             if side == 'baseline' and source_identity(target / project, target, extra) != sources:
                 raise ValueError('Copied baseline source identity differs from original signed run')
@@ -329,14 +337,14 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
                 for name, sha in files.items():
                     target = dest / name
                     shutil.copyfile(_direct(report.with_name(name)), target)
-                    if digest(target) != sha:
+                    if cached_digest(target) != sha:
                         raise ValueError(f'CASE material changed during review preparation: {report.with_name(name)}')
             else:
                 prose, bound = reader_report(report)
                 if bound != issue:
                     raise ValueError(f'CASE binding changed during review preparation: {report}')
                 files = write_original_files(workspace, project, dut, report, prose, issue, checked, dest, historical=True)
-            if digest(report) != report_sha:
+            if cached_digest(report) != report_sha:
                 raise ValueError(f'CASE report changed during review preparation: {report}')
             if folder and folder != report.parent:
                 supplied = _pack_files(folder)
@@ -351,7 +359,8 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
 
         plan = {'schema_version': 2, 'dut': dut, 'project': project, 'mode': mode, 'original_run': run, 'seed': seed,
                  'original_signature': record['signature'], 'nodes': registered, 'source_identity': sources,
-                 'extra_inputs': extra, 'line_coverage_required': record['line_coverage_required'],
+                 'extra_inputs': extra, 'independent_sources': independent_sources,
+                 'line_coverage_required': record['line_coverage_required'],
                  'reports': {node: selection[1] for node, selection in selected.items()},
                 'recipe': recipe, 'rtl_inputs': rtl_inputs, 'handoff_files': handoff,
                 'expected_native': {'class': native_class, 'package': f'dut/{dut}', 'package_files': assets}}
@@ -401,7 +410,7 @@ def load_review(workspace):
                 raise ValueError(f'Missing or linked review input: {side}/{name}')
     for name, expected in plan['handoff_files'].items():
         path = _direct(_relative(root, name))
-        if not path.is_relative_to(root / 'handoff') or not path.is_file() or digest(path) != expected:
+        if not path.is_relative_to(root / 'handoff') or not path.is_file() or cached_digest(path) != expected:
             raise ValueError(f'Verified reader handoff changed or missing: {name}')
     folders = {case_directory(plan, node) for node in plan['nodes']}
     files = set(plan['handoff_files'])

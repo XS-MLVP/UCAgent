@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from toffee_ut.bug_review import ReviewCase, review_gate
+from toffee_ut.case_pack import review_note_title
 from toffee_ut.plugin import get_plugin
 from toffee_ut.tools import create_tools
 from ucagent.core.agent.configuration import resolve_task_configuration
@@ -47,7 +48,7 @@ def test_review_result_tracks_actual_rebuild_and_unchanged_node(tmp_path, monkey
     folder = tmp_path/'handoff/run'/case
     first = 'AssertionError: the second response repeated the first response'
     test = node.partition('::')[0]
-    plan = dict(mode='fix', project='ut_project', source_identity={test: 'fixture'}, original_run='results/run', seed=17,
+    plan = dict(mode='fix', dut='Queue', project='ut_project', source_identity={test: 'fixture'}, original_run='results/run', seed=17,
                 nodes={node:{'case':case,'status':'FAIL','selftest':False,'phase':'call','native_bound':True,'failure':first}})
     replay = dict(run='baseline/run', statuses={node:'FAIL'}, native_bound={node:True}, native_seeds={node:17}, failures={node:first},
                   phases={node:{'setup':'passed','call':'failed','teardown':'passed'}})
@@ -57,12 +58,24 @@ def test_review_result_tracks_actual_rebuild_and_unchanged_node(tmp_path, monkey
     row = dict(verdict='rtl', same_failure=True, first_mismatch='Second response repeated', stimulus='Two valid requests',
                oracle='FIFO ordered', sampling='Second rising handshake', next_action='Repair pointer', refs=[ref])
     decision = dict(kind='review_decision', replay_run='baseline/run', cases={node:row})
-    contract_writer(folder/'reproduce.md', decision)
+
+    def write_note(directory, document, data):
+        """Write the canonical heading and a short reader-facing note with the typed record."""
+        path = directory / (document + '.md')
+        contract_writer(path, data)
+        title = review_note_title(directory / 'report.md', plan['dut'], document)
+        text = path.read_text().replace('# Contract', title, 1)
+        path.write_text(text.replace('```yaml', 'Compared the original and replay logs.\n\n```yaml', 1))
+
+    write_note(folder, 'reproduce', decision)
     plan['mode'] = 'reproduce'
     assert review_gate(tmp_path,'publish')['outcome'] == 'reproduction_only'
     plan['mode'] = 'fix'
-    result = dict(kind='review_result', nodeid=node, outcome='targeted_pass', replay_run='baseline/run', fix_run='candidate/run', scope='original one case')
-    contract_writer(folder/'fix.md', result)
+    result = dict(kind='review_result', nodeid=node, outcome='targeted_pass', replay_run='baseline/run', fix_run='candidate/run',
+                  expected='One response per request', scope='original one case')
+    write_note(folder, 'fix', result)
+    preflight = ReviewCase(workspace=str(tmp_path), cfg=None)
+    assert preflight.invoke({'action': 'check_format', 'nodeid': node, 'document': 'fix'})['ok']
     with pytest.raises(ValueError, match='still_failing'):
         review_gate(tmp_path,'publish')
     candidate['statuses'][node]='PASS'
@@ -75,11 +88,18 @@ def test_review_result_tracks_actual_rebuild_and_unchanged_node(tmp_path, monkey
         replay[key][other] = replay[key][node]
     candidate['statuses'][other]='FAIL'
     folder2 = folder.parent/second
-    contract_writer(folder2/'reproduce.md', {**decision, 'cases':{other:row}})
-    contract_writer(folder2/'fix.md', {**result, 'nodeid':other, 'outcome':'still_failing'})
+    write_note(folder2, 'reproduce', {**decision, 'cases':{other:row}})
+    write_note(folder2, 'fix', {**result, 'nodeid':other, 'outcome':'still_failing'})
     assert review_gate(tmp_path,'publish')['outcome']=='still_failing'
-    contract_writer(folder2/'fix.md', result)
-    with pytest.raises(ValueError, match=second):
+    second_note = folder2 / 'fix.md'
+    correct = second_note.read_text()
+    second_note.write_text(correct.replace('CASE-002', 'CASE-001', 1))
+    rejected = preflight.invoke({'action': 'check_format', 'nodeid': other, 'document': 'fix'})
+    assert rejected['error_code'] == 'UT_REVIEW_FORMAT' and 'BUG-001-CASE-002 Queue' in rejected['error']
+    with pytest.raises(ValueError, match='BUG-001-CASE-002 Queue'):
+        review_gate(tmp_path,'publish')
+    write_note(folder2, 'fix', result)
+    with pytest.raises(ValueError, match='nodeid must be'):
         review_gate(tmp_path,'publish')
     for field, invalid in [('native_bound', False), ('native_seeds', 7),
                            ('phases', {'setup':'failed','teardown':'passed'})]:
@@ -89,6 +109,6 @@ def test_review_result_tracks_actual_rebuild_and_unchanged_node(tmp_path, monkey
             review_gate(tmp_path,'reproduce')
         replay[field][node] = valid
     row['same_failure']=False
-    contract_writer(folder/'reproduce.md', decision)
+    write_note(folder, 'reproduce', decision)
     with pytest.raises(ValueError, match='reproduced DUT failure'):
         review_gate(tmp_path,'fix')

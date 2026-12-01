@@ -29,8 +29,8 @@
 | 13 | `comprehensive_verification_and_bug_analysis`：批量实现测试用例 | 执行 |
 | 14 | `refine_test_cases_based_on_functional_points` | 执行 |
 | 15 | `static_bug_validation` | 执行 |
-| 16 | `line_coverage_analysis_and_improvement` | 默认执行，`runtime_options.ut_line_coverage=true` |
-| 17 | `generate_random_test_cases` | 执行 |
+| 16 | `generate_random_test_cases` | 执行 |
+| 17 | `line_coverage_analysis_and_improvement` | 默认执行，`runtime_options.ut_line_coverage=true` |
 | 18 | `verification_review_and_summary` | 执行 |
 | 19 | `record_and_report_bugs` | 执行 |
 | 20 | `follow_up_failed_cases` | `runtime_options.ut_case_followup` 为 `reproduce` 或 `fix` 时执行 |

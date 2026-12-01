@@ -25,8 +25,11 @@ def report_data():
         "issues": [], "scenarios": {"S1": {"scope": "active", "nodeids": [node], "outcomes": {"PASS": 1}}},
         "functional_coverage": {"covered": True, "groups": []},
         "native_coverage": {"required": False, "review": {"state": "missing"},
-                            **{metric: {"state": "not_collected", "coverage": None}
-                               for metric in ("line", "branch", "toggle")}},
+                            "targets": {metric: {"threshold": None, "state": "not_collected", "effective_coverage": None,
+                                                 "justified_points": 0, "optional_points": 0}
+                                        for metric in ("line", "branch", "toggle")},
+                            **{metric: {"state": "not_collected", "coverage": None, "hit": 0, "found": 0}
+                                for metric in ("line", "branch", "toggle")}},
         "requested_seed": 17, "coverage_artifacts": [], "receipt_signature": "synthetic-not-a-real-receipt",
         "case_counts": {"all": {"total": 1, "outcomes": {"PASS": 1}},
                         "functional": {"total": 1, "outcomes": {"PASS": 1}},

@@ -6,7 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 import re
 
-from .paths import digest, local_path
+from .paths import cached_digest, local_path
 
 
 def workspace_origin(workspace):
@@ -28,7 +28,7 @@ def package_files(workspace, package):
             path = local_path(workspace, path.relative_to(workspace).as_posix())
             if not path.is_file():
                 raise ValueError(f"Native identity asset is not a regular file: {path}")
-            files[path.name] = digest(path)
+            files[path.name] = cached_digest(path)
     if "__init__.py" not in files:
         raise ValueError(f"Native identity needs __init__.py: {package}")
     return files
@@ -115,7 +115,7 @@ def _current_contract(workspace, layout, receipt, record, recorded_at):
         content = _filelist_text(includes, sources[1:], filelist_path)
         if recipe.read_text() != content:
             raise ValueError("Matching build receipt generated inputs.f differs from its declared inputs")
-        generated = {"inputs.f": digest(recipe)}
+        generated = {"inputs.f": cached_digest(recipe)}
     if record.get("generated_inputs") != generated:
         raise ValueError("Matching build receipt generated_inputs are changed or incomplete")
     command = record.get("command")
@@ -200,7 +200,7 @@ def validate_package_receipts(workspace, layout, *, recorded_at=None, expected_o
                        for key, value in expected_options.items()):
                     raise ValueError("Build receipt does not match the registered build recipe")
             contracts.add(contract)
-            accepted.append({"path": receipt.relative_to(root).as_posix(), "sha256": digest(receipt)})
+            accepted.append({"path": receipt.relative_to(root).as_posix(), "sha256": cached_digest(receipt)})
         except (ValueError, KeyError, TypeError, OSError) as error:
             errors.append(f"{receipt}: {error}")
     if not contracts:

@@ -15,30 +15,76 @@
 
 ## 原生覆盖与不适用
 
-运行 `RunToffee` 后用 `CoverageInfo()` 读取本轮已校验的原生覆盖；缺数据要报告未采集，
+用 `CoverageInfo()` 读取已发布全量的原生覆盖。要看定向覆盖，传 `RunToffee` 返回的 `run`。
+缺数据要报告未采集，
 不能计 100%。逐个 `SF:` 的 `DA:<line>,<count>` 分析零命中点与适用配置。
 未命中项属于缺用例、不可达、出本层责任或观测受限，分别给独立依据、承接、影响和
-下一实验；补用例后重跑。LCOV 的 line 计数不自动证明 branch/toggle 或语义正确，
+下一实验；补用例后先定向验证。LCOV 的 line 计数不自动证明 branch/toggle 或语义正确，
 报告需区分原生行/分支覆盖与 Toffee 功能覆盖。
 
 `CoverageInfo(metric="branch")` 和 `CoverageInfo(metric="toggle")` 分别查看独立计数。
 未采集就是 `not_collected`，不是 0% 或 100%，也不从波形变化或物理行命中反推覆盖。
-本阶段需处置全部已采集 metric 的零点，缺数据、缺复核和任何 `gap` 仍阻止阶段及必需的
-最终覆盖验收；不是要求所有指标机械达到 100%。
+原生覆盖按零点处置验收。当前构建下不可达、配置未启用或由合同规定为常量的点，有独立依据
+即可登记为 `justified`，原始计数和百分比照实保留。缺数据、缺复核和任何 `gap` 仍阻止阶段及
+必需的最终覆盖验收。
+
+## 可配置的原生覆盖阈值
+
+`runtime_options.ut_native_coverage_thresholds` 默认使用 `default`：行覆盖 99%、分支覆盖 99%、
+翻转覆盖 90%。行覆盖仍要求采集；默认分支和翻转目标只用于本轮采集到的指标。操作者可用映射替换
+默认目标，例如 `{line: 95, branch: 90}`（数值范围 0 到 100）；显式设置的指标缺计数时阻止验收，
+映射中未列的指标继续逐项处置缺口。设为 `null` 可取消所有比例目标，沿用逐项验收。
+
+`CoverageInfo` 的 `metrics` 保留原始统计；`targets` 按各指标的精确点汇总各构建，显示阈值、
+排除 `justified` 后的有效覆盖率、排除点数与剩余可选缺口。有效覆盖率是命中数除以采集点数减去
+有依据的 `justified` 点数。全部采集点都有不适用依据时，该指标为 `not_applicable`；缺计数时
+为 `not_collected`。
+
+只把项目依据确定为非必验的未命中点登记为 `optional`，在审阅的 `source` 和逐项 `reason` 写明
+依据。`optional` 留在有效覆盖率的分母中；对应指标达到阈值后可带着这些缺口交付。必验缺口、
+缺合同而尚未确认的项继续记 `gap`。覆盖阈值不改变必验场景、用例结论或功能覆盖目标。
 
 ## 原生覆盖补测的全量预检
 
-先用 `RunToffee(targets=["项目相对路径::实际节点"])` 定向执行同一批受影响的精确节点；
-在现有阶段日志列出预期新命中、受影响且不得回零的点，以及定向无法覆盖的范围。
-此阶段请求全量时提交 `coverage_batch`：`baseline` 是改动前签名全量，`targeted` 是当前
-输入的签名定向，`expect_hits` 是本批要验证的原精确零点，`retain_hits` 列出该定向
-应保住的既有命中。两份回执须同 DUT、构建和请求 seed；定向必须覆盖实际原生 DUT
-节点，且每个所选节点都通过。点用精确的 `metric/build/source/line/point`，物理行不带
-`point`；整行组或无关的净增不能代替预期点。可从原生证据复制点的完整值，不改写身份。
+先用已发布全量圈定同一行为、字段族或数据路径涉及的 RTL 范围，在现有阶段日志列出可补的
+零点、应保持的旧命中及有依据需另行处理的项。补用例和试激励时，优先用
+`RunToffee(targets=["项目相对路径::实际节点"])` 定向执行受影响的节点。
 
-预检只决定是否启动，不签发回执、不改变 `latest.json`、不替代阶段 Check。定向没命中时，
-先换刺激、观察或判据；纯审阅复用全量。全量结束后仍按全部适用证据做双向差分，不能由定向
-推断未执行节点无退化。没有可比基线或确实只能全量验证时，记录具体影响范围和原因，由
+用 `CoverageInfo(view="delta", run="results/<定向-run>", metric="line", source="rtl/queue.sv", line=42, end_line=49)`
+核对这段 RTL 的基线零点和定向计数；对该范围已采集的 `branch`、`toggle` 分别查询。
+`targeted_count` 为 `null` 表示本次没有该点的计数，`0` 表示已采集但未命中；
+`new_hits` 和 `unverified` 分别统计新命中及尚无命中证据的零点。已在基线审阅中有效解释的
+零点仍保留原计数，标记为 `disposition: justified`，计入 `justified_unhit`。按
+`pending_coverage_total` 看剩余零点的数量，继续定向处理其中可做的项；多批改动可合到最后一次
+全量。范围内没有计数时，对应运行为 `not_collected`。只查询计数或修订审阅时复用已有回执。
+配置阈值时，`projected_target` 用基线和此查询范围中已证明的新命中做补测判断；达到阈值而可保留
+的点标记为 `disposition: optional`。这份估计只用于启动预检，发布后以实际完整运行计数验收。
+
+批内补测稳定、确需发布新的全量结果时，提交 `coverage_batch`：`baseline` 是
+`UTProject(action="runs")` 显示的 `full`，`targeted` 是本批签名定向；`expect_hits` 是
+预期新命中的原精确零点，`retain_hits` 是本批需要保住的旧命中。两份回执须同 DUT、构建和
+请求 seed。用来证明命中变化的定向须执行实际 DUT 用例，所选节点都应通过。
+
+- `scope` 可按补测前确定的 RTL 范围传入 `build/source/line/end_line`，起止行均含在内，须包含
+  全部 `expect_hits`。省略时，核对这些点所在的构建和源文件。范围内已采集的行、分支和翻转
+  零点分别核对；`retain_hits` 列出的旧命中也会逐点检查。
+- `pending_coverage` 表示范围内还有零点未获定向证据。基线审阅中仍适用的 `justified` 处置
+  可复用。确实属于另一批或缺外部依据的零点，在 `deferred` 中按精确点写 `reason` 和支持该
+  边界的 `evidence`（现有工作区相对文件，可带 `#章节`）；这些点仍保留真实审阅状态。
+  精确点的身份使用 `metric/build/source/line/point`，物理行省略 `point`。
+- 随机补测在本阶段前定向执行。已有基线通过完整覆盖审阅，且本轮仅需要发布不声称新命中的测试
+  改动时，`expect_hits` 用 `[]`，省略 `scope` 和 `deferred`。`targeted` 仍引用当前同 seed 的
+  精确节点证据；未声明新命中或应保命中时也可用保留原判的真实 `FAIL` 来证明执行。
+
+首次全量可以直接建立基线。补测后的预检按当前实际收集的 `nodeid` 对账，包括参数化和 shared 自检。
+未受影响的节点可以复用 `full`，新增或受影响的节点用同 seed 的当前 `delta` 补齐。若工具返回
+`missing_nodeids`，先定向跑这些节点再检查本批。用例证据齐全只说明可以核对完整回归，
+是否启动还取决于本批覆盖范围和是否需要一份新的全量结果。定向没命中时先换刺激、观察或判据。
+`unmet_coverage_targets` 表示用基线及当前定向计数仍无法达到阈值或缺采集，先补相应指标的证据。
+已有适用的 `full` 时直接复用。
+全量结束后，`UTProject(action="runs")` 的 `comparison_run` 指向对比基线；传给 `CoverageInfo(run=...)`
+读取旧计数。用两次完整结果对账新增命中和回零，定向只证明执行过的节点。没有可比基线或
+确实只能全量验证时，记录具体影响范围和原因，由
 操作者决定是否在该工作流配置禁用 `runtime_options.ut_coverage_batch_preflight`；模型没有
 跳过预检的调用参数。该配置不改变正式检查、签名或验收标准。
 
@@ -48,39 +94,55 @@
 `{OUT}/docs/reviews/{DUT}-handoff-inventory.md` 对账当前签名全量和余项。
 先核对覆盖审阅、报告/缺口清单及设施首错，再登记；没有独立预期的点不可补造。
 只改文档不跑仿真。`review_stale`、`selector_mismatch` 和未审零点应先复用签名回执修审阅。
-下面是记录格式。保留 Markdown 的 ` ```yaml ` 开头和 ` ``` ` 结束围栏，不能只写裸 YAML；
-路径以工作区为基准，哈希用实际文件的 SHA-256。
-只有 `run` 例外：逐字复制签名回执里的项目相对路径 `results/...`，不要加输出目录前缀。
+在 Markdown 的 YAML 围栏内记录清单。事项的 `source` 使用工作区相对路径，可带 `#章节`。
+`run` 使用签名回执中的项目相对路径 `results/...`。
+
+````markdown
+
+# Example 交接清单
+
+## 当前全量与待确认事项
+
+已复核当前完整运行的报告和覆盖缺口。保留字段的合法输入取决于协议规格负责人确认。
 
 ```yaml
 kind: handoff_inventory
-schema_version: 1
+schema_version: 2
 dut: Example
 run: results/实际全量目录
-native_review_sha256: 实际的-stage-evidence.md哈希
-scope_review: 指明已复核的报告、用例/设施首错、覆盖缺口和范围
+scope_review: 已核对当前全量的用例结果与覆盖审阅，保留字段的检查仍需输入定义
 items:
   - id: missing-encoding
     state: external
     source: ut_project/docs/spec/design/Example.md#编码合同
-    sha256: 该证据文件的实际哈希
     observation: 该消息的保留字段缺少独立定义
     owner: 协议规格负责人
     missing_input: 带版本号的字段和非法编码处置定义
     impact: 当前不能独立判断该消息的非法编码响应
-    native_gaps: [[1, 2]]
+    native_gaps:
+      - metric: line
+        build: <actual-build-id>
+        source: rtl/example.sv
+        line: 42
+      - metric: toggle
+        build: <actual-build-id>
+        source: rtl/example.sv
+        line: 42
+        group: {scope: source-line}
 ```
+````
 
 - `id` 与本任务中唯一的 `StageWork` id 一致。`ready`（独立可做）和 `stalled`（验证侧无进展）都写 `next_action`；`done` 写 `result`、引用完成证据并与 `StageWork(done)` 对账；`external` 写具体 `owner/missing_input/impact`，与 `StageWork(human)` 对账。不把设施修复或“下一轮 UCA”作为外部依赖。
-- `native_gaps` 是按**当前已哈希审阅**的 `uncovered` 原序过滤 `status: gap` 后的一基闭区间，不是 RTL 行号。范围可省略，但要交接时，每个现存组都须有明确出处和处置，区间不能重叠；`done` 不可承接现存 gap。无原生审阅时 `native_review_sha256: null`。清单只决定是否应继续处理，不改变任何覆盖状态。
+- 用 `native_gaps` 引用 `CoverageInfo` 的 `review.gaps` 所列阻塞项。每项写 `metric`、`build`、`source` 和 `line`。分支或翻转再写原样的 `point` 或 `group`，与当前审阅一致。每个阻塞项只由一个事项承接；达阈值的 `optional` 留在覆盖报告中。无缺口的事项和 `done` 项省略 `native_gaps`。
 - 原生审阅只证明缺口存在，不是这些组都需要外部输入的独立证据。给 `external` 项指定 `native_gaps` 时，引用能说明该项受哪个外部规格、权限或决定限制的独立材料，不把同一份原生审阅当作唯一的 `source`。把未构造的合法测试、验证环境缺功能和已确认需设计方修复的问题分别登记；不能用一个覆盖收尾决定承接混合缺口。
 - 清单用当前回执及审阅核对，不凭 `StageWork(review)` 或报告销项。不确定如何处理且无具体外部输入时按验证侧停滞保留，不重复试同一路。`items: []` 只适用于确已复核且无余项的范围；保留历史清单/报告和旧回执，不改签。
 
 ## 原生零点选择器
 
-最近一次如果是定向，或新运行未写出 `latest.json`，可用 `CoverageInfo(run="results/<run-id>")`
-读取守卫指出的签名归档。它重新核对签名、产物、构建和当前输入，返回 `full_selection`，不会改写
-`latest.json`。只能复用其实际覆盖数据；不能据此忽略更新的失败或中断，不能代替正式阶段检查。
+`CoverageInfo(run="results/<run-id>")` 查询指定运行，核对签名、所查覆盖数据、构建和输入。
+结果中的 `full_selection` 表明是否跑了完整选择。可显式读取 `UTProject(action="runs")` 列出
+的 `full_run` 或 `comparison_run` 作补测基线；`comparison_baseline: true` 表示只能用来对比。
+当前验收使用适用的 `full`。最近定向中断时，通过返回的运行目录排查该次尝试。
 
 `docs/spec` 是签名输入。最终用例、场景、判据或规格有必要变更时，先合并这些变更，再跑一次正式全量；
 全量后把 run ID、实际计数、结果和附带复核写在 `docs/reviews` 或交付报告，不回填 `docs/spec`。
@@ -92,7 +154,8 @@ items:
 branch 同样查询；line 的目录项仍是一条物理行，不允许合并行范围。
 `view="points"` 为默认精确零点视图，保留原始 `point`。可用精确 `build`、`source`、
 `line` 筛选任一视图，例如 `CoverageInfo(metric="toggle", build="<actual-build-id>",
-source="rtl/queue.sv", line=42)`；不支持 glob，也不规范化 source 拼写。
+source="rtl/queue.sv", line=42)`；`view="delta"` 还可以加 `end_line` 查一段 RTL。
+不支持 glob，也不规范化 source 拼写。
 分页仅控制返回量，不改变计数或审阅范围。无有效 source/line 的目录项不提供组 selector，
 仍可用精确 point 处置。
 错误诊断中的超长身份仅显示有界预览，未复核总数不变；不要把诊断预览当作 selector，
@@ -100,7 +163,7 @@ source="rtl/queue.sv", line=42)`；不支持 glob，也不规范化 source 拼�
 
 `uncovered` 只使用以下两种表示，二者可混用但不能重叠：
 
-- **精确点**：`source`、`line`、`status: gap/justified`、非空 `reason`；物理行省略
+- **精确点**：`source`、`line`、`status: gap/justified/optional`、非空 `reason`；物理行省略
   `metric` 即表示 `line`。branch/toggle 必须带 `metric` 和工具原样返回的 `point`。
 - **显式位置组**：仅 branch/toggle，复制目录的 `selector`，即 `metric`、`source`、
   正整数 `line`、`group: {scope: source-line}`，再写 `status` 和 `reason`。它仅覆盖
@@ -119,8 +182,7 @@ source="rtl/queue.sv", line=42)`；不支持 glob，也不规范化 source 拼�
 
 ## 完整复核示例
 
-下面是已完成逐缺口复核的工件形状。run、source 和 hash 必须使用本次实际原件；
-justified 的理由必须由独立合同支持，不能为取得绿色结果临时缩小适用范围。
+示例使用当轮签名运行和实际来源。每项 `justified` 需有支持该处置的独立合同。
 
 ````markdown
 
@@ -138,7 +200,6 @@ reviews:
   line_coverage:
     run: results/<actual-run-id>
     source: inputs/queue-interface.md
-    sha256: <actual-source-sha256>
     observation: 已核对当前计数、适用配置和实际零命中点，不以行覆盖代替行为检查
     next_action: 保留独立排除依据；后续配置或受验输入变化时重新复核
     uncovered:

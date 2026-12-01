@@ -102,6 +102,8 @@ toffee-ut export-case /abs/workspace MyDUT \
 CLI 不经过 UCAgent 的文件写策略，使用者负责只对授权工作区运行；所有路径仍受工作
 区边界检查。UTProject/编译/运行工具同时检查词法路径和链接实际目标的写权限。
 `ut_timeout` 与单次 RunToffee 的 timeout 单位为秒，上限均为 3600；默认 1200。
+`ut_run_seed` 接受 1 到 2147483647 的整数，与单次 RunToffee 的 `seed` 范围一致；
+填整数时固定使用该值。设为 `null` 时可由单次调用指定；调用也未指定时使用任务的默认种子。
 构建参数和输入闭包限制见 `Guide_Doc/ut-project.md`；纯替身构建回归不提供原生构建
 或硬件通过信用，实际工具链必须在授权 DUT 上执行。
 
@@ -110,11 +112,16 @@ CLI 不经过 UCAgent 的文件写策略，使用者负责只对授权工作区�
 
 `ut_reference_model` 和 `ut_mock_components` 默认 false，分别控制参考模型与 Mock。
 `ut_line_coverage` 默认 true，控制独立原生覆盖复盘；缺采集不会自动跳过。
+`ut_native_coverage_thresholds` 默认 `default`（行 99%、分支 99%、翻转 90%）；在原生覆盖启用时
+也可设置 `line`、`branch`、`toggle` 到 0–100 数值的映射，或设为 `null` 使用逐项验收。阈值和
+缺口分类见 `Guide_Doc/ut-coverage.md`。
+随机场景阶段排在原生覆盖之前，两者可合批发布新的全量。重新打开已有工程时，以当前流程的稳定阶段名
+确认恢复位置；阶段序号对应当前配置。
 `ut_human_env_spec_review` 和 `ut_human_env_review` 默认 false，分别启用
 人工复核及 HumanChecker。仅启用真实适用的可选阶段；其他设计、场景、环境、测试、
 静态候选和归因阶段不随资料情况被跳过。功能规格分析的来源追溯与复核包含逐行映射和
 规格复核两个步骤；无可映射输入文档时只跳过逐行映射，规格复核仍检查功能点与检查点。
-配置非布尔值在启动前拒绝。
+这些开关以及 `ut_coverage_batch_preflight` 必须使用布尔值；例如字符串 `"false"` 会在启动前被拒绝。
 
 验证文档继续维护既有 `kind: design`/`verification`：行为组、检查点、场景结果矩阵
 在同一规格内；逐行物理映射在 `docs/spec/verification/` 下。静态审阅与阶段人工解释
@@ -236,8 +243,11 @@ Skill 在初始化时复制，已有运行实例不会自动读取源文件修�
 - RunToffee 使用 Toffee 的原生 managed pytest backend 和不存在的新输出目录；
   串行/xdist 均由同一个 backend 收集和合并，不另造覆盖运行器。直接加载 backend
   保留解析后的 Python import roots，不让 CLI 把旧安装插件放到当前源码前。
-   启动实际测试前废弃旧 latest 指针；超时、收集失败或证据不完整不会回退到旧绿灯。
-   仅前置检查失败不改指针和历史目录。
+  pytest 的缓存和临时文件放在本次运行目录。`results/<DUT>-runs.json` 记录 `full`、每个
+  nodeid 完成的 `delta` 和最近未完成的尝试。全量发布后清理已被替代的运行，并保留仍在用的
+  定向、覆盖对比基线及 CASE 或审阅引用。清理限于签名属于该 DUT 的运行目录。
+  Toffee 每个 worker 分批合并原生 DAT。成功时每个构建发布一份 DAT。进程组超时或取消后，
+  RunToffee 清除该轮未提交的 worker 临时产物，保留日志和尝试状态。
 - pytest adapter 使用 Toffee 的 phase_record/case_status，不从 JUnit 反推判定。
   记录精确 nodeid、全部阶段、场景、自检类别、实际 fixture 所有的 DUT 来源和请求 seed。
 - 阶段可选 `captured_diagnostics` 只提取名称精确匹配 `Captured stdout/stderr/log <when>`
@@ -256,11 +266,15 @@ Skill 在初始化时复制，已有运行实例不会自动读取源文件修�
   被记录，不能当成完整回归。
 - 原生覆盖关联核对 actual fixture class/source 和 manifest 的构建文件，避免只跑
   Python 自检却借用别的 DUT 覆盖。要求引用的构建原件仍在工作区范围内。
-- 源码、规格、工程配置、原生包和显式盘点输入按实际字节记录，运行中或运行后变化
-  都会拒绝用于当前验收；docs/bugs 与报告说明不属于测试源，不因补充归因而失效。
-- receipt.json 和 latest.json 使用工作区私有 key 作 HMAC，校验原始产物及输入身份。
-  这是防误改/防手写进度冒充的完整性措施，不是针对可执行任意本地代码的恶意测试
-  的安全隔离；不要把它描述为沙箱或可信执行证明。
+- 全量按整工程输入校验。定向结果允许复用未受影响的测试文件。变更限定在实际测试文件
+  时，按模块名和路径引用扩展影响范围。共享文件变化或发现无法解析的常见动态加载时，旧
+  结果失效。覆盖补测的全量重跑用实际 pytest 收集校验 `full + delta`，并锁定同一 DUT 的
+  补测全量启动。纯审阅无需仿真。
+- `receipt.json` 和 DUT 运行索引使用工作区私有 key 作 HMAC。构建和运行在进程内按设备、
+  inode、大小、mtime 和 ctime 复用输入摘要。运行收据记录 `cases.json`、`manifest.json`
+  的摘要及覆盖和波形的文件版本。覆盖版本变化时核对 Toffee manifest 已有摘要。波形在查询
+  或验收引用时才核对对应文件，导出 CASE 时对实际交付副本计算摘要。总日志、JUnit 和覆盖网页
+  可直接用于排查。若内容变化未反映到文件版本，基于版本的复用可能漏检。
 - manifest 的 committed/coverage_complete 与硬件 PASS 分开。UNCERTAIN、覆盖未达目标、
   推断要求、跳过和排除范围不能计入 PASS。真实设计失败允许以 FAIL 交付；验证设施
   错误必须修复。结构验收不证明激励合法、oracle 独立或行为全集完整，仍需语义复核。
@@ -300,7 +314,7 @@ Skill 在初始化时复制，已有运行实例不会自动读取源文件修�
 本实现不迁移 schema1、旧 UnitTest、标记覆盖或旧 WaveInfo 协议。ToffeeUT 的独立
 WaveInfo 使用 pywellen 读取 FST/VCD；默认原生捕获在登记 DUT 时设置运行内的唯一
 waveform 路径，不调用 Step、reset 或 immediatewrite，仍由原 fixture Finish。
-运行收据对波形字节、nodeid 与原生实例身份签名。查询不另存时间线。需要确认 RTL 时，检查器打开本轮该节点的原件，在报告指定的时刻逐信号核对观察值；不用重跑仿真。保留被 open 报告引用的原件，缺失时不能靠摘录通过验收。迁移既有问题时，在原签名运行上重新取值，保留历史交付，不把旧轮观察写成当前观察。
+运行收据绑定波形文件版本、nodeid 与原生实例身份。多个用例共用一个实例时，该波形不作为单例证据。需要确认 RTL 时，检查器打开本轮该节点的原件，在报告指定的时刻逐信号核对观察值。保留被 open 报告引用的原件，缺失时不能靠摘录通过验收。迁移既有问题时，在原签名运行上重新取值，保留历史交付，不把旧轮观察写成当前观察。
 根因解释仍需对照独立规格审查。
 
 历史依据：`git show -s 5b23ce67` 记录了逐测试波形要求的目的——避免用静态标签或虚构的失败确认动态 Bug。ToffeeUT 随 `0f955c74` 接入该证据约定。此前在原波形被清理后仍要核验观察，因此保存了签名窗口；现在以报告引用的原件为准。

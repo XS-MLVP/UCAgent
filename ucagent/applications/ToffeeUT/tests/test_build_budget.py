@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -122,7 +123,7 @@ def test_mcp_streaming_uses_existing_operator_window_and_exact_builder_budget(bu
             """Verify safe async cleanup still joins its owned timer."""
             self.joined = True
 
-    monkeypatch.setattr("ucagent.core.tools.uctool.threading", SimpleNamespace(Thread=Timer))
+    monkeypatch.setattr("ucagent.core.tools.uctool.threading", SimpleNamespace(Thread=Timer, Event=Event))
     tool.set_call_time_out(10920)
     result = asyncio.run(to_mcp_tool(tool).run(
         {"source_file": "inputs/Block.sv", "build_timeout": 10800, "jobs": 8}, context=Context()))

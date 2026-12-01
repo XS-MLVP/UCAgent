@@ -13,7 +13,7 @@ import yaml
 
 from .layout import project_layout
 from .implementation import collect_test_files, non_verifying_cases, non_verifying_tests
-from .paths import digest, direct_path, local_path
+from .paths import cached_digest, digest, direct_path, file_revision, local_path
 from .runner import current_run
 from .reports import SUMMARY_END, SUMMARY_JSON, SUMMARY_START, machine_summary, render_summary
 from .sources import confirmed_source_documents
@@ -91,7 +91,7 @@ def contracts(workspace, dut, project):
                     if confirmed_sources is None:
                         confirmed_sources = confirmed_source_documents(workspace, dut, project)
                     relative = resolved_source.relative_to(Path(workspace).resolve()).as_posix()
-                    if confirmed_sources.get(relative) != digest(resolved_source):
+                    if confirmed_sources.get(relative) != cached_digest(resolved_source):
                         raise ValueError(f"Confirmed requirement {row['id']} needs an unchanged independent source captured at startup: {row['source']}; "
                                          "ask the operator to supply the source, or keep this requirement inferred/open with next_action")
         if row["basis"] != "confirmed" and (not isinstance(row.get("next_action"), str) or not row["next_action"].strip()):
@@ -197,25 +197,27 @@ def scan_current_issues(workspace, dut, project, checked, requirements, *, nodei
         for path in paths:
             canonical = path.parent != directory
             relative = path.relative_to(root).as_posix()
-            if canonical:
-                try:
+            try:
+                if canonical:
                     origin = read_origin(workspace, project, path, verify_files=False)
                     issue = origin['issue']
-                except (ValueError, KeyError, TypeError, OSError) as error:
+                else:
+                    issue = read_spec(direct_path(path), "issue", required=False)
+            except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as error:
+                if nodeids is None:
                     problems.append(f'{relative}: {error}')
-                    continue
-            else:
-                issue = read_spec(direct_path(path), "issue", required=False)
+                continue
             if issue is None:
                 # Historical notes cannot classify this workflow's current run.
                 continue
+            nodes = issue.get("nodeids", [])
+            if nodeids is not None and not (isinstance(nodes, list) and any(
+                    isinstance(node, str) and node in nodeids for node in nodes)):
+                continue
             if issue.get("classification") not in {"rtl", "verification", "unconfirmed", "out-of-domain", "ruled-out"}:
                 raise ValueError(f"Invalid issue classification: {path}")
-            nodes = issue.get("nodeids", [])
             if not isinstance(nodes, list) or not nodes or any(not isinstance(node, str) for node in nodes):
                 raise ValueError(f"Issue needs a nonempty nodeids list: {path}")
-            if nodeids is not None and not set(nodes) & nodeids:
-                continue
             if any(node not in cases for node in nodes):
                 if issue.get("run") == current:
                     raise ValueError(f"Issue references unknown current nodes: {path}")
@@ -274,11 +276,11 @@ def current_issues(workspace, dut, project, checked, requirements, *, nodeids=No
     return scan_current_issues(workspace, dut, project, checked, requirements, nodeids=nodeids)[0]
 
 
-def delivery_data(workspace, dut, project, *, line_coverage_required=None):
+def delivery_data(workspace, dut, project, *, line_coverage_required=None, thresholds=None):
     """Compute verdict, unproved scope and classified failures without changing raw results."""
     root, requirements = contracts(workspace, dut, project)
     scenarios = verification_plan(root, dut, requirements)
-    checked = current_run(workspace, project)
+    checked = current_run(workspace, project, dut, full=True)
     if checked["record"]["dut"] != dut:
         raise ValueError("The current run belongs to another DUT; call RunToffee for this DUT")
     cases = checked["cases"]["cases"]
@@ -320,8 +322,8 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None):
         problems.append("missing_per_case_native_registration")
     if not native_builds:
         problems.append("missing_native_build_evidence")
-    from .coverage import coverage_data
-    native_coverage = coverage_data(workspace, project, dut, checked)
+    from .coverage import coverage_artifact_revision, coverage_data
+    native_coverage = coverage_data(workspace, project, dut, checked, thresholds=thresholds)
     native_coverage["required"] = (checked["record"]["line_coverage_required"]
                                    if line_coverage_required is None else line_coverage_required)
     if native_coverage["required"]:
@@ -333,7 +335,11 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None):
     for artifact in checked["manifest"].get("artifacts", []):
         if artifact["kind"] == "functional":
             from toffee import CoverageDatabase
-            report = CoverageDatabase.read_json(artifact["path"]).report()
+            path, _, revision = coverage_artifact_revision(root.resolve() / checked["record"]["run"], artifact,
+                                                           checked["record"])
+            report = CoverageDatabase.read_json(path).report()
+            if file_revision(path) != revision:
+                raise ValueError(f"Functional coverage changed while reading: {path}")
             functional_coverage = {"covered": report["covered"], "coverage": report["coverage"],
                                    "groups": [{key: group[key] for key in ("instance", "samples", "coverage", "goal",
                                                "covered", "has_illegal", "collection_complete")}
@@ -365,8 +371,8 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None):
                           (identity["class"], identity["source"]) for case in cases.values() for identity in case["native_duts"]
                           if identity["class"] == build["name"] and identity["source"] in build["files"]})]}
                       for build in native_builds],
-                  "raw_artifacts": sorted({f"{record['run']}/{name}" for name in
-                      {*record.get("files", {}), "receipt.json", "manifest.json", "cases.json"}})}
+                   "raw_artifacts": sorted({f"{record['run']}/{name}" for name in
+                       {*record.get("files", {}), *record.get("attachments", ()), "receipt.json", "manifest.json", "cases.json"}})}
     return {"status": status, "run": checked["record"]["run"], "tests": dict(outcomes),
             "full_selection": checked["record"]["full_selection"], "problems": problems,
             "missing_scenarios": missing, "unconfirmed_requirements": unproved,
@@ -387,9 +393,9 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None):
                            "requirements": requirements, "scenarios": scenarios}}
 
 
-def summarize(workspace, dut, project, *, line_coverage_required=None):
+def summarize(workspace, dut, project, *, line_coverage_required=None, thresholds=None):
     """Publish the full machine projection and update only the owned block in the human report."""
-    data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required)
+    data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required, thresholds=thresholds)
     path = local_path(workspace, (Path(project) / "docs/README.md").as_posix())
     machine = local_path(workspace, (Path(project) / SUMMARY_JSON).as_posix())
     start, end = SUMMARY_START, SUMMARY_END
@@ -422,12 +428,12 @@ def summarize(workspace, dut, project, *, line_coverage_required=None):
 
 
 def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_coverage_required=None,
-                  build_options=None):
+                  build_options=None, thresholds=None, random_required=False):
     """Run deterministic phase checks, returning bounded repair instructions."""
     from .stage_audit import RESTORED_PHASES, audit_restored_phase
     if phase in RESTORED_PHASES:
         return audit_restored_phase(workspace, dut, project, phase, line_coverage_required=line_coverage_required,
-                                    build_options=build_options)
+                                     build_options=build_options, thresholds=thresholds, random_required=random_required)
     try:
         if phase not in {"inputs", "design", "plan", "environment", "tests", "triage", "final"}:
             raise ValueError("Unknown UT audit phase")
@@ -474,19 +480,31 @@ def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_c
                             raise ValueError(f"Unimplemented failure-only or vacuous test: {path.relative_to(root)}:{line}::{name}; "
                                              "implement real stimulus, comparison and completion obligations instead of relabeling its failure")
             if phase in {"triage", "final"}:
-                data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required)
+                data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required,
+                                     thresholds=thresholds)
                 if data["issue_problems"]:
                     raise ValueError("Repair current failing-node case reports before triage/final: "
                                      + " | ".join(data["issue_problems"][:8]))
                 if data["unclassified_failures"]:
                     raise ValueError(f"Classify failing nodes in docs/bugs/open: {data['unclassified_failures'][:12]}")
                 if phase == "final":
-                    for stage_phase in ("static", "static_validation"):
+                    checked_phases = ["static", "static_validation"]
+                    if random_required:
+                        checked_phases.append("random")
+                    for stage_phase in checked_phases:
                         check = audit_restored_phase(workspace, dut, project, stage_phase)
                         if not check["ok"]:
                             raise ValueError(f"{stage_phase} is not complete: {check['error']}")
+                    if build_options is not None:
+                        check = audit_restored_phase(workspace, dut, project, "wrapper", build_options=build_options)
+                        if not check["ok"]:
+                            return {"ok": False, "phase": phase, "error_code": "UT_FINAL_BUILD_MISMATCH",
+                                    "artifact": (Path(project) / "dut" / dut).as_posix(), "error": check["error"],
+                                    "next_action": "Preserve the package and build records. Check the registered recipe "
+                                                   "and current inputs using Guide_Doc/ut-project.md; ask the operator "
+                                                   "to authorize a rebuild if needed."}
                     if any(problem.startswith("native_line_coverage_") for problem in data["problems"]):
-                        raise ValueError("Native coverage is missing, unreviewed or has unresolved gaps. Call CoverageInfo and repair the current coverage review; rerun tests only if collection or stimulus must change")
+                        raise ValueError("Native coverage is missing, unreviewed, below target or has unresolved gaps. Call CoverageInfo and repair the current coverage review; rerun tests only if collection or stimulus must change")
                     if not data["full_selection"] or data["missing_scenarios"] or data["problems"]:
                         raise ValueError("Run the complete DUT selection with scenario and native DUT evidence before delivery")
                     if (any(data["tests"].get(key) for key in ("ERROR", "XPASS"))

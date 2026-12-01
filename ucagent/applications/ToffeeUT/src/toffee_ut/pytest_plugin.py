@@ -1,7 +1,6 @@
 """Record exact pytest identities and outcomes without changing test verdicts."""
 
 from collections import Counter
-import hashlib
 from pathlib import Path
 import sys
 import weakref
@@ -36,13 +35,14 @@ class CaseEvidence:
         """Retain run-local state, never a session-global singleton."""
         self.config = config
         self.worker = hasattr(config, "workerinput")
-        self.distributed = self.worker or bool(getattr(config.option, "numprocesses", 0))
+        self.distributed = self.worker or (not config.option.collectonly and bool(getattr(config.option, "numprocesses", 0)))
         self.collection = None
         self.cases = {}
         self.errors = []
         self.deselected = []
         self.active_item = None
         self.waveforms = {}
+        self.waveform_index = 0
 
     def observe_native(self, item, value, depth=0, seen=None):
         """Associate fixture-owned native resources, without taking simulation ownership."""
@@ -70,8 +70,8 @@ class CaseEvidence:
                         else:
                             root = Path(self.config.getoption("toffee_ut_cases")).parent.resolve()
                             worker = getattr(self.config, "workerinput", {}).get("workerid", "main")
-                            token = hashlib.sha256(item.nodeid.encode()).hexdigest()[:16]
-                            path = root / "waveforms" / worker / token / f"dut-{len(self.waveforms)}.fst"
+                            path = root / "waveforms" / worker / f"dut-{self.waveform_index}.fst"
+                            self.waveform_index += 1
                             path.parent.mkdir(parents=True, exist_ok=True)
                             try:
                                 setter(str(path))
@@ -251,12 +251,15 @@ class CaseEvidence:
         if self.worker:
             self.config.workeroutput["toffee_ut_selection"] = {"deselected": self.deselected}
             return
+        owners = Counter(wave["path"] for row in self.cases.values() for wave in row["waveforms"])
         for row in self.cases.values():
             row["status"] = case_status(row["phases"])
             retained = []
             for wave in row["waveforms"]:
                 path = Path(self.config.rootpath) / wave["path"]
-                if path.is_file() and path.stat().st_size:
+                if owners[wave["path"]] > 1:
+                    row["waveform_errors"].append("Cases shared a DUT instance. Create and reset a separate DUT in each test's fixture.")
+                elif path.is_file() and path.stat().st_size:
                     retained.append(wave)
                 else:
                     row["waveform_errors"].append("Native DUT produced no waveform; check trace build and registration before simulation")

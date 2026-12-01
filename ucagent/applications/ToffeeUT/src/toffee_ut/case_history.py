@@ -7,11 +7,11 @@ from pathlib import Path
 
 from .audit import case_id, case_reports, case_slug
 from .case_pack import FOLLOWUP_FILES, reader_report, validate_case_links, validate_reader_layout
-from .paths import digest, direct_path as _direct, local_path, write_once
+from .paths import cached_digest, direct_path as _direct, local_path, write_once
 from .runner import _signature, archived_run
 
 
-def select_history(workspace, project, dut, selectors):
+def select_history(workspace, project, dut, selectors, *, nodeid=None):
     """Resolve explicit CASE IDs against their own signed runs, independently of latest."""
     if (not isinstance(selectors, list) or not selectors or any(not isinstance(x, str) or not x.strip() for x in selectors)
             or len(set(selectors)) != len(selectors)):
@@ -23,16 +23,26 @@ def select_history(workspace, project, dut, selectors):
     for selector in selectors:
         matches = [path for path in reports if case_id(path) and selector in {case_slug(path), case_id(path)}]
         if len(matches) != 1:
+            if nodeid is not None and len(selectors) > 1:
+                continue
             raise ValueError(f'{selector}：未找到唯一的在册 CASE；请核对 docs/bugs/open 下的编号或完整目录名。')
-        path = _direct(matches[0])
+        path = matches[0]
         canonical = path.name == 'report.md'
+        try:
+            path = _direct(path)
+            origin = read_origin(workspace, project, path, verify_files=False) if canonical else None
+            issue = origin['issue'] if origin else reader_report(path)[1]
+        except (OSError, ValueError, KeyError, TypeError):
+            if nodeid is None or len(selectors) == 1:
+                raise
+            continue
+        nodes = issue.get('nodeids')
+        if nodeid is not None and nodes != [nodeid]:
+            continue
         conflicts = [p for p in reserved if p != path and case_id(p) == case_id(path)
                      and (canonical or p in reports or p.name == 'report.md')]
         if conflicts:
             raise ValueError(f'{case_id(path)}：在册编号冲突：{path.relative_to(root)} / {conflicts[0].relative_to(root)}。')
-        origin = read_origin(workspace, project, path) if canonical else None
-        issue = origin['issue'] if origin else reader_report(path)[1]
-        nodes = issue.get('nodeids')
         if not isinstance(nodes, list) or len(nodes) != 1 or not isinstance(nodes[0], str) or '::' not in nodes[0]:
             raise ValueError(f'{path.name}：需要登记唯一、完整的 pytest nodeid。')
         node, = nodes
@@ -47,10 +57,11 @@ def select_history(workspace, project, dut, selectors):
             raise ValueError(f'{case_slug(path)}：{run} 中没有本 DUT 的原始失败 {node}。')
         if origin:
             check_origin_binding(origin, project, dut, checked['record'], path, node)
+            verify_origin_files(workspace, path, origin)
         if node in found:
             raise ValueError(f'{path.name}：本次选择包含重复 nodeid，分别复核不同历史运行。')
         found[node] = (checked['record'], {**issue, 'path': path.relative_to(root).as_posix(),
-                                          'report_sha256': origin['files']['report.md'] if origin else digest(path)})
+                                           'report_sha256': origin['files']['report.md'] if origin else cached_digest(path)})
     return found
 
 
@@ -118,7 +129,7 @@ def _verify_files(workspace, folder, files):
     """Require original regular files and their accepted fingerprints."""
     for name, expected in files.items():
         target = _file(folder, name)
-        if not target.is_file() or digest(target) != expected:
+        if not target.is_file() or cached_digest(target) != expected:
             raise ValueError(f'已交付 CASE 文件缺失或被改动：{target.relative_to(Path(workspace).resolve())}；保留已有内容并找回原件。')
 
 
@@ -216,7 +227,7 @@ def accept_publication(workspace, project, original, row, node, action, files, e
     path = publication_path(workspace, project, original, row, node, action)
     folder = case_folder(workspace, project, original, row)
     data = {'schema': 1, 'case_identity': _identity(project, original, row['path'], node), 'action': action,
-            'files': {name: digest(_file(folder, name)) for name in sorted(files)},
+            'files': {name: cached_digest(_file(folder, name)) for name in sorted(files)},
             'execution': execution, 'decision': decision,
             'report_sha256': report_sha}
     data['signature'] = _signature(workspace, data)

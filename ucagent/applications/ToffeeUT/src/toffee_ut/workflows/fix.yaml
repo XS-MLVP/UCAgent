@@ -30,6 +30,7 @@ stage:
     task:
       - '用 ReviewUTCase(action="list") 核对所选 CASE。已有验收的候选记录则复用；否则用 prepare_fix 取得候选输入和可改的 RTL 范围。'
       - '阅读相应 RTL、首错和原断言，再用 edit_rtl 和 fix 试修、重编。每例用 record_fix、publish 记录实际结果和未测范围；工具会附实际编译的 diff。'
+      - '提交新记录前用 ReviewUTCase(action="check_format", document="fix", nodeid=..., markdown=...) 核对文件名、标题和本例字段。录入与发布时同样检查格式。'
       - '调用 Check 并写阶段日志，再完成本步。编译或运行未完成时保留诊断，不填写定向通过或关闭缺陷。'
     reference_files: [Guide_Doc/ut-bug-review.md]
     checker: [{name: case_candidate_gate, clss: ToffeeUTFollowupChecker, args: {project: '{OUT}', dut: '{DUT}'}}]

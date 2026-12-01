@@ -7,6 +7,7 @@ import shutil
 import pytest
 
 from toffee_ut import review_execution as review
+from toffee_ut.case_pack import review_note_title
 from toffee_ut.paths import digest, source_identity, write_json
 from toffee_ut.project import inspect_inputs
 from toffee_ut.runner import _signature
@@ -32,9 +33,10 @@ def workspace(project):
     (root / NODE.partition('::')[0]).write_text('''import pytest
 from pathlib import Path
 @pytest.mark.parametrize('i', [1], ids=['case::one'])
-def test_value(i):
+def test_value(i, tmp_path):
     import ut_project
     assert Path(ut_project.__file__).resolve().parent == Path(__file__).resolve().parents[3]
+    (tmp_path / 'observation.txt').write_text(str(i))
     assert i == 2, 'original comparison: 1 != 2'
 def test_other():
     raise AssertionError('never selected')
@@ -75,7 +77,8 @@ def test_other():
     plan = {'schema_version': 2, 'dut': 'Block', 'project': 'ut_project', 'mode': 'fix', 'seed': SEED,
              'original_run': 'results/original', 'original_signature': 'fixture-origin',
              'reports': {NODE: digest(maintained / 'report.md')},
-            'source_identity': identity, 'extra_inputs': extra,
+             'source_identity': identity, 'extra_inputs': extra,
+             'independent_sources': {name: identity[f'workspace:{name}'] for name in extra},
             'line_coverage_required': False, 'handoff_files': {p.relative_to(project).as_posix(): digest(p) for p in (report, origin_log)},
             'rtl_inputs': {RTL: digest(rtl)},
             'nodes': {NODE: {'case':report.parent.name, 'status': 'FAIL', 'phase': 'call', 'selftest': False, 'native_bound': True,
@@ -217,7 +220,22 @@ def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthe
         'oracle': 'Same model', 'sampling': 'Call', 'next_action': 'Try a patch',
         'refs': ['baseline/ut_project/' + NODE.partition('::')[0]]}}})
     note = folder / 'reproduce.md'
-    correct = note.read_text()
+    title = '# BUG-001-CASE-001 Block 问题复核记录'
+    correct = note.read_text().replace('# Contract', title, 1).replace(
+        '```yaml', 'Observed the original assertion.\n\n```yaml', 1)
+    note.unlink()
+    format_args = {'action': 'check_format', 'nodeid': NODE, 'document': 'reproduce', 'markdown': correct}
+    checked = tool.invoke(format_args)
+    assert checked['title'] == title and workspace / checked['path'] == maintained.with_name('reproduce.md')
+    assert not note.exists()
+    wrong_case = correct.replace('CASE-001', 'CASE-999', 1)
+    rejected = tool.invoke({**format_args, 'markdown': wrong_case})
+    assert rejected['error_code'] == 'UT_REVIEW_FORMAT' and title in rejected['error']
+    record_args = {'action': 'record_reproduction', 'nodeid': NODE, 'markdown': wrong_case}
+    rejected = tool.invoke(record_args)
+    assert not rejected['ok'] and title in rejected['error']
+    assert not note.exists()
+    assert tool.invoke({**record_args, 'markdown': correct})['ok']
     synthetic['first_error'] = 'different comparison: 3 != 2'
     bad = review.execute_review(workspace, 'reproduce')
     note.write_text(correct.replace(replay['run'], bad['run']))
@@ -243,9 +261,13 @@ def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthe
     assert replay['run'].endswith(tool.invoke({'action': 'reproduce', 'nodeid': NODE})['run'])
     public = maintained.parent
     patch = (workspace / result['patch']).read_text()
-    markdown = ('# Fix\n\n[Baseline](reproduce.log) · [Candidate](fix.log)\n\n```diff\n' + patch
-                + '```\n\n```yaml\nkind: review_result\nexpected: comparison agrees with independent oracle\n'
-                  'scope: exact selected node only\n```\n')
+    title = review_note_title(maintained, 'Block', 'fix')
+    markdown = (f'\n{title}\n\n[Baseline](reproduce.log) · [Candidate](fix.log)\n\n```diff\n' + patch
+                 + '```\n\n```yaml\nkind: review_result\nexpected: comparison agrees with independent oracle\n'
+                   'scope: exact selected node only\n```\n')
+    args = {'action': 'check_format', 'nodeid': NODE, 'document': 'fix'}
+    assert tool.invoke({**args, 'markdown': markdown})['title'] == title
+    assert not tool.invoke({**args, 'markdown': markdown.replace(title, '# Wrong title')})['ok']
     assert tool.invoke({'action': 'record_fix', 'nodeid': NODE, 'markdown': markdown})['ok']
     published = tool.invoke({'action': 'publish', 'nodeid': NODE})
     assert published['ok'] and published['outcome'] == 'targeted_pass', published

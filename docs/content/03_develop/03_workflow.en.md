@@ -29,8 +29,8 @@ The `workflow` selector in `ucagent/core/locales/zh.yaml` defaults to `unittest:
 | 13 | `comprehensive_verification_and_bug_analysis`: batch implementation of test cases | Executing |
 | 14 | `refine_test_cases_based_on_functional_points` | Executing |
 | 15 | `static_bug_validation` | Executing |
-| 16 | `line_coverage_analysis_and_improvement` | Enabled by default: `runtime_options.ut_line_coverage=true` |
-| 17 | `generate_random_test_cases` | Executing |
+| 16 | `generate_random_test_cases` | Executing |
+| 17 | `line_coverage_analysis_and_improvement` | Enabled by default: `runtime_options.ut_line_coverage=true` |
 | 18 | `verification_review_and_summary` | Executing |
 | 19 | `record_and_report_bugs` | Executing |
 | 20 | `follow_up_failed_cases` | Runs when `runtime_options.ut_case_followup` is `reproduce` or `fix` |
