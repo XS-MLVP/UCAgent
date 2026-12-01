@@ -93,7 +93,7 @@ nav:
       - 波形分析格式与扩展: content/03_develop/10_waveform_analysis.md
       - 检查器: content/03_develop/07_checkers.md
       - Mini 示例: content/03_develop/08_mini_example.md
-      - 插件开发与发布: content/03_develop/09_plugins.md
+      - 应用与插件开发: content/03_develop/09_plugins.md
   - 实践案例:
       - RTL2Spec 文档生成: content/04_case/00_rtl2spec.md
       - 多实例并发执行: content/04_case/01_multirun.md
@@ -196,7 +196,7 @@ plugins:
             波形分析格式与扩展: Waveform Formats and Extensions
             检查器: Checkers
             Mini 示例: Mini Example
-            插件开发与发布: Plugin Development and Distribution
+            应用与插件开发: Application and Plugin Development
             实践案例: Examples
             RTL2Spec 文档生成: RTL2Spec Documentation Generation
             多实例并发执行: Concurrent Instances

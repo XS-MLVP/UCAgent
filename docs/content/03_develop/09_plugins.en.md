@@ -1,13 +1,14 @@
 
-# Plugin Development and Release
+# Application and Plugin Development
 
-UCAgent plugins are designed for independent delivery of domain capabilities. A single plugin may provide one or more of the following capabilities as needed: Tool, Checker, Skill, Guide_Doc, and workflow. These contributions are all first-level options, independent of one another, and do not require the plugin to provide a complete workflow. Plugins are standard Python distributions: they are automatically discovered via standard entry points after installation, and can also be discovered via explicitly configured search paths during source development. Single-Agent execution imports and activates selected plugins. Global imports discovered plugin declarations to build its catalog, and each Super activates only its selected plugin; UCAgent does not scan or execute arbitrary workspace Python files.
+UCAgent classifies an extension by the capabilities it declares.
 
-Projects that declare workflows can launch from the CLI as applications. Run
-`ucagent --list-apps` to list them, including projects such as `unittest` and
-`formal`. Applications and other extensions share the plugin registration protocol.
+- **Application** declares at least one workflow in `Plugin.workflows`. Projects such as `unittest` and `formal` provide complete task entry points and can launch with `ucagent <app-id>`.
+- **Plugin** leaves `Plugin.workflows` empty and can join a task through `--plugin <id-or-path>`. It can contribute Tools, Checkers, Skills, Guide_Doc, commands, or hooks. Applications can contribute the same capabilities.
 
-The `ucagent/applications/RTL2Spec/` directory provides a documentation generation plugin; `ucagent/applications/DesignWithPPA/` demonstrates combinations of custom Tools, Checkers, templates, Skills, and workflows.
+Both use the `Plugin` descriptor, the `ucagent.plugins` entry point group, and the local `ucagent-plugin.toml` manifest. UCAgent discovers installed distributions through entry points and source projects through configured search paths. Global builds its workflow catalog from discovered descriptors. A task activates the selected extensions and its workflow's owning application.
+
+The `ucagent/applications/RTL2Spec/` directory provides a documentation generation application. `ucagent/applications/DesignWithPPA/` demonstrates custom Tools, Checkers, templates, Skills, and workflows.
 
 ## Python imports and public interfaces
 
@@ -221,7 +222,9 @@ ucagent --validate-plugin design-with-ppa
 ucagent <workspace> <dut> --plugin design-with-ppa
 ```
 
-`--list-plugins` reads only entry point names and the local manifest, without importing the provider. `--validate-plugin` imports the selected provider and verifies the plugin API, UCAgent version, Python dependencies, external commands, and resources. UCAgent does not automatically install dependencies at runtime; missing items are returned as actionable errors.
+`--list-plugins` lists discoverable applications and plugins. Each row contains the extension ID, kind (`application` or `plugin`), and a brief description, separated by tabs. The description comes from `Plugin.description`. UCAgent folds whitespace onto one line and caps the description at 80 characters, with `...` marking truncation.
+`--list-apps` uses the same format and shows applications only. Both load providers to read their descriptors and skip dependency availability checks. Provider output and load failure diagnostics go to stderr.
+`--validate-plugin <id-or-path>` checks the selected extension's API, UCAgent version, Python dependencies, external commands, and resources. Its JSON includes `kind`.
 
 ## Source State Configuration Search
 

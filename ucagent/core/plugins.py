@@ -149,6 +149,11 @@ class Plugin:
     runtime_hooks: tuple[Callable[[], Any], ...] = ()
     command_factories: tuple[Callable[[Any], Sequence[Any]], ...] = ()
 
+    @property
+    def kind(self) -> str:
+        """Classify extensions by whether they declare a workflow."""
+        return "application" if self.workflows else "plugin"
+
 
 @dataclass(frozen=True)
 class PluginContext:
@@ -1355,6 +1360,7 @@ def plugin_summary(loaded: LoadedPlugin) -> dict[str, Any]:
     plugin = loaded.plugin
     return {
         "name": plugin.name,
+        "kind": plugin.kind,
         "version": plugin.version,
         "description": plugin.description,
         "source": loaded.source,

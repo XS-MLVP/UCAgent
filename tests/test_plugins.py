@@ -66,11 +66,11 @@ def _clear_temporary_plugin_modules() -> None:
     """Keep local plugin import identity isolated across temporary projects."""
 
     for module_name in list(sys.modules):
-        if module_name == "sample_plugin" or module_name.startswith("sample_plugin."):
+        if module_name.partition(".")[0] in {"sample_plugin", "sample_app", "broken_extension"}:
             del sys.modules[module_name]
     yield
     for module_name in list(sys.modules):
-        if module_name == "sample_plugin" or module_name.startswith("sample_plugin."):
+        if module_name.partition(".")[0] in {"sample_plugin", "sample_app", "broken_extension"}:
             del sys.modules[module_name]
 
 
@@ -163,6 +163,21 @@ def _write_local_plugin(
         encoding="utf-8",
     )
     return manifest
+
+
+def _write_local_app(project: Path) -> Path:
+    """Add a workflow to the representative local extension descriptor."""
+    _write_local_plugin(project, plugin_name="sample-app", package_name="sample_app")
+    provider = project / "src/sample_app/provider.py"
+    provider.write_text(provider.read_text().replace(
+        "Plugin, PluginContext", "Plugin, PluginContext, PluginWorkflow"
+    ).replace(
+        "tool_factories=(create_tools,),",
+        'workflows=(PluginWorkflow("analyze", root / "analyze.yaml"),),',
+    ))
+    workflow = provider.with_name("analyze.yaml")
+    workflow.write_text("stage: []\n")
+    return workflow
 
 
 def _context(workspace: Path, dut_name: str = "") -> PluginContext:
@@ -1085,6 +1100,10 @@ def test_cli_discovers_plugin_id_from_configured_collection(
     collection = tmp_path / "plugins"
     project = collection / "DesignPlugin"
     _write_local_plugin(project)
+    provider = project / "src/sample_plugin/provider.py"
+    provider.write_text(provider.read_text().replace(
+        '"Temporary plugin."', repr("Plugin overview\n\t" + "x" * 100),
+    ) + '\nprint("Provider imported")\n')
     config = tmp_path / "config.yaml"
     config.write_text(
         "plugin:\n"
@@ -1093,26 +1112,26 @@ def test_cli_discovers_plugin_id_from_configured_collection(
         encoding="utf-8",
     )
 
-    with mock.patch(
-        "sys.argv", ["ucagent", "--config", str(config), "--list-plugins"]
-    ):
-        run()
-    assert "sample-plugin" in capsys.readouterr().out.splitlines()
-
     app_project = collection / "SampleApp"
-    _write_local_plugin(app_project, plugin_name="sample-app", package_name="sample_app")
-    provider = app_project / "src/sample_app/provider.py"
-    provider.with_name("analyze.yaml").write_text("stage: []\n")
-    provider.write_text(provider.read_text().replace(
-        "Plugin, PluginContext", "Plugin, PluginContext, PluginWorkflow"
-    ).replace(
-        "tool_factories=(create_tools,),",
-        'workflows=(PluginWorkflow("analyze", root / "analyze.yaml"),),',
-    ))
+    _write_local_app(app_project)
+    broken = collection / "Broken"
+    _write_local_plugin(broken, plugin_name="broken-extension", package_name="broken_extension")
+    (broken / "src/broken_extension/provider.py").unlink()
+
+    run(["--config", str(config), "--list-plugins"])
+    listed = capsys.readouterr()
+    extensions = {name: (kind, description) for name, kind, description in (
+        line.split("\t") for line in listed.out.splitlines()
+    )}
+    assert extensions["sample-app"] == ("application", "Temporary plugin.")
+    assert extensions["sample-plugin"] == ("plugin", "Plugin overview " + "x" * 61 + "...")
+    assert "Provider imported" in listed.err
+    assert "Cannot inspect 'broken-extension'" in listed.err
+
     run(["--config", str(config), "--list-apps"])
     applications = capsys.readouterr().out.splitlines()
-    assert "sample-app" in applications
-    assert "sample-plugin" not in applications
+    assert "sample-app\tapplication\tTemporary plugin." in applications
+    assert all(line.split("\t")[1] == "application" for line in applications)
 
     from ucagent.interfaces.cli.arguments import get_args
 
@@ -1139,6 +1158,7 @@ def test_cli_discovers_plugin_id_from_configured_collection(
     assert json_start >= 0
     payload = json.loads(output[json_start:])
     assert payload[0]["name"] == "sample-plugin"
+    assert payload[0]["kind"] == "plugin"
 
 
 def test_plugin_discovery_uses_only_search_path_overrides() -> None:

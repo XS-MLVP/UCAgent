@@ -194,14 +194,14 @@ def build_argument_parser(prog="ucagent", *, discovery=False) -> argparse.Argume
     management.add_argument(
         "--list-apps",
         action="store_true",
-        help="List available applications that declare workflows and exit",
+        help="List available applications with IDs, types and brief descriptions, then exit",
     )
 
     management.add_argument(
         "--list-plugins",
         action="store_true",
         default=False,
-        help="List bundled, installed and configured local plugin IDs and exit",
+        help="List discoverable extensions with IDs, types and brief descriptions, then exit",
     )
 
     management.add_argument(
@@ -692,7 +692,7 @@ def get_args(argv=None) -> argparse.Namespace:
                         loaded = load_plugin(candidate, search_paths=paths, check_dependencies=False)
                 except PluginError as error:
                     parser.error(str(error))
-                if loaded is not None and loaded.plugin.workflows:
+                if loaded is not None and loaded.plugin.kind == "application":
                     application = candidate
                     parser = build_argument_parser(f"ucagent {application}")
     task_arguments = remaining if application else arguments

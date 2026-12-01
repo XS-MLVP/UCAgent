@@ -159,35 +159,31 @@ def run_management_commands(args):
         upgrade(args.upgrade)
         sys.exit(0)
 
+    if not (args.list_apps or args.list_plugins or args.validate_plugin):
+        return False
+
+    if args.append_py_path:
+        from ucagent.util.functions import append_python_path
+        append_python_path(args.append_py_path)
+
+    from ucagent.core.plugins import available_plugin_names, load_plugin, load_plugins, plugin_summary
+
+    search_paths = discovery_search_paths(args)
     if args.list_apps or args.list_plugins:
-        from ucagent.core.plugins import available_plugin_names, load_plugin
-
-        search_paths = discovery_search_paths(args)
         for name in available_plugin_names(search_paths, include_bundled=True):
-            if args.list_apps:
-                try:
-                    loaded = load_plugin(name, search_paths=search_paths, check_dependencies=False)
-                except Exception:
-                    print(f"Cannot inspect {name!r}. Run ucagent --validate-plugin {name} for details.", file=sys.stderr)
-                    continue
-                if not loaded.plugin.workflows:
-                    continue
-            print(name)
+            try:
+                with redirect_stdout(sys.stderr):
+                    plugin = load_plugin(name, search_paths=search_paths, check_dependencies=False).plugin
+            except Exception:
+                print(f"Cannot inspect {name!r}. Run ucagent --validate-plugin {name} for details.", file=sys.stderr)
+                continue
+            if not args.list_apps or plugin.kind == "application":
+                description = " ".join(plugin.description.split())
+                if len(description) > 80:
+                    description = description[:77].rstrip() + "..."
+                print(f"{name}\t{plugin.kind}\t{description}")
         return True
 
-    if args.validate_plugin:
-        from ucagent.core.plugins import (
-            load_plugins,
-            plugin_summary,
-        )
-        validated = load_plugins(args.validate_plugin, search_paths=discovery_search_paths(args))
-        print(
-            json.dumps(
-                [plugin_summary(plugin) for plugin in validated],
-                indent=2,
-                ensure_ascii=False,
-            )
-        )
-        return True
-
-    return False
+    validated = load_plugins(args.validate_plugin, search_paths=search_paths)
+    print(json.dumps([plugin_summary(plugin) for plugin in validated], indent=2, ensure_ascii=False))
+    return True

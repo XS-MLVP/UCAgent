@@ -36,6 +36,8 @@ and fabricated evidence from being accepted.
   the shared path/write rules and imports only the standard library.
 - `ucagent/core/plugins.py`: plugin declarations, discovery, validation and
   registries. The distribution entry-point group remains `ucagent.plugins`.
+  A descriptor with a workflow is an application. A descriptor without
+  workflows is a plugin.
   Runtime command registration belongs to `runtime/control/commands.py`.
 - `ucagent/core/locales/zh.yaml`: generic Chinese framework prompts, hooks and
   default workflow selector. There are no framework Guide_Doc/template/Skill
