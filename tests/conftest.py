@@ -23,6 +23,34 @@ from unittest.mock import patch
 
 
 @pytest.fixture
+def wait_for_pty_exit():
+    """Keep reading a terminal while its child process shuts down."""
+    import errno
+    import os
+    import select
+    import time
+
+    def wait(process, master, transcript):
+        """Drain shutdown output and check the exit code within a bounded deadline."""
+        deadline = time.monotonic() + 10
+        while process.poll() is None and time.monotonic() < deadline:
+            if not select.select([master], [], [], 0.1)[0]:
+                continue
+            try:
+                chunk = os.read(master, 65536)
+            except OSError as error:
+                if error.errno != errno.EIO:
+                    raise
+                break
+            if not chunk:
+                break
+            transcript.extend(chunk)
+        assert process.wait(timeout=max(0, deadline - time.monotonic())) == 0, transcript.decode(errors="replace")[-6000:]
+
+    return wait
+
+
+@pytest.fixture
 def cli_runtime(tmp_path):
     """Isolate argument-plumbing tests; real CLI lifecycle lives in test_runtime_cli."""
     with patch("ucagent.runtime.host.RuntimeHost") as factory, patch("ucagent.interfaces.terminal.console.Console") as console, \

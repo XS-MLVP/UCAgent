@@ -53,6 +53,7 @@ shell ls -l
 - `cd`, `pwd`, and `chcwd` operate on the interaction session's directory, without changing the process directory or another HTTP session's directory.
 - Submitting operations such as `loop`, `chat`, and `tool_invoke` leaves the interface available for queries. They share one model-operation slot; submitting conflicting work before it is released returns `busy`.
 - TUI's `&` suffix marks background work for that session; it does not increase model concurrency. Long operations in ordinary Console are already asynchronous and do not need `&`.
+- In an interactive terminal, the Console places active commands between the output and the `(UnityChip)` input line. Each command has its own row and spinner. The rows show current work when you return from the TUI and disappear when the runtime is idle. If the terminal is too short, the last status row shows how many more commands are active.
 - Ordinary Console repeats the previous command on an empty line by default; disable this with `repeat_mode off`. An empty line in TUI does nothing.
 
 Long operations record an ID, state, and result or error. States are `queued`, `running`, `cancelling`, or terminal `succeeded` / `failed` / `cancelled`. HTTP also creates a queryable completed record for synchronous commands. `succeeded` means the operation returned normally: if `Check` returns `check_pass: false`, the Checker issues still need repair. Operation success alone does not establish acceptance.

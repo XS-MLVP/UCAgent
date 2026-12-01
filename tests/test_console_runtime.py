@@ -84,8 +84,8 @@ def test_output_bridge_has_one_wrapper_and_restores_streams(monkeypatch):
     assert sys.stdout is original
 
 
-def test_real_pty_tui_detach_and_foreground_interrupt(tmp_path):
-    """A real terminal can leave TUI, cancel a shell, and retain a responsive console."""
+def test_real_pty_tui_detach_and_foreground_interrupt(tmp_path, wait_for_pty_exit):
+    """Animate each active command after detach and preserve input on cancellation."""
     import pty
     import select
     import signal
@@ -105,7 +105,13 @@ from ucagent.interfaces.terminal.tui import enter_tui
 host, runtime = make_host(Path(sys.argv[1]))
 runtime.agent.cfg.set_value("backend", {"key_name": "test"})
 runtime.agent.test_tools = []
-console = Console(host, tui_factory=enter_tui)
+
+def open_tui(session):
+    session.execute_line("shell sleep 30")
+    session.execute_line("shell sleep 31")
+    return enter_tui(session)
+
+console = Console(host, tui_factory=open_tui)
 host.start()
 with host.signals():
     console.run()
@@ -115,14 +121,14 @@ assert host.wait(5)["instance"] == "closed"
     master, slave = pty.openpty()
     process = subprocess.Popen([sys.executable, "-c", source, str(tmp_path)], cwd=root,
                                stdin=slave, stdout=slave, stderr=slave,
-                               env={**os.environ, "TERM": "xterm-256color"})
+                               env={**os.environ, "TERM": "xterm-256color", "PYTHONIOENCODING": "utf-8"})
     os.close(slave)
     transcript = bytearray()
 
-    def read_until(marker):
+    def read_until(marker, *, start=0):
         """Drain the real PTY until observable output arrives within a bounded deadline."""
         deadline = time.monotonic() + 10
-        while marker not in transcript:
+        while transcript.find(marker, start) < 0:
             assert process.poll() is None, transcript.decode(errors="replace")
             assert time.monotonic() < deadline, transcript.decode(errors="replace")
             if select.select([master], [], [], 0.1)[0]:
@@ -134,12 +140,27 @@ assert host.wait(5)["instance"] == "closed"
         read_until(b"0.00 tok/s")
         os.write(master, b"\x11")
         read_until(b'"attached": false')
-        os.write(master, b"shell sleep 30\n")
-        read_until(b"shell: ")
+        detached_at = transcript.index(b'"attached": false')
+        read_until("⠋ shell sleep 30\r\n⠋ shell sleep 31\r\n(UnityChip) ".encode(), start=detached_at)
+        read_until("⠙ shell sleep 30\r\n⠙ shell sleep 31\r\n".encode(), start=detached_at)
+        os.write(master, b"shell printf 'STREAMED_%s\\n' OUTPUT\n")
+        read_until(b"STREAMED_OUTPUT\r\n", start=detached_at)
+        output_at = transcript.index(b"STREAMED_OUTPUT\r\n", detached_at)
+        read_until(b"shell sleep 31\r\n\r\x1b[K(UnityChip) ", start=output_at)
+        os.write(master, b"pxd\x1b[D")
+        read_until(b"(UnityChip) pxd\x1b[1D", start=detached_at)
         process.send_signal(signal.SIGINT)
-        os.write(master, b"pwd\nquit\n")
-        process.wait(timeout=10)
-        assert process.returncode == 0, transcript.decode(errors="replace")
+        read_until(b"shell sleep 31: cancelled", start=detached_at)
+        first_cancelled_at = transcript.index(b"shell sleep 31: cancelled", detached_at)
+        read_until(b"shell sleep 30\r\n\r\x1b[K(UnityChip) pxd\x1b[1D", start=first_cancelled_at)
+        process.send_signal(signal.SIGINT)
+        read_until(b"shell sleep 30: cancelled", start=detached_at)
+        cancelled_at = transcript.index(b"shell sleep 30: cancelled", detached_at)
+        read_until(b"\r\x1b[K(UnityChip) pxd\x1b[1D", start=cancelled_at)
+        os.write(master, b"\x7fw\n")
+        read_until(b"cwd:", start=detached_at)
+        os.write(master, b"quit\n")
+        wait_for_pty_exit(process, master, transcript)
     finally:
         if process.poll() is None:
             process.terminate()
@@ -170,7 +191,7 @@ def test_console_created_after_host_start_does_not_recapture_its_display(console
     assert other.frontend.drain_output() == ""
 
 
-def test_real_pty_console_edits_cursor_history_and_quoted_completion(tmp_path):
+def test_real_pty_console_edits_cursor_history_and_quoted_completion(tmp_path, wait_for_pty_exit):
     """The interactive reader supports editing without interrupting streamed operation output."""
     import pty
     import select
@@ -222,8 +243,7 @@ assert host.wait(5)["instance"] == "closed"
         os.write(master, b"draft\x1b[A\x1b[B\x15pwd\n")
         read_until(b"cwd:")
         os.write(master, b"quit\n")
-        process.wait(timeout=10)
-        assert process.returncode == 0, received.decode(errors="replace")[-6000:]
+        wait_for_pty_exit(process, master, received)
     finally:
         if process.poll() is None:
             process.terminate()
@@ -255,7 +275,8 @@ def test_temporary_capture_restores_streams_and_keeps_runtime_owners_separate(mo
     assert two.get_lines() == ["other-runtime"]
 
 
-def test_console_prompt_follows_terminal_input_readiness(console, monkeypatch):
+@pytest.mark.parametrize(("columns", "visible_prompt"), [(80, "READY> "), (5, "REA")])
+def test_console_prompt_follows_terminal_input_readiness(console, monkeypatch, columns, visible_prompt):
     """Control keys cannot arrive while the visible prompt still has canonical input mode."""
     from unittest.mock import Mock
     events = []
@@ -269,8 +290,21 @@ def test_console_prompt_follows_terminal_input_readiness(console, monkeypatch):
     monkeypatch.setattr("termios.tcsetattr", lambda *args: events.append(("restore", args[2])))
     monkeypatch.setattr("tty.setcbreak", lambda *args: events.append(("ready", args[0])))
     monkeypatch.setattr("select.select", lambda *args: ([37], [], []))
-    monkeypatch.setattr("os.read", lambda *args: b"\n")
-    monkeypatch.setattr(frontend, "_flush_output", lambda *args: None)
-    assert frontend._readline("READY> ") == "\n"
-    assert events[:2] == [("ready", 37), ("output", "READY> ")]
+    monkeypatch.setattr("os.get_terminal_size", lambda fd: os.terminal_size((columns, 24)))
+    keys = iter([b"p", b"w", b"d", b"\n"])
+    monkeypatch.setattr("os.read", lambda *args: next(keys))
+    monkeypatch.setattr(frontend, "_flush_output", lambda **kwargs: False)
+    assert frontend._readline("READY> ") == "pwd\n"
+    assert events[:2] == [("ready", 37), ("output", visible_prompt)]
+    if columns == 5:
+        assert ("output", "REApwd") in events
     assert events[-1] == ("restore", ["original"])
+
+
+def test_console_redirected_input_uses_plain_prompt(console, monkeypatch):
+    """Reading redirected commands writes only the ordinary prompt, even during active work."""
+    monkeypatch.setattr(console, "get_running_commands", lambda: ["loop"])
+    output = io.StringIO()
+    frontend = Console(console.host, session=console, input_stream=io.StringIO("pwd\n"), output_stream=output)
+    assert frontend._readline(console.prompt) == "pwd\n"
+    assert output.getvalue() == "(UnityChip) "

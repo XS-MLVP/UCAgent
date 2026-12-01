@@ -53,6 +53,7 @@ shell ls -l
 - `cd`、`pwd`、`chcwd` 修改或查询当前交互会话的目录，不改变整个进程或其他 HTTP 会话的目录。
 - `loop`、`chat`、`tool_invoke` 等操作提交后，界面仍可输入查询命令。一次只能占用一个模型操作槽位；前一操作没有结束时再次提交会返回 `busy`。
 - TUI 的 `&` 后缀标记本会话的后台操作，不增加模型并发名额。普通 Console 的长操作本身也异步执行，不需要添加 `&`。
+- 普通交互终端按「输出、运行中的命令、`(UnityChip)` 输入」排列。每条活动命令独占一行，前面有转圈提示。从 TUI 返回 Console 时会继续显示当前操作，空闲时隐藏命令区。终端高度不足时，最后一条状态行会显示其余活动命令的数量。
 - 普通 Console 默认允许空回车重复上一条命令，可用 `repeat_mode off` 关闭；TUI 空回车不执行命令。
 
 长操作记录 ID、状态、结果或错误，状态为 `queued`、`running`、`cancelling` 或终态 `succeeded` / `failed` / `cancelled`。HTTP 对同步命令也生成可查询的已完成记录。`succeeded` 表示操作正常返回；例如 `Check` 正常返回 `check_pass: false` 时，仍需修复 Checker 报告的问题，不能只看操作状态认定验收通过。
