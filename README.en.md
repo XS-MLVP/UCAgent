@@ -82,15 +82,14 @@ List available free models with `opencode models | grep free`.
 Taking `Adder` in examples as an illustration.
 
 ```bash
-# backend can be: langchain, claude, opencode, copilot, kilo, qwen, codex
-make mcp_Adder ARGS="--loop --backend=opencode"
+make test_Adder
 ```
 
-This command creates the workspace, starts the MCP Server, and automatically invokes opencode to run the verification task; the model used by opencode is the LLM API configured in the previous step.
+This command prepares the workspace, opens the TUI, and runs verification automatically with the default OpenCode backend.
 
 For supported backends, please refer to the `backend` section in [ucagent/setting.yaml](/ucagent/setting.yaml).
 
-> 💡 **More Usage Methods:** Besides the MCP collaboration mode used in this quick start, UCAgent also supports direct LLM integration, human-machine collaboration, and other modes. See [Usage Documentation](https://ucagent.open-verify.cc/content/02_usage/01_direct/)
+For other ways to launch UCAgent, see the [usage documentation](https://ucagent.open-verify.cc/content/02_usage/01_direct/).
 
 ### 6. How to Improve Verification Quality (Optional)
 

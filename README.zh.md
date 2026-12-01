@@ -82,15 +82,14 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="-m opencode/deepseek-v4.1-flash-free"
 以 example 中的 Adder 为例。
 
 ```bash
-# backend can be: langchain, claude, opencode, copilot, kilo, qwen, codex
-make mcp_Adder ARGS="--loop --backend=opencode"
+make test_Adder
 ```
 
-该命令会创建工作目录、启动 MCP Server，并自动调用 opencode 执行验证任务；opencode 使用的模型即上一步配置的 LLM API。
+该命令会准备工作区、打开 TUI，并用默认的 OpenCode 后端自动执行验证。
 
 已经支持的后端请参考 [ucagent/setting.yaml](/ucagent/setting.yaml) 中的`backend`部分。
 
-> 💡 **更多使用方式：** 除了本快速开始的 MCP 协同模式，UCAgent 还支持直接接入 LLM、人机协同等多种模式，详见 [使用文档](https://ucagent.open-verify.cc/content/02_usage/01_direct/)
+其他启动方式见[使用文档](https://ucagent.open-verify.cc/content/02_usage/01_direct/)。
 
 ### 6. 如何提升验证质量(可选)
 

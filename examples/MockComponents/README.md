@@ -45,8 +45,8 @@ Sbuffer是一个不能独立存在的模块，它依赖上下游的总线握手�
 ```bash
 # 确保在运行前安装了依赖环境
 ENABLE_LLM_FAIL_SUGGESTION=true ENABLE_LLM_PASS_SUGGESTION=true \
-IGNORE_MOCK_COMPONENT=false make mcp_Sbuffer BBV=true \
-ARGS="--backend=qwen --loop --gen-instruct-file=QWEN.md"
+IGNORE_MOCK_COMPONENT=false make test_Sbuffer BBV=true BACKEND=qwen \
+ARGS="--gen-instruct-file=QWEN.md"
 ```
 
 注：请参考[examples/LLMCheck/README.md](/examples/LLMCheck/README.md)配置LLMcheck。设置qwen的mcp超时时间到一个比较大的值，例如10分钟。
@@ -58,7 +58,8 @@ ARGS="--backend=qwen --loop --gen-instruct-file=QWEN.md"
 - `PYTEST_ADDOPTS="-n auto"`（可选）: 启用多核运行pytest（可以把auto改值具体的核心数）
 - `IGNORE_MOCK_COMPONENT=false`：启用Mock stage （Stage list中会多出3个阶段）
 - `BBV=true`: 启用黑盒验证，清空RTL文件内容（RTL代码行数太长时建议开启）
-- `ARGS="--backend=qwen --loop --gen-instruct-file=QWEN.md"`：设置UCagent参数，选用qwen作为后端执行，开启验证 loop并生成Qwen指导文件
+- `BACKEND=qwen`：选择 Qwen 后端
+- `ARGS="--gen-instruct-file=QWEN.md"`：生成 Qwen 指导文件
 
 
 #### 以API模式运行
@@ -91,7 +92,7 @@ export PASS_SUGGESTION_API_BASE=$OPENAI_API_BASE
 # 导入环境变量
 source ~/.API_env
 # 在UCagent主目录运行
-IGNORE_MOCK_COMPONENT=false make test_Sbuffer BBV=true
+IGNORE_MOCK_COMPONENT=false make test_Sbuffer BBV=true BACKEND=langchain
 ```
 
 ### 预期产物

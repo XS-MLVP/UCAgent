@@ -27,7 +27,7 @@ make test_Adder
 The expanded full command is (`make` target automatically initializes the `output/workspace_Adder` workspace first):
 
 ```bash
-python3 ucagent.py output/workspace_Adder/ Adder --config config.yaml -s -hm --tui -l
+python3 ucagent.py output/workspace_Adder/ Adder --config config.yaml -s -hm --tui --mcp-server --loop
 ```
 
 When installed via pip, you can directly use the native CLI:
@@ -44,19 +44,7 @@ Normal mode uses `--backend=<name>` to select the large language model backend t
 - `opencode` (default), `codex`, `claude`, `copilot`, `qwen`, and `kilo` use private MCP endpoints. The backend entries in `ucagent/setting.yaml` select their client configurations.
 - For currently unsupported backends, you can add them yourself in `ucagent/setting.yaml` by referring to the same format.
 
-> Command-line backends start a private MCP endpoint for each session. The UnitTest examples on this page also expose a listener for external clients with `--mcp-server`. See [MCP Integration](03_mcp_mode.md).
-
-For example, the same command as the README Quick Start, using the opencode backend and immediately executing automatically:
-
-```bash
-make mcp_Adder ARGS="--loop --backend=opencode"
-```
-
-The expanded full command is:
-
-```bash
-python3 ucagent.py output/workspace_Adder/ Adder --config config.yaml -s -hm --tui --mcp-server --loop --backend=opencode
-```
+Use `make test_Adder BACKEND=codex` to select a backend through the Makefile. Command-line backends start a private MCP endpoint for each session. The `test_Adder` target also enables a listener for standalone clients. See [MCP Integration](03_mcp_mode.md).
 
 In the interactive launches above, `--loop` (`-l`) submits the automatic execution loop during initialization. Without it or another startup task command, the instance waits for manual `loop` input. See [Runtime Control](../02_usage/10_runtime_control.md) for defaults when launching services without a local interface.
 

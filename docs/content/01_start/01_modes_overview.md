@@ -27,7 +27,7 @@ make test_Adder
 展开后的完整命令为（`make` 目标会先自动初始化 `output/workspace_Adder` 工作区）：
 
 ```bash
-python3 ucagent.py output/workspace_Adder/ Adder --config config.yaml -s -hm --tui -l
+python3 ucagent.py output/workspace_Adder/ Adder --config config.yaml -s -hm --tui --mcp-server --loop
 ```
 
 通过 pip 安装时可直接使用原生 CLI：
@@ -44,19 +44,7 @@ ucagent <workspace> <DUT> -s -hm --tui
 - `opencode`（默认）、`codex`、`claude`、`copilot`、`qwen`、`kilo` 使用私有 MCP 端点。`ucagent/setting.yaml` 中的 backend 条目选择对应的客户端配置。
 - 当前不支持的后端，可参照相同格式在 `ucagent/setting.yaml` 中自行添加。
 
-> 命令行后端会为每个会话启动私有 MCP 端点。本页的 UnitTest 示例还使用 `--mcp-server` 为外部客户端开放监听。详见 [MCP 接入](03_mcp_mode.md)。
-
-例如 README 快速开始同款命令，使用 opencode 后端并立即自动执行：
-
-```bash
-make mcp_Adder ARGS="--loop --backend=opencode"
-```
-
-展开后的完整命令为：
-
-```bash
-python3 ucagent.py output/workspace_Adder/ Adder --config config.yaml -s -hm --tui --mcp-server --loop --backend=opencode
-```
+使用 Makefile 时，可用 `make test_Adder BACKEND=codex` 选择后端。命令行后端会为每个会话启动私有 MCP 端点，`test_Adder` 也为独立客户端启用监听。详见 [MCP 接入](03_mcp_mode.md)。
 
 在上述交互启动命令中，`--loop`（`-l`）在初始化时提交自动执行循环；省略它且没有其他启动任务命令时，等待手动输入 `loop`。无本地界面的服务启动默认行为见[运行控制](../02_usage/10_runtime_control.md)。
 

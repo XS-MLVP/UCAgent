@@ -37,11 +37,11 @@ ucagent workspaces/mux Mux --backend langchain --output unit_test --tui --loop
 源码仓库中也可以使用 Makefile 的 `CWD` 覆盖：
 
 ```bash
-make test_Adder CWD=output/adder
-make test_Mux CWD=output/mux
+make test_Adder CWD=output/adder BACKEND=langchain ARGS="--mcp-server-port -1"
+make test_Mux CWD=output/mux BACKEND=langchain ARGS="--mcp-server-port -1"
 ```
 
-`test_<DUT>` 会在各自的 `CWD` 中运行 `init_<DUT>`，并复制 `examples/<DUT>`。如果源文件来自其他位置，先手动准备 workspace 或修改 `SRC`。
+`test_<DUT>` 会在各自的 `CWD` 中运行 `init_<DUT>`，并复制 `examples/<DUT>`。`--mcp-server-port -1` 为每个实例自动分配监听端口。如果源文件来自其他位置，先手动准备 workspace 或修改 `SRC`。
 
 ## 3. MCP/Code Agent 并发
 

@@ -14,8 +14,7 @@ ucagent ./examples/Adder Adder --agent-mode multi --backend codex \
   --workflow unittest:unittest --max-subagents 2 --config ./config.yaml
 
 # 准备 Adder 工作区并执行同一条三层链路
-make test_multi_Adder BACKEND=langchain MAX_SUBAGENTS=2
-make mcp_multi_Adder BACKEND=codex MAX_SUBAGENTS=2
+make test_multi_Adder MAX_SUBAGENTS=2
 
 # 通用交互入口；DUT 工作区按任务准备
 make multi MULTI_BACKEND=codex
@@ -34,7 +33,7 @@ Global 使用 `--backend`。启动 profile 可以设置 Super 的后端，每个
 
 CLI 模型执行使用经认证的会话 MCP 端点。`--mcp-server` 另外为独立启动的客户端开放工具服务。执行前须准备所选 CLI 的模型连接或登录配置。
 
-`test_multi_*` 默认 `BACKEND=langchain`，`mcp_multi_*` 默认 `BACKEND=codex`，两者均直接提交指定工作流，支持 `CFG / SIM / CWD / ARGS / MULTI_WORKFLOW`。通用 `make multi` 及工作流专用目标使用 `MULTI_*` 变量，详见 `make multi_help`。`multi_unit` 等目标只指定首个任务，后续仍可切换工作流；只有显式设置 `MULTI_WORKFLOW` 或 `allowed_workflows` 才限制目录。工作流目录、profile、界面导航和产物管理见 [Global Agent](13_global_agent.md)。
+`test_multi_*` 直接提交指定工作流，使用配置中的后端，默认为 OpenCode。可通过 `BACKEND` 覆盖，并使用 `CFG / SIM / CWD / ARGS / MULTI_WORKFLOW` 调整启动。通用 `make multi` 及工作流专用目标使用 `MULTI_*` 变量，详见 `make multi_help`。`multi_unit` 等目标只指定首个任务，后续仍可切换工作流；只有显式设置 `MULTI_WORKFLOW` 或 `allowed_workflows` 才限制目录。工作流目录、profile、界面导航和产物管理见 [Global Agent](13_global_agent.md)。
 
 ## 架构与职责
 

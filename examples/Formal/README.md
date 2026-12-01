@@ -34,7 +34,7 @@ docker run -it --rm --name ucagent-server \
 ```bash
 
 # 初始化并启动 MCP Server（以 Adder 为例）
-make mcp_Adder
+make -C ../.. formal_Adder ARGS="--mcp-server --export-cmd-api"
 # MCP Server 启动在 http://127.0.0.1:5000/mcp
 # 此终端会持续运行，保持不动
 ```
@@ -55,7 +55,7 @@ docker exec -it ucagent-server bash
 
 MCP Server 地址：`http://localhost:5000/mcp`，超时建议设置 300 秒以上。
 
-之后进入 `/workspace/UCAgent/examples/Formal/output` 目录，启动 Code Agent，输入如下提示词：
+之后进入 `/workspace/UCAgent/examples/Formal/output/workspace_Adder` 目录，启动 Code Agent，输入如下提示词：
 > 请通过工具 `RoleInfo` 获取你的角色信息和基本指导，然后完成任务。请使用工具 `ReadTextFile` 读取文件。你需要在当前工作目录进行文件操作，不要超出该目录。
 
 ### WebUI 界面
@@ -84,7 +84,7 @@ pip install -e ../../
 pip install -r requirements.txt
 
 # 3. 运行验证
-make mcp_Adder
+make -C ../.. formal_Adder ARGS="--mcp-server --export-cmd-api"
 
 # 3. 安装并配置 Code Agent
 # 其他步骤同上
@@ -163,14 +163,14 @@ output/unit_test/tests/
 
 ```bash
 # 初始化并验证
-make mcp_Adder
+make -C ../.. formal_Adder ARGS="--mcp-server --export-cmd-api"
 
 # 启动code agent
 
 # 输入初始提示词
 
 # 查看验证结果
-cat output/unit_tests/tests/avis.log
+cat output/workspace_Adder/formal_test/tests/avis.log
 ```
 
 **预期产物**：
@@ -182,15 +182,15 @@ cat output/unit_tests/tests/avis.log
 
 ```bash
 # 1. 准备设计文件
-mkdir -p rtls/MyDesign 
-cp /path/to/MyDesign.v rtls/MyDesign/                    # 准备rtl
-cp /path/to/MyDesignREADME.md rtls/MyDesign/README.md    # 准备规格说明文档
+mkdir -p MyDesign
+cp /path/to/MyDesign.v MyDesign/                    # 准备rtl
+cp /path/to/MyDesignREADME.md MyDesign/README.md    # 准备规格说明文档
 
 # 2. 运行验证
-make mcp_MyDesign
+make -C ../.. formal_MyDesign ARGS="--mcp-server --export-cmd-api"
 
 # 3. 查看生成的验证环境
-ls -la output/unit_tests/tests/
+ls -la output/workspace_MyDesign/formal_test/tests/
 ```
 
 ## ⚙️ 配置说明
