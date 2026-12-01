@@ -154,6 +154,7 @@ The ToDo tool is used to record plans and does not replace stage verification. S
 | --- | --- | --- | --- | --- |
 | --list-apps | | flag | No | List discoverable application IDs, kinds, and brief descriptions, then exit |
 | --list-plugins | | flag | No | List discoverable extension IDs, kinds (`application` or `plugin`), and brief descriptions, then exit |
+| --plugin-help | | id/path | | Show the application or plugin description and custom help, then exit |
 | --validate-plugin | | name/path (repeatable) | [] | Validate plugin manifest, compatibility, dependencies, commands, and resources then exit |
 | --emulate-config | | flag | No | Traverse configured stages and run their checks |
 | --version     |      | flag        |        | Prints the version and exits                                          |

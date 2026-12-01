@@ -207,7 +207,7 @@ def test_grouped_help_covers_public_options_and_hides_internal_transport():
         "MCP and HTTP services": {"mcp_server", "mcp_server_no_file_tools", "mcp_server_host", "mcp_server_port", "export_cmd_api"},
         "Master management and connections": {"as_master", "as_master_key", "as_master_password", "as_master_persist", "master", "client_id"},
         "Logs and recording": {"log", "log_file", "msg_file"},
-        "Checks and management": {"version", "check", "upgrade", "list_apps", "list_plugins", "validate_plugin", "emulate_config", "hook_message"},
+        "Checks and management": {"version", "check", "upgrade", "list_apps", "list_plugins", "plugin_help", "validate_plugin", "emulate_config", "hook_message"},
     }
     for title, names in expected.items():
         assert {action.dest for action in groups[title]._group_actions} == names

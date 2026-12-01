@@ -37,7 +37,8 @@ and fabricated evidence from being accepted.
 - `ucagent/core/plugins.py`: plugin declarations, discovery, validation and
   registries. The distribution entry-point group remains `ucagent.plugins`.
   A descriptor with a workflow is an application. A descriptor without
-  workflows is a plugin.
+  workflows is a plugin. Both can declare optional help and task-launch hooks
+  through `Plugin.launch_hooks`.
   Runtime command registration belongs to `runtime/control/commands.py`.
 - `ucagent/core/locales/zh.yaml`: generic Chinese framework prompts, hooks and
   default workflow selector. There are no framework Guide_Doc/template/Skill

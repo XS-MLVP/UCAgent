@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import ucagent
+from ucagent.core.plugins import Plugin, PluginError
 from ucagent.version import __version__
 from ucagent.util.config import discovery_overrides
 
@@ -152,6 +153,20 @@ def discovery_search_paths(args):
     return configured_plugin_search_paths(cfg)
 
 
+def plugin_help_text(plugin: Plugin) -> str:
+    """Evaluate the extension's optional help callback on demand."""
+    hook = plugin.launch_hooks.cli_help
+    if hook is None:
+        return ""
+    try:
+        text = hook()
+    except Exception as exc:
+        raise PluginError(f"Plugin {plugin.name!r} cli_help hook failed") from exc
+    if not isinstance(text, str):
+        raise PluginError(f"Plugin {plugin.name!r} cli_help must return a string")
+    return text.strip("\n")
+
+
 def run_management_commands(args):
     """Execute a task-free request and report whether startup is finished."""
     # --upgrade: run before workspace/dut validation, then exit
@@ -159,7 +174,7 @@ def run_management_commands(args):
         upgrade(args.upgrade)
         sys.exit(0)
 
-    if not (args.list_apps or args.list_plugins or args.validate_plugin):
+    if not (args.list_apps or args.list_plugins or args.plugin_help is not None or args.validate_plugin):
         return False
 
     if args.append_py_path:
@@ -182,6 +197,14 @@ def run_management_commands(args):
                 if len(description) > 80:
                     description = description[:77].rstrip() + "..."
                 print(f"{name}\t{plugin.kind}\t{description}")
+        return True
+
+    if args.plugin_help is not None:
+        plugin = load_plugin(args.plugin_help, search_paths=search_paths, check_dependencies=False).plugin
+        help_text = plugin_help_text(plugin)
+        print(f"{plugin.name} ({plugin.kind})\n{plugin.description}")
+        if help_text:
+            print(f"\n{help_text}")
         return True
 
     validated = load_plugins(args.validate_plugin, search_paths=search_paths)

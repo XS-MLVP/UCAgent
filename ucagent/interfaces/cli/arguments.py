@@ -6,7 +6,8 @@ import re
 import sys
 from typing import Any, Dict, List, Optional, Union
 
-from ucagent.interfaces.cli.actions import CheckAction, HookMessageAction, discovery_search_paths
+from ucagent.core.plugins import Plugin
+from ucagent.interfaces.cli.actions import CheckAction, HookMessageAction, discovery_search_paths, plugin_help_text
 from ucagent.version import __version__
 
 OverrideDict = Dict[str, Any]
@@ -102,7 +103,25 @@ def parse_reference_files(ref_args: List[str]) -> Dict[int, List[str]]:
     return ref_dict
 
 
-def build_argument_parser(prog="ucagent", *, discovery=False) -> argparse.ArgumentParser:
+class _TaskArgumentParser(argparse.ArgumentParser):
+    """Append an application's help text when argparse formats help."""
+
+    def __init__(self, *, application: Plugin | None = None, **kwargs):
+        """Bind the selected application to this task parser."""
+        super().__init__(**kwargs)
+        self.application = application
+
+    def format_help(self) -> str:
+        """Render framework options followed by the application's help, if any."""
+        help_text = super().format_help()
+        if self.application is not None:
+            custom_help = plugin_help_text(self.application)
+            if custom_help:
+                help_text += f"\n{custom_help}\n"
+        return help_text
+
+
+def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugin | None = None) -> argparse.ArgumentParser:
     """Build grouped help without reading arguments or constructing an Agent."""
     examples = ("Examples:\n"
                 "  %(prog)s workspace Adder --tui\n"
@@ -112,7 +131,8 @@ def build_argument_parser(prog="ucagent", *, discovery=False) -> argparse.Argume
                     "Subcommands: attach, prepare-workspace. Use --list-apps to list applications.\n\n"
                     + examples + "\n  %(prog)s unittest workspace Adder --workflow vibe"
                     "\n  %(prog)s --as-master\n  %(prog)s --list-apps")
-    parser = argparse.ArgumentParser(
+    parser = _TaskArgumentParser(
+        application=application,
         description="UCAgent - UnityChip Verification Agent",
         prog=prog,
         usage="%(prog)s [application | subcommand] [workspace] [dut] [options]" if prog == "ucagent"
@@ -202,6 +222,12 @@ def build_argument_parser(prog="ucagent", *, discovery=False) -> argparse.Argume
         action="store_true",
         default=False,
         help="List discoverable extensions with IDs, types and brief descriptions, then exit",
+    )
+
+    management.add_argument(
+        "--plugin-help",
+        metavar="ID_OR_PATH",
+        help="Show an application or plugin's description and custom help, then exit",
     )
 
     management.add_argument(
@@ -601,7 +627,9 @@ def build_argument_parser(prog="ucagent", *, discovery=False) -> argparse.Argume
              "workspace and dut positional args are not required when this flag is used."
     )
 
-    if not discovery:
+    if discovery:
+        parser.add_argument("-h", "--help", action="store_true", dest="_help_requested")
+    else:
         management.add_argument(
             "--version", action="version", version="UCAgent Version: " + __version__,
         )
@@ -678,7 +706,7 @@ def get_args(argv=None) -> argparse.Namespace:
             probe, _ = build_argument_parser(discovery=True).parse_known_args(remaining)
         except argparse.ArgumentError as error:
             parser.error(str(error))
-        if known or probe.dut is not None:
+        if known or probe.dut is not None or probe._help_requested:
             paths = discovery_search_paths(probe)
             discovered = known or candidate in available_plugin_names(paths)
             if discovered or probe.plugin:
@@ -694,7 +722,7 @@ def get_args(argv=None) -> argparse.Namespace:
                     parser.error(str(error))
                 if loaded is not None and loaded.plugin.kind == "application":
                     application = candidate
-                    parser = build_argument_parser(f"ucagent {application}")
+                    parser = build_argument_parser(f"ucagent {application}", application=loaded.plugin)
     task_arguments = remaining if application else arguments
     args = parser.parse_args(task_arguments)
     args.application = application

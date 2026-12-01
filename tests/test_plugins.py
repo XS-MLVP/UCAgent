@@ -11,6 +11,7 @@ from dataclasses import replace
 from unittest import mock
 
 import pytest
+from ucagent import PluginLaunchHooks
 from ucagent.runtime.host import RuntimeHost
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ucagent/applications/UnitTest/src"))
@@ -1159,6 +1160,178 @@ def test_cli_discovers_plugin_id_from_configured_collection(
     payload = json.loads(output[json_start:])
     assert payload[0]["name"] == "sample-plugin"
     assert payload[0]["kind"] == "plugin"
+    assert payload[0]["launch_hooks"] == []
+
+
+@pytest.fixture
+def launch_extensions(tmp_path, monkeypatch):
+    """Load both kinds from configured local projects and attach test callbacks."""
+    collection = tmp_path / "extensions"
+    workflow = _write_local_app(collection / "Application")
+    _write_local_plugin(collection / "Plugin")
+    config = tmp_path / "config.yaml"
+    config.write_text(f'plugin:\n  search_paths:\n    - "{collection}"\n')
+
+    def set_hooks(module, **callbacks):
+        """Set callbacks that the provider will return on its next load."""
+        provider = importlib.import_module(module + ".provider")
+        descriptor = provider.get_plugin()
+        monkeypatch.setattr(provider, "get_plugin", lambda: replace(
+            descriptor, launch_hooks=PluginLaunchHooks(**callbacks),
+        ))
+
+    for name in ("sample-app", "sample-plugin"):
+        load_plugin(name, search_paths=[collection], check_dependencies=False)
+    return config, workflow, set_hooks
+
+
+def test_extension_help_runs_only_on_request(launch_extensions, capsys):
+    """Help callbacks run only for their selected extension and on demand."""
+    config, _, set_hooks = launch_extensions
+    app_help = mock.Mock(return_value="Application help with a literal 100% value.")
+    plugin_help = mock.Mock(return_value="Plugin-specific help.")
+    startup = mock.Mock()
+    set_hooks("sample_app", cli_help=app_help, before_launch=startup)
+    set_hooks("sample_plugin", cli_help=plugin_help, before_launch=startup)
+
+    run(["--config", str(config), "--list-plugins"])
+    app_help.assert_not_called()
+    plugin_help.assert_not_called()
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit) as exc:
+        run(["sample-app", "--config", str(config), "--help"])
+    assert exc.value.code == 0
+    output = capsys.readouterr().out
+    assert "usage: ucagent sample-app" in output
+    assert "Application help with a literal 100% value." in output
+    app_help.assert_called_once_with()
+    plugin_help.assert_not_called()
+
+    assert run(["--config", str(config), "--plugin-help", "sample-plugin"]) is True
+    assert "sample-plugin (plugin)\nTemporary plugin.\n\nPlugin-specific help." in capsys.readouterr().out
+    plugin_help.assert_called_once_with()
+    startup.assert_not_called()
+
+
+@pytest.mark.parametrize("exit_code", [None, 0, 7])
+def test_launch_hook_receives_resolved_config_and_controls_startup(
+    launch_extensions, tmp_path, monkeypatch, exit_code,
+):
+    """Check merged values, activation order, and the CLI's exit contract."""
+    from ucagent.launcher.entry import main
+
+    config, workflow, set_hooks = launch_extensions
+    workflow.write_text(
+        'stage: []\nprobe:\n  mode: workflow\n  label: "$(UCAGENT_TEST_HOOK_LABEL: default)"\n'
+        '  location: "{WORKSPACE}/{OUT}"\n'
+    )
+    config.write_text(config.read_text() + "probe:\n  mode: config\n")
+    workspace = tmp_path / "workspace"
+    (workspace / "Adder").mkdir(parents=True)
+    (workspace / ".ucagent").mkdir()
+    (workspace / ".ucagent/setting.yaml").write_text("probe:\n  mode: workspace\n")
+    monkeypatch.setenv("UCAGENT_TEST_HOOK_LABEL", "from-env")
+    observed = []
+
+    def inspect(context):
+        """Check the resolved launch context supplied to the plugin."""
+        observed.append("plugin")
+        assert context.workspace == workspace.resolve()
+        assert context.dut_name == "Adder"
+        assert context.plugin_root.name == "sample_plugin"
+        assert context.workflow == "sample-app:analyze"
+        assert context.cfg.get_value("probe.mode") == "override"
+        assert context.cfg.get_value("probe.label") == "from-env"
+        assert context.cfg.get_value("probe.location") == str(workspace.resolve() / "reports")
+
+    def start(context):
+        """Determine whether the application takes over this launch."""
+        observed.append("application")
+        assert context.plugin_root == workflow.parent.resolve()
+        assert context.output_dir == "reports"
+        return exit_code
+
+    help_hook = mock.Mock()
+    set_hooks("sample_plugin", before_launch=inspect)
+    set_hooks("sample_app", before_launch=start, cli_help=help_hook)
+    argv = [
+        "sample-app", str(workspace), "Adder", "--config", str(config), "--plugin", "sample-plugin",
+        "--backend", "blank", "--output", "reports", "--override", "probe.mode=override",
+    ]
+    with mock.patch("ucagent.core.agent.execution.VerifyAgent", side_effect=RuntimeError("Agent reached")) as factory:
+        if exit_code is None:
+            with pytest.raises(RuntimeError, match="Agent reached"):
+                run(argv)
+            factory.assert_called_once()
+        else:
+            monkeypatch.setattr(sys, "argv", ["ucagent", *argv])
+            with pytest.raises(SystemExit) as exc:
+                main()
+            assert exc.value.code == exit_code
+            factory.assert_not_called()
+    assert observed == ["plugin", "application"]
+    help_hook.assert_not_called()
+
+
+@pytest.mark.parametrize("outcome, managed", [(0, False), (True, False), (RuntimeError("hook exception"), False), (0, True)])
+def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, outcome, managed):
+    """A stopped or failed launch releases its workspace and skips later hooks."""
+    from ucagent.launcher.launch import run_application
+    from ucagent.launcher.plan import LaunchRequest
+
+    config, _, set_hooks = launch_extensions
+    workspaces = []
+
+    def hook(context):
+        """Confirm the temporary workspace exists before stopping startup."""
+        assert (context.workspace / "Adder").is_dir()
+        workspaces.append(context.workspace)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    application_hook = mock.Mock()
+    set_hooks("sample_plugin", before_launch=hook)
+    set_hooks("sample_app", before_launch=application_hook)
+    overrides = {"backend.key_name": "blank"}
+    if managed:
+        overrides.update({"runtime_options.agent_mode": "multi", "agent_run.role": "super",
+                          "agent_run.id": "verify", "agent_run.result_path": str(tmp_path / "result.json")})
+    request = LaunchRequest(
+        task_options={"workspace": None, "dut_name": "Adder", "config_file": str(config),
+                      "cfg_override": overrides},
+        application="sample-app", plugin_selectors=("sample-plugin",),
+        temporary_prefix="ucagent-hook-test-", create_dut=True,
+    )
+    if managed:
+        with pytest.raises(PluginError, match="must return None for a managed Super run"):
+            run_application(request)
+        assert not (tmp_path / "result.json").exists()
+    elif outcome is True:
+        with pytest.raises(PluginError, match="must return None or an exit code"):
+            run_application(request)
+    elif isinstance(outcome, Exception):
+        with pytest.raises(PluginError, match="sample-plugin.*before_launch hook failed") as exc:
+            run_application(request)
+        assert exc.value.__cause__ is outcome
+    else:
+        assert run_application(request) == outcome
+    assert len(workspaces) == 1
+    assert not workspaces[0].exists()
+    application_hook.assert_not_called()
+
+
+def test_config_emulation_skips_launch_hook(launch_extensions):
+    """Config emulation reaches the normal Agent checks with launch hooks idle."""
+    config, _, set_hooks = launch_extensions
+    startup = mock.Mock()
+    set_hooks("sample_app", before_launch=startup)
+    with mock.patch("ucagent.core.agent.execution.VerifyAgent", side_effect=RuntimeError("Agent reached")) as factory:
+        with pytest.raises(RuntimeError, match="Agent reached"):
+            run(["--config", str(config), "--workflow", "sample-app:analyze", "--emulate-config", "--backend", "blank"])
+    assert [item.plugin.name for item in factory.call_args.kwargs["plugins"]] == ["sample-app"]
+    startup.assert_not_called()
 
 
 def test_plugin_discovery_uses_only_search_path_overrides() -> None:

@@ -21,6 +21,8 @@ from ucagent import (
     Plugin,
     PluginContext,
     PluginError,
+    PluginLaunchContext,
+    PluginLaunchHooks,
     PluginWorkflow,
     PreparationOptions,
     UCTool,
@@ -43,7 +45,8 @@ def test_root_exports_stable_extension_contract():
     assert issubclass(ManagerTool, UCTool)
     assert all(callable(value) for value in (
         Argument, BaseReadWrite, BatchTask, CommandRequirement, CommandSpec, Config,
-        Plugin, PluginContext, PluginError, PluginWorkflow, PreparationOptions,
+        Plugin, PluginContext, PluginError, PluginLaunchContext, PluginLaunchHooks,
+        PluginWorkflow, PreparationOptions,
         WorkspacePreparation, load_runtime_config, to_mcp_tool,
     ))
 
@@ -65,6 +68,7 @@ def test_root_api_contains_only_declared_extension_types_and_metadata():
         "BatchTask", "Checker", "CommandRequirement", "CommandSpec", "Config",
         "EmptyArgs", "ManagerTool", "OperationCancelled", "OperationFailure",
         "PLUGIN_API_VERSION", "Plugin", "PluginContext", "PluginError", "PluginWorkflow",
+        "PluginLaunchContext", "PluginLaunchHooks",
         "PreparationOptions", "UCTool", "WorkspacePreparation", "load_runtime_config", "to_mcp_tool",
         "__version__", "__author__", "__email__", "__description__", "banner", "SOURCE_TREE_RUNTIME",
     }
@@ -122,7 +126,7 @@ def test_public_basic_extensions_do_not_load_application_or_model_providers():
     """Plugin declarations and ordinary tools are usable without launch/model stacks."""
     subprocess.run([sys.executable, "-c", """
 import sys
-from ucagent import Checker, UCTool, Plugin, PluginWorkflow, Config, ManagerTool
+from ucagent import Checker, UCTool, Plugin, PluginLaunchContext, PluginLaunchHooks, PluginWorkflow, Config, ManagerTool
 assert issubclass(ManagerTool, UCTool)
 for name in sys.modules:
     assert not name.startswith(('ucagent.launcher', 'ucagent.interfaces', 'langchain_openai', 'torch', 'transformers')), name

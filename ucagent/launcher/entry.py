@@ -6,6 +6,7 @@ from ucagent.launcher.plan import LaunchRequest
 import os
 import sys
 import traceback
+from typing import Any
 
 from ucagent.interfaces.cli.actions import run_management_commands
 from ucagent.interfaces.cli.arguments import get_args
@@ -19,8 +20,8 @@ def info(*k, **w):
     print(*k, **w)
 
 
-def run(argv=None) -> bool | None:
-    """Dispatch the CLI and report whether a management command wrote the response."""
+def run(argv=None) -> bool | int | dict[str, Any] | None:
+    """Dispatch management requests and task launches."""
     args = get_args(argv)
     subcommand = getattr(args, "subcommand", None)
     if subcommand == "attach":
@@ -68,8 +69,11 @@ def run(argv=None) -> bool | None:
 def main() -> None:
     """Main entry point with exception handling."""
     try:
-        if run() is True:
+        result = run()
+        if result is True:
             return
+        if type(result) is int:
+            sys.exit(result)
     except ApplicationWorkspaceArchiveError as e:
         info(f"Workspace archive error: {e}")
         sys.exit(1)

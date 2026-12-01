@@ -4,8 +4,10 @@ from contextlib import ExitStack
 import os
 import sys
 import shlex
+from pathlib import Path
 
 from ucagent.core.multi_agent.global_agent.result import write_workflow_run_result
+from ucagent.core.plugins import PluginError, PluginLaunchContext
 from ucagent.launcher.preparation import prepare_launch
 from ucagent.launcher.plan import LaunchRequest
 from ucagent.launcher.global_agent import configure_agent_sessions
@@ -13,19 +15,45 @@ from ucagent.launcher.global_agent import configure_agent_sessions
 
 def run_application(request: LaunchRequest):
     """Prepare one task and retain startup cleanup until its host accepts ownership."""
-    from ucagent.core.agent.execution import VerifyAgent
-    from ucagent.runtime.host import RuntimeHost
-    from ucagent.interfaces.terminal.console import Console
-    from ucagent.runtime.session import RuntimeSession
-    from ucagent.interfaces.terminal.presentation import format_result, format_operation
-    from ucagent.interfaces.server.api_cmd.server import ControlApiServer
-    from ucagent.interfaces.terminal.tui import enter_tui
-
     with ExitStack() as workspace_cleanup:
         prepared, plan, agent_options = prepare_launch(request, cleanup=workspace_cleanup)
-        if prepared.cfg.get_value("runtime_options.workflow_handoff_enabled", False) and not request.emulate_config:
-            from ucagent.launcher.workflow_handoff import run_workflow_application
-            return run_workflow_application(request, prepared, plan, agent_options)
+        if not request.emulate_config:
+            for loaded in prepared.plugins:
+                plugin = loaded.plugin
+                hook = plugin.launch_hooks.before_launch
+                if hook is None:
+                    continue
+                context = PluginLaunchContext(
+                    cfg=prepared.cfg, workspace=Path(prepared.workspace),
+                    dut_name=prepared.dut_name, output_dir=prepared.output,
+                    workflow=prepared.plugin_workflow, plugin_root=plugin.root,
+                )
+                try:
+                    exit_code = hook(context)
+                except Exception as exc:
+                    raise PluginError(f"Plugin {plugin.name!r} before_launch hook failed") from exc
+                if exit_code is None:
+                    continue
+                if type(exit_code) is not int or not 0 <= exit_code <= 255:
+                    raise PluginError(
+                        f"Plugin {plugin.name!r} before_launch must return None or an exit code from 0 to 255"
+                    )
+                # A managed Super must produce the workflow result through the runtime stage gates.
+                if prepared.cfg.get_value("agent_run.result_path", None):
+                    raise PluginError(f"Plugin {plugin.name!r} before_launch must return None for a managed Super run")
+                return exit_code
+            if prepared.cfg.get_value("runtime_options.workflow_handoff_enabled", False):
+                from ucagent.launcher.workflow_handoff import run_workflow_application
+                return run_workflow_application(request, prepared, plan, agent_options)
+
+        from ucagent.core.agent.execution import VerifyAgent
+        from ucagent.runtime.host import RuntimeHost
+        from ucagent.interfaces.terminal.console import Console
+        from ucagent.runtime.session import RuntimeSession
+        from ucagent.interfaces.terminal.presentation import format_result, format_operation
+        from ucagent.interfaces.server.api_cmd.server import ControlApiServer
+        from ucagent.interfaces.terminal.tui import enter_tui
+
         agent = VerifyAgent(**agent_options)
         # The workspace is released last, after backend and file-policy cleanup.
         acquired = workspace_cleanup.pop_all()
