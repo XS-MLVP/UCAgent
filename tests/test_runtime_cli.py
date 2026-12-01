@@ -151,7 +151,7 @@ def test_real_cli_headless_http_review_complete_exit(tmp_path):
                 process.wait(timeout=5)
 
 
-def test_real_cli_tui_returns_to_console_and_quits(tmp_path):
+def test_real_cli_tui_returns_to_console_and_quits(tmp_path, wait_for_pty_exit):
     """The default --tui entrypoint detaches into Console and closes through typed quit."""
     import pty
     import select
@@ -167,13 +167,12 @@ def test_real_cli_tui_returns_to_console_and_quits(tmp_path):
             if select.select([master], [], [], 0.1)[0]:
                 received.extend(os.read(master, 65536))
         os.write(master, b"\x11")
-        while b"\x1b[?1049l" not in received:
+        while b"(UnityChip) " not in received.partition(b"\x1b[?1049l")[2]:
             assert time.monotonic() < deadline, received.decode(errors="replace")[-4000:]
             if select.select([master], [], [], 0.1)[0]:
                 received.extend(os.read(master, 65536))
         os.write(master, b"quit\n")
-        process.wait(timeout=10)
-        assert process.returncode == 0, received.decode(errors="replace")[-4000:]
+        wait_for_pty_exit(process, master, received)
     finally:
         if process.poll() is None:
             process.terminate()
@@ -199,7 +198,7 @@ def test_real_cli_initial_single_round_is_not_followed_by_another_model_run(tmp_
     assert (tmp_path / "round-count").read_text() == "1"
 
 
-def test_real_cli_tui_streaming_loop_starts_with_output_capture(tmp_path):
+def test_real_cli_tui_streaming_loop_starts_with_output_capture(tmp_path, wait_for_pty_exit):
     """Use make test_Adder's streaming/human/TUI/loop combination with a local backend."""
     import pty
     import select
@@ -221,10 +220,10 @@ def test_real_cli_tui_streaming_loop_starts_with_output_capture(tmp_path):
     os.close(slave)
     received = bytearray()
 
-    def read_until(marker):
+    def read_until(marker, *, start=0):
         """Drain the real terminal to a bounded visible milestone."""
         deadline = time.monotonic() + 20
-        while marker not in received:
+        while received.find(marker, start) < 0:
             assert process.poll() is None and time.monotonic() < deadline, received.decode(errors="replace")[-6000:]
             if select.select([master], [], [], 0.1)[0]:
                 received.extend(os.read(master, 65536))
@@ -238,11 +237,12 @@ def test_real_cli_tui_streaming_loop_starts_with_output_capture(tmp_path):
                 received.extend(os.read(master, 65536))
         assert b"\x1b[?1049h" in received
         os.write(master, b"\x11")
-        read_until(b"\x1b[?1049l")
+        alt_screen_exit = b"\x1b[?1049l"
+        read_until(alt_screen_exit)
         read_until(b"FIRST_TUI_OUTPUT")
+        read_until(b"(UnityChip) ", start=received.index(alt_screen_exit))
         os.write(master, b"quit\n")
-        process.wait(timeout=10)
-        assert process.returncode == 0, received.decode(errors="replace")[-6000:]
+        wait_for_pty_exit(process, master, received)
     finally:
         if process.poll() is None:
             process.terminate()

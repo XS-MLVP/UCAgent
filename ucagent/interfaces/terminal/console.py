@@ -7,9 +7,12 @@ import os
 import select
 import shlex
 import sys
+from time import monotonic
 from uuid import uuid4
 
-from rich.cells import cell_len
+from rich.cells import cell_len, chop_cells, set_cell_size
+from rich.spinner import Spinner
+from rich.text import Text
 
 from ucagent.runtime.control.commands import CommandResult, completion_base
 from ucagent.runtime.control.controller import ControlError
@@ -67,25 +70,35 @@ class Console:
             self.output.write(text)
             self.output.flush()
 
-    def _render_input(self, text, cursor):
-        """Redraw an editable line after output while preserving the logical cursor."""
-        self.output.write("\r\x1b[K" + self.prompt + text)
-        remaining = cell_len(text[cursor:])
+    def _render_input(self, prompt, text, cursor, columns):
+        """Keep the editable input on one terminal row and preserve its cursor."""
+        available = max(1, columns - cell_len(prompt) - 1)
+        before = text[:cursor]
+        if cell_len(before) > available:
+            before = chop_cells(before, available)[-1]
+            if cell_len(before) > available:
+                before = set_cell_size(before, available)
+        after = Text(text[cursor:])
+        after.truncate(max(0, available - cell_len(before)), overflow="crop")
+        self.output.write("\r\x1b[K" + prompt + before + after.plain)
+        remaining = after.cell_len
         if remaining:
             self.output.write(f"\x1b[{remaining}D")
         self.output.flush()
 
-    def _flush_output(self, pending="", cursor=None):
+    def _flush_output(self, *, clear_input=None):
         """Display streamed output and operation results between input keystrokes."""
         text = self.frontend.drain_output() + self.frontend.completed_output()
-        if text:
-            self.frontend.record_console_output(text)
-            if self.input.isatty():
-                self.output.write("\r\x1b[K" + text + ("" if text.endswith("\n") else "\n"))
-                self._render_input(pending, len(pending) if cursor is None else cursor)
-            else:
-                self.output.write(text)
-                self.output.flush()
+        if not text:
+            return False
+        self.frontend.record_console_output(text)
+        if clear_input is not None:
+            clear_input()
+            if not text.endswith("\n"):
+                text += "\n"
+        self.output.write(text)
+        self.output.flush()
+        return True
 
     def _readline(self, prompt=""):
         """Display readiness after configuring input, then read with editing and streaming."""
@@ -106,23 +119,81 @@ class Console:
         import termios
         import tty
 
+        spinner = None
+        if prompt == self.frontend.prompt and self.output.isatty():
+            spinner = Spinner("dots")
+            try:
+                spinner.frames[0].encode(self.output.encoding or "utf-8")
+            except UnicodeEncodeError:
+                spinner = Spinner("line")
+
+        try:
+            size = os.get_terminal_size(fd)
+            columns, rows = size.columns or 80, size.lines or 24
+        except OSError:
+            columns, rows = 80, 24
+        # Reserve a cell to prevent terminal auto-wrap while editing.
+        prompt_width = max(0, columns - 2)
+        if cell_len(prompt) > prompt_width:
+            prompt = set_cell_size(prompt, prompt_width)
+
+        def running_status():
+            if spinner is None or not (commands := self.frontend.get_running_commands()):
+                return ()
+            frame = spinner.render(monotonic()).plain
+            capacity = max(1, rows - 2)
+            if len(commands) > capacity:
+                remaining = len(commands) - capacity + 1
+                commands = [*commands[:capacity - 1], f"+{remaining} more running commands"]
+            status = []
+            for command in commands:
+                label = "".join(char if char.isprintable() else " " for char in command)
+                row = Text(f"{frame} {label}")
+                row.truncate(max(1, columns - 1), overflow="crop")
+                status.append(row.plain)
+            return tuple(status)
+
+        def clear_input():
+            self.output.write("\r\x1b[K")
+            if displayed_status:
+                self.output.write("\x1b[1A\x1b[K" * len(displayed_status))
+
+        def show_status():
+            if displayed_status:
+                self.output.write("\n".join(displayed_status) + "\n")
+
         saved = termios.tcgetattr(fd)
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         text, draft, cursor = "", "", 0
+        displayed_status = ()
         history_index = history_length = len(self.frontend.history)
         try:
             tty.setcbreak(fd, termios.TCSANOW)
             # A visible prompt promises that control keys will reach our reader.
+            displayed_status = running_status()
+            show_status()
             self.output.write(prompt)
             self.output.flush()
             while self.host.snapshot()["instance"] in {"ready", "closing"}:
-                self._flush_output(text, cursor)
-                if not select.select([fd], [], [], 0.1)[0]:
+                had_output = self._flush_output(clear_input=clear_input)
+                status = running_status()
+                if had_output or status != displayed_status:
+                    if not had_output:
+                        clear_input()
+                    displayed_status = status
+                    show_status()
+                    self._render_input(prompt, text, cursor, columns)
+                poll_interval = spinner.interval / 1000 if displayed_status else 0.1
+                if not select.select([fd], [], [], poll_interval)[0]:
                     continue
                 value = os.read(fd, 1)
                 if not value or (value == b"\x04" and not text):
                     return ""
                 if value in (b"\r", b"\n"):
+                    if displayed_status or cell_len(prompt + text) >= columns:
+                        clear_input()
+                        displayed_status = ()
+                        self.output.write(prompt + text)
                     self.output.write("\n")
                     return text + "\n"
                 if value in (b"\x7f", b"\x08"):
@@ -154,7 +225,9 @@ class Console:
                         if len(matches) == 1:
                             replacement = base + (shlex.quote(matches[0]) if base else matches[0])
                         else:
-                            self.output.write("\r\x1b[K" + "  ".join(matches) + "\n")
+                            clear_input()
+                            self.output.write("  ".join(matches) + "\n")
+                            show_status()
                             replacement = base + (shlex.quote(common) if base else common)
                         text, cursor = replacement + text[cursor:], len(replacement)
                 elif value == b"\x1b":
@@ -184,10 +257,16 @@ class Console:
                 elif value >= b" " and value != b"\x7f":
                     decoded = decoder.decode(value)
                     text, cursor = text[:cursor] + decoded + text[cursor:], cursor + len(decoded)
-                self._render_input(text, cursor)
+                self._render_input(prompt, text, cursor, columns)
             return ""
         finally:
-            termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+            try:
+                if displayed_status:
+                    clear_input()
+                    self.output.flush()
+            finally:
+                # Cbreak only changes input settings, so restoration can be immediate.
+                termios.tcsetattr(fd, termios.TCSANOW, saved)
 
     def run(self):
         """Read a TTY or pipe until EOF or host shutdown; UI never installs process signals."""
