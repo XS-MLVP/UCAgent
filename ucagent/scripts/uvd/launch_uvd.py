@@ -11,10 +11,12 @@ import time
 
 # Direct execution must import the exact package containing this installed script.
 if __package__ in {None, ""}:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+    script_package = Path(__file__).resolve().parents[2]
+    sys.path.insert(0, str(script_package.parent))
+    sys.path.insert(0, str(script_package / "applications" / "UnitTest" / "src"))
 
 # _parse_hier produced the names in the metadata; UsdbReader would also run the slow dap query.
-from ucagent.plugins.UnitTest.src.unit_test.waveform_formats.read_usdb import UsdbRuntimeError, _find_tool, _parse_hier, _run_tool
+from unit_test.waveform_formats.read_usdb import UsdbRuntimeError, _find_tool, _parse_hier, _run_tool
 from ucagent.util.waveform_viewer import load_waveform_metadata, resolve_workspace_path
 
 
