@@ -10,7 +10,7 @@ Startup does not require binding a DUT or workflow. Once the interface opens, yo
 
 - "Verify Adder under examples/Adder using the unittest workflow."
 - "Run the formal workflow on the same Adder."
-- "Next, verify ALU under examples/ALU using unittest." (The source directory must exist.)
+- "Next, verify ALU754 under examples/ALU754 using unittest." (The source directory must exist.)
 
 Global queries workflows and DUT sources, asking for clarification when several directories contain the same DUT name. Each task prepares an independent workspace before starting Super; the original DUT source remains unchanged. Super runs in the background while Global continues accepting tasks and status questions. Results return automatically, and you can keep entering instructions afterward.
 
@@ -42,7 +42,7 @@ global_agent:
 ```
 
 - Startup discovers installed plugins, repository plugins, and plugins in `plugin.search_paths`. `--plugin` / `plugin_selectors` can explicitly select sources and resolve name conflicts. Catalog discovery imports plugin declarations without activating business tools or stages; configure only trusted plugin paths. One plugin's loading failure does not prevent using others.
-- An empty `allowed_workflows` allows all discovered workflows; a nonempty list explicitly restricts them to the listed `plugin:workflow` values. The catalog lists purposes, inputs, outputs, preparation parameters, and reasons for unavailability. Installed distributions bundle only UnitTest; plugins such as Formal must be installed or available in configured search paths. Restart Global after adding plugins to discover them.
+- An empty `allowed_workflows` allows all discovered workflows; a nonempty list explicitly restricts them to the listed `plugin:workflow` values. The catalog lists purposes, inputs, outputs, preparation parameters, and reasons for unavailability. The UCAgent wheel bundles UnitTest and ToffeeUT; plugins such as Formal must be installed or available in configured search paths. Restart Global after adding plugins to discover them.
 - A profile with `backend: null` inherits Global's backend. A Sub role can select its own backend and otherwise inherits Super's.
 - Operators define `launch_profiles`. Global selects a profile name rather than supplying arbitrary shell commands, argv, or configuration overrides. Catalog queries do not return secret profile values.
 - Child configuration precedence is `target_configs[workflow]`, the profile's `config_ref`, then Global's launch configuration. CLI task overrides, output directory, and explicit Skill switches pass to children. The framework fixes launch mode and process identity.

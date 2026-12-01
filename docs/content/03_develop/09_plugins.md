@@ -14,7 +14,7 @@ UCAgent 按扩展提供的能力区分两种项目。
 `ucagent/applications/RTL2Spec/` 提供文档生成应用，`ucagent/applications/DesignWithPPA/` 展示自定义
 Tool、Checker、模板、Skill 与工作流的组合。
 
-应用可以用 `Plugin(default_workflow="review", ...)` 指定默认工作流，值必须是该应用在 `workflows` 中声明的工作流名。启动应用和 `prepare-workspace --app` 优先使用显式 `--workflow`，其次使用声明的默认工作流，再依次选择与应用 ID 同名的工作流和首个声明的工作流。`--validate-plugin` 的 `default_workflow` 字段显示实际生效的默认工作流名。
+应用可以用 `Plugin(default_workflow="review", ...)` 指定默认工作流，值必须是该应用在 `workflows` 中声明的工作流名。启动应用和 `prepare-workspace --app` 优先使用显式 `--workflow`，其次使用声明的默认工作流，再依次选择与应用 ID 同名的工作流和首个声明的工作流。运行 `prepare-workspace` 时，所选工作流须声明 `PluginWorkflow.prepare_workspace`。`--validate-plugin` 的 `default_workflow` 字段显示实际生效的默认工作流名。
 
 ## Python 导入与公共接口
 

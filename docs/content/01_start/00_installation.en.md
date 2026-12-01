@@ -39,7 +39,9 @@ python -m pip install git+https://github.com/XS-MLVP/UCAgent@main
 
 This installs only the UCAgent program package. The source code is not retained locally, there is no Makefile, and `make` commands cannot be used. You must launch it directly using the native `ucagent` command-line arguments.
 
-Both methods install the Toffee 2 runtime dependencies for UnitTest and ToffeeUT. When upgrading from Toffee 1, use a fresh virtual environment. The `pytoffee` and `uc-toffee` distributions share the `toffee` import name.
+Both methods install the Toffee 2 dependencies declared by UCAgent. ToffeeUT also needs `toffee.project.check_project` and `toffee.project.init_project` to check and initialize projects. These functions are unavailable in `uc-toffee 2.3.0`. Before running ToffeeUT, verify the Toffee installation in the active interpreter using the application's [installation instructions](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/development.md#安装边界).
+
+When upgrading from Toffee 1, use a fresh virtual environment. The `pytoffee` and `uc-toffee` distributions share the `toffee` import name.
 
 ## Installation Test
 

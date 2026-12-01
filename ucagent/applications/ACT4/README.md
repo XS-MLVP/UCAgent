@@ -1,5 +1,5 @@
 
-# UCAgent ACT4 插件
+# UCAgent ACT4 应用
 
 为 RISC-V ACT4 测试资产提供三个独立工作流。选择其中一个即可，无需依次运行。
 
@@ -27,7 +27,7 @@ ucagent --validate-plugin act4-privileged-suite
 
 已有兼容 UCAgent 时可跳过核心安装。开发时可用 `python3 -m pip install -e ./ucagent/applications/ACT4`，
 也可直接通过 `--plugin /absolute/path/to/UCAgent/ucagent/applications/ACT4` 加载源码。
-模型配置见 [UCAgent 使用说明](../../README.zh.md)。若源码运行显示 `0.9.1+source.code`，
+模型配置见 [UCAgent 使用说明](../../../README.zh.md)。若源码运行显示 `0.9.1+source.code`，
 先安装核心生成版本元数据，不要降低插件要求；详情见 [开发说明](docs/development.md#源码与安装态)。
 
 插件注册不会下载编译器或参考模型，也不会因尚未安装 Bash/Git/Curl/Make 阻止进入环境准备阶段。
@@ -47,5 +47,5 @@ ucagent --validate-plugin act4-privileged-suite
 成功安装的软件通过实际版本探测复用；临时目录被清理或工具被替换时需重新准备，不能沿用旧结论。
 
 规范与产物契约位于 [运行指南目录](src/act4_privileged_suite/Guide_Doc/)，测试与打包见
-[开发说明](docs/development.md)。本插件沿用仓库根目录的 [许可证](../../LICENSE)、
-[贡献流程](../../CONTRIBUTING.md)和[漏洞报告渠道](../../SECURITY.md)。
+[开发说明](docs/development.md)。本插件沿用仓库根目录的 [许可证](../../../LICENSE)、
+[贡献流程](../../../CONTRIBUTING.md)和[漏洞报告渠道](../../../SECURITY.md)。

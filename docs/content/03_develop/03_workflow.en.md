@@ -89,7 +89,7 @@ Configuration is loaded in the following order, with later layers overriding ear
 5. File specified by `--config` (defaults to `config.yaml` if not specified)
 6. CLI arguments and `--override`
 
-When selecting a plugin workflow, its configuration baseline is inserted after the language default configuration and before the workspace configuration; see [Plugin Development and Release](09_plugins.md). The project configuration search scope includes the current startup directory, `~/.ucagent/`, `ucagent/application/presets/<lang>/`, and the repository root; relative `--config` paths are not default relative to the workspace.
+When selecting a plugin workflow, its configuration baseline is inserted after the language default configuration and before the workspace configuration; see [Plugin Development and Release](09_plugins.md). The project configuration search scope includes the current startup directory, `~/.ucagent/`, `ucagent/launcher/presets/<lang>/`, and the repository root; relative `--config` paths are not default relative to the workspace.
 
 List fields (especially `stage`, `checker`, `reference_files`) are replaced as a whole, not merged item by item by project name. When modifying default stages, copy the complete list and edit.
 
@@ -173,7 +173,7 @@ When adding a new stage, provide the task, reference document, output, and Check
 
 ## 8. Runtime Snapshot
 
-After configuration parsing, UCAgent writes `.ucagent/runtime_config.json` to the workspace. It contains only parsed, non-sensitive fields, such as `DUT`, `OUT`, `runtime_options`, `current_test_report`, and `ucagent_python_path`. Skill scripts should read this snapshot; do not guess the source code path from the script location or re-interpret environment variables. The `ucagent_python_path` in the snapshot must be an absolute path containing the current `ucagent/__init__.py`.
+After configuration parsing, UCAgent writes `.ucagent/runtime_config.json` to the workspace with resolved, non-sensitive fields such as `DUT`, `OUT`, `runtime_options`, and `ucagent_python_path`. Workflows that declare `tools.RunTestCases.test_dir` also publish `test_output_dir` and `current_test_report`, the shared pointer to the latest test report. Skill scripts read resolved settings and import paths from this snapshot. `ucagent_python_path` is the absolute import root containing the running package's `ucagent/__init__.py`.
 
 The workspace `.ucagent/` directory and all its contents are read-only to the Agent/LLM. The shared system prompt prohibits creating, editing, deleting, moving, or changing permissions on these files through file tools, backend-native tools, shell commands, or scripts. Custom system prompts retain this rule. Built-in file tools reject writes, and the generated opencode configuration also denies native edits to this directory; reads remain available. UCAgent and public workflow tools can still maintain snapshots, progress, and evidence. When the runtime environment blocks work, the model should report the diagnostic and required operator action. The operator repairs configuration or the environment and restarts UCAgent; the model must not edit runtime state or framework/plugin source to repair the environment. Running processes do not automatically reload configuration, system prompts, or backend permissions.
 

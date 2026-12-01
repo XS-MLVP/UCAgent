@@ -141,7 +141,7 @@ export ANTHROPIC_MODEL="$OPENAI_MODEL"
 make swarm_master UCAGENT_MASTER_SOURCE=/path/to/UCAgent
 ```
 
-此目录会以 `/UCAgent` 挂载到 Master 容器，并通过 `python3 /UCAgent/ucagent/cli.py`
+此目录会以 `/UCAgent` 挂载到 Master 容器，并通过 `python3 /UCAgent/ucagent/__main__.py`
 启动。Master service 被固定到 manager，因此该路径必须在 manager 上存在；它
 不会自动复制到 worker。镜像还必须包含与当前源码兼容的 Python 依赖；旧镜像
 挂载新源码可能因缺失模块而反复重启。使用已发布镜像时不要设置这个变量。

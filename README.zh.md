@@ -277,8 +277,8 @@ Makefile 提供文档相关辅助目标（MkDocs + Material）：
 | `make docs-help`    | 显示文档相关目标帮助                         | 查看可用命令         |
 | `make docs-install` | 从 `docs/requirements-docs.txt` 安装构建依赖 | 首次使用或依赖更新时 |
 | `make docs-serve`   | 本地预览（默认 127.0.0.1:8030）              | 开发和预览文档时     |
-| `make docs-build`   | 构建静态站点到 `docs/site`                   | 本地生成生产版本     |
-| `make docs-clean`   | 删除 `docs/site` 目录                        | 清理构建产物时       |
+| `make docs-build`   | 构建静态站点到 `site`                   | 本地生成生产版本     |
+| `make docs-clean`   | 删除 `site` 目录                        | 清理构建产物时       |
 
 ### 使用流程
 
@@ -298,8 +298,8 @@ make docs-serve      # 启动本地服务器，访问 http://127.0.0.1:8030 查�
 **本地生成和查看（构建生产版本）：**
 
 ```bash
-make docs-build      # 生成静态网站到 docs/site 目录
-# 在本地浏览器中打开 docs/site/index.html 查看
+make docs-build      # 生成静态网站到 site 目录
+# 在本地浏览器中打开 site/index.html 查看
 make docs-clean      # 清理构建产物（可选）
 ```
 
@@ -315,18 +315,18 @@ make docs-serve      # 在浏览器中访问 http://127.0.0.1:8030
 # 按 Ctrl+C 停止服务
 
 # 3. 本地生成：构建生产版本
-make docs-build      # 生成 docs/site 目录
-# 在本地浏览器中打开 docs/site/index.html 查看
+make docs-build      # 生成 site 目录
+# 在本地浏览器中打开 site/index.html 查看
 
 # 4. 清理（可选）
-make docs-clean      # 删除 docs/site 目录
+make docs-clean      # 删除 site 目录
 ```
 
 ### 说明
 
 - 端口与地址目前写死于 `docs/Makefile` 中，可自行修改。
 - `make docs-serve` 适合开发时使用，支持热重载
-- `make docs-build` 生成完整的静态网站文件，输出到 docs/site 目录，可本地预览最终效果（打开 docs/site/index.html）
+- `make docs-build` 生成完整的静态网站文件，输出到 site 目录，可本地预览最终效果（打开 site/index.html）
 
 ---
 

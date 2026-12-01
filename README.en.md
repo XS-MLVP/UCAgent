@@ -278,8 +278,8 @@ The Makefile provides documentation-related helper targets (MkDocs + Material):
 | `make docs-help`    | Show documentation-related target help                       | View available commands         |
 | `make docs-install` | Install build dependencies from `docs/requirements-docs.txt` | First use or dependency updates |
 | `make docs-serve`   | Local preview (default 127.0.0.1:8030)                       | Develop and preview docs        |
-| `make docs-build`   | Build static site to `docs/site`                             | Generate production version     |
-| `make docs-clean`   | Delete `docs/site` directory                                 | Clean build artifacts           |
+| `make docs-build`   | Build static site to `site`                             | Generate production version     |
+| `make docs-clean`   | Delete `site` directory                                 | Clean build artifacts           |
 
 ### Usage Flow
 
@@ -299,8 +299,8 @@ make docs-serve      # Start local server, visit http://127.0.0.1:8030
 **Local generation and viewing (build production version):**
 
 ```bash
-make docs-build      # Generate static website to docs/site directory
-# Open docs/site/index.html in local browser
+make docs-build      # Generate static website to site directory
+# Open site/index.html in local browser
 make docs-clean      # Clean build artifacts (optional)
 ```
 
@@ -316,18 +316,18 @@ make docs-serve      # Visit http://127.0.0.1:8030 in browser
 # Press Ctrl+C to stop service
 
 # 3. Local generation: Build production version
-make docs-build      # Generate docs/site directory
-# Open docs/site/index.html in local browser
+make docs-build      # Generate site directory
+# Open site/index.html in local browser
 
 # 4. Cleanup (optional)
-make docs-clean      # Delete docs/site directory
+make docs-clean      # Delete site directory
 ```
 
 ### Notes
 
 - Port and address are currently hardcoded in `docs/Makefile`, can be modified as needed.
 - `make docs-serve` is suitable for development use, supports hot reload
-- `make docs-build` generates complete static website files, output to docs/site directory, can preview final effect locally (open docs/site/index.html)
+- `make docs-build` generates complete static website files, output to site directory, can preview final effect locally (open site/index.html)
 
 ---
 
