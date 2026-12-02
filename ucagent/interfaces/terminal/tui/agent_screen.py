@@ -12,6 +12,7 @@ from ucagent.interfaces.terminal.tui.widgets.recovery import RecoveryPanel, Reco
 
 from ucagent.interfaces.terminal.presentation import format_mission, format_status, format_data
 from ucagent.interfaces.terminal.tui.agent_view import SubAgentView
+from ucagent.interfaces.terminal.tui.event_display import event_channel
 from ucagent.interfaces.terminal.tui.screens.theme_picker import ThemePickerScreen
 from ucagent.interfaces.terminal.tui.widgets.task_panel import (
     TaskPanel,
@@ -65,7 +66,7 @@ class AgentTaskPanel(TaskPanel):
             self.query_one("#mission-title", Static).update(mission["mission_name"])
             stages = Text.from_ansi("\n".join(format_mission(mission, use_skills=snapshot.get("use_skills", False))))
         else:
-            self.query_one("#mission-title", Static).update(snapshot.get("workflow_ref", ""))
+            self.query_one("#mission-title", Static).update(snapshot.get("workflow", ""))
             stages = Text()
             for i, stage in enumerate(snapshot.get("stages", [])):
                 completed = stage.get("is_completed", stage.get("completed", False))
@@ -82,13 +83,13 @@ class AgentTaskPanel(TaskPanel):
         self.query_one("#task-detail", Static).update("\n".join(detail))
         tree = self.query_one("#sub-tree", Tree)
         tree.display = not sub and bool(snapshot.get("children"))
-        rows = [(x["agent_id"], x.get("task_id", "").rsplit("/", 1)[-1], x.get("status", ""))
+        rows = [(x["worker_id"], x.get("status", ""))
                 for x in snapshot.get("children", [])]
         if rows != self.child_rows:
             selected = tree.cursor_node.data if tree.cursor_node else None
             tree.clear()
-            for key, task, state in rows:
-                node = tree.root.add_leaf(Text(f"{state} · {task}"), data=key)
+            for key, state in rows:
+                node = tree.root.add_leaf(Text(f"{state} · {key}"), data=key)
                 if selected == key: tree.move_cursor(node)
             tree.root.expand()
             self.child_rows = rows
@@ -106,7 +107,7 @@ class AgentTaskPanel(TaskPanel):
         for tool in snapshot.get("tools", []):
             tools.append(f"{tool['name']}({tool['call_count']}) ", style="yellow" if tool["is_hot"] else "")
         self.query_one("#tool-status", Static).update(tools)
-        state = f"{snapshot.get('status', 'unknown')} | attempt {snapshot.get('attempt', 1)}"
+        state = f"{snapshot.get('status', 'unknown')} | {snapshot.get('task_id', '')}"
         if snapshot.get("readonly"): state += " | read-only"
         if snapshot.get("connected") is False: state += " | disconnected"
         if snapshot.get("statistics"): state += "\n" + format_status(snapshot["statistics"])
@@ -155,8 +156,8 @@ class AgentScreen(Screen):
     def __init__(self, view, *, title=None):
         super().__init__()
         self.view = view
-        self.title_text = title or view.agent_id
-        self.cursor = 0
+        self.title_text = title or (getattr(view, "worker_id", None) or view.task_id)
+        self.cursors = {"combined": 0}
         self.stream_id = None
         self.history = []
         self.history_index = 0
@@ -175,7 +176,7 @@ class AgentScreen(Screen):
             yield HorizontalSplitter("console_height", invert=True, owner=self,
                                      id="split-console", classes="splitter horizontal")
             with Vertical(id="console-container"):
-                yield ConsoleWidget(id="console", prompt="(UnityChip) ", owner=self)
+                yield ConsoleWidget(id="console", prompt="(UnityChip) ", owner=self, event_views=True)
                 yield AgentStatusBar(id="status-bar")
 
     def on_mount(self):
@@ -200,13 +201,15 @@ class AgentScreen(Screen):
             if not self.messages_panel.is_attached: return
             stream_id = snapshot.get("stream_id")
             if self.stream_id is not None and self.stream_id != stream_id:
-                self.cursor = 0
+                self.cursors = dict.fromkeys(self.cursors, 0)
                 self.messages_panel.clear()
-                self.console_panel.clear_output(sync_to_console=False)
+                for view in self.console_panel.views:
+                    self.console_panel.clear_output(sync_to_console=False, view=view)
             self.stream_id = stream_id
-            page = await asyncio.to_thread(self.view.events_since, self.cursor)
+            pages = {} if snapshot.get("connection_error") else dict(zip(self.cursors, await asyncio.gather(*(
+                asyncio.to_thread(self.view.events_since, cursor, view=view)
+                for view, cursor in self.cursors.items()))))
             if not self.messages_panel.is_attached: return
-            self.cursor = page["cursor"]
             self.snapshot_data = snapshot
             role = snapshot.get("role", "super").capitalize()
             self.title_panel.update(Text(f"{role} · {self.title_text}"))
@@ -219,14 +222,31 @@ class AgentScreen(Screen):
             running = [r["command"] for r in snapshot.get("operations", []) if r["state"] not in {"succeeded", "failed", "cancelled"}] if role != "Sub" else []
             self.input_panel.set_busy(bool(running) and not snapshot.get("readonly"))
             self.input_panel.update_running_commands(running)
-            if page.get("gap"): self.console_panel.append_output("Earlier output is in the session event archive.\n", sync_to_console=False)
-            for event in page["events"]:
-                if event["kind"] in {"message", "attention"} or (role == "Sub" and event["kind"] == "tool_detail"):
-                    self.messages_panel.append_message(event["payload"].get("text", ""))
-                elif event["kind"] == "console" and event["agent_id"] == self.view.agent_id:
-                    self.console_panel.append_output(event["payload"].get("text", ""), sync_to_console=False)
+            for view, page in pages.items():
+                if page.get("reset"):
+                    self.messages_panel.clear()
+                    for channel in self.console_panel.views:
+                        self.console_panel.clear_output(sync_to_console=False, view=channel)
+                    self.cursors[view] = 0
+                after = self.cursors[view]
+                for event in page["data"]:
+                    if event["id"] <= after:
+                        continue
+                    # Sub pages already select an exact worker attempt. Parent pages
+                    # never replay a child's conversation or diagnostics.
+                    if role != "Sub" and event.get("worker_id"):
+                        continue
+                    channel = event_channel(event)
+                    if channel == "messages":
+                        self.messages_panel.append_message(event.get("text", ""))
+                    elif channel in self.console_panel.views:
+                        self.console_panel.append_output(event.get("text", ""), sync_to_console=False, view=channel)
+                self.cursors[view] = page["cursor"]
+                if page.get("gap"):
+                    self.title_panel.update(Text(f"{role} · {self.title_text} · earlier events in archive"))
         except Exception as error:
-            if self.title_panel.is_attached: self.title_panel.update(Text(f"{self.title_text} | disconnected: {error}"))
+            if self.title_panel.is_attached:
+                self.title_panel.update(Text(f"{self.title_text} | disconnected: {error}"))
         finally:
             self.refreshing = False
 
@@ -261,11 +281,15 @@ class AgentScreen(Screen):
         command = text.removeprefix("/")
         if command in {"back", "global", "quit", "exit", "q"}: self.action_back(); return
         if command == "clear": self.console_panel.clear_output(sync_to_console=False); return
-        self.console_panel.echo_command(text, sync_to_console=False)
+        self.console_panel.show_view("system")
+        if command == "help" or text.startswith("/") or text.split()[0] in self.command_names():
+            self.console_panel.echo_command(text, sync_to_console=False)
         if command == "help":
-            self.console_panel.append_output("Enter a registered command or supplemental instruction. Sub guidance goes to its Super.\nEsc/back: return · Ctrl-C: interrupt · Ctrl-arrows: resize · F1: shortcuts\n" + ", ".join(sorted(self.command_names())) + "\n", sync_to_console=False)
+            self.console_panel.append_output("Enter a registered command or supplemental instruction. Sub guidance goes to its Super.\nEsc/back: return · Ctrl-C: interrupt · Ctrl-arrows: resize · F1: shortcuts\n" + ", ".join(sorted(self.command_names())) + "\n", sync_to_console=False, view="system")
             return
         try:
+            if self.snapshot_data.get("readonly"):
+                raise ValueError("This task view is read-only; reconnect or relaunch the task to control it")
             if snapshot := self.snapshot_data.get("recovery", {}).get("issue"):
                 verb, _, message = command.partition(" ")
                 if text.startswith("/") and verb in {"resume", "reply", "budget"}:
@@ -274,13 +298,13 @@ class AgentScreen(Screen):
                         return
                     result = await asyncio.to_thread(self.view.recover, {"issue_id": snapshot["id"],
                         "action": "reply" if verb == "reply" else "resume", "message": message})
-                    self.console_panel.append_output("Action accepted.\n", sync_to_console=False)
+                    self.console_panel.append_output("Action accepted.\n", sync_to_console=False, view="system")
                     return
             result = await asyncio.to_thread(self.view.submit_input, command if text.startswith("/") else text,
                                              command=text.startswith("/") or text.split()[0] in self.command_names())
-            if self.console_panel.is_attached: self.console_panel.append_output(format_data(result) + "\n", sync_to_console=False)
+            if self.console_panel.is_attached: self.console_panel.append_output(format_data(result) + "\n", sync_to_console=False, view="system")
         except Exception as error:
-            if self.console_panel.is_attached: self.console_panel.append_output(str(error) + "\n", sync_to_console=False)
+            if self.console_panel.is_attached: self.console_panel.append_output(str(error) + "\n", sync_to_console=False, view="system")
 
     async def on_button_pressed(self, event: Button.Pressed):
         """Open the action-specific form without changing the task on selection."""
@@ -307,10 +331,10 @@ class AgentScreen(Screen):
                         snapshot["stage_index"], snapshot["control_revision"], request["message"])
                 else:
                     result = await asyncio.to_thread(self.view.recover, request)
-                self.console_panel.append_output("Action accepted.\n", sync_to_console=False)
+                self.console_panel.append_output("Action accepted.\n", sync_to_console=False, view="system")
                 await self.refresh_view()
             except Exception as error:
-                self.console_panel.append_output(str(error) + "\n", sync_to_console=False)
+                self.console_panel.append_output(str(error) + "\n", sync_to_console=False, view="system")
         self.app.push_screen(RecoveryDialog(recovery, action), apply)
 
     def on_tree_node_selected(self, event: Tree.NodeSelected):
@@ -331,9 +355,9 @@ class AgentScreen(Screen):
     async def action_interrupt(self):
         try:
             result = await asyncio.to_thread(self.view.cancel_operation)
-            if self.console_panel.is_attached: self.console_panel.append_output(format_data(result) + "\n", sync_to_console=False)
+            if self.console_panel.is_attached: self.console_panel.append_output(format_data(result) + "\n", sync_to_console=False, view="system")
         except Exception as error:
-            if self.console_panel.is_attached: self.console_panel.append_output(str(error) + "\n", sync_to_console=False)
+            if self.console_panel.is_attached: self.console_panel.append_output(str(error) + "\n", sync_to_console=False, view="system")
 
     def action_toggle_help(self):
         if self.query("#help-overlay"): self.query("#help-overlay").remove()

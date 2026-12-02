@@ -242,7 +242,7 @@ def test_bounded_queue_roles_dependencies_idempotency_and_tools(tmp_path):
         assert release.wait(4)
         assert not {"Check", "CompleteSubStage"} & {t.name for t in worker.test_tools}
         if worker.record.spec.depends_on:
-            assert value.multi_agent.records["parallel/t0"].state == "verified"
+            assert value.multi_agent.records[value.multi_agent.plans["parallel"]["task_refs"]["t0"]].state == "verified"
         with pytest.raises(PermissionError):
             tool(worker, "EditTextFile", path="out/other.txt", content="illegal")
         tool(worker, "EditTextFile", path=worker.record.spec.outputs[0], content="evidence")
@@ -333,7 +333,8 @@ def test_budget_and_constructor_failure_release_capacity(agent, monkeypatch):
     monkeypatch.setattr("ucagent.core.multi_agent.super_agent.worker.WorkerSession", broken)
     service.submit({"plan_id": "broken", "tasks": [{"id": "t", "instruction": "run"}]})
     result = finish(service, "broken")
-    assert result["tasks"][0]["attempt"] == 2
+    assert result["tasks"][0]["attempt"] == 1
+    assert service.status()["metrics"]["worker_starts"] == 2
     assert "construction failed" in result["tasks"][0]["error"]
     assert service.status()["running"] == 0
 
@@ -558,7 +559,7 @@ def test_real_langchain_graph_uses_independent_worker_sessions(agent, monkeypatc
     agent.multi_agent.submit({"plan_id": "graph", "tasks": [{"id": "work", "instruction": "write evidence"}]})
     result = finish(agent.multi_agent, "graph")
     assert result["plans"]["graph"]["state"] == "completed", result
-    assert agent.multi_agent.records["graph/work"].rounds == 4
+    assert agent.multi_agent.records[agent.multi_agent.plans["graph"]["task_refs"]["work"]].rounds == 4
     assert len(models) == 2 and models[0] is not models[1]
 
 

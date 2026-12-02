@@ -8,7 +8,7 @@
 # Start only Global, then enter a task in its interface
 ucagent --agent-mode multi --backend codex --config ./config.yaml
 
-# Specify a DUT and workflow; Global automatically creates a Super
+# Specify a DUT and workflow; Global automatically reuses or creates a Super
 ucagent ./examples/Adder Adder --agent-mode multi --backend codex \
   --workflow unittest:unittest --max-subagents 2 --config ./config.yaml
 
@@ -16,13 +16,17 @@ ucagent ./examples/Adder Adder --agent-mode multi --backend codex \
 make test_multi_Adder MAX_SUBAGENTS=2
 
 # General interactive entry; DUT workspaces are prepared per task
-make multi MULTI_BACKEND=codex
-make multi_unit MULTI_WORKSPACE=examples/Adder MULTI_DUT=Adder MULTI_BACKEND=codex
+make multi MULTI_BACKEND=opencode \
+  MULTI_OVERRIDES="--override global_agent.root=output"
+make multi MULTI_WORKSPACE=examples/Adder MULTI_DUT=Adder \
+  MULTI_TASK_WORKFLOW=unittest:unittest MULTI_BACKEND=opencode
 ```
+
+Setting `global_agent.root=output` stores the Global session in the project's `output/default/` and new task workspaces in paths such as `output/task-000001/workspace/`. `global_agent.root` is relative to the project directory and differs from the child workflow artifact directory selected by `--output`; see [Global Agent](13_global_agent.md).
 
 Without an initial task, only Global starts. It opens the TUI by default, does not call the model, and creates no Super/Sub. `--human` selects the Console. `--loop-msg "task"` supplies one initial natural-language request; `--loop` without an explicit workflow submits one request to verify the current DUT.
 
-When both a DUT and `--workflow` are supplied, Global automatically creates a task for that workflow. It neither waits for input nor asks the model to select the workflow again. In this case, `--loop-msg` adds requirements to that task. After the task ends, Global normally continues accepting instructions. With `--exit-on-completion`, it exits after child tasks finish, results are accepted, and Global sends its final reply; failures return a nonzero exit code.
+When both a DUT and `--workflow` are supplied, Global automatically reuses or creates a task for that workflow. It neither waits for input nor asks the model to select the workflow again. In this case, `--loop-msg` adds requirements to that task. After the task ends, Global normally continues accepting instructions. With `--exit-on-completion`, it exits after child tasks finish, results are accepted, and Global sends its final reply; failures return a nonzero exit code.
 
 `--plugin` extends Global's workflow catalog without activating business tools, templates, or stages on Global. Startup discovers installed plugins, repository plugins, and plugins in configured search paths. Each Super loads only the plugin owning its selected workflow. `global_agent.allowed_workflows` can restrict the catalog further; explicit tasks cannot bypass this restriction.
 
@@ -32,7 +36,7 @@ Global uses `--backend`. A launch profile can select the Super backend, and each
 
 CLI model execution uses an authenticated, session-specific MCP endpoint. `--mcp-server` additionally exposes a service for separately started clients. Prepare the selected CLI's model connection or login before execution.
 
-`test_multi_*` submits the specified workflow using the configured backend, which defaults to OpenCode. Set `BACKEND` to override it and use `CFG / SIM / CWD / ARGS / MULTI_WORKFLOW` to customize the launch. General `make multi` and workflow-specific targets use `MULTI_*` variables; see `make multi_help`. Targets such as `multi_unit` only select the first task, so later tasks may use another workflow. Only an explicit `MULTI_WORKFLOW` or `allowed_workflows` restricts the catalog. See [Global Agent](13_global_agent.md) for the catalog, profiles, navigation, and artifacts.
+`test_multi_*` submits the specified workflow using the configured backend, which defaults to OpenCode. Set `BACKEND` to override it and use `CFG / SIM / CWD / ARGS / MULTI_WORKFLOW` to customize the launch. All workflows use the unified `make multi` target and its `MULTI_*` variables; see `make multi_help`. `MULTI_DUT` and `MULTI_TASK_WORKFLOW` select the first task, so later tasks may use another workflow. For this entry, `MULTI_WORKFLOW` only restricts the workflow catalog and does not select an initial task. `MULTI_UI=--human` selects Console, and `MULTI_OVERRIDES` supplies configuration overrides. Preview the full command with `make -n multi ...`. See [Global Agent](13_global_agent.md) for the catalog, profiles, navigation, and artifacts.
 
 ## Architecture and Responsibilities
 
@@ -40,7 +44,7 @@ CLI model execution uses an authenticated, session-specific MCP endpoint. `--mcp
 flowchart TB
     U[User · TUI / Console / CLI task] --> A[Global: natural language and workflow orchestration]
     A -->|ListDUTs / ListWorkflows| D[DUT sources and workflow catalog]
-    A -->|StartSuper| P[Asynchronously prepare an independent workspace]
+    A -->|StartSuper| P[Master: discover, relaunch or prepare a workspace]
     P --> S[Super AgentSession]
     S -->|Validated workflow results| A
     S -->|SubAgentTool: planning and role selection| Q[MultiAgentService: queue · dependencies · concurrency · budgets]
@@ -71,7 +75,7 @@ Clients that support these settings read the context window and output limit fro
 
 ## Configuration and Roles
 
-Put this configuration in the file you pass to `--config`. Global passes that file to Super. Use `global_agent.launch_profiles.<name>.config_ref` for a profile-specific file. A file selected by `global_agent.target_configs.<workflow_ref>` takes precedence for that workflow.
+Put this configuration in the file you pass to `--config`. Global passes that file to Super. Use `global_agent.launch_profiles.<name>.config` for a profile-specific file. A file selected by `global_agent.target_configs.<workflow>` takes precedence for that workflow.
 
 ```yaml
 backend: {key_name: opencode}       # Global, can be overridden by --backend
@@ -100,7 +104,7 @@ multi_agent:
     tool_error_streak: 8
     backend_error_streak: 3
     checker_repeat_failures: 8
-    task_max_attempts: 2        # Limits retries of failed tasks only
+    task_max_attempts: 2        # Cumulative execution starts for the same logical work target
   roles:
     analyst:
       backend: langchain           # Sub
@@ -113,7 +117,7 @@ multi_agent:
 
 Set `multi_agent.roles.<role>.backend` to select a backend for a Sub role. Choose one prompt source, either `system` or a `system_file` path relative to the task workspace. Role selection follows task `role` → `stage_roles` → `default_role`.
 
-Cumulative tool calls, model rounds, backend turns, planning revisions, and total Super/Sub duration are optional safeguards. Use `0` to disable them. Consecutive tool errors, backend errors, and repeated identical Checker diagnostics stop the current attempt at their thresholds and show the category and count. An automatic workflow gives each stage one recovery for Sub tool errors and one for repeated Checker diagnostics. The framework preserves the existing budget and accepted steps. It gives Super the failure evidence for replanning or recovers the missing submission of a completed subtree. If the same category trips again after recovery, the workflow waits for the operator. `task_max_attempts` limits retries of a failed task within a plan. Individual tool-call timeouts still apply as configured.
+Cumulative tool calls, model rounds, backend turns, planning revisions, and total Super/Sub duration are optional safeguards. Use `0` to disable them. Consecutive tool errors, backend errors, and repeated identical Checker diagnostics stop the current attempt at their thresholds and show the category and count. An automatic workflow gives each stage one recovery for Sub tool errors and one for repeated Checker diagnostics. The framework preserves the existing budget and accepted steps. It gives Super the failure evidence for replanning or recovers the missing submission of a completed subtree. If the same category trips again after recovery, the workflow waits for the operator. `task_max_attempts` limits cumulative execution starts for the same logical work target across plans and restarts; exhausted allowance requires an operator grant. Individual tool-call timeouts still apply as configured.
 
 Tool permissions are the intersection of the role allowlist and workflow tools. The framework binds lifecycle tools to the session identity. Super has planning/status tools and limited read-only tools; Sub cannot delegate again or skip stages globally. Every Sub has independent tool objects, backend, session, and cancellation state.
 
@@ -160,6 +164,10 @@ Super must actually call the model and submit a plan through `SubAgentTool`. The
 ```json
 {"plan_id":"stage-one","scope":"auto","tasks":[{"id":"work","instruction":"Complete the currently authorized stage","role":"analyst"}]}
 ```
+
+The framework assigns each actual Sub ID when admitting a plan: `stage-NNN-<stage-name>-sub-NNN`, for example `stage-003-build-dut-sub-002`. The stage number is the flattened workflow index plus one. The workflow-authored name is lowercased, non-alphanumeric separators become `-`, and the label is limited to 40 characters (`task` if no ASCII letters or digits remain). The final number counts Sub admissions for that stage within the Super workspace, starting at `001`. Admission reserves the number even if a budget blocks execution or the task is cancelled. A subtree uses its starting stage and retains its ID while advancing descendants. Internal retries retain the ID; a newly dispatched or recovery-finalization Sub gets the next number. Counters persist in the existing checkpoint across Super restarts. Different Supers are distinguished by their parent `task_id`. Older checkpoint IDs, budget references, and artifacts remain intact; new admissions use the new format.
+
+`tasks[].id` remains a plan-local dependency reference that the model may supply, defaulting to `sub-01`, `sub-02` when omitted. It no longer chooses the actual Sub ID; `depends_on` still names these local references. Submission results and `TaskStatus` return actual IDs in `tasks[].task_id`, the original reference in `task_ref` / `plan_id`, and a reference-to-ID mapping in `plans[plan_id].task_refs`. Do not construct `plan_id/id`. Standard Agent snapshots and events use the same actual ID as `worker_id`, while their `task_id` denotes the parent Super. UI labels and messages use the actual ID. Internal execution files live under `.ucagent/multi_agent/<session>/<Sub ID>/<attempt>/`; business files remain in the existing workspace.
 
 Managed MCP submissions must include `CurrentTips.planning_token`. Only one token is valid for each planning step; late calls and duplicate dispatches cannot exceed the current authorization.
 
@@ -295,4 +303,6 @@ workflow_recover {"issue_id":"ID from current status","action":"grant","grant":{
 
 Budget additions apply to the current stage or specific logical task. Consumption is not reset, and past grants remain in history. Renaming a plan cannot refresh its budget. Human waiting time does not consume Sub execution time, but individual tool timeouts remain effective. Repeating the same recovery request starts execution only once; an old issue ID cannot recover a new issue. Recovery waits for old execution to exit so two executions cannot write to the same task concurrently.
 
-Pausing preserves the workspace and accepted progress. If declared inputs or artifacts of an accepted stage change during the pause, recovery revalidates from the earliest affected stage and clears stale review, read, and Skill-completion evidence for that stage and later stages. Pause/resume applies to live sessions; after a process has exited, use Global's retry entry point to create a new attempt.
+Pausing preserves the workspace and accepted progress. If declared inputs or artifacts of an accepted stage change during the pause, recovery revalidates from the earliest affected stage and clears stale review, read, and Skill-completion evidence for that stage and later stages. Pause/resume applies to live sessions; after a process has exited, use Global's retry entry point to continue the original workspace with a new `client_id`.
+
+Super persists budgets, pending decisions and guidance in its original workspace. Relaunch restores these without approving reviews or resetting consumption. Global and Web share Master launch, queue, relaunch, logs and result history; TUI pages, layout and interactions remain. See [Global Agent](13_global_agent.md) for default sessions and continuation.

@@ -7,8 +7,8 @@ No reply in the interface does not imply a model disconnection. Identify single,
 
 - Record the version/commit, complete launch command, backend, workflow, and failure time; redact credentials from commands.
 - For single, record the workspace, runtime stage index, `status`, and current Checker diagnostic. Stage numbers change with workflows; do not report only “stage 16.”
-- For multi, record the session, Agent ID, attempt, and `AgentStatus` errors/recovery details. Also associate a Sub with its parent Super and task ID.
-- Preserve the last successful operation, first explicit error, and output paths for that attempt, not just the final model reply.
+- For multi, record the session, `task_id`, `client_id`, and `AgentStatus` errors/recovery details. Also associate a Sub with its parent Super and task ID.
+- Preserve the last successful operation, first explicit error, and output paths for that execution, not just the final model reply.
 - Do not first delete `.ucagent`, rewrite checkpoints, or reuse old receipts. Never publish full configuration, `connection.json`, API keys, MCP tokens, or client login files.
 
 See [State and Evidence Index](13_global_agent.md) for Global directories and [Runtime Control](10_runtime_control.md) for single operation queries and cancellation.
@@ -34,10 +34,10 @@ MCP readiness proves endpoint startup, not backend authentication. Passing clien
 ## Follow One Execution Chain
 
 1. Identify the role and failure layer. Global scheduling, Super execution, stages, and HTTP operations have different state machines.
-2. Query live state first for a running instance. For offline analysis, correlate snapshots, logs, and receipts for the same Agent/attempt. A file may reflect the last refresh; its timestamp alone does not prove ongoing work.
+2. Query live state first for a running instance. For offline analysis, correlate snapshots, logs, and receipts for the same task_id/client_id. A file may reflect the last refresh; its timestamp alone does not prove ongoing work.
 3. Read bounded Checker diagnostics before raw output. A batch-advancing `Check` is not stage completion, and Sub submission is not final acceptance.
 4. Multi CLI raw output lives in each role's private session, separate from the business cwd; see [External Execution](11_multi_agent.md). Do not mix Global, Super, and Sub client session IDs.
-5. Receipts still require framework checks of identity, attempt, stages, and artifact digests. Do not “restore success” by editing JSON or copying a different attempt's receipt.
+5. Receipts still require framework checks of identity, client, stages, and artifact digests. Do not “restore success” by editing JSON or copying a different client's receipt.
 
 ## Recovery Boundaries
 
@@ -47,11 +47,11 @@ MCP readiness proves endpoint startup, not backend authentication. Passing clien
 | `ucagent attach` | Connects to a local session or reads saved state; neither reruns workflows nor adopts processes whose host has exited |
 | `MessageSuper` | Adds guidance, not formal review, budget grants, or recovery |
 | `RecoverSuper` | Uses explicit user instructions to recover applicable live paused tasks; available actions depend on the current issue |
-| `RetrySuper` | Creates a new attempt for a finished task and retains old records; it is not in-place process continuation |
+| `RetrySuper` | Starts a new process in the original workspace, retaining task/workspace identity and previous client history, with saved stages and budgets |
 | Restart single | Restores stage work through existing persistence, without guaranteeing full model conversation, old operation IDs, or in-flight calls |
 
 Cancellation involves cooperative execution and process cleanup. Acceptance of a cancel request does not mean writers have exited. Do not start another executor on the same workspace until the previous execution is confirmed stopped.
 
 ## Reporting an Issue
 
-Include the version, redacted command, role/workflow, stage title/index, Agent/attempt, first error, last successful action, relevant log excerpts, and expected/actual behavior. Mention configuration changes, retries, manual edits, or reused workspaces. Share complete logs only after checking for credentials and verifying the recipient is trusted.
+Include the version, redacted command, role/workflow, stage title/index, task_id/client_id, first error, last successful action, relevant log excerpts, and expected/actual behavior. Mention configuration changes, retries, manual edits, or reused workspaces. Share complete logs only after checking for credentials and verifying the recipient is trusted.

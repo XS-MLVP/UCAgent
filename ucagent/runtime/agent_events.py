@@ -1,80 +1,95 @@
 """Durable, bounded event delivery and serialized Global conversation turns."""
-from collections import deque
 from pathlib import Path
 import copy
 import json
-import os
+import hashlib
 import threading
-import time
-from uuid import uuid4
 from ucagent.core.multi_agent.global_agent.service import CURRENT_REQUEST
 from ucagent.runtime.control.controller import ControlError
 from ucagent.runtime.operations import TERMINAL_STATES
 
 
-def atomic_json(path, value):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+from ucagent.util.persistence import atomic_json
 
-class AgentEvents:
-    def __init__(self, root, max_records=2000):
-        self.path = Path(root) / "events.jsonl"
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.rows = deque(maxlen=max_records)
-        self.sequence = 0
-        self.lock = threading.RLock()
 
-    def append(self, agent_id, kind, *, attempt=1, parent_id=None, **payload):
-        with self.lock:
-            self.sequence += 1
-            row = dict(seq=self.sequence, agent_id=agent_id, parent_id=parent_id,
-                       attempt=attempt, kind=kind, timestamp=time.time(), payload=payload)
-            self.rows.append(row)
-            with self.path.open("a", encoding="utf-8") as stream:
-                stream.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
-            return copy.deepcopy(row)
+class InboxFull(ValueError):
+    """Pending conversation capacity is exhausted; accepted turns must drain before retrying."""
 
-    def read(self, cursor=0, *, agent_id=None, limit=200):
-        if type(cursor) is not int or cursor < 0 or not 1 <= limit <= 1000:
-            raise ValueError("Invalid event cursor or limit")
-        with self.lock:
-            rows = [r for r in self.rows if r["seq"] > cursor]
-            selected = rows[:limit]
-            return {"events": copy.deepcopy([r for r in selected if agent_id is None or r["agent_id"] == agent_id]),
-                    "cursor": selected[-1]["seq"] if selected else self.sequence,
-                    "has_more": len(rows) > limit,
-                    "gap": bool(self.rows and cursor < self.rows[0]["seq"] - 1),
-                    "archive": str(self.path)}
 
 class GlobalInbox:
     """One queue feeding the existing operation executor; no concurrent model calls."""
-    def __init__(self, host, root, events):
-        self.host, self.events = host, events
+    RETAINED_TURNS = 20
+    MAX_PENDING = 1000
+
+    def __init__(self, host, root):
+        """Restore delivery state without replaying tool actions from interrupted turns."""
+        self.host, self.events = host, host.events
         self.path = Path(root) / "inbox.json"
-        self.items = []
+        self.items = json.loads(self.path.read_text()) if self.path.exists() else []
+        for item in self.items:
+            if item["state"] == "running":
+                item.update(state="interrupted", operation_id=None,
+                            error="Controller exited during delivery; inspect task facts before continuing")
         self.lock = threading.RLock()
         self.active = None
+        self.current_ids = {item["id"] for item in self.items if item["state"] == "queued"}
+        self._failed = False
+        self.sequence_path = self.path.with_name("inbox_sequence.json")
+        saved = json.loads(self.sequence_path.read_text()) if self.sequence_path.exists() else {"last": 0}
+        self.sequence = max(saved["last"], max((int(item["id"].split("-")[1]) for item in self.items), default=0))
+        # Reserve IDs before archiving a legacy list, so a restart can never reuse an ID.
+        atomic_json(self.sequence_path, {"last": self.sequence})
+        self._save()
+
+    def _save(self):
+        """Archive old terminal turns before removing them from the bounded hot conversation."""
+        terminal = [item for item in self.items if item["state"] not in {"queued", "running"}]
+        for item in terminal:
+            if item["id"] in self.current_ids:
+                self._failed |= item["state"] == "failed"
+                self.current_ids.discard(item["id"])
+        archived = terminal[:-self.RETAINED_TURNS]
+        for item in archived:
+            root = self.path.parent / "inbox_history"
+            atomic_json(root / "messages" / (item["id"] + ".json"), item)
+            if item["event_id"] is not None:
+                key = hashlib.sha256(item["event_id"].encode()).hexdigest()
+                atomic_json(root / "events" / (key + ".json"), {"id": item["id"]})
+        removed = {item["id"] for item in archived}
+        remaining = [item for item in self.items if item["id"] not in removed]
+        atomic_json(self.path, remaining)
+        self.items = remaining
 
     def submit(self, text, *, request_id=None, event_id=None):
+        """Append one durable request or return its existing notification delivery."""
         if not text.strip(): raise ValueError("Message cannot be empty")
         if len(text) > 64000: raise ValueError("Message exceeds 64000 characters")
         with self.lock:
             if event_id is not None:
                 previous = next((x for x in self.items if x["event_id"] == event_id), None)
                 if previous: return copy.deepcopy(previous)
-            item = dict(id=uuid4().hex, request_id=request_id or uuid4().hex, text=text,
+                key = hashlib.sha256(event_id.encode()).hexdigest()
+                index = self.path.parent / "inbox_history/events" / (key + ".json")
+                if index.exists():
+                    message_id = json.loads(index.read_text())["id"]
+                    return json.loads((self.path.parent / "inbox_history/messages" / (message_id + ".json")).read_text())
+            if sum(item["state"] in {"queued", "running"} for item in self.items) >= self.MAX_PENDING:
+                raise InboxFull("Global inbox is full; wait for pending turns to finish")
+            self.sequence += 1
+            number = self.sequence
+            atomic_json(self.sequence_path, {"last": number})
+            item = dict(id=f"message-{number:06d}", request_id=request_id or f"request-{number:06d}", text=text,
                         event_id=event_id, state="queued", operation_id=None, deliveries=0)
             self.items.append(item)
-            atomic_json(self.path, self.items)
+            self.current_ids.add(item["id"])
+            self._save()
             if event_id is None:
-                self.events.append("global", "user_input", request_id=item["request_id"], text=text)
+                self.events.append(text, source="user", kind="user_input", session_id=item["request_id"])
             self.host._wake.set()
             return copy.deepcopy(item)
 
     def tick(self):
+        """Reconcile the owned operation before submitting the next queued turn."""
         with self.lock:
             if self.active is not None:
                 row = self.host.operations.get(self.active["operation_id"])
@@ -84,19 +99,26 @@ class GlobalInbox:
                 if self.active["state"] == "failed" and self.active["event_id"] is not None and self.active["deliveries"] < 2:
                     self.active["state"] = "queued"
                 # Bound automatic result redelivery; user-turn cancellation is final.
-                self.events.append("global", "turn_finished", request_id=self.active["request_id"],
-                                   state=self.active["state"], error=row.get("error"))
+                self.events.append(json.dumps({"state": self.active["state"], "error": row.get("error")}),
+                                   source="global", kind="turn_finished", session_id=self.active["request_id"])
                 self.active = None
-                atomic_json(self.path, self.items)
+                self._save()
             if self.host.snapshot()["instance"] != "ready": return
             if not self.host.startup._ready.is_set(): return
             item = next((x for x in self.items if x["state"] == "queued"), None)
             if item is None: return
             def action(context):
+                """Restore bounded conversation context without replaying previous tool calls."""
                 context.checkpoint()
                 token = CURRENT_REQUEST.set(item["request_id"])
                 try:
-                    self.host.agent.one_loop(item["text"])
+                    previous = [{"request_id": row["request_id"], "text": row["text"][:2000], "state": row["state"]}
+                                for row in self.items[-20:] if row is not item]
+                    replies = [row["text"][:2000] for row in self.events.read("activity", limit=200)["data"]
+                               if row.get("source") == "model" and row.get("kind") == "message"][-20:]
+                    context = "Persisted conversation context (historical, do not replay tool calls):\n" + json.dumps(
+                        {"requests": previous, "assistant_messages": replies})
+                    self.host.agent.one_loop(context + "\nCurrent request:\n" + item["text"])
                     return {"reason": "round_complete"}
                 finally:
                     CURRENT_REQUEST.reset(token)
@@ -107,12 +129,14 @@ class GlobalInbox:
                 raise
             item.update(state="running", operation_id=operation["id"], deliveries=item["deliveries"] + 1)
             self.active = item
-            atomic_json(self.path, self.items)
+            self._save()
 
     def pending(self):
+        """Report whether current or persisted deliveries still need model execution."""
         with self.lock:
             return any(x["state"] in {"queued", "running"} for x in self.items)
 
     def failed(self):
+        """Report failures belonging to this invocation instead of historical turns."""
         with self.lock:
-            return any(x["state"] == "failed" for x in self.items)
+            return self._failed or any(x["state"] == "failed" for x in self.items if x["id"] in self.current_ids)

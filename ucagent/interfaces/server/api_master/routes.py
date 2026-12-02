@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from ucagent.runtime.task_queue import WAITING_TASK_STATUS
+
 import asyncio
+import re
 from contextlib import asynccontextmanager
 import base64
 import json
@@ -35,7 +38,6 @@ from ucagent.interfaces.server.api_master.common import (
     _CONTAINER_LAUNCH_MODES,
     _Header,
     _PROXY_METHODS,
-    _WAITING_TASK_STATUS,
     _copy_jsonable,
     _fix_reported_tcp_url,
     _is_text_file,
@@ -134,8 +136,27 @@ class RoutesMixin:
                     await asyncio.sleep(0.15 * (attempt + 1))
             raise HTTPException(status_code=502, detail=f"Failed to proxy {failure_label}: {last_exc}") from last_exc
 
-        async def _check_access_key(x_access_key: str = _Header(default="")):
-            if access_key and x_access_key != access_key:
+        async def _check_access_key(request: Request, x_access_key: str = _Header(default="")):
+            """Accept operator credentials or an exact task/client-scoped reporting credential."""
+            request.state.managed_client = None
+            if access_key and _secrets.compare_digest(x_access_key, access_key):
+                return
+            if x_access_key:
+                task = next((row for row in self._tasks.values() if row.get("child_access_key")
+                             and _secrets.compare_digest(row["child_access_key"], x_access_key)), None)
+                if task:
+                    allowed = {"/api/register", "/api/records", "/api/workspace-sync/status",
+                               "/api/workspace-sync/back", "/api/execution/reserve"}
+                    if request.url.path not in allowed:
+                        raise HTTPException(403, "Child credential cannot access this operation")
+                    request.state.managed_client = task["client_id"]
+                    if request.url.path in {"/api/register", "/api/records", "/api/execution/reserve"}:
+                        payload = await request.json()
+                        supplied = payload.get("id") if request.url.path == "/api/register" else payload.get("agent_id")
+                        if supplied != task["client_id"]:
+                            raise HTTPException(403, "Child credential identity mismatch")
+                    return
+            if access_key or x_access_key:
                 raise HTTPException(status_code=403, detail="Invalid or missing access key.")
 
         async def _check_access_key_query(key: str = Query(default=""), x_access_key: str = _Header(default="")):
@@ -239,7 +260,9 @@ class RoutesMixin:
             }
 
         @app.get("/api/workspace-sync/status", summary="Workspace sync-back status", dependencies=[Depends(_check_access_key)])
-        def workspace_sync_status(agent_id: str = Query(default="")):
+        def workspace_sync_status(request: Request, agent_id: str = Query(default="")):
+            if request.state.managed_client and request.state.managed_client != agent_id:
+                raise HTTPException(403, "Child credential identity mismatch")
             return {"status": "ok", "data": self._workspace_sync_status(agent_id)}
 
         @app.post("/api/records", summary="Report structured records", dependencies=[Depends(_check_access_key)])
@@ -267,6 +290,11 @@ class RoutesMixin:
                 raise HTTPException(status_code=400, detail="'source' must be an object")
 
             agent_id = raw_agent_id.strip()
+            if raw_record_type.strip() == "workflow_result":
+                try:
+                    self._store_workflow_result(agent_id, body["payload"])
+                except (ValueError, KeyError) as error:
+                    raise HTTPException(409, str(error)) from error
             record_type = raw_record_type.strip()
             data_key = raw_data_key.strip()
             payload = body["payload"]
@@ -341,6 +369,8 @@ class RoutesMixin:
                     raise HTTPException(status_code=400, detail="Missing uploaded workspace archive")
                 if not agent_id:
                     raise HTTPException(status_code=400, detail="'agent_id' is required")
+                if request.state.managed_client and request.state.managed_client != agent_id:
+                    raise HTTPException(403, "Child credential identity mismatch")
 
                 size = 0
                 with open(archive_path, "wb") as fh:
@@ -352,7 +382,11 @@ class RoutesMixin:
                         fh.write(chunk)
                 if size <= 0:
                     raise HTTPException(status_code=400, detail="Uploaded workspace archive is empty")
-                sync_info = self._sync_workspace_archive_back(agent_id, archive_path, archive_size=size)
+                with self._launch_lock:
+                    if request.state.managed_client and not any(
+                            row.get("client_id") == agent_id for row in self._tasks.values()):
+                        raise HTTPException(409, "Stale workspace sync client")
+                    sync_info = self._sync_workspace_archive_back(agent_id, archive_path, archive_size=size)
                 return {"status": "ok", "sync": sync_info}
             except HTTPException:
                 raise
@@ -1247,6 +1281,7 @@ class RoutesMixin:
                 task = self._run_task_launch(dict(body))
             except (KeyError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+            self._save_db()
             return {"status": "ok" if task["process_status"] != "failed" else "failed", "task": self._task_public(task, include_logs=True)}
 
         @app.get("/api/relaunch/status", summary="Check relaunch availability", dependencies=[Depends(_check_password)])
@@ -1292,49 +1327,96 @@ class RoutesMixin:
         @app.post("/api/relaunch", summary="Relaunch a completed managed task", dependencies=[Depends(_check_password)])
         def relaunch_task(body: Dict[str, Any] = Body(default_factory=dict)):
             """Relaunch a completed task with its recorded DUT package and simulator."""
-            req = dict(body)
             try:
-                status = self._relaunch_status(
-                    task_id=str(req.get("task_id") or ""),
-                    workspace_id=str(req.get("workspace_id") or ""),
-                    sub_workspace=str(req.get("sub_worspace") or req.get("sub_workspace") or ""),
-                )
-                if not status.get("can_relaunch"):
-                    raise ValueError(status.get("message") or "Task cannot be relaunched yet")
-                compile_info = status.get("compile") or {}
-                ucagent_info = status.get("ucagent_info") or {}
-                info_dut_name = str(ucagent_info.get("dut_name") or ucagent_info.get("DUT") or "").strip()
-                info_selected_module = str(ucagent_info.get("selected_module") or "").strip()
-                requested_config = str(req.get("config") or "").strip()
-                if requested_config:
-                    target = self._resolve_relaunch_target(
-                        task_id=status["task_id"],
-                        workspace_id=status["workspace_id"],
-                        sub_workspace=str(req.get("sub_worspace") or req.get("sub_workspace") or ""),
-                    )
-                    self._switch_relaunch_ucagent_info_config(target["workspace"], requested_config)
-                self._drop_finished_task_record_for_relaunch(status["task_id"])
-                req["task_id"] = status["task_id"]
-                req["task_name"] = status["task_id"]
-                req["workspace_id"] = status["workspace_id"]
-                req["dut_name"] = str(compile_info.get("dut_name") or info_dut_name or req.get("dut_name") or "")
-                req["selected_module"] = str(compile_info.get("selected_module") or info_selected_module or req.get("selected_module") or req["dut_name"])
-                req["main_verilog_path"] = compile_info.get("main_verilog_path") or ""
-                req["picker_args"] = list(compile_info.get("picker_extra_args") or [])
-                if compile_info.get("simulator"):
-                    req["simulator"] = compile_info["simulator"]
-                if status.get("workspace_source") == "ucagent_info":
-                    req["_relaunch_from_ucagent_info"] = True
-                task = self._run_task_launch(req)
+                task = self._run_relaunch(body)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+            self._save_db()
             return {"status": "ok" if task["process_status"] != "failed" else "failed", "task": self._task_public(task, include_logs=True)}
+
+        @app.post("/api/execution/reserve", dependencies=[Depends(_check_access_key)])
+        def reserve_execution(body: Dict[str, Any] = Body(default_factory=dict)):
+            """Reserve resumed execution atomically across every Web/Multi control path."""
+            with self._launch_lock:
+                task = self._get_task(body["task_id"])
+                if task["client_id"] != body.get("agent_id"):
+                    raise HTTPException(409, "Stale execution client")
+                if task.get("process_status") not in {"starting", "running"}:
+                    raise HTTPException(409, "Task process is not running")
+                if not task.get("execution_reserved") and not self._workflow_capacity(task["cli_args_structured"], exclude=task["task_id"]):
+                    raise HTTPException(409, "No session execution/resource capacity is available")
+                reservation = body.get("reservation")
+                if not isinstance(reservation, str) or not reservation:
+                    raise HTTPException(400, "A reservation token is required")
+                task.update(execution_reserved=True, execution="running", workers_drained=False,
+                            execution_reservation=reservation)
+                self._save_db()
+                return {"accepted": True, "task_id": task["task_id"], "client_id": task["client_id"]}
+
+        @app.get("/api/management", dependencies=[Depends(_check_password)])
+        def management_identity():
+            """Identify a management root before another frontend attaches to it."""
+            return {"workspace": os.path.realpath(self.workspace)}
+
+        @app.get("/api/workspaces", dependencies=[Depends(_check_password)])
+        def list_workspaces(source_workspace: str = ""):
+            """Reuse relaunch discovery for an existing workspace and expose its saved identity."""
+            with self._launch_lock:
+                if source_workspace:
+                    self._register_relaunch_workspace_from_path(source_workspace)
+                with self._workspaces_lock:
+                    rows = list(self._workspaces.values())
+                result = [{**self._workspace_public(row), "ucagent_info": self._load_relaunch_ucagent_info(row)}
+                          for row in rows]
+                if source_workspace:
+                    self._save_db()
+                return {"workspaces": result}
+
+        @app.get("/api/task/{task_id}/history", dependencies=[Depends(_check_password)])
+        def task_history(task_id: str):
+            """Expose prior executions without credentials or mutable artifact paths."""
+            from ucagent.core.multi_agent.global_agent.session_contracts import ID_PATTERN
+            if not re.fullmatch(ID_PATTERN, task_id):
+                raise HTTPException(400, "Invalid task identity")
+            root = pathlib.Path(self._db_dir) / "task_history" / task_id
+            if task_id not in self._tasks and not root.is_dir():
+                raise HTTPException(404, "Task history not found")
+            return {"history": [self._task_public(json.loads(path.read_text())) for path in sorted(root.glob("*/task.json"))]}
+
+        @app.get("/api/task/{task_id}/events", dependencies=[Depends(_check_password)])
+        def historical_events(task_id: str, client_id: str, after: int = 0, view: str = "combined"):
+            """Read archived standard events for an exact task/client execution."""
+            from ucagent.core.multi_agent.global_agent.session_contracts import ID_PATTERN
+            if not re.fullmatch(ID_PATTERN, task_id) or not re.fullmatch(ID_PATTERN, client_id) or after < 0:
+                raise HTTPException(400, "Invalid task/client/cursor")
+            if view not in {"combined", "activity", "system", "raw"}:
+                raise HTTPException(400, "Invalid event view")
+            from ucagent.runtime.events import read_event_archive
+            path = pathlib.Path(self._db_dir) / "task_history" / task_id / client_id / "events.jsonl"
+            try:
+                return read_event_archive(path, view=view, after=after)
+            except (OSError, ValueError) as error:
+                raise HTTPException(500, f"Cannot read task event archive: {error}") from error
+
+        @app.get("/api/task/{task_id}/artifact", dependencies=[Depends(_check_password)])
+        def accepted_artifact(task_id: str, client_id: str, path: str, max_bytes: int = 65536):
+            """Read a bounded accepted version and recheck its immutable evidence."""
+            if not 1 <= max_bytes <= 1048576:
+                raise HTTPException(400, "max_bytes must be 1..1048576")
+            try:
+                target, receipt = self._accepted_artifact(task_id, client_id, path)
+                with target.open("rb") as stream:
+                    content = stream.read(max_bytes)
+                self._accepted_artifact(task_id, client_id, path)
+            except (OSError, ValueError) as error:
+                raise HTTPException(400, str(error)) from error
+            return {"task_id": task_id, "client_id": client_id, **receipt,
+                    "content": content.decode("utf-8", errors="replace"), "truncated": len(content) < receipt["size"]}
 
         @app.get("/api/tasks", summary="List managed tasks", dependencies=[Depends(_check_password)])
         def list_tasks(status: str = "", dut: str = "", q: str = ""):
-            self._refresh_task_states()
             status = status.strip().lower()
             dut = dut.strip().lower()
             q = q.strip().lower()
@@ -1351,7 +1433,7 @@ class RoutesMixin:
                 hay = f"{task.get('task_id', '')} {task.get('pid', '')} {task.get('workspace_dir', '')}".lower()
                 if q and q not in hay:
                     continue
-                if str(task.get("process_status") or "") == _WAITING_TASK_STATUS:
+                if str(task.get("process_status") or "") == WAITING_TASK_STATUS:
                     task["queue_position"] = queue_positions.get(str(task.get("task_id") or ""))
                 data.append(task)
             data.sort(key=lambda item: item.get("created_at", 0), reverse=True)
@@ -1387,28 +1469,26 @@ class RoutesMixin:
 
         @app.get("/api/task/{task_id}", summary="Managed task detail", dependencies=[Depends(_check_password)])
         def get_task(task_id: str):
-            self._refresh_task_states()
             try:
                 task = self._get_task(task_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             data = self._task_public(task, include_logs=True)
-            if str(data.get("process_status") or "") == _WAITING_TASK_STATUS:
+            if str(data.get("process_status") or "") == WAITING_TASK_STATUS:
                 data["queue_position"] = self._waiting_queue_positions().get(task_id)
             return {"status": "ok", "task": data}
 
         @app.get("/api/task/{task_id}/command", summary="Managed task command", dependencies=[Depends(_check_password)])
         def get_task_command(task_id: str):
-            self._refresh_task_states()
             try:
                 task = self._get_task(task_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
-            return {"status": "ok", "command": task.get("resolved_command", []), "env": task.get("env", {})}
+            public = self._task_public(task)
+            return {"status": "ok", "command": public["resolved_command"], "env": public["env"]}
 
         @app.get("/api/task/{task_id}/logs", summary="Managed task logs", dependencies=[Depends(_check_password)])
         def get_task_logs(task_id: str):
-            self._refresh_task_states()
             try:
                 task = self._get_task(task_id)
             except KeyError as exc:
@@ -1423,56 +1503,72 @@ class RoutesMixin:
 
         @app.post("/api/task/{task_id}/stop", summary="Stop managed task", dependencies=[Depends(_check_password)])
         def stop_task(task_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            try:
-                task = self._get_task(task_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            if task["process_status"] in {"stopped", "failed"}:
-                return {"status": "ok", "task": self._task_public(task), "message": "Task already stopped"}
-            if task["process_status"] == _WAITING_TASK_STATUS:
-                # Nothing is executing yet; leaving the queue keeps the record
-                # and its workspace so the task can be relaunched later.
-                task["process_status"] = "stopped"
-                task["finished_at"] = _now()
-                task["cmd_api"]["status"] = "stopped"
-                task["terminal_api"]["status"] = "stopped"
-                self._append_task_log(task["stderr_log_path"], "Task removed from the waiting queue before it started.")
+            with self._launch_lock:
+                try:
+                    task = self._get_task(task_id)
+                except KeyError as exc:
+                    raise HTTPException(status_code=404, detail=str(exc)) from exc
+                if task["process_status"] in {"stopped", "failed"}:
+                    return {"status": "ok", "task": self._task_public(task), "message": "Task already stopped"}
+                task["stop_requested"] = True
+                if task["process_status"] == "preparing":
+                    self._preparation_jobs[task_id].cancelled.set()
+                    return {"status": "ok", "task": self._task_public(task), "message": "Preparation is draining"}
+                if task["process_status"] == WAITING_TASK_STATUS:
+                    # Nothing is executing yet; leaving the queue keeps the record
+                    # and its workspace so the task can be relaunched later.
+                    task["process_status"] = "stopped"
+                    task["task_outcome"] = "cancelled"
+                    task["finished_at"] = _now()
+                    task["cmd_api"]["status"] = "stopped"
+                    task["terminal_api"]["status"] = "stopped"
+                    self._append_task_log(task["stderr_log_path"], "Task removed from the waiting queue before it started.")
+                    self._mark_dirty()
+                    return {"status": "ok", "task": self._task_public(task), "message": "Task removed from waiting queue"}
+                force = bool((body or {}).get("force"))
+                if task["process_status"] == "stopping" and not force:
+                    return {"status": "ok", "task": self._task_public(task), "message": "Task is still draining"}
+                task["process_status"] = "stopping"
+                graceful = False
+                if not force and task.get("role") == "super" and task.get("cmd_api", {}).get("status") == "running":
+                    import requests
+                    try:
+                        response = requests.post(self._cmd_proxy_url(task, "api/cmd"), json={"cmd": "shutdown"},
+                            headers=self._build_proxy_headers(task["cmd_api"].get("password", ""), {}), timeout=5)
+                        response.raise_for_status()
+                        graceful = response.json().get("status") == "ok"
+                    except requests.RequestException as error:
+                        self._append_task_log(task["stderr_log_path"], f"Graceful shutdown unavailable: {error}")
+                if not graceful:
+                    self._terminate_task(task, force=force)
                 self._mark_dirty()
-                return {"status": "ok", "task": self._task_public(task), "message": "Task removed from waiting queue"}
-            task["process_status"] = "stopping"
-            force = bool((body or {}).get("force"))
-            self._terminate_task(task, force=force)
-            if task.get("launch_mode") in _CONTAINER_LAUNCH_MODES:
-                task["finished_at"] = task.get("finished_at") or _now()
-                task["exit_code"] = task.get("exit_code")
-                task["process_status"] = "stopped"
-                task["cmd_api"]["status"] = "stopped"
-                task["terminal_api"]["status"] = "stopped"
-            self._mark_dirty()
-            return {"status": "ok", "task": self._task_public(task)}
+                return {"status": "ok", "task": self._task_public(task)}
 
         @app.delete("/api/task/{task_id}", summary="Delete managed task record", dependencies=[Depends(_check_password)])
         def delete_task(task_id: str):
-            task_snapshot: Dict[str, Any] = {}
-            with self._tasks_lock:
-                task = self._tasks.get(task_id)
-                if task is None:
-                    raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
-                if task.get("process_status") in {"starting", "running"}:
-                    raise HTTPException(status_code=400, detail="Running task cannot be deleted")
-                task_snapshot = dict(task)
-                del self._tasks[task_id]
-            if task_snapshot.get("process_status") == _WAITING_TASK_STATUS:
-                # Cancelling a waiting task also drops its workspace so the
-                # queued submission leaves nothing behind.
-                removed_dir = self._purge_waiting_task_workspace(task_snapshot)
+            """Archive and remove a drained task while excluding concurrent queue dispatch."""
+            with self._launch_lock:
+                task_snapshot: Dict[str, Any] = {}
+                with self._tasks_lock:
+                    task = self._tasks.get(task_id)
+                    if task is None:
+                        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+                    if task.get("process_status") in {"preparing", "starting", "running", "stopping", "unknown"}:
+                        raise HTTPException(status_code=400, detail="Running or unresolved task cannot be deleted")
+                    task_snapshot = dict(task)
+                    self.store.archive(task_snapshot)
+                    del self._tasks[task_id]
+                if task_snapshot.get("process_status") == WAITING_TASK_STATUS:
+                    # Cancelling a waiting task also drops its workspace so the
+                    # queued submission leaves nothing behind.
+                    removed_dir = self._purge_waiting_task_workspace(task_snapshot)
+                    self._close_task_runtime(task_id)
+                    self._save_db()
+                    return {"status": "ok", "removed_workspace_dir": removed_dir}
+                self._remember_task_launch_agent(task_snapshot)
                 self._close_task_runtime(task_id)
-                self._mark_dirty()
-                return {"status": "ok", "removed_workspace_dir": removed_dir}
-            self._remember_task_launch_agent(task_snapshot)
-            self._close_task_runtime(task_id)
-            self._mark_dirty()
-            return {"status": "ok"}
+                self._save_db()
+                return {"status": "ok"}
 
         @app.api_route("/task/{task_id}/cmd", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
         @app.api_route("/task/{task_id}/cmd/{subpath:path}", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)

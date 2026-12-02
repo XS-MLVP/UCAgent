@@ -112,6 +112,22 @@ If the verification results need to be delivered, it is recommended to:
 
 ---
 
+## Use Multi-Agent Mode
+
+Reuse the OpenCode and model configuration above, then run from the repository root:
+
+```bash
+make multi MULTI_BACKEND=opencode \
+  MULTI_OVERRIDES="--override global_agent.root=output"
+```
+
+Then enter: “Verify Adder in examples/Adder using the unittest:unittest workflow.”
+The Global session is saved under `output/default/`; new task workspaces use paths such as `output/task-000001/workspace/`.
+Select Super/Sub in the Agent tree to inspect execution, and enter subsequent tasks in Global.
+See the [Multi-Agent guide](docs/content/02_usage/11_multi_agent.en.md) for more options.
+
+---
+
 ## Interact via Web Interface
 
 UCAgent provides Master mode, based on which you can perform centralized Agent management, create tasks, view status, use online terminals, and other operations through the web interface.

@@ -156,7 +156,7 @@ async def main():
                 if "SubAgentTool" in names:
                     schema = next(t.input_schema for t in catalog if t.name == "SubAgentTool")
                     tasks = schema["properties"]["tasks"]["items"]
-                    assert tasks["type"] == "object" and {"id", "instruction"} <= set(tasks["required"])
+                    assert tasks["type"] == "object" and "instruction" in tasks["required"] and "id" in tasks["properties"]
 
                 async def call(name, **arguments):
                     """Require real tool acceptance and expose its public completion event."""
@@ -178,10 +178,10 @@ async def main():
                             dut, workflow = schedule[index]
                             sources = await call("ListDUTs", query=dut)
                             source = next(row for row in sources["duts"] if row["dut_name"] == dut)
-                            result = await call("StartSuper", workflow_ref=workflow, dut_name=dut,
+                            result = await call("StartSuper", workflow=workflow, dut_name=dut,
                                 source_workspace=source["source_workspace"], instruction="Complete sequential verification")
                             assert result["accepted"], result
-                    elif "--pause-fixture" in options and any(a["status"] != "succeeded" for a in agents["agents"]):
+                    elif any(flag in options for flag in ("--pause-fixture", "--restart-fixture")) and any(a["status"] != "succeeded" for a in agents["agents"]):
                         emit("item.completed", item={"type": "agent_message", "text": "Task needs operator action; inspect its recovery state."})
                         emit("turn.completed", usage={"input_tokens": 10, "output_tokens": 4})
                         return
@@ -189,7 +189,7 @@ async def main():
                         workflows = await call("ListWorkflows")
                         duts = await call("ListDUTs", query="DUT")
                         assert len(duts["duts"]) == 1, duts
-                        await call("StartSuper", workflow_ref=workflows["workflows"][0]["workflow_ref"],
+                        await call("StartSuper", workflow=workflows["workflows"][0]["workflow"],
                                    dut_name="DUT", source_workspace=duts["duts"][0]["source_workspace"],
                                    instruction="Complete the requested evidence workflow")
                     else:
@@ -267,6 +267,12 @@ async def main():
                         emit("turn.completed", usage={"input_tokens": 10, "output_tokens": 4})
                         return
                     while not tips["scope_done"]:
+                        if "--restart-fixture" in options and tips.get("stage_index") == 1 and not Path("operator-ready.txt").is_file():
+                            await call("SubmitTaskResult", status="needs_attention", summary="First stage accepted; input required",
+                                issue={"kind": "environment", "summary": "Required input missing", "next_action": "Provide input",
+                                       "conditions": [{"kind": "file_exists", "value": "operator-ready.txt"}]})
+                            emit("turn.completed", usage={"input_tokens": 10, "output_tokens": 4})
+                            return
                         paths = set(re.findall(r'out/[A-Za-z0-9_.-]+', json.dumps(tips)))
                         assert paths, tips
                         for path in paths:

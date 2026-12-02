@@ -283,3 +283,88 @@ else:
         assert ("--loop" in args) == (target == "api_batch")
         if target == "mcp_batch":
             assert "--mcp-server" in args and args[args.index("--mcp-server-port") + 1] == "-1"
+
+
+@pytest.mark.parametrize("change", ["modify", "add", "remove"])
+def test_queued_source_manifest_rejects_changed_inputs(tmp_path, change):
+    """Preparation must not publish inputs under a fingerprint captured before queueing."""
+    from ucagent.core.workspace.preparation import preparation_manifest
+    source = raw_dut(tmp_path / "source")
+    manifest = preparation_manifest(source)
+    path = source / "include/defs.vh"
+    if change == "modify":
+        path.write_text("`define WIDTH 16")
+    elif change == "add":
+        (source / ".include").mkdir()
+        (source / ".include/new.vh").write_text("new constraint")
+    else:
+        path.unlink()
+    job = PreparationJob(SimpleNamespace(), source, tmp_path / "prepared", "Adder", {}, source_manifest=manifest)
+    job.execute()
+    assert job.done.is_set() and "changed while queued" in str(job.error)
+    assert not list(job.context.workspace.iterdir())
+
+
+def test_preparation_detects_transient_input_change_during_copy(tmp_path):
+    """Per-copy byte checks catch a hook that restores the source before the final scan."""
+    from ucagent.core.workspace.preparation import preparation_manifest
+    source = raw_dut(tmp_path / "source")
+    manifest = preparation_manifest(source)
+    path = source / "include/defs.vh"
+    original = path.read_text()
+    def prepare(ctx):
+        """Mutate only while the copying operation observes the source bytes."""
+        path.write_text("`define WIDTH 16")
+        try:
+            ctx.copy(path, ctx.workspace / "defs.vh")
+        finally:
+            path.write_text(original)
+    job = PreparationJob(SimpleNamespace(prepare_workspace=prepare), source, tmp_path / "prepared", "Adder", {}, source_manifest=manifest)
+    job.execute()
+    assert "changed after submission" in str(job.error)
+    assert preparation_manifest(source) == manifest
+
+
+def test_manifest_and_copy_include_dotfiles_but_exclude_runtime_state(tmp_path):
+    """The shared generic policy hashes exactly the files copied into the workspace."""
+    from ucagent.core.workspace.preparation import preparation_manifest
+    source = raw_dut(tmp_path / "source")
+    for relative in [".include/defs.vh", ".constraints", ".ucagent/info.json", ".git/HEAD", "export_cache/blob"]:
+        path = source / relative
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(relative)
+    manifest = preparation_manifest(source)
+    job = PreparationJob(SimpleNamespace(), source, tmp_path / "prepared", "Adder", {}, source_manifest=manifest)
+    job.execute()
+    assert job.error is None
+    assert set(manifest) == {p.relative_to(job.context.workspace).as_posix() for p in job.context.workspace.rglob("*") if p.is_file()}
+    assert {".include/defs.vh", ".constraints"} <= set(manifest)
+    assert not any(key.startswith((".ucagent", ".git", "export_cache")) for key in manifest)
+
+
+@pytest.mark.parametrize("kind", ["directory", "escape"])
+def test_source_manifest_rejects_unsafe_links(tmp_path, kind):
+    """Fingerprinting cannot admit source links that copying would reject."""
+    from ucagent.core.workspace.preparation import preparation_manifest
+    source = raw_dut(tmp_path / "source")
+    if kind == "directory":
+        (source / "cycle").symlink_to(source, target_is_directory=True)
+    else:
+        other = tmp_path / "outside.v"
+        other.write_text("outside")
+        (source / "escape.v").symlink_to(other)
+    with pytest.raises(ValueError, match="symlink"):
+        preparation_manifest(source)
+
+
+
+def test_manifest_checks_cancellation_even_for_empty_inputs(tmp_path):
+    """Traversing an empty directory tree still honors the preparation deadline/cancellation."""
+    from ucagent.core.workspace.preparation import preparation_manifest
+    from ucagent.runtime.workspace_preparation import PreparationCancelled
+    (tmp_path / "empty").mkdir()
+    def cancel():
+        """Represent a cancellation already requested before scanning begins."""
+        raise PreparationCancelled("stop scanning")
+    with pytest.raises(PreparationCancelled, match="stop scanning"):
+        preparation_manifest(tmp_path, check=cancel)

@@ -336,7 +336,7 @@ def test_langfuse_shutdown_waits_for_active_worker(tmp_path, monkeypatch):
     cleanup = threading.Thread(target=value._startup_cleanup.close)
     cleanup.start()
     try:
-        assert value.multi_agent.records["live/t"].cancel.wait(3)
+        assert value.multi_agent.records[value.multi_agent.plans["live"]["task_refs"]["t"]].cancel.wait(3)
         assert not closed.is_set()
     finally:
         release.set()

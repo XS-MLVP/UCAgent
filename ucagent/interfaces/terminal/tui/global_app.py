@@ -5,8 +5,10 @@ from contextlib import asynccontextmanager
 from rich.text import Text
 from textual.app import App
 from textual.binding import Binding
+from textual.reactive import reactive
 from textual.containers import Horizontal
 from textual.widgets import Input, Static, Tree, Footer
+from ucagent.interfaces.terminal.tui.widgets.splitter import VerticalSplitter
 from ucagent.interfaces.terminal.tui.widgets.messages_panel import MessagesPanel
 from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentView
 from ucagent.core.multi_agent.global_agent.display import session_summary
@@ -17,6 +19,8 @@ SESSION_CSS = """
 Screen { background: $background; }
 #global-body { height: 1fr; }
 #global-conversation { width: 1fr; height: 1fr; border: solid $primary; }
+#global-split { width: 1; height: 1fr; background: $surface; }
+#global-split:hover { background: $accent; }
 #agent-tree { width: 38; border: solid $secondary; }
 #global-input { height: 3; margin: 0 1; }
 #session-status { height: auto; padding: 0 1; }
@@ -29,7 +33,7 @@ class SessionApp(App):
         super().__init__(**kwargs)
         self.pages = {}
     def open_view(self, view):
-        key = view.agent_id
+        key = view.task_id + ("/" + view.worker_id if hasattr(view, "worker_id") else "")
         if key not in self.pages:
             page = AgentScreen(view)
             self.pages[key] = page
@@ -51,6 +55,11 @@ class GlobalApp(SessionApp):
     TITLE = "UCAgent · Global"
     BINDINGS = [Binding("ctrl+c", "interrupt", "Interrupt Global", priority=True),
                 Binding("ctrl+q", "detach", "Return to console", priority=True)]
+    BINDINGS += [Binding(key, "split_" + direction, show=False, priority=True)
+                 for key, direction in (("ctrl+left", "left"), ("ctrl+right", "right"),
+                                        ("ctrl+h", "left"), ("ctrl+l", "right"))]
+    tree_width = reactive(38)
+
     def __init__(self, session):
         super().__init__()
         self.frontend, self.host = session, session.host
@@ -69,6 +78,7 @@ class GlobalApp(SessionApp):
         yield Static(f"Global | {self.runtime.workspace} | /help", id="session-status")
         with Horizontal(id="global-body"):
             yield MessagesPanel(id="global-conversation")
+            yield VerticalSplitter("tree_width", invert=True, owner=self, id="global-split")
             yield Tree("Agents", id="agent-tree")
         yield Static(id="global-attention", markup=False)
         yield Input(placeholder="Describe a task or ask about a running Agent...", id="global-input")
@@ -77,6 +87,7 @@ class GlobalApp(SessionApp):
     def on_mount(self):
         self.conversation_panel = self.query_one("#global-conversation", MessagesPanel)
         self.agents_tree = self.query_one("#agent-tree", Tree)
+        self.watch_tree_width(self.tree_width)
         self.status_panel = self.query_one("#session-status", Static)
         self.attention_panel = self.query_one("#global-attention", Static)
         self.previous_tool_suppression = getattr(self.host.agent, "suppress_tool_result_messages", False)
@@ -90,33 +101,64 @@ class GlobalApp(SessionApp):
         self.global_timer = self.set_interval(.2, self.refresh_global)
         self.host.startup.release()
 
+    def validate_tree_width(self, value):
+        """Keep both Global columns visible, including on narrow terminals."""
+        width = self.size.width
+        for body in self.query("#global-body"):
+            width = min(width, body.content_size.width or width)
+        available = max(2, width - 1)
+        minimum = min(20, available // 2)
+        maximum = available - min(30, available // 2)
+        return max(minimum, min(int(value), maximum))
+
+    def watch_tree_width(self, value):
+        """Apply the Global split without altering saved Agent page layouts."""
+        for tree in self.query("#agent-tree"):
+            tree.styles.width = value
+
+    def on_resize(self):
+        """Clamp the split again when the terminal viewport changes."""
+        self.call_after_refresh(lambda: setattr(self, "tree_width", self.tree_width))
+
+    def action_split_left(self):
+        """Move the visible divider left on the active page."""
+        if isinstance(self.screen, AgentScreen):
+            self.screen.action_split_left()
+        else:
+            self.tree_width += 2
+
+    def action_split_right(self):
+        """Move the visible divider right on the active page."""
+        if isinstance(self.screen, AgentScreen):
+            self.screen.action_split_right()
+        else:
+            self.tree_width -= 2
+
     async def refresh_global(self):
         if self.refreshing or not self.is_mounted: return
         self.refreshing = True
         try:
             state = await asyncio.to_thread(self.runtime.list_agents)
-            page = await asyncio.to_thread(self.runtime.events.read, self.cursor)
+            page = await asyncio.to_thread(self.runtime.events.read, "activity", after=self.cursor)
             if not self.conversation_panel.is_attached: return
             self.cursor = page["cursor"]
             panel = self.conversation_panel
-            if page.get("gap"): panel.append_message("Earlier messages are available in the session archive.\n")
-            for event in page["events"]:
-                if event["agent_id"] == "global" and event["kind"] == "message":
-                    panel.append_message(event["payload"].get("text", ""))
-                elif event["agent_id"] == "global" and event["kind"] == "user_input":
-                    panel.append_message(f"[You] {event['payload']['text']}\n")
-                elif event["agent_id"] == "global" and event["kind"] == "turn_finished":
-                    data = event["payload"]
-                    if data.get("error"):
-                        error = data["error"]
-                        message = error.get("message", str(error)) if isinstance(error, dict) else str(error)
-                        panel.append_message(f"[global] {data['state']} · {message}\n")
-                elif event["kind"] in {"queued", "started", "result", "stage_issue", "waiting_input", "runtime_error", "preparation"}:
-                    data = event["payload"]
-                    panel.append_message(f"[{event['agent_id']}] {data.get('text') or data.get('status', event['kind'])}" +
-                                         (f" · {data['error']}" if data.get("error") else "") + "\n")
-            signature = [(a["agent_id"], a["status"], a["attempt"], a.get("stage_index"), a.get("preparation_progress"), (a.get("recovery", {}).get("issue") or {}).get("id"),
-                          [(c["agent_id"], c.get("status")) for c in a.get("children", [])]) for a in state["agents"]]
+            for event in page["data"]:
+                if event.get("task_id") or event.get("worker_id") or event.get("scope", "instance") != "instance":
+                    continue
+                conversational = ((event["source"] == "user" and event["kind"] == "user_input")
+                                  or (event["source"] in {"model", "backend"}
+                                      and event["kind"] in {"message", "reasoning"}
+                                      and event.get("message_role") not in {"user", "system", "tool", "tool_call"}))
+                if not conversational:
+                    continue  # Activity also contains tool logs and operation results, not just conversation.
+                # User inputs are complete messages; model events may be partial chunks.
+                text = event["text"]
+                if event["kind"] == "user_input":
+                    text = "\n[You] " + text.rstrip("\n") + "\n"
+                panel.append_message(text)
+            signature = [(a["task_id"], a["status"], a["client_id"], a.get("stage_index"), a.get("preparation_progress"), (a.get("recovery", {}).get("issue") or {}).get("id"),
+                          [(c["worker_id"], c.get("status")) for c in a.get("children", [])]) for a in state["agents"]]
             if signature != self.tree_state:
                 self.tree_state = signature
                 tree = self.agents_tree
@@ -126,22 +168,27 @@ class GlobalApp(SessionApp):
                     progress = f" {min(agent.get('stage_index', 0) + 1, len(agent['stages']))}/{len(agent['stages'])}" if agent.get("stages") else ""
                     issue = agent.get("recovery", {}).get("issue")
                     label = "⏸ " + reason_label(issue) if issue else agent["status"]
-                    node = tree.root.add(Text(f"{label}{progress} · {agent.get('dut_name', '')} / {agent['workflow_ref'].rsplit(':', 1)[-1]} · {agent['agent_id'][-4:]}"), data=agent["agent_id"], expand=True)
+                    node = tree.root.add(Text(f"{label}{progress} · {agent.get('dut_name', '')} / {agent['workflow'].rsplit(':', 1)[-1]} · {agent['task_id']}"), data=agent["task_id"], expand=True)
                     if agent["status"] == "preparing" and agent.get("preparation_progress"):
                         node.add_leaf(Text(agent["preparation_progress"]))
-                    if agent["agent_id"] == selected: tree.move_cursor(node)
+                    if agent["task_id"] == selected: tree.move_cursor(node)
                     for child in agent.get("children", []):
-                        leaf = node.add_leaf(Text(f"{child.get('status', '')} · {child.get('task_id', '').rsplit('/', 1)[-1]}"), data=(agent["agent_id"], child["agent_id"]))
+                        leaf = node.add_leaf(Text(f"{child.get('status', '')} · {child.get('worker_id', '')}"), data=(agent["task_id"], child["worker_id"]))
                         if leaf.data == selected: tree.move_cursor(leaf)
                 tree.root.expand()
             pending = sum(x["state"] == "queued" for x in self.runtime.inbox.items)
             active = sum(a["status"] not in {"succeeded", "failed", "cancelled"} for a in state["agents"])
             waiting = [a for a in state["agents"] if a["status"] == "waiting_input"]
             self.status_panel.update(Text(f"Global | {active - len(waiting)} running · {len(waiting)} need attention | {pending} queued messages | /help"))
-            notice = ""
+            notice = "Earlier messages are available in the session archive." if page.get("gap") else ""
             if waiting:
                 selected = waiting[0]
-                notice = f"⏸ {selected.get('dut_name', '')} · {reason_label(selected.get('recovery', {}).get('issue'))}   /open {selected['agent_id']} for details and recovery"
+                notice = f"⏸ {selected.get('dut_name', '')} · {reason_label(selected.get('recovery', {}).get('issue'))}   /open {selected['task_id']} for details and recovery"
+            latest = self.runtime.inbox.items[-1] if self.runtime.inbox.items else None
+            if latest and latest["state"] in {"failed", "interrupted"}:
+                error = latest.get("error")
+                detail = error.get("message") if isinstance(error, dict) else error
+                notice = "Global request failed: " + (detail or latest["state"])
             self.attention_panel.update(Text(notice))
             if self.host.snapshot()["instance"] in {"closed", "failed"}: self.exit()
         finally: self.refreshing = False
@@ -155,34 +202,34 @@ class GlobalApp(SessionApp):
         panel = self.query_one("#global-conversation", MessagesPanel)
         try:
             if text == "/help":
-                panel.append_message("/agents · /open AGENT_ID · /cancel AGENT_ID · /retry AGENT_ID · /quit · Ctrl-Q: console\n")
+                panel.append_message("/agents · /open TASK_ID · /cancel TASK_ID · /retry TASK_ID · /quit · Ctrl-Q: console · Drag divider / Ctrl-Left/Right: resize\n")
             elif text == "/agents":
                 panel.append_message(str(self.runtime.root) + "\n" + session_summary(await asyncio.to_thread(self.runtime.list_agents)) + "\n")
             elif text.startswith("/open "):
                 self.open_agent(text.split(maxsplit=1)[1])
             elif text.startswith("/cancel "):
                 result = await asyncio.to_thread(self.runtime.cancel_super, text.split(maxsplit=1)[1])
-                panel.append_message(f"{result['agent_id']}: {result['status']}\n")
+                panel.append_message(f"{result['task_id']}: {result['status']}\n")
             elif text.startswith("/retry "):
-                agent_id = text.split(maxsplit=1)[1]
-                result = await asyncio.to_thread(self.runtime.retry_super, agent_id, self.runtime.agent_status(agent_id)["attempt"])
-                panel.append_message(f"{agent_id}: attempt {result['attempt']} queued\n")
+                task_id = text.split(maxsplit=1)[1]
+                result = await asyncio.to_thread(self.runtime.retry_super, task_id, self.runtime.agent_status(task_id)["client_id"])
+                panel.append_message(f"{task_id}: execution {result['client_id']} queued\n")
             elif text == "/quit": self.host.request_shutdown("operator_exit")
             elif text.startswith("/"): panel.append_message("Unknown interface command. Use /help.\n")
             else:
                 await asyncio.to_thread(self.runtime.submit_input, text)
         except Exception as error: panel.append_message(f"Error: {error}\n")
 
-    def open_agent(self, agent_id):
-        self.runtime.agent_status(agent_id)
-        self.open_view(SuperAgentView(self.runtime.agent_status, agent_id))
+    def open_agent(self, task_id):
+        self.runtime.agent_status(task_id)
+        self.open_view(SuperAgentView(self.runtime, task_id))
 
     def on_tree_node_selected(self, event: Tree.NodeSelected):
         if event.control.id != "agent-tree" or not event.node.data: return
         value = event.node.data
         if isinstance(value, tuple):
             parent, child = value
-            self.open_view(SubAgentView(SuperAgentView(self.runtime.agent_status, parent), child))
+            self.open_view(SubAgentView(SuperAgentView(self.runtime, parent), child))
         else: self.open_agent(value)
 
     def on_key(self, event):

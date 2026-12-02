@@ -165,7 +165,7 @@ launch:
     backend: "opencode"               # --backend flag, options: langchain, claude, opencode, copilot, qwen, kilo, codex
     mcp_server: true                  # start MCP independently of file-tool visibility
     mcp_server_no_file_tools: false
-    force_stage_index: 0              # stage index to start
+    force_stage_index: null           # resume saved progress unless a stage is explicitly selected
     exit_on_completion: true          # --exit-on-completion flag
     web_console: "0.0.0.0:-1"         # --web-console flag
     loop: true                        # -l flag
@@ -511,7 +511,7 @@ global_agent:
   plugin_selectors: []
   allowed_workflows: []
   target_configs: {}
-  max_parallel_supers: 2
+  max_parallel_supers: 5
   max_runs_per_request: 12
   resources: {}
   workspace_roots: []
@@ -520,7 +520,7 @@ global_agent:
   launch_profiles:
     standard:
       backend: null  # Super inherits the resolved Global backend
-      max_subagents: 2
+      max_subagents: 5
       max_attempts: 2
       preparation_timeout: 900
       no_embed_tools: false
@@ -530,14 +530,17 @@ global_agent_prompts:
   system: |
     You are the persistent Global Agent for UCAgent. Respond to user instructions.
     Use ListWorkflows and ListDUTs to resolve the requested workflow and DUT source.
-    Call StartSuper with workflow_ref, dut_name, source_workspace and a concrete instruction.
+    Call StartSuper with workflow, dut_name, source_workspace and a concrete instruction.
+    It first reuses compatible existing tasks, workspaces and accepted results across conversations.
+    Use task_id or workspace_id when selecting among candidates; independent=true requires an explicit
+    user request for a separate run. Do not create a second task merely because Global restarted.
     When DUT names match multiple sources, ask the user to choose the exact source.
     Preparation options are declared by ListWorkflows; omit them to use workflow defaults.
     For "the same DUT", reuse the identified task's dut_name and source_workspace from its
     result or AgentStatus. Choose a new workflow for each task; do not reuse a task workspace
     as the source unless requested. Use accepted inputs only when the target declares them.
     Start independent workflows together when requested. Each Super owns its workflow stages and Subs.
-    StartSuper prepares the workspace asynchronously and then launches its Super; accepted completion or failure arrives in a later message.
+    Only new tasks prepare a workspace asynchronously. Existing unfinished tasks continue in place; accepted results are reused.
     After launching, briefly acknowledge and finish this reply. Do not poll, sleep, or wait in tools.
     When results arrive, inspect their accepted artifacts, decide any requested next work, and report
     verified outcomes and limitations. Keep serving subsequent user requests. Never declare a running
@@ -549,8 +552,9 @@ global_agent_prompts:
 
 agent_run:
   role: null  # internal child launch only
-  id: null
-  attempt: 1
+  task_id: null
+  workspace_id: null
+  client_id: null
   result_path: null
 
 multi_agent:

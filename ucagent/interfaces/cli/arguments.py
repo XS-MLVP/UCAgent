@@ -2,6 +2,8 @@
 
 import argparse
 import ast
+import io
+import tokenize
 import re
 import sys
 from typing import Any, Dict, List, Optional, Union
@@ -27,18 +29,31 @@ def get_override_dict(override_str: Optional[str]) -> OverrideValues:
         return {}
     overrides: List[OverrideDict] = []
     seen = set()
-    for item in override_str.split(","):
+    # The Master emits Python literals; split only separators outside containers and strings.
+    separators, depth = [], 0
+    offsets = [0]
+    for line in override_str.splitlines(keepends=True):
+        offsets.append(offsets[-1] + len(line))
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(override_str).readline):
+            if token.type == tokenize.OP:
+                if token.string in ("[", "(", "{"):
+                    depth += 1
+                elif token.string in ("]", ")", "}"):
+                    depth -= 1
+                elif token.string == "," and depth == 0:
+                    separators.append(offsets[token.start[0] - 1] + token.start[1])
+    except tokenize.TokenError as error:
+        raise ValueError("Invalid override literal") from error
+    boundaries = [-1, *separators, len(override_str)]
+    for start, end in zip(boundaries, boundaries[1:]):
+        item = override_str[start + 1:end]
         key, value = item.split("=", 1)
-        key = key.strip()
-        value = value.strip()
-        if value.startswith('"') or value.startswith("'"):
-            assert value.endswith('"') or value.endswith("'"), "Value must be enclosed in quotes"
-            value = value[1:-1]  # Remove quotes
-        else:
-            try:
-                value = ast.literal_eval(value)  # Convert Python literals while leaving raw strings alone.
-            except (ValueError, SyntaxError):
-                value = value.strip()
+        key, value = key.strip(), value.strip()
+        try:
+            value = ast.literal_eval(value)
+        except (ValueError, SyntaxError):
+            value = value.strip()
         overrides.append({key: value})
         seen.add(key)
     if len(overrides) == len(seen):
@@ -471,8 +486,8 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
     stages.add_argument(
         "--force-stage-index",
         type=int,
-        default=0,
-        help="Force the stage index to start from a specific stage. If this rewinds saved progress, saved data from that stage onward is reset."
+        default=None,
+        help="Resume saved progress when omitted. An explicit index, including 0, resets saved data from that stage onward when rewinding."
     )
 
     resources.add_argument(

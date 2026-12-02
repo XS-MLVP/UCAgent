@@ -63,6 +63,12 @@ Master 模式下的 `--backend` 用于设置 Launch 页启动子 Agent 时的默
 完成 2-3 节点集群准备，并在 manager 上执行 `make swarm_master`。该目标会启动
 Master Web 并将 Launch 页默认模式设置为 `docker_swarm`。
 
+### 与 Multi 共用管理空间
+
+同一管理根只有一个 Master 写入数据库。Multi 连接该 Master，复用 `/api/tasks`、`/api/relaunch`、停止、CMD 控制和事件接口；Web 页面能看到相同任务。新任务默认使用 `task-000001` 等持久递增编号，已结束记录保留。原工作区 relaunch 保持 `task_id/workspace_id`，新进程使用新的 `client_id`，旧日志和已验收产物保存在 `.ucagent/master_db/task_history/`。
+
+共享队列仍执行 `master_api.max_task_count` 的物理任务限制；Multi 另声明会话执行容量与命名资源，暂停后的名额须等写入者退出才释放。Global 的默认会话、复用判定与功能差异见 [Global Agent](13_global_agent.md)。
+
 ### 2.2 连接 Agent 到 Master
 
 ```bash
@@ -219,11 +225,11 @@ Launch 默认设置 `mcp_server: true`、`mcp_server_no_file_tools: false`，为
 
 ### 6.4 执行信息与系统日志
 
-右下角 Output 默认显示 **Activity（执行信息）**：模型/后端输出、工具调用与结果、阶段检查进展和命令输出。HTTP 访问记录与服务诊断归入 **System logs（系统日志）**；警告或错误会在页签上提示。**Raw output（原始输出）** 保留当前进程捕获的控制台原文，用于排查问题。长工具结果及最近的命令结果可以展开查看。
+右下角 Output 默认显示 **Activity（执行信息）**：模型/后端消息、工具调用与结果，以及操作结果通知。工具和阶段运行日志、普通 stdout/stderr、命令流式输出、HTTP 访问记录与服务诊断归入 **System logs（系统日志）**；警告或错误会在页签上提示。**Raw output（原始输出）** 保留当前进程捕获的控制台原文，用于排查问题。长工具结果及最近的命令结果可以展开查看。
 
 Web 与 TUI 可以同时显示模型消息，打开或关闭 TUI 不会使 Web 丢失模型输出。向上滚动时暂停跟随，点击新内容提示回到底部；Clear 只清空当前浏览器的当前视图，不删除公共日志或其他终端的内容。各视图独立限制记录数量和文本大小，缓冲淘汰、超长记录截断及服务重启都会明确提示。
 
-这里显示的是后端实际输出的消息，不是完整模型请求上下文。外部命令行后端尚未区分的回答与诊断保留为 Backend 输出。分类记录仅保存在当前进程内存中；历史子工作区显示暂无保存的执行信息，不借用 Master 的实时日志。托管任务已有的进程日志仍可在 Task 页查看。
+这里展示框架已记录的模型交互和运行日志，不代表外部命令行后端的完整私有模型上下文。Multi 管理的执行会将标准事件保存到任务历史，位置与保存边界见 [Global Agent](13_global_agent.md#消息与日志的本地保存)；未启用事件归档的独立实例仍只保留当前进程缓冲。没有实时事件接口的历史子工作区会提示执行信息不可用，不借用 Master 的实时日志；归档可通过任务历史接口查询，托管任务的进程日志仍可在 Task 页查看。Web 保留 Activity / System logs / Raw output 三个视图；Multi TUI 的 HTTP 独立标签不改变 Web 的分区。
 
 升级后需要重启对应 UCAgent 进程并刷新页面。仅刷新页面不会让运行中的旧进程具备分类接口。
 

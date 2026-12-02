@@ -54,7 +54,7 @@ function launchPage(backend, disabled) {
   getElementById('launch-mode').options = [{value: 'process'}];
   evaluate(`
     renderSimulatorChoices = () => {}; renderLaunchModeStatus = () => {};
-    syncRelaunchForceStageIndex = () => {}; syncRelaunchLockedFields = () => {};
+    syncRelaunchLockedFields = () => {};
     getSelectedModule = () => 'Adder'; getMainFile = () => null;
     getSelectedSimulator = () => 'verilator'; collectEnvOverrides = () => ({});
     getCompileInfo = () => ({dut_name: 'Adder'}); isCompileCurrent = () => true;
@@ -149,4 +149,21 @@ test('disabling MCP is preserved in both previews and payloads', () => {
   assert.doesNotMatch(page.evaluate('state.batchMode = true; buildBatchCommandPreview()'), /--mcp-server/);
   assert.equal(page.evaluate('collectLaunchPayload().mcp_server'), false);
   assert.equal(page.evaluate('collectBatchLaunchPayload(state.batchItems[0]).mcp_server'), false);
+});
+
+
+test('unset stage resumes progress and an explicit zero remains numeric', () => {
+  const page = launchPage('codex', false);
+  page.evaluate('renderDynamicLaunchSettings({force_stage_index: null});');
+  const field = page.fields.get('force_stage_index');
+  assert.equal(field.dataset.launchType, 'number');
+  assert.equal(page.evaluate('collectLaunchPayload().force_stage_index'), null);
+  assert.ok(!page.evaluate('buildCommandPreview()').includes('--force-stage-index'));
+  field.value = '0';
+  assert.equal(page.evaluate('collectLaunchPayload().force_stage_index'), 0);
+  assert.match(page.evaluate('buildCommandPreview()'), /--force-stage-index 0/);
+  page.evaluate(`state.relaunch = true; state.launchDefaultForceStageIndex = '0';
+    syncRelaunchForceStageIndex();`);
+  assert.equal(field.value, '');
+  assert.equal(page.evaluate('collectLaunchPayload().force_stage_index'), null);
 });

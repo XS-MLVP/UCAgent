@@ -7,7 +7,7 @@ import logging
 import sys
 import threading
 
-from ucagent.util.output import OUTPUT_METADATA, OUTPUT_RECORDED, output_context
+from ucagent.util.output import AGENT_ACTOR, SERVICE_ACTOR, OUTPUT_METADATA, OUTPUT_RECORDED, output_context
 
 
 OUTPUT_OWNER = ContextVar("ucagent_output_owner", default=None)
@@ -37,10 +37,12 @@ class OutputBuffer:
                                session_id=metadata.get("session_id"))
             if not OUTPUT_RECORDED.get():
                 source = metadata.pop("source", "console")
-                owned_activity = metadata.get("scope", "instance") == "instance" and source in (
-                    "model", "backend", "tool", "stage", "command")
-                view = "activity" if owned_activity else "system"
-                self.events.append(text, view=view, source=source, **metadata)
+                # Unrecorded stdout/stderr is the original Console stream. Model
+                # exchanges use the explicit sink; their echoes are suppressed above.
+                for key in ("message_id", "message_role", "tool_call_id", "content"):
+                    metadata.pop(key, None)
+                metadata["kind"] = "log" if metadata.get("level") or metadata.get("kind") == "log" else "output"
+                self.events.append(text, view="system", source=source, **metadata)
         with self._lock:
             lines = (self._pending + text).split("\n")
             self._lines.extend(lines[:-1])
@@ -204,7 +206,7 @@ class ServiceLogHandler(logging.Handler):
     @classmethod
     def install(cls):
         """Acquire one process bridge shared by all installed runtime output owners."""
-        for name in ("uvicorn.access", "uvicorn.error"):
+        for name in ("uvicorn.access", "uvicorn.error", "httpx"):
             if name in cls.installed:
                 continue
             logger = logging.getLogger(name)
@@ -225,29 +227,48 @@ class ServiceLogHandler(logging.Handler):
         cls.installed.clear()
 
     def emit(self, record):
-        """Keep access/service logs out of model activity, including their echoed copies."""
+        """Attribute listener logs to explicit service owners and client logs to their caller."""
         owner = OUTPUT_OWNER.get()
-        with StreamBridge.lock:
-            buffers = [owner] if owner is not None else list(StreamBridge.buffers)
-        for buffer in buffers:
-            if buffer.events is not None:
-                buffer.events.append(self.format(record) + "\n", view="system",
-                                     source="http" if record.name == "uvicorn.access" else "service",
-                                     kind="log", level=record.levelname,
-                                     scope="instance" if owner is not None else "process")
-        # The original handlers still own terminal/file output. Suppress only a
-        # second classified event if their formatted text crosses StreamBridge.
-        token = OUTPUT_RECORDED.set(True)
+        source = "http" if record.name in {"uvicorn.access", "httpx"} else "service"
+        scope = "instance" if owner is not None else "process"
+        # MCP listeners inherit a worker context for tool calls. Transport records
+        # and their raw terminal echoes must not borrow that execution identity.
+        actor_token = AGENT_ACTOR.set(AGENT_ACTOR.get() if record.name == "httpx" else SERVICE_ACTOR.get())
+        http = None
+        if source == "http" and isinstance(record.args, tuple) and len(record.args) == 5:
+            from urllib.parse import urlsplit
+            if record.name == "uvicorn.access":
+                _, method, url, _, status = record.args
+            else:
+                method, url, _, status, _ = record.args
+            http = {"method": str(method), "path": urlsplit(str(url)).path,
+                    "status": int(status)}
+        metadata_token = OUTPUT_METADATA.set({"source": source, "kind": "log",
+                                             "level": record.levelname, "scope": scope})
         try:
-            handlers = list(self.handlers)
-            parent = self.logger.parent if self.propagate else None
-            while parent is not None:
-                handlers.extend(parent.handlers)
-                parent = parent.parent if parent.propagate else None
-            if not handlers and logging.lastResort is not None:
-                handlers = [logging.lastResort]
-            for handler in handlers:
-                if record.levelno >= handler.level:
-                    handler.handle(record)
+            with StreamBridge.lock:
+                buffers = ([owner] if owner is not None else
+                           [] if record.name == "httpx" else list(StreamBridge.buffers))
+            for buffer in buffers:
+                if buffer.events is not None:
+                    buffer.events.append(self.format(record) + "\n", view="system",
+                                         source=source, kind="log", level=record.levelname, scope=scope, http=http)
+            # Original handlers retain terminal/file output, but not a second
+            # classified record when their formatted text crosses StreamBridge.
+            token = OUTPUT_RECORDED.set(True)
+            try:
+                handlers = list(self.handlers)
+                parent = self.logger.parent if self.propagate else None
+                while parent is not None:
+                    handlers.extend(parent.handlers)
+                    parent = parent.parent if parent.propagate else None
+                if not handlers and logging.lastResort is not None:
+                    handlers = [logging.lastResort]
+                for handler in handlers:
+                    if record.levelno >= handler.level:
+                        handler.handle(record)
+            finally:
+                OUTPUT_RECORDED.reset(token)
         finally:
-            OUTPUT_RECORDED.reset(token)
+            OUTPUT_METADATA.reset(metadata_token)
+            AGENT_ACTOR.reset(actor_token)

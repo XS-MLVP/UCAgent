@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ucagent.interfaces.server.api_master.common import (
     _config_ref_name,
+    _is_pid_alive,
     _now,
     _path_is_under,
     _safe_name,
@@ -179,7 +180,7 @@ class RelaunchMixin:
         if not task:
             return False
         status = str(task.get("process_status") or "").strip().lower()
-        return status in {"stopped", "failed"} or bool(task.get("finished_at"))
+        return status in {"stopped", "failed"}
 
     def _compiled_workspace_match_path(self, ws: Dict[str, Any]) -> str:
         try:
@@ -352,6 +353,7 @@ class RelaunchMixin:
         return {
             "exists": exists,
             "path": info_path,
+            "workflow": str(data.get("workflow") or ""),
             "config_file": config_file,
             "config_arg": config_file,
             "dut_name": dut_name,
@@ -580,7 +582,7 @@ class RelaunchMixin:
     ) -> Dict[str, Any]:
         task_id = str(task_id or "").strip()
         workspace_id = str(workspace_id or "").strip()
-        sub_workspace = str(sub_workspace or "").strip().strip("/")
+        sub_workspace = str(sub_workspace or "").strip().rstrip("/")
         task_snapshot: Optional[Dict[str, Any]] = None
         if task_id:
             with self._tasks_lock:
@@ -709,6 +711,11 @@ class RelaunchMixin:
                     status = self._agent_status(agent)
                     if status == "exit":
                         continue
+                    if (existing_task and existing_task.get("launch_mode") == "process"
+                            and agent_id == existing_task.get("client_id") and self._task_is_finished(existing_task)
+                            and extra.get("pid") and not _is_pid_alive(extra["pid"])):
+                        # Actual local process exit outranks an unexpired last heartbeat.
+                        continue
                     blockers.append(
                         f"Client list still contains agent '{agent_id}' related to task '{task_id}' "
                         f"(status: {status}). Wait for it to exit or remove it from the client list before relaunching."
@@ -734,7 +741,8 @@ class RelaunchMixin:
         info_dut_name = str(ucagent_info.get("dut_name") or ucagent_info.get("DUT") or "").strip()
         compile_ready = compile_info.get("status") == "success"
         info_ready = bool(ucagent_info.get("exists") and info_dut_name)
-        if not compile_ready and not info_ready:
+        workflow_ready = ws.get("workflow_preparation", {}).get("status") == "ready"
+        if not compile_ready and not info_ready and not workflow_ready:
             blockers.append(
                 "The relaunch workspace has no successful DUT compile result and .ucagent/ucagent_info.json does not record DUT."
             )
@@ -765,6 +773,7 @@ class RelaunchMixin:
             if not self._task_is_finished(task):
                 raise ValueError(f"Task '{task_id}' is still running and cannot be relaunched")
             task_snapshot = dict(task)
+            self._archive_task(task)
             self._tasks.pop(task_id, None)
         self._remember_task_launch_agent(task_snapshot)
         self._close_task_runtime(task_id)

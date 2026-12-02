@@ -89,27 +89,7 @@ _LAUNCH_MODE_LABELS = {
     "k8s": "Kubernetes",
 }
 _CONTAINER_LAUNCH_MODES = {"docker", "docker_swarm", "k8s"}
-# A task occupies one execution slot from these statuses until it reaches a
-# terminal status; waiting tasks are queued and do not consume a slot.
-_ACTIVE_TASK_STATUSES = {"pending", "starting", "running", "stopping"}
-_WAITING_TASK_STATUS = "waiting"
 
-
-def _task_queue_seq(task: Dict[str, Any]) -> float:
-    """Effective launch-queue sequence of a waiting task record.
-
-    Records enqueued after queue reordering support always carry ``queue_seq``;
-    falling back to ``created_at`` keeps legacy hand-made records ordered by
-    submission time instead of jumping the queue.
-    """
-    for key in ("queue_seq", "created_at"):
-        try:
-            value = float(task.get(key) or 0)
-        except (TypeError, ValueError):
-            continue
-        if value > 0:
-            return value
-    return 0.0
 _MASTER_SOURCE_CONTAINER_PATH = "/UCAgent"
 _K8S_JOB_STATUS_JSONPATH = "{.status.active} {.status.succeeded} {.status.failed}"
 _SWARM_SERVICE_PREFIX = "ucagent-"
@@ -357,7 +337,9 @@ def _merge_launch_default_args(req: Dict[str, Any], default_args: Dict[str, Any]
             continue
         current = merged.get(key)
         if current is None:
-            merged[key] = value
+            # An explicit null stage means resume saved progress, including on repeated normalization.
+            if key != "force_stage_index" or key not in (req or {}):
+                merged[key] = value
         elif isinstance(current, str) and not current.strip():
             merged[key] = value
         elif isinstance(current, (list, tuple)) and not current:

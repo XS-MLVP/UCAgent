@@ -3,8 +3,64 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 import shutil
+import hashlib
+import json
+import os
+import stat
 
 from pydantic import BaseModel, ConfigDict
+
+
+IGNORED_SOURCE_NAMES = frozenset({".ucagent", ".git", "__pycache__", ".venv"})
+
+
+def preparation_source_paths(source, excluded_paths=(), check=None):
+    """Enumerate exactly the ordinary input files accepted by workspace copying, including dotfiles."""
+    root = Path(source).resolve()
+    excluded = tuple(Path(path).resolve() for path in excluded_paths)
+    pending = [root]
+    while pending:
+        if check is not None:
+            check()
+        path = pending.pop()
+        if any(path.resolve().is_relative_to(item) for item in excluded):
+            continue
+        if not path.resolve().is_relative_to(root):
+            raise ValueError(f"Source symlink escapes workspace: {path}")
+        if path.is_symlink() and path.is_dir():
+            raise ValueError(f"Source directory symlink cannot be copied safely: {path}")
+        if path.is_dir():
+            pending.extend(reversed(sorted(child for child in path.iterdir()
+                if child.name not in IGNORED_SOURCE_NAMES and not child.name.endswith((".pyc", "_cache")))))
+        elif path.is_file():
+            yield path
+        else:
+            raise ValueError(f"Source input must be a regular file or directory: {path}")
+
+
+def preparation_manifest(source, excluded_paths=(), check=None):
+    """Fingerprint prepared inputs using their relative names, sizes and streamed contents."""
+    root = Path(source).resolve()
+    manifest = {}
+    for path in preparation_source_paths(root, excluded_paths, check):
+        digest, size = hashlib.sha256(), 0
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                if check is not None:
+                    check()
+                digest.update(block)
+                size += len(block)
+        manifest[path.relative_to(root).as_posix()] = {"size": size, "sha256": digest.hexdigest()}
+    return manifest
+
+
+def preparation_digest(manifest, *, config=None, source=None):
+    """Hash business inputs; the selected config is separately covered by its resolved business digest."""
+    excluded = None
+    if config and source and Path(config).resolve().is_relative_to(Path(source).resolve()):
+        excluded = Path(config).resolve().relative_to(Path(source).resolve()).as_posix()
+    return hashlib.sha256(json.dumps({key: value for key, value in manifest.items() if key != excluded},
+                                    sort_keys=True).encode()).hexdigest()
 
 
 class PreparationOptions(BaseModel):
@@ -23,6 +79,8 @@ class WorkspacePreparation:
     check_cancelled: Callable[[], None]
     run_command: Callable
     cache: Path | None = None
+    excluded_paths: tuple[Path, ...] = ()
+    source_manifest: dict | None = None
 
     def copy(self, source, destination):
         """Copy inputs without following directory links or importing runtime state."""
@@ -32,20 +90,35 @@ class WorkspacePreparation:
         if not destination.resolve().is_relative_to(self.workspace.resolve()):
             raise ValueError("Preparation destination escapes workspace")
         self.check_cancelled()
+        if any(source.resolve().is_relative_to(path) for path in self.excluded_paths):
+            return
         if source.is_symlink() and source.is_dir():
             raise ValueError(f"Source directory symlink cannot be copied safely: {source.name}")
         if source.is_file():
             destination.parent.mkdir(parents=True, exist_ok=True)
             # Copy in bounded chunks so large model libraries remain cancellable.
+            expected = None
+            if self.source_manifest is not None:
+                relative = source.relative_to(self.source).as_posix()
+                expected = self.source_manifest.get(relative)
+                if expected is None:
+                    raise ValueError(f"Source input was added after submission: {relative}")
+            digest, size = hashlib.sha256(), 0
             with source.open("rb") as src, destination.open("wb") as dst:
+                if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
+                    raise ValueError(f"Source input is not a regular file: {source}")
                 while data := src.read(1024 * 1024):
                     self.check_cancelled()
                     dst.write(data)
+                    digest.update(data)
+                    size += len(data)
+            if expected is not None and expected != {"size": size, "sha256": digest.hexdigest()}:
+                raise ValueError(f"Source input changed after submission: {relative}; submit the updated inputs again")
             shutil.copystat(source, destination)
             return
         destination.mkdir(parents=True, exist_ok=True)
         for child in sorted(source.iterdir()):
-            if child.name in {".ucagent", ".git", "__pycache__", ".venv"} or child.name.endswith((".pyc", "_cache")):
+            if child.name in IGNORED_SOURCE_NAMES or child.name.endswith((".pyc", "_cache")):
                 continue
             self.copy(child, destination / child.name)
 
@@ -58,3 +131,38 @@ def rtl_source(source, dut_name):
         if any((root / f"{dut_name}{suffix}").is_file() for suffix in (".v", ".sv")):
             return root
     raise ValueError(f"No {dut_name}.v or {dut_name}.sv found; select a DUT source with ListDUTs or provide source_workspace.")
+
+
+PICKER_SIMULATORS = {
+    "verilator": {"label": "Verilator", "waveform_suffix": "fst"},
+    "vcs": {"label": "VCS", "waveform_suffix": "fsdb"},
+    "gsim": {"label": "GSim", "waveform_suffix": "fst"},
+    "uvs": {"label": "UVS", "waveform_suffix": "usdb"},
+}
+
+
+def simulator_rw_mode(simulator):
+    """Use direct memory access only for Verilator exports."""
+    if simulator not in PICKER_SIMULATORS:
+        raise ValueError("Unsupported Picker simulator")
+    return "1" if simulator == "verilator" else "0"
+
+
+def picker_export_command(workspace, dut_name, selected_module, main_verilog_path, simulator,
+                          *, filelist_path="", f_filelist_paths=(), extra_args=()):
+    """Build the common Picker export contract for Web compilation and workflow preparation."""
+    access = simulator_rw_mode(simulator)
+    suffix = PICKER_SIMULATORS[simulator]["waveform_suffix"]
+    cmd = ["picker", "export"]
+    if main_verilog_path:
+        cmd.append(str(main_verilog_path))
+    cmd.extend(["--sim", simulator, "--rw", access, "--sname", selected_module,
+                "--tdir", str(Path(workspace)) + "/", "-c", "-w",
+                str(Path(workspace) / dut_name / f"{dut_name}.{suffix}")])
+    if filelist_path and Path(filelist_path).is_file():
+        cmd.extend(["--fs", str(filelist_path)])
+    for path in f_filelist_paths:
+        if path and Path(path).is_file():
+            cmd.extend(["--filelist", str(Path(path).resolve())])
+    cmd.extend(str(arg) for arg in extra_args if str(arg).strip())
+    return cmd

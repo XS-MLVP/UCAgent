@@ -10,7 +10,7 @@ import pytest
 
 from test_runtime_host import make_host
 from test_control_api_runtime import api
-from test_global_agent import runtime as global_runtime, start, prepare
+from test_global_agent import runtime as global_runtime, start
 from ucagent.core.stage.work import StageWork
 from ucagent.runtime.session import RuntimeSession
 from ucagent.runtime.control.commands import CommandSession
@@ -110,7 +110,8 @@ def test_shutdown_retries_failing_owners_without_losing_supervisor(tmp_path, own
         target = host.agent_sessions = SimpleNamespace(close=lambda: {"closed": True})
     elif owner == "multi_agent":
         target = host.agent.multi_agent = SimpleNamespace(close=lambda timeout: {"closed": True},
-                                                        has_active=lambda: False, issue=None, status=lambda: {"tasks": []})
+                                                        has_active=lambda: False, issue=None, workflow_state="waiting_plan",
+                                                        save_checkpoint=Mock(), status=lambda: {"tasks": []})
     else:
         target = getattr(host, owner)
     close = target.close
@@ -138,20 +139,32 @@ def test_shutdown_retries_failing_owners_without_losing_supervisor(tmp_path, own
     assert host._closed.is_set() and owner in host._steps
 
 
-def test_global_cancel_failure_retains_child_for_shutdown_retry(global_runtime, monkeypatch):
-    """A cancellation exception neither loses the process handle nor closes the session early."""
-    agent_id = start(global_runtime)
-    prepare(global_runtime)
-    handle = global_runtime.handles[agent_id]
-    cancel = global_runtime.launcher.cancel
-    monkeypatch.setattr(global_runtime.launcher, "cancel", Mock(side_effect=RuntimeError("cancel failed")))
+def test_global_cancel_failure_retains_task_for_shutdown_retry(global_runtime, monkeypatch):
+    """A failed Master stop remains retryable until the owned task actually drains."""
+    task_id = start(global_runtime)["task_id"]
+    global_runtime.owns_master = True
+    reference = global_runtime.references[task_id].copy()
+    row = global_runtime.client.rows[task_id]
+    assert row["owner_session_id"] == str(global_runtime.root)
+    stop_task = Mock(side_effect=RuntimeError("cancel failed"))
+    monkeypatch.setattr(global_runtime.client, "stop_task", stop_task)
     with pytest.raises(RuntimeError, match="cancel failed"):
         global_runtime.close()
-    assert global_runtime.handles[agent_id] is handle
+    stop_task.assert_called_once_with(task_id)
+    assert global_runtime.references[task_id] == reference
     assert global_runtime.has_active()
-    monkeypatch.setattr(global_runtime.launcher, "cancel", cancel)
+
+    stop_task.side_effect = None
+    stop_task.return_value = dict(row, process_status="stopping")
+    assert global_runtime.close() == {"closed": False}
+    assert stop_task.call_count == 2
+    assert global_runtime.has_active()
+
+    row["process_status"] = "stopped"
     assert global_runtime.close() == {"closed": True}
-    assert not global_runtime.handles and not global_runtime.has_active()
+    assert stop_task.call_count == 2
+    assert not global_runtime.has_active()
+    assert global_runtime.references[task_id] == reference
 
 
 @pytest.mark.parametrize("field", ["detail", "evidence"])

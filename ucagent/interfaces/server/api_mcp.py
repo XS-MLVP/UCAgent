@@ -68,6 +68,7 @@ class McpServer:
         self.tools = list(tools)
         self.cfg = cfg
         self.logger = logger
+        self.log_actor = None
         self.host = host
         self.port = port
         self.no_file_ops = no_file_ops
@@ -107,6 +108,7 @@ class McpServer:
                 )
             except Exception as error:
                 return False, f"Failed to create MCP server: {error}"
+            server.log_actor = self.log_actor
             self._server = server
             info("Init Prompt:\n" + self.cfg.get_value("mcp_server.init_prompt", ""))
 

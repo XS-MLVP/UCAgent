@@ -39,7 +39,7 @@ class VerifyAgent:
         thread_id: Optional[int] = None,
         debug: bool = False,
         no_embed_tools: bool = False,
-        force_stage_index: int = 0,
+        force_stage_index: int | None = None,
         force_todo: bool = False,
         no_write_targets: Optional[List[str]] = None,
         interaction_mode: str = "standard",

@@ -87,7 +87,7 @@ See [Web Master User Guide](07_web_master.md) for the Master's Dashboard, Launch
 
 | Option | Short | Value/Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| --force-stage-index |      | int             | 0      | Specifies the runtime stage index; rollback resets saved data for that stage and subsequent stages                        |
+| --force-stage-index |      | int             | Unset  | Resumes saved progress by default; explicitly selecting an index (including 0) resets saved data from that stage onward when rewinding |
 | --ref               |      | str (repeatable)   | []     | Specifies reference files that a stage needs to read; format: `[stage_index:]file_path1[,file_path2]` |
 | --skip              |      | int (repeatable)   | []     | Skips the specified stage index; can be provided repeatedly                  |
 | --unskip            |      | int (repeatable)   | []     | Unskips the specified stage index; can be provided repeatedly              |

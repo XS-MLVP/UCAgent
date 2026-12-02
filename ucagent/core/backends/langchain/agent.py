@@ -2,8 +2,9 @@
 """LangChain backend integration for UCAgent."""
 
 import threading
+from uuid import uuid4
 from concurrent.futures import CancelledError
-from ucagent.util.output import output_source, output_context
+from ucagent.util.output import output_source, output_context, publish_output
 
 from ucagent.core.backends.base import AgentBackendBase, BackendCapabilities
 from ucagent.core.backends.langchain.cancellation import AsyncModelView, CancellableModelCalls, ModelRequests
@@ -164,10 +165,50 @@ class UCAgentLangChainBackend(AgentBackendBase):
                 body = formatter(content_text(msg.content))
         return format_message(msg, body=body, sender=getattr(self.vagent, "message_sender", None))
 
+    def _display_inputs(self, instructions):
+        """Publish actual new inputs once; saved graph history is not replayed each turn."""
+        seen = {msg.id or id(msg) for msg in getattr(self, "_status_messages", ())}
+        manager = getattr(self, "message_manage_node", None)
+        system = getattr(manager, "system_message", None)
+        if system is not None and system.content != getattr(self, "_display_system", None):
+            self.echo_message(system)
+            self._display_system = system.content
+        for msg in instructions.get("messages", ()):
+            # Give new inputs their graph identity before LangGraph copies them.
+            # Otherwise a later values event can replay the same input under a new ID.
+            if not msg.id:
+                msg.id = uuid4().hex
+            key = msg.id
+            if isinstance(msg, SystemMessage):
+                if msg.content != getattr(self, "_display_system", None):
+                    self.echo_message(msg)
+                    self._display_system = msg.content
+            elif key not in seen:
+                self.echo_message(msg)
+            seen.add(key)
+        return seen
+
+    def _display_stream(self, text, message_id, *, end="", content=None):
+        """Keep streamed chunks under one response identity, including its final tail."""
+        with output_context(message_id=message_id, message_role="assistant",
+                            content=text if content is None else content):
+            self.vagent.message_echo(text, end=end)
+
     def echo_message(self, msg):
         """Emit one complete text message under its model/tool output attribution."""
+        role = {"ai": "assistant", "human": "user", "system": "system", "tool": "tool"}[msg.type]
+        body = content_text(msg.content, include_reasoning_fields=isinstance(msg, AIMessage))
+        if isinstance(msg, SystemMessage):
+            if msg.content == getattr(self, "_display_system", None):
+                return
+            publish_output(self.format_message(msg) + "\n", source="model", kind="message", message_role="system",
+                           message_id=msg.id or uuid4().hex, content=body)
+            self._display_system = msg.content
+            return
         with output_context(source="tool" if isinstance(msg, ToolMessage) else "model",
-                            kind="result" if isinstance(msg, ToolMessage) else "message"):
+                            kind="result" if isinstance(msg, ToolMessage) else "message",
+                            message_id=msg.id or uuid4().hex, message_role=role, content=body,
+                            tool_call_id=msg.tool_call_id if isinstance(msg, ToolMessage) else None):
             rendered = self.format_message(msg)
             if rendered:
                 self.vagent.message_echo(rendered)
@@ -176,7 +217,8 @@ class UCAgentLangChainBackend(AgentBackendBase):
     def do_work_stream(self, instructions, config):
         """Render each main-model response with a separate header and intact text lines."""
         self.prepare()
-        seen = set()
+        seen = self._display_inputs(instructions)
+        response_id = uuid4().hex
         streamed_text = ""
         line_open = False
         try:
@@ -198,8 +240,8 @@ class UCAgentLangChainBackend(AgentBackendBase):
                     if not streamed_text:
                         sender = getattr(self.vagent, "message_sender", None)
                         title = f" AI Message{(' · ' + sender) if sender else ''} "
-                        self.vagent.message_echo("\n" + title.center(80, "=") + "\n")
-                    self.vagent.message_echo(text, end="")
+                        self._display_stream("\n" + title.center(80, "=") + "\n", response_id, content="", end="\n")
+                    self._display_stream(text, response_id)
                     streamed_text += text
                     line_open = not text.endswith("\n")
                     continue
@@ -219,32 +261,38 @@ class UCAgentLangChainBackend(AgentBackendBase):
                         if final_text.startswith(streamed_text):
                             tail = final_text[len(streamed_text):]
                             if tail:
-                                self.vagent.message_echo(tail, end="")
+                                self._display_stream(tail, response_id)
                                 line_open = not tail.endswith("\n")
                         if line_open:
-                            self.vagent.message_echo("")
+                            self._display_stream("", response_id, end="\n")
                             line_open = False
                         if deferred_reasoning.strip():
-                            self.vagent.message_echo(deferred_reasoning.rstrip("\n"))
+                            self._display_stream(deferred_reasoning.rstrip("\n"), response_id, end="\n", content=deferred_reasoning)
                         tool_call = get_ai_message_tool_call(msg)
                         if tool_call:
-                            with output_context(source="tool", kind="call"):
+                            # Reuse the existing rendered call block; publishing its body
+                            # again would duplicate it when task pages preserve event text.
+                            call_id = msg.tool_calls[0].get("id") if len(msg.tool_calls) == 1 else None
+                            with output_context(source="tool", kind="call", message_role="tool_call",
+                                                message_id=response_id + ":calls", tool_call_id=call_id,
+                                                content=tool_call):
                                 self.vagent.message_echo("\n" + tool_call)
+                        response_id = uuid4().hex
                         streamed_text = ""
                     else:
                         if line_open:
-                            self.vagent.message_echo("")
+                            self._display_stream("", response_id, end="\n")
                             line_open = False
                         self.echo_message(msg)
         finally:
             if line_open:
-                self.vagent.message_echo("")
+                self._display_stream("", response_id, end="\n")
 
     @output_source("model")
     def do_work_values(self, instructions, config):
         """Emit complete text messages without serializing provider block dictionaries."""
         self.prepare()
-        seen = set()
+        seen = self._display_inputs(instructions)
         for _, step in self.agent.stream(instructions, config, stream_mode=["values"]):
             if self.vagent.is_break() and not (getattr(self.vagent, "execution_session", None)
                     and self.vagent.execution_session.yielded()):

@@ -13,5 +13,5 @@ def attach(session_dir, agent):
     from ucagent.interfaces.terminal.tui.global_app import AttachApp
 
     provider = DiskRunProvider(session_dir)
-    provider(agent)
+    provider.agent_status(agent)
     AttachApp(SuperAgentView(provider, agent)).run()

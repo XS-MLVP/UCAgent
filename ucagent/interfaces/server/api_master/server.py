@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import base64
 import json
 import os
@@ -18,6 +19,9 @@ import threading
 import time
 from ucagent.runtime.services import lifecycle_timeout, start_http_listeners, stop_http_listeners
 import uuid
+import weakref
+from ucagent.util.persistence import DirectoryLease, atomic_json
+from ucagent.util.redaction import redact_config, secret_field
 from typing import Any, Dict, List, Optional, Tuple
 from ucagent.util.config import get_config
 from ucagent.util.functions import find_available_port, get_abs_path_cwd_ucagent
@@ -26,11 +30,9 @@ from ucagent.util.workspace_archive import create_workspace_archive, extract_wor
 
 from ucagent.interfaces.server.api_master.common import (
     HTTPException,
-    _ACTIVE_TASK_STATUSES,
     _CONTAINER_LAUNCH_MODES,
     _K8S_JOB_STATUS_JSONPATH,
     _LAUNCH_CLEANUP_INTERVAL_SECONDS,
-    _WAITING_TASK_STATUS,
     _as_bool,
     _config_default_env_bool_literals,
     _default_launch_root,
@@ -50,7 +52,6 @@ from ucagent.interfaces.server.api_master.common import (
     _safe_name,
     _split_master_spec,
     _task_logs_for_display,
-    _task_queue_seq,
     _workspace_sync_ignore_patterns_from_cfg,
 )
 
@@ -59,10 +60,14 @@ from ucagent.interfaces.server.api_master.compilation import CompilationMixin
 from ucagent.interfaces.server.api_master.launch_runtime import LaunchRuntimeMixin
 from ucagent.interfaces.server.api_master.relaunch import RelaunchMixin
 from ucagent.interfaces.server.api_master.routes import RoutesMixin
+from ucagent.interfaces.server.api_master.managed import ManagedWorkflowMixin
+from ucagent.runtime.task_queue import TaskQueue, ACTIVE_TASK_STATUSES, WAITING_TASK_STATUS
+from ucagent.runtime.task_store import TaskStore
+from ucagent.runtime.workflow_evidence import WorkflowEvidence
 
 
 class MasterApiServer(
-    WorkspaceMixin, CompilationMixin, LaunchRuntimeMixin, RelaunchMixin, RoutesMixin,
+    ManagedWorkflowMixin, WorkspaceMixin, CompilationMixin, LaunchRuntimeMixin, RelaunchMixin, RoutesMixin,
 ):
     """FastAPI-based master that aggregates agents and manages launched tasks."""
 
@@ -114,6 +119,11 @@ class MasterApiServer(
 
         self._db_dir = get_abs_path_cwd_ucagent(self.workspace, "master_db")
         os.makedirs(self._db_dir, exist_ok=True)
+        self._db_lease = DirectoryLease(os.path.join(self._db_dir, "writer.lock"))
+        self._lease_finalizer = weakref.finalize(self, self._db_lease.close)
+        self._persistence_lock = threading.RLock()
+        self.store = TaskStore(self._db_dir)
+        self.evidence = WorkflowEvidence(self._db_dir)
         self._db_path = os.path.join(self._db_dir, "agents.json")
         self._tasks_path = os.path.join(self._db_dir, "tasks.json")
         self._workspaces_path = os.path.join(self._db_dir, "workspaces.json")
@@ -127,6 +137,8 @@ class MasterApiServer(
         self._tasks_lock = threading.Lock()
         self._workspaces: Dict[str, Dict[str, Any]] = {}
         self._workspaces_lock = threading.Lock()
+        self._preparation_jobs = {}
+        self._dispatching = set()
         self._task_runtime: Dict[str, Dict[str, Any]] = {}
         self._compile_runtime: Dict[str, Dict[str, Any]] = {}
         self._compile_runtime_lock = threading.Lock()
@@ -135,11 +147,6 @@ class MasterApiServer(
         # cannot each grab the last free execution slot. Reentrant because
         # waiting-task dispatch re-enters the launch path while holding it.
         self._launch_lock = threading.RLock()
-        # Monotonic sequence for the waiting launch queue. Anchored at process
-        # start time so persisted waiting records from an earlier run keep their
-        # relative order ahead of everything enqueued by this run.
-        self._waiting_seq = _now()
-
         self._lifecycle_lock = threading.RLock()
         self._listener_sockets = []
         self._listener_errors = []
@@ -161,8 +168,13 @@ class MasterApiServer(
 
         self._launch_roots = self._resolve_launch_roots()
 
-        self._load_db()
-        self._app = self._build_app()
+        try:
+            self._load_db()
+            self.queue = TaskQueue(self._tasks.values())
+            self._app = self._build_app()
+        except BaseException:
+            self._db_lease.close()
+            raise
 
     def _resolve_launch_roots(self) -> List[Dict[str, str]]:
         configured = self.cfg.get_value("launch.file_browser_roots", None)
@@ -189,27 +201,32 @@ class MasterApiServer(
         return resolved
 
     def _load_json_file(self, path: str, default: Any) -> Any:
-        if not os.path.exists(path):
-            return default
-        try:
-            with open(path, "r", encoding="utf-8") as fh:
-                return json.load(fh)
-        except Exception as exc:
-            _master_log(f"Warning: failed to load '{path}': {exc}")
-            return default
+        """Read management documents through the single persistence owner."""
+        return self.store.read(os.path.relpath(path, self._db_dir), default)
 
     def _load_db(self) -> None:
+        """Recover a committed document set before installing management state."""
+        self.store.recover()
         agents_data = self._load_json_file(self._db_path, {"agents": {}, "removed": []})
         with self._agents_lock:
-            self._agents.update(agents_data.get("agents", {}))
-        self._removed.update(agents_data.get("removed", []))
+            self._agents = agents_data.get("agents", {})
+        self._removed = set(agents_data.get("removed", []))
 
         tasks_data = self._load_json_file(self._tasks_path, {"tasks": {}})
         with self._tasks_lock:
-            self._tasks.update(tasks_data.get("tasks", {}))
+            self._tasks = tasks_data.get("tasks", {})
         workspaces_data = self._load_json_file(self._workspaces_path, {"workspaces": {}})
         with self._workspaces_lock:
-            self._workspaces.update(workspaces_data.get("workspaces", {}))
+            self._workspaces = workspaces_data.get("workspaces", {})
+
+        for task in self._tasks.values():
+            if task.get("process_status") == "preparing":
+                task.update(process_status="failed", finished_at=_now(), task_outcome="failed",
+                            error="Master stopped during preparation; partial files were preserved. Retry preparation explicitly.")
+                ws = self._workspaces.get(task.get("workspace_id"), {})
+                if ws.get("workflow_preparation"):
+                    ws["workflow_preparation"]["status"] = "interrupted"
+                self._mark_dirty()
 
         if self._agents or self._tasks or self._workspaces:
             _master_log(
@@ -218,32 +235,34 @@ class MasterApiServer(
             )
 
     def _save_db(self) -> None:
-        try:
-            with self._agents_lock:
-                # Heartbeats refresh proxy credentials; keep them out of snapshots.
-                agents_snapshot = {
-                    k: {field: value for field, value in v.items() if field != "cmd_api_password"}
-                    for k, v in self._agents.items()
-                }
-            with self._tasks_lock:
-                tasks_snapshot = {k: dict(v) for k, v in self._tasks.items()}
-            with self._workspaces_lock:
-                ws_snapshot = {k: dict(v) for k, v in self._workspaces.items()}
-
-            payloads = [
-                (self._db_path, {"agents": agents_snapshot, "removed": list(self._removed)}),
-                (self._tasks_path, {"tasks": tasks_snapshot}),
-                (self._workspaces_path, {"workspaces": ws_snapshot}),
-            ]
-            for path, data in payloads:
-                tmp = path + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as fh:
-                    json.dump(data, fh, ensure_ascii=False, indent=2)
-                os.replace(tmp, path)
+        """Persist detached snapshots; never acknowledge a failed database write."""
+        with self._launch_lock, self._persistence_lock:
+            with self._agents_lock, self._tasks_lock, self._workspaces_lock:
+                agents = {key: {field: copy.deepcopy(value) for field, value in row.items()
+                                if field != "cmd_api_password"} for key, row in self._agents.items()}
+                removed = list(self._removed)
+                tasks = copy.deepcopy(self._tasks)
+                workspaces = copy.deepcopy(self._workspaces)
+            self.store.save(agents={"agents": agents, "removed": removed},
+                            tasks={"tasks": tasks}, workspaces={"workspaces": workspaces})
             self._dirty = False
             self._last_saved = _now()
-        except Exception as exc:
-            _master_log(f"Warning: failed to save persistent DB: {exc}")
+
+    def _allocate_task_id(self, *, base_root: str | None = None) -> str:
+        """Reserve a readable identifier durably, including deleted and imported identities."""
+        with self._persistence_lock:
+            path = os.path.join(self._db_dir, "sequence.json")
+            state = self._load_json_file(path, {"last": 0})
+            sequence = int(state["last"])
+            while True:
+                sequence += 1
+                candidate = f"task-{sequence:06d}"
+                if (candidate not in self._tasks and candidate not in self._workspaces
+                        and not os.path.lexists(os.path.join(self.workspace, candidate))
+                        and not os.path.lexists(os.path.join(base_root or self.workspace, candidate))):
+                    break
+            atomic_json(path, {"last": sequence})
+            return candidate
 
     def _mark_dirty(self) -> None:
         self._dirty = True
@@ -498,21 +517,22 @@ class MasterApiServer(
     def _create_task_record(self, data: Dict[str, Any]) -> Dict[str, Any]:
         task_id = _safe_name(str(data.get("task_id") or "").strip(), "")
         requested_task_id = bool(task_id)
+        if not task_id:
+            task_id = self._allocate_task_id()
         with self._tasks_lock:
-            if requested_task_id and task_id in self._tasks:
+            if requested_task_id and task_id in self._tasks and task_id not in self._dispatching:
                 raise ValueError(f"Task '{task_id}' already exists")
-            while not task_id:
-                candidate = secrets.token_hex(8)
-                if candidate not in self._tasks:
-                    task_id = candidate
-        stdout_log = os.path.join(self._logs_dir, f"{task_id}.stdout.log")
-        stderr_log = os.path.join(self._logs_dir, f"{task_id}.stderr.log")
-        web_console_log = os.path.join(self._logs_dir, f"{task_id}.web_console.log")
+        client_id = str(data.get("client_id") or uuid.uuid4().hex)
+        log_dir = pathlib.Path(self._db_dir) / "task_history" / task_id / client_id
+        log_dir.mkdir(parents=True, exist_ok=True)
+        stdout_log = str(log_dir / "stdout.log")
+        stderr_log = str(log_dir / "stderr.log")
+        web_console_log = str(log_dir / "web_console.log")
         launch_mode = _normalize_launch_mode(data.get("launch_mode", "process"))
         task = {
             "task_id": task_id,
             "task_name": data.get("task_name", "") or task_id,
-            "client_id": data.get("client_id", ""),
+            "client_id": client_id,
             "workspace_id": data.get("workspace_id", ""),
             "launch_mode": launch_mode,
             "cluster": data.get("cluster", {}),
@@ -542,11 +562,16 @@ class MasterApiServer(
             "terminal_api": data.get("terminal_api", {}),
             "web_console": data.get("web_console", {}),
         }
+        req = data.get("cli_args_structured", {})
+        for key in ("workflow", "plugin", "source_workspace", "role", "owner_session_id", "resources",
+                    "submission_key", "business_key", "instruction", "request_id", "failure_count", "launch_profile"):
+            if key in req:
+                task[key] = copy.deepcopy(req[key])
         pathlib.Path(stdout_log).touch()
         pathlib.Path(stderr_log).touch()
         pathlib.Path(web_console_log).touch()
         with self._tasks_lock:
-            if task_id in self._tasks:
+            if task_id in self._tasks and task_id not in self._dispatching:
                 if requested_task_id:
                     raise ValueError(f"Task '{task_id}' already exists")
                 raise ValueError("Generated duplicate task id")
@@ -593,6 +618,7 @@ class MasterApiServer(
             for value in values or []:
                 add_value(flag, value)
 
+        add_flag("--internal-super", req.get("role") == "super")
         add_value("--config", req.get("config"))
         add_list("--plugin", req.get("plugin", []))
         add_value("--workflow", req.get("workflow"))
@@ -604,7 +630,7 @@ class MasterApiServer(
 
         override = req.get("override") or {}
         if override:
-            override_str = ",".join(f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in override.items())
+            override_str = ",".join(f"{k}={v!r}" for k, v in override.items())
             add_value("--override", override_str)
 
         add_flag("--stream-output", req.get("stream_output"))
@@ -972,6 +998,8 @@ class MasterApiServer(
             agent_id = str(agent.get("id") or "").strip()
             if task_client_id and agent_id == task_client_id:
                 return agent
+            if task.get("role") == "super":
+                continue
             extra = agent.get("extra") or {}
             agent_pid = extra.get("pid")
             agent_pid_str = str(agent_pid) if agent_pid not in (None, "") else ""
@@ -1009,6 +1037,19 @@ class MasterApiServer(
 
     def _merge_task_agent_runtime_info(self, task: Dict[str, Any], agent: Dict[str, Any]) -> bool:
         changed = False
+        if task.get("role") == "super":
+            runtime = (agent.get("extra") or {}).get("runtime", {})
+            if task.get("execution_reserved") and runtime.get("reservation") != task.get("execution_reservation"):
+                runtime = {}  # A heartbeat captured before resume cannot release its new reservation.
+            if runtime.get("snapshot") and task.get("runtime_snapshot") != runtime["snapshot"]:
+                task["runtime_snapshot"] = copy.deepcopy(runtime["snapshot"])
+                changed = True
+            for key in ("execution", "workers_drained"):
+                if key in runtime and task.get(key) != runtime[key]:
+                    task[key] = runtime[key]
+                    changed = True
+            if runtime.get("workers_drained") and runtime.get("execution") == "waiting_human":
+                task["execution_reserved"] = False
         cmd_api_tcp = str(agent.get("cmd_api_tcp") or "").strip()
         if cmd_api_tcp:
             reported_cmd_api = {"tcp_url": cmd_api_tcp}
@@ -1042,7 +1083,7 @@ class MasterApiServer(
         remembered_launch_agents: List[Tuple[str, str]] = []
         with self._tasks_lock:
             for task_id, task in list(self._tasks.items()):
-                if str(task.get("process_status") or "") == _WAITING_TASK_STATUS:
+                if str(task.get("process_status") or "") in {WAITING_TASK_STATUS, "preparing"}:
                     # Waiting tasks have no process, agent, or services to probe;
                     # the dispatch loop starts them when a slot frees up.
                     continue
@@ -1101,7 +1142,17 @@ class MasterApiServer(
                     alive = _is_pid_alive(pid)
                     runtime_exit_detected = bool(pid) and not alive
 
-                if task["process_status"] in {"starting", "running", "stopping"}:
+                if runtime_exit_detected and launch_mode == "process" and pid:
+                    try:
+                        os.killpg(int(pid), 0)
+                    except ProcessLookupError:
+                        pass
+                    except PermissionError:
+                        alive, runtime_exit_detected = True, False
+                    else:
+                        alive, runtime_exit_detected = True, False
+
+                if task["process_status"] in {"starting", "running", "stopping", "unknown"}:
                     cmd_ok = self._probe_child_service(task["cmd_api"], task)
                     term_ok = self._probe_child_service(task["terminal_api"], task)
                     term_enabled = bool((task.get("terminal_api") or {}).get("enabled"))
@@ -1109,7 +1160,10 @@ class MasterApiServer(
                         started_at = float(task.get("started_at") or task.get("created_at") or 0)
                         if task["process_status"] == "starting" and started_at and (now - started_at) < 15:
                             continue
-                        runtime_exit_detected = True
+                        task["process_status"] = "unknown"
+                        task["error"] = "Executor status is unavailable; workspace remains reserved"
+                        self._mark_dirty()
+                        continue
                     if not runtime_exit_detected and (matched_agent_online or cmd_ok):
                         alive = True
                     if not alive:
@@ -1145,17 +1199,12 @@ class MasterApiServer(
                         if task["terminal_api"].get("status") != new_term_status:
                             task["terminal_api"]["status"] = new_term_status
                             self._mark_dirty()
-                        if task["process_status"] == "starting" and cmd_ok and (term_ok or not term_enabled):
+                        if task["process_status"] in {"starting", "unknown"} and cmd_ok and (term_ok or not term_enabled):
                             task["process_status"] = "running"
                             self._mark_dirty()
                 if matched_agent_exited and task.get("process_status") in {"stopped", "failed"} and not alive:
                     self._close_task_runtime(task_id)
-                    self._tasks.pop(task_id, None)
                     self._mark_dirty()
-                    _master_log(
-                        f"Task '{task_id}' removed after client '{matched_agent_id}' exited "
-                        "and its runtime stopped"
-                    )
         for agent_id, task_id in remembered_launch_agents:
             self._remember_agent_launch_task_id(agent_id, task_id)
 
@@ -1170,9 +1219,11 @@ class MasterApiServer(
         """
         with self._launch_lock:
             req = self._normalized_launch_request(req)
+            if req.get("role") == "super" and not req.get("workspace_id"):
+                return self._workflow_submit(req)
             ws, prepared, compile_info, picker_status = self._validated_launch_context(req)
-            if picker_status == "success" and (
-                self._waiting_tasks() or self._active_task_count() >= self._max_task_count()
+            if picker_status in {"success", "ready"} and (
+                self._waiting_tasks() or self._active_task_count() >= self._max_task_count() or not self._workflow_capacity(req)
             ):
                 return self._enqueue_waiting_task(req, ws, prepared)
             return self._launch_validated_task(req, ws, prepared, compile_info, picker_status)
@@ -1223,6 +1274,8 @@ class MasterApiServer(
         if not workspace_id:
             raise ValueError("'workspace_id' is required for launch")
         ws = self._get_workspace(workspace_id)
+        if ws.get("workflow_preparation"):
+            return self._workflow_launch_context(req, ws)
 
         selected_module = (req.get("selected_module") or "").strip()
         if not selected_module:
@@ -1348,54 +1401,18 @@ class MasterApiServer(
     def _active_task_count(self) -> int:
         """Number of tasks currently occupying an execution slot."""
         with self._tasks_lock:
-            return sum(
-                1
-                for task in self._tasks.values()
-                if str(task.get("process_status") or "") in _ACTIVE_TASK_STATUSES
-            )
+            return self.queue.active_count(self._tasks.values())
 
     def _waiting_tasks(self) -> List[Dict[str, Any]]:
-        """Waiting tasks ordered by their launch-queue sequence."""
+        """Read the runtime queue's ordering from the canonical task records."""
         with self._tasks_lock:
-            waiting = [
-                task
-                for task in self._tasks.values()
-                if str(task.get("process_status") or "") == _WAITING_TASK_STATUS
-            ]
-        waiting.sort(key=lambda task: (_task_queue_seq(task), str(task.get("task_id") or "")))
-        return waiting
+            return self.queue.waiting(self._tasks.values())
 
     def _reorder_waiting_tasks(self, task_ids: List[Any]) -> List[str]:
-        """Reassign the waiting launch-queue order to match ``task_ids``.
-
-        ``task_ids`` must list every currently waiting task exactly once, in
-        the desired start order. Returns the ordered task ids. New submissions
-        always land after the reordered block.
-        """
-        normalized = [str(item or "").strip() for item in (task_ids or [])]
-        if not normalized:
-            raise ValueError("'task_ids' must list every waiting task in the desired start order")
-        if len(set(normalized)) != len(normalized):
-            raise ValueError("'task_ids' contains duplicate task ids")
-        # Held together with the launch lock so a reorder can never interleave
-        # with a dispatch decision or a concurrent enqueue.
+        """Serialize validated ordering changes with dispatch and concurrent enqueue."""
         with self._launch_lock:
             with self._tasks_lock:
-                waiting_by_id = {
-                    str(task.get("task_id") or ""): task
-                    for task in self._tasks.values()
-                    if str(task.get("process_status") or "") == _WAITING_TASK_STATUS
-                }
-                unknown = [task_id for task_id in normalized if task_id not in waiting_by_id]
-                if unknown:
-                    raise ValueError(f"Task(s) not in the waiting queue: {', '.join(unknown)}")
-                missing = [task_id for task_id in waiting_by_id if task_id not in set(normalized)]
-                if missing:
-                    raise ValueError(f"'task_ids' is missing waiting task(s): {', '.join(missing)}")
-                base = self._waiting_seq
-                for index, task_id in enumerate(normalized):
-                    waiting_by_id[task_id]["queue_seq"] = base + index
-                self._waiting_seq = base + len(normalized)
+                normalized = self.queue.reorder(self._tasks.values(), task_ids)
             self._mark_dirty()
         return normalized
 
@@ -1424,14 +1441,11 @@ class MasterApiServer(
             "env": req.get("env") or {},
             "cli_args_structured": req,
             "cli_args_extra": req.get("extra_args", []),
-            "cmd_api": {"enabled": False, "status": _WAITING_TASK_STATUS},
-            "terminal_api": {"enabled": False, "status": _WAITING_TASK_STATUS},
-            "web_console": {"enabled": False, "status": _WAITING_TASK_STATUS},
+            "cmd_api": {"enabled": False, "status": WAITING_TASK_STATUS},
+            "terminal_api": {"enabled": False, "status": WAITING_TASK_STATUS},
+            "web_console": {"enabled": False, "status": WAITING_TASK_STATUS},
         })
-        task["process_status"] = _WAITING_TASK_STATUS
-        task["queued_at"] = _now()
-        task["queue_seq"] = self._waiting_seq
-        self._waiting_seq += 1
+        self.queue.enqueue(task)
         task["waiting_request"] = dict(req)
         self._append_task_log(
             task["stderr_log_path"],
@@ -1449,19 +1463,32 @@ class MasterApiServer(
                 waiting = self._waiting_tasks()
                 if not waiting or self._active_task_count() >= self._max_task_count():
                     return
-                first = waiting[0]
+                first = next((row for row in waiting if self._workflow_capacity(row.get("waiting_request", {}))), None)
+                if first is None:
+                    return
                 task_id = str(first.get("task_id") or "")
                 req = dict(first.get("waiting_request") or {})
+                ws = self._workspaces.get(req.get("workspace_id"), {})
+                if req.get("role") == "super" and ws.get("workflow_preparation", {}).get("status") == "pending":
+                    try:
+                        self._prepare_workflow_task(first, req)
+                    except (ValueError, OSError) as error:
+                        first.update(process_status="failed", error=str(error), finished_at=_now())
+                        ws["workflow_preparation"]["status"] = "failed"
+                        self._save_db()
+                    continue
                 with self._tasks_lock:
                     current = self._tasks.get(task_id)
-                    if current is None or current.get("process_status") != _WAITING_TASK_STATUS:
+                    if current is None or current.get("process_status") != WAITING_TASK_STATUS:
                         continue
-                    del self._tasks[task_id]
+                    # Keep the queued record visible until its replacement is installed.
+                    self._dispatching.add(task_id)
                 self._mark_dirty()
                 if not req:
                     self._record_dispatch_failure(
                         task_id, {}, ValueError("Waiting task record has no launch request")
                     )
+                    self._dispatching.discard(task_id)
                     continue
                 try:
                     # Bypass the saturation check: this slot was reserved by the
@@ -1471,25 +1498,26 @@ class MasterApiServer(
                     self._launch_validated_task(dispatched, ws, prepared, compile_info, picker_status)
                 except Exception as exc:
                     self._record_dispatch_failure(task_id, req, exc)
+                finally:
+                    self._dispatching.discard(task_id)
 
     def _record_dispatch_failure(self, task_id: str, req: Dict[str, Any], exc: Exception) -> None:
         """Keep a failed task record when a dequeued waiting task cannot start."""
         with self._tasks_lock:
-            already_recorded = task_id in self._tasks
-        if already_recorded:
-            return
-        task = self._create_task_record({
-            "task_id": task_id,
-            "task_name": req.get("task_name") or (req.get("selected_module") or "").strip() or task_id,
-            "client_id": req.get("client_id", ""),
-            "workspace_id": req.get("workspace_id", ""),
-            "launch_mode": _normalize_launch_mode(req.get("launch_mode", "process")),
-            "cli_args_structured": req,
-            "cli_args_extra": req.get("extra_args", []),
-            "cmd_api": {"enabled": False, "status": "stopped"},
-            "terminal_api": {"enabled": False, "status": "stopped"},
-            "web_console": {"enabled": False, "status": "stopped"},
-        })
+            task = self._tasks.get(task_id)
+        if task is None:
+            task = self._create_task_record({
+                "task_id": task_id,
+                "task_name": req.get("task_name") or (req.get("selected_module") or "").strip() or task_id,
+                "client_id": req.get("client_id", ""),
+                "workspace_id": req.get("workspace_id", ""),
+                "launch_mode": _normalize_launch_mode(req.get("launch_mode", "process")),
+                "cli_args_structured": req,
+                "cli_args_extra": req.get("extra_args", []),
+                "cmd_api": {"enabled": False, "status": "stopped"},
+                "terminal_api": {"enabled": False, "status": "stopped"},
+                "web_console": {"enabled": False, "status": "stopped"},
+            })
         task["process_status"] = "failed"
         task["finished_at"] = _now()
         self._append_task_log(task["stderr_log_path"], f"Waiting task launch failed: {exc}")
@@ -1536,14 +1564,40 @@ class MasterApiServer(
         Allocates the child service ports, creates the task record, starts the
         process/container, and marks the workspace as launched.
         """
+        req = self._managed_launch_request(req)
+        if req.get("role") == "super":
+            req["child_access_key"] = secrets.token_hex(32)
+            req["master"] = f"{self._cluster_master_ip('process')}:{self.port} {req['child_access_key']}"
         launch_mode = _normalize_launch_mode(req.get("launch_mode", "process"))
         workspace_id = str(req.get("workspace_id") or "")
         selected_module = (req.get("selected_module") or "").strip()
+        # Keep operator intent separate from resolved addresses so relaunch can allocate again.
+        req.setdefault("service_requests", {name: req.get(name) for name in
+                        ("export_cmd_api", "web_terminal", "web_console")})
+        reserved_ports = {int(service["port"]) for task in self._tasks.values()
+                          if task.get("launch_mode", "process") == "process"
+                          and task.get("process_status") in ACTIVE_TASK_STATUSES
+                          for name in ("cmd_api", "terminal_api", "web_console")
+                          if (service := task.get(name, {})).get("enabled") and service.get("port")}
+        if launch_mode != "process":
+            reserved_ports.clear()
+
+        def reserve_port(port, *, explicit, service):
+            """Reserve before spawn: a starting child may not have bound its port yet."""
+            if explicit and port in reserved_ports:
+                raise ValueError(f"{service} port {port} is reserved by another managed service")
+            while port in reserved_ports:
+                port = find_available_port(start_port=port + 1, end_port=65535)
+            reserved_ports.add(port)
+            return port
+
+        cmd_spec = str(req.get("export_cmd_api") or "")
+        cmd_explicit = ":" in cmd_spec.partition(" ")[0]
         cmd_api_host, cmd_api_port, cmd_api_password = _parse_service_spec(
-            req.get("export_cmd_api", ""),
-            "127.0.0.1",
+            cmd_spec, "127.0.0.1",
             find_available_port(start_port=int(self.cfg.get_value("cmd_api.port", 8765))),
         )
+        cmd_api_port = reserve_port(cmd_api_port, explicit=cmd_explicit, service="CMD API")
         cmd_api = {
             "enabled": True,
             "host": self._launch_bind_host(launch_mode, cmd_api_host),
@@ -1558,6 +1612,10 @@ class MasterApiServer(
         web_terminal_spec = req.get("web_terminal")
         if web_terminal_spec is not None:
             term_host, term_port, term_password = _parse_web_terminal_spec(str(web_terminal_spec))
+            term_explicit = ":" in str(web_terminal_spec).partition(" ")[0]
+            if not term_explicit:
+                term_port = find_available_port(start_port=term_port)
+            term_port = reserve_port(term_port, explicit=term_explicit, service="Web terminal")
             # Use cmd_api password if web terminal password is not provided
             if not term_password:
                 term_password = cmd_api["password"]
@@ -1574,6 +1632,9 @@ class MasterApiServer(
         web_console_spec = req.get("web_console")
         if web_console_spec not in (None, False, ""):
             wc_host, wc_port, wc_password = _resolve_web_console_spec(web_console_spec)
+            wc_address = str(web_console_spec).partition(" ")[0]
+            wc_explicit = ":" in wc_address and not wc_address.endswith(":-1")
+            wc_port = reserve_port(wc_port, explicit=wc_explicit, service="Web console")
             # Use cmd_api password if web console password is not provided
             if not wc_password:
                 wc_password = cmd_api["password"]
@@ -1615,9 +1676,11 @@ class MasterApiServer(
         task["picker_exit_code"] = compile_info.get("picker_exit_code")
         task["picker_status"] = picker_status
         req["task_id"] = task["task_id"]
-        self._mark_dirty()
+        if req.get("child_access_key"):
+            task["child_access_key"] = req["child_access_key"]
+        self._save_db()
 
-        if task["picker_status"] != "success":
+        if task["picker_status"] not in {"success", "ready"}:
             task["process_status"] = "failed"
             task["finished_at"] = _now()
             return task
@@ -1747,16 +1810,44 @@ class MasterApiServer(
                 pass
 
     def _task_public(self, task: Dict[str, Any], include_logs: bool = False) -> Dict[str, Any]:
-        data = json.loads(json.dumps(task))
+        # Keep admission manifests and private queue payloads out of query serialization.
+        request = task.get("cli_args_structured", {})
+        public = {key: value for key, value in task.items()
+                  if key not in {"cli_args_structured", "waiting_request", "child_access_key"}}
+        public["cli_args_structured"] = {key: value for key, value in request.items()
+                                         if key in {"workflow", "plugin", "config", "backend", "output",
+                                                    "selected_module", "dut_name", "launch_mode"}}
+        data = json.loads(json.dumps(public))
         if isinstance(data.get("cmd_api"), dict):
             data["cmd_api"].pop("password", None)
         if isinstance(data.get("terminal_api"), dict):
             data["terminal_api"].pop("password", None)
         if isinstance(data.get("web_console"), dict):
             data["web_console"].pop("password", None)
-        # The stored launch request is internal dispatch state and may carry
-        # environment values; never expose it through the API.
+        # Preserve Web command inspection while redacting transport credentials and environment values.
+        data["cli_args_structured"]["web_console"] = bool(request.get("web_console"))
+        command = list(data.get("resolved_command", []))
+        for index, value in enumerate(command):
+            if value == "--master" and index + 2 < len(command) and not command[index + 2].startswith("--"):
+                command[index + 2] = "<redacted>"
+            if value in {"--export-cmd-api", "--web-console", "--web-terminal"} and index + 1 < len(command):
+                address, separator, _secret = command[index + 1].partition(" ")
+                if separator:
+                    command[index + 1] = address + " <redacted>"
+            if value in {"--override", "--template-cfg-override"} and index + 1 < len(command):
+                command[index + 1] = "<configured overrides>"
+        for index, value in enumerate(command):
+            if value.startswith("--") and "=" not in value and secret_field(value.lstrip("-")) and index + 1 < len(command):
+                command[index + 1] = "<redacted>"
+        data["resolved_command"] = redact_config(command)
+        extra = list(data.get("cli_args_extra", []))
+        for index, value in enumerate(extra):
+            if value.startswith("--") and "=" not in value and secret_field(value.lstrip("-")) and index + 1 < len(extra):
+                extra[index + 1] = "<redacted>"
+        data["cli_args_extra"] = redact_config(extra)
+        data["env"] = {key: "<redacted>" for key in data.get("env", {})}
         data.pop("waiting_request", None)
+        data.pop("child_access_key", None)
         if include_logs:
             logs = _task_logs_for_display(task)
             data["stdout_tail"] = logs["stdout"]
@@ -1981,6 +2072,7 @@ class MasterApiServer(
                     del self._online_cache[aid]
 
             self._refresh_task_states()
+            self._refresh_workflow_tasks()
             self._dispatch_waiting_tasks()
 
             if (now - self._last_launch_cleanup) >= _LAUNCH_CLEANUP_INTERVAL_SECONDS:
@@ -1995,8 +2087,20 @@ class MasterApiServer(
     def start(self, timeout=10) -> Tuple[bool, str]:
         """Start every requested listener and the monitor only after HTTP readiness."""
         with self._lifecycle_lock:
+            if self._db_lease.stream.closed:
+                self._db_lease = DirectoryLease(os.path.join(self._db_dir, "writer.lock"))
+                self._lease_finalizer = weakref.finalize(self, self._db_lease.close)
+                try:
+                    self._load_db()
+                    self.queue = TaskQueue(self._tasks.values())
+                except BaseException:
+                    self._db_lease.close()
+                    raise
+            if self.is_ready:
+                return True, "Master API server is already ready"
             ok, message = start_http_listeners(self, timeout=timeout, name="master")
             if not ok:
+                self._db_lease.close()
                 return ok, message
             self._monitor_stop.clear()
             self._monitor_thread = threading.Thread(target=self._monitor_loop, daemon=True, name="master-monitor")
@@ -2004,8 +2108,14 @@ class MasterApiServer(
                 self._monitor_thread.start()
             except Exception as error:
                 self._monitor_stop.set()
-                stop_http_listeners(self, timeout=1)
+                stopped, _ = stop_http_listeners(self, timeout=1)
+                if stopped:
+                    self._db_lease.close()
                 return False, f"Master monitor failed to start: {error}"
+            atomic_json(os.path.join(self._db_dir, "connection.json"), {
+                "workspace": os.path.realpath(self.workspace), "host": self.host, "port": self.port,
+                "password": self.password, "access_key": self.access_key,
+            }, private=True)
             return True, message
 
     def stop(self, timeout=5) -> Tuple[bool, str]:
@@ -2020,9 +2130,18 @@ class MasterApiServer(
             if not ok or (monitor is not None and monitor.is_alive()):
                 return False, "Master service is still stopping"
             self._monitor_thread = None
+            # No listener or queue owner can admit preparation after this point.
+            for job in self._preparation_jobs.values():
+                job.cancelled.set()
+            for job in self._preparation_jobs.values():
+                job.thread.join(max(0, deadline - time.monotonic()))
+            if any(not job.done.is_set() for job in self._preparation_jobs.values()):
+                return False, "Workflow preparation is still draining"
+            self._refresh_workflow_tasks()
             self._online_cache.clear()
             if self._dirty:
                 self._save_db()
+            self._db_lease.close()
             return True, "Master API server stopped"
 
     @property

@@ -77,6 +77,13 @@ class Controller:
         finally:
             COMMAND_ORIGIN.reset(token)
 
+    def workflow_message(self, message):
+        """Queue guidance through the existing planning-boundary instruction contract."""
+        service = getattr(self.agent, "multi_agent", None)
+        if service is None:
+            raise ControlError("unsupported_mode", "Workflow guidance requires a Super agent")
+        return service.queue_instruction(message)
+
     def workflow_recovery(self):
         """Read actionable pause state for the current multi-agent workflow."""
         service = getattr(self.agent, "multi_agent", None)
@@ -87,13 +94,18 @@ class Controller:
     def workflow_recover(self, request):
         """Serialize explicit operator recovery with model and stage-control ownership."""
         owner = self._operation_owner()
-        with owner._lock:
-            if owner._model_id is not None or (owner.stages and owner.stages._active is not None):
-                raise ControlError("busy", "Wait for the current operation or review to finish")
-            service = getattr(self.agent, "multi_agent", None)
-            if service is None:
-                raise ControlError("unsupported_mode", "Workflow recovery requires a Super agent")
-            return service.recover(request)
+        service = getattr(self.agent, "multi_agent", None)
+        if service is None:
+            raise ControlError("unsupported_mode", "Workflow recovery requires a Super agent")
+        service.execution_admitting = True
+        try:
+            service.execution_gate()
+            with owner._lock:
+                if owner._model_id is not None or (owner.stages and owner.stages._active is not None):
+                    raise ControlError("busy", "Wait for the current operation or review to finish")
+                return service.recover(request, _admitted=True)
+        finally:
+            service.execution_admitting = False
 
     def operation_status(self, operation_id):
         """Read a detached long-operation snapshot without waiting for its worker."""

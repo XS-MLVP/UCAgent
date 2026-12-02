@@ -459,6 +459,8 @@ def create_registry(controller: Controller, *, executors=None) -> CommandRegistr
                     arguments=(Argument("force", "force", False, choices=("force",)),), handler=c.render_template),
         CommandSpec("config_detail", "Read resolved configuration.", arguments=(Argument("key", default=None),),
                     handler=c.config_detail, completion="config"),
+        CommandSpec("workflow_message", "Queue guidance at the next workflow planning boundary.",
+                    arguments=(Argument("message", "text", rest=True),), handler=c.workflow_message),
         CommandSpec("workflow_recovery", "Read the pause reason, budgets and available recovery actions.", handler=c.workflow_recovery),
         CommandSpec("workflow_recover", "Recover the displayed interruption using its issue_id.",
                     arguments=(Argument("request", "json", rest=True),), handler=c.workflow_recover),

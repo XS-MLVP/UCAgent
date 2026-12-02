@@ -112,7 +112,9 @@ class Settings(StrictModel):
 class TaskSpec(StrictModel):
     """Planner-provided file ownership and dependencies; stage gates remain authoritative."""
 
-    id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")
+    id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,80}$",
+                           description="Plan-local dependency reference; defaults to sub-01, sub-02, and so on. "
+                           "Not the worker ID: admission assigns stage-NNN-<stage-name>-sub-NNN.")
     instruction: str = Field(min_length=1, max_length=32000, description=
         "Work to accomplish within this scope: focus, inputs, expected outputs, and relevant prior feedback. "
         "Do not restate or override the workflow's tool sequence or completion rules.")
@@ -142,6 +144,17 @@ class TaskPlan(StrictModel):
         "Required when narrowing the default subtree to stage/task: explain the single-step boundary "
         "or independent file split, and how required stage/Skill gates will be fulfilled.")
     tasks: list[TaskSpec] = Field(min_length=1, max_length=128)
+
+
+    @model_validator(mode="after")
+    def assign_task_references(self):
+        """Fill omitted plan-local references without choosing runtime worker identities."""
+        for index, task in enumerate(self.tasks, 1):
+            if task.id is None:
+                task.id = f"sub-{index:02d}"
+        if len({task.id for task in self.tasks}) != len(self.tasks):
+            raise ValueError("Task references must be unique within the plan")
+        return self
 
 
 def role_backend_config(cfg, role):

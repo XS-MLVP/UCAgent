@@ -41,7 +41,7 @@ def test_worker_can_use_authorized_model_rounds_without_graph_restart(tmp_path, 
         result = finish(value.multi_agent, "long", 15)
         assert result["plans"]["long"]["state"] == "completed", result["tasks"]
         assert result["metrics"]["worker_starts"] == 1
-        assert value.multi_agent.records["long/t"].rounds == 75
+        assert value.multi_agent.records[value.multi_agent.plans["long"]["task_refs"]["t"]].rounds == 75
     finally:
         value._startup_cleanup.close()
 

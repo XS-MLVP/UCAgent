@@ -7,8 +7,18 @@ import subprocess
 import threading
 import time
 
-from ucagent.core.workspace.preparation import WorkspacePreparation, PreparationOptions
+from ucagent.core.plugins import load_plugin, resolve_plugin_workflow
+from ucagent.core.workspace.preparation import WorkspacePreparation, PreparationOptions, preparation_manifest
 from ucagent.core.multi_agent.global_agent.result import sha256_file, _artifact_path
+
+
+def resolve_task_workflow(request):
+    """Resolve a managed task's declared workflow for preparation and final evidence checks."""
+    plugins = [load_plugin(selector) for selector in request["plugin"]]
+    selected = resolve_plugin_workflow(plugins, request["workflow"])
+    if selected is None:
+        raise ValueError("Unknown workflow; select a declared plugin:workflow")
+    return selected[1]
 
 
 class PreparationCancelled(RuntimeError):
@@ -19,10 +29,11 @@ class PreparationJob:
     """Own one workflow preparation attempt and all of its subprocesses."""
 
     def __init__(self, workflow, source, workspace, dut_name, options, *, timeout=900,
-                 progress=None, inputs=(), cache=None):
+                 progress=None, inputs=(), cache=None, managed=False, excluded_paths=(), source_manifest=None):
         """Build an unstarted job; callbacks must honor the supplied cancellation check."""
         if not isinstance(dut_name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$-]*", dut_name):
             raise ValueError("dut_name must be a module name, not a path")
+        self.managed = managed
         self.workflow = workflow
         self.cancelled = threading.Event()
         self.done = threading.Event()
@@ -34,6 +45,8 @@ class PreparationJob:
         schema = getattr(workflow, "preparation_schema", None) or PreparationOptions
         self.context = WorkspacePreparation(Path(source).resolve(), Path(workspace).resolve(), dut_name,
             schema.model_validate(options), progress or (lambda message: None), self.check, self.run_command, Path(cache).resolve() if cache else None)
+        self.context.source_manifest = source_manifest
+        self.context.excluded_paths = tuple(Path(path).resolve() for path in excluded_paths)
         self.thread = threading.Thread(target=self.execute, name="ucagent-prepare", daemon=True)
 
     def check(self):
@@ -73,6 +86,18 @@ class PreparationJob:
                     pass
                 process.wait()
 
+    def verify_source(self, phase):
+        """Reject changes to the admitted manifest, identifying bounded paths for resubmission."""
+        ctx = self.context
+        if ctx.source_manifest is None:
+            return
+        actual = preparation_manifest(ctx.source, ctx.excluded_paths, self.check)
+        changed = sorted(name for name in actual.keys() | ctx.source_manifest.keys()
+                         if actual.get(name) != ctx.source_manifest.get(name))
+        if changed:
+            paths = ", ".join(changed[:5]) + (", ..." if len(changed) > 5 else "")
+            raise ValueError(f"Source inputs changed {phase}: {paths}; submit the updated inputs again")
+
     def execute(self):
         """Prepare task assets and accepted inputs; publish completion only after all checks."""
         self.deadline = time.monotonic() + self.timeout
@@ -82,14 +107,18 @@ class PreparationJob:
             ctx.workspace.mkdir(parents=True, exist_ok=False)
             if ctx.workspace.is_relative_to(ctx.source):
                 relative = ctx.workspace.relative_to(ctx.source)
-                if ".ucagent" not in relative.parts:
+                if ".ucagent" not in relative.parts and not self.managed:
                     raise ValueError("Preparation workspace must be outside its source tree")
+            if self.managed:
+                ctx.excluded_paths = (*ctx.excluded_paths, ctx.workspace.parent)
+            self.verify_source("while queued")
             hook = getattr(self.workflow, "prepare_workspace", None)
             ctx.progress("Preparing workflow workspace")
             if hook:
                 hook(ctx)
             else:
                 ctx.copy(ctx.source, ctx.workspace)
+            self.verify_source("during preparation")
             for target, path, receipt in self.inputs:
                 destination = _artifact_path(ctx.workspace, target)
                 source_ctx = WorkspacePreparation(path.parent, ctx.workspace, ctx.dut_name, ctx.options,

@@ -47,6 +47,10 @@ class StartupCommands:
                     if not stripped:
                         continue
                     spec = self.host.registry.resolve(stripped.split(maxsplit=1)[0])
+                    multi = getattr(self.host.agent, "multi_agent", None)
+                    if spec.model and multi is not None and multi.issue:
+                        self.host.output.emit("Pending workflow decision restored; use workflow_recover to continue.\n")
+                        continue
                     # An interactive loop must not prevent following status/config queries.
                     # A subsequent model command must still wait for the reserved model slot.
                     if self._model_id is not None and spec.model:
@@ -73,7 +77,9 @@ class StartupCommands:
                             continue
                     if isinstance(data, dict) and data.get("ok") is False:
                         raise ControlError("startup_failed", data.get("message", "Initialization command failed."))
-                if default_model and not self.model_started and self.host.snapshot()["instance"] == "ready":
+                multi = getattr(self.host.agent, "multi_agent", None)
+                if (default_model and not self.model_started and self.host.snapshot()["instance"] == "ready"
+                        and not (multi and multi.issue)):
                     result = session.execute_line("continue")
                     self.model_started = True
                     self.host.output.emit(session.format_result(result) + "\n")

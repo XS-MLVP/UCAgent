@@ -82,7 +82,7 @@ def agent_display_name(agent: Any) -> str:
     if isinstance(explicit, str) and explicit.strip():
         return explicit.strip()
     cfg = getattr(agent, "cfg", None)
-    mission_id = cfg.get_value("agent_run.id", None) if cfg is not None else None
+    mission_id = cfg.get_value("agent_run.task_id", None) if cfg is not None else None
     if getattr(agent, "global_agent_settings", None) is not None:
         return "Global"
     if getattr(agent, "multi_agent_settings", None) is not None:

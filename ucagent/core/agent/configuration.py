@@ -48,7 +48,7 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
         *, plugin_selectors=(), plugins=None, workflow_config_file=None, plugin_workflow=None,
         plugin_guide_doc_paths=(), plugin_skill_paths=(), template_dir=None, template_target=None,
         template_context_factory=None, plugin_runtime_config_keys=(), seed=None,
-        configuration_workspace=None, application=None):
+        configuration_workspace=None, application=None, config_applications=()):
     """Select a workflow once, then resolve configuration and the resource manifest."""
     workspace = os.path.abspath(workspace)
     configuration_workspace = configuration_workspace or workspace
@@ -127,7 +127,8 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     docs, skills = collect_plugin_resources(loaded, selected)
     docs = tuple(dict.fromkeys(os.path.realpath(p) for p in [*docs, *(plugin_guide_doc_paths or ())]))
     skills = tuple(dict.fromkeys((name, os.path.realpath(p)) for name, p in [*skills, *(plugin_skill_paths or ())]))
-    sources = {item.plugin.name: item for item in loaded}
+    # Catalog providers supply configuration data without activating runtime contributions.
+    sources = {item.plugin.name: item for item in [*config_applications, *loaded]}
     pinned_sources = {}
     if discovery.get_value("agent_run.role") == "super":
         pinned_sources = json.loads(os.environ.get(CONFIG_APPLICATION_SOURCES_ENV, "{}"))

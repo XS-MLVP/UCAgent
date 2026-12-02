@@ -1,5 +1,6 @@
 """Canonical CLI, make examples, catalog and configuration for persistent sessions."""
 from pathlib import Path
+import shlex
 import subprocess
 import pytest
 import yaml
@@ -54,7 +55,7 @@ def test_global_root_override_does_not_create_project_ucagent(tmp_path):
     prepared, _, _ = prepare_launch(request)
 
     assert prepared.cfg.get_value("global_agent.root") == str(tmp_path / "output")
-    assert Path(prepared.workspace).is_relative_to(tmp_path / "output" / "sessions")
+    assert Path(prepared.workspace).is_relative_to(tmp_path / "output" / "default")
     assert not (tmp_path / ".ucagent").exists()
 
 @pytest.mark.parametrize("backend", ["langchain", "codex"])
@@ -76,23 +77,29 @@ def test_documented_policy_loads_unittest_catalog(backend, external):
     assert settings.launch_profiles["standard"].no_embed_tools is external
 
 
-@pytest.mark.parametrize("target,prompt,interface", [
-    ("multi", False, "--tui"), ("multi_tui", False, "--tui"),
-    ("multi_interactive", False, "--human"), ("multi_unit", True, "--tui"),
+@pytest.mark.parametrize("target,workflow,interface", [
+    ("multi", None, "--tui"), ("multi_tui", None, "--tui"),
+    ("multi_interactive", None, "--human"),
+    ("multi", "unittest:unittest", "--tui"), ("multi", "formal:formal", "--tui"),
 ])
-def test_make_entry_contract(target, prompt, interface, tmp_path, monkeypatch):
-    """Normal launch targets preserve idle startup and their selected interface."""
+def test_make_entry_contract(target, workflow, interface, tmp_path, monkeypatch):
+    """One entry selects any initial workflow without restricting later requests."""
     monkeypatch.setenv("MAKELEVEL", "1")
-    result = subprocess.run(["make", "--no-print-directory", "-n", target, "MULTI_WORKSPACE=" + str(tmp_path)],
+    variables = ["MULTI_WORKSPACE=" + str(tmp_path)]
+    if workflow:
+        variables += ["MULTI_DUT=Adder", "MULTI_TASK_WORKFLOW=" + workflow]
+    result = subprocess.run(["make", "--no-print-directory", "-n", target, *variables],
                             cwd=ROOT, capture_output=True, text=True, check=True)
-    launch = result.stdout.strip().splitlines()[-1]
-    assert "--agent-mode multi" in launch
-    assert ("unittest:unittest" in launch) is prompt
-    assert ("--loop-msg" in launch) is prompt
+    launch = shlex.split(result.stdout.strip().splitlines()[-1])
+    args = get_args(launch[2:])
+    assert args.agent_mode == "multi"
+    assert args.workflow == workflow
+    assert args.dut == ("Adder" if workflow else None)
     assert interface in launch
+    assert "--loop-msg" not in launch
     assert "--exit-on-completion" not in launch
-    assert "--loop " not in launch
-    assert "global_agent.allowed_workflows" not in launch
+    assert "--loop" not in launch
+    assert not any("global_agent.allowed_workflows" in value for value in launch)
 
 
 def test_make_accepts_codex_and_headless_request(tmp_path, monkeypatch):

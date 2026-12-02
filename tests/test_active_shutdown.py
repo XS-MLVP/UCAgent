@@ -132,7 +132,8 @@ def test_quit_cancels_actual_worker_graph_and_deduplicates_requests(tmp_path, st
         assert agent.stage_manager.stage_index == first_index
         events = agent.multi_agent._events
         assert sum(e["event"] == "plan_cancel_requested" for e in events) == 1
-        assert agent.multi_agent.records["waiting/read"].state == "cancelled"
+        worker_id = agent.multi_agent.plans["waiting"]["task_refs"]["read"]
+        assert agent.multi_agent.records[worker_id].state == "cancelled"
     finally:
         host.request_shutdown()
         host.wait(3)

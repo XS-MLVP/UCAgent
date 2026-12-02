@@ -97,6 +97,7 @@ def test_max_task_count_reads_config_and_falls_back_to_default():
     with tempfile.TemporaryDirectory() as master_ws:
         server = MasterApiServer(workspace=master_ws)
         assert server._max_task_count() == 100
+        server.stop()
 
         cfg = Config({
             "launch": {"file_browser_roots": []},
@@ -104,6 +105,7 @@ def test_max_task_count_reads_config_and_falls_back_to_default():
         }).freeze()
         server = MasterApiServer(workspace=master_ws, cfg=cfg)
         assert server._max_task_count() == 3
+        server.stop()
 
         for invalid in ("abc", 0, -2, None):
             cfg = Config({
@@ -112,6 +114,7 @@ def test_max_task_count_reads_config_and_falls_back_to_default():
             }).freeze()
             server = MasterApiServer(workspace=master_ws, cfg=cfg)
             assert server._max_task_count() == 100
+            server.stop()
 
 
 def test_launch_queues_when_saturated_and_dispatches_in_order():

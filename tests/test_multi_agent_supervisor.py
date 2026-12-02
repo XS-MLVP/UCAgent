@@ -52,7 +52,7 @@ def test_model_splits_dynamic_tasks_then_receives_results_without_polling(tmp_pa
         if worker.record.plan_id == "analysis":
             assert release.wait(5)
             if worker.record.spec.id == "2":
-                assert all(value.multi_agent.records[f"analysis/{i}"].state == "verified" for i in (0, 1))
+                assert all(value.multi_agent.records[value.multi_agent.plans["analysis"]["task_refs"][str(i)]].state == "verified" for i in (0, 1))
             path = worker.record.spec.outputs[0]
         else:
             path = "out/report.txt"
@@ -96,16 +96,26 @@ def test_failed_checker_feedback_returns_to_super_for_replanning(tmp_path, monke
     planner = install_planner(value, monkeypatch, decide)
     def run(worker):
         """The first result deliberately misses the required artifact; the second creates it."""
-        if worker.record.plan_id == "attempt-2":
+        if worker.record.plan_id != "attempt-1":
             tool(worker, "EditTextFile", path="out/result.md", content="verified evidence")
         submit_ready(worker, summary="Reported work; Checker must decide")
     value.multi_agent.runner_factory = run
     try:
         value.one_loop()
+        assert value.multi_agent.issue["budget"]["dimension"] == "task_max_attempts"
+        assert value.multi_agent.status()["metrics"]["worker_starts"] == 1
+        value.multi_agent.recover({"issue_id": value.multi_agent.issue["id"], "action": "grant",
+                                   "grant": {"task_max_attempts": 1}})
+        value.multi_agent.workflow_thread.join(5)
         assert value.multi_agent.workflow_state == "completed", json.dumps(value.multi_agent.status(), indent=2, default=str)
-        assert len(planner.contexts) == 3
+        assert value.multi_agent.status()["metrics"]["worker_starts"] == 2
+        assert len(planner.contexts) == 4
         records = list(value.multi_agent.records.values())
         assert records[0].budget is records[1].budget
+        # Admission reserves an ID even when the budget prevents execution.
+        assert [record.key for record in records] == [
+            "stage-001-one-sub-001", "stage-001-one-sub-002", "stage-001-one-sub-003"]
+        assert [record.attempt for record in records] == [1, 0, 1]
     finally:
         value._startup_cleanup.close()
 
@@ -227,7 +237,7 @@ def test_batch_advance_replans_instead_of_retrying_stale_task(tmp_path, monkeypa
         assert len(planner.contexts) == 3
         assert service.plans["api-batch"]["state"] == "failed"
         assert service.plans["arithmetic-batch"]["state"] == "completed"
-        assert service.records["api-batch/work"].attempt == 1
+        assert service.records[service.plans["api-batch"]["task_refs"]["work"]].attempt == 1
         assert any(event["event"] == "task_retry_suppressed" for event in result["events"])
     finally:
         value._startup_cleanup.close()
@@ -286,6 +296,8 @@ def test_pause_request_waits_for_user_then_resumes_planning(tmp_path, monkeypatc
         assert value.multi_agent.workflow_state == "waiting_human"
         assert not value.multi_agent.records and len(planner.contexts) == 1
         value.multi_agent.start_workflow("Use Markdown")
+        assert value.multi_agent.workflow_thread is None and value.multi_agent.issue
+        value.multi_agent.recover({"issue_id": value.multi_agent.issue["id"], "action": "reply", "message": "Use Markdown"})
         value.multi_agent.workflow_thread.join(4)
         assert value.multi_agent.workflow_state == "completed", json.dumps(value.multi_agent.status(), indent=2, default=str)
     finally:
@@ -493,7 +505,7 @@ def test_super_and_worker_both_use_real_independent_langchain_graphs(tmp_path, m
         assert (tmp_path / "out/result.md").read_text() == "real graph evidence"
         assert len(models) == 4 and len({id(model) for model in models}) == 4
         assert value.get_tool_by_name("SubAgentTool").call_count == 1
-        assert value.multi_agent.records["real-graphs/work"].rounds == 4
+        assert value.multi_agent.records[value.multi_agent.plans["real-graphs"]["task_refs"]["work"]].rounds == 4
         assert value.backend._stat_msg_count_ai == 2
     finally:
         value._startup_cleanup.close()

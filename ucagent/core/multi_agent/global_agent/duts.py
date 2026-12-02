@@ -12,6 +12,7 @@ class DUTCatalog:
         self.project = Path(project).resolve()
         self.roots = list(dict.fromkeys([self.project, *[(self.project / p).resolve() for p in roots]]))
         self.runtime_root = Path(runtime_root).resolve() if runtime_root else None
+        self.excluded_paths = ()
 
     def source(self, value):
         """Resolve source paths relative to the project and enforce configured boundaries."""
@@ -31,6 +32,7 @@ class DUTCatalog:
                 dirs[:] = sorted(name for name in dirs if not name.startswith('.') and name not in {
                     "node_modules", "__pycache__", "Guide_Doc", "docs", "tests", "ucagent", "build"}
                     and not (path / name).is_symlink()
+                    and not any((path / name).resolve().is_relative_to(root) for root in self.excluded_paths)
                     and not (self.runtime_root and (path / name).resolve().is_relative_to(self.runtime_root)))
                 visited += 1
                 if visited > 2000:
