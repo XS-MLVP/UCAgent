@@ -5,7 +5,7 @@
 
 ## 1.1 System Requirements
 
-- Python version for the open-source repository code: 3.11+
+- Python: 3.11+
 - Operating System: Linux / macOS
 - API Requirements: When selecting the LangChain or command-line backend, an accessible model service is required; see [Direct Usage](../02_usage/01_direct.md) for specific environment variables
 - Memory: 4GB+ recommended
@@ -15,7 +15,22 @@
 
 ## 1.2 Installing the UCAgent Main Package
 
-**Method 1 (Recommended): Clone the repository and install dependencies**
+### Install a release from PyPI
+
+UCAgent 2.0 is available on PyPI as [`UCAgent`](https://pypi.org/project/ucagent/). Installing it provides the `ucagent` command.
+
+```bash
+python3 -m venv ~/.venvs/ucagent
+source ~/.venvs/ucagent/bin/activate
+python -m pip install --upgrade pip
+python -m pip install UCAgent
+```
+
+[ToffeeUT](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/README.md) is bundled and can be launched with `ucagent toffee-ut`. Use `python -m pip install --upgrade UCAgent` to upgrade, or `python -m pip install "UCAgent==2.0.0"` to pin a version.
+
+### Install from source
+
+Clone the repository to run bundled examples such as Adder or to edit the source. The repository checkout provides the examples and Makefile.
 
 ```bash
 git clone https://github.com/XS-MLVP/UCAgent.git
@@ -26,20 +41,9 @@ python -m pip install --upgrade pip
 python -m pip install .
 ```
 
-This fully clones the source code repository, retaining the Makefile locally, allowing the use of `make` shortcut commands subsequently.
+To install just the development CLI from `main` without keeping a checkout, run `python -m pip install git+https://github.com/XS-MLVP/UCAgent@main` in a virtual environment.
 
-**Method 2: Direct pip installation**
-
-```bash
-python3 -m venv ~/.venvs/ucagent
-source ~/.venvs/ucagent/bin/activate
-python -m pip install --upgrade pip
-python -m pip install git+https://github.com/XS-MLVP/UCAgent@main
-```
-
-This installs only the UCAgent program package. The source code is not retained locally, there is no Makefile, and `make` commands cannot be used. You must launch it directly using the native `ucagent` command-line arguments.
-
-Both methods install `uc-toffee[runner]>=2.4,<3` for ToffeeUT. Project checks, native tooling, and the review environment are covered in the application's [installation instructions](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/development.md#安装边界).
+Installing UCAgent also installs `uc-toffee[runner]>=2.4,<3` for ToffeeUT. Project checks, native tooling, and the review environment are covered in the application's [installation instructions](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/development.md#安装边界).
 
 When upgrading from Toffee 1, use a fresh virtual environment. The `pytoffee` and `uc-toffee` distributions share the `toffee` import name.
 
@@ -49,10 +53,11 @@ After installation, first check the current environment:
 
 ```bash
 python --version
-ucagent --help
+ucagent --version
+ucagent toffee-ut --help
 ```
 
-Every time you open a new terminal, you must reactivate the virtual environment used during installation. A successful `ucagent --help` only indicates that the CLI is available; before performing RTL verification, you must also install the simulator, CMake, and compilation tools according to the picker documentation, and check:
+Reactivate your virtual environment each time you open a new terminal. Running `ucagent toffee-ut --help` confirms that the ToffeeUT command is available. Before performing RTL verification, also install the simulator, CMake, and compilation tools according to the picker documentation and check:
 
 ```bash
 picker --check

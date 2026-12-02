@@ -5,7 +5,7 @@
 
 ## 1.1 系统要求
 
-- 开源仓库代码 Python 版本：3.11+
+- Python：3.11+
 - 操作系统：Linux / macOS
 - API 需求：选择 LangChain 或命令行后端时，都需要一个可访问的模型服务；具体环境变量见[直接使用](../02_usage/01_direct.md)
 - 内存：建议 4GB+
@@ -15,7 +15,22 @@
 
 ## 1.2 安装 UCAgent 主体
 
-**方式一（推荐）：克隆仓库并安装依赖**
+### 从 PyPI 安装发布版
+
+UCAgent 2.0 在 PyPI 上的发行名为 [`UCAgent`](https://pypi.org/project/ucagent/)，安装后可使用 `ucagent` 命令。
+
+```bash
+python3 -m venv ~/.venvs/ucagent
+source ~/.venvs/ucagent/bin/activate
+python -m pip install --upgrade pip
+python -m pip install UCAgent
+```
+
+安装包内置 [ToffeeUT](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/README.md)，可用 `ucagent toffee-ut` 启动。用 `python -m pip install --upgrade UCAgent` 升级，或用 `python -m pip install "UCAgent==2.0.0"` 固定版本。
+
+### 从源码安装
+
+要运行仓库自带的示例（如 Adder）或修改源码，请克隆仓库。示例和 Makefile 随仓库提供。
 
 ```bash
 git clone https://github.com/XS-MLVP/UCAgent.git
@@ -26,20 +41,9 @@ python -m pip install --upgrade pip
 python -m pip install .
 ```
 
-完整克隆源码仓库，本地保留 Makefile，后续可使用 `make` 系列快捷指令。
+如果只需要 `main` 的开发版 CLI，也可以在虚拟环境中运行 `python -m pip install git+https://github.com/XS-MLVP/UCAgent@main`，无需保留仓库副本。
 
-**方式二：pip 直接安装**
-
-```bash
-python3 -m venv ~/.venvs/ucagent
-source ~/.venvs/ucagent/bin/activate
-python -m pip install --upgrade pip
-python -m pip install git+https://github.com/XS-MLVP/UCAgent@main
-```
-
-仅安装 UCAgent 程序包，本地不保留源码，无 Makefile，无法使用 `make` 指令，需直接使用 `ucagent` 原生命令行参数启动。
-
-两种方式都会安装 ToffeeUT 所需的 `uc-toffee[runner]>=2.4,<3`。工程检查、原生工具链和复核环境见应用的[安装边界](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/development.md#安装边界)。
+安装 UCAgent 会同时安装 ToffeeUT 所需的 `uc-toffee[runner]>=2.4,<3`。工程检查、原生工具链和复核环境见应用的[安装边界](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/development.md#安装边界)。
 
 从 Toffee 1 升级时，请使用新建的虚拟环境。旧发行包 `pytoffee` 与 `uc-toffee` 共用 `toffee` 导入名。
 
@@ -49,10 +53,11 @@ python -m pip install git+https://github.com/XS-MLVP/UCAgent@main
 
 ```bash
 python --version
-ucagent --help
+ucagent --version
+ucagent toffee-ut --help
 ```
 
-每次打开新终端，都需要重新激活安装时使用的虚拟环境。`ucagent --help` 成功只说明 CLI 可用；进行 RTL 验证前，还需按 picker 文档安装仿真器、CMake 和编译工具，并检查：
+每次打开新终端，都需要重新激活安装时使用的虚拟环境。`ucagent toffee-ut --help` 成功说明 ToffeeUT 命令可用；进行 RTL 验证前，还需按 picker 文档安装仿真器、CMake 和编译工具，并检查：
 
 ```bash
 picker --check
