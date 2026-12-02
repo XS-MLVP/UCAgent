@@ -6,7 +6,7 @@ from pathlib import Path
 import yaml
 
 from .layout import project_layout
-from .implementation import collect_test_files, collected_scenarios, non_verifying_cases
+from .implementation import collect_test_files, collected_scenarios, coverage_implementation, non_verifying_cases
 from .paths import local_path, review_source
 from .runner import archived_run, current_case_runs, current_run
 from .source_review import source_review
@@ -225,14 +225,11 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                                                    for token in ("native_dut", "pytest_plugins")):
                     raise ValueError("Register a native DUT fixture or explicit fixture plugin at the project root")
                 if phase in {"coverage_groups", "coverage_points", "coverage_checks"}:
-                    from .paths import verification_sources
-                    code = [path for path in verification_sources(root, layout['bench'])
-                            if path.stem == 'coverage' or 'coverage' in path.relative_to(root).parts]
-                    names = {node.id for path in code for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, ast.Name)}
-                    if not code or "CoverGroupDef" not in names:
-                        raise ValueError("Implement actual Toffee CoverGroupDef in the DUT coverage responsibility")
-                if phase in {"coverage_points", "coverage_checks"} and not {"CoverPointDef", "Bin"} <= names:
-                        raise ValueError("Add meaningful CoverPointDef and Bin definitions to the DUT coverage model")
+                    coverage = coverage_implementation(layout, check_sampling=phase == "coverage_checks")
+                    if not coverage["groups"]:
+                        raise ValueError("Define Toffee coverage groups in the DUT's coverage.py or coverage package")
+                    if phase != "coverage_groups" and not coverage["points"]:
+                        raise ValueError("Add Toffee cover points and bins to the DUT coverage model")
                 if phase in {"bundle", "environment_impl", "api", "fixture"} and not (root / layout["environment"]).is_file():
                     raise ValueError(f"Implement the declared DUT environment: {layout['environment']}")
                 if phase in {"bundle", "environment_impl", "api"}:
@@ -268,10 +265,10 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                     result = audit_project(workspace, dut, project, "environment")
                     if not result["ok"]:
                         return {**result, "phase": phase}
-                    paths = [path for path in verification_sources(root, layout['bench']) if 'tests' not in path.relative_to(root).parts]
-                    if not any(isinstance(node, ast.Attribute) and node.attr == "sample" for path in paths
-                               for node in ast.walk(ast.parse(path.read_text()))):
-                        raise ValueError("Coverage needs a real sample call in the DUT observation path")
+                    if not coverage["sampling"]:
+                        raise ValueError("Connect the DUT observation path to coverage sampling. Use a monitor snapshot or "
+                                         "bind the coverage group and register it with Execution(coverage=...). "
+                                         "See Guide_Doc/ut-coverage.md.")
             elif phase in {"templates", "case_batch", "refine_tests"}:
                 result = audit_project(workspace, dut, project, "environment" if phase == "templates" else "tests")
                 if not result["ok"]:

@@ -15,7 +15,7 @@ def test_default_points_does_not_sort_or_build_location_directory(native_review,
     original = builtins.sorted
 
     def no_directory_sort(values, *args, **kwargs):
-        """Permit physical LCOV ordering but reject sorting any native position directory."""
+        """Allow physical-line ordering and reject sorting any native position directory."""
         values = list(values)
         for value in values:
             assert not (isinstance(value, tuple) and (len(value) == 4 or
@@ -39,7 +39,7 @@ def test_groups_sort_only_requested_metric_and_filter_and_build_only_page(native
     positions = []
 
     def selected_directory(values, *args, **kwargs):
-        """Record directory positions separately from physical LCOV line ordering."""
+        """Record directory positions separately from physical-line ordering."""
         values = list(values)
         for value in values:
             if isinstance(value, tuple) and len(value) == 4:
@@ -107,6 +107,7 @@ def test_unreviewed_long_native_identity_is_previewed_but_never_used_as_selector
     raw = point_bytes("branch", 99, "another-point").replace(b"inputs/Block.sv", source.encode())
     with native_review["native"].open("ab") as stream:
         stream.write(raw)
+        stream.write(point_bytes("line", 99, "executed", 1).replace(b"inputs/Block.sv", source.encode()))
     save_review(native_review)
     review = inspect_review(native_review)["review"]
     assert review["state"] == "invalid" and review["unreviewed_total"] == 1

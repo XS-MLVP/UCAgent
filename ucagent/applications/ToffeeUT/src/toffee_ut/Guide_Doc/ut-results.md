@@ -13,6 +13,8 @@
 每次结果保存在新的 `results/<run-id>/`：cases.json 保留精确 nodeid 和 setup/call/
 teardown，manifest.json 列真实覆盖产物。总日志、JUnit 和覆盖网页供排查，验收使用
 实际用例结果、覆盖数据和引用的波形。完整跑完且有 FAIL 的全量仍会发布，报告保留失败。
+`RunToffee` 返回实际生成的 `coverage_reports.html` 和 `coverage_reports.functional` 路径（如有）。
+`uncertain` 最多列出 12 个证据不足的节点及原因。`uncertain_total` 给出总数，完整明细见同轮 `cases.json`。
 
 cases 的阶段可附 `captured_diagnostics`，仅保存 pytest 当前阶段标准 Captured stdout/
 stderr/log 原始文本，顺序和重复段不变；不是新检查接口，不解析文本为比较、完成或种子

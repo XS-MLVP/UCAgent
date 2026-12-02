@@ -1,4 +1,4 @@
-uc-toffee[runner]>=2.3,<3
+uc-toffee[runner]>=2.4,<3
 pywellen>=0.25.7,<0.26
 PyYAML>=6,<7
 packaging>=24,<27

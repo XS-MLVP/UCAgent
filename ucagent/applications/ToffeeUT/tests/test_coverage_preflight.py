@@ -40,8 +40,10 @@ def sign(workspace, run, values, *, full, build="native", seed=7, pass_=True, no
     path = root / run
     path.mkdir(parents=True, exist_ok=True)
     native = path / "coverage.dat"
-    native.write_bytes(b"# SystemC::Coverage-3\n" + b"".join(
-        f"C '{point(name)}' {count}\n".encode() for name, count in values.items()))
+    native.write_text("# SystemC::Coverage-3\n" + "".join(
+        f"C '{point(name)}' {count}\n" for name, count in values.items()) + "".join(
+        f"C '\x01f\x02{SOURCE}\x01l\x02{line}\x01t\x02line' {count}\n"
+        for line, count in (line_counts or {}).items()))
     status = "PASS" if pass_ else "FAIL"
     rc = int(not pass_)
     phases = {n: {"outcome": "failed" if not pass_ and n == "call" else "passed", "wasxfail": None}
@@ -53,11 +55,6 @@ def sign(workspace, run, values, *, full, build="native", seed=7, pass_=True, no
                                     "deselected": [], "counts": counts, "exitstatus": rc})
     artifacts = [{"kind": "native", "path": str(native), "sha256": digest(native),
                   "build": {"name": "DUTBlock", "build_id": build}}]
-    if line_counts is not None:
-        lcov = native.with_suffix(".info")
-        entries = "".join(f"DA:{line},{count}\n" for line, count in line_counts.items())
-        lcov.write_text(f"SF:{SOURCE}\n{entries}end_of_record\n")
-        artifacts.append({"kind": "lcov", "path": str(lcov), "sha256": digest(lcov)})
     write_json(path / "manifest.json", {"state": "committed", "coverage_complete": True, "tests": counts,
                                         "pytest_exitstatus": rc, "artifacts": artifacts})
     sources = source_identity(root, workspace, ["inputs/interface.md"])

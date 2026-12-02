@@ -41,7 +41,7 @@
 | 全面测试与分批实现 | 真正执行比较和完成义务，保留原始 FAIL |
 | 用例复核 | 逐需求回查断言、合法域、覆盖与实际执行 |
 | 静态候选动态验证 | 每个候选给当前证据、缺证据或反证，不把静态怀疑称作动态缺陷 |
-| 原生覆盖提升 | 有真实 LCOV 时审阅零命中、责任及补例；没有原件不能自称全覆盖 |
+| 原生覆盖提升 | 用 CoverageInfo 审阅签名原生计数的零点、责任及补例，缺少行计数时排查采集 |
 | 约束随机 | 适用时用真实 DUT 与可复现 seed；不适用给明确理由 |
 | 全局复核 | 核对完整选择、问题分类、残余和同轮原件 |
 | Bug 归档 | `UTProject summary` 生成报告；`rtl` 问题逐节点校验 WaveInfo 观察和根因分析 |
@@ -176,14 +176,14 @@ reviews:
 原生 fixture 的已声明 seed 与请求值一致。声明值仍不能独自证明 native argv 生效。
 随机和原生覆盖一起收尾时，先定向运行随机场景，`random` 条目省略 `run`，由当前 `nodeid`
 的适用运行对账；合批全量发布后复核实际节点和 seed。
-原生覆盖阶段的 `line_coverage` 条目增加 `uncovered` 数组：本轮 LCOV 每个零计数
-`SF:`/`DA:` 仍逐物理行记录 `source`、`line`、`status` 与独立 `reason`。`optional` 只能按
+原生覆盖阶段的 `line_coverage` 条目增加 `uncovered` 数组。本轮 `CoverageInfo` 返回的
+每个零计数物理行记录 `source`、`line`、`status` 与独立 `reason`。`optional` 只能按
 `Guide_Doc/ut-coverage.md` 的项目依据及阈值处置，必验零点用 `gap`。
 全部已采集 branch/toggle 零点也需处置，可用精确 `metric/point`，或显式
 `metric/source/line/group: {scope: source-line}` 组。先用
 `CoverageInfo(metric="toggle", view="groups")` 的分页目录取得真实零点数及 selector，
 再按 `Guide_Doc/ut-coverage.md` 的完整合同和示例审阅，不需先将所有 point 读入上下文。
-没有任何已采集零点时使用空数组，不能因为没有 LCOV 就填空数组冒充全覆盖。
+全部选定构建都有行计数且没有已采集零点时使用空数组。缺少行计数时先排查原生采集。
 `line_coverage.run` 必须对应当前运行；未复核、失效或仍为 `gap` 的必验缺口阻止该阶段
 完成，并进入最终报告，不会通过“已经列出缺口”变成 PASS。使用 `CoverageInfo` 查询
 实际计数及位置；多构建时所有条目必须用返回的精确 `build` 区分。任何空组、未知位置、

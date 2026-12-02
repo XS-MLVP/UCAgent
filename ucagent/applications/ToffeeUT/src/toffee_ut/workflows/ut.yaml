@@ -364,8 +364,8 @@ stage:
   - name: coverage_group_creation
     desc: 按行为族创建功能覆盖组
     task:
-    - 在 {UT_BENCH}/coverage.py 或同名包按真实行为建立 CoverGroupDef，说明各组对应要求与观察对象；简单 DUT 不为凑目录创建空组。
-    - 目标采用本任务约定，辅助自检组显式 capture=False；已有全局 DUT 覆盖组可以复用，但不能混入模型或设施自检取得的覆盖信用。
+    - 在 {UT_BENCH}/coverage.py 或同名包用 CoverGroupDef 或 Toffee 声明式覆盖类建模，说明各组对应要求与观察对象。
+    - 目标采用本任务约定。辅助自检组用 capture=False 做局部采样和断言，运行后核对正式功能覆盖 JSON 中的组和计数。
     skill_list:
     - ext/toffee-ut/behavior-equivalence
     force_use_skill: false
@@ -381,7 +381,7 @@ stage:
   - name: coverage_point_implementation
     desc: 功能 bin 与真实采样点
     task:
-    - 实现 CoverPointDef/Bin 及必要交叉，在现有规格或 coverage 注释中关联 checkpoint、合法激励、采样相位、有效条件与比较位置；只建立本合同适用的结果域。
+    - 实现覆盖点、bin 及必要交叉。在 coverage 代码中保留 checkpoint ID，在规格或代码中关联合法激励、采样相位、有效条件与比较位置。直接信号可绑定到 Execution，派生的事务属性由真实快照采样。
     - 核对 goal、命中门槛、weight、ignore 和交叉范围的含义；修订错误覆盖模型须说明依据与影响，不能为获取绿色结果删项或降低目标。
     skill_list:
     - ext/toffee-ut/traceability-and-implementation
@@ -400,7 +400,7 @@ stage:
       desc: 分批检查功能覆盖点
       task:
       - 按 Check 当前批次逐项核对 {DESIGN_SPEC} 中 checkpoints 到 coverage 实现和拟用采样入口的关联，修复缺 ID、缺定义或缺采样代码；不手写完成计数。
-      - 本阶段通过只说明代码关联已核对；随后在环境自检和真实用例中检查实际采样、字段比较及完成义务，不能用字符串出现或 .sample 名称替代执行证据。
+      - 按 Guide_Doc/ut-coverage.md 核对信号组已绑定并登记到 Execution，或已在真实事务路径接入采样。随后在环境自检和真实用例中核对采样、字段比较及完成义务。
       reference_files:
       - Guide_Doc/ut-coverage.md
       checker:
@@ -521,7 +521,7 @@ stage:
   - name: env_fixture_implementation
     desc: 事务环境 fixture 和 checker
     task:
-    - 在 {OUT}/conftest.py 注册 env，按当前 testbench 的环境入口装配驱动、监视和独立比较；简单接口按合法求值检查，不强造异步队列或重复生命周期实现。
+    - 在 {OUT}/conftest.py 注册 env。按接口选择 Toffee 的 Driver、Monitor 和 Scoreboard，将适用组件交给同一个 Execution 管理；简单接口按合法求值检查。
     - 按合同核对实际接受、首个有效响应、相关通道同沿快照和身份/完成义务；有 Execution 时只保留一个推进者，不额外 Step，也不在收尾时 reset 或补响应清债。
     - 设施实现与采样检查写在现有代码和必要注释中；合法域或 expected 不明确就回补规格，正负自检留到下一子阶段，不声称仅靠文件或类名已证明运行语义。
     skill_list:
@@ -766,7 +766,7 @@ stage:
 - name: line_coverage_analysis_and_improvement
   desc: 原生行覆盖复盘与补缺
   task:
-  - 用 UTProject(action="runs") 查已发布全量。随机改动让它过期时，通过 CoverageInfo(run=全量目录) 读取签名基线做对比；最终验收用当前完整运行。分支和翻转分别看，已配置目标的指标缺计数时排查采集。
+  - 用 UTProject(action="runs") 查已发布全量。通过 CoverageInfo 查看签名 DAT 的物理行、分支和翻转。随机改动让全量过期时传入原 run 做对比，最终验收用当前完整运行。已配置目标的指标缺计数时排查采集。
   - 按 Guide_Doc/ut-coverage.md 在 {OUT}/docs/reviews/{DUT}-stage-evidence.md 处置所有已采集指标的零点。gap 表示必验缺口，justified 表示有依据的不适用；optional 只用于有项目依据的非必验缺口，且对应指标达到配置阈值才可保留。多构建精确区分 build，组理由须适用于每个点。
   - 同类缺口合批。第一次改用例前，用当前全量盘点同一用例、字段族或数据路径的可做缺口，划定涉及的构建和 RTL 行范围。在现有 StageWork 或阶段日志分列预期新命中、影响到的旧命中、需另行处理的项及依据。
   - 补用例默认用 RunToffee(targets=[精确节点])。用 CoverageInfo(view="delta", run=...) 分别查受影响范围的行、分支和翻转；继续处理必验缺口及尚未达到的目标。待改动收敛、确需发布新的完整结果时，用最终输入对相关精确节点取得同一份签名定向，按 Guide_Doc/ut-coverage.md 提交 coverage_batch 核对范围。若已有完整基线通过覆盖审阅，本轮改动没有预期新命中，可用 expect_hits 空列表发布。处理 pending_coverage、unmet_coverage_targets 和 missing_nodeids 后，将随机和原生覆盖改动合并跑一次 full；纯审阅复用已有回执。

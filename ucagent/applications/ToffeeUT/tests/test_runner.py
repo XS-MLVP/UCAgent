@@ -58,6 +58,8 @@ def test_error(bad_cleanup):
     assert result["ok"], result
     assert result["tests"] == {"PASS": 2, "UNCERTAIN": 1, "FAIL": 1, "XFAIL": 1, "XPASS": 1, "SKIP": 1, "ERROR": 1}
     checked = current_run(project, "ut_project")
+    assert result["uncertain_total"] == 1 and result["uncertain"] == checked["manifest"]["uncertain"]
+    assert result["coverage_reports"] == {}
     assert checked["record"]["returncode"] == 1
     assert checked["record"]["seed"] == 37 and checked["cases"]["requested_seed"] == 37
     assert any("[one::exact]" in node for node in checked["cases"]["cases"])
@@ -248,21 +250,43 @@ def test_run_selector_cannot_be_a_command_or_escape(project, selector):
 
 
 def test_selftests_do_not_pollute_functional_coverage(project):
-    """selftest and shared tests keep exact verdicts but contribute no hardware bins."""
+    """Shared groups pause during selftests, while capture=False groups keep sampling locally."""
     test = project / "ut_project/testbenches/block/tests/test_contract.py"
     test.write_text('''import pytest
 from toffee import Bin, CoverGroupDef, CoverPointDef
+
+definition = CoverGroupDef("observation", (CoverPointDef("x", {"one": Bin.values(1)}),))
+
+@pytest.fixture(scope="session")
+def shared_group():
+    return definition.instantiate("functional")
+
+def test_first(shared_group):
+    shared_group.sample({"x": 1})
+    assert shared_group.samples == 1
+
 @pytest.mark.selftest
-def test_helper():
-    group = CoverGroupDef("helper", (CoverPointDef("x", {"one": Bin.values(1)}),)).instantiate("helper")
-    group.sample({"x": 1})
-    assert group.covered
+def test_helper(shared_group):
+    shared_group.sample({"x": 1})
+    assert shared_group.samples == 1
+    helper = definition.instantiate("helper", capture=False)
+    helper.sample({"x": 1})
+    assert helper.covered
+
+def test_last(shared_group):
+    shared_group.sample({"x": 1})
+    assert shared_group.samples == 2
 ''')
     result = run_tests(project, "Block")
-    assert result["ok"], result
+    assert result["ok"] and result["tests"] == {"PASS": 3}, result
     checked = current_run(project, "ut_project")
-    assert all(row["selftest"] for row in checked["cases"]["cases"].values())
-    assert checked["manifest"]["functional_groups"] == 0
+    assert sum(row["selftest"] for row in checked["cases"]["cases"].values()) == 1
+    assert checked["manifest"]["functional_groups"] == 1
+    reports = result["coverage_reports"]
+    assert set(reports) == {"functional", "html"}
+    group, = json.loads((project / "ut_project" / reports["functional"]).read_text())["groups"]
+    assert group["instance"] == "functional" and group["samples"] == 2
+    assert (project / "ut_project" / reports["html"]).is_file()
 
 
 def test_runtime_rejects_legacy_metadata(monkeypatch):
@@ -271,6 +295,17 @@ def test_runtime_rejects_legacy_metadata(monkeypatch):
     real_version = metadata.version
     monkeypatch.setattr(metadata, "version", lambda name: "1.0" if name == "pytoffee" else real_version(name))
     with pytest.raises(ValueError, match="conflicting"):
+        runtime_info()
+
+
+def test_runtime_rejects_toffee_23_even_with_2x_exports(monkeypatch):
+    """Reject pre-2.4 distributions before scheduling and bind xcomm to accepted evidence."""
+    from importlib import metadata
+
+    assert runtime_info()["xcomm_version"] == metadata.version("uc-xcomm")
+    real_version = metadata.version
+    monkeypatch.setattr(metadata, "version", lambda name: "2.3.0" if name == "uc-toffee" else real_version(name))
+    with pytest.raises(ValueError, match="incompatible"):
         runtime_info()
 
 

@@ -32,7 +32,7 @@ def _counts(native, include):
                 if key in counts:
                     raise RunCoveragePreflight("Duplicate native point in the comparison scope")
                 counts[key] = row["count"]
-    return counts, {row["build"]["build_id"] for row in native[2].values()}
+    return counts, set(native[2])
 
 
 def compare_native_counts(workspace, project, dut, base, target, include):
