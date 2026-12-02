@@ -152,7 +152,10 @@ async def test_global_is_idle_and_accepts_natural_language(global_session):
         field.value = "Use the producer workflow"
         await pilot.press("enter")
         runtime.tick()
-        await pilot.pause(.15)
+        deadline = asyncio.get_running_loop().time() + 3
+        while "Use the producer workflow" not in panel_text(app.query_one("#global-conversation", MessagesPanel)):
+            assert asyncio.get_running_loop().time() < deadline
+            await pilot.pause(.02)
         assert len(seen) == 1 and seen[0].endswith("Current request:\nUse the producer workflow")
         assert panel_text(app.query_one("#global-conversation", MessagesPanel)).count("Use the producer workflow") == 1
         assert frontend.host.snapshot()["instance"] == "ready"
