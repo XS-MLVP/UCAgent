@@ -11,12 +11,13 @@
 requirements 文件安装 Toffee 2 依赖，并通过 `.pth` 引用所选 UCAgent 源码。
 工具和 pytest 都使用启动时的 `sys.executable`。
 
-需要实际提供 `toffee.project.check_project`、`init_project` 的版本；仅有 `toffee run`
-的 `uc-toffee 2.3.0` 无法执行工程检查和初始化。上游接口尚未发版时，在独立环境安装
-提供该接口的 Toffee 源码或构建产物，再用下列命令核实，不升级共享环境或加另一个实现：
+使用 `uc-toffee[runner]>=2.4,<3`，由发布包提供 `toffee.project.check_project` 和 `init_project`。
+独立复核使用同一虚拟环境的 `python -I`。把 Toffee、xcomm 和工程依赖安装到该环境，
+再验证隔离进程的导入。只通过 `PYTHONPATH` 接入 Toffee 源码会在独立复核时丢失。
 
 ```bash
-python -c 'import toffee; from toffee.project import check_project, init_project; print(toffee.__file__)'
+python -I -c 'import toffee, xspcomm; from importlib.metadata import version; from toffee.project import check_project, init_project; print(version("uc-toffee"), version("uc-xcomm"), toffee.__file__, xspcomm.__file__)'
+python -m toffee check /abs/workspace/ut_project
 python -m ucagent --validate-plugin ./ucagent/applications/ToffeeUT
 ```
 
@@ -24,8 +25,29 @@ python -m ucagent --validate-plugin ./ucagent/applications/ToffeeUT
 若用临时 HOME 隔离配置，应保留原解释器的 PYTHONUSERBASE，避免子进程误换安装根。
 
 需要编译实际 DUT 时，外部工具链为 Picker、Verilator、C/C++ 构建工具及
-verilator_coverage。Toffee 2 依赖提供 xspcomm 绑定；已有 DUT 包的 ABI 仍需与当前
-Python/绑定匹配。缺工具链不会阻止资料和规格工作，构建调用会返回具体阻塞。
+verilator_coverage。已有 DUT 包的 ABI 须与当前 Python 和 xcomm 绑定匹配。
+非重叠 transition 使用 `strategy="auto"` 时，Toffee 会在 xcomm 缺少 `KmpNext` 时改用 Python 采样。
+若工程指定 `strategy="native"`，用实际 DUT 绑定验证其提供 `KmpNext`，并用同一刺激核对命中。
+
+## 从 Toffee 2.3 升级已有工程
+
+- Toffee 2.4 的原生计数保存在各构建的 `native/<build-id>/coverage.dat`。行覆盖从 DAT 的行和分支源码段
+  投影，和 `coverage.html` 的源码行口径一致。分支、翻转保留原生点身份，块、表达式和 FSM 可在 Toffee
+  网页查看。`CoverageInfo` 和阶段验收使用签名 DAT，额外生成的摘要只供排查。
+- 旧 `coverage.info` 与当前 DAT 投影的行分母和计数可能不同。已有运行的签名和源码绑定仍有效时，可用同一
+  口径重读原 DAT。复核 `line_coverage.uncovered` 中受影响的条目，并用当前计数更新汇总。升级后需要新的完整
+  执行基线且缺可比的用例证据时，按 `Guide_Doc/ut-coverage.md` 的全量预检约定由操作者决定是否为本次全量关闭预检。
+- IOMMU 的 `iommu_wrap` 和 `iommu_acd_translate_unit` 自检曾读取 `toffee._coverage_capture` 的
+  `live_groups`、`suspended` 或 `_suspended`。新版辅助组使用 `instantiate(..., capture=False)`，用公开
+  `report()` 验证本地采样，再从同次回归的 `functional-coverage.json` 验证导出边界。用实际导出的
+  功能组和命中作正对照。共享受管组在 `selftest` 期间暂停，功能用例恢复采样。
+
+需要脱机源码详情时，从签名 manifest 选定实际 DAT，在新的输出位置生成 Toffee 的报告站点。
+
+```bash
+toffee-coverage-report --verilator-dat DUT=/abs/run/native/build-id/coverage.dat \
+  --coverview-source-root /abs/workspace --site /abs/review/coverage-site
+```
 
 ## Global/Master 输入准备与编译时机
 
@@ -267,11 +289,11 @@ Skill 在初始化时复制，已有运行实例不会自动读取源文件修�
   renderer 将其独立展示为 runtime captured diagnostics, not independent proof；没有字段、
   无输出或关闭 capture 不产生语义结论；日志中 expected/observed、完成及种子声明都不升级
   为独立判据或运行时结构化检查证明。完整字段例子见 `Guide_Doc/ut-results.md`。
-- selftest/shared 用例动态创建的功能组排除自动捕获；模块导入时或 session 共享的
-  辅助组必须由工程声明 `capture=False`，用例标记不能追溯隔离已创建的全局对象。
+- selftest/shared 的设施自检暂停受管功能组采样。辅助组声明 `capture=False`，可保持局部采样和断言。
+  Runner 每个组只汇总一次，检查共享组的累计命中时用同轮功能覆盖产物。
 - 禁止环境 PYTEST_ADDOPTS/PYTEST_PLUGINS 或 pytest.ini addopts 暗中改变工具选择。
-  conftest 声明的插件仍正常加载；配置项如 asyncio_mode 保留。插件引起的 deselection
-  被记录，不能当成完整回归。
+  conftest 声明的插件仍正常加载，配置项如 asyncio_mode 保留。Toffee 核对实际 worker 数，覆盖预检用
+  collect-only 取得精确节点。插件引起的 deselection 会记录在逐例证据中。
 - 原生覆盖关联核对 actual fixture class/source 和 manifest 的构建文件，避免只跑
   Python 自检却借用别的 DUT 覆盖。要求引用的构建原件仍在工作区范围内。
 - 全量按整工程输入校验。定向结果允许复用未受影响的测试文件。变更限定在实际测试文件
@@ -286,6 +308,7 @@ Skill 在初始化时复制，已有运行实例不会自动读取源文件修�
 - manifest 的 committed/coverage_complete 与硬件 PASS 分开。UNCERTAIN、覆盖未达目标、
   推断要求、跳过和排除范围不能计入 PASS。真实设计失败允许以 FAIL 交付；验证设施
   错误必须修复。结构验收不证明激励合法、oracle 独立或行为全集完整，仍需语义复核。
+  新运行的回执记录启动解释器、Toffee 版本和导入位置，以及环境中的 `uc-xcomm` 发行版本。
 - api_tests/random 在原角色、场景、native 和 seed 条件下接受 PASS 或已核验的 call
   阶段 RTL FAIL。FAIL 路径复用交付的当前问题归因及逐节点的原始波形复核，
   要求场景对应 confirmed 要求、当前 open rtl 问题和本 DUT 匹配的 native manifest

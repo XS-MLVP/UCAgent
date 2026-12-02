@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from pathlib import Path
+from shutil import copytree
 
 import pytest
 
@@ -10,6 +11,7 @@ from toffee_ut.checkers import ToffeeUTBatchChecker
 from toffee_ut.paths import digest, write_json
 from toffee_ut.project import inspect_inputs
 from toffee_ut.plugin import get_plugin
+from toffee_ut.runner import run_tests
 from ucagent.core.agent.configuration import resolve_task_configuration
 from ucagent.core.plugins import LoadedPlugin, create_plugin_checker_registry
 from ucagent.core.stage.vstage import get_root_stage
@@ -144,6 +146,108 @@ def test_original_wrapper_coverage_and_selftest_gates_reject_pure_python_pass(pr
     source.write_text(source.read_text().replace('pytest.mark.scenario("S1")',
         'pytest.mark.envcheck\n@pytest.mark.scenario("S1")'))
     assert not audit_project(project, "Block", phase="env_selftest")["ok"]
+
+
+@pytest.mark.parametrize("skills", [False, True])
+def test_coverage_stage_accepts_toffee_managed_sampling(project, contract_writer, monkeypatch, skills):
+    """Run the rendered gates for a declared group with no manual sample call."""
+    from toffee import CoverageDatabase
+
+    root = prepare_design(project, contract_writer)
+    bench = root / "testbenches/block"
+    (bench / "coverage.py").write_text('''"""Functional coverage for a controlled framework self-check."""
+from dataclasses import dataclass
+import toffee.declarative as cov
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    value: int
+
+
+class ValuePoint(cov.CoverPoint[int]):
+    zero = cov.Bin.values(0)
+    one = cov.Bin.values(1)
+
+
+@cov.covergroup(schema_id="block.value", contract="stable-sample/v1")
+class ValueCoverage(cov.CoverGroup[Snapshot]):
+    """C1"""
+    value = ValuePoint()
+''')
+    env = bench / "env.py"
+    env_source = '''"""Exercise Toffee assembly with a memory backend; no native DUT is claimed."""
+from types import SimpleNamespace
+from toffee import ClockCycles, Execution as Run, MemoryBackend, RisingEdge
+from toffee.declarative import Fields, wire
+from ut_project.testbenches.block.coverage import Snapshot, ValueCoverage
+
+
+async def run_observations():
+    """Make two distinct values observable at stable clock edges."""
+    clock = object()
+    backend = MemoryBackend(clock)
+    value = SimpleNamespace(value=0, width=1)
+    group = ValueCoverage(instance="block.value")
+    fields = Fields(Snapshot)
+    group.bind(trigger=RisingEdge(clock), fields=[wire(fields.select(lambda s: s.value), value)],
+               strategy="python")
+    async with Run(backend, coverage=[group.runtime]):
+        await ClockCycles(clock, 1)
+        value.value = 1
+        await ClockCycles(clock, 1)
+    return group
+'''
+    env.write_text(env_source)
+    (bench / "tests/test_contract.py").write_text('''"""Exercise actual covered samples without RTL credit."""
+import pytest
+from ut_project.testbenches.block.env import run_observations
+
+
+@pytest.mark.asyncio
+async def test_observations():
+    """Check the actual group after Execution releases it."""
+    group = await run_observations()
+    assert group.report()["points"][0]["counts"] == {"zero": 1, "one": 1}
+''')
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("HOME", str(project / "home"))
+    plugin = get_plugin()
+    copytree(plugin.root / "Guide_Doc", project / "Guide_Doc")
+    skill_root = project / ".ucagent/skills/ext/toffee-ut"
+    if skills:
+        copytree(plugin.root / "skills", skill_root)
+    plugins = [LoadedPlugin(plugin, "toffee-ut", "test")]
+    resolved = resolve_task_configuration(str(project), "Block", plugins=plugins, plugin_workflow="toffee-ut:ut",
+                                          cfg_override=[{"skill.use_skill": skills}])
+    stages = get_root_stage(resolved.cfg, str(project), ReadTextFile(str(project)),
+                            create_plugin_checker_registry(plugins)).get_substages()
+    by_name = {stage.name: stage for stage in stages}
+    stage = by_name["implemente_function_checks_in_batch"]
+    assert "Execution" in "\n".join(stage.task())
+    assert "Guide_Doc/ut-coverage.md" in stage.reference_files
+    assert (project / ".ucagent/skills").exists() is skills
+    for phase in ("coverage_groups", "coverage_points", "coverage_checks"):
+        result = audit_project(project, "Block", phase=phase)
+        assert result["ok"], result
+    checker, = stage.checker
+    passed, result = checker.do_check(is_complete=True)
+    assert passed, result
+
+    run = run_tests(project, "Block", workers=2 if skills else 1)
+    assert run["ok"] and run["tests"] == {"PASS": 1}, run
+    report = CoverageDatabase.read_json(root / run["coverage_reports"]["functional"]).report()
+    group, = report["groups"]
+    assert group["sampling_backend"] == "python"
+    assert group["samples"] == 2 and group["points"][0]["counts"] == {"one": 1, "zero": 1}
+
+    unregistered = env_source.replace("coverage=[group.runtime]", "coverage=[]")
+    unbound = env_source[:env_source.index("    fields = Fields(")] + env_source[env_source.index("    async with"):]
+    for missing in (unregistered, unbound):
+        env.write_text(missing)
+        result = audit_project(project, "Block", phase="coverage_checks")
+        assert not result["ok"] and "bind the coverage group" in result["error"]
+        assert not checker.do_check(is_complete=True)[0]
 
 
 def test_outcome_matrix_requires_each_scenario_and_reasoned_gap(project, contract_writer):
@@ -293,10 +397,12 @@ def test_native_line_gap_and_random_seed_require_exact_run_evidence(project, che
     root = prepare_design(project, contract_writer)
     monkeypatch.setattr("toffee_ut.stage_checks.line_coverage.current_run", lambda *args, **kwargs: checked_evidence)
     review_file = root / "docs/reviews/Block-stage-evidence.md"
-    lcov = root / "results/unit-audit-only/native/coverage.info"
-    lcov.parent.mkdir(parents=True, exist_ok=True)
-    lcov.write_text("SF:inputs/Block.sv\nDA:1,0\nDA:2,1\nend_of_record\n")
-    checked_evidence["manifest"]["artifacts"].append({"kind": "lcov", "path": str(lcov), "sha256": digest(lcov)})
+    artifact = checked_evidence["manifest"]["artifacts"][0]
+    native = Path(artifact["path"])
+    native.write_bytes(b"# SystemC::Coverage-3\n"
+        b"C '\x01f\x02inputs/Block.sv\x01l\x021\x01t\x02line' 0\n"
+        b"C '\x01f\x02inputs/Block.sv\x01l\x022\x01t\x02line' 1\n")
+    artifact["sha256"] = digest(native)
     review = {"kind": "stage_evidence", "dut": "Block", "reviews": {
          "line_coverage": {"source": "inputs/interface.md",
                           "run": checked_evidence["record"]["run"],

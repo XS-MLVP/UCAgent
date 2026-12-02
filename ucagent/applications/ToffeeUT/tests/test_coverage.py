@@ -3,8 +3,11 @@
 from copy import deepcopy
 from pathlib import Path
 
+import pytest
+from toffee.coverage.rtl import from_verilator_dat
+
 from toffee_ut.audit import audit_project, delivery_data
-from toffee_ut.coverage import coverage_data
+from toffee_ut.coverage import coverage_data, native_points
 from toffee_ut.paths import digest
 from toffee_ut.tools import CoverageInfo, UTProject
 from ucagent.core.tools.uctool import to_mcp_tool
@@ -17,12 +20,11 @@ def test_native_line_branch_toggle_are_distinct_and_gaps_block_delivery(project,
     monkeypatch.setattr("toffee_ut.stage_checks.line_coverage.current_run", lambda *args, **kwargs: data)
     data["record"]["line_coverage_required"] = True
     native = Path(data["manifest"]["artifacts"][0]["path"])
-    native.write_bytes(native.read_bytes() + b"C '\x01f\x02inputs/Block.sv\x01l\x021\x01page\x02v_toggle\x01o\x02data[0]' 9\n"
-        b"C '\x01f\x02inputs/Block.sv\x01l\x021\x01page\x02v_branch\x01o\x02true' 0\n")
-    lcov = native.with_suffix(".info")
-    lcov.write_text("SF:inputs/Block.sv\nDA:1,0\nDA:2,7\nend_of_record\n")
+    native.write_bytes(b"# SystemC::Coverage-3\n"
+        b"C '\x01f\x02inputs/Block.sv\x01l\x022\x01t\x02line' 7\n"
+        b"C '\x01f\x02inputs/Block.sv\x01l\x021\x01t\x02toggle\x01o\x02data[0]' 9\n"
+        b"C '\x01f\x02inputs/Block.sv\x01l\x021\x01t\x02branch\x01o\x02true' 0\n")
     data["manifest"]["artifacts"][0]["sha256"] = digest(native)
-    data["manifest"]["artifacts"].append({"kind": "lcov", "path": str(lcov), "sha256": digest(lcov)})
     report = coverage_data(project, "ut_project", "Block", data)
     assert report["line"]["found"] == 2 and report["line"]["coverage"] == 50
     assert report["toggle"]["coverage"] == 100 and report["branch"]["coverage"] == 0
@@ -50,7 +52,11 @@ def test_native_line_branch_toggle_are_distinct_and_gaps_block_delivery(project,
 
 
 def test_missing_coverage_and_wrong_dut_do_not_become_full_coverage(project, checked_evidence, monkeypatch):
-    """No LCOV remains not_collected; another DUT's counters never satisfy this DUT."""
+    """Absent line data stays unmeasured and another DUT's counters are ignored."""
+    artifact = checked_evidence["manifest"]["artifacts"][0]
+    native = Path(artifact["path"])
+    native.write_bytes(b"# SystemC::Coverage-3\n")
+    artifact["sha256"] = digest(native)
     report = coverage_data(project, "ut_project", "Block", checked_evidence)
     assert report["line"]["state"] == "not_collected" and report["line"]["coverage"] is None
     other = deepcopy(checked_evidence)
@@ -69,10 +75,13 @@ def test_native_threshold_only_tolerates_reviewed_optional_gaps(project, checked
     monkeypatch.setattr("toffee_ut.stage_checks.line_coverage.current_run", lambda *args, **kwargs: data)
     monkeypatch.setattr("toffee_ut.tools.current_run", lambda *args, **kwargs: data)
     data["record"]["line_coverage_required"] = True
-    native = Path(data["manifest"]["artifacts"][0]["path"])
-    lcov = native.with_suffix(".info")
-    lcov.write_text("SF:inputs/Block.sv\nDA:1,2\nDA:2,1\nDA:3,1\nDA:4,1\nDA:5,0\nDA:6,0\nDA:7,0\nend_of_record\n")
-    data["manifest"]["artifacts"].append({"kind": "lcov", "path": str(lcov), "sha256": digest(lcov)})
+    artifact = data["manifest"]["artifacts"][0]
+    native = Path(artifact["path"])
+    native.write_bytes(b"# SystemC::Coverage-3\n"
+        b"C '\x01f\x02inputs/Block.sv\x01l\x021\x01t\x02line' 2\n"
+        b"C '\x01f\x02inputs/Block.sv\x01l\x022\x01t\x02line\x01S\x023-4' 1\n"
+        b"C '\x01f\x02inputs/Block.sv\x01l\x025\x01t\x02line\x01S\x026-7' 0\n")
+    artifact["sha256"] = digest(native)
     path = project / "ut_project/docs/reviews/Block-stage-evidence.md"
     uncovered = [
         {"source": "inputs/Block.sv", "line": 5, "status": "justified", "reason": "Disabled configuration"},
@@ -124,9 +133,6 @@ def test_default_thresholds_cover_available_metrics(project, checked_evidence, c
     native.write_bytes(native.read_bytes() + b"".join(f"C '{point}' {int(bit > 0)}\n".encode()
                                                       for bit, point in enumerate(toggles)))
     artifact["sha256"] = digest(native)
-    lcov = native.with_suffix(".info")
-    lcov.write_text("SF:inputs/Block.sv\nDA:1,1\nend_of_record\n")
-    data["manifest"]["artifacts"].append({"kind": "lcov", "path": str(lcov), "sha256": digest(lcov)})
     path = project / "ut_project/docs/reviews/Block-stage-evidence.md"
     contract_writer(path, {"kind": "stage_evidence", "dut": "Block", "reviews": {"line_coverage": {
         "source": "inputs/interface.md", "run": data["record"]["run"], "observation": "Nine of ten toggle points hit",
@@ -146,3 +152,45 @@ def test_default_thresholds_cover_available_metrics(project, checked_evidence, c
     artifact["sha256"] = digest(native)
     branch = coverage_data(project, "ut_project", "Block", data, thresholds="default")["targets"]["branch"]
     assert branch["threshold"] == 99 and branch["state"] == "met"
+
+
+def test_verilator_projection_matches_toffee_24_and_keeps_exact_points(project, checked_evidence):
+    """Use signed DAT coordinates for gates and match the upstream report's metric basis."""
+    artifact = checked_evidence["manifest"]["artifacts"][0]
+    path = Path(artifact["path"])
+    path.write_bytes(b"# SystemC::Coverage-3\r\n\r\n# sample\r\n"
+        b"C '\x01f\x02rtl/a.sv\x01l\x0210\x01page\x02v_line/Adder\x01S\x0211-13,17' 2\r\n"
+        b"C '\x01f\x02rtl/a.sv\x01l\x0213\x01t\x02line\x01S\x0214-15' 0\r\n"
+        b"C '\x01f\x02rtl/a.sv\x01l\x0215\x01t\x02branch\x01S\x0213,15-16' 3\r\n"
+        b"C '\x01f\x02rtl/a.sv\x01l\x0220\x01t\x02toggle\x01page\x02v_line/Adder' 9\r\n"
+        b"C '\x01f\x02rtl/a.sv\x01l\x0221\x01t\x02expr' 7\r\n"
+        b"C '\x01f\x02rtl/a.sv\x01l\x0222\x01t\x02fsm_arc' 8\r\n"
+        b"C '\x01f\x02rtl/b.sv\x01l\x0210\x01t\x02line' 1\r\n")
+    artifact["sha256"] = digest(path)
+    points, artifacts, _ = native_points(project, "ut_project", "Block", checked_evidence)
+    assert artifacts == [str(path)]
+    assert {(row["source"], row["line"]): row["count"] for row in points["line"]} == {
+        **{("rtl/a.sv", line): 2 for line in (10, 11, 12, 17)},
+        ("rtl/a.sv", 13): 3, ("rtl/a.sv", 14): 0, ("rtl/a.sv", 15): 3, ("rtl/a.sv", 16): 3, ("rtl/b.sv", 10): 1,
+    }
+    assert points["branch"][0]["point"] == "\x01f\x02rtl/a.sv\x01l\x0215\x01t\x02branch\x01S\x0213,15-16"
+    assert points["toggle"][0]["line"] == 20
+    upstream = from_verilator_dat(path, name="Block")["metrics"]
+    for metric, rows in points.items():
+        assert (upstream[metric]["covered"], upstream[metric]["total"]) == (sum(row["count"] > 0 for row in rows), len(rows))
+
+
+@pytest.mark.parametrize("content,error", [
+    (b"broken", "header"),
+    (b"# SystemC::Coverage-3\nC 'no count' -1\n", "record"),
+    (b"# SystemC::Coverage-3\n" + b"C '\x01t\x02toggle' 0\n" * 2, "Duplicate"),
+    (b"# SystemC::Coverage-3\nC '\x01f\x02rtl/a.sv\x01l\x021\x01t\x02line\x01S\x027-3' 1\n", "span"),
+])
+def test_invalid_dat_cannot_supply_coverage(project, checked_evidence, content, error):
+    """Reject corrupt signed counters without treating them as empty coverage."""
+    artifact = checked_evidence["manifest"]["artifacts"][0]
+    path = Path(artifact["path"])
+    path.write_bytes(content)
+    artifact["sha256"] = digest(path)
+    with pytest.raises(ValueError, match=error):
+        native_points(project, "ut_project", "Block", checked_evidence)

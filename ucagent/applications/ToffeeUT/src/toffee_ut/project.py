@@ -15,7 +15,7 @@ def toffee_project_api():
     try:
         from toffee.project import check_project, init_project
     except ImportError as error:
-        raise ValueError('当前 Toffee 不提供工程 check/init；请操作者安装带 toffee.project 公开接口的 uc-toffee。') from error
+        raise ValueError("Project setup needs toffee.project. Ask the operator to repair the ToffeeUT environment.") from error
     return check_project, init_project
 
 

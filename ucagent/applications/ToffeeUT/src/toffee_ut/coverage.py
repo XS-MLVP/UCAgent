@@ -12,6 +12,8 @@ NATIVE_METRICS = ("line", "branch", "toggle")
 DEFAULT_NATIVE_THRESHOLDS = {"line": 99, "branch": 99, "toggle": 90}
 _DIAGNOSTIC_REPR = reprlib.Repr()
 _DIAGNOSTIC_REPR.maxlevel = 1
+_DAT_RECORD = re.compile(rb"C '(.*)' ([0-9]+)")
+_LINE_SPAN = re.compile(rb"([0-9]+)(?:-([0-9]+))?")
 
 
 def configured_thresholds(cfg):
@@ -41,12 +43,14 @@ def _coverage_targets(counters, thresholds, gained, justified, optional):
     """Calculate policy coverage while leaving the reported native counts intact."""
     targets = {}
     for metric in NATIVE_METRICS:
-        found = counters[metric]["found"]
+        row = counters[metric]
+        found = row["found"]
         eligible = found - justified[metric]
-        hit = counters[metric]["hit"] + gained[metric]
-        effective = hit * 100 / eligible if eligible else None
+        hit = row["hit"] + gained[metric]
+        missing = not found or bool(row.get("missing_builds"))
+        effective = hit * 100 / eligible if eligible and not missing else None
         threshold = thresholds.get(metric)
-        if not found:
+        if missing:
             state = "not_collected"
         elif not eligible:
             state = "not_applicable"
@@ -69,7 +73,7 @@ def _preview(value):
 
 def _unreviewed(locations, reviewed):
     """Count remaining zero points with at most four exact location examples per metric."""
-    counts = dict.fromkeys(("line", "branch", "toggle"), 0)
+    counts = dict.fromkeys(NATIVE_METRICS, 0)
     examples, sampled = [], dict.fromkeys(counts, 0)
     for position, points in locations.items():
         metric, build, source, line = position
@@ -84,20 +88,23 @@ def _unreviewed(locations, reviewed):
 
 
 def native_artifacts(workspace, project, dut, checked):
-    """Select this DUT's native DAT files and the LCOV files from the same builds."""
+    """Select one signed native DAT per build of the registered DUT."""
     from .layout import project_layout
 
     if checked["record"]["dut"] != dut:
         raise ValueError("Current run belongs to another DUT")
     expected = "DUT" + project_layout(workspace, dut, project)["export_name"]
-    artifacts = checked["manifest"].get("artifacts", [])
-    builds = {Path(row["path"]).parent: row for row in artifacts
-              if row["kind"] == "native" and row["build"]["name"] == expected}
-    lcov = {parent: [] for parent in builds}
-    for row in artifacts:
-        if row["kind"] == "lcov" and (parent := Path(row["path"]).parent) in lcov:
-            lcov[parent].append(row)
-    return builds, lcov
+    builds, paths = {}, set()
+    for row in checked["manifest"].get("artifacts", []):
+        if row["kind"] != "native" or row["build"]["name"] != expected:
+            continue
+        build = row["build"]["build_id"]
+        path = Path(row["path"])
+        if build in builds or path in paths:
+            raise ValueError(f"Duplicate native coverage artifact for build {build}: {path}")
+        builds[build] = row
+        paths.add(path)
+    return builds
 
 
 def coverage_artifact_revision(run, artifact, record=None):
@@ -121,72 +128,85 @@ def coverage_artifact_revision(run, artifact, record=None):
 
 def native_revisions(workspace, project, checked, artifacts):
     """Validate the file versions behind a cached native coverage view."""
-    builds, lcov = artifacts
     record = checked["record"]
     root = local_path(workspace, project, allow_root=True).resolve()
     run = local_path(root, record["run"])
     revisions = {}
-    for parent, artifact in builds.items():
-        for row in (artifact, *lcov[parent]):
-            path, _, revision = coverage_artifact_revision(run, row, record)
-            revisions[path] = revision
+    for artifact in artifacts.values():
+        path, _, revision = coverage_artifact_revision(run, artifact, record)
+        revisions[path] = revision
     return revisions
 
 
 def native_points(workspace, project, dut, checked, *, artifacts=None):
-    """Read raw native counters without relying on an editable coverage review."""
-    if artifacts is None:
-        artifacts = native_artifacts(workspace, project, dut, checked)
-    builds, lcov = artifacts
-    revisions = native_revisions(workspace, project, checked, artifacts)
-    points = {metric: [] for metric in ("line", "branch", "toggle")}
-    paths = []
-    for parent, artifact in builds.items():
+    """Project signed Verilator counters to the physical lines and exact review points."""
+    builds = native_artifacts(workspace, project, dut, checked) if artifacts is None else artifacts
+    revisions = native_revisions(workspace, project, checked, builds)
+    points = {metric: [] for metric in NATIVE_METRICS}
+    for build, artifact in builds.items():
         path = Path(artifact["path"])
-        paths.append(str(path))
-        # LCOV supplies physical lines; DAT retains branch/toggle points that
-        # must never be reinterpreted as physical line hits.
-        with path.open("rb") as stream:
-            if stream.readline() != b"# SystemC::Coverage-3\n":
-                raise ValueError(f"Invalid native coverage header: {path}")
-            seen = set()
-            for raw in stream:
-                match = re.fullmatch(rb"C '(.*)' ([0-9]+)\n?", raw)
-                if match is None or match[1] in seen:
-                    raise ValueError(f"Malformed or duplicated native coverage point: {path}")
-                seen.add(match[1])
-                fields = dict(part.split(b"\x02", 1) for part in match[1].split(b"\x01") if b"\x02" in part)
-                page = fields.get(b"page", b"").decode()
-                metric = next((name for name in ("branch", "toggle") if page.startswith("v_" + name)), None)
-                if metric:
-                    points[metric].append({"build": artifact["build"]["build_id"],
-                        "source": fields.get(b"f", b"").decode(), "line": int(fields.get(b"l", b"0")),
-                        "point": match[1].decode(), "count": int(match[2])})
-        del seen
-        counts = {}
-        for row in lcov[parent]:
-            paths.append(row["path"])
-            source = None
-            for raw in Path(row["path"]).read_text().splitlines():
-                if raw.startswith("SF:"):
-                    source = raw[3:]
-                    if not source:
-                        raise ValueError("LCOV has an empty source path")
-                elif raw.startswith("DA:"):
-                    fields = raw[3:].split(",")
-                    if source is None or len(fields) < 2:
-                        raise ValueError("LCOV line count has no source or count")
-                    line, count = int(fields[0]), int(fields[1])
-                    if line < 1 or count < 0:
-                        raise ValueError("LCOV line numbers must be positive and counts nonnegative")
-                    counts[source, line] = counts.get((source, line), 0) + count
-                elif raw == "end_of_record":
-                    source = None
-        points["line"].extend({"build": artifact["build"]["build_id"], "source": source,
-                               "line": line, "count": count} for (source, line), count in sorted(counts.items()))
+        lines = {}
+        unmapped = False
+        for key, count in _dat_points(path):
+            fields = dict(part.split(b"\x02", 1) for part in key.split(b"\x01") if b"\x02" in part)
+            native_type = fields.get(b"t") or fields.get(b"page", b"").split(b"/", 1)[0].removeprefix(b"v_")
+            metric = native_type.decode("ascii", errors="replace")
+            if metric not in NATIVE_METRICS:
+                continue
+            source = fields.get(b"f", b"").decode()
+            line = int(fields.get(b"l") or 0)
+            if metric != "line":
+                points[metric].append({"build": build, "source": source, "line": line,
+                                       "point": key.decode(), "count": count})
+            if metric != "toggle":
+                if not source or line <= 0:
+                    unmapped = True
+                    continue
+                # As in Coverview, a physical line takes the largest count of
+                # its contributing points. Overlapping spans never add hits.
+                for start, end in _line_spans(path, line, fields.get(b"S", b"")):
+                    for number in range(start, end + 1):
+                        location = (source, number)
+                        lines[location] = max(lines.get(location, 0), count)
+        if not unmapped:
+            points["line"].extend({"build": build, "source": source, "line": line, "count": count}
+                                  for (source, line), count in sorted(lines.items()))
     if any(file_revision(path) != revision for path, revision in revisions.items()):
         raise ValueError("Native coverage changed while reading; retry the check")
-    return points, paths, builds
+    return points, [str(path) for path in revisions], builds
+
+
+def _dat_points(path):
+    """Yield exact signed Verilator point identities and counts without loading the whole file."""
+    with path.open("rb") as stream:
+        if stream.readline().rstrip(b"\r\n") != b"# SystemC::Coverage-3":
+            raise ValueError(f"Invalid native coverage header: {path}")
+        seen = set()
+        for raw in stream:
+            raw = raw.rstrip(b"\r\n")
+            if not raw or raw.startswith(b"#"):
+                continue
+            match = _DAT_RECORD.fullmatch(raw)
+            if match is None or (count := int(match[2])) > 2**63 - 1:
+                raise ValueError(f"Invalid native coverage record: {path}")
+            key = match[1]
+            if key in seen:
+                raise ValueError(f"Duplicate native coverage point: {path}")
+            seen.add(key)
+            yield key, count
+
+
+def _line_spans(path, anchor, locations):
+    """Decode the anchor line and Verilator's additional inclusive source spans."""
+    yield anchor, anchor
+    for location in filter(None, locations.split(b",")):
+        match = _LINE_SPAN.fullmatch(location)
+        if match is None:
+            raise ValueError(f"Invalid native source line span {location!r}: {path}")
+        start, end = int(match[1]), int(match[2] or match[1])
+        if not 0 < start <= end:
+            raise ValueError(f"Invalid native source line span {location!r}: {path}")
+        yield start, end
 
 
 def coverage_index(workspace, project, dut, checked, *, artifacts=None, native=None):
@@ -207,7 +227,8 @@ def coverage_index(workspace, project, dut, checked, *, artifacts=None, native=N
             if point in identities:
                 raise ValueError(f"Duplicated native zero-point identity: {position}")
             identities.add(point)
-    return result, locations, {artifact["build"]["build_id"] for artifact in builds.values()}
+    result["line"]["missing_builds"] = sorted(builds.keys() - {row["build"] for row in points["line"]})
+    return result, locations, set(builds)
 
 
 def coverage_data(workspace, project, dut, checked, *, directory=None, index=None, thresholds=None, gains=()):
@@ -267,13 +288,13 @@ def coverage_data(workspace, project, dut, checked, *, directory=None, index=Non
             if not isinstance(entry.get(key), str) or not entry[key].strip():
                 raise ValueError(f"line_coverage review needs {key}")
         review_source(workspace, review_path, entry.get("source"))
-        if result["line"]["state"] != "collected":
-            raise ValueError("No current signed native LCOV physical line counts; do not claim full coverage")
+        if result["line"]["state"] != "collected" or result["line"]["missing_builds"]:
+            issue_kind = "coverage_metric_not_collected"
+            raise ValueError("Missing signed native physical line counts for the current run. "
+                             f"Builds without line data: {result['line']['missing_builds'][:8]}")
         dispositions = entry.get("uncovered")
         if not isinstance(dispositions, list):
             raise ValueError("Review every collected metric's zero points in uncovered")
-        if len(build_ids) != result["builds"]:
-            raise ValueError("Native coverage builds need distinct build IDs for review")
         open_rows = []
         for row in dispositions:
             if not isinstance(row, dict):

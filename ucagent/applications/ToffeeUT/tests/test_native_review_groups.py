@@ -51,15 +51,17 @@ def native_review(project, checked_evidence, contract_writer, monkeypatch):
     """Extend the shared checked-evidence fixture with physical lines and separate metrics."""
     data = checked_evidence
     data["record"]["line_coverage_required"] = True
-    native = Path(data["manifest"]["artifacts"][0]["path"])
-    with native.open("ab") as stream:
+    artifact = data["manifest"]["artifacts"][0]
+    native = Path(artifact["path"])
+    with native.open("wb") as stream:
+        stream.write(b"# SystemC::Coverage-3\n")
+        stream.write(point_bytes("line", 1, "cold"))
+        stream.write(point_bytes("line", 10, "executed", 5))
         for metric, line, count in (("branch", 10, 3), ("toggle", 10, 4), ("toggle", 11, 2)):
             for index in range(count):
                 stream.write(point_bytes(metric, line, f"bit[{index}]"))
         stream.write(point_bytes("toggle", 12, "already-hit", 8))
-    lcov = native.with_suffix(".info")
-    lcov.write_text("SF:inputs/Block.sv\nDA:1,0\nDA:2,5\nend_of_record\n")
-    data["manifest"]["artifacts"].append({"kind": "lcov", "path": str(lcov)})
+    artifact["sha256"] = digest(native)
     entry = {"run": data["record"]["run"], "source": "inputs/interface.md",
              "observation": "Review every collected metric without modifying native counters",
              "next_action": "Retain the independent fixture scope and any unresolved gaps",
@@ -360,7 +362,7 @@ def test_compact_groups_cover_all_and_only_the_location_zero_sets(native_review)
     assert "not a hardware verdict" in render_summary(report)
 
 
-def test_missing_metric_and_position_are_counted_not_called_lcov_lines(native_review):
+def test_unreviewed_metrics_are_counted_independently(native_review):
     """Omitting zero sets returns bounded, metric-specific counts and exact position examples."""
     native_review["entry"]["uncovered"] = native_review["entry"]["uncovered"][:1]
     save_review(native_review)
@@ -371,7 +373,6 @@ def test_missing_metric_and_position_are_counted_not_called_lcov_lines(native_re
     assert len(review["unreviewed"]) == 3
     assert {row["metric"] for row in review["unreviewed"]} == {"branch", "toggle"}
     assert all(row["build"] == "unit-only" and row["source"] == "inputs/Block.sv" for row in review["unreviewed"])
-    assert "Unreviewed LCOV" not in review["error"]
     assert not audit_project(native_review["workspace"], "Block", phase="line_coverage")["ok"]
 
 
@@ -388,9 +389,10 @@ def test_one_omitted_position_still_blocks_complete_review(native_review, index,
 def test_many_unreviewed_locations_have_bounded_examples_and_complete_totals(native_review):
     """Diagnostics do not print every location, but still count all omitted metrics and points."""
     with native_review["native"].open("ab") as stream:
-        for metric in ("branch", "toggle"):
-            for line in range(100, 200):
-                stream.write(point_bytes(metric, line, "unreviewed"))
+        for line in range(100, 200):
+            stream.write(point_bytes("line", line, "executed", 1))
+            stream.write(point_bytes("branch", line, "unreviewed"))
+            stream.write(point_bytes("toggle", line, "unreviewed"))
     native_review["entry"]["uncovered"] = native_review["entry"]["uncovered"][:1]
     save_review(native_review)
     tool = coverage_tool(native_review)
@@ -472,7 +474,7 @@ def test_line_stays_individual_and_exact_non_line_points_still_work(native_revie
 
 
 def test_exact_point_error_keeps_the_counter_identity(native_review):
-    """A mismatched exact point is named as a point, not as an unexplained LCOV line."""
+    """A mismatched exact point is identified in the review diagnostic."""
     native_review["entry"]["uncovered"][1].pop("group")
     native_review["entry"]["uncovered"][1]["point"] = "unknown-counter"
     save_review(native_review)
@@ -500,11 +502,8 @@ def test_multiple_builds_need_explicit_identity_for_each_selector(native_review)
     second = native_review["native"].parent / "second" / "coverage.dat"
     second.parent.mkdir()
     second.write_bytes(native_review["native"].read_bytes())
-    lcov = second.with_suffix(".info")
-    lcov.write_text(native_review["native"].with_suffix(".info").read_text())
-    data["manifest"]["artifacts"].extend([
-        {**original, "path": str(second), "build": {**original["build"], "build_id": "second"}},
-        {"kind": "lcov", "path": str(lcov)}])
+    data["manifest"]["artifacts"].append(
+        {**original, "path": str(second), "build": {**original["build"], "build_id": "second"}})
     native_review["entry"]["uncovered"] += [
         {**row, "build": "second"} for row in native_review["entry"]["uncovered"]]
     save_review(native_review)
@@ -519,22 +518,33 @@ def test_multiple_builds_need_explicit_identity_for_each_selector(native_review)
     assert inspect_review(native_review)["review"]["state"] == "invalid"
 
 
-def test_single_build_default_and_no_lcov_do_not_weaken_review(native_review):
-    """Build omission is allowed only for a unique build, while LCOV is still required."""
+@pytest.mark.parametrize("other_build", [False, True])
+def test_missing_line_projection_cannot_pass_review(native_review, other_build):
+    """Missing source coordinates block the line gate for each affected build."""
     for row in native_review["entry"]["uncovered"]:
         row.pop("build")
     save_review(native_review)
     assert inspect_review(native_review)["review"]["state"] == "complete"
-    data = native_review["data"]
-    data["manifest"]["artifacts"] = [row for row in data["manifest"]["artifacts"] if row["kind"] != "lcov"]
+    native = native_review["native"]
+    missing = "unit-only"
+    if other_build:
+        artifacts = native_review["data"]["manifest"]["artifacts"]
+        original = artifacts[0]
+        native = native.with_name("other.dat")
+        missing = "unmapped-build"
+        artifacts.append({**original, "path": str(native), "build": {**original["build"], "build_id": missing}})
+    native.write_bytes(b"# SystemC::Coverage-3\n" + point_bytes("branch", 0, "unmapped"))
     result = inspect_review(native_review)
-    assert result["line"]["state"] == "not_collected" and result["line"]["coverage"] is None
-    assert result["review"]["state"] == "invalid" and "LCOV" in result["review"]["error"]
+    assert result["line"]["state"] == ("collected" if other_build else "not_collected")
+    assert result["line"]["missing_builds"] == [missing]
+    assert result["targets"]["line"]["state"] == "not_collected"
+    assert result["targets"]["line"]["effective_coverage"] is None
+    assert result["review"]["issue_kind"] == "coverage_metric_not_collected"
 
 
 def test_not_collected_metric_cannot_be_reviewed_by_fabricated_group(native_review):
     """An explicit selector cannot invent collection of another metric."""
-    native_review["native"].write_bytes(b"# SystemC::Coverage-3\n")
+    native_review["native"].write_bytes(b"# SystemC::Coverage-3\n" + point_bytes("line", 1, "cold"))
     save_review(native_review)
     result = inspect_review(native_review)
     assert result["branch"]["state"] == "not_collected"
@@ -556,7 +566,7 @@ def test_tool_keeps_missing_metrics_wrong_dut_and_stale_run_invalid(project, che
     result = tool._run(metric="branch", view="groups")
     assert result["ok"] and result["metrics"]["branch"]["state"] == "not_collected"
     assert result["metrics"]["branch"]["coverage"] is None and result["groups"] == []
-    assert result["metrics"]["line"]["state"] == "not_collected"
+    assert result["metrics"]["line"]["state"] == "collected"
     checked_evidence["record"]["dut"] = "Other"
     assert not tool._run(view="groups")["ok"]
 
@@ -585,7 +595,6 @@ def test_guide_compact_example_matches_the_same_review_contract(native_review):
     native = native_review["native"]
     native.write_bytes(b"# SystemC::Coverage-3\n" + point_bytes("branch", 42, "alternative")
                        + point_bytes("toggle", 42, "instance-a.bit[0]") + point_bytes("toggle", 42, "instance-b.bit[1]"))
-    native.with_suffix(".info").write_text("SF:inputs/Block.sv\nDA:42,0\nend_of_record\n")
     native_review["entry"]["uncovered"] = [
         {**row, "source": "inputs/Block.sv", "build": "unit-only"} for row in example]
     save_review(native_review)
@@ -600,7 +609,7 @@ def test_half_million_points_use_indexed_matching_and_bounded_output(native_revi
         for index in range(500_000):
             stream.write(point_bytes("branch" if index < 250_000 else "toggle", 10 + index % 64, f"bit[{index}]"))
     entry = native_review["entry"]
-    entry["uncovered"] = entry["uncovered"][:1] + [group(metric, line)
+    entry["uncovered"] = [{**entry["uncovered"][0], "line": line} for line in range(10, 74)] + [group(metric, line)
         for metric in ("branch", "toggle") for line in range(10, 74)]
     save_review(native_review)
     from toffee_ut import audit
@@ -638,5 +647,5 @@ def test_half_million_points_use_indexed_matching_and_bounded_output(native_revi
     assert page["groups_total"] == 64 and len(page["groups"]) == 10
     assert len(json.dumps(page)) < 20_000
     import resource
-    print({"zero_points": 500_001, "review_rows": len(entry["uncovered"]), "review_lookups": lookups,
+    print({"zero_points": 500_064, "review_rows": len(entry["uncovered"]), "review_lookups": lookups,
            "elapsed_seconds": time.perf_counter() - start, "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss})

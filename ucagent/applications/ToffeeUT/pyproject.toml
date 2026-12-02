@@ -11,7 +11,7 @@ license = "Apache-2.0 AND MPL-2.0"
 license-files = ["LICENSE", "NOTICE.md", "src/toffee_ut/skills/ucv4xs-workflow/references/LICENSE-MPL-2.0.txt"]
 requires-python = ">=3.11"
 # UCAgent is supplied by the selected source checkout in this plugin's venv.
-dependencies = ["uc-toffee[runner]>=2.3,<3", "pywellen>=0.25.7,<0.26", "PyYAML>=6,<7", "packaging>=24,<27", "pydantic>=2.7,<3", "Jinja2>=3.1.6,<4", "markdown-it-py>=3,<5"]
+dependencies = ["uc-toffee[runner]>=2.4,<3", "pywellen>=0.25.7,<0.26", "PyYAML>=6,<7", "packaging>=24,<27", "pydantic>=2.7,<3", "Jinja2>=3.1.6,<4", "markdown-it-py>=3,<5"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "build>=1"]

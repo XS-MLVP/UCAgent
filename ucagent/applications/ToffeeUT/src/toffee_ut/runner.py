@@ -15,6 +15,8 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 from urllib.parse import urlsplit
 
+from packaging.specifiers import SpecifierSet
+
 from .implementation import case_input_changes, collect_test_files
 from .paths import cached_digest, direct_path, file_revision, local_path, source_identity, write_once
 from .layout import project_layout
@@ -23,6 +25,7 @@ from .process import execute
 
 
 MAX_RUN_SEED = 2**31 - 1
+SUPPORTED_TOFFEE = SpecifierSet(">=2.4,<3")
 
 
 def runtime_info():
@@ -30,6 +33,7 @@ def runtime_info():
     try:
         import toffee
         version = metadata.version("uc-toffee")
+        xcomm_version = metadata.version("uc-xcomm")
     except (ImportError, metadata.PackageNotFoundError) as error:
         raise ValueError("The test runtime is unavailable; ask the operator to repair the ToffeeUT environment") from error
     for legacy in ("pytoffee", "toffee-test"):
@@ -38,9 +42,11 @@ def runtime_info():
         except metadata.PackageNotFoundError:
             continue
         raise ValueError("The test runtime contains conflicting packages; ask the operator to repair the ToffeeUT environment")
-    if not all(hasattr(toffee, key) for key in ("Execution", "CoverGroupDef", "Scoreboard")):
+    if (version not in SUPPORTED_TOFFEE
+            or not all(hasattr(toffee, key) for key in ("Execution", "CoverGroupDef", "Scoreboard"))):
         raise ValueError("The active test runtime is incompatible; ask the operator to repair the ToffeeUT environment")
-    return {"python": sys.executable, "toffee_version": version, "toffee_module": toffee.__file__}
+    return {"python": sys.executable, "toffee_version": version, "toffee_module": toffee.__file__,
+            "xcomm_version": xcomm_version}
 
 
 def _signature(workspace, payload, *, create=False):
@@ -313,13 +319,15 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
                       f"--toffee-ut-seed={seed}", "-o", "addopts="]
     if waveforms:
         pytest_command.append("--toffee-ut-waveforms")
+    command = [*pytest_command, f"--toffee-expected-workers={workers}"]
     if workers > 1:
-        pytest_command.extend(["-p", "xdist", "-n", str(workers), "--dist=load", "--max-worker-restart=0"])
-    command = [*pytest_command,
-               f"--toffee-output={destination}", "--toffee-export-coverage-json",
-               f"--toffee-ut-cases={destination / 'cases.json'}",
-               f"--junitxml={destination / 'junit.xml'}", "-o", f"cache_dir={destination / '.pytest_cache'}",
-               f"--basetemp={destination / '.pytest-tmp'}", f"-k={keyword}", f"-m={markers}", *targets]
+        command.extend(["-p", "xdist", "-n", str(workers), "--dist=load", "--max-worker-restart=0"])
+    command.extend([
+        f"--toffee-output={destination}", "--toffee-export-coverage-json",
+        f"--toffee-ut-cases={destination / 'cases.json'}", f"--junitxml={destination / 'junit.xml'}",
+        "-o", f"cache_dir={destination / '.pytest_cache'}", f"--basetemp={destination / '.pytest-tmp'}",
+        f"-k={keyword}", f"-m={markers}", *targets,
+    ])
     env = os.environ.copy()
     for key in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS"):
         env.pop(key, None)
@@ -351,7 +359,6 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
             folder = Path(temporary)
             cases_file = folder / "cases.json"
             collect = [*pytest_command, "--collect-only", f"--toffee-ut-cases={cases_file}",
-                       f"--toffee-output={folder / 'toffee'}", "--toffee-export-coverage-json",
                        "-o", f"cache_dir={folder / 'cache'}", f"--basetemp={folder / 'tmp'}", *targets]
             code, interrupted = execute(collect, root, folder / "stdout.log", folder / "stderr.log",
                                         timeout, cancelled, progress, env)
@@ -411,11 +418,15 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
                     raise ValueError(f"Waveform is outside its run or DUT: {relative}")
                 if relative not in waves:
                     waves[relative] = list(file_revision(path))
-        coverage_revisions = {}
+        coverage_revisions, coverage_reports = {}, {}
         for artifact in manifest.get("artifacts", ()):
-            if artifact["kind"] in {"native", "lcov", "functional"}:
+            kind = artifact["kind"]
+            if kind in {"native", "functional", "html"}:
                 _, relative, revision = coverage_artifact_revision(destination, artifact)
-                coverage_revisions[relative] = list(revision)
+                if kind != "html":
+                    coverage_revisions[relative] = list(revision)
+                if kind in {"functional", "html"}:
+                    coverage_reports[kind] = f"{run}/{relative}"
         record = {"schema_version": 2, "run": run, "dut": dut, "order": order,
                   "selection": {"targets": targets, "keyword": keyword, "markers": markers},
                   "full_selection": full_requested and not case_data.get("deselected"),
@@ -457,8 +468,11 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
             state["cleanup_error"] = str(cleanup_error)
     failures = [{"nodeid": nodeid, "status": row["status"],
                  "phases": {key: value for key, value in row["phases"].items() if value.get("failure")}}
-                for nodeid, row in cases.items() if row["status"] in {"FAIL", "ERROR", "XPASS", "INCOMPLETE"}]
+                 for nodeid, row in cases.items() if row["status"] in {"FAIL", "ERROR", "XPASS", "INCOMPLETE"}]
+    uncertain = [{"nodeid": nodeid, **row["phases"]["call"]["uncertain"]}
+                 for nodeid, row in cases.items() if row["status"] == "UNCERTAIN"]
     return {"ok": True, "run": run, **state, "tests": checked["cases"]["counts"],
             "full_selection": record["full_selection"], "failures": failures[:12],
-            "failures_total": len(failures), "artifact_manifest": f"{record['run']}/manifest.json",
+            "failures_total": len(failures), "uncertain": uncertain[:12], "uncertain_total": len(uncertain),
+            "artifact_manifest": f"{run}/manifest.json", "coverage_reports": coverage_reports,
             "next_action": "Classify each failure and unresolved scenario; then call Check."}

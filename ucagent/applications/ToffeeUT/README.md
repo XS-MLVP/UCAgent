@@ -5,7 +5,7 @@
 
 ## 开始验证
 
-使用能导入 `toffee.project.check_project` 和 `init_project` 的 `uc-toffee`。`uc-toffee 2.3.0` 没有这两个接口；安装和验证方式见[开发和运行契约](docs/development.md#安装边界)。实际编译需要 Picker 和 Verilator。
+使用 `uc-toffee[runner]>=2.4,<3`。实际编译需要 Picker 和 Verilator。安装和验证方式见[开发和运行契约](docs/development.md#安装边界)。
 
 ```bash
 python -m ucagent toffee-ut /abs/workspace MyDUT --output ut_project \

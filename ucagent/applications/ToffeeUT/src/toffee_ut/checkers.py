@@ -1,6 +1,5 @@
 """Stage acceptance using the same deterministic audit as the command-line tools."""
 
-import ast
 import json
 
 import yaml
@@ -10,7 +9,7 @@ from ucagent import BatchTask, Checker
 from .audit import audit_project, read_spec
 from .coverage import configured_thresholds
 from .layout import project_layout
-from .implementation import collect_test_files, non_verifying_tests
+from .implementation import collect_test_files, coverage_implementation, non_verifying_tests
 from .runner import current_case_runs
 from .source_review import source_review
 from .stage_audit import RESTORED_PHASES, requires_random_review
@@ -89,12 +88,8 @@ class ToffeeUTBatchChecker(Checker):
         if self.phase == "coverage_checks":
             design = read_spec(root / layout["design_spec"], "design", self.dut)
             source = sorted({row["id"] for row in design.get("checkpoints", [])})
-            files = [path for path in verification_sources(root, layout['bench']) if "tests" not in path.relative_to(root).parts]
-            covered = {node.value for path in files if "coverage" in path.parts or path.stem == "coverage"
-                       for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
-            sample = any(isinstance(node, ast.Attribute) and node.attr == "sample"
-                         for path in files for node in ast.walk(ast.parse(path.read_text())))
-            return source, sorted(set(source) & covered) if sample else []
+            coverage = coverage_implementation(layout)
+            return source, sorted(set(source) & coverage["checkpoints"]) if coverage["sampling"] else []
         if self.phase == "mock_batch":
             source = sorted(path.stem for path in verification_sources(root, layout['bench'])
                             if "tests" not in path.relative_to(root).parts and "mock" in path.stem)
@@ -141,10 +136,11 @@ class ToffeeUTBatchChecker(Checker):
             self.batch_task.sync_gen_task(generated, notes, "Batch evidence changed")
             if review is not None:
                 self.batch_task.cmp_task_list = [name for name in self.batch_task.cmp_task_list if name in generated]
+            batch_guide = "ut-coverage.md" if self.phase == "coverage_checks" else "ut-stages.md"
             passed, result = self.batch_task.do_complete(
                 notes, is_complete, "current design, inventory or scenario IDs",
                 "verified line mappings, coverage points or signed test cases",
-                " Read Guide_Doc/ut-stages.md and handle the next reported batch.")
+                f" Read Guide_Doc/{batch_guide} and handle the next reported batch.")
             if not passed:
                 if review is not None and isinstance(result, dict):
                     current = self.batch_task.tbd_task_list

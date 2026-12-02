@@ -7,9 +7,9 @@
    消费者需要、关闭条件和承接位置，不把端口宽度改写为规格。
 2. 由 env 绑定实际 DUT，封装 reset 与事务 API；tests 不直接驱动/轮询物理引脚。
    根 conftest.py 负责唯一 fixture 注册，释放顺序为组件/Execution、Backend、DUT。
-3. 时序环境使用一个 `Execution(XCommClockBackend(dut.GetXClock()))`。明确实际时钟
-   引脚和采样沿；Execution 活动期间只等待 Trigger，不额外调用 dut.Step 或启动第二
-   套时钟。无时钟 DUT 由环境封装合法求值与稳定观察，不虚构时钟合同。
+3. 时序环境使用一个 `Execution` 持有 `XCommClockBackend(dut.GetXClock())`。明确实际时钟
+   引脚和采样沿。Execution 独占时序推进，场景通过 Trigger 或组件等待。无时钟 DUT 可在
+   Execution 内用 `AsImmWrite()` 配置组合输入，驱动后 `await CombStable()` 求值并采样。
 4. 优先复用 Toffee 的 Driver、SamplingMonitor、Scoreboard、Agent 和覆盖组；只有
    通用能力不足才实现自定义组件，说明差异。正常和异常路径都必须释放资源。
 5. 从独立模型或性质构造 expected，不读取实际输出来生成 expected，也不照抄 RTL
@@ -23,14 +23,16 @@
 |---|---|
 | 同步等待输入接受 | `await driver.send(request)`；接受不等于响应完成 |
 | 异步流水提交 | `AsyncDriver.submit(request)` 或 `scoreboard.submit(request)` 返回句柄；调用方定义响应义务 |
-| 快照观察 | `SamplingMonitor(trigger, capture=...)`；capture 同步保存不可变值，不能返回稍后变化的 DUT 对象 |
+| 快照观察 | `SamplingMonitor(trigger, capture=...)` 的 `capture` 同步读取不可变快照。把 DUT 写入和 Driver 提交留给驱动路径 |
 | 直接比较 | `Scoreboard("name").check(expected=..., actual=...)` |
-| 关联与结束 | `Scoreboard.bind(...)` 显式指定时钟、匹配方式和响应预算；`finish(timeout_cycles=..., observe_cycles=...)` 严格结束 |
-| 功能覆盖 | `CoverGroupDef` / `CoverPointDef` / `CrossDef` / `Bin`；在真实观察路径 sample，或绑定到 Execution |
-| 正常释放 | Monitor/Scoreboard 的关闭不代替有界完成检查；不能通过关闭时清空缓存隐藏未完成事务 |
+| 关联与结束 | `Scoreboard.bind(execution, ...)` 显式指定时钟、匹配方式和响应预算。退出前显式调用 `finish(timeout_cycles=..., observe_cycles=...)` 校验事务守恒 |
+| 功能覆盖 | 直接信号按相位绑定给 `Execution(coverage=[...])`；事务快照在唯一消费路径采样。见 `Guide_Doc/ut-coverage.md` |
+| 组件释放 | 独立组件可用 `Execution(backend, drivers=[...], monitors=[...])` 登记。每个组件只登记一次，已绑定的 Scoreboard 由 Execution 先关闭 |
 
 一个 Monitor 的响应流只由一个消费者管理。检查和覆盖使用同一份快照或明确的事务
 返回值，不能分别 recv 互相抢数据。输入、响应与模型更新所用相位必须一致。
+标准握手优先用 Toffee 的 Driver 和 `ReadyValidMonitor`。协议专用的接受条件、字段解码、
+多通道关联及独立 expected 由当前 DUT 的环境实现，复用框架的组件生命周期和超时检查。
 
 ## 原生 DUT 与 seed
 
@@ -82,8 +84,8 @@ async def test_order_after_backpressure(env):
 `@pytest.mark.modelcheck`，上游替身自检 `@pytest.mark.mockcheck`；真实 DUT 基础事务
 API 用例 `@pytest.mark.api`，约束随机场景 `@pytest.mark.random` 并保留实际 seed 接线。
 这些标记只能分类真实执行节点，不能自动证明已检查语义或原生构造器用了请求 seed。
-模块导入时或整个会话共享的辅助覆盖组还须显式 `capture=False`，不能仅靠用例标记
-排除已经创建的全局组。核对真实功能报告中没有混入这些自检组。
+辅助覆盖组显式 `capture=False`，这样自检期间仍能做局部采样和断言。通过 `report()` 检查
+局部命中，通过同次 `RunToffee` 的功能覆盖 JSON 核对自动汇总的组。
 
 删除初始占位 `assert False, "Not implemented"`。先定向 `RunToffee(targets=[...])`，
 再用 `RunToffee()` 完整选择回归；编译、目录或静态审计通过不代替真实仿真和比较。

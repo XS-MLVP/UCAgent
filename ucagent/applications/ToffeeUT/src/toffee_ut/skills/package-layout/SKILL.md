@@ -27,7 +27,7 @@ metadata:
 | 单/多周期输入与重叠 | SyncSingleCycleDriver、SyncMultiCycleDriver、AsyncDriver 等 | 接受条件、阶段、撤销 |
 | 输出采样 | SamplingMonitor 的 lossless/latest、溢出诊断及事件时间 | 有效条件、解码、不可变快照 |
 | 装配与关联比较 | Agent、Scoreboard 的 FIFO/key/固定延迟关联 | 参考模型、比较规则与多接口语义 |
-| 功能覆盖 | CoverGroupDef、CoverPointDef、CrossDef | 实际采样语义、bin 和目标 |
+| 功能覆盖 | `Guide_Doc/ut-coverage.md` 中的信号绑定、覆盖定义或事务采样 | 实际采样语义、bin 和目标 |
 | 原生覆盖收集 | toffee run；工作流内由 RunToffee 调用 | 实际构建、RTL 映射与报告口径 |
 | 事务类型、合法域、独立答案 | 工程合同与实现 | 不由框架猜测 |
 

@@ -19,7 +19,7 @@ def test_installer_uses_toffee2_requirements_and_refuses_a_mixed_venv(tmp_path, 
     marker = source / "ucagent/core/plugins.py"
     marker.parent.mkdir(parents=True)
     marker.write_text('"""Source-checkout marker, not imported."""\n')
-    (source / "requirements.txt").write_text("-r requirements-core.txt\nuc-toffee[runner]>=2.3,<3\n")
+    (source / "requirements.txt").write_text("-r requirements-core.txt\nuc-toffee[runner]>=2.4,<3\n")
     plugin = source / "ucagent/applications/ToffeeUT"
     plugin.mkdir(parents=True)
     (plugin / "requirements.txt").write_text("uc-toffee[runner]\n")

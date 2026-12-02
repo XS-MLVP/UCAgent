@@ -1,4 +1,4 @@
-"""Inspect collected test declarations without executing project code or proving stimulus."""
+"""Inspect test and coverage declarations without executing project code."""
 
 import ast
 from configparser import ConfigParser, Error as ConfigError
@@ -8,7 +8,68 @@ from pathlib import Path
 import re
 import shlex
 
-from .paths import file_revision, local_path
+from .paths import file_revision, local_path, verification_sources
+
+
+def _reference_name(node, aliases):
+    """Read the API name from a direct, qualified or parameterized reference."""
+    if isinstance(node, (ast.Call, ast.Subscript)):
+        node = node.func if isinstance(node, ast.Call) else node.value
+    if isinstance(node, ast.Name):
+        return aliases.get(node.id, node.id)
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return None
+
+
+def coverage_implementation(layout, *, check_sampling=True):
+    """Find structural coverage and checkpoint links in the selected DUT's implementation."""
+    root = layout["root"]
+    names, declarations, checkpoints = set(), set(), set()
+    manual = bound = managed = False
+    for path in verification_sources(root, layout["bench"]):
+        relative = path.relative_to(root)
+        if "tests" in relative.parts or any(relative.is_relative_to(test) for test in layout["tests"]):
+            continue
+        model = path.stem == "coverage" or "coverage" in relative.parts
+        if not model and not check_sampling:
+            continue
+        nodes = list(ast.walk(ast.parse(path.read_bytes(), filename=str(relative))))
+        aliases = {item.asname: item.name for node in nodes
+                   if isinstance(node, ast.ImportFrom) and not node.level
+                   and (node.module == "toffee" or (node.module or "").startswith("toffee."))
+                   for item in node.names if item.asname}
+        if model:
+            names.update(_reference_name(node, aliases) for node in nodes if isinstance(node, (ast.Name, ast.Attribute)))
+            declarations.update(_reference_name(reference, aliases) for node in nodes if isinstance(node, ast.ClassDef)
+                                for reference in (*node.bases, *node.decorator_list))
+            checkpoints.update(node.value for node in nodes
+                               if isinstance(node, ast.Constant) and isinstance(node.value, str))
+        if not check_sampling:
+            continue
+        for node in nodes:
+            # A manual sampling method can also be passed to an observer as a callback.
+            if isinstance(node, ast.Attribute) and node.attr == "sample" and isinstance(node.ctx, ast.Load):
+                manual = True
+            if not isinstance(node, ast.Call):
+                continue
+            if isinstance(node.func, ast.Attribute) and node.func.attr == "bind":
+                keywords = {item.arg for item in node.keywords}
+                bound |= {"trigger", "fields"} <= keywords or {"pins", "sample"} <= keywords
+            if _reference_name(node.func, aliases) == "Execution":
+                coverage = next((item.value for item in node.keywords if item.arg == "coverage"), None)
+                if isinstance(coverage, (ast.List, ast.Tuple, ast.Set, ast.Dict)):
+                    managed |= bool(coverage.keys if isinstance(coverage, ast.Dict) else coverage.elts)
+                elif coverage is not None and not isinstance(coverage, ast.Constant):
+                    managed = True
+    return {
+        "groups": "CoverGroupDef" in names or bool(declarations & {"CoverGroup", "SignalCoverGroup", "covergroup"}),
+        "points": {"CoverPointDef", "Bin"} <= names or bool(declarations & {
+            "CoverPoint", "TemporalCoverPoint", "PatternCoverPoint", "coverpoint"}),
+        # The phase checks the wiring shape. RunToffee provides the actual sampling evidence.
+        "sampling": manual or (bound and managed),
+        "checkpoints": checkpoints,
+    }
 
 
 def collection_patterns(project=None):

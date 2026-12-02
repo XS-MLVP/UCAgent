@@ -1,2 +1,2 @@
 -r requirements-core.txt
-uc-toffee[runner]>=2.3,<3
+uc-toffee[runner]>=2.4,<3

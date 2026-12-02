@@ -4,26 +4,58 @@
 ## 覆盖组和真实检查
 
 读取 `Guide_Doc/ut-contracts.md` 的需求、行为类别、结果域矩阵和场景。按当前 DUT
-在已登记验证源码目录的 `coverage.py` 或同名包定义 `CoverGroupDef`、
-`CoverPointDef`、`Bin`，必要时定义交叉。由 monitor 真实快照触发采样，不能在用例
-定义时人为 sample 取得全绿；selftest 共享覆盖组显式 `capture=False`。
+在已登记验证源码目录的 `coverage.py` 或同名包组织覆盖组、覆盖点、bin 及必要交叉。
+小模型用 `CoverGroupDef` 和 `CoverPointDef`；复用分桶规则或建模跨拍事件时，可用
+`toffee.declarative` 的覆盖类，包括 `SignalCoverGroup` 和 `TemporalCoverPoint`。
+
+- 覆盖点直接来自信号时，按合同用 `bind(trigger=..., fields=...)` 绑定采样相位和字段，
+  将组交给 `Execution(backend, coverage=[group])`。`SignalCoverGroup` 使用 `bind(pins=..., sample=...)`，
+  声明式覆盖类将 `group.runtime` 交给 `Execution`。
+  `strategy="auto"` 会在原生采样不可用时回退，具体路径见同轮报告的 `sampling_backend` 和 `sampling_fallback`。
+- 需要按身份匹配、计算事务延迟或按执行结果归类时，由 Monitor 捕获真实快照，在同一个消费路径完成比较和 `sample()`。
+  每组使用一种采样方式。每个采样路径都要用实际运行的 bin 和独立比较核对。
+
+例如，已确认 `busy` 是在上升沿观察的状态信号时，可以在覆盖模块定义并装配以下采样路径：
+
+```python
+from toffee import Bin, CoverGroupDef, CoverPointDef, Execution, RisingEdge
+
+
+QUEUE_ACTIVITY = CoverGroupDef("activity", (
+    CoverPointDef("busy", {"idle": Bin.values(0), "busy": Bin.values(1)},
+                  description="C-QUEUE-ACTIVITY"),
+))
+
+
+def queue_execution(backend, clock, busy):
+    """Sample the DUT's busy signal on the specified rising edge."""
+    group = QUEUE_ACTIVITY.instantiate("queue.activity")
+    group.bind(trigger=RisingEdge(clock), fields={"busy": busy}, strategy="auto")
+    return Execution(backend, coverage=[group])
+```
+
+env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出。用同轮 `RunToffee` 的功能覆盖 JSON
+核对 `queue.activity` 的实际采样和 bin 计数。自检辅助组用 `capture=False`，可以通过 `report()`
+做局部断言。Runner 在 `selftest` 的 fixture、用例和清理期间暂停受管功能采样，原生采集照常进行。
+复核同轮汇总中正式组的命中与辅助组的隔离。
 
 每个 bin 至少要给合法激励入口、真实采样沿和比较器/断言。功能 bin 的 reached、
 场景标记、实际字段 checked 是三个不同的证据层级，不能互相替代。自检里反转预期
 或输入映射的错误控制须在承诺的比较点失败，而不是仅 setup error。环境和 DUT 构建
 要与本轮运行收据关联。
+在覆盖代码中用 `description` 或同等字符串保留准确的 checkpoint ID，供分批检查核对。
 
 ## 原生覆盖与不适用
 
 用 `CoverageInfo()` 读取已发布全量的原生覆盖。要看定向覆盖，传 `RunToffee` 返回的 `run`。
-缺数据要报告未采集，
-不能计 100%。逐个 `SF:` 的 `DA:<line>,<count>` 分析零命中点与适用配置。
-未命中项属于缺用例、不可达、出本层责任或观测受限，分别给独立依据、承接、影响和
-下一实验；补用例后先定向验证。LCOV 的 line 计数不自动证明 branch/toggle 或语义正确，
-报告需区分原生行/分支覆盖与 Toffee 功能覆盖。
+原生依据是 manifest 登记的 `native/<build-id>/coverage.dat`。`line` 按构建和源文件投影行、分支
+记录的起始行及源码行段。同一物理行出现多次时取最大计数，任一点命中即覆盖该行。
+使用工具返回的实际零点分析适用配置。分别说明缺用例、不可达、出本层责任或观测受限的依据、
+承接、影响和下一实验。补用例后先定向验证。
 
 `CoverageInfo(metric="branch")` 和 `CoverageInfo(metric="toggle")` 分别查看独立计数。
-未采集就是 `not_collected`，不是 0% 或 100%，也不从波形变化或物理行命中反推覆盖。
+分支和翻转保留各自原始点。`metrics.line.missing_builds` 列出缺少完整行数据的构建。
+未采集时保留 `not_collected`。功能 bin、原生计数和测试判定各用实际证据。
 原生覆盖按零点处置验收。当前构建下不可达、配置未启用或由合同规定为常量的点，有独立依据
 即可登记为 `justified`，原始计数和百分比照实保留。缺数据、缺复核和任何 `gap` 仍阻止阶段及
 必需的最终覆盖验收。
@@ -177,7 +209,7 @@ source="rtl/queue.sv", line=42)`；`view="delta"` 还可以加 `end_line` 查一
 理由非空，不替项目批准理由、修改覆盖目标、原始百分比或硬件 verdict。
 
 对上述分析使用 `Guide_Doc/ut-stages.md` 中的完整 `kind: stage_evidence` 工件示例，
-在 `line_coverage` 条目里引用实际 LCOV 或当前规格，明确缺口与补法。原始计数由
+在 `line_coverage` 条目里引用支持处置的独立资料或规格，明确缺口与补法。原始计数由
 `RunToffee`、汇总由 `UTProject(action="summary")` 生成，禁止手写 PASS 或改 manifest。
 
 ## 完整复核示例

@@ -327,7 +327,7 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
     native_coverage["required"] = (checked["record"]["line_coverage_required"]
                                    if line_coverage_required is None else line_coverage_required)
     if native_coverage["required"]:
-        if native_coverage["line"]["state"] != "collected":
+        if native_coverage["line"]["state"] != "collected" or native_coverage["line"]["missing_builds"]:
             problems.append("native_line_coverage_not_collected")
         if native_coverage["review"]["state"] != "complete":
             problems.append("native_line_coverage_review_" + native_coverage["review"]["state"])
@@ -383,7 +383,7 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
              "native_coverage": native_coverage,
             "requested_seed": checked["record"]["seed"],
             "coverage_artifacts": [row["path"] for row in checked["manifest"].get("artifacts", [])
-                                   if row["kind"] in {"html", "functional", "lcov"}],
+                                   if row["kind"] in {"html", "functional"}],
              "receipt_signature": checked["record"]["signature"],
              "case_counts": {label: {"total": len(rows), "outcomes": dict(Counter(row["status"] for row in rows))}
                              for label, rows in (("all", list(cases.values())), ("functional", list(functional.values())),
