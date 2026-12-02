@@ -46,7 +46,7 @@ def test_plugin_descriptor_validates() -> None:
     assert (root / manifest["python_path"] / "rtl2spec/plugin.py").is_file()
     assert plugin.version == project["version"]
     assert plugin.name == manifest["name"]
-    assert project["entry-points"]["ucagent.core.plugins"][plugin.name] == manifest["entry"]
+    assert project["entry-points"]["ucagent.plugins"][plugin.name] == manifest["entry"]
     assert f"UCAgent{plugin.requires_ucagent}" in project["dependencies"]
     assert set(plugin.python_requirements) <= set(project["dependencies"])
     assert set((root / "requirements.txt").read_text().splitlines()) == set(project["dependencies"])
@@ -63,7 +63,7 @@ def test_command_rejects_shell_like_arguments(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "version,compatible",
-    [("0.9.1", False), ("26.9.2.dev13", False), ("26.9.2.dev14", True)],
+    [("1.9.9", False), ("2.0.0.dev14", False), ("2.0.0", True), ("26.9.2.dev14", False), ("3.0.0", False)],
 )
 def test_ucagent_compatibility_matches_verified_baseline(monkeypatch, version, compatible):
     """Reject unverified old cores while allowing the declared tested baseline."""
@@ -81,7 +81,7 @@ def test_source_tree_runtime_is_exempt_from_version_gate(monkeypatch):
     """A source-tree checkout is the newest code by definition: its fallback
     version string never rejects a plugin that declares requires_ucagent."""
     monkeypatch.setattr("ucagent.core.plugins.SOURCE_TREE_RUNTIME", True)
-    monkeypatch.setattr("ucagent.core.plugins.__version__", "0.9.1+source.code")
+    monkeypatch.setattr("ucagent.core.plugins.__version__", "2.0.0+source.code")
     validate_plugin(get_plugin(), check_dependencies=False)
 
 

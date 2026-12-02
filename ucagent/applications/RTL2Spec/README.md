@@ -5,7 +5,7 @@
 
 ## 安装
 
-需要 Python 3.11+（含 pip）、Linux/macOS 和 UCAgent `>=26.9.2.dev14`。从保留在本地的源码安装：先安装 UCAgent 核心，再运行插件一键安装脚本，最后检查当前 Python 环境能否加载插件及其依赖：
+需要 Python 3.11+（含 pip）、Linux/macOS 和 UCAgent `>=2.0.0,<3.0.0`。从保留在本地的源码安装：先安装 UCAgent 核心，再运行插件一键安装脚本，最后检查当前 Python 环境能否加载插件及其依赖：
 
 ```bash
 cd "[你的UCAgent仓库绝对路径]"

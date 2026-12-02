@@ -12,6 +12,10 @@ on:
       - "docs/**"
       - ".github/workflows/build-pandoc.yml"
   workflow_call:
+    inputs:
+      ref:
+        description: "Exact release commit to build"
+        type: string
 
 jobs:
   build:
@@ -53,6 +57,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref || github.ref }}
           fetch-tags: true
 
       - name: Fix repository ownership

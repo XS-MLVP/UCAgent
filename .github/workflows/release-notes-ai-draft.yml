@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       since_tag:
-        description: "可选：指定起始 tag（默认自动取最新 tag）"
+        description: "可选：指定起始版本标签（默认使用上次发布的版本）"
         required: false
         type: string
       prompt_override:
@@ -36,18 +36,22 @@ jobs:
       - name: Prepare release window
         id: prep
         shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.since_tag || '' }}
         run: |
           set -euo pipefail
-          VERSION="v$(date -u +'%y.%m.%d')"
-          EVENT_NAME="${{ github.event_name }}"
-          REPO="${{ github.repository }}"
-          INPUT_TAG="${{ github.event.inputs.since_tag || '' }}"
+          VERSION="$(python .github/scripts/version_policy.py --base HEAD latest)"
+          if [[ -z "$VERSION" ]]; then
+            printf 'should_run=false\ntrigger_reason=no_version_tag\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          TARGET_COMMIT="$(python .github/scripts/version_policy.py --base HEAD resolve "$VERSION")"
+          EVENT_NAME="$GITHUB_EVENT_NAME"
+          REPO="$GITHUB_REPOSITORY"
           LATEST_RELEASE_TAG=""
           LATEST_RELEASE_PUBLISHED_AT=""
           BASE_TAG=""
           RELEASE_SOURCE=""
-
-          git fetch --tags --force >/dev/null 2>&1 || true
 
           if [ -n "$INPUT_TAG" ]; then
             BASE_TAG="$INPUT_TAG"
@@ -56,14 +60,15 @@ jobs:
 
           if [ -z "$BASE_TAG" ]; then
             API_URL="https://api.github.com/repos/$REPO/releases?per_page=20"
-            HTTP_CODE="$(curl -sS -L -o /tmp/latest_release.json -w '%{http_code}' \
+            RELEASES_JSON="$RUNNER_TEMP/ucagent-latest-release.json"
+            HTTP_CODE="$(curl -sS -L -o "$RELEASES_JSON" -w '%{http_code}' \
               -H "Authorization: Bearer ${{ github.token }}" \
               -H "Accept: application/vnd.github+json" \
               "$API_URL")"
 
             if [ "$HTTP_CODE" = "200" ]; then
-              LATEST_RELEASE_TAG="$(python -c "import json, pathlib; data=json.loads(pathlib.Path('/tmp/latest_release.json').read_text(encoding='utf-8')); rel=next((r for r in data if not r.get('draft', False)), {}); print(rel.get('tag_name', ''))")"
-              LATEST_RELEASE_PUBLISHED_AT="$(python -c "import json, pathlib; data=json.loads(pathlib.Path('/tmp/latest_release.json').read_text(encoding='utf-8')); rel=next((r for r in data if not r.get('draft', False)), {}); print(rel.get('published_at', ''))")"
+              LATEST_RELEASE_TAG="$(python -c "import json, pathlib, sys; data=json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')); rel=next((r for r in data if not r.get('draft', False)), {}); print(rel.get('tag_name', ''))" "$RELEASES_JSON")"
+              LATEST_RELEASE_PUBLISHED_AT="$(python -c "import json, pathlib, sys; data=json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')); rel=next((r for r in data if not r.get('draft', False)), {}); print(rel.get('published_at', ''))" "$RELEASES_JSON")"
               if [ -n "$LATEST_RELEASE_TAG" ]; then
                 BASE_TAG="$LATEST_RELEASE_TAG"
                 RELEASE_SOURCE="github_release"
@@ -73,16 +78,16 @@ jobs:
               true
             else
               echo "Unexpected GitHub API status: $HTTP_CODE"
-              cat /tmp/latest_release.json || true
+              cat "$RELEASES_JSON" || true
               exit 1
             fi
           fi
 
           if [ -z "$BASE_TAG" ]; then
-            FALLBACK_TAG="$(git tag --sort=-creatordate | head -n 1 || true)"
+            FALLBACK_TAG="$(python .github/scripts/version_policy.py --base HEAD latest --before "$VERSION")"
             if [ -n "$FALLBACK_TAG" ]; then
               BASE_TAG="$FALLBACK_TAG"
-              RELEASE_SOURCE="latest_git_tag_fallback"
+              RELEASE_SOURCE="previous_version_tag"
             else
               RELEASE_SOURCE="no_release_or_tag"
             fi
@@ -133,12 +138,18 @@ jobs:
           fi
 
           if [ -n "$BASE_TAG" ]; then
-            RANGE="$BASE_TAG..HEAD"
+            BASE_COMMIT="$(python .github/scripts/version_policy.py --base HEAD resolve -- "$BASE_TAG")"
+            git merge-base --is-ancestor "$BASE_COMMIT" "$TARGET_COMMIT"
+            RANGE="$BASE_COMMIT..$TARGET_COMMIT"
           else
-            RANGE="HEAD"
+            RANGE="$TARGET_COMMIT"
           fi
 
           COUNT="$(git rev-list --count "$RANGE")"
+          if [[ "$COUNT" == 0 ]]; then
+            SHOULD_RUN="false"
+            TRIGGER_REASON="no_changes_since_base_tag"
+          fi
 
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "base_tag=$BASE_TAG" >> "$GITHUB_OUTPUT"
@@ -155,9 +166,11 @@ jobs:
       - name: Collect commit logs
         if: steps.prep.outputs.should_run == 'true' && steps.prep.outputs.count != '0'
         shell: bash
+        env:
+          RELEASE_RANGE: ${{ steps.prep.outputs.range }}
         run: |
           set -euo pipefail
-          git log "${{ steps.prep.outputs.range }}" --pretty=format:'%h%x09%s%n%b%n<<<END>>>' > commits_raw.txt
+          git log "$RELEASE_RANGE" --pretty=format:'%h%x09%s%n%b%n<<<END>>>' > commits_raw.txt
 
       - name: Build prompt payload
         if: steps.prep.outputs.should_run == 'true' && steps.prep.outputs.count != '0'
@@ -199,6 +212,7 @@ jobs:
           from pathlib import Path
 
           version = os.environ["CURRENT_VERSION"].strip()
+          package_version = version.removeprefix("v")
           model = (os.environ.get("AI_MODEL") or os.environ.get("AI_MODEL_SECRET") or "gpt-5.3-codex").strip()
           api_base = (os.environ.get("AI_API_BASE") or os.environ.get("AI_API_BASE_SECRET") or "https://api.openai.com/v1").strip().rstrip("/")
           chat_path = (os.environ.get("AI_CHAT_PATH") or "/chat/completions").strip()
@@ -275,7 +289,7 @@ jobs:
                   lines.extend([f"- **{x}**: 该变更可能影响现有使用方式，请发布前补充升级说明。" for x in br])
                   lines.append("")
               lines.append("### 📦 Assets")
-              lines.append(f"- `ucagent-{version}-py3-none-any.whl` (platform)")
+              lines.append(f"- `ucagent-{package_version}-py3-none-any.whl` (platform)")
               lines.append("- `ucagent-docker` (platform)")
               lines.append("")
               return "\n".join(lines)
@@ -296,6 +310,7 @@ jobs:
                               f"{prompt}\n\n"
                               f"# Inputs\n"
                               f"- CURRENT_VERSION: {version}\n"
+                              f"- PACKAGE_VERSION: {package_version}\n"
                               f"- COMMIT_LOGS:\n{commits}\n\n"
                               f"# Action\n"
                               f"请直接生成 Release Notes。"
@@ -370,19 +385,6 @@ jobs:
               encoding="utf-8",
           )
           PY
-
-      - name: Create empty draft when no changes
-        if: steps.prep.outputs.should_run == 'true' && steps.prep.outputs.count == '0'
-        shell: bash
-        run: |
-          set -euo pipefail
-          printf "%s\n" \
-            "## What's Changed in ${{ steps.prep.outputs.version }}" \
-            "### 📦 Assets" \
-            "- `ucagent-${{ steps.prep.outputs.version }}-py3-none-any.whl` (platform)" \
-            "- `ucagent-docker` (platform)" \
-            > RELEASE_NOTES.md
-          echo "ai_used=false" > ai_meta.txt
 
       - name: Publish skip summary
         if: steps.prep.outputs.should_run != 'true'

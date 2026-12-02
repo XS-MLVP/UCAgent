@@ -69,7 +69,7 @@ def get_plugin() -> Plugin:
             "design-document generation with auditable source evidence."
         ),
         root=root,
-        requires_ucagent=">=26.9.2.dev14",
+        requires_ucagent=">=2.0.0,<3.0.0",
         python_requirements=("markdown-it-py>=3,<5", "pyslang>=9.1,<10"),
         tool_factories=(create_tools,),
         checkers=(RTL2SpecArtifactsChecker, RTL2SpecGenericArtifactsChecker,

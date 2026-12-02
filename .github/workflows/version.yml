@@ -1,0 +1,119 @@
+name: Version policy
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "Full merged main commit SHA to retry (defaults to the selected main commit)"
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release-label:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git fetch --tags origin refs/heads/main:refs/remotes/origin/main
+      - run: python .github/scripts/version_policy.py label --require-major-bootstrap "$GITHUB_EVENT_PATH"
+
+  tag:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    concurrency:
+      group: ucagent-version-tag
+      # Keep additional merged PRs queued rather than replacing the pending job.
+      queue: max
+      cancel-in-progress: false
+    env:
+      TARGET_COMMIT: ${{ inputs.commit || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select the merged PR's version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --tags origin refs/heads/main:refs/remotes/origin/main
+          prs="$RUNNER_TEMP/ucagent-associated-prs.json"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$TARGET_COMMIT/pulls" | jq -s 'add // []' > "$prs"
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            args+=(--require-pr)
+          fi
+          tag="$(python .github/scripts/version_policy.py next "$TARGET_COMMIT" "$prs" "${args[@]}")"
+          if [[ -z "$tag" ]]; then
+            echo 'No merged main PR for this push; no version tag.'
+          fi
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        if: steps.version.outputs.tag != ''
+        with:
+          python-version: "3.12"
+      - name: Verify the package version and push the tag
+        if: steps.version.outputs.tag != ''
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! git show-ref --verify --quiet "refs/tags/$TAG"; then
+            git -c user.name='github-actions[bot]' \
+                -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+                tag -a "$TAG" "$TARGET_COMMIT" -m "UCAgent ${TAG#v}"
+          fi
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$TARGET_COMMIT"
+          git checkout --detach "$TARGET_COMMIT"
+          python -m pip install 'setuptools-scm>=8' packaging
+          version="$(python -m setuptools_scm)"
+          python - "$TAG" "$version" <<'PY'
+          import sys
+          from packaging.version import Version
+
+          tag, version = sys.argv[1:]
+          if Version(version) != Version(tag):
+              raise SystemExit(f"Tag {tag} does not match package version {version}")
+          PY
+          git push origin "refs/tags/$TAG:refs/tags/$TAG"
+      - name: Start the tagged Python release
+        if: steps.version.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          jq -n --arg tag "$TAG" --arg sha "$TARGET_COMMIT" \
+            '{event_type: "version-tagged", client_payload: {tag: $tag, sha: $sha}}' |
+            gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" --input -
+
+  build-docker:
+    needs: tag
+    if: github.event_name == 'push' || needs.tag.outputs.tag != ''
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build-docker.yml
+    with:
+      ref: ${{ needs.tag.outputs.tag != '' && format('refs/tags/{0}', needs.tag.outputs.tag) || github.sha }}

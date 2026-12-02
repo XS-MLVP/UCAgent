@@ -23,7 +23,7 @@ checker 使用包内导入，所有 Checker 构造函数调用核心基类初始
 后续执行使用校验过的持久/临时工具 PATH。插件特有适配为
 checker 短名注册、manual 路径配置和静态规范引用；生成器独立性校验另外拒绝
 `act4_privileged_suite` 私有导入/路径及 `ACT4_MANUAL_ROOT`，允许 ACT4 原生输入。
-UCAgent 版本下限采用实际测试的 `26.9.2.dev25`。
+UCAgent 版本范围使用 `>=2.0.0,<3.0.0`；升级上限前先验证对应核心版本。
 
 `xiangshan-v3-handoff` 只追加注册，生成与 review 的配置和工具启用条件不变。
 `ACT4XiangShanChecker` 管理范围选择、输入、目标、构建、交付五个阶段，另有环境准备，完整运行契约见
@@ -179,8 +179,8 @@ manual 路径由工作流的 `template_overwrite.ACT4_MANUAL_ROOT` 提供，加�
 ## 源码与安装态
 
 在仓库根目录执行 Python 会优先导入当前 checkout，不一定使用环境中已安装的核心。
-初次构建前若缺少生成的 `ucagent/_version.py`，源码版本为 `0.9.1+source.code`，会被
-插件最低版本检查拒绝，即使 `pip show UCAgent` 显示一个兼容版本。
+缺少生成的 `ucagent/_version.py` 时，源码版本显示 `2.0.0+source.code`，会跳过插件的
+`requires_ucagent` 版本检查。验证发行版兼容性时，使用带构建版本元数据的 UCAgent。
 
 开发当前核心与插件时，先在仓库根目录执行一次 `python3 -m pip install -e .`，再安装
 插件开发依赖。该步骤由构建系统生成核心版本，不要手写 `_version.py`、修改版本门槛

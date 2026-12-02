@@ -215,7 +215,7 @@ def get_plugin() -> Plugin:
                 ),
             ),
         ),
-        requires_ucagent=">=26.9.2.dev6",
+        requires_ucagent=">=2.0.0,<3.0.0",
         python_requirements=(
             "vcdvcd>=2.3.5,<3.0.0",
             "pylibfst>=0.2.1,<0.3.0",

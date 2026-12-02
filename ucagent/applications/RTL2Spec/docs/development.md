@@ -55,7 +55,7 @@ UCAgent/ucagent/applications/RTL2Spec/
 
 ## 修改约定
 
-- UCAgent 兼容下限使用已验证的 `26.9.2.dev14`，在发行包依赖与 `requires_ucagent` 中同步维护；降低下限前验证对应版本，不能照抄开发文档的示例值。
+- UCAgent 兼容范围使用 `>=2.0.0,<3.0.0`，在发行包依赖与 `requires_ucagent` 中同步维护；升级上限前验证对应核心版本。
 - 格式或行为变化时，同步工作流、Guide_Doc、模板、Checker 和相关测试；阶段所需规范文件列入 `reference_files`。修改资源后用新工作区验证。
 - 写作规则统一维护在[生成指南](../src/rtl2spec/Guide_Doc/generation-guide.md)和[文档模板](../src/rtl2spec/Guide_Doc/chip_design_document_template_zh.md)。模板版本独立于插件版本，使用 SemVer。
 - `tests/fixtures/design_document.md` 是合成 RTL 的独立完整样例。模板结构变化时同步审阅样例；测试样例随 sdist 发布；运行指南中的完整教学例与其保持结构一致。

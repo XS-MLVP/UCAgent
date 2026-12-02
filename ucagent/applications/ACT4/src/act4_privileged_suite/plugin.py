@@ -66,6 +66,6 @@ def get_plugin() -> Plugin:
                 template_context_factory=validate_xiangshan_paths,
             ),
         ),
-        requires_ucagent=">=26.9.2.dev25",
+        requires_ucagent=">=2.0.0,<3.0.0",
         python_requirements=("PyYAML>=6,<7",),
     )

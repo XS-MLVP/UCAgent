@@ -22,7 +22,7 @@ pytestmark = pytest.mark.skipif(
 def build_artifact(project, kind):
     """Build without dependency downloads or touching the live checkout."""
     result = subprocess.run([sys.executable, "-m", "build", "--no-isolation", "--" + kind],
-                            cwd=project, env={**os.environ, "SETUPTOOLS_SCM_PRETEND_VERSION": "26.11.25"},
+                            cwd=project, env={**os.environ, "SETUPTOOLS_SCM_PRETEND_VERSION": "2.0.0"},
                             capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-12000:]
     return next((project / "dist").glob("*.whl" if kind == "wheel" else "*.tar.gz"))
@@ -35,7 +35,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
     for name in ("pyproject.toml", "MANIFEST.in", "LICENSE", "NOTICE.md", "README.en.md"):
         shutil.copy2(ROOT / name, source / name)
     shutil.copytree(ROOT / "ucagent", source / "ucagent",
-                    ignore=shutil.ignore_patterns("__pycache__", ".venv", "build", "*.egg-info"))
+                    ignore=shutil.ignore_patterns("__pycache__", ".venv", "build", "plugins", "*.egg-info"))
     direct = build_artifact(source, "wheel")
     sdist = build_artifact(source, "sdist")
     unpacked = tmp_path / "sdist"
