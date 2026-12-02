@@ -5,7 +5,7 @@
 
 # Versioning Rule
 
-本项目采用日历版本控制（CalVer）。当前版本号将基于当天日期自动生成，格式为 `vYY.MM.DD`。
+本项目采用语义化版本（SemVer），版本标签格式为 `vMAJOR.MINOR.PATCH`。使用输入中的实际 Git 标签和该标签对应的提交范围。Major 表示不兼容变更，Minor 表示兼容功能，Patch 表示兼容修复。
 
 # Categorization Rules
 
@@ -35,14 +35,15 @@
 
 ### 📦 Assets
 
-- `ucagent-{{CURRENT_VERSION}}-py3-none-any.whl` (platform)
+- `ucagent-{{PACKAGE_VERSION}}-py3-none-any.whl` (platform)
 - `ucagent-docker` (platform)
 
 *(注意：若某个分类下没有相关 commit，请直接从输出中省略该分类小标题。)*
 
 # Inputs
 
-- CURRENT_VERSION: {{DATE_TODAY}}
+- CURRENT_VERSION: {{RELEASE_TAG}}
+- PACKAGE_VERSION: {{PACKAGE_VERSION}}
 - COMMIT_LOGS: {{GIT_LOG_CONTENT}}
 
 # Action

@@ -243,7 +243,7 @@ def get_plugin():
     root = Path(__file__).resolve().parent
     return Plugin(
         name="toffee-ut", version=__version__, root=root,
-        requires_ucagent=">=26.9.2.dev14",
+        requires_ucagent=">=2.0.0,<3.0.0",
         python_requirements=("uc-toffee[runner]>=2.4,<3", "pywellen>=0.25.7,<0.26", "PyYAML>=6,<7", "Jinja2>=3.1.6,<4", "markdown-it-py>=3,<5"),
         description="Toffee 2 UT projects with document-aware preparation and deterministic automation",
         tool_factories=(create_tools,), manager_tools=(RunToffee,),

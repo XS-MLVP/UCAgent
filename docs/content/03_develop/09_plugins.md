@@ -237,7 +237,7 @@ name = "ucagent-design-with-ppa"
 version = "0.2.0"
 requires-python = ">=3.11"
 dependencies = [
-  "UCAgent>=26.9.2.dev14",
+  "UCAgent>=2.0.0,<3.0.0",
   "vcdvcd>=2.3.5,<3.0.0",
 ]
 
@@ -340,7 +340,7 @@ def get_plugin():
         checkers=(TimingBudgetChecker,),
         guide_doc_paths=(root / "Guide_Doc",),
         skill_paths=(root / "skills",),
-        requires_ucagent=">=26.9.2.dev14",
+        requires_ucagent=">=2.0.0,<3.0.0",
         python_requirements=("vcdvcd>=2.3.5,<3.0.0",),
         command_requirements=(
             CommandRequirement("Yosys", ("yosys",)),

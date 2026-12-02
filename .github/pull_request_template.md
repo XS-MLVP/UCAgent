@@ -30,3 +30,5 @@ make docs
 - [ ] I updated documentation/examples if behavior changed.
 - [ ] I agree that this contribution will be released under the project's open-source license (see `LICENSE`).
 - [ ] I agree to follow the repository's Code of Conduct.
+
+For PRs targeting `main`, apply exactly one [version label](versioning.md): `release:patch`, `release:minor`, or `release:major`.

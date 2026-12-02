@@ -16,7 +16,7 @@
 
 ## 安装插件
 
-需要 Python 3.11+、UCAgent `>=26.9.2.dev25`。在同一 Python 环境中，从 UCAgent 根目录安装：
+需要 Python 3.11+、UCAgent `>=2.0.0,<3.0.0`。在同一 Python 环境中，从 UCAgent 根目录安装：
 
 ```bash
 python3 -m pip install .
@@ -27,8 +27,8 @@ ucagent --validate-plugin act4-privileged-suite
 
 已有兼容 UCAgent 时可跳过核心安装。开发时可用 `python3 -m pip install -e ./ucagent/applications/ACT4`，
 也可直接通过 `--plugin /absolute/path/to/UCAgent/ucagent/applications/ACT4` 加载源码。
-模型配置见 [UCAgent 使用说明](../../../README.zh.md)。若源码运行显示 `0.9.1+source.code`，
-先安装核心生成版本元数据，不要降低插件要求；详情见 [开发说明](docs/development.md#源码与安装态)。
+模型配置见 [UCAgent 使用说明](../../../README.zh.md)。源码运行与安装态版本检查见
+[开发说明](docs/development.md#源码与安装态)。
 
 插件注册不会下载编译器或参考模型，也不会因尚未安装 Bash/Git/Curl/Make 阻止进入环境准备阶段。
 工作流负责其验证工具的准备；UCAgent、插件及模型连接是启动前提。

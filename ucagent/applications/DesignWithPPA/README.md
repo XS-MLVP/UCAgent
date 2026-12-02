@@ -10,7 +10,7 @@
 
 两个工作流的逐轮优化方向、改动和实测结果可通过自动生成的 [PPA 优化日志](docs/ppa-optimization-log.md)查看。
 
-Python 发行包名为 `ucagent-design-with-ppa`，插件 ID 为 `design-with-ppa`，要求 Python 3.11 及以上和 `UCAgent>=26.9.2.dev6`。
+Python 发行包名为 `ucagent-design-with-ppa`，插件 ID 为 `design-with-ppa`，要求 Python 3.11 及以上和 `UCAgent>=2.0.0,<3.0.0`。
 
 ## 构建与安装
 

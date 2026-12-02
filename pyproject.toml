@@ -52,7 +52,7 @@ ucagent = "ucagent.launcher.entry:main"
 Homepage = "https://github.com/XS-MLVP/UCAgent"
 
 [tool.setuptools_scm]
-fallback_version = "0.9.1"
+fallback_version = "2.0.0"
 version_file = "ucagent/_version.py"
 version_scheme = "guess-next-dev"
 local_scheme = "node-and-date"

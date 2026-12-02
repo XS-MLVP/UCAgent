@@ -7,7 +7,7 @@ try:
     # not an installed distribution.
     SOURCE_TREE_RUNTIME = False
 except ImportError:
-    __version__ = "0.9.1+source.code"
+    __version__ = "2.0.0+source.code"
     SOURCE_TREE_RUNTIME = True
 
 __author__ = "XS-MLVP"

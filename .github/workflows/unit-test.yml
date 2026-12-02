@@ -44,6 +44,12 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Test the first SemVer candidate before its tag exists
+        run: |
+          if ! git merge-base --is-ancestor refs/tags/v2.0.0 HEAD 2>/dev/null; then
+            echo 'SETUPTOOLS_SCM_PRETEND_VERSION_FOR_UCAGENT=2.0.0' >> "$GITHUB_ENV"
+          fi
+
       - name: Install UCAgent and pytest
         run: |
           python -m pip install --upgrade pip

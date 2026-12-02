@@ -1,67 +1,160 @@
-name: Release PDF
+name: Release UCAgent
 
 on:
+  repository_dispatch:
+    types: [version-tagged]
   workflow_dispatch:
     inputs:
       release_name:
-        description: "Release name (tag name)"
+        description: "Existing UCAgent version tag (vX.Y.Z)"
         required: true
         type: string
+      publish_pypi:
+        description: "Publish the Python distributions to PyPI instead of releasing the PDF"
+        type: boolean
+        default: false
 
 permissions:
-  contents: write # 创建 tag 和 release
-  pages: write # 部署 Pages
-  id-token: write # Pages 认证
+  contents: read
 
 jobs:
-  create-release-tag:
-    name: Create tag
+  resolve-release-tag:
+    name: Resolve existing version tag
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      commit: ${{ steps.version.outputs.commit }}
+      publish_pypi: ${{ steps.version.outputs.publish_pypi }}
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
-
-      - name: Set tag name
-        id: vars
-        run: echo "TAG_NAME=${{ github.event.inputs.release_name }}" >> $GITHUB_ENV
-
-      - name: Create tag and push
-        id: tag_check
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the existing tag
+        id: version
+        env:
+          TAG: ${{ github.event.client_payload.tag || inputs.release_name }}
+          EXPECTED_SHA: ${{ github.event.client_payload.sha }}
+          PUBLISH_PYPI: ${{ (github.event_name == 'repository_dispatch' || inputs.publish_pypi) && 'true' || 'false' }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git fetch origin main || true
-          git fetch --tags || true
-          git checkout main || true
-
-          # 检查 tag 是否已存在
-          if git rev-parse "$TAG_NAME" >/dev/null 2>&1; then
-            echo "Tag $TAG_NAME already exists."
-            echo "Will update the existing release with new artifacts."
-            echo "tag_exists=true" >> $GITHUB_OUTPUT
-          else
-            echo "Creating new tag $TAG_NAME"
-            git tag "$TAG_NAME"
-            git push origin "$TAG_NAME"
-            echo "tag_exists=false" >> $GITHUB_OUTPUT
+          set -euo pipefail
+          args=()
+          if [[ "$PUBLISH_PYPI" == true ]]; then
+            args+=(--require-semver)
           fi
+          commit="$(python .github/scripts/version_policy.py resolve "${args[@]}" -- "$TAG")"
+          if [[ "$GITHUB_EVENT_NAME" == repository_dispatch && "$EXPECTED_SHA" != "$commit" ]]; then
+            echo "The dispatched commit does not match $TAG on main." >&2
+            exit 1
+          fi
+          printf 'tag=%s\ncommit=%s\npublish_pypi=%s\n' "$TAG" "$commit" "$PUBLISH_PYPI" >> "$GITHUB_OUTPUT"
+
+  build-distributions:
+    name: Build and verify Python distributions
+    needs: resolve-release-tag
+    if: needs.resolve-release-tag.outputs.publish_pypi == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.resolve-release-tag.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build from the verified tag
+        env:
+          TAG: ${{ needs.resolve-release-tag.outputs.tag }}
+          COMMIT: ${{ needs.resolve-release-tag.outputs.commit }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$COMMIT"
+          python -m pip install build twine
+          python -m build
+          python -m twine check --strict dist/*
+          python - <<'PY'
+          from email.parser import BytesParser
+          import os
+          from pathlib import Path
+          import tarfile
+          from zipfile import ZipFile
+
+          expected = os.environ["TAG"].removeprefix("v")
+          dist = Path("dist")
+          wheel, = dist.glob("*.whl")
+          sdist, = dist.glob("*.tar.gz")
+          if set(dist.iterdir()) != {wheel, sdist}:
+              raise SystemExit("Expected only the UCAgent wheel and sdist in dist/")
+          parser = BytesParser()
+          with ZipFile(wheel) as archive:
+              name, = [name for name in archive.namelist() if name.endswith(".dist-info/METADATA")]
+              wheel_metadata = parser.parsebytes(archive.read(name), headersonly=True)
+          with tarfile.open(sdist) as archive:
+              member, = [member for member in archive.getmembers() if member.isfile()
+                         and member.name.count("/") == 1 and member.name.endswith("/PKG-INFO")]
+              sdist_metadata = parser.parse(archive.extractfile(member), headersonly=True)
+          for path, metadata in ((wheel, wheel_metadata), (sdist, sdist_metadata)):
+              if (metadata["Name"] or "").lower() != "ucagent" or metadata["Version"] != expected:
+                  raise SystemExit(f"{path.name} contains {metadata['Name']} {metadata['Version']}; expected UCAgent {expected}")
+              print(f"Verified {path.name}: UCAgent {expected}")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ucagent-dist-${{ needs.resolve-release-tag.outputs.tag }}
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+
+  pypi:
+    name: Publish verified distributions to PyPI
+    needs: [resolve-release-tag, build-distributions]
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ucagent-pypi-${{ needs.resolve-release-tag.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+    environment:
+      name: pypi
+      url: https://pypi.org/p/ucagent
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ucagent-dist-${{ needs.resolve-release-tag.outputs.tag }}
+          path: dist
+      - name: Publish with Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
 
   build-docs:
     name: Build docs via reusable workflow
-    needs: create-release-tag
+    needs: resolve-release-tag
+    if: needs.resolve-release-tag.outputs.publish_pypi == 'false'
+    permissions:
+      contents: write
     uses: ./.github/workflows/build-docs.yml
     secrets: inherit
 
   build-pandoc:
     name: Build Pandoc PDFs
-    needs: create-release-tag
+    needs: resolve-release-tag
+    if: needs.resolve-release-tag.outputs.publish_pypi == 'false'
     uses: ./.github/workflows/build-pandoc.yml
+    with:
+      ref: ${{ needs.resolve-release-tag.outputs.commit }}
     secrets: inherit
 
   publish-release:
     name: Publish GitHub Release with PDFs
-    needs: [build-docs, build-pandoc]
+    needs: [resolve-release-tag, build-docs, build-pandoc]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download PDF artifacts
         uses: actions/download-artifact@v4
@@ -87,8 +180,9 @@ jobs:
         id: create_release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.release_name }}
-          name: UCAgent 开发者手册 ${{ github.event.inputs.release_name }}
+          tag_name: ${{ needs.resolve-release-tag.outputs.tag }}
+          target_commitish: ${{ needs.resolve-release-tag.outputs.commit }}
+          name: UCAgent 开发者手册 ${{ needs.resolve-release-tag.outputs.tag }}
           body: |
             **UCAgent 开发者手册 PDF**
 
@@ -103,7 +197,7 @@ jobs:
 
             🔧 构建信息：
             - Workflow Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-            - Commit: ${{ github.sha }}
+            - Commit: ${{ needs.resolve-release-tag.outputs.commit }}
           files: |
             dist/*.pdf
         env:
