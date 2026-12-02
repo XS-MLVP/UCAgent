@@ -1,5 +1,7 @@
 """Task pages keep model exchanges, original Console output and HTTP disjoint."""
 
+import asyncio
+
 import pytest
 from textual.widgets import RichLog, Tabs
 from ucagent.runtime.events import EventBuffer
@@ -117,6 +119,10 @@ async def test_real_page_routes_once_and_preserves_original_format(tmp_path, sub
         assert displayed(console._output_log("system")) == expected[who][1]
         assert isinstance(console._output_log("system"), RichLog)
         await pilot.click("#view-http")
+        deadline = asyncio.get_running_loop().time() + 3
+        while console.active_view != "http":
+            assert asyncio.get_running_loop().time() < deadline
+            await pilot.pause(.02)
         assert displayed(console._output_log("http")) == expected[who][2]
         assert str(console.query_one("#view-http").label) == "HTTP"
         assert any(span.style == "bold green" if sub else span.style == "bold magenta"
