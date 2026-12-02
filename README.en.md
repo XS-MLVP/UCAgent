@@ -3,7 +3,9 @@
 
 AI-powered automated UT verification agent based on large language models
 
-[中文介绍](/README.zh.md) | [UCAgent Online Documentation](https://ucagent.open-verify.cc/)
+[中文介绍](https://github.com/XS-MLVP/UCAgent/blob/main/README.zh.md) | [UCAgent Online Documentation](https://ucagent.open-verify.cc/)
+
+[![PyPI](https://img.shields.io/pypi/v/ucagent?style=flat-square&logo=pypi&logoColor=white)](https://pypi.org/project/ucagent/)
 
 ## Introduction
 
@@ -26,7 +28,7 @@ UCAgent is an automated hardware verification AI agent based on large language m
 
 ## System Requirements
 
-- Python 3.11+, if the latest version of Python encounters dependency issues, please downgrade
+- Python 3.11+
 - Supported OS: Linux, macOS
 - Memory: 4GB+ recommended
 - Network: Access to AI model API (OpenAI compatible)
@@ -34,7 +36,20 @@ UCAgent is an automated hardware verification AI agent based on large language m
 
 ---
 
+## Install from PyPI
+
+Install **UCAgent 2.0** from [PyPI](https://pypi.org/project/ucagent/) in a Python 3.11+ virtual environment:
+
+```bash
+python -m pip install UCAgent
+ucagent --version
+```
+
+See the [installation guide](https://ucagent.open-verify.cc/en/content/01_start/00_installation/) for environment setup and RTL verification dependencies.
+
 ## Quick Start
+
+Use a source checkout to run the repository's Adder example.
 
 ### 1. Clone the Repository
 
@@ -79,15 +94,18 @@ List available free models with `opencode models | grep free`.
 
 ### 5. Start Verification
 
-Taking `Adder` in examples as an illustration.
+Prepare the repository's Adder example and start ToffeeUT:
 
 ```bash
-make test_Adder
+python -m ucagent prepare-workspace --app toffee-ut --workflow ut \
+  --source examples/Adder --workspace output/toffee_Adder --dut Adder
+python -m ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+  --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
-This command prepares the workspace, opens the TUI, and runs verification automatically with the default OpenCode backend.
+The first command prepares the workspace. The second opens the TUI and runs verification with OpenCode.
 
-For supported backends, please refer to the `backend` section in [ucagent/setting.yaml](/ucagent/setting.yaml).
+For supported backends, please refer to the `backend` section in [ucagent/setting.yaml](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/setting.yaml).
 
 For other ways to launch UCAgent, see the [usage documentation](https://ucagent.open-verify.cc/content/02_usage/01_direct/).
 
@@ -95,7 +113,7 @@ For other ways to launch UCAgent, see the [usage documentation](https://ucagent.
 
 By default, UCAgent only enables the internal `Python Checker` for stage checking, which is heuristic. If you need verification quality improvement, you can enable `LLM stage checking`. If you need to reach "delivery level" quality, you further need to enable `Human stage checking`.
 
-1. [Enable LLM stage checking](/examples/LLMCheck/README.md)
+1. [Enable LLM stage checking](https://github.com/XS-MLVP/UCAgent/blob/main/examples/LLMCheck/README.md)
 
 2. [Enable human stage checking](https://ucagent.open-verify.cc/content/02_usage/02_assit/)
 
@@ -105,8 +123,8 @@ Default stage checking order: Python Checker -> LLM -> Human
 
 If the verification results need to be delivered, it is recommended to:
 - Generate a high-quality README.md based on the Spec and verification requirements via Vibe coding
-- Based on the Spec and RTL source code, analyze whether to enable reference model and Mock component support (NEED_REF_MODEL=true, IGNORE_MOCK_COMPONENT=false)
-- Run the default workflow until no more bugs are found; if a reported bug is a false positive, fix the Spec document
+- Use the specification and RTL to decide whether verification needs a reference model or mock components
+- Run ToffeeUT until no more bugs are found; if a reported bug is a false positive, fix the Spec document
 - Run the formal workflow until no more bugs are found (e.g., `make formal_mcp_Adder ARGS="--loop --backend=opencode"`)
 - Run the coverage workflow to raise RTL coverage above 99%
 
@@ -118,13 +136,14 @@ Reuse the OpenCode and model configuration above, then run from the repository r
 
 ```bash
 make multi MULTI_BACKEND=opencode \
+  MULTI_PLUGIN=toffee-ut MULTI_WORKFLOW=toffee-ut:ut \
   MULTI_OVERRIDES="--override global_agent.root=output"
 ```
 
-Then enter: “Verify Adder in examples/Adder using the unittest:unittest workflow.”
+Then enter: “Verify Adder in examples/Adder with ToffeeUT.”
 The Global session is saved under `output/default/`; new task workspaces use paths such as `output/task-000001/workspace/`.
 Select Super/Sub in the Agent tree to inspect execution, and enter subsequent tasks in Global.
-See the [Multi-Agent guide](docs/content/02_usage/11_multi_agent.en.md) for more options.
+See the [Multi-Agent guide](https://ucagent.open-verify.cc/en/content/02_usage/11_multi_agent/) for more options.
 
 ---
 
@@ -271,7 +290,7 @@ A: UCAgent by default looks for the `.ucagent/ucagent_info.json` file in the wor
 
 **Q: How to run long-duration verification?**
 
-A: Please refer to CodeAgent's custom backend mode [examples/CustomBackend/README.md](/examples/CustomBackend/README.md).
+A: Please refer to CodeAgent's custom backend mode [examples/CustomBackend/README.md](https://github.com/XS-MLVP/UCAgent/blob/main/examples/CustomBackend/README.md).
 
 **Q: Can verification stages be customized?**
 
@@ -402,5 +421,5 @@ Output: `ucagent-doc.pdf` can be distributed with version releases.
 Issues and Pull Requests are welcome!
 
 <div align="center">
-<img src="/.github/group.png"/>
+<img src="https://raw.githubusercontent.com/XS-MLVP/UCAgent/main/.github/group.png"/>
 </div>

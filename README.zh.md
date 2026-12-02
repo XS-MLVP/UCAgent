@@ -5,6 +5,8 @@
 
 [English Introduction](/README.en.md) | [UCAgent 在线文档](https://ucagent.open-verify.cc)
 
+[![PyPI](https://img.shields.io/pypi/v/ucagent?style=flat-square&logo=pypi&logoColor=white)](https://pypi.org/project/ucagent/)
+
 ## 项目简介
 
 UCAgent 是一个基于大语言模型的自动化硬件验证 AI 代理，专注于芯片设计的单元测试(Unit Test)验证工作。通过 AI 技术自动分析硬件设计，生成测试用例，执行验证任务并生成测试报告，从而提高验证效率。
@@ -26,7 +28,7 @@ UCAgent 是一个基于大语言模型的自动化硬件验证 AI 代理，专�
 
 ## 系统要求
 
-- Python 3.11，如果最新版本Python遇到依赖问题请降级
+- Python 3.11+
 - 支持的操作系统: Linux, macOS
 - 内存: 建议 4GB 以上
 - 网络: 需要访问 AI 模型 API（OpenAI 兼容）
@@ -34,7 +36,20 @@ UCAgent 是一个基于大语言模型的自动化硬件验证 AI 代理，专�
 
 ---
 
+## 从 PyPI 安装
+
+在 Python 3.11+ 的虚拟环境中从 [PyPI](https://pypi.org/project/ucagent/) 安装 **UCAgent 2.0**：
+
+```bash
+python -m pip install UCAgent
+ucagent --version
+```
+
+虚拟环境和 RTL 验证依赖的配置见[安装指南](https://ucagent.open-verify.cc/content/01_start/00_installation/)。
+
 ## 快速开始
+
+以下步骤从源码运行仓库自带的 Adder 示例。
 
 ### 1. 下载源码
 
@@ -79,13 +94,16 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="-m opencode/deepseek-v4.1-flash-free"
 
 ### 5. 开始验证
 
-以 example 中的 Adder 为例。
+准备仓库自带的 Adder 示例，并启动 ToffeeUT：
 
 ```bash
-make test_Adder
+python -m ucagent prepare-workspace --app toffee-ut --workflow ut \
+  --source examples/Adder --workspace output/toffee_Adder --dut Adder
+python -m ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+  --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
-该命令会准备工作区、打开 TUI，并用默认的 OpenCode 后端自动执行验证。
+第一条命令准备工作区，第二条打开 TUI 并使用 OpenCode 执行验证。
 
 已经支持的后端请参考 [ucagent/setting.yaml](/ucagent/setting.yaml) 中的`backend`部分。
 
@@ -105,8 +123,8 @@ make test_Adder
 
 如果验证结果需要交付，建议：
 - 基于Spec和验证要求，通过Vibe coding生成高质量README.md
-- 基于Spec和RTL源码，分析是否需要开启参考模型和Mock组件支持（NEED_REF_MODEL=true，IGNORE_MOCK_COMPONENT=false）
-- 跑默认工作流直到不能发现bug，如果是误报需要修复Spec文档
+- 根据规格和 RTL 源码，判断验证是否需要参考模型或 Mock 组件
+- 运行 ToffeeUT，直到不再发现缺陷；若出现误报，核对并修正规格文档
 - 跑formal工作流直到不能发现bug（例如 `make formal_mcp_Adder ARGS="--loop --backend=opencode"`）
 - 跑覆盖率工作流把RTL覆盖率提升至99%以上
 
@@ -118,10 +136,11 @@ make test_Adder
 
 ```bash
 make multi MULTI_BACKEND=opencode \
+  MULTI_PLUGIN=toffee-ut MULTI_WORKFLOW=toffee-ut:ut \
   MULTI_OVERRIDES="--override global_agent.root=output"
 ```
 
-进入后输入：“使用 unittest:unittest 工作流验证 examples/Adder 下的 Adder。”
+进入后输入：“用 ToffeeUT 验证 examples/Adder 下的 Adder。”
 Global 会话保存在 `output/default/`，新任务工作区位于 `output/task-000001/workspace/` 等目录。
 在 Agent 树选择 Super/Sub 查看执行详情，后续任务继续在 Global 输入。
 更多配置见 [Multi 使用说明](docs/content/02_usage/11_multi_agent.md)。
