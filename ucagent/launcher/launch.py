@@ -6,7 +6,6 @@ import sys
 import shlex
 from pathlib import Path
 
-from ucagent.core.multi_agent.global_agent.result import write_workflow_run_result
 from ucagent.core.plugins import PluginError, PluginLaunchContext
 from ucagent.launcher.preparation import prepare_launch
 from ucagent.launcher.plan import LaunchRequest
@@ -105,7 +104,7 @@ def run_application(request: LaunchRequest):
                         commands = remaining
                     if prepared.initial_workflow and not request.emulate_config:
                         host.agent_sessions.start_initial_task(
-                            workflow_ref=prepared.initial_workflow,
+                            workflow=prepared.initial_workflow,
                             dut_name=prepared.dut_name,
                             instruction=request.initial_instruction,
                         )
@@ -125,11 +124,7 @@ def run_application(request: LaunchRequest):
                             # EOF is a launch-policy decision; detaching a view never shuts down its host.
                             if host.snapshot()["instance"] == "ready" and host.services.status("cmd")["state"] != "ready":
                                 host.request_shutdown("console_eof")
-                state = host.wait()
-                if getattr(agent, "multi_agent", None) is None and isinstance(agent.cfg.get_value("agent_run.result_path"), str):
-                    completed = state.get("task_outcome") == "completed" and not state["exit_code"]
-                    write_workflow_run_result(agent, "succeeded" if completed else "failed",
-                        error=None if completed else state.get("stop_reason") or "Workflow did not complete.")
+                    state = host.wait()
                 if state["exit_code"]:
                     for error in state.get("errors", []):
                         print(f"Cleanup failed ({error['step']}): {error['message']}")

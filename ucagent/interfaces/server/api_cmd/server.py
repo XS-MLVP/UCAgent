@@ -398,7 +398,8 @@ class ControlApiServer:
                     sessions = {session.id for (_, root), session in self._sessions.items() if root == workspace}
                 operations = [row for row in self.operations.list() if row["session_id"] in sessions]
                 return {"status": "ok", "data": {"instance": "historical", "execution": "idle", "operations": operations}}
-            state = self.host_control.snapshot() if self.host_control else {"instance": "ready", "execution": "idle"}
+            from ucagent.runtime.agent_view import runtime_agent_snapshot
+            state = runtime_agent_snapshot(self.host_control) if self.host_control else {"instance": "ready", "execution": "idle"}
             return {"status": "ok", "data": {**state, "operations": self.operations.list()}}
 
         @app.get("/api/operations/{operation_id}")
@@ -512,8 +513,8 @@ class ControlApiServer:
                        tail: bool = False):
             """Never substitute the host's live output for a selected child's saved transcript."""
             _, _, is_sub = _request_workspace(request)
-            if view not in ("activity", "system", "raw"):
-                raise HTTPException(400, "View must be activity, system or raw")
+            if view not in ("activity", "system", "raw", "combined"):
+                raise HTTPException(400, "View must be activity, system, raw or combined")
             if is_sub:
                 return {"status": "ok", "available": False, "data": [],
                         "message": "No saved execution transcript is available for this workspace."}

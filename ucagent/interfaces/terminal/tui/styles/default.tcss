@@ -112,7 +112,7 @@ Screen {
     text-style: bold;
 }
 
-#console-output {
+#console-output, .console-output {
     height: 1fr;
     padding: 0 1;
     color: $text;

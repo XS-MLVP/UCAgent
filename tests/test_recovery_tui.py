@@ -9,7 +9,7 @@ from ucagent.interfaces.terminal.tui.widgets.recovery import RecoveryDialog, Rec
 
 class View:
     """A detached live snapshot that records only operator recovery calls."""
-    agent_id = "super-demo"
+    task_id = "super-demo"
 
     def __init__(self, kind="budget"):
         self.calls = []
@@ -25,9 +25,9 @@ class View:
         """Return detached data, as the real session transport does."""
         return copy.deepcopy(self.data)
 
-    def events_since(self, cursor=0):
+    def events_since(self, cursor=0, *, view="combined"):
         """No messages are needed to render persisted interruption state."""
-        return {"events": [], "cursor": cursor}
+        return {"data": [], "cursor": cursor}
 
     def recover(self, request):
         """Record an explicit action without creating a model or process."""

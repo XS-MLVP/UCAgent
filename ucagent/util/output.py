@@ -57,3 +57,5 @@ def publish_output(text, **metadata):
 
 # Structured actor identity is independent from display source/stream metadata.
 AGENT_ACTOR = ContextVar("agent_actor", default=None)
+# A listener has an explicit owner, independent from the current tool caller.
+SERVICE_ACTOR = ContextVar("service_actor", default=None)

@@ -98,6 +98,93 @@ def test_mcp_conversion_preserves_local_defaults_and_validation():
             asyncio.run(converted.run(arguments, context=None))
 
 
+@pytest.mark.parametrize("action,payload,visible,hidden", [
+    ("tips", {"stage": "Current stage\n  Write the report", "planning_token": "coordination-marker",
+              "roles": {"worker": {}}, "max_workers": 2}, ["Current stage\n  Write the report"],
+     ["coordination-marker", "roles", "max_workers"]),
+    ("submit", {"accepted": False, "error": "Finish the current stage", "next_action": "CompleteSubStage",
+                "step_token": "coordination-marker", "budget": {"seconds_remaining": 2}},
+     ["Finish the current stage", "CompleteSubStage"], ["coordination-marker", "seconds_remaining"]),
+    ("status", {"workflow_state": "failed", "running": 0, "max_workers": 2,
+                "plans": {"plan": {"state": "failed", "tasks": ["sub-1"]}},
+                "tasks": [{"task_id": "sub-1", "error": "missing artifact", "budget": {"seconds_remaining": 2}}],
+                "events": [{"event": "tool_failed", "error": "compiler unavailable"}], "metrics": {"plans": 1}},
+     ["sub-1", "missing artifact", "compiler unavailable"], ["seconds_remaining", "metrics"]),
+    ("global", {"agents": [{"task_id": "task-000001", "status": "running", "dut_name": "Adder",
+                            "workflow": "unittest", "internal_detail": "coordination-marker"}]},
+     ["task-000001 | running | Adder / unittest"], ["coordination-marker"]),
+    ("check", {"check_pass": False, "failure_summary": {"error": "missing report", "next_action": "write report"},
+               "check_info": {"internal": "coordination-marker"}},
+     ["Check | FAIL", "Error: missing report", "Next: write report"], ["coordination-marker"]),
+])
+def test_mcp_result_display_uses_existing_tool_projection(action, payload, visible, hidden):
+    """MCP display reuses tool-owned summaries while model replies and archived bodies stay intact."""
+    import copy
+    from ucagent.core.tools.delegation import SupervisorTool, NoArgs
+    from ucagent.core.tools.global_agent import GlobalTool
+    from ucagent.core.stage.vmanager import ToolDoCheck
+    from ucagent.util.output import OUTPUT_SINK
+
+    original = copy.deepcopy(payload)
+    service = SimpleNamespace(charge_planning_tool=lambda action: None,
+                              observe_supervisor_success=lambda *args: None,
+                              planning_context=lambda: payload,
+                              submit=lambda arguments: payload,
+                              status=lambda: payload)
+    arguments = {}
+    if action == "global":
+        service.dispatch = lambda *args, **kwargs: payload
+        tool = GlobalTool(name="ListAgents", description="List tasks", args_schema=NoArgs,
+                          service=service, action="list_agents")
+    elif action == "check":
+        tool = ToolDoCheck().set_function(lambda *args, **kwargs: payload)
+        arguments = {"timeout": 1}
+    else:
+        tool = SupervisorTool(name={"tips": "CurrentTips", "submit": "SubAgentTool", "status": "TaskStatus"}[action],
+                              description="Inspect workflow", args_schema=NoArgs, service=service, action=action)
+    rows = []
+    token = OUTPUT_SINK.set(lambda text, **metadata: rows.append(dict(text=text, **metadata)))
+    try:
+        result = asyncio.run(to_mcp_tool(tool).run(arguments, context=None))
+    finally:
+        OUTPUT_SINK.reset(token)
+    assert result == payload == original
+    assert len(rows) == 2 and [row["kind"] for row in rows] == ["call", "result"]
+    assert rows[0]["tool_call_id"] == rows[1]["tool_call_id"]
+    assert rows[0]["text"] == f"{tool.name}: started\n"
+    assert rows[1]["text"] == f"{tool.name}: {tool.display_result(original)}\n"
+    assert all(value in rows[1]["text"] for value in visible)
+    assert all(value not in rows[1]["text"] for value in hidden)
+    assert json.loads(rows[1]["content"]) == original
+
+
+@pytest.mark.parametrize("payload,expected", [
+    ({"items": [{"path": "out/a", "error": "first\nsecond"}], "ok": False},
+     "items:\n  - path: out/a\n    error: first\n      second\nok: False"),
+    ([{"path": "out/a"}, "next\nline"], "- path: out/a\n- next\n  line"),
+    ('{"content": "literal JSON file", "budget": 7}', '{"content": "literal JSON file", "budget": 7}'),
+])
+def test_mcp_result_display_formats_structures_without_rewriting_literal_text(payload, expected):
+    """Unprojected values use existing field formatting; literal file text is never parsed as control data."""
+    from ucagent.core.tools.uctool import EmptyArgs
+    from ucagent.util.output import OUTPUT_SINK
+
+    def read_value():
+        """Return domain data without a tool-specific display policy."""
+        return payload
+
+    tool = StructuredTool.from_function(read_value, name="Read", args_schema=EmptyArgs)
+    rows = []
+    token = OUTPUT_SINK.set(lambda text, **metadata: rows.append(dict(text=text, **metadata)))
+    try:
+        result = asyncio.run(to_mcp_tool(tool).run({}, context=None))
+    finally:
+        OUTPUT_SINK.reset(token)
+    assert result == payload
+    assert rows[-1]["text"] == f"Read: {expected}\n"
+    assert (rows[-1]["content"] if isinstance(payload, str) else json.loads(rows[-1]["content"])) == payload
+
+
 def test_mcp_conversion_keeps_additional_arguments():
     """Schemas allowing extra arguments must pass them through MCP validation."""
     class FlexibleArgs(BaseModel):

@@ -595,13 +595,39 @@ def to_mcp_tool(tool: BaseTool) -> MCPTool:
 
     async def fn(**arguments: dict[str, Any]) -> Any:
         """Dispatch validated MCP arguments through the LangChain tool interface."""
-        publish_output(f"{tool.name}: started\n", source="tool", kind="call")
+        from uuid import uuid4
+        from pydantic_core import to_json
+        call_id = uuid4().hex
+        started = time.monotonic()
+
+        def render(kind, content=None):
+            """Keep tool-owned presentation while the MCP boundary publishes only once."""
+            formatter = getattr(tool, "format_mcp_message", None)
+            if formatter is not None:
+                return formatter(kind, content, elapsed=time.monotonic() - started)
+            if kind == "result":
+                formatter = getattr(tool, "display_result", None)
+                if formatter is not None:
+                    content = formatter(content)
+                if isinstance(content, (dict, list)):
+                    content = fc.format_message_value(content)
+            return f"{tool.name}: {'started' if kind == 'call' else content}\n"
+
+        visible_arguments = {key: value for key, value in arguments.items() if key != "ctx"}
+        publish_output(render("call", visible_arguments), source="tool", kind="call",
+                       message_id=call_id + ":call", message_role="tool_call", tool_call_id=call_id,
+                       content=f"{tool.name}\n{to_json(visible_arguments).decode()}")
         try:
             result = await tool.ainvoke(arguments)
         except Exception as error:
-            publish_output(f"{tool.name}: {error}\n", source="tool", kind="result", level="ERROR")
+            publish_output(render("error", error), source="tool", kind="result", level="ERROR",
+                           message_id=call_id + ":result", message_role="tool", tool_call_id=call_id,
+                           content=str(error))
             raise
-        publish_output(f"{tool.name}: {result}\n", source="tool", kind="result")
+        publish_output(render("result", result), source="tool", kind="result",
+                       message_id=call_id + ":result", message_role="tool", tool_call_id=call_id,
+                       # Match the MCP SDK's non-string text conversion, including its fallback.
+                       content=result if isinstance(result, str) else to_json(result, fallback=str, indent=2).decode())
         return result
 
     context_kwarg = "ctx" if issubclass(tool.__class__, UCTool) else None

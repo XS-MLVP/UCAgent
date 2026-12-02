@@ -510,6 +510,22 @@ class ServiceManager:
         agent_meta = getattr(self.agent, "meta", {})
         meta = {**(saved_meta if isinstance(saved_meta, dict) else {}),
                 **(agent_meta if isinstance(agent_meta, dict) else {})}
+        runtime = getattr(self.agent, "runtime_host", None)
+        multi = getattr(self.agent, "multi_agent", None)
+        execution = runtime.snapshot().get("execution") if runtime else "idle"
+        if multi and multi.issue:
+            execution = "waiting_human"
+        owner = multi if multi is not None else (runtime.operations if runtime else None)
+        if owner and getattr(owner, "execution_admitting", False):
+            execution = "resuming"
+        operations = runtime.operations if runtime else None
+        drained = (not multi or not multi.has_active()) and (not operations or (
+            operations._model_id is None and (not operations.stages or operations.stages._active is None)))
+        managed_state = {"execution": execution, "workers_drained": drained,
+                         "reservation": getattr(owner, "execution_reservation", None)}
+        if runtime and self.agent.cfg.has_attr("agent_run") and self.agent.cfg.get_value("agent_run.task_id"):
+            from ucagent.runtime.agent_view import runtime_agent_snapshot
+            managed_state["snapshot"] = runtime_agent_snapshot(runtime)
         mission = f"Mission: {task['mission_name']}\nStage: {current_name} ({index}/{len(rows)})"
         return {"host": local_ip(), "version": __version__,
                 "cmd_api_tcp": f"http://{cmd['host']}:{cmd['port']}" if cmd.get("tcp") else "",
@@ -522,7 +538,7 @@ class ServiceManager:
                 "mcp_running": self.status("mcp")["state"] == "ready", "is_break": self.agent.is_break(),
                 "last_cmd": self.last_command(), "meta": public_data(meta),
                 "mission_info_ansi": mission,
-                "extra": {"workspace": self.agent.workspace, "pid": os.getpid()}}
+                "extra": {"workspace": self.agent.workspace, "pid": os.getpid(), "runtime": managed_state}}
 
     def start_mcp(self, *, host=None, port=None, no_file_ops=False, timeout=10):
         """Filter configured tools and expose only the MCP listener's actual ready port."""

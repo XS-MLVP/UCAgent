@@ -11,19 +11,19 @@ def policy(**values):
                           launch_profiles={"standard": SuperProfile()}, **values)
 
 def test_direct_request_needs_no_plan():
-    request = SuperRequest(workflow_ref="try:prepare", instruction="Generate the inputs")
+    request = SuperRequest(workflow="try:prepare", instruction="Generate the inputs")
     assert request.inputs == {} and request.launch_profile == "standard"
 
 @pytest.mark.parametrize("extra", [{"depends_on": []}, {"argv": ["sh"]}, {"template": "dag"}])
 def test_reject_executable_or_graph_fields(extra):
     with pytest.raises(ValidationError):
-        SuperRequest(workflow_ref="try:prepare", instruction="Do it", **extra)
+        SuperRequest(workflow="try:prepare", instruction="Do it", **extra)
 
 @pytest.mark.parametrize("target", ["../out", "/tmp/out", "output/a", "inputs/../a"])
 def test_input_targets_are_scoped(target):
     with pytest.raises((ValidationError, ValueError)):
-        SuperRequest(workflow_ref="try:prepare", instruction="Do it",
-                     inputs={target: {"agent_id": "a", "attempt": 1, "path": "output/a"}})
+        SuperRequest(workflow="try:prepare", instruction="Do it",
+                     inputs={target: {"task_id": "a", "client_id": "client-one", "path": "output/a"}})
 
 def test_reject_legacy_policy():
     with pytest.raises(ValidationError):
@@ -35,13 +35,13 @@ def test_resource_capacity_is_strict(value):
         policy(resources={"sim": value})
 
 def test_profile_secrets_are_not_in_catalog():
-    profile = SuperProfile(overrides={"openai.api_key": "test-secret"})
+    profile = SuperProfile(override={"openai.api_key": "test-secret"})
     assert "test-secret" not in str(profile.describe())
 
-@pytest.mark.parametrize("key", ["agent_run.id", "workflow", "runtime_options.agent_mode"])
+@pytest.mark.parametrize("key", ["agent_run.task_id", "workflow", "runtime_options.agent_mode"])
 def test_protected_profile_values(key):
     with pytest.raises(ValidationError):
-        SuperProfile(overrides={key: "value"})
+        SuperProfile(override={key: "value"})
 
 def test_enabled_and_disabled_settings():
     assert load_global_settings(Config({"runtime_options": {"agent_mode": "single"}})) is None
@@ -49,3 +49,21 @@ def test_enabled_and_disabled_settings():
     assert load_global_settings(cfg).max_parallel_supers == 2
     with pytest.raises(ValueError):
         load_global_settings(Config({"runtime_options": {"agent_mode": "invalid"}}))
+
+
+def test_default_worker_names_are_scoped_and_deterministic():
+    """Omitted Sub names are readable; explicit names and dependencies keep their meaning."""
+    from ucagent.core.multi_agent.super_agent.contracts import TaskPlan
+    plan = TaskPlan(plan_id="plan-01", tasks=[{"instruction": "One"}, {"instruction": "Two", "depends_on": ["sub-01"]}])
+    assert [task.id for task in plan.tasks] == ["sub-01", "sub-02"]
+    assert plan.tasks[1].depends_on == ["sub-01"]
+    with pytest.raises(ValidationError, match="unique"):
+        TaskPlan(plan_id="plan-02", tasks=[{"instruction": "One"}, {"id": "sub-01", "instruction": "Two"}])
+
+
+@pytest.mark.parametrize("value", [False, ["a,b", "c"], {"path": "a'b,c"}, "line1\nline2", "x@@example.test"])
+def test_shared_override_literals_roundtrip(value):
+    """The common Master builder can preserve booleans, containers, quoting and multiline strings."""
+    from ucagent.interfaces.cli.arguments import get_override_dict
+    parsed = get_override_dict(f"sample={value!r},next=True")
+    assert parsed == {"sample": value, "next": True}

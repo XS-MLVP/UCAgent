@@ -1,0 +1,101 @@
+"""Verify and publish workflow evidence independently of Master HTTP and queue state."""
+import json
+from pathlib import Path
+import shutil
+
+from ucagent.core.multi_agent.global_agent.contracts import WorkflowRunResult
+from ucagent.core.multi_agent.global_agent.session_contracts import SuperSpec, AgentArtifactRef
+from ucagent.core.multi_agent.global_agent.result import _artifact_path, sha256_file, verify_workflow_run_result
+from ucagent.util.persistence import atomic_json
+from ucagent.runtime.workspace_preparation import resolve_task_workflow
+
+
+class WorkflowEvidence:
+    """Own immutable execution evidence and return explicit task outcome transitions."""
+
+    def __init__(self, root):
+        """Keep all receipts and accepted artifacts beneath the management history root."""
+        self.root = Path(root) / "task_history"
+
+    def report(self, task, client_id, payload, *, registered):
+        """Persist one immutable final receipt fenced to the registered current execution."""
+        result = WorkflowRunResult.model_validate(payload)
+        if (task["task_id"] != result.task_id or task["client_id"] != client_id or result.client_id != client_id
+                or task["workspace_id"] != result.workspace_id or task.get("workflow") != result.workflow):
+            raise ValueError("Receipt does not belong to the current task/client/workspace")
+        if not registered:
+            raise ValueError("Receipt client is not registered")
+        path = self.root / task["task_id"] / client_id / "reported_result.json"
+        if path.exists() and json.loads(path.read_text()) != result.model_dump():
+            raise ValueError("Conflicting final receipt for this client")
+        atomic_json(path, result.model_dump())
+
+    def finalize(self, task, workspace, client):
+        """Verify actual exit, final heartbeat, stages and artifact bytes before acceptance."""
+        history = self.root / task["task_id"] / task["client_id"]
+        reported = history / "reported_result.json"
+        if not reported.exists():
+            return dict(evidence_status="missing", task_outcome=("cancelled" if task.get("stop_requested") or task.get("task_outcome") == "cancelled"
+                        else "unknown" if task.get("exit_code") is None and task.get("process_status") != "failed" else "failed"),
+                        error=task.get("error") or "Final workflow receipt was not reported")
+        try:
+            receipt = WorkflowRunResult.model_validate_json(reported.read_text())
+            if receipt.status == "cancelled":
+                return dict(evidence_status="rejected", task_outcome="cancelled", error=receipt.error)
+            if task.get("exit_code") != 0:
+                raise ValueError(f"Workflow process did not exit successfully: {task.get('exit_code')}")
+            if not client.get("client_exit"):
+                raise ValueError("Workflow has no final exit heartbeat")
+            req = task["cli_args_structured"]
+            ws = workspace
+            spec = SuperSpec(task_id=task["task_id"], workflow=req["workflow"], plugin=req["plugin"],
+                             instruction=req["instruction"], dut_name=req["dut_name"])
+            archive = history / "accepted"
+            if archive.exists() and json.loads((archive / "receipt.json").read_text()) != receipt.model_dump():
+                raise ValueError("Conflicting immutable acceptance snapshot")
+            # Publication can precede the task database save; reconcile against the immutable version.
+            result = verify_workflow_run_result(reported, archive if archive.exists() else ws["picker_workspace"], spec,
+                     list(resolve_task_workflow(req).outputs), client_id=task["client_id"], workspace_id=task["workspace_id"])
+            final_stages = ((client.get("task_list") or {}).get("task_list") or {}).get("stage_list", [])
+            if (len(final_stages) != len(result.stages)
+                    or client.get("total_stage_count") != len(result.stages)
+                    or not client.get("is_mission_complete")
+                    or any(row.get("index") != index or not (row.get("is_completed") or row.get("is_skipped"))
+                           for index, row in enumerate(final_stages))):
+                raise ValueError("Receipt stages do not match the completed workflow's final heartbeat")
+            if not archive.exists():
+                staging = history / "accepting"
+                staging.mkdir(exist_ok=True)
+                for artifact in result.artifacts:
+                    source = _artifact_path(Path(ws["picker_workspace"]), artifact.path)
+                    destination = _artifact_path(staging, artifact.path)
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    if destination.exists():
+                        destination.chmod(0o600)
+                    shutil.copyfile(source, destination)
+                    if sha256_file(destination) != artifact.sha256:
+                        raise ValueError("Artifact changed while archiving acceptance")
+                atomic_json(staging / "receipt.json", result.model_dump())
+                for path in staging.rglob("*"):
+                    if path.is_file():
+                        path.chmod(0o444)
+                staging.rename(archive)
+            return dict(evidence_status="accepted", task_outcome="succeeded", evidence_revision=1,
+                        artifacts={r.path: r.model_dump() for r in result.artifacts},
+                        stages=[r.model_dump() for r in result.stages])
+        except (OSError, ValueError) as error:
+            return dict(evidence_status="rejected", task_outcome="failed", error=str(error))
+
+    def artifact(self, task_id, client_id, path):
+        """Resolve only immutable, digest-verified accepted artifact versions."""
+        ref = AgentArtifactRef(task_id=task_id, client_id=client_id, path=path)
+        root = self.root / ref.task_id / ref.client_id / "accepted"
+        result = WorkflowRunResult.model_validate_json((root / "receipt.json").read_text())
+        receipt = next((row for row in result.artifacts if row.path == path), None)
+        if receipt is None:
+            raise ValueError("Path is not an accepted artifact")
+        target = _artifact_path(root, path)
+        if not target.is_file() or target.stat().st_size != receipt.size or sha256_file(target) != receipt.sha256:
+            raise ValueError("Accepted artifact digest does not match")
+        return target, receipt.model_dump()
+

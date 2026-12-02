@@ -535,7 +535,8 @@ def test_real_multi_messages_keep_protocol_in_model_and_render_readable_bodies(t
         assert agent.multi_agent.workflow_state == "completed", agent.multi_agent.status()
         rendered = output.getvalue()
         assert rendered.count(" AI Message · ") == 9
-        assert " Human Message · Sub:DUT/task ".center(80, "=") + "\n\n" + instruction in rendered
+        worker_id = next(iter(agent.multi_agent.records))
+        assert f" Human Message · Sub:DUT/{worker_id} ".center(80, "=") + "\n\n" + instruction in rendered
         assert "Please verify the artifact." in rendered
         assert "Previous result:\nworkflow: running" in rendered
         assert "Workflow verified." in rendered

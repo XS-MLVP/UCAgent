@@ -668,7 +668,7 @@ function renderDynamicLaunchSettings(config) {
               </div>
             `;
           }
-          const type = typeof value === 'number' ? 'number' : 'string';
+          const type = typeof value === 'number' || key === 'force_stage_index' ? 'number' : 'string';
           return `
             <div class="launch-setting-field${type === 'number' ? ' number-field' : ''}">
               <label>${esc(launchSettingLabel(key))}</label>
@@ -792,7 +792,7 @@ function collectDynamicLaunchOptions() {
     }
     if (type === 'number') {
       const raw = field.value.trim();
-      options[key] = raw === '' ? '' : Number(raw);
+      options[key] = raw === '' ? (key === 'force_stage_index' ? null : '') : Number(raw);
       continue;
     }
     if (type === 'json') {
@@ -3464,7 +3464,8 @@ function syncRelaunchForceStageIndex() {
     field.value = String(requestedStageIndex);
     return;
   }
-  field.value = state.launchDefaultForceStageIndex;
+  // Relaunch resumes saved progress unless the user explicitly selected a stage.
+  field.value = '';
 }
 
 function findConfigSelectValue(value) {

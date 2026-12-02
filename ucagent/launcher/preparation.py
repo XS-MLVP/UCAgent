@@ -7,7 +7,6 @@ from ucagent.util.log import init_log_logger, init_msg_logger
 from ucagent.util.config import resolve_user_config_file, get_config, discovery_overrides
 from ucagent.core.multi_agent.mode import agent_role
 from pathlib import Path
-from uuid import uuid4
 import os
 
 
@@ -24,12 +23,16 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
                            configuration_workspace, discovery=True)
     if agent_role(discovery) == "global":
         project = Path(configuration_workspace).resolve()
-        base = Path(discovery.get_value("global_agent.root") or project / ".ucagent/global")
+        base = Path(discovery.get_value("global_agent.root") or project / ".ucagent/master_db/global_sessions")
         if not base.is_absolute():
             base = project / base
-        session = base.resolve() / "sessions" / uuid4().hex
+        session = base.resolve() / "default"
         global_workspace = session / "global"
-        global_workspace.mkdir(parents=True, exist_ok=False)
+        if cleanup is not None and not request.emulate_config:
+            from ucagent.util.persistence import DirectoryLease
+            lease = DirectoryLease(session / "controller.lock")
+            cleanup.callback(lease.close)
+        global_workspace.mkdir(parents=True, exist_ok=True)
         overrides = options.get("cfg_override")
         overrides = list(overrides) if isinstance(overrides, list) else [overrides or {}]
         overrides.append({"global_agent.project_root": str(project), "global_agent.root": str(base.resolve())})

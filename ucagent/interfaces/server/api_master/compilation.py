@@ -23,14 +23,7 @@ from ucagent.interfaces.server.api_master.common import (
 )
 
 
-# Keep the waveform defaults aligned with the Makefile SIM contract.
-PICKER_SIMULATORS = {
-    "verilator": {"label": "Verilator", "waveform_suffix": "fst"},
-    "vcs": {"label": "VCS", "waveform_suffix": "fsdb"},
-    "gsim": {"label": "GSim", "waveform_suffix": "fst"},
-    "uvs": {"label": "UVS", "waveform_suffix": "usdb"},
-}
-
+from ucagent.core.workspace.preparation import PICKER_SIMULATORS, picker_export_command
 
 class CompilationMixin:
     """Picker command construction and synchronous, streaming, and background compilation."""
@@ -380,31 +373,9 @@ class CompilationMixin:
         """Build a Picker export command with consistent simulator, access, and waveform settings."""
         simulator = self._effective_simulator(simulator)
         picker_extra_args = self._effective_picker_args(picker_extra_args)
-        suffix = PICKER_SIMULATORS[simulator]["waveform_suffix"]
-        waveform_path = os.path.join(picker_workspace, dut_name, f"{dut_name}.{suffix}")
-        cmd = ["picker", "export"]
-        if main_verilog_path:
-            cmd.append(main_verilog_path)
-        cmd.extend([
-            "--sim",
-            simulator,
-            "--rw",
-            "1" if simulator == "verilator" else "0",
-            "--sname",
-            selected_module,
-            "--tdir",
-            os.path.join(picker_workspace, ""),
-            "-c",
-            "-w",
-            waveform_path,
-        ])
-        if filelist_path and os.path.isfile(filelist_path):
-            cmd.extend(["--fs", filelist_path])
-        for f_path in f_filelist_paths or []:
-            if f_path and os.path.isfile(f_path):
-                cmd.extend(["--filelist", os.path.abspath(f_path)])
-        cmd.extend([arg for arg in (picker_extra_args or []) if str(arg).strip()])
-        return cmd
+        return picker_export_command(picker_workspace, dut_name, selected_module, main_verilog_path, simulator,
+                                     filelist_path=filelist_path, f_filelist_paths=f_filelist_paths or (),
+                                     extra_args=picker_extra_args)
 
     def _picker_create_conflict(self, picker_workspace: str, dut_name: str, output: str) -> bool:
         return f"Create: {os.path.join(picker_workspace, dut_name)} fail" in (output or "")

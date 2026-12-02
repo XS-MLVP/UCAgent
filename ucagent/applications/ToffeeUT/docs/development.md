@@ -27,6 +27,14 @@ python -m ucagent --validate-plugin ./ucagent/applications/ToffeeUT
 verilator_coverage。Toffee 2 依赖提供 xspcomm 绑定；已有 DUT 包的 ABI 仍需与当前
 Python/绑定匹配。缺工具链不会阻止资料和规格工作，构建调用会返回具体阻塞。
 
+## Global/Master 输入准备与编译时机
+
+`toffee-ut:ut` 注册 `prepare_workspace`，由 Master 的准备队列调用。原始 DUT 来源目录复制到新工作区的 `<DUT>/`，保留 RTL、Scala、include 和文档之间的相对位置；例如 `IntegerDivider/IntegerDivider.v` 与 `IntegerDivider/README.md`。已有 `<DUT>/`、`<DUT>_RTL/` 或已登记的 Toffee 工程保持原目录结构，不重新归档。运行状态和其他受管输出使用通用复制规则排除。
+
+默认输入盘点读取 `<DUT>/README.md`、`<DUT>/Doc/`、`<DUT>_Doc/` 等资料，以及 `<DUT>/`、`<DUT>_RTL/` 等源码。已有平铺工作区中存在 `<DUT>.v/.sv` 时，也识别根目录 README、Doc 和源码文件；不要求搬动历史任务。显式 `ut_documents/ut_rtl_dirs` 仍优先，空列表表示不自动补入文件。新原始来源嵌入 `<DUT>/` 后，显式路径和构建配方应使用新工作区的相对路径。
+
+准备阶段只整理输入，不预先生成旧 UnitTest 的模拟器接口。工作流通过 `UTProject(inspect/scaffold)` 建立输入清单和验证工程，再由原生 DUT 构建阶段调用 `BuildToffeeDUT`。该工具执行 Picker/Verilator，将原生包放在 `{OUT}/dut/<DUT>/`，构建命令、日志及输入/输出摘要保存在 `{OUT}/results/build-*/`。已配置 `ut_native_build_recipe` 时使用该配方；未配置时需要明确的源码及编译参数，不能伪造编译成功。目录准备完成也不意味着工程初始化、原生构建或 UT 已通过。
+
 ## 自己的 opencode + MCP
 
 若 UT 使用手动交互，可先用 `--mcp-server --mcp-server-port 5000 -hm` 启动 UCAgent，不加 `--loop`。

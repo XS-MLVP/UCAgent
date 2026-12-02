@@ -492,7 +492,7 @@
     "options": [
       "--force-stage-index"
     ],
-    "default": 0,
+    "default": null,
     "const": null,
     "nargs": null,
     "type": "int",

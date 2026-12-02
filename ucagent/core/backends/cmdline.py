@@ -469,13 +469,16 @@ class UCAgentCmdLineBackend(AgentBackendBase):
                 raise RuntimeError("CLI turn failed: " + (message[:2000] if isinstance(message, str) else "unknown error"))
 
     def _emit_text(self, text):
-        self.vagent.message_echo(_agent_text(self.vagent, text))
+        """Record only client-published assistant text, separate from its stdout archive."""
+        from uuid import uuid4
+        with output_context(message_id=uuid4().hex, message_role="assistant", content=text):
+            self.vagent.message_echo(_agent_text(self.vagent, text))
         self._stat_msg_count_ai += 1
 
     def _emit_reasoning(self, text):
         """Display only the thinking text published by the client."""
         if isinstance(text, str) and text.strip():
-            with output_context(kind="reasoning"):
+            with output_context(kind="reasoning", message_role="reasoning", content=text):
                 self.vagent.message_echo(_agent_text(self.vagent, f"[Thinking] {text}"))
 
     def yield_ready(self):
@@ -548,6 +551,19 @@ class UCAgentCmdLineBackend(AgentBackendBase):
             self.process = subprocess.Popen(argv, cwd=self.vagent.workspace, env=env,
                                             stdin=prompt if self.prompt_arg is None else subprocess.DEVNULL,
                                             stdout=out, stderr=err, start_new_session=True)
+            from uuid import uuid4
+            from ucagent.util.output import publish_output
+            # The CLI owns its private history. Record only the inputs actually handed
+            # to this invocation, never pretend to reconstruct its internal prompt.
+            for body in messages:
+                system = body.startswith("[System]: ")
+                if system and body == getattr(self, "_display_system", None):
+                    continue
+                role = "system" if system else "user"
+                publish_output(body + "\n", source="backend", kind="message", message_role=role,
+                               message_id=uuid4().hex, content=body)
+                if system:
+                    self._display_system = body
             buffer = ""
             last_activity = time.monotonic()
             activity_signature = None

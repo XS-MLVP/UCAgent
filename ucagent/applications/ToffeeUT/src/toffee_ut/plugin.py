@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from ucagent import Plugin, PluginWorkflow
+from .preparation import prepare_toffee_workspace
 
 from . import __version__
 from .adoption import ToffeeUTAdoptionChecker, stage_catalog, validate_task_selection
@@ -251,6 +252,7 @@ def get_plugin():
                   ToffeeUTReviewChecker, ToffeeUTFollowupChecker),
         workflows=(PluginWorkflow(
             name="ut", config_file=root / "workflows/ut.yaml",
+            prepare_workspace=prepare_toffee_workspace,
             guide_doc_paths=(root / "Guide_Doc",), skill_paths=(root / "skills",),
             template_context_factory=prepare_workflow,
          ), PluginWorkflow(

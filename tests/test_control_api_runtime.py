@@ -216,14 +216,15 @@ def test_saved_workspace_never_displays_live_host_output_or_operations(api, tmp_
 
 
 def test_shell_events_preserve_stream_identity_and_failure_summary(api):
-    """A shell stderr stream and a failed operation remain visible in the default activity view."""
+    """Combined events retain shell streams from system and the failed activity result."""
     client, host, _ = api
     response = client.post("/api/cmd", json={"cmd": "shell printf out; printf err >&2; exit 7", "session_id": "page"})
     result = host.operations.wait(response.json()["operation_id"], 3)
     assert result["state"] == "failed"
-    rows = client.get("/api/events").json()["data"]
-    assert any(row["stream"] == "stderr" and "err" in row["text"] for row in rows)
-    assert any(row["kind"] == "result" and row["level"] == "ERROR" for row in rows)
+    rows = client.get("/api/events?view=combined").json()["data"]
+    assert any(row["view"] == "system" and row["stream"] == "stdout" and "out" in row["text"] for row in rows)
+    assert any(row["view"] == "system" and row["stream"] == "stderr" and "err" in row["text"] for row in rows)
+    assert any(row["view"] == "activity" and row["kind"] == "result" and row["level"] == "ERROR" for row in rows)
     assert all(row["operation_id"] == result["id"] for row in rows)
     assert result["session_id"] is not None
     assert all(row["session_id"] == result["session_id"] for row in rows)

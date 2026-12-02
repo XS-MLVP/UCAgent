@@ -87,7 +87,7 @@ Master 的 Dashboard、Launch、Task 和 Agent 页面见 [Web Master 使用指�
 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| --force-stage-index |      | int             | 0      | 指定运行时阶段索引；回退会重置该阶段及之后的已保存数据                        |
+| --force-stage-index |      | int             | 未指定 | 默认恢复已保存进度；显式指定索引（含 0）回退时，重置该阶段及之后的已保存数据 |
 | --ref               |      | str（可多次）   | []     | 指定阶段需读取的参考文件，格式：`[stage_index:]file_path1[,file_path2]` |
 | --skip              |      | int（可多次）   | []     | 跳过指定阶段索引，可重复提供                  |
 | --unskip            |      | int（可多次）   | []     | 取消跳过指定阶段索引，可重复提供              |

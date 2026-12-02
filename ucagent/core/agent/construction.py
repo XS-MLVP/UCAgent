@@ -116,7 +116,7 @@ def prepare_task(agent, options):
     agent.cfg = prepared.cfg
     progress_file = agent.cfg.get_value('vmanager.progress_file', None)
     saved_info = {} if options.no_history else fc.load_ucagent_info(agent.workspace, file_name=progress_file)
-    force_stage_index_explicit = options.force_stage_index != 0
+    force_stage_index_explicit = options.force_stage_index is not None
     if not force_stage_index_explicit:
         options.force_stage_index = saved_info.get('stage_index', 0)
         if options.force_stage_index > 0:
@@ -135,13 +135,11 @@ def prepare_task(agent, options):
     agent.workflow_handoff_settings = load_handoff_settings(agent.cfg)
     from ucagent.core.multi_agent.global_agent.session_contracts import load_global_settings
     agent.global_agent_settings = load_global_settings(agent.cfg)
-    agent_run_id = agent.cfg.get_value("agent_run.id", None)
+    agent_run_id = agent.cfg.get_value("agent_run.task_id", None)
     if agent.global_agent_settings is not None:
         agent.message_sender = "Global"
     elif agent.multi_agent_settings is not None:
         super_name = str(agent_run_id or options.dut_name or "DUT")
-        if agent_run_id:
-            super_name += f"/attempt-{agent.cfg.get_value('agent_run.attempt', 1)}"
         agent.message_sender = f"Super:{super_name}"
     else:
         agent.message_sender = "Agent"
@@ -423,5 +421,6 @@ def assemble_backend(agent, options):
     if getattr(agent, "multi_agent", None) is not None:
         with agent.multi_agent.driver.ownership():
             agent.stage_manager.init_stage()
+        agent.multi_agent.restore_checkpoint()
     else:
         agent.stage_manager.init_stage()

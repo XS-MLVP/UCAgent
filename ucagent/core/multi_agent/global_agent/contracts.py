@@ -29,9 +29,10 @@ class StageReceipt(StrictContract):
 class WorkflowRunResult(StrictContract):
     """Runtime-authored result of one Super workflow run."""
 
-    agent_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")
-    workflow_ref: str = Field(pattern=r"^[^:]+:[^:]+$")
-    attempt: int = Field(ge=1)
+    task_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")
+    workflow: str = Field(pattern=r"^[^:]+:[^:]+$")
+    client_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")
+    workspace_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")
     status: Literal["succeeded", "failed", "cancelled"]
     stages: list[StageReceipt] = Field(default_factory=list)
     artifacts: list[ArtifactReceipt] = Field(default_factory=list)

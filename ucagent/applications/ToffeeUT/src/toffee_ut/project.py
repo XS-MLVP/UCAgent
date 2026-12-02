@@ -65,10 +65,14 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
     # discoverable until the first real inventory is written.
     registered = {key: paths for key, paths in (('document_paths', documents), ('rtl_paths', rtl_dirs)) if paths is not None}
     if documents is None:
-        candidates = [f"{dut}/README.md", f"{dut}_Doc", "inputs/docs",
+        candidates = [f"{dut}/README.md", f"{dut}/Doc", f"{dut}_Doc", "inputs/docs",
                       *[(Path(project) / path).as_posix() for path in layout["design_specs"]]]
     else:
         candidates = documents
+    # Existing flat DUT workspaces remain usable without relocating their inputs.
+    flat_rtl = any((root / f"{dut}{suffix}").is_file() for suffix in (".v", ".sv"))
+    if documents is None and flat_rtl:
+        candidates.extend(["README.md", "Doc"])
     files = {}
     for value in candidates:
         path = local_path(root, value)
@@ -86,7 +90,11 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
             continue
         found[name] = digest(item)
     sources = {}
-    for value in rtl_dirs if rtl_dirs is not None else [f"{dut}_RTL", dut, f"{project}/rtl"]:
+    selectors = rtl_dirs if rtl_dirs is not None else [f"{dut}_RTL", dut, f"{project}/rtl"]
+    if rtl_dirs is None and flat_rtl:
+        selectors = [*selectors, *(path.name for path in sorted(root.iterdir())
+                     if path.is_file() and path.suffix in {".v", ".sv", ".vh", ".svh", ".scala"})]
+    for value in selectors:
         path = local_path(root, value, allow_root=True)
         for item in path.rglob("*") if path.is_dir() else [path]:
             if not item.resolve().is_relative_to(root):

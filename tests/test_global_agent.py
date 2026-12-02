@@ -1,473 +1,463 @@
-"""On-demand Super sessions: isolation, budgets, result acceptance and conversation lifetime."""
+"""Global default-session reuse through the public Master task and result contracts."""
 from pathlib import Path
 from types import SimpleNamespace
+import copy
 import hashlib
 import json
-import time
 import pytest
+
 from ucagent.core.multi_agent.global_agent.session_contracts import GlobalSettings, SuperRequest, SuperSpec
 from ucagent.core.multi_agent.global_agent.service import GlobalAgentService
-from ucagent.core.multi_agent.global_agent.result import verify_workflow_run_result, write_workflow_run_result
+from ucagent.core.multi_agent.global_agent.result import verify_workflow_run_result
 from ucagent.core.tools.global_agent import global_tools
 from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.runtime.agent_sessions import AgentSessions
-from ucagent.interfaces.server.super_launcher import SubprocessSuperLauncher
+from ucagent.util.persistence import DirectoryLease
 from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
 
-class Entry:
-    unavailable = None
-    def __init__(self, inputs=()):
-        self.owner = SimpleNamespace(selector="p")
-        self.workflow = SimpleNamespace(inputs=dict.fromkeys(inputs, "input"), outputs={"out/result.txt": "result"})
-    def describe(self): return {"inputs": self.workflow.inputs, "outputs": self.workflow.outputs}
 
-class Launcher:
+class Entry:
+    """Declare a small workflow without requiring a simulator."""
+    unavailable = None
+
+    def __init__(self, inputs=()):
+        """Keep real request validation while replacing only plugin discovery."""
+        self.ref = "p:produce"
+        self.owner = SimpleNamespace(selector="p")
+        self.workflow = SimpleNamespace(inputs=dict.fromkeys(inputs, "input"), outputs={"out/result.txt": "result"}, config_file=None, template_context_factory=None)
+
+    def describe(self):
+        """Expose the same catalog metadata as a plugin entry."""
+        return {"workflow": self.ref, "purpose": "Produce", "inputs": self.workflow.inputs, "outputs": self.workflow.outputs}
+
+
+class Client:
+    """Record HTTP contract calls while retaining authoritative simulated Master records."""
+
     def __init__(self):
-        self.starts, self.cancelled = [], []
-        self.fail = False
-        self.mutate = lambda payload: None
-    def start(self, spec, workspace, result_path, instruction, *, attempt=1):
-        handle = dict(spec=spec, workspace=Path(workspace), result_path=Path(result_path), attempt=attempt, polls=0, pid=1234)
-        self.starts.append(handle)
-        return handle
-    def poll(self, handle):
-        handle["polls"] += 1
-        if handle["polls"] < 2: return {"state": "running"}
-        if self.fail: return {"state": "exited", "exit_code": 1}
-        data = b"verified content"
-        path = handle["workspace"] / "out/result.txt"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
-        payload = dict(agent_id=handle["spec"].agent_id, workflow_ref=handle["spec"].workflow_ref,
-                       attempt=handle["attempt"], status="succeeded",
-                       stages=[dict(index=0, name="stage", completed=True)],
-                       artifacts=[dict(path="out/result.txt", size=len(data), sha256=hashlib.sha256(data).hexdigest())])
-        self.mutate(payload)
-        handle["result_path"].write_text(json.dumps(payload))
-        return {"state": "exited", "exit_code": 0}
-    def cancel(self, handle): self.cancelled.append(handle)
+        """Keep launch and relaunch observations independent of Global state."""
+        self.rows, self.calls = {}, []
+
+    def tasks(self):
+        """Return detached management-space facts."""
+        return copy.deepcopy(list(self.rows.values()))
+
+    def task(self, task_id):
+        """Read a stable task identity."""
+        return copy.deepcopy(self.rows[task_id])
+
+    def status(self, task_id):
+        """Use the production projection without an HTTP transport."""
+        from ucagent.runtime.agent_view import project_task_status
+        return project_task_status(self.task(task_id))
+
+    def workspaces(self, source_workspace=None):
+        """Record discovery through the common test transport."""
+        return self.request("GET", "/api/workspaces", params={"source_workspace": source_workspace})["workspaces"]
+
+    def submit(self, request):
+        """Record task admission through the common test transport."""
+        return self.request("POST", "/api/tasks", body=request)["task"]
+
+    def relaunch(self, request):
+        """Record fenced continuation through the common test transport."""
+        return self.request("POST", "/api/relaunch", body=request)["task"]
+
+    def stop_task(self, task_id):
+        """Record a task stop without creating execution resources."""
+        return self.request("POST", f"/api/task/{task_id}/stop", body={})["task"]
+
+    def request(self, method, path, *, body=None, params=None):
+        """Emulate only the documented task submission and relaunch responses."""
+        self.calls.append((method, path, copy.deepcopy(body)))
+        if path == "/api/workspaces":
+            return {"workspaces": [{"workspace_dir": row["workspace_dir"]} for row in self.rows.values()]}
+        if path == "/api/tasks":
+            task_id = f"task-{len(self.rows) + 1:06d}"
+            row = {**body, "task_id": task_id, "workspace_id": task_id, "client_id": "client-1",
+                   "workspace_dir": f"/managed/{task_id}", "process_status": "waiting", "cmd_api": {}}
+            self.rows[task_id] = row
+        elif path == "/api/relaunch":
+            row = self.rows[body["task_id"]]
+            assert row["client_id"] == body["expected_client_id"]
+            row.update(client_id="client-2", process_status="waiting", task_outcome=None)
+            if "instruction" in body:
+                row["instruction"] = body["instruction"]
+        else:
+            raise AssertionError(path)
+        return {"task": copy.deepcopy(row)}
+
 
 @pytest.fixture
 def runtime(tmp_path):
-    workspace = tmp_path / "source"
-    workspace.mkdir()
-    (workspace / "dut.v").write_text("module dut; endmodule")
-    settings = GlobalSettings.model_validate(dict(allowed_workflows=["p:produce", "p:merge"],
-        launch_profiles={"standard": {}}, max_parallel_supers=2))
+    """Create a persistent session with a shared, independently owned Master client."""
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "dut.v").write_text("module dut; endmodule")
+    settings = GlobalSettings(launch_profiles={"standard": {}}, allowed_workflows=["p:produce", "p:merge"])
+    catalog = SimpleNamespace(plugins={}, entries={"p:produce": Entry(), "p:merge": Entry(["inputs/a.txt"])})
     agent = SimpleNamespace(plugins=[])
-    catalog = SimpleNamespace(entries={"p:produce": Entry(), "p:merge": Entry(["inputs/a.txt"])})
     service = GlobalAgentService(agent, settings, catalog=catalog)
     agent.global_service = service
-    engine = AgentSessions(service, workspace, launcher=Launcher())
+    engine = AgentSessions(service, source, client=Client())
     service.attach_runtime(engine)
     yield engine
     engine.close()
 
-def start(runtime, text="Make a result", request_id="request"):
-    return runtime.start_super(SuperRequest(workflow_ref="p:produce", instruction=text, dut_name="dut", source_workspace=str(runtime.workspace)), request_id=request_id)["agent_id"]
 
-def complete(runtime):
-    """Drive the actual asynchronous lifecycle to a terminal state."""
-    deadline = time.monotonic() + 5
-    while runtime.has_active():
-        runtime.tick()
-        assert time.monotonic() < deadline
-        time.sleep(.005)
+def start(runtime, *, independent=False, request_id="request", task_id=None):
+    """Submit an exact DUT/workflow request using the canonical public tool contract."""
+    return runtime.start_super(SuperRequest(workflow="p:produce", dut_name="dut",
+        source_workspace=str(runtime.workspace), instruction="Verify", independent=independent, task_id=task_id), request_id=request_id)
 
-def prepare(runtime):
-    """Wait for scheduled preparation to drain before inspecting child startup."""
-    runtime.tick()
-    deadline = time.monotonic() + 5
-    while runtime.preparations:
-        time.sleep(.005)
-        runtime.tick()
-        assert time.monotonic() < deadline
 
-def test_runtime_result_discovery_skips_pytest_cache(tmp_path):
-    """An undeclared output tree can contain pytest's hidden files alongside deliverables."""
+def test_default_reopens_references_and_does_not_duplicate_running_task(runtime):
+    """Reconstructing Global reuses Master tasks and never overwrites saved references."""
+    first = start(runtime)
+    runtime.client.rows[first["task_id"]]["process_status"] = "running"
+    restored = AgentSessions(runtime.service, runtime.workspace, client=runtime.client)
+    second = start(restored, request_id="next-request")
+    assert restored.session_id == "default"
+    assert first["task_id"] == second["task_id"]
+    assert len([call for call in runtime.client.calls if call[0] == "POST"]) == 1
+    assert restored.references.keys() == runtime.references.keys()
+    assert restored.references[first["task_id"]]["request_id"] == "next-request"
+
+
+def test_exited_partial_task_relaunches_original_workspace(runtime):
+    """Continuation changes the client, preserving both business task and workspace identity."""
+    first = start(runtime)
+    runtime.client.rows[first["task_id"]].update(process_status="stopped", task_outcome="failed")
+    second = start(runtime, request_id="continue")
+    assert second["task_id"] == first["task_id"]
+    assert second["workspace_id"] == first["workspace_id"]
+    assert second["workspace_dir"] == first["workspace_dir"]
+    assert second["client_id"] != first["client_id"]
+    assert runtime.client.calls[-1][1] == "/api/relaunch"
+    assert runtime.client.calls[-1][2]["expected_client_id"] == first["client_id"]
+    assert runtime.client.calls[-1][2]["owner_session_id"] == str(runtime.root)
+    assert runtime.client.calls[-1][2]["execution_policy"]["max_parallel_supers"] == runtime.settings.max_parallel_supers
+
+
+def test_accepted_result_reused_across_conversations(runtime):
+    """A fresh conversation sees management-space evidence even without local references."""
+    first = start(runtime)
+    runtime.client.rows[first["task_id"]].update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
+    runtime.references.clear()
+    assert start(runtime, request_id="new")["task_id"] == first["task_id"]
+    assert len([call for call in runtime.client.calls if call[0] == "POST"]) == 1
+
+
+def test_explicit_independent_work_and_ambiguity(runtime):
+    """Independent work is opt-in; later ambiguous matches require explicit selection."""
+    first = start(runtime)
+    second = start(runtime, independent=True, request_id="independent")
+    assert second["task_id"] != first["task_id"]
+    result = start(runtime, request_id="ambiguous")
+    assert result["accepted"] is False and len(result["candidates"]) == 2
+    assert start(runtime, task_id=first["task_id"])["task_id"] == first["task_id"]
+
+
+def test_source_revision_cannot_reuse_stale_success(runtime):
+    """Changed RTL is a different compatibility identity even when its DUT name is unchanged."""
+    first = start(runtime)
+    runtime.client.rows[first["task_id"]].update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
+    (runtime.workspace / "dut.v").write_text("module dut(input a); endmodule")
+    assert start(runtime, request_id="changed")["task_id"] != first["task_id"]
+
+
+def test_corrupt_session_is_not_overwritten(runtime):
+    """Malformed persistent data must remain available for diagnosis."""
+    path = runtime.root / "session.json"
+    path.write_text("broken")
+    with pytest.raises(ValueError):
+        AgentSessions(runtime.service, runtime.workspace, client=runtime.client)
+    assert path.read_text() == "broken"
+
+
+def test_controller_lease_does_not_depend_on_pid_timeout(tmp_path):
+    """A second controller fails while the OS lease is held, then succeeds after release."""
+    lease = DirectoryLease(tmp_path / "controller.lock")
+    with pytest.raises(RuntimeError, match="active controller"):
+        DirectoryLease(tmp_path / "controller.lock")
+    lease.close()
+    DirectoryLease(tmp_path / "controller.lock").close()
+
+
+def test_tools_use_canonical_schema_and_protected_recovery(runtime):
+    """Local and MCP tools share task/client identity without public Global attempts."""
+    tools = {tool.name: tool for tool in global_tools(runtime.service.agent)}
+    for tool in tools.values():
+        assert to_mcp_tool(tool).parameters
+    assert "workflow" in tools["StartSuper"].args_schema.model_fields
+    assert "task_id" in tools["RetrySuper"].args_schema.model_fields
+    assert "client_id" in tools["RetrySuper"].args_schema.model_fields
+    assert "attempt" not in tools["RetrySuper"].args_schema.model_fields
+    assert "grant" not in tools["RecoverSuper"].args_schema.model_fields
+
+
+@pytest.mark.parametrize("mutation", ["client", "workflow", "artifact", "stage", "path"])
+def test_receipt_fences_identity_and_recomputes_evidence(tmp_path, mutation):
+    """Wrong clients, incomplete stages and altered or escaping artifacts cannot pass acceptance."""
     workspace = tmp_path / "workspace"
-    output = workspace / "ut_project"
-    cache = output / ".pytest_cache"
-    cache.mkdir(parents=True)
-    (cache / ".gitignore").write_text("*")
-    (output / "report.md").write_text("Verified evidence")
-    result_path = tmp_path / "run_result.json"
-    spec = SuperSpec(workflow_ref="p:produce", plugin_selector="p", agent_id="super-test",
-                     dut_name="dut", instruction="Write a report")
-    values = {"agent_run.id": spec.agent_id, "agent_run.result_path": str(result_path)}
-    stage = SimpleNamespace(name="verify", is_completed=lambda: True)
-    workflow = SimpleNamespace(name="produce", outputs={})
-    plugin = SimpleNamespace(plugin=SimpleNamespace(name="p", workflows=[workflow]))
-    agent = SimpleNamespace(workspace=workspace, output_dir=output, plugin_workflow=spec.workflow_ref,
-                            plugins=[plugin], cfg=SimpleNamespace(get_value=values.get),
-                            stage_manager=SimpleNamespace(stages=[stage]))
+    (workspace / "out").mkdir(parents=True)
+    artifact = workspace / "out/result.txt"
+    artifact.write_text("evidence")
+    payload = {"task_id": "task-000001", "workspace_id": "task-000001", "client_id": "client-1",
+               "workflow": "p:produce", "status": "succeeded", "stages": [{"index": 0, "name": "verify", "completed": True}],
+               "artifacts": [{"path": "out/result.txt", "size": 8, "sha256": hashlib.sha256(b"evidence").hexdigest()}]}
+    if mutation == "client": payload["client_id"] = "client-old"
+    if mutation == "workflow": payload["workflow"] = "p:other"
+    if mutation == "artifact": artifact.write_text("tampered")
+    if mutation == "stage": payload["stages"][0]["completed"] = False
+    if mutation == "path": payload["artifacts"][0]["path"] = "../secret"
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text(json.dumps(payload))
+    spec = SuperSpec(task_id="task-000001", workflow="p:produce", plugin=["p"], instruction="Verify")
+    with pytest.raises(ValueError):
+        verify_workflow_run_result(receipt, workspace, spec, ["out/result.txt"], client_id="client-1", workspace_id="task-000001")
 
-    write_workflow_run_result(agent, "succeeded")
-    result = verify_workflow_run_result(result_path, workspace, spec, [])
-    assert [artifact.path for artifact in result.artifacts] == ["ut_project/report.md"]
 
-def test_idle_and_multiple_requests(runtime):
-    assert not runtime.list_agents()["agents"]
+def test_model_configuration_change_does_not_discard_business_progress(runtime):
+    """Changing providers must not allocate a fresh workspace for compatible work."""
+    config = runtime.workspace / "model.yaml"
+    config.write_text("backend: {key_name: first}\n")
+    runtime.config_file = str(config)
     first = start(runtime)
-    complete(runtime)
-    assert runtime.agent_status(first)["status"] == "succeeded"
-    second = start(runtime, request_id="another-user-message")
-    assert second != first
-    complete(runtime)
-    assert runtime.agent_status(second)["status"] == "succeeded"
-    assert not runtime.closed
-
-def test_idempotent_launch_and_isolation(runtime):
-    first = start(runtime)
-    assert start(runtime) == first
-    other = start(runtime, "Make another result")
-    prepare(runtime)
-    a, b = runtime.launcher.starts
-    assert a["workspace"] != b["workspace"]
-    assert (a["workspace"] / "dut.v").is_file()
-    assert not (a["workspace"] / ".ucagent").exists()
-    assert len(runtime.list_agents()["agents"]) == 2
-
-@pytest.mark.parametrize("parallel", [1, 2])
-def test_concurrency_limit(runtime, parallel):
-    runtime.settings.max_parallel_supers = parallel
-    for i in range(3): start(runtime, str(i))
-    prepare(runtime)
-    assert len(runtime.handles) == parallel
-
-def test_profile_resource_capacity(runtime):
-    runtime.settings.resources = {"sim": 1}
-    runtime.settings.launch_profiles["standard"].resources = ["sim"]
-    start(runtime, "a"); start(runtime, "b")
-    prepare(runtime)
-    assert len(runtime.handles) == 1
-
-def test_waiting_for_input_releases_super_slot(runtime):
-    """A paused Agent needs no compute slot; queued work may use its released capacity."""
-    first = start(runtime, "first")
-    second = start(runtime, "second")
-    runtime.tick()
-    for job in list(runtime.preparations.values()):
-        assert job.done.wait(5)
-        assert job.error is None
-    runtime.tick()
-    assert len(runtime.handles) == 2
-    runtime.runs[first]["status"] = "waiting_input"
-    for handle in runtime.handles.values():
-        handle["polls"] = -10
-    third = start(runtime, "third")
-    runtime.tick()
-    assert runtime.agent_status(first)["status"] == "waiting_input"
-    assert third in runtime.preparations
-    assert runtime.agent_status(third)["status"] == "preparing"
-    assert runtime.agent_status(second)["status"] == "running"
+    config.write_text("backend: {key_name: second}\n")
+    second = start(runtime, request_id="new-provider")
+    assert second["task_id"] == first["task_id"]
 
 
-def test_stage_issue_notifies_global_without_pausing_super(runtime, monkeypatch):
-    """A repeated snapshot delivers one advisory and keeps the run active."""
-    from threading import Event
+def test_startup_requests_remain_distinct_across_default_reopen(runtime):
+    """Each explicit startup request has its own durable launch allowance."""
+    first = runtime.start_initial_task(workflow="p:produce", dut_name="dut")
+    restored = AgentSessions(runtime.service, runtime.workspace, client=runtime.client)
+    second = restored.start_initial_task(workflow="p:produce", dut_name="dut")
+    assert first["task_id"] == second["task_id"]
+    assert restored.references[second["task_id"]]["request_id"] == "startup-000002"
+    assert json.loads((runtime.root / "session.json").read_text())["startup_sequence"] == 2
 
+
+def test_notifications_wait_for_acceptance_and_deduplicate_valid_json(runtime):
+    """Reported receipts do not wake Global until verification has finished."""
     from ucagent.runtime.agent_events import GlobalInbox
-
-    agent_id = start(runtime)
-    prepare(runtime)
-    inbox_host = SimpleNamespace(_wake=Event())
-    runtime.inbox = GlobalInbox(inbox_host, runtime.root, runtime.events)
-    monkeypatch.setattr(runtime.inbox, "tick", lambda: None)
-    monkeypatch.setattr(runtime, "host", SimpleNamespace(exit_on_completion=False))
-    report = {"id": "issue-1", "stage_index": 0, "stage_name": "one", "kind": "checker",
-              "summary": "A valid artifact is rejected", "evidence": "Check identifies out/result.md",
-              "next_action": "Compare the gate with the published format"}
-    monkeypatch.setattr(runtime.launcher, "poll", lambda handle: {
-        "state": "running", "snapshot": {"execution": "running", "stage_issues": [report]}})
+    from ucagent.runtime.events import EventBuffer
+    host = SimpleNamespace(events=EventBuffer(), _wake=SimpleNamespace(set=lambda: None))
+    inbox = GlobalInbox(host, runtime.root)
+    class Notices:
+        """Retain actual durable submission without starting a model executor."""
+        submit = inbox.submit
+        def tick(self):
+            """Leave delivery queued for inspection."""
+    runtime.inbox = Notices()
+    runtime.host = SimpleNamespace(exit_on_completion=False)
+    first = start(runtime)
+    row = runtime.client.rows[first["task_id"]]
+    row.update(process_status="stopped", evidence_status="reported")
+    runtime.tick()
+    assert not inbox.items
+    row.update(evidence_status="accepted", task_outcome="succeeded", artifacts={"long": "x" * 50000})
     runtime.tick()
     runtime.tick()
-    assert runtime.agent_status(agent_id)["status"] == "running"
-    assert runtime.agent_status(agent_id)["stage_issues"] == [report]
-    assert len(runtime.inbox.items) == 1
-    advisory, = [event for event in runtime.events.read()["events"] if event["kind"] == "stage_issue"]
-    assert advisory["payload"]["issue"] == report
+    assert len(inbox.items) == 1
+    payload = json.loads(inbox.items[0]["text"].split("\n", 1)[1])
+    assert payload["task_id"] == first["task_id"] and payload["evidence_status"] == "accepted"
+    assert payload["next_action"]
 
 
-def test_request_budget(runtime):
-    runtime.settings.max_runs_per_request = 1
-    start(runtime)
-    with pytest.raises(ValueError, match="budget"): start(runtime, "another")
-    assert start(runtime, "another", request_id="new")
-
-def test_result_driven_followup_and_readonly_inputs(runtime):
-    producer = start(runtime)
-    with pytest.raises(ValueError, match="not succeeded"):
-        runtime.start_super(SuperRequest(workflow_ref="p:merge", instruction="merge", dut_name="dut", inputs={
-            "inputs/a.txt": {"agent_id": producer, "attempt": 1, "path": "out/result.txt"}}))
-    complete(runtime)
-    consumer = runtime.start_super(SuperRequest(workflow_ref="p:merge", instruction="merge", dut_name="dut", inputs={
-        "inputs/a.txt": {"agent_id": producer, "attempt": 1, "path": "out/result.txt"}}))["agent_id"]
-    prepare(runtime)
-    path = Path(runtime.agent_status(consumer)["workspace"]) / "inputs/a.txt"
-    assert path.read_bytes() == b"verified content"
-    assert path.stat().st_mode & 0o222 == 0
-
-def test_artifact_read_limit_and_tamper(runtime):
-    agent_id = start(runtime); complete(runtime)
-    assert runtime.read_agent_artifact(agent_id, 1, "out/result.txt", 4)["truncated"]
-    path = Path(runtime.agent_status(agent_id)["workspace"]) / "out/result.txt"
-    path.write_text("tampered")
-    with pytest.raises(ValueError, match="changed"):
-        runtime.read_agent_artifact(agent_id, 1, "out/result.txt")
-
-@pytest.mark.parametrize("field,value", [("agent_id", "wrong"), ("workflow_ref", "p:wrong"), ("attempt", 2),
-    ("status", "failed"), ("artifacts", []), ("stages", [{"index": 0, "name": "stage", "completed": False}])])
-def test_reject_invalid_receipt(runtime, field, value):
-    runtime.launcher.mutate = lambda payload: payload.update({field: value})
-    agent_id = start(runtime); complete(runtime)
-    assert runtime.agent_status(agent_id)["status"] == "failed"
-
-def test_failed_retry_preserves_attempt_and_fences_replays(runtime):
-    runtime.launcher.fail = True
-    agent_id = start(runtime); complete(runtime)
-    before = runtime.agent_status(agent_id)["workspace"]
-    runtime.launcher.fail = False
-    assert runtime.retry_super(agent_id, 1)["attempt"] == 2
-    assert runtime.retry_super(agent_id, 1)["attempt"] == 2
-    complete(runtime)
-    row = runtime.agent_status(agent_id)
-    assert row["status"] == "succeeded" and row["workspace"] != before
-    assert row["attempts"][0]["status"] == "failed" and Path(before).exists()
-
-def test_cancel_queued_and_active(runtime):
-    queued = start(runtime)
-    runtime.cancel_super(queued)
-    assert not runtime.launcher.starts
-    active = start(runtime, "second")
-    prepare(runtime); runtime.cancel_super(active)
-    assert len(runtime.launcher.cancelled) == 1
-    assert runtime.agent_status(active)["status"] == "cancelled"
-
-def test_source_boundaries(runtime, tmp_path):
-    with pytest.raises(ValueError, match="workspace roots"):
-        runtime.start_super(SuperRequest(workflow_ref="p:produce", instruction="go", source_workspace=str(tmp_path)))
-
-def test_tools_are_direct_and_mcp_convertible(runtime):
-    tools = global_tools(runtime.service.agent)
-    assert len(tools) == 11
-    from ucagent.interfaces.server.api_mcp import _collect_mcp_tools
-    runtime.service.agent.test_tools = tools
-    assert _collect_mcp_tools(runtime.service.agent, False) == tools
-    assert "SubmitMissionPlan" not in {t.name for t in tools}
-    for tool in tools:
-        assert to_mcp_tool(tool)
-    result = next(t for t in tools if t.name == "StartSuper").invoke({"workflow_ref": "p:produce", "instruction": "go", "dut_name": "dut"})
-    assert result["status"] == "queued"
-
-def test_launcher_uses_exact_running_package_and_ephemeral_port(runtime):
-    launcher = SubprocessSuperLauncher(runtime.settings, runtime.root, runtime.workspace)
-    launcher._uses_external_tools = lambda *args: False
-    spec = SuperSpec(plugin_selector="p", agent_id="super-1", workflow_ref="p:produce", instruction="go", dut_name="dut")
-    argv = launcher.build_command(spec, runtime.workspace, runtime.root / "receipt.json", "go")
-    import ucagent
-    assert argv[1] == str(Path(ucagent.__file__).with_name("__main__.py"))
-    assert "--mcp-server" not in argv and "--mcp-server-port" not in argv
-    assert "agent_run.id=super-1" in argv
+def test_owned_master_close_preserves_tasks_owned_by_other_sessions(runtime):
+    """Viewing a task does not authorize stopping another session's active execution on close."""
+    first = start(runtime)
+    runtime.client.rows[first["task_id"]].update(process_status="running", owner_session_id="another-session")
+    runtime.owns_master = True
+    assert runtime.close() == {"closed": True}
+    assert not any(path.endswith("/stop") for _, path, _ in runtime.client.calls)
+    assert runtime.client.rows[first["task_id"]]["process_status"] == "running"
 
 
-def test_launcher_keeps_catalog_application_sources(runtime, monkeypatch):
-    """Forward installed IDs verbatim even when a same-named workspace path exists."""
+
+def test_global_output_does_not_change_source_identity(runtime):
+    """Controller and task output changes cannot make identical source work appear new."""
+    root = runtime.workspace / "output/default"
+    engine = AgentSessions(runtime.service, runtime.workspace, client=runtime.client, session_dir=root)
+    first = start(engine)
+    assert runtime.client.calls[-1][2]["base_root"] == str(root.parent)
+    engine.client.rows[first["task_id"]]["process_status"] = "running"
+    (root / "runtime-state.txt").write_text("controller changed")
+    output = root.parent / "task-000001/workspace"
+    output.mkdir(parents=True)
+    (output / "not-source.v").write_text("module not_source; endmodule")
+    second = start(engine, request_id="next")
+    assert second["task_id"] == first["task_id"]
+    assert [row["dut_name"] for row in engine.list_duts()["duts"]] == ["dut"]
+
+
+def test_master_submission_keeps_catalog_application_sources(runtime, monkeypatch):
+    """Pin local providers and preserve installed IDs despite same-named directories."""
     (runtime.workspace / "installed").mkdir()
-    sources = {"installed": "installed", "local": str(runtime.root / "ucagent-plugin.toml")}
-    launcher = SubprocessSuperLauncher(runtime.settings, runtime.root, runtime.workspace,
-                                       config_applications=sources)
-    spec = SuperSpec(plugin_selector="p", agent_id="super-1", workflow_ref="p:produce",
-                     instruction="go", dut_name="dut")
-
-    def launch_process(_argv, *, env, **_kwargs):
-        assert json.loads(env[CONFIG_APPLICATION_SOURCES_ENV]) == sources
-        return SimpleNamespace(pid=1234)
-
-    monkeypatch.setattr(launcher, "_uses_external_tools", lambda *args: False)
-    monkeypatch.setattr("ucagent.interfaces.server.super_launcher.subprocess.Popen", launch_process)
-    launcher.start(spec, runtime.workspace, runtime.root / "receipt.json", "go")
-
-def test_global_inbox_serializes_and_stays_alive(runtime, tmp_path):
-    from test_runtime_host import make_host
-    from ucagent.runtime.agent_events import GlobalInbox
-    host, _ = make_host(tmp_path / "host", mode="once")
-    host.agent_sessions = runtime
-    runtime.host = host
-    runtime.inbox = GlobalInbox(host, runtime.root, runtime.events)
-    seen = []
-    def one_loop(text=None):
-        seen.append(text)
-        if text == "start": start(runtime)
-    host.agent.one_loop = one_loop
-    host.start(); host.startup.release()
-    try:
-        runtime.submit_input("start")
-        runtime.submit_input("status question")
-        deadline = time.monotonic() + 3
-        while len(seen) < 3 or runtime.inbox.pending():
-            runtime.tick()
-            assert time.monotonic() < deadline
-            time.sleep(.01)
-        assert seen[:2] == ["start", "status question"]
-        assert "Super finished" in seen[2]
-        assert host.snapshot()["instance"] == "ready"
-        runtime.submit_input("another request")
-        while seen[-1] != "another request":
-            runtime.tick(); time.sleep(.01)
-            assert time.monotonic() < deadline
-    finally:
-        host.request_shutdown()
-        assert host.wait(3)["instance"] == "closed"
+    monkeypatch.chdir(runtime.workspace)
+    local = str(runtime.root / "ucagent-plugin.toml")
+    runtime.catalog.plugins = {
+        "installed": SimpleNamespace(plugin=SimpleNamespace(kind="application"),
+                                     selector="installed", source="entrypoint", python_import_root=None),
+        "local": SimpleNamespace(plugin=SimpleNamespace(kind="application"),
+                                 selector="local", source=local, python_import_root=runtime.root),
+        "extension": SimpleNamespace(plugin=SimpleNamespace(kind="plugin")),
+    }
+    start(runtime)
+    body = next(body for method, path, body in runtime.client.calls if method == "POST" and path == "/api/tasks")
+    assert json.loads(body["env"][CONFIG_APPLICATION_SOURCES_ENV]) == {"installed": "installed", "local": local}
 
 
-def test_large_verified_manifest_has_a_bounded_completion_event(runtime):
-    """Thousands of outputs cannot turn successful acceptance into a failed inbox delivery."""
-    from ucagent.runtime.agent_events import GlobalInbox
-    import threading
-    runtime.inbox = GlobalInbox(SimpleNamespace(_wake=threading.Event()), runtime.root, runtime.events)
-    agent_id = start(runtime)
-    artifacts = {f"out/{n}.txt": {"path": f"out/{n}.txt", "size": 1, "sha256": "a" * 64} for n in range(2000)}
-    runtime.runs[agent_id]["artifacts"] = artifacts
-    runtime._finish(runtime.runs[agent_id], "succeeded")
-    event = runtime.events.read()["events"][-1]
-    assert event["payload"]["artifact_count"] == 2000 and event["payload"]["artifacts_truncated"]
-    assert len(runtime.inbox.items) == 1 and len(runtime.inbox.items[0]["text"]) < 20000
-    assert runtime.agent_status(agent_id)["artifacts"] == artifacts
-    assert json.loads((runtime.root / "session.json").read_text())["agents"][agent_id]["artifacts"] == artifacts
-
-
-@pytest.mark.parametrize("kind", ["outside", "cycle", "ignored", "file"])
-def test_source_copy_handles_links_without_traversing_generated_state(runtime, tmp_path, kind):
-    """Unsafe links fail clearly; ignored runtime trees and safe file links do not recurse."""
-    source = runtime.workspace
-    if kind == "outside": (source / "link").symlink_to(tmp_path)
-    elif kind == "cycle": (source / "link").symlink_to(source)
-    elif kind == "ignored":
-        (source / ".venv").mkdir()
-        (source / ".venv/link").symlink_to(tmp_path)
-    else: (source / "link").symlink_to(source / "dut.v")
-    agent_id = start(runtime); prepare(runtime)
-    row = runtime.agent_status(agent_id)
-    if kind in {"outside", "cycle"}:
-        assert row["status"] == "failed" and "symlink" in row["error"]
-        assert not runtime.launcher.starts
-    else:
-        assert row["status"] == "running"
-        assert not (Path(row["workspace"]) / ".venv").exists()
-        if kind == "file": assert (Path(row["workspace"]) / "link").read_text() == (source / "dut.v").read_text()
-
-
-@pytest.mark.parametrize("failed,exit_after", [(False, False), (False, True), (True, True)])
-def test_direct_task_waits_for_result_and_global_reply(runtime, tmp_path, failed, exit_after):
-    """Exact startup tasks share result delivery and keep the requested lifetime semantics."""
-    from test_runtime_host import make_host
-    from ucagent.runtime.agent_events import GlobalInbox
-    host, _ = make_host(tmp_path / "host", mode="console")
-    host.exit_on_completion = exit_after
-    host.agent_sessions = runtime
-    runtime.host = host
-    runtime.inbox = GlobalInbox(host, runtime.root, runtime.events)
-    runtime.launcher.fail = failed
-    seen = []
-    host.agent.one_loop = lambda text=None: seen.append(text)
-    host.start(); host.startup.release()
-    try:
-        result = runtime.start_initial_task(workflow_ref="p:produce", dut_name="DUT", instruction="Exact request")
-        assert not seen and not runtime.inbox.items
-        assert runtime.runs[result["agent_id"]]["spec"]["instruction"] == "Exact request"
-        deadline = time.monotonic() + 4
-        while not seen or runtime.inbox.pending() or runtime.has_active():
-            runtime.tick()
-            assert time.monotonic() < deadline
-            time.sleep(.01)
-        runtime.tick()
-        assert len(seen) == 1 and "Super finished" in seen[0]
-        assert "Exact request" in seen[0]
-        if exit_after:
-            assert host.wait(3)["exit_code"] == int(failed)
-        else:
-            assert host.snapshot()["instance"] == "ready"
-            runtime.submit_input("Next user request")
-            while len(seen) < 2:
-                runtime.tick()
-                assert time.monotonic() < deadline
-                time.sleep(.01)
-            assert seen[-1] == "Next user request"
-    finally:
-        host.request_shutdown(); host.wait(3)
-
-
-def test_preparation_remains_responsive_and_cancellable(runtime):
-    """Preparing jobs hold capacity, expose progress, and cannot launch after cancellation."""
-    import threading
-    entered = threading.Event()
-    def prepare_workspace(ctx):
-        """Wait cooperatively until the task is cancelled."""
-        ctx.progress("Exporting simulator interface")
-        entered.set()
-        while True:
-            ctx.check_cancelled()
-            time.sleep(.01)
-    runtime.catalog.entries["p:produce"].workflow.prepare_workspace = prepare_workspace
-    runtime.settings.max_parallel_supers = 1
-    first, second = start(runtime), start(runtime, "second")
-    runtime.tick()
-    assert entered.wait(2)
-    assert runtime.agent_status(first)["status"] == "preparing"
-    assert runtime.agent_status(first)["preparation_progress"] == "Exporting simulator interface"
-    assert runtime.agent_status(second)["status"] == "queued"
-    runtime.cancel_super(first)
-    assert runtime.agent_status(first)["status"] == "cancelled"
-    assert not runtime.launcher.starts
-    del runtime.catalog.entries["p:produce"].workflow.prepare_workspace
-    complete(runtime)
-    assert runtime.agent_status(second)["status"] == "succeeded"
-    assert len(runtime.launcher.starts) == 1
-
-
-def test_preparation_failure_retry_and_close(runtime):
-    """Failed preparation reports once, retries freshly, and close cancels in-flight copies."""
-    def broken(ctx):
-        """Simulate an environmental failure before any child is started."""
-        raise RuntimeError("Unavailable simulator environment")
-    runtime.catalog.entries["p:produce"].workflow.prepare_workspace = broken
+def test_referenced_business_configuration_controls_task_reuse(runtime, tmp_path):
+    """Resolve catalog/factory references and invalidate only changed business content."""
+    from ucagent.core.plugins import LoadedPlugin, Plugin, PluginWorkflow
+    provider = tmp_path / "provider"
+    provider.mkdir()
+    fragment = provider / "dut.yaml"
+    fragment.write_text('entry: {name: first, desc: "{LABEL}"}\n')
+    loaded = LoadedPlugin(Plugin("shared", "1.0", "Configuration provider", provider,
+                                workflows=(PluginWorkflow("shared", fragment),)),
+                          str(provider), str(provider), python_import_root=provider)
+    runtime.catalog.plugins = {"shared": loaded}
+    workflow = tmp_path / "consumer.yaml"
+    workflow.write_text('stage: ["$(ref: shared:{DUT}.yaml::entry)"]\n')
+    entry = runtime.catalog.entries["p:produce"].workflow
+    entry.config_file = workflow
+    entry.template_context_factory = lambda cfg, values: {"LABEL": values["DUT"] + " evidence"}
     first = start(runtime)
-    complete(runtime)
-    assert runtime.agent_status(first)["status"] == "failed" and not runtime.launcher.starts
-    before = runtime.agent_status(first)["workspace"]
-    del runtime.catalog.entries["p:produce"].workflow.prepare_workspace
-    runtime.retry_super(first, 1)
-    complete(runtime)
-    assert runtime.agent_status(first)["status"] == "succeeded"
-    assert runtime.agent_status(first)["workspace"] != before
-    def pending(ctx):
-        """Observe cancellation while preparation is in progress."""
-        while True:
-            ctx.check_cancelled()
-            time.sleep(.01)
-    runtime.catalog.entries["p:produce"].workflow.prepare_workspace = pending
-    other = start(runtime, "pending")
-    runtime.tick()
-    runtime.close()
-    assert runtime.agent_status(other)["status"] == "cancelled"
-    assert not runtime.preparations
+    assert start(runtime, request_id="same")["task_id"] == first["task_id"]
+    fragment.write_text('entry: {name: second, desc: "{LABEL}"}\n')
+    assert start(runtime, request_id="changed")["task_id"] != first["task_id"]
 
 
-def test_sequential_workflows_and_distinct_duts(runtime):
-    """One session can reuse explicit source identity and then select a different DUT."""
+@pytest.mark.parametrize("process_status,evidence_status", [("running", None), ("stopped", "reported")])
+def test_global_exit_waits_for_terminal_notification(runtime, process_status, evidence_status):
+    """Completion during inbox delivery must be reconciled before Global can exit."""
     first = start(runtime)
-    complete(runtime)
-    context = runtime.agent_status(first)
-    followup = runtime.start_super(SuperRequest(workflow_ref="p:merge", instruction="next workflow",
-        dut_name=context["dut_name"], source_workspace=context["source_workspace"], inputs={
-            "inputs/a.txt": {"agent_id": first, "attempt": 1, "path": "out/result.txt"}}))["agent_id"]
-    complete(runtime)
-    other_source = runtime.workspace / "examples/ALU"
-    other_source.mkdir(parents=True)
-    (other_source / "ALU.v").write_text("module ALU; endmodule")
-    third = runtime.start_super(SuperRequest(workflow_ref="p:produce", instruction="different DUT", dut_name="ALU"))["agent_id"]
-    complete(runtime)
-    assert runtime.agent_status(followup)["source_workspace"] == context["source_workspace"]
-    assert runtime.agent_status(third)["source_workspace"] == str(other_source)
-    assert len({r["workspace"] for r in runtime.list_agents()["agents"]}) == 3
+    row = runtime.client.rows[first["task_id"]]
+    row.update(process_status=process_status, evidence_status=evidence_status)
+    notices, shutdowns = [], []
+    runtime.host = SimpleNamespace(exit_on_completion=True, operations=SimpleNamespace(_model_id=None),
+                                   request_shutdown=lambda *args, **kwargs: shutdowns.append((args, kwargs)))
+    runtime.inbox = SimpleNamespace(
+        items=[{"state": "delivered"}], pending=lambda: bool(notices), failed=lambda: False,
+        submit=lambda *args, **kwargs: notices.append((args, kwargs)),
+        tick=lambda: row.update(process_status="stopped", evidence_status="accepted", task_outcome="succeeded"),
+    )
+    runtime.tick()
+    assert not shutdowns and not notices
+    runtime.tick()
+    assert len(notices) == 1 and not shutdowns
+    notices.clear()
+    runtime.tick()
+    assert len(shutdowns) == 1 and shutdowns[0][1]["exit_code"] == 0
+
+
+@pytest.mark.parametrize("hidden", [".include/defs.vh", ".constraints.sdc"])
+def test_hidden_business_input_invalidates_reuse(runtime, hidden):
+    """Hidden files copied into a prepared workspace participate in reuse identity."""
+    path = runtime.workspace / hidden
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("original input")
+    first = start(runtime)
+    runtime.client.rows[first["task_id"]].update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
+    path.write_text("revised input")
+    second = start(runtime, request_id="updated")
+    assert second["task_id"] != first["task_id"]
+
+
+def test_start_super_forwards_new_instruction_only_on_relaunch(runtime):
+    """Continuation receives the new instruction while live attachment remains explicit."""
+    first = start(runtime)
+    request = SuperRequest(workflow="p:produce", dut_name="dut", source_workspace=str(runtime.workspace),
+                           instruction="Also verify reset transitions")
+    live = runtime.start_super(request, request_id="attach")
+    assert live["action"] == "attached" and "MessageSuper" in live["next_action"]
+    runtime.client.rows[first["task_id"]].update(process_status="stopped", task_outcome="failed")
+    retried = runtime.start_super(request, request_id="retry")
+    assert retried["action"] == "relaunched"
+    assert runtime.client.calls[-1][2]["instruction"] == request.instruction
+    runtime.client.rows[first["task_id"]].update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
+    reused = runtime.start_super(request, request_id="accepted")
+    assert reused["action"] == "reused_result" and "RetrySuper" in reused["next_action"]
+
+
+def test_deleted_task_notifies_once_and_other_tasks_continue(runtime, monkeypatch):
+    """A missing task closes its reference without terminating unrelated task reconciliation."""
+    from ucagent.runtime.agent_events import GlobalInbox
+    from ucagent.runtime.events import EventBuffer
+    first, second = start(runtime), start(runtime, independent=True, request_id="second")
+    host = SimpleNamespace(events=EventBuffer(), _wake=SimpleNamespace(set=lambda: None))
+    inbox = GlobalInbox(host, runtime.root)
+    runtime.inbox = SimpleNamespace(submit=inbox.submit, tick=lambda: None)
+    runtime.host = SimpleNamespace(exit_on_completion=False)
+    del runtime.client.rows[first["task_id"]]
+    runtime.client.rows[second["task_id"]].update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
+    queries = []
+    original = runtime.client.tasks
+    def batch():
+        """Count one transport round trip for a complete notification pass."""
+        queries.append(True)
+        return original()
+    def individual(*args):
+        """Fail if reconciliation or list projection performs individual task probes."""
+        raise AssertionError("unexpected per-task query")
+    monkeypatch.setattr(runtime.client, "tasks", batch)
+    monkeypatch.setattr(runtime.client, "status", individual)
+    runtime.tick()
+    assert len(queries) == 1 and len(inbox.items) == 2
+    assert runtime.references[first["task_id"]]["deleted"]
+    assert first["task_id"] not in runtime.current_tasks
+    runtime.tick()
+    assert len(queries) == 2 and len(inbox.items) == 2
+    assert runtime.list_agents()["agents"][0]["task_id"] == second["task_id"]
+    assert len(queries) == 3
+    restored = AgentSessions(runtime.service, runtime.workspace, client=runtime.client)
+    restored.inbox, restored.host = runtime.inbox, runtime.host
+    restored.tick()
+    assert len(inbox.items) == 2
+
+
+def test_global_and_attached_tui_share_projection(runtime):
+    """Both views fence runtime identities and preserve accepted evidence exactly."""
+    from ucagent.interfaces.terminal.tui.agent_view import DiskRunProvider
+    first = start(runtime)
+    task = runtime.client.rows[first["task_id"]]
+    task.update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted",
+                artifacts={"report": "verified"}, stages=[{"completed": True}],
+                runtime_snapshot={"task_id": first["task_id"], "client_id": first["client_id"],
+                                  "process_status": "running", "artifacts": {}, "stages": [], "statistics": {"calls": 5}})
+    provider = DiskRunProvider.__new__(DiskRunProvider)
+    provider.client = runtime.client
+    row = runtime.agent_status(first["task_id"])
+    assert row == provider.agent_status(first["task_id"])
+    assert row["process_status"] == "stopped" and row["artifacts"] == {"report": "verified"}
+    assert row["stages"] == [{"completed": True}] and row["statistics"] == {"calls": 5}
+    task["runtime_snapshot"]["client_id"] = "another-execution"
+    row = runtime.agent_status(first["task_id"])
+    assert "connection_error" in row and "statistics" not in row
+
+
+
+def test_full_inbox_defers_notifications_without_stopping_delivery(runtime):
+    """Backpressure cannot drop a notification, mark it delivered or stop Global reconciliation."""
+    from ucagent.runtime.agent_events import InboxFull
+    first = start(runtime)
+    runtime.client.rows[first["task_id"]].update(process_status="stopped", evidence_status="accepted", task_outcome="succeeded")
+    drained = []
+    def full(*args, **kwargs):
+        """Emulate durable admission rejection before any message has been accepted."""
+        raise InboxFull("pending turns must drain")
+    runtime.inbox = SimpleNamespace(submit=full, tick=lambda: drained.append(True), items=[{}],
+                                    pending=lambda: False, failed=lambda: False)
+    runtime.host = SimpleNamespace(exit_on_completion=True, operations=SimpleNamespace(_model_id=None),
+                                   request_shutdown=lambda *args, **kwargs: pytest.fail("must keep processing"))
+    runtime.tick()
+    assert drained == [True] and not runtime.notifications
+    notices = []
+    runtime.inbox.submit = lambda *args, **kwargs: notices.append((args, kwargs))
+    runtime.host.exit_on_completion = False
+    runtime.tick()
+    assert len(notices) == 1 and len(runtime.notifications) == 1

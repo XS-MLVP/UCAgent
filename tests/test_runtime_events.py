@@ -10,7 +10,7 @@ from test_runtime_host import make_host
 from ucagent.runtime.events import EventBuffer
 from ucagent.runtime.output import OUTPUT_OWNER, ServiceLogHandler
 from ucagent.util.log import info, warning
-from ucagent.util.output import OUTPUT_SINK, output_context
+from ucagent.util.output import AGENT_ACTOR, OUTPUT_SINK, output_context
 
 
 def test_independent_budgets_partial_lines_restart_and_pagination():
@@ -66,7 +66,7 @@ def test_model_echo_once_with_and_without_tui_and_real_log_metadata(tmp_path):
         activity = host.events.read("activity")["data"]
         model = "".join(row["text"] for row in activity if row["source"] == "model")
         assert model == "model says INFO GET /api/status while attached\nafter detach\n"
-        assert any(row["source"] == "stage" and row["level"] == "INFO" and "Checking stage" in row["text"] for row in activity)
+        assert any(row["source"] == "stage" and row["level"] == "INFO" and "Checking stage" in row["text"] for row in host.events.read("system")["data"])
         system = host.events.read("system")
         assert not any("model says" in row["text"] for row in system["data"])
         assert system["system_notice"]["level"] == "WARNING"
@@ -76,7 +76,51 @@ def test_model_echo_once_with_and_without_tui_and_real_log_metadata(tmp_path):
         host.wait(3)
 
 
-def test_service_records_are_owned_classified_once_and_handlers_restored(tmp_path):
+@pytest.mark.parametrize("worker", [None, "plan/sub-01"])
+def test_console_capture_preserves_original_output_and_excludes_message_echo(tmp_path, monkeypatch, worker):
+    """Every printed Console chunk survives with its owner, without inherited message metadata."""
+    from ucagent.util import log
+    monkeypatch.setattr(log, "get_log_time_str", lambda: "2026-12-02 12:34:56")
+    host, _ = make_host(tmp_path)
+    host.start()
+    actor = AGENT_ACTOR.set({"worker_id": worker, "worker_attempt": 2, "role": "sub"} if worker else None)
+    try:
+        with host.capture_output():
+            with output_context(source="tool", kind="call", message_id="inherited-call",
+                                message_role="tool_call", tool_call_id="call-1", content="INHERITED BODY"):
+                log.info("Reading text file")
+                log.debug("Timeout configured")
+                log.echo("ordinary output\n  indented detail")
+                log.echo_g("colored detail")
+                log.warning("ToolCheck:\nexplicit result body")
+            with output_context(source="backend", kind="message", message_role="assistant"):
+                print("backend diagnostic", end="")
+                host.message_echo("MODEL ANSWER")
+            with output_context(source="command", kind="output"):
+                host.output.emit("command stdout\n")
+            host.output.write(b"plain bytes\r\n")
+        rows = host.events.read("system", after=0)["data"]
+        text = "".join(row["text"] for row in rows)
+        assert text == ("\x1b[32m[2026-12-02 12:34:56 INFO] Reading text file\x1b[0m\n"
+                        "[2026-12-02 12:34:56 DEBUG] Timeout configured\n"
+                        "ordinary output\n  indented detail\n\x1b[32mcolored detail\x1b[0m\n"
+                        "\x1b[33m[2026-12-02 12:34:56 WARN] ToolCheck:\nexplicit result body\x1b[0m\n"
+                        "backend diagnosticcommand stdout\nplain bytes\r\n")
+        assert all(row.get("worker_id") == worker for row in rows)
+        assert all(row["kind"] in {"log", "output"} for row in rows)
+        assert all(not any(key in row for key in ("message_id", "message_role", "tool_call_id", "content"))
+                   for row in rows)
+        assert "".join(row["text"] for row in host.events.read("activity", after=0)["data"]) == "MODEL ANSWER\n"
+        raw = "".join(row["text"] for row in host.events.read("raw", after=0)["data"])
+        assert raw.count("MODEL ANSWER") == 1
+    finally:
+        AGENT_ACTOR.reset(actor)
+        host.request_shutdown()
+        host.wait(3)
+
+
+@pytest.mark.parametrize("worker_context", [False, True])
+def test_service_records_are_owned_classified_once_and_handlers_restored(tmp_path, worker_context):
     """A service record and its terminal echo produce one classified record in the right instance."""
     logger = logging.getLogger("uvicorn.access")
     original_handlers = list(logger.handlers)
@@ -95,26 +139,40 @@ def test_service_records_are_owned_classified_once_and_handlers_restored(tmp_pat
         # Point the retained handler at the live bridge to exercise echo suppression.
         saved[0].stream = sys.stderr
         owner = OUTPUT_OWNER.set(first.output)
+        actor = AGENT_ACTOR.set({"role": "sub", "worker_id": "plan/sub-01", "worker_attempt": 1}
+                               if worker_context else None)
         try:
-            logger.info('GET /api/status 200')
+            with output_context(source="tool", operation_id="worker-operation"):
+                logger.info('GET /api/status 200')
+            first.message_echo("Sub explains HTTP/GET behavior")
         finally:
+            AGENT_ACTOR.reset(actor)
             OUTPUT_OWNER.reset(owner)
         rows = first.events.read("system")["data"]
         hits = [row for row in rows if "GET /api/status" in row["text"]]
         assert len(hits) == 1 and hits[0]["source"] == "http" and hits[0]["scope"] == "instance"
         assert not second.events.read("system")["data"]
-        assert not first.events.read("activity")["data"]
+        assert not hits[0].get("worker_id") and hits[0]["operation_id"] is None
+        raw_hits = [row for row in first.events.read("raw")["data"] if "GET /api/status" in row["text"]]
+        assert raw_hits and all(not row.get("worker_id") and row["operation_id"] is None for row in raw_hits)
+        activity = first.events.read("activity")["data"]
+        assert len(activity) == 1 and activity[0]["text"] == "Sub explains HTTP/GET behavior\n"
+        assert activity[0].get("worker_id") == ("plan/sub-01" if worker_context else None)
         logger.warning("unowned process log")
         assert second.events.read("system")["data"][-1]["scope"] == "process"
         with output_context(source="stage"):
             print("unowned stage diagnostic")
-        assert any("unowned stage" in row["text"] for row in second.events.read("system")["data"])
+        assert any("unowned stage" in row["text"] and row["scope"] == "process"
+                   for row in second.events.read("system")["data"])
+        assert any("unowned stage" in row["text"] for row in second.events.read("raw")["data"])
         assert not second.events.read("activity")["data"]
         assert second.events.read("raw")["data"][-1]["scope"] == "process"
         first.request_shutdown()
         first.wait(3)
         assert ServiceLogHandler.installed
     finally:
+        first.request_shutdown()
+        first.wait(3)
         second.request_shutdown()
         second.wait(3)
         assert not ServiceLogHandler.installed
@@ -154,7 +212,10 @@ def test_mcp_tool_results_are_activity_without_a_model_cli_transcript():
     rows = events.read("activity")["data"]
     assert [row["kind"] for row in rows] == ["call", "result"]
     assert all(row["source"] == "tool" for row in rows)
-    assert "tool result" in rows[-1]["text"]
+    assert [row["text"] for row in rows] == ["event_echo: started\n", "event_echo: tool result\n"]
+    assert rows[-1]["content"] == "tool result"
+    assert rows[0]["tool_call_id"] == rows[1]["tool_call_id"]
+    assert "value" in rows[0]["content"]
 
 
 def test_real_http_access_records_stay_with_their_runtime(tmp_path):
@@ -221,3 +282,25 @@ def test_langchain_output_distinguishes_model_messages_from_tool_results(streami
     assert any(row["source"] == "model" and row["kind"] == "message" and "answer " in row["text"] for row in captured)
     assert any(row["source"] == "tool" and row["kind"] == "result" and "tool result" in row["text"] for row in captured)
     assert not any(row["kind"] == "call" for row in captured)
+
+
+def test_archive_reopens_each_view_and_appends_startup_events_after_history(tmp_path):
+    """Busy system logs cannot erase the last assistant replies when default is reopened."""
+    path = tmp_path / "events.jsonl"
+    first = EventBuffer(max_records=2)
+    first.archive(path, session_id="default")
+    first.append("old assistant reply")
+    for index in range(20):
+        first.append(f"system {index}", view="system", level="WARNING")
+    last = first.read("combined")["cursor"]
+    restored = EventBuffer(max_records=2)
+    restored.append("startup")
+    restored.archive(path, session_id="default")
+    page = restored.read("combined", generation=first.generation)
+    assert page["reset"] and page["gap"]
+    assert [row["text"] for row in restored.read("activity")["data"]] == ["old assistant reply", "startup"]
+    assert page["cursor"] == last + 1
+    restored.append("new assistant reply")
+    lines = [__import__("json").loads(line) for line in path.read_text().splitlines()]
+    assert [row["id"] for row in lines] == list(range(1, len(lines) + 1))
+    assert restored.read("system")["system_notice"]["level"] == "WARNING"

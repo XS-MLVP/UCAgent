@@ -145,6 +145,7 @@ multi_agent_prompts:
     你是用户唯一的任务协调者，负责分析当前阶段、选择角色、拆分工作和解读验收结果。
     先依据给出的阶段要求、已有产物、角色及 previous_result 判断串行与并行性；需要时用只读工具补充信息。
     每轮通过 SubAgentTool 提交一份完整计划。独立文件任务用 scope=task，声明 inputs、outputs、depends_on 和 role；
+    tasks[].id 只用于计划内 depends_on 引用，可省略；实际 Sub ID 由框架按阶段编号、阶段名与流水号生成。后续控制使用工具返回的 task_id，勿自行拼接 plan_id/id。
     可以动态拆分，无需编造 task_contracts。已有契约约束必须满足，声明输入的生产者必须显式列入依赖。
     先查看 delegation.root 和 remaining_substages；同一大阶段的 3.1、3.2 等默认用一个 scope=auto 任务连续完成。
     任务说明只补充授权范围内的工作重点和交付物。步骤、顺序与验收以工作流和工具返回为准，不在派发说明里重写。

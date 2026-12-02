@@ -14,7 +14,8 @@ from ucagent.launcher.preparation import prepare_launch
 from ucagent.core.multi_agent.mode import agent_role
 from ucagent.core.multi_agent.super_agent.contracts import load_settings
 from ucagent.core.multi_agent.global_agent.session_contracts import load_global_settings, SuperSpec
-from ucagent.interfaces.server.super_launcher import SubprocessSuperLauncher
+from ucagent.interfaces.server.api_master.server import MasterApiServer
+from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -64,10 +65,19 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     assert prepared.output == "mission" and "mcp" not in plan.services
     child = tmp_path / "child"
     child.mkdir()
-    launcher = SubprocessSuperLauncher(settings, tmp_path, tmp_path, config_file=str(tmp_path / "launch.yaml"))
-    spec = SuperSpec(plugin_selector=str(ROOT / "ucagent/applications/UnitTest"), agent_id="super-one", workflow_ref=prepared.initial_workflow,
-                     dut_name="Adder", instruction=launch.initial_instruction)
-    argv = launcher.build_command(spec, child, tmp_path / "result.json", spec.instruction)
+    server = MasterApiServer(workspace=str(tmp_path), cfg=prepared.cfg)
+    ws = server._create_workspace()
+    server._workspaces[ws["workspace_id"]]["picker_workspace"] = str(child)
+    profile = settings.launch_profiles["standard"]
+    req = {"role": "super", "task_id": ws["task_id"], "workspace_id": ws["workspace_id"], "client_id": "test-client",
+           "profile": profile.model_dump(), "workflow": prepared.initial_workflow,
+           "plugin": [str(ROOT / "ucagent/applications/UnitTest")], "dut_name": "Adder",
+           "config": str(tmp_path / "launch.yaml"), "instruction": launch.initial_instruction}
+    req = server._managed_launch_request(req)
+    argv, _ = server._build_ucagent_command(req, {"workspace_dir": str(child), "dut_name": "Adder"},
+                                          {"host": "127.0.0.1", "port": 8765, "password": "test-cmd"})
+    assert "--no-history" not in argv
+    server.stop()
     assert "--internal-super" in argv and "--agent-mode" not in argv
     assert argv.count("--plugin") == 1
     assert argv[argv.index("--plugin") + 1] == str(ROOT / "ucagent/applications/UnitTest")
@@ -104,7 +114,7 @@ def test_explicit_profile_backend_and_worker_limit(tmp_path, flags, configured, 
     (["--agent-mode", "multi", "--workflow", "unittest:unittest"], "DUT name"),
     (["DUT", "--agent-mode", "single", "--max-subagents", "2"], "delegated execution"),
     (["--agent-mode", "multi", "--max-subagents", "129"], "0..128"),
-    (["DUT", "--internal-super"], "agent_run.id"),
+    (["DUT", "--internal-super"], "agent_run.task_id"),
     (["--agent-mode", "multi", "--as-master"], "Master"),
 ])
 def test_invalid_launch_fails_before_execution(tmp_path, flags, error):
@@ -198,20 +208,19 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_subag
         command.extend(["--max-subagents", "0", "--override", "backend.fixture_multi.args.extra_args=--solo-fixture"])
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
-    sessions = list((workspace / ".ucagent/global/sessions").glob("*/session.json"))
-    assert len(sessions) == 1
-    state = json.loads(sessions[0].read_text())
-    assert state["closed"] and len(state["agents"]) == 1
-    run = next(iter(state["agents"].values()))
-    assert run["role"] == "super" and run["status"] == "succeeded" and run["workflow_ref"] == "multi-evidence:verify"
-    child = Path(run["workspace"])
+    session = workspace / ".ucagent/master_db/global_sessions/default/session.json"
+    state = json.loads(session.read_text())
+    assert len(state["tasks"]) == 1
+    rows = json.loads((workspace / ".ucagent/master_db/tasks.json").read_text())["tasks"]
+    run = next(iter(rows.values()))
+    assert run["role"] == "super" and run["task_outcome"] == "succeeded" and run["workflow"] == "multi-evidence:verify"
+    child = Path(run["workspace_dir"]) / "workspace"
     assert (child / "out/result.txt").read_text() == "evidence"
     assert len(list(child.glob(".ucagent/multi_agent/**/invocations.jsonl"))) == (2 if max_subagents else 1)
-    assert not (child / ".ucagent/global").exists()
-    global_turns = [json.loads(line) for f in workspace.glob(".ucagent/global/sessions/*/global/.ucagent/multi_agent/*/global/invocations.jsonl") for line in f.read_text().splitlines()]
-    assert len(global_turns) == (1 if direct else 2)
-    inbox = json.loads(sessions[0].with_name("inbox.json").read_text())
-    assert all(item["state"] == "delivered" for item in inbox)
+    accepted = workspace / ".ucagent/master_db/task_history" / run["task_id"] / run["client_id"] / "accepted"
+    assert (accepted / "out/result.txt").read_text() == "evidence"
+    inbox = json.loads(session.with_name("inbox.json").read_text())
+    assert inbox and all(item["state"] == "delivered" for item in inbox)
 
 
 def test_global_without_positionals_separates_project_and_session(tmp_path, monkeypatch):
@@ -223,7 +232,7 @@ def test_global_without_positionals_separates_project_and_session(tmp_path, monk
     request = LaunchRequest(**parse_launch_options(get_args(["--agent-mode", "multi"])))
     prepared, plan, options = prepare_launch(request)
     assert prepared.project_root == str(tmp_path)
-    assert Path(prepared.workspace).parent.parent == tmp_path / ".ucagent/global/sessions"
+    assert Path(prepared.workspace).parent.parent == tmp_path / ".ucagent/master_db/global_sessions"
     assert Path(prepared.workspace).name == "global" and prepared.workspace != prepared.project_root
     assert options["workspace"] == prepared.workspace
     assert prepared.cfg.get_value("global_agent.max_parallel_supers") == 3
@@ -282,22 +291,22 @@ def test_real_process_session_switches_workflow_and_dut(process_fixture):
         "--loop-msg", "Verify DUT, review the same DUT, then verify ALU", "--exit-on-completion", "--no-history"]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=100)
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
-    session = next(workspace.glob(".ucagent/global/sessions/*/session.json"))
+    session = workspace / ".ucagent/master_db/global_sessions/default/session.json"
     state = json.loads(session.read_text())
-    agents = list(state["agents"].values())
-    assert [(row["dut_name"], row["workflow_ref"].split(":")[1]) for row in agents] == [
+    agents = list(json.loads((workspace / ".ucagent/master_db/tasks.json").read_text())["tasks"].values())
+    assert [(row["dut_name"], row["workflow"].split(":")[1]) for row in agents] == [
         ("DUT", "verify"), ("DUT", "review"), ("ALU", "verify")]
-    assert all(row["status"] == "succeeded" for row in agents)
+    assert all(row["task_outcome"] == "succeeded" for row in agents)
     assert agents[0]["source_workspace"] == agents[1]["source_workspace"]
     assert agents[2]["source_workspace"] == str(other)
-    assert len({row["workspace"] for row in agents}) == 3
-    assert state["closed"]
+    assert len({row["workspace_dir"] for row in agents}) == 3
+    assert state["session_id"] == "default"
 
 
 def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
     """Real MCP/Sub failure, live Super transport, preflight and final accepted receipt."""
     import time
-    from ucagent.interfaces.server.agent_session import RemoteAgentView
+    from ucagent.interfaces.terminal.tui.agent_view import DiskRunProvider, SuperAgentView
     workspace, plugin, config = process_fixture
     cfg = yaml.safe_load(config.read_text())
     cfg["backend"]["fixture_multi"]["args"]["argv"].append("--pause-fixture")
@@ -305,23 +314,27 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
                "--plugin", str(plugin), "--workflow", "multi-evidence:verify", "--config", str(config),
                "--exit-on-completion", "--no-history"]
-    log = workspace / "process-test.log"
+    log = workspace.parent / "process-test.log"
     with log.open("w") as output:
         process = subprocess.Popen(command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 50
             run = None
             while time.monotonic() < deadline:
-                sessions = list(workspace.glob(".ucagent/global/sessions/*/session.json"))
+                sessions = list(workspace.glob(".ucagent/master_db/global_sessions/default/session.json"))
                 if sessions:
-                    rows = json.loads(sessions[0].read_text())["agents"]
-                    run = next(iter(rows.values()), None)
-                    if run and run["status"] == "waiting_input":
+                    client = MasterTaskClient.discover(workspace)
+                    rows = client.tasks() if client else []
+                    run = next(iter(rows), None)
+                    if run and run.get("cmd_api", {}).get("status") == "running":
+                        run.update(client.cmd(run["task_id"], "runtime/status")["data"])
+                        run["status"] = "waiting_input" if run.get("execution") == "waiting_human" else "running"
+                    if run and run.get("status") == "waiting_input":
                         break
                 assert process.poll() is None, log.read_text()[-10000:]
                 time.sleep(.05)
-            assert run and run["status"] == "waiting_input", log.read_text()[-10000:]
-            view = RemoteAgentView(Path(run["result_path"]).parent, timeout=5)
+            assert run and run.get("status") == "waiting_input", log.read_text()[-10000:]
+            view = SuperAgentView(DiskRunProvider(sessions[0].parent), run["task_id"])
             snapshot = view.snapshot()
             issue = snapshot["recovery"]["issue"]
             assert issue["kind"] == "environment"
@@ -329,14 +342,189 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
             with pytest.raises(ValueError, match="Prerequisites"):
                 view.recover({"issue_id": issue["id"]})
             assert process.poll() is None
-            (Path(run["workspace"]) / "operator-ready.txt").write_text("Input supplied")
+            (Path(run["workspace_dir"]) / "workspace" / "operator-ready.txt").write_text("Input supplied")
             view.recover({"issue_id": issue["id"]})
             assert process.wait(timeout=50) == 0, log.read_text()[-10000:]
             state = json.loads(sessions[0].read_text())
-            finished = next(iter(state["agents"].values()))
-            assert finished["status"] == "succeeded" and finished["pid"] == pid
-            assert finished["attempt"] == 1
+            finished = next(iter(json.loads((workspace / ".ucagent/master_db/tasks.json").read_text())["tasks"].values()))
+            assert finished["task_outcome"] == "succeeded" and finished["pid"] == pid
+            assert finished["client_id"] == run["client_id"]
         finally:
             if process.poll() is None:
                 process.terminate()
                 process.wait(timeout=15)
+
+
+def test_real_reopen_default_reuses_accepted_task(process_fixture):
+    """A second Global process reopens default and delivers existing evidence without rerunning it."""
+    workspace, plugin, config = process_fixture
+    command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
+               "--workflow", "multi-evidence:verify", "--plugin", str(plugin), "--config", str(config),
+               "--exit-on-completion"]
+    first = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert first.returncode == 0, first.stdout[-4000:] + first.stderr[-2000:]
+    task_path = workspace / ".ucagent/master_db/tasks.json"
+    original = json.loads(task_path.read_text())["tasks"]
+    original_client = next(iter(original.values()))["client_id"]
+    second = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=40)
+    assert second.returncode == 0, second.stdout[-4000:] + second.stderr[-2000:]
+    reopened = json.loads(task_path.read_text())["tasks"]
+    assert list(reopened) == ["task-000001"]
+    assert reopened["task-000001"]["client_id"] == original_client
+    assert reopened["task-000001"]["evidence_status"] == "accepted"
+
+
+def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(process_fixture):
+    """Stop and reopen Global/Super, then finish only the remaining stage in the same workspace."""
+    import time
+    workspace, plugin, config = process_fixture
+    package = next((plugin / "src").iterdir())
+    module = package / "__init__.py"
+    text = module.read_text().replace("def __init__(self, cfg):", 'def __init__(self, cfg, target="out/result.txt"):')
+    text = text.replace("self.cfg = cfg", "self.cfg = cfg\n        self.target = target")
+    text = text.replace('Path(self.workspace) / "out/result.txt"', 'Path(self.workspace) / self.target')
+    text = text.replace('outputs={"out/result.txt": "Checked evidence"}',
+                        'outputs={"out/result.txt": "First evidence", "out/final.txt": "Final evidence"}')
+    module.write_text(text)
+    workflow = package / "workflow.yaml"
+    data = yaml.safe_load(workflow.read_text())
+    data["stage"].append({"name": "final", "desc": "Produce final evidence", "task": ["Write out/final.txt and submit checked evidence"],
+        "output_files": ["out/final.txt"], "checker": [{"name": "final", "clss": "EvidenceChecker",
+        "args": {"target": "out/final.txt"}}]})
+    workflow.write_text(yaml.safe_dump(data))
+    cfg = yaml.safe_load(config.read_text())
+    cfg["backend"]["fixture_multi"]["args"]["argv"].append("--restart-fixture")
+    config.write_text(yaml.safe_dump(cfg))
+    command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
+        "--workflow", "multi-evidence:verify", "--plugin", str(plugin), "--config", str(config), "--exit-on-completion"]
+    previous, timestamp, accepted_file = None, None, None
+    for invocation in range(2):
+        log = workspace.parent / f"restart-{invocation}.log"
+        with log.open("w") as output:
+            process = subprocess.Popen(command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
+            try:
+                deadline = time.monotonic() + 60
+                while True:
+                    assert process.poll() is None, log.read_text()[-10000:]
+                    assert time.monotonic() < deadline, log.read_text()[-10000:]
+                    client = MasterTaskClient.discover(workspace)
+                    rows = client.tasks() if client else []
+                    row = rows[0] if rows else {}
+                    if (row.get("cmd_api", {}).get("status") == "running" and
+                            (previous is None or row.get("client_id") != previous["client_id"])):
+                        state = client.cmd(row["task_id"], "runtime/status")["data"]
+                        issue = state.get("recovery", {}).get("issue")
+                        if issue and state["execution"] == "waiting_human":
+                            break
+                    time.sleep(.05)
+                assert state["stage_index"] == 1
+                if invocation == 0:
+                    previous = row
+                    previous["issue_id"] = issue["id"]
+                    accepted_file = Path(row["workspace_dir"]) / "workspace/out/result.txt"
+                    timestamp = accepted_file.stat().st_mtime_ns
+                    process.terminate()
+                    process.wait(timeout=20)
+                else:
+                    assert row["task_id"] == previous["task_id"] and row["workspace_id"] == previous["workspace_id"]
+                    assert row["workspace_dir"] == previous["workspace_dir"]
+                    assert issue["id"] == previous["issue_id"]
+                    assert accepted_file.stat().st_mtime_ns == timestamp
+                    ready = accepted_file.parent.parent / "operator-ready.txt"
+                    ready.write_text("provided")
+                    client.command(row["task_id"], "workflow_recover " + __import__("shlex").quote(json.dumps({"issue_id": issue["id"]})))
+                    assert process.wait(timeout=60) == 0, log.read_text()[-10000:]
+                    tasks = json.loads((workspace / ".ucagent/master_db/tasks.json").read_text())["tasks"]
+                    assert len(tasks) == 1 and tasks[row["task_id"]]["evidence_status"] == "accepted"
+                    assert accepted_file.stat().st_mtime_ns == timestamp
+                    assert (accepted_file.parent / "final.txt").read_text() == "evidence"
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=20)
+
+
+def test_real_global_reuses_running_web_master(process_fixture):
+    """Global uses the existing manager's allocator and leaves its service running on exit."""
+    from ucagent.util.config import get_config
+    workspace, plugin, config = process_fixture
+    server = MasterApiServer(workspace=str(workspace), cfg=get_config(str(config), workspace=str(workspace)),
+                             host="127.0.0.1", port=0, sock="", password="shared-test", access_key="shared-report")
+    assert server.start()[0]
+    try:
+        client = MasterTaskClient.discover(workspace)
+        original_url = client.url
+        command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
+            "--workflow", "multi-evidence:verify", "--plugin", str(plugin), "--config", str(config), "--exit-on-completion"]
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
+        assert result.returncode == 0, result.stdout[-8000:] + result.stderr[-2000:]
+        assert server.is_ready and MasterTaskClient.discover(workspace).url == original_url
+        task = client.tasks()[0]
+        assert task["task_id"] == "task-000001" and task["evidence_status"] == "accepted"
+        old_client = task["client_id"]
+        old_artifact = workspace / ".ucagent/master_db/task_history" / task["task_id"] / old_client / "accepted/out/result.txt"
+        reopened = client.request("POST", "/api/relaunch", body={"task_id": task["task_id"],
+            "expected_client_id": old_client, "submission_key": "additional-verification", "request_id": "additional-verification",
+            "instruction": "Recheck the accepted evidence", "force_stage_index": 0})["task"]
+        assert reopened["workspace_id"] == task["workspace_id"] and reopened["client_id"] != old_client
+        import time
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline:
+            final = client.task(task["task_id"])
+            if final.get("evidence_status") in {"accepted", "rejected", "missing"}:
+                break
+            time.sleep(.1)
+        assert final["evidence_status"] == "accepted", final
+        assert old_artifact.read_text() == "evidence"
+        assert len(client.request("GET", f"/api/task/{task['task_id']}/history")["history"]) == 2
+    finally:
+        for task in list(server._tasks.values()):
+            if task.get("process_status") not in {"stopped", "failed"}:
+                server._terminate_task(task)
+        server.stop()
+
+
+def test_real_concurrent_supers_use_distinct_ports_and_output_workspaces(process_fixture, monkeypatch):
+    """Two delayed real processes must both bind, verify and publish accepted evidence."""
+    import time
+    from ucagent.util.config import get_config
+    workspace, plugin, config = process_fixture
+    server = MasterApiServer(workspace=str(workspace), cfg=get_config(str(config), workspace=str(workspace)),
+                             host="127.0.0.1", port=0, sock="", password="parallel-test", access_key="parallel-report")
+    original = server._start_task_process
+    def delayed_start(task, env):
+        """Hold both processes before socket binding to reproduce the allocation race."""
+        task["resolved_command"] = [sys.executable, "-c",
+            "import os,sys,time; time.sleep(2); os.execvp(sys.argv[1], sys.argv[1:])", *task["resolved_command"]]
+        return original(task, env)
+    monkeypatch.setattr(server, "_start_task_process", delayed_start)
+    assert server.start()[0]
+    try:
+        client = MasterTaskClient.discover(workspace)
+        request = {"workflow": "multi-evidence:verify", "plugin": [str(plugin)], "config": str(config),
+            "source_workspace": str(workspace), "dut_name": "DUT", "instruction": "Verify evidence",
+            "role": "super", "profile": {"backend": "fixture_multi", "max_subagents": 0,
+                "override": {"backend.fixture_multi.args.extra_args": "--solo-fixture"}},
+            "owner_session_id": str(workspace / "output/default"), "base_root": str(workspace / "output"),
+            "execution_policy": {"max_parallel_supers": 2, "max_runs_per_request": 3},
+            "use_zip_workspace": False}
+        for i in range(2):
+            client.request("POST", "/api/tasks", body={**request, "submission_key": f"parallel-{i}", "request_id": f"request-{i}"})
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            tasks = client.tasks()
+            if all(task.get("evidence_status") in {"accepted", "rejected", "missing"} for task in tasks):
+                break
+            time.sleep(.1)
+        assert len(tasks) == 2
+        assert all(task.get("evidence_status") == "accepted" for task in tasks), [
+            {key: task.get(key) for key in ("task_id", "process_status", "error", "exit_code")} for task in tasks]
+        assert len({task["cmd_api"]["port"] for task in tasks}) == 2
+        for task in tasks:
+            assert Path(task["workspace_dir"]) == workspace / "output" / task["task_id"]
+            assert (Path(task["workspace_dir"]) / "workspace/out/result.txt").read_text() == "evidence"
+    finally:
+        for task in list(server._tasks.values()):
+            if task.get("process_status") not in {"stopped", "failed"}:
+                server._terminate_task(task)
+        server.stop()

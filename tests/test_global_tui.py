@@ -3,7 +3,7 @@ import asyncio
 import json
 from pathlib import Path
 import pytest
-from textual.widgets import Input, Tree, Static
+from textual.widgets import Input, Tree, Static, RichLog
 from ucagent.interfaces.terminal.tui.global_app import GlobalApp, AttachApp, AgentScreen
 from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentView
 from ucagent.interfaces.terminal.tui.widgets.messages_panel import MessagesPanel
@@ -11,14 +11,15 @@ from ucagent.interfaces.terminal.presentation import format_result, format_opera
 from ucagent.runtime.session import RuntimeSession
 from ucagent.runtime.agent_events import GlobalInbox, atomic_json
 from test_runtime_host import make_host
-from test_global_agent import runtime, start, prepare
+from test_global_agent import runtime, start
 
 @pytest.fixture
 def global_session(runtime, tmp_path):
     host, _ = make_host(tmp_path / "global-host", mode="console")
     host.agent_sessions = runtime
     runtime.host = host
-    runtime.inbox = GlobalInbox(host, runtime.root, runtime.events)
+    runtime.events = host.events
+    runtime.inbox = GlobalInbox(host, runtime.root)
     seen = []
     host.agent.one_loop = lambda text=None: seen.append(text)
     frontend = RuntimeSession(host, result_formatter=format_result, operation_formatter=format_operation)
@@ -27,6 +28,9 @@ def global_session(runtime, tmp_path):
     host.request_shutdown(); host.wait(3)
 
 def panel_text(panel):
+    """Read rendered Messages or original Console lines without changing either renderer."""
+    if isinstance(panel, RichLog):
+        return "".join(row.text + "\n" for row in panel.lines)
     state = panel.export_state()
     return "\n".join(row.plain for row in state.render_history) + state.current_line_buffer
 
@@ -47,17 +51,19 @@ async def test_global_displays_backend_failure_and_accepts_next_message(global_s
         field = app.query_one("#global-input", Input)
         field.value = "hello"
         await pilot.press("enter")
-        prepare(runtime)
+        runtime.tick()
         deadline = asyncio.get_running_loop().time() + 3
-        while message not in panel_text(app.query_one("#global-conversation", MessagesPanel)):
+        while message not in str(app.query_one("#global-attention", Static).render()):
             assert asyncio.get_running_loop().time() < deadline
             await asyncio.to_thread(runtime.tick)
             await pilot.pause(.02)
         assert runtime.inbox.failed()
+        assert message not in panel_text(app.query_one("#global-conversation", MessagesPanel))
+        assert "global_message" not in panel_text(app.query_one("#global-conversation", MessagesPanel))
         frontend.host.agent.one_loop = lambda text=None: seen.append(text)
         field.value = "try again"
         await pilot.press("enter")
-        prepare(runtime)
+        runtime.tick()
         deadline = asyncio.get_running_loop().time() + 3
         while runtime.inbox.pending():
             assert asyncio.get_running_loop().time() < deadline
@@ -65,10 +71,10 @@ async def test_global_displays_backend_failure_and_accepts_next_message(global_s
             await pilot.pause(.02)
         await app.refresh_global()
         text = panel_text(app.query_one("#global-conversation", MessagesPanel))
-        assert seen == ["try again"]
-        assert text.count(message) == 1
-        assert "[global] failed" in text
-        assert "[global] delivered" not in text
+        assert len(seen) == 1 and seen[0].endswith("try again")
+        assert message not in text and "global_message" not in text
+        assert message not in str(app.query_one("#global-attention", Static).render())
+        assert any(message in row["text"] for row in runtime.events.read("activity", after=0)["data"])
 
 
 async def wait_for_agent_messages(pilot, agent_id, expected):
@@ -78,7 +84,7 @@ async def wait_for_agent_messages(pilot, agent_id, expected):
     while asyncio.get_running_loop().time() < deadline:
         await pilot.pause(.02)
         page = pilot.app.screen
-        if not isinstance(page, AgentScreen) or page.view.agent_id != agent_id:
+        if not isinstance(page, AgentScreen) or (getattr(page.view, "worker_id", None) or page.view.task_id) != agent_id:
             continue
         panels = list(page.query(MessagesPanel))
         if panels:
@@ -89,10 +95,9 @@ async def wait_for_agent_messages(pilot, agent_id, expected):
 
 
 def saved_output(runtime, agent_id):
-    run = runtime.runs[agent_id]
-    root = Path(run["result_path"]).parent
-    child = agent_id + "/attempt-1/plan/task"
-    run["children"] = [{"agent_id": child, "parent_id": agent_id, "role": "sub", "task_id": "plan/task", "status": "running", "instruction": "Produce the verified task artifact"}]
+    run = runtime.client.rows[agent_id]
+    child = "plan/task"
+    run["children"] = [{"worker_id": child, "parent_id": agent_id, "role": "sub", "task_id": agent_id, "status": "running", "instruction": "Produce the verified task artifact"}]
     run["stages"] = [{"name": "prepare", "completed": False}]
     run["mission"] = {"mission_name": "Full workflow", "current_index": 0, "stages": [
         {"index": 0, "name": "prepare", "title": "prepare", "is_current": True},
@@ -105,15 +110,34 @@ def saved_output(runtime, agent_id):
         statistics={"LLM": "sub-model", "Tool Calls": 3},
         tools=[{"name": "ReadTextFile", "call_count": 3, "is_hot": False}],
         changed_files=[{"path": "out/sub.txt"}], backend="codex")
-    atomic_json(root / "view_snapshot.json", run)
-    (root / "view").mkdir(exist_ok=True)
-    rows = [dict(seq=1, agent_id=agent_id, kind="message", payload={"text": "SUPER DETAILS\n"}),
-            dict(seq=2, agent_id=child, kind="message", payload={"text": "SUB DETAILS\n"}),
-            dict(seq=3, agent_id=agent_id, kind="console", payload={"text": "\x1b[32mSERVICE READY\x1b[0m\n"}),
-            dict(seq=4, agent_id=child, kind="console", payload={"text": "SUB EXECUTION LOG\n", "worker_attempt": 1}),
-            dict(seq=5, agent_id=child, kind="tool_detail", payload={"text": "Tool Result: ReadTextFile\nFILE BODY\n", "worker_attempt": 1}),
-            dict(seq=6, agent_id=agent_id + "/attempt-1/plan/sibling", kind="console", payload={"text": "SIBLING LOG\n", "worker_attempt": 1})]
-    (root / "view/events.jsonl").write_text("\n".join(json.dumps(x) for x in rows)+"\n")
+    run.update(process_status="running", workflow="p:produce")
+    rows = [dict(id=1, task_id=agent_id, kind="message", view="activity", text="SUPER DETAILS\n"),
+            dict(id=2, task_id=agent_id, worker_id=child, kind="message", view="activity", text="SUB DETAILS\n"),
+            dict(id=3, task_id=agent_id, kind="log", view="system", text="SERVICE READY\n"),
+            dict(id=4, task_id=agent_id, worker_id=child, kind="log", view="system", text="SUB EXECUTION LOG\n", worker_attempt=1),
+            dict(id=5, task_id=agent_id, worker_id=child, kind="tool_detail", view="activity", text="Tool Result: ReadTextFile\nFILE BODY\n", worker_attempt=1),
+            dict(id=6, task_id=agent_id, worker_id="plan/sibling", kind="log", view="system", text="SIBLING LOG\n", worker_attempt=1),
+            dict(id=7, task_id=agent_id, kind="output", view="raw", text="RAW MODEL OUTPUT\n"),
+            dict(id=8, task_id=agent_id, worker_id=child, kind="output", view="raw", text="SUB RAW OUTPUT\n", worker_attempt=1),
+             dict(id=9, task_id=agent_id, kind="attention", view="activity", text="REVIEW REQUIRED\n"),
+             dict(id=10, task_id=agent_id, kind="result", view="activity", text="CHECK COMPLETE\n"),
+             dict(id=11, task_id=agent_id, worker_id=child, kind="call", view="activity", text="SUB TOOL STARTED\n", worker_attempt=1)]
+    for row in rows:
+        if row["view"] == "activity":
+            row["source"] = "tool" if row["kind"] in {"tool_detail", "call", "result"} else "model"
+        elif row["view"] == "system":
+            row.update(source="runtime", level="INFO")
+        if row.get("worker_id"):
+            row.setdefault("worker_attempt", 1)
+    previous = runtime.client.request
+    def request(method, path, *, body=None, params=None):
+        """Serve immutable standard events while preserving the client's submission contract."""
+        if path.endswith("/events"):
+            views = {"activity", "system"} if params.get("view", "combined") == "combined" else {params["view"]}
+            selected = [row for row in rows if row["view"] in views and row["id"] > params["after"]]
+            return {"data": selected, "cursor": selected[-1]["id"] if selected else params["after"], "gap": False}
+        return previous(method, path, body=body, params=params)
+    runtime.client.request = request
     return child
 
 @pytest.mark.asyncio
@@ -122,14 +146,14 @@ async def test_global_is_idle_and_accepts_natural_language(global_session):
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
         await pilot.pause(.25)
-        assert seen == [] and runtime.runs == {}
+        assert seen == [] and runtime.client.rows == {}
         assert frontend.host.agent.suppress_tool_result_messages is True
         field = app.query_one("#global-input", Input)
         field.value = "Use the producer workflow"
         await pilot.press("enter")
-        prepare(runtime)
+        runtime.tick()
         await pilot.pause(.15)
-        assert seen == ["Use the producer workflow"]
+        assert len(seen) == 1 and seen[0].endswith("Current request:\nUse the producer workflow")
         assert panel_text(app.query_one("#global-conversation", MessagesPanel)).count("Use the producer workflow") == 1
         assert frontend.host.snapshot()["instance"] == "ready"
     assert frontend.host.snapshot()["instance"] == "ready"
@@ -139,11 +163,11 @@ async def test_global_is_idle_and_accepts_natural_language(global_session):
 @pytest.mark.asyncio
 async def test_independent_super_sub_pages_and_draft(global_session):
     frontend, runtime, _ = global_session
-    a = start(runtime, "a"); b = start(runtime, "b")
-    prepare(runtime)
+    a = start(runtime, request_id="a")["task_id"]; b = start(runtime, independent=True, request_id="b")["task_id"]
+    runtime.tick()
     child = saved_output(runtime, a); saved_output(runtime, b)
-    runtime.events.append("global", "message", text="GLOBAL CHAT\n")
-    runtime.events.append(a, "message", text="CHILD NOISE\n")
+    runtime.events.append("GLOBAL CHAT\n", source="model", kind="message")
+    runtime.events.append("CHILD NOISE\n", source="agent", kind="message", scope="task")
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
         await pilot.pause(.3)
@@ -152,7 +176,7 @@ async def test_independent_super_sub_pages_and_draft(global_session):
         node = app.query_one("#agent-tree", Tree).root.children[0]
         assert "running" in node.label.plain and "produce" in node.label.plain
         assert "\n" not in node.label.plain
-        assert node.children[0].label.plain == "running · task"
+        assert node.children[0].label.plain == f"running · {child}"
         app.open_agent(a)
         await wait_for_agent_messages(pilot, a, "SUPER DETAILS")
         assert isinstance(app.screen, AgentScreen)
@@ -169,22 +193,22 @@ async def test_independent_super_sub_pages_and_draft(global_session):
         app.open_agent(a)
         await wait_for_agent_messages(pilot, a, "SUPER DETAILS")
         assert app.screen.query_one("#console-input", Input).value == "saved draft"
-        app.open_view(SubAgentView(SuperAgentView(runtime.agent_status, a), child))
+        app.open_view(SubAgentView(SuperAgentView(runtime, a), child))
         await wait_for_agent_messages(pilot, child, "SUB DETAILS")
         text = panel_text(app.screen.query_one("#messages-panel", MessagesPanel))
         assert "SUB DETAILS" in text and "SUPER DETAILS" not in text
         assert "Produce the verified task artifact" not in str(app.screen.query_one("#task-detail", Static).render())
-        assert len(runtime.launcher.starts) == 2
+        assert len(runtime.client.rows) == 2
 
 @pytest.mark.asyncio
 async def test_attach_only_opens_an_existing_view(global_session):
     _, runtime, _ = global_session
-    agent_id = start(runtime); prepare(runtime); saved_output(runtime, agent_id)
-    app = AttachApp(SuperAgentView(runtime.agent_status, agent_id))
+    agent_id = start(runtime)["task_id"]; runtime.tick(); saved_output(runtime, agent_id)
+    app = AttachApp(SuperAgentView(runtime, agent_id))
     async with app.run_test(size=(100, 30)) as pilot:
         await pilot.pause(.3)
         assert "SUPER DETAILS" in panel_text(app.screen.query_one("#messages-panel", MessagesPanel))
-        assert len(runtime.launcher.starts) == 1
+        assert len(runtime.client.rows) == 1
         await pilot.press("escape")
     assert runtime.agent_status(agent_id)["status"] == "running"
 
@@ -193,16 +217,16 @@ async def test_attach_only_opens_an_existing_view(global_session):
 async def test_interrupt_targets_the_visible_agent(global_session):
     """Ctrl-C from a Super page never interrupts Global's separate conversation."""
     frontend, runtime, _ = global_session
-    agent_id = start(runtime); prepare(runtime); saved_output(runtime, agent_id)
+    agent_id = start(runtime)["task_id"]; runtime.tick(); saved_output(runtime, agent_id)
     calls = []
     class View(SuperAgentView):
         def cancel_operation(self):
-            calls.append(self.agent_id)
+            calls.append(self.task_id)
             return {"state": "paused"}
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
         await pilot.pause(.2)
-        app.open_view(View(runtime.agent_status, agent_id))
+        app.open_view(View(runtime, agent_id))
         await pilot.pause(.2)
         await pilot.press("ctrl+c")
         await pilot.pause(.2)
@@ -257,10 +281,12 @@ async def test_execution_layout_splitters_and_global_remain_independent(global_s
     """Both execution pages retain the established layout, with page-local resizing."""
     from ucagent.interfaces.terminal.tui.widgets import TaskPanel, ConsoleWidget, StatusBar
     frontend, runtime, _ = global_session
-    agent_id = start(runtime); prepare(runtime); child = saved_output(runtime, agent_id)
+    agent_id = start(runtime)["task_id"]; runtime.tick(); child = saved_output(runtime, agent_id)
     app = GlobalApp(frontend)
     async with app.run_test(size=(160, 48)) as pilot:
         await pilot.pause(.3)
+        await pilot.press("ctrl+left", "ctrl+h")
+        assert app.query_one("#agent-tree", Tree).region.width == 42
         global_regions = {key: app.query_one(key).region for key in
                           ("#global-conversation", "#agent-tree", "#global-input")}
         app.open_agent(agent_id)
@@ -311,7 +337,7 @@ async def test_execution_history_completion_and_console_are_page_local(global_se
     """Commands target Super, Sub instructions route through it, and Global stays separate."""
     from ucagent.interfaces.terminal.tui.widgets import ConsoleWidget
     frontend, runtime, _ = global_session
-    agent_id = start(runtime); prepare(runtime); child = saved_output(runtime, agent_id)
+    agent_id = start(runtime)["task_id"]; runtime.tick(); child = saved_output(runtime, agent_id)
     calls = []
     class View(SuperAgentView):
         def snapshot(self):
@@ -323,7 +349,7 @@ async def test_execution_history_completion_and_console_are_page_local(global_se
     app = GlobalApp(frontend)
     async with app.run_test(size=(160, 48)) as pilot:
         await pilot.pause(.3)
-        app.open_view(View(runtime.agent_status, agent_id))
+        app.open_view(View(runtime, agent_id))
         await wait_for_agent_messages(pilot, agent_id, "SUPER DETAILS")
         parent = app.screen
         field = parent.query_one("#console-input", Input)
@@ -352,8 +378,8 @@ async def test_execution_history_completion_and_console_are_page_local(global_se
         assert calls[-1] == (f"Regarding Sub {child}: add boundary cases", False)
         assert sub.history == ["add boundary cases"]
         assert parent.history == ["status", "consider the timing constraint"]
-        assert "SERVICE READY" in "".join(x.payload for x in parent.query_one(ConsoleWidget).export_state().entries)
-        assert "SERVICE READY" not in "".join(x.payload for x in sub.query_one(ConsoleWidget).export_state().entries)
+        assert "SERVICE READY" in "".join(x.payload for x in parent.query_one(ConsoleWidget).export_state(view="system").entries)
+        assert "SERVICE READY" not in "".join(x.payload for x in sub.query_one(ConsoleWidget).export_state(view="system").entries)
         assert "consider the timing constraint" not in frontend.render_console_entries_since()
         await pilot.press("escape", "escape")
         assert not app.history
@@ -365,8 +391,8 @@ async def test_execution_help_and_theme_preserve_the_page_and_draft(global_sessi
     """The old help/theme controls remain usable on an attached Agent screen."""
     from ucagent.interfaces.terminal.tui.screens import ThemePickerScreen
     _, runtime, _ = global_session
-    agent_id = start(runtime); prepare(runtime); saved_output(runtime, agent_id)
-    app = AttachApp(SuperAgentView(runtime.agent_status, agent_id))
+    agent_id = start(runtime)["task_id"]; runtime.tick(); saved_output(runtime, agent_id)
+    app = AttachApp(SuperAgentView(runtime, agent_id))
     async with app.run_test(size=(160, 48)) as pilot:
         await pilot.pause(.3)
         page = app.screen
@@ -393,14 +419,14 @@ async def test_super_and_sub_missions_console_and_details_are_scoped(global_sess
     """Execution pages retain the familiar sections and route telemetry by owner."""
     from ucagent.interfaces.terminal.tui.widgets import ConsoleWidget
     frontend, runtime, _ = global_session
-    agent_id = start(runtime)
-    prepare(runtime)
+    agent_id = start(runtime)["task_id"]
+    runtime.tick()
     child = saved_output(runtime, agent_id)
     app = GlobalApp(frontend)
     def rendered(page, selector):
         return str(page.query_one(selector, Static).render())
     def console(page):
-        return "".join(row.payload for row in page.query_one(ConsoleWidget).export_state().entries)
+        return "".join(row.payload for row in page.query_one(ConsoleWidget).export_state(view="system").entries)
     async with app.run_test(size=(160, 48)) as pilot:
         await pilot.pause(.2)
         app.open_agent(agent_id)
@@ -412,7 +438,7 @@ async def test_super_and_sub_missions_console_and_details_are_scoped(global_sess
         assert "SubAgentTool(4)" in rendered(parent, "#tool-status")
         assert "super-model" in rendered(parent, "#status-summary")
         messages = panel_text(parent.query_one(MessagesPanel))
-        assert "SUPER DETAILS" in messages and "SUB DETAILS" in messages
+        assert "SUPER DETAILS" in messages and "SUB DETAILS" not in messages
         assert "FILE BODY" not in messages
         assert "SERVICE READY" in console(parent)
         assert "SUB EXECUTION LOG" not in console(parent) and "SIBLING LOG" not in console(parent)
@@ -435,32 +461,249 @@ async def test_super_and_sub_missions_console_and_details_are_scoped(global_sess
 def test_sub_retry_changes_stream_and_filters_previous_attempt():
     """Retrying a logical task starts a clean display and does not replay prior logs."""
     from types import SimpleNamespace
-    child = {"agent_id": "super/attempt-1/plan/task", "attempt": 1, "statistics": {"Tool Calls": 2}}
-    events = [{"agent_id": child["agent_id"], "payload": {"worker_attempt": i}, "kind": "console"} for i in (1, 2)]
-    parent = SimpleNamespace(agent_id="super", snapshot=lambda: {
-        "children": [child], "statistics": {"Tool Calls": 999}, "readonly": False, "stream_id": "super/attempt-1"},
-        events_since=lambda cursor: {"events": events, "cursor": 2})
-    view = SubAgentView(parent, child["agent_id"])
+    child = {"worker_id": "plan/task", "attempt": 1, "statistics": {"Tool Calls": 2}}
+    events = [{"worker_id": child["worker_id"], "worker_attempt": i, "kind": "console"} for i in (1, 2)]
+    parent = SimpleNamespace(task_id="super", snapshot=lambda: {
+        "children": [child], "statistics": {"Tool Calls": 999}, "readonly": False, "connected": True, "stream_id": "super/client-1"},
+        events_since=lambda cursor, **kwargs: {"data": events, "cursor": 2})
+    view = SubAgentView(parent, child["worker_id"])
     first = view.snapshot()
-    assert len(view.events_since()["events"]) == 1
+    assert len(view.events_since()["data"]) == 1
     child.update(attempt=2, statistics={"Tool Calls": 0})
     second = view.snapshot()
     assert first["stream_id"] != second["stream_id"]
     assert second["statistics"]["Tool Calls"] == 0
-    assert view.events_since()["events"] == [events[1]]
+    assert view.events_since()["data"] == [events[1]]
 
 
 @pytest.mark.asyncio
 async def test_global_shows_preparation_without_changing_execution_layout(global_session):
     """Display DUT/workflow/progress before a Super process exists."""
     frontend, runtime, _ = global_session
-    agent_id = start(runtime)
-    runtime.runs[agent_id].update(status="preparing", preparation_progress="Exporting simulator interface")
-    runtime.events.append(agent_id, "preparation", text="Exporting simulator interface")
+    agent_id = start(runtime)["task_id"]
+    runtime.client.rows[agent_id].update(process_status="preparing", preparation_progress="Exporting simulator interface")
+    runtime.events.append("Exporting simulator interface", source="global", kind="preparation")
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
         await pilot.pause(.25)
         node = app.query_one("#agent-tree", Tree).root.children[0]
         assert "preparing" in node.label.plain and "dut / produce" in node.label.plain
         assert node.children[0].label.plain == "Exporting simulator interface"
-        assert "Exporting simulator interface" in panel_text(app.query_one("#global-conversation", MessagesPanel))
+        assert "Exporting simulator interface" not in panel_text(app.query_one("#global-conversation", MessagesPanel))
+
+
+@pytest.mark.asyncio
+async def test_global_user_messages_end_before_streamed_reply(global_session):
+    """Complete input events delimit turns without splitting model chunks into lines."""
+    frontend, runtime, _ = global_session
+    runtime.events.append("old incomplete reply", kind="message")
+    runtime.inbox.submit("verify Adder")
+    runtime.events.append("[Global] checking ", kind="message")
+    runtime.events.append("Adder", kind="message")
+    runtime.events.append(" now\n", kind="message")
+    app = GlobalApp(frontend)
+    async with app.run_test(size=(120, 38)) as pilot:
+        await pilot.pause(.3)
+        text = panel_text(app.query_one("#global-conversation", MessagesPanel))
+        assert "old incomplete reply\n[You] verify Adder\n[Global] checking Adder now" in text
+
+
+@pytest.mark.asyncio
+async def test_console_categories_preserve_draft_scroll_and_clear(global_session):
+    """System and HTTP tabs retain independent scrolling without reintroducing raw output."""
+    from textual.widgets import Tabs
+    from ucagent.interfaces.terminal.tui.widgets.console import ConsoleWidget
+    _, runtime, _ = global_session
+    task = start(runtime)["task_id"]
+    saved_output(runtime, task)
+    app = AttachApp(SuperAgentView(runtime, task))
+    async with app.run_test(size=(140, 44)) as pilot:
+        await wait_for_agent_messages(pilot, task, "SUPER DETAILS")
+        page, console = app.screen, app.screen.query_one(ConsoleWidget)
+        field = page.query_one("#console-input", Input)
+        assert console.active_view == "system" and console.views == ("system", "http")
+        assert "SERVICE READY" in panel_text(console._output_log("system"))
+        assert "SUPER DETAILS" not in panel_text(console._output_log("system"))
+        field.value = "unfinished guidance"
+        console.append_output("".join(f"line {i}\n" for i in range(100)), view="system", sync_to_console=False)
+        await pilot.pause()
+        console.page_scroll(-50, auto_enter=True)
+        await pilot.pause()
+        position = console._get_scrollable().scroll_y
+        assert console._manual_scroll
+        await pilot.click("#view-http")
+        assert not console._manual_scroll
+        await pilot.click("#view-system")
+        await pilot.pause()
+        assert console._manual_scroll and console._get_scrollable().scroll_y == position
+        console.append_output("new system line\n", view="system", sync_to_console=False)
+        await pilot.pause()
+        assert console._get_scrollable().scroll_y == position
+        assert field.value == "unfinished guidance"
+        log = console._output_log()
+        console.action_exit_page_mode()
+        await pilot.pause()
+        assert not console._manual_scroll and log.auto_scroll
+        console.action_console_page_prev()
+        assert console._manual_scroll and not log.auto_scroll
+        from textual.events import MouseScrollUp
+        console.action_exit_page_mode()
+        await pilot.pause(0.2)
+        position = log.scroll_target_y
+        log.post_message(MouseScrollUp(log, 0, 0, 0, 0, 0, False, False, False))
+        await pilot.pause(0.2)
+        assert console._manual_scroll and not log.auto_scroll
+        assert log.scroll_target_y == position - 1
+        console.clear_output(sync_to_console=False)
+        await page.refresh_view()
+        assert panel_text(console._output_log("system")) == ""
+        console.show_view("http")
+        assert console.query_one(Tabs).active == "view-http"
+
+
+def test_super_live_events_keep_generation_per_view():
+    """Reading one live view cannot overwrite another view's restart cursor."""
+    from types import SimpleNamespace
+    calls = []
+    def cmd(task_id, endpoint, *, params):
+        """Return distinct generation markers to expose cross-view coupling."""
+        calls.append(dict(params))
+        return {"data": {"data": [], "cursor": params["after"], "generation": params["view"] + "-generation"}}
+    provider = SimpleNamespace(client=SimpleNamespace(cmd=cmd),
+        agent_status=lambda task: {"client_id": "client-1", "cmd_api": {"status": "running"}})
+    view = SuperAgentView(provider, "task-000001")
+    view.events_since(0, view="activity")
+    view.events_since(0, view="raw")
+    view.events_since(7, view="activity")
+    assert calls[-1] == {"view": "activity", "after": 7, "generation": "activity-generation"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sub", [False, True])
+async def test_messages_and_console_route_each_event_once(global_session, sub):
+    """Each Agent owns its transcript; diagnostics cannot contain its tools or model body."""
+    from ucagent.interfaces.terminal.tui.widgets import ConsoleWidget
+    _, runtime, _ = global_session
+    task = start(runtime)["task_id"]
+    child = saved_output(runtime, task)
+    parent = SuperAgentView(runtime, task)
+    app = AttachApp(SubAgentView(parent, child) if sub else parent)
+    async with app.run_test(size=(140, 44)) as pilot:
+        await wait_for_agent_messages(pilot, child if sub else task, "SUB DETAILS" if sub else "SUPER DETAILS")
+        page, console = app.screen, app.screen.query_one(ConsoleWidget)
+        messages = panel_text(page.query_one("#messages-panel", MessagesPanel))
+        logs = panel_text(console._output_log("system")) + panel_text(console._output_log("http"))
+        assert "SUB DETAILS" not in logs and "SUPER DETAILS" not in logs
+        assert "SUB TOOL STARTED" not in logs and "FILE BODY" not in logs
+        if sub:
+            assert messages.count("SUB DETAILS") == 1 and messages.count("FILE BODY") == 1
+            assert "SUB TOOL STARTED" in messages
+            assert "SUPER DETAILS" not in messages and "CHECK COMPLETE" not in messages
+            assert "REVIEW REQUIRED" not in messages + logs
+        else:
+            assert messages.count("SUPER DETAILS") == 1 and "SUB DETAILS" not in messages
+            assert "REVIEW REQUIRED" not in messages and "REVIEW REQUIRED" in logs
+            assert "CHECK COMPLETE" in messages and "FILE BODY" not in messages
+        await page.refresh_view()
+        assert panel_text(page.query_one("#messages-panel", MessagesPanel)) == messages
+        assert panel_text(console._output_log("system")) + panel_text(console._output_log("http")) == logs
+
+
+@pytest.mark.asyncio
+async def test_global_split_drag_keys_and_viewport_bounds(global_session):
+    """Global columns resize with mouse or keys and remain usable in a small viewport."""
+    frontend, runtime, _ = global_session
+    task_id = start(runtime)["task_id"]
+    runtime.tick()
+    saved_output(runtime, task_id)
+    worker_id = "stage-003-build-dut-sub-002"
+    runtime.client.rows[task_id]["children"][0]["worker_id"] = worker_id
+    app = GlobalApp(frontend)
+    async with app.run_test(size=(120, 38)) as pilot:
+        await app.refresh_global()
+        await pilot.pause()
+        tree = app.query_one("#agent-tree", Tree)
+        assert worker_id in tree.root.children[0].children[0].label.plain
+        messages = app.query_one("#global-conversation", MessagesPanel)
+        assert tree.region.width == 38
+        divider = app.query_one("#global-split").region
+        await pilot.mouse_down(offset=(divider.x, divider.y + 2))
+        await pilot.hover(offset=(divider.x - 8, divider.y + 2))
+        await pilot.mouse_up(offset=(divider.x - 8, divider.y + 2))
+        await pilot.pause()
+        assert tree.region.width == 46
+        await pilot.press("ctrl+right", "ctrl+l")
+        assert tree.region.width == 42
+        await pilot.press("ctrl+left", "ctrl+h")
+        assert tree.region.width == 46
+        app.tree_width = 10000
+        await pilot.pause()
+        assert messages.region.width >= 30 and tree.region.right <= 120
+        app.tree_width = -10000
+        await pilot.pause()
+        assert tree.region.width == 20
+        await pilot.resize_terminal(45, 24)
+        app.tree_width = 10000
+        await pilot.pause()
+        assert messages.region.width >= 20 and tree.region.width >= 20
+        assert tree.region.right <= 45
+        await pilot.resize_terminal(18, 20)
+        await pilot.pause()
+        assert messages.region.width > 0 and tree.region.width > 0
+        assert tree.region.right <= 18
+        await pilot.resize_terminal(120, 38)
+        app.query_one("#global-input", Input).value = "/help"
+        await pilot.press("enter")
+        assert "resize" in panel_text(messages)
+        width = tree.region.width
+        app.open_agent(task_id)
+        await wait_for_agent_messages(pilot, task_id, "SUPER DETAILS")
+        assert worker_id in app.screen.query_one("#sub-tree", Tree).root.children[0].label.plain
+        await pilot.press("escape")
+        assert tree.region.width == width
+
+
+@pytest.mark.asyncio
+async def test_global_messages_only_include_conversation_and_published_thinking(global_session):
+    """Filter by producer semantics, preserving model text that happens to mention log labels."""
+    from ucagent.util.log import info
+    from ucagent.util.output import output_context
+    frontend, runtime, _ = global_session
+    app = GlobalApp(frontend)
+    async with app.run_test(size=(120, 38)) as pilot:
+        app.global_timer.stop()
+        runtime.inbox.submit("Verify the module")
+        with output_context(source="tool"):
+            info("TOOL DIAGNOSTIC")
+        with output_context(source="backend", kind="log"):
+            info("BACKEND DIAGNOSTIC")
+        frontend.host.service_message("SERVICE DIAGNOSTIC")
+        with output_context(source="backend", kind="reasoning"):
+            frontend.host.message_echo("[Thinking] inspect the requirements", end="")
+        with output_context(source="backend", kind="message"):
+            frontend.host.message_echo("\n[Global] The literal [INFO] and global_message are in the design. ", end="")
+            frontend.host.message_echo("Checking now.")
+        runtime.events.append("TOOL RESULT", source="tool", kind="result")
+        runtime.events.append("global_message: succeeded", source="command", kind="result", level="INFO")
+        runtime.events.append("AUTOMATIC NOTICE", source="global", kind="turn_finished")
+        runtime.events.append("PREPARATION LOG", source="global", kind="preparation")
+        runtime.events.append("OTHER INSTANCE", source="model", kind="message", scope="process")
+        runtime.events.append("PRIVATE SYSTEM INPUT", source="model", kind="message", message_role="system")
+        runtime.events.append("CLI INPUT COPY", source="backend", kind="message", message_role="user")
+        await app.refresh_global()
+        await pilot.pause()
+        text = panel_text(app.query_one("#global-conversation", MessagesPanel))
+        assert "[You] Verify the module\n[Thinking] inspect the requirements" in text
+        assert "[Global] The literal [INFO] and global_message are in the design. Checking now." in text
+        for hidden in ("TOOL DIAGNOSTIC", "BACKEND DIAGNOSTIC", "SERVICE DIAGNOSTIC", "TOOL RESULT",
+                       "global_message: succeeded", "AUTOMATIC NOTICE", "PREPARATION LOG", "OTHER INSTANCE",
+                       "PRIVATE SYSTEM INPUT", "CLI INPUT COPY"):
+            assert hidden not in text
+        activity = "".join(row["text"] for row in runtime.events.read("activity", after=0)["data"])
+        assert "TOOL DIAGNOSTIC" not in activity and "global_message: succeeded" in activity
+        assert any("TOOL DIAGNOSTIC" in row["text"] for row in runtime.events.read("system")["data"])
+        system = "".join(row["text"] for row in runtime.events.read("system", after=0)["data"])
+        assert "SERVICE DIAGNOSTIC" in system
+        await app.refresh_global()
+        await pilot.pause()
+        assert panel_text(app.query_one("#global-conversation", MessagesPanel)) == text

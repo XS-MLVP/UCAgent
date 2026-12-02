@@ -9,7 +9,7 @@
 # 只启动 Global，进入窗口后输入任务
 ucagent --agent-mode multi --backend codex --config ./config.yaml
 
-# 命令行指定模块和工作流，启动 Global 后自动创建 Super
+# 命令行指定模块和工作流，启动 Global 后复用或创建 Super
 ucagent ./examples/Adder Adder --agent-mode multi --backend codex \
   --workflow unittest:unittest --max-subagents 2 --config ./config.yaml
 
@@ -17,13 +17,17 @@ ucagent ./examples/Adder Adder --agent-mode multi --backend codex \
 make test_multi_Adder MAX_SUBAGENTS=2
 
 # 通用交互入口；DUT 工作区按任务准备
-make multi MULTI_BACKEND=codex
-make multi_unit MULTI_WORKSPACE=examples/Adder MULTI_DUT=Adder MULTI_BACKEND=codex
+make multi MULTI_BACKEND=opencode \
+  MULTI_OVERRIDES="--override global_agent.root=output"
+make multi MULTI_WORKSPACE=examples/Adder MULTI_DUT=Adder \
+  MULTI_TASK_WORKFLOW=unittest:unittest MULTI_BACKEND=opencode
 ```
+
+其中 `global_agent.root=output` 将 Global 会话放在项目的 `output/default/`，新任务工作区放在 `output/task-000001/workspace/` 等目录。`global_agent.root` 相对项目目录解析；它与子工作流产物目录 `--output` 不同，详见 [Global Agent](13_global_agent.md)。
 
 无初始任务时只有 Global，默认进入 TUI，不调用模型、不创建 Super/Sub。`--human` 选择 Console。`--loop-msg "任务"` 提供一次初始自然语言输入；没有指定工作流的 `--loop` 提交一次验证当前 DUT 的请求。
 
-同时给出 DUT 和 `--workflow` 时，Global 自动按指定工作流创建任务，不再等待输入，也不让模型重新选择工作流。此时 `--loop-msg` 是该任务的补充要求。任务结束后默认继续接收指令；加 `--exit-on-completion` 则在子任务完成、结果验收及 Global 最终回复后退出，失败返回非零退出码。
+同时给出 DUT 和 `--workflow` 时，Global 自动按指定工作流复用或创建任务，不再等待输入，也不让模型重新选择工作流。此时 `--loop-msg` 是该任务的补充要求。任务结束后默认继续接收指令；加 `--exit-on-completion` 则在子任务完成、结果验收及 Global 最终回复后退出，失败返回非零退出码。
 
 `--plugin` 扩展 Global 的工作流目录，不在 Global 上激活业务工具、模板或阶段。启动时自动发现已安装插件、仓库插件和配置搜索路径内的插件；每个 Super 只加载所选工作流所属插件。`global_agent.allowed_workflows` 可进一步限制目录；显式任务不得超出限制。
 
@@ -33,7 +37,7 @@ Global 使用 `--backend`。启动 profile 可以设置 Super 的后端，每个
 
 CLI 模型执行使用经认证的会话 MCP 端点。`--mcp-server` 另外为独立启动的客户端开放工具服务。执行前须准备所选 CLI 的模型连接或登录配置。
 
-`test_multi_*` 直接提交指定工作流，使用配置中的后端，默认为 OpenCode。可通过 `BACKEND` 覆盖，并使用 `CFG / SIM / CWD / ARGS / MULTI_WORKFLOW` 调整启动。通用 `make multi` 及工作流专用目标使用 `MULTI_*` 变量，详见 `make multi_help`。`multi_unit` 等目标只指定首个任务，后续仍可切换工作流；只有显式设置 `MULTI_WORKFLOW` 或 `allowed_workflows` 才限制目录。工作流目录、profile、界面导航和产物管理见 [Global Agent](13_global_agent.md)。
+`test_multi_*` 直接提交指定工作流，使用配置中的后端，默认为 OpenCode。可通过 `BACKEND` 覆盖，并使用 `CFG / SIM / CWD / ARGS / MULTI_WORKFLOW` 调整启动。所有工作流统一通过 `make multi` 启动，使用 `MULTI_*` 变量，详见 `make multi_help`。`MULTI_DUT` 与 `MULTI_TASK_WORKFLOW` 指定首个任务，后续仍可切换工作流；在此入口中，`MULTI_WORKFLOW` 仅限制可选工作流目录，不指定初始任务。`MULTI_UI=--human` 选择 Console，`MULTI_OVERRIDES` 传递配置覆盖；可用 `make -n multi ...` 预览完整命令。工作流目录、profile、界面导航和产物管理见 [Global Agent](13_global_agent.md)。
 
 ## 架构与职责
 
@@ -41,7 +45,7 @@ CLI 模型执行使用经认证的会话 MCP 端点。`--mcp-server` 另外为�
 flowchart TB
     U[用户 · TUI / Console / CLI 任务] --> A[Global：自然语言与工作流编排]
     A -->|ListDUTs / ListWorkflows| D[DUT 来源与工作流目录]
-    A -->|StartSuper| P[异步准备独立工作区]
+    A -->|StartSuper| P[Master：查找、续跑或准备工作区]
     P --> S[Super AgentSession]
     S -->|经校验的工作流结果| A
     S -->|SubAgentTool：规划与选角色| Q[MultiAgentService：队列 · 依赖 · 并发 · 预算]
@@ -72,7 +76,7 @@ flowchart TB
 
 ## 配置与角色
 
-把以下配置写入 `--config` 指定的文件，Global 启动 Super 时会使用该文件。需要给某个 Super 单独指定文件时，可设置 `global_agent.launch_profiles.<name>.config_ref`，也可用 `global_agent.target_configs.<workflow_ref>` 为工作流指定优先级更高的文件。
+把以下配置写入 `--config` 指定的文件，Global 启动 Super 时会使用该文件。需要给某个 Super 单独指定文件时，可设置 `global_agent.launch_profiles.<name>.config`，也可用 `global_agent.target_configs.<workflow>` 为工作流指定优先级更高的文件。
 
 ```yaml
 backend: {key_name: opencode}       # Global，可用 --backend 覆盖
@@ -101,7 +105,7 @@ multi_agent:
     tool_error_streak: 8
     backend_error_streak: 3
     checker_repeat_failures: 8
-    task_max_attempts: 2        # 仅限制失败任务的重试次数
+    task_max_attempts: 2        # 同一逻辑工作目标的累计启动上限
   roles:
     analyst:
       backend: langchain           # Sub
@@ -114,7 +118,7 @@ multi_agent:
 
 用 `multi_agent.roles.<role>.backend` 为 Sub 角色选择后端。提示词来源可选 `system` 或相对任务工作区的 `system_file`。角色选择顺序为任务 `role` → `stage_roles` → `default_role`。
 
-累计工具调用、模型轮次、后端轮次、规划次数和 Super/Sub 总时长都是可选保险丝，`0` 表示关闭。连续工具错误、后端错误及相同 Checker 诊断达到阈值后会停止本次执行并显示异常类别与计数。自动工作流中的 Sub 工具错误或重复 Checker 诊断，当前阶段每类有一次自动补救机会。框架保留原有额度和已验收步骤，在下一次规划时向 Super 提供失败证据，或补交已完成子树的结果。补救后同类问题再次触发停止时，等待操作员处理。`task_max_attempts` 限制同一计划内失败任务的重试次数。单次工具调用自身的超时仍按工具配置生效。
+累计工具调用、模型轮次、后端轮次、规划次数和 Super/Sub 总时长都是可选保险丝，`0` 表示关闭。连续工具错误、后端错误及相同 Checker 诊断达到阈值后会停止本次执行并显示异常类别与计数。自动工作流中的 Sub 工具错误或重复 Checker 诊断，当前阶段每类有一次自动补救机会。框架保留原有额度和已验收步骤，在下一次规划时向 Super 提供失败证据，或补交已完成子树的结果。补救后同类问题再次触发停止时，等待操作员处理。`task_max_attempts` 限制同一逻辑工作目标的累计执行次数，换计划名或重启不会清零；耗尽后由操作员追加。单次工具调用自身的超时仍按工具配置生效。
 
 工具权限取角色白名单与工作流工具交集，生命周期工具由框架绑定身份。Super 仅有规划/状态和有限只读工具；Sub 不能再委派或全局跳阶段。每个 Sub 都有独立工具对象、backend、会话及取消状态。
 
@@ -161,6 +165,10 @@ Super 必须真实调用模型，通过 `SubAgentTool` 提交计划。框架不�
 ```json
 {"plan_id":"stage-one","scope":"auto","tasks":[{"id":"work","instruction":"完成当前授权阶段","role":"analyst"}]}
 ```
+
+Sub 的实际 ID 由框架在接受计划时分配，格式为 `stage-NNN-<阶段名>-sub-NNN`，例如 `stage-003-build-dut-sub-002`。阶段编号是当前工作流展开后的阶段索引加 1；阶段名来自工作流定义，转为小写并将非英数字分隔符归一为 `-`，最多 40 字符，无可用英文/数字时用 `task`。末尾编号是该 Super 工作区内、该阶段累计派发的 Sub 序号，从 `001` 开始；入队即分配，即使之后因预算未启动或被取消也不回收编号。子树委派使用起始阶段的编号和名称，推进子阶段不改 ID；同一 Sub 的内部重试保留 ID，新计划派发或恢复时新建的收尾 Sub 使用下一编号。计数随现有 checkpoint 保存，重开 Super 不归零；不同 Super 通过各自 `task_id` 区分。旧 checkpoint 的历史 ID、预算引用和产物保留，新派发采用新格式。
+
+`tasks[].id` 是计划内的依赖引用名，可由模型填写，省略时仍补为 `sub-01`、`sub-02`；它不再决定实际 Sub ID。`depends_on` 仍引用这些局部名称。提交结果和 `TaskStatus` 的 `tasks[].task_id` 返回实际 Sub ID，`task_ref` / `plan_id` 标明原引用，`plans[plan_id].task_refs` 返回引用到实际 ID 的映射；不要再拼接 `plan_id/id`。标准 Agent 快照和事件使用相同值作为 `worker_id`，其中 `task_id` 继续表示父 Super。界面与消息使用实际 ID；执行内部文件存于 `.ucagent/multi_agent/<session>/<Sub ID>/<attempt>/`，业务文件仍留在原工作区。
 
 托管 MCP 提交需带 `CurrentTips.planning_token`。每次规划只有一个有效 token，迟到调用和重复派发不能越过当前授权。
 
@@ -297,4 +305,6 @@ workflow_recover {"issue_id":"从当前状态读取的ID","action":"grant","gran
 
 追加额度作用于当前阶段或具体逻辑任务；消耗不清零，历史追加保留。重新命名计划不能刷新预算。人工等待不消耗 Sub 的执行时限，工具自身超时仍有效。重复提交同一个恢复请求只启动一次；旧问题 ID 不能恢复新问题。恢复前必须等待旧执行退出，不能同时写入同一任务。
 
-暂停后保留工作区和已验收进度。若已验收阶段声明的输入或产物在暂停期间变化，恢复时从最早受影响阶段重新验收，并清除该阶段及后续阶段的旧审核、读取和 Skill 完成证据。暂停恢复针对存活的会话；进程已经退出时使用 Global 的重试入口，创建新尝试。
+暂停后保留工作区和已验收进度。若已验收阶段声明的输入或产物在暂停期间变化，恢复时从最早受影响阶段重新验收，并清除该阶段及后续阶段的旧审核、读取和 Skill 完成证据。暂停恢复针对存活的会话；进程已经退出时使用 Global 的重试入口，在原工作区继续。
+
+Super 的预算、人工待办和指导持久化在原工作区；重新启动会恢复这些状态，不会自动批准审核或重置额度。Global 与 Web 共用 Master 的启动、队列、relaunch、日志与结果历史；TUI 的布局、页面和交互不变。默认会话和续跑规则见 [Global Agent](13_global_agent.md)。

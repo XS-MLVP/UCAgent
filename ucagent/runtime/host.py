@@ -11,7 +11,7 @@ from ucagent.runtime.control.controller import Controller, ControlError, public_
 from ucagent.runtime.operations import OperationExecutor, TERMINAL_STATES
 from ucagent.runtime.output import OutputBuffer, MessageHandler, OUTPUT_OWNER
 from ucagent.runtime.events import EventBuffer
-from ucagent.util.output import OUTPUT_METADATA, OUTPUT_RECORDED
+from ucagent.util.output import OUTPUT_METADATA, OUTPUT_RECORDED, OUTPUT_SINK
 from ucagent.runtime.startup import StartupCommands
 from ucagent.util.log import message
 from ucagent.runtime.services import ServiceManager, lifecycle_timeout
@@ -80,11 +80,26 @@ class RuntimeHost:
         self.operations.on_change = self._wake.set
         if getattr(agent, "multi_agent", None) is not None:
             agent.multi_agent.on_change = self._wake.set
+            agent.multi_agent.event_sink = self.events.append
+            agent.multi_agent.worker_output_context = self.capture_output
         agent.stage_manager.completion_callback = self.complete_mission
         startup_cleanup = getattr(agent, "_startup_cleanup", None)
         self._owns_prepared_resources = isinstance(startup_cleanup, ExitStack)
         if self._owns_prepared_resources:
             self.add_cleanup(startup_cleanup.pop_all().close)
+
+    @contextmanager
+    def capture_output(self):
+        """Give a child execution thread an explicit sink without inheriting a command's metadata."""
+        owner = OUTPUT_OWNER.set(self.output)
+        sink = OUTPUT_SINK.set(self.events.append)
+        metadata = OUTPUT_METADATA.set({})
+        try:
+            yield
+        finally:
+            OUTPUT_METADATA.reset(metadata)
+            OUTPUT_SINK.reset(sink)
+            OUTPUT_OWNER.reset(owner)
 
     def attach_control(self, name, *, interrupt=None, messages=False):
         """Register an attached endpoint capable of completing human review."""
@@ -141,7 +156,7 @@ class RuntimeHost:
         from ucagent.util.output import output_context
         owner = OUTPUT_OWNER.set(self.output)
         try:
-            with output_context(source="service", kind="log"):
+            with output_context(source="service", kind="log", level=OUTPUT_METADATA.get().get("level", "INFO")):
                 self.output.emit(str(text) + "\n")
         finally:
             OUTPUT_OWNER.reset(owner)
@@ -376,6 +391,31 @@ class RuntimeHost:
         self._steps.add(name)
         return True
 
+    def _finalize_workflow_receipt(self):
+        """Write a final receipt only after all workflow writers and operations have drained."""
+        from ucagent.core.multi_agent.global_agent.result import write_workflow_run_result
+        state = self.snapshot()
+        complete = state.get("task_outcome") == "completed" or self.close_reason == "mission_completed"
+        status = "succeeded" if complete and not self.errors else "failed"
+        if not complete and not self.errors and state.get("task_outcome") != "failed" and self.close_reason in {"quit", "signal", "forced_exit", "console_eof"}:
+            status = "cancelled"
+        self._workflow_receipt = write_workflow_run_result(
+            self.agent, status, error=None if status == "succeeded" else self.close_reason)
+
+    def _report_workflow_receipt(self):
+        """Require durable Master acceptance before sending the final exit heartbeat."""
+        receipt = getattr(self, "_workflow_receipt", None)
+        if receipt is None:
+            return
+        clients = self.services.connections()
+        if not clients:
+            raise RuntimeError("Managed workflow has no Master connection for its final receipt")
+        for client in clients.values():
+            ok, message = client.report_records({"record_type": "workflow_result", "data_key": receipt.client_id,
+                                                 "payload": receipt.model_dump()})
+            if not ok:
+                raise RuntimeError(message)
+
     def _shutdown(self):
         """Drain operations before persistence, sync, services and restoration; retain pending owners."""
         # Initiate cancellation across all owners before waiting on any one of them.
@@ -395,8 +435,10 @@ class RuntimeHost:
             self._wake.wait(0.1)
             self._wake.set()
             return
-        steps = [("save", self.agent.stage_manager.save_stage_info),
+        steps = ([("multi_checkpoint", service.save_checkpoint)] if service else []) + [("save", self.agent.stage_manager.save_stage_info),
+                 ("receipt", self._finalize_workflow_receipt),
                  ("sync", lambda: self.services.sync_workspace_back(reason="exit")),
+                 ("report", self._report_workflow_receipt),
                  ("notify", lambda: self.services.notify_exit(self.close_reason))]
         for name, action in steps:
             if name in self._steps:

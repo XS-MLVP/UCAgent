@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path
 
+from ucagent.util.persistence import atomic_json
 from ucagent.core.workflow.contracts import canonical_file
 from ucagent.core.multi_agent.global_agent.session_contracts import SuperSpec
 from ucagent.core.multi_agent.global_agent.contracts import (
@@ -87,16 +87,18 @@ def write_workflow_run_result(agent, status: str, *, error: str | None = None):
     """Write the trusted result from the child runtime after its stage gate has returned."""
     from ucagent.core.multi_agent.global_agent.contracts import WorkflowRunResult
 
+    if not agent.cfg.has_attr("agent_run"):
+        return None
     result_path = agent.cfg.get_value("agent_run.result_path", None)
-    agent_id = agent.cfg.get_value("agent_run.id", None)
-    if not result_path or not agent_id:
+    task_id = agent.cfg.get_value("agent_run.task_id", None)
+    if not result_path or not task_id:
         return None
     result_path = Path(str(result_path)).resolve()
     workspace = Path(agent.workspace).resolve()
     if result_path.is_relative_to(workspace):
         raise ValueError("Mission run result must be written outside the business workspace")
-    workflow_ref = getattr(agent, "plugin_workflow", "") or ""
-    if not workflow_ref or workflow_ref.count(":") != 1:
+    workflow = getattr(agent, "plugin_workflow", "") or ""
+    if not workflow or workflow.count(":") != 1:
         raise ValueError("Mission run requires a selected plugin:workflow identity")
     stages = [
         StageReceipt(index=index, name=stage.name,
@@ -104,18 +106,16 @@ def write_workflow_run_result(agent, status: str, *, error: str | None = None):
         for index, stage in enumerate(agent.stage_manager.stages)
     ]
     payload = WorkflowRunResult(
-        agent_id=str(agent_id),
-        workflow_ref=workflow_ref,
-        attempt=max(1, int(agent.cfg.get_value("agent_run.attempt", 1))),
+        task_id=str(task_id),
+        workflow=workflow,
+        client_id=agent.cfg.get_value("agent_run.client_id"),
+        workspace_id=agent.cfg.get_value("agent_run.workspace_id"),
         status=status,
         stages=stages,
         artifacts=_collect_artifacts(agent, result_path),
         error=error,
     )
-    result_path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = result_path.with_suffix(result_path.suffix + ".tmp")
-    temporary.write_text(payload.model_dump_json(indent=2) + "\n", encoding="utf-8")
-    os.replace(temporary, result_path)
+    atomic_json(result_path, payload.model_dump())
     return payload
 
 
@@ -125,19 +125,22 @@ def verify_workflow_run_result(
     run: SuperSpec,
     expected_outputs: list[str],
     *,
-    expected_attempt: int | None = None,
+    client_id: str,
+    workspace_id: str,
 ) -> WorkflowRunResult:
     """Verify the runtime receipt and recompute every artifact digest in the child workspace."""
     payload = json.loads(Path(result_path).read_text(encoding="utf-8"))
     result = WorkflowRunResult.model_validate(payload)
-    if result.agent_id != run.agent_id:
+    if result.task_id != run.task_id:
         raise ValueError("Run result identity does not match the scheduled run")
-    if result.workflow_ref != run.workflow_ref:
+    if result.workflow != run.workflow:
         raise ValueError("Run result workflow does not match the scheduled workflow")
-    if expected_attempt is not None and result.attempt != expected_attempt:
-        raise ValueError("Run result attempt does not match the scheduled attempt")
+    if result.client_id != client_id or result.workspace_id != workspace_id:
+        raise ValueError("Run result client/workspace does not match the scheduled execution")
     if result.status != "succeeded":
         raise ValueError(result.error or f"Workflow run ended with status {result.status}")
+    if not result.stages or [stage.index for stage in result.stages] != list(range(len(result.stages))):
+        raise ValueError("Workflow receipt must contain an ordered, nonempty stage list")
     if any(not stage.completed for stage in result.stages):
         raise ValueError("Workflow run result reports an incomplete stage")
     root = Path(workspace).resolve()

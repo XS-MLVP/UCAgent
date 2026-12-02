@@ -112,6 +112,22 @@ make test_Adder
 
 ---
 
+## 使用 Multi 多 Agent
+
+沿用上面的 OpenCode 与模型配置，在仓库根目录启动：
+
+```bash
+make multi MULTI_BACKEND=opencode \
+  MULTI_OVERRIDES="--override global_agent.root=output"
+```
+
+进入后输入：“使用 unittest:unittest 工作流验证 examples/Adder 下的 Adder。”
+Global 会话保存在 `output/default/`，新任务工作区位于 `output/task-000001/workspace/` 等目录。
+在 Agent 树选择 Super/Sub 查看执行详情，后续任务继续在 Global 输入。
+更多配置见 [Multi 使用说明](docs/content/02_usage/11_multi_agent.md)。
+
+---
+
 ## 通过Web界面交互
 
 UCAgent提供了Master模式，基于它可以通过Web界面进行Agent集中管理、创建任务、查看状态、在线终端等操作。

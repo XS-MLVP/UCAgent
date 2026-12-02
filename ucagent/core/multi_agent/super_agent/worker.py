@@ -61,32 +61,22 @@ class BoundTool(UCTool):
             return tool_body(format_check_result(content))
         return tool_body(control_result(self.action, content))
 
-    def invoke(self, input, config=None, **kwargs):
-        """Bind MCP calls to their Sub and expose CLI tool bodies only to its detail view."""
-        from .view import worker_output
+    def format_mcp_message(self, kind, content, *, elapsed):
+        """Preserve the existing CLI worker tool layout at the single MCP publication boundary."""
         from ucagent.util.functions import format_message_value
-        from ucagent.util.output import output_context
-        external = not self.worker.backend_class.capabilities.model_rounds
-        started = time.monotonic()
+        if kind == "call":
+            body = f"\nTool Call: {self.name}\n{format_message_value(content)}"
+        elif kind == "error":
+            body = f"\nTool Error: {self.name}\n{content}"
+        else:
+            body = f"\nTool Result: {self.name} ({elapsed:.2f}s)\n" + self.display_result(content)
+        return f"[{self.worker.message_sender}] {body}\n"
+
+    def invoke(self, input, config=None, **kwargs):
+        """Bind execution to its Sub; the MCP boundary publishes the interaction once."""
+        from .view import worker_output
         with worker_output(self.worker.parent, self.worker.record):
-            if external:
-                arguments = self._tool_arguments(input)
-                if isinstance(arguments, dict):
-                    arguments = {key: value for key, value in arguments.items() if key != "ctx"}
-                with output_context(source="tool", kind="detail"):
-                    self.worker.message_echo(f"\nTool Call: {self.name}\n{format_message_value(arguments)}")
-            try:
-                result = super().invoke(input, config, **kwargs)
-            except Exception as error:
-                if external:
-                    with output_context(source="tool", kind="detail"):
-                        self.worker.message_echo(f"\nTool Error: {self.name}\n{error}")
-                raise
-            if external:
-                with output_context(source="tool", kind="detail"):
-                    self.worker.message_echo(f"\nTool Result: {self.name} ({time.monotonic() - started:.2f}s)\n"
-                                             + self.display_result(result))
-            return result
+            return super().invoke(input, config, **kwargs)
 
     def _run(self, **kwargs):
         """Check ownership on every invocation, including calls after submission."""
@@ -141,7 +131,7 @@ class WorkerSession:
         self.service, self.record = service, record
         self.parent = service.agent
         super_name = getattr(self.parent, "message_sender", "Super:DUT").removeprefix("Super:")
-        self.message_sender = f"Sub:{super_name}/{record.spec.id}"
+        self.message_sender = f"Sub:{super_name}/{record.key}"
         from .contracts import role_backend_config
         self.cfg = role_backend_config(self.parent.cfg, record.role)
         from ucagent.core.backends import get_backend_class
@@ -149,7 +139,7 @@ class WorkerSession:
         self.backend_class = UCAgentCmdLineBackend if record.role.command else get_backend_class(self.cfg)
         record.model_rounds_available = self.backend_class.capabilities.model_rounds
         self.isolated = record.split and self.backend_class.requires_mcp
-        self.session_dir = service.workspace / ".ucagent" / "multi_agent" / self.parent.session_id.hex / record.plan_id / record.spec.id / str(record.attempt)
+        self.session_dir = service.workspace / ".ucagent" / "multi_agent" / self.parent.session_id.hex / record.key / str(record.attempt)
         self.workspace = str(self.session_dir / "workspace" if self.isolated else service.workspace)
         self.output_baselines = {}
         if self.isolated:
@@ -388,6 +378,7 @@ class WorkerSession:
         with r.lock:
             self.ensure_active()
             r.calls += 1
+            self.service.save_checkpoint()
             call_limit = self.service.worker_limit(r, "worker_tool_calls")
             if call_limit > 0 and r.calls > call_limit:
                 r.cancel.set()
@@ -502,6 +493,7 @@ class WorkerSession:
         """Count backend turns and enforce only an explicitly enabled fuse."""
         self.ensure_active()
         self.record.budget.backend_turns += 1
+        self.service.save_checkpoint()
         limit = self.service.worker_limit(self.record, "worker_backend_turns")
         if limit > 0 and self.record.budget.backend_turns > limit:
             self.record.cancel.set()
@@ -513,6 +505,7 @@ class WorkerSession:
             return {"jump_to": "end"}
         self.ensure_active()
         self.record.rounds += 1
+        self.service.save_checkpoint()
         limit = self.service.worker_limit(self.record, "worker_model_rounds")
         if limit > 0 and self.record.rounds > limit:
             self.record.cancel.set()

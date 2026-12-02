@@ -299,6 +299,9 @@ class OperationExecutor:
         self._model_id = None
         self._accepting = True
         self.on_change = lambda: None
+        self.execution_gate = lambda: None
+        self.execution_reservation = None
+        self.execution_admitting = False
         manager = getattr(self.agent, "stage_manager", None)
         self.stages = StageCoordinator(self, manager) if isinstance(manager, StageManager) else None
         controller.operations = self
@@ -380,6 +383,14 @@ class OperationExecutor:
                 record.state = "running"
                 record.started_at = time.time()
             self.on_change()
+            if record.model:
+                # Admission runs in the worker, outside controller and stage locks.
+                self.execution_admitting = True
+                try:
+                    self.execution_gate()
+                finally:
+                    self.execution_admitting = False
+                context.checkpoint()
             result = public_data(action(context))
         except OperationCancelled:
             record.cancel.set()

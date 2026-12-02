@@ -5848,6 +5848,16 @@
             "test_mcp_file_tools_create_read_and_edit_with_workflow_requirements"
           ],
           "contract": "Verify workflow-required file tools through the MCP boundary."
+        },
+        {
+          "disposition": "retain",
+          "batch": "B04",
+          "target_file": "tests/test_mcps.py",
+          "tests": [
+            "test_mcp_result_display_uses_existing_tool_projection",
+            "test_mcp_result_display_formats_structures_without_rewriting_literal_text"
+          ],
+          "contract": "Verify MCP display projections and structured formatting preserve literal text, model replies and archived result bodies."
         }
       ]
     },
@@ -6899,6 +6909,12 @@
       "canonical_name": "workflow_recover",
       "owner": "ucagent/runtime/control/controller.py",
       "contract": "Apply an issue-bound operator reply, resume or explicit additive budget grant without bypassing stage review."
+    },
+    {
+      "name": "workflow_message",
+      "canonical_name": "workflow_message",
+      "owner": "ucagent/runtime/control/controller.py",
+      "contract": "Queue operator guidance for the next Super workflow planning boundary through the existing instruction contract."
     }
   ]
 }

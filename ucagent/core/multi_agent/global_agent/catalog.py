@@ -74,7 +74,7 @@ class GlobalWorkflowCatalog:
                     unavailable = "Workflow requirements are unavailable; ask the operator to repair the environment."
                 self.entries[ref] = CatalogEntry(ref, item, workflow, unavailable)
         for ref in self.allowed - self.entries.keys():
-            self.errors.append({"workflow_ref": ref, "error": "Allowed workflow was not found in the discovered plugins."})
+            self.errors.append({"workflow": ref, "error": "Allowed workflow was not found in the discovered plugins."})
 
     def resolve(self, selector):
         """Resolve an exact or unambiguous workflow selection under the configured policy."""

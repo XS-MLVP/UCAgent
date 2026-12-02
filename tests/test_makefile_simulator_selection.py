@@ -4,11 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from ucagent.core.workspace.preparation import WorkspacePreparation
+from ucagent.core.workspace.preparation import WorkspacePreparation, simulator_rw_mode
 from unit_test.preparation import (
     UnitTestPreparationOptions,
     prepare_unittest,
-    simulator_rw_mode,
 )
 
 

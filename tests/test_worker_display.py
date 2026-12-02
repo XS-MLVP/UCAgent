@@ -1,6 +1,8 @@
 """Worker-owned telemetry and message bodies across local and real MCP execution."""
 import asyncio
 import json
+import logging
+import sys
 import threading
 from pathlib import Path
 
@@ -13,7 +15,7 @@ from mcp.client.streamable_http import streamable_http_client
 from test_multi_agent import make_agent, parallel_agent, parallel_plan, stage, tool, finish
 from ucagent.core.multi_agent.super_agent.display import tool_body
 from ucagent.interfaces.server.worker_mcp import worker_endpoint
-from ucagent.runtime.agent_view import LocalAgentView
+from ucagent.runtime.agent_view import runtime_agent_snapshot
 from ucagent.runtime.host import RuntimeHost
 
 
@@ -69,8 +71,9 @@ def test_delegated_subtree_statistics_and_final_state(tmp_path):
         service.submit({"plan_id": "scoped", "tasks": [{"id": "work", "instruction": "complete the subtree"}]})
         result = finish(service, "scoped")
         assert result["plans"]["scoped"]["state"] == "completed", json.dumps(result["events"], indent=2)
-        final = service.worker_snapshots()["scoped/work"]
-        assert service.records["scoped/work"].worker is None
+        worker_id = service.status("scoped")["tasks"][0]["task_id"]
+        final = service.worker_snapshots()[worker_id]
+        assert service.records[worker_id].worker is None
         for snapshot in [*live, final]:
             rows = snapshot["mission"]["stages"]
             assert len(rows) == 3 and all("later" not in r["name"] for r in rows)
@@ -82,22 +85,29 @@ def test_delegated_subtree_statistics_and_final_state(tmp_path):
             assert snapshot["statistics"]["Tool Calls"] == sum(counts.values())
         assert all(r["is_completed"] for r in final["mission"]["stages"])
         assert not any(r["is_hot"] for r in final["tools"])
-        assert final["statistics"]["Run Time"] == service.worker_snapshots()["scoped/work"]["statistics"]["Run Time"]
+        assert final["statistics"]["Run Time"] == service.worker_snapshots()[worker_id]["statistics"]["Run Time"]
     finally:
         service.close(5)
         agent._startup_cleanup.close()
 
 
-def test_parallel_mcp_workers_keep_tools_files_and_logs_separate(tmp_path):
+def test_parallel_mcp_workers_keep_tools_files_and_logs_separate(tmp_path, monkeypatch):
     """Real concurrent HTTP tool calls route detail and Console events to their own Sub."""
     roles = {name: {"backend": "codex", "system": name + " task", "allowed_tools": ["ReadTextFile", "EditTextFile"]}
              for name in ("author", "reviewer")}
     agent = parallel_agent(tmp_path, count=2, roles=roles,
-                           config_overrides={"agent_run": {"role": "super", "id": "super-a", "attempt": 1}})
+                           config_overrides={"agent_run": {"role": "super", "task_id": "super-a", "client_id": "client-1"}})
+    logger = logging.getLogger("uvicorn.access")
+    previous_level = logger.level
+    terminal_handler = logging.StreamHandler(sys.stderr)
+    monkeypatch.setattr(logger, "handlers", [terminal_handler])
+    monkeypatch.setattr(logger, "propagate", False)
+    logger.setLevel(logging.INFO)
     host = RuntimeHost(agent)
     host.start()
+    terminal_handler.stream = sys.stderr
     host.attach_control("test-display", messages=True)
-    view = LocalAgentView(host, tmp_path / "session", "super-a")
+    host.events.archive(tmp_path / "events.jsonl", task_id="super-a", client_id="client-1")
     barrier = threading.Barrier(2)
     returns = {}
 
@@ -133,28 +143,80 @@ def test_parallel_mcp_workers_keep_tools_files_and_logs_separate(tmp_path):
         agent.multi_agent.submit(plan)
         result = finish(agent.multi_agent, "parallel", 20)
         assert result["plans"]["parallel"]["state"] == "completed", result
-        snapshot = view.snapshot()
-        events = view.events_since()["events"]
-        super_logs = "".join(e["payload"]["text"] for e in events if e["kind"] == "console" and e["agent_id"] == "super-a")
+        snapshot = runtime_agent_snapshot(host)
+        events = host.events.read("activity", after=0)["data"] + host.events.read("system", after=0)["data"]
+        access = [e for e in events if e["source"] == "http"]
+        assert access and {e.get("worker_id") for e in access} == set(snapshot["children"][i]["worker_id"] for i in range(2))
+        assert all(e["http"]["path"] == "/mcp" for e in access)
+        raw_access = [e for e in host.events.read("raw", after=0)["data"] if "HTTP/1.1" in e["text"]]
+        assert raw_access and all(e.get("worker_id") for e in raw_access)
+        super_logs = "".join(e["text"] for e in events if e["source"] == "service" and not e.get("worker_id"))
         assert "SUPER DIAGNOSTIC" in super_logs and "MCP execution" not in super_logs
-        for i, child in enumerate(sorted(snapshot["children"], key=lambda r: r["task_id"])):
+        for i, child in enumerate(sorted(snapshot["children"], key=lambda r: r["worker_id"])):
             task = f"t{i}"
+            assert child["worker_id"] == f"stage-001-parallel-sub-{i + 1:03d}"
             assert child["backend"] == "codex"
             assert {row["path"] for row in child["changed_files"]} == {f"out/{i}.txt"}
             counts = {r["name"]: r["call_count"] for r in child["tools"]}
             assert counts["ReadTextFile"] == counts["EditTextFile"] == counts["SubmitTaskResult"] == 1
-            rows = [e for e in events if e["agent_id"] == child["agent_id"]]
-            assert rows and all(e["payload"]["worker_attempt"] == 1 for e in rows)
-            logs = "".join(e["payload"]["text"] for e in rows if e["kind"] == "console")
+            rows = [e for e in events if e.get("worker_id") == child["worker_id"]]
+            assert rows and all(e["worker_attempt"] == 1 for e in rows)
+            calls = [e for e in rows if e.get("message_role") == "tool_call"]
+            replies = [e for e in rows if e.get("message_role") == "tool"]
+            assert len(calls) == len(replies) == 3
+            assert {e["tool_call_id"] for e in calls} == {e["tool_call_id"] for e in replies}
+            reads = [e for e in calls if e["content"].startswith("ReadTextFile\n")]
+            assert len(reads) == 1
+            sender = "Sub:super-a/" + child["worker_id"]
+            assert reads[0]["text"] == (f"[{sender}] \nTool Call: ReadTextFile\npath: out/{i}.txt\n"
+                                        "start: 1\ncount: -1\ninclude_line_numbers: True\nstructured_output: False\n"
+                                        "include_sha256: False\ninclude_total_lines: False\n")
+            read_replies = [e for e in replies if e["tool_call_id"] == reads[0]["tool_call_id"]]
+            assert len(read_replies) == 1
+            assert read_replies[0]["text"].startswith(f"[{sender}] \nTool Result: ReadTextFile (")
+            assert read_replies[0]["text"].endswith("s)\n" + tool_body(returns[task]) + "\n")
+            assert all(": started\n" not in e["text"] for e in calls)
+            logs = "".join(e["text"] for e in rows if e["source"] == "service")
             assert f"MCP execution {task}" in logs and f"MCP execution t{1-i}" not in logs
             assert "SUPER DIAGNOSTIC" not in logs
-            details = [e["payload"]["text"] for e in rows if e["kind"] == "tool_detail"]
-            read_result = next(text for text in details if "Tool Result: ReadTextFile" in text)
-            assert "evidence " + task in read_result
-            assert '"context"' not in read_result and "count:" not in read_result
-            assert read_result.rstrip().endswith(returns[task].rstrip())  # Actual tool reply remains unchanged.
+            tool_logs = [e for e in rows if e["view"] == "system" and "Reading text file" in e["text"]]
+            assert len(tool_logs) == 1 and tool_logs[0]["level"] == "INFO"
+            assert f"out/{i}.txt" in tool_logs[0]["text"] and not tool_logs[0].get("message_role")
+            assert read_replies[0]["content"] == returns[task]
+            assert "evidence " + task in read_replies[0]["content"]
+            assert not any(e["kind"] == "tool_detail" for e in rows)
     finally:
         agent.multi_agent.close(10)
-        view.close()
         host.request_shutdown()
         assert host.wait(10)["instance"] == "closed"
+        logger.setLevel(previous_level)
+
+
+def test_worker_mcp_failure_keeps_original_format_once(monkeypatch):
+    """Failed calls keep the old Sub tool error block without a second MCP copy."""
+    from types import SimpleNamespace
+    from ucagent.core.multi_agent.super_agent.worker import BoundTool
+    from ucagent.core.tools.uctool import EmptyArgs, to_mcp_tool
+    from ucagent.runtime.events import EventBuffer
+    from ucagent.util.output import OUTPUT_SINK
+
+    async def fail(self, arguments):
+        """Exercise a dispatch failure without a model, task or network service."""
+        raise RuntimeError("tool unavailable")
+
+    monkeypatch.setattr(BoundTool, "ainvoke", fail)
+    worker = SimpleNamespace(message_sender="Sub:worker-1")
+    bound = BoundTool(name="Read", description="Read inputs", args_schema=EmptyArgs, worker=worker)
+    events = EventBuffer()
+    token = OUTPUT_SINK.set(events.append)
+    try:
+        with pytest.raises(RuntimeError, match="tool unavailable"):
+            asyncio.run(to_mcp_tool(bound).fn())
+    finally:
+        OUTPUT_SINK.reset(token)
+    rows = events.read("activity")["data"]
+    assert [row["text"] for row in rows] == [
+        "[Sub:worker-1] \nTool Call: Read\n{}\n",
+        "[Sub:worker-1] \nTool Error: Read\ntool unavailable\n",
+    ]
+    assert rows[0]["tool_call_id"] == rows[1]["tool_call_id"]

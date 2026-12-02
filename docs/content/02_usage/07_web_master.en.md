@@ -68,6 +68,12 @@ When Master and child Agents should run in Docker Swarm, follow the [Docker Swar
 to prepare a 2- or 3-node cluster, then run `make swarm_master` on a manager. The
 target starts Master Web and sets `docker_swarm` as the Launch page's default mode.
 
+### Sharing Management with Multi
+
+One Master writes each management root. Multi connects to it and reuses `/api/tasks`, `/api/relaunch`, stop, CMD control and events; Web displays the same tasks. New tasks receive persistent sequential IDs such as `task-000001`, and completed records remain available. In-place relaunch retains `task_id/workspace_id`, uses a new `client_id`, and preserves logs and accepted artifacts under `.ucagent/master_db/task_history/`.
+
+The shared queue still enforces the physical `master_api.max_task_count` limit. Multi additionally declares session execution capacity and named resources; paused work releases execution capacity only after its writers drain. See [Global Agent](13_global_agent.md) for default sessions, reuse decisions and capability differences.
+
 ### 2.2 Connecting Agent to Master
 
 ```bash
@@ -226,11 +232,11 @@ The file viewer defaults to approximately 92% of the viewport width and 88% of i
 
 ### 6.4 Activity and System Logs
 
-The lower-right Output panel opens on **Activity**: model/backend output, tool calls and results, stage checks, and command output. HTTP access records and service diagnostics appear under **System logs**, whose tab indicates warnings and errors. **Raw output** retains captured process console text for troubleshooting. Long tool results and recent command results can be expanded.
+The lower-right Output panel opens on **Activity**: model/backend messages, tool calls and results, and operation-result notices. Tool and stage logs, ordinary stdout/stderr, streamed command output, HTTP access records, and service diagnostics appear under **System logs**, whose tab indicates warnings and errors. **Raw output** retains captured process console text for troubleshooting. Long tool results and recent command results can be expanded.
 
 Web and TUI display model messages independently; attaching or detaching TUI does not remove messages from Web. Scrolling upward pauses following; use the new-output prompt to return to the bottom. Clear affects only this browser's current view, leaving shared logs and other terminals intact. Each view has independent record and text-size limits, with explicit notices for eviction, oversized records, and process restarts.
 
-These are emitted backend messages, not the complete model request context. External CLI backends retain unclassified answers and diagnostics as Backend output. Classified records are held in process memory only. Saved child workspaces report unavailable execution history instead of displaying the Master's live logs; existing managed-task process logs remain accessible from the Task page.
+These are model exchanges and runtime logs recorded by the framework, not the external CLI backend's complete private model context. Multi-managed executions save standard events in task history; see [Global Agent](13_global_agent.en.md#local-message-and-log-archives) for paths and retention boundaries. Standalone instances without event archival retain only the current process buffer. Historical child workspaces without a live event endpoint report activity as unavailable rather than displaying the Master's live logs. Archives are accessible through the task-history API, and managed-task process logs remain available on the Task page. Web retains Activity / System logs / Raw output; the separate HTTP tab in Multi TUI does not change Web's layout.
 
 Restart the corresponding UCAgent process and refresh the page after upgrading. Refreshing alone cannot add the classified API to an already-running older process.
 

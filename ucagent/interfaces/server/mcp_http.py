@@ -164,8 +164,9 @@ def start_verify_mcps(server):
                     pass
 
     from ucagent.runtime.output import OUTPUT_OWNER
-    from ucagent.util.output import OUTPUT_SINK
-    output = getattr(server.ui_logger, "runtime_output", None)
+    from ucagent.util.output import OUTPUT_SINK, SERVICE_ACTOR
+    output = getattr(server.ui_logger, "runtime_output", None) or OUTPUT_OWNER.get()
+    actor_token = SERVICE_ACTOR.set(getattr(server, "log_actor", None))
     owner_token = OUTPUT_OWNER.set(output)
     sink_token = OUTPUT_SINK.set(output.events.append if output is not None else None)
     # Runtime captures service records before formatting; legacy custom UI loggers
@@ -188,6 +189,7 @@ def start_verify_mcps(server):
         info("MCP server stopped.")
         OUTPUT_SINK.reset(sink_token)
         OUTPUT_OWNER.reset(owner_token)
+        SERVICE_ACTOR.reset(actor_token)
 
 
 def stop_verify_mcps(server):

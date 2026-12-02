@@ -61,7 +61,7 @@ def test_chat_preserves_interruption_and_planning_budget(tmp_path, monkeypatch):
     agent = make_agent(tmp_path, limits={"planning_revisions": 1})
     planner = install_planner(agent, monkeypatch, lambda context, turn: AIMessage(content="Waiting for your decision."))
     service = agent.multi_agent
-    service._planning_turns[id(agent.stage_manager.get_current_stage())] = 1
+    service._planning_turns[agent.multi_agent.stage_key(agent.stage_manager.get_current_stage())] = 1
     service.set_issue("input", "Select a format", "Reply with the format")
     original = service.issue.copy()
     try:
@@ -248,10 +248,15 @@ def test_final_submission_is_recovered_without_reexecuting_completed_children(tm
             assert service.issue["category"] == "worker_timeout"
             assert service.issue["id"] not in seen
             seen.add(service.issue["id"])
-            service.recover({"issue_id": service.issue["id"], "action": "resume"})
+            request = {"issue_id": service.issue["id"], "action": "resume"}
+            if len(starts) >= service.settings.limits.task_max_attempts:
+                request.update(action="grant", grant={"task_max_attempts": 1})
+            service.recover(request)
             service.workflow_thread.join(5)
         assert service.workflow_state == "completed", service.status()
         assert len(starts) == interruptions + 1
+        assert [worker.record.key for worker in starts] == [
+            f"stage-001-last-sub-{number:03d}" for number in range(1, interruptions + 2)]
     finally:
         agent._startup_cleanup.close()
 
@@ -378,3 +383,63 @@ def test_recovery_start_failure_retains_grant_and_actionable_pause(tmp_path, mon
         assert service.workflow_state == "completed", service.status()
     finally:
         agent._startup_cleanup.close()
+
+
+def test_restart_preserves_worker_budget_and_rechecks_pending_file(tmp_path, monkeypatch):
+    """Restart never erases a worker's usage or bypasses a saved prerequisite check."""
+    agent = make_agent(tmp_path)
+    install_planner(agent, monkeypatch)
+    service = agent.multi_agent
+    def waiting(worker):
+        """Pause through the public worker result contract."""
+        tool(worker, "SubmitTaskResult", status="needs_attention", summary="Missing input",
+             issue={"kind": "environment", "summary": "Required input missing", "next_action": "Provide input",
+                    "conditions": [{"kind": "file_exists", "value": "ready.txt"}]})
+    service.runner_factory = waiting
+    agent.one_loop()
+    original_issue = service.issue["id"]
+    used = next(iter(service._task_budgets.values())).attempts
+    assert used == 1
+    agent._startup_cleanup.close()
+    restored = make_agent(tmp_path)
+    try:
+        service = restored.multi_agent
+        assert service.issue["id"] == original_issue
+        assert next(iter(service._task_budgets.values())).attempts == used
+        with pytest.raises(ValueError, match="Prerequisites"):
+            service.recover({"issue_id": original_issue, "action": "resume"}, start=False)
+        (tmp_path / "ready.txt").write_text("ready")
+        service.recover({"issue_id": original_issue, "action": "resume"}, start=False)
+        assert service.issue is None
+        assert next(iter(service._task_budgets.values())).attempts == used
+        assert service.recovery_history[-1]["issue_id"] == original_issue
+    finally:
+        restored._startup_cleanup.close()
+
+
+def test_restart_preserves_supervisor_usage_and_freezes_human_wait(tmp_path, monkeypatch):
+    """Restart restores measured Super use and excludes human waiting from Sub time."""
+    from ucagent.core.multi_agent.super_agent.service import TaskBudget
+    agent = make_agent(tmp_path)
+    service = agent.multi_agent
+    stage_key = service.stage_key(agent.stage_manager.get_current_stage())
+    service._supervisor_usage[stage_key] = {"backend_turns": 3, "rounds": 4, "calls": 5, "remaining": 12}
+    service._task_budgets[(stage_key, ("stage", stage_key))] = TaskBudget(attempts=1, deadline=time.monotonic() + 30)
+    service.set_issue("input", "Choose a format", "Reply with a format")
+    json = __import__("json")
+    before = json.loads((tmp_path / ".ucagent/multi_checkpoint.json").read_text())["budgets"][0]["budget"]["deadline"]
+    # Saving much later while still waiting must not charge that interval.
+    with monkeypatch.context() as patch:
+        patch.setattr("ucagent.core.multi_agent.super_agent.service.time.monotonic", lambda: service._paused_at + 500)
+        service.save_checkpoint()
+    agent._startup_cleanup.close()
+    restored = make_agent(tmp_path)
+    try:
+        service = restored.multi_agent
+        assert service._supervisor_usage[stage_key] == {"backend_turns": 3, "rounds": 4, "calls": 5, "remaining": 12}
+        remaining = next(iter(service._task_budgets.values())).deadline - time.monotonic()
+        assert before - 2 < remaining <= before
+        service.recover({"issue_id": service.issue["id"], "action": "reply", "message": "Markdown"}, start=False)
+        assert service._supervisor_usage[stage_key]["calls"] == 5
+    finally:
+        restored._startup_cleanup.close()

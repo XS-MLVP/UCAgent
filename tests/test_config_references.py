@@ -69,7 +69,8 @@ flag: '$(ref: ./parts/Mux.yaml::flags.enabled)'
     assert prepared.cfg.labels.as_dict() == {"task_{DUT}": "Adder"}
 
 
-def test_cross_application_reference_uses_factory_and_does_not_activate_provider(tmp_path, monkeypatch):
+@pytest.mark.parametrize("provider_source", ["environment", "catalog"])
+def test_cross_application_reference_uses_factory_and_does_not_activate_provider(tmp_path, monkeypatch, provider_source):
     """Read an installed-style or pinned application resource with the consumer's context."""
     assets = tmp_path / "assets"
     assets.mkdir()
@@ -98,8 +99,9 @@ def test_cross_application_reference_uses_factory_and_does_not_activate_provider
 
     monkeypatch.setattr("ucagent.core.agent.configuration.load_plugin", load)
     prepared = resolve_task_configuration(tmp_path, "Adder", config_file=config,
-                                          workflow_config_file=str(consumer), template_context_factory=context_factory)
-    assert calls == [(provider.selector, False)]
+                                          workflow_config_file=str(consumer), template_context_factory=context_factory,
+                                          config_applications=(provider,) if provider_source == "catalog" else ())
+    assert calls == ([(provider.selector, False)] if provider_source == "environment" else [])
     assert prepared.plugins == ()
     assert prepared.cfg.stage[0].name == "Adder"
     assert prepared.cfg.stage[0].desc == "Adder configured"

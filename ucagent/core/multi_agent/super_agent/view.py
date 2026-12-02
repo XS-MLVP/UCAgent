@@ -13,10 +13,8 @@ def worker_actor(agent, record):
     """Keep logical Sub identity stable while identifying each execution attempt."""
     from ucagent.util.config import Config
     run = agent.cfg.get_value("agent_run", Config({}))
-    parent = run.get_value("id", None) or "super"
-    attempt = run.get_value("attempt", 1)
-    return {"agent_id": f"{parent}/attempt-{attempt}/{record.key}", "parent_id": parent,
-            "role": "sub", "worker_attempt": record.attempt}
+    return {"task_id": run.get_value("task_id", None), "client_id": run.get_value("client_id", None),
+            "worker_id": record.key, "role": "sub", "worker_attempt": record.attempt}
 
 
 @contextmanager

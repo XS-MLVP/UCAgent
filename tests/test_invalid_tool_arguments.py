@@ -98,7 +98,8 @@ def test_super_and_worker_correct_json_in_the_same_session(tmp_path, monkeypatch
         assert value.multi_agent.workflow_state == "completed", value.multi_agent.status()
         assert (tmp_path / "out/result.md").read_text().strip() == expected
         assert value.get_tool_by_name("SubAgentTool").call_count == 1
-        record = value.multi_agent.records["recover/write"]
+        worker_id = value.multi_agent.plans["recover"]["task_refs"]["write"]
+        record = value.multi_agent.records[worker_id]
         assert record.attempt == 1 and record.calls == 4
         worker = next(model for model in models if "EditTextFile" in model.names and model.seen)
         assert sum(message.name == "EditTextFile" for message in worker.seen[-1]

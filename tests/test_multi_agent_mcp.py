@@ -90,7 +90,8 @@ def test_command_workers_are_parallel_isolated_and_never_use_langchain(tmp_path,
         assert result["plans"]["parallel"]["state"] == "completed", result
         for i, role in enumerate(["author", "reviewer"]):
             assert (tmp_path / f"out/{i}.txt").read_text() == "evidence " + role
-            directory = tmp_path / f".ucagent/multi_agent/{agent.session_id.hex}/parallel/t{i}/1"
+            worker_id = result["plans"]["parallel"]["task_refs"][f"t{i}"]
+            directory = tmp_path / f".ucagent/multi_agent/{agent.session_id.hex}/{worker_id}/1"
             assert role + " command prompt" in (directory / "prompt.txt").read_text()
             assert (directory / "workspace/unpublished.txt").exists()
         assert not (tmp_path / "unpublished.txt").exists()
@@ -119,10 +120,11 @@ def test_command_exit_timeout_and_cancel_are_terminal(tmp_path, mode):
                         "task_max_attempts": 1})
     agent.multi_agent.endpoint_factory = worker_endpoint
     try:
-        agent.multi_agent.submit({"plan_id": "process", "tasks": [{"id": "run", "instruction": "test"}]})
+        admitted = agent.multi_agent.submit({"plan_id": "process", "tasks": [{"id": "run", "instruction": "test"}]})
+        worker_id = admitted["tasks"][0]["task_id"]
         if mode == "cancel":
             deadline = time.monotonic() + 5
-            while not (tmp_path / f".ucagent/multi_agent/{agent.session_id.hex}/process/run/1/stdout.log").exists():
+            while not (tmp_path / f".ucagent/multi_agent/{agent.session_id.hex}/{worker_id}/1/stdout.log").exists():
                 assert time.monotonic() < deadline
                 threading.Event().wait(0.01)
             agent.multi_agent.cancel("process")
@@ -295,7 +297,7 @@ def test_worker_http_check_and_submit_wait_for_final_stage_validation(tmp_path):
         result = finish(agent.multi_agent, "complete", 15)
         assert result["plans"]["complete"]["state"] == "completed", result
         assert len(seen) == 1
-        record = agent.multi_agent.records["complete/t"]
+        record = agent.multi_agent.records[result["plans"]["complete"]["task_refs"]["t"]]
         assert record.result["timeout"] == 450
         # MCP normalizes JSON-string arguments before dispatching the bound tool.
         assert record.result["stage_args"] == {"full_output": True}

@@ -434,3 +434,18 @@ def test_pause_or_cancel_before_worker_start_is_not_lost(runtime, cancel):
         assert result["result"]["reason"] == "paused"
     assert control.agent.round_messages == []
     assert control.agent.is_break() is True
+
+
+def test_solo_model_operation_requires_external_execution_admission(tmp_path):
+    """The common operation worker cannot run when shared Master capacity is denied."""
+    from test_runtime_host import make_host
+    host, runtime = make_host(tmp_path)
+    called = []
+    def deny():
+        """Simulate an occupied named resource at the injected management boundary."""
+        raise RuntimeError("No shared execution capacity")
+    host.operations.execution_gate = deny
+    row = host.operations.submit("solo", lambda context: called.append(True), model=True)
+    finished = host.operations.wait(row["id"], 2)
+    assert finished["state"] == "failed" and "capacity" in finished["error"]["message"]
+    assert not called and not host.operations.execution_admitting

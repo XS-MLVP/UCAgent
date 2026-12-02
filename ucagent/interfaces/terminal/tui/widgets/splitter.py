@@ -14,10 +14,12 @@ if TYPE_CHECKING:
 class VerticalSplitter(Static):
     """Draggable vertical splitter to resize columns."""
 
-    def __init__(self, target: str, *, owner=None, **kwargs) -> None:
+    def __init__(self, target: str, invert: bool = False, *, owner=None, **kwargs) -> None:
+        """Resize an owner's column width, reversing drag direction for a right-hand column."""
         super().__init__(**kwargs)
         self._owner = owner
         self._target = target
+        self._invert = invert
         self._dragging = False
         self._start_pos = 0
         self._start_value = 0
@@ -47,6 +49,8 @@ class VerticalSplitter(Static):
             return
         current = event.screen_x
         delta = current - self._start_pos
+        if self._invert:
+            delta = -delta
         new_value = self._start_value + delta
         new_value = _clamp_split_value(self._target, new_value)
         setattr(self._owner if self._owner is not None else self.app, self._target, new_value)

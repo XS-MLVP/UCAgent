@@ -226,6 +226,7 @@ class WorkspaceMixin:
             "task_id": ws.get("task_id", ""),
             "files": files,
             "compile": self._workspace_compile_public(ws),
+            "workflow_preparation": _copy_jsonable(ws.get("workflow_preparation", {})),
             "launch_yaml": _copy_jsonable(ws.get("launch_yaml", {})) if isinstance(ws.get("launch_yaml"), dict) else {},
         }
 
@@ -256,19 +257,13 @@ class WorkspaceMixin:
         self._mark_dirty()
         return self._workspace_public(self._get_workspace(workspace_id))
 
-    def _create_workspace(self) -> Dict[str, Any]:
-        base_root = self.workspace
-        with self._workspaces_lock:
-            existing_workspace_ids = set(self._workspaces.keys())
-        with self._tasks_lock:
-            existing_task_ids = set(self._tasks.keys())
-        while True:
-            workspace_id = secrets.token_hex(8)
-            if workspace_id in existing_workspace_ids or workspace_id in existing_task_ids:
-                continue
-            ws_dir = os.path.join(base_root, workspace_id)
-            if not os.path.exists(ws_dir):
-                break
+    def _create_workspace(self, base_root: str | None = None) -> Dict[str, Any]:
+        """Reserve a shared workspace under the selected in-project output root."""
+        base_root = os.path.realpath(os.path.join(self.workspace, base_root or self.workspace))
+        if not _path_is_under(os.path.realpath(self.workspace), base_root):
+            raise ValueError("Workspace base_root must be inside the management root")
+        workspace_id = self._allocate_task_id(base_root=base_root)
+        ws_dir = os.path.join(base_root, workspace_id)
         picker_workspace = os.path.join(ws_dir, "workspace")
         now = _now()
         ws = {
@@ -287,21 +282,21 @@ class WorkspaceMixin:
         }
         with self._workspaces_lock:
             self._workspaces[workspace_id] = ws
-        self._mark_dirty()
+        self._save_db()
         return ws
 
     def _safe_launch_workspace_dir(self, workspace_id: str, ws_dir: str) -> bool:
         if not ws_dir:
             return False
-        base_root = os.path.abspath(self.workspace)
-        root = os.path.abspath(ws_dir)
+        base_root = os.path.realpath(self.workspace)
+        root = os.path.realpath(ws_dir)
         if root == base_root or not _path_is_under(base_root, root):
             return False
         name = os.path.basename(root)
         workspace_id = str(workspace_id or "").strip()
         if workspace_id:
             return name == workspace_id
-        return bool(name.startswith("ucagent_launch_") or re.fullmatch(r"[0-9a-f]{16}", name))
+        return bool(name.startswith("ucagent_launch_") or re.fullmatch(r"(?:[0-9a-f]{16}|task-[0-9]{6,})", name))
 
     def _launch_tmp_marker_path(self, ws_dir: str) -> str:
         return os.path.join(ws_dir, _LAUNCH_TMP_MARKER_FILE)
