@@ -96,6 +96,16 @@ def _run_setup_commands(name, commands, workspace, env, idle_timeout, *, port=No
             raise RuntimeError(f"CLI {name}[{index}] exited with status {result['returncode']}")
 
 
+class _DisplayPrompt(str):
+    """Carry a local preview alongside unchanged text sent to an external client."""
+
+    def __new__(cls, text, display_text=None):
+        """Keep normal string joining and equality while attaching per-message presentation."""
+        prompt = super().__new__(cls, text)
+        prompt.display_text = text if display_text is None else display_text
+        return prompt
+
+
 class UCAgentCmdLineBackend(AgentBackendBase):
     """Run configured MCP clients with independent processes, credentials and CLI history."""
 
@@ -390,8 +400,8 @@ class UCAgentCmdLineBackend(AgentBackendBase):
             self.process = None
 
     def get_human_message(self, text, *, display_text=None):
-        """Pass the task text to the client owning this Agent's model history."""
-        return "[Human]: " + text
+        """Preserve the full client prompt and its explicitly supplied local preview."""
+        return _DisplayPrompt("[Human]: " + text, "[Human]: " + (text if display_text is None else display_text))
 
     def get_system_message(self, text):
         """Provide role and workflow instructions to the external client."""
@@ -560,7 +570,8 @@ class UCAgentCmdLineBackend(AgentBackendBase):
                 if system and body == getattr(self, "_display_system", None):
                     continue
                 role = "system" if system else "user"
-                publish_output(body + "\n", source="backend", kind="message", message_role=role,
+                display = getattr(body, "display_text", body)
+                publish_output(display + "\n", source="backend", kind="message", message_role=role,
                                message_id=uuid4().hex, content=body)
                 if system:
                     self._display_system = body

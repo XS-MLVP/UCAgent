@@ -258,9 +258,9 @@ class AgentSessions:
         row["workflow"] = row.get("workflow") or self.references.get(row["task_id"], {}).get("workflow")
         return row
 
-    def agent_status(self, task_id):
-        """Query one task through the transport-independent status contract."""
-        row = self.client.status(task_id)
+    def agent_status(self, task_id, *, live=True):
+        """Read saved status for immediate display, or refresh the live execution projection."""
+        row = self.client.status(task_id) if live else self.client.task(task_id)
         if not self._visible(row):
             raise ValueError("Task is outside this Global workflow/source scope")
         return self._status(row)

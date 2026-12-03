@@ -1386,7 +1386,10 @@ class RoutesMixin:
             return {"history": [self._task_public(json.loads(path.read_text())) for path in sorted(root.glob("*/task.json"))]}
 
         @app.get("/api/task/{task_id}/events", dependencies=[Depends(_check_password)])
-        def historical_events(task_id: str, client_id: str, after: int = 0, view: str = "combined"):
+        def historical_events(task_id: str, client_id: str, after: int = 0, view: str = "combined",
+                              recent: bool = False, limit: int = Query(default=200, ge=1, le=1000),
+                              worker_id: Optional[str] = None,
+                              worker_attempt: Optional[int] = Query(default=None, ge=0)):
             """Read archived standard events for an exact task/client execution."""
             from ucagent.core.multi_agent.global_agent.session_contracts import ID_PATTERN
             if not re.fullmatch(ID_PATTERN, task_id) or not re.fullmatch(ID_PATTERN, client_id) or after < 0:
@@ -1396,7 +1399,8 @@ class RoutesMixin:
             from ucagent.runtime.events import read_event_archive
             path = pathlib.Path(self._db_dir) / "task_history" / task_id / client_id / "events.jsonl"
             try:
-                return read_event_archive(path, view=view, after=after)
+                return read_event_archive(path, view=view, after=None if recent else after, limit=limit,
+                                          worker_id=worker_id, worker_attempt=worker_attempt)
             except (OSError, ValueError) as error:
                 raise HTTPException(500, f"Cannot read task event archive: {error}") from error
 

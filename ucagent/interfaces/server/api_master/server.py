@@ -220,6 +220,7 @@ class MasterApiServer(
             self._workspaces = workspaces_data.get("workspaces", {})
 
         for task in self._tasks.values():
+            task["worker_history"] = self.store.worker_history(task["task_id"], task["client_id"])
             if task.get("process_status") == "preparing":
                 task.update(process_status="failed", finished_at=_now(), task_outcome="failed",
                             error="Master stopped during preparation; partial files were preserved. Retry preparation explicitly.")
@@ -241,7 +242,8 @@ class MasterApiServer(
                 agents = {key: {field: copy.deepcopy(value) for field, value in row.items()
                                 if field != "cmd_api_password"} for key, row in self._agents.items()}
                 removed = list(self._removed)
-                tasks = copy.deepcopy(self._tasks)
+                tasks = {key: {field: copy.deepcopy(value) for field, value in row.items()
+                               if field != "worker_history"} for key, row in self._tasks.items()}
                 workspaces = copy.deepcopy(self._workspaces)
             self.store.save(agents={"agents": agents, "removed": removed},
                             tasks={"tasks": tasks}, workspaces={"workspaces": workspaces})
@@ -533,6 +535,7 @@ class MasterApiServer(
             "task_id": task_id,
             "task_name": data.get("task_name", "") or task_id,
             "client_id": client_id,
+            "worker_history": self.store.worker_history(task_id, client_id),
             "workspace_id": data.get("workspace_id", ""),
             "launch_mode": launch_mode,
             "cluster": data.get("cluster", {}),

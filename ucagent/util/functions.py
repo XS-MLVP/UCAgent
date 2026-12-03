@@ -30,6 +30,15 @@ import signal
 import tempfile
 
 
+def format_stage_elapsed(seconds):
+    """Format live or finished stage duration consistently for local and remote displays."""
+    if seconds < 1:
+        return ""
+    seconds = int(seconds)
+    parts = [(seconds // 3600, "h", 1), (seconds // 60 % 60, "m", 2), (seconds % 60, "s", 2)]
+    return " ".join(f"{value:0{width}d}{unit}" for value, unit, width in parts if value)
+
+
 def fmt_time_deta(sec: Union[int, float, str, None], abbr: bool = False) -> str:
     """
     Format time duration in seconds to a human-readable string.

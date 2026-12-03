@@ -179,7 +179,7 @@ async def test_independent_super_sub_pages_and_draft(global_session):
         node = app.query_one("#agent-tree", Tree).root.children[0]
         assert "running" in node.label.plain and "produce" in node.label.plain
         assert "\n" not in node.label.plain
-        assert node.children[0].label.plain == f"running · {child}"
+        assert node.children[0].label.plain == "running · 1-prepare"
         app.open_agent(a)
         await wait_for_agent_messages(pilot, a, "SUPER DETAILS")
         assert isinstance(app.screen, AgentScreen)
@@ -573,12 +573,12 @@ def test_super_live_events_keep_generation_per_view():
         calls.append(dict(params))
         return {"data": {"data": [], "cursor": params["after"], "generation": params["view"] + "-generation"}}
     provider = SimpleNamespace(client=SimpleNamespace(cmd=cmd),
-        agent_status=lambda task: {"client_id": "client-1", "cmd_api": {"status": "running"}})
+        agent_status=lambda task, **kwargs: {"client_id": "client-1", "cmd_api": {"status": "running"}})
     view = SuperAgentView(provider, "task-000001")
     view.events_since(0, view="activity")
     view.events_since(0, view="raw")
     view.events_since(7, view="activity")
-    assert calls[-1] == {"view": "activity", "after": 7, "generation": "activity-generation"}
+    assert calls[-1] == {"view": "activity", "after": 7, "worker_id": "", "generation": "activity-generation"}
 
 
 @pytest.mark.asyncio
@@ -626,7 +626,8 @@ async def test_global_split_drag_keys_and_viewport_bounds(global_session):
         await app.refresh_global()
         await pilot.pause()
         tree = app.query_one("#agent-tree", Tree)
-        assert worker_id in tree.root.children[0].children[0].label.plain
+        assert tree.root.children[0].children[0].label.plain == "running · 1-prepare"
+        assert tree.root.children[0].children[0].data[-1] == worker_id
         messages = app.query_one("#global-conversation", MessagesPanel)
         assert tree.region.width == 38
         divider = app.query_one("#global-split").region
@@ -661,7 +662,8 @@ async def test_global_split_drag_keys_and_viewport_bounds(global_session):
         width = tree.region.width
         app.open_agent(task_id)
         await wait_for_agent_messages(pilot, task_id, "SUPER DETAILS")
-        assert worker_id in app.screen.query_one("#sub-tree", Tree).root.children[0].label.plain
+        assert app.screen.query_one("#sub-tree", Tree).root.children[0].label.plain == "running · 1-prepare"
+        assert app.screen.query_one("#sub-tree", Tree).root.children[0].data[-1] == worker_id
         await pilot.press("escape")
         assert tree.region.width == width
 
@@ -710,3 +712,148 @@ async def test_global_messages_only_include_conversation_and_published_thinking(
         await app.refresh_global()
         await pilot.pause()
         assert panel_text(app.query_one("#global-conversation", MessagesPanel)) == text
+
+
+@pytest.mark.asyncio
+async def test_historical_sub_selection_is_readonly_and_keeps_original_client(global_session):
+    """Identical worker IDs from two executions open separate pages and never mix their logs."""
+    import copy
+    frontend, runtime, _ = global_session
+    task_id = start(runtime)["task_id"]
+    runtime.tick()
+    worker_id = saved_output(runtime, task_id)
+    task = runtime.client.rows[task_id]
+    old = copy.deepcopy(task["children"][0])
+    old.update(client_id="client-1", historical=True, readonly=True, connected=False,
+               status="verified", summary="Original result")
+    task.update(client_id="client-2", worker_history=[old])
+    prior = runtime.client.request
+    event_reads = []
+
+    def request(method, path, *, body=None, params=None):
+        """Return messages only from the execution explicitly requested by the view."""
+        if path.endswith("/events"):
+            client = params["client_id"]
+            event_reads.append(client)
+            row = {"id": 1, "worker_id": worker_id, "worker_attempt": 1, "client_id": client,
+                   "view": "activity", "kind": "message", "source": "model",
+                   "text": f"Message from {client}\n"}
+            return {"data": [row] if params["after"] == 0 and params["view"] == "activity" else [],
+                    "cursor": 1, "has_more": False}
+        return prior(method, path, body=body, params=params)
+
+    runtime.client.request = request
+    app = GlobalApp(frontend)
+    async with app.run_test(size=(140, 46)) as pilot:
+        await app.refresh_global()
+        tree = app.query_one("#agent-tree", Tree)
+        old_node, new_node = tree.root.children[0].children
+        assert old_node.label.plain == "verified · 1-prepare"
+        assert new_node.label.plain == "running · 2-prepare"
+        app.on_tree_node_selected(Tree.NodeSelected(old_node))
+        await wait_for_agent_messages(pilot, worker_id, "Original result")
+        old_page = app.screen
+        assert old_page.snapshot_data["readonly"] and not old_page.snapshot_data["connected"]
+        text = panel_text(old_page.messages_panel)
+        assert text.count("Message from client-1") == 1 and "Message from client-2" not in text
+        assert event_reads.count("client-1") == 2
+        await pilot.pause(1.1)
+        assert event_reads.count("client-1") == 2
+        with pytest.raises(ValueError, match="read-only"):
+            old_page.view.submit_input("do not send to replacement")
+        await pilot.press("escape")
+        app.on_tree_node_selected(Tree.NodeSelected(new_node))
+        await wait_for_agent_messages(pilot, worker_id, "Message from client-2")
+        assert app.screen is not old_page
+        assert "Message from client-1" not in panel_text(app.screen.messages_panel)
+        await pilot.press("escape")
+        app.on_tree_node_selected(Tree.NodeSelected(old_node))
+        await pilot.pause(.2)
+        assert app.screen is old_page
+        assert panel_text(old_page.messages_panel).count("Original result") == 1
+        assert event_reads.count("client-1") == 2
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_sub_relaunch_between_snapshot_and_event_query_uses_original_cursor(empty):
+    """A proxy switch cannot feed new-client messages or cursors into a pinned Sub page."""
+    from types import SimpleNamespace
+    old_row = {"worker_id": "same-id", "worker_attempt": 1, "client_id": "old", "id": 8}
+    new_row = {**old_row, "client_id": "new", "id": 500}
+    requests = []
+
+    def archived(method, path, *, params):
+        """Observe that recovery reads the original execution at the unconsumed cursor."""
+        requests.append(params)
+        return {"data": [old_row], "cursor": 8}
+
+    provider = SimpleNamespace(client=SimpleNamespace(request=archived,
+        cmd=lambda task, path, **kwargs: {"data": [] if empty else [new_row], "cursor": 500, "client_id": "new"}),
+        agent_status=lambda task, **kwargs: {"client_id": "old", "cmd_api": {"status": "running"},
+            "children": [{"worker_id": "same-id", "client_id": "old", "attempt": 1}]})
+    parent = SuperAgentView(provider, "task")
+    sub = SubAgentView(parent, "same-id")
+    sub.snapshot()
+    page = sub.events_since(7)
+    assert page == {"data": [old_row], "cursor": 8}
+    assert requests == [{"client_id": "old", "after": 7, "view": "combined",
+                         "worker_id": "same-id", "worker_attempt": 1}]
+
+
+@pytest.mark.asyncio
+async def test_navigation_uses_tree_snapshot_and_hidden_page_stops_polling(global_session, monkeypatch):
+    """Opening an Agent never performs status I/O on the UI thread; retained hidden pages are idle."""
+    import threading
+    from ucagent.interfaces.terminal.tui.widgets.console_input import ConsoleInput
+
+    frontend, runtime, _ = global_session
+    task_id = start(runtime)["task_id"]
+    runtime.tick()
+    saved_output(runtime, task_id)
+    app = GlobalApp(frontend)
+    calls = []
+    original = runtime.agent_status
+    ui_thread = threading.get_ident()
+
+    def status(*args, **kwargs):
+        """Assert the expensive provider runs outside the UI thread, preserving real projection."""
+        assert threading.get_ident() != ui_thread
+        calls.append((args, kwargs))
+        return original(*args, **kwargs)
+
+    async with app.run_test(size=(120, 38)) as pilot:
+        await app.refresh_global()
+        assert task_id in app.agent_rows
+        monkeypatch.setattr(runtime, "agent_status", status)
+        app.open_agent(task_id)
+        await wait_for_agent_messages(pilot, task_id, "SUPER DETAILS")
+        page = app.screen
+        assert page.snapshot_data["mission"]["mission_name"] == "Full workflow"
+        deadline = asyncio.get_running_loop().time() + 1.5
+        while not calls:
+            assert asyncio.get_running_loop().time() < deadline
+            await pilot.pause(.01)
+        assert all(kwargs.get("live", True) for _, kwargs in calls)
+        page.query_one(ConsoleInput).value = "keep my draft"
+        page.action_back()
+        await pilot.pause(.1)
+        while page.refreshing or page.events_refreshing:
+            await pilot.pause(.01)
+        before = len(calls)
+        event_calls = []
+        original_events = page.view.events_since
+
+        def events(*args, **kwargs):
+            """Count new requests after the page is covered, without changing event delivery."""
+            event_calls.append(1)
+            return original_events(*args, **kwargs)
+
+        monkeypatch.setattr(page.view, "events_since", events)
+        await page.refresh_view()
+        await page.refresh_events()
+        await pilot.pause(1.1)
+        assert len(calls) == before and event_calls == []
+        app.open_agent(task_id)
+        await pilot.pause(.2)
+        assert app.screen is page and page.query_one(ConsoleInput).value == "keep my draft"
+        assert event_calls

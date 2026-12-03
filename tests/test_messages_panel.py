@@ -728,3 +728,30 @@ async def test_three_layer_messages_survive_tui_reentry(console):
         await pilot.pause(0.15)
         panel = restored.query_one(MessagesPanel)
         assert [row.plain for row in panel._render_history] == [row.plain for row in state.render_history]
+
+
+@pytest.mark.asyncio
+async def test_message_title_stays_fixed_after_eviction_scroll_restore_and_clear():
+    """The compact title does not acquire history or scrolling notices in any view lifetime."""
+    class Display(App):
+        """Mount the production panel with a small history budget."""
+
+        def compose(self):
+            """Provide a panel whose retained history can be exhausted deterministically."""
+            yield MessagesPanel()
+
+    app = Display()
+    async with app.run_test() as pilot:
+        panel = app.query_one(MessagesPanel)
+        panel.max_messages = 2
+        panel._process_payload("old\nrecent\nlatest\n")
+        assert [row.plain for row in panel.export_state().render_history] == ["recent", "latest"]
+        assert panel.border_title == "Message"
+        panel._enter_manual_scroll()
+        assert panel.border_title == "Message"
+        state = panel.export_state()
+        panel.restore_state(state)
+        await pilot.resize_terminal(40, 20)
+        assert panel.border_title == "Message"
+        panel.clear()
+        assert panel.border_title == "Message"

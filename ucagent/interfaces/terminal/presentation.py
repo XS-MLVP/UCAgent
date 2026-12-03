@@ -2,6 +2,7 @@
 
 import json
 
+from ucagent.util.functions import format_stage_elapsed
 from ucagent.util.log import L_BLUE, L_GREEN, L_RED, L_YELLOW, RESET
 from ucagent.version import banner
 
@@ -18,7 +19,7 @@ def format_status(stats):
     return text
 
 
-def format_mission(mission, *, use_skills=False):
+def format_mission(mission, *, use_skills=False, elapsed_delta=0):
     """Render stage indices, review flags, failures and timing without domain access."""
     stages = mission["stages"]
     flags = (("need_fail_llm_suggestion", L_BLUE),
@@ -33,6 +34,8 @@ def format_mission(mission, *, use_skills=False):
         skills = stage.get("skill_list", [])
         skills_text = f"[{', '.join(skills)}], " if use_skills and skills else ""
         elapsed = stage.get("time_cost", "")
+        if elapsed_delta and stage.get("time_running") and "time_cost_seconds" in stage:
+            elapsed = format_stage_elapsed(stage["time_cost_seconds"] + elapsed_delta)
         suffix = f" ({skills_text}{stage.get('fail_count', 0)} fails{', ' + elapsed if elapsed else ''})"
         if stage.get("is_skipped"):
             color, suffix = L_YELLOW, " (skipped)"

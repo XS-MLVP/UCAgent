@@ -2,6 +2,7 @@
 """LangChain backend integration for UCAgent."""
 
 import threading
+import sqlite3
 from uuid import uuid4
 from concurrent.futures import CancelledError
 from ucagent.util.output import output_source, output_context, publish_output
@@ -16,7 +17,7 @@ from ucagent.core.backends.langchain.middleware import (
     TrimAndSummaryMiddleware,
 )
 from langchain.agents import create_agent
-from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.sqlite import SqliteSaver
 from ucagent.util.models import get_chat_model, negotiate_openai_api_mode
 from langchain_core.messages import HumanMessage, SystemMessage, AIMessage, ToolMessage
 from ucagent.util.functions import get_ai_message_tool_call
@@ -47,6 +48,7 @@ class UCAgentLangChainBackend(AgentBackendBase):
         self.agent = None
         self._prepare_lock = threading.Lock()
         self._prepare_error = None
+        self._checkpoint_connection = None
         self.requests = ModelRequests(vagent)
         if vagent.context_management_strategy == "TrimAndSummaryMiddleware":
             message_manage_node = TrimAndSummaryMiddleware(
@@ -92,12 +94,19 @@ class UCAgentLangChainBackend(AgentBackendBase):
                     openai_api_mode=self.openai_api_mode, streaming=self.vagent.stream_output,
                 )
                 self.message_manage_node.model = AsyncModelView(self.sumary_model, self.requests, "summary")
+                # An empty filename is a private, disk-backed SQLite database that
+                # is deleted on close. Preserve every resume ancestor and pending write.
+                self._checkpoint_connection = sqlite3.connect("", check_same_thread=False)
+                self._checkpoint_connection.execute("PRAGMA cache_size=-2048")
                 self.agent = create_agent(
                     model=self.model, tools=self.vagent.test_tools,
-                    checkpointer=MemorySaver(), middleware=[*getattr(self.vagent, "additional_middleware", []), *self._session_middleware,
+                    checkpointer=SqliteSaver(self._checkpoint_connection), middleware=[*getattr(self.vagent, "additional_middleware", []), *self._session_middleware,
                         CancellableModelCalls(self.requests), self.message_manage_node],
                 )
             except Exception as error:
+                if self._checkpoint_connection is not None:
+                    self._checkpoint_connection.close()
+                    self._checkpoint_connection = None
                 # Configuration remains fixed for this instance; repeated status/work
                 # calls must not keep probing a broken provider configuration.
                 if not isinstance(error, CancelledError):
@@ -110,7 +119,12 @@ class UCAgentLangChainBackend(AgentBackendBase):
 
     def exit(self):
         """Drain backend-owned network resources after model and tool execution has stopped."""
-        self.requests.close()
+        try:
+            self.requests.close()
+        finally:
+            if self._checkpoint_connection is not None:
+                self._checkpoint_connection.close()
+                self._checkpoint_connection = None
 
     def reset_chat(self, force=False):
         self.message_manage_node.reset_chat(force)

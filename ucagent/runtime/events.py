@@ -12,12 +12,21 @@ from ucagent.util.persistence import atomic_json
 from ucagent.util.output import AGENT_ACTOR
 
 
-def read_event_archive(path, *, view="combined", after=0, limit=200):
-    """Page standard archived events without mutating a live writer or hiding a partial final write."""
-    if view not in {"combined", "activity", "system", "raw"} or after < 0 or not 1 <= limit <= 1000:
+def _worker_matches(row, worker_id, worker_attempt):
+    """None selects all actors; an empty worker ID selects only the parent Agent."""
+    return (worker_id is None or (row.get("worker_id") or "") == worker_id) and (
+        worker_attempt is None or row.get("worker_attempt", 1) == worker_attempt)
+
+
+def read_event_archive(path, *, view="combined", after=0, limit=200,
+                       worker_id=None, worker_attempt=None):
+    """Page one actor, or read its bounded recent tail with after=None, without changing the archive."""
+    if (view not in {"combined", "activity", "system", "raw"}
+            or (after is not None and after < 0) or not 1 <= limit <= 1000):
         raise ValueError("Invalid event view, cursor or page limit")
     path = Path(path)
-    rows, generation, incomplete, sequence = [], None, False, 0
+    rows = deque(maxlen=limit + 1)
+    generation, incomplete, sequence = None, False, 0
     views = {"activity", "system"} if view == "combined" else {view}
     if path.exists():
         offset = 0
@@ -28,7 +37,7 @@ def read_event_archive(path, *, view="combined", after=0, limit=200):
             if (saved.get("version") != 1 or saved.get("file") != [metadata.st_dev, metadata.st_ino]
                     or not 0 <= saved["offset"] <= metadata.st_size):
                 raise ValueError("Event checkpoint does not match its archive")
-            if after >= saved["sequence"]:
+            if after is not None and after >= saved["sequence"]:
                 offset, sequence = saved["offset"], saved["sequence"]
                 generation = saved.get("generation")
         with path.open("rb") as stream:
@@ -46,14 +55,20 @@ def read_event_archive(path, *, view="combined", after=0, limit=200):
                         or not isinstance(row.get("text"), str)):
                     raise ValueError("Invalid or non-monotonic event archive record")
                 sequence, generation = row["id"], row.get("generation")
-                if row["view"] in views and row["id"] > after:
+                if (row["view"] in views and row["id"] > (after or 0)
+                        and _worker_matches(row, worker_id, worker_attempt)):
                     rows.append(row)
-                    if len(rows) > limit:
+                    if after is not None and len(rows) > limit:
                         break
-    selected = rows[:limit]
+    has_more = after is not None and len(rows) > limit
+    selected = list(rows)[-limit:] if after is None else list(rows)[:limit]
+    # Once a scoped scan reaches EOF, advance past unrelated actors too. Otherwise
+    # every poll of a finished Sub would scan the same later parent events again.
+    cursor = (sequence if not has_more and (worker_id is not None or after is None)
+              else selected[-1]["id"] if selected else after or 0)
     result = {"data": selected, "generation": generation,
-              "cursor": selected[-1]["id"] if selected else after,
-              "gap": incomplete, "reset": False, "has_more": len(rows) > limit}
+              "cursor": max(cursor, after or 0), "gap": incomplete or (after is None and len(rows) > limit),
+              "reset": False, "has_more": has_more}
     if incomplete:
         result["archive_warning"] = "Incomplete final event; preserved in the archive for writer recovery"
     return result
@@ -222,7 +237,8 @@ class EventBuffer:
             if self._archive and self._sequence - self._checkpoint_sequence >= 256:
                 self._checkpoint()
 
-    def read(self, view, *, after=None, generation=None, limit=200, tail=False):
+    def read(self, view, *, after=None, generation=None, limit=200, tail=False,
+             worker_id=None, worker_attempt=None):
         """Return a detached page; reset stale generations and explicitly report lost history."""
         if view not in {*self._rows, "combined"} or not 1 <= limit <= 1000 or (after is not None and after < 0):
             raise ValueError("Invalid event view, cursor or page limit")
@@ -231,7 +247,8 @@ class EventBuffer:
             if reset:
                 after = None
             views = ("activity", "system") if view == "combined" else (view,)
-            rows = sorted((row for name in views for row in self._rows[name]), key=lambda row: row["id"])
+            rows = sorted((row for name in views for row in self._rows[name]
+                           if _worker_matches(row, worker_id, worker_attempt)), key=lambda row: row["id"])
             last = max(self._last[name] for name in views)
             evicted = max(self._evicted[name] for name in views)
             if tail:
@@ -240,10 +257,12 @@ class EventBuffer:
                 selected = rows[-limit:]
             else:
                 selected = [row for row in rows if row["id"] > after][:limit]
-            cursor = selected[-1]["id"] if selected else last
+            has_more = bool(selected and rows and selected[-1]["id"] < rows[-1]["id"])
+            cursor = selected[-1]["id"] if has_more else last
             return {"generation": self.generation, "data": [copy.deepcopy(row) for row in selected],
+                    **({"client_id": self.identity["client_id"]} if self.identity.get("client_id") else {}),
                     "cursor": cursor, "reset": reset,
                     "gap": not tail and (evicted > (after or 0) or
                                           (after is None and len(rows) > limit)),
-                    "has_more": cursor < last,
+                    "has_more": has_more,
                     "system_notice": dict(self._notice) if self._notice else None}

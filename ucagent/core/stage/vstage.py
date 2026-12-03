@@ -632,20 +632,8 @@ class VerifyStage(object):
         return self.time_end - self.time_start + self.time_prev_cost
 
     def get_time_cost_str(self):
-        cost = self.get_time_cost()
-        if cost < 1:
-            return f""
-        secs = int(cost)%60
-        minu = int(cost/60)%60
-        hour = int(cost/3600)
-        ret = []
-        if hour > 0:
-            ret.append(f"{hour}h")
-        if minu > 0:
-            ret.append(f"{minu:02}m")
-        if secs > 0:
-            ret.append(f"{secs:02}s")
-        return " ".join(ret)
+        """Render the current duration with the same format used by remote stage clocks."""
+        return fc.format_stage_elapsed(self.get_time_cost())
 
     @coordinated_stage_mutation("skip")
     def set_skip(self, is_skip):

@@ -49,7 +49,7 @@ class VerifyApp(App):
         self.daemon_cmds = []
         self._control_id = "tui:" + uuid4().hex
         self._cleaned = False
-        self._replay_prefix = session.render_console_entries_since()
+        self._replay_position = session.console_position
         self.session_output = ""
         self._stream_capture = None
         self._console_widget = None
@@ -139,7 +139,7 @@ class VerifyApp(App):
         # Unmount can remove the child log before clearing the parent mounted flag.
         if not list(self._console_widget.query("#console-output")):
             return
-        text = self.frontend.drain_output()
+        text = self.frontend.drain_output(8192, max_lines=128)
         if text:
             self._console_widget.append_output(text)
         messages = self.frontend.drain_messages()
@@ -153,9 +153,11 @@ class VerifyApp(App):
             return
         self.console_output(self.frontend.completed_output())
         self.flush_console_output()
-        self.daemon_cmds = self.frontend.get_background_commands()
-        self.query_one(ConsoleInput).set_busy(bool(self.frontend.get_running_commands()))
-        self.query_one(ConsoleInput).update_running_commands()
+        active = self.host.operations.list(active=True, details=False)
+        running = self.frontend.get_running_commands(active)
+        self.daemon_cmds = self.frontend.get_background_commands(active)
+        self.query_one(ConsoleInput).set_busy(bool(running))
+        self.query_one(ConsoleInput).update_running_commands(running)
         if self.host.snapshot()["instance"] in {"closing", "closed", "failed"}:
             self.action_detach()
 
@@ -221,9 +223,7 @@ class VerifyApp(App):
             self.frontend.tui_console_state = self._console_widget.export_state()
             self.frontend.tui_messages_state = self._messages_widget.export_state()
             self.frontend.save_cmd_history()
-            transcript = self.frontend.render_console_entries_since()
-            self.session_output = (transcript[len(self._replay_prefix):]
-                                   if transcript.startswith(self._replay_prefix) else transcript)
+            self.session_output = self.frontend.render_console_since(self._replay_position)
         finally:
             self._cleaned = True
             self.host.agent.suppress_tool_result_messages = self._previous_tool_suppression

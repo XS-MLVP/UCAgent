@@ -1007,7 +1007,8 @@ class StageManager(object):
         ret["current_stage_name"] = self.stages[self.stage_index].name if self.stage_index < len(self.stages) else None
         return ret
 
-    def status(self):
+    def status(self, *, include_details=True):
+        """Project live stage flags; display polling may omit prompts and check results."""
         ret = OrderedDict()
         ret["mission"] = self.mission.name
         ret["all_completed"] = self._compute_all_completed()
@@ -1031,6 +1032,8 @@ class StageManager(object):
                 stage_status["skill_list"] = list(stage.skill_list.keys())
             ret["stage_list"].append(stage_status)
         ret["process"] = f"{self.stage_index}/{len(self.stages)}"
+        if not include_details:
+            return ret
         cstage = self.stages[self.stage_index] if self.stage_index < len(self.stages) else None
         ret["current_task"] = "No stages available (Maybe mission is completed, you can use the `GoToStage` tool to go back to a previous stage if needed)"
         if cstage:

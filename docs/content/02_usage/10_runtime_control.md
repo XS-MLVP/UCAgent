@@ -91,7 +91,7 @@ shell ls -l
 | `GET /api/cmds` | 查询已注册命令 |
 | `POST /api/cmd` | 提交命令，返回 `operation_id` |
 | `POST /api/cmds/batch` | 按顺序执行命令，等待每条命令及后续子操作结束，并记录各条结果 |
-| `GET /api/runtime/status` | 查询实例状态、执行状态、任务结果和操作列表 |
+| `GET /api/runtime/status` | 查询实例状态、执行状态、任务结果和操作列表；`?details=false` 只附活动操作摘要，供界面轮询 |
 | `GET /api/operations/{operation_id}` | 查询某个操作的状态、结果、错误与取消标志 |
 | `POST /api/operations/{operation_id}/cancel` | 请求取消该操作及其子操作 |
 | `POST /api/runtime/pause` | 请求协作暂停，当前调用可能仍需完成 |

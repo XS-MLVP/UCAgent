@@ -10,6 +10,9 @@ from dataclasses import dataclass, field
 from contextlib import contextmanager
 from contextvars import ContextVar
 import math
+import json
+import logging
+from tempfile import SpooledTemporaryFile
 from pathlib import Path
 import random
 import shlex
@@ -92,17 +95,22 @@ class OperationRecord:
     done: threading.Event = field(default_factory=threading.Event)
     thread: threading.Thread | None = None
 
-    def snapshot(self):
-        """Return detached data; callers must hold the executor lock."""
-        return public_data({"id": self.id, "command": self.command, "state": self.state,
+    archive: tuple[int, int] | None = None
+    error_summary: dict | None = None
+
+    def snapshot(self, *, details=True):
+        """Return detached metadata, optionally including in-memory result payloads."""
+        row = {"id": self.id, "command": self.command, "state": self.state,
                             "model": self.model, "session_id": self.session_id,
                             "input_line": self.input_line, "foreground": self.foreground,
                             "parent_id": self.parent_id, "result_kind": self.result_kind,
                             "created_at": self.created_at,
                             "started_at": self.started_at, "finished_at": self.finished_at,
-                            "result": self.result, "error": self.error, "attempts": self.attempts,
-                            "cancel_requested": self.cancel.is_set(), "stdout": self.stdout,
-                            "stderr": self.stderr, "output_truncated": self.output_truncated})
+                            "attempts": self.attempts, "cancel_requested": self.cancel.is_set(),
+                            "output_truncated": self.output_truncated}
+        if details:
+            row.update(result=self.result, error=self.error, stdout=self.stdout, stderr=self.stderr)
+        return public_data(row)
 
 
 class OperationContext:
@@ -296,6 +304,10 @@ class OperationExecutor:
         self._clock = clock
         self._lock = threading.RLock()
         self._records: dict[str, OperationRecord] = {}
+        self._completed: list[str] = []
+        # Payloads spill to an anonymous temporary file after 4 MiB. IDs and
+        # lifecycle metadata remain queryable for wait/cancel and parent traversal.
+        self._archive = SpooledTemporaryFile(max_size=4 * 1024 * 1024, mode="w+b")
         self._model_id = None
         self._accepting = True
         self.on_change = lambda: None
@@ -361,9 +373,9 @@ class OperationExecutor:
                 record.error = {"code": "start_failed", "message": str(exc), "details": {}}
                 if model:
                     self._model_id = None
-                record.done.set()
+                self._finish_record(record)
                 raise ControlError("start_failed", str(exc), operation_id=record.id) from exc
-            return record.snapshot()
+            return self._snapshot(record)
 
     def _run(self, record, action):
         """Finalize once, only after domain work and context cleanup have ended."""
@@ -431,7 +443,7 @@ class OperationExecutor:
                                        (f" — {error['message']}" if error else "") + "\n",
                                        source="command", kind="result", operation_id=record.id,
                                        session_id=record.session_id, level="ERROR" if error else "INFO")
-                record.done.set()
+                self._finish_record(record)
             self.on_change()
 
     def record_result(self, command, result, *, error=None, session_id=None, input_line=None):
@@ -444,21 +456,72 @@ class OperationExecutor:
             record = OperationRecord(uuid4().hex, command, False, state="failed" if error else "succeeded",
                                      result=public_data(result), error=public_data(error), finished_at=time.time(),
                                      session_id=session_id, input_line=input_line)
-            record.done.set()
             self._records[record.id] = record
-            return record.snapshot()
+            self._finish_record(record)
+            return self._snapshot(record)
 
     def get(self, operation_id):
         """Read a snapshot without waiting for a worker or model call."""
         with self._lock:
             if operation_id not in self._records:
                 raise ControlError("unknown_operation", "Operation does not belong to this executor.")
-            return self._records[operation_id].snapshot()
+            return self._snapshot(self._records[operation_id])
 
-    def list(self):
-        """Read all operation records for this instance."""
+    def _finish_record(self, record):
+        """Archive completed payloads without losing results if temporary storage fails."""
+        if record.error is not None:
+            record.error_summary = {key: str(record.error[key])[:1024]
+                                    for key in ("code", "message") if key in record.error}
+        try:
+            data = json.dumps({"result": record.result, "error": record.error,
+                               "stdout": record.stdout, "stderr": record.stderr},
+                              ensure_ascii=False).encode("utf-8")
+            self._archive.seek(0, 2)
+            offset = self._archive.tell()
+            self._archive.write(data)
+            self._archive.flush()
+            record.archive = (offset, len(data))
+            record.result = record.error = None
+            record.stdout = record.stderr = ""
+        except (OSError, ValueError, TypeError):
+            logging.getLogger(__name__).exception(
+                "Could not archive operation %s; retaining its result in memory", record.id)
+        self._completed.append(record.id)
+        record.done.set()
+
+    def _snapshot(self, record, *, details=True):
+        """Load archived payloads only for explicit result consumers under the owner lock."""
+        row = record.snapshot(details=details)
+        if details and record.archive is not None:
+            offset, size = record.archive
+            self._archive.seek(offset)
+            row.update(json.loads(self._archive.read(size)))
+        return row
+
+    def list(self, *, active=None, session_id=None, details=True):
+        """Filter before copying; polling consumers can omit completed result payloads."""
         with self._lock:
-            return [record.snapshot() for record in self._records.values()]
+            return [self._snapshot(record, details=details) for record in self._records.values()
+                    if (active is None or (record.state not in TERMINAL_STATES) == active)
+                    and (session_id is None or record.session_id == session_id)]
+
+    def completed_since(self, cursor=0, *, session_id=None, limit=32, max_payload_bytes=None):
+        """Read new completions in finish order, with bounded result work per poll."""
+        with self._lock:
+            rows = []
+            while cursor < len(self._completed) and len(rows) < limit:
+                record = self._records[self._completed[cursor]]
+                cursor += 1
+                if session_id is None or record.session_id == session_id:
+                    if (max_payload_bytes is not None and record.archive is not None
+                            and record.archive[1] > max_payload_bytes):
+                        rows.append({**self._snapshot(record, details=False), "error": record.error_summary,
+                                     "stdout": "", "stderr": "", "display_omitted": True, "result": {
+                                         "message": f"Large result retained; GET /api/operations/{record.id} returns full details.",
+                                         "operation_id": record.id}})
+                    else:
+                        rows.append(self._snapshot(record))
+            return cursor, rows
 
     def wait(self, operation_id, timeout=None):
         """Wait up to the caller's budget; pending work keeps its actual state."""
@@ -481,7 +544,7 @@ class OperationExecutor:
             row = self.wait(operation_id, 0.05)
             if row["state"] in TERMINAL_STATES:
                 break
-        for child in self.list():
+        for child in self.list(details=False):
             if child["parent_id"] != operation_id:
                 continue
             if not wait_models and child["model"] and not context.cancel_event.is_set():
@@ -506,7 +569,7 @@ class OperationExecutor:
                 record.state = "cancelling"
                 if record.model:
                     self.agent.set_break(True)
-            return record.snapshot()
+            return self._snapshot(record)
 
     def stop_accepting(self):
         """Reject new work while letting the current tool response finish."""
@@ -518,7 +581,8 @@ class OperationExecutor:
         deadline = time.monotonic() + self.parse_timeout(timeout)
         with self._lock:
             self._accepting = False
-            ids = list(self._records)
+            ids = [record.id for record in self._records.values()
+                   if not record.done.is_set() or (record.thread is not None and record.thread.is_alive())]
             if cancel:
                 if self.stages is not None and self.stages._cancellation is not None:
                     self.stages._cancellation.set()

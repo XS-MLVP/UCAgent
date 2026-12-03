@@ -242,3 +242,29 @@ def test_saved_workspace_command_results_are_local_to_selected_workspace(api, tm
     assert rows[0]["result"]["cwd"] == str(tmp_path / "child")
     assert parent["operation_id"] != child["operation_id"]
     assert not any(row["operation_id"] == child["operation_id"] for row in host.events.read("activity")["data"])
+
+
+def test_display_status_omits_completed_payloads_but_detail_query_preserves_them(api, monkeypatch):
+    """Display polling returns active metadata; default and per-ID APIs keep full results."""
+    client, host, runtime = api
+    finished = host.operations.record_result("result", {"evidence": "intact"})
+    active = client.post("/api/cmd", json={"cmd": "sleep 10"}).json()["operation_id"]
+    runtime.manager.stage_index = 1
+    try:
+        with monkeypatch.context() as patch:
+            for stage in runtime.manager.stages:
+                patch.setattr(stage, "get_stage_outcome", lambda: pytest.fail("Display read history"))
+                patch.setattr(stage, "task_info", lambda: pytest.fail("Display rendered prompts"))
+            patch.setattr(host.operations._archive, "read", lambda *args: pytest.fail("Display read old results"))
+            data = client.get("/api/runtime/status?details=false").json()["data"]
+        assert [row["id"] for row in data["operations"]] == [active]
+        assert "result" not in data["operations"][0]
+        detail = client.get(f"/api/operations/{finished['id']}").json()["data"]
+        assert detail["result"] == {"evidence": "intact"}
+        full = client.get("/api/runtime/status").json()["data"]
+        assert "outcome" in full["mission"]["stages"][0]
+        assert "outcome" not in data["mission"]["stages"][0]
+        rows = full["operations"]
+        assert next(row for row in rows if row["id"] == finished["id"])["result"] == detail["result"]
+    finally:
+        host.operations.cancel(active)

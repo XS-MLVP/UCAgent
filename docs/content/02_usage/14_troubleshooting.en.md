@@ -55,3 +55,13 @@ Cancellation involves cooperative execution and process cleanup. Acceptance of a
 ## Reporting an Issue
 
 Include the version, redacted command, role/workflow, stage title/index, task_id/client_id, first error, last successful action, relevant log excerpts, and expected/actual behavior. Mention configuration changes, retries, manual edits, or reused workspaces. Share complete logs only after checking for credentials and verifying the recipient is trusted.
+
+## Responsiveness and memory
+
+See [TUI](04_tui.en.md) for refresh and display retention limits. An omission notice does not remove verification evidence or change stage acceptance and cancellation rules.
+
+- Completed operation payloads use at most 4 MiB of in-memory spooling before moving to a private temporary file. Queries by operation ID still return complete results. Serializing or explicitly reading a large result still needs transient memory. Identity and lifecycle metadata remain in memory and grow with the number of operations. The temporary file does not provide recovery across process restarts.
+- LangChain uses the official SQLite checkpoint component. Historical snapshots and pending writes stay in a private temporary database, preserving the running instance's recovery chain. Current context still requires memory. Closing the backend removes the database; this adds no recovery across process restarts. This applies only to LangChain and trades memory retention for disk space and I/O.
+- UnitTest writes pytest stdout/stderr directly to `.ucagent/test_logs/pytest-*/` in the workspace; standalone RunPyTest uses the same relative path under the test directory. `last_execution.stdout_log` / `stderr_log` identify the full files. Requested log output returns the last 64 KiB per stream, with a full-file path when truncated. Diagnostics still scan the complete logs; truncation cannot turn a timeout, collection error or invalid report into success. Logs remain on disk for operator-controlled archival or cleanup.
+
+Restart UCAgent to load the changed implementation. If a complex DUT remains slow, sample CPU, memory and disk I/O for both the parent and pytest/simulator child processes and correlate them with stages. Display optimizations do not guarantee shorter model waits, compilation, simulation or waveform analysis. A temporary directory on a memory filesystem still consumes system memory. Storage failures remain visible; a failed operation-result archive keeps its in-memory copy and logs the failure.

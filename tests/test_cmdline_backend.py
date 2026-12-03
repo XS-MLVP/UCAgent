@@ -291,3 +291,45 @@ def test_cancelled_cli_releases_its_process_group(owner):
         thread.join(3)
         backend.close()
     assert results[0].reason == "cancelled"
+
+
+@pytest.mark.parametrize("prompt_arg", [None, "--prompt="])
+def test_cli_input_preview_keeps_exact_client_context_and_per_message_identity(owner, prompt_arg):
+    """stdin/argv keep full inputs while events use each prompt's own explicit preview."""
+    from copy import deepcopy
+    from ucagent.runtime.events import EventBuffer
+    from ucagent.util.output import OUTPUT_SINK
+
+    script = ("import sys; from pathlib import Path; "
+              "Path('received.txt').write_text(sys.argv[1].removeprefix('--prompt=') "
+              "if len(sys.argv)>1 else sys.stdin.read())")
+    backend = UCAgentCmdLineBackend(owner, Config({}), argv=[sys.executable, "-c", script],
+                                   prompt_arg=prompt_arg, resume_args=[])
+    backend.init()
+    events = EventBuffer()
+    token = OUTPUT_SINK.set(events.append)
+    raw = json.dumps({"planning_token": "private-coordination", "budget": {"turns": 8}})
+    plain_json = '{"literal": "keep this user-authored JSON"}'
+    try:
+        system = backend.get_system_message("system rules")
+        messages = [system, backend.get_human_message(raw, display_text="First task\nDetails"),
+                    backend.get_human_message(raw, display_text="Second task"),
+                    backend.get_human_message(plain_json), backend.get_human_message(raw, display_text="")]
+        backend.run_turn({"messages": deepcopy(messages)})
+        expected = "\n\n".join([system, "[Human]: " + raw, "[Human]: " + raw,
+                                "[Human]: " + plain_json, "[Human]: " + raw])
+        assert (Path(owner.workspace) / "received.txt").read_text() == expected
+        assert backend.prompt_file.read_text() == expected
+        users = [row for row in events.read("activity")["data"] if row.get("message_role") == "user"]
+        assert [row["text"] for row in users] == ["[Human]: First task\nDetails\n", "[Human]: Second task\n",
+                                                "[Human]: " + plain_json + "\n", "[Human]: \n"]
+        assert [row["content"] for row in users] == ["[Human]: " + raw, "[Human]: " + raw,
+                                                   "[Human]: " + plain_json, "[Human]: " + raw]
+        backend.run_turn({"messages": [backend.get_human_message(raw, display_text="Continue the task")]})
+        assert (Path(owner.workspace) / "received.txt").read_text() == "[Human]: " + raw
+        latest = events.read("activity")["data"][-1]
+        assert latest["text"] == "[Human]: Continue the task\n"
+        assert latest["content"] == "[Human]: " + raw
+    finally:
+        OUTPUT_SINK.reset(token)
+        backend.close()

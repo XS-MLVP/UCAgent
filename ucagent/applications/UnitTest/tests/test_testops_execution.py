@@ -566,3 +566,50 @@ def test_run_pytest_decodes_native_output_independently_of_parent_locale(tmp_pat
     assert stderr == stdout
     assert tool.last_execution["pytest_returncode"] == exit_code
     assert tool.last_execution["diagnostic_code"] == ("OK" if exit_code == 0 else "PYTEST_ASSERTION_FAILURE")
+
+
+def test_pytest_large_logs_keep_full_diagnostics_outside_returned_tail(tmp_path, monkeypatch):
+    """Logs are complete on disk and an early collection error still gates the result."""
+    script = tmp_path / "fake-pytest"
+    script.write_text("#!" + sys.executable + "\nimport os\n"
+                      "os.write(1, b'ERROR collecting tests\\n')\n"
+                      "for _ in range(128): os.write(1, b'x' * 65536)\n"
+                      "os.write(1, b'LATEST\\n')\nraise SystemExit(2)\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(sys, "executable", str(script))
+    tool = RunPyTest()
+    passed, stdout, _ = tool.do(str(tmp_path), return_stdout=True)
+    assert not passed
+    assert len(stdout) < 66000 and stdout.endswith("LATEST\n") and "omitted" in stdout
+    assert "ERROR collecting" not in stdout
+    assert tool.last_execution["diagnostic_code"] == "PYTEST_COLLECTION_ERROR"
+    path = Path(tool.last_execution["stdout_log"])
+    assert path.stat().st_size > 8 * 1024 * 1024
+    with path.open() as stream:
+        assert stream.readline() == "ERROR collecting tests\n"
+    assert len(tool._last_process_stdout) < 66000
+
+
+def test_pytest_timeout_retains_logs_and_is_never_an_accepted_run(tmp_path, monkeypatch):
+    """A timed-out process leaves readable logs and an explicit invocation failure."""
+    script = tmp_path / "fake-pytest"
+    script.write_text("#!" + sys.executable + "\nimport os, time\nos.write(1,b'before timeout\\n')\ntime.sleep(10)\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(sys, "executable", str(script))
+    tool = RunPyTest()
+    passed, stdout, stderr = tool.do(str(tmp_path), timeout=.1, return_stdout=True, return_stderr=True)
+    assert not passed and not tool.last_execution["invocation_success"]
+    assert tool.last_execution["diagnostic_code"] == "PYTEST_TIMEOUT"
+    assert stdout == "before timeout\n" and "timed out" in stderr
+    assert Path(tool.last_execution["stderr_log"]).read_text() == stderr
+
+
+def test_log_scan_preserves_diagnostics_across_chunk_boundaries(tmp_path):
+    """Diagnostic extraction survives split tokens and arbitrarily long whitespace."""
+    from unit_test.testops import _read_pytest_log
+
+    path = tmp_path / "stdout.log"
+    path.write_text("x" * (65536 - 5) + "timed out\ncollected" + " " * 200000 + "0\titems\n")
+    tail, diagnostic = _read_pytest_log(path)
+    assert "timed out" in diagnostic and "collected 0 items" in diagnostic
+    assert len(tail) < 66000

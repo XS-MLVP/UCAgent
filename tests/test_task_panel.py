@@ -25,8 +25,8 @@ class _TaskApp(App):
         self.daemon_cmds = {}
         self.frontend = SimpleNamespace()
         self.frontend.controller = Mock()
-        self.frontend.controller.task_status.return_value = {"mission_name": "Test"}
         self.frontend.controller.mission_info.return_value = {
+            "mission_name": "Test",
             "current_index": 0,
             "stages": [{"index": 0, "title": "step", "fail_count": 0}],
         }

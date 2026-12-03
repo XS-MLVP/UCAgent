@@ -3,18 +3,34 @@ import json
 from pathlib import Path
 import shlex
 from ucagent.runtime.task_contracts import TaskUnavailable
+from ucagent.runtime.agent_view import project_task_status
 from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
 
 
 class SuperAgentView:
     """Read and control one stable Master task through the public API."""
 
-    def __init__(self, provider, task_id):
+    def __init__(self, provider, task_id, *, snapshot=None):
         """Accept the live Global runtime or a disk-discovered Master provider."""
         self.provider, self.task_id = provider, task_id
         self.client = provider.client
         self.generations = {}
         self.last_snapshot = None
+        if snapshot is not None:
+            self._project_snapshot(snapshot)
+
+    def _project_snapshot(self, row):
+        """Bind detached presentation data to its exact execution and connectivity."""
+        connected = row.get("cmd_api", {}).get("status") == "running" and not row.get("connection_error")
+        self.last_snapshot = {**row, "connected": connected, "readonly": not connected,
+                              "stream_id": f"{self.task_id}/{row['client_id']}"}
+        return self.last_snapshot
+
+    def initial_snapshot(self):
+        """Show Master-owned saved facts without waiting for the worker's live status query."""
+        if self.last_snapshot is None:
+            self._project_snapshot(self.provider.agent_status(self.task_id, live=False))
+        return self.last_snapshot
 
     def snapshot(self):
         """Keep process state, execution outcome and connectivity distinct."""
@@ -23,26 +39,39 @@ class SuperAgentView:
         except (TaskUnavailable, ValueError) as error:
             if self.last_snapshot is None:
                 raise
-            return {**self.last_snapshot, "connected": False, "readonly": True, "connection_error": str(error)}
-        connected = row.get("cmd_api", {}).get("status") == "running" and not row.get("connection_error")
-        self.last_snapshot = {**row, "connected": connected, "readonly": not connected,
-                              "stream_id": f"{self.task_id}/{row['client_id']}"}
-        return self.last_snapshot
+            self.last_snapshot = {**self.last_snapshot, "connected": False, "readonly": True,
+                                  "connection_error": str(error)}
+            return self.last_snapshot
+        return self._project_snapshot(row)
 
-    def events_since(self, cursor=0, *, view="combined"):
-        """Follow standard event cursors, including generation changes and retention gaps."""
-        row = self.provider.agent_status(self.task_id)
-        if row.get("cmd_api", {}).get("status") != "running":
-            return self.client.request("GET", f"/api/task/{self.task_id}/events",
-                params={"client_id": row["client_id"], "after": cursor, "view": view})
-        params = {"view": view, "after": cursor}
-        if self.generations.get(view):
-            params["generation"] = self.generations[view]
-        page = self.client.cmd(self.task_id, "events", params=params)
-        if "data" in page and isinstance(page["data"], dict):
-            page = page["data"]
-        self.generations[view] = page.get("generation")
-        return page
+    def events_since(self, cursor=None, *, view="combined", worker_id="", worker_attempt=None, client_id=None):
+        """Read this actor's recent tail first, then incrementally follow its exact execution."""
+        row = self.last_snapshot if self.last_snapshot is not None else self.initial_snapshot()
+        client_id = client_id or row["client_id"]
+        params = {"view": view, "after": cursor if cursor is not None else 0, "worker_id": worker_id}
+        if cursor is None:
+            params["recent"] = True
+        if worker_attempt is not None:
+            params["worker_attempt"] = worker_attempt
+        key = (client_id, view, worker_id, worker_attempt)
+        if client_id == row["client_id"]:
+            if row.get("connection_error"):
+                raise TaskUnavailable(row["connection_error"])
+            if row.get("cmd_api", {}).get("status") == "running":
+                if self.generations.get(key):
+                    params["generation"] = self.generations[key]
+                page = self.client.cmd(self.task_id, "events", params=params)
+                if "data" in page and isinstance(page["data"], dict):
+                    page = page["data"]
+                if (page.get("client_id", client_id) == client_id
+                        and all(event.get("client_id", client_id) == client_id for event in page.get("data", []))):
+                    self.generations[key] = page.get("generation")
+                    return page
+                # A relaunch can switch the proxy between status and events. Read the
+                # original archive at the original cursor, without consuming the new run.
+        params.pop("generation", None)
+        return self.client.request("GET", f"/api/task/{self.task_id}/events",
+                                   params={**params, "client_id": client_id})
 
     def submit_input(self, text, *, command=False):
         """Execute operator commands or enqueue planning-boundary guidance."""
@@ -67,30 +96,58 @@ class SuperAgentView:
 class SubAgentView:
     """Select a worker within its owning Master task, preserving parent-only controls."""
 
-    def __init__(self, parent, worker_id):
-        """Scope a worker identity to the parent task and current client."""
+    def __init__(self, parent, worker_id, *, client_id=None):
+        """Pin a worker to its execution while allowing retries within that execution."""
         self.parent, self.worker_id = parent, worker_id
         self.task_id = parent.task_id
+        self.client_id = client_id
         self.worker_attempt = 1
+        self.last_snapshot = None
+        if getattr(parent, "last_snapshot", None) is not None:
+            self._project_snapshot(parent.last_snapshot)
+
+    def initial_snapshot(self):
+        """Project the worker from the fast saved parent snapshot."""
+        return self._project_snapshot(self.parent.initial_snapshot())
 
     def snapshot(self):
         """Read the worker projection from its parent's standard runtime snapshot."""
-        parent = self.parent.snapshot()
-        child = next((row for row in parent.get("children", []) if row["worker_id"] == self.worker_id), {})
-        self.worker_attempt = child.get("attempt", 1)
-        return {**child, "role": "sub", "task_id": self.parent.task_id, "worker_id": self.worker_id,
-                "children": [], "workflow": parent.get("workflow", ""), "readonly": parent["readonly"],
-                "connected": parent["connected"], "parent_recovery": parent.get("recovery", {}),
-                "stream_id": f"{parent['stream_id']}/{self.worker_id}/{self.worker_attempt}"}
+        return self._project_snapshot(self.parent.snapshot())
 
-    def events_since(self, cursor=0, *, view="combined"):
-        """Filter after scanning so a sparse worker stream still advances its cursor."""
-        page = self.parent.events_since(cursor, view=view)
+    def _project_snapshot(self, parent):
+        """Keep a pinned historical worker separate from the parent's replacement execution."""
+        child = next((row for row in reversed(parent.get("children", []))
+                      if row["worker_id"] == self.worker_id and (self.client_id is None
+                          or row.get("client_id", parent.get("client_id")) == self.client_id)), None)
+        if child is None:
+            raise TaskUnavailable("Sub execution is unavailable; refresh the parent task")
+        self.client_id = child.get("client_id", parent.get("client_id"))
+        historical = child.get("historical", False) or self.client_id != parent.get("client_id")
+        self.worker_attempt = child.get("attempt", 1)
+        self.last_snapshot = {**child, "role": "sub", "task_id": self.task_id, "worker_id": self.worker_id,
+                "children": [], "workflow": parent.get("workflow", ""),
+                "historical": historical, "readonly": historical or parent["readonly"],
+                "connected": not historical and parent["connected"],
+                "parent_recovery": {} if historical else parent.get("recovery", {}),
+                "stream_id": f"{self.task_id}/{self.client_id}/{self.worker_id}/{self.worker_attempt}"}
+        if not historical and parent.get("connection_error"):
+            self.last_snapshot["connection_error"] = parent["connection_error"]
+        return self.last_snapshot
+
+    def events_since(self, cursor=None, *, view="combined"):
+        """Filter at the event owner before pagination so unrelated workers never delay this page."""
+        snapshot = self.last_snapshot if self.last_snapshot is not None else self.initial_snapshot()
+        attempt = snapshot.get("attempt", 1)
+        page = self.parent.events_since(cursor, view=view, worker_id=self.worker_id,
+                                       worker_attempt=attempt, client_id=self.client_id)
         return {**page, "data": [row for row in page.get("data", [])
-                if row.get("worker_id") == self.worker_id and row.get("worker_attempt", 1) == self.worker_attempt]}
+                if row.get("worker_id") == self.worker_id and row.get("worker_attempt", 1) == attempt]}
 
     def submit_input(self, text, *, command=False):
         """Route guidance through the Super without creating a second worker input owner."""
+        snapshot = self.snapshot()
+        if snapshot["readonly"]:
+            raise ValueError("This Sub execution is read-only; open the current Super page")
         if command:
             raise ValueError("Run control commands from the parent Super page")
         return self.parent.submit_input(f"Regarding Sub {self.worker_id}: {text}")
@@ -110,6 +167,6 @@ class DiskRunProvider:
         if self.client is None:
             raise ValueError("Master is offline; reopen this project's Global or Web manager")
 
-    def agent_status(self, task_id):
-        """Read live task facts and the standard runtime projection."""
-        return self.client.status(task_id)
+    def agent_status(self, task_id, *, live=True):
+        """Use saved Master facts for first paint, then refresh live task telemetry."""
+        return self.client.status(task_id) if live else project_task_status(self.client.task(task_id))

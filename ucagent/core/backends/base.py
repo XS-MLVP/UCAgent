@@ -112,7 +112,7 @@ class AgentBackendBase(object):
         Create and return a human message with the given text.
 
         :param text: The full text content supplied to the model.
-        :param display_text: Optional local display body; external clients own their rendering.
+        :param display_text: Optional UCAgent display body; the model still receives the full text.
         :return: A HumanMessage instance.
         """
         raise NotImplementedError("Subclasses must implement this method.")

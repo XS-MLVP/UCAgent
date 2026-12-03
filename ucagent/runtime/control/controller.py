@@ -234,12 +234,12 @@ class Controller:
         """Read agent statistics without consuming prompts or executing the model."""
         return public_data(self.agent.status_info())
 
-    def tool_list(self, name=None):
+    def tool_list(self, name=None, *, include_schema=True):
         """Return tool metadata, including schemas, without exposing tool objects."""
         tools = [self._tool(name)] if name else self.agent.test_tools
-        return [{"name": tool.name, "description": tool.description,
-                 "call_count": tool.call_count, "args": public_data(tool.args),
-                 "is_hot": tool.is_hot()} for tool in tools]
+        return [{"name": tool.name, "call_count": tool.call_count, "is_hot": tool.is_hot(),
+                 **({"description": tool.description, "args": public_data(tool.args)}
+                    if include_schema else {})} for tool in tools]
 
     def tool_timeout_list(self):
         """Read the domain owner's tool timeout settings."""
@@ -292,18 +292,21 @@ class Controller:
         """Read stage tips; never call the agent's prompt-consuming tips method."""
         return {"tips": self.agent.stage_manager.get_current_tips()}
 
-    def mission_info(self, format=None):
+    def mission_info(self, format=None, *, include_outcomes=True):
         """Describe stage flags and outcomes without terminal color or layout."""
         manager = self.agent.stage_manager
-        result = self.task_status()
-        stages = result["task_list"]["stage_list"]
+        stages = public_data(manager.status(include_details=False)["stage_list"])
         current = manager.get_current_stage()
         for row, stage in zip(stages, manager.stages):
             index = row["index"]
             row["is_current"] = stage is current
             row["can_edit_flags"] = index > manager.stage_index and not stage.is_completed()
-            row["outcome"] = public_data(stage.get_stage_outcome()) if index <= manager.stage_index else None
-        return {"mission_name": result["mission_name"], "current_index": manager.stage_index,
+            if not include_outcomes:
+                row["time_cost_seconds"] = stage.get_time_cost()
+                row["time_running"] = stage.time_start is not None and stage.time_end is None
+            if include_outcomes:
+                row["outcome"] = public_data(stage.get_stage_outcome()) if index <= manager.stage_index else None
+        return {"mission_name": self.agent.cfg.get_value("mission.name", "None"), "current_index": manager.stage_index,
                 "enable_llm_fail_suggestion": manager.llm_fail_suggestion is not None,
                 "enable_llm_pass_suggestion": manager.llm_pass_suggestion is not None,
                 "stages": stages}

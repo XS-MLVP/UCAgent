@@ -19,7 +19,6 @@ from pydantic import BaseModel, Field
 from ucagent.util.test_tools import ucagent_lib_path
 from ucagent.util.log import debug, info, warning
 import os
-import psutil
 import shutil
 from typing import Tuple
 import subprocess
@@ -27,6 +26,8 @@ import json
 import re
 import shlex
 import sys
+from pathlib import Path
+from tempfile import mkdtemp
 
 from .report_store import save_current_test_report
 
@@ -93,6 +94,42 @@ def _pytest_target_directory_errors(
     return errors
 
 
+_PYTEST_OUTPUT_PATTERNS = (
+    r"timed out",
+    r"file or directory not found",
+    r"error collecting|errors during collection|error during collection|"
+    r"importerror while importing test module|internalerror|syntaxerror|indentationerror|taberror",
+    r"collected\s+0\s+items?|no tests ran",
+)
+_PYTEST_LOG_TAIL = 64 * 1024
+
+
+def _read_pytest_log(path):
+    """Scan all diagnostics with bounded memory and return a marked UTF-8 log tail."""
+    matches = set()
+    overlap = ""
+    whitespace_overlap = ""
+    with path.open(encoding="utf-8", errors="replace") as stream:
+        while chunk := stream.read(_PYTEST_LOG_TAIL):
+            window = overlap + chunk.lower()
+            for pattern in _PYTEST_OUTPUT_PATTERNS:
+                for match in re.finditer(pattern, window):
+                    matches.add(re.sub(r"\s+", " ", match.group()))
+            # The no-tests expression permits unbounded whitespace between words.
+            normalized = whitespace_overlap + re.sub(r"\s+", " ", chunk.lower())
+            if re.search(r"collected\s+0\s+items?", normalized):
+                matches.add("collected 0 items")
+            whitespace_overlap = re.sub(r"\s+", " ", normalized)[-128:]
+            overlap = window[-128:]
+    size = path.stat().st_size
+    with path.open("rb") as stream:
+        stream.seek(max(0, size - _PYTEST_LOG_TAIL))
+        tail = stream.read(_PYTEST_LOG_TAIL).decode("utf-8", errors="replace")
+    if size > _PYTEST_LOG_TAIL:
+        tail = f"[Earlier output omitted; full log: {path}]\n" + tail
+    return tail, "\n".join(sorted(matches))
+
+
 def classify_pytest_execution(
     returncode: int | None,
     stdout: str,
@@ -109,22 +146,11 @@ def classify_pytest_execution(
     # (returncode 0) may legitimately print phrases like "timed out" inside
     # assertion messages or logs, and those must not flip the classification.
     failed_run = returncode != 0
-    if failed_run and "timed out" in lowered:
-        code = "PYTEST_TIMEOUT"
-        success = False
-    elif failed_run and "file or directory not found" in lowered:
-        code = "PYTEST_TARGET_NOT_FOUND"
-        success = False
-    elif failed_run and re.search(
-        r"error collecting|errors during collection|error during collection|"
-        r"importerror while importing test module|internalerror|syntaxerror|"
-        r"indentationerror|taberror",
-        lowered,
-    ):
-        code = "PYTEST_COLLECTION_ERROR"
-        success = False
-    elif failed_run and re.search(r"collected\s+0\s+items?|no tests ran", lowered):
-        code = "PYTEST_NO_TESTS_COLLECTED"
+    matched = next((index for index, pattern in enumerate(_PYTEST_OUTPUT_PATTERNS)
+                    if failed_run and re.search(pattern, lowered)), None)
+    if matched is not None:
+        code = ("PYTEST_TIMEOUT", "PYTEST_TARGET_NOT_FOUND", "PYTEST_COLLECTION_ERROR",
+                "PYTEST_NO_TESTS_COLLECTED")[matched]
         success = False
     elif returncode == 0 and report_exists and not report_has_tests:
         code = "PYTEST_NO_TESTS_COLLECTED"
@@ -170,11 +196,11 @@ class ArgRunPyTest(BaseModel):
     )
     return_stdout: bool = Field(
         default=False,
-        description="Whether to return the standard output of the test run."
+        description="Return the last 64 KiB of stdout, with the full log path if truncated."
     )
     return_stderr: bool = Field(
         default=False,
-        description="Whether to return the standard error of the test run."
+        description="Return the last 64 KiB of stderr, with the full log path if truncated."
     )
     timeout: int = Field(
         default=15,
@@ -188,8 +214,8 @@ class RunPyTest(UCTool):
     name: str = "RunPyTest"
     description: str = ("Run pytest tests in a specified directory or a test file."
                         "By default only return if all tests is pass or not.\n"
-                        "If arg `return_stdout` is True, it will return the standard output of the test run.\n"
-                        "If arg `return_stderr` is True, it will return the standard error of the test run.\n"
+                        "If arg `return_stdout` is True, it returns the last 64 KiB of stdout with a full log path when truncated.\n"
+                        "If arg `return_stderr` is True, it returns the last 64 KiB of stderr with a full log path when truncated.\n"
                         )
     args_schema: ArgsSchema = ArgRunPyTest
     return_direct: bool = False
@@ -210,6 +236,7 @@ class RunPyTest(UCTool):
     )
     _last_process_stdout: str = ""
     _last_process_stderr: str = ""
+    _last_process_diagnostics: str | None = None
 
     def set_extra_python_paths(self, paths: list[str]) -> "RunPyTest":
         """Set trusted import roots that precede caller-provided Python paths."""
@@ -229,7 +256,8 @@ class RunPyTest(UCTool):
              timeout: int = 15,
              pytest_ex_env: dict = {},
              run_manager: CallbackManagerForToolRun = None, python_paths: list = None) -> Tuple[int, str, str]:
-        """Run the Python tests."""
+        """Run pytest with file-backed logs, bounded excerpts and complete diagnostic scanning."""
+        self._last_process_diagnostics = None
         if not os.path.exists(test_dir_or_file):
             diagnostic = {
                 "error_code": "PYTEST_TARGET_NOT_FOUND",
@@ -248,8 +276,6 @@ class RunPyTest(UCTool):
             self._last_process_stdout = ""
             self._last_process_stderr = json.dumps(diagnostic, indent=2)
             return False, "", self._last_process_stderr if return_stderr else ""
-        ret_stdout, ret_stderr = "", ""
-        invocation_stdout, invocation_stderr = "", ""
         env = os.environ.copy()
         pythonpath = env.get("PYTHONPATH", "")
         requested_python_paths = [
@@ -323,75 +349,54 @@ class RunPyTest(UCTool):
         ENV_ARGS = shlex.split(env.get("UCA_PYTEST_ARGS", "").replace(";", " ").strip())
         cmd = [sys.executable, "-P", "-m", "pytest", *ENV_ARGS, "-s", *self.get_pytest_args(), *test_target]
         info(f"Run command: PYTHONPATH={env['PYTHONPATH']} {' '.join(cmd)} (in {work_dir})\n")
+        worker = None
         try:
-            worker = subprocess.Popen(
-                cmd,
-                # Capture both streams internally so execution diagnostics can
-                # distinguish assertion failures from collection/usage errors.
-                # The public return values still honor return_stdout/return_stderr.
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                # Native simulator readers can change the process locale to C.
-                # Pytest logs are UTF-8; stray native bytes must not discard results.
-                encoding="utf-8",
-                errors="replace",
-                env=env,
-                bufsize=10,
-                cwd=work_dir
-            )
-            self.pre_call(worker)
-            invocation_stdout, invocation_stderr = worker.communicate(timeout=timeout)
+            log_root = Path(getattr(self, "workspace", work_dir)) / ".ucagent" / "test_logs"
+            log_root.mkdir(parents=True, exist_ok=True)
+            log_dir = Path(mkdtemp(prefix="pytest-", dir=log_root)).resolve()
+            stdout_path, stderr_path = log_dir / "stdout.log", log_dir / "stderr.log"
+            timed_out = False
+            with stdout_path.open("wb") as stdout_log, stderr_path.open("wb") as stderr_log:
+                worker = subprocess.Popen(cmd, stdout=stdout_log, stderr=stderr_log, env=env, cwd=work_dir)
+                try:
+                    self.pre_call(worker)
+                    worker.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    timed_out = True
+                    worker.terminate()
+                    try:
+                        worker.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        worker.kill()
+                        worker.wait()
+                    stderr_log.write(
+                        f"\nTest run timed out after {timeout} seconds. "
+                        "You may try increasing the timeout argument.\n".encode("utf-8"))
+                finally:
+                    # A callback failure must not leave pytest writing to closed logs.
+                    if worker.poll() is None:
+                        worker.kill()
+                        worker.wait()
+            invocation_stdout, stdout_diagnostics = _read_pytest_log(stdout_path)
+            invocation_stderr, stderr_diagnostics = _read_pytest_log(stderr_path)
             self._last_process_stdout = invocation_stdout
             self._last_process_stderr = invocation_stderr
+            self._last_process_diagnostics = stdout_diagnostics + "\n" + stderr_diagnostics
             self.last_execution = classify_pytest_execution(
-                worker.returncode, invocation_stdout, invocation_stderr
-            )
-            self.last_execution["working_directory"] = work_dir
-            self.last_execution["command_targets"] = test_target
-            ret_stdout = invocation_stdout if return_stdout else ""
-            ret_stderr = invocation_stderr if return_stderr else ""
-            return worker.returncode == 0, ret_stdout, ret_stderr
-        except subprocess.TimeoutExpired as e:
-            try:
-                worker.terminate()
-                _, alive = psutil.wait_procs([worker], timeout=3)
-                if alive:
-                    worker.kill()
-            except Exception as ex:
-                warning(f"Error terminating process: {ex}")
-            invocation_stdout, invocation_stderr = worker.communicate()
-            timeout_message = (
-                f"\nTest run timed out after {e.timeout} seconds. "
-                "You may try increasing the timeout argument."
-            )
-            invocation_stderr += timeout_message
-            self._last_process_stdout = invocation_stdout
-            self._last_process_stderr = invocation_stderr
-            self.last_execution = classify_pytest_execution(
-                worker.returncode, invocation_stdout, invocation_stderr
-            )
-            self.last_execution["diagnostic_code"] = "PYTEST_TIMEOUT"
-            ret_stdout = invocation_stdout if return_stdout else ""
-            ret_stderr = invocation_stderr if return_stderr else ""
-            return False, ret_stdout, ret_stderr
-        except subprocess.CalledProcessError as e:
-            invocation_stdout = (e.stdout or "") if isinstance(e.stdout, str) else ""
-            invocation_stderr = (e.stderr or "") if isinstance(e.stderr, str) else ""
-            invocation_stderr += f"\nCalledProcessError: {e}"
-            self._last_process_stdout = invocation_stdout
-            self._last_process_stderr = invocation_stderr
-            self.last_execution = classify_pytest_execution(
-                getattr(e, "returncode", None), invocation_stdout, invocation_stderr
-            )
-            return False, invocation_stdout if return_stdout else "", invocation_stderr if return_stderr else ""
-        except Exception as e:
-            invocation_stderr = f"Exception: {e}"
+                worker.returncode, self._last_process_diagnostics, "")
+            if timed_out:
+                self.last_execution.update(diagnostic_code="PYTEST_TIMEOUT", invocation_success=False)
+            self.last_execution.update(working_directory=work_dir, command_targets=test_target,
+                                       stdout_log=str(stdout_path), stderr_log=str(stderr_path))
+            return (not timed_out and worker.returncode == 0,
+                    invocation_stdout if return_stdout else "",
+                    invocation_stderr if return_stderr else "")
+        except Exception as error:
+            invocation_stderr = f"Exception: {error}"
             self._last_process_stdout = ""
             self._last_process_stderr = invocation_stderr
-            self.last_execution = classify_pytest_execution(
-                None, "", invocation_stderr
-            )
+            self._last_process_diagnostics = None
+            self.last_execution = classify_pytest_execution(None, "", invocation_stderr)
             self.last_execution["diagnostic_code"] = "PYTEST_INVOCATION_ERROR"
             return False, "Test Fail" if return_stdout else "", invocation_stderr if return_stderr else ""
 
@@ -446,8 +451,8 @@ class RunUnityChipTest(RunPyTest):
                         "Afert running the tests, it will return:\n"
                         "- The stdout/stderr output of the test run (default off).\n"
                         "- a json test report, include how many tests passed/failed, an overview of the functional coverage/un-coverage data.\n"
-                        "If arg `return_stdout` is True, it will return the standard output of the test run.\n"
-                        "If arg `return_stderr` is True, it will return the standard error of the test run.\n"
+                        "If arg `return_stdout` is True, it returns the last 64 KiB of stdout with a full log path when truncated.\n"
+                        "If arg `return_stderr` is True, it returns the last 64 KiB of stderr with a full log path when truncated.\n"
                         )
 
     # custom variables
@@ -538,11 +543,13 @@ class RunUnityChipTest(RunPyTest):
         )
         execution = classify_pytest_execution(
             self.last_execution.get("pytest_returncode"),
-            self._last_process_stdout,
-            self._last_process_stderr,
+            self._last_process_stdout if self._last_process_diagnostics is None else self._last_process_diagnostics,
+            self._last_process_stderr if self._last_process_diagnostics is None else "",
             report_exists=report_exists and report_error_code is None,
             report_has_tests=report_has_tests,
         )
+        if self.last_execution.get("diagnostic_code") == "PYTEST_TIMEOUT":
+            execution.update(diagnostic_code="PYTEST_TIMEOUT", invocation_success=False)
         if (
             self.last_execution.get("pytest_returncode") is None
             and self.last_execution.get("diagnostic_code")

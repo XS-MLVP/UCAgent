@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import queue
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
@@ -16,17 +15,16 @@ from textual.widgets import RichLog, Tab, Tabs
 
 from ucagent.interfaces.terminal.tui.widgets.console_input import ConsoleInput
 from ucagent.interfaces.terminal.tui.mixins.auto_scroll import AutoScrollMixin
-
-
-@dataclass
-class ConsoleEntry:
-    kind: str
-    payload: str
+from ucagent.runtime.session import ConsoleEntry, append_console_entry
+from ucagent.util.text_buffer import DISPLAY_CHARS, TextBuffer, text_tail
 
 
 @dataclass
 class ConsoleWidgetState:
+    """Retain bounded replay entries across view lifetimes."""
+
     entries: list[ConsoleEntry]
+    pending_text: str = ""
 
 
 class ConsoleEventLog(RichLog):
@@ -62,7 +60,7 @@ class ConsoleWidget(AutoScrollMixin, Vertical):
         self.border_title = "Console"
         self._prompt = prompt
         self._extra_height: int = 0
-        self._batch_queue: queue.SimpleQueue[str] = queue.SimpleQueue()
+        self._batch_queue = TextBuffer()
         self.views = ("system", "http") if event_views else ("console",)
         self.active_view = self.views[0]
         self._entries: list[ConsoleEntry] = []
@@ -152,13 +150,14 @@ class ConsoleWidget(AutoScrollMixin, Vertical):
     def queue_output(self, text: str) -> None:
         if not text:
             return
-        self._batch_queue.put_nowait(text)
+        self._batch_queue.append(text)
 
     def export_state(self, *, view: str | None = None) -> ConsoleWidgetState:
         """Export one category without merging unrelated event streams."""
         self._flush_batch()
         return ConsoleWidgetState(
-            entries=[ConsoleEntry(entry.kind, entry.payload) for entry in self._view_entries[view or self.active_view]]
+            entries=[ConsoleEntry(entry.kind, entry.payload) for entry in self._view_entries[view or self.active_view]],
+            pending_text=self._batch_queue.snapshot(),
         )
 
     def restore_state(self, state: ConsoleWidgetState | None) -> None:
@@ -166,29 +165,26 @@ class ConsoleWidget(AutoScrollMixin, Vertical):
         if state is None:
             return
 
+        entries = []
         for entry in state.entries:
+            append_console_entry(entries, entry)
+        self._batch_queue.append(state.pending_text)
+        for entry in entries:
             if entry.kind == "command":
                 self._write_command(entry.payload, record=True, sync_to_console=False)
             elif entry.kind == "output":
                 self._write_output(entry.payload, record=True, sync_to_console=False)
 
     def _flush_batch(self) -> None:
-        texts: list[str] = []
-        while True:
-            try:
-                texts.append(self._batch_queue.get_nowait())
-            except queue.Empty:
-                break
-
-        if not texts:
-            return
-
-        combined = "".join(texts)
-        self.append_output(combined)
+        """Process a bounded output slice without starving input and stage timers."""
+        text = self._batch_queue.read(8192, max_lines=128)
+        if text:
+            self.append_output(text)
 
     def append_output(self, text: str, *, sync_to_console: bool = True, view: str | None = None) -> None:
         """Append to one category, including a category that is currently hidden."""
-        self._write_output(text, record=True, sync_to_console=sync_to_console, view=view)
+        self._write_output(text_tail(text, 8192, lines=128), record=True,
+                           sync_to_console=sync_to_console, view=view)
 
     def _write_output(
             self,
@@ -201,13 +197,11 @@ class ConsoleWidget(AutoScrollMixin, Vertical):
         """Render output in its owning category and retain its replay state."""
         if not text:
             return
+        text = text_tail(text, DISPLAY_CHARS, lines=1000)
         output_log = self._output_log(view)
         entries = self._view_entries[view or self.active_view]
         if record:
-            if entries and entries[-1].kind == "output":
-                entries[-1].payload += text
-            else:
-                entries.append(ConsoleEntry("output", text))
+            append_console_entry(entries, ConsoleEntry("output", text))
         if sync_to_console:
             console = getattr(self.owner, "frontend", None)
             if console is not None and hasattr(console, "record_console_output"):
@@ -232,8 +226,9 @@ class ConsoleWidget(AutoScrollMixin, Vertical):
             record: bool,
             sync_to_console: bool,
     ) -> None:
+        cmd = text_tail(cmd, 4096)
         if record:
-            self._view_entries[self.active_view].append(ConsoleEntry("command", cmd))
+            append_console_entry(self._view_entries[self.active_view], ConsoleEntry("command", cmd))
         if sync_to_console:
             console = getattr(self.owner, "frontend", None)
             if console is not None and hasattr(console, "record_console_command"):
@@ -256,6 +251,7 @@ class ConsoleWidget(AutoScrollMixin, Vertical):
         output_log = self._output_log(view)
         output_log.clear()
         self._view_entries[view].clear()
+        self._batch_queue.clear()
         output_log.auto_scroll = True
         if view == self.active_view:
             self._exit_manual_scroll()

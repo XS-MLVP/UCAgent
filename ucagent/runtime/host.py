@@ -236,7 +236,7 @@ class RuntimeHost:
         state = self.snapshot()
         pending = []
         if state["instance"] == "closing":
-            for row in self.operations.list():
+            for row in self.operations.list(active=True, details=False):
                 if row["state"] not in TERMINAL_STATES:
                     pending.append(f"operation:{row['id']}:{row['command']} ({row['state']})")
             service = getattr(self.agent, "multi_agent", None)
@@ -313,12 +313,13 @@ class RuntimeHost:
                     self._wake.wait(0.1)
                     self._wake.set()
                 continue
-            records = self.operations.list()
+            records = self.operations.list(details=False)
             active_models = any(row["model"] and row["state"] not in TERMINAL_STATES for row in records)
             for record in records:
                 if not record["model"] or record["state"] not in TERMINAL_STATES or record["id"] in self._seen_operations:
                     continue
                 self._seen_operations.add(record["id"])
+                record = self.operations.get(record["id"])
                 if getattr(self.agent, "multi_agent", None) is not None and record["command"] in {"chat", "short_prompt"}:
                     continue
                 reason = (record["result"] or {}).get("reason") if isinstance(record["result"], dict) else None

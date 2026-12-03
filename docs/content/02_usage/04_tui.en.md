@@ -30,13 +30,19 @@ The TUI interface components are illustrated in the figure below.
 - Messages Panel (Top Right Center)
 
   - Real-time message stream with model replies, reasoning text or summaries published by the backend, tool output, and system prompts. CLI reasoning text starts with `[Thinking]`.
-  - Supports focus and scroll control; the title displays the "current/total" message position. For example: Messages (123/456).
+  - Supports focus and scroll control. The panel title stays `Message`, including after history eviction. Queue overflow and long-line truncation retain their in-text notices.
 
 - Console (Bottom)
-  - Output: Area for command and system output, supporting paginated viewing.
+  - Output: Area for command and system output, supporting paginated viewing. Its title stays `Console` after history eviction.
   - Input: Command input line (default prompt "(UnityChip) "). Provides history, completion, and busy status indicators.
 
-Note: The interface automatically refreshes once per second (without affecting input). When messages or output are too long, it enters paginated or manual scrolling mode.
+The standalone TUI refreshes stage times every second. Super/Sub pages also advance an active stage clock from the latest snapshot while waiting for remote updates, and stop estimating when disconnected. Finished durations remain fixed. Stage-list polling does not read artifact history.
+
+Messages are processed every 0.1 seconds in slices of at most 8,192 characters and 128 newlines; pending text continues on later ticks. Messages retains at most 1,000 completed logical lines and 65,536 characters; each line, including the unfinished line, has a 4,096-character tail limit. Each Console category retains at most 1,000 replay segments and 65,536 characters, with up to 1,000 rendered lines; a direct append displays at most its final 8,192 characters and 128 lines. Pending display queues retain at most 262,144 characters and 4,000 chunks. Queue overflow keeps recent text and shows an in-text omission notice.
+
+CLI task inputs use the same concise display previews as LangChain; the complete task context still goes to the model. JSON written by the user or read from a file remains literal task content.
+
+These limits apply to display and replay. They do not truncate model context, Check/Complete evidence, or original operation results. Heavy output may appear in batches, and scrolling history is finite. Automatic notifications for operation results exceeding 64 KiB show a retrieval hint; `GET /api/operations/{operation_id}` returns the complete result. A complete disk copy of ordinary display text depends on runtime log archival; the UI does not promise to retain all output. See [troubleshooting](14_troubleshooting.en.md#responsiveness-and-memory) for test log locations.
 
 ### Operations and Shortcuts
 
