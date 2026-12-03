@@ -26,7 +26,6 @@ def scenario_project(project, contract_writer, monkeypatch):
         """A template or empty-body check must not request a current run."""
         pytest.fail("Structural scenario audit requested current_run")
 
-    monkeypatch.setattr("toffee_ut.stage_audit.current_run", unexpected_run)
     monkeypatch.setattr("toffee_ut.audit.current_run", unexpected_run)
     return project
 
@@ -295,7 +294,7 @@ def test_implemented_multiarg_entry_still_requires_execution(scenario_project, m
         """Expose that membership passed, without fabricating a native execution receipt."""
         raise ValueError("Synthetic test has no execution evidence")
 
-    monkeypatch.setattr("toffee_ut.stage_audit.current_run", no_execution)
+    monkeypatch.setattr("toffee_ut.audit.current_run", no_execution)
     monkeypatch.setattr("toffee_ut.stage_audit.current_case_runs", no_execution)
     result = audit_project(scenario_project, "Block", phase=phase)
     assert not result["ok"], result

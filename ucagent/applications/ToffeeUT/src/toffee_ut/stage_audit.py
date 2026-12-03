@@ -8,7 +8,7 @@ import yaml
 from .layout import project_layout
 from .implementation import collect_test_files, collected_scenarios, coverage_implementation, non_verifying_cases
 from .paths import local_path, review_source
-from .runner import archived_run, current_case_runs, current_run
+from .runner import archived_run, current_case_runs
 from .source_review import source_review
 
 
@@ -71,7 +71,7 @@ def _validate_functional_failures(workspace, dut, project, checked, requirements
 def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_required=None,
                          build_options=None, thresholds=None, random_required=False):
     """Validate the concrete artifact for one restored stage, never merely its name."""
-    from .audit import audit_project, contracts, delivery_data, read_spec, verification_plan
+    from .audit import audit_project, contracts, delivery_data, functional_coverage_blocker, read_spec, verification_plan
 
     if phase not in RESTORED_PHASES:
         raise ValueError(f"Unknown restored phase: {phase}")
@@ -281,30 +281,29 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                 if missing:
                     raise ValueError("Each active scenario requires an implemented or explicitly failing test template: "
                                      + ", ".join(sorted(missing)))
-                if phase in {"case_batch", "refine_tests"}:
-                    if phase == "refine_tests":
-                        checked = current_run(workspace, project, dut, full=True)
-                        batches = [(checked, checked["cases"]["cases"])]
-                    else:
-                        batches = current_case_runs(workspace, project, dut)
-                    functional = [case for _, cases in batches for case in cases.values() if not case["selftest"]]
+                if phase == "case_batch":
+                    functional = [case for _, cases in current_case_runs(workspace, project, dut)
+                                  for case in cases.values() if not case["selftest"]]
                     if {name for name, row in scenarios.items() if row["status"] == "active"} - {tag for case in functional for tag in case["scenarios"]}:
                         raise ValueError("Execute all active scenarios using RunToffee before advancing")
                     if any(not case["native_duts"] for case in functional):
                         raise ValueError("Real functional cases must register their native DUT in the signed run")
-                    if phase == "refine_tests":
-                        data = delivery_data(workspace, dut, project)
-                        if data["unregistered_cases"] or data["missing_scenarios"]:
-                            raise ValueError("Review each active scenario on a registered real DUT with current execution evidence")
-                        review = read_spec(review_path, "stage_evidence", dut)
-                        entry = review.get("reviews", {}).get(phase)
-                        if not isinstance(entry, dict) or entry.get("run") != checked["record"]["run"]:
-                            raise ValueError("Add a source-linked refine_tests review for this exact signed run")
-                        if set(entry) - {"run", "source", "observation", "next_action"}:
-                            raise ValueError("refine_tests uses run, source, observation and next_action")
-                        if not isinstance(entry.get("observation"), str) or not entry["observation"].strip():
-                            raise ValueError("Review the real assertions and completion obligations, not merely their labels")
-                        review_source(workspace, review_path, entry.get("source"))
+                elif phase == "refine_tests":
+                    data = delivery_data(workspace, dut, project)
+                    if (not data["full_selection"] or data["missing_scenarios"] or data["unregistered_cases"]
+                            or any(not case["native_duts"] for case in data["case_details"].values() if not case["selftest"])):
+                        raise ValueError("Review each active scenario on a registered real DUT with current execution evidence")
+                    if blocker := functional_coverage_blocker(data, project, phase):
+                        return blocker
+                    review = read_spec(review_path, "stage_evidence", dut)
+                    entry = review.get("reviews", {}).get(phase)
+                    if not isinstance(entry, dict) or entry.get("run") != data["run"]:
+                        raise ValueError("Add a source-linked refine_tests review for this exact signed run")
+                    if set(entry) - {"run", "source", "observation", "next_action"}:
+                        raise ValueError("refine_tests uses run, source, observation and next_action")
+                    if not isinstance(entry.get("observation"), str) or not entry["observation"].strip():
+                        raise ValueError("Review the real assertions and completion obligations, not merely their labels")
+                    review_source(workspace, review_path, entry.get("source"))
             elif phase in {"env_selftest", "mock_tests", "mock_batch", "api_tests"}:
                 role = {"env_selftest": "envcheck", "mock_tests": "mockcheck",
                         "mock_batch": "mockcheck", "api_tests": "api"}[phase]
@@ -401,6 +400,8 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                             raise ValueError("Review a full current DUT run, its registered native cases, every scenario and all classified failures")
                         if entry.get("run") != data["run"]:
                             raise ValueError("Review must identify the exact current signed run")
+                        if blocker := functional_coverage_blocker(data, project, phase):
+                            return blocker
                         if random_required:
                             random = audit_restored_phase(workspace, dut, project, "random")
                             if not random["ok"]:
