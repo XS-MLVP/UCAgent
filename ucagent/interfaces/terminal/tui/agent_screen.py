@@ -267,7 +267,8 @@ class AgentScreen(Screen):
 
     async def refresh_view(self):
         """Load saved facts first, then let live status and event delivery proceed independently."""
-        if self.refreshing or not self.is_mounted or self.app.screen is not self:
+        if (self.refreshing or not self.is_mounted or not self.app.screen_stack
+                or self.app.screen_stack[-1] is not self):
             return
         self.refreshing = True
         try:
@@ -286,7 +287,7 @@ class AgentScreen(Screen):
     async def refresh_snapshot(self):
         """Poll telemetry separately so slow file statistics cannot block message delivery."""
         if (self.snapshot_refreshing or not self.is_mounted or not self.snapshot_data
-                or self.app.screen is not self):
+                or not self.app.screen_stack or self.app.screen_stack[-1] is not self):
             return
         self.snapshot_refreshing = True
         try:
@@ -301,7 +302,7 @@ class AgentScreen(Screen):
     async def refresh_events(self):
         """Load recent actor-scoped events and drain subsequent pages without a status-query barrier."""
         if (self.events_refreshing or not self.is_mounted or not self.snapshot_data
-                or self.app.screen is not self
+                or not self.app.screen_stack or self.app.screen_stack[-1] is not self
                 or (self.history_loaded_stream is not None and self.history_loaded_stream == self.stream_id)):
             return
         self.events_refreshing = True

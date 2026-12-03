@@ -829,7 +829,10 @@ async def test_navigation_uses_tree_snapshot_and_hidden_page_stops_polling(globa
 
     async with app.run_test(size=(120, 38)) as pilot:
         await app.refresh_global()
-        assert task_id in app.agent_rows
+        deadline = asyncio.get_running_loop().time() + 3
+        while task_id not in app.agent_rows:
+            assert asyncio.get_running_loop().time() < deadline
+            await pilot.pause(.01)
         monkeypatch.setattr(runtime, "agent_status", status)
         app.open_agent(task_id)
         await wait_for_agent_messages(pilot, task_id, "SUPER DETAILS")
