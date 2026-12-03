@@ -5223,6 +5223,20 @@
       "review_scope": "inspect_command_usage"
     },
     {
+      "path": "tests/test_tui_performance.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B01",
+        "B02",
+        "B07"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Exercise lightweight mission queries, bounded operation results and responsive TUI output."
+    },
+    {
       "path": "tests/test_global_tui.py",
       "markers": [
         "business_command"
@@ -5714,9 +5728,10 @@
           "target_file": "tests/test_cmdline_backend.py",
           "tests": [
             "test_command_backend_attributes_multi_agent_text",
-            "test_command_backend_displays_only_public_reasoning_text"
+            "test_command_backend_displays_only_public_reasoning_text",
+            "test_cli_input_preview_keeps_exact_client_context_and_per_message_identity"
           ],
-          "contract": "Retain qualified Super/Sub identity and display public reasoning text in command backend messages."
+          "contract": "Retain qualified Super/Sub identity and public reasoning text; readable input previews preserve exact client context and per-message identity."
         }
       ]
     },
@@ -5921,9 +5936,10 @@
           "tests": [
             "test_check_messages_publish_every_result_with_the_executing_identity",
             "test_check_result_message_is_attributed_and_actionable",
-            "test_three_layer_messages_survive_tui_reentry"
+            "test_three_layer_messages_survive_tui_reentry",
+            "test_message_title_stays_fixed_after_eviction_scroll_restore_and_clear"
           ],
-          "contract": "Preserve attributed Check/Complete outcomes and three-layer message replay across TUI attachment."
+          "contract": "Preserve attributed Check/Complete outcomes, three-layer message replay and fixed Message titles across eviction, scrolling, restoration and clearing."
         }
       ]
     },
