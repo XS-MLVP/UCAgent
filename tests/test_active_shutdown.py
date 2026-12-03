@@ -232,6 +232,12 @@ def test_blocking_cleanup_does_not_hide_grace_expiry_or_disable_force(tmp_path):
     forced = Mock()
     host, runtime = make_host(tmp_path, shutdown_timeout=0.04, force_exit=forced)
     entered, release = threading.Event(), threading.Event()
+    grace_expired = threading.Event()
+
+    def observe_output(text):
+        """Signal when the grace-expiry diagnostic names the slow cleanup."""
+        if "Shutdown grace period expired" in text and "Langfuse shutdown" in text:
+            grace_expired.set()
 
     def slow_exporter():
         """Hold a cleanup callback after all task execution has drained."""
@@ -240,18 +246,21 @@ def test_blocking_cleanup_does_not_hide_grace_expiry_or_disable_force(tmp_path):
         assert release.wait(3)
         runtime.agent._cleanup_activity = None
 
+    host.output.subscribe(observe_output)
     host.add_cleanup(slow_exporter)
     host.start()
     try:
         host.request_shutdown()
         assert entered.wait(1)
         assert host.wait(0.1)["instance"] == "closing"
+        assert grace_expired.wait(2), "Shutdown grace-expiry diagnostic was not published"
         assert host.shutdown_status()["pending"] == ["Langfuse shutdown"]
         assert "Langfuse shutdown" in "\n".join(host.output.get_lines())
         host.registry.execute("q force", runtime.session)
         forced.assert_called_once_with(130)
     finally:
         release.set()
+        host.output.unsubscribe(observe_output)
     assert host.wait(3)["instance"] == "closed"
 
 

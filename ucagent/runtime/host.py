@@ -69,6 +69,7 @@ class RuntimeHost:
         self._shutdown_deadline = None
         self._shutdown_phase = None
         self._shutdown_timer = None
+        self._shutdown_reported_pending = None
         self.registry = create_registry(self.controller, executors={
             "operations": self.operations, "stages": self.operations.stages,
             "services": self.services, "host": self, "session": SessionCommands()})
@@ -257,8 +258,18 @@ class RuntimeHost:
         if self._closed.is_set():
             return
         status = self.shutdown_status()
-        self.output.emit("Shutdown grace period expired; waiting for: " + "; ".join(status["pending"])
-                         + ". Continue waiting or enter q force to terminate without further cleanup.\n")
+        pending = status["pending"]
+        with self._lock:
+            if self._closed.is_set():
+                return
+            changed = pending != self._shutdown_reported_pending
+            self._shutdown_reported_pending = pending
+            self._shutdown_timer = threading.Timer(0.1, self._shutdown_expired)
+            self._shutdown_timer.daemon = True
+            self._shutdown_timer.start()
+        if changed:
+            self.output.emit("Shutdown grace period expired; waiting for: " + "; ".join(pending)
+                             + ". Continue waiting or enter q force to terminate without further cleanup.\n")
 
     def request_shutdown(self, reason="quit", *, exit_code=0):
         """Stop admission once and start one grace deadline without blocking the caller."""
