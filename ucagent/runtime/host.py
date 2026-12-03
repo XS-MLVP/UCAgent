@@ -260,16 +260,16 @@ class RuntimeHost:
         status = self.shutdown_status()
         pending = status["pending"]
         with self._lock:
-            if self._closed.is_set():
+            if self._closed.is_set() or self.instance_state != "closing":
                 return
             changed = pending != self._shutdown_reported_pending
             self._shutdown_reported_pending = pending
             self._shutdown_timer = threading.Timer(0.1, self._shutdown_expired)
             self._shutdown_timer.daemon = True
             self._shutdown_timer.start()
-        if changed:
-            self.output.emit("Shutdown grace period expired; waiting for: " + "; ".join(pending)
-                             + ". Continue waiting or enter q force to terminate without further cleanup.\n")
+            if changed:
+                self.output.emit("Shutdown grace period expired; waiting for: " + "; ".join(pending)
+                                 + ". Continue waiting or enter q force to terminate without further cleanup.\n")
 
     def request_shutdown(self, reason="quit", *, exit_code=0):
         """Stop admission once and start one grace deadline without blocking the caller."""

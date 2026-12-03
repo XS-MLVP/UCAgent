@@ -264,6 +264,18 @@ def test_blocking_cleanup_does_not_hide_grace_expiry_or_disable_force(tmp_path):
     assert host.wait(3)["instance"] == "closed"
 
 
+def test_shutdown_expiry_does_not_report_after_closed_state(tmp_path):
+    """A pending timer callback cannot report after shutdown has entered its closed state."""
+    host, _ = make_host(tmp_path)
+    host.instance_state = "closed"
+    output = host.output.get_lines()
+
+    host._shutdown_expired()
+
+    assert host._shutdown_timer is None
+    assert host.output.get_lines() == output
+
+
 def test_console_accepts_second_quit_and_force_during_pending_shutdown(tmp_path):
     """The normal terminal loop remains active after q instead of falling into host.wait()."""
     release, entered = threading.Event(), threading.Event()
