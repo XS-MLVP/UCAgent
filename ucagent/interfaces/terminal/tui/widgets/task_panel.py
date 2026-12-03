@@ -52,13 +52,11 @@ class TaskPanel(VerticalScroll):
     def update_content(self) -> None:
         """Update panel content from Controller data."""
         console = self.app.frontend
-        task_data = console.controller.task_status()
-        mission_name = task_data.get("mission_name") or task_data.get(
-            "task_list", {}
-        ).get("mission", "")
+        mission = console.controller.mission_info(include_outcomes=False)
+        mission_name = mission["mission_name"]
         self.query_one("#mission-title", Static).update(mission_name)
 
-        task_lines = self._format_task_lines()
+        task_lines = self._format_task_lines(mission)
         self.query_one("#task-list", Static).update(
             Text.from_ansi("\n".join(task_lines))
         )
@@ -69,10 +67,11 @@ class TaskPanel(VerticalScroll):
         self._update_daemon_cmds()
         self._update_status_summary()
 
-    def _format_task_lines(self) -> list[str]:
+    def _format_task_lines(self, mission=None) -> list[str]:
         """Restore the mission's visual markers from detached controller data."""
         console = self.app.frontend
-        return format_mission(console.controller.mission_info(),
+        return format_mission(mission if mission is not None else
+                              console.controller.mission_info(include_outcomes=False),
                               use_skills=console.agent.cfg.get_value("skill.use_skill", False))
 
     @work(group="changed-files", exit_on_error=False)
@@ -98,7 +97,7 @@ class TaskPanel(VerticalScroll):
     def _update_tool_status(self) -> None:
         """Update tool call status."""
         tool_info = []
-        for name, count, busy in [(row["name"], row["call_count"], row["is_hot"]) for row in self.app.frontend.controller.tool_list()]:
+        for name, count, busy in [(row["name"], row["call_count"], row["is_hot"]) for row in self.app.frontend.controller.tool_list(include_schema=False)]:
             if busy:
                 tool_info.append(f"[yellow]{name}({count})[/yellow]")
             else:

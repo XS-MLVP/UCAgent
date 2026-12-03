@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from rich.text import Text
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
@@ -57,9 +58,25 @@ class AgentTaskPanel(TaskPanel):
         self.watch(self.screen, "task_width", self._apply_task_width)
         self._apply_task_width(self.screen.task_width)
         self.child_rows = None
+        self._clock_snapshot = {}
+        self._clock_received = time.monotonic()
+        self.set_interval(1.0, self.update_clock)
+
+    def update_clock(self):
+        """Advance a connected stage clock without waiting for remote file or event queries."""
+        snapshot = self._clock_snapshot
+        mission = snapshot.get("mission")
+        if mission:
+            live = snapshot.get("connected") and (snapshot.get("role") != "sub"
+                or snapshot.get("status") in {"running", "submitted", "cancelling"})
+            delta = max(0, time.monotonic() - self._clock_received) if live else 0
+            self.query_one("#task-list", Static).update(Text.from_ansi("\n".join(format_mission(
+                mission, use_skills=snapshot.get("use_skills", False), elapsed_delta=delta))))
 
     def update_snapshot(self, snapshot):
         """Keep stage colors, file timestamps, tool counts and task identity visible."""
+        self._clock_snapshot = snapshot
+        self._clock_received = time.monotonic()
         sub = snapshot.get("role") == "sub"
         mission = snapshot.get("mission")
         if mission:
@@ -78,18 +95,19 @@ class AgentTaskPanel(TaskPanel):
         self.query_one("#task-list", Static).update(stages)
         detail = []
         for field, label in (("summary", "Result"), ("error", "Error")):
-            if snapshot.get(field): detail.extend(["", label, str(snapshot[field])])
+            if snapshot.get(field) and not (sub and field == "summary"):
+                detail.extend(["", label, str(snapshot[field])])
         if snapshot.get("artifacts"): detail.extend(["", "Artifacts", *snapshot["artifacts"].keys()])
         self.query_one("#task-detail", Static).update("\n".join(detail))
         tree = self.query_one("#sub-tree", Tree)
         tree.display = not sub and bool(snapshot.get("children"))
-        rows = [(x["worker_id"], x.get("status", ""))
+        rows = [((x.get("client_id"), x["worker_id"]), x.get("display_name", x["worker_id"]), x.get("status", ""))
                 for x in snapshot.get("children", [])]
         if rows != self.child_rows:
             selected = tree.cursor_node.data if tree.cursor_node else None
             tree.clear()
-            for key, state in rows:
-                node = tree.root.add_leaf(Text(f"{state} · {key}"), data=key)
+            for key, name, state in rows:
+                node = tree.root.add_leaf(Text(f"{state} · {name}"), data=key)
                 if selected == key: tree.move_cursor(node)
             tree.root.expand()
             self.child_rows = rows
@@ -157,11 +175,15 @@ class AgentScreen(Screen):
         super().__init__()
         self.view = view
         self.title_text = title or (getattr(view, "worker_id", None) or view.task_id)
-        self.cursors = {"combined": 0}
+        self.cursors = {"activity": None, "system": None}
         self.stream_id = None
+        self.result_displayed = None
         self.history = []
         self.history_index = 0
         self.refreshing = False
+        self.snapshot_refreshing = False
+        self.events_refreshing = False
+        self.history_loaded_stream = None
         self.snapshot_data = {}
         self.key_handler = self
 
@@ -190,65 +212,150 @@ class AgentScreen(Screen):
         self.console_height = self.app.size.height // 2
         self.title_panel.update(Text(self.title_text))
         self.input_panel.focus_input()
-        self.view_timer = self.set_interval(.25, self.refresh_view)
-        self.call_after_refresh(self.refresh_view)
+        cached = getattr(self.view, "last_snapshot", None)
+        if cached:
+            self.apply_snapshot(cached)
+        self.view_timer = self.set_interval(.25, self.refresh_events)
+        self.snapshot_timer = self.set_interval(1.0, self.refresh_view)
+        self.call_after_refresh(self.start_refresh)
+
+    def on_screen_resume(self):
+        """Refresh a reopened page immediately while retaining its draft, scroll and content."""
+        if self.is_mounted:
+            self.call_after_refresh(self.start_refresh)
+
+    def start_refresh(self):
+        """Run network work outside the Screen message pump so first paint and input can proceed."""
+        self.run_worker(self.refresh_view(), group="view-refresh")
+
+    def start_event_refresh(self):
+        """Continue a backlog after painting, without awaiting I/O inside a Screen callback."""
+        self.run_worker(self.refresh_events(), group="event-refresh")
+
+    def apply_snapshot(self, snapshot):
+        """Paint available facts immediately, resetting cursors only for a different execution."""
+        stream_id = snapshot.get("stream_id")
+        if self.stream_id is not None and self.stream_id != stream_id:
+            self.cursors = dict.fromkeys(self.cursors)
+            self.messages_panel.clear()
+            self.result_displayed = None
+            self.history_loaded_stream = None
+            for view in self.console_panel.views:
+                self.console_panel.clear_output(sync_to_console=False, view=view)
+        self.stream_id = stream_id
+        self.snapshot_data = snapshot
+        role = snapshot.get("role", "super").capitalize()
+        self.title_text = snapshot.get("display_name") or self.title_text
+        self.title_panel.update(Text(f"{role} · {self.title_text}"))
+        self.task_panel.update_snapshot(snapshot)
+        self.query_one(RecoveryPanel).update_snapshot(snapshot)
+        self.status_bar.update_snapshot(snapshot)
+        self.input_panel.prompt = "(To Super) " if role == "Sub" else "(Guidance · /chat) "
+        if snapshot.get("readonly"):
+            self.input_panel.prompt = "(Read-only; Esc back) "
+        self.input_panel.refresh_prompt()
+        running = [r["command"] for r in snapshot.get("operations", [])
+                   if r["state"] not in {"succeeded", "failed", "cancelled"}] if role != "Sub" else []
+        self.input_panel.set_busy(bool(running) and not snapshot.get("readonly"))
+        self.input_panel.update_running_commands(running)
+
+    def show_refresh_error(self, error):
+        """Keep the last content visible and freeze its clock when a request fails."""
+        if self.title_panel.is_attached:
+            self.task_panel.update_snapshot({**self.snapshot_data, "connected": False, "readonly": True})
+            self.title_panel.update(Text(f"{self.title_text} | disconnected: {error}"))
 
     async def refresh_view(self):
-        if self.refreshing or not self.is_mounted: return
+        """Load saved facts first, then let live status and event delivery proceed independently."""
+        if self.refreshing or not self.is_mounted or self.app.screen is not self:
+            return
         self.refreshing = True
         try:
+            if not self.snapshot_data:
+                initial = getattr(self.view, "initial_snapshot", self.view.snapshot)
+                snapshot = await asyncio.to_thread(initial)
+                if not self.messages_panel.is_attached:
+                    return
+                self.apply_snapshot(snapshot)
+            await asyncio.gather(self.refresh_snapshot(), self.refresh_events())
+        except Exception as error:
+            self.show_refresh_error(error)
+        finally:
+            self.refreshing = False
+
+    async def refresh_snapshot(self):
+        """Poll telemetry separately so slow file statistics cannot block message delivery."""
+        if (self.snapshot_refreshing or not self.is_mounted or not self.snapshot_data
+                or self.app.screen is not self):
+            return
+        self.snapshot_refreshing = True
+        try:
             snapshot = await asyncio.to_thread(self.view.snapshot)
-            if not self.messages_panel.is_attached: return
-            stream_id = snapshot.get("stream_id")
-            if self.stream_id is not None and self.stream_id != stream_id:
-                self.cursors = dict.fromkeys(self.cursors, 0)
-                self.messages_panel.clear()
-                for view in self.console_panel.views:
-                    self.console_panel.clear_output(sync_to_console=False, view=view)
-            self.stream_id = stream_id
-            pages = {} if snapshot.get("connection_error") else dict(zip(self.cursors, await asyncio.gather(*(
+            if self.messages_panel.is_attached:
+                self.apply_snapshot(snapshot)
+        except Exception as error:
+            self.show_refresh_error(error)
+        finally:
+            self.snapshot_refreshing = False
+
+    async def refresh_events(self):
+        """Load recent actor-scoped events and drain subsequent pages without a status-query barrier."""
+        if (self.events_refreshing or not self.is_mounted or not self.snapshot_data
+                or self.app.screen is not self
+                or (self.history_loaded_stream is not None and self.history_loaded_stream == self.stream_id)):
+            return
+        self.events_refreshing = True
+        stream_id = self.stream_id
+        cursors = dict(self.cursors)
+        try:
+            pages = dict(zip(cursors, await asyncio.gather(*(
                 asyncio.to_thread(self.view.events_since, cursor, view=view)
-                for view, cursor in self.cursors.items()))))
-            if not self.messages_panel.is_attached: return
-            self.snapshot_data = snapshot
+                for view, cursor in cursors.items()))))
+            latest = getattr(self.view, "last_snapshot", None)
+            if (not self.messages_panel.is_attached or stream_id != self.stream_id
+                    or (latest and latest.get("stream_id") != stream_id)):
+                if self.messages_panel.is_attached:
+                    self.call_after_refresh(self.start_event_refresh)
+                return
+            snapshot = self.snapshot_data
             role = snapshot.get("role", "super").capitalize()
-            self.title_panel.update(Text(f"{role} · {self.title_text}"))
-            self.task_panel.update_snapshot(snapshot)
-            self.query_one(RecoveryPanel).update_snapshot(snapshot)
-            self.status_bar.update_snapshot(snapshot)
-            self.input_panel.prompt = "(To Super) " if role == "Sub" else "(Guidance · /chat) "
-            if snapshot.get("readonly"): self.input_panel.prompt = "(Read-only; Esc back) "
-            self.input_panel.refresh_prompt()
-            running = [r["command"] for r in snapshot.get("operations", []) if r["state"] not in {"succeeded", "failed", "cancelled"}] if role != "Sub" else []
-            self.input_panel.set_busy(bool(running) and not snapshot.get("readonly"))
-            self.input_panel.update_running_commands(running)
+            if any(page.get("reset") for page in pages.values()):
+                self.messages_panel.clear()
+                self.result_displayed = None
+                for channel in self.console_panel.views:
+                    self.console_panel.clear_output(sync_to_console=False, view=channel)
+                cursors = dict.fromkeys(cursors)
+            console_text = {view: [] for view in self.console_panel.views}
             for view, page in pages.items():
-                if page.get("reset"):
-                    self.messages_panel.clear()
-                    for channel in self.console_panel.views:
-                        self.console_panel.clear_output(sync_to_console=False, view=channel)
-                    self.cursors[view] = 0
-                after = self.cursors[view]
+                after = cursors[view] or 0
                 for event in page["data"]:
-                    if event["id"] <= after:
-                        continue
-                    # Sub pages already select an exact worker attempt. Parent pages
-                    # never replay a child's conversation or diagnostics.
-                    if role != "Sub" and event.get("worker_id"):
+                    if event["id"] <= after or (role != "Sub" and event.get("worker_id")):
                         continue
                     channel = event_channel(event)
                     if channel == "messages":
                         self.messages_panel.append_message(event.get("text", ""))
                     elif channel in self.console_panel.views:
-                        self.console_panel.append_output(event.get("text", ""), sync_to_console=False, view=channel)
+                        console_text[channel].append(event.get("text", ""))
                 self.cursors[view] = page["cursor"]
                 if page.get("gap"):
                     self.title_panel.update(Text(f"{role} · {self.title_text} · earlier events in archive"))
+            for channel, chunks in console_text.items():
+                if chunks:
+                    self.console_panel.append_output("".join(chunks), sync_to_console=False, view=channel)
+            has_more = any(page.get("has_more") for page in pages.values())
+            if (role == "Sub" and snapshot.get("summary") and self.result_displayed != stream_id
+                    and snapshot.get("status") in {"verified", "failed", "cancelled", "needs_attention",
+                                                   "waiting_dependency", "interrupted"} and not has_more):
+                self.messages_panel.append_message("\nResult\n" + str(snapshot["summary"]) + "\n")
+                self.result_displayed = stream_id
+            if has_more:
+                self.call_after_refresh(self.start_event_refresh)
+            elif snapshot.get("historical"):
+                self.history_loaded_stream = stream_id
         except Exception as error:
-            if self.title_panel.is_attached:
-                self.title_panel.update(Text(f"{self.title_text} | disconnected: {error}"))
+            self.show_refresh_error(error)
         finally:
-            self.refreshing = False
+            self.events_refreshing = False
 
     def on_resize(self, event):
         """Keep the state card and messages usable on narrow terminals."""
@@ -257,6 +364,7 @@ class AgentScreen(Screen):
 
     def on_unmount(self):
         self.view_timer.stop()
+        self.snapshot_timer.stop()
 
     def command_names(self):
         if self.snapshot_data.get("role") == "sub": return set()
@@ -340,7 +448,8 @@ class AgentScreen(Screen):
     def on_tree_node_selected(self, event: Tree.NodeSelected):
         if event.control.id == "sub-tree" and event.node.data:
             event.stop()
-            self.app.open_view(SubAgentView(self.view, event.node.data))
+            client, worker = event.node.data
+            self.app.open_view(SubAgentView(self.view, worker, client_id=client))
 
     def action_back(self):
         if self.query("#help-overlay"):

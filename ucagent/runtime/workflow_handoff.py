@@ -38,7 +38,7 @@ class WorkflowHandoff:
         """Require actual model/tool and delegated work teardown before changing owners."""
         return (self.control_idle() and not host.agent.multi_agent.has_active() and host.agent.backend.wait_idle(0)
                 and not host.agent.is_work_busy()
-                and not any(row["state"] not in TERMINAL_STATES for row in host.operations.list()))
+                and not any(row["state"] not in TERMINAL_STATES for row in host.operations.list(active=True, details=False)))
 
     def pause(self):
         """Freeze activation even after commit; keep the unique successor identity."""

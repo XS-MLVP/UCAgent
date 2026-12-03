@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import queue
 import re
 from collections import deque
 from dataclasses import dataclass
@@ -19,6 +18,7 @@ from textual.scroll_view import ScrollView
 from textual.strip import Strip
 
 from ucagent.interfaces.terminal.tui.mixins.auto_scroll import AutoScrollMixin
+from ucagent.util.text_buffer import DISPLAY_CHARS, LINE_CHARS, TextBuffer, text_tail
 
 
 @dataclass
@@ -27,6 +27,7 @@ class MessagesPanelState:
 
     render_history: list[Text]
     current_line_buffer: str = ""
+    pending_text: str = ""
 
 
 class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
@@ -40,20 +41,25 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
 
     auto_scroll: bool = True  # Required by AutoScrollMixin
     max_messages: int = 1000
+    max_batch_chars_per_flush = 8192
+    max_batch_lines_per_flush = 128
+    max_history_chars = DISPLAY_CHARS
+    max_line_chars = LINE_CHARS
 
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
-        self.border_title = "Messages"
+        self.border_title = "Message"
 
         # Rendering state
         self._lines: list[Strip] = []  # Finalized rendered lines
         self._line_cache: LRUCache = LRUCache(1024)
-        self._render_history: deque[Text] = deque(maxlen=self.max_messages)
+        self._render_history: deque[Text] = deque()
         # Track how many Strip lines each history entry produces (for pruning)
-        self._lines_per_entry: deque[int] = deque(maxlen=self.max_messages)
+        self._lines_per_entry: deque[int] = deque()
 
         # Batch queue (thread-safe)
-        self._batch_queue: queue.SimpleQueue[str] = queue.SimpleQueue()
+        self._batch_queue = TextBuffer()
+        self._history_chars = 0
 
         # Inline append state
         self._current_line_buffer: str = ""  # Raw string accumulator
@@ -66,7 +72,6 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
 
         # Deferred rendering
         self._size_known: bool = False
-        self._deferred_payloads: list[str] = []
 
     def render_line(self, y: int) -> Strip:
         scroll_x, scroll_y = self.scroll_offset
@@ -132,16 +137,6 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
         self.set_interval(0.1, self._flush_batch)
         self._size_known = True
 
-        # Flush any deferred payloads
-        if self._deferred_payloads:
-            for payload in self._deferred_payloads:
-                self._process_payload(payload)
-            self._deferred_payloads.clear()
-
-    def on_unmount(self) -> None:
-        """Final batch flush on unmount."""
-        self._flush_batch()
-
     def on_resize(self, event: events.Resize) -> None:
         """Handle resize and reflow."""
         new_width = max(1, self.scrollable_content_region.width or 80)
@@ -149,12 +144,7 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
             return
         self._last_wrap_width = new_width
 
-        # Mark size as known on first resize
-        if not self._size_known:
-            self._size_known = True
-            for deferred in self._deferred_payloads:
-                self._process_payload(deferred)
-            self._deferred_payloads.clear()
+        self._size_known = True
 
         self._reflow_history()
 
@@ -162,14 +152,15 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
         """Thread-safe message append."""
         if not msg:
             return
-        self._batch_queue.put_nowait(msg)
+        self._batch_queue.append(msg)
 
     def export_state(self) -> MessagesPanelState:
-        """Capture enough state to rebuild the panel in a new TUI instance."""
+        """Flush one bounded slice and preserve unread text for reattachment."""
         self._flush_batch()
         return MessagesPanelState(
             render_history=[text.copy() for text in self._render_history],
             current_line_buffer=self._current_line_buffer,
+            pending_text=self._batch_queue.snapshot(),
         )
 
     def restore_state(self, state: MessagesPanelState | None) -> None:
@@ -179,9 +170,11 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
             return
 
         self._render_history.extend(text.copy() for text in state.render_history)
+        self._history_chars = sum(len(text) for text in self._render_history)
+        self._update_title()
         self._current_line_buffer = state.current_line_buffer
+        self._batch_queue.append(state.pending_text)
         self._reflow_history()
-        self._update_pending_line()
 
         total_lines = len(self._lines) + len(self._pending_strips)
         self.virtual_size = Size(self._widest_line_width, total_lines)
@@ -192,26 +185,13 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
         self.refresh()
 
     def _flush_batch(self) -> None:
-        """Drain batch queue and process messages."""
-        messages: list[str] = []
-        try:
-            while True:
-                messages.append(self._batch_queue.get_nowait())
-        except queue.Empty:
-            pass
-
-        if not messages:
-            return
-
-        payload = "".join(messages)
-        if not payload:
-            return
-
+        """Render one bounded slice; producer bursts must leave room for UI timers."""
         if not self._size_known:
-            self._deferred_payloads.append(payload)
             return
-
-        self._process_payload(payload)
+        payload = self._batch_queue.read(self.max_batch_chars_per_flush,
+                                         max_lines=self.max_batch_lines_per_flush)
+        if payload:
+            self._process_payload(payload)
 
     def _process_payload(self, payload: str) -> None:
         """Process payload with inline append logic.
@@ -225,11 +205,12 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
         for i, segment in enumerate(segments):
             if i == 0:
                 # First segment: append to current incomplete line
-                self._current_line_buffer += segment
+                self._current_line_buffer = text_tail(
+                    self._current_line_buffer + segment, self.max_line_chars)
             else:
                 # Newline encountered: finalize current line, start new
                 self._finalize_current_line()
-                self._current_line_buffer = segment
+                self._current_line_buffer = text_tail(segment, self.max_line_chars)
 
         # Re-render the current incomplete line
         self._update_pending_line()
@@ -244,9 +225,7 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
         self.refresh()
 
     def _finalize_current_line(self) -> None:
-        was_full = len(self._render_history) == self.max_messages
-        evicted_line_count = self._lines_per_entry[0] if was_full else 0
-
+        """Finalize one bounded line and evict text before its rendering objects grow."""
         if not self._current_line_buffer:
             self._render_history.append(Text(""))
             width = max(1, self.scrollable_content_region.width or 80)
@@ -270,10 +249,15 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
                     )
             self._lines_per_entry.append(line_count)
 
-        if was_full and evicted_line_count > 0:
-            del self._lines[:evicted_line_count]
-            self._start_line += 1
+        self._history_chars += len(self._render_history[-1])
+        while (len(self._render_history) > self.max_messages
+               or self._history_chars > self.max_history_chars):
+            self._history_chars -= len(self._render_history.popleft())
+            evicted = self._lines_per_entry.popleft()
+            del self._lines[:evicted]
+            self._start_line += evicted
             self._line_cache.clear()
+        self._update_title()
 
         self._current_line_buffer = ""
         self._pending_strips = []
@@ -310,7 +294,8 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
         return text
 
     def _update_title(self) -> None:
-        self.border_title = "Messages"
+        """Keep the panel title stable across scrolling, eviction and reattachment."""
+        self.border_title = "Message"
 
     def _enter_manual_scroll_with_focus(self) -> None:
         if not self._manual_scroll:
@@ -357,8 +342,7 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
         self._check_and_restore_auto_scroll()
 
     def _reflow_history(self) -> None:
-        if not self._render_history:
-            return
+        """Rewrap the bounded display history and unfinished line after a resize."""
 
         was_manual = self._manual_scroll
         self._lines.clear()
@@ -380,6 +364,7 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
                     )
             self._lines_per_entry.append(line_count)
 
+        self._update_pending_line()
         total_lines = len(self._lines) + len(self._pending_strips)
         self.virtual_size = Size(self._widest_line_width, total_lines)
 
@@ -389,6 +374,10 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
         self.refresh()
 
     def clear(self) -> None:
+        """Clear rendered and queued display text without touching runtime evidence."""
+        self._batch_queue.clear()
+        self._history_chars = 0
+        self._update_title()
         self._lines.clear()
         self._line_cache.clear()
         self._lines_per_entry.clear()

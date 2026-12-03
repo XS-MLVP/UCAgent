@@ -580,3 +580,100 @@ def test_missing_receipt_does_not_require_loading_workflow(managed, monkeypatch)
     monkeypatch.setattr("ucagent.runtime.workflow_evidence.resolve_task_workflow", unexpected)
     server._refresh_workflow_tasks()
     assert task["task_outcome"] == "cancelled" and task["evidence_status"] == "missing"
+
+
+def test_relaunch_retains_sub_views_and_original_event_archive(managed, monkeypatch):
+    """Relaunch and Master restart retain completed/interrupted Subs before a new heartbeat."""
+    from ucagent.runtime.agent_view import project_task_status
+    from ucagent.runtime.events import EventBuffer
+    from ucagent.util.output import AGENT_ACTOR
+    server, request = managed
+    task = prepare(server, request)
+    old_client = task["client_id"]
+    task["runtime_snapshot"] = {"task_id": task["task_id"], "client_id": old_client, "children": [
+        {"worker_id": "old-done", "stage_index": 0, "status": "verified", "attempt": 1,
+         "summary": "Verified first stage", "mission": {"stages": [{"index": 0, "name": "prepare"}]}},
+        {"worker_id": "shared-id", "stage_index": 1, "status": "running", "attempt": 2,
+         "mission": {"stages": [{"index": 1, "name": "implement"}]}}]}
+    task.update(process_status="stopped", exit_code=1, task_outcome="failed")
+    archive = Path(server._db_dir) / "task_history" / task["task_id"] / old_client / "events.jsonl"
+    events = EventBuffer()
+    events.archive(archive, task_id=task["task_id"], client_id=old_client)
+    token = AGENT_ACTOR.set({"worker_id": "shared-id", "worker_attempt": 2})
+    try:
+        events.append("Original worker message\n", source="model", message_role="assistant")
+    finally:
+        AGENT_ACTOR.reset(token)
+    original_archive = archive.read_bytes()
+
+    def launch(req, ws, prepared, compile_info, picker_status):
+        """Exercise real task creation without launching a model process."""
+        return server._create_task_record({"task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
+            "client_id": req["client_id"], "cli_args_structured": req})
+
+    monkeypatch.setattr(server, "_launch_validated_task", launch)
+    replacement = server._run_relaunch({"task_id": task["task_id"], "expected_client_id": old_client,
+                                        "submission_key": "resume-with-subs", "request_id": "request-000002"})
+    pending = project_task_status(server._task_public(replacement))
+    assert [row["status"] for row in pending["children"]] == ["verified", "interrupted"]
+    assert all(row["historical"] and row["readonly"] and not row["connected"] for row in pending["children"])
+    live = {"task_id": replacement["task_id"], "client_id": replacement["client_id"], "children": [
+        {"worker_id": "shared-id", "stage_index": 1, "status": "running", "attempt": 1,
+         "mission": {"stages": [{"index": 1, "name": "implement"}]}}]}
+    replacement["runtime_snapshot"] = live
+    projected = project_task_status(server._task_public(replacement), live)
+    assert [row["display_name"] for row in projected["children"]] == ["1-prepare", "2-implement", "3-implement"]
+    assert [row["client_id"] for row in projected["children"]] == [old_client, old_client, replacement["client_id"]]
+    assert project_task_status(projected)["children"] == projected["children"]
+    server._save_db()
+    server.stop()
+    reopened = MasterApiServer(workspace=server.workspace, cfg=server.cfg, password="operator-test")
+    try:
+        with TestClient(reopened._app) as client:
+            client.auth = ("", "operator-test")
+            current = client.get(f"/api/task/{task['task_id']}").json()["task"]
+            assert project_task_status(current)["children"] == projected["children"]
+            page = client.get(f"/api/task/{task['task_id']}/events",
+                              params={"client_id": old_client, "after": 0}).json()
+            assert page["data"][0]["text"] == "Original worker message\n"
+        assert archive.read_bytes() == original_archive
+    finally:
+        reopened.stop()
+
+
+def test_historical_recent_events_select_actor_before_pagination(managed):
+    """A sparse historical Sub loads directly without consuming other actors' pages or altering history."""
+    from ucagent.runtime.events import EventBuffer
+    from ucagent.util.output import AGENT_ACTOR
+
+    server, _ = managed
+    events = EventBuffer()
+    path = Path(server._db_dir) / "task_history/task-000001/client-1/events.jsonl"
+    events.archive(path)
+    events.append("Parent message\n")
+    for worker, attempt, count in (("target", 1, 3), ("target", 2, 3), ("sibling", 1, 450)):
+        token = AGENT_ACTOR.set({"worker_id": worker, "worker_attempt": attempt})
+        try:
+            for index in range(count):
+                events.append(f"{worker}/{attempt}/{index}\n")
+        finally:
+            AGENT_ACTOR.reset(token)
+    original = path.read_bytes()
+    params = {"client_id": "client-1", "view": "activity", "recent": True,
+              "worker_id": "target", "worker_attempt": 2, "limit": 2}
+    with TestClient(server._app) as client:
+        url = "/api/task/task-000001/events"
+        response = client.get(url, params=params, auth=("", "operator-test"))
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert [row["text"] for row in page["data"]] == ["target/2/1\n", "target/2/2\n"]
+        assert page["cursor"] == 457 and page["gap"] and not page["has_more"]
+        caught_up = client.get(url, params={**params, "recent": False, "after": page["cursor"]},
+                               auth=("", "operator-test")).json()
+        assert caught_up["data"] == [] and caught_up["cursor"] == 457
+        parent = client.get(url, params={"client_id": "client-1", "recent": True, "worker_id": ""},
+                            auth=("", "operator-test")).json()
+        assert [row["text"] for row in parent["data"]] == ["Parent message\n"]
+        for invalid in ({"limit": 0}, {"limit": 1001}, {"worker_attempt": -1}):
+            assert client.get(url, params={**params, **invalid}, auth=("", "operator-test")).status_code == 422
+    assert path.read_bytes() == original

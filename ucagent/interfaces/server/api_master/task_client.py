@@ -101,7 +101,7 @@ class MasterTaskClient:
     def status(self, task_id):
         """Use the same live/saved projection for Global and independently attached views."""
         task = self.task(task_id)
-        state = self.cmd(task_id, "runtime/status")["data"] if task.get("cmd_api", {}).get("status") == "running" else None
+        state = self.cmd(task_id, "runtime/status", params={"details": "false"})["data"] if task.get("cmd_api", {}).get("status") == "running" else None
         return project_task_status(task, state)
 
     def workspaces(self, source_workspace=None):

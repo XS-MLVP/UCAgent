@@ -390,17 +390,19 @@ class ControlApiServer:
                 raise HTTPException(status_code=500, detail=str(exc))
 
         @app.get("/api/runtime/status", summary="Runtime and operation state")
-        def runtime_status(request: Request):
+        def runtime_status(request: Request, details: bool = True):
             """Expose application state separately from actual operation results."""
             workspace, _, is_sub = _request_workspace(request)
             if is_sub:
                 with self._lifecycle_lock:
                     sessions = {session.id for (_, root), session in self._sessions.items() if root == workspace}
-                operations = [row for row in self.operations.list() if row["session_id"] in sessions]
+                operations = [row for row in self.operations.list(active=None if details else True, details=details)
+                              if row["session_id"] in sessions]
                 return {"status": "ok", "data": {"instance": "historical", "execution": "idle", "operations": operations}}
             from ucagent.runtime.agent_view import runtime_agent_snapshot
-            state = runtime_agent_snapshot(self.host_control) if self.host_control else {"instance": "ready", "execution": "idle"}
-            return {"status": "ok", "data": {**state, "operations": self.operations.list()}}
+            state = runtime_agent_snapshot(self.host_control, include_outcomes=details) if self.host_control else {"instance": "ready", "execution": "idle"}
+            return {"status": "ok", "data": {**state, "operations": self.operations.list(
+                active=None if details else True, details=details)}}
 
         @app.get("/api/operations/{operation_id}")
         def operation_status(operation_id: str):
@@ -510,7 +512,8 @@ class ControlApiServer:
         @app.get("/api/events", summary="Source-classified output with independent view cursors")
         def get_events(request: Request, view: str = "activity", after: Optional[int] = Query(default=None, ge=0),
                        generation: Optional[str] = None, limit: int = Query(default=200, ge=1, le=1000),
-                       tail: bool = False):
+                       tail: bool = False, recent: bool = False, worker_id: Optional[str] = None,
+                       worker_attempt: Optional[int] = Query(default=None, ge=0)):
             """Never substitute the host's live output for a selected child's saved transcript."""
             _, _, is_sub = _request_workspace(request)
             if view not in ("activity", "system", "raw", "combined"):
@@ -519,7 +522,8 @@ class ControlApiServer:
                 return {"status": "ok", "available": False, "data": [],
                         "message": "No saved execution transcript is available for this workspace."}
             return {"status": "ok", "available": True,
-                    **_capture.events.read(view, after=after, generation=generation, limit=limit, tail=tail)}
+                    **_capture.events.read(view, after=None if recent else after, generation=generation,
+                                           limit=limit, tail=tail, worker_id=worker_id, worker_attempt=worker_attempt)}
 
         @app.get("/api/console", summary="Captured stdout ring buffer")
         def get_console(

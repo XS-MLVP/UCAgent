@@ -1,4 +1,5 @@
 """Single-writer Master persistence with recoverable multi-document commits and execution history."""
+import copy
 import hashlib
 import json
 import os
@@ -55,7 +56,25 @@ class TaskStore:
 
     def archive(self, task):
         """Preserve one execution before relaunch or removal changes its task record."""
-        atomic_json(self.root / "task_history" / task["task_id"] / task["client_id"] / "task.json", task, private=True)
+        # History views are derived from these archives; nesting them would duplicate
+        # every earlier execution again on each relaunch.
+        saved = {key: value for key, value in task.items() if key != "worker_history"}
+        atomic_json(self.root / "task_history" / task["task_id"] / task["client_id"] / "task.json", saved, private=True)
+
+    def worker_history(self, task_id, current_client_id):
+        """Recover read-only Sub views from archived executions, once on task creation/load."""
+        executions = [self.read(str(path.relative_to(self.root)), {})
+                      for path in (self.root / "task_history" / task_id).glob("*/task.json")
+                      if path.parent.name != current_client_id]
+        children = []
+        for task in sorted(executions, key=lambda row: (row["created_at"], row["client_id"])):
+            for child in task.get("runtime_snapshot", {}).get("children", []):
+                row = copy.deepcopy(child)
+                row.update(client_id=task["client_id"], historical=True, readonly=True, connected=False)
+                if row.get("status") in {"queued", "running", "submitted", "cancelling"}:
+                    row["status"] = "interrupted"
+                children.append(row)
+        return children
 
     def charge(self, request, previous=None):
         """Persist bounded launch consumption once per submission, including failed executions."""

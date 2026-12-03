@@ -61,7 +61,10 @@ async def test_profile_repro_stream_without_newline():
             panel._flush_batch()
 
         assert len(panel._render_history) == 0
-        assert len(panel._current_line_buffer) == chunks * chunk_size
+        assert len(panel._current_line_buffer) <= panel.max_line_chars
+        if chunks * chunk_size > panel.max_line_chars:
+            assert "omitted" in panel._current_line_buffer
+        assert panel._current_line_buffer.endswith(chunk[-min(chunk_size, 128):])
         assert len(panel._pending_strips) > 0
 
 
@@ -80,13 +83,17 @@ async def test_profile_repro_massive_single_flush():
     app = TestApp()
     async with app.run_test() as pilot:
         panel = app.query_one("#messages-panel", MessagesPanel)
-        panel.max_batch_items_per_flush = 10**9
-        panel.max_batch_chars_per_flush = 10**9
 
         for _ in range(lines):
             panel.append_message(line)
 
         panel._flush_batch()
 
-        assert len(panel._render_history) == min(lines, panel.max_messages)
-        assert panel._batch_queue.empty()
+        assert len(panel._render_history) <= panel.max_batch_lines_per_flush
+        if lines * len(line) > panel.max_batch_chars_per_flush:
+            assert not panel._batch_queue.empty()
+        while not panel._batch_queue.empty():
+            panel._flush_batch()
+        assert sum(len(text) for text in panel._render_history) <= panel.max_history_chars
+        assert len(panel._render_history) <= panel.max_messages
+        assert panel._render_history[-1].plain == "y" * line_size

@@ -36,7 +36,8 @@ def scope_mission(manager, stages):
         rows.append({"index": index, "name": stage.name, "title": stage.title(),
                      "is_completed": stage.is_completed(), "is_skipped": stage.is_skipped(),
                      "is_current": index == manager.stage_index, "fail_count": stage.fail_count,
-                     "time_cost": stage.get_time_cost_str(), "skill_list": list(stage.skill_list or [])})
+                     "time_cost": stage.get_time_cost_str(), "time_cost_seconds": stage.get_time_cost(),
+                     "time_running": stage.time_start is not None and stage.time_end is None, "skill_list": list(stage.skill_list or [])})
     return {"mission_name": manager.cfg.mission.name, "current_index": manager.stage_index, "stages": rows}
 
 

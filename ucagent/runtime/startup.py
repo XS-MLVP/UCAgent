@@ -104,7 +104,7 @@ class StartupCommands:
         row = self.host.operations.wait_tree(context, operation_id, wait_models=wait_models)
         descendants = {operation_id}
         # Records are insertion-ordered, so parents always precede their children.
-        for child in self.host.operations.list():
+        for child in self.host.operations.list(details=False):
             if child["parent_id"] in descendants:
                 descendants.add(child["id"])
                 if child["model"]:

@@ -91,7 +91,7 @@ The `Exit` tool reports mission completion. Interactive and service modes can re
 | `GET /api/cmds` | List registered commands |
 | `POST /api/cmd` | Submit a command and return an `operation_id` |
 | `POST /api/cmds/batch` | Execute commands in order, waiting for each command and continuation children, and record individual results |
-| `GET /api/runtime/status` | Read instance state, execution state, task outcome, and operations |
+| `GET /api/runtime/status` | Read instance state, execution state, task outcome, and operations; `?details=false` includes only active operation summaries for display polling |
 | `GET /api/operations/{operation_id}` | Read an operation's state, result, error, and cancellation flag |
 | `POST /api/operations/{operation_id}/cancel` | Request cancellation of an operation and its children |
 | `POST /api/runtime/pause` | Request cooperative pause; the current call may still need to finish |

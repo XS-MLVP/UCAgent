@@ -33,7 +33,8 @@ class SessionApp(App):
         super().__init__(**kwargs)
         self.pages = {}
     def open_view(self, view):
-        key = view.task_id + ("/" + view.worker_id if hasattr(view, "worker_id") else "")
+        key = view.task_id + (f"/{view.client_id}/{view.worker_id}" if isinstance(view, SubAgentView)
+                              else "/" + view.worker_id if hasattr(view, "worker_id") else "")
         if key not in self.pages:
             page = AgentScreen(view)
             self.pages[key] = page
@@ -66,6 +67,7 @@ class GlobalApp(SessionApp):
         self.runtime = self.host.agent_sessions
         self.cursor = 0
         self.tree_state = None
+        self.agent_rows = {}
         self.history = []
         self.history_index = 0
         self.refreshing = False
@@ -157,8 +159,9 @@ class GlobalApp(SessionApp):
                 if event["kind"] == "user_input":
                     text = "\n[You] " + text.rstrip("\n") + "\n"
                 panel.append_message(text)
+            self.agent_rows = {row["task_id"]: row for row in state["agents"]}
             signature = [(a["task_id"], a["status"], a["client_id"], a.get("stage_index"), a.get("preparation_progress"), (a.get("recovery", {}).get("issue") or {}).get("id"),
-                          [(c["worker_id"], c.get("status")) for c in a.get("children", [])]) for a in state["agents"]]
+                          [(c.get("client_id"), c["worker_id"], c.get("display_name"), c.get("status")) for c in a.get("children", [])]) for a in state["agents"]]
             if signature != self.tree_state:
                 self.tree_state = signature
                 tree = self.agents_tree
@@ -173,7 +176,8 @@ class GlobalApp(SessionApp):
                         node.add_leaf(Text(agent["preparation_progress"]))
                     if agent["task_id"] == selected: tree.move_cursor(node)
                     for child in agent.get("children", []):
-                        leaf = node.add_leaf(Text(f"{child.get('status', '')} · {child.get('worker_id', '')}"), data=(agent["task_id"], child["worker_id"]))
+                        leaf = node.add_leaf(Text(f"{child.get('status', '')} · {child.get('display_name', child['worker_id'])}"),
+                                             data=(agent["task_id"], child.get("client_id"), child["worker_id"]))
                         if leaf.data == selected: tree.move_cursor(leaf)
                 tree.root.expand()
             pending = sum(x["state"] == "queued" for x in self.runtime.inbox.items)
@@ -221,15 +225,16 @@ class GlobalApp(SessionApp):
         except Exception as error: panel.append_message(f"Error: {error}\n")
 
     def open_agent(self, task_id):
-        self.runtime.agent_status(task_id)
-        self.open_view(SuperAgentView(self.runtime, task_id))
+        """Open immediately from the latest tree snapshot; fetch missing facts off the UI thread."""
+        self.open_view(SuperAgentView(self.runtime, task_id, snapshot=self.agent_rows.get(task_id)))
 
     def on_tree_node_selected(self, event: Tree.NodeSelected):
         if event.control.id != "agent-tree" or not event.node.data: return
         value = event.node.data
         if isinstance(value, tuple):
-            parent, child = value
-            self.open_view(SubAgentView(SuperAgentView(self.runtime, parent), child))
+            parent, client, child = value
+            self.open_view(SubAgentView(SuperAgentView(self.runtime, parent,
+                snapshot=self.agent_rows.get(parent)), child, client_id=client))
         else: self.open_agent(value)
 
     def on_key(self, event):

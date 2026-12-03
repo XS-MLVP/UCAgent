@@ -1,6 +1,5 @@
 """Persistent operator session shared by terminal views, independent of their lifetimes."""
 
-from collections import deque
 from dataclasses import dataclass, replace
 import json
 import logging
@@ -12,6 +11,7 @@ from uuid import uuid4
 
 from ucagent.runtime.control.commands import CommandSession, CommandResult
 from ucagent.runtime.operations import TERMINAL_STATES
+from ucagent.util.text_buffer import DISPLAY_CHARS, OMITTED, TextBuffer, text_tail
 
 
 @dataclass
@@ -27,6 +27,18 @@ class ConsoleState:
     """Keep transcript entries independent from widget lifetimes."""
 
     entries: list
+    pending_text: str = ""
+
+
+def append_console_entry(entries, entry):
+    """Bound replay text and entry objects while preserving command/output order."""
+    if entries and entry.kind == "output" and entries[-1].kind == "output":
+        entries[-1].payload = text_tail(entries[-1].payload + entry.payload)
+    else:
+        entries.append(ConsoleEntry(entry.kind, text_tail(entry.payload)))
+    size = sum(len(row.payload) for row in entries)
+    while len(entries) > 1000 or (size > DISPLAY_CHARS and len(entries) > 1):
+        size -= len(entries.pop(0).payload)
 
 
 class RuntimeSession:
@@ -46,9 +58,10 @@ class RuntimeSession:
         self.tui_console_state = ConsoleState([])
         self.tui_messages_state = None
         self._lock = threading.RLock()
-        self._messages = deque(maxlen=4000)
-        self._model_messages = deque(maxlen=4000)
-        self._displayed = set()
+        self._messages = TextBuffer()
+        self._model_messages = TextBuffer()
+        self._completion_cursor = 0
+        self._console_position = 0
         self._history_file = Path(self.agent.workspace) / ".ucagent" / "command_history.json"
         self._history_writable = True
         try:
@@ -82,17 +95,15 @@ class RuntimeSession:
         if not text:
             return
         with self._lock:
-            entries = self.tui_console_state.entries
-            if entries and entries[-1].kind == "output":
-                entries[-1].payload += text
-            else:
-                entries.append(ConsoleEntry("output", text))
+            self._console_position += len(text)
+            append_console_entry(self.tui_console_state.entries, ConsoleEntry("output", text))
 
     def record_console_command(self, command):
         """Record visible input independently from execution ownership."""
         if command and command != "tui":
             with self._lock:
-                self.tui_console_state.entries.append(ConsoleEntry("command", command))
+                self._console_position += len(command) + 3
+                append_console_entry(self.tui_console_state.entries, ConsoleEntry("command", command))
 
     def clear_console_state(self):
         """Clear this display's history without affecting operations or model messages."""
@@ -103,6 +114,19 @@ class RuntimeSession:
         """Render recorded entries for terminal replay after a UI detaches."""
         return "".join("> " + row.payload + "\n" if row.kind == "command" else row.payload
                        for row in self.tui_console_state.entries[index:])
+
+    @property
+    def console_position(self):
+        """Return a monotonic replay cursor independent of retained entry boundaries."""
+        with self._lock:
+            return self._console_position
+
+    def render_console_since(self, position):
+        """Replay only new retained output, marking an evicted prefix explicitly."""
+        with self._lock:
+            text = self.render_console_entries_since()
+            count = self._console_position - position
+            return (OMITTED + text if count > len(text) else text[-count:]) if count > 0 else ""
 
     def record_cmd_history(self, command):
         """Keep consecutive duplicate inputs out of session history."""
@@ -139,11 +163,10 @@ class RuntimeSession:
             with self._lock:
                 self._messages.append(text)
 
-    def drain_output(self):
+    def drain_output(self, max_chars=None, *, max_lines=None):
         """Consume each buffered chunk once, independently of the active frontend."""
         with self._lock:
-            text = "".join(self._messages)
-            self._messages.clear()
+            text = self._messages.read(max_chars, max_lines=max_lines)
         return text
 
     def queue_message(self, text):
@@ -154,27 +177,27 @@ class RuntimeSession:
     def drain_messages(self):
         """Transfer pending model text, including incomplete lines, into a view."""
         with self._lock:
-            text = "".join(self._model_messages)
-            self._model_messages.clear()
+            text = self._model_messages.read()
         return text
 
     @property
     def foreground_id(self):
         """Select the latest live foreground operation, including continuation children."""
-        rows = [row for row in self.host.operations.list()
-                if row["session_id"] == self.session.id and row["foreground"]]
+        rows = [row for row in self.host.operations.list(session_id=self.session.id, details=False)
+                if row["foreground"]]
         active = [row for row in rows if row["state"] not in TERMINAL_STATES]
         return (active or rows)[-1]["id"] if rows else None
 
-    def get_running_commands(self):
+    def get_running_commands(self, rows=None):
         """Display all runtime work even when another frontend submitted it."""
-        return [row["input_line"] or row["command"] for row in self.host.operations.list()
+        return [row["input_line"] or row["command"] for row in (
+            self.host.operations.list(active=True, details=False) if rows is None else rows)
                 if row["state"] not in TERMINAL_STATES and row["command"] != "initial_commands"]
 
-    def get_background_commands(self):
+    def get_background_commands(self, rows=None):
         """List this session's background work using executor-owned identity and timestamps."""
         return [{**row, "line": row["input_line"] or row["command"]}
-                for row in self.host.operations.list()
+                for row in (self.host.operations.list(active=True, details=False) if rows is None else rows)
                 if row["session_id"] == self.session.id and not row["foreground"]
                 and row["state"] not in TERMINAL_STATES]
 
@@ -206,15 +229,15 @@ class RuntimeSession:
     def completed_output(self):
         """Report each terminal result once, including operations created by approval commands."""
         notices = []
-        for row in self.host.operations.list():
-            if (row["session_id"] == self.session.id and row["state"] in TERMINAL_STATES
-                    and row["id"] not in self._displayed):
-                self._displayed.add(row["id"])
-                if row["result_kind"] == "command" and row["state"] == "succeeded" and row["result"] is not None:
-                    result = CommandResult(row["command"], row["result"])
-                    notices.append(f"[{row['id']}] {row['input_line']}: succeeded\n" + self.format_result(result))
-                else:
-                    notices.append(self._operation_formatter(row, row["input_line"]))
+        self._completion_cursor, rows = self.host.operations.completed_since(
+            self._completion_cursor, session_id=self.session.id, limit=8, max_payload_bytes=DISPLAY_CHARS)
+        for row in rows:
+            if (row["result_kind"] == "command" and row["state"] == "succeeded"
+                    and row["result"] is not None and not row.get("display_omitted")):
+                result = CommandResult(row["command"], row["result"])
+                notices.append(f"[{row['id']}] {row['input_line']}: succeeded\n" + self.format_result(result))
+            else:
+                notices.append(self._operation_formatter(row, row["input_line"]))
         return "\n".join(notices) + ("\n" if notices else "")
 
     def format_result(self, result):

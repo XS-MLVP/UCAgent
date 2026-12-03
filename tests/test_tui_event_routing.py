@@ -157,6 +157,10 @@ async def test_real_page_routes_once_and_preserves_original_format(tmp_path, sub
             AGENT_ACTOR.reset(token)
         view.events, view.client = replacement, "client-2"
         await page.refresh_view()
+        deadline = asyncio.get_running_loop().time() + 1
+        while displayed(messages) != who + " ANSWER TAIL\n":
+            assert asyncio.get_running_loop().time() < deadline
+            await pilot.pause(.01)
         assert displayed(messages) == who + " ANSWER TAIL\n"
         assert displayed(console._output_log("system")) == ""
         if not sub:
@@ -363,3 +367,118 @@ def test_large_context_retains_a_visible_truncation_marker():
     events.append('preview', content='x' * 200, message_role='user', message_id='input')
     row = events.read('activity')['data'][0]
     assert row['content'] == 'x' * 64 and row['truncated'] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sub", [False, True])
+async def test_cli_task_context_uses_preview_in_actual_message_panel(tmp_path, sub):
+    """Super/Sub CLI prompts keep coordination dictionaries out of the actual task page."""
+    import json
+    import sys
+    from types import SimpleNamespace
+    from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
+    from ucagent.core.multi_agent.super_agent.display import planning_message
+    from ucagent.util.config import Config
+    from ucagent.util.output import AGENT_ACTOR, OUTPUT_SINK
+
+    owner = SimpleNamespace(workspace=str(tmp_path), is_break=lambda: False, test_tools=[],
+                            message_echo=lambda text: None,
+                            services=SimpleNamespace(require_endpoint=lambda name: {"port": 5678, "token": "test"}))
+    backend = UCAgentCmdLineBackend(owner, Config({}), argv=[sys.executable, "-c",
+        "import sys; from pathlib import Path; Path('received.txt').write_text(sys.stdin.read())"])
+    backend.init()
+    context = {"stage": "Inspect the DUT and write the report.", "planning_token": "coordination-only",
+               "step_token": "worker-only", "budget": {"turns": 20}, "scope_root": "internal-scope"}
+    raw = json.dumps(context)
+    instruction = "Verify the assigned module."
+    full = instruction + "\n" + raw if sub else raw
+    preview = instruction if sub else planning_message(context)
+    events = EventBuffer()
+    sink = OUTPUT_SINK.set(events.append)
+    actor = AGENT_ACTOR.set({"worker_id": "sub-1", "worker_attempt": 1, "role": "sub"} if sub else None)
+    try:
+        await asyncio.to_thread(backend.run_turn, {"messages": [backend.get_human_message(full, display_text=preview)]})
+    finally:
+        AGENT_ACTOR.reset(actor)
+        OUTPUT_SINK.reset(sink)
+        backend.close()
+    assert (tmp_path / "received.txt").read_text() == "[Human]: " + full
+    app = AttachApp(View(events, worker="sub-1" if sub else None))
+    async with app.run_test(size=(140, 46)) as pilot:
+        await pilot.pause(.2)
+        await app.screen.refresh_view()
+        panel = app.screen.query_one(MessagesPanel)
+        assert displayed(panel) == "[Human]: " + preview + "\n"
+        assert all(key not in displayed(panel) for key in ("planning_token", "step_token", "budget", "scope_root"))
+        assert panel.border_title == "Message"
+        assert app.screen.query_one(ConsoleWidget).border_title == "Console"
+
+
+@pytest.mark.asyncio
+async def test_sub_result_follows_backlog_once_and_survives_reopening():
+    """Terminal summaries follow all replayed messages and reset only with their event stream."""
+    import threading
+    from textual.widgets import Static
+    events = EventBuffer()
+    for index in range(205):
+        events.append(f"Message {index}\n", source="model", message_role="assistant")
+    view = View(events)
+    view.snapshot = lambda: {"role": "sub", "task_id": view.task_id, "stream_id": view.client,
+        "connected": True, "status": "verified", "summary": "Final verification result",
+        "display_name": "2-check_interfaces", "children": [], "error": "Check detail",
+        "artifacts": {"out/evidence.txt": "digest"}}
+    app = AttachApp(view)
+    async with app.run_test(size=(140, 46)) as pilot:
+        page = app.screen
+        page.view_timer.stop()
+        page.snapshot_timer.stop()
+        while page.refreshing or page.events_refreshing:
+            await pilot.pause(.01)
+        # Hold the second page to prove Result cannot overtake unread messages.
+        second_requested, release = threading.Event(), threading.Event()
+        original_events = view.events_since
+
+        def blocked_events(cursor=None, **kwargs):
+            """Pause one continuation while the UI remains interactive."""
+            if cursor == 200:
+                second_requested.set()
+                assert release.wait(5)
+            return original_events(cursor, **kwargs)
+
+        view.events_since = blocked_events
+        page.cursors = {"combined": 0}
+        page.result_displayed = None
+        page.messages_panel.clear()
+        await page.refresh_view()
+        try:
+            deadline = asyncio.get_running_loop().time() + 1
+            while not second_requested.is_set():
+                assert asyncio.get_running_loop().time() < deadline
+                await pilot.pause(.01)
+            assert "Final verification result" not in displayed(page.messages_panel)
+        finally:
+            release.set()
+        assert "Result" not in str(page.query_one("#task-detail", Static).render())
+        assert "Check detail" in str(page.query_one("#task-detail", Static).render())
+        assert "out/evidence.txt" in str(page.query_one("#task-detail", Static).render())
+        deadline = asyncio.get_running_loop().time() + 1
+        while "Final verification result" not in displayed(page.messages_panel):
+            assert asyncio.get_running_loop().time() < deadline
+            await pilot.pause(.01)
+        text = displayed(page.messages_panel)
+        assert text.endswith("Message 204\n\nResult\nFinal verification result\n")
+        assert "Sub · 2-check_interfaces" in str(page.query_one("#agent-title", Static).render())
+        await page.refresh_view()
+        await pilot.pause(.1)
+        assert displayed(page.messages_panel) == text
+        replacement = EventBuffer()
+        replacement.append("New attempt\n", source="model", message_role="assistant")
+        view.events, view.client = replacement, "client-2"
+        await page.refresh_view()
+        await pilot.pause(.2)
+        assert displayed(page.messages_panel) == "New attempt\n\nResult\nFinal verification result\n"
+    async with AttachApp(view).run_test(size=(140, 46)) as pilot:
+        await pilot.pause(.3)
+        text = displayed(pilot.app.screen.messages_panel)
+        assert text.endswith("\nResult\nFinal verification result\n")
+        assert text.count("Final verification result") == 1

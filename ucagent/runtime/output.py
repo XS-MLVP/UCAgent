@@ -1,12 +1,12 @@
 """One process stream bridge with independently owned runtime output buffers."""
 
-from collections import deque
 from contextvars import ContextVar
 from contextlib import contextmanager
 import logging
 import sys
 import threading
 
+from ucagent.util.text_buffer import DISPLAY_CHARS, TextBuffer, text_tail
 from ucagent.util.output import AGENT_ACTOR, SERVICE_ACTOR, OUTPUT_METADATA, OUTPUT_RECORDED, output_context
 
 
@@ -20,8 +20,7 @@ class OutputBuffer:
         """Allocate an inert buffer; construction never replaces global streams."""
         self.events = events
         self._lock = threading.RLock()
-        self._lines = deque(maxlen=2000)
-        self._pending = ""
+        self._text = TextBuffer(max_chars=DISPLAY_CHARS, max_chunks=2000)
         self._subscribers = []
         self._installed = False
         self.terminal_attached = False
@@ -44,9 +43,7 @@ class OutputBuffer:
                 metadata["kind"] = "log" if metadata.get("level") or metadata.get("kind") == "log" else "output"
                 self.events.append(text, view="system", source=source, **metadata)
         with self._lock:
-            lines = (self._pending + text).split("\n")
-            self._lines.extend(lines[:-1])
-            self._pending = lines[-1]
+            self._text.append(text)
             callbacks = list(self._subscribers)
         for callback in callbacks:
             callback(text)
@@ -69,21 +66,23 @@ class OutputBuffer:
     def get_lines(self, n=200):
         """Read completed and pending lines as a detached list."""
         with self._lock:
-            lines = list(self._lines) + ([self._pending] if self._pending else [])
+            text = text_tail(self._text.snapshot(), DISPLAY_CHARS, lines=2000)
+            lines = text.split("\n")
+            if not lines[-1]:
+                lines.pop()
         return lines[-n:] if n > 0 else lines
 
     def clear(self):
         """Clear display output without changing runtime or operation state."""
         with self._lock:
-            self._lines.clear()
-            self._pending = ""
+            self._text.clear()
 
     def subscribe(self, callback, *, replay=False):
         """Subscribe a transient frontend to future chunks."""
         with self._lock:
             if callback not in self._subscribers:
                 if replay:
-                    text = "".join(line + "\n" for line in self._lines) + self._pending
+                    text = self._text.snapshot()
                     if text:
                         callback(text)
                 self._subscribers.append(callback)

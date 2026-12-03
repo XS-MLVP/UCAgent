@@ -110,3 +110,40 @@ def test_guidance_uses_existing_planning_boundary(tmp_path):
     finally:
         agent.multi_agent.close(3)
         agent._startup_cleanup.close()
+
+
+def test_sub_names_use_delegated_leaf_and_sequential_numbers():
+    """Nested stage labels select the exact English leaf, independently of root and IDs."""
+    from ucagent.runtime.agent_view import project_task_status
+    children = []
+    for index, name in ((3, "parse_specification"), (4, "check_interfaces")):
+        children.append({"worker_id": f"opaque-{index}", "stage_index": index,
+            "mission": {"stages": [{"index": 2, "name": "parent", "title": "3-parent"},
+                                   {"index": index, "name": name, "title": f"3.{index - 2}-{name}"}]}})
+    task = {"task_id": "task", "client_id": "client", "process_status": "running", "children": children}
+    rows = project_task_status(task)["children"]
+    assert [row["display_name"] for row in rows] == ["1-parse_specification", "2-check_interfaces"]
+    assert [row["worker_id"] for row in rows] == ["opaque-3", "opaque-4"]
+    assert "display_name" not in children[0]
+
+
+def test_event_api_filters_before_recent_page_selection(view):
+    """The live API returns a sparse worker directly while preserving the default all-actor API."""
+    host, client = view
+    host.events.append("parent message")
+    for worker, attempt in (("target", 1), ("target", 2), ("sibling", 1)):
+        token = AGENT_ACTOR.set({"worker_id": worker, "worker_attempt": attempt})
+        try:
+            for index in range(205):
+                host.events.append(f"{worker}/{attempt}/{index}")
+        finally:
+            AGENT_ACTOR.reset(token)
+    params = {"view": "activity", "recent": True, "worker_id": "target", "worker_attempt": 2, "limit": 2}
+    page = client.get("/api/events", params=params).json()
+    assert [row["text"] for row in page["data"]] == ["target/2/203", "target/2/204"]
+    assert not page["has_more"] and page["client_id"] == "client-1"
+    parent = client.get("/api/events", params={"view": "activity", "recent": True, "worker_id": ""}).json()
+    assert "parent message" in [row["text"] for row in parent["data"]]
+    assert not any(row.get("worker_id") for row in parent["data"])
+    unfiltered = client.get("/api/events", params={"view": "activity", "after": 0, "limit": 1000}).json()
+    assert {row.get("worker_id") for row in unfiltered["data"]} >= {None, "target", "sibling"}
