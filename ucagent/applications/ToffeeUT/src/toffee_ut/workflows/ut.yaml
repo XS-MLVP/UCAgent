@@ -705,6 +705,7 @@ stage:
   desc: 按功能点补充测试
   task:
   - 从 {DESIGN_SPEC} 的要求/checkpoints 与 {VERIFICATION_SPEC} 的场景反查当前节点、合法输入、观察/比较位置及禁止副作用；优先补缺失的必验行为，不因覆盖比例高而停止审查。
+  - 按 Guide_Doc/ut-coverage.md 查看当前签名全量的功能覆盖报告。按未达目标的组定位覆盖点和交叉，修正采样或补合法且有独立比较的用例；功能覆盖达标后方可完成本阶段。
   - 代码或受验合同改变时，把同类问题按独立判据合批，定向复验受影响场景；如原门禁要求新的当前完整运行，待批次稳定后一次签发。已有当前有效完整运行或只修审阅时不另跑。
   - 按 Guide_Doc/ut-stages.md 在 {OUT}/docs/reviews/{DUT}-stage-evidence.md 写 refine_tests，关联当前 run 和实际来源，说明断言与完成义务的复核结果，并列出仍未验证的项。
   skill_list:
@@ -713,6 +714,7 @@ stage:
   reference_files:
   - Guide_Doc/ut-results.md
   - Guide_Doc/ut-stages.md
+  - Guide_Doc/ut-coverage.md
   - '{DESIGN_SPEC}'
   - '{VERIFICATION_SPEC}'
   checker:
@@ -789,7 +791,7 @@ stage:
   desc: 综合复核与残余
   task:
   - 对当前工件依次调用 UTProject(action="audit", phase="groups")、UTProject(action="audit", phase="checkpoints") 和 UTProject(action="audit", phase="refine")；有输入文档时再核对 line_map，修复后期增删要求造成的引用遗漏，不把早期通过当作当前关系仍正确。
-  - 按全量范围对账需求、场景矩阵、实际比较、静态候选、功能覆盖目标和已启用的原生覆盖审阅。未受影响且证据仍有效的条目直接引用，只重新复核变动及受影响项；未确认依据、观察限制、必验 gap 或设施自检失败必须持续披露，登记残余不等于完成硬件验收。
+  - 按全量范围对账需求、场景矩阵、实际比较、静态候选、功能覆盖目标和已启用的原生覆盖审阅。使用当前签名全量重查功能覆盖是否达标；未受影响且证据仍有效的条目直接引用。未确认依据、观察限制、必验 gap 或设施自检失败必须持续披露，登记残余不等于完成硬件验收。
   - 对本次任务启用的随机策略，复用合批后的实际节点和种子证据运行 UTProject(action="audit", phase="random")。只改审阅或更新引用时使用已发布回执。
   - 在 {OUT}/docs/reviews/{DUT}-stage-evidence.md 记录 review 的当前 run、实际来源、观察和下一动作。核对前面的复核是否仍对应当前运行，代码未变化时复用已有的有效完整运行。
   - 若真实缺口与自动汇总结论不一致，保留两侧证据并报告冲突，不能删项、降低目标、修改生成统计或用 Check 通过替代原任务的退出条件。
@@ -821,7 +823,7 @@ stage:
     核对报告从实际引脚、受验 RTL 到首错输出可追溯，没有内部可见性则注明证据边界。
   - 总报告直接链接每例在册 report.md，整个 CASE 目录即可给设计。没有失败用例时不建 CASE 目录。本阶段不预建 reproduce.md 或 fix.md；如果已启用后续处理，由下一阶段追加验收过的记录。
   - 在生成摘要块之外说明本任务的实际验收范围、已知 gap、覆盖是否要求/采集/复核、设施状态及下一步；自动摘要未体现的缺口不能静默消失，也不能把原始 FAIL 改成 PASS。
-  - 有证据的 FAIL 或 INCOMPLETE 仅按原任务允许的交付范围如实报告；若要求硬件通过或 RTL 根因确认而尚未达到，明确未达成及阻塞，不以完成报告冒充完成该目标。
+  - 有证据的 FAIL 或 INCOMPLETE 按原任务允许的范围如实报告。当前完整运行的功能覆盖未达标时可以生成摘要，但不能完成本阶段；硬件通过、RTL 根因确认等目标未达到时明确说明阻塞。
   - 有 StageWork 时，交付之后新做的验证也要用本轮回执核对；不得拿旧报告的覆盖审阅证明新全量已复核。交接前分别记录当前回执、可独立完成的修正、需要负责人答复的问题。遇到覆盖复核引用旧回执时先修审阅再交接，不因其他项目缺协议定义而暂停这项工作。
   skill_list:
   - ext/toffee-ut/triage-and-evidence
