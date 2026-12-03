@@ -276,11 +276,12 @@ def current_issues(workspace, dut, project, checked, requirements, *, nodeids=No
     return scan_current_issues(workspace, dut, project, checked, requirements, nodeids=nodeids)[0]
 
 
-def delivery_data(workspace, dut, project, *, line_coverage_required=None, thresholds=None):
+def delivery_data(workspace, dut, project, *, line_coverage_required=None, thresholds=None, checked=None):
     """Compute verdict, unproved scope and classified failures without changing raw results."""
     root, requirements = contracts(workspace, dut, project)
     scenarios = verification_plan(root, dut, requirements)
-    checked = current_run(workspace, project, dut, full=True)
+    if checked is None:
+        checked = current_run(workspace, project, dut, full=True)
     if checked["record"]["dut"] != dut:
         raise ValueError("The current run belongs to another DUT; call RunToffee for this DUT")
     cases = checked["cases"]["cases"]
@@ -387,7 +388,8 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
             "issue_problems": issue_problems,
              "scenarios": scenario_results, "functional_coverage": functional_coverage,
              "native_coverage": native_coverage,
-            "requested_seed": checked["record"]["seed"],
+            "requested_seed": record["seed"],
+            "coverage_site": f"{record['run']}/coverage-site/index.html" if native_coverage["artifacts"] else None,
             "coverage_artifacts": [row["path"] for row in checked["manifest"].get("artifacts", [])
                                    if row["kind"] in {"html", "functional"}],
              "receipt_signature": checked["record"]["signature"],
@@ -417,9 +419,11 @@ def functional_coverage_blocker(data, project, phase):
                            "Verify affected cases, publish a new full with RunToffee(), then call Check again."}
 
 
-def summarize(workspace, dut, project, *, line_coverage_required=None, thresholds=None):
-    """Publish the full machine projection and update only the owned block in the human report."""
-    data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required, thresholds=thresholds)
+def summarize(workspace, dut, project, *, line_coverage_required=None, thresholds=None, authorize=None):
+    """Publish the current run's coverage site and both delivery summaries."""
+    checked = current_run(workspace, project, dut, full=True)
+    data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required,
+                         thresholds=thresholds, checked=checked)
     path = local_path(workspace, (Path(project) / "docs/README.md").as_posix())
     machine = local_path(workspace, (Path(project) / SUMMARY_JSON).as_posix())
     start, end = SUMMARY_START, SUMMARY_END
@@ -434,6 +438,37 @@ def summarize(workspace, dut, project, *, line_coverage_required=None, threshold
         text = original[:a] + block + original[b:]
     else:
         text = original + b"\n\n" + block + b"\n"
+    if data["coverage_site"]:
+        from toffee import generate_unified_coverage_site
+        from toffee.coverage.rtl import from_verilator_dat
+
+        from .coverage import coverage_artifact_revision
+
+        root = local_path(workspace, project, allow_root=True)
+        site = direct_path(local_path(root, data["coverage_site"]).parent)
+        if authorize is not None:
+            authorize([site], tree=True)
+        native_paths = set(data["native_coverage"]["artifacts"])
+        datasets, functional_paths, revisions = [], [], {}
+        for artifact in checked["manifest"]["artifacts"]:
+            kind = artifact["kind"]
+            if kind != "functional" and artifact["path"] not in native_paths:
+                continue
+            artifact_path, _, revision = coverage_artifact_revision(site.parent, artifact, checked["record"])
+            revisions[artifact_path] = revision
+            if kind == "functional":
+                functional_paths.append(artifact_path)
+            else:
+                name = dut if len(native_paths) == 1 else f"{dut} ({artifact['build']['build_id']})"
+                datasets.append((name, artifact_path))
+        generate_unified_coverage_site(
+            output_dir=site, title=f"{dut} · coverage · {Path(data['run']).name}",
+            functional_paths=functional_paths,
+            rtl_coverage=[from_verilator_dat(path, name=name) for name, path in datasets],
+            coverview_inputs=datasets, coverview_source_root=workspace,
+        )
+        if any(file_revision(path) != revision for path, revision in revisions.items()):
+            raise ValueError("Coverage artifacts changed while rendering; call UTProject(action='summary') again")
     path.parent.mkdir(parents=True, exist_ok=True)
     # Publish complete files, machine evidence first. An interrupted or stale pair
     # cannot pass final; replacing the names also avoids writing through hardlinks.
@@ -539,6 +574,8 @@ def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_c
                         return blocker
                     report = local_path(workspace, (Path(project) / "docs/README.md").as_posix())
                     machine = local_path(workspace, (Path(project) / SUMMARY_JSON).as_posix())
+                    if data["coverage_site"] and not local_path(root, data["coverage_site"]).is_file():
+                        raise ValueError("Coverage site is missing; call UTProject(action='summary') for the current run")
                     if (not machine.is_file() or digest(machine) != hashlib.sha256(machine_summary(data)).hexdigest()):
                         raise ValueError(f"Missing or stale {SUMMARY_JSON}; call UTProject(action='summary') for the current run")
                     text = report.read_bytes()

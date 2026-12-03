@@ -42,7 +42,8 @@ verilator_coverage。已有 DUT 包的 ABI 须与当前 Python 和 xcomm 绑定�
   `report()` 验证本地采样，再从同次回归的 `functional-coverage.json` 验证导出边界。用实际导出的
   功能组和命中作正对照。共享受管组在 `selftest` 期间暂停，功能用例恢复采样。
 
-需要脱机源码详情时，从签名 manifest 选定实际 DAT，在新的输出位置生成 Toffee 的报告站点。
+`UTProject(action="summary")` 从当前全量运行的 DAT 生成 `results/<run-id>/coverage-site/`，
+并从 `docs/README.md` 链接到站点。也可以从签名 manifest 选定 DAT，在新的输出位置单独生成站点。
 
 ```bash
 toffee-coverage-report --verilator-dat DUT=/abs/run/native/build-id/coverage.dat \

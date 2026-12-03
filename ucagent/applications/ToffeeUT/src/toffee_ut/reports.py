@@ -119,6 +119,8 @@ def render_summary(data):
                      str(row["found"] - row["hit"]), f"{raw:.2f}%" if raw is not None else "—",
                      f"{effective:.2f}%" if effective is not None else "—", str(policy["justified_points"]),
                      str(policy["optional_points"]), goal)) + " |")
+    if site := data.get("coverage_site"):
+        lines.extend(["", report_link(data, site, "Browse RTL coverage and Coverview source details")])
     artifacts = dict.fromkeys([*data["coverage_artifacts"], *native.get("artifacts", [])])
     if artifacts:
         lines.extend(["", "Coverage artifacts: " + "; ".join(report_link(data, path) for path in artifacts)])

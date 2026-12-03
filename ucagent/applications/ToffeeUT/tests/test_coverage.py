@@ -112,7 +112,16 @@ def test_native_threshold_only_tolerates_reviewed_optional_gaps(project, checked
     project_tool = UTProject(**args)
     output = project_tool.invoke({"action": "summary"})
     assert output["ok"] and output["status"] == "PASS", output
-    assert "57.14% | 66.67% | 1 | 2 | 60% (met)" in (project / "ut_project/docs/README.md").read_text()
+    summary = (project / "ut_project/docs/README.md").read_text()
+    assert "57.14% | 66.67% | 1 | 2 | 60% (met)" in summary
+    site = project / output["coverage_site"]
+    assert site == project / "ut_project" / output["run"] / "coverage-site/index.html"
+    assert f"(../{output['run']}/coverage-site/index.html)" in summary
+    assert site.is_file()
+    viewer, = (site.parent / "line/coverview").glob("*.html")
+    line_report = (site.parent / "line/index.html").read_text()
+    assert f"coverview/{viewer.name}#/inputs%2FBlock.sv?L=5" in line_report
+    assert digest(native) == artifact["sha256"]
     final = project_tool.invoke({"action": "audit", "phase": "final"})
     assert final["ok"] and final["verification_status"] == "PASS", final
 

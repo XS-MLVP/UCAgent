@@ -134,9 +134,12 @@ class UTProject(UCTool):
                 return {"ok": True, **data}
             data = summarize(self.workspace, self.dut, self.project,
                               line_coverage_required=self.cfg.get_value("runtime_options.ut_line_coverage", True),
-                              thresholds=configured_thresholds(self.cfg))
+                              thresholds=configured_thresholds(self.cfg),
+                              authorize=lambda paths, **flags: require_writable(self.workspace, self.cfg, paths, **flags))
+            site = data["coverage_site"]
             return {"ok": True, "status": data["status"], "run": data["run"], "tests": data["tests"],
                     "report": f"{self.project}/docs/README.md", "machine_report": f"{self.project}/{SUMMARY_JSON}",
+                    "coverage_site": (Path(self.project) / site).as_posix() if site else None,
                     "problems": data["problems"],
                     "issue_problems": data["issue_problems"][:12],
                     "unclassified_failures": data["unclassified_failures"][:12],
