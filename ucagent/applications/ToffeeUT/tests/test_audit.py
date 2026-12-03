@@ -16,8 +16,14 @@ from ucagent.util.config import Config
 
 @pytest.fixture
 def synthetic_report_evidence(project, contract_writer, monkeypatch):
-    """Inject unsigned projection input without Toffee, a native library or any test execution."""
+    """Inject unsigned projection input with a genuine coverage file but no RTL execution."""
+    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
+
     root = project / "ut_project"
+    design_path = root / "docs/spec/design/Block.md"
+    design = read_spec(design_path, "design", "Block")
+    design["requirements"][0].update(basis="inferred", next_action="Confirm the fixture requirement independently")
+    contract_writer(design_path, design)
     write_json(root / "results/input_inventory.json", inspect_inputs(
         project, "Block", documents=[], rtl_dirs=["inputs/Block.sv"], mode="derive"))
     contract_writer(root / "docs/reviews/Block-static-review.md", {
@@ -32,6 +38,10 @@ def synthetic_report_evidence(project, contract_writer, monkeypatch):
     native = root / "results/report-fixture/native/coverage.dat"
     native.parent.mkdir(parents=True)
     native.write_bytes(b"# SystemC::Coverage-3\n")
+    definition = CoverGroupDef("checks", (CoverPointDef("value", {"one": Bin.values(1)}),))
+    group = definition.instantiate("block.value", capture=False)
+    group.sample({"value": 1})
+    coverage = CoverageDatabase([group]).write_json(native.parent.parent / "functional-coverage.json")
     node = "testbenches/block/tests/test_contract.py::test_value"
     case = {"phases": {phase: {"outcome": "passed", "duration": 0.01, "wasxfail": None}
                        for phase in ("setup", "call", "teardown")},
@@ -43,10 +53,10 @@ def synthetic_report_evidence(project, contract_writer, monkeypatch):
                        "runtime": {"python": "/synthetic/python", "toffee_version": "synthetic"},
                        "selection": {"targets": ["testbenches/block/tests"], "keyword": "", "markers": ""},
                        "returncode": 0, "source_after": source_identity(root, project), "files": {}},
-            "cases": {"cases": {node: case}},
-            "manifest": {"artifacts": [{"kind": "native", "path": str(native), "sha256": digest(native), "build": {
-                "name": "DUTBlock", "build_id": "synthetic-build", "files": {str(source): digest(source)}}}]}}
-    # No functional coverage is invented: delivery stays INCOMPLETE in this fixture.
+             "cases": {"cases": {node: case}},
+             "manifest": {"artifacts": [{"kind": "native", "path": str(native), "sha256": digest(native), "build": {
+                 "name": "DUTBlock", "build_id": "synthetic-build", "files": {str(source): digest(source)}}},
+                 {"kind": "functional", "path": str(coverage), "sha256": digest(coverage)}]}}
     for name, content in (("cases.json", data["cases"]), ("manifest.json", data["manifest"]),
                           ("receipt.json", data["record"])):
         write_json(root / "results/report-fixture" / name, content)
@@ -162,7 +172,7 @@ def test_current_summary_is_machine_derived_and_manual_status_changes_fail(proje
     path = project / "ut_project/docs/README.md"
     path.write_text("\n# User notes\n\nKeep this paragraph.\n")
     result = summarize(project, "Block", "ut_project")
-    assert result["status"] == "INCOMPLETE"  # No functional coverage in this synthetic fixture.
+    assert result["status"] == "INCOMPLETE"  # The underlying requirement remains inferred.
     assert audit_project(project, "Block", phase="final")["ok"]
     assert "Keep this paragraph." in path.read_text()
     assert summarize(project, "Block", "ut_project") == result

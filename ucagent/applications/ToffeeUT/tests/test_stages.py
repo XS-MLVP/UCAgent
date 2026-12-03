@@ -6,8 +6,8 @@ from shutil import copytree
 
 import pytest
 
-from toffee_ut.audit import audit_project, read_spec
-from toffee_ut.checkers import ToffeeUTBatchChecker
+from toffee_ut.audit import audit_project, read_spec, summarize
+from toffee_ut.checkers import ToffeeUTBatchChecker, ToffeeUTChecker
 from toffee_ut.paths import digest, write_json
 from toffee_ut.project import inspect_inputs
 from toffee_ut.plugin import get_plugin
@@ -373,6 +373,78 @@ def test_no_document_cannot_pass_line_map_batch(project):
     checker.set_workspace(str(project))
     passed, feedback = checker.do_check(is_complete=True)
     assert not passed and feedback["error_code"] == "UT_LINE_MAP_NO_DOCUMENTS"
+
+
+@pytest.mark.parametrize("coverage,accepted", [
+    ("missing", False), ("empty", False), ("below_goal", False),
+    ("below_point_goal", False), ("complete", True), ("custom_goal", True),
+])
+def test_functional_coverage_goals_gate_refinement_and_delivery(
+    project, checked_evidence, contract_writer, coverage, accepted,
+):
+    """Real Toffee goal decisions, not case PASS totals or review prose, govern advancement."""
+    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
+
+    artifacts = checked_evidence["manifest"]["artifacts"]
+    artifact, = (row for row in artifacts if row["kind"] == "functional")
+    if coverage == "missing":
+        artifacts.remove(artifact)
+    else:
+        groups = []
+        if coverage != "empty":
+            point = CoverPointDef("value", {"zero": Bin.values(0), "one": Bin.values(1)},
+                                  goal=50 if coverage == "custom_goal" else 100)
+            goal = 50 if coverage in {"below_point_goal", "custom_goal"} else 100
+            group = CoverGroupDef("checks", (point,), goal=goal).instantiate("block.value", capture=False)
+            group.sample({"value": 0})
+            if coverage == "complete":
+                group.sample({"value": 1})
+            groups.append(group)
+        path = Path(artifact["path"])
+        CoverageDatabase(groups).write_json(path)
+        artifact["sha256"] = digest(path)
+
+    run = checked_evidence["record"]["run"]
+    review = {"run": run, "source": "inputs/interface.md", "observation": "All required cases executed",
+              "next_action": "Review the functional coverage for this run"}
+    contract_writer(project / "ut_project/docs/reviews/Block-stage-evidence.md", {
+        "kind": "stage_evidence", "dut": "Block", "reviews": {"refine_tests": review, "review": review}})
+    assert audit_project(project, "Block", phase="comprehensive")["ok"]
+    data = summarize(project, "Block", "ut_project")
+    assert data["status"] == ("PASS" if accepted else "INCOMPLETE")
+
+    for phase in ("refine_tests", "review", "final"):
+        checker = ToffeeUTChecker(phase, dut="Block").set_workspace(str(project))
+        for is_complete in (False, True):
+            passed, feedback = checker.do_check(is_complete=is_complete)
+            assert passed is accepted, (phase, feedback)
+            if not accepted:
+                assert feedback["error_code"] == "UT_FUNCTIONAL_COVERAGE_INCOMPLETE"
+                assert feedback["observed"]["run"] == run
+                if coverage in {"below_goal", "below_point_goal"}:
+                    group, = feedback["observed"]["unmet_groups"]
+                    assert (group["instance"], group["coverage"]) == ("block.value", 50.0)
+
+
+@pytest.mark.parametrize("damage,message", [
+    ("duplicate", "exactly one functional coverage database"),
+    ("malformed", "Cannot read functional coverage"),
+    ("changed", "Coverage artifact changed"),
+])
+def test_refinement_rejects_invalid_functional_coverage_artifacts(project, checked_evidence, damage, message):
+    """Do not accept an ambiguous, unparsable, or mismatched report from the full run."""
+    artifacts = checked_evidence["manifest"]["artifacts"]
+    artifact, = (row for row in artifacts if row["kind"] == "functional")
+    path = Path(artifact["path"])
+    if damage == "duplicate":
+        artifacts.append(dict(artifact))
+    elif damage == "malformed":
+        path.write_text("[]")
+        artifact["sha256"] = digest(path)
+    else:
+        path.write_bytes(path.read_bytes() + b"\n")
+    result = audit_project(project, "Block", phase="refine_tests")
+    assert not result["ok"] and message in result["error"], result
 
 
 def test_final_review_identifies_current_unclassified_tests(project, checked_evidence, contract_writer, monkeypatch):

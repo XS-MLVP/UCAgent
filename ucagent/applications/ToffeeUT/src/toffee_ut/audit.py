@@ -332,18 +332,24 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
         if native_coverage["review"]["state"] != "complete":
             problems.append("native_line_coverage_review_" + native_coverage["review"]["state"])
     functional_coverage = {"groups": [], "covered": False}
-    for artifact in checked["manifest"].get("artifacts", []):
-        if artifact["kind"] == "functional":
-            from toffee import CoverageDatabase
-            path, _, revision = coverage_artifact_revision(root.resolve() / checked["record"]["run"], artifact,
-                                                           checked["record"])
+    functional_artifacts = [row for row in checked["manifest"].get("artifacts", []) if row["kind"] == "functional"]
+    if functional_artifacts:
+        from toffee import CoverageDatabase
+
+        run = checked["record"]["run"]
+        if len(functional_artifacts) != 1:
+            raise ValueError(f"{run}/manifest.json must identify exactly one functional coverage database")
+        path, _, revision = coverage_artifact_revision(root.resolve() / run, functional_artifacts[0], checked["record"])
+        try:
             report = CoverageDatabase.read_json(path).report()
-            if file_revision(path) != revision:
-                raise ValueError(f"Functional coverage changed while reading: {path}")
-            functional_coverage = {"covered": report["covered"], "coverage": report["coverage"],
-                                   "groups": [{key: group[key] for key in ("instance", "samples", "coverage", "goal",
-                                               "covered", "has_illegal", "collection_complete")}
-                                              for group in report["groups"]]}
+        except (AttributeError, KeyError, TypeError, ValueError) as error:
+            raise ValueError(f"Cannot read functional coverage: {path}: {error}") from error
+        if file_revision(path) != revision:
+            raise ValueError(f"Functional coverage changed while reading: {path}")
+        functional_coverage = {"covered": report["covered"], "coverage": report["coverage"],
+                               "groups": [{key: group[key] for key in ("instance", "samples", "coverage", "goal",
+                                                                      "covered", "has_illegal", "collection_complete")}
+                                          for group in report["groups"]]}
     outcomes = Counter(case["status"] for case in cases.values())
     failures = [node for node, case in cases.items() if case["status"] in {"FAIL", "ERROR", "XPASS", "INCOMPLETE"}]
     issues, issue_problems = scan_current_issues(workspace, dut, project, checked, requirements)
@@ -390,7 +396,25 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
                                                   ("selftest", [row for row in cases.values() if row["selftest"]]))},
              "case_details": cases, "provenance": provenance,
              "contracts": {"design_path": layout["design_spec"], "verification_path": layout["verification_spec"],
-                           "requirements": requirements, "scenarios": scenarios}}
+                            "requirements": requirements, "scenarios": scenarios}}
+
+
+def functional_coverage_blocker(data, project, phase):
+    """Block advancement on the same current functional coverage used by the report."""
+    coverage = data["functional_coverage"]
+    if coverage["covered"]:
+        return None
+    groups = coverage["groups"]
+    unmet = [group for group in groups if not group["covered"]]
+    return {"ok": False, "phase": phase, "error_code": "UT_FUNCTIONAL_COVERAGE_INCOMPLETE",
+            "error": ("The current full run has not met its functional coverage goals." if groups
+                      else "The current full run has no functional coverage groups."),
+            "artifact": (Path(project) / data["run"] / "manifest.json").as_posix(),
+            "observed": {"run": data["run"], "coverage": coverage.get("coverage"), "unmet_total": len(unmet),
+                         "unmet_groups": [{**group, "instance": group["instance"][:160]} for group in unmet[:12]]},
+            "next_action": "Read the functional coverage JSON listed in this run's manifest, if present. Use "
+                           "Guide_Doc/ut-coverage.md to fix sampling or cover the unmet bins with legal tests. "
+                           "Verify affected cases, publish a new full with RunToffee(), then call Check again."}
 
 
 def summarize(workspace, dut, project, *, line_coverage_required=None, thresholds=None):
@@ -511,6 +535,8 @@ def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_c
                             or any(issue["classification"] == "verification" and set(issue["nodeids"]) & set(data["failing_nodes"])
                                    for issue in data["issues"] if issue["state"] == "open")):
                         raise ValueError("Fix current verification-infrastructure failures before delivery")
+                    if blocker := functional_coverage_blocker(data, project, phase):
+                        return blocker
                     report = local_path(workspace, (Path(project) / "docs/README.md").as_posix())
                     machine = local_path(workspace, (Path(project) / SUMMARY_JSON).as_posix())
                     if (not machine.is_file() or digest(machine) != hashlib.sha256(machine_summary(data)).hexdigest()):
