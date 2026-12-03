@@ -246,7 +246,10 @@ def test_blocking_cleanup_does_not_hide_grace_expiry_or_disable_force(tmp_path):
         host.request_shutdown()
         assert entered.wait(1)
         assert host.wait(0.1)["instance"] == "closing"
-        assert host.shutdown_status()["pending"] == ["Langfuse shutdown"]
+        status = host.shutdown_status()
+        assert status["grace_expired"]
+        assert status["pending"] == ["Langfuse shutdown"]
+        host._shutdown_expired()
         assert "Langfuse shutdown" in "\n".join(host.output.get_lines())
         host.registry.execute("q force", runtime.session)
         forced.assert_called_once_with(130)
