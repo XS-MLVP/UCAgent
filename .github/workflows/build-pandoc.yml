@@ -8,9 +8,6 @@ on:
       - ".github/workflows/build-pandoc.yml"
   pull_request:
     branches: [main]
-    paths:
-      - "docs/**"
-      - ".github/workflows/build-pandoc.yml"
   workflow_call:
     inputs:
       ref:
@@ -19,6 +16,7 @@ on:
 
 jobs:
   build:
+    name: Build PDF (Pandoc)
     runs-on: ubuntu-latest
     # 使用公共 pandoc+LaTeX 基础镜像；后续步骤中补充中文与 crossref 依赖
     container:

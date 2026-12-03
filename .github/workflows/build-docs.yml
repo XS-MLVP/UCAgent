@@ -10,11 +10,6 @@ on:
       - ".github/workflows/build-docs.yml"
   pull_request:
     branches: [main]
-    paths:
-      - "docs/**"
-      - "mkdocs.yml"
-      - "tests/test_docs_i18n.py"
-      - ".github/workflows/build-docs.yml"
   workflow_call: # workflow_call 不使用 paths 过滤，确保 release 时能正常调用
 
 permissions:
