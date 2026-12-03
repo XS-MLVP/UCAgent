@@ -506,9 +506,15 @@ async def test_global_user_messages_end_before_streamed_reply(global_session):
     runtime.events.append(" now\n", kind="message")
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
-        await pilot.pause(.3)
-        text = panel_text(app.query_one("#global-conversation", MessagesPanel))
-        assert "old incomplete reply\n[You] verify Adder\n[Global] checking Adder now" in text
+        panel = app.query_one("#global-conversation", MessagesPanel)
+        expected = "old incomplete reply\n[You] verify Adder\n[Global] checking Adder now"
+        deadline = asyncio.get_running_loop().time() + 3
+        # Event polling and message rendering finish on separate asynchronous ticks.
+        while expected not in (text := panel_text(panel)):
+            if asyncio.get_running_loop().time() >= deadline:
+                break
+            await pilot.pause(.02)
+        assert expected in text
 
 
 @pytest.mark.asyncio
