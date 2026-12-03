@@ -50,12 +50,12 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     """Preserve explicit task constraints while launching a non-recursive Super."""
     example = yaml.safe_load((ROOT / "docs/examples/multi-agent.yaml").read_text())
     launch = request(tmp_path, "Adder",
-                     "--workflow", "unittest:unittest", "--max-subagents", "3",
+                     "--workflow", "toffee-ut:ut", "--max-subagents", "3",
                      "--loop-msg", "Keep exact instruction", "--output", "verification",
                      "--override", "multi_agent.limits.worker_tool_calls=17", "--no-use-skill",
                      config=example)
     prepared, plan, _ = prepare_launch(launch)
-    assert prepared.initial_workflow == "unittest:unittest"
+    assert prepared.initial_workflow == "toffee-ut:ut"
     assert launch.initial_instruction == "Keep exact instruction"
     assert not any(c.startswith(("chat ", "loop")) for c in plan.commands)
     settings = load_global_settings(prepared.cfg)
@@ -71,7 +71,7 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     profile = settings.launch_profiles["standard"]
     req = {"role": "super", "task_id": ws["task_id"], "workspace_id": ws["workspace_id"], "client_id": "test-client",
            "profile": profile.model_dump(), "workflow": prepared.initial_workflow,
-           "plugin": [str(ROOT / "ucagent/applications/UnitTest")], "dut_name": "Adder",
+           "plugin": [str(ROOT / "ucagent/applications/ToffeeUT")], "dut_name": "Adder",
            "config": str(tmp_path / "launch.yaml"), "instruction": launch.initial_instruction}
     req = server._managed_launch_request(req)
     argv, _ = server._build_ucagent_command(req, {"workspace_dir": str(child), "dut_name": "Adder"},
@@ -80,11 +80,11 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     server.stop()
     assert "--internal-super" in argv and "--agent-mode" not in argv
     assert argv.count("--plugin") == 1
-    assert argv[argv.index("--plugin") + 1] == str(ROOT / "ucagent/applications/UnitTest")
+    assert argv[argv.index("--plugin") + 1] == str(ROOT / "ucagent/applications/ToffeeUT")
     child_launch = LaunchRequest(**parse_launch_options(get_args(argv[2:])))
     child_prepared, child_plan, _ = prepare_launch(child_launch)
     assert agent_role(child_prepared.cfg) == "super" and child_prepared.initial_workflow is None
-    assert child_prepared.plugin_workflow == "unittest:unittest" and child_prepared.dut_name == "Adder"
+    assert child_prepared.plugin_workflow == "toffee-ut:ut" and child_prepared.dut_name == "Adder"
     assert child_prepared.output == "verification"
     assert child_prepared.cfg.get_value("multi_agent.max_workers") == 3
     assert child_plan.backend == "codex"
@@ -240,11 +240,11 @@ def test_global_without_positionals_separates_project_and_session(tmp_path, monk
     assert not (tmp_path / "mission").exists()
 
 
-def test_global_discovers_ut_and_formal_without_activation(tmp_path):
-    """The default Global catalog contains both workflows but loads no business resources."""
+def test_global_discovers_toffeeut_and_explicit_workflow_alternatives_without_activation(tmp_path):
+    """The default Global catalog keeps alternative workflows without loading business tools."""
     launch = request(tmp_path, "--agent-mode", "multi")
     prepared, _, _ = prepare_launch(launch)
-    assert {"unittest:unittest", "formal:formal"} <= prepared.global_catalog.entries.keys()
+    assert {"toffee-ut:ut", "unittest:unittest", "formal:formal"} <= prepared.global_catalog.entries.keys()
     assert not prepared.plugins and not prepared.guide_doc_paths and not prepared.skill_paths
     assert prepared.cfg.get_value("stage") == []
 

@@ -5,22 +5,19 @@
 
 ## 两种启动方式
 
+新验证选用 ToffeeUT。需要启动后输入任务时，只启动 Global；已确定 DUT 时，也可在启动时指定。
+
 ```bash
 # 只启动 Global，进入窗口后输入任务
-ucagent --agent-mode multi --backend codex --config ./config.yaml
+ucagent --agent-mode multi --backend opencode --tui
 
-# 命令行指定模块和工作流，启动 Global 后复用或创建 Super
-ucagent ./examples/Adder Adder --agent-mode multi --backend codex \
-  --workflow unittest:unittest --max-subagents 2 --config ./config.yaml
+# 在源码仓库中直接提交 Adder 验证
+ucagent ./examples/Adder Adder --agent-mode multi --backend opencode \
+  --workflow toffee-ut:ut --max-subagents 2 --tui
 
-# 准备 Adder 工作区并执行同一条三层链路
-make test_multi_Adder MAX_SUBAGENTS=2
-
-# 通用交互入口；DUT 工作区按任务准备
+# 在源码仓库中用 Make 启动交互入口
 make multi MULTI_BACKEND=opencode \
   MULTI_OVERRIDES="--override global_agent.root=output"
-make multi MULTI_WORKSPACE=examples/Adder MULTI_DUT=Adder \
-  MULTI_TASK_WORKFLOW=unittest:unittest MULTI_BACKEND=opencode
 ```
 
 其中 `global_agent.root=output` 将 Global 会话放在项目的 `output/default/`，新任务工作区放在 `output/task-000001/workspace/` 等目录。`global_agent.root` 相对项目目录解析；它与子工作流产物目录 `--output` 不同，详见 [Global Agent](13_global_agent.md)。
@@ -37,7 +34,7 @@ Global 使用 `--backend`。启动 profile 可以设置 Super 的后端，每个
 
 CLI 模型执行使用经认证的会话 MCP 端点。`--mcp-server` 另外为独立启动的客户端开放工具服务。执行前须准备所选 CLI 的模型连接或登录配置。
 
-`test_multi_*` 直接提交指定工作流，使用配置中的后端，默认为 OpenCode。可通过 `BACKEND` 覆盖，并使用 `CFG / SIM / CWD / ARGS / MULTI_WORKFLOW` 调整启动。所有工作流统一通过 `make multi` 启动，使用 `MULTI_*` 变量，详见 `make multi_help`。`MULTI_DUT` 与 `MULTI_TASK_WORKFLOW` 指定首个任务，后续仍可切换工作流；在此入口中，`MULTI_WORKFLOW` 仅限制可选工作流目录，不指定初始任务。`MULTI_UI=--human` 选择 Console，`MULTI_OVERRIDES` 传递配置覆盖；可用 `make -n multi ...` 预览完整命令。工作流目录、profile、界面导航和产物管理见 [Global Agent](13_global_agent.md)。
+`make multi` 的 `MULTI_*` 变量见 `make multi_help`。`MULTI_DUT` 与 `MULTI_TASK_WORKFLOW` 指定首个任务；`MULTI_WORKFLOW` 只限制可选工作流目录。`MULTI_UI=--human` 选择 Console，`MULTI_OVERRIDES` 传递配置覆盖；可用 `make -n multi ...` 预览完整命令。工作流目录、profile、界面导航和产物管理见 [Global Agent](13_global_agent.md)。
 
 ## 架构与职责
 

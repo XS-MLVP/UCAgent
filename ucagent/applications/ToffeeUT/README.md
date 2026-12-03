@@ -3,6 +3,8 @@
 
 一个 DUT 对应一个长期验证工程。规格、环境和用例就在工程里维护；复核和试修用的是同一工程、同一 CASE，不需要手工准备复跑目录或候选目录。
 
+按任务选择 `ut`、`adopt`、`review`、`fix` 和独立调试入口的完整用户指南见[ToffeeUT 用户指南](docs/user-guide.md)。
+
 ## 开始验证
 
 使用 `uc-toffee[runner]>=2.4,<3`。实际编译需要 Picker 和 Verilator。安装和验证方式见[开发和运行契约](docs/development.md#安装边界)。

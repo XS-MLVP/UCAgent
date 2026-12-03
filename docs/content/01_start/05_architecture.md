@@ -5,21 +5,22 @@
 
 ## 输入资料
 
-ToffeeUT 流程使用 RTL 源码与独立需求资料，并通过 Picker 导出的 DUT Python 包进行真实仿真。包可预先由 Make 或 Master Launch 页面编译，也可在流程中使用 `BuildToffeeDUT`；仅启动 `ucagent` 不表示已完成编译或验证。
+ToffeeUT 使用 RTL 源码与独立需求资料，通过 Picker 导出的 DUT Python 包进行真实仿真。流程中可用 `BuildToffeeDUT` 构建，也可在配置中登记已有包。仅启动 `ucagent` 不表示已完成编译或验证。
 
 `<workspace>/<DUT>/README.md` 应描述接口、时序、功能和验证目标。需求不完整时，应先补充资料，避免让 Agent 猜测设计行为。自定义文档工作流可以使用其他类型的输入，不一定需要 DUT 包。
 
 ## 工作区与输出目录
 
-`workspace` 是本次任务允许操作的工程目录；`--output` 可覆盖工作流的产物目录，默认 UnitTest 使用 `unit_test`。以下是 ToffeeUT 的工作区示例。
+`workspace` 是本次任务允许操作的工程目录。ToffeeUT 默认使用 `ut_project` 作为输出目录，可用 `--output` 覆盖。
 
 ```text
 output/                     # 启动时传入的 workspace
-├── Adder/                  # DUT 包、源码和需求
+├── Adder/                  # DUT 源码和需求
 ├── Guide_Doc/              # 运行时指导文档
 ├── ut_project/             # 当前工作流的工程
 │   ├── docs/               # 规格、审阅和交付报告
-│   ├── testbenches/        # 验证环境和用例
+│   ├── dut/                # 生成的原生 DUT 包
+│   ├── tests/              # 验证用例
 │   └── results/            # 实际运行产生的报告与回执
 └── .ucagent/               # 运行配置与任务状态
 ```
@@ -30,7 +31,7 @@ output/                     # 启动时传入的 workspace
 
 工作流是一组有顺序的阶段。每个阶段规定任务、参考文件、预期输出和 Checker。Agent 使用工具完成任务，再调用 `Check` 查看验收结果；调用 `Complete` 通过最终检查和适用门禁后，才能推进到下一阶段。
 
-框架提示与默认选择在 `ucagent/core/locales/zh.yaml`，其 `workflow` 指针指向 `ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml`。ToffeeUT 工作流由 `ucagent toffee-ut` 选择。自定义配置可通过 `--config <file>` 覆盖，具体配置方法见[工作流配置](../03_develop/03_workflow.md)。
+新验证使用 `ucagent toffee-ut` 选择 `toffee-ut:ut`。自定义配置可通过 `--config <file>` 覆盖，具体配置方法见[工作流配置](../03_develop/03_workflow.md)。
 
 ## 配置与启动入口
 

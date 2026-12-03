@@ -102,7 +102,7 @@ UnitTest 和 ToffeeUT 随框架安装并使用 Toffee 2。其余插件不随核�
 
 | 项目 | 插件 ID / 工作流 | 主要用途 |
 | :--- | :--- | :--- |
-| [unittest](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) | `unittest:unittest` / `unittest:incremental` / `unittest:vibe` | 默认单元验证工作流及增量验证、Vibe 协作两条同插件兄弟工作流 |
+| [unittest](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) | `unittest:unittest` / `unittest:incremental` / `unittest:vibe` | UnitTest 工程的全量验证、增量验证和 Vibe 协作 |
 | [formal](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/Formal/README.md) | `formal:formal` | SystemVerilog Assertions 形式化验证（规划/SVA/环境/覆盖率/反例/报告） |
 | [DesignWithPPA](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/DesignWithPPA/README.md) | `design-with-ppa:unit-design-tdd` | 测试驱动 RTL 设计与 PPA 优化 |
 | [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` | 基于 XiangShan 源码和生成 RTL 的证据，交付中文设计与功能检测点文档 |
@@ -616,7 +616,7 @@ ucagent <workspace> <dut> \
 插件工作流，或启动时由 `workflow` 指针解析出的默认任务工作流）、workspace 设置、显式
 `--config`、CLI `--override`。`workflow` 指针是启动期选择数据，由命令行在启动时解析，
 任何后层（工作区配置、`--config`、`--override`）都可以重定义或置空它（置空即纯框架运
-行）。默认工作流由 UnitTest 应用提供（`ucagent/applications/UnitTest`），由
+行）。默认工作流是 ToffeeUT 的 `toffee-ut:ut`，由
 `ucagent/core/locales/zh.yaml` 的 `workflow` 指针自动解析并激活；pip 安装场景下指针可写成
 `<可导入模块>:<包内相对路径>`（如 `toffee_ut:workflows/ut.yaml`）以定
 位已安装插件包内的配置。显式选择某个插件工作流时，默认工作流被整体替换而非叠加，因此

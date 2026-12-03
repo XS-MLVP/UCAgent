@@ -5,21 +5,22 @@ After completing the onboarding process, you can understand UCAgent through four
 
 ## Input Materials
 
-The ToffeeUT workflow uses RTL and independent requirement documents, then simulates through a Picker-exported DUT Python package. Make or Master Launch can compile it beforehand, or the workflow can use `BuildToffeeDUT`. Starting `ucagent` alone does not mean compilation or verification has completed.
+ToffeeUT uses RTL and independent requirement documents, then simulates through a Picker-exported DUT Python package. Use `BuildToffeeDUT` during the workflow or register an existing package in the configuration. Starting `ucagent` alone does not mean compilation or verification has completed.
 
 `<workspace>/<DUT>/README.md` should describe the interfaces, timing, functionality, and verification goals. If the requirements are incomplete, the materials should be supplemented first to avoid letting the Agent guess the design behavior. Custom documentation workflows can use other types of inputs and do not necessarily require a DUT package.
 
 ## Workspace and Output Directory
 
-`workspace` is the permitted project directory. `--output` overrides the workflow's artifact directory. UnitTest defaults to `unit_test`. The following workspace uses ToffeeUT.
+`workspace` is the permitted project directory. ToffeeUT defaults to `ut_project` for its artifacts; `--output` overrides it.
 
 ```text
 output/                     # workspace passed at startup
-├── Adder/                  # DUT package, source code, and requirements
+├── Adder/                  # DUT source code and requirements
 ├── Guide_Doc/              # Runtime guidance documents
 ├── ut_project/             # Current verification project
 │   ├── docs/               # Specifications, reviews, and delivery reports
-│   ├── testbenches/        # Verification environment and tests
+│   ├── dut/                # Generated native DUT package
+│   ├── tests/              # Verification tests
 │   └── results/            # Actual execution reports and receipts
 └── .ucagent/               # Runtime configuration and task status
 ```
@@ -30,7 +31,7 @@ Specific artifacts depend on the workflow, enabled stages, and test results. The
 
 A workflow is a sequence of ordered stages. Each stage specifies the task, reference files, expected output, and Checker. The Agent uses tools to complete the task, then calls `Check` to view the acceptance results; only after calling `Complete` and passing the final checks and applicable gates can it proceed to the next stage.
 
-Framework prompts and selection defaults live in `ucagent/core/locales/zh.yaml`. Its `workflow` selector points to `ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml`. Use `ucagent toffee-ut` to select the ToffeeUT workflow. Use `--config <file>` for configuration overrides. See [Workflow Configuration](../03_develop/03_workflow.md).
+For new verification, use `ucagent toffee-ut` to select `toffee-ut:ut`. Use `--config <file>` for configuration overrides. See [Workflow Configuration](../03_develop/03_workflow.md).
 
 ## Configuration and Launch Entry Points
 

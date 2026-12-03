@@ -1,5 +1,7 @@
 # GenCov 示例配置文件（legacy）
 
+workflow: ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml
+
 mission:
   name: "{DUT} Coverage 生成"
   prompt:

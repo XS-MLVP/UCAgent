@@ -37,7 +37,7 @@ ucagent --as-master-persist --as-master
 
 在 **Launch Settings** 中选择：
 
-- **Config Path**：通常选择 `UT`，对应默认单元测试流程；也可以选择配置中提供的 Formal、Vibe 或 Increment。
+- **Config Path**：新单元验证选择 `UT`（`toffee-ut:ut`）。
 - **Backend**：默认来自 `launch.default_args.backend`，当前为 `opencode`；也可以选择 `langchain`、`codex` 等已配置后端。
 - **Launch Mode**：默认 `process`，也支持 Docker、Docker Swarm 和 Kubernetes（需要相应环境）。
 - **CLI Flags**：按需开启 TUI、流式输出或完成后退出。
@@ -51,7 +51,7 @@ ucagent --as-master-persist --as-master
 - **Agent**：查看阶段、文件和 Diff，可批量切换 HM、Skip、LFail、LPass。
 - **Web Terminal**：进入子 Agent 的终端；是否可与本地终端并行取决于子 Agent 启动参数。
 
-最终是否有 Bug、波形或覆盖率报告取决于工作流、测试结果和配置。请以工作区的真实产物、Checker 返回值和 `uc_test_report/` 为准，不要把页面显示的完成状态当作 DUT 正确性的证明。
+核对 Checker 返回值和任务工作区 `ut_project/` 下的[实际证据](06_summary.md)。是否生成缺陷报告、波形和覆盖率报告取决于工作流、测试结果和配置。
 
 更多页面能力、代理和访问控制见 [Web Master 使用指南](../02_usage/07_web_master.md)。
 

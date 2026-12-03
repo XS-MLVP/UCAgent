@@ -15,30 +15,27 @@
 
 Agent 通过验收并成功调用 `Exit` 时，此选项会结束进程。批处理脚本还需检查退出码、阶段状态和实际产物。
 
-普通模式的最小串行示例：
+按[普通模式](../01_start/02_normal_mode.md)准备各自的工作区后，串行执行 ToffeeUT：
 
 ```bash
 set -e
-ucagent workspaces/adder Adder --tui --loop --exit-on-completion
-ucagent workspaces/mux Mux --tui --loop --exit-on-completion
+ucagent toffee-ut workspaces/adder Adder --tui --loop --exit-on-completion
+ucagent toffee-ut workspaces/mux Mux --tui --loop --exit-on-completion
 ```
 
 用不同 workspace 运行；不要在循环中 `rm -rf output` 清理仍在使用的目录。需要重新开始时，显式为当前任务选择新的 workspace 或按项目约定清理其专属目录。
 
 ## 2. 源码仓库示例
 
-仓库提供了可直接阅读和修改的 [examples/BatchRun/README.md](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/README.md) 和 [Makefile](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/Makefile)。它们包含：
+??? note "旧 UnitTest 批处理示例"
 
-- `make -C examples/BatchRun api_batch` 使用 LangChain 依次验证 Adder、Mux、FSM。
-- `make -C examples/BatchRun mcp_batch` 为当前 DUT 启动 MCP，监听本机空闲端口；按终端输出连接外部客户端。
-
-每次执行创建唯一批次目录，终端会打印每个 DUT 的工作区位置。脚本检查进程退出码和 `.ucagent/ucagent_info.json` 中的阶段完成与 `Exit` 状态，通过后才启动下一项。诊断、产物和测试报告保存在对应工作区。
+    [examples/BatchRun/README.md](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/README.md) 和 [Makefile](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/Makefile) 保留 `api_batch` 与 `mcp_batch` 入口，适用于已有 UnitTest 项目。每次执行创建独立批次目录，并检查进程退出码及 `.ucagent/ucagent_info.json` 中的阶段完成与 `Exit` 状态。
 
 ## 3. MCP + Hook
 
 MCP 批处理通常有两个终端：
 
-1. UCAgent 启动时传入 `--backend blank --mcp-server --exit-on-completion`。UnitTest 需要文件工具，请使用这组参数；
+1. 启动 `ucagent toffee-ut` 时传入 `--backend blank --mcp-server --exit-on-completion`，由客户端通过 MCP 使用验证和文件工具；
 2. Code Agent 连接 `/mcp`，在每轮停止时通过 hook 获取下一条提示并发送到客户端。
 
 在当前任务的 workspace 内运行：
@@ -59,7 +56,7 @@ ucagent --hook-message 'continue|quit'
 Claude Code 的 MCP 添加命令示例：
 
 ```bash
-claude mcp add --transport http unittest http://127.0.0.1:5000/mcp
+claude mcp add --transport http ucagent http://127.0.0.1:5000/mcp
 ```
 
 完整 hook 配置见对应客户端的文档。

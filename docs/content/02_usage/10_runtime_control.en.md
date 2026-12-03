@@ -6,10 +6,10 @@ MCP is a tool protocol for external Agents. It shares the instance's tools and s
 
 ## 1. Open Multiple Interfaces for One Instance
 
-Prepare `output/Adder/` as described in [Normal Mode](../01_start/02_normal_mode.md), then launch once:
+Prepare `output/toffee_Adder/` as described in [Normal Mode](../01_start/02_normal_mode.md), then launch once:
 
 ```bash
-ucagent output/ Adder -s --human --loop
+ucagent toffee-ut output/toffee_Adder Adder --human --loop
 ```
 
 Enter these commands in that Console. Wait for each service startup to finish and check it with the corresponding status command:
@@ -25,12 +25,12 @@ tui
 Connect an MCP client to `http://127.0.0.1:5000/mcp`, or open `http://127.0.0.1:8765/` in a browser. Enter `q` in TUI to return to the same Console; entering `tui` again reuses the local interaction session. Alternatively, specify the interfaces at startup:
 
 ```bash
-ucagent output/ Adder -s --human --tui --loop \
+ucagent toffee-ut output/toffee_Adder Adder --human --tui --loop \
   --mcp-server --mcp-server-host 127.0.0.1 --mcp-server-port 5000 \
   --export-cmd-api 127.0.0.1:8765
 ```
 
-Choose one of these launch methods. Running `ucagent` again creates another instance rather than attaching to the existing task. The source repository's `make test_Adder` uses `output/workspace_Adder/`; substitute the actual workspace path.
+Choose one of these launch methods. Running `ucagent` again creates another instance rather than attaching to the existing task.
 
 Interactive and HTTP/MCP service launches wait for explicit work: use `--loop`, a model command in `--icmd`/`init_cmds`, or a runtime command such as `continue`. Without an interface or service, a normal task still runs automatically. Status queries and deterministic tool calls do not prepare the main model. `blank` rejects model execution; enabled embedding, model review, and failure suggestions still require their own configuration. A tool or Checker may independently require a model.
 

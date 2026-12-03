@@ -63,7 +63,8 @@ EVAL_OUTPUT_ROOT ?= tmp/eval_agent_outputs
 EVAL_LOG_DIR ?= tmp/eval_logs
 GUIDE_DOC_PATH ?= $(WORKFLOW_BUILDER_HOME)/Guide_Doc/
 WORKFLOW_PYTHONPATH := $(UCAGENT_HOME):$${PYTHONPATH:-}
-UCAGENT := $(PYTHON) $(UCAGENT_HOME)/ucagent.py
+# The builder's custom stages use the UnitTest RunTestCases tool.
+UCAGENT := $(PYTHON) $(UCAGENT_HOME)/ucagent.py unittest
 
 help:
 	@echo "Workflow Builder direct workflow"

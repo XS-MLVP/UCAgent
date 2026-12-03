@@ -261,9 +261,10 @@ def test_missing_parameter_template_fails_closed(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("mode,exit_code,completed", [("reuse", 0, False), ("run", 0, True), ("run", 1, True), ("run", 1, False), ("run", 3, True)])
-def test_two_missions_default_workflow_isolation(tmp_path, monkeypatch, mode, exit_code, completed):
+def test_two_missions_keep_the_explicit_unittest_workflow_isolated(tmp_path, monkeypatch, mode, exit_code, completed):
     """Reuse skips upstream; fresh requires explicit new completion, not any exit code one."""
-    from ucagent.util.config import get_config, resolve_default_task_workflow
+    from ucagent.core.agent.configuration import resolve_task_configuration
+    from ucagent.interfaces.cli.arguments import get_args
     from rtl2spec import unitytest
 
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -295,20 +296,21 @@ def test_two_missions_default_workflow_isolation(tmp_path, monkeypatch, mode, ex
         assert kwargs == {"generic": True, "fresh": mode == "run"}
 
     def execute(executable, command):
-        """Load the real default workflow through the exact downstream configuration."""
+        """Confirm the real UnitTest baseline through the exact downstream configuration."""
         events.append("downstream")
         execs.append(command)
         assert command[:4] == [sys.executable, "-P", "-m", "ucagent"]
-        assert "--plugin" not in command and "--workflow" not in command
+        args = get_args(command[4:])
+        assert not args.plugin and args.workflow == "unittest:unittest"
+        assert args.mcp_server and not args.mcp_server_no_file_tools
         assert command[command.index("--mcp-server-port") + 1] == "-1"
         selected_config = Path(command[command.index("--config") + 1])
         data = yaml.safe_load(selected_config.read_text())
         assert not {"mission", "tools", "stage", "template", "template_overwrite", "fmagent"}.intersection(data)
-        workflow = resolve_default_task_workflow(str(selected_config), workspace=command[4])
-        cfg = get_config(str(selected_config), workspace=command[4], workflow_config_file=workflow)
-        baseline_workspace = str(tmp_path / "unused")
-        baseline_workflow = resolve_default_task_workflow(str(selected_config), workspace=baseline_workspace)
-        baseline = get_config(str(selected_config), workspace=baseline_workspace, workflow_config_file=baseline_workflow)
+        cfg = resolve_task_configuration(args.workspace, args.dut, config_file=args.config,
+                                         plugin_workflow=args.workflow).cfg
+        baseline = resolve_task_configuration(tmp_path / "unused", args.dut, config_file=args.config,
+                                              plugin_workflow=args.workflow).cfg
         assert [stage.as_dict() for stage in cfg.stage] == [stage.as_dict() for stage in baseline.stage]
         assert cfg.mission.as_dict() == baseline.mission.as_dict()
         assert cfg.tools.as_dict() == baseline.tools.as_dict()

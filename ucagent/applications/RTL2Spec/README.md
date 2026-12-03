@@ -54,7 +54,7 @@ bash ucagent/applications/RTL2Spec/scripts/install.sh --python python --fmagent-
 
 ## 可选接续完整 UnityTest
 
-在同一 YAML 中设置 `unitytest.enabled: true`，统一入口会自动完成文档生成、DUT 包准备和文档交接，再启动独立的完整默认 UnityTest。省略此字段或设为 `false` 时不启动验证，默认仍导出文档包。接续前需另行准备 PATH 中的 picker、Verilator 及 Python 仿真依赖；只支持 Verilator，波形使用 FST。
+在同一 YAML 中设置 `unitytest.enabled: true`，统一入口会完成文档生成、DUT 包准备和文档交接，再显式启动独立的 `unittest:unittest` 工作流。省略此字段或设为 `false` 时不启动验证，默认仍导出文档包。接续前需另行准备 PATH 中的 picker、Verilator 及 Python 仿真依赖；只支持 Verilator，波形使用 FST。
 
 `unitytest.workspace` 默认是上游工作区内的 `verification`；请选择无既有 DUT 包、准备记录或验证状态的新目录。Generic 继续使用现有 `rtl2spec.json` 的文件顺序、include、宏和参数。香山使用本次生成结果和完整生成器 filelist，不重复调用生成入口。
 

@@ -18,22 +18,11 @@
 
 ## 普通模式
 
-普通模式下，一个 UCAgent 进程驱动一个验证任务。源码仓库中最简启动方式：
+普通模式下，一个 UCAgent 进程驱动一个验证任务。按[普通模式](02_normal_mode.md)准备 RTL、规格和工作区后，显式选择 ToffeeUT：
 
 ```bash
-make test_Adder
-```
-
-展开后的完整命令为（`make` 目标会先自动初始化 `output/workspace_Adder` 工作区）：
-
-```bash
-python3 ucagent.py output/workspace_Adder/ Adder --config config.yaml -s -hm --tui --mcp-server --loop
-```
-
-通过 pip 安装时可直接使用原生 CLI：
-
-```bash
-ucagent <workspace> <DUT> -s -hm --tui
+ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+  --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui
 ```
 
 ### 后端选择（--backend）
@@ -44,7 +33,7 @@ ucagent <workspace> <DUT> -s -hm --tui
 - `opencode`（默认）、`codex`、`claude`、`copilot`、`qwen`、`kilo` 使用私有 MCP 端点。`ucagent/setting.yaml` 中的 backend 条目选择对应的客户端配置。
 - 当前不支持的后端，可参照相同格式在 `ucagent/setting.yaml` 中自行添加。
 
-使用 Makefile 时，可用 `make test_Adder BACKEND=codex` 选择后端。命令行后端会为每个会话启动私有 MCP 端点，`test_Adder` 也为独立客户端启用监听。详见 [MCP 接入](03_mcp_mode.md)。
+命令行后端会为会话启动私有 MCP 端点；`--mcp-server` 另外为独立客户端启用监听。详见 [MCP 接入](03_mcp_mode.md)。
 
 在上述交互启动命令中，`--loop`（`-l`）在初始化时提交自动执行循环；省略它且没有其他启动任务命令时，等待手动输入 `loop`。无本地界面的服务启动默认行为见[运行控制](../02_usage/10_runtime_control.md)。
 

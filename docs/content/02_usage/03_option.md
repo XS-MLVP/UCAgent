@@ -11,20 +11,20 @@ ucagent attach <session_dir> --agent <agent_id>
 ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> --workspace <dir> --dut <name>
 ```
 
-使用 `ucagent --list-apps` 查看应用 ID，例如 `unittest`、`toffee-ut` 和 `formal`。普通任务省略应用名与工作流选择时默认使用 `unittest:unittest`。指定应用后，省略 `--workflow` 会选择应用的默认工作流。`prepare-workspace` 要求所选工作流声明了工作区准备钩子。可用 `ucagent unittest ./workspace Adder --workflow vibe` 显式选择其他工作流。遇到与应用名或子命令同名的工作目录时，可写 `./unittest` 或 `ucagent -- unittest Adder`。
+新建直接任务默认选择 `toffee-ut:ut`，也可用 `ucagent toffee-ut <workspace> <dut>` 显式选择。使用 `ucagent --list-apps` 查看可用应用。`prepare-workspace` 要求所选工作流声明了工作区准备钩子。工作目录与应用或子命令同名时，使用带 `./` 的路径消除歧义。
 
 ## 输入与输出
 
-- workspace：工作流使用的目录。下面以 UnitTest 的 Picker 导出工作区为例，例如 `workspace/Adder/`。其他应用的输入布局见各自的工作流指南。
+- workspace：工作流使用的目录。以 ToffeeUT 为例，输入可放在 `workspace/Adder/`。
   - `workspace/<DUT_DIR>/README.md`：DUT 验证需求与目标
   - `workspace/<DUT_DIR>/*.md`：其他参考文件
-  - `workspace/<DUT_DIR>/*.{v,sv,scala}`：源文件，用于进行 Bug 分析
+  - `workspace/<DUT_DIR>/*.{v,sv}`：RTL 源文件，连同所需的 include 和其他依赖
   - 其他与验证相关的文件（例如：提供的测试实例、需求说明等）
 - dut_name: 待测设计的名称，即 <DUT_DIR>，例如：Adder
 
 ### 输出
 
-- 工作流会在工作区准备 `Guide_Doc/`，并按阶段生成 `<output>/tests/`、文档和测试报告；`uc_test_report/` 需要实际运行相应测试后才会出现。`<output>` 由 `--output` 指定，未指定时取工作流声明的 `output`（默认工作流为 `unit_test`）。
+- 工作流在工作区准备 `Guide_Doc/`，并按阶段生成文档、用例与运行结果。`--output` 可覆盖工作流声明的输出目录；ToffeeUT 默认使用 `ut_project`，实际运行证据写入 `ut_project/results/`。
 
 > 对输出的详细解释可以参考[结果分析与流程总结](../01_start/06_summary.md#工作区结构)
 
@@ -46,7 +46,7 @@ ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> 
 | --- | --- | --- | --- | --- |
 | --config                |      | path                       | 无         | 配置文件路径，如 `--config config.yaml`                         |
 | --plugin                |      | name/path（可多次）        | []         | 激活已安装插件 ID 或本地插件项目路径                            |
-| --workflow              |      | [app:]workflow             | 无         | 选择应用声明的工作流。完整标识会同时选中应用，例如 `unittest:vibe` |
+| --workflow              |      | [app:]workflow             | 无         | 选择应用声明的工作流。完整标识会同时选中应用，例如 `toffee-ut:ut` |
 | --override              |      | A.B.C=VALUE[,X.Y=VAL2,...] | 无         | 以点号路径覆盖配置，可重复使用；值按 Python 字面量解析，布尔值写 `True/False`，未解析的值作为字符串 |
 
 ### 执行与模型
@@ -77,8 +77,8 @@ ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> 
 `--web-console` 提供独立 Web 会话；`--web-terminal` 可与本地终端同时使用。例如：
 
 ```bash
-ucagent ./output Adder --tui --web-console '127.0.0.1:8000 mysecret'
-ucagent ./output Adder --human --web-terminal '127.0.0.1:8818 mysecret'
+ucagent toffee-ut output/toffee_Adder Adder --tui --web-console '127.0.0.1:8000 mysecret'
+ucagent toffee-ut output/toffee_Adder Adder --human --web-terminal '127.0.0.1:8818 mysecret'
 ```
 
 Master 的 Dashboard、Launch、Task 和 Agent 页面见 [Web Master 使用指南](07_web_master.md)。
@@ -167,25 +167,29 @@ ToDo 工具用于记录计划，不替代阶段验收。步骤索引从 1 开始
 直接运行已准备的 DUT：
 
 ```bash
-ucagent ./output Adder -s -hm --tui --loop
+ucagent toffee-ut output/toffee_Adder Adder --backend langchain --tui --loop
 ```
 
 使用命令行后端，通过 MCP 调用验证工具：
 
 ```bash
-ucagent ./output Adder --mcp-server \
-  --backend opencode -s -hm --tui --loop
+ucagent toffee-ut output/toffee_Adder Adder --backend opencode \
+  --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
 临时覆盖配置：
 
 ```bash
-ucagent ./output Adder --config config.yaml \
-  --override 'runtime_options.need_ref_model=True' \
+ucagent toffee-ut output/toffee_Adder Adder --config config.yaml \
+  --override 'runtime_options.ut_reference_model=True' \
   --override 'conversation_summary.max_tokens=16384'
 ```
 
-`--override` 在 YAML 加载之后处理，布尔值使用 Python 的 `True/False`；YAML 中则使用 `true/false`。每个参数内的逗号用于分隔赋值，不适合传入包含逗号的列表或字符串，这类值应写入配置文件。配置优先级和列表替换规则见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)。
+`--override` 在 YAML 加载后处理，取值可使用 Python 字面量（如 `True` 或 `['toffee-ut:ut']`）。在 shell 中为整个 `键=值` 参数加引号；多个覆盖项可分别传入。YAML 布尔值写作 `true/false`。配置优先级和列表替换规则见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)。
+
+??? note "兼容已有 UnitTest 工程"
+
+    UCAgent 2.0.0 的裸命令默认选择 `unittest:unittest`。继续旧工程时，使用 `ucagent unittest <workspace> <dut>` 并沿用原配置和输出目录（通常为 `unit_test/`，报告另在 `uc_test_report/`）。旧阶段进度不会交给别的工作流续跑。源码仓库的 `make test_Adder` 等 Picker/UnitTest 配方见 [UnitTest 使用说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)。
 
 ## 环境变量说明
 

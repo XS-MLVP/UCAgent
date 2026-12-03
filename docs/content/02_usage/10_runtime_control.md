@@ -6,10 +6,10 @@ MCP 是供外部 Agent 调用工具的协议入口；它共享当前实例的工
 
 ## 1. 为同一个实例打开不同入口
 
-先按[普通模式](../01_start/02_normal_mode.md)准备好 `output/Adder/`，然后启动一次：
+先按[普通模式](../01_start/02_normal_mode.md)准备好 `output/toffee_Adder/`，然后启动一次：
 
 ```bash
-ucagent output/ Adder -s --human --loop
+ucagent toffee-ut output/toffee_Adder Adder --human --loop
 ```
 
 在该 Console 中输入下列命令，每条服务启动命令完成后可用对应状态命令确认：
@@ -25,12 +25,12 @@ tui
 MCP 客户端连接 `http://127.0.0.1:5000/mcp`，浏览器访问 `http://127.0.0.1:8765/`。在 TUI 输入 `q` 返回同一个 Console；再次输入 `tui` 会复用本地交互会话。也可以一次指定这些入口：
 
 ```bash
-ucagent output/ Adder -s --human --tui --loop \
+ucagent toffee-ut output/toffee_Adder Adder --human --tui --loop \
   --mcp-server --mcp-server-host 127.0.0.1 --mcp-server-port 5000 \
   --export-cmd-api 127.0.0.1:8765
 ```
 
-上面两种启动方式二选一。再次执行 `ucagent` 会创建另一个实例，不会连接到已有任务。源码仓库的 `make test_Adder` 使用 `output/workspace_Adder/`，请按实际工作区替换路径。
+上面两种启动方式二选一。再次执行 `ucagent` 会创建另一个实例，不会连接到已有任务。
 
 交互启动和 HTTP/MCP 服务启动均等待明确的执行请求：使用 `--loop`、`--icmd`/`init_cmds` 中的模型命令，或启动后提交 `continue` 等命令。无界面、无服务的普通任务仍默认自动执行。状态查询和确定性工具调用不准备主模型。`blank` 会拒绝模型执行；显式启用的 embedding、模型审核和失败建议仍需各自的配置，工具或 Checker 也可能有独立模型依赖。
 

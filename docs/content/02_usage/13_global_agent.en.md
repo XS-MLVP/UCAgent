@@ -4,26 +4,32 @@ Global is the natural-language entry point: it selects workflows from your instr
 
 ## Startup and Input
 
-Global is the top-level role in `multi`. Interactive startup and direct CLI task selection use the same Global → Super → Sub chain; see [Multi-Agent Startup](11_multi_agent.md) for commands and options.
+Follow the [installation guide](../01_start/00_installation.md) for the PyPI release and simulator tools, and configure a model in OpenCode. Put the RTL, its dependencies, and the specification in your project. For a first run, use the [normal-mode DUT example](../01_start/02_normal_mode.md#21-prepare-the-dut) to create `Adder/Adder.v` and `Adder/README.md`.
 
-Startup does not require binding a DUT or workflow. Once the interface opens, you can enter requests such as:
+From the project directory containing `Adder/`, start Global:
 
-- "Verify Adder under examples/Adder using the unittest workflow."
-- "Run the formal workflow on the same Adder."
-- "Next, verify ALU754 under examples/ALU754 using unittest." (The source directory must exist.)
+```bash
+ucagent --agent-mode multi --backend opencode --tui
+```
 
-Global searches existing tasks, workflows and DUT sources. A unique compatible task is reused; multiple candidates require explicit selection. New tasks prepare independent workspaces, while exited tasks continue in their original workspace through Master relaunch. Super runs in the background while Global continues accepting tasks and status questions. Results return automatically, and you can keep entering instructions afterward.
+Enter one request in the Global conversation:
+
+> Start a separate ToffeeUT verification task: build `Adder/Adder.v` with Picker/Verilator (top module `Adder`), use `Adder/README.md` to verify carry and boundary inputs, run simulation, and produce a report.
+
+Global prepares a task workspace and starts a Super. Select the task in the sidebar to follow progress. ToffeeUT writes reports and run evidence under `ut_project/` in that workspace; see [Result Analysis](../01_start/06_summary.md). See the [ToffeeUT user guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md) for other workflows and existing-project recipes. For direct CLI submission or Make in a source checkout, see [Multi-Agent Startup](11_multi_agent.md).
+
+For a new unit-verification request without a named workflow, Global prefers `toffee-ut:ut` when it is available. Existing tasks continue with their original workflows. Unless you request a separate task, Global reuses a unique compatible task and asks you to choose when several match. The source directory must be inside the project or a configured source root.
 
 `--agent-mode multi` and `--as-master` select different hosts and cannot share one launch command. Multi connects to the running same-project Master or starts the same Master service. Web and Multi share tasks, workspaces, queue and control APIs. Global owns cross-workflow selection; the public entry cannot enable `workflow_handoff_enabled`. Super starts through an internal role and handles only its current workflow.
 
 ## Configuring the Workflow Catalog
 
-Add the following to your existing model configuration. Alternatively, use a separate configuration file with `include` to reference the model configuration without copying credentials.
+To restrict a project to ToffeeUT tasks, add the following workflow catalog settings to your YAML configuration.
 
 ```yaml
 global_agent:
   plugin_selectors: []
-  allowed_workflows: []
+  allowed_workflows: [toffee-ut:ut]
   target_configs: {}
   max_parallel_supers: 2
   max_runs_per_request: 12
@@ -32,7 +38,7 @@ global_agent:
     simulator: 1
   launch_profiles:
     standard:
-      backend: langchain
+      backend: null
       max_subagents: 2
       max_attempts: 2
       preparation_timeout: 900
@@ -95,12 +101,15 @@ A restored pending question, review or budget decision remains paused. Startup d
 
 `StartSuper` resolves the DUT, workflow and preparation options. Process states follow `waiting → preparing → starting → running → stopped/failed`; `task_outcome` and `evidence_status` separately describe business outcome and accepted evidence. Preparation consumes execution/resource capacity and has a configurable `preparation_timeout` (900 seconds by default). Cancellation drains its commands. After failed preparation, explicit `RetrySuper(retry_preparation=true)` preserves partial files in the previous client's `preparation/` history and retries the same task/workspace.
 
-- `unittest:unittest` arranges RTL/documents, exports the Picker interface, and runs `example.py` for validation. `preparation` supports `simulator` (default `verilator`; also `gsim/vcs/uvs`) and `blackbox` (default false). When source contents and parameters match an existing preparation record, the interface is reused and revalidated; otherwise it is exported again. Prepared sources retain their recorded simulator and blackbox selection when parameters are omitted. Re-exporting a blackbox interface requires the original RTL.
-- `toffee-ut:ut` stages raw DUT sources under `<DUT>/`, preserving README, RTL and include relationships; existing test projects retain their layout. After inventory/scaffolding, the workflow calls Picker/Verilator through `BuildToffeeDUT`, producing `{OUT}/dut/<DUT>/`. Source preparation does not run the older UnitTest pre-export. Existing flat workspaces remain in place; inventory also discovers root-level `<DUT>.v/.sv` and README.
+- `toffee-ut:ut` stages raw DUT sources under `<DUT>/`, preserving README, RTL, and include paths. Existing ToffeeUT projects retain their layout. After inventory and scaffolding, `BuildToffeeDUT` calls Picker/Verilator to build `{OUT}/dut/<DUT>/`. Inventory also recognizes root-level `<DUT>.v/.sv` and README in flat workspaces.
 - `formal:formal` arranges `<DUT>/` from raw RTL or a workspace's `<DUT>_RTL`, without inheriting UT tests or simulator interfaces. Operators must still configure the necessary EDA tools.
 - Workflows without a preparation hook safely copy the specified source directory. For example, incremental UT should select an existing test workspace. Copying excludes `.ucagent`, `.git`, virtual environments, and similar state, and rejects out-of-root file symlinks and directory symlinks.
 
-`make init_<DUT>` and `make formal_init_<DUT>` use the same plugin preparation interface. When Make replaces existing task assets, it preserves old files in the target's `.ucagent/preparation-backups/`. Preparation failures preserve original assets and command logs. The Master preparation log is `<global_agent.root>/<task_id>/preparation.log`. Web compilation and UnitTest preparation share Picker command construction. Non-Picker workflows report preparation readiness without claiming compilation success.
+Master records preparation in `preparation.log` under the task directory.
+
+??? note "Compatibility with existing UnitTest projects"
+
+    To continue an older task, name its original workflow explicitly: `unittest:unittest`, `unittest:incremental`, or `unittest:vibe`. If you configured `allowed_workflows`, add that workflow to the list first. See the [UnitTest guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) for workspace preparation and startup.
 
 ## Interfaces and Navigation
 

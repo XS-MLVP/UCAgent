@@ -60,18 +60,17 @@ def test_global_root_override_does_not_create_project_ucagent(tmp_path):
 
 @pytest.mark.parametrize("backend", ["langchain", "codex"])
 @pytest.mark.parametrize("external", [True, False])
-def test_documented_policy_loads_unittest_catalog(backend, external):
-    """The documented policy resolves a bundled workflow for each supported tool mode."""
+def test_documented_policy_limits_catalog_to_toffeeut(backend, external):
+    """The optional catalog restriction resolves ToffeeUT for each supported tool mode."""
     from ucagent.core.multi_agent.global_agent.catalog import GlobalWorkflowCatalog
     from ucagent.util.config import Config
     document = (ROOT / "docs/content/02_usage/13_global_agent.md").read_text()
     policy = yaml.safe_load(document.split("```yaml\n", 1)[1].split("```", 1)[0])["global_agent"]
-    policy["plugin_selectors"] = [str(ROOT / "ucagent/applications/UnitTest")]
     policy["launch_profiles"]["standard"].update(backend=backend, no_embed_tools=external)
     settings = GlobalSettings.model_validate(policy)
     catalog = GlobalWorkflowCatalog(Config({"global_agent": settings.model_dump()}))
-    assert {"unittest:unittest", "formal:formal"} <= set(catalog.entries)
-    workflow = catalog.entries["unittest:unittest"].workflow
+    assert set(catalog.entries) == {"toffee-ut:ut"}
+    workflow = catalog.resolve("toffee-ut:ut").workflow
     assert workflow.config_file.is_file() and workflow.purpose
     assert settings.launch_profiles["standard"].backend == backend
     assert settings.launch_profiles["standard"].no_embed_tools is external
@@ -123,4 +122,5 @@ def test_global_mcp_prompt_uses_available_tools(tmp_path):
     cfg = get_config(workspace=str(tmp_path), workflow_config_file=str(ROOT / "ucagent/core/multi_agent/global_agent/workflow.yaml"))
     prompt = cfg.get_value("mcp_server.init_prompt")
     assert "StartSuper" in prompt and "ListWorkflows" in prompt
+    assert "toffee-ut:ut" in prompt and "toffee-ut:ut" in cfg.get_value("global_agent_prompts.system")
     assert "RoleInfo" not in prompt and "ReadTextFile" not in prompt

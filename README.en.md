@@ -49,7 +49,15 @@ See the [installation guide](https://ucagent.open-verify.cc/en/content/01_start/
 
 ## Quick Start
 
-Use a source checkout to run the repository's Adder example.
+Once the RTL build tools and OpenCode are ready, open Global from the project directory containing your RTL and specification:
+
+```bash
+ucagent --agent-mode multi --backend opencode --tui
+```
+
+In one sentence, request ToffeeUT verification and name the DUT top module, RTL, and specification. See the [Global Agent guide](https://ucagent.open-verify.cc/en/content/02_usage/13_global_agent/) for a complete example.
+
+To launch the bundled Adder example directly from a source checkout, follow the steps below.
 
 ### 1. Clone the Repository
 

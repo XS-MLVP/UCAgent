@@ -76,14 +76,16 @@ The shared queue still enforces the physical `master_api.max_task_count` limit. 
 
 ### 2.2 Connecting Agent to Master
 
+Prepare a ToffeeUT workspace as shown in [Normal Mode](../01_start/02_normal_mode.md). When Master requires a registration key:
+
 ```bash
-ucagent ./output Adder --master 127.0.0.1:8800 your_key
+ucagent toffee-ut output/toffee_Adder Adder --master 127.0.0.1:8800 your_key
 ```
 
-Example:
+When no registration key is configured:
 
 ```bash
-ucagent ./output Adder --master 127.0.0.1:8800
+ucagent toffee-ut output/toffee_Adder Adder --master 127.0.0.1:8800
 ```
 
 ---

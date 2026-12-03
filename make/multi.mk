@@ -49,7 +49,7 @@ multi_help: ## Show unified Multi launch options
 		'  MULTI_CONFIG         config file (default: repository config.yaml)' \
 		'  MULTI_BACKEND        Global backend; inherited unless a child overrides it' \
 		'  MULTI_DUT            optional initial DUT name' \
-		'  MULTI_TASK_WORKFLOW  initial workflow selector, e.g. unittest:unittest' \
+		'  MULTI_TASK_WORKFLOW  initial workflow selector, e.g. toffee-ut:ut' \
 		'  MULTI_PROMPT         initial request or supplemental task instructions' \
 		'  MULTI_PLUGIN         optional plugin path or selector' \
 		'  MULTI_WORKFLOW       restrict the catalog to one workflow' \
@@ -61,6 +61,6 @@ multi_help: ## Show unified Multi launch options
 		'' \
 		'Examples (use the same target for every workflow):' \
 		'  make multi MULTI_BACKEND=opencode MULTI_OVERRIDES="--override global_agent.root=output"' \
-		'  make multi MULTI_WORKSPACE=examples/Adder MULTI_DUT=Adder MULTI_TASK_WORKFLOW=unittest:unittest' \
+		'  make multi MULTI_WORKSPACE=examples/Adder MULTI_DUT=Adder MULTI_TASK_WORKFLOW=toffee-ut:ut' \
 		'' \
 		'Use multi_check to inspect inputs, or make -n multi to preview the command.'

@@ -98,9 +98,9 @@ View or adjust Agent writable paths:
 
 ```text
 list_rw_paths
-add_write_path unit_test/
+add_write_path ut_project/
 add_un_write_path Adder/
-del_write_path unit_test/
+del_write_path ut_project/
 del_un_write_path Adder/
 ```
 
@@ -122,7 +122,7 @@ tool_invoke GoToStage {"index":2}
 | `task_detail` | View stage details | `task_detail 2` |
 | `current_tips` | Get current stage guidance | `current_tips` |
 | `tool_list` | List available tools | `tool_list` |
-| `tool_invoke` | Invoke tool in Console | `tool_invoke RunTestCases {"target":"","timeout":120}` |
+| `tool_invoke` | Invoke tool in Console | `tool_invoke Check` |
 | `hmcheck_set` | Set human review | `hmcheck_set 2 true` |
 | `hmcheck_pass` / `hmcheck_fail` | Pass or reject human review | `hmcheck_pass Confirmed` |
 | `skip_stage` / `unskip_stage` | Skip or restore stage | `skip_stage 3` |
@@ -139,10 +139,10 @@ The parameter format for `tool_invoke` is:
 tool_invoke <tool_name> {"key": "value"}
 ```
 
-Arguments use a JSON object with `true/false` booleans. `RunTestCases.target` is relative to the current test directory (default `unit_test/tests/`); do not add the directory prefix again. For example:
+Arguments use a JSON object with `true/false` booleans. In ToffeeUT, `RunToffee.targets` accepts project-relative paths or actual pytest node IDs. Replace the node ID below with a case from your project:
 
 ```text
-tool_invoke RunTestCases {"target":"test_adder.py::test_add","timeout":120}
+tool_invoke RunToffee {"targets":["tests/test_adder.py::test_add"],"timeout":120}
 ```
 
 ## 7. Master Page

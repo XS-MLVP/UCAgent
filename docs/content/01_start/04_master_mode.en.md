@@ -40,7 +40,7 @@ Labels and page fields may vary by version; refer to the current page's required
 
 Select the following in **Launch Settings**:
 
-- **Config Path**: Typically select `UT`, which corresponds to the default unit test workflow; you may also select Formal, Vibe, or Increment if provided in the configuration.
+- **Config Path**: Select `UT` (`toffee-ut:ut`) for new unit verification.
 - **Backend**: Defaults to `launch.default_args.backend`, currently `opencode`; you may also select configured backends such as `langchain` or `codex`.
 - **Launch Mode**: Defaults to `process`; Docker, Docker Swarm, and Kubernetes are also supported (requiring the corresponding environments).
 - **CLI Flags**: Enable TUI, streaming output, or exit-after-completion as needed.
@@ -54,7 +54,7 @@ Fill in model-related environment variables in **Environment Variables**. See th
 - **Agent**: View phases, files, and Diffs; batch switch between HM, Skip, LFail, and LPass.
 - **Web Terminal**: Access the sub-Agent's terminal; whether it can run in parallel with the local terminal depends on the sub-Agent's launch parameters.
 
-Whether there are bugs, waveforms, or coverage reports ultimately depends on the workflow, test results, and configuration. Rely on the actual artifacts in the workspace, Checker return values, and `uc_test_report/`; do not treat the completion status displayed on the page as proof of DUT correctness.
+Review Checker results and the [actual evidence](06_summary.md) under `ut_project/` in the task workspace. Issue reports, waveforms, and coverage reports depend on the workflow, test results, and configuration.
 
 For more page capabilities, agents, and access control, see the [Web Master User Guide](../02_usage/07_web_master.md).
 

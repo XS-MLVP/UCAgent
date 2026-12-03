@@ -1,7 +1,7 @@
 
 # 多实例并发执行
 
-同时验证多个 DUT 时，每个实例必须拥有独立的 workspace、状态目录和服务端口。不要让两个 Agent 共享同一个 `.ucagent/`、`unit_test/` 或 MCP 端口，否则历史、产物和工具调用会互相覆盖。
+同时验证多个 DUT 时，为每个实例分配独立的 workspace、状态目录和监听端口，避免共享 `.ucagent/`、`ut_project/` 或 MCP 端口。
 
 ## 1. 选择运行方式
 
@@ -15,12 +15,12 @@
 
 ## 2. 普通模式：独立 workspace
 
-为每个 DUT 准备独立目录：
+按[普通模式](../01_start/02_normal_mode.md)为每个 DUT 准备独立的 ToffeeUT 工作区：
 
 ```text
 workspaces/
 ├── adder/
-│   └── Adder/          # picker 导出的 DUT 包和 README
+│   └── Adder/          # RTL 与规格
 └── mux/
     └── Mux/
 ```
@@ -28,20 +28,11 @@ workspaces/
 分别启动：
 
 ```bash
-ucagent workspaces/adder Adder --backend langchain --output unit_test --tui --loop
-ucagent workspaces/mux Mux --backend langchain --output unit_test --tui --loop
+ucagent toffee-ut workspaces/adder Adder --backend langchain --tui --loop
+ucagent toffee-ut workspaces/mux Mux --backend langchain --tui --loop
 ```
 
-两个进程的 workspace 不同，即使都使用默认输出目录 `unit_test` 也不会冲突。生产脚本应记录每个任务的 PID、日志路径和退出码；不要在循环中删除共享的 `output/`。
-
-源码仓库中也可以使用 Makefile 的 `CWD` 覆盖：
-
-```bash
-make test_Adder CWD=output/adder BACKEND=langchain ARGS="--mcp-server-port -1"
-make test_Mux CWD=output/mux BACKEND=langchain ARGS="--mcp-server-port -1"
-```
-
-`test_<DUT>` 会在各自的 `CWD` 中运行 `init_<DUT>`，并复制 `examples/<DUT>`。`--mcp-server-port -1` 为每个实例自动分配监听端口。如果源文件来自其他位置，先手动准备 workspace 或修改 `SRC`。
+每个任务写入自己的 `ut_project/`。生产脚本应记录每个任务的 PID、日志路径和退出码。
 
 ## 3. MCP/Code Agent 并发
 
@@ -50,14 +41,14 @@ make test_Mux CWD=output/mux BACKEND=langchain ARGS="--mcp-server-port -1"
 示例：
 
 ```bash
-ucagent workspaces/adder Adder \
+ucagent toffee-ut workspaces/adder Adder \
   --backend opencode --tui --loop
 
-ucagent workspaces/mux Mux \
+ucagent toffee-ut workspaces/mux Mux \
   --backend opencode --tui --loop
 ```
 
-如果客户端由你单独启动，为每个实例加 `--mcp-server`，再把各客户端连到对应实例的公开 MCP 端口。
+如果客户端由你单独启动，为每个实例加 `--mcp-server --mcp-server-port -1`，再连接该实例实际分配的 MCP 端口。
 
 ## 4. 用 tmux 管理会话
 
@@ -67,11 +58,11 @@ ucagent workspaces/mux Mux \
 tmux new-session -d -s ucagent_multi
 
 tmux send-keys -t ucagent_multi:0.0 \
-  'ucagent workspaces/adder Adder --tui --loop' C-m
+  'ucagent toffee-ut workspaces/adder Adder --tui --loop' C-m
 
 tmux split-window -h -t ucagent_multi:0.0
 tmux send-keys -t ucagent_multi:0.1 \
-  'ucagent workspaces/mux Mux --tui --loop' C-m
+  'ucagent toffee-ut workspaces/mux Mux --tui --loop' C-m
 
 tmux attach-session -t ucagent_multi
 ```

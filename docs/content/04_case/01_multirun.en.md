@@ -1,7 +1,7 @@
 
 # Concurrent Execution of Multiple Instances
 
-When verifying multiple DUTs simultaneously, each instance must have an independent workspace, state directory, and service port. Do not allow two Agents to share the same `.ucagent/`, `unit_test/`, or MCP port, as this will cause history, artifacts, and tool calls to overwrite each other.
+When verifying multiple DUTs simultaneously, give each instance a separate workspace, state directory, and listening port. This keeps their `.ucagent/`, `ut_project/`, and MCP endpoints independent.
 
 ## 1. Select Execution Mode
 
@@ -15,12 +15,12 @@ Running multiple instances simply splits tasks; it does not alter the stages or 
 
 ## 2. Standard Mode: Independent Workspaces
 
-Prepare an independent directory for each DUT:
+Prepare a separate ToffeeUT workspace for each DUT as shown in [Normal Mode](../01_start/02_normal_mode.md):
 
 ```text
 workspaces/
 ├── adder/
-│   └── Adder/          # DUT package and README exported by picker
+│   └── Adder/          # RTL and specification
 └── mux/
     └── Mux/
 ```
@@ -28,20 +28,11 @@ workspaces/
 Start them separately:
 
 ```bash
-ucagent workspaces/adder Adder --backend langchain --output unit_test --tui --loop
-ucagent workspaces/mux Mux --backend langchain --output unit_test --tui --loop
+ucagent toffee-ut workspaces/adder Adder --backend langchain --tui --loop
+ucagent toffee-ut workspaces/mux Mux --backend langchain --tui --loop
 ```
 
-Since the workspaces of the two processes are different, there will be no conflict even if both use the default output directory `unit_test`. Production scripts should record the PID, log path, and exit code for each task; do not delete the shared `output/` directory within a loop.
-
-The `CWD` override in the Makefile can also be used in the source repository:
-
-```bash
-make test_Adder CWD=output/adder BACKEND=langchain ARGS="--mcp-server-port -1"
-make test_Mux CWD=output/mux BACKEND=langchain ARGS="--mcp-server-port -1"
-```
-
-`test_<DUT>` runs `init_<DUT>` in each `CWD` and copies `examples/<DUT>`. The `--mcp-server-port -1` argument assigns a listener port to each instance automatically. If source files come from another location, manually prepare the workspace or modify `SRC` first.
+Each task writes to its own `ut_project/`. Production scripts should record the PID, log path, and exit code for each task.
 
 ## 3. MCP/Code Agent Concurrent Execution
 
@@ -50,14 +41,14 @@ Built-in CLI backends allocate a private session directory and MCP endpoint for 
 Example:
 
 ```bash
-ucagent workspaces/adder Adder \
+ucagent toffee-ut workspaces/adder Adder \
   --backend opencode --tui --loop
 
-ucagent workspaces/mux Mux \
+ucagent toffee-ut workspaces/mux Mux \
   --backend opencode --tui --loop
 ```
 
-If you launch clients separately, add `--mcp-server` to each instance and connect each client to that instance's public MCP port.
+If you launch clients separately, add `--mcp-server --mcp-server-port -1` to each instance and connect to its assigned MCP port.
 
 ## 4. Managing Sessions with tmux
 
@@ -67,11 +58,11 @@ You can place each instance in a separate tmux pane:
 tmux new-session -d -s ucagent_multi
 
 tmux send-keys -t ucagent_multi:0.0 \
-  'ucagent workspaces/adder Adder --tui --loop' C-m
+  'ucagent toffee-ut workspaces/adder Adder --tui --loop' C-m
 
 tmux split-window -h -t ucagent_multi:0.0
 tmux send-keys -t ucagent_multi:0.1 \
-  'ucagent workspaces/mux Mux --tui --loop' C-m
+  'ucagent toffee-ut workspaces/mux Mux --tui --loop' C-m
 
 tmux attach-session -t ucagent_multi
 ```
