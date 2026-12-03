@@ -180,13 +180,12 @@ def test_unit_test_workflow_resolves_by_name():
 def test_pointer_path_and_plugin_path_produce_equivalent_config(
     tmp_path, monkeypatch
 ):
-    """Default pointer launch and plugin-workflow launch merge identically."""
+    """A configured UnitTest pointer and explicit UnitTest selection merge identically."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
-    # the pointer launch resolves the default workflow the way the cli does
-    # and passes it explicitly; get_config itself never reads the pointer
+    # The config loader does not interpret the pointer on its own.
     via_pointer = get_config(
-        workflow_config_file=resolve_default_task_workflow()
+        workflow_config_file=resolve_default_task_workflow(cfg_override={"workflow": str(WORKFLOW_CONFIG)})
     )
     via_plugin = get_config(workflow_config_file=str(WORKFLOW_CONFIG))
 
@@ -210,7 +209,8 @@ def test_get_config_without_workflow_file_is_framework_only(tmp_path, monkeypatc
     monkeypatch.setenv("HOME", str(tmp_path))
     cfg = get_config()
     assert cfg.get_value("tools.RunTestCases", "absent") == "absent"
-    assert cfg.get_value("runtime_options", "absent") == "absent"
+    assert cfg.get_value("runtime_options.ut_document_mode", "absent") == "absent"
+    assert not cfg.get_value("stage", [])
     # the selector itself is still plain merged data for the launcher to read
     assert isinstance(cfg.get_value("workflow"), str)
 
@@ -222,7 +222,9 @@ def test_default_task_workflow_resolution_follows_config_layers(
     layer may redirect or null the selector."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
-    assert Path(resolve_default_task_workflow()) == WORKFLOW_CONFIG.resolve()
+    assert Path(resolve_default_task_workflow()) == (
+        REPO_ROOT / "ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml"
+    ).resolve()
 
     redirected = tmp_path / "redirect.yaml"
     redirected.write_text(
@@ -369,6 +371,7 @@ def test_incremental_and_vibe_are_self_sufficient_baselines(tmp_path, monkeypatc
             "fst",
             "vcd",
             "fsdb",
+            "usdb",
         ]
 
 

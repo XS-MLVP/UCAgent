@@ -22,17 +22,17 @@ init_%: ## Prepare the DUT workspace and export the simulator interface
 
 # Verification
 # List specialized targets first for Make versions that try patterns in order.
-test_multi_%: init_% ## Run Global/Super/Sub verification; MAX_SUBAGENTS caps each Super
+test_multi_%: init_% ## Run the UnitTest-compatible Global/Super/Sub recipe
 	$(WORKSPACE_CMD) --loop --agent-mode multi --workflow $(or $(MULTI_WORKFLOW),unittest:unittest) --max-subagents $(MAX_SUBAGENTS) --no-embed-tools --log $(ARGS)
 
-test_with_master_%: init_% ## Run verification connected to MASTER_IP
-	$(WORKSPACE_CMD) $(LOOP) --master $(MASTER_IP) --export-cmd-api $(ARGS)
+test_with_master_%: init_% ## Run UnitTest connected to MASTER_IP
+	$(WORKSPACE_CMD) --workflow unittest:unittest $(LOOP) --master $(MASTER_IP) --export-cmd-api $(ARGS)
 
-test_%: init_% ## Run verification in the TUI
-	$(WORKSPACE_CMD) $(LOOP) $(ARGS)
+test_%: init_% ## Run the UnitTest recipe in the TUI
+	$(WORKSPACE_CMD) --workflow unittest:unittest $(LOOP) $(ARGS)
 
-continue_%: ## Resume a workspace; set DUT=<name> and ARGS as needed
-	$(CMD) $(CWD)/ ${DUT} --config config.yaml ${ARGS}
+continue_%: ## Resume a UnitTest Make workspace; set DUT=<name> and ARGS as needed
+	$(CMD) $(CWD)/ ${DUT} --config config.yaml --workflow unittest:unittest ${ARGS}
 
 # Workspace cleanup
 reset_%: ## Remove generated tests, agent state, reports, and workspace Markdown

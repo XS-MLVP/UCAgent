@@ -9,7 +9,7 @@
 
 ## 1. ToffeeUT 工作流示例
 
-默认工作流 `unittest:unittest` 由 `ucagent/core/locales/zh.yaml` 的 `workflow` 指针选择。下表展示 ToffeeUT 的 21 个顶层阶段。使用 `ucagent toffee-ut` 选择该应用。运行时 Stage Manager 会把父阶段和子阶段展平，因此 `--skip`、`hmcheck_set` 和 `GoToStage` 使用的索引必须以当前运行中的 `status` 或 `hmcheck_list` 为准。
+新验证使用 `ucagent toffee-ut`。下表展示 ToffeeUT 的 21 个顶层阶段。运行时 Stage Manager 会把父阶段和子阶段展平，因此 `--skip`、`hmcheck_set` 和 `GoToStage` 使用的索引必须以当前运行中的 `status` 或 `hmcheck_list` 为准。
 
 | 顶层索引 | 阶段 | 默认状态 |
 | ---: | --- | --- |
@@ -99,12 +99,12 @@ stage:
 | 变量 | 含义 |
 | --- | --- |
 | `{DUT}` | DUT 子目录名 |
-| `{OUT}` | 工作区下的输出目录，默认 `unit_test` |
+| `{OUT}` | 工作区下的输出目录，ToffeeUT 默认 `ut_project` |
 | `{WORKSPACE}` | 当前工作区绝对路径 |
 | `{GUIDE_DOC}` | 工作区运行时 `Guide_Doc` 路径 |
 | `{DOC_GEN_LANG}` | 文档语言，来自模板配置 |
 
-`{OUT}` 在首轮配置渲染时由 `--output` 决定；未指定时取工作流 yaml 声明的 `output`（默认工作流为 `unit_test`），框架兜底值为 `output`。更改输出路径请使用该选项，不要仅修改 `template_overwrite.OUT`。
+`{OUT}` 在首轮配置渲染时由 `--output` 决定；未指定时取工作流 YAML 声明的 `output`，框架兜底值为 `output`。更改输出路径请使用该选项，不要仅修改 `template_overwrite.OUT`。
 
 环境变量替换发生在 YAML 加载时，例如 `$(NEED_REF_MODEL: false)`；`{DUT}` 和 `{OUT}` 等模板变量在配置解析后渲染。不要在运行时重新读取原始环境变量来推断已解析配置。
 

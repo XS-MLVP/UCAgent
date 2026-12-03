@@ -6,21 +6,13 @@ MCP integration has two usage modes:
 1. **Command-line backend (recommended)**: Launch UCAgent using `--backend=opencode`, `--backend=codex`, etc. UCAgent starts the MCP Server, renders the client configuration, and invokes the external Code Agent, typically requiring only one terminal.
 2. **Manual dual-terminal**: Start only the UCAgent MCP Server, then manually start the MCP client in another terminal. This is suitable for debugging connection and interaction flows.
 
-The LangChain backend in normal mode does not require MCP. The default MCP endpoint is `http://127.0.0.1:5000/mcp`. The UnitTest examples on this page use `--mcp-server` to provide the file tools required by the workflow; native editing in an external Code Agent does not replace this MCP tool contract.
+The LangChain backend in normal mode does not require MCP. This page uses ToffeeUT for both integration methods. The standalone listener opened by `--mcp-server` defaults to `http://127.0.0.1:5000/mcp` and provides the workflow's file tools.
 
 ## 3.1 Prerequisites
 
 First, complete the [prerequisite installation](00_installation.md), then choose one of the two integration methods below; only one UCAgent process should be started per workspace.
 
-In the source repository, you can prepare the DUT first. The following command only initializes the workspace:
-
-```bash
-make init_Adder
-```
-
-It copies `examples/Adder`, runs the picker, and places the DUT into `output/workspace_Adder/`. The subsequent `make test_Adder` also performs this step.
-
-When using `ucagent` directly, you need to prepare `workspace/<DUT>` first. See [Normal Mode](02_normal_mode.md) for the steps.
+Prepare Adder's RTL, specifications, and `output/toffee_Adder/` workspace as shown in [Normal Mode](02_normal_mode.md).
 
 ## 3.2 Using the Command-line Backend
 
@@ -30,45 +22,27 @@ First [install OpenCode V2](00_installation.en.md), then configure its model and
 export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 ```
 
-Start it in the source repository:
+Start ToffeeUT with OpenCode:
 
 ```bash
-make test_Adder
-```
-
-The equivalent expanded command is:
-
-```bash
-python3 ucagent.py output/workspace_Adder/ Adder \
-  --config config.yaml -s -hm --tui \
-  --mcp-server --loop
-```
-
-When installed via pip:
-
-```bash
-ucagent output/ Adder -s -hm --tui \
-  --mcp-server --loop --backend=opencode
+ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+  --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
 The CLI backend starts a private authenticated MCP endpoint before model work. Use `--mcp-server` to additionally expose a listener for manually connected clients. Client profiles live under `ucagent/core/backends/assets`.
 
 ## 3.3 Manual Dual-Terminal Integration (Using Codex as an Example)
 
-In Terminal A, select the `codex` backend and start the MCP Server. Pass `LOOP=` to Make so the instance waits for the client to connect.
+In Terminal A, start ToffeeUT and the MCP Server, then wait for Terminal B to connect:
 
 ```bash
-make test_Adder BACKEND=codex LOOP=
-
-# Or use the manually prepared output/Adder/:
-
-ucagent output/ Adder -s -hm --tui \
-  --mcp-server --backend=codex
+ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+  --backend codex --no-embed-tools --mcp-server --tui
 ```
 
 When not entering `loop`, UCAgent waits for the client in Terminal B to call tools. Codex login and model configuration must be completed in Terminal B; see its client documentation.
 
-To expose tools without a local interface, use `ucagent output/ Adder --mcp-server`. Without `--loop` or an explicit model command, the service waits for clients and does not create or probe the main model. Enabled embedding/review capabilities retain their requirements; see [Runtime Control](../02_usage/10_runtime_control.md).
+For a tool-only service, omit `--tui`. Without `--loop` or an explicit model command, the service waits for clients and does not create or probe the main model. Enabled embedding/review capabilities retain their requirements; see [Runtime Control](../02_usage/10_runtime_control.md).
 
 Terminal A listens on `127.0.0.1:5000` by default. If the port is already in use, pass `--mcp-server-port <port>` and use the same port in the client configuration.
 
@@ -82,14 +56,14 @@ tool_timeout_sec = 600
 
 Codex uses `url` to configure streamable HTTP MCP; there is no need to write `transport = "http"` separately. UCAgent's testing and compilation tools may take a long time to run, so the client timeout should be set sufficiently large.
 
-In Terminal B, switch to the workspace created by the Makefile and start the client.
+In Terminal B, switch to the same workspace and start the client:
 
 ```bash
-cd output/workspace_Adder
+cd output/toffee_Adder
 codex
 ```
 
-The workspace for the direct CLI example is `output/`. After the client starts, first let it read the role and task information, then execute the current phase. For example:
+After the client starts, ask it to read the role and task information before executing the current stage. For example:
 
 ```text
 Please use the RoleInfo tool to get role information, then read the files required for the current task and complete verification. Use UCAgent's ReadTextFile to read the phase reference_files to register reading records; all file operations must remain within the current workspace.
@@ -106,7 +80,7 @@ If the Code Agent pauses, first check `status` and `current_tips` in Terminal A,
 
 MCP calls share the instance's tools and stage rules, but are not Console/HTTP command submissions and do not automatically receive runtime API operation IDs. See [Runtime Control](../02_usage/10_runtime_control.md) for interface and cancellation boundaries.
 
-Task workflows declare required tools through `runtime_options.required_mcp_tools`; MCP validates the final filtered set before startup. UnitTest unittest, incremental, and vibe require `ReadTextFile`, `EditTextFile`, `ReplaceStringInFile`, and `DeleteTextLines`, so their file tool group must stay enabled. For missing tools, check startup flags, `tools.ignore_tools` / `tools.selected_tools`, and plugin registration; the main model has not been called at this point. Global/Super endpoints in multi expose role-specific tools rather than applying the business endpoint checklist; see [Multi-Agent](../02_usage/11_multi_agent.md).
+Task workflows can declare required tools through `runtime_options.required_mcp_tools`; MCP validates the final filtered set before startup. For missing tools, check startup flags, `tools.ignore_tools` / `tools.selected_tools`, and plugin registration. The main model has not been called at this point. Global/Super endpoints in multi expose role-specific tools, as described in [Multi-Agent](../02_usage/11_multi_agent.md).
 
 ## 3.5 Stopping and restarting the service
 

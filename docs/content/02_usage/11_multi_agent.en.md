@@ -4,22 +4,19 @@
 
 ## Two Ways to Start
 
+Use ToffeeUT for new verification. Start Global on its own to enter a request interactively, or specify a known DUT at launch.
+
 ```bash
 # Start only Global, then enter a task in its interface
-ucagent --agent-mode multi --backend codex --config ./config.yaml
+ucagent --agent-mode multi --backend opencode --tui
 
-# Specify a DUT and workflow; Global automatically reuses or creates a Super
-ucagent ./examples/Adder Adder --agent-mode multi --backend codex \
-  --workflow unittest:unittest --max-subagents 2 --config ./config.yaml
+# Submit Adder verification directly from the source repository
+ucagent ./examples/Adder Adder --agent-mode multi --backend opencode \
+  --workflow toffee-ut:ut --max-subagents 2 --tui
 
-# Prepare an Adder workspace and run the same three-tier chain
-make test_multi_Adder MAX_SUBAGENTS=2
-
-# General interactive entry; DUT workspaces are prepared per task
+# Start interactive Global with Make from the source repository
 make multi MULTI_BACKEND=opencode \
   MULTI_OVERRIDES="--override global_agent.root=output"
-make multi MULTI_WORKSPACE=examples/Adder MULTI_DUT=Adder \
-  MULTI_TASK_WORKFLOW=unittest:unittest MULTI_BACKEND=opencode
 ```
 
 Setting `global_agent.root=output` stores the Global session in the project's `output/default/` and new task workspaces in paths such as `output/task-000001/workspace/`. `global_agent.root` is relative to the project directory and differs from the child workflow artifact directory selected by `--output`; see [Global Agent](13_global_agent.md).
@@ -36,7 +33,7 @@ Global uses `--backend`. A launch profile can select the Super backend, and each
 
 CLI model execution uses an authenticated, session-specific MCP endpoint. `--mcp-server` additionally exposes a service for separately started clients. Prepare the selected CLI's model connection or login before execution.
 
-`test_multi_*` submits the specified workflow using the configured backend, which defaults to OpenCode. Set `BACKEND` to override it and use `CFG / SIM / CWD / ARGS / MULTI_WORKFLOW` to customize the launch. All workflows use the unified `make multi` target and its `MULTI_*` variables; see `make multi_help`. `MULTI_DUT` and `MULTI_TASK_WORKFLOW` select the first task, so later tasks may use another workflow. For this entry, `MULTI_WORKFLOW` only restricts the workflow catalog and does not select an initial task. `MULTI_UI=--human` selects Console, and `MULTI_OVERRIDES` supplies configuration overrides. Preview the full command with `make -n multi ...`. See [Global Agent](13_global_agent.md) for the catalog, profiles, navigation, and artifacts.
+See `make multi_help` for the `MULTI_*` variables. `MULTI_DUT` and `MULTI_TASK_WORKFLOW` select the first task; `MULTI_WORKFLOW` only restricts the catalog. `MULTI_UI=--human` selects Console, and `MULTI_OVERRIDES` supplies configuration overrides. Preview the full command with `make -n multi ...`. See [Global Agent](13_global_agent.md) for the catalog, profiles, navigation, and artifacts.
 
 ## Architecture and Responsibilities
 

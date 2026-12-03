@@ -537,7 +537,7 @@ ucagent <workspace> <dut> \
 
 Both `--workflow` and `--config` can be used simultaneously. Workflow configuration is an independent baseline layer and does not impersonate user configuration files; the final priority order is: core global, user global, core language default, plugin workflow, workspace settings, explicit `--config`, CLI `--override`. Short workflow names without a specified plugin ID are only allowed if unique within the activated plugin. Runtime metadata separately preserves explicit configuration, plugin and workflow selector, and workflow configuration sources. The same information is also written to `launch_context` in `.ucagent/runtime_config.json`; non-secret final configuration scalars explicitly declared by the plugin are written separately to `plugin_options`, without copying the full configuration or credentials to the runtime snapshot.
 
-The default workflow is provided by UnitTest at `ucagent/applications/UnitTest` and selected
+The default workflow is `toffee-ut:ut`, selected
 by `workflow` in `ucagent/core/locales/zh.yaml`. For separately installed plugins, a selector
 such as `toffee_ut:workflows/ut.yaml` locates the YAML inside the importable package.
 Workspace configuration, `--config`, or `--override` can replace or null the default

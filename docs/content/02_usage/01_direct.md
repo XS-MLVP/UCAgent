@@ -3,7 +3,7 @@
 
 使用 `--backend langchain` 时，UCAgent 在一个终端内直接连接模型，并在进程内绑定验证工具。
 
-> 本文使用默认的 UnitTest 工作流，产物位于 `<workspace>/unit_test/`。
+本文用 `toffee-ut:ut` 验证已选定的 DUT，默认输出到 `<workspace>/ut_project/`。
 
 ## 1. 配置模型
 
@@ -49,41 +49,25 @@ embed:
 
 配置文件支持 `$(NAME: default)` 形式的环境变量占位。分层加载顺序、CLI 覆盖方式和其他模型提供商见[参数说明](./03_option.md)。
 
-## 2. 使用源码仓库的快速命令
+## 2. 准备工作区
 
-在源码仓库根目录执行 `make help`，可按功能查看可用目标、常用变量和调用示例。
-
-仓库中的 `make test_<DUT>` 会完成示例初始化、picker 导出和 UCAgent 启动。以 Adder 为例：
-
-```bash
-make test_Adder BACKEND=langchain
-```
-
-它等价于：
-
-```bash
-python3 ucagent.py output/workspace_Adder/ Adder \
-  --config config.yaml -s -hm --tui --mcp-server --backend langchain --loop
-```
-
-`-l/--loop` 会立即进入自动循环；删除 `-l` 后，启动时在 TUI 输入 `loop` 才开始执行。Makefile 只存在于源码仓库；通过 pip 安装时请使用原生 CLI。
+按[普通模式](../01_start/02_normal_mode.md)准备 RTL、规格和 `output/toffee_Adder/` 工作区。ToffeeUT 在工作流的构建阶段生成原生 DUT 包。
 
 ## 3. 直接使用 CLI
 
-先准备好 `workspace/<DUT>`，其中必须包含 picker 导出的 Python DUT 包和 README，再运行：
+用 LangChain 后端启动已经准备好的工作区：
 
 ```bash
-# 源码树运行
-python3 ucagent.py output/ Adder --backend langchain -s -hm --tui -l
-
-# 安装后的命令
-ucagent output/ Adder --backend langchain -s -hm --tui -l
+ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+  --backend langchain --tui --loop
 ```
+
+省略 `--loop` 时，打开 TUI 后输入 `loop` 开始。
 
 常用参数：
 
 - `--config <path>`：指定项目配置；不指定时使用分层默认配置。
-- `--output <name>`：修改工作区下的输出目录；未指定时取工作流声明的 `output`（默认工作流为 `unit_test`）。
+- `--output <name>`：修改工作区下的输出目录；ToffeeUT 默认使用 `ut_project`。
 - `--human` / `-hm`：启动人工可干预模式。
 - `--tui`：打开 TUI；不使用 TUI 时可用 `--web-console` 或 `--web-terminal`。
 - `--skip <index>`、`--unskip <index>`：按运行时阶段索引控制阶段；索引以 `status`/`hmcheck_list` 显示为准。
@@ -124,7 +108,7 @@ HTTP 408、409、429、5xx 以及未分类的连接/运行错误仍按现有重�
 
 ## 5. 产物和下一步
 
-默认产物位于 `<workspace>/unit_test/`，UnitTest 报告（若已运行测试）位于 `<workspace>/uc_test_report/`。工作流决定具体文档和测试文件名；不要预设一定会生成 Bug、波形或覆盖率文件。
+规格、用例和运行回执都在 `<workspace>/ut_project/` 下，详见[结果分析与流程总结](../01_start/06_summary.md)。
 
 - 想让外部 Code Agent 参与：阅读 [MCP 接入](../01_start/03_mcp_mode.md)。
 - 想集中管理多个任务：阅读 [Master 模式](../01_start/04_master_mode.md)。

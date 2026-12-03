@@ -14,7 +14,7 @@
 (UnityChip) waveform_replay --reanalyze --max-rounds 5 600
 ```
 
-`waveform_replay [timeout_seconds]` 不调用 LLM，自动使用已加载配置中唯一的 `require_current_replay: true` 波形门禁及其动态 Bug 文档、测试目录。该阶段必须在波形门禁前配置一个匹配文档和目录的 DUT 测试分类检查；默认工作流的最后阶段已满足此要求。可选参数为本次全量测试的正整数秒数，省略时使用已解析的 `cfg.call_time_out`。无需切换到最后阶段；命令不提交 Bug 记录，也不推进或完成阶段。已有模型任务运行时，命令会在启动测试或修改证据前拒绝执行。
+`waveform_replay [timeout_seconds]` 不调用 LLM，自动使用已加载配置中唯一的 `require_current_replay: true` 波形门禁及其动态 Bug 文档、测试目录。该阶段必须在波形门禁前配置一个匹配文档和目录的 DUT 测试分类检查；`unittest:unittest` 的最后阶段已满足此要求。可选参数为本次全量测试的正整数秒数，省略时使用已解析的 `cfg.call_time_out`。无需切换到最后阶段；命令不提交 Bug 记录，也不推进或完成阶段。已有模型任务运行时，命令会在启动测试或修改证据前拒绝执行。
 
 命令先执行该分类检查，重跑完整 DUT 测试集合并核对失败测试与 BG/TC/CK；正确复现 DUT Bug 的测试仍保持 Fail，分类检查失败则停止，不进入 replay。分类通过后，对所有非零置信度动态 Bug 关联的唯一 TC 逐一重放，每个 TC 只处理一次。签名语义未变的记录复用原有分析结论，自动原子刷新当前 receipt、波形路径和查看配置；已是当前证据时不重复写入。没有有效动态 Bug 时，校验规范空文档并报告无需重放。
 

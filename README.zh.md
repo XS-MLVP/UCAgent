@@ -49,7 +49,15 @@ ucagent --version
 
 ## 快速开始
 
-以下步骤从源码运行仓库自带的 Adder 示例。
+准备好 RTL 构建工具和 OpenCode 后，在包含 RTL 和规格的项目目录打开 Global：
+
+```bash
+ucagent --agent-mode multi --backend opencode --tui
+```
+
+在对话框里用一句话请求 ToffeeUT 验证，写清 DUT 顶层、RTL 和规格。完整例子见 [Global Agent 上手指南](https://ucagent.open-verify.cc/content/02_usage/13_global_agent/)。
+
+也可以按以下步骤从源码直接运行仓库自带的 Adder 示例。
 
 ### 1. 下载源码
 

@@ -215,6 +215,7 @@ def test_grouped_help_covers_public_options_and_hides_internal_transport():
     for option in ("--meta", "--web-console-session-host", "--web-console-session-port", "--web-console-capture-path"):
         assert option not in help_text
     assert "Examples:" in help_text
+    assert "The default workflow for a new direct task is toffee-ut:ut." in help_text
 
 
 def test_parser_accepts_explicit_vector_without_reading_process_argv():
@@ -225,7 +226,7 @@ def test_parser_accepts_explicit_vector_without_reading_process_argv():
 
 
 @pytest.mark.parametrize(("prefix", "selection", "workflow"), [
-    ([], [], "unittest:unittest"),
+    ([], [], "toffee-ut:ut"),
     (["UnitTest"], [], "unittest:unittest"),
     (["unittest"], ["--plugin", "unittest"], "unittest:unittest"),
     (["unittest"], ["--workflow", "vibe"], "unittest:vibe"),
@@ -241,6 +242,28 @@ def test_application_prefix_selects_workflow(tmp_path, prefix, selection, workfl
     args = get_args([*prefix, str(tmp_path), "DUT", "--config", str(config), *selection])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert prepared.plugin_workflow == workflow
+    assert prepared.output == ("ut_project" if workflow == "toffee-ut:ut" else "unit_test")
+
+
+def test_default_workflow_does_not_overwrite_saved_unittest_progress(tmp_path):
+    """Starting the new default cannot resume a legacy numerical stage in the same workspace."""
+    from ucagent import VerifyAgent
+    from ucagent.interfaces.cli.options import parse_launch_options
+    from ucagent.launcher.preparation import prepare_launch
+
+    state = tmp_path / ".ucagent"
+    state.mkdir()
+    progress = state / "ucagent_info.json"
+    original = '{"workflow": "unittest:unittest", "dut_name": "DUT", "stage_index": 8}'
+    progress.write_text(original)
+    config = tmp_path / "launch.yaml"
+    config.write_text("{}\n")
+    args = get_args([str(tmp_path), "DUT", "--config", str(config), "--backend", "blank"])
+    _, _, options = prepare_launch(LaunchRequest(**parse_launch_options(args)))
+    with pytest.raises(ValueError, match="Continue with --workflow unittest:unittest"):
+        VerifyAgent(**options)
+    assert progress.read_text() == original
+    assert not (state / "runtime_config.json").exists()
 
 
 def test_application_resolves_in_workspace_with_templated_plugin_paths(tmp_path, monkeypatch):

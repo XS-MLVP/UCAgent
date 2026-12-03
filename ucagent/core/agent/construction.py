@@ -116,6 +116,13 @@ def prepare_task(agent, options):
     agent.cfg = prepared.cfg
     progress_file = agent.cfg.get_value('vmanager.progress_file', None)
     saved_info = {} if options.no_history else fc.load_ucagent_info(agent.workspace, file_name=progress_file)
+    saved_workflow = saved_info.get("workflow") or saved_info.get("plugin_workflow")
+    if saved_workflow and saved_workflow != prepared.plugin_workflow:
+        raise ValueError(
+            f"Workspace progress belongs to {saved_workflow!r}, but this launch selected "
+            f"{prepared.plugin_workflow or prepared.workflow_config_file or 'no application workflow'!r}. "
+            f"Continue with --workflow {saved_workflow}, or use a separate workspace for new work."
+        )
     force_stage_index_explicit = options.force_stage_index is not None
     if not force_stage_index_explicit:
         options.force_stage_index = saved_info.get('stage_index', 0)

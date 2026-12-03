@@ -1,10 +1,10 @@
 # Interactive: ucagent ./workspace --config docs/examples/multi-agent.yaml
-# Direct task: ucagent unittest ./workspace Adder --config docs/examples/multi-agent.yaml
+# Direct task: ucagent toffee-ut ./workspace Adder --config docs/examples/multi-agent.yaml
 # Configure model credentials separately.
 backend: {key_name: opencode}  # Global
 runtime_options: {agent_mode: multi}
 global_agent:
-  allowed_workflows: [unittest:unittest]
+  allowed_workflows: [toffee-ut:ut]
   max_parallel_supers: 2
   launch_profiles:
     standard:

@@ -7,12 +7,10 @@ import re
 import shlex
 import shutil
 import subprocess
-from types import SimpleNamespace
 
 import pytest
 
 from ucagent.interfaces.cli.arguments import get_args
-from ucagent.interfaces.server.api_mcp import _collect_mcp_tools
 from ucagent.util.config import load_yaml_with_env_vars
 
 
@@ -20,54 +18,61 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTENT = ROOT / "docs/content"
 STARTUP_PAGES = (
     "01_start/01_modes_overview",
+    "01_start/02_normal_mode",
     "01_start/03_mcp_mode",
     "02_usage/03_option",
 )
 
 
 @pytest.mark.parametrize("locale", ("", ".en"))
-def test_documented_default_and_toffeeut_workflows_match_configuration(locale):
-    """Keep the default UnitTest application and the explicit ToffeeUT example distinct."""
+def test_documented_toffeeut_and_legacy_workflows_match_configuration(locale):
+    """Keep the new-project path and the compatibility note accurate."""
     selector = load_yaml_with_env_vars(str(ROOT / "ucagent/core/locales/zh.yaml"))["workflow"]
-    assert selector == "ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml"
-    assert load_yaml_with_env_vars(str(ROOT / selector))["output"] == "unit_test"
-    architecture = (CONTENT / f"01_start/05_architecture{locale}.md").read_text(encoding="utf-8")
-    assert selector in architecture and "unit_test" in architecture and "ucagent toffee-ut" in architecture
-    toffeeut = load_yaml_with_env_vars(str(ROOT / "ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml"))
+    assert selector == "ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml"
+    legacy = load_yaml_with_env_vars(str(ROOT / "ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml"))
+    options = (CONTENT / f"02_usage/03_option{locale}.md").read_text(encoding="utf-8")
+    note = re.search(r'^\?\?\? note "[^\n]*UnitTest[^\n]*"\n\n    ([^\n]*)', options, re.MULTILINE)
+    assert note and "`unittest:unittest`" in note[1] and f"`{legacy['output']}/`" in note[1]
+    toffeeut = load_yaml_with_env_vars(str(ROOT / selector))
     assert len(toffeeut["stage"]) == 21 and toffeeut["output"] == "ut_project"
     assert toffeeut["runtime_options"]["ut_line_coverage"] is True
+    architecture = (CONTENT / f"01_start/05_architecture{locale}.md").read_text(encoding="utf-8")
+    assert f"`{toffeeut['output']}`" in architecture and "ucagent toffee-ut" in architecture
     text = (CONTENT / f"03_develop/03_workflow{locale}.md").read_text(encoding="utf-8")
-    assert "unittest:unittest" in text and "ucagent toffee-ut" in text
+    assert "ucagent toffee-ut" in text
     assert "runtime_options.ut_line_coverage=true" in text
     assert "NEED_REF_MODEL=true" not in text
 
 
+@pytest.mark.parametrize("locale", ("", ".en"))
+def test_global_quickstart_waits_for_input_without_restricting_the_catalog(locale):
+    """The quickstart uses the normal workflow catalog and waits for a user request."""
+    source = (CONTENT / f"02_usage/13_global_agent{locale}.md").read_text(encoding="utf-8")
+    startup = re.search(r"```bash\n(ucagent .*?)\n```", source, re.DOTALL)
+    assert startup, "Missing the Global startup command"
+    args = get_args(shlex.split(startup[1].replace("\\\n", " "))[1:])
+    assert args.agent_mode == "multi" and args.backend == "opencode" and args.tui
+    assert args.workspace is None and args.dut is None and args.workflow is None
+    assert not args.loop and not args.loop_msg
+    assert not args.override and not args.plugin
+
+
 @pytest.mark.parametrize("page", STARTUP_PAGES)
 @pytest.mark.parametrize("locale", ("", ".en"))
-def test_unittest_mcp_examples_keep_required_tools(page, locale, monkeypatch):
-    """Copyable single-task examples satisfy the real business MCP preflight."""
-    workflow = ROOT / "ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml"
-    monkeypatch.setenv("NEED_REF_MODEL", "false")
-    monkeypatch.setenv("IGNORE_MOCK_COMPONENT", "false")
-    required = load_yaml_with_env_vars(str(workflow))["runtime_options"]["required_mcp_tools"]
-    agent = SimpleNamespace(
-        tool_list_base=[SimpleNamespace(name="ReadTextFile")],
-        tool_list_task=[],
-        tool_list_ext=[],
-        tool_list_file=[SimpleNamespace(name=name) for name in required if name != "ReadTextFile"],
-        cfg=SimpleNamespace(runtime_options={"required_mcp_tools": required}),
-    )
+def test_startup_mcp_examples_select_toffeeut_with_file_tools(page, locale):
+    """Parse the copyable commands and check that the business tools stay enabled."""
     source = (CONTENT / f"{page}{locale}.md").read_text()
     checked = 0
     for block in re.findall(r"```bash\n(.*?)```", source, re.DOTALL):
         for line in block.replace("\\\n", " ").splitlines():
             tokens = shlex.split(line, comments=True)
-            if not tokens or tokens[0] not in {"ucagent", "python3"}:
+            if not tokens or tokens[0] != "ucagent":
                 continue
             if not {"--mcp-server", "--mcp-server-no-file-tools"}.intersection(tokens):
                 continue
-            tools = _collect_mcp_tools(agent, no_file_ops="--mcp-server-no-file-tools" in tokens)
-            assert set(required) <= {tool.name for tool in tools}
+            args = get_args(tokens[1:])
+            assert args.application == "toffee-ut" and args.workflow in (None, "toffee-ut:ut")
+            assert args.mcp_server and not args.mcp_server_no_file_tools
             checked += 1
     assert checked, f"No MCP startup example checked in {page}{locale}"
 
@@ -92,13 +97,14 @@ def test_documented_make_targets_keep_mcp_and_startup_options(target, variables,
     assert args.dut == "Adder" and args.tui and args.human and args.stream_output
     assert args.mcp_server and not args.mcp_server_no_file_tools
     assert args.loop is loop and args.backend == backend
+    assert args.workflow == "unittest:unittest"
     if backend is None:
         settings = load_yaml_with_env_vars(str(ROOT / "ucagent/setting.yaml"))
         assert settings["backend"]["key_name"] == "opencode"
     else:
         assert args.mcp_server_port == -1
     if target == "test_multi_Adder":
-        assert args.agent_mode == "multi" and args.workflow == "unittest:unittest"
+        assert args.agent_mode == "multi"
     if target == "test_with_master_Adder":
         assert args.master == [["127.0.0.1"]] and args.export_cmd_api == ""
 

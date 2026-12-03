@@ -18,22 +18,11 @@ These dimensions do not imply that every combination is supported: the public `m
 
 ## Normal Mode
 
-In Normal mode, a single UCAgent process drives one verification task. The simplest way to start it from the source repository is:
+In normal mode, one UCAgent process drives a verification task. After preparing RTL, specifications, and the workspace as shown in [Normal Mode](02_normal_mode.md), select ToffeeUT explicitly:
 
 ```bash
-make test_Adder
-```
-
-The expanded full command is (`make` target automatically initializes the `output/workspace_Adder` workspace first):
-
-```bash
-python3 ucagent.py output/workspace_Adder/ Adder --config config.yaml -s -hm --tui --mcp-server --loop
-```
-
-When installed via pip, you can directly use the native CLI:
-
-```bash
-ucagent <workspace> <DUT> -s -hm --tui
+ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+  --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui
 ```
 
 ### Backend Selection (--backend)
@@ -44,7 +33,7 @@ Normal mode uses `--backend=<name>` to select the large language model backend t
 - `opencode` (default), `codex`, `claude`, `copilot`, `qwen`, and `kilo` use private MCP endpoints. The backend entries in `ucagent/setting.yaml` select their client configurations.
 - For currently unsupported backends, you can add them yourself in `ucagent/setting.yaml` by referring to the same format.
 
-Use `make test_Adder BACKEND=codex` to select a backend through the Makefile. Command-line backends start a private MCP endpoint for each session. The `test_Adder` target also enables a listener for standalone clients. See [MCP Integration](03_mcp_mode.md).
+Command-line backends start a private MCP endpoint for each session. `--mcp-server` also starts a listener for standalone clients. See [MCP Integration](03_mcp_mode.md).
 
 In the interactive launches above, `--loop` (`-l`) submits the automatic execution loop during initialization. Without it or another startup task command, the instance waits for manual `loop` input. See [Runtime Control](../02_usage/10_runtime_control.md) for defaults when launching services without a local interface.
 

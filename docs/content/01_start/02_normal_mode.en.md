@@ -1,13 +1,13 @@
 
 # Normal Mode
 
-A direct task uses one Super with delegation disabled by default. OpenCode runs the model and connects to the task's private MCP endpoint. Console and TUI provide interactive control.
+This chapter starts a `toffee-ut:ut` verification task directly, with a single Super. OpenCode runs the model and calls verification tools over MCP. To open UCAgent first and specify the DUT in one sentence, see [Global Agent](../02_usage/13_global_agent.md).
 
 This chapter uses a 64-bit adder example where the `sum` bit width is intentionally truncated. The example is used to illustrate the workflow; actual projects should replace it with their own RTL and verification requirements.
 
 ## 2.1 Prepare the DUT
 
-Create the RTL input directory in the project directory (the `output/` directory under it will later be used as the UCAgent workspace):
+Create the RTL input directory in the project directory:
 
 ```bash
 mkdir -p Adder
@@ -45,50 +45,29 @@ Verify a 64-bit unsigned combinational adder with no clock and no reset.
 
 The RTL here intentionally provides one fewer bit for `sum` to demonstrate detecting inconsistencies with the specification. In actual projects, interfaces, timing, and constraints should be clearly documented; the README is a workflow input, and the Agent should not be allowed to guess the specification on its own.
 
-## 2.2 Export the Python DUT Package
+## 2.2 Prepare the ToffeeUT Workspace
 
-picker exports the RTL as a DUT package that can be driven by Python. The following command writes the package to `output/Adder/` and sets the waveform output path for simulation:
+After installing the prerequisites, run this from the project directory:
 
 ```bash
-picker export Adder/Adder.v --rw 1 --sname Adder --tdir output/ -c -w output/Adder/Adder.fst
-cp Adder/README.md output/Adder/README.md
-cp Adder/Adder.v output/Adder/Adder.v
+ucagent prepare-workspace --app toffee-ut --workflow ut \
+  --source Adder --workspace output/toffee_Adder --dut Adder
 ```
 
-The minimal structure after preparation is complete:
+To use the bundled example instead, run the command from the source repository root and replace `--source Adder` with `--source examples/Adder`. The prepared workspace contains:
 
 ```text
-<project>/
-├── Adder/
-│   ├── Adder.v
-│   └── README.md
-└── output/            # workspace for this example
-    └── Adder/          # Python package exported by picker
-        └── xspcomm/
+output/toffee_Adder/
+└── Adder/
+    ├── Adder.v
+    └── README.md
 ```
 
-First, verify that the generated Python package can be loaded and driven:
-
-```bash
-PYTHONPATH=output python3 - <<'PYTHON'
-from Adder import DUTAdder
-
-dut = DUTAdder()
-dut.a.value = 0
-dut.b.value = 0
-dut.cin.value = 0
-dut.Step(1)
-assert dut.sum.value == 0 and dut.cout.value == 0
-dut.Finish()
-print("DUT import and zero-input simulation passed")
-PYTHON
-```
-
-If this step fails, fix picker or the simulation environment first before starting UCAgent. The Makefile in the source repository provides another path, which automatically copies `examples/<DUT>` and runs picker; see the next section.
+Preparation preserves the RTL, specifications, and relative include paths. ToffeeUT inventories inputs, initializes the project, then invokes Picker and Verilator through `BuildToffeeDUT` during the build stage. For a complex DUT, register its specifications and build recipe using `--config`; workflow purposes and task recipes are in the [ToffeeUT user guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md).
 
 ## 2.3 Configure the Model
 
-You can configure an OpenAI-compatible service through environment variables.
+If you already configured a model and authentication in OpenCode, reuse those settings. For an OpenAI-compatible service, you can also configure the connection through environment variables:
 
 ```bash
 export OPENAI_MODEL="<model_name>"
@@ -108,26 +87,14 @@ This only affects embedded tools, not regular file and test tools.
 
 ## 2.4 Start Verification
 
-Continue using the manually prepared `output/Adder/` from this chapter, and start it in the project directory:
+From the project directory, start verification in the `output/toffee_Adder/` workspace prepared above:
 
 ```bash
-ucagent output/ Adder -s -hm --tui -l
+ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+  --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
-You can also use the `examples/Adder/` included in the repository from the UCAgent source root directory, skipping the manual preparation steps in this chapter:
-
-```bash
-make test_Adder
-```
-
-The Makefile uses a separate workspace `output/workspace_Adder/`, and the core command executed is:
-
-```bash
-python3 ucagent.py output/workspace_Adder/ Adder \
-  --config config.yaml -s -hm --tui --mcp-server --loop
-```
-
-In these interactive launches, `-l/--loop` submits the model loop after TUI is ready. Without a startup task command, enter `loop` in the console. The default OpenCode backend starts its private MCP endpoint before the model runs.
+`--loop` starts execution after the TUI is ready. If you omit it, enter `loop` or `loop "additional requirements"` in the console. To reopen the same task, use the same workspace, DUT, and output directory.
 
 ## 2.5 Intervention During Execution
 
@@ -135,4 +102,4 @@ Type `status` at the bottom of the TUI to view the phase status, and type `curre
 
 ## 2.6 Result Locations
 
-The default output directory is `unit_test/` under the workspace, and test reports are usually located in `uc_test_report/`. The workspace for the Makefile example is `output/workspace_Adder/`, so artifacts are located under that directory; artifacts for the direct CLI example are located in `output/unit_test/`. See [Result Analysis and Workflow Summary](06_summary.md) for file purposes.
+ToffeeUT writes to `output/toffee_Adder/ut_project/` by default. Specifications and verification summaries are in `docs/`. Actual build and test logs, per-case results, coverage, and available waveforms are in `results/`. See [Result Analysis and Workflow Summary](06_summary.md) for details.

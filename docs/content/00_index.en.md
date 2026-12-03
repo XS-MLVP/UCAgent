@@ -9,21 +9,21 @@ UCAgent is an AI verification agent for digital circuit unit testing. It reads t
 
 <div class="uc-home-actions" markdown="1">
 
-[Get started](./01_start/00_installation.md){ .md-button .md-button--primary }
-[Choose a run mode](./01_start/01_modes_overview.md){ .md-button }
+[Start ToffeeUT verification](./02_usage/13_global_agent.md){ .md-button .md-button--primary }
+[Installation and prerequisites](./01_start/00_installation.md){ .md-button }
 
 </div>
 </div>
 
 ## Complete Your First Run
 
-If you are new to UCAgent, start with these pages:
+If you are new to UCAgent, start with ToffeeUT unit verification:
 
 <div class="uc-start-steps" markdown="1">
 
-1. [Prerequisites and installation](./01_start/00_installation.md): install UCAgent, picker, and an optional coding agent.
-2. [Run modes](./01_start/01_modes_overview.md): choose normal mode, MCP integration, or Master mode.
-3. Follow either [normal mode](./01_start/02_normal_mode.md), which connects to a model through LangChain, or [MCP integration](./01_start/03_mcp_mode.md), which uses an external coding agent such as opencode.
+1. [Prerequisites and installation](./01_start/00_installation.md): install UCAgent, Picker, the simulator tools, and OpenCode.
+2. [Global Agent](./02_usage/13_global_agent.md): start UCAgent, then request ToffeeUT verification in one sentence.
+3. If you already know the workspace and DUT, start the task directly in [normal mode](./01_start/02_normal_mode.md). See the [ToffeeUT user guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md) for workflow selection and task recipes. For other entry points, see [run modes](./01_start/01_modes_overview.md) and [MCP integration](./01_start/03_mcp_mode.md).
 4. [Results and workflow summary](./01_start/06_summary.md): understand the workspace and verification artifacts.
 
 </div>
@@ -48,7 +48,7 @@ Read [Master mode](./01_start/04_master_mode.md) when you need to manage multipl
 6. **[Tasks, workspaces, and workflows](./01_start/05_architecture.md)**: inputs, artifacts, and acceptance criteria.
 7. **[Results and workflow summary](./01_start/06_summary.md)**: read results and review a completed run.
 
-> Complete one task in normal or MCP mode before moving to Master, multiple instances, or batch execution. Replace example values such as `<workspace>` and `<DUT>` in commands. In configuration files, `{WORKSPACE}`, `{DUT}`, and `{OUT}` are UCAgent template variables; `{OUT}` defaults to `unit_test`.
+> Replace example values such as `<workspace>` and `<DUT>` in commands. In configuration files, `{WORKSPACE}`, `{DUT}`, and `{OUT}` are template variables. `{OUT}` is the selected workflow's output directory; ToffeeUT defaults to `ut_project`.
 
 ### User Guide
 

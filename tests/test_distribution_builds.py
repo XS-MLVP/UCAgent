@@ -1,5 +1,6 @@
 """Build isolated source copies to validate wheel contents and standalone plugin sdists."""
 
+from email.parser import BytesParser
 import importlib.util
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import sys
 import tarfile
 import zipfile
 
+from packaging.requirements import Requirement
 import pytest
 
 
@@ -29,7 +31,7 @@ def build_artifact(project, kind):
 
 
 def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout(tmp_path):
-    """Both build routes include the bundled applications and resolve the UnitTest default."""
+    """Both build routes resolve ToffeeUT by default and still load UnitTest explicitly."""
     source = tmp_path / "source"
     source.mkdir()
     for name in ("pyproject.toml", "MANIFEST.in", "LICENSE", "NOTICE.md", "README.en.md"):
@@ -46,6 +48,11 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
         installed = tmp_path / f"installed-{index}"
         with zipfile.ZipFile(wheel) as archive:
             names = archive.namelist()
+            metadata_file = next(name for name in names if name.endswith(".dist-info/METADATA"))
+            metadata = BytesParser().parsebytes(archive.read(metadata_file))
+            requirements = set(map(Requirement, metadata.get_all("Requires-Dist", [])))
+            assert {Requirement("uc-toffee[runner]>=2.4,<3"), Requirement("pydantic>=2.7,<3"),
+                    Requirement("markdown-it-py>=3,<5")} <= requirements
             assert "ucagent/applications/ToffeeUT/src/toffee_ut/plugin.py" in names
             assert "ucagent/applications/UnitTest/src/unit_test/plugin.py" in names
             assert not any(name.startswith("ucagent/applications/" + plugin + "/") for name in names
@@ -57,6 +64,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
         script = """
 from pathlib import Path
 import ucagent
+from ucagent.core.agent.configuration import resolve_task_configuration
 from ucagent.core.plugins import load_plugin
 from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
 from ucagent.util.config import Config
@@ -71,16 +79,23 @@ for name in ('claude', 'codex', 'copilot', 'kilo', 'opencode', 'qwen'):
 selector = load_yaml_with_env_vars(str(root / 'core/locales/zh.yaml'))['workflow']
 workflow = Path(resolve_workflow_pointer_path(selector, 'zh'))
 assert workflow.is_file() and workflow.is_relative_to(root)
-plugin = load_plugin(str(root / 'applications/UnitTest'), check_dependencies=False)
-assert plugin.plugin.name == 'unittest'
-assert load_plugin('unittest', check_dependencies=False).plugin.root == plugin.plugin.root
+plugin = load_plugin(str(root / 'applications/ToffeeUT'), check_dependencies=False)
+assert plugin.plugin.name == 'toffee-ut'
+assert load_plugin('toffee-ut', check_dependencies=False).plugin.root == plugin.plugin.root
 assert any(entry.config_file.resolve() == workflow for entry in plugin.plugin.workflows)
+workspace = Path.cwd() / 'workspace'
+workspace.mkdir()
+task = resolve_task_configuration(workspace, 'DUT')
+assert task.plugin_workflow == 'toffee-ut:ut' and task.output == 'ut_project'
+assert [item.plugin.name for item in task.plugins] == ['toffee-ut']
+legacy = resolve_task_configuration(workspace, 'DUT', application='unittest')
+assert legacy.plugin_workflow == 'unittest:unittest' and legacy.output == 'unit_test'
 from ucagent.interfaces.cli.arguments import get_args
 for app in ('unittest', 'toffee-ut'):
     assert get_args([app, 'workspace', 'DUT']).application == app
 """
         result = subprocess.run([sys.executable, "-c", script], cwd=installed,
-                                env={**os.environ, "PYTHONPATH": str(installed)}, capture_output=True,
+                                env={**os.environ, "PYTHONPATH": str(installed), "HOME": str(tmp_path)}, capture_output=True,
                                 text=True, timeout=30)
         assert result.returncode == 0, result.stdout + result.stderr
         launcher = installed / "ucagent/scripts/uvd/launch_uvd.py"

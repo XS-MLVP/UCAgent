@@ -98,9 +98,9 @@ HM 是人工审核开关。Web 页面上的 LFail/LPass 是 LLM 失败建议和�
 
 ```text
 list_rw_paths
-add_write_path unit_test/
+add_write_path ut_project/
 add_un_write_path Adder/
-del_write_path unit_test/
+del_write_path ut_project/
 del_un_write_path Adder/
 ```
 
@@ -122,7 +122,7 @@ tool_invoke GoToStage {"index":2}
 | `task_detail` | 查看阶段详情 | `task_detail 2` |
 | `current_tips` | 获取当前阶段指导 | `current_tips` |
 | `tool_list` | 列出可用工具 | `tool_list` |
-| `tool_invoke` | 在 Console 中调用工具 | `tool_invoke RunTestCases {"target":"","timeout":120}` |
+| `tool_invoke` | 在 Console 中调用工具 | `tool_invoke Check` |
 | `hmcheck_set` | 设置人工审核 | `hmcheck_set 2 true` |
 | `hmcheck_pass` / `hmcheck_fail` | 通过或拒绝人工审核 | `hmcheck_pass 已确认` |
 | `skip_stage` / `unskip_stage` | 跳过或恢复阶段 | `skip_stage 3` |
@@ -139,10 +139,10 @@ tool_invoke GoToStage {"index":2}
 tool_invoke <tool_name> {"key": "value"}
 ```
 
-参数使用 JSON 对象，布尔值使用 `true/false`。`RunTestCases.target` 相对于当前测试目录（默认 `unit_test/tests/`），不要重复添加该目录前缀。例如：
+参数使用 JSON 对象，布尔值使用 `true/false`。在 ToffeeUT 中，`RunToffee.targets` 可指定工程相对路径或实际 pytest node ID。例如，将下面的 node ID 替换为本工程已有的用例：
 
 ```text
-tool_invoke RunTestCases {"target":"test_adder.py::test_add","timeout":120}
+tool_invoke RunToffee {"targets":["tests/test_adder.py::test_add"],"timeout":120}
 ```
 
 ## 7. Master 页面

@@ -9,7 +9,7 @@ Before completing a stage, use `SetCurrentStageJournal` to record the work summa
 
 ## 1. ToffeeUT Workflow Example
 
-The `workflow` selector in `ucagent/core/locales/zh.yaml` defaults to `unittest:unittest`. The table below shows the 21 top-level stages of ToffeeUT. Select that application with `ucagent toffee-ut`. The runtime Stage Manager flattens parent and child stages, so indices used by `--skip`, `hmcheck_set`, and `GoToStage` must come from `status` or `hmcheck_list` in the active run.
+For new verification, use `ucagent toffee-ut`. The table below shows ToffeeUT's 21 top-level stages. The runtime Stage Manager flattens parent and child stages, so indices used by `--skip`, `hmcheck_set`, and `GoToStage` must come from `status` or `hmcheck_list` in the active run.
 
 | Top Index | Stage | Default Status |
 | ---: | --- | --- |
@@ -99,12 +99,12 @@ Common template variables:
 | Variable | Meaning |
 | --- | --- |
 | `{DUT}` | DUT subdirectory name |
-| `{OUT}` | Output directory under the workspace, default `unit_test` |
+| `{OUT}` | Output directory under the workspace; ToffeeUT defaults to `ut_project` |
 | `{WORKSPACE}` | Absolute path of the current workspace |
 | `{GUIDE_DOC}` | Runtime `Guide_Doc` path in the workspace |
 | `{DOC_GEN_LANG}` | Document language, from template configuration |
 
-`{OUT}` comes from `--output`, the workflow's `output` value, or the framework fallback `output`, in that order. The default workflow declares `unit_test`. Use `--output` to change the output path for a run.
+`{OUT}` comes from `--output`, the workflow's `output` value, or the framework fallback `output`, in that order. Use `--output` to change the output path for a run.
 
 Environment variable substitution occurs during YAML loading, e.g., `$(NEED_REF_MODEL: false)`; template variables like `{DUT}` and `{OUT}` are rendered after configuration parsing. Do not re-read raw environment variables at runtime to infer the already-parsed configuration.
 

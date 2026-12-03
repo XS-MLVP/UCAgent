@@ -41,6 +41,8 @@ dependencies = [
     "pylibfst>=0.2.1,<0.3",
     "packaging>=24,<27",
     "PyYAML>=6.0,<7.0",
+    "pydantic>=2.7,<3",
+    "markdown-it-py>=3,<5",
     "regex>=2024.11.6",
 ]
 dynamic = ["version"]

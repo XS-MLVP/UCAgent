@@ -11,20 +11,20 @@ ucagent attach <session_dir> --agent <agent_id>
 ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> --workspace <dir> --dut <name>
 ```
 
-Run `ucagent --list-apps` to see application IDs such as `unittest`, `toffee-ut`, or `formal`. A direct task defaults to `unittest:unittest` when no application or workflow is selected. When you select an application, omitting `--workflow` selects its default workflow. `prepare-workspace` requires a workspace preparation hook on the selected workflow. Use `ucagent unittest ./workspace Adder --workflow vibe` to select a different workflow explicitly. For a workspace named after an app or subcommand, use `./unittest` or `ucagent -- unittest Adder`.
+New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagent toffee-ut <workspace> <dut>`. Run `ucagent --list-apps` to see available applications. `prepare-workspace` requires a preparation hook on the selected workflow. If a workspace shares its name with an application or subcommand, use a path beginning with `./`.
 
 ## Input and Output
 
-- workspace: The directory used by the workflow. The following layout shows a UnitTest workspace with a DUT exported by Picker, such as `workspace/Adder/`. Other applications describe their inputs in their workflow guides.
+- workspace: The directory used by the workflow. For ToffeeUT, inputs can live in a directory such as `workspace/Adder/`.
   - `workspace/<DUT_DIR>/README.md`: DUT verification requirements and objectives
   - `workspace/<DUT_DIR>/*.md`: Other reference files
-  - `workspace/<DUT_DIR>/*.{v,sv,scala}`: Source files used for Bug analysis
+  - `workspace/<DUT_DIR>/*.{v,sv}`: RTL sources with their includes and other dependencies
   - Other files related to verification (e.g., provided test instances, requirement specifications, etc.)
 - dut_name: The name of the Design Under Test, i.e., <DUT_DIR>, for example: Adder
 
 ### Output
 
-- The workflow prepares `Guide_Doc/` in the workspace and generates `<output>/tests/`, documentation, and test reports by stage; `uc_test_report/` will only appear after the corresponding tests are actually executed. The default `<output>` is `unit_test`.
+- The workflow prepares `Guide_Doc/` and generates documentation, tests, and run results by stage. `--output` overrides the workflow's output directory. ToffeeUT defaults to `ut_project`; actual run evidence goes under `ut_project/results/`.
 
 > For a detailed explanation of the output, refer to [Result Analysis and Process Summary](../01_start/06_summary.md#workspace-structure)
 
@@ -46,7 +46,7 @@ Run `ucagent --list-apps` to see application IDs such as `unittest`, `toffee-ut`
 | --- | --- | --- | --- | --- |
 | --config | | path | None | Path to the configuration file, e.g., `--config config.yaml` |
 | --plugin | | name/path (repeatable) | [] | Activate installed plugin ID or local plugin project path |
-| --workflow | | [app:]workflow | None | Select an application's workflow. A qualified ID also selects the application, for example `unittest:vibe` |
+| --workflow | | [app:]workflow | None | Select an application's workflow. A qualified ID also selects the application, for example `toffee-ut:ut` |
 | --override | | A.B.C=VALUE[,X.Y=VAL2,...] | None | Override configuration using dot-path notation, can be used repeatedly; values are parsed as Python literals, booleans should be written as `True/False`, unparsed values are treated as strings |
 
 ### Execution and models
@@ -77,8 +77,8 @@ Run `ucagent --list-apps` to see application IDs such as `unittest`, `toffee-ut`
 `--web-console` provides a standalone Web session; `--web-terminal` can be used simultaneously with the local terminal. For example:
 
 ```bash
-ucagent ./output Adder --tui --web-console '127.0.0.1:8000 mysecret'
-ucagent ./output Adder --human --web-terminal '127.0.0.1:8818 mysecret'
+ucagent toffee-ut output/toffee_Adder Adder --tui --web-console '127.0.0.1:8000 mysecret'
+ucagent toffee-ut output/toffee_Adder Adder --human --web-terminal '127.0.0.1:8818 mysecret'
 ```
 
 See [Web Master User Guide](07_web_master.md) for the Master's Dashboard, Launch, Task, and Agent pages.
@@ -167,25 +167,29 @@ The ToDo tool is used to record plans and does not replace stage verification. S
 Run a prepared DUT directly:
 
 ```bash
-ucagent ./output Adder -s -hm --tui --loop
+ucagent toffee-ut output/toffee_Adder Adder --backend langchain --tui --loop
 ```
 
 Use the command-line backend to invoke verification tools via MCP:
 
 ```bash
-ucagent ./output Adder --mcp-server \
-  --backend opencode -s -hm --tui --loop
+ucagent toffee-ut output/toffee_Adder Adder --backend opencode \
+  --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
 Temporarily override configuration:
 
 ```bash
-ucagent ./output Adder --config config.yaml \
-  --override 'runtime_options.need_ref_model=True' \
+ucagent toffee-ut output/toffee_Adder Adder --config config.yaml \
+  --override 'runtime_options.ut_reference_model=True' \
   --override 'conversation_summary.max_tokens=16384'
 ```
 
-`--override` is processed after YAML loading; boolean values use Python's `True/False`; YAML uses `true/false`. Commas within each parameter are used to separate assignments and are not suitable for passing lists or strings containing commas; such values should be written to the configuration file. See [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for configuration priority and list replacement rules.
+`--override` is processed after YAML loading and accepts Python literals such as `True` or `['toffee-ut:ut']`. Quote the entire `key=value` argument in the shell; pass separate options for multiple overrides. YAML booleans use `true/false`. See [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for configuration priority and list replacement rules.
+
+??? note "Compatibility with existing UnitTest projects"
+
+    UCAgent 2.0.0 used `unittest:unittest` when no application or workflow was selected. To continue an older project, use `ucagent unittest <workspace> <dut>` with its original configuration and output directory (usually `unit_test/`, with reports under `uc_test_report/`). Stage progress is not reused across workflows. See the [UnitTest guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) for the repository's Picker/UnitTest recipes such as `make test_Adder`.
 
 ## Environment Variable Description
 

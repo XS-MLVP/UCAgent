@@ -5,26 +5,32 @@ Global 是自然语言入口：根据你的指令选择工作流，按需启动 
 
 ## 启动与输入
 
-Global 是 `multi` 的顶层角色。交互启动与命令行直接指定任务使用同一条 Global → Super → Sub 链路，命令和参数见[多 Agent 启动](11_multi_agent.md)。
+按[安装指南](../01_start/00_installation.md)安装 PyPI 发布版及仿真工具，并在 OpenCode 中配置可用模型。将 RTL、依赖和规格放在项目目录中。试跑时可以按[普通模式的 DUT 示例](../01_start/02_normal_mode.md#21-准备-dut)创建 `Adder/Adder.v` 和 `Adder/README.md`。
 
-启动无需绑定 DUT 或工作流。进入窗口后可依次输入：
+在包含 `Adder/` 的项目目录里启动 Global：
 
-- “用 unittest 工作流验证 examples/Adder 下的 Adder。”
-- “对同一个 Adder 再跑 formal 工作流。”
-- “接下来验证 examples/ALU754 下的 ALU754，使用 unittest。”（源目录须存在）
+```bash
+ucagent --agent-mode multi --backend opencode --tui
+```
 
-Global 查询已有任务、工作流和 DUT 来源；唯一兼容任务优先复用，多候选时先澄清。新任务才准备独立工作区；已退出任务通过 Master 的 relaunch 在原工作区继续。Super 在后台执行，Global 可继续接收任务和状态询问。结果自动返回，之后仍可输入。
+在 Global 对话框输入一句话：
+
+> 用 ToffeeUT 新建一个独立验证任务：用 Picker/Verilator 编译 `Adder/Adder.v`（顶层 `Adder`），按 `Adder/README.md` 验证进位和边界输入，运行仿真并生成报告。
+
+Global 会准备任务工作区并启动 Super。可以在侧栏选择任务查看进度；ToffeeUT 的报告和运行证据位于任务工作区的 `ut_project/`，参见[结果分析](../01_start/06_summary.md)。其他 ToffeeUT 工作流和已有工程操作见[用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。命令行直接提交任务或使用源码仓库的 Make 入口，见[多 Agent 启动](11_multi_agent.md)。
+
+未点名工作流的新单元验证，Global 优先选择可用的 `toffee-ut:ut`。继续已有任务时沿用原工作流；未要求另开独立任务时，优先复用唯一兼容任务，有多个候选时会询问。源码目录须位于项目目录或已配置的来源根目录内。
 
 `--agent-mode multi` 与 `--as-master` 是两种宿主入口，不能放在同一条启动命令中。Multi 自动连接同一项目正在运行的 Master；没有时启动同一 Master 服务。Web 与 Multi 共享任务、工作区、队列和控制接口。跨工作流选择由 Global 负责；不能在公开入口启用 `workflow_handoff_enabled`。Super 通过内部角色启动，只负责当前工作流。
 
 ## 配置工作流目录
 
-在现有模型配置中增加以下配置。也可以用单独配置文件通过 `include` 引用模型配置，避免复制凭据。
+如果要让项目只接收 ToffeeUT 任务，可用下面的 YAML 限制工作流目录。也可叠加到已有配置文件中。
 
 ```yaml
 global_agent:
   plugin_selectors: []
-  allowed_workflows: []
+  allowed_workflows: [toffee-ut:ut]
   target_configs: {}
   max_parallel_supers: 2
   max_runs_per_request: 12
@@ -33,7 +39,7 @@ global_agent:
     simulator: 1
   launch_profiles:
     standard:
-      backend: langchain
+      backend: null
       max_subagents: 2
       max_attempts: 2
       preparation_timeout: 900
@@ -96,12 +102,15 @@ Master 分配本地子服务端口时，同时排除系统占用端口和已分�
 
 `StartSuper` 按任务解析 DUT、工作流和准备参数。进程状态使用 `waiting → preparing → starting → running → stopped/failed`；`task_outcome` 和 `evidence_status` 另外表示业务结果与证据验收；准备阶段占用并发和 profile 资源配额。界面显示 DUT、工作流及准备进度。取消会终止准备命令；准备失败不会启动 Super。显式 `RetrySuper(retry_preparation=true)` 先将部分文件保存在该次 client 的 `preparation/` 历史中，再准备同一 task/workspace；不会覆盖已运行任务的业务成果。profile 的 `preparation_timeout` 限制准备总时长，默认 900 秒。
 
-- `unittest:unittest` 整理 RTL/文档，导出 Picker 接口并运行 `example.py` 验证。`preparation` 支持 `simulator`（默认 `verilator`，也支持 `gsim/vcs/uvs`）和 `blackbox`（默认 false）。源内容和参数匹配已有准备记录时复用接口并重新验证；否则重新导出。已准备的来源在未指定参数时沿用记录中的模拟器和 blackbox 选择；blackbox 接口需重新导出时必须提供原始 RTL。
-- `toffee-ut:ut` 将原始 DUT 来源整理到 `<DUT>/`，README、RTL 与 include 相对路径保留；已有测试工程保持布局。先盘点/初始化工程，再在工作流中通过 `BuildToffeeDUT` 调用 Picker/Verilator，原生包位于 `{OUT}/dut/<DUT>/`；准备阶段不执行旧 UnitTest 的预编译。已有平铺工作区无需搬动，输入盘点也能识别根目录 `<DUT>.v/.sv` 与 README。
+- `toffee-ut:ut` 将原始 DUT 来源整理到 `<DUT>/`，保留 README、RTL 和 include 相对路径；已有 ToffeeUT 工程保持布局。先盘点并初始化工程，再由 `BuildToffeeDUT` 调用 Picker/Verilator，原生包位于 `{OUT}/dut/<DUT>/`。输入盘点也能识别平铺工作区根目录的 `<DUT>.v/.sv` 与 README。
 - `formal:formal` 从原始 RTL 或工作区的 `<DUT>_RTL` 整理 `<DUT>/`，不继承 UT 测试和模拟器接口。执行所需 EDA 工具仍须由操作者配置。
 - 未声明准备钩子的工作流安全复制指定源目录；例如增量 UT 应选择已有测试工作区。复制排除 `.ucagent`、`.git`、虚拟环境等，拒绝越界文件链接和目录链接。
 
-`make init_<DUT>`、`make formal_init_<DUT>` 使用相同插件准备接口。Make 替换已有任务资产时将旧文件保存在目标 `.ucagent/preparation-backups/`；准备失败保留原资产及命令日志。Master 的准备日志在对应任务目录的 `preparation.log`。Web 编译与 UnitTest 准备共用 Picker 命令构造，非 Picker 工作流只报告准备就绪，不伪造编译成功。
+Master 的准备日志在对应任务目录的 `preparation.log`。
+
+??? note "兼容已有 UnitTest 工程"
+
+    继续旧任务时，显式指定原来使用的 `unittest:unittest`、`unittest:incremental` 或 `unittest:vibe`。如果配置了 `allowed_workflows`，先将对应工作流加入列表。有关旧工程的工作区准备和启动，见 [UnitTest 使用说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)。
 
 ## 两种界面与导航
 

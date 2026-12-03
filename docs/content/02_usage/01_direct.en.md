@@ -3,7 +3,7 @@
 
 Use `--backend langchain` to connect UCAgent directly to a model in one terminal. This backend binds the verification tools in process.
 
-> This guide uses the default UnitTest workflow, which writes artifacts under `<workspace>/unit_test/`.
+This guide runs `toffee-ut:ut` for a selected DUT. Its default output is `<workspace>/ut_project/`.
 
 ## 1. Configure the Model
 
@@ -49,44 +49,25 @@ embed:
 
 The configuration file supports environment variable placeholders in the form `$(NAME: default)`. For the hierarchical loading order, CLI override methods, and other model providers, see [Parameter Description](./03_option.md).
 
-## 2. Quick Commands Using the Source Repository
+## 2. Prepare the Workspace
 
-Run `make help` from the repository root to view available targets grouped by function, common variables, and usage examples.
-
-The `make test_<DUT>` command in the repository completes example initialization, picker export, and UCAgent startup. Taking Adder as an example:
-
-```bash
-make test_Adder BACKEND=langchain
-```
-
-It is equivalent to:
-
-```bash
-python3 ucagent.py output/workspace_Adder/ Adder \
-  --config config.yaml -s -hm --tui --mcp-server --backend langchain --loop
-```
-
-`-l/--loop` enters the automatic loop immediately; if you remove `-l`, you must type `loop` in the TUI at startup to begin execution. The Makefile exists only in the source repository; when installed via pip, please use the native CLI.
+Prepare the RTL, specifications, and `output/toffee_Adder/` workspace as shown in [Normal Mode](../01_start/02_normal_mode.md). ToffeeUT creates the native DUT package during the workflow's build stage.
 
 ## 3. Using the CLI Directly
 
-First, prepare `workspace/<DUT>`, which must contain the Python DUT package exported by the picker and the README, then run:
+Start the prepared workspace with the LangChain backend:
 
 ```bash
-
-# Run from source tree
-
-python3 ucagent.py output/ Adder --backend langchain -s -hm --tui -l
-
-# Installed command
-
-ucagent output/ Adder --backend langchain -s -hm --tui -l
+ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+  --backend langchain --tui --loop
 ```
+
+If you omit `--loop`, enter `loop` in the TUI to start.
 
 Common parameters:
 
 - `--config <path>`: Specifies the project configuration; if not specified, the hierarchical default configuration is used.
-- `--output <name>`: Modifies the output directory under the workspace, defaulting to `unit_test`.
+- `--output <name>`: Changes the output directory under the workspace. ToffeeUT defaults to `ut_project`.
 - `--human` / `-hm`: Starts human-intervention mode.
 - `--tui`: Opens the TUI; if not using the TUI, you can use `--web-console` or `--web-terminal`.
 - `--skip <index>`, `--unskip <index>`: Controls stages by runtime stage index; the index is based on what is displayed in `status`/`hmcheck_list`.
@@ -129,7 +110,7 @@ Stopping retries does not clear the conversation, advance stages, or bypass Chec
 
 ## 5. Artifacts and Next Steps
 
-Default artifacts are located in `<workspace>/unit_test/`, and UnitTest reports (if tests have been run) are located in `<workspace>/uc_test_report/`. The workflow determines the specific documentation and test file names; do not assume that Bug, waveform, or coverage files will necessarily be generated.
+Specifications, tests, and run receipts are under `<workspace>/ut_project/`. See [Result Analysis and Workflow Summary](../01_start/06_summary.md) for details.
 
 - To involve an external Code Agent: Read [MCP Integration](../01_start/03_mcp_mode.md).
 - To centrally manage multiple tasks: Read [Master Mode](../01_start/04_master_mode.md).

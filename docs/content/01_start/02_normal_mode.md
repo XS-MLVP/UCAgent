@@ -1,13 +1,13 @@
 
 # 普通模式
 
-直接启动验证任务时，默认由一个 Super 执行。OpenCode 负责模型运行，并连接任务专属 MCP 端点。通过 Console 或 TUI 可以交互控制任务。
+本章直接启动一个 `toffee-ut:ut` 验证任务，由单个 Super 执行。OpenCode 运行模型，通过 MCP 调用验证工具。想先启动 UCAgent、再用一句话指定 DUT，请见 [Global Agent](../02_usage/13_global_agent.md)。
 
 本章使用一个有意截断 `sum` 位宽的 64 位加法器示例。示例用于说明流程，实际项目应替换为自己的 RTL 和验证需求。
 
 ## 2.1 准备 DUT
 
-在项目目录中创建 RTL 输入目录（稍后使用它下面的 `output/` 作为 UCAgent 工作区）：
+在项目目录中创建 RTL 输入目录：
 
 ```bash
 mkdir -p Adder
@@ -45,50 +45,29 @@ endmodule
 
 这里的 RTL 有意少提供一位 `sum`，用于演示发现与规格不一致的问题。实际项目应写清接口、时序和约束；README 是工作流输入，不能让 Agent 自行猜测规格。
 
-## 2.2 导出 Python DUT 包
+## 2.2 准备 ToffeeUT 工作区
 
-picker 将 RTL 导出为可由 Python 驱动的 DUT 包。下面的命令把包写入 `output/Adder/`，并设置仿真时的波形输出路径：
+安装依赖后，从项目目录运行：
 
 ```bash
-picker export Adder/Adder.v --rw 1 --sname Adder --tdir output/ -c -w output/Adder/Adder.fst
-cp Adder/README.md output/Adder/README.md
-cp Adder/Adder.v output/Adder/Adder.v
+ucagent prepare-workspace --app toffee-ut --workflow ut \
+  --source Adder --workspace output/toffee_Adder --dut Adder
 ```
 
-准备完成后的最小结构：
+使用源码仓库自带的示例时，在仓库根目录运行，并将 `--source Adder` 换成 `--source examples/Adder`。准备后的工作区包含：
 
 ```text
-<project>/
-├── Adder/
-│   ├── Adder.v
-│   └── README.md
-└── output/            # 本例的 workspace
-    └── Adder/          # picker 导出的 Python 包
-        └── xspcomm/
+output/toffee_Adder/
+└── Adder/
+    ├── Adder.v
+    └── README.md
 ```
 
-先验证生成的 Python 包可以加载和驱动：
-
-```bash
-PYTHONPATH=output python3 - <<'PYTHON'
-from Adder import DUTAdder
-
-dut = DUTAdder()
-dut.a.value = 0
-dut.b.value = 0
-dut.cin.value = 0
-dut.Step(1)
-assert dut.sum.value == 0 and dut.cout.value == 0
-dut.Finish()
-print("DUT import and zero-input simulation passed")
-PYTHON
-```
-
-这一步失败时先修复 picker 或仿真环境，再启动 UCAgent。源码仓库的 Makefile 还提供另一条路径，会自动复制 `examples/<DUT>` 并运行 picker，见下节。
+准备命令保留 RTL、规格和相对 include 路径。ToffeeUT 会先盘点输入、初始化工程，再在构建阶段通过 `BuildToffeeDUT` 调用 Picker 和 Verilator。复杂 DUT 可在 `--config` 中登记规格和构建配方；各工作流用途与任务操作见 [ToffeeUT 用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。
 
 ## 2.3 配置模型
 
-使用 OpenAI 兼容服务时，可通过环境变量配置连接。
+已在 OpenCode 中配置模型和认证时，可以直接沿用。使用 OpenAI 兼容服务时，也可通过环境变量配置连接：
 
 ```bash
 export OPENAI_MODEL="<model_name>"
@@ -108,26 +87,14 @@ export OPENAI_API_BASE="https://<provider>/v1"
 
 ## 2.4 启动验证
 
-继续使用本章手动准备的 `output/Adder/`，在项目目录中启动：
+使用本章准备的 `output/toffee_Adder/`，在项目目录中启动：
 
 ```bash
-ucagent output/ Adder -s -hm --tui -l
+ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+  --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
-也可以在 UCAgent 源码根目录使用仓库自带的 `examples/Adder/`，跳过本章的手动准备步骤：
-
-```bash
-make test_Adder
-```
-
-Makefile 使用独立工作区 `output/workspace_Adder/`，执行的核心命令为：
-
-```bash
-python3 ucagent.py output/workspace_Adder/ Adder \
-  --config config.yaml -s -hm --tui --mcp-server --loop
-```
-
-在上述交互启动中，`-l/--loop` 在初始化且 TUI 就绪后提交模型循环。省略它且没有其他启动任务命令时，在控制台输入 `loop` 即可开始。默认 OpenCode 后端会在执行模型前启动会话私有 MCP 端点。
+`--loop` 在 TUI 就绪后开始执行；省略它时，可以在控制台输入 `loop` 或 `loop "补充要求"`。再次打开同一任务时，使用相同的工作区、DUT 和输出目录。
 
 ## 2.5 运行中干预
 
@@ -135,4 +102,4 @@ python3 ucagent.py output/workspace_Adder/ Adder \
 
 ## 2.6 结果位置
 
-默认输出目录是工作区下的 `unit_test/`，测试报告通常位于 `uc_test_report/`。Makefile 示例的工作区是 `output/workspace_Adder/`，因此产物位于该目录下；直接 CLI 示例的产物位于 `output/unit_test/`。文件用途见[结果分析与流程总结](06_summary.md)。
+ToffeeUT 默认写入 `output/toffee_Adder/ut_project/`。规格和验证总结在 `docs/`；实际构建与测试的日志、逐例结果、覆盖率和可用波形在 `results/`。文件用途见[结果分析与流程总结](06_summary.md)。

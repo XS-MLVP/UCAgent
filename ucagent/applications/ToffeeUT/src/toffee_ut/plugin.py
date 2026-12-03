@@ -213,7 +213,7 @@ def prepare_workflow(cfg, context):
     return {"TB": inventory["testbench"], "DOCUMENT_MODE": inventory["document_mode"],
             "UT_NATIVE_BUILD_GUIDANCE": (
                 "已登记构建配方。调用不带参数的 BuildToffeeDUT()，由工具构建或核验复用。" if recipe else
-                "未登记构建配方。沿用工程的构建授权和配方；没有明确配方时报告阻塞。"),
+                "无登记的构建配方。已有工程沿用原配方；新工程可用操作者明确给出的 RTL、顶层和构建参数调用 BuildToffeeDUT。输入不完整时先询问。"),
              "UT_BENCH": (Path(context['OUT']) / inventory['bench']).as_posix(),
              "UT_TESTS": ', '.join((Path(context['OUT']) / name).as_posix() for name in inventory['tests']),
             "UT_TASK": task or "Complete the configured verification workflow",
@@ -252,6 +252,7 @@ def get_plugin():
                   ToffeeUTReviewChecker, ToffeeUTFollowupChecker),
         workflows=(PluginWorkflow(
             name="ut", config_file=root / "workflows/ut.yaml",
+            purpose="Verify a digital DUT from RTL and specifications using Toffee and native simulation.",
             prepare_workspace=prepare_toffee_workspace,
             guide_doc_paths=(root / "Guide_Doc",), skill_paths=(root / "skills",),
             template_context_factory=prepare_workflow,
