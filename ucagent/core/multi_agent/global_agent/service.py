@@ -37,12 +37,12 @@ class GlobalAgentService:
         """Bind task mutations to their originating persistent request budget."""
         if self.runtime is None:
             raise RuntimeError("Agent session runtime is not ready")
-        if action in {"start_super", "retry_super"}:
+        if action in {"start_super", "continue_super"}:
             arguments["request_id"] = CURRENT_REQUEST.get() or "operator"
         return getattr(self.runtime, action)(**arguments)
 
     def planning_context(self):
         """Present existing task facts before selecting or launching work."""
-        return ("Respond to the current user request. Inspect existing Master tasks and reuse compatible work before creating a new task; "
-                "their accepted results arrive automatically. Do not poll or declare completion early.\n"
+        return ("Respond to the current user request. Inspect existing Master tasks and reuse compatible work before creating a new task. "
+                "Use ContinueSuper for requests to continue, restart, recover or retry an existing task. Their status and accepted results arrive automatically; distinguish pending continuation from running work. Do not poll or declare completion early.\n"
                 + json.dumps({"catalog": self.list_workflows(), "tasks": self.runtime.list_agents() if self.runtime else {}}, ensure_ascii=False))

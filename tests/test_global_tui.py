@@ -949,3 +949,24 @@ async def test_preparing_page_displays_diagnostics_then_follows_live_events(glob
         await app.screen.refresh_events()
         assert panel_text(app.screen.messages_panel).count("SUPER DETAILS") == 1
         assert "SERVICE READY" in panel_text(app.screen.console_panel._output_log())
+
+
+@pytest.mark.asyncio
+async def test_global_continue_command_reports_pending_then_running(global_session):
+    """The user continues by task ID; the UI does not claim a queued process is running."""
+    frontend, runtime, _ = global_session
+    task_id = start(runtime)["task_id"]
+    row = runtime.client.rows[task_id]
+    row.update(process_status="stopped", execution="waiting_human",
+               recovery={"issue": {"id": "pause", "kind": "environment"}})
+    app = GlobalApp(frontend)
+    async with app.run_test(size=(120, 38)) as pilot:
+        app.query_one("#global-input", Input).value = f"/continue {task_id}"
+        await pilot.press("enter")
+        text = panel_text(app.query_one("#global-conversation", MessagesPanel))
+        assert "pending (starting)" in text
+        assert len([c for c in runtime.client.calls if c[1] == "/api/relaunch"]) == 1
+        row.update(process_status="running", cmd_api={"status": "running"})
+        await asyncio.to_thread(runtime.tick)
+        assert runtime.agent_status(task_id)["continuation"]["status"] == "succeeded"
+        assert row["execution"] == "running"

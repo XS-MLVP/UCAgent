@@ -67,11 +67,29 @@ class Client:
         """Record a task stop without creating execution resources."""
         return self.request("POST", f"/api/task/{task_id}/stop", body={})["task"]
 
+    def guide(self, task_id, message):
+        """Record guidance without changing execution state."""
+        self.calls.append(("POST", "guide", {"task_id": task_id, "message": message}))
+        return {"accepted": True}
+
+    def recover(self, task_id, request):
+        """Apply a single authorized interruption response."""
+        self.calls.append(("POST", "recover", copy.deepcopy(request)))
+        assert request["issue_id"] == self.rows[task_id]["recovery"]["issue"]["id"]
+        self.rows[task_id].update(execution="running", recovery={"issue": None})
+        return {"accepted": True}
+
+    def resume(self, task_id, message):
+        """Record an ordinary live pause continuation."""
+        self.calls.append(("POST", "resume", {"task_id": task_id, "message": message}))
+        self.rows[task_id]["execution"] = "running"
+        return {"accepted": True}
+
     def request(self, method, path, *, body=None, params=None):
         """Emulate only the documented task submission and relaunch responses."""
         self.calls.append((method, path, copy.deepcopy(body)))
         if path == "/api/workspaces":
-            return {"workspaces": [{"workspace_dir": row["workspace_dir"]} for row in self.rows.values()]}
+            return {"workspaces": [{key: row[key] for key in ("workspace_dir", "workspace_id", "workflow_preparation") if key in row} for row in self.rows.values()]}
         if path == "/api/tasks":
             task_id = f"task-{len(self.rows) + 1:06d}"
             row = {**body, "task_id": task_id, "workspace_id": task_id, "client_id": "client-1",
@@ -83,6 +101,9 @@ class Client:
             row.update(client_id="client-2", process_status="waiting", task_outcome=None)
             if "instruction" in body:
                 row["instruction"] = body["instruction"]
+        elif path.endswith("/stop"):
+            row = self.rows[path.split("/")[-2]]
+            row.update(process_status="stopping")
         else:
             raise AssertionError(path)
         return {"task": copy.deepcopy(row)}
@@ -190,10 +211,13 @@ def test_tools_use_canonical_schema_and_protected_recovery(runtime):
     for tool in tools.values():
         assert to_mcp_tool(tool).parameters
     assert "workflow" in tools["StartSuper"].args_schema.model_fields
-    assert "task_id" in tools["RetrySuper"].args_schema.model_fields
-    assert "client_id" in tools["RetrySuper"].args_schema.model_fields
-    assert "attempt" not in tools["RetrySuper"].args_schema.model_fields
-    assert "grant" not in tools["RecoverSuper"].args_schema.model_fields
+    assert set(tools["ContinueSuper"].args_schema.model_fields) == {"task_id", "message"}
+    assert len(tools) == 10
+    task_id = start(runtime)["task_id"]
+    result = tools["ContinueSuper"].invoke({"task_id": task_id})
+    assert result["continuation"]["status"] == "pending"
+    with pytest.raises(ValueError):
+        tools["ContinueSuper"].args_schema(task_id=task_id, force_stage_index=0)
 
 
 @pytest.mark.parametrize("mutation", ["client", "workflow", "artifact", "stage", "path"])
@@ -368,20 +392,26 @@ def test_hidden_business_input_invalidates_reuse(runtime, hidden):
     assert second["task_id"] != first["task_id"]
 
 
-def test_start_super_forwards_new_instruction_only_on_relaunch(runtime):
-    """Continuation receives the new instruction while live attachment remains explicit."""
+def test_start_super_reuses_the_continuation_path_and_delivers_instruction(runtime):
+    """Reusing live or exited work applies the new instruction exactly once."""
     first = start(runtime)
+    row = runtime.client.rows[first["task_id"]]
+    row.update(process_status="running", execution="running", cmd_api={"status": "running"})
     request = SuperRequest(workflow="p:produce", dut_name="dut", source_workspace=str(runtime.workspace),
                            instruction="Also verify reset transitions")
     live = runtime.start_super(request, request_id="attach")
-    assert live["action"] == "attached" and "MessageSuper" in live["next_action"]
-    runtime.client.rows[first["task_id"]].update(process_status="stopped", task_outcome="failed")
+    assert live["action"] == "already_running"
+    assert runtime.client.calls[-1][1:] == ("guide", {"task_id": first["task_id"], "message": request.instruction})
+    row.update(process_status="stopped", task_outcome="failed", cmd_api={})
     retried = runtime.start_super(request, request_id="retry")
-    assert retried["action"] == "relaunched"
-    assert runtime.client.calls[-1][2]["instruction"] == request.instruction
-    runtime.client.rows[first["task_id"]].update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
+    assert retried["action"] == "starting" and retried["continuation"]["status"] == "pending"
+    assert "force_stage_index" not in runtime.client.calls[-1][2]
+    row.update(process_status="running", execution="running", cmd_api={"status": "running"})
+    runtime.tick()
+    assert runtime.client.calls[-1][1:] == ("guide", {"task_id": first["task_id"], "message": request.instruction})
+    row.update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
     reused = runtime.start_super(request, request_id="accepted")
-    assert reused["action"] == "reused_result" and "RetrySuper" in reused["next_action"]
+    assert reused["action"] == "reused_result" and reused["continuation"]["status"] == "succeeded"
 
 
 def test_deleted_task_notifies_once_and_other_tasks_continue(runtime, monkeypatch):

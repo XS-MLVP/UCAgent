@@ -206,7 +206,7 @@ class GlobalApp(SessionApp):
         panel = self.query_one("#global-conversation", MessagesPanel)
         try:
             if text == "/help":
-                panel.append_message("/agents · /open TASK_ID · /cancel TASK_ID · /retry TASK_ID · /quit · Ctrl-Q: console · Drag divider / Ctrl-Left/Right: resize\n")
+                panel.append_message("/agents · /open TASK_ID · /cancel TASK_ID · /continue TASK_ID · /quit · Ctrl-Q: console · Drag divider / Ctrl-Left/Right: resize\n")
             elif text == "/agents":
                 panel.append_message(str(self.runtime.root) + "\n" + session_summary(await asyncio.to_thread(self.runtime.list_agents)) + "\n")
             elif text.startswith("/open "):
@@ -214,10 +214,10 @@ class GlobalApp(SessionApp):
             elif text.startswith("/cancel "):
                 result = await asyncio.to_thread(self.runtime.cancel_super, text.split(maxsplit=1)[1])
                 panel.append_message(f"{result['task_id']}: {result['status']}\n")
-            elif text.startswith("/retry "):
+            elif text.startswith("/continue "):
                 task_id = text.split(maxsplit=1)[1]
-                result = await asyncio.to_thread(self.runtime.retry_super, task_id, self.runtime.agent_status(task_id)["client_id"])
-                panel.append_message(f"{task_id}: execution {result['client_id']} queued\n")
+                result = await asyncio.to_thread(self.runtime.continue_super, task_id)
+                panel.append_message(session_summary(result) + "\n")
             elif text == "/quit": self.host.request_shutdown("operator_exit")
             elif text.startswith("/"): panel.append_message("Unknown interface command. Use /help.\n")
             else:
