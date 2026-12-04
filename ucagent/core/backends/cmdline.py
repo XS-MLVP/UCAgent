@@ -2,7 +2,7 @@
 """External model commands with shared process cleanup and activity monitoring."""
 
 
-from ucagent.core.backends.base import AgentBackendBase, BackendCapabilities
+from ucagent.core.backends.base import AgentBackendBase, BackendCapabilities, NonRetryableBackendError
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from pathlib import Path
 import math
@@ -18,6 +18,9 @@ from ucagent.util.config import Config
 
 
 CLI_EXIT_GRACE_SECONDS = 2
+# Shared portability budget for the complete MCP name, including the service namespace.
+CLI_TOOL_NAME_MAX_LENGTH = 64
+CLI_TOOL_NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def _idle_timeout(config, value):
@@ -257,8 +260,8 @@ class UCAgentCmdLineBackend(AgentBackendBase):
         if self._cancel_requested.is_set() or self.vagent.is_break():
             return None
         try:
-            self._select_cli_version()
             context = {**self._context(), "api_key": self._model_environment["OPENAI_API_KEY"]}
+            self._select_cli_version()
             for name, source in self.model_env.items():
                 value = self.templates.from_string(source).render(context)
                 if value:
@@ -304,9 +307,30 @@ class UCAgentCmdLineBackend(AgentBackendBase):
                                 interrupted=lambda: self._cancel_requested.is_set() or self.vagent.is_break())
 
     def _context(self):
-        """Expose declared connection and session data to trusted configuration templates."""
-        server_name = "ucagent_" + self.session_key
+        """Validate the shared tool-name contract and expose session data to trusted templates."""
+        # Keep CLI-visible namespaces short; session identity and private paths retain the full UUID.
+        server_name = "ucagent_" + self.session_key[:12]
         tools = [tool.name for tool in getattr(self.vagent, "test_tools", ())]
+        seen = set()
+        mcp_tool_names = []
+        for name in tools:
+            if not isinstance(name, str) or not name or name in seen:
+                raise NonRetryableBackendError(
+                    f"CLI tools require nonempty, unique names; invalid or duplicate tool: {name!r}. "
+                    "Correct the tool registration before starting."
+                )
+            seen.add(name)
+            qualified_name = f"mcp__{server_name}__{name}"
+            if (len(qualified_name) > CLI_TOOL_NAME_MAX_LENGTH
+                    or not CLI_TOOL_NAME_PATTERN.fullmatch(qualified_name)):
+                raise NonRetryableBackendError(
+                    f"CLI tool {name!r} has an unsupported qualified name {qualified_name!r} "
+                    f"(length={len(qualified_name)}, max_length={CLI_TOOL_NAME_MAX_LENGTH}, "
+                    f"pattern={CLI_TOOL_NAME_PATTERN.pattern!r}); "
+                    "check the tool registration and shared CLI namespace before starting. "
+                    "Tool names must reach the client without truncation or normalization."
+                )
+            mcp_tool_names.append(qualified_name)
         tool_config = self.config.get_value("tools", Config())
         return {"vars": self.template_vars, "executable": self.executable, "workspace": str(self.vagent.workspace),
                 "session_dir": str(self.directory), "prompt_file": str(self.prompt_file),
@@ -315,7 +339,7 @@ class UCAgentCmdLineBackend(AgentBackendBase):
                 "mcp_url": self.endpoint["url"], "mcp_token": self.endpoint["token"],
                 "managed": getattr(self.vagent, "execution_session", None) is not None,
                 "mcp_only": tool_config.get_value("mcp_only", False) is True,
-                "tools": tools, "mcp_tool_names": [f"mcp__{server_name}__{name}" for name in tools],
+                "tools": tools, "mcp_tool_names": mcp_tool_names,
                 "copilot_tool_names": [f"{server_name}/{name}" for name in tools],
                 "tool_timeout": self.config.get_value("call_time_out", 300),
                 "inherited": self._inherited}
@@ -355,8 +379,8 @@ class UCAgentCmdLineBackend(AgentBackendBase):
 
     def build_argv(self):
         """Use the configured continuation command and this Agent's explicit session identity."""
-        self._select_cli_version()
         context = self._context()
+        self._select_cli_version()
         resuming = self._call_count > 0 or self.cli_session_id is not None
         args = self.resume_args if resuming else self.new_args
         if args is None:
