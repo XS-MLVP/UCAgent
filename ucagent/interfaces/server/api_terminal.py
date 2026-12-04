@@ -235,6 +235,7 @@ def _serve_web_console(arguments: List[str], *, application: str | None,
             password=password,
             title="UCAgent Terminal",
             process_output_capture_path=capture_path,
+            process_output_capture_limit=1024 * 1024 if cleanup_capture else None,
         )
         server.start_blocking()
         exit_code = _get_web_console_exit_code(server)
@@ -585,6 +586,7 @@ class WebTerminalServer:
         env: Optional[Dict[str, str]] = None,
         console_input_callback: Optional[Callable[[str], None]] = None,
         process_output_capture_path: Optional[str] = None,
+        process_output_capture_limit: Optional[int] = None,
     ) -> None:
         self.command = command
         self.host = host
@@ -599,6 +601,9 @@ class WebTerminalServer:
         self._output_ring = _OutputRing()
         self._reader_task: Optional[asyncio.Task] = None
         self._process_output_capture_path = process_output_capture_path
+        if process_output_capture_limit is not None and process_output_capture_limit < 1:
+            raise ValueError("Process output capture limit must be positive")
+        self._process_output_capture_limit = process_output_capture_limit
         self._process_exit_code: Optional[int] = None
 
         # Console mode state
@@ -1152,6 +1157,27 @@ class WebTerminalServer:
         self._process = proc
         self._reader_task = asyncio.ensure_future(self._read_process_output())
 
+    def _capture_output(self, stream, data):
+        """Keep a bounded diagnostic tail and report capture failures without stopping live output."""
+        if stream is None:
+            return None
+        try:
+            stream.write(data)
+            stream.flush()
+            limit = self._process_output_capture_limit
+            if limit is not None and stream.tell() > limit:
+                stream.seek(-limit, os.SEEK_END)
+                tail = stream.read(limit)
+                stream.seek(0)
+                stream.truncate()
+                stream.write(tail)
+                stream.flush()
+            return stream
+        except OSError as error:
+            log.error("Web Console output capture failed: %s", error)
+            stream.close()
+            return None
+
     async def _read_process_output(self) -> None:
         """Continuously read from the pty master and broadcast to clients."""
         assert self._process is not None
@@ -1160,9 +1186,9 @@ class WebTerminalServer:
         capture_file = None
         if self._process_output_capture_path:
             try:
-                capture_file = open(self._process_output_capture_path, "ab")
-            except OSError:
-                capture_file = None
+                capture_file = open(self._process_output_capture_path, "a+b")
+            except OSError as error:
+                log.error("Cannot open Web Console output capture: %s", error)
 
         try:
             while self._process.alive:
@@ -1176,22 +1202,12 @@ class WebTerminalServer:
                         continue
                     break
                 self._output_ring.append(data)
-                if capture_file is not None:
-                    try:
-                        capture_file.write(data)
-                        capture_file.flush()
-                    except OSError:
-                        capture_file = None
+                capture_file = self._capture_output(capture_file, data)
                 await self._broadcast(data)
 
             for data in self._drain_fd(fd):
                 self._output_ring.append(data)
-                if capture_file is not None:
-                    try:
-                        capture_file.write(data)
-                        capture_file.flush()
-                    except OSError:
-                        capture_file = None
+                capture_file = self._capture_output(capture_file, data)
                 await self._broadcast(data)
         finally:
             if capture_file is not None:

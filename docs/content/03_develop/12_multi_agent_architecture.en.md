@@ -22,7 +22,7 @@ This is a responsibility tree, not one Python process per role. Super is a separ
 | `ucagent/runtime/task_contracts.py` / `agent_view.py` | Transport-independent task client contract and shared Global/standalone TUI state projection |
 | `ucagent/runtime/task_queue.py` | Ordering, per-session parallelism and resource capacity over the same task records |
 | `ucagent/runtime/task_store.py` / `workflow_evidence.py` | Recoverable management commits, history and budgets; exit-evidence verification and immutable artifact publication |
-| `ucagent/runtime/agent_events.py` / `events.py` | Serialized Global input/result delivery and shared EventBuffer archives |
+| `ucagent/runtime/agent_events.py` / `events.py` | Serialized Global delivery, bounded recovery and live event buffers |
 | `ucagent/interfaces/server/api_master/` | Shared Web/Multi HTTP routes, executors and preparation/relaunch coordination; `task_client.py` implements the HTTP adapter |
 | `ucagent/interfaces/server/api_cmd/` | Shared runtime state, events, operations, pause, guidance and review |
 | `ucagent/core/multi_agent/super_agent/service.py` | Plans, Sub scheduling, cancellation, and post-execution acceptance |
@@ -43,14 +43,14 @@ Source manifests and generic copying share exclusions; ordinary hidden files par
 Persistence has these boundaries:
 
 - `TaskStore` first persists `pending_commit.json` containing `agents.json`, `tasks.json` and `workspaces.json`, then publishes each document. Reopen finishes replay before loading state. The writer lease and per-file atomic replacement remain. Budgets, receipts and archives have independent persistence; this is not a transaction across every file. External readers must use the API instead of treating three direct file reads as a concurrent transaction snapshot.
-- Hot inbox state retains all pending messages and the latest 20 terminal turns. Older messages are archived first under `inbox_history/messages/`; `inbox_history/events/` indexes notification deduplication. A separate durable sequence prevents ID reuse. A backlog of 1000 pending messages explicitly rejects further admission without dropping accepted work. Legacy lists migrate on first reopen.
-- Every 256 archived events, EventBuffer checkpoints retained views and a byte cursor. Reopen reads the remaining tail; legacy logs without a checkpoint require one initial full scan. An unfinished final record is preserved as `events.jsonl.damaged-*` before recovery, which publishes a warning. Malformed newline-terminated records still fail. The checkpointed prefix is treated as durable content. Full archives remain available in the existing paginated event format; disk history is not automatically deleted.
+- Inbox retains all pending input, 20 terminal turns and up to 2000 characters of the last assistant reply per turn. Historical entries retain identity/request/state deduplication only. Recovery is independent of output logging.
+- EventBuffer retains bounded live events only. Optional text files reuse producer logging plus runtime output sinks, route by actor context to separate handlers, and use explicit deferral to avoid duplicate terminal/system/raw writes. Both multi channels rotate and release worker handlers after teardown.
 
 ## Event Attribution and Display Contract
 
-Producers distinguish model exchanges, system output, and HTTP through event source, kind, and message role. TUI uses `event_display.py` to select Messages / System logs / HTTP consistently, without interpreting strings such as `[INFO]` in message bodies. Ordinary Console output retains its existing text format; model terminal echoes and `raw` copies are not projected into Console again. Sub events carry `worker_id/worker_attempt`. Private MCP services have explicit ownership; shared CMD/Master services must not accidentally inherit the current tool's Sub identity.
+Producers identify messages and system output using source/kind/message_role. Super/Sub TUI selects Messages or Console through `event_display.py`, excludes HTTP, and has no Console tab bar. Attribution uses worker_id/worker_attempt and explicit service ownership, never text prefixes.
 
-Tool-event `text` is the display projection, while `content` holds the original body. The MCP adapter prefers a tool's `format_mcp_message`; otherwise it applies the existing `display_result` to results and renders remaining dictionaries/lists through `format_message_value`. Strings remain verbatim and actual MCP return values are unchanged. Display fields cannot replace protocol data or acceptance evidence. See [Global Agent](../02_usage/13_global_agent.en.md#local-message-and-log-archives) for archive paths and truncation boundaries.
+Tool-event `text` is the display projection, while `content` holds the original body. The MCP adapter prefers a tool's `format_mcp_message`; otherwise it applies the existing `display_result` to results and renders remaining dictionaries/lists through `format_message_value`. Strings remain verbatim and actual MCP return values are unchanged. Display fields cannot replace protocol data or acceptance evidence. See [Global Agent](../02_usage/13_global_agent.en.md#local-message-and-log-archives) for log paths and retention boundaries.
 
 ## Do Not Collapse Every State into done
 

@@ -22,7 +22,7 @@ Global 宿主：持久对话、目录、任务复用与结果通知
 | `ucagent/runtime/task_contracts.py` / `agent_view.py` | 与传输无关的任务客户端契约、Global/独立 TUI 共用的状态投影 |
 | `ucagent/runtime/task_queue.py` | 同一份任务记录的排队顺序、会话并行与资源容量规则 |
 | `ucagent/runtime/task_store.py` / `workflow_evidence.py` | 管理记录的恢复式提交、历史与预算；退出证据复核及不可变产物发布 |
-| `ucagent/runtime/agent_events.py` / `events.py` | Global 输入及结果通知的串行交付、统一 EventBuffer 归档 |
+| `ucagent/runtime/agent_events.py` / `events.py` | Global 输入/结果串行投递、有界恢复窗口和实时事件缓冲 |
 | `ucagent/interfaces/server/api_master/` | Web/Multi 共用的 HTTP 路由、执行器与准备/relaunch 协调；`task_client.py` 实现 HTTP 适配 |
 | `ucagent/interfaces/server/api_cmd/` | 统一运行状态、事件、操作、暂停、指导与审核接口 |
 | `ucagent/core/multi_agent/super_agent/service.py` | 计划、Sub 调度、取消、执行结束后的验收 |
@@ -43,14 +43,14 @@ Master 保留唯一任务集合、启动锁和执行器；`TaskQueue` 接收这�
 持久化边界如下：
 
 - `TaskStore` 先持久化包含 `agents.json`、`tasks.json`、`workspaces.json` 的 `pending_commit.json`，再逐个发布，重开时先完成重放。单写者锁和逐文件原子替换仍生效；预算、回执与归档各自独立持久化，不声称跨所有文件的数据库事务。外部读者应使用 API，不能把直接读取三个文件当作并发事务快照。
-- Inbox 热数据保留全部待交付消息及最近 20 条终态消息；旧消息先归档至 `inbox_history/messages/`，通知去重使用 `inbox_history/events/` 索引。编号独立持久化，归档不会复用 ID。待处理上限为 1000，超过后明确拒绝新消息；不会丢弃已接收消息。旧格式列表首次打开时迁移。
-- EventBuffer 每 256 条归档事件保存保留视图和字节游标检查点，重开读取检查点后的尾部；无检查点的旧日志仅首次全量扫描。未写完的最后一行先备份为 `events.jsonl.damaged-*`，再恢复并发布告警；已换行的坏记录仍报错。检查点覆盖的前缀作为已持久化内容使用。完整归档保留，历史查询仍按原事件格式分页，不自动清理磁盘历史。
+- inbox 保留全部待处理输入、最近 20 条终态及每轮最多 2000 字符的最近 assistant 回复；历史只保留 ID/请求/终态去重记录。保存与日志开关独立，通知不会因输出淘汰而重新投递。
+- EventBuffer 仅保留有界实时事件，不写输出归档或恢复检查点。可选文本文件由现有日志入口和 runtime 输出补充入口写入；通过 actor 上下文分流至独立 handler，显式延迟标记防止消息、终端回显和 system/raw 重复写入。两类 multi 文件均轮转，Sub 结束释放 handler。
 
 ## 事件归属与展示契约
 
-生产者用事件来源、类型和消息角色区分模型交互、系统输出与 HTTP，TUI 在 `event_display.py` 统一选择 Messages / System logs / HTTP；不解析正文中的 `[INFO]` 等字样来判断类型。普通 Console 输出保留既有文本格式，模型终端回显和 `raw` 副本不再重复投影到 Console。Sub 事件携带 `worker_id/worker_attempt`；私有 MCP 服务使用显式服务归属，共享 CMD/Master 服务不能误继承当前工具的 Sub 身份。
+生产者通过 source/kind/message_role 区分消息与系统输出。Super/Sub TUI 用 `event_display.py` 选择 Messages 或 Console，HTTP 不展示；Console 没有标签切换栏，不解析正文中的 `[INFO]` 判定归属。Sub 使用 worker_id/worker_attempt；私有 MCP 显式归 Sub，共享服务归宿主。
 
-工具事件的 `text` 是显示投影，`content` 保存原始正文。MCP 适配优先使用工具的 `format_mcp_message`；未定义时对结果使用既有 `display_result`，剩余字典/列表通过 `format_message_value` 渲染。字符串保持原文，MCP 实际返回值不变。显示字段不能替代协议数据或验收证据；事件归档路径与截断边界见 [Global Agent](../02_usage/13_global_agent.md#消息与日志的本地保存)。
+工具事件的 `text` 是显示投影，`content` 保存原始正文。MCP 适配优先使用工具的 `format_mcp_message`；未定义时对结果使用既有 `display_result`，剩余字典/列表通过 `format_message_value` 渲染。字符串保持原文，MCP 实际返回值不变。显示字段不能替代协议数据或验收证据；日志路径与保留边界见 [Global Agent](../02_usage/13_global_agent.md#消息与日志的本地保存)。
 
 ## 多层状态不能合并为一个 done
 

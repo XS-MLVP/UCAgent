@@ -253,6 +253,8 @@ def _file_contains_any(path: str, markers: Tuple[str, ...]) -> bool:
 
 
 def _task_stderr_tail(task: Dict[str, Any], max_lines: int = 200) -> str:
+    if task.get("role") == "super":
+        return task.get("launch_error", "")
     stderr_log = task.get("stderr_log_path", "")
     web_console_log = task.get("web_console_log_path", "")
     if _file_contains_any(web_console_log, (
@@ -266,6 +268,20 @@ def _task_stderr_tail(task: Dict[str, Any], max_lines: int = 200) -> str:
 
 
 def _task_logs_for_display(task: Dict[str, Any]) -> Dict[str, str]:
+    """Show managed text files or bounded startup failure facts, without raw transcript copies."""
+    if task.get("role") == "super":
+        from ucagent.util.log_files import read_text_log
+        preparation = (read_text_log(task["preparation_log_path"]).get("text", "")
+                       if task.get("preparation_log_path") else "")
+        files = task.get("output_logs", {})
+        if not files:
+            return {"stdout": "", "stderr": task.get("launch_error", ""), "preparation": preparation,
+                    "notice": "Logging was not enabled for this execution; no Agent system/message history is saved."}
+        messages, system = read_text_log(files["messages"]), read_text_log(files["system"])
+        return {"stdout": messages.get("text", ""), "preparation": preparation,
+                "stderr": system.get("text", "") + task.get("launch_error", ""),
+                "notice": "\n".join(f"{channel}: {result['message']}" for channel, result in
+                    (("Messages", messages), ("System", system)) if not result["available"])}
     return {
         "stdout": _tail_file(task.get("stdout_log_path", "")),
         "stderr": _task_stderr_tail(task),

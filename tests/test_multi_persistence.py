@@ -92,69 +92,6 @@ def test_corrupt_master_commit_is_preserved(tmp_path):
     assert store.pending.exists() and not (tmp_path / "tasks.json").exists()
 
 
-def test_event_restore_uses_checkpoint_and_bounded_tail(tmp_path, monkeypatch):
-    """Reopen restores independently retained views without parsing the full historic JSONL."""
-    path = tmp_path / "events.jsonl"
-    events = EventBuffer(max_records=3)
-    events.archive(path, session_id="default")
-    events.append("retained assistant message")
-    for index in range(600):
-        events.append(f"system {index}", view="system")
-    checkpoint = json.loads(path.with_suffix(".jsonl.checkpoint.json").read_text())
-    assert checkpoint["sequence"] == 512
-    parsed = []
-    loads = json.loads
-    def counted(data, *args, **kwargs):
-        """Count log rows while allowing the single bounded checkpoint document."""
-        if isinstance(data, bytes):
-            parsed.append(data)
-        return loads(data, *args, **kwargs)
-    monkeypatch.setattr(json, "loads", counted)
-    reopened = EventBuffer(max_records=3)
-    reopened.archive(path, session_id="default")
-    assert len(parsed) == 89
-    assert reopened.read("activity")["data"][0]["text"] == "retained assistant message"
-    assert reopened.read("system")["cursor"] == 601
-    reopened.append("new message")
-    assert reopened.read("activity")["cursor"] == 602
-
-
-def test_event_truncated_tail_is_preserved_and_recovers_once(tmp_path):
-    """Only the unfinished final write is removed, with an explicit durable recovery warning."""
-    path = tmp_path / "events.jsonl"
-    events = EventBuffer()
-    events.archive(path, session_id="default")
-    events.append("complete")
-    tail = b'{"id": 2, "text": "unfinished'
-    with path.open("ab") as stream:
-        stream.write(tail)
-    restored = EventBuffer()
-    restored.archive(path, session_id="default")
-    assert next(tmp_path.glob("events.jsonl.damaged-*")).read_bytes() == tail
-    assert restored.read("activity")["data"][0]["text"] == "complete"
-    notices = restored.read("system")["data"]
-    assert len(notices) == 1 and notices[0]["kind"] == "archive_recovery"
-    restored.append("continued")
-    again = EventBuffer()
-    again.archive(path, session_id="default")
-    assert len(again.read("system")["data"]) == 1
-    assert again.read("activity")["cursor"] == 3
-
-
-def test_event_middle_corruption_is_not_discarded(tmp_path):
-    """A newline-terminated corrupt row requires operator recovery, preserving all bytes."""
-    path = tmp_path / "events.jsonl"
-    events = EventBuffer()
-    events.archive(path)
-    events.append("valid before corruption")
-    with path.open("ab") as stream:
-        stream.write(b'broken\n{"id": 3, "view": "activity", "text": "later"}\n')
-    original = path.read_bytes()
-    with pytest.raises(ValueError, match="Corrupt event archive"):
-        EventBuffer().archive(path)
-    assert path.read_bytes() == original
-
-
 def test_queue_reopen_reserves_positions_after_saved_future_sequence(monkeypatch):
     """Clock rollback cannot move a newly submitted task ahead of persisted waiting work."""
     saved = {"task_id": "old", "process_status": "waiting", "queue_seq": 1000}
@@ -165,42 +102,52 @@ def test_queue_reopen_reserves_positions_after_saved_future_sequence(monkeypatch
     assert [row["task_id"] for row in queue.waiting([new, saved])] == ["old", "new"]
 
 
+def test_replies_restore_without_logs_and_old_input_bodies_are_not_archived(tmp_path):
+    """A bounded final reply survives restart independently from logs and expires with its turn."""
+    from ucagent.core.multi_agent.global_agent.service import CURRENT_REQUEST
+    host = inbox_host()
+    inbox = GlobalInbox(host, tmp_path)
+    item = inbox.submit("request body", event_id="task:client:done")
+    inbox.active = inbox.items[-1]
+    inbox.active.update(state="running", operation_id="op")
+    token = CURRENT_REQUEST.set(item["request_id"])
+    try:
+        host.events.append("planning", message_role="assistant", message_id="first", content="planning")
+        host.events.append("header", message_role="assistant", message_id="final", content="")
+        host.events.append("part", message_role="assistant", message_id="final", content="hello ")
+        host.events.append("tail", message_role="assistant", message_id="final", content="world")
+        host.events.append("tool reply", message_role="tool", kind="result", content="private tool body")
+        for number in range(11000):
+            host.events.append(str(number), view="system", source="http")
+    finally:
+        CURRENT_REQUEST.reset(token)
+    host.operations = SimpleNamespace(get=lambda _: {"state": "succeeded"})
+    inbox.tick()
+    restored = GlobalInbox(inbox_host(), tmp_path)
+    assert restored.items[-1]["assistant_reply"] == "hello world"
+    assert not restored.items[-1]["reply_truncated"]
+    for index in range(21):
+        restored.submit(f"later {index}")
+        restored.items[-1]["state"] = "delivered"
+        restored._save()
+    receipt = json.loads((tmp_path / "inbox_history/messages" / (item["id"] + ".json")).read_text())
+    assert set(receipt) == {"id", "event_id", "request_id", "state"}
+    assert restored.submit("repeat", event_id="task:client:done")["id"] == item["id"]
+    assert not list(tmp_path.rglob("events.jsonl*"))
 
-def test_historical_reader_reports_incomplete_tail_without_mutating_writer(tmp_path):
-    """Historical pagination retains IDs and flags a lost tail without competing with its owner."""
-    from ucagent.runtime.events import read_event_archive
-    path = tmp_path / "events.jsonl"
-    events = EventBuffer()
-    events.archive(path)
-    events.append("assistant")
-    events.append("service", view="system")
-    events.append("raw", view="raw")
-    with path.open("ab") as stream:
-        stream.write(b'{"id": 4')
-    before = path.read_bytes()
-    page = read_event_archive(path, view="combined", after=0, limit=1)
-    assert page["has_more"] and page["cursor"] == 1
-    page = read_event_archive(path, view="combined", after=1)
-    assert page["gap"] and "archive_warning" in page and page["cursor"] == 2
-    assert [row["text"] for row in page["data"]] == ["service"]
-    assert path.read_bytes() == before
 
-
-def test_historical_tail_reader_uses_checkpoint_cursor(tmp_path, monkeypatch):
-    """Polling an exited task at its latest cursor does not reparse all earlier events."""
-    from ucagent.runtime.events import read_event_archive
-    path = tmp_path / "events.jsonl"
-    events = EventBuffer()
-    events.archive(path)
-    for index in range(260):
-        events.append(str(index))
-    parsed, loads = [], json.loads
-    def count(data, *args, **kwargs):
-        """Count only JSONL parsing, excluding the bounded checkpoint document."""
-        if isinstance(data, bytes):
-            parsed.append(data)
-        return loads(data, *args, **kwargs)
-    monkeypatch.setattr(json, "loads", count)
-    page = read_event_archive(path, after=259)
-    assert len(parsed) == 4 and page["cursor"] == 260
-    assert [row["text"] for row in page["data"]] == ["259"]
+def test_reply_window_marks_truncation_and_preserves_pending_inputs(tmp_path):
+    """Only a finished response is bounded; accepted undelivered instructions remain intact."""
+    from ucagent.core.multi_agent.global_agent.service import CURRENT_REQUEST
+    host = inbox_host()
+    inbox = GlobalInbox(host, tmp_path)
+    item = inbox.submit("x" * 64000)
+    token = CURRENT_REQUEST.set(item["request_id"])
+    try:
+        for index in range(100):
+            host.events.append("a" * 100, message_role="assistant", message_id="reply", content="a" * 100)
+    finally:
+        CURRENT_REQUEST.reset(token)
+    assert len(inbox._reply["text"]) == 2000 and inbox._reply["truncated"]
+    restored = GlobalInbox(inbox_host(), tmp_path)
+    assert len(restored.items[0]["text"]) == 64000

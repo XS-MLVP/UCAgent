@@ -444,7 +444,9 @@ class MultiAgentService(RecoveryControl):
             if self.handoff is not None and kind in {"plan_submitted", "task_started", "task_finished", "scope_validated"}:
                 self.handoff.chain.event("workflow_" + kind, run_id=self.handoff.run["run_id"],
                     **{key: value for key, value in event.items() if key not in {"event", "time"}})
-            log_msg("multi_agent " + json.dumps(event, ensure_ascii=False, default=str))
+            from .view import worker_output
+            with worker_output(self.agent, record) if record is not None else nullcontext():
+                log_msg("multi_agent " + json.dumps(event, ensure_ascii=False, default=str))
             self._events = self._events[-500:]
             self._cv.notify_all()
             self.save_checkpoint()
@@ -797,7 +799,12 @@ class MultiAgentService(RecoveryControl):
         """Attribute the worker's whole lifetime, including construction and teardown logs."""
         from .view import worker_output
         with self.worker_output_context(), worker_output(self.agent, record):
-            self._execute_worker(record)
+            attempt = record.attempt
+            try:
+                self._execute_worker(record)
+            finally:
+                from ucagent.util.log import close_worker_logs
+                close_worker_logs(record.key, attempt)
 
     def _execute_worker(self, record):
         """Retain capacity through construction, tool draining, and runner teardown."""

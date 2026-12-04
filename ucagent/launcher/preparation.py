@@ -39,14 +39,20 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         options.update(workspace=str(global_workspace), cfg_override=overrides)
     # Resolve the workspace before opening log files inside it.
     if request.log_file or request.msg_file or request.log:
-        if request.log_file:
-            init_log_logger(log_file=request.log_file)
-        else:
-            init_log_logger()
-        if request.msg_file:
-            init_msg_logger(log_file=request.msg_file)
-        else:
-            init_msg_logger()
+        log_file = str(Path(request.log_file or "log/ucagent-log.log").resolve())
+        msg_file = str(Path(request.msg_file or "log/ucagent-msg.log").resolve())
+        if log_file == msg_file:
+            raise ValueError("System and message logs must use different files")
+        multi = discovery.get_value("runtime_options.agent_mode", "single") == "multi"
+        from ucagent.util.log import get_log_logger, get_msg_logger
+        for initialize, get_logger, path in (
+            (init_log_logger, get_log_logger, log_file), (init_msg_logger, get_msg_logger, msg_file),
+        ):
+            initialize(log_file=path, split_agents=multi)
+            if multi and cleanup is not None:
+                for handler in get_logger().handlers:
+                    cleanup.callback(handler.close)
+                    cleanup.callback(get_logger().removeHandler, handler)
 
     if request.emulate_config:
         print(f"Check config file: {options['config_file']}")
