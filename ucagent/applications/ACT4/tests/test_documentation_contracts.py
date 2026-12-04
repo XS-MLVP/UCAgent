@@ -6,14 +6,40 @@ import re
 
 import yaml
 
-from act4_privileged_suite.checkers.act4_file_manifest_checker import ACT4FileManifestChecker
-from act4_privileged_suite.checkers.act4_final_report_checker import ACT4FinalReportChecker
-from act4_privileged_suite.checkers.act4_test_asset_checker import ACT4TestAssetChecker
-from act4_privileged_suite.checkers import act4_asset_consistency
-from act4_privileged_suite.plugin import get_plugin
+from ucagent_act4.checkers.act4_file_manifest_checker import ACT4FileManifestChecker
+from ucagent_act4.checkers.act4_final_report_checker import ACT4FinalReportChecker
+from ucagent_act4.checkers.act4_test_asset_checker import ACT4TestAssetChecker
+from ucagent_act4.checkers import act4_asset_consistency
+from ucagent_act4.plugin import get_plugin
+from ucagent_act4.test_headers import inspect_test_header
 
 
-GUIDES = Path(__file__).resolve().parents[1] / "src/act4_privileged_suite/Guide_Doc"
+GUIDES = Path(__file__).resolve().parents[1] / "src/ucagent_act4/Guide_Doc"
+
+
+def test_shared_authoring_header_is_a_complete_native_example() -> None:
+    """Keep the shared recipe executable as a full header with nested native constraints."""
+    guide = (GUIDES / "ACT4_Asset_Authoring_Guide.md").read_text(encoding="utf-8")
+    examples = re.findall(r"```asm\n(.*?)```", guide, re.DOTALL)
+    assert len(examples) == 1
+    result = inspect_test_header(examples[0], "documented-example.S")
+    assert not result["findings"], result
+    assert result["metadata"]["REQUIRED_EXTENSIONS"][-1] == ["Sm", "U"]
+    assert result["metadata"]["params"]["NUM_PMP_ENTRIES"] == ">0"
+
+
+def test_all_workflows_expose_shared_guidance_without_skills() -> None:
+    """Share the task contract while keeping the independent review plan free of asset guidance."""
+    shared = "Guide_Doc/ACT4_Asset_Authoring_Guide.md"
+    for workflow in get_plugin().workflows:
+        config = yaml.safe_load(workflow.config_file.read_text(encoding="utf-8"))
+        assert any(shared in stage.get("reference_files", []) for stage in config["stage"])
+        assert not any(stage.get("skill_list") for stage in config["stage"])
+        assert not workflow.skill_paths
+        assert (workflow.guide_doc_paths[0] / "act4_template/native_asset_design_template.md").is_file()
+        if workflow.name.endswith("suite-generation"):
+            plan = next(stage for stage in config["stage"] if stage["name"] == "review_plan")
+            assert shared not in plan["reference_files"]
 
 
 def test_runtime_heading_spacing() -> None:
@@ -64,15 +90,14 @@ def test_final_report_guide_complete_example(tmp_path: Path) -> None:
     """Validate the entire published report using the actual final-stage gate."""
     text = (GUIDES / "ACT4_Checker_Guide/ACT4FinalReportChecker.md").read_text(encoding="utf-8")
     report_text = re.search(r"````markdown\n(.*?)````", text, re.DOTALL).group(1)
-    report_text += "\n[Environment preparation](../environment/summary.md)\n"
-    report_path = tmp_path / "act4_assets/H/reports/H_final_summary_report.md"
+    report_path = tmp_path / "act4_assets/final.md"
     report_path.parent.mkdir(parents=True)
     for target in re.findall(r"\[[^\]]+\]\(([^)]+)\)", report_text):
         path = report_path.parent / target
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{}\n", encoding="utf-8")
-    state = report_path.parent / "H_validation_state.yaml"
-    environment_summary = tmp_path / "act4_assets/H/environment/summary.md"
+    state = report_path.parent / "intermediate/H/reports/H_validation_state.yaml"
+    environment_summary = tmp_path / "act4_assets/intermediate/H/environment/summary.md"
     environment_summary.parent.mkdir(parents=True, exist_ok=True)
     environment_summary.write_text("\n# Environment preparation\n\nFixture tools prepared.\n", encoding="utf-8")
     state.write_text(
@@ -80,6 +105,8 @@ def test_final_report_guide_complete_example(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     report_path.write_text(report_text, encoding="utf-8")
+    manifest = state.parent / "H_file_manifest.yaml"
+    manifest.write_text(yaml.safe_dump({"baseline": {"git_head": None}, "files": [], "contribution_set": []}), encoding="utf-8")
     workflow = yaml.safe_load(get_plugin().workflows[0].config_file.read_text(encoding="utf-8"))
     gate = next(
         gate for gate in workflow["stage"][-1]["checker"]

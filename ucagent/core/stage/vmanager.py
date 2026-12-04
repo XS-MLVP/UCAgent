@@ -1357,6 +1357,16 @@ class StageManager(object):
         else:
             count = 1
         state[stage_index] = (signature, count)
+        agent = getattr(self, "agent", None)
+        budget = getattr(agent, "_max_stalled_rounds", 0)
+        if (failure_summary.get("progress_requires_check") is True and failure_summary.get("failure_key")
+                and type(budget) is int and 0 < budget <= count
+                and getattr(self, "stage_work", None) is None and getattr(agent, "multi_agent", None) is None):
+            result = copy.deepcopy(failure_summary)
+            result.update(repeat_failure_count=count, paused=True)
+            result["next_action"] = f"Pause automatic retries. {result['next_action']} Resume after the blocking evidence changes."
+            agent.set_break(True)
+            return result
         threshold = self.REPEAT_FAILURE_ESCALATION_THRESHOLD
         cfg = getattr(self, "cfg", None)
         get_value = getattr(cfg, "get_value", None)
@@ -1461,6 +1471,7 @@ class StageManager(object):
             ret_data["action"] = action
         ret_data["check_info"] = ck_info
         self.last_check_info = copy.deepcopy(ret_data)
+        self._record_validation("Check", ck_pass, ret_data)
         ret_data = self._public_check_result(ret_data)
         self.validation_revision = getattr(self, "validation_revision", 0) + 1
         if ck_pass or batch_advanced:
@@ -1679,6 +1690,24 @@ class StageManager(object):
             public_result["last_check_result"] = cls._public_check_result(nested)
         return public_result
 
+    def _record_validation(self, operation, passed, result=None):
+        """Publish the last formal decision for offline readers without raw output or arguments."""
+        workspace = getattr(self, "workspace", None)
+        if not workspace or not os.path.isdir(os.path.join(workspace, ".ucagent")):
+            return
+        summary = (result or {}).get("failure_summary", {})
+        diagnostic = {key: summary[key][:500] for key in (
+            "error_code", "owner", "next_action", "failure_key", "location", "artifact"
+        ) if isinstance(summary.get(key), str)}
+        diagnostic.update({key: summary[key] for key in ("failed_validation_gate_index", "repeat_failure_count", "paused")
+                           if type(summary.get(key)) in (bool, int)})
+        event = {"operation": operation, "stage_index": self.stage_index, "passed": passed,
+                 "time": time.time(), "diagnostic": diagnostic}
+        try:
+            fc.save_json_file(os.path.join(workspace, ".ucagent", "last_validation.json"), event)
+        except (OSError, ValueError, RuntimeError) as error:
+            warning(f"Could not save validation status: {error}")
+
     def save_stage_info(self):
         all_completed = self._refresh_all_completed()
         info = self.agent.get_stat_info()
@@ -1780,6 +1809,7 @@ class StageManager(object):
             timeout = args_timeout
         stage = self.stages[self.stage_index]
         if stage.meta_get_journal() is None:
+            self._record_validation("Complete", False)
             return {
                 "complete": False,
                 "error": "Please use tool 'SetCurrentStageJournal' to set the journal of this stage before completing it.",
@@ -1794,12 +1824,14 @@ class StageManager(object):
             llm_msg = self.gen_pass_suggestion(self._public_check_info(ck_info))
             ck_pass = stage.get_approved()
             if not ck_pass:
+                self._record_validation("Complete", False)
                 if isinstance(llm_msg, str):
                     return {"complete": False, "error": "Stage Complete Fail:\n\n" + llm_msg}
                 return {"complete": False, "error": "Stage Complete Fail:\n\n" + llm_msg}
         if ck_pass and stage.is_hmcheck_needed():
             hm_passed, ck_msg = stage.get_hmcheck_state()
             if hm_passed is None:
+                self._record_validation("Complete", False)
                 work = self._stage_work_view()
                 if work is not None and not work["reviewed"]:
                     return {"complete": False, "error": "Formal approval is required. First finish and review independent work in StageWork; the approval gate is unchanged."}
@@ -1809,6 +1841,7 @@ class StageManager(object):
                                   "Then wait for human review and approval."),
                         "complete": False}
             elif hm_passed is False:
+                self._record_validation("Complete", False)
                 self.agent._need_human = True
                 return {"error": ("Human check did not approve your work for this stage. "
                                   "Please address the issues raised by the human reviewer and then use the `Complete` tool again to complete this stage."),
@@ -1845,6 +1878,7 @@ class StageManager(object):
         if not ck_pass:
             self.last_check_info["action"] = action
         self.last_check_info["check_info"] = ck_info
+        self._record_validation("Complete", ck_pass, self.last_check_info)
         self.validation_revision = getattr(self, "validation_revision", 0) + 1
         if ck_pass:
             self._reset_repeat_failure_state(self.stage_index)

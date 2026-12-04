@@ -4229,51 +4229,6 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "ucagent/applications/ACT4/README.md",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/applications/ACT4/src/act4_privileged_suite/Guide_Doc/ACT4_Extension_Review_Guide.md",
-      "markers": [
-        "pdb_mention",
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "documentation",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "ucagent/applications/ACT4/src/act4_privileged_suite/checkers/act4_review_checker.py",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/applications/ACT4/src/act4_privileged_suite/workflows/extension-review.yaml",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
       "path": "ucagent/applications/DesignWithPPA/Makefile",
       "markers": [
         "business_command"
@@ -6136,7 +6091,8 @@
             "test_complete_with_journal_still_requires_human_approval",
             "test_check_success_prompts_for_missing_journal",
             "test_skill_readiness_diagnostic_keeps_successful_check_intact",
-            "test_checker_failure_key_distinguishes_errors_at_the_same_location"
+            "test_checker_failure_key_distinguishes_errors_at_the_same_location",
+            "test_keyed_evidence_retry_respects_loop_owner"
           ]
         }
       ]

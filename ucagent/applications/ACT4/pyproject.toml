@@ -3,14 +3,14 @@ requires = ["setuptools>=80", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ucagent-act4-privileged-suite"
+name = "ucagent-act4"
 version = "0.1.0"
-description = "UCAgent plugin for RISC-V ACT4 test asset generation and extension review"
+description = "UCAgent plugin for RISC-V ACT4 asset generation, review, and XiangShan handoff"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE.md"]
 requires-python = ">=3.11"
-dependencies = ["UCAgent>=2.0.0,<3.0.0", "PyYAML>=6,<7"]
+dependencies = ["UCAgent>=2.0.0,<3.0.0", "PyYAML>=6,<7", "jsonschema>=4.18,<5"]
 
 [project.urls]
 Homepage = "https://github.com/XS-MLVP/UCAgent/tree/main/ucagent/applications/ACT4"
@@ -20,18 +20,24 @@ Issues = "https://github.com/XS-MLVP/UCAgent/issues"
 dev = ["pytest>=8", "build>=1"]
 
 [project.entry-points."ucagent.plugins"]
-act4-privileged-suite = "act4_privileged_suite.plugin:get_plugin"
+act4 = "ucagent_act4.plugin:get_plugin"
+
+[project.scripts]
+act4-run = "ucagent_act4.run_config:main"
+act4-status = "ucagent_act4.run_status:main"
 
 [tool.setuptools]
 include-package-data = false
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["act4_privileged_suite*"]
+include = ["ucagent_act4*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-act4_privileged_suite = [
+ucagent_act4 = [
+  "data/*.csv",
+  "data/*.json",
   "Guide_Doc/*.md",
   "Guide_Doc/ACT4_Checker_Guide/*.md",
   "Guide_Doc/act4_template/*.md",

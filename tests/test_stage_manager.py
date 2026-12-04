@@ -3,6 +3,7 @@
 """Tests for StageManager progress loading behavior."""
 
 import os
+import json
 import sys
 import asyncio
 import pytest
@@ -547,11 +548,14 @@ def test_mcp_complete_preserves_stage_args():
     )]
 
 
-def test_stage_manager_check_and_complete_forward_stage_args():
+def test_stage_manager_check_and_complete_forward_stage_args(tmp_path):
     """Resume final validation after recording a journal without losing stage arguments."""
     stage = _RecordingCheckStage(journal=None)
     next_stage = _RecordingCheckStage()
     manager = StageManager.__new__(StageManager)
+    manager.workspace = str(tmp_path)
+    (tmp_path / ".ucagent").mkdir()
+    status = tmp_path / ".ucagent/last_validation.json"
     manager.stage_index = 0
     manager.stages = [stage, next_stage]
     manager.last_check_info = None
@@ -576,6 +580,7 @@ def test_stage_manager_check_and_complete_forward_stage_args():
         "detail": True,
     })
     missing_journal = manager.complete(10, stage_args={"full_output": True})
+    assert json.loads(status.read_text())["passed"] is False
     assert missing_journal["complete"] is False
     assert "SetCurrentStageJournal" in missing_journal["error"]
     assert len(stage.calls) == 1
@@ -587,6 +592,8 @@ def test_stage_manager_check_and_complete_forward_stage_args():
 
     assert check_ret["check_pass"] is True
     assert complete_ret["complete"] is True
+    event = json.loads(status.read_text())
+    assert (event["operation"], event["stage_index"], event["passed"], event["diagnostic"]) == ("Complete", 0, True, {})
     assert manager.validation_revision == 2
     assert stage.calls == [
         {
@@ -1234,7 +1241,7 @@ def test_failure_without_explicit_diagnostic_preserves_all_checker_output():
     assert "call `Complete` again" in complete_result["action"]
 
 
-def test_stage_args_full_output_preserves_raw_output_with_diagnostic():
+def test_stage_args_full_output_preserves_raw_output_with_diagnostic(tmp_path):
     calls = []
     raw_message = {
         "error": "short error",
@@ -1273,6 +1280,8 @@ def test_stage_args_full_output_preserves_raw_output_with_diagnostic():
     manager.gen_fail_suggestion = lambda _data: pytest.fail(
         "full_output must bypass compact or generated suggestions"
     )
+    manager.workspace = str(tmp_path)
+    (tmp_path / ".ucagent").mkdir()
 
     result = manager.check(30, stage_args={
         "full_output": True,
@@ -1284,6 +1293,11 @@ def test_stage_args_full_output_preserves_raw_output_with_diagnostic():
         "candidates": ["tests/test_a.py::test_a"],
     }
     assert result["check_info"][0]["last_msg"] == raw_message
+    event = json.loads((tmp_path / ".ucagent/last_validation.json").read_text())
+    assert (event["operation"], event["stage_index"], event["passed"]) == ("Check", 0, False)
+    assert event["diagnostic"] == {"error_code": "EXPLICIT_FAILURE", "failed_validation_gate_index": 0,
+                                   "next_action": raw_message["diagnostic"]["next_action"]}
+    assert "complete raw output" not in str(event) and "CK-A" not in str(event)
     assert calls == [{
         "timeout": 30,
         "stage_args": {"refined": {"CK-A": "done"}},
@@ -2449,6 +2463,22 @@ def test_checker_failure_key_distinguishes_errors_at_the_same_location():
     for index in range(StageManager.REPEAT_FAILURE_ESCALATION_THRESHOLD):
         result = manager._escalate_repeated_failure(1, {**unkeyed, "error": f"detail {index}"})
     assert result["repeat_failure_count"] == 8
+
+
+@pytest.mark.parametrize("stage_work,multi_agent,should_pause", [(None, None, True), (object(), None, False), (None, object(), False)])
+def test_keyed_evidence_retry_respects_loop_owner(stage_work, multi_agent, should_pause):
+    """Stop unchanged single-agent checks without cancelling other StageWork or agent tasks."""
+    manager = StageManager.__new__(StageManager)
+    pauses = []
+    manager.agent = SimpleNamespace(_max_stalled_rounds=2, set_break=pauses.append, multi_agent=multi_agent)
+    manager.stage_work = stage_work
+    summary = {"error_code": "missing", "location": "report", "failure_key": "first", "next_action": "Repair the inputs",
+               "progress_requires_check": True}
+    assert "paused" not in manager._escalate_repeated_failure(1, summary)
+    changed = {**summary, "failure_key": "second"}
+    assert "paused" not in manager._escalate_repeated_failure(1, changed)
+    assert bool(manager._escalate_repeated_failure(1, changed).get("paused")) is should_pause
+    assert pauses == ([True] if should_pause else [])
 
 
 def test_previous_stage_journal_carried_into_tips():
