@@ -79,20 +79,15 @@ global_agent:
 
 Master 分配本地子服务端口时，同时排除系统占用端口和已分配给启动中任务的端口，避免多个 Super 尚未开始监听时拿到同一端口。自动端口在 relaunch 时重新分配；显式端口发生管理内冲突会报告错误。 这是同一 Master 内的端口预约；未采用已绑定 socket 向子进程移交的机制，外部程序在探测后抢占端口的窗口仍存在。
 
-| 已有任务状态 | 默认动作 |
-| --- | --- |
-| 运行中 | 返回 `action=attached`；用 `MessageSuper` 明确发送补充指导 |
-| 存活且暂停 | 展示原因；用户明确回复或恢复，预算与审核走人工控制 |
-| 进程退出、未完成 | 原工作区 relaunch，传递本次 instruction；保持 `task_id/workspace_id`，生成新的 `client_id`，返回 `action=relaunched` |
-| 已验收成功 | 返回 `action=reused_result`，复用已验收产物 |
-| 多个兼容候选 | 返回候选，由用户明确 `task_id` 或 `workspace_id` |
-| 没有兼容候选或明确 `independent=true` | 新建任务与工作区 |
+针对已有任务，“继续”“重启”“恢复”“再试一次”统一使用 `ContinueSuper(task_id, message="")`。UCAgent 保留原任务和已保存进度，恢复暂停的执行，需要时自动拉起进程；已经运行的任务保持运行。用户回复或新增要求放在 `message`，无需选择进程或问题编号。
 
-成功后需要扩展验证时，显式调用 `RetrySuper`，提供当前 `client_id`、`force_stage_index` 和新的 `instruction`。共用 relaunch 会从指定阶段重新验证后续阶段，保留业务文件、旧验收快照和累计预算；阶段 0 也是合法值。普通 `StartSuper` 仍默认复用已验收结果。
+`StartSuper` 找到兼容的未完成任务时，也走同一续跑路径；已验收成功则复用结果。多个兼容候选需要明确 `task_id` 或 `workspace_id`；没有兼容任务或用户明确要求 `independent=true` 时才新建任务。
+
+续跑请求返回 `pending`、`succeeded` 或 `blocked`，与任务是否完成分开表达。“正在启动”不代表“已经恢复执行”；Global 会跟进启动和恢复，自动通知后续状态。出现新的中断时等待新的用户指令。`CancelSuper` 停止任务及其 Subs，保留文件和历史；`MessageSuper` 只补充指导，不触发续跑。
 
 旧 Web 或独立运行工作区可用准确的 `source_workspace` 或 `workspace_id` 继续。Master 复用现有 relaunch 的登记和校验，核对 DUT、工作流与保存配置。无法确认兼容性的工作区明确拒绝，不能靠模块同名跳过校验。源内容、准备参数或业务配置变化时不能复用旧成功证据。普通隐藏输入（如 `.include/defs.vh`）也参与指纹；若入队之后输入发生变化，准备会明确失败，应针对更新后的源文件重新提交。旧指纹算法的任务不自动视为新算法下的兼容结果。
 
-恢复出的待回复问题、审核和预算决定仍保持暂停。启动时不会把旧启动指令视为新的恢复授权。
+仅打开 Global 不会恢复暂停任务。明确续跑时使用本次用户指令；通用启动文本不会充当待回复问题的答案，审核和预算决定仍走人工控制。
 
 `--exit-on-completion` 等待已接收请求和结果通知处理结束、所有 Super 进入终态、Global 没有活动模型操作后才退出，并根据请求处理与任务结果设置退出码。Sub 提交或某个 Super 结束不会直接结束 Global。未启用时，完成后继续等待用户消息；挂起且仍存活的任务需要先按恢复规则处理。
 
@@ -100,7 +95,7 @@ Master 分配本地子服务端口时，同时排除系统占用端口和已分�
 
 `ListDUTs` 有界扫描项目和额外来源根目录（最多三层子目录、2000 个目录、返回 200 个候选），识别原始 RTL 与 `<DUT>_RTL` 工作区；不会扫描隐藏运行目录。更深层或非 RTL 任务可显式提供 `dut_name` 和 `source_workspace`。路径必须在允许范围内；禁止使用 Global 运行状态目录作为输入。
 
-`StartSuper` 按任务解析 DUT、工作流和准备参数。进程状态使用 `waiting → preparing → starting → running → stopped/failed`；`task_outcome` 和 `evidence_status` 另外表示业务结果与证据验收；准备阶段占用并发和 profile 资源配额。界面显示 DUT、工作流及准备进度。取消会终止准备命令；准备失败不会启动 Super。显式 `RetrySuper(retry_preparation=true)` 先将部分文件保存在该次 client 的 `preparation/` 历史中，再准备同一 task/workspace；不会覆盖已运行任务的业务成果。profile 的 `preparation_timeout` 限制准备总时长，默认 900 秒。
+`StartSuper` 按任务解析 DUT、工作流和准备参数。进程状态使用 `waiting → preparing → starting → running → stopped/failed`；`task_outcome` 和 `evidence_status` 另外表示业务结果与证据验收；准备阶段占用并发和 profile 资源配额。界面显示 DUT、工作流及准备进度。取消会终止准备命令；准备失败不会启动 Super。`ContinueSuper` 根据准备状态自动重试：先将部分文件保存在该次 client 的 `preparation/` 历史中，再准备同一 task/workspace；不会覆盖已运行任务的业务成果。profile 的 `preparation_timeout` 限制准备总时长，默认 900 秒。
 
 - `toffee-ut:ut` 将原始 DUT 来源整理到 `<DUT>/`，保留 README、RTL 和 include 相对路径；已有 ToffeeUT 工程保持布局。先盘点并初始化工程，再由 `BuildToffeeDUT` 调用 Picker/Verilator，原生包位于 `{OUT}/dut/<DUT>/`。输入盘点也能识别平铺工作区根目录的 `<DUT>.v/.sv` 与 README。
 - `formal:formal` 从原始 RTL 或工作区的 `<DUT>_RTL` 整理 `<DUT>/`，不继承 UT 测试和模拟器接口。执行所需 EDA 工具仍须由操作者配置。
@@ -140,7 +135,7 @@ Console 保留滚动位置和自动跟随状态。`clear` / Shift-Right 只清�
 | `/agents` | 查询 Agent 状态 |
 | `/open TASK_ID` | 打开指定 Super |
 | `/cancel TASK_ID` | 取消指定 Super 及其所属执行 |
-| `/retry TASK_ID` | 在预算内原工作区继续已退出任务 |
+| `/continue TASK_ID` | 保留已保存进度，继续原任务 |
 | `/help` | 查看 Global 界面命令 |
 | `/quit` | 退出 Global 宿主并回收子进程 |
 | Ctrl-Q | 从 Global TUI 返回 Console，任务继续 |
@@ -172,8 +167,8 @@ attach 连接已有运行实例，不创建 Agent 或重跑工作流。关闭查
 | StartSuper | 优先复用兼容任务；新任务异步准备，返回 `task_id` |
 | ListAgents / AgentStatus | 查询任务树、阶段、错误、执行状态及产物 |
 | MessageSuper | 向活动 Super 投递补充指令 |
-| RecoverSuper | 按用户指令回复或恢复存活的暂停任务 |
-| CancelSuper / RetrySuper | 取消或重试指定任务 |
+| ContinueSuper | 继续原任务，需要时自动恢复进程 |
+| CancelSuper | 停止任务及其 Subs，保留文件和历史 |
 | ReadAgentArtifact | 有界读取已验收产物，复核文件摘要 |
 
 完成结果包含 `dut_name` 和 `source_workspace`，供“同一个 DUT”的后续任务明确复用。不同工作流默认从相同源文件独立准备；不会自动把上一任务整个目录当作新输入。完成结果自动进入 Global 后续对话，无需模型反复调用状态工具等待。需要串联工作流时，Global 等上游产物验收后再决定后续启动；inputs 使用 `task_id`、`client_id`、`path` 指向已验收产物，并复制到目标 `inputs/` 路径。
@@ -239,4 +234,6 @@ Super 保留 Mission / Messages / Console 布局，在 Messages 上方显示执�
 
 Sub 只显示分配给它的阶段、自己的工具统计、工具结果正文和自身 Console。任务尝试结束后显示“交由 Super 处理”，可直接打开父 Super；Sub 输入框中的文字是给 Super 的指导。
 
-`RecoverSuper` 用于根据用户的明确指令回复或恢复一个存活的暂停任务；`MessageSuper` 只补充指导。预算追加和正式审核由 Super 的操作入口执行。进程已结束的任务显示为只读，使用 `/retry TASK_ID` 原工作区启动新进程。分类处理和 Console 命令详见 [多 Agent 的暂停与恢复](11_multi_agent.md#分类处理暂停与恢复)。
+普通续跑使用 `ContinueSuper` 或 `/continue TASK_ID`。用户回复放在 `message`；预算追加和正式审核仍由 Super 的操作入口执行，无法继续时返回具体原因及下一步。若 Global 在续跑尚未完成时退出，再次明确要求继续即可接着处理。操作命令详见 [多 Agent 的暂停与恢复](11_multi_agent.md#分类处理暂停与恢复)。
+
+已验收阶段的指定重新验证仍由操作者通过 Master `/api/relaunch` 执行，提供当前 `expected_client_id`、`force_stage_index` 和新的 `instruction`；普通续跑不选择阶段。

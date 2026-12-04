@@ -78,20 +78,15 @@ The output root must be inside the project management root. Tasks still belong t
 
 Local child-service allocation excludes both occupied sockets and ports already assigned to starting tasks, even before their listeners bind. Automatic ports are allocated again on relaunch; explicit conflicts with other managed services fail with a diagnostic. This reservation covers launches within one Master; it does not hand a bound socket to the child or eliminate races with external programs.
 
-| Existing task | Default action |
-| --- | --- |
-| Running | Return `action=attached`; explicitly use `MessageSuper` for supplemental guidance |
-| Alive but paused | Show the issue; resume/reply on user instruction, with operator-only budget grants and review |
-| Exited and unfinished | Relaunch in place with the new instruction; retain `task_id/workspace_id`, allocate a new `client_id`, return `action=relaunched` |
-| Accepted success | Return `action=reused_result` and reuse accepted artifacts |
-| Several compatible matches | Return candidates for explicit `task_id` or `workspace_id` selection |
-| No match or explicit `independent=true` | Create a separate task and workspace |
+For an existing task, “continue”, “restart”, “recover” and “try again” all use `ContinueSuper(task_id, message="")`. UCAgent keeps the same task and saved progress, resumes paused work, and starts a replacement process when necessary. A running task keeps running. Include any user reply or new guidance in `message`; process and interruption IDs are selected automatically.
 
-For additional verification after accepted success, explicitly call `RetrySuper` with the current `client_id`, `force_stage_index` and a new `instruction`. The common relaunch path reopens the selected stage and later stages, preserving business files, previous accepted snapshots and cumulative budgets. Stage 0 is valid. Plain `StartSuper` continues to reuse accepted results.
+`StartSuper` uses the same continuation path when it finds compatible unfinished work. Accepted results are reused. Several compatible candidates require an explicit `task_id` or `workspace_id`; a new task is created only when no compatible task exists or the user explicitly requests `independent=true`.
+
+Continuation reports `pending`, `succeeded` or `blocked` separately from task completion. Startup is not a claim that execution has resumed; Global follows startup and recovery, then delivers status automatically. A later interruption needs a new user instruction. `CancelSuper` stops the task and its Subs while preserving files and history. `MessageSuper` supplies guidance without resuming execution.
 
 Existing Web or standalone workspaces can continue through an exact `source_workspace` or `workspace_id`. Master uses existing relaunch registration and checks DUT, workflow and saved configuration. An unprovable match is rejected; identical DUT names alone are insufficient. Changed source content, preparation options or business configuration cannot reuse stale successful evidence. Ordinary hidden inputs such as `.include/defs.vh` participate in the fingerprint. Changes after queue admission fail preparation explicitly; submit the updated source again. Tasks with the older fingerprint algorithm are not automatically considered compatible under the new algorithm.
 
-A restored pending question, review or budget decision remains paused. Startup does not treat the old launch instruction as a new recovery authorization.
+Opening Global alone does not resume a paused task. An explicit continuation uses the current user instruction; generic startup text is never an answer to a saved question. Reviews and budget decisions retain their operator controls.
 
 `--exit-on-completion` waits until accepted requests and result notifications have finished processing, all Supers are terminal, and Global has no active model operation, then selects an exit code from request-processing and task outcomes. A Sub submission or one Super finishing does not directly exit Global. Without the flag, Global keeps waiting for user messages; paused live tasks must first be handled through their recovery actions.
 
@@ -99,7 +94,7 @@ A restored pending question, review or budget decision remains paused. Startup d
 
 `ListDUTs` performs a bounded scan of the project and additional source roots: at most three subdirectory levels and 2,000 directories, returning up to 200 candidates. It recognizes raw RTL and `<DUT>_RTL` workspaces and does not scan hidden runtime directories. For deeper sources or non-RTL tasks, explicitly provide `dut_name` and `source_workspace`. Paths must be within allowed roots; Global's runtime-state directories cannot be inputs.
 
-`StartSuper` resolves the DUT, workflow and preparation options. Process states follow `waiting → preparing → starting → running → stopped/failed`; `task_outcome` and `evidence_status` separately describe business outcome and accepted evidence. Preparation consumes execution/resource capacity and has a configurable `preparation_timeout` (900 seconds by default). Cancellation drains its commands. After failed preparation, explicit `RetrySuper(retry_preparation=true)` preserves partial files in the previous client's `preparation/` history and retries the same task/workspace.
+`StartSuper` resolves the DUT, workflow and preparation options. Process states follow `waiting → preparing → starting → running → stopped/failed`; `task_outcome` and `evidence_status` separately describe business outcome and accepted evidence. Preparation consumes execution/resource capacity and has a configurable `preparation_timeout` (900 seconds by default). Cancellation drains its commands. After failed preparation, `ContinueSuper` preserves partial files in the previous client's `preparation/` history and retries the same task/workspace.
 
 - `toffee-ut:ut` stages raw DUT sources under `<DUT>/`, preserving README, RTL, and include paths. Existing ToffeeUT projects retain their layout. After inventory and scaffolding, `BuildToffeeDUT` calls Picker/Verilator to build `{OUT}/dut/<DUT>/`. Inventory also recognizes root-level `<DUT>.v/.sv` and README in flat workspaces.
 - `formal:formal` arranges `<DUT>/` from raw RTL or a workspace's `<DUT>_RTL`, without inheriting UT tests or simulator interfaces. Operators must still configure the necessary EDA tools.
@@ -139,7 +134,7 @@ Console retains scrolling and following. `clear` / Shift-Right clears only the d
 | `/agents` | Query Agent status |
 | `/open TASK_ID` | Open a specific Super |
 | `/cancel TASK_ID` | Cancel a Super and its owned execution |
-| `/retry TASK_ID` | Continue an exited task in its original workspace within budget |
+| `/continue TASK_ID` | Continue the original task with saved progress |
 | `/help` | Show Global interface commands |
 | `/quit` | Exit the Global host and clean up child processes |
 | Ctrl-Q | Return from Global TUI to Console while tasks continue |
@@ -171,8 +166,8 @@ Same-root local Master discovery and verified local process execution are suppor
 | StartSuper | Prefer a compatible existing task; otherwise prepare a new task asynchronously, returning `task_id` |
 | ListAgents / AgentStatus | Query the Agent tree, stages, errors, executions, and artifacts |
 | MessageSuper | Deliver supplemental guidance to an active Super |
-| RecoverSuper | Reply to or resume a live paused task according to user instructions |
-| CancelSuper / RetrySuper | Cancel or retry a specified task |
+| ContinueSuper | Continue the original task; recover its process automatically when needed |
+| CancelSuper | Stop the task and its Subs, retaining files and history |
 | ReadAgentArtifact | Read accepted artifacts within size limits and recheck file digests |
 
 Completion results include `dut_name` and `source_workspace` so follow-up tasks for "the same DUT" can explicitly reuse them. Different workflows prepare independently from the same source files by default; the entire previous task directory is not automatically used as new input. Completion results enter Global's subsequent conversation automatically, without repeated model status polling. To chain workflows, Global waits for upstream artifact acceptance before deciding the next launch. Inputs reference accepted artifacts through `task_id`, `client_id`, and `path` and are copied to target `inputs/` paths.
@@ -238,4 +233,6 @@ Super retains the Mission / Messages / Console layout and adds an execution stat
 
 Sub shows only its assigned stages, own tool statistics, tool-result bodies, and own Console. After an attempt ends, it indicates that Super is handling the task and offers a direct link to the parent. Text entered in Sub's input box is guidance for Super.
 
-`RecoverSuper` replies to or resumes a live paused task according to explicit user instructions; `MessageSuper` only supplies guidance. Budget additions and formal reviews use Super's operation entry points. Tasks whose processes have ended are read-only; use `/retry TASK_ID` to start a new process in the original workspace. See [Multi-Agent Pausing and Recovery](11_multi_agent.md#issue-categories-pausing-and-recovery) for issue categories and Console commands.
+Use `ContinueSuper` or `/continue TASK_ID` for ordinary continuation. User replies go in `message`; budget additions and formal reviews still use the Super operator controls. A blocked result explains the required next action. If Global itself exits while continuation is pending, a fresh continuation request resumes the follow-up. See [Multi-Agent Pausing and Recovery](11_multi_agent.md#issue-categories-pausing-and-recovery) for operator controls.
+
+Explicit revalidation of accepted stages remains an operator action through Master `/api/relaunch`, with the current `expected_client_id`, `force_stage_index` and new `instruction`; ordinary continuation does not select a stage.
