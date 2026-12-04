@@ -206,6 +206,8 @@ Sub 不暴露 `Complete`。`Check` 负责检查和批次推进，不自动提交
 
 参数和文件使用 Jinja 模板，可引用 `workspace / session_dir / prompt_file / session_id / mcp_url / server_name / tools / managed`。MCP token 通过 `UCAGENT_WORKER_MCP_TOKEN` 提供给子进程。`files` 渲染到私有会话目录。新 CLI 可在用户配置中直接声明这些字段和内联模板。
 
+共享 CLI 后端统一使用短服务名 `ucagent_<12位标识>`；内部会话 ID 和私有目录仍使用完整标识，新建与续接使用相同服务名，UCAgent 工具名保持原样。所有内置及自定义 CLI 自动执行同一套命名检查，无需 YAML 配置：工具名必须非空、唯一且仅含 ASCII 字母、数字、下划线或连字符，按 `mcp__服务名__工具名` 计算的完整名称不得超过 64 个字符（当前服务名前缀为工具名保留 37 个字符）。该统一预算也覆盖现有的较短调用名格式。检查在客户端版本探测、会话配置脚本和模型启动之前执行；失败时明确报告工具名和约束，阻止不兼容名称进入客户端。
+
 内置客户端通过 `{% include 'templates/kilo.json.j2' %}` 这样的引用加载配置模板。引用路径相对于 `ucagent/core/backends/assets`，`files` 的键指定渲染后的文件名。
 
 在 `backend.<name>.args` 设置脚本列表。`startup_bash_cmd` 在启动方的工作区执行，可用 `{CWD}` 和 `{ASSETS}`。每个独立启动的 Super 会初始化自身及其 Sub 角色选用的后端。会话脚本在当前 Agent 的工作区执行，还可用 `{PORT}` 和 `$UCAGENT_WORKER_SESSION_DIR`。脚本失败时，框架会在 CLI 启动模型前报告失败的命令位置。

@@ -189,7 +189,7 @@ def test_single_cli_endpoint_uses_ready_service_url(tmp_path, monkeypatch):
     cfg.set_value("backend.codex.args.executable", sys.executable)
     backend = get_backend(owner, cfg)
     monkeypatch.setattr(backend, "_capture", lambda argv, env:
-        [{"name": "ucagent_" + backend.session_key, "enabled": True}]
+        [{"name": "ucagent_" + backend.session_key[:12], "enabled": True}]
         if any("mcp_servers." in arg for arg in argv) else [])
     backend.init()
     try:
