@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from ucagent_act4.checkers.act4_review_checker import digest
+from ucagent_act4.checkers.act4_review_checker import digest, evidence_fingerprint
 from ucagent_act4.checkers.act4_test_asset_checker import ACT4TestAssetChecker
 
 
@@ -27,7 +27,7 @@ def matrix(tmp_path, monkeypatch):
         path.write_text(yaml.safe_dump({"name": target, "ref_model_exe": "sail_riscv_sim"}))
         targets[target] = {"config": config, "sources": {config: sha256(path.read_bytes()).hexdigest()}}
         argv = ["make", f"CONFIG_FILES={config}", "EXTENSIONS=Example", "WORKDIR=work_itgen_Example"]
-        jobs.append({"target": target, "purpose": "build", "optional": False, "argv": argv})
+        jobs.append({"id": f"build-{target}", "target": target, "purpose": "build", "status": "passed", "optional": False, "argv": argv})
         attempts.append({"config_file": config, "command": " ".join(argv), "status": "passed", "model": "sail", "executable": "sail_riscv_sim"})
         build = tmp_path / "work_itgen_Example" / target / "elfs"
         build.mkdir(parents=True)
@@ -82,6 +82,64 @@ def test_extra_primary_does_not_cover_a_gap_in_required_builds(matrix, tmp_path)
     assert not passed and response["diagnostic"]["error_code"] == "matrix_source_union"
     assert response["report"]["checks"] == {"source_files": 3, "selected_union": 2, "xlens": [32]}
     assert len(response["report"]["configs"]) == 2
+
+
+@pytest.mark.parametrize("change", [None, "scope_drift", "baseline_drift", "wrong_target", "duplicate_id", "missing_job",
+                                    "missing_controls", "missing_attempt", "executed_without_argv"])
+def test_blocked_build_uses_authenticated_plan_only_for_selection(matrix, tmp_path, change):
+    """A prerequisite-blocked build remains required, but its plan never proves execution."""
+    review = tmp_path / "review"
+    evidence_path = review / "evidence-before.json"
+    evidence = json.loads(evidence_path.read_bytes())
+    job = evidence["jobs"][0]
+    plan = {key: job[key] for key in ("id", "purpose", "target")}
+    plan.update(disposition="run", argv=job.pop("argv"))
+    job.update(status="blocked", blocked_by=["generation"])
+    other = evidence["jobs"][1]
+    jobs = [plan, {key: other[key] for key in ("id", "purpose", "target", "argv")} | {"disposition": "run"}]
+    if change == "wrong_target":
+        plan["target"] = "rv64"
+    elif change == "duplicate_id":
+        jobs.append(dict(plan))
+    elif change == "missing_job":
+        jobs.remove(plan)
+    elif change == "missing_controls":
+        plan["argv"] = ["make", "elfs"]
+    elif change == "executed_without_argv":
+        job.update(status="passed")
+        del job["blocked_by"]
+    scope = dict(assets={}, targets=["rv32", "rv64"], jobs=jobs, shared_assets=[], context_files=[], reference_scope={}, reference_files=[])
+    frozen = review / "baseline"
+    frozen.mkdir()
+    inputs = dict(references={}, environment=digest({}), isa_plan=digest("plan"))
+    evidence["fingerprint"] = digest(dict(sources=evidence_fingerprint(frozen, scope), **inputs))
+    evidence_path.write_text(json.dumps(evidence))
+    receipt = {"evidence-before": digest(evidence), "baseline": {"references": inputs["references"]},
+               "environment": inputs["environment"], "isa_plan": inputs["isa_plan"]}
+    matrix.stage_manager = SimpleNamespace(get_data=lambda key, default: receipt)
+    if change == "scope_drift":
+        plan["argv"].append("TESTDIR=elsewhere")
+    elif change == "baseline_drift":
+        (frozen / "Makefile").write_text("changed")
+    (review / "scope.yaml").write_text(yaml.safe_dump(scope))
+    matrix.selection_only = True
+    passed, result = matrix.do_check()
+    if change in (None, "missing_attempt"):
+        assert passed, result
+        assert result["report"]["checks"] == {"source_files": 3, "selected_union": 3, "xlens": [32, 64]}
+        if change == "missing_attempt":
+            state_path = tmp_path / "state.yaml"
+            state = yaml.safe_load(state_path.read_text())
+            state["reference_model_evaluation"]["attempts"].pop(0)
+            state_path.write_text(yaml.safe_dump(state))
+            matrix.selection_only = False
+            passed, result = matrix.do_check()
+            assert not passed and result["diagnostic"]["error_code"] == "matrix_build_attempt"
+    else:
+        assert not passed and result["diagnostic"]["error_code"] == "matrix_review"
+        report = json.loads((tmp_path / "reports/test-assets.json").read_text())
+        assert {item["check"] for item in report["findings"]} == {"matrix_review"}
+    assert json.loads(evidence_path.read_bytes()) == evidence
 
 
 @pytest.mark.parametrize(("change", "code"), [("omit_attempt", "matrix_build_attempt"), ("borrow", "test_elf_match"),

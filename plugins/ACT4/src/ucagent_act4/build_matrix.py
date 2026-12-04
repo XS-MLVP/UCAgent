@@ -4,6 +4,9 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+import yaml
+
+from .checkers.act4_review_checker import digest, evidence_fingerprint
 from .xiangshan_bundle import safe_path
 
 
@@ -25,15 +28,36 @@ def assignments(tokens):
 def required_builds(workspace: Path, root: Path, review_dir: str, receipt: dict):
     """Verify frozen review evidence and resolve one reproducible selection per required target."""
     evidence = json.loads(safe_path(workspace, review_dir + "/evidence-before.json").read_bytes())
-    if sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest() != receipt.get("evidence-before"):
+    if digest(evidence) != receipt.get("evidence-before"):
         raise ValueError("Baseline evidence does not match the accepted review")
     builds = {}
+    planned_jobs = None
     for job in evidence["jobs"]:
         if job["purpose"] != "build" or job["optional"]:
             continue
         target = job["target"]
         record = evidence["validation_plan"]["targets"][target]
-        controls = assignments(job["argv"])
+        argv = job.get("argv")
+        if "argv" not in job and job["status"] == "blocked":
+            if planned_jobs is None:
+                try:
+                    scope = yaml.safe_load(safe_path(workspace, review_dir + "/scope.yaml").read_bytes())
+                except yaml.YAMLError as error:
+                    raise ValueError("Cannot read planned builds from the reviewed scope.yaml") from error
+                fingerprint = digest({"sources": evidence_fingerprint(safe_path(workspace, review_dir + "/baseline"), scope),
+                                      "references": receipt["baseline"]["references"], "environment": receipt["environment"],
+                                      "isa_plan": receipt["isa_plan"]})
+                if fingerprint != evidence["fingerprint"]:
+                    raise ValueError("Planned builds do not match the accepted baseline fingerprint; restore the reviewed scope and inputs")
+                planned_jobs = scope["jobs"]
+            matches = [plan for plan in planned_jobs if plan["id"] == job["id"]]
+            if (len(matches) != 1 or matches[0]["target"] != target or matches[0]["purpose"] != "build"
+                    or matches[0]["disposition"] != "run" or "optional_tool" in matches[0]):
+                raise ValueError(f"Blocked build {job['id']} for {target} needs one matching required build in the reviewed scope")
+            argv = matches[0].get("argv")
+        if not isinstance(argv, list) or not argv or not all(isinstance(token, str) for token in argv):
+            raise ValueError(f"Required build {job['id']} for {target} has no valid selection command ({job['status']})")
+        controls = assignments(argv)
         config = record.get("config")
         if not config or config not in controls.get("CONFIG_FILES", "").split():
             raise ValueError(f"Required build {target} must select its recorded native CONFIG_FILES")

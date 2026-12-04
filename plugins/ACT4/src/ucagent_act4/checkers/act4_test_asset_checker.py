@@ -2280,7 +2280,7 @@ class ACT4TestAssetChecker(Checker):
             if not sources or (missing and configs and all(configs[config]["checks"]["source_selection"] for config in required_configs)):
                 self._add(findings, "error", "matrix_source_union", "Required builds do not select every generated suite source", missing=missing)
             declared_widths = contract["supported_xlens"] or (state or {}).get("supported_xlens")
-            if isinstance(declared_widths, (set, list)) and all(type(width) is int for width in declared_widths) and not widths.issuperset(declared_widths):
+            if configs and isinstance(declared_widths, (set, list)) and all(type(width) is int for width in declared_widths) and not widths.issuperset(declared_widths):
                 self._add(findings, "error", "matrix_xlen_union", "Missing a required XLEN in the selected native configs", expected=sorted(declared_widths), observed=sorted(widths))
             report = {"mode": "selection" if self.selection_only else "build", "configs": configs,
                       "checks": {"source_files": len(sources), "selected_union": len(covered), "xlens": sorted(widths)}}

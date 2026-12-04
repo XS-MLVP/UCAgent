@@ -94,6 +94,8 @@ generation_scope 和实验清单检查，signature_progress_mode=warning。
 04、05、06 的 `test-assets.json` 分别在 reports 下的 `native-selection`、`act4_test_asset_check`、
 `contribution-test-assets` 目录。`configs` 按 config_file 分列。04 的 `smoke_source` 是建议优先运行的代表源码，
 不是模型通过记录；05 验收全部必验配置，06 另外要求 contribution_ready。阶段完成以正式 Complete 为准。
+若必验构建因基线前置任务未通过而未执行，04 仍按已验收 `scope.yaml` 中该任务的选择参数预检，不删减配置。
+计划命令不是执行证据；05/06 仍须提供该配置实际构建和参考模型运行的证据。
 
 还需注意：
 - 选定构建目录隔离了其他配置的历史产物，但 stem 匹配不证明同一目录内重复 stem 的
