@@ -70,6 +70,7 @@ def test_workflow_checker_names_are_plugin_short_names() -> None:
     }
     assert classes == {
         "ACT4ReviewChecker",
+        "ACT4GenerationReviewChecker",
         "ACT4GenerationRunChecker",
         "ACT4ReviewPackageChecker",
         "ACT4AIReviewChecker",

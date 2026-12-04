@@ -530,6 +530,7 @@ CI 不同的本地结果只能作为补充证据。完整贡献前复现见第 1
 只使用 suite 专属 `WORKDIR=work_itgen_{DUT}`。重跑时若当前 HEAD 提供 `clean-tests`，使用
 该入口；否则确认本版本 `make clean` 的作用范围后使用。新鲜副本可跳过清理并注明。
 不能调用猜测出来的 target，也不能扫描或清理其他 `work*`。
+把未跟踪的 ELF、签名和日志留在该目录供复核，不要将它们列入 `review.changes`。新增贡献源码应写入原生源码目录；修改或删除已跟踪文件仍须声明。
 
 生成的 `.S` 数量由 TestChunk 边界和 ACT4 自动分文件逻辑决定。每个文件必须有独立
 header/footer 和 signature 结构，不能人工拆分。

@@ -13,7 +13,7 @@ import yaml
 
 from .act4_environment_checker import ACT4EnvironmentChecker
 from .act4_asset_checklist_checker import source_state
-from ..generation_run import accepted_design, clone_source_snapshot, import_receipt, render_report_section, reviewed_generation, source_inventory
+from ..generation_run import accepted_design, clone_source_snapshot, import_receipt, render_report_section, reserve_build_workdir, reviewed_generation, source_inventory
 from ..finding_acceptance import finding_outcome
 from ..resources import clone_local, git_text, resolve_source
 from ..run_config import ASSET_TYPES, run_settings
@@ -179,6 +179,8 @@ class ACT4GenerationRunChecker(ACT4EnvironmentChecker):
                             safe_path(target, native).unlink(missing_ok=True)
                         records[name] = {"baseline": baseline_relative, "working": target_relative, "upstream_head": git_text(root, "rev-parse", "HEAD"),
                                          "baseline_state": source_state(baseline), "working_initial": source_state(target), "removed": removals.get(name, [])}
+                        if name == 'act4':
+                            reserve_build_workdir(target, settings, records[name]['working_initial'])
                     if sha256(selection_path) != selection_digest:
                         raise ValueError("selection.yaml changed during import; no source selection was published")
                     for name, record in records.items():

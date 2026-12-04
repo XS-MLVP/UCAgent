@@ -12,6 +12,7 @@ from .checkers.act4_final_report_checker import ACT4FinalReportChecker
 from .checkers.act4_switch_capability_checker import ACT4SwitchCapabilityChecker
 from .checkers.act4_test_asset_checker import ACT4TestAssetChecker
 from .checkers.act4_review_checker import ACT4ReviewChecker
+from .checkers.act4_generation_review_checker import ACT4GenerationReviewChecker
 from .checkers.act4_xiangshan_checker import ACT4XiangShanChecker
 from .checkers.act4_environment_checker import ACT4EnvironmentChecker
 from .workspace import validate_input_paths, validate_xiangshan_paths
@@ -47,6 +48,7 @@ def get_plugin() -> Plugin:
             ACT4SwitchCapabilityChecker,
             ACT4TestAssetChecker,
             ACT4ReviewChecker,
+            ACT4GenerationReviewChecker,
             ACT4XiangShanChecker,
             ACT4EnvironmentChecker,
             ACT4ResourceChecker,

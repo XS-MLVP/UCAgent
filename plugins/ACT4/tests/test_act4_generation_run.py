@@ -1,6 +1,7 @@
 """Prove ISA-first mixed-source generation, baseline integrity and integrated repair evidence."""
 
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -11,10 +12,10 @@ import pytest
 import yaml
 
 from ucagent_act4.checkers.act4_generation_run_checker import ACT4GenerationRunChecker
-from ucagent_act4.checkers.act4_asset_checklist_checker import ACT4AssetChecklistChecker
-from ucagent_act4.checkers.act4_review_checker import ACT4ReviewChecker
+from ucagent_act4.checkers.act4_asset_checklist_checker import ACT4AssetChecklistChecker, source_state
+from ucagent_act4.checkers.act4_generation_review_checker import ACT4GenerationReviewChecker
 from ucagent_act4.checkers import act4_generation_run_checker as generation_run
-from ucagent_act4.generation_run import clone_source_snapshot, import_receipt, replace_snapshot_file
+from ucagent_act4.generation_run import clone_source_snapshot, git_source_files, import_receipt, replace_snapshot_file, reserve_build_workdir
 from ucagent_act4.plugin import get_plugin
 from ucagent_act4.resources import git_text
 from ucagent.util.functions import chmode_ro_by_pattern, chmode_rw
@@ -63,7 +64,7 @@ class GenerationHarness(ReviewHarness):
 
     def checker(self, phase):
         """Construct the actual generation-integrated review gate."""
-        checker = ACT4ReviewChecker(phase, "H", "reports/intermediate/H/review", "reports/intermediate/H/review-results",
+        checker = ACT4GenerationReviewChecker(phase, "H", "reports/intermediate/H/review", "reports/intermediate/H/review-results",
             act4_root="act4-inputs", generation_root="riscv-arch-test", cfg={"act4_run": self.settings})
         return checker.set_workspace(str(self.root)).set_stage_manager(self.manager)
 
@@ -92,6 +93,101 @@ def test_import_waits_for_independent_plan_and_freezes_selection(tmp_path):
     selection = harness.inputs / "selection.yaml"
     selection.write_text(selection.read_text() + "\n")
     assert not harness.run_checker().do_check()[0]
+
+
+def test_native_workdir_is_checkout_local_and_tracked_changes_remain_visible(tmp_path):
+    """Keep ordinary sources and tracked build-root edits/deletions in every source gate."""
+    harness = GenerationHarness(tmp_path)
+    upstream = Path(harness.settings['upstream']['act4_root'])
+    tracked = ('work_itgen_H/edit.S', 'work_itgen_H/delete.S')
+    (upstream / 'work_itgen_H').mkdir()
+    for name in tracked:
+        (upstream / name).write_text('tracked\n')
+    git_text(upstream, 'add', '--', *tracked)
+    git_text(upstream, 'commit', '-m', 'Track inputs in build directory')
+    passed, result = harness.import_sources()
+    assert passed, result
+    working = harness.root / 'riscv-arch-test'
+    initial = source_state(working)['files']
+    (working / tracked[0]).write_text('changed\n')
+    (working / tracked[1]).unlink()
+    other = ('generators/new.S', 'work_itgen_H2/a.sig', 'sub/work_itgen_H/a.sig')
+    product = 'work_itgen_H/a.sig'
+    for name in (*other, product):
+        (working / name).parent.mkdir(parents=True, exist_ok=True)
+        (working / name).write_bytes(b'retained')
+    assert set(git_source_files(working)).issuperset((*other, *tracked))
+    assert product not in git_source_files(working)
+    current = source_state(working)['files']
+    assert {name for name in initial.keys() | current.keys() if initial.get(name) != current.get(name)} == {*other, *tracked}
+    for checkout in (upstream, harness.source):
+        assert '/work_itgen_H/' not in (checkout / '.git/info/exclude').read_text().splitlines()
+
+
+def test_reserved_untracked_import_is_rejected_before_publication(tmp_path):
+    """Never let the build-root rule silently discard an explicitly imported overlay."""
+    local = tmp_path / 'local'
+    local.mkdir()
+    (local / 'H.py').write_text('fixture\n')
+    harness = GenerationHarness(tmp_path, {'tests': {'source': 'local', 'path': str(local)}})
+    harness.selection['assets']['tests']['files'][0].update(path='work_itgen_H/H.py', local_path='H.py')
+    passed, result = harness.import_sources()
+    assert not passed and 'overlaps reserved build directory' in result['error']
+    assert not (harness.inputs / 'receipt.json').exists() and not (harness.root / 'riscv-arch-test').exists()
+
+
+@pytest.mark.parametrize('unsafe', ['symlink', 'hardlink', 'info'])
+def test_build_workdir_rule_never_writes_through_linked_metadata(tmp_path, unsafe):
+    """Reject aliased Git metadata and do not alter unrelated workflows or external files."""
+    working = tmp_path / 'checkout'
+    info = working / '.git/info'
+    info.mkdir(parents=True)
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    original = outside / 'exclude'
+    original.write_bytes(b'existing rule')
+    if unsafe == 'info':
+        info.rmdir()
+        info.symlink_to(outside, target_is_directory=True)
+    elif unsafe == 'symlink':
+        (info / 'exclude').symlink_to(original)
+    else:
+        os.link(original, info / 'exclude')
+    settings = {'suite': 'H', 'workflow': 'unprivileged-suite-generation'}
+    reserve_build_workdir(working, settings, {'files': {}})
+    settings['workflow'] = 'privileged-suite-generation'
+    with pytest.raises((OSError, ValueError)):
+        reserve_build_workdir(working, settings, {'files': {}})
+    assert original.read_bytes() == b'existing rule'
+
+
+def test_resume_removes_stale_build_products_only_from_review_candidate(tmp_path, monkeypatch):
+    """Reconcile a previously polluted candidate while retaining evidence and gating real edits."""
+    harness = GenerationHarness(tmp_path)
+    assert harness.import_sources()[0]
+    harness.audit()
+    assert harness.checker('audit').do_check(is_complete=True)[0]
+    working = harness.root / 'riscv-arch-test'
+    product = 'work_itgen_H/build/example.sig'
+    (working / product).parent.mkdir(parents=True)
+    (working / product).write_bytes(b'actual runtime output')
+    exclude = working / '.git/info/exclude'
+    exclude.write_bytes(b'# retained local rule')
+    with monkeypatch.context() as previous:
+        previous.setattr('ucagent_act4.generation_run.reserve_build_workdir', lambda *args: None)
+        passed, result = harness.checker('repair').do_check()
+        assert not passed and product in result['error']
+    candidate = harness.output / 'candidate'
+    assert (candidate / product).is_file()
+    (working / 'unapproved.S').write_text('undeclared\n')
+    passed, result = harness.checker('repair').do_check()
+    assert not passed and 'unapproved.S' in result['error'] and product not in result['error']
+    (working / 'unapproved.S').unlink()
+    (working / 'generators/H.py').write_text('"""Native H generator fixture."""\nVALUE = 2\n')
+    passed, result = harness.checker('repair').do_check()
+    assert passed and result['changed_paths'] == ['generators/H.py'], result
+    assert exclude.read_bytes() == b'# retained local rule\n/work_itgen_H/\n'
+    assert (working / product).read_bytes() == b'actual runtime output' and not (candidate / product).exists()
 
 
 def test_import_rejects_selection_changed_while_sources_are_cloned(tmp_path, monkeypatch):
@@ -146,6 +242,45 @@ def test_restart_with_protected_import(tmp_path):
         source.chmod(0o444)
         with pytest.raises(ValueError, match='baseline changed'):
             import_receipt(harness.root, harness.settings, harness.data.get)
+    finally:
+        chmode_rw(protected)
+
+
+@pytest.mark.parametrize('protect_before_audit', [False, True])
+def test_protected_reference_keeps_import_identity_across_restart(tmp_path, protect_before_audit):
+    """Freeze the same reference identity whether the read-only policy starts before or after audit."""
+    harness = GenerationHarness(tmp_path)
+    assert harness.import_sources()[0]
+    name = 'act4-inputs/README.md'
+    source = harness.root / name
+    mode = source.stat().st_mode & 0o777
+    external = harness.root / 'extra-reference.txt'
+    external.write_text('External context\n')
+    for reference in (name, external.name):
+        harness.scope['reference_files'].append(reference)
+        harness.scope['reference_scope'][reference] = {'reviewed_lines': [[1, len((harness.root / reference).read_text().splitlines())]], 'excluded_reason': ''}
+    harness.write('scope.yaml', harness.scope)
+    if not protect_before_audit:
+        passed, result = harness.checker('audit').do_check()
+        assert passed, result
+    protected = chmode_ro_by_pattern(str(harness.root), ['act4-inputs'])
+    try:
+        passed, result = harness.checker('audit').do_check()
+        assert passed, result
+        baseline = harness.output / 'baseline.json'
+        frozen = harness.output / 'references' / name
+        assert json.loads(baseline.read_bytes())['references'][name]['mode'] == mode
+        assert frozen.stat().st_mode & 0o777 == mode
+        assert source.stat().st_mode & 0o777 == 0o444 | (mode & 0o111)
+        before = baseline.read_bytes()
+        external.chmod(external.stat().st_mode ^ 0o100)
+        passed, result = harness.checker('repair').do_check()
+        assert not passed and result['error_code'] == 'act4_review_baseline'
+        external.chmod(external.stat().st_mode ^ 0o100)
+        frozen.write_text('Changed frozen reference\n')
+        passed, result = harness.checker('repair').do_check()
+        assert not passed and 'Frozen reference inputs changed' in result['error']
+        assert baseline.read_bytes() == before
     finally:
         chmode_rw(protected)
 

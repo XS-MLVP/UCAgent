@@ -1,10 +1,13 @@
 """Import selected asset sources and preserve immutable, reproducible generation baselines."""
 
+from contextlib import ExitStack
+import fcntl
 import hashlib
 import inspect
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -70,6 +73,45 @@ def git_source_files(root: Path) -> list[str]:
         else:
             result.append(name)
     return result
+
+
+def reserve_build_workdir(checkout: Path, settings: dict, initial: dict) -> None:
+    """Exclude only the privileged build's untracked products in its private Git checkout."""
+    if settings['workflow'] != 'privileged-suite-generation':
+        return
+    suite = settings['suite']
+    if not re.fullmatch(r'[A-Za-z0-9_]+', suite):
+        raise ValueError(f'Invalid suite for the native build directory: {suite!r}')
+    workdir = f'work_itgen_{suite}'
+    inputs = {name for name in initial['files'] if name.startswith(workdir + '/')}
+    if inputs:
+        tracked = subprocess.run(['git', '-C', str(checkout), 'ls-tree', '-rz', '--name-only', initial['head'], '--', workdir],
+                                 check=True, capture_output=True, text=True, timeout=30).stdout.split('\0')
+        collisions = inputs.difference(tracked)
+        if collisions:
+            raise ValueError(f'Imported source overlaps reserved build directory {workdir}: {sorted(collisions)[:5]}; select a native source path')
+    rule = f'/{workdir}/'.encode('ascii')
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as stack:
+        parent = None
+        for part in (checkout, '.git', 'info'):
+            if part == 'info':
+                try:
+                    os.mkdir(part, dir_fd=parent)
+                except FileExistsError:
+                    pass
+            parent = os.open(part, directory_flags, dir_fd=parent)
+            stack.callback(os.close, parent)
+        descriptor = os.open('exclude', os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644, dir_fd=parent)
+        stream = stack.enter_context(os.fdopen(descriptor, 'a+b'))
+        identity = os.fstat(descriptor)
+        if not stat.S_ISREG(identity.st_mode) or identity.st_nlink != 1:
+            raise ValueError('The generation checkout requires a private regular .git/info/exclude file')
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        stream.seek(0)
+        previous = stream.read()
+        if rule not in previous.splitlines():
+            stream.write((b'\n' if previous and not previous.endswith(b'\n') else b'') + rule + b'\n')
 
 
 def reviewed_generation(workspace: Path, settings: dict, get_value) -> dict:
@@ -187,4 +229,6 @@ def import_receipt(workspace: Path, settings: dict, get_value) -> dict:
         path = Path(name)
         if any(part.is_symlink() for part in [path, *path.parents]) or sha256(path) != facts["sha256"] or stat.S_IMODE(path.stat().st_mode) != facts["mode"]:
             raise ValueError(f"Original local asset changed after import: {name}")
+    working = safe_path(workspace, 'riscv-arch-test')
+    reserve_build_workdir(working, settings, data['repositories']['act4']['working_initial'])
     return data

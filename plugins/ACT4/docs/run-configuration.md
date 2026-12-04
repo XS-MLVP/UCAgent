@@ -22,6 +22,8 @@ act4-status /absolute/path/to/workspace
 不要编辑旧运行的证据来强行续跑。配置中选择分支只代表版本选择策略，实际提交由资源阶段固定并记录；
 若要跨运行复现同一版本，请把 `act4_ref`、`manual_ref` 改为记录的提交 SHA。
 
+恢复生成审查时，`act4-inputs/` 中同一文件无论作为资产还是参考资料，都按导入时记录的权限核对；运行时的只读保护不算源码变化。内容或可执行位不符仍会阻塞，不要用 `chmod` 或修改 `baseline.json` 来通过检查。
+
 ## 读取运行进度
 
 将工作区传给只读命令，例如 `act4-status output/act4-Zicfiss`。同一入口也可用 `python -m ucagent_act4.run_status <workspace>` 调用。

@@ -390,7 +390,7 @@ stage:
     reference_files: ["Guide_Doc/ACT4_Extension_Review_Guide.md", "Guide_Doc/ACT4_Asset_Authoring_Guide.md"]
     checker:
       - name: review_evidence
-        clss: ACT4ReviewChecker
+        clss: ACT4GenerationReviewChecker
         args: {phase: audit, suite: "{DUT}", review_dir: "{OUT}/intermediate/{DUT}/review", result_dir: "{OUT}/intermediate/{DUT}/review-results", act4_root: act4-inputs, generation_root: riscv-arch-test}
   - name: plan_missing_capabilities
     desc: 从规范确定范围，把缺失资产与免费验证能力转成实施任务
@@ -941,10 +941,10 @@ stage:
     reference_files: ["Guide_Doc/ACT4_Extension_Review_Guide.md", "Guide_Doc/ACT4_Asset_Authoring_Guide.md", "Guide_Doc/act4_template/native_asset_design_template.md"]
     checker:
       - name: review_candidate_changes
-        clss: ACT4ReviewChecker
+        clss: ACT4GenerationReviewChecker
         args: {phase: repair, suite: "{DUT}", review_dir: "{OUT}/intermediate/{DUT}/review", result_dir: "{OUT}/intermediate/{DUT}/review-results", act4_root: act4-inputs, generation_root: riscv-arch-test}
       - name: review_final_report
-        clss: ACT4ReviewChecker
+        clss: ACT4GenerationReviewChecker
         args: {phase: final, suite: "{DUT}", review_dir: "{OUT}/intermediate/{DUT}/review", result_dir: "{OUT}/intermediate/{DUT}/review-results", act4_root: act4-inputs, generation_root: riscv-arch-test}
   - name: verify_completed_capabilities
     desc: 验证已审查的资产和免费验证能力

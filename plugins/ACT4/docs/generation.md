@@ -72,7 +72,7 @@ act4-run plugins/ACT4/examples/generation.yaml
 | `riscv-arch-test/coverpoints/{priv,unpriv,norm,param}/` | 正式 coverage/init 和 normative mapping |
 | `asset_contract.yaml` 的 `extension_sources` 所列原生路径 | 正式 generator、模板等；允许已有、共享、子目录实现及独立新配置 |
 | `riscv-arch-test/tests/` | 场景型生成汇编位于 `priv/<Suite>/`。表驱动路线按目标生成到 `rv32i/`、`rv64i/` 或对应的 `rv32e/`、`rv64e/`。 |
-| `riscv-arch-test/work_itgen_<Suite>/` | 独立构建目录、ELF、签名和参考模型日志 |
+| `riscv-arch-test/work_itgen_<Suite>/` | 特权流程的独立构建目录。未跟踪的 ELF、签名和日志保留作证据，不进入源码审查或 PR；已受 Git 跟踪的文件仍参与审查。请勿将贡献源码放在此目录。 |
 
 ### 专家如何审核
 
