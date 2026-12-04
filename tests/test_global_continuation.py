@@ -208,7 +208,7 @@ def test_master_client_preserves_resume_message_and_operation_identity(monkeypat
     """Resume and later operation queries use existing CMD contracts with exact argument quoting."""
     import shlex
     from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
-    client = MasterTaskClient("http://unused", timeout=0)
+    client = MasterTaskClient("http://unused")
     calls = []
     def cmd(task_id, path, **kwargs):
         """Return asynchronous acceptance followed by the saved operation result."""
@@ -223,6 +223,7 @@ def test_master_client_preserves_resume_message_and_operation_identity(monkeypat
     assert client.operation("task-1", "op-1") == {"state": "running"}
     assert calls[-1][1] == "operations/op-1"
     assert client.command("task-1", "workflow_recovery")["operation_id"] == "op-1"
+    assert [row[1] for row in calls] == ["cmd", "operations/op-1", "cmd"]
 
 
 def test_closing_global_prevents_late_continuation_after_process_drain(runtime):

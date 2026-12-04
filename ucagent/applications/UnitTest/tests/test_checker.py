@@ -50,9 +50,13 @@ def test_checker_lifecycle_callbacks_are_isolated_per_instance():
     second.batch_task.on_init = lambda: calls.append("second")
 
     first.set_stage(SimpleNamespace(name="first-stage"))
+    assert calls == []
+    first.set_stage_manager(SimpleNamespace())
     assert calls == ["first"]
 
     second.set_stage(SimpleNamespace(name="second-stage"))
+    assert calls == ["first"]
+    second.set_stage_manager(SimpleNamespace())
     assert calls == ["first", "second"]
     assert first._cb_list is not second._cb_list
 
@@ -311,7 +315,7 @@ def test_coverage_checker_uses_temporary_workspace(tmp_path):
 
 
 def test_test_case_checkers_use_mocked_report_in_temporary_workspace(
-    tmp_path,
+    bind_batch_checker, tmp_path,
 ):
     _write_workspace_files(tmp_path)
     functions_doc = "unit_test/Demo_functions_and_checks.md"
@@ -342,6 +346,8 @@ def test_test_case_checkers_use_mocked_report_in_temporary_workspace(
         tests_dir,
         bug_doc,
     ).set_workspace(str(tmp_path))
+    template_checker.set_stage(SimpleNamespace(name="templates"))
+    bind_batch_checker(template_checker)
     template_checker.on_init()
     _set_report(template_checker, template_report)
     template_passed, template_message = template_checker.do_check()

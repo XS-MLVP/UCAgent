@@ -132,7 +132,14 @@ def resolve_workspace_path(workspace: str | Path, value: str, *, base: Path | No
         raise WaveformViewerProtocolError(f"file path cannot be resolved: {value}") from error
     if not target.is_relative_to(root):
         raise WaveformViewerProtocolError(f"file path escapes the workspace: {value}")
-    if must_exist and not target.is_file():
+    try:
+        # stat keeps resolution errors visible even when non-strict resolve/is_file suppress them.
+        file_stat = target.stat()
+    except FileNotFoundError:
+        file_stat = None
+    except OSError as error:
+        raise WaveformViewerProtocolError(f"file path cannot be resolved: {value}") from error
+    if must_exist and (file_stat is None or not stat.S_ISREG(file_stat.st_mode)):
         raise FileNotFoundError(f"File '{value}' is missing; regenerate the waveform/metadata or correct its source path.")
     return target
 

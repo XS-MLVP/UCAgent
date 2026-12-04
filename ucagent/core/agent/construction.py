@@ -115,6 +115,12 @@ def prepare_task(agent, options):
     )
     agent.cfg = prepared.cfg
     progress_file = agent.cfg.get_value('vmanager.progress_file', None)
+    state_dir = Path(agent.workspace) / ".ucagent"
+    obsolete = [state_dir / "multi_checkpoint.json", *state_dir.glob("batch_checkpoint_*.json")]
+    if any(path.exists() for path in obsolete):
+        raise ValueError("Task recovery requires unified workflow progress. Use the UCAgent version "
+                         "that created this workspace or start a new task workspace; "
+                         "separate recovery files are not imported or overwritten.")
     saved_info = {} if options.no_history else fc.load_ucagent_info(agent.workspace, file_name=progress_file)
     saved_workflow = saved_info.get("workflow") or saved_info.get("plugin_workflow")
     if saved_workflow and saved_workflow != prepared.plugin_workflow:
@@ -132,9 +138,6 @@ def prepare_task(agent, options):
     agent.meta = copy.deepcopy(saved_meta)
     if options.meta:
         agent.meta.update(copy.deepcopy(options.meta))
-        updated_info = copy.deepcopy(saved_info)
-        updated_info['meta'] = copy.deepcopy(agent.meta)
-        fc.save_ucagent_info(agent.workspace, updated_info, file_name=progress_file)
     agent.global_catalog = prepared.global_catalog
     from ucagent.core.multi_agent.super_agent.contracts import load_settings
     agent.multi_agent_settings = load_settings(agent.cfg, agent.workspace)
@@ -426,8 +429,12 @@ def assemble_backend(agent, options):
     agent.set_tool_block_log_count(agent.cfg.get_value('tool_block_log_count', 100))
     agent.set_tool_block_log_intervals(agent.cfg.get_value('tool_block_log_min_interval', 10), agent.cfg.get_value('tool_block_log_max_interval', 0))
     if getattr(agent, "multi_agent", None) is not None:
-        with agent.multi_agent.driver.ownership():
-            agent.stage_manager.init_stage()
-        agent.multi_agent.restore_checkpoint()
+        with agent.stage_manager.progress_update(), agent.multi_agent.driver.ownership():
+            agent.stage_manager.load_stages()
+            agent.multi_agent.restore_state()
+            # A paused task compares its saved files before checker initialization can write.
+            if agent.multi_agent.issue is None:
+                agent.stage_manager.init_current_stage()
+            agent.multi_agent.save_state()
     else:
         agent.stage_manager.init_stage()

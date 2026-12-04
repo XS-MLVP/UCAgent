@@ -192,7 +192,7 @@ The session retains all pending messages and the latest 20 terminal turns. The l
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` | New-workspace preparation log |
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/` | Execution receipts, historical state and registered log locations |
 | Execution history `accepted/` | Accepted receipt and artifact snapshot |
-| `<global_agent.root>/<task_id>/workspace/.ucagent/multi_checkpoint.json` | Super budget usage, granted additions, pending decisions and guidance |
+| `<global_agent.root>/<task_id>/workspace/.ucagent/ucagent_info.json` | Unified task progress: stages, batches, Super budgets, pending decisions and guidance (default filename) |
 | `<global_agent.root>/<task_id>/workspace/` | Business workspace retained across relaunches |
 
 Global business identity has no `attempt`. Worker attempts remain execution-budget counters. The framework assigns actual Sub IDs as `stage-NNN-<stage-name>-sub-NNN`; see the [Multi-Agent delegation contract](11_multi_agent.en.md) for numbering and plan-local dependency references. Events use `id/time/generation/cursor/gap`.
