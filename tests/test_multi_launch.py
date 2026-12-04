@@ -388,7 +388,8 @@ def test_real_reopen_default_reuses_accepted_task(process_fixture):
     assert reopened["task-000001"]["evidence_status"] == "accepted"
 
 
-def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(process_fixture):
+@pytest.mark.parametrize("repair_before_restart", [False, True])
+def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(process_fixture, repair_before_restart):
     """Stop and reopen Global/Super, then finish only the remaining stage in the same workspace."""
     import time
     workspace, plugin, config = process_fixture
@@ -413,10 +414,25 @@ def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(pr
         "--workflow", "multi-evidence:verify", "--plugin", str(plugin), "--config", str(config), "--exit-on-completion"]
     previous, timestamp, accepted_file = None, None, None
     for invocation in range(2):
+        if invocation == 1 and repair_before_restart:
+            (accepted_file.parent.parent / "operator-ready.txt").write_text("provided")
         log = workspace.parent / f"restart-{invocation}.log"
         with log.open("w") as output:
             process = subprocess.Popen(command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
             try:
+                if invocation == 1 and repair_before_restart:
+                    # Starting the original task now follows relaunch through recovery itself.
+                    assert process.wait(timeout=60) == 0, log.read_text()[-10000:]
+                    tasks = json.loads((workspace / ".ucagent/master_db/tasks.json").read_text())["tasks"]
+                    assert len(tasks) == 1
+                    resumed = tasks[previous["task_id"]]
+                    assert resumed["evidence_status"] == "accepted"
+                    assert resumed["workspace_id"] == previous["workspace_id"]
+                    assert resumed["workspace_dir"] == previous["workspace_dir"]
+                    assert resumed["client_id"] != previous["client_id"]
+                    assert accepted_file.stat().st_mtime_ns == timestamp
+                    assert (accepted_file.parent / "final.txt").read_text() == "evidence"
+                    continue
                 deadline = time.monotonic() + 60
                 while True:
                     assert process.poll() is None, log.read_text()[-10000:]

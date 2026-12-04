@@ -90,7 +90,7 @@ class MasterTaskClient:
             return response
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:
-            row = self.cmd(task_id, f"operations/{operation}")["data"]
+            row = self.operation(task_id, operation)
             if row["state"] in {"succeeded", "failed", "cancelled"}:
                 if row["state"] != "succeeded":
                     raise ValueError(f"Command {operation} {row['state']}: {row.get('error')}")
@@ -127,6 +127,14 @@ class MasterTaskClient:
     def recover(self, task_id, request):
         """Preserve recovery authority and structured request validation."""
         return self.command(task_id, "workflow_recover " + shlex.quote(json.dumps(request)))
+
+    def resume(self, task_id, message):
+        """Resume an idle workflow through the existing model-operation owner."""
+        return self.cmd(task_id, "cmd", body={"cmd": "loop " + shlex.quote(message)}, method="POST")
+
+    def operation(self, task_id, operation_id):
+        """Query a previously accepted CMD operation without submitting it again."""
+        return self.cmd(task_id, f"operations/{operation_id}")["data"]
 
     def artifact(self, task_id, client_id, path, max_bytes):
         """Read one digest-verified historical artifact through the shared API."""

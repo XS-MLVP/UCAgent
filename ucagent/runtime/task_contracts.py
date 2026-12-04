@@ -49,6 +49,14 @@ class TaskClient(Protocol):
         """Apply an explicitly authorized recovery action."""
         ...
 
+    def resume(self, task_id, message):
+        """Start the existing workflow loop after an ordinary pause."""
+        ...
+
+    def operation(self, task_id, operation_id):
+        """Read an already submitted command without repeating its side effects."""
+        ...
+
     def artifact(self, task_id, client_id, path, max_bytes):
         """Read a bounded accepted artifact version."""
         ...
