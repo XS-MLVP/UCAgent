@@ -1390,19 +1390,14 @@ class RoutesMixin:
                               recent: bool = False, limit: int = Query(default=200, ge=1, le=1000),
                               worker_id: Optional[str] = None,
                               worker_attempt: Optional[int] = Query(default=None, ge=0)):
-            """Read archived standard events for an exact task/client execution."""
+            """Explain the live-only event contract without interpreting old output archives."""
             from ucagent.core.multi_agent.global_agent.session_contracts import ID_PATTERN
             if not re.fullmatch(ID_PATTERN, task_id) or not re.fullmatch(ID_PATTERN, client_id) or after < 0:
                 raise HTTPException(400, "Invalid task/client/cursor")
             if view not in {"combined", "activity", "system", "raw"}:
                 raise HTTPException(400, "Invalid event view")
-            from ucagent.runtime.events import read_event_archive
-            path = pathlib.Path(self._db_dir) / "task_history" / task_id / client_id / "events.jsonl"
-            try:
-                return read_event_archive(path, view=view, after=None if recent else after, limit=limit,
-                                          worker_id=worker_id, worker_attempt=worker_attempt)
-            except (OSError, ValueError) as error:
-                raise HTTPException(500, f"Cannot read task event archive: {error}") from error
+            return {"available": False, "data": [], "cursor": after, "has_more": False,
+                    "message": "Execution events are live-only. Open the task text logs if logging was enabled."}
 
         @app.get("/api/task/{task_id}/artifact", dependencies=[Depends(_check_password)])
         def accepted_artifact(task_id: str, client_id: str, path: str, max_bytes: int = 65536):
@@ -1492,18 +1487,54 @@ class RoutesMixin:
             return {"status": "ok", "command": public["resolved_command"], "env": public["env"]}
 
         @app.get("/api/task/{task_id}/logs", summary="Managed task logs", dependencies=[Depends(_check_password)])
-        def get_task_logs(task_id: str):
+        def get_task_logs(task_id: str, client_id: Optional[str] = None, channel: Optional[str] = None,
+                          worker_id: str = "", worker_attempt: int = Query(default=1, ge=1),
+                          backup: int = Query(default=0, ge=0, le=5), download: bool = False):
+            """Read or download a registered actor's text log, never an arbitrary caller path."""
+            from ucagent.core.multi_agent.global_agent.session_contracts import ID_PATTERN
+            from ucagent.util.log_files import read_text_log, sub_log_path
+            if not re.fullmatch(ID_PATTERN, task_id) or (client_id and not re.fullmatch(ID_PATTERN, client_id)):
+                raise HTTPException(400, "Invalid task/client identity")
+            task = self._tasks.get(task_id)
+            if client_id and (task is None or task["client_id"] != client_id):
+                path = pathlib.Path(self._db_dir) / "task_history" / task_id / client_id / "task.json"
+                if not path.is_file():
+                    raise HTTPException(404, "Execution history not found")
+                task = json.loads(path.read_text())
+            if task is None:
+                raise HTTPException(404, "Task not found")
+            if not client_id or client_id == self._tasks.get(task_id, {}).get("client_id"):
+                self._drain_finished_task_runtime(task)
+            if channel is None:
+                logs = _task_logs_for_display(task)
+                return {"status": "ok", **logs}
+            if channel not in {"system", "messages", "preparation"}:
+                raise HTTPException(400, "Log channel must be system, messages or preparation")
+            files = task.get("output_logs", {})
+            if channel == "preparation":
+                if worker_id:
+                    raise HTTPException(400, "Preparation belongs to the Super execution, not a Sub")
+                if backup:
+                    raise HTTPException(400, "Preparation logs have no rotation backups")
+                if not task.get("preparation_log_path"):
+                    return {"available": False, "reason": "missing",
+                            "message": "This execution has no workspace preparation log."}
+                files = {"preparation": task["preparation_log_path"]}
+            if not files:
+                return {"available": False, "reason": "disabled",
+                        "message": "Logging was not enabled for this execution; no Agent system/message history is saved."}
             try:
-                task = self._get_task(task_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            self._drain_finished_task_runtime(task)
-            logs = _task_logs_for_display(task)
-            return {
-                "status": "ok",
-                "stdout": logs["stdout"],
-                "stderr": logs["stderr"],
-            }
+                path = pathlib.Path(files[channel])
+                if worker_id:
+                    path = sub_log_path(path, worker_id, worker_attempt)
+                result = read_text_log(path, backup=backup, download=download)
+                if isinstance(result, pathlib.Path):
+                    from fastapi.responses import FileResponse
+                    return FileResponse(result, media_type="text/plain", filename=result.name)
+                return result
+            except (ValueError, OSError) as error:
+                raise HTTPException(400 if isinstance(error, ValueError) else 500,
+                                    f"Cannot read execution log: {error}") from error
 
         @app.post("/api/task/{task_id}/stop", summary="Stop managed task", dependencies=[Depends(_check_password)])
         def stop_task(task_id: str, body: Dict[str, Any] = Body(default_factory=dict)):

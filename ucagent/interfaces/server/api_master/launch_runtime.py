@@ -39,8 +39,12 @@ class LaunchRuntimeMixin:
     """Process and cluster launch runtimes, availability checks, and log collection."""
 
     def _start_task_process(self, task: Dict[str, Any], env: Dict[str, str]) -> subprocess.Popen:
-        stdout_log = open(task["stdout_log_path"], "a", encoding="utf-8", buffering=1)
-        stderr_log = open(task["stderr_log_path"], "a", encoding="utf-8", buffering=1)
+        if task.get("role") == "super":
+            from ucagent.util.log_files import DiagnosticTail
+            stdout_log, stderr_log = DiagnosticTail(), DiagnosticTail()
+        else:
+            stdout_log = open(task["stdout_log_path"], "a", encoding="utf-8", buffering=1)
+            stderr_log = open(task["stderr_log_path"], "a", encoding="utf-8", buffering=1)
         proc = subprocess.Popen(
             task["resolved_command"],
             cwd=task["workspace_dir"],

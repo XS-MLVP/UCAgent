@@ -184,7 +184,7 @@ class GlobalApp(SessionApp):
             active = sum(a["status"] not in {"succeeded", "failed", "cancelled"} for a in state["agents"])
             waiting = [a for a in state["agents"] if a["status"] == "waiting_input"]
             self.status_panel.update(Text(f"Global | {active - len(waiting)} running · {len(waiting)} need attention | {pending} queued messages | /help"))
-            notice = "Earlier messages are available in the session archive." if page.get("gap") else ""
+            notice = "Earlier output is no longer in memory; saved text logs are available only when logging was enabled." if page.get("gap") else ""
             if waiting:
                 selected = waiting[0]
                 notice = f"⏸ {selected.get('dut_name', '')} · {reason_label(selected.get('recovery', {}).get('issue'))}   /open {selected['task_id']} for details and recovery"

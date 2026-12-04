@@ -220,8 +220,8 @@ launch:
     - "OPENAI_API_KEY"
     - "OPENAI_API_BASE"
     - "ENABLE_LLM_SUGGESTION": false
-    - "NEED_REF_MODEL": true
-    - "IGNORE_MOCK_COMPONENT": false
+    - "NEED_REF_MODEL": false
+    - "IGNORE_MOCK_COMPONENT": true
     - "ENABLE_LLM_FAIL_SUGGESTION": "$ENABLE_LLM_SUGGESTION"
     - "FAIL_SUGGESTION_MODEL": "$OPENAI_MODEL"
     - "FAIL_SUGGESTION_API_BASE": "$OPENAI_API_BASE"
@@ -521,7 +521,7 @@ global_agent:
     standard:
       backend: null  # Super inherits the resolved Global backend
       max_subagents: 5
-      max_attempts: 2
+      max_attempts: 5
       preparation_timeout: 900
       no_embed_tools: false
       resources: []
@@ -577,10 +577,10 @@ multi_agent:
     worker_model_rounds: 0
     worker_tool_calls: 0
     worker_timeout_seconds: 0
-    task_max_attempts: 2
+    task_max_attempts: 5
     # Consecutive errors still open a recoverable circuit.
     tool_error_streak: 8
-    backend_error_streak: 3
+    backend_error_streak: 5
     checker_repeat_failures: 8
   roles:
     worker:

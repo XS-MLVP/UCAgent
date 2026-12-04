@@ -134,3 +134,37 @@ def test_cli_writes_exception_to_web_console_capture_arg():
         assert "--extra-skill-path cannot be used with --no-use-skill" in output
     finally:
         os.unlink(capture.name)
+
+
+def test_web_console_temporary_capture_is_bounded(tmp_path):
+    """A noisy PTY retains the latest diagnostic bytes and still drains to process exit."""
+    path = tmp_path / "capture.log"
+    server = WebTerminalServer(
+        shlex.join([sys.executable, "-c", "print('x' * 200000); print('FINAL DIAGNOSTIC')"]),
+        host="127.0.0.1", port=0, process_output_capture_path=str(path),
+        process_output_capture_limit=4096,
+    )
+    server.start_blocking()
+    assert _get_web_console_exit_code(server) == 0
+    assert path.stat().st_size <= 4096
+    assert path.read_bytes().endswith(b"FINAL DIAGNOSTIC\r\n")
+
+
+def test_web_console_default_capture_is_removed_after_exit(monkeypatch):
+    """Managed multi's empty capture path selects a bounded temporary file, then unlinks it."""
+    paths = []
+    class Server:
+        """Observe capture ownership without launching a second console."""
+        _process_exit_code = 0
+        def __init__(self, command, **kwargs):
+            """Require the default bounded capture and preserve its path for cleanup assertions."""
+            assert kwargs["process_output_capture_limit"] == 1024 * 1024
+            paths.append(kwargs["process_output_capture_path"])
+        def start_blocking(self):
+            """Simulate normal completion with a diagnostic suffix."""
+            with open(paths[-1], "wb") as stream:
+                stream.write(b"normal completion")
+    monkeypatch.setattr(api_terminal, "WebTerminalServer", Server)
+    api_terminal._serve_web_console(["--web-console=localhost:8443"], application=None,
+                                    spec="localhost:8443", capture_path="")
+    assert paths and all(not os.path.exists(path) for path in paths)

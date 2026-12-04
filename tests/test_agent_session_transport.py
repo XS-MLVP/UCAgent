@@ -18,7 +18,7 @@ def view(tmp_path):
     host.agent.cfg.set_value("cmd_api", {"xpra": {}})
     host.agent.cfg.set_value("backend", {"key_name": "blank"})
     host.agent.cfg.set_value("agent_run", {"task_id": "task-000001", "client_id": "client-1"})
-    host.events.archive(tmp_path / "events.jsonl", task_id="task-000001", client_id="client-1")
+    host.events.identity = {"task_id": "task-000001", "client_id": "client-1"}
     host.start()
     host.startup.release()
     server = ControlApiServer(host.controller, host_control=host, operations=host.operations,
@@ -63,19 +63,6 @@ def test_worker_metadata_and_cursor_preserved(view):
     assert not client.get("/api/events", params={"after": page["cursor"], "generation": page["generation"]}).json()["data"]
 
 
-def test_event_budget_and_archive_use_the_same_ids(tmp_path):
-    """Retention gaps do not discard durable records or invent a second cursor format."""
-    events = EventBuffer(max_records=2)
-    path = tmp_path / "events.jsonl"
-    events.archive(path, task_id="task-000001")
-    for index in range(5):
-        events.append(str(index))
-    page = events.read("activity", after=0)
-    saved = [json.loads(line) for line in path.read_text().splitlines()]
-    assert page["gap"] and len(page["data"]) == 2 and len(saved) == 5
-    assert [row["id"] for row in page["data"]] == [row["id"] for row in saved[-2:]]
-    restarted = EventBuffer()
-    assert restarted.read("activity", generation=events.generation)["reset"]
 
 
 def test_inbox_restore_does_not_replay_uncertain_model_turns(tmp_path):

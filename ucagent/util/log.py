@@ -8,7 +8,8 @@ import sys
 from typing import Callable, Optional
 from datetime import datetime
 from contextvars import ContextVar
-from ucagent.util.output import output_source
+from ucagent.util.output import output_source, defer_file_log
+from ucagent.util.log_files import AgentFileHandler
 
 RESET = "\033[0m"
 GREEN = "\033[32m"
@@ -99,20 +100,22 @@ def is_silent() -> bool:
 
 
 def init_log_logger(name: str = "ucagent-log", level: int = logging.DEBUG,
-                log_file:str="log/ucagent-log.log"):
+                log_file:str="log/ucagent-log.log", *, split_agents=False):
     """Initializes the logger with the given name and level."""
     global __log_logger__
     __log_logger__ = logging.getLogger(name)
     __log_logger__.setLevel(level)
-    __log_logger__.handlers.clear()
+    for handler in list(__log_logger__.handlers):
+        __log_logger__.removeHandler(handler)
+        handler.close()
     # This logger owns a dedicated file handler. Propagating the same record to
     # Textual's root handler duplicates it in the TUI with a source-location tag.
     __log_logger__.propagate = False
     log_path = os.path.dirname(log_file)
     if log_path and not os.path.exists(log_path):
         os.makedirs(log_path)
-    fh = logging.FileHandler(log_file, mode='a')
     fm = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+    fh = AgentFileHandler(log_file, formatter=fm) if split_agents else logging.FileHandler(log_file, mode='a')
     fh.setLevel(level)
     fh.setFormatter(fm)
     __log_logger__.addHandler(fh)
@@ -132,19 +135,20 @@ class MessageFileHandler(logging.handlers.RotatingFileHandler):
 
 
 def init_msg_logger(name: str = "ucagent-msg", level: int = logging.INFO,
-                log_file:str="log/ucagent-msg.log"):
+                log_file:str="log/ucagent-msg.log", *, split_agents=False):
     """Initializes the message logger with the given name and level."""
     global __msg_logger__
     __msg_logger__ = logging.getLogger(name)
     __msg_logger__.setLevel(level)
-    __msg_logger__.handlers.clear()
+    for handler in list(__msg_logger__.handlers):
+        __msg_logger__.removeHandler(handler)
+        handler.close()
     __msg_logger__.propagate = False
     log_path = os.path.dirname(log_file)
     if log_path and not os.path.exists(log_path):
         os.makedirs(log_path)
-    fh = MessageFileHandler(
-        log_file, maxBytes=10 * 1024 * 1024, backupCount
-        =5)
+    fh = AgentFileHandler(log_file) if split_agents else MessageFileHandler(
+        log_file, maxBytes=10 * 1024 * 1024, backupCount=5)
     fh.setLevel(level)
     __msg_logger__.addHandler(fh)
 
@@ -158,6 +162,7 @@ def msg_msg(msg: str, end: str = "\n"):
         logger.info(msg, extra={"end": end})
 
 
+@defer_file_log()
 def message(msg: str, end: str = "\n"):
     """Prints a message."""
     if is_silent():
@@ -186,6 +191,7 @@ def log_msg(msg: str, level = logging.INFO, end: str = "\n"):
 
 
 @output_source(kind="log", level="DEBUG")
+@defer_file_log()
 def debug(msg: str):
     """Prints a debug message."""
     if is_silent():
@@ -196,6 +202,7 @@ def debug(msg: str):
     log_msg(msg, logging.DEBUG)
 
 
+@defer_file_log()
 def echo(msg: str):
     """Prints a message without any formatting."""
     if is_silent():
@@ -205,6 +212,7 @@ def echo(msg: str):
     log_msg(msg, logging.INFO)
 
 
+@defer_file_log()
 def echo_g(msg: str):
     """Prints an info message green."""
     if is_silent():
@@ -216,6 +224,7 @@ def echo_g(msg: str):
 
 
 @output_source(kind="log", level="ERROR")
+@defer_file_log()
 def echo_r(msg: str):
     """Prints an error message red."""
     rendered = f"{RED}%s{RESET}" % msg
@@ -225,6 +234,7 @@ def echo_r(msg: str):
 
 
 @output_source(kind="log", level="WARNING")
+@defer_file_log()
 def echo_y(msg: str):
     """Prints a warning message yellow."""
     if is_silent():
@@ -236,6 +246,7 @@ def echo_y(msg: str):
 
 
 @output_source(kind="log", level="INFO")
+@defer_file_log()
 def info(msg: str):
     """Prints an info message."""
     if is_silent():
@@ -247,6 +258,7 @@ def info(msg: str):
 
 
 @output_source(kind="log", level="WARNING")
+@defer_file_log()
 def warning(msg: str):
     """Prints a warning message."""
     if is_silent():
@@ -258,6 +270,7 @@ def warning(msg: str):
 
 
 @output_source(kind="log", level="ERROR")
+@defer_file_log()
 def error(msg: str):
     """Prints an error message."""
     rendered = f"{RED}[{get_log_time_str()} ERROR] %s{RESET}" % msg
@@ -288,3 +301,33 @@ def str_return(msg: str):
 def str_data(msg: str, key="DATA"):
     """Inserts a string into a return message format."""
     return f"[{key}]\n{msg}"
+
+
+def multi_log_settings():
+    """Expose only resolved text-file locations for trusted child launch construction."""
+    files = {}
+    for channel, logger in (("system", get_log_logger()), ("messages", get_msg_logger())):
+        if logger is not None:
+            for handler in logger.handlers:
+                if isinstance(handler, AgentFileHandler):
+                    files[channel] = handler.baseFilename
+    return files if len(files) == 2 else {}
+
+
+def close_worker_logs(worker_id, attempt):
+    """Release actor-owned file descriptors after worker execution drains."""
+    for logger in (get_log_logger(), get_msg_logger()):
+        if logger is not None:
+            for handler in logger.handlers:
+                if isinstance(handler, AgentFileHandler):
+                    handler.close_worker(worker_id, attempt)
+
+
+def write_event_log(text, *, view, level=None):
+    """Supplement producer logging with explicit events and unowned console output."""
+    if not multi_log_settings():
+        return
+    if view == "activity":
+        msg_msg(text, end="")
+    elif view == "system":
+        log_msg(text, getattr(logging, level or "INFO"), end="")

@@ -251,7 +251,7 @@ def test_notifications_wait_for_acceptance_and_deduplicate_valid_json(runtime):
         def tick(self):
             """Leave delivery queued for inspection."""
     runtime.inbox = Notices()
-    runtime.host = SimpleNamespace(exit_on_completion=False)
+    runtime.host = SimpleNamespace(log_settings={}, exit_on_completion=False)
     first = start(runtime)
     row = runtime.client.rows[first["task_id"]]
     row.update(process_status="stopped", evidence_status="reported")
@@ -339,7 +339,7 @@ def test_global_exit_waits_for_terminal_notification(runtime, process_status, ev
     row = runtime.client.rows[first["task_id"]]
     row.update(process_status=process_status, evidence_status=evidence_status)
     notices, shutdowns = [], []
-    runtime.host = SimpleNamespace(exit_on_completion=True, operations=SimpleNamespace(_model_id=None),
+    runtime.host = SimpleNamespace(log_settings={}, exit_on_completion=True, operations=SimpleNamespace(_model_id=None),
                                    request_shutdown=lambda *args, **kwargs: shutdowns.append((args, kwargs)))
     runtime.inbox = SimpleNamespace(
         items=[{"state": "delivered"}], pending=lambda: bool(notices), failed=lambda: False,
@@ -392,7 +392,7 @@ def test_deleted_task_notifies_once_and_other_tasks_continue(runtime, monkeypatc
     host = SimpleNamespace(events=EventBuffer(), _wake=SimpleNamespace(set=lambda: None))
     inbox = GlobalInbox(host, runtime.root)
     runtime.inbox = SimpleNamespace(submit=inbox.submit, tick=lambda: None)
-    runtime.host = SimpleNamespace(exit_on_completion=False)
+    runtime.host = SimpleNamespace(log_settings={}, exit_on_completion=False)
     del runtime.client.rows[first["task_id"]]
     runtime.client.rows[second["task_id"]].update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
     queries = []
@@ -452,7 +452,7 @@ def test_full_inbox_defers_notifications_without_stopping_delivery(runtime):
         raise InboxFull("pending turns must drain")
     runtime.inbox = SimpleNamespace(submit=full, tick=lambda: drained.append(True), items=[{}],
                                     pending=lambda: False, failed=lambda: False)
-    runtime.host = SimpleNamespace(exit_on_completion=True, operations=SimpleNamespace(_model_id=None),
+    runtime.host = SimpleNamespace(log_settings={}, exit_on_completion=True, operations=SimpleNamespace(_model_id=None),
                                    request_shutdown=lambda *args, **kwargs: pytest.fail("must keep processing"))
     runtime.tick()
     assert drained == [True] and not runtime.notifications
@@ -461,3 +461,20 @@ def test_full_inbox_defers_notifications_without_stopping_delivery(runtime):
     runtime.host.exit_on_completion = False
     runtime.tick()
     assert len(notices) == 1 and len(runtime.notifications) == 1
+
+
+def test_preparation_failure_notification_includes_phase_and_log_location(runtime):
+    """Global receives actionable preparation facts even when no Super process started."""
+    notices = []
+    runtime.host = SimpleNamespace(log_settings={}, exit_on_completion=False)
+    runtime.inbox = SimpleNamespace(tick=lambda: None, submit=lambda text, **kwargs: notices.append(text))
+    task = start(runtime)
+    runtime.client.rows[task["task_id"]].update(process_status="failed", evidence_status="missing",
+        task_outcome="failed", preparation_progress="Validating simulator interface",
+        preparation_failure={"phase": "Validating simulator interface", "exit_code": 7,
+                             "log_path": "/execution/preparation.log", "next_action": "Inspect preparation log"})
+    runtime.tick()
+    payload = json.loads(notices[0].split("\n", 1)[1])
+    assert payload["preparation_failure"]["exit_code"] == 7
+    assert payload["preparation_failure"]["log_path"] == "/execution/preparation.log"
+    assert payload["preparation_progress"] == "Validating simulator interface"

@@ -6,6 +6,7 @@ import signal
 import subprocess
 import threading
 import time
+import traceback
 
 from ucagent.core.plugins import load_plugin, resolve_plugin_workflow
 from ucagent.core.workspace.preparation import WorkspacePreparation, PreparationOptions, preparation_manifest
@@ -29,7 +30,7 @@ class PreparationJob:
     """Own one workflow preparation attempt and all of its subprocesses."""
 
     def __init__(self, workflow, source, workspace, dut_name, options, *, timeout=900,
-                 progress=None, inputs=(), cache=None, managed=False, excluded_paths=(), source_manifest=None):
+                 progress=None, inputs=(), cache=None, managed=False, excluded_paths=(), source_manifest=None, log_path=None):
         """Build an unstarted job; callbacks must honor the supplied cancellation check."""
         if not isinstance(dut_name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$-]*", dut_name):
             raise ValueError("dut_name must be a module name, not a path")
@@ -41,10 +42,13 @@ class PreparationJob:
         self.timeout = timeout
         self.deadline = None
         self.inputs = inputs
-        self.log_path = Path(workspace).parent / "preparation.log"
+        self.log_path = Path(log_path) if log_path else Path(workspace).parent / "preparation.log"
+        self.exit_code = None
+        self.phase = "Preparing workflow workspace"
+        self._progress = progress or (lambda message: None)
         schema = getattr(workflow, "preparation_schema", None) or PreparationOptions
         self.context = WorkspacePreparation(Path(source).resolve(), Path(workspace).resolve(), dut_name,
-            schema.model_validate(options), progress or (lambda message: None), self.check, self.run_command, Path(cache).resolve() if cache else None)
+            schema.model_validate(options), self.progress, self.check, self.run_command, Path(cache).resolve() if cache else None)
         self.context.source_manifest = source_manifest
         self.context.excluded_paths = tuple(Path(path).resolve() for path in excluded_paths)
         self.thread = threading.Thread(target=self.execute, name="ucagent-prepare", daemon=True)
@@ -56,9 +60,22 @@ class PreparationJob:
         if self.deadline is not None and time.monotonic() >= self.deadline:
             raise TimeoutError(f"Workspace preparation exceeded {self.timeout}s; inspect preparation.log and retry after correcting the environment.")
 
+    def progress(self, message):
+        """Keep operator diagnostics and task progress aligned, even for hooks without commands."""
+        self.phase = str(message)[:500]
+        self._write_log(f"\n[{self.phase}]\n")
+        self._progress(self.phase)
+
+    def _write_log(self, message):
+        """Append framework diagnostics to the same per-attempt preparation log."""
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.log_path.open("a", encoding="utf-8") as log:
+            log.write(message)
+
     def run_command(self, argv, *, cwd=None):
         """Run argv without a shell; terminate and reap its process group on cancellation."""
         self.check()
+        self.exit_code = None
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         with self.log_path.open("ab") as log:
             process = subprocess.Popen([str(arg) for arg in argv], cwd=cwd or self.context.workspace,
@@ -68,6 +85,7 @@ class PreparationJob:
                     self.cancelled.wait(.1)
                     self.check()
                 self.check()
+                self.exit_code = process.returncode
                 if process.returncode:
                     raise RuntimeError(f"Workspace preparation command failed (exit {process.returncode}); inspect {self.log_path} and repair the task environment before retrying.")
             finally:
@@ -131,5 +149,6 @@ class PreparationJob:
             ctx.progress("Workspace ready")
         except Exception as error:
             self.error = error
+            self._write_log("\n" + traceback.format_exc())
         finally:
             self.done.set()

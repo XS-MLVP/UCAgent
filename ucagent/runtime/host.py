@@ -57,7 +57,14 @@ class RuntimeHost:
         self._steps = set()
         self._controls = set()
         self._seen_operations = set()
-        self.events = EventBuffer()
+        from ucagent.util.log import multi_log_settings
+        from uuid import uuid4
+        from ucagent.util.config import Config
+        multi = agent.cfg.get_value("runtime_options", Config({})).get_value("agent_mode", "single") == "multi"
+        self.log_settings = multi_log_settings() if multi else {}
+        if self.log_settings:
+            self.log_settings["run_id"] = uuid4().hex
+        self.events = EventBuffer(log_output=multi)
         self.output = OutputBuffer(events=self.events)
         self.messages = OutputBuffer()
         self.startup = StartupCommands(self)
@@ -145,9 +152,13 @@ class RuntimeHost:
             sink = self._previous_message_handler or message
             recorded = OUTPUT_RECORDED.set(True)
             owner = OUTPUT_OWNER.set(self.output)
+            from ucagent.util.log import MESSAGE_LOG_DEFERRED
+            deferred = MESSAGE_LOG_DEFERRED.set(True) if self.events.log_output else None
             try:
                 sink(text, end=end)
             finally:
+                if deferred is not None:
+                    MESSAGE_LOG_DEFERRED.reset(deferred)
                 OUTPUT_OWNER.reset(owner)
                 OUTPUT_RECORDED.reset(recorded)
 

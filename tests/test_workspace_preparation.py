@@ -368,3 +368,17 @@ def test_manifest_checks_cancellation_even_for_empty_inputs(tmp_path):
         raise PreparationCancelled("stop scanning")
     with pytest.raises(PreparationCancelled, match="stop scanning"):
         preparation_manifest(tmp_path, check=cancel)
+
+
+def test_preparation_hook_error_has_log_without_subprocess(tmp_path):
+    """An early Python failure has operator diagnostics even before any exporter runs."""
+    def prepare(ctx):
+        ctx.progress("Checking source files")
+        raise ValueError("Missing DUT specification")
+    job = PreparationJob(SimpleNamespace(prepare_workspace=prepare), raw_dut(tmp_path / "source"),
+                         tmp_path / "run/workspace", "Adder", {})
+    job.execute()
+    assert job.done.is_set() and isinstance(job.error, ValueError)
+    assert job.phase == "Checking source files" and job.exit_code is None
+    assert "Checking source files" in job.log_path.read_text()
+    assert "Missing DUT specification" in job.log_path.read_text()

@@ -32,6 +32,8 @@ class GlobalInbox:
                             error="Controller exited during delivery; inspect task facts before continuing")
         self.lock = threading.RLock()
         self.active = None
+        self._reply = {}
+        self.events.on_activity = self.record_reply
         self.current_ids = {item["id"] for item in self.items if item["state"] == "queued"}
         self._failed = False
         self.sequence_path = self.path.with_name("inbox_sequence.json")
@@ -51,7 +53,8 @@ class GlobalInbox:
         archived = terminal[:-self.RETAINED_TURNS]
         for item in archived:
             root = self.path.parent / "inbox_history"
-            atomic_json(root / "messages" / (item["id"] + ".json"), item)
+            receipt = {key: item[key] for key in ("id", "event_id", "request_id", "state")}
+            atomic_json(root / "messages" / (item["id"] + ".json"), receipt)
             if item["event_id"] is not None:
                 key = hashlib.sha256(item["event_id"].encode()).hexdigest()
                 atomic_json(root / "events" / (key + ".json"), {"id": item["id"]})
@@ -59,6 +62,21 @@ class GlobalInbox:
         remaining = [item for item in self.items if item["id"] not in removed]
         atomic_json(self.path, remaining)
         self.items = remaining
+
+    def record_reply(self, row):
+        """Keep only this turn's last assistant message, joining stream fragments within a fixed budget."""
+        from ucagent.core.multi_agent.global_agent.service import CURRENT_REQUEST
+        request_id = CURRENT_REQUEST.get()
+        if (request_id is None or row.get("worker_id") or row.get("message_role") != "assistant"
+                or row.get("kind") != "message"):
+            return
+        message_id = row.get("message_id")
+        if self._reply.get("request_id") != request_id or self._reply.get("message_id") != message_id:
+            self._reply = {"request_id": request_id, "message_id": message_id, "text": "", "truncated": False}
+        body = row.get("content", row["text"])
+        joined = self._reply["text"] + body
+        self._reply["text"] = joined[:2000]
+        self._reply["truncated"] |= len(joined) > 2000 or row.get("truncated", False)
 
     def submit(self, text, *, request_id=None, event_id=None):
         """Append one durable request or return its existing notification delivery."""
@@ -96,6 +114,10 @@ class GlobalInbox:
                 if row["state"] not in TERMINAL_STATES: return
                 self.active["state"] = "delivered" if row["state"] == "succeeded" else "failed"
                 self.active["error"] = row.get("error")
+                if self._reply.get("request_id") == self.active["request_id"]:
+                    self.active["assistant_reply"] = self._reply["text"]
+                    self.active["reply_truncated"] = self._reply["truncated"]
+                    self._reply = {}
                 if self.active["state"] == "failed" and self.active["event_id"] is not None and self.active["deliveries"] < 2:
                     self.active["state"] = "queued"
                 # Bound automatic result redelivery; user-turn cancellation is final.
@@ -114,8 +136,8 @@ class GlobalInbox:
                 try:
                     previous = [{"request_id": row["request_id"], "text": row["text"][:2000], "state": row["state"]}
                                 for row in self.items[-20:] if row is not item]
-                    replies = [row["text"][:2000] for row in self.events.read("activity", limit=200)["data"]
-                               if row.get("source") == "model" and row.get("kind") == "message"][-20:]
+                    replies = [{"text": row["assistant_reply"], "truncated": row.get("reply_truncated", False)}
+                               for row in self.items[-20:] if row.get("assistant_reply")]
                     context = "Persisted conversation context (historical, do not replay tool calls):\n" + json.dumps(
                         {"requests": previous, "assistant_messages": replies})
                     self.host.agent.one_loop(context + "\nCurrent request:\n" + item["text"])

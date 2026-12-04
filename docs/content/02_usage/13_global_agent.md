@@ -69,7 +69,7 @@ global_agent:
 ```text
 <project>/output/
   default/                  # 持久 Global 会话
-    session.json / events.jsonl / inbox.json
+    session.json / inbox.json
     global/                 # Global 控制器工作区
   task-000001/workspace/     # 新 Super 的业务工作区
   task-000002/workspace/
@@ -106,7 +106,7 @@ Master 分配本地子服务端口时，同时排除系统占用端口和已分�
 - `formal:formal` 从原始 RTL 或工作区的 `<DUT>_RTL` 整理 `<DUT>/`，不继承 UT 测试和模拟器接口。执行所需 EDA 工具仍须由操作者配置。
 - 未声明准备钩子的工作流安全复制指定源目录；例如增量 UT 应选择已有测试工作区。复制排除 `.ucagent`、`.git`、虚拟环境等，拒绝越界文件链接和目录链接。
 
-Master 的准备日志在对应任务目录的 `preparation.log`。
+Master 为每次执行独立保存 `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log`，不受 `--log`、`--log-file`、`--msg-file` 控制。准备阶段输出及失败详情可在 Web 任务日志或 Super TUI Console 查看；API 使用 `/api/task/<task_id>/logs?channel=preparation&client_id=<client_id>`，加 `download=true` 下载完整文件。重试使用新的 client 目录，保留原日志。Global 的失败通知包含准备阶段、命令退出码和日志位置。
 
 ??? note "兼容已有 UnitTest 工程"
 
@@ -114,7 +114,7 @@ Master 的准备日志在对应任务目录的 `preparation.log`。
 
 ## 两种界面与导航
 
-Global TUI 主体是对话，侧栏显示 Super/Sub、工作流和执行状态。主对话只显示用户输入、模型消息及后端已公开输出的 thinking/reasoning；工具和框架日志、准备输出、`global_message: succeeded` 等操作结果与投递通知不进入 Messages。Global 请求失败显示在独立提示栏，原始事件仍保留在 Console/API/归档；显式输入 `/help` 等界面命令时仍显示其响应。选择 Agent 打开详细消息，避免所有子级工具输出混在主对话里。
+Global TUI 主体是对话，侧栏显示 Super/Sub、工作流和执行状态。主对话只显示用户输入、模型消息及后端已公开输出的 thinking/reasoning；工具和框架日志、准备输出、`global_message: succeeded` 等操作结果与投递通知不进入 Messages。Global 请求失败显示在独立提示栏，实时事件仍可在 Console/API 查看；显式输入 `/help` 等界面命令时仍显示其响应。选择 Agent 打开详细消息，避免所有子级工具输出混在主对话里。
 
 Global 对话区与右侧 Agent 树之间的分隔条可用鼠标拖动，也可用 Ctrl-Left/Right 或 Ctrl-H/L 左右移动。终端缩小时会限制两栏宽度，避免挤掉其中一栏；切换到 Super/Sub 再返回时保留 Global 的分区大小。尺寸仅保留在当前 TUI 实例内，退出重开使用默认宽度。
 
@@ -122,17 +122,17 @@ Super 和 Sub 都使用原有执行 TUI：左侧 Mission、右侧 Messages、下
 
 Agent 树和 Sub 页面标题使用 `序号-阶段英文名`，例如 `1-parse_specification`、`2-check_interfaces`；嵌套阶段使用实际委派子阶段的英文名。Sub 结束后的 `Result` 追加到 Message 末尾，消息回放完成后显示一次，左侧继续保留错误和产物信息。
 
-Super 原地续跑后，Agent 树保留之前执行的 Sub；历史页面只读，消息仍读取原执行的归档。Master 重启后也可恢复这些记录；尚未完成的旧 Sub 标为 `interrupted`。
+Super 原地续跑后，Agent 树保留之前执行的 Sub；历史页面只读，启用日志时可读取原执行的消息文本日志。Master 重启后也可恢复这些记录；尚未完成的旧 Sub 标为 `interrupted`。
 
 首次进入 Super/Sub 时，先展示 Agent 树已有的任务状态；直接附着时先读取 Master 保存的状态。实时状态在后台约每秒更新，消息与日志按 0.25 秒间隔独立拉取，阶段时钟仍每秒刷新。慢速状态查询不会阻塞首屏、消息接收和输入。离开页面后暂停该页轮询，返回时保留已有内容并继续更新。
 
-首次加载只取当前 Agent、当前执行次数最近的 200 条 `activity` 和 200 条 `system` 事件；`system` 包含 System logs 与 HTTP，两者共享这 200 条。事件是输出片段，不等于完整消息；原有界面字符/行数上限继续生效。后续增量有积压时连续读取，历史 Sub 读完后停止事件轮询。更早记录保留在归档中，不自动从头回放。
+首次加载只取当前 Agent、当前执行次数最近的 200 条 `activity` 和 200 条 `system` 事件。事件是输出片段，不等于完整消息；界面字符/行数上限继续生效，缓冲淘汰会明确提示。后续增量有积压时连续读取。离线页面读取已启用的消息文本日志，并显示系统日志位置；不会从头重放完整执行。
 
 Super/Sub 的 **Messages** 只展示本级模型交互：任务和指导、模型回复、工具调用与返回。沿用原有消息渲染、工具结果格式和流式追加方式，保留标题、颜色、缩进、换行及已有的可读摘要，不新增消息卡片、折叠或工具调用合并。MCP 工具返回也沿用工具自身的显示规则：保留可读摘要，按该工具的规则隐藏内部协调字段，不把完整字典直接作为显示文本。工具实际返回给模型的数据不变；读取文件得到的 JSON 字符串仍按原文展示。外部 CLI 只展示框架传入及客户端公开的交互，不代表其完整私有模型历史。Super 不再混入 Sub 的对话；Sub 按 worker 和执行次数隔离。
 
-下方 **Console** 只有 `System logs` 与 `HTTP` 两个标签。System logs 保留原 Console 的运行输出，包括工具调用 INFO、已输出的 DEBUG、普通打印、多行诊断、命令输出及警告/错误，不再按来源或级别额外过滤。原有日志若主动打印提示词或工具结果正文，也原样保留；模型消息的终端回显不重复加入。HTTP 只显示通信信息，按原始日志格式逐行追加，保留时间戳和请求详情，不改写为计数汇总；不重复展示工具请求体或返回正文。私有 MCP 端点日志归对应 Sub，共享 CMD/Master 通信归服务宿主，不依据偶然继承的工具上下文归属。HTTP 事件不再进入 System logs。
+下方 **Console** 直接显示系统运行输出，没有 HTTP 页签、System 小标题或分类切换栏。保留工具 INFO、已输出的 DEBUG、普通打印、多行诊断、命令输出及警告/错误，沿用原有格式；模型终端回显不重复加入。HTTP 事件不进入 Super/Sub 的 Console 或 Messages，但启用日志时仍写入所属 Agent 的系统日志文件。
 
-两个 Console 标签独立保留滚动位置和自动跟随状态。`clear` / Shift-Right 只清当前展示，不删除归档。显式命令及其响应沿用原有 Console 格式直接显示在系统标签中；指导文本只在实际交付模型后进入 Messages。Activity/Raw 不再作为 Super/Sub 的 Console 标签，底层原始输出仍保留用于排障，Web 的事件接口不变。Global 首页仍只展示自身对话与 Agent 树。
+Console 保留滚动位置和自动跟随状态。`clear` / Shift-Right 只清当前展示，不删除日志文件。显式命令及其响应直接显示在 Console；指导文本实际交付模型后进入 Messages。Global 首页仍展示自身对话与 Agent 树，Web 保留自己的实时视图。
 
 | 操作 | 用途 |
 | --- | --- |
@@ -186,7 +186,7 @@ ReadAgentArtifact 默认返回最多 64 KiB，单次上限 1 MiB。验收时将�
 
 任务在 Web 中删除后，Global 会通知一次并关闭该引用，继续处理其他任务。原执行历史保留，可以通过 Master 的任务历史接口查询。
 
-会话保留全部待处理消息和最近 20 条终态消息，旧消息保存在 `inbox_history/`，重开不重复投递历史通知。最多排队 1000 条，达到上限时需等待处理后再发送。日志通过检查点恢复最近消息；末尾写入中断会保留损坏字节并提示恢复，中部坏记录仍需要排查。Master 重开会完成已落盘的管理记录提交，避免加载半套任务/工作区记录。详细存储边界见 [开发架构](../03_develop/12_multi_agent_architecture.md)。
+会话保留全部待处理消息和最近 20 条终态消息；每轮最近 assistant 回复最多保存 2000 字符并标记截断，供重启恢复上下文使用，不依赖日志开关。更早终态只在 `inbox_history/` 保留 ID、请求关联和投递去重信息，不保存输入或回复正文。最多排队 1000 条，达到上限时需等待处理后再发送。Master 重开会完成已落盘的管理记录提交。详细存储边界见 [开发架构](../03_develop/12_multi_agent_architecture.md)。
 
 ### 状态与证据索引
 
@@ -194,9 +194,9 @@ ReadAgentArtifact 默认返回最多 64 KiB，单次上限 1 MiB。验收时将�
 | --- | --- |
 | `.ucagent/master_db/tasks.json` / `workspaces.json` | 共享任务和工作区记录；进程事实另行探测 |
 | `.ucagent/master_db/global_sessions/default/session.json` | 会话任务引用、请求关联和通知位置，不另建调度数据库 |
-| 同会话的 `events.jsonl` / `inbox.json` | 标准事件与输入/通知处理记录；不是成功凭据 |
-| `<global_agent.root>/<task_id>/preparation.log` | 新任务准备日志 |
-| `.ucagent/master_db/task_history/<task_id>/<client_id>/` | 每次进程的 stdout/stderr、标准事件、回执、历史状态 |
+| 同会话的 `inbox.json` | 有界对话恢复窗口与待处理输入；不是成功凭据 |
+| `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` | 新任务准备日志 |
+| `.ucagent/master_db/task_history/<task_id>/<client_id>/` | 每次执行的回执、历史状态与已登记日志位置 |
 | 该次历史的 `accepted/` | 已验收回执与产物快照 |
 | `<global_agent.root>/<task_id>/workspace/.ucagent/multi_checkpoint.json` | Super 预算消耗、授权增量、待处理事项与指导 |
 | `<global_agent.root>/<task_id>/workspace/` | 原地续跑的业务工作区 |
@@ -207,16 +207,29 @@ Master 异常退出时，无法恢复的准备作业明确标记为失败并保�
 
 ### 消息与日志的本地保存
 
-Multi 自动归档三层 Agent 已发布的事件，无需额外启用 `--log`：
+输出落盘由 `--log`、`--log-file PATH`、`--msg-file PATH` 控制。任一个参数启用时同时保存系统和消息两类文本日志；没有这些参数时仅保留实时内存输出。任务状态、证据、检查点和有界对话恢复状态照常保存。
 
-- Global：`<global_agent.root>/default/events.jsonl`；未指定 root 时位于项目的 `.ucagent/master_db/global_sessions/default/events.jsonl`。
-- Super/Sub：项目的 `.ucagent/master_db/task_history/<task_id>/<client_id>/events.jsonl`。Sub 共用父 Super 的归档，以 `worker_id` 和 `worker_attempt` 区分；原地续跑生成新的 `client_id` 历史，保留旧记录。
+Global 默认使用启动目录下的 `log/ucagent-log.log`、`log/ucagent-msg.log`。自定义参数精确指定顶层对应文件；另一类未指定时使用默认文件。子级文件从各自顶层文件目录及文件名派生，启动时解析绝对路径。日志目录中的 `agents/` 是专用输出目录；准备 DUT 输入时排除该目录、两个顶层日志文件及其轮转备份：
 
-归档包含 `activity`、`system`（包括 HTTP）和 `raw` 事件。界面的分区与去重不会删除原始归档；`text` 保存显示文本，消息或工具事件还可带有正文 `content`。切换页面或清屏不删除这些记录。
+```text
+log/
+  ucagent-log.log
+  ucagent-msg.log
+  agents/<run_id>/super/<task_id>/<client_id>/
+    ucagent-log.log
+    ucagent-msg.log
+    sub/worker-<encoded_worker_id>/attempt-<N>/
+      ucagent-log.log
+      ucagent-msg.log
+```
 
-实时事件缓冲每类默认最多保留 10000 条、1 MiB；缓冲淘汰不会清理磁盘历史。单条事件的 `text` 或 `content` 超过 1 MiB 时，在归档前截断并标记 `truncated`。归档只覆盖框架捕获或后端公开的事件：不保证包含外部 CLI 的私有模型历史，`/help`、命令回显等仅在本地界面生成的响应也不统一归档，不能据此完整重放整个界面。
+每个 Super 执行、每个 Sub 尝试分别保存；父级不复制子级正文。私有 MCP 通信归对应 Sub，共享服务归宿主。HTTP 写入系统文件，raw 不另存全量副本。multi 两类文件各按 10 MiB 轮转，保留当前文件及 5 个备份；不同已完成执行的目录仍保留，不提供整个项目的总容量上限或自动到期删除。
 
-CMD 的 `GET /api/events` 和 Master 的 `GET /api/task/{task_id}/events` 支持 `recent=true` 获取近期事件，`worker_id` 与 `worker_attempt` 在分页前筛选 Sub；`worker_id=` 只选 Super，省略则包括所有 Agent。每页 `limit` 默认 200，范围 1–1000。完整回放可显式从 `after=0` 向前分页，按响应 `cursor` 继续读取；CMD 省略 `after` 时取近期事件，Master 归档接口默认从头读取，并需指定原执行的 `client_id`。
+实时缓冲每类最多 10000 条、约 1 MiB 文本，超大显示事件会截断。CMD `GET /api/events` 仍提供当前进程的 actor 筛选与增量分页。进程结束后没有结构化事件回放；未启用日志的执行会明确提示没有输出历史。日志只覆盖框架捕获或后端公开的内容，不保证包含外部 CLI 自己保存的私有模型历史。
+
+使用 Master `GET /api/task/{task_id}/logs?client_id=...&channel=messages` 查看消息文本尾部，`channel=system` 查看系统日志；可指定 `worker_id`、`worker_attempt` 选择 Sub，`backup=0..5` 选择当前或备份文件，`download=true` 下载该文件。Task 日志默认展示对应 Super 的两类文本日志及独立的准备日志。离线 TUI 展示近期消息文本并给出系统日志位置，不把文本伪装成原结构化事件。
+
+受管子进程仅保留有限启动诊断；CLI 通过管道读取输出，不生成额外 stdout/stderr 全量文件。临时 Web Console 捕获有大小限制并在退出时清理。准备/编译日志及外部 CLI 自己管理的历史不受这三个参数统一控制。已有日志和旧事件文件不会自动删除。
 
 ## 待处理任务与界面恢复
 
