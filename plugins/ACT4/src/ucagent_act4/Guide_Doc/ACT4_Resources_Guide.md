@@ -42,6 +42,7 @@ ACT4Resources(action="snapshot", resource="manual", path="src/sstc.adoc")
 out/
   final.md
   changes.patch                  生成或审查流程
+  prs/PR-01/                     生成流程的问题补丁及提交说明；无改动时无分片
   Vector-kunminghu-v3.tar.gz      香山交付流程
   delivery/                      香山接收方的可独立使用目录
   intermediate/

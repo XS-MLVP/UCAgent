@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import zipfile
 
+from .pr_series import draft_series
 from .xiangshan_bundle import safe_path
 
 
@@ -21,6 +22,10 @@ def publish_review_package(workspace: Path, output: str, suite: str) -> Path:
     validation = json.loads(safe_path(root, prefix + 'asset-validation/receipt.json').read_bytes())
     files = {'final.md': safe_path(root, 'final.md'), 'changes.patch': safe_path(root, 'changes.patch')}
     expected = {'changes.patch': accepted['patch_sha256'], prefix + 'review-results/final.md': accepted['report_sha256']}
+    drafts, issue_evidence = draft_series(workspace, output, suite, prepare=False)
+    expected.update(drafts)
+    for name in drafts.keys() | issue_evidence:
+        files[name] = safe_path(root, name)
     files[prefix + 'review-results/changes.patch'] = files['changes.patch']
     expected[prefix + 'review-results/changes.patch'] = accepted['patch_sha256']
     for name in ('review-results/final.md', 'review/final-accepted.json', 'asset-inputs/selection.yaml',
@@ -56,7 +61,9 @@ def publish_review_package(workspace: Path, output: str, suite: str) -> Path:
               f'Read the [finding-by-finding review]({prefix}review-results/final.md) for unresolved issues.\n\n'
               f'The [accepted review]({prefix}review/final-accepted.json) lists retained generator outputs and their SHA-256 hashes. '
               'Its coverage_delta records lost and gained hits on common bins, plus added and removed bin definitions, for each target.\n\n'
-              'Review `changes.patch` against the input baseline identified in final.md. `sources/` contains the full '
+              'Use the reading guide and PR index in `final.md` to review and apply each numbered `prs/PR-*/changes.patch` '
+              'in order. The first line of `message.md` is the suggested title; the rest is the submission body. '
+              'The root `changes.patch` is the equivalent aggregate, not an additional PR. `sources/` contains the full '
               'post-change ACT4 files for reading; an empty patch is valid. Independent validated dependency patches '
               'are in `dependency-patches/` when applicable.\n\n'
               f'See [native validation]({prefix}native-validation/receipt.json) for what actually ran. '

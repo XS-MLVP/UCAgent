@@ -143,6 +143,9 @@ Complete。检查通过的版本与最终交付文件须一致；不预写 Compl
 
 # {DUT} Final Summary
 
+<!-- ACT4 pr_series -->
+<!-- /ACT4 pr_series -->
+
 ## Executive conclusion
 
 填写本次 scope、可贡献性与关键限制；不预设 passed。

@@ -250,8 +250,15 @@ def test_agent_starts_with_complete_workflow(
     )
     try:
         stages = agent.stage_manager.stages
-        expected_stages, expected_checkers = (17, 45) if workflow_name == "privileged-suite-generation" else (14, 23)
+        review_gates = [checker for stage in stages for checker in stage.checker
+                        if type(checker).__name__ == 'ACT4GenerationReviewChecker']
+        assert [checker.phase for checker in review_gates] == ['audit', 'repair', 'final']
+        expected_stages, expected_checkers = (17, 46) if workflow_name == "privileged-suite-generation" else (14, 24)
         assert stages[-1].checker[-1].__class__.__name__ == 'ACT4ReviewPackageChecker'
+        gates = [(type(item).__name__, getattr(item, 'phase', None)) for item in stages[-1].checker]
+        assert gates.index(('ACT4GenerationRunChecker', 'final')) < gates.index(('ACT4ReviewPackageChecker', 'prepare'))
+        assert gates.index(('ACT4ReviewPackageChecker', 'prepare')) < gates.index(('ACT4FinalReportChecker', None))
+        assert gates[-1] == ('ACT4ReviewPackageChecker', 'publish')
         assert 'act4_assets/Sstc-expert-review.zip' in stages[-1].output_files
         assert len(stages) == expected_stages
         assert len([checker for stage in stages for checker in stage.checker]) == expected_checkers

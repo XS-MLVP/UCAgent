@@ -60,6 +60,9 @@ validation state 的 contribution readiness 和 generation scope。
 
 # H Final Summary
 
+<!-- ACT4 pr_series -->
+<!-- /ACT4 pr_series -->
+
 ## Executive conclusion
 
 The generated host subset is contribution-ready. Guest profiles remain blocked;

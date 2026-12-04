@@ -16,7 +16,7 @@ ACT4 测试资产。初学者可以按章节顺序阅读；熟悉 ACT4 的工程
 配套资料：
 
 - 先完成 `Guide_Doc/ACT4_Resources_Guide.md` 的资源准备，再准备工具环境；共享规范用 ACT4Resources 读取，写操作仅使用独立 ACT checkout；
-- 最终入口为 `{OUT}/final.md` 和 `{OUT}/changes.patch`，其他草稿与证据放在 `{OUT}/intermediate/{DUT}/`；
+- 最终入口为 `{OUT}/final.md`，索引 `{OUT}/prs/` 的逐问题补丁、提交说明和证据；`{OUT}/changes.patch` 保留整组差异；
 - [当前 ACT4 checker 总览](ACT4_Checker_Guide/README.md)；
 - [阶段设计模板](act4_template/README.md)：coverage、generator、VM/resource、验证与交付；
 - `workflows/privileged-suite-generation.yaml`；

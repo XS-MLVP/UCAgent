@@ -2112,7 +2112,7 @@ class ACT4ReviewChecker(Checker):
                               "validation_gap": "Validation limitation", "not_a_defect": "Not a defect"}[item["classification"]]
             diagnosis = {"symptoms_only": "Symptoms observed; cause not yet established",
                          "cause_identified": "Cause identified", "repair_ready": "Evidence supports a concrete repair"}[item["diagnosis"]]
-            text += (f"\n### {item['id']} — {item['problem']}\n\n"
+            text += (f"\n<a id=\"finding-{item['id']}\"></a>\n\n### {item['id']} — {item['problem']}\n\n"
                      f"**{classification} / {item.get('status', 'reviewed')}** · {item['severity']} · {item['location']}\n\n"
                      f"{item.get('reason', item['recommendation'])}\n\n"
                      f"Diagnosis: {diagnosis}.\n")
@@ -2344,7 +2344,17 @@ class ACT4ReviewChecker(Checker):
                      patch="changes.patch", input_checkout_modified=False)
         self._markdown("final.md", "ACT4 Extension Review and Repair Report", final,
                        [("before", before_evidence), ("after", evidence)])
-        self._write("final-accepted.json", {"summary": final["summary"], "findings": final["findings"],
+        source_changes = []
+        for change in review['changes']:
+            paths = set(changed).intersection(change['paths'])
+            if paths:
+                source_changes.append({'issues': change['findings'] or change['requirements'],
+                                       'paths': sorted(paths), 'action': change['action']})
+        originals = {item['id']: item for item in review['findings']}
+        self._write("final-accepted.json", {"summary": final["summary"],
+                                          "findings": [{**item, **{key: value for key, value in originals[item['id']].items()
+                                                                  if key in {'problem', 'root_cause_key'}}} for item in results],
+                                          "source_changes": source_changes,
                                           "coverage_delta": evidence['coverage_delta'],
                                           "generated_artifacts": [{"target": job['target'], "job": job['id'], "path": artifact['source_path'], "sha256": artifact['sha256']}
                                               for job in evidence['jobs'] if job['purpose'] == 'generation' and job['status'] == 'passed'

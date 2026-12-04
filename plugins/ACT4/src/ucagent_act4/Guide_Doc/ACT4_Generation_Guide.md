@@ -226,7 +226,7 @@ AI 自审、签名生成或模型运行通过解释为真实 DUT 已认证、覆
 
 ## 7. 最终报告
 
-`final.md` 是唯一总结入口，`changes.patch` 是贡献补丁；详细证据只链接、不重复复制。
+`final.md` 是唯一总结入口，标题后展示阅读说明及各 PR 的问题、分片、提交说明与证据。`changes.patch` 是等价的总差异，不是额外的 PR。按 `Guide_Doc/ACT4_Checker_Guide/ACT4ReviewPackageChecker.md` 准备问题拆分计划。
 摘要后原样加入 `intermediate/<Suite>/asset-validation/checklist.md` 的九类资产 checklist，
 包含范围、动作、实际验证状态及未修复问题的下一步。需要时链接独立 dependency-patches，
 不得将仅报告或依赖尚未集成的内容写为已验证。表格字段和完整清单见
@@ -236,6 +236,9 @@ AI 自审、签名生成或模型运行通过解释为真实 DUT 已认证、覆
 ```markdown
 
 # Example generation report
+
+<!-- ACT4 pr_series -->
+<!-- /ACT4 pr_series -->
 
 ## Executive conclusion
 

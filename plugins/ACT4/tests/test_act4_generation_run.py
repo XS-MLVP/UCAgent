@@ -524,6 +524,9 @@ def test_integrated_review_uses_generated_sources_and_empty_patch(tmp_path, modi
     assert bool(patch.read_text()) is modify
     accepted = json.loads((harness.output / "final-accepted.json").read_text())
     assert accepted["summary"] == "Validated fixture source disposition"
+    assert accepted['source_changes'] == ([{'issues': ['F1'], 'paths': ['generators/H.py'],
+                                           'action': review['changes'][0]['action']}] if modify else [])
+    assert accepted['findings'][0]['problem'] == review['findings'][0]['problem']
     items = [{"id": category, "category": category, "action": "reuse", "required": True,
               "scope": "Fixture native source", "reason": "Preserve selected baseline", "repository": "act4",
               "artifacts": ["riscv-arch-test/generators/H.py"], "report": None, "oracle": None,
@@ -543,6 +546,7 @@ def test_integrated_review_uses_generated_sources_and_empty_patch(tmp_path, modi
     assert passed, result
     assert (harness.root / "reports/changes.patch").read_bytes() == patch.read_bytes()
     review_report = harness.output.parent / "review-results/final.md"
+    assert '<a id="finding-F1"></a>' in review_report.read_text()
     review_report.write_text("")
     passed, result = harness.run_checker("final").do_check(is_complete=True)
     assert not passed and "review report changed" in result["error"]

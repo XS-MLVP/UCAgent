@@ -29,7 +29,7 @@ mission:
       不手改生成的 SV 或 .S，不伪造运行日志、签名、coverage 或人工审批。规范决定生成范围，
       模型能力只决定验证范围；不得因模型不支持而删掉指令、XLEN 或测试点。
       可选商业工具不可用须明确列为未验证限制。编译失败、零 ELF、生成不一致不是通过。
-      最终在 {OUT}/ 放 final.md、changes.patch、{DUT}-expert-review.zip 和按需生成的 dependency-patches/；其余契约、计划和证据放 intermediate/{DUT}/。
+      最终在 {OUT}/ 放 final.md、changes.patch、{DUT}-expert-review.zip，以及按需生成的 prs/ 和 dependency-patches/；其余契约、计划和证据放 intermediate/{DUT}/。
 
 hooks:
   continue: "用 CurrentTips、StageJournal 恢复当前阶段，依据 Check 反馈修复，再 Complete。"
@@ -400,6 +400,7 @@ stage:
   - name: generate_final_human_report
     desc: 输出可读摘要和可贡献的 patch
     task:
+      - "报告标题后单独放 <!-- ACT4 pr_series --> 和 <!-- /ACT4 pr_series --> 两行。按 Guide_Doc/ACT4_Checker_Guide/ACT4ReviewPackageChecker.md 将已验收的 ACT 改动按问题拆成有序 PR，编写 intermediate/{DUT}/pr-series/plan.yaml（相对输出目录）。同一文件的不同修复按需提供中间差异。Check 生成每个 PR 的 patch、英文提交 message，并在报告中填入阅读说明、PR 索引和各项证据；无改动不建 PR，不自动提交或推送。"
       - "在 final.md 摘要后为 checklist、policies、scope_completion、generation_result 分别预留独立标记行，例如 <!-- ACT4 checklist --> 与 <!-- /ACT4 checklist -->。普通 Check 从当前验收收据填入四段内容。填好后记录 final.md 的最终 SHA-256。"
       - "分别报告运行结束、已修复、本地未完成、外部待验证、各配置实跑数和实测覆盖；写出当前验收的 Finding scope 汇总行。"
       - "根目录 final.md 先概述检查、生成、修复、未解决项及原因和所需协助；纳入 review/final-accepted.json 的摘要，链接 intermediate/{DUT}/review-results/final.md。Check 后将 asset-inputs/policies.md 的来源策略表完整可见地放入 final.md；保留九类资产结果 checklist。无需变更时允许空 changes.patch，不能制造修改。"
@@ -447,6 +448,9 @@ stage:
       - name: generation_source_results
         clss: ACT4GenerationRunChecker
         args: {suite: "{DUT}", output: "{OUT}", phase: final}
+      - name: prepare_pr_drafts
+        clss: ACT4ReviewPackageChecker
+        args: {suite: "{DUT}", output: "{OUT}", phase: prepare}
       - name: instruction_final_report
         clss: ACT4FinalReportChecker
         args:
