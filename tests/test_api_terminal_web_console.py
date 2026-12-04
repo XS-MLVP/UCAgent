@@ -5,6 +5,7 @@ import sys
 import tempfile
 
 import pytest
+from rich.text import Text
 
 current_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.abspath(os.path.join(current_dir, "..")))
@@ -39,7 +40,10 @@ def test_web_console_child_preserves_application_and_end_of_options(application,
     )
 
 
-def test_web_console_process_capture_records_traceback_from_pty():
+@pytest.mark.parametrize("colors", ["0", "1"])
+def test_web_console_process_capture_records_traceback_from_pty(monkeypatch, colors):
+    """Capture the complete traceback regardless of the child's terminal color setting."""
+    monkeypatch.setenv("PYTHON_COLORS", colors)
     capture = tempfile.NamedTemporaryFile(delete=False)
     capture.close()
     try:
@@ -64,7 +68,8 @@ def test_web_console_process_capture_records_traceback_from_pty():
         server.start_blocking()
 
         assert _get_web_console_exit_code(server) not in (None, 0)
-        output = open(capture.name, "rb").read().decode("utf-8", "replace")
+        with open(capture.name, encoding="utf-8", errors="replace") as stream:
+            output = Text.from_ansi(stream.read()).plain
         assert "stdout before" in output
         assert "stderr before" in output
         assert "Traceback (most recent call last)" in output

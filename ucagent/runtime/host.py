@@ -349,9 +349,12 @@ class RuntimeHost:
                                 self.task_outcome = "failed"
             service = getattr(self.agent, "multi_agent", None)
             if service is not None and not any(row["model"] and row["state"] not in TERMINAL_STATES for row in records):
+                # Super publication reads the host snapshot; never take its lock
+                # while holding the host lock in the opposite direction.
+                service_active = service.has_active()
                 with self._lock:
                     if self.task_outcome != "completed":
-                        if service.has_active():
+                        if service_active:
                             self.execution_state = "pausing" if self.agent.is_break() else "running"
                         elif service.workflow_state in {"failed", "waiting_human", "paused"}:
                             self.execution_state = service.workflow_state
@@ -447,7 +450,7 @@ class RuntimeHost:
             self._wake.wait(0.1)
             self._wake.set()
             return
-        steps = ([("multi_checkpoint", service.save_checkpoint)] if service else []) + [("save", self.agent.stage_manager.save_stage_info),
+        steps = [("save", service.save_state if service else self.agent.stage_manager.save_stage_info),
                  ("receipt", self._finalize_workflow_receipt),
                  ("sync", lambda: self.services.sync_workspace_back(reason="exit")),
                  ("report", self._report_workflow_receipt),

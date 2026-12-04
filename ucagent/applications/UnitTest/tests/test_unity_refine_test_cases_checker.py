@@ -15,25 +15,6 @@ from unit_test.checkers import UnityChipCheckerRefineTestCases
 from unit_test.testops import RunUnityChipTest
 
 
-class _FakeStageManager:
-    def __init__(self, data=None):
-        self.data = dict(data or {})
-        self.save_count = 0
-        self.current_stage = SimpleNamespace(reset_continue_fail_count_with_batch_pass=lambda: None)
-
-    def get_data(self, key, default=None):
-        return self.data.get(key, default)
-
-    def set_data(self, key, value):
-        self.data[key] = value
-
-    def save_stage_info(self):
-        self.save_count += 1
-
-    def get_current_stage(self):
-        return self.current_stage
-
-
 class _FakeStage:
     name = "refine_test_cases_based_on_functional_points"
 
@@ -60,7 +41,7 @@ def _write_doc(path, entries):
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _make_checker(
+def _make_checker(bind_batch_checker,
     tmp_path,
     entries,
     batch_size=2,
@@ -73,7 +54,6 @@ def _make_checker(
     tests_dir = tmp_path / "tests"
     tests_dir.mkdir(exist_ok=True)
     _write_doc(doc, entries)
-    manager = _FakeStageManager(manager_data)
     checker = UnityChipCheckerRefineTestCases(
         "functions_and_checks.md",
         test_dir="tests",
@@ -81,15 +61,16 @@ def _make_checker(
         ignore_ck_prefix=ignore_ck_prefix,
         batch_size=batch_size,
         data_key=data_key,
-    ).set_workspace(str(tmp_path)).set_stage(_FakeStage()).set_stage_manager(manager)
+    ).set_workspace(str(tmp_path)).set_stage(_FakeStage())
+    manager = bind_batch_checker(checker, data=manager_data)
     checker.on_init()
     return checker, manager, tests_dir, doc
 
 
-def test_refine_checker_excludes_configured_checkpoint_prefix(tmp_path):
+def test_refine_checker_excludes_configured_checkpoint_prefix(bind_batch_checker, tmp_path):
     """Refinement batches must omit checkpoints owned by a later workflow phase."""
 
-    checker, _manager, _tests_dir, _doc = _make_checker(
+    checker, _manager, _tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         [
             ("FG-FUNC", "FC-OP", "CK-VALUE"),
@@ -104,8 +85,8 @@ def test_refine_checker_excludes_configured_checkpoint_prefix(tmp_path):
     )
 
 
-def test_get_ck_test_cases_info_uses_mark_function_not_fc_cover_receiver(tmp_path):
-    checker, _manager, tests_dir, _doc = _make_checker(
+def test_get_ck_test_cases_info_uses_mark_function_not_fc_cover_receiver(bind_batch_checker, tmp_path):
+    checker, _manager, tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
     )
@@ -125,8 +106,8 @@ def test_get_ck_test_cases_info_uses_mark_function_not_fc_cover_receiver(tmp_pat
     assert checker.unresolved_mark_function == []
 
 
-def test_get_ck_test_cases_info_handles_multiline_call_and_ambiguous_fg(tmp_path):
-    checker, _manager, tests_dir, _doc = _make_checker(
+def test_get_ck_test_cases_info_handles_multiline_call_and_ambiguous_fg(bind_batch_checker, tmp_path):
+    checker, _manager, tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         [
             ("FG-A", "FC-SAME", "CK-SAME"),
@@ -157,8 +138,8 @@ def test_get_ck_test_cases_info_handles_multiline_call_and_ambiguous_fg(tmp_path
     assert checker.unresolved_mark_function == []
 
 
-def test_get_ck_test_cases_info_rejects_wrong_test_function_argument(tmp_path):
-    checker, _manager, tests_dir, _doc = _make_checker(
+def test_get_ck_test_cases_info_rejects_wrong_test_function_argument(bind_batch_checker, tmp_path):
+    checker, _manager, tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
     )
@@ -179,8 +160,8 @@ def test_get_ck_test_cases_info_rejects_wrong_test_function_argument(tmp_path):
     assert "enclosing test function" in checker.unresolved_mark_function[0]["reason"]
 
 
-def test_get_ck_test_cases_info_rejects_wrong_fg_even_when_fc_ck_is_unique(tmp_path):
-    checker, _manager, tests_dir, _doc = _make_checker(
+def test_get_ck_test_cases_info_rejects_wrong_fg_even_when_fc_ck_is_unique(bind_batch_checker, tmp_path):
+    checker, _manager, tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
     )
@@ -201,8 +182,8 @@ def test_get_ck_test_cases_info_rejects_wrong_fg_even_when_fc_ck_is_unique(tmp_p
     assert "FG does not match" in checker.unresolved_mark_function[0]["reason"]
 
 
-def test_get_ck_test_cases_info_records_unresolved_dynamic_marks_and_ignores_prefix(tmp_path):
-    checker, _manager, tests_dir, _doc = _make_checker(
+def test_get_ck_test_cases_info_records_unresolved_dynamic_marks_and_ignores_prefix(bind_batch_checker, tmp_path):
+    checker, _manager, tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
     )
@@ -226,11 +207,11 @@ def test_get_ck_test_cases_info_records_unresolved_dynamic_marks_and_ignores_pre
     assert checker.unresolved_mark_function[0]["test_case"] == "tests/test_dynamic.py:1-3::test_dynamic"
 
 
-def test_refine_checker_keeps_api_functional_tests_with_infrastructure_prefix_list(
+def test_refine_checker_keeps_api_functional_tests_with_infrastructure_prefix_list(bind_batch_checker,
     tmp_path,
 ):
     checkpoint = "FG-API/FC-OP/CK-ADD"
-    checker, _manager, tests_dir, _doc = _make_checker(
+    checker, _manager, tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-API", "FC-OP", "CK-ADD")],
         ignore_tc_prefix=[
@@ -257,8 +238,8 @@ def test_refine_checker_keeps_api_functional_tests_with_infrastructure_prefix_li
     assert checker.total_test_cases_count == 1
 
 
-def test_get_template_data_only_reports_cached_total_test_cases(tmp_path):
-    checker, _manager, tests_dir, _doc = _make_checker(
+def test_get_template_data_only_reports_cached_total_test_cases(bind_batch_checker, tmp_path):
+    checker, _manager, tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
     )
@@ -284,8 +265,8 @@ def test_get_template_data_only_reports_cached_total_test_cases(tmp_path):
     assert data["TOTAL_TCS"] == 2
 
 
-def test_refine_test_cases_requires_refined_argument_for_current_batch(tmp_path):
-    checker, _manager, _tests_dir, _doc = _make_checker(
+def test_refine_test_cases_requires_refined_argument_for_current_batch(bind_batch_checker, tmp_path):
+    checker, _manager, _tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A"), ("FG-A", "FC-A", "CK-B")],
     )
@@ -301,12 +282,12 @@ def test_refine_test_cases_requires_refined_argument_for_current_batch(tmp_path)
     assert 'Check(stage_args="{\\"refined\\": {\\"FG-A/FC-A/CK-A\\":' in msg["error"][2]
 
 
-def test_refine_test_cases_restores_partial_current_batch(tmp_path):
+def test_refine_test_cases_restores_partial_current_batch(bind_batch_checker, tmp_path):
     entries = [
         ("FG-A", "FC-A", "CK-A"),
         ("FG-A", "FC-A", "CK-B"),
     ]
-    checker, manager, _tests_dir, _doc = _make_checker(
+    checker, manager, _tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         entries,
         batch_size=2,
@@ -317,8 +298,8 @@ def test_refine_test_cases_restores_partial_current_batch(tmp_path):
     )
 
     assert passed is False
-    assert manager.save_count == 1
-    restored, _manager, _tests_dir, _doc = _make_checker(
+    assert manager.ucagent_info["stages_info"]["0"]["meta_data"]["batches"][checker.batch_task.state_key]["gen_task_list"] == checker.batch_task.gen_task_list
+    restored, _manager, _tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         entries,
         batch_size=2,
@@ -331,8 +312,8 @@ def test_refine_test_cases_restores_partial_current_batch(tmp_path):
     ]
 
 
-def test_refine_test_cases_complete_error_shows_complete_call_example(tmp_path):
-    checker, _manager, _tests_dir, _doc = _make_checker(
+def test_refine_test_cases_complete_error_shows_complete_call_example(bind_batch_checker, tmp_path):
+    checker, _manager, _tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
     )
@@ -345,8 +326,8 @@ def test_refine_test_cases_complete_error_shows_complete_call_example(tmp_path):
     assert 'Complete(stage_args="{\\"refined\\": {\\"FG-A/FC-A/CK-A\\":' in msg["error"][2]
 
 
-def test_refine_test_cases_invalid_refined_formats_show_check_call_example(tmp_path):
-    checker, _manager, _tests_dir, _doc = _make_checker(
+def test_refine_test_cases_invalid_refined_formats_show_check_call_example(bind_batch_checker, tmp_path):
+    checker, _manager, _tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
     )
@@ -368,8 +349,8 @@ def test_refine_test_cases_invalid_refined_formats_show_check_call_example(tmp_p
     assert 'Check(stage_args="{\\"refined\\": {\\"FG-A/FC-A/CK-A\\":' in error_text
 
 
-def test_refine_test_cases_rejects_unknown_and_out_of_batch_labels(tmp_path):
-    checker, _manager, _tests_dir, _doc = _make_checker(
+def test_refine_test_cases_rejects_unknown_and_out_of_batch_labels(bind_batch_checker, tmp_path):
+    checker, _manager, _tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         [
             ("FG-A", "FC-A", "CK-A"),
@@ -393,8 +374,8 @@ def test_refine_test_cases_rejects_unknown_and_out_of_batch_labels(tmp_path):
     assert 'Check(stage_args="{\\"refined\\": {\\"FG-A/FC-A/CK-A\\":' in error_text
 
 
-def test_refine_test_cases_rejects_nested_stringified_refined_dict(tmp_path):
-    checker, _manager, _tests_dir, _doc = _make_checker(
+def test_refine_test_cases_rejects_nested_stringified_refined_dict(bind_batch_checker, tmp_path):
+    checker, _manager, _tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A"), ("FG-A", "FC-A", "CK-B")],
         batch_size=2,
@@ -408,8 +389,8 @@ def test_refine_test_cases_rejects_nested_stringified_refined_dict(tmp_path):
     assert checker.refine_result == {}
 
 
-def test_refine_test_cases_complete_rejects_nested_json_string(tmp_path):
-    checker, _manager, _tests_dir, _doc = _make_checker(
+def test_refine_test_cases_complete_rejects_nested_json_string(bind_batch_checker, tmp_path):
+    checker, _manager, _tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
     )
@@ -439,8 +420,8 @@ def test_refine_test_stage_documents_unified_stage_args_fallback(load_workflow):
     assert "不能写成字符串" not in task_text
 
 
-def test_refine_test_cases_reloads_doc_each_check(tmp_path):
-    checker, _manager, _tests_dir, doc = _make_checker(
+def test_refine_test_cases_reloads_doc_each_check(bind_batch_checker, tmp_path):
+    checker, _manager, _tests_dir, doc = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
         batch_size=10,
@@ -460,9 +441,9 @@ def test_refine_test_cases_reloads_doc_each_check(tmp_path):
     assert checker.batch_task.tbd_task_list == ["FG-A/FC-A/CK-B"]
 
 
-def test_refine_test_cases_data_key_saves_data_but_is_not_ck_source(tmp_path):
+def test_refine_test_cases_data_key_saves_data_but_is_not_ck_source(bind_batch_checker, tmp_path):
     cached_source = ["FG-A/FC-A/CK-CACHED"]
-    checker, manager, _tests_dir, _doc = _make_checker(
+    checker, manager, _tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
         manager_data={
@@ -482,8 +463,8 @@ def test_refine_test_cases_data_key_saves_data_but_is_not_ck_source(tmp_path):
     assert manager.data["REFINE_DATA"]["total_test_cases_count"] == 0
 
 
-def test_refine_test_cases_does_not_run_pytest(tmp_path, monkeypatch):
-    checker, _manager, _tests_dir, _doc = _make_checker(
+def test_refine_test_cases_does_not_run_pytest(bind_batch_checker, tmp_path, monkeypatch):
+    checker, _manager, _tests_dir, _doc = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
     )

@@ -43,6 +43,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(current_dir, "..", "..", "..", "
 import pytest
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+import shutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -514,26 +516,29 @@ class TestEdgeCases:
 # UnityChipBatchCheckerStaticBug tests
 # ---------------------------------------------------------------------------
 
-def batch_checker(
-    static_doc: str,
-    file_list=None,
-    fc_doc: str = FC_DOC,
-    batch_size: int = 1,
-) -> UnityChipBatchCheckerStaticBug:
-    if file_list is None:
-        file_list = ["rtl/*.v"]
-    return UnityChipBatchCheckerStaticBug(
-        static_doc=static_doc,
-        functions_and_checks_doc=fc_doc,
-        file_list=file_list,
-        batch_size=batch_size,
-    ).set_workspace(WORKSPACE)
+@pytest.fixture
+def batch_checker(tmp_path, bind_batch_checker):
+    """Run batch checks against isolated files and the actual progress owner."""
+    workspace = tmp_path / "static_batch"
+    shutil.copytree(DATA_DIR, workspace)
+
+    def create(static_doc, file_list=None, fc_doc=FC_DOC, batch_size=1):
+        """Construct a batch with restored stage metadata before checking artifacts."""
+        checker = UnityChipBatchCheckerStaticBug(
+            static_doc=static_doc, functions_and_checks_doc=fc_doc,
+            file_list=["rtl/*.v"] if file_list is None else file_list,
+            batch_size=batch_size,
+        ).set_workspace(str(workspace)).set_stage(SimpleNamespace(name="static_analysis"))
+        bind_batch_checker(checker)
+        return checker
+
+    return create
 
 
 class TestBatchCheckerNoSourceFiles:
     """Behaviour when no source files match the patterns (black-box verification)."""
 
-    def test_no_files_no_doc_returns_false(self):
+    def test_no_files_no_doc_returns_false(self, batch_checker):
         """No source files and static_doc doesn't exist → fail with task."""
         c = batch_checker("nonexistent_blackbox_doc.md", file_list=["rtl/*.xyz"])
         passed, msg = c.do_check()
@@ -541,7 +546,7 @@ class TestBatchCheckerNoSourceFiles:
         assert "No source files found" in str(msg.get("error", ""))
         assert "task" in msg
 
-    def test_no_files_empty_doc_returns_false(self):
+    def test_no_files_empty_doc_returns_false(self, batch_checker):
         """No source files and static_doc is empty → fail with task."""
         c = batch_checker("empty_doc.md", file_list=["rtl/*.xyz"])
         passed, msg = c.do_check()
@@ -551,27 +556,27 @@ class TestBatchCheckerNoSourceFiles:
         task_str = " ".join(msg["task"])
         assert "black-box" in task_str.lower()
 
-    def test_no_files_with_explanation_passes(self):
+    def test_no_files_with_explanation_passes(self, batch_checker):
         """No source files but static_doc has content → warn and pass."""
         c = batch_checker("blackbox_explanation.md", file_list=["rtl/*.xyz"])
         passed, msg = c.do_check()
         assert passed is True
         assert "black-box" in str(msg.get("message", "")).lower()
 
-    def test_no_files_with_explanation_message_mentions_doc(self):
+    def test_no_files_with_explanation_message_mentions_doc(self, batch_checker):
         """Pass message should reference the static_doc."""
         c = batch_checker("blackbox_explanation.md", file_list=["rtl/*.xyz"])
         passed, msg = c.do_check()
         assert passed is True
         assert "blackbox_explanation.md" in str(msg.get("message", ""))
 
-    def test_empty_file_list_with_explanation_passes(self):
+    def test_empty_file_list_with_explanation_passes(self, batch_checker):
         """Empty file_list pattern with documented explanation → pass."""
         c = batch_checker("blackbox_explanation.md", file_list=[])
         passed, msg = c.do_check()
         assert passed is True
 
-    def test_empty_file_list_no_doc_returns_false(self):
+    def test_empty_file_list_no_doc_returns_false(self, batch_checker):
         c = batch_checker("empty_doc.md", file_list=[])
         passed, msg = c.do_check()
         assert passed is False
@@ -580,7 +585,7 @@ class TestBatchCheckerNoSourceFiles:
 class TestBatchCheckerProgressTracking:
     """File-progress tracking via <file> tags in static_doc."""
 
-    def test_no_analyzed_files_returns_current_batch(self):
+    def test_no_analyzed_files_returns_current_batch(self, batch_checker):
         """Static doc with no <file> tags → first batch is requested."""
         c = batch_checker("batch_progress_none.md")
         passed, msg = c.do_check()
@@ -589,14 +594,14 @@ class TestBatchCheckerProgressTracking:
         assert len(batch) == 1         # batch_size=1
         assert "rtl/DUT.v" in batch or "rtl/DUT2.v" in batch
 
-    def test_static_doc_not_exist_starts_first_batch(self):
+    def test_static_doc_not_exist_starts_first_batch(self, batch_checker):
         """Missing static doc behaves like zero progress."""
         c = batch_checker("nonexistent_static_doc.md")
         passed, msg = c.do_check()
         assert passed is False
         assert "current_batch" in msg
 
-    def test_one_of_two_files_analyzed(self):
+    def test_one_of_two_files_analyzed(self, batch_checker):
         """Doc with one <file> tag → second file becomes current batch."""
         c = batch_checker("batch_progress_one.md", file_list=["rtl/*.v"])
         passed, msg = c.do_check()
@@ -606,26 +611,26 @@ class TestBatchCheckerProgressTracking:
         assert "rtl/DUT.v" not in batch   # already done
         assert "rtl/DUT2.v" in batch
 
-    def test_progress_field_is_correct(self):
+    def test_progress_field_is_correct(self, batch_checker):
         """progress key reflects analyzed/total ratio."""
         c = batch_checker("batch_progress_one.md", file_list=["rtl/*.v"])
         passed, msg = c.do_check()
         assert passed is False
         assert msg.get("progress") == "1/2"
 
-    def test_remaining_files_field(self):
+    def test_remaining_files_field(self, batch_checker):
         c = batch_checker("batch_progress_one.md", file_list=["rtl/*.v"])
         _, msg = c.do_check()
         assert msg.get("remaining_files") == 1
 
-    def test_unknown_file_in_tag_fails_explicitly(self):
+    def test_unknown_file_in_tag_fails_explicitly(self, batch_checker):
         """A progress path outside the configured source set is rejected."""
         c = batch_checker("batch_progress_wrong_path.md", file_list=["rtl/*.v"])
         passed, msg = c.do_check()
         assert passed is False
         assert msg["diagnostic"]["error_code"] == "STATIC_BUG_PROGRESS_UNKNOWN_FILE"
 
-    def test_legacy_progress_marker_without_digest_fails(self, tmp_path):
+    def test_legacy_progress_marker_without_digest_fails(self, bind_batch_checker, tmp_path):
         (tmp_path / "rtl").mkdir()
         (tmp_path / "rtl/DUT.v").write_text("module DUT; endmodule\n", encoding="utf-8")
         (tmp_path / "fc.md").write_text(
@@ -642,6 +647,8 @@ class TestBatchCheckerProgressTracking:
             functions_and_checks_doc="fc.md",
             file_list=["rtl/*.v"],
         ).set_workspace(str(tmp_path))
+        checker.set_stage(SimpleNamespace(name="static_analysis"))
+        bind_batch_checker(checker)
 
         passed, message = checker.do_check()
 
@@ -650,7 +657,7 @@ class TestBatchCheckerProgressTracking:
             "STATIC_BUG_PROGRESS_MARKER_MALFORMED"
         )
 
-    def test_duplicate_progress_marker_fails(self, tmp_path):
+    def test_duplicate_progress_marker_fails(self, bind_batch_checker, tmp_path):
         (tmp_path / "rtl").mkdir()
         (tmp_path / "rtl/DUT.v").write_text("module DUT; endmodule\n", encoding="utf-8")
         (tmp_path / "fc.md").write_text(
@@ -668,13 +675,15 @@ class TestBatchCheckerProgressTracking:
             functions_and_checks_doc="fc.md",
             file_list=["rtl/*.v"],
         ).set_workspace(str(tmp_path))
+        checker.set_stage(SimpleNamespace(name="static_analysis"))
+        bind_batch_checker(checker)
 
         passed, message = checker.do_check()
 
         assert passed is False
         assert message["diagnostic"]["error_code"] == "STATIC_BUG_PROGRESS_DUPLICATE"
 
-    def test_source_content_change_invalidates_progress_marker(self, tmp_path):
+    def test_source_content_change_invalidates_progress_marker(self, bind_batch_checker, tmp_path):
         (tmp_path / "rtl").mkdir()
         source = tmp_path / "rtl/DUT.v"
         source.write_text("module DUT; endmodule\n", encoding="utf-8")
@@ -693,6 +702,8 @@ class TestBatchCheckerProgressTracking:
             functions_and_checks_doc="fc.md",
             file_list=["rtl/*.v"],
         ).set_workspace(str(tmp_path))
+        checker.set_stage(SimpleNamespace(name="static_analysis"))
+        bind_batch_checker(checker)
         assert checker.do_check()[0] is True
 
         source.write_text("module DUT; wire changed; endmodule\n", encoding="utf-8")
@@ -707,7 +718,7 @@ class TestBatchCheckerProgressTracking:
         assert current_marker != marker
         assert current_marker == progress_marker(str(tmp_path), "rtl/DUT.v")
 
-    def test_source_changed_during_check_is_not_committed(self, tmp_path, monkeypatch):
+    def test_source_changed_during_check_is_not_committed(self, bind_batch_checker, tmp_path, monkeypatch):
         (tmp_path / "rtl").mkdir()
         source = tmp_path / "rtl/DUT.v"
         source.write_text("module DUT; endmodule\n", encoding="utf-8")
@@ -726,6 +737,8 @@ class TestBatchCheckerProgressTracking:
             functions_and_checks_doc="fc.md",
             file_list=["rtl/*.v"],
         ).set_workspace(str(tmp_path))
+        checker.set_stage(SimpleNamespace(name="static_analysis"))
+        bind_batch_checker(checker)
         original_get_tasks = checker._get_all_source_tasks
         calls = 0
 
@@ -753,7 +766,7 @@ class TestBatchCheckerProgressTracking:
 class TestBatchCheckerBatchSize:
     """batch_size parameter controls how many files per batch."""
 
-    def test_batch_size_two_returns_two_files(self):
+    def test_batch_size_two_returns_two_files(self, batch_checker):
         c = batch_checker(
             "batch_progress_none.md",
             file_list=["rtl/*.v"],
@@ -764,7 +777,7 @@ class TestBatchCheckerBatchSize:
         batch = msg.get("current_batch", [])
         assert len(batch) == 2
 
-    def test_batch_size_larger_than_total(self):
+    def test_batch_size_larger_than_total(self, batch_checker):
         """batch_size > total files → all files in first batch."""
         c = batch_checker(
             "batch_progress_none.md",
@@ -780,7 +793,7 @@ class TestBatchCheckerBatchSize:
 class TestBatchCheckerCompletion:
     """Behaviour when all files have been analyzed."""
 
-    def test_all_files_done_valid_doc_passes(self):
+    def test_all_files_done_valid_doc_passes(self, batch_checker):
         """All <file> tags present and doc passes format check → True."""
         c = batch_checker("batch_progress_all_valid.md", file_list=["rtl/*.v"])
         passed, msg = c.do_check()
@@ -788,7 +801,7 @@ class TestBatchCheckerCompletion:
         assert "analyzed_files" in msg
         assert msg.get("analysis_progress") == "2/2"
 
-    def test_all_files_done_bad_format_fails(self):
+    def test_all_files_done_bad_format_fails(self, batch_checker):
         """All <file> tags present but doc fails UnityChipCheckerStaticBugFormat."""
         c = batch_checker("batch_progress_all_bad_format.md", file_list=["rtl/*.v"])
         passed, msg = c.do_check()
@@ -800,14 +813,14 @@ class TestBatchCheckerCompletion:
 class TestBatchCheckerTemplateData:
     """get_template_data returns correct progress variables."""
 
-    def _get_data(self, static_doc, file_list=None, batch_size=1):
+    def _get_data(self, batch_checker, static_doc, file_list=None, batch_size=1):
         c = batch_checker(static_doc, file_list=file_list or ["rtl/*.v"],
                           batch_size=batch_size)
         c.do_check()
         return c.get_template_data()
 
-    def test_template_progress_none(self):
-        data = self._get_data("batch_progress_none.md")
+    def test_template_progress_none(self, batch_checker):
+        data = self._get_data(batch_checker, "batch_progress_none.md")
         assert data["TOTAL_FILES"] == 2
         assert data["ANALYZED_FILES"] == 0
         assert data["ANALYSIS_PROGRESS"] == "0/2"
@@ -817,19 +830,19 @@ class TestBatchCheckerTemplateData:
             for marker in data["CURRENT_FILE_PROGRESS_MARKERS"]
         )
 
-    def test_template_progress_one(self):
-        data = self._get_data("batch_progress_one.md")
+    def test_template_progress_one(self, batch_checker):
+        data = self._get_data(batch_checker, "batch_progress_one.md")
         assert data["ANALYZED_FILES"] == 1
         assert data["ANALYSIS_PROGRESS"] == "1/2"
 
-    def test_template_progress_all(self):
-        data = self._get_data("batch_progress_all_valid.md")
+    def test_template_progress_all(self, batch_checker):
+        data = self._get_data(batch_checker, "batch_progress_all_valid.md")
         assert data["ANALYZED_FILES"] == 2
         assert data["ANALYSIS_PROGRESS"] == "2/2"
         assert data["CURRENT_FILE_NAMES"] == ""  # nothing pending
 
-    def test_template_no_files(self):
-        data = self._get_data("batch_progress_none.md", file_list=["rtl/*.xyz"])
+    def test_template_no_files(self, batch_checker):
+        data = self._get_data(batch_checker, "batch_progress_none.md", file_list=["rtl/*.xyz"])
         assert data["TOTAL_FILES"] == "-"
         assert data["ANALYZED_FILES"] == "-"
 
@@ -837,7 +850,7 @@ class TestBatchCheckerTemplateData:
 class TestBatchCheckerStateless:
     """Checker re-reads state from document on every invocation."""
 
-    def test_repeated_calls_reflect_updated_doc(self):
+    def test_repeated_calls_reflect_updated_doc(self, batch_checker):
         """First call with no progress → pending; second call with one <file> tag → fewer pending."""
         c1 = batch_checker("batch_progress_none.md", file_list=["rtl/*.v"])
         p1, m1 = c1.do_check()
@@ -852,7 +865,7 @@ class TestBatchCheckerStateless:
 
         assert remaining_after < remaining_before
 
-    def test_task_field_contains_file_names(self):
+    def test_task_field_contains_file_names(self, batch_checker):
         """The 'task' list in the error payload mentions the target files."""
         c = batch_checker("batch_progress_none.md", file_list=["rtl/DUT.v"])
         _, msg = c.do_check()

@@ -11,8 +11,7 @@ import ucagent.util.functions as fc
 from ucagent.util.log import info, error, warning
 import time
 import traceback
-import hashlib
-import tempfile
+import copy
 
 
 CB_KEY_SET_WORKSPACE = "after_set_workspace"
@@ -351,10 +350,9 @@ class BatchTask:
         self.batch_size = N          # required attribute
         self.batch_task = BatchTask("items", self)
 
-    The constructor registers a ``CB_KEY_SET_STAGE`` callback so that when
-    ``Checker.set_stage()`` is called by the framework, ``on_init()`` runs
-    automatically.  ``on_init()`` computes a stable checkpoint path and
-    loads any previously saved state from disk via ``loadpoint_file()``.
+    The constructor registers a ``CB_KEY_SET_STAGE_MANAGER`` callback. After
+    the framework restores stage metadata, ``on_init()`` loads this batch
+    from that metadata via ``restore_state()``.
 
     ── Usage Pattern A — stateful, checkpoint-backed ────────────────────────
 
@@ -375,7 +373,7 @@ class BatchTask:
             self.batch_task.sync_source_task(current_source, note_msg, "source changed")
             self.batch_task.sync_gen_task(current_gen,    note_msg, "gen changed")
             # Handle batch lifecycle: complete current batch or report progress.
-            # do_complete() calls savepoint_file() and
+            # do_complete() calls save_state() and
             # reset_continue_fail_count_with_batch_pass() automatically.
             return self.batch_task.do_complete(
                 note_msg, is_complete,
@@ -441,8 +439,8 @@ class BatchTask:
     * ``do_complete()`` internally calls ``reset_continue_fail_count_with_batch_pass()``
       when a batch completes and more remain — this resets the stage fail-counter
       so multi-batch progress doesn't prematurely exhaust the retry limit.
-    * ``savepoint_file()`` writes the four task lists to a JSON checkpoint under
-      the UCAgent working directory so runs can be inspected and resumed.
+    * ``save_state()`` publishes the four task lists in the owning stage metadata.
+      StageManager commits them together with the workflow and Super state.
     """
 
     def __init__(self, name: str, checker: Checker) -> None:
@@ -450,7 +448,7 @@ class BatchTask:
 
         Args:
             name: Name identifier for the task type (used in log messages and
-                  checkpoint filenames).
+                  stage state).
             checker: The checker instance that owns this batch task.
                      Must have a ``batch_size`` attribute.
         """
@@ -460,79 +458,51 @@ class BatchTask:
         self.cmp_task_list = []  # Completed task list
         self.source_task_list = []  # Source task list (ground truth)
         self.gen_task_list = []  # Generated task list (actual results)
-        self.checkpoint_file = None
         self.checkpoint_error = None
-        checker.add_cb(CB_KEY_SET_STAGE, lambda c: self.on_init())
+        checker.add_cb(CB_KEY_SET_STAGE_MANAGER, lambda c: self.on_init())
         assert hasattr(checker, "batch_size")
 
-    def on_init(self):
-        stage_name = self.checker.get_stage().name.lower().replace(" ", "_")
-        chp_name = stage_name + "_" + hashlib.md5((self.checker.__class__.__name__ + self.name).encode()).hexdigest()
-        self.checkpoint_file = fc.get_abs_path_cwd_ucagent(self.checker.workspace, f"batch_checkpoint_{chp_name}.json")
-        self.loadpoint_file()
-
-    def savepoint_file(self):
-        fpath = self.checkpoint_file
-        if not fpath:
-            return
-        fdirname = os.path.dirname(fpath)
-        if not os.path.exists(fdirname):
-            os.makedirs(fdirname, exist_ok=True)
+    @property
+    def state_key(self):
+        """Identify the checker instance and batch within its owning stage."""
         stage = self.checker.get_stage()
-        title = getattr(stage, "title", None)
-        stage_title = title() if callable(title) else getattr(stage, "name", "")
-        checkpoint = {
-            "source_task_list": self.source_task_list,
-            "gen_task_list": self.gen_task_list,
-            "tbd_task_list": self.tbd_task_list,
-            "cmp_task_list": self.cmp_task_list,
-            "checker_name": self.checker.__class__.__name__,
-            "task_name": self.name,
-            "stage_title": stage_title,
-        }
-        temp_name = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=fdirname,
-                prefix=f".{os.path.basename(fpath)}.",
-                suffix=".tmp",
-                delete=False,
-            ) as handle:
-                temp_name = handle.name
-                json.dump(checkpoint, handle, indent=4, ensure_ascii=False)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temp_name, fpath)
-        finally:
-            if temp_name and os.path.exists(temp_name):
-                os.unlink(temp_name)
+        return f"{stage.checker.index(self.checker)}:{self.name}"
 
-    def loadpoint_file(self):
-        fpath = self.checkpoint_file
+    def on_init(self):
+        """Restore batch lists after the stage's persisted metadata is available."""
+        self.restore_state()
+
+    def save_state(self):
+        """Publish a detached batch state through the workflow's existing writer."""
+        manager = self.checker.stage_manager
+        if manager is None:
+            raise RuntimeError("Attach the checker to its StageManager before saving batch progress")
+        with manager.progress_update():
+            stage = self.checker.get_stage()
+            stage.meta_data.setdefault("batches", {})[self.state_key] = {
+                "checker_name": self.checker.__class__.__name__,
+                "source_task_list": list(self.source_task_list),
+                "gen_task_list": list(self.gen_task_list),
+                "tbd_task_list": list(self.tbd_task_list),
+                "cmp_task_list": list(self.cmp_task_list),
+            }
+            manager.save_stage_info()
+
+    def restore_state(self):
+        """Validate the batch owned by this checker in the restored stage metadata."""
         self.checkpoint_error = None
-        if not fpath:
-            warning(f"{self.name} No checkpoint file path, skip loading checkpoint.")
+        stage = self.checker.get_stage()
+        batches = stage.meta_data.get("batches", {})
+        if self.state_key not in batches:
             return False
-        if not os.path.isfile(fpath):
-            return False
-        invalid_observed = {"checkpoint_file": fpath}
+        invalid_observed = {"stage": stage.name, "batch": self.state_key}
         try:
-            data = fc.load_json_file(fpath)
+            data = copy.deepcopy(batches[self.state_key])
             if not isinstance(data, dict):
-                raise ValueError("checkpoint root must be a JSON object")
-
+                raise ValueError("batch state must be a JSON object")
             expected_checker = self.checker.__class__.__name__
             if data.get("checker_name") != expected_checker:
-                raise ValueError(
-                    f"checker_name must be '{expected_checker}'"
-                )
-            if data.get("task_name") != self.name:
-                raise ValueError(f"task_name must be '{self.name}'")
-            if not isinstance(data.get("stage_title"), str):
-                raise ValueError("stage_title must be a string")
-
+                raise ValueError(f"checker_name must be '{expected_checker}'")
             task_lists = {}
             duplicate_fields = {}
             for field in (
@@ -590,7 +560,7 @@ class BatchTask:
             self.tbd_task_list = task_lists["tbd_task_list"]
             self.cmp_task_list = task_lists["cmp_task_list"]
         except Exception as e:
-            warning(f"{self.name} Load checkpoint file {fpath} fail: {e}")
+            warning(f"{self.name} Invalid saved batch {self.state_key}: {e}")
             self.checkpoint_error = {
                 "error_code": "BATCH_CHECKPOINT_INVALID",
                 "error": f"The persisted batch checkpoint is invalid: {e}.",
@@ -600,8 +570,8 @@ class BatchTask:
                     "current checker and contain unique, valid task identities."
                 ),
                 "next_action": (
-                    "Inspect the reported checkpoint, remove or regenerate the invalid "
-                    "file from current source artifacts, then restart UCAgent."
+                    "Ask an operator to repair the saved progress for this batch from "
+                    "current source artifacts, then restart UCAgent."
                 ),
             }
             return False
@@ -789,7 +759,7 @@ class BatchTask:
                 note_msg.append(f"Process status: {self.get_process_str()}")
                 return False, {"error": note_msg}
 
-            self.savepoint_file()
+            self.save_state()
             if is_complete:
                 return True, "Complete success."
             return True, {"success": f"All {self.name} are done. Finish the required evidence and follow the current task's next_action."}
@@ -813,7 +783,7 @@ class BatchTask:
                  f"for {self.name} completed.")
 
         if remaining_tasks:
-            self.savepoint_file()
+            self.save_state()
             msg = {
                 "error": f"Not all '{self.name}' in this batch have been completed ({self.get_process_str()}). "
                          f"If the quantity meets the requirements, but still show this error, it's because the '{self.name}' you have implemented is not all essential. "
@@ -834,10 +804,11 @@ class BatchTask:
         # Reset batch
         self.tbd_task_list = []
         self.cmp_task_list = []
-        self.savepoint_file()
+        all_done = self.update_current_tbd()
+        self.save_state()
 
         # Check if all tasks are done
-        if self.update_current_tbd():
+        if all_done:
             if is_complete:
                 success_msg["success"] += f" All {self.name} are done, complete success."
             else:

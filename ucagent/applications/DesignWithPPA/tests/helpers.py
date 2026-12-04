@@ -180,6 +180,7 @@ def _chisel_config(output: str = "output", iterations: object = 0) -> Config:
 
 
 def _design_batch_checker(
+    bind_batch_checker,
     tmp_path: Path,
     test_names: list[str],
     *,
@@ -208,29 +209,6 @@ def _design_batch_checker(
         },
     }
 
-    class Stage:
-        """Provide the batch lifecycle callbacks used by BatchTask."""
-
-        name = "shared_test_implementation"
-
-        def title(self) -> str:
-            """Return the deterministic stage title."""
-
-            return self.name
-
-        def reset_continue_fail_count_with_batch_pass(self) -> None:
-            """Record no additional state for this focused fixture."""
-
-    stage = Stage()
-    manager = SimpleNamespace(
-        data={"DESIGN_TEST_TEMPLATE_REPORT": initial_report},
-        stage=stage,
-        stage_index=0,
-        agent=SimpleNamespace(get_tool_by_name=lambda _name: None),
-    )
-    manager.get_data = lambda key, default=None: manager.data.get(key, default)
-    manager.set_data = lambda key, value: manager.data.__setitem__(key, value)
-    manager.get_current_stage = lambda: stage
     cfg = _config()
     checker = DesignAllPassBatchTestsChecker(
         cfg=cfg,
@@ -242,8 +220,8 @@ def _design_batch_checker(
         ret_std_out=False,
         ret_std_error=False,
     )
-    checker.set_workspace(str(tmp_path)).set_stage(stage)
-    checker.set_stage_manager(manager)
+    checker.set_workspace(str(tmp_path)).set_stage(SimpleNamespace(name="shared_test_implementation"))
+    manager = bind_batch_checker(checker, data={"DESIGN_TEST_TEMPLATE_REPORT": initial_report})
     checker.on_init()
     return checker, manager
 

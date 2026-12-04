@@ -160,9 +160,9 @@ class VerifyAgent:
         if self.message_echo_handler is not None:
             # Frontends may forward through message(), which also logs. The
             # outer Agent owns this record; context-local deferral isolates workers.
+            from ucagent.util.output import defer_file_log
             token = MESSAGE_LOG_DEFERRED.set(True)
             try:
-                from ucagent.util.output import defer_file_log
                 with defer_file_log():
                     self.message_echo_handler(msg, end)
             finally:
