@@ -898,15 +898,38 @@ class StageManager(object):
             excerpt = excerpt[:limit] + "...[truncated]"
         return excerpt
 
-    def get_current_tips(self):
+    def _accepted_stage_handoffs(self, stage_index, *, stage_limit=6):
+        """Describe recent completed stages and bounded accepted-output provenance."""
+        handoffs = []
+        first_index = max(0, stage_index - stage_limit)
+        for index, stage in enumerate(self.stages[first_index:stage_index], first_index):
+            if not stage.is_completed():
+                continue
+            history = stage.history_query()
+            journal = stage.meta_get_journal()
+            journal = journal.strip() if isinstance(journal, str) else ""
+            if len(journal) > 400:
+                journal = journal[:400] + "...[truncated]"
+            handoffs.append({
+                "source_stage_index": index, "source_stage_name": stage.name,
+                "status": "accepted", "snapshot_commit": history.commit_meta.get("hash"),
+                "journal_excerpt": journal, "declared_output_patterns": list(stage.output_files)[:12],
+                **history.artifact_provenance(),
+            })
+        return handoffs
+
+    def get_current_tips(self, *, structured=False):
+        """Return current-stage guidance as structured data or model-facing text."""
         work = self._stage_work_view()
         if self.stage_index >= len(self.stages):
             if work is not None:
-                return ("Configured stages have reached delivery. The report is not hardware acceptance. "
+                message = ("Configured stages have reached delivery. The report is not hardware acceptance. "
                         "Use StageWork(show), inspect the report and real artifacts, and continue any independent work. "
                         "For prior work use GoToStage on a reached stage. A remaining human dependency is not a pass. "
                         "Use StageWork(review) only after reviewing all remaining in-scope work.")
-            return "Your mission is completed. No more stages available. You can use `Exit` tool to exit the mission or `GoToStage` tool to go to a specific stage to review."
+            else:
+                message = "Your mission is completed. No more stages available. You can use `Exit` tool to exit the mission or `GoToStage` tool to go to a specific stage to review."
+            return {"message": message} if structured else message
         cstage = self.stages[self.stage_index]
         tips = OrderedDict()
         tips["mission"] = self.mission.name
@@ -924,6 +947,9 @@ class StageManager(object):
         previous_journal = self._previous_stage_journal(self.stage_index)
         if previous_journal:
             tips["previous_stage_journal"] = previous_journal
+        accepted_handoffs = self._accepted_stage_handoffs(self.stage_index)
+        if accepted_handoffs:
+            tips["accepted_stage_handoffs"] = accepted_handoffs
         if work is not None:
             tips["remaining_work"] = {key: len(work[key]) for key in ("ready", "human", "stalled")}
             tips["work_instruction"] = ("Use StageWork(show) and continue the first ready item. Keep missing inputs separate; "
@@ -987,8 +1013,11 @@ class StageManager(object):
             if current_tips:
                 random.shuffle(current_tips)
                 tips["tips"] = current_tips
-        tips = make_llm_tool_ret(tips)
-        return self.attach_todo_summary(tips)
+        if structured:
+            if self.force_todo and self.todo_panel:
+                tips["todo_summary"] = self.todo_panel._summary()
+            return tips
+        return self.attach_todo_summary(make_llm_tool_ret(tips))
 
     def detail(self):
         """

@@ -1,7 +1,7 @@
 """Validated multi-agent configuration and task contracts, independent of transport."""
 
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ucagent.core.agent.model_config import ModelConnection, resolve_agent_model_config
@@ -11,6 +11,31 @@ class StrictModel(BaseModel):
     """Reject ambiguous fields instead of silently weakening a task contract."""
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+
+HandoffText = Annotated[str, Field(min_length=1, max_length=600)]
+
+
+class TaskHandoff(StrictModel):
+    """Carry bounded Sub-reported notes without replacing Checker evidence."""
+
+    key_points: list[HandoffText] = Field(default_factory=list, max_length=6)
+    evidence_refs: list[HandoffText] = Field(default_factory=list, max_length=8)
+    open_items: list[HandoffText] = Field(default_factory=list, max_length=6)
+    next_step: str | None = Field(default=None, max_length=800)
+
+
+class AcceptedTaskHandoff(StrictModel):
+    """Persist a scope-accepted report and its exact stage and artifact provenance."""
+
+    source_task_id: str = Field(min_length=1)
+    source_plan_id: str = Field(min_length=1)
+    source_stage_index: int = Field(ge=0, strict=True)
+    source_stage_name: str
+    scope_stages: dict[int, str | None] = Field(min_length=1)
+    handoff: TaskHandoff
+    artifacts: dict[str, Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] = Field(max_length=12)
+    artifacts_truncated: bool
 
 
 class Limits(StrictModel):
@@ -120,6 +145,10 @@ class TaskSpec(StrictModel):
         "Do not restate or override the workflow's tool sequence or completion rules.")
     role: str | None = None
     depends_on: list[str] = Field(default_factory=list)
+    handoff_from: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=8, description=
+        "Exact source_task_id values from accepted_task_handoffs to include in this Sub's context. "
+        "These are accepted worker IDs, not plan-local dependency references. Declare files separately in inputs.")
     inputs: list[str] = Field(default_factory=list, description=
         "Exact existing input files; no globs or directories. Stage/auto/subtree scopes inherit workflow "
         "file permissions and may update writable inputs without listing them as outputs. In task scope, "

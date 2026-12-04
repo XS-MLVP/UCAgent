@@ -279,11 +279,15 @@ def test_worker_http_check_and_submit_wait_for_final_stage_validation(tmp_path):
                     assert not response.is_error and json.loads(response.content[0].text)["check_pass"]
                     response = await session.call_tool("SetCurrentStageJournal", {"journal": "Actual evidence produced"})
                     assert not response.is_error
-                    response = await session.call_tool("SubmitTaskResult", {"timeout": 450, "summary": "Actual evidence produced"})
+                    response = await session.call_tool("SubmitTaskResult", {
+                        "timeout": 450, "summary": "Actual evidence produced",
+                        "handoff": {"key_points": ["HTTP worker produced evidence"],
+                                    "evidence_refs": ["out/result.md"]}})
                     assert not response.is_error
                     data = json.loads(response.content[0].text)
                     assert data["submitted"] and data["validation_pending"]
                     assert agent.stage_manager.stage_index == 0
+                    assert agent.multi_agent.accepted_task_handoffs() == []
                     seen.append(data)
 
     def run(worker):
@@ -299,6 +303,9 @@ def test_worker_http_check_and_submit_wait_for_final_stage_validation(tmp_path):
         assert len(seen) == 1
         record = agent.multi_agent.records[result["plans"]["complete"]["task_refs"]["t"]]
         assert record.result["timeout"] == 450
+        handoff, = agent.multi_agent.accepted_task_handoffs()
+        assert handoff["source_task_id"] == record.key
+        assert handoff["key_points"] == ["HTTP worker produced evidence"]
         # MCP normalizes JSON-string arguments before dispatching the bound tool.
         assert record.result["stage_args"] == {"full_output": True}
     finally:

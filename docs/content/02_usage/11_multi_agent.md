@@ -157,6 +157,24 @@ YAML 中可用 `agent_models.global`、`agent_models.super`、`agent_models.sub`
 
 `Check` 不自动提交。`SubmitTaskResult` 成功只表示已提交、等待执行退出和验收，不表示阶段完成。框架在所有写入者停止后复核产物，再执行适用的根阶段门禁；纯分组节点不追加父 Checker。开发者状态机与所有权见 [多 Agent 开发架构](../03_develop/12_multi_agent_architecture.md)。
 
+Sub 可在 `SubmitTaskResult` 中提供可选的 `handoff` 对象，列出 `key_points`、`evidence_refs`、`open_items` 和 `next_step`。任务与委派范围均验收后，Super 可从 `accepted_task_handoffs` 复制最多 8 个准确的 `source_task_id` 到下一任务的 `handoff_from`。选中的要点进入该 Sub 的初始任务消息和 `CurrentTips.accepted_task_handoffs`。在 `instruction` 说明用途，在 `inputs` 声明所需文件；交接引用不改变工作流或任务文件权限。要点来自 Sub 报告，仍须对照 Checker 结果和产物核实。
+
+```json
+{
+  "summary": "完成当前功能检查。",
+  "handoff": {
+    "key_points": ["默认 WIDTH=64 时，最大无符号值加 1 的结果为 sum=0、cout=1。"],
+    "evidence_refs": ["unit_test/Adder_functions_and_checks.md"],
+    "open_items": ["非默认 WIDTH 配置尚未验证。"],
+    "next_step": "确认目标 WIDTH 配置实际生效，再复用边界向量。"
+  }
+}
+```
+
+`handoff_from` 使用返回的真实 Sub ID，如 `stage-003-build-dut-sub-002`，不可拼接 `plan_id/id`。`depends_on` 只控制同计划内的依赖调度，不使尚未通过范围验收的任务成为交接来源。规划默认显示最近 8 条；checkpoint 保存最近 128 条及未完成任务仍需引用的记录，恢复后重新比对当前产物。未知、未验收或已淘汰来源会被拒绝。
+
+`accepted_stage_handoffs` 提供最近已完成阶段的日志和产物快照对比。产物缺失、已变化或无可用快照时先报告并核实；前序验收不能代替当前阶段检查。
+
 Super 必须真实调用模型，通过 `SubAgentTool` 提交计划。框架不会自行分析生成替代计划。提交后收拢当前执行，等待任务验收事件再唤醒 Super；等待期间不轮询模型。普通文字回复会在同一会话与原预算内续跑，不能当作业务完成。`PauseWorkflow` 按问题类别暂停；恢复动作与预算规则见下文。普通聊天不会重新进入规划循环。
 
 ```json

@@ -16,7 +16,7 @@ from pydantic import Field, model_validator
 from ucagent.core.tools.uctool import UCTool, EmptyArgs
 from ucagent.util.config import Config
 from ucagent.util.functions import get_tools_from_cfg
-from .contracts import StrictModel
+from .contracts import StrictModel, TaskHandoff
 from .recovery import IssueReport, ISSUE_POLICIES, ExecutionCircuitOpen
 
 
@@ -28,6 +28,9 @@ class SubmitArgs(StrictModel):
     stage_args: dict | str | None = None
     timeout: int = Field(default=0, ge=0, description="Final Checker timeout in seconds")
     summary: str = Field(min_length=1, max_length=16000, description="Actual work and remaining issues")
+    handoff: TaskHandoff | None = Field(default=None, description=
+        "Concise key_points, evidence_refs, open_items and next_step for Super's next plan. "
+        "Sub-reported notes become reusable only after framework acceptance.")
 
 
     @model_validator(mode="after")
@@ -255,6 +258,8 @@ class WorkerSession:
         submission = self.submission_state()
         return {**scope,
                 "submission": submission, "next_action": submission["next_action"],
+                "accepted_stage_handoffs": scope.get("accepted_stage_handoffs", []),
+                "accepted_task_handoffs": self.service.accepted_task_handoffs(self.record.spec.handoff_from),
                 "handoff_inputs": self.service.handoff.run["input_manifest"] if self.service.handoff else [],
                 "file_access": self.file_access_policy(),
                 "available_tools": (["CurrentTips", "SubmitTaskResult"] if scope["scope_done"]
@@ -351,7 +356,9 @@ class WorkerSession:
                                     worker=self, delegate=t) for t in tools]
         actions = [
             ("CurrentTips", "Read your current authorized task step and its step_token.", EmptyArgs, "tips"),
-            ("SubmitTaskResult", "Submit actual work and stop this worker. Stage tasks require all authorized substages "
+            ("SubmitTaskResult", "Submit actual work and stop this worker. Optionally include a concise handoff with "
+             "key_points, evidence_refs, open_items and next_step. These are Sub-reported claims, not Checker evidence. "
+             "Stage tasks require all authorized substages "
              "or all stage batches checked, required Skill evidence and a journal. File-only tasks submit against their "
              "artifact contract without stage tools. Rejection keeps this worker active. This does not declare the stage passed.", SubmitArgs, "submit"),
         ]
@@ -406,7 +413,11 @@ class WorkerSession:
                                 "next_action": "The reported prerequisites are available. Continue with the authorized tools, or report the actual unmet condition and invocation evidence."}
                     arguments["issue"] = {**report.model_dump(), "source": "sub_report",
                                           "evidence": [e for e in r.tool_evidence if e["id"] in report.evidence_ids], "checks": checks}
+                handoff = arguments.get("handoff")
+                if handoff is not None:
+                    handoff = TaskHandoff.model_validate(handoff).model_dump()
                 r.result = {"summary": arguments["summary"], "status": status, "issue": arguments.get("issue"),
+                            "handoff": handoff,
                             "stage_args": arguments.get("stage_args") if arguments.get("stage_args") is not None
                                 else copy.deepcopy(self._checked_args), "timeout": arguments.get("timeout", 0)}
                 r.state = "submitted"

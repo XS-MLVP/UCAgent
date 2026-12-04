@@ -18,7 +18,7 @@ from ucagent.util.persistence import atomic_json
 
 from ucagent.util.log import log_msg, warning
 from ucagent.util.file_policy import normalize_relative_path, is_file_writeable
-from .contracts import TaskPlan
+from .contracts import TaskPlan, AcceptedTaskHandoff
 from .supervisor import StageDriver, StageLease
 from .recovery import RecoveryControl, BudgetExhausted, ExecutionCircuitOpen, ISSUE_POLICIES
 
@@ -137,6 +137,7 @@ class MultiAgentService(RecoveryControl):
         self.endpoint_factory = None
         self.records = {}
         self.plans = {}
+        self._accepted_handoffs = {}
         self._cv = threading.Condition(threading.RLock())
         self._closed = False
         self._running = 0
@@ -211,6 +212,7 @@ class MultiAgentService(RecoveryControl):
             for key, record in self.records.items():
                 workers[key] = {"spec": record.spec.model_dump(), "split": record.split,
                                 "stage_index": record.stage_index,
+                                "handoff_pending": self.plans.get(record.plan_id, {}).get("state") != "completed",
                                 "root": self.stage_key(record.lease.root),
                                 "steps": [self.stage_key(stage) for stage in record.lease.steps]}
             usage = copy.deepcopy(self._supervisor_usage)
@@ -220,6 +222,7 @@ class MultiAgentService(RecoveryControl):
                     "backend_turns": turn.get("backend_turns", 0), "rounds": turn["rounds"], "calls": turn["calls"],
                     "remaining": max(0, turn["deadline"] - now) if turn["deadline"] is not None else None}
             state = {"version": 1, "supervisor_usage": usage, "workers": workers, "workflow": getattr(self.agent, "plugin_workflow", ""),
+                     "accepted_task_handoffs": list(self._accepted_handoffs.values()),
                      "stages": [stage.name for stage in self.agent.stage_manager.stages],
                      "issue": self.issue, "recovery_history": self.recovery_history, "recovered": list(self._recovered),
                      "stage_grants": self._stage_grants, "scope_revisions": self._scope_revisions,
@@ -251,6 +254,20 @@ class MultiAgentService(RecoveryControl):
             self._task_budgets[(item["stage"], tuple(item["target"]))] = TaskBudget(**data)
         self._restored_worker_budgets = state["worker_budgets"]
         self._restored_workers = state["workers"]
+        stages = self.agent.stage_manager.stages
+        for raw in state.get("accepted_task_handoffs", []):
+            entry = AcceptedTaskHandoff.model_validate(raw).model_dump()
+            index = entry["source_stage_index"]
+            if (index >= len(stages) or stages[index].name != entry["source_stage_name"]
+                    or index not in entry["scope_stages"]
+                    or any(i < 0 or i >= len(stages) for i in entry["scope_stages"])
+                    or entry["source_task_id"] in self._accepted_handoffs):
+                raise ValueError("Invalid accepted task handoff provenance in checkpoint")
+            for path in entry["artifacts"]:
+                if normalize_relative_path(path) != path or not path:
+                    raise ValueError("Invalid accepted task handoff artifact path in checkpoint")
+            self._accepted_handoffs[entry["source_task_id"]] = entry
+        self._prune_task_handoffs()
         if "worker_sequences" in state:
             self._worker_sequences = {int(key): value for key, value in state["worker_sequences"].items()}
         else:
@@ -551,6 +568,10 @@ class MultiAgentService(RecoveryControl):
                 if role_name not in self.settings.roles:
                     raise ValueError(f"Unknown role {role_name}; available: {list(self.settings.roles)}")
                 role = self.settings.roles[role_name]
+                for source in task.handoff_from:
+                    if self._accepted_task_handoff(source) is None:
+                        raise ValueError(f"Task handoff source is not accepted: {source}. "
+                                         "Select source_task_id from CurrentTips.accepted_task_handoffs.")
                 if split:
                     if not task.outputs:
                         raise ValueError("Split tasks require explicit file outputs")
@@ -644,6 +665,8 @@ class MultiAgentService(RecoveryControl):
                       "stage_index": r.stage_index, "state": r.state, "attempt": r.attempt,
                       "instruction": r.spec.instruction,
                       "summary": (r.result or {}).get("summary"), "artifacts": dict(r.artifacts),
+                      "handoff_from": list(r.spec.handoff_from),
+                      "handoff_accepted": self._accepted_task_handoff(r.key) is not None,
                       "issue": (r.result or {}).get("issue"),
                       "execution_issue": copy.deepcopy(r.execution_issue),
                       "batch_progress": r.batch_progress,
@@ -660,6 +683,84 @@ class MultiAgentService(RecoveryControl):
                                 "worker_starts": sum(b.attempts for b in self._task_budgets.values()),
                                 "planning_turns": sum(self._planning_turns.values())},
                     "events": list(self._events[-30:])}
+
+    def _accepted_task_handoff(self, source_id):
+        """Reject reports whose accepted stages have been invalidated or accepted again."""
+        entry = self._accepted_handoffs.get(source_id)
+        if entry is None:
+            return None
+        stages = self.agent.stage_manager.stages
+        for index, commit in entry["scope_stages"].items():
+            stage = stages[index]
+            if not stage.is_completed() or stage.history_query().commit_meta.get("hash") != commit:
+                return None
+        return entry
+
+    def _prune_task_handoffs(self):
+        """Bound recent reports while retaining references needed by unfinished workers."""
+        pinned = set()
+        stages = self.agent.stage_manager.stages
+        for key, saved in self._restored_workers.items():
+            indices = [index for index in (saved["root"], *saved["steps"]) if index >= 0]
+            pending = ((self.issue or {}).get("task_id") == key
+                       or any(not stages[index].is_completed() for index in indices))
+            if key not in self.records and saved.get("handoff_pending", True) and pending:
+                pinned.update(saved["spec"].get("handoff_from", []))
+        for record in self.records.values():
+            plan_state = self.plans.get(record.plan_id, {}).get("state")
+            pending = (plan_state == "running" or (self.issue or {}).get("task_id") == record.key
+                       or any(not stage.is_completed() for stage in (record.lease.root, *record.lease.steps)
+                              if stage in stages))
+            if plan_state != "completed" and pending:
+                pinned.update(record.spec.handoff_from)
+        retained = set(list(self._accepted_handoffs)[-128:]) | pinned
+        self._accepted_handoffs = {key: entry for key, entry in self._accepted_handoffs.items()
+                                   if key in retained}
+
+    def accepted_task_handoffs(self, source_ids=None):
+        """Project recent or explicitly selected accepted notes with current artifact comparisons."""
+        with self._cv:
+            sources = (reversed(self._accepted_handoffs) if source_ids is None
+                       else dict.fromkeys(source_ids))
+            accepted = []
+            for source in sources:
+                entry = self._accepted_task_handoff(source)
+                if entry is None:
+                    if source_ids is not None:
+                        raise ValueError(f"Task handoff source is not accepted: {source}. "
+                                         "Ask Super to select a current accepted source.")
+                    continue
+                artifacts = []
+                for path, snapshot_sha256 in entry["artifacts"].items():
+                    current_sha256, current_status = None, "missing"
+                    try:
+                        target = self.path(path)
+                        if target.is_file():
+                            current_status = "too_large_to_hash"
+                            if target.stat().st_size <= 128 * 1024:
+                                with target.open("rb") as stream:
+                                    content = stream.read(128 * 1024 + 1)
+                                if len(content) <= 128 * 1024:
+                                    current_sha256 = hashlib.sha256(content).hexdigest()
+                                    current_status = "compared"
+                        elif target.exists():
+                            current_status = "unavailable"
+                    except (OSError, ValueError):
+                        current_status = "unavailable"
+                    artifacts.append({"path": path, "snapshot_sha256": snapshot_sha256,
+                                      "current_sha256": current_sha256, "current_status": current_status,
+                                      "current_matches_snapshot": (
+                                          current_sha256 == snapshot_sha256 if current_status == "compared"
+                                          else False if current_status == "missing" else None)})
+                accepted.append({"status": "accepted", "scope_accepted": True,
+                                 "content_origin": "Sub-reported claims; verify against referenced artifacts and Checker results.",
+                                 **{key: entry[key] for key in ("source_task_id", "source_plan_id",
+                                                              "source_stage_index", "source_stage_name")},
+                                 **copy.deepcopy(entry["handoff"]), "artifacts": artifacts,
+                                 "artifacts_truncated": entry["artifacts_truncated"]})
+                if len(accepted) == 8:
+                    break
+            return accepted
 
     def worker_snapshots(self):
         """Expose detached worker views separately from the planner's task summaries."""
@@ -972,6 +1073,23 @@ class MultiAgentService(RecoveryControl):
                         "waiting_human" if getattr(self.agent, "_need_human", False) else
                         "needs_attention" if any(r.state == "needs_attention" for r in records) else "failed")
                     self.plans[name]["validation"] = result
+                if result.get("complete") is True:
+                    for record in records:
+                        handoff = (record.result or {}).get("handoff")
+                        if record.state != "verified" or handoff is None:
+                            continue
+                        scope_stages = {self.stage_key(stage): stage.history_query().commit_meta.get("hash")
+                                        for stage in (record.lease.root, *record.lease.steps)
+                                        if stage in self.agent.stage_manager.stages}
+                        entry = AcceptedTaskHandoff(
+                            source_task_id=record.key, source_plan_id=record.plan_id,
+                            source_stage_index=record.stage_index,
+                            source_stage_name=self.agent.stage_manager.stages[record.stage_index].name,
+                            scope_stages=scope_stages, handoff=handoff,
+                            artifacts=dict(sorted(record.artifacts.items())[:12]),
+                            artifacts_truncated=len(record.artifacts) > 12)
+                        self._accepted_handoffs[record.key] = entry.model_dump()
+                    self._prune_task_handoffs()
                 self.driver.release(lease)
                 if not self._workflow_lock.locked():
                     self.workflow_state = "waiting_plan" if result.get("complete") else self.plans[records[0].plan_id]["state"]
@@ -996,7 +1114,8 @@ class MultiAgentService(RecoveryControl):
                                      "and a journal, then calls SubmitTaskResult.",
                             "task": "Independent file artifacts only; no Check, Skill or stage journal tools."}},
                     "handoff": self.handoff.context(self.planning["token"] if self.planning and self.planning.get("handoff") else None) if self.handoff else None,
-                    "stage": self.agent.stage_manager.get_current_tips() if current is not None else None,
+                    "stage": self.agent.stage_manager.get_current_tips(structured=True) if current is not None else None,
+                    "accepted_task_handoffs": self.accepted_task_handoffs(),
                     "stage_index": self.agent.stage_manager.stage_index,
                     "stage_name": getattr(current, "name", None),
                     "planning_token": self.planning["token"] if self.planning else None,

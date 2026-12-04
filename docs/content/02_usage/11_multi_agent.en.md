@@ -156,6 +156,24 @@ In YAML, set `model_name`, `api_base`, and `api_key` under `agent_models.global`
 
 `Check` does not submit automatically. Successful `SubmitTaskResult` means submitted and awaiting execution teardown and acceptance, not stage completion. Once all writers stop, the framework rechecks artifacts and applies any root-stage gates; pure groups do not add a parent Checker. See [Multi-Agent Development Architecture](../03_develop/12_multi_agent_architecture.md) for state transitions and ownership.
 
+A Sub may include an optional `handoff` in `SubmitTaskResult`, containing `key_points`, `evidence_refs`, `open_items`, and `next_step`. After both the task and its scope are accepted, Super can copy up to eight exact `source_task_id` values from `accepted_task_handoffs` into the next task's `handoff_from`. Selected notes enter that Sub's initial task message and `CurrentTips.accepted_task_handoffs`. Explain their use in `instruction` and declare required files in `inputs`; handoff references do not change workflow or task file permissions. Notes are Sub reports and must be checked against actual artifacts and Checker results.
+
+```json
+{
+  "summary": "Completed the current function check.",
+  "handoff": {
+    "key_points": ["At WIDTH=64, maximum unsigned value plus one produces sum=0 and cout=1."],
+    "evidence_refs": ["unit_test/Adder_functions_and_checks.md"],
+    "open_items": ["Non-default WIDTH configurations have not been verified."],
+    "next_step": "Confirm the target WIDTH is active before reusing the boundary vector."
+  }
+}
+```
+
+Use returned Sub IDs such as `stage-003-build-dut-sub-002` in `handoff_from`; never construct `plan_id/id`. `depends_on` only controls scheduling within a plan and does not make an unaccepted scope eligible. Planning shows the latest eight entries; checkpoints retain the latest 128 plus sources still needed by unfinished tasks. Current artifacts are compared again after recovery. Unknown, unaccepted, or evicted sources are rejected.
+
+`accepted_stage_handoffs` provides recent completed-stage journals and artifact snapshot comparisons. Report and inspect missing or changed artifacts and unavailable snapshots before relying on them. Prior acceptance does not replace current-stage checks.
+
 Super must actually call the model and submit a plan through `SubAgentTool`. The framework does not analyze the task and generate a substitute plan. After submission, the current execution settles and waits for task acceptance events before waking Super; the model is not polled while waiting. A plain text reply continues in the same session and budget rather than counting as task completion. `PauseWorkflow` pauses by issue category; recovery actions and budget rules are described below. Ordinary chat does not re-enter the planning loop.
 
 ```json

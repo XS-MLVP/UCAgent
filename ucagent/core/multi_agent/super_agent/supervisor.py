@@ -5,6 +5,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 import threading
 from uuid import uuid4
+from ucagent.util.functions import make_llm_tool_ret
 
 
 STAGE_OWNER = ContextVar("multi_agent_stage_owner", default=None)
@@ -94,10 +95,12 @@ class StageDriver:
                                                if stage in self.manager.stages[self.manager.stage_index:]]}
             if done:
                 return {**context, "scope_done": True, "next_action": "SubmitTaskResult"}
+            current_tips = self.manager.get_current_tips(structured=True)
             return {**context, "scope_done": False, "step_token": lease.token,
                     "next_action": "CompleteSubStage" if lease.steps else "Check",
                     "stage_index": self.manager.stage_index,
-                    "tips": self.manager.get_current_tips()}
+                    "tips": make_llm_tool_ret(current_tips),
+                    "accepted_stage_handoffs": current_tips.get("accepted_stage_handoffs", [])}
 
     def check(self, lease, timeout, stage_args, actor=None):
         """Run Check under the single mutation owner, including batch transitions."""
