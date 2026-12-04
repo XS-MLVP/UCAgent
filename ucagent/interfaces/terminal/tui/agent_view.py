@@ -68,10 +68,19 @@ class SuperAgentView:
                     self.generations[key] = page.get("generation")
                     return page
                 # A relaunch can switch the proxy between status and events. Read the
-                # original archive at the original cursor, without consuming the new run.
+                # original execution's availability without consuming the new run.
         params.pop("generation", None)
         return self.client.request("GET", f"/api/task/{self.task_id}/events",
                                    params={**params, "client_id": client_id})
+
+    def logs(self, *, worker_id="", worker_attempt=1, client_id=None):
+        """Load bounded text tails for this exact execution after its live stream ends."""
+        row = self.last_snapshot or self.initial_snapshot()
+        params = {"client_id": client_id or row["client_id"], "worker_id": worker_id,
+                  "worker_attempt": worker_attempt}
+        channels = ("messages", "system") if worker_id else ("messages", "system", "preparation")
+        return {channel: self.client.request("GET", f"/api/task/{self.task_id}/logs",
+                    params={**params, "channel": channel}) for channel in channels}
 
     def submit_input(self, text, *, command=False):
         """Execute operator commands or enqueue planning-boundary guidance."""
@@ -142,6 +151,11 @@ class SubAgentView:
                                        worker_attempt=attempt, client_id=self.client_id)
         return {**page, "data": [row for row in page.get("data", [])
                 if row.get("worker_id") == self.worker_id and row.get("worker_attempt", 1) == attempt]}
+
+    def logs(self):
+        """Select this Sub's saved attempt without borrowing its parent's output."""
+        return self.parent.logs(worker_id=self.worker_id, worker_attempt=self.worker_attempt,
+                                client_id=self.client_id)
 
     def submit_input(self, text, *, command=False):
         """Route guidance through the Super without creating a second worker input owner."""

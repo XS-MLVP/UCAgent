@@ -23,7 +23,7 @@ def test_classification_uses_provenance_not_text_or_severity():
     """A warning returned to a model is a tool reply; transport failures stay HTTP."""
     assert event_channel(dict(view="activity", source="model", kind="message", text="[INFO] GET /mcp")) == "messages"
     assert event_channel(dict(view="activity", source="tool", kind="result", level="ERROR")) == "messages"
-    assert event_channel(dict(view="system", source="http", level="ERROR")) == "http"
+    assert event_channel(dict(view="system", source="http", level="ERROR")) is None
     assert event_channel(dict(view="activity", source="stage", kind="log", level="INFO")) == "system"
     assert event_channel(dict(view="raw", source="console", level="ERROR")) is None
     assert event_channel(dict(view="activity", source="command", kind="result", level="INFO")) is None
@@ -115,39 +115,25 @@ async def test_real_page_routes_once_and_preserves_original_format(tmp_path, sub
         assert displayed(messages) == expected[who][0]
         assert displayed(messages).count("END OF TOOL") == 1
         assert displayed(messages).count("Tool Calls:") == 1
-        assert console.views == ("system", "http") and console.active_view == "system"
-        assert displayed(console._output_log("system")) == expected[who][1]
-        assert isinstance(console._output_log("system"), RichLog)
-        await pilot.click("#view-http")
-        deadline = asyncio.get_running_loop().time() + 3
-        while console.active_view != "http":
-            assert asyncio.get_running_loop().time() < deadline
-            await pilot.pause(.02)
-        assert displayed(console._output_log("http")) == expected[who][2]
-        assert str(console.query_one("#view-http").label) == "HTTP"
+        assert not list(console.query(Tabs))
+        assert not list(console.query("#console-views"))
+        assert displayed(console._output_log()) == expected[who][1]
+        assert isinstance(console._output_log(), RichLog)
+        assert "POST /mcp" not in displayed(console._output_log())
         assert any(span.style == "bold green" if sub else span.style == "bold magenta"
                    for line in messages.export_state().render_history for span in line.spans)
-        before = [displayed(panel) for panel in (messages, console._output_log("system"), console._output_log("http"))]
+        before = [displayed(panel) for panel in (messages, console._output_log())]
         await page.refresh_view()
         view.fail = True
         await page.refresh_view()
         view.fail = False
         await page.refresh_view()
-        assert [displayed(panel) for panel in (messages, console._output_log("system"), console._output_log("http"))] == before
-        await pilot.click("#view-http")
-        assert console.query_one(Tabs).active == "view-http"
+        assert [displayed(panel) for panel in (messages, console._output_log())] == before
         if not sub:
-            error = "\x1b[31mHTTP connection failed\x1b[0m\n"
-            events.append(error, view="system", source="http", level="ERROR")
+            events.append("HTTP connection failed\n", view="system", source="http", level="ERROR")
             await page.refresh_view()
-            assert displayed(console._output_log("http")).endswith("HTTP connection failed\n")
-            assert "HTTP connection failed" not in displayed(console._output_log("system"))
-            assert any(segment.style and segment.style.color and segment.style.color.number == 1
-                       for row in console._output_log("http").lines for segment in row)
-            assert str(console.query_one("#view-http").label) == "HTTP"
-            console.clear_output(view="http", sync_to_console=False)
-            await page.refresh_view()
-            assert displayed(console._output_log("http")) == ""
+            assert "HTTP connection failed" not in displayed(console._output_log())
+            assert not list(console.query(Tabs))
         # New executions can repeat the same response under a new event identity.
         replacement = EventBuffer()
         if sub:
@@ -162,7 +148,7 @@ async def test_real_page_routes_once_and_preserves_original_format(tmp_path, sub
             assert asyncio.get_running_loop().time() < deadline
             await pilot.pause(.01)
         assert displayed(messages) == who + " ANSWER TAIL\n"
-        assert displayed(console._output_log("system")) == ""
+        assert displayed(console._output_log()) == ""
         if not sub:
             (tmp_path / "super-tui.svg").write_text(app.export_screenshot())
 
@@ -210,7 +196,7 @@ async def test_real_tool_console_logs_survive_capture_and_page_routing(tmp_path,
         page = app.screen
         await page.refresh_view()
         console = page.query_one(ConsoleWidget)
-        system = displayed(console._output_log("system"))
+        system = displayed(console._output_log())
         messages = displayed(page.query_one(MessagesPanel))
         who = "sub-1" if sub else "super"
         assert system.count("Reading text file") == 1
@@ -228,11 +214,10 @@ async def test_real_tool_console_logs_survive_capture_and_page_routing(tmp_path,
         assert messages.count("UNIQUE FILE BODY") == 1
         assert messages.count("ReadTextFile: started") == 1
         assert any(segment.style and segment.style.color and segment.style.color.number == 2
-                   for row in console._output_log("system").lines for segment in row)
-        await pilot.click("#view-http")
-        assert displayed(console._output_log("http")) == who + " HTTP REQUEST\n"
+                   for row in console._output_log().lines for segment in row)
+        assert not list(console.query(Tabs))
         await page.refresh_view()
-        assert displayed(console._output_log("system")) == system
+        assert displayed(console._output_log()) == system
         assert displayed(page.query_one(MessagesPanel)) == messages
 
 
@@ -268,8 +253,7 @@ async def test_mcp_control_result_uses_original_projection_in_messages():
         assert displayed(messages) == expected
         assert "coordination-marker" not in displayed(messages)
         console = page.query_one(ConsoleWidget)
-        assert console.export_state(view="system").entries == []
-        assert console.export_state(view="http").entries == []
+        assert console.export_state().entries == []
         await page.refresh_view()
         assert displayed(messages) == expected
 
@@ -288,7 +272,7 @@ async def test_explicit_command_keeps_inline_result_format():
         page = app.screen
         await page.on_console_input_command_submitted(ConsoleInput.CommandSubmitted("/status"))
         console = page.query_one(ConsoleWidget)
-        lines = console._output_log("system").lines
+        lines = console._output_log().lines
         assert lines[0].text.startswith("┌") and lines[0].text.endswith("┐")
         assert lines[1].text.startswith("│ > /status") and lines[1].text.endswith("│")
         assert lines[2].text.startswith("└") and lines[2].text.endswith("┘")

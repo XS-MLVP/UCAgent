@@ -110,7 +110,7 @@ def saved_output(runtime, agent_id):
         statistics={"LLM": "sub-model", "Tool Calls": 3},
         tools=[{"name": "ReadTextFile", "call_count": 3, "is_hot": False}],
         changed_files=[{"path": "out/sub.txt"}], backend="codex")
-    run.update(process_status="running", workflow="p:produce")
+    run.update(process_status="running", workflow="p:produce", cmd_api={"status": "running"})
     rows = [dict(id=1, task_id=agent_id, kind="message", view="activity", text="SUPER DETAILS\n"),
             dict(id=2, task_id=agent_id, worker_id=child, kind="message", view="activity", text="SUB DETAILS\n"),
             dict(id=3, task_id=agent_id, kind="log", view="system", text="SERVICE READY\n"),
@@ -129,15 +129,16 @@ def saved_output(runtime, agent_id):
             row.update(source="runtime", level="INFO")
         if row.get("worker_id"):
             row.setdefault("worker_attempt", 1)
-    previous = runtime.client.request
-    def request(method, path, *, body=None, params=None):
-        """Serve immutable standard events while preserving the client's submission contract."""
-        if path.endswith("/events"):
+    previous = getattr(runtime.client, "cmd", None)
+    def cmd(task_id, endpoint, *, params):
+        """Serve bounded live events only from the requested running execution."""
+        if task_id == agent_id and endpoint == "events":
             views = {"activity", "system"} if params.get("view", "combined") == "combined" else {params["view"]}
             selected = [row for row in rows if row["view"] in views and row["id"] > params["after"]]
             return {"data": selected, "cursor": selected[-1]["id"] if selected else params["after"], "gap": False}
-        return previous(method, path, body=body, params=params)
-    runtime.client.request = request
+        assert previous is not None
+        return previous(task_id, endpoint, params=params)
+    runtime.client.cmd = cmd
     return child
 
 @pytest.mark.asyncio
@@ -381,8 +382,8 @@ async def test_execution_history_completion_and_console_are_page_local(global_se
         assert calls[-1] == (f"Regarding Sub {child}: add boundary cases", False)
         assert sub.history == ["add boundary cases"]
         assert parent.history == ["status", "consider the timing constraint"]
-        assert "SERVICE READY" in "".join(x.payload for x in parent.query_one(ConsoleWidget).export_state(view="system").entries)
-        assert "SERVICE READY" not in "".join(x.payload for x in sub.query_one(ConsoleWidget).export_state(view="system").entries)
+        assert "SERVICE READY" in "".join(x.payload for x in parent.query_one(ConsoleWidget).export_state().entries)
+        assert "SERVICE READY" not in "".join(x.payload for x in sub.query_one(ConsoleWidget).export_state().entries)
         assert "consider the timing constraint" not in frontend.render_console_entries_since()
         await pilot.press("escape", "escape")
         assert not app.history
@@ -429,7 +430,7 @@ async def test_super_and_sub_missions_console_and_details_are_scoped(global_sess
     def rendered(page, selector):
         return str(page.query_one(selector, Static).render())
     def console(page):
-        return "".join(row.payload for row in page.query_one(ConsoleWidget).export_state(view="system").entries)
+        return "".join(row.payload for row in page.query_one(ConsoleWidget).export_state().entries)
     async with app.run_test(size=(160, 48)) as pilot:
         await pilot.pause(.2)
         app.open_agent(agent_id)
@@ -518,8 +519,8 @@ async def test_global_user_messages_end_before_streamed_reply(global_session):
 
 
 @pytest.mark.asyncio
-async def test_console_categories_preserve_draft_scroll_and_clear(global_session):
-    """System and HTTP tabs retain independent scrolling without reintroducing raw output."""
+async def test_console_preserves_draft_scroll_and_clear_without_tabs(global_session):
+    """The single system Console retains scrolling and drafts without an HTTP category."""
     from textual.widgets import Tabs
     from ucagent.interfaces.terminal.tui.widgets.console import ConsoleWidget
     _, runtime, _ = global_session
@@ -530,22 +531,17 @@ async def test_console_categories_preserve_draft_scroll_and_clear(global_session
         await wait_for_agent_messages(pilot, task, "SUPER DETAILS")
         page, console = app.screen, app.screen.query_one(ConsoleWidget)
         field = page.query_one("#console-input", Input)
-        assert console.active_view == "system" and console.views == ("system", "http")
-        assert "SERVICE READY" in panel_text(console._output_log("system"))
-        assert "SUPER DETAILS" not in panel_text(console._output_log("system"))
+        assert not list(console.query(Tabs))
+        assert "SERVICE READY" in panel_text(console._output_log())
+        assert "SUPER DETAILS" not in panel_text(console._output_log())
         field.value = "unfinished guidance"
-        console.append_output("".join(f"line {i}\n" for i in range(100)), view="system", sync_to_console=False)
+        console.append_output("".join(f"line {i}\n" for i in range(100)), sync_to_console=False)
         await pilot.pause()
         console.page_scroll(-50, auto_enter=True)
         await pilot.pause()
         position = console._get_scrollable().scroll_y
         assert console._manual_scroll
-        await pilot.click("#view-http")
-        assert not console._manual_scroll
-        await pilot.click("#view-system")
-        await pilot.pause()
-        assert console._manual_scroll and console._get_scrollable().scroll_y == position
-        console.append_output("new system line\n", view="system", sync_to_console=False)
+        console.append_output("new system line\n", sync_to_console=False)
         await pilot.pause()
         assert console._get_scrollable().scroll_y == position
         assert field.value == "unfinished guidance"
@@ -565,9 +561,8 @@ async def test_console_categories_preserve_draft_scroll_and_clear(global_session
         assert log.scroll_target_y == position - 1
         console.clear_output(sync_to_console=False)
         await page.refresh_view()
-        assert panel_text(console._output_log("system")) == ""
-        console.show_view("http")
-        assert console.query_one(Tabs).active == "view-http"
+        assert panel_text(console._output_log()) == ""
+        assert not list(console.query(Tabs))
 
 
 def test_super_live_events_keep_generation_per_view():
@@ -601,7 +596,7 @@ async def test_messages_and_console_route_each_event_once(global_session, sub):
         await wait_for_agent_messages(pilot, child if sub else task, "SUB DETAILS" if sub else "SUPER DETAILS")
         page, console = app.screen, app.screen.query_one(ConsoleWidget)
         messages = panel_text(page.query_one("#messages-panel", MessagesPanel))
-        logs = panel_text(console._output_log("system")) + panel_text(console._output_log("http"))
+        logs = panel_text(console._output_log())
         assert "SUB DETAILS" not in logs and "SUPER DETAILS" not in logs
         assert "SUB TOOL STARTED" not in logs and "FILE BODY" not in logs
         if sub:
@@ -615,7 +610,7 @@ async def test_messages_and_console_route_each_event_once(global_session, sub):
             assert "CHECK COMPLETE" in messages and "FILE BODY" not in messages
         await page.refresh_view()
         assert panel_text(page.query_one("#messages-panel", MessagesPanel)) == messages
-        assert panel_text(console._output_log("system")) + panel_text(console._output_log("http")) == logs
+        assert panel_text(console._output_log()) == logs
 
 
 @pytest.mark.asyncio
@@ -734,21 +729,29 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
                status="verified", summary="Original result")
     task.update(client_id="client-2", worker_history=[old])
     prior = runtime.client.request
-    event_reads = []
+    event_reads, log_reads = [], []
 
     def request(method, path, *, body=None, params=None):
-        """Return messages only from the execution explicitly requested by the view."""
+        """Use saved text logs after the requested historical live stream has ended."""
         if path.endswith("/events"):
-            client = params["client_id"]
-            event_reads.append(client)
-            row = {"id": 1, "worker_id": worker_id, "worker_attempt": 1, "client_id": client,
-                   "view": "activity", "kind": "message", "source": "model",
-                   "text": f"Message from {client}\n"}
-            return {"data": [row] if params["after"] == 0 and params["view"] == "activity" else [],
-                    "cursor": 1, "has_more": False}
+            event_reads.append(params["client_id"])
+            return {"available": False, "data": [], "cursor": params["after"], "has_more": False}
+        if path.endswith("/logs"):
+            log_reads.append(dict(params))
+            channel, client = params["channel"], params["client_id"]
+            text = f"Message from {client}\n" if channel == "messages" else "HTTP PRIVATE LINE\n"
+            return {"available": True, "text": text, "path": f"/saved/{client}/{channel}.log"}
         return prior(method, path, body=body, params=params)
 
+    def cmd(task_id, endpoint, *, params):
+        """Only the current execution supplies live events."""
+        row = {"id": 1, "worker_id": worker_id, "worker_attempt": 1, "client_id": "client-2",
+               "view": "activity", "kind": "message", "source": "model", "text": "Message from client-2\n"}
+        return {"data": [row] if params["after"] == 0 and params["view"] == "activity" else [],
+                "cursor": 1, "has_more": False, "client_id": "client-2"}
+
     runtime.client.request = request
+    runtime.client.cmd = cmd
     app = GlobalApp(frontend)
     async with app.run_test(size=(140, 46)) as pilot:
         await app.refresh_global()
@@ -763,6 +766,11 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
         text = panel_text(old_page.messages_panel)
         assert text.count("Message from client-1") == 1 and "Message from client-2" not in text
         assert event_reads.count("client-1") == 2
+        assert {row["channel"] for row in log_reads} == {"messages", "system"}
+        assert all(row["client_id"] == "client-1" and row["worker_id"] == worker_id
+                   and row["worker_attempt"] == 1 for row in log_reads)
+        console = panel_text(old_page.console_panel._output_log())
+        assert "HTTP PRIVATE LINE" not in console and "/saved/client-1/system.log" in console
         await pilot.pause(1.1)
         assert event_reads.count("client-1") == 2
         with pytest.raises(ValueError, match="read-only"):
@@ -788,12 +796,12 @@ def test_sub_relaunch_between_snapshot_and_event_query_uses_original_cursor(empt
     new_row = {**old_row, "client_id": "new", "id": 500}
     requests = []
 
-    def archived(method, path, *, params):
-        """Observe that recovery reads the original execution at the unconsumed cursor."""
+    def unavailable(method, path, *, params):
+        """Report the original live stream as ended without serving replacement events."""
         requests.append(params)
-        return {"data": [old_row], "cursor": 8}
+        return {"available": False, "data": [], "cursor": params["after"]}
 
-    provider = SimpleNamespace(client=SimpleNamespace(request=archived,
+    provider = SimpleNamespace(client=SimpleNamespace(request=unavailable,
         cmd=lambda task, path, **kwargs: {"data": [] if empty else [new_row], "cursor": 500, "client_id": "new"}),
         agent_status=lambda task, **kwargs: {"client_id": "old", "cmd_api": {"status": "running"},
             "children": [{"worker_id": "same-id", "client_id": "old", "attempt": 1}]})
@@ -801,7 +809,7 @@ def test_sub_relaunch_between_snapshot_and_event_query_uses_original_cursor(empt
     sub = SubAgentView(parent, "same-id")
     sub.snapshot()
     page = sub.events_since(7)
-    assert page == {"data": [old_row], "cursor": 8}
+    assert page == {"available": False, "data": [], "cursor": 7}
     assert requests == [{"client_id": "old", "after": 7, "view": "combined",
                          "worker_id": "same-id", "worker_attempt": 1}]
 
@@ -866,3 +874,78 @@ async def test_navigation_uses_tree_snapshot_and_hidden_page_stops_polling(globa
         await pilot.pause(.2)
         assert app.screen is page and page.query_one(ConsoleInput).value == "keep my draft"
         assert event_calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sub", [False, True])
+async def test_offline_agent_without_logging_keeps_result_and_explains_history(global_session, sub):
+    """Ended Super/Sub pages never imply an empty transcript when logging was disabled."""
+    from textual.widgets import Tabs
+    _, runtime, _ = global_session
+    task_id = start(runtime)["task_id"]
+    worker_id = saved_output(runtime, task_id)
+    task = runtime.client.rows[task_id]
+    task.update(process_status="stopped", cmd_api={"status": "stopped"})
+    task["children"][0].update(status="verified", summary="Verified result")
+    prior = runtime.client.request
+    def request(method, path, *, body=None, params=None):
+        """Return the actual offline availability contract for both output channels."""
+        if path.endswith("/events"):
+            return {"available": False, "data": [], "cursor": 0, "has_more": False}
+        if path.endswith("/logs"):
+            return {"available": False, "reason": "disabled", "message": "Logging was not enabled for this execution."}
+        return prior(method, path, body=body, params=params)
+    runtime.client.request = request
+    parent = SuperAgentView(runtime, task_id)
+    app = AttachApp(SubAgentView(parent, worker_id) if sub else parent)
+    async with app.run_test(size=(120, 38)) as pilot:
+        await wait_for_agent_messages(pilot, worker_id if sub else task_id, "Logging was not enabled")
+        assert not list(app.screen.console_panel.query(Tabs))
+        assert "Logging was not enabled" in panel_text(app.screen.console_panel._output_log())
+        if sub:
+            assert "Verified result" in panel_text(app.screen.messages_panel)
+
+
+@pytest.mark.asyncio
+async def test_preparing_page_displays_diagnostics_then_follows_live_events(global_session):
+    """Absence of events before startup must not permanently freeze the same client's page."""
+    _, runtime, _ = global_session
+    task_id = start(runtime)["task_id"]
+    saved_output(runtime, task_id)
+    task = runtime.client.rows[task_id]
+    task.update(process_status="preparing", cmd_api={"status": "stopped"})
+    previous = runtime.client.request
+    preparation = ["Exporting simulator interface"]
+    def request(method, path, *, body=None, params=None):
+        if path.endswith("/events"):
+            return {"available": False, "data": [], "cursor": 0, "has_more": False}
+        if path.endswith("/logs"):
+            if params["channel"] == "preparation":
+                return {"available": True, "text": preparation[0], "path": "/preparation.log"}
+            return {"available": False, "message": "Logging was not enabled"}
+        return previous(method, path, body=body, params=params)
+    runtime.client.request = request
+    app = AttachApp(SuperAgentView(runtime, task_id))
+    async with app.run_test(size=(120, 38)) as pilot:
+        await wait_for_agent_messages(pilot, task_id, "Logging was not enabled")
+        assert "Exporting simulator interface" in panel_text(app.screen.console_panel._output_log())
+        assert app.screen.history_loaded_stream is None
+        preparation[0] = "Validating simulator interface"
+        await app.screen.refresh_events()
+        assert "Validating simulator interface" in panel_text(app.screen.console_panel._output_log())
+        task.update(process_status="running", cmd_api={"status": "running"})
+        await app.screen.refresh_view()
+        await wait_for_agent_messages(pilot, task_id, "SUPER DETAILS")
+        assert "SERVICE READY" in panel_text(app.screen.console_panel._output_log())
+        assert "Logging was not enabled" not in panel_text(app.screen.messages_panel)
+        # An unavailable CMD stream must preserve output already delivered to this page.
+        task.update(cmd_api={"status": "stopped"})
+        await app.screen.refresh_view()
+        await app.screen.refresh_events()
+        assert panel_text(app.screen.messages_panel).count("SUPER DETAILS") == 1
+        assert "SERVICE READY" in panel_text(app.screen.console_panel._output_log())
+        task.update(cmd_api={"status": "running"})
+        await app.screen.refresh_view()
+        await app.screen.refresh_events()
+        assert panel_text(app.screen.messages_panel).count("SUPER DETAILS") == 1
+        assert "SERVICE READY" in panel_text(app.screen.console_panel._output_log())

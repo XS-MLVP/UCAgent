@@ -284,35 +284,10 @@ def test_langchain_output_distinguishes_model_messages_from_tool_results(streami
     assert not any(row["kind"] == "call" for row in captured)
 
 
-def test_archive_reopens_each_view_and_appends_startup_events_after_history(tmp_path):
-    """Busy system logs cannot erase the last assistant replies when default is reopened."""
-    path = tmp_path / "events.jsonl"
-    first = EventBuffer(max_records=2)
-    first.archive(path, session_id="default")
-    first.append("old assistant reply")
-    for index in range(20):
-        first.append(f"system {index}", view="system", level="WARNING")
-    last = first.read("combined")["cursor"]
-    restored = EventBuffer(max_records=2)
-    restored.append("startup")
-    restored.archive(path, session_id="default")
-    page = restored.read("combined", generation=first.generation)
-    assert page["reset"] and page["gap"]
-    assert [row["text"] for row in restored.read("activity")["data"]] == ["old assistant reply", "startup"]
-    assert page["cursor"] == last + 1
-    restored.append("new assistant reply")
-    lines = [__import__("json").loads(line) for line in path.read_text().splitlines()]
-    assert [row["id"] for row in lines] == list(range(1, len(lines) + 1))
-    assert restored.read("system")["system_notice"]["level"] == "WARNING"
-
-
-@pytest.mark.parametrize("archived", [False, True])
-def test_actor_filter_precedes_recent_selection_and_incremental_pagination(tmp_path, archived):
+def test_actor_filter_precedes_recent_selection_and_incremental_pagination(tmp_path):
     """Unrelated traffic cannot delay an old worker, and its drained cursor skips that traffic."""
-    from ucagent.runtime.events import read_event_archive
     events = EventBuffer(max_records=10000, max_bytes=1024 * 1024)
-    path = tmp_path / "events.jsonl"
-    events.archive(path, task_id="task", client_id="client")
+    events.identity = {"task_id": "task", "client_id": "client"}
     for worker, attempt, count in ((None, 1, 300), ("target", 1, 3), ("target", 2, 5), ("sibling", 1, 300)):
         token = AGENT_ACTOR.set({"worker_id": worker, "worker_attempt": attempt} if worker else None)
         try:
@@ -320,9 +295,7 @@ def test_actor_filter_precedes_recent_selection_and_incremental_pagination(tmp_p
                 events.append(f"{worker}/{attempt}/{index}\n")
         finally:
             AGENT_ACTOR.reset(token)
-    before = path.read_bytes()
-    read = (lambda **kwargs: read_event_archive(path, view="activity", **kwargs)) if archived else (
-        lambda **kwargs: events.read("activity", **kwargs))
+    read = lambda **kwargs: events.read("activity", **kwargs)
     recent = read(after=None, worker_id="target", worker_attempt=2, limit=2)
     assert [row["text"] for row in recent["data"]] == ["target/2/3\n", "target/2/4\n"]
     assert recent["cursor"] == 608 and recent["gap"] and not recent["has_more"]
@@ -334,7 +307,6 @@ def test_actor_filter_precedes_recent_selection_and_incremental_pagination(tmp_p
     assert last["cursor"] == 608 and not last["has_more"]
     parent = read(after=None, worker_id="", limit=2)
     assert [row["id"] for row in parent["data"]] == [299, 300]
-    assert path.read_bytes() == before
     token = AGENT_ACTOR.set({"worker_id": "target", "worker_attempt": 2})
     try:
         events.append("new target message")
@@ -342,19 +314,3 @@ def test_actor_filter_precedes_recent_selection_and_incremental_pagination(tmp_p
         AGENT_ACTOR.reset(token)
     following = read(after=last["cursor"], worker_id="target", worker_attempt=2)
     assert [row["text"] for row in following["data"]] == ["new target message"]
-
-
-def test_recent_archive_read_keeps_incomplete_tail_and_reports_gap(tmp_path):
-    """Recent display follows the same integrity contract as full historical pagination."""
-    from ucagent.runtime.events import read_event_archive
-    path = tmp_path / "events.jsonl"
-    events = EventBuffer()
-    events.archive(path)
-    events.append("complete")
-    with path.open("ab") as stream:
-        stream.write(b'{"id": 2')
-    before = path.read_bytes()
-    page = read_event_archive(path, after=None, worker_id="")
-    assert page["gap"] and "archive_warning" in page
-    assert [row["text"] for row in page["data"]] == ["complete"]
-    assert path.read_bytes() == before

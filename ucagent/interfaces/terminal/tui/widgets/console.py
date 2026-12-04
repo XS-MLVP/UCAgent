@@ -11,7 +11,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
-from textual.widgets import RichLog, Tab, Tabs
+from textual.widgets import RichLog
 
 from ucagent.interfaces.terminal.tui.widgets.console_input import ConsoleInput
 from ucagent.interfaces.terminal.tui.mixins.auto_scroll import AutoScrollMixin
@@ -53,19 +53,16 @@ class ConsoleWidget(AutoScrollMixin, Vertical):
         Binding("shift+right", "clear_console", "Clear console", show=False),
     ]
 
-    def __init__(self, prompt: str = "(UnityChip) ", *, owner=None, event_views: bool = False, **kwargs) -> None:
-        """Optionally show disjoint system and HTTP diagnostics for task pages."""
+    def __init__(self, prompt: str = "(UnityChip) ", *, owner=None, event_output: bool = False, **kwargs) -> None:
+        """Show one Console stream, with task-page wheel handling when requested."""
         super().__init__(**kwargs)
         self._owner = owner
         self.border_title = "Console"
         self._prompt = prompt
         self._extra_height: int = 0
         self._batch_queue = TextBuffer()
-        self.views = ("system", "http") if event_views else ("console",)
-        self.active_view = self.views[0]
+        self._event_output = event_output
         self._entries: list[ConsoleEntry] = []
-        self._view_entries = {view: [] for view in self.views}
-        self._view_entries[self.active_view] = self._entries
 
     @property
     def owner(self):
@@ -73,60 +70,40 @@ class ConsoleWidget(AutoScrollMixin, Vertical):
         return self._owner if self._owner is not None else self.app
 
     def compose(self) -> ComposeResult:
-        """Mount independent logs and one shared command input."""
-        if len(self.views) > 1:
-            yield Tabs(*(Tab(label, id="view-" + view) for view, label in
-                         (("system", "System logs"), ("http", "HTTP"))),
-                       id="console-views", active="view-system")
-        for view in self.views:
-            log_id = "console-output" if view == self.views[0] else f"console-{view}-output"
-            log_type = RichLog if view == "console" else ConsoleEventLog
-            log = log_type(id=log_id, classes="console-output", max_lines=1000, auto_scroll=True,
-                           wrap=True, markup=False, highlight=False)
-            log.display = view == self.active_view
-            yield log
+        """Mount one output log and its command input without a category bar."""
+        log_type = ConsoleEventLog if self._event_output else RichLog
+        yield log_type(id="console-output", classes="console-output", max_lines=1000, auto_scroll=True,
+                       wrap=True, markup=False, highlight=False)
         yield ConsoleInput(prompt=self._prompt, owner=self._owner)
 
-    def _output_log(self, view: str | None = None) -> RichLog:
-        """Resolve the selected or explicitly targeted category without switching tabs."""
-        view = view or self.active_view
-        if view not in self.views:
-            raise ValueError(f"Unknown console view: {view}")
-        return self.query_one("#console-output" if view == self.views[0] else f"#console-{view}-output")
+    def _output_log(self) -> RichLog:
+        """Return the single Console output renderer."""
+        return self.query_one("#console-output", RichLog)
 
     def _get_scrollable(self) -> Any:
-        """Apply scrolling controls to the visible category only."""
+        """Apply scrolling controls to the Console output."""
         return self._output_log()
-
-    def show_view(self, view: str) -> None:
-        """Switch categories while retaining each log's position and follow mode."""
-        log = self._output_log(view)
-        if view == self.active_view:
-            return
-        self._flush_batch()
-        self._output_log().display = False
-        self.active_view = view
-        log.display = True
-        self._manual_scroll = not log.auto_scroll
-        self._on_manual_scroll_changed(self._manual_scroll)
-        self.query_one("#console-views", Tabs).active = "view-" + view
-
-    def on_tabs_tab_activated(self, event: Tabs.TabActivated) -> None:
-        """Use the same category selection for mouse and keyboard tab navigation."""
-        event.stop()
-        self.show_view(event.tab.id.removeprefix("view-"))
 
     def _on_manual_scroll_changed(self, manual: bool) -> None:
         """Keep the selected log and command input in the same scrolling mode."""
         self.query_one(ConsoleInput).set_page_mode(manual)
 
     def on_mount(self) -> None:
+        """Start refreshing only while the Console's children remain attached."""
+        self._input = self.query_one(ConsoleInput)
         self.watch(self.owner, "console_height", self._apply_console_height)
         self._apply_console_height(self.owner.console_height)
         self._tick()
-        self.set_interval(0.2, self._tick)
+        self._refresh_timer = self.set_interval(0.2, self._tick)
+
+    def on_unmount(self) -> None:
+        """Stop polling before releasing the Console page."""
+        self._refresh_timer.stop()
 
     def _tick(self) -> None:
+        """Avoid rendering during child teardown, before the parent's unmount event."""
+        if not self._input.is_attached:
+            return
         self._flush_batch()
         self._auto_update()
 
@@ -152,11 +129,11 @@ class ConsoleWidget(AutoScrollMixin, Vertical):
             return
         self._batch_queue.append(text)
 
-    def export_state(self, *, view: str | None = None) -> ConsoleWidgetState:
-        """Export one category without merging unrelated event streams."""
+    def export_state(self) -> ConsoleWidgetState:
+        """Export the bounded Console replay state."""
         self._flush_batch()
         return ConsoleWidgetState(
-            entries=[ConsoleEntry(entry.kind, entry.payload) for entry in self._view_entries[view or self.active_view]],
+            entries=[ConsoleEntry(entry.kind, entry.payload) for entry in self._entries],
             pending_text=self._batch_queue.snapshot(),
         )
 
@@ -181,10 +158,10 @@ class ConsoleWidget(AutoScrollMixin, Vertical):
         if text:
             self.append_output(text)
 
-    def append_output(self, text: str, *, sync_to_console: bool = True, view: str | None = None) -> None:
-        """Append to one category, including a category that is currently hidden."""
+    def append_output(self, text: str, *, sync_to_console: bool = True) -> None:
+        """Append a bounded slice to the Console output."""
         self._write_output(text_tail(text, 8192, lines=128), record=True,
-                           sync_to_console=sync_to_console, view=view)
+                           sync_to_console=sync_to_console)
 
     def _write_output(
             self,
@@ -192,14 +169,13 @@ class ConsoleWidget(AutoScrollMixin, Vertical):
             *,
             record: bool,
             sync_to_console: bool,
-            view: str | None = None,
     ) -> None:
-        """Render output in its owning category and retain its replay state."""
+        """Render Console output and retain its bounded replay state."""
         if not text:
             return
         text = text_tail(text, DISPLAY_CHARS, lines=1000)
-        output_log = self._output_log(view)
-        entries = self._view_entries[view or self.active_view]
+        output_log = self._output_log()
+        entries = self._entries
         if record:
             append_console_entry(entries, ConsoleEntry("output", text))
         if sync_to_console:
@@ -228,7 +204,7 @@ class ConsoleWidget(AutoScrollMixin, Vertical):
     ) -> None:
         cmd = text_tail(cmd, 4096)
         if record:
-            append_console_entry(self._view_entries[self.active_view], ConsoleEntry("command", cmd))
+            append_console_entry(self._entries, ConsoleEntry("command", cmd))
         if sync_to_console:
             console = getattr(self.owner, "frontend", None)
             if console is not None and hasattr(console, "record_console_command"):
@@ -245,16 +221,14 @@ class ConsoleWidget(AutoScrollMixin, Vertical):
             )
         )
 
-    def clear_output(self, *, sync_to_console: bool = True, view: str | None = None) -> None:
-        """Clear only the selected display; runtime event archives are untouched."""
-        view = view or self.active_view
-        output_log = self._output_log(view)
+    def clear_output(self, *, sync_to_console: bool = True) -> None:
+        """Clear this display without deleting runtime buffers or log files."""
+        output_log = self._output_log()
         output_log.clear()
-        self._view_entries[view].clear()
+        self._entries.clear()
         self._batch_queue.clear()
         output_log.auto_scroll = True
-        if view == self.active_view:
-            self._exit_manual_scroll()
+        self._exit_manual_scroll()
         if sync_to_console:
             console = getattr(self.owner, "frontend", None)
             if console is not None and hasattr(console, "clear_console_state"):

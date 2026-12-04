@@ -7,7 +7,7 @@ def event_channel(event):
         return None
     source, kind = event.get("source"), event.get("kind")
     if source == "http":
-        return "http"
+        return None
     if event.get("view") == "system":
         return "system"
     # Operation completion notices are not Console output; command responses

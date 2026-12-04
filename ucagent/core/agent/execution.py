@@ -162,7 +162,9 @@ class VerifyAgent:
             # outer Agent owns this record; context-local deferral isolates workers.
             token = MESSAGE_LOG_DEFERRED.set(True)
             try:
-                self.message_echo_handler(msg, end)
+                from ucagent.util.output import defer_file_log
+                with defer_file_log():
+                    self.message_echo_handler(msg, end)
             finally:
                 MESSAGE_LOG_DEFERRED.reset(token)
                 msg_msg(msg, end=end)

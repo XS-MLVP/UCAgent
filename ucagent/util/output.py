@@ -9,6 +9,17 @@ import inspect
 OUTPUT_METADATA = ContextVar("ucagent_output_metadata", default={})
 OUTPUT_SINK = ContextVar("ucagent_output_sink", default=None)
 OUTPUT_RECORDED = ContextVar("ucagent_output_recorded", default=False)
+FILE_LOG_DEFERRED = ContextVar("ucagent_file_log_deferred", default=False)
+
+
+@contextmanager
+def defer_file_log():
+    """Keep terminal forwarding from duplicating a producer-owned file record."""
+    token = FILE_LOG_DEFERRED.set(True)
+    try:
+        yield
+    finally:
+        FILE_LOG_DEFERRED.reset(token)
 
 
 @contextmanager

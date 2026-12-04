@@ -554,13 +554,56 @@ class UCAgentCmdLineBackend(AgentBackendBase):
             return
         if not argv:
             raise ValueError("CLI command must have an executable")
-        with (open(self.directory / "stdout.log", "ab") as out,
-              open(self.directory / "stderr.log", "ab") as err,
-              open(self.prompt_file, "rb") as prompt):
-            start = out.tell()
+        from contextlib import ExitStack
+        multi = self.config.get_value("runtime_options", Config({})).get_value("agent_mode", "single") == "multi"
+        with ExitStack() as resources:
+            prompt = resources.enter_context(open(self.prompt_file, "rb"))
+            out = subprocess.PIPE if multi else resources.enter_context(open(self.directory / "stdout.log", "ab"))
+            err = subprocess.PIPE if multi else resources.enter_context(open(self.directory / "stderr.log", "ab"))
+            start = 0 if multi else out.tell()
             self.process = subprocess.Popen(argv, cwd=self.vagent.workspace, env=env,
                                             stdin=prompt if self.prompt_arg is None else subprocess.DEVNULL,
                                             stdout=out, stderr=err, start_new_session=True)
+            byte_counts = [0, 0]
+            stderr_tail = ""
+            stderr_decoder = getincrementaldecoder("utf-8")(errors="replace")
+            if multi:
+                for stream in (self.process.stdout, self.process.stderr):
+                    resources.callback(stream.close)
+                    os.set_blocking(stream.fileno(), False)
+                reader = self.process.stdout
+            else:
+                reader = resources.enter_context(open(self.directory / "stdout.log", "rb"))
+                reader.seek(start)
+
+            def read_output(*, final=False):
+                """Drain both pipes without deadlock, finishing decoder fragments on exit."""
+                nonlocal stderr_tail
+                if not multi:
+                    return reader.read()
+                chunks = []
+                for index, stream in enumerate((self.process.stdout, self.process.stderr)):
+                    while True:
+                        try:
+                            data = os.read(stream.fileno(), 65536)
+                        except BlockingIOError:
+                            break
+                        if not data:
+                            break
+                        byte_counts[index] += len(data)
+                        if index == 0:
+                            chunks.append(data)
+                        else:
+                            text = stderr_decoder.decode(data)
+                            stderr_tail = (stderr_tail + text)[-16384:]
+                            publish_output(text, view="system", source="backend", kind="log", level="WARNING")
+                        if not final:
+                            break
+                if final:
+                    text = stderr_decoder.decode(b"", final=True)
+                    stderr_tail = (stderr_tail + text)[-16384:]
+                    publish_output(text, view="system", source="backend", kind="log", level="WARNING")
+                return b"".join(chunks)
             from uuid import uuid4
             from ucagent.util.output import publish_output
             # The CLI owns its private history. Record only the inputs actually handed
@@ -581,70 +624,71 @@ class UCAgentCmdLineBackend(AgentBackendBase):
             completion_seen = None
             stopped_after_completion = False
             decoder = getincrementaldecoder("utf-8")(errors="replace")
-            with open(self.directory / "stdout.log", "rb") as reader:
-                reader.seek(start)
-                try:
-                    while True:
-                        buffer += decoder.decode(reader.read())
-                        while "\n" in buffer:
-                            line, buffer = buffer.split("\n", 1)
+            try:
+                while True:
+                    buffer += decoder.decode(read_output())
+                    while "\n" in buffer:
+                        line, buffer = buffer.split("\n", 1)
+                        self.process_output(line)
+                    if multi and len(buffer) > 1024 * 1024:
+                        raise RuntimeError("CLI output record exceeds the 1 MiB parsing limit")
+                    if self.process.poll() is not None:
+                        buffer += decoder.decode(read_output(final=True), final=True)
+                        for line in buffer.splitlines():
                             self.process_output(line)
-                        if self.process.poll() is not None:
-                            buffer += decoder.decode(reader.read(), final=True)
-                            for line in buffer.splitlines():
-                                self.process_output(line)
-                            break
-                        cancelled = self._cancel_requested.is_set() or (
-                            operation_cancel is not None and operation_cancel.is_set())
-                        if self.vagent.is_break() or cancelled:
-                            session = getattr(self.vagent, "execution_session", None)
-                            if session is not None and session.yielded() and not cancelled:
-                                if not self.yield_ready():
-                                    time.sleep(0.01)
-                                    continue
-                            break
-                        if self._turn_completed:
-                            now = time.monotonic()
-                            if completion_seen is None:
-                                completion_seen = now
-                            elif now - completion_seen >= CLI_EXIT_GRACE_SECONDS:
-                                # A completed turn can leave an idle transport holding the process open.
-                                idle = self.endpoint.get("responses_idle")
-                                if idle is None or idle.is_set():
-                                    stopped_after_completion = True
-                                    break
-                        if self.command_idle_timeout:
-                            now = time.monotonic()
-                            signature = [os.fstat(out.fileno()).st_size, os.fstat(err.fileno()).st_size]
-                            busy = False
-                            for tool in getattr(self.vagent, "test_tools", ()):
-                                signature.append(getattr(tool, "call_count", 0))
-                                try:
-                                    busy = busy or any(getattr(tool, probe, lambda: False)()
-                                                       for probe in ("is_busy", "is_hot"))
-                                except Exception:
-                                    busy = True
+                        break
+                    cancelled = self._cancel_requested.is_set() or (
+                        operation_cancel is not None and operation_cancel.is_set())
+                    if self.vagent.is_break() or cancelled:
+                        session = getattr(self.vagent, "execution_session", None)
+                        if session is not None and session.yielded() and not cancelled:
+                            if not self.yield_ready():
+                                time.sleep(0.01)
+                                continue
+                        break
+                    if self._turn_completed:
+                        now = time.monotonic()
+                        if completion_seen is None:
+                            completion_seen = now
+                        elif now - completion_seen >= CLI_EXIT_GRACE_SECONDS:
+                            # A completed turn can leave an idle transport holding the process open.
+                            idle = self.endpoint.get("responses_idle")
+                            if idle is None or idle.is_set():
+                                stopped_after_completion = True
+                                break
+                    if self.command_idle_timeout:
+                        now = time.monotonic()
+                        signature = list(byte_counts) if multi else [os.fstat(out.fileno()).st_size, os.fstat(err.fileno()).st_size]
+                        busy = False
+                        for tool in getattr(self.vagent, "test_tools", ()):
+                            signature.append(getattr(tool, "call_count", 0))
                             try:
-                                signature.append(fc.newest_file_mtime(
-                                    getattr(self.vagent, "output_dir", None) or self.vagent.workspace,
-                                    max_age=min(5.0, self.command_idle_timeout / 3)))
+                                busy = busy or any(getattr(tool, probe, lambda: False)()
+                                                   for probe in ("is_busy", "is_hot"))
                             except Exception:
-                                signature.append(None)
-                            if busy or signature != activity_signature:
-                                last_activity, activity_signature = now, signature
-                            elif now - last_activity >= self.command_idle_timeout:
-                                raise RuntimeError("CLI idle timeout expired without output, tool or file activity")
-                        self._cancel_requested.wait(0.025)
-                finally:
-                    self._stop_process()
-                    returncode = self.process.returncode
-                    self.process = None
+                                busy = True
+                        try:
+                            signature.append(fc.newest_file_mtime(
+                                getattr(self.vagent, "output_dir", None) or self.vagent.workspace,
+                                max_age=min(5.0, self.command_idle_timeout / 3)))
+                        except Exception:
+                            signature.append(None)
+                        if busy or signature != activity_signature:
+                            last_activity, activity_signature = now, signature
+                        elif now - last_activity >= self.command_idle_timeout:
+                            raise RuntimeError("CLI idle timeout expired without output, tool or file activity")
+                    self._cancel_requested.wait(0.025)
+            finally:
+                self._stop_process()
+                returncode = self.process.returncode
+                self.process = None
             session = getattr(self.vagent, "execution_session", None)
             cancelled = self._cancel_requested.is_set() or (
                 operation_cancel is not None and operation_cancel.is_set())
             completed = not returncode or stopped_after_completion
             if not completed and not cancelled and not self.vagent.is_break() and not (session and session.yielded()):
-                raise RuntimeError(f"CLI exited with status {returncode}; inspect its session stderr.log")
+                detail = stderr_tail if multi else "inspect its session stderr.log"
+                raise RuntimeError(f"CLI exited with status {returncode}; {detail or 'no stderr output'}")
             if completed and self.cli_session_id is None and "session_id" in str(self.resume_args):
                 raise RuntimeError("CLI did not report its session ID; check output.events in the client configuration")
             if completed or self.cli_session_id is not None:

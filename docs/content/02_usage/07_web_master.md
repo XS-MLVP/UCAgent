@@ -231,7 +231,7 @@ Launch 默认设置 `mcp_server: true`、`mcp_server_no_file_tools: false`，为
 
 Web 与 TUI 可以同时显示模型消息，打开或关闭 TUI 不会使 Web 丢失模型输出。向上滚动时暂停跟随，点击新内容提示回到底部；Clear 只清空当前浏览器的当前视图，不删除公共日志或其他终端的内容。各视图独立限制记录数量和文本大小，缓冲淘汰、超长记录截断及服务重启都会明确提示。
 
-这里展示框架已记录的模型交互和运行日志，不代表外部命令行后端的完整私有模型上下文。Multi 管理的执行会将标准事件保存到任务历史，位置与保存边界见 [Global Agent](13_global_agent.md#消息与日志的本地保存)；未启用事件归档的独立实例仍只保留当前进程缓冲。没有实时事件接口的历史子工作区会提示执行信息不可用，不借用 Master 的实时日志；归档可通过任务历史接口查询，托管任务的进程日志仍可在 Task 页查看。Web 保留 Activity / System logs / Raw output 三个视图；Multi TUI 的 HTTP 独立标签不改变 Web 的分区。
+这里展示框架已记录的交互和运行日志，不代表外部命令行后端的完整私有上下文。Multi 输出仅在启用日志参数时保存为按 Agent 分开的文本文件；实时事件不落盘，历史任务可查看已保存的文本日志。位置与保留边界见 [Global Agent](13_global_agent.md#消息与日志的本地保存)。Web 保留 Activity / System logs / Raw output 三个实时视图；Super/Sub TUI Console 只展示系统输出，不展示 HTTP。
 
 升级后需要重启对应 UCAgent 进程并刷新页面。仅刷新页面不会让运行中的旧进程具备分类接口。
 

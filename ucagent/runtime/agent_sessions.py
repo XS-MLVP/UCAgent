@@ -155,7 +155,9 @@ class AgentSessions:
             config, profile.override, str(source), entry.workflow.config_file, dut_name=dut,
             template_context_factory=entry.workflow.template_context_factory,
             config_applications=self.catalog.plugins.values())
+        from ucagent.util.log_files import log_source_exclusions
         exclusions = [root for root in self.duts.excluded_paths if not source.is_relative_to(root)]
+        exclusions.extend(log_source_exclusions(self.host.log_settings if self.host else {}))
         manifest = preparation_manifest(source, exclusions)
         identity["source_digest"] = preparation_digest(manifest, config=config, source=source)
         business_key = hashlib.sha256(json.dumps({key: value for key, value in identity.items()
@@ -166,6 +168,7 @@ class AgentSessions:
             selector = str(Path(selector).resolve())
         payload = {**identity, "business_key": business_key, "submission_key": submission_key,
                    "instruction": spec.instruction, "plugin": [selector], "role": "super",
+                   "output_logs": dict(self.host.log_settings) if self.host else {},
                    "base_root": str(self.root.parent), "source_manifest": manifest,
                    "env": {CONFIG_APPLICATION_SOURCES_ENV: json.dumps({
                        name: item.source if item.python_import_root is not None else item.selector
@@ -349,7 +352,7 @@ class AgentSessions:
             if self.inbox:
                 notice = {name: row.get(name) for name in ("task_id", "client_id", "workspace_id", "workflow",
                     "dut_name", "process_status", "execution", "task_outcome", "evidence_status", "error",
-                    "artifacts", "recovery", "stage_issues")}
+                    "artifacts", "recovery", "stage_issues", "preparation_progress", "preparation_failure")}
                 # Select task facts before encoding; never truncate JSON in the middle of a value.
                 text = json.dumps(notice, ensure_ascii=False)
                 if len(text) > 24000:
