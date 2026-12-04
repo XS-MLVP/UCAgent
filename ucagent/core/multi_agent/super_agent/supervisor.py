@@ -95,12 +95,12 @@ class StageDriver:
                                                if stage in self.manager.stages[self.manager.stage_index:]]}
             if done:
                 return {**context, "scope_done": True, "next_action": "SubmitTaskResult"}
-            current_tips = self.manager.get_current_tips(structured=True)
+            tips = self.manager.get_current_tips(structured=True)
             return {**context, "scope_done": False, "step_token": lease.token,
                     "next_action": "CompleteSubStage" if lease.steps else "Check",
                     "stage_index": self.manager.stage_index,
-                    "tips": make_llm_tool_ret(current_tips),
-                    "accepted_stage_handoffs": current_tips.get("accepted_stage_handoffs", [])}
+                    "tips": make_llm_tool_ret(tips),
+                    "accepted_stage_handoffs": tips.get("accepted_stage_handoffs", [])}
 
     def check(self, lease, timeout, stage_args, actor=None):
         """Run Check under the single mutation owner, including batch transitions."""
