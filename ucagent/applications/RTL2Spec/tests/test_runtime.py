@@ -9,7 +9,7 @@ import pytest
 from conftest import RTL, draft, complete_review
 from rtl2spec.checkers import RTL2SpecArtifactsChecker, RTL2SpecGenericArtifactsChecker
 from rtl2spec.evidence import read_json
-from rtl2spec.documents import METADATA_RE, artifact_paths
+from rtl2spec.documents import METADATA_RE, artifact_paths, template_version
 from rtl2spec.tools import RTL2SpecCommand
 from rtl2spec.validation import validate
 
@@ -250,7 +250,7 @@ def test_invalid_artifacts_fail_with_diagnostics(artifacts, target):
     elif target == "template":
         design.write_text(
             design.read_text().replace(
-                    "| 使用模板版本 | v6.0.0 |", "| 使用模板版本 | v2.0.0 |"
+                f"| 使用模板版本 | {template_version()} |", "| 使用模板版本 | v2.0.0 |"
             )
         )
     elif target == "empty":
@@ -439,6 +439,7 @@ def test_checker_reads_current_state(artifacts):
 def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_dir):
     """Both workflows complete in the selected directory with Skills enabled or absent."""
     from ucagent import VerifyAgent
+    from ucagent.runtime.host import RuntimeHost
     from ucagent.core.plugins import (
         collect_plugin_resources,
         load_plugin,
@@ -494,8 +495,10 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
         assert {"RTL2SpecCommand", "Check", "Complete", "ReadTextFile"} <= tool_names
         assert not {"RunBashCommand", "RunTestCases", "RunSkillScript"} & tool_names
         assert not (workspace / "rendered/chip_design_document_template_zh.md").exists()
-        assert "ListSkill" not in agent.get_default_system_prompt()
-        assert (workspace / ".ucagent/skills").exists() is enabled
+        assert "ListSkill" not in tool_names
+        assert all(not stage.skill_list for stage in agent.stage_manager.stages)
+        assert agent.cfg.skill.use_skill is enabled
+        assert not (workspace / ".ucagent/skills").exists()
         for index, stage in enumerate(agent.stage_manager.stages):
             assert agent.stage_manager.stage_index == index
             assert stage.reference_files
@@ -551,7 +554,10 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
         if output_dir != "outputs":
             assert not (workspace / "outputs").exists()
     finally:
-        agent.exit()
+        host = RuntimeHost(agent)
+        host.start()
+        host.request_shutdown()
+        assert host.wait(5)["instance"] == "closed"
 
 
 def test_partial_generation_is_explicit(command, workspace, monkeypatch):

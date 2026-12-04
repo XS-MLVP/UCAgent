@@ -71,6 +71,8 @@ def main() -> int:
         )
     for relative in (
         "Guide_Doc/generation-guide.md",
+        "Guide_Doc/peripheral-example.md",
+        "Guide_Doc/counter-example.md",
         "Guide_Doc/generic-generation-guide.md",
         "Guide_Doc/xiangshan-input-guide.md",
         "Guide_Doc/source-review-guide.md",
@@ -86,7 +88,7 @@ def main() -> int:
         "project"
     ]
     if (
-        project["entry-points"]["ucagent.core.plugins"].get(manifest["name"])
+        project.get("entry-points", {}).get("ucagent.plugins", {}).get(manifest["name"])
         != manifest["entry"]
     ):
         errors.append("source manifest and installed plugin entry point disagree")
