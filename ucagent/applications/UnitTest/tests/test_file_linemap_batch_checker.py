@@ -1,4 +1,5 @@
 import os
+import json
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "..")))
@@ -151,7 +152,7 @@ def test_compact_line_gap_detail_without_required_ranges_includes_source(tmp_pat
     assert list(message["uncovered_content"].items()) == [(2, "unmapped")]
 
 
-def test_batch_checker_reports_uncovered_ranges_and_numbered_content(tmp_path):
+def test_batch_checker_reports_uncovered_ranges_and_numbered_content(bind_batch_checker, tmp_path):
     (tmp_path / "src").mkdir()
     (tmp_path / "out" / "line_map").mkdir(parents=True)
     _write_spec(tmp_path / "out" / "spec.md")
@@ -170,6 +171,7 @@ def test_batch_checker_reports_uncovered_ranges_and_numbered_content(tmp_path):
         func_check_file="out/spec.md",
         map_location="out/line_map",
     ).set_workspace(str(tmp_path)).set_stage(_Stage())
+    bind_batch_checker(checker)
     checker.on_init()
 
     passed, result = checker.do_check(is_complete=False)
@@ -217,7 +219,7 @@ def test_batch_checker_reports_uncovered_ranges_and_numbered_content(tmp_path):
     assert len(result["current_line_block_contents"][0]["content"]) == 10
 
 
-def test_read_text_file_and_batch_checker_use_same_physical_line_numbers(tmp_path):
+def test_read_text_file_and_batch_checker_use_same_physical_line_numbers(bind_batch_checker, tmp_path):
     from ucagent.core.tools.fileops import ReadTextFile
 
     (tmp_path / "src").mkdir()
@@ -239,6 +241,7 @@ def test_read_text_file_and_batch_checker_use_same_physical_line_numbers(tmp_pat
         func_check_file="out/spec.md",
         map_location="out/line_map",
     ).set_workspace(str(tmp_path)).set_stage(_Stage())
+    bind_batch_checker(checker)
     checker.on_init()
 
     line_block = checker._line_block_content(checker.batch_task.tbd_task_list[0])
@@ -248,7 +251,7 @@ def test_read_text_file_and_batch_checker_use_same_physical_line_numbers(tmp_pat
     assert line_block["content"][3] == "third line"
 
 
-def test_batch_checker_bounds_error_excerpt_but_keeps_all_uncovered_content(tmp_path):
+def test_batch_checker_bounds_error_excerpt_but_keeps_all_uncovered_content(bind_batch_checker, tmp_path):
     (tmp_path / "src").mkdir()
     (tmp_path / "out" / "line_map").mkdir(parents=True)
     _write_spec(tmp_path / "out" / "spec.md")
@@ -267,6 +270,7 @@ def test_batch_checker_bounds_error_excerpt_but_keeps_all_uncovered_content(tmp_
         map_location="out/line_map",
         max_example_lines=3,
     ).set_workspace(str(tmp_path)).set_stage(_Stage())
+    bind_batch_checker(checker)
     checker.on_init()
 
     passed, result = checker.do_check(is_complete=False)
@@ -364,7 +368,7 @@ def test_strict_line_map_requires_valid_ck_and_ignore_reason(tmp_path):
     assert passed is True, message
 
 
-def test_batch_checker_promotes_exact_ignore_repair_without_internal_task_token(tmp_path):
+def test_batch_checker_promotes_exact_ignore_repair_without_internal_task_token(bind_batch_checker, tmp_path):
     (tmp_path / "src").mkdir()
     (tmp_path / "out" / "line_map").mkdir(parents=True)
     _write_spec(tmp_path / "out" / "spec.md")
@@ -379,6 +383,7 @@ def test_batch_checker_promotes_exact_ignore_repair_without_internal_task_token(
         func_check_file="out/spec.md",
         map_location="out/line_map",
     ).set_workspace(str(tmp_path)).set_stage(_Stage())
+    bind_batch_checker(checker)
     checker.on_init()
 
     passed, result = checker.do_check(is_complete=False)
@@ -406,7 +411,7 @@ def test_batch_checker_promotes_exact_ignore_repair_without_internal_task_token(
         assert empty_category not in result
 
 
-def test_batch_checker_uses_only_files_configured_in_file_list(tmp_path):
+def test_batch_checker_uses_only_files_configured_in_file_list(bind_batch_checker, tmp_path):
     (tmp_path / "src").mkdir()
     (tmp_path / "out" / "line_map").mkdir(parents=True)
     _write_spec(tmp_path / "out" / "spec.md")
@@ -425,8 +430,8 @@ def test_batch_checker_uses_only_files_configured_in_file_list(tmp_path):
         )
         .set_workspace(str(tmp_path))
         .set_stage(_Stage())
-        .set_stage_manager(manager)
     )
+    manager = bind_batch_checker(checker, data=manager.data)
     checker.on_init()
 
     assert [_line_block_base(task) for task in checker.batch_task.source_task_list] == [
@@ -500,7 +505,7 @@ def test_batch_checker_uses_only_files_configured_in_file_list(tmp_path):
     assert "do not modify the target document to preserve old progress" in str(result)
 
 
-def test_batch_checker_saves_latest_ck_list_after_successful_check_and_complete(tmp_path):
+def test_batch_checker_saves_latest_ck_list_after_successful_check_and_complete(bind_batch_checker, tmp_path):
     (tmp_path / "src").mkdir()
     (tmp_path / "out" / "line_map").mkdir(parents=True)
     _write_spec(tmp_path / "out" / "spec.md")
@@ -520,8 +525,8 @@ def test_batch_checker_saves_latest_ck_list_after_successful_check_and_complete(
         )
         .set_workspace(str(tmp_path))
         .set_stage(_Stage())
-        .set_stage_manager(manager)
     )
+    manager = bind_batch_checker(checker, data=manager.data)
     checker.on_init()
 
     passed, _result = checker.do_check(is_complete=False)
@@ -542,7 +547,7 @@ def test_batch_checker_saves_latest_ck_list_after_successful_check_and_complete(
     ]
 
 
-def test_batch_checker_does_not_scan_or_check_before_on_init(tmp_path, monkeypatch):
+def test_batch_checker_does_not_scan_or_check_before_on_init(bind_batch_checker, tmp_path, monkeypatch):
     (tmp_path / "src").mkdir()
     (tmp_path / "out").mkdir()
     _write_spec(tmp_path / "out" / "spec.md")
@@ -575,6 +580,7 @@ def test_batch_checker_does_not_scan_or_check_before_on_init(tmp_path, monkeypat
     assert "has not been initialized" in str(result)
 
     monkeypatch.undo()
+    bind_batch_checker(checker)
     checker.on_init()
     assert [_line_block_base(task) for task in checker.batch_task.source_task_list] == [
         "src/dut.md:1-1"
@@ -593,7 +599,7 @@ def test_batch_checker_does_not_scan_or_check_before_on_init(tmp_path, monkeypat
     ) == "功能规格逐行查漏补缺[0/1|1]"
 
 
-def test_batch_checker_rejects_range_suffixed_mapping_file(tmp_path):
+def test_batch_checker_rejects_range_suffixed_mapping_file(bind_batch_checker, tmp_path):
     (tmp_path / "src").mkdir()
     (tmp_path / "out" / "line_map").mkdir(parents=True)
     _write_spec(tmp_path / "out" / "spec.md")
@@ -615,6 +621,7 @@ def test_batch_checker_rejects_range_suffixed_mapping_file(tmp_path):
         batch_size=1,
         max_block_lines=100,
     ).set_workspace(str(tmp_path)).set_stage(_Stage())
+    bind_batch_checker(checker)
     checker.on_init()
 
     passed, result = checker.do_check(is_complete=False)
@@ -630,7 +637,7 @@ def test_batch_checker_rejects_range_suffixed_mapping_file(tmp_path):
     assert len(result["current_line_block_contents"][0]["content"]) == 100
 
 
-def test_batch_checker_uses_checkpoint_as_only_progress_state(tmp_path):
+def test_batch_checker_uses_checkpoint_as_only_progress_state(bind_batch_checker, tmp_path):
     (tmp_path / "src").mkdir()
     (tmp_path / "out" / "line_map").mkdir(parents=True)
     _write_spec(tmp_path / "out" / "spec.md")
@@ -646,6 +653,7 @@ def test_batch_checker_uses_checkpoint_as_only_progress_state(tmp_path):
         func_check_file="out/spec.md",
         map_location="out/line_map",
     ).set_workspace(str(tmp_path)).set_stage(_Stage())
+    bind_batch_checker(checker)
     checker.on_init()
 
     passed, result = checker.do_check(is_complete=False)
@@ -655,11 +663,13 @@ def test_batch_checker_uses_checkpoint_as_only_progress_state(tmp_path):
     assert sorted(path.name for path in (tmp_path / "out").glob("*.md")) == [
         "spec.md"
     ]
-    assert checker.batch_task.checkpoint_file is not None
-    assert os.path.exists(checker.batch_task.checkpoint_file)
+    progress = json.loads((tmp_path / ".ucagent/ucagent_info.json").read_text())
+    batch = progress["stages_info"]["0"]["meta_data"]["batches"][checker.batch_task.state_key]
+    assert batch["gen_task_list"] == checker.batch_task.gen_task_list
+    assert not list((tmp_path / ".ucagent").glob("batch_checkpoint_*.json"))
 
 
-def test_batch_checker_resumes_next_batch_from_checkpoint(tmp_path):
+def test_batch_checker_resumes_next_batch_from_checkpoint(bind_batch_checker, tmp_path):
     (tmp_path / "src").mkdir()
     (tmp_path / "out" / "line_map").mkdir(parents=True)
     _write_spec(tmp_path / "out" / "spec.md")
@@ -678,6 +688,7 @@ def test_batch_checker_resumes_next_batch_from_checkpoint(tmp_path):
         batch_size=1,
         max_block_lines=100,
     ).set_workspace(str(tmp_path)).set_stage(_Stage())
+    bind_batch_checker(first_checker)
     first_checker.on_init()
 
     passed, result = first_checker.do_check(is_complete=False)
@@ -693,6 +704,7 @@ def test_batch_checker_resumes_next_batch_from_checkpoint(tmp_path):
         batch_size=1,
         max_block_lines=100,
     ).set_workspace(str(tmp_path)).set_stage(_Stage())
+    bind_batch_checker(resumed_checker)
     resumed_checker.on_init()
 
     assert resumed_checker.get_template_data()["LINE_MAP_PROGRESS"] == "1/2"
@@ -727,7 +739,7 @@ def test_batch_checker_resumes_next_batch_from_checkpoint(tmp_path):
     assert resumed_checker.get_template_data()["LINE_MAP_PROGRESS"] == "1/2"
 
 
-def test_batch_checker_treats_all_blank_files_as_complete(tmp_path):
+def test_batch_checker_treats_all_blank_files_as_complete(bind_batch_checker, tmp_path):
     (tmp_path / "src").mkdir()
     (tmp_path / "out").mkdir()
     _write_spec(tmp_path / "out" / "spec.md")
@@ -744,8 +756,8 @@ def test_batch_checker_treats_all_blank_files_as_complete(tmp_path):
         )
         .set_workspace(str(tmp_path))
         .set_stage(_Stage())
-        .set_stage_manager(manager)
     )
+    manager = bind_batch_checker(checker, data=manager.data)
     checker.on_init()
 
     template_data = checker.get_template_data()

@@ -14,27 +14,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(current_dir, "..", "src")))
 from unit_test.checkers.unit_test_random import RandomTestCasesChecker
 
 
-class _FakeStageManager:
-    def __init__(self):
-        self.data = {}
-        self.save_count = 0
-        self.current_stage = SimpleNamespace(
-            reset_continue_fail_count_with_batch_pass=lambda: None,
-        )
-
-    def get_data(self, key, default=None):
-        return self.data.get(key, default)
-
-    def set_data(self, key, value):
-        self.data[key] = value
-
-    def save_stage_info(self):
-        self.save_count += 1
-
-    def get_current_stage(self):
-        return self.current_stage
-
-
 class _FakeStage:
     name = "generate_random_test_cases"
 
@@ -61,12 +40,11 @@ def _write_doc(path, entries):
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _make_checker(tmp_path, entries, batch_size=2, ignore_ck_prefix=""):
+def _make_checker(bind_batch_checker, tmp_path, entries, batch_size=2, ignore_ck_prefix=""):
     doc = tmp_path / "functions_and_checks.md"
     tests_dir = tmp_path / "tests"
     tests_dir.mkdir(exist_ok=True)
     _write_doc(doc, entries)
-    manager = _FakeStageManager()
     checker = RandomTestCasesChecker(
         target_test_file="tests/test_random_*.py",
         doc_func_check="functions_and_checks.md",
@@ -76,15 +54,16 @@ def _make_checker(tmp_path, entries, batch_size=2, ignore_ck_prefix=""):
         data_key="RANDOM_TEST_DATA",
         test_func_prefix="test_random_",
         ignore_ck_prefix=ignore_ck_prefix,
-    ).set_workspace(str(tmp_path)).set_stage(_FakeStage()).set_stage_manager(manager)
+    ).set_workspace(str(tmp_path)).set_stage(_FakeStage())
+    manager = bind_batch_checker(checker)
     checker.on_init()
     return checker, manager
 
 
-def test_random_checker_excludes_configured_checkpoint_prefix(tmp_path):
+def test_random_checker_excludes_configured_checkpoint_prefix(bind_batch_checker, tmp_path):
     """Random-test batches must omit checkpoints owned by a later workflow phase."""
 
-    checker, _manager = _make_checker(
+    checker, _manager = _make_checker(bind_batch_checker,
         tmp_path,
         [
             ("FG-FUNC", "FC-OP", "CK-VALUE"),
@@ -99,8 +78,8 @@ def test_random_checker_excludes_configured_checkpoint_prefix(tmp_path):
     )
 
 
-def test_random_checker_rejects_nonconforming_name_before_execution(tmp_path):
-    checker, _manager = _make_checker(
+def test_random_checker_rejects_nonconforming_name_before_execution(bind_batch_checker, tmp_path):
+    checker, _manager = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
     )
@@ -122,8 +101,8 @@ def test_random_checker_rejects_nonconforming_name_before_execution(tmp_path):
     assert "test_random_" in message["details"][0]
 
 
-def test_random_test_checker_rejects_mark_function_in_comment(tmp_path):
-    checker, _manager = _make_checker(
+def test_random_test_checker_rejects_mark_function_in_comment(bind_batch_checker, tmp_path):
+    checker, _manager = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
     )
@@ -146,9 +125,9 @@ def test_random_test_checker_rejects_mark_function_in_comment(tmp_path):
     assert ".mark_function" in message["error"]
 
 
-def test_random_test_checker_requires_get_seed_snippet(tmp_path):
+def test_random_test_checker_requires_get_seed_snippet(bind_batch_checker, tmp_path):
     """Random tests must obtain their seed through test_utils.get_seed."""
-    checker, _manager = _make_checker(
+    checker, _manager = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
     )
@@ -173,8 +152,8 @@ def test_random_test_checker_requires_get_seed_snippet(tmp_path):
     assert "test_utils.get_seed" in message["error"]
 
 
-def test_random_test_cases_requires_generated_argument_with_check_example(tmp_path):
-    checker, _manager = _make_checker(
+def test_random_test_cases_requires_generated_argument_with_check_example(bind_batch_checker, tmp_path):
+    checker, _manager = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A"), ("FG-A", "FC-A", "CK-B")],
     )
@@ -191,8 +170,8 @@ def test_random_test_cases_requires_generated_argument_with_check_example(tmp_pa
     assert 'Check(stage_args="{\\"generated\\": {\\"FG-A/FC-A/CK-A\\":' in guidance
 
 
-def test_random_test_cases_complete_error_uses_complete_example(tmp_path):
-    checker, _manager = _make_checker(
+def test_random_test_cases_complete_error_uses_complete_example(bind_batch_checker, tmp_path):
+    checker, _manager = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
     )
@@ -206,8 +185,8 @@ def test_random_test_cases_complete_error_uses_complete_example(tmp_path):
     assert 'Complete(stage_args="{\\"generated\\": {\\"FG-A/FC-A/CK-A\\":' in guidance
 
 
-def test_random_test_cases_invalid_generated_formats_show_check_example(tmp_path):
-    checker, _manager = _make_checker(
+def test_random_test_cases_invalid_generated_formats_show_check_example(bind_batch_checker, tmp_path):
+    checker, _manager = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
     )
@@ -227,8 +206,8 @@ def test_random_test_cases_invalid_generated_formats_show_check_example(tmp_path
     assert 'Check(stage_args="{\\"generated\\": {\\"FG-A/FC-A/CK-A\\":' in message["error"]
 
 
-def test_random_test_cases_unknown_and_out_of_batch_labels_show_current_example(tmp_path):
-    checker, _manager = _make_checker(
+def test_random_test_cases_unknown_and_out_of_batch_labels_show_current_example(bind_batch_checker, tmp_path):
+    checker, _manager = _make_checker(bind_batch_checker,
         tmp_path,
         [
             ("FG-A", "FC-A", "CK-A"),
@@ -251,12 +230,12 @@ def test_random_test_cases_unknown_and_out_of_batch_labels_show_current_example(
     assert 'Check(stage_args="{\\"generated\\": {\\"FG-A/FC-A/CK-A\\":' in error_text
 
 
-def test_random_test_cases_restores_partial_current_batch(tmp_path):
+def test_random_test_cases_restores_partial_current_batch(bind_batch_checker, tmp_path):
     entries = [
         ("FG-A", "FC-A", "CK-A"),
         ("FG-A", "FC-A", "CK-B"),
     ]
-    checker, manager = _make_checker(tmp_path, entries, batch_size=2)
+    checker, manager = _make_checker(bind_batch_checker, tmp_path, entries, batch_size=2)
     checker._run_random_tests = lambda timeout=0, **kwargs: (True, "pass")
 
     passed, _message = checker.do_check(
@@ -264,8 +243,8 @@ def test_random_test_cases_restores_partial_current_batch(tmp_path):
     )
 
     assert passed is False
-    assert manager.save_count == 1
-    restored, _manager = _make_checker(tmp_path, entries, batch_size=2)
+    assert manager.ucagent_info["stages_info"]["0"]["meta_data"]["batches"][checker.batch_task.state_key]["gen_task_list"] == checker.batch_task.gen_task_list
+    restored, _manager = _make_checker(bind_batch_checker, tmp_path, entries, batch_size=2)
     assert restored.batch_task.gen_task_list == ["FG-A/FC-A/CK-A"]
     assert restored.batch_task.cmp_task_list == ["FG-A/FC-A/CK-A"]
     assert restored.batch_task.tbd_task_list == [
@@ -274,8 +253,8 @@ def test_random_test_cases_restores_partial_current_batch(tmp_path):
     ]
 
 
-def test_random_test_cases_does_not_commit_failed_validation(tmp_path):
-    checker, manager = _make_checker(
+def test_random_test_cases_does_not_commit_failed_validation(bind_batch_checker, tmp_path):
+    checker, manager = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
         batch_size=1,
@@ -292,11 +271,11 @@ def test_random_test_cases_does_not_commit_failed_validation(tmp_path):
     assert passed is False
     assert checker.random_result == {}
     assert checker.batch_task.gen_task_list == []
-    assert manager.save_count == 0
+    assert "RANDOM_TEST_DATA" not in manager.ucagent_info["stage_data"]
 
 
-def test_random_test_cases_rejects_nested_json_dictionary_string(tmp_path):
-    checker, _manager = _make_checker(
+def test_random_test_cases_rejects_nested_json_dictionary_string(bind_batch_checker, tmp_path):
+    checker, _manager = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
     )
@@ -311,8 +290,8 @@ def test_random_test_cases_rejects_nested_json_dictionary_string(tmp_path):
     assert checker.random_result == {}
 
 
-def test_random_test_cases_complete_rejects_nested_json_string(tmp_path):
-    checker, _manager = _make_checker(
+def test_random_test_cases_complete_rejects_nested_json_string(bind_batch_checker, tmp_path):
+    checker, _manager = _make_checker(bind_batch_checker,
         tmp_path,
         [("FG-A", "FC-A", "CK-A")],
     )

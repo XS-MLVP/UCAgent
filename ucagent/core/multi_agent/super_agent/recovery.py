@@ -101,26 +101,32 @@ class RecoveryControl:
         self._accepted_at_pause = {}
 
     def accepted_files(self):
-        """Fingerprint declared inputs and outputs of completed stages for live recovery."""
-        from ucagent.util.functions import find_files_by_pattern
-        snapshots = {}
-        for index, stage in enumerate(self.agent.stage_manager.stages):
-            if not stage.is_completed():
+        """Capture completed/current stage files and report unreadable evidence explicitly."""
+        snapshots, errors = {}, []
+        manager = self.agent.stage_manager
+        for index, stage in enumerate(manager.stages):
+            if not stage.is_completed() and index != manager.stage_index:
                 continue
-            paths = set(stage.reference_files) | set(find_files_by_pattern(str(self.workspace), stage.output_files))
+            matches = stage.file_matches([*stage.reference_file_patterns, *stage.output_files])
+            paths = {name for files in matches.values() for name in files}
+            # Previously observed paths must still be probed: failed directory traversal
+            # must not silently turn unreadable evidence into a deleted-file comparison.
+            paths.update(self._accepted_at_pause.get(index, {}))
             snapshot = {}
-            for name in paths:
+            for name in sorted(paths):
                 try:
-                    source = self.path(name)
-                    if source.is_file():
-                        with source.open("rb") as stream:
-                            snapshot[name] = hashlib.file_digest(stream, "sha256").hexdigest()
-                    else:
-                        snapshot[name] = None
-                except (ValueError, OSError):
-                    snapshot[name] = None
+                    with self.path(name).open("rb") as stream:
+                        snapshot[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+                except FileNotFoundError:
+                    continue
+                except (ValueError, OSError) as error:
+                    snapshot[name] = None  # Unknown evidence; never equal to a verified digest.
+                    errors.append({"kind": "file_readable", "value": name, "satisfied": False,
+                                   "source": "runtime", "stage_index": index,
+                                   "error": f"Cannot verify {name}: {type(error).__name__}.",
+                                   "next_action": f"Restore read access to {name}, then continue."})
             snapshots[index] = snapshot
-        return snapshots
+        return snapshots, errors
 
     def supervisor_limit(self, dimension):
         """Apply explicit additions for the currently owned stage."""
@@ -160,7 +166,9 @@ class RecoveryControl:
             if diagnostic:
                 self.issue["diagnostic"] = copy.deepcopy(diagnostic)
             self._paused_at = time.monotonic()
-            self._accepted_at_pause = self.accepted_files()
+            self._accepted_at_pause = {}
+            self._accepted_at_pause, file_errors = self.accepted_files()
+            self.issue["checks"].extend(file_errors[:20])
             self.workflow_state = "waiting_human"
             self.agent._need_human = True
             self.emit("workflow_attention", issue=copy.deepcopy(self.issue))
@@ -229,109 +237,147 @@ class RecoveryControl:
     def _recover_admitted(self, request, *, start):
         """Validate and consume one recovery action after external capacity admission."""
         with self._cv:
-            if request.issue_id in self._recovered:
-                return {"accepted": True, "duplicate": True, "state": self.workflow_state}
-            if self._closed or not self.issue or self.issue["id"] != request.issue_id:
-                raise ValueError("Interruption changed; refresh task status before continuing")
-            if (self.has_active() or self.planning is not None or self.agent.is_work_busy()
-                    or (self.workflow_thread and self.workflow_thread.is_alive())):
-                raise RuntimeError("Execution is still stopping; wait for all writers to finish")
-            issue = self.issue
-            if issue["kind"] == "review":
+            with self.agent.stage_manager.progress_update():
+                if request.issue_id in self._recovered:
+                    return {"accepted": True, "duplicate": True, "state": self.workflow_state}
+                if self._closed or not self.issue or self.issue["id"] != request.issue_id:
+                    raise ValueError("Interruption changed; refresh task status before continuing")
+                if (self.has_active() or self.planning is not None or self.agent.is_work_busy()
+                        or (self.workflow_thread and self.workflow_thread.is_alive())):
+                    raise RuntimeError("Execution is still stopping; wait for all writers to finish")
+                issue = self.issue
+                if issue["kind"] == "review":
+                    current = self.agent.stage_manager.get_current_stage()
+                    if current is not None and current.is_hmcheck_needed() and current.get_hmcheck_state()[0] is not True:
+                        raise ValueError("Complete the pending human review before continuing")
+                if issue["kind"] == "input" and not request.message.strip():
+                    raise ValueError("Reply to the pending question before continuing")
+                additions = {k: v for k, v in request.grant.model_dump().items() if v}
+                dimension = (issue.get("budget") or {}).get("dimension")
+                if dimension and dimension not in additions:
+                    raise ValueError(f"Add {dimension} budget before continuing")
                 current = self.agent.stage_manager.get_current_stage()
-                if current is not None and current.is_hmcheck_needed() and current.get_hmcheck_state()[0] is not True:
-                    raise ValueError("Complete the pending human review before continuing")
-            if issue["kind"] == "input" and not request.message.strip():
-                raise ValueError("Reply to the pending question before continuing")
-            additions = {k: v for k, v in request.grant.model_dump().items() if v}
-            dimension = (issue.get("budget") or {}).get("dimension")
-            if dimension and dimension not in additions:
-                raise ValueError(f"Add {dimension} budget before continuing")
-            current = self.agent.stage_manager.get_current_stage()
-            planning_limit = self.supervisor_limit("planning_revisions")
-            if planning_limit > 0 and self.planning_used() >= planning_limit and not additions.get("planning_revisions"):
-                raise ValueError("Add planning_revisions budget before continuing")
-            target = self.records.get(issue.get("task_id"))
-            restored_index = self._restored_worker_budgets.get(issue.get("task_id"))
-            restored = list(self._task_budgets.values())[restored_index] if restored_index is not None else None
-            if target is None and issue.get("task_id") in self._restored_workers:
-                from .service import TaskRecord
-                from .contracts import TaskSpec
-                from .supervisor import StageLease
-                saved = self._restored_workers[issue["task_id"]]
-                spec = TaskSpec.model_validate(saved["spec"])
-                role = self.settings.roles[spec.role]
-                stages = {}
-                for stage in self.agent.stage_manager.stages:
-                    while stage is not None:
-                        stages[self.stage_key(stage)] = stage
-                        stage = getattr(stage, "parent", None)
-                lease = StageLease(stages[saved["root"]], tuple(stages[key] for key in saved["steps"]),
-                                   self.agent.stage_manager.stage_index)
-                target = TaskRecord(issue["task_id"], spec, "restored", lease, saved["split"], role,
-                                    state="needs_attention", budget=restored, stage_index=saved.get("stage_index"))
-                # Recheck current configured capabilities; saved availability is not new authority.
-                tools = [tool for tool in self.agent.multi_agent_business_tools if tool.name in role.allowed_tools]
-                target.available_tools = [tool.name for tool in tools]
-                target.capabilities = {}
-                for tool in tools:
-                    for capability in getattr(tool, "capabilities", ()):
-                        target.capabilities.setdefault(capability, []).append(tool.name)
-            if target and issue.get("kind") == "execution":
-                category = issue.get("category")
-                if category:
-                    target.budget.failure_streaks[category] = 0
-                target.execution_issue = None
-            if issue.get("kind") == "execution" and issue.get("category", "").startswith("supervisor_"):
-                self._supervisor_failure_streaks[issue["category"]] = 0
-            checks_target = target
-            if issue.get("conditions"):
-                if checks_target is None:
-                    raise ValueError("Recovery target is unavailable; inspect the saved work before continuing")
-                checks = self.requirement_checks.evaluate(self, checks_target, issue["conditions"])
-                issue["checks"] = checks
-                if any(row["satisfied"] is False for row in checks):
+                planning_limit = self.supervisor_limit("planning_revisions")
+                if planning_limit > 0 and self.planning_used() >= planning_limit and not additions.get("planning_revisions"):
+                    raise ValueError("Add planning_revisions budget before continuing")
+                target = self.records.get(issue.get("task_id"))
+                restored_index = self._restored_worker_budgets.get(issue.get("task_id"))
+                restored = list(self._task_budgets.values())[restored_index] if restored_index is not None else None
+                if target is None and issue.get("task_id") in self._restored_workers:
+                    from .service import TaskRecord
+                    from .contracts import TaskSpec
+                    from .supervisor import StageLease
+                    saved = self._restored_workers[issue["task_id"]]
+                    spec = TaskSpec.model_validate(saved["spec"])
+                    role = self.settings.roles[spec.role]
+                    stages = {}
+                    for stage in self.agent.stage_manager.stages:
+                        while stage is not None:
+                            stages[self.stage_key(stage)] = stage
+                            stage = getattr(stage, "parent", None)
+                    lease = StageLease(stages[saved["root"]], tuple(stages[key] for key in saved["steps"]),
+                                       self.agent.stage_manager.stage_index)
+                    target = TaskRecord(issue["task_id"], spec, "restored", lease, saved["split"], role,
+                                        state="needs_attention", budget=restored, stage_index=saved.get("stage_index"))
+                    # Recheck current configured capabilities; saved availability is not new authority.
+                    tools = [tool for tool in self.agent.multi_agent_business_tools if tool.name in role.allowed_tools]
+                    target.available_tools = [tool.name for tool in tools]
+                    target.capabilities = {}
+                    for tool in tools:
+                        for capability in getattr(tool, "capabilities", ()):
+                            target.capabilities.setdefault(capability, []).append(tool.name)
+                if target and issue.get("kind") == "execution":
+                    category = issue.get("category")
+                    if category:
+                        target.budget.failure_streaks[category] = 0
+                    target.execution_issue = None
+                if issue.get("kind") == "execution" and issue.get("category", "").startswith("supervisor_"):
+                    self._supervisor_failure_streaks[issue["category"]] = 0
+                checks_target = target
+                if issue.get("conditions"):
+                    if checks_target is None:
+                        raise ValueError("Recovery target is unavailable; inspect the saved work before continuing")
+                    checks = self.requirement_checks.evaluate(self, checks_target, issue["conditions"])
+                    issue["checks"] = checks
+                    if any(row["satisfied"] is False for row in checks):
+                        self.emit("recovery_check_failed", issue=copy.deepcopy(issue))
+                        raise ValueError("Prerequisites are still unmet; inspect the interruption checks before continuing")
+                worker_additions = {k: v for k, v in additions.items() if k.startswith("worker_") or k == "task_max_attempts"}
+                if worker_additions and target is None and restored is None:
+                    raise ValueError("This interruption has no worker budget to extend")
+                snapshots, file_errors = self.accepted_files()
+                issue["checks"] = [row for row in issue["checks"] if row["kind"] != "file_readable"]
+                if file_errors:
+                    issue["checks"].extend(file_errors[:20])
                     self.emit("recovery_check_failed", issue=copy.deepcopy(issue))
-                    raise ValueError("Prerequisites are still unmet; inspect the interruption checks before continuing")
-            worker_additions = {k: v for k, v in additions.items() if k.startswith("worker_") or k == "task_max_attempts"}
-            if worker_additions and target is None and restored is None:
-                raise ValueError("This interruption has no worker budget to extend")
-            snapshots = self.accepted_files()
-            changed = [index for index, files in self._accepted_at_pause.items() if snapshots.get(index) != files]
-            if changed:
-                with self.driver.ownership():
-                    self.agent.stage_manager.invalidate_from(min(changed))
-                current = self.agent.stage_manager.get_current_stage()
-                self.emit("accepted_evidence_changed", stage_index=min(changed))
-            stage_grants = self._stage_grants.setdefault(self.stage_key(current), {})
-            for key, value in additions.items():
-                grants = (target.budget if target else restored).grants if key in worker_additions else stage_grants
-                grants[key] = grants.get(key, 0) + value
-            if additions.get("supervisor_timeout_seconds"):
-                usage = self._supervisor_usage.get(self.stage_key(current))
-                if usage is not None and usage["remaining"] is not None:
-                    usage["remaining"] += additions["supervisor_timeout_seconds"]
-            # Exclude only actual human wait; automatic repair and execution still consume time.
-            waited = max(0, time.monotonic() - self._paused_at) if self._paused_at is not None else 0
-            for budget in self._task_budgets.values():
-                if budget.deadline is not None:
-                    budget.deadline += waited
-            if additions.get("worker_timeout_seconds"):
-                budget = target.budget if target else restored
-                budget.deadline = max(budget.deadline or time.monotonic(), time.monotonic()) + additions["worker_timeout_seconds"]
-            self.recovery_history.append({"issue_id": issue["id"], "action": request.action,
-                                          "grant": additions, "message": request.message, "time": time.time()})
-            self._recovered.add(issue["id"])
-            self.issue = None
-            self._paused_at = None
-            self._pending_budget = None
-            self._pending_execution_issue = None
-            self.agent._need_human = False
-            self._supervisor_question = None
-            if request.message.strip():
-                self.queue_instruction(request.message)
-            resumed_key = self._queue_missing_submission(target) if target and not changed else None
-            self.emit("workflow_resumed", issue_id=issue["id"], grant=additions)
+                    raise ValueError(file_errors[0]["error"] + " " + file_errors[0]["next_action"])
+                changed = {}
+                for index, before in self._accepted_at_pause.items():
+                    after = snapshots.get(index, {})
+                    files = []
+                    for name in sorted(before.keys() | after.keys()):
+                        if name not in before:
+                            change = "added"
+                        elif name not in after:
+                            change = "deleted"
+                        elif before[name] is None:
+                            change = "unverified"
+                        elif before[name] != after[name]:
+                            change = "modified"
+                        else:
+                            continue
+                        files.append({"path": name, "change": change})
+                    if files:
+                        changed[index] = files
+                revalidation = None
+                if changed:
+                    manager = self.agent.stage_manager
+                    index = min(changed)
+                    revalidation = {"from_stage_index": manager.stage_index, "stage_index": index,
+                                    "stage": manager.stages[index].name,
+                                    "files": changed[index][:20], "file_count": len(changed[index])}
+                    revalidation["message"] = (
+                        f"Revalidate stage {index} ({revalidation['stage']}) and subsequent work: "
+                        + "; ".join(f"{row['path']} ({row['change']})" for row in revalidation["files"])
+                        + ". Existing files and batch progress are retained; run the stage checks again.")
+                    with self.driver.ownership():
+                        manager.invalidate_from(index)
+                    current = manager.get_current_stage()
+                    self._feedback = revalidation
+                    self.emit("accepted_evidence_changed", **revalidation)
+                elif current is not None and current.time_start is None:
+                    with self.driver.ownership():
+                        self.agent.stage_manager.init_current_stage()
+                stage_grants = self._stage_grants.setdefault(self.stage_key(current), {})
+                for key, value in additions.items():
+                    grants = (target.budget if target else restored).grants if key in worker_additions else stage_grants
+                    grants[key] = grants.get(key, 0) + value
+                if additions.get("supervisor_timeout_seconds"):
+                    usage = self._supervisor_usage.get(self.stage_key(current))
+                    if usage is not None and usage["remaining"] is not None:
+                        usage["remaining"] += additions["supervisor_timeout_seconds"]
+                # Exclude only actual human wait; automatic repair and execution still consume time.
+                waited = max(0, time.monotonic() - self._paused_at) if self._paused_at is not None else 0
+                for budget in self._task_budgets.values():
+                    if budget.deadline is not None:
+                        budget.deadline += waited
+                if additions.get("worker_timeout_seconds"):
+                    budget = target.budget if target else restored
+                    budget.deadline = max(budget.deadline or time.monotonic(), time.monotonic()) + additions["worker_timeout_seconds"]
+                self.recovery_history.append({"issue_id": issue["id"], "action": request.action,
+                                              "grant": additions, "message": request.message, "time": time.time(),
+                                              **({"revalidation": revalidation} if revalidation else {})})
+                self._recovered.add(issue["id"])
+                self.issue = None
+                self._paused_at = None
+                self._pending_budget = None
+                self._pending_execution_issue = None
+                self.agent._need_human = False
+                self._supervisor_question = None
+                if request.message.strip():
+                    self.queue_instruction(request.message)
+                resumed_key = self._queue_missing_submission(target) if target and not changed else None
+                self.emit("workflow_resumed", issue_id=issue["id"], grant=additions)
             if start:
                 try:
                     return self.start_workflow(_admitted=True)

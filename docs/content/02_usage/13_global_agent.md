@@ -193,7 +193,7 @@ ReadAgentArtifact 默认返回最多 64 KiB，单次上限 1 MiB。验收时将�
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` | 新任务准备日志 |
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/` | 每次执行的回执、历史状态与已登记日志位置 |
 | 该次历史的 `accepted/` | 已验收回执与产物快照 |
-| `<global_agent.root>/<task_id>/workspace/.ucagent/multi_checkpoint.json` | Super 预算消耗、授权增量、待处理事项与指导 |
+| `<global_agent.root>/<task_id>/workspace/.ucagent/ucagent_info.json` | 任务统一进度：阶段与批次状态、Super 预算、待处理事项和指导（默认文件名） |
 | `<global_agent.root>/<task_id>/workspace/` | 原地续跑的业务工作区 |
 
 全局业务身份不再包含 `attempt`。Super 内部 Worker 的 attempt 是执行预算计数，仍然保留；实际 Sub ID 由框架统一生成 `stage-NNN-<阶段名>-sub-NNN`，规则及计划内依赖引用见 [Multi-Agent 委派契约](11_multi_agent.md)。事件复用 `id/time/generation/cursor/gap`；关闭并重新连接视图不会改变业务身份。

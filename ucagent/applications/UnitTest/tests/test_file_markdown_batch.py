@@ -3,6 +3,7 @@
 """Restart and source-reconciliation tests for markdown batch checkers."""
 
 import os
+import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -27,7 +28,7 @@ class _MutatingBatchFileProcess(BatchFileProcess):
         return True, file_path
 
 
-def _checker(tmp_path):
+def _checker(bind_batch_checker, tmp_path):
     checker = _PassingBatchFileProcess(
         "markdown_files",
         "*.md",
@@ -35,14 +36,15 @@ def _checker(tmp_path):
     ).set_workspace(str(tmp_path)).set_stage(
         SimpleNamespace(name="markdown_batch")
     )
+    bind_batch_checker(checker)
     checker.on_init()
     return checker
 
 
-def test_markdown_batch_restart_drops_deleted_pending_source(tmp_path):
+def test_markdown_batch_restart_drops_deleted_pending_source(bind_batch_checker, tmp_path):
     for name in ("a.md", "b.md"):
         (tmp_path / name).write_text(f"# {name}\n", encoding="utf-8")
-    checker = _checker(tmp_path)
+    checker = _checker(bind_batch_checker, tmp_path)
 
     passed, _message = checker.do_check()
 
@@ -51,7 +53,7 @@ def test_markdown_batch_restart_drops_deleted_pending_source(tmp_path):
     pending = checker.batch_task.tbd_task_list[0].split("@sha256=", 1)[0]
     (tmp_path / pending).unlink()
 
-    restored = _checker(tmp_path)
+    restored = _checker(bind_batch_checker, tmp_path)
     passed, _message = restored.do_check()
 
     assert passed is True
@@ -59,8 +61,8 @@ def test_markdown_batch_restart_drops_deleted_pending_source(tmp_path):
     assert restored.batch_task.tbd_task_list == []
 
 
-def test_markdown_batch_requires_configured_minimum_input(tmp_path):
-    checker = _checker(tmp_path)
+def test_markdown_batch_requires_configured_minimum_input(bind_batch_checker, tmp_path):
+    checker = _checker(bind_batch_checker, tmp_path)
 
     passed, message = checker.do_check()
 
@@ -68,13 +70,16 @@ def test_markdown_batch_requires_configured_minimum_input(tmp_path):
     assert "No target files" in message["error"]
 
 
-def test_markdown_batch_reports_corrupt_checkpoint(tmp_path):
+def test_markdown_batch_reports_corrupt_checkpoint(bind_batch_checker, tmp_path):
     (tmp_path / "a.md").write_text("# A\n", encoding="utf-8")
-    checker = _checker(tmp_path)
-    checker.batch_task.savepoint_file()
-    Path(checker.batch_task.checkpoint_file).write_text("{", encoding="utf-8")
+    checker = _checker(bind_batch_checker, tmp_path)
+    checker.batch_task.save_state()
+    progress_file = tmp_path / ".ucagent/ucagent_info.json"
+    progress = json.loads(progress_file.read_text())
+    progress["stages_info"]["0"]["meta_data"]["batches"][checker.batch_task.state_key] = []
+    progress_file.write_text(json.dumps(progress))
 
-    restored = _checker(tmp_path)
+    restored = _checker(bind_batch_checker, tmp_path)
     passed, message = restored.do_check()
 
     assert passed is False
@@ -82,10 +87,10 @@ def test_markdown_batch_reports_corrupt_checkpoint(tmp_path):
     assert "@sha256=" not in str(message)
 
 
-def test_markdown_batch_rechecks_completed_file_after_content_change(tmp_path):
+def test_markdown_batch_rechecks_completed_file_after_content_change(bind_batch_checker, tmp_path):
     source = tmp_path / "a.md"
     source.write_text("# A\n", encoding="utf-8")
-    checker = _checker(tmp_path)
+    checker = _checker(bind_batch_checker, tmp_path)
 
     passed, _message = checker.do_check()
 
@@ -93,7 +98,7 @@ def test_markdown_batch_rechecks_completed_file_after_content_change(tmp_path):
     original_task = checker.batch_task.gen_task_list[0]
 
     source.write_text("# A\n\nchanged\n", encoding="utf-8")
-    restored = _checker(tmp_path)
+    restored = _checker(bind_batch_checker, tmp_path)
 
     assert restored.batch_task.gen_task_list == []
     assert len(restored.batch_task.tbd_task_list) == 1
@@ -127,7 +132,7 @@ def test_walk_file_read_evidence_is_invalidated_by_content_change(tmp_path):
     assert "was not read" in message
 
 
-def test_markdown_batch_does_not_commit_file_changed_during_check(tmp_path):
+def test_markdown_batch_does_not_commit_file_changed_during_check(bind_batch_checker, tmp_path):
     (tmp_path / "a.md").write_text("# A\n", encoding="utf-8")
     checker = _MutatingBatchFileProcess(
         "markdown_files",
@@ -136,6 +141,7 @@ def test_markdown_batch_does_not_commit_file_changed_during_check(tmp_path):
     ).set_workspace(str(tmp_path)).set_stage(
         SimpleNamespace(name="markdown_batch")
     )
+    bind_batch_checker(checker)
     checker.on_init()
 
     passed, message = checker.do_check()

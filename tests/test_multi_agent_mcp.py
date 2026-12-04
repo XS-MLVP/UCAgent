@@ -124,13 +124,20 @@ def test_command_exit_timeout_and_cancel_are_terminal(tmp_path, mode):
         worker_id = admitted["tasks"][0]["task_id"]
         if mode == "cancel":
             deadline = time.monotonic() + 5
-            while not (tmp_path / f".ucagent/multi_agent/{agent.session_id.hex}/{worker_id}/1/stdout.log").exists():
-                assert time.monotonic() < deadline
+            process = None
+            while process is None:
+                record = agent.multi_agent.records[worker_id]
+                if record.worker is not None and record.worker.backend is not None:
+                    process = record.worker.backend.process
+                assert time.monotonic() < deadline, agent.multi_agent.status()
                 threading.Event().wait(0.01)
+            assert process.poll() is None
             agent.multi_agent.cancel("process")
         result = finish(agent.multi_agent, "process", 10)
         assert result["plans"]["process"]["state"] == ("needs_attention" if mode == "timeout" else "failed"), result
         assert result["running"] == 0
+        if mode == "cancel":
+            assert process.poll() is not None
         if mode == "missing_result":
             assert "resume_args" in result["tasks"][0]["error"]
         else:

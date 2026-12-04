@@ -117,6 +117,7 @@ def _write_coverage_fixture(
 
 
 def _coverage_batch_checker(
+    bind_batch_checker,
     root: Path,
     checkpoints: list[str],
 ) -> DesignCoverageGroupBatchChecker:
@@ -147,7 +148,8 @@ def _coverage_batch_checker(
         batch_size=1,
         data_key="DESIGN_CK_LIST",
     )
-    checker.set_workspace(str(root)).set_stage(stage).set_stage_manager(manager)
+    checker.set_workspace(str(root)).set_stage(stage)
+    manager = bind_batch_checker(checker, data=manager.data)
     checker.on_init()
     return checker
 
@@ -245,7 +247,7 @@ def test_design_coverage_rejects_private_dut_and_event_injection(tmp_path: Path)
 
 
 
-def test_design_coverage_predicate_batches_count_future_and_reject_constants(
+def test_design_coverage_predicate_batches_count_future_and_reject_constants(bind_batch_checker,
     tmp_path: Path,
 ) -> None:
     """Valid future predicates count while fabricated constants still fail."""
@@ -255,7 +257,7 @@ def test_design_coverage_predicate_batches_count_future_and_reject_constants(
         "lambda _env: False",
         "lambda model: model.valid.value == 1",
     )
-    checker = _coverage_batch_checker(tmp_path, checkpoints)
+    checker = _coverage_batch_checker(bind_batch_checker, tmp_path, checkpoints)
 
     passed, result = checker.do_check()
 
@@ -297,7 +299,7 @@ def test_design_coverage_predicate_batches_count_future_and_reject_constants(
 
 
 
-def test_design_label_refinement_counts_valid_future_ck(tmp_path: Path) -> None:
+def test_design_label_refinement_counts_valid_future_ck(bind_batch_checker, tmp_path: Path) -> None:
     """A canonical CK review outside CurrentTips updates the real remaining batch."""
 
     (tmp_path / "functions.md").write_text(
@@ -331,7 +333,8 @@ def test_design_label_refinement_counts_valid_future_ck(tmp_path: Path) -> None:
         must_have_prefix="",
         batch_size=1,
     )
-    checker.set_workspace(str(tmp_path)).set_stage(stage).set_stage_manager(manager)
+    checker.set_workspace(str(tmp_path)).set_stage(stage)
+    manager = bind_batch_checker(checker, data=manager.data)
     checker.on_init()
 
     passed, result = checker.do_check(refined={checkpoints[1]: "reviewed"})
@@ -343,7 +346,7 @@ def test_design_label_refinement_counts_valid_future_ck(tmp_path: Path) -> None:
 
 
 
-def test_design_test_refinement_counts_valid_future_ck(tmp_path: Path) -> None:
+def test_design_test_refinement_counts_valid_future_ck(bind_batch_checker, tmp_path: Path) -> None:
     """A valid later test-review record is retained while the current CK remains."""
 
     (tmp_path / "functions.md").write_text(
@@ -377,7 +380,8 @@ def test_design_test_refinement_counts_valid_future_ck(tmp_path: Path) -> None:
         batch_size=1,
         data_key="DESIGN_TEST_REFINEMENT",
     )
-    checker.set_workspace(str(tmp_path)).set_stage(stage).set_stage_manager(manager)
+    checker.set_workspace(str(tmp_path)).set_stage(stage)
+    manager = bind_batch_checker(checker, data=manager.data)
     checker.on_init()
     checkpoints = ["FG-A/FC-A/CK-A", "FG-A/FC-A/CK-B"]
 
@@ -390,7 +394,7 @@ def test_design_test_refinement_counts_valid_future_ck(tmp_path: Path) -> None:
 
 
 
-def test_design_random_batch_counts_valid_future_ck(tmp_path: Path) -> None:
+def test_design_random_batch_counts_valid_future_ck(bind_batch_checker, tmp_path: Path) -> None:
     """A later random-test decision is counted after the complete test gate passes."""
 
     (tmp_path / "functions.md").write_text(
@@ -426,7 +430,8 @@ def test_design_random_batch_counts_valid_future_ck(tmp_path: Path) -> None:
         data_key="DESIGN_RANDOM_TEST_REPORT",
         args_check=False,
     )
-    checker.set_workspace(str(tmp_path)).set_stage(stage).set_stage_manager(manager)
+    checker.set_workspace(str(tmp_path)).set_stage(stage)
+    manager = bind_batch_checker(checker, data=manager.data)
     checker.on_init()
     checker._run_random_tests = lambda timeout=0, **kwargs: (True, "pass")
     checkpoints = ["FG-A/FC-A/CK-A", "FG-A/FC-A/CK-B"]
@@ -443,6 +448,7 @@ def test_design_random_batch_counts_valid_future_ck(tmp_path: Path) -> None:
 
 
 def test_design_template_batch_counts_valid_future_template(
+    bind_batch_checker,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -516,6 +522,7 @@ def test_design_template_batch_counts_valid_future_template(
         test_dir="tests",
         batch_size=1,
     ).set_workspace(str(tmp_path)).set_stage(Stage())
+    bind_batch_checker(checker)
     checker.on_init()
 
     passed, result = checker.do_check()
@@ -576,7 +583,7 @@ def test_design_spec_line_map_counts_valid_later_block(tmp_path: Path) -> None:
 
 
 
-def test_design_coverage_excludes_ppa_checkpoints_from_functional_scope(
+def test_design_coverage_excludes_ppa_checkpoints_from_functional_scope(bind_batch_checker,
     tmp_path: Path,
 ) -> None:
     """Performance process CKs must not become transaction coverage predicates."""
@@ -606,7 +613,7 @@ def test_design_coverage_excludes_ppa_checkpoints_from_functional_scope(
     assert result["checkpoint_count"] == 2
     assert result["performance_checkpoints_excluded"] == 1
 
-    batch = _coverage_batch_checker(
+    batch = _coverage_batch_checker(bind_batch_checker,
         tmp_path, [*checkpoints, "FG-PPA/FC-PPA-ITERATION/CK-PPA-CURVE"]
     )
     assert batch.batch_task.source_task_list == checkpoints
@@ -614,7 +621,7 @@ def test_design_coverage_excludes_ppa_checkpoints_from_functional_scope(
 
 
 
-def test_design_coverage_is_static_and_rejects_generic_predicates(
+def test_design_coverage_is_static_and_rejects_generic_predicates(bind_batch_checker,
     tmp_path: Path,
 ) -> None:
     """Coverage gates must not execute workspace modules or accept generic evidence."""
@@ -656,7 +663,7 @@ def test_design_coverage_is_static_and_rejects_generic_predicates(
     assert passed is False
     assert "duplicate predicates" in result["error"]
 
-    batch = _coverage_batch_checker(
+    batch = _coverage_batch_checker(bind_batch_checker,
         tmp_path,
         ["FG-ARITH/FC-ADD/CK-FIRST", "FG-ARITH/FC-ADD/CK-SECOND"],
     )

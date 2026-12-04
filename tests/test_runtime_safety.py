@@ -111,7 +111,7 @@ def test_shutdown_retries_failing_owners_without_losing_supervisor(tmp_path, own
     elif owner == "multi_agent":
         target = host.agent.multi_agent = SimpleNamespace(close=lambda timeout: {"closed": True},
                                                         has_active=lambda: False, issue=None, workflow_state="waiting_plan",
-                                                        save_checkpoint=Mock(), status=lambda: {"tasks": []})
+                                                        save_state=Mock(), status=lambda: {"tasks": []})
     else:
         target = getattr(host, owner)
     close = target.close

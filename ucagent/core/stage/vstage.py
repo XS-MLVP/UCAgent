@@ -34,7 +34,9 @@ def coordinated_stage_mutation(kind, *, manager=False):
                 access(kind)
             guard = getattr(owner, "control_guard", None)
             with output_context(source="stage"), (guard(kind, stage=None if manager else self) if guard is not None else nullcontext()):
-                result = method(self, *args, **kwargs)
+                update = getattr(owner, "progress_update", None)
+                with update() if update is not None else nullcontext():
+                    result = method(self, *args, **kwargs)
                 agent = getattr(owner, "agent", None)
                 if (manager and method.__name__ in {"check", "complete"}
                         and getattr(agent, "suppress_tool_result_messages", False)):
@@ -129,9 +131,9 @@ class VerifyStage(object):
         self.succ_count = 0
         self.check_pass = False
         self.continue_fail_count = 0
-        self.reference_files = {
-            k:False for k in find_files_by_pattern(workspace, reference_files)
-        }
+        self.reference_file_patterns = [reference_files] if isinstance(reference_files, str) else list(reference_files)
+        self.reference_files = {}
+        self.refresh_reference_files()
         self.skill_list = self._init_skill_list(skill_list)
         self.force_use_skill = force_use_skill
         self.output_files = output_files
@@ -466,11 +468,23 @@ class VerifyStage(object):
                                         line_count=line_count,
                                         max_line_limit=max_line_limit)
 
+    def file_matches(self, patterns):
+        """Resolve declared file membership identically for reading, validation and recovery."""
+        return OrderedDict((pattern, sorted(find_files_by_pattern(
+            self.workspace, pattern, ignore_warn=True))) for pattern in patterns)
+
+    def refresh_reference_files(self):
+        """Reconcile read obligations with current declared inputs, preserving existing reads."""
+        paths = {name for matches in self.file_matches(self.reference_file_patterns).values()
+                 for name in matches}
+        self.reference_files = {name: self.reference_files.get(name, False) for name in sorted(paths)}
+
     def add_reference_files(self, files):
-        for f in find_files_by_pattern(self.workspace, files):
-            if f not in self.reference_files:
-                self.reference_files[f] = False
-                info(f"[{self.__class__.__name__}] Reference file {f} added.")
+        """Retain added declarations so later generated inputs participate in the same rules."""
+        for pattern in ([files] if isinstance(files, str) else files):
+            if pattern not in self.reference_file_patterns:
+                self.reference_file_patterns.append(pattern)
+        self.refresh_reference_files()
 
     def history_query(self):
         """Project live metadata into the same read-only query used by saved views."""
@@ -512,14 +526,20 @@ class VerifyStage(object):
                                 message, self.vmanager.is_break if self.vmanager else None)
 
     def on_init(self):
-        # Plugin runtime hooks own stage-transition side effects such as
-        # invalidating a workflow-owned report snapshot.
+        """Restore live checker state; execute entry actions only for a newly reached stage."""
+        saved = {}
         if self.vmanager is not None:
-            for hook in self.vmanager.runtime_hooks:
-                on_stage_start = getattr(hook, "on_stage_start", None)
-                if callable(on_stage_start):
-                    on_stage_start(self.workspace)
-        self._process_cmds(self.pre_cmds, "Pre-Bash")
+            index = self.vmanager.stages.index(self)
+            saved = self.vmanager.ucagent_info.get("stages_info", {}).get(str(index), {})
+        # Rehydrating a reached stage must not repeat commands or stage-transition hooks.
+        if self.time_start is None and not saved.get("reached", False):
+            if self.vmanager is not None:
+                for hook in self.vmanager.runtime_hooks:
+                    on_stage_start = getattr(hook, "on_stage_start", None)
+                    if callable(on_stage_start):
+                        on_stage_start(self.workspace)
+            self._process_cmds(self.pre_cmds, "Pre-Bash")
+        self.refresh_reference_files()
         for c in self.checker:
             c.on_init()
 
@@ -561,8 +581,6 @@ class VerifyStage(object):
 
         if self.time_start is None:
             self.time_start = time.time()
-        else:
-            warning(f"Stage {self.name} is already inited, cannot recall on_init.")
 
     @coordinated_stage_mutation("human")
     def on_complete(self):
@@ -703,6 +721,7 @@ class VerifyStage(object):
             return
         if not success:
             return
+        self.refresh_reference_files()
         self._mark_reference_file_read(file_path)
 
         if self.is_skill_path(file_path):
@@ -981,6 +1000,7 @@ class VerifyStage(object):
 
     def _check_reference_files(self, is_complete=False):
         """Return a named failure containing every unread reference file."""
+        self.refresh_reference_files()
         unread_files = [
             path for path, was_read in self.reference_files.items() if not was_read
         ]
@@ -1037,15 +1057,8 @@ class VerifyStage(object):
 
     def _check_output_files(self, is_complete=False):
         """Validate every resolved stage output pattern and return one diagnostic."""
-        matches_by_pattern = OrderedDict()
-        missing_patterns = []
-        for pattern in self.output_files:
-            matches = sorted(
-                find_files_by_pattern(self.workspace, pattern, ignore_warn=True)
-            )
-            matches_by_pattern[pattern] = matches
-            if not matches:
-                missing_patterns.append(pattern)
+        matches_by_pattern = self.file_matches(self.output_files)
+        missing_patterns = [pattern for pattern, matches in matches_by_pattern.items() if not matches]
 
         if not missing_patterns:
             return True, None
@@ -1178,7 +1191,7 @@ class VerifyStage(object):
         return ret
 
     def is_group(self):
-        return self.check_size == 0 and len(self.output_files) == 0 and len(self.reference_files) == 0 and len(self.substages) > 0
+        return self.check_size == 0 and len(self.output_files) == 0 and len(self.reference_file_patterns) == 0 and len(self.substages) > 0
 
     def get_substage_count(self):
         ret = 0 if self.is_group() else 1
@@ -1200,6 +1213,7 @@ class VerifyStage(object):
         """Return the complete stage state used by internal persistence and debugging."""
 
         return OrderedDict({
+                "name": self.name,
                 "task": self.task_info(),
                 "section_index": self.prefix,
                 "checker": [str(c) for c in self.checker],

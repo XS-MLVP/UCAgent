@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import time
 import requests
 import shlex
 from ucagent.runtime.task_contracts import TaskNotFound, TaskUnavailable
@@ -83,20 +82,8 @@ class MasterTaskClient:
             return {"data": {**task.get("runtime_snapshot", {}), "connection_error": str(error)}}
 
     def command(self, task_id, command):
-        """Track accepted CMD operations to their actual result; acceptance is not success."""
-        response = self.cmd(task_id, "cmd", body={"cmd": command}, method="POST")
-        operation = response.get("operation_id")
-        if not operation:
-            return response
-        deadline = time.monotonic() + self.timeout
-        while time.monotonic() < deadline:
-            row = self.operation(task_id, operation)
-            if row["state"] in {"succeeded", "failed", "cancelled"}:
-                if row["state"] != "succeeded":
-                    raise ValueError(f"Command {operation} {row['state']}: {row.get('error')}")
-                return row.get("result")
-            time.sleep(.05)
-        return {"status": "accepted", "operation_id": operation, "next_action": "Query the existing operation; do not resubmit."}
+        """Submit once; the existing session tick observes the returned operation to completion."""
+        return self.cmd(task_id, "cmd", body={"cmd": command}, method="POST")
 
     def status(self, task_id):
         """Use the same live/saved projection for Global and independently attached views."""
@@ -130,7 +117,7 @@ class MasterTaskClient:
 
     def resume(self, task_id, message):
         """Resume an idle workflow through the existing model-operation owner."""
-        return self.cmd(task_id, "cmd", body={"cmd": "loop " + shlex.quote(message)}, method="POST")
+        return self.command(task_id, "loop " + shlex.quote(message))
 
     def operation(self, task_id, operation_id):
         """Query a previously accepted CMD operation without submitting it again."""
