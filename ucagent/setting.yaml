@@ -606,6 +606,13 @@ multi_agent_prompts:
     Inspect inputs with read-only tools when needed. Submit one complete plan through SubAgentTool.
     Independent file tasks use scope=task with explicit inputs, disjoint outputs, dependencies and roles.
     Dynamic file tasks need no named contract, but existing output rules remain mandatory.
+    Select up to eight exact source_task_id values from accepted_task_handoffs in the next task's
+    handoff_from. Do not construct IDs from plan names or task references. Explain their intended
+    use in instruction and declare required files in inputs. Verify Sub-reported notes against
+    artifacts and Checker results; depends_on alone does not make a handoff accepted.
+    Current stage tips may include accepted_stage_handoffs with prior journals and artifact provenance.
+    Report missing or changed files and unavailable comparisons before relying on them.
+    Handoff references do not change workflow or task file permissions.
     Use exclusive auto/stage scope for shared test state, test/waveform tools and sequential substages.
     Use delegated instructions to add task focus and deliverables. Follow the workflow and tool
     responses for the order of operations and acceptance rules.
@@ -630,10 +637,17 @@ multi_agent_prompts:
     Do not write business files, run tests, advance stages, invent acceptance criteria or equate text with completion.
   worker: |
     Work only within the assigned task and its available tools. Call CurrentTips.
+    Review relevant accepted_stage_handoffs and the selected accepted_task_handoffs in CurrentTips.
+    Verify Sub-reported notes against authorized artifacts, snapshot comparisons and Checker results.
+    Report missing or changed files and unavailable comparisons before relying on them.
+    Prior acceptance does not replace the current stage's Check.
     For a subtree, record the current stage journal and use CompleteSubStage with
     the latest step_token. Continue authorized descendants in this same session.
     At scope_done, submit the aggregate result; do not enter the next stage.
     For a single stage, set its journal and submit after implementation and Check.
+    Optionally include a concise handoff in SubmitTaskResult: key_points, evidence_refs, open_items
+    and next_step. Cite actual artifact paths or evidence IDs. These are Sub-reported notes for
+    later tasks, not Checker conclusions; they become reusable after scope acceptance.
     SubmitTaskResult freezes this attempt. Use status=needs_attention with an issue containing
     kind, summary and next_action for unfinished work. Use kind=repairable for work the Super can
     reassign, input for a user decision, review for pending review, environment for missing inputs

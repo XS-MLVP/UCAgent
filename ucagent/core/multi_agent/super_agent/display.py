@@ -21,6 +21,8 @@ def control_result(action, content):
         for key in ("stage", "tips"):
             if isinstance(data.get(key), str):
                 return data[key]
+            if isinstance(data.get(key), dict):
+                return format_message_value(data[key])
         if "stage" in data and data["stage"] is None:
             return "No active stage."
     if isinstance(data.get("plans"), dict) and isinstance(data.get("tasks"), list):

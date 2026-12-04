@@ -753,6 +753,11 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
     async with app.run_test(size=(140, 46)) as pilot:
         await app.refresh_global()
         tree = app.query_one("#agent-tree", Tree)
+        # An interval refresh may already own the request; wait for its tree snapshot.
+        deadline = asyncio.get_running_loop().time() + 3
+        while (not tree.root.children or len(tree.root.children[0].children) < 2):
+            assert asyncio.get_running_loop().time() < deadline, "Agent tree did not finish refreshing"
+            await pilot.pause(.02)
         old_node, new_node = tree.root.children[0].children
         assert old_node.label.plain == "verified · 1-prepare"
         assert new_node.label.plain == "running · 2-prepare"

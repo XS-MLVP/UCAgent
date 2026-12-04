@@ -83,6 +83,10 @@ After a Sub returns its result, its execution thread still owns tool/backend cle
 
 Once all writers stop, `_accept_scope` recomputes artifact digests and calls `StageDriver.finish`. Ordinary roots run their existing final gates; a pure group closes the scope after its descendants finish without adding a fictional parent Checker. These branches represent different stage structures, not different standards of business correctness.
 
+`SubmitTaskResult.handoff` is stored with the task attempt and published only after the task is `verified`, its plan is `completed`, and scope validation returns `complete=true`. `SubAgentTool` validates actual source IDs in `handoff_from`. The next Sub's initial message and `CurrentTips` carry selected notes, task/stage provenance and artifact digest comparisons. Notes remain Sub reports and do not change Checker or file-access rules.
+
+Checkpoints retain the latest 128 handoffs plus sources needed by unfinished tasks, with at most 12 artifact digests per entry; planning displays the latest eight. Recovery checks workflow and stage identity. Invalidated or newly accepted stages revoke old handoffs, and current files are compared at query time. `accepted_stage_handoffs` reads accepted snapshots using exact workspace-relative paths, retaining missing entries for deleted artifacts without guessing output prefixes. Regression tests cover selective handoffs, rejection before acceptance, restart recovery and missing/changed artifacts.
+
 After Super actually exits, Master verifies task/workspace/client identity, workflow, stages and artifacts, and saves an immutable accepted snapshot. Global references that result. A zero exit code, a model's completion claim, or a receipt file alone is insufficient. Runtime records are not a manual recovery interface.
 
 ## Cancellation, Recovery, and Security

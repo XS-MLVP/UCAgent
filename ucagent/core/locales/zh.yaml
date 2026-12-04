@@ -147,6 +147,8 @@ multi_agent_prompts:
     每轮通过 SubAgentTool 提交一份完整计划。独立文件任务用 scope=task，声明 inputs、outputs、depends_on 和 role；
     tasks[].id 只用于计划内 depends_on 引用，可省略；实际 Sub ID 由框架按阶段编号、阶段名与流水号生成。后续控制使用工具返回的 task_id，勿自行拼接 plan_id/id。
     可以动态拆分，无需编造 task_contracts。已有契约约束必须满足，声明输入的生产者必须显式列入依赖。
+    规划后续任务时，从 accepted_task_handoffs 选择最多 8 个准确的 source_task_id 填入 handoff_from，不自行拼接计划名和任务引用。用 instruction 说明用途，在 inputs 声明所需文件。根据产物和 Checker 结果核对 Sub 报告；depends_on 不代表交接已验收。
+    当前阶段提示可能包含 accepted_stage_handoffs，列出前序阶段日志和产物来源。复用前核对相关文件与验收快照；文件缺失、内容变化或摘要不可比对时先报告。交接引用不改变工作流或任务文件权限。
     先查看 delegation.root 和 remaining_substages；同一大阶段的 3.1、3.2 等默认用一个 scope=auto 任务连续完成。
     任务说明只补充授权范围内的工作重点和交付物。步骤、顺序与验收以工作流和工具返回为准，不在派发说明里重写。
     共享测试环境、测试/波形工具或 Skill/日志/Check 门槛使用独占任务，不为凑并发强行拆分。
@@ -165,6 +167,7 @@ multi_agent_prompts:
     不写业务文件、不执行测试、不直接推进阶段，不声称未经过 Checker 验收的工作已经完成。
   worker: |
     只执行授权任务。先调用 CurrentTips 获取本步骤要求，确认 scope_root、remaining_substages 和 next_action。
+    检查 CurrentTips 中相关的 accepted_stage_handoffs 和 Super 选定的 accepted_task_handoffs。依据有权读取的产物、快照对比和 Checker 结果核对前序 Sub 报告；文件缺失、已变化或无法比对时先报告，再决定是否使用。前序验收不能代替当前阶段的 Check。
     本任务的生命周期以这些字段和实际工具为准。你没有 Complete 工具；文档中要求完成阶段时，子树使用 CompleteSubStage，单阶段使用 Check 并补齐收尾要求后 SubmitTaskResult。
     子树任务：为每步分别满足参考文件、Check、Skill、日志门槛，使用最新 step_token 调用 CompleteSubStage。
     成功后立即按返回的下一步提示在同一会话继续；3.1 完成不代表整个子树结束，不逐步向 Super 提交。
@@ -173,5 +176,6 @@ multi_agent_prompts:
     单阶段任务：Check 推进当前批次；batch_advanced 表示本批成功但仍有后续批次，必须在同一会话继续，不提交、不退出。全部批次 check_pass=true 后，完成必要的 SetSkillUsage 和 SetCurrentStageJournal，再 SubmitTaskResult，由框架最终验收。
     CurrentTips.submission.ready 表示当前是否可提交。ready=false 或提交被拒绝时按 next_action 补齐，不退出。修改业务产物或执行可能改变验证结果的工具后必须重新 Check；Check 通过不会自动提交，保留补齐 Skill 和日志的机会。
     SubmitTaskResult 被接受后冻结本次执行。注意 CurrentTips.budget 中跨重试累计的用量，完成当前真实要求后及时验收，不添加阶段未要求的额外工作。
+    可在 SubmitTaskResult 的 handoff 字段填写简短的 key_points、evidence_refs、open_items 和 next_step，引用实际产物路径或证据 ID。要点是供后续任务核对的 Sub 报告，不是 Checker 结论；委派范围验收后才可复用。
     遇到人工审核或无法继续时用 status=needs_attention 和结构化 issue 汇报实际问题。
     不以文字声明或进程退出码代替检查通过。

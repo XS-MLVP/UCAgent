@@ -1,12 +1,36 @@
 """Read-only stage history shared by live stages and saved workspace inspection."""
 
 from dataclasses import dataclass, field
+import fnmatch
+import hashlib
 import os
+import re
+import stat
 
 from ucagent.core.workspace.files import WorkspaceFiles, WorkspaceAccessError
 from ucagent.util import diff_ops
 from ucagent.util import functions as fc
 from ucagent.util.functions import find_files_by_pattern
+
+
+def _output_glob_matches(path, pattern):
+    """Match a complete output path without letting a wildcard cross directories."""
+    parts, rules = path.split("/"), pattern.split("/")
+    if rules[0] == "**":
+        if len(rules) > 1 and _output_glob_matches(path, "/".join(rules[1:])):
+            return True
+        if parts[0].startswith("."):
+            return False
+        if len(parts) == 1:
+            return len(rules) == 1
+        return _output_glob_matches("/".join(parts[1:]), pattern)
+    if parts[0].startswith(".") and not rules[0].startswith("."):
+        return False
+    if not fnmatch.fnmatchcase(parts[0], rules[0]):
+        return False
+    if len(parts) == 1 or len(rules) == 1:
+        return len(parts) == len(rules)
+    return _output_glob_matches("/".join(parts[1:]), "/".join(rules[1:]))
 
 
 @dataclass
@@ -31,6 +55,88 @@ class StageHistory:
     def commit_has_changes(self):
         """Read whether the stage's recorded commit contains stage-owned changes."""
         return self.commit_meta.get("has_changes", True)
+
+    def artifact_provenance(self, *, limit=12, hash_limit=128 * 1024):
+        """Compare declared outputs to their accepted commit, retaining missing files."""
+        repo, blobs, snapshot_status = None, {}, "unavailable"
+        commit = self.commit_meta.get("hash")
+        try:
+            if commit:
+                try:
+                    repo = diff_ops.git.Repo(self.hist_sav_dir)
+                    blobs = {node.path: node for node in repo.commit(commit).tree.traverse()
+                             if node.type == "blob"}
+                    snapshot_status = "available"
+                except (OSError, ValueError, diff_ops.git.exc.GitError):
+                    snapshot_status = "unavailable"
+            candidates = set()
+            for pattern in self.output_files:
+                pattern = pattern.replace("\\", "/")
+                matched = {path for path in blobs if _output_glob_matches(path, pattern)}
+                if not matched:
+                    try:
+                        regex = re.compile(pattern)
+                    except re.error:
+                        pass
+                    else:
+                        matched = {path for path in blobs if regex.search(path.rsplit("/", 1)[-1])}
+                candidates.update(matched)
+                candidates.update(path.replace("\\", "/") for path in
+                                  find_files_by_pattern(self.workspace, pattern, ignore_warn=True))
+            artifacts = []
+            for path in sorted(candidates):
+                artifact = {"path": path, "current_size_bytes": None, "current_sha256": None,
+                            "snapshot_git_blob": None, "snapshot_size_bytes": None,
+                            "snapshot_sha256": None, "current_matches_snapshot": None,
+                            "current_status": "unavailable", "snapshot_status": snapshot_status}
+                try:
+                    relative = self._relative_node_path(path)
+                    target = os.path.join(self.workspace, relative)
+                    if not os.path.lexists(target):
+                        artifact["current_status"] = "missing"
+                    elif not stat.S_ISREG(os.lstat(target).st_mode):
+                        artifact["current_status"] = "not_regular_file"
+                    else:
+                        artifact["current_size_bytes"] = os.path.getsize(target)
+                        artifact["current_status"] = "too_large_to_hash"
+                        if artifact["current_size_bytes"] <= hash_limit:
+                            with open(target, "rb") as stream:
+                                current = stream.read(hash_limit + 1)
+                            if len(current) <= hash_limit:
+                                artifact["current_sha256"] = hashlib.sha256(current).hexdigest()
+                                artifact["current_status"] = "compared"
+                except (OSError, ValueError):
+                    artifact["current_status"] = "unavailable"
+                blob = blobs.get(path)
+                if blob is not None:
+                    artifact.update(snapshot_git_blob=blob.hexsha, snapshot_size_bytes=blob.size)
+                    artifact["snapshot_status"] = "not_regular_file"
+                    if stat.S_ISREG(blob.mode):
+                        artifact["snapshot_status"] = "too_large_to_hash"
+                        if blob.size <= hash_limit:
+                            try:
+                                snapshot = blob.data_stream.read(hash_limit + 1)
+                            except (OSError, ValueError, diff_ops.git.exc.GitError):
+                                artifact["snapshot_status"] = "unavailable"
+                            else:
+                                if len(snapshot) <= hash_limit:
+                                    artifact["snapshot_sha256"] = hashlib.sha256(snapshot).hexdigest()
+                                    artifact["snapshot_status"] = "compared"
+                elif snapshot_status == "available":
+                    artifact["snapshot_status"] = "not_in_snapshot"
+                if artifact["snapshot_sha256"] is not None:
+                    if artifact["current_sha256"] is not None:
+                        artifact["current_matches_snapshot"] = artifact["current_sha256"] == artifact["snapshot_sha256"]
+                    elif artifact["current_status"] == "missing":
+                        artifact["current_matches_snapshot"] = False
+                artifacts.append(artifact)
+                if len(artifacts) == limit:
+                    break
+            return {"snapshot_status": snapshot_status, "artifacts": artifacts,
+                    "artifacts_truncated": len(candidates) > len(artifacts)}
+        finally:
+            if repo is not None:
+                repo.close()
 
     def outcome(self, *, preview=False):
         """Describe committed output, optionally previewing a live uncommitted stage."""
