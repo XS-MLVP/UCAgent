@@ -16,7 +16,7 @@ def main() -> int:
     except GuideDocGenerationError as exc:
         print(exc)
         return 1
-    print("[PASS] generated Guide_Doc: " + ", ".join(str(path) for path in outputs))
+    print("[PASS] generated guide_doc: " + ", ".join(str(path) for path in outputs))
     return 0
 
 

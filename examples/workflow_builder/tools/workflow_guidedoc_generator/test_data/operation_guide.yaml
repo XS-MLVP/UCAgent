@@ -1,5 +1,5 @@
 title: "Generated Workflow Operation Guide"
-output: "Guide_Doc/operation.md"
+output: "guide_doc/operation.md"
 sections:
   - heading: "Purpose"
     content: "This document explains how to operate the generated workflow."

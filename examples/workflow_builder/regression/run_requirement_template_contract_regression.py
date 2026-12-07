@@ -51,7 +51,7 @@ def main() -> None:
             ],
             "required_tools": ["AnalyzeTool"],
             "required_checkers": ["AnalyzeChecker"],
-            "required_guidedocs": [{"path": "Guide_Doc/analyze.md", "stage": "analyze"}],
+            "required_guidedocs": [{"path": "guide_doc/analyze.md", "stage": "analyze"}],
             "required_user_docs": fixed_docs,
             "required_templates": [],
             "required_configs": fixed_configs,
@@ -71,7 +71,7 @@ def main() -> None:
         declared_paths = list(
             dict.fromkeys(
                 [
-                    "Guide_Doc/analyze.md",
+                    "guide_doc/analyze.md",
                     *WorkflowRequirementCoverageChecker.FIXED_DELIVERABLES,
                 ]
             )

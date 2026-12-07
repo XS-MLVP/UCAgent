@@ -29,7 +29,7 @@ NORMALIZED_OUT := $(patsubst %/,%,$(OUT))
 INPUT_DIR ?= $(abspath $(WS)/../input)
 GUIDE_FILE ?= $(INPUT_DIR)/guide.md
 WFGEN_SOURCE_DIR ?= $(WORKFLOW_BUILDER_HOME)/wfgen
-GUIDE_DOC_SOURCE_DIR ?= $(WORKFLOW_BUILDER_HOME)/Guide_Doc
+GUIDE_DOC_SOURCE_DIR ?= $(WORKFLOW_BUILDER_HOME)/guide_doc
 RUN_EXTRA ?=
 ID ?=
 REASON ?=
@@ -51,7 +51,7 @@ PYTHON ?= $(UCAGENT_VENV)/bin/python
 WFB_WORKSPACE ?= $(WS)
 WORKSPACE_INPUT_DIR ?= $(WFB_WORKSPACE)/input
 WORKSPACE_WFGEN_DIR ?= $(WFB_WORKSPACE)/wfgen
-WORKSPACE_GUIDE_DOC_DIR ?= $(WFB_WORKSPACE)/Guide_Doc
+WORKSPACE_GUIDE_DOC_DIR ?= $(WFB_WORKSPACE)/guide_doc
 CONFIG_FILE ?= $(WORKFLOW_BUILDER_HOME)/config.yaml
 INC_CONFIG_FILE ?= $(WORKFLOW_BUILDER_HOME)/inc.yaml
 EVAL_TOOLS_CONFIG_FILE ?= $(WORKFLOW_BUILDER_HOME)/eval_tools.yaml
@@ -61,7 +61,7 @@ EVAL_ENV_CONFIG_FILE ?= $(WORKFLOW_BUILDER_HOME)/eval_env.yaml
 EVAL_RUN_CONFIG_FILE ?= $(WORKFLOW_BUILDER_HOME)/eval_run.yaml
 EVAL_OUTPUT_ROOT ?= tmp/eval_agent_outputs
 EVAL_LOG_DIR ?= tmp/eval_logs
-GUIDE_DOC_PATH ?= $(WORKFLOW_BUILDER_HOME)/Guide_Doc/
+GUIDE_DOC_PATH ?= $(WORKFLOW_BUILDER_HOME)/guide_doc/
 WORKFLOW_PYTHONPATH := $(UCAGENT_HOME):$${PYTHONPATH:-}
 # The builder's custom stages use the UnitTest RunTestCases tool.
 UCAGENT := $(PYTHON) $(UCAGENT_HOME)/ucagent.py unittest
@@ -106,7 +106,7 @@ prepare_input:
 	@test -f "$(GUIDE_FILE)" || (echo "missing guide file: $(GUIDE_FILE)" && exit 1)
 	@test -d "$(INPUT_DIR)/test_input" || (echo "missing test_input directory: $(INPUT_DIR)/test_input" && exit 1)
 	@test -d "$(WFGEN_SOURCE_DIR)" || (echo "missing wfgen directory: $(WFGEN_SOURCE_DIR)" && exit 1)
-	@test -d "$(GUIDE_DOC_SOURCE_DIR)" || (echo "missing Guide_Doc directory: $(GUIDE_DOC_SOURCE_DIR)" && exit 1)
+	@test -d "$(GUIDE_DOC_SOURCE_DIR)" || (echo "missing guide_doc directory: $(GUIDE_DOC_SOURCE_DIR)" && exit 1)
 	@chmod -R u+w "$(WORKSPACE_INPUT_DIR)" "$(WORKSPACE_WFGEN_DIR)" "$(WORKSPACE_GUIDE_DOC_DIR)" 2>/dev/null || true
 	@mkdir -p "$(WORKSPACE_INPUT_DIR)"
 	@cp -a "$(INPUT_DIR)/." "$(WORKSPACE_INPUT_DIR)/"
@@ -120,10 +120,10 @@ prepare_input:
 	fi
 	@mkdir -p "$(WORKSPACE_GUIDE_DOC_DIR)"
 	@if [ "$$(realpath "$(GUIDE_DOC_SOURCE_DIR)")" = "$$(realpath "$(WORKSPACE_GUIDE_DOC_DIR)")" ]; then \
-		echo "[PASS] Guide_Doc already available at $(WORKSPACE_GUIDE_DOC_DIR)"; \
+		echo "[PASS] guide_doc already available at $(WORKSPACE_GUIDE_DOC_DIR)"; \
 	else \
 		cp -a "$(GUIDE_DOC_SOURCE_DIR)/." "$(WORKSPACE_GUIDE_DOC_DIR)/"; \
-		echo "[PASS] copied Guide_Doc from $(GUIDE_DOC_SOURCE_DIR) to $(WORKSPACE_GUIDE_DOC_DIR)"; \
+		echo "[PASS] copied guide_doc from $(GUIDE_DOC_SOURCE_DIR) to $(WORKSPACE_GUIDE_DOC_DIR)"; \
 	fi
 
 prepare_workspace_state:
@@ -157,7 +157,7 @@ run: prepare_input prepare_workspace_state
 		PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_OUTPUT=$(NORMALIZED_OUT) $(UCAGENT) $(WFB_WORKSPACE) $(TARGET) \
 			--config $(CONFIG_FILE) \
 			--output $(NORMALIZED_OUT) \
-			--guid-doc-path $(GUIDE_DOC_PATH) \
+			--guide-doc-path $(GUIDE_DOC_PATH) \
 			--mcp-server \
 			--mcp-server-host $(MCP_SERVER_HOST) \
 			--mcp-server-port $(MCP_SERVER_PORT) \
@@ -176,7 +176,7 @@ run_cli: prepare_input prepare_workspace_state
 	{ PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_OUTPUT=$(NORMALIZED_OUT) $(UCAGENT) $(WFB_WORKSPACE) $(TARGET) \
 		--config $(CONFIG_FILE) \
 		--output $(NORMALIZED_OUT) \
-		--guid-doc-path $(GUIDE_DOC_PATH) \
+		--guide-doc-path $(GUIDE_DOC_PATH) \
 		--mcp-server-port -1 \
 		-s -hm --loop --loop-msg "$(RUN_LOOP_MSG)" --no-embed-tools --no-history --exit-on-completion $(RUN_EXTRA) 2>&1 \
 		| tee .ucagent/run_cli.log; }; \
@@ -189,7 +189,7 @@ run_inc: prepare_input prepare_inc_workspace
 	INC_RUN_ID="$$(PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(PYTHON) -m examples.workflow_builder.tools.workflow_evaluation_control.cli --workspace "$(WFB_WORKSPACE)" current-inc-run --plain)"; \
 	trap 'chmod -R u+w "$(WFB_WORKSPACE)/workflow" 2>/dev/null || true' EXIT; \
 	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_INC_RUN_ID="$$INC_RUN_ID" UCAGENT_OUTPUT=$(NORMALIZED_OUT) $(UCAGENT) $(WFB_WORKSPACE) $(TARGET)_inc \
-		--config $(INC_CONFIG_FILE) --output $(NORMALIZED_OUT) --guid-doc-path $(GUIDE_DOC_PATH) \
+		--config $(INC_CONFIG_FILE) --output $(NORMALIZED_OUT) --guide-doc-path $(GUIDE_DOC_PATH) \
 		--mcp-server --mcp-server-port -1 \
 		--loop --loop-msg "$(INC_LOOP_MSG)" \
 		-s -hm --no-embed-tools --tui $(RUN_EXTRA)
@@ -201,7 +201,7 @@ run_inc_cli: prepare_input prepare_inc_workspace
 	INC_RUN_ID="$$(PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(PYTHON) -m examples.workflow_builder.tools.workflow_evaluation_control.cli --workspace "$(WFB_WORKSPACE)" current-inc-run --plain)"; \
 	trap 'chmod -R u+w "$(WFB_WORKSPACE)/workflow" 2>/dev/null || true' EXIT; \
 	{ PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_INC_RUN_ID="$$INC_RUN_ID" UCAGENT_OUTPUT=$(NORMALIZED_OUT) $(UCAGENT) $(WFB_WORKSPACE) $(TARGET)_inc \
-		--config $(INC_CONFIG_FILE) --output $(NORMALIZED_OUT) --guid-doc-path $(GUIDE_DOC_PATH) \
+		--config $(INC_CONFIG_FILE) --output $(NORMALIZED_OUT) --guide-doc-path $(GUIDE_DOC_PATH) \
 		--mcp-server-port -1 -s -hm --loop --loop-msg "$(INC_LOOP_MSG)" \
 		--no-embed-tools --no-history --exit-on-completion $(RUN_EXTRA) 2>&1 \
 		| tee .ucagent/run_inc_cli.log; }; \
@@ -214,7 +214,7 @@ run_eval_$(1): prepare_input prepare_workspace_state
 	@mkdir -p "$(WFB_WORKSPACE)/.ucagent" "$(WFB_WORKSPACE)/$(EVAL_OUTPUT_ROOT)/$(1)" "$(WFB_WORKSPACE)/$(EVAL_LOG_DIR)"
 	cd "$(WFB_WORKSPACE)" && \
 	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_OUTPUT=$(EVAL_OUTPUT_ROOT)/$(1) $(UCAGENT) "$(WFB_WORKSPACE)" "$(TARGET)_eval_$(1)" \
-		--config "$($(2))" --output $(EVAL_OUTPUT_ROOT)/$(1) --guid-doc-path "$(GUIDE_DOC_PATH)" \
+		--config "$($(2))" --output $(EVAL_OUTPUT_ROOT)/$(1) --guide-doc-path "$(GUIDE_DOC_PATH)" \
 		--mcp-server --mcp-server-port -1 --loop --loop-msg "$(EVAL_LOOP_MSG)" \
 		-s -hm --no-embed-tools --no-history --exit-on-completion --tui $(RUN_EXTRA)
 
@@ -224,7 +224,7 @@ run_eval_$(1)_cli: prepare_input prepare_workspace_state
 	@mkdir -p "$(WFB_WORKSPACE)/.ucagent" "$(WFB_WORKSPACE)/$(EVAL_OUTPUT_ROOT)/$(1)" "$(WFB_WORKSPACE)/$(EVAL_LOG_DIR)"
 	cd "$(WFB_WORKSPACE)" && \
 	{ PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_OUTPUT=$(EVAL_OUTPUT_ROOT)/$(1) $(UCAGENT) "$(WFB_WORKSPACE)" "$(TARGET)_eval_$(1)" \
-		--config "$($(2))" --output $(EVAL_OUTPUT_ROOT)/$(1) --guid-doc-path "$(GUIDE_DOC_PATH)" \
+		--config "$($(2))" --output $(EVAL_OUTPUT_ROOT)/$(1) --guide-doc-path "$(GUIDE_DOC_PATH)" \
 		--mcp-server-port -1 -s -hm --loop --loop-msg "$(EVAL_LOOP_MSG)" \
 		--no-embed-tools --no-history --exit-on-completion $(RUN_EXTRA) 2>&1 \
 		| tee "$(EVAL_LOG_DIR)/run_eval_$(1)_cli.log"; }; \
@@ -285,7 +285,7 @@ run_eval_runtime_$(1): prepare_input prepare_workspace_state
 	@mkdir -p "$(WFB_WORKSPACE)/.ucagent" "$(WFB_WORKSPACE)/$(EVAL_OUTPUT_ROOT)/run_$(1)" "$(WFB_WORKSPACE)/$(EVAL_LOG_DIR)"
 	cd "$(WFB_WORKSPACE)" && \
 	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_OUTPUT=$(EVAL_OUTPUT_ROOT)/run_$(1) $(UCAGENT) "$(WFB_WORKSPACE)" "$(TARGET)_eval_run_$(1)" \
-		--config "$(EVAL_RUN_CONFIG_FILE)" --output $(EVAL_OUTPUT_ROOT)/run_$(1) --guid-doc-path "$(GUIDE_DOC_PATH)" \
+		--config "$(EVAL_RUN_CONFIG_FILE)" --output $(EVAL_OUTPUT_ROOT)/run_$(1) --guide-doc-path "$(GUIDE_DOC_PATH)" \
 		--mcp-server --mcp-server-port -1 --loop --loop-msg "$(EVAL_LOOP_MSG)" \
 		-s -hm --no-embed-tools --no-history --exit-on-completion --tui $(RUN_EXTRA)
 
@@ -298,7 +298,7 @@ run_eval_runtime_$(1)_cli: prepare_input prepare_workspace_state
 	@mkdir -p "$(WFB_WORKSPACE)/.ucagent" "$(WFB_WORKSPACE)/$(EVAL_OUTPUT_ROOT)/run_$(1)" "$(WFB_WORKSPACE)/$(EVAL_LOG_DIR)"
 	cd "$(WFB_WORKSPACE)" && \
 	{ PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_OUTPUT=$(EVAL_OUTPUT_ROOT)/run_$(1) $(UCAGENT) "$(WFB_WORKSPACE)" "$(TARGET)_eval_run_$(1)" \
-		--config "$(EVAL_RUN_CONFIG_FILE)" --output $(EVAL_OUTPUT_ROOT)/run_$(1) --guid-doc-path "$(GUIDE_DOC_PATH)" \
+		--config "$(EVAL_RUN_CONFIG_FILE)" --output $(EVAL_OUTPUT_ROOT)/run_$(1) --guide-doc-path "$(GUIDE_DOC_PATH)" \
 		--mcp-server-port -1 -s -hm --loop --loop-msg "$(EVAL_LOOP_MSG)" \
 		--no-embed-tools --no-history --exit-on-completion $(RUN_EXTRA) 2>&1 \
 		| tee "$(EVAL_LOG_DIR)/run_eval_run_$(1)_cli.log"; }; \

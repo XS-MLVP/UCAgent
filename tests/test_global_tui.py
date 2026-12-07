@@ -975,3 +975,93 @@ async def test_global_continue_command_reports_pending_then_running(global_sessi
         await asyncio.to_thread(runtime.tick)
         assert runtime.agent_status(task_id)["continuation"]["status"] == "succeeded"
         assert row["execution"] == "running"
+
+
+@pytest.mark.asyncio
+async def test_global_tree_preserves_expansion_across_snapshot_changes(global_session, monkeypatch):
+    """Refresh labels and membership without changing existing nodes' expansion choices."""
+    from copy import deepcopy
+    frontend, runtime, _ = global_session
+    a = start(runtime, request_id="a")["task_id"]
+    b = start(runtime, independent=True, request_id="b")["task_id"]
+    runtime.tick()
+    saved_output(runtime, a)
+    saved_output(runtime, b)
+    state = runtime.list_agents()
+    monkeypatch.setattr(runtime, "list_agents", lambda: state)
+    app = GlobalApp(frontend)
+    async with app.run_test(size=(120, 38)) as pilot:
+        app.global_timer.stop()
+        await app.refresh_global()
+        tree = app.query_one("#agent-tree", Tree)
+        assert tree.root.is_expanded
+        assert all(node.is_expanded for node in tree.root.children)
+        for node in tree.root.children:
+            node.collapse()
+        await app.refresh_global()
+        assert not any(node.is_expanded for node in tree.root.children)
+        tree.root.children[0].expand()
+        await app.refresh_global()
+        assert [node.is_expanded for node in tree.root.children] == [True, False]
+
+        state["agents"][0]["children"][0]["status"] = "succeeded"
+        await app.refresh_global()
+        assert [node.is_expanded for node in tree.root.children] == [True, False]
+        assert "succeeded" in tree.root.children[0].children[0].label.plain
+        tree.root.children[0].collapse()
+        state["agents"][1]["stage_index"] = 1
+        await app.refresh_global()
+        assert not any(node.is_expanded for node in tree.root.children)
+
+        tree.root.children[0].expand()
+        state["agents"].reverse()
+        added = deepcopy(state["agents"][0])
+        added["task_id"] = "task-new"
+        state["agents"].append(added)
+        await app.refresh_global()
+        assert {node.data: node.is_expanded for node in tree.root.children} == {
+            a: True, b: False, "task-new": True}
+
+        tree.root.collapse()
+        state["agents"] = [row for row in state["agents"] if row["task_id"] != b]
+        state["agents"][0]["status"] = "succeeded"
+        await app.refresh_global()
+        assert not tree.root.is_expanded
+        assert {node.data: node.is_expanded for node in tree.root.children} == {
+            a: True, "task-new": True}
+        tree.root.expand()
+        state["agents"][0]["client_id"] = "client-new"
+        await app.refresh_global()
+        assert tree.root.is_expanded
+
+
+@pytest.mark.asyncio
+async def test_agent_sub_tree_preserves_root_expansion_on_refresh(global_session):
+    """Child status and membership changes preserve the Super page's collapsed root."""
+    _, runtime, _ = global_session
+    task_id = start(runtime)["task_id"]
+    runtime.tick()
+    saved_output(runtime, task_id)
+    app = AttachApp(SuperAgentView(runtime, task_id))
+    async with app.run_test(size=(120, 38)) as pilot:
+        await wait_for_agent_messages(pilot, task_id, "SUPER DETAILS")
+        screen = app.screen
+        screen.snapshot_timer.stop()
+        tree = screen.query_one("#sub-tree", Tree)
+        assert tree.root.is_expanded
+        tree.root.collapse()
+        runtime.client.rows[task_id]["children"][0]["status"] = "succeeded"
+        await screen.refresh_snapshot()
+        assert not tree.root.is_expanded
+        assert "succeeded" in tree.root.children[0].label.plain
+        runtime.client.rows[task_id]["children"] = []
+        await screen.refresh_snapshot()
+        assert not tree.display
+        runtime.client.rows[task_id]["children"] = [
+            {"worker_id": "next-child", "status": "running"}]
+        await screen.refresh_snapshot()
+        assert tree.display and not tree.root.is_expanded
+        tree.root.expand()
+        runtime.client.rows[task_id]["children"][0]["status"] = "succeeded"
+        await screen.refresh_snapshot()
+        assert tree.root.is_expanded

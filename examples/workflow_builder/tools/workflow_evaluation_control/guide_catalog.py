@@ -110,7 +110,7 @@ FLOW-TOOLS|阶段工具不可用|ex_tools、tools注册、任务调用和实现|
 FLOW-CHECKERS|检查绑定不合理|checker注册、args、时机和产物|Checker必然初始化失败或检查错误对象|high
 FLOW-OUTPUTS|输出契约冲突|阶段输出、重复路径和下游消费|覆盖无增量语义或关键输出无人消费|high
 FLOW-RETRY|失败恢复无法终止|重试次数、恢复动作和Checker反馈|相同失败无限重试或无进展|critical
-FLOW-DOCUMENTATION|文档与实现不一致|Guide_Doc、docs、README和Makefile|命令、路径、输入输出或能力声明错误|medium
+FLOW-DOCUMENTATION|文档与实现不一致|guide_doc、docs、README和Makefile|命令、路径、输入输出或能力声明错误|medium
 FLOW-SEMANTICS|流程偏离用户需求|需求清单到阶段、工具、Checker和产物|语法正确但核心目标未实现|high
 FLOW-CHALLENGE|流程发现缺少反证|路径归一化、顺序覆盖和框架语义|把等价路径或明确 refinement 误报|medium
 FLOW-YAML-001|字段层级错误|mission、stage、checker和template字段|字段存在但运行器不会读取|high
@@ -216,7 +216,7 @@ INC-HASH-001|部署后哈希不一致|source、target和记录摘要|记录与�
 INC-TOOL-001|工具修改未同步契约|tool spec、manifest、源码、测试和文档|注册或下游调用仍使用旧接口|high
 INC-CHECKER-001|Checker修改未同步绑定|workflow_spec、spec、源码、fixture和config|新Checker没有实际生效|high
 INC-CONFIG-001|配置修改未同步规范|workflow_spec、主配置和增量配置|计划与运行配置继续漂移|high
-INC-DOC-001|行为变化未更新文档|Guide_Doc、用户文档和开发者文档|用户按旧命令或旧契约操作|medium
+INC-DOC-001|行为变化未更新文档|guide_doc、用户文档和开发者文档|用户按旧命令或旧契约操作|medium
 INC-ROLLBACK-001|失败没有回滚建议|已部署文件、哈希和恢复路径|部分修改留下不可运行状态|high
 INC-STATUS-001|no_change记录不完整|批准扫描、原因和checks|无法证明为何没有修改|medium
 """,
@@ -307,7 +307,7 @@ def _render_rule(index: int, row: tuple[str, str, str, str, str]) -> str:
 
 def render_guides(root: Path) -> list[str]:
     """Regenerate all detailed guide documents."""
-    guide_dir = root / "Guide_Doc"
+    guide_dir = root / "guide_doc"
     written = []
     for filename, text in CATALOG_TEXT.items():
         rows = _parse(text)

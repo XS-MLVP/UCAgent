@@ -576,7 +576,7 @@ def runtime_acceptance(data: dict[str, Any]) -> dict[str, Any]:
         "setup.py",
         "requirements.txt",
         "config/environment.schema.yaml",
-        "Guide_Doc/environment_setup.md",
+        "guide_doc/environment_setup.md",
         "input/README.md",
         f"input/{target}/README.md",
         "docs/README.md",
@@ -668,7 +668,7 @@ SESSION ?= {session}
 SETUP_SH ?= ./ucagent_setup.sh
 UCAGENT_SETUP_CMD ?= . $(SETUP_SH) && ucagent_env && proxy_on
 RUN_MSG ?= Continue current workflow until all stages complete. Write all output files under output/$(TARGET). The variable OUT is the output root (output/) and DUT is the target name ($(TARGET)); use {{OUT}}/{{DUT}} for output paths. Never reuse names or results from unrelated tasks.
-SMOKE_MSG ?= Read README.md and Guide_Doc/overview.md, then set current stage journal, complete the only stage, and exit.
+SMOKE_MSG ?= Read README.md and guide_doc/overview.md, then set current stage journal, complete the only stage, and exit.
 INC_MSG ?= Resume from saved state and continue until all stages complete.
 GENERATED_TOOLS_CMD := $(PYTHON) -c "from tools.mcp_adapters import ADAPTER_CLASS_NAMES; print(','.join('tools.mcp_adapters.' + name for name in ADAPTER_CLASS_NAMES))"
 
@@ -685,7 +685,7 @@ help:
 \t@echo "  make check_config      - Check config.yaml syntax"
 \t@echo "  make check_inc_config  - Check config/inc.yaml syntax"
 \t@echo "  make check_layout      - Check required files and directories"
-\t@echo "  make check_docs        - Check Guide_Doc basic coverage"
+\t@echo "  make check_docs        - Check guide_doc basic coverage"
 \t@echo "  make check_tool_specs  - Check tool specs"
 \t@echo "  make check_tools       - Check tool source files"
 \t@echo "  make test_tools        - Run direct tool tests"
@@ -742,7 +742,7 @@ check_layout:
 \t$(PYTHON) .workflow/checkers/layout_checker.py .workflow/acceptance_rules.yaml
 
 check_docs:
-\t$(PYTHON) .workflow/checkers/guidedoc_basic_checker.py Guide_Doc .workflow/workflow_spec.yaml
+\t$(PYTHON) .workflow/checkers/guidedoc_basic_checker.py guide_doc .workflow/workflow_spec.yaml
 
 check_tool_specs:
 \t$(PYTHON) .workflow/checkers/tool_spec_checker.py .workflow/tool_specs
@@ -785,7 +785,7 @@ run: prepare_runtime
 \t$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) \\
 \t\t--config ./config.yaml \\
 \t\t--output $(OUT) \\
-\t\t--guid-doc-path ./Guide_Doc/ \\
+\t\t--guide-doc-path ./guide_doc/ \\
 \t\t--append-py-path . \\
 \t\t--ex-tools "$$generated_tools" \\
 \t\t--mcp-server-port $(MCP_SERVER_PORT) \\
@@ -805,7 +805,7 @@ run_tui: prepare_runtime
 \t$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) \\
 \t\t--config ./config.yaml \\
 \t\t--output $(OUT) \\
-\t\t--guid-doc-path ./Guide_Doc/ \\
+\t\t--guide-doc-path ./guide_doc/ \\
 \t\t--append-py-path . \\
 \t\t--ex-tools "$$generated_tools" \\
 \t\t--mcp-server-port $(MCP_SERVER_PORT) \\
@@ -823,7 +823,7 @@ smoke: prepare_runtime
 \t$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) \\
 \t\t--config ./config.yaml \\
 \t\t--output $(OUT) \\
-\t\t--guid-doc-path ./Guide_Doc/ \\
+\t\t--guide-doc-path ./guide_doc/ \\
 \t\t--append-py-path . \\
 \t\t--ex-tools "$$generated_tools" \\
 \t\t--mcp-server-port $(MCP_SERVER_PORT) \\
@@ -844,7 +844,7 @@ run_inc: prepare_runtime
 \t$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) \\
 \t\t--config ./config/inc.yaml \\
 \t\t--output $(OUT) \\
-\t\t--guid-doc-path ./Guide_Doc/ \\
+\t\t--guide-doc-path ./guide_doc/ \\
 \t\t--append-py-path . \\
 \t\t--ex-tools "$$generated_tools" \\
 \t\t--mcp-server-port $(MCP_SERVER_PORT) \\
@@ -864,7 +864,7 @@ run_inc_tui: prepare_runtime
 \t$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) \\
 \t\t--config ./config/inc.yaml \\
 \t\t--output $(OUT) \\
-\t\t--guid-doc-path ./Guide_Doc/ \\
+\t\t--guide-doc-path ./guide_doc/ \\
 \t\t--append-py-path . \\
 \t\t--ex-tools "$$generated_tools" \\
 \t\t--mcp-server-port $(MCP_SERVER_PORT) \\
@@ -917,7 +917,7 @@ def generate_runtime_config(data: dict[str, Any]) -> str:
         "paths": {
             "tools_dir": "tools",
             "checkers_dir": "checkers",
-            "guide_docs_dir": "Guide_Doc",
+            "guide_docs_dir": "guide_doc",
             "docs_dir": "docs",
             "internal_dir": ".workflow",
             "logs_dir": ".workflow/logs",
@@ -929,7 +929,7 @@ def generate_runtime_config(data: dict[str, Any]) -> str:
         "loop_settings": raw_config.get("loop_settings", {"max_loop_retry": 5, "retry_delay_start": 3}),
         "tools": tools,
         "checkers": raw_config.get("checkers", []),
-        "guide_docs": raw_config.get("guide_docs", ["Guide_Doc/overview.md"]),
+        "guide_docs": raw_config.get("guide_docs", ["guide_doc/overview.md"]),
         "template": "",
         "write_dirs": ["{OUT}/{DUT}"],
         "un_write_dirs": [],
@@ -945,13 +945,13 @@ def generate_runtime_config(data: dict[str, Any]) -> str:
         "stage": [
             {
                 "name": "smoke_read_generated_docs",
-                "desc": "Read generated README and Guide_Doc to prove the workflow can start.",
+                "desc": "Read generated README and guide_doc to prove the workflow can start.",
                 "task": [
-                    "First use ReadTextFile to read README.md and Guide_Doc/overview.md, then compare the documented workflow purpose, input contract, output boundary, environment setup, and available validation commands with the generated project layout.",
+                    "First use ReadTextFile to read README.md and guide_doc/overview.md, then compare the documented workflow purpose, input contract, output boundary, environment setup, and available validation commands with the generated project layout.",
                     "Confirm that every referenced document is readable from the workflow root, record the exact files inspected and any inconsistency with SetCurrentStageJournal, and do not create business outputs during this skeleton smoke stage.",
                     "If a document is missing or contradicts the generated layout, report the concrete path and mismatch instead of completing. Otherwise use Complete to finish the stage and then use Exit to terminate the smoke workflow cleanly.",
                 ],
-                "reference_files": ["README.md", "Guide_Doc/overview.md"],
+                "reference_files": ["README.md", "guide_doc/overview.md"],
                 "output_files": [],
                 "checker": [],
             }
@@ -990,7 +990,7 @@ def generate_readme(data: dict[str, Any]) -> str:
 ├── config/environment.schema.yaml
 ├── tools/
 ├── checkers/
-├── Guide_Doc/
+├── guide_doc/
 ├── docs/
 ├── input/
 │   ├── {example_target}/
@@ -1027,7 +1027,7 @@ make clean
 该工作流目前处于初始化阶段，已经生成基础目录、配置文件、Makefile、内部质量检查器，
 以及 `workflow_build.yaml` 预规划的全部业务 Checker、规格和正反测试夹具。
 
-后续可以继续生成工具、完整运行配置和 Guide_Doc；业务 Checker 契约不得在后续阶段重新设计。
+后续可以继续生成工具、完整运行配置和 guide_doc；业务 Checker 契约不得在后续阶段重新设计。
 
 ## 6. 迁移
 
@@ -1063,7 +1063,7 @@ def generate_guidedoc_overview(data: dict[str, Any]) -> str:
 ```text
 tools/      工作流工具目录
 checkers/   工作流业务 checker 目录
-Guide_Doc/  工作流指导文档目录
+guide_doc/  工作流指导文档目录
 docs/       参考文档目录
 .workflow/  内部生成与验收目录
 ```
@@ -1104,7 +1104,7 @@ def generate_guidedoc_tool_generation(data: dict[str, Any]) -> str:
 
 生成任何新工具时必须按下面顺序执行：
 
-1. 读取 `.workflow/workflow_spec.yaml`、`config.yaml` 和 `Guide_Doc/overview.md`。
+1. 读取 `.workflow/workflow_spec.yaml`、`config.yaml` 和 `guide_doc/overview.md`。
 2. 先创建 `.workflow/tool_specs/<tool_name>.yaml`，不要先写工具代码。
 3. 运行 `make check_tool_specs`，根据错误码修复 tool spec。
 4. tool spec 通过后，再创建 `tools/<tool_name>.py`。
@@ -1694,9 +1694,9 @@ def _check_user_docs(root):
     return errors
 
 def main():
-    guide_dir = sys.argv[1] if len(sys.argv) > 1 else "Guide_Doc"
+    guide_dir = sys.argv[1] if len(sys.argv) > 1 else "guide_doc"
     if not os.path.isdir(guide_dir):
-        print(f"DOC-001: Guide_Doc 目录不存在: {guide_dir}")
+        print(f"DOC-001: guide_doc 目录不存在: {guide_dir}")
         return 1
     overview = os.path.join(guide_dir, "overview.md")
     if not os.path.isfile(overview):
@@ -1714,7 +1714,7 @@ def main():
     if errors:
         print("\\n".join(errors))
         return 1
-    print("[docs] Guide_Doc basic check passed")
+    print("[docs] guide_doc basic check passed")
     return 0
 
 if __name__ == "__main__":
@@ -2472,8 +2472,8 @@ def _ucagent_command(port: int) -> list[str]:
         "./config.yaml",
         "--output",
         "output/mcp_test_agent",
-        "--guid-doc-path",
-        "./Guide_Doc/",
+        "--guide-doc-path",
+        "./guide_doc/",
         "--mcp-server-no-file-tools",
         "--mcp-server-host",
         "127.0.0.1",
@@ -2624,10 +2624,10 @@ IGNORED_TOP_LEVEL = {
 }
 IGNORED_PARTS = {"__pycache__", ".pytest_cache", "logs", "temp"}
 FORBIDDEN_FILES = {
-    "Guide_Doc/tool_generation_guide.md",
-    "Guide_Doc/checker_generation_guide.md",
-    "Guide_Doc/workflow_build_guide.md",
-    "Guide_Doc/workflow_build_yaml_guide.md",
+    "guide_doc/tool_generation_guide.md",
+    "guide_doc/checker_generation_guide.md",
+    "guide_doc/workflow_build_guide.md",
+    "guide_doc/workflow_build_yaml_guide.md",
 }
 PARTIAL_EXCLUDES = (
     "tools",
@@ -2846,7 +2846,7 @@ This directory stores portable snapshots prepared by the workflow's `install.py`
 
 ## Prepare Final Packages
 
-Run this after tools, checkers, runtime config, Guide_Doc, user docs, and
+Run this after tools, checkers, runtime config, guide_doc, user docs, and
 requirements.txt are final:
 
 ```bash
@@ -2864,7 +2864,7 @@ python install.py -o /path/to/target --mode full
 ```
 
 Partial migration carries the workflow structure, runtime config, Makefile,
-Guide_Doc, docs, requirements.txt, input/example, and migration installer, but
+guide_doc, docs, requirements.txt, input/example, and migration installer, but
 excludes tools and checkers:
 
 ```bash
@@ -3521,15 +3521,15 @@ def render_file_by_template(path: str, template: str, data: dict[str, Any], repo
         return generate_makefile(data)
     if path == "config.yaml" or template in {"config_basic", "config_inc_basic", "config_empty_basic"}:
         return generate_runtime_config(data)
-    if path == "Guide_Doc/overview.md" or template == "guidedoc_overview":
+    if path == "guide_doc/overview.md" or template == "guidedoc_overview":
         return generate_guidedoc_overview(data)
-    if path == "Guide_Doc/tool_generation.md" or template == "guidedoc_tool_generation":
+    if path == "guide_doc/tool_generation.md" or template == "guidedoc_tool_generation":
         return generate_guidedoc_tool_generation(data)
-    if path == "Guide_Doc/checker_generation.md" or template == "guidedoc_checker_generation":
+    if path == "guide_doc/checker_generation.md" or template == "guidedoc_checker_generation":
         return generate_guidedoc_checker_generation(data)
-    if path == "Guide_Doc/operation.md" or template == "guidedoc_operation":
+    if path == "guide_doc/operation.md" or template == "guidedoc_operation":
         return generate_guidedoc_operation(data)
-    if path == "Guide_Doc/environment_setup.md" or template == "guidedoc_environment_setup":
+    if path == "guide_doc/environment_setup.md" or template == "guidedoc_environment_setup":
         return generate_guidedoc_environment_setup(data)
     if template == "resource_template":
         return generate_resource_template(data)

@@ -213,10 +213,10 @@ template_overwrite:
 # 只读目录（禁止修改）
 un_write_dirs:
   - "{DUT}/"
-  - "Guide_Doc/"
+  - "guide_doc/"
 
 # 指导文档路径
-guid_doc_path: "./FormalDoc/"
+guide_doc_path: "./FormalDoc/"
 
 # 验证任务配置
 mission:

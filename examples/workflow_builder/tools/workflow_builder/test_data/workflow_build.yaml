@@ -29,7 +29,7 @@ directories:
   public:
     - tools
     - checkers
-    - Guide_Doc
+    - guide_doc
     - docs
     - input
     - output
@@ -83,9 +83,9 @@ files:
       template: "makefile_basic"
     - path: "config.yaml"
       template: "config_basic"
-    - path: "Guide_Doc/environment_setup.md"
+    - path: "guide_doc/environment_setup.md"
       template: "guidedoc_environment_setup"
-    - path: "Guide_Doc/overview.md"
+    - path: "guide_doc/overview.md"
       template: "guidedoc_overview"
     - path: "install.py"
       template: "workflow_installer"
@@ -158,8 +158,8 @@ config:
     GeneratedTools: []
   checkers: []
   guide_docs:
-    - "Guide_Doc/overview.md"
-    - "Guide_Doc/environment_setup.md"
+    - "guide_doc/overview.md"
+    - "guide_doc/environment_setup.md"
 
 workflow_spec:
   input:
@@ -279,8 +279,8 @@ acceptance:
     - ucagent_setup.sh
     - config.yaml
     - config/environment.schema.yaml
-    - Guide_Doc/environment_setup.md
-    - Guide_Doc/overview.md
+    - guide_doc/environment_setup.md
+    - guide_doc/overview.md
     - input/README.md
     - input/example/README.md
     - docs/README.md
@@ -296,7 +296,7 @@ acceptance:
   required_public_dirs:
     - tools
     - checkers
-    - Guide_Doc
+    - guide_doc
     - docs
     - input
     - input/example

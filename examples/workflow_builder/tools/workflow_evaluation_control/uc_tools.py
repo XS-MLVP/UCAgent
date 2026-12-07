@@ -84,7 +84,7 @@ class IncrementalContextInventory(UCTool):
     def _category(relative: str) -> str:
         if relative.startswith("res/") or "/input/" in relative:
             return "resource"
-        if "/docs/" in relative or "/Guide_Doc/" in relative or relative.endswith("/README.md"):
+        if "/docs/" in relative or "/guide_doc/" in relative or relative.endswith("/README.md"):
             return "documentation"
         if "/tools/" in relative:
             return "tool"
