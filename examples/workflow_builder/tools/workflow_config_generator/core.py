@@ -518,7 +518,7 @@ def generate_config(
         "loop_settings": spec.get("loop_settings", existing.get("loop_settings", {"max_loop_retry": 5, "retry_delay_start": 3})),
         "tools": spec.get("tools", existing.get("tools", {})),
         "checkers": spec.get("checkers", existing.get("checkers", [])),
-        "guide_docs": spec.get("guide_docs", existing.get("guide_docs", ["Guide_Doc/overview.md"])),
+        "guide_docs": spec.get("guide_docs", existing.get("guide_docs", ["guide_doc/overview.md"])),
         "template": spec.get("template", existing.get("template", "")),
         "template_overwrite": template_overwrite,
         "write_dirs": spec.get("write_dirs", ["{OUT}/{DUT}"]),

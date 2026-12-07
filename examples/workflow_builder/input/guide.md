@@ -15,7 +15,7 @@
 
 - 生成工作流写入 `output/workflow/`，也可以通过 `make OUT=<目录>` 覆盖输出根目录。
 - 生成工作流必须包含 `README.md`、`docs/01快速启动.md`、完整用户文档、
-  `requirements.txt`、`config.yaml`、`Makefile` 和必要的 `Guide_Doc/`。
+  `requirements.txt`、`config.yaml`、`Makefile` 和必要的 `guide_doc/`。
 
 ## 验收
 

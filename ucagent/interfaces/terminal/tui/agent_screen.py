@@ -109,7 +109,8 @@ class AgentTaskPanel(TaskPanel):
             for key, name, state in rows:
                 node = tree.root.add_leaf(Text(f"{state} · {name}"), data=key)
                 if selected == key: tree.move_cursor(node)
-            tree.root.expand()
+            # Preserve the root state across refreshes, including child removal/reappearance.
+            if self.child_rows is None: tree.root.expand()
             self.child_rows = rows
         from ucagent.util.functions import fmt_time_stamp, fmt_time_deta
         changed = Text()

@@ -338,14 +338,14 @@ def main() -> int:
     )
 
     guide_inventory = {
-        path.relative_to(ROOT / "Guide_Doc").as_posix()
-        for path in (ROOT / "Guide_Doc").rglob("*.md")
+        path.relative_to(ROOT / "guide_doc").as_posix()
+        for path in (ROOT / "guide_doc").rglob("*.md")
     }
     require_inventory(
         failures,
         "03_develop/04_guide_docs.md",
         guide_inventory,
-        "Guide_Doc-file",
+        "guide_doc-file",
     )
 
     evaluation_configs = config_files[1:]
@@ -379,7 +379,7 @@ def main() -> int:
             "config.yaml",
             "config/inc.yaml",
             "tools/",
-            "Guide_Doc/",
+            "guide_doc/",
             "docs/",
             "knowledge_base/",
             "requirements.txt",

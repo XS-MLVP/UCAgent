@@ -16,7 +16,7 @@ template_overwrite:
 # ===== 保护目录配置 =====
 un_write_dirs:
   - "Calculator/"
-  - "Guide_Doc/"
+  - "guide_doc/"
 
 # ===== 任务描述（Mission） =====
 mission:
@@ -43,12 +43,12 @@ stage:
     task:
       - "第1步：使用 ReadTextFile 工具读取 {PROJECT}/README.md，了解项目的基本信息"
       - "第2步：仔细分析项目的核心功能、技术特性和使用场景"
-      - "第3步：参考 Guide_Doc/project_analysis_guide.md 的指导，提取关键信息"
+      - "第3步：参考 guide_doc/project_analysis_guide.md 的指导，提取关键信息"
       - "第4步：使用 EditTextFile 工具创建分析文档 {OUT}/{PROJECT}_analysis.md"
       - "第5步：使用 CountWords 工具统计文档字数，确保内容充实"
       - "第6步：使用 Complete 工具完成当前阶段"
     reference_files:
-      - "Guide_Doc/project_analysis_guide.md"
+      - "guide_doc/project_analysis_guide.md"
     output_files:
       - "{OUT}/{PROJECT}_analysis.md"
     checker:
@@ -69,13 +69,13 @@ stage:
     desc: "生成完整的项目文档"
     task:
       - "第1步：使用 ReadTextFile 工具读取 {OUT}/{PROJECT}_analysis.md，了解分析结果"
-      - "第2步：参考 Guide_Doc/documentation_template.md 的文档结构要求"
+      - "第2步：参考 guide_doc/documentation_template.md 的文档结构要求"
       - "第3步：基于分析结果，编写完整的项目文档，包含：项目概述、功能说明、技术架构、使用方法"
       - "第4步：使用 EditTextFile 工具创建文档 {OUT}/{PROJECT}_documentation.md"
       - "第5步：使用 ExtractSections 工具检查文档章节结构是否完整"
       - "第6步：使用 Complete 工具完成当前阶段"
     reference_files:
-      - "Guide_Doc/documentation_template.md"
+      - "guide_doc/documentation_template.md"
       - "{OUT}/{PROJECT}_analysis.md"
     output_files:
       - "{OUT}/{PROJECT}_documentation.md"

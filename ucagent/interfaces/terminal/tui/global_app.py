@@ -163,15 +163,16 @@ class GlobalApp(SessionApp):
             signature = [(a["task_id"], a["status"], a["client_id"], a.get("stage_index"), a.get("preparation_progress"), (a.get("recovery", {}).get("issue") or {}).get("id"),
                           [(c.get("client_id"), c["worker_id"], c.get("display_name"), c.get("status")) for c in a.get("children", [])]) for a in state["agents"]]
             if signature != self.tree_state:
-                self.tree_state = signature
                 tree = self.agents_tree
                 selected = tree.cursor_node.data if tree.cursor_node else None
+                # Labels and ordering may change; expansion belongs to the task identity.
+                expanded = {node.data: node.is_expanded for node in tree.root.children}
                 tree.clear()
                 for agent in state["agents"]:
                     progress = f" {min(agent.get('stage_index', 0) + 1, len(agent['stages']))}/{len(agent['stages'])}" if agent.get("stages") else ""
                     issue = agent.get("recovery", {}).get("issue")
                     label = "⏸ " + reason_label(issue) if issue else agent["status"]
-                    node = tree.root.add(Text(f"{label}{progress} · {agent.get('dut_name', '')} / {agent['workflow'].rsplit(':', 1)[-1]} · {agent['task_id']}"), data=agent["task_id"], expand=True)
+                    node = tree.root.add(Text(f"{label}{progress} · {agent.get('dut_name', '')} / {agent['workflow'].rsplit(':', 1)[-1]} · {agent['task_id']}"), data=agent["task_id"], expand=expanded.get(agent["task_id"], True))
                     if agent["status"] == "preparing" and agent.get("preparation_progress"):
                         node.add_leaf(Text(agent["preparation_progress"]))
                     if agent["task_id"] == selected: tree.move_cursor(node)
@@ -179,7 +180,9 @@ class GlobalApp(SessionApp):
                         leaf = node.add_leaf(Text(f"{child.get('status', '')} · {child.get('display_name', child['worker_id'])}"),
                                              data=(agent["task_id"], child.get("client_id"), child["worker_id"]))
                         if leaf.data == selected: tree.move_cursor(leaf)
-                tree.root.expand()
+                # clear() preserves the root state; only the initial view defaults to open.
+                if self.tree_state is None: tree.root.expand()
+                self.tree_state = signature
             pending = sum(x["state"] == "queued" for x in self.runtime.inbox.items)
             active = sum(a["status"] not in {"succeeded", "failed", "cancelled"} for a in state["agents"])
             waiting = [a for a in state["agents"] if a["status"] == "waiting_input"]

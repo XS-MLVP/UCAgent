@@ -1,7 +1,7 @@
 
 # MiniWorkflow：项目文档生成示例
 
-本示例读取 `Calculator/README.md`，分两阶段生成项目分析和使用文档，用来学习 UCAgent 的配置、工具、Guide_Doc 和 Checker。它不运行 RTL 仿真，不需要 picker。
+本示例读取 `Calculator/README.md`，分两阶段生成项目分析和使用文档，用来学习 UCAgent 的配置、工具、guide_doc 和 Checker。它不运行 RTL 仿真，不需要 picker。
 
 ## 运行
 
@@ -43,7 +43,7 @@ cat output/unit_test/Calculator_documentation.md
 - `mini.yaml`：`stage` 定义阶段，`checker` 定义验收；构造参数放在 `checker[].args` 中。
 - `my_tools.py`：`CountWords` 统计字数，`ExtractSections` 提取标题。
 - `my_checkers.py`：`WordCountChecker` 检查字数，`RequiredSectionsChecker` 检查必需章节。
-- `Guide_Doc/`：阶段输出格式和文档模板。
+- `guide_doc/`：阶段输出格式和文档模板。
 - `Calculator/README.md`：输入项目说明。
 
 完整教程及配置字段见 [Mini 示例](../../docs/content/03_develop/08_mini_example.md)。

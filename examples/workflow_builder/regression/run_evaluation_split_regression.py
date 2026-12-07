@@ -236,7 +236,7 @@ def check_configs() -> None:
         "incremental_evaluation.md",
     )
     for name in guides:
-        lines = [line for line in (ROOT / "Guide_Doc" / name).read_text(encoding="utf-8").splitlines() if line.strip()]
+        lines = [line for line in (ROOT / "guide_doc" / name).read_text(encoding="utf-8").splitlines() if line.strip()]
         require(len(lines) >= 300, f"{name} must contain at least 300 effective lines")
 
 
