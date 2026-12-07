@@ -213,7 +213,7 @@ async def test_observations():
     monkeypatch.chdir(project)
     monkeypatch.setenv("HOME", str(project / "home"))
     plugin = get_plugin()
-    copytree(plugin.root / "Guide_Doc", project / "Guide_Doc")
+    copytree(plugin.root / "guide_doc", project / "guide_doc")
     skill_root = project / ".ucagent/skills/ext/toffee-ut"
     if skills:
         copytree(plugin.root / "skills", skill_root)
@@ -225,7 +225,7 @@ async def test_observations():
     by_name = {stage.name: stage for stage in stages}
     stage = by_name["implemente_function_checks_in_batch"]
     assert "Execution" in "\n".join(stage.task())
-    assert "Guide_Doc/ut-coverage.md" in stage.reference_files
+    assert "guide_doc/ut_coverage.md" in stage.reference_files
     assert (project / ".ucagent/skills").exists() is skills
     for phase in ("coverage_groups", "coverage_points", "coverage_checks"):
         result = audit_project(project, "Block", phase=phase)

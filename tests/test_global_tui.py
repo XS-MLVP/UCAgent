@@ -489,8 +489,13 @@ async def test_global_shows_preparation_without_changing_execution_layout(global
     runtime.events.append("Exporting simulator interface", source="global", kind="preparation")
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
-        await pilot.pause(.25)
-        node = app.query_one("#agent-tree", Tree).root.children[0]
+        tree = app.query_one("#agent-tree", Tree)
+        deadline = asyncio.get_running_loop().time() + 3
+        while not tree.root.children:
+            if asyncio.get_running_loop().time() >= deadline:
+                pytest.fail(f"Agent {agent_id} did not appear in the Global tree")
+            await pilot.pause(.02)
+        node = tree.root.children[0]
         assert "preparing" in node.label.plain and "dut / produce" in node.label.plain
         assert node.children[0].label.plain == "Exporting simulator interface"
         assert "Exporting simulator interface" not in panel_text(app.query_one("#global-conversation", MessagesPanel))

@@ -4,7 +4,7 @@
 UCAgent 按扩展提供的能力区分两种项目。
 
 - **Application（应用）** 声明至少一个 `Plugin.workflows`，为完整任务提供工作流入口，例如 `unittest` 和 `formal`。可以用 `ucagent <app-id>` 启动。
-- **Plugin（插件）** 的 `Plugin.workflows` 为空，通过 `--plugin <id-or-path>` 接入任务，提供 Tool、Checker、Skill、Guide_Doc、命令或 hook 等能力。应用也可以贡献这些能力。
+- **Plugin（插件）** 的 `Plugin.workflows` 为空，通过 `--plugin <id-or-path>` 接入任务，提供 Tool、Checker、Skill、guide_doc、命令或 hook 等能力。应用也可以贡献这些能力。
 
 两类项目共用 `Plugin` 描述符、`ucagent.plugins` entry point 和本地 `ucagent-plugin.toml` 清单。安装后通过 entry point 发现，源码开发时也可以配置搜索路径。Global 从发现的扩展声明建立工作流目录，实际任务激活所选的扩展及其工作流所属应用。
 
@@ -194,13 +194,13 @@ DesignWithPPA/
 │       ├── assets/
 │       ├── checkers/
 │       ├── workflows/
-│       ├── Guide_Doc/
+│       ├── guide_doc/
 │       ├── templates/
 │       └── skills/
 └── tests/
 ```
 
-只创建实际发布的资源目录。纯 Tool、纯 Checker、纯 Skill、纯 Guide_Doc 或纯工作流
+只创建实际发布的资源目录。纯 Tool、纯 Checker、纯 Skill、纯 guide_doc 或纯工作流
 插件都是有效插件。后续可以在同一发行包中增加其他贡献，无需修改 UCAgent 核心包。
 运行时脚本可放在包内的 `scripts/`；测试和维护配置放在插件项目根目录。
 同仓插件遵守相同结构，项目根位于 `ucagent/applications/<项目目录>/`。加载器按清单定位项目，
@@ -338,7 +338,7 @@ def get_plugin():
         root=root,
         tool_factories=(create_tools,),
         checkers=(TimingBudgetChecker,),
-        guide_doc_paths=(root / "Guide_Doc",),
+        guide_doc_paths=(root / "guide_doc",),
         skill_paths=(root / "skills",),
         requires_ucagent=">=2.0.0,<3.0.0",
         python_requirements=("vcdvcd>=2.3.5,<3.0.0",),
@@ -356,7 +356,7 @@ def get_plugin():
 | :--- | :--- |
 | `tool_factories` | 创建一个或多个 `UCTool`；不依赖工作流 |
 | `checkers` | 注册一个或多个 `Checker` 子类；不依赖 Tool 或工作流 |
-| `guide_doc_paths` | 插件激活时合入 runtime `Guide_Doc` 的文件或目录 |
+| `guide_doc_paths` | 插件激活时合入 runtime `guide_doc` 的文件或目录 |
 | `skill_paths` | 插件激活且 Skill 功能开启时复制的 Skill 集合目录 |
 | `workflows` | 可选择的完整配置入口及该工作流专属资源 |
 | `manager_tools` | 扩展可由工作流选择的阶段管理工具 |
@@ -506,13 +506,13 @@ Python DUT、coverage definition、测试配置或其他生成代码时，应使
 模块不会出现在父进程的 `sys.modules`；子进程对环境变量、模块全局状态和 bytecode 的
 修改不会污染主进程或 workspace；导入失败、超时和超量输出会返回有界诊断。
 
-## 独立 Guide_Doc 与 Skill
+## 独立 guide_doc 与 Skill
 
 `guide_doc_paths` 和 `skill_paths` 是插件级贡献，选中插件后即可生效，不要求选择
-`--workflow`。Guide_Doc 可以声明单个文件或目录；Skill 路径必须是包含至少一个
+`--workflow`。guide_doc 可以声明单个文件或目录；Skill 路径必须是包含至少一个
 有效 `SKILL.md` 的集合目录。每个 Skill 的 YAML frontmatter 必须包含规范的 `name` 和
-非空 `description`，且 `name` 必须与目录名一致。Guide_Doc 贡献要求最终配置的
-`guide_doc.enable` 为 `true`；禁用 runtime Guide_Doc 的特殊运行模式会明确拒绝 Doc
+非空 `description`，且 `name` 必须与目录名一致。guide_doc 贡献要求最终配置的
+`guide_doc.enable` 为 `true`；禁用 runtime guide_doc 的特殊运行模式会明确拒绝 Doc
 插件，而不会把文件复制到一个不会被使用的位置。插件 Skill 被复制到：
 
 ```text
@@ -521,13 +521,13 @@ Python DUT、coverage definition、测试配置或其他生成代码时，应使
 
 Skill 始终是可选能力。最终配置 `skill.use_skill: false` 或 CLI `--no-use-skill` 会跳过
 所有插件 Skill 的复制、工具和使用证据门禁，但不会禁用同一插件的 Tool、Checker、
-Guide_Doc 或工作流。插件级 Guide_Doc 仍会正常加载。阶段配置通过
+guide_doc 或工作流。插件级 guide_doc 仍会正常加载。阶段配置通过
 `ext/<plugin-id>/<skill-relative-path>` 引用已复制的插件 Skill。
 
-### 组合核心 Guide_Doc
+### 组合核心 guide_doc
 
 插件或插件工作流可以在自己的配置 YAML 中通过 `guide_doc.core_copy_policy` 精确选择如何
-复用当前语言默认配置提供的 `Guide_Doc` 文件：
+复用当前语言默认配置提供的 `guide_doc` 文件：
 
 ```yaml
 guide_doc:
@@ -551,7 +551,7 @@ guide_doc:
 | `override` | 不复制该核心文档，改为复制插件提供的同路径文件；插件未提供时启动失败 |
 | `ignore` | 不复制该核心文档；插件也不得提供同路径文件 |
 
-列表项是相对于当前语言默认 `Guide_Doc` 根目录的精确 POSIX 文件路径。路径必须使用规范
+列表项是相对于当前语言默认 `guide_doc` 根目录的精确 POSIX 文件路径。路径必须使用规范
 形式，不能是绝对路径，不能含 `..`、反斜杠、前后空白或重复项；三个动作列表也不能
 相交。显式列出的路径必须确实存在于当前语言默认文档中。插件新增且不与核心重名的文档
 无需列入策略，会照常复制。
@@ -591,8 +591,8 @@ from ucagent import CommandRequirement, PluginWorkflow
 
 workflow = PluginWorkflow(
     name="unit-design-tdd",
-    config_file=root / "workflows" / "unit-design-tdd.yaml",
-    guide_doc_paths=(root / "Guide_Doc",),
+    config_file=root / "workflows" / "unit_design_tdd.yaml",
+    guide_doc_paths=(root / "guide_doc",),
     template_dir=root / "templates" / "unit_design",
     template_target="{OUT}",
     template_context_factory=build_template_context,
@@ -631,7 +631,7 @@ ucagent <workspace> <dut> \
 | 字段 | 工作流选择后的合同 |
 | :--- | :--- |
 | `config_file` | 独立工作流配置层；必须是插件根内的 YAML 文件 |
-| `guide_doc_paths` | 追加该工作流专属 runtime Guide_Doc |
+| `guide_doc_paths` | 追加该工作流专属 runtime guide_doc |
 | `template_dir` | 该工作流模板源目录 |
 | `template_target` | workspace 相对目标模板，例如 `{OUT}`；不得解析为 workspace 根、逃逸路径或与只读路径重叠 |
 | `template_context_factory` | 可选受信任函数；根据最终配置与核心模板上下文返回额外模板变量，不能覆盖 `DUT`、`OUT`、`WORKSPACE` 等核心值 |
@@ -650,8 +650,8 @@ ucagent <workspace> <dut> \
 的完整配置入口保持一致。不同 Skill 根不能包含会复制到同一插件相对路径的 Skill；该类
 目标冲突会在启动时失败，而不是静默覆盖。
 
-所有声明的工作流配置、Guide_Doc、模板、Skill 和资产必须存在并位于 `Plugin.root`
-内部；符号链接也不能逃逸。插件自身的多个 Guide_Doc 来源若向同一路径提供不同内容会
+所有声明的工作流配置、guide_doc、模板、Skill 和资产必须存在并位于 `Plugin.root`
+内部；符号链接也不能逃逸。插件自身的多个 guide_doc 来源若向同一路径提供不同内容会
 启动失败。插件与核心文档同名时按照 `guide_doc.core_copy_policy` 处理；未显式允许
 `override` 时不会静默覆盖。完全相同的保留文件允许幂等复用。插件 Skill 是可选加速路径：
 `--no-use-skill` 下不复制 Skill，工作流提示、工具和 Checker 仍必须提供完整的非 Skill
@@ -673,7 +673,7 @@ design_with_ppa = [
   "assets/*.lib",
   "assets/*.md",
   "workflows/*.yaml",
-  "Guide_Doc/*.md",
+  "guide_doc/*.md",
   "templates/**/*",
   "skills/**/*",
 ]
@@ -725,7 +725,7 @@ python3 -m venv /tmp/design-with-ppa-verify
 7. 本地路径、配置搜索路径和安装 entry point 三种发现方式经过测试；
 8. 每个 Tool 通过直接调用、失败边界、MCP schema 转换和工具过滤测试；
 9. 每个 Checker 通过类型校验、短名解析、生命周期及名称冲突测试；
-10. 独立 Guide_Doc、Skill 和工作流分别在不提供其他能力时经过激活测试；
+10. 独立 guide_doc、Skill 和工作流分别在不提供其他能力时经过激活测试；
 11. 每个工作流在 Skill 启用、显式禁用及 Skill 目录不存在时都能完成；
 12. 安装态测试从 wheel 运行，不依赖仓库内的 `src` 路径；
 13. 发布新版本后，用 `python3 -m pip install --upgrade <发行包或 wheel 路径>` 更新，
@@ -751,12 +751,12 @@ python3 -m venv /tmp/design-with-ppa-verify
 
 插件工作流必须把 LLM 实际需要遵守的规范文件列入当前阶段的 `reference_files`，不能
 只依赖失败后的错误提示。例如使用行映射 Checker 时，阶段必须同时提供
-`Guide_Doc/dut_line_func_map.md` 和当前生成的功能合同；任务提示还应明确单行物理范围也
+`guide_doc/dut_line_func_map.md` 和当前生成的功能合同；任务提示还应明确单行物理范围也
 使用完整的 `start-end`，例如 `10-10`，不能写成单个数字 `10`。规范文件缺失会让能力较弱
 的模型反复试错，也会把本可避免的格式错误计入阶段失败。
 
 阶段配置、模板上下文和能力依赖在 UCAgent 启动阶段一次性解析并复制到运行 workspace。
-修改插件 YAML、Guide_Doc 或模板后，必须重新启动工作流并重新生成 workspace；运行中的
+修改插件 YAML、guide_doc 或模板后，必须重新启动工作流并重新生成 workspace；运行中的
 Agent 不会热加载这些文件。恢复或重试时要检查生成文件与当前解析配置的来源、哈希和
 语言选择是否一致，不能把旧 workspace 的产物当作新配置的证据。
 

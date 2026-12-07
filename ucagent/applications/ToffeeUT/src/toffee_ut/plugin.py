@@ -254,20 +254,20 @@ def get_plugin():
             name="ut", config_file=root / "workflows/ut.yaml",
             purpose="Verify a digital DUT from RTL and specifications using Toffee and native simulation.",
             prepare_workspace=prepare_toffee_workspace,
-            guide_doc_paths=(root / "Guide_Doc",), skill_paths=(root / "skills",),
+            guide_doc_paths=(root / "guide_doc",), skill_paths=(root / "skills",),
             template_context_factory=prepare_workflow,
          ), PluginWorkflow(
             name="review", config_file=root / "workflows/review.yaml",
-            guide_doc_paths=(root / "Guide_Doc",), template_context_factory=prepare_case_review,
+            guide_doc_paths=(root / "guide_doc",), template_context_factory=prepare_case_review,
         ), PluginWorkflow(
             name="fix", config_file=root / "workflows/fix.yaml",
-            guide_doc_paths=(root / "Guide_Doc",), template_context_factory=prepare_case_fix,
+            guide_doc_paths=(root / "guide_doc",), template_context_factory=prepare_case_fix,
         ), PluginWorkflow(
             name="adopt", config_file=root / "workflows/adopt.yaml",
-            guide_doc_paths=(root / "Guide_Doc",), skill_paths=(root / "skills",),
+            guide_doc_paths=(root / "guide_doc",), skill_paths=(root / "skills",),
             template_context_factory=prepare_adoption,
         ), PluginWorkflow(
             name="bug_review", config_file=root / "workflows/bug_review.yaml",
-            guide_doc_paths=(root / "Guide_Doc",), template_context_factory=prepare_bug_review,
+            guide_doc_paths=(root / "guide_doc",), template_context_factory=prepare_bug_review,
         )),
     )

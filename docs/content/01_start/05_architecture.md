@@ -16,7 +16,7 @@ ToffeeUT 使用 RTL 源码与独立需求资料，通过 Picker 导出的 DUT Py
 ```text
 output/                     # 启动时传入的 workspace
 ├── Adder/                  # DUT 源码和需求
-├── Guide_Doc/              # 运行时指导文档
+├── guide_doc/              # 运行时指导文档
 ├── ut_project/             # 当前工作流的工程
 │   ├── docs/               # 规格、审阅和交付报告
 │   ├── dut/                # 生成的原生 DUT 包

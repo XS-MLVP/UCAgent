@@ -46,7 +46,7 @@ commit 导入会记录被排除的本地修改并固定子模块版本。缺失�
 
 ## 单元工作流
 
-八个阶段依次完成源码导入、FG/FC/CK 功能合同、模块合同、独立参考模型验证与按 CK 的功能覆盖率统计、基线测量、带 COVERS 反标的 pytest 用例（`RunTestCases` 可自行运行调试）、候选探索和交付重建。`design/repo/` 下生成的任务文件遵循[运行时指南](../src/design_with_ppa/Guide_Doc/repo_module.md)中的完整示例；重启后已存在的文档/代码基于其完善。每次 PPA 测量自动刷新 `{OUT}/design_with_ppa_dashboard.html`（复用既有 HTML 报告）。
+八个阶段依次完成源码导入、FG/FC/CK 功能合同、模块合同、独立参考模型验证与按 CK 的功能覆盖率统计、基线测量、带 COVERS 反标的 pytest 用例（`RunTestCases` 可自行运行调试）、候选探索和交付重建。`design/repo/` 下生成的任务文件遵循[运行时指南](../src/design_with_ppa/guide_doc/repo_module.md)中的完整示例；重启后已存在的文档/代码基于其完善。每次 PPA 测量自动刷新 `{OUT}/design_with_ppa_dashboard.html`（复用既有 HTML 报告）。
 
 原生项目 recipe 只导出选定的模块及其依赖。它们声明有序的 RTL 文件、include 路径、宏定义、生成器版本命令和超时。Yosys 检查实际 elaborate 出的公开引脚，然后由现有的受管 Picker 后端构建隔离的 Python DUT。综合前端不支持的 SystemVerilog 特性需要在 recipe 中包含显式转换步骤。参考模型和测试适配器使用独立进程运行；适配器只能驱动/读取已声明的引脚，结果值从硬件输出采样。
 

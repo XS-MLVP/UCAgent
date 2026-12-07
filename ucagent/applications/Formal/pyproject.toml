@@ -25,7 +25,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 formal = [
     "workflows/*.yaml",
-    "Guide_Doc/*.md",
+    "guide_doc/*.md",
     "templates/**/*",
     "skills/**/*",
 ]

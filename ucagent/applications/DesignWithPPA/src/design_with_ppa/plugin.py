@@ -141,9 +141,9 @@ def get_plugin() -> Plugin:
         workflows=(
             PluginWorkflow(
                 name="unit-design-tdd",
-                config_file=root / "workflows" / "unit-design-tdd.yaml",
+                config_file=root / "workflows" / "unit_design_tdd.yaml",
                 purpose="Design a unit RTL module through TDD, coverage closure and PPA optimization.",
-                guide_doc_paths=(root / "Guide_Doc",),
+                guide_doc_paths=(root / "guide_doc",),
                 template_dir=root / "templates" / "unit_design",
                 template_target="{OUT}",
                 template_context_factory=build_rtl_template_context,
@@ -182,9 +182,9 @@ def get_plugin() -> Plugin:
             ),
             PluginWorkflow(
                 name="repo-module-tdd",
-                config_file=root / "workflows" / "repo-module-tdd.yaml",
+                config_file=root / "workflows" / "repo_module_tdd.yaml",
                 purpose="Run repository or module TDD with snapshots, interface evolution and PPA optimization.",
-                guide_doc_paths=(root / "Guide_Doc",),
+                guide_doc_paths=(root / "guide_doc",),
                 template_dir=root / "templates" / "repo_module",
                 template_target="{OUT}",
                 command_requirements=(
@@ -225,6 +225,6 @@ def get_plugin() -> Plugin:
             root / "assets" / "asap7sc7p5t_28_RVT_TT_nldm_merged.manifest.json",
             root / "assets" / "LICENSE-ASAP7.txt",
             root / "assets" / "NangateOpenCellLibrary_typical.lib",
-            root / "assets" / "SOURCE.md",
+            root / "assets" / "source.md",
         ),
     )

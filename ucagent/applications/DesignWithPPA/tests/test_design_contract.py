@@ -367,11 +367,11 @@ def test_function_contract_guidance_requires_complete_unique_ck_tree() -> None:
     guide = (
         PLUGIN_SOURCE
         / "design_with_ppa"
-        / "Guide_Doc"
+        / "guide_doc"
         / "design_input_and_architecture.md"
     ).read_text(encoding="utf-8")
     workflow = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     ).read_text(encoding="utf-8")
 
     assert "每个 FG 至少包含一个 FC" in guide

@@ -109,7 +109,7 @@ class ACT4XiangShanChecker(Checker):
         """Read a versioned task document with a concrete recovery instruction."""
         path = bundle.safe_path(self.output, name)
         if not path.is_file():
-            raise ValueError(f"Create {name} using Guide_Doc/ACT4_XiangShan_Handoff_Guide.md")
+            raise ValueError(f"Create {name} using guide_doc/act4_xiang_shan_handoff_guide.md")
         text = path.read_text(encoding="utf-8")
         data = json.loads(text) if text.lstrip().startswith("{") else yaml.safe_load(text)
         if not isinstance(data, dict) or type(data.get("schema_version")) is not int or data["schema_version"] != 1:
@@ -615,4 +615,4 @@ class ACT4XiangShanChecker(Checker):
                 self.smanager_set_value(key, state, persist=True)
         except (ValueError, OSError, KeyError, TypeError, yaml.YAMLError, subprocess.SubprocessError) as error:
             return False, {"error_code": "act4_xiangshan_handoff", "error": str(error), "artifact": self.handoff_dir,
-                           "next_action": "Correct the named input or dependency using Guide_Doc/ACT4_XiangShan_Handoff_Guide.md, then repeat the indicated Check action. Do not edit receipts."}
+                           "next_action": "Correct the named input or dependency using guide_doc/act4_xiang_shan_handoff_guide.md, then repeat the indicated Check action. Do not edit receipts."}

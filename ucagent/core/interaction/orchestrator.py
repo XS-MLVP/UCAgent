@@ -35,7 +35,7 @@ class ToolRecommendationEngine:
         """Initialize tool categorization"""
         return {
             ToolCategory.SEARCH: [
-                'SemanticSearchInGuidDoc', 'ReadTextFile', 'PathList',
+                'SemanticSearchInGuideDoc', 'ReadTextFile', 'PathList',
                 'SearchText', 'FindFiles'
             ],
             ToolCategory.MEMORY: [
@@ -124,7 +124,7 @@ class ToolRecommendationEngine:
     def get_tool_usage_guidance(self, tool_name: str, context: str) -> str:
         """Get specific usage guidance for a tool in a given context"""
         guidance_map = {
-            'SemanticSearchInGuidDoc': {
+            'SemanticSearchInGuideDoc': {
                 'exploration': "Use broad search terms to discover relevant documentation and examples",
                 'focused_execution': "Search for specific implementation details or requirements",
                 'recovery': "Search for alternative approaches or troubleshooting information"

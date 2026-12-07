@@ -30,7 +30,7 @@ stage:
   - name: static_analysis
     desc: "Analyze static defect candidates"
     task:
-      - "Read source code and requirements, complete static analysis according to Guide_Doc/dut_bug_analysis.md"
+      - "Read source code and requirements, complete static analysis according to guide_doc/dut_bug_analysis.md"
     skill_list:
       - unittest/static-bug-analysis
     force_use_skill: true
@@ -139,7 +139,7 @@ Describe allowed write paths, complete artifact formats, and remediation steps a
 - `description`: Describes applicable tasks, up to 1024 characters; excess content is truncated. The description helps the Agent select skills but does not automatically trigger scripts.
 - `metadata`: Optional string key-value mapping; keys and values are converted to strings at runtime.
 
-The body must provide executable steps and real script parameters. Mandatory format and evidence rules must also be available in stage tasks, Guide_Doc, and templates to avoid losing acceptance criteria when skills are disabled.
+The body must provide executable steps and real script parameters. Mandatory format and evidence rules must also be available in stage tasks, guide_doc, and templates to avoid losing acceptance criteria when skills are disabled.
 
 ## Script Execution Environment
 

@@ -130,7 +130,7 @@ CK 需要按“可验证场景”细分，通常可从以下维度拆：
 
 ### 步骤4：逐行查漏补缺
 
-在 `functional_line_mapping_gap_analysis` 子阶段，按 `Check`/`Complete` 返回的当前行块逐条判断语义，并严格使用返回的 `map_file`。完整格式和执行契约见 `Guide_Doc/dut_line_func_map.md`。
+在 `functional_line_mapping_gap_analysis` 子阶段，按 `Check`/`Complete` 返回的当前行块逐条判断语义，并严格使用返回的 `map_file`。完整格式和执行契约见 `guide_doc/dut_line_func_map.md`。
 
 - 功能内容映射到语义准确且已声明的 `FG/FC/CK`；非功能内容才使用带具体理由的 `IGNORE`；空白行不映射；不得使用 `MISSMT`。
 - Checker 只能证明语法、CK 存在性、范围、IGNORE 理由和逐行覆盖，不能证明 CK 选择或 IGNORE 理由在语义上正确。
@@ -202,4 +202,4 @@ CK 需要按“可验证场景”细分，通常可从以下维度拆：
 - 若一次批量调用中前几项成功、后续失败，应根据报错修正后重新执行失败那一批，不需要重复已经成功的工作
 - 完成当前子阶段写入后，继续执行阶段检查或推进下一子阶段
 
-没有`RunSkillScript`时，按`Guide_Doc/dut_functions_and_checks.md`中的完整Markdown结构直接编辑即可，不得停在分析阶段或等待脚本环境。
+没有`RunSkillScript`时，按`guide_doc/dut_functions_and_checks.md`中的完整Markdown结构直接编辑即可，不得停在分析阶段或等待脚本环境。

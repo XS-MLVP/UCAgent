@@ -4240,7 +4240,7 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "ucagent/applications/ACT4/src/act4_privileged_suite/Guide_Doc/ACT4_Extension_Review_Guide.md",
+      "path": "ucagent/applications/ACT4/src/act4_privileged_suite/guide_doc/act4_extension_review_guide.md",
       "markers": [
         "pdb_mention",
         "business_command"
@@ -4263,7 +4263,7 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "ucagent/applications/ACT4/src/act4_privileged_suite/workflows/extension-review.yaml",
+      "path": "ucagent/applications/ACT4/src/act4_privileged_suite/workflows/extension_review.yaml",
       "markers": [
         "business_command"
       ],

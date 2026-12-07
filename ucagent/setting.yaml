@@ -1,6 +1,6 @@
 
 template_overwrite:
-  GUIDE_DOC: "Guide_Doc"
+  GUIDE_DOC: "guide_doc"
 
 # default basic settings for UCAgent
 lang: "zh"
@@ -512,7 +512,7 @@ global_agent:
   allowed_workflows: []
   target_configs: {}
   max_parallel_supers: 5
-  max_runs_per_request: 12
+  max_runs_per_request: 30
   resources: {}
   workspace_roots: []
   root: null

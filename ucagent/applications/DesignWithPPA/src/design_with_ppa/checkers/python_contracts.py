@@ -224,7 +224,7 @@ class PythonReferenceContractChecker(Checker):
                 error="The Python reference does not implement the required pin-compatible executable-spec contract.",
                 exc=exc,
                 artifact=self.reference_file,
-                guide="Guide_Doc/python_executable_spec.md and Guide_Doc/python_dut_interface.md",
+                guide="guide_doc/python_executable_spec.md and guide_doc/python_dut_interface.md",
                 expected=(
                     "One ReferenceDUT subclass with architecture-identical PIN_SPECS, "
                     "executable reset/comb/step behavior as required, and pin writes "
@@ -442,7 +442,7 @@ class PythonAdapterContractChecker(Checker):
                 error="The shared environment adapter does not satisfy the backend-neutral DUT contract.",
                 exc=exc,
                 artifact=self.adapter_file,
-                guide="Guide_Doc/python_dut_interface.md",
+                guide="guide_doc/python_dut_interface.md",
                 expected=(
                     "One normalized adapter with the required public methods, architecture-"
                     "consistent clocks, managed DUT creation, transaction observations, "
@@ -684,7 +684,7 @@ class PythonEnvFixtureContractChecker(Checker):
                 error="The shared env fixture cannot provide the required normalized test lifecycle.",
                 exc=exc,
                 artifact=self.conftest_file,
-                guide="Guide_Doc/python_dut_interface.md",
+                guide="guide_doc/python_dut_interface.md",
                 expected=(
                     "One pytest env fixture creates the selected implementation through "
                     "create_adapter, configures artifacts and coverage before reset/Step, "
@@ -1417,7 +1417,7 @@ class PythonExecutableSpecChecker(Checker):
                 error="The Python executable-spec smoke contract is incomplete or invalid.",
                 exc=exc,
                 artifact=self.smoke_test_file,
-                guide="Guide_Doc/python_executable_spec.md",
+                guide="guide_doc/python_executable_spec.md",
                 expected=(
                     "Exactly the required reset, active legal-transaction, and invalid-"
                     "request smoke nodes avoid private DUT/evidence access and use "

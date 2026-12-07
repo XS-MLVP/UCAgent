@@ -78,9 +78,9 @@ def get_plugin() -> Plugin:
         workflows=(
             PluginWorkflow(
                 name="xiangshan-design-document",
-                config_file=root / "workflows" / "xiangshan-design-document.yaml",
+                config_file=root / "workflows" / "xiangshan_design_document.yaml",
                 purpose="Generate an evidence-backed XiangShan design and functional-checkpoint document.",
-                guide_doc_paths=(root / "Guide_Doc",),
+                guide_doc_paths=(root / "guide_doc",),
                 template_context_factory=prepare_generation,
                 command_requirements=(
                     CommandRequirement(
@@ -101,15 +101,15 @@ def get_plugin() -> Plugin:
             ),
             PluginWorkflow(
                 name="generic-design-document",
-                config_file=root / "workflows" / "generic-design-document.yaml",
+                config_file=root / "workflows" / "generic_design_document.yaml",
                 purpose="Generate a design and functional-checkpoint document for a configured RTL project.",
-                guide_doc_paths=(root / "Guide_Doc",),
+                guide_doc_paths=(root / "guide_doc",),
                 template_context_factory=prepare_generic_generation,
             ),
         ),
     )
     enabled = tuple(replace(workflow, name=workflow.name + "-fmagent",
-                            config_file=root / "workflows" / (workflow.name + "-fmagent.yaml"),
+                            config_file=workflow.config_file.with_name(workflow.config_file.stem + "_fmagent.yaml"),
                             template_context_factory=(prepare_generic_fmagent_generation if workflow.name.startswith("generic")
                                                       else prepare_fmagent_generation))
                     for workflow in plugin.workflows)

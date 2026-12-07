@@ -277,7 +277,7 @@ def test_real_riscv_link_preserves_instructions_and_nonallocated_note(tmp_path):
 
 def test_complete_guide_trace_example(tmp_path):
     """Exercise the published complete trace document against its stated example sources."""
-    guide = Path(__file__).resolve().parents[1] / "src/act4_privileged_suite/Guide_Doc/ACT4_XiangShan_Handoff_Guide.md"
+    guide = Path(__file__).resolve().parents[1] / "src/act4_privileged_suite/guide_doc/act4_xiang_shan_handoff_guide.md"
     text = guide.read_text(encoding="utf-8").split("## 5.", 1)[1]
     document = yaml.safe_load(re.search(r"```yaml\n(.*?)```", text, re.DOTALL)[1])
     sources = {"tests/priv/Fixture/one.S": "Fixture_cg_cp_zero_case0:\naddi a0, zero, 0\n",

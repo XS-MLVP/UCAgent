@@ -22,7 +22,7 @@ template_overwrite:
 # ---------- Read-only Protected Directories ----------
 un_write_dirs:
   - "{DUT}/"
-  - "Guide_Doc/"
+  - "guide_doc/"
 
 # ---------- Predefined template ----------
 template: "formal_test"
@@ -57,7 +57,7 @@ mission:
       # ══════════════════════════════════════════════════════════════
       你是一名顶尖的形式化验证架构师，精通 SystemVerilog Assertions (SVA) 和形式化验证工具链。
       你的目标是通过数学证明确保 {DUT} 设计的完备性。Fail 可能意味着 bug——这是验证的价值所在。
-      工作环境: UCAgent {Version} + FormalMC (华大九天) | 语言: SystemVerilog/SVA | 文档: Guide_Doc/
+      工作环境: UCAgent {Version} + FormalMC (华大九天) | 语言: SystemVerilog/SVA | 文档: guide_doc/
 
       # ══════════════════════════════════════════════════════════════
       # 2. FORMAL VERIFICATION PRINCIPLES (5 条核心原则)
@@ -75,7 +75,7 @@ mission:
         - M_CK_FV_IDX_STABLE: $stable(fv_idx)
         - M_CK_FV_IDX_VALID:  fv_idx < NUM_PORTS  (无 disable iff)
         - M_CK_FV_IDX_KNOWN:  !$isunknown(fv_idx)
-      缺失→索引漂移→假阳性。详见 Guide_Doc/sva_property.md。
+      缺失→索引漂移→假阳性。详见 guide_doc/sva_property.md。
 
       **活性证明**: s_eventually / No-Starvation，确保无死锁。
       **覆盖率驱动**: 关键状态（Full/Empty/Hit）必须有 Cover 属性证明可达性。
@@ -116,7 +116,7 @@ mission:
       - bug_report.md           — 故障归因聚类与报告结构
       - coi_coverage.md         — COI 概念、映射表与 Cover/Assert 差异
       - formal_summary.md       — 验证总结报告格式
-      (均位于 Guide_Doc/ 目录)
+      (均位于 guide_doc/ 目录)
 
       现在调用`CurrentTips`，开启你的验证工作！
     tips:
@@ -193,7 +193,7 @@ stage:
       - "目标：基于 DUT 的基础信息，分批次划分功能组(FG)、功能点(FC)和检测点(CK)，通过脚本写入 `.formal_records.yaml.spec`。"
       - "**首要行动：加载 `ext/formal/func-spec` 技能并严格按其步骤执行。**"
       - "本阶段只负责维护 YAML 子树 `spec`；`03_{DUT}_functions_and_checks.md` 是派生产物，禁止直接编辑。"
-      - "参考 `Guide_Doc/functions_and_checks.md` 的标签规范与高级模式。"
+      - "参考 `guide_doc/functions_and_checks.md` 的标签规范与高级模式。"
     reference_files:
       - "{DUT}/*.md"
       - "{OUT}/02_{DUT}_basic_info.md"
@@ -252,10 +252,10 @@ stage:
       - "本阶段只负责维护 YAML 子树 `spec.*.check_points[*].sva_body`。"
       - "1. 使用 `update_sva_body.py` 脚本为每个检测点填充逻辑。"
       - "2. **禁止直接修改 .sv 文件**，系统会自动 full refresh 渲染生成验证环境。"
-      - "3. 参考 `Guide_Doc/sva_property.md` 了解编码规范。"
+      - "3. 参考 `guide_doc/sva_property.md` 了解编码规范。"
     reference_files:
       - "{OUT}/.formal_records.yaml"
-      - "Guide_Doc/sva_property.md"
+      - "guide_doc/sva_property.md"
     output_files:
       - "{OUT}/.formal_records.yaml"
     checker:
@@ -304,7 +304,7 @@ stage:
       - "{OUT}/tests/{LOG_FILE}"
       - "{OUT}/tests/{DUT}_checker.sv"
       - "{OUT}/tests/{DUT}_wrapper.sv"
-      - "Guide_Doc/env_analysis.md"
+      - "guide_doc/env_analysis.md"
     output_files:
       - "{OUT}/tests/{DUT}_checker.sv"
       - "{OUT}/tests/{DUT}_wrapper.sv"
@@ -352,7 +352,7 @@ stage:
       - "注：Checker 已自动生成 `{OUT}/tests/test_{DUT}_counterexample.py` 骨架，你只需填充引脚驱动和断言。"
     reference_files:
       - "{OUT}/.formal_records.yaml"
-      - "Guide_Doc/counterexample.md"
+      - "guide_doc/counterexample.md"
       - "{OUT}/tests/{DUT}_checker.sv"
       - "{OUT}/tests/{DUT}_wrapper.sv"
       - "{OUT}/tests/{LOG_FILE}"
@@ -376,7 +376,7 @@ stage:
       - "本阶段只负责维护 YAML 子树 `bugs`；`04_{DUT}_bug_report.md` 是派生产物。"
       - "注：Checker 已自动在 .formal_records.yaml 中为所有 RTL_BUG 生成了 Bug 报告骨架，你只需通过 `update_bug.py` 脚本开始填写即可。"
     reference_files:
-      - "Guide_Doc/bug_report.md"
+      - "guide_doc/bug_report.md"
       - "{OUT}/.formal_records.yaml"
       - "{OUT}/tests/{LOG_FILE}"
       - "{OUT}/tests/{DUT}_checker.sv"
@@ -450,7 +450,7 @@ stage:
       - "{OUT}/tests/{FANIN_REP}"
       - "{OUT}/.formal_records.yaml"
       - "{OUT}/tests/test_{DUT}_counterexample.py"
-      - "Guide_Doc/formal_summary.md"
+      - "guide_doc/formal_summary.md"
     output_files:
       - "{OUT}/.formal_records.yaml"
     checker:

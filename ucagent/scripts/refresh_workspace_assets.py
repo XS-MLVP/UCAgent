@@ -30,7 +30,7 @@ def _relative_cache_path(value: str) -> Path:
         )
     if "guide" not in path.name.casefold() or path.parts[0] == ".ucagent":
         raise ValueError(
-            "guide-doc-cache must identify a Guide_Doc-style cache outside .ucagent"
+            "guide-doc-cache must identify a guide_doc-style cache outside .ucagent"
         )
     return path
 
@@ -47,7 +47,7 @@ def _validate_target(workspace: Path, target: Path) -> None:
 
 
 def refresh_workspace_assets(workspace_value: str, guide_doc_cache: str) -> list[str]:
-    """Delete only copied Skills and Guide_Doc caches under one workspace."""
+    """Delete only copied Skills and guide_doc caches under one workspace."""
 
     workspace = _workspace_path(workspace_value)
     guide_path = _relative_cache_path(guide_doc_cache)
@@ -77,12 +77,12 @@ def refresh_workspace_assets(workspace_value: str, guide_doc_cache: str) -> list
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Remove copied UCAgent Skill and Guide_Doc caches while preserving "
+            "Remove copied UCAgent Skill and guide_doc caches while preserving "
             "runtime state, checkpoints, receipts, tests, and verification artifacts."
         )
     )
     parser.add_argument("--workspace", required=True)
-    parser.add_argument("--guide-doc-cache", default="Guide_Doc")
+    parser.add_argument("--guide-doc-cache", default="guide_doc")
     return parser.parse_args()
 
 

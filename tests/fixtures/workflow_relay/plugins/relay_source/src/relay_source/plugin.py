@@ -11,6 +11,6 @@ def get_plugin():
     return Plugin(name="relay-source", version="1.0.0", description='Produce a validated payload preserving the requested integer and operation.', root=root,
         checkers=(RelaySourceChecker,), workflows=(PluginWorkflow(
             name="produce", config_file=root / "workflows/produce.yaml",
-            guide_doc_paths=(root / "Guide_Doc",), purpose='Produce a validated payload preserving the requested integer and operation.',
+            guide_doc_paths=(root / "guide_doc",), purpose='Produce a validated payload preserving the requested integer and operation.',
             inputs={"inputs/request.json": "Integer value and operation=increment"},
             outputs={"result_a/payload.json": "Validated payload"}),))

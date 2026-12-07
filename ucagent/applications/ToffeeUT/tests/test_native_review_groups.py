@@ -590,7 +590,7 @@ def test_mcp_schema_exposes_one_finite_directory_view(native_review):
 def test_guide_compact_example_matches_the_same_review_contract(native_review):
     """The complete guide example parses and closes only matching synthetic zero sets."""
     from toffee_ut.audit import read_spec
-    guide = Path(__file__).parents[1] / "src/toffee_ut/Guide_Doc/ut-coverage.md"
+    guide = Path(__file__).parents[1] / "src/toffee_ut/guide_doc/ut_coverage.md"
     example = read_spec(guide, "stage_evidence", "Queue")["reviews"]["line_coverage"]["uncovered"]
     native = native_review["native"]
     native.write_bytes(b"# SystemC::Coverage-3\n" + point_bytes("branch", 42, "alternative")

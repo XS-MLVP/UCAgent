@@ -814,7 +814,7 @@ def test_guide_examples_and_packaged_templates_are_canonical():
     from design_with_ppa.repo.models import Candidate, TaskContract, Workload
 
     root = Path(__file__).resolve().parents[1]
-    guide = root / "src/design_with_ppa/Guide_Doc/repo_module.md"
+    guide = root / "src/design_with_ppa/guide_doc/repo_module.md"
     content = guide.read_text()
     assert not markdown_heading_spacing_errors(content)
     mappings = [yaml.safe_load(body) for body in re.findall(r"```yaml\n(.*?)\n```", content, re.S)]

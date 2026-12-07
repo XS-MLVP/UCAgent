@@ -1,14 +1,14 @@
 
 # Mini Example
 
-The `examples/MiniWorkflow/` directory is a runnable two-stage workflow: the first stage analyzes the Calculator's README, and the second stage generates project documentation. It demonstrates the minimal combination of configuration, external tools, Guide_Doc, and custom Checkers.
+The `examples/MiniWorkflow/` directory is a runnable two-stage workflow: the first stage analyzes the Calculator's README, and the second stage generates project documentation. It demonstrates the minimal combination of configuration, external tools, guide_doc, and custom Checkers.
 
 ## 1. Directory and Inputs
 
 ```text
 examples/MiniWorkflow/
 ├── Calculator/README.md
-├── Guide_Doc/
+├── guide_doc/
 │   ├── project_analysis_guide.md
 │   └── documentation_template.md
 ├── mini.yaml
@@ -34,7 +34,7 @@ make run ARGS="--loop"
 ```bash
 PYTHONPATH=. ucagent ./output/ Calculator \
   --config ./mini.yaml \
-  --guid-doc-path ./Guide_Doc/ \
+  --guide-doc-path ./guide_doc/ \
   -s -hm --tui --loop
 ```
 
@@ -56,14 +56,14 @@ The example workflow does not require embedded tools by default; the current CLI
 
 Stage `analyze_project`:
 
-1. Reads `Calculator/README.md` and `Guide_Doc/project_analysis_guide.md`;
+1. Reads `Calculator/README.md` and `guide_doc/project_analysis_guide.md`;
 2. Generates `unit_test/Calculator_analysis.md` (relative to workspace);
 3. Uses `CountWords` to provide statistics;
 4. Accepts using a word count and Markdown format Checker.
 
 Stage `generate_documentation`:
 
-1. Reads the analysis document and `Guide_Doc/documentation_template.md`;
+1. Reads the analysis document and `guide_doc/documentation_template.md`;
 2. Generates `unit_test/Calculator_documentation.md` (relative to workspace);
 3. Uses `ExtractSections` to check sections;
 4. Accepts using word count, required sections, and Markdown format Checkers.

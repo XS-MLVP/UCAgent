@@ -157,7 +157,7 @@ return self.batch_task.do_complete(
 
 批次恢复使用工作流进度文件中所属阶段的 `meta_data.batches`。框架先恢复阶段元数据，再绑定 StageManager，最后初始化 Checker；独立调用 Checker 时也须遵循该顺序。重同步后确需显式保存时调用 `BatchTask.save_state()`，正常批次转换由 `do_complete()` 保存。两者均使用 StageManager 的统一写入入口，遵循自定义进度文件名，不另建批次文件。
 
-功能行映射还要求 `file_list` 是唯一文件集合，不把 `Guide_Doc` 当作映射目标；每个非空物理
+功能行映射还要求 `file_list` 是唯一文件集合，不把 `guide_doc` 当作映射目标；每个非空物理
 行都要有 FG/FC/CK 或有理由的 `IGNORE`，一个映射块最多 100 行。
 
 ## 人工检查和阶段门禁

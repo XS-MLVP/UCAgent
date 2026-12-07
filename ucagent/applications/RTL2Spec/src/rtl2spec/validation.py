@@ -38,7 +38,7 @@ def validate_quality_report(text: str) -> list[dict]:
     title = ARTIFACT_TEXT["quality_report"]["title"]
     top_level = [section for section in headings if section["level"] == 1]
     if len(top_level) != 1 or top_level[0]["title"] != title or headings[0] != top_level[0]:
-        errors.append({"rule": "QUALITY_REPORT_TITLE", "error": "quality report must start with its single canonical level-one title; follow Guide_Doc/document-quality-review-template.md"})
+        errors.append({"rule": "QUALITY_REPORT_TITLE", "error": "quality report must start with its single canonical level-one title; follow guide_doc/document_quality_review_template.md"})
     required = ARTIFACT_TEXT["quality_report"]["sections"]
     lines = text.splitlines()
     previous_line = -1
@@ -165,7 +165,7 @@ def validate(
                         {
                             "artifact": artifact,
                             **issue,
-                            "next_action": "Complete the canonical quality report sections using Guide_Doc/document-quality-review-template.md, then rerun Check.",
+                            "next_action": "Complete the canonical quality report sections using guide_doc/document_quality_review_template.md, then rerun Check.",
                         }
                         for issue in validate_quality_report(text)
                     )
@@ -376,7 +376,7 @@ def validate(
         if artifact == f"{output_dir}/semantic_review.json":
             issue["next_action"] = (
                 f"Run RTL2SpecCommand(action='{action_prefix}review', module='{module}', config='{config}') "
-                "to prepare the current baseline; repair the listed P-*/check using Guide_Doc/source-review-guide.md and the actual source, then rerun Check."
+                "to prepare the current baseline; repair the listed P-*/check using guide_doc/source_review_guide.md and the actual source, then rerun Check."
             )
         elif artifact == f"{output_dir}/validation.json":
             issue["next_action"] = (

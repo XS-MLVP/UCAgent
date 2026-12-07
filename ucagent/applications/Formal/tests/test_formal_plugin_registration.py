@@ -48,7 +48,7 @@ def test_formal_loads_and_declares_workflow():
         (PLUGIN_PATH / "src" / "formal" / "skills").resolve(),
     )
     assert workflow.guide_doc_paths == (
-        (PLUGIN_PATH / "src" / "formal" / "Guide_Doc").resolve(),
+        (PLUGIN_PATH / "src" / "formal" / "guide_doc").resolve(),
     )
     for path in (
         (workflow.config_file, workflow.template_dir)

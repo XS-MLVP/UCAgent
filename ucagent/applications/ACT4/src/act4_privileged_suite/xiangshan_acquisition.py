@@ -210,7 +210,7 @@ class XiangShanAcquisition:
         if result["status"] != "passed" or not info_path.is_file():
             raise ValueError(f"Gap generation did not finish; preserve {attempt / 'workflow.log'} and report this gap, not a successful source")
         info = json.loads(info_path.read_text(encoding="utf-8"))
-        workflow = yaml.safe_load((Path(__file__).parent / "workflows/privileged-suite-generation.yaml").read_text(encoding="utf-8"))
+        workflow = yaml.safe_load((Path(__file__).parent / "workflows/privileged_suite_generation.yaml").read_text(encoding="utf-8"))
         stages = [stage for _, stage in sorted(info.get("stages_info", {}).items(), key=lambda item: int(item[0]))]
         if (info.get("all_completed") is not True or info.get("DUT") != job["suite"]
                 or info.get("plugin_workflow") != "act4-privileged-suite:privileged-suite-generation"

@@ -30,7 +30,7 @@ def worker_action(index, tips, source):
     folder, filename, guide = ("result_b", "result", "sink") if sink else ("result_a", "payload", "source")
     input_path = "inputs/payload.json" if sink else "inputs/request.json"
     if index == 0:
-        return "ReadTextFile", {"path": f"Guide_Doc/{guide}.md"}
+        return "ReadTextFile", {"path": f"guide_doc/{guide}.md"}
     if index == 1:
         return "ReadTextFile", {"path": input_path, "include_line_numbers": False}
     if index == 2:

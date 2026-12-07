@@ -13,7 +13,7 @@ UCAgent is a Python 3.11+ AI agent for hardware verification. It combines:
 - stages and stage lifecycle management;
 - deterministic checkers that gate stage completion;
 - local and MCP-exposed tools;
-- runtime Guide_Doc files, output templates, and optional skills;
+- runtime guide_doc files, output templates, and optional skills;
 - UnityChip/toffee tests, coverage, Bug analysis, and waveform evidence.
 
 The main engineering objective is not merely to make an LLM produce output. The
@@ -41,7 +41,7 @@ and fabricated evidence from being accepted.
   through `Plugin.launch_hooks`.
   Runtime command registration belongs to `runtime/control/commands.py`.
 - `ucagent/core/locales/zh.yaml`: generic Chinese framework prompts, hooks and
-  default workflow selector. There are no framework Guide_Doc/template/Skill
+  default workflow selector. There are no framework guide_doc/template/Skill
   directories beneath locales; each selected workflow supplies its resources.
 - `ucagent/launcher/`: launch entry, workspace/logging preparation, execution
   plan and runtime assembly. `workspace.py` owns archive/temporary workspace
@@ -64,7 +64,7 @@ and fabricated evidence from being accepted.
 - `ucagent/applications/`: independent workflow applications. Use the application ID
   as the CLI prefix, `--workflow` to select a workflow, and `--list-apps` to discover
   application IDs. Each application registers through the plugin protocol and keeps
-  its code, workflows, Guide_Doc, templates, skills, dependencies and tests together.
+  its code, workflows, guide_doc, templates, skills, dependencies and tests together.
   UnitTest owns verification-domain helpers imported as `unit_test.*` and
   the dynamic Bug contract. Other plugins declare sibling import roots when
   they use those helpers. Plugins copy optional skills to
@@ -80,7 +80,7 @@ and fabricated evidence from being accepted.
 - `tests/`: framework and focused regression tests. Plugin tests stay under
   `ucagent/applications/<Plugin>/tests/`.
 - `docs/content/`: MkDocs developer/user documentation, distinct from runtime
-  Guide_Doc. `examples/` contains DUT inputs and some generated outputs; generated
+  guide_doc. `examples/` contains DUT inputs and some generated outputs; generated
   example artifacts are not canonical source.
 
 ## Working Tree Discipline
@@ -322,7 +322,7 @@ For functional line mapping specifically:
 
 - `file_list` is the authoritative file set; do not infer or duplicate a parent
   stage's references at runtime.
-- Do not pass `Guide_Doc` files into the line-map checker.
+- Do not pass `guide_doc` files into the line-map checker.
 - Cover every nonblank physical source line with an FG/FC/CK mapping or a
   reasoned `IGNORE` mapping.
 - Use file/line blocks no larger than 100 physical lines and validate progress
@@ -357,7 +357,7 @@ These layers form one behavioral contract and often must change together:
 
 1. UnitTest task/system prompts in `ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml`
    and the stages it references in `base.yaml`
-2. `ucagent/applications/UnitTest/src/unit_test/Guide_Doc/*` runtime user guidance
+2. `ucagent/applications/UnitTest/src/unit_test/guide_doc/*` runtime user guidance
 3. `ucagent/applications/UnitTest/src/unit_test/templates/unit_test/*`
    generated-file skeletons
 4. `ucagent/applications/UnitTest/src/unit_test/skills/*/SKILL.md` and skill scripts
@@ -371,7 +371,7 @@ Do not change only one layer when a format or mandatory behavior changes.
 
 LLM-facing content includes system/stage/task prompts, rendered stage
 descriptions, checker diagnostics, tool descriptions and argument fields, tool
-results, runtime `Guide_Doc`, templates, and skill instructions.
+results, runtime `guide_doc`, templates, and skill instructions.
 
 - Write from the perspective of the agent executing the current stage. State the
   objective, usable inputs and actions, required artifacts/formats/evidence,
@@ -427,7 +427,7 @@ goal unless the current task explicitly requests a bounded migration.
   fail with the current expected format and corrective action; it must not be
   silently accepted, guessed, translated, or normalized.
 - Synchronize every affected contract layer: resolved configuration, runtime
-  code, prompts, `Guide_Doc`, templates, skills and scripts, contract files,
+  code, prompts, `guide_doc`, templates, skills and scripts, contract files,
   tests, fixtures, and maintained examples. Delete stale fixtures and examples
   that exist only for the superseded contract.
 - Tests must construct and assert the current canonical contract. If a test
@@ -470,7 +470,7 @@ goal unless the current task explicitly requests a bounded migration.
   three ordered sections, with empty closed `DYNAMIC-BUGS`, `ROOT-CAUSES`, and
   `WAVEFORM-EVIDENCE` bodies. Do not put explanatory prose, TC/BG placeholders,
   ROOT entities, or waveform records inside those empty containers.
-- Every normative `Guide_Doc` file must include a complete canonical reference
+- Every normative `guide_doc` file must include a complete canonical reference
   example for its primary artifact contract. The example must show the entire
   finished artifact from its title through its closing section, including exact
   section order, heading levels, tag nesting, fences, required fields, and
@@ -482,9 +482,9 @@ goal unless the current task explicitly requests a bounded migration.
   left to invent alternate titles or layouts.
 - Keep examples syntactically valid, visually readable in Markdown, and exactly
   consistent with checker expectations.
-- In LLM-facing content, qualify every Guide_Doc section reference with its
+- In LLM-facing content, qualify every guide_doc section reference with its
   runtime-relative file path, for example
-  `Guide_Doc/dut_bug_analysis.md section 5.1`. Never use a bare reference such
+  `guide_doc/dut_bug_analysis.md section 5.1`. Never use a bare reference such
   as `Guide section 5.1` or `section 5.1` when directing the LLM to a document.
 
 ### Optional Skill Contract
@@ -663,7 +663,7 @@ Preserve these established semantics unless the task explicitly changes them:
   load them from the matching `ucagent/core/locales/` resource instead of
   duplicating them in Python.
 - Keep generic checker and tool diagnostics language-neutral. Refer to stable
-  field keys, machine tags, and exact Guide_Doc paths; do not embed or echo a
+  field keys, machine tags, and exact guide_doc paths; do not embed or echo a
   locale's full display-title list into generic runtime messages.
 - Prefer standard parsers and structured data over ad hoc string replacement.
 - Preserve public constructor arguments and defaults unless compatibility is
@@ -725,7 +725,7 @@ Testing caveats:
 Before handing off a change:
 
 - confirm behavior against the actual surrounding implementation, not only docs;
-- synchronize prompts, Guide_Doc, templates, skills, checkers, and tests where
+- synchronize prompts, guide_doc, templates, skills, checkers, and tests where
   the contract crosses those layers;
 - verify config values come from resolved cfg at runtime;
 - run focused tests and proportionate regression tests;

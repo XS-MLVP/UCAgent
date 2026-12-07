@@ -7,11 +7,11 @@
 
 ## 资源和注册
 
-- `plugin.py` 声明三个工作流、10 类 checker、依赖和 Guide_Doc。
-- `workflows/privileged-suite-generation.yaml` 保留 ITGen 七个资产阶段及其验收规则，
+- `plugin.py` 声明三个工作流、10 类 checker、依赖和 guide_doc。
+- `workflows/privileged_suite_generation.yaml` 保留 ITGen 七个资产阶段及其验收规则，
   使用插件 registry 的 checker 短名。
 - `checkers/` 包含资产一致性、CTP/manual 来源、审查、switch、manifest 和最终报告校验。
-- `Guide_Doc/` 包含运行指南、checker 说明和阶段填写模板，仅在选择本工作流后复制。
+- `guide_doc/` 包含运行指南、checker 说明和阶段填写模板，仅在选择本工作流后复制。
 - 各阶段 `reference_files` 列出当前模板及所用 gate 的说明，保留原有 ACT4 原生输入。
 - `tests/` 保留 ITGen 的 ACT4 checker 回归，并增加插件描述、阶段生命周期及配置测试。
 
@@ -27,7 +27,7 @@ UCAgent 版本范围使用 `>=2.0.0,<3.0.0`；升级上限前先验证对应核�
 
 `xiangshan-v3-handoff` 只追加注册，生成与 review 的配置和工具启用条件不变。
 `ACT4XiangShanChecker` 管理范围选择、输入、目标、构建、交付五个阶段，另有环境准备，完整运行契约见
-`Guide_Doc/ACT4_XiangShan_Handoff_Guide.md`。输入可为无 Git 的本地目录；匹配 ACT 框架、
+`guide_doc/act4_xiang_shan_handoff_guide.md`。输入可为无 Git 的本地目录；匹配 ACT 框架、
 用户输入资产与 checkout 在输出目录之外；缺省输入缺失时，`xiangshan_acquisition.py` 将公开仓库
 下载到自身 `repositories/`，不修改用户 checkout。write_dirs 只开放输出，不对输入执行 chmod。
 scope 用真实上游搜索清单和香山引文约束优先复用；补全在独立 clone 中调用现有生成工作流，
@@ -61,12 +61,12 @@ objcopy/objdump 从同一最终 ELF 导出产物，校验裸二进制范围并�
 未成功的新构建阻止 --local 运行旧产物，构建后输入漂移也需重建；原证据不自动继承。
 环境工具按可移植配方在 local/tools 安装或复用，操作日志只在接收方执行后产生。
 
-`workflows/extension-review.yaml` 提供独立 ISA 计划、审查、修复三个阶段，`ACT4ReviewChecker` 管理
+`workflows/extension_review.yaml` 提供独立 ISA 计划、审查、修复三个阶段，`ACT4ReviewChecker` 管理
 冻结基线、审查契约、真实命令证据、声明的修复范围、候选差异与最终补丁；复用
 `ACT4AssetChecker` 和现有 SV/assembly 分析，不使用仅允许新 suite 的 manifest 门禁。
 初审允许资产检查或 CI 失败，门禁要求报告完整、真实并保留限制。修复在候选副本进行；
 输入目录通过文件工具写入白名单保护，并在每次 Check 检查内容、模式；Git 输入还核对 HEAD 及子模块。
-工作流只将 Guide_Doc 配置为 `un_write_dirs`，避免核心初始化的 chmod 改动输入模式；
+工作流只将 guide_doc 配置为 `un_write_dirs`，避免核心初始化的 chmod 改动输入模式；
 `write_dirs` 只允许输出目录。外部 shell/MCP 仍须遵守只读输入约定，边界不是 OS 沙箱。
 
 `review_plan` 先用用户范围及 ISA 原文建立 isa-plan.yaml，冻结来源及选区后逐块设计激励、观察和
@@ -110,7 +110,7 @@ review_audit 在独立 ISA 计划验收及 scope 校验后支持
 单独的 execution-preparation.json 和 prepare-before-* 日志不进入正式证据，也不推进审查批次。
 此操作不能与 Complete 或其他执行参数组合；真实取证仍重探环境并检查产物与测试结果。
 预检额外增加一次隔离与探测，收益是提前发现启动错误，不保证成功路径或完整工作流加速。
-具体调用、报告字段及恢复动作见 `Guide_Doc/ACT4_Extension_Review_Guide.md`。
+具体调用、报告字段及恢复动作见 `guide_doc/act4_extension_review_guide.md`。
 
 review 在保留现有资产检查的基础上启用完整声明资产的格式解析、generator 独立性及现有
 cross default-bin/bitwalk 结构检查，
@@ -145,7 +145,7 @@ Agent 从这些区块提取 obligations，建立目标、覆盖点与实现的
 复用仅引用已验收的审查快照：源输入、配置、验证结果/产物、任务定义和引文全部不变才生成
 reuse-final.json；finding/change/义务最终状态仍重新判断，未知依赖变化保守全量失效。
 复用记录仍进入同一 UnityChipBatchTask 并重新校验身份，不维护第二套进度或把 unverified 升为 passed。
-完整运行契约及示例集中在 `Guide_Doc/ACT4_Extension_Review_Guide.md`。
+完整运行契约及示例集中在 `guide_doc/act4_extension_review_guide.md`。
 
 final.md 先呈现摘要、按问题性质和处置状态统计的结果、调查与未修复原因、用户请求，随后
 列出验证限制；前后原生命令表及日志放在可展开详情中，完整结构化证据链接到 YAML/JSON。
@@ -211,7 +211,7 @@ PYTHONPATH=ucagent/applications/ACT4/src python3 -m pytest -q ucagent/applicatio
 
 `make test` 使用临时工作区和合成资产，检查成功与失败边界，不联网生成真实 suite。
 阶段启动测试使用 UCAgent blank backend，验证 Skill 开启/关闭时均能装配完整工作流，
-并验证 manual 路径覆盖、Guide_Doc 复制与目录策略。
+并验证 manual 路径覆盖、guide_doc 复制与目录策略。
 路径测试覆盖输出越界、符号链接越界、输出与 ACT4 重叠及外部只读 manual；manifest
 测试覆盖已有 suite generator、重复基线路径与缺失/错误的对象身份字段；最终报告
 测试区分 YAML 布尔值与数值，避免 `1`/`0` 冒充 readiness。
@@ -242,5 +242,5 @@ review 专属回归覆盖失败/超时诊断保留、截断和省略标记、诊
 
 `setup.py` 构建时临时带入根目录 LICENSE/NOTICE，构建结束后清理副本；
 sdist 带入它们以支持脱离仓库重建 wheel。发布前检查 wheel 的 entry point、所有
-checker 模块、workflow、Guide_Doc 和 `.dist-info/licenses/`，并在仓库外测试安装态加载。
+checker 模块、workflow、guide_doc 和 `.dist-info/licenses/`，并在仓库外测试安装态加载。
 无需为本插件增加核心依赖或仓库根目录 CI。

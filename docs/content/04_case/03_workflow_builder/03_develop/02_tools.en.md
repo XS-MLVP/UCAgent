@@ -15,7 +15,7 @@ Tasks suitable for completion in this subsystem include: adding generic tool tem
 - `tools/workflow_tool_generator/templates.py`: built-in tools and generic source code renderer.
 - `tools/workflow_tool_generator/uc_tools.py`: parameter model and UCTool for calls to the Mother Agent.
 - Root `config.yaml`: which mother stage calls the generator and which specs are passed.
-- `Guide_Doc/stages/`: instructs the Mother Agent on how to prepare specs and perform batch generation.
+- `guide_doc/stages/`: instructs the Mother Agent on how to prepare specs and perform batch generation.
 - `regression/`: tool descriptions, delivery contracts, and stability verification.
 
 DOCX tool cases mentioned later should be understood as "how to verify that a Mother Generator extension can support a business," not a requirement for developers to write DOCX logic into the WorkflowToolGenerator.

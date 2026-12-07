@@ -36,7 +36,7 @@ class WorkflowInstanceFactory:
         prepared = resolve_task_configuration(run["workspace"], self.dut_name, config_file=config,
                     cfg_override=overrides, plugins=[entry.owner], plugin_workflow=entry.ref)
         output = Path(prepared.output)
-        if not output.parts or output.is_absolute() or ".." in output.parts or output.parts[0] in {"inputs", ".ucagent", "Guide_Doc"}:
+        if not output.parts or output.is_absolute() or ".." in output.parts or output.parts[0] in {"inputs", ".ucagent", "guide_doc"}:
             raise ValueError("Successor output must be an independent workspace-relative business directory")
         for name in prepared.cfg.get_value("write_dirs", []):
             if Path(name).is_absolute() or ".." in Path(name).parts:

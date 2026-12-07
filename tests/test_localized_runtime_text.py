@@ -117,7 +117,7 @@ def test_bug_analysis_titles_come_from_zh_locale_contract():
         / "dynamic_bug_entry.md"
     ).read_text(encoding="utf-8")
     guide = (
-        UNITTEST_PLUGIN_ASSETS / "Guide_Doc" / "dut_bug_analysis.md"
+        UNITTEST_PLUGIN_ASSETS / "guide_doc" / "dut_bug_analysis.md"
     ).read_text(encoding="utf-8")
     for title in payload["analysis_section_titles"].values():
         assert asset.count(title) == 1
@@ -293,10 +293,10 @@ def test_runtime_markdown_headings_are_surrounded_by_blank_lines():
         CHINESE_LANGUAGE_ROOT / "doc",
         CHINESE_LANGUAGE_ROOT / "template",
         CHINESE_LANGUAGE_ROOT / "skills",
-        UNITTEST_PLUGIN_ASSETS / "Guide_Doc",
+        UNITTEST_PLUGIN_ASSETS / "guide_doc",
         UNITTEST_PLUGIN_ASSETS / "templates",
         UNITTEST_PLUGIN_ASSETS / "skills",
-        FORMAL_PLUGIN_ASSETS / "Guide_Doc",
+        FORMAL_PLUGIN_ASSETS / "guide_doc",
         FORMAL_PLUGIN_ASSETS / "templates",
         FORMAL_PLUGIN_ASSETS / "skills",
     )
@@ -314,7 +314,7 @@ def test_runtime_markdown_headings_are_surrounded_by_blank_lines():
         companions = (
             BUG_HEADING_COMPANIONS
             if (
-                path == UNITTEST_PLUGIN_ASSETS / "Guide_Doc" / "dut_bug_analysis.md"
+                path == UNITTEST_PLUGIN_ASSETS / "guide_doc" / "dut_bug_analysis.md"
                 or path.is_relative_to(
                     UNITTEST_PLUGIN_ASSETS
                     / "skills"

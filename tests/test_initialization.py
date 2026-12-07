@@ -202,7 +202,7 @@ def test_grouped_help_covers_public_options_and_hides_internal_transport():
             "Execution and models": {"agent_mode", "max_subagents", "backend", "loop", "loop_msg", "interaction_mode", "icmd", "exit_on_completion", "seed", "sys_tips"},
         "Interface and display": {"human", "tui", "stream_output", "web_console", "web_terminal"},
         "Stages and history": {"force_stage_index", "skip", "unskip", "ref", "no_history"},
-        "Documents, templates and file protection": {"template_dir", "template_overwrite", "template_cfg_override", "guid_doc_path", "gen_instruct_file", "no_write"},
+        "Documents, templates and file protection": {"template_dir", "template_overwrite", "template_cfg_override", "guide_doc_path", "gen_instruct_file", "no_write"},
         "Tools and skills": {"ex_tools", "no_embed_tools", "use_skill", "extra_skill_path", "use_todo_tools", "force_todo", "enable_context_manage_tools", "append_py_path"},
         "MCP and HTTP services": {"mcp_server", "mcp_server_no_file_tools", "mcp_server_host", "mcp_server_port", "export_cmd_api"},
         "Master management and connections": {"as_master", "as_master_key", "as_master_password", "as_master_persist", "master", "client_id"},
@@ -375,7 +375,7 @@ def test_resource_failure_restores_exact_original_document_modes(tmp_path):
     import stat
     from ucagent.core.agent.configuration import resolve_task_configuration
     from ucagent.core.workspace.assets import prepare_resources
-    docs = tmp_path / "Guide_Doc"
+    docs = tmp_path / "guide_doc"
     docs.mkdir()
     document = docs / "existing.md"
     document.write_text("existing task document")
@@ -614,7 +614,7 @@ def test_optional_model_capabilities_keep_their_own_dependency_gate(tmp_path, ca
             raise RuntimeError("review dependency unavailable")
         return None
 
-    target = "ucagent.core.agent.construction.SemanticSearchInGuidDoc" if capability == "embedding" else "ucagent.core.stage.vmanager.get_llm_check_instance"
+    target = "ucagent.core.agent.construction.SemanticSearchInGuideDoc" if capability == "embedding" else "ucagent.core.stage.vmanager.get_llm_check_instance"
     failure = RuntimeError("embedding dependency unavailable") if capability == "embedding" else review_gate
     with mock.patch(target, side_effect=failure), \
          mock.patch("ucagent.core.backends.langchain.agent.get_chat_model") as main_model:

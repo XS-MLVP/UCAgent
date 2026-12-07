@@ -268,7 +268,7 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                     if not coverage["sampling"]:
                         raise ValueError("Connect the DUT observation path to coverage sampling. Use a monitor snapshot or "
                                          "bind the coverage group and register it with Execution(coverage=...). "
-                                         "See Guide_Doc/ut-coverage.md.")
+                                         "See guide_doc/ut_coverage.md.")
             elif phase in {"templates", "case_batch", "refine_tests"}:
                 result = audit_project(workspace, dut, project, "environment" if phase == "templates" else "tests")
                 if not result["ok"]:
@@ -394,7 +394,7 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                                     "error": "Current failing tests have no valid case reports.",
                                     "artifact": f"{project}/docs/bugs/open",
                                     "observed": {"run": data["run"], "count": len(nodes), "nodeids": nodes[:12]},
-                                    "next_action": "Use Guide_Doc/ut-results.md to publish or refresh a case for each failing test in the current run, then Check again."}
+                                    "next_action": "Use guide_doc/ut_results.md to publish or refresh a case for each failing test in the current run, then Check again."}
                         if (not data["full_selection"]
                                 or data["missing_scenarios"] or data["unregistered_cases"] or data["problems"]):
                             raise ValueError("Review a full current DUT run, its registered native cases, every scenario and all classified failures")
@@ -415,4 +415,4 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                 **acceptance}
     except (ValueError, KeyError, TypeError, OSError, SyntaxError, yaml.YAMLError) as error:
         return {"ok": False, "error_code": "UT_STAGE_EVIDENCE_MISSING", "phase": phase,
-                "error": str(error)[:2000], "next_action": "Repair the named stage artifact using Guide_Doc/ut-stages.md, then call Check again."}
+                "error": str(error)[:2000], "next_action": "Repair the named stage artifact using guide_doc/ut_stages.md, then call Check again."}

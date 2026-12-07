@@ -16,7 +16,7 @@ ToffeeUT uses RTL and independent requirement documents, then simulates through 
 ```text
 output/                     # workspace passed at startup
 ├── Adder/                  # DUT source code and requirements
-├── Guide_Doc/              # Runtime guidance documents
+├── guide_doc/              # Runtime guidance documents
 ├── ut_project/             # Current verification project
 │   ├── docs/               # Specifications, reviews, and delivery reports
 │   ├── dut/                # Generated native DUT package

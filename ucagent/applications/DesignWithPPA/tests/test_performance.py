@@ -236,10 +236,10 @@ def test_performance_guide_captures_waveform_before_stimulus() -> None:
     """A performance TC must capture real RTL activity before writing its sidecar."""
 
     backend_guide = (
-        PLUGIN_SOURCE / "design_with_ppa" / "Guide_Doc" / "rtl_backend.md"
+        PLUGIN_SOURCE / "design_with_ppa" / "guide_doc" / "rtl_backend.md"
     ).read_text(encoding="utf-8")
     performance_guide = (
-        PLUGIN_SOURCE / "design_with_ppa" / "Guide_Doc" / "performance_measurement.md"
+        PLUGIN_SOURCE / "design_with_ppa" / "guide_doc" / "performance_measurement.md"
     ).read_text(encoding="utf-8")
 
     assert "self._dut.SetWaveform(str(self.waveform_path))" in backend_guide
@@ -254,7 +254,7 @@ def test_performance_guide_captures_waveform_before_stimulus() -> None:
         "write_performance_result("
     )
     workflow_path = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     workflow = workflow_path.read_text(encoding="utf-8")
     assert "禁止手写、拼接或从 Python shadow/reference trace 合成" in workflow

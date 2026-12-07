@@ -12,8 +12,8 @@ metadata:
 # 验证完备性：设计什么、怎么做到、何时算完成
 
 这里只导航，不再把独立方法压成一个摘要或完整性问卷。阶段是导航，复核发现问题时可以
-回到设计/执行补齐；当前合同格式与无 Skill 路径见 `Guide_Doc/ut-contracts.md` 和
-`Guide_Doc/ut-methods.md`。
+回到设计/执行补齐；当前合同格式与无 Skill 路径见 `guide_doc/ut_contracts.md` 和
+`guide_doc/ut_methods.md`。
 
 ## 按问题选方法
 

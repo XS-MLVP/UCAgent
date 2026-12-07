@@ -10,7 +10,7 @@
 ```text
 output/toffee_Adder/
 ├── Adder/                   # RTL 和独立需求文档
-├── Guide_Doc/               # 运行时指导文档
+├── guide_doc/               # 运行时指导文档
 ├── ut_project/
 │   ├── docs/                # 规格、问题与交付报告
 │   ├── dut/Adder/           # 构建后的原生 DUT 包
@@ -21,7 +21,7 @@ output/toffee_Adder/
 
 ## 主要产物
 
-- `Guide_Doc/`：运行时参考文档和格式示例。它指导 Agent 编写产物，不是测试结果，也不应作为验证证据。
+- `guide_doc/`：运行时参考文档和格式示例。它指导 Agent 编写产物，不是测试结果，也不应作为验证证据。
 - `ut_project/docs/spec/`：设计依据、验证范围、场景与检查点。
 - `ut_project/results/`：构建日志、真实测试运行与签名回执。每轮测试的 `cases.json` 记录逐例结果；覆盖文件和波形以回执实际登记为准。
 - `ut_project/docs/README.md` 与 `ut_project/docs/delivery-summary.json`：交付阶段生成的总览和机器可读摘要。

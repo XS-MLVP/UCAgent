@@ -13,7 +13,7 @@ Tasks that do not belong to artifact secondary development include: modifying th
 
 ## Parent Workflow Modification Entry Points
 
-If errors in the artifacts recur across multiple unrelated businesses, or if the root cause lies in the Workflow Builder's generic templates, schemas, path rules, generation state, evaluation control, or stage guidance, you should modify the Parent Root. The corresponding entry points are `tools/workflow_builder/core.py`, `tools/workflow_tool_generator/core.py`, `tools/workflow_checker_generator/core.py`, `tools/workflow_config_generator/core.py`, `tools/workflow_guidedoc_generator/core.py`, `tools/workflow_evaluation_control/`, and `Guide_Doc/`.
+If errors in the artifacts recur across multiple unrelated businesses, or if the root cause lies in the Workflow Builder's generic templates, schemas, path rules, generation state, evaluation control, or stage guidance, you should modify the Parent Root. The corresponding entry points are `tools/workflow_builder/core.py`, `tools/workflow_tool_generator/core.py`, `tools/workflow_checker_generator/core.py`, `tools/workflow_config_generator/core.py`, `tools/workflow_guidedoc_generator/core.py`, `tools/workflow_evaluation_control/`, and `guide_doc/`.
 
 If changes belong only to a business's algorithms, fields, knowledge, style, website visual rules, audio processing strategies, or dedicated external tools, they should remain in the Artifact Root. To enable reuse of similar businesses in the future, prioritize expressing generic capabilities as templates/specs that the parent workflow spec can accept, only moving the implementation up to the parent template once the protocols and algorithms of multiple businesses are stable.
 
@@ -28,7 +28,7 @@ Different businesses can add directories, but standard artifacts typically inclu
 | `tools/` | Business Tools, parameter models, shared runtime libraries, and MCP adapters | Tool spec, config `ex_tools`, fixtures/tests, requirements, GuideDoc, and `docs/04开发者文档-tools.md`. |
 | Checker source directory | Business invariants, output integrity, and stage acceptance | Checker spec, config `checkers`, args, fixtures/tests, GuideDoc, and `docs/05开发者文档-checkers.md`. |
 | `.workflow/` | Generator spec, fixtures, generation state, and deterministic test support; belongs to maintainable metadata | Sync central spec and state strategy when modifying real source code to avoid generator overwriting or skipping next run. |
-| `Guide_Doc/` | Sub-agent stage operation guidance, business constraints, and failure recovery | Config guide_docs, real Tool/Checker signatures, input/output and business knowledge indexing. |
+| `guide_doc/` | Sub-agent stage operation guidance, business constraints, and failure recovery | Config guide_docs, real Tool/Checker signatures, input/output and business knowledge indexing. |
 | `docs/` | Documentation for human users and subsequent developers | README directory, quick start, input/output, stage checks, and real source code analysis for Tools/Checkers. |
 | `knowledge_base/` or business knowledge directory | General business knowledge delivered by the workflow, readable by Agent via index | Index, source/license, version, GuideDoc read strategy, and related Checkers; do not inject the full database into every stage. |
 | `Makefile`, `setup.py`, `ucagent_setup.sh`, `requirements.txt` | Runtime entry, cross-system configuration, controlled environment updates, and dependency installation | Environment schema, variable precedence, Make help/check/test/migration, non-Python installation notes, and eval_env. |
@@ -127,7 +127,7 @@ Product-level regression must include: full Python source compilation; YAML/JSON
 
 Secondary development on a generated workflow is considered complete only when all the following conditions are met simultaneously: user requirements have stable ids and tracking mappings; spec/source code/config/GuideDoc/docs are consistent; Tools are truly callable and passable via UCAgent; Checker positive/negative evidence is valid; `make check` returns 0 for formal products; old versions are recoverable; evaluations have no unresolved blocking issues; migration to new directories does not depend on original absolute paths.
 
-If a modification fixes a generic parent mechanism defect, also add deterministic regression in the Workflow Builder parent root, update corresponding `Guide_Doc/`, and update this group's developer docs. Only then will the fix automatically take effect in the next unrelated business, rather than existing only in the current historical workspace.
+If a modification fixes a generic parent mechanism defect, also add deterministic regression in the Workflow Builder parent root, update corresponding `guide_doc/`, and update this group's developer docs. Only then will the fix automatically take effect in the next unrelated business, rather than existing only in the current historical workspace.
 
 ## Continue Reading
 

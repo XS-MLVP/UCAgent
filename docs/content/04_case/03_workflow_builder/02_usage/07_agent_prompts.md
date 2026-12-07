@@ -89,7 +89,7 @@ CHECK_INTERVAL=120
 
 1. 只读理解 UCAgent 关键源码，重点是 CLI、配置、stage、Checker、RoleInfo、文件权限、
    history、MCP 和 TUI。
-2. 只读理解子工作流 README、docs、Guide_Doc、配置、workflow_spec、Makefile、环境
+2. 只读理解子工作流 README、docs、guide_doc、配置、workflow_spec、Makefile、环境
    文件和用户输入合同。
 3. 根据中心合同建立阶段、工具、Checker、输入输出和最终交付链。
 4. 只对当前问题涉及的工具/Checker 源码、spec 和 fixture 做第二轮深读。
@@ -276,7 +276,7 @@ change_history、用户明确要求保留的日志或仍在运行进程使用的
 
 | 文件 | 需要理解的内容 |
 |---|---|
-| `UCAGENT_ROOT/ucagent/interfaces/cli/arguments.py` | CLI 参数，特别是 loop、TUI、MCP、history、config、output、guid-doc-path |
+| `UCAGENT_ROOT/ucagent/interfaces/cli/arguments.py` | CLI 参数，特别是 loop、TUI、MCP、history、config、output、guide-doc-path |
 | `UCAGENT_ROOT/ucagent/core/agent/execution.py` | 配置初始化、模板覆盖、工具注册、权限设置和 Verify Agent 生命周期 |
 | `UCAGENT_ROOT/ucagent/core/stage/vstage.py` | stage 创建、参考文件读取跟踪、输出文件检查、Checker 调用和 Complete 条件 |
 | `UCAGENT_ROOT/ucagent/core/stage/vmanager.py` | stage 切换、工具命令、Complete、历史同步和失败处理 |
@@ -305,7 +305,7 @@ change_history、用户明确要求保留的日志或仍在运行进程使用的
 
 依次阅读：
 1. ucagent/interfaces/cli/arguments.py 中 --loop、--loop-msg、--tui、--no-history、--mcp-server、
-   --mcp-server-port、--config、--output、--guid-doc-path 的定义和传递位置。
+   --mcp-server-port、--config、--output、--guide-doc-path 的定义和传递位置。
 2. ucagent/core/agent/execution.py 中 Config 加载、template_overwrite、RoleInfo 注册、
    write_dirs/un_write_dirs 和 stage manager 构建。
 3. ucagent/core/stage/vstage.py 中 reference_files 初始化、ReadTextFile 回调、output_files
@@ -354,7 +354,7 @@ CHILD_WORKFLOW/docs/02输入输出.md
 CHILD_WORKFLOW/docs/03步骤及检查.md
 CHILD_WORKFLOW/docs/04开发者文档-tools.md
 CHILD_WORKFLOW/docs/05开发者文档-checkers.md
-CHILD_WORKFLOW/Guide_Doc/
+CHILD_WORKFLOW/guide_doc/
 CHILD_WORKFLOW/config.yaml
 CHILD_WORKFLOW/config/inc.yaml
 CHILD_WORKFLOW/.workflow/workflow_spec.yaml
@@ -394,7 +394,7 @@ config.yaml 或 config/inc.yaml 中的工具调用阶段
 .workflow/workflow_spec.yaml 中的工具合同
 .workflow/tool_tests/ 中的正例、反例和 fixture
 docs/04开发者文档-tools.md
-相关 Guide_Doc
+相关 guide_doc
 ```
 
 #### Checker 问题
@@ -435,7 +435,7 @@ Makefile 中传入的 workspace、TARGET、OUT 和 config
 ```text
 现在只建立对子工作流的认识，不修改。
 
-读取 README、docs、Guide_Doc、config.yaml、config/inc.yaml、
+读取 README、docs、guide_doc、config.yaml、config/inc.yaml、
 .workflow/workflow_spec.yaml、Makefile 和环境文件。根据这些文件绘制：
 
 1. 用户输入合同：用户必须提供哪些文件，哪些内容由工作流自动生成。
@@ -467,7 +467,7 @@ tmux 监督策略让 **子工作流内部 Agent** 使用 loop 自动执行。外
 - `CHILD_WORKFLOW/tools/`
 - `CHILD_WORKFLOW/checkers/`
 - `.workflow/tool_specs/`、`.workflow/checker_specs/`、`workflow_spec.yaml`
-- `Guide_Doc/`、`docs/`
+- `guide_doc/`、`docs/`
 - `Makefile`、`setup.py`、`ucagent_setup.sh`、`requirements.txt`
 
 监督模式下不得：
@@ -665,7 +665,7 @@ make run_tui TARGET=<TARGET>
 - 根因文件和框架依据。
 - 子工作流正式源码或配置修改。
 - 对应正例与反例。
-- 必要的 Guide_Doc 和 docs 开发者文档更新。
+- 必要的 guide_doc 和 docs 开发者文档更新。
 - make check 返回 0。
 - 受影响专项测试返回 0。
 

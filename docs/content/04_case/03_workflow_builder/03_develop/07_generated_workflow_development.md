@@ -13,7 +13,7 @@
 
 ## 母工作流修改入口
 
-产物中的错误如果在多个无关业务中重复出现，或者根因是 Workflow Builder 的通用模板、schema、路径规则、生成状态、评估控制或阶段指导，就应回到母根修改。对应入口为 `tools/workflow_builder/core.py`、`tools/workflow_tool_generator/core.py`、`tools/workflow_checker_generator/core.py`、`tools/workflow_config_generator/core.py`、`tools/workflow_guidedoc_generator/core.py`、`tools/workflow_evaluation_control/` 与 `Guide_Doc/`。
+产物中的错误如果在多个无关业务中重复出现，或者根因是 Workflow Builder 的通用模板、schema、路径规则、生成状态、评估控制或阶段指导，就应回到母根修改。对应入口为 `tools/workflow_builder/core.py`、`tools/workflow_tool_generator/core.py`、`tools/workflow_checker_generator/core.py`、`tools/workflow_config_generator/core.py`、`tools/workflow_guidedoc_generator/core.py`、`tools/workflow_evaluation_control/` 与 `guide_doc/`。
 
 如果变更只属于一个业务的算法、字段、知识、文体、网站视觉规则、音频处理策略或专用外部工具，应保留在产物根。要让未来同类业务可复用时，优先把通用能力表达为母 workflow spec 能接收的模板/spec，只在多个业务的协议和算法都稳定后才把实现上移为母模板。
 
@@ -28,7 +28,7 @@
 | `tools/` | 业务 Tool、参数模型、共享运行库和 MCP adapters | tool spec、config `ex_tools`、fixture/tests、requirements、GuideDoc 和 `docs/04开发者文档-tools.md`。 |
 | Checker 源码目录 | 业务不变量、输出完整性和阶段验收 | checker spec、config `checkers`、args、fixture/tests、GuideDoc 和 `docs/05开发者文档-checkers.md`。 |
 | `.workflow/` | 生成器 spec、fixture、生成状态和确定性测试支撑，属于可维护元数据 | 修改真实源码时同步中心 spec 和 state 策略，避免下次 generator 运行覆盖或跳过。 |
-| `Guide_Doc/` | 子 Agent 的阶段操作指导、业务约束和失败恢复 | config guide_docs、Tool/Checker 真实签名、输入输出与业务知识索引。 |
+| `guide_doc/` | 子 Agent 的阶段操作指导、业务约束和失败恢复 | config guide_docs、Tool/Checker 真实签名、输入输出与业务知识索引。 |
 | `docs/` | 人类用户和后续开发者文档 | README 目录、快速启动、输入输出、阶段检查、Tool/Checker 真实源码分析。 |
 | `knowledge_base/` 或业务知识目录 | 工作流交付的通用业务知识，可由 Agent 按索引读取 | 索引、来源/许可、版本、GuideDoc 读取策略和相关 Checker；不要把全库注入每阶段。 |
 | `Makefile`、`setup.py`、`ucagent_setup.sh`、`requirements.txt` | 运行入口、跨系统配置、受控环境更新和依赖安装 | 环境 schema、变量优先级、Make help/check/test/migration、非 Python 安装注释和 eval_env。 |
@@ -127,7 +127,7 @@ GuideDoc 面向执行子工作流的 Agent，应说明本阶段目标、具体�
 
 一项生成工作流的二次开发只有在以下条件同时满足时才完成：用户需求有稳定 id 和追踪映射；spec/源码/config/GuideDoc/docs 一致；Tool 真正可直接和通过 UCAgent 调用；Checker 正反证据有效；`make check` 对正式产物返回 0；旧版可恢复；评估没有未处理阻断问题；迁移到新目录不依赖原绝对路径。
 
-如果修改解决了一个通用母机制缺陷，还要在 Workflow Builder 母根增加确定性回归、更新对应 `Guide_Doc/` 和本组开发者文档。这样修复才会在下一个无关业务中自动生效，而不是只在当前历史工作区中存在。
+如果修改解决了一个通用母机制缺陷，还要在 Workflow Builder 母根增加确定性回归、更新对应 `guide_doc/` 和本组开发者文档。这样修复才会在下一个无关业务中自动生效，而不是只在当前历史工作区中存在。
 
 ## 继续阅读
 

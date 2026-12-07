@@ -335,7 +335,7 @@ class ReviewUTCase(UCTool):
     description: str = ('List selected cases, check Markdown format, reproduce an exact nodeid with the original DUT, '
                         'record the review, optionally edit authorized candidate RTL and rebuild, '
                         'and publish checked notes beside report.md. '
-                        'The tool prepares its own isolated copy. See Guide_Doc/ut-bug-review.md.')
+                        'The tool prepares its own isolated copy. See guide_doc/ut_bug_review.md.')
     args_schema: type[BaseModel] = FollowupArgs
     workspace: str
     project: str
@@ -351,7 +351,7 @@ class ReviewUTCase(UCTool):
         except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as error:
             if action == 'check_format':
                 return {'ok': False, 'error_code': 'UT_REVIEW_FORMAT', 'error': str(error)[:2400],
-                        'next_action': 'Use the title returned by list and the template in Guide_Doc/ut-bug-review.md, then check again.'}
+                        'next_action': 'Use the title returned by list and the template in guide_doc/ut_bug_review.md, then check again.'}
             return {'ok': False, 'error': str(error)[:2400]}
 
     def _dispatch(self, args):
@@ -476,7 +476,7 @@ class ReviewUTCase(UCTool):
             _replace(path, text.replace(args.old, args.new, 1).encode('utf-8'))
         elif action in {'record_reproduction', 'record_fix'}:
             if args.markdown is None:
-                raise ValueError('Provide Markdown using Guide_Doc/ut-bug-review.md')
+                raise ValueError('Provide Markdown using guide_doc/ut_bug_review.md')
             prefix = 'reproduce' if action == 'record_reproduction' else 'fix'
             if accepted and prefix == 'reproduce':
                 raise ValueError('已交付的复核不能改写；可直接继续试修或查看原记录。')
@@ -552,4 +552,4 @@ class ToffeeUTFollowupChecker(Checker):
             return True, {'reviewed': list(cases)}
         except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as error:
             return False, {'error_code': 'UT_CASE_EVIDENCE', 'error': str(error)[:2400],
-                           'next_action': '用 ReviewUTCase(action="list") 核对本次 CASE，并按 Guide_Doc/ut-bug-review.md 处理。'}
+                           'next_action': '用 ReviewUTCase(action="list") 核对本次 CASE，并按 guide_doc/ut_bug_review.md 处理。'}

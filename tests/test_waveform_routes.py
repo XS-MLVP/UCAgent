@@ -249,7 +249,7 @@ def test_viewer_config_environment_and_template_resolution(monkeypatch, enabled)
     monkeypatch.setenv('ENABLE_SKILL', str(enabled).lower())
     monkeypatch.setenv('IGNORE_LLM_CALL', str(enabled).lower())
     cfg = Config(load_yaml_with_env_vars(str(root/'ucagent/setting.yaml')))
-    cfg.update_template({'DUT':'Demo','OUT':'out','GUIDE_DOC':'Guide_Doc'})
+    cfg.update_template({'DUT':'Demo','OUT':'out','GUIDE_DOC':'guide_doc'})
     viewer = cfg.cmd_api.waveform_viewers.fsdb
     assert viewer.args == ['--meta','{wave_meta}','--verdi','verdi']
     assert viewer.script == 'verdi/launch_verdi.py' and viewer.idle_timeout == -1

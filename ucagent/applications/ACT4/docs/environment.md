@@ -54,4 +54,4 @@ covergroup 编译/仿真探测许可证与功能；这不等于 ACT 原生 cover
 审查流程的环境阶段只读安装资料，不接触已有 CTP、coverage、testgen 或测试内容；
 独立 ISA 计划冻结后才分析现有测试，避免环境准备打破独立设计顺序。
 
-安装计划完整格式见 [环境运行指南](../src/act4_privileged_suite/Guide_Doc/ACT4_Environment_Guide.md)。
+安装计划完整格式见 [环境运行指南](../src/act4_privileged_suite/guide_doc/act4_environment_guide.md)。

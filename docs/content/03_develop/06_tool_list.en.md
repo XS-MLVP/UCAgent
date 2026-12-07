@@ -66,7 +66,7 @@ The `timeout` input for `RunPyTest` defaults to 15 seconds; UCAgent also sets th
 | `ApplyWaveInfoEvidence` | Update central waveform records in bug documents using verified receipts |
 | `ReviewWaveInfoEvidenceBatch` | Prepare a batch of waveform contexts for review and atomically apply results after full audit |
 
-Waveform tools require a reader backend for the selected format and real test data, rather than one universal library. Exploratory queries cannot replace complete evidence; parameters, TC nodes, and bug document formats follow the current tool schema and runtime `Guide_Doc/dut_bug_analysis.md`.
+Waveform tools require a reader backend for the selected format and real test data, rather than one universal library. Exploratory queries cannot replace complete evidence; parameters, TC nodes, and bug document formats follow the current tool schema and runtime `guide_doc/dut_bug_analysis.md`.
 
 By default, analysis files are selected in FST, VCD, FSDB, USDB order; `runtime_options.waveform_analysis_format_priority` can be configured. FSDB runtime dependencies, browser limitations, and readers for other formats are documented in [Waveform Analysis Formats and Extensions](10_waveform_analysis.md).
 
@@ -78,7 +78,7 @@ By default, analysis files are selected in FST, VCD, FSDB, USDB order; `runtime_
 | `CreateToDo` | Create or overwrite a plan, requiring 2–20 steps |
 | `CompleteToDoSteps` / `UndoToDoSteps` | Complete or undo steps by index starting from 1 |
 | `ResetToDo` / `GetToDoSummary` / `ToDoState` | Clear plan, read summary, or get status |
-| `SemanticSearchInGuidDoc` | Perform semantic search on running guides and project reference materials |
+| `SemanticSearchInGuideDoc` | Perform semantic search on running guides and project reference materials |
 | `MemoryPut` / `MemoryGet` | Write or retrieve memory by scope |
 
 ToDo tools require corresponding options to be enabled. Retrieval and memory tools depend on embedded models; currently disabled by default in CLI, can be enabled with `--no-embed-tools false`. Planning, memory, and skill usage cannot replace Checker verification.

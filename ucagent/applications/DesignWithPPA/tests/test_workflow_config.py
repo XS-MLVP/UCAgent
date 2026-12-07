@@ -121,7 +121,7 @@ def test_workflow_environment_default_is_an_integer(
     """The workflow minimum default must resolve before strict validation."""
 
     workflow = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     monkeypatch.chdir(tmp_path)
     if environment_value is None:
@@ -147,7 +147,7 @@ def test_workflow_environment_resolves_all_optimization_controls(
     """Environment defaults must resolve minimum, ceiling, and patience as integers."""
 
     workflow = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DESIGN_WITH_PPA_MIN_OPTIMIZATION_ITERATIONS", "7")
@@ -169,7 +169,7 @@ def test_workflow_environment_resolves_no_regression_scope(
     """The no-regression scope resolves from the environment or defaults to all."""
 
     workflow = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("DESIGN_WITH_PPA_NO_REGRESSION_METRICS", raising=False)
@@ -193,7 +193,7 @@ def test_workflow_config_resolves_default_score_weights(
     """Score weights default to 1.0 per dimension and partial overrides fill in."""
 
     workflow = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     monkeypatch.chdir(tmp_path)
     cfg = get_config(None, None, str(tmp_path), workflow_config_file=str(workflow))
@@ -219,7 +219,7 @@ def test_invalid_environment_limit_rejects_full_workflow_initialization(
     """Invalid environment defaults must fail while workflow Checkers initialize."""
 
     workflow = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv(
@@ -280,7 +280,7 @@ def test_invalid_environment_optimization_control_rejects_workflow(
     """Every environment-backed optimization control uses strict checker validation."""
 
     workflow = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv(environment_name, environment_value)
@@ -310,7 +310,7 @@ def test_workflow_config_precedence_and_runtime_export(
     """Workspace, explicit config, and override must supersede the workflow layer."""
 
     workflow = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     workspace_setting = tmp_path / ".ucagent" / "setting.yaml"
     _write_yaml(
@@ -368,7 +368,7 @@ def test_workflow_config_precedence_and_runtime_export(
     # The plugin must teach its agent the reserved full_output escalation:
     # compact diagnostics by default, complete output only on request.
     workflow = load_yaml_with_env_vars(
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     tips = workflow["mission"]["prompt"]["tips"]["always"]
     assert any("full_output" in tip and "默认不要开启" in tip for tip in tips)
@@ -384,7 +384,7 @@ def test_all_declared_runtime_config_keys_export_as_scalars(
     """Every plugin-declared runtime config key must export as a finite scalar."""
 
     workflow = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / f"{workflow_name}.yaml"
+        next(item.config_file for item in get_plugin().workflows if item.name == workflow_name)
     )
     monkeypatch.chdir(tmp_path)
     for name in (
@@ -439,7 +439,7 @@ def test_workflow_uses_ordered_tdd_substages_without_exposing_builder() -> None:
     """The workflow must reuse core gates while hiding internal RTL build details."""
 
     workflow_path = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     workflow = load_yaml_with_env_vars(workflow_path)
     plugin_workflow = get_plugin().workflows[0]
@@ -765,7 +765,7 @@ def test_workflow_uses_ordered_tdd_substages_without_exposing_builder() -> None:
     ]
     runtime_roots = [
         PLUGIN_SOURCE / "design_with_ppa" / "workflows",
-        PLUGIN_SOURCE / "design_with_ppa" / "Guide_Doc",
+        PLUGIN_SOURCE / "design_with_ppa" / "guide_doc",
         PLUGIN_SOURCE / "design_with_ppa" / "templates",
         PLUGIN_SOURCE / "design_with_ppa" / "skills",
     ]
@@ -783,7 +783,7 @@ def test_workflow_keeps_ppa_tool_available_and_requires_selected_language_only()
     """The workflow keeps the plugin PPA tool available without exposing private plumbing."""
 
     workflow_path = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     workflow = load_yaml_with_env_vars(workflow_path)
     assert "AnalyzePPA" not in workflow["tools"]["ignore_tools"]
@@ -847,7 +847,7 @@ def test_workflow_keeps_ppa_tool_available_and_requires_selected_language_only()
         for stage in workflow["stage"][0]["stage"]
         if stage["name"] == "design_spec_line_mapping"
     )
-    assert "Guide_Doc/dut_line_func_map.md" in line_map_stage["reference_files"]
+    assert "guide_doc/dut_line_func_map.md" in line_map_stage["reference_files"]
     assert "单行也写成 `10-10`" in "\n".join(line_map_stage["task"])
     python_stage_by_name = {
         stage["name"]: stage for stage in workflow["stage"][1]["stage"]
@@ -878,7 +878,7 @@ def test_workflow_keeps_reference_repairable_without_following_wrong_rtl() -> No
     """Every later phase must distinguish a repairable reference from frozen behavior."""
 
     workflow_path = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     workflow = load_yaml_with_env_vars(workflow_path)
     mission_text = json.dumps(workflow["mission"], ensure_ascii=False)
@@ -925,7 +925,7 @@ def test_workflow_keeps_reference_repairable_without_following_wrong_rtl() -> No
     assert "reference 与权威功能合同不一致时仍可修正" in final_task
     assert "reference 已按合同通过而 RTL 失败时不得改" in final_task
 
-    guide_dir = PLUGIN_SOURCE / "design_with_ppa" / "Guide_Doc"
+    guide_dir = PLUGIN_SOURCE / "design_with_ppa" / "guide_doc"
     guide_text = "\n".join(
         (guide_dir / name).read_text(encoding="utf-8")
         for name in (
@@ -959,7 +959,7 @@ def test_workflow_overrides_unrelated_core_unittest_tips(tmp_path: Path) -> None
     """Resolved plugin prompts must not inherit Bug-verification-only guidance."""
 
     workflow_path = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     cfg = get_config(
         None,
@@ -1006,7 +1006,7 @@ def test_rendered_workflow_exposes_only_selected_rtl_language(
     """Rendered LLM guidance must describe only the selected source language."""
 
     workflow_path = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     cfg = get_config(
         None,
@@ -1073,11 +1073,11 @@ def test_coding_standard_verilog_is_advisory_and_referenced_by_rtl_stage() -> No
     guide = (
         PLUGIN_SOURCE
         / "design_with_ppa"
-        / "Guide_Doc"
+        / "guide_doc"
         / "coding_standard_verilog.md"
     ).read_text(encoding="utf-8")
     workflow = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     ).read_text(encoding="utf-8")
     assert "IEEE 1364-2005" in guide
     assert "RTL-GUIDE-DEVIATION" in guide
@@ -1093,7 +1093,7 @@ def test_coding_standard_verilog_is_advisory_and_referenced_by_rtl_stage() -> No
     ):
         assert required in guide
     assert "建议" in guide
-    assert "Guide_Doc/coding_standard_verilog.md" in workflow
+    assert "guide_doc/coding_standard_verilog.md" in workflow
     for required in (
         "每个源码文件开头写与实际实现一致的模块/类功能说明",
         "为每个端口写方向、位宽、signedness",
@@ -1106,7 +1106,7 @@ def test_coding_standard_verilog_is_advisory_and_referenced_by_rtl_stage() -> No
         "RTLLineCoverageChecker"
     )
     assert _template_context()["RTL_SOURCE_VALIDATION_GUIDE"] == (
-        "Guide_Doc/rtl_line_coverage.md"
+        "guide_doc/rtl_line_coverage.md"
     )
     assert "reasons in the configured" not in _template_context()[
         "RTL_SOURCE_VALIDATION_TASK"
@@ -1122,7 +1122,7 @@ def test_rtl_template_context_uses_initialization_base_output(tmp_path: Path) ->
     """Dynamic context must work before VerifyAgent persists its template cache."""
 
     workflow = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     cfg = get_config(
         None,
@@ -1153,7 +1153,7 @@ def test_workflow_default_has_no_rtl_library_append_path(
 
     monkeypatch.delenv("DESIGN_WITH_PPA_RTL_LIBRARY_PATHS", raising=False)
     workflow = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     cfg = get_config(
         None,
@@ -1180,11 +1180,11 @@ def test_workflow_routes_python_execution_without_exposing_process_details() -> 
     """Public contracts must require test tools without describing isolation internals."""
 
     runtime_files = [
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml",
-        PLUGIN_SOURCE / "design_with_ppa" / "Guide_Doc" / "python_executable_spec.md",
-        PLUGIN_SOURCE / "design_with_ppa" / "Guide_Doc" / "design_ut_contract.md",
-        PLUGIN_SOURCE / "design_with_ppa" / "Guide_Doc" / "rtl_backend.md",
-        PLUGIN_SOURCE / "design_with_ppa" / "Guide_Doc" / "performance_measurement.md",
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml",
+        PLUGIN_SOURCE / "design_with_ppa" / "guide_doc" / "python_executable_spec.md",
+        PLUGIN_SOURCE / "design_with_ppa" / "guide_doc" / "design_ut_contract.md",
+        PLUGIN_SOURCE / "design_with_ppa" / "guide_doc" / "rtl_backend.md",
+        PLUGIN_SOURCE / "design_with_ppa" / "guide_doc" / "performance_measurement.md",
     ]
     combined = "\n".join(path.read_text(encoding="utf-8") for path in runtime_files)
 
@@ -1206,7 +1206,7 @@ def test_workflow_constructs_with_optional_skills(
     """All workflow Checker constructors must work with Skills disabled or installed."""
 
     workflow_path = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     (tmp_path / "dut" / "spec").mkdir(parents=True)
     (tmp_path / "dut" / "README.md").write_text("README\n", encoding="utf-8")
@@ -1288,7 +1288,7 @@ def test_workflow_constructs_chisel_specific_source_gate(tmp_path: Path) -> None
     """Final Chisel config must render its guide, template, and private-safe gate."""
 
     workflow_path = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     cfg = get_config(
         None,
@@ -1346,7 +1346,7 @@ def test_workflow_constructs_chisel_specific_source_gate(tmp_path: Path) -> None
     assert "Verilog" not in public_text
     assert "Picker" not in public_text
     assert "build.sc" not in public_text
-    assert "Guide_Doc/source_validation_chisel.md" in public_text
+    assert "guide_doc/source_validation_chisel.md" in public_text
     guide_policy = resolve_plugin_guide_doc_copy_policy(cfg)
     assert guide_policy.action_for("coding_standard_chisel.md") == "retain"
     assert guide_policy.action_for("coding_standard_verilog.md") == "ignore"
@@ -1374,7 +1374,7 @@ def test_rtl_preliminary_design_stage_is_lenient_and_positioned() -> None:
     """The pre-RTL conception stage only demands its design artifact."""
 
     workflow = load_yaml_with_env_vars(
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     names = [stage["name"] for stage in workflow["stage"]]
     rtl_index = names.index("rtl_tdd_implementation")

@@ -308,7 +308,7 @@ class DesignObservationContractChecker(Checker):
                 error="The backend-neutral observation contract is incomplete or inconsistent.",
                 exc=exc,
                 artifact=self.contract_file,
-                guide="Guide_Doc/design_observation_contract.md",
+                guide="guide_doc/design_observation_contract.md",
                 expected=(
                     "Schema 1.0 declares each public observation event once and maps "
                     "every functional CK to valid public pins or declared event fields."
@@ -474,7 +474,7 @@ class DesignObservationInstrumentationChecker(Checker):
                 error="The shared adapter/API does not emit every contracted public observation.",
                 exc=exc,
                 artifact=self.adapter_file,
-                guide="Guide_Doc/design_observation_contract.md",
+                guide="guide_doc/design_observation_contract.md",
                 expected=(
                     f"{self.adapter_file} and {self.api_file} expose every contracted pin "
                     "and emit each declared event with all required public fields."

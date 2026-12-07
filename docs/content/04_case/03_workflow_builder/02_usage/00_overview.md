@@ -6,7 +6,7 @@
 ## 使用生命周期
 
 1. 用户创建业务根目录和 `input/`，编写需求及样例。
-2. Workflow Builder 将公共 `wfgen/`、`Guide_Doc/` 和业务输入复制到构建工作区。
+2. Workflow Builder 将公共 `wfgen/`、`guide_doc/` 和业务输入复制到构建工作区。
 3. 主工作流生成设计文件和 `workflow/` 产物，并执行静态验收。
 4. 用户检查生成工作流的环境、文档、示例和 `make check`。
 5. 评估工作流独立产生 findings，用户在控制台审批或提出建议。

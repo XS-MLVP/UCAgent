@@ -51,7 +51,7 @@ stage:
     desc: "DUT验证需求细化与测试用例完善"
     task:
       - "按照人类专家的要求/思路，对{DUT}的验证（文档、测试用例、测试报告等）进行细化和完善"
-      - "测试命名必须遵守Guide_Doc/dut_test_case.md：env、参考模型、Mock、API、静态Bug验证和随机测试使用各自专用文件与函数前缀；普通定向测试使用test_<scenario>且不得占用test_api_、test_static_、test_random_保留前缀"
+      - "测试命名必须遵守guide_doc/dut_test_case.md：env、参考模型、Mock、API、静态Bug验证和随机测试使用各自专用文件与函数前缀；普通定向测试使用test_<scenario>且不得占用test_api_、test_static_、test_random_保留前缀"
     checker:
       - name: test_check
         clss: "UnityChipCheckerTestCase"
@@ -73,9 +73,9 @@ stage:
           dut_name: "{DUT}"
     need_human_check: true
     reference_files:
-      - "Guide_Doc/dut_functions_and_checks.md"
-      - "Guide_Doc/dut_bug_analysis.md"
-      - "Guide_Doc/dut_test_case.md"
+      - "guide_doc/dut_functions_and_checks.md"
+      - "guide_doc/dut_bug_analysis.md"
+      - "guide_doc/dut_test_case.md"
       - "{OUT}/*.md"
 
 un_write_dirs: []
@@ -107,7 +107,7 @@ vibe_coding:
       需要好好判断用例打印的warn/error是否合理：
         - 确实是否是用例本身问题，是则需要修改用例
         - 确实是检测点问题，是则需要修改检测点，修改后需要重新判断用例是否合理
-        - 确实是DUT问题，需要按Guide_Doc中的规范进行bug标记
+        - 确实是DUT问题，需要按guide_doc中的规范进行bug标记
     add_random_test_cases: |
       根据{OUT}/{DUT}_functions_and_checks.md中的功能点和检测点，为corner case增加随机测试用例到{OUT}/tests/中，增加的用例需要满足以下要求：
         - 用例名称需要有意义，能够反映测试内容

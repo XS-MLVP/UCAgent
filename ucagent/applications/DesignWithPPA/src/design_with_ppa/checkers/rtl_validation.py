@@ -248,8 +248,8 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
                     ),
                     (
                         "1. Fix the syntax/encoding or path problem reported in observed.\n"
-                        "2. Rebuild the env fixture from Guide_Doc/rtl_backend.md and "
-                        "Guide_Doc/rtl_line_coverage.md: configure coverage before reset, "
+                        "2. Rebuild the env fixture from guide_doc/rtl_backend.md and "
+                        "guide_doc/rtl_line_coverage.md: configure coverage before reset, "
                         "call set_func_coverage(), finish the adapter, then register the "
                         "finalized coverage file.\n"
                         "3. Run the Python tests, then call Check for a fresh RTL run."
@@ -408,7 +408,7 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
                         "*/path/to/source.v:start-end range or a standalone # comment.\n"
                         f"2. Put the matching proof in {self.coverage_analysis}; do not put "
                         "LINE_IGNORE tags, quotes, or prose in the raw file.\n"
-                        "3. Read Guide_Doc/rtl_line_coverage.md, then call Check again to "
+                        "3. Read guide_doc/rtl_line_coverage.md, then call Check again to "
                         "validate the exclusion against current LCOV data."
                     ),
                     artifact=self.coverage_ignore,
@@ -436,7 +436,7 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
                         "2. Add exactly one canonical <LINE_IGNORE> entry for every raw "
                         "pattern, with proof kind, evidence path and a precise rationale.\n"
                         "3. If a line is reachable or merely untested, remove the ignore "
-                        "and add a real test instead. Read Guide_Doc/rtl_line_coverage.md "
+                        "and add a real test instead. Read guide_doc/rtl_line_coverage.md "
                         "and call Check again."
                     ),
                     artifact=self.coverage_analysis,
@@ -868,7 +868,7 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
                 (
                     "1. Read artifact_state and toffee_line_coverage to distinguish a missing "
                     "file, an empty file, and a Toffee conversion error.\n"
-                    "2. Read Guide_Doc/rtl_line_coverage.md and Guide_Doc/rtl_backend.md. In "
+                    "2. Read guide_doc/rtl_line_coverage.md and guide_doc/rtl_backend.md. In "
                     "the env fixture, bind coverage before reset/Step, call set_func_coverage(), "
                     "call adapter.finish()/Finish() to write the native dat file, and only "
                     "then call set_line_coverage() with that same path.\n"
@@ -1248,7 +1248,7 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
                         "4. For necessary shared/infrastructure glue or base-library wrapper "
                         "lines that cannot be individually triggered, add the exact range to "
                         "the raw ignore file and one traced proof in the analysis Markdown as "
-                        "specified by Guide_Doc/rtl_line_coverage.md.\n"
+                        "specified by guide_doc/rtl_line_coverage.md.\n"
                         "5. Mix the three methods by classification instead of relying on new "
                         "tests alone; call Check to rerun the complete RTL suite and "
                         "regenerate current coverage; do not copy displayed spans, weaken "
@@ -1682,7 +1682,7 @@ class RTLSourceEvidenceChecker(Checker):
                 error="The authored RTL sources are not bound to current build and all-pass regression evidence.",
                 exc=exc,
                 artifact=source_artifact,
-                guide="Guide_Doc/rtl_backend.md",
+                guide="guide_doc/rtl_backend.md",
                 expected=(
                     "Current authored RTL, configured libraries, shared Python tests, "
                     "automatic RTL validation receipt, and full RTL all-pass receipt all "
@@ -1924,7 +1924,7 @@ class RTLBackendBuildChecker(Checker):
                         "Use fixed-width integer/fixed-point logic, case/lookup thresholds, "
                         "clocked registers, and explicit handshake state instead of the "
                         "reported simulation construct.\n"
-                        "3. Re-read Guide_Doc/coding_standard_verilog.md, then call Check. "
+                        "3. Re-read guide_doc/coding_standard_verilog.md, then call Check. "
                         "Do not hand-edit generated Python-DUT files or coverage artifacts.\n"
                         "4. After synthesis passes, fix any first RTL shared-test failure; "
                         "only a complete all-pass RTL run can generate valid coverage."
@@ -2004,7 +2004,7 @@ class RTLBackendBuildChecker(Checker):
                         "2. If truncation is intentional, replace the narrow literal with "
                         "an explicitly sized intermediate and a documented part-select; "
                         "do not silence the warning by deleting the value or changing tests.\n"
-                        "3. Re-read Guide_Doc/coding_standard_verilog.md sections on "
+                        "3. Re-read guide_doc/coding_standard_verilog.md sections on "
                         "width/constants and signed arithmetic, then call Check.\n"
                         "4. RTL regression, coverage, and PPA have not run for this source; "
                         "after warnings are resolved, fix the first shared test failure "

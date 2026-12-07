@@ -215,7 +215,7 @@ class ReviewHarness:
         """Collect deterministic evidence then fill the review using its actual findings."""
         assert self.checker("audit").do_check()[0]
         self.checker("audit").do_check(run_commands=True)
-        guide = get_plugin().root / "Guide_Doc/ACT4_Extension_Review_Guide.md"
+        guide = get_plugin().root / "guide_doc/act4_extension_review_guide.md"
         examples = re.findall(r"```yaml\n(.*?)```", guide.read_text(), re.DOTALL)
         review = yaml.safe_load(examples[1])
         review.pop("obligations", None)
@@ -427,7 +427,7 @@ def test_missing_elf_triggers_generation_and_build_before_execution(tmp_path: Pa
 def test_guide_prepared_scope_validates_against_current_contract(tmp_path: Path) -> None:
     """Validate the complete native preparation example without downloading its external tools."""
     harness = ReviewHarness(tmp_path)
-    examples = re.findall(r"```yaml\n(.*?)```", (get_plugin().root / "Guide_Doc/ACT4_Extension_Review_Guide.md").read_text(), re.DOTALL)
+    examples = re.findall(r"```yaml\n(.*?)```", (get_plugin().root / "guide_doc/act4_extension_review_guide.md").read_text(), re.DOTALL)
     scope = next(value for value in reversed([yaml.safe_load(example) for example in examples])
                  if isinstance(value, dict) and "jobs" in value)
     for name in {job["source"] for job in scope["jobs"]} | set(scope["assets"]["generators"]):
@@ -887,7 +887,7 @@ def test_failed_ci_can_be_reviewed_but_cannot_be_claimed_passed(tmp_path: Path, 
 def test_guide_complete_no_repair_examples(tmp_path: Path) -> None:
     """Run all complete runtime guide artifacts through the actual stage gates."""
     harness = ReviewHarness(tmp_path)
-    examples = re.findall(r"```yaml\n(.*?)```", (get_plugin().root / "Guide_Doc/ACT4_Extension_Review_Guide.md").read_text(), re.DOTALL)
+    examples = re.findall(r"```yaml\n(.*?)```", (get_plugin().root / "guide_doc/act4_extension_review_guide.md").read_text(), re.DOTALL)
     harness.write("scope.yaml", yaml.safe_load(examples[0]))
     assert harness.checker("audit").do_check()[0]
     harness.checker("audit").do_check(run_commands=True)
@@ -943,8 +943,8 @@ def test_review_workflow_initializes_without_skill_dependency(tmp_path: Path, mo
         if not skill_enabled:
             assert not (tmp_path / ".ucagent/skills").exists()
         assert agent.cfg.write_dirs == ["reports"]
-        assert agent.cfg.un_write_dirs == ["Guide_Doc"]
-        assert (tmp_path / "Guide_Doc/ACT4_Extension_Review_Guide.md").is_file()
+        assert agent.cfg.un_write_dirs == ["guide_doc"]
+        assert (tmp_path / "guide_doc/act4_extension_review_guide.md").is_file()
         from ucagent.util.file_policy import is_file_writeable
         assert not is_file_writeable(f"{input_root}/generators/H.py", agent.cfg.un_write_dirs, agent.cfg.write_dirs)[0]
     finally:

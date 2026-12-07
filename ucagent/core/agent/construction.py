@@ -45,7 +45,7 @@ from ucagent.core.tools.uctool import (
     RoleInfo,
 )
 from ucagent.core.tools.memory import (
-    SemanticSearchInGuidDoc,
+    SemanticSearchInGuideDoc,
     MemoryPut,
     MemoryGet,
 )
@@ -172,7 +172,7 @@ def prepare_task(agent, options):
     resources = prepare_resources(
         prepared, runtime_hooks=agent.plugin_runtime_hooks,
         plugin_python_import_roots=plugin_python_import_roots, config_file=agent.config_file,
-        guid_doc_path=options.guid_doc_path, template_cfg=options.template_cfg,
+        guide_doc_path=options.guide_doc_path, template_cfg=options.template_cfg,
         tmp_overwrite=options.tmp_overwrite,
     )
     agent.prepared_resources = resources
@@ -234,7 +234,7 @@ def assemble_stage_tools(agent, options, history):
         if agent.multi_agent_settings is not None and not get_backend_class(agent.cfg).capabilities.model_rounds:
             raise ValueError("Managed external backends do not implement internal embedding tools; "
                              "pass --no-embed-tools to select an all-external execution path")
-        agent.tool_reference = SemanticSearchInGuidDoc(agent.cfg.embed, workspace=agent.workspace, doc_path='Guide_Doc')
+        agent.tool_reference = SemanticSearchInGuideDoc(agent.cfg.embed, workspace=agent.workspace, doc_path='guide_doc')
         agent.tool_memory_put = MemoryPut().set_store(agent.cfg.embed)
         agent.tool_memory_get = MemoryGet().set_store(store=agent.tool_memory_put.get_store())
         agent.tool_list_base += [agent.tool_reference, agent.tool_memory_put, agent.tool_memory_get]

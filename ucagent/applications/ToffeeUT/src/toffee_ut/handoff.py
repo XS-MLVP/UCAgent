@@ -68,7 +68,7 @@ def _read_tasks(workspace, path, dut, run, gaps, *, native_review):
         required = ("owner", "missing_input", "impact") if state == "external" else (
             ("result",) if state == "done" else ("next_action",))
         if set(row) - {"id", "state", "source", "observation", "native_gaps", *required}:
-            raise ValueError(f"{item_id}: use only the fields for {state} in Guide_Doc/ut-coverage.md")
+            raise ValueError(f"{item_id}: use only the fields for {state} in guide_doc/ut_coverage.md")
         evidence = review_source(workspace, path, _text(row, "source"))
         _text(row, "observation")
         for field in required:
@@ -155,7 +155,7 @@ class ToffeeUTHandoff:
         except (ValueError, TypeError, OSError, yaml.YAMLError) as error:
             reason = "未登记" if isinstance(error, FileNotFoundError) and error.filename == str(path) else str(error)[:300]
             return (f"{run} 的交接证据待核对（{reason}）：查当前报告、缺口清单和设施首错，"
-                    f"在 {relative} 按 Guide_Doc/ut-coverage.md 分开登记。使用 Markdown 的单个 ```yaml 代码块，"
+                    f"在 {relative} 按 guide_doc/ut_coverage.md 分开登记。使用 Markdown 的单个 ```yaml 代码块，"
                     f"其中 kind: handoff_inventory；不要写成裸 YAML。不把 {len(gaps)} 组缺口一概交人或重跑。")
 
         view = work.view(manager.stages, index)

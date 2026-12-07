@@ -13,7 +13,7 @@ MULTI_UI ?= --tui
 # Other MULTI_* variables are optional; see multi_help for their purpose.
 MULTI_WORKSPACE_ABS = $(abspath $(MULTI_WORKSPACE))
 MULTI_LAUNCH = $(MULTI_UCAGENT) "$(MULTI_WORKSPACE_ABS)/" $(if $(MULTI_DUT),"$(MULTI_DUT)") \
-	--agent-mode multi --config "$(MULTI_CONFIG)" \
+	--agent-mode multi --log --config "$(MULTI_CONFIG)" \
 	$(if $(MULTI_PLUGIN),--override 'global_agent.plugin_selectors=["$(MULTI_PLUGIN)"]') \
 	$(if $(MULTI_WORKFLOW),--override 'global_agent.allowed_workflows=["$(MULTI_WORKFLOW)"]') \
 	$(if $(MULTI_TASK_WORKFLOW),--workflow $(MULTI_TASK_WORKFLOW)) \

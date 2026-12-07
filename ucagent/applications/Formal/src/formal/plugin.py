@@ -51,7 +51,7 @@ def get_plugin() -> Plugin:
                 purpose="Generate formal properties, scripts, coverage evidence and bug reports for RTL.",
                 template_dir=root / "templates" / "formal_test",
                 skill_paths=(root / "skills",),
-                guide_doc_paths=(root / "Guide_Doc",),
+                guide_doc_paths=(root / "guide_doc",),
             ),
         ),
     )

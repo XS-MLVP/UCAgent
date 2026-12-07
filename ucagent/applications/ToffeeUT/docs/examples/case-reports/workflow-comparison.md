@@ -33,8 +33,8 @@
 |---|---|---|
 | 原版 [Bug 页](https://github.com/XS-MLVP/UCAgent/blob/a544de43b17f780f65d04cd352c31f8be5302aa9/plugins/bug_review/src/bug_review/report_templates/bug.html.j2) | 标题、摘要与声明裁决；01 正常行为；02 复现步骤和逐条件的期望/实际；03 原因与根因链接；04 影响、后续行动及范围。右栏展示证据。 | `review.json` 统一渲染为 `report/index.html`、Bug/Case/Root 页面及 manifest。Bug 页显示“未修复”；没有修后对照。 |
 | 原版 [Case 页](https://github.com/XS-MLVP/UCAgent/blob/a544de43b17f780f65d04cd352c31f8be5302aa9/plugins/bug_review/src/bug_review/report_templates/case.html.j2) / [Root 页](https://github.com/XS-MLVP/UCAgent/blob/a544de43b17f780f65d04cd352c31f8be5302aa9/plugins/bug_review/src/bug_review/report_templates/root.html.j2) | Case 分列规范预期、测试预期、实际、刺激/采样正确性、未定项；Root 单独说明原因、其他解释和关联声明。 | 失败行须来自所选 invocation；根因引用实际 RTL；静态推断与波形观察标记不同。 |
-| ToffeeUT **UT** [13 节 CASE 模板](../../../src/toffee_ut/templates/project/docs/bugs/issue-template.md.j2) | `docs/bugs/open/<CASE>/` 既在册，也直接交付其中的 `report.md`、本例日志和原波形（如有）。第 10 节是候选建议，第 11 节是修前实测、修后预期及修后实测。 | 这是给 Review 的**输入**。填了候选 diff 或修后预期并不表示已执行修复。 |
-| ToffeeUT **Review** [裁决与结果格式](../../../src/toffee_ut/Guide_Doc/ut-bug-review.md) | `<CASE>/reproduce.md`：逐例首错、是否同一失败、合法刺激、独立预期、采样、归因、引用和下一步。`<CASE>/fix.md`：复现或候选修复的范围与结果。 | 当前是 Markdown 正文加 `review_decision` / `review_result` 字段校验；结果的 `outcome/replay_run/fix_run/scope` 与执行证据对账，**不会自动把正文渲染成统一的评审或修复版式**。 |
+| ToffeeUT **UT** [13 节 CASE 模板](../../../src/toffee_ut/templates/project/docs/bugs/issue_template.md.j2) | `docs/bugs/open/<CASE>/` 既在册，也直接交付其中的 `report.md`、本例日志和原波形（如有）。第 10 节是候选建议，第 11 节是修前实测、修后预期及修后实测。 | 这是给 Review 的**输入**。填了候选 diff 或修后预期并不表示已执行修复。 |
+| ToffeeUT **Review** [裁决与结果格式](../../../src/toffee_ut/guide_doc/ut_bug_review.md) | `<CASE>/reproduce.md`：逐例首错、是否同一失败、合法刺激、独立预期、采样、归因、引用和下一步。`<CASE>/fix.md`：复现或候选修复的范围与结果。 | 当前是 Markdown 正文加 `review_decision` / `review_result` 字段校验；结果的 `outcome/replay_run/fix_run/scope` 与执行证据对账，**不会自动把正文渲染成统一的评审或修复版式**。 |
 
 ## 4. 建议的两份后续成稿（设计稿）
 

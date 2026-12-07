@@ -105,7 +105,7 @@ mission:
       - expected一致后，继续核对测试激励、API/driver、callback、Step、采样边沿、有效条件、响应延迟、fixture、参考模型、复位和环境，再核对关联CK的coverage/check function、CovGroup.sample()及其采样时机。这些问题必须修复后重跑到Pass，不能以“测试Bug”、assert False或<BG-*-0>占位保留Fail。只有这些项目全部正确且DUT actual仍违反规格时，才允许调用WaveInfo并创建或更新非零BG；确认属于DUT设计Bug后保留正确的失败断言，不能修改预期值或弱化断言来误报Pass
       - 测试用例阶段默认把已提供的{OUT}/tests/{DUT}_api.py、{OUT}/tests/{DUT}_function_coverage_def.py及其中的create_dut、dut/env fixture、fake DUT路径、覆盖组创建和fc_cover绑定视为验证基础设施契约；除当前stage明确要求更新API/fixture外，不得为了绕过fixture、fake DUT、mark_function或覆盖率错误而重写、替换、复制或局部伪造这些实现，也不得删除覆盖标记或取消set_func_coverage上报。只有最早traceback和对应源码共同证明基础设施本身有缺陷时，才允许在其所属stage做最小修复，并先重跑对应的fixture/API Checker
       - 每个测试阶段的测试文件名和pytest函数名都是跨阶段契约，必须逐字满足当前stage给出的格式和大小写，且前缀后必须有非空、有意义的场景后缀。Checker报告TEST_FUNCTION_CONTRACT_VIOLATION时，修正其details列出的全部函数定义及mark_function中的函数对象引用；不得通过改文件到非目标目录、改成其他阶段前缀、添加skip、覆盖fixture或放宽Checker来逃避门禁。命名不合规的TC不能进入下一阶段
-      - env、参考模型、Mock、API、静态Bug验证和随机测试分别使用Guide_Doc/dut_test_case.md中定义的专用文件与函数前缀。普通定向测试沿用test_<scenario>，但不得使用保留的test_api_、test_static_、test_random_前缀；专用TC也不得放入普通测试文件。每个测试阶段会在导入测试模块和运行pytest之前静态检查当前范围内的全部函数名，并一次返回全部命名冲突
+      - env、参考模型、Mock、API、静态Bug验证和随机测试分别使用guide_doc/dut_test_case.md中定义的专用文件与函数前缀。普通定向测试沿用test_<scenario>，但不得使用保留的test_api_、test_static_、test_random_前缀；专用TC也不得放入普通测试文件。每个测试阶段会在导入测试模块和运行pytest之前静态检查当前范围内的全部函数名，并一次返回全部命名冲突
       - `create_test_case_templates`模板构建阶段是明确例外：该阶段所有尚未实现的测试模板都必须以`assert False, "Not implemented"`结尾，防止空模板意外Pass；进入批量实现阶段后必须删除该占位断言并换成真实激励和预期检查。模板Fail仅表示“尚未实现”，不作为DUT Bug，不写入Bug文档
       - Mock、fixture、参考模型以及只验证测试框架/API调用链自身且不以DUT功能输出为判定对象的测试属于验证基础设施自检，必须全部Pass，不能作为DUT Bug记录；任何使用正确功能预期检查真实DUT输出的测试（包括API功能测试、综合验证、静态Bug动态验证和随机验证）若确认复现DUT Bug，则必须保持Fail并完整取证。这两个要求适用于不同测试目标，不矛盾
       - 深入分析发现的问题
@@ -119,8 +119,8 @@ mission:
       - `WaveInfo`找到可重放事件不等于自动确认DUT Bug。LLM必须先阅读功能规格、测试用例实际调用的API/driver、callback和Step顺序，确认输入驱动边沿、ready/valid或DUT实际使用的等价请求接受条件、响应有效/采样条件、backpressure/stall、pipeline或响应latency以及事务归属，再判断expected/actual。valid/enable无效、ready/accept未成立、复位/空闲/过渡状态、尚未到响应latency或协议声明data无效时的单点data mismatch只能作为调查线索，不能直接标记Bug；若规格明确要求在未接受请求或busy期间保持/忽略行为，则按该约束审查。这项语义审查必须结合规格、测试和RTL完成，不能按固定信号名推断
       - 一次`Step(1)`只表示仿真推进一步，绝不自动表示请求已接受或输出已有效。LLM必须检查API/driver内部是否已经Step、等待握手或采样，并从规格确定组合settle、指定边沿、固定N周期、out_valid/response_valid/done/ack成立或busy清零等真实结果有效条件；API调用后机械地只Step一次就读data产生的Fail应先按测试时序问题修复，不能记录为DUT Bug
       - 最终WaveInfo取证不能只查看发生不一致的目标data。调用前必须阅读DUT顶层端口、测试API/driver、规格和相关RTL，并通过`signal_groups`声明：时序DUT的实际时钟（组合DUT明确使用combinational且不虚构时钟）、当前功能相关的全部输入数据/选择/使能、相关输出数据/状态/有效位、接口实际存在的请求接受与响应有效控制，以及至少一个能解释功能选择、状态或错误传播的关键外部/内部信号。同一组真实完整路径必须进入timeline、签名receipt和在线viewer；`pattern`只负责定位事件，不能为了显示上下文而把所有信号都设成change触发条件。所有声明路径必须真实且已签名，LLM仍须从规格审查信号角色是否完整，不能按名字推断接口语义
-      - 动态Bug文档以完整FG/FC/CK/BG路径为验收单位。同一CK分支内同一个BG只出现一次：全部TC及引用连续放在BG标题后，随后只写<BUG-OVERVIEW>、<BUG-SYMPTOMS>、<BUG-TRIGGER>三个字段。每个BG必须且只能通过一个<CAUSE-REF-ROOT-XXX>引用一个根因，该引用位于<BUG-TRIGGER>正文末尾。每个根因实体使用文档级唯一<ROOT-XXX>标签并至少反向关联一个真实存在的完整BG路径；<ROOT-CAUSE-ANALYSIS>、<ROOT-SOURCE-EVIDENCE>、<ROOT-CAUSAL-CHAIN>、<ROOT-FIX>、<ROOT-RETEST>只在唯一<ROOT-CAUSES>分区写一次。根因实体通过内嵌完整路径的<RELATED-BUG-FG-.../FC-.../CK-.../BG-...>和可点击链接列出BG，双向关系必须一致。两个缺陷组合后才产生的错误使用独立<ROOT-XXX>。同一根因关联多个BG时，ROOT因果链和复验必须覆盖所有分支差异。receipt、viewer和波形数据仍只放<WAVEFORM-EVIDENCE>中央分区。遵循Guide_Doc/dut_bug_analysis.md中的第 5.1 节完整标准案例，不得在BG中保留已迁移的BUG-SOURCE/CAUSAL/FIX/RETEST字段
-      - Skill启用且公共`dynamic-bug-recording`可用时，优先由该Skill的`record_dynamic_bug.py`和`ApplyWaveInfoEvidence`确定性维护动态Bug文档`{OUT}/{DUT}_bug_analysis.md`，尽可能不让LLM主动用文本工具编辑；其他文档和代码仍使用当前stage允许的普通工具。该公共Skill始终可选，不进入stage专用`skill_list`，也不调用`SetSkillUsage`。BG机器锚点、TC派生波形锚点/引用、ROOT容器、关闭标记或双向关系异常时先调用脚本的`-MODE repair`一次重建全部生成式锚点和关系，再执行返回的`next_action`；不得按Checker逐条编辑缺失锚点。16位波形锚点不是32位receipt，repair不修改中央YAML、receipt、viewer链接、TC身份或分析正文。若相同文档阻塞仍存在，或格式损坏使该动作无法执行，才用普通文本工具修复`error/details`指出的精确标记、路径或行，保留其他BG/TC/ROOT分析与全部WAVEFORM-EVIDENCE，并立即重跑`-MODE repair`和Check；返回`manual_edit_fallback`时按其`scope`和`after_edit`执行。不得用shell或临时Python修改文档，也不得手工构造receipt、YAML或viewer。正常新增时先用`-MODE bug`一次写入一个精确FG/FC/CK/BG/TC路径、BG三个字段和双向ROOT关系，再用`-MODE root`一次写入ROOT五字段；需要修订时幂等重调对应MODE。脚本从`.ucagent/runtime_config.json`指定的统一`current_test_report`验证当前真实报告，报告不存在时先用Check或RunTestCases运行当前stage真实测试，禁止创建或复制报告。有源码时脚本按`path:start-end`和三个真实行号读取源码并自动生成含`<ROOT-SOURCE-FIRST-ERROR>`、`<ROOT-SOURCE-PROPAGATION>`、`<ROOT-SOURCE-OBSERVABLE>`的代码围栏；无源码时使用互斥的`-SOURCE-UNAVAILABLE`。同一CK/BG路径的后续Fail TC直接交给`ApplyWaveInfoEvidence`。完成后必须清除全部`<BUG-TODO>`。有源码时在<ROOT-SOURCE-EVIDENCE>使用不带`L`的`path:起始行-结束行`：`rtl/module.sv:10-14`有效，单行写`rtl/module.sv:10-10`，`rtl/module.sv:10`和`rtl/module.sv:L10-L14`均无效；无源码时使用互斥的`<ROOT-SOURCE-UNAVAILABLE>`。Skill禁用或未复制时，按Guide_Doc/dut_bug_analysis.md section 5.1用文本工具完成相同结构与证据标准
+      - 动态Bug文档以完整FG/FC/CK/BG路径为验收单位。同一CK分支内同一个BG只出现一次：全部TC及引用连续放在BG标题后，随后只写<BUG-OVERVIEW>、<BUG-SYMPTOMS>、<BUG-TRIGGER>三个字段。每个BG必须且只能通过一个<CAUSE-REF-ROOT-XXX>引用一个根因，该引用位于<BUG-TRIGGER>正文末尾。每个根因实体使用文档级唯一<ROOT-XXX>标签并至少反向关联一个真实存在的完整BG路径；<ROOT-CAUSE-ANALYSIS>、<ROOT-SOURCE-EVIDENCE>、<ROOT-CAUSAL-CHAIN>、<ROOT-FIX>、<ROOT-RETEST>只在唯一<ROOT-CAUSES>分区写一次。根因实体通过内嵌完整路径的<RELATED-BUG-FG-.../FC-.../CK-.../BG-...>和可点击链接列出BG，双向关系必须一致。两个缺陷组合后才产生的错误使用独立<ROOT-XXX>。同一根因关联多个BG时，ROOT因果链和复验必须覆盖所有分支差异。receipt、viewer和波形数据仍只放<WAVEFORM-EVIDENCE>中央分区。遵循guide_doc/dut_bug_analysis.md中的第 5.1 节完整标准案例，不得在BG中保留已迁移的BUG-SOURCE/CAUSAL/FIX/RETEST字段
+      - Skill启用且公共`dynamic-bug-recording`可用时，优先由该Skill的`record_dynamic_bug.py`和`ApplyWaveInfoEvidence`确定性维护动态Bug文档`{OUT}/{DUT}_bug_analysis.md`，尽可能不让LLM主动用文本工具编辑；其他文档和代码仍使用当前stage允许的普通工具。该公共Skill始终可选，不进入stage专用`skill_list`，也不调用`SetSkillUsage`。BG机器锚点、TC派生波形锚点/引用、ROOT容器、关闭标记或双向关系异常时先调用脚本的`-MODE repair`一次重建全部生成式锚点和关系，再执行返回的`next_action`；不得按Checker逐条编辑缺失锚点。16位波形锚点不是32位receipt，repair不修改中央YAML、receipt、viewer链接、TC身份或分析正文。若相同文档阻塞仍存在，或格式损坏使该动作无法执行，才用普通文本工具修复`error/details`指出的精确标记、路径或行，保留其他BG/TC/ROOT分析与全部WAVEFORM-EVIDENCE，并立即重跑`-MODE repair`和Check；返回`manual_edit_fallback`时按其`scope`和`after_edit`执行。不得用shell或临时Python修改文档，也不得手工构造receipt、YAML或viewer。正常新增时先用`-MODE bug`一次写入一个精确FG/FC/CK/BG/TC路径、BG三个字段和双向ROOT关系，再用`-MODE root`一次写入ROOT五字段；需要修订时幂等重调对应MODE。脚本从`.ucagent/runtime_config.json`指定的统一`current_test_report`验证当前真实报告，报告不存在时先用Check或RunTestCases运行当前stage真实测试，禁止创建或复制报告。有源码时脚本按`path:start-end`和三个真实行号读取源码并自动生成含`<ROOT-SOURCE-FIRST-ERROR>`、`<ROOT-SOURCE-PROPAGATION>`、`<ROOT-SOURCE-OBSERVABLE>`的代码围栏；无源码时使用互斥的`-SOURCE-UNAVAILABLE`。同一CK/BG路径的后续Fail TC直接交给`ApplyWaveInfoEvidence`。完成后必须清除全部`<BUG-TODO>`。有源码时在<ROOT-SOURCE-EVIDENCE>使用不带`L`的`path:起始行-结束行`：`rtl/module.sv:10-14`有效，单行写`rtl/module.sv:10-10`，`rtl/module.sv:10`和`rtl/module.sv:L10-L14`均无效；无源码时使用互斥的`<ROOT-SOURCE-UNAVAILABLE>`。Skill禁用或未复制时，按guide_doc/dut_bug_analysis.md section 5.1用文本工具完成相同结构与证据标准
       - `ApplyWaveInfoEvidence`每次只维护一个精确FG/FC/CK/BG/TC路径。一个BG有多个Fail TC时分别调用；同一CK/BG内不复制BG。同名BG跨CK或目标关联有歧义时传`checkpoint_path="FG-.../FC-.../CK-..."`。一个Fail TC揭示多个独立Bug时保留不同BG，使用相同test_case_tag和不同bug_tag分别调用，所有关联共享一份中央记录。工具保留其他BG路径、兄弟TC和中央记录；新增关联不需要replace_existing，只有替换不同receipt时才显式设为true。不得手工复制receipt字段、中央波形或viewer链接
       - 静态源码分析只产生候选Bug，且仅记录在`{OUT}/{DUT}_static_bug_analysis.md`。只有该候选被失败用例复现并经`WaveInfo`确认后，才能以独立的非`BG-STATIC-*`标签写入动态Bug文档；无法取得波形时不得将其确认为动态Bug
       - {DUT}的verilog源代码位于`{DUT}/{DUT}.v`目录下，其依赖或者上层语言的源码位于目录`{RTL_PATH}/`，文件后缀可能是.v、.sv、.vh、.scala等
@@ -166,7 +166,7 @@ stage:
       - "第3步：配置时钟(时序电路需要，组合电路不需要)"
       - "第4步：实现dut fixture - 管理测试的完整生命周期"
       - "需要将结果及时写入{OUT}/tests/{DUT}_api.py，请使用{DOC_GEN_LANG}编写注释"
-      - "参考Guide_Doc/dut_fixture.md了解标准写法"
+      - "参考guide_doc/dut_fixture.md了解标准写法"
     output_files:
       - "{OUT}/tests/{DUT}_api.py"
     stage:
@@ -188,8 +188,8 @@ stage:
            args:
              target_file: "{OUT}/tests/{DUT}_api.py"
        reference_files:
-         - "Guide_Doc/dut_fixture.md"
-         - "Guide_Doc/dut_function_coverage_def.md"
+         - "guide_doc/dut_fixture.md"
+         - "guide_doc/dut_function_coverage_def.md"
      - name: pytest_fixture_dut_implementation
        desc: "dut fixture实现"
        output_files:
@@ -207,7 +207,7 @@ stage:
            args:
              target_file: "{OUT}/tests/{DUT}_api.py"
        reference_files:
-         - "Guide_Doc/dut_fixture.md"
+         - "guide_doc/dut_fixture.md"
 
   - '$(ref: ./base.yaml::stages.coverage_model_implementation)'
 
@@ -231,7 +231,7 @@ stage:
          - "2. 对env中需要的各个Mock组件进行说明，包括其功能和接口"
          - "3. 对边界条件进行说明，确保env能正确处理这些情况"
          - "4. 生成最后的总env规格说明文档，写入文件{OUT}/{DUT}_env_specification.md，请使用{DOC_GEN_LANG}编写"
-         - "5. 针对每一个组件，需要根据文档模板Guide_Doc/env_spec_template.md进行针对性编写，文件命名格式为{OUT}/{DUT}_env_spec_<component_name>.md"
+         - "5. 针对每一个组件，需要根据文档模板guide_doc/env_spec_template.md进行针对性编写，文件命名格式为{OUT}/{DUT}_env_spec_<component_name>.md"
          - "6. 告诉人类专家你编写的env规格说明文档摘要，让他们了解你的设计思路，请使用{DOC_GEN_LANG}编写"
          - "注意："
          - " - 后续env fixture的实现必须严格按照该规格说明进行"
@@ -241,9 +241,9 @@ stage:
          - name: human_check_env_specification_check
            clss: "HumanChecker"
        reference_files:
-         - "Guide_Doc/dut_fixture.md"
-         - "Guide_Doc/dut_mock.md"
-         - "Guide_Doc/env_spec_template.md"
+         - "guide_doc/dut_fixture.md"
+         - "guide_doc/dut_mock.md"
+         - "guide_doc/env_spec_template.md"
        output_files:
          - "{OUT}/{DUT}_env_specification.md"
          - "{OUT}/{DUT}_env_spec_*.md"
@@ -266,7 +266,7 @@ stage:
              target_file: "{OUT}/tests/{DUT}_api.py"
              min_bundles: 1
        reference_files:
-         - "Guide_Doc/dut_fixture.md"
+         - "guide_doc/dut_fixture.md"
          - "{DUT}/__init__.py"
 
      # Mock 组件设计、实现与测试， 默认ignore相关阶段，可以通过设置IGNORE_MOCK_COMPONENT变量来控制是启用
@@ -279,7 +279,7 @@ stage:
          - "你需要把Class名为MockA的Mock组件写入文件{OUT}/tests/{DUT}_mock_A.py"
          - "Mock组件的实现要有注释，便于理解和使用，请使用{DOC_GEN_LANG}编写注释"
          - "请通过文件 {DUT}/__init__.py获取各个Mock组件的需要访问的引脚"
-         - "具体例子请参考文档Guide_Doc/dut_mock.md"
+         - "具体例子请参考文档guide_doc/dut_mock.md"
          - "注意："
          - " - Mock组件中不要包含复杂的逻辑，只需模拟必要的行为"
          - " - Mock组件的主要功能需要通过on_clock_edge方法进行驱动(通过dut.StepRis/dut.StepFal进行回调注册)"
@@ -295,7 +295,7 @@ stage:
              target_file: "{OUT}/tests/{DUT}_mock_*.py"
              min_mock: 1
        reference_files:
-         - "Guide_Doc/dut_mock.md"
+         - "guide_doc/dut_mock.md"
          - "{DUT}/__init__.py"
        skill_list:
          - "ext/unittest/mock-components"
@@ -305,10 +305,10 @@ stage:
        output_files:
          - "{OUT}/tests/{DUT}_api.py"
        task:
-        - "请参考文档：Guide_Doc/dut_mock_test.md，实现mock_dut fixture"
+        - "请参考文档：guide_doc/dut_mock_test.md，实现mock_dut fixture"
         - "- 需要在文件{OUT}/tests/{DUT}_api.py中实现mock_dut fixture"
        reference_files:
-         - "Guide_Doc/dut_mock_test.md"
+         - "guide_doc/dut_mock_test.md"
        skill_list:
          - "ext/unittest/mock-components"
        checker:
@@ -339,7 +339,7 @@ stage:
              test_dir: "{OUT}/tests"
              test_prefix: "test_api_{DUT}_mock_"
        reference_files:
-         - "Guide_Doc/dut_mock_test.md"
+         - "guide_doc/dut_mock_test.md"
        output_files:
          - "{OUT}/tests/test_{DUT}_mock_*.py"
        ignore: $(IGNORE_MOCK_COMPONENT: true)
@@ -371,7 +371,7 @@ stage:
                 first_arg: "mock_dut"
                 batch_size: 1
           reference_files:
-            - "Guide_Doc/dut_mock_test.md"
+            - "guide_doc/dut_mock_test.md"
           skill_list:
             - "ext/unittest/mock-components"
           output_files:
@@ -398,7 +398,7 @@ stage:
            args:
              target_file: "{OUT}/tests/{DUT}_api.py"
        reference_files:
-         - "Guide_Doc/dut_fixture.md"
+         - "guide_doc/dut_fixture.md"
          - "{DUT}/__init__.py"
      - name: evaluate_env_fixture
        desc: "env fixture实现测试与评估"
@@ -431,8 +431,8 @@ stage:
        output_files:
          - "{OUT}/tests/test_{DUT}_env_fixture.py"
        reference_files:
-         - "Guide_Doc/dut_fixture.md"
-         - "Guide_Doc/dut_test_case.md"
+         - "guide_doc/dut_fixture.md"
+         - "guide_doc/dut_test_case.md"
      - name: human_check_env_implementation
        desc: "人工检查env实现质量"
        task:
@@ -453,7 +453,7 @@ stage:
     output_files:
       - "{OUT}/tests/{DUT}_api.py"
     task:
-      - "请参考文档：Guide_Doc/dut_api_instruction.md创建API"
+      - "请参考文档：guide_doc/dut_api_instruction.md创建API"
       - "所有API必须以'api_{DUT}_'前缀开头，用于封装DUT对应Env的常用操作（注意前缀大小写敏感）"
       - "至少实现1个基础API函数"
       - "原则：让测试人员使用简单的API，而不是复杂的底层信号"
@@ -477,7 +477,7 @@ stage:
           api_prefix: "api_{DUT}_"
           target_file: "{OUT}/tests/{DUT}_api.py"
     reference_files:
-      - "Guide_Doc/dut_api_instruction.md"
+      - "guide_doc/dut_api_instruction.md"
 
   - name: reference_model_implementation
     desc: "参考模型实现"
@@ -535,7 +535,7 @@ stage:
     desc: "基础API功能正确性测试"
     task:
       - "目标: 验证已实现的API函数功能是否正确，确保API接口质量"
-      - "第1步：学习API测试规范 - 阅读Guide_Doc/dut_api_instruction.md，重点关注'API测试'部分"
+      - "第1步：学习API测试规范 - 阅读guide_doc/dut_api_instruction.md，重点关注'API测试'部分"
       - "第2步：分析测试需求 - 查看{OUT}/{DUT}_functions_and_checks.md，在FG-API分组中定位每个API函数对应的准确FC/CK；API测试必须优先完成这些API分组CK的关联和验证"
       - "第3步：创建API测试文件 - 在{OUT}/tests/目录下创建test_{DUT}_api_*.py测试文件"
       - "第4步：编写测试函数，每个测试函数需要："
@@ -559,7 +559,7 @@ stage:
       - "  - 通过`from {DUT}_api import *`正确导入 APIs 和 fixtures (必须用 import *)"
       - "  - 不要尝试修复{DUT}中的bug，而是记录和分析bug（基于源代码分析）"
       - "  - 注释和文档需要使用{DOC_GEN_LANG}编写"
-      - "  - 发现的bug需要计入bug分析文档{OUT}/{DUT}_bug_analysis.md，格式请参考Guide_Doc/dut_bug_analysis.md"
+      - "  - 发现的bug需要计入bug分析文档{OUT}/{DUT}_bug_analysis.md，格式请参考guide_doc/dut_bug_analysis.md"
       - "  - 触发bug对应的测试用例必须 Fail，不能误报为 Pass"
       - "  - API功能测试使用正确预期检查真实DUT输出，适用统一完成条件：测试/API/fixture/ref_model/时序/环境问题必须修复到Pass；只有正确测试确认的DUT设计Bug保留Fail，并完成非零置信度动态Bug、CK、源码根因和真实WaveInfo confirmed证据。不要把此前基础设施自检的‘全部Pass’要求套用到已确认DUT Bug复现用例"
       - "  - API CK失败时先核对coverage/check function、sample时机、API测试激励/driver、预期值和结果采样；CK Fail本身不证明DUT Bug。阶段结束时，每个保留的失败API CK必须有当前报告关联到同一精确CK的正确Fail TC及非零BG/TC记录；每个保留的Fail TC也必须在其报告关联的至少一个CK下入档，但该CK可以已被TC成功触发并通过覆盖，不要求Fail TC关联失败CK"
@@ -597,10 +597,10 @@ stage:
           test_dir: "{OUT}/tests"
     need_human_check: false # 验证复杂DUT时建议开启该人工检查
     reference_files:
-      - "Guide_Doc/dut_api_instruction.md"
-      - "Guide_Doc/dut_bug_analysis.md"
-      - "Guide_Doc/dut_function_coverage_def.md"
-      - "Guide_Doc/dut_test_case.md"
+      - "guide_doc/dut_api_instruction.md"
+      - "guide_doc/dut_bug_analysis.md"
+      - "guide_doc/dut_function_coverage_def.md"
+      - "guide_doc/dut_test_case.md"
       - "{OUT}/{DUT}_static_bug_analysis.md"
 
   - name: create_test_case_templates
@@ -634,7 +634,7 @@ stage:
       - "  - 若Checker列出此前API测试文件中的test_api_basic、test_ref_model等非test_api_{DUT}_*函数，这是上游API测试命名契约错误：应回到basic_api_functional_test按TEST_FUNCTION_CONTRACT_VIOLATION一次修正全部函数名及mark_function引用。禁止在本阶段删除skip、重写env/fake DUT、移动/重命名API测试文件或给这些已实现测试补Not implemented"
       - "  - 该阶段不会生成有效代码行覆盖率数据、测试报告等，因此请忽略相关错误提示"
       - "  - 若存在{OUT}/{DUT}_static_bug_analysis.md，请优先为其中高/中置信度潜在Bug（<BG-STATIC-*>）创建针对性测试用例模板"
-      - "参考Guide_Doc/dut_test_template.md了解模板格式"
+      - "参考guide_doc/dut_test_template.md了解模板格式"
       - "当前批次测点与对应说明节选如下": "{LIST_CK_FILE_BLOCKS}"
       - "完成进度：{COVERED_CKS}/{TOTAL_CKS}个测试用例模板已完成"
     # skill_list:
@@ -662,7 +662,7 @@ stage:
           args_error_msg: "第一个参数必须为env，第二个参数必须ref_model"
     need_human_check: false # 验证复杂DUT时建议开启该人工检查
     reference_files:
-      - "Guide_Doc/dut_test_template.md"
+      - "guide_doc/dut_test_template.md"
       - "{OUT}/{DUT}_static_bug_analysis.md"
 
   - name: comprehensive_verification_and_bug_analysis
@@ -670,7 +670,7 @@ stage:
     task:
       - "目标：将测试模板填充为真实测试，发现并分析芯片bug"
       - "重要：每个Fail TC都不预设责任方。必须先独立推导规格expected并完成测试与验证基础设施分类；只有排除这些问题后，正确测试仍因DUT actual违反规格而自然Fail，才进入动态Bug取证"
-      - "参考Guide_Doc/dut_test_case.md和dut_bug_analysis.md了解实现方法"
+      - "参考guide_doc/dut_test_case.md和dut_bug_analysis.md了解实现方法"
       - "上述过程中若发现之前步骤可能有误，必须先用最早traceback、API契约和源码确认责任文件；只有证据明确时才回到所属阶段最小修正API或功能覆盖，不能在测试阶段凭猜测重写已提供模板"
       - "注意："
       - "  - 工具RunTestCases只运行已有的真实pytest验证用例，它并不进行类似Check那样的结果验证，也不是任意Python或文档维护脚本执行器；禁止创建临时脚本或伪pytest用例批量修改产物。文档修改使用文件工具，重复文本用ReplaceStringInFile的精确line_blocks限定到当前阻塞位置"
@@ -712,8 +712,8 @@ stage:
           test_dir: "{OUT}/tests"
     need_human_check: false # 验证复杂DUT时建议开启该人工检查
     reference_files:
-      - "Guide_Doc/dut_test_case.md"
-      - "Guide_Doc/dut_bug_analysis.md"
+      - "guide_doc/dut_test_case.md"
+      - "guide_doc/dut_bug_analysis.md"
       - "{OUT}/{DUT}_static_bug_analysis.md"
     stage:
       - name: test_case_implementation_in_batch
@@ -732,7 +732,7 @@ stage:
           - "第6步：覆盖CK要求的典型值、边界值、特殊值及必要的状态、时序和异常组合"
           - "第7步：添加严格断言检查输出是否符合预期（Eg: assert actual == expected, error_msg）；测试函数包含ref_model fixture时，可以通过assert actual == ref_model.some_function(input)进行独立比对"
           - "第8步：完成上述所有测试用例后，立即用RunTestCases('{TEST_BATCH_RUN_ARGS}')检查运行结果"
-          - "  - RunTestCases只能运行当前批次已有的真实pytest验证用例；不得把普通Python、临时维护脚本、文档迁移逻辑或为绕过工具边界创建的伪测试交给它。Skill启用且公共dynamic-bug-recording可用时，优先用该Skill脚本和Apply维护{OUT}/{DUT}_bug_analysis.md，其他文档和代码正常编辑；Skill无法恢复已有文档格式时可按下述受控条件最小范围编辑。Skill禁用或脚本未复制时按Guide_Doc/dut_bug_analysis.md section 5.1直接使用文本工具，相同文本出现多次时给ReplaceStringInFile传只覆盖当前Checker阻塞位置的line_blocks"
+          - "  - RunTestCases只能运行当前批次已有的真实pytest验证用例；不得把普通Python、临时维护脚本、文档迁移逻辑或为绕过工具边界创建的伪测试交给它。Skill启用且公共dynamic-bug-recording可用时，优先用该Skill脚本和Apply维护{OUT}/{DUT}_bug_analysis.md，其他文档和代码正常编辑；Skill无法恢复已有文档格式时可按下述受控条件最小范围编辑。Skill禁用或脚本未复制时按guide_doc/dut_bug_analysis.md section 5.1直接使用文本工具，相同文本出现多次时给ReplaceStringInFile传只覆盖当前Checker阻塞位置的line_blocks"
           - "第9步：分析测试结果："
           - "  - 如果Pass且结果符合预期，则继续通过Check工具进行阶段检查"
           - "  - 如果Fail，不预设责任方。先从功能规格、独立参考模型或可验证公式独立推导specification_expected，不得直接相信模板注释、已有断言、静态候选或可疑RTL；为该TC逐项对照input、specification_expected、test_expected、DUT actual和classification。specification_expected与test_expected不一致时立即修正测试并重跑，禁止调用WaveInfo或记录Bug"
@@ -743,7 +743,7 @@ stage:
           - "  - 波形判错前必须阅读测试使用的API/driver、callback和Step顺序，明确输入驱动边沿、ready/valid或等价接受条件、输出有效条件、backpressure和latency，并核对测试是否过早读取或重复Step；只有协议允许的同一事务响应窗口中的expected/actual差异才能支持Bug。任意时间点或无效周期的data不一致只能继续调查，不能直接生成BG"
           - "  - 最终WaveInfo调用必须填写完整signal_groups：时序DUT的时钟、当前功能相关的输入数据/选择/使能、输出数据/状态/有效位、真实协议接受/响应控制，以及至少一个功能选择/状态/错误传播关键路径；组合DUT明确声明combinational且不虚构时钟。在线viewer必须显示同一签名信号集合，禁止只查看目标result后判Bug"
           - "  - 只有正确测试稳定复现DUT缺陷时才保留Fail。每个BG/TC紧跟<WAVEFORM-REF>，每个TC在中央<WAVEFORM-EVIDENCE>中恰有一份真实receipt记录；同一TC多Bug时bug_tags、bug_evidence和顶层信号并集必须完整。YAML和viewer只放在中央记录中"
-          - "  - Skill启用且公共dynamic-bug-recording可用时，尽可能不直接编辑{OUT}/{DUT}_bug_analysis.md：结构、BG机器锚点、TC派生波形锚点/引用或ROOT/BG关系异常先调用record_dynamic_bug.py的-MODE repair一次重建全部生成式锚点和关系，再执行返回的next_action，不得按Checker逐条编辑缺失锚点；16位波形锚点不是32位receipt，repair保留中央YAML、receipt、viewer链接、TC身份及分析正文。正常新增时，对每个新BG路径的第一份精确FG/FC/CK/BG/TC关联调用-MODE bug完整写入BG三个字段，再对每个不同ROOT调用-MODE root完整写入ROOT五字段；该流程完成BG三个字段、唯一<CAUSE-REF-ROOT-XXX>、ROOT五个分析字段及双向链接。若相同文档阻塞仍存在或格式损坏使next_action无法执行，才用普通文本工具修复error/details指出的精确行、标记或路径，保留其他BG/TC/ROOT分析和全部WAVEFORM-EVIDENCE，随后立即重跑-MODE repair和Check；返回manual_edit_fallback时严格按其scope和after_edit执行。该公共Skill不调用SetSkillUsage；已有CK/BG仅新增兄弟TC时直接调用WaveInfo/ApplyWaveInfoEvidence。其他文档和代码正常编辑；Skill禁用或脚本未复制时，按Guide_Doc/dut_bug_analysis.md section 5.1用文本工具完成同一规范"
+          - "  - Skill启用且公共dynamic-bug-recording可用时，尽可能不直接编辑{OUT}/{DUT}_bug_analysis.md：结构、BG机器锚点、TC派生波形锚点/引用或ROOT/BG关系异常先调用record_dynamic_bug.py的-MODE repair一次重建全部生成式锚点和关系，再执行返回的next_action，不得按Checker逐条编辑缺失锚点；16位波形锚点不是32位receipt，repair保留中央YAML、receipt、viewer链接、TC身份及分析正文。正常新增时，对每个新BG路径的第一份精确FG/FC/CK/BG/TC关联调用-MODE bug完整写入BG三个字段，再对每个不同ROOT调用-MODE root完整写入ROOT五字段；该流程完成BG三个字段、唯一<CAUSE-REF-ROOT-XXX>、ROOT五个分析字段及双向链接。若相同文档阻塞仍存在或格式损坏使next_action无法执行，才用普通文本工具修复error/details指出的精确行、标记或路径，保留其他BG/TC/ROOT分析和全部WAVEFORM-EVIDENCE，随后立即重跑-MODE repair和Check；返回manual_edit_fallback时严格按其scope和after_edit执行。该公共Skill不调用SetSkillUsage；已有CK/BG仅新增兄弟TC时直接调用WaveInfo/ApplyWaveInfoEvidence。其他文档和代码正常编辑；Skill禁用或脚本未复制时，按guide_doc/dut_bug_analysis.md section 5.1用文本工具完成同一规范"
           - "  - 动态Bug只写入唯一目标{OUT}/{DUT}_bug_analysis.md，不得根据可见标题另建文件。Markdown、record/Apply和中央YAML test_case使用函数级报告node；非参数化WaveInfo使用同一node。若tests.test_case_instances列出参数化实例，文档TC不变，WaveInfo选择实际FAILED child，YAML executed_test_case由Apply记录该child"
           - "  - 当前批次及最终检查均未确认动态Bug时，保留{OUT}/{DUT}_bug_analysis.md的标题及按顺序封闭的DYNAMIC-BUGS、ROOT-CAUSES、WAVEFORM-EVIDENCE三个空容器；容器正文不得写说明文字、BG-*-0、TC/ROOT或波形占位"
           - "  - 本批次Check及其缓存文档预检固定使用require_current_replay=false：已验证签名receipt即使后来session轮换或原波形文件丢失仍有效，不重放、不刷新，也不要求重跑pytest/WaveInfo；缓存预检只能拒绝文档，不能推进批次。只有最终显式require_current_replay=true的波形门禁会在一次Check中重放全部TC并原子刷新全部语义等价机器证据；若返回[Waveform Semantic Batch Review Required]，原样调用review_batch_call中的ReviewWaveInfoEvidenceBatch取得整批上下文，统一阅读changed_source_files后为全部items补齐review并一次原子提交，最后只调用一次Check，不得逐TC调用Apply或重复运行pytest/WaveInfo/Check。只要正确测试仍Fail，禁止通过删除<TC-*>、<BG-*>或整个FG/FC/CK分支规避门禁"
@@ -774,8 +774,8 @@ stage:
         reference_files:
           - "{OUT}/{DUT}_functions_and_checks.md"
           - "{OUT}/tests/{DUT}_function_coverage_def.py"
-          - "Guide_Doc/dut_test_case.md"
-          - "Guide_Doc/dut_bug_analysis.md"
+          - "guide_doc/dut_test_case.md"
+          - "guide_doc/dut_bug_analysis.md"
           - "{OUT}/{DUT}_static_bug_analysis.md"
         checker:
         - name: no_conftest_file
@@ -837,8 +837,8 @@ stage:
       - "当前完善进度": "{COMPLETED_CKS}/{TOTAL_CKS}"
     reference_files:
       - "{OUT}/{DUT}_functions_and_checks.md"
-      - "Guide_Doc/dut_test_case.md"
-      - "Guide_Doc/dut_bug_analysis.md"
+      - "guide_doc/dut_test_case.md"
+      - "guide_doc/dut_bug_analysis.md"
     checker:
       - name: no_conftest_file
         clss: FilesMustNotExist
@@ -898,7 +898,7 @@ stage:
       - "第4步：根据测试结果更新{OUT}/{DUT}_static_bug_analysis.md中的<LINK-BUG-[BG-TBD]>标签"
       - "  情况A - 测试Fail（Bug已证实）："
       - "    1. 在{OUT}/{DUT}_bug_analysis.md中添加完整动态Bug记录（含<FG-*>/<FC-*>/<CK-*>/<BG-NAME-xx>/<TC-*>完整层级）"
-      - "       - Skill启用且公共dynamic-bug-recording可用时，尽可能不直接编辑{OUT}/{DUT}_bug_analysis.md：结构、BG机器锚点、TC派生波形锚点/引用或关系异常先调用record_dynamic_bug.py的-MODE repair一次重建全部生成式锚点和关系，不得按Checker逐条编辑缺失锚点；repair保留中央签名YAML、receipt、viewer链接、TC身份及分析正文。再用-MODE bug和-MODE root确定性完成BG三字段、ROOT五字段及双向链接，最后用WaveInfo/ApplyWaveInfoEvidence完成中央证据。若执行一次Skill恢复后相同文档格式阻塞仍存在，才按error/details或返回的manual_edit_fallback最小编辑并立即重跑-MODE repair和Check；该公共Skill不调用SetSkillUsage，其他文档和代码正常编辑。Skill禁用或脚本未复制时按Guide_Doc/dut_bug_analysis.md section 5.1用文本工具完成同一结构，最后执行linkbug.py"
+      - "       - Skill启用且公共dynamic-bug-recording可用时，尽可能不直接编辑{OUT}/{DUT}_bug_analysis.md：结构、BG机器锚点、TC派生波形锚点/引用或关系异常先调用record_dynamic_bug.py的-MODE repair一次重建全部生成式锚点和关系，不得按Checker逐条编辑缺失锚点；repair保留中央签名YAML、receipt、viewer链接、TC身份及分析正文。再用-MODE bug和-MODE root确定性完成BG三字段、ROOT五字段及双向链接，最后用WaveInfo/ApplyWaveInfoEvidence完成中央证据。若执行一次Skill恢复后相同文档格式阻塞仍存在，才按error/details或返回的manual_edit_fallback最小编辑并立即重跑-MODE repair和Check；该公共Skill不调用SetSkillUsage，其他文档和代码正常编辑。Skill禁用或脚本未复制时按guide_doc/dut_bug_analysis.md section 5.1用文本工具完成同一结构，最后执行link_bug.py"
       - "    2. 将该静态Bug的 '<LINK-BUG-[BG-TBD]>' 替换为实际动态Bug标签"
       - "       - 若只对应一个动态Bug：<LINK-BUG-[BG-FSM-DEAD-92]>"
       - "       - 若对应多个动态Bug：<LINK-BUG-[BG-FSM-DEAD-92][BG-FSM-DEFAULT-85]>"
@@ -907,7 +907,7 @@ stage:
       - "    1. 将该静态Bug的 '<LINK-BUG-[BG-TBD]>' 替换为 '<LINK-BUG-[BG-NA]>'"
       - "    2. 在 '<LINK-BUG-[BG-NA]>' 下方可选添加一行误判说明（如 '- 误判说明：...'）"
       - "    3. 同步更新汇总表格中的'动态Bug关联'列为 LINK-BUG-[BG-NA]"
-      - "  - LINK回填不依赖linkbug.py：对已有静态报告使用ReplaceStringInFile分别同步修改<STATIC-BUG-SUMMARY>表格最后一列与<STATIC-BUG-DETAILS>中该BG-STATIC条目下唯一的<LINK-BUG-[...]>；修改前确认真实动态BG已在动态文档中完整存在，修改后重新读取两处确保值完全一致。脚本可用时仅作为执行相同校验和替换的可选方式"
+      - "  - LINK回填不依赖link_bug.py：对已有静态报告使用ReplaceStringInFile分别同步修改<STATIC-BUG-SUMMARY>表格最后一列与<STATIC-BUG-DETAILS>中该BG-STATIC条目下唯一的<LINK-BUG-[...]>；修改前确认真实动态BG已在动态文档中完整存在，修改后重新读取两处确保值完全一致。脚本可用时仅作为执行相同校验和替换的可选方式"
       - "第5步：重复第3-4步直到所有<LINK-BUG-[BG-TBD]>均被替换"
       - "第6步：评估本次静态分析的整体效果：发现的潜在Bug数量、证实比例、误报比例及对整体验证的贡献"
       - "注意："
@@ -922,8 +922,8 @@ stage:
     reference_files:
       - "{OUT}/{DUT}_static_bug_analysis.md"
       - "{OUT}/{DUT}_bug_analysis.md"
-      - "Guide_Doc/dut_bug_analysis.md"
-      - "Guide_Doc/dut_test_case.md"
+      - "guide_doc/dut_bug_analysis.md"
+      - "guide_doc/dut_test_case.md"
     checker:
       - name: no_conftest_file
         clss: FilesMustNotExist
@@ -988,7 +988,7 @@ stage:
     need_human_check: false # 验证复杂DUT时建议开启该人工检查
 
     reference_files:
-          - "Guide_Doc/dut_line_coverage.md"
+          - "guide_doc/dut_line_coverage.md"
     skip: true # default skip this stage, can be enabled if needed
 
   - name: generate_random_test_cases
@@ -1018,13 +1018,13 @@ stage:
       - " - 每个用例必须通过 test_utils.get_seed(<seed>) 获取随机种子并立即用它初始化随机数生成器，例如 seed = test_utils.get_seed(1234); random.seed(seed)；禁止直接写 random.seed(<数字>) 或使用其他种子来源，以确保测试可重复"
       - " - 测试用例必须用 test_utils.repeat_count() 获取当前随机循环次数"
       - " - 如果用例有测试区间，需要通过pytest的参数化模式进行区间控制"
-      - " - 其他用例要求请参考文档 Guide_Doc/dut_test_case.md"
+      - " - 其他用例要求请参考文档 guide_doc/dut_test_case.md"
       - " - 需要有合理的断言来检查输出是否符合预期，是否正确"
       - " - 如果随机测试Fail且测试逻辑合理，可能发现了芯片bug，需要保留Fail用例并在{OUT}/{DUT}_bug_analysis.md中基于源码分析bug和修复建议"
       - " - 随机测试中的测试代码、oracle/预期值、fixture/API、参考模型、复位/时序或环境失败必须修复到Pass；只有正确测试稳定复现DUT设计Bug时才保留Fail，并完成非零置信度动态Bug、CK、源码根因和WaveInfo confirmed证据"
       - " - {OUT}/{DUT}_bug_analysis.md是跨阶段累计文档，而本阶段Check只运行{OUT}/tests/test_{DUT}_random*.py并产生局部报告。只对局部报告中逐字出现的TC更新Fail/Pass分类；历史TC未出现在本轮报告不表示它已Pass、失效或路径错误，禁止仅因此删除、改名或重新取证其TC/BG/ROOT/中央波形记录"
       - " - 当前随机TC可按真实报告关系关联多个完整FG/FC/CK路径，且这些CK可以已通过覆盖；不得由TC Fail反推CK Fail。同名BG/TC跨不同CK时必须保留每条真实路径，调用ApplyWaveInfoEvidence时传完整checkpoint_path；同一精确FG/FC/CK/BG路径内不得重复同一TC，中央TC波形记录仍只有一份"
-      - " - 本轮没有确认新的DUT Bug时无需新增BG、ROOT或波形记录，但必须保留累计文档中的历史记录；只有累计文档从未记录任何动态Bug时才使用Guide_Doc/dut_bug_analysis.md第2.1节的三个空容器格式"
+      - " - 本轮没有确认新的DUT Bug时无需新增BG、ROOT或波形记录，但必须保留累计文档中的历史记录；只有累计文档从未记录任何动态Bug时才使用guide_doc/dut_bug_analysis.md第2.1节的三个空容器格式"
       - " - 随机测试动态复现Bug后调用WaveInfo与ApplyWaveInfoEvidence；BG侧写<WAVEFORM-REF>，唯一YAML/viewer集中到<WAVEFORM-EVIDENCE>。同一TC多Bug共享记录且信号取并集；不得修改receipt字段或viewer链接，status: unavailable不能完成阶段"
       - " - 随机波形中的单点data mismatch不能直接判Bug；LLM必须从规格和测试驱动代码确认ready/valid或等价接受/响应条件、Step采样边沿、backpressure、latency和事务归属，只在协议有效的失败事务窗口比较expected/actual"
       - " - 随机测试的最终WaveInfo signal_groups必须包含DUT时钟（若有）、生成该事务的相关输入、被检查的相关输出、协议有效/接受控制和至少一个能解释功能选择或错误传播的关键路径；在线viewer必须展示同一签名集合，不能只保留被断言的数据总线"
@@ -1065,9 +1065,9 @@ stage:
     output_files:
       - "{OUT}/tests/test_{DUT}_random*.py"
     reference_files:
-      - "Guide_Doc/dut_test_case.md"
-      - "Guide_Doc/dut_bug_analysis.md"
-      - "Guide_Doc/dut_test_case_random.md"
+      - "guide_doc/dut_test_case.md"
+      - "guide_doc/dut_bug_analysis.md"
+      - "guide_doc/dut_test_case_random.md"
       - "{OUT}/{DUT}_functions_and_checks.md"
       - "{OUT}/{DUT}_static_bug_analysis.md"
 
@@ -1092,8 +1092,8 @@ stage:
       - "第8步：如果有必要可通过 GotoStage工具重新进入某个阶段进行补充验证"
       - "注意：任务中涉及到的文档和注释，主体需要用{DOC_GEN_LANG}编写"
     reference_files:
-      - "Guide_Doc/dut_bug_analysis.md"
-      - "Guide_Doc/dut_test_summary.md"
+      - "guide_doc/dut_bug_analysis.md"
+      - "guide_doc/dut_test_summary.md"
       - "{OUT}/{DUT}_static_bug_analysis.md"
     output_files:
       - "{OUT}/{DUT}_test_summary.md"
@@ -1142,7 +1142,7 @@ stage:
       - "当前批次待记录Bug（stage_args.bug_list只能包含以下Bug）": "{LIST_CURRENT_BUGS}"
       - "当前记录进度": "{COMPLETED_BUGS}/{TOTAL_BUGS}"
     reference_files:
-      - "Guide_Doc/dut_bug_analysis.md"
+      - "guide_doc/dut_bug_analysis.md"
       - "{OUT}/{DUT}_bug_analysis.md"
       - "{OUT}/{DUT}_static_bug_analysis.md"
     checker:

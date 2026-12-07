@@ -45,7 +45,7 @@ def test_startup_rejects_old_output_before_workspace_initialization(tmp_path, re
         )
     assert "outputs" in str(caught.value)
     assert old.read_bytes() == b"Previous user output\n"
-    assert not (tmp_path / "Guide_Doc").exists()
+    assert not (tmp_path / "guide_doc").exists()
     assert not (tmp_path / ".ucagent/runtime_config.json").exists()
 
 

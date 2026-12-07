@@ -37,7 +37,7 @@ metadata:
 
 ## 产出与结论等级
 
-问题格式见 `Guide_Doc/ut-results.md`，当前分类字段只使用下表，不另造同义状态：
+问题格式见 `guide_doc/ut_results.md`，当前分类字段只使用下表，不另造同义状态：
 
 | classification | 最低依据 |
 |---|---|
@@ -48,7 +48,7 @@ metadata:
 | ruled-out | 针对原假设有具体反证和适用范围，不泛化为没有其他缺陷 |
 
 记录原假设、证明/反证、变更理由、修前/修后运行、注入层、持续检查位置和残余。
-按 `Guide_Doc/ut-results.md` 用 `UTProject(action="export_case", report=..., markdown=...)` 将每个失败 nodeid 发布到自己的 `docs/bugs/open/BUG-001-CASE-001-具体症状/report.md`。疑似同源只共用 BUG 号，不共用报告、波形或结论。修复方向写明能恢复哪个不变量、哪个相邻行为应保持、什么观察能否定建议；证据不足只列判别实验。定向复验不自动关闭。请求 seed 不证明 native argv 生效，收据完整不证明 oracle 独立。
+按 `guide_doc/ut_results.md` 用 `UTProject(action="export_case", report=..., markdown=...)` 将每个失败 nodeid 发布到自己的 `docs/bugs/open/BUG-001-CASE-001-具体症状/report.md`。疑似同源只共用 BUG 号，不共用报告、波形或结论。修复方向写明能恢复哪个不变量、哪个相邻行为应保持、什么观察能否定建议；证据不足只列判别实验。定向复验不自动关闭。请求 seed 不证明 native argv 生效，收据完整不证明 oracle 独立。
 
 ## 如何验收
 
@@ -56,7 +56,7 @@ metadata:
 相应声明；真实设计失败保留 FAIL，设施错误先修复。原生判定、证据缺口和交付范围分开。
 
 运行和计数用 RunToffee / UTProject，不在 Skill 重写。波形观察使用 WaveInfo，按
-Guide_Doc/ut-waveform.md 引用真实节点、信号、窗口及根因分析；缺少实际观察不能确认，
+guide_doc/ut_waveform.md 引用真实节点、信号、窗口及根因分析；缺少实际观察不能确认，
 也不能把源工程历史波形当成本轮证据。
 
 源案例：`ucv4xs/docs/lessons/rtl-verification-soundness-20261026.md`（P11/P12）。

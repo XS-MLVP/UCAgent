@@ -95,7 +95,7 @@ class TestConfigLoader(unittest.TestCase):
         framework_config = load_yaml_with_env_vars(
             os.path.join(current_dir, "..", "ucagent", "setting.yaml")
         )
-        values = {"DUT": "Adder", "OUT": "out", "GUIDE_DOC": "Guide_Doc"}
+        values = {"DUT": "Adder", "OUT": "out", "GUIDE_DOC": "guide_doc"}
         un_write_dirs = [entry.format(**values) for entry in framework_config["un_write_dirs"]]
         write_dirs = [entry.format(**values) for entry in simulator_write_dirs]
         from ucagent.util.file_policy import is_file_writeable
@@ -130,7 +130,7 @@ class TestConfigLoader(unittest.TestCase):
             "Adder/wave.vpd.json",
             "Adder/tests/wave.usdb.bak",
             "Adder/tests/wave.usdb.json.bak",
-            "Guide_Doc/dut_test_case.md",
+            "guide_doc/dut_test_case.md",
         ]
         for path in protected:
             ok, _ = is_file_writeable(
@@ -152,7 +152,7 @@ class TestConfigLoader(unittest.TestCase):
                 "workflows", "unittest.yaml",
             )
         )
-        values = {"DUT": "Adder", "OUT": "out", "GUIDE_DOC": "Guide_Doc"}
+        values = {"DUT": "Adder", "OUT": "out", "GUIDE_DOC": "guide_doc"}
         protected = [entry.format(**values) for entry in framework["un_write_dirs"]]
         writable = [entry.format(**values) for entry in workflow["write_dirs"]]
         with tempfile.TemporaryDirectory() as workspace:

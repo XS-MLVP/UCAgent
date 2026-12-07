@@ -13,6 +13,6 @@ After each evaluation, read `{OUT}/{DUT}_optimization_log.md` or its `.html` vie
 
 The Python reference remains a repairable implementation of README, Spec, architecture, and FG/FC/CK, but a reference repair is never a PPA candidate optimization. If functional evidence proves the reference wrong, repair it and rebuild the Python, RTL, performance, and base-PPA evidence before proposing another candidate; do not compare against the stale base. Never change reference behavior or expected values to make a candidate pass or improve its score.
 
-Use `Guide_Doc/ppa_optimization.md` for the canonical artifact. The normal stage task and Check diagnostics provide the same route without this Skill.
+Use `guide_doc/ppa_optimization.md` for the canonical artifact. The normal stage task and Check diagnostics provide the same route without this Skill.
 
 Optionally call `RunSkillScript` with `commands=[["ext/design-with-ppa/ppa-iteration-analysis", "summarize_ppa.py", ""]]` to extract a bounded area, timing, power and change summary. The script is read-only; `Check` makes the acceptance decision.

@@ -264,7 +264,7 @@ def test_apply_waveinfo_evidence_schema_is_mcp_compatible(tmp_path):
         waveinfo=waveinfo,
         workspace=str(tmp_path),
         write_dirs=["out"],
-        un_write_dirs=["Guide_Doc"],
+        un_write_dirs=["guide_doc"],
     )
     schema = tool.tool_call_schema.model_json_schema()
     mcp_tool = to_mcp_tool(tool)
@@ -1944,7 +1944,7 @@ def test_apply_waveinfo_evidence_accepts_text_created_scaffold_without_skill(tmp
         waveinfo=waveinfo,
         workspace=str(tmp_path),
         write_dirs=["out"],
-        un_write_dirs=["Guide_Doc"],
+        un_write_dirs=["guide_doc"],
     )
 
     applied = yaml.safe_load(
@@ -3130,7 +3130,7 @@ def test_apply_waveinfo_evidence_enforces_path_tag_and_receipt_test_boundaries(t
         encoding="utf-8",
     )
     allowed = tmp_path / "out" / "Demo_bug_analysis.md"
-    blocked = tmp_path / "Guide_Doc" / "dut_bug_analysis.md"
+    blocked = tmp_path / "guide_doc" / "dut_bug_analysis.md"
     allowed.parent.mkdir(exist_ok=True)
     blocked.parent.mkdir(exist_ok=True)
     _write_dynamic_bug_scaffold(allowed)
@@ -3153,7 +3153,7 @@ def test_apply_waveinfo_evidence_enforces_path_tag_and_receipt_test_boundaries(t
         waveinfo=waveinfo,
         workspace=str(tmp_path),
         write_dirs=["out"],
-        un_write_dirs=["Guide_Doc"],
+        un_write_dirs=["guide_doc"],
     )
     base_call = {
         "bug_tag": "BG-DYNAMIC-80",
@@ -3163,7 +3163,7 @@ def test_apply_waveinfo_evidence_enforces_path_tag_and_receipt_test_boundaries(t
     blocked_result = yaml.safe_load(
         tool._run(
             **base_call,
-            target_file="Guide_Doc/dut_bug_analysis.md",
+            target_file="guide_doc/dut_bug_analysis.md",
             receipt_id=apply_receipt["waveform_analysis_receipt"]["receipt_id"],
         )
     )
@@ -3259,7 +3259,7 @@ def test_apply_waveinfo_evidence_enforces_path_tag_and_receipt_test_boundaries(t
 def test_apply_waveinfo_evidence_resolve_target_supports_wildcard_entries(tmp_path):
     """Wildcard un_write_dirs/write_dirs entries gate target resolution like literals."""
     test_dir = tmp_path / "unit_test" / "tests"
-    blocked_doc = tmp_path / "Guide_Doc" / "dut_bug_analysis.md"
+    blocked_doc = tmp_path / "guide_doc" / "dut_bug_analysis.md"
     allowed_doc = tmp_path / "out" / "Demo_bug_analysis.md"
     other_doc = tmp_path / "notes" / "other.md"
     allowed_doc.parent.mkdir(exist_ok=True)
@@ -3273,10 +3273,10 @@ def test_apply_waveinfo_evidence_resolve_target_supports_wildcard_entries(tmp_pa
         waveinfo=waveinfo,
         workspace=str(tmp_path),
         write_dirs=["out/*.md"],
-        un_write_dirs=["Guide_Doc/*.md"],
+        un_write_dirs=["guide_doc/*.md"],
     )
 
-    blocked, reason = tool._resolve_target("Guide_Doc/dut_bug_analysis.md")
+    blocked, reason = tool._resolve_target("guide_doc/dut_bug_analysis.md")
     assert blocked is None
     assert "no-write entry" in reason
 
@@ -3294,8 +3294,8 @@ def test_apply_waveinfo_evidence_resolve_target_write_entry_carves_no_write(
 ):
     """A write entry deeper than the no-write entry re-allows its targets."""
     test_dir = tmp_path / "unit_test" / "tests"
-    carved = tmp_path / "Guide_Doc" / "dut_bug_analysis.md"
-    deeper = tmp_path / "Guide_Doc" / "sub" / "other.md"
+    carved = tmp_path / "guide_doc" / "dut_bug_analysis.md"
+    deeper = tmp_path / "guide_doc" / "sub" / "other.md"
     carved.parent.mkdir(exist_ok=True)
     deeper.parent.mkdir(parents=True, exist_ok=True)
     carved.write_text("# Doc\n", encoding="utf-8")
@@ -3303,15 +3303,15 @@ def test_apply_waveinfo_evidence_resolve_target_write_entry_carves_no_write(
     tool = ApplyWaveInfoEvidence(
         waveinfo=_tool(tmp_path, test_dir),
         workspace=str(tmp_path),
-        write_dirs=["out/*.md", "Guide_Doc/*.md"],
-        un_write_dirs=["Guide_Doc"],
+        write_dirs=["out/*.md", "guide_doc/*.md"],
+        un_write_dirs=["guide_doc"],
     )
 
-    target, reason = tool._resolve_target("Guide_Doc/dut_bug_analysis.md")
+    target, reason = tool._resolve_target("guide_doc/dut_bug_analysis.md")
     assert target is not None
     assert reason is None
 
-    blocked, blocked_reason = tool._resolve_target("Guide_Doc/sub/other.md")
+    blocked, blocked_reason = tool._resolve_target("guide_doc/sub/other.md")
     assert blocked is None
     assert "no-write entry" in blocked_reason
 
@@ -3388,7 +3388,7 @@ def test_parameterized_tc_title_resolves_from_parent_function_docstring(tmp_path
         waveinfo=waveinfo,
         workspace=str(tmp_path),
         write_dirs=["out"],
-        un_write_dirs=["Guide_Doc"],
+        un_write_dirs=["guide_doc"],
     )
 
     title = apply_tool._resolve_test_display_title(

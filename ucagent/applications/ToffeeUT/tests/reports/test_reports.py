@@ -241,7 +241,7 @@ def test_traceability_preserves_many_to_many_case_links_without_adding_credit(re
 
 def test_guide_contains_the_complete_current_generated_example(report_data):
     """Check the normative Markdown example against known synthetic inputs, without embedded JSON."""
-    guide = Path(__file__).parents[2] / "src/toffee_ut/Guide_Doc/ut-results.md"
+    guide = Path(__file__).parents[2] / "src/toffee_ut/guide_doc/ut_results.md"
     example = guide.read_text().split(SUMMARY_START, 1)[1].split(SUMMARY_END, 1)[0]
     capture = {"unit": "unicode_characters", "retention": "head",
                "limits": {"section_chars": 6000, "phase_chars": 12000, "sections": 12},

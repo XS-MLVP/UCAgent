@@ -31,7 +31,7 @@ RECORD_SCRIPTS = (
 )
 LINK_SCRIPT = (
     REPO_ROOT
-    / "ucagent/applications/UnitTest/src/unit_test/skills/static-bug-validation/scripts/linkbug.py"
+    / "ucagent/applications/UnitTest/src/unit_test/skills/static-bug-validation/scripts/link_bug.py"
 )
 STATIC_RECORD_SCRIPT = (
     REPO_ROOT

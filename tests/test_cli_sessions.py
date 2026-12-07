@@ -396,7 +396,8 @@ def test_codex_preserves_tool_names_through_mcp_calls_and_resume(tmp_path, monke
     (tmp_path / "codex-home").mkdir()
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
     requests = []
-    expected_name = ""
+    expected_namespace = ""
+    expected_name = "SetCurrentStageJournal"
 
     class ModelHandler(BaseHTTPRequestHandler):
         """Emit deterministic Responses events without contacting an external model."""
@@ -411,7 +412,7 @@ def test_codex_preserves_tool_names_through_mcp_calls_and_resume(tmp_path, monke
             number = len(requests)
             if number % 2:
                 item = {"id": f"fc_{number}", "type": "function_call", "status": "completed",
-                        "call_id": f"call_{number}", "name": expected_name,
+                        "call_id": f"call_{number}", "namespace": expected_namespace, "name": expected_name,
                         "arguments": json.dumps({"journal": f"evidence-{number}", "mode": "append"})}
             else:
                 item = {"id": f"msg_{number}", "type": "message", "role": "assistant",
@@ -460,16 +461,19 @@ def test_codex_preserves_tool_names_through_mcp_calls_and_resume(tmp_path, monke
             try:
                 with worker_endpoint(owner.test_tools, cfg) as endpoint:
                     backend.endpoint = endpoint
-                    expected_name = f"mcp__{backend._context()['server_name']}__SetCurrentStageJournal"
-                    names.append(expected_name)
+                    expected_namespace = f"mcp__{backend._context()['server_name']}"
+                    names.append(expected_namespace)
                     directories.append(backend.directory)
                     for turn in range(2):
                         start = len(requests)
                         backend.run_turn({"messages": ["Record a journal entry through the provided tool."]})
                         assert len(requests) == start + 2
-                        advertised = [entry["name"] for entry in requests[start]["tools"]
+                        advertised = [entry for entry in requests[start]["tools"]
                                       if entry.get("name", "").startswith("mcp__")]
-                        assert advertised == [expected_name]
+                        assert [(entry["type"], entry["name"]) for entry in advertised] == [
+                            ("namespace", expected_namespace)]
+                        assert [(entry["type"], entry["name"]) for entry in advertised[0]["tools"]] == [
+                            ("function", expected_name)]
                         assert "Set journal success." in json.dumps(requests[start + 1]["input"])
                         assert "unsupported call" not in json.dumps(requests[start + 1]["input"])
                         assert recorded[-1] == (f"evidence-{start + 1}", "append")

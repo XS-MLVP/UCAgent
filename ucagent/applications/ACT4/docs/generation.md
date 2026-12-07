@@ -70,7 +70,7 @@ ucagent "$ACT4_WORKSPACE" H \
 根目录、绝对路径或解析后越出工作区的路径（包括符号链接）。最终报告在
 `act4_assets/H/reports/`。
 默认输出文档为英文，任务提示和配套指南为中文。无需额外传入 ITGen 的
-`--config`、`--append-py-path`、`--guid-doc-path` 或模板路径。
+`--config`、`--append-py-path`、`--guide-doc-path` 或模板路径。
 
 manual 默认从工作区的 `riscv-isa-manual/` 读取。复用外部只读规范库时，可用环境变量：
 
@@ -83,13 +83,13 @@ ucagent "$ACT4_WORKSPACE" H \
 ```
 
 也可用 `--override template_overwrite.ACT4_MANUAL_ROOT=/absolute/path/to/manual`。
-相对路径以工作区为基准。正式输出和 ACT4 副本加入可写目录，`Guide_Doc/` 加入只读目录；
+相对路径以工作区为基准。正式输出和 ACT4 副本加入可写目录，`guide_doc/` 加入只读目录；
 manual 位于可写目录之外，外部 manual 还受核心文件工具的工作区边界约束。
 插件会拒绝 manual 与输出目录或 ACT4 副本重叠的配置。
 ACT4 核心代码的完整性由基线及后续 checker 验证。
 
 工作流不依赖 Skill。可加 `--no-use-skill`，仍使用相同阶段和 checker。
-指南及填写模板会复制到工作区 `Guide_Doc/`，并按阶段列入 `reference_files`；
+指南及填写模板会复制到工作区 `guide_doc/`，并按阶段列入 `reference_files`；
 进入阶段后先阅读列出的规范，再读取任务指定的前序产物。
 
 ### MCP 模式
@@ -147,5 +147,5 @@ ucagent "$ACT4_WORKSPACE" H \
 不得宣称外部 DUT 验证、全量认证、远程 CI 通过或人工审批。
 参考模型失败不能直接缩减资产生成范围；受保护 ACT4 核心代码变化会阻塞工作流。
 
-具体阶段契约见[运行指南](../src/act4_privileged_suite/Guide_Doc/ACT4_Privileged_Suite_Workflow_Guide.md)，
-checker 边界见[checker 总览](../src/act4_privileged_suite/Guide_Doc/ACT4_Checker_Guide/README.md)。
+具体阶段契约见[运行指南](../src/act4_privileged_suite/guide_doc/act4_privileged_suite_workflow_guide.md)，
+checker 边界见[checker 总览](../src/act4_privileged_suite/guide_doc/act4_checker_guide/README.md)。

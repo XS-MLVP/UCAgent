@@ -46,6 +46,6 @@ ucagent --validate-plugin act4-privileged-suite
 中断后使用同一工作区、模块、输出和工作流参数重启，先恢复 journal，再继续当前阶段。
 成功安装的软件通过实际版本探测复用；临时目录被清理或工具被替换时需重新准备，不能沿用旧结论。
 
-规范与产物契约位于 [运行指南目录](src/act4_privileged_suite/Guide_Doc/)，测试与打包见
+规范与产物契约位于 [运行指南目录](src/act4_privileged_suite/guide_doc/)，测试与打包见
 [开发说明](docs/development.md)。本插件沿用仓库根目录的 [许可证](../../../LICENSE)、
 [贡献流程](../../../CONTRIBUTING.md)和[漏洞报告渠道](../../../SECURITY.md)。

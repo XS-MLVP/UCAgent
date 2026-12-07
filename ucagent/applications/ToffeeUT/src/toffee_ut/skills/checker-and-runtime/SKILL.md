@@ -14,8 +14,8 @@ metadata:
 ## 何时使用、准备什么
 
 开发环境、改比较器或复核假通过时使用。输入为有效条件/时间保证明确的合同、独立 oracle、
-真实生成物和实际测试选择。公共运行规则见 `Guide_Doc/ut-environment.md`，结果规则见
-`Guide_Doc/ut-results.md`。
+真实生成物和实际测试选择。公共运行规则见 `guide_doc/ut_environment.md`，结果规则见
+`guide_doc/ut_results.md`。
 
 ## 怎么做
 

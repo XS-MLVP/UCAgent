@@ -258,7 +258,7 @@ class DesignAllPassBatchTestsChecker(UnityChipCheckerBatchTestsImplementation):
                 error="A current shared-test source cannot be inspected for forbidden private access.",
                 exc=exc,
                 artifact=self.test_dir,
-                guide="Guide_Doc/design_ut_contract.md",
+                guide="guide_doc/design_ut_contract.md",
                 expected=(
                     "Every current test is readable Python and does not access private DUT "
                     "or transaction state, call private event helpers, or assign normalized "
@@ -409,7 +409,7 @@ class DesignAllPassBatchTestsChecker(UnityChipCheckerBatchTestsImplementation):
             return False, diagnostic(
                 "design_batch_function_contract_invalid",
                 "The functions-and-checks document cannot be parsed as the current CK authority.",
-                "Use observed.reason to repair the first missing, malformed, or duplicate FG/FC/CK entry in Guide_Doc/design_ut_contract.md format, then call Check again without changing valid CK behavior.",
+                "Use observed.reason to repair the first missing, malformed, or duplicate FG/FC/CK entry in guide_doc/design_ut_contract.md format, then call Check again without changing valid CK behavior.",
                 artifact=self.doc_func_check,
                 location=self.doc_func_check,
                 observed={"reason": str(exc)},

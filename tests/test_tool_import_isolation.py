@@ -82,7 +82,7 @@ class BlockRemovedDependencies(importlib.abc.MetaPathFinder):
             raise ModuleNotFoundError(fullname)
 
 sys.meta_path.insert(0, BlockRemovedDependencies())
-from ucagent.core.tools.memory import MemoryGet, MemoryPut, SemanticSearchInGuidDoc
+from ucagent.core.tools.memory import MemoryGet, MemoryPut, SemanticSearchInGuideDoc
 from ucagent.core.backends.langchain.middleware.messages import TrimAndSummaryMiddleware
 assert not {'langmem', 'trustcall'}.intersection(sys.modules)
 """

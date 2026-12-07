@@ -49,7 +49,7 @@ stage:
       - "读取 {DUT}/README.md"
       - "将结果写入 {OUT}/{DUT}_analysis.md"
     reference_files:
-      - "Guide_Doc/project_analysis_guide.md"
+      - "guide_doc/project_analysis_guide.md"
     output_files:
       - "{OUT}/{DUT}_analysis.md"
     checker:
@@ -101,7 +101,7 @@ stage:
 | `{DUT}` | DUT 子目录名 |
 | `{OUT}` | 工作区下的输出目录，ToffeeUT 默认 `ut_project` |
 | `{WORKSPACE}` | 当前工作区绝对路径 |
-| `{GUIDE_DOC}` | 工作区运行时 `Guide_Doc` 路径 |
+| `{GUIDE_DOC}` | 工作区运行时 `guide_doc` 路径 |
 | `{DOC_GEN_LANG}` | 文档语言，来自模板配置 |
 
 `{OUT}` 在首轮配置渲染时由 `--output` 决定；未指定时取工作流 YAML 声明的 `output`，框架兜底值为 `output`。更改输出路径请使用该选项，不要仅修改 `template_overwrite.OUT`。
@@ -196,7 +196,7 @@ checker:
 - 用 `Check` 完成当前批次并暴露下一批；single 由 Agent 调用 `Complete`，multi 按授权范围完成子阶段并提交，由框架收尾，不为每批重新创建 Sub；
 - 失败诊断只返回有界的缺失范围和下一步，不要把整个源码或日志塞入提示。
 
-功能行映射阶段另有约束：`file_list` 是唯一权威输入；不把 `Guide_Doc` 当作映射目标；每个非空物理行都要有 FG/FC/CK 或有理由的 `IGNORE`；一个区间最多 100 行。详见 `Guide_Doc/dut_line_func_map.md` 及默认配置中的 `functional_line_mapping_gap_analysis`。
+功能行映射阶段另有约束：`file_list` 是唯一权威输入；不把 `guide_doc` 当作映射目标；每个非空物理行都要有 FG/FC/CK 或有理由的 `IGNORE`；一个区间最多 100 行。详见 `guide_doc/dut_line_func_map.md` 及默认配置中的 `functional_line_mapping_gap_analysis`。
 
 ## 7. 自定义工作流
 
@@ -208,7 +208,7 @@ ucagent <workspace> <DUT> \
   --override 'runtime_options.need_ref_model=True'
 ```
 
-新增阶段时同时提供任务、参考文档、输出和 Checker；如果阶段需要技能，确保禁用技能时仍能用普通工具和 Checker 完成同一目标。阶段专属技能、Guide_Doc、模板和脚本共同构成运行时契约，任何一层改动后都应同步测试。
+新增阶段时同时提供任务、参考文档、输出和 Checker；如果阶段需要技能，确保禁用技能时仍能用普通工具和 Checker 完成同一目标。阶段专属技能、guide_doc、模板和脚本共同构成运行时契约，任何一层改动后都应同步测试。
 
 ## 8. 运行时快照
 

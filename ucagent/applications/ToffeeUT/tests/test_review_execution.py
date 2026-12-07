@@ -26,7 +26,7 @@ def workspace(project):
     for name in ('ut_project', 'inputs'):
         (project / name).rename(base / name)
     root = base / 'ut_project'
-    reader = (root / 'docs/bugs/issue-template.md').read_text().split('\n## 机器关联', 1)[0]
+    reader = (root / 'docs/bugs/issue_template.md').read_text().split('\n## 机器关联', 1)[0]
     rtl = base / RTL
     rtl.parent.mkdir(exist_ok=True)
     rtl.write_text('// original\n')
