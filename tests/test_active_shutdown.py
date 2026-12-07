@@ -227,11 +227,19 @@ def test_total_grace_deadline_does_not_reset_and_pending_work_is_visible(tmp_pat
     runtime.manager.save_stage_info.assert_called_once()
 
 
-def test_blocking_cleanup_does_not_hide_grace_expiry_or_disable_force(tmp_path):
+def test_blocking_cleanup_does_not_hide_grace_expiry_or_disable_force(tmp_path, monkeypatch):
     """A slow exporter/cleanup reports its owner and leaves the force action available."""
     forced = Mock()
     host, runtime = make_host(tmp_path, shutdown_timeout=0.04, force_exit=forced)
     entered, release = threading.Event(), threading.Event()
+    reported = threading.Event()
+    report_expiry = host._shutdown_expired
+
+    def report_during_exporter_cleanup():
+        """Deliver the timer callback while the exporter owns cleanup, even after a slow save."""
+        if entered.wait(3):
+            report_expiry()
+            reported.set()
 
     def slow_exporter():
         """Hold a cleanup callback after all task execution has drained."""
@@ -240,14 +248,15 @@ def test_blocking_cleanup_does_not_hide_grace_expiry_or_disable_force(tmp_path):
         assert release.wait(3)
         runtime.agent._cleanup_activity = None
 
+    monkeypatch.setattr(host, "_shutdown_expired", report_during_exporter_cleanup)
     host.add_cleanup(slow_exporter)
     host.start()
     try:
         host.request_shutdown()
-        assert entered.wait(1)
-        assert host.wait(0.1)["instance"] == "closing"
+        assert reported.wait(3), "Expected the grace timer to report the blocked exporter"
+        assert host.snapshot()["instance"] == "closing"
         assert host.shutdown_status()["pending"] == ["Langfuse shutdown"]
-        assert "Langfuse shutdown" in "\n".join(host.output.get_lines())
+        assert "grace period expired; waiting for: Langfuse shutdown." in "\n".join(host.output.get_lines())
         host.registry.execute("q force", runtime.session)
         forced.assert_called_once_with(130)
     finally:
