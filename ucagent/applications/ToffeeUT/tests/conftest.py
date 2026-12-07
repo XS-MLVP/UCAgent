@@ -104,7 +104,7 @@ def audit_case_writer(project):
     from toffee_ut.runner import _signature
 
     root = project / 'ut_project'
-    prose = (root / 'docs/bugs/issue-template.md').read_text().split('\n## 机器关联', 1)[0]
+    prose = (root / 'docs/bugs/issue_template.md').read_text().split('\n## 机器关联', 1)[0]
 
     def write_case(path, issue):
         from toffee_ut.audit import current_run

@@ -31,7 +31,7 @@ def test_workflow_and_direct_defaults_resolve_same_asap7(tmp_path, workflow):
     """Every entry point resolves the installed default without workspace files."""
 
     raw = load_yaml_with_env_vars(
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / f"{workflow}.yaml"
+        next(item.config_file for item in get_plugin().workflows if item.name == workflow)
     )
     selected = resolve_ppa_config(Config(raw))
     assert selected == PPAConfig()
@@ -63,7 +63,7 @@ def test_asap7_asset_and_provenance_are_complete():
     assert b"Copyright" in data[:4000] and b"Redistribution and use" in data[:4000]
     assert "BSD 3-Clause License" in (ASSETS / "LICENSE-ASAP7.txt").read_text()
     declared = {path.name for path in get_plugin().assets}
-    assert {ASAP7_FILE, ASAP7_FILE.replace(".lib", ".manifest.json"), "LICENSE-ASAP7.txt", "SOURCE.md"} <= declared
+    assert {ASAP7_FILE, ASAP7_FILE.replace(".lib", ".manifest.json"), "LICENSE-ASAP7.txt", "source.md"} <= declared
     project = tomllib.loads((PLUGIN_SOURCE.parent / "pyproject.toml").read_text())
     patterns = project["tool"]["setuptools"]["package-data"]["design_with_ppa"]
     assert {"assets/*.lib", "assets/*.json", "assets/*.txt", "assets/*.md"} <= set(patterns)

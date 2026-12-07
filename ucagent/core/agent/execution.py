@@ -31,7 +31,7 @@ class VerifyAgent:
         tmp_overwrite: bool = False,
         template_dir: Optional[str] = None,
         template_cfg: Optional[Dict[str, Any]] = None,
-        guid_doc_path: List[str] = [],
+        guide_doc_path: List[str] = [],
         stream_output: bool = False,
         seed: Optional[int] = None,
         sys_tips: str = "",

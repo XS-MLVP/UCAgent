@@ -395,7 +395,7 @@ class CoverageInfo(UCTool):
             return result
         except (ValueError, KeyError, TypeError, OSError) as error:
             return {"ok": False, "error_code": "UT_COVERAGE_INVALID", "error": str(error)[:1800],
-                    "next_action": "Read Guide_Doc/ut-coverage.md; obtain current native coverage, then review the actual uncovered counters. Do not substitute a zero/full percentage for missing data."}
+                    "next_action": "Read guide_doc/ut_coverage.md; obtain current native coverage, then review the actual uncovered counters. Do not substitute a zero/full percentage for missing data."}
 
 
 class BuildArgs(BaseModel):
@@ -481,7 +481,7 @@ class BuildToffeeDUT(UCTool):
                              cancelled=self.is_force_exit, progress=lambda message: self.stream_queue.put(message))
         except (ValueError, OSError) as error:
             return {"ok": False, "error_code": "UT_BUILD_ERROR", "error": str(error),
-                    "next_action": "Check source_file/filelist/include_dirs, timing, rtl_defines and build_timeout, then read Guide_Doc/ut-project.md. Preserve existing packages and failure logs; ask the operator for a sufficient call window or an unavailable toolchain."}
+                    "next_action": "Check source_file/filelist/include_dirs, timing, rtl_defines and build_timeout, then read guide_doc/ut_project.md. Preserve existing packages and failure logs; ask the operator for a sufficient call window or an unavailable toolchain."}
 
 
 class RunToffee(ManagerTool):

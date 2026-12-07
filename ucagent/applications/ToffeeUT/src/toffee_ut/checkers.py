@@ -136,18 +136,18 @@ class ToffeeUTBatchChecker(Checker):
             self.batch_task.sync_gen_task(generated, notes, "Batch evidence changed")
             if review is not None:
                 self.batch_task.cmp_task_list = [name for name in self.batch_task.cmp_task_list if name in generated]
-            batch_guide = "ut-coverage.md" if self.phase == "coverage_checks" else "ut-stages.md"
+            batch_guide = "ut_coverage.md" if self.phase == "coverage_checks" else "ut_stages.md"
             passed, result = self.batch_task.do_complete(
                 notes, is_complete, "current design, inventory or scenario IDs",
                 "verified line mappings, coverage points or signed test cases",
-                f" Read Guide_Doc/{batch_guide} and handle the next reported batch.")
+                f" Read guide_doc/{batch_guide} and handle the next reported batch.")
             if not passed:
                 if review is not None and isinstance(result, dict):
                     current = self.batch_task.tbd_task_list
                     stale = sorted(set(current) & set(review["stale"]))
                     issues = {name: review["issues"][name] for name in current if name in review["issues"]}
                     if stale or issues:
-                        action = "Correct the listed source entries using Guide_Doc/ut-stages.md and retry Check."
+                        action = "Correct the listed source entries using guide_doc/ut_stages.md and retry Check."
                         if stale:
                             submission = json.dumps({"reviewed_sources": stale}, ensure_ascii=False)
                             action = ("Read the changed sources and correct the listed review entries. "
@@ -164,4 +164,4 @@ class ToffeeUTBatchChecker(Checker):
         except (OSError, ValueError, KeyError, TypeError, SyntaxError, yaml.YAMLError) as error:
             return False, {"error_code": "UT_BATCH_EVIDENCE_INVALID",
                            "error": str(error)[:2000], "artifact": self.phase,
-                           "next_action": "Repair the current source or signed run and recheck this batch using Guide_Doc/ut-stages.md."}
+                           "next_action": "Repair the current source or signed run and recheck this batch using guide_doc/ut_stages.md."}

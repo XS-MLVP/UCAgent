@@ -246,7 +246,7 @@ class VerilogLanguageBackend(RTLLanguageBackend):
 
         return RTLSourceTemplate(
             filename=f"{module_name}.v",
-            coding_guide="Guide_Doc/coding_standard_verilog.md",
+            coding_guide="guide_doc/coding_standard_verilog.md",
             content=(
                 "`default_nettype none\n\n"
                 "// Module: " + module_name + "\n"
@@ -288,7 +288,7 @@ class VerilogLanguageBackend(RTLLanguageBackend):
                 f"tests/{module_name}.ignore and write the matching traced proof "
                 f"in {module_name}_line_coverage_analysis.md."
             ),
-            guide="Guide_Doc/rtl_line_coverage.md",
+            guide="guide_doc/rtl_line_coverage.md",
             report_filename=f"{module_name}_line_coverage_analysis.md",
         )
 
@@ -353,7 +353,7 @@ class ChiselLanguageBackend(RTLLanguageBackend):
 
         return RTLSourceTemplate(
             filename=f"{module_name}.scala",
-            coding_guide="Guide_Doc/coding_standard_chisel.md",
+            coding_guide="guide_doc/coding_standard_chisel.md",
             content=(
                 "/**\n"
                 "  * Module: " + module_name + "\n"
@@ -395,7 +395,7 @@ class ChiselLanguageBackend(RTLLanguageBackend):
                 "Generated implementation line coverage is not an authored Chisel "
                 "source metric."
             ),
-            guide="Guide_Doc/source_validation_chisel.md",
+            guide="guide_doc/source_validation_chisel.md",
             report_filename=f"{module_name}_chisel_source_validation.md",
         )
 
@@ -999,7 +999,7 @@ def build_rtl_template_context(
         guide.is_absolute()
         or ".." in guide.parts
         or not guide.parts
-        or guide.parts[0] != "Guide_Doc"
+        or guide.parts[0] != "guide_doc"
         or guide.suffix.lower() != ".md"
     ):
         raise RTLLanguageError(
@@ -1027,7 +1027,7 @@ def build_rtl_template_context(
         validation_guide.is_absolute()
         or ".." in validation_guide.parts
         or not validation_guide.parts
-        or validation_guide.parts[0] != "Guide_Doc"
+        or validation_guide.parts[0] != "guide_doc"
         or validation_guide.suffix.lower() != ".md"
     ):
         raise RTLLanguageError(
@@ -1051,7 +1051,7 @@ def build_rtl_template_context(
         "RTL_SOURCE_TEMPLATE": resolved.source_template,
         "RTL_SOURCE_TEMPLATE_BODY": bundle.content,
         "RTL_CODING_GUIDE": bundle.coding_guide,
-        "RTL_CODING_GUIDE_FILE": guide.relative_to("Guide_Doc").as_posix(),
+        "RTL_CODING_GUIDE_FILE": guide.relative_to("guide_doc").as_posix(),
         "RTL_LIBRARY_PATHS": json.dumps(
             list(resolved.library_paths), ensure_ascii=True
         ),
@@ -1063,7 +1063,7 @@ def build_rtl_template_context(
         "RTL_SOURCE_VALIDATION_TASK": source_validation.task,
         "RTL_SOURCE_VALIDATION_GUIDE": source_validation.guide,
         "RTL_SOURCE_VALIDATION_GUIDE_FILE": validation_guide.relative_to(
-            "Guide_Doc"
+            "guide_doc"
         ).as_posix(),
         "RTL_SOURCE_VALIDATION_REPORT": (
             f"{base_context['OUT']}/{source_validation.report_filename}"

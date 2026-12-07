@@ -44,7 +44,7 @@ class PluginError(ValueError):
 
 @dataclass(frozen=True)
 class GuideDocCopyPolicy:
-    """Describe how a plugin workflow composes core runtime Guide_Doc files."""
+    """Describe how a plugin workflow composes core runtime guide_doc files."""
 
     default_action: str = "retain"
     retain: tuple[str, ...] = ()
@@ -65,7 +65,7 @@ class GuideDocCopyPolicy:
 
 @dataclass(frozen=True)
 class PluginGuideDocCopyPolicy:
-    """Describe which contributed Guide_Doc files enter one workflow runtime."""
+    """Describe which contributed guide_doc files enter one workflow runtime."""
 
     default_action: str = "retain"
     retain: tuple[str, ...] = ()
@@ -212,11 +212,11 @@ class LoadedPlugin:
 
 
 def resolve_guide_doc_copy_policy(cfg: Any) -> GuideDocCopyPolicy:
-    """Validate the resolved core Guide_Doc composition policy.
+    """Validate the resolved core guide_doc composition policy.
 
     The selected plugin workflow supplies this through its ordinary YAML config,
     so user config and CLI overrides retain the standard configuration priority.
-    Paths identify files relative to the active language's ``Guide_Doc`` root.
+    Paths identify files relative to the active language's ``guide_doc`` root.
     """
 
     try:
@@ -276,7 +276,7 @@ def resolve_guide_doc_copy_policy(cfg: Any) -> GuideDocCopyPolicy:
             previous = owners.get(relative)
             if previous is not None:
                 raise PluginError(
-                    "Guide_Doc core copy path cannot have multiple actions: "
+                    "guide_doc core copy path cannot have multiple actions: "
                     f"{relative!r} is in {previous} and {action}"
                 )
             owners[relative] = action
@@ -348,7 +348,7 @@ def resolve_plugin_guide_doc_copy_policy(cfg: Any) -> PluginGuideDocCopyPolicy:
             relative = path.as_posix()
             if relative in owners:
                 raise PluginError(
-                    "Guide_Doc plugin copy path cannot have multiple actions: "
+                    "guide_doc plugin copy path cannot have multiple actions: "
                     f"{relative!r} is in {owners[relative]} and {action}"
                 )
             owners[relative] = action
@@ -766,7 +766,7 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
         checker_names.add(checker_name)
 
     guide_doc_paths = tuple(
-        _resolve_member(root, Path(path), "Guide_Doc", directory=None)
+        _resolve_member(root, Path(path), "guide_doc", directory=None)
         for path in plugin.guide_doc_paths
     )
     skill_paths = tuple(
@@ -825,7 +825,7 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
                     root, Path(workflow.config_file), "workflow config", directory=False
                 ),
                 guide_doc_paths=tuple(
-                    _resolve_member(root, Path(path), "Guide_Doc", directory=None)
+                    _resolve_member(root, Path(path), "guide_doc", directory=None)
                     for path in workflow.guide_doc_paths
                 ),
                 template_dir=(

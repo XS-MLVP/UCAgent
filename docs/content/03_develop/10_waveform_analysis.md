@@ -22,7 +22,7 @@
 
 TC 的断言、激励或对应测试源码变化时，即使重放出的波形完全一致，该 TC 仍必须报错，保留原分析记录并要求重新分析关联 Bug；测试路径、函数名或参数化 node ID 变化也不能自动建立等价关系。源码、timeline、信号值等签名语义变化返回 `WAVEFORM_SEMANTIC_BATCH_REVIEW_REQUIRED`，并包含 `requires_bug_reanalysis: true`、精确 TC、变化文件和完整 `review_batch_call`，供后续分析使用。先按返回调用使用 `ReviewWaveInfoEvidenceBatch` 准备全部上下文，结合当前 TC、规格、源码和波形重新分析全部关联 Bug，再一次原子提交全部 review；随后按诊断执行一次 `Check`。整次命令可能已刷新其他语义未变的记录，已完成的刷新会有独立日志；每次文档写入仍遵循原子提交约束。
 
-增加 `--reanalyze` 后，命令会调用当前配置的 LLM 处理分类或 replay 失败：`waveform_replay [timeout_seconds] --reanalyze [--max-rounds N]`。只有检查失败才调用 LLM，默认最多重新分析 3 轮；`--max-rounds` 必须与 `--reanalyze` 一起使用，且为正整数。测试超时作用于每次全量测试，不是整个 LLM 任务的总时限。每轮输入包含完整诊断、当前目标和规范要求，LLM 读取 `Guide_Doc/dut_bug_analysis.md`、`Guide_Doc/dut_test_case.md`、当前 TC、规格及相关源码后修改实际产物。Skill 是可选加速路径，禁用或目录缺失时使用普通文件工具完成同一规范。
+增加 `--reanalyze` 后，命令会调用当前配置的 LLM 处理分类或 replay 失败：`waveform_replay [timeout_seconds] --reanalyze [--max-rounds N]`。只有检查失败才调用 LLM，默认最多重新分析 3 轮；`--max-rounds` 必须与 `--reanalyze` 一起使用，且为正整数。测试超时作用于每次全量测试，不是整个 LLM 任务的总时限。每轮输入包含完整诊断、当前目标和规范要求，LLM 读取 `guide_doc/dut_bug_analysis.md`、`guide_doc/dut_test_case.md`、当前 TC、规格及相关源码后修改实际产物。Skill 是可选加速路径，禁用或目录缺失时使用普通文件工具完成同一规范。
 
 确认为 DUT Bug 时，保留正确失败的复现测试，更新 BG/ROOT 分析和签名波形证据。修正错误 TC 后证明某项关联不再是 DUT Bug 时，移除该关联的 TC/引用；保留其他失败 TC 支持的 BG，只删除失去支持的 BG、空动态分支、无人引用的 ROOT 和无人使用的中央波形记录，同时更新静态文档中的失效动态确认链接及已有汇总/报告。局部报告中没有某个 TC 不能作为删除历史记录的依据；不得弱化断言、减少覆盖或删除无关 Bug/共享根因。若仅一项关联被反证而 TC 仍复现其他 Bug，只删除被反证的关联，保留 TC 的真实 Fail 及其余结论。全部动态 Bug 被排除后，保留规范的三个空分区文档。
 

@@ -413,7 +413,7 @@ def functional_coverage_blocker(data, project, phase):
             "observed": {"run": data["run"], "coverage": coverage.get("coverage"), "unmet_total": len(unmet),
                          "unmet_groups": [{**group, "instance": group["instance"][:160]} for group in unmet[:12]]},
             "next_action": "Read the functional coverage JSON listed in this run's manifest, if present. Use "
-                           "Guide_Doc/ut-coverage.md to fix sampling or cover the unmet bins with legal tests. "
+                           "guide_doc/ut_coverage.md to fix sampling or cover the unmet bins with legal tests. "
                            "Verify affected cases, publish a new full with RunToffee(), then call Check again."}
 
 
@@ -525,7 +525,7 @@ def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_c
                             return {"ok": False, "phase": phase, "error_code": "UT_FINAL_BUILD_MISMATCH",
                                     "artifact": (Path(project) / "dut" / dut).as_posix(), "error": check["error"],
                                     "next_action": "Preserve the package and build records. Check the registered recipe "
-                                                   "and current inputs using Guide_Doc/ut-project.md; ask the operator "
+                                                   "and current inputs using guide_doc/ut_project.md; ask the operator "
                                                    "to authorize a rebuild if needed."}
                     if any(problem.startswith("native_line_coverage_") for problem in data["problems"]):
                         raise ValueError("Native coverage is missing, unreviewed, below target or has unresolved gaps. Call CoverageInfo and repair the current coverage review; rerun tests only if collection or stimulus must change")
@@ -551,4 +551,4 @@ def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_c
         return {"ok": True, "phase": phase}
     except (ValueError, KeyError, TypeError, OSError, SyntaxError, yaml.YAMLError) as error:
         return {"ok": False, "error_code": "UT_ARTIFACT_INVALID", "phase": phase,
-                "error": str(error)[:2000], "next_action": "Repair the named artifact using Guide_Doc/ut-contracts.md, then call Check again."}
+                "error": str(error)[:2000], "next_action": "Repair the named artifact using guide_doc/ut_contracts.md, then call Check again."}

@@ -506,7 +506,7 @@ class _BackendRegressionChecker(Checker):
                 error=f"The {self.backend} regression source set or managed runtime is invalid.",
                 exc=exc,
                 artifact=self.test_dir,
-                guide="Guide_Doc/python_dut_interface.md",
+                guide="guide_doc/python_dut_interface.md",
                 expected=(
                     "A non-empty workspace-local shared test set, valid normalized env "
                     f"runtime, and current {self.backend} implementation evidence."
@@ -728,7 +728,7 @@ class _BackendRegressionChecker(Checker):
                 error=f"The passing {self.backend} regression cannot be bound to the current requirements and contracts.",
                 exc=exc,
                 artifact=artifact,
-                guide="Guide_Doc/design_input_and_architecture.md",
+                guide="guide_doc/design_input_and_architecture.md",
                 expected=(
                     "Current README/Spec hashes, architecture, functional contract, shared "
                     "test sources, and regression receipt all describe the same design revision."

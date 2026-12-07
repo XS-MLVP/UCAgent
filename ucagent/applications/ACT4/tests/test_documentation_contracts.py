@@ -13,7 +13,7 @@ from act4_privileged_suite.checkers import act4_asset_consistency
 from act4_privileged_suite.plugin import get_plugin
 
 
-GUIDES = Path(__file__).resolve().parents[1] / "src/act4_privileged_suite/Guide_Doc"
+GUIDES = Path(__file__).resolve().parents[1] / "src/act4_privileged_suite/guide_doc"
 
 
 def test_runtime_heading_spacing() -> None:
@@ -37,7 +37,7 @@ def test_generated_report_heading_spacing() -> None:
 
 def test_manifest_guide_complete_example(tmp_path: Path) -> None:
     """Check the published baseline bytes, hashes and complete manifest together."""
-    text = (GUIDES / "ACT4_Checker_Guide/ACT4FileManifestChecker.md").read_text(encoding="utf-8")
+    text = (GUIDES / "act4_checker_guide/act4_file_manifest_checker.md").read_text(encoding="utf-8")
     baseline, manifest = re.findall(r"```yaml\n(.*?)```", text, re.DOTALL)
     makefile = tmp_path / "riscv-arch-test/Makefile"
     makefile.parent.mkdir()
@@ -62,7 +62,7 @@ def test_manifest_guide_complete_example(tmp_path: Path) -> None:
 
 def test_final_report_guide_complete_example(tmp_path: Path) -> None:
     """Validate the entire published report using the actual final-stage gate."""
-    text = (GUIDES / "ACT4_Checker_Guide/ACT4FinalReportChecker.md").read_text(encoding="utf-8")
+    text = (GUIDES / "act4_checker_guide/act4_final_report_checker.md").read_text(encoding="utf-8")
     report_text = re.search(r"````markdown\n(.*?)````", text, re.DOTALL).group(1)
     report_text += "\n[Environment preparation](../environment/summary.md)\n"
     report_path = tmp_path / "act4_assets/H/reports/H_final_summary_report.md"
@@ -94,7 +94,7 @@ def test_final_report_guide_complete_example(tmp_path: Path) -> None:
 
 def test_reference_run_guide_complete_example(tmp_path: Path) -> None:
     """Check the published log, signature and results as one complete run."""
-    text = (GUIDES / "ACT4_Checker_Guide/ACT4TestAssetChecker.md").read_text(encoding="utf-8")
+    text = (GUIDES / "act4_checker_guide/act4_test_asset_checker.md").read_text(encoding="utf-8")
     log, signature, results = re.findall(r"```(?:text|asm)\n(.*?)```", text, re.DOTALL)
     source = tmp_path / "H-00.S"
     source.write_text("generated source\n", encoding="utf-8")

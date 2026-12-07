@@ -174,5 +174,5 @@ class RepoModuleChecker(Checker):
         except Exception as exc:
             error(f"[RepoModuleChecker/{self.phase}] {traceback.format_exc()[-4000:]}")
             return False, diagnostic("repo_stage_failed", f"{type(exc).__name__}: {exc}"[-6000:],
-                                     "Repair the named unit input or dependency according to Guide_Doc/repo_module.md, then call Check again.",
+                                     "Repair the named unit input or dependency according to guide_doc/repo_module.md, then call Check again.",
                                      artifact=f"repo/{self.phase}")

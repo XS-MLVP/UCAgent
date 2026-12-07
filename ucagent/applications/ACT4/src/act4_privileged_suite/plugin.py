@@ -47,22 +47,22 @@ def get_plugin() -> Plugin:
         workflows=(
             PluginWorkflow(
                 name="privileged-suite-generation",
-                config_file=root / "workflows" / "privileged-suite-generation.yaml",
+                config_file=root / "workflows" / "privileged_suite_generation.yaml",
                 purpose="Generate privileged RISC-V ACT4 test assets from the configured manual.",
-                guide_doc_paths=(root / "Guide_Doc",),
+                guide_doc_paths=(root / "guide_doc",),
                 template_context_factory=validate_input_paths,
             ),
             PluginWorkflow(
                 name="extension-review",
-                config_file=root / "workflows" / "extension-review.yaml",
+                config_file=root / "workflows" / "extension_review.yaml",
                 purpose="Audit existing ACT4 extension assets without changing the input checkout.",
-                guide_doc_paths=(root / "Guide_Doc",),
+                guide_doc_paths=(root / "guide_doc",),
                 template_context_factory=validate_review_paths,
             ),
             PluginWorkflow(
                 name="xiangshan-v3-handoff",
-                config_file=root / "workflows" / "xiangshan-v3-handoff.yaml",
-                guide_doc_paths=(root / "Guide_Doc",),
+                config_file=root / "workflows" / "xiangshan_v3_handoff.yaml",
+                guide_doc_paths=(root / "guide_doc",),
                 template_context_factory=validate_xiangshan_paths,
             ),
         ),

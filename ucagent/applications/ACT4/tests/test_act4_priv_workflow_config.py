@@ -253,7 +253,7 @@ def test_priv_workflow_discovers_ctp_sheet_and_manual_references() -> None:
     raw_testplan = "{OUT}/{DUT}/references/{DUT}_ctp_raw.csv"
 
     native_references = [
-        [path for path in stage["reference_files"] if not path.startswith("Guide_Doc/")]
+        [path for path in stage["reference_files"] if not path.startswith("guide_doc/")]
         for stage in stages
     ]
     assert native_references[0] == [
@@ -339,7 +339,7 @@ def _sha256(path: Path) -> str:
 
 
 def _manual_reference_fixture(tmp_path: Path) -> dict:
-    testplan = tmp_path / "Guide_Doc/H.csv"
+    testplan = tmp_path / "guide_doc/H.csv"
     manual = tmp_path / "manual"
     specification = manual / "src/priv/hypervisor.adoc"
     other_specification = manual / "src/priv/machine.adoc"
@@ -386,7 +386,7 @@ def _manual_reference_fixture(tmp_path: Path) -> dict:
                 "suite": "H",
                 "manual_git_head": None,
                 "testplan": {
-                    "source_path": "Guide_Doc/H.csv",
+                    "source_path": "guide_doc/H.csv",
                     "sha256": _sha256(testplan),
                 },
                 "discovery": {

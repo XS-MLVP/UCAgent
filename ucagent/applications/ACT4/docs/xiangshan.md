@@ -92,4 +92,4 @@ TEST 使用实际 `make list` 中的完整 ACT 程序路径。省略 TEST 为批
 运行现成 ELF 需要 Python 3.11+ 和匹配 emu，不需要 UCAgent、Sail 或商业仿真器。
 状态严格区分 `source_only`、`built_not_run`、`emulator_passed`、`emulator_failed`。
 没有 emu 时可以交付，但必须说明尚未运行 RTL。环境规则见 [环境说明](environment.md)，
-完整产物格式见 [运行指南](../src/act4_privileged_suite/Guide_Doc/ACT4_XiangShan_Handoff_Guide.md)。
+完整产物格式见 [运行指南](../src/act4_privileged_suite/guide_doc/act4_xiang_shan_handoff_guide.md)。

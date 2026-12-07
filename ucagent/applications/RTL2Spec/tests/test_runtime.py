@@ -684,4 +684,4 @@ def test_stage_gates_template_structure(artifacts, phase, defect):
         passed, result = checker.do_check(is_complete=complete)
         assert not passed, result
         assert result["artifact"].endswith("_design_document_zh.md")
-        assert "Guide_Doc/chip_design_document_template_zh.md" in result["next_action"]
+        assert "guide_doc/chip_design_document_template_zh.md" in result["next_action"]

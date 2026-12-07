@@ -61,7 +61,7 @@ def test_adoption_accepts_unregistered_project_and_has_no_execution_tools(tmp_pa
         assert not agent.stage_manager.plugin_manager_tools
         for name in ("UTProject", "BuildToffeeDUT", "RunToffee", "RunBashCommand", "WaveInfo", "CoverageInfo"):
             assert agent.get_tool_by_name(name) is None
-        assert (tmp_path / "Guide_Doc/ut-adoption.md").is_file()
+        assert (tmp_path / "guide_doc/ut_adoption.md").is_file()
         if not skills:
             assert not (tmp_path / ".ucagent/skills").exists()
         assert original.read_text().startswith("# Existing")
@@ -178,7 +178,7 @@ def test_handoff_checks_only_task_scope_and_relevant_local_assets(tmp_path, cont
 def test_complete_adoption_guide_example_matches_the_parser(tmp_path):
     """The canonical example is a valid complete handoff, not a fragment to invent around."""
     package = Path(__file__).resolve().parents[1] / "src/toffee_ut"
-    text = (package / "Guide_Doc/ut-adoption.md").read_text()
+    text = (package / "guide_doc/ut_adoption.md").read_text()
     example = re.search(r"````markdown\n(.*?)^````$", text, re.M | re.S)[1]
     path = tmp_path / "ut_project/docs/reviews/Queue-adoption.md"
     path.parent.mkdir(parents=True)

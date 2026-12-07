@@ -21,7 +21,7 @@ We do not repeat the daily startup steps found in Usage, nor do we treat stage p
 
 ## Parent Workflow Modification Entry Points
 
-Secondary development typically begins with one of four entry points. Process behavior modifications involve `config.yaml`, `inc.yaml`, `eval_*.yaml`, and their `Guide_Doc/` directories; product generation capability modifications involve `tools/workflow_builder/` and the four generators; evaluation, approval, deployment, or UI modifications involve `tools/workflow_evaluation_control/`; and runtime and environment entry modifications involve the root Makefile and setup. After determining the entry point, read the corresponding source code analysis, do not edit a historical `workspace_x/workflow/` first.
+Secondary development typically begins with one of four entry points. Process behavior modifications involve `config.yaml`, `inc.yaml`, `eval_*.yaml`, and their `guide_doc/` directories; product generation capability modifications involve `tools/workflow_builder/` and the four generators; evaluation, approval, deployment, or UI modifications involve `tools/workflow_evaluation_control/`; and runtime and environment entry modifications involve the root Makefile and setup. After determining the entry point, read the corresponding source code analysis, do not edit a historical `workspace_x/workflow/` first.
 
 ## Primary Source Code Areas
 
@@ -33,7 +33,7 @@ Secondary development typically begins with one of four entry points. Process be
 | `tools/workflow_config_generator/` | Generate main configuration and incremental configuration, inject stage contracts |
 | `tools/workflow_guidedoc_generator/` | Generate and register GuideDoc |
 | `tools/workflow_evaluation_control/` | Structured reports, approval, incremental run, deployment history, and console |
-| `Guide_Doc/` | Parent workflow stage execution rules, FAQs, and evaluation rules |
+| `guide_doc/` | Parent workflow stage execution rules, FAQs, and evaluation rules |
 | `regression/` | Model-independent protocols, boundaries, and regression tests |
 
 ## Development Boundaries
@@ -65,7 +65,7 @@ Key entry points can be located using the table below:
 | Generate business Tool | Internal call during build stage | `workflow_tool_generator.core.generate_tools_from_specs` | `workflow/tools/`, tool registration |
 | Generate business Checker | Internal call during build stage | `workflow_checker_generator.core.generate_checkers_from_specs` | Checker, fixture, stage registration |
 | Generate configuration | Internal call during build stage | `workflow_config_generator.core.generate_config` | `workflow/config.yaml`, `config/inc.yaml` |
-| Generate GuideDoc | Internal call during build stage | `workflow_guidedoc_generator.core.generate_guidedocs` | `workflow/Guide_Doc/`, registration |
+| Generate GuideDoc | Internal call during build stage | `workflow_guidedoc_generator.core.generate_guidedocs` | `workflow/guide_doc/`, registration |
 | Write evaluation report | `run_eval_*` | `StructuredJsonStore`, `json_store.mutate_document` | `eval/*.json` |
 | Incremental deployment | `run_inc` | `incremental.deploy_incremental_changes` | `workflow/`, `tmp/change_history/` |
 | Console | `eval-ui` | `review_server.serve` | Update approval, suggestions, and structured design via API |

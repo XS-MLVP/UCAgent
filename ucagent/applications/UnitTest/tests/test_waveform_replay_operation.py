@@ -303,7 +303,7 @@ def test_waveform_replay_reanalyzes_failures_and_revalidates(
 
     assert len(prompts) == 1
     prompt = prompts[0]
-    assert "Guide_Doc/dut_bug_analysis.md section 5.1" in prompt
+    assert "guide_doc/dut_bug_analysis.md section 5.1" in prompt
     assert "tests/test_a.py::test_a changed" in prompt
     assert "If a valid TC still reproduces a DUT Bug, keep it Fail" in prompt
     assert "If a corrected TC passes" in prompt

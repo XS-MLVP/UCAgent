@@ -6,7 +6,7 @@ This directory describes the complete methodology of Workflow Builder from prepa
 ## Usage Lifecycle
 
 1. The user creates the business root directory and `input/`, writing requirements and examples.
-2. Workflow Builder copies public `wfgen/`, `Guide_Doc/`, and business inputs to the build workspace.
+2. Workflow Builder copies public `wfgen/`, `guide_doc/`, and business inputs to the build workspace.
 3. The main workflow generation design files and `workflow/` artifacts are produced, followed by static acceptance.
 4. The user inspects the generated workflow environment, documentation, examples, and `make check`.
 5. The workflow evaluation independently produces findings, which the user approves or suggests improvements on in the console.

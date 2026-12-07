@@ -248,9 +248,9 @@ class WaveformReplay:
                     f"Functions/checks document: {classifier.doc_func_check}\n"
                     f"DUT test directory: {gate.test_dir}\n"
                     f"Related documents and existing summaries: {related_documents}\n"
-                    "Read Guide_Doc/dut_bug_analysis.md and Guide_Doc/dut_test_case.md, "
+                    "Read guide_doc/dut_bug_analysis.md and guide_doc/dut_test_case.md, "
                     "the current documents, exact affected TCs, specification, and relevant source. "
-                    "Follow the complete canonical artifact in Guide_Doc/dut_bug_analysis.md section 5.1.\n"
+                    "Follow the complete canonical artifact in guide_doc/dut_bug_analysis.md section 5.1.\n"
                     "A changed TC requires new analysis even if its waveform is identical. "
                     "First determine whether the failure is a DUT defect or an invalid test, "
                     "fixture, API, reference model, Mock, reset, or timing assumption. "
@@ -299,7 +299,7 @@ class WaveformReplay:
                     prompt += (
                         "Available Skills may accelerate recording and repair; use ListSkill "
                         "and read the applicable SKILL.md before using one. When unavailable, "
-                        "use ordinary file tools and Guide_Doc/dut_bug_analysis.md to produce "
+                        "use ordinary file tools and guide_doc/dut_bug_analysis.md to produce "
                         "the same canonical artifacts.\n"
                     )
                 prompt += f"Validation failure ({failure_scope}):\n{dump_as_json(result)}"

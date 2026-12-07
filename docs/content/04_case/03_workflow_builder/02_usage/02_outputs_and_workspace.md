@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | `input/` | 本次构建输入快照 | 通常不在运行中修改 |
 | `wfgen/` | requirements、构建设计、示例 manifest、实现计划 | 由构建阶段写，控制台仅开放特定结构字段 |
-| `Guide_Doc/` | 母工作流公共阶段指导副本 | 不作为业务产物修改 |
+| `guide_doc/` | 母工作流公共阶段指导副本 | 不作为业务产物修改 |
 | `workflow/` | 最终生成的独立业务工作流 | 构建或受控增量部署修改 |
 | `eval/` | 分项评估、审批、增量和部署报告 | 通过结构化工具或控制台修改 |
 | `res/` | 用户专业知识和建议来源 | 用户维护 |
@@ -29,7 +29,7 @@
 
 ## workflow 交付物
 
-典型产物包含 `config.yaml`、`config/inc.yaml`、`tools/`、`checkers/`、`Guide_Doc/`、`docs/`、`input/example/`、`setup.py`、`requirements.txt`、`ucagent_setup.sh` 和 `Makefile`。
+典型产物包含 `config.yaml`、`config/inc.yaml`、`tools/`、`checkers/`、`guide_doc/`、`docs/`、`input/example/`、`setup.py`、`requirements.txt`、`ucagent_setup.sh` 和 `Makefile`。
 
 ![产物常见结构](../resource/generated_workflow_structure.png)
 

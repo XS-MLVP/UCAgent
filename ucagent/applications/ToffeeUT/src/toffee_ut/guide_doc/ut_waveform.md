@@ -1,0 +1,164 @@
+
+# 波形观察与 Bug 根因复核
+
+## 获取实际观察
+
+`RunToffee` 默认采集登记的原生 DUT 波形，不推进额外时钟、不改变引脚写入方式。
+每个用例的 fixture 各自创建和复位 DUT，在仿真推进前登记，并在正常或异常路径收尾。
+如果多个用例共用同一个 DUT 实例，工具会提示修正 fixture 后定向补采。
+没有可用观察时工具报告具体缺口，不把缺波形变成 PASS。需要补采时才重跑对应选择；
+仅修改分析说明、已有有效原件时不要重新仿真。`waveforms=false` 明确不采集波形，
+因此不能用这次运行完成需要波形证据的根因确认。
+
+先调用 `WaveInfo(test_case_name="<exact-nodeid>")`，查看实际信号目录、记录范围及
+可选波形。一个节点存在多个 DUT 观察时，用返回的 `waveform` 路径明确选择，不猜测。
+默认查询该用例仍适用的 `delta`，也可复用 `full` 中仍适用的录制。`latest_case_attempt` 标明
+本例最近一次未完成的尝试，返回的 `run` 对应实际录制。复核某一轮的 Bug 时，传报告对应的
+`run="results/<run-id>"`。显式选择的归档需要匹配当前输入。已知层次时用具体的 `signal_query` 或直接查
+精确信号和窄时间窗。
+然后传 `signal_groups` 和明确的 `begin_time`、`end_time` 取得完整事件窗口：
+
+```json
+{
+  "test_case_name": "testbenches/queue/tests/test_response.py::test_order",
+  "signal_groups": {
+    "clocks": ["TOP.clk"],
+    "inputs": ["TOP.in_valid", "TOP.in_data", "TOP.out_ready"],
+    "outputs": ["TOP.in_ready", "TOP.out_valid", "TOP.out_data"],
+    "internal": ["TOP.read_ptr"]
+  },
+  "begin_time": 80,
+  "end_time": 131
+}
+```
+
+信号名和窗口必须来自本次实际目录。无时钟 DUT 的 `clocks` 用空数组。窗口时间是
+波形时间戳，不是测试日志里的周期号；先以真实时钟、握手和事务身份对齐，再分析首个
+错误。输出保留 X/Z，不能把未知值当零。结果过多时缩小窗口或相关信号，不能将截断
+数据作为完整证据。
+
+## 分析与工件
+
+原始 FAIL 保留。先排除非法刺激、采样/完成、比较和独立 oracle 错误，再判断 DUT
+是否违反已确认要求。每个 `rtl` 节点在 `waveform_evidence` 中引用本例的 `waveform` 路径、
+实际 `signal_groups` 和关键时刻 `at_time`；从返回的 `timeline` 选择该时刻的一行，将该行所有
+`values` 原样写为带引号的位串，保留前导零和 x/z。正文和 `analysis` 说明这些值为何违反独立要求。
+验收时直接从本轮登记的原始波形读回这些值；原件缺失、归属不符或值不同，就不能确认。
+
+以下是 `BUG-002-CASE-001-恢复出队时重复交付旧条目/report.md` 的**教学提交示例**：假设一个玩具 Queue 的同轮窗口已取得下述观察，演示如何写已确认
+分支。时间和数据不是 DUT 实测；真实报告只引用本例原件与实际观察。如果没有这样的窗口，按 `guide_doc/ut_results.md` 的未确认示例记录缺口。
+
+````markdown
+
+# BUG-002-CASE-001 · Queue：恢复出队时读指针没有前进，消费者第二次仍收到旧条目
+
+**项目/版本**：Queue 教学样例，构建见 toy-wave。
+
+**主题**：连续出队时第二笔重复第一条。
+
+**依据**：FIFO 接口约定、两次输入握手和本例出队波形。
+
+**报告状态**：FAIL / open / rtl；尚未复验。
+
+## 1. Bug 概述
+
+本次观察已定位到 DUT 的出队端口。第二次握手交付了第一条的值，
+不是 monitor 把同一次握手记了两次；修复尚未验证。
+
+## 2. 问题摘要
+
+| 项目 | 内容 |
+|---|---|
+| 模块 | Queue，出队数据选择 |
+| 触发条件 | 两条不同数据入队后连续允许出队 |
+| 直接错误 | 第二次出队应交付 0x52，实际为 0x31 |
+| 受影响机制 | 首次消费后的读槽选择 |
+| 最终现象 | 接收方两次获得同一条数据 |
+| Bug 类型 | FIFO 顺序交付错误 |
+| 修复原则 | 握手消费一次后，下一次必须交付下一个未消费条目 |
+
+## 3. 相关硬件架构
+
+生产者经 `in_valid/in_ready/in_data` 入队，消费者在 `out_valid && out_ready` 的上升沿接收 `out_data`。`read_ptr` 是内部选择状态，不是独立判据。
+
+## 4. 正常行为与规范依据
+
+原件在 `results/toy-wave/`，其中回执和清单定位源与构建。
+选择 `RunToffee(targets=["testbenches/queue/tests/test_response.py::test_order"])`。空队列
+起步，拉低出队 ready，按握手先写 0x31 再写 0x52，随后连续允许出队，全程无复位。
+按 `docs/spec/design/Queue.md` 中 Q-ORDER 的独立依据 `inputs/queue-interface.md#fifo`，
+每个有效握手消费最早尚未交付的条目；两次出队应为 0x31、0x52。
+
+## 5. 当前 RTL 行为
+
+本教学样例只给出端口与内部指针观察，没有受验源码行号；不能从波形反推出某一条赋值语句。
+
+## 6. 缺陷触发过程
+
+[本例原日志](original.log) 的 call 诊断在第二笔报
+`expected=0x52 observed=0x31`，原始判定 FAIL。对齐本节点 WaveInfo 窗口 [80, 131) 的
+时钟和握手：t=90、100 两次输入握手分别接受 0x31、0x52；t=110 第一次出队交付
+0x31，正确。但这次消费后 `read_ptr` 到下一次出队前一直指向槽 0；t=120 第二次
+有效出队时，`out_data` 仍为 0x31。这是首个对外违约事件。独立的入队历史和同沿
+端口值分别支持预期和实际，说明重复值在进入 monitor 之前就已出现。
+
+## 7. 设计意图与边界
+
+背压期间允许保持旧值；完成第一次握手后，第二次握手不能把已消费项作为新交付项。
+
+## 8. 故障传播与影响
+
+已证实的是本配置下连续两次出队中的重复交付；不能据此断定所有背压长度都丢数，
+也没有证明是哪一行 RTL 应改。
+
+## 9. 根因分析
+
+已消费的槽仍然被选中，与 FIFO 的顺序不变量相冲突。重复值在 DUT 引脚上已出现，可排除仅由 monitor 重采导致；具体指针更新条件待查。
+
+## 10. 修复建议
+
+核对恢复后首次握手时的读指针使能。尚无已验证的 RTL 修改。
+
+## 11. 修复前后行为对比
+
+| 条件 | 修前实测 | 修后预期 | 修后实测 |
+|---|---|---|---|
+| 背压后连续出队 | 0x31、0x31 | 0x31、0x52 | 未复验 |
+| 无背压 | 未测 | 仍按序各交付一次 | 未复验 |
+
+## 12. 结论
+
+第二次握手已构成端口违约。保留 FAIL，待原节点及邻近控制有修后结果再关闭。
+
+## 13. 参考信息
+
+`results/toy-wave`；`testbenches/queue/tests/test_response.py::test_order`；需求 `Q-ORDER`；原件 `results/toy-wave/waveforms/main/queue.fst`。
+
+## 机器关联
+
+```yaml
+kind: issue
+run: results/toy-wave
+nodeids:
+  - testbenches/queue/tests/test_response.py::test_order
+classification: rtl
+requirement: Q-ORDER
+evidence: call 第二笔比较失败，同轮窗口中的第二次出队握手仍交付槽 0 的旧值
+next_action: 设计侧核对恢复后首次消费的指针更新使能，验证侧在修后构建复跑原节点及无背压控制
+waveform_evidence:
+  - nodeid: testbenches/queue/tests/test_response.py::test_order
+    waveform: results/toy-wave/waveforms/main/queue.fst
+    at_time: 120
+    signal_groups:
+      clocks: [TOP.clk]
+      inputs: [TOP.out_ready]
+      outputs: [TOP.out_valid, TOP.out_data]
+      internal: [TOP.read_ptr]
+    values: {TOP.clk: '1', TOP.out_ready: '1', TOP.out_valid: '1', TOP.out_data: '00110001', TOP.read_ptr: '0'}
+    analysis: t=110 首次消费后 read_ptr 仍指槽 0，t=120 第二次出队端口重复 0x31，与已接受的第二条 0x52 不符
+```
+````
+
+静态候选的 `status: rtl` 同样需要 `requirement`、当前 `run`、实际失败 `nodeids` 和
+相同的 `waveform_evidence`。`unconfirmed` 是证据未齐的真实状态，不是完成根因任务的
+替代方案。检查只读核对波形，不重新仿真。波形取值吻合不等于根因解释正确。

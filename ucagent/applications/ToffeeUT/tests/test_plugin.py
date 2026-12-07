@@ -226,8 +226,8 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
         assert "{OUT}" not in coverage_tasks and "{DUT}" not in coverage_tasks
         full_tasks = "\n".join(stages["comprehensive_verification_and_bug_analysis"].task())
         assert "完整选择" in full_tasks and "复用 full" in full_tasks
-        assert (project / "Guide_Doc/ut-contracts.md").is_file()
-        assert (project / "Guide_Doc/ut-methods.md").is_file()
+        assert (project / "guide_doc/ut_contracts.md").is_file()
+        assert (project / "guide_doc/ut_methods.md").is_file()
         skill_root = project / ".ucagent/skills"
         available = {f"ext/toffee-ut/{path.parent.name}" for path in (ROOT / "src/toffee_ut/skills").rglob("SKILL.md")}
         if skills:
@@ -281,7 +281,7 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
 def test_runtime_markdown_heading_spacing_and_skill_metadata():
     """Guides, rendered template text and optional method files obey the maintained format."""
     package = ROOT / "src/toffee_ut"
-    files = [*(package / "Guide_Doc").glob("*.md"), *(package / "skills").rglob("*.md"),
+    files = [*(package / "guide_doc").glob("*.md"), *(package / "skills").rglob("*.md"),
              *(package / "templates").rglob("*.md.j2")]
     for path in files:
         lines = path.read_text().splitlines()
@@ -316,7 +316,7 @@ def test_guide_examples_obey_the_actual_contract_parser(tmp_path, checked_eviden
     from toffee_ut.case_pack import parse_case_submission, validate_case_links
     from toffee_ut.project import scaffold
     package = ROOT / "src/toffee_ut"
-    guide = (package / "Guide_Doc/ut-contracts.md").read_text()
+    guide = (package / "guide_doc/ut_contracts.md").read_text()
     examples = re.findall(r"````markdown\n(.*?)^````$", guide, re.M | re.S)
     assert len(examples) == 2
     workspace = tmp_path / "guide_workspace"
@@ -328,12 +328,12 @@ def test_guide_examples_obey_the_actual_contract_parser(tmp_path, checked_eviden
     record_source_documents(workspace, "Queue", "ut_project", capture_source_documents(
         workspace, "Queue", "ut_project", ["inputs/queue-interface.md"]))
     assert audit_project(workspace, "Queue", phase="plan")["ok"]
-    results = (package / "Guide_Doc/ut-results.md").read_text()
+    results = (package / "guide_doc/ut_results.md").read_text()
     issue, report = re.findall(r"````markdown\n(.*?)^````$", results, re.M | re.S)
     reader, binding = parse_case_submission(issue)
     assert binding['classification'] == 'unconfirmed' and '## 机器关联' not in reader
     validate_case_links(reader, {'report.md', 'original.log'}, 'original.log')
-    wave_guide = (package / "Guide_Doc/ut-waveform.md").read_text()
+    wave_guide = (package / "guide_doc/ut_waveform.md").read_text()
     confirmed, = re.findall(r"````markdown\n(.*?)^````$", wave_guide, re.M | re.S)
     reader, rtl = parse_case_submission(confirmed)
     validate_case_links(reader, {'report.md', 'original.log', 'waveform.fst'}, 'original.log')

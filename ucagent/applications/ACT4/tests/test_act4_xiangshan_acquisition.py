@@ -122,7 +122,7 @@ def test_gap_generation_runs_existing_workflow_and_requires_completed_stages(har
     state = harness.state["act4_xiangshan:out/Sstc/handoff:Sstc"]
     acquisition = XiangShanAcquisition(harness.output, roots, state, {}, None)
     scope = acquisition.validate("Sstc")
-    workflow_path = Path(__file__).resolve().parents[1] / "src/act4_privileged_suite/workflows/privileged-suite-generation.yaml"
+    workflow_path = Path(__file__).resolve().parents[1] / "src/act4_privileged_suite/workflows/privileged_suite_generation.yaml"
     workflow = yaml.safe_load(workflow_path.read_text())
     calls = []
 

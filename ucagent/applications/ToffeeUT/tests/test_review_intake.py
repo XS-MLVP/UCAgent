@@ -31,7 +31,7 @@ def report_at(workspace, run, node=FIRST, name='BUG-001-CASE-001-assertion', *, 
     issue = {'kind': 'issue', 'run': run, 'nodeids': [node], 'classification': 'verification',
              'evidence': 'Original pytest diagnostic', 'next_action': 'Review the independent oracle'}
     base = root / 'docs/bugs/open'
-    front = (root / 'docs/bugs/issue-template.md').read_text().split('```yaml\n', 1)[0]
+    front = (root / 'docs/bugs/issue_template.md').read_text().split('```yaml\n', 1)[0]
     markdown = front + '```yaml\n' + yaml.safe_dump(issue, sort_keys=False) + '```\n'
     if legacy:
         base.mkdir(parents=True, exist_ok=True)
@@ -388,7 +388,7 @@ def test_super_delegates_followup_to_a_tool_enabled_sub(original, monkeypatch):
         tools = {tool.name: tool for tool in worker.test_tools}
         assert {'ReviewUTCase', 'Check', 'SubmitTaskResult'} <= tools.keys()
         assert not {'RunToffee', 'RunBashCommand', 'EditTextFile'} & tools.keys()
-        tools['ReadTextFile'].invoke({'path': 'Guide_Doc/ut-bug-review.md'})
+        tools['ReadTextFile'].invoke({'path': 'guide_doc/ut_bug_review.md'})
         case_tool = tools['ReviewUTCase']
         listed, = case_tool.invoke({'action': 'list'})['cases']
         assert listed['nodeid'] == FIRST
@@ -491,7 +491,7 @@ def test_cli_publishes_and_rechecks_without_a_second_output_directory(original, 
     run = run_tests(original, 'Block', seed=37, line_coverage_required=False)['run']
     draft = original.parent / 'draft.md'
     root = original / 'ut_project'
-    front = (root / 'docs/bugs/issue-template.md').read_text().split('```yaml\n', 1)[0]
+    front = (root / 'docs/bugs/issue_template.md').read_text().split('```yaml\n', 1)[0]
     issue = {'kind': 'issue', 'run': run, 'nodeids': [FIRST], 'classification': 'verification',
              'evidence': 'Original assertion witness', 'next_action': 'Read the recorded checker output'}
     draft.write_text(front + '```yaml\n' + yaml.safe_dump(issue) + '```\n')

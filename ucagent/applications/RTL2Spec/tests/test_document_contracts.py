@@ -86,7 +86,7 @@ def test_port_scaffold_contains_exact_facts(documents):
 
 def test_runtime_guide_example_satisfies_the_draft_contract(tmp_path):
     """Complete teaching artifacts must pass draft and review against the published RTL."""
-    guide = (TEMPLATE.parent / "generation-guide.md").read_text(encoding="utf-8")
+    guide = (TEMPLATE.parent / "generation_guide.md").read_text(encoding="utf-8")
     rtl = guide.split("```verilog\n", 1)[1].split("\n```", 1)[0]
     document = guide.split("````markdown\n", 1)[1].split("\n````", 1)[0]
     source = tmp_path / "inputs/ExampleBlock"
@@ -97,7 +97,7 @@ def test_runtime_guide_example_satisfies_the_draft_contract(tmp_path):
     design, report = artifact_paths(tmp_path, "ExampleBlock")
     design.write_text(document + "\n", encoding="utf-8")
     report.write_text(
-        (TEMPLATE.parent / "document-quality-review-template.md").read_text(encoding="utf-8")
+        (TEMPLATE.parent / "document_quality_review_template.md").read_text(encoding="utf-8")
         .replace("[DUT]", "ExampleBlock")
         .replace("[config]", "DefaultConfig")
         .replace("[manifest 中的基线]", "fixture")
@@ -111,7 +111,7 @@ def test_runtime_guide_example_satisfies_the_draft_contract(tmp_path):
     prepare_review(tmp_path, "ExampleBlock", "DefaultConfig", generic=True)
     path = tmp_path / "outputs/semantic_review.json"
     current = json.loads(path.read_text())
-    guide = (TEMPLATE.parent / "source-review-guide.md").read_text(encoding="utf-8")
+    guide = (TEMPLATE.parent / "source_review_guide.md").read_text(encoding="utf-8")
     example = json.loads(guide.split("```json\n", 1)[1].split("\n```", 1)[0])
     example["baseline"] = current["baseline"]
     example["behaviors"][0]["fingerprint"] = current["baseline"]["behavior_fingerprints"]["P-FORWARD"]
@@ -143,13 +143,13 @@ def test_public_status_table_keeps_the_existing_structure(documents, public_stat
 def test_generation_resources_preserve_the_behavioral_boundary():
     """Writing rules agree without adding a runtime semantic or keyword gate."""
     template = TEMPLATE.read_text(encoding="utf-8")
-    generation = (TEMPLATE.parent / "generation-guide.md").read_text(encoding="utf-8")
-    review = (TEMPLATE.parent / "source-review-guide.md").read_text(encoding="utf-8")
+    generation = (TEMPLATE.parent / "generation_guide.md").read_text(encoding="utf-8")
+    review = (TEMPLATE.parent / "source_review_guide.md").read_text(encoding="utf-8")
     for text in (template, generation, review):
         for obligation in ("内部控制 FSM", "事务历史", "P/CK/COV/CASE"):
             assert obligation in text
     for guide in (generation, review):
-        assert "Guide_Doc/chip_design_document_template_zh.md" in guide
+        assert "guide_doc/chip_design_document_template_zh.md" in guide
     for obligation in ("公开状态", "payload 保持", "吞吐"):
         assert obligation in template
     for text in (template, review):

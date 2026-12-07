@@ -15,7 +15,7 @@ Tool 是母工作流向 UCAgent 暴露的确定性能力，也是母工作流生
 - `tools/workflow_tool_generator/templates.py`：内置工具与通用源码 renderer。
 - `tools/workflow_tool_generator/uc_tools.py`：给母 Agent调用的参数模型和 UCTool。
 - 根 `config.yaml`：哪个母阶段调用生成器、传哪些 spec。
-- `Guide_Doc/stages/`：告诉母 Agent怎样准备 spec 和批量生成。
+- `guide_doc/stages/`：告诉母 Agent怎样准备 spec 和批量生成。
 - `regression/`：工具描述、交付契约和稳定性验证。
 
 后文中的 DOCX 工具案例应理解为“如何验证母生成器扩展是否能支持一种业务”，不是要求开发者把 DOCX 逻辑写入 WorkflowToolGenerator。

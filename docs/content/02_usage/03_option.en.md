@@ -24,7 +24,7 @@ New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagen
 
 ### Output
 
-- The workflow prepares `Guide_Doc/` and generates documentation, tests, and run results by stage. `--output` overrides the workflow's output directory. ToffeeUT defaults to `ut_project`; actual run evidence goes under `ut_project/results/`.
+- The workflow prepares `guide_doc/` and generates documentation, tests, and run results by stage. `--output` overrides the workflow's output directory. ToffeeUT defaults to `ut_project`; actual run evidence goes under `ut_project/results/`.
 
 > For a detailed explanation of the output, refer to [Result Analysis and Process Summary](../01_start/06_summary.md#workspace-structure)
 
@@ -102,7 +102,7 @@ See [Web Master User Guide](07_web_master.md) for the Master's Dashboard, Launch
 | --template-cfg-override | | path (repeatable) | [] | Override template configuration from YAML files, can be used multiple times |
 | --no-write          | -nw  | path1 path2 ... | None     | Prohibits writing to specified files or directories; paths must be within the workspace, and non-wildcard paths must already exist |
 | --gen-instruct-file | -gif | file | AGENTS.md | Generate a guidance file for external Agents under the workspace (overwrites if exists) |
-| --guid-doc-path | | path (repeatable) | None | Select custom Guide_Doc directory or append files |
+| --guide-doc-path | | path (repeatable) | None | Select custom guide_doc directory or append files |
 
 ### Tools and skills
 
@@ -159,7 +159,7 @@ The ToDo tool is used to record plans and does not replace stage verification. S
 | --emulate-config | | flag | No | Traverse configured stages and run their checks |
 | --version     |      | flag        |        | Prints the version and exits                                          |
 | --upgrade     |      | [pip_args]  | No     | Upgrades UCAgent from the GitHub main branch; optional additional pip arguments can be passed  |
-| --check       |      | flag        | No     | Checks for the existence of default configuration, language directories, templates, and Guide_Doc, then exits |
+| --check       |      | flag        | No     | Checks for the existence of default configuration, language directories, templates, and guide_doc, then exits |
 | --hook-message|      | str         | None     | Hook continue/complete key for custom prompt handling (used by Code Agent) |
 
 ### Examples

@@ -506,9 +506,9 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
     )
 
     resources.add_argument(
-        "--guid-doc-path",
+        "--guide-doc-path",
         action='append', default=[], type=str,
-        help="Path to the custom Guide_Doc directory or file to append (can be used multiple times). If no path specified, the default Guide_Doc from the package will be used."
+        help="Path to the custom guide_doc directory or file to append (can be used multiple times). If no path specified, the default guide_doc from the package will be used."
     )
 
     execution.add_argument("--agent-mode", choices=["single", "multi"], default=None,

@@ -36,7 +36,7 @@ def test_heading_contract(original, replacement):
     text = FIXTURE.read_text(encoding="utf-8").replace(original, replacement)
     result = validate_structure(text, "Sbuffer")
     assert result and result[0]["expected"]
-    assert "Guide_Doc/chip_design_document_template_zh.md" in result[0]["next_action"]
+    assert "guide_doc/chip_design_document_template_zh.md" in result[0]["next_action"]
 
 
 def test_heading_order_is_checked():

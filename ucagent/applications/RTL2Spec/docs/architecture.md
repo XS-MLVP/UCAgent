@@ -65,11 +65,11 @@ flowchart TD
 
 两套启动模板都已在 `template_overwrite` 中显式设置配置标签，用户直接编辑该字段即可，无需设置环境变量。环境变量只提供工作流默认值，在 YAML 加载时解析；显式启动配置覆盖该默认值，最终的 `{XS_CONFIG}`、`{GENERIC_CONFIG}` 在模板渲染时替换。后续操作使用已经传入的 `config`，不能重新读取环境变量改变本次配置。通用工作流中的配置名称也不能代替 `rtl2spec.json` 中的输入选项。
 
-两条工作流都不依赖 Skill。必需的任务和格式要求由阶段提示、`Guide_Doc`、工具参数和模板提供，关闭 Skill 时仍应能完成相同验收。
+两条工作流都不依赖 Skill。必需的任务和格式要求由阶段提示、`guide_doc`、工具参数和模板提供，关闭 Skill 时仍应能完成相同验收。
 
 ## 四阶段工作流
 
-工作流定义分别位于 [xiangshan-design-document.yaml](../src/rtl2spec/workflows/xiangshan-design-document.yaml) 和 [generic-design-document.yaml](../src/rtl2spec/workflows/generic-design-document.yaml)。两者获取输入证据的方法不同，后续文档和验收契约相同。下表工具操作以香山名称表示，通用操作加 `generic_` 前缀。
+工作流定义分别位于 [xiangshan_design_document.yaml](../src/rtl2spec/workflows/xiangshan_design_document.yaml) 和 [generic_design_document.yaml](../src/rtl2spec/workflows/generic_design_document.yaml)。两者获取输入证据的方法不同，后续文档和验收契约相同。下表工具操作以香山名称表示，通用操作加 `generic_` 前缀。
 
 | 阶段 / checker phase | 工作与主要产物 | 阶段验收内容 |
 | --- | --- | --- |
@@ -124,7 +124,7 @@ flowchart TD
 
 ### 文档解析与确定性规则
 
-[documents.py](../src/rtl2spec/documents.py) 使用 `markdown-it-py` 解析标题、表格和代码块，区分正文与代码围栏、引用中的示例。章节结构和规范表头来自[文档模板](../src/rtl2spec/Guide_Doc/chip_design_document_template_zh.md)，本地化字段名和状态标签来自 [artifact-templates.json](../src/rtl2spec/Guide_Doc/artifact-templates.json)。维护时应修改这些契约来源，避免在 Python 中另抄一份中文标题列表。
+[documents.py](../src/rtl2spec/documents.py) 使用 `markdown-it-py` 解析标题、表格和代码块，区分正文与代码围栏、引用中的示例。章节结构和规范表头来自[文档模板](../src/rtl2spec/guide_doc/chip_design_document_template_zh.md)，本地化字段名和状态标签来自 [artifact_templates.json](../src/rtl2spec/guide_doc/artifact_templates.json)。维护时应修改这些契约来源，避免在 Python 中另抄一份中文标题列表。
 
 [contracts.py](../src/rtl2spec/contracts.py) 实现共享文档规则，精确端口比对由 `validation.py` 补充：
 
@@ -139,7 +139,7 @@ flowchart TD
 | 接口映射 | 逻辑接口未定义、实际端口遗漏或重复、名称或方向/位宽错误 | 多个实际端口可以归属同一个逻辑接口 |
 | 签核状态 | 必需签核项缺失、文档与报告矛盾、没有执行证据却宣称验证通过 | 文档审阅通过与硬件验证通过分开；有理由的不适用和已解决的文档开放项有效 |
 
-完整字段和状态约束以 [Guide_Doc/generation-guide.md 的确定性验收规则](../src/rtl2spec/Guide_Doc/generation-guide.md#确定性验收规则)为准。源码引用的存在性与范围检查不能证明引用确实支撑结论；Mermaid 检查也只覆盖 Markdown 围栏结构，不执行渲染或完整 Mermaid 语法验证。
+完整字段和状态约束以 [guide_doc/generation_guide.md 的确定性验收规则](../src/rtl2spec/guide_doc/generation_guide.md#确定性验收规则)为准。源码引用的存在性与范围检查不能证明引用确实支撑结论；Mermaid 检查也只覆盖 Markdown 围栏结构，不执行渲染或完整 Mermaid 语法验证。
 
 质量报告须以唯一的一级标题开始，六个固定二级区块依次出现且各有内容。文字说明或有非空数据单元格的表格均可；空表头、全空数据行、注释、子标题和围栏示例不能独立满足内容要求。这项检查保证报告结构与内容存在，不自动确认人工填写的事实统计数量或复核结论正确。
 
@@ -170,7 +170,7 @@ flowchart TD
 
 [review.py](../src/rtl2spec/review.py) 将语义复核组织成逐行为记录。`prepare_review()` 提取当前 `P-*`，为每项建立结构化事实及接受边界、存储与背压、旁路、配置、复位恢复、环境假设及验证计划七类问题。AI 填写事实、结论和证据，checker 检查事实是否出现在引用 RTL 范围中，并检查七项是否完整、状态是否有效、源码范围是否真实，以及 CK/COV 是否属于该行为的测试计划。
 
-每个复核项至少引用一个允许的源文件范围，每段为 1 至 100 行且不能全空，并须与对应 P-* 正文引用的至少一个 E-* 范围在同一文件内相交。`asserted` 和 `no_deterministic_fact` 都遵守此要求；OPEN-* 说明判定缺口，不能替代实际源码引用。`open` 状态须引用文档中仍为 `Open` 或 `Deferred` 的开放项。完整 JSON 格式与填写方式见 [Guide_Doc/source-review-guide.md](../src/rtl2spec/Guide_Doc/source-review-guide.md)。
+每个复核项至少引用一个允许的源文件范围，每段为 1 至 100 行且不能全空，并须与对应 P-* 正文引用的至少一个 E-* 范围在同一文件内相交。`asserted` 和 `no_deterministic_fact` 都遵守此要求；OPEN-* 说明判定缺口，不能替代实际源码引用。`open` 状态须引用文档中仍为 `Open` 或 `Deferred` 的开放项。完整 JSON 格式与填写方式见 [guide_doc/source_review_guide.md](../src/rtl2spec/guide_doc/source_review_guide.md)。
 
 结构化事实检查由 pyslang 语法树提取目标模块内的赋值，再按 HDL token 比较 `lhs/rhs`、赋值运算符、过程类型、事件以及从外到内的全部 if/else 条件。引用范围必须覆盖完整赋值，并与正文 E-* 范围相交。它支持连续赋值和受限的 always/always_ff/always_comb/always_latch；普通 always 必须有事件，always_ff 要求单一边沿事件。case、循环、generate、函数体内赋值、额外延迟和多重事件控制不产生确定性事实。函数调用 RHS 只核对调用表达式，不展开函数体。
 

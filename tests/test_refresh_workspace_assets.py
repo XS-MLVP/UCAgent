@@ -18,8 +18,8 @@ def _populate_workspace(workspace: Path) -> list[Path]:
     (workspace / ".ucagent/skills/public/SKILL.md").write_text(
         "stale skill\n", encoding="utf-8"
     )
-    (workspace / "Guide_Doc").mkdir()
-    (workspace / "Guide_Doc/guide.md").write_text("stale guide\n", encoding="utf-8")
+    (workspace / "guide_doc").mkdir()
+    (workspace / "guide_doc/guide.md").write_text("stale guide\n", encoding="utf-8")
     preserved = [
         workspace / ".ucagent/runtime_config.json",
         workspace / ".ucagent/ucagent_info.json",
@@ -40,7 +40,7 @@ def _populate_workspace(workspace: Path) -> list[Path]:
     return preserved
 
 
-def _run_script(workspace: Path, guide_doc_cache: str = "Guide_Doc"):
+def _run_script(workspace: Path, guide_doc_cache: str = "guide_doc"):
     return subprocess.run(
         [
             sys.executable,
@@ -66,10 +66,10 @@ def test_refresh_removes_only_copied_workspace_assets(tmp_path):
 
     assert result.returncode == 0, result.stderr or result.stdout
     assert not (workspace / ".ucagent/skills").exists()
-    assert not (workspace / "Guide_Doc").exists()
+    assert not (workspace / "guide_doc").exists()
     assert all(path.is_file() for path in preserved)
     assert "removed cache directory: .ucagent/skills" in result.stdout
-    assert "removed cache directory: Guide_Doc" in result.stdout
+    assert "removed cache directory: guide_doc" in result.stdout
     assert "Restart UCAgent" in result.stdout
 
 
@@ -82,13 +82,13 @@ def test_refresh_unlinks_cache_symlink_without_following_it(tmp_path):
     outside_file.write_text("keep\n", encoding="utf-8")
     (workspace / ".ucagent").mkdir()
     (workspace / ".ucagent/skills").symlink_to(outside, target_is_directory=True)
-    (workspace / "Guide_Doc").symlink_to(outside, target_is_directory=True)
+    (workspace / "guide_doc").symlink_to(outside, target_is_directory=True)
 
     result = _run_script(workspace)
 
     assert result.returncode == 0, result.stdout
     assert not (workspace / ".ucagent/skills").exists()
-    assert not (workspace / "Guide_Doc").exists()
+    assert not (workspace / "guide_doc").exists()
     assert outside_file.read_text(encoding="utf-8") == "keep\n"
 
 
@@ -98,10 +98,10 @@ def test_refresh_rejects_unsafe_workspace_and_guide_paths(tmp_path):
 
     for unsafe_guide in (
         "",
-        "../Guide_Doc",
-        "/tmp/Guide_Doc",
-        "docs/../Guide_Doc",
-        ".ucagent/Guide_Doc",
+        "../guide_doc",
+        "/tmp/guide_doc",
+        "docs/../guide_doc",
+        ".ucagent/guide_doc",
         "unit_test",
     ):
         result = _run_script(workspace, unsafe_guide)
@@ -119,13 +119,13 @@ def test_refresh_rejects_symlinked_cache_parent(tmp_path):
     (outside / "skills").mkdir()
     (outside / "skills/keep.md").write_text("keep\n", encoding="utf-8")
     (workspace / ".ucagent").symlink_to(outside, target_is_directory=True)
-    (workspace / "Guide_Doc").mkdir()
+    (workspace / "guide_doc").mkdir()
 
     result = _run_script(workspace)
 
     assert result.returncode == 2
     assert (outside / "skills/keep.md").is_file()
-    assert (workspace / "Guide_Doc").is_dir()
+    assert (workspace / "guide_doc").is_dir()
 
 
 def test_refresh_validates_all_targets_before_removing_any_cache(tmp_path):
@@ -134,13 +134,13 @@ def test_refresh_validates_all_targets_before_removing_any_cache(tmp_path):
     (workspace / ".ucagent/skills").mkdir(parents=True)
     skill_file = workspace / ".ucagent/skills/keep.md"
     skill_file.write_text("stale but recoverable\n", encoding="utf-8")
-    (workspace / "Guide_Doc").write_text("not a directory\n", encoding="utf-8")
+    (workspace / "guide_doc").write_text("not a directory\n", encoding="utf-8")
 
     result = _run_script(workspace)
 
     assert result.returncode == 2
     assert skill_file.is_file()
-    assert (workspace / "Guide_Doc").is_file()
+    assert (workspace / "guide_doc").is_file()
 
 
 def test_make_refresh_target_uses_explicit_workspace(tmp_path):
@@ -172,5 +172,5 @@ def test_make_refresh_target_uses_explicit_workspace(tmp_path):
 
     assert result.returncode == 0, result.stderr or result.stdout
     assert not (workspace / ".ucagent/skills").exists()
-    assert not (workspace / "Guide_Doc").exists()
+    assert not (workspace / "guide_doc").exists()
     assert all(path.is_file() for path in preserved)

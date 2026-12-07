@@ -301,7 +301,7 @@ class DesignArchitectureChecker(Checker):
                 error="The architecture document does not satisfy the machine-readable design contract.",
                 exc=exc,
                 artifact=self.architecture_file,
-                guide="Guide_Doc/design_input_and_architecture.md",
+                guide="guide_doc/design_input_and_architecture.md",
                 expected=(
                     "Exactly one architecture YAML block with schema 1.0, a complete "
                     "top/parameter/port interface, consistent clock/reset/timing/CDC "

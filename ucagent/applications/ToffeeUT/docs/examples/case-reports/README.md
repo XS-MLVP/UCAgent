@@ -1,7 +1,7 @@
 
 # 逐失败 Bug 报告：设计人员如何判断候选修复
 
-这里保存 ToffeeUT 的写作研究与读者样例。运行时规范见 [ut-results.md](../../../src/toffee_ut/Guide_Doc/ut-results.md)，新工程使用[逐例模板](../../../src/toffee_ut/templates/project/docs/bugs/issue-template.md.j2)。以下历史材料的路径相对 IOMMU 验证工作区；原始运行、波形和上游资料不随插件分发。
+这里保存 ToffeeUT 的写作研究与读者样例。运行时规范见 [ut_results.md](../../../src/toffee_ut/guide_doc/ut_results.md)，新工程使用[逐例模板](../../../src/toffee_ut/templates/project/docs/bugs/issue_template.md.j2)。以下历史材料的路径相对 IOMMU 验证工作区；原始运行、波形和上游资料不随插件分发。
 
 ## 先读一对真实案例
 

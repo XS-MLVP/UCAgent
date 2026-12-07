@@ -9,7 +9,7 @@ description: 在 YAML 中编写 SVA 属性检测代码
 
 本阶段的唯一事实来源是 `.formal_records.yaml.spec.*.check_points[*].sva_body`。
 
-> **SVA 编码规范参见 `Guide_Doc/sva_property.md`**
+> **SVA 编码规范参见 `guide_doc/sva_property.md`**
 
 ## 核心原则：数据驱动同步
 
@@ -25,7 +25,7 @@ UCAgent 采用 **YAML 作为唯一事实来源 (SSOT)** 的架构。
 
 针对 `.formal_records.yaml` 中标记为 `[LLM-TODO]` 的 `sva_body` 字段，构思对应的 SVA 逻辑。
 
-确认注释中标注的 Style（Assume / Seq / Comb / Cover），选择 `Guide_Doc/sva_property.md` 中对应的代码模板。
+确认注释中标注的 Style（Assume / Seq / Comb / Cover），选择 `guide_doc/sva_property.md` 中对应的代码模板。
 
 ### 2. 使用工具更新 YAML
 

@@ -36,7 +36,7 @@ verilator_coverage。已有 DUT 包的 ABI 须与当前 Python 和 xcomm 绑定�
   网页查看。`CoverageInfo` 和阶段验收使用签名 DAT，额外生成的摘要只供排查。
 - 旧 `coverage.info` 与当前 DAT 投影的行分母和计数可能不同。已有运行的签名和源码绑定仍有效时，可用同一
   口径重读原 DAT。复核 `line_coverage.uncovered` 中受影响的条目，并用当前计数更新汇总。升级后需要新的完整
-  执行基线且缺可比的用例证据时，按 `Guide_Doc/ut-coverage.md` 的全量预检约定由操作者决定是否为本次全量关闭预检。
+  执行基线且缺可比的用例证据时，按 `guide_doc/ut_coverage.md` 的全量预检约定由操作者决定是否为本次全量关闭预检。
 - IOMMU 的 `iommu_wrap` 和 `iommu_acd_translate_unit` 自检曾读取 `toffee._coverage_capture` 的
   `live_groups`、`suspended` 或 `_suspended`。新版辅助组使用 `instantiate(..., capture=False)`，用公开
   `report()` 验证本地采样，再从同次回归的 `functional-coverage.json` 验证导出边界。用实际导出的
@@ -134,17 +134,17 @@ CLI 不经过 UCAgent 的文件写策略，使用者负责只对授权工作区�
 `ut_timeout` 与单次 RunToffee 的 timeout 单位为秒，上限均为 3600；默认 1200。
 `ut_run_seed` 接受 1 到 2147483647 的整数，与单次 RunToffee 的 `seed` 范围一致；
 填整数时固定使用该值。设为 `null` 时可由单次调用指定；调用也未指定时使用任务的默认种子。
-构建参数和输入闭包限制见 `Guide_Doc/ut-project.md`；纯替身构建回归不提供原生构建
+构建参数和输入闭包限制见 `guide_doc/ut_project.md`；纯替身构建回归不提供原生构建
 或硬件通过信用，实际工具链必须在授权 DUT 上执行。
 
-阶段按 `Guide_Doc/ut-stages.md` 使用 ToffeeUT 的工程布局、阶段工件和检查器。
+阶段按 `guide_doc/ut_stages.md` 使用 ToffeeUT 的工程布局、阶段工件和检查器。
 分组容器不单独执行，带跳过条件的阶段按本轮配置决定是否执行。
 
 `ut_reference_model` 和 `ut_mock_components` 默认 false，分别控制参考模型与 Mock。
 `ut_line_coverage` 默认 true，控制独立原生覆盖复盘；缺采集不会自动跳过。
 `ut_native_coverage_thresholds` 默认 `default`（行 99%、分支 99%、翻转 90%）；在原生覆盖启用时
 也可设置 `line`、`branch`、`toggle` 到 0–100 数值的映射，或设为 `null` 使用逐项验收。阈值和
-缺口分类见 `Guide_Doc/ut-coverage.md`。
+缺口分类见 `guide_doc/ut_coverage.md`。
 随机场景阶段排在原生覆盖之前，两者可合批发布新的全量。重新打开已有工程时，以当前流程的稳定阶段名
 确认恢复位置；阶段序号对应当前配置。
 `ut_human_env_spec_review` 和 `ut_human_env_review` 默认 false，分别启用
@@ -243,7 +243,7 @@ python -m ucagent /abs/workspace MyDUT --output existing_project \
 切换前操作者应另存需要的 `.ucagent/ucagent_info.json`，再使用 `--no-history`；
 该参数只禁止加载，后续仍保存本次进度，不能宣称旧记录已被隔离或自动合并。
 同一入口、同一任务选择中断续做时才沿用原进度；不要为接入删除运行产物或历史目录。
-接入的完整工件格式和任务执行边界以 `Guide_Doc/ut-adoption.md` 为准。
+接入的完整工件格式和任务执行边界以 `guide_doc/ut_adoption.md` 为准。
 
 ## 方法集合与启用范围
 
@@ -251,15 +251,15 @@ python -m ucagent /abs/workspace MyDUT --output existing_project \
 行为等价类、实现追溯、退出残余、包分层、合法激励、独立 oracle、checker/运行时、归因证据。
 设计导航、执行/复核导航、ucv4xs 项目入口也分别保留，合计 13 个可发现 Skill；阶段给当前
 推荐，通用列表允许按问题跨阶段取用，不要求每轮全读。运行时选择入口为
-`Guide_Doc/ut-methods.md`，方法不带生成、执行或计数脚本。
+`guide_doc/ut_methods.md`，方法不带生成、执行或计数脚本。
 
 P01–P12 速查卡随执行导航复制；依赖升级、fixture 集中、框架选型、迁移边界四篇 pending
 随项目入口作为参考复制，不注册为 Skill、不列入阶段推荐，也不提升为强制验收标准。
 读取本身不授权改变锁、环境、工程、发布或删除。禁用 Skill、缺少技能目录时，仍按同一
-阶段任务、Guide_Doc、工具、模板和验收执行；不依赖 Skill 使用记录推进。
+阶段任务、guide_doc、工具、模板和验收执行；不依赖 Skill 使用记录推进。
 
 这批内容适配自 ucv4xs 实际工作树，含未提交修订；文件指纹、来源路径和适配边界见
-[来源记录](../src/toffee_ut/skills/ucv4xs-workflow/references/SOURCES.md)。方法正文、速查卡和
+[来源记录](../src/toffee_ut/skills/ucv4xs-workflow/references/sources.md)。方法正文、速查卡和
 待审参考保留 MPL-2.0 及许可全文，插件代码和工作流为 Apache-2.0；发行元数据声明两者。
 wheel/sdist 与工作区复制均包含这些参考，不依赖读取原来的本机 ucv4xs 目录。
 案例保留经验和原路径，不打包原工程运行产物，不把历史结果说成本轮复现。
@@ -288,7 +288,7 @@ Skill 在初始化时复制，已有运行实例不会自动读取源文件修�
   cases 文件继续受现有收据 hash/签名保护，不改 verdict 或门禁，不追补历史。
   renderer 将其独立展示为 runtime captured diagnostics, not independent proof；没有字段、
   无输出或关闭 capture 不产生语义结论；日志中 expected/observed、完成及种子声明都不升级
-  为独立判据或运行时结构化检查证明。完整字段例子见 `Guide_Doc/ut-results.md`。
+  为独立判据或运行时结构化检查证明。完整字段例子见 `guide_doc/ut_results.md`。
 - selftest/shared 的设施自检暂停受管功能组采样。辅助组声明 `capture=False`，可保持局部采样和断言。
   Runner 每个组只汇总一次，检查共享组的累计命中时用同轮功能覆盖产物。
 - 禁止环境 PYTEST_ADDOPTS/PYTEST_PLUGINS 或 pytest.ini addopts 暗中改变工具选择。
@@ -335,7 +335,7 @@ Skill 在初始化时复制，已有运行实例不会自动读取源文件修�
   工具提交、构建选项及跨版本同刺激结论不作证明。
 - summary 管理生成区块，链接从 docs/README.md 出发（results 用 `../results/`）；
   保留机器证据原义与区块外的人工说明，final 依据当前证据核对生成内容。问题正文示例见
-  `Guide_Doc/ut-results.md`。设计侧逐例复核的[本机案例研究与两份 HPM 报告](examples/case-reports/README.md)说明如何保留修复假设和反证；交付渲染回归见 `tests/reports/test_reports.py`。
+  `guide_doc/ut_results.md`。设计侧逐例复核的[本机案例研究与两份 HPM 报告](examples/case-reports/README.md)说明如何保留修复假设和反证；交付渲染回归见 `tests/reports/test_reports.py`。
 
 ## 当前限制与测试范围
 

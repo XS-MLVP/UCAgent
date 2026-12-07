@@ -32,7 +32,7 @@ def test_plugin_descriptor_and_resources_validate() -> None:
     assert plugin.workflows[0].name == "privileged-suite-generation"
     assert plugin.workflows[0].config_file.is_file()
     assert plugin.workflows[0].guide_doc_paths[0].is_dir()
-    assert (plugin.workflows[0].guide_doc_paths[0] / "ACT4_Privileged_Suite_Workflow_Guide.md").is_file()
+    assert (plugin.workflows[0].guide_doc_paths[0] / "act4_privileged_suite_workflow_guide.md").is_file()
 
     loaded = LoadedPlugin(plugin, plugin.name, "test")
     assert collect_plugin_resources([loaded]) == ([], [])
@@ -96,11 +96,21 @@ def test_stages_reference_bundled_contracts() -> None:
     ]
     for stage, template in zip(workflow["stage"][1:], templates, strict=True):
         references = stage["reference_files"]
-        assert f"Guide_Doc/act4_template/{template}" in references
+        assert f"guide_doc/act4_template/{template}" in references
         for gate in stage["checker"]:
-            assert f"Guide_Doc/ACT4_Checker_Guide/{gate['clss']}.md" in references
+            guide_names = {
+                "ACT4AIReviewChecker": "act4_ai_review_checker.md",
+                "ACT4AssetChecker": "act4_asset_checker.md",
+                "ACT4CTPReferenceChecker": "act4_ctp_reference_checker.md",
+                "ACT4FileManifestChecker": "act4_file_manifest_checker.md",
+                "ACT4FinalReportChecker": "act4_final_report_checker.md",
+                "ACT4ManualReferenceChecker": "act4_manual_reference_checker.md",
+                "ACT4SwitchCapabilityChecker": "act4_switch_capability_checker.md",
+                "ACT4TestAssetChecker": "act4_test_asset_checker.md",
+            }
+            assert f"guide_doc/act4_checker_guide/{guide_names[gate['clss']]}" in references
         for reference in references:
-            if reference.startswith("Guide_Doc/"):
+            if reference.startswith("guide_doc/"):
                 assert (plugin.root / reference).is_file(), reference
 
 
@@ -241,15 +251,15 @@ def test_agent_starts_with_complete_workflow(
                 checker.on_init()
         manual_checker = stages[1].checker[1]
         assert manual_checker.manual_root == expected_manual
-        assert agent.cfg.un_write_dirs == ["Guide_Doc"]
+        assert agent.cfg.un_write_dirs == ["guide_doc"]
         assert agent.cfg.write_dirs == ["act4_assets", "riscv-arch-test"]
         assert agent.cfg.template == ""
-        guide = workspace / "Guide_Doc"
-        assert (guide / "ACT4_Privileged_Suite_Workflow_Guide.md").is_file()
+        guide = workspace / "guide_doc"
+        assert (guide / "act4_privileged_suite_workflow_guide.md").is_file()
         assert (guide / "act4_template/README.md").is_file()
         for stage in agent.cfg.stage:
             for reference in stage.reference_files:
-                if reference.startswith("Guide_Doc/"):
+                if reference.startswith("guide_doc/"):
                     assert (workspace / reference).is_file(), reference
         assert not (guide / "dut_fixture.md").exists()
         assert not (workspace / "act4_assets/tests").exists()

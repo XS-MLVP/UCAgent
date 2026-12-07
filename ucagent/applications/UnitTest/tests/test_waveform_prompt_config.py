@@ -28,7 +28,7 @@ def test_runtime_waveform_guidance_does_not_require_backend_or_format_knowledge(
     # workflow yaml itself is machine configuration (it legitimately names
     # format options) and is not LLM-facing guidance.
     for root, directories in (
-        (plugin_root, ("Guide_Doc", "templates", "skills")),
+        (plugin_root, ("guide_doc", "templates", "skills")),
     ):
         for directory in directories:
             sources.extend((root / directory).rglob("*.md"))
@@ -55,7 +55,7 @@ def test_api_test_prompt_and_guide_require_api_checkpoint_association(load_workf
         if item["clss"] == "UnityChipCheckerDutApiTest"
     )
     guide = (
-        repo_root / "ucagent/applications/UnitTest/src/unit_test/Guide_Doc/dut_api_instruction.md"
+        repo_root / "ucagent/applications/UnitTest/src/unit_test/guide_doc/dut_api_instruction.md"
     ).read_text(encoding="utf-8")
 
     assert "每个API测试函数都必须在函数开头添加对应API分组CK" in task
@@ -300,7 +300,7 @@ def test_default_prompt_requires_waveinfo_for_dynamic_bugs(load_workflow):
     assert "CURRENT_FILE_PROGRESS_MARKERS" in static_task
     assert '<file sha256="' in static_task
     assert "sha256由Checker基于当前文件原始字节计算" in static_task
-    assert "LINK回填不依赖linkbug.py" in static_validation_task
+    assert "LINK回填不依赖link_bug.py" in static_validation_task
 
 
 def test_dynamic_bug_target_tc_forms_and_no_bug_result_are_consistent(load_workflow):
@@ -319,7 +319,7 @@ def test_dynamic_bug_target_tc_forms_and_no_bug_result_are_consistent(load_workf
     )
     batch_task = "\n".join(str(item) for item in batch_stage["task"])
     guide = (
-        repo_root / "ucagent/applications/UnitTest/src/unit_test/Guide_Doc/dut_bug_analysis.md"
+        repo_root / "ucagent/applications/UnitTest/src/unit_test/guide_doc/dut_bug_analysis.md"
     ).read_text(encoding="utf-8")
     skill_paths = (
         "dynamic-bug-recording/SKILL.md",
@@ -382,7 +382,7 @@ def test_partial_test_report_contract_is_consistent_across_runtime_guidance(load
     )
     random_task = "\n".join(str(item) for item in random_stage["task"])
     guide = (
-        repo_root / "ucagent/applications/UnitTest/src/unit_test/Guide_Doc/dut_bug_analysis.md"
+        repo_root / "ucagent/applications/UnitTest/src/unit_test/guide_doc/dut_bug_analysis.md"
     ).read_text(encoding="utf-8")
     skill = (
         repo_root
@@ -424,13 +424,13 @@ def test_system_prompt_distinguishes_infrastructure_and_dut_bug_failures():
 def test_fixture_guidance_is_consistent_across_runtime_docs_and_skills():
     root = Path(__file__).parents[1]
     template_guide = (
-        root / "src/unit_test/Guide_Doc/dut_test_template.md"
+        root / "src/unit_test/guide_doc/dut_test_template.md"
     ).read_text(encoding="utf-8")
     fixture_guide = (
-        root / "src/unit_test/Guide_Doc/dut_fixture.md"
+        root / "src/unit_test/guide_doc/dut_fixture.md"
     ).read_text(encoding="utf-8")
     test_case_guide = (
-        root / "src/unit_test/Guide_Doc/dut_test_case.md"
+        root / "src/unit_test/guide_doc/dut_test_case.md"
     ).read_text(encoding="utf-8")
     create_skill = (
         root
@@ -497,7 +497,7 @@ def test_current_replay_contract_is_synchronized_across_runtime_guidance(load_wo
     )
     final_task = "\n".join(str(item) for item in final_stage["task"])
     guide = (
-        repo_root / "ucagent/applications/UnitTest/src/unit_test/Guide_Doc/dut_bug_analysis.md"
+        repo_root / "ucagent/applications/UnitTest/src/unit_test/guide_doc/dut_bug_analysis.md"
     ).read_text(encoding="utf-8")
     implementation_skill = (
         repo_root
@@ -516,7 +516,7 @@ def test_current_replay_contract_is_synchronized_across_runtime_guidance(load_wo
 def test_bug_analysis_guide_distinguishes_mcp_sentinels_and_evidence_windows():
     guide_path = (
         Path(__file__).parents[1]
-        / "src/unit_test/Guide_Doc/dut_bug_analysis.md"
+        / "src/unit_test/guide_doc/dut_bug_analysis.md"
     )
     guide = guide_path.read_text(encoding="utf-8")
 
@@ -694,7 +694,7 @@ def test_bug_document_error_help_uses_current_machine_contract():
     assert "This branch cannot contain an HDL fence" in help_text
     assert "Do not rename, translate, omit, duplicate, or reorder them" in help_text
     assert "exact level-6 display title" in help_text
-    assert "Guide_Doc/dut_bug_analysis.md section 5.1" in help_text
+    assert "guide_doc/dut_bug_analysis.md section 5.1" in help_text
     assert "Every BG path has exactly one root cause" in help_text
     assert "bidirectional" in help_text
     assert "Angle-bracket tags may be hidden by Markdown" in help_text
@@ -729,7 +729,7 @@ def test_bug_document_error_help_uses_current_machine_contract():
 def test_bug_analysis_guide_examples_link_tests_to_central_waveform_records():
     guide_path = (
         Path(__file__).parents[1]
-        / "src/unit_test/Guide_Doc/dut_bug_analysis.md"
+        / "src/unit_test/guide_doc/dut_bug_analysis.md"
     )
     guide = guide_path.read_text(encoding="utf-8")
     assert "每个 BG/TC 紧随精确`<WAVEFORM-REF>`" in guide
@@ -747,7 +747,7 @@ def test_bug_analysis_guide_examples_link_tests_to_central_waveform_records():
 def test_bug_analysis_guide_documents_all_checker_markers_and_colocates_analysis():
     guide_path = (
         Path(__file__).parents[1]
-        / "src/unit_test/Guide_Doc/dut_bug_analysis.md"
+        / "src/unit_test/guide_doc/dut_bug_analysis.md"
     )
     guide = guide_path.read_text(encoding="utf-8")
 
@@ -804,7 +804,7 @@ def test_bug_analysis_guide_documents_all_checker_markers_and_colocates_analysis
 def test_bug_analysis_guide_examples_embed_annotated_source_after_overview():
     guide_path = (
         Path(__file__).parents[1]
-        / "src/unit_test/Guide_Doc/dut_bug_analysis.md"
+        / "src/unit_test/guide_doc/dut_bug_analysis.md"
     )
     guide = guide_path.read_text(encoding="utf-8")
     assert guide.index("<BUG-OVERVIEW>") < guide.index("<ROOT-SOURCE-EVIDENCE>")
@@ -834,7 +834,7 @@ def test_dynamic_bug_template_has_canonical_root_cause_section():
 def test_bug_analysis_guide_requires_scaffold_completion_with_or_without_skill(load_workflow):
     guide_path = (
         Path(__file__).parents[1]
-        / "src/unit_test/Guide_Doc/dut_bug_analysis.md"
+        / "src/unit_test/guide_doc/dut_bug_analysis.md"
     )
     guide = guide_path.read_text(encoding="utf-8")
 
@@ -855,7 +855,7 @@ def test_bug_analysis_guide_requires_scaffold_completion_with_or_without_skill(l
     assert "标准案例体现以下不可变边界" in guide
     assert "建立骨架并分阶段写入" in guide
     assert "Skill 禁用、未复制或脚本不可用时" in guide
-    assert "按Guide_Doc/dut_bug_analysis.md中的第 5.2.2 节展开三个字段和根因引用" in guide
+    assert "按guide_doc/dut_bug_analysis.md中的第 5.2.2 节展开三个字段和根因引用" in guide
     assert "只处理反馈中的第一个阻塞项" in guide
     assert "调用 `ApplyWaveInfoEvidence`" in guide
     assert "不要为同一 BG 的后续 Fail TC 复制该结构" in guide
@@ -881,7 +881,7 @@ def test_bug_analysis_guide_requires_scaffold_completion_with_or_without_skill(l
     skill_root = Path(__file__).parents[1] / "src/unit_test/skills"
     for relative_path in skill_paths:
         skill_text = (skill_root / relative_path).read_text(encoding="utf-8")
-        assert "Guide_Doc/dut_bug_analysis.md中的第" in skill_text
+        assert "guide_doc/dut_bug_analysis.md中的第" in skill_text
         assert "Guide第5.1节" not in skill_text
         assert "Guide第 5.1 节" not in skill_text
 
@@ -889,7 +889,7 @@ def test_bug_analysis_guide_requires_scaffold_completion_with_or_without_skill(l
 def test_bug_analysis_guide_scaffold_shows_multi_child_hierarchy():
     guide = (
         Path(__file__).parents[1]
-        / "src/unit_test/Guide_Doc/dut_bug_analysis.md"
+        / "src/unit_test/guide_doc/dut_bug_analysis.md"
     ).read_text(encoding="utf-8")
     hierarchy = guide.split("#### 5.2.1 多分支层次骨架", 1)[1].split(
         "#### 5.2.2 单个 BG 的完整字段骨架", 1
@@ -929,7 +929,7 @@ def test_bug_analysis_guide_places_fields_after_all_tests():
     repo_root = Path(__file__).parents[4]
     guide = (
         repo_root
-        / "ucagent/applications/UnitTest/src/unit_test/Guide_Doc/dut_bug_analysis.md"
+        / "ucagent/applications/UnitTest/src/unit_test/guide_doc/dut_bug_analysis.md"
     ).read_text(encoding="utf-8")
     agent_rules = (repo_root / "AGENTS.md").read_text(encoding="utf-8")
     scaffold = guide.split("#### 5.2.2 单个 BG 的完整字段骨架", 1)[1].split(
@@ -942,14 +942,14 @@ def test_bug_analysis_guide_places_fields_after_all_tests():
     assert "新增 TC 必须插入第一个 BG 字段之前" in guide
     assert "before the three ordered `<BUG-*>` analysis fields" in agent_rules
     assert "never append another TC after the" in agent_rules
-    assert "qualify every Guide_Doc section reference" in agent_rules
-    assert "Guide_Doc/dut_bug_analysis.md section 5.1" in agent_rules
+    assert "qualify every guide_doc section reference" in agent_rules
+    assert "guide_doc/dut_bug_analysis.md section 5.1" in agent_rules
 
 
 def test_bug_analysis_guide_canonical_example_is_checker_valid(tmp_path):
     guide = (
         Path(__file__).parents[1]
-        / "src/unit_test/Guide_Doc/dut_bug_analysis.md"
+        / "src/unit_test/guide_doc/dut_bug_analysis.md"
     ).read_text(encoding="utf-8")
     section_start = guide.index("### 5.1 完整标准案例")
     fence_start = guide.index("`````markdown\n", section_start) + len(

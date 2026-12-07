@@ -22,8 +22,8 @@ METHODS = {
 }
 NAVIGATION = {"verification-completeness", "rtl-verification-soundness", "ucv4xs-workflow"}
 PENDING = {
-    "dependency-upgrade-and-capability-audit", "fixture-consolidation",
-    "framework-capability-selection", "pin-schema-and-suite-migration",
+    "dependency_upgrade_and_capability_audit", "fixture_consolidation",
+    "framework_capability_selection", "pin_schema_and_suite_migration",
 }
 
 
@@ -54,7 +54,7 @@ def test_each_method_and_reference_has_provenance_and_packaging_coverage():
     """All retained inputs have bounded source fingerprints and ship as editable resources."""
     metadata = tomllib.loads((ROOT / "pyproject.toml").read_text())
     assert metadata["project"]["license"] == "Apache-2.0 AND MPL-2.0"
-    notice = SKILLS / "ucv4xs-workflow/references/SOURCES.md"
+    notice = SKILLS / "ucv4xs-workflow/references/sources.md"
     rows = re.findall(r"^\| (skills/[^|]+) \| ([^|]+) \| ([0-9a-f]{64}) \|$", notice.read_text(), re.M)
     assert len(rows) == len({row[0] for row in rows}) == 20
     retained = {source: (target, digest) for source, target, digest in rows}
@@ -80,7 +80,7 @@ def test_each_method_and_reference_has_provenance_and_packaging_coverage():
     for pattern in metadata["tool"]["setuptools"]["package-data"]["toffee_ut"]:
         packaged.update(Path(path) for path in glob.glob(str(PACKAGE / pattern), recursive=True))
     assert assets <= packaged
-    assert PACKAGE / "Guide_Doc/ut-methods.md" in packaged
+    assert PACKAGE / "guide_doc/ut_methods.md" in packaged
     license_file = SKILLS / "ucv4xs-workflow/references/LICENSE-MPL-2.0.txt"
     assert str(license_file.relative_to(ROOT)) in metadata["project"]["license-files"]
     assert license_file.read_text().startswith("Mozilla Public License Version 2.0\n")
@@ -95,5 +95,5 @@ def test_method_links_are_local_and_canonical_without_external_checkout():
                 continue
             linked = (path.parent / target.split("#", 1)[0]).resolve()
             assert linked.is_relative_to(PACKAGE) and linked.is_file(), (path, target)
-    card = (SKILLS / "rtl-verification-soundness/CARD.md").read_text()
+    card = (SKILLS / "rtl-verification-soundness/card.md").read_text()
     assert set(re.findall(r"\| (P\d{2}) ", card)) == {f"P{index:02d}" for index in range(1, 13)}

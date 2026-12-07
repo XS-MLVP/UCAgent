@@ -17,7 +17,7 @@ UCAgent defaults to reading `.ucagent` history. This is correct behavior when re
 
 **Common Causes**: The implementation plan lacks mandatory sections, phase block markers are invalid, the level of detail is insufficient, the tool/Checker plan merely rewrites user text, or the Checker has hidden requirements for minimum formatting.
 
-**Verification**: Read the full Checker message and the minimum passable example in `Guide_Doc/stages/00...`; compare generated file titles, markers, body length, and required items. Do not assume repetition is needed just because of "word count"; missing elements are often data flow, exceptions, tests, or extended analysis.
+**Verification**: Read the full Checker message and the minimum passable example in `guide_doc/stages/00...`; compare generated file titles, markers, body length, and required items. Do not assume repetition is needed just because of "word count"; missing elements are often data flow, exceptions, tests, or extended analysis.
 
 **Prevention**: The Phase FAQ explicitly states strict rules, and after the minimum example, it clarifies that the formal body must be more detailed.
 

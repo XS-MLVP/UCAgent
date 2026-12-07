@@ -2114,7 +2114,7 @@ def test_dynamic_bug_content_rejects_all_prose_only_machine_like_lines(tmp_path)
     assert "- {visible_title} <TC-{exact_report_node_id}>" in message["next_action"]
     assert "TC-{exact_report_node_id}" in message["next_action"]
     assert "WaveInfo test_case_name `{exact_report_node_id}`" in message["next_action"]
-    assert "Guide_Doc/dut_bug_analysis.md section 5.1" in message["next_action"]
+    assert "guide_doc/dut_bug_analysis.md section 5.1" in message["next_action"]
 
 
 def test_dynamic_bug_content_rejects_machine_tags_without_a_bug_record(tmp_path):
@@ -2250,7 +2250,7 @@ def test_dynamic_bug_content_rejects_noncanonical_display_heading(tmp_path):
         "field 'symptoms' must use its exact level-6 title"
         in message["error"]
     )
-    assert "Guide_Doc/dut_bug_analysis.md section 5.1" in message["error"]
+    assert "guide_doc/dut_bug_analysis.md section 5.1" in message["error"]
     assert dict(BUG_ANALYSIS_SECTION_TITLES)["symptoms"] not in message["error"]
 
 
@@ -2694,7 +2694,7 @@ def test_final_waveform_gate_requires_no_bug_document_to_exist(tmp_path):
 
     assert passed is False
     assert message["error_code"] == "DYNAMIC_BUG_DOCUMENT_MISSING"
-    assert "Guide_Doc/dut_bug_analysis.md section 2.1" in message["next_action"]
+    assert "guide_doc/dut_bug_analysis.md section 2.1" in message["next_action"]
 
 
 def test_final_waveform_gate_requires_test_for_each_dynamic_bug(tmp_path):

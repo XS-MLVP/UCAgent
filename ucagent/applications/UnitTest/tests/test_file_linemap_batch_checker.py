@@ -817,8 +817,8 @@ def test_default_config_defines_line_map_targets_only_in_checker_file_list(load_
     assert "error_code" in task_text
     assert "next_action" in task_text
     assert child["reference_files"] == [
-        "Guide_Doc/dut_functions_and_checks.md",
-        "Guide_Doc/dut_line_func_map.md",
+        "guide_doc/dut_functions_and_checks.md",
+        "guide_doc/dut_line_func_map.md",
         "{OUT}/{DUT}_functions_and_checks.md",
     ]
     assert child["output_files"] == [
@@ -832,7 +832,7 @@ def test_default_config_defines_line_map_targets_only_in_checker_file_list(load_
         "{OUT}/{DUT}_verification_needs_and_plan.md",
     ]
     assert "ignore_file_patterns" not in checker_args
-    assert all("Guide_Doc" not in pattern for pattern in checker_args["file_list"])
+    assert all("guide_doc" not in pattern for pattern in checker_args["file_list"])
     assert checker_args["data_key"] == "COVER_GROUP_DOC_CK_LIST"
     assert "progress_file" not in checker_args
     assert "line_map_progress" not in task_text
@@ -845,7 +845,7 @@ def test_default_config_defines_line_map_targets_only_in_checker_file_list(load_
 def test_runtime_line_map_guide_uses_configured_limits_and_user_facing_terms():
     project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
     guide_path = os.path.join(
-        project_root, "ucagent/applications/UnitTest/src/unit_test/Guide_Doc/dut_line_func_map.md"
+        project_root, "ucagent/applications/UnitTest/src/unit_test/guide_doc/dut_line_func_map.md"
     )
     with open(guide_path, encoding="utf-8") as guide_file:
         guide_text = guide_file.read()
@@ -878,7 +878,7 @@ def test_optional_functions_skill_covers_line_mapping_without_weakening_contract
         skill_text = skill_file.read()
 
     assert "`functional_line_mapping_gap_analysis`" in skill_text
-    assert "`Guide_Doc/dut_line_func_map.md`" in skill_text
+    assert "`guide_doc/dut_line_func_map.md`" in skill_text
     assert "严格使用返回的 `map_file`" in skill_text
     assert "空白行不映射" in skill_text
     assert "不得使用 `MISSMT`" in skill_text

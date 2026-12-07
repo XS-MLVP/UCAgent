@@ -282,7 +282,7 @@ def parse_launch_options(args) -> dict:
         tmp_overwrite=args.template_overwrite,
         template_dir=args.template_dir,
         template_cfg=template_cfg_overrides,
-        guid_doc_path=args.guid_doc_path,
+        guide_doc_path=args.guide_doc_path,
         stream_output=args.stream_output,
         seed=args.seed,
         sys_tips=args.sys_tips,

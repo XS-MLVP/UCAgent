@@ -1951,8 +1951,8 @@ def test_reference_file_gate_reports_all_files_and_exact_retry_tool(tmp_path):
         ],
     )
     stage.reference_files = {
-        "Guide_Doc/first.md": False,
-        "Guide_Doc/already-read.md": True,
+        "guide_doc/first.md": False,
+        "guide_doc/already-read.md": True,
         "spec/second.md": False,
     }
     stage.reference_file_patterns = list(stage.reference_files)
@@ -1974,10 +1974,10 @@ def test_reference_file_gate_reports_all_files_and_exact_retry_tool(tmp_path):
     assert summary["error_code"] == "REFERENCE_FILES_UNREAD"
     assert summary["remaining_validation_gates_not_run"] == 2
     assert summary["observed"]["unread_files"] == [
-        "Guide_Doc/first.md",
+        "guide_doc/first.md",
         "spec/second.md",
     ]
-    assert "ReadTextFile(path='Guide_Doc/first.md')" in summary["next_action"]
+    assert "ReadTextFile(path='guide_doc/first.md')" in summary["next_action"]
     assert "ReadTextFile(path='spec/second.md')" in summary["next_action"]
     assert "then call `Check` again." in summary["next_action"]
     assert "backend-native read/edit tools do not count" in summary["next_action"]
