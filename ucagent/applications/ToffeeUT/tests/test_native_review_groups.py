@@ -171,7 +171,7 @@ def test_handoff_rechecks_native_diagnostic_after_report(handoff, kind):
         entry["uncovered"].pop()
     save_review(vars(handoff))
     reason, prompt = handoff.decision()
-    assert reason is None and kind in prompt and "不为审阅重跑" in prompt
+    assert reason is None and kind in prompt and "纯审阅修订无需重跑" in prompt
 
 
 @pytest.mark.parametrize("registered", [False, True])
@@ -256,12 +256,13 @@ def test_handoff_stall_does_not_turn_into_external_wait(handoff):
     assert all(reason != "human_input_required" for reason, _ in decisions)
 
 
-def test_handoff_reuses_current_archive_without_approving_latest(handoff):
+def test_handoff_missing_full_directs_independent_execution(handoff):
+    """An unregistered archive is not current full evidence; recovery needs no accepted review."""
     latest = handoff.results / "latest.json"
     latest.unlink()
     reason, prompt = handoff.decision()
-    assert reason is None and handoff.receipt["run"] in prompt
-    assert "CoverageInfo(run=" in prompt and "全量回执" in prompt
+    assert reason is None and "RunToffee()" in prompt
+    assert "无需先完成覆盖审阅" in prompt and "无需 coverage_batch" in prompt
     assert not latest.exists()
 
 

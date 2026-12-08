@@ -10,7 +10,7 @@ from .audit import audit_project, read_spec
 from .coverage import configured_thresholds
 from .layout import project_layout
 from .implementation import collect_test_files, coverage_implementation, non_verifying_tests
-from .runner import current_case_runs
+from .runner import configured_seed, current_case_runs
 from .source_review import source_review
 from .stage_audit import RESTORED_PHASES, requires_random_review
 
@@ -33,6 +33,7 @@ class ToffeeUTChecker(Checker):
                                 line_coverage_required=self.cfg.get_value("runtime_options.ut_line_coverage", True)
                                  if self.cfg is not None else None,
                                  thresholds=configured_thresholds(self.cfg),
+                                seed=configured_seed(self.cfg),
                                  random_required=self.phase in {"review", "final"} and requires_random_review(self.cfg),
                                  build_options=registered_build_options(self.cfg)
                                 if self.cfg is not None and self.phase in {"wrapper", "final"} else None)

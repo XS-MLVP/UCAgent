@@ -92,7 +92,7 @@ def prepare_workflow(cfg, context):
         if key == "ut_timeout" and value > 3600:
             raise ValueError("runtime_options.ut_timeout must not exceed 3600 seconds")
     optional = {}
-    for key in ("ut_reference_model", "ut_mock_components", "ut_line_coverage", "ut_coverage_batch_preflight",
+    for key in ("ut_reference_model", "ut_mock_components", "ut_line_coverage",
                 "ut_human_env_spec_review", "ut_human_env_review"):
         value = cfg.get_value(f"runtime_options.{key}", key == "ut_line_coverage")
         if type(value) is not bool:

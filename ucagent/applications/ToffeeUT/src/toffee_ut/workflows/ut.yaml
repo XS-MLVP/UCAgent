@@ -22,7 +22,6 @@ runtime_options:
   ut_mock_components: false
   ut_line_coverage: true
   ut_native_coverage_thresholds: default
-  ut_coverage_batch_preflight: true
   ut_human_env_spec_review: false
   ut_human_env_review: false
 write_dirs: ['{OUT}']
@@ -747,9 +746,9 @@ stage:
   desc: 有约束的随机场景
   task:
   - 根据 {VERIFICATION_SPEC} 逐场景判断随机是否增加输入、历史或组合空间；在现有 stage-evidence.md 的 random.strategies 使用 tested 或有 reason 的 not-applicable，不为简单可穷举或不适用行为强造随机测试。
-  - 适用时用 @pytest.mark.random 分类真实 DUT 节点，通过 RunToffee(targets=[精确节点], seed=...) 定向执行。核对实际 fixture 种子接线；补测可先用计划发布全量的 seed，以便合批复用用例证据。
+  - 适用时用 @pytest.mark.random 分类真实 DUT 节点，通过 RunToffee(targets=[精确节点], seed=...) 定向执行。核对实际 fixture 种子接线；使用任务要求的 seed，便于定向与全量对账。
   - 随机暴露真实 FAIL 时按 guide_doc/ut_stages.md 登记独立判据和本例问题。未确认、缺证据或设施错误仍阻塞。随机不能代替缺少的独立 expected 或关键定向组合。
-  - 若后续启用原生覆盖阶段，把本阶段改动留到该阶段一起发布全量。用精确 nodeid 记录随机策略，合批时省略 random.run，发布后按当前用例回执复核。
+  - 随机和原生覆盖改动可合批发布；需要当前完整证据时可直接调用 RunToffee()。用精确 nodeid 记录随机策略，引用多次运行时省略 random.run，发布后按当前用例回执复核。
   skill_list:
   - ext/toffee-ut/behavior-equivalence
   force_use_skill: false
@@ -768,10 +767,10 @@ stage:
 - name: line_coverage_analysis_and_improvement
   desc: 原生行覆盖复盘与补缺
   task:
-  - 用 UTProject(action="runs") 查已发布全量。通过 CoverageInfo 查看签名 DAT 的物理行、分支和翻转。随机改动让全量过期时传入原 run 做对比，最终验收用当前完整运行。已配置目标的指标缺计数时排查采集。
+  - 用 UTProject(action="runs") 查已发布全量，通过 CoverageInfo 查看物理行、分支和翻转。全量缺失、不适用或必需计数未采集时，确认输入和采集后直接调用 RunToffee() 获取完整证据；无需覆盖或审阅先通过。已有适用完整证据可复用，旧 run 仅供对比，最终验收用当前完整运行。
   - 按 guide_doc/ut_coverage.md 在 {OUT}/docs/reviews/{DUT}-stage-evidence.md 处置所有已采集指标的零点。gap 表示必验缺口，justified 表示有依据的不适用；optional 只用于有项目依据的非必验缺口，且对应指标达到配置阈值才可保留。多构建精确区分 build，组理由须适用于每个点。
   - 同类缺口合批。第一次改用例前，用当前全量盘点同一用例、字段族或数据路径的可做缺口，划定涉及的构建和 RTL 行范围。在现有 StageWork 或阶段日志分列预期新命中、影响到的旧命中、需另行处理的项及依据。
-  - 补用例默认用 RunToffee(targets=[精确节点])。用 CoverageInfo(view="delta", run=...) 分别查受影响范围的行、分支和翻转；继续处理必验缺口及尚未达到的目标。待改动收敛、确需发布新的完整结果时，用最终输入对相关精确节点取得同一份签名定向，按 guide_doc/ut_coverage.md 提交 coverage_batch 核对范围。若已有完整基线通过覆盖审阅，本轮改动没有预期新命中，可用 expect_hits 空列表发布。处理 pending_coverage、unmet_coverage_targets 和 missing_nodeids 后，将随机和原生覆盖改动合并跑一次 full；纯审阅复用已有回执。
+  - 补用例默认用 RunToffee(targets=[精确节点])。用 CoverageInfo(view="delta", run=...) 分别查受影响范围的行、分支和翻转，继续处理必验缺口及未达目标。需要当前全量时调用 RunToffee()；可按 guide_doc/ut_coverage.md 可选提交 coverage_batch 核验本批声明。显式声明不成立须修正；pending_coverage 和 unmet_coverage_targets 是后续工作提示，不阻止全量。真实 FAIL 保留原判，纯审阅复用已有回执。
   - 对同一构建的两次完整测试，核验运行记录后按原生覆盖点双向对账（新增命中与回零分列），对审阅只复核变动和受影响的审阅条目，保留仍适用的未变处置。无法证明影响范围时扩大复核，不沿用失效理由。当轮所有已采集零点仍须通过原审计，不以登记 gap 代替关闭，也不自动要求所有行 100%。
   - 有 StageWork 时，不要被 Checker 报出的第一处缺口卡住。用 CoverageInfo 等查看其他组，先做有独立判据的项目；私有策略等缺规格的项目保持 gap，另记精确问题。对无需新仿真的记录修正也要收尾复查。任务范围内、不依赖该缺口的波形分析和失败归档可先做，后续阶段不得绕过检查提前记为通过。
   - 原生覆盖报出 `coverage_gaps` 且未核对点为 0 只证明审阅已登记。把有合法刺激和独立 expected 的剩余组单列为执行项，明确节点、判据和复核方式；只挂起与缺失规格/权限直接相关的组。已有能区别假设的结果可直接核对，不能仅为了交接把仍有下一步的组并入人等待项。

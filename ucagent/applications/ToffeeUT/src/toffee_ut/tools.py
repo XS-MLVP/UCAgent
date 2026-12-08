@@ -17,17 +17,17 @@ from .audit import audit_project, summarize
 from .build import build_dut
 from .build_receipts import validate_package_receipts
 from .case_pack import export_case
-from .coverage import configured_thresholds, coverage_data, coverage_index, native_artifacts, native_revisions
+from .coverage import collection_issues, coverage_artifact_revision, configured_thresholds, coverage_data, coverage_index, native_artifacts, native_revisions
 from .coverage_preflight import compare_native_counts, point_selector, unhit_dispositions
 from .layout import project_layout
 from .paths import direct_path, file_revision, local_path, write_json
 from .project import check_layout, has_layout, inspect_inputs, scaffold
 from .reports import SUMMARY_JSON
 from .run_state import read_run_state
-from .runner import MAX_RUN_SEED, RunCoveragePreflight, RunSourceStale, archived_run, current_run, default_targets, run_tests
+from .runner import MAX_RUN_SEED, RunCoveragePreflight, RunNotApplicable, archived_run, configured_seed, current_run, default_targets, run_result, run_tests
 from .sources import capture_source_documents, record_source_documents
 from .stage_audit import requires_random_review
-from .waveform import WaveInfo
+from .waveform import WaveInfo, waveform_revision
 
 
 def require_writable(workspace, cfg, paths, *, tree=False):
@@ -97,6 +97,7 @@ class UTProject(UCTool):
                 return audit_project(self.workspace, self.dut, self.project, args.phase,
                                       line_coverage_required=self.cfg.get_value("runtime_options.ut_line_coverage", True),
                                       thresholds=configured_thresholds(self.cfg),
+                                      seed=configured_seed(self.cfg),
                                       random_required=args.phase in {"review", "final"} and requires_random_review(self.cfg),
                                       build_options=registered_build_options(self.cfg)
                                       if args.phase in {"wrapper", "final"} else None)
@@ -134,7 +135,8 @@ class UTProject(UCTool):
                 return {"ok": True, **data}
             data = summarize(self.workspace, self.dut, self.project,
                               line_coverage_required=self.cfg.get_value("runtime_options.ut_line_coverage", True),
-                              thresholds=configured_thresholds(self.cfg))
+                              thresholds=configured_thresholds(self.cfg),
+                              seed=configured_seed(self.cfg))
             return {"ok": True, "status": data["status"], "run": data["run"], "tests": data["tests"],
                     "report": f"{self.project}/docs/README.md", "machine_report": f"{self.project}/{SUMMARY_JSON}",
                     "problems": data["problems"],
@@ -198,7 +200,7 @@ class CoverageBatch(BaseModel):
     targeted: str = Field(min_length=1, description="Current signed targeted run of impacted exact nodeids, results/<run-id>.")
     # Inline this finite inner type so CLI MCP clients get no nested $ref.
     expect_hits: list[Annotated[NativeBatchPoint, WithJsonSchema(NativeBatchPoint.model_json_schema())]] = Field(
-        description="Exact baseline zeros this batch must hit. Use [] only to publish other already tested changes when the whole baseline coverage review passes.")
+        description="Exact baseline zeros this batch must hit. Use [] when making no new-hit claim; baseline review completion is not required.")
     retain_hits: list[Annotated[NativeBatchPoint, WithJsonSchema(NativeBatchPoint.model_json_schema())]] = Field(
         description="Affected existing hits that must stay nonzero in the targeted run; supply [] only if none are affected.")
     scope: list[Annotated[NativeCoverageRange, WithJsonSchema(NativeCoverageRange.model_json_schema())]] = Field(
@@ -217,7 +219,7 @@ class RunArgs(BaseModel):
     timeout: int = Field(default=0, ge=0, le=3600, description="Seconds; zero uses the configured test timeout.")
     seed: int | None = Field(default=None, ge=1, le=MAX_RUN_SEED, description="Requested native seed; null uses the task seed. The project fixture must pass this seed to the native constructor.")
     waveforms: bool = Field(default=True, description="Capture native DUT waveforms before test execution. Does not advance simulation or change pin writes; false explicitly omits waveform capture.")
-    coverage_batch: CoverageBatch | None = Field(default=None, description="For closing a native coverage batch with a new full run. First check the affected source ranges with CoverageInfo(view='delta', run=...). All in-scope zeros must be hit or separately accounted for, and every collected case needs current evidence.")
+    coverage_batch: CoverageBatch | None = Field(default=None, description="Optional exact coverage claims to validate before a full run. Compare with CoverageInfo(view='delta', run=...). Remaining zeros and unmet targets are reported, not execution prerequisites. Omit to acquire independent full evidence.")
 
 
 class CoverageArgs(BaseModel):
@@ -325,11 +327,11 @@ class CoverageInfo(UCTool):
                 elif pending and not targeted_collected:
                     next_action = "No targeted counters in this scope. Verify that the affected cases collect this metric."
                 elif pending:
-                    next_action = "Continue with exact targeted cases for remaining actionable zeros in this scope."
+                    next_action = "Continue with exact targets for actionable zeros; RunToffee() remains available when current full evidence is needed."
                 elif projected_target and projected_target["state"] == "below_threshold":
-                    next_action = "Check other affected ranges for this metric before requesting a full; the projected coverage is below its target."
+                    next_action = "The projected coverage is below its final target. Continue coverage work; a full run can collect intermediate evidence."
                 elif justified:
-                    next_action = "Reuse the baseline review for justified zeros. Request a full only if fresh full evidence is needed."
+                    next_action = "Reuse the baseline review for justified zeros. Call RunToffee() when fresh full evidence is needed."
                 elif tolerated:
                     next_action = "The projected target accounts for reviewed optional zeros. Use the signed full for the final verdict."
                 elif not zeros:
@@ -348,16 +350,20 @@ class CoverageInfo(UCTool):
                         "next_action": next_action}
             comparison = False
             if args.run is None:
-                checked = current_run(self.workspace, self.project, self.dut, full=True)
+                checked = current_run(self.workspace, self.project, self.dut, full=True,
+                                      seed=configured_seed(self.cfg))
             else:
                 try:
                     checked = archived_run(self.workspace, self.project, args.run)
-                except (RunSourceStale, FileNotFoundError):
+                    seed = configured_seed(self.cfg)
+                    if seed is not None and checked["record"]["seed"] != seed:
+                        raise RunNotApplicable("The selected run uses another seed")
+                except (RunNotApplicable, FileNotFoundError):
                     state = read_run_state(self.workspace, self.project, self.dut)
                     baselines = {item["run"] for item in (state["full"], state.get("previous_full")) if item is not None}
                     if args.run not in baselines:
                         raise
-                    checked = archived_run(self.workspace, self.project, args.run, current=False)
+                    checked = archived_run(self.workspace, self.project, args.run, current=False, historical=True)
                     comparison = True
             record = checked["record"]
             artifacts = native_artifacts(self.workspace, self.project, self.dut, checked)
@@ -488,7 +494,7 @@ class RunToffee(ManagerTool):
     """Run real tests with the selected interpreter and expose verifiable outcomes."""
 
     name: str = "RunToffee"
-    description: str = "Execute registered DUT tests and collect exact outcomes and coverage. Empty targets select the entire active DUT. During native coverage improvement, use exact targets and CoverageInfo(view='delta') to close the affected scope before requesting a new full with coverage_batch. Fix verification errors and retain reproducible DUT failures."
+    description: str = "Execute registered DUT tests and collect exact outcomes and coverage. Empty targets acquire current full evidence or reuse an applicable complete run. Exact targets execute selected cases. Optional coverage_batch validates comparison claims; coverage gaps and FAIL outcomes do not block a full. Final acceptance still requires Check."
     args_schema: type[BaseModel] = RunArgs
     manager: Any = None
     workspace: str = ""
@@ -520,59 +526,73 @@ class RunToffee(ManagerTool):
             if requested_seed is None:
                 requested_seed = cfg.seed
             line_required = cfg.get_value("runtime_options.ut_line_coverage", True)
-            preflight = cfg.get_value("runtime_options.ut_coverage_batch_preflight", False) is True and line_required
-            stage = getattr(self.manager.get_current_stage(), "name", None) if preflight else None
-            coverage_stage_name = "line_coverage_analysis_and_improvement"
-            coverage_stage = stage == coverage_stage_name
-            before_coverage = stage == "generate_random_test_cases" and any(
-                later.name == coverage_stage_name and not later.is_skipped()
-                for later in self.manager.stages[self.manager.stage_index + 1:])
-            coverage_full = False
-            if (coverage_stage or before_coverage) and not args.keyword and not args.markers:
-                defaults = default_targets(root, project_layout(self.workspace, self.dut, self.project))
-                coverage_full = not args.targets or set(args.targets) == set(defaults)
-                if coverage_full and before_coverage:
-                    return {"ok": False, "error_code": "UT_COVERAGE_PREFLIGHT",
-                            "error": "Publish the complete selection once after both random and native coverage work are ready.",
-                            "next_action": "Use RunToffee(targets=[...]) for the exact random cases and finish the random review first."}
+            thresholds = configured_thresholds(cfg)
+            defaults = default_targets(root, project_layout(self.workspace, self.dut, self.project))
+            full = not args.keyword and not args.markers and (not args.targets or set(args.targets) == set(defaults))
+            if args.coverage_batch is not None and (not full or not line_required):
+                raise RunCoveragePreflight("coverage_batch requires a full selection with native coverage enabled")
             runtime = load_runtime_config(self.workspace)
             with ExitStack() as stack:
-                if coverage_full:
+                if full:
                     lock = direct_path(local_path(root, f"results/{self.dut}-coverage.lock"))
                     lock.parent.mkdir(parents=True, exist_ok=True)
                     stream = stack.enter_context(lock.open("a"))
                     try:
                         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError as error:
-                        raise RunCoveragePreflight("A full coverage rerun is already in progress") from error
-                    if args.coverage_batch is None and read_run_state(self.workspace, self.project, self.dut)["full"]:
-                        raise RunCoveragePreflight("Supply coverage_batch with the published full, an exact-node targeted run and the reviewed coverage scope")
+                        raise RunCoveragePreflight("A full run is already in progress; retry after it finishes") from error
+                if full and args.coverage_batch is None:
+                    # Missing or inapplicable evidence can be regenerated. Invalid signatures
+                    # and changed recorded artifacts remain explicit failures, never cache misses.
+                    try:
+                        checked = current_run(self.workspace, self.project, self.dut, full=True, seed=requested_seed)
+                        record = checked["record"]
+                        missing = []
+                        if line_required:
+                            index = coverage_index(self.workspace, self.project, self.dut, checked)
+                            missing.extend(collection_issues(index[0], thresholds))
+                            if not record["line_coverage_required"]:
+                                missing.append("native coverage request")
+                        for artifact in checked["manifest"].get("artifacts", ()):
+                            if artifact["kind"] in {"native", "functional", "html"}:
+                                coverage_artifact_revision(root / record["run"], artifact, record)
+                        if args.waveforms:
+                            for case in checked["cases"]["cases"].values():
+                                if case["native_duts"] and not case.get("waveforms"):
+                                    missing.append("waveforms")
+                                for wave in case.get("waveforms", ()):
+                                    waveform_revision(root, record, wave["path"])
+                        state = read_run_state(self.workspace, self.project, self.dut)
+                        newer = any(row["seed"] == requested_seed and row["published"] > state["full"]["order"]
+                                    for row in (*state["delta"].values(), *state.get("case_attempts", {}).values()))
+                        interrupted = state["latest"] and state["latest"]["status"] != "complete"
+                        if (not missing and not newer and not interrupted
+                                and state["full"]["run"] == record["run"]):
+                            # Artifact reads may overlap edits; recheck current inputs before reuse.
+                            checked = current_run(self.workspace, self.project, self.dut, full=True, seed=requested_seed)
+                            if checked["record"]["run"] != record["run"]:
+                                raise RunNotApplicable("The published full changed during reuse validation")
+                            return run_result(root, checked, {"full_run": record["run"], "delta_count": len(state["delta"])},
+                                              reused=True)
+                    except (RunNotApplicable, FileNotFoundError):
+                        pass
                 result = run_tests(self.workspace, self.dut, self.project, args.targets,
                                    keyword=args.keyword, markers=args.markers,
                                    workers=cfg.get_value("runtime_options.ut_workers", 1),
                                    timeout=args.timeout or cfg.get_value("runtime_options.ut_timeout", 1200),
                                    seed=requested_seed, waveforms=args.waveforms, line_coverage_required=line_required,
-                                   coverage_batch=args.coverage_batch if coverage_full else None,
-                                   thresholds=configured_thresholds(cfg),
+                                   coverage_batch=args.coverage_batch,
+                                   thresholds=thresholds,
                                    python_paths=[runtime["ucagent_python_path"], *runtime.get("plugin_python_paths", [])],
                                    cancelled=lambda: self.is_force_exit() or self.manager.agent.is_break(),
                                    progress=lambda message: self.stream_queue.put(message))
-                if coverage_stage and not coverage_full and result["ok"] and result["tests"].keys() == {"PASS"}:
+                if not full and result["ok"]:
                     result["next_action"] = (f"With a published full, use CoverageInfo(view='delta', run={result['run']!r}) "
                                              "with the affected source filters. Continue with exact targets for any actionable zeros.")
                 return result
         except RunCoveragePreflight as error:
-            result = {"ok": False, "error_code": "UT_COVERAGE_PREFLIGHT", "error": str(error)[:1800],
-                    "missing_nodeids": list(error.missing[:30]), "missing_total": len(error.missing),
-                    "next_action": ("RunToffee(targets=[...]) for the listed exact nodeids, then retry with the current coverage batch."
-                                    if error.missing else "Reuse the published full for review. When testing a change, continue with exact targets and use CoverageInfo(view='delta', run=...) before requesting a new full.")}
-            if error.pending_total:
-                result.update(pending_coverage=list(error.pending_points), pending_coverage_total=error.pending_total,
-                              next_action="Use CoverageInfo(view='delta', run=...) to inspect the affected range. Target the remaining actionable zeros. Record verified separate work or external dependencies in deferred before retrying a full.")
-            if error.coverage_targets:
-                result["unmet_coverage_targets"] = error.coverage_targets
-                result["next_action"] = "Use CoverageInfo to check metric collection, reviewed exclusions and the projected coverage. Target remaining coverage before requesting a full."
-            return result
+            return {"ok": False, "error_code": "UT_COVERAGE_PREFLIGHT", "error": str(error)[:1800],
+                    "next_action": "Correct the named coverage_batch claim or selection. If the baseline cannot be compared, call RunToffee() without coverage_batch to acquire independent full evidence. For a concurrent full, wait for it to finish."}
         except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as error:
             return {"ok": False, "error_code": "UT_RUN_ERROR", "error": str(error)[:2000],
                     "next_action": "Check project configuration and test target; ask the operator if the runtime is unavailable."}
