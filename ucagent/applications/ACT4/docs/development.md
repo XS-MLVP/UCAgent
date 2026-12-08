@@ -1,43 +1,93 @@
 
 # ACT4 插件开发
 
-插件实现位于 `src/act4_privileged_suite/`，不修改 UCAgent 核心的默认 workflow、
+插件实现位于 `src/ucagent_act4/`，不修改 UCAgent 核心的默认 workflow、
 依赖或 checker 导出。`ucagent-plugin.toml` 支持源码加载，`pyproject.toml` 的
-`ucagent.core.plugins` entry point 支持安装态发现；两者指向相同 provider。
+`ucagent.plugins` entry point 支持安装态发现；两者指向相同 provider。
+
+发行包名为 `ucagent-act4`，Python 包名为 `ucagent_act4`，插件 ID 为 `act4`。
+三个入口使用相同的插件 ID；两个生成入口通过 `act4-run run.yaml` 启动，香山独立交付。
+
+```text
+ucagent/applications/ACT4/
+  src/ucagent_act4/
+    plugin.py            插件注册
+    checkers/            验收与确定性分析
+    workflows/           三个工作流配置
+    guide_doc/           运行指南与模板
+    scripts/             独立命令与接收方脚本
+    handoff/             交付 README 和 Makefile 模板
+    *.py                 资源、环境、生成和交付共用库
+  scripts/               仅供开发者使用的辅助脚本
+  tests/                 回归测试及其合成资产
+  docs/                  操作与开发文档
+```
+
+## Test Suite 目录
+
+`src/ucagent_act4/data/test_suites.csv` 保存进度表 CSV 快照，`test_suites.json` 记录来源、
+读取日期、CSV SHA-256 和不可执行的分组标题/无范围提醒。`suite_catalog.py` 从这份数据读取
+两个生成工作流的目标和摘要；[Test Suite 目录](test-suites.md) 由同一数据生成，不单独维护另一份允许名单。
+目标校验在工作流初始化、资源下载和环境安装之前执行，不增加 LLM 阶段，也不依赖 Skill 或网络。
+表中状态仅用于终端提示；传入任务的 `ACT4_SUITE_SCOPE` 只含目标、原名、来源、分组和说明，
+避免用现有测试资产的进度影响 review 的独立 ISA 计划。香山入口不调用此校验。
+
+刷新目录时从 Test Suite 目录链接的 `gid=0` 导出 CSV，保留三行表头、空行及原始大小写，统一保存为 UTF-8/LF；
+更新 JSON 中的读取日期和 SHA-256，人工复核非目标标签。不能因为资产状态为空而排除 suite。
+重复名称保留所有行，复杂名称按同一字符规则生成安全标识；发生标识冲突时加载失败，不能静默合并。
+随后在 UCAgent 环境中运行：
+
+```bash
+PYTHONPATH=ucagent/applications/ACT4/src:. python ucagent/applications/ACT4/scripts/sync_suite_targets.py
+PYTHONPATH=ucagent/applications/ACT4/src:. python ucagent/applications/ACT4/scripts/sync_suite_targets.py --check
+PYTHONPATH=ucagent/applications/ACT4/src:. python -m pytest ucagent/applications/ACT4/tests/test_act4_suite_catalog.py -q
+```
+
+两份快照必须一起进入 wheel/sdist；目录缺失、损坏或元数据不匹配时拒绝启动，不能退化为接受任意目标。
+此目录证明名称来源，不证明规范范围已充分解析或每个 suite 已端到端完成。
 
 ## 资源和注册
 
-- `plugin.py` 声明三个工作流、10 类 checker、依赖和 guide_doc。
+- `plugin.py` 声明四个独立工作流、各自的 checker、依赖和 guide_doc。
 - `workflows/privileged_suite_generation.yaml` 保留 ITGen 七个资产阶段及其验收规则，
   使用插件 registry 的 checker 短名。
-- `checkers/` 包含资产一致性、CTP/manual 来源、审查、switch、manifest 和最终报告校验。
+- `checkers/` 包含原生输入/资产/验证、资产一致性、审查、switch、manifest 和最终报告校验。
 - `guide_doc/` 包含运行指南、checker 说明和阶段填写模板，仅在选择本工作流后复制。
 - 各阶段 `reference_files` 列出当前模板及所用 gate 的说明，保留原有 ACT4 原生输入。
+- `guide_doc/act4_asset_authoring_guide.md` 集中维护生成机制、原生 API、测试选择和验证边界；
+  `act4_template/native_asset_design_template.md` 复用设计问题，不增加重复运行报告。
+  必需知识不放在可选 Skill 中；工作流只保留阶段动作和验收入口。
+- `test_headers.py` 为生成、review 和香山适配提供同一语法预检，保留 YAML 缩进并报告所有
+  字段问题。它不执行输入源码、不替代固定版本 ACT 的 UDB 筛选和构建。
 - `tests/` 保留 ITGen 的 ACT4 checker 回归，并增加插件描述、阶段生命周期及配置测试。
 
 这些文件迁移自 ITGen 的 `itgen/lang/zh/config/act4_priv_suite_generate.yaml`、
 `itgen/checker/act4_*.py` 与相应指南及测试。原有 `work_itgen_<Suite>` 构建目录名继续使用。
 checker 使用包内导入，所有 Checker 构造函数调用核心基类初始化，不依赖
 `sys.path` 注入、ITGen checkout 或顶层模块别名。
-生成工作流为 8 个阶段（含环境准备）、25 个资产 gate。环境 checker 先记录并复验工具，
+特权生成工作流为 11 阶段，新增独立的 8 阶段非特权指令生成工作流。原生输入、资产和隔离验证由 GenerationInputs、NativeAssets、NativeValidation 共同检查；特权 VM/签名门槛保留。资源 checker 固定共享输入，环境 checker 记录并复验工具，
+原生验证只在子进程环境中信任本次临时 checkout 的 mise 配置，不放宽全局信任路径，也不要求为每个临时副本手工执行 trust。
 后续执行使用校验过的持久/临时工具 PATH。插件特有适配为
 checker 短名注册、manual 路径配置和静态规范引用；生成器独立性校验另外拒绝
-`act4_privileged_suite` 私有导入/路径及 `ACT4_MANUAL_ROOT`，允许 ACT4 原生输入。
-UCAgent 版本范围使用 `>=2.0.0,<3.0.0`；升级上限前先验证对应核心版本。
+`ucagent_act4` 私有导入/路径及 `ACT4_MANUAL_ROOT`，允许 ACT4 原生输入。
+应用依赖 UCAgent 的 2.x 公共插件接口，版本范围为 `>=2.0.0,<3.0.0`。
 
 `xiangshan-v3-handoff` 只追加注册，生成与 review 的配置和工具启用条件不变。
-`ACT4XiangShanChecker` 管理范围选择、输入、目标、构建、交付五个阶段，另有环境准备，完整运行契约见
+`ACT4XiangShanChecker` 管理范围选择、输入、目标、构建、交付五个阶段，另有资源和环境准备，完整运行契约见
 `guide_doc/act4_xiang_shan_handoff_guide.md`。输入可为无 Git 的本地目录；匹配 ACT 框架、
-用户输入资产与 checkout 在输出目录之外；缺省输入缺失时，`xiangshan_acquisition.py` 将公开仓库
-下载到自身 `repositories/`，不修改用户 checkout。write_dirs 只开放输出，不对输入执行 chmod。
+用户输入资产与 checkout 在输出目录之外；缺省输入缺失时，由 `resources.py` 在共享缓存中复用或取得固定版本。
+`ACT4Resources` 只读取已配置输入和保留必要 ISA 引用，不扩大核心文件工具的权限。write_dirs 只开放输出，不对输入执行 chmod。
 scope 用真实上游搜索清单和香山引文约束优先复用；补全在独立 clone 中调用现有生成工作流，
-保留实际执行、阶段完成及资产指纹。缺口生成不扩大原生成工作流的新 privileged suite 能力范围。
+保留实际执行、所选工作流阶段完成、原生验证报告及资产指纹。`generation_style` 显式选择
+表驱动或场景型入口；缺口生成不覆盖已有实现，增量修改仍走 review。
 生成命令只在显式 prepare/generate 后的副本执行；此隔离是工作区约定，不是 OS 沙箱，
 只应执行已审阅的可信原生生成器。目标引用要求实际 V3 checkout 的提交、逐行引文和源文件内容一致；
 它验证出处和契约完整性，不机械证明 AI 对硬件参数的推导正确。
 
-`xiangshan_bundle.py` 仅使用标准库，作为交付包的 `act4_driver.py`；`xiangshan_recipient.py` 提供
-独立的 `handoff.py` 命令。构建固定调用包内 ACT
+`xiangshan_bundle.py` 是多个工作流共用的标准库实现，保留在包根目录，同时作为交付包的
+`act4_driver.py`；`scripts/handoff.py` 按原名复制到交付根目录，与驱动一起提供接收方命令，
+不在插件源码目录直接运行。交付脚本、驱动和模板仍计入目标证据摘要；修改后必须重新适配和构建。
+构建固定调用包内 ACT
 workspace 的 `uv run --frozen act`，重新生成 Sail signature 和最终 selfcheck ELF，使用每次新建的
 build 目录，逐项核对实际 ELF 与选中测试。原生框架版本不支持该 CLI 时明确失败，不引入旧协议兼容分支。
 build/run 收据摘要保存在阶段状态中；Check/Complete 验证当前输入、输出与收据，普通调用不重跑命令。
@@ -61,13 +111,11 @@ objcopy/objdump 从同一最终 ELF 导出产物，校验裸二进制范围并�
 未成功的新构建阻止 --local 运行旧产物，构建后输入漂移也需重建；原证据不自动继承。
 环境工具按可移植配方在 local/tools 安装或复用，操作日志只在接收方执行后产生。
 
-`workflows/extension_review.yaml` 提供独立 ISA 计划、审查、修复三个阶段，`ACT4ReviewChecker` 管理
-冻结基线、审查契约、真实命令证据、声明的修复范围、候选差异与最终补丁；复用
-`ACT4AssetChecker` 和现有 SV/assembly 分析，不使用仅允许新 suite 的 manifest 门禁。
-初审允许资产检查或 CI 失败，门禁要求报告完整、真实并保留限制。修复在候选副本进行；
-输入目录通过文件工具写入白名单保护，并在每次 Check 检查内容、模式；Git 输入还核对 HEAD 及子模块。
-工作流只将 guide_doc 配置为 `un_write_dirs`，避免核心初始化的 chmod 改动输入模式；
-`write_dirs` 只允许输出目录。外部 shell/MCP 仍须遵守只读输入约定，边界不是 OS 沙箱。
+两个生成配置内嵌独立 ISA 计划、基线审查和生成后复验，复用 `ACT4ReviewChecker` 的批处理、
+真实命令证据、缺陷处置和补丁能力。`ACT4GenerationRunChecker` 负责用户来源策略、选择及导入冻结、
+局部重生成和最终策略表。入口配置定义在 `run_config.py`，完整字段见 [运行配置](run-configuration.md)。
+只读基线是 `act4-inputs`，工作副本是 `riscv-arch-test`；复验只同步源码到 candidate，排除工具和缓存。
+本地原输入不改写；最终 ACT 及依赖补丁均相对于导入基线，而非假定所有输入等于 Git HEAD。
 
 `review_plan` 先用用户范围及 ISA 原文建立 isa-plan.yaml，冻结来源及选区后逐块设计激励、观察和
 适用性；Complete 接受原始计划，阶段状态绑定 plan/context/来源身份。只有完成该步骤才能进行
@@ -87,9 +135,8 @@ deferred/not_fixed，但须记录分类、诊断进度、带精确引文的调�
 关联验证通过和当前语义复核。更新修复计划时重新校验报告，执行输入变化时重新取证。
 规范示例见独立运行指南，避免在生成工作流文档中复制另一套契约。
 
-review 专用 ACT4_REVIEW_ROOT 默认为 riscv-arch-test，支持工作区内的独立 Git clone 或无 Git 的
-本地模块目录；使用独立路径验证入口，不改变 generation 的初始化规则。目录输入完整指纹化，
-没有虚构的 HEAD，缺少 Git 不阻止目录 review 启动；Git 输入实际冻结时才需要 Git 命令。
+按类别导入本地原生源码或精确基线的补丁；补丁在隔离副本通过 git apply 检查后只提取所选路径。
+配置、选择、来源文件和基线哈希均冻结；不能改变来源后复用旧证据。独立设计前不开放资产内容读取。
 原生命令在独立副本运行：Git 输入保留提交及索引语义，本地目录直接复制冻结源码，无共享
 hardlinks 或反向链接；生成文件不反写 baseline/candidate。每项命令记录 argv、cwd、退出码、日志和
 产物摘要。后续 Check 使用绑定源码/矩阵的缓存，只有显式 `run_commands: true` 才重跑。
@@ -120,12 +167,12 @@ cross default-bin/bitwalk 结构检查，
 不改变共享 checker 的默认参数或生成工作流的门禁。共享 checker 的 `coverage_context_files`
 默认为空；review 显式传入背景 SV，只补充 mapping 符号解析，不扩张 coverage/generator 审查集合。
 review 不执行跨不同 mapping 路径的同源比较，重复诊断保留全部 occurrence 后按事实合并。
-审查任务用 `UnityChipBatchTask` 分批，完成状态始终从当前报告和冻结证据重新核验；
+审查任务用 `BatchTask` 分批，完成状态始终从当前报告和冻结证据重新核验；
 文档工具只在 review 项目注册，负责引文提取和安全序列化，不提供语义判断。
 review 的 `batch_size` 默认 12，允许 1..50；`max_stalled_checks` 默认 8，必须为正整数。
 连续相同失败按实际 Check 调用计数，成功、诊断变化或已核验进度变化会重置计数；达到阈值设置
-Agent 的 break 状态，避免在一次后端调用内部反复调用工具。外层 `max_stalled_rounds` 也只在
-review 配置中启用，不改变其它工作流的默认循环行为。
+Agent 的 break 状态，避免在一次后端调用内部反复调用工具。生成运行的 `limits.stalled_rounds`
+控制外层暂停阈值；对于明确要求重新验证才能证明修复的单 Agent 诊断，同一证据键反复失败也计入暂停判定。
 review 还提供绑定具体诊断及进度的 `failure_key`，阶段重复失败提示使用该显式身份区分同一字段的
 不同错误；未提供此字段的 checker 仍按 error_code/location 计数。
 
@@ -144,7 +191,7 @@ Agent 从这些区块提取 obligations，建立目标、覆盖点与实现的
 修复后以 after 证据复核全部任务、原 finding 和变更文件，未解决的判断进入最终风险。
 复用仅引用已验收的审查快照：源输入、配置、验证结果/产物、任务定义和引文全部不变才生成
 reuse-final.json；finding/change/义务最终状态仍重新判断，未知依赖变化保守全量失效。
-复用记录仍进入同一 UnityChipBatchTask 并重新校验身份，不维护第二套进度或把 unverified 升为 passed。
+复用记录仍进入同一 BatchTask 并重新校验身份，不维护第二套进度或把 unverified 升为 passed。
 完整运行契约及示例集中在 `guide_doc/act4_extension_review_guide.md`。
 
 final.md 先呈现摘要、按问题性质和处置状态统计的结果、调查与未修复原因、用户请求，随后
@@ -163,18 +210,15 @@ max_experiments 默认 6（1..50），max_experiment_seconds 默认 1800（1..36
 隔离副本不是操作系统安全沙箱，仍只应执行已审计的原生工程命令。
 validation-plan 核对原生 ci.yaml 排除项及最终 run_cmd，已知偏离必须明确标为诊断；
 不自动证明动态矩阵选择，未知布局保留未核实，局部 make lint 不冒充完整上游 lint。
-所有新增入口只在 review 项目激活，生成工作流的配置、资源与默认门禁保持不变。
+审查文档工具仅在两个生成项目激活；香山工具及交付配置不变。
 
 本工作流不主动启用核心 `check_pass_refinement` 独立 LLM 复核：核心当前在建议生成异常时
 会将阶段标为 approved（`ucagent/core/stage/vmanager.py` 的 `gen_pass_suggestion`），不宜将它
 作为强制语义门禁。采用主 Agent 的结构化审查，不增加第二套模型 API 配置，也不把 schema
 校验当成独立模型已审查的证明。
 
-manual 路径由工作流的 `template_overwrite.ACT4_MANUAL_ROOT` 提供，加载 YAML 时解析
-`ACT4_MANUAL_ROOT` 环境变量，再由 UCAgent 模板系统统一渲染进提示和 checker 参数。
-各工作流的 context factory 在初始化前验证输出是工作区内非空相对目录，解析符号链接
-后输入和输出仍位于工作区内，且输出、选定输入、manual 两两不重叠；不修改最终配置。
-新增配置应继续走 UCAgent 的最终配置，不在 checker 中重复读取环境变量。
+生成参数只读取已解析的 `act4_run`，不重读环境变量；template context 校验目标、工作区和路线一致，
+再提供给任务提示及 checker。工作区和输出禁止越界、重叠或符号链接；模型配置仍由 UCAgent 管理。
 
 ## 源码与安装态
 
@@ -190,6 +234,54 @@ manual 路径由工作流的 `template_overwrite.ACT4_MANUAL_ROOT` 提供，加�
 只验证已安装核心时，应在仓库外运行 `ucagent --validate-plugin`，以绝对路径加载
 本插件；测试同样使用绝对路径，并加 `--import-mode=importlib`，避免仓库根目录
 进入导入路径。记录实际使用的核心版本，不把安装态回归说成当前核心源码回归。
+
+## 脚本入口
+
+安装插件后，可独立运行资产静态检查；从源码执行时，在仓库根目录加上
+`PYTHONPATH=ucagent/applications/ACT4/src`。命令层负责解析参数与输出报告，分析逻辑仍由工作流共用，
+不在脚本中重复实现：
+
+```bash
+python3 -m ucagent_act4.scripts.check_assets --help
+python3 -m ucagent_act4.scripts.check_assets \
+  --act4-root /path/to/riscv-arch-test --suite Sstc \
+  --output-dir /tmp/act4-check
+```
+
+报告为 `Sstc.asset-consistency.json` 和 `Sstc.asset-consistency.md`。检查通过返回 0，
+输入读取或契约错误返回 1，发现资产错误或启用 `--fail-on-warning` 后有警告返回 2；
+命令参数错误也返回 2。该命令不执行原生构建或模拟器，不能替代工作流完整验收。
+
+`scripts/benchmark_scope_validation.py` 是开发用性能比较脚本，不随 wheel 安装，也不在
+正常工作流中运行。它复用 `tests/` 中的合成工作区，需安装开发依赖，并从仓库根目录运行：
+
+```bash
+PYTHONPATH=ucagent/applications/ACT4/src:ucagent/applications/ACT4/tests:. \
+  python3 ucagent/applications/ACT4/scripts/benchmark_scope_validation.py \
+  --base-ref HEAD --base-path path/at/that/revision/act4_review_checker.py \
+  --repeats 30 --output /tmp/act4-scope-benchmark.json
+```
+
+将 `--base-ref` 和 `--base-path` 改为实际 Git 版本及该版本的源码路径；路径默认指向
+`ucagent/applications/ACT4/src/ucagent_act4/checkers/act4_review_checker.py`，不猜测历史目录。
+比较会执行该 Git 版本中的验证方法，仅使用可信版本。它测量合成输入的检查/修复耗时，
+不代表模型调用、原生构建或端到端运行速度。
+
+## 安装元数据
+
+`src/*.egg-info/` 是 setuptools 在构建或可编辑安装时自动生成的发行包元数据，包含名称、
+版本、依赖、入口和文件清单，不是插件实现或测试资产。仓库已忽略该目录；陈旧副本可以删除，
+下次构建或安装会重新生成。不要手工维护其中的文件，也不要删除当前 Python 环境的
+`site-packages/*.dist-info/` 来替代卸载。
+
+曾安装旧发行包的环境，应在仓库根目录用运行 UCAgent 的同一 Python 重新安装，避免同时发现
+两份插件。目录改名不会自动更新已安装的 wheel 或可编辑安装元数据：
+
+```bash
+python3 -m pip uninstall ucagent-act4-privileged-suite
+python3 -m pip install -e ./ucagent/applications/ACT4
+ucagent --validate-plugin act4
+```
 
 ## 验证与打包
 

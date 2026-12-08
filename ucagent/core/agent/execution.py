@@ -375,6 +375,8 @@ class VerifyAgent:
         if any(summary.get(key) in (None, "", [], {}) for key in required):
             return None
         diagnostic = {key: summary[key] for key in required}
+        if summary.get("failure_key"):
+            diagnostic["error"] = summary["failure_key"]
         serialized = json.dumps(
             diagnostic,
             ensure_ascii=True,
