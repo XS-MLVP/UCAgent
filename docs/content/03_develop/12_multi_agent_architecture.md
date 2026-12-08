@@ -22,7 +22,7 @@ Global 宿主：持久对话、目录、任务复用与结果通知
 | `ucagent/runtime/task_contracts.py` / `agent_view.py` | 与传输无关的任务客户端契约、Global/独立 TUI 共用的状态投影 |
 | `ucagent/runtime/task_queue.py` | 同一份任务记录的排队顺序、会话并行与资源容量规则 |
 | `ucagent/runtime/task_store.py` / `workflow_evidence.py` | 管理记录的恢复式提交、历史与预算；退出证据复核及不可变产物发布 |
-| `ucagent/runtime/agent_events.py` / `events.py` | Global 输入及结果通知的串行交付、统一 EventBuffer 归档 |
+| `ucagent/runtime/agent_events.py` / `events.py` | Global 输入/结果串行投递、有界恢复窗口和实时事件缓冲 |
 | `ucagent/interfaces/server/api_master/` | Web/Multi 共用的 HTTP 路由、执行器与准备/relaunch 协调；`task_client.py` 实现 HTTP 适配 |
 | `ucagent/interfaces/server/api_cmd/` | 统一运行状态、事件、操作、暂停、指导与审核接口 |
 | `ucagent/core/multi_agent/super_agent/service.py` | 计划、Sub 调度、取消、执行结束后的验收 |
@@ -36,21 +36,23 @@ Global 宿主：持久对话、目录、任务复用与结果通知
 
 `AgentSessions` 接收 `TaskClient`，不构造 HTTP 路径、解析响应外壳或捕获 requests 异常。HTTP 适配器将连接失败映射为 `TaskUnavailable`，任务不存在映射为 `TaskNotFound`。Global 和独立 TUI 使用同一个状态投影；运行快照不能覆盖任务身份、进程状态和验收证据，也不能把另一个 client 的运行状态合并到当前执行。
 
-Master 保留唯一任务集合、启动锁和执行器；`TaskQueue` 接收这份集合来排序和判断容量，没有第二份队列或任务库。`TaskStore` 和 `WorkflowEvidence` 不持有 Master 对象，只接收明确的数据与历史根目录。Master 的监控循环负责进程/服务探测，列表与详情查询读取当前快照；Global 每轮通知和列表投影各进行一次批量读取。详情可查询目标任务的 CMD，不会触发全部任务探测。列表状态可能滞后一个监控周期。
+Master 保留唯一任务集合、启动锁和执行器；`TaskQueue` 接收这份集合来排序和判断容量，没有第二份队列或任务库。`TaskStore` 和 `WorkflowEvidence` 不持有 Master 对象，只接收明确的数据与历史根目录。Master 的监控循环负责进程/服务探测，列表与详情查询读取当前快照；Global 每轮通知和列表投影各进行一次批量读取。详情及待完成的续跑请求可查询目标任务的 CMD，不会触发全部任务探测。列表状态可能滞后一个监控周期。
+
+`ContinueSuper` 的进程选择和后续恢复由 `AgentSessions` 负责，复用现有通知循环推进。待完成请求绑定当前 client 和原中断；异步命令按 operation ID 查询，不重复提交。成功恢复后不自动处理新中断；取消撤销待完成续跑，Global 重开时将未完成续跑标记为中断，等待新请求。Master 仍独占实际启动、停止与资源配额。
 
 源文件清单和通用复制共用排除规则；普通隐藏文件参与摘要。Master 入队时校验并保存清单，准备前后重新比对，复制时再校验实际写入字节。选中的配置文件由已解析的业务配置摘要覆盖，模型供应商切换仍可复用业务进度。源码变更导致明确失败，需要按更新后的输入重新提交；不在旧业务指纹下悄悄替换内容。
 
 持久化边界如下：
 
 - `TaskStore` 先持久化包含 `agents.json`、`tasks.json`、`workspaces.json` 的 `pending_commit.json`，再逐个发布，重开时先完成重放。单写者锁和逐文件原子替换仍生效；预算、回执与归档各自独立持久化，不声称跨所有文件的数据库事务。外部读者应使用 API，不能把直接读取三个文件当作并发事务快照。
-- Inbox 热数据保留全部待交付消息及最近 20 条终态消息；旧消息先归档至 `inbox_history/messages/`，通知去重使用 `inbox_history/events/` 索引。编号独立持久化，归档不会复用 ID。待处理上限为 1000，超过后明确拒绝新消息；不会丢弃已接收消息。旧格式列表首次打开时迁移。
-- EventBuffer 每 256 条归档事件保存保留视图和字节游标检查点，重开读取检查点后的尾部；无检查点的旧日志仅首次全量扫描。未写完的最后一行先备份为 `events.jsonl.damaged-*`，再恢复并发布告警；已换行的坏记录仍报错。检查点覆盖的前缀作为已持久化内容使用。完整归档保留，历史查询仍按原事件格式分页，不自动清理磁盘历史。
+- inbox 保留全部待处理输入、最近 20 条终态及每轮最多 2000 字符的最近 assistant 回复；历史只保留 ID/请求/终态去重记录。保存与日志开关独立，通知不会因输出淘汰而重新投递。
+- EventBuffer 仅保留有界实时事件，不写输出归档或恢复检查点。可选文本文件由现有日志入口和 runtime 输出补充入口写入；通过 actor 上下文分流至独立 handler，显式延迟标记防止消息、终端回显和 system/raw 重复写入。两类 multi 文件均轮转，Sub 结束释放 handler。
 
 ## 事件归属与展示契约
 
-生产者用事件来源、类型和消息角色区分模型交互、系统输出与 HTTP，TUI 在 `event_display.py` 统一选择 Messages / System logs / HTTP；不解析正文中的 `[INFO]` 等字样来判断类型。普通 Console 输出保留既有文本格式，模型终端回显和 `raw` 副本不再重复投影到 Console。Sub 事件携带 `worker_id/worker_attempt`；私有 MCP 服务使用显式服务归属，共享 CMD/Master 服务不能误继承当前工具的 Sub 身份。
+生产者通过 source/kind/message_role 区分消息与系统输出。Super/Sub TUI 用 `event_display.py` 选择 Messages 或 Console，HTTP 不展示；Console 没有标签切换栏，不解析正文中的 `[INFO]` 判定归属。Sub 使用 worker_id/worker_attempt；私有 MCP 显式归 Sub，共享服务归宿主。
 
-工具事件的 `text` 是显示投影，`content` 保存原始正文。MCP 适配优先使用工具的 `format_mcp_message`；未定义时对结果使用既有 `display_result`，剩余字典/列表通过 `format_message_value` 渲染。字符串保持原文，MCP 实际返回值不变。显示字段不能替代协议数据或验收证据；事件归档路径与截断边界见 [Global Agent](../02_usage/13_global_agent.md#消息与日志的本地保存)。
+工具事件的 `text` 是显示投影，`content` 保存原始正文。MCP 适配优先使用工具的 `format_mcp_message`；未定义时对结果使用既有 `display_result`，剩余字典/列表通过 `format_message_value` 渲染。字符串保持原文，MCP 实际返回值不变。显示字段不能替代协议数据或验收证据；日志路径与保留边界见 [Global Agent](../02_usage/13_global_agent.md#消息与日志的本地保存)。
 
 ## 多层状态不能合并为一个 done
 
@@ -88,6 +90,10 @@ Master 在 Super 实际退出后验证框架回执中的 task/workspace/client �
 ## 取消、恢复与安全边界
 
 取消请求、后端停止、工具 drain 和阶段授权释放是不同事件。恢复规划必须基于最新批次状态；预算累计和已完成批次不能因为换 plan/task 名称而被重置。存活暂停任务通过 CMD 恢复；进程已退出的任务通过同一个 `/api/relaunch` 原地继续，保持 task/workspace，换 client。
+
+阶段文件集合由 VerifyStage 按原始声明统一解析，读取门禁和恢复快照共用该规则。现有暂停快照覆盖已完成阶段及当前阶段；它是暂停时的比较基线，不是阶段完成时的验收版本。启动先恢复 StageManager 进度及 Super 中断状态，有中断时延迟当前 Checker 初始化，直到恢复请求完成文件比较。验收失效复用 `invalidate_from`，保留文件、历史及 BatchTask 检查点。阶段进入动作与进程运行态重建分开；Global 的现有通知循环统一跟踪 CMD operation，传输层不重复轮询。
+
+任务恢复状态统一保存在现有工作流进度文件中，默认 `.ucagent/ucagent_info.json`，也遵循 `vmanager.progress_file`。`multi_agent` 保存 Super 预算、待处理事项、指导和暂停文件证据；工作流身份复用原字段，阶段身份取各阶段记录的稳定 `name`，不使用随批次变化的显示标题；已恢复问题 ID 从恢复历史生成。批次清单保存在 `stages_info[index].meta_data.batches`，以 Checker 序号和批次名定位，在阶段元数据恢复后加载。StageManager 是唯一原子写入入口；嵌套或重叠的阶段、批次、恢复更新结束后统一提交，保留各方最新发布的状态，写入方不反向获取 Super 锁。这只保证状态一起提交，不将外部工具执行变成事务。运行配置、产物历史和 Master 管理记录仍由各自模块保存。检测到独立 Super 或批次恢复文件的工作区会在写入进度前明确拒绝；应使用对应版本继续或另建工作区，不自动迁移、覆盖运行数据。
 
 阶段/子树任务继承工作流写策略；拆分文件任务使用声明输入/输出的私有副本并在验证后发布产物。目录隔离、只读约束和 MCP 授权不等于操作系统安全沙箱；外部 CLI 原生能力须独立受控。端点凭据和生成配置不能写入公开诊断。
 

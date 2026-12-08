@@ -265,9 +265,9 @@ def test_fp_matrix_example_is_declared_for_wheel_installation() -> None:
 
 
 def test_plugin_guide_docs_keep_required_heading_spacing() -> None:
-    """Every normative DesignWithPPA Guide_Doc follows the runtime Markdown contract."""
+    """Every normative DesignWithPPA guide_doc follows the runtime Markdown contract."""
 
-    guide_root = PLUGIN_SOURCE / "design_with_ppa" / "Guide_Doc"
+    guide_root = PLUGIN_SOURCE / "design_with_ppa" / "guide_doc"
     failures = {
         path.relative_to(guide_root).as_posix(): markdown_heading_spacing_errors(
             path.read_text(encoding="utf-8")
@@ -286,7 +286,7 @@ def test_rtl_line_coverage_guide_separates_raw_and_analysis_contracts() -> None:
     guide_path = (
         PLUGIN_SOURCE
         / "design_with_ppa"
-        / "Guide_Doc"
+        / "guide_doc"
         / "rtl_line_coverage.md"
     )
     content = guide_path.read_text(encoding="utf-8")
@@ -294,7 +294,7 @@ def test_rtl_line_coverage_guide_separates_raw_and_analysis_contracts() -> None:
         PLUGIN_SOURCE
         / "design_with_ppa"
         / "workflows"
-        / "unit-design-tdd.yaml"
+        / "unit_design_tdd.yaml"
     )
 
     assert "```text\n# Constant default branch" in content

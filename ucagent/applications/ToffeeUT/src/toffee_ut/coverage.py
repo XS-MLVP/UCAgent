@@ -39,6 +39,19 @@ def configured_thresholds(cfg):
     return value
 
 
+def collection_issues(counters, thresholds=None):
+    """List required native coverage metrics that are absent from a cached run."""
+    required = {"line"}
+    if thresholds == "default":
+        required.update(metric for metric in ("branch", "toggle")
+                        if counters[metric]["state"] == "collected")
+    elif thresholds:
+        required.update(thresholds)
+    return [metric for metric in NATIVE_METRICS if metric in required
+            and (counters[metric]["state"] != "collected"
+                 or metric == "line" and counters["line"].get("missing_builds"))]
+
+
 def _coverage_targets(counters, thresholds, gained, justified, optional):
     """Calculate policy coverage while leaving the reported native counts intact."""
     targets = {}

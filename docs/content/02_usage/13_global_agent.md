@@ -69,7 +69,7 @@ global_agent:
 ```text
 <project>/output/
   default/                  # 持久 Global 会话
-    session.json / events.jsonl / inbox.json
+    session.json / inbox.json
     global/                 # Global 控制器工作区
   task-000001/workspace/     # 新 Super 的业务工作区
   task-000002/workspace/
@@ -79,20 +79,15 @@ global_agent:
 
 Master 分配本地子服务端口时，同时排除系统占用端口和已分配给启动中任务的端口，避免多个 Super 尚未开始监听时拿到同一端口。自动端口在 relaunch 时重新分配；显式端口发生管理内冲突会报告错误。 这是同一 Master 内的端口预约；未采用已绑定 socket 向子进程移交的机制，外部程序在探测后抢占端口的窗口仍存在。
 
-| 已有任务状态 | 默认动作 |
-| --- | --- |
-| 运行中 | 返回 `action=attached`；用 `MessageSuper` 明确发送补充指导 |
-| 存活且暂停 | 展示原因；用户明确回复或恢复，预算与审核走人工控制 |
-| 进程退出、未完成 | 原工作区 relaunch，传递本次 instruction；保持 `task_id/workspace_id`，生成新的 `client_id`，返回 `action=relaunched` |
-| 已验收成功 | 返回 `action=reused_result`，复用已验收产物 |
-| 多个兼容候选 | 返回候选，由用户明确 `task_id` 或 `workspace_id` |
-| 没有兼容候选或明确 `independent=true` | 新建任务与工作区 |
+针对已有任务，“继续”“重启”“恢复”“再试一次”统一使用 `ContinueSuper(task_id, message="")`。UCAgent 保留原任务和已保存进度，恢复暂停的执行，需要时自动拉起进程；已经运行的任务保持运行。用户回复或新增要求放在 `message`，无需选择进程或问题编号。
 
-成功后需要扩展验证时，显式调用 `RetrySuper`，提供当前 `client_id`、`force_stage_index` 和新的 `instruction`。共用 relaunch 会从指定阶段重新验证后续阶段，保留业务文件、旧验收快照和累计预算；阶段 0 也是合法值。普通 `StartSuper` 仍默认复用已验收结果。
+`StartSuper` 找到兼容的未完成任务时，也走同一续跑路径；已验收成功则复用结果。多个兼容候选需要明确 `task_id` 或 `workspace_id`；没有兼容任务或用户明确要求 `independent=true` 时才新建任务。
+
+续跑请求返回 `pending`、`succeeded` 或 `blocked`，与任务是否完成分开表达。“正在启动”不代表“已经恢复执行”；Global 会跟进启动和恢复，自动通知后续状态。出现新的中断时等待新的用户指令。`CancelSuper` 停止任务及其 Subs，保留文件和历史；`MessageSuper` 只补充指导，不触发续跑。
 
 旧 Web 或独立运行工作区可用准确的 `source_workspace` 或 `workspace_id` 继续。Master 复用现有 relaunch 的登记和校验，核对 DUT、工作流与保存配置。无法确认兼容性的工作区明确拒绝，不能靠模块同名跳过校验。源内容、准备参数或业务配置变化时不能复用旧成功证据。普通隐藏输入（如 `.include/defs.vh`）也参与指纹；若入队之后输入发生变化，准备会明确失败，应针对更新后的源文件重新提交。旧指纹算法的任务不自动视为新算法下的兼容结果。
 
-恢复出的待回复问题、审核和预算决定仍保持暂停。启动时不会把旧启动指令视为新的恢复授权。
+仅打开 Global 不会恢复暂停任务。明确续跑时使用本次用户指令；通用启动文本不会充当待回复问题的答案，审核和预算决定仍走人工控制。
 
 `--exit-on-completion` 等待已接收请求和结果通知处理结束、所有 Super 进入终态、Global 没有活动模型操作后才退出，并根据请求处理与任务结果设置退出码。Sub 提交或某个 Super 结束不会直接结束 Global。未启用时，完成后继续等待用户消息；挂起且仍存活的任务需要先按恢复规则处理。
 
@@ -100,13 +95,13 @@ Master 分配本地子服务端口时，同时排除系统占用端口和已分�
 
 `ListDUTs` 有界扫描项目和额外来源根目录（最多三层子目录、2000 个目录、返回 200 个候选），识别原始 RTL 与 `<DUT>_RTL` 工作区；不会扫描隐藏运行目录。更深层或非 RTL 任务可显式提供 `dut_name` 和 `source_workspace`。路径必须在允许范围内；禁止使用 Global 运行状态目录作为输入。
 
-`StartSuper` 按任务解析 DUT、工作流和准备参数。进程状态使用 `waiting → preparing → starting → running → stopped/failed`；`task_outcome` 和 `evidence_status` 另外表示业务结果与证据验收；准备阶段占用并发和 profile 资源配额。界面显示 DUT、工作流及准备进度。取消会终止准备命令；准备失败不会启动 Super。显式 `RetrySuper(retry_preparation=true)` 先将部分文件保存在该次 client 的 `preparation/` 历史中，再准备同一 task/workspace；不会覆盖已运行任务的业务成果。profile 的 `preparation_timeout` 限制准备总时长，默认 900 秒。
+`StartSuper` 按任务解析 DUT、工作流和准备参数。进程状态使用 `waiting → preparing → starting → running → stopped/failed`；`task_outcome` 和 `evidence_status` 另外表示业务结果与证据验收；准备阶段占用并发和 profile 资源配额。界面显示 DUT、工作流及准备进度。取消会终止准备命令；准备失败不会启动 Super。`ContinueSuper` 根据准备状态自动重试：先将部分文件保存在该次 client 的 `preparation/` 历史中，再准备同一 task/workspace；不会覆盖已运行任务的业务成果。profile 的 `preparation_timeout` 限制准备总时长，默认 900 秒。
 
 - `toffee-ut:ut` 将原始 DUT 来源整理到 `<DUT>/`，保留 README、RTL 和 include 相对路径；已有 ToffeeUT 工程保持布局。先盘点并初始化工程，再由 `BuildToffeeDUT` 调用 Picker/Verilator，原生包位于 `{OUT}/dut/<DUT>/`。输入盘点也能识别平铺工作区根目录的 `<DUT>.v/.sv` 与 README。
 - `formal:formal` 从原始 RTL 或工作区的 `<DUT>_RTL` 整理 `<DUT>/`，不继承 UT 测试和模拟器接口。执行所需 EDA 工具仍须由操作者配置。
 - 未声明准备钩子的工作流安全复制指定源目录；例如增量 UT 应选择已有测试工作区。复制排除 `.ucagent`、`.git`、虚拟环境等，拒绝越界文件链接和目录链接。
 
-Master 的准备日志在对应任务目录的 `preparation.log`。
+Master 为每次执行独立保存 `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log`，不受 `--log`、`--log-file`、`--msg-file` 控制。准备阶段输出及失败详情可在 Web 任务日志或 Super TUI Console 查看；API 使用 `/api/task/<task_id>/logs?channel=preparation&client_id=<client_id>`，加 `download=true` 下载完整文件。重试使用新的 client 目录，保留原日志。Global 的失败通知包含准备阶段、命令退出码和日志位置。
 
 ??? note "兼容已有 UnitTest 工程"
 
@@ -114,7 +109,7 @@ Master 的准备日志在对应任务目录的 `preparation.log`。
 
 ## 两种界面与导航
 
-Global TUI 主体是对话，侧栏显示 Super/Sub、工作流和执行状态。主对话只显示用户输入、模型消息及后端已公开输出的 thinking/reasoning；工具和框架日志、准备输出、`global_message: succeeded` 等操作结果与投递通知不进入 Messages。Global 请求失败显示在独立提示栏，原始事件仍保留在 Console/API/归档；显式输入 `/help` 等界面命令时仍显示其响应。选择 Agent 打开详细消息，避免所有子级工具输出混在主对话里。
+Global TUI 主体是对话，侧栏显示 Super/Sub、工作流和执行状态。主对话只显示用户输入、模型消息及后端已公开输出的 thinking/reasoning；工具和框架日志、准备输出、`global_message: succeeded` 等操作结果与投递通知不进入 Messages。Global 请求失败显示在独立提示栏，实时事件仍可在 Console/API 查看；显式输入 `/help` 等界面命令时仍显示其响应。选择 Agent 打开详细消息，避免所有子级工具输出混在主对话里。
 
 Global 对话区与右侧 Agent 树之间的分隔条可用鼠标拖动，也可用 Ctrl-Left/Right 或 Ctrl-H/L 左右移动。终端缩小时会限制两栏宽度，避免挤掉其中一栏；切换到 Super/Sub 再返回时保留 Global 的分区大小。尺寸仅保留在当前 TUI 实例内，退出重开使用默认宽度。
 
@@ -122,17 +117,17 @@ Super 和 Sub 都使用原有执行 TUI：左侧 Mission、右侧 Messages、下
 
 Agent 树和 Sub 页面标题使用 `序号-阶段英文名`，例如 `1-parse_specification`、`2-check_interfaces`；嵌套阶段使用实际委派子阶段的英文名。Sub 结束后的 `Result` 追加到 Message 末尾，消息回放完成后显示一次，左侧继续保留错误和产物信息。
 
-Super 原地续跑后，Agent 树保留之前执行的 Sub；历史页面只读，消息仍读取原执行的归档。Master 重启后也可恢复这些记录；尚未完成的旧 Sub 标为 `interrupted`。
+Super 原地续跑后，Agent 树保留之前执行的 Sub；历史页面只读，启用日志时可读取原执行的消息文本日志。Master 重启后也可恢复这些记录；尚未完成的旧 Sub 标为 `interrupted`。
 
 首次进入 Super/Sub 时，先展示 Agent 树已有的任务状态；直接附着时先读取 Master 保存的状态。实时状态在后台约每秒更新，消息与日志按 0.25 秒间隔独立拉取，阶段时钟仍每秒刷新。慢速状态查询不会阻塞首屏、消息接收和输入。离开页面后暂停该页轮询，返回时保留已有内容并继续更新。
 
-首次加载只取当前 Agent、当前执行次数最近的 200 条 `activity` 和 200 条 `system` 事件；`system` 包含 System logs 与 HTTP，两者共享这 200 条。事件是输出片段，不等于完整消息；原有界面字符/行数上限继续生效。后续增量有积压时连续读取，历史 Sub 读完后停止事件轮询。更早记录保留在归档中，不自动从头回放。
+首次加载只取当前 Agent、当前执行次数最近的 200 条 `activity` 和 200 条 `system` 事件。事件是输出片段，不等于完整消息；界面字符/行数上限继续生效，缓冲淘汰会明确提示。后续增量有积压时连续读取。离线页面读取已启用的消息文本日志，并显示系统日志位置；不会从头重放完整执行。
 
 Super/Sub 的 **Messages** 只展示本级模型交互：任务和指导、模型回复、工具调用与返回。沿用原有消息渲染、工具结果格式和流式追加方式，保留标题、颜色、缩进、换行及已有的可读摘要，不新增消息卡片、折叠或工具调用合并。MCP 工具返回也沿用工具自身的显示规则：保留可读摘要，按该工具的规则隐藏内部协调字段，不把完整字典直接作为显示文本。工具实际返回给模型的数据不变；读取文件得到的 JSON 字符串仍按原文展示。外部 CLI 只展示框架传入及客户端公开的交互，不代表其完整私有模型历史。Super 不再混入 Sub 的对话；Sub 按 worker 和执行次数隔离。
 
-下方 **Console** 只有 `System logs` 与 `HTTP` 两个标签。System logs 保留原 Console 的运行输出，包括工具调用 INFO、已输出的 DEBUG、普通打印、多行诊断、命令输出及警告/错误，不再按来源或级别额外过滤。原有日志若主动打印提示词或工具结果正文，也原样保留；模型消息的终端回显不重复加入。HTTP 只显示通信信息，按原始日志格式逐行追加，保留时间戳和请求详情，不改写为计数汇总；不重复展示工具请求体或返回正文。私有 MCP 端点日志归对应 Sub，共享 CMD/Master 通信归服务宿主，不依据偶然继承的工具上下文归属。HTTP 事件不再进入 System logs。
+下方 **Console** 直接显示系统运行输出，没有 HTTP 页签、System 小标题或分类切换栏。保留工具 INFO、已输出的 DEBUG、普通打印、多行诊断、命令输出及警告/错误，沿用原有格式；模型终端回显不重复加入。HTTP 事件不进入 Super/Sub 的 Console 或 Messages，但启用日志时仍写入所属 Agent 的系统日志文件。
 
-两个 Console 标签独立保留滚动位置和自动跟随状态。`clear` / Shift-Right 只清当前展示，不删除归档。显式命令及其响应沿用原有 Console 格式直接显示在系统标签中；指导文本只在实际交付模型后进入 Messages。Activity/Raw 不再作为 Super/Sub 的 Console 标签，底层原始输出仍保留用于排障，Web 的事件接口不变。Global 首页仍只展示自身对话与 Agent 树。
+Console 保留滚动位置和自动跟随状态。`clear` / Shift-Right 只清当前展示，不删除日志文件。显式命令及其响应直接显示在 Console；指导文本实际交付模型后进入 Messages。Global 首页仍展示自身对话与 Agent 树，Web 保留自己的实时视图。
 
 | 操作 | 用途 |
 | --- | --- |
@@ -140,7 +135,7 @@ Super/Sub 的 **Messages** 只展示本级模型交互：任务和指导、模�
 | `/agents` | 查询 Agent 状态 |
 | `/open TASK_ID` | 打开指定 Super |
 | `/cancel TASK_ID` | 取消指定 Super 及其所属执行 |
-| `/retry TASK_ID` | 在预算内原工作区继续已退出任务 |
+| `/continue TASK_ID` | 保留已保存进度，继续原任务 |
 | `/help` | 查看 Global 界面命令 |
 | `/quit` | 退出 Global 宿主并回收子进程 |
 | Ctrl-Q | 从 Global TUI 返回 Console，任务继续 |
@@ -172,8 +167,8 @@ attach 连接已有运行实例，不创建 Agent 或重跑工作流。关闭查
 | StartSuper | 优先复用兼容任务；新任务异步准备，返回 `task_id` |
 | ListAgents / AgentStatus | 查询任务树、阶段、错误、执行状态及产物 |
 | MessageSuper | 向活动 Super 投递补充指令 |
-| RecoverSuper | 按用户指令回复或恢复存活的暂停任务 |
-| CancelSuper / RetrySuper | 取消或重试指定任务 |
+| ContinueSuper | 继续原任务，需要时自动恢复进程 |
+| CancelSuper | 停止任务及其 Subs，保留文件和历史 |
 | ReadAgentArtifact | 有界读取已验收产物，复核文件摘要 |
 
 完成结果包含 `dut_name` 和 `source_workspace`，供“同一个 DUT”的后续任务明确复用。不同工作流默认从相同源文件独立准备；不会自动把上一任务整个目录当作新输入。完成结果自动进入 Global 后续对话，无需模型反复调用状态工具等待。需要串联工作流时，Global 等上游产物验收后再决定后续启动；inputs 使用 `task_id`、`client_id`、`path` 指向已验收产物，并复制到目标 `inputs/` 路径。
@@ -186,7 +181,7 @@ ReadAgentArtifact 默认返回最多 64 KiB，单次上限 1 MiB。验收时将�
 
 任务在 Web 中删除后，Global 会通知一次并关闭该引用，继续处理其他任务。原执行历史保留，可以通过 Master 的任务历史接口查询。
 
-会话保留全部待处理消息和最近 20 条终态消息，旧消息保存在 `inbox_history/`，重开不重复投递历史通知。最多排队 1000 条，达到上限时需等待处理后再发送。日志通过检查点恢复最近消息；末尾写入中断会保留损坏字节并提示恢复，中部坏记录仍需要排查。Master 重开会完成已落盘的管理记录提交，避免加载半套任务/工作区记录。详细存储边界见 [开发架构](../03_develop/12_multi_agent_architecture.md)。
+会话保留全部待处理消息和最近 20 条终态消息；每轮最近 assistant 回复最多保存 2000 字符并标记截断，供重启恢复上下文使用，不依赖日志开关。更早终态只在 `inbox_history/` 保留 ID、请求关联和投递去重信息，不保存输入或回复正文。最多排队 1000 条，达到上限时需等待处理后再发送。Master 重开会完成已落盘的管理记录提交。详细存储边界见 [开发架构](../03_develop/12_multi_agent_architecture.md)。
 
 ### 状态与证据索引
 
@@ -194,11 +189,11 @@ ReadAgentArtifact 默认返回最多 64 KiB，单次上限 1 MiB。验收时将�
 | --- | --- |
 | `.ucagent/master_db/tasks.json` / `workspaces.json` | 共享任务和工作区记录；进程事实另行探测 |
 | `.ucagent/master_db/global_sessions/default/session.json` | 会话任务引用、请求关联和通知位置，不另建调度数据库 |
-| 同会话的 `events.jsonl` / `inbox.json` | 标准事件与输入/通知处理记录；不是成功凭据 |
-| `<global_agent.root>/<task_id>/preparation.log` | 新任务准备日志 |
-| `.ucagent/master_db/task_history/<task_id>/<client_id>/` | 每次进程的 stdout/stderr、标准事件、回执、历史状态 |
+| 同会话的 `inbox.json` | 有界对话恢复窗口与待处理输入；不是成功凭据 |
+| `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` | 新任务准备日志 |
+| `.ucagent/master_db/task_history/<task_id>/<client_id>/` | 每次执行的回执、历史状态与已登记日志位置 |
 | 该次历史的 `accepted/` | 已验收回执与产物快照 |
-| `<global_agent.root>/<task_id>/workspace/.ucagent/multi_checkpoint.json` | Super 预算消耗、授权增量、待处理事项与指导 |
+| `<global_agent.root>/<task_id>/workspace/.ucagent/ucagent_info.json` | 任务统一进度：阶段与批次状态、Super 预算、待处理事项和指导（默认文件名） |
 | `<global_agent.root>/<task_id>/workspace/` | 原地续跑的业务工作区 |
 
 全局业务身份不再包含 `attempt`。Super 内部 Worker 的 attempt 是执行预算计数，仍然保留；实际 Sub ID 由框架统一生成 `stage-NNN-<阶段名>-sub-NNN`，规则及计划内依赖引用见 [Multi-Agent 委派契约](11_multi_agent.md)。事件复用 `id/time/generation/cursor/gap`；关闭并重新连接视图不会改变业务身份。
@@ -207,16 +202,29 @@ Master 异常退出时，无法恢复的准备作业明确标记为失败并保�
 
 ### 消息与日志的本地保存
 
-Multi 自动归档三层 Agent 已发布的事件，无需额外启用 `--log`：
+输出落盘由 `--log`、`--log-file PATH`、`--msg-file PATH` 控制。任一个参数启用时同时保存系统和消息两类文本日志；没有这些参数时仅保留实时内存输出。任务状态、证据、检查点和有界对话恢复状态照常保存。
 
-- Global：`<global_agent.root>/default/events.jsonl`；未指定 root 时位于项目的 `.ucagent/master_db/global_sessions/default/events.jsonl`。
-- Super/Sub：项目的 `.ucagent/master_db/task_history/<task_id>/<client_id>/events.jsonl`。Sub 共用父 Super 的归档，以 `worker_id` 和 `worker_attempt` 区分；原地续跑生成新的 `client_id` 历史，保留旧记录。
+Global 默认使用启动目录下的 `log/ucagent-log.log`、`log/ucagent-msg.log`。自定义参数精确指定顶层对应文件；另一类未指定时使用默认文件。子级文件从各自顶层文件目录及文件名派生，启动时解析绝对路径。日志目录中的 `agents/` 是专用输出目录；准备 DUT 输入时排除该目录、两个顶层日志文件及其轮转备份：
 
-归档包含 `activity`、`system`（包括 HTTP）和 `raw` 事件。界面的分区与去重不会删除原始归档；`text` 保存显示文本，消息或工具事件还可带有正文 `content`。切换页面或清屏不删除这些记录。
+```text
+log/
+  ucagent-log.log
+  ucagent-msg.log
+  agents/<run_id>/super/<task_id>/<client_id>/
+    ucagent-log.log
+    ucagent-msg.log
+    sub/worker-<encoded_worker_id>/attempt-<N>/
+      ucagent-log.log
+      ucagent-msg.log
+```
 
-实时事件缓冲每类默认最多保留 10000 条、1 MiB；缓冲淘汰不会清理磁盘历史。单条事件的 `text` 或 `content` 超过 1 MiB 时，在归档前截断并标记 `truncated`。归档只覆盖框架捕获或后端公开的事件：不保证包含外部 CLI 的私有模型历史，`/help`、命令回显等仅在本地界面生成的响应也不统一归档，不能据此完整重放整个界面。
+每个 Super 执行、每个 Sub 尝试分别保存；父级不复制子级正文。私有 MCP 通信归对应 Sub，共享服务归宿主。HTTP 写入系统文件，raw 不另存全量副本。multi 两类文件各按 10 MiB 轮转，保留当前文件及 5 个备份；不同已完成执行的目录仍保留，不提供整个项目的总容量上限或自动到期删除。
 
-CMD 的 `GET /api/events` 和 Master 的 `GET /api/task/{task_id}/events` 支持 `recent=true` 获取近期事件，`worker_id` 与 `worker_attempt` 在分页前筛选 Sub；`worker_id=` 只选 Super，省略则包括所有 Agent。每页 `limit` 默认 200，范围 1–1000。完整回放可显式从 `after=0` 向前分页，按响应 `cursor` 继续读取；CMD 省略 `after` 时取近期事件，Master 归档接口默认从头读取，并需指定原执行的 `client_id`。
+实时缓冲每类最多 10000 条、约 1 MiB 文本，超大显示事件会截断。CMD `GET /api/events` 仍提供当前进程的 actor 筛选与增量分页。进程结束后没有结构化事件回放；未启用日志的执行会明确提示没有输出历史。日志只覆盖框架捕获或后端公开的内容，不保证包含外部 CLI 自己保存的私有模型历史。
+
+使用 Master `GET /api/task/{task_id}/logs?client_id=...&channel=messages` 查看消息文本尾部，`channel=system` 查看系统日志；可指定 `worker_id`、`worker_attempt` 选择 Sub，`backup=0..5` 选择当前或备份文件，`download=true` 下载该文件。Task 日志默认展示对应 Super 的两类文本日志及独立的准备日志。离线 TUI 展示近期消息文本并给出系统日志位置，不把文本伪装成原结构化事件。
+
+受管子进程仅保留有限启动诊断；CLI 通过管道读取输出，不生成额外 stdout/stderr 全量文件。临时 Web Console 捕获有大小限制并在退出时清理。准备/编译日志及外部 CLI 自己管理的历史不受这三个参数统一控制。已有日志和旧事件文件不会自动删除。
 
 ## 待处理任务与界面恢复
 
@@ -226,4 +234,6 @@ Super 保留 Mission / Messages / Console 布局，在 Messages 上方显示执�
 
 Sub 只显示分配给它的阶段、自己的工具统计、工具结果正文和自身 Console。任务尝试结束后显示“交由 Super 处理”，可直接打开父 Super；Sub 输入框中的文字是给 Super 的指导。
 
-`RecoverSuper` 用于根据用户的明确指令回复或恢复一个存活的暂停任务；`MessageSuper` 只补充指导。预算追加和正式审核由 Super 的操作入口执行。进程已结束的任务显示为只读，使用 `/retry TASK_ID` 原工作区启动新进程。分类处理和 Console 命令详见 [多 Agent 的暂停与恢复](11_multi_agent.md#分类处理暂停与恢复)。
+普通续跑使用 `ContinueSuper` 或 `/continue TASK_ID`。用户回复放在 `message`；预算追加和正式审核仍由 Super 的操作入口执行，无法继续时返回具体原因及下一步。若 Global 在续跑尚未完成时退出，再次明确要求继续即可接着处理。操作命令详见 [多 Agent 的暂停与恢复](11_multi_agent.md#分类处理暂停与恢复)。
+
+已验收阶段的指定重新验证仍由操作者通过 Master `/api/relaunch` 执行，提供当前 `expected_client_id`、`force_stage_index` 和新的 `instruction`；普通续跑不选择阶段。

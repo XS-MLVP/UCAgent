@@ -106,7 +106,7 @@ def verification_sources(project, bench='.'):
     """Enumerate Python verification sources, not native assets or generated artifacts."""
     project = Path(project)
     start = project / bench
-    excluded = {'docs', 'dut', 'results', 'rtl', 'inputs', 'Guide_Doc', 'tools', 'build', 'output'}
+    excluded = {'docs', 'dut', 'results', 'rtl', 'inputs', 'guide_doc', 'tools', 'build', 'output'}
     for directory, dirs, files in os.walk(start):
         base = Path(directory)
         dirs[:] = sorted(n for n in dirs if n != '__pycache__' and not n.startswith('.')

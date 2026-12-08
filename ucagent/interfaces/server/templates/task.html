@@ -713,9 +713,10 @@ async function showTask(taskId) {
     const logs = await api(`/api/task/${encodeURIComponent(taskId)}/logs`);
     const stdout = logs.stdout || '';
     const stderr = logs.stderr || '';
+    const preparation = logs.preparation || '';
     setTaskLogs(
-      stdout || stderr ? `[stdout]\n${stdout}\n\n[stderr]\n${stderr}` : '',
-      !(stdout || stderr)
+      [logs.notice, preparation ? `[preparation]\n${preparation}` : '', stdout || stderr ? `[stdout]\n${stdout}\n\n[stderr]\n${stderr}` : ''].filter(Boolean).join('\n\n'),
+      !(stdout || stderr || preparation)
     );
   } catch (err) {
     if (err.status === 404) {

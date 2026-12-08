@@ -61,7 +61,7 @@ _EXPORT_GROUPS = {
     "memory": (
         "ArgsMemSearch",
         "new_embed",
-        "SemanticSearchInGuidDoc",
+        "SemanticSearchInGuideDoc",
         "ArgsMemoryPut",
         "ArgsMemoryGet",
         "MemoryTool",

@@ -141,7 +141,6 @@ def test_accepted_history_survives_workspace_changes_and_relaunch(managed, monke
     assert accepted.read_text() == "evidence"
 
 
-
 @pytest.mark.parametrize("rewind", [None, 0])
 def test_relaunch_stage_selection_is_explicit(managed, monkeypatch, rewind):
     """Old defaults and prior stage selections cannot silently reset resumed progress."""
@@ -329,7 +328,8 @@ def test_cancelled_work_preserves_failure_budget(managed, phase):
     task = prepare(server, request)
     if phase == "preparation":
         job = SimpleNamespace(done=SimpleNamespace(is_set=lambda: True),
-            cancelled=SimpleNamespace(is_set=lambda: True), error=RuntimeError("Cancelled"))
+            cancelled=SimpleNamespace(is_set=lambda: True), error=RuntimeError("Cancelled"),
+            phase="Preparing workflow workspace", exit_code=None, log_path=Path(task["preparation_log_path"]))
         server._preparation_jobs[task["task_id"]] = job
         task["process_status"] = "preparing"
     else:
@@ -395,31 +395,6 @@ def test_workspace_output_root_cannot_escape_master(managed, tmp_path):
         with pytest.raises(ValueError, match="base_root"):
             server._create_workspace(base_root=str(base))
     assert not server._workspaces and not list(outside.iterdir())
-
-
-def test_historical_events_expose_three_independent_views(managed):
-    """Offline task pages retain Web categories, pagination and raw output."""
-    server, _ = managed
-    from ucagent.runtime.events import EventBuffer
-    events = EventBuffer()
-    path = Path(server._db_dir) / "task_history/task-000001/client-1/events.jsonl"
-    events.archive(path)
-    for i in range(205):
-        for view in ("activity", "system", "raw"):
-            events.append(f"{view}-{i}\n", view=view)
-    with TestClient(server._app) as client:
-        for view in ("activity", "system", "raw"):
-            params = {"client_id": "client-1", "view": view, "after": 0}
-            response = client.get("/api/task/task-000001/events", params=params, auth=("", "operator-test"))
-            assert response.status_code == 200, response.text
-            first = response.json()
-            assert len(first["data"]) == 200 and first["has_more"]
-            assert {row["view"] for row in first["data"]} == {view}
-            params["after"] = first["cursor"]
-            second = client.get("/api/task/task-000001/events", params=params, auth=("", "operator-test")).json()
-            assert len(second["data"]) == 5 and not second["has_more"]
-        response = client.get("/api/task/task-000001/events", params={"client_id": "client-1", "view": "invalid"}, auth=("", "operator-test"))
-        assert response.status_code == 400
 
 
 def test_pending_child_services_reserve_ports_before_binding(managed, monkeypatch):
@@ -509,7 +484,6 @@ def test_relaunch_fingerprint_matches_global_catalog_references(managed):
     assert server._workflow_configuration_digest(request, request["source_workspace"], request["config"], {}) != original
 
 
-
 def test_task_queries_do_not_probe_the_entire_queue(managed, monkeypatch):
     """HTTP reads consume monitor snapshots instead of rescanning/probing every child."""
     server, request = managed
@@ -538,7 +512,6 @@ def test_master_rejects_changed_input_between_admission_and_dispatch(managed):
     assert server._get_workspace(task["workspace_id"])["workflow_preparation"]["status"] == "failed"
 
 
-
 def test_deleted_task_keeps_history_and_publishes_removal(managed):
     """Web deletion preserves accepted executions and persists removal before acknowledgement."""
     server, request = managed
@@ -553,7 +526,6 @@ def test_deleted_task_keeps_history_and_publishes_removal(managed):
         assert history.status_code == 200
         assert history.json()["history"][0]["evidence_status"] == "accepted"
     assert task_id not in json.loads(Path(server._tasks_path).read_text())["tasks"]
-
 
 
 def test_unavailable_workflow_stays_within_evidence_failure_boundary(managed, monkeypatch):
@@ -582,11 +554,9 @@ def test_missing_receipt_does_not_require_loading_workflow(managed, monkeypatch)
     assert task["task_outcome"] == "cancelled" and task["evidence_status"] == "missing"
 
 
-def test_relaunch_retains_sub_views_and_original_event_archive(managed, monkeypatch):
+def test_relaunch_retains_sub_views_and_original_text_log(managed, monkeypatch):
     """Relaunch and Master restart retain completed/interrupted Subs before a new heartbeat."""
     from ucagent.runtime.agent_view import project_task_status
-    from ucagent.runtime.events import EventBuffer
-    from ucagent.util.output import AGENT_ACTOR
     server, request = managed
     task = prepare(server, request)
     old_client = task["client_id"]
@@ -596,14 +566,12 @@ def test_relaunch_retains_sub_views_and_original_event_archive(managed, monkeypa
         {"worker_id": "shared-id", "stage_index": 1, "status": "running", "attempt": 2,
          "mission": {"stages": [{"index": 1, "name": "implement"}]}}]}
     task.update(process_status="stopped", exit_code=1, task_outcome="failed")
-    archive = Path(server._db_dir) / "task_history" / task["task_id"] / old_client / "events.jsonl"
-    events = EventBuffer()
-    events.archive(archive, task_id=task["task_id"], client_id=old_client)
-    token = AGENT_ACTOR.set({"worker_id": "shared-id", "worker_attempt": 2})
-    try:
-        events.append("Original worker message\n", source="model", message_role="assistant")
-    finally:
-        AGENT_ACTOR.reset(token)
+    from ucagent.util.log_files import sub_log_path
+    base = Path(server._db_dir) / "logs" / old_client
+    task["output_logs"] = {"system": str(base / "system.log"), "messages": str(base / "messages.log")}
+    archive = sub_log_path(task["output_logs"]["messages"], "shared-id", 2)
+    archive.parent.mkdir(parents=True)
+    archive.write_text("Original worker message\n")
     original_archive = archive.read_bytes()
 
     def launch(req, ws, prepared, compile_info, picker_status):
@@ -633,47 +601,122 @@ def test_relaunch_retains_sub_views_and_original_event_archive(managed, monkeypa
             client.auth = ("", "operator-test")
             current = client.get(f"/api/task/{task['task_id']}").json()["task"]
             assert project_task_status(current)["children"] == projected["children"]
-            page = client.get(f"/api/task/{task['task_id']}/events",
-                              params={"client_id": old_client, "after": 0}).json()
-            assert page["data"][0]["text"] == "Original worker message\n"
+            page = client.get(f"/api/task/{task['task_id']}/logs",
+                              params={"client_id": old_client, "channel": "messages",
+                                      "worker_id": "shared-id", "worker_attempt": 2}).json()
+            assert page["text"] == "Original worker message\n"
         assert archive.read_bytes() == original_archive
     finally:
         reopened.stop()
 
 
-def test_historical_recent_events_select_actor_before_pagination(managed):
-    """A sparse historical Sub loads directly without consuming other actors' pages or altering history."""
-    from ucagent.runtime.events import EventBuffer
-    from ucagent.util.output import AGENT_ACTOR
-
-    server, _ = managed
-    events = EventBuffer()
-    path = Path(server._db_dir) / "task_history/task-000001/client-1/events.jsonl"
-    events.archive(path)
-    events.append("Parent message\n")
-    for worker, attempt, count in (("target", 1, 3), ("target", 2, 3), ("sibling", 1, 450)):
-        token = AGENT_ACTOR.set({"worker_id": worker, "worker_attempt": attempt})
-        try:
-            for index in range(count):
-                events.append(f"{worker}/{attempt}/{index}\n")
-        finally:
-            AGENT_ACTOR.reset(token)
-    original = path.read_bytes()
-    params = {"client_id": "client-1", "view": "activity", "recent": True,
-              "worker_id": "target", "worker_attempt": 2, "limit": 2}
+def test_logs_select_registered_actor_channel_and_rotation(managed, tmp_path):
+    """Text history isolates executions and actors, reports disabled logs and supports downloads."""
+    from ucagent.util.log_files import sub_log_path
+    server, request = managed
+    task = prepare(server, request)
     with TestClient(server._app) as client:
-        url = "/api/task/task-000001/events"
-        response = client.get(url, params=params, auth=("", "operator-test"))
-        assert response.status_code == 200, response.text
-        page = response.json()
-        assert [row["text"] for row in page["data"]] == ["target/2/1\n", "target/2/2\n"]
-        assert page["cursor"] == 457 and page["gap"] and not page["has_more"]
-        caught_up = client.get(url, params={**params, "recent": False, "after": page["cursor"]},
-                               auth=("", "operator-test")).json()
-        assert caught_up["data"] == [] and caught_up["cursor"] == 457
-        parent = client.get(url, params={"client_id": "client-1", "recent": True, "worker_id": ""},
-                            auth=("", "operator-test")).json()
-        assert [row["text"] for row in parent["data"]] == ["Parent message\n"]
-        for invalid in ({"limit": 0}, {"limit": 1001}, {"worker_attempt": -1}):
-            assert client.get(url, params={**params, **invalid}, auth=("", "operator-test")).status_code == 422
-    assert path.read_bytes() == original
+        client.auth = ("", "operator-test")
+        url = f"/api/task/{task['task_id']}/logs"
+        assert client.get(url, params={"channel": "messages"}).json()["reason"] == "disabled"
+        assert "Logging was not enabled" in client.get(url).json()["notice"]
+        page = client.get(f"/api/task/{task['task_id']}/events", params={"client_id": task["client_id"]}).json()
+        assert page["available"] is False and page["data"] == []
+        base = tmp_path / "logs"
+        base.mkdir()
+        task["output_logs"] = {"system": str(base / "system.log"), "messages": str(base / "messages.log")}
+        (base / "messages.log").write_text("parent")
+        path = sub_log_path(base / "messages.log", "plan/sub", 2)
+        path.parent.mkdir(parents=True)
+        path.write_text("sub attempt two")
+        backup = Path(str(path) + ".1")
+        backup.write_text("previous window")
+        params = {"channel": "messages", "worker_id": "plan/sub", "worker_attempt": 2}
+        assert client.get(url, params=params).json()["text"] == "sub attempt two"
+        assert client.get(url, params={**params, "backup": 1}).json()["text"] == "previous window"
+        response = client.get(url, params={**params, "download": True})
+        assert response.text == "sub attempt two" and "attachment" in response.headers["content-disposition"]
+        assert client.get(url, params={**params, "backup": 5}).json()["reason"] == "missing"
+        assert client.get(url, params={**params, "backup": 6}).status_code == 422
+        assert client.get(url, params={"channel": "../bad"}).status_code == 400
+        assert client.get(url, params={"channel": "messages", "client_id": "../../bad"}).status_code == 400
+
+
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_super_process_capture_keeps_only_bounded_failure_diagnostics(managed, tmp_path, exit_code):
+    """Drained stdout/stderr never produce permanent transcripts; failed exits keep a small tail."""
+    import os
+    import sys
+    server, _ = managed
+    workspace = server._create_workspace()
+    task = server._create_task_record({
+        "task_id": workspace["task_id"], "workspace_id": workspace["workspace_id"],
+        "workspace_dir": str(tmp_path), "cli_args_structured": {"role": "super"},
+        "resolved_command": [sys.executable, "-c",
+            f"import sys; print('x' * 100000); print('failure detail', file=sys.stderr); sys.exit({exit_code})"],
+    })
+    proc = server._start_task_process(task, os.environ.copy())
+    assert proc.wait(timeout=10) == exit_code
+    server._drain_finished_task_runtime(task)
+    assert task["stdout_log_path"] == task["stderr_log_path"] == task["web_console_log_path"] == ""
+    assert not list(Path(server._db_dir).rglob("stdout.log"))
+    assert not list(Path(server._db_dir).rglob("stderr.log"))
+    if exit_code:
+        assert "failure detail" in task["launch_error"] and len(task["launch_error"]) <= 32768
+    else:
+        assert not task.get("launch_error")
+
+
+def test_preparation_failure_logs_survive_without_logging_and_isolate_retries(managed, monkeypatch):
+    """A prelaunch failure remains inspectable/downloadable by its exact execution identity."""
+    import sys
+    from ucagent.interfaces.server.api_master import managed as managed_module
+    server, request = managed
+    def fail(ctx):
+        ctx.progress("Validating simulator interface")
+        ctx.run_command([sys.executable, "-c", "print('specific build failure'); raise SystemExit(7)"])
+    monkeypatch.setattr(managed_module, "resolve_task_workflow", lambda req: SimpleNamespace(prepare_workspace=fail, inputs={}, outputs={}))
+    task = server._run_task_launch(request)
+    server._dispatch_waiting_tasks()
+    job = server._preparation_jobs[task["task_id"]]
+    job.thread.join(5)
+    assert job.done.is_set()
+    server._refresh_workflow_tasks()
+    assert task["process_status"] == "failed" and not task["output_logs"]
+    assert task["preparation_failure"]["exit_code"] == 7
+    assert task["preparation_failure"]["phase"] == "Validating simulator interface"
+    first_log = Path(task["preparation_log_path"])
+    before = first_log.read_bytes()
+    assert first_log.parent.name == task["client_id"]
+    with TestClient(server._app) as client:
+        url = f"/api/task/{task['task_id']}/logs"
+        auth = ("", "operator-test")
+        display = client.get(url, auth=auth).json()
+        assert "specific build failure" in display["preparation"]
+        assert "not enabled" in display["notice"]
+        log = client.get(url, params={"channel": "preparation"}, auth=auth).json()
+        assert log["available"] and "specific build failure" in log["text"]
+        assert client.get(url, params={"channel": "preparation", "download": True}, auth=auth).content == before
+        assert client.get(url, params={"channel": "preparation", "worker_id": "sub"}, auth=auth).status_code == 400
+        retry = server._run_relaunch({"task_id": task["task_id"], "submission_key": "prep-retry", "retry_preparation": True})
+        server._dispatch_waiting_tasks()
+        job = server._preparation_jobs[retry["task_id"]]
+        job.thread.join(5)
+        server._refresh_workflow_tasks()
+        assert retry["preparation_log_path"] != str(first_log)
+        assert first_log.read_bytes() == before
+        historical = client.get(url, params={"channel": "preparation", "client_id": task["client_id"]}, auth=auth).json()
+        assert historical["path"] == str(first_log) and historical["text"] == before.decode()
+
+
+def test_preparation_log_survives_waiting_to_starting_record_replacement(managed, monkeypatch):
+    """Launching the same client preserves its preparation diagnostic registration."""
+    server, request = managed
+    task = prepare(server, request)
+    path = task["preparation_log_path"]
+    def launch(req, ws, prepared, compile_info, picker_status):
+        return server._create_task_record({"task_id": task["task_id"], "client_id": req["client_id"],
+            "workspace_id": ws["workspace_id"], "cli_args_structured": req})
+    monkeypatch.setattr(server, "_launch_validated_task", launch)
+    server._dispatch_waiting_tasks()
+    assert server._get_task(task["task_id"])["preparation_log_path"] == path

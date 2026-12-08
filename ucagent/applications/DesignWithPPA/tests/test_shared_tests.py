@@ -128,7 +128,7 @@ def _design_batch_report(
         ("PASSED", True, False, "design_batch_checkpoint_association_missing"),
     ],
 )
-def test_design_batch_checker_rejects_nonpassing_current_evidence(
+def test_design_batch_checker_rejects_nonpassing_current_evidence(bind_batch_checker,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     status: str,
@@ -138,7 +138,7 @@ def test_design_batch_checker_rejects_nonpassing_current_evidence(
 ) -> None:
     """Design generation must repair tests and coverage instead of recording Bugs."""
 
-    checker, _manager = _design_batch_checker(tmp_path, ["test_result"])
+    checker, _manager = _design_batch_checker(bind_batch_checker, tmp_path, ["test_result"])
     monkeypatch.setattr(
         test_batches_module,
         "get_doc_marks",
@@ -262,13 +262,13 @@ def test_random_checker_rejects_only_unhit_marked_coverage_claims(
 
 
 
-def test_design_batch_checker_advances_only_an_all_pass_batch(
+def test_design_batch_checker_advances_only_an_all_pass_batch(bind_batch_checker,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The plugin gate must retain batch progress without reading a Bug document."""
 
-    checker, _manager = _design_batch_checker(
+    checker, _manager = _design_batch_checker(bind_batch_checker,
         tmp_path,
         ["test_first", "test_second"],
         batch_size=1,
@@ -314,13 +314,13 @@ def test_design_batch_checker_advances_only_an_all_pass_batch(
 
 
 
-def test_design_batch_checker_counts_passing_future_implementations(
+def test_design_batch_checker_counts_passing_future_implementations(bind_batch_checker,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """One Check validates and counts correctly implemented later templates."""
 
-    checker, _manager = _design_batch_checker(
+    checker, _manager = _design_batch_checker(bind_batch_checker,
         tmp_path,
         ["test_first", "test_second"],
         batch_size=1,
@@ -362,13 +362,13 @@ def test_design_batch_checker_counts_passing_future_implementations(
 
 
 
-def test_design_batch_checker_rejects_failing_future_implementation(
+def test_design_batch_checker_rejects_failing_future_implementation(bind_batch_checker,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A later authored test is counted only after its executable evidence passes."""
 
-    checker, _manager = _design_batch_checker(
+    checker, _manager = _design_batch_checker(bind_batch_checker,
         tmp_path,
         ["test_first", "test_second"],
         batch_size=1,
@@ -403,13 +403,13 @@ def test_design_batch_checker_rejects_failing_future_implementation(
 
 
 
-def test_design_batch_checker_keeps_tips_guidance_scoped_to_current_batch(
+def test_design_batch_checker_keeps_tips_guidance_scoped_to_current_batch(bind_batch_checker,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """CurrentTips guidance must not absorb opportunistically validated future tests."""
 
-    checker, _manager = _design_batch_checker(
+    checker, _manager = _design_batch_checker(bind_batch_checker,
         tmp_path,
         ["test_first", "test_second"],
         batch_size=1,
@@ -456,13 +456,13 @@ def test_design_batch_checker_keeps_tips_guidance_scoped_to_current_batch(
 
 
 
-def test_design_batch_checker_allows_public_adapter_actions(
+def test_design_batch_checker_allows_public_adapter_actions(bind_batch_checker,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Public env methods must reach executable validation like shared API calls."""
 
-    checker, _manager = _design_batch_checker(tmp_path, ["test_direct"])
+    checker, _manager = _design_batch_checker(bind_batch_checker, tmp_path, ["test_direct"])
     (tmp_path / "tests" / "test_demo.py").write_text(
         "def test_direct(env):\n"
         "    env.reset()\n"

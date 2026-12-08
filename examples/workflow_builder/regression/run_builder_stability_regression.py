@@ -192,7 +192,7 @@ def main() -> int:
         spec_path = root / ".workflow/guidedoc_specs/operation.yaml"
         spec = {
             "title": "运行说明",
-            "output": "Guide_Doc/operation.md",
+            "output": "guide_doc/operation.md",
             "document_type": "guide_doc",
             "operation_contract": True,
             "sections": [
@@ -218,7 +218,7 @@ def main() -> int:
         }
         _write(spec_path, yaml.safe_dump(spec, allow_unicode=True, sort_keys=False))
         generate_guidedocs(root, [".workflow/guidedoc_specs/operation.yaml"])
-        rendered = (root / "Guide_Doc/operation.md").read_text(encoding="utf-8")
+        rendered = (root / "guide_doc/operation.md").read_text(encoding="utf-8")
         assert "## 目的" in rendered and "## Failure Recovery" not in rendered
 
         plan = append_record("# 工作流实现计划\n", "extract_requirements_and_plan", _plan_body())

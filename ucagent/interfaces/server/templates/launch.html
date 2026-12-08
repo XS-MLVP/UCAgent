@@ -2573,7 +2573,7 @@ function buildCommandPreview() {
   const masterOverride = document.getElementById('master-override').value.trim();
   args.push('--master', masterOverride || '<current master>');
   args.push('--export-cmd-api', '<auto>');
-  if (compileCurrent && compile?.doc_dir) args.push('--guid-doc-path', compile.doc_dir);
+  if (compileCurrent && compile?.doc_dir) args.push('--guide-doc-path', compile.doc_dir);
   const meta = collectLaunchMeta();
   for (const [key, value] of Object.entries(meta)) {
     args.push('--meta', `${key}=${value}`);

@@ -32,7 +32,7 @@ def test_plugin_descriptor_and_resources_validate() -> None:
     assert plugin.workflows[0].name == "privileged-suite-generation"
     assert plugin.workflows[0].config_file.is_file()
     assert plugin.workflows[0].guide_doc_paths[0].is_dir()
-    assert (plugin.workflows[0].guide_doc_paths[0] / "ACT4_Privileged_Suite_Workflow_Guide.md").is_file()
+    assert (plugin.workflows[0].guide_doc_paths[0] / "act4_privileged_suite_workflow_guide.md").is_file()
 
     loaded = LoadedPlugin(plugin, plugin.name, "test")
     assert collect_plugin_resources([loaded]) == ([], [])
@@ -106,11 +106,13 @@ def test_stages_reference_bundled_contracts() -> None:
                     if stage["name"] not in {"prepare_environment", "prepare_generation_inputs", "review_audit", "review_repair", "validate_native_contribution", "plan_missing_capabilities", "verify_completed_capabilities"}]
     for stage, template in zip(asset_stages, templates, strict=True):
         references = stage["reference_files"]
-        assert f"Guide_Doc/act4_template/{template}" in references
+        assert f"guide_doc/act4_template/{template}" in references
         for gate in stage["checker"]:
-            assert f"Guide_Doc/ACT4_Checker_Guide/{gate['clss']}.md" in references
+            checker = next(entry for entry in plugin.checkers if entry.__name__ == gate['clss'])
+            guide_name = checker.__module__.rsplit('.', 1)[-1]
+            assert f"guide_doc/act4_checker_guide/{guide_name}.md" in references
         for reference in references:
-            if reference.startswith("Guide_Doc/"):
+            if reference.startswith("guide_doc/"):
                 assert (plugin.root / reference).is_file(), reference
 
 
@@ -272,7 +274,7 @@ def test_agent_starts_with_complete_workflow(
                 checker.on_init()
         manual_checker = next(stage.checker[0] for stage in stages if stage.name == "prepare_generation_inputs")
         assert manual_checker.manual_root == expected_manual
-        assert agent.cfg.un_write_dirs == ["Guide_Doc", "act4-inputs", "act4-inputs-dependencies"]
+        assert agent.cfg.un_write_dirs == ["guide_doc", "act4-inputs", "act4-inputs-dependencies"]
         assert agent.cfg.write_dirs == ["act4_assets", "riscv-arch-test", "capabilities"]
         assert agent.cfg.template == ""
         assert [tool.name for tool in agent.tool_list_plugin] == ["ACT4ReviewDocument", "ACT4Resources"]
@@ -280,14 +282,14 @@ def test_agent_starts_with_complete_workflow(
         assert '"test_suite": "Sstc"' in agent.workflow_template_context["ACT4_SUITE_SCOPE"]
         assert "{ACT4_SUITE_SCOPE}" not in agent.cfg.mission.prompt.system
         assert '"test_suite": "Sstc"' in agent.cfg.mission.prompt.system
-        guide = workspace / "Guide_Doc"
-        assert (guide / "ACT4_Privileged_Suite_Workflow_Guide.md").is_file()
+        guide = workspace / "guide_doc"
+        assert (guide / "act4_privileged_suite_workflow_guide.md").is_file()
         assert (guide / "act4_template/README.md").is_file()
-        assert (guide / "ACT4_Asset_Authoring_Guide.md").is_file()
+        assert (guide / "act4_asset_authoring_guide.md").is_file()
         assert (guide / "act4_template/native_asset_design_template.md").is_file()
         for stage in agent.cfg.stage:
             for reference in stage.reference_files:
-                if reference.startswith("Guide_Doc/"):
+                if reference.startswith("guide_doc/"):
                     assert (workspace / reference).is_file(), reference
         assert not (guide / "dut_fixture.md").exists()
         assert not (workspace / "act4_assets/tests").exists()

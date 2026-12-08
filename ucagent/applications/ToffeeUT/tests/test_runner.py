@@ -78,7 +78,7 @@ def test_exit_zero_uncertain_is_not_a_pass_or_a_native_dut_run(project):
     summary = delivery_data(project, "Block", "ut_project")
     assert summary["status"] == "INCOMPLETE"
     assert set(summary["problems"]) == {"missing_per_case_native_registration", "missing_native_build_evidence",
-                                        "static_review_missing", "native_line_coverage_not_collected", "native_line_coverage_review_missing",
+                                        "static_review_missing", "native_line_coverage_not_collected", "native_line_coverage_review_invalid",
                                         "non_verifying_tests"}
 
 
@@ -169,7 +169,8 @@ def test_b():
     assert full_receipt.read_bytes() == original
     review.unlink()
     assert run_tests(project, "Block")["ok"]
-    assert not full_receipt.parent.exists() and not (root / final["run"]).exists()
+    assert not full_receipt.parent.exists() and (root / final["run"]).exists()
+    assert read_run_state(project, "ut_project", "Block")["previous_full"]["run"] == final["run"]
 
 
 def test_full_publish_retains_delta_completed_after_it_started(project, monkeypatch):
@@ -338,8 +339,11 @@ def test_plugin_deselection_is_visible_even_without_explicit_filters(project, wo
     config.hook.pytest_deselected(items=removed)
 ''')
     result = run_tests(project, "Block", workers=workers)
-    assert result["ok"] and not result["full_selection"], result
-    assert len(current_run(project, "ut_project")["cases"]["deselected"]) == 1
+    assert not result["ok"] and result["error_code"] == "RUN_INCOMPLETE", result
+    assert "deselected" in result["error"]
+    assert read_run_state(project, "ut_project", "Block")["full"] is None
+    assert (root / result["run"] / "stdout.log").is_file()
+    assert len(json.loads((root / result["run"] / "cases.json").read_text())["deselected"]) == 1
 
 
 def test_run_honors_a_mapped_testbench_in_existing_metadata(project):

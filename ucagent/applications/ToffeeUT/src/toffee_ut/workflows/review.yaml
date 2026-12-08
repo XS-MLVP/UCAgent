@@ -7,7 +7,7 @@ runtime_options:
   ut_authorize_fix: false
   ut_timeout: 1200
 write_dirs: ['{OUT}/docs/bugs/open', '{OUT}/results/case-reviews']
-un_write_dirs: [Guide_Doc, .ucagent/toffee_ut.key]
+un_write_dirs: [guide_doc, .ucagent/toffee_ut.key]
 multi_agent:
   default_role: toffee_case_reviewer
   roles:
@@ -16,14 +16,14 @@ multi_agent:
 guide_doc:
   enable: true
   core_copy_policy: {default_action: ignore, retain: [], override: [], ignore: []}
-  plugin_copy_policy: {default_action: ignore, retain: [ut-bug-review.md], ignore: []}
+  plugin_copy_policy: {default_action: ignore, retain: [ut_bug_review.md], ignore: []}
 mission:
   name: '{DUT} CASE 复核'
   prompt:
     system: |
       在原工程逐例复核下列 CASE，只读原规格、用例和 RTL，不修改它们。
       {UT_REVIEW_SELECTION}
-      使用 ReviewUTCase 和 Guide_Doc/ut-bug-review.md。区分原版首错、本次实测、以及无法核对的采样；不把不同的失败写成已复现。
+      使用 ReviewUTCase 和 guide_doc/ut_bug_review.md。区分原版首错、本次实测、以及无法核对的采样；不把不同的失败写成已复现。
 stage:
   - name: reproduce_cases
     desc: 复核原版失败并逐例交付
@@ -32,5 +32,5 @@ stage:
       - '其余用原版复跑。核对首个错误、激励、判据与采样；为每例调用 record_reproduction 和 publish_reproduction。'
       - '提交新记录前用 ReviewUTCase(action="check_format", document="reproduce", nodeid=..., markdown=...) 核对文件名、标题和本例字段。录入与发布时同样检查格式。'
       - '调用 Check 并写阶段日志，再完成本步。复现原 FAIL 不代表验收失败，也不是候选修复。'
-    reference_files: [Guide_Doc/ut-bug-review.md]
+    reference_files: [guide_doc/ut_bug_review.md]
     checker: [{name: case_reproduction_gate, clss: ToffeeUTFollowupChecker, args: {project: '{OUT}', dut: '{DUT}'}}]

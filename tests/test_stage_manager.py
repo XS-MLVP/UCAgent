@@ -196,6 +196,10 @@ class _RecordingCheckStage:
     def on_init(self):
         self.init_count += 1
 
+    def hist_init(self):
+        """The forwarding fixture has no filesystem history to initialize."""
+        pass
+
 
 def _cfg():
     """Use the resolved configuration interface required by the real stage manager."""
@@ -217,6 +221,7 @@ def _saved_info():
         "is_wait_human_check": True,
         "stages_info": {
             str(index): {
+                "name": f"stage-{index}",
                 "fail_count": index + 1,
                 "time_cost": float((index + 1) * 10),
                 "reached": True,
@@ -230,7 +235,9 @@ def _saved_info():
     }
 
 
-def test_force_stage_rewind_truncates_loaded_stage_progress(monkeypatch, tmp_path):
+@pytest.mark.parametrize("multi", [False, True])
+def test_force_stage_rewind_truncates_loaded_stage_progress(monkeypatch, tmp_path, multi):
+    """Explicit revalidation clears progress after checking the unchanged workflow identity."""
     stages = [_FakeStage(index) for index in range(4)]
     cfg = _cfg()
     workspace = str(tmp_path)
@@ -238,12 +245,15 @@ def test_force_stage_rewind_truncates_loaded_stage_progress(monkeypatch, tmp_pat
     monkeypatch.setattr(vmanager, "get_root_stage", lambda *_args: _FakeRootStage(stages))
     monkeypatch.setattr(vmanager, "get_llm_check_instance", lambda *_args: None)
 
+    saved_info = _saved_info()
+    if multi:
+        saved_info["multi_agent"] = {}
     manager = StageManager(
         workspace,
         cfg,
         _FakeAgent(cfg),
         tool_read_text=None,
-        ucagent_info=_saved_info(),
+        ucagent_info=saved_info,
         force_stage_index=1,
         tool_inspect_file=[],
     )
@@ -280,6 +290,26 @@ def test_force_stage_rewind_truncates_loaded_stage_progress(monkeypatch, tmp_pat
     assert saved["stages_info"]["1"]["meta_data"] == {}
 
 
+def test_force_stage_rewind_rejects_changed_workflow_before_clearing_progress(monkeypatch, tmp_path):
+    """A rewind must not erase the identity mismatch that prevents restoring unrelated work."""
+    stages = [_FakeStage(index) for index in range(4)]
+    stages[2].name = "changed-stage"
+    cfg = _cfg()
+    saved_info = _saved_info()
+    saved_info["multi_agent"] = {}
+    monkeypatch.setattr(vmanager, "get_root_stage", lambda *_args: _FakeRootStage(stages))
+    manager = StageManager(str(tmp_path), cfg, _FakeAgent(cfg), tool_read_text=None,
+                           ucagent_info=saved_info, force_stage_index=0,
+                           force_stage_index_explicit=True, tool_inspect_file=[])
+
+    with pytest.raises(ValueError, match="Saved workflow stages changed"):
+        manager.init_stage()
+
+    assert manager.ucagent_info == saved_info
+    assert not (tmp_path / ".ucagent/ucagent_info.json").exists()
+    assert all(stage.init_count == 0 for stage in stages)
+
+
 def test_save_stage_info_persists_mission_name_and_exit_state(tmp_path):
     cfg = _cfg()
     cfg.mission.name = "Formal Coverage Mission"
@@ -307,23 +337,26 @@ def test_save_stage_info_persists_mission_name_and_exit_state(tmp_path):
     assert saved["all_completed"] is False
 
 
-def _make_verify_stage(name, reference_files, parent=None):
+def _make_verify_stage(tmp_path, name, reference_files, parent=None):
     stage = VerifyStage.__new__(VerifyStage)
     stage.name = name
+    stage.reference_file_patterns = list(reference_files)
     stage.reference_files = dict(reference_files)
+    for path in reference_files:
+        (tmp_path / path).write_text("Reference content")
     stage.parent = parent
     stage.force_unactive = False
     stage.skill_list = {}
-    stage.workspace = ""
+    stage.workspace = str(tmp_path)
     stage.vmanager = None
     stage.is_skill_path = lambda _file_path: False
     return stage
 
 
-def test_on_file_read_marks_only_the_current_stage_reference():
-    root = _make_verify_stage("root", {"shared.md": False, "root_only.md": False})
-    parent = _make_verify_stage("parent", {"shared.md": False}, parent=root)
-    child = _make_verify_stage("child", {"shared.md": False, "child_only.md": False}, parent=parent)
+def test_on_file_read_marks_only_the_current_stage_reference(tmp_path):
+    root = _make_verify_stage(tmp_path, "root", {"shared.md": False, "root_only.md": False})
+    parent = _make_verify_stage(tmp_path, "parent", {"shared.md": False}, parent=root)
+    child = _make_verify_stage(tmp_path, "child", {"shared.md": False, "child_only.md": False}, parent=parent)
     manager = _FakeCurrentStageManager(child)
     root.vmanager = manager
     parent.vmanager = manager
@@ -552,7 +585,7 @@ def test_stage_manager_check_and_complete_forward_stage_args(tmp_path):
     """Resume final validation after recording a journal without losing stage arguments."""
     stage = _RecordingCheckStage(journal=None)
     next_stage = _RecordingCheckStage()
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.workspace = str(tmp_path)
     (tmp_path / ".ucagent").mkdir()
     status = tmp_path / ".ucagent/last_validation.json"
@@ -612,7 +645,7 @@ def test_stage_manager_check_and_complete_forward_stage_args(tmp_path):
 def test_check_success_prompts_for_missing_journal(journal):
     """Keep Check available without a journal and give the correct completion action."""
     stage = _RecordingCheckStage(journal=journal)
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 0
     manager.stages = [stage]
     manager.last_check_info = None
@@ -631,7 +664,7 @@ def test_check_success_prompts_for_missing_journal(journal):
 def test_complete_missing_journal_skips_validation_and_preserves_state(full_output):
     """Reject missing journals before validation, suggestions, or progress mutations."""
     stage = _RecordingCheckStage(journal=None)
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 0
     manager.stages = [stage]
     previous_result = {"check_pass": False, "check_info": "Previous diagnostic"}
@@ -658,7 +691,7 @@ def test_complete_with_journal_still_requires_human_approval():
     stage = _RecordingCheckStage()
     stage.is_hmcheck_needed = lambda: True
     stage.get_hmcheck_state = lambda: (None, "")
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 0
     manager.stages = [stage]
     manager.agent = SimpleNamespace(_need_human=False)
@@ -678,7 +711,7 @@ def test_complete_with_journal_still_requires_human_approval():
 def test_stage_manager_merges_stage_args_timeout_budget():
     stage = _RecordingCheckStage()
     next_stage = _RecordingCheckStage()
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 0
     manager.stages = [stage, next_stage]
     manager.last_check_info = None
@@ -727,6 +760,7 @@ def test_verify_stage_expands_stage_args_at_checker_boundary(tmp_path):
     stage = VerifyStage.__new__(VerifyStage)
     stage.cfg = SimpleNamespace(skill=SimpleNamespace(use_skill=False))
     stage.skill_list = {}
+    stage.reference_file_patterns = []
     stage.reference_files = {}
     stage.output_files = []
     stage.workspace = str(tmp_path)
@@ -880,7 +914,7 @@ def test_check_failure_summary_precedes_verbose_diagnostics():
                 },
             }]
 
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 25
     manager.stages = [None] * 25 + [FailingStage()]
     manager.last_check_info = None
@@ -929,7 +963,7 @@ def test_line_map_failure_summary_preserves_concrete_repair_fields():
                 },
             }]
 
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 8
     manager.stages = [None] * 8 + [FailingStage()]
     manager.last_check_info = None
@@ -1007,7 +1041,7 @@ def test_check_reports_batch_advance_as_progress_not_failure():
                 },
             }]
 
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 3
     manager.stages = [None] * 3 + [BatchStage()]
     manager.last_check_info = None
@@ -1055,7 +1089,7 @@ def test_complete_reports_batch_advance_as_progress_not_failure():
                 },
             }]
 
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 1
     manager.stages = [None, BatchStage()]
     manager.last_check_info = None
@@ -1219,7 +1253,7 @@ def test_failure_without_explicit_diagnostic_preserves_all_checker_output():
                 "last_msg": raw_message,
             }]
 
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 19
     manager.stages = [None] * 19 + [FailingStage()]
     manager.last_check_info = None
@@ -1273,7 +1307,7 @@ def test_stage_args_full_output_preserves_raw_output_with_diagnostic(tmp_path):
                 "last_msg": raw_message,
             }]
 
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 0
     manager.stages = [FailingStage()]
     manager.last_check_info = None
@@ -1336,7 +1370,7 @@ def test_complete_stage_args_full_output_preserves_raw_diagnostic():
                 "last_msg": raw_message,
             }]
 
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 0
     manager.stages = [FailingStage()]
     manager.last_check_info = None
@@ -1353,7 +1387,7 @@ def test_complete_stage_args_full_output_preserves_raw_diagnostic():
 
 
 def test_disabled_fail_suggestion_omits_duplicate_check_info():
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 0
     manager.stages = [
         SimpleNamespace(
@@ -1393,7 +1427,7 @@ def test_enabled_fail_suggestion_cannot_replace_checker_diagnostic():
             stage, "saved_suggestion", suggestion
         ),
     )
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 0
     manager.stages = [stage]
     manager.stage_need_llm_fail_suggestion = lambda _stage: True
@@ -1431,6 +1465,7 @@ def test_verify_stage_marks_only_current_checker_as_run():
     stage.cfg = SimpleNamespace(skill=SimpleNamespace(use_skill=False))
     stage.skill_list = {}
     stage._is_reached = False
+    stage.reference_file_patterns = []
     stage.reference_files = {}
     stage.output_files = []
     stage.workspace = ""
@@ -1482,6 +1517,7 @@ def _make_output_gate_stage(tmp_path, checker, output_files):
     stage.skill_list = {}
     stage.force_use_skill = False
     stage._is_reached = False
+    stage.reference_file_patterns = []
     stage.reference_files = {}
     stage.output_files = output_files
     stage.workspace = str(tmp_path)
@@ -1564,7 +1600,7 @@ def test_output_gate_reports_all_resolved_patterns_and_matches(tmp_path):
         PassingChecker(),
         output_files,
     )
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 0
     manager.stages = [stage]
     manager.last_check_info = None
@@ -1619,6 +1655,7 @@ def _make_precheck_gate_stage(tmp_path, checkers):
     stage.skill_list = {}
     stage.force_use_skill = False
     stage._is_reached = False
+    stage.reference_file_patterns = []
     stage.reference_files = {}
     stage.output_files = []
     stage.workspace = str(tmp_path)
@@ -1693,7 +1730,7 @@ def test_stage_without_configured_skills_skips_skill_usage_gate(tmp_path):
     stage.task = lambda: []
     assert "skill_list" not in stage.task_info()
 
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 0
     manager.stages = [stage]
     assert manager.set_current_stage_skill_usage({}) == (
@@ -1713,7 +1750,7 @@ def test_status_omits_skill_list_for_stage_without_configured_skills(tmp_path):
     stage.is_hmcheck_needed = lambda: False
     stage.task_info = lambda: {}
 
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.mission = SimpleNamespace(name="mission")
     manager.stages = [stage]
     manager.stage_index = 0
@@ -1740,7 +1777,7 @@ def test_status_keeps_skill_list_for_configured_stage_skill(tmp_path):
     stage.is_hmcheck_needed = lambda: False
     stage.task_info = lambda: {}
 
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.mission = SimpleNamespace(name="mission")
     manager.stages = [stage]
     manager.stage_index = 0
@@ -1758,7 +1795,7 @@ def test_set_skill_usage_skips_injected_stage_skills_when_support_disabled(tmp_p
     stage = _make_precheck_gate_stage(tmp_path, [])
     stage.skill_list = {"unittest/required-skill": [False, False, False]}
     stage.cfg.skill.use_skill = False
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 0
     manager.stages = [stage]
 
@@ -1812,7 +1849,7 @@ def test_forced_skill_usage_complete_failure_is_named_and_actionable(tmp_path):
     stage.force_use_skill = True
     stage.meta_set_journal("Implementation reviewed; required Skill evidence remains incomplete")
     stage.cfg.skill.general_skill_list = ["unittest/general-optional"]
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 3
     manager.stages = [None, None, None, stage]
     manager.last_check_info = None
@@ -1928,11 +1965,16 @@ def test_reference_file_gate_reports_all_files_and_exact_retry_tool(tmp_path):
         ],
     )
     stage.reference_files = {
-        "Guide_Doc/first.md": False,
-        "Guide_Doc/already-read.md": True,
+        "guide_doc/first.md": False,
+        "guide_doc/already-read.md": True,
         "spec/second.md": False,
     }
-    manager = StageManager.__new__(StageManager)
+    stage.reference_file_patterns = list(stage.reference_files)
+    for name in stage.reference_files:
+        target = tmp_path / name
+        target.parent.mkdir(exist_ok=True)
+        target.write_text("Reference content")
+    manager = _bare_manager()
     manager.stage_index = 4
     manager.stages = [None, None, None, None, stage]
     manager.last_check_info = None
@@ -1946,10 +1988,10 @@ def test_reference_file_gate_reports_all_files_and_exact_retry_tool(tmp_path):
     assert summary["error_code"] == "REFERENCE_FILES_UNREAD"
     assert summary["remaining_validation_gates_not_run"] == 2
     assert summary["observed"]["unread_files"] == [
-        "Guide_Doc/first.md",
+        "guide_doc/first.md",
         "spec/second.md",
     ]
-    assert "ReadTextFile(path='Guide_Doc/first.md')" in summary["next_action"]
+    assert "ReadTextFile(path='guide_doc/first.md')" in summary["next_action"]
     assert "ReadTextFile(path='spec/second.md')" in summary["next_action"]
     assert "then call `Check` again." in summary["next_action"]
     assert "backend-native read/edit tools do not count" in summary["next_action"]
@@ -1989,7 +2031,7 @@ def test_current_tips_distinguish_optional_and_forced_skills(tmp_path):
         reference_files={},
         detail=lambda: {"name": "generic-stage"},
     )
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 0
     manager.stages = [stage]
     manager.workspace = str(tmp_path)
@@ -2060,7 +2102,7 @@ def test_passing_check_records_text_skill_use_only_after_list_and_read(tmp_path)
         "w",
         encoding="utf-8",
     ).close()
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.workspace = str(tmp_path)
     manager.stage_index = 0
     manager.stages = [stage]
@@ -2140,7 +2182,7 @@ def test_set_skill_usage_records_optional_non_use_without_requiring_all(tmp_path
         "unittest/used-skill": [False, False, False],
         "unittest/unused-skill": [False, False, False],
     }
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.workspace = str(tmp_path)
     manager.stage_index = 0
     manager.stages = [stage]
@@ -2171,7 +2213,7 @@ def test_set_skill_usage_accepts_complete_forced_evidence(tmp_path):
     )
     os.makedirs(skill_dir)
     open(os.path.join(skill_dir, "SKILL.md"), "w", encoding="utf-8").close()
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.workspace = str(tmp_path)
     manager.stage_index = 0
     manager.stages = [stage]
@@ -2220,7 +2262,7 @@ def test_set_skill_usage_requires_check_for_current_forced_evidence(tmp_path):
     )
     os.makedirs(skill_dir)
     open(os.path.join(skill_dir, "SKILL.md"), "w", encoding="utf-8").close()
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.workspace = str(tmp_path)
     manager.stage_index = 0
     manager.stages = [stage]
@@ -2248,7 +2290,7 @@ def test_set_skill_usage_requires_reason_for_no_applicable_outcome(tmp_path):
     )
     os.makedirs(skill_dir)
     open(os.path.join(skill_dir, "SKILL.md"), "w", encoding="utf-8").close()
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.workspace = str(tmp_path)
     manager.stage_index = 0
     manager.stages = [stage]
@@ -2318,7 +2360,9 @@ def test_stage_activation_invalidates_previous_current_test_report(tmp_path):
     stage.skill_list = {}
     stage.time_start = None
     stage.name = "new-stage"
-    stage.vmanager = SimpleNamespace(runtime_hooks=[TestProtocolRuntimeHook()])
+    stage.reference_file_patterns = []
+    stage.reference_files = {}
+    stage.vmanager = SimpleNamespace(runtime_hooks=[TestProtocolRuntimeHook()], stages=[stage], ucagent_info={})
 
     stage.on_init()
 
@@ -2335,7 +2379,7 @@ def test_set_skill_usage_rejects_unobserved_claims(tmp_path):
     )
     os.makedirs(skill_dir)
     open(os.path.join(skill_dir, "SKILL.md"), "w", encoding="utf-8").close()
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.workspace = str(tmp_path)
     manager.stage_index = 0
     manager.stages = [stage]
@@ -2354,7 +2398,7 @@ def test_stage_manager_warns_on_undeclared_stage_args():
     stage = _RecordingCheckStage()
     accepted_checker = SimpleNamespace(accepted_stage_args=("alpha",))
     other_checker = SimpleNamespace(accepted_stage_args=())
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     manager.stage_index = 0
     manager.stages = [stage]
     manager.last_check_info = None
@@ -2421,7 +2465,7 @@ def test_compact_check_result_dedupes_action_and_keeps_ignored_args():
 def test_repeated_identical_failure_gains_escalation_note():
     """A same-signature failure streak escalates to stop-and-rethink guidance."""
 
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     summary = {"error_code": "rtl_regression_failed", "location": "node_x",
                "next_action": "repair the node"}
 
@@ -2451,7 +2495,7 @@ def test_repeated_identical_failure_gains_escalation_note():
 
 def test_checker_failure_key_distinguishes_errors_at_the_same_location():
     """Honor an explicit diagnostic identity without changing unkeyed checker behavior."""
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     summary = {"error_code": "act4_review_scope", "location": "scope.yaml",
                "failure_key": "missing-context", "next_action": "Supply the missing field"}
     for _ in range(StageManager.REPEAT_FAILURE_ESCALATION_THRESHOLD):
@@ -2468,7 +2512,7 @@ def test_checker_failure_key_distinguishes_errors_at_the_same_location():
 @pytest.mark.parametrize("stage_work,multi_agent,should_pause", [(None, None, True), (object(), None, False), (None, object(), False)])
 def test_keyed_evidence_retry_respects_loop_owner(stage_work, multi_agent, should_pause):
     """Stop unchanged single-agent checks without cancelling other StageWork or agent tasks."""
-    manager = StageManager.__new__(StageManager)
+    manager = _bare_manager()
     pauses = []
     manager.agent = SimpleNamespace(_max_stalled_rounds=2, set_break=pauses.append, multi_agent=multi_agent)
     manager.stage_work = stage_work
@@ -2629,3 +2673,13 @@ def test_new_tools_expose_journal_tool(monkeypatch, tmp_path):
     names = [tool.name for tool in manager.new_tools()]
     assert "SetCurrentStageJournal" in names
     assert "AppendCurrentStageJournal" not in names
+
+
+def _bare_manager():
+    """Build focused manager doubles with the real persistence synchronization state."""
+    import threading
+    manager = StageManager.__new__(StageManager)
+    manager._progress_lock = threading.RLock()
+    manager._progress_updates = 0
+    manager._progress_dirty = False
+    return manager

@@ -299,7 +299,7 @@ def parse_dynamic_tag_heading(line: str, kind: str, label: str) -> str:
         if confidence_match is None:
             raise ValueError(
                 "BG visible description must end with the confidence notation shown in "
-                "Guide_Doc/dut_bug_analysis.md section 5.1"
+                "guide_doc/dut_bug_analysis.md section 5.1"
             )
         title = confidence_match.group(1).strip()
         label_match = re.fullmatch(r"BG-.+-(\d{1,3})", label)
@@ -325,7 +325,7 @@ def parse_waveform_record_heading(line: str) -> tuple[str, str]:
     if match is None:
         raise ValueError(
             "use a level-3 heading with a visible test description, the required "
-            "waveform suffix shown in Guide_Doc/dut_bug_analysis.md section 5.1, "
+            "waveform suffix shown in guide_doc/dut_bug_analysis.md section 5.1, "
             "and <WAVEFORM-TC-...> at line end"
         )
     visible = match.group(1)
@@ -333,7 +333,7 @@ def parse_waveform_record_heading(line: str) -> tuple[str, str]:
     if not visible.endswith(suffix):
         raise ValueError(
             "waveform record visible description must end with the suffix shown in "
-            "Guide_Doc/dut_bug_analysis.md section 5.1"
+            "guide_doc/dut_bug_analysis.md section 5.1"
         )
     title = normalize_display_title(visible[: -len(suffix)])
     test_case_tag = normalize_test_case_tag(match.group(2)[len("WAVEFORM-") :])

@@ -41,6 +41,11 @@ class AgentSessions:
         if state.get("version") != 1 or state.get("workspace_dir") != str(self.workspace):
             raise ValueError("Unsupported or mismatched Global session state")
         self.references, self.notifications, self.requests = state["tasks"], state["notifications"], state["requests"]
+        # Reopening Global restores observations, not an unfinished recovery authorization.
+        for reference in self.references.values():
+            continuation = reference.get("continuation", {})
+            if continuation.get("status") == "pending":
+                continuation.update(status="blocked", next_action="Global stopped before continuation finished. Inspect AgentStatus and request ContinueSuper again.")
         self.startup_sequence = state.get("startup_sequence", 0)
         self.duts = DUTCatalog(self.workspace, self.settings.workspace_roots, self.root)
         self.inbox = GlobalInbox(host, self.root) if host else None
@@ -121,7 +126,7 @@ class AgentSessions:
         roots = self.duts.roots
         return any(source.is_relative_to(root) for root in roots)
 
-    def start_super(self, request, *, request_id="operator"):
+    def start_super(self, request, *, request_id="operator", continuation_message=None):
         """Reuse one compatible task by default, continuing exited work through Master relaunch."""
         if self.closed:
             raise RuntimeError("Global session is closing")
@@ -155,7 +160,9 @@ class AgentSessions:
             config, profile.override, str(source), entry.workflow.config_file, dut_name=dut,
             template_context_factory=entry.workflow.template_context_factory,
             config_applications=self.catalog.plugins.values())
+        from ucagent.util.log_files import log_source_exclusions
         exclusions = [root for root in self.duts.excluded_paths if not source.is_relative_to(root)]
+        exclusions.extend(log_source_exclusions(self.host.log_settings if self.host else {}))
         manifest = preparation_manifest(source, exclusions)
         identity["source_digest"] = preparation_digest(manifest, config=config, source=source)
         business_key = hashlib.sha256(json.dumps({key: value for key, value in identity.items()
@@ -166,6 +173,7 @@ class AgentSessions:
             selector = str(Path(selector).resolve())
         payload = {**identity, "business_key": business_key, "submission_key": submission_key,
                    "instruction": spec.instruction, "plugin": [selector], "role": "super",
+                   "output_logs": dict(self.host.log_settings) if self.host else {},
                    "base_root": str(self.root.parent), "source_manifest": manifest,
                    "env": {CONFIG_APPLICATION_SOURCES_ENV: json.dumps({
                        name: item.source if item.python_import_root is not None else item.selector
@@ -213,23 +221,14 @@ class AgentSessions:
                     "next_action": "Select an explicit task_id or workspace_id; several compatible tasks exist."}
         if candidates and not spec.independent:
             task = candidates[0]
-            action = "attached"
             if task.get("role") != "super" and task["process_status"] in {"stopped", "failed"}:
                 task = self.client.relaunch({**payload,
                     "task_id": task["task_id"], "workspace_id": task["workspace_id"],
                     "expected_client_id": task.get("client_id")})
-                action = "relaunched"
-            elif not (task.get("task_outcome") == "succeeded" and task.get("evidence_status") == "accepted") and task["process_status"] in {"stopped", "failed"}:
-                return self.retry_super(task["task_id"], task["client_id"], request_id=request_id, instruction=spec.instruction)
-            self.current_tasks.add(task["task_id"])
-            self.references[task["task_id"]] = {"request_id": request_id, "workflow": spec.workflow}
-            self.save()
-            result = self.agent_status(task["task_id"])
-            if task.get("evidence_status") == "accepted" and task.get("task_outcome") == "succeeded":
-                result.update(action="reused_result", next_action="Use the accepted result; additional verification requires RetrySuper with an explicit stage and instruction.")
-            else:
-                result.update(action=action, next_action="Use MessageSuper to deliver supplemental guidance; RecoverSuper handles a displayed pause.")
-            return result
+            with self.lock:
+                self.references.setdefault(task["task_id"], {})["workflow"] = spec.workflow
+            return self.continue_super(task["task_id"],
+                spec.instruction if continuation_message is None else continuation_message, request_id=request_id)
         task = self.client.submit(payload)
         with self.lock:
             self.current_tasks.add(task["task_id"])
@@ -245,7 +244,8 @@ class AgentSessions:
             request_id = f"startup-{self.startup_sequence:06d}"
             self.save()
         return self.start_super(SuperRequest(workflow=workflow, dut_name=dut_name,
-            instruction=instruction or f"Verify {dut_name} with {workflow}."), request_id=request_id)
+            instruction=instruction or f"Verify {dut_name} with {workflow}."), request_id=request_id,
+            continuation_message=instruction or "")
 
     def list_agents(self):
         """Project one batch of Master facts without probing every task again."""
@@ -256,6 +256,11 @@ class AgentSessions:
         """Apply session workflow metadata to the shared task projection."""
         row = project_task_status(row)
         row["workflow"] = row.get("workflow") or self.references.get(row["task_id"], {}).get("workflow")
+        continuation = self.references.get(row["task_id"], {}).get("continuation")
+        if continuation:
+            row["continuation"] = {key: continuation[key] for key in ("status", "action", "next_action")}
+            row["action"] = continuation["action"]
+            row["next_action"] = continuation["next_action"]
         return row
 
     def agent_status(self, task_id, *, live=True):
@@ -265,37 +270,125 @@ class AgentSessions:
             raise ValueError("Task is outside this Global workflow/source scope")
         return self._status(row)
 
-    def retry_super(self, task_id, client_id, *, request_id="operator", retry_preparation=False, force_stage_index=None, instruction=None):
-        """Relaunch in place with a fresh client identity and persistent budgets."""
-        row = self.agent_status(task_id)
-        profile_name = row.get("launch_profile", "standard")
-        profile = self.settings.launch_profiles[profile_name]
-        key = hashlib.sha256(f"{self.root}:relaunch:{task_id}:{client_id}:{request_id}".encode()).hexdigest()
-        config = self.settings.target_configs.get(row["workflow"]) or profile.config or self.config_file
-        if config:
-            config = str((self.workspace / config).resolve())
-        self.client.relaunch({"task_id": task_id, "expected_client_id": client_id,
-            "submission_key": key, "request_id": request_id, "retry_preparation": retry_preparation,
-            "owner_session_id": str(self.root), "resources": profile.resources,
-            "execution_policy": {"max_parallel_supers": self.settings.max_parallel_supers,
-                                 "max_runs_per_request": self.settings.max_runs_per_request,
-                                 "resources": self.settings.resources},
-            "force_stage_index": force_stage_index, **({"instruction": instruction} if instruction else {}),
-            **({"config": config} if config else {}), "profile": profile.model_dump()})
-        self.current_tasks.add(task_id)
-        self.references[task_id] = {"request_id": request_id}
-        self.save()
-        return {**self.agent_status(task_id), "action": "relaunched"}
+    def continue_super(self, task_id, message="", *, request_id="operator"):
+        """Continue one original task, following process startup through to workflow recovery."""
+        with self.lock:
+            if self.closed:
+                raise RuntimeError("Global session is closing")
+            row = self.agent_status(task_id)
+            reference = self.references.setdefault(task_id, {"workflow": row["workflow"]})
+            continuation = reference.get("continuation")
+            if continuation and (continuation["status"] == "pending" or
+                    (request_id != "operator" and continuation["request_id"] == request_id)):
+                if message.strip() and message != continuation["message"]:
+                    return {**row, "accepted": False,
+                            "error": "This continuation is already submitted.",
+                            "next_action": "Use MessageSuper for additional guidance while continuation is pending."}
+                return {**row, "accepted": continuation["status"] not in {"blocked", "cancelled"}}
+            reference["request_id"] = request_id
+            reference["continuation"] = {
+                "request_id": request_id, "client_id": row["client_id"], "message": message,
+                "issue_id": (row.get("recovery", {}).get("issue") or {}).get("id"),
+                "relaunched": False, "status": "pending", "action": "continuing",
+                "next_action": "Continuation is pending. Status will arrive automatically; do not resubmit or poll."}
+            self.current_tasks.add(task_id)
+            self.save()
+            row = self._advance_continuation(task_id, row)
+            return {**row, "accepted": reference["continuation"]["status"] != "blocked"}
+
+    def _advance_continuation(self, task_id, row):
+        """Advance the authorized continuation once; never recover a later interruption."""
+        if self.closed:
+            return self._status(row)
+        continuation = self.references[task_id]["continuation"]
+        previous = dict(continuation)
+        try:
+            if row["client_id"] != continuation["client_id"]:
+                raise ValueError("Task execution changed. Inspect AgentStatus before continuing again.")
+            if row.get("task_outcome") == "succeeded" and row.get("evidence_status") == "accepted":
+                continuation.update(status="succeeded", action="reused_result", next_action="Use the accepted result; this task is complete.")
+            elif row["process_status"] in {"stopped", "failed"}:
+                if continuation["relaunched"] or continuation.get("operation_id"):
+                    raise ValueError("Task stopped before continuation finished. Inspect AgentStatus for the failure and next action.")
+                profile = self.settings.launch_profiles[row.get("launch_profile", "standard")]
+                config = self.settings.target_configs.get(row["workflow"]) or profile.config or self.config_file
+                preparation = next((ws.get("workflow_preparation", {}) for ws in self.client.workspaces()
+                                    if ws.get("workspace_id") == row["workspace_id"]), {})
+                key = hashlib.sha256(f"{self.root}:continue:{task_id}:{row['client_id']}:{continuation['request_id']}".encode()).hexdigest()
+                task = self.client.relaunch({"task_id": task_id, "expected_client_id": row["client_id"],
+                    "submission_key": key, "request_id": continuation["request_id"],
+                    "retry_preparation": bool(preparation and preparation.get("status") != "ready"),
+                    "owner_session_id": str(self.root), "resources": profile.resources,
+                    "execution_policy": {"max_parallel_supers": self.settings.max_parallel_supers,
+                                         "max_runs_per_request": self.settings.max_runs_per_request,
+                                         "resources": self.settings.resources},
+                    **({"config": str((self.workspace / config).resolve())} if config else {}),
+                    "profile": profile.model_dump()})
+                continuation.update(client_id=task["client_id"], relaunched=True, action="starting")
+                row = self._status(task)
+            elif row["process_status"] == "running" and row.get("cmd_api", {}).get("status") == "running":
+                if row.get("connection_error") or row.get("instance") in {"starting", "closing"}:
+                    return self._status(row)
+                operation_id = continuation.get("operation_id")
+                result = None
+                if operation_id:
+                    operation = self.client.operation(task_id, operation_id)
+                    if operation["state"] in {"failed", "cancelled"}:
+                        raise ValueError(f"Continuation command {operation['state']}: {operation.get('error')}")
+                    if operation["state"] == "succeeded":
+                        result = operation.get("result")
+                    elif continuation.get("loop") and operation["state"] == "running" and row.get("execution") == "running":
+                        # A workflow loop remains active for the task's lifetime; startup is enough.
+                        result = {"accepted": True}
+                    else:
+                        return self._status(row)
+                else:
+                    issue = row.get("recovery", {}).get("issue") or {}
+                    message = continuation["message"]
+                    if issue:
+                        if continuation["issue_id"] and issue["id"] != continuation["issue_id"]:
+                            raise ValueError("The interruption changed. Inspect AgentStatus and address the new issue.")
+                        continuation["issue_id"] = issue["id"]
+                        continuation["action"] = "resuming"
+                        result = self.client.recover(task_id, {"issue_id": issue["id"],
+                            "action": "reply" if message.strip() else "resume", "message": message})
+                    elif row.get("execution") in {"idle", "paused", "failed"}:
+                        continuation.update(action="resuming", loop=True)
+                        result = self.client.resume(task_id, message)
+                    elif row.get("execution") == "running":
+                        continuation["action"] = "already_running"
+                        result = self.client.guide(task_id, message) if message.strip() else {"accepted": True}
+                    elif row.get("execution") == "completed":
+                        continuation.update(status="succeeded", action="awaiting_result",
+                            next_action="Execution finished; wait for the accepted result notification.")
+                        return self._status(row)
+                    else:
+                        return self._status(row)
+                    if isinstance(result, dict) and result.get("operation_id"):
+                        continuation["operation_id"] = result["operation_id"]
+                        return self._status(row)
+                if isinstance(result, dict) and (result.get("accepted") is False or result.get("status") == "error"):
+                    raise ValueError(str(result.get("error") or result.get("message") or result))
+                if continuation["action"] == "resuming":
+                    continuation["action"] = "resumed"
+                continuation.update(status="succeeded", next_action="Continuation applied. Report the current task state; further status arrives automatically.")
+                row = self.agent_status(task_id)
+        except (ValueError, RuntimeError) as error:
+            continuation.update(status="blocked", next_action=str(error)[:2000])
+        finally:
+            if continuation != previous:
+                self.save()
+        return self._status(row)
 
     def cancel_super(self, task_id):
-        """Request the common stop path; only actual drained state releases capacity."""
-        self.agent_status(task_id)
-        return self._status(self.client.stop_task(task_id))
-
-    def recover_super(self, task_id, request):
-        """Forward an explicitly authorized reply/resume through the common CMD command."""
-        self.agent_status(task_id)
-        return self.client.recover(task_id, request)
+        """Stop the task and its workers, withdrawing any pending continuation."""
+        with self.lock:
+            self.agent_status(task_id)
+            continuation = self.references.get(task_id, {}).get("continuation")
+            if continuation:
+                continuation.update(status="cancelled", action="stopping", next_action="Stop requested; files and history are retained. Use ContinueSuper when ready.")
+                self.save()
+            return self._status(self.client.stop_task(task_id))
 
     def message_super(self, task_id, message):
         """Queue guidance at the Super planning boundary without implicit resume."""
@@ -331,25 +424,35 @@ class AgentSessions:
                 self.current_tasks.discard(task_id)
                 changed = True
                 continue
+            with self.lock:
+                current = self.references.get(task_id, {})
+                if current.get("continuation", {}).get("status") == "pending":
+                    row = self._advance_continuation(task_id, self.agent_status(task_id))
+                    rows[task_id] = row
+                reference.update(copy.deepcopy(current))
             if reference.pop("deleted", False):
                 changed = True
             if (row.get("process_status") not in {"stopped", "failed"}
                     or row.get("evidence_status") not in {"accepted", "rejected", "missing"}):
                 settled = False
             issue = row.get("recovery", {}).get("issue") or {}
-            if row.get("process_status") in {"stopped", "failed"} and row.get("evidence_status") not in {"accepted", "rejected", "missing"}:
+            continuation = row.get("continuation", {})
+            if continuation.get("status") == "pending":
+                settled = False
+                continue
+            if not continuation and row.get("process_status") in {"stopped", "failed"} and row.get("evidence_status") not in {"accepted", "rejected", "missing"}:
                 continue
             advisories = [entry["id"] for entry in row.get("stage_issues", [])]
-            if row.get("process_status") not in {"stopped", "failed"} and not issue and not advisories:
+            if row.get("process_status") not in {"stopped", "failed"} and not issue and not advisories and not continuation:
                 continue
-            key = f"{task_id}:{row['client_id']}:{row.get('evidence_status')}:{issue.get('id')}:{','.join(advisories)}"
+            key = f"{task_id}:{row['client_id']}:{row.get('evidence_status')}:{issue.get('id')}:{','.join(advisories)}:{reference['request_id']}:{continuation.get('status')}"
             if key in self.notifications:
                 continue
             self.current_tasks.add(task_id)
             if self.inbox:
                 notice = {name: row.get(name) for name in ("task_id", "client_id", "workspace_id", "workflow",
                     "dut_name", "process_status", "execution", "task_outcome", "evidence_status", "error",
-                    "artifacts", "recovery", "stage_issues")}
+                    "artifacts", "recovery", "stage_issues", "preparation_progress", "preparation_failure", "continuation")}
                 # Select task facts before encoding; never truncate JSON in the middle of a value.
                 text = json.dumps(notice, ensure_ascii=False)
                 if len(text) > 24000:
@@ -357,7 +460,7 @@ class AgentSessions:
                     notice["next_action"] = "Read AgentStatus for the current recovery decision and accepted artifacts."
                     text = json.dumps(notice, ensure_ascii=False)
                 try:
-                    self.inbox.submit("Task state changed. Report verified results or explain the pending decision; do not grant budgets automatically.\n" +
+                    self.inbox.submit("Task state changed. Report the current continuation state, verified results or pending decision. A new interruption needs a new user instruction; do not continue or grant budgets automatically.\n" +
                                       text, request_id=reference["request_id"], event_id=key)
                 except InboxFull:
                     settled = False
@@ -373,7 +476,7 @@ class AgentSessions:
                     # A concurrent new request owns its reference; never replace that request.
                     current = self.references.get(task_id)
                     if current and current.get("request_id") == reference.get("request_id"):
-                        current.update(reference)
+                        current.update({key: value for key, value in reference.items() if key != "continuation"})
                         if not reference.get("deleted"):
                             current.pop("deleted", None)
                 self.save()
@@ -393,8 +496,10 @@ class AgentSessions:
 
     def close(self):
         """Drain the notification loop and retain task references for reopening default."""
-        self.closed = True
-        self.stop.set()
+        # Finish any admitted continuation before closing its process owner.
+        with self.lock:
+            self.closed = True
+            self.stop.set()
         if self.thread and self.thread is not threading.current_thread():
             self.thread.join(1)
         if self.owns_master:

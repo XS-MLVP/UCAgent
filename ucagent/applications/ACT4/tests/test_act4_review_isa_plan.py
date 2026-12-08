@@ -20,7 +20,7 @@ from test_act4_review_checker import isolate_optional_simulators as isolate_opti
 def isa_review(tmp_path: Path) -> tuple[ReviewHarness, dict]:
     """Use the complete maintained ISA plan example as a real gate input."""
     harness = ReviewHarness(tmp_path, accept_plan=False)
-    guide = get_plugin().root / "Guide_Doc/ACT4_Extension_Review_Guide.md"
+    guide = get_plugin().root / "guide_doc/act4_extension_review_guide.md"
     plan = yaml.safe_load(re.findall(r"```yaml\n(.*?)```", guide.read_text(), re.DOTALL)[-1])
     (tmp_path / "isa-fixture.adoc").write_text(plan["requirements"][0]["basis"][0]["quote"] + "\n")
     harness.write("isa-plan.yaml", plan)

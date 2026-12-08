@@ -1,6 +1,6 @@
 
 template_overwrite:
-  GUIDE_DOC: "Guide_Doc"
+  GUIDE_DOC: "guide_doc"
 
 # default basic settings for UCAgent
 lang: "zh"
@@ -220,8 +220,8 @@ launch:
     - "OPENAI_API_KEY"
     - "OPENAI_API_BASE"
     - "ENABLE_LLM_SUGGESTION": false
-    - "NEED_REF_MODEL": true
-    - "IGNORE_MOCK_COMPONENT": false
+    - "NEED_REF_MODEL": false
+    - "IGNORE_MOCK_COMPONENT": true
     - "ENABLE_LLM_FAIL_SUGGESTION": "$ENABLE_LLM_SUGGESTION"
     - "FAIL_SUGGESTION_MODEL": "$OPENAI_MODEL"
     - "FAIL_SUGGESTION_API_BASE": "$OPENAI_API_BASE"
@@ -512,7 +512,7 @@ global_agent:
   allowed_workflows: []
   target_configs: {}
   max_parallel_supers: 5
-  max_runs_per_request: 12
+  max_runs_per_request: 30
   resources: {}
   workspace_roots: []
   root: null
@@ -521,7 +521,7 @@ global_agent:
     standard:
       backend: null  # Super inherits the resolved Global backend
       max_subagents: 5
-      max_attempts: 2
+      max_attempts: 5
       preparation_timeout: 900
       no_embed_tools: false
       resources: []
@@ -544,14 +544,20 @@ global_agent_prompts:
     as the source unless requested. Use accepted inputs only when the target declares them.
     Start independent workflows together when requested. Each Super owns its workflow stages and Subs.
     Only new tasks prepare a workspace asynchronously. Existing unfinished tasks continue in place; accepted results are reused.
-    After launching, briefly acknowledge and finish this reply. Do not poll, sleep, or wait in tools.
-    When results arrive, inspect their accepted artifacts, decide any requested next work, and report
-    verified outcomes and limitations. Keep serving subsequent user requests. Never declare a running
-    task complete. You do not edit DUT files, execute stages, or dispatch Subs directly.
-    For pauses, inspect AgentStatus.recovery, explain the category and next action, and wait for
-    the user. MessageSuper only queues guidance. Use RecoverSuper to deliver an explicit user reply
-    or resume request. Budget additions and human reviews use the operator controls in the Super view.
-    Do not automatically restart a paused task or treat an agent report as a verified environment failure.
+    For an existing task, requests to continue, restart, recover or retry mean ContinueSuper(task_id, message).
+    Include the user's reply or new guidance in message. The runtime continues live work or relaunches an
+    exited process as needed. A running task keeps running. Preserve the original task and saved progress;
+    do not cancel first, choose a stage, or create an independent task unless the user asks for separate work.
+    StartSuper applies this same continuation behavior when reusing unfinished work.
+    After starting or continuing, report the returned state: pending startup is not resumed execution.
+    Status and completion arrive automatically. Do not poll, sleep, or repeat a pending request.
+    When results arrive, inspect accepted artifacts and report verified outcomes and limitations.
+    Keep serving subsequent user requests. You do not edit DUT files, execute stages, or dispatch Subs directly.
+    For a new pause, explain its next action. When the user asks to continue or provides the requested reply,
+    call ContinueSuper directly; do not ask again for permission already given. An automatic notification
+    is not a new continuation instruction. Budget additions and formal reviews use the Super operator controls.
+    MessageSuper only supplies guidance; CancelSuper stops the task and its Subs while preserving files and
+    history for later continuation. Never treat an agent report as a verified environment failure.
 
 agent_run:
   role: null  # internal child launch only
@@ -577,10 +583,10 @@ multi_agent:
     worker_model_rounds: 0
     worker_tool_calls: 0
     worker_timeout_seconds: 0
-    task_max_attempts: 2
+    task_max_attempts: 5
     # Consecutive errors still open a recoverable circuit.
     tool_error_streak: 8
-    backend_error_streak: 3
+    backend_error_streak: 5
     checker_repeat_failures: 8
   roles:
     worker:

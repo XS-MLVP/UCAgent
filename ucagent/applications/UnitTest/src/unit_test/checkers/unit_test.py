@@ -1433,7 +1433,7 @@ class BaseUnityChipCheckerTestCase(Checker):
             )
         if not os.path.exists(self.get_path(self.doc_func_check)):
             return {}, "", f"[Document Missing] Functions and checkpoints document {self.doc_func_check} does not exist in the workspace. "+\
-                            "Please verify the document path is correct and check if the function description stage task has been completed (see Guide_Doc/dut_functions_and_checks.md)."
+                            "Please verify the document path is correct and check if the function description stage task has been completed (see guide_doc/dut_functions_and_checks.md)."
         self.run_test.set_pre_call_back(
             lambda p: self.set_check_process(p, self.timeout)  # Set the process for the checker
         )
@@ -1707,7 +1707,7 @@ class UnityChipCheckerTestCase(BaseUnityChipCheckerTestCase):
                     "Read the first concrete collection/import error in STDOUT/STDERR and "
                     "fix that exact file and line. If no such error exists, rename the "
                     "intended file/function to test_*, preserve its required fixture "
-                    "signature from Guide_Doc/dut_test_case.md, then rerun Check."
+                    "signature from guide_doc/dut_test_case.md, then rerun Check."
                 ),
             }
             return False, info_runtest
@@ -1726,7 +1726,7 @@ class UnityChipCheckerTestCase(BaseUnityChipCheckerTestCase):
                     f"Add or restore at least {self.min_tests - current_total} meaningful "
                     "test case(s) for the uncovered specification scenarios, ensure each "
                     "file/function uses the test_* naming contract, then rerun Check. See "
-                    "Guide_Doc/dut_test_case.md."
+                    "guide_doc/dut_test_case.md."
                 ),
             }
             return False, info_runtest
@@ -1775,6 +1775,6 @@ class UnityChipCheckerTestCase(BaseUnityChipCheckerTestCase):
         if len(zero_list) > 0:
             success_msg.append(zero_rate_msg)
         if marked_bugs == 0:
-            success_msg.append("Warning: No bugs marked in the bug analysis document. If issues were found during testing, ensure they are properly documented in the bug analysis document (see Guide_Doc/dut_bug_analysis.md).")
+            success_msg.append("Warning: No bugs marked in the bug analysis document. If issues were found during testing, ensure they are properly documented in the bug analysis document (see guide_doc/dut_bug_analysis.md).")
             success_msg.extend(description_bug_doc())
         return True, success_msg

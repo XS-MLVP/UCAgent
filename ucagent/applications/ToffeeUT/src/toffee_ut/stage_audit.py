@@ -69,7 +69,7 @@ def _validate_functional_failures(workspace, dut, project, checked, requirements
 
 
 def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_required=None,
-                         build_options=None, thresholds=None, random_required=False):
+                         build_options=None, thresholds=None, random_required=False, seed=None):
     """Validate the concrete artifact for one restored stage, never merely its name."""
     from .audit import audit_project, contracts, delivery_data, functional_coverage_blocker, read_spec, verification_plan
 
@@ -255,7 +255,7 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                     raise ValueError("Implement an independent model or checker under the DUT testbench")
                 if phase == "model_fixture":
                     if not any(row["status"] == "PASS" and row["selftest"] and "modelcheck" in row.get("roles", [])
-                               for _, cases in current_case_runs(workspace, project, dut) for row in cases.values()):
+                               for _, cases in current_case_runs(workspace, project, dut, seed=seed) for row in cases.values()):
                         raise ValueError("Run an independent modelcheck selftest with RunToffee before this stage")
                 if phase == "mock":
                     from .paths import verification_sources
@@ -268,7 +268,7 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                     if not coverage["sampling"]:
                         raise ValueError("Connect the DUT observation path to coverage sampling. Use a monitor snapshot or "
                                          "bind the coverage group and register it with Execution(coverage=...). "
-                                         "See Guide_Doc/ut-coverage.md.")
+                                         "See guide_doc/ut_coverage.md.")
             elif phase in {"templates", "case_batch", "refine_tests"}:
                 result = audit_project(workspace, dut, project, "environment" if phase == "templates" else "tests")
                 if not result["ok"]:
@@ -282,14 +282,14 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                     raise ValueError("Each active scenario requires an implemented or explicitly failing test template: "
                                      + ", ".join(sorted(missing)))
                 if phase == "case_batch":
-                    functional = [case for _, cases in current_case_runs(workspace, project, dut)
+                    functional = [case for _, cases in current_case_runs(workspace, project, dut, seed=seed)
                                   for case in cases.values() if not case["selftest"]]
                     if {name for name, row in scenarios.items() if row["status"] == "active"} - {tag for case in functional for tag in case["scenarios"]}:
                         raise ValueError("Execute all active scenarios using RunToffee before advancing")
                     if any(not case["native_duts"] for case in functional):
                         raise ValueError("Real functional cases must register their native DUT in the signed run")
                 elif phase == "refine_tests":
-                    data = delivery_data(workspace, dut, project)
+                    data = delivery_data(workspace, dut, project, seed=seed)
                     if (not data["full_selection"] or data["missing_scenarios"] or data["unregistered_cases"]
                             or any(not case["native_duts"] for case in data["case_details"].values() if not case["selftest"])):
                         raise ValueError("Review each active scenario on a registered real DUT with current execution evidence")
@@ -309,7 +309,7 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                         "mock_batch": "mockcheck", "api_tests": "api"}[phase]
                 accepted = {"PASS", "FAIL"} if phase == "api_tests" else {"PASS"}
                 found = False
-                for checked, cases in current_case_runs(workspace, project, dut):
+                for checked, cases in current_case_runs(workspace, project, dut, seed=seed):
                     subset = {node: row for node, row in cases.items() if role in row.get("roles", [])
                               and row["selftest"] == (phase != "api_tests")}
                     if not subset:
@@ -324,10 +324,11 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                 if not found:
                     raise ValueError("Execute the relevant real selftests or native API cases successfully with RunToffee")
             elif phase == "comprehensive":
-                result = audit_project(workspace, dut, project, "triage")
+                result = audit_project(workspace, dut, project, "triage", line_coverage_required=line_coverage_required,
+                                       thresholds=thresholds, seed=seed)
                 if not result["ok"]:
                     return {**result, "phase": phase}
-                data = delivery_data(workspace, dut, project)
+                data = delivery_data(workspace, dut, project, seed=seed)
                 if not data["full_selection"] or data["missing_scenarios"] or data["unregistered_cases"]:
                     raise ValueError("Run the complete DUT selection with registered native DUT and all active scenarios")
                 if any(data["tests"].get(kind, 0) for kind in ("ERROR", "XPASS")):
@@ -335,7 +336,7 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
             elif phase == "line_coverage":
                 from .stage_checks.line_coverage import check
 
-                return check(workspace, dut, project, thresholds=thresholds)
+                return check(workspace, dut, project, thresholds=thresholds, seed=seed)
             elif phase in {"env_spec_review", "env_review", "random", "review"}:
                 review = read_spec(review_path, "stage_evidence", dut)
                 entry = review.get("reviews", {}).get(phase)
@@ -356,7 +357,7 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                         if (not isinstance(strategies, list) or len(strategies) != len(scenarios)
                                 or {row.get("scenario") for row in strategies if isinstance(row, dict)} != set(scenarios)):
                             raise ValueError("Decide the random-testing strategy for every declared scenario")
-                        recorded = {node: (checked, row) for checked, cases in current_case_runs(workspace, project, dut)
+                        recorded = {node: (checked, row) for checked, cases in current_case_runs(workspace, project, dut, seed=seed)
                                     for node, row in cases.items()}
                         tested = {}
                         for row in strategies:
@@ -382,7 +383,7 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                             _validate_functional_failures(workspace, dut, project, checked, requirements, scenarios, cases)
                     if phase == "review":
                         data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required,
-                                             thresholds=thresholds)
+                                             thresholds=thresholds, seed=seed)
                         if data["issue_problems"]:
                             raise ValueError("Repair current failing-node case reports before review: "
                                              + " | ".join(data["issue_problems"][:6]))
@@ -394,7 +395,7 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                                     "error": "Current failing tests have no valid case reports.",
                                     "artifact": f"{project}/docs/bugs/open",
                                     "observed": {"run": data["run"], "count": len(nodes), "nodeids": nodes[:12]},
-                                    "next_action": "Use Guide_Doc/ut-results.md to publish or refresh a case for each failing test in the current run, then Check again."}
+                                    "next_action": "Use guide_doc/ut_results.md to publish or refresh a case for each failing test in the current run, then Check again."}
                         if (not data["full_selection"]
                                 or data["missing_scenarios"] or data["unregistered_cases"] or data["problems"]):
                             raise ValueError("Review a full current DUT run, its registered native cases, every scenario and all classified failures")
@@ -403,10 +404,10 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                         if blocker := functional_coverage_blocker(data, project, phase):
                             return blocker
                         if random_required:
-                            random = audit_restored_phase(workspace, dut, project, "random")
+                            random = audit_restored_phase(workspace, dut, project, "random", seed=seed)
                             if not random["ok"]:
                                 raise ValueError(f"Recheck random strategies against current nodes: {random['error']}")
-                        static_check = audit_restored_phase(workspace, dut, project, "static_validation")
+                        static_check = audit_restored_phase(workspace, dut, project, "static_validation", seed=seed)
                         if not static_check["ok"]:
                             raise ValueError(f"Resolve the separate static-validation gate: {static_check['error']}")
             else:
@@ -415,4 +416,4 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                 **acceptance}
     except (ValueError, KeyError, TypeError, OSError, SyntaxError, yaml.YAMLError) as error:
         return {"ok": False, "error_code": "UT_STAGE_EVIDENCE_MISSING", "phase": phase,
-                "error": str(error)[:2000], "next_action": "Repair the named stage artifact using Guide_Doc/ut-stages.md, then call Check again."}
+                "error": str(error)[:2000], "next_action": "Repair the named stage artifact using guide_doc/ut_stages.md, then call Check again."}

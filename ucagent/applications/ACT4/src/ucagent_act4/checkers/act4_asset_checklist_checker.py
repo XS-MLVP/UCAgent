@@ -605,4 +605,4 @@ class ACT4AssetChecklistChecker(ACT4EnvironmentChecker):
                            'next_action': 'Fix the query output declaration in the named checklist item and revalidate.'}
         except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError, yaml.YAMLError, ET.ParseError, re.error) as error:
             return False, {"error_code": "act4_asset_checklist", "error": str(error)[:2400], "artifact": location,
-                           "next_action": "Read Guide_Doc/ACT4_Checker_Guide/ACT4AssetChecklistChecker.md; repair the named item and rerun Check. Do not change receipts or downgrade modified sources to reuse/report."}
+                           "next_action": "Read guide_doc/act4_checker_guide/act4_asset_checklist_checker.md; repair the named item and rerun Check. Do not change receipts or downgrade modified sources to reuse/report."}

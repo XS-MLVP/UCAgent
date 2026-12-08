@@ -30,9 +30,9 @@ def test_readme_has_one_agent_request_instead_of_shell_setup() -> None:
 
 @pytest.mark.parametrize("document", [
     "docs/agent-run.md", "docs/generation.md", "docs/review.md", "docs/xiangshan.md",
-    "src/ucagent_act4/Guide_Doc/ACT4_Extension_Review_Guide.md",
-    "src/ucagent_act4/Guide_Doc/ACT4_XiangShan_Handoff_Guide.md",
-    "src/ucagent_act4/Guide_Doc/ACT4_Privileged_Suite_Workflow_Guide.md",
+    "src/ucagent_act4/guide_doc/act4_extension_review_guide.md",
+    "src/ucagent_act4/guide_doc/act4_xiang_shan_handoff_guide.md",
+    "src/ucagent_act4/guide_doc/act4_privileged_suite_workflow_guide.md",
 ])
 def test_workflow_launch_examples_start_codex_and_exit_after_completion(document, monkeypatch) -> None:
     """Validate documented commands through the real CLI, including Codex's MCP dependency."""
@@ -40,7 +40,7 @@ def test_workflow_launch_examples_start_codex_and_exit_after_completion(document
     examples = re.findall(r"```bash\n(.*?)\n```", text, flags=re.DOTALL)
     commands = [line for example in examples for line in example.replace("\\\n", " ").splitlines()
                 if "--workflow" in line]
-    assert commands or "act4-run " in text or "run-configuration.md" in text or "ACT4_Run_Guide.md" in text
+    assert commands or "act4-run " in text or "run-configuration.md" in text or "act4_run_guide.md" in text
     for command in commands:
         assert "--backend codex" in command
         assert "--loop" in command

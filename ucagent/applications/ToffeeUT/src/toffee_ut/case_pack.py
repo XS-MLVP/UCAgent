@@ -80,7 +80,7 @@ def parse_review_note(text, report, dut, node, document):
             raise ValueError(f'fix.md: nodeid must be {node}')
         for field in ('expected', 'scope'):
             if not isinstance(data.get(field), str) or not data[field].strip():
-                raise ValueError(f'fix.md: fill in {field} as shown in Guide_Doc/ut-bug-review.md')
+                raise ValueError(f'fix.md: fill in {field} as shown in guide_doc/ut_bug_review.md')
     return '\n'.join(prose_lines), data
 
 
@@ -123,20 +123,20 @@ def case_log(checked, node, waveform_entries=()):
 
 def validate_reader_layout(prose):
     """Compare the human-facing document with the shipped case template, ignoring headings in code."""
-    template = (Path(__file__).parent / 'templates/project/docs/bugs/issue-template.md.j2').read_text()
+    template = (Path(__file__).parent / 'templates/project/docs/bugs/issue_template.md.j2').read_text()
     template = template.split('\n## 机器关联\n', 1)[0].strip()
     sections = re.findall(r'^## (.+)$', template, re.M)
     visible = re.sub(r'^(?P<fence>`{3,}|~{3,})[^\n]*\n.*?^(?P=fence)[ \t]*$', '[code]', prose, flags=re.M | re.S)
     fragments = re.split(r'^## (.+)$', visible, flags=re.M)
     if fragments[1::2] != sections:
-        raise ValueError('Case sections must follow docs/bugs/issue-template.md, in order: ' + '; '.join(sections))
+        raise ValueError('Case sections must follow docs/bugs/issue_template.md, in order: ' + '; '.join(sections))
     if any(not body.strip() for body in fragments[2::2]):
         raise ValueError('Empty case section: describe the evidence or explain the gap')
     labels = re.compile(r'^\*\*(.+?)\*\*：[ \t]*(\S[^\n]*)$', re.M)
     front = fragments[0]
     if (not re.match(r'^# \S', front) or len(re.findall(r'^# ', visible, re.M)) != 1
             or [k for k, _ in labels.findall(front)] != [k for k, _ in labels.findall(template.split('\n## ', 1)[0])]):
-        raise ValueError('Case title and front matter must follow docs/bugs/issue-template.md')
+        raise ValueError('Case title and front matter must follow docs/bugs/issue_template.md')
     cells = re.compile(r'^\|[ \t]*([^|\n]+?)[ \t]*\|[ \t]*([^|\s][^\n]*)\|[ \t]*$', re.M)
     expected = cells.findall(template.split('\n## ', 3)[2])
     actual = cells.findall(fragments[4])

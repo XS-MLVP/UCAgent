@@ -11,6 +11,6 @@ def get_plugin():
     return Plugin(name="relay-sink", version="1.0.0", description='Increment a validated integer payload and return the input digest.', root=root,
         checkers=(RelaySinkChecker,), workflows=(PluginWorkflow(
             name="consume", config_file=root / "workflows/consume.yaml",
-            guide_doc_paths=(root / "Guide_Doc",), purpose='Increment a validated integer payload and return the input digest.',
+            guide_doc_paths=(root / "guide_doc",), purpose='Increment a validated integer payload and return the input digest.',
             inputs={"inputs/payload.json": "Integer value and operation=increment"},
             outputs={"result_b/result.json": "Validated result"}),))

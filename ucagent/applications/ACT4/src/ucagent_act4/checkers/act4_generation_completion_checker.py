@@ -196,4 +196,4 @@ class ACT4GenerationCompletionChecker(ACT4EnvironmentChecker):
                           "source_limitations": prepared["limitations"]}
         except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError) as error:
             return False, {"error_code": "act4_generation_completion", "error": str(error)[:2500],
-                           "artifact": self.plan_file, "next_action": "Read Guide_Doc/ACT4_Checker_Guide/ACT4GenerationCompletionChecker.md, repair the named item and rerun Check. Missing plans, generators, interfaces and free tools are generation work; only concrete external inputs or commercial licenses justify a scoped limitation."}
+                           "artifact": self.plan_file, "next_action": "Read guide_doc/act4_checker_guide/act4_generation_completion_checker.md, repair the named item and rerun Check. Missing plans, generators, interfaces and free tools are generation work; only concrete external inputs or commercial licenses justify a scoped limitation."}

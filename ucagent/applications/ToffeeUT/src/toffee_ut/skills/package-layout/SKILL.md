@@ -27,7 +27,7 @@ metadata:
 | 单/多周期输入与重叠 | SyncSingleCycleDriver、SyncMultiCycleDriver、AsyncDriver 等 | 接受条件、阶段、撤销 |
 | 输出采样 | SamplingMonitor 的 lossless/latest、溢出诊断及事件时间 | 有效条件、解码、不可变快照 |
 | 装配与关联比较 | Agent、Scoreboard 的 FIFO/key/固定延迟关联 | 参考模型、比较规则与多接口语义 |
-| 功能覆盖 | `Guide_Doc/ut-coverage.md` 中的信号绑定、覆盖定义或事务采样 | 实际采样语义、bin 和目标 |
+| 功能覆盖 | `guide_doc/ut_coverage.md` 中的信号绑定、覆盖定义或事务采样 | 实际采样语义、bin 和目标 |
 | 原生覆盖收集 | toffee run；工作流内由 RunToffee 调用 | 实际构建、RTL 映射与报告口径 |
 | 事务类型、合法域、独立答案 | 工程合同与实现 | 不由框架猜测 |
 
@@ -61,7 +61,7 @@ metadata:
 已有 ucv4xs 工程还保留 ucv.json、suites.* 命名空间和配方。参数化实例用 workspace.json
 显式登记 testbench，父级组合场景归父 DUT，不复制子模块编码。ROOT 来自项目包，不猜移动后
 parents 深度。shared 不登记为 DUT，没有自己的 top/原生库；其实现不反向依赖具体 DUT 或
-工程 tools，shared/tests 可检查集成引用。更多路径规则见 `Guide_Doc/ut-project.md`。
+工程 tools，shared/tests 可检查集成引用。更多路径规则见 `guide_doc/ut_project.md`。
 
 ## 运行职责
 

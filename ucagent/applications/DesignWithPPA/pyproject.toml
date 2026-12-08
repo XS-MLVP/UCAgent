@@ -33,7 +33,7 @@ design_with_ppa = [
     "assets/*.json",
     "assets/*.txt",
     "workflows/*.yaml",
-    "Guide_Doc/*.md",
+    "guide_doc/*.md",
     "templates/**/*",
     "skills/**/*",
 ]

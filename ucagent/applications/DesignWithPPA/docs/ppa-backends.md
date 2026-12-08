@@ -40,7 +40,7 @@ design_with_ppa:
 RVT/TT NLDM 库，共 202 个单元，0.7 V、25°C。它是用于研究和相对 PPA 比较的
 预测性 7nm 标准单元模型；不包含完整物理 PDK，也不能提供制造或签核结果。
 来源、合并规则、内容哈希及 BSD-3-Clause 许可见
-[assets/SOURCE.md](../src/design_with_ppa/assets/SOURCE.md)。
+[assets/source.md](../src/design_with_ppa/assets/source.md)。
 
 选择 Nangate45 时同时设置 `pdk.name: nangate45` 和 `pdk.corner: typical`。
 每个预设只提供表中列出的捆绑 corner；其他 corner 必须显式提供 `files.liberty`。

@@ -49,7 +49,7 @@ stage:
       - "Read {DUT}/README.md"
       - "Write results to {OUT}/{DUT}_analysis.md"
     reference_files:
-      - "Guide_Doc/project_analysis_guide.md"
+      - "guide_doc/project_analysis_guide.md"
     output_files:
       - "{OUT}/{DUT}_analysis.md"
     checker:
@@ -101,7 +101,7 @@ Common template variables:
 | `{DUT}` | DUT subdirectory name |
 | `{OUT}` | Output directory under the workspace; ToffeeUT defaults to `ut_project` |
 | `{WORKSPACE}` | Absolute path of the current workspace |
-| `{GUIDE_DOC}` | Runtime `Guide_Doc` path in the workspace |
+| `{GUIDE_DOC}` | Runtime `guide_doc` path in the workspace |
 | `{DOC_GEN_LANG}` | Document language, from template configuration |
 
 `{OUT}` comes from `--output`, the workflow's `output` value, or the framework fallback `output`, in that order. Use `--output` to change the output path for a run.
@@ -198,7 +198,7 @@ Stages for feature coverage, test templates, test cases, and line mapping use `B
 - Use `Check` to finish the current batch and expose the next one; in single the Agent calls `Complete`, while multi completes authorized substages and submits for framework finalization, without creating a new Sub for each batch;
 - Failure diagnosis returns only a bounded missing range and the next step; do not dump the entire source or logs into the prompt.
 
-The functional line mapping stage has additional constraints: `file_list` is the authoritative input; do not treat `Guide_Doc` as a mapping target; every non-empty physical line must have FG/FC/CK or a justified `IGNORE`; an interval can have at most 100 lines. See `Guide_Doc/dut_line_func_map.md` and `functional_line_mapping_gap_analysis` in the default configuration.
+The functional line mapping stage has additional constraints: `file_list` is the authoritative input; do not treat `guide_doc` as a mapping target; every non-empty physical line must have FG/FC/CK or a justified `IGNORE`; an interval can have at most 100 lines. See `guide_doc/dut_line_func_map.md` and `functional_line_mapping_gap_analysis` in the default configuration.
 
 ## 7. Custom Workflows
 
@@ -210,7 +210,7 @@ ucagent <workspace> <DUT> \
   --override 'runtime_options.need_ref_model=True'
 ```
 
-When adding a new stage, provide the task, reference document, output, and Checker simultaneously; if the stage requires skills, ensure that the same goal can still be achieved using standard tools and Checker when skills are disabled. Stage-specific skills, Guide_Doc, templates, and scripts collectively form the runtime contract, and any change at any layer should be tested synchronously.
+When adding a new stage, provide the task, reference document, output, and Checker simultaneously; if the stage requires skills, ensure that the same goal can still be achieved using standard tools and Checker when skills are disabled. Stage-specific skills, guide_doc, templates, and scripts collectively form the runtime contract, and any change at any layer should be tested synchronously.
 
 ## 8. Runtime Snapshot
 

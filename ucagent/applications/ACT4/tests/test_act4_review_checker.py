@@ -1,6 +1,7 @@
 """Exercise automatic extension review, scoped repairs, and honest partial reports."""
 
 import json
+from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
 import re
@@ -83,7 +84,10 @@ class ReviewHarness:
         self.output = root / "reports/intermediate/H/review"
         self.output.mkdir(parents=True)
         self.data = {}
-        self.manager = SimpleNamespace(get_data=self.data.get, set_data=self.data.__setitem__, get_current_stage=lambda: None)
+        self.saved_stages = {}
+        self.stage = None
+        self.manager = SimpleNamespace(get_data=self.data.get, set_data=self.data.__setitem__,
+            get_current_stage=lambda: self.stage, progress_update=nullcontext, save_stage_info=self.save_stage_info)
         if accept_plan:
             self.write("isa-plan.yaml", {"schema_version": 1, "suite": "H", "target_context": "Synthetic review fixture only",
                 "reference_files": [], "reference_scope": {}, "requirements": [], "source_reviews": [],
@@ -117,11 +121,22 @@ class ReviewHarness:
         """Publish one agent-authored structured artifact."""
         (self.output / name).write_text(yaml.safe_dump(value))
 
-    def checker(self, phase: str) -> ACT4ReviewChecker:
+    def save_stage_info(self):
+        """Snapshot the active fixture stage so a fresh checker restores its batch."""
+        if self.stage is not None:
+            self.saved_stages[self.stage.name] = deepcopy(self.stage.meta_data)
+
+    def attach_review(self, checker):
+        """Attach restored stage metadata before the manager initializes the review batch."""
+        name = f"review_{checker.phase}"
+        self.stage = SimpleNamespace(name=name, title=lambda: name, checker=[checker], meta_data=deepcopy(self.saved_stages.get(name, {})),
+                                     reset_continue_fail_count_with_batch_pass=lambda: None)
+        return checker.set_workspace(str(self.root)).set_stage(self.stage).set_stage_manager(self.manager)
+
+    def checker(self, phase: str, **options) -> ACT4ReviewChecker:
         """Construct a normal stage checker with trusted controller state."""
-        checker = ACT4ReviewChecker(phase, "H", "reports/intermediate/H/review", result_dir="reports", act4_root=str(self.source.relative_to(self.root))).set_workspace(str(self.root))
-        checker.set_stage_manager(self.manager)
-        return checker
+        return self.attach_review(ACT4ReviewChecker(phase, "H", "reports/intermediate/H/review", result_dir="reports",
+                                                    act4_root=str(self.source.relative_to(self.root)), **options))
 
     def assess(self, document: dict, label: str = "before") -> dict:
         """Build source-quoted semantic judgments without certifying synthetic ISA assets."""
@@ -226,7 +241,7 @@ class ReviewHarness:
         """Collect deterministic evidence then fill the review using its actual findings."""
         assert self.checker("audit").do_check()[0]
         self.checker("audit").do_check(run_commands=True)
-        guide = get_plugin().root / "Guide_Doc/ACT4_Extension_Review_Guide.md"
+        guide = get_plugin().root / "guide_doc/act4_extension_review_guide.md"
         examples = re.findall(r"```yaml\n(.*?)```", guide.read_text(), re.DOTALL)
         review = yaml.safe_load(examples[1])
         review.pop("obligations", None)
@@ -438,7 +453,7 @@ def test_missing_elf_triggers_generation_and_build_before_execution(tmp_path: Pa
 def test_guide_prepared_scope_validates_against_current_contract(tmp_path: Path) -> None:
     """Validate the complete native preparation example without downloading its external tools."""
     harness = ReviewHarness(tmp_path)
-    examples = re.findall(r"```yaml\n(.*?)```", (get_plugin().root / "Guide_Doc/ACT4_Extension_Review_Guide.md").read_text(), re.DOTALL)
+    examples = re.findall(r"```yaml\n(.*?)```", (get_plugin().root / "guide_doc/act4_extension_review_guide.md").read_text(), re.DOTALL)
     scope = next(value for value in reversed([yaml.safe_load(example) for example in examples])
                  if isinstance(value, dict) and "jobs" in value)
     for name in {job["source"] for job in scope["jobs"]} | set(scope["assets"]["generators"]):
@@ -898,7 +913,7 @@ def test_failed_ci_can_be_reviewed_but_cannot_be_claimed_passed(tmp_path: Path, 
 def test_guide_complete_no_repair_examples(tmp_path: Path) -> None:
     """Run all complete runtime guide artifacts through the actual stage gates."""
     harness = ReviewHarness(tmp_path)
-    examples = re.findall(r"```yaml\n(.*?)```", (get_plugin().root / "Guide_Doc/ACT4_Extension_Review_Guide.md").read_text(), re.DOTALL)
+    examples = re.findall(r"```yaml\n(.*?)```", (get_plugin().root / "guide_doc/act4_extension_review_guide.md").read_text(), re.DOTALL)
     harness.write("scope.yaml", yaml.safe_load(examples[0]))
     assert harness.checker("audit").do_check()[0]
     harness.checker("audit").do_check(run_commands=True)
@@ -940,7 +955,7 @@ def test_real_complete_advances_automatically_and_resumes_repairs(tmp_path: Path
                 gate["args"].update(act4_root="riscv-arch-test", result_dir="{OUT}")
     configuration = tmp_path / "review-stage-fixture.yaml"
     configuration.write_text(yaml.safe_dump({"stage": selected, "template": "", "write_dirs": ["reports"],
-        "un_write_dirs": ["Guide_Doc"], "template_overwrite": {"PROJECT": "act4_priv_suite_generate", "ACT4_RESOURCE_ROOT": "",
+        "un_write_dirs": ["guide_doc"], "template_overwrite": {"PROJECT": "act4_priv_suite_generate", "ACT4_RESOURCE_ROOT": "",
         "ACT4_ACT_ROOT": "riscv-arch-test", "ACT4_MANUAL_ROOT": "riscv-isa-manual", "ACT4_ACT_REF": "act4", "ACT4_MANUAL_REF": "HEAD", "ACT4_TARGET_CONTEXT": "Synthetic review fixture only"},
         "guide_doc": definition["guide_doc"]}, allow_unicode=True))
     options = dict(workspace=str(tmp_path), dut_name="H", output="reports",

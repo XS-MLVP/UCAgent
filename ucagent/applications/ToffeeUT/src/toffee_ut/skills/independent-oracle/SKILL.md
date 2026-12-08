@@ -14,7 +14,7 @@ metadata:
 ## 何时使用、准备什么
 
 实现 expected、修模型或复核模型与 RTL 全绿时使用。输入为行为要求、规范/合同版本、固定
-配置，以及接口与架构对象的映射；依据状态沿用 `Guide_Doc/ut-contracts.md`。
+配置，以及接口与架构对象的映射；依据状态沿用 `guide_doc/ut_contracts.md`。
 
 confirmed 来源必须是启动时已提供且未变化的独立输入文件；先用 UTProject inspect
 盘点。URL 或本轮自写说明不能提升依据状态；缺资料时保留 inferred/open 并请求用户提供。

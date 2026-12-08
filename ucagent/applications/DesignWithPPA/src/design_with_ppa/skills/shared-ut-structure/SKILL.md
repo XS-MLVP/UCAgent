@@ -41,4 +41,4 @@ RunSkillScript(commands=[["ext/design-with-ppa/shared-ut-structure", "scaffold.p
 
 The script creates one stable file per FG and one unique function per CK. Each function receives `env`, calls `env.fc_cover[...].mark_function(...)`, and ends with `assert False, "Not implemented"`. It does not add stimulus, API calls, or passing assertions. Repeating the same request is idempotent.
 
-When Skill support is disabled or this directory is absent, follow the current stage task and `Guide_Doc/design_ut_contract.md` manually. The artifacts and `Check`/`Complete` gates are identical.
+When Skill support is disabled or this directory is absent, follow the current stage task and `guide_doc/design_ut_contract.md` manually. The artifacts and `Check`/`Complete` gates are identical.

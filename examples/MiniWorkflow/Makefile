@@ -44,7 +44,7 @@ run: clean init
 	@cp -r $(PROJECT) output/
 	PYTHONPATH="$(CURDIR):$${PYTHONPATH:-}" $(CMD) ./output/ $(PROJECT) \
 		--config ./mini.yaml \
-		--guid-doc-path ./Guide_Doc/ \
+		--guide-doc-path ./guide_doc/ \
 		-s -hm --tui $(ARGS)
 
 test:

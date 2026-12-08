@@ -126,7 +126,7 @@ TC与CK状态按以下规则解释：
 
 #### 5.1 记录动态 Bug
 
-Skill启用且公共`dynamic-bug-recording`可用时，尽可能不直接编辑`{OUT}/{DUT}_bug_analysis.md`。参照`Guide_Doc/dut_bug_analysis.md section 5.1`确认字段语义，并优先通过`RunSkillScript`按以下顺序完成记录：对每个新BG路径的第一份精确FG/FC/CK/BG/TC关联调用`-MODE bug`一次，再对每个不同ROOT调用`-MODE root`一次；已有CK/BG仅新增兄弟TC时直接调用WaveInfo/Apply。BG机器锚点、ROOT容器、关闭标记或双向关系异常时调用一次`-MODE repair`重建全部生成式锚点和关系，不得按Checker逐条编辑缺失锚点；执行返回的`next_action`后若相同文档格式阻塞仍存在，才按`error/details`或返回的`manual_edit_fallback`最小编辑，并立即重跑`-MODE repair`和Check。公共Skill不调用`SetSkillUsage`。下方所有值必须替换为当前报告、功能检查文档、测试docstring和真实分析结论；不能传Markdown标题、机器标签、ROOT引用或代码围栏作为字段正文：
+Skill启用且公共`dynamic-bug-recording`可用时，尽可能不直接编辑`{OUT}/{DUT}_bug_analysis.md`。参照`guide_doc/dut_bug_analysis.md section 5.1`确认字段语义，并优先通过`RunSkillScript`按以下顺序完成记录：对每个新BG路径的第一份精确FG/FC/CK/BG/TC关联调用`-MODE bug`一次，再对每个不同ROOT调用`-MODE root`一次；已有CK/BG仅新增兄弟TC时直接调用WaveInfo/Apply。BG机器锚点、ROOT容器、关闭标记或双向关系异常时调用一次`-MODE repair`重建全部生成式锚点和关系，不得按Checker逐条编辑缺失锚点；执行返回的`next_action`后若相同文档格式阻塞仍存在，才按`error/details`或返回的`manual_edit_fallback`最小编辑，并立即重跑`-MODE repair`和Check。公共Skill不调用`SetSkillUsage`。下方所有值必须替换为当前报告、功能检查文档、测试docstring和真实分析结论；不能传Markdown标题、机器标签、ROOT引用或代码围栏作为字段正文：
 ```text
 ["ext/unittest/dynamic-bug-recording", "record_dynamic_bug.py", "-MODE bug -BG 'BG-CIN-OVERFLOW-98' -TC 'TC-{OUT}/tests/test_{DUT}_carry.py::test_carry' -BD '进位结果丢失' -CHECKPOINT 'FG-ARITHMETIC/FC-ADD/CK-CARRY' -ROOT-TAG 'ROOT-ADDER-CARRY-WIDTH' -ROOT-TITLE '加法进位位宽不足' -OVERVIEW '规格要求完整保留加法进位，实际结果在输出前被截断。' -SYMPTOMS '最大操作数组合稳定返回缺少最高进位位的错误结果。' -TRIGGER '两个操作数之和超出结果低位宽度时稳定触发。'"]
 ```
@@ -136,7 +136,7 @@ Skill启用且公共`dynamic-bug-recording`可用时，尽可能不直接编辑`
 ["ext/unittest/dynamic-bug-recording", "record_dynamic_bug.py", "-MODE root -ROOT-TAG 'ROOT-ADDER-CARRY-WIDTH' -ROOT-TITLE '加法进位位宽不足' -ANALYSIS '中间结果在输出前按低位宽度截断，最高进位位因此丢失。' -SOURCE-LOCATION 'rtl/adder.sv:24-28' -FIRST-ERROR-LINE 25 -FIRST-ERROR-NOTE '首次丢失最高进位位。' -PROPAGATION-LINE 26 -PROPAGATION-NOTE '截断值进入结果赋值路径。' -OBSERVABLE-LINE 27 -OBSERVABLE-NOTE '错误结果到达测试断言。' -CAUSAL-CHAIN '合法输入被接受后，位宽不足先截断进位，截断值再传到结果输出。' -FIX '扩大中间结果与输出路径宽度并保留进位位。' -RETEST '重跑关联CK和边界用例并复核签名波形。'"]
 ```
 
-没有可访问源码时，改用互斥的`-SOURCE-UNAVAILABLE`，不要传任何源码行参数。重复调用或跨stage追加、修订时重调对应MODE即可；脚本会幂等更新，不会删除历史TC/BG/ROOT。Skill禁用、未复制或脚本不可用时，才按`Guide_Doc/dut_bug_analysis.md section 5.1`使用文本工具完成相同结构。
+没有可访问源码时，改用互斥的`-SOURCE-UNAVAILABLE`，不要传任何源码行参数。重复调用或跨stage追加、修订时重调对应MODE即可；脚本会幂等更新，不会删除历史TC/BG/ROOT。Skill禁用、未复制或脚本不可用时，才按`guide_doc/dut_bug_analysis.md section 5.1`使用文本工具完成相同结构。
 
 #### 5.2 LLM 填写分析
 
@@ -166,7 +166,7 @@ Skill启用时脚本优先生成并维护结构和字段，LLM只提供经过核
 - 允许一次性列举多条命令,但每条命令必须独立完整,且必须符合格式要求,例如记录Fail但合理的测试用例时,若有10个Fail但合理的测试用例待记录
 - 其他参数值替换为每个测试用例记录内容,只允许使用定义的参数,禁止额外参数,且参数值必须符合上述格式要求,每个参数必须使用单括号括起来
 - 使用`RunSkillScript`工具时,若有10条命令要执行,前5条命令行执行正常,成功记录,但第6条命令执行失败时,根据反馈信息修改第6条命令以及后续命令中存在的相同问题,并且使用`RunSkillScript`工具重新执行第6条命令以及后续命令,已经成功的命令不需要重新执行,只需要执行未完成的命令,直至所有命令执行完毕
-- 共享技能`ext/unittest/dynamic-bug-recording`可用时，优先用`record_dynamic_bug.py`的`-MODE bug`和`-MODE root`完成每个新CK-scoped BG路径及ROOT字段；BG机器锚点或关系异常由一次`-MODE repair`全量重建，禁止逐个手工补锚点。执行一次Skill恢复后相同文档格式阻塞仍存在时，才按诊断范围最小编辑并立即重跑`-MODE repair`和Check。共享技能未复制、Skill整体禁用或脚本不可用时，使用文本编辑工具按Guide_Doc/dut_bug_analysis.md中的第 5.1 节完整标准案例建立相同中文路径。同一CK/BG内的后续兄弟TC、引用和中央记录由`ApplyWaveInfoEvidence`维护；同名BG跨CK时传`checkpoint_path`选择精确路径。随后完成共享`alignment_evidence`和逐Bug语义字段。不得跳过任何字段。
+- 共享技能`ext/unittest/dynamic-bug-recording`可用时，优先用`record_dynamic_bug.py`的`-MODE bug`和`-MODE root`完成每个新CK-scoped BG路径及ROOT字段；BG机器锚点或关系异常由一次`-MODE repair`全量重建，禁止逐个手工补锚点。执行一次Skill恢复后相同文档格式阻塞仍存在时，才按诊断范围最小编辑并立即重跑`-MODE repair`和Check。共享技能未复制、Skill整体禁用或脚本不可用时，使用文本编辑工具按guide_doc/dut_bug_analysis.md中的第 5.1 节完整标准案例建立相同中文路径。同一CK/BG内的后续兄弟TC、引用和中央记录由`ApplyWaveInfoEvidence`维护；同名BG跨CK时传`checkpoint_path`选择精确路径。随后完成共享`alignment_evidence`和逐Bug语义字段。不得跳过任何字段。
 
 
 ### 约束条件示例

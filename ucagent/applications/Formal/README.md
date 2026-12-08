@@ -1,6 +1,6 @@
 # Formal
 
-`Formal` 是面向 UCAgent 的可安装插件，提供基于 SystemVerilog Assertions 的形式化验证工作流：验证规划与功能规格（FG/FC/CK）、SVA 属性实现、验证环境渲染与调试、覆盖率分析、反例测试、Bug 报告与验证总结。工作流资产（`workflows/formal.yaml`、`templates/formal_test`、`skills/`、`Guide_Doc/`）随包分发，技能以 `ext/formal/<skill>` 进入工作区。
+`Formal` 是面向 UCAgent 的可安装插件，提供基于 SystemVerilog Assertions 的形式化验证工作流：验证规划与功能规格（FG/FC/CK）、SVA 属性实现、验证环境渲染与调试、覆盖率分析、反例测试、Bug 报告与验证总结。工作流资产（`workflows/formal.yaml`、`templates/formal_test`、`skills/`、`guide_doc/`）随包分发，技能以 `ext/formal/<skill>` 进入工作区。
 
 Python 发行包名为 `ucagent-formal`，插件 ID 为 `formal`，要求 Python 3.11 及以上。
 

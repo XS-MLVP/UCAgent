@@ -21,7 +21,7 @@
 
 ## 母工作流修改入口
 
-二次开发通常从四类入口开始。流程行为修改 `config.yaml`、`inc.yaml`、`eval_*.yaml` 及其 `Guide_Doc/`；产物生成能力修改 `tools/workflow_builder/` 和四个 generator；评估、审批、部署或 UI 修改 `tools/workflow_evaluation_control/`；运行和环境入口修改根 Makefile 与 setup。确定入口后再阅读对应源码分析，不要先编辑某个历史 `workspace_x/workflow/`。
+二次开发通常从四类入口开始。流程行为修改 `config.yaml`、`inc.yaml`、`eval_*.yaml` 及其 `guide_doc/`；产物生成能力修改 `tools/workflow_builder/` 和四个 generator；评估、审批、部署或 UI 修改 `tools/workflow_evaluation_control/`；运行和环境入口修改根 Makefile 与 setup。确定入口后再阅读对应源码分析，不要先编辑某个历史 `workspace_x/workflow/`。
 
 ## 主要源码区域
 
@@ -33,7 +33,7 @@
 | `tools/workflow_config_generator/` | 生成主配置和增量配置，注入阶段契约 |
 | `tools/workflow_guidedoc_generator/` | 生成并注册 GuideDoc |
 | `tools/workflow_evaluation_control/` | 结构化报告、审批、增量 run、部署历史和控制台 |
-| `Guide_Doc/` | 母工作流各阶段执行规则、FAQ 和评估规则 |
+| `guide_doc/` | 母工作流各阶段执行规则、FAQ 和评估规则 |
 | `regression/` | 不依赖模型的协议、边界和回归测试 |
 
 ## 开发边界
@@ -65,7 +65,7 @@
 | 生成业务 Tool | 构建阶段内部调用 | `workflow_tool_generator.core.generate_tools_from_specs` | `workflow/tools/`、工具注册 |
 | 生成业务 Checker | 构建阶段内部调用 | `workflow_checker_generator.core.generate_checkers_from_specs` | Checker、fixture、stage 注册 |
 | 生成配置 | 构建阶段内部调用 | `workflow_config_generator.core.generate_config` | `workflow/config.yaml`、`config/inc.yaml` |
-| 生成 GuideDoc | 构建阶段内部调用 | `workflow_guidedoc_generator.core.generate_guidedocs` | `workflow/Guide_Doc/`、注册 |
+| 生成 GuideDoc | 构建阶段内部调用 | `workflow_guidedoc_generator.core.generate_guidedocs` | `workflow/guide_doc/`、注册 |
 | 写评估报告 | `run_eval_*` | `StructuredJsonStore`、`json_store.mutate_document` | `eval/*.json` |
 | 增量部署 | `run_inc` | `incremental.deploy_incremental_changes` | `workflow/`、`tmp/change_history/` |
 | 控制台 | `eval-ui` | `review_server.serve` | 通过 API 更新审批、建议和结构化设计 |

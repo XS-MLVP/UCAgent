@@ -10,7 +10,7 @@ The normal-mode example uses `output/toffee_Adder/` as its workspace:
 ```text
 output/toffee_Adder/
 ├── Adder/                   # RTL and independent requirements
-├── Guide_Doc/               # Runtime guidance
+├── guide_doc/               # Runtime guidance
 ├── ut_project/
 │   ├── docs/                # Specifications, issues, and delivery reports
 │   ├── dut/Adder/           # Compiled native DUT package
@@ -21,7 +21,7 @@ output/toffee_Adder/
 
 ## Key Artifacts
 
-- `Guide_Doc/`: Runtime reference documents and format examples. It guides the Agent in writing artifacts; it is not a test result and should not be used as verification evidence.
+- `guide_doc/`: Runtime reference documents and format examples. It guides the Agent in writing artifacts; it is not a test result and should not be used as verification evidence.
 - `ut_project/docs/spec/`: Design evidence, verification scope, scenarios, and checkpoints.
 - `ut_project/results/`: Build logs, actual test runs, and signed receipts. Each run's `cases.json` records per-case outcomes. Use the receipt to identify the coverage and waveforms that were collected.
 - `ut_project/docs/README.md` and `ut_project/docs/delivery-summary.json`: The overview and machine-readable summary generated at delivery.

@@ -112,7 +112,7 @@ def finish_run(workspace, project, dut, run, order, seed, cases, *, full=False, 
             state["latest"] = entry
         if full and error is None:
             if state["full"] is None or order > state["full"]["order"]:
-                state["previous_full"] = previous_full if coverage_baseline is not None else None
+                state["previous_full"] = previous_full
                 state["full"] = entry
                 for key in ("delta", "case_attempts"):
                     state[key] = {node: row for node, row in state[key].items()

@@ -39,4 +39,4 @@ ucagent /abs/reviews/bug-001 MyDUT --plugin /abs/UCAgent/ucagent/applications/To
   --workflow toffee-ut:bug_review --output review
 ```
 
-仅复现时使用 `--review-mode reproduce`（默认）；多个 CASE 可重复 `--report`。正式 open 报告也可作为输入。`prepare-review` 从原工程核对签名运行并准备执行副本；单独收到的 report.md 与波形可供设计阅读，但不含可执行 DUT 和测试环境。复核在副本里执行，原 UT 运行仍是原判定。补丁以逐例定向复验结果交接，不自动提交到设计分支。报告与工具字段见[复核指南](../../../src/toffee_ut/Guide_Doc/ut-bug-review.md)。
+仅复现时使用 `--review-mode reproduce`（默认）；多个 CASE 可重复 `--report`。正式 open 报告也可作为输入。`prepare-review` 从原工程核对签名运行并准备执行副本；单独收到的 report.md 与波形可供设计阅读，但不含可执行 DUT 和测试环境。复核在副本里执行，原 UT 运行仍是原判定。补丁以逐例定向复验结果交接，不自动提交到设计分支。报告与工具字段见[复核指南](../../../src/toffee_ut/guide_doc/ut_bug_review.md)。

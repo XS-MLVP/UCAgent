@@ -76,8 +76,8 @@ def test_two_real_plugins_from_application_entry(tmp_path, monkeypatch, backend,
         sink = Path(runs[1]["workspace"])
         result = json.loads((sink / "result_b/result.json").read_text())
         assert result == {"value": 8, "source_sha256": hashlib.sha256((sink / "inputs/payload.json").read_bytes()).hexdigest()}
-        assert (sink / "Guide_Doc/sink.md").is_file()
-        assert not (sink / "Guide_Doc/source.md").exists()
+        assert (sink / "guide_doc/sink.md").is_file()
+        assert not (sink / "guide_doc/source.md").exists()
         assert not (sink / "result_a").exists()
         runtime = json.loads((sink / ".ucagent/runtime_config.json").read_text())
         assert runtime["OUT"] == "result_b"

@@ -9,8 +9,8 @@ description: 指导解释覆盖率报告并优化未覆盖死角的技能
 
 本阶段的主要写入口是 `.formal_records.yaml.spec` 与对应的 `sva_body` 字段。
 
-> **COI 概念、fanin.rep 格式、信号映射表参见 `Guide_Doc/coi_coverage.md`**
-> **SVA 编码规范参见 `Guide_Doc/sva_property.md`**
+> **COI 概念、fanin.rep 格式、信号映射表参见 `guide_doc/coi_coverage.md`**
+> **SVA 编码规范参见 `guide_doc/sva_property.md`**
 
 执行说明：
 - 在本工作流中，请优先通过 `RunSkillScript` 调用技能脚本
@@ -26,7 +26,7 @@ Formal 工具的执行时间可能很长，尤其在多时钟域和大状态空�
 
 ### 2. 分析每个未覆盖信号
 
-对照 `Guide_Doc/coi_coverage.md` 中的信号→断言映射表，判断每个未覆盖信号：
+对照 `guide_doc/coi_coverage.md` 中的信号→断言映射表，判断每个未覆盖信号：
 - 是有效业务逻辑 → 需要补断言
 - 是不可达死逻辑 → 标记 UNREACHABLE
 
@@ -60,4 +60,4 @@ python3 .ucagent/skills/ext/formal/sva-opt/scripts/run_formal_verification.py -t
 
 1. 每个未覆盖信号至少需要一个 assert，仅 cover 引用不够
 2. 补断言时必须先更新 `.formal_records.yaml`，不要直接编辑 checker.sv
-3. UNREACHABLE 必须满足严格条件才能标记（参见 `Guide_Doc/coi_coverage.md`）
+3. UNREACHABLE 必须满足严格条件才能标记（参见 `guide_doc/coi_coverage.md`）

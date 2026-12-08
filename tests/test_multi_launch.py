@@ -197,13 +197,16 @@ def get_plugin():
     return workspace, plugin, config
 
 
-@pytest.mark.parametrize("direct,max_subagents", [(False, 2), (True, 2), (True, 0)])
-def test_real_cli_global_super_sub_completion(process_fixture, direct, max_subagents):
+@pytest.mark.parametrize("direct,max_subagents,logged", [(False, 2, False), (True, 2, False), (True, 0, False), (True, 2, True)])
+def test_real_cli_global_super_sub_completion(process_fixture, direct, max_subagents, logged):
     """Use real processes, MCP, delegation, Checker receipts and final Global delivery."""
     workspace, plugin, config = process_fixture
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
         "--plugin", str(plugin), "--config", str(config), "--override", 'global_agent.allowed_workflows=["multi-evidence:verify"]', "--exit-on-completion", "--no-embed-tools", "--no-history"]
     command += ["--workflow", "multi-evidence:verify"] if direct else ["--loop-msg", "Verify DUT using the evidence workflow"]
+    if logged:
+        command += ["--log-file", str(workspace / "logs/system.log"),
+                    "--msg-file", str(workspace / "messages/chat.log")]
     if max_subagents == 0:
         command.extend(["--max-subagents", "0", "--override", "backend.fixture_multi.args.extra_args=--solo-fixture"])
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
@@ -221,6 +224,17 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_subag
     assert (accepted / "out/result.txt").read_text() == "evidence"
     inbox = json.loads(session.with_name("inbox.json").read_text())
     assert inbox and all(item["state"] == "delivered" for item in inbox)
+    assert not list(workspace.rglob("events.jsonl*"))
+    assert not list(workspace.rglob("stdout.log")) and not list(workspace.rglob("stderr.log"))
+    if logged:
+        files = run["output_logs"]
+        assert Path(files["system"]).is_file() and Path(files["messages"]).is_file()
+        assert "client" not in Path(files["messages"]).name
+        assert len(list(Path(files["messages"]).parent.glob("sub/*/attempt-*/chat.log"))) >= 1
+        assert (workspace / "logs/system.log").is_file()
+        assert (workspace / "messages/chat.log").is_file()
+    else:
+        assert run["output_logs"] == {}
 
 
 def test_global_without_positionals_separates_project_and_session(tmp_path, monkeypatch):
@@ -374,7 +388,8 @@ def test_real_reopen_default_reuses_accepted_task(process_fixture):
     assert reopened["task-000001"]["evidence_status"] == "accepted"
 
 
-def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(process_fixture):
+@pytest.mark.parametrize("repair_before_restart", [False, True])
+def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(process_fixture, repair_before_restart):
     """Stop and reopen Global/Super, then finish only the remaining stage in the same workspace."""
     import time
     workspace, plugin, config = process_fixture
@@ -399,10 +414,25 @@ def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(pr
         "--workflow", "multi-evidence:verify", "--plugin", str(plugin), "--config", str(config), "--exit-on-completion"]
     previous, timestamp, accepted_file = None, None, None
     for invocation in range(2):
+        if invocation == 1 and repair_before_restart:
+            (accepted_file.parent.parent / "operator-ready.txt").write_text("provided")
         log = workspace.parent / f"restart-{invocation}.log"
         with log.open("w") as output:
             process = subprocess.Popen(command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
             try:
+                if invocation == 1 and repair_before_restart:
+                    # Starting the original task now follows relaunch through recovery itself.
+                    assert process.wait(timeout=60) == 0, log.read_text()[-10000:]
+                    tasks = json.loads((workspace / ".ucagent/master_db/tasks.json").read_text())["tasks"]
+                    assert len(tasks) == 1
+                    resumed = tasks[previous["task_id"]]
+                    assert resumed["evidence_status"] == "accepted"
+                    assert resumed["workspace_id"] == previous["workspace_id"]
+                    assert resumed["workspace_dir"] == previous["workspace_dir"]
+                    assert resumed["client_id"] != previous["client_id"]
+                    assert accepted_file.stat().st_mtime_ns == timestamp
+                    assert (accepted_file.parent / "final.txt").read_text() == "evidence"
+                    continue
                 deadline = time.monotonic() + 60
                 while True:
                     assert process.poll() is None, log.read_text()[-10000:]

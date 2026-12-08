@@ -7,7 +7,7 @@ import pytest
 
 from toffee_ut.audit import audit_project, delivery_data, read_spec, summarize
 from toffee_ut.build import build_dut
-from toffee_ut.checkers import ToffeeUTBatchChecker, ToffeeUTChecker
+from toffee_ut.checkers import ToffeeUTChecker
 from toffee_ut.paths import digest, source_identity, write_json
 from toffee_ut.project import inspect_inputs
 from toffee_ut.tools import UTProject
@@ -30,8 +30,11 @@ def synthetic_report_evidence(project, contract_writer, monkeypatch):
         "kind": "static_review", "dut": "Block", "candidates": [],
         "sources": [{"path": "inputs/Block.sv",
                       "review": "Inventory-only synthetic fixture; no hardware analysis performed"}]})
-    passed, feedback = ToffeeUTBatchChecker("static", dut="Block").set_workspace(str(project)).do_check()
-    assert passed, feedback
+    from toffee_ut.layout import project_layout
+    from toffee_ut.source_review import source_review
+
+    review = source_review(project, project_layout(project, "Block", "ut_project"), "Block", "static", record=True)
+    assert set(review["completed"]) == set(review["paths"]), review
     source = root / "dut/Block/__init__.py"
     source.parent.mkdir(parents=True)
     source.write_text('"""Text identity fixture, never imported as a DUT."""\n')

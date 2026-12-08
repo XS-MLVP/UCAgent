@@ -3,7 +3,7 @@
 title: "Stage Operation Guide"
 document_type: guide_doc
 operation_contract: true
-output: "Guide_Doc/<stage_or_scope>_guide.md"
+output: "guide_doc/<stage_or_scope>_guide.md"
 sections:
   - id: purpose
     heading: "目的"

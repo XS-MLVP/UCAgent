@@ -20,8 +20,8 @@ stage:
     desc: "审查工具存在性、注册规范、可执行性和需求覆盖"
     task:
       - |
-        完整读取 Guide_Doc/evaluation_execution.md，并通过 StructuredJsonStore 读取 res/common.json、res/tools.json 和现有报告历史；禁止读取 evaluation_contract.md 或 eval_tools.md 的全文，它们由静态 Checker 维护规则目录。首先调用 StaticEvaluationAudit 保存紧凑索引，再从 workflow_spec、配置和审计结果建立工具队列。每次只读取一个工具的实现、对应 spec、注册位置、直接测试和一个真实输入输出例子，取得证据与反证后立即写入当前 report，再处理下一个工具；不得在第一次 report 更新前读取全部工具。执行 TOOLS-INVENTORY、TOOLS-REGISTRATION、TOOLS-CONTRACT、TOOLS-POSITIVE、TOOLS-NEGATIVE、TOOLS-OUTPUT、TOOLS-FAILURE、TOOLS-SAFETY、TOOLS-SEMANTICS、TOOLS-CHALLENGE 十项检查，每项必须生成同名 check。白名单测试验证参数、错误传播、重复运行、路径边界、真实产物与用户需求；finding 只在重新读取其精确源码一次反证后提交。报告使用 contract_version=2 的结构化 evidence；存在 critical/high 或必检项失败时 status 必须为 failed。
-    reference_files: ["Guide_Doc/evaluation_execution.md", "eval/tools_report.json", "res/common.json", "res/tools.json"]
+        完整读取 guide_doc/evaluation_execution.md，并通过 StructuredJsonStore 读取 res/common.json、res/tools.json 和现有报告历史；禁止读取 evaluation_contract.md 或 eval_tools.md 的全文，它们由静态 Checker 维护规则目录。首先调用 StaticEvaluationAudit 保存紧凑索引，再从 workflow_spec、配置和审计结果建立工具队列。每次只读取一个工具的实现、对应 spec、注册位置、直接测试和一个真实输入输出例子，取得证据与反证后立即写入当前 report，再处理下一个工具；不得在第一次 report 更新前读取全部工具。执行 TOOLS-INVENTORY、TOOLS-REGISTRATION、TOOLS-CONTRACT、TOOLS-POSITIVE、TOOLS-NEGATIVE、TOOLS-OUTPUT、TOOLS-FAILURE、TOOLS-SAFETY、TOOLS-SEMANTICS、TOOLS-CHALLENGE 十项检查，每项必须生成同名 check。白名单测试验证参数、错误传播、重复运行、路径边界、真实产物与用户需求；finding 只在重新读取其精确源码一次反证后提交。报告使用 contract_version=2 的结构化 evidence；存在 critical/high 或必检项失败时 status 必须为 failed。
+    reference_files: ["guide_doc/evaluation_execution.md", "eval/tools_report.json", "res/common.json", "res/tools.json"]
     output_files: ["eval/tools_report.json"]
     checker:
       - name: tools_report_complete
@@ -29,4 +29,4 @@ stage:
         args: {report_path: "eval/tools_report.json", expected_report_type: "tools"}
       - name: tools_guide_complete
         clss: "examples.workflow_builder.tools.workflow_evaluation_control.uc_checkers.EvaluationGuideCoverageChecker"
-        args: {guide_path: "Guide_Doc/eval_tools.md", required_markers: ["TOOLS-INVENTORY", "TOOLS-CHALLENGE"], min_effective_lines: 300}
+        args: {guide_path: "guide_doc/eval_tools.md", required_markers: ["TOOLS-INVENTORY", "TOOLS-CHALLENGE"], min_effective_lines: 300}

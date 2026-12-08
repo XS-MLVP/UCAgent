@@ -17,7 +17,7 @@ loop_settings:
   retry_delay_start: 2
 
 guide_docs:
-  - Guide_Doc/overview.md
+  - guide_doc/overview.md
 
 write_dirs:
   - "{OUT}/{DUT}"

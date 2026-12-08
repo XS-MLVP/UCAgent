@@ -11,7 +11,7 @@ Markdown 排版契约：本技能生成、维护或展示的任何 Markdown 中�
 
 本阶段的唯一事实来源是 `.formal_records.yaml.spec`。
 
-> **功能点标签规范、Style 标注规则与高级模式示例参见 `Guide_Doc/functions_and_checks.md`**
+> **功能点标签规范、Style 标注规则与高级模式示例参见 `guide_doc/functions_and_checks.md`**
 
 ## 步骤
 
@@ -21,7 +21,7 @@ Markdown 排版契约：本技能生成、维护或展示的任何 Markdown 中�
 
 ### 2. 规划三级标签结构
 
-按照 `Guide_Doc/functions_and_checks.md` 中的规范，使用 `FG-XXX` (功能组)、`FC-XXX` (功能点)、`CK-XXX` (检测点) 组织层级。
+按照 `guide_doc/functions_and_checks.md` 中的规范，使用 `FG-XXX` (功能组)、`FC-XXX` (功能点)、`CK-XXX` (检测点) 组织层级。
 
 ### 3. 通过脚本写入 YAML
 

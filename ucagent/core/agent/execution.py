@@ -31,7 +31,7 @@ class VerifyAgent:
         tmp_overwrite: bool = False,
         template_dir: Optional[str] = None,
         template_cfg: Optional[Dict[str, Any]] = None,
-        guid_doc_path: List[str] = [],
+        guide_doc_path: List[str] = [],
         stream_output: bool = False,
         seed: Optional[int] = None,
         sys_tips: str = "",
@@ -160,9 +160,11 @@ class VerifyAgent:
         if self.message_echo_handler is not None:
             # Frontends may forward through message(), which also logs. The
             # outer Agent owns this record; context-local deferral isolates workers.
+            from ucagent.util.output import defer_file_log
             token = MESSAGE_LOG_DEFERRED.set(True)
             try:
-                self.message_echo_handler(msg, end)
+                with defer_file_log():
+                    self.message_echo_handler(msg, end)
             finally:
                 MESSAGE_LOG_DEFERRED.reset(token)
                 msg_msg(msg, end=end)

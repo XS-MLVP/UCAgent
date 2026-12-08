@@ -14,6 +14,6 @@ mode: improve、source: local 和原输出目录。
 5. 根目录 final.md 汇总结果、九类 checklist、来源策略及所需协助，changes.patch 相对导入基线生成。
 
 命令及示例见 [运行配置](run-configuration.md)。scope/review/final 格式在运行时
-Guide_Doc/ACT4_Extension_Review_Guide.md，由 agent 填写，无需用户预先准备。
+guide_doc/act4_extension_review_guide.md，由 agent 填写，无需用户预先准备。
 商业工具可选，未运行不能标为通过；缺免费工具或实现通常是待补全工作。
 审查可保留 deferred/not_fixed 和部分成果，但整轮成功仍要求适用的必需生成与验证通过。

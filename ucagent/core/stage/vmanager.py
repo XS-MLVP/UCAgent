@@ -7,6 +7,8 @@ import os
 import time
 import traceback
 import random
+import threading
+from contextlib import contextmanager
 from collections import OrderedDict
 from typing import Optional, Callable, Dict, Any, Union, Literal
 
@@ -520,7 +522,10 @@ class StageManager(object):
                            and getattr(agent, "multi_agent_settings", None) is None else None)
         self.completion_callback = None
         self.tool_read_text = tool_read_text
-        self.ucagent_info = ucagent_info
+        self.ucagent_info = copy.deepcopy(ucagent_info)
+        self._progress_lock = threading.RLock()
+        self._progress_updates = 0
+        self._progress_dirty = False
         self.data = self.ucagent_info.get("stage_data", {})
         self.force_stage_index = force_stage_index
         self.force_stage_index_explicit = force_stage_index_explicit
@@ -605,6 +610,13 @@ class StageManager(object):
         return True
 
     def init_stage(self):
+        """Restore stage progress and initialize the current stage for direct execution."""
+        with self.progress_update():
+            self.load_stages()
+            self.init_current_stage()
+
+    def load_stages(self):
+        """Restore declarations and progress before running any stage-entry or checker actions."""
         from ucagent.core.stage.vstage import VerifyStage
         self.root_stage = get_root_stage(
             self.cfg,
@@ -613,6 +625,13 @@ class StageManager(object):
             self.checker_registry,
         )
         self.stages = self.root_stage.get_substages()
+        # Validate recovery identity before an explicit rewind clears saved stage progress.
+        if "multi_agent" in self.ucagent_info:
+            saved_stages = self.ucagent_info["stages_info"]
+            if (len(saved_stages) != len(self.stages) or any(
+                    saved_stages[str(index)]["name"] != stage.name
+                    for index, stage in enumerate(self.stages))):
+                raise ValueError("Saved workflow stages changed; review progress before continuing")
         if self.reference_files:
             for si, flist in self.reference_files.items():
                 if 0 <= si < len(self.stages):
@@ -657,8 +676,6 @@ class StageManager(object):
         self._go_skip_stage()
         for s in self.stages:
             s.set_stage_manager(self)
-        if self.stage_index < len(self.stages):
-            self.stages[self.stage_index].on_init()
         self.last_check_info = {}
         if self.stage_skip_list:
             for si in self.stage_skip_list:
@@ -684,9 +701,16 @@ class StageManager(object):
                                       ToolStageDiff().set_function(self.tool_stage_diff),
                                       ToolStageCommit().set_function(self.tool_stage_commit)]
         )
-        if self.stage_index < len(self.stages):
-            self.stages[self.stage_index].hist_init()
-        self.save_stage_info()
+
+    def init_current_stage(self):
+        """Reconcile current checker/batch state and persist the resulting stage view."""
+        with self.progress_update():
+            if self.stage_index < len(self.stages):
+                stage = self.stages[self.stage_index]
+                stage.set_reached(True)
+                stage.on_init()
+                stage.hist_init()
+            self.save_stage_info()
 
     def is_break(self):
         return self.agent.is_break()
@@ -1291,8 +1315,7 @@ class StageManager(object):
         self._refresh_all_completed()
         self.last_check_info = OrderedDict()
         self.validation_revision += 1
-        self.stages[index].on_init()
-        self.save_stage_info()
+        self.init_current_stage()
 
     @coordinated_stage_mutation("human", manager=True)
     def go_to_stage(self, index):
@@ -1708,39 +1731,67 @@ class StageManager(object):
         except (OSError, ValueError, RuntimeError) as error:
             warning(f"Could not save validation status: {error}")
 
+    @contextmanager
+    def progress_update(self):
+        """Publish one coherent snapshot after all overlapping state updates finish.
+
+        Domain work runs without holding the persistence lock. Saves requested by
+        a checker or Super are deferred until the outer updates have completed;
+        the final writer serializes the latest state, never an earlier copy.
+        """
+        with self._progress_lock:
+            self._progress_updates += 1
+        try:
+            yield
+        finally:
+            with self._progress_lock:
+                self._progress_updates -= 1
+                if not self._progress_updates and self._progress_dirty:
+                    self.save_stage_info()
+
     def save_stage_info(self):
-        all_completed = self._refresh_all_completed()
-        info = self.agent.get_stat_info()
-        info.update({
-            "mission_name": self.agent.cfg.mission.name,
-            "dut_name": getattr(self.agent, "dut_name", ""),
-            "workflow": getattr(self.agent, "plugin_workflow", ""),
-            "task_id": self.agent.cfg.get_value("agent_run.task_id") if self.agent.cfg.has_attr("agent_run") else None,
-            "workspace_id": self.agent.cfg.get_value("agent_run.workspace_id") if self.agent.cfg.has_attr("agent_run") else None,
-            "DUT": getattr(self.agent, "dut_name", ""),
-            "stage_index": self.stage_index,
-            "control_revision": self.control_revision,
-            "all_completed": all_completed,
-            "time_begin": self.time_begin,
-            "time_end": self.time_end,
-            "is_agent_exit": self.agent.is_exit(),
-            "stage_data": self.data,
-        })
-        info["stages_info"] = {}
-        for idx, stage in enumerate(self.stages):
-            stage_info = stage.detail()
-            stage_info["time_cost"] = stage.get_time_cost()
-            stage_info["meta_data"] = stage.meta_data
-            info["stages_info"][idx] = stage_info
-        stage = self.get_current_stage()
-        is_wait_human_check = False
-        if stage:
-            is_wait_human_check = stage.is_wait_human_check()
-        info["is_wait_human_check"] = is_wait_human_check
-        provider = getattr(self.agent, "runtime_status_provider", None)
-        if provider is not None:
-            info["runtime"] = provider()
-        fc.save_ucagent_info(self.workspace, info, file_name=self.cfg.get_value('vmanager.progress_file', None))
+        """Atomically persist stage, batch and published Super state through one writer."""
+        with self._progress_lock:
+            self._progress_dirty = True
+            if self._progress_updates:
+                return
+            all_completed = self._refresh_all_completed()
+            info = self.agent.get_stat_info()
+            info.update({
+                "mission_name": self.agent.cfg.mission.name,
+                "dut_name": getattr(self.agent, "dut_name", ""),
+                "workflow": getattr(self.agent, "plugin_workflow", ""),
+                "task_id": self.agent.cfg.get_value("agent_run.task_id") if self.agent.cfg.has_attr("agent_run") else None,
+                "workspace_id": self.agent.cfg.get_value("agent_run.workspace_id") if self.agent.cfg.has_attr("agent_run") else None,
+                "DUT": getattr(self.agent, "dut_name", ""),
+                "stage_index": self.stage_index,
+                "control_revision": self.control_revision,
+                "all_completed": all_completed,
+                "time_begin": self.time_begin,
+                "time_end": self.time_end,
+                "is_agent_exit": self.agent.is_exit(),
+                "stage_data": self.data,
+            })
+            info["stages_info"] = {}
+            for idx, stage in enumerate(self.stages):
+                stage_info = stage.detail()
+                stage_info["time_cost"] = stage.get_time_cost()
+                stage_info["meta_data"] = stage.meta_data
+                info["stages_info"][str(idx)] = stage_info
+            stage = self.get_current_stage()
+            is_wait_human_check = False
+            if stage:
+                is_wait_human_check = stage.is_wait_human_check()
+            info["is_wait_human_check"] = is_wait_human_check
+            provider = getattr(self.agent, "runtime_status_provider", None)
+            if provider is not None:
+                info["runtime"] = provider()
+            if "multi_agent" in self.ucagent_info:
+                info["multi_agent"] = self.ucagent_info["multi_agent"]
+            info = copy.deepcopy(info)
+            fc.save_ucagent_info(self.workspace, info, file_name=self.cfg.get_value('vmanager.progress_file', None))
+            self.ucagent_info = info
+            self._progress_dirty = False
 
     @coordinated_stage_mutation("human", manager=True)
     def next_stage(self):
@@ -1894,12 +1945,7 @@ class StageManager(object):
                            )
             else:
                 message += f"Current stage index is now {self.stage_index}. Use `CurrentTips` tool to get your new task. "
-                self.stages[self.stage_index].set_reached(True)
-                self.stages[self.stage_index].on_init()
-                # next_stage() persisted this stage's task snapshot before its
-                # checkers ran on_init, so batch progress placeholders like "-/-"
-                # would stay stale until the next Check; re-save the live view.
-                self.save_stage_info()
+                self.init_current_stage()
         else:
             message = f"Stage {self.stage_index} not completed. Please check the task requirements."
         ret = OrderedDict({

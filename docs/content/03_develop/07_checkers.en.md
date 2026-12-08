@@ -143,7 +143,9 @@ This call is used within an existing batch Checker's `do_check` and cannot repla
 - Completing batch transitions with `do_complete()`, which saves progress and resets the consecutive failure count upon batch pass;
 - Returning clear diagnoses for empty source lists, invalid paths, and incomplete artifacts.
 
-Function line mapping also requires `file_list` to be a unique set of files, not treating `Guide_Doc` as a mapping target; every non-empty physical line must have FG/FC/CK or a justified `IGNORE`, with a maximum of 100 lines per mapping block.
+Batch recovery uses the owning stage’s `meta_data.batches` in the workflow progress file. The framework attaches the StageManager after restoring stage metadata, then initializes the Checker; standalone Checker callers must follow this order too. Use `BatchTask.save_state()` when reconciliation requires an explicit save; normal transitions already save through `do_complete()`. Both use the existing StageManager writer, including a configured progress filename, without separate batch files.
+
+Function line mapping also requires `file_list` to be a unique set of files, not treating `guide_doc` as a mapping target; every non-empty physical line must have FG/FC/CK or a justified `IGNORE`, with a maximum of 100 lines per mapping block.
 
 ## Human Review and Stage Gates
 

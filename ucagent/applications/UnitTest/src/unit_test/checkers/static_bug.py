@@ -357,7 +357,7 @@ class UnityChipCheckerStaticBugFormat(Checker):
                     "Each <BG-STATIC-*> must be under a <CK-*> tag (one CK can have multiple BG-STATIC children)",
                     "Each <LINK-BUG-*> must be under a <BG-STATIC-*> tag",
                     "Each prefix (<FG-*, <BG-STATIC-*, etc.) must appear at most once per line",
-                    "See Guide_Doc/dut_bug_analysis.md for the full format specification",
+                    "See guide_doc/dut_bug_analysis.md for the full format specification",
                 ],
             }
 
@@ -393,7 +393,7 @@ class UnityChipCheckerStaticBugFormat(Checker):
                     "No bugs found in any file: add <FG-NULL><FC-NULL><CK-NULL><BG-STATIC-NULL> "
                     "(no <LINK-BUG-*> child needed)",
                     "Bugs found: use <BG-STATIC-NNN-NAME> tags, each with a <LINK-BUG-[BG-TBD]> child",
-                    "See Guide_Doc/dut_bug_analysis.md for the full format specification",
+                    "See guide_doc/dut_bug_analysis.md for the full format specification",
                 ],
             }
 
@@ -431,7 +431,7 @@ class UnityChipCheckerStaticBugFormat(Checker):
                     "error": errors,
                     "check_list": [
                         "<BG-STATIC-NULL> must be used with <FG-NULL><FC-NULL><CK-NULL>",
-                        "See Guide_Doc/dut_bug_analysis.md for the full format specification",
+                        "See guide_doc/dut_bug_analysis.md for the full format specification",
                     ],
                 }
             return True, {
@@ -521,7 +521,7 @@ class UnityChipCheckerStaticBugFormat(Checker):
                     "<FG-NULL><FC-NULL><CK-NULL>; it must not coexist with real bug entries",
                     f"All <CK-*> tags in the static doc must exist in "
                     f"'{self.functions_and_checks_doc}'",
-                    "See Guide_Doc/dut_bug_analysis.md for the full format specification",
+                    "See guide_doc/dut_bug_analysis.md for the full format specification",
                 ],
             }
 
@@ -589,7 +589,7 @@ class UnityChipCheckerStaticBugValidation(Checker):
                     "Each <BG-STATIC-*> must be under a <CK-*> tag (one CK can have multiple BG-STATIC children)",
                     "Each <LINK-BUG-*> must be under a <BG-STATIC-*> tag",
                     "Each prefix must appear at most once per line",
-                    "See Guide_Doc/dut_bug_analysis.md for the full format specification",
+                    "See guide_doc/dut_bug_analysis.md for the full format specification",
                 ],
             }
 
@@ -743,7 +743,7 @@ class UnityChipCheckerStaticBugValidation(Checker):
                     "Each <LINK-BUG-*> must have at least one <FILE-filepath:line1-line2> child tag",
                     f"Each confirmed tag must have a full <BG-*>+<TC-*> record in "
                     f"'{self.bug_analysis_doc}'",
-                    "See the 'Dynamic Bug Link Tag Specification' section in Guide_Doc/dut_bug_analysis.md",
+                    "See the 'Dynamic Bug Link Tag Specification' section in guide_doc/dut_bug_analysis.md",
                 ],
             }
 

@@ -1,6 +1,6 @@
 PLUGIN := src/rtl2spec
 export PYTHONPATH := $(CURDIR)/src$(if $(PYTHONPATH),:$(PYTHONPATH))
-TEMPLATE := $(PLUGIN)/Guide_Doc/chip_design_document_template_zh.md
+TEMPLATE := $(PLUGIN)/guide_doc/chip_design_document_template_zh.md
 
 .PHONY: repo-lint template-check plugin-check test
 

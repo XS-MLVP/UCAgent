@@ -9,6 +9,7 @@ import yaml
 
 from ucagent_act4 import xiangshan_bundle as bundle
 from ucagent_act4 import xiangshan_acquisition
+from ucagent_act4.plugin import get_plugin
 from ucagent_act4.xiangshan_acquisition import XiangShanAcquisition
 from test_act4_xiangshan_handoff import HandoffHarness
 
@@ -95,7 +96,7 @@ def test_gap_generation_runs_existing_workflow_and_requires_completed_stages(har
     scope = acquisition.validate("Sstc")
     workflow_name = xiangshan_acquisition.GENERATION_WORKFLOWS[style]
     workflow_id = f"act4:{workflow_name}"
-    workflow_path = Path(__file__).resolve().parents[1] / f"src/ucagent_act4/workflows/{workflow_name}.yaml"
+    workflow_path = next(entry.config_file for entry in get_plugin().workflows if entry.name == workflow_name)
     workflow = yaml.safe_load(workflow_path.read_text())
     calls = []
 

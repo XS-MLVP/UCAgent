@@ -190,7 +190,7 @@ class XiangShanAcquisition:
                 "--workflow", workflow_name,
                 "--config", str(configuration),
                 "--output", "act4_assets", "--backend", backend, "--loop", "--exit-on-completion",
-                "--loop-msg", "Read handoff-request.json and Guide_Doc/ACT4_Asset_Authoring_Guide.md. "
+                "--loop-msg", "Read handoff-request.json and guide_doc/act4_asset_authoring_guide.md. "
                 "Generate only the declared missing suite using the selected native style and all its checks. "
                 "Do not modify unrelated suites or replace trap scenarios with table-driven tests."]
         if backend == "codex":
@@ -207,7 +207,8 @@ class XiangShanAcquisition:
         if result["status"] != "passed" or not info_path.is_file():
             raise ValueError(f"Gap generation did not finish; preserve {attempt / 'workflow.log'} and report this gap, not a successful source")
         info = json.loads(info_path.read_text(encoding="utf-8"))
-        workflow = yaml.safe_load((Path(__file__).parent / "workflows" / f"{workflow_name}.yaml").read_text(encoding="utf-8"))
+        workflow_file = Path(__file__).parent / "workflows" / f"{workflow_name.replace('-', '_')}.yaml"
+        workflow = yaml.safe_load(workflow_file.read_text(encoding="utf-8"))
         stages = [stage for _, stage in sorted(info.get("stages_info", {}).items(), key=lambda item: int(item[0]))]
         if (info.get("all_completed") is not True or info.get("DUT") != job["suite"]
                 or info.get("workflow") != workflow_id

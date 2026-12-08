@@ -148,7 +148,7 @@ def _normalize_declared_batch(batch_task: Any) -> None:
     batch_task.tbd_task_list = []
     batch_task.cmp_task_list = []
     batch_task.update_current_tbd()
-    batch_task.savepoint_file()
+    batch_task.save_state()
 
 
 

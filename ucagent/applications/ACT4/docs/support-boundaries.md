@@ -31,7 +31,7 @@ coverpoint、norm/param mapping、testgen、模板、formatter 或解码支持�
 表驱动普通指令使用 unprivileged-suite-generation；需要异常处理或状态序列的行为使用
 privileged-suite-generation。带异常的向量矩阵不能通过省掉 trap 场景改成普通指令测试。
 启动方法见 [生成工作流](generation.md)，完整补全计划及检查契约见
-[运行指南](../src/ucagent_act4/Guide_Doc/ACT4_Checker_Guide/ACT4GenerationCompletionChecker.md)。
+[运行指南](../src/ucagent_act4/guide_doc/act4_checker_guide/act4_generation_completion_checker.md)。
 
 ## 3. 常见缺项应如何处理
 

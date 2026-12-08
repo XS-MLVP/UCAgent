@@ -17,7 +17,7 @@ class WorkflowGuideDocGeneratorArgs(BaseModel):
 
 class WorkflowGuideDocGenerator(UCTool):
     name: str = "WorkflowGuideDocGenerator"
-    description: str = "Generate Guide_Doc from structured specs and register them in config.yaml."
+    description: str = "Generate guide_doc from structured specs and register them in config.yaml."
     args_schema: type[BaseModel] = WorkflowGuideDocGeneratorArgs
 
     def _run(self, workflow_root: str, spec_paths: list[str], update_config: bool = True, run_manager=None) -> str:

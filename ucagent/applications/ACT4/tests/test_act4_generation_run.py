@@ -35,7 +35,7 @@ class GenerationHarness(ReviewHarness):
         upstream = root / "upstream"
         self.source.rename(upstream)
         self.source = workspace / "act4-inputs"
-        guide = get_plugin().root / "Guide_Doc/ACT4_Extension_Review_Guide.md"
+        guide = get_plugin().root / "guide_doc/act4_extension_review_guide.md"
         plan = yaml.safe_load(re.findall(r"```yaml\n(.*?)```", guide.read_text(), re.DOTALL)[-1])
         (workspace / "isa-fixture.adoc").write_text(plan["requirements"][0]["basis"][0]["quote"] + "\n" + ("Another supported configuration.\n" if extra_reference else ""))
         if extra_reference:
@@ -66,7 +66,7 @@ class GenerationHarness(ReviewHarness):
         """Construct the actual generation-integrated review gate."""
         checker = ACT4GenerationReviewChecker(phase, "H", "reports/intermediate/H/review", "reports/intermediate/H/review-results",
             act4_root="act4-inputs", generation_root="riscv-arch-test", cfg={"act4_run": self.settings})
-        return checker.set_workspace(str(self.root)).set_stage_manager(self.manager)
+        return self.attach_review(checker)
 
     def run_checker(self, phase="inputs"):
         """Use the same frozen configuration for source selection and final delivery."""

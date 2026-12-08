@@ -147,7 +147,7 @@ def test_invalid_target_stops_real_initialization(tmp_path, monkeypatch, workflo
             no_embed_tools=True, no_history=True,
         )
     assert not (tmp_path / "results").exists()
-    assert not (tmp_path / "Guide_Doc").exists()
+    assert not (tmp_path / "guide_doc").exists()
 
 
 def test_xiangshan_target_does_not_use_catalog(tmp_path, monkeypatch) -> None:

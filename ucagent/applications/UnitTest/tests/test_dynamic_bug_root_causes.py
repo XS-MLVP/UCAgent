@@ -330,7 +330,7 @@ def test_related_bug_link_errors_are_reported_in_one_batch(tmp_path):
         assert f"{CHECKPOINT}/{bug}" in message["error"]
         assert replacement in message["error"]
     assert "skill_repair_call" not in message["details"]
-    assert "Guide_Doc/dut_bug_analysis.md section 5.1" in (
+    assert "guide_doc/dut_bug_analysis.md section 5.1" in (
         message["next_action"][0]
     )
     assert "RunSkillScript" not in message["next_action"][0]
@@ -376,5 +376,5 @@ def test_merged_root_container_end_reports_exact_skill_neutral_repair(tmp_path):
     assert message["details"]["merged_end_marker_lines"]
     assert "skill_repair_call" not in message["details"]
     assert "standalone" in message["next_action"]
-    assert "Guide_Doc/dut_bug_analysis.md section 5.1" in message["next_action"]
+    assert "guide_doc/dut_bug_analysis.md section 5.1" in message["next_action"]
     assert "RunSkillScript" not in message["next_action"]

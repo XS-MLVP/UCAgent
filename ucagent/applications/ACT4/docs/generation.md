@@ -5,8 +5,8 @@
 指令测试使用 `unprivileged-suite-generation`。这是生成机制而非 ISA 类别的划分：DeveloperGuide
 中的 ZicsrF 等非规则化非特权测试也可采用 priv-style。两者共享资源准备、规范快照和原生贡献验收，但不强行共用
 测试计划格式或 generator。已有模块通过同一生成入口进行 [增量审查和修复](review.md)。
-共用编写约定在运行时 `Guide_Doc/ACT4_Asset_Authoring_Guide.md`，设计记录示例在
-`Guide_Doc/act4_template/native_asset_design_template.md`；不需要启用 Skill。
+共用编写约定在运行时 `guide_doc/act4_asset_authoring_guide.md`，设计记录示例在
+`guide_doc/act4_template/native_asset_design_template.md`；不需要启用 Skill。
 先按 [AI agent 执行指南](agent-run.md) 检查 UCAgent、插件和 Codex 启动条件，再按本文执行。
 
 按进度表 Test Suite 列指定需求时，参考 [规范驱动补全说明](support-boundaries.md)
@@ -93,11 +93,11 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml
 受保护核心代码变化仍阻塞；确需通用增强时生成独立补丁与回归，在隔离副本验证。
 
 补全任务的验收方法、完整计划示例和最终 `scope_completion` 结果见
-[补全运行指南](../src/ucagent_act4/Guide_Doc/ACT4_Checker_Guide/ACT4GenerationCompletionChecker.md)。
+[补全运行指南](../src/ucagent_act4/guide_doc/act4_checker_guide/act4_generation_completion_checker.md)。
 该结果与原生资产的 `generation_result` 分开，不能用资产文件齐全宣称完整执行或覆盖率。
 
-具体阶段契约见[运行指南](../src/ucagent_act4/Guide_Doc/ACT4_Privileged_Suite_Workflow_Guide.md)，
-checker 边界见[checker 总览](../src/ucagent_act4/Guide_Doc/ACT4_Checker_Guide/README.md)。
+具体阶段契约见[运行指南](../src/ucagent_act4/guide_doc/act4_privileged_suite_workflow_guide.md)，
+checker 边界见[checker 总览](../src/ucagent_act4/guide_doc/act4_checker_guide/README.md)。
 
 ## 4. 贡献边界与结论
 
@@ -111,7 +111,7 @@ checker 边界见[checker 总览](../src/ucagent_act4/Guide_Doc/ACT4_Checker_Gui
 由贡献者完成，不由 AI 冒充。suite 级原生验证不等于完整上游 CI，尤其共享模板/decoder
 变化需扩大回归。公开规则发布版本与 manual HEAD 独立，规则文本仍需人工/语义核对。
 
-共同契约和完整示例见 [原生生成指南](../src/ucagent_act4/Guide_Doc/ACT4_Generation_Guide.md)。
+共同契约和完整示例见 [原生生成指南](../src/ucagent_act4/guide_doc/act4_generation_guide.md)。
 
 ## 5. 九类资产的按需补全
 
@@ -127,4 +127,4 @@ checker 边界见[checker 总览](../src/ucagent_act4/Guide_Doc/ACT4_Checker_Gui
 
 配套项目修改按仓库交付独立补丁。商业动态 coverage 仍可选；本地类别检查不代替维护者审查、
 上游合入、全量 CI、100% 动态覆盖或真实 DUT 认证，也不是任意程序正确性的形式化证明。
-操作和完整格式见 [九类资产验收指南](../src/ucagent_act4/Guide_Doc/ACT4_Checker_Guide/ACT4AssetChecklistChecker.md)。
+操作和完整格式见 [九类资产验收指南](../src/ucagent_act4/guide_doc/act4_checker_guide/act4_asset_checklist_checker.md)。

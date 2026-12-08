@@ -107,7 +107,7 @@ def test_parallel_mcp_workers_keep_tools_files_and_logs_separate(tmp_path, monke
     host.start()
     terminal_handler.stream = sys.stderr
     host.attach_control("test-display", messages=True)
-    host.events.archive(tmp_path / "events.jsonl", task_id="super-a", client_id="client-1")
+    host.events.identity = {"task_id": "super-a", "client_id": "client-1"}
     barrier = threading.Barrier(2)
     returns = {}
 

@@ -518,7 +518,7 @@ def test_chisel_backend_contract_template_and_advisory_guide() -> None:
     guide = (
         PLUGIN_SOURCE
         / "design_with_ppa"
-        / "Guide_Doc"
+        / "guide_doc"
         / "coding_standard_chisel.md"
     ).read_text(encoding="utf-8")
 
@@ -533,7 +533,7 @@ def test_chisel_backend_contract_template_and_advisory_guide() -> None:
     assert context["RTL_SOURCE_GLOB"] == "output/rtl/*.scala"
     assert context["RTL_SOURCE_TEMPLATE"] == "chisel-7"
     assert context["RTL_CODING_GUIDE"] == (
-        "Guide_Doc/coding_standard_chisel.md"
+        "guide_doc/coding_standard_chisel.md"
     )
     assert context["RTL_SOURCE_VALIDATION_CHECKER"] == (
         "RTLSourceEvidenceChecker"
@@ -542,7 +542,7 @@ def test_chisel_backend_contract_template_and_advisory_guide() -> None:
         "output/dut_chisel_source_validation.md"
     )
     assert context["RTL_SOURCE_VALIDATION_GUIDE"] == (
-        "Guide_Doc/source_validation_chisel.md"
+        "guide_doc/source_validation_chisel.md"
     )
     assert context["RTL_SOURCE_VALIDATION_GUIDE_FILE"] == (
         "source_validation_chisel.md"
@@ -780,7 +780,7 @@ def test_real_chisel_7_elaboration_with_mill_0_4(tmp_path: Path) -> None:
     guide = (
         PLUGIN_SOURCE
         / "design_with_ppa"
-        / "Guide_Doc"
+        / "guide_doc"
         / "coding_standard_chisel.md"
     ).read_text(encoding="utf-8")
     canonical = re.search(
@@ -1185,7 +1185,7 @@ def test_rtl_library_paths_append_environment_and_bind_verilog_sources(
         os.pathsep.join((str(shared_a), str(shared_b), str(shared_a))),
     )
     workflow = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     cfg = get_config(
         str(explicit), [], str(tmp_path), workflow_config_file=str(workflow)
@@ -1421,7 +1421,7 @@ def test_language_backend_keeps_generated_verilog_ephemeral(
                     "  val io = IO(new Bundle {})\n"
                     "}\n"
                 ),
-                coding_guide="Guide_Doc/coding_standard_test_chisel.md",
+                coding_guide="guide_doc/coding_standard_test_chisel.md",
             )
 
         def source_validation_bundle(
@@ -1433,7 +1433,7 @@ def test_language_backend_keeps_generated_verilog_ephemeral(
                 checker="RTLSourceEvidenceChecker",
                 description="Test authored-source evidence",
                 task="Call Check to validate the current authored sources.",
-                guide="Guide_Doc/rtl_backend.md",
+                guide="guide_doc/rtl_backend.md",
                 report_filename=f"{module_name}_source_validation.md",
             )
 
@@ -1620,7 +1620,7 @@ def test_rtl_backend_guide_requires_refresh_after_immediate_writes() -> None:
     """The shared adapter contract must separate port writes from evaluation."""
 
     guide = (
-        PLUGIN_SOURCE / "design_with_ppa" / "Guide_Doc" / "rtl_backend.md"
+        PLUGIN_SOURCE / "design_with_ppa" / "guide_doc" / "rtl_backend.md"
     ).read_text(encoding="utf-8")
 
     assert "GetXPort().AsImmWrite()" in guide

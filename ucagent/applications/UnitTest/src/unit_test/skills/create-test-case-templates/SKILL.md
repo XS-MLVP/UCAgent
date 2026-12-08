@@ -7,7 +7,7 @@ description: 创建测试用例模板阶段专属技能，用于生成正确的p
 
 ## 模板参数契约
 
-模板可以直接使用内置文本编辑工具创建。先按`Guide_Doc/dut_test_template.md`读取当前工作区的已解析配置并确定唯一pytest函数签名；若`RunSkillScript`可用，也可以执行`createtemplate.py`批量生成相同模板。脚本是可选助手，不是参数契约的唯一来源。
+模板可以直接使用内置文本编辑工具创建。先按`guide_doc/dut_test_template.md`读取当前工作区的已解析配置并确定唯一pytest函数签名；若`RunSkillScript`可用，也可以执行`create_template.py`批量生成相同模板。脚本是可选助手，不是参数契约的唯一来源。
 
 普通DUT模板可能采用`def test_xxx(env):`或`def test_xxx(env, ref_model):`。若脚本生成了`ref_model`，它必须保持为第二个参数。普通DUT测试始终从`env`访问真实DUT；`mock_dut`只用于`test_api_{DUT}_mock_*`形式的Mock组件独立单元测试。本阶段不创建、不修改Mock测试，也不能把普通测试的`env`替换为`mock_dut`。
 
@@ -43,7 +43,7 @@ def test_basic_addition(env):
 ## 执行步骤
 
 1. 阅读`reference_files`和当前批次CK，确认每个模板的测试意图。
-2. 使用`EditTextFile(path, content)`直接创建模板；`ReplaceStringInFile`只用于局部修改已经存在的模板。若`RunSkillScript`可用，可改用`createtemplate.py`一次性生成，但不得同时生成两套重复模板。
+2. 使用`EditTextFile(path, content)`直接创建模板；`ReplaceStringInFile`只用于局部修改已经存在的模板。若`RunSkillScript`可用，可改用`create_template.py`一次性生成，但不得同时生成两套重复模板。
 3. 检查生成结果：保留当前配置要求的参数及顺序，确认覆盖率路径准确、TODO具体、最后一条语句为占位断言。
 4. 使用`Complete`推进阶段；失败时先按下述流程定位真实原因。
 

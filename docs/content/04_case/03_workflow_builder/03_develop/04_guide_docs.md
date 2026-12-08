@@ -1,7 +1,7 @@
 
 # 母工作流 GuideDoc 与文档生成二次开发
 
-本篇面向维护母工作流 `Guide_Doc/` 和 `tools/workflow_guidedoc_generator/` 的开发者，说明如何修改阶段指导契约、公共 FAQ、用户文档生成和注册逻辑。GuideDoc 的实际读者是执行阶段的 Agent，但本篇的目的不是教 Agent做任务，而是教开发者如何设计和实现这套指导系统。
+本篇面向维护母工作流 `guide_doc/` 和 `tools/workflow_guidedoc_generator/` 的开发者，说明如何修改阶段指导契约、公共 FAQ、用户文档生成和注册逻辑。GuideDoc 的实际读者是执行阶段的 Agent，但本篇的目的不是教 Agent做任务，而是教开发者如何设计和实现这套指导系统。
 
 ## 二次开发目标
 
@@ -9,7 +9,7 @@
 
 ## 母工作流修改入口
 
-- 根 `Guide_Doc/`：母流程实际加载的公共和阶段指导。
+- 根 `guide_doc/`：母流程实际加载的公共和阶段指导。
 - 根 `config.yaml`、评估/增量 YAML：GuideDoc 注册和阶段引用。
 - `tools/workflow_guidedoc_generator/contract.py`：稳定章节语义与兼容标题。
 - `tools/workflow_guidedoc_generator/core.py`：spec 校验、渲染、写入和注册。
@@ -18,7 +18,7 @@
 
 ## 目录和生成方式
 
-母工作流公共指导位于根 `Guide_Doc/`。分阶段文档通常位于 `Guide_Doc/stages/`，常见问题位于同一公共目录并由各阶段引用。生成业务 GuideDoc 的实现位于 `tools/workflow_guidedoc_generator/`，注册信息进入业务配置。
+母工作流公共指导位于根 `guide_doc/`。分阶段文档通常位于 `guide_doc/stages/`，常见问题位于同一公共目录并由各阶段引用。生成业务 GuideDoc 的实现位于 `tools/workflow_guidedoc_generator/`，注册信息进入业务配置。
 
 ## 一个阶段文档应包含什么
 
@@ -36,7 +36,7 @@
 
 ## FAQ 的定位
 
-阶段 FAQ 是前人运行后总结出的稳定经验，随 Workflow Builder 一起放在公共 `Guide_Doc/`，不是每次业务运行都自动改写。只有确认问题具有通用性、原因和修复方法都得到验证后，才更新 FAQ。
+阶段 FAQ 是前人运行后总结出的稳定经验，随 Workflow Builder 一起放在公共 `guide_doc/`，不是每次业务运行都自动改写。只有确认问题具有通用性、原因和修复方法都得到验证后，才更新 FAQ。
 
 FAQ 条目建议包含症状、真正原因、错误做法、正确处理和适用阶段。业务专有文件名只能放在“示例”字段，不能变成通用强制产物。例如不能因为某次业务生成了 `diag_checker.py`，就在通用规则里要求所有工作流创建它。
 
@@ -117,7 +117,7 @@ for spec in specs:
 以下结构只展示语义，不代表正式内容可以如此简略：
 
 ```yaml
-path: Guide_Doc/stages/prepare.md
+path: guide_doc/stages/prepare.md
 document_type: guidedoc
 sections:
   - id: purpose
@@ -159,7 +159,7 @@ GuideDoc 的目标是减少 Agent决策成本，不是增加阅读仪式。一�
 
 ## 横切 GuideDoc 完整索引
 
-下表中的文件都位于母工作流 `Guide_Doc/`。它们是母 Agent 的执行契约，不是本开发者文档的内容。修改前要先在 YAML 中查询引用阶段，避免一份长文被无意注入所有阶段上下文。
+下表中的文件都位于母工作流 `guide_doc/`。它们是母 Agent 的执行契约，不是本开发者文档的内容。修改前要先在 YAML 中查询引用阶段，避免一份长文被无意注入所有阶段上下文。
 
 | 文件 | 作用 | 二次开发联动 |
 | --- | --- | --- |
@@ -168,7 +168,7 @@ GuideDoc 的目标是减少 Agent决策成本，不是增加阅读仪式。一�
 | `tool_generation_guide.md` | tool spec、真实实现、生成状态、批量生成和测试策略 | `tools/workflow_tool_generator/`、Tool 生成 Checker、`eval_tools` 及子工作流 `docs/04`。 |
 | `checker_generation_guide.md` | checker spec、docstring、正反 fixture、args 注册与误报防治 | `tools/workflow_checker_generator/`、Checker 生成 Checker、`eval_checkers` 及子工作流 `docs/05`。 |
 | `config_generation_guide.md` | config/inc 阶段结构、具体文件 reference/output、字数要求和自审 | `tools/workflow_config_generator/`、runtime audit、`eval_flow` 和所有生成阶段契约。 |
-| `guidedoc_generation_guide.md` | GuideDoc/user docs spec、section id、详细度、源码分析与注册边界 | `tools/workflow_guidedoc_generator/`、GuideDoc spec/generated/user docs Checker。 |
+| `guide_doc_generation_guide.md` | GuideDoc/user docs spec、section id、详细度、源码分析与注册边界 | `tools/workflow_guidedoc_generator/`、GuideDoc spec/generated/user docs Checker。 |
 | `stage_check_guide.md` | 阶段结束前一次性检查、失败证据与修复次序 | 阶段 task 的 Check 命令和 living plan “问题与处理”；避免每生成一个文件就重跑整组检查。 |
 | `makefile_architecture_guide.md` | 母 Makefile 变量优先级、run/eval/inc/UI 目标、loop/TUI/history 与工作区准备 | 根 Makefile、`setup.py`、QuickStart/Usage 命令和环境回归。 |
 | `evaluation_contract.md` | 评估全家桶共享报告 schema、严重度、证据、写入与不修改被评对象的契约 | JSON store、评估 Checker、报告 UI 和 aggregate。 |
@@ -184,7 +184,7 @@ GuideDoc 的目标是减少 Agent决策成本，不是增加阅读仪式。一�
 
 ## 24 份阶段 GuideDoc 完整索引
 
-`Guide_Doc/stages/README.md` 是阶段文档目录与共享结构说明。下列文件与主 `config.yaml` 的 24 个 stage 一一对应，文件名中的序号和 stage name 都应保持同步。
+`guide_doc/stages/README.md` 是阶段文档目录与共享结构说明。下列文件与主 `config.yaml` 的 24 个 stage 一一对应，文件名中的序号和 stage name 都应保持同步。
 
 | 阶段 GuideDoc | 本阶段指导的主要目的 |
 | --- | --- |

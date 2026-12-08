@@ -76,7 +76,7 @@ class ACT4EnvironmentChecker(Checker):
                 self.smanager_set_value(state_key(directory) + ":host", sha256(directory / "host.json"))
                 if action == "probe":
                     return False, {"error_code": "act4_environment_plan_required", "error": "Host probes recorded; workflow-specific version preparation remains",
-                               "artifact": str(directory / "host.json"), "next_action": "Read host.json and dependency manifests/CI installation instructions only; create plan.yaml using Guide_Doc/ACT4_Environment_Guide.md, then Check(stage_args={\"action\":\"prepare\"})."}
+                               "artifact": str(directory / "host.json"), "next_action": "Read host.json and dependency manifests/CI installation instructions only; create plan.yaml using guide_doc/act4_environment_guide.md, then Check(stage_args={\"action\":\"prepare\"})."}
             if action == "prepare":
                 if sha256(directory / "host.json") != self.smanager_get_value(state_key(directory) + ":host", None):
                     raise ValueError('Host probes changed; Check(stage_args={"action":"probe"}) before preparation')

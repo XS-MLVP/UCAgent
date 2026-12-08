@@ -57,7 +57,14 @@ class RuntimeHost:
         self._steps = set()
         self._controls = set()
         self._seen_operations = set()
-        self.events = EventBuffer()
+        from ucagent.util.log import multi_log_settings
+        from uuid import uuid4
+        from ucagent.util.config import Config
+        multi = agent.cfg.get_value("runtime_options", Config({})).get_value("agent_mode", "single") == "multi"
+        self.log_settings = multi_log_settings() if multi else {}
+        if self.log_settings:
+            self.log_settings["run_id"] = uuid4().hex
+        self.events = EventBuffer(log_output=multi)
         self.output = OutputBuffer(events=self.events)
         self.messages = OutputBuffer()
         self.startup = StartupCommands(self)
@@ -145,9 +152,13 @@ class RuntimeHost:
             sink = self._previous_message_handler or message
             recorded = OUTPUT_RECORDED.set(True)
             owner = OUTPUT_OWNER.set(self.output)
+            from ucagent.util.log import MESSAGE_LOG_DEFERRED
+            deferred = MESSAGE_LOG_DEFERRED.set(True) if self.events.log_output else None
             try:
                 sink(text, end=end)
             finally:
+                if deferred is not None:
+                    MESSAGE_LOG_DEFERRED.reset(deferred)
                 OUTPUT_OWNER.reset(owner)
                 OUTPUT_RECORDED.reset(recorded)
 
@@ -338,9 +349,12 @@ class RuntimeHost:
                                 self.task_outcome = "failed"
             service = getattr(self.agent, "multi_agent", None)
             if service is not None and not any(row["model"] and row["state"] not in TERMINAL_STATES for row in records):
+                # Super publication reads the host snapshot; never take its lock
+                # while holding the host lock in the opposite direction.
+                service_active = service.has_active()
                 with self._lock:
                     if self.task_outcome != "completed":
-                        if service.has_active():
+                        if service_active:
                             self.execution_state = "pausing" if self.agent.is_break() else "running"
                         elif service.workflow_state in {"failed", "waiting_human", "paused"}:
                             self.execution_state = service.workflow_state
@@ -436,7 +450,7 @@ class RuntimeHost:
             self._wake.wait(0.1)
             self._wake.set()
             return
-        steps = ([("multi_checkpoint", service.save_checkpoint)] if service else []) + [("save", self.agent.stage_manager.save_stage_info),
+        steps = [("save", service.save_state if service else self.agent.stage_manager.save_stage_info),
                  ("receipt", self._finalize_workflow_receipt),
                  ("sync", lambda: self.services.sync_workspace_back(reason="exit")),
                  ("report", self._report_workflow_receipt),

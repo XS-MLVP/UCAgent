@@ -50,7 +50,7 @@ def test_catalog_is_inert_and_validates_target(tmp_path):
         value.select("fixture:a", item, [])
 
 
-@pytest.mark.parametrize("path", ["../outside", "/absolute", "out//file", ".ucagent/state", "Guide_Doc/a", "out/../a"])
+@pytest.mark.parametrize("path", ["../outside", "/absolute", "out//file", ".ucagent/state", "guide_doc/a", "out/../a"])
 def test_reject_unsafe_input_paths(path):
     """Model inputs cannot copy hidden state, guides or arbitrary filesystem files."""
     with pytest.raises(ValueError):

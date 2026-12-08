@@ -14,7 +14,6 @@ from pathlib import Path
 import threading
 import time
 from uuid import uuid4
-from ucagent.util.persistence import atomic_json
 
 from ucagent.util.log import log_msg, warning
 from ucagent.util.file_policy import normalize_relative_path, is_file_writeable
@@ -193,7 +192,7 @@ class MultiAgentService(RecoveryControl):
             label = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40].rstrip("-") or "task"
             return f"stage-{stage_index + 1:03d}-{label}-sub-{number:03d}"
 
-    def save_checkpoint(self):
+    def save_state(self):
         """Save authority, consumption and pending decisions without serializing live threads."""
         with self._cv:
             budgets = []
@@ -219,29 +218,28 @@ class MultiAgentService(RecoveryControl):
                 usage[self.stage_key(self.agent.stage_manager.get_current_stage())] = {
                     "backend_turns": turn.get("backend_turns", 0), "rounds": turn["rounds"], "calls": turn["calls"],
                     "remaining": max(0, turn["deadline"] - now) if turn["deadline"] is not None else None}
-            state = {"version": 1, "supervisor_usage": usage, "workers": workers, "workflow": getattr(self.agent, "plugin_workflow", ""),
-                     "stages": [stage.name for stage in self.agent.stage_manager.stages],
-                     "issue": self.issue, "recovery_history": self.recovery_history, "recovered": list(self._recovered),
+            state = {"supervisor_usage": usage, "workers": workers,
+                     "issue": self.issue, "recovery_history": self.recovery_history,
                      "stage_grants": self._stage_grants, "scope_revisions": self._scope_revisions,
                      "planning_turns": self._planning_turns, "worker_sequences": self._worker_sequences, "budgets": budgets, "worker_budgets": worker_budgets,
                      "stage_issues": list(self._stage_issues.values()), "instructions": self.operator_instructions,
                      "instruction": self._instruction, "accepted_at_pause": self._accepted_at_pause,
                      "supervisor_failure_streaks": self._supervisor_failure_streaks,
                      "replanned_execution_failures": list(self._replanned_execution_failures)}
-            atomic_json(self.workspace / ".ucagent/multi_checkpoint.json", state)
+            manager = self.agent.stage_manager
+            with manager.progress_update():
+                manager.ucagent_info["multi_agent"] = copy.deepcopy(state)
+                manager.save_stage_info()
 
-    def restore_checkpoint(self):
+    def restore_state(self):
         """Restore gates and budget balances; execution resumes only through normal admission."""
-        path = self.workspace / ".ucagent/multi_checkpoint.json"
-        if not path.exists():
+        manager = self.agent.stage_manager
+        state = copy.deepcopy(manager.ucagent_info.get("multi_agent"))
+        if state is None:
             return
-        state = json.loads(path.read_text())
-        if (state.get("version") != 1 or state.get("workflow") != getattr(self.agent, "plugin_workflow", "")
-                or state.get("stages") != [stage.name for stage in self.agent.stage_manager.stages]):
-            raise ValueError("Multi checkpoint workflow/stages changed; review progress before continuing")
         self.issue = state["issue"]
         self.recovery_history = state["recovery_history"]
-        self._recovered = set(state["recovered"])
+        self._recovered = {row["issue_id"] for row in self.recovery_history}
         for name in ("stage_grants", "scope_revisions", "planning_turns", "accepted_at_pause", "supervisor_usage"):
             setattr(self, "_" + name, {int(key): value for key, value in state[name].items()})
         for item in state["budgets"]:
@@ -251,13 +249,7 @@ class MultiAgentService(RecoveryControl):
             self._task_budgets[(item["stage"], tuple(item["target"]))] = TaskBudget(**data)
         self._restored_worker_budgets = state["worker_budgets"]
         self._restored_workers = state["workers"]
-        if "worker_sequences" in state:
-            self._worker_sequences = {int(key): value for key, value in state["worker_sequences"].items()}
-        else:
-            # Older checkpoints retain their original worker IDs and budget references.
-            for saved in self._restored_workers.values():
-                index = saved["steps"][0] if saved["steps"] else saved["root"]
-                self._worker_sequences[index] = self._worker_sequences.get(index, 0) + 1
+        self._worker_sequences = {int(key): value for key, value in state["worker_sequences"].items()}
         self._stage_issues = {(row["stage_index"], row["kind"], row["evidence"]): row for row in state["stage_issues"]}
         self.operator_instructions = state["instructions"]
         self._instruction = state["instruction"]
@@ -276,7 +268,7 @@ class MultiAgentService(RecoveryControl):
         with self._cv:
             item = {"id": uuid4().hex, "message": message, "state": "queued"}
             self.operator_instructions.append(item)
-            self.save_checkpoint()
+            self.save_state()
             self._cv.notify_all()
             return dict(item)
 
@@ -444,10 +436,12 @@ class MultiAgentService(RecoveryControl):
             if self.handoff is not None and kind in {"plan_submitted", "task_started", "task_finished", "scope_validated"}:
                 self.handoff.chain.event("workflow_" + kind, run_id=self.handoff.run["run_id"],
                     **{key: value for key, value in event.items() if key not in {"event", "time"}})
-            log_msg("multi_agent " + json.dumps(event, ensure_ascii=False, default=str))
+            from .view import worker_output
+            with worker_output(self.agent, record) if record is not None else nullcontext():
+                log_msg("multi_agent " + json.dumps(event, ensure_ascii=False, default=str))
             self._events = self._events[-500:]
             self._cv.notify_all()
-            self.save_checkpoint()
+            self.save_state()
         if self.event_sink is not None:
             # Only meaningful transitions enter the user-facing diagnostic stream.
             # Full scheduler telemetry remains in the checkpoint/debug log above.
@@ -462,6 +456,7 @@ class MultiAgentService(RecoveryControl):
                 "plan_cancel_requested": ("INFO", "Cancellation requested"),
                 "execution_recovery_started": ("INFO", "Execution recovery started"),
                 "execution_circuit_open": ("WARNING", "Repeated execution failures; intervention required"),
+                "accepted_evidence_changed": ("WARNING", data.get("message", "")),
             }
             if kind in descriptions:
                 from .view import worker_actor
@@ -797,7 +792,12 @@ class MultiAgentService(RecoveryControl):
         """Attribute the worker's whole lifetime, including construction and teardown logs."""
         from .view import worker_output
         with self.worker_output_context(), worker_output(self.agent, record):
-            self._execute_worker(record)
+            attempt = record.attempt
+            try:
+                self._execute_worker(record)
+            finally:
+                from ucagent.util.log import close_worker_logs
+                close_worker_logs(record.key, attempt)
 
     def _execute_worker(self, record):
         """Retain capacity through construction, tool draining, and runner teardown."""
@@ -899,7 +899,8 @@ class MultiAgentService(RecoveryControl):
                     record.state = "cancelled"
                 elif (record.result or {}).get("status") == "needs_attention":
                     record.state = "needs_attention"
-                elif (state == "failed" and not record.batch_advanced
+                # Construction/input failures have no running session to repair by retrying.
+                elif (state == "failed" and worker is not None and not record.batch_advanced
                       and not getattr(self.agent, "_need_human", False)
                       and (record.result or {}).get("status") != "needs_attention"
                       and record.budget.attempts < self.worker_limit(record, "task_max_attempts")
@@ -1101,7 +1102,7 @@ class MultiAgentService(RecoveryControl):
             if self.planning.get("handoff"):
                 self.handoff.chain.charge(self.handoff.run, "tool_calls")
             self.planning["calls"] += 1
-            self.save_checkpoint()
+            self.save_state()
             limit = self.supervisor_limit("supervisor_tool_calls")
             if limit > 0 and self.planning["calls"] > limit:
                 raise self.interrupt_budget("supervisor_tool_calls", self.planning["calls"], limit)
@@ -1157,7 +1158,7 @@ class MultiAgentService(RecoveryControl):
             if turn.get("handoff"):
                 self.handoff.chain.charge(self.handoff.run, "backend_turns")
             turn["backend_turns"] = turn.get("backend_turns", 0) + 1
-            self.save_checkpoint()
+            self.save_state()
             limit = self.supervisor_limit("supervisor_backend_turns")
             if limit > 0 and turn["backend_turns"] > limit:
                 raise self.interrupt_budget("supervisor_backend_turns", turn["backend_turns"], limit)
@@ -1171,7 +1172,7 @@ class MultiAgentService(RecoveryControl):
                 return {"jump_to": "end"}
             self.validate_planning()
             turn["rounds"] += 1
-            self.save_checkpoint()
+            self.save_state()
             limit = self.supervisor_limit("supervisor_model_rounds")
             if limit > 0 and turn["rounds"] > limit:
                 raise self.interrupt_budget("supervisor_model_rounds", turn["rounds"], limit)

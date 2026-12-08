@@ -5,7 +5,7 @@ Creating a workflow typically requires four types of resources:
 
 - **Workflow Configuration**: Defines stage order, tasks, reference files, outputs, and Checkers;
 - **Tools**: Enable the Agent to read, compute, test, or invoke domain services;
-- **Guide_Doc/Templates**: Specify output structure, tags, and evidence formats;
+- **guide_doc/Templates**: Specify output structure, tags, and evidence formats;
 - **Checker**: Accept stage artifacts using deterministic rules.
 
 It is recommended to first run the [Mini Example](08_mini_example.md), then replace the Calculator in the example with your own input.
@@ -14,7 +14,7 @@ It is recommended to first run the [Mini Example](08_mini_example.md), then repl
 
 ```text
 MyWorkflow/
-├── Guide_Doc/
+├── guide_doc/
 ├── mini.yaml
 ├── my_tools.py
 ├── my_checkers.py
@@ -47,7 +47,7 @@ stage:
       - "Read {PROJECT}/README.md"
       - "Write {OUT}/{PROJECT}_analysis.md"
     reference_files:
-      - "Guide_Doc/project_analysis_guide.md"
+      - "guide_doc/project_analysis_guide.md"
     output_files:
       - "{OUT}/{PROJECT}_analysis.md"
     checker:
@@ -84,9 +84,9 @@ The above Markdown Checker validates format; if tasks also require word count, s
 
 Custom Checkers must validate real artifacts and clearly indicate location, expected conditions, and remediation actions upon failure. A complete, usable file existence check example is available in [Custom Checker](07_checkers.md); do not use placeholder implementations that unconditionally return `True` to accept a stage.
 
-## 5. Writing Guide_Doc and Skills
+## 5. Writing guide_doc and Skills
 
-Guide_Doc should describe the complete format and examples that the Agent must produce at the current stage, using runtime relative paths, such as `Guide_Doc/project_analysis_guide.md`. If skills are used:
+guide_doc should describe the complete format and examples that the Agent must produce at the current stage, using runtime relative paths, such as `guide_doc/project_analysis_guide.md`. If skills are used:
 
 - The first line of `SKILL.md` must be `---`, and the frontmatter must contain at least `name` and `description`;
 - Scripts are placed in `scripts/` and executed via `RunSkillScript`;
@@ -108,11 +108,11 @@ Equivalent core command:
 ```bash
 PYTHONPATH=. ucagent ./output/ Calculator \
   --config ./mini.yaml \
-  --guid-doc-path ./Guide_Doc/ \
+  --guide-doc-path ./guide_doc/ \
   -s -hm --tui --loop
 ```
 
-First, configure the model according to [Direct Usage](../02_usage/01_direct.md#1-configure-the-model). `PYTHONPATH=.` makes `my_tools` and `my_checkers` in the current directory importable; `--guid-doc-path` specifies the custom Guide_Doc. The Makefile cleans and prepares `output/`; before manually executing the core command, `Calculator/` must also be copied into the workspace.
+First, configure the model according to [Direct Usage](../02_usage/01_direct.md#1-configure-the-model). `PYTHONPATH=.` makes `my_tools` and `my_checkers` in the current directory importable; `--guide-doc-path` specifies the custom guide_doc. The Makefile cleans and prepares `output/`; before manually executing the core command, `Calculator/` must also be copied into the workspace.
 
 When execution requires an external Code Agent, use `make run ARGS="--mcp-server --backend=codex"`, then connect according to [MCP Access](../01_start/03_mcp_mode.md#33-manual-dual-terminal-integration-using-codex-as-an-example). Here, full file tools are enabled to satisfy the `EditTextFile` requirement in the Mini task.
 

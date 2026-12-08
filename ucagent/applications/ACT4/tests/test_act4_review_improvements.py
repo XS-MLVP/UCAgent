@@ -10,7 +10,7 @@ import time
 import pytest
 import yaml
 
-from ucagent_act4.checkers.act4_review_checker import ACT4ReviewChecker, execute_command, resolve_validation_plan
+from ucagent_act4.checkers.act4_review_checker import execute_command, resolve_validation_plan
 from ucagent_act4.checkers import act4_review_checker
 from ucagent_act4.review_tools import ACT4ReviewDocument
 from ucagent import to_mcp_tool
@@ -204,12 +204,12 @@ def test_experiment_rejects_unsafe_or_stale_work(experiment_harness, defect: str
 def test_experiment_budget_survives_checker_reconstruction(experiment_harness) -> None:
     """Count completed attempts across Check instances rather than resetting a local counter."""
     harness, review = experiment_harness
-    checker = ACT4ReviewChecker("audit", "H", "reports/intermediate/H/review", result_dir="reports", max_experiments=1).set_workspace(str(harness.root)).set_stage_manager(harness.manager)
+    checker = harness.checker("audit", max_experiments=1)
     assert checker.do_check(experiment={"action": "prepare", "id": "E1"})[0]
     assert checker.do_check(experiment={"action": "run", "id": "E1"})[0]
     review["experiments"].append({**copy.deepcopy(review["experiments"][0]), "id": "E2"})
     harness.write("review.yaml", review)
-    checker = ACT4ReviewChecker("audit", "H", "reports/intermediate/H/review", result_dir="reports", max_experiments=1).set_workspace(str(harness.root)).set_stage_manager(harness.manager)
+    checker = harness.checker("audit", max_experiments=1)
     assert checker.do_check(experiment={"action": "prepare", "id": "E2"})[0]
     passed, result = checker.do_check(experiment={"action": "run", "id": "E2"})
     assert not passed and "budget exhausted" in result["error"]

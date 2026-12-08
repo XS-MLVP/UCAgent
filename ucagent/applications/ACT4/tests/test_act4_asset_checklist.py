@@ -540,7 +540,7 @@ def test_guide_contains_a_complete_canonical_nine_category_example():
     """The mandatory non-Skill guide provides an executable current-format example for every category."""
     import re
 
-    document = Path(checklist.__file__).parents[1] / "Guide_Doc/ACT4_Checker_Guide/ACT4AssetChecklistChecker.md"
+    document = Path(checklist.__file__).parents[1] / "guide_doc/act4_checker_guide/act4_asset_checklist_checker.md"
     text = document.read_text()
     plan = yaml.safe_load(re.search(r"```yaml\n(.*?)\n```", text, re.S).group(1))
     assert set(plan) == {"schema_version", "suite", "repositories", "items"}

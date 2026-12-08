@@ -30,7 +30,7 @@ class DUTCatalog:
             for directory, dirs, files in os.walk(root, followlinks=False):
                 path = Path(directory)
                 dirs[:] = sorted(name for name in dirs if not name.startswith('.') and name not in {
-                    "node_modules", "__pycache__", "Guide_Doc", "docs", "tests", "ucagent", "build"}
+                    "node_modules", "__pycache__", "guide_doc", "docs", "tests", "ucagent", "build"}
                     and not (path / name).is_symlink()
                     and not any((path / name).resolve().is_relative_to(root) for root in self.excluded_paths)
                     and not (self.runtime_root and (path / name).resolve().is_relative_to(self.runtime_root)))

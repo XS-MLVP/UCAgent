@@ -7,7 +7,7 @@ runtime_options:
   ut_authorize_fix: false
   ut_timeout: 1200
 write_dirs: ['{OUT}/docs/bugs/open', '{OUT}/results/case-reviews']
-un_write_dirs: [Guide_Doc, .ucagent/toffee_ut.key]
+un_write_dirs: [guide_doc, .ucagent/toffee_ut.key]
 multi_agent:
   default_role: toffee_case_reviewer
   roles:
@@ -16,14 +16,14 @@ multi_agent:
 guide_doc:
   enable: true
   core_copy_policy: {default_action: ignore, retain: [], override: [], ignore: []}
-  plugin_copy_policy: {default_action: ignore, retain: [ut-bug-review.md], ignore: []}
+  plugin_copy_policy: {default_action: ignore, retain: [ut_bug_review.md], ignore: []}
 mission:
   name: '{DUT} CASE 授权试修'
   prompt:
     system: |
       本次授权仅限下列 CASE 的候选 RTL 试修和复验，不改原 RTL、规格、断言或缺陷状态。
       {UT_REVIEW_SELECTION}
-      使用 ReviewUTCase 和 Guide_Doc/ut-bug-review.md。只使用已经验收的原版复现，不再盲跑原 DUT。定向结果不等于全量通过。
+      使用 ReviewUTCase 和 guide_doc/ut_bug_review.md。只使用已经验收的原版复现，不再盲跑原 DUT。定向结果不等于全量通过。
 stage:
   - name: verify_candidate_cases
     desc: 仅修改隔离副本的 RTL，重编并逐例交付复验
@@ -32,5 +32,5 @@ stage:
       - '阅读相应 RTL、首错和原断言，再用 edit_rtl 和 fix 试修、重编。每例用 record_fix、publish 记录实际结果和未测范围；工具会附实际编译的 diff。'
       - '提交新记录前用 ReviewUTCase(action="check_format", document="fix", nodeid=..., markdown=...) 核对文件名、标题和本例字段。录入与发布时同样检查格式。'
       - '调用 Check 并写阶段日志，再完成本步。编译或运行未完成时保留诊断，不填写定向通过或关闭缺陷。'
-    reference_files: [Guide_Doc/ut-bug-review.md]
+    reference_files: [guide_doc/ut_bug_review.md]
     checker: [{name: case_candidate_gate, clss: ToffeeUTFollowupChecker, args: {project: '{OUT}', dut: '{DUT}'}}]

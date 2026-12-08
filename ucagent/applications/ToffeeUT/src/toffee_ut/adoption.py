@@ -115,4 +115,4 @@ class ToffeeUTAdoptionChecker(Checker):
         except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as error:
             return False, {"error_code": "UT_ADOPTION_INVALID", "error": str(error)[:1800],
                            "artifact": relative,
-                           "next_action": "Repair this task handoff using Guide_Doc/ut-adoption.md; do not run unrelated verification."}
+                           "next_action": "Repair this task handoff using guide_doc/ut_adoption.md; do not run unrelated verification."}

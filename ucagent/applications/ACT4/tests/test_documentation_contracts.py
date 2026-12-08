@@ -14,12 +14,12 @@ from ucagent_act4.plugin import get_plugin
 from ucagent_act4.test_headers import inspect_test_header
 
 
-GUIDES = Path(__file__).resolve().parents[1] / "src/ucagent_act4/Guide_Doc"
+GUIDES = Path(__file__).resolve().parents[1] / "src/ucagent_act4/guide_doc"
 
 
 def test_shared_authoring_header_is_a_complete_native_example() -> None:
     """Keep the shared recipe executable as a full header with nested native constraints."""
-    guide = (GUIDES / "ACT4_Asset_Authoring_Guide.md").read_text(encoding="utf-8")
+    guide = (GUIDES / "act4_asset_authoring_guide.md").read_text(encoding="utf-8")
     examples = re.findall(r"```asm\n(.*?)```", guide, re.DOTALL)
     assert len(examples) == 1
     result = inspect_test_header(examples[0], "documented-example.S")
@@ -30,7 +30,7 @@ def test_shared_authoring_header_is_a_complete_native_example() -> None:
 
 def test_all_workflows_expose_shared_guidance_without_skills() -> None:
     """Share the task contract while keeping the independent review plan free of asset guidance."""
-    shared = "Guide_Doc/ACT4_Asset_Authoring_Guide.md"
+    shared = "guide_doc/act4_asset_authoring_guide.md"
     for workflow in get_plugin().workflows:
         config = yaml.safe_load(workflow.config_file.read_text(encoding="utf-8"))
         assert any(shared in stage.get("reference_files", []) for stage in config["stage"])
@@ -63,7 +63,7 @@ def test_generated_report_heading_spacing() -> None:
 
 def test_manifest_guide_complete_example(tmp_path: Path) -> None:
     """Check the published baseline bytes, hashes and complete manifest together."""
-    text = (GUIDES / "ACT4_Checker_Guide/ACT4FileManifestChecker.md").read_text(encoding="utf-8")
+    text = (GUIDES / "act4_checker_guide/act4_file_manifest_checker.md").read_text(encoding="utf-8")
     baseline, manifest = re.findall(r"```yaml\n(.*?)```", text, re.DOTALL)
     makefile = tmp_path / "riscv-arch-test/Makefile"
     makefile.parent.mkdir()
@@ -88,7 +88,7 @@ def test_manifest_guide_complete_example(tmp_path: Path) -> None:
 
 def test_final_report_guide_complete_example(tmp_path: Path) -> None:
     """Validate the entire published report using the actual final-stage gate."""
-    text = (GUIDES / "ACT4_Checker_Guide/ACT4FinalReportChecker.md").read_text(encoding="utf-8")
+    text = (GUIDES / "act4_checker_guide/act4_final_report_checker.md").read_text(encoding="utf-8")
     report_text = re.search(r"````markdown\n(.*?)````", text, re.DOTALL).group(1)
     report_path = tmp_path / "act4_assets/final.md"
     report_path.parent.mkdir(parents=True)
@@ -121,7 +121,7 @@ def test_final_report_guide_complete_example(tmp_path: Path) -> None:
 
 def test_reference_run_guide_complete_example(tmp_path: Path) -> None:
     """Check the published log, signature and results as one complete run."""
-    text = (GUIDES / "ACT4_Checker_Guide/ACT4TestAssetChecker.md").read_text(encoding="utf-8")
+    text = (GUIDES / "act4_checker_guide/act4_test_asset_checker.md").read_text(encoding="utf-8")
     log, signature, results = re.findall(r"```(?:text|asm)\n(.*?)```", text, re.DOTALL)
     source = tmp_path / "H-00.S"
     source.write_text("generated source\n", encoding="utf-8")

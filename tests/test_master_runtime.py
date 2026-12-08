@@ -83,7 +83,7 @@ def test_blank_backend_config_uses_normal_backend_factory_without_model_integrat
 ):
     """Blank selection must use the factory without constructing model clients."""
     with mock.patch(
-        "ucagent.core.agent.construction.SemanticSearchInGuidDoc",
+        "ucagent.core.agent.construction.SemanticSearchInGuideDoc",
         side_effect=AssertionError("embedding tools must not be initialized"),
     ), mock.patch(
         "ucagent.core.agent.construction.Langfuse",

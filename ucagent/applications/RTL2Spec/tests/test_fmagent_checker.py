@@ -99,7 +99,7 @@ def test_automatic_preparation_and_native_four_stage_gate(tmp_path, kind):
     for index, stage in enumerate(manager.stages[1:], 1):
         references = [name for name in stage.reference_files if "outputs-fmagent/" in name]
         assert len(references) == 2
-        assert any("Guide_Doc/" in name for name in stage.reference_files)
+        assert any("guide_doc/" in name for name in stage.reference_files)
         manager.stage_index = index
         failure = stage._check_reference_files()
         assert failure is not None and "ReferenceFileGate" in str(failure)

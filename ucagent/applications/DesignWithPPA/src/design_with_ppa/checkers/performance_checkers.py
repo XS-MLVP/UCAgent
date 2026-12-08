@@ -213,7 +213,7 @@ class PerformanceContractChecker(Checker):
                 error="The performance contract is not complete, Spec-traceable, or architecture-consistent.",
                 exc=exc,
                 artifact=self.contract_file,
-                guide="Guide_Doc/performance_contract.md",
+                guide="guide_doc/performance_contract.md",
                 expected=(
                     "Schema 1.0 contains unique finite metrics whose kind/unit/direction, "
                     "Spec path and physical line, target policy, aggregation, exact pytest "
@@ -385,7 +385,7 @@ class PerformanceTestContractChecker(Checker):
                 error="The dedicated performance TC set does not satisfy its naming, measurement, or contract binding.",
                 exc=exc,
                 artifact=self.test_glob,
-                guide="Guide_Doc/performance_measurement.md",
+                guide="guide_doc/performance_measurement.md",
                 expected=(
                     f"At least {self.min_tests} tests use the exact test_<DUT>_performance_* "
                     "prefix, performance marker, env/request fixtures, one "

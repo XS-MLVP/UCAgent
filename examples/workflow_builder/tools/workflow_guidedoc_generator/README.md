@@ -2,7 +2,7 @@
 
 ## 作用
 
-该组件把 `.workflow/guidedoc_specs/*.yaml` 转换为 Agent 使用的 `Guide_Doc/*.md`
+该组件把 `.workflow/guidedoc_specs/*.yaml` 转换为 Agent 使用的 `guide_doc/*.md`
 或用户使用的 `docs/*.md`。`guide_doc` 会加入 `config.yaml` 的 `guide_docs`，
 `user_doc` 不会注册为运行时上下文。
 
@@ -16,7 +16,7 @@
 
 ```yaml
 title: "Operation Guide"
-output: "Guide_Doc/operation.md"
+output: "guide_doc/operation.md"
 sections:
   - id: purpose
     heading: "目的"

@@ -38,9 +38,9 @@ namespaces = false
 ucagent_act4 = [
   "data/*.csv",
   "data/*.json",
-  "Guide_Doc/*.md",
-  "Guide_Doc/ACT4_Checker_Guide/*.md",
-  "Guide_Doc/act4_template/*.md",
+  "guide_doc/*.md",
+  "guide_doc/act4_checker_guide/*.md",
+  "guide_doc/act4_template/*.md",
   "workflows/*.yaml",
   "handoff/*.md",
   "handoff/Makefile",

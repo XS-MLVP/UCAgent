@@ -10,7 +10,7 @@ from toffee_ut import review_execution as review
 from toffee_ut.case_pack import review_note_title
 from toffee_ut.paths import digest, source_identity, write_json
 from toffee_ut.project import inspect_inputs
-from toffee_ut.runner import _signature
+from toffee_ut.runner import _signature, runtime_info
 
 
 NODE = 'testbenches/block/tests/test_contract.py::test_value[case::one]'
@@ -26,7 +26,7 @@ def workspace(project):
     for name in ('ut_project', 'inputs'):
         (project / name).rename(base / name)
     root = base / 'ut_project'
-    reader = (root / 'docs/bugs/issue-template.md').read_text().split('\n## 机器关联', 1)[0]
+    reader = (root / 'docs/bugs/issue_template.md').read_text().split('\n## 机器关联', 1)[0]
     rtl = base / RTL
     rtl.parent.mkdir(exist_ok=True)
     rtl.write_text('// original\n')
@@ -155,7 +155,7 @@ def synthetic(workspace, monkeypatch):
         write_json(directory / 'cases.json', cases)
         write_json(directory / 'manifest.json', manifest)
         data = {'files': {p.name: digest(p) for p in directory.iterdir()}, 'source_before': expected, 'source_after': expected,
-                'extra_inputs': plan['extra_inputs'], 'dut': 'Block', 'returncode': rc, 'seed': SEED,
+                'extra_inputs': plan['extra_inputs'], 'dut': 'Block', 'returncode': rc, 'seed': SEED, 'runtime': runtime_info(),
                 'run': run, 'selection': {'targets': [NODE], 'keyword': '', 'markers': ''},
                 'full_selection': False, 'line_coverage_required': False, 'waveforms': {}}
         data['signature'] = _signature(work, data, create=True)

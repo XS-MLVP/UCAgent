@@ -31,5 +31,5 @@ class ACT4ReviewPackageChecker(Checker):
             archive = publish_review_package(workspace, self.output, self.suite)
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, yaml.YAMLError) as error:
             return False, {'error_code': 'act4_review_package', 'error': str(error), 'artifact': self.output,
-                           'next_action': 'Correct the named plan entry, partial patch, report markers or reviewed input as described in Guide_Doc/ACT4_Checker_Guide/ACT4ReviewPackageChecker.md; retry Check before hashing final.md. Do not edit published drafts or receipts.'}
+                           'next_action': 'Correct the named plan entry, partial patch, report markers or reviewed input as described in guide_doc/act4_checker_guide/act4_review_package_checker.md; retry Check before hashing final.md. Do not edit published drafts or receipts.'}
         return True, {'archive': str(archive), 'bytes': archive.stat().st_size}

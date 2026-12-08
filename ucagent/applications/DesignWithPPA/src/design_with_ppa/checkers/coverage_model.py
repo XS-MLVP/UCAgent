@@ -594,7 +594,7 @@ class _DesignCoverageEnvironmentMixin:
                 (
                     f"Open {self.cov_file} and fix the exact missing file, syntax, "
                     "get_coverage_groups(env), or public-observation problem in "
-                    "observed.reason using Guide_Doc/design_ut_contract.md; then call "
+                    "observed.reason using guide_doc/design_ut_contract.md; then call "
                     "Check again."
                 ),
                 artifact=self.cov_file,
@@ -687,7 +687,7 @@ class DesignCoverageStructureChecker(
                 error="The functional coverage skeleton cannot be validated.",
                 exc=exc,
                 artifact=self.cov_file,
-                guide="Guide_Doc/design_ut_contract.md",
+                guide="guide_doc/design_ut_contract.md",
                 expected=(
                     "One get_coverage_groups(env) definition containing exactly every "
                     "functional CK with the false-predicate placeholder."
@@ -827,7 +827,7 @@ class DesignCoverageGroupBatchChecker(
                 error="The functional coverage predicates cannot be validated.",
                 exc=exc,
                 artifact=self.cov_file,
-                guide="Guide_Doc/design_ut_contract.md",
+                guide="guide_doc/design_ut_contract.md",
                 expected=(
                     "Every canonical functional CK has one predicate derived only from "
                     "public env pins, cycle state, last_event, or last_event_data."

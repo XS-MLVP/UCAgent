@@ -27,7 +27,7 @@ where = ["src"]
 unit_test = [
     "workflows/*.yaml",
     "lang/**/*.json",
-    "Guide_Doc/*.md",
+    "guide_doc/*.md",
     "templates/**/*",
     "skills/**/*",
 ]

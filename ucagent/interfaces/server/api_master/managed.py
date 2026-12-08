@@ -59,7 +59,9 @@ class ManagedWorkflowMixin:
         owner = Path(req["owner_session_id"])
         if owner.is_absolute() and owner.is_relative_to(Path(self.workspace).resolve()):
             candidates.append(owner)
-        return [path for path in candidates if not source.is_relative_to(path)]
+        from ucagent.util.log_files import log_source_exclusions
+        return ([path for path in candidates if not source.is_relative_to(path)]
+                + log_source_exclusions(req.get("output_logs", {})))
 
     def _workflow_submit(self, req):
         """Reserve one durable task before asynchronous preparation of a new workspace."""
@@ -118,12 +120,14 @@ class ManagedWorkflowMixin:
             task["preparation_progress"] = str(message)[:500]
             self._mark_dirty()
         excluded = self._workflow_source_exclusions(req)
+        log_path = Path(self._db_dir) / "task_history" / task["task_id"] / task["client_id"] / "preparation.log"
         job = PreparationJob(resolve_task_workflow(req), req["source_workspace"], ws["picker_workspace"],
                              req["dut_name"], req.get("preparation", {}), inputs=inputs,
                              timeout=req.get("preparation_timeout", 900), progress=progress, managed=True,
-                             excluded_paths=excluded, source_manifest=req.get("source_manifest"))
+                             excluded_paths=excluded, source_manifest=req.get("source_manifest"), log_path=log_path)
         Path(ws["workspace_dir"]).mkdir(parents=True, exist_ok=True)
         self._write_launch_tmp_marker(ws["workspace_dir"], workspace_id=ws["workspace_id"], task_id=task["task_id"])
+        task["preparation_log_path"] = str(job.log_path)
         self._preparation_jobs[task["task_id"]] = job
         task["process_status"] = "preparing"
         ws["workflow_preparation"]["status"] = "preparing"
@@ -143,6 +147,9 @@ class ManagedWorkflowMixin:
                     task.update(process_status="stopped" if job.cancelled.is_set() else "failed",
                                 task_outcome="cancelled" if job.cancelled.is_set() else "failed",
                                 error=str(job.error or "Preparation cancelled"), finished_at=time.time())
+                    task["preparation_failure"] = {"phase": job.phase, "exit_code": job.exit_code,
+                        "log_path": str(job.log_path),
+                        "next_action": "Ask the operator to inspect Task preparation logs and correct the preparation failure, then explicitly retry with retry_preparation=true."}
                     ws["workflow_preparation"]["status"] = "failed"
                 else:
                     ws["workflow_preparation"]["status"] = "ready"
@@ -198,6 +205,10 @@ class ManagedWorkflowMixin:
                          "agent_run.result_path": str(history / "run_result.json"),
                          "multi_agent.max_workers": profile.max_subagents})
         req["override"] = override
+        from ucagent.util.log_files import super_log_files
+        files = super_log_files(req.get("output_logs", {}), req["task_id"], req["client_id"])
+        # Raw launch flags must never redirect siblings into one shared file.
+        req.update(log=bool(files), log_file=files.get("system"), msg_file=files.get("messages"))
         return req
 
     def _archive_task(self, task):

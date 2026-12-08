@@ -86,7 +86,7 @@ def canonical_file(value, *, inputs_only=False):
     path = PurePosixPath(value)
     if (not value or "\\" in value or path.is_absolute() or path.as_posix() != value
             or ".." in path.parts or not path.parts or any(p.startswith(".") for p in path.parts)
-            or path.parts[0] == "Guide_Doc" or (inputs_only and (len(path.parts) < 2 or path.parts[0] != "inputs"))):
+            or path.parts[0] == "guide_doc" or (inputs_only and (len(path.parts) < 2 or path.parts[0] != "inputs"))):
         raise ValueError("Use canonical relative data files; target files must be under inputs/")
     return path
 

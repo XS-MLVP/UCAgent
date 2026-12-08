@@ -351,4 +351,4 @@ class WaveInfo(UCTool):
                     "next_action": "Preserve the actual failure and ask the operator to repair the waveform tool before retrying WaveInfo."}
         except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
             return {"ok": False, "error_code": "UT_WAVEFORM_INVALID", "error": str(error)[:1800],
-                    "next_action": "Use the exact executed node and recorded waveform. Inspect the catalog, then request a bounded signal window using Guide_Doc/ut-waveform.md. Ask the operator if the waveform reader is unavailable."}
+                    "next_action": "Use the exact executed node and recorded waveform. Inspect the catalog, then request a bounded signal window using guide_doc/ut_waveform.md. Ask the operator if the waveform reader is unavailable."}

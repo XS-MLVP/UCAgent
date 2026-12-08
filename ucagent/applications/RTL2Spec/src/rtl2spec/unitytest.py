@@ -66,7 +66,7 @@ def continue_to_unitytest(config_file: Path, settings: LaunchSettings,
 
     from ucagent.util.config import get_config
 
-    workflow_file = Path(__file__).parent / "workflows" / f"{settings.workflow}.yaml"
+    workflow_file = Path(__file__).parent / "workflows" / f"{settings.workflow.replace('-', '_')}.yaml"
     cfg = get_config(str(config_file), workspace=str(workspace), workflow_config_file=str(workflow_file))
     field = "GENERIC_CONFIG" if settings.workflow.startswith("generic") else "XS_CONFIG"
     config = cfg.get_value(f"template_overwrite.{field}")

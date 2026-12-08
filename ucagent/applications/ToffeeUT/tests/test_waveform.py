@@ -107,7 +107,7 @@ def test_exact_samples_at_first_held_and_last_time(project, waveform_input, at, 
 @pytest.fixture
 def reader_report():
     """Use the documented complete reader example when exercising synthetic export bindings."""
-    guide = Path(__file__).parents[1] / 'src/toffee_ut/Guide_Doc/ut-results.md'
+    guide = Path(__file__).parents[1] / 'src/toffee_ut/guide_doc/ut_results.md'
     return guide.read_text().split('````markdown\n', 1)[1].split('## 机器关联', 1)[0]
 
 

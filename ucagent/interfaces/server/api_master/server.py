@@ -570,14 +570,24 @@ class MasterApiServer(
                     "submission_key", "business_key", "instruction", "request_id", "failure_count", "launch_profile"):
             if key in req:
                 task[key] = copy.deepcopy(req[key])
-        pathlib.Path(stdout_log).touch()
-        pathlib.Path(stderr_log).touch()
-        pathlib.Path(web_console_log).touch()
+        if task.get("role") == "super":
+            task["output_logs"] = ({"system": req["log_file"], "messages": req["msg_file"]}
+                                   if req.get("log_file") and req.get("msg_file") else {})
+            task.update(stdout_log_path="", stderr_log_path="", web_console_log_path="")
+        else:
+            pathlib.Path(stdout_log).touch()
+            pathlib.Path(stderr_log).touch()
+            pathlib.Path(web_console_log).touch()
         with self._tasks_lock:
             if task_id in self._tasks and task_id not in self._dispatching:
                 if requested_task_id:
                     raise ValueError(f"Task '{task_id}' already exists")
                 raise ValueError("Generated duplicate task id")
+            previous = self._tasks.get(task_id, {})
+            if previous.get("client_id") == client_id:
+                for key in ("preparation_log_path", "preparation_progress", "preparation_failure"):
+                    if key in previous:
+                        task[key] = copy.deepcopy(previous[key])
             self._tasks[task_id] = task
         if task["workspace_id"]:
             with self._workspaces_lock:
@@ -754,7 +764,9 @@ class MasterApiServer(
 
     def _pipe_task_log(self, task_id: str, stream: Any, log_fh: Any, stream_name: str) -> None:
         try:
-            for line in iter(stream.readline, ""):
+            read = ((lambda: stream.read(4096)) if self._tasks.get(task_id, {}).get("role") == "super"
+                    else stream.readline)
+            for line in iter(read, ""):
                 log_fh.write(line)
         except Exception as exc:
             warning(f"Task {task_id} {stream_name} capture failed: {exc}")
@@ -811,6 +823,12 @@ class MasterApiServer(
                     thread.join(timeout=join_timeout)
                 except RuntimeError:
                     pass
+        task = self._tasks.get(task_id)
+        if task and task.get("role") == "super" and runtime.get("stderr_log") is not None:
+            process = runtime.get("process")
+            if process is not None and process.poll() not in (None, 0):
+                task["launch_error"] = (runtime["stdout_log"].snapshot()
+                                        + runtime["stderr_log"].snapshot())[-32768:]
         for key in ("stdout_log", "stderr_log"):
             fh = runtime.get(key)
             try:
@@ -924,6 +942,12 @@ class MasterApiServer(
         runtime = self._task_runtime.get(task_id)
         if not runtime:
             return
+        task = self._tasks.get(task_id)
+        if task and task.get("role") == "super" and runtime.get("stderr_log") is not None:
+            process = runtime.get("process")
+            if process is not None and process.poll() not in (None, 0):
+                task["launch_error"] = (runtime["stdout_log"].snapshot()
+                                        + runtime["stderr_log"].snapshot())[-32768:]
         for key in ("stdout_log", "stderr_log"):
             fh = runtime.get(key)
             try:
@@ -1730,7 +1754,10 @@ class MasterApiServer(
             task["finished_at"] = _now()
             task["cmd_api"]["status"] = "stopped"
             task["terminal_api"]["status"] = "stopped"
-            self._append_task_log(task["stderr_log_path"], f"Launch failed in {launch_mode} mode: {exc}")
+            if task.get("role") == "super":
+                task["launch_error"] = str(exc)[-16384:]
+            else:
+                self._append_task_log(task["stderr_log_path"], f"Launch failed in {launch_mode} mode: {exc}")
             self._mark_dirty()
             raise
         task["started_at"] = _now()

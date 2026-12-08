@@ -568,7 +568,7 @@ class WorkflowBuildOutputChecker(WorkflowBuildConfigChecker):
                 "copy_details": example_copy_error,
             }
 
-        tool_generation_doc = root / "Guide_Doc" / "tool_generation.md"
+        tool_generation_doc = root / "guide_doc" / "tool_generation.md"
         if tool_generation_doc.is_file():
             doc_text = tool_generation_doc.read_text(encoding="utf-8")
             required_doc_text = ["tool_specs", "check_tool_specs", "check_tools", "test_tools", "test_mcp", "GeneratedTools"]
@@ -683,7 +683,7 @@ class WorkflowMinimalInitChecker(WorkflowBuildConfigChecker):
             "Makefile",
             "config.yaml",
             "README.md",
-            "Guide_Doc/overview.md",
+            "guide_doc/overview.md",
             "install.py",
             ".install/README.md",
             ".install/manifest.json",
@@ -709,7 +709,7 @@ class WorkflowMinimalInitChecker(WorkflowBuildConfigChecker):
                 "proxy_on",
                 "--config ./config.yaml",
                 "--output $(OUT)",
-                "--guid-doc-path ./Guide_Doc/",
+                "--guide-doc-path ./guide_doc/",
                 "--append-py-path .",
                 "--mcp-server-port $(MCP_SERVER_PORT)",
                 "--loop",
@@ -1566,7 +1566,7 @@ class WorkflowRuntimeConfigAuditChecker(WorkflowBuildConfigChecker):
 
 
 class WorkflowGeneratedGuideDocChecker(WorkflowBuildConfigChecker):
-    """Validate generated Guide_Doc and config registration."""
+    """Validate generated guide_doc and config registration."""
 
     def __init__(self, workflow_root: str, required_docs: list[str] | None = None, required_headings: list[str] | None = None, manifest_path: str = "", **kwargs):
         super().__init__(kwargs.get("build_config_path", ""), **kwargs)
@@ -1636,7 +1636,7 @@ class WorkflowGeneratedGuideDocChecker(WorkflowBuildConfigChecker):
                 "coverage_errors": coverage_errors,
                 "stale_generated_documents": provenance_errors,
             }
-        return True, {"message": "generated Guide_Doc passed", "docs": self.required_docs}
+        return True, {"message": "generated guide_doc passed", "docs": self.required_docs}
 
 
 class WorkflowMigrationPackageChecker(WorkflowBuildConfigChecker):
@@ -2566,7 +2566,7 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
     quickstart_path = root / "docs" / "01快速启动.md"
     quickstart = quickstart_path.read_text(encoding="utf-8") if quickstart_path.is_file() else ""
     makefile = (root / "Makefile").read_text(encoding="utf-8") if (root / "Makefile").is_file() else ""
-    overview = (root / "Guide_Doc" / "overview.md").read_text(encoding="utf-8") if (root / "Guide_Doc" / "overview.md").is_file() else ""
+    overview = (root / "guide_doc" / "overview.md").read_text(encoding="utf-8") if (root / "guide_doc" / "overview.md").is_file() else ""
 
     missing_readme = []
     for line in ["TARGET=", "input/", "output/", "make check_input", "make check_example", "make run"]:
@@ -2745,7 +2745,7 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
                             f"config.yaml:{stage.get('name')}:{field}:{value}"
                         )
 
-    for scan_root in ("checkers", "Guide_Doc"):
+    for scan_root in ("checkers", "guide_doc"):
         base = root / scan_root
         if not base.is_dir():
             continue
@@ -2808,10 +2808,10 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
     for obsolete in ("config/default.yaml", "config/empty.yaml"):
         if (root / obsolete).exists():
             standard_path_errors.append(f"{obsolete}: obsolete duplicate runtime config is forbidden")
-    if (root / "Guide_Doc" / "tool_generation_guide.md").exists():
-        standard_path_errors.append("Guide_Doc/tool_generation_guide.md: WFB reference doc leaked into child workflow")
-    if (root / "Guide_Doc" / "checker_generation_guide.md").exists():
-        standard_path_errors.append("Guide_Doc/checker_generation_guide.md: WFB reference doc leaked into child workflow")
+    if (root / "guide_doc" / "tool_generation_guide.md").exists():
+        standard_path_errors.append("guide_doc/tool_generation_guide.md: WFB reference doc leaked into child workflow")
+    if (root / "guide_doc" / "checker_generation_guide.md").exists():
+        standard_path_errors.append("guide_doc/checker_generation_guide.md: WFB reference doc leaked into child workflow")
 
     failed = any([
         missing_readme, missing_quickstart, missing_overview, missing_makefile,
@@ -2927,7 +2927,7 @@ class WorkflowGuideDocSpecChecker(WorkflowBuildConfigChecker):
         missing_specific = [name for name in required if name not in stage_specific_covered]
         if missing_specific:
             errors.append("missing stage-specific GuideDoc: " + ", ".join(missing_specific))
-        generic_paths = {"Guide_Doc/overview.md", "Guide_Doc/operation.md"}
+        generic_paths = {"guide_doc/overview.md", "guide_doc/operation.md"}
         doc_paths = set(self._paths(doc_items, fallback_name=False))
         if doc_paths and doc_paths.issubset(generic_paths):
             errors.append("required_guidedocs cannot be only overview.md/operation.md")

@@ -62,7 +62,17 @@ def _signature(workspace, payload, *, create=False):
     return hmac.new(path.read_bytes(), encoded, hashlib.sha256).hexdigest()
 
 
-class RunSourceStale(ValueError):
+def configured_seed(cfg):
+    """Read an optional fixed task seed without requiring workflow-only configuration."""
+    runtime = cfg.get_value("runtime_options", None) if cfg is not None else None
+    return runtime.get_value("ut_run_seed", None) if runtime is not None else None
+
+
+class RunNotApplicable(ValueError):
+    """An authentic run needs replacement for the current execution conditions."""
+
+
+class RunSourceStale(RunNotApplicable):
     """The signed receipt describes a previous set of test inputs."""
 
     def __init__(self, message, changed=()):
@@ -71,15 +81,7 @@ class RunSourceStale(ValueError):
 
 
 class RunCoveragePreflight(ValueError):
-    """Describe missing current execution evidence before an expensive full rerun."""
-
-    def __init__(self, message, missing=(), *, pending_points=(), pending_total=0, coverage_targets=None):
-        """Carry missing pytest nodes or a bounded sample of unresolved coverage points."""
-        super().__init__(message)
-        self.missing = tuple(missing)
-        self.pending_points = tuple(pending_points)
-        self.pending_total = pending_total
-        self.coverage_targets = coverage_targets or {}
+    """An explicitly supplied coverage comparison or full execution request is invalid."""
 
 
 def validate_run(workspace, project, record, *, current=True, historical=False):
@@ -101,7 +103,7 @@ def validate_run(workspace, project, record, *, current=True, historical=False):
     for relative in documents:
         path = local_path(run, relative)
         if not path.is_file():
-            raise ValueError(f"Run artifact changed or is missing: {relative}")
+            raise FileNotFoundError(f"Run artifact is missing: {relative}")
         revision = file_revision(path)
         if cached_digest(path, revision) != record["files"][relative]:
             raise ValueError(f"Run artifact changed or is missing: {relative}")
@@ -111,6 +113,8 @@ def validate_run(workspace, project, record, *, current=True, historical=False):
     if record.get("source_before", record["source_after"]) != record["source_after"]:
         raise ValueError("Sources changed during the run; rerun after edits finish")
     if current:
+        if record.get("runtime") != runtime_info():
+            raise RunNotApplicable("Run execution environment changed; call RunToffee() for current full evidence")
         actual = source_identity(root, workspace, record["extra_inputs"])
         signed = record["source_after"]
         if actual != signed:
@@ -145,15 +149,16 @@ def validate_run(workspace, project, record, *, current=True, historical=False):
         for artifact in manifest.get("artifacts", []):
             for filename, expected in artifact.get("build", {}).get("files", {}).items():
                 path = Path(filename)
-                if (not path.resolve().is_relative_to(Path(workspace).resolve()) or not path.is_file()
-                        or cached_digest(path) != expected):
-                    raise ValueError(f"Native build input changed or is outside the workspace: {filename}")
+                if not path.resolve().is_relative_to(Path(workspace).resolve()):
+                    raise ValueError(f"Native build input is outside the workspace: {filename}")
+                if not path.is_file() or cached_digest(path) != expected:
+                    raise RunNotApplicable(f"Native build input changed: {filename}; call RunToffee() for a new full")
     if not isinstance(record["full_selection"], bool) or record["full_selection"] and cases.get("deselected"):
         raise ValueError("Run selection omits collected cases")
     return {"record": {**record, "signature": signature}, "cases": cases, "manifest": manifest}
 
 
-def current_run(workspace, project, dut=None, *, full=False, nodeid=None):
+def current_run(workspace, project, dut=None, *, full=False, nodeid=None, seed=None):
     """Read the selected DUT's full run, one node's delta, or its latest attempt."""
     from .run_state import read_run_state
 
@@ -169,7 +174,7 @@ def current_run(workspace, project, dut=None, *, full=False, nodeid=None):
     state = read_run_state(workspace, project, dut)
     if nodeid is not None:
         attempt = state.get("case_attempts", {}).get(nodeid)
-        for checked, _ in current_case_runs(workspace, project, dut, nodeid=nodeid, state=state):
+        for checked, _ in current_case_runs(workspace, project, dut, nodeid=nodeid, state=state, seed=seed):
             return {**checked, "case_attempt": attempt}
         detail = f" Latest attempt: {attempt['run']} ({attempt['status']})." if attempt else ""
         raise ValueError(f"No current execution evidence for {nodeid}.{detail}")
@@ -185,6 +190,8 @@ def current_run(workspace, project, dut=None, *, full=False, nodeid=None):
         checked = archived_run(workspace, project, entry["run"])
     if checked["record"]["dut"] != dut or (full and not checked["record"]["full_selection"]):
         raise ValueError(f"{entry['run']} does not match the requested DUT and selection")
+    if seed is not None and checked["record"]["seed"] != seed:
+        raise RunNotApplicable(f"Run seed differs from requested seed {seed}; call RunToffee() for a new full")
     return checked
 
 
@@ -212,6 +219,7 @@ def current_case_runs(workspace, project, dut, *, nodeid=None, seed=None, state=
     if state is None:
         state = read_run_state(workspace, project, dut)
     root = local_path(workspace, project, allow_root=True)
+    runtime = runtime_info() if runtime is None else runtime
     snapshots = {}
     selections = {}
     for node, entry in state["delta"].items():
@@ -343,36 +351,18 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
     if expected_sources is not None and before != expected_sources:
         return {"ok": False, "error_code": "UT_COVERAGE_PREFLIGHT", "error": "Inputs changed after targeted preflight",
                 "next_action": "Verify the current exact-node batch before requesting full execution."}
-    expected_nodes = None
+    expected_nodes, batch_report = None, None
     if coverage_batch is not None:
-        from .coverage_preflight import check_coverage_batch, check_case_union
+        from .coverage_preflight import check_coverage_batch
 
         if not full_requested or not line_coverage_required:
             raise RunCoveragePreflight("Coverage preflight requires the complete native test selection")
         try:
-            coverage_state = check_coverage_batch(workspace, project, dut, seed, coverage_batch, before, thresholds)
+            coverage_state, batch_report = check_coverage_batch(workspace, project, dut, seed, coverage_batch, before, thresholds)
         except RunCoveragePreflight:
             raise
         except (ValueError, KeyError, TypeError, OSError) as error:
             raise RunCoveragePreflight(str(error)) from error
-        with TemporaryDirectory(prefix=".coverage-collect-", dir=results) as temporary:
-            folder = Path(temporary)
-            cases_file = folder / "cases.json"
-            collect = [*pytest_command, "--collect-only", f"--toffee-ut-cases={cases_file}",
-                       "-o", f"cache_dir={folder / 'cache'}", f"--basetemp={folder / 'tmp'}", *targets]
-            code, interrupted = execute(collect, root, folder / "stdout.log", folder / "stderr.log",
-                                        timeout, cancelled, progress, env)
-            if code or interrupted or not cases_file.is_file():
-                with (folder / "stderr.log").open("rb") as stderr, (folder / "stdout.log").open("rb") as stdout:
-                    log = stderr if stderr.seek(0, os.SEEK_END) else stdout
-                    size = log.seek(0, os.SEEK_END)
-                    log.seek(max(0, size - 1000))
-                    detail = log.read().decode(errors="replace").strip()
-                raise RunCoveragePreflight(f"Cannot collect the current full selection. {interrupted or detail}")
-            collection = json.loads(cases_file.read_bytes())
-        expected_nodes = check_case_union(workspace, project, dut, seed, coverage_state, collection, before, runtime)
-        if source_identity(root, workspace, extra_inputs) != before:
-            raise RunCoveragePreflight("Inputs changed during coverage preflight; finish edits and recheck the batch")
     requested_nodes = {}
     if not keyword and not markers:
         for target in targets:
@@ -389,6 +379,37 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
         state["latest"] = {"run": run, "order": order, "status": "running"}
     error_code = "RUN_INCOMPLETE"
     try:
+        if full_requested:
+            with TemporaryDirectory(prefix=".full-collect-", dir=results) as temporary:
+                folder = Path(temporary)
+                cases_file = folder / "cases.json"
+                collect = [*pytest_command, "--collect-only", f"--toffee-ut-cases={cases_file}",
+                           "-o", f"cache_dir={folder / 'cache'}", f"--basetemp={folder / 'tmp'}", *targets]
+                try:
+                    code, interrupted = execute(collect, root, folder / "stdout.log", folder / "stderr.log",
+                                                timeout, cancelled, progress, env)
+                    if code or interrupted or not cases_file.is_file():
+                        with (folder / "stderr.log").open("rb") as stderr, (folder / "stdout.log").open("rb") as stdout:
+                            log = stderr if stderr.seek(0, os.SEEK_END) else stdout
+                            size = log.seek(0, os.SEEK_END)
+                            log.seek(max(0, size - 1000))
+                            detail = log.read().decode(errors="replace").strip()
+                        error_code = interrupted.upper() if interrupted else "RUN_INCOMPLETE"
+                        raise ValueError(f"Cannot collect the current full selection. {interrupted or detail}")
+                    collection = json.loads(cases_file.read_bytes())
+                    nodes = collection["collection"]
+                    if (not collection["collect_only"] or collection["errors"] or collection["deselected"]
+                            or not nodes or len(nodes) != len(set(nodes))):
+                        raise ValueError("The full pytest collection is empty, deselected, or has collection errors")
+                    expected_nodes = set(nodes)
+                    if source_identity(root, workspace, extra_inputs) != before:
+                        raise RunSourceStale("Inputs changed during full collection; finish edits and retry RunToffee()")
+                except (ValueError, KeyError, TypeError, OSError):
+                    direct_path(destination).mkdir(exist_ok=True)
+                    for filename in ("stdout.log", "stderr.log", "cases.json"):
+                        if (folder / filename).is_file():
+                            shutil.copyfile(folder / filename, destination / filename)
+                    raise
         stdout_path, stderr_path = results / f".{run_id}.stdout", results / f".{run_id}.stderr"
         returncode, interrupted = execute(command, root, stdout_path, stderr_path, timeout, cancelled, progress, env)
         direct_path(destination).mkdir(exist_ok=True)
@@ -418,15 +439,13 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
                     raise ValueError(f"Waveform is outside its run or DUT: {relative}")
                 if relative not in waves:
                     waves[relative] = list(file_revision(path))
-        coverage_revisions, coverage_reports = {}, {}
+        coverage_revisions = {}
         for artifact in manifest.get("artifacts", ()):
             kind = artifact["kind"]
             if kind in {"native", "functional", "html"}:
                 _, relative, revision = coverage_artifact_revision(destination, artifact)
                 if kind != "html":
                     coverage_revisions[relative] = list(revision)
-                if kind in {"functional", "html"}:
-                    coverage_reports[kind] = f"{run}/{relative}"
         record = {"schema_version": 2, "run": run, "dut": dut, "order": order,
                   "selection": {"targets": targets, "keyword": keyword, "markers": markers},
                   "full_selection": full_requested and not case_data.get("deselected"),
@@ -439,7 +458,7 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
         checked = validate_run(workspace, project, record, current=False)
         if expected_nodes is not None:
             if not record["full_selection"] or set(checked["cases"]["collection"]) != expected_nodes:
-                raise ValueError("Full collection differs from the preflight collection")
+                raise ValueError("Full execution differs from the collected selection")
         cases = checked["cases"]["cases"]
         outcomes = {node: row["status"] for node, row in cases.items()}
         if full_requested and not record["full_selection"]:
@@ -466,12 +485,25 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
             state["pruned_runs"] = prune_runs(workspace, project, dut)
         except (OSError, ValueError) as cleanup_error:
             state["cleanup_error"] = str(cleanup_error)
+    return run_result(root, checked, state, **({"coverage_batch": batch_report} if batch_report is not None else {}))
+
+
+def run_result(root, checked, state, **details):
+    """Present the same recorded outcomes for executed and reused full evidence."""
+    record, cases = checked["record"], checked["cases"]["cases"]
+    run = record["run"]
+    folder = local_path(root, run)
+    coverage_reports = {}
+    for artifact in checked["manifest"].get("artifacts", ()):
+        if artifact["kind"] in {"functional", "html"}:
+            path = Path(artifact["path"])
+            coverage_reports[artifact["kind"]] = f"{run}/{path.relative_to(folder).as_posix()}"
     failures = [{"nodeid": nodeid, "status": row["status"],
                  "phases": {key: value for key, value in row["phases"].items() if value.get("failure")}}
                  for nodeid, row in cases.items() if row["status"] in {"FAIL", "ERROR", "XPASS", "INCOMPLETE"}]
     uncertain = [{"nodeid": nodeid, **row["phases"]["call"]["uncertain"]}
                  for nodeid, row in cases.items() if row["status"] == "UNCERTAIN"]
-    return {"ok": True, "run": run, **state, "tests": checked["cases"]["counts"],
+    return {"ok": True, "run": run, **state, **details, "tests": checked["cases"]["counts"],
             "full_selection": record["full_selection"], "failures": failures[:12],
             "failures_total": len(failures), "uncertain": uncertain[:12], "uncertain_total": len(uncertain),
             "artifact_manifest": f"{run}/manifest.json", "coverage_reports": coverage_reports,

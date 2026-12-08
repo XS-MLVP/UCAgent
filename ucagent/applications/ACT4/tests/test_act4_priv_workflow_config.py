@@ -274,7 +274,8 @@ def test_native_inputs_and_validation_are_gated():
     plan_stage = next(stage for stage in stages if stage["name"] == "coverpoints file generation and testplan optimization")
     assert _checker(plan_stage, "act4_native_plan_check")["args"]["phase"] == "plan"
     assert _checker(stages[-3], "act4_native_contribution_assets")["args"]["kind"] == "privileged"
-    for workflow_file in Path(WORKFLOW).parent.glob('*-suite-generation.yaml'):
+    for name in ('privileged_suite_generation.yaml', 'unprivileged_suite_generation.yaml'):
+        workflow_file = WORKFLOW.with_name(name)
         assert [stage['name'] for stage in yaml.safe_load(workflow_file.read_bytes())['stage'][-5:]] == [
             'review_repair', 'verify_completed_capabilities', 'prepare_to_contribute', 'validate_native_contribution', 'generate_final_human_report']
     for stage in stages:

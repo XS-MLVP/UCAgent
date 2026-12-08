@@ -27,7 +27,7 @@ def is_repository_owned(path: Path) -> bool:
     parts = path.relative_to(ROOT).parts
     if not parts or EXCLUDED_PARTS.intersection(parts):
         return False
-    if parts[0] in {"inputs", "outputs", "Guide_Doc"}:
+    if parts[0] in {"inputs", "outputs", "guide_doc"}:
         return False
     return True
 
@@ -59,7 +59,7 @@ def main() -> int:
 
     resources = ROOT / "src/rtl2spec"
     template = (
-        resources / "Guide_Doc/chip_design_document_template_zh.md"
+        resources / "guide_doc/chip_design_document_template_zh.md"
     )
     if not template.is_file() or not re.search(
         r"^> 模板结构版本：v\d+\.\d+\.\d+$", template.read_text(encoding="utf-8"), re.M
@@ -70,14 +70,14 @@ def main() -> int:
             "plugin resources must contain exactly one canonical document template"
         )
     for relative in (
-        "Guide_Doc/generation-guide.md",
-        "Guide_Doc/generic-generation-guide.md",
-        "Guide_Doc/xiangshan-input-guide.md",
-        "Guide_Doc/source-review-guide.md",
-        "Guide_Doc/finalization-guide.md",
-        "Guide_Doc/artifact-templates.json",
-        "workflows/xiangshan-design-document.yaml",
-        "workflows/generic-design-document.yaml",
+        "guide_doc/generation_guide.md",
+        "guide_doc/generic_generation_guide.md",
+        "guide_doc/xiangshan_input_guide.md",
+        "guide_doc/source_review_guide.md",
+        "guide_doc/finalization_guide.md",
+        "guide_doc/artifact_templates.json",
+        "workflows/xiangshan_design_document.yaml",
+        "workflows/generic_design_document.yaml",
     ):
         if not (resources / relative).is_file():
             errors.append(f"missing plugin resource: {relative}")

@@ -4,7 +4,7 @@
 UCAgent classifies an extension by the capabilities it declares.
 
 - **Application** declares at least one workflow in `Plugin.workflows`. Projects such as `unittest` and `formal` provide complete task entry points and can launch with `ucagent <app-id>`.
-- **Plugin** leaves `Plugin.workflows` empty and can join a task through `--plugin <id-or-path>`. It can contribute Tools, Checkers, Skills, Guide_Doc, commands, or hooks. Applications can contribute the same capabilities.
+- **Plugin** leaves `Plugin.workflows` empty and can join a task through `--plugin <id-or-path>`. It can contribute Tools, Checkers, Skills, guide_doc, commands, or hooks. Applications can contribute the same capabilities.
 
 Both use the `Plugin` descriptor, the `ucagent.plugins` entry point group, and the local `ucagent-plugin.toml` manifest. UCAgent discovers installed distributions through entry points and source projects through configured search paths. Global builds its workflow catalog from discovered descriptors. A task activates the selected extensions and its workflow's owning application.
 
@@ -167,13 +167,13 @@ DesignWithPPA/
 │       ├── assets/
 │       ├── checkers/
 │       ├── workflows/
-│       ├── Guide_Doc/
+│       ├── guide_doc/
 │       ├── templates/
 │       └── skills/
 └── tests/
 ```
 
-Create only actual resource directories for release. Pure Tool, pure Checker, pure Skill, pure Guide_Doc, or pure workflow plugins are all valid. Additional contributions can be added in the same distribution later without modifying the UCAgent core package. Runtime scripts can be placed in `scripts/` within the package; test and maintenance configurations belong in the plugin project root. Co-located plugins follow the same structure, with the project root located at `ucagent/applications/<Project Directory>/`. The loader locates the project via the manifest, independent of the parent directory name. The standard structure does not require empty directories to be retained.
+Create only actual resource directories for release. Pure Tool, pure Checker, pure Skill, pure guide_doc, or pure workflow plugins are all valid. Additional contributions can be added in the same distribution later without modifying the UCAgent core package. Runtime scripts can be placed in `scripts/` within the package; test and maintenance configurations belong in the plugin project root. Co-located plugins follow the same structure, with the project root located at `ucagent/applications/<Project Directory>/`. The loader locates the project via the manifest, independent of the parent directory name. The standard structure does not require empty directories to be retained.
 
 ## Local Source Manifest
 
@@ -300,7 +300,7 @@ def get_plugin():
         root=root,
         tool_factories=(create_tools,),
         checkers=(TimingBudgetChecker,),
-        guide_doc_paths=(root / "Guide_Doc",),
+        guide_doc_paths=(root / "guide_doc",),
         skill_paths=(root / "skills",),
         requires_ucagent=">=2.0.0,<3.0.0",
         python_requirements=("vcdvcd>=2.3.5,<3.0.0",),
@@ -318,7 +318,7 @@ All `Plugin` capability fields default to empty:
 | :--- | :--- |
 | `tool_factories` | Creates one or more `UCTool` instances; does not depend on workflows |
 | `checkers` | Registers one or more `Checker` subclasses; does not depend on Tools or workflows |
-| `guide_doc_paths` | Includes runtime `Guide_Doc` files or directories when the plugin is activated |
+| `guide_doc_paths` | Includes runtime `guide_doc` files or directories when the plugin is activated |
 | `skill_paths` | Copies the Skill collection directory when the plugin is activated and Skill functionality is enabled |
 | `workflows` | Optional complete configuration entry points and workflow-specific resources |
 | `manager_tools` | Contribute stage manager tools selectable by workflows |
@@ -452,19 +452,19 @@ Import order is part of the safety contract. The current UCAgent root must prece
 
 Testing for such Checkers must simultaneously prove: the source plugin can import the current UCAgent in an isolated subprocess; the target module does not appear in the parent process's `sys.modules`; modifications to environment variables, module global state, and bytecode in the subprocess do not pollute the main process or workspace; and import failures, timeouts, and excessive output return bounded diagnostics.
 
-## Independent Guide_Doc and Skill
+## Independent guide_doc and Skill
 
-`guide_doc_paths` and `skill_paths` are plugin-level contributions that take effect upon selecting the plugin, without requiring the selection of `--workflow`. A `Guide_Doc` may declare a single file or directory; `Skill` paths must be collection directories containing at least one valid `SKILL.md`. Each Skill's YAML frontmatter must include a standardized `name` and a non-empty `description`, with `name` matching the directory name. `Guide_Doc` contributions require the final configuration's `guide_doc.enable` to be `true`; disabling the special runtime `Guide_Doc` mode will explicitly reject Doc plugins without copying files to unused locations. Plugin Skills are copied to:
+`guide_doc_paths` and `skill_paths` are plugin-level contributions that take effect upon selecting the plugin, without requiring the selection of `--workflow`. A `guide_doc` may declare a single file or directory; `Skill` paths must be collection directories containing at least one valid `SKILL.md`. Each Skill's YAML frontmatter must include a standardized `name` and a non-empty `description`, with `name` matching the directory name. `guide_doc` contributions require the final configuration's `guide_doc.enable` to be `true`; disabling the special runtime `guide_doc` mode will explicitly reject Doc plugins without copying files to unused locations. Plugin Skills are copied to:
 
 ```text
 <workspace>/.ucagent/skills/ext/<plugin-id>/
 ```
 
-Skills are always optional capabilities. Setting the final configuration `skill.use_skill: false` or CLI `--no-use-skill` will skip all plugin Skill copying, tool usage, and evidence gates, but will not disable the same plugin's Tools, Checkers, Guide_Docs, or workflows. Plugin-level `Guide_Doc` contributions will still load normally. Stage configurations reference copied plugin Skills via `ext/<plugin-id>/<skill-relative-path>`.
+Skills are always optional capabilities. Setting the final configuration `skill.use_skill: false` or CLI `--no-use-skill` will skip all plugin Skill copying, tool usage, and evidence gates, but will not disable the same plugin's Tools, Checkers, guide_docs, or workflows. Plugin-level `guide_doc` contributions will still load normally. Stage configurations reference copied plugin Skills via `ext/<plugin-id>/<skill-relative-path>`.
 
-### Guide_Doc Core Guide
+### guide_doc Core Guide
 
-Plugins or plugin workflows can precisely select how to reuse the `Guide_Doc` file provided by the current language's default configuration via `guide_doc.core_copy_policy` in their own configuration YAML:
+Plugins or plugin workflows can precisely select how to reuse the `guide_doc` file provided by the current language's default configuration via `guide_doc.core_copy_policy` in their own configuration YAML:
 
 ```yaml
 guide_doc:
@@ -488,7 +488,7 @@ All four fields must be present simultaneously, with the following meanings:
 | `override` | Do not copy the core document; instead, copy the plugin-provided file at the same path; startup fails if the plugin does not provide it |
 | `ignore` | Do not copy the core document; the plugin must also not provide a file at the same path |
 
-List items are exact POSIX file paths relative to the current language's default `Guide_Doc` root directory. Paths must use canonical form; they cannot be absolute paths, contain `..`, backslashes, leading/trailing whitespace, or duplicates; the three action lists must also be disjoint. Explicitly listed paths must indeed exist in the current language's default documentation. Plugin-added documents that do not conflict with the core do not need to be listed in the policy and will be copied normally.
+List items are exact POSIX file paths relative to the current language's default `guide_doc` root directory. Paths must use canonical form; they cannot be absolute paths, contain `..`, backslashes, leading/trailing whitespace, or duplicates; the three action lists must also be disjoint. Explicitly listed paths must indeed exist in the current language's default documentation. Plugin-added documents that do not conflict with the core do not need to be listed in the policy and will be copied normally.
 
 This configuration follows the standard configuration layering rules: a plugin workflow YAML can declare defaults, and workspace configuration, explicit `--config`, and CLI `--override` can further override it. Lists use full replacement semantics, so when overriding an action list, the complete list required for that layer should be provided. When no policy is declared, the core defaults to all `retain`, maintaining the original behavior of standard workflows.
 
@@ -515,8 +515,8 @@ from ucagent import CommandRequirement, PluginWorkflow
 
 workflow = PluginWorkflow(
     name="unit-design-tdd",
-    config_file=root / "workflows" / "unit-design-tdd.yaml",
-    guide_doc_paths=(root / "Guide_Doc",),
+    config_file=root / "workflows" / "unit_design_tdd.yaml",
+    guide_doc_paths=(root / "guide_doc",),
     template_dir=root / "templates" / "unit_design",
     template_target="{OUT}",
     template_context_factory=build_template_context,
@@ -549,7 +549,7 @@ Resources and dependency fields of `PluginWorkflow` are optional:
 | Field | Contract After Workflow Selection |
 | :--- | :--- |
 | `config_file` | Independent workflow configuration layer; must be a YAML file within the plugin root |
-| `guide_doc_paths` | Appends this workflow's exclusive runtime Guide_Doc |
+| `guide_doc_paths` | Appends this workflow's exclusive runtime guide_doc |
 | `template_dir` | This workflow's template source directory |
 | `template_target` | Workspace-relative target template, e.g., `{OUT}`; must not resolve to workspace root, escape paths, or overlap with read-only paths |
 | `template_context_factory` | Optional trusted function; returns additional template variables based on final configuration and core template context, cannot override core values like `DUT`, `OUT`, `WORKSPACE` |
@@ -562,7 +562,7 @@ Plugin-level dependencies are checked when the plugin is activated; workflow dep
 
 The `guide_doc_paths` and `skill_paths` of a workflow are appended to plugin-level resources only when that workflow is selected; duplicate declared paths are deduplicated. `template_dir` remains a workflow-exclusive resource because template rendering must remain consistent with the complete configuration entry for that run. Different Skill roots cannot contain Skills that would be copied to the same relative path within the same plugin; such target conflicts will cause startup failure rather than silently overwriting.
 
-All declared workflow configurations, Guide_Doc, templates, Skills, and assets must exist and be located within `Plugin.root`; symbolic links must not escape. If a plugin's multiple Guide_Doc sources provide different content to the same path, startup will fail. When a plugin and core document share the same name, it is handled according to `guide_doc.core_copy_policy`; silent overwriting will not occur when `override` is not explicitly allowed. Identical retained files allow idempotent reuse. Plugin Skills are an optional acceleration path: under `--no-use-skill`, Skills are not copied, but workflow prompts, tools, and Checkers must still provide complete non-Skill paths while maintaining the same acceptance criteria. When `template_target` is specified, the renderer only includes and renders files owned by the template source, without traversing or rewriting other existing products in the target directory, and will also reject overlaps with specific read-only paths like `{DUT}` in `un_write_dirs` before writing.
+All declared workflow configurations, guide_doc, templates, Skills, and assets must exist and be located within `Plugin.root`; symbolic links must not escape. If a plugin's multiple guide_doc sources provide different content to the same path, startup will fail. When a plugin and core document share the same name, it is handled according to `guide_doc.core_copy_policy`; silent overwriting will not occur when `override` is not explicitly allowed. Identical retained files allow idempotent reuse. Plugin Skills are an optional acceleration path: under `--no-use-skill`, Skills are not copied, but workflow prompts, tools, and Checkers must still provide complete non-Skill paths while maintaining the same acceptance criteria. When `template_target` is specified, the renderer only includes and renders files owned by the template source, without traversing or rewriting other existing products in the target directory, and will also reject overlaps with specific read-only paths like `{DUT}` in `un_write_dirs` before writing.
 
 `template_context_factory(cfg, base_context)` is called after merging at the final configuration layer, before stage and template rendering. It is suitable for selecting prompt variables, template filenames, and template content simultaneously based on already-parsed language, target platform, and other configurations. The return value must be a finite JSON mapping with non-empty string keys; the factory cannot override the core context. Dynamic values have higher priority than the static `template_overwrite` in the workflow YAML, but explicit `--template-cfg-override` can still override the final file render value.
 
@@ -574,7 +574,7 @@ design_with_ppa = [
   "assets/*.lib",
   "assets/*.md",
   "workflows/*.yaml",
-  "Guide_Doc/*.md",
+  "guide_doc/*.md",
   "templates/**/*",
   "skills/**/*",
 ]
@@ -622,7 +622,7 @@ Release checklist:
 7. Local paths, configuration search paths, and installation entry points must all be tested via the three discovery methods;
 8. Each Tool must be tested via direct invocation, failure boundaries, MCP schema conversion, and tool filtering;
 9. Each Checker must be tested via type validation, short name resolution, lifecycle, and name conflict tests;
-10. Independent Guide_Doc, Skill, and workflow must each pass activation tests when no other capabilities are provided;
+10. Independent guide_doc, Skill, and workflow must each pass activation tests when no other capabilities are provided;
 11. Each workflow must complete when Skills are enabled, explicitly disabled, and when the Skill directory does not exist;
 12. Installation-state tests must run from the wheel, not relying on the `src` path within the repository;
 13. After releasing a new version, update using `python3 -m pip install --upgrade <package or wheel path>`, then run `ucagent --validate-plugin <plugin ID>`.
@@ -643,9 +643,9 @@ Release checklist:
 
 The following requirements mix general principles with UnitTest domain examples. Resource preparation, backend permissions, and cleanup boundaries apply to plugin development; FG/FC/CK, line mapping, coverage predicates, Bug documents, and toffee report rules belong to UnitTest and workflows that explicitly reuse it, not every plugin. The generic batch engine is `BatchTask`; see [Custom Checkers](07_checkers.md). Declare plugin dependencies when reusing domain implementations rather than looking for those classes in core.
 
-Plugin workflows must include the specification files that the LLM actually needs to comply with in the current stage's `reference_files`, rather than relying solely on error messages after failure. For example, when using a line mapping Checker, the stage must simultaneously provide `Guide_Doc/dut_line_func_map.md` and the currently generated functional contract. Task prompts should also explicitly specify the single-line physical range using the complete `start-end` format, such as `10-10`, rather than a single number like `10`. Missing specification files will cause weaker models to repeatedly trial and error, and will count avoidable format errors as stage failures.
+Plugin workflows must include the specification files that the LLM actually needs to comply with in the current stage's `reference_files`, rather than relying solely on error messages after failure. For example, when using a line mapping Checker, the stage must simultaneously provide `guide_doc/dut_line_func_map.md` and the currently generated functional contract. Task prompts should also explicitly specify the single-line physical range using the complete `start-end` format, such as `10-10`, rather than a single number like `10`. Missing specification files will cause weaker models to repeatedly trial and error, and will count avoidable format errors as stage failures.
 
-Stage configuration, template context, and capability dependencies are parsed and copied to the runtime workspace in a single pass during UCAgent startup. After modifying plugin YAML, `Guide_Doc`, or templates, you must restart the workflow and regenerate the workspace; a running Agent does not hot-load these files. When recovering or retrying, verify that the generated files match the current parsed configuration's source, hash, and language selection. Do not treat artifacts from an old workspace as evidence of the new configuration.
+Stage configuration, template context, and capability dependencies are parsed and copied to the runtime workspace in a single pass during UCAgent startup. After modifying plugin YAML, `guide_doc`, or templates, you must restart the workflow and regenerate the workspace; a running Agent does not hot-load these files. When recovering or retrying, verify that the generated files match the current parsed configuration's source, hash, and language selection. Do not treat artifacts from an old workspace as evidence of the new configuration.
 
 The command-line backend may inherently possess shell, file browsing, and external directory read capabilities. Relying solely on system prompts to require the model to adhere to workspace boundaries is insufficient. If the workflow requires testing, transformation, or analysis to be executed only by trusted Tools/Checkers, the backend configuration must simultaneously disable the native shell and reject paths outside the workspace. Reading and writing to the current workspace should still use the backend's restricted file tools, while testing and external commands should use public MCP Tools. Verify that disabled capabilities indeed return a refusal through a real backend session, rather than merely verifying that the configuration file contains the corresponding field.
 

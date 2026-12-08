@@ -52,7 +52,7 @@ class FormalPaths:
                 path = os.path.join(self.workspace, entry)
                 if not os.path.isdir(path):
                     continue
-                if entry.startswith(".") or entry in {self.out, "Guide_Doc"}:
+                if entry.startswith(".") or entry in {self.out, "guide_doc"}:
                     continue
                 if os.path.exists(os.path.join(path, f"{entry}.v")) or os.path.exists(os.path.join(path, f"{entry}.sv")):
                     candidates.append(entry)

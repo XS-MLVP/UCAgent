@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Generate Guide_Doc from structured document specifications."""
+"""Generate guide_doc from structured document specifications."""
 
 from __future__ import annotations
 
@@ -117,7 +117,7 @@ def validate_guidedoc_specs(workflow_root: str | Path, spec_paths: list[str]) ->
             raise GuideDocGenerationError(
                 f"GUIDEDOC-GEN-SPEC-003: document_type must be guide_doc or user_doc: {document_type}"
             )
-        required_prefix = "Guide_Doc/" if document_type == "guide_doc" else "docs/"
+        required_prefix = "guide_doc/" if document_type == "guide_doc" else "docs/"
         if not output_rel.startswith(required_prefix) or not output_rel.endswith(".md"):
             raise GuideDocGenerationError(
                 f"GUIDEDOC-GEN-SPEC-003: {document_type} output must be {required_prefix}*.md: {output_rel}"

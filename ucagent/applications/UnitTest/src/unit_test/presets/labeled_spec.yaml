@@ -22,7 +22,7 @@ stage[2].task:
   - "  - {OUT}/{DUT}_functions_and_checks.md中新增的CK必须有明确的功能点和可验证的测试方法，他们不一定要在规格文档中出现"
   - "  - 新增CK必须具体、可观察、可通过端口输入输出验证"
   - "  - 不要把多个复杂行为合并成一个过大的CK；必要时继续拆分"
-  - "  - 参考Guide_Doc/dut_functions_and_checks.md了解标准格式"
+  - "  - 参考guide_doc/dut_functions_and_checks.md了解标准格式"
 
 stage[2].checker:
   - name: check_point_check

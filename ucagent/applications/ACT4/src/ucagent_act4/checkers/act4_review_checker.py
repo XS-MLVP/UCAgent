@@ -531,7 +531,7 @@ class ACT4ReviewChecker(Checker):
         """Read a canonical YAML/JSON mapping with actionable schema failures."""
         path = safe_path(self.output, name)
         if not path.is_file():
-            raise ValueError(f"Create {path} using Guide_Doc/ACT4_Extension_Review_Guide.md")
+            raise ValueError(f"Create {path} using guide_doc/act4_extension_review_guide.md")
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or type(data.get("schema_version")) is not int or data["schema_version"] != 1:
             raise ValueError(f"{path}: expected a schema_version: 1 mapping")
@@ -1544,7 +1544,7 @@ class ACT4ReviewChecker(Checker):
         self._validation_section, self._validation_location = "semantic", "semantic_review"
         semantic = document.get("semantic_review")
         if not isinstance(semantic, dict) or semantic.get("reviewer") != "ai":
-            raise ValueError("Write semantic_review with reviewer: ai using Guide_Doc/ACT4_Extension_Review_Guide.md")
+            raise ValueError("Write semantic_review with reviewer: ai using guide_doc/act4_extension_review_guide.md")
         if semantic.get("evidence_digest") != evidence["review_digest"]:
             raise ValueError(f"Review the current evidence and set semantic_review.evidence_digest to {evidence['review_digest']}")
         tasks = dict(evidence["review_tasks"])
@@ -2641,4 +2641,4 @@ class ACT4ReviewChecker(Checker):
             return self._checked_result(False, {"error_code": f"act4_review_{self._validation_section}", "error": str(exc),
                            "location": self._validation_location,
                            "artifact": self.review_dir, "phase": self.phase,
-                           "next_action": "Correct the named review artifact and rerun Check; follow Guide_Doc/ACT4_Extension_Review_Guide.md"})
+                           "next_action": "Correct the named review artifact and rerun Check; follow guide_doc/act4_extension_review_guide.md"})

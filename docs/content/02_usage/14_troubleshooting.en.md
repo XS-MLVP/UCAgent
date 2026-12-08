@@ -46,8 +46,7 @@ MCP readiness proves endpoint startup, not backend authentication. Passing clien
 | Switch Console/TUI | The same instance continues; no new task is created |
 | `ucagent attach` | Connects to a local session or reads saved state; neither reruns workflows nor adopts processes whose host has exited |
 | `MessageSuper` | Adds guidance, not formal review, budget grants, or recovery |
-| `RecoverSuper` | Uses explicit user instructions to recover applicable live paused tasks; available actions depend on the current issue |
-| `RetrySuper` | Starts a new process in the original workspace, retaining task/workspace identity and previous client history, with saved stages and budgets |
+| `ContinueSuper` | Continues the original task and saved progress; resumes live work or relaunches an exited process automatically, preserving files, history and budgets |
 | Restart single | Restores stage work through existing persistence, without guaranteeing full model conversation, old operation IDs, or in-flight calls |
 
 Cancellation involves cooperative execution and process cleanup. Acceptance of a cancel request does not mean writers have exited. Do not start another executor on the same workspace until the previous execution is confirmed stopped.

@@ -10,25 +10,16 @@ class DUTArgs(StrictContract):
 
 class AgentArgs(StrictContract):
     """Address a business task by its stable Master identifier."""
-    task_id: str = Field(min_length=1, description="Agent identity returned by StartSuper or ListAgents.")
+    task_id: str = Field(min_length=1, description="Stable task ID returned by StartSuper or ListAgents.")
 
 class MessageArgs(AgentArgs):
     """Provide guidance without changing task execution authority."""
     message: str = Field(min_length=1, max_length=32000, description="Supplemental instruction for this Super.")
 
-class RecoverArgs(AgentArgs):
-    """Resume a displayed interruption without granting budgets or human approval."""
-    issue_id: str = Field(min_length=1, description="Current interruption ID from AgentStatus.recovery.issue.")
-    message: str = Field(default="", max_length=32000, description="User reply or supplemental guidance.")
-
-class RetryArgs(AgentArgs):
-    """Continue saved progress or explicitly reopen accepted stages for additional work."""
-    force_stage_index: int | None = Field(default=None, ge=0,
-        description="Explicitly reopen an accepted task from this stage for user-requested additional verification.")
-    instruction: str | None = Field(default=None, min_length=1, max_length=32000,
-        description="Additional verification requested by the user; required when reopening accepted stages.")
-    retry_preparation: bool = Field(default=False, description="Explicitly retry failed preparation after preserving its partial files in task history.")
-    client_id: str = Field(min_length=1, description="Current client_id from AgentStatus; fences duplicate relaunches.")
+class ContinueArgs(AgentArgs):
+    """Continue the original task; process recovery is selected by the runtime."""
+    message: str = Field(default="", max_length=32000,
+        description="User reply or new guidance to apply while continuing the task.")
 
 class ArtifactArgs(AgentArgs):
     """Read a bounded artifact version from an accepted execution."""
@@ -47,9 +38,6 @@ class GlobalTool(UCTool):
             if self.action == "list_workflows": return self.service.list_workflows()
             if self.action == "list_launch_profiles": return self.service.list_launch_profiles()
             if self.action == "start_super": kwargs = {"request": SuperRequest.model_validate(kwargs)}
-            if self.action == "recover_super":
-                kwargs = {"task_id": kwargs["task_id"], "request": {"issue_id": kwargs["issue_id"],
-                          "action": "reply" if kwargs.get("message") else "resume", "message": kwargs.get("message", "")}}
             return self.service.dispatch(self.action, **kwargs)
         except (ValueError, KeyError, RuntimeError) as error:
             return {"accepted": False, "error": str(error)[:2000],
@@ -67,13 +55,12 @@ def global_tools(agent):
         ("ListDUTs", "Find DUT sources and prepared workspaces. Use exact source_workspace when names are ambiguous.", DUTArgs, "list_duts"),
         ("ListWorkflows", "List available workflow purposes, inputs and outputs.", EmptyArgs, "list_workflows"),
         ("ListLaunchProfiles", "List trusted Super execution profiles.", EmptyArgs, "list_launch_profiles"),
-        ("StartSuper", "Find and reuse a compatible Master task, or prepare and launch one asynchronously. Returns task_id; completion is delivered automatically. Do not poll.", SuperRequest, "start_super"),
+        ("StartSuper", "Start the requested work. Reuse and continue a compatible unfinished task, reuse accepted results, or prepare a new task when needed. For a known task, use ContinueSuper. Status and completion arrive automatically; do not poll.", SuperRequest, "start_super"),
         ("ListAgents", "Inspect the current Agent tree when the user asks for progress.", EmptyArgs, "list_agents"),
         ("AgentStatus", "Inspect one Agent's stage, errors, execution history and accepted artifacts.", AgentArgs, "agent_status"),
-        ("RecoverSuper", "Resume or reply to a live paused Super when the user requests it. Budget grants and reviews use operator controls.", RecoverArgs, "recover_super"),
+        ("ContinueSuper", "Continue or restart the original task with saved progress. Running tasks keep running; exited processes are relaunched automatically. Supply any user reply in message. Follow-up status arrives automatically. Budget grants and reviews use operator controls.", ContinueArgs, "continue_super"),
         ("MessageSuper", "Queue guidance for the next planning boundary; this does not resume a paused task.", MessageArgs, "message_super"),
-        ("CancelSuper", "Cancel one Super and its workers, retaining history.", AgentArgs, "cancel_super"),
-        ("RetrySuper", "Continue an exited task in its original workspace, preserving task_id and saved progress.", RetryArgs, "retry_super"),
+        ("CancelSuper", "Stop one task and its Subs, preserving files and history. ContinueSuper can continue it later; stopping is asynchronous.", AgentArgs, "cancel_super"),
         ("ReadAgentArtifact", "Read an accepted output, rechecking its digest.", ArtifactArgs, "read_agent_artifact"),
     ]
     return [GlobalTool(name=n, description=d, args_schema=s, action=a, service=service) for n,d,s,a in specs]

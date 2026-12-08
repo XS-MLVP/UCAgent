@@ -234,4 +234,4 @@ class ACT4GenerationRunChecker(ACT4EnvironmentChecker):
                           "policies": settings["assets"], "next_action": "Preserve imported baselines. Improve selected sources or generate missing assets, then validate and publish the source-policy table."}
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, yaml.YAMLError) as error:
             return False, {"error_code": "act4_generation_sources", "error": str(error), "artifact": self.environment_dir,
-                           "next_action": "Read Guide_Doc/ACT4_Run_Guide.md, resolve the named source or policy conflict and retry without modifying provenance evidence."}
+                           "next_action": "Read guide_doc/act4_run_guide.md, resolve the named source or policy conflict and retry without modifying provenance evidence."}

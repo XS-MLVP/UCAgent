@@ -14,7 +14,7 @@ ucagent/applications/ACT4/
     plugin.py            插件注册
     checkers/            验收与确定性分析
     workflows/           三个工作流配置
-    Guide_Doc/           运行指南与模板
+    guide_doc/           运行指南与模板
     scripts/             独立命令与接收方脚本
     handoff/             交付 README 和 Makefile 模板
     *.py                 资源、环境、生成和交付共用库
@@ -48,13 +48,13 @@ PYTHONPATH=ucagent/applications/ACT4/src:. python -m pytest ucagent/applications
 
 ## 资源和注册
 
-- `plugin.py` 声明四个独立工作流、各自的 checker、依赖和 Guide_Doc。
-- `workflows/privileged-suite-generation.yaml` 保留 ITGen 七个资产阶段及其验收规则，
+- `plugin.py` 声明四个独立工作流、各自的 checker、依赖和 guide_doc。
+- `workflows/privileged_suite_generation.yaml` 保留 ITGen 七个资产阶段及其验收规则，
   使用插件 registry 的 checker 短名。
 - `checkers/` 包含原生输入/资产/验证、资产一致性、审查、switch、manifest 和最终报告校验。
-- `Guide_Doc/` 包含运行指南、checker 说明和阶段填写模板，仅在选择本工作流后复制。
+- `guide_doc/` 包含运行指南、checker 说明和阶段填写模板，仅在选择本工作流后复制。
 - 各阶段 `reference_files` 列出当前模板及所用 gate 的说明，保留原有 ACT4 原生输入。
-- `Guide_Doc/ACT4_Asset_Authoring_Guide.md` 集中维护生成机制、原生 API、测试选择和验证边界；
+- `guide_doc/act4_asset_authoring_guide.md` 集中维护生成机制、原生 API、测试选择和验证边界；
   `act4_template/native_asset_design_template.md` 复用设计问题，不增加重复运行报告。
   必需知识不放在可选 Skill 中；工作流只保留阶段动作和验收入口。
 - `test_headers.py` 为生成、review 和香山适配提供同一语法预检，保留 YAML 缩进并报告所有
@@ -74,7 +74,7 @@ checker 短名注册、manual 路径配置和静态规范引用；生成器独�
 
 `xiangshan-v3-handoff` 只追加注册，生成与 review 的配置和工具启用条件不变。
 `ACT4XiangShanChecker` 管理范围选择、输入、目标、构建、交付五个阶段，另有资源和环境准备，完整运行契约见
-`Guide_Doc/ACT4_XiangShan_Handoff_Guide.md`。输入可为无 Git 的本地目录；匹配 ACT 框架、
+`guide_doc/act4_xiang_shan_handoff_guide.md`。输入可为无 Git 的本地目录；匹配 ACT 框架、
 用户输入资产与 checkout 在输出目录之外；缺省输入缺失时，由 `resources.py` 在共享缓存中复用或取得固定版本。
 `ACT4Resources` 只读取已配置输入和保留必要 ISA 引用，不扩大核心文件工具的权限。write_dirs 只开放输出，不对输入执行 chmod。
 scope 用真实上游搜索清单和香山引文约束优先复用；补全在独立 clone 中调用现有生成工作流，
@@ -157,7 +157,7 @@ review_audit 在独立 ISA 计划验收及 scope 校验后支持
 单独的 execution-preparation.json 和 prepare-before-* 日志不进入正式证据，也不推进审查批次。
 此操作不能与 Complete 或其他执行参数组合；真实取证仍重探环境并检查产物与测试结果。
 预检额外增加一次隔离与探测，收益是提前发现启动错误，不保证成功路径或完整工作流加速。
-具体调用、报告字段及恢复动作见 `Guide_Doc/ACT4_Extension_Review_Guide.md`。
+具体调用、报告字段及恢复动作见 `guide_doc/act4_extension_review_guide.md`。
 
 review 在保留现有资产检查的基础上启用完整声明资产的格式解析、generator 独立性及现有
 cross default-bin/bitwalk 结构检查，
@@ -192,7 +192,7 @@ Agent 从这些区块提取 obligations，建立目标、覆盖点与实现的
 复用仅引用已验收的审查快照：源输入、配置、验证结果/产物、任务定义和引文全部不变才生成
 reuse-final.json；finding/change/义务最终状态仍重新判断，未知依赖变化保守全量失效。
 复用记录仍进入同一 BatchTask 并重新校验身份，不维护第二套进度或把 unverified 升为 passed。
-完整运行契约及示例集中在 `Guide_Doc/ACT4_Extension_Review_Guide.md`。
+完整运行契约及示例集中在 `guide_doc/act4_extension_review_guide.md`。
 
 final.md 先呈现摘要、按问题性质和处置状态统计的结果、调查与未修复原因、用户请求，随后
 列出验证限制；前后原生命令表及日志放在可展开详情中，完整结构化证据链接到 YAML/JSON。
@@ -303,7 +303,7 @@ PYTHONPATH=ucagent/applications/ACT4/src python3 -m pytest -q ucagent/applicatio
 
 `make test` 使用临时工作区和合成资产，检查成功与失败边界，不联网生成真实 suite。
 阶段启动测试使用 UCAgent blank backend，验证 Skill 开启/关闭时均能装配完整工作流，
-并验证 manual 路径覆盖、Guide_Doc 复制与目录策略。
+并验证 manual 路径覆盖、guide_doc 复制与目录策略。
 路径测试覆盖输出越界、符号链接越界、输出与 ACT4 重叠及外部只读 manual；manifest
 测试覆盖已有 suite generator、重复基线路径与缺失/错误的对象身份字段；最终报告
 测试区分 YAML 布尔值与数值，避免 `1`/`0` 冒充 readiness。
@@ -334,5 +334,5 @@ review 专属回归覆盖失败/超时诊断保留、截断和省略标记、诊
 
 `setup.py` 构建时临时带入根目录 LICENSE/NOTICE，构建结束后清理副本；
 sdist 带入它们以支持脱离仓库重建 wheel。发布前检查 wheel 的 entry point、所有
-checker 模块、workflow、Guide_Doc 和 `.dist-info/licenses/`，并在仓库外测试安装态加载。
+checker 模块、workflow、guide_doc 和 `.dist-info/licenses/`，并在仓库外测试安装态加载。
 无需为本插件增加核心依赖或仓库根目录 CI。

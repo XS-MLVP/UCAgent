@@ -1,7 +1,7 @@
 
 # GuideDoc and Document Generation Secondary Development for Parent Workflows
 
-This guide is for developers maintaining the parent workflow `Guide_Doc/` and `tools/workflow_guidedoc_generator/`, explaining how to modify stage guidance contracts, common FAQs, user document generation, and registration logic. The actual readers of GuideDoc are the Agents executing the stage, but the purpose of this guide is not to teach Agents how to perform tasks, but to instruct developers on how to design and implement this guidance system.
+This guide is for developers maintaining the parent workflow `guide_doc/` and `tools/workflow_guidedoc_generator/`, explaining how to modify stage guidance contracts, common FAQs, user document generation, and registration logic. The actual readers of GuideDoc are the Agents executing the stage, but the purpose of this guide is not to teach Agents how to perform tasks, but to instruct developers on how to design and implement this guidance system.
 
 ## Secondary Development Goals
 
@@ -9,7 +9,7 @@ Typical tasks include adding new parent stage GuideDocs, adjusting semantic chap
 
 ## Parent Workflow Modification Entry Points
 
-- Root `Guide_Doc/`: Public and stage guidance actually loaded by the parent workflow.
+- Root `guide_doc/`: Public and stage guidance actually loaded by the parent workflow.
 - Root `config.yaml`, evaluation/incremental YAML: GuideDoc registration and stage references.
 - `tools/workflow_guidedoc_generator/contract.py`: Stable chapter semantics and compatible headings.
 - `tools/workflow_guidedoc_generator/core.py`: Spec validation, rendering, writing, and registration.
@@ -18,7 +18,7 @@ Typical tasks include adding new parent stage GuideDocs, adjusting semantic chap
 
 ## Directory Structure and Generation Methods
 
-Parent workflow public guidance is located in the root `Guide_Doc/`. Stage-specific documents are typically located in `Guide_Doc/stages/`, while common issues are located in the same public directory and referenced by each stage. The implementation for generating business GuideDocs is located in `tools/workflow_guidedoc_generator/`, with registration information entering the business configuration.
+Parent workflow public guidance is located in the root `guide_doc/`. Stage-specific documents are typically located in `guide_doc/stages/`, while common issues are located in the same public directory and referenced by each stage. The implementation for generating business GuideDocs is located in `tools/workflow_guidedoc_generator/`, with registration information entering the business configuration.
 
 ## What a Stage Document Should Contain
 
@@ -36,7 +36,7 @@ The purpose of the minimum example is to eliminate ambiguities in YAML, JSON, Ma
 
 ## FAQ Positioning
 
-Stage FAQs are stable experiences summarized after predecessors run, placed in the public `Guide_Doc/` along with the Workflow Builder, and are not automatically rewritten on every business run. Only update the FAQ after confirming the issue is general, with causes and fix methods verified.
+Stage FAQs are stable experiences summarized after predecessors run, placed in the public `guide_doc/` along with the Workflow Builder, and are not automatically rewritten on every business run. Only update the FAQ after confirming the issue is general, with causes and fix methods verified.
 
 FAQ entries should include symptoms, true causes, incorrect practices, correct handling, and applicable stages. Business-specific filenames should only be placed in the "example" field and should not become universal mandatory artifacts. For example, if a business generates `diag_checker.py` once, it should not be required in general rules for all workflows to create it.
 
@@ -117,7 +117,7 @@ When multiple GuideDocs are batch-generated, it is best to validate all first be
 The following structure only demonstrates semantics and does not represent that formal content can be this abbreviated:
 
 ```yaml
-path: Guide_Doc/stages/prepare.md
+path: guide_doc/stages/prepare.md
 document_type: guidedoc
 sections:
   - id: purpose
@@ -159,7 +159,7 @@ Real-world business acceptance requires reading the generated documents, not jus
 
 ## Cross-Cutting Complete GuideDoc Index
 
-All files in the table below are located in the parent workflow `Guide_Doc/`. They represent the execution contract of the parent Agent, not the content of the developer's documents. Before modifying, query referenced stages in YAML to avoid unintentionally injecting a long document into all stage contexts.
+All files in the table below are located in the parent workflow `guide_doc/`. They represent the execution contract of the parent Agent, not the content of the developer's documents. Before modifying, query referenced stages in YAML to avoid unintentionally injecting a long document into all stage contexts.
 
 | File | Role | Secondary Development Linkage |
 | --- | --- | --- |
@@ -168,7 +168,7 @@ All files in the table below are located in the parent workflow `Guide_Doc/`. Th
 | `tool_generation_guide.md` | tool spec, actual implementation, generation status, batch generation, and testing strategy | `tools/workflow_tool_generator/`, Tool generation Checker, `eval_tools`, and sub-workflow `docs/04`. |
 | `checker_generation_guide.md` | checker spec, docstring, positive/negative fixtures, args registration, and false positive prevention | `tools/workflow_checker_generator/`, Checker generation Checker, `eval_checkers`, and sub-workflow `docs/05`. |
 | `config_generation_guide.md` | config/inc stage structure, specific file reference/output, word count requirements, and self-review | `tools/workflow_config_generator/`, runtime audit, `eval_flow`, and all generation stage contracts. |
-| `guidedoc_generation_guide.md` | GuideDoc/user docs spec, section ID, detail level, source code analysis, and registration boundary | `tools/workflow_guidedoc_generator/`, GuideDoc spec/generated/user docs Checker. |
+| `guide_doc_generation_guide.md` | GuideDoc/user docs spec, section ID, detail level, source code analysis, and registration boundary | `tools/workflow_guidedoc_generator/`, GuideDoc spec/generated/user docs Checker. |
 | `stage_check_guide.md` | One-time check before stage end, failure evidence, and repair order | Check command for stage tasks and living plan "Issues and Handling"; avoid re-running the entire check group for every generated file. |
 | `makefile_architecture_guide.md` | Parent Makefile variable precedence, run/eval/inc/UI targets, loop/TUI/history, and workspace preparation | Root Makefile, `setup.py`, QuickStart/Usage commands, and environment regression. |
 | `evaluation_contract.md` | Shared report schema for the evaluation suite, severity, evidence, write, and contract not to modify evaluated objects | JSON store, Evaluation Checker, report UI, and aggregate. |
@@ -184,7 +184,7 @@ All files in the table below are located in the parent workflow `Guide_Doc/`. Th
 
 ## 24 Stage GuideDoc Complete Index
 
-`Guide_Doc/stages/README.md` is the stage document directory and shared structure description. The following files correspond one-to-one with the 24 stages in the main `config.yaml`; the numbers and stage names in the filenames must remain synchronized.
+`guide_doc/stages/README.md` is the stage document directory and shared structure description. The following files correspond one-to-one with the 24 stages in the main `config.yaml`; the numbers and stage names in the filenames must remain synchronized.
 
 | Stage GuideDoc | Primary Purpose of This Stage |
 | --- | --- |
