@@ -2,7 +2,7 @@
 
 ## DUT verification
 CWD ?= output/workspace_$*
-GUIDE_DOC_CACHE ?= Guide_Doc
+GUIDE_DOC_CACHE ?= guide_doc
 CFG ?= config.yaml
 BBV ?= false
 MAX_SUBAGENTS ?= 2
@@ -14,7 +14,7 @@ SIM ?= verilator
 WORKSPACE_CMD = $(CMD) $(CWD)/ $* --config $(CFG) -s -hm --tui --mcp-server $(if $(BACKEND),--backend $(BACKEND))
 
 # Workspace assets
-refresh_%: ## Remove copied Guide_Doc and skills; restart UCAgent to refresh
+refresh_%: ## Remove copied guide_doc and skills; restart UCAgent to refresh
 	$(PYTHON) ucagent/scripts/refresh_workspace_assets.py --workspace "$(CWD)" --guide-doc-cache "$(GUIDE_DOC_CACHE)"
 
 init_%: ## Prepare the DUT workspace and export the simulator interface

@@ -803,7 +803,7 @@ def test_plugin_and_selected_workflow_resources_are_merged_and_deduplicated(
 
 
 def test_guide_doc_copy_policy_validates_actions_and_relative_paths() -> None:
-    """Workflow YAML may select exact core Guide_Doc composition actions."""
+    """Workflow YAML may select exact core guide_doc composition actions."""
 
     cfg = Config(
         {
@@ -868,7 +868,7 @@ def test_guide_doc_copy_policy_validates_actions_and_relative_paths() -> None:
 
 
 def test_plugin_guide_doc_copy_policy_selects_contributed_documents() -> None:
-    """Workflow config may retain or ignore exact plugin Guide_Doc paths."""
+    """Workflow config may retain or ignore exact plugin guide_doc paths."""
 
     cfg = Config(
         {
@@ -1489,7 +1489,7 @@ def test_cli_activates_plugin_level_docs_and_skills_without_a_workflow(
     project = tmp_path / "ResourcePlugin"
     _write_local_plugin(project)
     plugin_root = project / "src" / "sample_plugin"
-    docs = plugin_root / "Guide_Doc"
+    docs = plugin_root / "guide_doc"
     docs.mkdir()
     (docs / "sample.md").write_text("# Sample Plugin\n", encoding="utf-8")
     skills = plugin_root / "skills"
@@ -1508,7 +1508,7 @@ def test_cli_activates_plugin_level_docs_and_skills_without_a_workflow(
         provider.read_text(encoding="utf-8").replace(
             "        tool_factories=(create_tools,),",
             "        tool_factories=(create_tools,),\n"
-            "        guide_doc_paths=(root / 'Guide_Doc',),\n"
+            "        guide_doc_paths=(root / 'guide_doc',),\n"
             "        skill_paths=(root / 'skills',),",
         ),
         encoding="utf-8",
@@ -1543,7 +1543,7 @@ def test_verify_agent_direct_plugin_activation_copies_docs_and_optional_skills(
     """Direct API callers must receive plugin-level resources without CLI preprocessing."""
 
     plugin_root = tmp_path / "plugin"
-    docs = plugin_root / "Guide_Doc"
+    docs = plugin_root / "guide_doc"
     docs.mkdir(parents=True)
     (docs / "plugin-api.md").write_text("# Plugin API\n", encoding="utf-8")
     skills = plugin_root / "skills"
@@ -1595,7 +1595,7 @@ def test_verify_agent_direct_plugin_activation_copies_docs_and_optional_skills(
     disabled_workspace = tmp_path / "disabled"
     disabled_agent = create_agent(disabled_workspace, False)
     try:
-        assert (disabled_workspace / "Guide_Doc" / "plugin-api.md").is_file()
+        assert (disabled_workspace / "guide_doc" / "plugin-api.md").is_file()
         assert not (
             disabled_workspace
             / ".ucagent"
@@ -1612,7 +1612,7 @@ def test_verify_agent_direct_plugin_activation_copies_docs_and_optional_skills(
     refreshed_agent = create_agent(disabled_workspace, False)
     try:
         assert (
-            disabled_workspace / "Guide_Doc" / "plugin-api.md"
+            disabled_workspace / "guide_doc" / "plugin-api.md"
         ).read_text(encoding="utf-8") == "# Updated Plugin API\n"
     finally:
         _close_agent(refreshed_agent)
@@ -1636,10 +1636,10 @@ def test_verify_agent_direct_plugin_activation_copies_docs_and_optional_skills(
 def test_verify_agent_refreshes_plugin_docs_after_interrupted_run(
     tmp_path: Path,
 ) -> None:
-    """Startup must recover Guide_Doc permissions left by an unclean exit."""
+    """Startup must recover guide_doc permissions left by an unclean exit."""
 
     plugin_root = tmp_path / "plugin"
-    docs = plugin_root / "Guide_Doc"
+    docs = plugin_root / "guide_doc"
     docs.mkdir(parents=True)
     plugin_doc = docs / "plugin-api.md"
     plugin_doc.write_text("# First Plugin API\n", encoding="utf-8")
@@ -1681,9 +1681,9 @@ def test_verify_agent_refreshes_plugin_docs_after_interrupted_run(
     first_agent = create_agent()
     second_agent = None
     try:
-        runtime_doc = workspace / "Guide_Doc" / "plugin-api.md"
+        runtime_doc = workspace / "guide_doc" / "plugin-api.md"
         runtime_doc.chmod(0o444)
-        (workspace / "Guide_Doc").chmod(0o555)
+        (workspace / "guide_doc").chmod(0o555)
         plugin_doc.write_text("# Updated Plugin API\n", encoding="utf-8")
 
         second_agent = create_agent()
@@ -1698,10 +1698,10 @@ def test_verify_agent_refreshes_plugin_docs_after_interrupted_run(
 def test_verify_agent_rejects_plugin_doc_conflicting_with_base_runtime_doc(
     tmp_path: Path,
 ) -> None:
-    """Plugin document refresh must not permit overriding a core Guide_Doc."""
+    """Plugin document refresh must not permit overriding a core guide_doc."""
 
     plugin_root = tmp_path / "plugin"
-    docs = plugin_root / "Guide_Doc"
+    docs = plugin_root / "guide_doc"
     docs.mkdir(parents=True)
     (docs / "dut_api_instruction.md").write_text(
         "# Conflicting API Contract\n", encoding="utf-8"
@@ -1717,7 +1717,7 @@ def test_verify_agent_rejects_plugin_doc_conflicting_with_base_runtime_doc(
         check_dependencies=False,
     )
     # The core language defaults ship no documents anymore; supply the base
-    # runtime document through the caller-provided guid_doc_path.
+    # runtime document through the caller-provided guide_doc_path.
     core_docs = tmp_path / "core_docs"
     core_docs.mkdir()
     (core_docs / "dut_api_instruction.md").write_text(
@@ -1732,7 +1732,7 @@ def test_verify_agent_rejects_plugin_doc_conflicting_with_base_runtime_doc(
             dut_name="empty",
             output="unit_test",
             config_file="master.yaml",
-            guid_doc_path=[str(core_docs)],
+            guide_doc_path=[str(core_docs)],
             cfg_override=[
                 {"backend.key_name": "blank"},
                 {"guide_doc.enable": True},
@@ -1749,7 +1749,7 @@ def test_verify_agent_composes_core_and_plugin_guide_docs_by_policy(
     """A workflow policy must retain, override, and omit exact core documents."""
 
     plugin_root = tmp_path / "plugin"
-    docs = plugin_root / "Guide_Doc"
+    docs = plugin_root / "guide_doc"
     docs.mkdir(parents=True)
     replacement = "\n# Plugin API Contract\n"
     (docs / "dut_api_instruction.md").write_text(replacement, encoding="utf-8")
@@ -1767,7 +1767,7 @@ def test_verify_agent_composes_core_and_plugin_guide_docs_by_policy(
         check_dependencies=False,
     )
     # The core language defaults ship no documents anymore; supply the base
-    # runtime documents through the caller-provided guid_doc_path.
+    # runtime documents through the caller-provided guide_doc_path.
     core_docs = tmp_path / "core_docs"
     core_docs.mkdir()
     (core_docs / "dut_api_instruction.md").write_text(
@@ -1786,7 +1786,7 @@ def test_verify_agent_composes_core_and_plugin_guide_docs_by_policy(
         dut_name="empty",
         output="unit_test",
         config_file="master.yaml",
-        guid_doc_path=[str(core_docs)],
+        guide_doc_path=[str(core_docs)],
         cfg_override=[
             {"backend.key_name": "blank"},
             {"guide_doc.enable": True},
@@ -1803,7 +1803,7 @@ def test_verify_agent_composes_core_and_plugin_guide_docs_by_policy(
         plugins=[LoadedPlugin(plugin, "doc-policy-plugin", "test")],
     )
     try:
-        runtime_docs = workspace / "Guide_Doc"
+        runtime_docs = workspace / "guide_doc"
         assert (runtime_docs / "dut_api_instruction.md").read_text(
             encoding="utf-8"
         ) == replacement
@@ -1817,10 +1817,10 @@ def test_verify_agent_composes_core_and_plugin_guide_docs_by_policy(
 def test_verify_agent_filters_plugin_guide_docs_after_template_resolution(
     tmp_path: Path,
 ) -> None:
-    """A workflow may expose only the Guide_Doc selected by resolved config."""
+    """A workflow may expose only the guide_doc selected by resolved config."""
 
     plugin_root = tmp_path / "plugin"
-    docs = plugin_root / "Guide_Doc"
+    docs = plugin_root / "guide_doc"
     docs.mkdir(parents=True)
     (docs / "coding_standard_verilog.md").write_text(
         "\n# Verilog\n", encoding="utf-8"
@@ -1839,13 +1839,13 @@ def test_verify_agent_filters_plugin_guide_docs_after_template_resolution(
         check_dependencies=False,
     )
     workspace = tmp_path / "workspace"
-    runtime_docs = workspace / "Guide_Doc"
+    runtime_docs = workspace / "guide_doc"
     runtime_docs.mkdir(parents=True)
     (runtime_docs / "coding_standard_verilog.md").write_text(
         "stale\n", encoding="utf-8"
     )
     # The core language defaults ship no documents anymore; supply the base
-    # runtime document through the caller-provided guid_doc_path.
+    # runtime document through the caller-provided guide_doc_path.
     core_docs = tmp_path / "core_docs"
     core_docs.mkdir()
     (core_docs / "dut_fixture.md").write_text(
@@ -1856,7 +1856,7 @@ def test_verify_agent_filters_plugin_guide_docs_after_template_resolution(
         dut_name="empty",
         output="unit_test",
         config_file="master.yaml",
-        guid_doc_path=[str(core_docs)],
+        guide_doc_path=[str(core_docs)],
         cfg_override=[
             {"backend.key_name": "blank"},
             {"guide_doc.enable": True},
@@ -1887,7 +1887,7 @@ def test_verify_agent_rejects_plugin_doc_symlink_parent(
     """A nested plugin document must not follow a workspace symlink."""
 
     plugin_root = tmp_path / "plugin"
-    docs = plugin_root / "Guide_Doc" / "nested"
+    docs = plugin_root / "guide_doc" / "nested"
     docs.mkdir(parents=True)
     (docs / "plugin.md").write_text("\n# Plugin\n", encoding="utf-8")
     plugin = validate_plugin(
@@ -1896,12 +1896,12 @@ def test_verify_agent_rejects_plugin_doc_symlink_parent(
             "1.0.0",
             "Nested Guide document contribution.",
             plugin_root,
-            guide_doc_paths=(plugin_root / "Guide_Doc",),
+            guide_doc_paths=(plugin_root / "guide_doc",),
         ),
         check_dependencies=False,
     )
     workspace = tmp_path / "workspace"
-    runtime_docs = workspace / "Guide_Doc"
+    runtime_docs = workspace / "guide_doc"
     runtime_docs.mkdir(parents=True)
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -1928,10 +1928,10 @@ def test_verify_agent_rejects_plugin_doc_symlink_parent(
 def test_verify_agent_rejects_doc_contribution_when_runtime_docs_are_disabled(
     tmp_path: Path,
 ) -> None:
-    """Doc-only plugins must fail clearly in modes that disable runtime Guide_Doc."""
+    """Doc-only plugins must fail clearly in modes that disable runtime guide_doc."""
 
     plugin_root = tmp_path / "plugin"
-    docs = plugin_root / "Guide_Doc"
+    docs = plugin_root / "guide_doc"
     docs.mkdir(parents=True)
     (docs / "plugin.md").write_text("# Plugin\n", encoding="utf-8")
     plugin = validate_plugin(

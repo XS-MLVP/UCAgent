@@ -276,11 +276,11 @@ def current_issues(workspace, dut, project, checked, requirements, *, nodeids=No
     return scan_current_issues(workspace, dut, project, checked, requirements, nodeids=nodeids)[0]
 
 
-def delivery_data(workspace, dut, project, *, line_coverage_required=None, thresholds=None):
+def delivery_data(workspace, dut, project, *, line_coverage_required=None, thresholds=None, seed=None):
     """Compute verdict, unproved scope and classified failures without changing raw results."""
     root, requirements = contracts(workspace, dut, project)
     scenarios = verification_plan(root, dut, requirements)
-    checked = current_run(workspace, project, dut, full=True)
+    checked = current_run(workspace, project, dut, full=True, seed=seed)
     if checked["record"]["dut"] != dut:
         raise ValueError("The current run belongs to another DUT; call RunToffee for this DUT")
     cases = checked["cases"]["cases"]
@@ -413,13 +413,13 @@ def functional_coverage_blocker(data, project, phase):
             "observed": {"run": data["run"], "coverage": coverage.get("coverage"), "unmet_total": len(unmet),
                          "unmet_groups": [{**group, "instance": group["instance"][:160]} for group in unmet[:12]]},
             "next_action": "Read the functional coverage JSON listed in this run's manifest, if present. Use "
-                           "Guide_Doc/ut-coverage.md to fix sampling or cover the unmet bins with legal tests. "
+                           "guide_doc/ut_coverage.md to fix sampling or cover the unmet bins with legal tests. "
                            "Verify affected cases, publish a new full with RunToffee(), then call Check again."}
 
 
-def summarize(workspace, dut, project, *, line_coverage_required=None, thresholds=None):
+def summarize(workspace, dut, project, *, line_coverage_required=None, thresholds=None, seed=None):
     """Publish the full machine projection and update only the owned block in the human report."""
-    data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required, thresholds=thresholds)
+    data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required, thresholds=thresholds, seed=seed)
     path = local_path(workspace, (Path(project) / "docs/README.md").as_posix())
     machine = local_path(workspace, (Path(project) / SUMMARY_JSON).as_posix())
     start, end = SUMMARY_START, SUMMARY_END
@@ -452,12 +452,12 @@ def summarize(workspace, dut, project, *, line_coverage_required=None, threshold
 
 
 def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_coverage_required=None,
-                  build_options=None, thresholds=None, random_required=False):
+                  build_options=None, thresholds=None, random_required=False, seed=None):
     """Run deterministic phase checks, returning bounded repair instructions."""
     from .stage_audit import RESTORED_PHASES, audit_restored_phase
     if phase in RESTORED_PHASES:
         return audit_restored_phase(workspace, dut, project, phase, line_coverage_required=line_coverage_required,
-                                     build_options=build_options, thresholds=thresholds, random_required=random_required)
+                                     build_options=build_options, thresholds=thresholds, random_required=random_required, seed=seed)
     try:
         if phase not in {"inputs", "design", "plan", "environment", "tests", "triage", "final"}:
             raise ValueError("Unknown UT audit phase")
@@ -505,7 +505,7 @@ def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_c
                                              "implement real stimulus, comparison and completion obligations instead of relabeling its failure")
             if phase in {"triage", "final"}:
                 data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required,
-                                     thresholds=thresholds)
+                                     thresholds=thresholds, seed=seed)
                 if data["issue_problems"]:
                     raise ValueError("Repair current failing-node case reports before triage/final: "
                                      + " | ".join(data["issue_problems"][:8]))
@@ -516,7 +516,7 @@ def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_c
                     if random_required:
                         checked_phases.append("random")
                     for stage_phase in checked_phases:
-                        check = audit_restored_phase(workspace, dut, project, stage_phase)
+                        check = audit_restored_phase(workspace, dut, project, stage_phase, seed=seed)
                         if not check["ok"]:
                             raise ValueError(f"{stage_phase} is not complete: {check['error']}")
                     if build_options is not None:
@@ -525,7 +525,7 @@ def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_c
                             return {"ok": False, "phase": phase, "error_code": "UT_FINAL_BUILD_MISMATCH",
                                     "artifact": (Path(project) / "dut" / dut).as_posix(), "error": check["error"],
                                     "next_action": "Preserve the package and build records. Check the registered recipe "
-                                                   "and current inputs using Guide_Doc/ut-project.md; ask the operator "
+                                                   "and current inputs using guide_doc/ut_project.md; ask the operator "
                                                    "to authorize a rebuild if needed."}
                     if any(problem.startswith("native_line_coverage_") for problem in data["problems"]):
                         raise ValueError("Native coverage is missing, unreviewed, below target or has unresolved gaps. Call CoverageInfo and repair the current coverage review; rerun tests only if collection or stimulus must change")
@@ -551,4 +551,4 @@ def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_c
         return {"ok": True, "phase": phase}
     except (ValueError, KeyError, TypeError, OSError, SyntaxError, yaml.YAMLError) as error:
         return {"ok": False, "error_code": "UT_ARTIFACT_INVALID", "phase": phase,
-                "error": str(error)[:2000], "next_action": "Repair the named artifact using Guide_Doc/ut-contracts.md, then call Check again."}
+                "error": str(error)[:2000], "next_action": "Repair the named artifact using guide_doc/ut_contracts.md, then call Check again."}

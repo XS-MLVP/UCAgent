@@ -16,8 +16,8 @@ def configure_agent_sessions(agent, prepared):
         path = Path(result_path).resolve()
         if path.is_relative_to(Path(agent.workspace).resolve()):
             raise ValueError("Runtime receipts must be outside the business workspace")
-        host.events.archive(path.parent / "events.jsonl", task_id=agent.cfg.get_value("agent_run.task_id"),
-                            client_id=agent.cfg.get_value("agent_run.client_id"))
+        host.events.identity = {"task_id": agent.cfg.get_value("agent_run.task_id"),
+                                "client_id": agent.cfg.get_value("agent_run.client_id")}
         multi = getattr(agent, "multi_agent", None)
         owner = multi if multi is not None else host.operations
         gate_lock = __import__("threading").RLock()
@@ -57,7 +57,7 @@ def configure_agent_sessions(agent, prepared):
             raise RuntimeError(status["message"])
         server = host.services.get("master")
         client = MasterTaskClient(f"http://127.0.0.1:{server.port}", server.password)
-    host.events.archive(session / "events.jsonl", session_id=session.name, role="global")
+    host.events.identity = {"session_id": session.name, "role": "global"}
     runtime = AgentSessions(service, project, client=client, host=host, session_dir=session,
                             config_file=getattr(agent, "config_file", None))
     runtime.owns_master = owned

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from ucagent.core.backends import get_backend
+from ucagent.core.backends.base import NonRetryableBackendError
 from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
 from ucagent.core.agent.model_config import resolve_agent_model_config
 from ucagent.util.config import Config, load_yaml_with_env_vars
@@ -74,13 +75,16 @@ def test_client_configs_render_private_connection_and_explicit_resume(owner, nam
     if managed:
         owner.execution_session = SimpleNamespace(directory=Path(owner.workspace) / "session")
         cfg.set_value(f"backend.{name}.args.extra_new_args", "--client-specific")
+    owner.test_tools = [SimpleNamespace(name=tool) for tool in
+                        ("Check", "SetCurrentStageJournal", "ReviewWaveInfoEvidenceBatch",
+                         "A" * 37, "A" * 36 + "B", "Tool-1_v2")]
     backend = get_backend(owner, resolve_agent_model_config(cfg, "sub"))
     backend.init()
     backend.endpoint = {"url": "http://127.0.0.1:5678/mcp", "token": "test-token"}
 
     def probe(argv, env):
         """Provide the native CLI's resolved-config probe result."""
-        owned = "ucagent_" + backend.session_key
+        owned = "ucagent_" + backend.session_key[:12]
         if name == "codex":
             if any("mcp_servers." in arg for arg in argv):
                 assert "--common" in argv
@@ -93,10 +97,22 @@ def test_client_configs_render_private_connection_and_explicit_resume(owner, nam
         env = backend.prepare()
         assert env["UCAGENT_WORKER_MCP_URL"] == backend.endpoint["url"]
         assert not (set(scoped) | {"SUPER_API_KEY"}) & env.keys()
+        context = backend._context()
+        assert len(backend.session_key) == 32
+        assert context["tools"] == [tool.name for tool in owner.test_tools]
+        assert all(len(tool) <= 64 for tool in context["mcp_tool_names"])
+        assert context["mcp_tool_names"] == [
+            f"mcp__{context['server_name']}__{tool.name}" for tool in owner.test_tools]
+        assert context["copilot_tool_names"] == [
+            f"{context['server_name']}/{tool.name}" for tool in owner.test_tools]
+        assert len(context["mcp_tool_names"][3]) == 64
+        assert len(set(context["mcp_tool_names"])) == len(owner.test_tools)
         first = backend.build_argv()
         backend.cli_session_id = "recorded-agent-session"
         backend._call_count = 1
         continuation = backend.build_argv()
+        assert backend._context()["mcp_tool_names"] == context["mcp_tool_names"]
+        assert backend.directory.name == ("session" if managed else backend.session_key)
         assert continuation[0] == first[0] == sys.executable
         assert any("recorded-agent-session" in arg for arg in continuation)
         if name in {"opencode", "kilo"}:
@@ -332,4 +348,66 @@ def test_cli_input_preview_keeps_exact_client_context_and_per_message_identity(o
         assert latest["content"] == "[Human]: " + raw
     finally:
         OUTPUT_SINK.reset(token)
+        backend.close()
+
+
+@pytest.mark.parametrize("client", (*CLIENTS, None), ids=[*CLIENTS, "custom"])
+@pytest.mark.parametrize("managed", [False, True])
+@pytest.mark.parametrize("names,error", [
+    (["Check", "Check"], "unique names"),
+    ([""], "nonempty"),
+    ([None], "nonempty"),
+    (["A" * 38], "length=65, max_length=64"),
+    (["Tool.With.Dot"], "without truncation or normalization"),
+    (["Tool/Name"], "without truncation or normalization"),
+    (["Tool Name"], "without truncation or normalization"),
+])
+def test_cli_rejects_unsupported_tool_names_before_startup(owner, monkeypatch, client, managed, names, error):
+    """Every CLI rejects invalid names before version probes, setup, config inspection or execution."""
+    owner.test_tools = [SimpleNamespace(name=name) for name in names]
+    if managed:
+        owner.execution_session = SimpleNamespace(directory=Path(owner.workspace) / "session")
+    backend = UCAgentCmdLineBackend(owner, Config({}), argv=[sys.executable],
+                                   client_config=f"config_{client}.yaml" if client else None)
+    backend.init()
+    backend.endpoint = {"url": "http://127.0.0.1:5678/mcp", "token": "test-token"}
+
+    def forbidden(*args, **kwargs):
+        """A rejected catalog must never reach external execution."""
+        pytest.fail("invalid tool names reached external execution")
+
+    monkeypatch.setattr("ucagent.core.backends.cmdline.subprocess.run", forbidden)
+    monkeypatch.setattr(backend, "_capture", forbidden)
+    monkeypatch.setattr(backend, "_run_setup_commands", forbidden)
+    try:
+        for resuming in (False, True):
+            backend._call_count = int(resuming)
+            backend.cli_session_id = "recorded-agent-session" if resuming else None
+            with pytest.raises(NonRetryableBackendError, match=error):
+                backend.prepare()
+            with pytest.raises(NonRetryableBackendError, match=error):
+                backend.build_argv()
+        assert backend.process is None and not backend.prompt_file.exists()
+    finally:
+        backend.close()
+
+
+@pytest.mark.parametrize("names", [[], ["Check", "A" * 37, "A" * 36 + "B", "Tool-1_v2"]])
+def test_custom_cli_preserves_tool_names_at_shared_limit(owner, names):
+    """A custom CLI needs no naming settings, keeps the boundary names exact, and can resume."""
+    owner.test_tools = [SimpleNamespace(name=name) for name in names]
+    backend = UCAgentCmdLineBackend(owner, Config({}), argv=[sys.executable], resume_args=["{{ session_id }}"])
+    backend.init()
+    try:
+        backend.prepare()
+        context = backend._context()
+        assert context["tools"] == names
+        assert context["mcp_tool_names"] == [f"mcp__{context['server_name']}__{name}" for name in names]
+        assert len(set(context["mcp_tool_names"])) == len(names)
+        backend.cli_session_id = "recorded-agent-session"
+        backend._call_count = 1
+        backend.prepare()
+        assert backend.build_argv() == [sys.executable, "recorded-agent-session"]
+        assert backend._context()["mcp_tool_names"] == context["mcp_tool_names"]
+    finally:
         backend.close()

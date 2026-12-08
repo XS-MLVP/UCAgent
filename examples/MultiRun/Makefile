@@ -21,7 +21,7 @@ mcp_cwd = output/Adder_$(APORT)
 ifw_cfg = ~/.iflow/settings.json
 ifw_prt = 5000# original mcp port in iflow settings.json
 
-bash_iflow_wait = while [ ! -f 'Guide_Doc/dut_fixture.md' ]; do \
+bash_iflow_wait = while [ ! -f 'guide_doc/dut_fixture.md' ]; do \
 		sleep 5; \
 	done;(sleep 10; tmux send-keys \`ucagent --hook-message cagent_init\`; sleep 1; tmux send-keys Enter)& \
 	npx -y @iflow-ai/iflow-cli@latest -y

@@ -1,6 +1,6 @@
 # UnitTest
 
-`UnitTest` 是面向 UCAgent 的验证应用，支持 DUT 文档生成与精炼、测试模板与用例实现（含 must-pass / free / mock / 批量实现）、行覆盖映射、静态与动态 Bug 分析、波形证据链等。`workflows/`、`templates/unit_test`、`skills/` 和 `Guide_Doc/` 随包分发。
+`UnitTest` 是面向 UCAgent 的验证应用，支持 DUT 文档生成与精炼、测试模板与用例实现（含 must-pass / free / mock / 批量实现）、行覆盖映射、静态与动态 Bug 分析、波形证据链等。`workflows/`、`templates/unit_test`、`skills/` 和 `guide_doc/` 随包分发。
 
 Python 发行包名为 `ucagent-unittest`，插件 ID 为 `unittest`，要求 Python 3.11 及以上。
 
@@ -42,4 +42,4 @@ stage:
   - '$(ref: unittest:workflows/base.yaml::stages.static_bug_analysis)'
 ```
 
-也可以单独引用 `stages.functional_specification_analysis` 或 `stages.coverage_model_implementation`。复用方需提供引用阶段所需的 UnitTest Checker、`Guide_Doc` 和前序产物。功能规格分析使用 `DOC_PATH`，静态 Bug 分析使用 `RTL_PATH`。启用 Skill 时，复用方需提供阶段声明的 UnitTest Skill。
+也可以单独引用 `stages.functional_specification_analysis` 或 `stages.coverage_model_implementation`。复用方需提供引用阶段所需的 UnitTest Checker、`guide_doc` 和前序产物。功能规格分析使用 `DOC_PATH`，静态 Bug 分析使用 `RTL_PATH`。启用 Skill 时，复用方需提供阶段声明的 UnitTest Skill。

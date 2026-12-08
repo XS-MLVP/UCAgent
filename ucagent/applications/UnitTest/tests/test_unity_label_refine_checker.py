@@ -13,25 +13,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(current_dir, "..", "src")))
 from unit_test.checkers import UnityChipCheckerLabelStructureRefine
 
 
-class _FakeStageManager:
-    def __init__(self, data=None):
-        self.data = dict(data or {})
-        self.save_count = 0
-        self.current_stage = SimpleNamespace(reset_continue_fail_count_with_batch_pass=lambda: None)
-
-    def get_data(self, key, default=None):
-        return self.data.get(key, default)
-
-    def set_data(self, key, value):
-        self.data[key] = value
-
-    def save_stage_info(self):
-        self.save_count += 1
-
-    def get_current_stage(self):
-        return self.current_stage
-
-
 class _FakeStage:
     name = "functional_specification_refine"
 
@@ -49,7 +30,7 @@ def _write_doc(path, ck_names):
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _make_checker(tmp_path, ck_names, cached_ck_names=None, batch_size=2):
+def _make_checker(bind_batch_checker, tmp_path, ck_names, cached_ck_names=None, batch_size=2):
     doc = tmp_path / "functions_and_checks.md"
     _write_doc(doc, ck_names)
     manager_data = {}
@@ -63,19 +44,19 @@ def _make_checker(tmp_path, ck_names, cached_ck_names=None, batch_size=2):
             f"FG-API/FC-BASIC/CK-{ck}"
             for ck in ck_names
         ]
-    manager = _FakeStageManager(manager_data)
     checker = UnityChipCheckerLabelStructureRefine(
         "functions_and_checks.md",
         "CK",
         "CK_LIST",
         batch_size=batch_size,
-    ).set_workspace(str(tmp_path)).set_stage(_FakeStage()).set_stage_manager(manager)
+    ).set_workspace(str(tmp_path)).set_stage(_FakeStage())
+    manager = bind_batch_checker(checker, data=manager_data)
     checker.on_init()
     return checker, manager
 
 
-def test_label_structure_refine_requires_refined_argument_for_current_batch(tmp_path):
-    checker, _manager = _make_checker(tmp_path, ["A", "B"])
+def test_label_structure_refine_requires_refined_argument_for_current_batch(bind_batch_checker, tmp_path):
+    checker, _manager = _make_checker(bind_batch_checker, tmp_path, ["A", "B"])
 
     passed, msg = checker.do_check()
 
@@ -83,8 +64,8 @@ def test_label_structure_refine_requires_refined_argument_for_current_batch(tmp_
     assert "No valid CK labels were refined in the current batch" in "\n".join(msg["error"])
 
 
-def test_label_structure_refine_rejects_unknown_and_out_of_batch_labels(tmp_path):
-    checker, _manager = _make_checker(tmp_path, ["A", "B", "C"], batch_size=1)
+def test_label_structure_refine_rejects_unknown_and_out_of_batch_labels(bind_batch_checker, tmp_path):
+    checker, _manager = _make_checker(bind_batch_checker, tmp_path, ["A", "B", "C"], batch_size=1)
 
     passed, msg = checker.do_check(refined={
         "FG-API/FC-BASIC/CK-B": "wrong batch",
@@ -98,8 +79,8 @@ def test_label_structure_refine_rejects_unknown_and_out_of_batch_labels(tmp_path
     assert "FG-API/FC-BASIC/CK-A" in error_text
 
 
-def test_label_structure_refine_rejects_nested_stringified_refined_dict(tmp_path):
-    checker, _manager = _make_checker(tmp_path, ["A", "B"], batch_size=2)
+def test_label_structure_refine_rejects_nested_stringified_refined_dict(bind_batch_checker, tmp_path):
+    checker, _manager = _make_checker(bind_batch_checker, tmp_path, ["A", "B"], batch_size=2)
 
     passed, msg = checker.do_check(
         refined='{"FG-API/FC-BASIC/CK-A": "reviewed A"}',
@@ -110,8 +91,8 @@ def test_label_structure_refine_rejects_nested_stringified_refined_dict(tmp_path
     assert checker.batch_task.gen_task_list == []
 
 
-def test_label_structure_refine_rejects_unparseable_refined_string(tmp_path):
-    checker, _manager = _make_checker(tmp_path, ["A", "B"], batch_size=2)
+def test_label_structure_refine_rejects_unparseable_refined_string(bind_batch_checker, tmp_path):
+    checker, _manager = _make_checker(bind_batch_checker, tmp_path, ["A", "B"], batch_size=2)
 
     passed, msg = checker.do_check(refined="FG-API/FC-BASIC/CK-A reviewed")
 
@@ -119,8 +100,8 @@ def test_label_structure_refine_rejects_unparseable_refined_string(tmp_path):
     assert "stage_args.refined must be a JSON object" in msg["error"]
 
 
-def test_label_structure_refine_accumulates_completed_tasks_across_checks(tmp_path):
-    checker, _manager = _make_checker(tmp_path, ["A", "B", "C"], batch_size=2)
+def test_label_structure_refine_accumulates_completed_tasks_across_checks(bind_batch_checker, tmp_path):
+    checker, _manager = _make_checker(bind_batch_checker, tmp_path, ["A", "B", "C"], batch_size=2)
 
     passed, msg = checker.do_check(refined={"FG-API/FC-BASIC/CK-A": "reviewed A"})
     assert passed is False
@@ -141,16 +122,16 @@ def test_label_structure_refine_accumulates_completed_tasks_across_checks(tmp_pa
     assert "All CK are done" in msg["success"]
 
 
-def test_label_structure_refine_restores_partial_current_batch(tmp_path):
-    checker, manager = _make_checker(tmp_path, ["A", "B"], batch_size=2)
+def test_label_structure_refine_restores_partial_current_batch(bind_batch_checker, tmp_path):
+    checker, manager = _make_checker(bind_batch_checker, tmp_path, ["A", "B"], batch_size=2)
 
     passed, _msg = checker.do_check(
         refined={"FG-API/FC-BASIC/CK-A": "reviewed A"}
     )
 
     assert passed is False
-    assert manager.save_count == 1
-    restored, _manager = _make_checker(tmp_path, ["A", "B"], batch_size=2)
+    assert manager.ucagent_info["stages_info"]["0"]["meta_data"]["batches"][checker.batch_task.state_key]["gen_task_list"] == checker.batch_task.gen_task_list
+    restored, _manager = _make_checker(bind_batch_checker, tmp_path, ["A", "B"], batch_size=2)
     assert restored.batch_task.gen_task_list == ["FG-API/FC-BASIC/CK-A"]
     assert restored.batch_task.tbd_task_list == [
         "FG-API/FC-BASIC/CK-A",
@@ -159,8 +140,8 @@ def test_label_structure_refine_restores_partial_current_batch(tmp_path):
     assert restored.batch_task.cmp_task_list == ["FG-API/FC-BASIC/CK-A"]
 
 
-def test_label_structure_refine_complete_saves_updated_doc_labels_and_results(tmp_path):
-    checker, manager = _make_checker(tmp_path, ["A", "B"], batch_size=2)
+def test_label_structure_refine_complete_saves_updated_doc_labels_and_results(bind_batch_checker, tmp_path):
+    checker, manager = _make_checker(bind_batch_checker, tmp_path, ["A", "B"], batch_size=2)
 
     passed, msg = checker.do_check(
         is_complete=True,
@@ -182,8 +163,8 @@ def test_label_structure_refine_complete_saves_updated_doc_labels_and_results(tm
     }
 
 
-def test_label_structure_refine_uses_original_data_key_as_source_not_latest_doc(tmp_path):
-    checker, _manager = _make_checker(tmp_path, ["A", "B"], cached_ck_names=["A"], batch_size=2)
+def test_label_structure_refine_uses_original_data_key_as_source_not_latest_doc(bind_batch_checker, tmp_path):
+    checker, _manager = _make_checker(bind_batch_checker, tmp_path, ["A", "B"], cached_ck_names=["A"], batch_size=2)
 
     passed, msg = checker.do_check(refined={
         "FG-API/FC-BASIC/CK-B": "new ck from refined doc",
@@ -195,8 +176,8 @@ def test_label_structure_refine_uses_original_data_key_as_source_not_latest_doc(
     assert checker.batch_task.source_task_list == ["FG-API/FC-BASIC/CK-A"]
 
 
-def test_label_structure_refine_reconciles_checkpoint_with_current_source(tmp_path):
-    checker, manager = _make_checker(tmp_path, ["A", "B"], cached_ck_names=["A", "B"], batch_size=2)
+def test_label_structure_refine_reconciles_checkpoint_with_current_source(bind_batch_checker, tmp_path):
+    checker, manager = _make_checker(bind_batch_checker, tmp_path, ["A", "B"], cached_ck_names=["A", "B"], batch_size=2)
     checker.batch_task.source_task_list = ["FG-API/FC-BASIC/CK-A"]
     checker.batch_task.gen_task_list = ["FG-API/FC-BASIC/CK-A"]
     checker.batch_task.tbd_task_list = []
@@ -213,8 +194,8 @@ def test_label_structure_refine_reconciles_checkpoint_with_current_source(tmp_pa
     assert checker.batch_task.tbd_task_list == ["FG-API/FC-BASIC/CK-B"]
 
 
-def test_label_structure_refine_on_init_falls_back_to_current_doc_when_data_key_empty(tmp_path):
-    checker, manager = _make_checker(tmp_path, ["A", "B"], cached_ck_names=[], batch_size=2)
+def test_label_structure_refine_on_init_falls_back_to_current_doc_when_data_key_empty(bind_batch_checker, tmp_path):
+    checker, manager = _make_checker(bind_batch_checker, tmp_path, ["A", "B"], cached_ck_names=[], batch_size=2)
 
     assert checker.batch_task.source_task_list == [
         "FG-API/FC-BASIC/CK-A",

@@ -43,7 +43,7 @@ metadata:
 
 ## 产出
 
-在验证规格正文保留两张关联的表，要求/场景 ID 按 `Guide_Doc/ut-contracts.md`：
+在验证规格正文保留两张关联的表，要求/场景 ID 按 `guide_doc/ut_contracts.md`：
 
 | 类/组合 ID | 合法前提与历史 | 合并/拆分依据 | 正确/错误差异 | 断言/nodeid | 状态 |
 |---|---|---|---|---|---|

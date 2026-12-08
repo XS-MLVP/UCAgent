@@ -9,7 +9,7 @@ Typical tasks include adding or merging mother phases, adjusting phase inputs an
 
 ## Mother Workflow Modification Entry Points
 
-- **Main Build Phase**: Root `config.yaml` and `Guide_Doc/stages/`.
+- **Main Build Phase**: Root `config.yaml` and `guide_doc/stages/`.
 - **Incremental Phase**: Root `inc.yaml`, incremental GuideDoc, and `tools/workflow_evaluation_control/`.
 - **Evaluation Phase**: `eval_tools.yaml`, `eval_checkers.yaml`, `eval_flow.yaml`, `eval_env.yaml`, `eval_run.yaml`.
 - **Build Execution**: `tools/workflow_builder/core.py` and its `uc_tools.py` wrapper.
@@ -197,7 +197,7 @@ Performance optimization should not eliminate the final comprehensive check. The
 
 ## Main Workflow 24 Stages Step-by-Step Explanation
 
-The following stage order comes from the root `config.yaml` and represents the current parent workflow's public execution architecture. `WorkflowPlanAppender` spans almost all stages, used to append design records for the current stage only; the table lists only representative tools for this stage. When secondary developers modify stages, they must simultaneously verify config, corresponding `Guide_Doc/stages/`, implementation plan block, reference/output, and Checker parameters.
+The following stage order comes from the root `config.yaml` and represents the current parent workflow's public execution architecture. `WorkflowPlanAppender` spans almost all stages, used to append design records for the current stage only; the table lists only representative tools for this stage. When secondary developers modify stages, they must simultaneously verify config, corresponding `guide_doc/stages/`, implementation plan block, reference/output, and Checker parameters.
 
 ### First Group: Requirements and Central Design
 
@@ -262,7 +262,7 @@ This group adopts a progressive design: "first verify the generator, then genera
 ## How to Secondary Develop a Phase
 
 1. Confirm the phase's unique responsibility, location, and alias in the root `config.yaml`.
-2. Modify or add the corresponding `Guide_Doc/stages/<index>_<name>.md`, providing tools, Checkers, and minimum formats.
+2. Modify or add the corresponding `guide_doc/stages/<index>_<name>.md`, providing tools, Checkers, and minimum formats.
 3. If the phase produces new central files, update the wfgen schema, design editor, and implementation plan markers.
 4. In `reference_files`, list only files existing before the phase; in `output_files`, list only files actually written by this phase.
 5. Register suitable Checkers; new Checkers follow the generation and regression path described in section 03.

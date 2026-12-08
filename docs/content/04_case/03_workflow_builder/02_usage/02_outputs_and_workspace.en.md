@@ -11,7 +11,7 @@ The `workspace/` directory under the business root saves design, final workflow,
 | --- | --- | --- |
 | `input/` | Snapshot of input for this build | Usually not modified during runtime |
 | `wfgen/` | requirements, build design, example manifest, implementation plan | Written during build phase; console only exposes specific structure fields |
-| `Guide_Doc/` | Public stage guide copy for master workflow | Not modified as a business artifact |
+| `guide_doc/` | Public stage guide copy for master workflow | Not modified as a business artifact |
 | `workflow/` | Final generated independent business workflow | Modified during build or controlled incremental deployment |
 | `eval/` | Component evaluation, approval, incremental, and deployment reports | Modified via structured tools or console |
 | `res/` | Source of user expertise and suggestions | Maintained by user |
@@ -29,7 +29,7 @@ Subsequent stages must read and update the marked areas of the plan for the curr
 
 ## workflow Deliverables
 
-Typical outputs include `config.yaml`, `config/inc.yaml`, `tools/`, `checkers/`, `Guide_Doc/`, `docs/`, `input/example/`, `setup.py`, `requirements.txt`, `ucagent_setup.sh`, and `Makefile`.
+Typical outputs include `config.yaml`, `config/inc.yaml`, `tools/`, `checkers/`, `guide_doc/`, `docs/`, `input/example/`, `setup.py`, `requirements.txt`, `ucagent_setup.sh`, and `Makefile`.
 
 ![Common Output Structure](../resource/generated_workflow_structure.png)
 

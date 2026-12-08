@@ -1,14 +1,14 @@
 
 # Mini 示例
 
-`examples/MiniWorkflow/` 是一个可运行的两阶段工作流：第一阶段分析 Calculator 的 README，第二阶段生成项目文档。它展示了配置、外部工具、Guide_Doc 和自定义 Checker 的最小组合。
+`examples/MiniWorkflow/` 是一个可运行的两阶段工作流：第一阶段分析 Calculator 的 README，第二阶段生成项目文档。它展示了配置、外部工具、guide_doc 和自定义 Checker 的最小组合。
 
 ## 1. 目录和输入
 
 ```text
 examples/MiniWorkflow/
 ├── Calculator/README.md
-├── Guide_Doc/
+├── guide_doc/
 │   ├── project_analysis_guide.md
 │   └── documentation_template.md
 ├── mini.yaml
@@ -34,7 +34,7 @@ make run ARGS="--loop"
 ```bash
 PYTHONPATH=. ucagent ./output/ Calculator \
   --config ./mini.yaml \
-  --guid-doc-path ./Guide_Doc/ \
+  --guide-doc-path ./guide_doc/ \
   -s -hm --tui --loop
 ```
 
@@ -56,14 +56,14 @@ make run ARGS="--mcp-server --backend=codex"
 
 阶段 `analyze_project`：
 
-1. 读取 `Calculator/README.md` 和 `Guide_Doc/project_analysis_guide.md`；
+1. 读取 `Calculator/README.md` 和 `guide_doc/project_analysis_guide.md`；
 2. 生成 `unit_test/Calculator_analysis.md`（相对于 workspace）；
 3. 使用 `CountWords` 提供统计信息；
 4. 用字数和 Markdown 格式 Checker 验收。
 
 阶段 `generate_documentation`：
 
-1. 读取分析文档和 `Guide_Doc/documentation_template.md`；
+1. 读取分析文档和 `guide_doc/documentation_template.md`；
 2. 生成 `unit_test/Calculator_documentation.md`（相对于 workspace）；
 3. 使用 `ExtractSections` 检查章节；
 4. 用字数、必需章节和 Markdown 格式 Checker 验收。

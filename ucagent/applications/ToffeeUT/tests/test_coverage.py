@@ -7,11 +7,24 @@ import pytest
 from toffee.coverage.rtl import from_verilator_dat
 
 from toffee_ut.audit import audit_project, delivery_data
-from toffee_ut.coverage import coverage_data, native_points
+from toffee_ut.coverage import DEFAULT_NATIVE_THRESHOLDS, collection_issues, coverage_data, native_points
 from toffee_ut.paths import digest
 from toffee_ut.tools import CoverageInfo, UTProject
 from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.util.config import Config
+
+
+def test_collection_issues_require_line_and_explicit_metrics():
+    """Missing required counters invalidate cached execution evidence, not its percentages."""
+    counters = {metric: {"state": "not_collected"} for metric in ("line", "branch", "toggle")}
+    assert collection_issues(counters) == ["line"]
+    assert collection_issues(counters, {"branch": 99}) == ["line", "branch"]
+
+    counters["line"] = {"state": "collected", "missing_builds": ["build-a"]}
+    assert collection_issues(counters) == ["line"]
+    counters["line"]["missing_builds"] = []
+    counters["toggle"] = {"state": "collected"}
+    assert collection_issues(counters, "default") == []
 
 
 def test_native_line_branch_toggle_are_distinct_and_gaps_block_delivery(project, checked_evidence, contract_writer, monkeypatch):
@@ -142,7 +155,7 @@ def test_default_thresholds_cover_available_metrics(project, checked_evidence, c
         ]}}})
     defaults = coverage_data(project, "ut_project", "Block", data, thresholds="default")
     assert defaults["review"]["state"] == "complete"
-    assert defaults["targets"]["line"]["threshold"] == 99
+    assert defaults["targets"]["line"]["threshold"] == DEFAULT_NATIVE_THRESHOLDS["line"]
     assert defaults["targets"]["toggle"]["threshold"] == defaults["targets"]["toggle"]["effective_coverage"] == 90
     assert defaults["targets"]["branch"]["state"] == "not_collected"
 
@@ -151,7 +164,7 @@ def test_default_thresholds_cover_available_metrics(project, checked_evidence, c
     native.write_bytes(native.read_bytes() + b"C '\x01f\x02inputs/Block.sv\x01l\x021\x01page\x02v_branch\x01o\x02true' 1\n")
     artifact["sha256"] = digest(native)
     branch = coverage_data(project, "ut_project", "Block", data, thresholds="default")["targets"]["branch"]
-    assert branch["threshold"] == 99 and branch["state"] == "met"
+    assert branch["threshold"] == DEFAULT_NATIVE_THRESHOLDS["branch"] and branch["state"] == "met"
 
 
 def test_verilator_projection_matches_toffee_24_and_keeps_exact_points(project, checked_evidence):

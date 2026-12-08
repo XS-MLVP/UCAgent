@@ -190,7 +190,7 @@ def test_mock_batch_checker_rejects_skipped_test(tmp_path):
     assert list(message["nonpassing_tests"].values()) == ["SKIPPED"]
 
 
-def test_mock_batch_checker_checks_only_current_batch(tmp_path):
+def test_mock_batch_checker_checks_only_current_batch(tmp_path, bind_batch_checker):
     test_dir = tmp_path / "tests"
     test_dir.mkdir()
     for name in ("a", "b"):
@@ -210,6 +210,7 @@ def test_mock_batch_checker_checks_only_current_batch(tmp_path):
     ).set_workspace(str(tmp_path)).set_stage(
         SimpleNamespace(name="test_mock_components_in_batch")
     )
+    bind_batch_checker(checker)
     checker.on_init()
     checked_test_files = []
 

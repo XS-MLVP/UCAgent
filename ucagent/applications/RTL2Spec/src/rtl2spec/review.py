@@ -341,7 +341,7 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
     return {"ok": True, "artifact": str(target.relative_to(root)), "behaviors": len(ids),
             "preserved_behaviors": preserved,
             "changed_behaviors": changed[:12], "changed_count": len(changed),
-            "next_action": f"Read {target.relative_to(root)} for all pending P-* items, then Guide_Doc/source-review-guide.md and the cited RTL; complete their structured facts and review checks."}
+            "next_action": f"Read {target.relative_to(root)} for all pending P-* items, then guide_doc/source_review_guide.md and the cited RTL; complete their structured facts and review checks."}
 
 
 def validate_review(root: Path, module: str, manifest: dict, output_dir: str) -> None:

@@ -88,7 +88,7 @@ class DesignLabelStructureChecker(UnityChipCheckerLabelStructure):
             next_action=(
                 f"Open {self.doc_file}, repair the first file, tag, duplicate ID, or "
                 "hierarchy error reported in observed.checker_result using "
-                "Guide_Doc/design_ut_contract.md, then call Check again."
+                "guide_doc/design_ut_contract.md, then call Check again."
             ),
             artifact=self.doc_file,
             expected=(
@@ -119,7 +119,7 @@ class DesignDutApiChecker(UnityChipCheckerDutApi):
                 "final max_cycles default, and its docstring contains Args: and Returns:. "
                 "Do not access private DUT state, private event/transaction helpers, or "
                 "assign normalized event evidence; then call Check again. See "
-                "Guide_Doc/python_dut_interface.md."
+                "guide_doc/python_dut_interface.md."
             ),
             artifact=self.target_file,
             expected=(
@@ -317,7 +317,7 @@ class DesignFunctionalContractChecker(Checker):
                 error="The functional-contract document is missing or unreadable.",
                 exc=exc,
                 artifact=self.doc_file,
-                guide="Guide_Doc/design_ut_contract.md",
+                guide="guide_doc/design_ut_contract.md",
                 expected="One readable Markdown document containing the canonical FG -> FC -> CK hierarchy.",
             )
         identifiers: list[tuple[int, str]] = []
@@ -442,7 +442,7 @@ class DesignFunctionalContractChecker(Checker):
             return False, diagnostic(
                 "design_label_identifier_missing",
                 "The functional contract contains no FG/FC/CK machine tags.",
-                "Create the complete FG -> FC -> CK hierarchy using Guide_Doc/design_ut_contract.md, then call Check.",
+                "Create the complete FG -> FC -> CK hierarchy using guide_doc/design_ut_contract.md, then call Check.",
                 artifact=self.doc_file,
                 location=self.doc_file,
                 observed={"machine_tag_count": 0},

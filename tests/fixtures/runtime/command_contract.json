@@ -4240,7 +4240,7 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "ucagent/applications/ACT4/src/act4_privileged_suite/Guide_Doc/ACT4_Extension_Review_Guide.md",
+      "path": "ucagent/applications/ACT4/src/act4_privileged_suite/guide_doc/act4_extension_review_guide.md",
       "markers": [
         "pdb_mention",
         "business_command"
@@ -4263,7 +4263,7 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "ucagent/applications/ACT4/src/act4_privileged_suite/workflows/extension-review.yaml",
+      "path": "ucagent/applications/ACT4/src/act4_privileged_suite/workflows/extension_review.yaml",
       "markers": [
         "business_command"
       ],
@@ -5594,7 +5594,9 @@
           "tests": [
             "test_web_console_process_capture_records_traceback_from_pty",
             "test_web_console_prints_traceback_even_when_exit_code_is_zero",
-            "test_cli_writes_exception_to_web_console_capture_arg"
+            "test_cli_writes_exception_to_web_console_capture_arg",
+            "test_web_console_temporary_capture_is_bounded",
+            "test_web_console_default_capture_is_removed_after_exit"
           ]
         },
         {
@@ -5719,7 +5721,9 @@
             "test_text_output_keeps_split_utf8_characters",
             "test_failed_first_process_can_retry_without_an_unrelated_session",
             "test_cli_idle_deadline_observes_tool_and_file_activity",
-            "test_cancelled_cli_releases_its_process_group"
+            "test_cancelled_cli_releases_its_process_group",
+            "test_cli_rejects_unsupported_tool_names_before_startup",
+            "test_custom_cli_preserves_tool_names_at_shared_limit"
           ]
         },
         {
@@ -6058,6 +6062,7 @@
             "test_run_test_cases_contract_rejects_non_test_scripts",
             "test_set_skill_usage_contract_describes_observed_evidence_only",
             "test_force_stage_rewind_truncates_loaded_stage_progress",
+            "test_force_stage_rewind_rejects_changed_workflow_before_clearing_progress",
             "test_save_stage_info_persists_mission_name_and_exit_state",
             "test_on_file_read_marks_only_the_current_stage_reference",
             "test_tool_do_check_passes_stage_args_to_function",

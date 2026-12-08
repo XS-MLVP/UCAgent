@@ -421,7 +421,7 @@ def test_exception_diagnostic_keeps_tail_of_long_reasons() -> None:
         error="Demo contract failed.",
         exc=exc,
         artifact="output/demo.yaml",
-        guide="Guide_Doc/demo.md",
+        guide="guide_doc/demo.md",
         expected="A valid demo contract.",
     )
     assert "No module named 'dut_shim'" in result["error"]

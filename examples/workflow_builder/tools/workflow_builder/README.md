@@ -2,7 +2,7 @@
 
 ## 作用
 
-`workflow_builder` 根据 `workflow_build.yaml` 创建一个可继续扩展的工作流工程骨架。它负责目录、Makefile、初始 config、基础 Guide_Doc、内部质量检查器和验收元信息，并根据 `workflow_spec.checkers` 在初次构建时直接生成全部业务 Checker、规格与正反 fixture；业务工具和其他最终业务逻辑仍由后续阶段完成。
+`workflow_builder` 根据 `workflow_build.yaml` 创建一个可继续扩展的工作流工程骨架。它负责目录、Makefile、初始 config、基础 guide_doc、内部质量检查器和验收元信息，并根据 `workflow_spec.checkers` 在初次构建时直接生成全部业务 Checker、规格与正反 fixture；业务工具和其他最终业务逻辑仍由后续阶段完成。
 
 ## 输入与输出
 
@@ -18,7 +18,7 @@
   `docs/01快速启动.md`、完整用户文档、`requirements.txt`、结构匹配的
   `input/example/` 和 Makefile 输入检查，不再假设用户输入是 DUT/Python 包。
 
-输出包括 `Makefile`、`config.yaml`、`Guide_Doc/`、`tools/`、`checkers/`、`.workflow/`、`install.py` 和 `.install/`。
+输出包括 `Makefile`、`config.yaml`、`guide_doc/`、`tools/`、`checkers/`、`.workflow/`、`install.py` 和 `.install/`。
 
 ## 原理
 
@@ -61,9 +61,9 @@ make package
 
 `make package` 会准备 `.install/packages/full` 和 `.install/packages/partial`。全量包包含工具与 checker；部分包排除 `tools/`、`checkers/` 以及 `.workflow` 下对应的规格、测试与内部 checker。迁移命令见生成工程中的 `.install/README.md`。
 
-Builder 是后续生成器的基础。工具、最终 config 和 Guide_Doc 在骨架创建后分别生成和验证；Checker 不再延迟设计或二次生成，后续配置仅从 `.workflow/workflow_spec.yaml` 注入其注册。
+Builder 是后续生成器的基础。工具、最终 config 和 guide_doc 在骨架创建后分别生成和验证；Checker 不再延迟设计或二次生成，后续配置仅从 `.workflow/workflow_spec.yaml` 注入其注册。
 
-在完整工作流生成流程中，Builder 输入必须覆盖 `requirements_manifest.yaml` 声明的全部阶段、Guide_Doc、模板和配置。初步骨架通过 smoke 测试后，还需要补齐全部组件并通过最终需求覆盖检查，不能把可运行骨架当作最终交付。
+在完整工作流生成流程中，Builder 输入必须覆盖 `requirements_manifest.yaml` 声明的全部阶段、guide_doc、模板和配置。初步骨架通过 smoke 测试后，还需要补齐全部组件并通过最终需求覆盖检查，不能把可运行骨架当作最终交付。
 
 最终运行配置必须使用 UCAgent 的单层占位符 `{DUT}`、`{OUT}`，不得使用
 `{{DUT}}`。根级 `config.yaml` 是主流程入口，`config/inc.yaml` 是增量入口；只有业务

@@ -796,7 +796,8 @@ class UnityChipCheckerBatchTestsImplementation(BaseUnityChipCheckerTestCase):
                 "observed": {
                     "duplicate_fields": duplicate_fields,
                     "unknown_tasks": unknown_tasks,
-                    "checkpoint_file": self.batch_task.checkpoint_file,
+                    "stage": self.get_stage().name,
+                    "batch": self.batch_task.state_key,
                 },
                 "expected": (
                     "Every persisted task identity must be unique and belong to the "
@@ -843,7 +844,7 @@ class UnityChipCheckerBatchTestsImplementation(BaseUnityChipCheckerTestCase):
             self.batch_task.cmp_task_list,
         )
         if current_state != previous_state:
-            self.batch_task.savepoint_file()
+            self.batch_task.save_state()
         self._sync_batch_views()
 
     def get_run_args(self, test_dir=None, test_cases=None):

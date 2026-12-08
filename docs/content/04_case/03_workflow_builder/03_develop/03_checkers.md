@@ -15,7 +15,7 @@ Checker 决定母阶段或生成业务阶段是否满足契约。二次开发时
 - `tools/workflow_checker_generator/templates.py`：通用规则 renderer。
 - `tools/workflow_builder/core.py`：从中心 workflow spec 直接物化业务 Checker。
 - 根 `config.yaml` 和母 Checker模块：母阶段自身验收。
-- `Guide_Doc/stage_check_guide.md` 与阶段 GuideDoc：失败说明和修复方向。
+- `guide_doc/stage_check_guide.md` 与阶段 GuideDoc：失败说明和修复方向。
 - `regression/run_checker_description_regression.py` 及 delivery contract：协议回归。
 
 ## 真实生成链路

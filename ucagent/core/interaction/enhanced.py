@@ -205,7 +205,7 @@ Current Task Context:
 Please follow this planning process:
 
 1. ANALYZE THE TASK:
-   - Use SemanticSearchInGuidDoc to search for relevant documentation and examples
+   - Use SemanticSearchInGuideDoc to search for relevant documentation and examples
    - Understand the specific requirements and constraints
    - Identify key components that need to be addressed
 
@@ -244,7 +244,7 @@ Execution Guidelines:
    - If you encounter issues, consider using ResetToDo to create a new approach
 
 2. USE AVAILABLE TOOLS STRATEGICALLY:
-   - SemanticSearchInGuidDoc: When you need reference information or examples
+   - SemanticSearchInGuideDoc: When you need reference information or examples
    - MemoryPut/MemoryGet: Store and retrieve important discoveries or results
    - File tools: Read, write, and manage files as needed
    - Check tools: Verify your work meets requirements

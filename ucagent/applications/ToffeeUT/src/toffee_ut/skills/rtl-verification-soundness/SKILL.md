@@ -12,7 +12,7 @@ metadata:
 # 执行与复核方法入口
 
 按问题选择完整方法，不要求串读大手册，不用本入口代替方法正文。通用执行规则和结果
-格式分别见 `Guide_Doc/ut-environment.md`、`Guide_Doc/ut-results.md`；脚本工作仍使用工具。
+格式分别见 `guide_doc/ut_environment.md`、`guide_doc/ut_results.md`；脚本工作仍使用工具。
 
 | 要做的事 | 独立 Skill |
 |---|---|
@@ -26,5 +26,5 @@ metadata:
 或扩大豁免获取通过。源码有断言、目录全、bin 命中、退出码 0 都不能替代真实比较。
 
 设计问题从[verification-completeness](../verification-completeness/SKILL.md)选择。
-[P01–P12 速查](CARD.md)保留历史错误与当前方法的对应；案例和源路径只供经验检索，不能充当
+[P01–P12 速查](card.md)保留历史错误与当前方法的对应；案例和源路径只供经验检索，不能充当
 当前运行收据、波形或 PASS。

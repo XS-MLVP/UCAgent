@@ -2,7 +2,7 @@ include ucagent-plugin.toml
 recursive-include tests *.py
 recursive-include tests/test_data *
 recursive-include src/unit_test/workflows *.yaml
-recursive-include src/unit_test/Guide_Doc *.md
+recursive-include src/unit_test/guide_doc *.md
 recursive-include src/unit_test/templates *
 recursive-include src/unit_test/skills *
 recursive-include src/unit_test/lang *.json

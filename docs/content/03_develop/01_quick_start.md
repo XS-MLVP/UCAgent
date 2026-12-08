@@ -5,7 +5,7 @@
 
 - **工作流配置**：定义阶段顺序、任务、参考文件、输出和 Checker；
 - **工具**：让 Agent 能读取、计算、测试或调用领域服务；
-- **Guide_Doc/模板**：规定输出结构、标签和证据格式；
+- **guide_doc/模板**：规定输出结构、标签和证据格式；
 - **Checker**：用确定性规则验收阶段产物。
 
 建议先运行 [Mini 示例](08_mini_example.md)，再把示例中的 Calculator 换成自己的输入。
@@ -14,7 +14,7 @@
 
 ```text
 MyWorkflow/
-├── Guide_Doc/
+├── guide_doc/
 ├── mini.yaml
 ├── my_tools.py
 ├── my_checkers.py
@@ -47,7 +47,7 @@ stage:
       - "读取 {PROJECT}/README.md"
       - "写入 {OUT}/{PROJECT}_analysis.md"
     reference_files:
-      - "Guide_Doc/project_analysis_guide.md"
+      - "guide_doc/project_analysis_guide.md"
     output_files:
       - "{OUT}/{PROJECT}_analysis.md"
     checker:
@@ -84,9 +84,9 @@ stage:
 
 自定义 Checker 必须验证真实产物，在失败时说明位置、期望条件和修复动作。完整可用的文件存在性检查示例见[自定义 Checker](07_checkers.md)，不要用无条件返回 `True` 的占位实现验收阶段。
 
-## 5. 编写 Guide_Doc 和技能
+## 5. 编写 guide_doc 和技能
 
-Guide_Doc 应描述 Agent 当前阶段必须产生的完整格式和示例，并使用运行时相对路径引用，例如 `Guide_Doc/project_analysis_guide.md`。如果使用技能：
+guide_doc 应描述 Agent 当前阶段必须产生的完整格式和示例，并使用运行时相对路径引用，例如 `guide_doc/project_analysis_guide.md`。如果使用技能：
 
 - `SKILL.md` 第一行必须是 `---`，frontmatter 至少含 `name` 和 `description`；
 - 脚本放在 `scripts/`，通过 `RunSkillScript` 执行；
@@ -108,11 +108,11 @@ make run ARGS="--loop"
 ```bash
 PYTHONPATH=. ucagent ./output/ Calculator \
   --config ./mini.yaml \
-  --guid-doc-path ./Guide_Doc/ \
+  --guide-doc-path ./guide_doc/ \
   -s -hm --tui --loop
 ```
 
-先按[直接使用](../02_usage/01_direct.md#1-配置模型)配置模型。`PYTHONPATH=.` 使当前目录中的 `my_tools` 和 `my_checkers` 可导入；`--guid-doc-path` 指定自定义 Guide_Doc。Makefile 会清理并准备 `output/`，手动执行核心命令前也需将 `Calculator/` 复制到工作区。
+先按[直接使用](../02_usage/01_direct.md#1-配置模型)配置模型。`PYTHONPATH=.` 使当前目录中的 `my_tools` 和 `my_checkers` 可导入；`--guide-doc-path` 指定自定义 guide_doc。Makefile 会清理并准备 `output/`，手动执行核心命令前也需将 `Calculator/` 复制到工作区。
 
 需要通过外部 Code Agent 执行时，使用 `make run ARGS="--mcp-server --backend=codex"`，再按 [MCP 接入](../01_start/03_mcp_mode.md#33-手动双终端接入以-codex-为例)连接。此处启用完整文件工具，以满足 Mini 任务中对 `EditTextFile` 的要求。
 

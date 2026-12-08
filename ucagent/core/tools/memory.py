@@ -51,11 +51,11 @@ def new_embed(config) -> dict:
             "dims":config["dims"]
             }
 
-class SemanticSearchInGuidDoc(UCTool):
-    """Semantic search in the guild documentation for verification definitions and examples."""
-    name: str = "SemanticSearchInGuidDoc"
+class SemanticSearchInGuideDoc(UCTool):
+    """Semantic search in the guide documentation for verification definitions and examples."""
+    name: str = "SemanticSearchInGuideDoc"
     description: str = (
-        "Semantic search in the guild documentation for verification definitions and examples. "
+        "Semantic search in the guide documentation for verification definitions and examples. "
     )
     args_schema: Optional[ArgsSchema] = ArgsMemSearch
 
@@ -76,7 +76,7 @@ class SemanticSearchInGuidDoc(UCTool):
         self.workspace = os.path.abspath(workspace)
         self.doc_path = os.path.abspath(os.path.join(workspace, doc_path))
         assert os.path.exists(self.doc_path), f"Doc path {self.doc_path} does not exist."
-        info(f"Initializing SearchInGuidDoc with workspace: {self.workspace}, doc_path: {self.doc_path}")
+        info(f"Initializing SearchInGuideDoc with workspace: {self.workspace}, doc_path: {self.doc_path}")
         for root, _, files in os.walk(self.doc_path):
             for file in files:
                 if any(file.endswith(ext) for ext in file_extension):

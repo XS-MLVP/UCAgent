@@ -122,7 +122,7 @@ ucagent /abs/workspace MyDUT --output ut_project \
   --agent-mode single --backend opencode --no-embed-tools --tui --loop
 ```
 
-候选改动在隔离副本中进行，按原配方重建并复验原用例；不会修改原 RTL，也不代表完整回归通过或自动关闭缺陷。复核与试修记录格式见 [`Guide_Doc/ut-bug-review.md`](../src/toffee_ut/Guide_Doc/ut-bug-review.md)。
+候选改动在隔离副本中进行，按原配方重建并复验原用例；不会修改原 RTL，也不代表完整回归通过或自动关闭缺陷。复核与试修记录格式见 [`guide_doc/ut_bug_review.md`](../src/toffee_ut/guide_doc/ut_bug_review.md)。
 
 ### 使用独立 Bug Review 调试工作区
 

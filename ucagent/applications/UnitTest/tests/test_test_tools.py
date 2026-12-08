@@ -174,7 +174,7 @@ def rendered_api(request, tmp_path, monkeypatch):
             encoding="utf-8"
         )
     else:
-        guide = (PLUGIN_ASSETS / "Guide_Doc/dut_fixture.md").read_text(encoding="utf-8")
+        guide = (PLUGIN_ASSETS / "guide_doc/dut_fixture.md").read_text(encoding="utf-8")
         source = guide.split("```python\n", 1)[1].split("```", 1)[0]
     source = source.replace("{{DUT}}", "Demo").replace("{{Version}}", "test").replace(
         "{{Email}}", "test@example.com"

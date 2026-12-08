@@ -526,9 +526,9 @@
     "required": false,
     "hidden": false
   },
-  "guid_doc_path": {
+  "guide_doc_path": {
     "options": [
-      "--guid-doc-path"
+      "--guide-doc-path"
     ],
     "default": [],
     "const": null,

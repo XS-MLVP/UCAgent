@@ -40,7 +40,7 @@ def main() -> int:
     assert 'rm -rf "$(WFB_WORKSPACE)/.ucagent/history"' not in makefile
     assert "examples.workflow_builder.tools.workflow_builder.history_permissions" in makefile
     assert "history_guard_pid" in makefile
-    assert "GUIDE_DOC_SOURCE_DIR ?= $(WORKFLOW_BUILDER_HOME)/Guide_Doc" in makefile
+    assert "GUIDE_DOC_SOURCE_DIR ?= $(WORKFLOW_BUILDER_HOME)/guide_doc" in makefile
     assert 'cp -a "$(GUIDE_DOC_SOURCE_DIR)/." "$(WORKSPACE_GUIDE_DOC_DIR)/"' in makefile
     write_dirs = config.get("write_dirs") or []
     assert "{TEST_WORKFLOW}" in write_dirs, (

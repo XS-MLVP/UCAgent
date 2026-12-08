@@ -378,7 +378,7 @@ class WorkerSession:
         with r.lock:
             self.ensure_active()
             r.calls += 1
-            self.service.save_checkpoint()
+            self.service.save_state()
             call_limit = self.service.worker_limit(r, "worker_tool_calls")
             if call_limit > 0 and r.calls > call_limit:
                 r.cancel.set()
@@ -493,7 +493,7 @@ class WorkerSession:
         """Count backend turns and enforce only an explicitly enabled fuse."""
         self.ensure_active()
         self.record.budget.backend_turns += 1
-        self.service.save_checkpoint()
+        self.service.save_state()
         limit = self.service.worker_limit(self.record, "worker_backend_turns")
         if limit > 0 and self.record.budget.backend_turns > limit:
             self.record.cancel.set()
@@ -505,7 +505,7 @@ class WorkerSession:
             return {"jump_to": "end"}
         self.ensure_active()
         self.record.rounds += 1
-        self.service.save_checkpoint()
+        self.service.save_state()
         limit = self.service.worker_limit(self.record, "worker_model_rounds")
         if limit > 0 and self.record.rounds > limit:
             self.record.cancel.set()

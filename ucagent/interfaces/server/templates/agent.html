@@ -1176,7 +1176,8 @@ function _isStageCollapsed(stageIndex,hasFiles){
 function _toggleStageCollapse(stageIndex){
   let collapsed=_getCollapsedStages();
   if(collapsed===null){
-    collapsed=new Set();
+    // Materialize the default folded state before toggling just one stage.
+    collapsed=new Set(window._missionStages.map(stage=>stage.index));
   }
   const isCurrentlyCollapsed=collapsed.has(stageIndex);
   if(isCurrentlyCollapsed){

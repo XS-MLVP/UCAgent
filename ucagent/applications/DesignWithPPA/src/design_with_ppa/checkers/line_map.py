@@ -130,7 +130,7 @@ class DesignLineMapReferenceChecker(Checker):
                 error="At least one Spec line map does not resolve against the refined functional contract.",
                 exc=exc,
                 artifact=self.map_location,
-                guide="Guide_Doc/design_ut_contract.md",
+                guide="guide_doc/design_ut_contract.md",
                 expected=(
                     "Every nonblank Spec line maps to a current FG/FC/CK path or one "
                     "reasoned IGNORE entry in its canonical line-map file."

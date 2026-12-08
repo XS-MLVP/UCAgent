@@ -166,7 +166,7 @@ def get_plugin() -> Plugin:
                 purpose="Generate and execute unit tests, then produce verified coverage and bug analysis.",
                 template_dir=root / "templates" / "unit_test",
                 skill_paths=(root / "skills",),
-                guide_doc_paths=(root / "Guide_Doc",),
+                guide_doc_paths=(root / "guide_doc",),
             ),
             PluginWorkflow(
                 name="incremental",
@@ -174,14 +174,14 @@ def get_plugin() -> Plugin:
                 purpose="Incrementally add or refine verification against an existing test workspace.",
                 template_dir=root / "templates" / "unit_test",
                 skill_paths=(root / "skills",),
-                guide_doc_paths=(root / "Guide_Doc",),
+                guide_doc_paths=(root / "guide_doc",),
             ),
             PluginWorkflow(
                 name="vibe",
                 config_file=root / "workflows" / "vibe.yaml",
                 purpose="Perform a lightweight general-purpose coding or investigation task.",
                 skill_paths=(root / "skills",),
-                guide_doc_paths=(root / "Guide_Doc",),
+                guide_doc_paths=(root / "guide_doc",),
             ),
         ),
     )

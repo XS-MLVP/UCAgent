@@ -66,7 +66,7 @@
 | `ApplyWaveInfoEvidence` | 使用经过验证的 receipt 更新 Bug 文档中的中心波形记录 |
 | `ReviewWaveInfoEvidenceBatch` | 准备一组需要复核的波形上下文，并在全部审核完成后原子应用结果 |
 
-波形工具需要所选格式对应的读取后端和真实测试数据，不统一依赖某一种库。探索性查询不能替代完整证据；参数、TC 节点和 Bug 文档格式按当前工具 schema 与运行时 `Guide_Doc/dut_bug_analysis.md` 执行。
+波形工具需要所选格式对应的读取后端和真实测试数据，不统一依赖某一种库。探索性查询不能替代完整证据；参数、TC 节点和 Bug 文档格式按当前工具 schema 与运行时 `guide_doc/dut_bug_analysis.md` 执行。
 
 默认按 FST、VCD、FSDB、USDB 顺序选择分析文件，可配置 `runtime_options.waveform_analysis_format_priority`。FSDB 运行依赖、浏览器限制及其他格式的读取器接口见[波形分析格式与扩展](10_waveform_analysis.md)。
 
@@ -78,7 +78,7 @@
 | `CreateToDo` | 新建或覆盖计划，需要 2–20 步 |
 | `CompleteToDoSteps` / `UndoToDoSteps` | 按从 1 开始的索引完成或撤销步骤 |
 | `ResetToDo` / `GetToDoSummary` / `ToDoState` | 清空计划、读取摘要或状态 |
-| `SemanticSearchInGuidDoc` | 对运行指导和项目参考资料进行语义检索 |
+| `SemanticSearchInGuideDoc` | 对运行指导和项目参考资料进行语义检索 |
 | `MemoryPut` / `MemoryGet` | 按 scope 写入或检索记忆 |
 
 ToDo 工具需由对应选项启用。检索和记忆工具依赖嵌入模型，当前 CLI 默认禁用，可用 `--no-embed-tools false` 启用。规划、记忆和技能使用都不能替代 Checker 验收。

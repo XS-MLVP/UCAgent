@@ -7,7 +7,7 @@ description: 为正确失败测试确认的动态DUT Bug优先确定性维护BG�
 
 Skill启用且本公共Skill可用时，优先通过本技能声明的`record_dynamic_bug.py`以及内置`WaveInfo`、`ApplyWaveInfoEvidence`维护已确认动态DUT Bug，避免主动用文本工具编辑`{OUT}/{DUT}_bug_analysis.md`。脚本以原子替换方式维护Markdown结构；同一命令可幂等重试，也可在后续stage继续追加新的精确路径、TC、BG或ROOT关联。若脚本不能恢复已有文档的格式损坏，可按下述受控兜底只修复诊断指出的最小范围。这个编辑偏好只针对动态Bug文档；其他文档和代码仍使用当前stage允许的普通工具。
 
-本Skill是`general_skill_list`中的公共可选加速路径，全阶段可发现，不属于任何stage的强制`skill_list`，不调用`SetSkillUsage`。Skill整体禁用、公共Skill未配置，或工作区未复制`.ucagent/skills`时，仍按stage task、Guide_Doc/dut_bug_analysis.md中的第 5.1 节（section 5.1）和内置文本编辑工具完成完全相同的规范产物；Skill缺失不得暂停、跳过Bug记录或降低证据标准。
+本Skill是`general_skill_list`中的公共可选加速路径，全阶段可发现，不属于任何stage的强制`skill_list`，不调用`SetSkillUsage`。Skill整体禁用、公共Skill未配置，或工作区未复制`.ucagent/skills`时，仍按stage task、guide_doc/dut_bug_analysis.md中的第 5.1 节（section 5.1）和内置文本编辑工具完成完全相同的规范产物；Skill缺失不得暂停、跳过Bug记录或降低证据标准。
 
 `{OUT}/{DUT}_bug_analysis.md`是跨阶段累计文档；当前报告可能只是局部报告。历史TC/BG/ROOT和中央波形必须保留，缺少当前报告的TC不代表它已Pass或失效。同名BG/TC在不同CK下不等价，路径验收单位始终是完整`FG/FC/CK/BG`；一个TC的中央波形仍只有一份。
 
@@ -36,7 +36,7 @@ CK失败时必须先核对coverage/check function、predicate和sample时机；C
 
 TC 的断言、激励或源码变化后，即使波形相同也要重新完成进入条件中的规格对照。仍为 DUT Bug 时，用对应 MODE 更新 BG/ROOT 结论并提交当前签名证据；语义重放失败按下方整批 review 流程处理。
 
-验证问题修正且真实完整测试报告证明 TC Pass 后，按 Guide_Doc/dut_bug_analysis.md section 6 使用普通文本工具清理被排除的精确 TC/BG 关联，这是有反证依据的语义删除。若只反证某个 BG 关联，而 TC 仍复现其他已确认 Bug，则只移除被反证的关联，保留 TC 的真实 Fail 和其他 BG。保留其他失败 TC 仍支持的 BG 和共享 ROOT；同步清理不再被引用的 BG、ROOT、中央波形、静态动态确认链接及已有汇总。剩余中央机器证据仍由 WaveInfo/Apply 或批量 review 更新。局部报告未出现历史 TC 不能作为删除依据；正确测试仍 Fail 时禁止删除关联或降低置信度规避门禁。独立重新分析任务由调用方执行最终验证时，完成文档更新后返回处理结果，不调用 Check/Complete 或推进阶段。
+验证问题修正且真实完整测试报告证明 TC Pass 后，按 guide_doc/dut_bug_analysis.md section 6 使用普通文本工具清理被排除的精确 TC/BG 关联，这是有反证依据的语义删除。若只反证某个 BG 关联，而 TC 仍复现其他已确认 Bug，则只移除被反证的关联，保留 TC 的真实 Fail 和其他 BG。保留其他失败 TC 仍支持的 BG 和共享 ROOT；同步清理不再被引用的 BG、ROOT、中央波形、静态动态确认链接及已有汇总。剩余中央机器证据仍由 WaveInfo/Apply 或批量 review 更新。局部报告未出现历史 TC 不能作为删除依据；正确测试仍 Fail 时禁止删除关联或降低置信度规避门禁。独立重新分析任务由调用方执行最终验证时，完成文档更新后返回处理结果，不调用 Check/Complete 或推进阶段。
 
 ## 多次调用上下文
 

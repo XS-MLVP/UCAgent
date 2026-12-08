@@ -16,8 +16,8 @@ from .generic_evidence import validate_generic_evidence
 from .sv_frontend import port_shape
 
 # Localized artifact labels live with the runtime writing resources.
-TEMPLATE = Path(__file__).resolve().parent / "Guide_Doc/chip_design_document_template_zh.md"
-ARTIFACT_TEXT = json.loads(TEMPLATE.with_name("artifact-templates.json").read_text(encoding="utf-8"))
+TEMPLATE = Path(__file__).resolve().parent / "guide_doc/chip_design_document_template_zh.md"
+ARTIFACT_TEXT = json.loads(TEMPLATE.with_name("artifact_templates.json").read_text(encoding="utf-8"))
 FIELDS = ARTIFACT_TEXT["metadata_fields"]
 MARKDOWN = MarkdownIt("commonmark").enable("table")
 METADATA_RE = re.compile(r"<!-- rtl2spec: (.*?) -->", re.S)
@@ -221,7 +221,7 @@ def validate_structure(text: str, module: str) -> list[dict]:
             )
     for error in errors:
         error["next_action"] = (
-            "Follow Guide_Doc/chip_design_document_template_zh.md: restore the indicated heading/order/minimum table; retain inapplicable sections with a reason. Additional evidence tables are allowed when they do not redefine an existing fact."
+            "Follow guide_doc/chip_design_document_template_zh.md: restore the indicated heading/order/minimum table; retain inapplicable sections with a reason. Additional evidence tables are allowed when they do not redefine an existing fact."
         )
     return errors
 

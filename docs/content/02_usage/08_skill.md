@@ -30,7 +30,7 @@ stage:
   - name: static_analysis
     desc: "分析静态缺陷候选"
     task:
-      - "阅读源码和需求，按 Guide_Doc/dut_bug_analysis.md 完成静态分析"
+      - "阅读源码和需求，按 guide_doc/dut_bug_analysis.md 完成静态分析"
     skill_list:
       - unittest/static-bug-analysis
     force_use_skill: true
@@ -139,7 +139,7 @@ metadata:
 - `description`：说明适用任务，最多 1024 字符；超长部分会被截断。描述帮助 Agent 选择技能，不会自动触发脚本。
 - `metadata`：可选的字符串键值映射；运行时会将键和值转换为字符串。
 
-正文要给出可执行步骤和真实脚本参数。强制格式和证据规则还必须在阶段任务、Guide_Doc 和模板中可用，避免技能关闭后丢失验收依据。
+正文要给出可执行步骤和真实脚本参数。强制格式和证据规则还必须在阶段任务、guide_doc 和模板中可用，避免技能关闭后丢失验收依据。
 
 ## 脚本运行环境
 

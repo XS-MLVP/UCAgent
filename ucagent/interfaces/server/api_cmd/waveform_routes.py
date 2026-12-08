@@ -5,6 +5,7 @@ import inspect
 import json
 from pathlib import Path
 import shlex
+import stat
 import sys
 import threading
 from typing import Literal
@@ -143,13 +144,17 @@ class WaveformLaunch:
         relative_script = not script.is_absolute()
         try:
             script = (scripts / script if relative_script else script).resolve()
+            if relative_script and not script.is_relative_to(scripts.resolve()):
+                raise XpraError(503, "WAVEFORM_SCRIPT_INVALID", "Relative launch scripts must remain inside ucagent/scripts.",
+                                "Configure a package-relative script or an explicit absolute script path.")
+            # stat distinguishes a missing script from cyclic or unreadable paths.
+            script_stat = script.stat()
+        except FileNotFoundError:
+            script_stat = None
         except (OSError, RuntimeError, ValueError):
             raise XpraError(503, "WAVEFORM_SCRIPT_INVALID", "The waveform launch script path cannot be resolved.",
                             "Correct the configured script path and remove invalid symbolic links.") from None
-        if relative_script and not script.is_relative_to(scripts.resolve()):
-            raise XpraError(503, "WAVEFORM_SCRIPT_INVALID", "Relative launch scripts must remain inside ucagent/scripts.",
-                            "Configure a package-relative script or an explicit absolute script path.")
-        if not script.is_file():
+        if script_stat is None or not stat.S_ISREG(script_stat.st_mode):
             raise XpraError(503, "WAVEFORM_SCRIPT_MISSING", f"Waveform launch script was not found: {script}",
                             "Install the configured script under ucagent/scripts or set its absolute path.")
         args = [argument.replace("{wave_meta}", str(target)) for argument in viewer.args]

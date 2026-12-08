@@ -15,7 +15,7 @@ Typical tasks include adding generic rule types, enhancing AST/docstring validat
 - `tools/workflow_checker_generator/templates.py`: generic rule renderer.
 - `tools/workflow_builder/core.py`: materializes business Checkers directly from the center workflow spec.
 - Root `config.yaml` and parent Checker modules: self-acceptance of the parent stage.
-- `Guide_Doc/stage_check_guide.md` and stage GuideDoc: failure explanations and repair directions.
+- `guide_doc/stage_check_guide.md` and stage GuideDoc: failure explanations and repair directions.
 - `regression/run_checker_description_regression.py` and delivery contract: protocol regression.
 
 ## Real Generation Pipeline

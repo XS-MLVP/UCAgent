@@ -19,7 +19,7 @@ clean:
 init_%: clean
 	mkdir -p $(OUT_DIR_ABS)
 	cp -r $* $(OUT_DIR_ABS)/
-	cp -r ../../ucagent/lang/zh/doc/Guide_Doc $(OUT_DIR_ABS)/
+	cp -r ../../ucagent/lang/zh/doc/guide_doc $(OUT_DIR_ABS)/
 	mkdir -p $(OUT_DIR_ABS)/$*/gencov/skeletons
 	cp -r GenCov/skeletons/* $(OUT_DIR_ABS)/$*/gencov/skeletons/
 	cp GenCov/check_tp_consistency.py $(OUT_DIR_ABS)/$*/gencov/

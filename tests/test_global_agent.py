@@ -67,11 +67,29 @@ class Client:
         """Record a task stop without creating execution resources."""
         return self.request("POST", f"/api/task/{task_id}/stop", body={})["task"]
 
+    def guide(self, task_id, message):
+        """Record guidance without changing execution state."""
+        self.calls.append(("POST", "guide", {"task_id": task_id, "message": message}))
+        return {"accepted": True}
+
+    def recover(self, task_id, request):
+        """Apply a single authorized interruption response."""
+        self.calls.append(("POST", "recover", copy.deepcopy(request)))
+        assert request["issue_id"] == self.rows[task_id]["recovery"]["issue"]["id"]
+        self.rows[task_id].update(execution="running", recovery={"issue": None})
+        return {"accepted": True}
+
+    def resume(self, task_id, message):
+        """Record an ordinary live pause continuation."""
+        self.calls.append(("POST", "resume", {"task_id": task_id, "message": message}))
+        self.rows[task_id]["execution"] = "running"
+        return {"accepted": True}
+
     def request(self, method, path, *, body=None, params=None):
         """Emulate only the documented task submission and relaunch responses."""
         self.calls.append((method, path, copy.deepcopy(body)))
         if path == "/api/workspaces":
-            return {"workspaces": [{"workspace_dir": row["workspace_dir"]} for row in self.rows.values()]}
+            return {"workspaces": [{key: row[key] for key in ("workspace_dir", "workspace_id", "workflow_preparation") if key in row} for row in self.rows.values()]}
         if path == "/api/tasks":
             task_id = f"task-{len(self.rows) + 1:06d}"
             row = {**body, "task_id": task_id, "workspace_id": task_id, "client_id": "client-1",
@@ -83,6 +101,9 @@ class Client:
             row.update(client_id="client-2", process_status="waiting", task_outcome=None)
             if "instruction" in body:
                 row["instruction"] = body["instruction"]
+        elif path.endswith("/stop"):
+            row = self.rows[path.split("/")[-2]]
+            row.update(process_status="stopping")
         else:
             raise AssertionError(path)
         return {"task": copy.deepcopy(row)}
@@ -190,10 +211,13 @@ def test_tools_use_canonical_schema_and_protected_recovery(runtime):
     for tool in tools.values():
         assert to_mcp_tool(tool).parameters
     assert "workflow" in tools["StartSuper"].args_schema.model_fields
-    assert "task_id" in tools["RetrySuper"].args_schema.model_fields
-    assert "client_id" in tools["RetrySuper"].args_schema.model_fields
-    assert "attempt" not in tools["RetrySuper"].args_schema.model_fields
-    assert "grant" not in tools["RecoverSuper"].args_schema.model_fields
+    assert set(tools["ContinueSuper"].args_schema.model_fields) == {"task_id", "message"}
+    assert len(tools) == 10
+    task_id = start(runtime)["task_id"]
+    result = tools["ContinueSuper"].invoke({"task_id": task_id})
+    assert result["continuation"]["status"] == "pending"
+    with pytest.raises(ValueError):
+        tools["ContinueSuper"].args_schema(task_id=task_id, force_stage_index=0)
 
 
 @pytest.mark.parametrize("mutation", ["client", "workflow", "artifact", "stage", "path"])
@@ -251,7 +275,7 @@ def test_notifications_wait_for_acceptance_and_deduplicate_valid_json(runtime):
         def tick(self):
             """Leave delivery queued for inspection."""
     runtime.inbox = Notices()
-    runtime.host = SimpleNamespace(exit_on_completion=False)
+    runtime.host = SimpleNamespace(log_settings={}, exit_on_completion=False)
     first = start(runtime)
     row = runtime.client.rows[first["task_id"]]
     row.update(process_status="stopped", evidence_status="reported")
@@ -339,7 +363,7 @@ def test_global_exit_waits_for_terminal_notification(runtime, process_status, ev
     row = runtime.client.rows[first["task_id"]]
     row.update(process_status=process_status, evidence_status=evidence_status)
     notices, shutdowns = [], []
-    runtime.host = SimpleNamespace(exit_on_completion=True, operations=SimpleNamespace(_model_id=None),
+    runtime.host = SimpleNamespace(log_settings={}, exit_on_completion=True, operations=SimpleNamespace(_model_id=None),
                                    request_shutdown=lambda *args, **kwargs: shutdowns.append((args, kwargs)))
     runtime.inbox = SimpleNamespace(
         items=[{"state": "delivered"}], pending=lambda: bool(notices), failed=lambda: False,
@@ -368,20 +392,26 @@ def test_hidden_business_input_invalidates_reuse(runtime, hidden):
     assert second["task_id"] != first["task_id"]
 
 
-def test_start_super_forwards_new_instruction_only_on_relaunch(runtime):
-    """Continuation receives the new instruction while live attachment remains explicit."""
+def test_start_super_reuses_the_continuation_path_and_delivers_instruction(runtime):
+    """Reusing live or exited work applies the new instruction exactly once."""
     first = start(runtime)
+    row = runtime.client.rows[first["task_id"]]
+    row.update(process_status="running", execution="running", cmd_api={"status": "running"})
     request = SuperRequest(workflow="p:produce", dut_name="dut", source_workspace=str(runtime.workspace),
                            instruction="Also verify reset transitions")
     live = runtime.start_super(request, request_id="attach")
-    assert live["action"] == "attached" and "MessageSuper" in live["next_action"]
-    runtime.client.rows[first["task_id"]].update(process_status="stopped", task_outcome="failed")
+    assert live["action"] == "already_running"
+    assert runtime.client.calls[-1][1:] == ("guide", {"task_id": first["task_id"], "message": request.instruction})
+    row.update(process_status="stopped", task_outcome="failed", cmd_api={})
     retried = runtime.start_super(request, request_id="retry")
-    assert retried["action"] == "relaunched"
-    assert runtime.client.calls[-1][2]["instruction"] == request.instruction
-    runtime.client.rows[first["task_id"]].update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
+    assert retried["action"] == "starting" and retried["continuation"]["status"] == "pending"
+    assert "force_stage_index" not in runtime.client.calls[-1][2]
+    row.update(process_status="running", execution="running", cmd_api={"status": "running"})
+    runtime.tick()
+    assert runtime.client.calls[-1][1:] == ("guide", {"task_id": first["task_id"], "message": request.instruction})
+    row.update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
     reused = runtime.start_super(request, request_id="accepted")
-    assert reused["action"] == "reused_result" and "RetrySuper" in reused["next_action"]
+    assert reused["action"] == "reused_result" and reused["continuation"]["status"] == "succeeded"
 
 
 def test_deleted_task_notifies_once_and_other_tasks_continue(runtime, monkeypatch):
@@ -392,7 +422,7 @@ def test_deleted_task_notifies_once_and_other_tasks_continue(runtime, monkeypatc
     host = SimpleNamespace(events=EventBuffer(), _wake=SimpleNamespace(set=lambda: None))
     inbox = GlobalInbox(host, runtime.root)
     runtime.inbox = SimpleNamespace(submit=inbox.submit, tick=lambda: None)
-    runtime.host = SimpleNamespace(exit_on_completion=False)
+    runtime.host = SimpleNamespace(log_settings={}, exit_on_completion=False)
     del runtime.client.rows[first["task_id"]]
     runtime.client.rows[second["task_id"]].update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
     queries = []
@@ -452,7 +482,7 @@ def test_full_inbox_defers_notifications_without_stopping_delivery(runtime):
         raise InboxFull("pending turns must drain")
     runtime.inbox = SimpleNamespace(submit=full, tick=lambda: drained.append(True), items=[{}],
                                     pending=lambda: False, failed=lambda: False)
-    runtime.host = SimpleNamespace(exit_on_completion=True, operations=SimpleNamespace(_model_id=None),
+    runtime.host = SimpleNamespace(log_settings={}, exit_on_completion=True, operations=SimpleNamespace(_model_id=None),
                                    request_shutdown=lambda *args, **kwargs: pytest.fail("must keep processing"))
     runtime.tick()
     assert drained == [True] and not runtime.notifications
@@ -461,3 +491,20 @@ def test_full_inbox_defers_notifications_without_stopping_delivery(runtime):
     runtime.host.exit_on_completion = False
     runtime.tick()
     assert len(notices) == 1 and len(runtime.notifications) == 1
+
+
+def test_preparation_failure_notification_includes_phase_and_log_location(runtime):
+    """Global receives actionable preparation facts even when no Super process started."""
+    notices = []
+    runtime.host = SimpleNamespace(log_settings={}, exit_on_completion=False)
+    runtime.inbox = SimpleNamespace(tick=lambda: None, submit=lambda text, **kwargs: notices.append(text))
+    task = start(runtime)
+    runtime.client.rows[task["task_id"]].update(process_status="failed", evidence_status="missing",
+        task_outcome="failed", preparation_progress="Validating simulator interface",
+        preparation_failure={"phase": "Validating simulator interface", "exit_code": 7,
+                             "log_path": "/execution/preparation.log", "next_action": "Inspect preparation log"})
+    runtime.tick()
+    payload = json.loads(notices[0].split("\n", 1)[1])
+    assert payload["preparation_failure"]["exit_code"] == 7
+    assert payload["preparation_failure"]["log_path"] == "/execution/preparation.log"
+    assert payload["preparation_progress"] == "Validating simulator interface"

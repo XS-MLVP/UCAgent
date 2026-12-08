@@ -17,7 +17,7 @@ from rtl2spec.validation import validate
 @pytest.fixture
 def peripheral_example(tmp_path, request):
     """Extract the actual teaching artifacts so the tests cannot drift to a second RTL copy."""
-    module, guide_name = getattr(request, "param", ("EventLatch", "peripheral-example.md"))
+    module, guide_name = getattr(request, "param", ("EventLatch", "peripheral_example.md"))
     guide = (TEMPLATE.parent / guide_name).read_text(encoding="utf-8")
     blocks = {token.info: token.content for token in markdown_tokens(guide) if token.type == "fence"}
     source = tmp_path / f"inputs/{module}/{module}.sv"
@@ -40,7 +40,7 @@ def published_draft(tmp_path, peripheral_example):
     return design, module
 
 
-@pytest.mark.parametrize('peripheral_example', [('EventLatch', 'peripheral-example.md'), ('ByteCounter', 'counter-example.md')], indirect=True)
+@pytest.mark.parametrize('peripheral_example', [('EventLatch', 'peripheral_example.md'), ('ByteCounter', 'counter_example.md')], indirect=True)
 def test_peripheral_document_uses_current_evidence(tmp_path, published_draft):
     """Accept verified byte offsets, including distinct read/write views of the very same offsets."""
     _, module = published_draft
@@ -48,7 +48,7 @@ def test_peripheral_document_uses_current_evidence(tmp_path, published_draft):
     assert result["ok"], result
 
 
-@pytest.mark.parametrize('peripheral_example', [('ByteCounter', 'counter-example.md')], indirect=True)
+@pytest.mark.parametrize('peripheral_example', [('ByteCounter', 'counter_example.md')], indirect=True)
 def test_register_map_uses_captured_xiangshan_top(tmp_path, peripheral_example):
     """Bind offsets to the captured top in the selected output directory, not generic-only views."""
     source, document = peripheral_example
@@ -145,8 +145,8 @@ def test_indirect_decode_needs_unresolved_item_not_a_guessed_offset(tmp_path, pe
 
 
 @pytest.mark.skipif(not shutil.which("verilator"), reason="Verilator is optional for the teaching RTL simulation")
-@pytest.mark.parametrize('peripheral_example,bench_name', [(('EventLatch','peripheral-example.md'),'PeripheralCheck'),
-                         (('ByteCounter','counter-example.md'),'CounterCheck')], indirect=['peripheral_example'])
+@pytest.mark.parametrize('peripheral_example,bench_name', [(('EventLatch','peripheral_example.md'),'PeripheralCheck'),
+                         (('ByteCounter','counter_example.md'),'CounterCheck')], indirect=['peripheral_example'])
 def test_peripheral_access_and_configuration_traces(tmp_path, peripheral_example, bench_name):
     """Replay the published scenarios on the very RTL shown to document authors."""
     source, _ = peripheral_example

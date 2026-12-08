@@ -66,5 +66,5 @@ class RunRepoValidation(UCTool):
                     "report": f"{paths.output.relative_to(paths.workspace)}/repo/reports/{record['variant_id']}.json"}
         except Exception as exc:
             return diagnostic("repo_validation_failed", str(exc)[-6000:],
-                              "Repair the named unit artifact or dependency using Guide_Doc/repo_module.md, then call RunRepoValidation again.",
+                              "Repair the named unit artifact or dependency using guide_doc/repo_module.md, then call RunRepoValidation again.",
                               artifact="repo/candidate")

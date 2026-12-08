@@ -44,7 +44,7 @@ metadata:
 或用例；保留缺口，不为清单全满而删掉它。“全部既有 ID 已归类”只证明资料一致性。
 
 每个行为族给稳定标识、来源条款和依据状态。仅有旧测试标题、计划或 RTL 观察时保持候选；
-在设计合同中用 `confirmed` / `inferred` / `open` 区分，格式见 `Guide_Doc/ut-contracts.md`。
+在设计合同中用 `confirmed` / `inferred` / `open` 区分，格式见 `guide_doc/ut_contracts.md`。
 分组可按证据调整，不能让自检硬编码标题阻止有依据的重划分。
 
 ## 产出

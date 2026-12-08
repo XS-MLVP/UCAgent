@@ -127,7 +127,7 @@ def test_generic_workflow_is_registered() -> None:
         "xiangshan-design-document-fmagent",
         "generic-design-document-fmagent",
     ]
-    assert plugin.workflows[1].config_file.name == "generic-design-document.yaml"
+    assert plugin.workflows[1].config_file.name == "generic_design_document.yaml"
     assert any(
         checker.__name__ == "RTL2SpecGenericArtifactsChecker"
         for checker in plugin.checkers
@@ -172,7 +172,7 @@ def test_generic_workflow_config_contains_generic_actions() -> None:
     assert "third_party/XiangShan" not in joined
     assert len(config["stage"]) == 4
     assert config["stage"][2]["name"] == "review_source_semantics"
-    assert config["stage"][3]["reference_files"] == ["Guide_Doc/finalization-guide.md"]
+    assert config["stage"][3]["reference_files"] == ["guide_doc/finalization_guide.md"]
 
 
 

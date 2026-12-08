@@ -122,5 +122,7 @@ def test_global_mcp_prompt_uses_available_tools(tmp_path):
     cfg = get_config(workspace=str(tmp_path), workflow_config_file=str(ROOT / "ucagent/core/multi_agent/global_agent/workflow.yaml"))
     prompt = cfg.get_value("mcp_server.init_prompt")
     assert "StartSuper" in prompt and "ListWorkflows" in prompt
+    assert "ContinueSuper(task_id, message)" in prompt
+    assert "ContinueSuper(task_id, message)" in cfg.get_value("global_agent_prompts.system")
     assert "toffee-ut:ut" in prompt and "toffee-ut:ut" in cfg.get_value("global_agent_prompts.system")
     assert "RoleInfo" not in prompt and "ReadTextFile" not in prompt

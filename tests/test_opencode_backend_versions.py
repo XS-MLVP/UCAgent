@@ -114,7 +114,7 @@ def test_prepare_renders_detected_config_with_fixture_client(tmp_path, monkeypat
     backend.endpoint = {"url": "http://127.0.0.1:1/mcp", "token": "fixture-token"}
     try:
         env = backend.prepare()
-        name = "ucagent_" + backend.session_key
+        name = "ucagent_" + backend.session_key[:12]
         raw = Path(env["OPENCODE_CONFIG"]).read_text(encoding="utf-8")
         config = json.loads(raw)
         argv = backend.build_argv()

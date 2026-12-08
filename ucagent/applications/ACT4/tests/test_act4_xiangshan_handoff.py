@@ -467,7 +467,7 @@ def test_workflow_initializes_with_optional_skills_and_environment(tmp_path, mon
     try:
         assert len(agent.stage_manager.stages) == 6
         assert agent.cfg.write_dirs == ["handoffs"]
-        assert agent.cfg.un_write_dirs == ["Guide_Doc"]
+        assert agent.cfg.un_write_dirs == ["guide_doc"]
         if not skills:
             assert not (workspace / ".ucagent/skills").exists()
         for stage in [agent.stage_manager.stages[0], *agent.stage_manager.stages[2:]]:

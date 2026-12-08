@@ -453,7 +453,7 @@ Context: {context_analysis['domain']} task with {context_analysis['complexity'].
 
 Exploration Approach:
 1. DISCOVERY PHASE:
-   - Use SemanticSearchInGuidDoc with broad search terms to discover relevant information
+   - Use SemanticSearchInGuideDoc with broad search terms to discover relevant information
    - Explore multiple angles and approaches to understand the problem space
    - Use MemoryGet to check for any related previous work or insights
 
@@ -548,7 +548,7 @@ Recovery Approach:
    - Identify specific obstacles or misunderstandings
 
 2. ALTERNATIVE APPROACHES:
-   - Search for different methods or examples using SemanticSearchInGuidDoc
+   - Search for different methods or examples using SemanticSearchInGuideDoc
    - Consider completely different approaches to the problem
    - Look for simpler or more direct solutions
 
@@ -580,10 +580,10 @@ Start by diagnosing the current obstacles and identifying alternative approaches
         
         # Fallback recommendations
         recommendations = {
-            'exploration': "- Use SemanticSearchInGuidDoc with broad terms\n   - Try ReadTextFile for documentation review\n   - Use MemoryGet to check related work",
+            'exploration': "- Use SemanticSearchInGuideDoc with broad terms\n   - Try ReadTextFile for documentation review\n   - Use MemoryGet to check related work",
             'focused': "- Use specific tools for the current task\n   - Minimize tool switching\n   - Use CompleteToDoSteps for progress tracking",
             'systematic': "- Use CreateToDo for structured planning\n   - Use comprehensive tool set as needed\n   - Use MemoryPut for detailed documentation",
-            'recovery': "- Use Reflect tool if available\n   - Use SemanticSearchInGuidDoc for alternatives\n   - Use MemoryGet to review previous work"
+            'recovery': "- Use Reflect tool if available\n   - Use SemanticSearchInGuideDoc for alternatives\n   - Use MemoryGet to review previous work"
         }
         
         return recommendations.get(strategy_type, "- Use available tools as appropriate for the task")

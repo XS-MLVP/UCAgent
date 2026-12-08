@@ -39,7 +39,7 @@ directories:
   public:
     - tools
     - checkers
-    - Guide_Doc
+    - guide_doc
     - docs
     - input
     - output
@@ -88,7 +88,7 @@ files:
       template: "config_basic"
     - path: "config/inc.yaml"
       template: "config_basic"
-    - path: "Guide_Doc/environment_setup.md"
+    - path: "guide_doc/environment_setup.md"
       template: "guidedoc_environment_setup"
   internal:
     - path: ".workflow/workflow_spec.yaml"
@@ -159,7 +159,7 @@ acceptance:
   required_public_files:
     - setup.py
     - config/environment.schema.yaml
-    - Guide_Doc/environment_setup.md
+    - guide_doc/environment_setup.md
     - requirements.txt
     - docs/README.md
     - docs/01快速启动.md

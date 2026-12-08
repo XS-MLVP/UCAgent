@@ -37,7 +37,7 @@ from ucagent.util.functions import copytree_incremental
 
 CREATE_SCRIPT = (
     REPO_ROOT
-    / "ucagent/applications/UnitTest/src/unit_test/skills/create-test-case-templates/scripts/createtemplate.py"
+    / "ucagent/applications/UnitTest/src/unit_test/skills/create-test-case-templates/scripts/create_template.py"
 )
 CONFIG_PATH = REPO_ROOT / "ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml"
 INC_CONFIG_PATH = (
@@ -198,7 +198,7 @@ def test_failed_or_partial_skill_script_call_does_not_record_use(
 
 
 def _load_create_script():
-    spec = importlib.util.spec_from_file_location("test_createtemplate", CREATE_SCRIPT)
+    spec = importlib.util.spec_from_file_location("test_create_template", CREATE_SCRIPT)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)
@@ -912,7 +912,7 @@ def test_unittest_skills_document_fixture_boundaries():
         assert "IGNORE_MOCK_COMPONENT" not in skill
         assert "runtime_options" not in skill
 
-    assert "createtemplate.py" in create_skill
+    assert "create_template.py" in create_skill
     assert "脚本是可选助手" in create_skill
     assert "内置文本编辑工具创建" in create_skill
     assert "当前批次已经生成的测试模板签名为准" in implementation_skill
@@ -1045,7 +1045,7 @@ def test_default_workflow_requires_stage_skills_by_default(tmp_path, monkeypatch
     assert "直接使用文本编辑工具" in static_task
     assert "ReadTextFile读取.ucagent/runtime_config.json" in template_task
     assert "用文本编辑工具直接创建测试模板" in template_task
-    assert "LINK回填不依赖linkbug.py" in validation_task
+    assert "LINK回填不依赖link_bug.py" in validation_task
     assert "对已有静态报告使用ReplaceStringInFile" in validation_task
     assert "ReplaceStringInFile或EditTextFile" not in validation_task
     assert batch_stage["skill_list"] == [

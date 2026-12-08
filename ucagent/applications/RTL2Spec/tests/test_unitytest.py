@@ -485,7 +485,7 @@ def test_copied_package_imports_without_source_cwd(tmp_path):
 
     package_root = tmp_path / "installed"
     shutil.copytree(Path(rtl2spec.__file__).parent, package_root / "rtl2spec", ignore=shutil.ignore_patterns("__pycache__"))
-    result = subprocess.run([sys.executable, "-P", "-c", f"import sys;sys.path.insert(0, {str(package_root)!r});import rtl2spec.unitytest;from pathlib import Path;assert Path(rtl2spec.unitytest.__file__).is_relative_to({str(package_root)!r});assert (Path(rtl2spec.unitytest.__file__).parent/'workflows/generic-design-document.yaml').is_file()"],
+    result = subprocess.run([sys.executable, "-P", "-c", f"import sys;sys.path.insert(0, {str(package_root)!r});import rtl2spec.unitytest;from pathlib import Path;assert Path(rtl2spec.unitytest.__file__).is_relative_to({str(package_root)!r});assert (Path(rtl2spec.unitytest.__file__).parent/'workflows/generic_design_document.yaml').is_file()"],
                             cwd=tmp_path, capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
 

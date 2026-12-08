@@ -11,7 +11,7 @@ Markdown 排版契约：本技能生成、维护或展示的任何 Markdown 中�
 
 本阶段的唯一事实来源是 `.formal_records.yaml.bugs`。
 
-> **文档格式与归因方法参见 `Guide_Doc/bug_report.md`**
+> **文档格式与归因方法参见 `guide_doc/bug_report.md`**
 
 执行说明：
 - 在本工作流中，请优先通过 `RunSkillScript` 调用技能脚本

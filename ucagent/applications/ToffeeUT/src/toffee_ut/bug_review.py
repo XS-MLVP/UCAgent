@@ -32,7 +32,7 @@ def prepare_bug_review(cfg, context):
     cfg.set_value('write_dirs', [glob_escape(p) for p in allowed])
     # Generic file tools only get the allowlist. Do not chmod the whole workspace:
     # the managed simulator needs to create run directories and native output.
-    cfg.set_value('un_write_dirs', ['.ucagent/toffee_ut.key', 'handoff', 'Guide_Doc', 'review-plan.json'])
+    cfg.set_value('un_write_dirs', ['.ucagent/toffee_ut.key', 'handoff', 'guide_doc', 'review-plan.json'])
     for stage in cfg.stage:
         if stage.name == 'reproduce_and_diagnose':
             stage.set_value('output_files', reproductions)
@@ -172,7 +172,7 @@ class ReviewCase(UCTool):
         except (KeyError, ValueError, OSError, TypeError, yaml.YAMLError) as error:
             if action == 'check_format':
                 return {'ok': False, 'error_code': 'UT_REVIEW_FORMAT', 'error': str(error)[:2400],
-                        'next_action': 'Use the selected CASE path and the template in Guide_Doc/ut-bug-review.md, then check again.'}
+                        'next_action': 'Use the selected CASE path and the template in guide_doc/ut_bug_review.md, then check again.'}
             return {'ok': False, 'error_code': 'UT_REVIEW_EXECUTION', 'error': str(error)[:2400],
                     'next_action': 'Inspect the selected case, baseline/candidate inputs and attempt logs; preserve the raw outcome.'}
 
@@ -191,4 +191,4 @@ class ToffeeUTReviewChecker(Checker):
             return True, review_gate(self.workspace, self.phase)
         except (ValueError, KeyError, OSError, TypeError, yaml.YAMLError) as error:
             return False, {'error_code': 'UT_REVIEW_EVIDENCE_MISSING', 'error': str(error)[:2400],
-                           'next_action': 'Follow Guide_Doc/ut-bug-review.md for this phase; fix the named evidence and recheck.'}
+                           'next_action': 'Follow guide_doc/ut_bug_review.md for this phase; fix the named evidence and recheck.'}

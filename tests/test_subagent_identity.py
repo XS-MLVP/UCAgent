@@ -81,8 +81,7 @@ def test_sub_id_survives_internal_retry_and_changes_with_stage(tmp_path):
         agent._startup_cleanup.close()
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-def test_sub_sequence_survives_restart_without_rewriting_saved_workers(tmp_path, legacy):
+def test_sub_sequence_survives_restart_without_rewriting_saved_workers(tmp_path):
     """Checkpoint recovery retains old references and allocates the next stage number."""
     agent = make_agent(tmp_path)
     service = agent.multi_agent
@@ -96,17 +95,8 @@ def test_sub_sequence_survives_restart_without_rewriting_saved_workers(tmp_path,
     finally:
         service.close(5)
         agent._startup_cleanup.close()
-    checkpoint = tmp_path / ".ucagent/multi_checkpoint.json"
-    if legacy:
-        data = json.loads(checkpoint.read_text())
-        data.pop("worker_sequences")
-        saved = data["workers"].pop(original)
-        saved.pop("stage_index")
-        data["workers"]["before/work01"] = saved
-        data["worker_budgets"]["before/work01"] = data["worker_budgets"].pop(original)
-        original = "before/work01"
-        checkpoint.write_text(json.dumps(data))
-    restored = make_agent(tmp_path)
+    checkpoint = tmp_path / ".ucagent/ucagent_info.json"
+    restored = make_agent(tmp_path, no_history=False)
     service = restored.multi_agent
 
     def run(worker):
@@ -121,7 +111,7 @@ def test_sub_sequence_survives_restart_without_rewriting_saved_workers(tmp_path,
         result = finish(service, "after")
         assert result["plans"]["after"]["state"] == "completed", result
         assert result["tasks"][0]["task_id"] == "stage-001-one-sub-002"
-        data = json.loads(checkpoint.read_text())
+        data = json.loads(checkpoint.read_text())["multi_agent"]
         assert original in data["workers"]
         assert data["worker_sequences"] == {"0": 2}
         assert (tmp_path / "out/result.md").read_text() == "continued evidence"

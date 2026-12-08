@@ -24,7 +24,7 @@ ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> 
 
 ### 输出
 
-- 工作流在工作区准备 `Guide_Doc/`，并按阶段生成文档、用例与运行结果。`--output` 可覆盖工作流声明的输出目录；ToffeeUT 默认使用 `ut_project`，实际运行证据写入 `ut_project/results/`。
+- 工作流在工作区准备 `guide_doc/`，并按阶段生成文档、用例与运行结果。`--output` 可覆盖工作流声明的输出目录；ToffeeUT 默认使用 `ut_project`，实际运行证据写入 `ut_project/results/`。
 
 > 对输出的详细解释可以参考[结果分析与流程总结](../01_start/06_summary.md#工作区结构)
 
@@ -102,7 +102,7 @@ Master 的 Dashboard、Launch、Task 和 Agent 页面见 [Web Master 使用指�
 | --template-cfg-override |      | path（可多次）             | []         | 从 YAML 文件覆盖模板配置，可多次使用                            |
 | --no-write          | -nw  | path1 path2 ... | 无     | 禁止写入指定文件或目录；路径必须位于 workspace 内，非通配路径必须已存在 |
 | --gen-instruct-file     | -gif | file                       | AGENTS.md | 在 workspace 下生成外部 Agent 的引导文件（存在则覆盖）          |
-| --guid-doc-path         |      | path（可多次）             | 无         | 选择自定义 Guide_Doc 目录或追加文件                   |
+| --guide-doc-path         |      | path（可多次）             | 无         | 选择自定义 guide_doc 目录或追加文件                   |
 
 ### 工具与技能
 
@@ -159,7 +159,7 @@ ToDo 工具用于记录计划，不替代阶段验收。步骤索引从 1 开始
 | --emulate-config        |      | flag                       | 否         | 遍历配置中的阶段并执行检查                                |
 | --version     |      | flag        |        | 输出版本并退出                                          |
 | --upgrade     |      | [pip_args]  | 否     | 从 GitHub main 分支升级 UCAgent，可选传递 pip 额外参数  |
-| --check       |      | flag        | 否     | 检查默认配置、语言目录、模板与 Guide_Doc 是否存在后退出 |
+| --check       |      | flag        | 否     | 检查默认配置、语言目录、模板与 guide_doc 是否存在后退出 |
 | --hook-message|      | str         | 无     | Hook continue/complete key 用于自定义提示处理（Code Agent 使用） |
 
 ### 示例

@@ -9,7 +9,7 @@ from langgraph.store.memory import InMemoryStore
 import pytest
 
 from ucagent.core.tools import memory
-from ucagent.core.tools.memory import MemoryGet, MemoryPut, SemanticSearchInGuidDoc
+from ucagent.core.tools.memory import MemoryGet, MemoryPut, SemanticSearchInGuideDoc
 
 
 def test_memory_round_trip_preserves_scopes_json_and_timestamps():
@@ -71,7 +71,7 @@ def test_memory_missing_scope_configuration_is_actionable(tool, args):
 
 def test_document_search_indexes_supported_files_and_serializes_results(tmp_path, monkeypatch):
     """Documentation search must retain file keys, Unicode content and limits."""
-    docs = tmp_path / "Guide_Doc"
+    docs = tmp_path / "guide_doc"
     docs.mkdir()
     (docs / "guide.md").write_text("verification \u2713", encoding="utf-8")
     (docs / "example.py").write_text("assert 1 + 1 == 2", encoding="utf-8")
@@ -79,9 +79,9 @@ def test_document_search_indexes_supported_files_and_serializes_results(tmp_path
     monkeypatch.setattr(memory, "new_embed", lambda config: {
         "embed": DeterministicFakeEmbedding(size=8), "dims": 8,
     })
-    tool = SemanticSearchInGuidDoc({}, str(tmp_path), "Guide_Doc")
+    tool = SemanticSearchInGuideDoc({}, str(tmp_path), "guide_doc")
     items = json.loads(tool.invoke({"query": "verification", "limit": 2}))
-    assert {item["key"] for item in items} == {"Guide_Doc/guide.md", "Guide_Doc/example.py"}
+    assert {item["key"] for item in items} == {"guide_doc/guide.md", "guide_doc/example.py"}
     assert all(item["namespace"] == ["doc_reference"] for item in items)
     assert {item["value"]["content"] for item in items} == {
         "verification \u2713", "assert 1 + 1 == 2",

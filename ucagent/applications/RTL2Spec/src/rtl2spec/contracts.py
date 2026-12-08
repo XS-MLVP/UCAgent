@@ -108,7 +108,7 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
     def fail(code: str, detail: str, line: int = 1, *, target: str = artifact) -> None:
         """Bound diagnostics to one artifact, machine rule and concrete repair action."""
         errors.append({'artifact': target, 'line': line, 'rule': code, 'error': detail,
-                       'next_action': f'Repair {code} at the indicated artifact/line using Guide_Doc/generation-guide.md and Guide_Doc/chip_design_document_template_zh.md; rerun Check.'})
+                       'next_action': f'Repair {code} at the indicated artifact/line using guide_doc/generation_guide.md and guide_doc/chip_design_document_template_zh.md; rerun Check.'})
 
     def section_body(section: dict) -> tuple[str, int]:
         """Return one heading's body and its first body line, excluding child sections."""

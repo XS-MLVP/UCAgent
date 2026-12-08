@@ -1,4 +1,4 @@
-# UnitTest 可复用阶段。调用方按需引用，并提供所需的 Checker、Guide_Doc 和模板变量。
+# UnitTest 可复用阶段。调用方按需引用，并提供所需的 Checker、guide_doc 和模板变量。
 stages:
   requirement_analysis_and_planning:
     name: requirement_analysis_and_planning
@@ -59,19 +59,19 @@ stages:
       - "第3步：每组内定义具体功能点，用<FC-名称>标记"
       - "第4步：每个功能点设计检测点，用<CK-名称>标记"
       - "把结果及时写入{OUT}/{DUT}_functions_and_checks.md，请使用{DOC_GEN_LANG}编写"
-      - "写入不依赖Skill脚本：可直接使用文本编辑工具按Guide_Doc/dut_functions_and_checks.md维护FG/FC/CK层级；若可用批量脚本，也只能作为等价的可选写入方式"
+      - "写入不依赖Skill脚本：可直接使用文本编辑工具按guide_doc/dut_functions_and_checks.md维护FG/FC/CK层级；若可用批量脚本，也只能作为等价的可选写入方式"
       - "重要："
       - "   标签格式必须正确，这是后续自动化测试的基础"
       - "   必须覆盖所有功能点和边界条件"
       - "   功能点尽可能细化，检测点要具体"
       - "   检查点需要具有可测性，确保能通过测试用例验证"
-      - "参考Guide_Doc/dut_functions_and_checks.md了解标准格式"
+      - "参考guide_doc/dut_functions_and_checks.md了解标准格式"
     skill_list:
       - "ext/unittest/functions-and-checks"
     # skill_list is required by default when Skill support is enabled.
     # Set `force_use_skill: false` only when this stage's Skills should be optional.
     reference_files:
-      - "Guide_Doc/dut_functions_and_checks.md"
+      - "guide_doc/dut_functions_and_checks.md"
       - "{DUT}/*.md"
       - "{DOC_PATH}/*.md"
       - "{DUT}/__init__.py"
@@ -141,19 +141,19 @@ stages:
         desc: "功能规格逐行查漏补缺[{LINE_MAP_PROGRESS}|{COUNT_CK}]"
         task:
           - "目标：逐行审查当前批次的目标文档，把每条有功能意义的非空白内容映射到 {OUT}/{DUT}_functions_and_checks.md 中准确的 FG/FC/CK；只有确实不描述 DUT 功能、接口、约束、状态、时序、异常或边界行为的非空白内容才能使用带具体理由的 IGNORE。当前进度：{COMPLETED_LINE_BLOCKS}/{TOTAL_LINE_BLOCKS}；当前行块：{CURRENT_LINE_BLOCKS}"
-          - "输入边界：当前规范目标文件为 {CURRENT_LINE_MAP_TARGETS}。物理行范围和原文以当前行块为准；Check/Complete 返回的 current_line_block_contents 或 next_line_block_contents 可提供同一批次的结构化内容。这些 content 只是当前行块，不是全文。Guide_Doc 只提供格式，不是覆盖目标；不得猜测未返回的文件，也不得修改、重排或插空行到目标文档来适配映射"
+          - "输入边界：当前规范目标文件为 {CURRENT_LINE_MAP_TARGETS}。物理行范围和原文以当前行块为准；Check/Complete 返回的 current_line_block_contents 或 next_line_block_contents 可提供同一批次的结构化内容。这些 content 只是当前行块，不是全文。guide_doc 只提供格式，不是覆盖目标；不得猜测未返回的文件，也不得修改、重排或插空行到目标文档来适配映射"
           - "执行循环：读取当前行块；仅在标题层级、表头、术语或前置条件不足以判断语义时，用 ReadTextFile 读取 file 指向的上下文；逐条分类并写入 map_file；随后调用 Check。每批通过后只处理返回的下一批，全部通过后再调用 Complete"
           - "语义责任：Checker 只能确认映射语法、物理行范围、CK 标签存在、IGNORE 有理由以及非空白行已覆盖，不能确认所选 CK 或 IGNORE 理由在语义上正确。必须依据 Spec 和权威接口文档判断；不能把功能行挂到语义相近但错误的 CK，也不能用 IGNORE 掩盖规格缺口"
           - "CK 修正条件：只有当前行及其必要上下文证明 CK 缺失、含糊、重复、粒度错误或与 Spec 不符时，才修改 {OUT}/{DUT}_functions_and_checks.md；按可独立激励、观测和判定的行为拆分，并明确触发条件、输入/边界、接口或信号、状态/时序及预期结果。单纯的映射语法、路径或理由错误只修复诊断指定的映射项，不要无关地重写 CK"
           - "引用迁移：新增、重命名、拆分或删除 CK 后，必须同步更新 {OUT}/line_map/ 中已有映射；若工作区已有覆盖率、测试用例或 Bug 证据引用该 CK，也要同步迁移。不能留下旧 CK、不存在的标签或用删除标签掩盖仍需验证的行为"
-          - "映射格式：严格遵循 Guide_Doc/dut_line_func_map.md，只累计更新当前行块返回的唯一 map_file；每个区间使用包含端点的 start-end，源位置显示为 path:10-10 时，映射项区间写作 10-10，不能只写 10；区间不得跨越返回的行块边界。空白行无需映射；同一行确有多个独立行为时可映射到多个准确 CK；不得使用 MISSMT，也不得创建带行号后缀的映射文件"
+          - "映射格式：严格遵循 guide_doc/dut_line_func_map.md，只累计更新当前行块返回的唯一 map_file；每个区间使用包含端点的 start-end，源位置显示为 path:10-10 时，映射项区间写作 10-10，不能只写 10；区间不得跨越返回的行块边界。空白行无需映射；同一行确有多个独立行为时可映射到多个准确 CK；不得使用 MISSMT，也不得创建带行号后缀的映射文件"
           - "失败处理：先读取顶部 failure_summary 的 error_code、artifact/location、observed、expected 和 next_action，按 next_action 修复该确定问题后再调用 Check，不得在文件未变化时反复 Check/Complete。LINE_MAP_UNCOVERED_LINES 时使用 uncovered_blocks 和 uncovered_content 补齐全部未覆盖原文；若需要跨行块语义再读取源文件"
           - "进度失效：若诊断说明目标内容变化或已完成行块过期，重新读取受影响的当前源文档并按新行块审查；不得平移旧行号、修改目标文档或伪造进度。"
         skill_list:
           - "ext/unittest/functions-and-checks"
         reference_files:
-          - "Guide_Doc/dut_functions_and_checks.md"
-          - "Guide_Doc/dut_line_func_map.md"
+          - "guide_doc/dut_functions_and_checks.md"
+          - "guide_doc/dut_line_func_map.md"
           - "{OUT}/{DUT}_functions_and_checks.md"
         output_files:
           - "{OUT}/{DUT}_functions_and_checks.md"
@@ -293,7 +293,7 @@ stages:
       - "  - <BG-STATIC-NULL> 是唯一可以没有子标签的Bug条目，且仅用于表示在所有文件中都未发现任何Bug（不能应用于单文件没发现任何Bug）"
       - ""
       - "=== 批次进度追踪（必须写在 {OUT}/{DUT}_static_bug_analysis.md 末尾）==="
-      - "  本批次分析完毕后，将每个已分析文件追加到<STATIC-BUG-PROGRESS>后的表格中。若规范骨架不存在，直接使用文本编辑工具按Guide_Doc/dut_bug_analysis.md section 8.1创建完整三分区骨架；可用的Skill脚本只是可选批量方式，不能只补中文标题："
+      - "  本批次分析完毕后，将每个已分析文件追加到<STATIC-BUG-PROGRESS>后的表格中。若规范骨架不存在，直接使用文本编辑工具按guide_doc/dut_bug_analysis.md section 8.1创建完整三分区骨架；可用的Skill脚本只是可选批量方式，不能只补中文标题："
       - "  <STATIC-BUG-PROGRESS>"
       - "  | 源文件 | 发现疑似Bug数 | 状态 |"
       - "  |--------|-------------|------|"
@@ -310,7 +310,7 @@ stages:
       - "  - 所有文档内容使用{DOC_GEN_LANG}编写"
       - "  - 若未找到任何RTL源文件（黑盒验证场景），直接在{OUT}/{DUT}_static_bug_analysis.md中说明：无源文件可供静态分析，验证以黑盒方式进行，无需执行上述分析步骤"
     reference_files:
-      - "Guide_Doc/dut_bug_analysis.md"
+      - "guide_doc/dut_bug_analysis.md"
       - "{OUT}/{DUT}_functions_and_checks.md"
       - "{OUT}/{DUT}_basic_info.md"
     output_files:
@@ -341,7 +341,7 @@ stages:
       - "第3步：为每个功能点<FC-*>添加watch_point监测点"
       - "第4步：为每个检测点<CK-*>实现检查函数(尽可能的用lambda函数)"
       - "第5步：实现get_coverage_groups(dut)主函数"
-      - "参考Guide_Doc/dut_function_coverage_def.md了解实现方法"
+      - "参考guide_doc/dut_function_coverage_def.md了解实现方法"
       - "需要将结果及时写入{OUT}/tests/{DUT}_function_coverage_def.py，请使用{DOC_GEN_LANG}编写注释"
       - "关键：检查函数要使用dut对象引用，不要用值(如dut而不是dut.a.value)"
     stage:
@@ -360,7 +360,7 @@ stages:
               doc_file: "{OUT}/{DUT}_functions_and_checks.md"
               check_types: "FG"
         reference_files:
-          - "Guide_Doc/dut_function_coverage_def.md"
+          - "guide_doc/dut_function_coverage_def.md"
 
       - name: coverage_point_implementation
         desc: "覆盖率检查点实现"
@@ -405,7 +405,7 @@ stages:
                 batch_size: 20
                 data_key: "COVER_GROUP_DOC_CK_LIST"
             reference_files:
-              - "Guide_Doc/dut_function_coverage_def.md"
+              - "guide_doc/dut_function_coverage_def.md"
     output_files:
       - "{OUT}/tests/{DUT}_function_coverage_def.py"
 

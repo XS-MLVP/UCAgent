@@ -31,18 +31,18 @@ class PreparedResources:
     permissions: PermissionChanges
 
 def _guide_doc_destination(root: str, relative_path: str) -> str:
-    """Return one Guide_Doc destination after rejecting symlink components."""
+    """Return one guide_doc destination after rejecting symlink components."""
 
     current = Path(root)
     if current.is_symlink():
         raise ValueError(
-            f"Guide_Doc destination must not be a symbolic link: {current}"
+            f"guide_doc destination must not be a symbolic link: {current}"
         )
     for part in Path(relative_path).parts:
         current /= part
         if current.is_symlink():
             raise ValueError(
-                "Guide_Doc destination path must not contain symbolic links: "
+                "guide_doc destination path must not contain symbolic links: "
                 f"{current}"
             )
     return str(current)
@@ -183,7 +183,7 @@ def generate_instruction_file(workspace, dut_name, system_prompt, file_path):
 
 
 def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=(),
-        config_file="", guid_doc_path=(), template_cfg=None, tmp_overwrite=False):
+        config_file="", guide_doc_path=(), template_cfg=None, tmp_overwrite=False):
     """Consume one resolved task contract without selecting or loading configuration."""
     permissions = PermissionChanges(prepared.workspace)
     try:
@@ -213,19 +213,19 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
             },
         )
         output_dir = os.path.join(prepared.workspace, prepared.output)
-        # copy doc/Guide_Doc to workspace
-        guide_doc_path = os.path.join(prepared.workspace, prepared.cfg.guide_doc.path)
+        # copy doc/guide_doc to workspace
+        guide_doc_root = os.path.join(prepared.workspace, prepared.cfg.guide_doc.path)
         if resolved_plugin_docs and not prepared.cfg.guide_doc.enable:
             raise ValueError(
-                "Plugin Guide_Doc contributions require guide_doc.enable to be true"
+                "Plugin guide_doc contributions require guide_doc.enable to be true"
             )
         doc_guide_path = None
         doc_files_to_append = []
-        if prepared.cfg.guide_doc.enable and len(guid_doc_path) > 0:
-            for gfile in guid_doc_path:
+        if prepared.cfg.guide_doc.enable and len(guide_doc_path) > 0:
+            for gfile in guide_doc_path:
                 if os.path.exists(gfile) is False:
                     warning(
-                        f"Specified guid_doc_path {gfile} does not exist, ignore it"
+                        f"Specified guide_doc_path {gfile} does not exist, ignore it"
                     )
                     continue
                 if os.path.isfile(gfile):
@@ -235,10 +235,10 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
                     doc_guide_path = gfile
                     continue
                 assert False, (
-                    f"Specified guid_doc_path {gfile} is not a valid file or directory"
+                    f"Specified guide_doc_path {gfile} is not a valid file or directory"
                 )
             assert doc_guide_path is None or os.path.exists(doc_guide_path), (
-                f"Specified guid_doc_path {doc_guide_path} does not exist"
+                f"Specified guide_doc_path {doc_guide_path} does not exist"
             )
         base_document_sources = {}
         if doc_guide_path is not None and os.path.isdir(doc_guide_path):
@@ -276,7 +276,7 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
                             source_path, previous, shallow=False
                         ):
                             raise ValueError(
-                                "Plugin Guide_Doc sources conflict for runtime path "
+                                "Plugin guide_doc sources conflict for runtime path "
                                 f"{relative_path}: {previous} and {source_path}"
                             )
                         plugin_document_sources[relative_path] = source_path
@@ -287,12 +287,12 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
                     source, previous, shallow=False
                 ):
                     raise ValueError(
-                        "Plugin Guide_Doc sources conflict for runtime path "
+                        "Plugin guide_doc sources conflict for runtime path "
                         f"{relative_path}: {previous} and {source}"
                     )
                 plugin_document_sources[relative_path] = source
             else:
-                raise FileNotFoundError(f"Plugin Guide_Doc path was not found: {source}")
+                raise FileNotFoundError(f"Plugin guide_doc path was not found: {source}")
 
         configured_core_paths = set(
             guide_doc_copy_policy.retain
@@ -302,7 +302,7 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
         missing_core_paths = sorted(configured_core_paths - set(base_document_sources))
         if missing_core_paths:
             raise ValueError(
-                "Guide_Doc core copy policy references files not provided by the "
+                "guide_doc core copy policy references files not provided by the "
                 f"selected base documents: {missing_core_paths}"
             )
         configured_plugin_paths = set(
@@ -314,7 +314,7 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
         )
         if missing_plugin_paths:
             raise ValueError(
-                "Guide_Doc plugin copy policy references files not provided by "
+                "guide_doc plugin copy policy references files not provided by "
                 f"active plugins: {missing_plugin_paths}"
             )
         missing_overrides = sorted(
@@ -327,19 +327,19 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
         )
         if missing_overrides:
             raise ValueError(
-                "Guide_Doc core copy policy requires plugin replacements for: "
+                "guide_doc core copy policy requires plugin replacements for: "
                 f"{missing_overrides}"
             )
 
-        if os.path.lexists(guide_doc_path):
-            runtime_doc_root = Path(guide_doc_path)
+        if os.path.lexists(guide_doc_root):
+            runtime_doc_root = Path(guide_doc_root)
             runtime_doc_paths = [runtime_doc_root, *runtime_doc_root.rglob("*")]
             symbolic_paths = [
                 str(path) for path in runtime_doc_paths if path.is_symlink()
             ]
             if symbolic_paths:
                 raise ValueError(
-                    "Guide_Doc destination tree must not contain symbolic links: "
+                    "guide_doc destination tree must not contain symbolic links: "
                     f"{symbolic_paths[:20]}"
                 )
             # An interrupted prior run may leave protected runtime documents
@@ -348,18 +348,18 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
             fc.chmode_rw([str(path) for path in runtime_doc_paths])
 
         if prepared.cfg.guide_doc.enable:
-            os.makedirs(guide_doc_path, exist_ok=True)
+            os.makedirs(guide_doc_root, exist_ok=True)
             for relative_path, source in base_document_sources.items():
                 action = guide_doc_copy_policy.action_for(relative_path)
                 destination = _guide_doc_destination(
-                    guide_doc_path, relative_path
+                    guide_doc_root, relative_path
                 )
                 if action in {"ignore", "override"}:
                     if os.path.isfile(destination):
                         os.unlink(destination)
                     elif os.path.exists(destination):
                         raise ValueError(
-                            "Guide_Doc file destination is not a regular file: "
+                            "guide_doc file destination is not a regular file: "
                             f"{destination}"
                         )
                     continue
@@ -372,13 +372,13 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
             if plugin_guide_doc_copy_policy.action_for(relative_path) == "ignore":
                 if base_source is None:
                     destination = _guide_doc_destination(
-                        guide_doc_path, relative_path
+                        guide_doc_root, relative_path
                     )
                     if os.path.isfile(destination):
                         os.unlink(destination)
                     elif os.path.exists(destination):
                         raise ValueError(
-                            "Guide_Doc file destination is not a regular file: "
+                            "guide_doc file destination is not a regular file: "
                             f"{destination}"
                         )
                 continue
@@ -386,7 +386,7 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
                 action = guide_doc_copy_policy.action_for(relative_path)
                 if action == "ignore":
                     raise ValueError(
-                        "Plugin Guide_Doc provides a core runtime path configured as "
+                        "Plugin guide_doc provides a core runtime path configured as "
                         f"ignored: {relative_path}"
                     )
                 if action == "retain" and filecmp.cmp(
@@ -395,10 +395,10 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
                     continue
                 if action == "retain":
                     raise ValueError(
-                        "Plugin Guide_Doc conflicts with a retained base runtime "
+                        "Plugin guide_doc conflicts with a retained base runtime "
                         f"document for path {relative_path}: {base_source} and {source}"
                     )
-            destination = _guide_doc_destination(guide_doc_path, relative_path)
+            destination = _guide_doc_destination(guide_doc_root, relative_path)
             os.makedirs(os.path.dirname(destination), exist_ok=True)
             shutil.copy2(source, destination)
 

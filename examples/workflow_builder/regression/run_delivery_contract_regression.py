@@ -61,7 +61,7 @@ def _check_runtime_config_reference_audit() -> None:
     with tempfile.TemporaryDirectory(prefix="workflow_runtime_config_audit_") as temp:
         workspace = Path(temp)
         workflow_root = workspace / "workflow"
-        _write(workflow_root / "Guide_Doc/analyze.md", "# Analyze\n")
+        _write(workflow_root / "guide_doc/analyze.md", "# Analyze\n")
         stages = [
             {
                 "name": "prepare",
@@ -75,7 +75,7 @@ def _check_runtime_config_reference_audit() -> None:
                 "task": ["读取前序结构化证据和固定交付指导文档并生成最终报告。"],
                 "reference_files": [
                     "{OUT}/{DUT}/analysis.json",
-                    "Guide_Doc/analyze.md",
+                    "guide_doc/analyze.md",
                 ],
                 "output_files": ["{OUT}/{DUT}/report.json"],
                 "checker": [],
@@ -106,7 +106,7 @@ def _check_runtime_config_reference_audit() -> None:
             workspace / "wfgen/requirements_manifest.yaml",
             yaml.safe_dump(
                 {
-                    "required_guidedocs": [{"path": "Guide_Doc/analyze.md"}],
+                    "required_guidedocs": [{"path": "guide_doc/analyze.md"}],
                     "required_user_docs": [],
                     "required_templates": [],
                     "required_configs": [{"path": "config.yaml"}],
@@ -302,7 +302,7 @@ def main() -> None:
     assert "禁止调用不存在的 ListFiles" in initial_task_text
     assert "WorkflowPlanAppender" in initial_task_text
     assert "Python 标准库不得列入 required_python_dependencies" in initial_task_text
-    assert "Guide_Doc/stages/00_extract_requirements_and_plan.md" in initial_stage["reference_files"]
+    assert "guide_doc/stages/00_extract_requirements_and_plan.md" in initial_stage["reference_files"]
     assert build_config_stage["name"] == "design_workflow_build_config"
     assert len(build_config_stage["task"]) == 5
     assert build_config_stage["output_files"] == [
@@ -317,11 +317,11 @@ def main() -> None:
     )
     assert build_config_checker["args"]["expected_root"] == "{TEST_WORKFLOW_ROOT}"
     assert build_config_checker["args"]["run_planned_checker_tests"] is True
-    assert "Guide_Doc/stages/01_design_workflow_build_config.md" in build_config_stage["reference_files"]
-    stage_guides = sorted((ROOT / "Guide_Doc/stages").glob("[0-9][0-9]_*.md"))
+    assert "guide_doc/stages/01_design_workflow_build_config.md" in build_config_stage["reference_files"]
+    stage_guides = sorted((ROOT / "guide_doc/stages").glob("[0-9][0-9]_*.md"))
     assert len(stage_guides) == len(builder_config_data["stage"]) == 24
     for index, stage in enumerate(builder_config_data["stage"]):
-        guide = f"Guide_Doc/stages/{index:02d}_{stage['name']}.md"
+        guide = f"guide_doc/stages/{index:02d}_{stage['name']}.md"
         assert guide in stage["reference_files"], (index, stage["name"], guide)
         assert any(
             checker.get("clss", "").endswith(".WorkflowLivingPlanChecker")
@@ -338,10 +338,10 @@ def main() -> None:
             "## FAQ 维护规则",
         ):
             assert heading in guide_text, (guide, heading)
-    guidedoc_guide = (ROOT / "Guide_Doc/guidedoc_generation_guide.md").read_text(
+    guidedoc_guide = (ROOT / "guide_doc/guide_doc_generation_guide.md").read_text(
         encoding="utf-8"
     )
-    stage_guide = (ROOT / "Guide_Doc/stage_check_guide.md").read_text(encoding="utf-8")
+    stage_guide = (ROOT / "guide_doc/stage_check_guide.md").read_text(encoding="utf-8")
     for text in (builder_config, guidedoc_guide, stage_guide):
         assert "至少 300 个有效正文字符" in text
         assert "下一个二级至六级标题" in text
@@ -349,7 +349,7 @@ def main() -> None:
     assert "不要直接手工补写生成后的 Markdown" in stage_guide
     assert "TEST_INPUT_DIR: input/test_input" in builder_config
     initial_stage_guide = (
-        ROOT / "Guide_Doc/stages/00_extract_requirements_and_plan.md"
+        ROOT / "guide_doc/stages/00_extract_requirements_and_plan.md"
     ).read_text(encoding="utf-8")
     assert "相对于 source_dir 的内部路径" in initial_stage_guide
     assert "# 工作流实现计划" in initial_stage_guide
@@ -357,13 +357,13 @@ def main() -> None:
     assert "previous-content SHA256 does not match" in initial_stage_guide
     assert "正文内部禁止使用" in initial_stage_guide
     assert "只完整删除末尾的当前阶段记录" in initial_stage_guide
-    config_guide = (ROOT / "Guide_Doc/config_generation_guide.md").read_text(
+    config_guide = (ROOT / "guide_doc/config_generation_guide.md").read_text(
         encoding="utf-8"
     )
     assert ".//workflow/.workflow/workflow_spec.yaml" in config_guide
     assert "不得只修最终 `config.yaml`" in config_guide
     workflow_build_guide = (
-        ROOT / "Guide_Doc/workflow_build_yaml_guide.md"
+        ROOT / "guide_doc/workflow_build_yaml_guide.md"
     ).read_text(encoding="utf-8")
     assert "source_dir: input/test_input" in workflow_build_guide
     assert "source_path: rtl/counter.v" in workflow_build_guide
@@ -402,11 +402,11 @@ def main() -> None:
             ],
             "required_guidedocs": [
                 {
-                    "path": "Guide_Doc/operation.md",
+                    "path": "guide_doc/operation.md",
                     "stages": ["analyze", "simulate", "report"],
                 },
                 {
-                    "path": "Guide_Doc/environment_setup.md",
+                    "path": "guide_doc/environment_setup.md",
                     "scope": "environment",
                 },
             ],
@@ -696,7 +696,7 @@ def main() -> None:
         portable_environment_files = (
             "setup.py",
             "config/environment.schema.yaml",
-            "Guide_Doc/environment_setup.md",
+            "guide_doc/environment_setup.md",
         )
         assert all((generated / path).is_file() for path in portable_environment_files)
         required = (
@@ -747,7 +747,7 @@ def main() -> None:
                     "document_type": "guide_doc",
                     "operation_contract": True,
                     "title": "Operation",
-                    "output": "Guide_Doc/operation.md",
+                    "output": "guide_doc/operation.md",
                     "sections": common_sections,
                 },
                 sort_keys=False,
@@ -774,14 +774,14 @@ def main() -> None:
             ],
         )
         config = yaml.safe_load((generated / "config.yaml").read_text(encoding="utf-8"))
-        assert "Guide_Doc/operation.md" in config["guide_docs"]
+        assert "guide_doc/operation.md" in config["guide_docs"]
         assert "docs/06额外说明.md" not in config["guide_docs"]
 
         manifest = {
             "required_stages": [{"name": "analyze", "config": "config.yaml"}],
             "required_tools": [{"name": "AnalyzeTool"}],
             "required_checkers": [{"name": "AnalyzeChecker"}],
-            "required_guidedocs": [{"path": "Guide_Doc/operation.md", "scope": "all"}],
+            "required_guidedocs": [{"path": "guide_doc/operation.md", "scope": "all"}],
             "required_user_docs": [
                 {"path": path, "purpose": "required user documentation"}
                 for path in (*required[1:], "docs/06额外说明.md")
@@ -888,7 +888,7 @@ class AnalyzeChecker(Checker):
             "analyze",
             "AnalyzeTool",
             "AnalyzeChecker",
-            "Guide_Doc/operation.md",
+            "guide_doc/operation.md",
             *required[1:],
             "docs/06额外说明.md",
         ]
@@ -945,7 +945,7 @@ fixture 的确定性测试证明不会把失败样例误报为通过。
 与完整回归测试。判定流程必须明确区分缺失文件、无效结构、证据矛盾和真正通过四类结果。
 
 ## GuideDoc设计
-Guide_Doc/operation.md 解释 analyze 阶段的输入、输出、检查和恢复方法。
+guide_doc/operation.md 解释 analyze 阶段的输入、输出、检查和恢复方法。
 
 ## 用户文档设计
 固定用户文档解释快速启动、输入输出、阶段检查和开发者扩展方法。

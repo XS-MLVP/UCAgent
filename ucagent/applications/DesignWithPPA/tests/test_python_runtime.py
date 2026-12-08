@@ -465,10 +465,10 @@ def test_python_dut_contract_is_self_contained_for_stage_llm() -> None:
     """The stage must expose public signatures without implementation discovery."""
 
     workflow = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     ).read_text(encoding="utf-8")
     guide = (
-        PLUGIN_SOURCE / "design_with_ppa" / "Guide_Doc" / "python_dut_interface.md"
+        PLUGIN_SOURCE / "design_with_ppa" / "guide_doc" / "python_dut_interface.md"
     ).read_text(encoding="utf-8")
 
     assert "PinSpec(" in guide
@@ -498,16 +498,16 @@ def test_adapter_template_defines_real_backend_neutral_coverage_events(
         / "{{DUT}}_adapter.py"
     ).read_text(encoding="utf-8")
     workflow = (
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     ).read_text(encoding="utf-8")
     guide = (
-        PLUGIN_SOURCE / "design_with_ppa" / "Guide_Doc" / "design_ut_contract.md"
+        PLUGIN_SOURCE / "design_with_ppa" / "guide_doc" / "design_ut_contract.md"
     ).read_text(encoding="utf-8")
     interface_guide = (
-        PLUGIN_SOURCE / "design_with_ppa" / "Guide_Doc" / "python_dut_interface.md"
+        PLUGIN_SOURCE / "design_with_ppa" / "guide_doc" / "python_dut_interface.md"
     ).read_text(encoding="utf-8")
     backend_guide = (
-        PLUGIN_SOURCE / "design_with_ppa" / "Guide_Doc" / "rtl_backend.md"
+        PLUGIN_SOURCE / "design_with_ppa" / "guide_doc" / "rtl_backend.md"
     ).read_text(encoding="utf-8")
     skill = (
         PLUGIN_SOURCE
@@ -544,7 +544,7 @@ def test_adapter_template_defines_real_backend_neutral_coverage_events(
         assert "_record_response_observed" in contract
 
     parsed = load_yaml_with_env_vars(
-        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit-design-tdd.yaml"
+        PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     coverage_stage = next(
         stage

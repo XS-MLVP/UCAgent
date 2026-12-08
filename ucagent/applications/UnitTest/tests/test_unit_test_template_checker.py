@@ -428,7 +428,7 @@ def test_base_checker_supports_multiple_infrastructure_ignore_prefixes(tmp_path)
     )
 
 
-def test_template_scope_excludes_only_configured_api_checkpoints(tmp_path):
+def test_template_scope_excludes_only_configured_api_checkpoints(bind_batch_checker, tmp_path):
     (tmp_path / "tests").mkdir()
     (tmp_path / "functions.md").write_text(
         "<FG-API>\n<FC-OP>\n<CK-API>\n"
@@ -445,6 +445,7 @@ def test_template_scope_excludes_only_configured_api_checkpoints(tmp_path):
         SimpleNamespace(name="create_test_case_templates")
     )
 
+    bind_batch_checker(checker)
     checker.on_init()
 
     assert checker.ignored_source_checkpoints == ["FG-API/FC-OP/CK-API"]
@@ -454,7 +455,7 @@ def test_template_scope_excludes_only_configured_api_checkpoints(tmp_path):
     assert checker.get_template_data()["TOTAL_CKS"] == 1
 
 
-def test_template_batch_checkpoint_is_initialized_and_restored(tmp_path):
+def test_template_batch_checkpoint_is_initialized_and_restored(bind_batch_checker, tmp_path):
     (tmp_path / "tests").mkdir()
     (tmp_path / "functions.md").write_text(
         "<FG-DATA>\n<FC-RESULT>\n<CK-A>\n<CK-B>\n",
@@ -466,9 +467,10 @@ def test_template_batch_checkpoint_is_initialized_and_restored(tmp_path):
         test_dir="tests",
         batch_size=1,
     ).set_workspace(str(tmp_path)).set_stage(stage)
+    bind_batch_checker(checker)
     checker.on_init()
 
-    assert checker.batch_task.checkpoint_file is not None
+    assert checker.batch_task.state_key == "0:check_points"
     assert checker.batch_task.tbd_task_list == ["FG-DATA/FC-RESULT/CK-A"]
 
     checker.batch_task.gen_task_list = ["FG-DATA/FC-RESULT/CK-A"]
@@ -480,6 +482,7 @@ def test_template_batch_checkpoint_is_initialized_and_restored(tmp_path):
         test_dir="tests",
         batch_size=1,
     ).set_workspace(str(tmp_path)).set_stage(stage)
+    bind_batch_checker(restored)
     restored.on_init()
 
     assert restored.batch_task.gen_task_list == ["FG-DATA/FC-RESULT/CK-A"]
@@ -487,7 +490,7 @@ def test_template_batch_checkpoint_is_initialized_and_restored(tmp_path):
     assert restored.get_template_data()["COVERED_CKS"] == 1
 
 
-def test_template_batch_allows_future_checkpoints_to_remain_unassociated(
+def test_template_batch_allows_future_checkpoints_to_remain_unassociated(bind_batch_checker,
     tmp_path, monkeypatch
 ):
     """Only the current template batch must have a test association."""
@@ -528,6 +531,7 @@ def test_template_batch_allows_future_checkpoints_to_remain_unassociated(
     ).set_workspace(str(tmp_path)).set_stage(
         SimpleNamespace(name="create_test_case_templates")
     )
+    bind_batch_checker(checker)
     checker.on_init()
 
     passed, message = checker.do_check()
@@ -538,7 +542,7 @@ def test_template_batch_allows_future_checkpoints_to_remain_unassociated(
     assert checker.batch_task.tbd_task_list == [second]
 
 
-def test_template_batch_rejects_associations_for_future_checkpoints(
+def test_template_batch_rejects_associations_for_future_checkpoints(bind_batch_checker,
     tmp_path, monkeypatch
 ):
     """Templates cannot bypass the current batch advertised by CurrentTips."""
@@ -579,6 +583,7 @@ def test_template_batch_rejects_associations_for_future_checkpoints(
     ).set_workspace(str(tmp_path)).set_stage(
         SimpleNamespace(name="create_test_case_templates")
     )
+    bind_batch_checker(checker)
     checker.on_init()
 
     passed, diagnostic = checker.do_check()
@@ -590,7 +595,7 @@ def test_template_batch_rejects_associations_for_future_checkpoints(
     assert checker.batch_task.tbd_task_list == [first]
 
 
-def test_template_accepts_api_checkpoint_unmarked_when_api_scope_is_excluded(
+def test_template_accepts_api_checkpoint_unmarked_when_api_scope_is_excluded(bind_batch_checker,
     tmp_path, monkeypatch
 ):
     api_checkpoint = "FG-API/FC-OP/CK-API"
@@ -636,6 +641,7 @@ def test_template_accepts_api_checkpoint_unmarked_when_api_scope_is_excluded(
     ).set_workspace(str(tmp_path)).set_stage(
         SimpleNamespace(name="create_test_case_templates")
     )
+    bind_batch_checker(checker)
     checker.on_init()
 
     passed, message = checker.do_check(is_complete=True)

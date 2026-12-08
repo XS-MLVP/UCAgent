@@ -112,7 +112,7 @@ def _missing_dynamic_bug_document_error(bug_file: str) -> dict:
         "next_action": (
             f"Create only '{bug_file}' using the generated dynamic Bug template. If no "
             "dynamic Bug was found, use the exact completed empty structure in "
-            "Guide_Doc/dut_bug_analysis.md section 2.1: keep the canonical title and "
+            "guide_doc/dut_bug_analysis.md section 2.1: keep the canonical title and "
             "ordered empty DYNAMIC-BUGS, ROOT-CAUSES, and WAVEFORM-EVIDENCE containers. "
             "Do not derive another filename from the title, then call `Check`/`Complete` "
             "again."
@@ -231,7 +231,7 @@ def _unparseable_dynamic_container_error(
             f"{_DYNAMIC_BUG_DOCUMENT_PATH}); do not derive another filename from its "
             "visible Markdown title. If no Bug was found, remove all content from the "
             "DYNAMIC-BUGS, ROOT-CAUSES, and WAVEFORM-EVIDENCE bodies. Otherwise rebuild "
-            "the DYNAMIC-BUGS body with Guide_Doc/dut_bug_analysis.md section 5.1. Use "
+            "the DYNAMIC-BUGS body with guide_doc/dut_bug_analysis.md section 5.1. Use "
             f"Markdown `{_TEST_CASE_SERIALIZATION['markdown_tag']}`, record/Apply arguments "
             f"and waveform YAML test_case `{_TEST_CASE_SERIALIZATION['tool_or_yaml']}`, "
             f"and WaveInfo test_case_name `{_TEST_CASE_SERIALIZATION['waveinfo']}`. Repair "
@@ -260,7 +260,7 @@ def _dynamic_container_without_bug_error(
             "If no dynamically reproduced DUT Bug exists, remove all content from the "
             "DYNAMIC-BUGS, ROOT-CAUSES, and WAVEFORM-EVIDENCE bodies. Otherwise rebuild "
             "the incomplete hierarchy as FG -> FC -> CK -> BG -> TC using "
-            "Guide_Doc/dut_bug_analysis.md section 5.1. Do not leave standalone FG/FC/CK/TC "
+            "guide_doc/dut_bug_analysis.md section 5.1. Do not leave standalone FG/FC/CK/TC "
             "scaffolds in a completed no-Bug document. Repair every listed line before "
             "calling `Check`/`Complete` again."
         ),
@@ -312,7 +312,7 @@ def _root_relation_issue_result(issues: list[dict], bug_file: str) -> tuple[bool
         },
         "next_action": [
             "Apply only the listed exact marker, path, or link repairs according to "
-            "Guide_Doc/dut_bug_analysis.md section 5.1. Preserve unrelated BG, TC, ROOT "
+            "guide_doc/dut_bug_analysis.md section 5.1. Preserve unrelated BG, TC, ROOT "
             "analysis, and WAVEFORM-EVIDENCE content. Then call Check/Complete again; "
             "pytest, WaveInfo, and ApplyWaveInfoEvidence do not need to be rerun."
         ],
@@ -628,7 +628,7 @@ def _parse_documented_dynamic_bug_records(
                     "error": (
                         f"[Dynamic Bug Heading Format Error] <{label}> at line "
                         f"{index + 1} in '{bug_file}' needs meaningful visible text: "
-                        f"{heading_error}. Follow Guide_Doc/dut_bug_analysis.md "
+                        f"{heading_error}. Follow guide_doc/dut_bug_analysis.md "
                         "section 5.1."
                     ),
                     "details": {"tag": label, "line": index + 1},
@@ -784,7 +784,7 @@ def _parse_root_cause_relations(
                 f"Add one empty {_ROOT_CAUSES_MARKER} ... {_ROOT_CAUSES_END_MARKER} "
                 "section after DYNAMIC-BUGS and before WAVEFORM-EVIDENCE when there are "
                 "no dynamic Bugs. Otherwise add the canonical root-cause entities from "
-                "Guide_Doc/dut_bug_analysis.md section 5.1, then call `Check`/`Complete` "
+                "guide_doc/dut_bug_analysis.md section 5.1, then call `Check`/`Complete` "
                 "again."
             ),
         }
@@ -807,7 +807,7 @@ def _parse_root_cause_relations(
             },
             "next_action": (
                 "Make the single <ROOT-CAUSES> and </ROOT-CAUSES> markers standalone "
-                "according to Guide_Doc/dut_bug_analysis.md section 5.1. Remove any "
+                "according to guide_doc/dut_bug_analysis.md section 5.1. Remove any "
                 "unsupported closing marker attached to the reported lines, preserve the "
                 "container body, then call Check/Complete again."
             ),
@@ -873,7 +873,7 @@ def _parse_root_cause_relations(
                         "For a no-Bug result, remove all content from the ROOT-CAUSES body. "
                         "If a dynamic Bug exists, first repair DYNAMIC-BUGS, then add one "
                         "canonical ROOT entity for each distinct cause using "
-                        "Guide_Doc/dut_bug_analysis.md section 5.1. Repair every listed "
+                        "guide_doc/dut_bug_analysis.md section 5.1. Repair every listed "
                         "line before calling `Check`/`Complete` again."
                     ),
                 }
@@ -1916,7 +1916,7 @@ def _parse_bug_analysis_sections(content: str) -> tuple[dict[str, dict], list[di
                         f"field {key!r} must use its exact level-6 title "
                         f"immediately before marker {marker!r}; found "
                         f"{len(title_matches)} matching title occurrence(s). See "
-                        "Guide_Doc/dut_bug_analysis.md section 5.1"
+                        "guide_doc/dut_bug_analysis.md section 5.1"
                     ),
                 }
             )
@@ -1931,7 +1931,7 @@ def _parse_bug_analysis_sections(content: str) -> tuple[dict[str, dict], list[di
                     "problem": (
                         f"field {key!r} must place its exact level-6 title "
                         f"immediately before marker {marker!r}. See "
-                        "Guide_Doc/dut_bug_analysis.md section 5.1"
+                        "guide_doc/dut_bug_analysis.md section 5.1"
                     ),
                 }
             )
@@ -2122,7 +2122,7 @@ def check_dynamic_bug_analysis_content(
                 or (
                     "Repair this one blocking issue in the owning full FG/FC/CK/BG path "
                     "using the complete canonical example in "
-                    "Guide_Doc/dut_bug_analysis.md section 5.1. Every occurrence of a BG "
+                    "guide_doc/dut_bug_analysis.md section 5.1. Every occurrence of a BG "
                     "under a different checkpoint is an independently complete path entry."
                 )
             ]
@@ -2131,7 +2131,7 @@ def check_dynamic_bug_analysis_content(
                 "validation result. "
                 "Use record_dynamic_bug.py only when the path scaffold itself is absent; "
                 "otherwise follow the complete canonical example in "
-                "Guide_Doc/dut_bug_analysis.md section 5.1. Do not restart evidence "
+                "guide_doc/dut_bug_analysis.md section 5.1. Do not restart evidence "
                 "collection for a field-format error."
             )
         suppressed = (
@@ -3513,7 +3513,7 @@ def get_bug_ck_list_from_doc(workspace: str, bug_analysis_file: str, target_ck_p
         warning(traceback.format_exc())
         return False, [f"[Parse Error] Bug analysis document '{bug_analysis_file}' failed to parse: {str(e)}",
                         "[Required] Use the canonical FG/FC/CK/BG hierarchy, non-zero BG confidence, and closed dynamic/waveform containers.",
-                        "[Next action] Repair the first malformed or missing tag reported above, then rerun Check. Use Guide_Doc/dut_bug_analysis.md section 5.1 as the exact reference.",
+                        "[Next action] Repair the first malformed or missing tag reported above, then rerun Check. Use guide_doc/dut_bug_analysis.md section 5.1 as the exact reference.",
                         *description_bug_doc(),
                         ]
     marked_bug_checks = []
@@ -3526,7 +3526,7 @@ def get_bug_ck_list_from_doc(workspace: str, bug_analysis_file: str, target_ck_p
             return False, f"[Format Error] Bug analysis document '{bug_analysis_file}': mark '{c}' is missing 'BG-' prefix. " + \
                            "[Correct Format] <FG-GROUP>/<FC-FUNCTION>/<CK-CHECKPOINT>/<BG-BUGNAME-CONFIDENCE>. " + \
                            "[Example] <BG-OVERFLOW-80> means bug named OVERFLOW with 80% confidence. " + \
-                           "Please fix according to Guide_Doc/dut_bug_analysis.md."
+                           "Please fix according to guide_doc/dut_bug_analysis.md."
         try:
             _bug_name, confidence = parse_bug_label(labels[-1])
         except ValueError:
@@ -3556,7 +3556,7 @@ def get_doc_ck_list_from_doc(workspace: str, doc_file: str, target_ck_prefix:str
     except Exception as e:
         return False, [f"[Parse Error] Functions document '{doc_file}' failed to parse: {str(e)}",
                         "[Required] Use one canonical <FG-*> -> <FC-*> -> <CK-*> hierarchy with each tag on its own semantic heading line.",
-                        "[Next action] Repair the first malformed hierarchy or tag reported above, then rerun Check. Use Guide_Doc/dut_functions_and_checks.md as the exact reference.",
+                        "[Next action] Repair the first malformed hierarchy or tag reported above, then rerun Check. Use guide_doc/dut_functions_and_checks.md as the exact reference.",
                         *description_func_doc(),
                         ]
     return True, [v for v in marked_checks if v.startswith(target_ck_prefix)]
@@ -3654,7 +3654,7 @@ def check_bug_tc_analysis(
         warning(traceback.format_exc())
         return False, [f"[Parse Error] Bug analysis document '{bug_file}' failed to parse: {str(e)}",
                         "[Required] Use the canonical FG/FC/CK/BG/TC hierarchy, exact test node IDs, and valid BG confidence.",
-                        "[Next action] Repair the first malformed or missing tag reported above, then rerun Check. Use Guide_Doc/dut_bug_analysis.md section 5.1 as the exact reference.",
+                        "[Next action] Repair the first malformed or missing tag reported above, then rerun Check. Use guide_doc/dut_bug_analysis.md section 5.1 as the exact reference.",
                         *description_bug_doc(),
                         ]
     failed_tc_names = failed_tc_and_cks.keys()
@@ -3750,7 +3750,7 @@ def check_bug_tc_analysis(
     if len(ck_not_found_in_report) > 0:
         msg = list_str_abbr(ck_not_found_in_report)
         return False, f"[Checkpoint Not Found] Bug analysis document '{bug_file}' references {len(ck_not_found_in_report)} checkpoint(s) ({msg}) that do not exist in the test report. " + \
-                       "[Solution] Ensure the <FG-*>, <FC-*>, <CK-*> tags in the bug analysis document exactly match those in the functional coverage definition (case-sensitive). See Guide_Doc/dut_bug_analysis.md."
+                       "[Solution] Ensure the <FG-*>, <FC-*>, <CK-*> tags in the bug analysis document exactly match those in the functional coverage definition (case-sensitive). See guide_doc/dut_bug_analysis.md."
 
     # tc in pass tc
     tc_found_in_ptc_list = list(set(tc_found_in_ptc_list))
@@ -3852,7 +3852,7 @@ def check_bug_tc_analysis(
                 "[Next action 3] Only if all verification is correct and the DUT still violates "
                 "the specification, keep the strong assertion naturally failing, obtain "
                 "confirmed WaveInfo evidence, and record the exact CK/BG/TC and ROOT relation "
-                "using Guide_Doc/dut_bug_analysis.md section 5.1. A <BG-*-0> placeholder does "
+                "using guide_doc/dut_bug_analysis.md section 5.1. A <BG-*-0> placeholder does "
                 "not classify a failed test."
             ),
         ]
@@ -3960,7 +3960,7 @@ def check_doc_struct(test_case_checks:list, doc_checks:list, doc_file:str, check
                             "[Solution]",
                             "1. Add the missing checkpoints to the document (using <CK-*> tags)",
                             "2. Or remove the extra checkpoints from the functional coverage group in test code",
-                            "3. Ensure checkpoints are fully consistent between test code and documentation (see Guide_Doc/dut_functions_and_checks.md)"]
+                            "3. Ensure checkpoints are fully consistent between test code and documentation (see guide_doc/dut_functions_and_checks.md)"]
     if check_doc_in_tc:
         ck_not_in_tc = []
         for ck in doc_checks:
@@ -3971,7 +3971,7 @@ def check_doc_struct(test_case_checks:list, doc_checks:list, doc_file:str, check
             return False, [f"[Test Coverage Gap] Document ({doc_file}) defines {len(ck_not_in_tc)} checkpoint(s) not defined in the test coverage group: {list_str_abbr(ck_not_in_tc)}",
                             "These checkpoints are defined in the document but lack test implementation.",
                             "[Solution]",
-                            "1. Define these checkpoints in the functional coverage group (see Guide_Doc/dut_function_coverage_def.md)",
+                            "1. Define these checkpoints in the functional coverage group (see guide_doc/dut_function_coverage_def.md)",
                             "2. Or remove outdated checkpoints from the document",
                             "3. Ensure checkpoints remain consistent between test code and documentation"]
 
@@ -4276,7 +4276,7 @@ def check_line_coverage(workspace, file_cover_json, file_ignore, file_analyze_md
             if not os.path.exists(file_analyze_md_path):
                 return False, f"[Analysis Document Missing] Line coverage analysis document ({file_analyze_md}) does not exist in workspace `{workspace}`. " + \
                               f"[Cause] Ignore file ({file_ignore}) contains patterns like `{list_str_abbr(igs)}` that require an analysis document explaining the ignore reasons. " + \
-                              f"[Solution] Create {file_analyze_md} and document each ignore pattern with <LINE_IGNORE>pattern</LINE_IGNORE> tags (see Guide_Doc/dut_line_coverage.md).", \
+                              f"[Solution] Create {file_analyze_md} and document each ignore pattern with <LINE_IGNORE>pattern</LINE_IGNORE> tags (see guide_doc/dut_line_coverage.md).", \
                                 0.0
             doc_igs = parse_marks_from_file(file_analyze_md_path, "LINE_IGNORE").get("marks", [])
             un_doced_igs = []
@@ -4299,7 +4299,7 @@ def check_line_coverage(workspace, file_cover_json, file_ignore, file_analyze_md
                                   "4. If some lines do not need coverage (e.g., deprecated code, third-party libraries), " + \
                                       f"add ignore patterns in the ignore file ({file_ignore}) and document the reasons with <LINE_IGNORE> tags in the analysis document ({file_analyze_md})",
                                   "5. Re-run tests and coverage analysis to confirm the threshold is met",
-                                  f"Note: Ignore pattern format is '*/{'{DUT}'}/{'{DUT}'}.v:18-20,50-60', meaning ignore lines 18-20 and 50-60 of that file (see Guide_Doc/dut_line_coverage.md)"
+                                  f"Note: Ignore pattern format is '*/{'{DUT}'}/{'{DUT}'}.v:18-20,50-60', meaning ignore lines 18-20 and 50-60 of that file (see guide_doc/dut_line_coverage.md)"
                                  ],
                        "uncoverage_info": cover_data
                        }, cover_rate

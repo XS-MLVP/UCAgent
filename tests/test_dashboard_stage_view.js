@@ -141,3 +141,53 @@ test('Dashboard scripts parse and load the shared renderer before rendering', ()
     for (const [,script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new vm.Script(script);
   }
 });
+
+
+for (const saved of [null, '[0,1,2,3]', '[]']) {
+  test(`Stage collapse changes only the clicked entry across refreshes (saved: ${saved})`, async () => {
+    const storage=new Map(saved === null ? [] : [['ucagent-collapsed-stages',saved]]);
+    const missionStages=stages.map(stage=>({...stage, outcome:{changed_files:[`stage-${stage.index}.txt`]}}));
+    // A stage without files must retain the default when files arrive later.
+    missionStages[3].outcome.changed_files=[];
+    const p=page(agentHtml,'const _STORAGE_KEYS=', '\nfunction _initMissionSettings()', {
+      window:{}, _subWorkspace:'', _selectedStages:new Set(),
+      localStorage:{getItem:key=>storage.get(key)??null, setItem:(key,value)=>storage.set(key,value)},
+      apiFetch:async()=>({data:{mission_name:'Review',current_index:1,stages:missionStages}}),
+      _setStageFeatureVisibility(){}, _pruneSelectedStages(){}, _updateStageSelectionUi(){},
+      _renderOutcomeFiles(){return 'files';},
+    });
+    const begin=agentHtml.indexOf('async function fetchMission()');
+    vm.runInContext(agentHtml.slice(begin,agentHtml.indexOf('\nfunction getOutcomeShowCount',begin)),p.context);
+    const defaultCollapsed=saved !== '[]';
+    const expected=[defaultCollapsed,defaultCollapsed,defaultCollapsed];
+
+    /** Check rendered state and expose the same content/buttons to the click handler. */
+    async function renderAndCheck() {
+      await p.run('fetchMission()');
+      const markup=p.elements['#mission-list'].innerHTML;
+      expected.forEach((collapsed,index)=>{
+        const display=collapsed?'none':'block', arrow=collapsed?'\u25b6':'\u25bc';
+        assert(markup.includes(`id="stage-content-${index}" style="display:${display}"`),markup);
+        assert(markup.includes(`onclick="_toggleStageCollapse(${index})">${arrow}</span>`),markup);
+        p.elements[`#stage-content-${index}`]={style:{display}};
+        p.elements[`#stage-collapse-btn-${index}`]={textContent:arrow};
+      });
+    }
+
+    await renderAndCheck();
+    p.run('_toggleStageCollapse(0)');
+    expected[0]=!expected[0];
+    expected.forEach((collapsed,index)=>{
+      assert.equal(p.elements[`#stage-content-${index}`].style.display,collapsed?'none':'block');
+      assert.equal(p.elements[`#stage-collapse-btn-${index}`].textContent,collapsed?'\u25b6':'\u25bc');
+    });
+    missionStages[1].is_completed=true;
+    await renderAndCheck();
+    missionStages[3].outcome.changed_files=['new-file.txt'];
+    expected.push(defaultCollapsed);
+    await renderAndCheck();
+    p.run('_toggleStageCollapse(0)');
+    expected[0]=!expected[0];
+    await renderAndCheck();
+  });
+}

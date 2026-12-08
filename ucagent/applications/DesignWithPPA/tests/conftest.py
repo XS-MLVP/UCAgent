@@ -19,3 +19,7 @@ _UNITTEST_SRC = str(_PLUGIN_ROOT.parent / "UnitTest" / "src")
 for _entry in (_REPO_ROOT, _PLUGIN_SRC, _UNITTEST_SRC):
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
+
+
+# Reuse the dependency plugin's real StageManager persistence fixture.
+from ucagent.applications.UnitTest.tests.conftest import bind_batch_checker  # noqa: F401, E402

@@ -10,7 +10,7 @@ from .audit import read_spec
 from .checkers import ToffeeUTChecker
 from .coverage import configured_thresholds, coverage_data
 from .paths import file_revision, local_path, review_source
-from .runner import RunSourceStale, archived_run, current_run
+from .runner import RunNotApplicable, configured_seed, current_run
 from .stage_checks.line_coverage import check_review
 
 
@@ -19,24 +19,6 @@ def _text(row, field):
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"Missing nonempty {field}")
     return value.strip()
-
-
-def _archived_full(workspace, project, dut):
-    """Find reusable evidence, never publish it as the latest run or pass a gate."""
-    root = local_path(workspace, (Path(project) / "results").as_posix())
-    for path in sorted(root.glob("*/receipt.json"), reverse=True):
-        if path.is_symlink() or path.parent.is_symlink():
-            continue
-        try:
-            record = json.loads(local_path(workspace, path.relative_to(workspace).as_posix()).read_text())
-            if (record.get("full_selection") is True and record.get("dut") == dut
-                    and record.get("run") == f"results/{path.parent.name}"):
-                verified = archived_run(workspace, project, record["run"])["record"]
-                if verified["dut"] == dut and verified["full_selection"]:
-                    return verified["run"]
-        except (ValueError, KeyError, TypeError, AttributeError, OSError):
-            continue
-    return None
 
 
 def _read_tasks(workspace, path, dut, run, gaps, *, native_review):
@@ -68,7 +50,7 @@ def _read_tasks(workspace, path, dut, run, gaps, *, native_review):
         required = ("owner", "missing_input", "impact") if state == "external" else (
             ("result",) if state == "done" else ("next_action",))
         if set(row) - {"id", "state", "source", "observation", "native_gaps", *required}:
-            raise ValueError(f"{item_id}: use only the fields for {state} in Guide_Doc/ut-coverage.md")
+            raise ValueError(f"{item_id}: use only the fields for {state} in guide_doc/ut_coverage.md")
         evidence = review_source(workspace, path, _text(row, "source"))
         _text(row, "observation")
         for field in required:
@@ -113,8 +95,9 @@ class ToffeeUTHandoff:
         workspace = Path(checker.workspace).resolve()
         dut, project = checker.dut, checker.project
         try:
-            checked = current_run(workspace, project, dut, full=True)
-        except (FileNotFoundError, RunSourceStale):
+            checked = current_run(workspace, project, dut, full=True,
+                                  seed=configured_seed(checker.cfg))
+        except (FileNotFoundError, RunNotApplicable):
             checked = None
         except (ValueError, KeyError, TypeError, OSError) as error:
             return (f"当前回执无法校验（{type(error).__name__}）。先定位签名、工件或路径问题，"
@@ -122,12 +105,8 @@ class ToffeeUTHandoff:
         if checked is not None and checked["record"]["dut"] != dut:
             return "当前签名回执不属于此 DUT。核对项目路径和原件，不把设施问题交给设计。"
         if checked is None or not checked["record"]["full_selection"]:
-            reusable = _archived_full(workspace, project, dut)
-            if reusable:
-                return (f"找到输入仍一致的全量归档 {reusable}。"
-                        f"用 CoverageInfo(run={reusable!r}) 查看这轮覆盖，并核对全量回执的登记状态。")
-            return ("没有找到与当前输入匹配的签名全量。先查运行日志和输入变化；"
-                    "确有必要且能执行时再用 RunToffee，不把未完成运行改列为缺设计输入。")
+            return ("当前完整运行证据缺失或不适用。确认输入、seed 和构建后调用 RunToffee() 获取全量；"
+                    "无需先完成覆盖审阅，也无需 coverage_batch。环境不可执行时保留日志并报告具体问题。")
         run = checked["record"]["run"]
         review = None
         gaps = []
@@ -143,7 +122,7 @@ class ToffeeUTHandoff:
             kind = result.get("issue_kind")
             if not result["ok"] and kind != "coverage_gaps":
                 return (f"{run} 原生覆盖复核：{kind}。{result.get('location', '')} "
-                        f"{result['next_action']} 先处理验证侧证据，不为审阅重跑。")
+                        f"{result['next_action']} 按上述动作处理证据；纯审阅修订无需重跑。")
             gaps = coverage["review"]["gaps"]
 
         relative = (Path(project) / f"docs/reviews/{dut}-handoff-inventory.md").as_posix()
@@ -155,7 +134,7 @@ class ToffeeUTHandoff:
         except (ValueError, TypeError, OSError, yaml.YAMLError) as error:
             reason = "未登记" if isinstance(error, FileNotFoundError) and error.filename == str(path) else str(error)[:300]
             return (f"{run} 的交接证据待核对（{reason}）：查当前报告、缺口清单和设施首错，"
-                    f"在 {relative} 按 Guide_Doc/ut-coverage.md 分开登记。使用 Markdown 的单个 ```yaml 代码块，"
+                    f"在 {relative} 按 guide_doc/ut_coverage.md 分开登记。使用 Markdown 的单个 ```yaml 代码块，"
                     f"其中 kind: handoff_inventory；不要写成裸 YAML。不把 {len(gaps)} 组缺口一概交人或重跑。")
 
         view = work.view(manager.stages, index)

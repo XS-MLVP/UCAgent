@@ -9,7 +9,7 @@ from ucagent.util.waveform_viewer import (
     WaveformViewerProtocolError, build_waveform_metadata, build_waveform_viewer_markdown_link,
     build_waveform_viewer_url, load_waveform_metadata, normalize_waveform_viewer_payload,
     parse_waveform_viewer_markdown_link, validate_waveform_metadata, write_waveform_metadata,
-    WaveformMetadataIntegrityError,
+    WaveformMetadataIntegrityError, resolve_workspace_path,
 )
 
 
@@ -154,11 +154,18 @@ def test_invalid_link_encoding_returns_a_protocol_error(meta):
         parse_waveform_viewer_markdown_link(f'<WAVEFORM-VIEWER> [view](/wave/?meta={meta})')
 
 
-def test_cyclic_symlink_returns_a_protocol_error(tmp_path):
+@pytest.mark.parametrize("must_exist", [False, True])
+def test_cyclic_symlink_returns_a_protocol_error(tmp_path, must_exist):
     """A cyclic path cannot bypass containment or escape through an unhandled exception."""
     (tmp_path / 'loop').symlink_to('loop')
     with pytest.raises(WaveformViewerProtocolError, match='cannot be resolved'):
+        resolve_workspace_path(tmp_path, 'loop/a.vcd.json', must_exist=must_exist)
+    with pytest.raises(WaveformViewerProtocolError, match='cannot be resolved'):
         load_waveform_metadata(tmp_path, 'loop/a.vcd.json')
+    missing = 'new/a.vcd.json'
+    assert resolve_workspace_path(tmp_path, missing, must_exist=False) == tmp_path / missing
+    with pytest.raises(FileNotFoundError):
+        resolve_workspace_path(tmp_path, missing)
 
 
 @pytest.mark.parametrize('field,value', [

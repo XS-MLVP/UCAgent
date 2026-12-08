@@ -93,7 +93,7 @@ def main() -> None:
         (wfgen / "workflow_build_schema.yaml").write_text(minimal_build, encoding="utf-8")
         (wfgen / "guidedoc_spec_schema.yaml").write_text(
             "title: Stage guide\ndocument_type: guide_doc\noperation_contract: true\n"
-            "output: Guide_Doc/stage.md\nsections:\n"
+            "output: guide_doc/stage.md\nsections:\n"
             "  - {id: purpose, heading: 目的, content: 说明阶段目的}\n",
             encoding="utf-8",
         )

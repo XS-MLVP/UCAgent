@@ -45,7 +45,7 @@ enabled = false
         servers = backend._capture(argv + ["mcp", "list", "--json"], env)
         assert {server["name"]: server["enabled"] for server in servers} == {
             "first": False, "second.with.dot": False, "third": False,
-            "ucagent_" + backend.session_key: True}
+            "ucagent_" + backend.session_key[:12]: True}
         assert not backend.prompt_file.exists()
     finally:
         backend.exit()
@@ -376,3 +376,118 @@ def test_generic_cli_keeps_idle_timeout_and_tool_activity(tmp_path, busy_seconds
         assert backend.process is None and backend.wait_idle(0)
     finally:
         backend.close()
+
+
+@pytest.mark.parametrize("managed", [False, True])
+def test_codex_preserves_tool_names_through_mcp_calls_and_resume(tmp_path, monkeypatch, managed):
+    """The installed CLI advertises and calls canonical tools in independent, resumable sessions."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import shutil
+    import threading
+    from types import SimpleNamespace
+
+    from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
+    from ucagent.core.stage.vmanager import ToolSetCurrentStageJournal
+    from ucagent.util.config import Config
+
+    executable = shutil.which("codex")
+    if executable is None:
+        pytest.skip("Codex CLI is not installed")
+    (tmp_path / "codex-home").mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    requests = []
+    expected_namespace = ""
+    expected_name = "SetCurrentStageJournal"
+
+    class ModelHandler(BaseHTTPRequestHandler):
+        """Emit deterministic Responses events without contacting an external model."""
+
+        def log_message(self, *args):
+            """Keep local HTTP traffic out of test output."""
+
+        def do_POST(self):
+            """Request the exact expected tool once, then finish after its real MCP result."""
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(body)
+            number = len(requests)
+            if number % 2:
+                item = {"id": f"fc_{number}", "type": "function_call", "status": "completed",
+                        "call_id": f"call_{number}", "namespace": expected_namespace, "name": expected_name,
+                        "arguments": json.dumps({"journal": f"evidence-{number}", "mode": "append"})}
+            else:
+                item = {"id": f"msg_{number}", "type": "message", "role": "assistant",
+                        "status": "completed", "content": [
+                            {"type": "output_text", "text": "Journal recorded.", "annotations": []}]}
+            response = {"id": f"resp_{number}", "object": "response", "status": "completed",
+                        "output": [item], "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}}
+            events = [
+                {"type": "response.created", "response": {**response, "status": "in_progress", "output": []}},
+                {"type": "response.output_item.added", "output_index": 0, "item": item},
+                {"type": "response.output_item.done", "output_index": 0, "item": item},
+                {"type": "response.completed", "response": response},
+            ]
+            data = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    model = ThreadingHTTPServer(("127.0.0.1", 0), ModelHandler)
+    thread = threading.Thread(target=model.serve_forever, daemon=True)
+    thread.start()
+    identities, names, directories, journals = [], [], [], []
+    try:
+        for index in range(2):
+            workspace = tmp_path / f"worker-{index}"
+            workspace.mkdir()
+            recorded = []
+
+            def record_journal(journal, mode):
+                """Observe the canonical UCAgent tool receiving the exact model arguments."""
+                recorded.append((journal, mode))
+                return "Set journal success."
+
+            tool = ToolSetCurrentStageJournal().set_function(record_journal)
+            owner = SimpleNamespace(workspace=str(workspace), is_break=lambda: False,
+                                    message_echo=lambda text: None, test_tools=[tool])
+            if managed:
+                owner.execution_session = SimpleNamespace(directory=workspace / "session", yielded=lambda: False)
+            cfg = Config({"cmd_timeout": 15, "openai": {"model_name": "local-fixture",
+                "openai_api_base": f"http://127.0.0.1:{model.server_port}/v1",
+                "openai_api_key": "local-fixture-key"}})
+            backend = UCAgentCmdLineBackend(owner, cfg, client_config="config_codex.yaml", executable=executable)
+            backend.init()
+            try:
+                with worker_endpoint(owner.test_tools, cfg) as endpoint:
+                    backend.endpoint = endpoint
+                    expected_namespace = f"mcp__{backend._context()['server_name']}"
+                    names.append(expected_namespace)
+                    directories.append(backend.directory)
+                    for turn in range(2):
+                        start = len(requests)
+                        backend.run_turn({"messages": ["Record a journal entry through the provided tool."]})
+                        assert len(requests) == start + 2
+                        advertised = [entry for entry in requests[start]["tools"]
+                                      if entry.get("name", "").startswith("mcp__")]
+                        assert [(entry["type"], entry["name"]) for entry in advertised] == [
+                            ("namespace", expected_namespace)]
+                        assert [(entry["type"], entry["name"]) for entry in advertised[0]["tools"]] == [
+                            ("function", expected_name)]
+                        assert "Set journal success." in json.dumps(requests[start + 1]["input"])
+                        assert "unsupported call" not in json.dumps(requests[start + 1]["input"])
+                        assert recorded[-1] == (f"evidence-{start + 1}", "append")
+                        if turn == 0:
+                            identities.append(backend.cli_session_id)
+                        else:
+                            assert backend.cli_session_id == identities[-1]
+                    assert len(recorded) == 2 and backend._call_count == 2
+                    journals.append(list(recorded))
+            finally:
+                backend.close()
+        assert len(set(identities)) == len(set(names)) == len(set(directories)) == 2
+        assert journals[0] != journals[1]
+    finally:
+        model.shutdown()
+        model.server_close()
+        thread.join(3)

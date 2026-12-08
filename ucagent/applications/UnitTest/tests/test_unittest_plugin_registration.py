@@ -123,7 +123,7 @@ def test_unittest_workflow_declares_moved_local_assets():
         (PLUGIN_PATH / "src" / "unit_test" / "skills").resolve(),
     )
     assert workflow.guide_doc_paths == (
-        (PLUGIN_PATH / "src" / "unit_test" / "Guide_Doc").resolve(),
+        (PLUGIN_PATH / "src" / "unit_test" / "guide_doc").resolve(),
     )
     for path in (workflow.template_dir,) + workflow.skill_paths + workflow.guide_doc_paths:
         assert path.is_dir(), path
@@ -262,7 +262,7 @@ def test_explicit_plugin_workflow_replaces_pointer_baseline(
         / "src"
         / "design_with_ppa"
         / "workflows"
-        / "unit-design-tdd.yaml"
+        / "unit_design_tdd.yaml"
     )
 
     cfg = get_config(workflow_config_file=str(design_workflow))

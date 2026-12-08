@@ -9,7 +9,7 @@
 
 ## 母工作流修改入口
 
-- 主构建阶段：根 `config.yaml` 与 `Guide_Doc/stages/`。
+- 主构建阶段：根 `config.yaml` 与 `guide_doc/stages/`。
 - 增量阶段：根 `inc.yaml`、增量 GuideDoc 和 `tools/workflow_evaluation_control/`。
 - 评估阶段：`eval_tools.yaml`、`eval_checkers.yaml`、`eval_flow.yaml`、`eval_env.yaml`、`eval_run.yaml`。
 - 构建执行：`tools/workflow_builder/core.py` 及其 `uc_tools.py` 包装。
@@ -197,7 +197,7 @@ UCTool 包装层应捕获已知 `WorkflowBuildError` 并返回 code/message/repo
 
 ## 主工作流 24 个阶段逐步说明
 
-下面的阶段顺序来自根 `config.yaml`，是当前母工作流的公开执行架构。`WorkflowPlanAppender` 几乎贯穿所有阶段，用于只追加当前阶段的设计记录；表中只额外列出本阶段具有代表性的工具。二次开发者修改阶段时必须同时核对 config、对应 `Guide_Doc/stages/`、实现计划 block、reference/output 和 Checker 参数。
+下面的阶段顺序来自根 `config.yaml`，是当前母工作流的公开执行架构。`WorkflowPlanAppender` 几乎贯穿所有阶段，用于只追加当前阶段的设计记录；表中只额外列出本阶段具有代表性的工具。二次开发者修改阶段时必须同时核对 config、对应 `guide_doc/stages/`、实现计划 block、reference/output 和 Checker 参数。
 
 ### 第一组：需求与中心设计
 
@@ -262,7 +262,7 @@ UCTool 包装层应捕获已知 `WorkflowBuildError` 并返回 code/message/repo
 ## 如何二次开发一个阶段
 
 1. 在根 `config.yaml` 中确认阶段唯一职责、位置和 alias。
-2. 修改或新增对应 `Guide_Doc/stages/<index>_<name>.md`，给出工具、Checker和最小格式。
+2. 修改或新增对应 `guide_doc/stages/<index>_<name>.md`，给出工具、Checker和最小格式。
 3. 若阶段产生新的中心文件，更新 wfgen schema、设计编辑器和实现计划标记。
 4. 在 `reference_files` 中只列阶段开始前存在的文件，在 `output_files` 中只列本阶段实际写入文件。
 5. 注册适合的 Checker；新 Checker走 03 文档描述的生成和回归路径。
