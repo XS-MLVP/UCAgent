@@ -4,7 +4,7 @@ from heapq import nsmallest
 
 from .coverage import coverage_data, coverage_index, native_points
 from .paths import local_path
-from .runner import RunCoveragePreflight, archived_run, current_case_runs
+from .runner import RunCoveragePreflight, archived_run
 from .run_state import read_run_state
 
 
@@ -63,19 +63,17 @@ def unhit_dispositions(review, zeros):
 
 
 def check_coverage_batch(workspace, project, dut, seed, batch, sources, thresholds=None):
-    """Check the published baseline and the exact native probe before collecting tests."""
+    """Validate explicit comparison claims and report remaining work without gating execution."""
     state = read_run_state(workspace, project, dut)
     full = state["full"]
     if full is None or full["run"] != batch.baseline:
         current = f" {full['run']}" if full else ""
         raise RunCoveragePreflight(f"Use the current published full{current} as the coverage baseline")
-    base = archived_run(workspace, project, batch.baseline, current=False)
+    base = archived_run(workspace, project, batch.baseline, current=False, historical=True)
     before = base["record"]
     if before["dut"] != dut or not before["full_selection"] or before["seed"] != seed or not before["line_coverage_required"]:
         raise RunCoveragePreflight("The baseline must be a signed native full selection for this DUT and seed")
-    if before["source_after"] == sources:
-        raise RunCoveragePreflight(f"The current full {batch.baseline} already matches the inputs; reuse it")
-    target = archived_run(workspace, project, batch.targeted, current=False)
+    target = archived_run(workspace, project, batch.targeted)
     trial = target["record"]
     if (trial["dut"] != dut or trial["full_selection"] or trial["seed"] != seed
             or not trial["line_coverage_required"]):
@@ -89,10 +87,7 @@ def check_coverage_batch(workspace, project, dut, seed, batch, sources, threshol
             or set(selection["targets"]) != set(cases) or any("::" not in node for node in cases)
             or not any(not row["selftest"] and row["native_duts"] for row in cases.values())):
         raise RunCoveragePreflight("Select the impacted exact pytest nodeids, including a real DUT case")
-    claims_hits = bool(batch.expect_hits or batch.retain_hits)
     outcomes = {row["status"] for row in cases.values()}
-    if claims_hits and outcomes != {"PASS"}:
-        raise RunCoveragePreflight("Use PASS outcomes for the exact nodes proving changed native coverage")
     if outcomes - {"PASS", "FAIL"}:
         raise RunCoveragePreflight("Verify the exact targeted outcomes before requesting a full")
     if any(state["delta"].get(node, {}).get("run") != batch.targeted for node in cases):
@@ -105,8 +100,6 @@ def check_coverage_batch(workspace, project, dut, seed, batch, sources, threshol
     if (len(requested) != len(hits) + len(keep) or len(deferred) != len(batch.deferred)
             or requested.intersection(deferred)):
         raise RunCoveragePreflight("Expected, retained and deferred native points must be distinct")
-    if not hits and (batch.scope or deferred):
-        raise RunCoveragePreflight("Without expected new hits, use the complete baseline review without scope or deferred exceptions")
     ranges = {}
     for row in batch.scope:
         ranges.setdefault((row.build, row.source), []).append((row.line, row.end_line))
@@ -143,40 +136,13 @@ def check_coverage_batch(workspace, project, dut, seed, batch, sources, threshol
         if not local_path(workspace, row.evidence.split("#", 1)[0]).is_file() or not row.reason.strip():
             raise RunCoveragePreflight(f"Explain the deferral and cite its existing evidence at {key[2]}:{key[3]}")
     pending.difference_update(deferred)
-    unmet = {}
-    if pending or thresholds or not hits:
-        index = coverage_index(workspace, project, dut, base, native=baseline)
-        gains = {key for key, count in old.items() if count == 0 and in_scope(key) and new.get(key, 0)} if thresholds else ()
-        coverage = coverage_data(workspace, project, dut, base, index=index, thresholds=thresholds, gains=gains)
-        review = coverage["review"]
-        unmet = {metric: target for metric, target in coverage["targets"].items()
-                 if target["threshold"] is not None and target["state"] in {"not_collected", "below_threshold"}}
-        if not hits and review["state"] != "complete":
-            raise RunCoveragePreflight(f"Publishing without expected new hits requires an accepted full baseline review: {review['error']}",
-                                       coverage_targets=unmet)
-        pending, _ = unhit_dispositions(review, pending)
-    if pending or unmet:
-        details = []
-        if pending:
-            details.append(f"{len(pending)} baseline zeros in the affected coverage scope are still unverified")
-        if unmet:
-            details.append(f"Native coverage targets still unmet in preflight: {', '.join(unmet)}")
-        raise RunCoveragePreflight("; ".join(details),
-                                   pending_points=[point_selector(key) for key in nsmallest(20, pending)],
-                                   pending_total=len(pending), coverage_targets=unmet)
-    return state
-
-
-def check_case_union(workspace, project, dut, seed, state, collection, sources, runtime):
-    """Require a current execution receipt for every node in the actual full selection."""
-    nodes = collection["collection"]
-    if (not collection["collect_only"] or collection["errors"] or collection["deselected"]
-            or not nodes or len(nodes) != len(set(nodes))):
-        raise RunCoveragePreflight("The full pytest collection is empty, deselected, or has collection errors")
-    available = {node for _, rows in current_case_runs(workspace, project, dut, seed=seed, state=state,
-                                                       sources=sources, runtime=runtime)
-                 for node in rows}
-    missing = sorted(set(nodes) - available)
-    if missing:
-        raise RunCoveragePreflight(f"Missing current execution evidence for {len(missing)} collected nodes", missing)
-    return set(nodes)
+    index = coverage_index(workspace, project, dut, base, native=baseline)
+    gains = {key for key, count in old.items() if count == 0 and in_scope(key) and new.get(key, 0)}
+    coverage = coverage_data(workspace, project, dut, base, index=index, thresholds=thresholds, gains=gains)
+    pending, _ = unhit_dispositions(coverage["review"], pending)
+    unmet = {metric: target for metric, target in coverage["targets"].items()
+             if target["threshold"] is not None and target["state"] in {"not_collected", "below_threshold"}}
+    return state, {"baseline": batch.baseline, "targeted": batch.targeted,
+                   "pending_coverage": [point_selector(key) for key in nsmallest(20, pending)],
+                   "pending_coverage_total": len(pending), "deferred_total": len(deferred),
+                   "unmet_coverage_targets": unmet, "review_state": coverage["review"]["state"]}

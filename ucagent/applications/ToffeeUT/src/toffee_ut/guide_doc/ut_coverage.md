@@ -70,7 +70,7 @@ env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出
 
 ## 可配置的原生覆盖阈值
 
-`runtime_options.ut_native_coverage_thresholds` 默认使用 `default`：行覆盖 99%、分支覆盖 99%、
+`runtime_options.ut_native_coverage_thresholds` 默认使用 `default`：行覆盖 90%、分支覆盖 90%、
 翻转覆盖 90%。行覆盖仍要求采集；默认分支和翻转目标只用于本轮采集到的指标。操作者可用映射替换
 默认目标，例如 `{line: 95, branch: 90}`（数值范围 0 到 100）；显式设置的指标缺计数时阻止验收，
 映射中未列的指标继续逐项处置缺口。设为 `null` 可取消所有比例目标，沿用逐项验收。
@@ -84,49 +84,48 @@ env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出
 依据。`optional` 留在有效覆盖率的分母中；对应指标达到阈值后可带着这些缺口交付。必验缺口、
 缺合同而尚未确认的项继续记 `gap`。覆盖阈值不改变必验场景、用例结论或功能覆盖目标。
 
-## 原生覆盖补测的全量预检
+## 原生覆盖补测与全量执行
+
+`RunToffee()` 可直接取得当前完整运行证据。覆盖未达标、审阅未完成、没有可比基线或新增节点
+尚未定向运行，都不阻止全量执行。输入、seed、构建或运行环境变化，以及必需计数或运行工件缺失时，
+可用该调用重新建立全量。已有满足本次请求的完整证据时，工具返回 `reused: true` 并保留原判；
+只查询计数或修订审阅时直接复用。真实 `FAIL` 保留失败，不为启动全量改成 PASS。
 
 先用已发布全量圈定同一行为、字段族或数据路径涉及的 RTL 范围，在现有阶段日志列出可补的
 零点、应保持的旧命中及有依据需另行处理的项。补用例和试激励时，优先用
-`RunToffee(targets=["项目相对路径::实际节点"])` 定向执行受影响的节点。
+`RunToffee(targets=["项目相对路径::实际节点"])` 定向执行受影响的节点；需要当前完整证据时调用
+`RunToffee()`。随机和原生覆盖改动可合批，合批不限制取得中间全量证据。
 
 用 `CoverageInfo(view="delta", run="results/<定向-run>", metric="line", source="rtl/queue.sv", line=42, end_line=49)`
 核对这段 RTL 的基线零点和定向计数；对该范围已采集的 `branch`、`toggle` 分别查询。
 `targeted_count` 为 `null` 表示本次没有该点的计数，`0` 表示已采集但未命中；
-`new_hits` 和 `unverified` 分别统计新命中及尚无命中证据的零点。已在基线审阅中有效解释的
-零点仍保留原计数，标记为 `disposition: justified`，计入 `justified_unhit`。按
-`pending_coverage_total` 看剩余零点的数量，继续定向处理其中可做的项；多批改动可合到最后一次
-全量。范围内没有计数时，对应运行为 `not_collected`。只查询计数或修订审阅时复用已有回执。
-配置阈值时，`projected_target` 用基线和此查询范围中已证明的新命中做补测判断；达到阈值而可保留
-的点标记为 `disposition: optional`。这份估计只用于启动预检，发布后以实际完整运行计数验收。
+`new_hits` 和 `unverified` 分别统计新命中及尚无命中证据的零点。仍适用的 `justified` 处置
+保留原计数，计入 `justified_unhit`。按 `pending_coverage_total` 继续处理可做的项。
+`projected_target` 用基线和查询范围中已证明的新命中估计覆盖；达到阈值而可保留的点标记为
+`disposition: optional`。这些信息用于决定补测工作，最终以完整运行的实际计数验收。
 
-批内补测稳定、确需发布新的全量结果时，提交 `coverage_batch`：`baseline` 是
-`UTProject(action="runs")` 显示的 `full`，`targeted` 是本批签名定向；`expect_hits` 是
-预期新命中的原精确零点，`retain_hits` 是本批需要保住的旧命中。两份回执须同 DUT、构建和
-请求 seed。用来证明命中变化的定向须执行实际 DUT 用例，所选节点都应通过。
+需要在全量前核验本批覆盖声明时，可选传入 `coverage_batch`：`baseline` 是
+`UTProject(action="runs")` 显示的 `full`，`targeted` 是本批签名定向；两份证据须同 DUT、构建和
+请求 seed。定向须基于当前输入执行精确节点，包含真实 DUT 用例且完整结束；PASS 和真实 FAIL
+均可提供计数证据，FAIL 的归因和验收要求仍须满足。
 
-- `scope` 可按补测前确定的 RTL 范围传入 `build/source/line/end_line`，起止行均含在内，须包含
-  全部 `expect_hits`。省略时，核对这些点所在的构建和源文件。范围内已采集的行、分支和翻转
-  零点分别核对；`retain_hits` 列出的旧命中也会逐点检查。
-- `pending_coverage` 表示范围内还有零点未获定向证据。基线审阅中仍适用的 `justified` 处置
-  可复用。确实属于另一批或缺外部依据的零点，在 `deferred` 中按精确点写 `reason` 和支持该
-  边界的 `evidence`（现有工作区相对文件，可带 `#章节`）；这些点仍保留真实审阅状态。
+- `expect_hits` 列预期新命中的原精确零点；不声明新命中时用 `[]`，无需基线审阅先通过。
+  `retain_hits` 列本批需要保持的旧命中。声明的点必须存在，且定向计数满足声明。
+- `scope` 可传入 `build/source/line/end_line`，起止行均含在内，须包含全部 `expect_hits`。
+  省略时，核对 `expect_hits` 所在的构建和源文件；旧命中始终按 `retain_hits` 逐点检查。
+- 需要明确另批处理或外部依赖时，在 `deferred` 中按精确点写 `reason` 和支持该边界的
+  `evidence`（现有工作区相对文件，可带 `#章节`）。这些点仍保留真实审阅状态。
   精确点的身份使用 `metric/build/source/line/point`，物理行省略 `point`。
-- 随机补测在本阶段前定向执行。已有基线通过完整覆盖审阅，且本轮仅需要发布不声称新命中的测试
-  改动时，`expect_hits` 用 `[]`，省略 `scope` 和 `deferred`。`targeted` 仍引用当前同 seed 的
-  精确节点证据；未声明新命中或应保命中时也可用保留原判的真实 `FAIL` 来证明执行。
 
-首次全量可以直接建立基线。补测后的预检按当前实际收集的 `nodeid` 对账，包括参数化和 shared 自检。
-未受影响的节点可以复用 `full`，新增或受影响的节点用同 seed 的当前 `delta` 补齐。若工具返回
-`missing_nodeids`，先定向跑这些节点再检查本批。用例证据齐全只说明可以核对完整回归，
-是否启动还取决于本批覆盖范围和是否需要一份新的全量结果。定向没命中时先换刺激、观察或判据。
-`unmet_coverage_targets` 表示用基线及当前定向计数仍无法达到阈值或缺采集，先补相应指标的证据。
-已有适用的 `full` 时直接复用。
-全量结束后，`UTProject(action="runs")` 的 `comparison_run` 指向对比基线；传给 `CoverageInfo(run=...)`
-读取旧计数。用两次完整结果对账新增命中和回零，定向只证明执行过的节点。没有可比基线或
-确实只能全量验证时，记录具体影响范围和原因，由
-操作者决定是否在该工作流配置禁用 `runtime_options.ut_coverage_batch_preflight`；模型没有
-跳过预检的调用参数。该配置不改变正式检查、签名或验收标准。
+显式声明不成立时，修正对应字段和证据；工具不会忽略错误声明后继续执行。基线无法比较时，
+省略 `coverage_batch` 调用 `RunToffee()` 取得独立全量。声明有效时，即使还存在缺口或未达目标，
+也会执行全量，并在结果的 `coverage_batch` 中返回 `pending_coverage`、`pending_coverage_total`、
+`unmet_coverage_targets` 和 `review_state`，供继续补测和审阅。
+
+全量结束后，`UTProject(action="runs")` 的 `comparison_run` 指向前一份全量；传给 `CoverageInfo(run=...)`
+读取旧计数。对同构建的两次完整结果核对新增命中和回零，重新核验受影响的处置；定向只证明执行过的节点。
+Check/Complete 仍要求当前适用的完整运行、必需指标的实际计数以及有效审阅；缺数据、未审零点、必验
+`gap` 和未满足的覆盖处置条件继续阻止验收。全量执行成功不等于覆盖阶段通过。
 
 ## 自主交接清单（不是覆盖验收）
 

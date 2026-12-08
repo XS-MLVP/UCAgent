@@ -276,11 +276,11 @@ def current_issues(workspace, dut, project, checked, requirements, *, nodeids=No
     return scan_current_issues(workspace, dut, project, checked, requirements, nodeids=nodeids)[0]
 
 
-def delivery_data(workspace, dut, project, *, line_coverage_required=None, thresholds=None):
+def delivery_data(workspace, dut, project, *, line_coverage_required=None, thresholds=None, seed=None):
     """Compute verdict, unproved scope and classified failures without changing raw results."""
     root, requirements = contracts(workspace, dut, project)
     scenarios = verification_plan(root, dut, requirements)
-    checked = current_run(workspace, project, dut, full=True)
+    checked = current_run(workspace, project, dut, full=True, seed=seed)
     if checked["record"]["dut"] != dut:
         raise ValueError("The current run belongs to another DUT; call RunToffee for this DUT")
     cases = checked["cases"]["cases"]
@@ -417,9 +417,9 @@ def functional_coverage_blocker(data, project, phase):
                            "Verify affected cases, publish a new full with RunToffee(), then call Check again."}
 
 
-def summarize(workspace, dut, project, *, line_coverage_required=None, thresholds=None):
+def summarize(workspace, dut, project, *, line_coverage_required=None, thresholds=None, seed=None):
     """Publish the full machine projection and update only the owned block in the human report."""
-    data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required, thresholds=thresholds)
+    data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required, thresholds=thresholds, seed=seed)
     path = local_path(workspace, (Path(project) / "docs/README.md").as_posix())
     machine = local_path(workspace, (Path(project) / SUMMARY_JSON).as_posix())
     start, end = SUMMARY_START, SUMMARY_END
@@ -452,12 +452,12 @@ def summarize(workspace, dut, project, *, line_coverage_required=None, threshold
 
 
 def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_coverage_required=None,
-                  build_options=None, thresholds=None, random_required=False):
+                  build_options=None, thresholds=None, random_required=False, seed=None):
     """Run deterministic phase checks, returning bounded repair instructions."""
     from .stage_audit import RESTORED_PHASES, audit_restored_phase
     if phase in RESTORED_PHASES:
         return audit_restored_phase(workspace, dut, project, phase, line_coverage_required=line_coverage_required,
-                                     build_options=build_options, thresholds=thresholds, random_required=random_required)
+                                     build_options=build_options, thresholds=thresholds, random_required=random_required, seed=seed)
     try:
         if phase not in {"inputs", "design", "plan", "environment", "tests", "triage", "final"}:
             raise ValueError("Unknown UT audit phase")
@@ -505,7 +505,7 @@ def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_c
                                              "implement real stimulus, comparison and completion obligations instead of relabeling its failure")
             if phase in {"triage", "final"}:
                 data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required,
-                                     thresholds=thresholds)
+                                     thresholds=thresholds, seed=seed)
                 if data["issue_problems"]:
                     raise ValueError("Repair current failing-node case reports before triage/final: "
                                      + " | ".join(data["issue_problems"][:8]))
@@ -516,7 +516,7 @@ def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_c
                     if random_required:
                         checked_phases.append("random")
                     for stage_phase in checked_phases:
-                        check = audit_restored_phase(workspace, dut, project, stage_phase)
+                        check = audit_restored_phase(workspace, dut, project, stage_phase, seed=seed)
                         if not check["ok"]:
                             raise ValueError(f"{stage_phase} is not complete: {check['error']}")
                     if build_options is not None:

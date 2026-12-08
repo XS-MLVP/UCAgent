@@ -136,7 +136,6 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
 @pytest.mark.parametrize("key,value", [("ut_workers", False), ("ut_timeout", 0), ("ut_timeout", 3601), ("ut_documents", "spec.md"),
                                       ("ut_rtl_dirs", [1]), ("ut_document_mode", "guess"), ("ut_dut_package", 1),
                                       ("ut_run_seed", 0), ("ut_run_seed", 2147483648), ("ut_run_seed", True),
-                                      ("ut_coverage_batch_preflight", "false"), ("ut_coverage_batch_preflight", None),
                                       ("ut_native_coverage_thresholds", {"line": True}),
                                       ("ut_native_coverage_thresholds", {"line": 101}),
                                       ("ut_native_coverage_thresholds", {"toggle": "98"}),
@@ -153,22 +152,20 @@ def test_invalid_runtime_options_fail_before_agent_construction(tmp_path, monkey
                                     cfg_override=[{f"runtime_options.{key}": value}])
 
 
-@pytest.mark.parametrize("seed, preflight, native, thresholds", [
-    (None, True, True, None), (1, False, False, "default"),
-    (2147483647, True, True, {"line": 95.5, "branch": 90, "toggle": 0}),
+@pytest.mark.parametrize("seed, native, thresholds", [
+    (None, True, None), (1, False, "default"),
+    (2147483647, True, {"line": 95.5, "branch": 90, "toggle": 0}),
 ])
-def test_valid_run_options_are_preserved(tmp_path, monkeypatch, seed, preflight, native, thresholds):
+def test_valid_run_options_are_preserved(tmp_path, monkeypatch, seed, native, thresholds):
     """Resolve seed bounds and optional native coverage targets through the normal workflow loader."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     loaded = LoadedPlugin(get_plugin(), "toffee-ut", "test")
     result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], plugin_workflow="toffee-ut:ut",
                                         cfg_override=[{"runtime_options.ut_run_seed": seed,
-                                                       "runtime_options.ut_coverage_batch_preflight": preflight,
                                                        "runtime_options.ut_line_coverage": native,
                                                        "runtime_options.ut_native_coverage_thresholds": thresholds}])
     assert result.cfg.runtime_options.ut_run_seed == seed
-    assert result.cfg.runtime_options.ut_coverage_batch_preflight is preflight
     expected = (thresholds or {}) if native else {}
     assert configured_thresholds(result.cfg) == expected
 
@@ -219,9 +216,10 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
         assert "划定涉及的构建和 RTL 行范围" in coverage_tasks
         assert "补用例默认用 RunToffee(targets=[精确节点])" in coverage_tasks
         assert 'CoverageInfo(view="delta", run=...)' in coverage_tasks
-        assert "继续处理必验缺口及尚未达到的目标" in coverage_tasks
-        assert "最终输入对相关精确节点取得同一份签名定向" in coverage_tasks
-        assert "将随机和原生覆盖改动合并跑一次 full" in coverage_tasks
+        assert "继续处理必验缺口及未达目标" in coverage_tasks
+        assert "无需覆盖或审阅先通过" in coverage_tasks
+        assert "可选提交 coverage_batch" in coverage_tasks
+        assert "不阻止全量" in coverage_tasks
         assert "只复核变动和受影响的审阅条目" in coverage_tasks
         assert "{OUT}" not in coverage_tasks and "{DUT}" not in coverage_tasks
         full_tasks = "\n".join(stages["comprehensive_verification_and_bug_analysis"].task())

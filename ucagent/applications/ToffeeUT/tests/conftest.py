@@ -8,10 +8,10 @@ import sys
 import pytest
 import yaml
 
-from toffee_ut.checkers import ToffeeUTBatchChecker
 from toffee_ut.project import inspect_inputs, scaffold
 from toffee_ut.paths import digest, write_json
 from toffee_ut.sources import capture_source_documents, record_source_documents
+from toffee_ut.runner import runtime_info
 
 
 def write_contract(path, data):
@@ -67,8 +67,11 @@ def checked_evidence(project, monkeypatch):
         "kind": "static_review", "dut": "Block",
         "sources": [{"path": "inputs/Block.sv",
                      "review": "One-line inventory fixture has no actual simulator logic"}], "candidates": []})
-    passed, feedback = ToffeeUTBatchChecker("static", dut="Block").set_workspace(str(project)).do_check()
-    assert passed, feedback
+    from toffee_ut.layout import project_layout
+    from toffee_ut.source_review import source_review
+
+    review = source_review(project, project_layout(project, "Block", "ut_project"), "Block", "static", record=True)
+    assert set(review["completed"]) == set(review["paths"]), review
     source = root / "dut/Block/__init__.py"
     source.parent.mkdir(parents=True)
     source.write_text('"""Audit input fixture, not a native simulator."""\n')
@@ -84,7 +87,7 @@ def checked_evidence(project, monkeypatch):
     native.parent.mkdir(parents=True, exist_ok=True)
     native.write_bytes(b"# SystemC::Coverage-3\nC '\x01f\x02inputs/Block.sv\x01l\x021\x01page\x02v_line' 1\n")
     data = {"record": {"dut": "Block", "run": "results/unit-audit-only", "full_selection": True,
-                        "seed": 17, "signature": "unit-audit-input-not-a-real-receipt", "line_coverage_required": False,
+                        "seed": 17, "runtime": runtime_info(), "signature": "unit-audit-input-not-a-real-receipt", "line_coverage_required": False,
                         "files": {}},
             "cases": {"cases": {node: {"phases": phases, "scenarios": ["S1"], "selftest": False,
                                        "native_duts": [{"class": "DUTBlock", "source": str(source)}], "status": "PASS"}}},
@@ -92,8 +95,8 @@ def checked_evidence(project, monkeypatch):
                                          "build": {"name": "DUTBlock", "build_id": "unit-only", "files": {str(source): "unit-only"}}},
                                          {"kind": "functional", "path": str(coverage), "sha256": digest(coverage)}]}}
     monkeypatch.setattr("toffee_ut.audit.current_run", lambda *args, **kwargs: data)
-    monkeypatch.setattr("toffee_ut.stage_audit.current_case_runs", lambda *_: [(data, data["cases"]["cases"])])
-    monkeypatch.setattr("toffee_ut.checkers.current_case_runs", lambda *_: [(data, data["cases"]["cases"])])
+    monkeypatch.setattr("toffee_ut.stage_audit.current_case_runs", lambda *_, **kwargs: [(data, data["cases"]["cases"])])
+    monkeypatch.setattr("toffee_ut.checkers.current_case_runs", lambda *_, **kwargs: [(data, data["cases"]["cases"])])
     return data
 
 

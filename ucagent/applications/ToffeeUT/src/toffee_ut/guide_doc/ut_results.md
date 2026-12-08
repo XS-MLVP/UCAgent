@@ -6,11 +6,12 @@
 `RunToffee()` 执行当前 DUT 的声明测试及 shared 自检。传精确 `targets`、`keyword` 或
 `markers` 做定向测试，结果进入相应用例的 `delta`。用 `UTProject(action="runs")` 查看已发布的
 `full`、最新尝试和最近的定向结果。交付报告使用 `full`。改动稳定后或进入全量阶段需要新证据时，
-运行一次完整选择。覆盖补测后的全量按 `guide_doc/ut_coverage.md` 做预检。全量发布后，工具
+调用 `RunToffee()` 取得完整证据；适用的已有全量会返回 `reused: true`。覆盖补测可按
+`guide_doc/ut_coverage.md` 的“原生覆盖补测与全量执行”可选提交批次声明，缺口和审阅不阻止执行。全量发布后，工具
 收起开跑前已有的同种子定向项，并删除已被替代且没有引用的旧运行目录。覆盖对比
 保留最近一次基线，CASE 和审阅引用的运行继续可读。中断记在最近尝试中，先前仍适用的结果可复用。
 
-每次结果保存在新的 `results/<run-id>/`：cases.json 保留精确 nodeid 和 setup/call/
+每次实际执行的结果保存在新的 `results/<run-id>/`：cases.json 保留精确 nodeid 和 setup/call/
 teardown，manifest.json 列真实覆盖产物。总日志、JUnit 和覆盖网页供排查，验收使用
 实际用例结果、覆盖数据和引用的波形。完整跑完且有 FAIL 的全量仍会发布，报告保留失败。
 `RunToffee` 返回实际生成的 `coverage_reports.html` 和 `coverage_reports.functional` 路径（如有）。
