@@ -18,15 +18,9 @@ from test_multi_launch import process_fixture
 def managed(process_fixture):
     """Use a real declared plugin and preparation with no model or simulator requests."""
     workspace, plugin, config = process_fixture
-    cfg = Config({"launch": {"file_browser_roots": [], "default_args": {"launch_mode": ["process"]}},
-                  "master_api": {"max_task_count": 4}, "cmd_api": {"port": 8765}, "global_agent": {"workspace_roots": []}}).freeze()
+    cfg = Config({'launch': {'file_browser_roots': [], 'default_args': {'launch_mode': ['process']}}, 'master_api': {'max_task_count': 4}, 'cmd_api': {'port': 8765}, 'multi': {'global': {'policy': {'workspace_roots': []}}}}).freeze()
     server = MasterApiServer(workspace=str(workspace), cfg=cfg, password="operator-test", access_key="report-test")
-    request = {"workflow": "multi-evidence:verify", "plugin": [str(plugin)], "config": str(config),
-               "source_workspace": str(workspace), "dut_name": "DUT", "instruction": "Verify evidence",
-               "role": "super", "profile": {"backend": "fixture_multi", "max_attempts": 3},
-               "owner_session_id": "default", "request_id": "request-000001", "submission_key": "submit-1",
-               "execution_policy": {"max_parallel_supers": 1, "max_runs_per_request": 3, "resources": {"sim": 1}},
-               "resources": ["sim"], "use_zip_workspace": False}
+    request = {'workflow': 'multi-evidence:verify', 'plugin': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace), 'dut_name': 'DUT', 'instruction': 'Verify evidence', 'role': 'super', 'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi'}}}, 'max_attempts': 3}, 'owner_session_id': 'default', 'request_id': 'request-000001', 'submission_key': 'submit-1', 'execution_policy': {'max_parallel_supers': 1, 'max_runs_per_request': 3, 'resources': {'sim': 1}}, 'resources': ['sim'], 'use_zip_workspace': False}
     yield server, request
     server.stop()
 
@@ -454,7 +448,8 @@ def test_catalog_config_sources_survive_master_queue_and_command(managed):
     request["env"] = {CONFIG_APPLICATION_SOURCES_ENV: json.dumps(sources)}
     task = prepare(server, request)
     persisted = json.loads(Path(server._tasks_path).read_text())["tasks"][task["task_id"]]
-    assert persisted["cli_args_structured"]["env"] == request["env"]
+    assert "cli_args_structured" not in persisted
+    assert server.store.restore_launch(persisted)["cli_args_structured"]["env"] == request["env"]
     req = server._managed_launch_request(copy.deepcopy(task["cli_args_structured"]))
     _, env = server._build_ucagent_command(req, {"workspace_dir": task["workspace_dir"], "dut_name": "DUT"},
                                           {"host": "127.0.0.1", "port": 8765, "password": "test-cmd"})
@@ -471,7 +466,7 @@ def test_relaunch_fingerprint_matches_global_catalog_references(managed):
     fragment = provider.plugin.root / "values.yaml"
     fragment.write_text('label: "{DUT} original"\n')
     with Path(request["config"]).open("a") as stream:
-        stream.write('\nextra_business_value: "$(ref: multi-evidence:values.yaml::label)"\n')
+        stream.write('\nruntime_options:\n  extra_business_value: "$(ref: multi-evidence:values.yaml::label)"\n')
     request["env"] = {CONFIG_APPLICATION_SOURCES_ENV: json.dumps({"multi-evidence": request["plugin"][0]})}
     from ucagent.runtime.workspace_preparation import resolve_task_workflow
     workflow = resolve_task_workflow(request)
@@ -651,7 +646,7 @@ def test_super_process_capture_keeps_only_bounded_failure_diagnostics(managed, t
     workspace = server._create_workspace()
     task = server._create_task_record({
         "task_id": workspace["task_id"], "workspace_id": workspace["workspace_id"],
-        "workspace_dir": str(tmp_path), "cli_args_structured": {"role": "super"},
+        "workspace_dir": str(tmp_path), "cli_args_structured": {"role": "super", "launch_config": {"layers": [], "overrides": []}},
         "resolved_command": [sys.executable, "-c",
             f"import sys; print('x' * 100000); print('failure detail', file=sys.stderr); sys.exit({exit_code})"],
     })
@@ -720,3 +715,21 @@ def test_preparation_log_survives_waiting_to_starting_record_replacement(managed
     monkeypatch.setattr(server, "_launch_validated_task", launch)
     server._dispatch_waiting_tasks()
     assert server._get_task(task["task_id"])["preparation_log_path"] == path
+
+
+def test_managed_automatic_services_bind_in_child(managed, monkeypatch):
+    """Managed auto ports remain unassigned until the child reports its actual listeners."""
+    server, request = managed
+    monkeypatch.setattr(server, "_start_task_process", lambda task, env: SimpleNamespace(pid=99999999, poll=lambda: None))
+    monkeypatch.setattr(server, "_build_ucagent_command", lambda *args: (["ucagent"], {}))
+    ws = server._create_workspace()
+    req = {**request, "task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
+           "client_id": "auto-ports", "launch_mode": "process", "web_console": True, "web_terminal": ""}
+    prepared = {"workspace_dir": ws["workspace_dir"], "dut_name": "DUT", "main_verilog_path": ""}
+    task = server._launch_validated_task(req, ws, prepared, {}, "ready")
+    for name in ("cmd_api", "terminal_api", "web_console"):
+        assert task[name]["port"] == 0 and not task[name]["base_url_internal"]
+    args = task["cli_args_structured"]
+    assert args["export_cmd_api"].split()[0].endswith(":0")
+    assert args["web_console"].split()[0].endswith(":-1")
+    assert args["web_terminal"].split()[0].endswith(":0")

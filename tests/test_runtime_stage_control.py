@@ -114,19 +114,10 @@ def build_runtime(workspace, *, saved=None, batch=False, autonomous=False):
     """Assemble real stages, Checker and persistence in a temporary workspace."""
     workspace.mkdir(exist_ok=True)
     (workspace / "out").mkdir(exist_ok=True)
-    cfg = Config({
-        "mission": {"name": "Stage control tests"}, "skill": {"use_skill": False},
-        "hist_ignore_pattern": [], "cmd_timeout": 2,
-        "loop_settings": {"autonomous_stage_work": autonomous},
-        "multi_agent": {"limits": {"checker_repeat_failures": 3}},
-        "vmanager": {"llm_suggestion": {"check_fail_refinement": {"enable": False},
-                                        "check_pass_refinement": {"enable": False}}},
-        "stage": [{"name": f"stage-{i}", "desc": "Evidence review", "task": ["Verify evidence"],
-                   "need_human_check": i == 0,
-                   "checker": [{"name": "Evidence", "clss": "Gate", "args": {"batch": batch and i == 0},
-                                "extra_args": {}}]} for i in range(3)],
-    })
+    cfg = Config({'mission': {'name': 'Stage control tests'}, 'skill': {'use_skill': False}, 'hist_ignore_pattern': [], 'common': {'agent': {'cmd_timeout': 2}}, 'single': {'direct': {'autonomous_stage_work': autonomous}} , 'vmanager': {'checker_repeat_failures': 3, 'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': f'stage-{i}', 'desc': 'Evidence review', 'task': ['Verify evidence'], 'need_human_check': i == 0, 'checker': [{'name': 'Evidence', 'clss': 'Gate', 'args': {'batch': batch and i == 0}, 'extra_args': {}}]} for i in range(3)]})
     cfg._temp_cfg = {"OUT": "out"}
+    from ucagent.core.agent.settings import resolve_agent_config
+    cfg = resolve_agent_config(cfg, "single").un_freeze()
     agent = Agent(workspace, cfg)
     manager = StageManager(str(workspace), cfg, agent, None, saved or {},
                            force_stage_index=(saved or {}).get("stage_index", 0),

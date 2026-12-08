@@ -28,43 +28,44 @@ Global 会准备任务工作区并启动 Super。可以在侧栏选择任务查�
 如果要让项目只接收 ToffeeUT 任务，可用下面的 YAML 限制工作流目录。也可叠加到已有配置文件中。
 
 ```yaml
-global_agent:
-  plugin_selectors: []
-  allowed_workflows: [toffee-ut:ut]
-  target_configs: {}
-  max_parallel_supers: 2
-  max_runs_per_request: 12
-  workspace_roots: []
-  resources:
-    simulator: 1
-  launch_profiles:
-    standard:
-      backend: null
-      max_subagents: 2
-      max_attempts: 2
-      preparation_timeout: 900
-      no_embed_tools: false
-      resources:
-        - simulator
+multi:
+  global:
+    policy:
+      plugin_selectors: []
+      allowed_workflows: [toffee-ut:ut]
+      target_configs: {}
+      max_parallel_supers: 2
+      max_runs_per_request: 12
+      workspace_roots: []
+      resources: {simulator: 1}
+    launch_profiles:
+      standard:
+        super:
+          agent: {}
+          delegation: {max_subagents: 2}
+          launch: {no_embed_tools: null}
+        max_attempts: 2
+        preparation_timeout: 900
+        resources: [simulator]
 ```
 
 - 启动时发现安装的插件、仓库内插件及 `plugin.search_paths` 中的插件；`--plugin` / `plugin_selectors` 可显式指定来源并消除同名冲突。目录发现会导入插件声明，不激活业务工具或阶段；只配置可信插件路径。单个插件加载失败不会阻止其他插件使用。
 - `allowed_workflows` 留空表示全部发现的工作流；非空则显式限制为指定的 `plugin:workflow`。目录列出用途、输入、输出、准备参数及不可用原因。UCAgent wheel 内置 UnitTest 和 ToffeeUT，Formal 等插件须已安装或位于配置的搜索路径。新增插件后重启 Global 重新发现。
-- Profile 的 `backend: null` 继承 Global 的后端。Sub 角色可以指定后端，省略时继承 Super。
+- Profile 用 `super.agent` 覆盖执行设置、`super.delegation` 覆盖调度设置、`super.launch` 覆盖启动行为；省略的字段继承。详见[参数归属、继承和覆盖](11_multi_agent.md#参数归属继承和覆盖)。
 - `launch_profiles` 是操作者定义的启动参数。Global 选择名称，不提供任意 shell、argv 或配置覆盖。目录查询不会返回 profile 的秘密配置值。
 - 子级配置文件优先级为 `target_configs[workflow]`、profile 的 `config`、Global 启动配置。CLI 的任务配置覆盖、输出目录和显式 Skill 开关传给子级；启动模式与进程身份由框架固定。
-- `no_embed_tools: false` 根据 backend 能力选择工具路径；`true` 强制使用外部工具。需要 MCP 时监听本机动态分配端口。
-- `max_parallel_supers` 限制同时准备或执行的 Super；profile 的 `max_subagents` 限制该 Super 的 Sub 数量。
+- `super.launch.no_embed_tools: null` 根据 backend 能力选择工具路径；`true` 强制使用外部工具。需要 MCP 时监听本机动态分配端口。
+- `max_parallel_supers` 限制同时准备或执行的 Super；profile 的 `super.delegation.max_subagents` 限制该 Super 的 Sub 数量。
 - profile 的 `resources` 消耗同名容量。例如 simulator 容量为 1 时，相关 Super 串行执行。
 - `max_runs_per_request` 限制一个用户请求及其结果触发的后续启动，重试也消耗预算。`max_attempts` 限制失败序列中初次执行与重试的总次数；主动取消不作为失败计数，重连不消耗启动预算，原地续跑不会清零失败消耗。
 - 项目目录默认为启动时当前目录，可用位置参数或 `MULTI_WORKSPACE` 指定；它是 DUT 搜索范围，不是某个任务工作区。额外目录通过 `workspace_roots` 显式配置，相对路径按项目目录解析。
-- Global 默认恢复同一项目的 `default` 持久会话：`<project>/.ucagent/master_db/global_sessions/default/global/`。任务与结果属于 Master，不受某次 Global 对话隔离。新任务默认使用 `task-000001` 等持久递增编号，新工作区位于当前 Global 输出根的 `<global_agent.root>/task-000001/workspace/`；未配置 root 时沿用 `.ucagent/master_db/global_sessions`。
+- Global 默认恢复同一项目的 `default` 持久会话：`<project>/.ucagent/master_db/global_sessions/default/global/`。任务与结果属于 Master，不受某次 Global 对话隔离。新任务默认使用 `task-000001` 等持久递增编号，新工作区位于当前 Global 输出根的 `<multi.global.policy.root>/task-000001/workspace/`；未配置 root 时沿用 `.ucagent/master_db/global_sessions`。
 
 ### 默认会话、续跑与自动退出
 
 关闭后重开会恢复任务关联、请求处理状态、最近用户消息和助手消息。中断的模型调用标为 `interrupted`，不会自动重放其工具调用；底层模型客户端的完整私有内存不保证恢复。同一管理根只允许一个 Master 写入数据库，同一 `default` 只允许一个 Global 控制器。
 
-`global_agent.root` 同时指定会话与新任务的输出根。例如 `--override global_agent.root=output` 形成：
+`multi.global.policy.root` 同时指定会话与新任务的输出根。例如 `--override multi.global.policy.root=output` 形成：
 
 ```text
 <project>/output/
@@ -75,9 +76,9 @@ global_agent:
   task-000002/workspace/
 ```
 
-输出根必须位于项目管理根内。任务仍由项目的同一个 Master 管理；普通 Web 新建仍默认放在管理根。编号由同一个 Master 递增分配，不因换输出目录而重置。已有任务按数据库记录的原路径续跑，不自动搬迁。输出树不参与 DUT 自动发现、原始源码指纹或新工作区复制；显式选择已有业务工作区续跑仍走原校验。`--output` 继续表示子工作流的产物目录，与 `global_agent.root` 不同。
+输出根必须位于项目管理根内。任务仍由项目的同一个 Master 管理；普通 Web 新建仍默认放在管理根。编号由同一个 Master 递增分配，不因换输出目录而重置。已有任务按数据库记录的原路径续跑，不自动搬迁。输出树不参与 DUT 自动发现、原始源码指纹或新工作区复制；显式选择已有业务工作区续跑仍走原校验。`--output` 继续表示子工作流的产物目录，与 `multi.global.policy.root` 不同。
 
-Master 分配本地子服务端口时，同时排除系统占用端口和已分配给启动中任务的端口，避免多个 Super 尚未开始监听时拿到同一端口。自动端口在 relaunch 时重新分配；显式端口发生管理内冲突会报告错误。 这是同一 Master 内的端口预约；未采用已绑定 socket 向子进程移交的机制，外部程序在探测后抢占端口的窗口仍存在。
+本地 Super 的自动服务端口由操作系统在监听时分配，Super 向 Master 报告实际端口。重启进程时会重新分配自动端口。显式指定的端口仍按指定值绑定，端口冲突会报告错误。
 
 针对已有任务，“继续”“重启”“恢复”“再试一次”统一使用 `ContinueSuper(task_id, message="")`。UCAgent 保留原任务和已保存进度，恢复暂停的执行，需要时自动拉起进程；已经运行的任务保持运行。用户回复或新增要求放在 `message`，无需选择进程或问题编号。
 
@@ -90,6 +91,8 @@ Master 分配本地子服务端口时，同时排除系统占用端口和已分�
 仅打开 Global 不会恢复暂停任务。明确续跑时使用本次用户指令；通用启动文本不会充当待回复问题的答案，审核和预算决定仍走人工控制。
 
 `--exit-on-completion` 等待已接收请求和结果通知处理结束、所有 Super 进入终态、Global 没有活动模型操作后才退出，并根据请求处理与任务结果设置退出码。Sub 提交或某个 Super 结束不会直接结束 Global。未启用时，完成后继续等待用户消息；挂起且仍存活的任务需要先按恢复规则处理。
+
+已入队的启动声明保存在 Master 的私有启动材料中；配置通过匿名文件描述符传给子进程，不进入 argv 或普通任务 JSON。`private_launch` 目录权限为 0700，材料文件为 0600，任务与历史记录仅保存引用；备份及恢复需包含这些材料，缺失时明确失败。历史任务仍引用的材料会保留，其余材料随持久化清理。`ContinueSuper` 创建新进程时使用当前 Global 的执行声明和显式覆盖，任务身份与业务恢复校验保持一致；这不会修改已运行的 Super。
 
 ## DUT 选择与工作区准备
 
@@ -148,7 +151,7 @@ Super 页面可直接输入 `status`、`task_status` 等已注册 Console 命令
 
 ## 从另一终端查看
 
-会话目录由 ListAgents 提供，默认是项目 `.ucagent/master_db/global_sessions/default/`，自定义时为 `<global_agent.root>/default/`。
+会话目录由 ListAgents 提供，默认是项目 `.ucagent/master_db/global_sessions/default/`，自定义时为 `<multi.global.policy.root>/default/`。
 
 ```bash
 ucagent attach /absolute/path/to/session_dir --agent task-000001
@@ -193,8 +196,8 @@ ReadAgentArtifact 默认返回最多 64 KiB，单次上限 1 MiB。验收时将�
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` | 新任务准备日志 |
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/` | 每次执行的回执、历史状态与已登记日志位置 |
 | 该次历史的 `accepted/` | 已验收回执与产物快照 |
-| `<global_agent.root>/<task_id>/workspace/.ucagent/ucagent_info.json` | 任务统一进度：阶段与批次状态、Super 预算、待处理事项和指导（默认文件名） |
-| `<global_agent.root>/<task_id>/workspace/` | 原地续跑的业务工作区 |
+| `<multi.global.policy.root>/<task_id>/workspace/.ucagent/ucagent_info.json` | 任务统一进度：阶段与批次状态、Super 预算、待处理事项和指导（默认文件名） |
+| `<multi.global.policy.root>/<task_id>/workspace/` | 原地续跑的业务工作区 |
 
 全局业务身份不再包含 `attempt`。Super 内部 Worker 的 attempt 是执行预算计数，仍然保留；实际 Sub ID 由框架统一生成 `stage-NNN-<阶段名>-sub-NNN`，规则及计划内依赖引用见 [Multi-Agent 委派契约](11_multi_agent.md)。事件复用 `id/time/generation/cursor/gap`；关闭并重新连接视图不会改变业务身份。
 

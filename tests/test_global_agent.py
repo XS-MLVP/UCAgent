@@ -245,10 +245,10 @@ def test_receipt_fences_identity_and_recomputes_evidence(tmp_path, mutation):
 def test_model_configuration_change_does_not_discard_business_progress(runtime):
     """Changing providers must not allocate a fresh workspace for compatible work."""
     config = runtime.workspace / "model.yaml"
-    config.write_text("backend: {key_name: first}\n")
+    config.write_text('common:\n  agent:\n    backend:\n      key_name: first\n')
     runtime.config_file = str(config)
     first = start(runtime)
-    config.write_text("backend: {key_name: second}\n")
+    config.write_text('common:\n  agent:\n    backend:\n      key_name: second\n')
     second = start(runtime, request_id="new-provider")
     assert second["task_id"] == first["task_id"]
 
@@ -508,3 +508,35 @@ def test_preparation_failure_notification_includes_phase_and_log_location(runtim
     assert payload["preparation_failure"]["exit_code"] == 7
     assert payload["preparation_failure"]["log_path"] == "/execution/preparation.log"
     assert payload["preparation_progress"] == "Validating simulator interface"
+
+
+def test_checker_circuit_change_does_not_discard_business_progress(runtime):
+    """Changing the relocated runtime circuit retains the same task and workspace."""
+    config = runtime.workspace / "circuit.yaml"
+    config.write_text("vmanager: {checker_repeat_failures: 2}\n")
+    runtime.config_file = str(config)
+    first = start(runtime)
+    config.write_text("vmanager: {checker_repeat_failures: 10}\n")
+    second = start(runtime, request_id="new-circuit-limit")
+    assert second["task_id"] == first["task_id"]
+
+
+def test_continuation_uses_current_execution_declarations(runtime):
+    """Relaunch sends current scoped settings while preserving task/workspace identity."""
+    from ucagent.core.agent.settings import resolve_agent_config
+    from ucagent.util.config import Config
+    runtime.service.agent.cfg = resolve_agent_config(Config({"multi": {"global": {"agent": {"cmd_timeout": 17}}}}), "global")
+    first = start(runtime)
+    original = runtime.client.calls[-1][2]["execution_config"]
+    runtime.client.rows[first["task_id"]].update(process_status="stopped", task_outcome="failed")
+    runtime.service.agent.cfg = resolve_agent_config(Config({"multi": {"global": {"agent": {"cmd_timeout": 31}},
+        "sub": {"agent": {"cmd_timeout": 7}}}}), "global")
+    continued = start(runtime, request_id="new-execution-settings")
+    assert "config" in runtime.client.calls[-1][2]
+    current = runtime.client.calls[-1][2]["execution_config"]
+    assert current != original
+    assert current["layers"][0]["values"]["multi"]["global"]["agent"]["cmd_timeout"] == 31
+    assert current["layers"][0]["values"]["multi"]["sub"]["agent"]["cmd_timeout"] == 7
+    assert continued["task_id"] == first["task_id"]
+    assert continued["workspace_id"] == first["workspace_id"]
+    assert continued["client_id"] != first["client_id"]

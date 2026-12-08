@@ -37,7 +37,7 @@ def get_chat_model_openai(
         ImportError: If langchain_openai is not installed.
     """
     from langchain_openai import ChatOpenAI
-    kw = cfg.openai.as_dict()
+    kw = cfg.agent.openai.as_dict()
     kw.pop("api_mode", None)
     probe_timeout = kw.pop("responses_probe_timeout", 10)
     model_name = kw.pop("model_name")
@@ -136,12 +136,12 @@ def get_chat_model_openai(
 
 def negotiate_openai_api_mode(cfg: Config, *, invoke=None) -> str:
     """Select the OpenAI API protocol before the LangChain agent starts."""
-    requested_mode = cfg.openai.get_value("api_mode", "auto")
+    requested_mode = cfg.agent.openai.get_value("api_mode", "auto")
     if requested_mode not in OPENAI_API_MODES:
         raise ValueError(
-            "openai.api_mode must be one of: auto, responses, chat_completions"
+            "agent.openai.api_mode must be one of: auto, responses, chat_completions"
         )
-    probe_timeout = cfg.openai.get_value("responses_probe_timeout", 10)
+    probe_timeout = cfg.agent.openai.get_value("responses_probe_timeout", 10)
     if (
         isinstance(probe_timeout, bool)
         or not isinstance(probe_timeout, (int, float))
@@ -280,7 +280,7 @@ def get_chat_model_anthropic(cfg: Config, callbacks, rate_limiter) -> Any:
         ImportError: If langchain_anthropic is not installed.
     """
     from langchain_anthropic import ChatAnthropic
-    kw = cfg.anthropic.as_dict()
+    kw = cfg.agent.anthropic.as_dict()
     if rate_limiter:
         kw.update({"rate_limiter": rate_limiter})
     if callbacks:
@@ -296,7 +296,7 @@ def get_chat_model_anthropic(cfg: Config, callbacks, rate_limiter) -> Any:
 def get_chat_model_google_genai(cfg: Config, callbacks, rate_limiter) -> Any:
     """Construct the selected Google provider using its explicit dependency."""
     from langchain_google_genai import ChatGoogleGenerativeAI
-    kw = cfg.google_genai.as_dict()
+    kw = cfg.agent.google_genai.as_dict()
     model_name = kw.pop("model_name")
     if model_name:
         kw["model"] = model_name
@@ -318,19 +318,19 @@ def get_chat_model(
     streaming: bool | None = None,
 ) -> Any:
     """Create only the provider selected by resolved configuration."""
-    if not cfg.rate_limiter.enabled:
+    if not cfg.agent.rate_limiter.enabled:
         rate_limiter = None
     else:
         rate_limiter = InMemoryRateLimiter(
-            requests_per_second=cfg.rate_limiter.requests_per_second,
-            check_every_n_seconds=cfg.rate_limiter.check_every_n_seconds,
-            max_bucket_size=cfg.rate_limiter.max_bucket_size,
+            requests_per_second=cfg.agent.rate_limiter.requests_per_second,
+            check_every_n_seconds=cfg.agent.rate_limiter.check_every_n_seconds,
+            max_bucket_size=cfg.agent.rate_limiter.max_bucket_size,
         )
         echo_g(
             "Rate limiter enabled with %d requests per minute (RPM)."
-            % (cfg.rate_limiter.requests_per_second * 60)
+            % (cfg.agent.rate_limiter.requests_per_second * 60)
         )
-    model_type = cfg.get_value("model_type", "openai")
+    model_type = cfg.get_value("agent.model_type", "openai")
     func = "get_chat_model_%s" % model_type
     echo_g(f"Using model type: {model_type} in get_chat_model.")
     if func in globals():

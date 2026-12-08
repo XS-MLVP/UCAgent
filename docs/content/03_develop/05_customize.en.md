@@ -138,7 +138,7 @@ if __name__ == "__main__":
 
 ## Long Tasks and Debugging
 
-Long tasks can report progress by calling `self.put_alive_data(message)` within `_run`. For MCP calls requiring log pushing, `sync_block_log_to_client` can be enabled. The default tool timeout in UCAgent comes from `call_time_out` in `setting.yaml`; the client also needs to configure sufficient call timeouts.
+Long tasks can report progress by calling `self.put_alive_data(message)` within `_run`. For MCP calls requiring log pushing, `sync_block_log_to_client` can be enabled. The default tool timeout in UCAgent comes from `common.agent.call_time_out` in `setting.yaml`; the client also needs to configure sufficient call timeouts.
 
 If a tool is not found, first check module imports, zero-argument construction, `ex_tools`, ignore lists, and `args_schema`. If a call fails, then check input paths, permissions, dependencies, and timeouts. Tests should cover success, missing files, invalid paths, and erroneous inputs, verifying both local invocation and MCP conversion.
 

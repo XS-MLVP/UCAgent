@@ -28,7 +28,7 @@ def _idle_timeout(config, value):
     if value is None:
         get_value = getattr(config, "get_value", None)
         value = (
-            get_value("cmd_timeout", 1200) if callable(get_value) else 1200
+            get_value("agent.cmd_timeout", 1200) if callable(get_value) else 1200
         )
     if isinstance(value, bool):
         raise ValueError("command_idle_timeout must be a non-negative number")
@@ -132,6 +132,8 @@ class UCAgentCmdLineBackend(AgentBackendBase):
 
     def __init__(self, vagent, config, *, client_config=None, **options):
         """Declare CLI syntax as data; scheduling never selects a provider-specific class."""
+        from ucagent.core.agent.settings import execution_config
+        config = execution_config(config) if config is not None else config
         super().__init__(vagent, config)
         import shlex
         options = _client_options(client_config, options)
@@ -170,8 +172,8 @@ class UCAgentCmdLineBackend(AgentBackendBase):
         self.validate = options.pop("validate", None)
         self.output = options.pop("output", {})
         self.prompt_arg = options.pop("prompt_arg", None)
-        model = config.get_value("openai", Config()) if config is not None else Config()
-        shared = config.get_value("cli_backend", Config()) if config is not None else Config()
+        model = config.get_value("agent.openai", Config()) if config is not None else Config()
+        shared = config.get_value("agent.cli_backend", Config()) if config is not None else Config()
         self._model_environment = {
             "OPENAI_MODEL": model.get_value("model_name") or "",
             "OPENAI_API_BASE": model.get_value("openai_api_base") or "",
@@ -341,7 +343,7 @@ class UCAgentCmdLineBackend(AgentBackendBase):
                 "mcp_only": tool_config.get_value("mcp_only", False) is True,
                 "tools": tools, "mcp_tool_names": mcp_tool_names,
                 "copilot_tool_names": [f"{server_name}/{name}" for name in tools],
-                "tool_timeout": self.config.get_value("call_time_out", 300),
+                "tool_timeout": self.config.get_value("agent.call_time_out", 300),
                 "inherited": self._inherited}
 
     def _select_cli_version(self):
@@ -434,7 +436,7 @@ class UCAgentCmdLineBackend(AgentBackendBase):
 
     def model_name(self):
         """Show the configured model or identify the CLI using native defaults."""
-        return self.template_vars["model"] or self.executable or self.config.get_value("backend.key_name", "CLI")
+        return self.template_vars["model"] or self.executable or self.config.get_value("agent.backend.key_name", "CLI")
 
     def messages_get_raw(self):
         """External model history is not fabricated as framework model messages."""

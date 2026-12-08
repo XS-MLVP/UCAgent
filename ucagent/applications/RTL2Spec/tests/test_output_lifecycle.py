@@ -37,7 +37,7 @@ def test_startup_rejects_old_output_before_workspace_initialization(tmp_path, re
             workspace=str(tmp_path),
             dut_name="Sbuffer",
             output="outputs",
-            cfg_override=[{"backend.key_name": "blank"}, {"langfuse.enable": False}],
+            cfg_override=[{"common.agent.backend.key_name": "blank"}, {"common.agent.langfuse.enable": False}],
             workflow_config_file=str(workflow.config_file),
             template_context_factory=workflow.template_context_factory,
             no_history=True,

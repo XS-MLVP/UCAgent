@@ -5378,6 +5378,86 @@
       "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage",
       "review_note": "cmd_timeout is forwarded in resolved downstream launch configuration."
+    },
+    {
+      "path": "ucagent/core/agent/settings.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "tests/test_agent_settings.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "test",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "docs/content/02_usage/11_multi_agent.md",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/02_usage/11_multi_agent.en.md",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_global_agent.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Current Global declarations and command timeout follow a restarted Super."
+    },
+    {
+      "path": "tests/test_launch_configuration_contract.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Scoped command timeout and private launch transport obey source precedence."
+    },
+    {
+      "path": "tests/test_multi_launch.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Real child processes preserve scoped command timeout across independent config files."
     }
   ],
   "test_migrations": [
@@ -5561,6 +5641,15 @@
           "contract": "Pass the selected application and preserve the end-of-options marker when starting the Web Console child.",
           "tests": [
             "test_web_console_child_preserves_application_and_end_of_options"
+          ]
+        },
+        {
+          "disposition": "retain",
+          "batch": "B04",
+          "target_file": "tests/test_api_terminal_web_console.py",
+          "contract": "Generate the Web Console child command after binding an automatic port, and pass the actual listener address to the child.",
+          "tests": [
+            "test_automatic_web_console_command_uses_bound_port"
           ]
         }
       ]

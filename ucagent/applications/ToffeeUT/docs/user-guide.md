@@ -170,7 +170,7 @@ runtime_options:
   ut_followup_cases: null
 ```
 
-在 Multi 模式下，UT 的 Super 会将后续阶段交给 reviewer Sub；Global 本身不执行复核或改 RTL。Global 启动 UT 时只有在操作者给 `global_agent.target_configs["toffee-ut:ut"]` 配置了上述选项，才会运行这段后续流程；否则仍使用 `none`，UT 结束后不会自动再启动独立 `review` / `fix` 工作流。
+在 Multi 模式下，UT 的 Super 会将后续阶段交给 reviewer Sub；Global 本身不执行复核或改 RTL。Global 启动 UT 时只有在操作者给 `multi.global.policy.target_configs["toffee-ut:ut"]` 配置了上述选项，才会运行这段后续流程；否则仍使用 `none`，UT 结束后不会自动再启动独立 `review` / `fix` 工作流。
 
 在 YAML 中通过 `--config` 传入选项，例如：
 

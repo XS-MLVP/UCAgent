@@ -4,6 +4,8 @@ from __future__ import annotations
 from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from ucagent.core.workflow.contracts import canonical_file
+from ucagent.core.agent.settings import AgentSettings, LaunchSettings, agent_patch
+from ucagent.core.multi_agent.super_agent.contracts import DelegationSettings
 
 ID_PATTERN = r"^[A-Za-z0-9_-]{1,80}$"
 TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled"})
@@ -15,7 +17,7 @@ PROTECTED_OVERRIDES = frozenset({
 
 class StrictContract(BaseModel):
     """Reject undeclared fields and coercion at the shared task boundary."""
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
 
 class AgentArtifactRef(StrictContract):
     """Pin an input to one accepted task execution and relative artifact path."""
@@ -56,33 +58,50 @@ class SuperSpec(SuperRequest):
     plugin: list[str] = Field(min_length=1)
     task_id: str = Field(pattern=ID_PATTERN)
 
+class SuperOverrides(StrictContract):
+    """Sparse Super settings using the same execution/delegation/launch definitions."""
+    agent: AgentSettings = Field(default_factory=AgentSettings, repr=False)
+    delegation: DelegationSettings = Field(default_factory=DelegationSettings)
+    launch: LaunchSettings = Field(default_factory=LaunchSettings)
+
+
 class SuperProfile(StrictContract):
     """Store operator-controlled execution and failure-budget policy."""
-    backend: str = Field(default="opencode", min_length=1)
-    max_subagents: int = Field(default=2, ge=0, le=128)
+    super: SuperOverrides = Field(default_factory=SuperOverrides)
     max_attempts: int = Field(default=2, ge=1, le=10)
     preparation_timeout: int = Field(default=900, ge=1, le=86400)
     config: str | None = None
-    no_embed_tools: bool = False
     resources: list[str] = Field(default_factory=list)
-    override: dict[str, Any] = Field(default_factory=dict, repr=False)
+    task: dict[str, Any] = Field(default_factory=dict, repr=False)
 
     @model_validator(mode="after")
     def validate_profile(self):
         """Reject protected identity overrides and invalid execution policies."""
-        if not self.backend.strip() or self.backend == "blank":
+        if self.super.agent.backend.get("key_name") == "blank":
             raise ValueError("A Super requires a model backend")
         if len(set(self.resources)) != len(self.resources):
             raise ValueError("Profile resources must be unique")
         if any(key == protected or (protected != "runtime_options" and key.startswith(protected + "."))
-               for key in self.override for protected in PROTECTED_OVERRIDES):
+               for key in self.task for protected in PROTECTED_OVERRIDES):
             raise ValueError("Profile override protected Agent session settings")
+        if any(key.split(".")[0] in {"common", "single", "multi", "agent"} for key in self.task):
+            raise ValueError("Profile task accepts workflow settings; put Agent settings in profile.super")
         return self
+
+    def config_overrides(self):
+        """Project this profile into canonical config paths without filling sparse defaults."""
+        from ucagent.util.config import flatten_config_values
+        overrides = dict(self.task)
+        overrides.update(flatten_config_values(self.super.model_dump(exclude_unset=True), "multi.super"))
+        return overrides
 
     def describe(self):
         """Expose safe profile limits without credentials or arbitrary overrides."""
-        return {"backend": self.backend, "max_subagents": self.max_subagents,
-                "max_attempts": self.max_attempts, "preparation_timeout": self.preparation_timeout, "resources": list(self.resources)}
+        return {"backend": self.super.agent.backend.get("key_name"),
+                "max_subagents": (self.super.delegation.max_subagents
+                                  if "max_subagents" in self.super.delegation.model_fields_set else None),
+                "max_attempts": self.max_attempts, "preparation_timeout": self.preparation_timeout,
+                "resources": list(self.resources)}
 
 class GlobalSettings(StrictContract):
     """Configure allowed discovery and bounded cross-workflow execution."""
@@ -120,9 +139,8 @@ def load_global_settings(cfg):
     if cfg.get_value("runtime_options.workflow_handoff_enabled", False):
         raise ValueError("Multi workflow chaining belongs to Global; disable workflow_handoff_enabled")
     import copy
-    raw = cfg.get_value("global_agent", {})
+    raw = cfg.get_value("multi.global.policy", {})
     raw = copy.deepcopy(raw.as_dict() if hasattr(raw, "as_dict") else raw)
-    for profile in raw.get("launch_profiles", {}).values():
-        if profile.get("backend") is None:
-            profile["backend"] = cfg.get_value("backend.key_name", "opencode")
+    profiles = cfg.get_value("multi.global.launch_profiles", {})
+    raw["launch_profiles"] = profiles.as_dict() if hasattr(profiles, "as_dict") else profiles
     return GlobalSettings.model_validate(raw)

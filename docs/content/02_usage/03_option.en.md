@@ -48,6 +48,7 @@ New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagen
 | --plugin | | name/path (repeatable) | [] | Activate installed plugin ID or local plugin project path |
 | --workflow | | [app:]workflow | None | Select an application's workflow. A qualified ID also selects the application, for example `toffee-ut:ut` |
 | --override | | A.B.C=VALUE[,X.Y=VAL2,...] | None | Override configuration using dot-path notation, can be used repeatedly; values are parsed as Python literals, booleans should be written as `True/False`, unparsed values are treated as strings |
+| --explain-config | | current/single/global/super/sub | current | Show effective Agent settings and their sources, with secrets redacted; do not start execution |
 
 ### Execution and models
 
@@ -59,10 +60,10 @@ New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagen
 | --loop | -l | flag | Off | Submit the automatic loop during initialization (supports --loop-msg) |
 | --loop-msg | | str | Empty | The first message injected when entering the loop |
 | --agent-mode | | single / multi | Unset | Select single Agent or three-layer Global/Super/Sub execution; overrides configuration. See [Multi-agent](11_multi_agent.md) and [Global Agent](13_global_agent.md). |
-| --max-subagents | | int | Unset | Per-Super limit for concurrently running Sub agents (0–128) |
+| --max-subagents | | int | Unset | Per-Super limit for concurrently running Sub agents (1–128) |
 | --backend | | str | None | Specify backend (overrides configuration file settings) |
 | --icmd | | str (repeatable) | [] | Initial commands to execute at startup, can be used multiple times |
-| --exit-on-completion | -eoc | flag | Off | Exit when the current mode's task finalization conditions are met; see [Global Agent](13_global_agent.md) for multi |
+| --exit-on-completion / --no-exit-on-completion | -eoc | flag | Off | Exit when the current mode's task finalization conditions are met; see [Global Agent](13_global_agent.md) for multi |
 
 ### Interface and display
 
@@ -108,8 +109,8 @@ See [Web Master User Guide](07_web_master.md) for the Master's Dashboard, Launch
 
 | Option | Short | Value/Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| --force-todo     | -fp  | flag      | No     | Enables the ToDo tool in standard mode and includes ToDo information in each round's prompt |
-| --use-todo-tools | -utt | flag      | No     | Enables ToDo-related tools (not limited to standard mode)                       |
+| --force-todo / --no-force-todo     | -fp  | flag      | No     | Enables the ToDo tool in standard mode and includes ToDo information in each round's prompt |
+| --use-todo-tools / --no-use-todo-tools | -utt | flag      | No     | Enables ToDo-related tools (not limited to standard mode)                       |
 | --use-skill / --no-use-skill | | flag | On | Explicitly enable/disable SKILL; uses configuration value if not specified, built-in configuration defaults to on |
 | --extra-skill-path | | path | None | In addition to the default SKILL, use SKILLs from the specified path; cannot be used with `--no-use-skill` |
 | --ex-tools       | -et  | name1[,name2...] | None     | Comma-separated list of external tool class names (e.g., SqThink); can be used multiple times |
@@ -182,7 +183,7 @@ Temporarily override configuration:
 ```bash
 ucagent toffee-ut output/toffee_Adder Adder --config config.yaml \
   --override 'runtime_options.ut_reference_model=True' \
-  --override 'conversation_summary.max_tokens=16384'
+  --override 'common.agent.conversation_summary.max_tokens=16384'
 ```
 
 `--override` is processed after YAML loading and accepts Python literals such as `True` or `['toffee-ut:ut']`. Quote the entire `key=value` argument in the shell; pass separate options for multiple overrides. YAML booleans use `true/false`. See [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for configuration priority and list replacement rules.
@@ -274,7 +275,7 @@ UCAgent supports configuring various parameters via environment variables. Envir
 | `HUMAN_CHECK_CK` | Whether to enable human review of check points when verifying complex DUTs | `false` |
 | `UC_ENV_CMD_BACKEND_EX_ARGS` | Additional arguments for command-line backend execution | None |
 
-`loop_settings.max_stalled_rounds` defaults to `18` and limits consecutive stalled rounds in `--loop`. Set it to `0` to disable, or override it with `--override loop_settings.max_stalled_rounds=VALUE`. See [Loop Stall Protection](../03_develop/03_workflow.en.md#9-loop-stall-protection) for counting and recovery rules.
+`single.direct.max_stalled_rounds` defaults to `0` and limits consecutive stalled rounds in `--loop`. Set it to `0` to disable, or override it with `--override single.direct.max_stalled_rounds=VALUE`. See [Loop Stall Protection](../03_develop/03_workflow.en.md#9-loop-stall-protection) for counting and recovery rules.
 
 ### Test Tool Configuration
 

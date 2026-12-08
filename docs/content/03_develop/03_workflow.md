@@ -200,12 +200,12 @@ checker:
 
 ## 7. 自定义工作流
 
-不要直接修改包内的 `default.yaml`。在项目配置中复制需要改动的完整 `stage` 列表，或使用 `--override` 做小范围临时覆盖：
+不要直接修改包内的工作流 YAML。在项目配置中复制需要改动的完整 `stage` 列表，或使用 `--override` 做小范围临时覆盖：
 
 ```bash
 ucagent <workspace> <DUT> \
   --config config.yaml \
-  --override 'runtime_options.need_ref_model=True'
+  --override 'runtime_options.ut_reference_model=True'
 ```
 
 新增阶段时同时提供任务、参考文档、输出和 Checker；如果阶段需要技能，确保禁用技能时仍能用普通工具和 Checker 完成同一目标。阶段专属技能、guide_doc、模板和脚本共同构成运行时契约，任何一层改动后都应同步测试。
@@ -218,7 +218,7 @@ ucagent <workspace> <DUT> \
 
 ## 9. 循环停滞保护
 
-`loop_settings.max_stalled_rounds` 是非负整数，默认 `18`，设为 `0` 可关闭。它在每个已结束的模型轮次后检测停滞：同一阶段反复返回相同 Checker 显式诊断会累计；没有新 Check/Complete 且输出目录内任务文件没有变化的轮次也会累计，即使命令行后端正常退出或模型只读取了文件。
+`single.direct.max_stalled_rounds` 是非负整数，默认 `0`，设为 `0` 可关闭。它在每个已结束的模型轮次后检测停滞：同一阶段反复返回相同 Checker 显式诊断会累计；没有新 Check/Complete 且输出目录内任务文件没有变化的轮次也会累计，即使命令行后端正常退出或模型只读取了文件。
 
 阶段切换、新检查通过或批次推进会清零；显式诊断变化从 `1` 重新计数。没有新检查时，输出任务文件的创建、修改或删除也会清零。文件变化根据路径、大小和修改时间判断；隐藏目录、符号链接、缓存、日志、临时文件及波形数据不作为进展。若新检查仍返回相同诊断，写入文件本身不会抵消该次失败。
 

@@ -29,7 +29,7 @@ def make_agent(root, kind, enabled=True, overrides=(), **kwargs):
     config_file = root.parent / "task.yaml"
     config_file.write_text("{}\n")
     return VerifyAgent(workspace=str(root), dut_name="Top", output="outputs", config_file=str(config_file),
-                       cfg_override=[{"backend.key_name": "blank"}, {"langfuse.enable": False},
+                       cfg_override=[{"common.agent.backend.key_name": "blank"}, {"common.agent.langfuse.enable": False},
                                      {"skill.use_skill": False}, {"fmagent": {"enabled": enabled, "mode": "reuse"}}, *overrides],
                        plugins=[LoadedPlugin(plugin, plugin.name, "test")],
                        plugin_guide_doc_paths=[str(path) for path in selected.guide_doc_paths],

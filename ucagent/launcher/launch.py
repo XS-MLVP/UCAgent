@@ -1,5 +1,6 @@
 """Launch services and frontends, handing acquired resources to RuntimeHost."""
 
+from dataclasses import replace
 from contextlib import ExitStack
 import os
 import sys
@@ -16,6 +17,7 @@ def run_application(request: LaunchRequest):
     """Prepare one task and retain startup cleanup until its host accepts ownership."""
     with ExitStack() as workspace_cleanup:
         prepared, plan, agent_options = prepare_launch(request, cleanup=workspace_cleanup)
+        request = replace(request, interface=plan.interface)
         if not request.emulate_config:
             for loaded in prepared.plugins:
                 plugin = loaded.plugin
@@ -63,7 +65,7 @@ def run_application(request: LaunchRequest):
                 agent.web_console_session_info = dict(request.web_console_session)
 
             mode = plan.mode
-            host = RuntimeHost(agent, mode=mode, exit_on_completion=request.task_options.get("exit_on_completion", False), force_exit=os._exit)
+            host = RuntimeHost(agent, mode=mode, exit_on_completion=agent._exit_on_completion, force_exit=os._exit)
             try:
                 configure_services(host.services, no_file_ops=request.mcp_no_file_tools)
                 configure_agent_sessions(agent, prepared)
@@ -106,7 +108,7 @@ def run_application(request: LaunchRequest):
                         host.agent_sessions.start_initial_task(
                             workflow=prepared.initial_workflow,
                             dut_name=prepared.dut_name,
-                            instruction=request.initial_instruction,
+                            instruction=request.initial_instruction or prepared.cfg.get_value("multi.global.launch.loop_msg"),
                         )
                     if request.emulate_config:
                         agent.emulate_config()

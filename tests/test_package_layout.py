@@ -109,7 +109,7 @@ def test_python_launch_request_preserves_explicit_workflow_input(tmp_path):
         return {"TASK_LABEL": values["DUT"]}
 
     request = LaunchRequest(task_options={"workspace": str(tmp_path), "dut_name": "DUT", "output": None,
-        "config_file": "master.yaml", "cfg_override": [{"backend.key_name": "blank"}],
+        "config_file": "master.yaml", "cfg_override": [{"common.agent.backend.key_name": "blank"}],
         "workflow_config_file": str(workflow), "template_context_factory": template_context,
         "template_target": "rendered", "no_embed_tools": True})
     prepared, plan, options = prepare_launch(request)
@@ -132,7 +132,7 @@ def test_master_and_config_emulation_remain_independent_options():
         prepared, plan, options = prepare_launch(request, cleanup=cleanup)
         assert plan.mode == "master" and "master" in plan.services
         assert not plan.default_model and not plan.model_requested
-        assert prepared.cfg.backend.key_name == "blank"
+        assert prepared.cfg.agent.backend.key_name == "blank"
         assert options["dut_name"] == "DUT_TEST"
         assert (Path(options["workspace"]) / "DUT_TEST/__init__.py").is_file()
 
@@ -152,7 +152,7 @@ def test_launch_logging_opens_after_workspace_source_is_ready(tmp_path, monkeypa
     monkeypatch.setattr("ucagent.launcher.preparation.init_log_logger", open_log)
     monkeypatch.setattr("ucagent.launcher.preparation.init_msg_logger", open_log)
     request = LaunchRequest(task_options={"workspace": str(workspace), "dut_name": "empty", "output": None,
-        "config_file": "master.yaml", "cfg_override": [{"backend.key_name": "blank"}], "no_embed_tools": True},
+        "config_file": "master.yaml", "cfg_override": [{"common.agent.backend.key_name": "blank"}], "no_embed_tools": True},
         create_workspace=True, log=True)
     prepare_launch(request)
     assert events == ["log", "log"]
@@ -162,7 +162,7 @@ def test_core_locale_and_application_preset_have_distinct_owners(tmp_path, monke
     """Locale loading and named launch presets retain their precedence at canonical paths."""
     from ucagent.util.config import get_config
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    cfg = get_config("master.yaml", [{"backend.key_name": "blank"}], str(tmp_path))
+    cfg = get_config("master.yaml", [{"common.agent.backend.key_name": "blank"}], str(tmp_path))
     loaded = cfg.__dict__["_loaded_config_files"]
     locale = str(ROOT / "ucagent/core/locales/zh.yaml")
     preset = str(ROOT / "ucagent/launcher/presets/zh/master.yaml")

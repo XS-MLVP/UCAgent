@@ -12,9 +12,11 @@ model:
   provider: openai-compatible
   name: default-model
 
-loop_settings:
-  max_loop_retry: 4
-  retry_delay_start: 2
+common:
+  agent:
+    loop_settings:
+      max_loop_retry: 4
+      retry_delay_start: 2
 
 guide_docs:
   - guide_doc/overview.md

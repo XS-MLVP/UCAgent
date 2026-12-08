@@ -18,7 +18,7 @@ DASHBOARD_WORKSPACE ?= $(VERILOG_WORKSPACE)
 PLUGIN ?= $(CURDIR)
 BACKEND ?= opencode
 PORT ?= 8000
-DF_ARGS ?= -hm --tui --override call_time_out=36000 --override cmd_timeout=36000
+DF_ARGS ?= -hm --tui --override common.agent.call_time_out=36000 --override common.agent.cmd_timeout=36000
 ARGS ?=
 CHISEL_JAVA_HOME ?= $(HOME)/.local/share/ucagent-toolchains/jdk-17
 MILL ?= mill

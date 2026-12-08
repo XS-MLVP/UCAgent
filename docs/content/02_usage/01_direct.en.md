@@ -25,7 +25,7 @@ export EMBED_OPENAI_API_KEY="$OPENAI_API_KEY"
 export EMBED_OPENAI_API_BASE="$OPENAI_API_BASE"
 ```
 
-The default value for `--no-embed-tools` in the current CLI is `true`, meaning embedding tools are disabled by default. To enable them, pass the flag explicitly:
+Single mode disables embedding tools by default. Configure `single.launch.no_embed_tools`, or explicitly enable them at startup with:
 
 ```bash
 --no-embed-tools false
@@ -34,17 +34,19 @@ The default value for `--no-embed-tools` in the current CLI is `true`, meaning e
 You can also write the same keys into the project `config.yaml`:
 
 ```yaml
-openai:
-  model_name: "<model_name>"
-  openai_api_key: "<api_key>"
-  openai_api_base: "https://<provider>/v1"
-  api_mode: auto
-  reasoning_effort: xhigh
-embed:
-  model_name: "<embedding_model>"
-  openai_api_key: "<api_key>"
-  openai_api_base: "https://<provider>/v1"
-  dims: 4096
+common:
+  agent:
+    openai:
+      model_name: "<model_name>"
+      openai_api_key: "<api_key>"
+      openai_api_base: "https://<provider>/v1"
+      api_mode: auto
+      reasoning_effort: xhigh
+    embed:
+      model_name: "<embedding_model>"
+      openai_api_key: "<api_key>"
+      openai_api_base: "https://<provider>/v1"
+      dims: 4096
 ```
 
 The configuration file supports environment variable placeholders in the form `$(NAME: default)`. For the hierarchical loading order, CLI override methods, and other model providers, see [Parameter Description](./03_option.md).

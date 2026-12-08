@@ -38,19 +38,19 @@ class VerifyAgent:
         ex_tools: Optional[List[str]] = None,
         thread_id: Optional[int] = None,
         debug: bool = False,
-        no_embed_tools: bool = False,
+        no_embed_tools: bool | None = None,
         force_stage_index: int | None = None,
-        force_todo: bool = False,
+        force_todo: bool | None = None,
         no_write_targets: Optional[List[str]] = None,
-        interaction_mode: str = "standard",
+        interaction_mode: str | None = None,
         gen_instruct_file: Optional[str] = None,
         stage_skip_list: Optional[List[int]] = None,
         stage_unskip_list: Optional[List[int]] = None,
-        use_todo_tools: bool = False,
+        use_todo_tools: bool | None = None,
         reference_files: dict = None,
         no_history: bool = False,
         enable_context_manage_tools: bool = False,
-        exit_on_completion: bool = False,
+        exit_on_completion: bool | None = None,
         meta: Optional[Dict[str, Any]] = None,
         plugins: Optional[List[Any]] = None,
         plugin_guide_doc_paths: Optional[List[str]] = None,
@@ -354,7 +354,7 @@ class VerifyAgent:
     def _validated_max_stalled_rounds(value):
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise ValueError(
-                "loop_settings.max_stalled_rounds must be a non-negative integer"
+                "single.direct.max_stalled_rounds must be a non-negative integer"
             )
         return value
 
@@ -729,7 +729,7 @@ class VerifyAgent:
         if service is not None:
             state = service.status()
             stats["Multi-Agent"] = (f"{state['workflow_state']} / "
-                f"workers={state['running']}/{state['max_workers']} / "
+                f"workers={state['running']}/{state['max_subagents']} / "
                 f"plans={state['metrics']['plans']} / starts={state['metrics']['worker_starts']}")
         return stats
 
@@ -861,7 +861,7 @@ class VerifyAgent:
             echo_g("    - check stage task desc")
             self.get_current_tips()
             echo_g("    - check stage complete")
-            self.stage_manager.complete(self.cfg.get_value("call_time_out", 300))
+            self.stage_manager.complete(self.cfg.get_value("agent.call_time_out", 300))
             current_stage = self.stage_manager.next_stage()
         echo_g("\n" + "="*80)
         echo_g("                Config walkthrough completed successfully!")

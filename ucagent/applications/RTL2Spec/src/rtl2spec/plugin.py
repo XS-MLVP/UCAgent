@@ -62,6 +62,7 @@ def get_plugin() -> Plugin:
 
     root = Path(__file__).resolve().parent
     plugin = Plugin(
+        config_sections=("rtl2spec", "fmagent", "unitytest"),
         name="rtl2spec",
         version=__version__,
         description=(

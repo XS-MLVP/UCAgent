@@ -27,43 +27,44 @@ For a new unit-verification request without a named workflow, Global prefers `to
 To restrict a project to ToffeeUT tasks, add the following workflow catalog settings to your YAML configuration.
 
 ```yaml
-global_agent:
-  plugin_selectors: []
-  allowed_workflows: [toffee-ut:ut]
-  target_configs: {}
-  max_parallel_supers: 2
-  max_runs_per_request: 12
-  workspace_roots: []
-  resources:
-    simulator: 1
-  launch_profiles:
-    standard:
-      backend: null
-      max_subagents: 2
-      max_attempts: 2
-      preparation_timeout: 900
-      no_embed_tools: false
-      resources:
-        - simulator
+multi:
+  global:
+    policy:
+      plugin_selectors: []
+      allowed_workflows: [toffee-ut:ut]
+      target_configs: {}
+      max_parallel_supers: 2
+      max_runs_per_request: 12
+      workspace_roots: []
+      resources: {simulator: 1}
+    launch_profiles:
+      standard:
+        super:
+          agent: {}
+          delegation: {max_subagents: 2}
+          launch: {no_embed_tools: null}
+        max_attempts: 2
+        preparation_timeout: 900
+        resources: [simulator]
 ```
 
 - Startup discovers installed plugins, repository plugins, and plugins in `plugin.search_paths`. `--plugin` / `plugin_selectors` can explicitly select sources and resolve name conflicts. Catalog discovery imports plugin declarations without activating business tools or stages; configure only trusted plugin paths. One plugin's loading failure does not prevent using others.
 - An empty `allowed_workflows` allows all discovered workflows; a nonempty list explicitly restricts them to the listed `plugin:workflow` values. The catalog lists purposes, inputs, outputs, preparation parameters, and reasons for unavailability. The UCAgent wheel bundles UnitTest and ToffeeUT; plugins such as Formal must be installed or available in configured search paths. Restart Global after adding plugins to discover them.
-- A profile with `backend: null` inherits Global's backend. A Sub role can select its own backend and otherwise inherits Super's.
+- A profile uses `super.agent` for execution overrides, `super.delegation` for scheduling and `super.launch` for launch behavior. Omitted fields inherit. See [configuration scopes](11_multi_agent.en.md#configuration-scopes-and-precedence).
 - Operators define `launch_profiles`. Global selects a profile name rather than supplying arbitrary shell commands, argv, or configuration overrides. Catalog queries do not return secret profile values.
 - Child configuration precedence is `target_configs[workflow]`, the profile's `config`, then Global's launch configuration. CLI task overrides, output directory, and explicit Skill switches pass to children. The framework fixes launch mode and process identity.
-- `no_embed_tools: false` selects tool paths according to backend capabilities; `true` forces external tools. When MCP is needed, it listens on a dynamically allocated local port.
-- `max_parallel_supers` limits Supers preparing or executing concurrently. A profile's `max_subagents` limits Subs for that Super.
+- `super.launch.no_embed_tools: null` selects tool paths according to backend capabilities; `true` forces external tools. When MCP is needed, it listens on a dynamically allocated local port.
+- `max_parallel_supers` limits Supers preparing or executing concurrently. A profile's `super.delegation.max_subagents` limits Subs for that Super.
 - Profile `resources` consume capacity of the same name. For example, a simulator capacity of 1 serializes Supers requiring it.
 - `max_runs_per_request` limits launches for one user request and subsequent launches triggered by its results; retries also consume this budget. `max_attempts` permits the initial execution plus retries up to that total in a failure sequence. Operator cancellation and reconnecting do not count as failures. Reconnecting does not consume launch budget; relaunch does not erase previous failure consumption.
 - The project directory defaults to the startup current directory and can be set with a positional argument or `MULTI_WORKSPACE`. It defines the DUT search scope, not an individual task workspace. Configure additional directories explicitly through `workspace_roots`; relative paths resolve against the project directory.
-- Global reopens the same project session, `default`, at `<project>/.ucagent/master_db/global_sessions/default/global/`. Master owns tasks and results across conversations. New task/workspace IDs are allocated durably as `task-000001`, with new business workspaces under `<global_agent.root>/task-000001/workspace/`. Without an explicit root, `.ucagent/master_db/global_sessions` remains the output root.
+- Global reopens the same project session, `default`, at `<project>/.ucagent/master_db/global_sessions/default/global/`. Master owns tasks and results across conversations. New task/workspace IDs are allocated durably as `task-000001`, with new business workspaces under `<multi.global.policy.root>/task-000001/workspace/`. Without an explicit root, `.ucagent/master_db/global_sessions` remains the output root.
 
 ### Default Session, Continuation, and Automatic Exit
 
 Reopening restores task references, request status, and bounded recent user and assistant messages. An interrupted model operation becomes `interrupted`; its tools are never replayed automatically. Complete backend-private model memory is not guaranteed to resume. One Master owns each management database, and one Global controller owns each default session.
 
-`global_agent.root` selects the output root for both the conversation and new tasks. For example, `--override global_agent.root=output` creates:
+`multi.global.policy.root` selects the output root for both the conversation and new tasks. For example, `--override multi.global.policy.root=output` creates:
 
 ```text
 <project>/output/
@@ -74,9 +75,9 @@ Reopening restores task references, request status, and bounded recent user and 
   task-000002/workspace/
 ```
 
-The output root must be inside the project management root. Tasks still belong to the project's shared Master; ordinary Web creation continues to default to the management root. The common allocator advances IDs across output directories. Existing tasks resume at their recorded paths without being moved. Output trees are excluded from automatic DUT discovery, source fingerprints and new-workspace copies; explicitly selecting an existing business workspace still uses the continuation checks. `--output` continues to select the child workflow's artifact directory, separately from `global_agent.root`.
+The output root must be inside the project management root. Tasks still belong to the project's shared Master; ordinary Web creation continues to default to the management root. The common allocator advances IDs across output directories. Existing tasks resume at their recorded paths without being moved. Output trees are excluded from automatic DUT discovery, source fingerprints and new-workspace copies; explicitly selecting an existing business workspace still uses the continuation checks. `--output` continues to select the child workflow's artifact directory, separately from `multi.global.policy.root`.
 
-Local child-service allocation excludes both occupied sockets and ports already assigned to starting tasks, even before their listeners bind. Automatic ports are allocated again on relaunch; explicit conflicts with other managed services fail with a diagnostic. This reservation covers launches within one Master; it does not hand a bound socket to the child or eliminate races with external programs.
+For local Supers, the operating system assigns automatic service ports when the listeners bind. Each Super reports its actual ports to Master. Relaunch assigns new automatic ports. Explicit ports still bind to the requested values, and conflicts return an error.
 
 For an existing task, “continue”, “restart”, “recover” and “try again” all use `ContinueSuper(task_id, message="")`. UCAgent keeps the same task and saved progress, resumes paused work, and starts a replacement process when necessary. A running task keeps running. Include any user reply or new guidance in `message`; process and interruption IDs are selected automatically.
 
@@ -89,6 +90,8 @@ Existing Web or standalone workspaces can continue through an exact `source_work
 Opening Global alone does not resume a paused task. An explicit continuation uses the current user instruction; generic startup text is never an answer to a saved question. Reviews and budget decisions retain their operator controls.
 
 `--exit-on-completion` waits until accepted requests and result notifications have finished processing, all Supers are terminal, and Global has no active model operation, then selects an exit code from request-processing and task outcomes. A Sub submission or one Super finishing does not directly exit Global. Without the flag, Global keeps waiting for user messages; paused live tasks must first be handled through their recovery actions.
+
+Queued launch declarations are stored as private Master launch material. Configuration reaches the child through an anonymous file descriptor, outside argv and ordinary task JSON. The `private_launch` directory uses mode 0700 and material files use 0600; tasks and execution archives hold references. Back up and restore this material with the database; missing material fails explicitly. History references retain their material; unreferenced material is removed after persistence. When `ContinueSuper` creates a new process, it uses the current Global execution declarations and targeted overrides while preserving task identity and business recovery checks. Running Supers are unaffected.
 
 ## DUT Selection and Workspace Preparation
 
@@ -147,7 +150,7 @@ The Super page accepts registered Console commands such as `status` and `task_st
 
 ## Viewing from Another Terminal
 
-ListAgents provides the session directory: `<project>/.ucagent/master_db/global_sessions/default/`, or `<global_agent.root>/default/` with a custom root.
+ListAgents provides the session directory: `<project>/.ucagent/master_db/global_sessions/default/`, or `<multi.global.policy.root>/default/` with a custom root.
 
 ```bash
 ucagent attach /absolute/path/to/session_dir --agent task-000001
@@ -192,8 +195,8 @@ The session retains all pending messages and the latest 20 terminal turns. The l
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` | New-workspace preparation log |
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/` | Execution receipts, historical state and registered log locations |
 | Execution history `accepted/` | Accepted receipt and artifact snapshot |
-| `<global_agent.root>/<task_id>/workspace/.ucagent/ucagent_info.json` | Unified task progress: stages, batches, Super budgets, pending decisions and guidance (default filename) |
-| `<global_agent.root>/<task_id>/workspace/` | Business workspace retained across relaunches |
+| `<multi.global.policy.root>/<task_id>/workspace/.ucagent/ucagent_info.json` | Unified task progress: stages, batches, Super budgets, pending decisions and guidance (default filename) |
+| `<multi.global.policy.root>/<task_id>/workspace/` | Business workspace retained across relaunches |
 
 Global business identity has no `attempt`. Worker attempts remain execution-budget counters. The framework assigns actual Sub IDs as `stage-NNN-<stage-name>-sub-NNN`; see the [Multi-Agent delegation contract](11_multi_agent.en.md) for numbering and plan-local dependency references. Events use `id/time/generation/cursor/gap`.
 

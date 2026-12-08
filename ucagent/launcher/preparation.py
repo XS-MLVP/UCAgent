@@ -23,7 +23,7 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
                            configuration_workspace, discovery=True)
     if agent_role(discovery) == "global":
         project = Path(configuration_workspace).resolve()
-        base = Path(discovery.get_value("global_agent.root") or project / ".ucagent/master_db/global_sessions")
+        base = Path(discovery.get_value("multi.global.policy.root") or project / ".ucagent/master_db/global_sessions")
         if not base.is_absolute():
             base = project / base
         session = base.resolve() / "default"
@@ -35,7 +35,7 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         global_workspace.mkdir(parents=True, exist_ok=True)
         overrides = options.get("cfg_override")
         overrides = list(overrides) if isinstance(overrides, list) else [overrides or {}]
-        overrides.append({"global_agent.project_root": str(project), "global_agent.root": str(base.resolve())})
+        overrides.append({"multi.global.policy.project_root": str(project), "multi.global.policy.root": str(base.resolve())})
         options.update(workspace=str(global_workspace), cfg_override=overrides)
     # Resolve the workspace before opening log files inside it.
     if request.log_file or request.msg_file or request.log:
@@ -71,6 +71,16 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
     if agent_role(prepared.cfg) == "global":
         options["config_file"] = resolve_user_config_file(
             options.get("config_file"), os.path.expanduser("~"), prepared.cfg.get_value("lang", "zh"))
+    from ucagent.core.agent.settings import launch_settings
+    from ucagent.core.backends import get_backend_class
+    launch = launch_settings(prepared.cfg)
+    if options.get("no_embed_tools") is None:
+        options["no_embed_tools"] = launch.no_embed_tools
+    if options["no_embed_tools"] is None:
+        options["no_embed_tools"] = (prepared.cfg.get_value("runtime_options.agent_mode") == "single"
+                                      or not get_backend_class(prepared.cfg).capabilities.model_rounds)
+    from dataclasses import replace
+    request = replace(request, task_options=options)
     plan = build_launch_plan(request, prepared.cfg)
     options.update(
         template_dir=prepared.template_dir, plugins=list(prepared.plugins),

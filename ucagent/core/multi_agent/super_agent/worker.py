@@ -158,12 +158,21 @@ class WorkerSession:
         self.thread_id = uuid4().hex
         self.session_id = uuid4()
         record.session_id = self.session_id.hex
-        langfuse_cfg = self.cfg.get_value("langfuse", Config({}))
+        langfuse_cfg = self.cfg.get_value("agent.langfuse", Config({}))
         self.langfuse_enable = langfuse_cfg.get_value("enable", False) is True and self.backend_class.capabilities.model_rounds
+        self._release_trace = None
         if self.langfuse_enable:
+            from langfuse import Langfuse
             from langfuse.langchain import CallbackHandler
-            # Callbacks contain mutable run maps; only the parent-owned client is shared.
-            self.langfuse_handler = CallbackHandler(public_key=self.cfg.get_value("langfuse.public_key", ""))
+            from ucagent.core.agent.telemetry import acquire_trace_client
+            self.langfuse, self._release_trace = acquire_trace_client(
+                Langfuse, **{key: langfuse_cfg.get_value(key, "")
+                            for key in ("public_key", "secret_key", "base_url")})
+            try:
+                self.langfuse_handler = CallbackHandler(public_key=langfuse_cfg.public_key)
+            except BaseException:
+                self._release_trace()
+                raise
             self.langfuse_run_name = f"Sub-Agent:{record.key}:attempt-{record.attempt}"
             self.langfuse_metadata = {
                 "langfuse_session_id": self.parent.session_id.hex,
@@ -175,12 +184,12 @@ class WorkerSession:
             }
         self.stream_output = False
         self.context_management_strategy = "TrimAndSummaryMiddleware"
-        self.max_token = self.cfg.get_value("conversation_summary.max_tokens")
+        self.max_token = self.cfg.get_value("agent.conversation_summary.max_tokens")
         if self.max_token is None:
-            self.max_token = self.cfg.get_value("conversation_summary.model_context_size", 204800)
+            self.max_token = self.cfg.get_value("agent.conversation_summary.model_context_size", 204800)
         for key, default in [("max_summary_tokens", 8192),
                              ("max_keep_msgs", 200), ("tail_keep_msgs", 20)]:
-            setattr(self, key, self.cfg.get_value("conversation_summary." + key, default))
+            setattr(self, key, self.cfg.get_value("agent.conversation_summary." + key, default))
         self._tool__call_error = []
         self.backend = None
         self.closed = False
@@ -346,7 +355,10 @@ class WorkerSession:
                     tools.append(tool)
         tools = get_tools_from_cfg(tools, self.cfg.tools.as_dict())
         for delegate in tools:
-            delegate.set_call_time_out(self.cfg.get_value("call_time_out", 300))
+            delegate.set_call_time_out(self.cfg.agent.call_time_out)
+            delegate.set_block_log_count(self.cfg.agent.tool_block_log_count)
+            delegate.set_block_log_intervals(self.cfg.agent.tool_block_log_min_interval,
+                                            self.cfg.agent.tool_block_log_max_interval)
         self.test_tools = [BoundTool(name=t.name, description=t.description, args_schema=t.args_schema,
                                     worker=self, delegate=t) for t in tools]
         actions = [
@@ -365,6 +377,11 @@ class WorkerSession:
                                 "If scope_done=true, call SubmitTaskResult directly.", SubstageArgs, "substage"))
         self.test_tools += [BoundTool(name=n, description=d, args_schema=a, worker=self, action=k)
                             for n, d, a, k in actions]
+        for tool in self.test_tools:
+            tool.set_call_time_out(self.cfg.agent.call_time_out)
+            tool.set_block_log_count(self.cfg.agent.tool_block_log_count)
+            tool.set_block_log_intervals(self.cfg.agent.tool_block_log_min_interval,
+                                        self.cfg.agent.tool_block_log_max_interval)
         r.available_tools = [tool.name for tool in self.test_tools]
         r.capabilities = {}
         for tool in self.test_tools:
@@ -418,7 +435,7 @@ class WorkerSession:
             if action == "check":
                 self._checked_stage = None
                 self._checked_args = None
-                result = driver.check(r.lease, arguments.get("timeout") or self.cfg.get_value("call_time_out", 300),
+                result = driver.check(r.lease, arguments.get("timeout") or self.cfg.get_value("agent.call_time_out", 300),
                                      arguments.get("stage_args"), actor=self.message_sender)
                 self.service.observe_batch_progress(r, result)
                 if self.service.observe_checker_result(r, result):
@@ -434,7 +451,7 @@ class WorkerSession:
                 self._checked_stage = None
                 self._checked_args = None
                 result = driver.complete_substage(r.lease, arguments["step_token"],
-                    arguments.get("timeout") or self.cfg.get_value("call_time_out", 300), arguments.get("stage_args"),
+                    arguments.get("timeout") or self.cfg.get_value("agent.call_time_out", 300), arguments.get("stage_args"),
                     actor=self.message_sender)
                 self.service.observe_batch_progress(r, result)
                 if self.service.observe_checker_result(r, result):
@@ -516,15 +533,14 @@ class WorkerSession:
         """Run and continue one independent backend session until accepted submission or cancellation."""
         from ucagent.core.agent.session import AgentSession
         from .display import control_result
-        self.cfg.set_value("backend.key_name", self.record.role.backend)
         session = AgentSession(self, directory=self.session_dir,
             before_turn=self.before_backend_turn, before_model=self.before_model,
             yielded=lambda: self.record.result is not None,
             endpoint_factory=lambda: self.service.endpoint_factory,
-            yield_timeout_seconds=self.service.settings.cli.yield_timeout_seconds,
+            yield_timeout_seconds=self.cfg.agent.session.yield_timeout_seconds,
             command=self.record.role.command)
         self.ensure_active()
-        prompt = self.cfg.get_value("multi_agent_prompts.worker", "")
+        prompt = self.cfg.get_value("multi.sub.prompts.worker", "")
         system = getattr(self.parent, "_business_system_prompt", "") + "\n" + self.record.role.system + "\n" + prompt
         display = self.record.spec.instruction
         instruction = display + "\n" + json.dumps(self.get_current_tips(), ensure_ascii=False)
@@ -547,5 +563,9 @@ class WorkerSession:
         """Revoke tools before releasing backend resources."""
         with self.record.lock:
             self.closed = True
-        if self.backend is not None:
-            self.backend.close()
+        try:
+            if self.backend is not None:
+                self.backend.close()
+        finally:
+            if self._release_trace is not None:
+                self._release_trace()

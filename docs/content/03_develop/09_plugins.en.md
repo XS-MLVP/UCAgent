@@ -21,7 +21,7 @@ import implementations directly; public contract tests exercise these entrypoint
 
 The package root exports:
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `to_mcp_tool`.
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`.
 
 Version and package information retains `__version__`, `__author__`, `__email__`,
 `__description__`, `banner`, and `SOURCE_TREE_RUNTIME`. Package-location discovery
@@ -543,6 +543,8 @@ such as `toffee_ut:workflows/ut.yaml` locates the YAML inside the importable pac
 Workspace configuration, `--config`, or `--override` can replace or null the default
 selector; null means framework-only. Explicit plugin workflow selection replaces the
 default baseline rather than stacking on top of it.
+
+Declare top-level business configuration sections with `Plugin(config_sections=("design_with_ppa",), ...)`. Names must be unique lowercase identifiers using letters, digits and underscores, beginning with a letter. Undeclared root fields fail at startup. This field belongs to `Plugin` and declares configuration ownership without exporting data to the runtime snapshot. Config-only providers can declare sections without activating runtime extensions.
 
 Resources and dependency fields of `PluginWorkflow` are optional:
 

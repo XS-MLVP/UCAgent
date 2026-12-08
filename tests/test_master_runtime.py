@@ -35,8 +35,8 @@ def test_cli_master_selects_blank_backend_and_starts_owned_service(tmp_path, cli
     kwargs = verify_agent.call_args.kwargs
     assert "runtime_role" not in kwargs
     assert kwargs["config_file"] == "master.yaml"
-    assert {"backend.key_name": "blank"} in kwargs["cfg_override"]
-    assert {"langfuse.enable": False} in kwargs["cfg_override"]
+    assert {"single.agent.backend.key_name": "blank"} in kwargs["cfg_override"]
+    assert {"single.agent.langfuse.enable": False} in kwargs["cfg_override"]
     assert {
         "vmanager.llm_suggestion.check_fail_refinement.enable": False
     } in kwargs["cfg_override"]
@@ -56,8 +56,8 @@ def test_cli_master_backend_is_a_child_default_without_mcp_requirement(tmp_path,
         run()
 
     kwargs = verify_agent.call_args.kwargs
-    assert {"backend.key_name": "blank"} in kwargs["cfg_override"]
-    assert {"backend.key_name": "codex"} not in kwargs["cfg_override"]
+    assert {"single.agent.backend.key_name": "blank"} in kwargs["cfg_override"]
+    assert {"single.agent.backend.key_name": "codex"} not in kwargs["cfg_override"]
     assert {"launch.default_args.backend": "codex"} in kwargs["cfg_override"]
     cli_runtime.services.start_mcp.assert_not_called()
 
@@ -95,9 +95,9 @@ def test_blank_backend_config_uses_normal_backend_factory_without_model_integrat
             output="unit_test",
             config_file="master.yaml",
             cfg_override=[
-                {"backend.key_name": "blank"},
+                {"common.agent.backend.key_name": "blank"},
                 {"launch.default_args.backend": "codex"},
-                {"langfuse.enable": False},
+                {"common.agent.langfuse.enable": False},
                 {"vmanager.llm_suggestion.check_fail_refinement.enable": False},
                 {"vmanager.llm_suggestion.check_pass_refinement.enable": False},
             ],
@@ -107,7 +107,7 @@ def test_blank_backend_config_uses_normal_backend_factory_without_model_integrat
         )
     try:
         assert isinstance(agent.backend, BlankBackend)
-        assert agent.cfg.backend.key_name == "blank"
+        assert agent.cfg.agent.backend.key_name == "blank"
         assert agent.cfg.launch.default_args.backend == "codex"
         assert agent.message_manage_node is None
         assert agent.langfuse_enable is False

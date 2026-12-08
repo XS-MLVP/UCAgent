@@ -24,9 +24,9 @@ def relay_request(tmp_path, *, backend="langchain", goal="increment the supplied
     (workspace / "inputs/request.json").write_text('{"value": 7, "operation": "increment"}')
     config = tmp_path / "launch.yaml"
     config.write_text("{}\n")
-    overrides = {"backend.key_name": backend, "runtime_options.workflow_handoff_enabled": True,
-        "runtime_options.agent_mode": "multi", "agent_run.role": "super", "multi_agent.max_workers": 1,
-        "langfuse.enable": False, "workflow_handoff": {
+    overrides = {"common.agent.backend.key_name": backend, "runtime_options.workflow_handoff_enabled": True,
+        "runtime_options.agent_mode": "multi", "agent_run.role": "super", "multi.super.delegation.max_subagents": 1,
+        "common.agent.langfuse.enable": False, "workflow_handoff": {
             "goal": goal, "chain_root": str(tmp_path / "chain"),
             "plugin_selectors": [str(PLUGINS / "relay_sink")],
             "allowed_workflows": ["relay-source:produce", "relay-sink:consume"],
@@ -36,7 +36,7 @@ def relay_request(tmp_path, *, backend="langchain", goal="increment the supplied
         executable = tmp_path / "fixture-cli"
         executable.write_text(f"#!{sys.executable}\nimport runpy\nrunpy.run_path({str(helper)!r}, run_name='__main__')\n")
         executable.chmod(0o700)
-        overrides["backend.client_relay"] = {"clss": "ucagent.core.backends.cmdline.UCAgentCmdLineBackend", "args": {
+        overrides["common.agent.backend.client_relay"] = {"clss": "ucagent.core.backends.cmdline.UCAgentCmdLineBackend", "args": {
             "argv": [str(executable), "--dialect-simple", "--relay-fixture"],
             "resume_args": ["--resume-id", "{{ session_id }}"],
             "output": {"format": "jsonl", "events": [
@@ -177,15 +177,15 @@ def test_configured_real_model_relay(tmp_path):
     from ucagent.util.config import get_config
     config = get_config(config_file=str(Path(__file__).parents[1] / "config.yaml"), workspace=str(tmp_path))
     connections = execution_overrides(config)
-    selected = config.get_value("backend.key_name", "langchain")
+    selected = config.get_value("agent.backend.key_name", "langchain")
     if selected == "blank":
         pytest.skip("Configured backend is blank and cannot run a managed Super")
     request = relay_request(tmp_path, backend=selected)
     overrides = dict(request.task_options["cfg_override"])
     overrides.update(connections)
-    overrides["langfuse.enable"] = False
-    overrides["multi_agent.limits.worker_timeout_seconds"] = 120
-    overrides["multi_agent.limits.supervisor_timeout_seconds"] = 120
+    overrides["common.agent.langfuse.enable"] = False
+    overrides["multi.super.delegation.limits.worker_timeout_seconds"] = 120
+    overrides["multi.super.delegation.limits.supervisor_timeout_seconds"] = 120
     overrides["workflow_handoff"]["ready_timeout_seconds"] = 60
     state = run_application(replace(request, task_options={**request.task_options, "cfg_override": overrides}))
     assert state["status"] == "completed"

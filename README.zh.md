@@ -113,7 +113,7 @@ python -m ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
 
 第一条命令准备工作区，第二条打开 TUI 并使用 OpenCode 执行验证。
 
-已经支持的后端请参考 [ucagent/setting.yaml](/ucagent/setting.yaml) 中的`backend`部分。
+已经支持的后端请参考 [ucagent/setting.yaml](/ucagent/setting.yaml) 中的 `common.agent.backend` 部分。
 
 其他启动方式见[使用文档](https://ucagent.open-verify.cc/content/02_usage/01_direct/)。
 
@@ -144,8 +144,7 @@ python -m ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
 
 ```bash
 make multi MULTI_BACKEND=opencode \
-  MULTI_PLUGIN=toffee-ut MULTI_WORKFLOW=toffee-ut:ut \
-  MULTI_OVERRIDES="--override global_agent.root=output"
+  MULTI_OVERRIDES="--override multi.global.policy.root=output"
 ```
 
 进入后输入：“用 ToffeeUT 验证 examples/Adder 下的 Adder。”
@@ -281,7 +280,7 @@ OPENAI_OUTPUT_SIZE=<max_output_size>
 
 **Q: 如何配置不同的 AI 模型？**
 
-A: 在 `config.yaml` 中修改 `openai.model_name` 字段，支持任何 OpenAI 兼容的 API。详见[配置文档](https://ucagent.open-verify.cc/content/02_usage/01_direct/)。
+A: 在 `config.yaml` 中修改 `common.agent.openai.model_name` 字段，支持任何 OpenAI 兼容的 API。详见[配置文档](https://ucagent.open-verify.cc/content/02_usage/01_direct/)。
 
 **Q: 验证过程中出现错误怎么办？**
 

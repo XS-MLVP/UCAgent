@@ -1,6 +1,5 @@
 output: review
 template: null
-call_time_out: 7500
 manager_tools: []
 runtime_options:
   ut_review_session: true
@@ -51,3 +50,7 @@ stage:
       - '有 fix.md 时用 ReviewCase(action="check_format", nodeid=..., document="fix") 检查文件名、标题和本例字段，再调用 Check。'
     reference_files: [guide_doc/ut_bug_review.md]
     checker: [{name: review_result_gate, clss: ToffeeUTReviewChecker, args: {phase: publish}}]
+
+common:
+  agent:
+    call_time_out: 7500

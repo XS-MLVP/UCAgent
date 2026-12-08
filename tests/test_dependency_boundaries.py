@@ -132,7 +132,7 @@ sys.meta_path.insert(0, LauncherBlocked())
 from ucagent import VerifyAgent
 workspace = Path(sys.argv[1])
 agent = VerifyAgent(str(workspace), "DUT", None, config_file="master.yaml",
-    cfg_override=[{"backend.key_name": "blank"}, {"langfuse.enable": False}, {"skill.use_skill": False}],
+    cfg_override=[{"common.agent.backend.key_name": "blank"}, {"common.agent.langfuse.enable": False}, {"skill.use_skill": False}],
     no_embed_tools=True, no_history=True)
 assert not any(name.startswith("ucagent.launcher") for name in sys.modules)
 agent._startup_cleanup.close()

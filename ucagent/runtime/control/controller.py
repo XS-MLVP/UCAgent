@@ -393,7 +393,7 @@ class Controller:
 
     def messages_config(self, key=None, value=None):
         """Read or update message management using the agent's validation contract."""
-        keys = self.agent.cfg.get_value("conversation_summary").as_dict().keys()
+        keys = self.agent.cfg.get_value("agent.conversation_summary").as_dict().keys()
         if key is None:
             return public_data(self.agent.get_messages_cfg(keys))
         updated = self.agent.set_messages_cfg({key: value})

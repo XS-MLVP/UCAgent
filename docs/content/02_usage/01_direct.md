@@ -25,7 +25,7 @@ export EMBED_OPENAI_API_KEY="$OPENAI_API_KEY"
 export EMBED_OPENAI_API_BASE="$OPENAI_API_BASE"
 ```
 
-当前 CLI 的 `--no-embed-tools` 默认值就是 `true`，即默认关闭嵌入工具。需要开启时显式传入：
+single 模式默认关闭嵌入工具；可通过 `single.launch.no_embed_tools` 配置，或在启动时显式传入以下参数开启：
 
 ```bash
 --no-embed-tools false
@@ -34,17 +34,19 @@ export EMBED_OPENAI_API_BASE="$OPENAI_API_BASE"
 也可以把同样的键写入项目 `config.yaml`：
 
 ```yaml
-openai:
-  model_name: "<model_name>"
-  openai_api_key: "<api_key>"
-  openai_api_base: "https://<provider>/v1"
-  api_mode: auto
-  reasoning_effort: xhigh
-embed:
-  model_name: "<embedding_model>"
-  openai_api_key: "<api_key>"
-  openai_api_base: "https://<provider>/v1"
-  dims: 4096
+common:
+  agent:
+    openai:
+      model_name: "<model_name>"
+      openai_api_key: "<api_key>"
+      openai_api_base: "https://<provider>/v1"
+      api_mode: auto
+      reasoning_effort: xhigh
+    embed:
+      model_name: "<embedding_model>"
+      openai_api_key: "<api_key>"
+      openai_api_base: "https://<provider>/v1"
+      dims: 4096
 ```
 
 配置文件支持 `$(NAME: default)` 形式的环境变量占位。分层加载顺序、CLI 覆盖方式和其他模型提供商见[参数说明](./03_option.md)。

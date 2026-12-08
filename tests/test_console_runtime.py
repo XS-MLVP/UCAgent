@@ -17,7 +17,7 @@ from ucagent.runtime.output import OutputBuffer
 def console(tmp_path):
     """Create a real console and host while keeping test output and state isolated."""
     host, runtime = make_host(tmp_path)
-    runtime.agent.cfg.set_value("backend", {"key_name": "test"})
+    runtime.agent.cfg.set_value("agent.backend", {"key_name": "test"})
     runtime.agent.status_info = lambda: {"LLM": "test-model", "Run Time": "0s"}
     runtime.agent.test_tools = []
     runtime.agent.message_echo_handler = None
@@ -103,7 +103,7 @@ from test_runtime_host import make_host
 from ucagent.interfaces.terminal.console import Console
 from ucagent.interfaces.terminal.tui import enter_tui
 host, runtime = make_host(Path(sys.argv[1]))
-runtime.agent.cfg.set_value("backend", {"key_name": "test"})
+runtime.agent.cfg.set_value("agent.backend", {"key_name": "test"})
 runtime.agent.test_tools = []
 
 def open_tui(session):

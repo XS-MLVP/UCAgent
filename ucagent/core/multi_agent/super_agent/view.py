@@ -121,5 +121,5 @@ class WorkerDisplay:
                     if key in usage: stats[label] = usage[key]
             return copy.deepcopy({"mission": scope_mission(worker.stage_manager, self.stages),
                                   "changed_files": files, "tools": tools, "statistics": stats,
-                                  "backend": worker.cfg.backend.key_name,
+                                  "backend": worker.cfg.agent.backend.key_name,
                                   "use_skills": worker.cfg.get_value("skill.use_skill", False)})

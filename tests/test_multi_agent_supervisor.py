@@ -19,7 +19,7 @@ def plan_message(context, name, tasks, scope="auto"):
 
 def test_model_splits_dynamic_tasks_then_receives_results_without_polling(tmp_path, monkeypatch):
     """Super chooses a DAG without predeclared contracts, waits, and plans the next stage."""
-    value = make_agent(tmp_path, max_workers=2, stages=[
+    value = make_agent(tmp_path, max_subagents=2, stages=[
         stage("analysis", output_files=[f"out/{i}.txt" for i in range(3)]),
         stage("report", output_files=["out/report.txt"])])
     entered, release = threading.Event(), threading.Event()
@@ -498,7 +498,7 @@ def test_super_and_worker_both_use_real_independent_langchain_graphs(tmp_path, m
         return model
     monkeypatch.setattr(backend_module, "get_chat_model", factory)
     monkeypatch.setattr(backend_module, "negotiate_openai_api_mode", lambda cfg, **kwargs: None)
-    value = make_agent(tmp_path, config_overrides={"backend.key_name": "langchain"})
+    value = make_agent(tmp_path, config_overrides={"common.agent.backend.key_name": "langchain"})
     try:
         value.one_loop()
         assert value.multi_agent.workflow_state == "completed", value.multi_agent.status()

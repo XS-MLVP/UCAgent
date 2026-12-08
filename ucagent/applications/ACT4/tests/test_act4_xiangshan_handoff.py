@@ -494,7 +494,7 @@ def test_workflow_initializes_with_optional_skills_and_environment(tmp_path, mon
                         workflow_config_file=str(workflow.config_file), plugin_workflow=f"{loaded.plugin.name}:{workflow.name}",
                         plugins=[loaded], template_context_factory=workflow.template_context_factory,
                         plugin_guide_doc_paths=[str(path) for path in workflow.guide_doc_paths],
-                        cfg_override=[{"backend.key_name": "blank"}, {"skill.use_skill": skills}, {"langfuse.enable": False}],
+                        cfg_override=[{"common.agent.backend.key_name": "blank"}, {"skill.use_skill": skills}, {"common.agent.langfuse.enable": False}],
                         no_embed_tools=True, no_history=True)
     try:
         assert len(agent.stage_manager.stages) == 7

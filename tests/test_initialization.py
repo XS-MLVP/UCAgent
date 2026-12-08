@@ -129,13 +129,13 @@ def test_final_config_keeps_workspace_file_and_override_precedence(tmp_path, mon
 def test_startup_modes_preserve_initial_command_order(tmp_path, cli_runtime, options, mode):
     """Services start before ordered user commands and configuration commands."""
     config = tmp_path / "launch.yaml"
-    config.write_text(yaml.safe_dump({"workflow": None, "backend": {"key_name": "blank"}}))
+    config.write_text(yaml.safe_dump({'workflow': None, 'common': {'agent': {'backend': {'key_name': 'blank'}}}}))
     with mock.patch("sys.argv", ["ucagent", str(tmp_path), "DUT", "--config", str(config),
         *options, "--icmd", "pwd", "--icmd", "status"]), \
          mock.patch("ucagent.core.agent.execution.VerifyAgent") as factory, \
          mock.patch("ucagent.interfaces.terminal.tui.enter_tui", return_value="") as tui_entry:
         factory.return_value.cfg.get_value.side_effect = lambda key, default=None: ["config-tail"] if key == "init_cmds" else default
-        factory.return_value.cfg.backend.key_name = "blank"
+        factory.return_value.cfg.agent.backend.key_name = "blank"
         factory.return_value.emulate_config.return_value = None
         cli_runtime.registry.execute.return_value.data = {"ok": True}
         run()
@@ -198,7 +198,7 @@ def test_grouped_help_covers_public_options_and_hides_internal_transport():
     groups = {group.title: group for group in parser._action_groups}
     expected = {
         "Task and workspace": {"workspace", "dut", "workspace_base", "output"},
-        "Configuration and workflows": {"config", "override", "plugin", "workflow"},
+        "Configuration and workflows": {"config", "override", "plugin", "workflow", "explain_config"},
             "Execution and models": {"agent_mode", "max_subagents", "backend", "loop", "loop_msg", "interaction_mode", "icmd", "exit_on_completion", "seed", "sys_tips"},
         "Interface and display": {"human", "tui", "stream_output", "web_console", "web_terminal"},
         "Stages and history": {"force_stage_index", "skip", "unskip", "ref", "no_history"},
@@ -333,7 +333,7 @@ def test_workflow_selection_keeps_only_selected_resources(tmp_path):
     loaded = LoadedPlugin(Plugin(name="probe", version="1.0", description="Preparation probe", root=tmp_path,
         workflows=tuple(workflows)), selector="probe", source="test")
     config = tmp_path / "launch.yaml"
-    config.write_text("workflow: null\nbackend:\n  key_name: blank\n")
+    config.write_text('workflow: null\ncommon:\n  agent:\n    backend:\n      key_name: blank\n')
     results = [resolve_task_configuration(str(tmp_path), "DUT", config_file=str(config), plugins=[loaded],
         plugin_workflow=f"probe:{name}") for name in ("alpha", "beta")]
     for result, name in zip(results, ("alpha", "beta")):
@@ -352,7 +352,8 @@ def test_cli_prepared_configuration_is_reused_by_direct_construction(tmp_path):
     prepared, plan, options = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     with mock.patch("ucagent.core.agent.configuration.get_config", side_effect=AssertionError("duplicate config load")):
         agent = VerifyAgent(**options)
-    assert agent.cfg is prepared.cfg
+    assert agent.cfg is not prepared.cfg
+    assert agent.cfg.agent.as_dict() == prepared.cfg.agent.as_dict()
     assert agent.workflow_config_file == (prepared.workflow_config_file or "")
     assert plan.backend == "blank"
     agent.backend.exit()
@@ -363,10 +364,10 @@ def test_final_config_backend_override_determines_dependency(tmp_path):
     from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     config = tmp_path / "launch.yaml"
-    config.write_text("workflow: null\nbackend:\n  key_name: codex\n")
+    config.write_text('workflow: null\ncommon:\n  agent:\n    backend:\n      key_name: codex\n')
     args = get_args([str(tmp_path), "DUT", "--config", str(config), "--backend", "blank"])
     prepared, plan, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
-    assert prepared.cfg.backend.key_name == plan.backend == "blank"
+    assert prepared.cfg.agent.backend.key_name == plan.backend == "blank"
     assert "mcp" not in plan.services
 
 
@@ -381,7 +382,7 @@ def test_resource_failure_restores_exact_original_document_modes(tmp_path):
     document.write_text("existing task document")
     document.chmod(0o440)
     prepared = resolve_task_configuration(str(tmp_path), "DUT", config_file="master.yaml",
-        cfg_override=[{"backend.key_name": "blank"}])
+        cfg_override=[{"common.agent.backend.key_name": "blank"}])
     with mock.patch("ucagent.core.workspace.assets.copy_skill_files", side_effect=RuntimeError("skill copy failed")):
         with pytest.raises(RuntimeError, match="skill copy failed"):
             prepare_resources(prepared)
@@ -439,13 +440,7 @@ def blank_launch_args(tmp_path, *options):
     target.write_text("preserved input")
     target.chmod(0o640)
     config = tmp_path / "launch.yaml"
-    config.write_text(yaml.safe_dump({
-        "workflow": None, "backend": {"key_name": "blank"}, "langfuse": {"enable": False},
-        "skill": {"use_skill": False}, "un_write_dirs": ["input.txt"],
-        "vmanager": {"llm_suggestion": {"check_fail_refinement": {"enable": False},
-                                        "check_pass_refinement": {"enable": False}}},
-        "stage": [{"name": "probe", "desc": "Probe", "task": ["Inspect evidence"], "checker": []}],
-    }))
+    config.write_text(yaml.safe_dump({'workflow': None, 'common': {'agent': {'backend': {'key_name': 'blank'}, 'langfuse': {'enable': False}}}, 'skill': {'use_skill': False}, 'un_write_dirs': ['input.txt'], 'vmanager': {'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': 'probe', 'desc': 'Probe', 'task': ['Inspect evidence'], 'checker': []}]}))
     return get_args([str(tmp_path), "DUT", "--config", str(config), "--no-history", *options])
 
 
@@ -552,7 +547,8 @@ def test_model_free_queries_and_first_work_prepare_once(tmp_path):
          mock.patch("ucagent.core.backends.langchain.agent.get_chat_model", return_value=model) as create_model, \
          mock.patch("ucagent.core.backends.langchain.agent.create_agent", return_value=graph) as create_graph:
         agent = VerifyAgent(**options)
-        assert agent.cfg is prepared.cfg
+        assert agent.cfg is not prepared.cfg
+        assert agent.cfg.agent.as_dict() == prepared.cfg.agent.as_dict()
         for _ in range(3):
             agent.status_info()
             assert agent.messages_get_raw() == []
@@ -590,7 +586,7 @@ def test_invalid_model_config_fails_only_when_model_is_requested(tmp_path):
                 agent.backend.do_work_values({}, {})
         probe.assert_called_once()
         create.assert_not_called()
-        assert agent.cfg.backend.key_name == "langchain"
+        assert agent.cfg.agent.backend.key_name == "langchain"
         agent._startup_cleanup.close()
 
 

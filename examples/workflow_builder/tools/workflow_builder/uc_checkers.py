@@ -734,7 +734,7 @@ class WorkflowMinimalInitChecker(WorkflowBuildConfigChecker):
             return False, {"error": str(exc), "config_path": str(config_path)}
 
         missing_config: list[str] = []
-        for key in ("workflow", "paths", "model", "loop_settings", "tools", "checkers", "guide_docs"):
+        for key in ("workflow", "paths", "model", "common", "tools", "checkers", "guide_docs"):
             if key not in config:
                 missing_config.append(key)
         tools = config.get("tools", {})
@@ -1340,7 +1340,7 @@ class WorkflowGeneratedConfigChecker(WorkflowBuildConfigChecker):
             config = load_yaml_config(root / "config.yaml")
         except WorkflowBuildError as exc:
             return False, {"error": str(exc)}
-        required = ["workflow", "paths", "model", "loop_settings", "tools", "checkers", "guide_docs", "mission", "stage"]
+        required = ["workflow", "paths", "model", "common", "tools", "checkers", "guide_docs", "mission", "stage"]
         missing = [key for key in required if key not in config]
         expected = [item.get("name") for item in spec.get("stages", []) if isinstance(item, dict)]
         actual = [item.get("name") for item in config.get("stage", []) if isinstance(item, dict)]

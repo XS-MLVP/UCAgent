@@ -14,13 +14,13 @@ class GlobalWorkflowCatalog:
 
     def __init__(self, cfg, *, selectors=(), plugins=()):
         """Discover installed and configured sources; explicit selections resolve conflicts."""
-        allowed = cfg.get_value("global_agent.allowed_workflows", [])
+        allowed = cfg.get_value("multi.global.policy.allowed_workflows", [])
         if not isinstance(allowed, list) or any(not isinstance(ref, str) or ref.count(":") != 1 for ref in allowed):
-            raise ValueError("global_agent.allowed_workflows must be a list of plugin:workflow references")
+            raise ValueError("multi.global.policy.allowed_workflows must be a list of plugin:workflow references")
         self.allowed = set(allowed)
         self.entries, self.errors = {}, []
         self.plugins = {item.plugin.name: item for item in plugins}
-        explicit = list(dict.fromkeys([*selectors, *cfg.get_value("global_agent.plugin_selectors", [])]))
+        explicit = list(dict.fromkeys([*selectors, *cfg.get_value("multi.global.policy.plugin_selectors", [])]))
         roots = list(configured_plugin_search_paths(cfg))
         bundled = Path(__file__).resolve().parents[3] / "applications"
         if bundled.is_dir():
@@ -79,7 +79,7 @@ class GlobalWorkflowCatalog:
     def resolve(self, selector):
         """Resolve an exact or unambiguous workflow selection under the configured policy."""
         if ":" in selector and self.allowed and selector not in self.allowed:
-            raise ValueError(f"Requested workflow {selector!r} is outside global_agent.allowed_workflows")
+            raise ValueError(f"Requested workflow {selector!r} is outside multi.global.policy.allowed_workflows")
         matches = [entry for ref, entry in self.entries.items()
                    if ref == selector or (":" not in selector and entry.workflow.name == selector)]
         if len(matches) != 1:

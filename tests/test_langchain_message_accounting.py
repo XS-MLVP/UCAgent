@@ -22,7 +22,7 @@ from ucagent.core.backends.langchain.middleware.messages import (
 )
 from ucagent.core.backends.langchain.agent import UCAgentLangChainBackend
 from ucagent import VerifyAgent
-from ucagent.util.config import load_yaml_with_env_vars
+from ucagent.util.config import Config, load_yaml_with_env_vars
 from ucagent.util.models import get_chat_model_openai
 
 
@@ -660,9 +660,6 @@ def test_backend_binds_tools_after_verify_agent_finishes_tool_setup(monkeypatch)
         langfuse_enable=False,
     )
 
-    def config_value(key, default=None):
-        return "openai" if key == "model_type" else default
-
     monkeypatch.setattr(
         "ucagent.core.backends.langchain.agent.negotiate_openai_api_mode",
         lambda config, **kwargs: negotiations.append(config) or "responses",
@@ -691,7 +688,7 @@ def test_backend_binds_tools_after_verify_agent_finishes_tool_setup(monkeypatch)
 
     backend = UCAgentLangChainBackend(
         vagent,
-        SimpleNamespace(get_value=config_value),
+        Config({"common": {"agent": {"model_type": "openai"}}}),
     )
     assert backend.message_manage_node.tools == []
     assert negotiations == [] and model_calls == [] and created == {}
@@ -895,7 +892,7 @@ def test_conversation_summary_defaults_and_disabled_limits_parse(monkeypatch):
     for name in env_names:
         monkeypatch.delenv(name, raising=False)
 
-    defaults = load_yaml_with_env_vars(setting_path)["conversation_summary"]
+    defaults = load_yaml_with_env_vars(setting_path)["common"]["agent"]["conversation_summary"]
 
     assert defaults["max_tokens"] is None
     assert defaults["model_context_size"] == 204800
@@ -905,7 +902,7 @@ def test_conversation_summary_defaults_and_disabled_limits_parse(monkeypatch):
 
     monkeypatch.setenv("SUMMARY_MAX_CTX_TOKEN", "0")
     monkeypatch.setenv("SUMMARY_MAX_KEEP_MSG", "0")
-    disabled = load_yaml_with_env_vars(setting_path)["conversation_summary"]
+    disabled = load_yaml_with_env_vars(setting_path)["common"]["agent"]["conversation_summary"]
 
     assert disabled["max_tokens"] == 0
     assert disabled["max_keep_msgs"] == 0
@@ -933,6 +930,7 @@ def test_openai_streaming_requests_provider_usage(monkeypatch):
         seed=1,
     )
 
+    cfg = SimpleNamespace(agent=cfg, seed=cfg.seed)
     get_chat_model_openai(cfg, callbacks=[object()], rate_limiter=None)
 
     assert captured["streaming"] is True
@@ -960,6 +958,7 @@ def test_openai_callbacks_do_not_force_explicit_non_streaming(monkeypatch):
     )
     callback = object()
 
+    cfg = SimpleNamespace(agent=cfg, seed=cfg.seed)
     get_chat_model_openai(
         cfg,
         callbacks=[callback],
@@ -991,6 +990,7 @@ def test_openai_without_callbacks_preserves_configured_streaming(monkeypatch):
         seed=1,
     )
 
+    cfg = SimpleNamespace(agent=cfg, seed=cfg.seed)
     get_chat_model_openai(cfg, callbacks=None, rate_limiter=None)
 
     assert captured["streaming"] is True

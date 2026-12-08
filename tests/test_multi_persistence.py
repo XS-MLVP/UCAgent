@@ -57,13 +57,19 @@ def test_inbox_legacy_list_migrates_and_overflow_never_drops_pending(tmp_path, m
     assert [item["text"] for item in inbox.items if item["state"] == "queued"] == ["pending"]
 
 
-@pytest.mark.parametrize("failed_write", [0, 1, 2, 3])
+@pytest.mark.parametrize("failed_write", [0, 1, 2, 3, 4])
 def test_master_commit_recovers_one_complete_generation(tmp_path, monkeypatch, failed_write):
     """Interrupt each write boundary and reopen either the old or the fully committed snapshot."""
     import ucagent.runtime.task_store as module
     store = TaskStore(tmp_path)
-    old = dict(agents={"version": 1}, tasks={"version": 1}, workspaces={"version": 1})
-    new = dict(agents={"version": 2}, tasks={"version": 2}, workspaces={"version": 2})
+    def generation(version):
+        """Include a real managed launch so private material participates in crash recovery."""
+        return dict(agents={"version": version}, workspaces={"version": version},
+                    tasks={"version": version, "tasks": {"task-000001": {
+                        "task_id": "task-000001", "role": "super",
+                        "cli_args_structured": {"launch_config": {"layers": [], "overrides": [
+                            {"common.agent.connection.api_key": f"fixture-private-generation-{version}"}]}}}}})
+    old, new = generation(1), generation(2)
     store.save(**old)
     writes = []
     def broken(path, data, **kwargs):
@@ -78,9 +84,15 @@ def test_master_commit_recovers_one_complete_generation(tmp_path, monkeypatch, f
             store.save(**new)
     reopened = TaskStore(tmp_path)
     reopened.recover()
-    expected = old if failed_write == 0 else new
+    # Private material is published before the redo record; neither pre-commit failure replaces state.
+    expected = old if failed_write < 2 else new
     assert {name: reopened.read(name + ".json", None) for name in expected} == expected
     assert not reopened.pending.exists()
+    public_tasks = (tmp_path / "tasks.json").read_text()
+    assert "fixture-private-generation-" not in public_tasks
+    persisted = json.loads(public_tasks)["tasks"]["task-000001"]
+    material = tmp_path / "private_launch" / (persisted["launch_material"] + ".json")
+    assert material.stat().st_mode & 0o777 == 0o600
 
 
 def test_corrupt_master_commit_is_preserved(tmp_path):

@@ -20,7 +20,7 @@ def backend(monkeypatch):
     owner = SimpleNamespace(context_management_strategy="TrimAndSummaryMiddleware", max_summary_tokens=32,
                             max_keep_msgs=10, max_token=100000, tail_keep_msgs=2, stream_output=False,
                             test_tools=[], thread_id="checkpoint-test", langfuse_enable=False)
-    backend = UCAgentLangChainBackend(owner, Config({"model_type": "offline"}))
+    backend = UCAgentLangChainBackend(owner, Config({'common': {'agent': {'model_type': 'offline'}}}))
     monkeypatch.setattr("ucagent.core.backends.langchain.agent.get_chat_model", lambda *args, **kwargs: object())
 
     def create_graph(**kwargs):

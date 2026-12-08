@@ -150,14 +150,17 @@ class AgentSessions:
         schema = getattr(entry.workflow, "preparation_schema", None) or PreparationOptions
         options = schema.model_validate(spec.preparation).model_dump(exclude_unset=True)
         profile = self.settings.launch_profiles[spec.launch_profile]
+        from ucagent.core.agent.settings import child_launch_config
+        parent_cfg = getattr(getattr(self.service, "agent", None), "cfg", None)
+        execution_config = child_launch_config(parent_cfg) if parent_cfg is not None else {"layers": [], "overrides": []}
         config = self.settings.target_configs.get(spec.workflow) or profile.config or self.config_file
         if config and not Path(config).is_absolute():
             config = str((self.workspace / config).resolve())
         identity = {"workflow": spec.workflow, "source_workspace": str(source), "dut_name": dut,
-                    "preparation": options, "config": config, "override": profile.override,
+                    "preparation": options, "config": config, "override": profile.config_overrides(),
                     "inputs": {key: ref.model_dump() for key, ref in spec.inputs.items()}}
         identity["config_digest"] = business_configuration_digest(
-            config, profile.override, str(source), entry.workflow.config_file, dut_name=dut,
+            config, profile.config_overrides(), str(source), entry.workflow.config_file, dut_name=dut,
             template_context_factory=entry.workflow.template_context_factory,
             config_applications=self.catalog.plugins.values())
         from ucagent.util.log_files import log_source_exclusions
@@ -179,7 +182,8 @@ class AgentSessions:
                        name: item.source if item.python_import_root is not None else item.selector
                        for name, item in self.catalog.plugins.items() if item.plugin.kind == "application"
                    })},
-                   "profile": profile.model_dump(), "launch_profile": spec.launch_profile, "owner_session_id": str(self.root), "request_id": request_id,
+                   "execution_config": execution_config,
+                   "profile": profile.model_dump(exclude_unset=True), "launch_profile": spec.launch_profile, "owner_session_id": str(self.root), "request_id": request_id,
                    "resources": profile.resources, "preparation_timeout": profile.preparation_timeout,
                    "execution_policy": {"max_parallel_supers": self.settings.max_parallel_supers,
                                         "max_runs_per_request": self.settings.max_runs_per_request,
@@ -315,15 +319,18 @@ class AgentSessions:
                 preparation = next((ws.get("workflow_preparation", {}) for ws in self.client.workspaces()
                                     if ws.get("workspace_id") == row["workspace_id"]), {})
                 key = hashlib.sha256(f"{self.root}:continue:{task_id}:{row['client_id']}:{continuation['request_id']}".encode()).hexdigest()
-                task = self.client.relaunch({"task_id": task_id, "expected_client_id": row["client_id"],
+                from ucagent.core.agent.settings import child_launch_config
+                parent_cfg = getattr(getattr(self.service, "agent", None), "cfg", None)
+                task = self.client.relaunch({"task_id": task_id,
+                    "execution_config": child_launch_config(parent_cfg) if parent_cfg is not None else {"layers": [], "overrides": []}, "expected_client_id": row["client_id"],
                     "submission_key": key, "request_id": continuation["request_id"],
                     "retry_preparation": bool(preparation and preparation.get("status") != "ready"),
                     "owner_session_id": str(self.root), "resources": profile.resources,
                     "execution_policy": {"max_parallel_supers": self.settings.max_parallel_supers,
                                          "max_runs_per_request": self.settings.max_runs_per_request,
                                          "resources": self.settings.resources},
-                    **({"config": str((self.workspace / config).resolve())} if config else {}),
-                    "profile": profile.model_dump()})
+                    "config": str((self.workspace / config).resolve()) if config else None,
+                    "profile": profile.model_dump(exclude_unset=True)})
                 continuation.update(client_id=task["client_id"], relaunched=True, action="starting")
                 row = self._status(task)
             elif row["process_status"] == "running" and row.get("cmd_api", {}).get("status") == "running":

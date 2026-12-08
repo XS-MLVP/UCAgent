@@ -241,9 +241,9 @@ def test_local_plugin_import_root_is_available_to_test_subprocesses(
         output="unit_test",
         config_file="master.yaml",
         cfg_override=[
-            {"backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "blank"},
             {"guide_doc.enable": False},
-            {"langfuse.enable": False},
+            {"common.agent.langfuse.enable": False},
             # master.yaml disables the default task workflow; declare the
             # manager tool and its free runner explicitly (dotted path
             # resolves without a registry, like DesignWithPPA workflows do).
@@ -1178,7 +1178,7 @@ def launch_extensions(tmp_path, monkeypatch):
         provider = importlib.import_module(module + ".provider")
         descriptor = provider.get_plugin()
         monkeypatch.setattr(provider, "get_plugin", lambda: replace(
-            descriptor, launch_hooks=PluginLaunchHooks(**callbacks),
+            descriptor, launch_hooks=PluginLaunchHooks(**callbacks), config_sections=("probe",),
         ))
 
     for name in ("sample-app", "sample-plugin"):
@@ -1295,10 +1295,10 @@ def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, o
     application_hook = mock.Mock()
     set_hooks("sample_plugin", before_launch=hook)
     set_hooks("sample_app", before_launch=application_hook)
-    overrides = {"backend.key_name": "blank"}
+    overrides = {"common.agent.backend.key_name": "blank"}
     if managed:
         overrides.update({"runtime_options.agent_mode": "multi", "agent_run.role": "super",
-                          "agent_run.id": "verify", "agent_run.result_path": str(tmp_path / "result.json")})
+                          "multi.sub.agent.backend.key_name": "langchain", "agent_run.task_id": "verify", "agent_run.result_path": str(tmp_path / "result.json")})
     request = LaunchRequest(
         task_options={"workspace": None, "dut_name": "Adder", "config_file": str(config),
                       "cfg_override": overrides},
@@ -1400,7 +1400,7 @@ def test_plugin_discovery_uses_only_search_path_overrides() -> None:
         {"design_with_ppa.rtl.language": "chisel"},
         {"plugin.search_paths": ["/plugins"]},
         {"plugin.search_paths[0]": "/other-plugins"},
-        {"backend.key_name": "opencode"},
+        {"common.agent.backend.key_name": "opencode"},
     ]
 
     assert discovery_overrides(overrides) == [
@@ -1440,6 +1440,7 @@ def test_plugin_workflow_keeps_declared_skills_optional_when_disabled(
     ).replace(
         "        tool_factories=(create_tools,),",
         "        tool_factories=(create_tools,),\n"
+        "        config_sections=('workflow_only',),\n"
         "        workflows=(PluginWorkflow(\n"
         '            name="analyze",\n'
         '            config_file=root / "workflow.yaml",\n'
@@ -1580,10 +1581,10 @@ def test_verify_agent_direct_plugin_activation_copies_docs_and_optional_skills(
             output="unit_test",
             config_file="master.yaml",
             cfg_override=[
-                {"backend.key_name": "blank"},
+                {"common.agent.backend.key_name": "blank"},
                 {"guide_doc.enable": True},
                 {"skill.use_skill": use_skill},
-                {"langfuse.enable": False},
+                {"common.agent.langfuse.enable": False},
                 {"vmanager.llm_suggestion.check_fail_refinement.enable": False},
                 {"vmanager.llm_suggestion.check_pass_refinement.enable": False},
             ],
@@ -1666,10 +1667,10 @@ def test_verify_agent_refreshes_plugin_docs_after_interrupted_run(
             output="unit_test",
             config_file="master.yaml",
             cfg_override=[
-                {"backend.key_name": "blank"},
+                {"common.agent.backend.key_name": "blank"},
                 {"guide_doc.enable": True},
                 {"skill.use_skill": False},
-                {"langfuse.enable": False},
+                {"common.agent.langfuse.enable": False},
                 {"vmanager.llm_suggestion.check_fail_refinement.enable": False},
                 {"vmanager.llm_suggestion.check_pass_refinement.enable": False},
             ],
@@ -1734,7 +1735,7 @@ def test_verify_agent_rejects_plugin_doc_conflicting_with_base_runtime_doc(
             config_file="master.yaml",
             guide_doc_path=[str(core_docs)],
             cfg_override=[
-                {"backend.key_name": "blank"},
+                {"common.agent.backend.key_name": "blank"},
                 {"guide_doc.enable": True},
             ],
             no_embed_tools=True,
@@ -1788,7 +1789,7 @@ def test_verify_agent_composes_core_and_plugin_guide_docs_by_policy(
         config_file="master.yaml",
         guide_doc_path=[str(core_docs)],
         cfg_override=[
-            {"backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "blank"},
             {"guide_doc.enable": True},
             {
                 "guide_doc.core_copy_policy.override": [
@@ -1796,7 +1797,7 @@ def test_verify_agent_composes_core_and_plugin_guide_docs_by_policy(
                 ]
             },
             {"guide_doc.core_copy_policy.ignore": ["dut_bug_analysis.md"]},
-            {"langfuse.enable": False},
+            {"common.agent.langfuse.enable": False},
         ],
         no_embed_tools=True,
         no_history=True,
@@ -1858,7 +1859,7 @@ def test_verify_agent_filters_plugin_guide_docs_after_template_resolution(
         config_file="master.yaml",
         guide_doc_path=[str(core_docs)],
         cfg_override=[
-            {"backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "blank"},
             {"guide_doc.enable": True},
             {
                 "guide_doc.plugin_copy_policy": {
@@ -1867,7 +1868,7 @@ def test_verify_agent_filters_plugin_guide_docs_after_template_resolution(
                     "ignore": ["coding_standard_verilog.md"],
                 }
             },
-            {"langfuse.enable": False},
+            {"common.agent.langfuse.enable": False},
         ],
         no_embed_tools=True,
         no_history=True,
@@ -1914,9 +1915,9 @@ def test_verify_agent_rejects_plugin_doc_symlink_parent(
             output="unit_test",
             config_file="master.yaml",
             cfg_override=[
-                {"backend.key_name": "blank"},
+                {"common.agent.backend.key_name": "blank"},
                 {"guide_doc.enable": True},
-                {"langfuse.enable": False},
+                {"common.agent.langfuse.enable": False},
             ],
             no_embed_tools=True,
             no_history=True,
@@ -1953,7 +1954,7 @@ def test_verify_agent_rejects_doc_contribution_when_runtime_docs_are_disabled(
             dut_name="empty",
             output="unit_test",
             config_file="master.yaml",
-            cfg_override=[{"backend.key_name": "blank"}],
+            cfg_override=[{"common.agent.backend.key_name": "blank"}],
             no_embed_tools=True,
             no_history=True,
             plugins=[LoadedPlugin(plugin, "doc-plugin", "test")],
@@ -1979,7 +1980,7 @@ def test_verify_agent_allows_protected_template_file_inside_render_target(
         output="out",
         config_file="master.yaml",
         cfg_override=[
-            {"backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "blank"},
             {"template": "managed"},
             {"un_write_dirs": ["out/locked.py"]},
         ],
@@ -2020,7 +2021,7 @@ def test_verify_agent_rejects_protected_directory_inside_render_target(
             output="out",
             config_file="master.yaml",
             cfg_override=[
-                {"backend.key_name": "blank"},
+                {"common.agent.backend.key_name": "blank"},
                 {"template": "blocked"},
                 {"un_write_dirs": ["out/ro_dir"]},
             ],
@@ -2053,7 +2054,7 @@ def test_verify_agent_rejects_template_target_overlapping_read_only_input(
             output="dut",
             config_file="master.yaml",
             cfg_override=[
-                {"backend.key_name": "blank"},
+                {"common.agent.backend.key_name": "blank"},
                 {"template": "blocked"},
                 {"un_write_dirs": ["dut"]},
             ],
@@ -2085,7 +2086,7 @@ def test_verify_agent_rejects_wildcard_read_only_pattern_overlapping_render_targ
             output="out",
             config_file="master.yaml",
             cfg_override=[
-                {"backend.key_name": "blank"},
+                {"common.agent.backend.key_name": "blank"},
                 {"template": "blocked"},
                 {"un_write_dirs": ["out/*.py"]},
             ],
@@ -2116,7 +2117,7 @@ def test_verify_agent_accepts_wildcard_read_only_pattern_away_from_render_target
         output="out",
         config_file="master.yaml",
         cfg_override=[
-            {"backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "blank"},
             {"template": "managed"},
             {"un_write_dirs": ["dut/*.v"]},
         ],
@@ -2158,7 +2159,7 @@ def test_verify_agent_write_dirs_carve_out_protected_tree(tmp_path: Path) -> Non
         output="out",
         config_file="master.yaml",
         cfg_override=[
-            {"backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "blank"},
             {"template": "managed"},
             {"un_write_dirs": ["dut"]},
             {"write_dirs": ["out", "dut/*.md", "dut/dut.db"]},
@@ -2207,7 +2208,7 @@ def test_verify_agent_renders_resolved_template_override_values(
         output="generated",
         config_file="master.yaml",
         cfg_override=[
-            {"backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "blank"},
             {"template": "language"},
             {"template_overwrite.SOURCE_FILE": "{DUT}.scala"},
             {"template_overwrite.SOURCE_LANGUAGE": "chisel"},
@@ -2240,13 +2241,13 @@ def test_verify_agent_renders_dynamic_workflow_template_context(
     )
     workflow_config = tmp_path / "workflow.yaml"
     workflow_config.write_text(
-        "sample:\n  language: chisel\n", encoding="utf-8"
+        "runtime_options:\n  source_language: chisel\n", encoding="utf-8"
     )
 
     def template_context(cfg, base_context):
         """Select a source scaffold from the final language option."""
 
-        language = cfg.get_value("sample.language")
+        language = cfg.get_value("runtime_options.source_language")
         return {
             "SOURCE_FILE": f"{base_context['DUT']}.scala",
             "SOURCE_BODY": f"language={language}\n",
@@ -2258,7 +2259,7 @@ def test_verify_agent_renders_dynamic_workflow_template_context(
         output="generated",
         config_file="master.yaml",
         cfg_override=[
-            {"backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "blank"},
             {"template": "language"},
         ],
         workflow_config_file=str(workflow_config),

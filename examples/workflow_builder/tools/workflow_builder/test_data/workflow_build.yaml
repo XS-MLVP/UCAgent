@@ -149,9 +149,11 @@ config:
   model:
     provider: "openai-compatible"
     name: "default-model"
-  loop_settings:
-    max_loop_retry: 5
-    retry_delay_start: 3
+  common:
+    agent:
+      loop_settings:
+        max_loop_retry: 5
+        retry_delay_start: 3
   tools:
     RunTestCases:
       test_dir: .workflow/tool_tests/cases

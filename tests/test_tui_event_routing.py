@@ -230,7 +230,7 @@ async def test_mcp_control_result_uses_original_projection_in_messages():
     from ucagent.util.output import OUTPUT_SINK
 
     payload = {"stage": "mission: example\ncurrent_stage:\n  task: write report",
-               "planning_token": "coordination-marker", "roles": {"worker": {}}, "max_workers": 2}
+               "planning_token": "coordination-marker", "roles": {"worker": {}}, "max_subagents": 2}
     service = SimpleNamespace(charge_planning_tool=lambda action: None,
                               observe_supervisor_success=lambda *args: None,
                               planning_context=lambda: payload)
@@ -245,11 +245,14 @@ async def test_mcp_control_result_uses_original_projection_in_messages():
     assert "coordination-marker" in events.read("activity")["data"][-1]["content"]
     app = AttachApp(View(events))
     async with app.run_test(size=(140, 46)) as pilot:
-        await pilot.pause(.2)
+        await pilot.pause()
         page = app.screen
-        await page.refresh_view()
         messages = page.query_one(MessagesPanel)
         expected = "CurrentTips: started\nCurrentTips: " + payload["stage"] + "\n"
+        # The page fetches events in a background worker. Wait for delivery before checking rendering.
+        async with asyncio.timeout(5):
+            while not displayed(messages):
+                await pilot.pause(.02)
         assert displayed(messages) == expected
         assert "coordination-marker" not in displayed(messages)
         console = page.query_one(ConsoleWidget)
