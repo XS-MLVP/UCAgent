@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 from ucagent.core.multi_agent.global_agent.session_contracts import SuperProfile
@@ -19,13 +20,58 @@ class TaskStore:
         self.root = Path(root)
         self.pending = self.root / "pending_commit.json"
 
+    def protect_launch(self, task):
+        """Move managed launch inputs into private storage before publishing task metadata."""
+        saved = copy.deepcopy(task)
+        if task.get("role") != "super":
+            return saved
+        fields = ("cli_args_structured", "waiting_request", "env", "cli_args_extra")
+        private = {key: saved.pop(key) for key in fields if key in saved}
+        directory = self.root / "private_launch"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(directory, 0o700)
+        encoded = json.dumps(private, sort_keys=True).encode("utf-8")
+        reference = hashlib.sha256(encoded).hexdigest()
+        path = directory / (reference + ".json")
+        if not path.exists():
+            atomic_json(path, private, private=True)
+        saved["launch_material"] = reference
+        return saved
+
+    def restore_launch(self, task):
+        """Restore private inputs for recovery; missing material must never select defaults."""
+        saved = dict(task)
+        reference = saved.pop("launch_material", None)
+        if reference is None:
+            if task.get("role") == "super":
+                raise ValueError("Managed task is missing private launch material; restart this task from Global")
+            return saved
+        if not isinstance(reference, str) or not re.fullmatch(r"[a-f0-9]{64}", reference):
+            raise ValueError("Invalid private launch reference; restart this task from Global")
+        path = self.root / "private_launch" / (reference + ".json")
+        try:
+            if path.stat().st_mode & 0o077:
+                raise ValueError("Private launch material has unsafe permissions")
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise ValueError("Cannot restore private launch configuration; restart this task from Global") from error
+        if (not isinstance(data, dict) or set(data) - {"cli_args_structured", "waiting_request", "env", "cli_args_extra"}
+                or hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest() != reference):
+            raise ValueError("Invalid private launch material; restart this task from Global")
+        return {**saved, **data}
+
     def read(self, name, default):
         """Read a document without hiding malformed or inaccessible persistent state."""
         path = self.root / name
         if not path.exists():
             return default
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if name == "tasks.json":
+                data["tasks"] = {key: self.restore_launch(row) for key, row in data.get("tasks", {}).items()}
+            elif path.name == "task.json":
+                data = self.restore_launch(data)
+            return data
         except (OSError, ValueError) as error:
             raise ValueError(f"Cannot load persistent state {path}: {error}") from error
 
@@ -50,16 +96,32 @@ class TaskStore:
     def save(self, *, agents, tasks, workspaces):
         """Commit a full consistent snapshot; interrupted publication is replayed on reopen."""
         self.recover()
+        tasks = {**tasks, "tasks": {key: self.protect_launch(row) for key, row in tasks["tasks"].items()}}
         atomic_json(self.pending, {"version": 1, "documents": {
             "agents.json": agents, "tasks.json": tasks, "workspaces.json": workspaces}}, private=True)
         self.recover()
+        self.prune_launch_material()
+
+    def prune_launch_material(self):
+        """Remove only private blobs no longer referenced by committed tasks or execution history."""
+        documents = [self.root / "tasks.json", *(self.root / "task_history").glob("*/*/task.json")]
+        referenced = set()
+        for path in documents:
+            if not path.is_file():
+                continue
+            data = json.loads(path.read_text(encoding="utf-8"))
+            rows = data.get("tasks", {}).values() if path.name == "tasks.json" else [data]
+            referenced.update(row["launch_material"] for row in rows if "launch_material" in row)
+        for path in (self.root / "private_launch").glob("*.json"):
+            if path.stem not in referenced:
+                path.unlink()
 
     def archive(self, task):
         """Preserve one execution before relaunch or removal changes its task record."""
         # History views are derived from these archives; nesting them would duplicate
         # every earlier execution again on each relaunch.
         saved = {key: value for key, value in task.items() if key != "worker_history"}
-        atomic_json(self.root / "task_history" / task["task_id"] / task["client_id"] / "task.json", saved, private=True)
+        atomic_json(self.root / "task_history" / task["task_id"] / task["client_id"] / "task.json", self.protect_launch(saved), private=True)
 
     def worker_history(self, task_id, current_client_id):
         """Recover read-only Sub views from archived executions, once on task creation/load."""

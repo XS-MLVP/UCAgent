@@ -38,9 +38,7 @@ def generic(root, parameters=None):
 
 def launch_config(tmp_path, mode="reuse", **updates):
     """Write a task config with deliberately document-only mission overrides."""
-    data = {"rtl2spec": {"workspace": "workspace", "module": "Block", "workflow": "generic-design-document", "mode": mode, "source": "saved"},
-            "unitytest": {"enabled": True}, "backend": {"key_name": "blank"}, "template_overwrite": {"GENERIC_CONFIG": "Configured"},
-            "mission": {"name": "DOCUMENT_ONLY"}, "tools": {"selected_tools": ["RTL2SpecCommand"]}, "langfuse": {"enable": False}}
+    data = {'rtl2spec': {'workspace': 'workspace', 'module': 'Block', 'workflow': 'generic-design-document', 'mode': mode, 'source': 'saved'}, 'unitytest': {'enabled': True}, 'common': {'agent': {'backend': {'key_name': 'blank'}, 'langfuse': {'enable': False}}}, 'template_overwrite': {'GENERIC_CONFIG': 'Configured'}, 'mission': {'name': 'DOCUMENT_ONLY'}, 'tools': {'selected_tools': ['RTL2SpecCommand']}}
     data.update(updates)
     path = tmp_path / "run.yaml"
     path.write_text(yaml.safe_dump(data))
@@ -319,7 +317,7 @@ def test_two_missions_keep_the_explicit_unittest_workflow_isolated(tmp_path, mon
         assert cfg.mission.name != "DOCUMENT_ONLY"
         assert len(cfg.stage) > 4
         assert cfg.template == "unit_test"
-        assert cfg.backend.key_name == "blank"
+        assert cfg.agent.backend.key_name == "blank"
         assert selected_config.stat().st_mode & 0o077 == 0
         assert (Path(args.workspace) / "Block_Doc/Block_design_document_zh.md").read_bytes() == b"\xef\xbb\xbfdesign\r\n"
 

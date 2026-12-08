@@ -12,6 +12,8 @@ from ucagent.interfaces.cli.options import parse_launch_options
 from ucagent.launcher.plan import LaunchRequest
 from ucagent.launcher.preparation import prepare_launch
 from ucagent.core.multi_agent.mode import agent_role
+from ucagent.core.agent.settings import child_launch_config
+from ucagent.util.config import LAUNCH_CONFIG
 from ucagent.core.multi_agent.super_agent.contracts import load_settings
 from ucagent.core.multi_agent.global_agent.session_contracts import load_global_settings, SuperSpec
 from ucagent.interfaces.server.api_master.server import MasterApiServer
@@ -23,14 +25,14 @@ ROOT = Path(__file__).resolve().parents[1]
 def request(tmp_path, *flags, config=None):
     """Use isolated explicit configuration without changing operator settings."""
     file = tmp_path / "launch.yaml"
-    file.write_text(yaml.safe_dump(config or {"backend": {"key_name": "langchain"}}))
+    file.write_text(yaml.safe_dump(config or {'common': {'agent': {'backend': {'key_name': 'langchain'}}}}))
     return LaunchRequest(**parse_launch_options(get_args([str(tmp_path), *flags, "--config", str(file)])))
 
 
 @pytest.mark.parametrize("source", ["cli", "config", "workspace"])
 def test_idle_multi_has_global_only_and_no_business_resources(tmp_path, source):
     """Resolve every public mode source into an idle, isolated Global."""
-    config = {"backend": {"key_name": "langchain"}, "stage": [{"name": "must-not-run"}]}
+    config = {'common': {'agent': {'backend': {'key_name': 'langchain'}}}, 'stage': [{'name': 'must-not-run'}]}
     flags = ["--agent-mode", "multi"] if source == "cli" else []
     if source == "config": config["runtime_options"] = {"agent_mode": "multi"}
     if source == "workspace":
@@ -52,15 +54,15 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     launch = request(tmp_path, "Adder",
                      "--workflow", "toffee-ut:ut", "--max-subagents", "3",
                      "--loop-msg", "Keep exact instruction", "--output", "verification",
-                     "--override", "multi_agent.limits.worker_tool_calls=17", "--no-use-skill",
+                     "--override", "multi.super.delegation.limits.worker_tool_calls=17", "--no-use-skill",
                      config=example)
     prepared, plan, _ = prepare_launch(launch)
     assert prepared.initial_workflow == "toffee-ut:ut"
     assert launch.initial_instruction == "Keep exact instruction"
     assert not any(c.startswith(("chat ", "loop")) for c in plan.commands)
     settings = load_global_settings(prepared.cfg)
-    assert settings.launch_profiles["standard"].backend == "codex"
-    assert settings.launch_profiles["standard"].max_subagents == 3
+    assert settings.launch_profiles["standard"].super.agent.backend["key_name"] == "codex"
+    assert settings.launch_profiles["standard"].super.delegation.max_subagents == 3
     assert plan.backend == "opencode"
     assert prepared.output == "mission" and "mcp" not in plan.services
     child = tmp_path / "child"
@@ -70,7 +72,8 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     server._workspaces[ws["workspace_id"]]["picker_workspace"] = str(child)
     profile = settings.launch_profiles["standard"]
     req = {"role": "super", "task_id": ws["task_id"], "workspace_id": ws["workspace_id"], "client_id": "test-client",
-           "profile": profile.model_dump(), "workflow": prepared.initial_workflow,
+           "profile": profile.model_dump(exclude_unset=True), "workflow": prepared.initial_workflow,
+           "execution_config": child_launch_config(prepared.cfg),
            "plugin": [str(ROOT / "ucagent/applications/ToffeeUT")], "dut_name": "Adder",
            "config": str(tmp_path / "launch.yaml"), "instruction": launch.initial_instruction}
     req = server._managed_launch_request(req)
@@ -81,15 +84,19 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     assert "--internal-super" in argv and "--agent-mode" not in argv
     assert argv.count("--plugin") == 1
     assert argv[argv.index("--plugin") + 1] == str(ROOT / "ucagent/applications/ToffeeUT")
-    child_launch = LaunchRequest(**parse_launch_options(get_args(argv[2:])))
-    child_prepared, child_plan, _ = prepare_launch(child_launch)
+    token = LAUNCH_CONFIG.set(req["launch_config"])
+    try:
+        child_launch = LaunchRequest(**parse_launch_options(get_args(argv[2:])))
+        child_prepared, child_plan, _ = prepare_launch(child_launch)
+    finally:
+        LAUNCH_CONFIG.reset(token)
     assert agent_role(child_prepared.cfg) == "super" and child_prepared.initial_workflow is None
     assert child_prepared.plugin_workflow == "toffee-ut:ut" and child_prepared.dut_name == "Adder"
     assert child_prepared.output == "verification"
-    assert child_prepared.cfg.get_value("multi_agent.max_workers") == 3
+    assert child_prepared.cfg.get_value("multi.super.delegation.max_subagents") == 3
     assert child_plan.backend == "codex"
     assert load_settings(child_prepared.cfg, child).roles["worker"].backend == "langchain"
-    assert child_prepared.cfg.get_value("multi_agent.limits.worker_tool_calls") == 17
+    assert child_prepared.cfg.get_value("multi.super.delegation.limits.worker_tool_calls") == 17
     assert child_prepared.cfg.get_value("skill.use_skill") is False
     assert child_plan.interface == "none" and "loop 'Keep exact instruction'" in child_plan.commands
 
@@ -101,19 +108,20 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
 def test_explicit_profile_backend_and_worker_limit(tmp_path, flags, configured, expected):
     """Apply only explicit CLI embedding choices to independently configured child backends."""
     launch = request(tmp_path, "--agent-mode", "multi", "--backend", "codex", "--max-subagents", "4", *flags,
-        config={"global_agent": {"launch_profiles": {"special": {
-            "backend": "langchain", "no_embed_tools": configured}}}})
+        config={'multi': {'global': {'launch_profiles': {'special': {'super': {'agent': {'backend': {'key_name': 'langchain'}}, 'launch': {'no_embed_tools': configured}}}}}}})
     prepared, _, _ = prepare_launch(launch)
     profiles = load_global_settings(prepared.cfg).launch_profiles
-    assert profiles["standard"].backend == "codex" and profiles["special"].backend == "langchain"
-    assert profiles["special"].no_embed_tools is expected
-    assert all(p.max_subagents == 4 for p in profiles.values())
+    assert prepared.cfg.agent.backend.key_name == "codex"
+    assert "key_name" not in profiles["standard"].super.agent.backend
+    assert profiles["special"].super.agent.backend["key_name"] == "langchain"
+    assert profiles["special"].super.launch.no_embed_tools is expected
+    assert all(p.super.delegation.max_subagents == 4 for p in profiles.values())
 
 
 @pytest.mark.parametrize("flags,error", [
     (["--agent-mode", "multi", "--workflow", "unittest:unittest"], "DUT name"),
-    (["DUT", "--agent-mode", "single", "--max-subagents", "2"], "delegated execution"),
-    (["--agent-mode", "multi", "--max-subagents", "129"], "0..128"),
+    (["DUT", "--agent-mode", "single", "--max-subagents", "2"], "multi-agent execution"),
+    (["--agent-mode", "multi", "--max-subagents", "129"], "1..128"),
     (["DUT", "--internal-super"], "agent_run.task_id"),
     (["--agent-mode", "multi", "--as-master"], "Master"),
 ])
@@ -146,8 +154,8 @@ def test_replaced_mode_fields_are_rejected(tmp_path, key, value):
 def test_startup_workflow_obeys_catalog_policy(tmp_path, allowed):
     """Reject malformed policy and exact startup tasks outside the allowed catalog."""
     launch = request(tmp_path, "Adder", "--agent-mode", "multi", "--workflow", "unittest:unittest",
-                     config={"global_agent": {"allowed_workflows": allowed}})
-    with pytest.raises(ValueError, match="global_agent.allowed_workflows"):
+                     config={'multi': {'global': {'policy': {'allowed_workflows': allowed}}}})
+    with pytest.raises(ValueError, match="multi.global.policy.allowed_workflows"):
         prepare_launch(launch)
 
 
@@ -186,29 +194,21 @@ def get_plugin():
     workspace.mkdir()
     (workspace / "DUT.v").write_text("module DUT; endmodule")
     config = tmp_path / "config.yaml"
-    config.write_text(yaml.safe_dump({"backend": {"key_name": "fixture_multi", "fixture_multi": {
-        "clss": "ucagent.core.backends.cmdline.UCAgentCmdLineBackend", "args": {
-        "argv": [sys.executable, str(ROOT / "tests/helpers/session_cli.py"), "--dialect-simple"],
-        "resume_args": ["--resume-id", "{{ session_id }}"],
-        "output": {"format": "jsonl", "events": [{"match": {"event": "start"}, "session": "conversation"},
-                    {"match": {"event": "message"}, "text": "body.text"}, {"match": {"event": "done"}, "done": True}]}}}},
-        "langfuse": {"enable": False}, "vmanager": {"llm_suggestion": {
-            "check_fail_refinement": {"enable": False}, "check_pass_refinement": {"enable": False}}}}))
+    config.write_text(yaml.safe_dump({'common': {'agent': {'backend': {'key_name': 'fixture_multi', 'fixture_multi': {'clss': 'ucagent.core.backends.cmdline.UCAgentCmdLineBackend', 'args': {'argv': [sys.executable, str(ROOT / 'tests/helpers/session_cli.py'), '--dialect-simple'], 'resume_args': ['--resume-id', '{{ session_id }}'], 'output': {'format': 'jsonl', 'events': [{'match': {'event': 'start'}, 'session': 'conversation'}, {'match': {'event': 'message'}, 'text': 'body.text'}, {'match': {'event': 'done'}, 'done': True}]}}}}, 'langfuse': {'enable': False}}}, 'vmanager': {'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}}))
     return workspace, plugin, config
 
 
-@pytest.mark.parametrize("direct,max_subagents,logged", [(False, 2, False), (True, 2, False), (True, 0, False), (True, 2, True)])
+@pytest.mark.parametrize("direct,max_subagents,logged", [(False, 2, False), (True, 2, False), (True, 1, False), (True, 2, True)])
 def test_real_cli_global_super_sub_completion(process_fixture, direct, max_subagents, logged):
     """Use real processes, MCP, delegation, Checker receipts and final Global delivery."""
     workspace, plugin, config = process_fixture
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
-        "--plugin", str(plugin), "--config", str(config), "--override", 'global_agent.allowed_workflows=["multi-evidence:verify"]', "--exit-on-completion", "--no-embed-tools", "--no-history"]
+        "--plugin", str(plugin), "--config", str(config), "--override", 'multi.global.policy.allowed_workflows=["multi-evidence:verify"]', "--exit-on-completion", "--no-embed-tools", "--no-history"]
     command += ["--workflow", "multi-evidence:verify"] if direct else ["--loop-msg", "Verify DUT using the evidence workflow"]
     if logged:
         command += ["--log-file", str(workspace / "logs/system.log"),
                     "--msg-file", str(workspace / "messages/chat.log")]
-    if max_subagents == 0:
-        command.extend(["--max-subagents", "0", "--override", "backend.fixture_multi.args.extra_args=--solo-fixture"])
+    command.extend(["--max-subagents", str(max_subagents)])
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
     session = workspace / ".ucagent/master_db/global_sessions/default/session.json"
@@ -219,7 +219,7 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_subag
     assert run["role"] == "super" and run["task_outcome"] == "succeeded" and run["workflow"] == "multi-evidence:verify"
     child = Path(run["workspace_dir"]) / "workspace"
     assert (child / "out/result.txt").read_text() == "evidence"
-    assert len(list(child.glob(".ucagent/multi_agent/**/invocations.jsonl"))) == (2 if max_subagents else 1)
+    assert len(list(child.glob(".ucagent/multi_agent/**/invocations.jsonl"))) == 2
     accepted = workspace / ".ucagent/master_db/task_history" / run["task_id"] / run["client_id"] / "accepted"
     assert (accepted / "out/result.txt").read_text() == "evidence"
     inbox = json.loads(session.with_name("inbox.json").read_text())
@@ -240,16 +240,16 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_subag
 def test_global_without_positionals_separates_project_and_session(tmp_path, monkeypatch):
     """An idle Global needs no DUT and keeps runtime files outside business inputs."""
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "config.yaml").write_text("backend: {key_name: langchain}\n")
+    (tmp_path / "config.yaml").write_text('common:\n  agent:\n    backend:\n      key_name: langchain\n')
     (tmp_path / ".ucagent").mkdir()
-    (tmp_path / ".ucagent/setting.yaml").write_text("global_agent: {max_parallel_supers: 3}\n")
+    (tmp_path / ".ucagent/setting.yaml").write_text('multi:\n  global:\n    policy:\n      max_parallel_supers: 3\n')
     request = LaunchRequest(**parse_launch_options(get_args(["--agent-mode", "multi"])))
     prepared, plan, options = prepare_launch(request)
     assert prepared.project_root == str(tmp_path)
     assert Path(prepared.workspace).parent.parent == tmp_path / ".ucagent/master_db/global_sessions"
     assert Path(prepared.workspace).name == "global" and prepared.workspace != prepared.project_root
     assert options["workspace"] == prepared.workspace
-    assert prepared.cfg.get_value("global_agent.max_parallel_supers") == 3
+    assert prepared.cfg.get_value("multi.global.policy.max_parallel_supers") == 3
     assert prepared.initial_workflow is None and not plan.model_requested
     assert not (tmp_path / "mission").exists()
 
@@ -276,8 +276,7 @@ def test_broken_discovered_plugin_does_not_block_other_workflows(tmp_path):
 
 def test_whitelist_is_explicit_policy_not_a_discovery_default(tmp_path):
     """Operators can restrict a general catalog to Formal without activating it on Global."""
-    launch = request(tmp_path, "--agent-mode", "multi", config={
-        "global_agent": {"allowed_workflows": ["formal:formal"]}})
+    launch = request(tmp_path, "--agent-mode", "multi", config={'multi': {'global': {'policy': {'allowed_workflows': ['formal:formal']}}}})
     prepared, _, _ = prepare_launch(launch)
     assert set(prepared.global_catalog.entries) == {"formal:formal"}
     assert not prepared.plugins
@@ -297,8 +296,8 @@ def test_real_process_session_switches_workflow_and_dut(process_fixture):
     other.mkdir(parents=True)
     (other / "ALU.v").write_text("module ALU; endmodule")
     cfg = yaml.safe_load(config.read_text())
-    cfg["backend"]["fixture_multi"]["args"]["argv"].append("--sequence-fixture")
-    cfg["global_agent"] = {"allowed_workflows": ["multi-evidence:verify", "multi-evidence:review"]}
+    cfg["common"]["agent"]["backend"]["fixture_multi"]["args"]["argv"].append("--sequence-fixture")
+    cfg["multi"] = {"global": {"policy": {"allowed_workflows": ["multi-evidence:verify", "multi-evidence:review"]}}}
     config.write_text(yaml.safe_dump(cfg))
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "--agent-mode", "multi",
         "--plugin", str(plugin), "--config", str(config),
@@ -323,7 +322,7 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
     from ucagent.interfaces.terminal.tui.agent_view import DiskRunProvider, SuperAgentView
     workspace, plugin, config = process_fixture
     cfg = yaml.safe_load(config.read_text())
-    cfg["backend"]["fixture_multi"]["args"]["argv"].append("--pause-fixture")
+    cfg["common"]["agent"]["backend"]["fixture_multi"]["args"]["argv"].append("--pause-fixture")
     config.write_text(yaml.safe_dump(cfg))
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
                "--plugin", str(plugin), "--workflow", "multi-evidence:verify", "--config", str(config),
@@ -408,7 +407,7 @@ def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(pr
         "args": {"target": "out/final.txt"}}]})
     workflow.write_text(yaml.safe_dump(data))
     cfg = yaml.safe_load(config.read_text())
-    cfg["backend"]["fixture_multi"]["args"]["argv"].append("--restart-fixture")
+    cfg["common"]["agent"]["backend"]["fixture_multi"]["args"]["argv"].append("--restart-fixture")
     config.write_text(yaml.safe_dump(cfg))
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
         "--workflow", "multi-evidence:verify", "--plugin", str(plugin), "--config", str(config), "--exit-on-completion"]
@@ -531,13 +530,7 @@ def test_real_concurrent_supers_use_distinct_ports_and_output_workspaces(process
     assert server.start()[0]
     try:
         client = MasterTaskClient.discover(workspace)
-        request = {"workflow": "multi-evidence:verify", "plugin": [str(plugin)], "config": str(config),
-            "source_workspace": str(workspace), "dut_name": "DUT", "instruction": "Verify evidence",
-            "role": "super", "profile": {"backend": "fixture_multi", "max_subagents": 0,
-                "override": {"backend.fixture_multi.args.extra_args": "--solo-fixture"}},
-            "owner_session_id": str(workspace / "output/default"), "base_root": str(workspace / "output"),
-            "execution_policy": {"max_parallel_supers": 2, "max_runs_per_request": 3},
-            "use_zip_workspace": False}
+        request = {'workflow': 'multi-evidence:verify', 'plugin': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace), 'dut_name': 'DUT', 'instruction': 'Verify evidence', 'role': 'super', 'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi', 'fixture_multi': {'args': {}}}}, 'delegation': {'max_subagents': 1}}}, 'owner_session_id': str(workspace / 'output/default'), 'base_root': str(workspace / 'output'), 'execution_policy': {'max_parallel_supers': 2, 'max_runs_per_request': 3}, 'use_zip_workspace': False}
         for i in range(2):
             client.request("POST", "/api/tasks", body={**request, "submission_key": f"parallel-{i}", "request_id": f"request-{i}"})
         deadline = time.monotonic() + 60
@@ -549,7 +542,9 @@ def test_real_concurrent_supers_use_distinct_ports_and_output_workspaces(process
         assert len(tasks) == 2
         assert all(task.get("evidence_status") == "accepted" for task in tasks), [
             {key: task.get(key) for key in ("task_id", "process_status", "error", "exit_code")} for task in tasks]
-        assert len({task["cmd_api"]["port"] for task in tasks}) == 2
+        for service in ("cmd_api", "web_console"):
+            assert len({task[service]["port"] for task in tasks}) == 2
+            assert all(task[service]["port"] > 0 for task in tasks)
         for task in tasks:
             assert Path(task["workspace_dir"]) == workspace / "output" / task["task_id"]
             assert (Path(task["workspace_dir"]) / "workspace/out/result.txt").read_text() == "evidence"
@@ -558,3 +553,39 @@ def test_real_concurrent_supers_use_distinct_ports_and_output_workspaces(process
             if task.get("process_status") not in {"stopped", "failed"}:
                 server._terminate_task(task)
         server.stop()
+
+
+def test_real_child_config_inherits_private_execution_settings(process_fixture):
+    """Separate task files preserve inheritance, targeted overrides and private process transport."""
+    workspace, plugin, config = process_fixture
+    marker = "fixture-private-cross-process-credential"
+    child_config = config.with_name("child.yaml")
+    child_config.write_text(yaml.safe_dump({"common": {"agent": {"cmd_timeout": 71}},
+        "multi": {"super": {"agent": {"cmd_timeout": 53}}, "sub": {"agent": {"cmd_timeout": 99}}}}))
+    values = yaml.safe_load(config.read_text())
+    values["multi"] = {"global": {"policy": {"target_configs": {"multi-evidence:verify": str(child_config)}}},
+        "super": {"agent": {"cmd_timeout": 43, "connection": {"api_key": marker}}}}
+    config.write_text(yaml.safe_dump(values))
+    provider = next((plugin / "src").glob("*/__init__.py"))
+    content = provider.read_text().replace('        path = Path(self.workspace)',
+        '        from ucagent.core.agent.settings import resolve_agent_config\n'
+        '        assert self.cfg.agent.cmd_timeout == 53\n'
+        f'        assert self.cfg.agent.openai.openai_api_key == {marker!r}\n'
+        '        assert resolve_agent_config(self.cfg, "sub").agent.cmd_timeout == 17\n'
+        '        path = Path(self.workspace)')
+    provider.write_text(content)
+    command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
+        "--plugin", str(plugin), "--config", str(config), "--workflow", "multi-evidence:verify",
+        "--override", "multi.sub.agent.cmd_timeout=17", "--exit-on-completion", "--no-embed-tools", "--no-history"]
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert marker not in result.stdout + result.stderr
+    assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
+    database = workspace / ".ucagent/master_db"
+    tasks = json.loads((database / "tasks.json").read_text())["tasks"]
+    task = next(iter(tasks.values()))
+    assert task["task_outcome"] == "succeeded" and task["evidence_status"] == "accepted"
+    assert "cli_args_structured" not in task
+    assert marker in (database / "private_launch" / (task["launch_material"] + ".json")).read_text()
+    for path in workspace.rglob("*"):
+        if path.is_file() and path.suffix in {".json", ".jsonl", ".log"} and "private_launch" not in path.parts:
+            assert marker not in path.read_text(errors="replace"), str(path)

@@ -13,7 +13,7 @@ export OPENAI_API_KEY="<api_key>"
 export OPENAI_API_BASE="https://<provider>/v1"
 ```
 
-You can also modify fields such as `openai.model_name` in the project's `config.yaml`, or specify a different configuration file using `--config <path>`. For configuration priority, see [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables); for model environment variables, see [Parameter Description](./03_option.md).
+You can also modify fields such as `common.agent.openai.model_name` in the project's `config.yaml`, or specify a different configuration file using `--config <path>`. For configuration priority, see [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables); for model environment variables, see [Parameter Description](./03_option.md).
 
 ### How to use `--no-embed-tools`?
 

@@ -1,6 +1,5 @@
 output: ut_project
 template: null
-call_time_out: 7260
 manager_tools: []
 runtime_options:
   ut_review_cases: null
@@ -8,11 +7,6 @@ runtime_options:
   ut_timeout: 1200
 write_dirs: ['{OUT}/docs/bugs/open', '{OUT}/results/case-reviews']
 un_write_dirs: [guide_doc, .ucagent/toffee_ut.key]
-multi_agent:
-  default_role: toffee_case_reviewer
-  roles:
-    toffee_case_reviewer:
-      allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, ReviewUTCase]
 guide_doc:
   enable: true
   core_copy_policy: {default_action: ignore, retain: [], override: [], ignore: []}
@@ -34,3 +28,17 @@ stage:
       - '调用 Check 并写阶段日志，再完成本步。编译或运行未完成时保留诊断，不填写定向通过或关闭缺陷。'
     reference_files: [guide_doc/ut_bug_review.md]
     checker: [{name: case_candidate_gate, clss: ToffeeUTFollowupChecker, args: {project: '{OUT}', dut: '{DUT}'}}]
+
+common:
+  agent:
+    call_time_out: 7260
+
+multi:
+  super:
+    delegation:
+      default_role: toffee_case_reviewer
+  sub:
+    roles:
+      toffee_case_reviewer:
+        system: "Use ReviewUTCase to validate the selected cases and submit verified results."
+        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, ReviewUTCase]

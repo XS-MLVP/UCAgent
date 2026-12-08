@@ -701,7 +701,7 @@ class RoutesMixin:
         def launch_config():
             """Expose launch defaults and current runtime and simulator availability."""
             default_args = _plain_config_value(self.cfg.get_value("launch.default_args", {}) or {})
-            backend_cfg = _plain_config_value(self.cfg.get_value("backend", {}) or {})
+            backend_cfg = _plain_config_value(self.cfg.get_value("agent.backend", {}) or {})
             backend_key_name = backend_cfg.get("key_name", "") if isinstance(backend_cfg, dict) else ""
             backend_options = []
             if isinstance(backend_cfg, dict):
@@ -1383,7 +1383,7 @@ class RoutesMixin:
             root = pathlib.Path(self._db_dir) / "task_history" / task_id
             if task_id not in self._tasks and not root.is_dir():
                 raise HTTPException(404, "Task history not found")
-            return {"history": [self._task_public(json.loads(path.read_text())) for path in sorted(root.glob("*/task.json"))]}
+            return {"history": [self._task_public(self.store.read(str(path.relative_to(self.store.root)), {})) for path in sorted(root.glob("*/task.json"))]}
 
         @app.get("/api/task/{task_id}/events", dependencies=[Depends(_check_password)])
         def historical_events(task_id: str, client_id: str, after: int = 0, view: str = "combined",
@@ -1500,7 +1500,7 @@ class RoutesMixin:
                 path = pathlib.Path(self._db_dir) / "task_history" / task_id / client_id / "task.json"
                 if not path.is_file():
                     raise HTTPException(404, "Execution history not found")
-                task = json.loads(path.read_text())
+                task = self.store.read(str(path.relative_to(self.store.root)), {})
             if task is None:
                 raise HTTPException(404, "Task not found")
             if not client_id or client_id == self._tasks.get(task_id, {}).get("client_id"):

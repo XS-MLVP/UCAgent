@@ -346,7 +346,7 @@ class MultiAgentService(RecoveryControl):
         if not observed:
             return False
         count, summary = observed
-        threshold = self.settings.limits.checker_repeat_failures
+        threshold = self.agent.cfg.get_value("vmanager.checker_repeat_failures", 8)
         record.budget.failure_counts["checker_repeat"] = max(
             record.budget.failure_counts.get("checker_repeat", 0), count)
         record.budget.failure_streaks["checker_repeat"] = count
@@ -430,7 +430,7 @@ class MultiAgentService(RecoveryControl):
             record = self.records.get(data.get("task_id"))
             identity = ({"backend": record.role.backend, "session_id": record.session_id,
                          "attempt": record.attempt} if record is not None else
-                        {"backend": self.agent.cfg.backend.key_name, "session_id": self.agent.session_id.hex})
+                        {"backend": self.agent.cfg.agent.backend.key_name, "session_id": self.agent.session_id.hex})
             event = {"event": kind, "time": time.time(), **identity, **data}
             self._events.append(event)
             if self.handoff is not None and kind in {"plan_submitted", "task_started", "task_finished", "scope_validated"}:
@@ -649,7 +649,7 @@ class MultiAgentService(RecoveryControl):
                           and getattr(r.worker.backend, "requests", None) is not None else None)}
                      for r in self.records.values() if plan_id is None or r.plan_id == plan_id]
             return {"plans": plans, "tasks": tasks, "running": self._running,
-                    "max_workers": self.settings.max_workers, "workflow_state": self.workflow_state,
+                    "max_subagents": self.settings.max_subagents, "workflow_state": self.workflow_state,
                     "planning": self.planning is not None, "recovery": self.recovery_status(),
                     "metrics": {"plans": len(self.plans), "tasks": len(self.records),
                                 "worker_starts": sum(b.attempts for b in self._task_budgets.values()),
@@ -755,7 +755,7 @@ class MultiAgentService(RecoveryControl):
                         continue
                     busy_resources = {name for other in active if other.state in {"running", "submitted", "cancelling"}
                                       for name in other.spec.resources}
-                    if self._running >= self.settings.max_workers or set(r.spec.resources) & busy_resources:
+                    if self._running >= self.settings.max_subagents or set(r.spec.resources) & busy_resources:
                         continue
                     if not all(d.state == "verified" for d in deps):
                         continue
@@ -933,7 +933,7 @@ class MultiAgentService(RecoveryControl):
                     for name, digest in r.artifacts.items():
                         if hashlib.sha256(self.path(name).read_bytes()).hexdigest() != digest:
                             raise ValueError("Output changed after task validation")
-                timeout = max(self.agent.cfg.get_value("call_time_out", 300),
+                timeout = max(self.agent.cfg.get_value("agent.call_time_out", 300),
                               *(r.result.get("timeout", 0) for r in records))
                 result = self.driver.finish(lease, timeout,
                     summaries=[r.result["summary"] for r in records],
@@ -1001,7 +1001,7 @@ class MultiAgentService(RecoveryControl):
                     "stage_index": self.agent.stage_manager.stage_index,
                     "stage_name": getattr(current, "name", None),
                     "planning_token": self.planning["token"] if self.planning else None,
-                    "max_workers": self.settings.max_workers,
+                    "max_subagents": self.settings.max_subagents,
                     "default_role": self.settings.default_role,
                     "stage_roles": dict(self.settings.stage_roles),
                     "roles": {name: {"description": role.description, "backend": role.backend,
@@ -1220,14 +1220,14 @@ class MultiAgentService(RecoveryControl):
             context = {**self.planning_context(), "user_instruction": self._instruction,
                        "previous_result": self._feedback, "workflow_complete": final or handoff,
                        "phase": "handoff" if handoff else "business",
-                       "phase_label": self.agent.cfg.get_value("multi_agent_prompts.handoff_label", "Workflow handoff") if handoff else None}
+                       "phase_label": self.agent.cfg.get_value("multi.super.prompts.handoff_label", "Workflow handoff") if handoff else None}
             from .display import planning_message
             prompt = self.agent._default_system_prompt
             if chat is not None:
                 prompt = "Answer the user about the current task. This is a read-only conversation: do not dispatch, pause, cancel or advance work. Explain verified facts and distinguish reports from evidence."
                 context.update(user_instruction=chat, recovery=self.recovery_status(), phase="chat")
             if handoff:
-                prompt += "\n\n" + self.agent.cfg.get_value("multi_agent_prompts.handoff", "")
+                prompt += "\n\n" + self.agent.cfg.get_value("multi.super.prompts.handoff", "")
             messages = [self.agent.backend.get_system_message(prompt),
                         self.agent.backend.get_human_message(json.dumps(context, ensure_ascii=False, default=str),
                                                              display_text=planning_message(context))]

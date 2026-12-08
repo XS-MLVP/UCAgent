@@ -75,7 +75,7 @@ export OPENAI_API_KEY="<api_key>"
 export OPENAI_API_BASE="https://<provider>/v1"
 ```
 
-也可以在 `config.yaml` 中写入 `openai.model_name`、`openai.openai_api_key` 和 `openai.openai_api_base`。配置加载顺序和覆盖规则见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)。
+也可以在 `config.yaml` 中写入 `common.agent.openai.model_name`、`common.agent.openai.openai_api_key` 和 `common.agent.openai.openai_api_base`。配置加载顺序和覆盖规则见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)。
 
 内置配置默认将 `--no-embed-tools` 视为开启，即禁用嵌入/检索工具。需要使用这些工具时显式传入：
 

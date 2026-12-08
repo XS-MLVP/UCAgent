@@ -202,12 +202,12 @@ The functional line mapping stage has additional constraints: `file_list` is the
 
 ## 7. Custom Workflows
 
-Do not modify `default.yaml` directly within the package. Instead, copy the complete `stage` list that needs modification in the project configuration, or use `--override` for targeted temporary overrides:
+Do not modify the workflow YAML directly within the package. Instead, copy the complete `stage` list that needs modification in the project configuration, or use `--override` for targeted temporary overrides:
 
 ```bash
 ucagent <workspace> <DUT> \
   --config config.yaml \
-  --override 'runtime_options.need_ref_model=True'
+  --override 'runtime_options.ut_reference_model=True'
 ```
 
 When adding a new stage, provide the task, reference document, output, and Checker simultaneously; if the stage requires skills, ensure that the same goal can still be achieved using standard tools and Checker when skills are disabled. Stage-specific skills, guide_doc, templates, and scripts collectively form the runtime contract, and any change at any layer should be tested synchronously.
@@ -220,7 +220,7 @@ The workspace `.ucagent/` directory and all its contents are read-only to the Ag
 
 ## 9. Loop Stall Protection
 
-`loop_settings.max_stalled_rounds` accepts a nonnegative integer, defaults to `18`, and can be disabled with `0`. It detects stalls after each completed model round: repeated identical explicit Checker diagnostics in the same stage accumulate, as do rounds with no new Check/Complete and no changes to task files in the output directory. A normal CLI exit or read-only file activity does not count as progress.
+`single.direct.max_stalled_rounds` accepts a nonnegative integer, defaults to `0`, and can be disabled with `0`. It detects stalls after each completed model round: repeated identical explicit Checker diagnostics in the same stage accumulate, as do rounds with no new Check/Complete and no changes to task files in the output directory. A normal CLI exit or read-only file activity does not count as progress.
 
 A stage transition, a new passing check, or batch progress resets the counter; a changed explicit diagnostic starts a new count at `1`. Without a new check, creating, modifying, or deleting an output task file also resets it. File changes use path, size, and modification time; hidden directories, symlinks, caches, logs, temporary files, and waveform data do not count as progress. If a new check still returns the same diagnostic, writing a file does not cancel that failure.
 

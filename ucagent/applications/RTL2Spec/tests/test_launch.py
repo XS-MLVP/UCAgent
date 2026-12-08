@@ -55,7 +55,8 @@ def test_bundled_config_resolves_with_the_real_cli(tmp_path, monkeypatch, profil
     cfg = get_config(args.config, args.override, args.workspace, workflow_config_file=workflow.config_file)
     field = "GENERIC_CONFIG" if profile == "generic" else "XS_CONFIG"
     assert cfg.get_value(f"template_overwrite.{field}") == ("Generic" if profile == "generic" else "DefaultConfig")
-    assert cfg.backend.key_name == "codex"
+    from ucagent import resolve_agent_config
+    assert resolve_agent_config(cfg).agent.backend.key_name == "codex"
     assert len(cfg.stage) == 4
 
 
@@ -64,10 +65,7 @@ def test_config_preserves_agent_options_and_space_containing_paths(tmp_path, mon
     folder = tmp_path / "config with spaces"
     folder.mkdir()
     config_file = folder / "run.yaml"
-    config_file.write_text(yaml.safe_dump({
-        "rtl2spec": {"workspace": "../workspace with spaces", "module": "Top", "workflow": "generic-design-document", "output": "runs/second run"},
-        "backend": {"key_name": "blank"}, "langfuse": {"enable": False},
-    }))
+    config_file.write_text(yaml.safe_dump({'rtl2spec': {'workspace': '../workspace with spaces', 'module': 'Top', 'workflow': 'generic-design-document', 'output': 'runs/second run'}, 'common': {'agent': {'backend': {'key_name': 'blank'}, 'langfuse': {'enable': False}}}}))
     monkeypatch.chdir(tmp_path.parent)
     command = build_command(config_file)
     assert command[4:7] == ["rtl2spec", str(tmp_path / "workspace with spaces"), "Top"]
@@ -86,7 +84,7 @@ def test_workspace_expands_home_and_preserves_absolute_paths(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("text", [
-    "", "[]", "backend: {key_name: codex}", "rtl2spec: null",
+    "", "[]", 'common:\n  agent:\n    backend:\n      key_name: codex\n', "rtl2spec: null",
     "rtl2spec: {module: Top, workflow: generic-design-document}",
     "rtl2spec: {workspace: ., module: Top, workflow: generic-design-document, outpt: outputs}",
     "rtl2spec: {workspace: ., module: '../Top', workflow: generic-design-document}",
@@ -209,7 +207,7 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
     main(["--init", profile, "--config", str(config_file)])
     data = yaml.safe_load(config_file.read_text())
     data["rtl2spec"].update(workspace=str(workspace), module="Sbuffer", output="runs/from-config")
-    data["backend"]["key_name"] = "blank"
+    data["common"]["agent"]["backend"]["key_name"] = "blank"
     data["langfuse"] = {"enable": False}
     data["skill"] = {"use_skill": False}
     field = "GENERIC_CONFIG" if profile == "generic" else "XS_CONFIG"
@@ -228,7 +226,7 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
         no_embed_tools=True, no_history=args.no_history, plugin_workflow=f"{args.application}:{args.workflow}",
     )
     try:
-        assert agent.cfg.backend.key_name == "blank"
+        assert agent.cfg.agent.backend.key_name == "blank"
         assert not (workspace / ".ucagent/skills").exists()
         assert len(agent.stage_manager.stages) == 4
         assert "WrongConfig" not in agent.get_default_system_prompt()

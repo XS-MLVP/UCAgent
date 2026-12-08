@@ -38,14 +38,14 @@ class TestConfigLoader(unittest.TestCase):
         config_path = os.path.join(current_dir, "..", "ucagent", "setting.yaml")
         with mock.patch.dict(os.environ, {}, clear=True):
             defaults = load_yaml_with_env_vars(config_path)
-        self.assertEqual(defaults["conversation_summary"]["model_context_size"], 204800)
-        self.assertIsNone(defaults["openai"]["max_tokens"])
+        self.assertEqual(defaults["common"]["agent"]["conversation_summary"]["model_context_size"], 204800)
+        self.assertIsNone(defaults["common"]["agent"]["openai"]["max_tokens"])
 
         overrides = {"OPENAI_CONTEXT_SIZE": "64000", "OPENAI_OUTPUT_SIZE": "8000"}
         with mock.patch.dict(os.environ, overrides, clear=True):
             configured = load_yaml_with_env_vars(config_path)
-        self.assertEqual(configured["conversation_summary"]["model_context_size"], 64000)
-        self.assertEqual(configured["openai"]["max_tokens"], 8000)
+        self.assertEqual(configured["common"]["agent"]["conversation_summary"]["model_context_size"], 64000)
+        self.assertEqual(configured["common"]["agent"]["openai"]["max_tokens"], 8000)
         launch_keys = {item if isinstance(item, str) else next(iter(item))
                        for item in configured["launch"]["default_env"]}
         self.assertTrue(overrides.keys().isdisjoint(launch_keys))
@@ -56,11 +56,11 @@ class TestConfigLoader(unittest.TestCase):
                      "SUB_API_KEY": 'quote" backslash\\ and\nnewline', "ENABLE_LANGFUSE": "false"}
         with mock.patch.dict(os.environ, variables, clear=True):
             config = load_yaml_with_env_vars(config_path)
-        self.assertEqual(config["openai"]["model_name"], "false")
-        self.assertEqual(config["agent_models"]["sub"], {
+        self.assertEqual(config["common"]["agent"]["openai"]["model_name"], "false")
+        self.assertEqual(config["multi"]["sub"]["agent"]["connection"], {
             "model_name": "on", "api_base": "", "api_key": variables["SUB_API_KEY"],
         })
-        self.assertIs(config["langfuse"]["enable"], False)
+        self.assertIs(config["common"]["agent"]["langfuse"]["enable"], False)
 
     def test_default_write_dirs_stay_framework_generic(self):
         """The framework default grants only the output directory; simulator
@@ -637,11 +637,11 @@ plain_text: not enabled
 
     def test_override_accepts_unquoted_base64_directive_with_padding(self):
         override = get_override_dict(
-            "backend.codex.args.cfg_bash_cmd=@base64:K2VjaG8ge3siT1BFTkFJX0FQSV9LRVkiOntPUEVOQUlfQVBJX0tFWX19fSA+IH4vLmNvZGV4L2F1dGguanNvbg=="
+            "common.agent.backend.codex.args.cfg_bash_cmd=@base64:K2VjaG8ge3siT1BFTkFJX0FQSV9LRVkiOntPUEVOQUlfQVBJX0tFWX19fSA+IH4vLmNvZGV4L2F1dGguanNvbg=="
         )
 
         self.assertEqual(
-            override["backend.codex.args.cfg_bash_cmd"],
+            override["common.agent.backend.codex.args.cfg_bash_cmd"],
             "@base64:K2VjaG8ge3siT1BFTkFJX0FQSV9LRVkiOntPUEVOQUlfQVBJX0tFWX19fSA+IH4vLmNvZGV4L2F1dGguanNvbg==",
         )
 

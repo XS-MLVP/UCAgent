@@ -12,7 +12,7 @@ import pytest
 from ucagent.core.backends import get_backend
 from ucagent.core.backends.base import NonRetryableBackendError
 from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
-from ucagent.core.agent.model_config import resolve_agent_model_config
+from ucagent.core.agent.settings import resolve_agent_config
 from ucagent.util.config import Config, load_yaml_with_env_vars
 
 
@@ -63,22 +63,22 @@ def test_client_configs_render_private_connection_and_explicit_resume(owner, nam
             monkeypatch.setenv(key, variables[common])
         else:
             monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("SUPER_API_KEY", "fixture-super-secret")
+    monkeypatch.setenv("SINGLE_API_KEY", "fixture-super-secret")
     cfg = Config(load_yaml_with_env_vars(Path(__file__).parents[1] / "ucagent/setting.yaml"))
     monkeypatch.setenv("OPENAI_CONTEXT_SIZE", "99999")
     monkeypatch.setenv("OPENAI_OUTPUT_SIZE", "9999")
     monkeypatch.setenv("OPENAI_API_MODE", "chat_completions")
-    cfg.set_value("backend.key_name", name)
-    cfg.set_value(f"backend.{name}.args.executable", sys.executable)
+    cfg.set_value("common.agent.backend.key_name", name)
+    cfg.set_value(f"common.agent.backend.{name}.args.executable", sys.executable)
     if name == "opencode":
-        cfg.set_value("backend.opencode.args.version", 1)
+        cfg.set_value("common.agent.backend.opencode.args.version", 1)
     if managed:
         owner.execution_session = SimpleNamespace(directory=Path(owner.workspace) / "session")
-        cfg.set_value(f"backend.{name}.args.extra_new_args", "--client-specific")
+        cfg.set_value(f"common.agent.backend.{name}.args.extra_new_args", "--client-specific")
     owner.test_tools = [SimpleNamespace(name=tool) for tool in
                         ("Check", "SetCurrentStageJournal", "ReviewWaveInfoEvidenceBatch",
                          "A" * 37, "A" * 36 + "B", "Tool-1_v2")]
-    backend = get_backend(owner, resolve_agent_model_config(cfg, "sub"))
+    backend = get_backend(owner, resolve_agent_config(cfg, "sub"))
     backend.init()
     backend.endpoint = {"url": "http://127.0.0.1:5678/mcp", "token": "test-token"}
 
@@ -96,7 +96,7 @@ def test_client_configs_render_private_connection_and_explicit_resume(owner, nam
     try:
         env = backend.prepare()
         assert env["UCAGENT_WORKER_MCP_URL"] == backend.endpoint["url"]
-        assert not (set(scoped) | {"SUPER_API_KEY"}) & env.keys()
+        assert not (set(scoped) | {"SINGLE_API_KEY"}) & env.keys()
         context = backend._context()
         assert len(backend.session_key) == 32
         assert context["tools"] == [tool.name for tool in owner.test_tools]
@@ -274,7 +274,7 @@ def test_cli_idle_deadline_observes_tool_and_file_activity(owner, busy):
     seen = []
     owner.message_echo = seen.append
     owner.test_tools = [SimpleNamespace(name="Check", is_busy=lambda: busy)]
-    backend = UCAgentCmdLineBackend(owner, Config({"cmd_timeout": 0.12}),
+    backend = UCAgentCmdLineBackend(owner, Config({'common': {'agent': {'cmd_timeout': 0.12}}}),
         argv=[sys.executable, "-c", "import time; time.sleep(0.3); print('done')"])
     backend.init()
     try:

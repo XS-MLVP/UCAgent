@@ -21,7 +21,7 @@ class WorkflowInstanceFactory:
         self.empty_config = self.root / "target-defaults.yaml"
         self.empty_config.write_text("{}\n", encoding="utf-8")
         self.dut_name = prepared.dut_name
-        self.max_workers = prepared.cfg.get_value("multi_agent.max_workers")
+        self.max_subagents = prepared.cfg.get_value("multi.super.delegation.max_subagents")
 
     def __call__(self, run):
         """Construct one ready Host with no startup commands or business model execution."""
@@ -29,7 +29,7 @@ class WorkflowInstanceFactory:
         if workflow_fingerprint(entry, self.catalog.settings.target_configs.get(entry.ref)) != run["fingerprint"]:
             raise ValueError("Successor workflow sources changed; refusing checkpoint recovery")
         overrides = {**self.execution, "runtime_options.agent_mode": "multi", "agent_run.role": "super",
-                     "multi_agent.max_workers": self.max_workers,
+                     "multi.super.delegation.max_subagents": self.max_subagents,
                      "runtime_options.workflow_handoff_enabled": True,
                      "workflow_handoff": self.catalog.settings.model_dump()}
         config = self.catalog.settings.target_configs.get(run["workflow_ref"], str(self.empty_config))

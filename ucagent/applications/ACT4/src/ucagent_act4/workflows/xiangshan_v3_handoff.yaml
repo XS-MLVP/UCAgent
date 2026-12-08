@@ -22,8 +22,6 @@ write_dirs: ["{OUT}"]
 un_write_dirs: ["{GUIDE_DOC}"]
 tools:
   ignore_tools: [WorkCommit]
-loop_settings:
-  max_stalled_rounds: 8
 hooks:
   continue: >
     使用 CurrentTips 和 StageJournal 恢复当前任务。普通 Check 只核对现有证据；仅在输入或依赖变化后显式执行对应 action。
@@ -168,3 +166,7 @@ stage:
       - name: handoff_delivery_gate
         clss: ACT4XiangShanChecker
         args: {phase: delivery, suite: "{DUT}", handoff_dir: "{OUT}/intermediate/{DUT}/handoff", result_dir: "{OUT}", input_root: "{ACT4_INPUT_ROOT}", framework_root: "{ACT4_FRAMEWORK_ROOT}", xiangshan_root: "{ACT4_XIANGSHAN_ROOT}", manual_root: "{ACT4_MANUAL_ROOT}"}
+
+single:
+  direct:
+    max_stalled_rounds: 8

@@ -75,7 +75,7 @@ export OPENAI_API_KEY="<api_key>"
 export OPENAI_API_BASE="https://<provider>/v1"
 ```
 
-You can also write `openai.model_name`, `openai.openai_api_key`, and `openai.openai_api_base` in `config.yaml`. See [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for configuration loading order and override rules.
+You can also write `common.agent.openai.model_name`, `common.agent.openai.openai_api_key`, and `common.agent.openai.openai_api_base` in `config.yaml`. See [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for configuration loading order and override rules.
 
 The built-in configuration treats `--no-embed-tools` as enabled by default, meaning embedded/retrieval tools are disabled. If you need to use these tools, pass it explicitly:
 

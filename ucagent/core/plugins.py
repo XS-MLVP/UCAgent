@@ -173,6 +173,15 @@ class Plugin:
     command_factories: tuple[Callable[[Any], Sequence[Any]], ...] = ()
     launch_hooks: PluginLaunchHooks = field(default_factory=PluginLaunchHooks)
     default_workflow: str | None = None
+    config_sections: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        """Validate explicitly owned business configuration namespaces."""
+        if (not isinstance(self.config_sections, tuple)
+                or any(not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", name)
+                       for name in self.config_sections)
+                or len(set(self.config_sections)) != len(self.config_sections)):
+            raise PluginError("config_sections must be a tuple of unique business section names")
 
     @property
     def kind(self) -> str:
@@ -890,6 +899,7 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
         assets=assets,
         api_version=plugin.api_version,
         runtime_config_keys=runtime_config_keys,
+        config_sections=plugin.config_sections,
     )
 
 

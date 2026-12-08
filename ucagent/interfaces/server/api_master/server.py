@@ -23,6 +23,7 @@ import weakref
 from ucagent.util.persistence import DirectoryLease, atomic_json
 from ucagent.util.redaction import redact_config, secret_field
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
 from ucagent.util.config import get_config
 from ucagent.util.functions import find_available_port, get_abs_path_cwd_ucagent
 from ucagent.util.log import warning
@@ -648,9 +649,11 @@ class MasterApiServer(
 
         add_flag("--stream-output", req.get("stream_output"))
         add_flag("--human", req.get("human"))
-        add_value("--interaction-mode", req.get("interaction_mode") or "standard")
-        add_flag("--force-todo", req.get("force_todo"))
-        add_flag("--use-todo-tools", req.get("use_todo_tools"))
+        add_value("--interaction-mode", req.get("interaction_mode"))
+        if req.get("force_todo") is not None:
+            argv.append("--force-todo" if req["force_todo"] else "--no-force-todo")
+        if req.get("use_todo_tools") is not None:
+            argv.append("--use-todo-tools" if req["use_todo_tools"] else "--no-use-todo-tools")
         add_flag("--emulate-config", req.get("emulate_config"))
         if req.get("use_skill") is True:
             argv.append("--use-skill")
@@ -682,7 +685,8 @@ class MasterApiServer(
                 argv.append("--no-embed-tools")
             else:
                 add_value("--no-embed-tools", "false")
-        add_flag("--loop", req.get("loop"))
+        if req.get("loop") is not None:
+            argv.append("--loop" if req["loop"] else "--no-loop")
         add_value("--loop-msg", req.get("loop_msg"))
         add_flag("--log", req.get("log"))
         add_value("--log-file", req.get("log_file"))
@@ -706,7 +710,8 @@ class MasterApiServer(
         add_list("--icmd", req.get("icmd", []))
         add_flag("--no-history", req.get("no_history"))
         add_flag("--enable-context-manage-tools", req.get("enable_context_manage_tools"))
-        add_flag("--exit-on-completion", req.get("exit_on_completion"))
+        if req.get("exit_on_completion") is not None:
+            argv.append("--exit-on-completion" if req["exit_on_completion"] else "--no-exit-on-completion")
         add_value("--client-id", req.get("client_id"))
         raw_meta = req.get("meta") or {}
         if isinstance(raw_meta, dict):
@@ -1080,6 +1085,8 @@ class MasterApiServer(
         cmd_api_tcp = str(agent.get("cmd_api_tcp") or "").strip()
         if cmd_api_tcp:
             reported_cmd_api = {"tcp_url": cmd_api_tcp}
+            if task.get("cmd_api", {}).get("port") == 0:
+                reported_cmd_api["port"] = urlsplit(cmd_api_tcp).port
             if task.get("launch_mode") != "docker_swarm":
                 reported_cmd_api["base_url_internal"] = cmd_api_tcp
             merged_cmd_api = _merge_runtime_service_info(task.get("cmd_api"), reported_cmd_api)
@@ -1596,6 +1603,7 @@ class MasterApiServer(
             req["child_access_key"] = secrets.token_hex(32)
             req["master"] = f"{self._cluster_master_ip('process')}:{self.port} {req['child_access_key']}"
         launch_mode = _normalize_launch_mode(req.get("launch_mode", "process"))
+        automatic_bind = launch_mode == "process" and req.get("role") == "super"
         workspace_id = str(req.get("workspace_id") or "")
         selected_module = (req.get("selected_module") or "").strip()
         # Keep operator intent separate from resolved addresses so relaunch can allocate again.
@@ -1620,17 +1628,18 @@ class MasterApiServer(
 
         cmd_spec = str(req.get("export_cmd_api") or "")
         cmd_explicit = ":" in cmd_spec.partition(" ")[0]
-        cmd_api_host, cmd_api_port, cmd_api_password = _parse_service_spec(
-            cmd_spec, "127.0.0.1",
-            find_available_port(start_port=int(self.cfg.get_value("cmd_api.port", 8765))),
-        )
-        cmd_api_port = reserve_port(cmd_api_port, explicit=cmd_explicit, service="CMD API")
+        # Bind automatic Super services in the child to avoid a race across independent Masters.
+        cmd_default_port = (0 if automatic_bind else
+                            find_available_port(start_port=int(self.cfg.get_value("cmd_api.port", 8765))))
+        cmd_api_host, cmd_api_port, cmd_api_password = _parse_service_spec(cmd_spec, "127.0.0.1", cmd_default_port)
+        if cmd_api_port:
+            cmd_api_port = reserve_port(cmd_api_port, explicit=cmd_explicit, service="CMD API")
         cmd_api = {
             "enabled": True,
             "host": self._launch_bind_host(launch_mode, cmd_api_host),
             "port": cmd_api_port,
             "password": cmd_api_password or secrets.token_hex(8),
-            "base_url_internal": self._service_base_url(launch_mode, cmd_api_host, cmd_api_port),
+            "base_url_internal": self._service_base_url(launch_mode, cmd_api_host, cmd_api_port) if cmd_api_port else "",
             "status": "starting",
         }
         req["export_cmd_api"] = f"{cmd_api['host']}:{cmd_api['port']} {cmd_api['password']}"
@@ -1641,8 +1650,9 @@ class MasterApiServer(
             term_host, term_port, term_password = _parse_web_terminal_spec(str(web_terminal_spec))
             term_explicit = ":" in str(web_terminal_spec).partition(" ")[0]
             if not term_explicit:
-                term_port = find_available_port(start_port=term_port)
-            term_port = reserve_port(term_port, explicit=term_explicit, service="Web terminal")
+                term_port = 0 if automatic_bind else find_available_port(start_port=term_port)
+            if term_port:
+                term_port = reserve_port(term_port, explicit=term_explicit, service="Web terminal")
             # Use cmd_api password if web terminal password is not provided
             if not term_password:
                 term_password = cmd_api["password"]
@@ -1652,27 +1662,28 @@ class MasterApiServer(
                 "host": self._launch_bind_host(launch_mode, term_host),
                 "port": term_port,
                 "password": term_password,
-                "base_url_internal": self._service_base_url(launch_mode, term_host, term_port),
+                "base_url_internal": self._service_base_url(launch_mode, term_host, term_port) if term_port else "",
                 "status": "starting",
             }
         web_console = {"enabled": False, "status": "stopped"}
         web_console_spec = req.get("web_console")
         if web_console_spec not in (None, False, ""):
-            wc_host, wc_port, wc_password = _resolve_web_console_spec(web_console_spec)
+            wc_host, wc_port, wc_password = _resolve_web_console_spec(web_console_spec, bind_automatically=automatic_bind)
             wc_address = str(web_console_spec).partition(" ")[0]
             wc_explicit = ":" in wc_address and not wc_address.endswith(":-1")
-            wc_port = reserve_port(wc_port, explicit=wc_explicit, service="Web console")
+            if wc_port:
+                wc_port = reserve_port(wc_port, explicit=wc_explicit, service="Web console")
             # Use cmd_api password if web console password is not provided
             if not wc_password:
                 wc_password = cmd_api["password"]
             # Build command line argument with space-separated format
-            req["web_console"] = f"{self._launch_bind_host(launch_mode, wc_host)}:{wc_port} {wc_password}"
+            req["web_console"] = f"{self._launch_bind_host(launch_mode, wc_host)}:{wc_port or -1} {wc_password}"
             web_console = {
                 "enabled": True,
                 "host": self._launch_bind_host(launch_mode, wc_host),
                 "port": wc_port,
                 "password": wc_password,
-                "base_url_internal": self._service_base_url(launch_mode, wc_host, wc_port),
+                "base_url_internal": self._service_base_url(launch_mode, wc_host, wc_port) if wc_port else "",
                 "status": "starting",
             }
 

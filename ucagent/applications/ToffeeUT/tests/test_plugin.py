@@ -203,7 +203,7 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
     monkeypatch.setenv("HOME", str(project / "home"))
     agent = VerifyAgent(workspace=str(project), dut_name="Block", output="ut_project",
         plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")], plugin_workflow="toffee-ut:ut",
-        cfg_override=[{"backend.key_name": "blank"}, {"skill.use_skill": skills}, {"langfuse.enable": False},
+        cfg_override=[{"common.agent.backend.key_name": "blank"}, {"skill.use_skill": skills}, {"common.agent.langfuse.enable": False},
                       {"runtime_options.ut_rtl_dirs": ["inputs/Block.sv"]},
                       {"runtime_options.ut_documents": ["inputs/interface.md"]},
                       {"vmanager.llm_suggestion.check_fail_refinement.enable": False},

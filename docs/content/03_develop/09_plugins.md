@@ -25,7 +25,7 @@ Tool、Checker、模板、Skill 与工作流的组合。
 
 根包公开以下接口：
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `to_mcp_tool`。
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`。
 
 版本和包信息保留 `__version__`、`__author__`、`__email__`、`__description__`、
 `banner` 和 `SOURCE_TREE_RUNTIME`。需要定位运行中的安装时，可以读取
@@ -625,6 +625,8 @@ ucagent <workspace> <dut> \
 源。
 同一信息也写入 `.ucagent/runtime_config.json` 的 `launch_context`；插件显式声明的非秘密
 最终配置标量单独写入 `plugin_options`，不会把完整配置或凭据复制到运行时快照。
+
+插件通过 `Plugin(config_sections=("design_with_ppa",), ...)` 声明顶层业务配置域。名称必须为不重复的小写字母、数字、下划线标识符，首字符为字母；未声明的顶层配置字段在启动时拒绝。此字段属于 `Plugin`，仅声明配置归属，不自动导出到 runtime snapshot。配置数据提供方也可声明这些域，不需要激活运行扩展。
 
 `PluginWorkflow` 的资源和依赖字段都可选：
 

@@ -113,9 +113,9 @@ def test_cancellation_closes_real_provider_connection(stalled_http, responses, s
 def test_quit_cancels_actual_worker_graph_and_deduplicates_requests(tmp_path, stalled_http):
     """Runtime shutdown reaches the worker HTTP request and preserves uncompleted stage state."""
     agent = make_agent(tmp_path, config_overrides={
-        "openai.api_mode": "chat_completions", "openai.model_name": "test-model",
-        "openai.openai_api_key": "test-only", "openai.openai_api_base": stalled_http.url,
-        "openai.max_retries": 0})
+        "common.agent.openai.api_mode": "chat_completions", "common.agent.openai.model_name": "test-model",
+        "common.agent.openai.openai_api_key": "test-only", "common.agent.openai.openai_api_base": stalled_http.url,
+        "common.agent.openai.max_retries": 0})
     host = RuntimeHost(agent, shutdown_timeout=1)
     host.start()
     agent.multi_agent.submit({"plan_id": "waiting", "tasks": [{"id": "read", "instruction": "Wait for model"}]})
@@ -143,9 +143,9 @@ def test_quit_cancels_actual_worker_graph_and_deduplicates_requests(tmp_path, st
 def test_super_or_startup_probe_is_cancellable(tmp_path, stalled_http, mode):
     """Quit also interrupts the first protocol probe or a managed Super request."""
     agent = make_agent(tmp_path, config_overrides={
-        "backend.key_name": "langchain", "openai.api_mode": mode,
-        "openai.model_name": "test-model", "openai.openai_api_key": "test-only",
-        "openai.openai_api_base": stalled_http.url, "openai.max_retries": 0})
+        "common.agent.backend.key_name": "langchain", "common.agent.openai.api_mode": mode,
+        "common.agent.openai.model_name": "test-model", "common.agent.openai.openai_api_key": "test-only",
+        "common.agent.openai.openai_api_base": stalled_http.url, "common.agent.openai.max_retries": 0})
     host = RuntimeHost(agent, shutdown_timeout=1)
     host.start()
     operation = host.operations.submit("super", lambda ctx: agent.one_loop(), model=True)
@@ -384,10 +384,10 @@ def test_stream_cancellation_closes_connection_after_first_token(stalled_http):
 
 def test_quit_cancels_all_parallel_model_connections(tmp_path, stalled_http):
     """All parallel worker requests stop, rather than only the latest model session."""
-    agent = make_agent(tmp_path, max_workers=2, config_overrides={
-        "openai.api_mode": "chat_completions", "openai.model_name": "test-model",
-        "openai.openai_api_key": "test-only", "openai.openai_api_base": stalled_http.url,
-        "openai.max_retries": 0})
+    agent = make_agent(tmp_path, max_subagents=2, config_overrides={
+        "common.agent.openai.api_mode": "chat_completions", "common.agent.openai.model_name": "test-model",
+        "common.agent.openai.openai_api_key": "test-only", "common.agent.openai.openai_api_base": stalled_http.url,
+        "common.agent.openai.max_retries": 0})
     host = RuntimeHost(agent, shutdown_timeout=1)
     host.start()
     agent.multi_agent.submit({"plan_id": "parallel", "scope": "task", "tasks": [

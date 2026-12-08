@@ -226,6 +226,11 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
         help="Select a workflow as [app-ID:]workflow-name",
     )
 
+    configuration.add_argument(
+        "--explain-config", nargs="?", const="current", choices=["current", "single", "global", "super", "sub"],
+        help="Print resolved Agent settings and sources with secrets redacted, then exit without starting agents",
+    )
+
     management.add_argument(
         "--list-apps",
         action="store_true",
@@ -308,21 +313,21 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
         "--interaction-mode",  "-im",
         type=str,
         choices=["standard", "enhanced", "advanced"],
-        default="standard",
+        default=None,
         help="Set the interaction mode: 'standard' (default), 'enhanced' (planning & memory), or 'advanced' (adaptive strategies)"
     )
 
     tools.add_argument(
         "--force-todo", "-fp",
-        action="store_true",
-        default=False,
+        action=argparse.BooleanOptionalAction,
+        default=None,
         help="Enable ToDo related tools and force attaching ToDo info at every tips and workflow tool calls"
     )
 
     tools.add_argument(
         "--use-todo-tools", "-utt",
-        action="store_true",
-        default=False,
+        action=argparse.BooleanOptionalAction,
+        default=None,
         help="Enable ToDo related tools"
     )
 
@@ -422,15 +427,15 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
 
     execution.add_argument(
         "--loop", "-l",
-        action="store_true",
-        default=False,
-        help="Start the agent loop immediately"
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Start or disable the agent loop immediately"
     )
 
     execution.add_argument(
         "--loop-msg",
         type=str,
-        default="",
+        default=None,
         help="Message to be sent to the agent at the start of the loop"
     )
 
@@ -512,10 +517,10 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
     )
 
     execution.add_argument("--agent-mode", choices=["single", "multi"], default=None,
-                        help="Select a direct Super with no Subs, or start Global")
+                        help="Run a single Agent or start Global/Super/Sub execution")
     parser.add_argument("--internal-super", action="store_true", help=argparse.SUPPRESS)
     execution.add_argument("--max-subagents", type=int, default=None,
-                        help="Maximum concurrent Subs per Super (0 disables delegation)")
+                        help="Maximum concurrent Subs per Super (1..128)")
     execution.add_argument(
         "--backend",
         type=str,
@@ -627,8 +632,8 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
     tools.add_argument("--enable-context-manage-tools", action="store_true", default=False,
                         help="Enable context management tools. This is useful when you run UCAgent in the API mode.")
 
-    execution.add_argument("--exit-on-completion", "-eoc", action="store_true", default=False,
-                        help="Exit the agent automatically when all tasks are completed (after tool Exit called successfully).")
+    execution.add_argument("--exit-on-completion", "-eoc", action=argparse.BooleanOptionalAction, default=None,
+                        help="Exit automatically after all tasks complete; --no-exit-on-completion keeps the session open.")
 
 
     management.add_argument(
@@ -744,7 +749,7 @@ def get_args(argv=None) -> argparse.Namespace:
     args._task_arguments = task_arguments
     args._no_embed_tools_explicit = hasattr(args, "no_embed_tools")
     if not args._no_embed_tools_explicit:
-        args.no_embed_tools = True
+        args.no_embed_tools = None
     args._use_skill_explicit = hasattr(args, "use_skill")
     if not args._use_skill_explicit:
         args.use_skill = True

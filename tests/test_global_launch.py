@@ -12,14 +12,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_global_defaults_to_idle_tui(tmp_path):
     options = parse_launch_options(get_args([str(tmp_path), "--agent-mode", "multi"]))
-    assert options["interface"] == "tui"
+    from ucagent.launcher.plan import LaunchRequest
+    from ucagent.launcher.preparation import prepare_launch
+    _, plan, _ = prepare_launch(LaunchRequest(**options))
+    assert plan.interface == "tui"
     assert not any(c.startswith(("chat ", "loop", "continue")) for c in options["commands"])
 
 def test_global_initial_prompt_is_one_turn(tmp_path):
     options = parse_launch_options(get_args([str(tmp_path), "--agent-mode", "multi", "--loop", "--loop-msg", "do this", "--exit-on-completion"]))
     assert options["interface"] == "none"
-    assert "chat 'do this'" in options["commands"]
-    assert not any(c.startswith("loop") for c in options["commands"])
+    from ucagent.launcher.plan import LaunchRequest
+    from ucagent.launcher.preparation import prepare_launch
+    _, plan, _ = prepare_launch(LaunchRequest(**options))
+    assert "chat 'do this'" in plan.commands
+    assert not any(c.startswith("loop") for c in plan.commands)
 
 
 def test_application_prefix_selects_global_startup_task(tmp_path):
@@ -40,21 +46,21 @@ def test_application_prefix_selects_global_startup_task(tmp_path):
 
 
 def test_global_root_override_does_not_create_project_ucagent(tmp_path):
-    """Global session output honors global_agent.root without creating a project state directory."""
+    """Global session output honors multi.global.policy.root without creating a project state directory."""
     from ucagent.launcher.plan import LaunchRequest
     from ucagent.launcher.preparation import prepare_launch
 
     config = tmp_path / "config.yaml"
-    config.write_text("backend: {key_name: langchain}\n")
+    config.write_text('common:\n  agent:\n    backend:\n      key_name: langchain\n')
     args = get_args([
         str(tmp_path), "--agent-mode", "multi", "--config", str(config),
-        "--override", "global_agent.root=output",
+        "--override", "multi.global.policy.root=output",
     ])
     request = LaunchRequest(**parse_launch_options(args))
 
     prepared, _, _ = prepare_launch(request)
 
-    assert prepared.cfg.get_value("global_agent.root") == str(tmp_path / "output")
+    assert prepared.cfg.get_value("multi.global.policy.root") == str(tmp_path / "output")
     assert Path(prepared.workspace).is_relative_to(tmp_path / "output" / "default")
     assert not (tmp_path / ".ucagent").exists()
 
@@ -65,15 +71,17 @@ def test_documented_policy_limits_catalog_to_toffeeut(backend, external):
     from ucagent.core.multi_agent.global_agent.catalog import GlobalWorkflowCatalog
     from ucagent.util.config import Config
     document = (ROOT / "docs/content/02_usage/13_global_agent.md").read_text()
-    policy = yaml.safe_load(document.split("```yaml\n", 1)[1].split("```", 1)[0])["global_agent"]
-    policy["launch_profiles"]["standard"].update(backend=backend, no_embed_tools=external)
-    settings = GlobalSettings.model_validate(policy)
-    catalog = GlobalWorkflowCatalog(Config({"global_agent": settings.model_dump()}))
+    policy = yaml.safe_load(document.split("```yaml\n", 1)[1].split("```", 1)[0])["multi"]["global"]
+    profile = policy["launch_profiles"]["standard"].setdefault("super", {})
+    profile.setdefault("agent", {}).setdefault("backend", {})["key_name"] = backend
+    profile.setdefault("launch", {})["no_embed_tools"] = external
+    settings = GlobalSettings.model_validate({**policy["policy"], "launch_profiles": policy["launch_profiles"]})
+    catalog = GlobalWorkflowCatalog(Config({"multi": {"global": policy}}))
     assert set(catalog.entries) == {"toffee-ut:ut"}
     workflow = catalog.resolve("toffee-ut:ut").workflow
     assert workflow.config_file.is_file() and workflow.purpose
-    assert settings.launch_profiles["standard"].backend == backend
-    assert settings.launch_profiles["standard"].no_embed_tools is external
+    assert settings.launch_profiles["standard"].super.agent.backend["key_name"] == backend
+    assert settings.launch_profiles["standard"].super.launch.no_embed_tools is external
 
 
 @pytest.mark.parametrize("target,workflow,interface", [
@@ -98,7 +106,7 @@ def test_make_entry_contract(target, workflow, interface, tmp_path, monkeypatch)
     assert "--loop-msg" not in launch
     assert "--exit-on-completion" not in launch
     assert "--loop" not in launch
-    assert not any("global_agent.allowed_workflows" in value for value in launch)
+    assert not any("multi.global.policy.allowed_workflows" in value for value in launch)
 
 
 def test_make_accepts_codex_and_headless_request(tmp_path, monkeypatch):
@@ -123,6 +131,6 @@ def test_global_mcp_prompt_uses_available_tools(tmp_path):
     prompt = cfg.get_value("mcp_server.init_prompt")
     assert "StartSuper" in prompt and "ListWorkflows" in prompt
     assert "ContinueSuper(task_id, message)" in prompt
-    assert "ContinueSuper(task_id, message)" in cfg.get_value("global_agent_prompts.system")
-    assert "toffee-ut:ut" in prompt and "toffee-ut:ut" in cfg.get_value("global_agent_prompts.system")
+    assert "ContinueSuper(task_id, message)" in cfg.get_value("multi.global.prompts.system")
+    assert "toffee-ut:ut" in prompt and "toffee-ut:ut" in cfg.get_value("multi.global.prompts.system")
     assert "RoleInfo" not in prompt and "ReadTextFile" not in prompt

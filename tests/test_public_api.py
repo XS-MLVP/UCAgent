@@ -70,6 +70,7 @@ def test_root_api_contains_only_declared_extension_types_and_metadata():
         "PLUGIN_API_VERSION", "Plugin", "PluginContext", "PluginError", "PluginWorkflow",
         "PluginLaunchContext", "PluginLaunchHooks",
         "PreparationOptions", "UCTool", "WorkspacePreparation", "load_runtime_config", "to_mcp_tool",
+        "resolve_agent_config", "explain_agent_config",
         "__version__", "__author__", "__email__", "__description__", "banner", "SOURCE_TREE_RUNTIME",
     }
     assert set(ucagent.__all__) == expected

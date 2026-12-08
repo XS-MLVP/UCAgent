@@ -1,6 +1,7 @@
 # 运行指南：guide_doc/act4_privileged_suite_workflow_guide.md
-loop_settings:
-  max_stalled_rounds: 3
+single:
+  direct:
+    max_stalled_rounds: 3
 
 template_overwrite:
   PROJECT: "act4_priv_suite_generate" # 项目名称
@@ -214,9 +215,11 @@ tui:
   console_height: 23
   status_height: 12
 
-openai:
-  reasoning:
-    effort: "xhigh"
+common:
+  agent:
+    openai:
+      reasoning:
+        effort: "xhigh"
 
 tools:
   # ACT4 generation requires shell commands for generator execution, build,

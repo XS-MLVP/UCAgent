@@ -14,13 +14,13 @@ MULTI_UI ?= --tui
 MULTI_WORKSPACE_ABS = $(abspath $(MULTI_WORKSPACE))
 MULTI_LAUNCH = $(MULTI_UCAGENT) "$(MULTI_WORKSPACE_ABS)/" $(if $(MULTI_DUT),"$(MULTI_DUT)") \
 	--agent-mode multi --log --config "$(MULTI_CONFIG)" \
-	$(if $(MULTI_PLUGIN),--override 'global_agent.plugin_selectors=["$(MULTI_PLUGIN)"]') \
-	$(if $(MULTI_WORKFLOW),--override 'global_agent.allowed_workflows=["$(MULTI_WORKFLOW)"]') \
+	$(if $(MULTI_PLUGIN),--override 'multi.global.policy.plugin_selectors=["$(MULTI_PLUGIN)"]') \
+	$(if $(MULTI_WORKFLOW),--override 'multi.global.policy.allowed_workflows=["$(MULTI_WORKFLOW)"]') \
 	$(if $(MULTI_TASK_WORKFLOW),--workflow $(MULTI_TASK_WORKFLOW)) \
 	$(if $(MULTI_BACKEND),--backend $(MULTI_BACKEND)) \
 	$(if $(MULTI_MAX_SUBAGENTS),--max-subagents $(MULTI_MAX_SUBAGENTS)) \
-	$(if $(MULTI_MAX_PARALLEL),--override 'global_agent.max_parallel_supers=$(MULTI_MAX_PARALLEL)') \
-	$(if $(MULTI_MAX_RUNS),--override 'global_agent.max_runs_per_request=$(MULTI_MAX_RUNS)') \
+	$(if $(MULTI_MAX_PARALLEL),--override 'multi.global.policy.max_parallel_supers=$(MULTI_MAX_PARALLEL)') \
+	$(if $(MULTI_MAX_RUNS),--override 'multi.global.policy.max_runs_per_request=$(MULTI_MAX_RUNS)') \
 	$(MULTI_OVERRIDES) $(MULTI_MCP_SERVER) \
 	$(if $(strip $(MULTI_PROMPT)),--loop-msg "$(MULTI_PROMPT)") \
 	$(MULTI_UI) $(MULTI_ARGS)
@@ -60,7 +60,7 @@ multi_help: ## Show unified Multi launch options
 		'  MULTI_MCP_SERVER     optional MCP flags; CLI backends enable MCP automatically' \
 		'' \
 		'Examples (use the same target for every workflow):' \
-		'  make multi MULTI_BACKEND=opencode MULTI_OVERRIDES="--override global_agent.root=output"' \
+		'  make multi MULTI_BACKEND=opencode MULTI_OVERRIDES="--override multi.global.policy.root=output"' \
 		'  make multi MULTI_WORKSPACE=examples/Adder MULTI_DUT=Adder MULTI_TASK_WORKFLOW=toffee-ut:ut' \
 		'' \
 		'Use multi_check to inspect inputs, or make -n multi to preview the command.'

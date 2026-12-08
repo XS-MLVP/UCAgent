@@ -473,8 +473,8 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
         dut_name="Sbuffer",
         output=output_dir,
         cfg_override=[
-            {"backend.key_name": "blank"},
-            {"langfuse.enable": False},
+            {"common.agent.backend.key_name": "blank"},
+            {"common.agent.langfuse.enable": False},
             {"skill.use_skill": enabled},
         ],
         no_embed_tools=True,

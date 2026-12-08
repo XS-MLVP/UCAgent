@@ -81,7 +81,7 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
         workflow_config_file = str(Path(__file__).resolve().parents[1] / "multi_agent" / "global_agent" / "workflow.yaml")
         cfg_override = list(cfg_override or []) if isinstance(cfg_override, list) else [cfg_override or {}]
         cfg_override.append({
-            "global_agent.plugin_selectors": normalized,
+            "multi.global.policy.plugin_selectors": normalized,
             "workflow": workflow_config_file,
             "stage": [], "manager_tools": [], "template": None,
             "output": "mission", "write_dirs": ["mission"],
@@ -191,6 +191,13 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
         resolved_values = cfg.template_overwrite.as_dict()
         resolved_values.update(context)
         cfg.update_template(resolved_values)
+    from ucagent.core.agent.settings import resolve_agent_config, validate_scopes
+    sections = tuple(name for item in [*loaded, *sources.values(),
+                     *(global_catalog.plugins.values() if global_catalog is not None else ())]
+                     for name in item.plugin.config_sections)
+    object.__setattr__(cfg, "_plugin_config_sections", sections)
+    validate_scopes(cfg, config_sections=sections)
+    cfg = resolve_agent_config(cfg)
     cfg.un_freeze()
     cfg.seed = seed if seed is not None else random.randint(1, 999999)
     cfg._temp_cfg = values
@@ -206,5 +213,5 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     return TaskConfiguration(cfg, workspace, dut_name, output, tuple(loaded), workflow_config_file,
         plugin_workflow, docs, skills, template_dir, template_target, template_context_factory,
         context, tuple(dict.fromkeys(keys)), initial_workflow,
-        cfg.get_value("global_agent.project_root") if agent_role(cfg) == "global" else None, global_catalog)
+        cfg.get_value("multi.global.policy.project_root") if agent_role(cfg) == "global" else None, global_catalog)
 

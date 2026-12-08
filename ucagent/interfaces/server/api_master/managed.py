@@ -33,7 +33,7 @@ class ManagedWorkflowMixin:
         previous = next((task for task in self._tasks.values() if task.get("submission_key") == key), None)
         if previous is None:
             for path in (Path(self._db_dir) / "task_history").glob("*/*/task.json"):
-                row = json.loads(path.read_text())
+                row = self.store.read(str(path.relative_to(self.store.root)), {})
                 if row.get("submission_key") == key:
                     previous = row
                     break
@@ -83,7 +83,7 @@ class ManagedWorkflowMixin:
             raise ValueError(f"Workflow requires exactly these inputs: {sorted(workflow.inputs)}")
         source = (Path(self.workspace) / req["source_workspace"]).resolve(strict=True)
         req["source_workspace"] = str(source)
-        allowed = [Path(self.workspace).resolve(), *[(Path(self.workspace) / p).resolve() for p in self.cfg.get_value("global_agent.workspace_roots", [])]]
+        allowed = [Path(self.workspace).resolve(), *[(Path(self.workspace) / p).resolve() for p in self.cfg.get_value("multi.global.policy.workspace_roots", [])]]
         if not source.is_dir() or not any(source.is_relative_to(root) for root in allowed):
             raise ValueError("Workflow source must be inside the management root or an allowed workspace root")
         for target, ref in req.get("inputs", {}).items():
@@ -192,19 +192,26 @@ class ManagedWorkflowMixin:
             return req
         profile = SuperProfile.model_validate(req["profile"])
         history = Path(self._db_dir) / "task_history" / req["task_id"] / req["client_id"]
-        from ucagent.core.backends import get_backend_class
-        from ucagent.util.config import get_config
-        cfg = get_config(req.get("config"), {"backend.key_name": profile.backend}, workspace=self._get_workspace(req["workspace_id"])["picker_workspace"], discovery=True)
-        external = profile.no_embed_tools or not get_backend_class(cfg).capabilities.model_rounds
-        req.update(backend=profile.backend, no_embed_tools=external, exit_on_completion=True,
-                   loop=True, loop_msg=req["instruction"], use_zip_workspace=False, no_history=False)
-        override = dict(profile.override)
+        override = profile.config_overrides()
+        # The child resolves its selected workflow before choosing its backend and launch policy.
+        req.update(loop_msg=req["instruction"], use_zip_workspace=False, no_history=False)
+        for key in ("backend", "no_embed_tools", "exit_on_completion", "loop"):
+            req.pop(key, None)
+        # The workflow and explicit task overrides decide Skill; host form defaults do not.
+        if "skill.use_skill" not in profile.task:
+            req.pop("use_skill", None)
+        else:
+            req["use_skill"] = profile.task["skill.use_skill"]
+        req.pop("extra_skill_path", None)
         override.update({"runtime_options.agent_mode": "multi", "runtime_options.workflow_handoff_enabled": False,
                          "agent_run.role": "super", "agent_run.task_id": req["task_id"],
                          "agent_run.workspace_id": req["workspace_id"], "agent_run.client_id": req["client_id"],
-                         "agent_run.result_path": str(history / "run_result.json"),
-                         "multi_agent.max_workers": profile.max_subagents})
-        req["override"] = override
+                         "agent_run.result_path": str(history / "run_result.json")})
+        from ucagent.util.config import validate_launch_config
+        context = copy.deepcopy(validate_launch_config(req.get("execution_config", {"layers": [], "overrides": []})))
+        context["overrides"] = [override, *context["overrides"]]
+        req["launch_config"] = context
+        req.pop("override", None)
         from ucagent.util.log_files import super_log_files
         files = super_log_files(req.get("output_logs", {}), req["task_id"], req["client_id"])
         # Raw launch flags must never redirect siblings into one shared file.
@@ -345,7 +352,7 @@ class ManagedWorkflowMixin:
                 self._validate_workflow_continuation(req, status)
             elif req.get("role") == "super" and req.get("config_digest"):
                 digest = self._workflow_configuration_digest(
-                    req, req["source_workspace"], req.get("config"), req["profile"].get("override", {}))
+                    req, req["source_workspace"], req.get("config"), SuperProfile.model_validate(req["profile"]).config_overrides())
                 if digest != req["config_digest"]:
                     raise ValueError("Business configuration changed; select the original configuration or create independent work")
             rewind = req.get("force_stage_index")

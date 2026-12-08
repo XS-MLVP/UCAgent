@@ -32,6 +32,8 @@ _EXPORTS = {
     'UCTool': ('ucagent.core.tools.uctool', 'UCTool'),
     'VerifyAgent': ('ucagent.core.agent.execution', 'VerifyAgent'),
     'WorkspacePreparation': ('ucagent.core.workspace.preparation', 'WorkspacePreparation'),
+    'resolve_agent_config': ('ucagent.core.agent.settings', 'resolve_agent_config'),
+    'explain_agent_config': ('ucagent.core.agent.settings', 'explain_agent_config'),
     'load_runtime_config': ('ucagent.util.config', 'load_runtime_config'),
     'to_mcp_tool': ('ucagent.core.tools.uctool', 'to_mcp_tool'),
 }

@@ -70,7 +70,7 @@ def test_http_supervisor_queues_five_tasks_with_same_permissions(tmp_path):
 def test_command_workers_are_parallel_isolated_and_never_use_langchain(tmp_path, monkeypatch):
     """Two real child processes receive different prompts, credentials and private workspaces."""
     helper = Path(__file__).parent / "helpers" / "multi_agent_worker.py"
-    roles = {name: {"backend": "command", "system": name + " command prompt",
+    roles = {name: {"agent": {"backend": {"key_name": "command"}}, "system": name + " command prompt",
                     "allowed_tools": ["ReadTextFile", "EditTextFile"],
                     "command": [sys.executable, str(helper), name, f"out/{i}.txt"]}
              for i, name in enumerate(["author", "reviewer"])}
@@ -114,8 +114,7 @@ def test_worker_endpoint_requires_credential():
 def test_command_exit_timeout_and_cancel_are_terminal(tmp_path, mode):
     """The runner requires explicit submission and tears down timed-out process groups."""
     code = "pass" if mode == "missing_result" else "import time; time.sleep(30)"
-    agent = make_agent(tmp_path, roles={"worker": {"backend": "command", "system": "worker",
-                "allowed_tools": [], "command": [sys.executable, "-c", code]}},
+    agent = make_agent(tmp_path, roles={'worker': {'agent': {'backend': {'key_name': 'command'}}, 'system': 'worker', 'allowed_tools': [], 'command': [sys.executable, '-c', code]}},
                 limits={"worker_timeout_seconds": 1 if mode == "timeout" else 15,
                         "task_max_attempts": 1})
     agent.multi_agent.endpoint_factory = worker_endpoint
@@ -160,8 +159,7 @@ async def run():
                 await session.list_tools()
 asyncio.run(run())
 '''
-    agent = make_agent(tmp_path, roles={"worker": {"backend": "command", "system": "disconnect",
-                      "allowed_tools": [], "command": [sys.executable, "-c", code]}},
+    agent = make_agent(tmp_path, roles={'worker': {'agent': {'backend': {'key_name': 'command'}}, 'system': 'disconnect', 'allowed_tools': [], 'command': [sys.executable, '-c', code]}},
                       limits={"task_max_attempts": 1})
     agent.multi_agent.endpoint_factory = worker_endpoint
     try:

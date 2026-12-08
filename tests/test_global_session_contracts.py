@@ -35,17 +35,18 @@ def test_resource_capacity_is_strict(value):
         policy(resources={"sim": value})
 
 def test_profile_secrets_are_not_in_catalog():
-    profile = SuperProfile(override={"openai.api_key": "test-secret"})
+    profile = SuperProfile(super={'agent': {'openai': {'api_key': 'test-secret'}}})
     assert "test-secret" not in str(profile.describe())
 
 @pytest.mark.parametrize("key", ["agent_run.task_id", "workflow", "runtime_options.agent_mode"])
 def test_protected_profile_values(key):
     with pytest.raises(ValidationError):
-        SuperProfile(override={key: "value"})
+        SuperProfile(task={key: True})
 
 def test_enabled_and_disabled_settings():
     assert load_global_settings(Config({"runtime_options": {"agent_mode": "single"}})) is None
-    cfg = Config({"runtime_options": {"agent_mode": "multi"}, "global_agent": policy().model_dump()})
+    cfg = Config({'runtime_options': {'agent_mode': 'multi'},
+                  'multi': {'global': {'launch_profiles': {'standard': {}}}}})
     assert load_global_settings(cfg).max_parallel_supers == 2
     with pytest.raises(ValueError):
         load_global_settings(Config({"runtime_options": {"agent_mode": "invalid"}}))

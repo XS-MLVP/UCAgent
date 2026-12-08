@@ -10,9 +10,6 @@ unitytest:
   enabled: false
   workspace: verification
 
-backend:
-  key_name: codex
-
 template_overwrite:
   GENERIC_CONFIG: Generic
 
@@ -22,3 +19,8 @@ fmagent:
   resume: false
   isolate: false
   submodule: .
+
+common:
+  agent:
+    backend:
+      key_name: codex

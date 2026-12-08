@@ -32,7 +32,7 @@
 | `rtl2spec.source` | reuse 的文档输出目录，相对 YAML 文件解析；不作为硬件来源 |
 | `unitytest.enabled` | 严格布尔值，默认 `false`；接续独立的 `unittest:unittest` 验证 |
 | `unitytest.workspace` | 默认 `verification`，相对上游 workspace 解析，也支持绝对路径和 `~` |
-| `backend.key_name` | UCAgent 后端；两个模板均使用 `codex` |
+| `common.agent.backend.key_name` | UCAgent 后端；两个模板均使用 `codex` |
 | `template_overwrite.GENERIC_CONFIG` | 通用 RTL 的文档配置标签；实际编译选项仍来自输入目录中的 `rtl2spec.json` |
 | `template_overwrite.XS_CONFIG` | 香山生成时使用的配置类名 |
 
@@ -56,7 +56,7 @@
 
 导出与接续均关闭时保持原有 exec 启动行为；任一开启时，上游通过 `--loop --exit-on-completion` 作为子进程运行一次，完成后按开关导出、准备硬件和文档，最后可通过 `ucagent unittest <workspace> <module> --workflow unittest` 启动下游验证。导出与接续依据本次更新的 `.ucagent/ucagent_info.json` 中明确的 `all_completed` 和 DUT 信息；仅存在文档或退出码为 1 不代表完成。上游原始退出状态会打印保留，实际失败不会导出或启动验证。
 
-下游不加载 RTL2Spec 插件 workflow，也不继承上游 mission、stage、template、工具选择、目录权限及文档专用覆盖。共享的已解析配置为 backend、model_type、openai、anthropic、google_genai、embed、langfuse、conversation_summary、rate_limiter、cmd_timeout、loop_settings、lang 和 runtime_options；其他下游配置继续使用 UCAgent 原生配置层级。共享配置存放于验证目录 `.rtl2spec-unitytest/config.yaml`，权限为仅当前用户可读写，可能含服务凭据，请勿公开上传。CLI 原样继承进程环境，不加载 `.env`；FM-Agent 自身已有的环境处理保持。
+下游不加载 RTL2Spec 插件 workflow，也不继承上游 mission、stage、template、工具选择、目录权限及文档专用覆盖。共享配置为 common.agent、single.agent/direct/launch、multi.global/super/sub.agent、lang 和 runtime_options；各 Agent 的连接、上下文、限流和超时均在 agent 字段内解析；其他下游配置继续使用 UCAgent 原生配置层级。共享配置存放于验证目录 `.rtl2spec-unitytest/config.yaml`，权限为仅当前用户可读写，可能含服务凭据，请勿公开上传。CLI 原样继承进程环境，不加载 `.env`；FM-Agent 自身已有的环境处理保持。
 
 硬件输入来自当前工程。香山 fresh 直接读取 `.cache/generation-{DUT}.json` 的 RTL 路径及同目录 `filelist.f`，不再次调用生成脚本、不猜测缓存。整体 reuse 只在当前结果缺少可用 RTL/filelist 时调用一次既有入口。参数、模块或工作区不匹配时停止诊断。Generic 保留 `rtl2spec.json` 中的顺序、include、宏和参数；picker 的 slang 解析和仿真使用同一编译集合。
 
@@ -109,7 +109,7 @@ FM-Agent 的 spec/info 会登记为原四阶段的必读参考。证据阶段完
 
 ## 后端配置
 
-在启动 YAML 中修改 `backend.key_name` 并添加该后端所需的 UCAgent 配置。使用其他后端时，先配置并验证同等权限限制；后端权限验证方法见[开发与验证](development.md#开发与验证)。
+在启动 YAML 中修改 `common.agent.backend.key_name` 并添加该后端所需的 UCAgent 配置。使用其他后端时，先配置并验证同等权限限制；后端权限验证方法见[开发与验证](development.md#开发与验证)。
 
 ## 插件工具
 

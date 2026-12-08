@@ -27,7 +27,7 @@ def control_result(action, content):
         # Queue snapshots repeat budgets, counters and history. Keep the outcome,
         # artifacts and every validation/error detail needed to understand it.
         visible = {"workflow": data.get("workflow_state"),
-                   "workers": f"{data.get('running', 0)}/{data.get('max_workers', '?')}",
+                   "workers": f"{data.get('running', 0)}/{data.get('max_subagents', '?')}",
                    "plans": {name: {key: value for key, value in plan.items()
                                     if key != "tasks" and value is not None}
                              for name, plan in data["plans"].items()},

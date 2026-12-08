@@ -419,7 +419,7 @@ def test_display_projection_preserves_protocol_and_user_json():
         SupervisorTool(name="SubAgentTool", description="submit", args_schema=NoArgs, service=None, action="submit"),
         SupervisorTool(name="ReadTextFile", description="read", args_schema=NoArgs, service=None, action="read")]
     context = {"stage": "mission: example\ncurrent_stage:\n  task: write report", "planning_token": "keep-token",
-               "roles": {"worker": {}}, "max_workers": 2}
+               "roles": {"worker": {}}, "max_subagents": 2}
     raw = json.dumps(context)
     prompt = backend.get_human_message(raw, display_text=planning_message(context))
     tips = ToolMessage(content=raw, tool_call_id="c", name="CurrentTips")
@@ -451,7 +451,7 @@ def test_control_results_keep_failures_and_validation_details():
                                             "next_action": "write out/result"}}}},
         "tasks": [{"task_id": "p/t", "state": "failed", "summary": "repair needed", "artifacts": {},
                    "error": "worker stopped", "budget": {"seconds_remaining": 2}}],
-        "running": 0, "max_workers": 2, "workflow_state": "failed", "metrics": {"plans": 1},
+        "running": 0, "max_subagents": 2, "workflow_state": "failed", "metrics": {"plans": 1},
         "events": [{"event": "task_finished", "error": "tool failure"}, {"event": "plan_submitted"}]}
     rendered = control_result("status", json.dumps(result))
     assert all(text in rendered for text in ("failed", "p/t", "artifact missing", "write out/result",

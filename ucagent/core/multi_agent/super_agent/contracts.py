@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from ucagent.core.agent.model_config import ModelConnection, resolve_agent_model_config
+from ucagent.core.agent.settings import AgentSettings, agent_patch, resolve_agent_config, execution_config
 
 
 class StrictModel(BaseModel):
@@ -30,23 +30,25 @@ class Limits(StrictModel):
     planning_revisions: int = Field(default=0, ge=0, le=20, strict=True)
     tool_error_streak: int = Field(default=8, gt=0, le=100, strict=True)
     backend_error_streak: int = Field(default=3, gt=0, le=100, strict=True)
-    checker_repeat_failures: int = Field(default=8, gt=0, le=100, strict=True)
 
 
 class Role(StrictModel):
     """A trusted role supplies a prompt, backend and business-tool allowlist."""
 
     description: str = ""
-    backend: str | None = None
+    agent: dict = Field(default_factory=dict, repr=False)
     system: str = ""
     system_file: str | None = None
-    model_connection: ModelConnection = Field(default_factory=ModelConnection, repr=False)
-    model_overrides: dict = Field(default_factory=dict, repr=False)
     allowed_tools: list[str] = Field(default_factory=lambda: [
         "ReadTextFile", "PathList", "SearchText", "FindFiles", "GetFileInfo",
         "EditTextFile", "ReplaceStringInFile", "DeleteTextLines", "CreateDirectory",
     ])
     command: list[str] = Field(default_factory=list)
+
+    @property
+    def backend(self):
+        """The resolved backend selection of this role."""
+        return self.agent.get("backend", {}).get("key_name")
 
     @model_validator(mode="after")
     def valid_prompt_and_backend(self):
@@ -55,13 +57,9 @@ class Role(StrictModel):
             raise ValueError("A role requires exactly one of system or system_file")
         if self.backend == "command" and not self.command:
             raise ValueError("A command role requires a nonempty argv command")
-        if self.backend != "command" and self.command:
+        if self.backend not in (None, "command") and self.command:
             raise ValueError("command is only valid for backend=command")
-        if set(self.model_overrides) - {"model_type", "openai", "anthropic", "google_genai",
-                                        "rate_limiter", "conversation_summary"}:
-            raise ValueError("model_overrides may only change model provider and context settings")
-        if self.model_overrides and self.backend not in (None, "langchain"):
-            raise ValueError("model_overrides is only valid for backend=langchain")
+        self.agent = agent_patch(self.agent)
         return self
 
 
@@ -81,29 +79,26 @@ class TaskContract(StrictModel):
     allowed_roles: list[str] = Field(default_factory=list)
 
 
-class CLISettings(StrictModel):
-    """Time allowed for a CLI to save its state after a submitted MCP response."""
-
-    yield_timeout_seconds: float = Field(default=5, ge=0, le=60, strict=True)
-
-
-class Settings(StrictModel):
+class DelegationSettings(StrictModel):
     """Run-level concurrency and role settings; loaded only in multi mode."""
 
-    max_workers: int = Field(default=0, ge=0, le=128, strict=True)
-    cli: CLISettings = Field(default_factory=CLISettings)
+    max_subagents: int = Field(default=5, ge=1, le=128, strict=True)
     default_role: str = "worker"
     delegation_scope: Literal["auto", "stage", "subtree"] = "auto"
     limits: Limits = Field(default_factory=Limits)
-    roles: dict[str, Role]
     stage_roles: dict[str, str] = Field(default_factory=dict)
     task_contracts: dict[str, TaskContract] = Field(default_factory=dict)
+
+class Settings(DelegationSettings):
+    """Resolved delegation policy with the separate Sub role catalog attached."""
+
+    roles: dict[str, Role]
 
     @model_validator(mode="after")
     def known_default(self):
         """Reject a fallback role that cannot be constructed."""
         if self.default_role not in self.roles:
-            raise ValueError("multi_agent.default_role must name a configured role")
+            raise ValueError("multi.super.delegation.default_role must name a configured role")
         if set(self.stage_roles.values()) - self.roles.keys():
             raise ValueError("stage_roles contains an unknown role")
         return self
@@ -159,39 +154,31 @@ class TaskPlan(StrictModel):
 
 def role_backend_config(cfg, role):
     """Resolve a role's inherited backend and model settings."""
-    resolved = resolve_agent_model_config(cfg, "sub", connection=role.model_connection,
-                                          model_overrides=role.model_overrides)
-    resolved.set_value("backend.key_name", role.backend)
-    return resolved
+    return resolve_agent_config(cfg, "sub", role_agent=role.agent)
 
 
 def load_settings(cfg, workspace):
     """Resolve delegation settings for a Super that can dispatch Subs."""
     from ucagent.core.multi_agent.mode import agent_role
-    if agent_role(cfg) != "super":
+    if agent_role(cfg) != "super" or cfg.get_value("runtime_options.agent_mode", "single") == "single":
         return None
-    raw = cfg.get_value("multi_agent", None)
-    if raw is None:
-        return None
-    max_workers = raw.get_value("max_workers", 0)
-    if type(max_workers) is int and max_workers == 0:
-        return None
-    settings = Settings.model_validate(raw.as_dict() if hasattr(raw, "as_dict") else raw)
+    cfg = execution_config(cfg)
+    raw = cfg.get_value("multi.super.delegation", {})
+    raw = raw.as_dict() if hasattr(raw, "as_dict") else dict(raw)
+    roles = cfg.get_value("multi.sub.roles", {})
+    raw["roles"] = roles.as_dict() if hasattr(roles, "as_dict") else roles
+    settings = Settings.model_validate(raw)
     root = Path(workspace).resolve()
-    selected = cfg.get_value("backend.key_name", "opencode")
+    selected = cfg.get_value("agent.backend.key_name", "opencode")
     from ucagent.core.backends import get_backend_class
     from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
     if selected != "blank" and not get_backend_class(cfg).capabilities.managed_sessions:
         raise ValueError(f"Super backend {selected!r} does not implement managed Agent sessions")
     for name, role in settings.roles.items():
-        if selected == "blank" and role.backend is None:
-            raise ValueError(f"Role {name}: blank has no worker backend; set an explicit registered backend")
-        role.backend = role.backend or selected
+        resolved = role_backend_config(cfg, role)
+        role.agent.setdefault("backend", {})["key_name"] = resolved.agent.backend.key_name
         if role.backend == "blank":
             raise ValueError(f"Role {name}: blank cannot execute a worker")
-        if role.model_overrides and role.backend != "langchain":
-            raise ValueError(f"Role {name}: model_overrides require the langchain backend")
-        resolved = role_backend_config(cfg, role)
         backend_class = UCAgentCmdLineBackend if role.command else get_backend_class(resolved)
         if not backend_class.capabilities.managed_sessions:
             raise ValueError(f"Backend {role.backend!r} does not implement managed Agent sessions")

@@ -295,11 +295,11 @@ class OperationExecutor:
         self.controller = controller
         self.agent = controller.agent
         cfg = self.agent.cfg.as_dict()
-        settings = cfg.get("loop_settings", {})
+        settings = cfg.get("agent", {}).get("loop_settings", {})
         self.retry_policy = retry_policy or RetryPolicy(
             settings.get("max_loop_retry", 10), settings.get("retry_delay_start", 5),
             settings.get("retry_delay_end", 10), settings.get("loop_alive_time", 120))
-        self.shell_timeout = self.parse_timeout(cfg.get("cmd_timeout", 1200))
+        self.shell_timeout = self.parse_timeout(cfg.get("agent", {}).get("cmd_timeout", 1200))
         self.output_limit = output_limit
         self._clock = clock
         self._lock = threading.RLock()

@@ -124,7 +124,7 @@ def _resolve_web_console_bind(spec: str) -> tuple[str, int, str]:
     from ucagent.util.functions import find_available_port, is_port_free
     host, port, password = _parse_web_console_spec(spec)
     if ":-1" in str(spec):
-        return host, find_available_port(start_port=port, end_port=65535), password
+        return host, 0, password
     if is_port_free(host, port):
         return host, port, password
     # Bare '--web-console' uses defaults. If default 8000 is busy, auto-increase.
@@ -208,11 +208,13 @@ def _serve_web_console(arguments: List[str], *, application: str | None,
     """Serve the UCAgent TUI in a browser via a PTY-based web terminal."""
     requested_capture_path = (capture_path or "").strip()
     host, port, password = _resolve_web_console_bind(spec)
-    command = _build_web_console_command([
-        *([application] if application else []),
-        f"--web-console-session-host={host}", f"--web-console-session-port={port}",
-        *arguments,
-    ])
+    def command(bound_host, bound_port):
+        """Publish the actual listener address to the child after an automatic bind."""
+        return _build_web_console_command([
+            *([application] if application else []),
+            f"--web-console-session-host={bound_host}", f"--web-console-session-port={bound_port}",
+            *arguments,
+        ])
     cleanup_capture = False
     if requested_capture_path:
         capture_path = os.path.abspath(requested_capture_path)
@@ -342,6 +344,7 @@ class _ManagedProcess:
                 env=env,
                 start_new_session=True,
                 close_fds=True,
+                pass_fds=((int(env["UCAGENT_LAUNCH_CONFIG_FD"]),) if "UCAGENT_LAUNCH_CONFIG_FD" in env else ()),
             )
         except BaseException:
             os.close(master_fd)
@@ -558,8 +561,9 @@ class WebTerminalServer:
 
     Parameters
     ----------
-    command : str or None
-        Shell command to run (process mode).  ``None`` for console mode.
+    command : str, callable or None
+        Shell command, or a factory receiving the bound host and port (process mode).
+        ``None`` selects console mode.
     host : str
         Bind address for the HTTP server.
     port : int
@@ -577,7 +581,7 @@ class WebTerminalServer:
 
     def __init__(
         self,
-        command: Optional[str] = None,
+        command: Optional[str | Callable[[str, int], str]] = None,
         *,
         host: str = "localhost",
         port: int = 8000,
@@ -1152,7 +1156,8 @@ class WebTerminalServer:
                 cols, rows = sz.columns, sz.lines
             except OSError:
                 cols, rows = 120, 40
-        proc = _ManagedProcess(self.command, env=self._env)
+        command = self.command(self.host, self.port) if callable(self.command) else self.command
+        proc = _ManagedProcess(command, env=self._env)
         proc.start(cols, rows)
         self._process = proc
         self._reader_task = asyncio.ensure_future(self._read_process_output())

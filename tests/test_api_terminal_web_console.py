@@ -20,7 +20,7 @@ def test_web_console_child_preserves_application_and_end_of_options(application,
 
     class Server:
         def __init__(self, command, **kwargs):
-            argv = shlex.split(command)
+            argv = shlex.split(command(kwargs["host"], kwargs["port"]))
             entrypoint = argv.index(sys.executable) + 1
             args = get_args(argv[entrypoint + 1:])
             assert args.application == application
@@ -173,3 +173,21 @@ def test_web_console_default_capture_is_removed_after_exit(monkeypatch):
     api_terminal._serve_web_console(["--web-console=localhost:8443"], application=None,
                                     spec="localhost:8443", capture_path="")
     assert paths and all(not os.path.exists(path) for path in paths)
+
+
+def test_automatic_web_console_command_uses_bound_port(tmp_path):
+    """A deferred process sees the listener's actual nonzero port, never a probed candidate."""
+    capture = tmp_path / "bound-port.log"
+
+    def command(host, port):
+        """Ask the child to record the actual listener address supplied by the server."""
+        return shlex.join([sys.executable, "-c", f"print({(host, port)!r})"])
+
+    host, port, password = api_terminal._resolve_web_console_bind("127.0.0.1:-1 test-password")
+    assert port == 0 and password == "test-password"
+    server = WebTerminalServer(command, host=host, port=port, password=password,
+                               process_output_capture_path=str(capture))
+    server.start_blocking()
+    assert _get_web_console_exit_code(server) == 0
+    assert server.port > 0
+    assert repr((host, server.port)) in capture.read_text()

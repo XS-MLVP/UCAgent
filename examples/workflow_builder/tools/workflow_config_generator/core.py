@@ -198,6 +198,8 @@ def _file_contract_errors(paths: Any, field: str) -> list[str]:
 
 
 def validate_config_spec(spec: dict[str, Any]) -> None:
+    if "loop_settings" in spec:
+        raise ConfigGenerationError("CONFIG-GEN-SPEC-003: declare loop policy under common.agent.loop_settings")
     for key in ("workflow", "mission", "stages"):
         if key not in spec:
             raise ConfigGenerationError(f"CONFIG-GEN-SPEC-003: missing {key}")
@@ -515,7 +517,7 @@ def generate_config(
         "workflow": {**spec["workflow"], "mode": spec["mode"]},
         "paths": spec.get("paths", existing.get("paths", {})),
         "model": spec.get("model", existing.get("model", {"provider": "openai-compatible", "name": "default-model"})),
-        "loop_settings": spec.get("loop_settings", existing.get("loop_settings", {"max_loop_retry": 5, "retry_delay_start": 3})),
+        "common": spec.get("common", existing.get("common", {"agent": {"loop_settings": {"max_loop_retry": 5, "retry_delay_start": 3}}})),
         "tools": spec.get("tools", existing.get("tools", {})),
         "checkers": spec.get("checkers", existing.get("checkers", [])),
         "guide_docs": spec.get("guide_docs", existing.get("guide_docs", ["guide_doc/overview.md"])),

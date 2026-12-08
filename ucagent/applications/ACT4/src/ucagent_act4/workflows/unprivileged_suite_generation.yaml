@@ -1,5 +1,6 @@
-loop_settings:
-  max_stalled_rounds: 3
+single:
+  direct:
+    max_stalled_rounds: 3
 
 template_overwrite:
   PROJECT: act4_unprivileged_generate

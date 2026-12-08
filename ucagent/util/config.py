@@ -20,6 +20,27 @@ from .functions import (
 from .log import info
 from .config_references import ConfigFileRender, ReferencedValue, UnresolvedConfigTemplate, is_reference
 import base64
+from copy import deepcopy
+from contextvars import ContextVar
+
+
+LAUNCH_CONFIG = ContextVar("ucagent_launch_config", default=None)
+
+
+def validate_launch_config(context):
+    """Validate private launch transport without including its values in diagnostics."""
+    if (not isinstance(context, dict) or set(context) != {"layers", "overrides"}
+            or not isinstance(context["layers"], list) or not isinstance(context["overrides"], list)):
+        raise ValueError("Invalid private launch configuration; restart this task from Global")
+    for layer in context["layers"]:
+        if (not isinstance(layer, dict) or set(layer) != {"source", "kind", "values"}
+                or not isinstance(layer["source"], str) or layer["kind"] != "file"
+                or not isinstance(layer["values"], dict)):
+            raise ValueError("Invalid private launch source layer; restart this task from Global")
+    if any(not isinstance(item, dict) or any(not isinstance(key, str) for key in item)
+           for item in context["overrides"]):
+        raise ValueError("Invalid private launch overrides; restart this task from Global")
+    return context
 
 
 _NEGATED_BOOL_PATTERN = re.compile(
@@ -62,6 +83,18 @@ def _construct_negated_bool(loader, node):
 
 UCAgentConfigLoader.add_implicit_resolver('!negated_bool', _NEGATED_BOOL_PATTERN, ['-', 'n', 'N'])
 UCAgentConfigLoader.add_constructor('!negated_bool', _construct_negated_bool)
+
+
+def flatten_config_values(data, prefix=""):
+    """Enumerate mapping leaves, preserving explicit empty containers and dotted keys."""
+    result = {}
+    for key, value in data.items():
+        path = f"{prefix}.{key}" if prefix else key
+        if isinstance(value, dict) and value:
+            result.update(flatten_config_values(value, path))
+        else:
+            result[path] = value
+    return result
 
 
 class Config:
@@ -110,7 +143,7 @@ class Config:
         """
         result = {}
         for key, value in self.__dict__.items():
-            if key in {"_freeze", "_loaded_config_files"}:
+            if key in {"_freeze", "_loaded_config_files", "_config_sources", "_execution_scope", "_execution_origins", "_explicit_overrides", "_config_layers", "_execution_resolved", "_plugin_config_sections"}:
                 continue
             if isinstance(value, Config):
                 result[key] = value.as_dict()
@@ -154,6 +187,8 @@ class Config:
                 nval = render_template(value, template_dict)
                 if nval != value:
                     setattr(self, key, nval)
+        if "_config_layers" in self.__dict__:
+            object.__setattr__(self, "_config_layers", render_config_value(self.__dict__["_config_layers"], template_dict))
         self.freeze()  # Freeze the configuration after updating
         return self
 
@@ -343,6 +378,9 @@ class Config:
         current = self
         for token in tokens[:-1]:
             if isinstance(token, str):
+                if (isinstance(current, Config) and not current.has_attr(token) and value is not _DELETE_OVERRIDE
+                        and tokens[0] in {"common", "single", "multi", "agent_run"}):
+                    setattr(current, token, Config())
                 current = self._get_config_attr(current, token)
             else:
                 current = self._get_list_item(current, token, allow_insert=False)
@@ -492,10 +530,10 @@ class Config:
         keys = key.split('.')
         current = self
         for k in keys[:-1]:
-            if not current.has_attr(k):
-                raise AttributeError(f"Configuration does not have attribute '{k}'")
+            if not isinstance(current, Config) or not current.has_attr(k):
+                return default
             current = getattr(current, k)
-        if not current.has_attr(keys[-1]):
+        if not isinstance(current, Config) or not current.has_attr(keys[-1]):
             return default
         return getattr(current, keys[-1], default)
 
@@ -884,12 +922,14 @@ def _get_config_path_values(cfg, dotted_keys):
 
 
 def _set_config_path_value(cfg, dotted_key, value):
-    """Set a value at a dotted key path; intermediate sections must exist."""
+    """Set a canonical mapping path, creating absent intermediate sections."""
     keys = dotted_key.split(".")
     target = cfg
     for key in keys[:-1]:
+        if not target.has_attr(key):
+            setattr(target, key, Config())
         target = getattr(target, key)
-    setattr(target, keys[-1], value)
+    setattr(target, keys[-1], Config(value) if isinstance(value, dict) else value)
 
 
 def _merge_config_file(cfg, config_file, loaded_configs, renderer=None, loading_stack=None, append_keys=None,
@@ -938,6 +978,11 @@ def _merge_config_file(cfg, config_file, loaded_configs, renderer=None, loading_
                 if "[" not in key or (renderer.discover and _is_discovery_key(key))
             }
         cfg.merge_from_dict(resolved, skip_include=True)
+        layers = cfg.__dict__.setdefault("_config_layers", [])
+        layers.append({"source": config_file, "kind": "file", "values": deepcopy(resolved)})
+        sources = dict(cfg.__dict__.get("_config_sources", {}))
+        sources.update({key: config_file for key in flatten_config_values(resolved)})
+        object.__setattr__(cfg, "_config_sources", sources)
 
         for dotted_key, base in append_bases.items():
             try:
@@ -1068,6 +1113,14 @@ def get_config(
     assert os.path.isfile(lang_config_file), f"Language configuration file '{lang_config_file}' not found."
     _merge_config_file(cfg, lang_config_file, loaded_configs, renderer)
 
+    # Private managed launch declarations are below the child's workflow and explicit files.
+    launch_context = LAUNCH_CONFIG.get() or {}
+    for layer in launch_context.get("layers", []):
+        cfg.merge_from_dict(layer["values"])
+        cfg.__dict__.setdefault("_config_layers", []).append(deepcopy(layer))
+        cfg.__dict__.setdefault("_config_sources", {}).update({
+            key: layer["source"] for key in flatten_config_values(layer["values"])})
+
     # framework mission prompts before the task workflow layer extends them;
     # the workflow baseline appends to these values instead of replacing them
     framework_mission_prompts = _get_config_path_values(cfg, WORKFLOW_APPEND_KEYS)
@@ -1116,7 +1169,23 @@ def get_config(
     if renderer.pending and cfg_override:
         overrides = cfg_override if isinstance(cfg_override, list) else [cfg_override]
         cfg_override = [{key: val for key, val in item.items() if "[" not in key} for item in overrides]
-    cfg.set_values(render_config_value(cfg_override, renderer.context) if renderer.context else cfg_override)
+    explicit = cfg_override if isinstance(cfg_override, list) else [cfg_override or {}]
+    overrides = [*launch_context.get("overrides", []), *explicit]
+    sources = dict(cfg.__dict__.get("_config_sources", {}))
+    for override in overrides:
+        rendered = render_config_value(override, renderer.context) if renderer.context else override
+        cfg.set_values(rendered)
+        # Record decoded values at their declared paths, without pinning untouched defaults.
+        values = Config()
+        for key in rendered:
+            current = cfg.get_value(key)
+            if "[" not in key:
+                _set_config_path_value(values, key, deepcopy(Config({"value": current}).as_dict()["value"]))
+        cfg.__dict__.setdefault("_config_layers", []).append({
+            "source": "startup override", "kind": "override", "values": values.as_dict()})
+        sources.update({key: "startup override" for key in flatten_config_values(rendered)})
+    object.__setattr__(cfg, "_config_sources", sources)
+    object.__setattr__(cfg, "_explicit_overrides", deepcopy(overrides))
     object.__setattr__(cfg, "_loaded_config_files", list(loaded_configs))
     return cfg.freeze()
 
@@ -1154,6 +1223,6 @@ def discovery_overrides(
 
 def _is_discovery_key(key):
     """Identify settings consumed while selecting a task or a launch mode."""
-    return key in {"lang", "workflow", "plugin.search_paths", "runtime_options", "agent_run", "global_agent"} or key.startswith(
-        ("plugin.search_paths[", "runtime_options.", "agent_run.", "global_agent.")
+    return key in {"lang", "workflow", "plugin.search_paths", "runtime_options", "agent_run", "multi"} or key.startswith(
+        ("plugin.search_paths[", "runtime_options.", "agent_run.", "multi.global.")
     )

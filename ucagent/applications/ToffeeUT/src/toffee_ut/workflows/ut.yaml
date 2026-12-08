@@ -1,10 +1,6 @@
 output: ut_project
 template: null
-call_time_out: 3660
 manager_tools: [RunToffee]
-loop_settings:
-  autonomous_stage_work: true
-  max_stalled_rounds: 2
 runtime_options:
   ut_task: ""
   ut_task_stages: null
@@ -29,16 +25,6 @@ un_write_dirs: ['{GUIDE_DOC}', inputs, '{DUT}_RTL', .ucagent/toffee_ut.key]
 tools:
   ignore_tools: [WorkDiff, WorkCommit, RunBashCommand]
   selected_tools: []
-multi_agent:
-  default_role: toffee_ut_runner
-  stage_roles: {follow_up_failed_cases: toffee_case_reviewer}
-  roles:
-    toffee_ut_runner:
-      system: 按当前 UT 阶段使用项目、编译、运行和证据工具。保留实际失败，按阶段检查结果提交。
-      allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, UTProject, BuildToffeeDUT, RunToffee, WaveInfo, CoverageInfo, StageWork, RunSkillScript]
-    toffee_case_reviewer:
-      system: 只用 ReviewUTCase 管理复现和修复，不调用 shell，不修改原工程。逐例核对首错和修后结果。
-      allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, WaveInfo, ReviewUTCase]
 guide_doc:
   enable: true
   core_copy_policy:
@@ -852,3 +838,26 @@ stage:
   - name: followup_gate
     clss: ToffeeUTFollowupChecker
     args: {project: '{OUT}', dut: '{DUT}'}
+
+common:
+  agent:
+    call_time_out: 3660
+
+single:
+  direct:
+    autonomous_stage_work: true
+    max_stalled_rounds: 2
+
+multi:
+  super:
+    delegation:
+      default_role: toffee_ut_runner
+      stage_roles: {follow_up_failed_cases: toffee_case_reviewer}
+  sub:
+    roles:
+      toffee_ut_runner:
+        system: 按当前 UT 阶段使用项目、编译、运行和证据工具。保留实际失败，按阶段检查结果提交。
+        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, UTProject, BuildToffeeDUT, RunToffee, WaveInfo, CoverageInfo, StageWork, RunSkillScript]
+      toffee_case_reviewer:
+        system: 只用 ReviewUTCase 管理复现和修复，不调用 shell，不修改原工程。逐例核对首错和修后结果。
+        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, WaveInfo, ReviewUTCase]

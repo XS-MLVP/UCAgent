@@ -341,7 +341,7 @@ class ArgsDoCheck(BaseModel):
         default=0,
         description=(
             "Timeout in seconds for this Check/Complete call. Zero means use "
-            "default cfg.call_time_out. The same budget may also be granted "
+            "default cfg.agent.call_time_out. The same budget may also be granted "
             "as a timeout field inside stage_args; the larger value wins."
         )
     )
@@ -518,7 +518,8 @@ class StageManager(object):
         self.manager_tool_registry = dict(manager_tool_registry or {})
         self.agent = agent
         self.stage_work = (StageWork(workspace, agent.dut_name)
-                           if cfg.has_attr("loop_settings") and cfg.get_value("loop_settings.autonomous_stage_work", False)
+                           if cfg.get_value("runtime_options.agent_mode", "single") == "single"
+                           and cfg.get_value("single.direct.autonomous_stage_work", False)
                            and getattr(agent, "multi_agent_settings", None) is None else None)
         self.completion_callback = None
         self.tool_read_text = tool_read_text
@@ -1395,7 +1396,7 @@ class StageManager(object):
         get_value = getattr(cfg, "get_value", None)
         if callable(get_value):
             threshold = get_value(
-                "multi_agent.limits.checker_repeat_failures", threshold
+                "vmanager.checker_repeat_failures", threshold
             )
         if not isinstance(threshold, int) or isinstance(threshold, bool) or threshold < 1:
             threshold = self.REPEAT_FAILURE_ESCALATION_THRESHOLD

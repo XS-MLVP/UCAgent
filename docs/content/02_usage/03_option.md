@@ -48,6 +48,7 @@ ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> 
 | --plugin                |      | name/path（可多次）        | []         | 激活已安装插件 ID 或本地插件项目路径                            |
 | --workflow              |      | [app:]workflow             | 无         | 选择应用声明的工作流。完整标识会同时选中应用，例如 `toffee-ut:ut` |
 | --override              |      | A.B.C=VALUE[,X.Y=VAL2,...] | 无         | 以点号路径覆盖配置，可重复使用；值按 Python 字面量解析，布尔值写 `True/False`，未解析的值作为字符串 |
+| --explain-config | | current/single/global/super/sub | current | 显示指定作用域的最终 Agent 配置及来源，隐藏敏感值，不启动执行 |
 
 ### 执行与模型
 
@@ -56,13 +57,13 @@ ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> 
 | --interaction-mode   | -im  | standard/enhanced/advanced | standard | 交互模式；enhanced 含规划与记忆管理，advanced 含自适应策略    |
 | --seed               |      | int                        | 随机     | 随机种子（未指定则自动随机）                                  |
 | --sys-tips           |      | str                        | 空       | 覆盖系统提示词                                                |
-| --loop               | -l   | flag                       | 关闭     | 初始化时提交自动执行循环（可配合 --loop-msg） |
+| --loop / --no-loop   | -l   | flag                       | 关闭     | 初始化时提交自动执行循环（可配合 --loop-msg） |
 | --loop-msg           |      | str                        | 空       | 进入循环时注入的首条消息                                      |
 | --agent-mode | | single / multi | 未指定 | 选择单 Agent 或 Global→Super→Sub 三层模式；覆盖配置。详见[多 Agent](11_multi_agent.md)与 [Global Agent](13_global_agent.md) |
-| --max-subagents | | int | 未指定 | 每个 Super 的 Sub 并发上限，范围 0—128 |
+| --max-subagents | | int | 未指定 | 每个 Super 的 Sub 并发上限，范围 1—128 |
 | --backend               |      | str                        | 无         | 指定后端（覆盖配置文件设置）                                    |
 | --icmd               |      | str（可多次）              | []       | 启动时执行的初始命令，可多次使用                              |
-| --exit-on-completion | -eoc | flag                       | 关闭     | 在当前模式的任务收尾条件满足后自动退出；multi 条件见 [Global Agent](13_global_agent.md) |
+| --exit-on-completion / --no-exit-on-completion | -eoc | flag                       | 关闭     | 在当前模式的任务收尾条件满足后自动退出；multi 条件见 [Global Agent](13_global_agent.md) |
 
 ### 界面与显示
 
@@ -108,8 +109,8 @@ Master 的 Dashboard、Launch、Task 和 Agent 页面见 [Web Master 使用指�
 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| --force-todo     | -fp  | flag      | 否     | 在 standard 模式下也启用 ToDo 工具，并在每轮提示中附带 ToDo 信息 |
-| --use-todo-tools | -utt | flag      | 否     | 启用 ToDo 相关工具（不限于 standard 模式）                       |
+| --force-todo / --no-force-todo     | -fp  | flag      | 否     | 在 standard 模式下也启用 ToDo 工具，并在每轮提示中附带 ToDo 信息 |
+| --use-todo-tools / --no-use-todo-tools | -utt | flag      | 否     | 启用 ToDo 相关工具（不限于 standard 模式）                       |
 | --use-skill / --no-use-skill | | flag                       | 开启       | 显式启用/关闭技能 SKILL；未指定时使用配置值，内置配置默认开启 |
 | --extra-skill-path      |      | path                       | 无         | 除默认 SKILL 外，额外使用指定路径下的 SKILL；不能与 `--no-use-skill` 同时使用 |
 | --ex-tools       | -et  | name1[,name2...] | 无     | 逗号分隔的外部工具类名列表（如：SqThink），可多次使用 |
@@ -182,7 +183,7 @@ ucagent toffee-ut output/toffee_Adder Adder --backend opencode \
 ```bash
 ucagent toffee-ut output/toffee_Adder Adder --config config.yaml \
   --override 'runtime_options.ut_reference_model=True' \
-  --override 'conversation_summary.max_tokens=16384'
+  --override 'common.agent.conversation_summary.max_tokens=16384'
 ```
 
 `--override` 在 YAML 加载后处理，取值可使用 Python 字面量（如 `True` 或 `['toffee-ut:ut']`）。在 shell 中为整个 `键=值` 参数加引号；多个覆盖项可分别传入。YAML 布尔值写作 `true/false`。配置优先级和列表替换规则见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)。
@@ -274,7 +275,7 @@ UCAgent 支持通过环境变量配置各类参数。环境变量用于覆盖内
 | `HUMAN_CHECK_CK` | 验证复杂 DUT 时是否开启检测点人工检查 | `false` |
 | `UC_ENV_CMD_BACKEND_EX_ARGS` | 命令行后端执行时的额外参数 | 无 |
 
-`loop_settings.max_stalled_rounds` 默认为 `18`，控制 `--loop` 的连续停滞轮数；设为 `0` 可关闭，或用 `--override loop_settings.max_stalled_rounds=VALUE` 覆盖。计数与恢复规则见[循环停滞保护](../03_develop/03_workflow.md#9-循环停滞保护)。
+`single.direct.max_stalled_rounds` 默认为 `18`，控制 `--loop` 的连续停滞轮数；设为 `0` 可关闭，或用 `--override single.direct.max_stalled_rounds=VALUE` 覆盖。计数与恢复规则见[循环停滞保护](../03_develop/03_workflow.md#9-循环停滞保护)。
 
 ### 测试工具配置
 

@@ -308,7 +308,7 @@ def test_independent_workflow_binds_authority_and_preserves_ut_progress(original
     before = ut_progress.read_bytes()
     selector = ['BUG-001-CASE-001']
     plugin = [LoadedPlugin(get_plugin(), 'toffee-ut', 'test')]
-    override = {'backend.key_name': 'blank', 'langfuse.enable': False, 'runtime_options.ut_review_cases': selector}
+    override = {'common.agent.backend.key_name': 'blank', 'common.agent.langfuse.enable': False, 'runtime_options.ut_review_cases': selector}
     for extra, msg in (({}, 'ut_authorize_fix'), ({'runtime_options.ut_authorize_fix': True}, '只有证实')):
         with pytest.raises(ValueError, match=msg):
             resolve_task_configuration(str(original), 'Block', plugins=plugin,
@@ -373,14 +373,7 @@ def test_super_delegates_followup_to_a_tool_enabled_sub(original, monkeypatch):
     monkeypatch.setenv('HOME', str(original.parent / 'home'))
     agent = VerifyAgent(workspace=str(original), dut_name='Block', output='ut_project',
         plugins=[LoadedPlugin(get_plugin(), 'toffee-ut', 'test')], plugin_workflow='toffee-ut:ut',
-        cfg_override={'runtime_options.agent_mode': 'multi', 'agent_run.role': 'super',
-            'multi_agent.max_workers': 1,
-            'runtime_options.ut_case_followup': 'reproduce', 'runtime_options.ut_task': 'Reproduce the recorded CASE',
-            'runtime_options.ut_task_stages': ['follow_up_failed_cases'], 'backend.key_name': 'blank',
-            'multi_agent.roles.worker.backend': 'langchain', 'multi_agent.roles.toffee_ut_runner.backend': 'langchain',
-            'multi_agent.roles.toffee_case_reviewer.backend': 'langchain', 'skill.use_skill': False,
-            'langfuse.enable': False, 'vmanager.llm_suggestion.check_fail_refinement.enable': False,
-            'vmanager.llm_suggestion.check_pass_refinement.enable': False}, no_embed_tools=True, no_history=True)
+        cfg_override={'runtime_options.agent_mode': 'multi', 'agent_run.role': 'super', 'multi.super.delegation.max_subagents': 1, 'runtime_options.ut_case_followup': 'reproduce', 'runtime_options.ut_task': 'Reproduce the recorded CASE', 'runtime_options.ut_task_stages': ['follow_up_failed_cases'], 'common.agent.backend.key_name': 'blank', 'multi.sub.roles.worker.agent.backend.key_name': 'langchain', 'multi.sub.roles.toffee_ut_runner.agent.backend.key_name': 'langchain', 'multi.sub.roles.toffee_case_reviewer.agent.backend.key_name': 'langchain', 'skill.use_skill': False, 'common.agent.langfuse.enable': False, 'vmanager.llm_suggestion.check_fail_refinement.enable': False, 'vmanager.llm_suggestion.check_pass_refinement.enable': False}, no_embed_tools=True, no_history=True)
     service = agent.multi_agent
 
     def run(worker):

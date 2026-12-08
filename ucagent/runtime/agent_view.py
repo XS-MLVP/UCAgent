@@ -62,7 +62,7 @@ def runtime_agent_snapshot(host, *, include_outcomes=False):
             "stage_issues": multi.stage_issues() if multi else [],
             "instructions": copy.deepcopy(multi.operator_instructions[-100:]) if multi else [],
             "mission": host.controller.mission_info(include_outcomes=include_outcomes), "statistics": host.controller.status(),
-            "backend": agent.cfg.backend.get_value("key_name", "unknown") if agent.cfg.has_attr("backend") else "unknown",
+            "backend": agent.cfg.agent.backend.get_value("key_name", "unknown") if agent.cfg.has_attr("agent") else "unknown",
             "use_skills": agent.cfg.skill.get_value("use_skill", False) if agent.cfg.has_attr("skill") else False,
             "commands": [{"name": row["name"], "aliases": row["aliases"]} for row in host.registry.describe()],
             "changed_files": host.controller.changed_files(count=5),

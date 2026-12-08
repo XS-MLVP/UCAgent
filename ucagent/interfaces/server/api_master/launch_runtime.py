@@ -10,6 +10,8 @@ import shlex
 import subprocess
 import threading
 import time
+import tempfile
+from contextlib import ExitStack
 from typing import Any, Dict, List, Optional, Tuple
 from ucagent.util.log import warning
 
@@ -45,16 +47,26 @@ class LaunchRuntimeMixin:
         else:
             stdout_log = open(task["stdout_log_path"], "a", encoding="utf-8", buffering=1)
             stderr_log = open(task["stderr_log_path"], "a", encoding="utf-8", buffering=1)
-        proc = subprocess.Popen(
-            task["resolved_command"],
-            cwd=task["workspace_dir"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
-            env=env,
-            start_new_session=True,
-        )
+        with ExitStack() as resources:
+            descriptors = ()
+            if task.get("role") == "super":
+                context = task["cli_args_structured"]["launch_config"]
+                stream = resources.enter_context(tempfile.TemporaryFile(mode="w+b"))
+                stream.write(json.dumps(context).encode("utf-8"))
+                stream.seek(0)
+                descriptors = (stream.fileno(),)
+                env = {**env, "UCAGENT_LAUNCH_CONFIG_FD": str(stream.fileno())}
+            proc = subprocess.Popen(
+                task["resolved_command"],
+                cwd=task["workspace_dir"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+                env=env,
+                pass_fds=descriptors,
+                start_new_session=True,
+            )
         runtime = {
             "process": proc,
             "stdout_log": stdout_log,

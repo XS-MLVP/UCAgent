@@ -113,7 +113,7 @@ python -m ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
 
 The first command prepares the workspace. The second opens the TUI and runs verification with OpenCode.
 
-For supported backends, please refer to the `backend` section in [ucagent/setting.yaml](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/setting.yaml).
+For supported backends, please refer to the `common.agent.backend` section in [ucagent/setting.yaml](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/setting.yaml).
 
 For other ways to launch UCAgent, see the [usage documentation](https://ucagent.open-verify.cc/content/02_usage/01_direct/).
 
@@ -144,8 +144,7 @@ Reuse the OpenCode and model configuration above, then run from the repository r
 
 ```bash
 make multi MULTI_BACKEND=opencode \
-  MULTI_PLUGIN=toffee-ut MULTI_WORKFLOW=toffee-ut:ut \
-  MULTI_OVERRIDES="--override global_agent.root=output"
+  MULTI_OVERRIDES="--override multi.global.policy.root=output"
 ```
 
 Then enter: “Verify Adder in examples/Adder with ToffeeUT.”
@@ -282,7 +281,7 @@ After successful startup, visit `http://localhost:8800` in your browser.
 
 **Q: How to configure different AI models?**
 
-A: Modify the `openai.model_name` field in `config.yaml`, which supports any OpenAI-compatible API. See [Configuration Documentation](https://ucagent.open-verify.cc/content/02_usage/01_direct/).
+A: Modify the `common.agent.openai.model_name` field in `config.yaml`, which supports any OpenAI-compatible API. See [Configuration Documentation](https://ucagent.open-verify.cc/content/02_usage/01_direct/).
 
 **Q: What to do when errors occur during verification?**
 
