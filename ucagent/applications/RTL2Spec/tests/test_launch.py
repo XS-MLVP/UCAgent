@@ -42,12 +42,11 @@ def test_bundled_config_resolves_with_the_real_cli(tmp_path, monkeypatch, profil
     monkeypatch.setenv("RTL2SPEC_CONFIG", "WrongConfig")
     command = build_command(config_file)
     assert command[:4] == [sys.executable, "-P", "-m", "ucagent"]
-    monkeypatch.setattr(sys, "argv", ["ucagent", *command[4:]])
-    args = get_args()
+    args = get_args(command[4:])
     assert args.workspace == str(tmp_path / f"{profile}-spec-workspace")
     assert args.dut == ("GenericBlock" if profile == "generic" else "Sbuffer")
-    assert args.plugin == ["rtl2spec"]
-    assert args.workflow == f"rtl2spec:{profile}-design-document"
+    assert args.application == "rtl2spec" and not args.plugin
+    assert args.workflow == f"{profile}-design-document"
     assert args.config == str(config_file)
     assert args.output == "outputs"
     assert args.no_history and args.mcp_server_no_file_tools
@@ -71,7 +70,7 @@ def test_config_preserves_agent_options_and_space_containing_paths(tmp_path, mon
     }))
     monkeypatch.chdir(tmp_path.parent)
     command = build_command(config_file)
-    assert command[4:6] == [str(tmp_path / "workspace with spaces"), "Top"]
+    assert command[4:7] == ["rtl2spec", str(tmp_path / "workspace with spaces"), "Top"]
     assert command[command.index("--config") + 1] == str(config_file)
     assert command[command.index("--output") + 1] == "runs/second run"
     assert "--backend" not in command
@@ -83,7 +82,7 @@ def test_workspace_expands_home_and_preserves_absolute_paths(tmp_path, monkeypat
     monkeypatch.setenv("HOME", str(tmp_path))
     config_file = tmp_path / "run.yaml"
     config_file.write_text(yaml.safe_dump({"rtl2spec": {"workspace": workspace, "module": "Top", "workflow": "generic-design-document"}}))
-    assert build_command(config_file)[4] == str(Path(workspace).expanduser().resolve())
+    assert build_command(config_file)[5] == str(Path(workspace).expanduser().resolve())
 
 
 @pytest.mark.parametrize("text", [
@@ -202,7 +201,7 @@ def test_launcher_and_templates_are_declared_for_installation():
 def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, profile):
     """Startup config reaches actual stages and tools without relying on environment defaults."""
     from conftest import RTL
-    from ucagent.core.plugins import collect_plugin_resources, load_plugin, resolve_plugin_workflow
+    from ucagent.interfaces.cli.arguments import get_args
     from ucagent.runtime.host import RuntimeHost
     from ucagent import VerifyAgent
 
@@ -223,19 +222,10 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
         inputs = workspace / "inputs/Sbuffer"
         inputs.mkdir(parents=True)
         (inputs / "Sbuffer.sv").write_text(RTL)
-    plugin = load_plugin(str(Path(__file__).resolve().parents[1]))
-    workflow_id = f"rtl2spec:{profile}-design-document"
-    selected = resolve_plugin_workflow([plugin], workflow_id)
-    docs, _ = collect_plugin_resources([plugin], selected)
-    command = build_command(config_file)
+    args = get_args(build_command(config_file)[4:])
     agent = VerifyAgent(
-        workspace=command[4], dut_name=command[5],
-        output=command[command.index("--output") + 1],
-        config_file=command[command.index("--config") + 1],
-        no_embed_tools=True, no_history=True, plugins=[plugin],
-        plugin_guide_doc_paths=[str(path) for path in docs], plugin_skill_paths=[],
-        workflow_config_file=str(selected[1].config_file), plugin_workflow=workflow_id,
-        template_context_factory=selected[1].template_context_factory,
+        workspace=args.workspace, dut_name=args.dut, output=args.output, config_file=args.config,
+        no_embed_tools=True, no_history=args.no_history, plugin_workflow=f"{args.application}:{args.workflow}",
     )
     try:
         assert agent.cfg.backend.key_name == "blank"
@@ -284,7 +274,7 @@ def test_launch_does_not_import_an_uninstalled_core_from_the_current_directory(t
     config_file = tmp_path / "run.yaml"
     main(["--init", "generic", "--config", str(config_file)])
     command = build_command(config_file)
-    result = subprocess.run([*command[:4], "--help"], cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    result = subprocess.run([*command[:5], "--help"], cwd=tmp_path, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "--workflow" in result.stdout
 

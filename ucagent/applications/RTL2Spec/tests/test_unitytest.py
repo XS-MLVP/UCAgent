@@ -301,16 +301,16 @@ def test_two_missions_keep_the_explicit_unittest_workflow_isolated(tmp_path, mon
         execs.append(command)
         assert command[:4] == [sys.executable, "-P", "-m", "ucagent"]
         args = get_args(command[4:])
-        assert not args.plugin and args.workflow == "unittest:unittest"
+        assert not args.plugin and args.application == args.workflow == "unittest"
         assert args.mcp_server and not args.mcp_server_no_file_tools
         assert command[command.index("--mcp-server-port") + 1] == "-1"
         selected_config = Path(command[command.index("--config") + 1])
         data = yaml.safe_load(selected_config.read_text())
         assert not {"mission", "tools", "stage", "template", "template_overwrite", "fmagent"}.intersection(data)
         cfg = resolve_task_configuration(args.workspace, args.dut, config_file=args.config,
-                                         plugin_workflow=args.workflow).cfg
+                                         application=args.application, plugin_workflow=args.workflow).cfg
         baseline = resolve_task_configuration(tmp_path / "unused", args.dut, config_file=args.config,
-                                              plugin_workflow=args.workflow).cfg
+                                              plugin_workflow="unittest:unittest").cfg
         assert [stage.as_dict() for stage in cfg.stage] == [stage.as_dict() for stage in baseline.stage]
         assert cfg.mission.as_dict() == baseline.mission.as_dict()
         assert cfg.tools.as_dict() == baseline.tools.as_dict()
@@ -321,7 +321,7 @@ def test_two_missions_keep_the_explicit_unittest_workflow_isolated(tmp_path, mon
         assert cfg.template == "unit_test"
         assert cfg.backend.key_name == "blank"
         assert selected_config.stat().st_mode & 0o077 == 0
-        assert (Path(command[4]) / "Block_Doc/Block_design_document_zh.md").read_bytes() == b"\xef\xbb\xbfdesign\r\n"
+        assert (Path(args.workspace) / "Block_Doc/Block_design_document_zh.md").read_bytes() == b"\xef\xbb\xbfdesign\r\n"
 
     monkeypatch.setattr(unitytest.subprocess, "run", run)
     monkeypatch.setattr(unitytest, "prepare_hardware", prepare)

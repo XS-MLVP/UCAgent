@@ -82,8 +82,8 @@ def continue_to_unitytest(config_file: Path, settings: LaunchSettings,
     shared = {key: value.as_dict() if hasattr(value, "as_dict") else value for key, value in shared.items()}
     with open(downstream_config, "x", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
         yaml.safe_dump(shared, stream)
-    command = [sys.executable, "-P", "-m", "ucagent", str(verification), settings.module,
-               "--config", str(downstream_config), "--workflow", "unittest:unittest", "--no-history", "--mcp-server",
+    command = [sys.executable, "-P", "-m", "ucagent", "unittest", str(verification), settings.module,
+               "--config", str(downstream_config), "--workflow", "unittest", "--no-history", "--mcp-server",
                "--loop", "--exit-on-completion", "--mcp-server-port", "-1"]
     os.execv(sys.executable, command)
     return 0

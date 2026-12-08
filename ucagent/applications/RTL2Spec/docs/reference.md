@@ -15,6 +15,8 @@
 
 确定性检查从草稿阶段启用。完整字段、状态与引用规则见[生成指南](../src/rtl2spec/guide_doc/generation_guide.md#确定性验收规则)。规则允许多对多追溯、共享接口、有理由的不适用项及额外说明表；检查通过不代表实现语义或硬件功能正确。
 
+软件寄存器映射的适用性、偏移/位段/复位值的校验范围及复杂译码处理见[生成指南：软件寄存器映射](../src/rtl2spec/guide_doc/generation_guide.md#软件寄存器映射)。[宽计数器完整示例](../src/rtl2spec/guide_doc/counter_example.md)展示同址读写不同义、跨字节快照和提交到到期的周期计算。
+
 ## 启动配置
 
 `rtl2spec --config rtl2spec.yaml` 读取 YAML 中的 `rtl2spec` 区块选择工作区、模块和工作流，其余区块按 UCAgent 的配置层级加载。模板随插件安装，可用 `rtl2spec --init generic` 或 `rtl2spec --init xiangshan` 导出；`--config` 同时指定导出目标，已有文件不会被覆盖。配置文件缺失、YAML 格式错误或启动字段无效时，命令会报错并以非零状态退出。
@@ -36,7 +38,7 @@
 
 启动配置中直接写明的配置标签覆盖工作流的环境变量默认值，不需要额外 export。可在同一 YAML 中增加 UCAgent 支持的配置区块；`rtl2spec` 和 `unitytest` 区块只接受上表中的对应启动字段。选择不同模块或不同参数时分别保存配置，并使用独立的工作区或输出目录。
 
-启动器使用当前 Python 环境执行原有 `ucagent` CLI，固定启用 `--no-history` 和 `--mcp-server-no-file-tools`，使新任务从第一阶段开始并通过 UCAgent 工具读写文件。配置文件放在输入目录之外，避免被作为 DUT 源码捕获；它与工作区可以分别存放。
+启动器使用当前 Python 环境执行 `ucagent rtl2spec <workspace> <module> --workflow <workflow>`，固定启用 `--no-history` 和 `--mcp-server-no-file-tools`，使新任务从第一阶段开始并通过 UCAgent 工具读写文件。配置文件放在输入目录之外，避免被作为 DUT 源码捕获；它与工作区可以分别存放。
 
 ## 轻量文档包导出
 
@@ -52,7 +54,7 @@
 
 ## 完整 UnityTest 接续
 
-导出与接续均关闭时保持原有 exec 启动行为；任一开启时，上游通过 `--loop --exit-on-completion` 作为子进程运行一次，完成后按开关导出、准备硬件和文档，最后可通过 `--workflow unittest:unittest` 启动下游验证。导出与接续依据本次更新的 `.ucagent/ucagent_info.json` 中明确的 `all_completed` 和 DUT 信息；仅存在文档或退出码为 1 不代表完成。上游原始退出状态会打印保留，实际失败不会导出或启动验证。
+导出与接续均关闭时保持原有 exec 启动行为；任一开启时，上游通过 `--loop --exit-on-completion` 作为子进程运行一次，完成后按开关导出、准备硬件和文档，最后可通过 `ucagent unittest <workspace> <module> --workflow unittest` 启动下游验证。导出与接续依据本次更新的 `.ucagent/ucagent_info.json` 中明确的 `all_completed` 和 DUT 信息；仅存在文档或退出码为 1 不代表完成。上游原始退出状态会打印保留，实际失败不会导出或启动验证。
 
 下游不加载 RTL2Spec 插件 workflow，也不继承上游 mission、stage、template、工具选择、目录权限及文档专用覆盖。共享的已解析配置为 backend、model_type、openai、anthropic、google_genai、embed、langfuse、conversation_summary、rate_limiter、cmd_timeout、loop_settings、lang 和 runtime_options；其他下游配置继续使用 UCAgent 原生配置层级。共享配置存放于验证目录 `.rtl2spec-unitytest/config.yaml`，权限为仅当前用户可读写，可能含服务凭据，请勿公开上传。CLI 原样继承进程环境，不加载 `.env`；FM-Agent 自身已有的环境处理保持。
 

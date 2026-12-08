@@ -357,7 +357,11 @@ async def test_execution_history_completion_and_console_are_page_local(global_se
         await wait_for_agent_messages(pilot, agent_id, "SUPER DETAILS")
         parent = app.screen
         field = parent.query_one("#console-input", Input)
-        assert "status" in parent.command_names() and app.focused is field
+        deadline = asyncio.get_running_loop().time() + 3
+        while "status" not in parent.command_names():
+            assert asyncio.get_running_loop().time() < deadline, "Live command list did not publish 'status'"
+            await pilot.pause(.02)
+        assert app.focused is field
         field.value = "stat"
         await pilot.press("tab")
         assert field.value == "status"
