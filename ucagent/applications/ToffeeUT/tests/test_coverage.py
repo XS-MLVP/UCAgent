@@ -7,11 +7,24 @@ import pytest
 from toffee.coverage.rtl import from_verilator_dat
 
 from toffee_ut.audit import audit_project, delivery_data
-from toffee_ut.coverage import DEFAULT_NATIVE_THRESHOLDS, coverage_data, native_points
+from toffee_ut.coverage import DEFAULT_NATIVE_THRESHOLDS, collection_issues, coverage_data, native_points
 from toffee_ut.paths import digest
 from toffee_ut.tools import CoverageInfo, UTProject
 from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.util.config import Config
+
+
+def test_collection_issues_require_line_and_explicit_metrics():
+    """Missing required counters invalidate cached execution evidence, not its percentages."""
+    counters = {metric: {"state": "not_collected"} for metric in ("line", "branch", "toggle")}
+    assert collection_issues(counters) == ["line"]
+    assert collection_issues(counters, {"branch": 99}) == ["line", "branch"]
+
+    counters["line"] = {"state": "collected", "missing_builds": ["build-a"]}
+    assert collection_issues(counters) == ["line"]
+    counters["line"]["missing_builds"] = []
+    counters["toggle"] = {"state": "collected"}
+    assert collection_issues(counters, "default") == []
 
 
 def test_native_line_branch_toggle_are_distinct_and_gaps_block_delivery(project, checked_evidence, contract_writer, monkeypatch):
