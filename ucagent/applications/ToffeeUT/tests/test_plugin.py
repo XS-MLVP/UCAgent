@@ -13,7 +13,7 @@ from packaging.requirements import Requirement
 from toffee_ut.audit import summarize
 from toffee_ut.coverage import configured_thresholds
 from toffee_ut.plugin import get_plugin
-from toffee_ut.tools import BuildToffeeDUT, CoverageInfo, RunToffee, UTProject
+from toffee_ut.tools import BuildToffeeDUT, CoverageInfo, RunToffee, UTProject, UTBatchWrite
 from toffee_ut.waveform import WaveInfo
 from toffee_ut.sources import capture_source_documents, record_source_documents
 from ucagent import VerifyAgent
@@ -43,7 +43,7 @@ def test_descriptor_manifest_packaging_and_mcp_contracts(tmp_path):
         reader_specs.append(packages["pywellen"])
     assert reader_specs[0] == reader_specs[1] == reader_specs[2]
     cfg = Config({"runtime_options": {}, "write_dirs": ["ut_project"], "un_write_dirs": []})
-    for cls in (UTProject, BuildToffeeDUT, WaveInfo, CoverageInfo):
+    for cls in (UTProject, BuildToffeeDUT, WaveInfo, CoverageInfo, UTBatchWrite):
         tool = cls(workspace=str(tmp_path), project="ut_project", dut="Block", cfg=cfg)
         schema = to_mcp_tool(tool).parameters
         assert schema["additionalProperties"] is False
@@ -240,6 +240,17 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
         inspected = agent.get_tool_by_name("UTProject")._run("inspect")
         assert inspected["ok"], inspected
         assert agent.get_tool_by_name("UTProject")._run("scaffold")["ok"]
+        assert (project / "guide_doc/ut_batch_writing.md").is_file()
+        batch = agent.get_tool_by_name("UTBatchWrite")
+        request = {"kind": "stage_evidence", "updates": [{"section": "reviews.review", "fields": {
+            "source": "inputs/interface.md", "observation": "Authoring test only; no hardware acceptance",
+            "next_action": "Continue stage validation"}}]}
+        preview = batch.invoke(request)
+        assert preview["ok"], preview
+        written = batch.invoke({**request, "action": "apply", "expected_sha256": preview["current_sha256"]})
+        assert written["ok"] and written["written"], written
+        if not skills:
+            assert not skill_root.exists()
         # This real tool call still runs pure Python only. Typed native audit
         # inputs above are separate and never become claimed simulation output.
         run = agent.get_tool_by_name("RunToffee")._run(seed=23)
