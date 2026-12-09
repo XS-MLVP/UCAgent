@@ -13,7 +13,7 @@
 ## 写作与验收约束
 
 1. 正文从职责、边界、事务与资源解释 DUT；用逻辑接口名和 P-/E-/CK-/OPEN-* 引用。逻辑 `clock`、`reset` 不自动代表同名 RTL 端口。
-2. 可用 `{OUT}/evidence/ports.md` 表格填写附录 A，补全 TODO 逻辑分组与协议；它是写作辅助文件，需要时运行 ports/generic_ports 重新生成。每个精确端口必须唯一出现，方向/位宽须与当前流程的 `ports.csv` 完全一致，源码位置须覆盖真实声明。通用 RTL 的 `ports.csv` 还提供 `signedness`、`canonical_type`、packed/unpacked 维度等类型信息；XiangShan 使用其端口证据实际提供的字段，不自行补造类型信息。不得用通配符、逻辑别名或端口组代替精确映射。无端口模块保留表头并说明没有端口。
+2. 可用 `{OUT}/evidence/ports.md` 表格填写附录 A，补全逻辑分组与协议。需要时运行 ports/generic_ports 重新生成。每个实际端口在端口映射表中恰好一行，方向/位宽须与当前 `ports.csv` 完全一致，源码位置须覆盖真实声明。通用 RTL 的 `ports.csv` 还提供 `signedness`、`canonical_type`、packed/unpacked 维度等类型信息；XiangShan 使用其端口证据实际提供的字段，不自行补造类型信息。不得用通配符、逻辑别名或端口组代替精确映射。无端口模块保留表头并说明没有端口。逐信号属性另表填写，来源及证据写法见 guide_doc/interface_definition.md。
 3. 每个 P-* 写明激励、处理、输出/公开状态、时延/顺序、边界/恢复和配置裁剪；不适用时给出源码依据。全文遵循 guide_doc/chip_design_document_template_zh.md 的内容边界，以端口、事务历史和可观察事件描述行为，省略内部控制 FSM 的定义与运转。改写时同步 P/CK/COV/CASE 追溯。
 4. 对有缓冲的路径分别描述入口接受、缓冲出队、目标接受、响应进入缓冲和响应被原请求方消费。未命中目标不必然阻止入口接受；以实际 ready/valid 和容量条件为准。
 5. 核查空/满状态、同周期入出队和旁路；核查路由控制是随请求锁存还是实时输入。明确哪些性质由 RTL 保证，哪些依赖输入稳定、区域互斥、公平性或合法响应等环境假设。
@@ -33,7 +33,7 @@
 - 使用模板中的表头、列顺序和完整单元格。普通文字可以自由组织，也可增加说明表；没有条目的开放项、参数、状态等表保留表头并在附近解释。状态表仅填写公开状态/协议编码，无此内容时删除示例行并引用证据说明不适用。说明表不替代规范表。
 - FG/FC 在“功能分组”定义；CK 在 Testplan 定义（每行一个，包括 Cover 检查）；P/CASE 在对应标题定义；COV、OPEN、E、IO、PARAM、STATE、CHANGE 在各自规范表定义。定义唯一，其他位置可以重复引用。OPEN 的状态为 Open、Closed 或 Deferred；复核的 open 项只能引用 Open/Deferred 条目。
 - 一个 CK 可关联多个 FC/P/CASE/COV，多个端口可共享一个逻辑接口。附录 D 的 CK 行与 Testplan 中的 FC、CASE、COV 集合一致；FC 行的 FG 与功能分组一致，P 与关联检查的行为集合一致。Testplan 行号从 1 开始，可写 `1,3-5`。场景表列出的 FC/CK 不能与计划矛盾。每个 P 至少进入一个检查，或引用说明规划缺口的 OPEN-*；不强制每个行为都具有恢复场景、formal 属性或独立覆盖项。
-- 逻辑接口在“数据与控制通路”表中唯一命名，附录 A 引用该名字并保留精确端口。源位置使用行号从 1 开始的 `工作区相对路径:起行-止行`，或 Markdown 链接（链接目标相对当前文档，形式为 `相对路径#L3-L5`）；单行可省略止行。位置必须存在于当前输入证据中。端口位置须包含 ports 骨架定位的声明；允许引用等价的原始输入、捕获 RTL 或预处理视图。
+- 逻辑接口在“数据与控制通路”表中唯一命名，逐组说明用途。用户给出 `purpose` 时保留原文。附录 A 端口表按逻辑接口连续排列，移动整行以保留 IO-ID 和证据。源位置使用行号从 1 开始的 `工作区相对路径:起行-止行`，或 Markdown 链接（链接目标相对当前文档，形式为 `相对路径#L3-L5`）；单行可省略止行。位置必须存在于当前输入证据中。端口位置须包含 ports 骨架定位的声明；允许引用等价的原始输入、捕获 RTL 或预处理视图。
 - 不保留模板占位符或 TODO/TBD。真实 RTL 下标（如 `data[7:0]`）、代码示例和合理的不适用说明不会因为包含括号或 N/A 而被拒绝。
 - 本工作流没有运行仿真、formal、综合或覆盖统计。Coverage 状态使用 Planned、Unrun、Open、Blocked 或 NotApplicable；属性/CK 实现状态使用 Planned、Implemented、Unrun、Blocked 或 NotApplicable，签核使用 OPEN、Blocked 或 NotApplicable。NotApplicable 必须有相邻的适用性说明；Implemented 仅表示已写实现，不表示已编译或通过。正式属性类型为 Assume、Assert 或 Cover。
 - 设计文档保留全部签核行。Formal / assertion 和 Regression / coverage 使用 Unrun、Open、Blocked、Planned 或有说明的 NotApplicable。I/O mapping、Testplan 等文档检查可以 Pass；文档状态可为 Draft、Review、Frozen，但 Frozen 不代表硬件验证完成。质量报告若重复记录状态，使用 `项目 | 状态 | 依据`（英文可用 `Item | Status | Evidence`）表，并与设计文档一致。Proved、Covered、验证 Pass/Closed 等声明不能由自述文字或文件名证明。
@@ -73,7 +73,7 @@ endmodule
 
 # ExampleBlock 设计与功能检测点文档
 
-> 模板结构版本：v7.0.0
+> 模板结构版本：v8.0.0
 
 ## 文档摘要
 
@@ -127,12 +127,12 @@ DUT 只负责组合转发；输入和输出均为逻辑数据接口，边界外�
 ### 数据与控制通路
 
 
-| 逻辑接口 | 生产者 / 消费者 | 方向 | 事务阶段 | 有效与背压约束 |
-| --- | --- | --- | --- | --- |
-| `input.data` | 测试激励 / DUT | 输入 | 连续观察 | 无握手；组合值稳定 |
-| `output.data` | DUT / 检查器 | 输出 | 组合输出 | 无握手；组合值稳定 |
-| `control.clock` | 测试控制 / DUT | 控制 | 不适用 | 未使用，无采样边沿 |
-| `control.reset` | 测试控制 / DUT | 控制 | 不适用 | 无状态 |
+| 逻辑接口 | 接口用途 | 生产者 / 消费者 | 方向 | 事务阶段 | 有效与背压约束 |
+| --- | --- | --- | --- | --- | --- |
+| `input.data` | 提供需组合转发的数据 | 测试激励 / DUT | 输入 | 连续观察 | 无握手；组合值稳定 |
+| `output.data` | 送出与当前输入一致的数据 | DUT / 检查器 | 输出 | 组合输出 | 无握手；组合值稳定 |
+| `control.clock` | 预留时钟输入，当前数据通路无时序采样 | 测试控制 / DUT | 控制 | 不适用 | 未使用，无采样边沿 |
+| `control.reset` | 预留复位输入，当前数据通路无状态可复位 | 测试控制 / DUT | 控制 | 不适用 | 无状态 |
 
 input.data 通过组合路径到达 output.data；没有控制、错误或取消路径。P-FORWARD。
 
@@ -317,7 +317,7 @@ CK-COVER-BOUNDARY：在组合等值关系成立时分别到达全零和全一输
 
 | 项目 | 内容 |
 | --- | --- |
-| 使用模板版本 | v7.0.0 |
+| 使用模板版本 | v8.0.0 |
 | DUT / 顶层模块 | `ExampleBlock` |
 | Elaborated RTL 顶层 | `ExampleBlock` |
 | 文档状态 | Draft |

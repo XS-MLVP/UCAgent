@@ -19,6 +19,8 @@
 - assumptions：按接口域区分 RTL 保证与集成方的采样、复位释放、输入稳定、合法响应、互斥或公平性义务；不能凭同步器缺失推断系统连接。
 - verification_plan：CK 触发及预期与行为一致；每个覆盖分箱的采样事件确实可达，等待或空选择不要求完成握手。
 
+复核附录 A 的信号属性时，从对应端口追到采样点或驱动点，分别核对时钟、极性与边界寄存。对存在条件查当前构建配置及生成源码。用户声明与观察不符时，按 guide_doc/interface_definition.md 保留原值并登记具体差异。
+
 ## 记录流程
 
 1. 修订文档和质量报告后执行 metadata/generic_metadata，再运行 review/generic_review；工具在 `{OUT}/semantic_review.json` 创建绑定当前证据的复核问题。

@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .evidence import COMMON_MANIFEST_FIELDS, digest, local_path, output_root, read_json
+from .interface_definitions import load_definition, verified_definition
 from .verilog import VerilogPreprocessor, compilation_config
 from .sv_frontend import load_frontend, module_lines, typed_ports
 
@@ -185,12 +186,15 @@ def generate_generic(
     from .documents import require_clean_output
 
     require_clean_output(root, output_dir)
+    definition, binding = load_definition(root, module)
     facts = generic_input_preflight(root, module)
     rtl = facts["rtl"]
     ports = facts["ports"]
     state = facts["source_state"]
     assert isinstance(rtl, Path)
     assert isinstance(ports, list)
+    if definition:
+        definition.check_ports(ports)
     assert isinstance(state, dict)
     data = rtl.read_bytes()
     if generic_source_state(root, module) != state:
@@ -220,6 +224,7 @@ def generate_generic(
         writer.writerows(ports)
     manifest = {
         "schema_version": GENERIC_SCHEMA_VERSION,
+        **binding,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "module": module,
         "config": config,
@@ -280,7 +285,7 @@ def validate_generic_evidence(
         manifest.get("schema_version"),
         manifest.get("module"),
         manifest.get("config"),
-    ) != (GENERIC_SCHEMA_VERSION, module, config) or manifest.keys() != GENERIC_MANIFEST_FIELDS:
+    ) != (GENERIC_SCHEMA_VERSION, module, config) or manifest.keys() - {'interface_definition'} != GENERIC_MANIFEST_FIELDS:
         raise ValueError(
             f"{folder}/manifest.json: expected generic schema {GENERIC_SCHEMA_VERSION}, module {module}, config {config}"
         )
@@ -342,4 +347,7 @@ def validate_generic_evidence(
     if (manifest['generation_status'] != 'provided' or manifest['ports_file'] != 'ports.csv'
             or manifest['command'] != 'user-supplied Verilog/SystemVerilog input' or manifest['generator_flags'] != []):
         raise ValueError(f'{folder}/manifest.json: invalid generic input metadata; rerun generic_evidence')
+    definition = verified_definition(root, module, manifest)
+    if definition:
+        definition.check_ports(ports)
     return manifest, ports

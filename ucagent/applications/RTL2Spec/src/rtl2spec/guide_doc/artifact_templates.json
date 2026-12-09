@@ -24,6 +24,8 @@
   ],
   "rtl_evidence_label": "RTL 证据",
   "appendix_title": "附录 A：I/O 定义与接口约束",
+  "interface_contract_header": ["用户定义接口", "类型", "协议及版本", "对端", "采样域 / 边沿", "复位约定", "用户要求", "RTL 核对依据或开放项"],
+  "signal_attribute_header": ["逻辑接口", "精确 RTL I/O", "信号属性", "属性值", "来源", "核对依据或开放项"],
   "port_header": [
     "IO-ID",
     "正文逻辑接口",
@@ -36,7 +38,8 @@
     "证据"
   ],
   "ports_title": "端口表骨架",
-  "ports_instruction": "将下表放入设计文档附录 A，补充 TODO 单元格；保留工具生成的精确端口、方向/位宽和证据位置。",
+  "purpose_instruction": "将下列用户声明的用途填入正文“数据与控制通路”的同名接口行。",
+  "ports_instruction": "将以下表格放入附录 A。端口映射表中同组端口连续排列，调整行序时保留 IO-ID、端口、方向/位宽和证据位置。补全分组、协议和核对发现。有信号属性时，按 guide_doc/interface_definition.md 区分用户定义与 RTL 观察。",
   "acceptance_title": "自动验收结果",
   "acceptance_header": [
     "检查项",

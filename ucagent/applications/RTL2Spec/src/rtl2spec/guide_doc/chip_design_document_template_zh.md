@@ -2,7 +2,7 @@
 # [DUT] 设计与功能检测点文档
 
 <!-- MAINTAINER: 这是正式输出的唯一结构契约。HTML 注释只属于模板和生成约束，生成的设计文档必须删除这些注释；工具审计 marker（metadata 和 related-source）可由工具保留。 -->
-> 模板结构版本：v7.0.0
+> 模板结构版本：v8.0.0
 >
 > 正式输出顺序固定为：文档摘要、设计概览、功能行为、验证策略与 Testplan、形式化属性契约、Sign-off 与开放项、附录 A 至附录 E。正文只使用逻辑接口名；完整端口、源码路径、参数、证据和版本变更放在附录。无法证实的内容写入 `OPEN-*`。
 
@@ -62,13 +62,13 @@
 
 ### 数据与控制通路
 
-<!-- GENERATOR: 逻辑接口名在此唯一完整定义；附录 A 负责精确 I/O 映射。 -->
+<!-- GENERATOR: 按功能和对端分组，每组写明整体用途、谁驱动和谁采样。用户提供 purpose 时原文填入“接口用途”；其余按当前实现说明，证据不足时标出待确认点。用途可独立于协议身份描述。 -->
 
-| 逻辑接口 | 生产者 / 消费者 | 方向 | 事务阶段 | 有效与背压约束 |
-| --- | --- | --- | --- | --- |
-| `[ingress]` | [生产者] / DUT | 输入 | [产生/接受] | [valid/ready、payload 保持或 N/A] |
-| `[egress]` | DUT / [消费者] | 输出 | [完成] | [ready/valid、结果保持或 N/A] |
-| `[recovery]` | [控制模块] / DUT | 控制 | [取消/恢复] | [优先级和存活事务规则] |
+| 逻辑接口 | 接口用途 | 生产者 / 消费者 | 方向 | 事务阶段 | 有效与背压约束 |
+| --- | --- | --- | --- | --- | --- |
+| `[ingress]` | [整组输入共同完成的功能] | [生产者] / DUT | 输入 | [产生/接受] | [valid/ready、payload 保持或 N/A] |
+| `[egress]` | [对端从这组输出获得什么] | DUT / [消费者] | 输出 | [完成] | [ready/valid、结果保持或 N/A] |
+| `[recovery]` | [何种请求触发恢复] | [控制模块] / DUT | 控制 | [取消/恢复] | [优先级和存活事务规则] |
 
 [沿着逻辑接口说明正常数据路径、控制路径、错误路径和被取消事务的去向。]
 
@@ -246,7 +246,11 @@ flowchart LR
 | `IO-INPUT-01` | `[ingress]` | `[source field]` | `[path:line]` | `[I/width]` | Generated | `[exact port]` | `[protocol or reason for no protocol]` | `[E-*]` |
 | `IO-OUTPUT-01` | `[egress]` | `[source field]` | `[path:line]` | `[O/width]` | Generated | `[exact port]` | `[protocol or reason for no protocol]` | `[E-*]` |
 
-[补充完整扁平端口清单、索引范围、ready/valid 接受条件、backpressure 和 payload 保持约束。]
+[同一逻辑接口的端口连续列出，保留各行 IO-ID 与证据。补充索引范围、ready/valid 接受条件、backpressure 和 payload 保持约束。]
+
+<!-- CONDITIONAL: 仅当用户提供 inputs/{DUT}.interfaces.json 时，保留 ports.md 中按定义填写的端口映射，并在附录 A 端口表后放入其中的用户要求表。逐条写实际核对依据或开放项；正文引用相同逻辑接口名。格式与示例见 guide_doc/interface_definition.md。 -->
+
+<!-- CONDITIONAL: 有信号级属性时增加一张表：逻辑接口｜精确 RTL I/O｜信号属性｜属性值｜来源｜核对依据或开放项。每个端口每种属性一行。保留 ports.md 中的用户声明，逐项核对有效电平、采样或驱动时钟、边界寄存、存在条件、电源域。只有 RTL 时也可记录有实现证据的属性，来源填 RTL；未提供的集成信息留待确认。填写方法见 guide_doc/interface_definition.md。 -->
 
 <!-- CONDITIONAL: 有采样或复位约束时，在端口表之后按逻辑接口组写：接口组｜采样域/边沿｜复位极性及断言/释放｜DUT 保证｜集成方义务｜证据。区分输出立即变化与等时钟沿才变化；跨域同步由哪一侧负责须有依据，不从缺少同步器推断系统连接。 -->
 
@@ -274,7 +278,7 @@ flowchart LR
 
 | 项目 | 内容 |
 | --- | --- |
-| 使用模板版本 | v7.0.0 |
+| 使用模板版本 | v8.0.0 |
 | DUT / 顶层模块 | `[name]` |
 | Elaborated RTL 顶层 | `[module]` |
 | 文档状态 | Draft / Review / Frozen |

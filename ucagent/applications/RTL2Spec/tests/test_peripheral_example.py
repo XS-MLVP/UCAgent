@@ -79,6 +79,32 @@ def test_register_field_change_invalidates_source_review(peripheral_example):
     assert ids and all(previous[identifier] != current[identifier] for identifier in ids)
 
 
+def test_interleaved_logical_group_fails_without_an_interface_file(tmp_path, published_draft):
+    design, module = published_draft
+    lines = design.read_text().splitlines(keepends=True)
+    grant = next(line for line in lines if line.startswith('| IO-GRANT |'))
+    lines.remove(grant)
+    lines.insert(next(index for index, line in enumerate(lines) if line.startswith('| IO-WRITE |')), grant)
+    design.write_text(''.join(lines))
+    result = validate(tmp_path, module, 'DefaultConfig', 'draft', generic=True)
+    assert not result['ok'] and any(issue.get('rule') == 'PORT_GROUP_ORDER' for issue in result['observed'])
+
+
+@pytest.mark.parametrize('original,replacement,rule', [
+    ('`irq_o` | `registered` | `yes`', '`irq_o` | `registered` | `unknown`', 'SIGNAL_ATTRIBUTE'),
+    ('`ready_o` | `registered`', '`missing_o` | `registered`', 'SIGNAL_ATTRIBUTE'),
+    ('`no` | RTL | E-BUS', '`no` | 用户定义 | E-BUS', 'SIGNAL_ATTRIBUTE'),
+    ('`no` | RTL | E-BUS', '`no` | RTL | OPEN-RUN', 'SIGNAL_ATTRIBUTE_FINDING'),
+])
+def test_rtl_only_signal_attributes(tmp_path, published_draft, original, replacement, rule):
+    design, module = published_draft
+    text = design.read_text()
+    assert original in text
+    design.write_text(text.replace(original, replacement))
+    result = validate(tmp_path, module, 'DefaultConfig', 'draft', generic=True)
+    assert not result['ok'] and any(issue.get('rule') == rule for issue in result['observed'])
+
+
 @pytest.mark.parametrize('before,after,rule', [
     ('0x01 | ACK', '0x02 | ACK', 'REGISTER_OFFSET'),
     ('0x01 | ACK', '0x00 | ACK', 'REGISTER_OFFSET'),

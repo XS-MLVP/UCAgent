@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import hmac
 import json
+import os
 import re
+import secrets
 import subprocess
 from pathlib import Path
 
@@ -154,6 +157,41 @@ def collect_related_sources(
     return records
 
 
+def receipt(root: Path, value: dict, *, sign: bool = False) -> dict:
+    """Sign tool-owned evidence, or verify it without creating missing keys."""
+    key_file = local_path(root, ".ucagent/.rtl2spec_receipt_key")
+    if sign and not key_file.exists():
+        key_file.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            descriptor = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(secrets.token_bytes(32))
+    try:
+        key = key_file.read_bytes()
+    except OSError as exc:
+        raise ValueError(
+            "tool receipt key missing; regenerate evidence with RTL2SpecCommand"
+        ) from exc
+    if len(key) != 32:
+        raise ValueError(
+            "invalid tool receipt key; restore the workspace runtime state"
+        )
+    payload = {k: v for k, v in value.items() if k != "signature"}
+    signature = hmac.new(
+        key,
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    if not sign and not hmac.compare_digest(signature, str(value.get("signature", ""))):
+        raise ValueError(
+            "invalid tool receipt; regenerate the affected evidence with RTL2SpecCommand"
+        )
+    return {**payload, "signature": signature}
+
+
 def source_state(root: Path) -> dict:
     """Identify a clean XiangShan checkout, including all initialized submodules."""
     source = local_path(root, "third_party/XiangShan")
@@ -190,13 +228,15 @@ def validate_evidence(
     root: Path, module: str, config: str, output_dir: str = "outputs"
 ) -> tuple[dict, list[dict]]:
     """Recompute source identity, RTL hash, and ports instead of trusting authored text."""
+    from .interface_definitions import verified_definition
+
     folder = local_path(root, output_root(root, output_dir) / "evidence")
     manifest = read_json(local_path(root, folder / "manifest.json"))
     if (
         manifest.get("schema_version"),
         manifest.get("module"),
         manifest.get("config"),
-    ) != (2, module, config) or manifest.keys() != COMMON_MANIFEST_FIELDS | {'xiangshan_commit'}:
+    ) != (2, module, config) or manifest.keys() - {'interface_definition'} != COMMON_MANIFEST_FIELDS | {'xiangshan_commit'}:
         raise ValueError(
             f"{folder}/manifest.json: expected schema 2, module {module}, config {config}"
         )
@@ -261,4 +301,7 @@ def validate_evidence(
         raise ValueError(
             f"{folder}/manifest.json: RTL generation did not produce usable module evidence"
         )
+    definition = verified_definition(root, module, manifest)
+    if definition:
+        definition.check_ports(ports)
     return manifest, ports

@@ -14,6 +14,7 @@ from markdown_it.rules_block.table import escapedSplit
 from .evidence import local_path, output_root, validate_evidence
 from .generic_evidence import validate_generic_evidence
 from .sv_frontend import port_shape
+from .interface_definitions import contract_cells, markdown_cell, verified_definition
 
 # Localized artifact labels live with the runtime writing resources.
 TEMPLATE = Path(__file__).resolve().parent / "guide_doc/chip_design_document_template_zh.md"
@@ -65,8 +66,15 @@ def appendix_rows(text: str) -> list[dict]:
     if section is None:
         return []
     end = next((s["line"] for s in sections if s["line"] > section["line"] and s["level"] <= 2), len(text.splitlines()) + 1)
-    return [r for r in markdown_rows(text) if not r["header"] and section["line"] <= r["line"] < end - 1
-            and r["cells"] and re.fullmatch(r"`?IO-[A-Z0-9-]+`?", r["cells"][0])]
+    rows = []
+    port_table = False
+    for row in markdown_rows(text):
+        if section['line'] <= row['line'] < end - 1:
+            if row['header']:
+                port_table = row['cells'] == ARTIFACT_TEXT['port_header']
+            elif port_table:
+                rows.append(row)
+    return rows
 
 
 def markdown_tokens(text: str) -> list[Token]:
@@ -275,17 +283,46 @@ def generate_port_scaffold(root: Path, module: str, config: str, *, generic: boo
                            output_dir: str = "outputs") -> Path:
     """Generate an Appendix A drafting aid from verified ports, leaving only prose to fill."""
     validator = validate_generic_evidence if generic else validate_evidence
-    _, ports = validator(root, module, config, output_dir)
+    manifest, ports = validator(root, module, config, output_dir)
+    definition = verified_definition(root, module, manifest) if 'interface_definition' in manifest else None
+    signals = {signal.name: (interface, signal.role) for interface in definition.interfaces
+               for signal in interface.ports} if definition else {}
     locations = port_locations(root, module, ports, generic=generic, output_dir=output_dir)
-    lines = ["", "# " + ARTIFACT_TEXT["ports_title"], "", ARTIFACT_TEXT["ports_instruction"], "",
-             "| " + " | ".join(ARTIFACT_TEXT["port_header"]) + " |",
-             "| " + " | ".join(["---"] * 9) + " |"]
+    lines = ["", "# " + ARTIFACT_TEXT["ports_title"], ""]
+    if definition:
+        purposes = [interface for interface in definition.interfaces if interface.purpose is not None]
+        if purposes:
+            lines.extend([ARTIFACT_TEXT['purpose_instruction'], '', '| 逻辑接口 | 接口用途 |', '| --- | --- |'])
+            for interface in purposes:
+                lines.append(f'| {markdown_cell(interface.name)} | {markdown_cell(interface.purpose)} |')
+            lines.append('')
+        by_name = {port['name']: port for port in ports}
+        ports = [by_name[name] for name in signals] + [port for port in ports if port['name'] not in signals]
+    lines.extend([ARTIFACT_TEXT["ports_instruction"], "", "| " + " | ".join(ARTIFACT_TEXT["port_header"]) + " |",
+                  "| " + " | ".join(["---"] * 9) + " |"])
     for port in ports:
         path, line = locations[port['name']][0]
         location = f"{path}:{line}"
         cells = [f"`IO-{port['index']:03d}`", "TODO", "TODO", f"`{location}`",
                  f"`{port_shape(port)}`", "Generated", f"`{port['name']}`", "TODO", "`E-RTL-PORTS`"]
+        if port['name'] in signals:
+            interface, role = signals[port['name']]
+            cells[1], cells[2], cells[7] = map(markdown_cell, (interface.name, role, f'{interface.protocol_label} / {interface.peer}'))
         lines.append("| " + " | ".join(cells) + " |")
+    if definition:
+        header = ARTIFACT_TEXT['interface_contract_header']
+        lines.extend(['', '| ' + ' | '.join(header) + ' |', '| ' + ' | '.join(['---'] * len(header)) + ' |'])
+        for interface in definition.interfaces:
+            for rule in interface.rules:
+                cells = [markdown_cell(value) for value in contract_cells(interface, rule)]
+                lines.append('| ' + ' | '.join([*cells, 'TODO']) + ' |')
+        attributes = list(definition.signal_attributes())
+        if attributes:
+            header = ARTIFACT_TEXT['signal_attribute_header']
+            lines.extend(['', '| ' + ' | '.join(header) + ' |', '| ' + ' | '.join(['---'] * len(header)) + ' |'])
+            for attribute in attributes:
+                cells = [markdown_cell(value) for value in (*attribute, '用户定义')]
+                lines.append('| ' + ' | '.join([*cells, 'TODO']) + ' |')
     folder = local_path(root, output_root(root, output_dir) / "evidence")
     target = local_path(root, folder / "ports.md")
     target.write_text("\n".join(lines) + "\n", encoding="utf-8")

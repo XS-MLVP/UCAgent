@@ -10,9 +10,11 @@ from urllib.parse import unquote, urlsplit
 
 from .evidence import local_path, validate_evidence
 from .generic_evidence import validate_generic_evidence
+from .expert_review import bundle_name, validate_bundle
 from .contracts import contract_rows, validate_contract, ID_RE
 from .review import ACCEPTANCE_START, ACCEPTANCE_END, validate_review, validate_acceptance
 from .sv_frontend import port_shape
+from .interface_definitions import DefinitionError
 from .documents import (
     ARTIFACT_TEXT,
     FIELDS,
@@ -363,6 +365,8 @@ def validate(
             if phase == "final" and check_acceptance_record:
                 artifact = f"{output_dir}/validation.json"
                 validate_acceptance(root, module, config, output_dir)
+                artifact = f"{output_dir}/{bundle_name(module)}"
+                validate_bundle(root, module, output_dir)
 
     except (
         OSError,
@@ -373,12 +377,14 @@ def validate(
     ) as exc:
         issue = {"artifact": artifact, "error": str(exc)}
         action_prefix = "generic_" if generic else ""
-        if artifact == f"{output_dir}/semantic_review.json":
+        if isinstance(exc, DefinitionError):
+            issue.update(artifact=exc.artifact, next_action='Ask the user to confirm the indicated input and configuration. Restore the captured definition or start with a corrected definition and an empty output directory.')
+        elif artifact == f"{output_dir}/semantic_review.json":
             issue["next_action"] = (
                 f"Run RTL2SpecCommand(action='{action_prefix}review', module='{module}', config='{config}') "
                 "to prepare the current baseline; repair the listed P-*/check using guide_doc/source_review_guide.md and the actual source, then rerun Check."
             )
-        elif artifact == f"{output_dir}/validation.json":
+        elif artifact in {f"{output_dir}/validation.json", f"{output_dir}/{bundle_name(module)}"}:
             issue["next_action"] = (
                 f"Run RTL2SpecCommand(action='{action_prefix}finalize', module='{module}', config='{config}') "
                 "to validate and publish current acceptance; resolve any reported review failures, then rerun Complete."
