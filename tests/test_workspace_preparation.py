@@ -167,7 +167,7 @@ def test_make_preparation_uses_hook_and_preserves_previous_assets(tmp_path):
     """Publish real Formal assets reversibly, leaving unrelated user files untouched."""
     source = raw_dut(tmp_path / "source")
     target = tmp_path / "prepared"
-    args = dict(application=str(ROOT / "ucagent/applications/Formal"), workflow="formal", source=source, workspace=target, dut="Adder")
+    args = dict(application="formal:formal", source=source, workspace=target, dut="Adder")
     prepare_workflow_workspace(**args)
     (target / "notes.txt").write_text("keep")
     (target / "Adder/Adder.v").write_text("previous user modification")
@@ -214,8 +214,7 @@ def test_preparation_cli_loads_real_formal_hook(tmp_path):
     """Exercise the public parser, application entry and plugin preparation together."""
     source = raw_dut(tmp_path / "source")
     target = tmp_path / "task"
-    command = [sys.executable, "-m", "ucagent", "prepare-workspace", "--app", str(ROOT / "ucagent/applications/Formal"),
-        "--workflow", "formal", "--source", str(source), "--workspace", str(target), "--dut", "Adder"]
+    command = [sys.executable, "-m", "ucagent", "prepare-workspace", "--application", "formal:formal", "--source", str(source), "--workspace", str(target), "--dut", "Adder"]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
     assert (target / "Adder/Adder.v").read_text() == (source / "Adder.v").read_text()
@@ -382,3 +381,23 @@ def test_preparation_hook_error_has_log_without_subprocess(tmp_path):
     assert job.phase == "Checking source files" and job.exit_code is None
     assert "Checking source files" in job.log_path.read_text()
     assert "Missing DUT specification" in job.log_path.read_text()
+
+
+def test_preparation_uses_configured_application_search_paths(tmp_path, monkeypatch):
+    """Preparing a local application uses the same configured discovery roots as task launch."""
+    source = raw_dut(tmp_path / "source")
+    home = tmp_path / "home"
+    (home / ".ucagent").mkdir(parents=True)
+    project = tmp_path / "applications"
+    project.mkdir()
+    (home / ".ucagent/setting.yaml").write_text(f'plugin:\n  search_paths: ["{project}"]\n')
+    monkeypatch.setenv("HOME", str(home))
+    selected = workflow("Formal", "formal")
+    def resolve(selectors, *, search_paths):
+        """Check the configured boundary while retaining the real preparation implementation."""
+        assert selectors == ["formal:formal"]
+        assert list(search_paths) == [project]
+        return [], (SimpleNamespace(plugin=SimpleNamespace(name="formal")), selected)
+    monkeypatch.setattr("ucagent.launcher.prepare_workspace.resolve_application_selection", resolve)
+    target = prepare_workflow_workspace(application="formal:formal", source=source, workspace=tmp_path / "prepared", dut="Adder")
+    assert (target / "Adder/Adder.v").read_text() == (source / "Adder.v").read_text()

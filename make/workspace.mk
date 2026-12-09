@@ -18,21 +18,21 @@ refresh_%: ## Remove copied guide_doc and skills; restart UCAgent to refresh
 	$(PYTHON) ucagent/scripts/refresh_workspace_assets.py --workspace "$(CWD)" --guide-doc-cache "$(GUIDE_DOC_CACHE)"
 
 init_%: ## Prepare the DUT workspace and export the simulator interface
-	$(PYTHON) -m ucagent prepare-workspace --app ucagent/applications/UnitTest --workflow unittest --source "$(SRC)/$*" --workspace "$(CWD)" --dut "$*" --options '{"simulator":"$(SIM)","blackbox":$(BBV)}'
+	$(PYTHON) -m ucagent prepare-workspace --application unittest:unittest --source "$(SRC)/$*" --workspace "$(CWD)" --dut "$*" --options '{"simulator":"$(SIM)","blackbox":$(BBV)}'
 
 # Verification
 # List specialized targets first for Make versions that try patterns in order.
 test_multi_%: init_% ## Run the UnitTest-compatible Global/Super/Sub recipe
-	$(WORKSPACE_CMD) --loop --agent-mode multi --workflow $(or $(MULTI_WORKFLOW),unittest:unittest) --max-subagents $(MAX_SUBAGENTS) --no-embed-tools --log $(ARGS)
+	$(WORKSPACE_CMD) --loop --agent-mode multi --application $(or $(MULTI_WORKFLOW),unittest:unittest) --max-subagents $(MAX_SUBAGENTS) --no-embed-tools --log $(ARGS)
 
 test_with_master_%: init_% ## Run UnitTest connected to MASTER_IP
-	$(WORKSPACE_CMD) --workflow unittest:unittest $(LOOP) --master $(MASTER_IP) --export-cmd-api $(ARGS)
+	$(WORKSPACE_CMD) --application unittest:unittest $(LOOP) --master $(MASTER_IP) --export-cmd-api $(ARGS)
 
 test_%: init_% ## Run the UnitTest recipe in the TUI
-	$(WORKSPACE_CMD) --workflow unittest:unittest $(LOOP) $(ARGS)
+	$(WORKSPACE_CMD) --application unittest:unittest $(LOOP) $(ARGS)
 
 continue_%: ## Resume a UnitTest Make workspace; set DUT=<name> and ARGS as needed
-	$(CMD) $(CWD)/ ${DUT} --config config.yaml --workflow unittest:unittest ${ARGS}
+	$(CMD) $(CWD)/ ${DUT} --config config.yaml --application unittest:unittest ${ARGS}
 
 # Workspace cleanup
 reset_%: ## Remove generated tests, agent state, reports, and workspace Markdown

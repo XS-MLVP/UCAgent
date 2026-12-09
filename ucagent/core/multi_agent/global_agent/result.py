@@ -41,12 +41,12 @@ def _artifact_path(workspace: Path, relative: str) -> Path:
 
 def _declared_outputs(agent) -> list[str]:
     """Read the active workflow's declared outputs without trusting model text."""
-    from ucagent.core.plugins import resolve_plugin_workflow
+    from ucagent.core.plugins import resolve_workflow_ref
 
-    selector = getattr(agent, "plugin_workflow", "") or None
+    selector = getattr(agent, "workflow_ref", "") or None
     if not selector:
         return []
-    selected = resolve_plugin_workflow(getattr(agent, "plugins", ()) or (), selector)
+    selected = resolve_workflow_ref(getattr(agent, "plugins", ()) or (), selector)
     if selected is None:
         return []
     return list(selected[1].outputs)
@@ -97,9 +97,9 @@ def write_workflow_run_result(agent, status: str, *, error: str | None = None):
     workspace = Path(agent.workspace).resolve()
     if result_path.is_relative_to(workspace):
         raise ValueError("Mission run result must be written outside the business workspace")
-    workflow = getattr(agent, "plugin_workflow", "") or ""
+    workflow = getattr(agent, "workflow_ref", "") or ""
     if not workflow or workflow.count(":") != 1:
-        raise ValueError("Mission run requires a selected plugin:workflow identity")
+        raise ValueError("Mission run requires a selected application-ID:workflow-name identity")
     stages = [
         StageReceipt(index=index, name=stage.name,
                      completed=bool(stage.is_completed() or stage.is_skipped()))

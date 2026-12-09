@@ -3,8 +3,8 @@
 # 在框架层语言配置 default.yaml 之后加载：mission 的 system/tips 提示词追加到
 # 框架层 mission 之后（而非覆盖），框架层的 {skill_system} 技能说明同样生效；
 # mission.name 及其余键仍按普通覆盖语义生效。选用方式：
-#   --plugin ucagent/applications/Formal --workflow formal:formal
-# 或将框架层 workflow 指针指向本文件（安装后可用 formal:workflows/formal.yaml）。
+#   --application formal:formal
+# 或通过 applications 列表选择本工作流（安装后可用 formal:workflows/formal.yaml）。
 
 # ---------- Skill Configuration ----------
 skill:

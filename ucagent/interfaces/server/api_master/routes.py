@@ -1282,9 +1282,11 @@ class RoutesMixin:
                         cfg_value = value
                         if cfg_value not in (None, ""):
                             defaults["config"] = cfg_value
+                    applications = defaults.get("applications", [])
+                    selected_application = next((value for value in applications if ":" in value), None)
                     options.append({
                         "name": name_str,
-                        "value": str(defaults.get("workflow") or cfg_value or name_str),
+                        "value": str(selected_application or (applications[0] if applications else None) or cfg_value or name_str),
                         "source": "predefined",
                         "defaults": defaults,
                         "preset_name": name_str,

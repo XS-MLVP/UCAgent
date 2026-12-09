@@ -102,12 +102,13 @@ def prepare_task(agent, options):
     agent.__version__ = __version__
     agent.config_file = '' if options.config_file is None else str(options.config_file)
     agent.workflow_config_file = '' if options.workflow_config_file is None else str(options.workflow_config_file)
-    agent.plugin_workflow = '' if options.plugin_workflow is None else str(options.plugin_workflow)
+    agent.workflow_ref = ''
+    agent.applications = ()
     agent.template_target = options.template_target
     prepared = options._task_configuration or resolve_task_configuration(
         options.workspace, options.dut_name, options.output, options.config_file,
         options.cfg_override, plugins=options.plugins,
-        workflow_config_file=options.workflow_config_file, plugin_workflow=options.plugin_workflow,
+        workflow_config_file=options.workflow_config_file, applications=options.applications,
         plugin_guide_doc_paths=options.plugin_guide_doc_paths, plugin_skill_paths=options.plugin_skill_paths,
         template_dir=options.template_dir, template_target=options.template_target,
         template_context_factory=options.template_context_factory,
@@ -143,12 +144,12 @@ def prepare_task(agent, options):
                          "that created this workspace or start a new task workspace; "
                          "separate recovery files are not imported or overwritten.")
     saved_info = {} if options.no_history else fc.load_ucagent_info(agent.workspace, file_name=progress_file)
-    saved_workflow = saved_info.get("workflow") or saved_info.get("plugin_workflow")
-    if saved_workflow and saved_workflow != prepared.plugin_workflow:
+    saved_workflow = saved_info.get("workflow_ref")
+    if saved_workflow and saved_workflow != prepared.workflow_ref:
         raise ValueError(
             f"Workspace progress belongs to {saved_workflow!r}, but this launch selected "
-            f"{prepared.plugin_workflow or prepared.workflow_config_file or 'no application workflow'!r}. "
-            f"Continue with --workflow {saved_workflow}, or use a separate workspace for new work."
+            f"{prepared.workflow_ref or prepared.workflow_config_file or 'no application workflow'!r}. "
+            f"Continue with --application {saved_workflow}, or use a separate workspace for new work."
         )
     force_stage_index_explicit = options.force_stage_index is not None
     if not force_stage_index_explicit:
@@ -176,7 +177,8 @@ def prepare_task(agent, options):
         agent.message_sender = "Agent"
     agent.plugins = list(prepared.plugins)
     agent.workflow_config_file = prepared.workflow_config_file or ''
-    agent.plugin_workflow = prepared.plugin_workflow or ''
+    agent.workflow_ref = prepared.workflow_ref or ''
+    agent.applications = prepared.applications
     agent.template_target = prepared.template_target
     agent.workflow_template_context = prepared.template_context
     agent.plugin_checker_registry = create_plugin_checker_registry(agent.plugins)

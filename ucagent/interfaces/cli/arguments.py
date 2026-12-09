@@ -211,7 +211,7 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
     configuration.add_argument(
         "--plugin",
         action="append",
-        default=[],
+        default=None,
         type=str,
         help=(
             "Activate an installed UCAgent plugin name or a local plugin project path; "
@@ -220,10 +220,12 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
     )
 
     configuration.add_argument(
-        "--workflow",
+        "--application",
+        dest="applications",
+        action="append",
         type=str,
         default=None,
-        help="Select a workflow as [app-ID:]workflow-name",
+        help="Load an application ID, optionally :workflow-name; repeat for additional applications. Multiple applications require exactly one explicit workflow",
     )
 
     configuration.add_argument(
@@ -698,7 +700,7 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
 
 def get_args(argv=None) -> argparse.Namespace:
     """Parse supplied arguments, preserving explicit flags and override order."""
-    from ucagent.core.plugins import PluginError, available_plugin_names, load_plugin, load_plugins
+    from ucagent.core.plugins import PluginError, available_plugin_names, load_plugin
     arguments = list(sys.argv[1:] if argv is None else argv)
     # Optional app names share the first positional slot with workspace paths.
     # Ask argparse for the leading positional and preserve the full task parser
@@ -714,13 +716,13 @@ def get_args(argv=None) -> argparse.Namespace:
         commands = argparse.ArgumentParser(prog="ucagent")
         subparsers = commands.add_subparsers(dest="subcommand", required=True)
         add_attach_arguments(subparsers.add_parser("attach", description="Connect to an existing Agent session"))
-        add_preparation_arguments(subparsers.add_parser("prepare-workspace", description="Prepare a workspace for a workflow"))
+        add_preparation_arguments(subparsers.add_parser("prepare-workspace", description="Prepare a workspace for a workflow", allow_abbrev=False))
         return commands.parse_args(arguments)
 
     parser = build_argument_parser()
     application = None
-    if not leading_options and re.fullmatch(r"[a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)*", name):
-        candidate = name.casefold()
+    if not leading_options and re.fullmatch(r"[a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)*(?::[a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)*)?", name):
+        candidate = name.split(":", 1)[0].casefold()
         known = candidate in available_plugin_names(include_bundled=True)
         try:
             probe, _ = build_argument_parser(discovery=True).parse_known_args(remaining)
@@ -729,23 +731,33 @@ def get_args(argv=None) -> argparse.Namespace:
         if known or probe.dut is not None or probe._help_requested:
             paths = discovery_search_paths(probe)
             discovered = known or candidate in available_plugin_names(paths)
-            if discovered or probe.plugin:
+            if discovered:
                 if probe.append_py_path:
                     from ucagent.util.functions import append_python_path
                     append_python_path(probe.append_py_path)
                 try:
-                    explicit = load_plugins(probe.plugin, search_paths=paths, check_dependencies=False)
-                    loaded = next((item for item in explicit if item.plugin.name == candidate), None)
-                    if loaded is None and discovered:
-                        loaded = load_plugin(candidate, search_paths=paths, check_dependencies=False)
+                    loaded = load_plugin(candidate, search_paths=paths, check_dependencies=False)
                 except PluginError as error:
                     parser.error(str(error))
                 if loaded is not None and loaded.plugin.kind == "application":
-                    application = candidate
+                    application = name.casefold()
                     parser = build_argument_parser(f"ucagent {application}", application=loaded.plugin)
     task_arguments = remaining if application else arguments
+    probe, _ = build_argument_parser(discovery=True).parse_known_args(task_arguments)
+    help_applications = ([application] if application else []) + (probe.applications or [])
+    if probe._help_requested and help_applications:
+        from ucagent.core.plugins import resolve_application_selection
+        try:
+            _, selected = resolve_application_selection(help_applications,
+                search_paths=discovery_search_paths(probe), check_dependencies=False)
+        except PluginError as error:
+            parser.error(str(error))
+        parser = build_argument_parser(f"ucagent {application}" if application else "ucagent",
+                                       application=selected[0].plugin)
     args = parser.parse_args(task_arguments)
-    args.application = application
+    if application:
+        args.applications = [application, *(args.applications or [])]
+    args._application_prefix = application
     args._task_arguments = task_arguments
     args._no_embed_tools_explicit = hasattr(args, "no_embed_tools")
     if not args._no_embed_tools_explicit:

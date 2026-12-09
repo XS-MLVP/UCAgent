@@ -38,7 +38,7 @@ def test_profile_secrets_are_not_in_catalog():
     profile = SuperProfile(super={'agent': {'openai': {'api_key': 'test-secret'}}})
     assert "test-secret" not in str(profile.describe())
 
-@pytest.mark.parametrize("key", ["agent_run.task_id", "workflow", "runtime_options.agent_mode"])
+@pytest.mark.parametrize("key", ["agent_run.task_id", "applications", "plugin.selectors", "workflow_config_file", "runtime_options.agent_mode"])
 def test_protected_profile_values(key):
     with pytest.raises(ValidationError):
         SuperProfile(task={key: True})

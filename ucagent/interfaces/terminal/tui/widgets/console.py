@@ -11,7 +11,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
-from textual.widgets import RichLog
+from textual.widgets import Input, RichLog
 
 from ucagent.interfaces.terminal.tui.widgets.console_input import ConsoleInput
 from ucagent.interfaces.terminal.tui.mixins.auto_scroll import AutoScrollMixin
@@ -91,6 +91,7 @@ class ConsoleWidget(AutoScrollMixin, Vertical):
     def on_mount(self) -> None:
         """Start refreshing only while the Console's children remain attached."""
         self._input = self.query_one(ConsoleInput)
+        self._refresh_children = (self._input.query_one(Input), self._output_log())
         self.watch(self.owner, "console_height", self._apply_console_height)
         self._apply_console_height(self.owner.console_height)
         self._tick()
@@ -102,7 +103,7 @@ class ConsoleWidget(AutoScrollMixin, Vertical):
 
     def _tick(self) -> None:
         """Avoid rendering during child teardown, before the parent's unmount event."""
-        if not self._input.is_attached:
+        if not self.display or not all(child.is_attached and child.display for child in self._refresh_children):
             return
         self._flush_batch()
         self._auto_update()
@@ -130,8 +131,7 @@ class ConsoleWidget(AutoScrollMixin, Vertical):
         self._batch_queue.append(text)
 
     def export_state(self) -> ConsoleWidgetState:
-        """Export the bounded Console replay state."""
-        self._flush_batch()
+        """Export replay and pending text without rendering into potentially unmounted children."""
         return ConsoleWidgetState(
             entries=[ConsoleEntry(entry.kind, entry.payload) for entry in self._entries],
             pending_text=self._batch_queue.snapshot(),

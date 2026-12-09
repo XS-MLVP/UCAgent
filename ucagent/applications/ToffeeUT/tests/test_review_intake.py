@@ -312,11 +312,11 @@ def test_independent_workflow_binds_authority_and_preserves_ut_progress(original
     for extra, msg in (({}, 'ut_authorize_fix'), ({'runtime_options.ut_authorize_fix': True}, '只有证实')):
         with pytest.raises(ValueError, match=msg):
             resolve_task_configuration(str(original), 'Block', plugins=plugin,
-                                       plugin_workflow='toffee-ut:fix', cfg_override={**override, **extra})
+                                       applications=['toffee-ut:fix'], cfg_override={**override, **extra})
     assert not (original / '.ucagent/toffee-ut-reviews').exists()
     monkeypatch.setenv('HOME', str(original.parent / 'home'))
     agent = VerifyAgent(workspace=str(original), dut_name='Block', output='ut_project', plugins=plugin,
-                        plugin_workflow='toffee-ut:review', cfg_override=override, no_embed_tools=True)
+                        applications=['toffee-ut:review'], cfg_override=override, no_embed_tools=True)
     try:
         available = {tool.name for tool in agent.test_tools}
         assert {'ReviewUTCase', 'Check', 'Complete'} <= available
@@ -372,7 +372,7 @@ def test_super_delegates_followup_to_a_tool_enabled_sub(original, monkeypatch):
     failing_reports(original)
     monkeypatch.setenv('HOME', str(original.parent / 'home'))
     agent = VerifyAgent(workspace=str(original), dut_name='Block', output='ut_project',
-        plugins=[LoadedPlugin(get_plugin(), 'toffee-ut', 'test')], plugin_workflow='toffee-ut:ut',
+        plugins=[LoadedPlugin(get_plugin(), 'toffee-ut', 'test')], applications=['toffee-ut:ut'],
         cfg_override={'runtime_options.agent_mode': 'multi', 'agent_run.role': 'super', 'multi.super.delegation.max_subagents': 1, 'runtime_options.ut_case_followup': 'reproduce', 'runtime_options.ut_task': 'Reproduce the recorded CASE', 'runtime_options.ut_task_stages': ['follow_up_failed_cases'], 'common.agent.backend.key_name': 'blank', 'multi.sub.roles.worker.agent.backend.key_name': 'langchain', 'multi.sub.roles.toffee_ut_runner.agent.backend.key_name': 'langchain', 'multi.sub.roles.toffee_case_reviewer.agent.backend.key_name': 'langchain', 'skill.use_skill': False, 'common.agent.langfuse.enable': False, 'vmanager.llm_suggestion.check_fail_refinement.enable': False, 'vmanager.llm_suggestion.check_pass_refinement.enable': False}, no_embed_tools=True, no_history=True)
     service = agent.multi_agent
 

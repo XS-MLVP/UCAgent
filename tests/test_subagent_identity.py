@@ -92,6 +92,13 @@ def test_sub_sequence_survives_restart_without_rewriting_saved_workers(tmp_path)
             original = result["tasks"][0]["task_id"]
             service.cancel("before")
         finish(service, "before")
+        history = service.history("workers")
+        assert len(history["entries"]) == 1 and not history["has_more"]
+        entry_id = history["entries"][0]["entry_id"]
+        saved_worker = service.history("workers", entry_id=entry_id)
+        assert saved_worker["entry"]["task_id"] == original
+        assert saved_worker["entry"]["plan_id"] == "before"
+        assert saved_worker["entry"]["task_ref"] == "work01"
     finally:
         service.close(5)
         agent._startup_cleanup.close()
@@ -106,13 +113,13 @@ def test_sub_sequence_survives_restart_without_rewriting_saved_workers(tmp_path)
 
     service.runner_factory = run
     try:
-        assert original in service._restored_workers
+        assert service.history("workers", entry_id=entry_id) == saved_worker
         service.submit({"plan_id": "after", "tasks": [{"id": "another-name", "instruction": "Continue"}]})
         result = finish(service, "after")
         assert result["plans"]["after"]["state"] == "completed", result
         assert result["tasks"][0]["task_id"] == "stage-001-one-sub-002"
         data = json.loads(checkpoint.read_text())["multi_agent"]
-        assert original in data["workers"]
+        assert service.history("workers", entry_id=entry_id) == saved_worker
         assert data["worker_sequences"] == {"0": 2}
         assert (tmp_path / "out/result.md").read_text() == "continued evidence"
     finally:

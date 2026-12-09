@@ -27,7 +27,7 @@ def run_application(request: LaunchRequest):
                 context = PluginLaunchContext(
                     cfg=prepared.cfg, workspace=Path(prepared.workspace),
                     dut_name=prepared.dut_name, output_dir=prepared.output,
-                    workflow=prepared.plugin_workflow, plugin_root=plugin.root,
+                    workflow=prepared.workflow_ref, plugin_root=plugin.root,
                 )
                 try:
                     exit_code = hook(context)
@@ -107,6 +107,7 @@ def run_application(request: LaunchRequest):
                     if prepared.initial_workflow and not request.emulate_config:
                         host.agent_sessions.start_initial_task(
                             workflow=prepared.initial_workflow,
+                            applications=prepared.initial_applications, plugins=prepared.initial_plugins,
                             dut_name=prepared.dut_name,
                             instruction=request.initial_instruction or prepared.cfg.get_value("multi.global.launch.loop_msg"),
                         )

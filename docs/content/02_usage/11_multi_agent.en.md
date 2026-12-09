@@ -12,7 +12,7 @@ ucagent --agent-mode multi --backend opencode --tui
 
 # Submit Adder verification directly from the source repository
 ucagent ./examples/Adder Adder --agent-mode multi --backend opencode \
-  --workflow toffee-ut:ut --max-subagents 2 --tui
+  --application toffee-ut:ut --max-subagents 2 --tui
 
 # Start interactive Global with Make from the source repository
 make multi MULTI_BACKEND=opencode \
@@ -23,9 +23,9 @@ Setting `multi.global.policy.root=output` stores the Global session in the proje
 
 Without an initial task, only Global starts. It opens the TUI by default, does not call the model, and creates no Super/Sub. `--human` selects the Console. `--loop-msg "task"` supplies one initial natural-language request; `--loop` without an explicit workflow submits one request to verify the current DUT.
 
-When both a DUT and `--workflow` are supplied, Global automatically reuses or creates a task for that workflow. It neither waits for input nor asks the model to select the workflow again. In this case, `--loop-msg` adds requirements to that task. After the task ends, Global normally continues accepting instructions. With `--exit-on-completion`, it exits after child tasks finish, results are accepted, and Global sends its final reply; failures return a nonzero exit code.
+When both a DUT and `--application` are supplied, Global automatically reuses or creates a task for that workflow. It neither waits for input nor asks the model to select the workflow again. In this case, `--loop-msg` adds requirements to that task. After the task ends, Global normally continues accepting instructions. With `--exit-on-completion`, it exits after child tasks finish, results are accepted, and Global sends its final reply; failures return a nonzero exit code.
 
-`--plugin` extends Global's workflow catalog without activating business tools, templates, or stages on Global. Startup discovers installed plugins, repository plugins, and plugins in configured search paths. Each Super loads only the plugin owning its selected workflow. `multi.global.policy.allowed_workflows` can restrict the catalog further; explicit tasks cannot bypass this restriction.
+`multi.global.policy.application_selectors` extends Global's workflow catalog without activating business tools, templates, or stages on Global. Startup discovers installed plugins, repository plugins, and plugins in configured search paths. Each Super loads its selected applications and plugins and executes one workflow. `multi.global.policy.allowed_workflows` can restrict the catalog further; explicit tasks cannot bypass this restriction.
 
 Single execution reuses the Agent execution implementation and performs its own workflow. Multi execution starts Global, which launches Supers that delegate work to Subs.
 
@@ -138,7 +138,7 @@ Tool permissions are the intersection of the role allowlist and workflow tools. 
 
 Global launches an external CLI Super with internal embedding tools disabled. StageManager configures stage-level LLM-assisted review separately through `vmanager.llm_suggestion`.
 
-See [multi-agent.yaml](../../examples/multi-agent.yaml) for a minimal three-tier configuration. The selected plugin workflow supplies the stages and acceptance criteria.
+See [multi-agent.yaml](../../examples/multi-agent.yaml) for a minimal three-tier configuration. The selected application workflow supplies the stages and acceptance criteria.
 
 ### Configuration scopes and precedence
 

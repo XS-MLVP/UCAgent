@@ -27,7 +27,7 @@ def test_connection_and_provider_preserve_source_order(tmp_path, monkeypatch, sc
     first = "connection" if native_last else "openai"
     last = "openai" if native_last else "connection"
     file = tmp_path / "settings.yaml"
-    data = Config({"workflow": None})
+    data = Config({"applications": []})
     data.set_value(f"{scope}.agent.{first}.model_name", "file-model")
     file.write_text(data.dump_str())
     cfg = get_config(str(file), [{f"{scope}.agent.{last}.model_name": "cli-model"}], str(tmp_path))
@@ -43,7 +43,7 @@ def test_deleted_or_replaced_declarations_do_not_reappear(tmp_path, monkeypatch,
     """Ordered source tracking cannot resurrect a field deleted by a startup override."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     file = tmp_path / "settings.yaml"
-    file.write_text("workflow: null\nsingle:\n  agent:\n    openai: {model_name: removed}\n")
+    file.write_text("applications: []\nsingle:\n  agent:\n    openai: {model_name: removed}\n")
     cfg = resolve_agent_config(get_config(str(file), [override], str(tmp_path)), "single")
     assert cfg.agent.openai.model_name != "removed"
 
@@ -52,7 +52,7 @@ def test_same_source_native_field_wins_and_descendant_provider_changes(tmp_path,
     """A source-local native override wins while inherited generic connection reaches a new provider."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     file = tmp_path / "settings.yaml"
-    file.write_text("workflow: null\nmulti:\n  global:\n    agent:\n      connection: {model_name: generic}\n      openai: {model_name: native}\n  sub:\n    agent: {model_type: anthropic}\n")
+    file.write_text("applications: []\nmulti:\n  global:\n    agent:\n      connection: {model_name: generic}\n      openai: {model_name: native}\n  sub:\n    agent: {model_type: anthropic}\n")
     cfg = get_config(str(file), workspace=str(tmp_path))
     assert resolve_agent_config(cfg, "global").agent.openai.model_name == "native"
     sub = resolve_agent_config(cfg, "sub")
@@ -66,10 +66,10 @@ def test_target_file_retains_descendant_declarations(tmp_path, monkeypatch, chil
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("GLOBAL_MODEL_NAME", "global-environment-model")
     parent_file = tmp_path / "parent.yaml"
-    parent_file.write_text("workflow: null\nmulti:\n  super:\n    agent: {cmd_timeout: 17}\n    delegation: {max_subagents: 2}\n    launch: {loop: false}\n  sub:\n    agent: {cmd_timeout: 31}\n    prompts: {worker: parent-prompt}\n")
+    parent_file.write_text("applications: []\nmulti:\n  super:\n    agent: {cmd_timeout: 17}\n    delegation: {max_subagents: 2}\n    launch: {loop: false}\n  sub:\n    agent: {cmd_timeout: 31}\n    prompts: {worker: parent-prompt}\n")
     parent = resolve_agent_config(get_config(str(parent_file), workspace=str(tmp_path)), "global")
     child_file = tmp_path / "child.yaml"
-    child_file.write_text("workflow: null\n" + ("multi:\n  super:\n    agent: {cmd_timeout: 19}\n" if child_override else ""))
+    child_file.write_text("applications: []\n" + ("multi:\n  super:\n    agent: {cmd_timeout: 19}\n" if child_override else ""))
     monkeypatch.setenv("GLOBAL_MODEL_NAME", "changed-after-parent-loaded")
     token = LAUNCH_CONFIG.set(child_launch_config(parent))
     try:
@@ -90,7 +90,7 @@ def test_profile_and_targeted_startup_overrides_follow_child_file(tmp_path, monk
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     parent = resolve_agent_config(get_config(None, [{"multi.super.agent.cmd_timeout": 23}], str(tmp_path)), "global")
     child = tmp_path / "child.yaml"
-    child.write_text("workflow: null\nmulti:\n  super:\n    agent: {cmd_timeout: 17}\n")
+    child.write_text("applications: []\nmulti:\n  super:\n    agent: {cmd_timeout: 17}\n")
     request = {"role": "super", "profile": {"super": {"agent": {"cmd_timeout": 19}}},
                "task_id": "task", "client_id": "client", "workspace_id": "ws", "instruction": "work",
                "execution_config": child_launch_config(parent)}
@@ -137,7 +137,7 @@ def test_global_exit_setting_selects_same_interface(tmp_path, monkeypatch, sourc
     """Interface selection consumes resolved launch settings for both file and CLI input."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     file = tmp_path / "config.yaml"
-    file.write_text("workflow: null\n" + ("multi:\n  global:\n    launch: {exit_on_completion: true}\n" if source == "file" else ""))
+    file.write_text("applications: []\n" + ("multi:\n  global:\n    launch: {exit_on_completion: true}\n" if source == "file" else ""))
     args = [str(tmp_path), "--agent-mode", "multi", "--config", str(file)]
     if source == "cli":
         args.append("--exit-on-completion")
@@ -150,7 +150,7 @@ def test_global_message_respects_explicit_loop_choice(tmp_path, monkeypatch, cho
     """Message-triggered work remains available unless an operator explicitly disables it."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     file = tmp_path / "config.yaml"
-    file.write_text("workflow: null\nmulti:\n  global:\n    launch: {loop_msg: configured-work}\n")
+    file.write_text("applications: []\nmulti:\n  global:\n    launch: {loop_msg: configured-work}\n")
     args = [str(tmp_path), "--agent-mode", "multi", "--config", str(file), "--exit-on-completion"]
     if choice:
         args.append(choice)

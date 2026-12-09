@@ -227,7 +227,7 @@ OpenCode/MCP 会话，不自动启动另一模型 Agent：
 
 ```bash
 python -m ucagent /abs/workspace MyDUT --output existing_project \
-  --plugin ./ucagent/applications/ToffeeUT --workflow toffee-ut:adopt \
+  --application toffee-ut:adopt \
   --config /abs/task.yaml --no-history --mcp-server-no-file-tools -hm --tui
 ```
 
@@ -235,7 +235,7 @@ python -m ucagent /abs/workspace MyDUT --output existing_project \
 
 ```bash
 python -m ucagent /abs/workspace MyDUT --output existing_project \
-  --plugin ./ucagent/applications/ToffeeUT --workflow toffee-ut:ut \
+  --application toffee-ut:ut \
   --config /abs/task.yaml --no-history --mcp-server-no-file-tools -hm --tui
 ```
 

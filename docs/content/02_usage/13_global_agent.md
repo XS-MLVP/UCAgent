@@ -31,7 +31,7 @@ Global 会准备任务工作区并启动 Super。可以在侧栏选择任务查�
 multi:
   global:
     policy:
-      plugin_selectors: []
+      application_selectors: []
       allowed_workflows: [toffee-ut:ut]
       target_configs: {}
       max_parallel_supers: 2
@@ -49,8 +49,8 @@ multi:
         resources: [simulator]
 ```
 
-- 启动时发现安装的插件、仓库内插件及 `plugin.search_paths` 中的插件；`--plugin` / `plugin_selectors` 可显式指定来源并消除同名冲突。目录发现会导入插件声明，不激活业务工具或阶段；只配置可信插件路径。单个插件加载失败不会阻止其他插件使用。
-- `allowed_workflows` 留空表示全部发现的工作流；非空则显式限制为指定的 `plugin:workflow`。目录列出用途、输入、输出、准备参数及不可用原因。UCAgent wheel 内置 UnitTest 和 ToffeeUT，Formal 等插件须已安装或位于配置的搜索路径。新增插件后重启 Global 重新发现。
+- 启动时发现安装的插件、仓库内插件及 `plugin.search_paths` 中的插件；`multi.global.policy.application_selectors` 可显式指定来源并消除同名冲突。目录发现会导入插件声明，不激活业务工具或阶段；只配置可信插件路径。单个插件加载失败不会阻止其他插件使用。
+- `allowed_workflows` 留空表示全部发现的工作流；非空则显式限制为指定的 `application-ID:workflow-name`。目录列出用途、输入、输出、准备参数及不可用原因。UCAgent wheel 内置 UnitTest 和 ToffeeUT，Formal 等插件须已安装或位于配置的搜索路径。新增插件后重启 Global 重新发现。
 - Profile 用 `super.agent` 覆盖执行设置、`super.delegation` 覆盖调度设置、`super.launch` 覆盖启动行为；省略的字段继承。详见[参数归属、继承和覆盖](11_multi_agent.md#参数归属继承和覆盖)。
 - `launch_profiles` 是操作者定义的启动参数。Global 选择名称，不提供任意 shell、argv 或配置覆盖。目录查询不会返回 profile 的秘密配置值。
 - 子级配置文件优先级为 `target_configs[workflow]`、profile 的 `config`、Global 启动配置。CLI 的任务配置覆盖、输出目录和显式 Skill 开关传给子级；启动模式与进程身份由框架固定。

@@ -19,6 +19,9 @@ from ucagent_act4 import environment
 from ucagent_act4.plugin import get_plugin
 from ucagent.core.plugins import load_plugin
 from ucagent import VerifyAgent
+from ucagent.core.stage.vmanager import StageManager
+from ucagent.core.stage.vstage import VerifyStage
+from ucagent.core.agent.configuration import resolve_task_configuration
 
 
 @pytest.fixture(autouse=True)

@@ -20,7 +20,7 @@ def managed(process_fixture):
     workspace, plugin, config = process_fixture
     cfg = Config({'launch': {'file_browser_roots': [], 'default_args': {'launch_mode': ['process']}}, 'master_api': {'max_task_count': 4}, 'cmd_api': {'port': 8765}, 'multi': {'global': {'policy': {'workspace_roots': []}}}}).freeze()
     server = MasterApiServer(workspace=str(workspace), cfg=cfg, password="operator-test", access_key="report-test")
-    request = {'workflow': 'multi-evidence:verify', 'plugin': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace), 'dut_name': 'DUT', 'instruction': 'Verify evidence', 'role': 'super', 'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi'}}}, 'max_attempts': 3}, 'owner_session_id': 'default', 'request_id': 'request-000001', 'submission_key': 'submit-1', 'execution_policy': {'max_parallel_supers': 1, 'max_runs_per_request': 3, 'resources': {'sim': 1}}, 'resources': ['sim'], 'use_zip_workspace': False}
+    request = {'workflow': 'multi-evidence:verify', 'applications': ['multi-evidence:verify'], 'application_sources': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace), 'dut_name': 'DUT', 'instruction': 'Verify evidence', 'role': 'super', 'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi'}}}, 'max_attempts': 3}, 'owner_session_id': 'default', 'request_id': 'request-000001', 'submission_key': 'submit-1', 'execution_policy': {'max_parallel_supers': 1, 'max_runs_per_request': 3, 'resources': {'sim': 1}}, 'resources': ['sim'], 'use_zip_workspace': False}
     yield server, request
     server.stop()
 
@@ -235,7 +235,7 @@ def test_old_web_workspace_uses_common_relaunch_validation(managed, monkeypatch)
     server, request = managed
     original = Path(server.workspace) / "web-task/workspace"
     (original / ".ucagent").mkdir(parents=True)
-    progress = {"dut_name": "DUT", "workflow": request["workflow"], "config_file": request["config"],
+    progress = {"dut_name": "DUT", "workflow_ref": request["workflow"], "config_file": request["config"],
                 "stage_index": 1, "all_completed": False}
     (original / ".ucagent/ucagent_info.json").write_text(json.dumps(progress))
     (original / "partial-ut.py").write_text("# existing tests")
@@ -459,7 +459,8 @@ def test_catalog_config_sources_survive_master_queue_and_command(managed):
     req = server._managed_launch_request(copy.deepcopy(task["cli_args_structured"]))
     _, env = server._build_ucagent_command(req, {"workspace_dir": task["workspace_dir"], "dut_name": "DUT"},
                                           {"host": "127.0.0.1", "port": 8765, "password": "test-cmd"})
-    assert json.loads(env[CONFIG_APPLICATION_SOURCES_ENV]) == sources
+    assert json.loads(env[CONFIG_APPLICATION_SOURCES_ENV]) == {
+        **sources, "multi-evidence": str(Path(request["application_sources"][0]) / "ucagent-plugin.toml")}
 
 
 def test_relaunch_fingerprint_matches_global_catalog_references(managed):
@@ -468,18 +469,18 @@ def test_relaunch_fingerprint_matches_global_catalog_references(managed):
     from ucagent.core.plugins import load_plugin
     from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
     server, request = managed
-    provider = load_plugin(request["plugin"][0], check_dependencies=False)
+    provider = load_plugin(request["application_sources"][0], check_dependencies=False)
     fragment = provider.plugin.root / "values.yaml"
     fragment.write_text('label: "{DUT} original"\n')
     with Path(request["config"]).open("a") as stream:
         stream.write('\nruntime_options:\n  extra_business_value: "$(ref: multi-evidence:values.yaml::label)"\n')
-    request["env"] = {CONFIG_APPLICATION_SOURCES_ENV: json.dumps({"multi-evidence": request["plugin"][0]})}
+    request["env"] = {CONFIG_APPLICATION_SOURCES_ENV: json.dumps({"multi-evidence": request["application_sources"][0]})}
     from ucagent.runtime.workspace_preparation import resolve_task_workflow
     workflow = resolve_task_workflow(request)
     original = business_configuration_digest(
         request["config"], {}, request["source_workspace"], workflow.config_file,
         dut_name=request["dut_name"], template_context_factory=workflow.template_context_factory,
-        config_applications=[provider])
+        config_applications=[provider], applications=request["applications"])
     assert server._workflow_configuration_digest(request, request["source_workspace"], request["config"], {}) == original
     fragment.write_text('label: "{DUT} changed"\n')
     assert server._workflow_configuration_digest(request, request["source_workspace"], request["config"], {}) != original

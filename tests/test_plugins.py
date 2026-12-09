@@ -38,7 +38,7 @@ from ucagent.core.plugins import (
     plugin_summary,
     resolve_guide_doc_copy_policy,
     resolve_plugin_guide_doc_copy_policy,
-    resolve_plugin_workflow,
+    resolve_workflow_ref,
     resolve_workflow_template_context,
     validate_plugin,
     validate_workflow_dependencies,
@@ -436,11 +436,11 @@ def test_workflow_resolution_is_qualified_and_unambiguous(tmp_path: Path) -> Non
         )
         loaded.append(LoadedPlugin(plugin, name, name))
 
-    selected, workflow = resolve_plugin_workflow(loaded, "plugin-a:analyze")
+    selected, workflow = resolve_workflow_ref(loaded, "plugin-a:analyze")
     assert selected.plugin.name == "plugin-a"
     assert workflow.name == "analyze"
     with pytest.raises(PluginError, match="ambiguous"):
-        resolve_plugin_workflow(loaded, "analyze")
+        resolve_workflow_ref(loaded, "analyze")
 
 
 def test_workflow_dependencies_are_checked_only_after_selection(
@@ -1136,12 +1136,12 @@ def test_cli_discovers_plugin_id_from_configured_collection(
 
     from ucagent.interfaces.cli.arguments import get_args
 
-    args = get_args(["sample-app", str(tmp_path), "DUT", "--config", str(config), "--workflow", "analyze"])
-    assert args.application == "sample-app" and args.workflow == "analyze"
-    args = get_args(["sample-app", str(tmp_path), "DUT", "--plugin", str(app_project)])
-    assert args.application == "sample-app"
+    args = get_args(["sample-app:analyze", str(tmp_path), "DUT", "--config", str(config)])
+    assert args.applications == ["sample-app:analyze"]
+    args = get_args(["sample-app", str(tmp_path), "DUT", "--config", str(config)])
+    assert args.applications == ["sample-app"]
     args = get_args(["sample-plugin", "DUT", "--config", str(config)])
-    assert args.application is None and args.workspace == "sample-plugin"
+    assert args.applications is None and args.workspace == "sample-plugin"
 
     with mock.patch(
         "sys.argv",
@@ -1302,7 +1302,7 @@ def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, o
     request = LaunchRequest(
         task_options={"workspace": None, "dut_name": "Adder", "config_file": str(config),
                       "cfg_override": overrides},
-        application="sample-app", plugin_selectors=("sample-plugin",),
+        applications=["sample-app"], plugin_selectors=("sample-plugin",),
         temporary_prefix="ucagent-hook-test-", create_dut=True,
     )
     if managed:
@@ -1330,7 +1330,7 @@ def test_config_emulation_skips_launch_hook(launch_extensions):
     set_hooks("sample_app", before_launch=startup)
     with mock.patch("ucagent.core.agent.execution.VerifyAgent", side_effect=RuntimeError("Agent reached")) as factory:
         with pytest.raises(RuntimeError, match="Agent reached"):
-            run(["--config", str(config), "--workflow", "sample-app:analyze", "--emulate-config", "--backend", "blank"])
+            run(["--config", str(config), "--application", "sample-app:analyze", "--emulate-config", "--backend", "blank"])
     assert [item.plugin.name for item in factory.call_args.kwargs["plugins"]] == ["sample-app"]
     startup.assert_not_called()
 
@@ -1350,7 +1350,7 @@ def test_plugin_rejects_invalid_default_workflow(tmp_path, default):
 
 @pytest.mark.parametrize("declared, selector, expected", [
     ("review", [], "review"),
-    ("review", ["--workflow", "sample-app:analyze"], "analyze"),
+    ("review", ["--application", "sample-app:analyze"], "analyze"),
     (None, [], "sample-app"),
 ])
 def test_application_default_workflow_in_launch_and_preparation(tmp_path, monkeypatch, declared, selector, expected):
@@ -1383,14 +1383,18 @@ def test_application_default_workflow_in_launch_and_preparation(tmp_path, monkey
     source = tmp_path / "source"
     source.mkdir()
     workspace = tmp_path / "prepared"
-    run(["prepare-workspace", "--app", str(project), "--source", str(source),
-         "--workspace", str(workspace), "--dut", "Adder", *selector])
+    monkeypatch.setattr("ucagent.core.plugins.installed_plugin_names", lambda: ["sample-app"])
+    original_load = load_plugin
+    monkeypatch.setattr("ucagent.core.plugins.load_plugin", lambda name, **kw: original_load(str(project) if name == "sample-app" else name, **kw))
+    chosen = "sample-app" + (":" + selector[1].split(":")[-1] if selector else "")
+    run(["prepare-workspace", "--application", chosen, "--source", str(source),
+         "--workspace", str(workspace), "--dut", "Adder"])
     assert (workspace / "workflow.txt").read_text() == expected
     (workspace / "Adder").mkdir()
     with mock.patch("ucagent.core.agent.execution.VerifyAgent", side_effect=RuntimeError("Agent reached")) as factory:
         with pytest.raises(RuntimeError, match="Agent reached"):
-            run(["sample-app", str(workspace), "Adder", "--plugin", str(project), "--backend", "blank", *selector])
-    assert factory.call_args.kwargs["plugin_workflow"] == f"sample-app:{expected}"
+            run([chosen, str(workspace), "Adder", "--backend", "blank"])
+    assert factory.call_args.kwargs["applications"] == [f"sample-app:{expected}"]
 
 
 def test_plugin_discovery_uses_only_search_path_overrides() -> None:
@@ -1410,7 +1414,7 @@ def test_plugin_discovery_uses_only_search_path_overrides() -> None:
 
 
 @pytest.mark.usefixtures("cli_runtime")
-def test_plugin_workflow_keeps_declared_skills_optional_when_disabled(
+def test_workflow_ref_keeps_declared_skills_optional_when_disabled(
     tmp_path: Path,
 ) -> None:
     """A plugin workflow must start with ``--no-use-skill`` and retain its non-Skill path."""
@@ -1457,9 +1461,9 @@ def test_plugin_workflow_keeps_declared_skills_optional_when_disabled(
             "ucagent",
             str(workspace),
             "dut",
-            "--plugin",
-            str(project),
-            "--workflow",
+            "--override",
+            "plugin.search_paths=" + json.dumps([str(project)]),
+            "--application",
             "sample-plugin:analyze",
             "--no-use-skill",
             "--override",
@@ -1471,8 +1475,9 @@ def test_plugin_workflow_keeps_declared_skills_optional_when_disabled(
     kwargs = verify_agent.call_args.kwargs
     assert kwargs["config_file"] is None
     assert kwargs["workflow_config_file"] == str(workflow_config)
-    assert kwargs["plugin_workflow"] == "sample-plugin:analyze"
+    assert kwargs["applications"] == ["sample-plugin:analyze"]
     assert kwargs["cfg_override"] == [
+        {"plugin.search_paths": [str(project)]},
         {"workflow_only.value": "selected"},
         {"skill.use_skill": False},
     ]

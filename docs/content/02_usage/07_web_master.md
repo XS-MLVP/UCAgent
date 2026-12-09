@@ -118,9 +118,9 @@ ucagent toffee-ut output/toffee_Adder Adder --master 127.0.0.1:8800
 4. 选择 DUT 名称、模块与 Picker 仿真器后执行编译
 5. 检查命令预览并启动托管任务
 
-内置选择项使用 `plugin` / `workflow`：UT 为 `toffee-ut:ut`，Formal 为
+内置选择项使用 `applications`：UT 为 `toffee-ut:ut`，Formal 为
 `formal:formal`，Vibe 为 `unittest:vibe`，Increment 为 `unittest:incremental`。
-它们通过 `--plugin` 和 `--workflow` 选择独立基线，不把工作流标识当作 `--config` 文件。
+它们通过 `--application` 选择独立基线，不把工作流标识当作 `--config` 文件。
 另选 YAML 仍作为用户配置；产物目录留空时采用工作流默认值。Formal 需安装对应插件，
 Vibe/Increment 需旧版 UnitTest 环境，选择预设不会自动安装或混合依赖。
 
@@ -148,6 +148,8 @@ Launch 默认设置 `mcp_server: true`、`mcp_server_no_file_tools: false`，为
 普通任务工作流可以用 `runtime_options.required_mcp_tools` 声明必需的 MCP 工具名列表，默认空列表表示没有额外要求。MCP 启动前检查最终工具集合；缺失必需工具时返回缺失项与恢复方式。UnitTest 的 unittest、incremental、vibe 工作流要求 `ReadTextFile`、`EditTextFile`、`ReplaceStringInFile`、`DeleteTextLines`，因此不能使用禁用文件工具的 MCP 模式。多 Agent 监督器的 MCP 端点按委派权限提供工具，不套用业务工作流的这份清单。
 
 默认配置只影响新启动的任务。已有任务需先暂停执行，在该任务自己的 Console 中停止 MCP，再使用 `start_mcp_server`（不带 `--no-file-ops`）按原 host/port 启动；确认 `mcp_server_status` 的 `no_file_ops` 为 false，并让客户端重新连接、发现工具后继续。仅刷新 Launch 页面不会更新运行中任务的工具列表。
+
+Docker、Docker Swarm 和 Kubernetes 启动会保留 Master 已解析的应用来源。本地应用项目及清单声明的额外 Python 导入目录会挂载到容器中的相同绝对路径；已有覆盖这些路径的挂载会复用。使用 `UCAGENT_MASTER_SOURCE` 时，仓库内应用的挂载来源按该宿主机路径换算。运行节点必须能访问这些宿主机目录，镜像仍需安装应用依赖；安装态应用则继续按 ID 从镜像中加载。
 
 ### 4.2 建议实践
 

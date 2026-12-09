@@ -147,8 +147,12 @@ def test_managed_cli_super_and_subtree_resume_without_langchain(tmp_path, monkey
         agent.multi_agent.start_workflow()
         agent.multi_agent.workflow_thread.join(20)
         assert agent.multi_agent.workflow_state == "completed", agent.multi_agent.status()
-        records = list(agent.multi_agent.records.values())
-        assert len(records) == 2 and all(r.attempt == 1 for r in records)
+        history = agent.multi_agent.worker_history_page()
+        records = history["workers"]
+        assert not history["has_more"]
+        assert len(records) == 2 and all(r["attempt"] == 1 for r in records)
+        assert len({r["task_id"] for r in records}) == 2
+        assert all(r["state"] == "verified" for r in records)
         calls = [json.loads(line) for line in (created[0].vagent.session_dir / "invocations.jsonl").read_text().splitlines()]
         assert len(calls) == 2 and [call["resumed"] for call in calls] == [False, True]
         assert calls[0]["session_id"] == calls[1]["session_id"]

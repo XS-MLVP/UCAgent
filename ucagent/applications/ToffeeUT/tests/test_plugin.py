@@ -62,7 +62,7 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
         path.parent.mkdir()
         path.write_text("Independent supplied contract\n")
     loaded = LoadedPlugin(get_plugin(), "toffee-ut", "test")
-    result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], plugin_workflow="toffee-ut:ut",
+    result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], applications=["toffee-ut:ut"],
                                         cfg_override=[{"skill.use_skill": skills}])
     stages = {stage.name: stage for stage in result.cfg.stage}
     available = {f"ext/toffee-ut/{path.parent.name}" for path in (ROOT / "src/toffee_ut/skills").rglob("SKILL.md")}
@@ -148,7 +148,7 @@ def test_invalid_runtime_options_fail_before_agent_construction(tmp_path, monkey
     # Core template validation rejects non-string list members before the
     # workflow factory runs; other invalid options reach the plugin's gate.
     with pytest.raises((ValueError, AssertionError)):
-        resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], plugin_workflow="toffee-ut:ut",
+        resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], applications=["toffee-ut:ut"],
                                     cfg_override=[{f"runtime_options.{key}": value}])
 
 
@@ -161,7 +161,7 @@ def test_valid_run_options_are_preserved(tmp_path, monkeypatch, seed, native, th
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     loaded = LoadedPlugin(get_plugin(), "toffee-ut", "test")
-    result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], plugin_workflow="toffee-ut:ut",
+    result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], applications=["toffee-ut:ut"],
                                         cfg_override=[{"runtime_options.ut_run_seed": seed,
                                                        "runtime_options.ut_line_coverage": native,
                                                        "runtime_options.ut_native_coverage_thresholds": thresholds}])
@@ -183,7 +183,7 @@ def test_reopened_workflow_does_not_map_its_own_design_spec(tmp_path, monkeypatc
                         "documents": {design.relative_to(tmp_path).as_posix(): "old digest"}})
     inventory.write_text(saved)
     loaded = LoadedPlugin(get_plugin(), "toffee-ut", "test")
-    result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], plugin_workflow="toffee-ut:ut")
+    result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], applications=["toffee-ut:ut"])
     specification = next(stage for stage in result.cfg.stage if stage.name == "functional_specification_analysis")
     review = next(stage for stage in specification.stage if stage.name == "functional_source_review")
     mapping, checks = review.stage
@@ -202,7 +202,7 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
         monkeypatch.setenv("PYTHONUSERBASE", site.USER_BASE)
     monkeypatch.setenv("HOME", str(project / "home"))
     agent = VerifyAgent(workspace=str(project), dut_name="Block", output="ut_project",
-        plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")], plugin_workflow="toffee-ut:ut",
+        plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")], applications=["toffee-ut:ut"],
         cfg_override=[{"common.agent.backend.key_name": "blank"}, {"skill.use_skill": skills}, {"common.agent.langfuse.enable": False},
                       {"runtime_options.ut_rtl_dirs": ["inputs/Block.sv"]},
                       {"runtime_options.ut_documents": ["inputs/interface.md"]},
@@ -309,7 +309,7 @@ def test_root_project_can_be_scaffolded_without_a_root_template_target(tmp_path,
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     loaded = LoadedPlugin(get_plugin(), "toffee-ut", "test")
     prepared = resolve_task_configuration(str(tmp_path), "Block", output=".", plugins=[loaded],
-                                          plugin_workflow="toffee-ut:ut")
+                                          applications=["toffee-ut:ut"])
     tool = UTProject(workspace=str(tmp_path), project=".", dut="Block", cfg=prepared.cfg)
     assert prepared.template_dir is None
     assert tool._run("scaffold")["ok"]

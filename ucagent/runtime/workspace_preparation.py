@@ -8,17 +8,17 @@ import threading
 import time
 import traceback
 
-from ucagent.core.plugins import load_plugin, resolve_plugin_workflow
+from ucagent.core.plugins import load_plugin, resolve_application_selection
 from ucagent.core.workspace.preparation import WorkspacePreparation, PreparationOptions, preparation_manifest
 from ucagent.core.multi_agent.global_agent.result import sha256_file, _artifact_path
 
 
 def resolve_task_workflow(request):
     """Resolve a managed task's declared workflow for preparation and final evidence checks."""
-    plugins = [load_plugin(selector) for selector in request["plugin"]]
-    selected = resolve_plugin_workflow(plugins, request["workflow"])
+    sources = [load_plugin(selector) for selector in request.get("application_sources", [])]
+    _, selected = resolve_application_selection(request["applications"], sources)
     if selected is None:
-        raise ValueError("Unknown workflow; select a declared plugin:workflow")
+        raise ValueError("Unknown workflow; select an application-ID:workflow-name")
     return selected[1]
 
 

@@ -27,8 +27,8 @@ STARTUP_PAGES = (
 @pytest.mark.parametrize("locale", ("", ".en"))
 def test_documented_toffeeut_and_legacy_workflows_match_configuration(locale):
     """Keep the new-project path and the compatibility note accurate."""
-    selector = load_yaml_with_env_vars(str(ROOT / "ucagent/core/locales/zh.yaml"))["workflow"]
-    assert selector == "ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml"
+    assert load_yaml_with_env_vars(str(ROOT / "ucagent/core/locales/zh.yaml"))["applications"] == ["toffee-ut"]
+    selector = "ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml"
     legacy = load_yaml_with_env_vars(str(ROOT / "ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml"))
     options = (CONTENT / f"02_usage/03_option{locale}.md").read_text(encoding="utf-8")
     note = re.search(r'^\?\?\? note "[^\n]*UnitTest[^\n]*"\n\n    ([^\n]*)', options, re.MULTILINE)
@@ -52,7 +52,7 @@ def test_global_quickstart_waits_for_input_without_restricting_the_catalog(local
     assert startup, "Missing the Global startup command"
     args = get_args(shlex.split(startup[1].replace("\\\n", " "))[1:])
     assert args.agent_mode == "multi" and args.backend == "opencode" and args.tui
-    assert args.workspace is None and args.dut is None and args.workflow is None
+    assert args.workspace is None and args.dut is None and args.applications is None
     assert not args.loop and not args.loop_msg
     assert not args.override and not args.plugin
 
@@ -71,7 +71,7 @@ def test_startup_mcp_examples_select_toffeeut_with_file_tools(page, locale):
             if not {"--mcp-server", "--mcp-server-no-file-tools"}.intersection(tokens):
                 continue
             args = get_args(tokens[1:])
-            assert args.application == "toffee-ut" and args.workflow in (None, "toffee-ut:ut")
+            assert args.applications in (["toffee-ut"], ["toffee-ut:ut"])
             assert args.mcp_server and not args.mcp_server_no_file_tools
             checked += 1
     assert checked, f"No MCP startup example checked in {page}{locale}"
@@ -97,7 +97,7 @@ def test_documented_make_targets_keep_mcp_and_startup_options(target, variables,
     assert args.dut == "Adder" and args.tui and args.human and args.stream_output
     assert args.mcp_server and not args.mcp_server_no_file_tools
     assert bool(args.loop) is loop and args.backend == backend
-    assert args.workflow == "unittest:unittest"
+    assert args.applications == ["unittest:unittest"]
     if backend is None:
         settings = load_yaml_with_env_vars(str(ROOT / "ucagent/setting.yaml"))
         assert settings["common"]["agent"]["backend"]["key_name"] == "opencode"

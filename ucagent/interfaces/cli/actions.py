@@ -39,7 +39,7 @@ class HookMessageAction(argparse.Action):
         import ucagent.util.functions as fc
         # Hook stdout is a protocol response; config-loading logs must not enter it.
         with redirect_stdout(io.StringIO()):
-            success, continue_msg, stop_msg = fc.get_interaction_messages(values[0])
+            success, continue_msg, stop_msg = get_interaction_messages(values[0])
             msg = ""
             status_data = {}
             if success:
@@ -210,3 +210,37 @@ def run_management_commands(args):
     validated = load_plugins(args.validate_plugin, search_paths=search_paths)
     print(json.dumps([plugin_summary(plugin) for plugin in validated], indent=2, ensure_ascii=False))
     return True
+
+def get_interaction_messages(key, config_file=None):
+    """Get interaction prompts from default cfg"""
+    # [config_file.yaml::]continue_prompt_keys[|stop_prompt_keys]
+    from ucagent.util.config import get_config
+    from ucagent.core.plugins import resolve_default_task_workflow
+    from ucagent.util.config_references import ConfigFileRender
+    import os
+
+    if "::" in key:
+        config_file, key = key.split("::", 1)
+    if config_file:
+        if not os.path.isfile(config_file):
+            print(f"Config file '{config_file}' not found.")
+            return False, None, None
+    continue_key = key
+    if "|" in key:
+        continue_key, stop_key = key.split("|", 1)
+    else:
+        stop_key = None
+    # hooks may be declared by the default task workflow; resolve it the way
+    # the launcher does so workflow-owned hook prompts stay visible
+    cfg = get_config(
+        config_file,
+        workflow_config_file=resolve_default_task_workflow(config_file),
+        renderer=ConfigFileRender(discover=True, discovery_sections=("hooks",)),
+    )
+    continue_value = os.environ.get(continue_key, None)
+    if continue_value is None:
+        continue_value = cfg.get_value("hooks." + continue_key, None)
+    stop_value = os.environ.get(stop_key, None) if stop_key else None
+    if stop_value is None and stop_key:
+        stop_value = cfg.get_value("hooks." + stop_key, None)
+    return True, continue_value, stop_value

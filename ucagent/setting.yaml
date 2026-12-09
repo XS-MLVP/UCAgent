@@ -128,22 +128,18 @@ launch:
     extra_args: []                    # additional CLI arguments
     configs:                          # predefined config options for dropdown
       UT:
-        plugin: ["toffee-ut"]
-        workflow: "toffee-ut:ut"
+        applications: ["toffee-ut:ut"]
       Formal:
-        plugin: ["formal"]
-        workflow: "formal:formal"
+        applications: ["formal:formal"]
         use_skill: true
       Vibe:
-        plugin: ["unittest"]
-        workflow: "unittest:vibe"
+        applications: ["unittest:vibe"]
         tui: false
         exit_on_completion: false
         use_skill: true
         loop: false
       Increment:
-        plugin: ["unittest"]
-        workflow: "unittest:incremental"
+        applications: ["unittest:incremental"]
   cluster:
     image: "ghcr.nju.edu.cn/xs-mlvp/ucagent:latest" # container image used by docker, docker_swarm, and k8s launch modes
     container_command: "ucagent"                    # command inside the image; local python/cli prefix is replaced with this command
@@ -226,6 +222,7 @@ guide_doc:
     ignore: []
 
 plugin:
+  selectors: [] # Additional plugins; applications are selected separately
   search_paths: [] # Local plugin project or collection directories; installed plugins use Python entry points
 
 tools:
@@ -528,7 +525,7 @@ multi:
         api_base: "$(GLOBAL_API_BASE: )"
         api_key: "$(GLOBAL_API_KEY: )"
     policy:
-      plugin_selectors: []
+      application_selectors: []
       allowed_workflows: []
       target_configs: {}
       max_parallel_supers: 5

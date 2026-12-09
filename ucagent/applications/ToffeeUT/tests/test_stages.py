@@ -37,7 +37,7 @@ def prepare_design(project, contract_writer):
     return root
 
 
-def test_original_design_gates_are_separate_and_fingerprint_current_sources(project, contract_writer):
+def test_original_design_gates_are_separate_and_fingerprint_current_sources(project, contract_writer, attach_batch_checker):
     """A typed fixture can progress through each gate, but cannot invent missing line mapping."""
     root = project / "ut_project"
     inventory = inspect_inputs(project, "Block", documents=["inputs/interface.md"],
@@ -61,7 +61,7 @@ def test_original_design_gates_are_separate_and_fingerprint_current_sources(proj
                                 "checkpoint": "C1"}]}]})
     assert not audit_project(project, "Block", phase="line_map")["ok"]
     checker = ToffeeUTBatchChecker("line_map", dut="Block")
-    checker.set_workspace(str(project))
+    attach_batch_checker(checker)
     assert checker.do_check()[0]
     assert audit_project(project, "Block", phase="line_map")["ok"]
     assert checker._current_items() == (["inputs/interface.md"], ["inputs/interface.md"])
@@ -71,7 +71,7 @@ def test_original_design_gates_are_separate_and_fingerprint_current_sources(proj
     assert "inputs/interface.md" in result["error"]
 
 
-def test_line_mapping_requires_rechecking_the_changed_input_only(project, contract_writer):
+def test_line_mapping_requires_rechecking_the_changed_input_only(project, contract_writer, attach_batch_checker):
     """Updating the inventory cannot silently bind an old mapping to a changed input."""
     root = prepare_design(project, contract_writer)
     extra = project / "inputs/addendum.md"
@@ -83,7 +83,7 @@ def test_line_mapping_requires_rechecking_the_changed_input_only(project, contra
     entry = {"kind": "line_map", "dut": "Block", "sources": [{"path": name, "lines": [{"start": 1,
         "end": len((project / name).read_text().splitlines()), "checkpoint": "C1"}]} for name in files]}
     contract_writer(path, entry)
-    checker = ToffeeUTBatchChecker("line_map", dut="Block").set_workspace(str(project))
+    checker = attach_batch_checker(ToffeeUTBatchChecker("line_map", dut="Block"))
     assert checker.do_check()[0]
     extra.write_text("Additional supporting details\nA new independently mapped detail\n")
     write_json(inventory, inspect_inputs(project, "Block"))
@@ -98,7 +98,7 @@ def test_line_mapping_requires_rechecking_the_changed_input_only(project, contra
     assert audit_project(project, "Block", phase="line_map")["ok"]
 
 
-def test_static_review_requires_every_real_rtl_file_and_candidate_disposition(project, contract_writer):
+def test_static_review_requires_every_real_rtl_file_and_candidate_disposition(project, contract_writer, attach_batch_checker):
     """Static text is a scoped hypothesis, not an invented DUT failure."""
     root = prepare_design(project, contract_writer)
     inventory = inspect_inputs(project, "Block", documents=[], rtl_dirs=["inputs/Block.sv"], mode="derive")
@@ -110,7 +110,7 @@ def test_static_review_requires_every_real_rtl_file_and_candidate_disposition(pr
               "sources": [{"path": "inputs/Block.sv",
                             "review": "No state transition in the controlled fixture"}], "candidates": []}
     contract_writer(path, review)
-    checker = ToffeeUTBatchChecker("static", dut="Block").set_workspace(str(project))
+    checker = attach_batch_checker(ToffeeUTBatchChecker("static", dut="Block"))
     assert checker.do_check()[0]
     assert audit_project(project, "Block", phase="static")["ok"]
     assert audit_project(project, "Block", phase="static_validation")["ok"]
@@ -149,7 +149,7 @@ def test_original_wrapper_coverage_and_selftest_gates_reject_pure_python_pass(pr
 
 
 @pytest.mark.parametrize("skills", [False, True])
-def test_coverage_stage_accepts_toffee_managed_sampling(project, contract_writer, monkeypatch, skills):
+def test_coverage_stage_accepts_toffee_managed_sampling(project, contract_writer, monkeypatch, skills, attach_batch_checker):
     """Run the rendered gates for a declared group with no manual sample call."""
     from toffee import CoverageDatabase
 
@@ -218,7 +218,7 @@ async def test_observations():
     if skills:
         copytree(plugin.root / "skills", skill_root)
     plugins = [LoadedPlugin(plugin, "toffee-ut", "test")]
-    resolved = resolve_task_configuration(str(project), "Block", plugins=plugins, plugin_workflow="toffee-ut:ut",
+    resolved = resolve_task_configuration(str(project), "Block", plugins=plugins, applications=["toffee-ut:ut"],
                                           cfg_override=[{"skill.use_skill": skills}])
     stages = get_root_stage(resolved.cfg, str(project), ReadTextFile(str(project)),
                             create_plugin_checker_registry(plugins)).get_substages()
@@ -231,6 +231,7 @@ async def test_observations():
         result = audit_project(project, "Block", phase=phase)
         assert result["ok"], result
     checker, = stage.checker
+    attach_batch_checker(checker)
     passed, result = checker.do_check(is_complete=True)
     assert passed, result
 
@@ -276,7 +277,7 @@ def test_optional_original_stages_remain_present_and_explicit(project, monkeypat
         "ut_reference_model", "ut_mock_components", "ut_line_coverage",
         "ut_human_env_spec_review", "ut_human_env_review")}
     result = resolve_task_configuration(str(project), "Block", plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")],
-                                        plugin_workflow="toffee-ut:ut", cfg_override=[flags])
+                                        applications=["toffee-ut:ut"], cfg_override=[flags])
     stages = {stage.name: stage for stage in result.cfg.stage}
     assert stages["reference_model_implementation"].skip is not enabled
     assert stages["reference_model_fixture_imp"].skip is not enabled
@@ -299,10 +300,10 @@ def test_optional_stage_flags_reject_ambiguous_types(project, monkeypatch, value
     monkeypatch.setenv("HOME", str(project / "home"))
     with pytest.raises(ValueError, match="ut_mock_components must be true or false"):
         resolve_task_configuration(str(project), "Block", plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")],
-                                   plugin_workflow="toffee-ut:ut", cfg_override=[{"runtime_options.ut_mock_components": value}])
+                                   applications=["toffee-ut:ut"], cfg_override=[{"runtime_options.ut_mock_components": value}])
 
 
-def test_static_batch_tracks_each_source_without_trusting_old_progress(project, contract_writer):
+def test_static_batch_tracks_each_source_without_trusting_old_progress(project, contract_writer, attach_batch_checker):
     """A reviewed first RTL file cannot stand in for another or for changed input bytes."""
     second = project / "inputs/Other.sv"
     second.write_text("// Second source for the original static-analysis batch.\n")
@@ -315,7 +316,7 @@ def test_static_batch_tracks_each_source_without_trusting_old_progress(project, 
     review = {"kind": "static_review", "dut": "Block", "sources": [row], "candidates": []}
     contract_writer(review_path, review)
     checker = ToffeeUTBatchChecker(phase="static", project="ut_project", dut="Block", batch_size=1)
-    checker.set_workspace(str(project))
+    attach_batch_checker(checker)
     passed, progress = checker.do_check(is_complete=True)
     assert not passed and "Other.sv" in str(progress)
     assert checker._current_items()[1] == ["inputs/Block.sv"]
@@ -327,7 +328,7 @@ def test_static_batch_tracks_each_source_without_trusting_old_progress(project, 
     result = checker.do_check(is_complete=True)
     assert not result[0] and "UTProject(action='inspect')" in str(result)
     write_json(root / "results/input_inventory.json", inspect_inputs(project, "Block"))
-    resumed = ToffeeUTBatchChecker("static", dut="Block", batch_size=1).set_workspace(str(project))
+    resumed = attach_batch_checker(ToffeeUTBatchChecker("static", dut="Block", batch_size=1))
     assert resumed._current_items()[1] == ["inputs/Block.sv"]
     passed, result = resumed.do_check()
     assert not passed and result["diagnostic"]["observed"]["changed_sources"] == ["inputs/Other.sv"]
@@ -344,7 +345,7 @@ def test_line_mapping_then_specification_review(project, monkeypatch, documents)
     monkeypatch.setenv("HOME", str(project / "home"))
     plugins = [LoadedPlugin(get_plugin(), "toffee-ut", "test")]
     result = resolve_task_configuration(str(project), "Block", plugins=plugins,
-                                        plugin_workflow="toffee-ut:ut",
+                                        applications=["toffee-ut:ut"],
                                         cfg_override=[{"skill.use_skill": False,
                                                        "runtime_options.ut_documents": documents,
                                                        "runtime_options.ut_rtl_dirs": ["inputs/Block.sv"]}])

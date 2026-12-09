@@ -275,7 +275,7 @@ def test_recipe_rejects_system_build_contract():
         Recipe.model_validate({"scope": "system", "rtl_files": ["rtl/top.v"]})
 
 
-def test_plugin_workflow_selection_preserves_old_tools(repo_case):
+def test_workflow_ref_selection_preserves_old_tools(repo_case):
     """New workflow tools are opt-in; old workflow tool schemas remain untouched."""
 
     paths = repo_case

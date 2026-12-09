@@ -123,10 +123,9 @@ Recommendations:
 4. Select the DUT name, module, and Picker simulator, then execute compilation
 5. Check the command preview and launch the hosted task
 
-Built-in presets use `plugin` / `workflow`: UT selects `toffee-ut:ut`, Formal
+Built-in presets use `applications`: UT selects `toffee-ut:ut`, Formal
 selects `formal:formal`, Vibe selects `unittest:vibe`, and Increment selects
-`unittest:incremental`. They select independent baselines through `--plugin` and
-`--workflow`, not workflow identifiers passed as `--config` files. Separately
+`unittest:incremental`. They select independent baselines through `--application`, not workflow identifiers passed as `--config` files. Separately
 selected YAML remains a user configuration override. Leave output blank to use the
 workflow default. Formal requires its plugin; Vibe/Increment require the legacy UnitTest
 environment. Preset selection does not install or mix these dependencies.
@@ -155,6 +154,8 @@ Launch defaults to `mcp_server: true` and `mcp_server_no_file_tools: false`, sta
 Task workflows can declare required MCP tool names in `runtime_options.required_mcp_tools`; the default empty list adds no requirements. Before MCP starts, the final tool set is checked, and missing tools produce a diagnostic with recovery instructions. UnitTest's unittest, incremental, and vibe workflows require `ReadTextFile`, `EditTextFile`, `ReplaceStringInFile`, and `DeleteTextLines`, so they cannot use MCP with file tools disabled. Multi-agent supervisor MCP endpoints expose tools according to delegation permissions and do not apply this task-workflow list.
 
 These defaults affect newly launched tasks only. For an existing task, pause execution, stop MCP in that task's own Console, and restart it with `start_mcp_server` on the original host/port without `--no-file-ops`. Confirm that `mcp_server_status` reports `no_file_ops` as false, then reconnect the client and rediscover tools before continuing. Refreshing the Launch page alone does not update a running task's tool list.
+
+Docker, Docker Swarm, and Kubernetes launches retain the application providers resolved by Master. Local application projects and additional Python import directories declared in their manifests are mounted at the same absolute paths inside the container; existing mounts covering those paths are reused. With `UCAGENT_MASTER_SOURCE`, mount sources for repository applications are translated to that host checkout. Execution nodes must have access to those host directories, and images must still contain application dependencies. Installed applications continue to resolve by ID inside the image.
 
 ### 4.2 Best Practices
 

@@ -35,7 +35,7 @@ For new verification, use `ucagent toffee-ut`. The table below shows ToffeeUT's 
 | 19 | `record_and_report_bugs` | Executing |
 | 20 | `follow_up_failed_cases` | Runs when `runtime_options.ut_case_followup` is `reproduce` or `fix` |
 
-Human environment-spec review, human environment-implementation review, and Mock stages are controlled by `runtime_options.ut_human_env_spec_review`, `runtime_options.ut_human_env_review`, and `runtime_options.ut_mock_components`; all default to false. Without documents, derived requirements remain inferred/open; a stage's presence or skipped status is not proof of verification. After loading their plugins, select Formal, Vibe, and Increment with `--workflow formal:formal`, `unittest:vibe`, and `unittest:incremental`. Their acceptance settings differ from the table above.
+Human environment-spec review, human environment-implementation review, and Mock stages are controlled by `runtime_options.ut_human_env_spec_review`, `runtime_options.ut_human_env_review`, and `runtime_options.ut_mock_components`; all default to false. Without documents, derived requirements remain inferred/open; a stage's presence or skipped status is not proof of verification. After loading their plugins, select Formal, Vibe, and Increment with `--application formal:formal`, `unittest:vibe`, and `unittest:incremental`. Their acceptance settings differ from the table above.
 
 ## 2. Stage Fields
 
@@ -85,12 +85,12 @@ Configuration is loaded in the following order, with later layers overriding ear
 1. `ucagent/setting.yaml`
 2. `~/.ucagent/setting.yaml`
 3. `ucagent/core/locales/<lang>.yaml`
-4. Task workflow baseline, selected explicitly or resolved from the `workflow` selector. It extends the framework mission prompts.
+4. Task workflow baseline, selected explicitly or resolved from the `applications` selectors. It extends the framework mission prompts.
 5. Workspace `./.ucagent/setting.yaml`
 6. File specified by `--config` (defaults to `config.yaml` if omitted)
 7. CLI arguments and `--override`
 
-When selecting a plugin workflow, its configuration baseline is inserted after the language default configuration and before the workspace configuration; see [Plugin Development and Release](09_plugins.md). The project configuration search scope includes the current startup directory, `~/.ucagent/`, `ucagent/launcher/presets/<lang>/`, and the repository root; relative `--config` paths are not default relative to the workspace.
+When selecting an application workflow, its configuration baseline is inserted after the language default configuration and before the workspace configuration; see [Plugin Development and Release](09_plugins.md). The project configuration search scope includes the current startup directory, `~/.ucagent/`, `ucagent/launcher/presets/<lang>/`, and the repository root; relative `--config` paths are not default relative to the workspace.
 
 Later configuration layers replace each list as a whole. Use `ref` and `expand` below to build a complete list from reusable stages.
 

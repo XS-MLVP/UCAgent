@@ -357,7 +357,8 @@ class RelaunchMixin:
         return {
             "exists": exists,
             "path": info_path,
-            "workflow": str(data.get("workflow") or ""),
+            "workflow_ref": str(data.get("workflow_ref") or ""),
+            **({"applications": data["applications"]} if "applications" in data else {}),
             "config_file": config_file,
             "config_arg": config_file,
             "dut_name": dut_name,

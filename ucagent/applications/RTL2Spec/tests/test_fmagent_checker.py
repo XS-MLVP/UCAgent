@@ -34,7 +34,7 @@ def make_agent(root, kind, enabled=True, overrides=(), **kwargs):
                        plugins=[LoadedPlugin(plugin, plugin.name, "test")],
                        plugin_guide_doc_paths=[str(path) for path in selected.guide_doc_paths],
                        workflow_config_file=str(selected.config_file),
-                       plugin_workflow=f"rtl2spec:{name}", template_context_factory=selected.template_context_factory,
+                       applications=[f"rtl2spec:{name}"], template_context_factory=selected.template_context_factory,
                        no_history=True, no_embed_tools=True, **kwargs)
 
 

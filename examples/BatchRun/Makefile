@@ -19,11 +19,11 @@ api_batch mcp_batch:
 			workspace="$$batch/$$dut"; \
 			printf 'Preparing %s in %s\n' "$$dut" "$$workspace"; \
 			$(PYTHON) "$(REPO_ROOT)/ucagent.py" prepare-workspace \
-				--app "$(REPO_ROOT)/ucagent/applications/UnitTest" --workflow unittest \
+				--application unittest:unittest \
 				--source "$(REPO_ROOT)/examples/$$dut" --workspace "$$workspace" --dut "$$dut" \
 				--options '{"simulator":"$(SIM)"}'; \
 			$(PYTHON) "$(REPO_ROOT)/ucagent.py" "$$workspace" "$$dut" \
-				--agent-mode single --workflow unittest:unittest --no-embed-tools --exit-on-completion \
+				--agent-mode single --application unittest:unittest --no-embed-tools --exit-on-completion \
 				--log-file "$$workspace/ucagent.log" --msg-file "$$workspace/messages.log" \
 				$(backend_args) $(if $(strip $(CFG)),--config "$(CFG)") $(ARGS) \
 				--override vmanager.progress_file=ucagent_info.json; \

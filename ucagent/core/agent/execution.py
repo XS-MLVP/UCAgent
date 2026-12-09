@@ -56,7 +56,7 @@ class VerifyAgent:
         plugin_guide_doc_paths: Optional[List[str]] = None,
         plugin_skill_paths: Optional[List[tuple[str, str]]] = None,
         workflow_config_file: Optional[str] = None,
-        plugin_workflow: Optional[str] = None,
+        applications: Optional[List[str]] = None,
         template_target: Optional[str] = None,
         template_context_factory: Optional[
             Callable[[Any, Mapping[str, Any]], Mapping[str, Any]]
@@ -265,7 +265,8 @@ class VerifyAgent:
             "config_file": self.config_file,
             "config_arg": self.config_file,
             "workflow_config_file": self.workflow_config_file,
-            "plugin_workflow": self.plugin_workflow,
+            "workflow_ref": self.workflow_ref,
+            "applications": list(self.applications),
             "plugins": [item.selector for item in self.plugins],
             "mission_name": self.cfg.mission.name,
             "meta": copy.deepcopy(self.meta),

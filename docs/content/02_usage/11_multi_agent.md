@@ -13,7 +13,7 @@ ucagent --agent-mode multi --backend opencode --tui
 
 # 在源码仓库中直接提交 Adder 验证
 ucagent ./examples/Adder Adder --agent-mode multi --backend opencode \
-  --workflow toffee-ut:ut --max-subagents 2 --tui
+  --application toffee-ut:ut --max-subagents 2 --tui
 
 # 在源码仓库中用 Make 启动交互入口
 make multi MULTI_BACKEND=opencode \
@@ -24,9 +24,9 @@ make multi MULTI_BACKEND=opencode \
 
 无初始任务时只有 Global，默认进入 TUI，不调用模型、不创建 Super/Sub。`--human` 选择 Console。`--loop-msg "任务"` 提供一次初始自然语言输入；没有指定工作流的 `--loop` 提交一次验证当前 DUT 的请求。
 
-同时给出 DUT 和 `--workflow` 时，Global 自动按指定工作流复用或创建任务，不再等待输入，也不让模型重新选择工作流。此时 `--loop-msg` 是该任务的补充要求。任务结束后默认继续接收指令；加 `--exit-on-completion` 则在子任务完成、结果验收及 Global 最终回复后退出，失败返回非零退出码。
+同时给出 DUT 和 `--application` 时，Global 自动按指定工作流复用或创建任务，不再等待输入，也不让模型重新选择工作流。此时 `--loop-msg` 是该任务的补充要求。任务结束后默认继续接收指令；加 `--exit-on-completion` 则在子任务完成、结果验收及 Global 最终回复后退出，失败返回非零退出码。
 
-`--plugin` 扩展 Global 的工作流目录，不在 Global 上激活业务工具、模板或阶段。启动时自动发现已安装插件、仓库插件和配置搜索路径内的插件；每个 Super 只加载所选工作流所属插件。`multi.global.policy.allowed_workflows` 可进一步限制目录；显式任务不得超出限制。
+`multi.global.policy.application_selectors` 扩展 Global 的工作流目录，不在 Global 上激活业务工具、模板或阶段。启动时自动发现已安装插件、仓库插件和配置搜索路径内的插件；每个 Super 加载其任务选择的应用与插件，并只执行其中一个工作流。`multi.global.policy.allowed_workflows` 可进一步限制目录；显式任务不得超出限制。
 
 single 复用 Agent 的执行实现，自行执行工作流。multi 由 Global 启动 Super，再由 Super 派发 Sub。
 

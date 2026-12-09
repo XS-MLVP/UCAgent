@@ -60,7 +60,7 @@ def test_role_and_child_process_preserve_sparse_parent_overrides(tmp_path, monke
     parent = resolve_agent_config(config_with_scopes(), "global")
     context = json.loads(json.dumps(child_launch_config(parent)))
     child = tmp_path / "child.yaml"
-    child.write_text("workflow: null\ncommon:\n  agent:\n    cmd_timeout: 35\nmulti:\n  super:\n    agent:\n      session: {yield_timeout_seconds: 4}\n")
+    child.write_text("applications: []\ncommon:\n  agent:\n    cmd_timeout: 35\nmulti:\n  super:\n    agent:\n      session: {yield_timeout_seconds: 4}\n")
     token = LAUNCH_CONFIG.set(context)
     try:
         resolved = resolve_agent_config(get_config(str(child), workspace=str(tmp_path)), "super")
@@ -134,12 +134,12 @@ def test_environment_is_a_file_default_and_never_reread(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS", "-m deepseek-flash")
     config = tmp_path / "launch.yaml"
-    config.write_text("workflow: null\n")
+    config.write_text("applications: []\n")
     cfg = get_config(str(config), workspace=str(tmp_path))
     assert resolve_agent_config(cfg, "single").agent.cli_backend.extra_args == "-m deepseek-flash"
     monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS", "-m later")
     assert resolve_agent_config(cfg, "single").agent.cli_backend.extra_args == "-m deepseek-flash"
-    config.write_text("workflow: null\ncommon:\n  agent:\n    cli_backend:\n      extra_args: '-m file'\n")
+    config.write_text("applications: []\ncommon:\n  agent:\n    cli_backend:\n      extra_args: '-m file'\n")
     cfg = get_config(str(config), [{"single.agent.cli_backend.extra_args": ""}], str(tmp_path))
     assert resolve_agent_config(cfg, "single").agent.cli_backend.extra_args == ""
     assert resolve_agent_config(cfg, "global").agent.cli_backend.extra_args == "-m file"
@@ -149,7 +149,7 @@ def test_explain_retains_source_and_redacts_backend_and_provider_arguments(monke
     """Inspection attributes overrides without leaking keys, custom headers or arbitrary argv."""
     monkeypatch.setenv("HOME", str(tmp_path))
     config = tmp_path / "launch.yaml"
-    config.write_text("workflow: null\n")
+    config.write_text("applications: []\n")
     cfg = get_config(str(config), [{"single.agent.cmd_timeout": 0},
         {"common.agent.openai.default_headers": {"X-Custom": "secret-header"}},
         {"common.agent.cli_backend.extra_args": "--password secret-argument"},
@@ -201,7 +201,7 @@ def test_cli_false_values_override_yaml_and_final_plan(tmp_path, monkeypatch):
     """Explicit negative launch flags take effect after the workflow and file layers."""
     monkeypatch.setenv("HOME", str(tmp_path))
     config = tmp_path / "launch.yaml"
-    config.write_text("workflow: null\nsingle:\n  launch:\n    loop: true\n    exit_on_completion: true\n"
+    config.write_text("applications: []\nsingle:\n  launch:\n    loop: true\n    exit_on_completion: true\n"
                       "  direct:\n    force_todo: true\n    use_todo_tools: true\n")
     request = LaunchRequest(**parse_launch_options(get_args([str(tmp_path), "DUT", "--config", str(config),
         "--no-loop", "--no-exit-on-completion", "--no-force-todo", "--no-use-todo-tools"])))
@@ -271,7 +271,7 @@ def test_explain_cli_does_not_create_runtime_resources(tmp_path, monkeypatch):
 
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     config = tmp_path / "launch.yaml"
-    config.write_text("workflow: null\nsingle:\n  agent:\n    connection:\n      api_key: fixture-cli-secret\n")
+    config.write_text("applications: []\nsingle:\n  agent:\n    connection:\n      api_key: fixture-cli-secret\n")
     construct = Mock(side_effect=AssertionError("inspection must not construct an Agent"))
     output = Mock()
     monkeypatch.setattr("ucagent.core.agent.execution.VerifyAgent", construct)

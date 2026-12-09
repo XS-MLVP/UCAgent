@@ -256,7 +256,7 @@ def test_receipt_fences_identity_and_recomputes_evidence(tmp_path, mutation):
     if mutation == "path": payload["artifacts"][0]["path"] = "../secret"
     receipt = tmp_path / "receipt.json"
     receipt.write_text(json.dumps(payload))
-    spec = SuperSpec(task_id="task-000001", workflow="p:produce", plugin=["p"], instruction="Verify")
+    spec = SuperSpec(task_id="task-000001", workflow="p:produce", applications=["p:produce"], instruction="Verify")
     with pytest.raises(ValueError):
         verify_workflow_run_result(receipt, workspace, spec, ["out/result.txt"], client_id="client-1", workspace_id="task-000001")
 
@@ -369,6 +369,9 @@ def test_referenced_business_configuration_controls_task_reuse(runtime, tmp_path
     entry = runtime.catalog.entries["p:produce"].workflow
     entry.config_file = workflow
     entry.template_context_factory = lambda cfg, values: {"LABEL": values["DUT"] + " evidence"}
+    owner = LoadedPlugin(Plugin("p", "1.0", "Selected workflow", tmp_path,
+        workflows=(PluginWorkflow("produce", workflow, template_context_factory=entry.template_context_factory),)), "p", "test")
+    runtime.catalog.plugins["p"] = owner
     first = start(runtime)
     assert start(runtime, request_id="same")["task_id"] == first["task_id"]
     fragment.write_text('entry: {name: second, desc: "{LABEL}"}\n')
@@ -559,3 +562,18 @@ def test_continuation_uses_current_execution_declarations(runtime):
     assert continued["task_id"] == first["task_id"]
     assert continued["workspace_id"] == first["workspace_id"]
     assert continued["client_id"] != first["client_id"]
+
+
+def test_initial_task_composition_survives_submission_and_affects_reuse(runtime):
+    """Additional apps and plugins reach Master and prevent reuse of a differently composed task."""
+    runtime.catalog.plugins["helper"] = SimpleNamespace(selector="helper", source="helper",
+        python_import_root=None, plugin=SimpleNamespace(kind="application"))
+    first = runtime.start_initial_task(workflow="p:produce", dut_name="dut",
+        applications=["helper", "p:produce"], plugins=["extension"])
+    submitted = runtime.client.rows[first["task_id"]]
+    assert set(submitted["applications"]) == {"helper", "p:produce"}
+    assert submitted["application_sources"] == ["helper", "p"]
+    assert submitted["plugin"] == ["extension"]
+    submitted.update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
+    second = runtime.start_initial_task(workflow="p:produce", dut_name="dut")
+    assert second["task_id"] != first["task_id"]

@@ -47,8 +47,7 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
         prepared = resolve_task_configuration(
             options["workspace"], options["dut_name"], options.get("output"),
             options.get("config_file"), options.get("cfg_override"),
-            plugin_selectors=request["plugin_selectors"], application=request["application"],
-            plugin_workflow=options.get("plugin_workflow"),
+            plugin_selectors=request["plugin_selectors"], applications=request["applications"],
         )
         info(json.dumps(explain_agent_config(prepared.cfg,
             None if args.explain_config == "current" else args.explain_config), ensure_ascii=False, indent=2))
@@ -60,7 +59,7 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
         from ucagent.interfaces.server.api_terminal import _serve_web_console
         try:
             return _serve_web_console(args._task_arguments,
-                                      application=args.application, spec=args.web_console,
+                                      application=args._application_prefix, spec=args.web_console,
                                       capture_path=args.web_console_capture_path)
         except Exception as e:
             info(f"Failed to start Web UI: {e}")
