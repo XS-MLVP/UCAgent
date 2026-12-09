@@ -12,6 +12,7 @@ from . import documents
 from .documents import ARTIFACT_TEXT, ID_RE, document_sections, markdown_rows, markdown_tokens, prose_text, port_locations
 from .evidence import local_path
 from .registers import check_registers
+from .interface_definitions import check_document_interfaces, verified_definition
 
 CONTRACT = ARTIFACT_TEXT['contract']
 SECTIONS = CONTRACT['sections']
@@ -315,9 +316,17 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
             fail('INTERFACE_DUPLICATE', f'Duplicate logical interface: {name}', row['line'])
         logical[name] = row
     locations = port_locations(root, module, ports, generic='source_baseline' in manifest, output_dir=output_dir)
+    seen_groups = set()
+    previous_group = None
     for row in rows['ports']:
         c = row['cells']
-        if c[1] not in logical:
+        group = c[1]
+        if group != previous_group:
+            if group in seen_groups:
+                fail('PORT_GROUP_ORDER', f'{c[6]}: move this row next to the other {group} ports in Appendix A, keeping its IO-ID and evidence', row['line'])
+            seen_groups.add(group)
+            previous_group = group
+        if group not in logical:
             fail('INTERFACE_UNDEFINED', f'{c[0]}: logical interface is not defined in the interface table', row['line'])
         if c[5] != 'Generated':
             fail('PORT_STATE', f'{c[0]}: current RTL ports must use Generated; describe elision in Appendix B', row['line'])
@@ -366,6 +375,21 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
             continue
         if not evidence_locations[identifier]:
             fail('EVIDENCE_LOCATION', f'{identifier} needs a local source path and line range', row['line'])
+
+    definition = verified_definition(root, module, manifest) if 'interface_definition' in manifest else None
+    contract_tables = [table for table in tables.get(SECTIONS['ports'], [])
+                       if table['header'] == ARTIFACT_TEXT['interface_contract_header']]
+    attribute_tables = []
+    for title, section_tables in tables.items():
+        for table in section_tables:
+            if table['header'] == ARTIFACT_TEXT['signal_attribute_header']:
+                if title != SECTIONS['ports']:
+                    fail('SIGNAL_ATTRIBUTE', 'Move the signal attribute table into Appendix A', table['line'])
+                else:
+                    attribute_tables.append(table)
+    rtl_ids = {identifier for identifier, locations in evidence_locations.items()
+               if any(Path(path).suffix.lower() in {'.sv', '.v', '.vh', '.svh', '.scala'} for path, _, _ in locations)}
+    check_document_interfaces(definition, rows, contract_tables, attribute_tables, rtl_ids, fail)
 
     scope_header = template_tables[SECTIONS['control']][1]['header']
     scope_rows = [row for table in tables.get(SECTIONS['control'], []) if table['header'] == scope_header for row in table['rows']]

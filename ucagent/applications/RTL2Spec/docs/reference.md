@@ -40,6 +40,14 @@
 
 启动器使用当前 Python 环境执行 `ucagent rtl2spec <workspace> <module> --workflow <workflow>`，固定启用 `--no-history` 和 `--mcp-server-no-file-tools`，使新任务从第一阶段开始并通过 UCAgent 工具读写文件。配置文件放在输入目录之外，避免被作为 DUT 源码捕获；它与工作区可以分别存放。
 
+## 可选接口定义
+
+生成前可在工作区放置 `inputs/<DUT>.interfaces.json`，无需在 YAML 中开启。每个接口可用 `purpose` 说明整组端口的用途，正文按组保留原文。端口可选填有效电平、采样或驱动时钟、边界寄存、存在条件和电源域。附录 A 将同组端口相邻列出，逐项保留用户声明及核对结果，RTL 独立观察的属性另标来源。参见[字段、完整 JSON 示例和核验规则](../src/rtl2spec/guide_doc/interface_definition.md)。生成时绑定输入原文摘要，专家评审 ZIP 包含原始 JSON，发送前请确认可共享。轻量文档复用不重新核验输入。
+
+## 专家评审包
+
+通用 RTL 和香山工作流（含 FM-Agent 变体）在最终验收时自动生成 `{OUT}/{DUT}_ExpertReview.zip`，无需开启 `export_docs`。最终阶段通过后即可发送 ZIP；接收方从包内 `README.md` 开始阅读，可运行 `sha256sum -c SHA256SUMS` 核对文件。包内包含原始验收记录、正式文档、RTL、端口及相关源码，不代表仿真或形式化验证已通过。`reuse` 的轻量文档导出不重新验收，也不生成评审包。
+
 ## 轻量文档包导出
 
 `export_docs` 默认开启，固定导出到 `<workspace>/<DUT>_Doc/`，原 outputs 不变。run 在本次生成完成后导出；reuse 从相对 YAML 解析的 source 导出。纯 reuse 只需启动字段和源文档，workspace 可新建、workflow 仍必填；无需工程、agent 配置、旧 mission、硬件或模型环境，不重新验收源文档。
@@ -125,7 +133,7 @@ UCAgent 在工作流中调用 `RTL2SpecCommand`，并通过 `Check`、`Complete`
 | `validate` | `generic_validate` | 草稿诊断：字段/表格完整性、精确端口、ID 与跨表追溯、源码位置、签核声明及 Mermaid 围栏 |
 | `review` | `generic_review` | 为当前文档生成 `semantic_review.json` 问题；按 P-* 依赖指纹保留未变化行为的答案，只为变化行为创建新问题 |
 | `lint` | `generic_lint` | 复核诊断：包含草稿检查，并验证每个行为的复核项、源码位置和当前摘要 |
-| `finalize` | `generic_finalize` | 检查全部最终内容与生成限制，自动更新报告，生成绑定最终工件的 `validation.json` |
+| `finalize` | `generic_finalize` | 检查全部最终内容与生成限制，更新报告，发布 `validation.json` 和专家评审 ZIP |
 
 正常路径为 evidence → related_sources（需要时）→ ports → 编写草稿 → metadata → 源码复核/review → finalize；各阶段记录日志后 Complete。validate/lint 用于需要诊断时，正常收尾不要求连续重复 validate、lint 和 Check。Check/Complete 始终核验当前内容；final 阶段还要求当前有效的验收记录。
 

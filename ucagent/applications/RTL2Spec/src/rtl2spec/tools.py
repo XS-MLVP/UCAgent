@@ -21,6 +21,7 @@ from ucagent.util.file_policy import is_file_writeable, wildcard_entry_overlaps,
 from ucagent import UCTool
 
 from .documents import artifact_paths
+from .expert_review import bundle_name
 from .evidence import local_path, output_root
 
 
@@ -51,7 +52,7 @@ class RTL2SpecCommandArgs(BaseModel):
         description="preflight/evidence operate on XiangShan; generic_preflight/generic_evidence "
         "capture Verilog/SystemVerilog under inputs/{module}; metadata, validate and lint "
         "operate on the matching workflow. ports generates the exact I/O scaffold; review prepares source-review records; "
-        "finalize validates, updates the report and signs validation.json. validate checks a draft; lint also checks review records. "
+        "finalize validates, signs validation.json and publishes the expert review ZIP. validate checks a draft; lint also checks review records. "
         "related_sources records XiangShan Scala evidence; "
         "generic_related_sources records input file evidence. Mermaid diagrams remain in Markdown."
     )
@@ -227,7 +228,8 @@ class RTL2SpecCommand(UCTool):
         elif action in {"review", "generic_review"}:
             targets.append(self.output_dir + "/semantic_review.json")
         elif action in {"finalize", "generic_finalize"}:
-            targets += [*documents, self.output_dir + "/validation.json"]
+            targets += [*documents, self.output_dir + "/validation.json", self.output_dir + "/expert_review.json",
+                        f"{self.output_dir}/{bundle_name(module)}"]
         if action not in {"preflight", "generic_preflight"}:
             targets.append(self.output_dir + "/logs/actions.jsonl")
         for name in [

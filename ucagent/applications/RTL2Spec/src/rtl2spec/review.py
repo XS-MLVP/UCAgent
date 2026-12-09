@@ -7,6 +7,7 @@ import re
 import os
 import tempfile
 import hashlib
+from io import StringIO
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,6 +15,7 @@ from pathlib import Path
 from .documents import ARTIFACT_TEXT, artifact_paths, document_sections, prose_text, template_version, markdown_tokens
 from .evidence import digest, local_path, output_root, read_json, receipt, validate_evidence
 from .generic_evidence import validate_generic_evidence
+from .expert_review import publish_bundle, workspace_file
 from .contracts import contract_rows, ids as reference_ids, ID_RE, source_locations
 from .sv_frontend import assignment_facts, expression_tokens
 
@@ -464,8 +466,10 @@ def finalize(root: Path, module: str, config: str, *, generic: bool = False,
     from . import __version__
 
     folder = output_root(root, output_dir)
-    _, report = artifact_paths(root, module, output_dir)
-    target = local_path(root, folder / "validation.json")
+    report = workspace_file(root, f"{output_dir}/{module}_document_quality_review.md")
+    target = workspace_file(root, f"{output_dir}/validation.json")
+    binding = workspace_file(root, f"{output_dir}/expert_review.json")
+    previous_binding = binding.read_bytes() if binding.exists() else None
     previous_receipt = target.read_bytes() if target.exists() else None
     before = acceptance_hashes(root, module, output_dir)
     original = report.read_bytes()
@@ -503,9 +507,22 @@ def finalize(root: Path, module: str, config: str, *, generic: bool = False,
         "checks": result, "semantic_proof": "Unrun", "simulation": "Unrun", "formal": "Unrun",
         "artifact_sha256": expected,
     }, sign=True)
-    write_record(target, record, expected_bytes=previous_receipt, before_publish=check_artifacts)
+    serialization = StringIO()
+    json.dump(record, serialization, indent=2, ensure_ascii=False)
+    accepted = serialization.getvalue() + "\n"
+
+    def check_publication() -> None:
+        check_artifacts()
+        if (target.read_bytes() if target.exists() else None) != previous_receipt:
+            raise ValueError(f"{target}: receipt changed during finalization; preserve edits and retry")
+
+    check_publication()
+    bundle = publish_bundle(root, module, output_dir, accepted.encode('utf-8'), check_publication)
+    write_record(binding, bundle, expected_bytes=previous_binding, before_publish=check_publication)
+    write_record(target, accepted, expected_bytes=previous_receipt, before_publish=check_artifacts)
     check_artifacts()
-    return {"ok": True, "phase": "final", "warnings": result["warnings"], "artifact": str(target.relative_to(root))}
+    return {"ok": True, "phase": "final", "warnings": result["warnings"], "artifact": str(target.relative_to(root)),
+            "expert_review_zip": bundle["archive"], "expert_review_sha256": bundle["archive_sha256"]}
 
 
 def validate_acceptance(root: Path, module: str, config: str, output_dir: str) -> None:

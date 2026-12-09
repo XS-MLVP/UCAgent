@@ -71,6 +71,7 @@ stage:
   desc: 核验输入并生成证据
   task:
   - 先读取 guide_doc/xiangshan_input_guide.md，检查输入、配置和输出目录。
+  - 如有 inputs/{DUT}.interfaces.json，读取该只读用户定义；按 guide_doc/interface_definition.md 核对接口与本次配置，不自行补写缺失的定义文件。
   - 执行 RTL2SpecCommand(action='evidence', module='{DUT}', config='{XS_CONFIG}')，该操作包含输入与环境预检；失败时按诊断修复，需要单独排查时使用 preflight。成功后读取 {OUT}/evidence/manifest.json、ports.csv 和 {DUT}.sv。
   - 读取实际支撑行为结论的相关源码，记录路径与行号；用 related_sources 登记实际使用的相关文件或模块。
   - 执行 RTL2SpecCommand(action='ports', module='{DUT}', config='{XS_CONFIG}')，生成 {OUT}/evidence/ports.md 端口骨架。
@@ -93,9 +94,10 @@ stage:
   desc: 编写设计文档和质量报告
   task:
   - 先读取本阶段参考文件；写作方法和完整例子见 guide_doc/generation_guide.md，固定结构见 guide_doc/chip_design_document_template_zh.md。
+  - 正文逐组说明接口用途，已提供 purpose 时保留原文。仅有 RTL 的接口按实际驱动和采样关系归组。附录 A 的端口映射表中每组端口连续排列，保留 IO-ID 和证据位置。按 guide_doc/interface_definition.md 逐项核对接口规则和信号属性，填写实现 E-* 或待确认的 OPEN-*。
   - 有软件寄存器、等待事务或配置门控时，按 guide_doc/peripheral_example.md 的适用部分写字段访问、逐拍结果、集成责任及操作步骤；不从示例推断 DUT 能力。
   - 在附录 C 声明软件寄存器映射是否适用；有分次访问、计数边界时，参照 guide_doc/counter_example.md 核对快照、提交沿及定量算例。
-  - 按模板生成 {OUT}/{DUT}_design_document_zh.md，删除模板说明和占位符；正文按 P-* 定义职责、激励、结果、时序、边界及配置行为。将 ports.md 表格填入附录 A，只补充逻辑分组和协议说明，不改变精确端口事实。
+  - 按模板生成 {OUT}/{DUT}_design_document_zh.md，删除模板说明和占位符；正文按 P-* 定义职责、激励、结果、时序、边界及配置行为。附录 A 的端口名称、方向和位宽须与本次构建完全一致。
   - 按 guide_doc/generation_guide.md 的确定性验收规则填写七类行为字段、规范表和追溯关系；未知事实登记 OPEN-*，源位置使用有效行范围，签核状态与实际执行一致。
   - 逐个接口区分握手边界、资源占用和释放；明确旁路触发、配置锁存/实时属性、复位恢复及环境假设；Testplan、Coverage 和场景与 P-* 一致。等待/空选择覆盖按有效等待条件采样，不要求不存在的完成握手。
   - 按 guide_doc/document_quality_review_template.md 生成 {OUT}/{DUT}_document_quality_review.md，完整填写输入基线、源码复核发现、结构化事实统计、OPEN 与限制、未执行验证、验收范围；只记录实际工具结果，未执行的验证保持 Unrun/Open。
@@ -121,6 +123,7 @@ stage:
   desc: 逐项复核源码语义
   task:
   - 先读取 guide_doc/source_review_guide.md、当前设计文档以及本阶段列出的源文件；逐个 P-* 对照真实源码，不能只重复草稿中的结论。
+  - 对照当前配置的端口、驱动与采样逻辑，复核用户规则和逐信号属性。与实现冲突或缺证据的声明保留原值并登记 Open/Deferred 的 OPEN-*。端口存在条件须核实构建参数，电源域须有独立依据。
   - 修正正文、Testplan 和 Coverage 中的矛盾；将无法确认的内容写为 OPEN-*，在质量报告中记录实际复核发现。
   - 文档修订完后执行 metadata，再执行 RTL2SpecCommand(action='review', module='{DUT}', config='{XS_CONFIG}')。
   - 填写 {OUT}/semantic_review.json：先为每个 P-* 填写可由 RTL 直接支持的 assignment facts（lhs/rhs、operator、process、event、guards）及完整赋值的源码范围，范围必须与该 P-* 正文引用的 E-* 范围相交；无法确定的复杂关系使用
@@ -144,10 +147,10 @@ stage:
       config: '{XS_CONFIG}'
       phase: review
 - name: validate_and_finalize
-  desc: 发布最终验收记录
+  desc: 发布最终验收记录和专家评审包
   task:
   - 读取 guide_doc/finalization_guide.md。
-  - 执行 RTL2SpecCommand(action='finalize', module='{DUT}', config='{XS_CONFIG}')；工具检查当前文档和复核记录，更新质量报告并输出 {OUT}/validation.json。
+  - 执行 RTL2SpecCommand(action='finalize', module='{DUT}', config='{XS_CONFIG}')；工具检查当前文档和复核记录，更新质量报告并输出 {OUT}/validation.json 和可离线发送的 {OUT}/{DUT}_ExpertReview.zip。
   - 若失败，按诊断修订并重新复核受影响的内容。成功后不再手工回填检查结果或改动交付物；记录阶段日志后直接 Complete。
   reference_files:
   - guide_doc/finalization_guide.md
@@ -156,6 +159,8 @@ stage:
   - '{OUT}/{DUT}_document_quality_review.md'
   - '{OUT}/semantic_review.json'
   - '{OUT}/validation.json'
+  - '{OUT}/{DUT}_ExpertReview.zip'
+  - '{OUT}/expert_review.json'
   checker:
   - name: final_artifacts_check
     clss: RTL2SpecArtifactsChecker

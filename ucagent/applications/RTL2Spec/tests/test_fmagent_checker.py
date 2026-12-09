@@ -62,6 +62,7 @@ def test_composed_workflow_preserves_original_definitions(tmp_path, kind, enable
     stages = [stage.as_dict() for stage in cfg.stage]
     baseline = [stage.as_dict() for stage in base.stage]
     assert len(stages) == (5 if enabled else 4)
+    assert {'{OUT}/{DUT}_ExpertReview.zip', '{OUT}/expert_review.json'} <= set(stages[-1]['output_files'])
     if enabled:
         assert stages.pop(0)["name"] == "prepare_fmagent"
         assert stages[1]["checker"].pop(0)["clss"] == "RTL2SpecFMAgentExportChecker"

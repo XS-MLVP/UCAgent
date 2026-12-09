@@ -5,6 +5,12 @@
 
 成功后记录阶段日志并 Complete。无需依次重复 validate、lint、Check，也无需把工具结果手工抄回报告。若之后改动交付物，原验收记录会失效；按诊断处理，设计文档变化时重新 review，填写工具指出的受影响行为，最后重新 finalize。
 
+## 发送专家评审包
+
+同一次 finalize 会生成 `{OUT}/{DUT}_ExpertReview.zip`。Complete 通过后只需发送该 ZIP，不发送工作区。专家解压到空目录，从 `README.md` 进入已验收的设计文档、质量报告、复核记录、端口和 RTL；源位置以解压目录为根。`SHA256SUMS` 用于离线核对每个文件，`expert_review.json` 留在工作区。若 ZIP 缺失、损坏或与本次验收不一致，重新执行对应的 finalize，不手工修补 ZIP 或校验记录。
+
+包内保持工作区的相对路径，只附用于核对的 HDL/Scala 源文件和可用的项目许可证，不打包日志、配置环境、密钥或整个输入目录。FM-Agent 的 `specs/` 按原流程单独交付，不混入已验收材料。发送前确认接收方有权查看其中的源码。
+
 ## 可选模块规格交付
 
 启用自动模块规格准备时，草稿阶段已将发现的全部 `*_spec.md` 原样复制到 `{OUT}/specs/`，保留相对 `extracted_functions/` 的层级、文件名和字节。info 仅为可选参考，留在 `{OUT}-fmagent/fm_agent/`；四阶段资料引用也保持指向该原生副本。没有 spec 时保留空的 specs 目录，不生成占位文件；空白或任意正文不会触发内容门槛，不修订其正文。
@@ -35,6 +41,8 @@ outputs/
   ExampleBlock_document_quality_review.md
   semantic_review.json
   validation.json
+  ExampleBlock_ExpertReview.zip
+  expert_review.json
   evidence/
     ExampleBlock.sv
     ExampleBlock.preprocessed.sv

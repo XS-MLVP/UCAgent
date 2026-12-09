@@ -36,7 +36,7 @@ endmodule
 
 # EventLatch 设计与功能检测点文档
 
-> 模板结构版本：v7.0.0
+> 模板结构版本：v8.0.0
 
 ## 文档摘要
 
@@ -66,14 +66,14 @@ DUT 保存「至少一个事件待处理」，不是事件计数器。它响应�
 
 ### 数据与控制通路
 
-| 逻辑接口 | 生产者 / 消费者 | 方向 | 事务阶段 | 有效与背压约束 |
-| --- | --- | --- | --- | --- |
-| timing | 集成方 / DUT | 输入 | 全部 | 上升沿采样，高有效复位 |
-| request | 主机 / DUT | 输入 | 产生 | 等待期间保持有效、读写方向、地址与写数据 |
-| permit | 仲裁方 / DUT | 输入 | 接受 | 实时许可，不保证最终到来 |
-| response | DUT / 主机 | 输出 | 完成 | 仅在有效且就绪的沿消费读值 |
-| event | 事件源 / DUT | 输入 | 捕获 | 使能与事件同沿有效 |
-| interrupt | DUT / 消费者 | 输出 | 通知 | 寄存电平，保持至复位或有效清除 |
+| 逻辑接口 | 接口用途 | 生产者 / 消费者 | 方向 | 事务阶段 | 有效与背压约束 |
+| --- | --- | --- | --- | --- | --- |
+| timing | 提供事件采样时钟和复位 | 集成方 / DUT | 输入 | 全部 | 上升沿采样，高有效复位 |
+| request | 提交状态读取或中断确认请求 | 主机 / DUT | 输入 | 产生 | 等待期间保持有效、读写方向、地址与写数据 |
+| permit | 许可主机本拍访问 | 仲裁方 / DUT | 输入 | 接受 | 实时许可，不保证最终到来 |
+| response | 指示请求能否完成并返回读值 | DUT / 主机 | 输出 | 完成 | 仅在有效且就绪的沿消费读值 |
+| event | 送入待捕获的外部事件及其使能 | 事件源 / DUT | 输入 | 捕获 | 使能与事件同沿有效 |
+| interrupt | 向消费者报告待处理事件 | DUT / 消费者 | 输出 | 通知 | 寄存电平，保持至复位或有效清除 |
 
 ### 关键资源与冲突
 
@@ -237,15 +237,21 @@ CK-ACCESS 比较沿前组合响应；CK-PRIORITY 和 CK-WRITE 比较沿后中断
 | IO-CLOCK | timing | 时钟 | `outputs/evidence/EventLatch.sv:2` | I/1 | Generated | `clk_i` | 集成方时钟 | E-PORT |
 | IO-RESET | timing | 复位 | `outputs/evidence/EventLatch.sv:3` | I/1 | Generated | `rst_i` | 高有效 | E-PORT |
 | IO-VALID | request | 有效 | `outputs/evidence/EventLatch.sv:4` | I/1 | Generated | `valid_i` | 主机请求 | E-PORT |
-| IO-GRANT | permit | 许可 | `outputs/evidence/EventLatch.sv:5` | I/1 | Generated | `grant_i` | 仲裁方 | E-PORT |
 | IO-WRITE | request | 方向 | `outputs/evidence/EventLatch.sv:6` | I/1 | Generated | `write_i` | 高为写 | E-PORT |
 | IO-ADDR | request | 地址 | `outputs/evidence/EventLatch.sv:7` | I/2 | Generated | `addr_i` | 字节偏移 | E-PORT |
 | IO-WDATA | request | 写数据 | `outputs/evidence/EventLatch.sv:8` | I/8 | Generated | `wdata_i` | 单字节 | E-PORT |
+| IO-GRANT | permit | 许可 | `outputs/evidence/EventLatch.sv:5` | I/1 | Generated | `grant_i` | 仲裁方 | E-PORT |
 | IO-ARM | event | 捕获使能 | `outputs/evidence/EventLatch.sv:9` | I/1 | Generated | `arm_i` | 事件源 | E-PORT |
 | IO-EVENT | event | 事件 | `outputs/evidence/EventLatch.sv:10` | I/1 | Generated | `event_i` | 事件源 | E-PORT |
 | IO-READY | response | 就绪 | `outputs/evidence/EventLatch.sv:11` | O/1 | Generated | `ready_o` | 主机采样 | E-PORT |
 | IO-RDATA | response | 读数据 | `outputs/evidence/EventLatch.sv:12` | O/8 | Generated | `rdata_o` | 主机采样 | E-PORT |
 | IO-IRQ | interrupt | 中断 | `outputs/evidence/EventLatch.sv:13` | O/1 | Generated | `irq_o` | 消费者观察 | E-PORT |
+
+| 逻辑接口 | 精确 RTL I/O | 信号属性 | 属性值 | 来源 | 核对依据或开放项 |
+| --- | --- | --- | --- | --- | --- |
+| response | `ready_o` | `registered` | `no` | RTL | E-BUS：许可和复位通过组合表达式直接控制就绪。 |
+| interrupt | `irq_o` | `registered` | `yes` | RTL | E-FLAG：时序块直接更新中断输出。 |
+| interrupt | `irq_o` | `synchronous_to` | `clk_i 上升沿` | RTL | E-FLAG：置位和清零均在该上升沿采样。 |
 
 | 接口组 | 采样域 / 边沿 | 复位极性及断言 / 释放 | DUT 保证 | 集成方义务 | 证据 |
 | --- | --- | --- | --- | --- | --- |
@@ -288,7 +294,7 @@ CK-ACCESS 比较沿前组合响应；CK-PRIORITY 和 CK-WRITE 比较沿后中断
 
 | 项目 | 内容 |
 | --- | --- |
-| 使用模板版本 | v7.0.0 |
+| 使用模板版本 | v8.0.0 |
 | DUT / 顶层模块 | EventLatch |
 | Elaborated RTL 顶层 | EventLatch |
 | 文档状态 | Draft |

@@ -9,6 +9,7 @@ from ucagent.util.file_policy import is_file_writeable
 from .tools import RTL2SpecCommandArgs
 from .validation import validate
 from .evidence import local_path, output_root, read_json
+from .interface_definitions import definition_path
 
 
 class RTL2SpecArtifactsChecker(Checker):
@@ -57,6 +58,10 @@ class RTL2SpecArtifactsChecker(Checker):
                             raise ValueError("manifest related_sources contains a record without path")
                         relative = local_path(root, record["path"]).relative_to(root).as_posix()
                         files.append(relative)
+            if self.phase in {'evidence', 'draft', 'review'}:
+                relative = definition_path(self.module)
+                if (root / relative).resolve() == root / relative:
+                    files.append(relative)
         except (OSError, ValueError):
             # Reference discovery is best effort. The live validator diagnoses
             # damaged inputs on each Check, so repairs never leave a stale gate.

@@ -223,6 +223,8 @@ def validate_evidence(
     root: Path, module: str, config: str, output_dir: str = "outputs"
 ) -> tuple[dict, list[dict]]:
     """Recompute source identity, RTL hash, and ports instead of trusting authored text."""
+    from .interface_definitions import verified_definition
+
     folder = local_path(root, output_root(root, output_dir) / "evidence")
     manifest = read_json(local_path(root, folder / "manifest.json"))
     receipt(root, manifest)
@@ -293,4 +295,7 @@ def validate_evidence(
         raise ValueError(
             f"{folder}/manifest.json: RTL generation did not produce usable module evidence"
         )
+    definition = verified_definition(root, module, manifest)
+    if definition:
+        definition.check_ports(ports)
     return manifest, ports

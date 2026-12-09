@@ -1,0 +1,147 @@
+"""Exercise offline delivery, disclosure boundaries and the final workflow gate."""
+
+import hashlib
+import json
+import re
+import subprocess
+from pathlib import Path
+from urllib.parse import unquote
+from zipfile import ZipFile
+
+import pytest
+
+from conftest import RTL, complete_review, draft
+from rtl2spec.documents import artifact_paths, update_metadata
+from rtl2spec.generic_evidence import generate_generic
+from rtl2spec.review import finalize
+from rtl2spec.tools import RTL2SpecCommand
+from rtl2spec.validation import validate
+
+
+def check_offline_bundle(workspace, output, destination):
+    """Verify all checksums, links and accepted bytes using only the extracted delivery."""
+    with ZipFile(workspace / output / 'Sbuffer_ExpertReview.zip') as bundle:
+        assert bundle.testzip() is None
+        members = set(bundle.namelist())
+        assert len(members) == len(bundle.namelist())
+        bundle.extractall(destination)
+    checked = set()
+    for line in (destination / 'SHA256SUMS').read_text().splitlines():
+        expected, relative = line.split('  ', 1)
+        assert hashlib.sha256((destination / relative).read_bytes()).hexdigest() == expected
+        checked.add(relative)
+    assert members == checked | {'SHA256SUMS'}
+    accepted = destination / output / 'validation.json'
+    assert accepted.read_bytes() == (workspace / output / 'validation.json').read_bytes()
+    for relative, expected in json.loads(accepted.read_bytes())['artifact_sha256'].items():
+        assert hashlib.sha256((accepted.parent / relative).read_bytes()).hexdigest() == expected
+    guide = (destination / 'README.md').read_text()
+    assert 'P-FORWARD' in guide and 'Unrun' in guide
+    for link in re.findall(r'\]\(([^)]+)\)', guide):
+        assert (destination / unquote(link)).is_file(), link
+    return members
+
+
+def test_generic_offline_bundle_with_nested_output(tmp_path):
+    """Keep the actual source-map inputs, but no orphan input, private config or raw logs."""
+    source = tmp_path / 'inputs/Sbuffer'
+    source.mkdir(parents=True)
+    (source / 'top.sv').write_text(RTL + '`include "width.svh"\n')
+    (source / 'width.svh').write_text('`define WIDTH 8\n')
+    (source / 'unused.sv').write_text('module Unused; endmodule\n')
+    (source / 'rtl2spec.json').write_text(json.dumps({'files': ['top.sv'], 'include_dirs': [], 'defines': {}, 'parameters': {}}))
+    (source / '.env').write_text('private sentinel')
+    output = 'reports/review run'
+    generate_generic(tmp_path, 'Sbuffer', 'Generic', output)
+    draft(tmp_path, output)
+    update_metadata(tmp_path, 'Sbuffer', 'Generic', generic=True, output_dir=output)
+    complete_review(tmp_path, 'Sbuffer', 'Generic', generic=True, output_dir=output)
+    reviewed = tmp_path / output / 'semantic_review.json'
+    review = json.loads(reviewed.read_bytes())
+    review['behaviors'][0].update(fact_status='no_deterministic_fact', facts=[],
+                                  fact_reason='The cited raw source contains an include; see OPEN-FORMAL-01.')
+    reviewed.write_text(json.dumps(review))
+    result = finalize(tmp_path, 'Sbuffer', 'Generic', generic=True, output_dir=output)
+    assert result['ok'], result
+    assert result['expert_review_zip'] == f'{output}/Sbuffer_ExpertReview.zip'
+    assert validate(tmp_path, 'Sbuffer', 'Generic', 'final', generic=True, output_dir=output)['ok']
+    members = check_offline_bundle(tmp_path, output, tmp_path / 'unpacked')
+    assert {name for name in members if name.startswith('inputs/')} == {'inputs/Sbuffer/top.sv', 'inputs/Sbuffer/width.svh'}
+    assert not any('logs/' in name or '.ucagent' in name or name.endswith('.zip') for name in members)
+
+
+def test_xiangshan_registered_and_cited_sources(command, workspace):
+    """Include both registered modules and separately cited Scala such as the DUT itself."""
+    project = Path('third_party/XiangShan')
+    (workspace / project / 'LICENSE').write_text('Upstream license fixture\n')
+    subprocess.run(['git', '-C', workspace / project, 'add', 'LICENSE'], check=True)
+    subprocess.run(['git', '-C', workspace / project, '-c', 'user.name=Fixture', '-c',
+                    'user.email=fixture@example.invalid', 'commit', '-qm', 'Add fixture license'], check=True)
+    assert command._run('evidence', 'Sbuffer')['ok']
+    assert command._run('related_sources', 'Sbuffer', related_modules=['DefaultConfig'])['ok']
+    draft(workspace)
+    design, _ = artifact_paths(workspace, 'Sbuffer')
+    dut_source = (project / 'src/main/scala/Sbuffer.scala').as_posix()
+    design.write_text(design.read_text() + f'\nDUT: `{dut_source}:1`.\n')
+    update_metadata(workspace, 'Sbuffer', 'DefaultConfig')
+    complete_review(workspace)
+    result = command._run('finalize', 'Sbuffer')
+    assert result['ok'], result
+    members = check_offline_bundle(workspace, 'outputs', workspace / 'unpacked')
+    assert {name for name in members if name.startswith('third_party/')} == {
+        dut_source, (project / 'src/main/scala/top/Configs.scala').as_posix(), (project / 'LICENSE').as_posix()}
+
+
+@pytest.mark.parametrize('defect', ['missing', 'edited', 'old_zip_and_binding', 'forged_binding'])
+def test_final_gate_requires_current_expert_zip(artifacts, defect):
+    """A valid document receipt alone cannot authorize a missing or substituted archive."""
+    archive = artifacts / 'outputs/Sbuffer_ExpertReview.zip'
+    binding = artifacts / 'outputs/expert_review.json'
+    if defect == 'missing':
+        archive.unlink()
+    elif defect == 'old_zip_and_binding':
+        saved_zip, saved_binding = archive.read_bytes(), binding.read_bytes()
+        assert finalize(artifacts, 'Sbuffer', 'DefaultConfig')['ok']
+        archive.write_bytes(saved_zip)
+        binding.write_bytes(saved_binding)
+    else:
+        archive.write_bytes(b'Not the accepted ZIP')
+        if defect == 'forged_binding':
+            value = json.loads(binding.read_bytes())
+            value['archive_sha256'] = hashlib.sha256(archive.read_bytes()).hexdigest()
+            binding.write_text(json.dumps(value))
+    result = validate(artifacts, 'Sbuffer', 'DefaultConfig', 'final')
+    assert not result['ok'] and result['artifact'].endswith('_ExpertReview.zip')
+    assert "action='finalize'" in result['next_action']
+
+
+@pytest.mark.parametrize('defect', ['extra_evidence', 'linked_member', 'linked_zip'])
+def test_packaging_failure_does_not_disclose_or_replace(artifacts, defect):
+    """Neither a plausible receipt nor a workspace-local symlink grants permission to export extras."""
+    folder = artifacts / 'outputs'
+    private = artifacts / 'private.txt'
+    private.write_text('private sentinel')
+    archive = folder / 'Sbuffer_ExpertReview.zip'
+    previous = archive.read_bytes()
+    previous_acceptance = (folder / 'validation.json').read_bytes()
+    if defect == 'extra_evidence':
+        (folder / 'evidence/private.txt').write_bytes(private.read_bytes())
+    elif defect == 'linked_member':
+        (folder / 'evidence/ports.md').unlink()
+        (folder / 'evidence/ports.md').symlink_to(private)
+    else:
+        archive.unlink()
+        archive.symlink_to(private)
+    with pytest.raises(ValueError, match='review (path|evidence|requires)'):
+        finalize(artifacts, 'Sbuffer', 'DefaultConfig')
+    assert private.read_text() == 'private sentinel'
+    assert (folder / 'validation.json').read_bytes() == previous_acceptance
+    if defect != 'linked_zip':
+        assert archive.read_bytes() == previous
+
+
+@pytest.mark.parametrize('protected', ['outputs/*_ExpertReview.zip', 'outputs/expert_review.json'])
+def test_bundle_obeys_write_policy(tmp_path, protected):
+    tool = RTL2SpecCommand(workspace=str(tmp_path), write_dirs=['outputs'], un_write_dirs=[protected])
+    assert tool._run('generic_finalize', 'Sbuffer')['error_code'] == 'WRITE_POLICY_DENIED'
+    assert not (tmp_path / 'outputs').exists()

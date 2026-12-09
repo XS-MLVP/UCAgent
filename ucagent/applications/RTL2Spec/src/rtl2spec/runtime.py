@@ -29,6 +29,7 @@ from .generic_evidence import (
     record_generic_related_sources,
 )
 from .documents import require_clean_output
+from .interface_definitions import load_definition
 
 SCRIPTS = Path(__file__).resolve().parent / "scripts"
 
@@ -54,6 +55,7 @@ def generate(
 ) -> None:
     """Generate fresh evidence, retaining the actual RTL independently of caches."""
     require_clean_output(root, output_dir)
+    definition, binding = load_definition(root, module)
     folder = local_path(root, output_root(root, output_dir) / "evidence")
     before = source_state(root)
     result_path = local_path(root, f".cache/generation-{module}.json")
@@ -86,12 +88,15 @@ def generate(
     ports = parse_ports(data.decode("utf-8"), module)
     if not ports:
         raise ValueError(f"{rtl}: generation produced no ports")
+    if definition:
+        definition.check_ports(ports)
     # Recheck after the compiler returns so newly arrived output is preserved.
     require_clean_output(root, output_dir)
     manifest = receipt(
         root,
         {
             "schema_version": 2,
+            **binding,
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "module": module,
             "config": config,
@@ -225,7 +230,10 @@ def main() -> int:
             return 0 if result["ok"] else 1
         elif args.action == "generic_preflight":
             require_clean_output(root, args.output)
-            generic_input_preflight(root, args.module)
+            definition, _ = load_definition(root, args.module)
+            facts = generic_input_preflight(root, args.module)
+            if definition:
+                definition.check_ports(facts['ports'])
             print(f"Generic RTL input is ready for {args.module}")
         elif args.action == "generic_evidence":
             require_clean_output(root, args.output)
@@ -253,6 +261,7 @@ def main() -> int:
             return 0 if result["ok"] else 1
         elif args.action == "preflight":
             require_clean_output(root, args.output)
+            load_definition(root, args.module)
             source_state(root)
             subprocess.run(
                 [

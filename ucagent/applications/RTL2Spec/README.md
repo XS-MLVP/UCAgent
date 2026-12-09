@@ -37,6 +37,7 @@ bash ucagent/applications/RTL2Spec/scripts/install.sh --python python --fmagent-
 | 任务目录 | 存放 `rtl2spec.yaml`，执行模板导出和启动命令 |
 | YAML 的 `rtl2spec.workspace` | 存放输入与生成结果；相对路径以 YAML 所在目录为基准 |
 | YAML 的 `rtl2spec.output` | 工作区内的输出目录，必须为空或尚不存在 |
+| 工作区的 `inputs/<DUT>.interfaces.json` | 可选。按组声明接口类型、用途和行为规则，按端口补充有效电平、时钟或寄存等集成信息。见[接口定义填写指南](src/rtl2spec/guide_doc/interface_definition.md)。 |
 
 任务目录可以自行更换，后续 `cd` 路径保持一致。`rtl2spec --init` 在当前目录导出任务配置，不覆盖已有文件，也不检查 FM-Agent 环境或保存 root/python。下面的 YAML 示例展示任务字段。`guide_doc/`、`.ucagent/` 和输出由运行时生成，无需手工创建。
 
@@ -117,12 +118,15 @@ fmagent:
 ├── rtl2spec.yaml
 └── generic-spec-workspace/
     └── inputs/
+        ├── GenericBlock.interfaces.json  （可选，按需创建）
         └── GenericBlock/
             ├── GenericBlock.sv
             └── rtl2spec.json
 ```
 
-`GenericBlock.sv` 是带同步复位和使能的寄存器示例。输入目录中的 `rtl2spec.json` 将 `WIDTH` 设为 32；它配置 HDL 文件顺序、include、宏和参数，与任务目录中的启动 YAML 用途不同。简单输入可以省略 JSON，支持范围见[通用输入指南](src/rtl2spec/guide_doc/generic_generation_guide.md)。
+`GenericBlock.sv` 是带同步复位和使能的寄存器示例。输入目录中的 `rtl2spec.json` 将 `WIDTH` 设为 32；它配置 HDL 文件顺序、include、宏和参数，与任务目录中的启动 YAML 用途不同。简单输入可以省略 `rtl2spec.json`，支持范围见[通用输入指南](src/rtl2spec/guide_doc/generic_generation_guide.md)。
+
+只有 RTL 时可直接启动。若希望生成的文档逐条核对你提供的接口约定，启动前把示例 JSON 保存为 `generic-spec-workspace/inputs/GenericBlock.interfaces.json`，无需修改 YAML。见[可直接使用的 GenericBlock 示例](src/rtl2spec/guide_doc/interface_definition.md#genericblock-示例)。
 
 ### 替换成自己的模块
 
@@ -196,6 +200,8 @@ fmagent:
 ~/rtl2spec-runs/xiangshan/
 ├── rtl2spec.yaml
 └── xiangshan-spec-workspace/
+    ├── inputs/
+    │   └── Sbuffer.interfaces.json  （可选，按需创建）
     └── third_party/
         └── XiangShan/
             ├── .git/
