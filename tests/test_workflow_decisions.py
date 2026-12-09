@@ -4,7 +4,7 @@ import time
 import pytest
 from langchain_core.messages import AIMessage
 
-from multi_agent_fakes import install_planner
+from multi_agent_fakes import install_planner, require_external_file
 from test_multi_agent import make_agent, tool, submit_ready
 from test_workflow_contracts import catalog
 from ucagent.core.tools.delegation import supervisor_tools
@@ -16,6 +16,7 @@ from ucagent.core.workflow.contracts import NextWorkflow
 def setup_agent(tmp_path, monkeypatch, action="next"):
     """Attach a chain to real stage/worker tools and a deterministic Super provider."""
     value = make_agent(tmp_path)
+    conditions = require_external_file(value)
     chain = WorkflowChain(catalog(tmp_path), "fixture:a", tmp_path, goal="Produce the final result")
     value.workflow_handoff_settings = chain.settings
     value.multi_agent.handoff = HandoffDecision(chain, chain.current)
@@ -33,7 +34,10 @@ def setup_agent(tmp_path, monkeypatch, action="next"):
                 name = "RequestNextWorkflow"
                 args.update(workflow_ref="fixture:b", inputs={"inputs/a.json": "out/result.md"})
             if action == "pause":
-                name, args = "PauseWorkflow", {"reason": "Need a decision", "planning_token": context["planning_token"]}
+                name, args = "PauseWorkflow", {"conditions": conditions, "reason": "Need authoritative input", "planning_token": context["planning_token"],
+                    "coordination": "The user must select the next deliverable.",
+                    "input_request": {"question": "Which deliverable?", "missing": "Next deliverable", "impact": "Workflow selection",
+                                      "checked_sources": ["user_instruction"]}}
         else:
             name, args = "SubAgentTool", {"plan_id": f"plan-{turn}", "planning_token": context["planning_token"],
                 "tasks": [{"id": "write", "instruction": "Write evidence"}]}

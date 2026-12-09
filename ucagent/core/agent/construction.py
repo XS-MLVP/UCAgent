@@ -327,6 +327,19 @@ def assemble_tools(agent, options):
     agent.tool_list_task = agent.stage_manager.new_tools()
     agent.tool_list_ext = import_and_instance_tools(agent.cfg.get_value('ex_tools', []), ucagent.core.tools) + import_and_instance_tools(options.ex_tools, ucagent.core.tools) + agent.tool_skill
     non_plugin_tools = agent.tool_list_base + agent.tool_list_file + agent.tool_list_task + agent.tool_list_ext
+    from ucagent.core.tools.fileops import BaseReadWrite
+    from ucagent.util.file_policy import normalize_relative_path, write_entry_has_wildcards
+    agent.managed_artifacts = {}
+    for tool in [*non_plugin_tools, *agent.tool_list_plugin]:
+        for path, action in getattr(tool, "managed_artifacts", {}).items():
+            if normalize_relative_path(path) != path or write_entry_has_wildcards(path) or not action.strip():
+                raise ValueError(f"Invalid managed artifact declaration for {tool.name}: {path}")
+            if path in agent.managed_artifacts and agent.managed_artifacts[path] != action:
+                raise ValueError(f"Conflicting managed artifact actions for {path}")
+            agent.managed_artifacts[path] = action
+    for tool in non_plugin_tools:
+        if isinstance(tool, BaseReadWrite):
+            tool.protected_artifacts = dict(agent.managed_artifacts)
     non_plugin_names = {tool.name for tool in non_plugin_tools}
     conflicting_plugin_names = sorted((tool.name for tool in agent.tool_list_plugin if tool.name in non_plugin_names))
     if conflicting_plugin_names:

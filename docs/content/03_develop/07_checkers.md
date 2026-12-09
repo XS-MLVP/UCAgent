@@ -129,6 +129,14 @@ return False, {
 `do_check` 的 `is_complete` 参数用于区分中间 `Check` 和最终 `Complete`。不要在 `Check`
 中提前声明所有批次完成，也不要把中间进度当作最终验证。
 
+Checker 可在显式诊断中附加 `progress: {"scope": "稳定的任务或批次标识", "remaining": 12}`。
+`scope` 为非空且不超过 200 字符的字符串，`remaining` 为非负整数，必须由当前输入和已验证产物计算。
+同一诊断和范围的剩余量降到历史最低值时才重置连续无进展次数；换范围、回退后再恢复、模型自报完成或普通错误文本不算进展。
+该字段不改变 Check/Complete 验收，也不重置执行预算。
+重复失败按 Checker 身份、`error_code`、`location` 和 `failure_key` 区分；`artifact` 仅定位证据，运行目录变化不会清空计数。需要区分独立问题时提供稳定的 `location` 或 `failure_key`，不要用运行编号作为问题身份。
+
+必要输入或能力缺失时，显式诊断可附加 `prerequisites: [{"kind": "file_exists", "value": "inputs/spec.md"}]`。它声明当前失败确实依赖该条件，不能照抄模型的 `stage_args`；运行时仍会独立探测条件是否缺失、是否有授权工具或其他角色能恢复。可使用已注册的条件类型，列表最多 20 项。`tool_available` 或 `capability_available` 必须对应任务真正必需的工具/能力，不能代表偏好。仅当前实际失败检查的声明有效；通过检查或切换阶段后不能沿用旧声明。不要把普通输出缺失或实现困难包装成外部依赖。
+
 ## 批量 Checker
 
 需要分批处理测试用例、功能点或行映射时，使用 `BatchTask`，不要另写 checkpoint

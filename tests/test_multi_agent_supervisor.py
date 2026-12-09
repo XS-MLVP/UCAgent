@@ -6,7 +6,7 @@ import threading
 import pytest
 from langchain_core.messages import AIMessage
 
-from multi_agent_fakes import install_planner
+from multi_agent_fakes import install_planner, require_external_file
 from test_multi_agent import make_agent, stage, tool, finish, submit_ready
 
 
@@ -281,11 +281,15 @@ def test_supervisor_nonprogress_is_bounded(tmp_path, monkeypatch, kind):
 def test_pause_request_waits_for_user_then_resumes_planning(tmp_path, monkeypatch):
     """Super can ask for a decision without dispatching work or bypassing a stage gate."""
     value = make_agent(tmp_path)
+    conditions = require_external_file(value)
     def decide(context, turn):
         """Pause first, then consume the user's clarification in the next planning context."""
         if turn == 1:
             return AIMessage(content="", tool_calls=[{"name": "PauseWorkflow", "id": "pause", "args": {
-                "reason": "Choose the output format", "planning_token": context["planning_token"]}}])
+                "conditions": conditions, "reason": "Authoritative input missing", "planning_token": context["planning_token"],
+                "coordination": "Only the user can choose the required output format.",
+                "input_request": {"question": "Which format?", "missing": "Format", "impact": "Consumer compatibility",
+                                  "checked_sources": ["user_instruction"]}}}])
         if context["workflow_complete"]:
             return AIMessage(content="Verified output.")
         assert context["operator_guidance"][-1]["message"] == "Use Markdown"
@@ -298,11 +302,12 @@ def test_pause_request_waits_for_user_then_resumes_planning(tmp_path, monkeypatc
         submit_ready(worker, summary="Written")
     value.multi_agent.runner_factory = run
     try:
-        value.one_loop()
+        value.one_loop("Produce a result in a format I will select.")
         assert value.multi_agent.workflow_state == "waiting_human"
         assert not value.multi_agent.records and len(planner.contexts) == 1
         value.multi_agent.start_workflow("Use Markdown")
         assert value.multi_agent.workflow_thread is None and value.multi_agent.issue
+        (tmp_path / "authority.txt").write_text("Required specification")
         value.multi_agent.recover({"issue_id": value.multi_agent.issue["id"], "action": "reply", "message": "Use Markdown"})
         value.multi_agent.workflow_thread.join(4)
         assert value.multi_agent.workflow_state == "completed", json.dumps(value.multi_agent.status(), indent=2, default=str)
@@ -583,5 +588,146 @@ def test_final_child_without_task_submission_cannot_complete_workflow(tmp_path, 
         assert value.multi_agent.issue["category"] == "worker_timeout"
         assert len(planner.contexts) == 1
         assert not next(iter(value.multi_agent.plans.values()))["validation"]["complete"]
+    finally:
+        value._startup_cleanup.close()
+
+
+@pytest.mark.parametrize("has_next_stage", [False, True])
+def test_finished_subtree_report_returns_to_super_before_aggregate_submission(tmp_path, monkeypatch, has_next_stage):
+    """A scoped report is coordinated and submitted before final exit or the next stage."""
+    stages = [stage("group", stage=[stage("last", output_files=["out/last.txt"])])]
+    if has_next_stage:
+        stages.append(stage("next", output_files=["out/next.txt"]))
+    value = make_agent(tmp_path, stages=stages, roles={
+        "worker": {"system": "Produce evidence", "allowed_tools": ["EditTextFile", "ReadTextFile"]},
+        "reviewer": {"system": "Aggregate evidence", "allowed_tools": ["SearchText", "EditTextFile"]}})
+    starts = []
+
+    def decide(context, turn):
+        """Only the pending subtree may be reassigned when its aggregate is missing."""
+        if context["workflow_complete"]:
+            return AIMessage(content="All scopes accepted")
+        if context["pending_submission"]:
+            assert context["previous_result"]["coordination_required"]["disposition"] == "coordinate"
+            for extra in ({"scope": "task", "outputs": ["out/new.txt"]}, {"outputs": ["out/new.txt"]}):
+                arguments = dict(extra)
+                scope = arguments.pop("scope", "auto")
+                with pytest.raises(ValueError, match="aggregate submission|original task artifacts"):
+                    value.multi_agent.submit({"plan_id": f"bad-{turn}", "scope": scope,
+                        "planning_token": context["planning_token"], "tasks": [{"instruction": "New work", **arguments}]})
+            return plan_message(context, f"plan-{turn}", [{"instruction": "Summarize the verified child output", "role": "reviewer"}])
+        task = {"instruction": "Complete the current stage"}
+        if context["stage_name"] == "last":
+            task.update(outputs=["out/last.txt"], resources=["aggregate"])
+        return plan_message(context, f"plan-{turn}", [task])
+
+    planner = install_planner(value, monkeypatch, decide)
+
+    def run(worker):
+        """Pass the child once, request help, and later submit without rerunning it."""
+        starts.append(worker)
+        tips = tool(worker, "CurrentTips")
+        if len(starts) == 1:
+            tool(worker, "EditTextFile", path="out/last.txt", content="Verified child")
+            tool(worker, "SetCurrentStageJournal", journal="Produced child evidence")
+            assert tool(worker, "CompleteSubStage", step_token=tips["step_token"])["scope_done"]
+            tool(worker, "SubmitTaskResult", status="needs_attention", summary="Need aggregate guidance",
+                 issue={"kind": "repairable", "summary": "Unclear summary structure", "next_action": "Delegate evidence review",
+                        "conditions": [{"kind": "tool_available", "value": "SearchText"}]})
+        elif len(starts) == 2:
+            assert tips["scope_done"]
+            assert worker.record.spec.instruction == "Summarize the verified child output"
+            assert worker.record.budget is starts[0].record.budget
+            assert worker.record.spec.outputs == ["out/last.txt"]
+            assert worker.record.spec.resources == ["aggregate"]
+            assert "Produced child evidence" in worker.record.feedback.values()
+            with pytest.raises(PermissionError, match="Subtree finished"):
+                tool(worker, "EditTextFile", path="out/last.txt", content="changed")
+            assert tool(worker, "SubmitTaskResult", summary="Verified child evidence summarized")["submitted"]
+        else:
+            assert has_next_stage and not tips["scope_done"]
+            tool(worker, "EditTextFile", path="out/next.txt", content="Next stage")
+            submit_ready(worker, summary="Next stage finished")
+
+    value.multi_agent.runner_factory = run
+    try:
+        value.one_loop()
+        assert value.multi_agent.workflow_state == "completed", value.multi_agent.status()
+        assert value.multi_agent.issue is None
+        assert len(starts) == 2 + int(has_next_stage)
+        assert len(planner.contexts) == 3 + int(has_next_stage)
+        assert (tmp_path / "out/last.txt").read_text() == "Verified child"
+    finally:
+        value._startup_cleanup.close()
+
+
+def test_final_subtree_question_is_reviewed_and_recoverable(tmp_path, monkeypatch):
+    """Post-scope input reports retain the same Super pause admission and reply controls."""
+    (tmp_path / "source.md").write_text("Delivery destination requires an operator decision.")
+    value = make_agent(tmp_path, stages=[stage("group", stage=[stage("last", output_files=["out/last.txt"])])])
+    conditions = require_external_file(value)
+    planner = install_planner(value, monkeypatch, confirm_external=True)
+    starts = []
+
+    def run(worker):
+        """Keep the verified child and finish its aggregate after the operator reply."""
+        starts.append(worker)
+        tips = tool(worker, "CurrentTips")
+        if tips["scope_done"]:
+            assert worker.record.budget is starts[0].record.budget
+            tool(worker, "SubmitTaskResult", summary="Aggregate delivered as instructed")
+            return
+        tool(worker, "ReadTextFile", path="source.md")
+        tool(worker, "EditTextFile", path="out/last.txt", content="Verified child")
+        tool(worker, "SetCurrentStageJournal", journal="Produced child evidence")
+        assert tool(worker, "CompleteSubStage", step_token=tips["step_token"])["scope_done"]
+        tool(worker, "SubmitTaskResult", status="needs_attention", summary="Delivery destination missing",
+             issue={"kind": "input", "summary": "Delivery destination missing", "next_action": "Provide destination", "conditions": conditions,
+                    "input_request": {"question": "Which delivery destination?", "missing": "Destination",
+                                      "impact": "Cannot state delivery destination", "checked_sources": ["source.md"]}})
+
+    value.multi_agent.runner_factory = run
+    try:
+        value.one_loop()
+        assert value.multi_agent.workflow_state == "waiting_human", value.multi_agent.status()
+        assert value.multi_agent.issue["source"] == "super_report"
+        assert len(planner.contexts) == 2
+        assert planner.contexts[-1]["pending_submission"]
+        (tmp_path / "authority.txt").write_text("Required delivery authorization")
+        value.multi_agent.recover({"issue_id": value.multi_agent.issue["id"], "action": "reply",
+                                   "message": "Keep the report in the workspace."}, start=False)
+        value.one_loop()
+        assert value.multi_agent.workflow_state == "completed", value.multi_agent.status()
+        assert len(starts) == 2
+    finally:
+        value._startup_cleanup.close()
+
+
+def test_final_soft_report_keeps_worker_active_for_aggregate(tmp_path, monkeypatch):
+    """Ambiguous aggregate formatting cannot consume another dispatch or stop completed work."""
+    value = make_agent(tmp_path, stages=[stage("group", stage=[stage("last", output_files=["out/last.txt"])])],
+                       limits={"task_max_attempts": 2})
+    install_planner(value, monkeypatch)
+    starts = []
+
+    def run(worker):
+        """Request coordination twice, with no second execution of the accepted child."""
+        starts.append(worker)
+        tips = tool(worker, "CurrentTips")
+        if not tips["scope_done"]:
+            tool(worker, "EditTextFile", path="out/last.txt", content="Verified child")
+            tool(worker, "SetCurrentStageJournal", journal="Produced child evidence")
+            assert tool(worker, "CompleteSubStage", step_token=tips["step_token"])["scope_done"]
+        result = tool(worker, "SubmitTaskResult", status="needs_attention", summary="Need aggregate guidance",
+             issue={"kind": "repairable", "summary": "Need guidance", "next_action": "Coordinate"})
+        assert not result["submitted"] and result["disposition"] == "continue"
+        assert tool(worker, "SubmitTaskResult", summary="Verified aggregate") ["submitted"]
+
+    value.multi_agent.runner_factory = run
+    try:
+        value.one_loop()
+        assert len(starts) == 1
+        assert value.multi_agent.issue is None
+        assert value.multi_agent.workflow_state == "completed"
     finally:
         value._startup_cleanup.close()

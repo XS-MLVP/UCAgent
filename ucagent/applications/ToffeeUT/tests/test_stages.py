@@ -90,8 +90,11 @@ def test_line_mapping_requires_rechecking_the_changed_input_only(project, contra
     assert not audit_project(project, "Block", phase="line_map")["ok"]
     passed, result = checker.do_check()
     assert not passed and result["diagnostic"]["observed"]["changed_sources"] == [files[1]]
+    progress = result["diagnostic"]["progress"]
+    assert progress["remaining"] == 1 and progress["scope"].startswith("line_map:")
     passed, result = checker.do_check(reviewed_sources=[files[1]])
     assert not passed and "lines remain unmapped: [2]" in str(result)
+    assert result["diagnostic"]["progress"] == progress
     entry["sources"][1]["lines"][0]["end"] = 2
     contract_writer(path, entry)
     assert checker.do_check(reviewed_sources=[files[1]])[0]
@@ -514,3 +517,21 @@ def test_native_line_gap_and_random_seed_require_exact_run_evidence(project, che
     assert not audit_project(project, "Block", phase="random")["ok"]
     combined = audit_project(project, "Block", phase="review", random_required=True)
     assert not combined["ok"] and "Recheck random strategies" in combined["error"]
+
+
+
+def test_fresh_run_manifests_preserve_unresolved_coverage_failure_count():
+    """New run receipts for unchanged uncovered groups still reach the stagnation threshold."""
+    from toffee_ut.audit import functional_coverage_blocker
+    from ucagent.core.stage.vmanager import StageManager
+
+    manager = StageManager.__new__(StageManager)
+    manager.cfg = None
+    for index in range(12):
+        diagnostic = functional_coverage_blocker({
+            "run": f"results/full-{index}",
+            "functional_coverage": {"covered": False, "coverage": 0, "groups": [
+                {"covered": False, "instance": "block.value", "coverage": 0}]}}, "ut_project", "final")
+        result = manager._escalate_repeated_failure(0, diagnostic)
+    assert result["repeat_failure_count"] == 12
+    assert result["artifact"] == "ut_project/results/full-11/manifest.json"

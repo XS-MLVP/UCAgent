@@ -189,3 +189,11 @@ def resolve_workspace_path(workspace: str, path: str, *, allow_workspace: bool =
     except (OSError, RuntimeError) as error:
         raise ValueError("Cannot resolve the workspace path.") from error
     return candidate
+
+
+def managed_artifact_action(path: str, artifacts: dict[str, str], *, tree: bool = False) -> Optional[str]:
+    """Return the owning action for a protected path or a destructive ancestor operation."""
+    for root, action in artifacts.items():
+        if path_is_at_or_below(path, root) or (tree and path_is_at_or_below(root, path)):
+            return f"'{path}' contains tool-managed artifacts. {action} Generic file edits, moves and deletion are not allowed."
+    return None

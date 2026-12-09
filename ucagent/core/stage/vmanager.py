@@ -1351,23 +1351,23 @@ class StageManager(object):
             return True
         return False
 
-    # Same-signature failure streak that triggers an escalation note.  A
-    # repeated identical failure means incremental edits are not converging;
-    # the agent needs to be pushed back to first principles or to reporting
-    # a structural conflict instead of continuing to guess.
+    # Count stagnant diagnostics; verified reduction of remaining work is progress.
     REPEAT_FAILURE_ESCALATION_THRESHOLD = 8
 
     def _escalate_repeated_failure(self, stage_index, failure_summary):
         """Return the failure summary with an escalation note when looping.
 
-        Tracks consecutive failures carrying the same error_code and location
-        on one stage.  From the threshold-th repetition onward the diagnostic
-        gains an explicit stop-and-rethink instruction.
+        Only Checker-authored progress for a stable scope can reset a same-signature
+        streak. The best remaining count survives oscillations and missing measurements.
+        Progress never changes stage acceptance or execution budgets.
         """
 
         if not isinstance(failure_summary, dict):
             return failure_summary
+        # Artifact paths may identify fresh run evidence for the same unresolved problem.
         signature = (
+            failure_summary.get("checker_name"),
+            failure_summary.get("checker_class"),
             failure_summary.get("error_code"),
             failure_summary.get("location"),
             failure_summary.get("failure_key"),
@@ -1377,8 +1377,9 @@ class StageManager(object):
             state = self._repeat_failure_state = {}
         previous = state.get(stage_index)
         if previous is not None and previous[0] == signature:
-            count = previous[1] + 1
+            count, best = previous[1] + 1, previous[2].copy()
         else:
+<<<<<<< HEAD
             count = 1
         state[stage_index] = (signature, count)
         agent = getattr(self, "agent", None)
@@ -1391,6 +1392,18 @@ class StageManager(object):
             result["next_action"] = f"Pause automatic retries. {result['next_action']} Resume after the blocking evidence changes."
             agent.set_break(True)
             return result
+=======
+            count, best = 1, {}
+        progress = failure_summary.get("progress")
+        if (isinstance(progress, dict) and isinstance(progress.get("scope"), str)
+                and progress["scope"].strip() and len(progress["scope"]) <= 200
+                and type(progress.get("remaining")) is int and progress["remaining"] >= 0):
+            scope, remaining = progress["scope"], progress["remaining"]
+            if scope in best and remaining < best[scope]:
+                count = 1
+            best[scope] = min(remaining, best.get(scope, remaining))
+        state[stage_index] = (signature, count, best)
+>>>>>>> 09536f0a (fix(multi-agent): require verified external blockers and preserve recovery state across retries)
         threshold = self.REPEAT_FAILURE_ESCALATION_THRESHOLD
         cfg = getattr(self, "cfg", None)
         get_value = getattr(cfg, "get_value", None)
@@ -1404,13 +1417,10 @@ class StageManager(object):
             return failure_summary
         escalation = (
             f"ESCALATION: this exact failure (same error_code and location) has "
-            f"now repeated {count} times. Stop making small edits to the same "
-            "spot. Re-derive the complete behavior table from README/Spec "
-            "(encodings, widths, thresholds, and timing) and compare it against "
-            "the implementation in one pass; if the authority itself is "
-            "ambiguous or the two contracts cannot both be satisfied, write "
-            "that structural conflict to the stage journal with the exact "
-            "evidence instead of guessing again."
+            f"now repeated {count} times without verified progress. Review the current "
+            "task requirements, attempted repairs and available tools. Change the repair "
+            "strategy or request coordination with the exact conflicting requirements "
+            "and evidence. This diagnostic does not establish a missing external prerequisite."
         )
         result = copy.deepcopy(failure_summary)
         result["repeat_failure_count"] = count

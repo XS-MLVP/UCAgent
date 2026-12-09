@@ -217,6 +217,20 @@ async def main():
                     return
                 if "SubAgentTool" in names:
                     assert not names & {"EditTextFile", "Complete", "SubmitTaskResult"}
+                    if any(flag in options for flag in ("--pause-fixture", "--restart-fixture")) and not Path("operator-ready.txt").is_file():
+                        status = await call("TaskStatus")
+                        reported = next((task for task in reversed(status["tasks"])
+                                         if task["stage_index"] == tips["stage_index"]
+                                         and task["state"] == "needs_attention" and task["issue"]), None)
+                        if reported:
+                            issue = reported["issue"]
+                            paused = await call("PauseWorkflow", planning_token=tips["planning_token"],
+                                task_id=reported["task_id"], kind=issue["kind"], reason=issue["summary"],
+                                next_action=issue["next_action"], conditions=issue["conditions"],
+                                coordination="The workflow requires an external source file; no authorized role can produce it.")
+                            assert paused["paused"], paused
+                            emit("turn.completed", usage={"input_tokens": 10, "output_tokens": 4})
+                            return
                     if tips["stage"] is not None:
                         await call("SubAgentTool", plan_id=f"cli-{tips['stage_index']}-{uuid4().hex[:8]}",
                                    planning_token=tips["planning_token"],
@@ -273,6 +287,8 @@ async def main():
                                        "conditions": [{"kind": "file_exists", "value": "operator-ready.txt"}]})
                             emit("turn.completed", usage={"input_tokens": 10, "output_tokens": 4})
                             return
+                        if "--pause-fixture" in options or ("--restart-fixture" in options and tips.get("stage_index") == 1):
+                            await call("ReadTextFile", path="operator-ready.txt")
                         paths = set(re.findall(r'out/[A-Za-z0-9_.-]+', json.dumps(tips)))
                         assert paths, tips
                         for path in paths:

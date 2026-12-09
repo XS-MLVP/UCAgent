@@ -306,20 +306,27 @@ Sub 队列重启恢复、嵌套 Sub 和 multi 与 Master 联用尚不支持。
 
 Super 可以在规划时调用 `ReportStageIssue`，把疑似阶段定义、Checker 或验收约定的问题连同证据和建议发给 Global。Global 在 `AgentStatus.stage_issues` 查看记录。上报后，Super 可以继续派发，也可以在确需外部决定时另行调用 `PauseWorkflow`。
 
-处理策略按问题类别定义，不匹配具体工具名或错误字符串：
+暂停准入统一检查三件事：依赖是当前任务必需的、运行时已证实缺失、整个已授权系统没有恢复路径。类别用于说明问题，不决定是否暂停；模型自述和 Super 的同意不能替代这些事实。
 
 | 类别 | 统一措施 | 恢复条件 |
 | --- | --- | --- |
-| `repairable` 可修复失败 | 失败及 Checker 反馈返回 Super，在原预算内重新规划 | 新执行通过验收 |
-| `capability` 能力不匹配 | 核对实际授权工具声明的能力；条件已满足时要求继续使用可用能力 | 缺失条件重新检查通过 |
-| `environment` 环境或输入缺失 | 展示未满足条件和具体处理动作 | 可验证条件检查通过；未验证项仍明确标注 |
-| `input` 用户决定 | 保留现场并提出具体问题 | 收到回复 |
+| `repairable` 实现或派发问题 | 优先在当前 Sub 继续；实际失败检查及新尝试可交给 Super 调整策略 | 新执行通过验收 |
+| `capability` 能力不匹配 | 当前角色有工具则继续；其他已授权角色能处理则协调；必要能力在系统内确实不可用才允许暂停 | 缺失条件重新检查通过 |
+| `environment` 环境或输入缺失 | 区分可自行生成/修复的内容与必需外部依赖，仅后者允许暂停 | 缺失条件重新检查通过 |
+| `input` 输入问题 | 可选偏好由模型按契约决定；必要权威数据、凭据或授权缺失且已验证时允许暂停 | 提供输入并重新检查；文字回复不能替代事实 |
 | `review` 人工审核 | 使用原有审核入口和版本校验 | 审核通过，普通回复不能替代审核 |
-| `budget` 执行额度耗尽 | 暂停，展示累计消耗和追加建议 | 操作员明确追加对应额度 |
+| `budget` 执行额度耗尽 | 单独的执行控制，展示累计消耗和追加建议 | 操作员明确追加对应额度 |
 | `operator` 主动暂停 | 收拢执行，保留文件与进度 | 操作员继续 |
+| `execution` 执行熔断 | 工具/后端错误、无进展检查或反复无依据求助达到阈值；适用的 Sub 问题先交 Super 改变策略 | 修复原因后继续 |
 
 Sub 使用 `SubmitTaskResult(status="needs_attention", summary=..., issue=...)` 报告未完成工作。
-`issue` 包含 `kind`、`summary`、`next_action`，以及可选的 `conditions`、`evidence_ids`。实际调用证据由运行时生成；无法验证的判断标为 Agent 报告，不将模型文字当作权限或环境故障的证明。`ready` 仍需阶段 Checker 验收。
+`issue` 包含 `kind`、`summary`、`next_action`，以及可选的 `conditions`、`evidence_ids`、`input_request`。没有充分依据时返回 `submitted=false`，当前 Sub 必须继续。存在其他授权角色可以解决的问题，或当前失败检查和新工具证据支持调整策略时，交给 Super 协调；Sub 的报告不能直接暂停工作流，真实人工审核门禁除外。未知检查、伪造证据、偏好的工具缺失、未生成产物和“做不了”的自述都不是硬阻塞证据。`ready` 仍需阶段 Checker 验收。
+
+子阶段已全部通过时，普通汇总困难应在当前 Sub 内解决并提交。确实获准交回 Super 的问题通过 `pending_submission` 表示待补交任务；单个 `scope=auto` 任务可以补交汇总，保留原任务的输入、输出、资源和累计预算。它不能重跑已验收子阶段或进入下一阶段。汇总正式验收后工作流才完成。
+
+Super 必须对照 `user_instruction`、`task_contract` 和 `delegation_guidance` 修正冲突，不将自己增加的限制冒充用户禁令。`PauseWorkflow` 必须提供 `coordination` 和非空 `conditions`；提供 `task_id` 时使用当前已停止 Sub 的实际验证和权限。没有 Sub 时也可检查阶段明确声明的必需外部来源或可信扩展条件。无依据请求返回 `paused=false`，继续当前规划，连续错误仍受执行熔断约束。
+
+`input_request` 的 `question`、`missing`、`impact`、`checked_sources` 只解释缺失输入，不能授予暂停权限。权威规格、私有数据和授权不能靠推测补齐；一般实现选择和偏好不应变成用户依赖。下面示例仅在 `inputs/requirements.md` 已由当前阶段明确声明为必需来源或由实际 Checker 诊断认定为必要输入，且没有内部生产者时，才允许外部暂停。
 
 ```json
 {
@@ -335,7 +342,17 @@ Sub 使用 `SubmitTaskResult(status="needs_attention", summary=..., issue=...)` 
 }
 ```
 
-内置条件检查包括 `file_exists`、`file_writable`（工作区写策略）、`tool_available`、`capability_available`。条件的 `value` 分别为工作区相对文件路径、工具名或能力名。工具可声明 `capabilities`；Sub 的 `CurrentTips` 返回实际可用的能力与工具。可信扩展可通过 `service.requirement_checks.register(name, check)` 注册只读条件检查，回调接收 `(service, record, value)` 并返回布尔值；未知检查显示“尚未核实”，不执行任意检查命令。
+内置条件为 `file_exists`、`file_writable`（配置的工作区写策略）、`tool_available`、`capability_available`，`value` 为规范的工作区相对文件路径、工具名或能力名。文件缺失本身不证明必要性：任意文件名、通配符匹配或模型自报都不够；阶段已声明的输出属于内部工作。必需外部输入即使位于可写目录也不能伪造。专用工具拥有的产物优先走发布工具和授权角色。
+
+可信扩展可通过 `service.requirement_checks.register(name, check)` 注册只读探测。回调接收 `(service, record, value)`，其中 `record` 可以为空；返回映射，包含 `satisfied: true|false|null`、可选 `required_by`（必要性来源）、`external`（是否需要外部提供）、`recovery_tools`（可恢复该条件的真实工具名）和 `next_action`。默认不具有外部阻塞权限。只有 `satisfied=false`、非空 `required_by`、`external=true` 且没有授权恢复工具才允许暂停；未知条件和探测失败属于未验证，不能据此暂停。回调必须自己校验依赖与当前任务的关系，不能照抄模型声明。必要性也可来自实际 Checker 诊断的 `prerequisites`，见 [Checker 诊断](../03_develop/07_checkers.md#诊断结果)。
+
+恢复仅重新检查已认定的硬依赖，内部待生成产物不会混入恢复前置条件。所有条件必须明确检查通过；未知或检查失败不能自动恢复。
+
+逻辑任务的 `recovery_history` 保存实际检查、工具调用身份、角色和修复指令，跨派发、角色变化及重启保留；`CurrentTips` 和 `TaskStatus` 展示近期记录。未解决的问题原样重派相同角色和指令会被拒绝；真实验证/批次进展、阶段变化或新的操作员恢复/指导允许重新评估。文本不同不能保证策略有效，仍须用真实检查验证。重复无依据求助使用现有工具错误阈值形成独立的 `recovery_stalled` 熔断，无关的成功读取不会清空它，验证通过或真实批次进展才会清空。Super 反复原样重派或请求无依据暂停使用独立的 `supervisor_recovery` 计数，只读调用不会清空它，接受有效计划或暂停后清空。熔断、预算和人工审核是独立执行控制，不伪装成环境或输入缺失。
+
+重新派发不重置累计预算。Checker 可提供 `progress: {scope, remaining}`；相同诊断、相同范围的剩余量降到历史最低值时，重新计算无进展次数。增加、波动、改写解释或换范围不算进展，也不降低验收要求。
+
+工具可声明 `managed_artifacts`，普通文件工具和拆分任务发布会保护这些正式产物并提示所属工具。ToffeeUT 的 CASE 正式目录采用此机制：通过 `UTProject` 发布，通过 `ReviewUTCase` 复核，避免先手写或清空原件导致后续发布失败。此保护覆盖框架文件入口，不是操作系统沙箱；任意 shell、Skill 脚本或后端原生文件写入仍须由各自授权与隔离机制约束。已有损坏产物不会自动删除或改写。
 
 Super 的输入语义分开：
 

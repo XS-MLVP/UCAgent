@@ -332,6 +332,10 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
     cfg = yaml.safe_load(config.read_text())
     cfg["common"]["agent"]["backend"]["fixture_multi"]["args"]["argv"].append("--pause-fixture")
     config.write_text(yaml.safe_dump(cfg))
+    workflow = next((plugin / "src").iterdir()) / "workflow.yaml"
+    data = yaml.safe_load(workflow.read_text())
+    data["stage"][0]["reference_files"] = ["operator-ready.txt"]
+    workflow.write_text(yaml.safe_dump(data))
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
                "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--application", "multi-evidence:verify", "--config", str(config),
                "--exit-on-completion", "--no-history"]
@@ -411,6 +415,7 @@ def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(pr
     workflow = package / "workflow.yaml"
     data = yaml.safe_load(workflow.read_text())
     data["stage"].append({"name": "final", "desc": "Produce final evidence", "task": ["Write out/final.txt and submit checked evidence"],
+        "reference_files": ["operator-ready.txt"],
         "output_files": ["out/final.txt"], "checker": [{"name": "final", "clss": "EvidenceChecker",
         "args": {"target": "out/final.txt"}}]})
     workflow.write_text(yaml.safe_dump(data))
@@ -455,6 +460,7 @@ def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(pr
                             break
                     time.sleep(.05)
                 assert state["stage_index"] == 1
+                assert issue["kind"] == "environment", issue
                 if invocation == 0:
                     previous = row
                     previous["issue_id"] = issue["id"]

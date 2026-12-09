@@ -494,8 +494,12 @@ def test_real_multi_messages_keep_protocol_in_model_and_render_readable_bodies(t
                 "tasks": [{"id": "task", "instruction": instruction}]}}])
         turn = len(model.seen)
         if turn == 1:
-            assert messages[-1].content.startswith(instruction + "\n")
-            assert json.loads(messages[-1].content.rsplit("\n", 1)[1])["step_token"]
+            context = json.loads(messages[-1].content)
+            assert context["delegation_guidance"] == instruction
+            assert context["task_contract"]["step_token"]
+            assert context["user_instruction"] == "Please verify the artifact."
+            assert context["operator_guidance"] == []
+            assert context["validation_feedback"] is None
             return AIMessage(content="", tool_calls=[{"name": "CurrentTips", "id": "worker-tips", "args": {}}])
         if turn == 2:
             assert json.loads(messages[-1].content)["step_token"]
