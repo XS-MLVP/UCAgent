@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<!-- Read-only execution details use the same persisted fields as the terminal UI. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Execution details · UCAgent</title>
+<style>
+body { font: 15px system-ui; margin: 2rem; background: #141922; color: #e2e8f0; }
+a { color: #93c5fd; } section { border: 1px solid #475569; padding: 1rem; margin-top: 1rem; }
+table { border-collapse: collapse; width: 100%; } th, td { text-align: left; padding: .5rem; border-bottom: 1px solid #475569; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; } nav { position: sticky; top: 0; background: #141922; padding: .5rem; }
+</style></head><body>
+<nav><a id="back" href="/task/">Back to tasks</a> · <a href="#stages">Stages</a> · <a href="#statistics">Statistics</a> · <a href="#tools">Tools</a> · <a href="#files">Files</a></nav>
+<h1 id="title">Execution details</h1><p id="status" role="status">Loading…</p>
+<section id="stages"><h2>Stages</h2><table><thead><tr><th>Stage</th><th>Status</th><th>Failures</th><th>Time</th></tr></thead><tbody></tbody></table></section>
+<section id="statistics"><h2>Statistics</h2><dl></dl></section>
+<section id="tools"><h2>Tool calls</h2><ul></ul></section>
+<section id="files"><h2>Changed files</h2><ul></ul></section>
+<section><h2>Result</h2><pre id="result"></pre></section>
+<script>
+/** Insert trusted structure with untrusted values only as text. */
+function element(tag, text) { const node = document.createElement(tag); node.textContent = text; return node; }
+async function load() {
+  const params = new URLSearchParams(location.search);
+  const task = params.get('task'), client = params.get('client'), worker = params.get('worker');
+  if (!task || !client) throw new Error('Task and execution identities are required.');
+  document.getElementById('back').href = `/task/#task-${encodeURIComponent(task)}`;
+  const path = `/api/task/${encodeURIComponent(task)}/` + (worker
+    ? `worker/${encodeURIComponent(client)}/${encodeURIComponent(worker)}` : `execution/${encodeURIComponent(client)}`);
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`Unable to read execution: HTTP ${response.status}`);
+  const data = await response.json();
+  const base = data.worker || data.task;
+  const row = {...base, ...(base.display_snapshot || {})};
+  document.getElementById('title').textContent = row.display_name || `${task} · ${worker || client}`;
+  document.getElementById('status').textContent = `${row.task_outcome || row.status || row.process_status} · Read-only`
+    + (row.captured_at ? ` · Saved ${new Date(row.captured_at * 1000).toLocaleString()}` : '')
+    + (row.partial ? ' · Some historical fields are unavailable' : '');
+  const stages = row.mission?.stages || row.stages || [];
+  for (const stage of stages) {
+    const tr = document.createElement('tr');
+    for (const text of [stage.title || stage.name, stage.is_skipped ? 'Skipped' : (stage.is_completed || stage.completed) ? 'Completed' : 'Unfinished', stage.fail_count ?? 'Unavailable', stage.time_cost ?? 'Unavailable']) tr.append(element('td', text));
+    document.querySelector('#stages tbody').append(tr);
+  }
+  for (const [key, value] of Object.entries({Backend: row.backend ?? 'Unavailable', ...(row.statistics || {})})) {
+    document.querySelector('#statistics dl').append(element('dt', key), element('dd', value));
+  }
+  for (const tool of row.tools || []) document.querySelector('#tools ul').append(element('li', `${tool.name} (${tool.call_count})`));
+  for (const file of row.changed_files || []) document.querySelector('#files ul').append(element('li', `${file.path}${file.deleted ? ' (deleted)' : ''}`));
+  if (!row.tools) document.querySelector('#tools ul').append(element('li', 'Historical tool statistics unavailable'));
+  if (!row.changed_files) document.querySelector('#files ul').append(element('li', 'Historical file changes unavailable'));
+  document.getElementById('result').textContent = [row.summary, row.error].filter(Boolean).join('\n');
+}
+load().catch(error => { document.getElementById('status').textContent = error.message; });
+</script></body></html>

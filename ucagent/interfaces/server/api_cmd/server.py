@@ -404,6 +404,18 @@ class ControlApiServer:
             return {"status": "ok", "data": {**state, "operations": self.operations.list(
                 active=True, details=False)}}
 
+        @app.get("/api/runtime/worker/{worker_id}")
+        def runtime_worker(worker_id: str, request: Request):
+            """Return one worker view through its parent's authenticated runtime boundary."""
+            if _request_workspace(request)[2]:
+                raise HTTPException(403, "Open the parent runtime to query workers")
+            from ucagent.runtime.agent_view import runtime_worker_snapshot
+            try:
+                worker = runtime_worker_snapshot(self.host_control, worker_id)
+            except KeyError:
+                raise HTTPException(404, "Worker is no longer current; read its saved history") from None
+            return {"status": "ok", "data": worker}
+
         @app.get("/api/operations", summary="Page through completed operation metadata")
         def operation_history(request: Request, after: int = Query(default=0, ge=0),
                               limit: int = Query(default=50, ge=1, le=100)):

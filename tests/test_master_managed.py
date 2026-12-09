@@ -563,15 +563,15 @@ def test_relaunch_retains_sub_views_and_original_text_log(managed, monkeypatch):
     task = prepare(server, request)
     old_client = task["client_id"]
     task["runtime_snapshot"] = {"task_id": task["task_id"], "client_id": old_client, "children": [
-        {"worker_id": "old-done", "stage_index": 0, "status": "verified", "attempt": 1,
+        {"worker_id": "stage-001-prepare-sub-001", "stage_index": 0, "status": "verified", "attempt": 1,
          "summary": "Verified first stage", "mission": {"stages": [{"index": 0, "name": "prepare"}]}},
-        {"worker_id": "shared-id", "stage_index": 1, "status": "running", "attempt": 2,
+        {"worker_id": "stage-002-implement-sub-001", "stage_index": 1, "status": "running", "attempt": 2,
          "mission": {"stages": [{"index": 1, "name": "implement"}]}}]}
     task.update(process_status="stopped", exit_code=1, task_outcome="failed")
     from ucagent.util.log_files import sub_log_path
     base = Path(server._db_dir) / "logs" / old_client
     task["output_logs"] = {"system": str(base / "system.log"), "messages": str(base / "messages.log")}
-    archive = sub_log_path(task["output_logs"]["messages"], "shared-id", 2)
+    archive = sub_log_path(task["output_logs"]["messages"], "stage-002-implement-sub-001", 2)
     archive.parent.mkdir(parents=True)
     archive.write_text("Original worker message\n")
     original_archive = archive.read_bytes()
@@ -587,13 +587,13 @@ def test_relaunch_retains_sub_views_and_original_text_log(managed, monkeypatch):
     pending = project_task_status(server._task_public(replacement))
     assert pending["children"] == []
     history = server.store.worker_page(task["task_id"], client_id=old_client)
-    assert {row["worker_id"] for row in history["workers"]} == {"old-done", "shared-id"}
+    assert {row["worker_id"] for row in history["workers"]} == {"stage-001-prepare-sub-001", "stage-002-implement-sub-001"}
     live = {"task_id": replacement["task_id"], "client_id": replacement["client_id"], "children": [
-        {"worker_id": "shared-id", "stage_index": 1, "status": "running", "attempt": 1,
+        {"worker_id": "stage-002-implement-sub-001", "stage_index": 1, "status": "running", "attempt": 1,
          "mission": {"stages": [{"index": 1, "name": "implement"}]}}]}
     replacement["runtime_snapshot"] = live
     projected = project_task_status(server._task_public(replacement), live)
-    assert [row["display_name"] for row in projected["children"]] == ["1-implement"]
+    assert [row["display_name"] for row in projected["children"]] == ["2-implement-1"]
     assert [row["client_id"] for row in projected["children"]] == [replacement["client_id"]]
     assert project_task_status(projected)["children"] == projected["children"]
     server._save_db()
@@ -604,13 +604,13 @@ def test_relaunch_retains_sub_views_and_original_text_log(managed, monkeypatch):
             client.auth = ("", "operator-test")
             current = client.get(f"/api/task/{task['task_id']}").json()["task"]
             assert project_task_status(current)["children"] == projected["children"]
-            archived = client.get(f"/api/task/{task['task_id']}/worker/{old_client}/shared-id").json()["worker"]
+            archived = client.get(f"/api/task/{task['task_id']}/worker/{old_client}/stage-002-implement-sub-001").json()["worker"]
             assert archived["status"] == "interrupted"
             assert archived["historical"] and archived["readonly"] and not archived["connected"]
             assert archived["attempt"] == 2
             page = client.get(f"/api/task/{task['task_id']}/logs",
                               params={"client_id": old_client, "channel": "messages",
-                                      "worker_id": "shared-id", "worker_attempt": 2}).json()
+                                      "worker_id": "stage-002-implement-sub-001", "worker_attempt": 2}).json()
             assert page["text"] == "Original worker message\n"
         assert archive.read_bytes() == original_archive
     finally:

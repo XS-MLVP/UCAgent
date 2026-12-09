@@ -257,6 +257,8 @@ def test_final_submission_is_recovered_without_reexecuting_completed_children(tm
         assert len(starts) == interruptions + 1
         assert [worker.record.key for worker in starts] == [
             f"stage-001-last-sub-{number:03d}" for number in range(1, interruptions + 2)]
+        assert [worker.record.display_name for worker in starts] == [
+            f"1-last-{number}" for number in range(1, interruptions + 2)]
     finally:
         agent._startup_cleanup.close()
 
@@ -413,6 +415,7 @@ def test_restart_preserves_worker_budget_and_rechecks_pending_file(tmp_path, mon
         assert service.issue is None
         assert next(iter(service._task_budgets.values())).attempts == used
         assert service.recovery_history[-1]["issue_id"] == original_issue
+        assert service.allocate_worker_id(0) == "stage-001-one-sub-002"
     finally:
         restored._startup_cleanup.close()
 

@@ -205,7 +205,7 @@ def test_remote_events_reuse_snapshot_but_refresh_execution_identity():
 
     def request(method, path, *, params):
         """Serve bounded worker history without querying live execution status."""
-        assert (method, path, params) == ("GET", "/api/task/task/workers", {"after": "", "limit": 50})
+        assert (method, path, params) == ("GET", "/api/task/task/workers", {"after": "", "before": "", "limit": 50})
         history_requests.append(path)
         return {"workers": [], "cursor": "", "has_more": False}
 
@@ -233,8 +233,8 @@ async def test_remote_stage_clock_advances_without_new_snapshot_and_stops_when_d
         panel = app.screen.task_panel
         snapshot = {"connected": True, "mission": {"mission_name": "Clock", "current_index": 1,
             "stages": [
-                {"index": 0, "title": "done", "time_cost": "01s", "time_cost_seconds": 1, "time_running": False},
-                {"index": 1, "title": "running", "time_cost": "01s", "time_cost_seconds": 1, "time_running": True}]}}
+                {"index": 0, "title": "done", "fail_count": 0, "time_cost": "01s", "time_cost_seconds": 1, "time_running": False},
+                {"index": 1, "title": "running", "fail_count": 0, "time_cost": "01s", "time_cost_seconds": 1, "time_running": True}]}}
         panel.update_snapshot(snapshot)
         panel._clock_received -= 2.1
         panel.update_clock()
@@ -358,11 +358,12 @@ async def test_initial_state_messages_and_input_do_not_wait_for_live_status(sub,
 
     def request(method, path, *, params):
         """Serve the worker history page after the blocked live refresh finishes."""
-        assert (method, path, params) == ("GET", "/api/task/task/workers", {"after": "", "limit": 50})
+        assert (method, path, params) == ("GET", "/api/task/task/workers", {"after": "", "before": "", "limit": 50})
         return {"workers": [], "cursor": "", "has_more": False}
 
     parent = SuperAgentView(SimpleNamespace(agent_status=status,
-        client=SimpleNamespace(cmd=cmd, request=request)), "task", snapshot=state if seeded else None)
+        client=SimpleNamespace(cmd=cmd, request=request,
+            worker_status=lambda task, worker, client: status(task))), "task", snapshot=state if seeded else None)
     view = SubAgentView(parent, "target") if sub else parent
     token = AGENT_ACTOR.set({"worker_id": "target", "worker_attempt": 1} if sub else None)
     try:

@@ -52,7 +52,7 @@ test('history opens during the click and links exact execution identities', asyn
   }, () => {calls.push('open'); return {document};});
   await context.openTaskHistory('task', 'workers');
   assert.deepEqual(calls, ['open', 'fetch']);
-  assert.equal(children[1].children[0].href, '/api/task/task/worker/run/sub');
+  assert.equal(children[1].children[0].href, '/task/history/?task=task&client=run&worker=sub');
   assert.equal(children[2].textContent, 'Next page');
 });
 
@@ -64,7 +64,7 @@ test('pages containing only waiting tasks retain navigation to later history', (
       return nodes.get(id);
     }},
     allTasks: [{process_status: 'waiting'}], waitingQueue: [],
-    taskPreviousCursors: [], taskHasMore: true,
+    taskPageNumber: 1, taskHasPrevious: false, taskHasMore: true,
     isWaitingTask: row => row.process_status === 'waiting', updateTaskSummary() {}, esc: String
   });
   vm.runInContext(html.slice(html.indexOf('function resolvePageTasks('), html.indexOf('function setPage(')), context);
@@ -72,4 +72,30 @@ test('pages containing only waiting tasks retain navigation to later history', (
   context.renderTaskRows();
   assert.equal(nodes.get('page-next').disabled, false);
   assert.equal(nodes.get('page-prev').disabled, true);
+});
+
+test('historical detail renders final stage metrics and escapes text through DOM nodes', async () => {
+  const history = fs.readFileSync(path.join(__dirname, '../ucagent/interfaces/server/templates/history.html'), 'utf8');
+  const source = history.slice(history.indexOf('<script>') + 8, history.indexOf("load().catch"));
+  const nodes = new Map();
+  const document = {
+    createElement(tag) { return {tag, children: [], append(...children) {this.children.push(...children);}}; },
+    getElementById(id) { return this.querySelector('#' + id); },
+    querySelector(selector) {
+      if (!nodes.has(selector)) nodes.set(selector, this.createElement('node'));
+      return nodes.get(selector);
+    }
+  };
+  const context = vm.createContext({document, URLSearchParams, encodeURIComponent,
+    location: {search: '?task=task&client=run'},
+    fetch: async () => ({ok: true, json: async () => ({task: {task_outcome: 'succeeded', display_snapshot: {
+      final: true, mission: {stages: [{title: '<b>Prepare</b>', fail_count: 2, time_cost: '02m 08s', is_completed: true}]},
+      statistics: {'LLM': 'fixture'}, tools: [{name: 'Check', call_count: 7}], changed_files: [{path: 'out/result.txt'}]
+    }}})})});
+  vm.runInContext(source, context);
+  await context.load();
+  const cells = nodes.get('#stages tbody').children[0].children;
+  assert.deepEqual(cells.map(cell => cell.textContent), ['<b>Prepare</b>', 'Completed', 2, '02m 08s']);
+  assert.equal(nodes.get('#tools ul').children[0].textContent, 'Check (7)');
+  assert.match(nodes.get('#status').textContent, /succeeded/);
 });

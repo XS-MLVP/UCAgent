@@ -76,6 +76,8 @@ def test_model_splits_dynamic_tasks_then_receives_results_without_polling(tmp_pa
         assert value.get_tool_by_name("SubAgentTool").call_count == 2
         assert value.multi_agent.status()["metrics"]["worker_starts"] == 4
         assert peak == 2
+        assert [row["display_name"] for row in value.multi_agent.status("analysis")["tasks"]] == ["1-analysis-1", "1-analysis-2", "1-analysis-3"]
+        assert value.multi_agent.status("report")["tasks"][0]["display_name"] == "2-report-1"
     finally:
         release.set()
         value._startup_cleanup.close()
@@ -115,6 +117,7 @@ def test_failed_checker_feedback_returns_to_super_for_replanning(tmp_path, monke
         # Admission reserves an ID even when the shared budget prevents execution.
         assert [record["task_id"] for record in records] == [
             "stage-001-one-sub-001", "stage-001-one-sub-002", "stage-001-one-sub-003"]
+        assert [record["display_name"] for record in records] == ["1-one-1", "1-one-2", "1-one-3"]
         assert [record["attempt"] for record in records] == [1, 0, 1]
         assert len(service.records) == 1
         assert next(iter(service.records.values())).budget.attempts == 2

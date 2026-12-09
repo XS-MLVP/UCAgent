@@ -549,21 +549,18 @@ function clampPage(page, totalPages) {
 
 function resolvePageTasks(tasks) {
   const pageInfo = document.getElementById('page-info');
-  pageInfo.dataset.page = String(taskPreviousCursors.length + 1);
-  pageInfo.textContent = `Page ${taskPreviousCursors.length + 1}${taskHasMore ? ' · more available' : ''}`;
-  document.getElementById('page-prev').disabled = !taskPreviousCursors.length;
+  pageInfo.dataset.page = String(taskPageNumber);
+  pageInfo.textContent = `Page ${taskPageNumber}${taskHasMore ? ' · more available' : ''}`;
+  document.getElementById('page-prev').disabled = !taskHasPrevious;
   document.getElementById('page-next').disabled = !taskHasMore;
   return tasks;
 }
 
 function setPage(page) {
-  const current = taskPreviousCursors.length + 1;
-  if (page > current && taskHasMore) {
-    taskPreviousCursors.push(taskCursor);
-    if (taskPreviousCursors.length > 100) taskPreviousCursors.shift();
-    taskCursor = nextTaskCursor;
-  } else if (page < current && taskPreviousCursors.length) {
-    taskCursor = taskPreviousCursors.pop();
+  if (page > taskPageNumber && taskHasMore) {
+    taskCursor = nextTaskCursor; taskBefore = ''; taskPageNumber++;
+  } else if (page < taskPageNumber && taskHasPrevious) {
+    taskBefore = taskFirst; taskCursor = ''; taskPageNumber = Math.max(1, taskPageNumber - 1);
   }
   loadTasks();
 }
@@ -642,7 +639,8 @@ function renderTaskRows() {
 }
 
 let taskCursor = '', nextTaskCursor = '', taskHasMore = false;
-let taskPreviousCursors = [], taskFilterKey = '', taskLoadGeneration = 0;
+let taskBefore = '', taskFirst = '', taskHasPrevious = false, taskPageNumber = 1;
+let taskFilterKey = '', taskLoadGeneration = 0;
 let queueHasMore = false, queueCursor = '', queueNextCursor = '';
 
 async function loadTasks() {
@@ -652,10 +650,10 @@ async function loadTasks() {
   const size = Number(document.getElementById('page-size').value || 20);
   const filterKey = JSON.stringify([status, dut, q, size]);
   if (filterKey !== taskFilterKey) {
-    taskCursor = ''; taskPreviousCursors = []; taskFilterKey = filterKey;
+    taskCursor = ''; taskBefore = ''; taskPageNumber = 1; taskFilterKey = filterKey;
   }
   const generation = ++taskLoadGeneration;
-  const url = `/api/tasks?status=${encodeURIComponent(status)}&dut=${encodeURIComponent(dut)}&q=${encodeURIComponent(q)}&after=${encodeURIComponent(taskCursor)}&limit=${size}`;
+  const url = `/api/tasks?status=${encodeURIComponent(status)}&dut=${encodeURIComponent(dut)}&q=${encodeURIComponent(q)}&after=${encodeURIComponent(taskCursor)}&before=${encodeURIComponent(taskBefore)}&limit=${size}`;
   try {
     const [data, waitingData] = await Promise.all([
       api(url), api(`/api/tasks?status=waiting&limit=100&after=${encodeURIComponent(queueCursor)}`),
@@ -666,6 +664,7 @@ async function loadTasks() {
       return loadTasks();
     }
     nextTaskCursor = data.cursor; taskHasMore = data.has_more;
+    taskFirst = data.first; taskHasPrevious = data.has_previous;
     queueHasMore = waitingData.has_more; queueNextCursor = waitingData.cursor;
     allTasks = data.tasks || [];
     totalTaskCount = data.total_count - data.waiting_count;
@@ -683,11 +682,17 @@ async function loadTasks() {
   }
 }
 
-async function openTaskHistory(taskId, kind, after='') {
+async function openTaskHistory(taskId, kind, after='', before='') {
   const target = window.open('', 'ucagent-task-history');
   if (!target) return;
   const route = kind === 'workers' ? 'workers' : 'history';
-  const data = await api(`/api/task/${encodeURIComponent(taskId)}/${route}?limit=50&after=${encodeURIComponent(after)}`);
+  let data;
+  try {
+    data = await api(`/api/task/${encodeURIComponent(taskId)}/${route}?limit=50&after=${encodeURIComponent(after)}&before=${encodeURIComponent(before)}`);
+  } catch (error) {
+    const message = target.document.createElement('p'); message.textContent = error.message;
+    target.document.body.append(message); return;
+  }
   const rows = data.workers || data.history || [];
   target.document.body.replaceChildren();
   const title = target.document.createElement('h2');
@@ -695,11 +700,16 @@ async function openTaskHistory(taskId, kind, after='') {
   for (const row of rows) {
     const link = target.document.createElement('a');
     link.textContent = `${row.client_id} ${row.worker_id || ''} ${row.status || row.process_status || ''}`;
-    link.href = `/api/task/${encodeURIComponent(taskId)}/` + (row.worker_id
-      ? `worker/${encodeURIComponent(row.client_id)}/${encodeURIComponent(row.worker_id)}`
-      : `execution/${encodeURIComponent(row.client_id)}`);
+    link.href = `/task/history/?task=${encodeURIComponent(taskId)}&client=${encodeURIComponent(row.client_id)}`
+      + (row.worker_id ? `&worker=${encodeURIComponent(row.worker_id)}` : '');
     link.target = '_blank';
     const line = target.document.createElement('p'); line.append(link); target.document.body.append(line);
+  }
+  if (data.has_previous) {
+    const previous = target.document.createElement('button'); previous.textContent = 'Previous page';
+    previous.onclick = () => openTaskHistory(taskId, kind, '', data.first); target.document.body.append(previous);
+    const first = target.document.createElement('button'); first.textContent = 'First page';
+    first.onclick = () => openTaskHistory(taskId, kind); target.document.body.append(first);
   }
   if (data.has_more) {
     const next = target.document.createElement('button'); next.textContent = 'Next page';

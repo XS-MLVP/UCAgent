@@ -62,6 +62,7 @@ class MasterClient:
         self.worker_updates = None
         self.worker_ack = None
         self._worker_cursor = 0
+        self._display_revision = -1
 
     def _headers(self) -> Dict[str, str]:
         return {"X-Access-Key": self.access_key} if self.access_key else {}
@@ -78,6 +79,9 @@ class MasterClient:
     def _build_payload(self) -> dict:
         """Detach the injected status snapshot and apply this connection's identity."""
         body = {**_copy_jsonable(self.payload()), "id": self.agent_id}
+        display = body.get("display_snapshot")
+        if display and display["revision"] == self._display_revision:
+            body.pop("display_snapshot")
         if self.worker_updates is not None:
             body["worker_updates"] = self.worker_updates(self._worker_cursor)
         return body
@@ -97,6 +101,8 @@ class MasterClient:
                 resp = requests.post(register_url, json=payload, timeout=10, headers=headers)
                 if resp.ok:
                     data = resp.json()
+                    if data.get("display_revision") is not None:
+                        self._display_revision = data["display_revision"]
                     self._worker_cursor = data.get("worker_cursor") or self._worker_cursor
                     if self.worker_ack is not None and data.get("worker_cursor") is not None:
                         self.worker_ack(self._worker_cursor)
@@ -164,6 +170,9 @@ class MasterClient:
             return False, f"Failed to send exit heartbeat to master {self.master_url}: {exc}"
         if resp.ok:
             data = resp.json()
+            display = payload.get("display_snapshot")
+            if display and data.get("display_revision") != display["revision"]:
+                return False, "Master did not acknowledge the final display snapshot; local copy retained"
             if data.get("status") == "removed":
                 self._kicked = True
                 self._running = False

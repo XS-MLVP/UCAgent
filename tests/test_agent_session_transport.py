@@ -107,18 +107,35 @@ def test_guidance_uses_existing_planning_boundary(tmp_path):
 
 
 def test_sub_names_use_delegated_leaf_and_sequential_numbers():
-    """Nested stage labels select the exact English leaf, independently of root and IDs."""
+    """Labels use the delegated leaf and persistent stage/Sub numbers across pages."""
     from ucagent.runtime.agent_view import project_task_status
     children = []
-    for index, name in ((3, "parse_specification"), (4, "check_interfaces")):
-        children.append({"worker_id": f"opaque-{index}", "stage_index": index,
+    for index, name, sequence in ((4, "check_interfaces", 1),
+                                  (3, "parse_specification", 2),
+                                  (3, "parse_specification", 1)):
+        children.append({"worker_id": f"stage-{index + 1:03d}-{name.replace('_', '-')}-sub-{sequence:03d}",
+            "stage_index": index,
             "mission": {"stages": [{"index": 2, "name": "parent", "title": "3-parent"},
                                    {"index": index, "name": name, "title": f"3.{index - 2}-{name}"}]}})
     task = {"task_id": "task", "client_id": "client", "process_status": "running", "children": children}
     rows = project_task_status(task)["children"]
-    assert [row["display_name"] for row in rows] == ["1-parse_specification", "2-check_interfaces"]
-    assert [row["worker_id"] for row in rows] == ["opaque-3", "opaque-4"]
-    assert "display_name" not in children[0]
+    assert [row["display_name"] for row in rows] == [
+        "4-parse_specification-1", "4-parse_specification-2", "5-check_interfaces-1"]
+    assert [row["worker_id"] for row in rows] == [
+        children[2]["worker_id"], children[1]["worker_id"], children[0]["worker_id"]]
+    page = project_task_status({**task, "children": [children[1]]})["children"]
+    assert page[0]["display_name"] == "4-parse_specification-2"
+    assert all("display_name" not in child for child in children)
+
+
+def test_sub_names_preserve_unknown_worker_identity():
+    """Workers without a persistent stage/Sub identity must not get invented numbers."""
+    from ucagent.runtime.agent_view import project_task_status
+    task = {"task_id": "task", "client_id": "client", "process_status": "running",
+            "children": [{"worker_id": "opaque-3", "stage_index": 3},
+                         {"worker_id": "opaque-4", "display_name": "Named worker"}]}
+    rows = project_task_status(task)["children"]
+    assert [row["display_name"] for row in rows] == ["opaque-3", "Named worker"]
 
 
 def test_event_api_filters_before_recent_page_selection(view):

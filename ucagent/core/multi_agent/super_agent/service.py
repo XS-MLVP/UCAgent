@@ -69,6 +69,7 @@ class TaskRecord:
     session_id: str | None = None
     model_rounds_available: bool = False
     display_state: dict = field(default_factory=dict)
+    display_name: str = ""
     budget_error: object = None
     execution_issue: dict | None = None
     tool_evidence: list = field(default_factory=list)
@@ -673,7 +674,8 @@ class MultiAgentService(RecoveryControl):
                     self._task_budgets[(budget_key, target)] = TaskBudget(**saved_budget)
                 budget = self._task_budgets[(budget_key, target)]
                 record = TaskRecord(key, task, plan.plan_id, lease, split, role,
-                                    stage_index=revision_key, budget=budget)
+                                    stage_index=revision_key, budget=budget,
+                                    display_name=f"{revision_key + 1}-{current.name}-{self._worker_sequences[revision_key]}")
                 self.records[key] = record
                 self.plans[plan.plan_id]["tasks"].append(key)
                 self.plans[plan.plan_id]["task_refs"][task.id] = key
@@ -742,7 +744,7 @@ class MultiAgentService(RecoveryControl):
                 row = self.past_workers[key]
                 view = {**copy.deepcopy(row.get("display_state", {})),
                         **{field: copy.deepcopy(row.get(field)) for field in
-                           ("client_id", "plan_id", "stage_index", "attempt", "artifacts", "budget", "role")},
+                           ("client_id", "plan_id", "stage_index", "attempt", "artifacts", "budget", "role", "display_name")},
                         "worker_id": row["task_id"], "status": row["state"], "role": "sub",
                         "summary": str(row.get("summary") or "")[:4000],
                         "error": str(row.get("error") or "")[:2000]}
@@ -798,7 +800,7 @@ class MultiAgentService(RecoveryControl):
             plans = {key: {"state": value["state"], "validation": value["validation"],
                             "tasks": list(value["tasks"]), "task_refs": dict(value["task_refs"])} for key, value in self.plans.items()
                      if plan_id is None or key == plan_id}
-            tasks = [{"task_id": r.key, "plan_id": r.plan_id, "task_ref": r.spec.id,
+            tasks = [{"task_id": r.key, "plan_id": r.plan_id, "task_ref": r.spec.id, "display_name": r.display_name,
                       "stage_index": r.stage_index, "state": r.state, "attempt": r.attempt,
                       "instruction": r.spec.instruction,
                       "summary": (r.result or {}).get("summary"), "artifacts": dict(r.artifacts),
@@ -1044,16 +1046,16 @@ class MultiAgentService(RecoveryControl):
         finally:
             if timer is not None:
                 timer.cancel()
-            if worker is not None and not worker.closed:
-                try:
-                    worker.close()
-                except Exception as exc:
-                    state, error, error_type = "failed", f"Worker cleanup failed: {exc}", type(exc).__name__
             if worker is not None:
                 try:
                     record.display_state = worker.display.snapshot(final=True)
                 except Exception as display_error:
                     warning(f"Worker display snapshot failed: {display_error}")
+            if worker is not None and not worker.closed:
+                try:
+                    worker.close()
+                except Exception as exc:
+                    state, error, error_type = "failed", f"Worker cleanup failed: {exc}", type(exc).__name__
             with self._cv:
                 record.state, record.error = state, error
                 if record.budget_error is not None or record.execution_issue is not None:
@@ -1536,7 +1538,8 @@ class MultiAgentService(RecoveryControl):
         })
         self.driver.active_lease = lease
         record = TaskRecord(key, spec, plan_id, lease, target.split, target.role,
-                            stage_index=stage_index, budget=target.budget)
+                            stage_index=stage_index, budget=target.budget,
+                            display_name=f"{stage_index + 1}-{self.agent.stage_manager.stages[stage_index].name}-{self._worker_sequences[stage_index]}")
         record.feedback = {step.name: step.meta_get_journal()[:1500] for step in original.steps
                            if step.meta_get_journal()}
         self.records[key] = record

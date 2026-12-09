@@ -234,3 +234,35 @@ def test_task_summaries_preserve_navigation_without_credentials_or_history():
     assert row['registered_to_master'] and row['registered_agent_id'] == 'run'
     assert row['web_console']['port'] == 8800 and row['child_count'] == 1
     assert 'password' not in row['web_console'] and 'cli_args_structured' not in row and 'children' not in row
+
+
+def test_display_history_cache_and_summary_reads_stay_bounded(tmp_path):
+    """Opening history grows disk records while list reads avoid full presentation hydration."""
+    from test_display_lifecycle import display
+    store = TaskStore(tmp_path)
+    try:
+        for count in (100, 1000, 10000):
+            start = len(store.displays)
+            for number in range(start, count):
+                task = {'task_id': f'task-{number:05d}', 'client_id': 'run'}
+                row = display(task, final=True)
+                row['mission']['stages'][0]['title'] += 'x' * 2048
+                store.save_display(task, row)
+                store.save_worker('parent', 'run', {'worker_id': f'worker-{number:05d}', 'status': 'verified',
+                    'mission': row['mission'], 'statistics': {'LLM': 'fixture'}})
+                if number % 50 == 49:
+                    store.flush()
+            store.flush()
+            store.db.close()
+            store = TaskStore(tmp_path)
+            assert not store.displays.cache and not store.workers.cache
+            page = store.worker_page('parent', summary=True)
+            assert len(page['workers']) == 50
+            assert not store.workers.cache  # SQL projection must not hydrate 50 mission/statistics blobs.
+            assert all('mission' not in row for row in page['workers'])
+            for number in range(count - 100, count):
+                assert store.displays[f'task-{number:05d}/run']['final']
+            assert len(store.displays.cache) <= 64
+            assert sum(store.displays.sizes.values()) <= 2 * 1024 * 1024
+    finally:
+        store.db.close()
