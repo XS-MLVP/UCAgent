@@ -243,7 +243,7 @@ def test_agent_starts_with_complete_workflow(
         dut_name="Sstc",
         output="act4_assets",
         workflow_config_file=str(workflow.config_file),
-        plugin_workflow=f"{loaded.plugin.name}:{workflow.name}",
+        applications=[f"{loaded.plugin.name}:{workflow.name}"],
         plugins=[loaded],
         template_context_factory=workflow.template_context_factory,
         plugin_guide_doc_paths=[str(path) for path in workflow.guide_doc_paths],

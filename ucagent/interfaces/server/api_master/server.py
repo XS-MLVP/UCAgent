@@ -614,7 +614,7 @@ class MasterApiServer(
         add_flag("--internal-super", req.get("role") == "super")
         add_value("--config", req.get("config"))
         add_list("--plugin", req.get("plugin", []))
-        add_value("--workflow", req.get("workflow"))
+        add_list("--application", req.get("applications", []))
         add_value("--workspace-base", req.get("workspace_base"))
         add_value("--template-dir", req.get("template_dir"))
         add_flag("--template-overwrite", req.get("template_overwrite"))
@@ -625,6 +625,10 @@ class MasterApiServer(
         if override:
             override_str = ",".join(f"{k}={v!r}" for k, v in override.items())
             add_value("--override", override_str)
+        if req.get("applications") == []:
+            add_value("--override", "applications=[]")
+        if req.get("plugin") == []:
+            add_value("--override", "plugin.selectors=[]")
 
         add_flag("--stream-output", req.get("stream_output"))
         add_flag("--human", req.get("human"))
@@ -740,6 +744,13 @@ class MasterApiServer(
         env_updates = self._launch_default_env_updates()
         env_updates.update(_resolve_launch_env_references(req.get("env") or {}, {**env, **env_updates}))
         env.update({str(k): str(v) for k, v in env_updates.items()})
+        if req.get("application_sources"):
+            from ucagent.core.plugins import load_plugins, pinned_application_sources
+            from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
+            sources = pinned_application_sources(env)
+            for item in load_plugins(req["application_sources"], check_dependencies=False):
+                sources[item.plugin.name] = str(pathlib.Path(item.source).resolve()) if item.python_import_root is not None else item.selector
+            env[CONFIG_APPLICATION_SOURCES_ENV] = json.dumps(sources)
         if self.access_key:
             env["UCAGENT_WORKSPACE_ARCHIVE_KEY"] = self.access_key
         if self.password:
@@ -1253,8 +1264,26 @@ class MasterApiServer(
             # A configured priority list must never become a task's selected simulator.
             default_args = {key: value for key, value in default_args.items() if key != "simulator"}
             req = _merge_launch_default_args(req, default_args)
-        if "plugin_workflow" in req:
-            raise ValueError("Select the application workflow with the 'workflow' field, as app-ID:workflow-name.")
+        if any(key in req for key in ("workflow_ref", "plugin_workflow")):
+            raise ValueError("Select the task with applications: [application-ID:workflow-name].")
+        if "workflow" in req and not req.get("applications"):
+            raise ValueError("Select the task with applications: [application-ID:workflow-name].")
+        if "applications" in req:
+            from ucagent.core.plugins import configured_plugin_search_paths, load_plugin, resolve_application_selection
+            paths = configured_plugin_search_paths(self.cfg)
+            sources = [load_plugin(value, search_paths=paths, check_dependencies=False)
+                       for value in req.get("application_sources", [])]
+            applications, selected = resolve_application_selection(
+                req["applications"], sources, search_paths=paths, check_dependencies=False)
+            req["application_sources"] = [str(pathlib.Path(item.source).resolve())
+                if item.python_import_root is not None else item.selector for item in applications]
+            if selected:
+                workflow_ref = f"{selected[0].plugin.name}:{selected[1].name}"
+                if req.get("workflow") not in (None, workflow_ref):
+                    raise ValueError("Task workflow identity conflicts with its application selection")
+                req["workflow"] = workflow_ref
+                req["applications"] = [workflow_ref if item.plugin.name == selected[0].plugin.name
+                                       else item.plugin.name for item in applications]
         if req.get("simulator") is not None:
             req["simulator"] = self._effective_simulator(req["simulator"])
         enabled_launch_modes = self._enabled_launch_modes()

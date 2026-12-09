@@ -18,7 +18,7 @@ CONFIG_SECTIONS = frozenset({
     "agent_run", "cmd_api", "common", "guide_doc", "hist_ignore_pattern", "hooks", "init_cmds",
     "lang", "launch", "markdown", "master_api", "mcp_server", "multi", "plugin", "runtime_options",
     "single", "skill", "template", "template_overwrite", "tools", "tui", "un_write_dirs", "vibe_coding",
-    "vmanager", "write_dirs", "mission", "workflow", "output", "stage", "manager_tools", "include",
+    "vmanager", "write_dirs", "mission", "applications", "workflow_config_file", "output", "stage", "manager_tools", "include",
     "stage_groups", "stages", "seed", "_temp_cfg", "ex_tools", "workflow_handoff",
 })
 

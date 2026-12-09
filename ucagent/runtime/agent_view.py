@@ -57,7 +57,7 @@ def runtime_agent_snapshot(host, *, include_outcomes=False):
     label_sub_agents(children)
     return {**state, **stages, "task_id": task_id,
             "client_id": agent.cfg.get_value("agent_run.client_id") if agent.cfg.has_attr("agent_run") else None,
-            "workflow": getattr(agent, "plugin_workflow", ""), "children": children,
+            "workflow": getattr(agent, "workflow_ref", ""), "children": children,
             "recovery": multi.recovery_status() if multi else {},
             "stage_issues": multi.stage_issues() if multi else [],
             "instructions": copy.deepcopy(multi.operator_instructions[-100:]) if multi else [],

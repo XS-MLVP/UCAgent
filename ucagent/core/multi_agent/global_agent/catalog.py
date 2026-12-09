@@ -16,11 +16,11 @@ class GlobalWorkflowCatalog:
         """Discover installed and configured sources; explicit selections resolve conflicts."""
         allowed = cfg.get_value("multi.global.policy.allowed_workflows", [])
         if not isinstance(allowed, list) or any(not isinstance(ref, str) or ref.count(":") != 1 for ref in allowed):
-            raise ValueError("multi.global.policy.allowed_workflows must be a list of plugin:workflow references")
+            raise ValueError("multi.global.policy.allowed_workflows must be a list of application-ID:workflow-name references")
         self.allowed = set(allowed)
         self.entries, self.errors = {}, []
         self.plugins = {item.plugin.name: item for item in plugins}
-        explicit = list(dict.fromkeys([*selectors, *cfg.get_value("multi.global.policy.plugin_selectors", [])]))
+        explicit = list(dict.fromkeys([*selectors, *cfg.get_value("multi.global.policy.application_selectors", [])]))
         roots = list(configured_plugin_search_paths(cfg))
         bundled = Path(__file__).resolve().parents[3] / "applications"
         if bundled.is_dir():
@@ -42,7 +42,7 @@ class GlobalWorkflowCatalog:
                     if name in explicit_names and selector not in explicit:
                         continue
                     conflicts.add(name)
-                    raise ValueError("Multiple plugin sources; select one explicitly with --plugin")
+                    raise ValueError("Multiple application sources; pin one with multi.global.policy.application_selectors")
                 self.plugins[name] = item
                 if selector in explicit:
                     explicit_names.add(name)
@@ -83,7 +83,7 @@ class GlobalWorkflowCatalog:
         matches = [entry for ref, entry in self.entries.items()
                    if ref == selector or (":" not in selector and entry.workflow.name == selector)]
         if len(matches) != 1:
-            raise ValueError(f"Workflow {selector!r} is missing or ambiguous; inspect ListWorkflows and use plugin:workflow")
+            raise ValueError(f"Workflow {selector!r} is missing or ambiguous; inspect ListWorkflows and use application-ID:workflow-name")
         entry = matches[0]
         if entry.unavailable:
             raise ValueError(entry.unavailable)

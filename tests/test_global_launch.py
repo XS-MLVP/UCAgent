@@ -100,7 +100,7 @@ def test_make_entry_contract(target, workflow, interface, tmp_path, monkeypatch)
     launch = shlex.split(result.stdout.strip().splitlines()[-1])
     args = get_args(launch[2:])
     assert args.agent_mode == "multi"
-    assert args.workflow == workflow
+    assert args.applications == ([workflow] if workflow else None)
     assert args.dut == ("Adder" if workflow else None)
     assert interface in launch
     assert "--loop-msg" not in launch

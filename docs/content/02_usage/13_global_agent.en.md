@@ -30,7 +30,7 @@ To restrict a project to ToffeeUT tasks, add the following workflow catalog sett
 multi:
   global:
     policy:
-      plugin_selectors: []
+      application_selectors: []
       allowed_workflows: [toffee-ut:ut]
       target_configs: {}
       max_parallel_supers: 2
@@ -48,8 +48,8 @@ multi:
         resources: [simulator]
 ```
 
-- Startup discovers installed plugins, repository plugins, and plugins in `plugin.search_paths`. `--plugin` / `plugin_selectors` can explicitly select sources and resolve name conflicts. Catalog discovery imports plugin declarations without activating business tools or stages; configure only trusted plugin paths. One plugin's loading failure does not prevent using others.
-- An empty `allowed_workflows` allows all discovered workflows; a nonempty list explicitly restricts them to the listed `plugin:workflow` values. The catalog lists purposes, inputs, outputs, preparation parameters, and reasons for unavailability. The UCAgent wheel bundles UnitTest and ToffeeUT; plugins such as Formal must be installed or available in configured search paths. Restart Global after adding plugins to discover them.
+- Startup discovers installed plugins, repository plugins, and plugins in `plugin.search_paths`. `multi.global.policy.application_selectors` can explicitly select sources and resolve name conflicts. Catalog discovery imports plugin declarations without activating business tools or stages; configure only trusted plugin paths. One plugin's loading failure does not prevent using others.
+- An empty `allowed_workflows` allows all discovered workflows; a nonempty list explicitly restricts them to the listed `application-ID:workflow-name` values. The catalog lists purposes, inputs, outputs, preparation parameters, and reasons for unavailability. The UCAgent wheel bundles UnitTest and ToffeeUT; plugins such as Formal must be installed or available in configured search paths. Restart Global after adding plugins to discover them.
 - A profile uses `super.agent` for execution overrides, `super.delegation` for scheduling and `super.launch` for launch behavior. Omitted fields inherit. See [configuration scopes](11_multi_agent.en.md#configuration-scopes-and-precedence).
 - Operators define `launch_profiles`. Global selects a profile name rather than supplying arbitrary shell commands, argv, or configuration overrides. Catalog queries do not return secret profile values.
 - Child configuration precedence is `target_configs[workflow]`, the profile's `config`, then Global's launch configuration. CLI task overrides, output directory, and explicit Skill switches pass to children. The framework fixes launch mode and process identity.

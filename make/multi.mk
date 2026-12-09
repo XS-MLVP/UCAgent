@@ -14,9 +14,9 @@ MULTI_UI ?= --tui
 MULTI_WORKSPACE_ABS = $(abspath $(MULTI_WORKSPACE))
 MULTI_LAUNCH = $(MULTI_UCAGENT) "$(MULTI_WORKSPACE_ABS)/" $(if $(MULTI_DUT),"$(MULTI_DUT)") \
 	--agent-mode multi --log --config "$(MULTI_CONFIG)" \
-	$(if $(MULTI_PLUGIN),--override 'multi.global.policy.plugin_selectors=["$(MULTI_PLUGIN)"]') \
+	$(if $(MULTI_APPLICATION),--override 'multi.global.policy.application_selectors=["$(MULTI_APPLICATION)"]') \
 	$(if $(MULTI_WORKFLOW),--override 'multi.global.policy.allowed_workflows=["$(MULTI_WORKFLOW)"]') \
-	$(if $(MULTI_TASK_WORKFLOW),--workflow $(MULTI_TASK_WORKFLOW)) \
+	$(if $(MULTI_TASK_WORKFLOW),--application $(MULTI_TASK_WORKFLOW)) \
 	$(if $(MULTI_BACKEND),--backend $(MULTI_BACKEND)) \
 	$(if $(MULTI_MAX_SUBAGENTS),--max-subagents $(MULTI_MAX_SUBAGENTS)) \
 	$(if $(MULTI_MAX_PARALLEL),--override 'multi.global.policy.max_parallel_supers=$(MULTI_MAX_PARALLEL)') \
@@ -39,7 +39,7 @@ multi_interactive: multi ## Launch Global with the interactive console
 multi_check: ## Check the config path and show launch inputs without starting a model
 	@test -f "$(MULTI_CONFIG)" || { echo "Error: config not found: $(MULTI_CONFIG)"; exit 1; }
 	@printf '%s\n' "workspace: $(MULTI_WORKSPACE_ABS)" "config: $(MULTI_CONFIG)" \
-		"plugin: $(MULTI_PLUGIN)" "catalog restriction: $(MULTI_WORKFLOW)" "initial workflow: $(MULTI_TASK_WORKFLOW)"
+		"application source: $(MULTI_APPLICATION)" "catalog restriction: $(MULTI_WORKFLOW)" "initial workflow: $(MULTI_TASK_WORKFLOW)"
 
 multi_help: ## Show unified Multi launch options
 	@printf '%s\n' \
@@ -51,7 +51,7 @@ multi_help: ## Show unified Multi launch options
 		'  MULTI_DUT            optional initial DUT name' \
 		'  MULTI_TASK_WORKFLOW  initial workflow selector, e.g. toffee-ut:ut' \
 		'  MULTI_PROMPT         initial request or supplemental task instructions' \
-		'  MULTI_PLUGIN         optional plugin path or selector' \
+		'  MULTI_APPLICATION    optional application source path or ID' \
 		'  MULTI_WORKFLOW       restrict the catalog to one workflow' \
 		'  MULTI_MAX_SUBAGENTS / MULTI_MAX_PARALLEL / MULTI_MAX_RUNS  execution limits' \
 		'  MULTI_UI             --tui (default), --human, or empty for headless' \

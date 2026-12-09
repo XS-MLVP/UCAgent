@@ -774,20 +774,24 @@ def validate_runtime_config(data: Any, snapshot_hooks: Optional[List[Any]] = Non
         expected_launch_keys = {
             "config_file",
             "plugin_selectors",
-            "plugin_workflow",
+            "applications",
+            "workflow_ref",
             "workflow_config_file",
         }
         if set(launch_context) != expected_launch_keys:
             raise ValueError(
                 "Resolved runtime launch_context must contain exactly config_file, "
-                "plugin_selectors, plugin_workflow, and workflow_config_file."
+                "applications, plugin_selectors, workflow_ref, and workflow_config_file."
             )
-        for key in ("config_file", "plugin_workflow", "workflow_config_file"):
+        for key in ("config_file", "workflow_ref", "workflow_config_file"):
             value = launch_context[key]
             if value is not None and (not isinstance(value, str) or not value.strip()):
                 raise ValueError(
                     f"Resolved runtime launch_context.{key} must be null or a non-empty string."
                 )
+        applications = launch_context["applications"]
+        if not isinstance(applications, list) or any(not isinstance(value, str) or not value.strip() for value in applications):
+            raise ValueError("Resolved runtime launch_context.applications must be a list of application selectors.")
         selectors = launch_context["plugin_selectors"]
         if not isinstance(selectors, list) or any(
             not isinstance(value, str) or not value.strip() for value in selectors
@@ -901,7 +905,7 @@ def _resolve_include_file(include_file, parent_config_file):
 
 
 # Mission prompt keys that a task workflow loaded through the framework
-# `workflow` pointer extends instead of replacing: the workflow's system prompt
+# selected workflow baseline extends instead of replacing: the workflow's system prompt
 # is appended to the framework's and the tips lists are concatenated.
 WORKFLOW_APPEND_KEYS = (
     "mission.prompt.system",
@@ -1013,7 +1017,7 @@ def _merge_config_file(cfg, config_file, loaded_configs, renderer=None, loading_
 
 
 def resolve_workflow_pointer_path(workflow_selector, lang):
-    """Resolve the 'workflow' pointer selector to an absolute config path.
+    """Resolve a workflow file selector to an absolute config path.
 
     Relative selectors resolve against core/locales first, then the
     repository root, so the pointer can name workflow configs owned by
@@ -1074,14 +1078,12 @@ def get_config(
 
     Load order: setting.yaml layers -> core/locales/<lang>.yaml (framework prompts) ->
     the task workflow baseline (an explicitly selected plugin workflow, or the
-    default workflow the launcher resolved from the 'workflow' selector),
+    default workflow the launcher resolved from application selectors),
     whose mission system/tips prompts append to the framework layer ->
     workspace config -> explicit config file -> overrides.
 
-    The 'workflow' key is launcher-side selection data, not something
-    get_config interprets: resolve it with resolve_default_task_workflow (or,
-    in the cli, the same fully merged read) and pass the resulting file as
-    workflow_config_file. Callers passing None get a framework-only config.
+    Application selection belongs to the core task resolver. Pass the selected
+    workflow_config_file to load its baseline; None loads framework layers only.
     """
     # ignore repeated loaded configs
     loaded_configs = []
@@ -1127,11 +1129,8 @@ def get_config(
 
     # 4. load the task workflow baseline: an explicitly selected plugin
     # workflow, or the default workflow the launcher resolved from the
-    # 'workflow' selector and passed here as a plain file path. Its mission
-    # prompts extend the framework values directly. The 'workflow' key
-    # itself is launcher-side selection data — get_config never interprets
-    # it, so callers passing workflow_config_file=None get a framework-only
-    # config.
+    # application selection and passed here as a plain file path. Its mission
+    # prompts extend framework values. None means framework-only configuration.
     if workflow_config_file is not None:
         workflow_config_path = os.path.abspath(os.fspath(workflow_config_file))
         if not os.path.isfile(workflow_config_path):
@@ -1190,26 +1189,6 @@ def get_config(
     return cfg.freeze()
 
 
-def resolve_default_task_workflow(config_file=None, cfg_override=None,
-                                  workspace=None, lang=None):
-    """Decide which file the default task workflow is: read the fully merged
-    config's 'workflow' selector and resolve it to a path.
-
-    Any later layer (workspace config, --config, CLI overrides) may redefine
-    or null the selector — None means framework-only. Selection only: pass
-    the result to get_config as workflow_config_file. The launcher (cli)
-    makes the same decision and additionally activates the plugin owning the
-    resolved file.
-    """
-    cfg = get_config(config_file, discovery_overrides(cfg_override), workspace, discovery=True)
-    if lang is None:
-        lang = cfg.get_value("lang", "zh")
-    selector = cfg.get_value("workflow", None)
-    if not isinstance(selector, str) or not selector.strip():
-        return None
-    return resolve_workflow_pointer_path(selector.strip(), lang)
-
-
 def discovery_overrides(
     overrides: object,
 ) -> list[dict]:
@@ -1223,6 +1202,6 @@ def discovery_overrides(
 
 def _is_discovery_key(key):
     """Identify settings consumed while selecting a task or a launch mode."""
-    return key in {"lang", "workflow", "plugin.search_paths", "runtime_options", "agent_run", "multi"} or key.startswith(
-        ("plugin.search_paths[", "runtime_options.", "agent_run.", "multi.global.")
+    return key in {"lang", "workflow", "workflow_config_file", "applications", "plugin", "plugin.selectors", "plugin.search_paths", "runtime_options", "agent_run", "multi"} or key.startswith(
+        ("applications[", "plugin.selectors[", "plugin.search_paths[", "runtime_options.", "agent_run.", "multi.global.")
     )

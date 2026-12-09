@@ -7,10 +7,10 @@ description: 帮助用户编写、校验和启动 UCAgent 工作流，或定位�
 
 ## 创建最小任务
 
-为文档生成任务创建 `task.yaml`。`workflow: null` 从框架配置开始，由这里的阶段定义任务。要扩展现有应用时，先选定应用和工作流，再用 `--config` 提供覆盖项。
+为文档生成任务创建 `task.yaml`。`applications: []` 从框架配置开始，由这里的阶段定义任务。要扩展现有应用时，先选定应用和工作流，再用 `--config` 提供覆盖项。
 
 ```yaml
-workflow: null
+applications: []
 output: docs
 write_dirs: ["{OUT}"]
 mission:

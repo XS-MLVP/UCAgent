@@ -34,7 +34,7 @@ class WorkflowInstanceFactory:
                      "workflow_handoff": self.catalog.settings.model_dump()}
         config = self.catalog.settings.target_configs.get(run["workflow_ref"], str(self.empty_config))
         prepared = resolve_task_configuration(run["workspace"], self.dut_name, config_file=config,
-                    cfg_override=overrides, plugins=[entry.owner], plugin_workflow=entry.ref)
+                    cfg_override=overrides, plugins=[entry.owner], applications=[entry.ref])
         output = Path(prepared.output)
         if not output.parts or output.is_absolute() or ".." in output.parts or output.parts[0] in {"inputs", ".ucagent", "guide_doc"}:
             raise ValueError("Successor output must be an independent workspace-relative business directory")
@@ -94,7 +94,7 @@ def run_workflow_application(request, prepared, plan, agent_options):
 
     settings = load_handoff_settings(prepared.cfg)
     catalog = WorkflowCatalog(settings, prepared.plugins)
-    if prepared.plugin_workflow not in catalog.entries:
+    if prepared.workflow_ref not in catalog.entries:
         raise ValueError("Initial workflow must be present in the trusted handoff catalog")
     root = Path(settings.resume_chain or settings.chain_root or
                 (Path(prepared.workspace).parent / ".ucagent-chains" / uuid4().hex)).absolute()
@@ -126,13 +126,13 @@ def run_workflow_application(request, prepared, plan, agent_options):
                     current["history"].append(transition)
                     current["transition"] = None
             state["status"] = "running"
-        chain = WorkflowChain(catalog, prepared.plugin_workflow, prepared.workspace,
+        chain = WorkflowChain(catalog, prepared.workflow_ref, prepared.workspace,
                               goal=settings.goal, persist=checkpoint.save, state=state)
         chain.state.update(quiescent=False, policy_fingerprint=policy_fingerprint(settings),
                            execution_fingerprint=execution_hash, source_configuration_fingerprint=source_fingerprint)
         chain.save()
         factory = WorkflowInstanceFactory(prepared, request, catalog, root)
-        if chain.current["workspace"] == prepared.workspace and chain.current["workflow_ref"] == prepared.plugin_workflow:
+        if chain.current["workspace"] == prepared.workspace and chain.current["workflow_ref"] == prepared.workflow_ref:
             options = dict(agent_options)
             if state is not None:
                 options["no_history"] = False

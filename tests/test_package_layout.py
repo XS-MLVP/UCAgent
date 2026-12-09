@@ -168,7 +168,7 @@ def test_core_locale_and_application_preset_have_distinct_owners(tmp_path, monke
     preset = str(ROOT / "ucagent/launcher/presets/zh/master.yaml")
     assert locale in loaded and preset in loaded
     assert loaded.index(locale) < loaded.index(preset)
-    assert cfg.workflow is None and cfg.stage == []
+    assert cfg.applications == [] and cfg.stage == []
 
 
 def test_master_child_entrypoint_exists_in_current_package(tmp_path):

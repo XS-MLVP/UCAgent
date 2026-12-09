@@ -945,7 +945,7 @@ def test_unittest_skills_document_fixture_boundaries():
     assert "CMD API" not in static_skill
 
 
-def test_plugin_workflow_appends_mission_prompts_over_framework(tmp_path, monkeypatch):
+def test_workflow_ref_appends_mission_prompts_over_framework(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     plugin_config = tmp_path / "plugin-workflow.yaml"
     plugin_config.write_text(

@@ -14,7 +14,7 @@ class LaunchRequest:
     """Carry caller intent independently of its CLI or Python entrypoint."""
 
     task_options: dict[str, Any] = field(repr=False)
-    plugin_selectors: tuple[str, ...] = ()
+    plugin_selectors: tuple[str, ...] | None = None
     initial_instruction: str | None = field(default=None, repr=False)
     workspace_base: str = "/tmp/ucagent_workspace_base"
     temporary_prefix: str | None = None
@@ -34,7 +34,7 @@ class LaunchRequest:
     log_file: str | None = None
     msg_file: str | None = None
     web_console_session: dict | None = None
-    application: str | None = None
+    applications: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -73,7 +73,7 @@ def build_launch_plan(request: LaunchRequest, cfg) -> LaunchPlan:
     model_commands = {name for spec in DEFERRED_COMMANDS if spec.model
                       for name in (spec.name, *spec.aliases)}
     startup_commands = list(request.commands)
-    if role == "global" and not request.application and not request.task_options.get("plugin_workflow"):
+    if role == "global" and not request.applications and not request.task_options.get("initial_workflow"):
         if launch.loop:
             message = launch.loop_msg or f"Verify {request.task_options.get('dut_name')} using an appropriate configured workflow."
             startup_commands.append("chat " + shlex.quote(message))

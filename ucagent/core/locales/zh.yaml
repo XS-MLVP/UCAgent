@@ -3,13 +3,8 @@ template_overwrite:
   DOC_GEN_LANG: "中文"
 
 # 本文件是框架层语言配置：只保留与具体任务工作流无关的通用提示词与设置。
-# mission、stage 等任务工作流内容由 workflow 字段指向的配置文件提供。该指针是
-# 启动期选择数据，由 ucagent 命令在启动时解析，任何后层配置（工作区、--config、
-# --override）都可以重定义或置空它：相对路径先按本目录（core/locales/）
-# 解析，再按仓库根解析（插件工作流如
-# ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml 走后者）；
-# workflow 置空（Null）时表示纯框架运行、不加载默认任务工作流。
-workflow: "ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml"
+# 默认应用；显式 applications: [] 表示不加载业务工作流。
+applications: [toffee-ut]
 
 hooks:
   # Define any hook prompts here if needed

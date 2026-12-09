@@ -88,12 +88,19 @@ def test_guidance_uses_existing_planning_boundary(tmp_path):
     try:
         service = agent.multi_agent
         service._instruction = "original"
+        service.workflow_state = "waiting_human"
         item = service.queue_instruction("new constraint")
         assert item["state"] == "queued" and service._instruction == "original"
         service._consume_operator_instructions()
-        before = service._instruction
         service._consume_operator_instructions()
-        assert service._instruction == before and "new constraint" in before
+        assert service._instruction == "original"
+        assert service.workflow_state == "waiting_human" and service.workflow_thread is None
+        assert service.operator_instructions == [{**item, "state": "delivered"}]
+        assert service.history("instructions", entry_id=item["id"])["entry"] == {
+            **item, "state": "delivered"}
+        deliveries = [event for event in service.status()["events"]
+                      if event["event"] == "instruction_delivered"]
+        assert len(deliveries) == 1 and deliveries[0]["instruction_id"] == item["id"]
     finally:
         agent.multi_agent.close(3)
         agent._startup_cleanup.close()

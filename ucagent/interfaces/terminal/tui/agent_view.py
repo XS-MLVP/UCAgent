@@ -139,11 +139,13 @@ class SubAgentView:
 
     def initial_snapshot(self):
         """Project the worker from the fast saved parent snapshot."""
-        return self.snapshot()
+        if self.last_snapshot is None:
+            self.snapshot(live=False)
+        return self.last_snapshot
 
-    def snapshot(self):
-        """Read the worker projection from its parent's standard runtime snapshot."""
-        parent = self.parent.snapshot()
+    def snapshot(self, *, live=True):
+        """Project the pinned worker using live or saved parent state."""
+        parent = self.parent.snapshot() if live else self.parent.initial_snapshot()
         client_id = self.client_id or parent["client_id"]
         child = next((row for row in parent.get("children", []) if row["worker_id"] == self.worker_id
                       and row.get("client_id", parent["client_id"]) == client_id and not row.get("historical")), None)

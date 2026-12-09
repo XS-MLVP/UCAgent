@@ -6057,7 +6057,7 @@
             "test_installed_entry_point_is_discovered_and_loaded",
             "test_cli_discovers_plugin_id_from_configured_collection",
             "test_plugin_discovery_uses_only_search_path_overrides",
-            "test_plugin_workflow_keeps_declared_skills_optional_when_disabled",
+            "test_workflow_ref_keeps_declared_skills_optional_when_disabled",
             "test_cli_activates_plugin_level_docs_and_skills_without_a_workflow",
             "test_verify_agent_direct_plugin_activation_copies_docs_and_optional_skills",
             "test_verify_agent_refreshes_plugin_docs_after_interrupted_run",

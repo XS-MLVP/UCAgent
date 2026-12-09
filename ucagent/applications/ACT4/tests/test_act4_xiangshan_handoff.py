@@ -491,7 +491,7 @@ def test_workflow_initializes_with_optional_skills_and_environment(tmp_path, mon
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     agent = VerifyAgent(workspace=str(workspace), dut_name="Sstc", output="handoffs",
-                        workflow_config_file=str(workflow.config_file), plugin_workflow=f"{loaded.plugin.name}:{workflow.name}",
+                        workflow_config_file=str(workflow.config_file), applications=[f"{loaded.plugin.name}:{workflow.name}"],
                         plugins=[loaded], template_context_factory=workflow.template_context_factory,
                         plugin_guide_doc_paths=[str(path) for path in workflow.guide_doc_paths],
                         cfg_override=[{"common.agent.backend.key_name": "blank"}, {"skill.use_skill": skills}, {"common.agent.langfuse.enable": False}],

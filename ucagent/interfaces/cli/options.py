@@ -12,6 +12,7 @@ from ucagent.interfaces.cli.arguments import OverrideDict, OverrideValues, get_l
 from ucagent.util.functions import append_python_path
 from ucagent.util.config import get_config, discovery_overrides
 from ucagent.core.multi_agent.mode import agent_role
+from ucagent.core.plugins import configured_application_selectors
 from ucagent.core.agent.settings import agent_scope, scope_path
 
 
@@ -65,10 +66,11 @@ def parse_launch_options(args) -> dict:
     discovery = get_config(args.config, discovery_overrides(args.override), args.workspace, discovery=True)
     role = agent_role(discovery)
     scope = scope_path(agent_scope(discovery))
-    application = getattr(args, "application", None)
-    has_startup_workflow = bool(application or args.workflow)
-    if application and (internal_super or args.as_master is not None):
-        raise ValueError("An application name selects a task, so use it outside Master and internal Super launches")
+    applications = args.applications
+    configured_apps = configured_application_selectors(discovery, skip_default=role == "global")
+    has_startup_workflow = bool(applications if applications is not None else configured_apps)
+    if applications and args.as_master is not None:
+        raise ValueError("Master does not execute application workflows; select applications for its child tasks")
     if discovery.get_value("agent_run.role", None) is not None and not internal_super:
         raise ValueError("agent_run.role is reserved for internal Super launches; use --agent-mode multi")
     if internal_super and not all(discovery.get_value("agent_run." + key, None) for key in ("task_id", "workspace_id", "client_id", "result_path")):
@@ -78,7 +80,7 @@ def parse_launch_options(args) -> dict:
         args.workspace = os.getcwd()
     if args.dut is None and role == "global":
         if has_startup_workflow:
-            raise ValueError("A startup application or --workflow requires a DUT name")
+            raise ValueError("A startup application requires a DUT name")
         args.dut = "mission"
     if args.dut is None or (args.workspace is None and temporary_prefix is None):
         argparse.ArgumentParser(prog="ucagent").error("the following arguments are required: workspace, dut")
@@ -291,7 +293,7 @@ def parse_launch_options(args) -> dict:
         enable_context_manage_tools=args.enable_context_manage_tools,
         exit_on_completion=args.exit_on_completion,
         meta=args.meta,
-        plugin_workflow=args.workflow,
+        applications=applications,
     )
     services = tuple(name for name, enabled in (
         ("mcp", args.mcp_server or args.mcp_server_no_file_tools),
@@ -302,9 +304,9 @@ def parse_launch_options(args) -> dict:
     if args.web_console_session_host is not None or args.web_console_session_port is not None:
         web_console_session = {"host": args.web_console_session_host, "port": args.web_console_session_port}
     return dict(
-        application=application,
+        applications=applications,
         initial_instruction=args.loop_msg if role == "global" and has_startup_workflow else None,
-        task_options=agent_options, plugin_selectors=tuple(args.plugin), workspace_base=args.workspace_base,
+        task_options=agent_options, plugin_selectors=tuple(args.plugin) if args.plugin is not None else None, workspace_base=args.workspace_base,
         temporary_prefix=temporary_prefix, create_workspace=create_workspace, create_dut=create_dut,
         automatic_interface=role == "global" and not args.human and not args.tui,
         master=args.as_master is not None, emulate_config=args.emulate_config, interface="tui" if args.tui else "console" if args.human else "none",

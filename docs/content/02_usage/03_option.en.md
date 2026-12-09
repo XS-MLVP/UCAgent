@@ -8,7 +8,7 @@ The usage of UCAgent is:
 ```bash
 ucagent [application] <workspace> <dut_name> [options]
 ucagent attach <session_dir> --agent <agent_id>
-ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> --workspace <dir> --dut <name>
+ucagent prepare-workspace --application <app[:workflow]> --source <dir> --workspace <dir> --dut <name>
 ```
 
 New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagent toffee-ut <workspace> <dut>`. Run `ucagent --list-apps` to see available applications. `prepare-workspace` requires a preparation hook on the selected workflow. If a workspace shares its name with an application or subcommand, use a path beginning with `./`.
@@ -45,8 +45,8 @@ New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagen
 | Option | Short | Value/Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | --config | | path | None | Path to the configuration file, e.g., `--config config.yaml` |
-| --plugin | | name/path (repeatable) | [] | Activate installed plugin ID or local plugin project path |
-| --workflow | | [app:]workflow | None | Select an application's workflow. A qualified ID also selects the application, for example `toffee-ut:ut` |
+| --plugin | | id/path (repeatable) | Configuration | Load ordinary plugins without workflows |
+| --application | | app[:workflow] (repeatable) | Configuration | Load applications; multiple apps require exactly one explicit workflow |
 | --override | | A.B.C=VALUE[,X.Y=VAL2,...] | None | Override configuration using dot-path notation, can be used repeatedly; values are parsed as Python literals, booleans should be written as `True/False`, unparsed values are treated as strings |
 | --explain-config | | current/single/global/super/sub | current | Show effective Agent settings and their sources, with secrets redacted; do not start execution |
 

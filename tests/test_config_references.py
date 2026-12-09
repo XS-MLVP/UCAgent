@@ -12,7 +12,7 @@ from ucagent.launcher.plan import LaunchRequest
 from ucagent.launcher.preparation import prepare_launch
 from ucagent.util.config import get_config
 from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV, ConfigFileRender, ConfigReferenceError
-from ucagent.util.functions import get_interaction_messages
+from ucagent.interfaces.cli.actions import get_interaction_messages
 
 
 @pytest.fixture(autouse=True)
@@ -56,7 +56,7 @@ stage:
     settings.write_text('stage[1].output: "{OUT}/override.md"\n')
     (tmp_path / "Adder").mkdir()
     args = get_args([str(tmp_path), "Adder", "--config", str(settings), "--output", "results",
-                     "--override", "workflow=" + str(workflow), "--override", "stage[2].cc=7"])
+                     "--override", "workflow_config_file=" + str(workflow), "--override", "stage[2].cc=7"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     first, second, third = prepared.cfg.stage
     assert [first.name, second.name, third.name] == ["build_Mux", "review_Mux", "build_Mux"]
@@ -171,7 +171,7 @@ def test_hook_message_can_reference_static_local_data(tmp_path):
     """Load a hook prompt independently of task-only stage references."""
     config = tmp_path / "config.yaml"
     config.write_text("""
-workflow: null
+applications: []
 hooks:
   example: "$(ref: prompts.yaml::continue)"
 stage:

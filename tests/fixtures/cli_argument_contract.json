@@ -60,18 +60,6 @@
     "options": [
       "--plugin"
     ],
-    "default": [],
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "workflow": {
-    "options": [
-      "--workflow"
-    ],
     "default": null,
     "const": null,
     "nargs": null,
@@ -888,5 +876,17 @@
     "choices": null,
     "required": false,
     "hidden": true
+  },
+  "applications": {
+    "options": [
+      "--application"
+    ],
+    "default": null,
+    "const": null,
+    "nargs": null,
+    "type": "str",
+    "choices": null,
+    "required": false,
+    "hidden": false
   }
 }

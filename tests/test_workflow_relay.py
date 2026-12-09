@@ -24,11 +24,11 @@ def relay_request(tmp_path, *, backend="langchain", goal="increment the supplied
     (workspace / "inputs/request.json").write_text('{"value": 7, "operation": "increment"}')
     config = tmp_path / "launch.yaml"
     config.write_text("{}\n")
-    overrides = {"common.agent.backend.key_name": backend, "runtime_options.workflow_handoff_enabled": True,
+    overrides = {"plugin.search_paths": [str(PLUGINS)], "common.agent.backend.key_name": backend, "runtime_options.workflow_handoff_enabled": True,
         "runtime_options.agent_mode": "multi", "agent_run.role": "super", "multi.super.delegation.max_subagents": 1,
         "common.agent.langfuse.enable": False, "workflow_handoff": {
             "goal": goal, "chain_root": str(tmp_path / "chain"),
-            "plugin_selectors": [str(PLUGINS / "relay_sink")],
+            "application_selectors": [str(PLUGINS / "relay_sink")],
             "allowed_workflows": ["relay-source:produce", "relay-sink:consume"],
             "allowed_next": {"relay-source:produce": ["relay-sink:consume"], "relay-sink:consume": []}}}
     if backend == "client_relay":
@@ -44,8 +44,8 @@ def relay_request(tmp_path, *, backend="langchain", goal="increment the supplied
                 {"match": {"event": "message"}, "text": "body.text"},
                 {"match": {"event": "done"}, "done": True}]}}}
     return LaunchRequest(task_options={"workspace": str(workspace), "dut_name": "Relay", "output": None,
-        "config_file": str(config), "cfg_override": overrides, "plugin_workflow": "relay-source:produce",
-        "no_embed_tools": True}, plugin_selectors=(str(PLUGINS / "relay_source"),))
+        "config_file": str(config), "cfg_override": overrides, "applications": ["relay-source:produce"],
+        "no_embed_tools": True}, applications=["relay-source:produce"])
 
 
 @pytest.mark.parametrize("backend", ["langchain", "client_relay"])

@@ -129,7 +129,7 @@ def test_final_config_keeps_workspace_file_and_override_precedence(tmp_path, mon
 def test_startup_modes_preserve_initial_command_order(tmp_path, cli_runtime, options, mode):
     """Services start before ordered user commands and configuration commands."""
     config = tmp_path / "launch.yaml"
-    config.write_text(yaml.safe_dump({'workflow': None, 'common': {'agent': {'backend': {'key_name': 'blank'}}}}))
+    config.write_text(yaml.safe_dump({'applications': [], 'common': {'agent': {'backend': {'key_name': 'blank'}}}}))
     with mock.patch("sys.argv", ["ucagent", str(tmp_path), "DUT", "--config", str(config),
         *options, "--icmd", "pwd", "--icmd", "status"]), \
          mock.patch("ucagent.core.agent.execution.VerifyAgent") as factory, \
@@ -166,7 +166,7 @@ def test_failed_service_start_stops_startup_and_shuts_down(tmp_path, cli_runtime
 def test_emulation_traverses_agent_checks(tmp_path, cli_runtime):
     """Configuration emulation runs stage validation rather than only loading YAML."""
     config = tmp_path / "launch.yaml"
-    config.write_text("workflow: null\n")
+    config.write_text("applications: []\n")
     with mock.patch("sys.argv", ["ucagent", "--config", str(config), "--emulate-config"]), \
          mock.patch("ucagent.core.agent.execution.VerifyAgent") as factory:
         run()
@@ -198,7 +198,7 @@ def test_grouped_help_covers_public_options_and_hides_internal_transport():
     groups = {group.title: group for group in parser._action_groups}
     expected = {
         "Task and workspace": {"workspace", "dut", "workspace_base", "output"},
-        "Configuration and workflows": {"config", "override", "plugin", "workflow", "explain_config"},
+        "Configuration and workflows": {"config", "override", "plugin", "applications", "explain_config"},
             "Execution and models": {"agent_mode", "max_subagents", "backend", "loop", "loop_msg", "interaction_mode", "icmd", "exit_on_completion", "seed", "sys_tips"},
         "Interface and display": {"human", "tui", "stream_output", "web_console", "web_terminal"},
         "Stages and history": {"force_stage_index", "skip", "unskip", "ref", "no_history"},
@@ -228,9 +228,9 @@ def test_parser_accepts_explicit_vector_without_reading_process_argv():
 @pytest.mark.parametrize(("prefix", "selection", "workflow"), [
     ([], [], "toffee-ut:ut"),
     (["UnitTest"], [], "unittest:unittest"),
-    (["unittest"], ["--plugin", "unittest"], "unittest:unittest"),
-    (["unittest"], ["--workflow", "vibe"], "unittest:vibe"),
-    ([], ["--workflow", "unittest:vibe"], "unittest:vibe"),
+    ([], ["--application", "unittest"], "unittest:unittest"),
+    (["unittest:vibe"], [], "unittest:vibe"),
+    ([], ["--application", "unittest:vibe"], "unittest:vibe"),
     (["toffee-ut"], [], "toffee-ut:ut"),
 ])
 def test_application_prefix_selects_workflow(tmp_path, prefix, selection, workflow):
@@ -241,7 +241,7 @@ def test_application_prefix_selects_workflow(tmp_path, prefix, selection, workfl
     config.write_text("{}\n")
     args = get_args([*prefix, str(tmp_path), "DUT", "--config", str(config), *selection])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
-    assert prepared.plugin_workflow == workflow
+    assert prepared.workflow_ref == workflow
     assert prepared.output == ("ut_project" if workflow == "toffee-ut:ut" else "unit_test")
 
 
@@ -254,13 +254,13 @@ def test_default_workflow_does_not_overwrite_saved_unittest_progress(tmp_path):
     state = tmp_path / ".ucagent"
     state.mkdir()
     progress = state / "ucagent_info.json"
-    original = '{"workflow": "unittest:unittest", "dut_name": "DUT", "stage_index": 8}'
+    original = '{"workflow_ref": "unittest:unittest", "dut_name": "DUT", "stage_index": 8}'
     progress.write_text(original)
     config = tmp_path / "launch.yaml"
     config.write_text("{}\n")
     args = get_args([str(tmp_path), "DUT", "--config", str(config), "--backend", "blank"])
     _, _, options = prepare_launch(LaunchRequest(**parse_launch_options(args)))
-    with pytest.raises(ValueError, match="Continue with --workflow unittest:unittest"):
+    with pytest.raises(ValueError, match="Continue with --application unittest:unittest"):
         VerifyAgent(**options)
     assert progress.read_text() == original
     assert not (state / "runtime_config.json").exists()
@@ -277,10 +277,10 @@ def test_application_resolves_in_workspace_with_templated_plugin_paths(tmp_path,
     config = tmp_path / "launch.yaml"
     config.write_text('plugin:\n  search_paths: ["{WORKSPACE}/plugins"]\n')
     plugin_path = Path(__file__).resolve().parents[1] / "ucagent/applications/UnitTest"
-    for selection in ([], ["--plugin", str(plugin_path)]):
+    for selection in ([], ["--override", "plugin.search_paths=" + json.dumps([str(plugin_path)])]):
         args = get_args(["unittest", str(workspace), "DUT", "--config", str(config), *selection])
         prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
-        assert prepared.plugin_workflow == "unittest:unittest"
+        assert prepared.workflow_ref == "unittest:unittest"
         assert [item.plugin.name for item in prepared.plugins] == ["unittest"]
 
 
@@ -297,7 +297,7 @@ def test_attach_subcommand_dispatches_parsed_values():
 
 @pytest.mark.parametrize(("arguments", "required_option"), [
     (["attach", "session"], "--agent"),
-    (["prepare-workspace", "--app", "unittest"], "--workflow"),
+    (["prepare-workspace", "--application", "unittest"], "--source"),
 ])
 def test_subcommands_reject_missing_required_options(arguments, required_option, capsys):
     with pytest.raises(SystemExit) as error:
@@ -333,9 +333,9 @@ def test_workflow_selection_keeps_only_selected_resources(tmp_path):
     loaded = LoadedPlugin(Plugin(name="probe", version="1.0", description="Preparation probe", root=tmp_path,
         workflows=tuple(workflows)), selector="probe", source="test")
     config = tmp_path / "launch.yaml"
-    config.write_text('workflow: null\ncommon:\n  agent:\n    backend:\n      key_name: blank\n')
+    config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: blank\n')
     results = [resolve_task_configuration(str(tmp_path), "DUT", config_file=str(config), plugins=[loaded],
-        plugin_workflow=f"probe:{name}") for name in ("alpha", "beta")]
+        applications=[f"probe:{name}"]) for name in ("alpha", "beta")]
     for result, name in zip(results, ("alpha", "beta")):
         assert result.output == name
         assert result.guide_doc_paths == (str(tmp_path / name / "docs"),)
@@ -364,7 +364,7 @@ def test_final_config_backend_override_determines_dependency(tmp_path):
     from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     config = tmp_path / "launch.yaml"
-    config.write_text('workflow: null\ncommon:\n  agent:\n    backend:\n      key_name: codex\n')
+    config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: codex\n')
     args = get_args([str(tmp_path), "DUT", "--config", str(config), "--backend", "blank"])
     prepared, plan, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert prepared.cfg.agent.backend.key_name == plan.backend == "blank"
@@ -440,7 +440,7 @@ def blank_launch_args(tmp_path, *options):
     target.write_text("preserved input")
     target.chmod(0o640)
     config = tmp_path / "launch.yaml"
-    config.write_text(yaml.safe_dump({'workflow': None, 'common': {'agent': {'backend': {'key_name': 'blank'}, 'langfuse': {'enable': False}}}, 'skill': {'use_skill': False}, 'un_write_dirs': ['input.txt'], 'vmanager': {'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': 'probe', 'desc': 'Probe', 'task': ['Inspect evidence'], 'checker': []}]}))
+    config.write_text(yaml.safe_dump({'applications': [], 'common': {'agent': {'backend': {'key_name': 'blank'}, 'langfuse': {'enable': False}}}, 'skill': {'use_skill': False}, 'un_write_dirs': ['input.txt'], 'vmanager': {'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': 'probe', 'desc': 'Probe', 'task': ['Inspect evidence'], 'checker': []}]}))
     return get_args([str(tmp_path), "DUT", "--config", str(config), "--no-history", *options])
 
 

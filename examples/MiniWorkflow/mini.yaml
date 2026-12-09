@@ -1,7 +1,7 @@
 # mini.yaml - 计算器文档生成器工作流配置
 
 # UnitTest provides UnityChipCheckerMarkdownFileFormat for this example.
-workflow: ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml
+applications: [unittest]
 
 # ===== 自定义工具注册（External Tools） =====
 ex_tools:

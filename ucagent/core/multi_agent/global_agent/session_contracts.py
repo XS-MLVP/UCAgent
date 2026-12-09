@@ -10,7 +10,7 @@ from ucagent.core.multi_agent.super_agent.contracts import DelegationSettings
 ID_PATTERN = r"^[A-Za-z0-9_-]{1,80}$"
 TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled"})
 PROTECTED_OVERRIDES = frozenset({
-    "workflow", "runtime_options", "runtime_options.agent_mode", "agent_run", "agent_run.role",
+    "applications", "workflow_config_file", "plugin", "plugin.selectors", "runtime_options", "runtime_options.agent_mode", "agent_run", "agent_run.role",
     "runtime_options.workflow_handoff_enabled", "agent_run.task_id", "agent_run.client_id", "agent_run.workspace_id",
     "agent_run.result_path", "agent_run.session_dir",
 })
@@ -55,7 +55,8 @@ class SuperRequest(StrictContract):
 
 class SuperSpec(SuperRequest):
     """Bind a selected workflow to its stable Master task identity."""
-    plugin: list[str] = Field(min_length=1)
+    applications: list[str] = Field(min_length=1)
+    application_sources: list[str] = Field(default_factory=list)
     task_id: str = Field(pattern=ID_PATTERN)
 
 class SuperOverrides(StrictContract):
@@ -105,7 +106,7 @@ class SuperProfile(StrictContract):
 
 class GlobalSettings(StrictContract):
     """Configure allowed discovery and bounded cross-workflow execution."""
-    plugin_selectors: list[str] = Field(default_factory=list)
+    application_selectors: list[str] = Field(default_factory=list)
     allowed_workflows: list[str] = Field(default_factory=list)
     target_configs: dict[str, str] = Field(default_factory=dict)
     launch_profiles: dict[str, SuperProfile] = Field(min_length=1)
@@ -121,7 +122,7 @@ class GlobalSettings(StrictContract):
         """Require unique workflow choices and declared positive resource capacities."""
         allowed = set(self.allowed_workflows)
         if len(allowed) != len(self.allowed_workflows) or any(x.count(":") != 1 for x in allowed):
-            raise ValueError("allowed_workflows must contain unique plugin:workflow references")
+            raise ValueError("allowed_workflows must contain unique application-ID:workflow-name references")
         if allowed and set(self.target_configs) - allowed:
             raise ValueError("target_configs references an unknown workflow")
         if any(not k.strip() or type(v) is not int or v < 1 for k, v in self.resources.items()):

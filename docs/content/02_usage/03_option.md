@@ -8,7 +8,7 @@ UCAgent 的使用方式为：
 ```bash
 ucagent [application] <workspace> <dut_name> [options]
 ucagent attach <session_dir> --agent <agent_id>
-ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> --workspace <dir> --dut <name>
+ucagent prepare-workspace --application <app[:workflow]> --source <dir> --workspace <dir> --dut <name>
 ```
 
 新建直接任务默认选择 `toffee-ut:ut`，也可用 `ucagent toffee-ut <workspace> <dut>` 显式选择。使用 `ucagent --list-apps` 查看可用应用。`prepare-workspace` 要求所选工作流声明了工作区准备钩子。工作目录与应用或子命令同名时，使用带 `./` 的路径消除歧义。
@@ -45,8 +45,8 @@ ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | --config                |      | path                       | 无         | 配置文件路径，如 `--config config.yaml`                         |
-| --plugin                |      | name/path（可多次）        | []         | 激活已安装插件 ID 或本地插件项目路径                            |
-| --workflow              |      | [app:]workflow             | 无         | 选择应用声明的工作流。完整标识会同时选中应用，例如 `toffee-ut:ut` |
+| --plugin | | id/path（可多次） | 配置值 | 加载无工作流的普通插件 |
+| --application | | app[:workflow]（可多次） | 配置值 | 加载应用；单应用可用默认流程，多应用须显式指定唯一流程 |
 | --override              |      | A.B.C=VALUE[,X.Y=VAL2,...] | 无         | 以点号路径覆盖配置，可重复使用；值按 Python 字面量解析，布尔值写 `True/False`，未解析的值作为字符串 |
 | --explain-config | | current/single/global/super/sub | current | 显示指定作用域的最终 Agent 配置及来源，隐藏敏感值，不启动执行 |
 

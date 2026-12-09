@@ -50,7 +50,7 @@ The RTL here intentionally provides one fewer bit for `sum` to demonstrate detec
 After installing the prerequisites, run this from the project directory:
 
 ```bash
-ucagent prepare-workspace --app toffee-ut --workflow ut \
+ucagent prepare-workspace --application toffee-ut:ut \
   --source Adder --workspace output/toffee_Adder --dut Adder
 ```
 

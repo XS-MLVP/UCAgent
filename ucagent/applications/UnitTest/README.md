@@ -25,7 +25,7 @@ UCAgent 主发行包和源码树均附带本应用。使用 `python -m pip insta
 ucagent unittest <workspace> <dut>
 
 # 选择同应用的增量工作流
-ucagent unittest <workspace> <dut> --workflow incremental
+ucagent unittest <workspace> <dut> --application incremental
 ```
 
 源码仓库的 `make init_<DUT>` 通过 Picker 准备 UnitTest 工作区；`make test_<DUT>`、`make test_multi_<DUT>` 和 `make test_with_master_<DUT>` 继续使用这套配方。已有任务使用原配置和工作区续跑。

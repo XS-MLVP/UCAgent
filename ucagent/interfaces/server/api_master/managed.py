@@ -9,7 +9,7 @@ import uuid
 
 from ucagent.core.multi_agent.global_agent.contracts import WorkflowRunResult
 from ucagent.core.multi_agent.global_agent.session_contracts import SuperProfile
-from ucagent.core.plugins import load_plugin
+from ucagent.core.plugins import load_plugin, pinned_application_sources
 from ucagent.runtime.workspace_preparation import PreparationJob, resolve_task_workflow
 from ucagent.core.workspace.preparation import preparation_manifest, preparation_digest
 
@@ -234,21 +234,23 @@ class ManagedWorkflowMixin:
     def _workflow_configuration_digest(self, req, workspace, config, override):
         """Use the same catalog providers and workflow context as initial Global admission."""
         from ucagent.core.multi_agent.global_agent.business import business_configuration_digest
-        from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
         workflow = resolve_task_workflow(req)
-        sources = json.loads((req.get("env") or {}).get(CONFIG_APPLICATION_SOURCES_ENV, "{}"))
-        applications = [load_plugin(selector, check_dependencies=False) for selector in sources.values()]
+        sources = pinned_application_sources(req.get("env") or {})
+        providers = {item.plugin.name: item for item in (
+            load_plugin(selector, check_dependencies=False)
+            for selector in [*sources.values(), *req.get("application_sources", [])])}
         return business_configuration_digest(
             config, override, workspace, workflow.config_file, dut_name=req["dut_name"],
-            template_context_factory=workflow.template_context_factory, config_applications=applications)
+            template_context_factory=workflow.template_context_factory, config_applications=providers.values(),
+            applications=req["applications"], plugin_selectors=req.get("plugin", []))
 
     def _validate_workflow_continuation(self, req, status):
         """Validate an existing Web or standalone workspace before adding Super orchestration."""
         info = status["ucagent_info"]
         ws = self._get_workspace(status["workspace_id"])
-        saved = (status.get("task") or {}).get("workflow") or info.get("workflow")
+        saved = (status.get("task") or {}).get("workflow") or info.get("workflow_ref")
         if not saved:
-            from ucagent.util.config import resolve_default_task_workflow
+            from ucagent.core.plugins import resolve_default_task_workflow
             selected = resolve_default_task_workflow(info.get("config_file") or None,
                                                      workspace=ws["picker_workspace"])
             if not selected or Path(selected).resolve() != Path(resolve_task_workflow(req).config_file).resolve():
@@ -334,6 +336,8 @@ class ManagedWorkflowMixin:
             req.update(task_id=status["task_id"], workspace_id=status["workspace_id"], client_id=uuid.uuid4().hex)
             compile_info = status.get("compile", {})
             info = status.get("ucagent_info", {})
+            if "applications" in info:
+                req.setdefault("applications", info["applications"])
             req.setdefault("dut_name", compile_info.get("dut_name") or info.get("dut_name") or info.get("DUT"))
             req.setdefault("selected_module", compile_info.get("selected_module") or info.get("selected_module") or req.get("dut_name"))
             req.setdefault("config", info.get("config_file") or None)

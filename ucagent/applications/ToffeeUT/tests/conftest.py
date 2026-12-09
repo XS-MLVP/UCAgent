@@ -185,3 +185,37 @@ def candidate_imports():
     for name, filename in modules.items():
         assert filename and Path(filename).resolve().is_relative_to(root), (name, filename)
     print({"isolated_src": str(root), "checked_plugin_modules": len(modules), "all_isolated": True})
+
+
+@pytest.fixture
+def attach_batch_checker(project):
+    """Attach isolated batch gates to real stage metadata and its normal progress writer."""
+    from types import SimpleNamespace
+    from ucagent.core.stage.vmanager import StageManager
+    from ucagent.core.stage.vstage import VerifyStage
+    from ucagent.core.agent.configuration import resolve_task_configuration
+
+    cfg = resolve_task_configuration(str(project), "Block", output="ut_project", applications=[], cfg_override={"stage": [],
+        "vmanager.llm_suggestion.check_fail_refinement.enable": False,
+        "vmanager.llm_suggestion.check_pass_refinement.enable": False}).cfg
+    agent = SimpleNamespace(cfg=cfg, get_stat_info=lambda: {}, is_exit=lambda: False)
+    manager = StageManager(str(project), cfg, agent, tool_read_text=None,
+                           ucagent_info={}, tool_inspect_file=[])
+    manager.load_stages()
+
+    def attach(checker):
+        """Keep phase metadata when reconstructing a checker against changed source files."""
+        stage = checker.get_stage()
+        if stage is None:
+            stage = next((stage for stage in manager.stages if stage.name == checker.phase), None)
+        if stage is None:
+            stage = VerifyStage(cfg, str(project), checker.phase, checker.phase, [], [], [], [], [])
+        if stage not in manager.stages:
+            manager.stages.append(stage)
+        stage.checker = [checker]
+        checker.set_workspace(str(project)).set_stage(stage)
+        stage.set_stage_manager(manager)
+        manager.stage_index = manager.stages.index(stage)
+        return checker
+
+    return attach

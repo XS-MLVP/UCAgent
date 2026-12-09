@@ -105,7 +105,7 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="-m opencode/deepseek-v4.1-flash-free"
 准备仓库自带的 Adder 示例，并启动 ToffeeUT：
 
 ```bash
-python -m ucagent prepare-workspace --app toffee-ut --workflow ut \
+python -m ucagent prepare-workspace --application toffee-ut:ut \
   --source examples/Adder --workspace output/toffee_Adder --dut Adder
 python -m ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
   --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop

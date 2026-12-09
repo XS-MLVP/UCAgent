@@ -443,7 +443,7 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
     from ucagent.core.plugins import (
         collect_plugin_resources,
         load_plugin,
-        resolve_plugin_workflow,
+        resolve_workflow_ref,
     )
 
     from rtl2spec.plugin import get_plugin
@@ -459,7 +459,7 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
     else:
         loaded = load_plugin("rtl2spec")
     workflow_id = f"rtl2spec:{workflow}-design-document"
-    selected = resolve_plugin_workflow([loaded], workflow_id)
+    selected = resolve_workflow_ref([loaded], workflow_id)
     docs, skills = collect_plugin_resources([loaded], selected)
     monkeypatch.setenv("XIANGSHAN_CONFIG", "TestConfig")
     monkeypatch.setenv("RTL2SPEC_CONFIG", "TestConfig")
@@ -483,7 +483,7 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
         plugin_guide_doc_paths=[str(path) for path in docs],
         plugin_skill_paths=[],
         workflow_config_file=str(selected[1].config_file),
-        plugin_workflow=workflow_id,
+        applications=[workflow_id],
         template_context_factory=selected[1].template_context_factory,
     )
     try:

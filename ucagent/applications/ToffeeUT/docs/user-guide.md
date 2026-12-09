@@ -39,7 +39,7 @@ ucagent --agent-mode multi --backend opencode --tui
 如果不使用 Global，可先把 DUT 资料准备到工作区：
 
 ```bash
-ucagent prepare-workspace --app toffee-ut --workflow ut \
+ucagent prepare-workspace --application toffee-ut:ut \
   --source Adder --workspace output/toffee_Adder --dut Adder
 ```
 
@@ -71,7 +71,7 @@ ucagent toffee-ut /abs/workspace MyDUT --output ut_project \
 
 ```bash
 ucagent /abs/workspace MyDUT --output ut_project \
-  --workflow toffee-ut:adopt --no-history --backend opencode --tui --loop
+  --application toffee-ut:adopt --no-history --backend opencode --tui --loop
 ```
 
 `adopt` 只盘点与本次任务有关的资料和成果，在 `ut_project/docs/reviews/<DUT>-adoption.md` 提出工作范围、依赖和复验建议，最后等待人工确认。它不初始化骨架、不构建、不运行测试，也不替全工程背书。确认后由操作者另行启动 `ut`，并决定本次要做的工作；切换工作流前先阅读[开发和运行契约中的历史边界](development.md#只接手已有工程的一部分)，不要把另一工作流的阶段进度当成本流程进度。
@@ -103,7 +103,7 @@ ucagent toffee-ut /abs/workspace MyDUT --output ut_project \
 
 ```bash
 ucagent /abs/workspace MyDUT --output ut_project \
-  --workflow toffee-ut:review \
+  --application toffee-ut:review \
   --override "runtime_options.ut_review_cases=['BUG-001-CASE-001']" \
   --agent-mode single --backend opencode --no-embed-tools --tui --loop
 ```
@@ -116,7 +116,7 @@ ucagent /abs/workspace MyDUT --output ut_project \
 
 ```bash
 ucagent /abs/workspace MyDUT --output ut_project \
-  --workflow toffee-ut:fix \
+  --application toffee-ut:fix \
   --override "runtime_options.ut_review_cases=['BUG-001-CASE-001']" \
   --override "runtime_options.ut_authorize_fix=True" \
   --agent-mode single --backend opencode --no-embed-tools --tui --loop
@@ -140,7 +140,7 @@ ucagent /abs/workspace MyDUT --output ut_project \
 | `toffee-ut:fix` | 对已确认且可复现的 RTL CASE 做授权试修 | 候选 RTL 重建并复验选中原例 | 原 CASE 目录中的试修记录与实际 diff；不替代全量回归 |
 | `toffee-ut:bug_review` | 在新隔离工作区开展独立报告驱动调试 | 依准备计划复现；fix 模式可试修 | 先用 `toffee-ut prepare-review` 准备；见独立 Bug Review 示例 |
 
-从 UCAgent CLI 选择应用工作流时，使用 `--workflow toffee-ut:<name>`。只运行 `ucagent toffee-ut` 或省略 `--workflow` 时，应用选择其默认工作流 `ut`。Global 可从可用目录选择工作流；要使用 `adopt`、`review` 或 `fix`，应在请求中明确提出目标。
+从 UCAgent CLI 选择应用工作流时，使用 `--application toffee-ut:<name>`。只运行 `ucagent toffee-ut` 或省略 `--application` 时，应用选择其默认工作流 `ut`。Global 可从可用目录选择工作流；要使用 `adopt`、`review` 或 `fix`，应在请求中明确提出目标。
 
 当前 PyPI `UCAgent 2.0.0` 上直接使用 ToffeeUT 时显式写 `ucagent toffee-ut ...`，或在 Global 请求中点名 ToffeeUT。新默认选择规则随工作区中的开发改动生效，发布版本以其实际 CLI 和工作流目录为准。
 

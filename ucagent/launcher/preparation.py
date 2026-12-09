@@ -61,9 +61,9 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         options["workspace"], options["dut_name"], options.get("output"),
         options.get("config_file"), options.get("cfg_override"),
         plugin_selectors=request.plugin_selectors, configuration_workspace=configuration_workspace,
-        application=request.application,
+        applications=request.applications if request.applications is not None else options.get("applications"),
         **{key: options[key] for key in (
-            "plugins", "workflow_config_file", "plugin_workflow", "plugin_guide_doc_paths",
+            "plugins", "workflow_config_file", "plugin_guide_doc_paths",
             "plugin_skill_paths", "template_dir", "template_target", "template_context_factory",
             "plugin_runtime_config_keys", "seed",
         ) if key in options},
@@ -80,6 +80,7 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         options["no_embed_tools"] = (prepared.cfg.get_value("runtime_options.agent_mode") == "single"
                                       or not get_backend_class(prepared.cfg).capabilities.model_rounds)
     from dataclasses import replace
+    options["initial_workflow"] = prepared.initial_workflow
     request = replace(request, task_options=options)
     plan = build_launch_plan(request, prepared.cfg)
     options.update(
@@ -87,9 +88,10 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         plugin_guide_doc_paths=list(prepared.guide_doc_paths),
         plugin_skill_paths=list(prepared.skill_paths),
         workflow_config_file=prepared.workflow_config_file,
-        plugin_workflow=prepared.plugin_workflow, template_target=prepared.template_target,
+        applications=list(prepared.applications), template_target=prepared.template_target,
         template_context_factory=prepared.template_context_factory,
         plugin_runtime_config_keys=list(prepared.runtime_config_keys),
         _task_configuration=prepared,
     )
+    options.pop("initial_workflow", None)
     return prepared, plan, options

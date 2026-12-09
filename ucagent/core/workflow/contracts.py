@@ -28,7 +28,7 @@ class DecisionLimits(Contract):
 class HandoffSettings(Contract):
     """Keep candidate policy under operator ownership for the whole execution chain."""
 
-    plugin_selectors: list[str] = Field(default_factory=list)
+    application_selectors: list[str] = Field(default_factory=list)
     allowed_workflows: list[str] = Field(min_length=1)
     allowed_next: dict[str, list[str]]
     target_configs: dict[str, str] = Field(default_factory=dict)
@@ -50,7 +50,7 @@ class HandoffSettings(Contract):
         if set(self.target_configs) - allowed or any(set(v) - allowed for v in self.allowed_next.values()):
             raise ValueError("Workflow policy contains an unknown target")
         if any(not ref or ref.count(":") != 1 for ref in allowed):
-            raise ValueError("Workflow references must be plugin:workflow")
+            raise ValueError("Workflow references must be application-ID:workflow-name")
         return self
 
 
@@ -140,7 +140,7 @@ class WorkflowCatalog:
     def __init__(self, settings, plugins=()):
         """Load declarations, validate all references, and retain a fresh target factory input."""
         loaded = {p.plugin.name: p for p in plugins}
-        for item in load_plugins(settings.plugin_selectors):
+        for item in load_plugins(settings.application_selectors):
             if item.plugin.name in loaded and loaded[item.plugin.name].plugin.root != item.plugin.root:
                 raise ValueError("Conflicting plugin sources in workflow catalog")
             loaded[item.plugin.name] = item
@@ -162,7 +162,7 @@ class WorkflowCatalog:
                 self.entries[ref] = CatalogEntry(ref, item, workflow, unavailable)
         missing = set(settings.allowed_workflows) - self.entries.keys()
         if missing:
-            raise ValueError(f"Unknown allowed workflows: {sorted(missing)}; provide trusted plugin_selectors")
+            raise ValueError(f"Unknown allowed workflows: {sorted(missing)}; provide trusted application_selectors")
         self.settings = settings
 
     def select(self, source, request, visited):

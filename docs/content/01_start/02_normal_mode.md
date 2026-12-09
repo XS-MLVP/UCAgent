@@ -50,7 +50,7 @@ endmodule
 安装依赖后，从项目目录运行：
 
 ```bash
-ucagent prepare-workspace --app toffee-ut --workflow ut \
+ucagent prepare-workspace --application toffee-ut:ut \
   --source Adder --workspace output/toffee_Adder --dut Adder
 ```
 

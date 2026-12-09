@@ -203,8 +203,9 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
                 "config_file": (
                     os.path.abspath(config_file) if config_file else None
                 ),
-                "plugin_selectors": [item.selector for item in prepared.plugins],
-                "plugin_workflow": prepared.plugin_workflow or None,
+                "applications": list(prepared.applications),
+                "plugin_selectors": [item.selector for item in prepared.plugins if item.plugin.kind == "plugin"],
+                "workflow_ref": prepared.workflow_ref or None,
                 "workflow_config_file": (
                     os.path.abspath(prepared.workflow_config_file)
                     if prepared.workflow_config_file

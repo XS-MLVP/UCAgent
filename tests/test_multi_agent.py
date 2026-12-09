@@ -26,7 +26,7 @@ def stage(name, **extra):
 def make_agent(tmp_path, *, stages=None, multi=True, config_overrides=None, no_history=True, **settings):
     """Use production construction with framework-only resources in a temporary workspace."""
     cfg = {
-        "workflow": None, "common.agent.backend.key_name": "blank", "common.agent.langfuse.enable": False,
+        "applications": [], "common.agent.backend.key_name": "blank", "common.agent.langfuse.enable": False,
         "skill.use_skill": False, "runtime_options.agent_mode": "multi" if multi else "single",
         "agent_run.role": "super" if multi else None, "multi.super.delegation.max_subagents": 1,
         "output": "out", "write_dirs": ["out"], "un_write_dirs": [], "template": None,
@@ -44,7 +44,7 @@ def make_agent(tmp_path, *, stages=None, multi=True, config_overrides=None, no_h
         else:
             cfg["multi.sub.roles.worker.agent.backend.key_name"] = "langchain"
     config_file = tmp_path / "test-launch.yaml"
-    config_file.write_text("workflow: null\n")
+    config_file.write_text("applications: []\n")
     agent = VerifyAgent(str(tmp_path), "DUT", None, config_file=str(config_file), cfg_override=cfg,
                         no_embed_tools=True, no_history=no_history)
     return agent
@@ -103,7 +103,7 @@ def test_cli_override_and_max_limit(tmp_path):
     from ucagent.launcher.preparation import prepare_launch
     from ucagent.launcher.plan import LaunchRequest
     config = tmp_path / "launch.yaml"
-    config.write_text('workflow: null\ncommon:\n  agent:\n    backend:\n      key_name: langchain\nruntime_options:\n  agent_mode: multi\nmulti:\n  sub:\n    roles:\n      worker:\n        agent:\n          backend:\n            key_name: langchain\n')
+    config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: langchain\nruntime_options:\n  agent_mode: multi\nmulti:\n  sub:\n    roles:\n      worker:\n        agent:\n          backend:\n            key_name: langchain\n')
     args = get_args([str(tmp_path), "DUT", "--config", str(config), "--agent-mode", "single"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert prepared.cfg.get_value("runtime_options.agent_mode") == "single"

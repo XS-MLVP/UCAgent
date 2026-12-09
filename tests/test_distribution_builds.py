@@ -76,8 +76,9 @@ for name in ('claude', 'codex', 'copilot', 'kilo', 'opencode', 'qwen'):
     assert backend.executable == name
     if backend.files:
         backend.templates.get_template(f'templates/{name}.json.j2')
-selector = load_yaml_with_env_vars(str(root / 'core/locales/zh.yaml'))['workflow']
-workflow = Path(resolve_workflow_pointer_path(selector, 'zh'))
+from ucagent.core.plugins import resolve_default_task_workflow
+assert load_yaml_with_env_vars(str(root / 'core/locales/zh.yaml'))['applications'] == ['toffee-ut']
+workflow = Path(resolve_default_task_workflow())
 assert workflow.is_file() and workflow.is_relative_to(root)
 plugin = load_plugin(str(root / 'applications/ToffeeUT'), check_dependencies=False)
 assert plugin.plugin.name == 'toffee-ut'
@@ -86,13 +87,13 @@ assert any(entry.config_file.resolve() == workflow for entry in plugin.plugin.wo
 workspace = Path.cwd() / 'workspace'
 workspace.mkdir()
 task = resolve_task_configuration(workspace, 'DUT')
-assert task.plugin_workflow == 'toffee-ut:ut' and task.output == 'ut_project'
+assert task.workflow_ref == 'toffee-ut:ut' and task.output == 'ut_project'
 assert [item.plugin.name for item in task.plugins] == ['toffee-ut']
-legacy = resolve_task_configuration(workspace, 'DUT', application='unittest')
-assert legacy.plugin_workflow == 'unittest:unittest' and legacy.output == 'unit_test'
+legacy = resolve_task_configuration(workspace, 'DUT', applications=['unittest'])
+assert legacy.workflow_ref == 'unittest:unittest' and legacy.output == 'unit_test'
 from ucagent.interfaces.cli.arguments import get_args
 for app in ('unittest', 'toffee-ut'):
-    assert get_args([app, 'workspace', 'DUT']).application == app
+    assert get_args([app, 'workspace', 'DUT']).applications == [app]
 """
         result = subprocess.run([sys.executable, "-c", script], cwd=installed,
                                 env={**os.environ, "PYTHONPATH": str(installed), "HOME": str(tmp_path)}, capture_output=True,

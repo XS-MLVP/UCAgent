@@ -35,7 +35,7 @@
 | 19 | `record_and_report_bugs` | 执行 |
 | 20 | `follow_up_failed_cases` | `runtime_options.ut_case_followup` 为 `reproduce` 或 `fix` 时执行 |
 
-人工环境规格审核、人工环境实现审核和 Mock 阶段分别由 `runtime_options.ut_human_env_spec_review`、`runtime_options.ut_human_env_review`、`runtime_options.ut_mock_components` 控制，默认关闭。没有文档时生成的候选要求保持 inferred/open；阶段存在或被跳过不代表已验证。Formal、Vibe、Increment 是插件工作流（加载对应插件后分别经 `--workflow formal:formal`、`unittest:vibe`、`unittest:incremental` 选用），不能套用上表的验收配置。
+人工环境规格审核、人工环境实现审核和 Mock 阶段分别由 `runtime_options.ut_human_env_spec_review`、`runtime_options.ut_human_env_review`、`runtime_options.ut_mock_components` 控制，默认关闭。没有文档时生成的候选要求保持 inferred/open；阶段存在或被跳过不代表已验证。Formal、Vibe、Increment 是应用工作流（分别经 `--application formal:formal`、`unittest:vibe`、`unittest:incremental` 选用），不能套用上表的验收配置。
 
 ## 2. 阶段字段
 
@@ -85,12 +85,12 @@ stage:
 1. `ucagent/setting.yaml`
 2. `~/.ucagent/setting.yaml`
 3. `ucagent/core/locales/<lang>.yaml`
-4. 任务工作流基线：显式选择的插件工作流，或启动时由 `workflow` 指针解析出的默认任务工作流（mission 提示追加而非替换；不传则纯框架运行）
+4. 任务工作流基线：由 `applications` 选择的应用工作流（mission 提示追加而非替换；空列表表示纯框架运行）
 5. 工作区 `./.ucagent/setting.yaml`
 6. `--config` 指定的文件（未指定时会查找 `config.yaml`）
 7. CLI 参数和 `--override`
 
-`workflow` 指针是启动期选择数据，由 `ucagent` 命令在启动时解析：任何后层（工作区配置、`--config`、`--override`）都可以重定义或置空它，置空即纯框架运行（master 模式即此形态）；配置装配本身不解释该键，直接调用 `get_config` 的库代码需自行解析（用 `resolve_default_task_workflow`）并把结果作为任务工作流传入。显式选择插件工作流时，其基线替换默认工作流（不是叠加在其下）、插在语言默认配置之后、工作区配置之前，详见[插件开发与发布](09_plugins.md)。项目配置的查找范围包括当前启动目录、`~/.ucagent/`、`ucagent/launcher/presets/<lang>/` 和仓库根目录；相对 `--config` 路径并非默认相对于 workspace。
+`applications` 是启动期应用选择列表，详细规则见[应用选择与组合](09_plugins.md#应用选择与组合)。框架默认 `[toffee-ut]`，空列表表示纯框架运行。选中工作流作为独立基线加载，后层配置继续按上述顺序覆盖。库调用可使用 `resolve_task_configuration(..., applications=["toffee-ut:ut"])`；直接加载 YAML 的接口使用 `workflow_config_file`。
 
 列表字段（尤其是 `stage`、`checker`、`reference_files`）由后层整体替换。需要复用已有阶段时，可以用下文的 `ref` 和 `expand` 组成所需的完整列表。
 

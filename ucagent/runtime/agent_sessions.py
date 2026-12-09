@@ -147,7 +147,7 @@ class AgentSessions:
         roots = self.duts.roots
         return any(source.is_relative_to(root) for root in roots)
 
-    def start_super(self, request, *, request_id="operator", continuation_message=None):
+    def start_super(self, request, *, request_id="operator", continuation_message=None, applications=None, plugins=()):
         """Reuse one compatible task by default, continuing exited work through Master relaunch."""
         if self.closed:
             raise RuntimeError("Global session is closing")
@@ -178,13 +178,14 @@ class AgentSessions:
         config = self.settings.target_configs.get(spec.workflow) or profile.config or self.config_file
         if config and not Path(config).is_absolute():
             config = str((self.workspace / config).resolve())
-        identity = {"workflow": spec.workflow, "source_workspace": str(source), "dut_name": dut,
+        applications = list(applications) if applications is not None else [spec.workflow]
+        identity = {"applications": applications, "plugin": list(plugins), "workflow": spec.workflow, "source_workspace": str(source), "dut_name": dut,
                     "preparation": options, "config": config, "override": profile.config_overrides(),
                     "inputs": {key: ref.model_dump() for key, ref in spec.inputs.items()}}
         identity["config_digest"] = business_configuration_digest(
             config, profile.config_overrides(), str(source), entry.workflow.config_file, dut_name=dut,
             template_context_factory=entry.workflow.template_context_factory,
-            config_applications=self.catalog.plugins.values())
+            config_applications=self.catalog.plugins.values(), applications=applications, plugin_selectors=plugins)
         from ucagent.util.log_files import log_source_exclusions
         exclusions = [root for root in self.duts.excluded_paths if not source.is_relative_to(root)]
         exclusions.extend(log_source_exclusions(self.host.log_settings if self.host else {}))
@@ -197,7 +198,8 @@ class AgentSessions:
         if Path(selector).exists():
             selector = str(Path(selector).resolve())
         payload = {**identity, "business_key": business_key, "submission_key": submission_key,
-                   "instruction": spec.instruction, "plugin": [selector], "role": "super",
+                   "instruction": spec.instruction, "role": "super",
+                   "application_sources": [selector if value == spec.workflow else self.catalog.plugins[value.split(":")[0]].selector for value in applications],
                    "output_logs": dict(self.host.log_settings) if self.host else {},
                    "base_root": str(self.root.parent), "source_manifest": manifest,
                    "env": {CONFIG_APPLICATION_SOURCES_ENV: json.dumps({
@@ -221,8 +223,8 @@ class AgentSessions:
             same_workspace = str(source) == str(Path(ws.get("picker_workspace") or row.get("workspace_dir", "")).resolve())
             compatible = (row.get("business_key") == business_key or
                           (not row.get("business_key") and same_workspace
-                           and (not (row.get("workflow") or info.get("workflow"))
-                                or (row.get("workflow") or info.get("workflow")) == spec.workflow)
+                           and (not (row.get("workflow") or info.get("workflow_ref"))
+                                or (row.get("workflow") or info.get("workflow_ref")) == spec.workflow)
                            and (row.get("dut_name") or info.get("dut_name")) == dut))
             selected = (not spec.task_id or row["task_id"] == spec.task_id) and (
                         not spec.workspace_id or row.get("workspace_id") == spec.workspace_id)
@@ -237,7 +239,7 @@ class AgentSessions:
                 continue
             if Path(ws.get("picker_workspace") or ws["workspace_dir"]).resolve() != source or info.get("dut_name") != dut:
                 continue
-            if info.get("workflow") and info["workflow"] != spec.workflow:
+            if info.get("workflow_ref") and info["workflow_ref"] != spec.workflow:
                 continue
             candidates.append({"task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
                                "workspace_dir": ws["workspace_dir"], "process_status": "stopped", "import_workspace": True})
@@ -266,7 +268,7 @@ class AgentSessions:
             self.save()
         return self.agent_status(task["task_id"])
 
-    def start_initial_task(self, *, workflow, dut_name, instruction=None):
+    def start_initial_task(self, *, workflow, dut_name, instruction=None, applications=None, plugins=()):
         """Resolve a CLI task with the same default reuse rule as model tool calls."""
         with self.lock:
             self.startup_sequence += 1
@@ -274,7 +276,7 @@ class AgentSessions:
             self.save()
         return self.start_super(SuperRequest(workflow=workflow, dut_name=dut_name,
             instruction=instruction or f"Verify {dut_name} with {workflow}."), request_id=request_id,
-            continuation_message=instruction or "")
+            continuation_message=instruction or "", applications=applications, plugins=plugins)
 
     def context_tasks(self, request_id=None):
         """Inject a bounded set of request-related/current facts; explicit tools query other history."""

@@ -1761,7 +1761,6 @@ class StageManager(object):
             info.update({
                 "mission_name": self.agent.cfg.mission.name,
                 "dut_name": getattr(self.agent, "dut_name", ""),
-                "workflow": getattr(self.agent, "plugin_workflow", ""),
                 "task_id": self.agent.cfg.get_value("agent_run.task_id") if self.agent.cfg.has_attr("agent_run") else None,
                 "workspace_id": self.agent.cfg.get_value("agent_run.workspace_id") if self.agent.cfg.has_attr("agent_run") else None,
                 "DUT": getattr(self.agent, "dut_name", ""),

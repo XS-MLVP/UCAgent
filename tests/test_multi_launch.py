@@ -60,7 +60,7 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     """Preserve explicit task constraints while launching a non-recursive Super."""
     example = yaml.safe_load((ROOT / "docs/examples/multi-agent.yaml").read_text())
     launch = request(tmp_path, "Adder",
-                     "--workflow", "toffee-ut:ut", "--max-subagents", "3",
+                     "--application", "toffee-ut:ut", "--max-subagents", "3",
                      "--loop-msg", "Keep exact instruction", "--output", "verification",
                      "--override", "multi.super.delegation.limits.worker_tool_calls=17", "--no-use-skill",
                      config=example)
@@ -82,7 +82,7 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     req = {"role": "super", "task_id": ws["task_id"], "workspace_id": ws["workspace_id"], "client_id": "test-client",
            "profile": profile.model_dump(exclude_unset=True), "workflow": prepared.initial_workflow,
            "execution_config": child_launch_config(prepared.cfg),
-           "plugin": [str(ROOT / "ucagent/applications/ToffeeUT")], "dut_name": "Adder",
+           "applications": ["toffee-ut:ut"], "application_sources": [str(ROOT / "ucagent/applications/ToffeeUT")], "dut_name": "Adder",
            "config": str(tmp_path / "launch.yaml"), "instruction": launch.initial_instruction}
     req = server._managed_launch_request(req)
     argv, _ = server._build_ucagent_command(req, {"workspace_dir": str(child), "dut_name": "Adder"},
@@ -90,8 +90,8 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     assert "--no-history" not in argv
     server.stop()
     assert "--internal-super" in argv and "--agent-mode" not in argv
-    assert argv.count("--plugin") == 1
-    assert argv[argv.index("--plugin") + 1] == str(ROOT / "ucagent/applications/ToffeeUT")
+    assert argv.count("--application") == 1
+    assert argv[argv.index("--application") + 1] == "toffee-ut:ut"
     token = LAUNCH_CONFIG.set(req["launch_config"])
     try:
         child_launch = LaunchRequest(**parse_launch_options(get_args(argv[2:])))
@@ -99,7 +99,7 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     finally:
         LAUNCH_CONFIG.reset(token)
     assert agent_role(child_prepared.cfg) == "super" and child_prepared.initial_workflow is None
-    assert child_prepared.plugin_workflow == "toffee-ut:ut" and child_prepared.dut_name == "Adder"
+    assert child_prepared.workflow_ref == "toffee-ut:ut" and child_prepared.dut_name == "Adder"
     assert child_prepared.output == "verification"
     assert child_prepared.cfg.get_value("multi.super.delegation.max_subagents") == 3
     assert child_plan.backend == "codex"
@@ -127,7 +127,7 @@ def test_explicit_profile_backend_and_worker_limit(tmp_path, flags, configured, 
 
 
 @pytest.mark.parametrize("flags,error", [
-    (["--agent-mode", "multi", "--workflow", "unittest:unittest"], "DUT name"),
+    (["--agent-mode", "multi", "--application", "unittest:unittest"], "DUT name"),
     (["DUT", "--agent-mode", "single", "--max-subagents", "2"], "multi-agent execution"),
     (["--agent-mode", "multi", "--max-subagents", "129"], "1..128"),
     (["DUT", "--internal-super"], "agent_run.task_id"),
@@ -161,7 +161,7 @@ def test_replaced_mode_fields_are_rejected(tmp_path, key, value):
 @pytest.mark.parametrize("allowed", ["unittest:unittest", ["unittest:incremental"]])
 def test_startup_workflow_obeys_catalog_policy(tmp_path, allowed):
     """Reject malformed policy and exact startup tasks outside the allowed catalog."""
-    launch = request(tmp_path, "Adder", "--agent-mode", "multi", "--workflow", "unittest:unittest",
+    launch = request(tmp_path, "Adder", "--agent-mode", "multi", "--application", "unittest:unittest",
                      config={'multi': {'global': {'policy': {'allowed_workflows': allowed}}}})
     with pytest.raises(ValueError, match="multi.global.policy.allowed_workflows"):
         prepare_launch(launch)
@@ -211,8 +211,8 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_subag
     """Use real processes, MCP, delegation, Checker receipts and final Global delivery."""
     workspace, plugin, config = process_fixture
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
-        "--plugin", str(plugin), "--config", str(config), "--override", 'multi.global.policy.allowed_workflows=["multi-evidence:verify"]', "--exit-on-completion", "--no-embed-tools", "--no-history"]
-    command += ["--workflow", "multi-evidence:verify"] if direct else ["--loop-msg", "Verify DUT using the evidence workflow"]
+        "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config), "--override", 'multi.global.policy.allowed_workflows=["multi-evidence:verify"]', "--exit-on-completion", "--no-embed-tools", "--no-history"]
+    command += ["--application", "multi-evidence:verify"] if direct else ["--loop-msg", "Verify DUT using the evidence workflow"]
     if logged:
         command += ["--log-file", str(workspace / "logs/system.log"),
                     "--msg-file", str(workspace / "messages/chat.log")]
@@ -308,7 +308,7 @@ def test_real_process_session_switches_workflow_and_dut(process_fixture):
     cfg["multi"] = {"global": {"policy": {"allowed_workflows": ["multi-evidence:verify", "multi-evidence:review"]}}}
     config.write_text(yaml.safe_dump(cfg))
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "--agent-mode", "multi",
-        "--plugin", str(plugin), "--config", str(config),
+        "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config),
         "--loop-msg", "Verify DUT, review the same DUT, then verify ALU", "--exit-on-completion", "--no-history"]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=100)
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
@@ -333,7 +333,7 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
     cfg["common"]["agent"]["backend"]["fixture_multi"]["args"]["argv"].append("--pause-fixture")
     config.write_text(yaml.safe_dump(cfg))
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
-               "--plugin", str(plugin), "--workflow", "multi-evidence:verify", "--config", str(config),
+               "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--application", "multi-evidence:verify", "--config", str(config),
                "--exit-on-completion", "--no-history"]
     log = workspace.parent / "process-test.log"
     with log.open("w") as output:
@@ -380,7 +380,7 @@ def test_real_reopen_default_reuses_accepted_task(process_fixture):
     """A second Global process reopens default and delivers existing evidence without rerunning it."""
     workspace, plugin, config = process_fixture
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
-               "--workflow", "multi-evidence:verify", "--plugin", str(plugin), "--config", str(config),
+               "--application", "multi-evidence:verify", "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config),
                "--exit-on-completion"]
     first = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert first.returncode == 0, first.stdout[-4000:] + first.stderr[-2000:]
@@ -418,7 +418,7 @@ def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(pr
     cfg["common"]["agent"]["backend"]["fixture_multi"]["args"]["argv"].append("--restart-fixture")
     config.write_text(yaml.safe_dump(cfg))
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
-        "--workflow", "multi-evidence:verify", "--plugin", str(plugin), "--config", str(config), "--exit-on-completion"]
+        "--application", "multi-evidence:verify", "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config), "--exit-on-completion"]
     previous, timestamp, accepted_file = None, None, None
     for invocation in range(2):
         if invocation == 1 and repair_before_restart:
@@ -492,7 +492,7 @@ def test_real_global_reuses_running_web_master(process_fixture):
         client = MasterTaskClient.discover(workspace)
         original_url = client.url
         command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
-            "--workflow", "multi-evidence:verify", "--plugin", str(plugin), "--config", str(config), "--exit-on-completion"]
+            "--application", "multi-evidence:verify", "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config), "--exit-on-completion"]
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
         assert result.returncode == 0, result.stdout[-8000:] + result.stderr[-2000:]
         assert server.is_ready and MasterTaskClient.discover(workspace).url == original_url
@@ -538,7 +538,7 @@ def test_real_concurrent_supers_use_distinct_ports_and_output_workspaces(process
     assert server.start()[0]
     try:
         client = MasterTaskClient.discover(workspace)
-        request = {'workflow': 'multi-evidence:verify', 'plugin': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace), 'dut_name': 'DUT', 'instruction': 'Verify evidence', 'role': 'super', 'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi', 'fixture_multi': {'args': {}}}}, 'delegation': {'max_subagents': 1}}}, 'owner_session_id': str(workspace / 'output/default'), 'base_root': str(workspace / 'output'), 'execution_policy': {'max_parallel_supers': 2, 'max_runs_per_request': 3}, 'use_zip_workspace': False}
+        request = {'workflow': 'multi-evidence:verify', 'applications': ['multi-evidence:verify'], 'application_sources': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace), 'dut_name': 'DUT', 'instruction': 'Verify evidence', 'role': 'super', 'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi', 'fixture_multi': {'args': {}}}}, 'delegation': {'max_subagents': 1}}}, 'owner_session_id': str(workspace / 'output/default'), 'base_root': str(workspace / 'output'), 'execution_policy': {'max_parallel_supers': 2, 'max_runs_per_request': 3}, 'use_zip_workspace': False}
         for i in range(2):
             client.request("POST", "/api/tasks", body={**request, "submission_key": f"parallel-{i}", "request_id": f"request-{i}"})
         deadline = time.monotonic() + 60
@@ -584,7 +584,7 @@ def test_real_child_config_inherits_private_execution_settings(process_fixture):
         '        path = Path(self.workspace)')
     provider.write_text(content)
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
-        "--plugin", str(plugin), "--config", str(config), "--workflow", "multi-evidence:verify",
+        "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config), "--application", "multi-evidence:verify",
         "--override", "multi.sub.agent.cmd_timeout=17", "--exit-on-completion", "--no-embed-tools", "--no-history"]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert marker not in result.stdout + result.stderr

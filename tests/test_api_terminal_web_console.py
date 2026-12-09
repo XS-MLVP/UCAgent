@@ -23,7 +23,7 @@ def test_web_console_child_preserves_application_and_end_of_options(application,
             argv = shlex.split(command(kwargs["host"], kwargs["port"]))
             entrypoint = argv.index(sys.executable) + 1
             args = get_args(argv[entrypoint + 1:])
-            assert args.application == application
+            assert args.applications == ([application] if application else None)
             assert args.web_console_session_host == "localhost"
             assert args.web_console_session_port == 8443
             assert args.workspace == "workspace with spaces"

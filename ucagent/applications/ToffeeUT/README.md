@@ -20,7 +20,7 @@ python -m ucagent toffee-ut /abs/workspace MyDUT --output ut_project \
 
 用相同 workspace、DUT 和 `--output` 重新打开。工程就是工作区时用 `--output .`。已有 `testbenches/<DUT>/` 工程先核验再沿用，不搬目录、不重写可以复用的规格和测试。只接手部分工作时，可用 `toffee-ut:adopt` 盘点，或在 `ut` 用 `ut_task` 和 `ut_task_stages` 指定范围。
 
-已有问题时，在相同启动命令中通过 `--workflow` 切换工作流并指定 CASE：
+已有问题时，在相同启动命令中通过 `--application` 切换工作流并指定 CASE：
 
 | 入口 | 操作者提供 | 工作内容 |
 |---|---|---|

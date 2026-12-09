@@ -54,7 +54,7 @@ def cli_command(tmp_path, *, human=False, backend="test", require_mcp=False):
     (tmp_path / "DUT").mkdir(exist_ok=True)
     (tmp_path / "DUT/README.md").write_text("# DUT\nTest configuration\n")
     (tmp_path / "runtime_test_backend.py").write_text(BACKEND)
-    config = {'workflow': None, 'common': {'agent': {'backend': {'key_name': backend, 'test': {'clss': 'runtime_test_backend.TestBackend'}}, 'langfuse': {'enable': False}, 'loop_settings': {'max_loop_retry': 1, 'retry_delay_start': 0, 'retry_delay_end': 0}}}, 'runtime_options': {'test_require_mcp': require_mcp}, 'skill': {'use_skill': False}, 'vmanager': {'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': 'review', 'desc': 'Evidence', 'task': ['Verify evidence'], 'need_human_check': human, 'checker': []}]}
+    config = {'applications': [], 'common': {'agent': {'backend': {'key_name': backend, 'test': {'clss': 'runtime_test_backend.TestBackend'}}, 'langfuse': {'enable': False}, 'loop_settings': {'max_loop_retry': 1, 'retry_delay_start': 0, 'retry_delay_end': 0}}}, 'runtime_options': {'test_require_mcp': require_mcp}, 'skill': {'use_skill': False}, 'vmanager': {'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': 'review', 'desc': 'Evidence', 'task': ['Verify evidence'], 'need_human_check': human, 'checker': []}]}
     path = tmp_path / "runtime.yaml"
     path.write_text(yaml.safe_dump(config))
     return [sys.executable, str(ROOT / "ucagent.py"), str(tmp_path), "DUT", "--config", str(path),
