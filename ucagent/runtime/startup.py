@@ -102,11 +102,10 @@ class StartupCommands:
     def wait_for_operation(self, context, operation_id, *, wait_models=True):
         """Wait for the action and its continuation children while remaining cancellable."""
         row = self.host.operations.wait_tree(context, operation_id, wait_models=wait_models)
-        descendants = {operation_id}
-        # Records are insertion-ordered, so parents always precede their children.
-        for child in self.host.operations.list(details=False):
-            if child["parent_id"] in descendants:
-                descendants.add(child["id"])
+        pending = [operation_id]
+        while pending:
+            for child in self.host.operations.children(pending.pop()):
+                pending.append(child["id"])
                 if child["model"]:
                     self.model_started = True
                     self._model_id = child["id"]

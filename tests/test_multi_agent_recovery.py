@@ -720,7 +720,8 @@ def test_unified_progress_restores_stage_batch_and_super(tmp_path, multi, progre
         if progress_file:
             assert not (tmp_path / ".ucagent/ucagent_info.json").exists()
         if multi:
-            assert not {"workflow", "stages", "recovered", "version"} & saved["multi_agent"].keys()
+            assert not {"workflow", "stages", "recovered"} & saved["multi_agent"].keys()
+            assert saved["multi_agent"]["version"] == 2
         agent = make_agent(tmp_path, stages=[batch_stage()], multi=multi, no_history=False, config_overrides=cfg)
         restored = agent.stage_manager.get_current_stage().checker[0].batch
         assert restored.gen_task_list == batch["gen_task_list"]

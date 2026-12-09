@@ -180,7 +180,7 @@ async def test_independent_super_sub_pages_and_draft(global_session):
         node = app.query_one("#agent-tree", Tree).root.children[0]
         assert "running" in node.label.plain and "produce" in node.label.plain
         assert "\n" not in node.label.plain
-        assert node.children[0].label.plain == "running · 1-prepare"
+        assert not node.children  # Sub details load only after opening the Super.
         app.open_agent(a)
         await wait_for_agent_messages(pilot, a, "SUPER DETAILS")
         assert isinstance(app.screen, AgentScreen)
@@ -262,7 +262,7 @@ async def test_inflight_refresh_can_finish_after_view_detaches(global_session, m
     app = GlobalApp(frontend)
     entered, release = threading.Event(), threading.Event()
     original = runtime.list_agents
-    def slow_snapshot():
+    def slow_snapshot(*args, **kwargs):
         entered.set()
         assert release.wait(3)
         return original()
@@ -270,6 +270,7 @@ async def test_inflight_refresh_can_finish_after_view_detaches(global_session, m
         await pilot.pause(.3)
         app.global_timer.stop()
         monkeypatch.setattr(runtime, "list_agents", slow_snapshot)
+        app.change_cursor = None
         refresh = asyncio.create_task(app.refresh_global())
         try:
             assert await asyncio.to_thread(entered.wait, 2)
@@ -472,7 +473,7 @@ def test_sub_retry_changes_stream_and_filters_previous_attempt():
     child = {"worker_id": "plan/task", "attempt": 1, "statistics": {"Tool Calls": 2}}
     events = [{"worker_id": child["worker_id"], "worker_attempt": i, "kind": "console"} for i in (1, 2)]
     parent = SimpleNamespace(task_id="super", snapshot=lambda: {
-        "children": [child], "statistics": {"Tool Calls": 999}, "readonly": False, "connected": True, "stream_id": "super/client-1"},
+        "client_id": "client-1", "children": [child], "statistics": {"Tool Calls": 999}, "readonly": False, "connected": True, "stream_id": "super/client-1"},
         events_since=lambda cursor, **kwargs: {"data": events, "cursor": 2})
     view = SubAgentView(parent, child["worker_id"])
     first = view.snapshot()
@@ -736,12 +737,16 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
     old = copy.deepcopy(task["children"][0])
     old.update(client_id="client-1", historical=True, readonly=True, connected=False,
                status="verified", summary="Original result")
-    task.update(client_id="client-2", worker_history=[old])
+    task.update(client_id="client-2")
     prior = runtime.client.request
     event_reads, log_reads = [], []
 
     def request(method, path, *, body=None, params=None):
         """Use saved text logs after the requested historical live stream has ended."""
+        if path.endswith("/workers"):
+            return {"workers": [{key: old[key] for key in ("worker_id", "client_id", "status", "attempt")}], "cursor": "old", "has_more": False}
+        if "/worker/client-1/" in path:
+            return {"worker": old}
         if path.endswith("/events"):
             event_reads.append(params["client_id"])
             return {"available": False, "data": [], "cursor": params["after"], "has_more": False}
@@ -764,11 +769,14 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
     app = GlobalApp(frontend)
     async with app.run_test(size=(140, 46)) as pilot:
         await app.refresh_global()
-        tree = app.query_one("#agent-tree", Tree)
-        old_node, new_node = tree.root.children[0].children
-        assert old_node.label.plain == "verified · 1-prepare"
-        assert new_node.label.plain == "running · 2-prepare"
-        app.on_tree_node_selected(Tree.NodeSelected(old_node))
+        app.open_agent(task_id)
+        await pilot.pause(.2)
+        parent_page = app.screen
+        await parent_page.refresh_snapshot()
+        tree = parent_page.query_one("#sub-tree", Tree)
+        new_node, old_node = tree.root.children
+        assert "verified" in old_node.label.plain
+        parent_page.on_tree_node_selected(Tree.NodeSelected(old_node))
         await wait_for_agent_messages(pilot, worker_id, "Original result")
         old_page = app.screen
         assert old_page.snapshot_data["readonly"] and not old_page.snapshot_data["connected"]
@@ -785,12 +793,12 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
         with pytest.raises(ValueError, match="read-only"):
             old_page.view.submit_input("do not send to replacement")
         await pilot.press("escape")
-        app.on_tree_node_selected(Tree.NodeSelected(new_node))
+        parent_page.on_tree_node_selected(Tree.NodeSelected(new_node))
         await wait_for_agent_messages(pilot, worker_id, "Message from client-2")
         assert app.screen is not old_page
         assert "Message from client-1" not in panel_text(app.screen.messages_panel)
         await pilot.press("escape")
-        app.on_tree_node_selected(Tree.NodeSelected(old_node))
+        parent_page.on_tree_node_selected(Tree.NodeSelected(old_node))
         await pilot.pause(.2)
         assert app.screen is old_page
         assert panel_text(old_page.messages_panel).count("Original result") == 1
@@ -807,6 +815,8 @@ def test_sub_relaunch_between_snapshot_and_event_query_uses_original_cursor(empt
 
     def unavailable(method, path, *, params):
         """Report the original live stream as ended without serving replacement events."""
+        if path.endswith("/workers"):
+            return {"workers": [], "cursor": "", "has_more": False}
         requests.append(params)
         return {"available": False, "data": [], "cursor": params["after"]}
 
@@ -854,6 +864,10 @@ async def test_navigation_uses_tree_snapshot_and_hidden_page_stops_polling(globa
         app.open_agent(task_id)
         await wait_for_agent_messages(pilot, task_id, "SUPER DETAILS")
         page = app.screen
+        deadline = asyncio.get_running_loop().time() + 3
+        while "mission" not in page.snapshot_data:
+            assert asyncio.get_running_loop().time() < deadline
+            await pilot.pause(.01)
         assert page.snapshot_data["mission"]["mission_name"] == "Full workflow"
         deadline = asyncio.get_running_loop().time() + 1.5
         while not calls:
@@ -992,7 +1006,18 @@ async def test_global_tree_preserves_expansion_across_snapshot_changes(global_se
     saved_output(runtime, a)
     saved_output(runtime, b)
     state = runtime.list_agents()
-    monkeypatch.setattr(runtime, "list_agents", lambda: state)
+    for row in state["agents"]:
+        row.update(runtime.agent_status(row["task_id"]))
+    monkeypatch.setattr(runtime, "list_agents", lambda *args: state)
+    observed = set(row["task_id"] for row in state["agents"])
+    def changes(after):
+        """Emulate indexed display changes and explicit removals."""
+        current = {row["task_id"] for row in state["agents"]}
+        events = [{"task_id": row["task_id"], "task": row, "deleted": False} for row in state["agents"]]
+        events.extend({"task_id": key, "deleted": True} for key in observed - current)
+        observed.clear(); observed.update(current)
+        return {"changes": events, "cursor": after + 1, "has_more": False}
+    monkeypatch.setattr(runtime.client, "changes", changes)
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
         app.global_timer.stop()
@@ -1069,3 +1094,22 @@ async def test_agent_sub_tree_preserves_root_expansion_on_refresh(global_session
         runtime.client.rows[task_id]["children"][0]["status"] = "succeeded"
         await screen.refresh_snapshot()
         assert tree.root.is_expanded
+
+
+@pytest.mark.asyncio
+async def test_older_hidden_pages_release_their_widgets(global_session):
+    """Visiting many tasks retains only two hidden screens and their recent drafts."""
+    frontend, runtime, _ = global_session
+    tasks = [start(runtime, independent=True, request_id=f'page-{i}')["task_id"] for i in range(5)]
+    for task_id in tasks:
+        saved_output(runtime, task_id)
+    app = GlobalApp(frontend)
+    async with app.run_test(size=(100, 30)) as pilot:
+        for task_id in tasks:
+            app.open_agent(task_id)
+            await wait_for_agent_messages(pilot, task_id, 'SUPER DETAILS')
+            app.screen.action_back()
+            await pilot.pause(.05)
+            await app.release_hidden_pages()
+        assert list(app.pages) == tasks[-2:]
+        assert all(not app.is_screen_installed(task_id) for task_id in tasks[:-2])

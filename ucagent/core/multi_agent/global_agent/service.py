@@ -45,4 +45,4 @@ class GlobalAgentService:
         """Present existing task facts before selecting or launching work."""
         return ("Respond to the current user request. Inspect existing Master tasks and reuse compatible work before creating a new task. "
                 "Use ContinueSuper for requests to continue, restart, recover or retry an existing task. Their status and accepted results arrive automatically; distinguish pending continuation from running work. Do not poll or declare completion early.\n"
-                + json.dumps({"catalog": self.list_workflows(), "tasks": self.runtime.list_agents() if self.runtime else {}}, ensure_ascii=False))
+                + json.dumps({"catalog": self.list_workflows(), "tasks": self.runtime.context_tasks(CURRENT_REQUEST.get()) if self.runtime else {}}, ensure_ascii=False))

@@ -76,12 +76,18 @@ def test_corrupt_database_releases_writer_without_overwrite(managed):
     """A failed load leaves the original document intact and releases its OS lease."""
     server, _ = managed
     server.stop()
-    path = Path(server._tasks_path)
-    path.write_text("broken")
-    with pytest.raises(ValueError, match="Cannot load persistent state"):
+    import sqlite3
+    server.store.db.close()
+    path = Path(server._db_dir) / "management.sqlite3"
+    original = path.read_bytes()
+    path.write_bytes(b"broken")
+    with pytest.raises(sqlite3.DatabaseError):
         MasterApiServer(workspace=server.workspace, cfg=server.cfg)
-    assert path.read_text() == "broken"
-    path.write_text('{"tasks": {}}')
+    assert path.read_bytes() == b"broken"
+    path.write_bytes(original)
+    from ucagent.runtime.task_store import TaskStore
+    server.store = TaskStore(server._db_dir)
+    server._load_db()
     restored = MasterApiServer(workspace=server.workspace, cfg=server.cfg)
     restored.stop()
 
@@ -102,7 +108,7 @@ def test_prepare_once_and_keep_queue_record_visible(managed, monkeypatch):
     monkeypatch.setattr(server, "_launch_validated_task", launch)
     server._dispatch_waiting_tasks()
     assert server._get_task(task["task_id"])["process_status"] == "starting"
-    budget = json.loads((Path(server._db_dir) / "request_budgets.json").read_text())
+    budget = dict(server.store.budgets)
     assert next(iter(budget.values()))["submissions"] == ["submit-1"]
 
 
@@ -131,7 +137,7 @@ def test_accepted_history_survives_workspace_changes_and_relaunch(managed, monke
     assert server._run_relaunch({"task_id": task["task_id"], "submission_key": "continue-1"}) is new
     with pytest.raises(ValueError, match="current task"):
         server._store_workflow_result(old_client, result.model_dump())
-    assert (Path(server._db_dir) / "task_history" / task["task_id"] / old_client / "task.json").is_file()
+    assert server.store.execution(task["task_id"], old_client) is not None
     assert accepted.read_text() == "evidence"
 
 
@@ -264,7 +270,7 @@ def test_request_budget_and_old_submission_keys_survive_relaunch(managed, monkey
     assert server._run_relaunch({"task_id": task["task_id"], "expected_client_id": old_client,
                                 "submission_key": request["submission_key"]}) is replacement
     assert len(server._tasks) == len(server._workspaces) == 1
-    saved = json.loads((Path(server._db_dir) / "request_budgets.json").read_text())
+    saved = dict(server.store.budgets)
     assert next(iter(saved.values()))["submissions"] == ["submit-1", "continue-1"]
 
 
@@ -337,7 +343,7 @@ def test_cancelled_work_preserves_failure_budget(managed, phase):
     req = {**request, "submission_key": "after-cancel"}
     server._charge_request(req, previous=task)
     assert req["failure_count"] == 0
-    budget = json.loads((Path(server._db_dir) / "request_budgets.json").read_text())
+    budget = dict(server.store.budgets)
     assert next(iter(budget.values()))["submissions"] == ["submit-1", "after-cancel"]
 
 
@@ -447,7 +453,7 @@ def test_catalog_config_sources_survive_master_queue_and_command(managed):
     sources = {"installed": "installed", "local": str(config.parent / "provider/ucagent-plugin.toml")}
     request["env"] = {CONFIG_APPLICATION_SOURCES_ENV: json.dumps(sources)}
     task = prepare(server, request)
-    persisted = json.loads(Path(server._tasks_path).read_text())["tasks"][task["task_id"]]
+    persisted = json.loads(server.store.db.connection.execute("SELECT data FROM records WHERE collection='tasks' AND key=?", (task["task_id"],)).fetchone()[0])
     assert "cli_args_structured" not in persisted
     assert server.store.restore_launch(persisted)["cli_args_structured"]["env"] == request["env"]
     req = server._managed_launch_request(copy.deepcopy(task["cli_args_structured"]))
@@ -520,7 +526,7 @@ def test_deleted_task_keeps_history_and_publishes_removal(managed):
         history = client.get(f"/api/task/{task_id}/history")
         assert history.status_code == 200
         assert history.json()["history"][0]["evidence_status"] == "accepted"
-    assert task_id not in json.loads(Path(server._tasks_path).read_text())["tasks"]
+    assert server.store.db.connection.execute("SELECT 1 FROM records WHERE collection='tasks' AND key=?", (task_id,)).fetchone() is None
 
 
 def test_unavailable_workflow_stays_within_evidence_failure_boundary(managed, monkeypatch):
@@ -578,15 +584,16 @@ def test_relaunch_retains_sub_views_and_original_text_log(managed, monkeypatch):
     replacement = server._run_relaunch({"task_id": task["task_id"], "expected_client_id": old_client,
                                         "submission_key": "resume-with-subs", "request_id": "request-000002"})
     pending = project_task_status(server._task_public(replacement))
-    assert [row["status"] for row in pending["children"]] == ["verified", "interrupted"]
-    assert all(row["historical"] and row["readonly"] and not row["connected"] for row in pending["children"])
+    assert pending["children"] == []
+    history = server.store.worker_page(task["task_id"], client_id=old_client)
+    assert {row["worker_id"] for row in history["workers"]} == {"old-done", "shared-id"}
     live = {"task_id": replacement["task_id"], "client_id": replacement["client_id"], "children": [
         {"worker_id": "shared-id", "stage_index": 1, "status": "running", "attempt": 1,
          "mission": {"stages": [{"index": 1, "name": "implement"}]}}]}
     replacement["runtime_snapshot"] = live
     projected = project_task_status(server._task_public(replacement), live)
-    assert [row["display_name"] for row in projected["children"]] == ["1-prepare", "2-implement", "3-implement"]
-    assert [row["client_id"] for row in projected["children"]] == [old_client, old_client, replacement["client_id"]]
+    assert [row["display_name"] for row in projected["children"]] == ["1-implement"]
+    assert [row["client_id"] for row in projected["children"]] == [replacement["client_id"]]
     assert project_task_status(projected)["children"] == projected["children"]
     server._save_db()
     server.stop()
@@ -596,6 +603,10 @@ def test_relaunch_retains_sub_views_and_original_text_log(managed, monkeypatch):
             client.auth = ("", "operator-test")
             current = client.get(f"/api/task/{task['task_id']}").json()["task"]
             assert project_task_status(current)["children"] == projected["children"]
+            archived = client.get(f"/api/task/{task['task_id']}/worker/{old_client}/shared-id").json()["worker"]
+            assert archived["status"] == "interrupted"
+            assert archived["historical"] and archived["readonly"] and not archived["connected"]
+            assert archived["attempt"] == 2
             page = client.get(f"/api/task/{task['task_id']}/logs",
                               params={"client_id": old_client, "channel": "messages",
                                       "worker_id": "shared-id", "worker_attempt": 2}).json()

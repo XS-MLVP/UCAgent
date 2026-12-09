@@ -398,17 +398,21 @@ function buildAgentsParams(overrides = {}) {
     'page_size': _pageSize,
     'sort_by': _sortBy,
     'sort_desc': _sortDesc ? 'true' : 'false',
+    'q': currentSearchQuery(),
     ...overrides,
   };
   return new URLSearchParams(params);
 }
+let agentLoadGeneration = 0;
 async function loadAgentPage() {
+  const generation = ++agentLoadGeneration;
   const params = buildAgentsParams();
   const url = `/api/agents?${params}`;
   console.log(`[API] Fetching: ${url}`);
   const r = await fetch(url);
   if (!r.ok) throw new Error(r.statusText);
   const d = await r.json();
+  if (generation !== agentLoadGeneration) return;
   _allAgents = d.agents || [];
   // Update pagination info from server response
   _currentPage = d.page || 1;
@@ -430,10 +434,7 @@ async function fetchAgents() {
     if (cleanedDuplicates) {
       await loadAgentPage();
     }
-    if (currentSearchQuery()) {
-      _allAgents = await fetchAllAgentsSnapshot();
-      _isSearching = true;
-    }
+
   } catch (e) {
     console.error('Fetch error:', e);
   }
@@ -697,32 +698,11 @@ function duplicateOnlineWarnings(agents, idsToRemove = new Set()) {
   warnings.sort((a, b) => String(a.taskId).localeCompare(String(b.taskId)));
   return warnings;
 }
-async function fetchAllAgentsSnapshot() {
-  const pageSize = 1000;
-  const agents = [];
-  let page = 1;
-  let totalPages = 1;
-  do {
-    const params = buildAgentsParams({
-      'page': page,
-      'page_size': pageSize,
-      'sort_by': 'last_seen',
-      'sort_desc': 'true',
-    });
-    const r = await fetch(`/api/agents?${params}`);
-    if (!r.ok) throw new Error(r.statusText);
-    const d = await r.json();
-    agents.push(...(d.agents || []));
-    totalPages = d.total_pages || 1;
-    page++;
-  } while (page <= totalPages);
-  return agents;
-}
 async function reconcileTaskClientDuplicates() {
   if (_duplicateCleanupRunning) return false;
   _duplicateCleanupRunning = true;
   try {
-    const snapshot = (_totalCount <= _allAgents.length) ? _allAgents.slice() : await fetchAllAgentsSnapshot();
+    const snapshot = _allAgents.slice();
     const groups = groupAgentsByTask(snapshot);
     const idsToDelete = new Set();
     groups.forEach(items => {
@@ -1021,26 +1001,10 @@ function updateSortOrderButton() {
   btn.textContent = _sortDesc ? '↓ Desc' : '↑ Asc';
 }
 function onSearchChange() {
-  const q = currentSearchQuery();
   _currentPage = 1;
+  _isSearching = false;
   localStorage.setItem('master-current-page', '1');
-  // If user is now searching and wasn't before, need to fetch all data for client-side filtering
-  if (q && !_isSearching) {
-    _isSearching = true;
-    fetchAllAgentsSnapshot()
-      .then(agents => {
-        _allAgents = agents;
-        renderTable();
-      })
-      .catch(e => console.error('Search fetch error:', e));
-  } else if (!q && _isSearching) {
-    _isSearching = false;
-    // User cleared search: go back to normal pagination from server
-    fetchAgents();
-  } else {
-    // Searching continues or no search: just re-render
-    renderTable();
-  }
+  fetchAgents();
 }
 // ── Select / batch ─────────────────────────────────────────────────────────
 function onRowCheckbox(cb) {

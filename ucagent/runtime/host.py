@@ -56,7 +56,8 @@ class RuntimeHost:
         self._thread = None
         self._steps = set()
         self._controls = set()
-        self._seen_operations = set()
+        self._completion_cursor = 0
+        self._model_finished = False
         from ucagent.util.log import multi_log_settings
         from uuid import uuid4
         from ucagent.util.config import Config
@@ -324,13 +325,15 @@ class RuntimeHost:
                     self._wake.wait(0.1)
                     self._wake.set()
                 continue
-            records = self.operations.list(details=False)
-            active_models = any(row["model"] and row["state"] not in TERMINAL_STATES for row in records)
-            for record in records:
-                if not record["model"] or record["state"] not in TERMINAL_STATES or record["id"] in self._seen_operations:
-                    continue
-                self._seen_operations.add(record["id"])
-                record = self.operations.get(record["id"])
+            with self.operations._lock:
+                self._completion_cursor, completed = self.operations.completed_since(
+                    self._completion_cursor, model=True)
+                records = self.operations.list(active=True, details=False)
+                active_models = any(row["model"] for row in records)
+            if len(completed) == 32:
+                self._wake.set()
+            for record in completed:
+                self._model_finished = True
                 if getattr(self.agent, "multi_agent", None) is not None and record["command"] in {"chat", "short_prompt"}:
                     continue
                 reason = (record["result"] or {}).get("reason") if isinstance(record["result"], dict) else None
@@ -364,7 +367,7 @@ class RuntimeHost:
                             self.execution_state = "handoff"
                         elif service.workflow_state == "waiting_plan":
                             self.execution_state = "idle"
-            if (not getattr(self, "agent_sessions", None) and not self.workflow_chain_owned and self.mode == "once" and self._seen_operations and not self.startup.active
+            if (not getattr(self, "agent_sessions", None) and not self.workflow_chain_owned and self.mode == "once" and self._model_finished and not self.startup.active
                     and self.execution_state in {"idle", "failed"}
                     and not (getattr(self.agent, "multi_agent", None) and self.agent.multi_agent.has_active())
                     and not any(row["model"] and row["state"] not in TERMINAL_STATES for row in records)):

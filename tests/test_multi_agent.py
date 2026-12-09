@@ -690,11 +690,16 @@ def test_new_plan_id_cannot_refresh_exhausted_logical_budget(agent):
         tool(worker, "CurrentTips")
         tool(worker, "CurrentTips")
     service.runner_factory = run
+    first = None
     for name in ["first", "renamed"]:
         service.submit({"plan_id": name, "tasks": [{"id": name, "instruction": "same target"}]})
         result = finish(service, name)
         assert result["tasks"][0]["state"] == "needs_attention"
-    first, second = service.records.values()
+        if first is None:
+            first = next(iter(service.records.values()))
+    second = next(iter(service.records.values()))
+    assert first.key not in service.records
+    assert service.status("first")["tasks"][0]["task_id"] == first.key
     assert first.budget is second.budget
     assert first.deadline == second.deadline
     assert first.calls == 3

@@ -176,34 +176,38 @@ def test_private_task_storage_survives_recovery_without_public_credentials(tmp_p
             "waiting_request": {"profile": {"super": {"agent": {"backend": {"custom": {"args": {"header": marker}}}}}}},
             "env": {"CUSTOM_CREDENTIAL": marker}, "resolved_command": ["ucagent", "--internal-super"]}
     store = TaskStore(tmp_path)
-    store.save(agents={}, tasks={"tasks": {"task": task}}, workspaces={})
+    store.tasks["task"] = task
+    store.flush()
     store.archive(task)
-    for path in [tmp_path / "tasks.json", tmp_path / "task_history/task/client/task.json"]:
-        assert marker not in path.read_text()
+    for (document,) in store.db.connection.execute("SELECT data FROM records WHERE collection IN ('tasks','history')"):
+        assert marker not in document
     blobs = list((tmp_path / "private_launch").glob("*.json"))
     assert len(blobs) == 1
     assert blobs[0].stat().st_mode & 0o777 == 0o600
     assert blobs[0].parent.stat().st_mode & 0o777 == 0o700
     reopened = TaskStore(tmp_path)
-    assert reopened.read("tasks.json", {})["tasks"]["task"] == task
-    assert reopened.read("task_history/task/client/task.json", {}) == task
+    assert reopened.tasks["task"] == task
+    assert reopened.execution("task", "client") == task
     blobs[0].unlink()
     with pytest.raises(ValueError, match="private launch configuration"):
-        reopened.read("tasks.json", {})
+        TaskStore(tmp_path).tasks["task"]
 
 
 def test_superseded_private_material_is_pruned_but_history_is_retained(tmp_path):
     """Cleanup follows committed references, preserving archived execution recovery."""
     store = TaskStore(tmp_path)
     task = {"role": "super", "task_id": "task", "client_id": "first", "cli_args_structured": {"value": 1}}
-    store.save(agents={}, tasks={"tasks": {"task": task}}, workspaces={})
+    store.tasks["task"] = task
+    store.flush()
     store.archive(task)
     task = {**task, "client_id": "second", "cli_args_structured": {"value": 2}}
-    store.save(agents={}, tasks={"tasks": {"task": task}}, workspaces={})
+    store.tasks["task"] = task
+    store.flush()
     assert len(list((tmp_path / "private_launch").glob("*.json"))) == 2
-    store.save(agents={}, tasks={"tasks": {}}, workspaces={})
+    del store.tasks["task"]
+    store.flush()
     assert len(list((tmp_path / "private_launch").glob("*.json"))) == 1
-    assert store.read("task_history/task/first/task.json", {})["cli_args_structured"] == {"value": 1}
+    assert store.execution("task", "first")["cli_args_structured"] == {"value": 1}
 
 
 @pytest.mark.parametrize("context", [None, {"layers": [], "overrides": {}, "private": "fixture-secret"},

@@ -12,7 +12,8 @@ from contextvars import ContextVar
 import math
 import json
 import logging
-from tempfile import SpooledTemporaryFile
+import sqlite3
+import weakref
 from pathlib import Path
 import random
 import shlex
@@ -95,7 +96,8 @@ class OperationRecord:
     done: threading.Event = field(default_factory=threading.Event)
     thread: threading.Thread | None = None
 
-    archive: tuple[int, int] | None = None
+    archive: int | None = None
+    completion_sequence: int = 0
     error_summary: dict | None = None
 
     def snapshot(self, *, details=True):
@@ -304,12 +306,25 @@ class OperationExecutor:
         self._clock = clock
         self._lock = threading.RLock()
         self._records: dict[str, OperationRecord] = {}
-        self._completed: list[str] = []
-        # Payloads spill to an anonymous temporary file after 4 MiB. IDs and
-        # lifecycle metadata remain queryable for wait/cancel and parent traversal.
-        self._archive = SpooledTemporaryFile(max_size=4 * 1024 * 1024, mode="w+b")
+        # An anonymous disk database dies with this executor; completed operations
+        # remain queryable without retaining Event/Thread objects or payloads.
+        self._archive = sqlite3.connect("", check_same_thread=False)
+        self._archive.execute("PRAGMA cache_size=-2048")
+        self._archive.executescript("""
+            CREATE TABLE completed (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
+                session_id TEXT, parent_id TEXT, model INTEGER NOT NULL,
+                metadata TEXT NOT NULL, payload TEXT NOT NULL, payload_bytes INTEGER NOT NULL
+            );
+            CREATE INDEX completed_session ON completed(session_id, seq);
+            CREATE INDEX completed_parent ON completed(parent_id, seq);
+            CREATE INDEX completed_model ON completed(model, seq);
+        """)
+        self._archive_cleanup = weakref.finalize(self, self._archive.close)
+        self._completion_sequence = 0
         self._model_id = None
         self._accepting = True
+        self._history_failed = False
         self.on_change = lambda: None
         self.execution_gate = lambda: None
         self.execution_reservation = None
@@ -449,6 +464,8 @@ class OperationExecutor:
     def record_result(self, command, result, *, error=None, session_id=None, input_line=None):
         """Give an already completed synchronous command the same queryable result contract."""
         with self._lock:
+            if self._history_failed:
+                raise ControlError("history_write_failed", "Operation history is unavailable; restart after correcting storage.")
             failed = (isinstance(result, dict) and result.get("ok") is False) or (
                 isinstance(result, list) and any(isinstance(row, dict) and row.get("ok") is False for row in result))
             if failed and error is None:
@@ -460,74 +477,130 @@ class OperationExecutor:
             self._finish_record(record)
             return self._snapshot(record)
 
+    def _reap_records(self):
+        """Release archived records only after their execution thread has drained."""
+        for key, record in list(self._records.items()):
+            if (record.archive is not None and record.done.is_set()
+                    and (record.thread is None or not record.thread.is_alive())):
+                del self._records[key]
+
     def get(self, operation_id):
-        """Read a snapshot without waiting for a worker or model call."""
+        """Read live or archived results without materializing other history."""
         with self._lock:
-            if operation_id not in self._records:
+            self._reap_records()
+            record = self._records.get(operation_id)
+            if record is not None:
+                return self._snapshot(record)
+            row = self._archive.execute(
+                "SELECT metadata, payload FROM completed WHERE id=?", (operation_id,)).fetchone()
+            if row is None:
                 raise ControlError("unknown_operation", "Operation does not belong to this executor.")
-            return self._snapshot(self._records[operation_id])
+            return {**json.loads(row[0]), **json.loads(row[1])}
 
     def _finish_record(self, record):
-        """Archive completed payloads without losing results if temporary storage fails."""
+        """Persist completion before releasing its payload or acknowledging its event."""
+        self._completion_sequence += 1
+        record.completion_sequence = self._completion_sequence
+        payload = json.dumps({"result": record.result, "error": record.error,
+                              "stdout": record.stdout, "stderr": record.stderr}, ensure_ascii=False)
+        metadata = record.snapshot(details=False)
         if record.error is not None:
-            record.error_summary = {key: str(record.error[key])[:1024]
-                                    for key in ("code", "message") if key in record.error}
+            metadata["error_summary"] = {key: str(record.error[key])[:1024]
+                                         for key in ("code", "message") if key in record.error}
         try:
-            data = json.dumps({"result": record.result, "error": record.error,
-                               "stdout": record.stdout, "stderr": record.stderr},
-                              ensure_ascii=False).encode("utf-8")
-            self._archive.seek(0, 2)
-            offset = self._archive.tell()
-            self._archive.write(data)
-            self._archive.flush()
-            record.archive = (offset, len(data))
+            with self._archive:
+                cursor = self._archive.execute(
+                    "INSERT INTO completed(seq, id, session_id, parent_id, model, metadata, payload, payload_bytes) "
+                    "VALUES(?,?,?,?,?,?,?,?)", (record.completion_sequence, record.id, record.session_id, record.parent_id, int(record.model),
+                                               json.dumps(metadata), payload, len(payload.encode("utf-8"))))
+            record.archive = cursor.lastrowid
             record.result = record.error = None
             record.stdout = record.stderr = ""
-        except (OSError, ValueError, TypeError):
-            logging.getLogger(__name__).exception(
-                "Could not archive operation %s; retaining its result in memory", record.id)
-        self._completed.append(record.id)
+        except (sqlite3.Error, OSError):
+            # Preserve the real result and stop admission instead of allowing an
+            # unbounded fallback archive or falsely reporting durable completion.
+            self._accepting = False
+            self._history_failed = True
+            logging.getLogger(__name__).exception("Operation history write failed; admission stopped")
+            record.error = {"code": "history_write_failed", "message": "Cannot save operation history; restart the runtime after correcting storage."}
+            record.state = "failed"
         record.done.set()
+        self._reap_records()
 
     def _snapshot(self, record, *, details=True):
-        """Load archived payloads only for explicit result consumers under the owner lock."""
+        """Load one archived payload only for explicit result consumers."""
         row = record.snapshot(details=details)
         if details and record.archive is not None:
-            offset, size = record.archive
-            self._archive.seek(offset)
-            row.update(json.loads(self._archive.read(size)))
+            saved = self._archive.execute("SELECT payload FROM completed WHERE seq=?", (record.archive,)).fetchone()
+            row.update(json.loads(saved[0]))
         return row
 
-    def list(self, *, active=None, session_id=None, details=True):
-        """Filter before copying; polling consumers can omit completed result payloads."""
+    def list(self, *, active=None, session_id=None, details=True, limit=100, before=None, parent_id=None):
+        """Return active operations or one bounded page of completion history."""
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("Operation page limit must be between 1 and 1000")
         with self._lock:
-            return [self._snapshot(record, details=details) for record in self._records.values()
-                    if (active is None or (record.state not in TERMINAL_STATES) == active)
-                    and (session_id is None or record.session_id == session_id)]
+            self._reap_records()
+            live = [self._snapshot(record, details=details) for record in self._records.values()
+                    if record.archive is None and (active is None or (record.state not in TERMINAL_STATES) == active)
+                    and (session_id is None or record.session_id == session_id)
+                    and (parent_id is None or record.parent_id == parent_id)]
+            if active is True:
+                return live
+            clauses, args = [], []
+            for field, value in (("session_id", session_id), ("parent_id", parent_id)):
+                if value is not None:
+                    clauses.append(field + "=?")
+                    args.append(value)
+            if before is not None:
+                clauses.append("seq < ?")
+                args.append(before)
+            where = " WHERE " + " AND ".join(clauses) if clauses else ""
+            rows = self._archive.execute("SELECT seq, metadata" + (", payload" if details else "")
+                + " FROM completed" + where + " ORDER BY seq DESC LIMIT ?", (*args, limit)).fetchall()
+            saved = [{**json.loads(row[1]), **(json.loads(row[2]) if details else {}), "completion_cursor": row[0]}
+                     for row in reversed(rows)]
+            return saved + live
 
-    def completed_since(self, cursor=0, *, session_id=None, limit=32, max_payload_bytes=None):
-        """Read new completions in finish order, with bounded result work per poll."""
+    def completed_since(self, cursor=0, *, session_id=None, limit=32, max_payload_bytes=None, model=None):
+        """Read a bounded indexed page after a stable completion sequence."""
+        if type(limit) is not int or not 1 <= limit <= 1000 or type(cursor) is not int or cursor < 0:
+            raise ValueError("Invalid completion cursor or page limit")
         with self._lock:
+            self._reap_records()
+            clauses, args = ["seq > ?"], [cursor]
+            for field, value in (("session_id", session_id), ("model", model)):
+                if value is not None:
+                    clauses.append(field + "=?")
+                    args.append(value)
+            saved = self._archive.execute("SELECT seq, id, metadata, payload_bytes FROM completed WHERE "
+                + " AND ".join(clauses) + " ORDER BY seq LIMIT ?", (*args, limit)).fetchall()
+            failures = [record for record in self._records.values() if record.archive is None
+                        and record.completion_sequence > cursor and record.state in TERMINAL_STATES
+                        and (session_id is None or record.session_id == session_id)
+                        and (model is None or record.model == model)]
+            saved.extend((record.completion_sequence, record.id, None, 0) for record in failures)
             rows = []
-            while cursor < len(self._completed) and len(rows) < limit:
-                record = self._records[self._completed[cursor]]
-                cursor += 1
-                if session_id is None or record.session_id == session_id:
-                    if (max_payload_bytes is not None and record.archive is not None
-                            and record.archive[1] > max_payload_bytes):
-                        rows.append({**self._snapshot(record, details=False), "error": record.error_summary,
-                                     "stdout": "", "stderr": "", "display_omitted": True, "result": {
-                                         "message": f"Large result retained; GET /api/operations/{record.id} returns full details.",
-                                         "operation_id": record.id}})
-                    else:
-                        rows.append(self._snapshot(record))
+            for sequence, operation_id, metadata, size in sorted(saved)[:limit]:
+                if metadata is None:
+                    rows.append(self._snapshot(self._records[operation_id]))
+                    cursor = sequence
+                    continue
+                row = json.loads(metadata)
+                if max_payload_bytes is not None and size > max_payload_bytes:
+                    row.update(error=row.pop("error_summary", None), stdout="", stderr="", display_omitted=True,
+                               result={"message": "Read the operation by ID for its full result.", "operation_id": operation_id})
+                else:
+                    row.update(json.loads(self._archive.execute("SELECT payload FROM completed WHERE seq=?", (sequence,)).fetchone()[0]))
+                rows.append(row)
+                cursor = sequence
             return cursor, rows
 
     def wait(self, operation_id, timeout=None):
         """Wait up to the caller's budget; pending work keeps its actual state."""
         with self._lock:
             if operation_id not in self._records:
-                raise ControlError("unknown_operation", "Operation does not belong to this executor.")
+                return self.get(operation_id)
             record = self._records[operation_id]
         started = time.monotonic()
         if record.done.wait(timeout):
@@ -544,9 +617,7 @@ class OperationExecutor:
             row = self.wait(operation_id, 0.05)
             if row["state"] in TERMINAL_STATES:
                 break
-        for child in self.list(details=False):
-            if child["parent_id"] != operation_id:
-                continue
+        for child in self.children(operation_id):
             if not wait_models and child["model"] and not context.cancel_event.is_set():
                 continue
             finished = self.wait_tree(context, child["id"], wait_models=wait_models)
@@ -555,11 +626,23 @@ class OperationExecutor:
         context.checkpoint()
         return row
 
+    def children(self, operation_id):
+        """Iterate direct descendants through an index without loading unrelated history."""
+        before = None
+        while True:
+            rows = self.list(active=False, details=False, parent_id=operation_id, before=before)
+            for row in rows:
+                yield row
+            if len(rows) < 100:
+                break
+            before = min(row["completion_cursor"] for row in rows)
+        yield from [row for row in self.list(active=True, details=False) if row["parent_id"] == operation_id]
+
     def cancel(self, operation_id):
         """Request cancellation idempotently while retaining the model reservation."""
         with self._lock:
             if operation_id not in self._records:
-                raise ControlError("unknown_operation", "Operation does not belong to this executor.")
+                return self.get(operation_id)
             record = self._records[operation_id]
             for child in list(self._records.values()):
                 if child.parent_id == operation_id:

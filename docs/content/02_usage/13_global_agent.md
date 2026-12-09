@@ -168,7 +168,8 @@ attach 连接已有运行实例，不创建 Agent 或重跑工作流。关闭查
 | ListDUTs | 查询 DUT 名称、原始或已准备来源路径 |
 | ListWorkflows / ListLaunchProfiles | 查询工作流目录与启动配置 |
 | StartSuper | 优先复用兼容任务；新任务异步准备，返回 `task_id` |
-| ListAgents / AgentStatus | 查询任务树、阶段、错误、执行状态及产物 |
+| ListAgents / AgentStatus | 分页查询任务摘要，或查询一个任务的当前详情与产物 |
+| AgentHistory | 分页查询执行/Sub 历史，按 client_id、worker_id 读取详情 |
 | MessageSuper | 向活动 Super 投递补充指令 |
 | ContinueSuper | 继续原任务，需要时自动恢复进程 |
 | CancelSuper | 停止任务及其 Subs，保留文件和历史 |
@@ -184,17 +185,17 @@ ReadAgentArtifact 默认返回最多 64 KiB，单次上限 1 MiB。验收时将�
 
 任务在 Web 中删除后，Global 会通知一次并关闭该引用，继续处理其他任务。原执行历史保留，可以通过 Master 的任务历史接口查询。
 
-会话保留全部待处理消息和最近 20 条终态消息；每轮最近 assistant 回复最多保存 2000 字符并标记截断，供重启恢复上下文使用，不依赖日志开关。更早终态只在 `inbox_history/` 保留 ID、请求关联和投递去重信息，不保存输入或回复正文。最多排队 1000 条，达到上限时需等待处理后再发送。Master 重开会完成已落盘的管理记录提交。详细存储边界见 [开发架构](../03_develop/12_multi_agent_architecture.md)。
+会话保留全部待处理消息和最近 20 条终态消息；每轮最近 assistant 回复最多保存 2000 字符并标记截断，供重启恢复上下文使用，不依赖日志开关。更早终态只在 `inbox_history/` 保留 ID、请求关联和投递去重信息，不保存输入或回复正文。最多排队 1000 条，达到上限时需等待处理后再发送。Master 以 SQLite 事务提交发生变化的管理记录，重开不会全量载入历史。详细存储边界见 [开发架构](../03_develop/12_multi_agent_architecture.md)。
 
 ### 状态与证据索引
 
 | 位置（相对项目目录） | 用途与边界 |
 | --- | --- |
-| `.ucagent/master_db/tasks.json` / `workspaces.json` | 共享任务和工作区记录；进程事实另行探测 |
-| `.ucagent/master_db/global_sessions/default/session.json` | 会话任务引用、请求关联和通知位置，不另建调度数据库 |
+| `.ucagent/master_db/management.sqlite3` | 共享任务、工作区、执行/Sub 历史、请求预算与变更游标；进程事实另行探测 |
+| `.ucagent/master_db/global_sessions/default/session.json` / `session.sqlite3` | 身份清单，以及按需读取的任务引用、请求关联与通知位置；不拥有任务调度 |
 | 同会话的 `inbox.json` | 有界对话恢复窗口与待处理输入；不是成功凭据 |
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` | 新任务准备日志 |
-| `.ucagent/master_db/task_history/<task_id>/<client_id>/` | 每次执行的回执、历史状态与已登记日志位置 |
+| `.ucagent/master_db/task_history/<task_id>/<client_id>/` | 每次执行的验收产物与日志文件；历史状态在 management.sqlite3 中索引保存 |
 | 该次历史的 `accepted/` | 已验收回执与产物快照 |
 | `<multi.global.policy.root>/<task_id>/workspace/.ucagent/ucagent_info.json` | 任务统一进度：阶段与批次状态、Super 预算、待处理事项和指导（默认文件名） |
 | `<multi.global.policy.root>/<task_id>/workspace/` | 原地续跑的业务工作区 |
@@ -240,3 +241,12 @@ Sub 只显示分配给它的阶段、自己的工具统计、工具结果正文�
 普通续跑使用 `ContinueSuper` 或 `/continue TASK_ID`。用户回复放在 `message`；预算追加和正式审核仍由 Super 的操作入口执行，无法继续时返回具体原因及下一步。若 Global 在续跑尚未完成时退出，再次明确要求继续即可接着处理。操作命令详见 [多 Agent 的暂停与恢复](11_multi_agent.md#分类处理暂停与恢复)。
 
 已验收阶段的指定重新验证仍由操作者通过 Master `/api/relaunch` 执行，提供当前 `expected_client_id`、`force_stage_index` 和新的 `instruction`；普通续跑不选择阶段。
+
+
+## 长时间运行与历史查询
+
+Global 任务树每页最多 50 个摘要，`/next`、`/first` 切换页面；普通刷新读取变更游标。打开 Super 后再读取 Sub 详情与历史，Super 页的 `/workers-next`、`/workers-first` 切换历史页。隐藏详情页暂停轮询，保留最近两个隐藏页的草稿和显示位置；更早页面释放，重新打开时重新加载。输入历史最多保留 100 条。
+
+`ListAgents(after="", limit=50)` 返回 `cursor`、`has_more`。`AgentHistory(task_id=..., kind="executions")` 查询执行历史；`kind="workers"` 查询 Sub 历史。指定 `client_id` 读取某次执行，进一步指定 `worker_id` 读取一个 Sub 的完整结果。当前任务摘要不再携带全部旧执行、Sub 正文或日志。
+
+旧管理数据需要停机后显式导入；操作步骤和资源边界见 [Multi-Agent 开发架构](../03_develop/12_multi_agent_architecture.md#历史存储与资源边界)。这些改动不减少验收要求，也不因归档重置请求预算或通知去重记录。

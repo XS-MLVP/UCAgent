@@ -24,6 +24,15 @@ class StatusArgs(StrictModel):
     plan_id: str | None = None
 
 
+class HistoryArgs(StrictModel):
+    """Read a bounded history page or an exact archived entry."""
+
+    kind: Literal["workers", "plans", "instructions", "recovery"]
+    after: str = Field(default="", description="Cursor returned by the previous history page.")
+    limit: int = Field(default=20, ge=1, le=100)
+    entry_id: str | None = Field(default=None, description="Exact entry ID for a full detail read.")
+
+
 class WaitArgs(PlanArgs):
     """Bound a poll independently of the worker runtime budget."""
 
@@ -123,7 +132,8 @@ def supervisor_tools(agent):
              for tool in agent.test_tools if tool.name in readonly]
     definitions = [
         ("SubAgentTool", "Submit one plan and end this planning turn when accepted. Workers start after the turn ends. Use auto for continuous substages in one worker. See CurrentTips.delegation before narrowing scope.", TaskPlan, "submit"),
-        ("TaskStatus", "Read task results and authoritative validation status.", StatusArgs, "status"),
+        ("TaskStatus", "Read current task results or one named plan. Older records are available through TaskHistory.", StatusArgs, "status"),
+        ("TaskHistory", "Read archived worker results, plans, operator guidance or recovery decisions. Follow the cursor when has_more is true.", HistoryArgs, "history"),
         ("WaitTasks", "Check a submitted plan. Returns immediately while an accepted planning turn ends. Otherwise waits up to 60 seconds.", WaitArgs, "wait"),
         ("CancelTask", "Cancel a plan; capacity is retained until its workers exit.", PlanArgs, "cancel"),
         ("ListAgentRoles", "List configured worker roles and their available capabilities.", NoArgs, "roles"),

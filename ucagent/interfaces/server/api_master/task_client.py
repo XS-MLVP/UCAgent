@@ -58,9 +58,23 @@ class MasterTaskClient:
             raise MasterRequestError(response.status_code, f"Master {method} {path}: HTTP {response.status_code}: {response.text[:2000]}")
         return response.json()
 
-    def tasks(self):
-        """Read all visible managed tasks, including completed executions."""
-        return self.request("GET", "/api/tasks")["tasks"]
+    def task_page(self, *, after="", limit=50, **filters):
+        """Read one bounded summary page; cursor and watermark remain explicit."""
+        return self.request("GET", "/api/tasks", params={"after": after, "limit": limit, **filters})
+
+    def tasks(self, **filters):
+        """Stream explicit business queries across pages without materializing history."""
+        cursor = ""
+        while True:
+            page = self.task_page(after=cursor, **filters)
+            yield from page["tasks"]
+            if not page["has_more"]:
+                return
+            cursor = page["cursor"]
+
+    def changes(self, after):
+        """Read one batch of task changes after a persistent management cursor."""
+        return self.request("GET", "/api/task-changes", params={"after": after})
 
     def task(self, task_id):
         """Read authoritative task state by stable business identity."""
@@ -91,9 +105,28 @@ class MasterTaskClient:
         state = self.cmd(task_id, "runtime/status", params={"details": "false"})["data"] if task.get("cmd_api", {}).get("status") == "running" else None
         return project_task_status(task, state)
 
-    def workspaces(self, source_workspace=None):
-        """Keep workspace discovery routes at the transport boundary."""
-        return self.request("GET", "/api/workspaces", params={"source_workspace": source_workspace} if source_workspace else None)["workspaces"]
+    def history(self, task_id, *, kind="executions", after="", limit=20, client_id="", worker_id=""):
+        """Read an indexed history page or one execution-scoped detail."""
+        if kind == "workers":
+            if worker_id and not client_id:
+                raise ValueError("Worker details require client_id")
+            path = f"/api/task/{task_id}/worker/{client_id}/{worker_id}" if worker_id else f"/api/task/{task_id}/workers"
+        elif kind == "executions":
+            path = f"/api/task/{task_id}/execution/{client_id}" if client_id else f"/api/task/{task_id}/history"
+        else:
+            raise ValueError("History kind must be executions or workers")
+        return self.request("GET", path, params={"after": after, "limit": limit, "client_id": client_id})
+
+    def workspaces(self, source_workspace=None, *, workspace_id=""):
+        """Stream explicit workspace discovery through bounded indexed pages."""
+        after = ""
+        while True:
+            page = self.request("GET", "/api/workspaces", params={"source_workspace": source_workspace or "",
+                                "workspace_id": workspace_id, "after": after, "limit": 50})
+            yield from page["workspaces"]
+            if not page["has_more"]:
+                return
+            after = page["cursor"]
 
     def submit(self, request):
         """Submit a managed launch using the existing Master endpoint."""

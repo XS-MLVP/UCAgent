@@ -13,8 +13,16 @@ class TaskNotFound(ValueError):
 class TaskClient(Protocol):
     """Expose task operations without HTTP routes, response envelopes or credentials."""
 
-    def tasks(self):
-        """Return a consistent management-space task listing."""
+    def tasks(self, **filters):
+        """Stream matching task summaries through indexed, bounded pages."""
+        ...
+
+    def task_page(self, *, after="", limit=50, **filters):
+        """Return a bounded task page with a continuation cursor and watermark."""
+        ...
+
+    def changes(self, after):
+        """Read task changes after the supplied management cursor."""
         ...
 
     def task(self, task_id):
@@ -25,7 +33,12 @@ class TaskClient(Protocol):
         """Project one task with its live runtime state when available."""
         ...
 
-    def workspaces(self, source_workspace=None):
+    def history(self, task_id: str, *, kind: str = "executions", after: str = "", limit: int = 20,
+                client_id: str = "", worker_id: str = "") -> dict:
+        """Read one bounded execution/worker history page or exact detail."""
+        ...
+
+    def workspaces(self, source_workspace=None, *, workspace_id=""):
         """List workspaces, optionally discovering an existing source workspace."""
         ...
 

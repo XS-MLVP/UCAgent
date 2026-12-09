@@ -167,7 +167,8 @@ Same-root local Master discovery and verified local process execution are suppor
 | ListDUTs | Query DUT names and raw or prepared source paths |
 | ListWorkflows / ListLaunchProfiles | Query the workflow catalog and launch profiles |
 | StartSuper | Prefer a compatible existing task; otherwise prepare a new task asynchronously, returning `task_id` |
-| ListAgents / AgentStatus | Query the Agent tree, stages, errors, executions, and artifacts |
+| ListAgents / AgentStatus | Page through task summaries or read one task’s current details and artifacts |
+| AgentHistory | Page through execution/Sub history or select details by client_id and worker_id |
 | MessageSuper | Deliver supplemental guidance to an active Super |
 | ContinueSuper | Continue the original task; recover its process automatically when needed |
 | CancelSuper | Stop the task and its Subs, retaining files and history |
@@ -183,17 +184,17 @@ ReadAgentArtifact returns at most 64 KiB by default, with a 1 MiB limit. Accepta
 
 When Web deletes a task, Global sends one notification, closes that reference and continues tracking other tasks. Execution history remains available through the Master task-history endpoint.
 
-The session retains all pending messages and the latest 20 terminal turns. The last assistant reply per turn has a 2000-character recovery budget with explicit truncation, independent of logging. Older terminal turns retain only identity, request association and delivery deduplication under `inbox_history/`, without input/reply bodies. A backlog of 1000 pending messages rejects further admission without dropping accepted work. Master completes durable management commits on restart. See [Development Architecture](../03_develop/12_multi_agent_architecture.en.md).
+The session retains all pending messages and the latest 20 terminal turns. The last assistant reply per turn has a 2000-character recovery budget with explicit truncation, independent of logging. Older terminal turns retain only identity, request association and delivery deduplication under `inbox_history/`, without input/reply bodies. A backlog of 1000 pending messages rejects further admission without dropping accepted work. Master commits related records atomically in SQLite; restart reads the last committed state. See [Development Architecture](../03_develop/12_multi_agent_architecture.en.md).
 
 ### State and Evidence Index
 
 | Location relative to the project | Purpose and boundary |
 | --- | --- |
-| `.ucagent/master_db/tasks.json` / `workspaces.json` | Shared task/workspace records; process liveness is probed separately |
-| `.ucagent/master_db/global_sessions/default/session.json` | Conversation references, requests and notification positions, not another scheduler |
+| `.ucagent/master_db/management.sqlite3` | Shared task/workspace records; process liveness is probed separately |
+| `.ucagent/master_db/global_sessions/default/session.json` / `session.sqlite3` | Identity manifest, indexed references, request associations and notification cursors; no task scheduler |
 | Session `inbox.json` | Bounded conversation recovery and pending input; not success evidence |
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` | New-workspace preparation log |
-| `.ucagent/master_db/task_history/<task_id>/<client_id>/` | Execution receipts, historical state and registered log locations |
+| `.ucagent/master_db/task_history/<task_id>/<client_id>/` | Accepted artifacts and execution log files; indexed execution state lives in management.sqlite3 |
 | Execution history `accepted/` | Accepted receipt and artifact snapshot |
 | `<multi.global.policy.root>/<task_id>/workspace/.ucagent/ucagent_info.json` | Unified task progress: stages, batches, Super budgets, pending decisions and guidance (default filename) |
 | `<multi.global.policy.root>/<task_id>/workspace/` | Business workspace retained across relaunches |
@@ -239,3 +240,12 @@ Sub shows only its assigned stages, own tool statistics, tool-result bodies, and
 Use `ContinueSuper` or `/continue TASK_ID` for ordinary continuation. User replies go in `message`; budget additions and formal reviews still use the Super operator controls. A blocked result explains the required next action. If Global itself exits while continuation is pending, a fresh continuation request resumes the follow-up. See [Multi-Agent Pausing and Recovery](11_multi_agent.md#issue-categories-pausing-and-recovery) for operator controls.
 
 Explicit revalidation of accepted stages remains an operator action through Master `/api/relaunch`, with the current `expected_client_id`, `force_stage_index` and new `instruction`; ordinary continuation does not select a stage.
+
+
+## Long Runs and History Queries
+
+The Global tree displays at most 50 task summaries per page. Use `/next` and `/first`; normal refreshes consume a change cursor. Open a Super to load its Subs, then use `/workers-next` and `/workers-first` for historical pages. Hidden detail pages stop polling. The two most recent hidden pages retain drafts and display positions; older pages are released and reload on reopening. Input history retains 100 entries.
+
+`ListAgents(after="", limit=50)` returns `cursor` and `has_more`. `AgentHistory(task_id=..., kind="executions")` pages through executions; `kind="workers"` selects Sub history. Supply `client_id` for one execution and `worker_id` for a complete archived Sub result. Task summaries exclude historical bodies and logs.
+
+Existing management data requires explicit offline import. See [Multi-Agent architecture](../03_develop/12_multi_agent_architecture.en.md#history-storage-and-resource-bounds) for commands and limits. Archiving does not reset request budgets, notification deduplication or acceptance requirements.

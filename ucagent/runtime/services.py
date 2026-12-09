@@ -362,6 +362,10 @@ class ServiceManager:
             client = self.client_factory(master_url, payload=self.heartbeat_payload,
                                   workspace=self.agent.workspace, cfg=self.agent.cfg, agent_id=agent_id or self.agent_id,
                                   interval=interval, reconnect_interval=reconnect_interval, access_key=access_key)
+            multi = getattr(self.agent, "multi_agent", None)
+            if multi is not None and self.agent.cfg.get_value("agent_run.task_id", None):
+                client.worker_updates = multi.worker_updates
+                client.worker_ack = multi.acknowledge_workers
             self._clients[master_url] = client
             ok, message = client.start()
             return {"ok": ok, "url": master_url, "message": message}
@@ -524,8 +528,8 @@ class ServiceManager:
         managed_state = {"execution": execution, "workers_drained": drained,
                          "reservation": getattr(owner, "execution_reservation", None)}
         if runtime and self.agent.cfg.has_attr("agent_run") and self.agent.cfg.get_value("agent_run.task_id"):
-            from ucagent.runtime.agent_view import runtime_agent_snapshot
-            managed_state["snapshot"] = runtime_agent_snapshot(runtime)
+            from ucagent.runtime.agent_view import runtime_agent_summary
+            managed_state["snapshot"] = runtime_agent_summary(runtime)
         mission = f"Mission: {task['mission_name']}\nStage: {current_name} ({index}/{len(rows)})"
         return {"host": local_ip(), "version": __version__,
                 "cmd_api_tcp": f"http://{cmd['host']}:{cmd['port']}" if cmd.get("tcp") else "",

@@ -110,12 +110,14 @@ def test_failed_checker_feedback_returns_to_super_for_replanning(tmp_path, monke
         assert value.multi_agent.workflow_state == "completed", json.dumps(value.multi_agent.status(), indent=2, default=str)
         assert value.multi_agent.status()["metrics"]["worker_starts"] == 2
         assert len(planner.contexts) == 4
-        records = list(value.multi_agent.records.values())
-        assert records[0].budget is records[1].budget
-        # Admission reserves an ID even when the budget prevents execution.
-        assert [record.key for record in records] == [
+        service = value.multi_agent
+        records = [service.status(f"attempt-{index}")["tasks"][0] for index in (1, 2, 3)]
+        # Admission reserves an ID even when the shared budget prevents execution.
+        assert [record["task_id"] for record in records] == [
             "stage-001-one-sub-001", "stage-001-one-sub-002", "stage-001-one-sub-003"]
-        assert [record.attempt for record in records] == [1, 0, 1]
+        assert [record["attempt"] for record in records] == [1, 0, 1]
+        assert len(service.records) == 1
+        assert next(iter(service.records.values())).budget.attempts == 2
     finally:
         value._startup_cleanup.close()
 
@@ -235,9 +237,9 @@ def test_batch_advance_replans_instead_of_retrying_stale_task(tmp_path, monkeypa
         assert service.workflow_state == "completed", result
         assert result["metrics"]["worker_starts"] == 2
         assert len(planner.contexts) == 3
-        assert service.plans["api-batch"]["state"] == "failed"
+        assert service.status("api-batch")["plans"]["api-batch"]["state"] == "failed"
         assert service.plans["arithmetic-batch"]["state"] == "completed"
-        assert service.records[service.plans["api-batch"]["task_refs"]["work"]].attempt == 1
+        assert service.status("api-batch")["tasks"][0]["attempt"] == 1
         assert any(event["event"] == "task_retry_suppressed" for event in result["events"])
     finally:
         value._startup_cleanup.close()
@@ -283,7 +285,8 @@ def test_pause_request_waits_for_user_then_resumes_planning(tmp_path, monkeypatc
                 "reason": "Choose the output format", "planning_token": context["planning_token"]}}])
         if context["workflow_complete"]:
             return AIMessage(content="Verified output.")
-        assert context["user_instruction"] == "Use Markdown"
+        assert context["operator_guidance"][-1]["message"] == "Use Markdown"
+        assert context["operator_guidance"][-1]["truncated"] is False
         return plan_message(context, "clarified", [{"id": "t", "instruction": "Write Markdown"}])
     planner = install_planner(value, monkeypatch, decide)
     def run(worker):
@@ -414,7 +417,8 @@ def test_successive_child_stages_do_not_exhaust_failure_revisions(tmp_path, monk
     try:
         value.one_loop()
         assert value.multi_agent.workflow_state == "completed", value.multi_agent.status()
-        assert len(value.multi_agent.plans) == 5
+        assert value.multi_agent.status()["metrics"]["plans"] == 5
+        assert len(value.multi_agent.plans) == 1
     finally:
         value._startup_cleanup.close()
 

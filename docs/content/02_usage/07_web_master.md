@@ -298,3 +298,8 @@ Master 支持统一代理转发到 task/agent 的 cmd、terminal、web-console �
 
 1. TUI：本地快速调试、命令细粒度操作
 2. Web：集中管理、多任务运维、远程协作
+
+
+### 历史分页与长期运行
+
+任务页及等待队列按服务端游标分页，单页最多 100 条；队列顺序调整只作用于当前连续窗口。任务详情的 Executions / Subs 可分页查看旧执行或 Sub，并按完整执行身份打开详情。Agent Dashboard 的筛选和分页在服务端完成，后台刷新不再下载整个历史列表。管理记录使用 `.ucagent/master_db/management.sqlite3`，旧 JSON 管理目录需先停机显式导入，详见 [开发架构](../03_develop/12_multi_agent_architecture.md#历史存储与资源边界)。

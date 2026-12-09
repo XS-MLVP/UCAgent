@@ -1,0 +1,75 @@
+/** Exercise the production task page's bounded requests and asynchronous history navigation. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const test = require('node:test');
+const html = fs.readFileSync(path.join(__dirname, '../ucagent/interfaces/server/templates/task.html'), 'utf8');
+const source = html.slice(html.indexOf("let taskCursor ="), html.indexOf('async function showTask('));
+
+function page(api, open = () => null) {
+  const elements = new Map();
+  const document = {getElementById(id) {
+    if (!elements.has(id)) elements.set(id, {value: id === 'page-size' ? '20' : ''});
+    return elements.get(id);
+  }};
+  const context = vm.createContext({document, window: {open}, api, encodeURIComponent,
+    renderTaskRows() {}, refreshQueuePanel() {}, esc: String});
+  vm.runInContext(source, context);
+  return context;
+}
+
+test('task refresh uses bounded pages and drops stale replies', async () => {
+  const requests = [];
+  let release;
+  const delayed = new Promise(resolve => {release = resolve;});
+  const context = page(async url => {
+    requests.push(url);
+    if (url.includes('status=waiting')) return {tasks: [], cursor: '', has_more: false};
+    if (requests.length === 1) return delayed;
+    return {tasks: [{task_id: 'new'}], cursor: 'new', has_more: true, total_count: 10000, waiting_count: 0};
+  });
+  const old = context.loadTasks();
+  await context.loadTasks();
+  release({tasks: [{task_id: 'old'}], cursor: 'old', total_count: 9999, waiting_count: 0});
+  await old;
+  assert.equal(context.allTasks[0].task_id, 'new');
+  assert.equal(requests.length, 4);
+  assert.ok(requests.every(url => /[?&]limit=(20|100)(?:&|$)/.test(url)));
+});
+
+test('history opens during the click and links exact execution identities', async () => {
+  const calls = [];
+  const children = [];
+  const document = {
+    body: {replaceChildren() {children.length = 0;}, append(value) {children.push(value);}},
+    createElement(tag) {return {tag, children: [], append(child) {this.children.push(child);}};}
+  };
+  const context = page(async url => {
+    calls.push('fetch');
+    assert.ok(url.includes('limit=50'));
+    return {workers: [{client_id: 'run', worker_id: 'sub', status: 'verified'}], has_more: true, cursor: 'next'};
+  }, () => {calls.push('open'); return {document};});
+  await context.openTaskHistory('task', 'workers');
+  assert.deepEqual(calls, ['open', 'fetch']);
+  assert.equal(children[1].children[0].href, '/api/task/task/worker/run/sub');
+  assert.equal(children[2].textContent, 'Next page');
+});
+
+test('pages containing only waiting tasks retain navigation to later history', () => {
+  const nodes = new Map();
+  const context = vm.createContext({
+    document: {getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, {dataset: {}, disabled: false});
+      return nodes.get(id);
+    }},
+    allTasks: [{process_status: 'waiting'}], waitingQueue: [],
+    taskPreviousCursors: [], taskHasMore: true,
+    isWaitingTask: row => row.process_status === 'waiting', updateTaskSummary() {}, esc: String
+  });
+  vm.runInContext(html.slice(html.indexOf('function resolvePageTasks('), html.indexOf('function setPage(')), context);
+  vm.runInContext(html.slice(html.indexOf('function renderTaskRows('), html.indexOf('let taskCursor =')), context);
+  context.renderTaskRows();
+  assert.equal(nodes.get('page-next').disabled, false);
+  assert.equal(nodes.get('page-prev').disabled, true);
+});

@@ -1,5 +1,5 @@
 """Direct tools for persistent Global sessions."""
-from typing import Any
+from typing import Any, Literal
 from pydantic import Field
 from ucagent.core.tools.uctool import UCTool, EmptyArgs
 from ucagent.core.multi_agent.global_agent.session_contracts import SuperRequest, StrictContract
@@ -8,9 +8,22 @@ class DUTArgs(StrictContract):
     """Filter candidate DUT names without selecting a workflow."""
     query: str | None = Field(default=None, max_length=200, description="Optional DUT name filter, for example Adder.")
 
+class AgentListArgs(StrictContract):
+    """Read a bounded task-summary page."""
+    after: str = Field(default="", description="Continuation cursor from the preceding ListAgents result.")
+    limit: int = Field(default=50, ge=1, le=100, description="Maximum number of task summaries to inspect.")
+
 class AgentArgs(StrictContract):
     """Address a business task by its stable Master identifier."""
     task_id: str = Field(min_length=1, description="Stable task ID returned by StartSuper or ListAgents.")
+
+class AgentHistoryArgs(AgentArgs):
+    """Select one bounded execution or Sub history page, or an exact detail."""
+    kind: Literal["executions", "workers"] = "executions"
+    after: str = Field(default="", description="Cursor from the preceding history page.")
+    limit: int = Field(default=20, ge=1, le=100)
+    client_id: str = Field(default="", description="Execution ID; required when selecting one worker.")
+    worker_id: str = Field(default="", description="Optional exact worker ID for detailed archived results.")
 
 class MessageArgs(AgentArgs):
     """Provide guidance without changing task execution authority."""
@@ -56,8 +69,9 @@ def global_tools(agent):
         ("ListWorkflows", "List available workflow purposes, inputs and outputs.", EmptyArgs, "list_workflows"),
         ("ListLaunchProfiles", "List trusted Super execution profiles.", EmptyArgs, "list_launch_profiles"),
         ("StartSuper", "Start the requested work. Reuse and continue a compatible unfinished task, reuse accepted results, or prepare a new task when needed. For a known task, use ContinueSuper. Status and completion arrive automatically; do not poll.", SuperRequest, "start_super"),
-        ("ListAgents", "Inspect the current Agent tree when the user asks for progress.", EmptyArgs, "list_agents"),
-        ("AgentStatus", "Inspect one Agent's stage, errors, execution history and accepted artifacts.", AgentArgs, "agent_status"),
+        ("ListAgents", "Inspect a page of task summaries. Follow cursor when has_more is true; use AgentStatus for details.", AgentListArgs, "list_agents"),
+        ("AgentStatus", "Inspect one Agent's current stage, errors and accepted artifacts.", AgentArgs, "agent_status"),
+        ("AgentHistory", "Read execution or Sub history in pages; select client_id and worker_id for an exact archived result.", AgentHistoryArgs, "agent_history"),
         ("ContinueSuper", "Continue or restart the original task with saved progress. Running tasks keep running; exited processes are relaunched automatically. Supply any user reply in message. Follow-up status arrives automatically. Budget grants and reviews use operator controls.", ContinueArgs, "continue_super"),
         ("MessageSuper", "Queue guidance for the next planning boundary; this does not resume a paused task.", MessageArgs, "message_super"),
         ("CancelSuper", "Stop one task and its Subs, preserving files and history. ContinueSuper can continue it later; stopping is asynchronous.", AgentArgs, "cancel_super"),

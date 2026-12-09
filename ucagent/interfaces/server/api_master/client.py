@@ -59,6 +59,9 @@ class MasterClient:
         self._stop_event = threading.Event()
         self._force_next = False
         self._last_capabilities: Dict[str, Any] = {}
+        self.worker_updates = None
+        self.worker_ack = None
+        self._worker_cursor = 0
 
     def _headers(self) -> Dict[str, str]:
         return {"X-Access-Key": self.access_key} if self.access_key else {}
@@ -74,7 +77,10 @@ class MasterClient:
 
     def _build_payload(self) -> dict:
         """Detach the injected status snapshot and apply this connection's identity."""
-        return {**_copy_jsonable(self.payload()), "id": self.agent_id}
+        body = {**_copy_jsonable(self.payload()), "id": self.agent_id}
+        if self.worker_updates is not None:
+            body["worker_updates"] = self.worker_updates(self._worker_cursor)
+        return body
 
     def _heartbeat_loop(self) -> None:
         import requests
@@ -91,6 +97,9 @@ class MasterClient:
                 resp = requests.post(register_url, json=payload, timeout=10, headers=headers)
                 if resp.ok:
                     data = resp.json()
+                    self._worker_cursor = data.get("worker_cursor") or self._worker_cursor
+                    if self.worker_ack is not None and data.get("worker_cursor") is not None:
+                        self.worker_ack(self._worker_cursor)
                     if data.get("status") == "removed":
                         self._kicked = True
                         self._running = False
@@ -121,9 +130,28 @@ class MasterClient:
             self._stop_event.wait(self.interval)
 
     def send_exit_heartbeat(self, reason: str = "exit") -> Tuple[bool, str]:
+        """Drain the ordinary sender before final history delivery and exit notification."""
         import requests
 
-        self._stop_event.set()
+        stopped, message = self.stop(timeout=10)
+        if not stopped:
+            return False, message
+        while self.worker_updates is not None:
+            pending = self._build_payload()
+            if not pending["worker_updates"]["workers"]:
+                break
+            try:
+                response = requests.post(f"{self.master_url}/api/register", json=pending,
+                                         timeout=10, headers=self._headers())
+                response.raise_for_status()
+                cursor = response.json().get("worker_cursor")
+                if cursor is None or cursor <= self._worker_cursor:
+                    raise ValueError("Master did not acknowledge worker history")
+                self._worker_cursor = cursor
+                if self.worker_ack is not None:
+                    self.worker_ack(cursor)
+            except (requests.RequestException, ValueError) as error:
+                return False, f"Worker history is not acknowledged: {error}"
         payload = self._build_payload()
         payload["client_exit"] = True
         payload["exited_at"] = _now()

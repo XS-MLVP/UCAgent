@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import subprocess
+import sqlite3
 import sys
 import uuid
 import pytest
@@ -20,6 +21,13 @@ from ucagent.interfaces.server.api_master.server import MasterApiServer
 from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def stored_records(path, collection):
+    """Inspect committed public records after a real process exits, without restoring secrets."""
+    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+        return {key: json.loads(data) for key, data in connection.execute(
+            "SELECT key,data FROM records WHERE collection=? ORDER BY key", (collection,))}
 
 
 def request(tmp_path, *flags, config=None):
@@ -213,8 +221,8 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_subag
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
     session = workspace / ".ucagent/master_db/global_sessions/default/session.json"
     state = json.loads(session.read_text())
-    assert len(state["tasks"]) == 1
-    rows = json.loads((workspace / ".ucagent/master_db/tasks.json").read_text())["tasks"]
+    assert len(stored_records(session.with_name("session.sqlite3"), "references")) == 1
+    rows = stored_records(workspace / ".ucagent/master_db/management.sqlite3", "tasks")
     run = next(iter(rows.values()))
     assert run["role"] == "super" and run["task_outcome"] == "succeeded" and run["workflow"] == "multi-evidence:verify"
     child = Path(run["workspace_dir"]) / "workspace"
@@ -306,7 +314,7 @@ def test_real_process_session_switches_workflow_and_dut(process_fixture):
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
     session = workspace / ".ucagent/master_db/global_sessions/default/session.json"
     state = json.loads(session.read_text())
-    agents = list(json.loads((workspace / ".ucagent/master_db/tasks.json").read_text())["tasks"].values())
+    agents = list(stored_records(workspace / ".ucagent/master_db/management.sqlite3", "tasks").values())
     assert [(row["dut_name"], row["workflow"].split(":")[1]) for row in agents] == [
         ("DUT", "verify"), ("DUT", "review"), ("ALU", "verify")]
     assert all(row["task_outcome"] == "succeeded" for row in agents)
@@ -337,7 +345,7 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
                 sessions = list(workspace.glob(".ucagent/master_db/global_sessions/default/session.json"))
                 if sessions:
                     client = MasterTaskClient.discover(workspace)
-                    rows = client.tasks() if client else []
+                    rows = list(client.tasks()) if client else []
                     run = next(iter(rows), None)
                     if run and run.get("cmd_api", {}).get("status") == "running":
                         run.update(client.cmd(run["task_id"], "runtime/status")["data"])
@@ -359,7 +367,7 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
             view.recover({"issue_id": issue["id"]})
             assert process.wait(timeout=50) == 0, log.read_text()[-10000:]
             state = json.loads(sessions[0].read_text())
-            finished = next(iter(json.loads((workspace / ".ucagent/master_db/tasks.json").read_text())["tasks"].values()))
+            finished = next(iter(stored_records(workspace / ".ucagent/master_db/management.sqlite3", "tasks").values()))
             assert finished["task_outcome"] == "succeeded" and finished["pid"] == pid
             assert finished["client_id"] == run["client_id"]
         finally:
@@ -376,12 +384,12 @@ def test_real_reopen_default_reuses_accepted_task(process_fixture):
                "--exit-on-completion"]
     first = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert first.returncode == 0, first.stdout[-4000:] + first.stderr[-2000:]
-    task_path = workspace / ".ucagent/master_db/tasks.json"
-    original = json.loads(task_path.read_text())["tasks"]
+    task_path = workspace / ".ucagent/master_db/management.sqlite3"
+    original = stored_records(task_path, "tasks")
     original_client = next(iter(original.values()))["client_id"]
     second = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=40)
     assert second.returncode == 0, second.stdout[-4000:] + second.stderr[-2000:]
-    reopened = json.loads(task_path.read_text())["tasks"]
+    reopened = stored_records(task_path, "tasks")
     assert list(reopened) == ["task-000001"]
     assert reopened["task-000001"]["client_id"] == original_client
     assert reopened["task-000001"]["evidence_status"] == "accepted"
@@ -422,7 +430,7 @@ def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(pr
                 if invocation == 1 and repair_before_restart:
                     # Starting the original task now follows relaunch through recovery itself.
                     assert process.wait(timeout=60) == 0, log.read_text()[-10000:]
-                    tasks = json.loads((workspace / ".ucagent/master_db/tasks.json").read_text())["tasks"]
+                    tasks = stored_records(workspace / ".ucagent/master_db/management.sqlite3", "tasks")
                     assert len(tasks) == 1
                     resumed = tasks[previous["task_id"]]
                     assert resumed["evidence_status"] == "accepted"
@@ -437,7 +445,7 @@ def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(pr
                     assert process.poll() is None, log.read_text()[-10000:]
                     assert time.monotonic() < deadline, log.read_text()[-10000:]
                     client = MasterTaskClient.discover(workspace)
-                    rows = client.tasks() if client else []
+                    rows = list(client.tasks()) if client else []
                     row = rows[0] if rows else {}
                     if (row.get("cmd_api", {}).get("status") == "running" and
                             (previous is None or row.get("client_id") != previous["client_id"])):
@@ -463,7 +471,7 @@ def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(pr
                     ready.write_text("provided")
                     client.command(row["task_id"], "workflow_recover " + __import__("shlex").quote(json.dumps({"issue_id": issue["id"]})))
                     assert process.wait(timeout=60) == 0, log.read_text()[-10000:]
-                    tasks = json.loads((workspace / ".ucagent/master_db/tasks.json").read_text())["tasks"]
+                    tasks = stored_records(workspace / ".ucagent/master_db/management.sqlite3", "tasks")
                     assert len(tasks) == 1 and tasks[row["task_id"]]["evidence_status"] == "accepted"
                     assert accepted_file.stat().st_mtime_ns == timestamp
                     assert (accepted_file.parent / "final.txt").read_text() == "evidence"
@@ -488,7 +496,7 @@ def test_real_global_reuses_running_web_master(process_fixture):
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
         assert result.returncode == 0, result.stdout[-8000:] + result.stderr[-2000:]
         assert server.is_ready and MasterTaskClient.discover(workspace).url == original_url
-        task = client.tasks()[0]
+        task = next(client.tasks())
         assert task["task_id"] == "task-000001" and task["evidence_status"] == "accepted"
         old_client = task["client_id"]
         old_artifact = workspace / ".ucagent/master_db/task_history" / task["task_id"] / old_client / "accepted/out/result.txt"
@@ -535,13 +543,14 @@ def test_real_concurrent_supers_use_distinct_ports_and_output_workspaces(process
             client.request("POST", "/api/tasks", body={**request, "submission_key": f"parallel-{i}", "request_id": f"request-{i}"})
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
-            tasks = client.tasks()
+            tasks = list(client.tasks())
             if all(task.get("evidence_status") in {"accepted", "rejected", "missing"} for task in tasks):
                 break
             time.sleep(.1)
         assert len(tasks) == 2
         assert all(task.get("evidence_status") == "accepted" for task in tasks), [
             {key: task.get(key) for key in ("task_id", "process_status", "error", "exit_code")} for task in tasks]
+        tasks = [client.task(row["task_id"]) for row in tasks]
         for service in ("cmd_api", "web_console"):
             assert len({task[service]["port"] for task in tasks}) == 2
             assert all(task[service]["port"] > 0 for task in tasks)
@@ -581,7 +590,7 @@ def test_real_child_config_inherits_private_execution_settings(process_fixture):
     assert marker not in result.stdout + result.stderr
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
     database = workspace / ".ucagent/master_db"
-    tasks = json.loads((database / "tasks.json").read_text())["tasks"]
+    tasks = stored_records(database / "management.sqlite3", "tasks")
     task = next(iter(tasks.values()))
     assert task["task_outcome"] == "succeeded" and task["evidence_status"] == "accepted"
     assert "cli_args_structured" not in task

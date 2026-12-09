@@ -15,6 +15,9 @@ class SuperAgentView:
         self.provider, self.task_id = provider, task_id
         self.client = provider.client
         self.generations = {}
+        self.worker_cursor = ""
+        self.worker_next = ""
+        self.workers_more = False
         self.last_snapshot = None
         if snapshot is not None:
             self._project_snapshot(snapshot)
@@ -42,7 +45,21 @@ class SuperAgentView:
             self.last_snapshot = {**self.last_snapshot, "connected": False, "readonly": True,
                                   "connection_error": str(error)}
             return self.last_snapshot
+        history = self.client.request("GET", f"/api/task/{self.task_id}/workers",
+                                      params={"after": self.worker_cursor, "limit": 50})
+        self.worker_next, self.workers_more = history["cursor"], history["has_more"]
+        live = row.get("children", [])
+        keys = {(child.get("client_id", row["client_id"]), child["worker_id"]) for child in live}
+        archived = [{**child, "historical": True, "readonly": True, "connected": False}
+                    for child in history["workers"] if (child["client_id"], child["worker_id"]) not in keys]
+        row["children"] = live + archived
+        row["workers_has_more"] = self.workers_more
         return self._project_snapshot(row)
+
+    def next_workers(self, *, first=False):
+        """Select another bounded worker-history page while retaining current live children."""
+        if first or self.workers_more:
+            self.worker_cursor = "" if first else self.worker_next
 
     def events_since(self, cursor=None, *, view="combined", worker_id="", worker_attempt=None, client_id=None):
         """Read this actor's recent tail first, then incrementally follow its exact execution."""
@@ -66,6 +83,8 @@ class SuperAgentView:
                 if (page.get("client_id", client_id) == client_id
                         and all(event.get("client_id", client_id) == client_id for event in page.get("data", []))):
                     self.generations[key] = page.get("generation")
+                    while len(self.generations) > 64:
+                        self.generations.pop(next(iter(self.generations)))
                     return page
                 # A relaunch can switch the proxy between status and events. Read the
                 # original execution's availability without consuming the new run.
@@ -113,15 +132,26 @@ class SubAgentView:
         self.worker_attempt = 1
         self.last_snapshot = None
         if getattr(parent, "last_snapshot", None) is not None:
-            self._project_snapshot(parent.last_snapshot)
+            child = next((row for row in parent.last_snapshot.get("children", [])
+                          if row["worker_id"] == worker_id and (client_id is None or row.get("client_id") == client_id)), None)
+            if child is not None and not child.get("historical"):
+                self._project_snapshot(parent.last_snapshot)
 
     def initial_snapshot(self):
         """Project the worker from the fast saved parent snapshot."""
-        return self._project_snapshot(self.parent.initial_snapshot())
+        return self.snapshot()
 
     def snapshot(self):
         """Read the worker projection from its parent's standard runtime snapshot."""
-        return self._project_snapshot(self.parent.snapshot())
+        parent = self.parent.snapshot()
+        client_id = self.client_id or parent["client_id"]
+        child = next((row for row in parent.get("children", []) if row["worker_id"] == self.worker_id
+                      and row.get("client_id", parent["client_id"]) == client_id and not row.get("historical")), None)
+        if child is None:
+            child = self.parent.client.request("GET",
+                f"/api/task/{self.task_id}/worker/{client_id}/{self.worker_id}")["worker"]
+            parent = {**parent, "children": [child]}
+        return self._project_snapshot(parent)
 
     def _project_snapshot(self, parent):
         """Keep a pinned historical worker separate from the parent's replacement execution."""
