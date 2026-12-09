@@ -28,6 +28,8 @@ import subprocess
 import selectors
 import signal
 import tempfile
+import threading
+import heapq
 
 
 def format_stage_elapsed(seconds):
@@ -708,65 +710,65 @@ def list_files_by_mtime(
     subdir: str | Sequence[str] | None = None,
     ignore_patterns: str = "*.pyc,*.log,*.tmp,*.fst,*.dat,*.vcd,*.bin,*.ini,.*",
 ) -> list[tuple[float, float, str]]:
-    """Return files ordered from most recently modified to oldest."""
+    """Read a bounded recent-file projection, sharing scans for one second."""
     root = Path(directory).resolve()
-    if not root.is_dir():
+    if not root.is_dir() or max_files <= 0:
         return []
-
-    now = time.time()
+    count = int(max_files)
+    capacity = max(1000, count)
+    targets = (subdir,) if isinstance(subdir, str) else tuple(subdir or ("",))
+    key = (str(root), targets, ignore_patterns)
+    with _FILE_SCAN_LOCK:
+        cached = _FILE_SCAN_CACHE.get(key)
+        now = time.monotonic()
+        if cached is not None and now - cached[0] <= 1 and cached[1] >= count:
+            _FILE_ACTIVITY_CACHE[str(root)] = (cached[0], cached[3])
+            wall = time.time()
+            return [(wall - mtime, mtime, path) for mtime, path in cached[2][:count]]
     patterns = [pattern.strip() for pattern in ignore_patterns.split(",") if pattern.strip()]
-    files: list[tuple[float, float, str]] = []
-
-    def collect(current: Path) -> None:
-        try:
-            for entry in current.iterdir():
-                try:
-                    stat_result = entry.stat()
-                except OSError as error:
-                    warning(f"Error processing path {entry}: {error}")
-                    continue
-
-                if stat.S_ISDIR(stat_result.st_mode):
-                    collect(entry)
-                    continue
-
-                if not stat.S_ISREG(stat_result.st_mode):
-                    continue
-
-                try:
-                    relative = entry.relative_to(root)
-                except ValueError:
-                    relative = Path(os.path.relpath(entry, root))
-
-                relative_str = str(relative)
-                if any(fnmatch.fnmatch(relative_str, pattern) for pattern in patterns):
-                    continue
-
-                files.append((now - stat_result.st_mtime, stat_result.st_mtime, relative_str))
-        except OSError as error:
-            warning(f"Error listing directory {current}: {error}")
-
-    if subdir is None:
-        targets = [root]
-    elif isinstance(subdir, str):
-        targets = [root / subdir]
-    else:
-        targets = [root / item for item in subdir]
-
+    latest = []
+    # Keep only display candidates; never retain a tuple for every file.
     for target in targets:
-        if not target.is_dir():
-            continue
-        collect(target)
-
-    files.sort(key=lambda x: x[0])
-    # Every scan refreshes the shared file-activity cache so idle monitors
-    # can reuse the TUI/server changed-files work instead of rescanning.
-    newest = max((entry[1] for entry in files), default=None)
-    _FILE_ACTIVITY_CACHE[str(root)] = (time.monotonic(), newest)
-    return files[:max_files]
+        for directory_name, dirs, files in os.walk(root / target, followlinks=False):
+            relative_dir = Path(directory_name).relative_to(root)
+            dirs[:] = [name for name in dirs if not (Path(directory_name) / name).is_symlink() and not any(
+                fnmatch.fnmatch(name, pattern) or fnmatch.fnmatch(str(relative_dir / name), pattern)
+                for pattern in patterns)]
+            for name in files:
+                relative = str(relative_dir / name)
+                if any(fnmatch.fnmatch(relative, pattern) for pattern in patterns):
+                    continue
+                path = Path(directory_name) / name
+                try:
+                    item = path.stat()
+                except OSError as error:
+                    warning(f"Error processing path {path}: {error}")
+                    continue
+                if not stat.S_ISREG(item.st_mode):
+                    continue
+                entry = (item.st_mtime, relative)
+                if len(latest) < capacity:
+                    heapq.heappush(latest, entry)
+                elif entry > latest[0]:
+                    heapq.heapreplace(latest, entry)
+    latest.sort(reverse=True)
+    newest = latest[0][0] if latest else None
+    with _FILE_SCAN_LOCK:
+        _FILE_SCAN_CACHE[key] = (time.monotonic(), min(capacity, 1000), latest[:1000], newest)
+        _FILE_SCAN_CACHE.move_to_end(key)
+        while len(_FILE_SCAN_CACHE) > 16 or sum(sum(len(path.encode("utf-8")) + 32 for _, path in value[2])
+                                              for value in _FILE_SCAN_CACHE.values()) > 2 * 1024 * 1024:
+            _FILE_SCAN_CACHE.popitem(last=False)
+        _FILE_ACTIVITY_CACHE[str(root)] = (time.monotonic(), newest)
+        while len(_FILE_ACTIVITY_CACHE) > 64:
+            del _FILE_ACTIVITY_CACHE[next(iter(_FILE_ACTIVITY_CACHE))]
+        wall = time.time()
+        return [(wall - mtime, mtime, path) for mtime, path in latest[:count]]
 
 
 _FILE_ACTIVITY_CACHE: dict[str, tuple[float, float]] = {}
+_FILE_SCAN_CACHE = OrderedDict()
+_FILE_SCAN_LOCK = threading.RLock()
 
 
 def newest_file_mtime(

@@ -238,7 +238,7 @@ class RecoveryControl:
         """Validate and consume one recovery action after external capacity admission."""
         with self._cv:
             with self.agent.stage_manager.progress_update():
-                if request.issue_id in self._recovered:
+                if (request.issue_id in self._recovered or request.issue_id in self.past_recovery):
                     return {"accepted": True, "duplicate": True, "state": self.workflow_state}
                 if self._closed or not self.issue or self.issue["id"] != request.issue_id:
                     raise ValueError("Interruption changed; refresh task status before continuing")
@@ -262,7 +262,7 @@ class RecoveryControl:
                     raise ValueError("Add planning_revisions budget before continuing")
                 target = self.records.get(issue.get("task_id"))
                 restored_index = self._restored_worker_budgets.get(issue.get("task_id"))
-                restored = list(self._task_budgets.values())[restored_index] if restored_index is not None else None
+                restored = self._task_budgets[(restored_index[0], tuple(restored_index[1]))] if restored_index is not None else None
                 if target is None and issue.get("task_id") in self._restored_workers:
                     from .service import TaskRecord
                     from .contracts import TaskSpec
@@ -358,6 +358,7 @@ class RecoveryControl:
                         usage["remaining"] += additions["supervisor_timeout_seconds"]
                 # Exclude only actual human wait; automatic repair and execution still consume time.
                 waited = max(0, time.monotonic() - self._paused_at) if self._paused_at is not None else 0
+                self._budget_clock_paused += waited
                 for budget in self._task_budgets.values():
                     if budget.deadline is not None:
                         budget.deadline += waited

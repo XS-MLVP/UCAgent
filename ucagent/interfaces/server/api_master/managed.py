@@ -20,7 +20,7 @@ class ManagedWorkflowMixin:
     def _workflow_capacity(self, req, *, exclude=None):
         """Apply session execution and named resource limits in the shared launch queue."""
         with self._tasks_lock:
-            return self.queue.capacity(self._tasks.values(), req, exclude=exclude)
+            return self.queue.capacity(self._live_tasks(), req, exclude=exclude)
 
     def _charge_request(self, req, *, previous=None):
         """Durably charge only real submissions, never attaches or uncertain duplicate requests."""
@@ -30,13 +30,9 @@ class ManagedWorkflowMixin:
         """Reconcile retries without allowing a submission key to authorize different work."""
         if not key:
             return None
-        previous = next((task for task in self._tasks.values() if task.get("submission_key") == key), None)
+        previous = next(self._tasks.select(submission=key, limit=1), None)
         if previous is None:
-            for path in (Path(self._db_dir) / "task_history").glob("*/*/task.json"):
-                row = self.store.read(str(path.relative_to(self.store.root)), {})
-                if row.get("submission_key") == key:
-                    previous = row
-                    break
+            previous = next(self.store.history.select(submission=key, limit=1), None)
         if previous is None:
             return None
         submitted = previous["cli_args_structured"]["submission_request"]
@@ -155,7 +151,7 @@ class ManagedWorkflowMixin:
                     ws["workflow_preparation"]["status"] = "ready"
                     task["process_status"] = "waiting"
                 self._save_db()
-            for task in list(self._tasks.values()):
+            for task in list(self._tasks.select(evidence="pending")):
                 if task.get("role") != "super" or task.get("process_status") not in {"stopped", "failed"}:
                     continue
                 if task.get("evidence_status") in {"accepted", "rejected", "missing"}:
@@ -176,7 +172,7 @@ class ManagedWorkflowMixin:
         path = Path(ws["picker_workspace"])
         if not path.is_dir():
             raise ValueError("Prepared workflow workspace is missing")
-        for other in self._tasks.values():
+        for other in self._live_tasks():
             if other.get("task_id") == ws["task_id"]:
                 continue
             if other.get("process_status") in {"preparing", "starting", "running", "stopping", "unknown"}:
@@ -376,6 +372,7 @@ class ManagedWorkflowMixin:
             except Exception:
                 if current and task_id not in self._tasks:
                     self._tasks[task_id] = current
+                    current = self._tasks[task_id]
                     self._save_db()
                 raise
             self._save_db()

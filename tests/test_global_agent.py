@@ -38,12 +38,27 @@ class Client:
         """Keep launch and relaunch observations independent of Global state."""
         self.rows, self.calls = {}, []
 
-    def tasks(self):
+    def tasks(self, **filters):
         """Return detached management-space facts."""
-        return copy.deepcopy(list(self.rows.values()))
+        mapping = {"source": "source_workspace", "owner": "owner_session_id", "business": "business_key", "status": "process_status", "dut": "dut_name"}
+        return copy.deepcopy([row for row in self.rows.values() if all(row.get(mapping.get(key, key)) == value for key,value in filters.items())])
+
+    def task_page(self, *, after="", limit=50, **filters):
+        """Emulate stable indexed pages and explicit continuation metadata."""
+        rows = sorted((row for row in self.tasks(**filters) if row["task_id"] > after), key=lambda row: row["task_id"])[:limit]
+        from ucagent.runtime.agent_view import task_summary
+        return {"tasks": [task_summary(row) for row in rows], "cursor": rows[-1]["task_id"] if rows else after, "has_more": len(rows) == limit, "watermark": 0}
+
+    def changes(self, after):
+        """Expose test mutations as idempotent observations without launching work."""
+        return {"changes": [{"task_id": key, "task": copy.deepcopy(row), "deleted": False} for key,row in self.rows.items()],
+                "cursor": after + 1, "has_more": False}
 
     def task(self, task_id):
         """Read a stable task identity."""
+        from ucagent.runtime.task_contracts import TaskNotFound
+        if task_id not in self.rows:
+            raise TaskNotFound(task_id)
         return copy.deepcopy(self.rows[task_id])
 
     def status(self, task_id):
@@ -51,9 +66,10 @@ class Client:
         from ucagent.runtime.agent_view import project_task_status
         return project_task_status(self.task(task_id))
 
-    def workspaces(self, source_workspace=None):
+    def workspaces(self, source_workspace=None, *, workspace_id=""):
         """Record discovery through the common test transport."""
-        return self.request("GET", "/api/workspaces", params={"source_workspace": source_workspace})["workspaces"]
+        rows = self.request("GET", "/api/workspaces", params={"source_workspace": source_workspace})["workspaces"]
+        return [row for row in rows if not workspace_id or row.get("workspace_id") == workspace_id]
 
     def submit(self, request):
         """Record task admission through the common test transport."""
@@ -88,6 +104,8 @@ class Client:
     def request(self, method, path, *, body=None, params=None):
         """Emulate only the documented task submission and relaunch responses."""
         self.calls.append((method, path, copy.deepcopy(body)))
+        if path.endswith("/workers"):
+            return {"workers": [], "cursor": "", "has_more": False}
         if path == "/api/workspaces":
             return {"workspaces": [{key: row[key] for key in ("workspace_dir", "workspace_id", "workflow_preparation") if key in row} for row in self.rows.values()]}
         if path == "/api/tasks":
@@ -212,7 +230,8 @@ def test_tools_use_canonical_schema_and_protected_recovery(runtime):
         assert to_mcp_tool(tool).parameters
     assert "workflow" in tools["StartSuper"].args_schema.model_fields
     assert set(tools["ContinueSuper"].args_schema.model_fields) == {"task_id", "message"}
-    assert len(tools) == 10
+    assert len(tools) == 11
+    assert tools["AgentHistory"].args_schema.model_fields["limit"].default == 20
     task_id = start(runtime)["task_id"]
     result = tools["ContinueSuper"].invoke({"task_id": task_id})
     assert result["continuation"]["status"] == "pending"
@@ -260,7 +279,7 @@ def test_startup_requests_remain_distinct_across_default_reopen(runtime):
     second = restored.start_initial_task(workflow="p:produce", dut_name="dut")
     assert first["task_id"] == second["task_id"]
     assert restored.references[second["task_id"]]["request_id"] == "startup-000002"
-    assert json.loads((runtime.root / "session.json").read_text())["startup_sequence"] == 2
+    assert restored.progress["startup_sequence"] == 2
 
 
 def test_notifications_wait_for_acceptance_and_deduplicate_valid_json(runtime):
@@ -426,15 +445,15 @@ def test_deleted_task_notifies_once_and_other_tasks_continue(runtime, monkeypatc
     del runtime.client.rows[first["task_id"]]
     runtime.client.rows[second["task_id"]].update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
     queries = []
-    original = runtime.client.tasks
-    def batch():
+    original = runtime.client.changes
+    def batch(after):
         """Count one transport round trip for a complete notification pass."""
         queries.append(True)
-        return original()
+        return original(after)
     def individual(*args):
         """Fail if reconciliation or list projection performs individual task probes."""
         raise AssertionError("unexpected per-task query")
-    monkeypatch.setattr(runtime.client, "tasks", batch)
+    monkeypatch.setattr(runtime.client, "changes", batch)
     monkeypatch.setattr(runtime.client, "status", individual)
     runtime.tick()
     assert len(queries) == 1 and len(inbox.items) == 2
@@ -443,7 +462,7 @@ def test_deleted_task_notifies_once_and_other_tasks_continue(runtime, monkeypatc
     runtime.tick()
     assert len(queries) == 2 and len(inbox.items) == 2
     assert runtime.list_agents()["agents"][0]["task_id"] == second["task_id"]
-    assert len(queries) == 3
+    assert len(queries) == 2  # Listing a page does not replay the changes feed.
     restored = AgentSessions(runtime.service, runtime.workspace, client=runtime.client)
     restored.inbox, restored.host = runtime.inbox, runtime.host
     restored.tick()

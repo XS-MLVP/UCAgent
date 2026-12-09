@@ -5,6 +5,7 @@ from __future__ import annotations
 from ucagent.runtime.task_queue import WAITING_TASK_STATUS
 
 import asyncio
+import copy
 import re
 from contextlib import asynccontextmanager
 import base64
@@ -142,7 +143,7 @@ class RoutesMixin:
             if access_key and _secrets.compare_digest(x_access_key, access_key):
                 return
             if x_access_key:
-                task = next((row for row in self._tasks.values() if row.get("child_access_key")
+                task = next((row for row in self._live_tasks() if row.get("child_access_key")
                              and _secrets.compare_digest(row["child_access_key"], x_access_key)), None)
                 if task:
                     allowed = {"/api/register", "/api/records", "/api/workspace-sync/status",
@@ -384,7 +385,7 @@ class RoutesMixin:
                     raise HTTPException(status_code=400, detail="Uploaded workspace archive is empty")
                 with self._launch_lock:
                     if request.state.managed_client and not any(
-                            row.get("client_id") == agent_id for row in self._tasks.values()):
+                            row.get("client_id") == agent_id for row in self._tasks.select(client=agent_id)):
                         raise HTTPException(409, "Stale workspace sync client")
                     sync_info = self._sync_workspace_archive_back(agent_id, archive_path, archive_size=size)
                 return {"status": "ok", "sync": sync_info}
@@ -408,10 +409,33 @@ class RoutesMixin:
             is_client_exit = bool(body.get("client_exit") or body.get("exit"))
             if agent_id in self._removed:
                 if is_force:
-                    self._removed.discard(agent_id)
+                    self._removed.pop(agent_id, None)
                 else:
                     return {"status": "removed", "message": "This agent has been removed from the master."}
 
+            worker_cursor = None
+            updates = body.get("worker_updates")
+            if updates is not None:
+                with self._launch_lock:
+                    task = next(self._tasks.select(client=agent_id, limit=1), None)
+                    if task is None:
+                        raise HTTPException(409, "Worker history belongs to a stale execution")
+                    if (not isinstance(updates, dict) or type(updates.get("cursor")) is not int
+                            or updates["cursor"] < 0 or not isinstance(updates.get("workers"), list)
+                            or len(updates["workers"]) > 20):
+                        raise HTTPException(400, "Invalid worker update page")
+                    for row in updates["workers"]:
+                        if not isinstance(row, dict) or not re.fullmatch(r"[A-Za-z0-9_.-]+", str(row.get("worker_id", ""))):
+                            raise HTTPException(400, "Invalid worker identity")
+                        origin = row.get("client_id")
+                        if origin != agent_id and self.store.execution(task["task_id"], origin or "") is None:
+                            raise HTTPException(409, "Worker history belongs to an unknown execution")
+                    for row in updates["workers"]:
+                        self.store.save_worker(task["task_id"], row["client_id"], row)
+                    marker = self.store.metadata.setdefault("workers/" + agent_id, {"cursor": 0})
+                    marker["cursor"] = max(marker["cursor"], updates["cursor"])
+                    self._save_db()
+                    worker_cursor = marker["cursor"]
             now = _now()
             with self._agents_lock:
                 existing = self._agents.get(agent_id, {})
@@ -530,6 +554,7 @@ class RoutesMixin:
             return {
                 "status": "ok",
                 "message": f"Agent '{agent_id}' registered.",
+                "worker_cursor": worker_cursor,
                 "capabilities": {
                     "workspace_sync_back": self._workspace_sync_status(agent_id),
                 },
@@ -544,16 +569,22 @@ class RoutesMixin:
             page_size: int = 20,
             sort_by: str = "last_seen",
             sort_desc: bool = True,
+            q: str = "",
         ):
             page = max(1, page)
-            page_size = max(1, min(page_size, 1000))
+            page_size = max(1, min(page_size, 100))
             valid_sort = {"id", "host", "status", "last_seen", "first_seen", "current_stage_index"}
             if sort_by not in valid_sort:
                 sort_by = "last_seen"
-            waiting_task_count = len(self._waiting_tasks())
+            self._save_db()
+            waiting_task_count = self.store.count("tasks", status="waiting")
+            selection = self.store.agent_page(page=page, page_size=page_size, sort_by=sort_by,
+                descending=sort_desc, include_offline=include_offline, include_self=include_self,
+                cutoff=_now() - self.offline_timeout, query=q)
             with self._agents_lock:
                 data = []
-                for agent in self._agents.values():
+                for key in selection["keys"]:
+                    agent = self._agents[key]
                     if not include_self and str(agent.get("id") or "") == "self":
                         continue
                     st = self._agent_status(agent)
@@ -600,20 +631,12 @@ class RoutesMixin:
                         "completed_sub_workspace": completed_sub_workspace,
                         "cmd_api_proxy": f"/task/{launch_task_id}/cmd/" if launch_task_exists else f"/agent/{agent['id']}/cmd/",
                     })
-                reverse = sort_desc
-                if sort_by == "status":
-                    status_rank = {"online": 0, "offline": 1, "exit": 2}
-                    data.sort(key=lambda a: status_rank.get(a["status"], 3), reverse=reverse)
-                else:
-                    data.sort(key=lambda a: a.get(sort_by, ""), reverse=reverse)
-                total_count = len(data)
-                online_count = sum(1 for item in data if item.get("status") == "online")
-                offline_count = sum(1 for item in data if item.get("status") != "online")
-                total_pages = (total_count + page_size - 1) // page_size
-                if total_pages and page > total_pages:
-                    page = total_pages
-                start_idx = (page - 1) * page_size
-                page_data = data[start_idx:start_idx + page_size]
+                total_count = selection["count"]
+                online_count = selection["online_count"]
+                offline_count = selection["offline_count"]
+                total_pages = selection["total_pages"]
+                page = selection["page"]
+                page_data = data
             return {
                 "status": "ok",
                 "count": total_count,
@@ -685,9 +708,9 @@ class RoutesMixin:
                     raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
                 del self._agents[agent_id]
             if block_rejoin:
-                self._removed.add(agent_id)
+                self._removed[agent_id] = {}
             else:
-                self._removed.discard(agent_id)
+                self._removed.pop(agent_id, None)
             self._mark_dirty()
             action = "unregistered" if block_rejoin else "deleted"
             _master_log(f"Agent '{agent_id}' {action} by operator")
@@ -1361,29 +1384,62 @@ class RoutesMixin:
             return {"workspace": os.path.realpath(self.workspace)}
 
         @app.get("/api/workspaces", dependencies=[Depends(_check_password)])
-        def list_workspaces(source_workspace: str = ""):
-            """Reuse relaunch discovery for an existing workspace and expose its saved identity."""
+        def list_workspaces(source_workspace: str = "", workspace_id: str = "", after: str = "",
+                            limit: int = Query(default=50, ge=1, le=100)):
+            """Read one indexed workspace page, optionally discovering an explicit source."""
             with self._launch_lock:
-                if source_workspace:
+                if source_workspace and not after:
                     self._register_relaunch_workspace_from_path(source_workspace)
-                with self._workspaces_lock:
-                    rows = list(self._workspaces.values())
+                if workspace_id:
+                    row = self._workspaces.get(workspace_id)
+                    rows = [row] if row is not None else []
+                    more = False
+                else:
+                    rows = list(self._workspaces.select(after=after, limit=limit + 1,
+                        **({"source": str(pathlib.Path(source_workspace).resolve())} if source_workspace else {})))
+                    more, rows = len(rows) > limit, rows[:limit]
                 result = [{**self._workspace_public(row), "ucagent_info": self._load_relaunch_ucagent_info(row)}
                           for row in rows]
                 if source_workspace:
                     self._save_db()
-                return {"workspaces": result}
+                return {"workspaces": result, "cursor": rows[-1]["workspace_id"] if rows else after, "has_more": more}
 
         @app.get("/api/task/{task_id}/history", dependencies=[Depends(_check_password)])
-        def task_history(task_id: str):
-            """Expose prior executions without credentials or mutable artifact paths."""
-            from ucagent.core.multi_agent.global_agent.session_contracts import ID_PATTERN
-            if not re.fullmatch(ID_PATTERN, task_id):
-                raise HTTPException(400, "Invalid task identity")
-            root = pathlib.Path(self._db_dir) / "task_history" / task_id
-            if task_id not in self._tasks and not root.is_dir():
-                raise HTTPException(404, "Task history not found")
-            return {"history": [self._task_public(self.store.read(str(path.relative_to(self.store.root)), {})) for path in sorted(root.glob("*/task.json"))]}
+        def task_history(task_id: str, after: str = "", limit: int = Query(default=50, ge=1, le=100)):
+            """Page through archived execution summaries without loading other runs."""
+            from ucagent.runtime.agent_view import task_summary
+            rows = self.store.executions(task_id, after=after, limit=limit)
+            return {"history": [task_summary(row) for row in rows], "has_more": len(rows) == limit,
+                    "cursor": task_id + "/" + rows[-1]["client_id"] if rows else after}
+
+        @app.get("/api/task/{task_id}/execution/{client_id}", dependencies=[Depends(_check_password)])
+        def execution_detail(task_id: str, client_id: str):
+            """Read one exact archived execution for a historical detail page."""
+            task = self.store.execution(task_id, client_id)
+            if task is None:
+                raise HTTPException(404, "Execution not found")
+            return {"task": self._task_public(task)}
+
+        @app.get("/api/task/{task_id}/workers", dependencies=[Depends(_check_password)])
+        def worker_history(task_id: str, client_id: str = "", after: str = "",
+                           limit: int = Query(default=50, ge=1, le=100)):
+            """List final worker summaries without embedding them in every task heartbeat."""
+            page = self.store.worker_page(task_id, client_id=client_id, after=after, limit=limit)
+            page["workers"] = [{key: row.get(key) for key in
+                ("task_id", "client_id", "worker_id", "plan_id", "stage_index", "attempt", "status")}
+                for row in page["workers"]]
+            return page
+
+        @app.get("/api/task/{task_id}/worker/{client_id}/{worker_id}", dependencies=[Depends(_check_password)])
+        def worker_detail(task_id: str, client_id: str, worker_id: str):
+            """Read one final Sub by its full execution identity."""
+            row = self.store.workers.get(task_id + "/" + client_id + "/" + worker_id)
+            if row is None:
+                raise HTTPException(404, "Worker history not found")
+            row = copy.deepcopy(row)
+            if row.get("status") in {"running", "queued", "cancelling"}:
+                row["status"] = "interrupted"
+            return {"worker": {**row, "historical": True, "readonly": True, "connected": False}}
 
         @app.get("/api/task/{task_id}/events", dependencies=[Depends(_check_password)])
         def historical_events(task_id: str, client_id: str, after: int = 0, view: str = "combined",
@@ -1414,29 +1470,50 @@ class RoutesMixin:
             return {"task_id": task_id, "client_id": client_id, **receipt,
                     "content": content.decode("utf-8", errors="replace"), "truncated": len(content) < receipt["size"]}
 
-        @app.get("/api/tasks", summary="List managed tasks", dependencies=[Depends(_check_password)])
-        def list_tasks(status: str = "", dut: str = "", q: str = ""):
-            status = status.strip().lower()
-            dut = dut.strip().lower()
-            q = q.strip().lower()
-            with self._tasks_lock:
-                tasks = [self._task_public(task) for task in self._tasks.values()]
-            queue_positions = self._waiting_queue_positions()
-            data = []
+        @app.get("/api/tasks", summary="Page through task summaries", dependencies=[Depends(_check_password)])
+        def list_tasks(status: str = "", dut: str = "", q: str = "", after: str = "",
+                       limit: int = Query(default=50, ge=1, le=100), workflow: str = "",
+                       source: str = "", business: str = "", owner: str = "", client: str = ""):
+            """Select a bounded indexed page before constructing public display rows."""
+            from ucagent.runtime.agent_view import task_summary
+            filters = {key: value for key, value in (("status", status), ("dut", dut), ("workflow", workflow),
+                       ("source", source), ("business", business), ("owner", owner), ("client", client)) if value}
+            # Search is an explicit historical query, never the background refresh path.
+            self._save_db()
+            watermark = self.store.watermark()
+            rows, cursor = [], after
+            if status == "waiting" and not any((dut, q, workflow, source, business, owner, client)):
+                previous = self._tasks.get(after) if after else None
+                start = (self.queue.order(previous), after) if previous else None
+                tasks = self.store.waiting(limit=limit, after=start)
+            else:
+                tasks = self._tasks.select(after=after, **filters)
             for task in tasks:
-                if status and task.get("process_status", "").lower() != status:
+                cursor = task["task_id"]
+                if q and q.lower() not in " ".join(str(task.get(key, "")) for key in ("task_id", "dut_name", "workspace_dir")).lower():
                     continue
-                hay_dut = f"{task.get('dut_name', '')} {task.get('selected_module', '')}".lower()
-                if dut and dut not in hay_dut:
-                    continue
-                hay = f"{task.get('task_id', '')} {task.get('pid', '')} {task.get('workspace_dir', '')}".lower()
-                if q and q not in hay:
-                    continue
-                if str(task.get("process_status") or "") == WAITING_TASK_STATUS:
-                    task["queue_position"] = queue_positions.get(str(task.get("task_id") or ""))
-                data.append(task)
-            data.sort(key=lambda item: item.get("created_at", 0), reverse=True)
-            return {"status": "ok", "tasks": data, "count": len(data), "max_task_count": self._max_task_count()}
+                row = task_summary(task)
+                if task.get("process_status") == "waiting":
+                    row["queue_position"] = self.store.queue_position(task)
+                rows.append(row)
+                if len(rows) == limit:
+                    break
+            return {"status": "ok", "tasks": rows, "count": len(rows), "cursor": cursor,
+                    "has_more": len(rows) == limit, "watermark": watermark, "max_task_count": self._max_task_count(),
+                    "total_count": self.store.count("tasks"), "waiting_count": self.store.count("tasks", status="waiting")}
+
+        @app.get("/api/task-changes", dependencies=[Depends(_check_password)])
+        def task_changes(after: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100)):
+            """Publish one ordered change page with bounded task summaries."""
+            from ucagent.runtime.agent_view import task_summary
+            with self._launch_lock:
+                page = self.store.changes(after, limit=limit)
+                for change in page["changes"]:
+                    task = self._tasks.get(change["task_id"])
+                    change["deleted"] = task is None
+                    if task is not None:
+                        change["task"] = task_summary(task)
+                return page
 
         @app.post("/api/tasks/waiting/order", summary="Reorder the waiting launch queue", dependencies=[Depends(_check_password)])
         def reorder_waiting_tasks(body: Dict[str, Any] = Body(default_factory=dict)):
@@ -1447,7 +1524,13 @@ class RoutesMixin:
                     detail="'task_ids' must be a list of every waiting task id in the desired start order",
                 )
             try:
-                order = self._reorder_waiting_tasks(task_ids)
+                if body.get("window"):
+                    with self._launch_lock:
+                        self._save_db()
+                        order = self.store.reorder_window(task_ids)
+                        self._save_db()
+                else:
+                    order = self._reorder_waiting_tasks(task_ids)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             return {"status": "ok", "task_ids": order, "count": len(order)}
@@ -1474,7 +1557,7 @@ class RoutesMixin:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             data = self._task_public(task, include_logs=True)
             if str(data.get("process_status") or "") == WAITING_TASK_STATUS:
-                data["queue_position"] = self._waiting_queue_positions().get(task_id)
+                data["queue_position"] = self.store.queue_position(task)
             return {"status": "ok", "task": data}
 
         @app.get("/api/task/{task_id}/command", summary="Managed task command", dependencies=[Depends(_check_password)])
@@ -1497,10 +1580,9 @@ class RoutesMixin:
                 raise HTTPException(400, "Invalid task/client identity")
             task = self._tasks.get(task_id)
             if client_id and (task is None or task["client_id"] != client_id):
-                path = pathlib.Path(self._db_dir) / "task_history" / task_id / client_id / "task.json"
-                if not path.is_file():
-                    raise HTTPException(404, "Execution history not found")
-                task = self.store.read(str(path.relative_to(self.store.root)), {})
+                task = self.store.execution(task_id, client_id)
+                if task is None:
+                    raise HTTPException(404, "Execution not found")
             if task is None:
                 raise HTTPException(404, "Task not found")
             if not client_id or client_id == self._tasks.get(task_id, {}).get("client_id"):

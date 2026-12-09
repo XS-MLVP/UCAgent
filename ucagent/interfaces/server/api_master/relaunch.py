@@ -25,15 +25,19 @@ class RelaunchMixin:
         agent_id = str(agent_id or "").strip()
         if not agent_id:
             return None
-        matched: List[Dict[str, Any]] = []
-        with self._tasks_lock:
-            for task in self._tasks.values():
-                if str(task.get("registered_agent_id") or "").strip() == agent_id or str(task.get("client_id") or "").strip() == agent_id:
-                    matched.append(task)
-        if not matched:
-            return None
-        matched.sort(key=lambda item: item.get("created_at", 0), reverse=True)
-        return matched[0]
+        with self._tasks_lock, self.store.db.lock:
+            matched = {task["task_id"]: task for task in self._tasks.select(client=agent_id)}
+            keys = self.store.db.connection.execute(
+                "SELECT key FROM records WHERE collection='tasks' AND json_extract(data,'$.registered_agent_id')=?",
+                (agent_id,)).fetchall()
+            for (key,) in keys:
+                task = self._tasks.get(key)
+                if task and task.get("registered_agent_id") == agent_id:
+                    matched[key] = task
+            for key, task in self._tasks.dirty.items():
+                if task and task.get("registered_agent_id") == agent_id:
+                    matched[key] = task
+            return max(matched.values(), key=lambda row: row.get("created_at", 0), default=None)
 
     def _agent_cached_launch_task_id(self, agent: Dict[str, Any]) -> str:
         if not agent:
@@ -63,7 +67,7 @@ class RelaunchMixin:
 
         candidates: List[Tuple[float, str]] = []
         with self._workspaces_lock:
-            workspaces = [dict(ws) for ws in self._workspaces.values()]
+            workspaces = self.store.workspaces_for_agent(agent_id, agent_workspace)
         for ws in workspaces:
             ws_id = str(ws.get("workspace_id") or "").strip()
             ws_task_id = str(ws.get("task_id") or "").strip()
@@ -143,7 +147,7 @@ class RelaunchMixin:
 
         candidates: List[Tuple[int, float, str]] = []
         with self._workspaces_lock:
-            workspaces = [dict(ws) for ws in self._workspaces.values()]
+            workspaces = self.store.workspaces_for_agent(agent_id, agent_workspace)
         for ws in workspaces:
             ws_id = str(ws.get("workspace_id") or "").strip()
             ws_task_id = str(ws.get("task_id") or "").strip()
@@ -551,6 +555,7 @@ class RelaunchMixin:
                     "manual_relaunch_workspace": True,
                 }
                 self._workspaces[workspace_id] = ws
+                ws = self._workspaces[workspace_id]
                 self._normalize_workspace_locked(ws)
                 self._mark_dirty()
                 return dict(ws)

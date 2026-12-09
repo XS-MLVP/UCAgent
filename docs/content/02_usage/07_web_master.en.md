@@ -305,3 +305,8 @@ This is usually due to registration delay or proxy chain issues; first check the
 
 1. TUI: Local quick debugging, fine-grained command operations
 2. Web: Centralized management, multi-task operations, remote collaboration
+
+
+### Paged History and Long Runs
+
+Tasks and the waiting queue use server cursors, with at most 100 entries per page. Queue reordering changes only the current contiguous window. The task detail Executions / Subs actions page through archived runs and workers, opening exact execution-scoped details. Dashboard search and pagination run server-side; background refreshes no longer download all history. Management records live in `.ucagent/master_db/management.sqlite3`. Existing JSON data requires explicit offline import; see [architecture](../03_develop/12_multi_agent_architecture.en.md#history-storage-and-resource-bounds).

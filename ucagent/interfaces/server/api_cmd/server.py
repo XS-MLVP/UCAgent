@@ -396,13 +396,22 @@ class ControlApiServer:
             if is_sub:
                 with self._lifecycle_lock:
                     sessions = {session.id for (_, root), session in self._sessions.items() if root == workspace}
-                operations = [row for row in self.operations.list(active=None if details else True, details=details)
+                operations = [row for row in self.operations.list(active=True, details=False)
                               if row["session_id"] in sessions]
                 return {"status": "ok", "data": {"instance": "historical", "execution": "idle", "operations": operations}}
             from ucagent.runtime.agent_view import runtime_agent_snapshot
             state = runtime_agent_snapshot(self.host_control, include_outcomes=details) if self.host_control else {"instance": "ready", "execution": "idle"}
             return {"status": "ok", "data": {**state, "operations": self.operations.list(
-                active=None if details else True, details=details)}}
+                active=True, details=False)}}
+
+        @app.get("/api/operations", summary="Page through completed operation metadata")
+        def operation_history(request: Request, after: int = Query(default=0, ge=0),
+                              limit: int = Query(default=50, ge=1, le=100)):
+            """Return bounded completion metadata; explicit ID reads retrieve full results."""
+            if _request_workspace(request)[2]:
+                raise HTTPException(403, "Open the parent runtime to query operation history")
+            cursor, rows = self.operations.completed_since(after, limit=limit, max_payload_bytes=0)
+            return {"status": "ok", "operations": rows, "cursor": cursor, "has_more": len(rows) == limit}
 
         @app.get("/api/operations/{operation_id}")
         def operation_status(operation_id: str):

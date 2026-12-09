@@ -39,12 +39,25 @@ class SessionApp(App):
             page = AgentScreen(view)
             self.pages[key] = page
             self.install_screen(page, key)
+        self.pages[key] = self.pages.pop(key)
         self.push_screen(key)
+        self.call_after_refresh(self.release_hidden_pages)
 
     def close_agent_page(self):
         if isinstance(self, AttachApp) and len(self.screen_stack) <= 2: self.exit()
-        elif len(self.screen_stack) > 1: self.pop_screen()
+        elif len(self.screen_stack) > 1:
+            self.pop_screen()
+            self.call_after_refresh(self.release_hidden_pages)
         else: self.exit()
+
+    async def release_hidden_pages(self):
+        """Keep two recent hidden pages for drafts; release every older page and its buffers."""
+        hidden = [(key, page) for key, page in self.pages.items() if page not in self.screen_stack]
+        for key, page in hidden[:-2]:
+            if page not in self.screen_stack:
+                self.uninstall_screen(key)
+                self.pages.pop(key)
+                await page.remove()
 
     def get_css_variables(self):
         variables = super().get_css_variables()
@@ -67,6 +80,11 @@ class GlobalApp(SessionApp):
         self.runtime = self.host.agent_sessions
         self.cursor = 0
         self.tree_state = None
+        self.task_cursor = ""
+        self.page_generation = 0
+        self.next_task_cursor = ""
+        self.change_cursor = None
+        self.has_more_tasks = False
         self.agent_rows = {}
         self.history = []
         self.history_index = 0
@@ -100,7 +118,8 @@ class GlobalApp(SessionApp):
         self.capture = self.host.output.capture()
         self.capture.__enter__()
         self.query_one("#global-input", Input).focus()
-        self.global_timer = self.set_interval(.2, self.refresh_global)
+        self.global_timer = self.set_interval(1.0, self.refresh_global)
+        self.call_after_refresh(self.refresh_global)
         self.host.startup.release()
 
     def validate_tree_width(self, value):
@@ -137,10 +156,32 @@ class GlobalApp(SessionApp):
             self.tree_width -= 2
 
     async def refresh_global(self):
-        if self.refreshing or not self.is_mounted: return
+        if self.refreshing or not self.is_mounted or isinstance(self.screen, AgentScreen): return
         self.refreshing = True
+        generation = self.page_generation
         try:
-            state = await asyncio.to_thread(self.runtime.list_agents)
+            if self.change_cursor is None:
+                state = await asyncio.to_thread(self.runtime.list_agents, self.task_cursor)
+                if generation != self.page_generation or not self.is_mounted:
+                    return
+                self.agent_rows = {row["task_id"]: row for row in state["agents"]}
+                self.next_task_cursor = state["cursor"]
+                self.has_more_tasks = state["has_more"]
+                self.change_cursor = state["watermark"]
+            else:
+                changes = await asyncio.to_thread(self.runtime.client.changes, self.change_cursor)
+                if generation != self.page_generation or not self.is_mounted:
+                    return
+                self.change_cursor = changes["cursor"]
+                for change in changes["changes"]:
+                    key = change["task_id"]
+                    if change["deleted"]:
+                        self.agent_rows.pop(key, None)
+                    elif key in self.agent_rows:
+                        self.agent_rows[key] = self.runtime._status(change["task"])
+                    elif not self.task_cursor and len(self.agent_rows) < 50 and self.runtime._visible(change["task"]):
+                        self.agent_rows[key] = self.runtime._status(change["task"])
+                state = {"agents": list(self.agent_rows.values())}
             page = await asyncio.to_thread(self.runtime.events.read, "activity", after=self.cursor)
             if not self.conversation_panel.is_attached: return
             self.cursor = page["cursor"]
@@ -169,7 +210,8 @@ class GlobalApp(SessionApp):
                 expanded = {node.data: node.is_expanded for node in tree.root.children}
                 tree.clear()
                 for agent in state["agents"]:
-                    progress = f" {min(agent.get('stage_index', 0) + 1, len(agent['stages']))}/{len(agent['stages'])}" if agent.get("stages") else ""
+                    stage_count = agent.get("stage_count", len(agent.get("stages", [])))
+                    progress = f" {min(agent.get('stage_index', 0) + 1, stage_count)}/{stage_count}" if stage_count else ""
                     issue = agent.get("recovery", {}).get("issue")
                     label = "⏸ " + reason_label(issue) if issue else agent["status"]
                     node = tree.root.add(Text(f"{label}{progress} · {agent.get('dut_name', '')} / {agent['workflow'].rsplit(':', 1)[-1]} · {agent['task_id']}"), data=agent["task_id"], expand=expanded.get(agent["task_id"], True))
@@ -186,7 +228,7 @@ class GlobalApp(SessionApp):
             pending = sum(x["state"] == "queued" for x in self.runtime.inbox.items)
             active = sum(a["status"] not in {"succeeded", "failed", "cancelled"} for a in state["agents"])
             waiting = [a for a in state["agents"] if a["status"] == "waiting_input"]
-            self.status_panel.update(Text(f"Global | {active - len(waiting)} running · {len(waiting)} need attention | {pending} queued messages | /help"))
+            self.status_panel.update(Text(f"Global | {active - len(waiting)} running · {len(waiting)} need attention | {pending} queued messages | /next: more tasks · /first · /help"))
             notice = "Earlier output is no longer in memory; saved text logs are available only when logging was enabled." if page.get("gap") else ""
             if waiting:
                 selected = waiting[0]
@@ -205,13 +247,21 @@ class GlobalApp(SessionApp):
         text = event.value.strip()
         if not text: return
         event.input.value = ""
-        self.history.append(text); self.history_index = len(self.history)
+        self.history.append(text)
+        self.history[:] = self.history[-100:]
+        self.history_index = len(self.history)
         panel = self.query_one("#global-conversation", MessagesPanel)
         try:
             if text == "/help":
-                panel.append_message("/agents · /open TASK_ID · /cancel TASK_ID · /continue TASK_ID · /quit · Ctrl-Q: console · Drag divider / Ctrl-Left/Right: resize\n")
+                panel.append_message("/agents · /next · /first · /open TASK_ID · /cancel TASK_ID · /continue TASK_ID · /quit · Ctrl-Q: console · Drag divider / Ctrl-Left/Right: resize\n")
             elif text == "/agents":
                 panel.append_message(str(self.runtime.root) + "\n" + session_summary(await asyncio.to_thread(self.runtime.list_agents)) + "\n")
+            elif text in {"/next", "/first"}:
+                if text == "/first" or self.has_more_tasks:
+                    self.page_generation += 1
+                    self.task_cursor = "" if text == "/first" else self.next_task_cursor
+                    self.change_cursor = None
+                    await self.refresh_global()
             elif text.startswith("/open "):
                 self.open_agent(text.split(maxsplit=1)[1])
             elif text.startswith("/cancel "):

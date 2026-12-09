@@ -548,31 +548,24 @@ function clampPage(page, totalPages) {
 }
 
 function resolvePageTasks(tasks) {
-  const pageSize = Number(document.getElementById('page-size').value || 20);
   const pageInfo = document.getElementById('page-info');
-  let page = Number(pageInfo.dataset.page || 1);
-  const targetTaskId = getHashTaskId() || currentTaskId;
-  if (targetTaskId) {
-    const targetIndex = tasks.findIndex((task) => task.task_id === targetTaskId);
-    if (targetIndex >= 0) {
-      page = Math.floor(targetIndex / pageSize) + 1;
-    }
-  }
-  const totalPages = Math.max(1, Math.ceil(tasks.length / pageSize));
-  page = clampPage(page, totalPages);
-  pageInfo.dataset.page = String(page);
-  pageInfo.textContent = `Page ${page} / ${totalPages}`;
-  document.getElementById('page-prev').disabled = page <= 1;
-  document.getElementById('page-next').disabled = page >= totalPages;
-  saveViewState();
-  const start = (page - 1) * pageSize;
-  return tasks.slice(start, start + pageSize);
+  pageInfo.dataset.page = String(taskPreviousCursors.length + 1);
+  pageInfo.textContent = `Page ${taskPreviousCursors.length + 1}${taskHasMore ? ' · more available' : ''}`;
+  document.getElementById('page-prev').disabled = !taskPreviousCursors.length;
+  document.getElementById('page-next').disabled = !taskHasMore;
+  return tasks;
 }
 
 function setPage(page) {
-  document.getElementById('page-info').dataset.page = String(page);
-  saveViewState();
-  renderTaskRows();
+  const current = taskPreviousCursors.length + 1;
+  if (page > current && taskHasMore) {
+    taskPreviousCursors.push(taskCursor);
+    if (taskPreviousCursors.length > 100) taskPreviousCursors.shift();
+    taskCursor = nextTaskCursor;
+  } else if (page < current && taskPreviousCursors.length) {
+    taskCursor = taskPreviousCursors.pop();
+  }
+  loadTasks();
 }
 
 function activeFilterSummary() {
@@ -608,18 +601,14 @@ function renderTaskRows() {
   // Waiting tasks are listed only in the Launch Queue panel, never in the table.
   const rows = (allTasks || []).filter((task) => !isWaitingTask(task));
   updateTaskSummary();
+  const pageRows = resolvePageTasks(rows);
   if (!rows.length) {
     const waitingNote = waitingQueue.length
       ? ` ${waitingQueue.length} waiting task(s) are listed in the Launch Queue above.`
       : '';
     tbody.innerHTML = `<tr><td colspan="9" class="muted">No managed tasks.${esc(waitingNote)}</td></tr>`;
-    document.getElementById('page-info').dataset.page = '1';
-    document.getElementById('page-info').textContent = 'Page 1 / 1';
-    document.getElementById('page-prev').disabled = true;
-    document.getElementById('page-next').disabled = true;
     return;
   }
-  const pageRows = resolvePageTasks(rows);
   tbody.innerHTML = pageRows.map(task => {
     const terminal = terminalTarget(task);
     const dutCell = taskDutCell(task);
@@ -652,20 +641,35 @@ function renderTaskRows() {
   }
 }
 
+let taskCursor = '', nextTaskCursor = '', taskHasMore = false;
+let taskPreviousCursors = [], taskFilterKey = '', taskLoadGeneration = 0;
+let queueHasMore = false, queueCursor = '', queueNextCursor = '';
+
 async function loadTasks() {
   const status = document.getElementById('filter-status').value.trim();
   const dut = document.getElementById('filter-dut').value.trim();
   const q = document.getElementById('filter-q').value.trim();
-  const url = `/api/tasks?status=${encodeURIComponent(status)}&dut=${encodeURIComponent(dut)}&q=${encodeURIComponent(q)}`;
+  const size = Number(document.getElementById('page-size').value || 20);
+  const filterKey = JSON.stringify([status, dut, q, size]);
+  if (filterKey !== taskFilterKey) {
+    taskCursor = ''; taskPreviousCursors = []; taskFilterKey = filterKey;
+  }
+  const generation = ++taskLoadGeneration;
+  const url = `/api/tasks?status=${encodeURIComponent(status)}&dut=${encodeURIComponent(dut)}&q=${encodeURIComponent(q)}&after=${encodeURIComponent(taskCursor)}&limit=${size}`;
   try {
-    const [data, totalData, waitingData] = await Promise.all([
-      api(url),
-      api('/api/tasks'),
-      api('/api/tasks?status=waiting'),
+    const [data, waitingData] = await Promise.all([
+      api(url), api(`/api/tasks?status=waiting&limit=100&after=${encodeURIComponent(queueCursor)}`),
     ]);
+    if (generation !== taskLoadGeneration) return;
+    if (!(waitingData.tasks || []).length && queueCursor) {
+      queueCursor = '';
+      return loadTasks();
+    }
+    nextTaskCursor = data.cursor; taskHasMore = data.has_more;
+    queueHasMore = waitingData.has_more; queueNextCursor = waitingData.cursor;
     allTasks = data.tasks || [];
-    totalTaskCount = (totalData.tasks || []).filter((task) => !isWaitingTask(task)).length;
-    maxTaskCount = Number(data.max_task_count || totalData.max_task_count || 0);
+    totalTaskCount = data.total_count - data.waiting_count;
+    maxTaskCount = Number(data.max_task_count || 0);
     waitingQueue = (waitingData.tasks || [])
       .slice()
       .sort((a, b) => (a.queue_position || 0) - (b.queue_position || 0));
@@ -676,6 +680,30 @@ async function loadTasks() {
     document.getElementById('task-summary-detail').textContent = 'Task summary unavailable.';
     document.getElementById('task-filter-summary').textContent = 'Filters: unavailable';
     document.getElementById('task-rows').innerHTML = `<tr><td colspan="9" class="err">${esc(err.message)}</td></tr>`;
+  }
+}
+
+async function openTaskHistory(taskId, kind, after='') {
+  const target = window.open('', 'ucagent-task-history');
+  if (!target) return;
+  const route = kind === 'workers' ? 'workers' : 'history';
+  const data = await api(`/api/task/${encodeURIComponent(taskId)}/${route}?limit=50&after=${encodeURIComponent(after)}`);
+  const rows = data.workers || data.history || [];
+  target.document.body.replaceChildren();
+  const title = target.document.createElement('h2');
+  title.textContent = `${taskId}: ${kind}`; target.document.body.append(title);
+  for (const row of rows) {
+    const link = target.document.createElement('a');
+    link.textContent = `${row.client_id} ${row.worker_id || ''} ${row.status || row.process_status || ''}`;
+    link.href = `/api/task/${encodeURIComponent(taskId)}/` + (row.worker_id
+      ? `worker/${encodeURIComponent(row.client_id)}/${encodeURIComponent(row.worker_id)}`
+      : `execution/${encodeURIComponent(row.client_id)}`);
+    link.target = '_blank';
+    const line = target.document.createElement('p'); line.append(link); target.document.body.append(line);
+  }
+  if (data.has_more) {
+    const next = target.document.createElement('button'); next.textContent = 'Next page';
+    next.onclick = () => openTaskHistory(taskId, kind, data.cursor); target.document.body.append(next);
   }
 }
 
@@ -706,6 +734,9 @@ async function showTask(taskId) {
           <strong>Terminal</strong><div>${terminal ? `<a href="${terminal.href}" target="_blank">${esc(terminal.title)}</a>` : (isWaitingTask(task) ? '<span class="muted">available after the task starts</span>' : '—')}</div>
         </div>
         <div>
+          <strong>History</strong>
+          <div><button class="btn" onclick="openTaskHistory('${esc(task.task_id)}','executions')">Executions</button>
+          <button class="btn" onclick="openTaskHistory('${esc(task.task_id)}','workers')">Subs</button></div>
           <strong>Command</strong>
           <pre class="detail-command">${esc((task.resolved_command || []).join(' '))}</pre>
         </div>
@@ -770,7 +801,10 @@ function refreshQueuePanel() {
   card.style.display = waitingQueue.length ? '' : 'none';
   if (!waitingQueue.length) return;
   document.getElementById('queue-summary').textContent =
-    `${waitingQueue.length} task(s) waiting · max parallel ${maxTaskCount || '—'} · drag rows or use ▲▼ to change the start order`;
+    `${waitingQueue.length} waiting tasks on this page · max parallel ${maxTaskCount || '—'}`;
+  document.getElementById('queue-summary').insertAdjacentHTML('beforeend',
+    ` <button class="btn" onclick="queueCursor='';loadTasks()">First</button>
+      <button class="btn" onclick="queueCursor=queueNextCursor;loadTasks()" ${queueHasMore ? '' : 'disabled'}>Next</button>`);
   document.getElementById('queue-list').innerHTML = waitingQueue.map(queueItemHtml).join('');
 }
 
@@ -781,7 +815,7 @@ async function applyWaitingOrder() {
     await api('/api/tasks/waiting/order', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ task_ids: taskIds }),
+      body: JSON.stringify({ task_ids: taskIds, window: true }),
     });
   } catch (err) {
     alert(err.message);

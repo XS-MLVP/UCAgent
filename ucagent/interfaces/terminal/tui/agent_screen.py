@@ -12,7 +12,7 @@ from textual.widgets import Static, Tree, HelpPanel, Button
 from ucagent.interfaces.terminal.tui.widgets.recovery import RecoveryPanel, RecoveryDialog
 
 from ucagent.interfaces.terminal.presentation import format_mission, format_status, format_data
-from ucagent.interfaces.terminal.tui.agent_view import SubAgentView
+from ucagent.interfaces.terminal.tui.agent_view import SubAgentView, SuperAgentView
 from ucagent.interfaces.terminal.tui.event_display import event_channel
 from ucagent.interfaces.terminal.tui.screens.theme_picker import ThemePickerScreen
 from ucagent.interfaces.terminal.tui.widgets.task_panel import (
@@ -221,9 +221,17 @@ class AgentScreen(Screen):
         self.snapshot_timer = self.set_interval(1.0, self.refresh_view)
         self.call_after_refresh(self.start_refresh)
 
+    def on_screen_suspend(self):
+        """Pause inactive page timers; in-flight results remain guarded by page identity."""
+        if self.is_mounted:
+            self.view_timer.pause()
+            self.snapshot_timer.pause()
+
     def on_screen_resume(self):
         """Refresh a reopened page immediately while retaining its draft, scroll and content."""
         if self.is_mounted:
+            self.view_timer.resume()
+            self.snapshot_timer.resume()
             self.call_after_refresh(self.start_refresh)
 
     def start_refresh(self):
@@ -296,7 +304,7 @@ class AgentScreen(Screen):
         self.snapshot_refreshing = True
         try:
             snapshot = await asyncio.to_thread(self.view.snapshot)
-            if self.messages_panel.is_attached:
+            if self.messages_panel.is_attached and self.app.screen_stack[-1] is self:
                 self.apply_snapshot(snapshot)
         except Exception as error:
             self.show_refresh_error(error)
@@ -407,7 +415,7 @@ class AgentScreen(Screen):
     def complete_command(self, text):
         if " " in text: return []
         prefix = "/" if text.startswith("/") else ""
-        names = self.command_names() | {"back", "help", "clear", "quit"}
+        names = self.command_names() | {"back", "help", "clear", "quit", "workers-next", "workers-first"}
         return sorted(prefix + name for name in names if (prefix + name).startswith(text))
 
     def get_history_item(self, direction):
@@ -419,14 +427,19 @@ class AgentScreen(Screen):
         text = event.command.strip()
         if not text: return
         self.history.append(text)
+        self.history[:] = self.history[-100:]
         self.history_index = len(self.history)
         command = text.removeprefix("/")
         if command in {"back", "global", "quit", "exit", "q"}: self.action_back(); return
         if command == "clear": self.console_panel.clear_output(sync_to_console=False); return
+        if command in {"workers-next", "workers-first"} and isinstance(self.view, SuperAgentView):
+            self.view.next_workers(first=command == "workers-first")
+            await self.refresh_view()
+            return
         if command == "help" or text.startswith("/") or text.split()[0] in self.command_names():
             self.console_panel.echo_command(text, sync_to_console=False)
         if command == "help":
-            self.console_panel.append_output("Enter a registered command or supplemental instruction. Sub guidance goes to its Super.\nEsc/back: return · Ctrl-C: interrupt · Ctrl-arrows: resize · F1: shortcuts\n" + ", ".join(sorted(self.command_names())) + "\n", sync_to_console=False)
+            self.console_panel.append_output("Enter a registered command or supplemental instruction. Sub guidance goes to its Super.\n/workers-next · /workers-first: worker history pages\nEsc/back: return · Ctrl-C: interrupt · Ctrl-arrows: resize · F1: shortcuts\n" + ", ".join(sorted(self.command_names())) + "\n", sync_to_console=False)
             return
         try:
             if self.snapshot_data.get("readonly"):

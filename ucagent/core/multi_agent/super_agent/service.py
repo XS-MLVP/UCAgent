@@ -135,6 +135,9 @@ class MultiAgentService(RecoveryControl):
         self.runner_factory = runner_factory
         self.endpoint_factory = None
         self.records = {}
+        self._totals = {"plans": 0, "tasks": 0, "worker_starts": 0}
+        self._budget_clock_base = self._budget_clock_paused = 0.0
+        self._budget_clock_started = time.monotonic()
         self.plans = {}
         self._cv = threading.Condition(threading.RLock())
         self._closed = False
@@ -167,6 +170,22 @@ class MultiAgentService(RecoveryControl):
         self.execution_gate = lambda: None
         self._restored_worker_budgets = {}
         self._restored_workers = {}
+        from ucagent.util.record_store import RecordDatabase
+        from uuid import uuid4
+        saved = self.agent.stage_manager.ucagent_info.get("multi_agent")
+        if saved is not None and saved.get("version") != 2:
+            raise ValueError("Super checkpoint requires offline import: stop this Super, then run python -m ucagent.runtime.task_store import-super <progress_json_file>")
+        self.history_id = saved["history_id"] if saved else uuid4().hex
+        if not re.fullmatch(r"[a-f0-9]{32}", self.history_id):
+            raise ValueError("Invalid multi-agent history identity")
+        self.history_db = RecordDatabase(self.workspace / ".ucagent" / "multi_agent" / "history" / (self.history_id + ".sqlite3"))
+        self.past_workers = self.history_db.collection("workers", index=lambda row: {"owner": row["plan_id"], "client": row.get("client_id", ""), "business": row["task_id"]})
+        self.history_meta = self.history_db.collection("metadata")
+        self.past_plans = self.history_db.collection("plans")
+        self.past_budgets = self.history_db.collection("budgets")
+        self.past_recovery = self.history_db.collection("recovery")
+        self.past_instructions = self.history_db.collection("instructions")
+
 
     def stage_key(self, stage):
         """Use the stable stage index for durable budgets instead of process-local object IDs."""
@@ -192,6 +211,11 @@ class MultiAgentService(RecoveryControl):
             label = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40].rstrip("-") or "task"
             return f"stage-{stage_index + 1:03d}-{label}-sub-{number:03d}"
 
+    def budget_clock(self):
+        """Count automatic execution/planning time while excluding human wait and stopped time."""
+        now = self._paused_at if self._paused_at is not None else time.monotonic()
+        return self._budget_clock_base + now - self._budget_clock_started - self._budget_clock_paused
+
     def save_state(self):
         """Save authority, consumption and pending decisions without serializing live threads."""
         with self._cv:
@@ -203,7 +227,7 @@ class MultiAgentService(RecoveryControl):
                 budgets.append({"stage": stage, "target": list(target), "budget": data})
             worker_budgets = dict(self._restored_worker_budgets)
             for key, record in self.records.items():
-                identity = next((index for index, row in enumerate(self._task_budgets.values()) if row is record.budget), None)
+                identity = next(([stage, list(target)] for (stage, target), row in self._task_budgets.items() if row is record.budget), None)
                 if identity is not None:
                     worker_budgets[key] = identity
             workers = dict(self._restored_workers)
@@ -218,7 +242,7 @@ class MultiAgentService(RecoveryControl):
                 usage[self.stage_key(self.agent.stage_manager.get_current_stage())] = {
                     "backend_turns": turn.get("backend_turns", 0), "rounds": turn["rounds"], "calls": turn["calls"],
                     "remaining": max(0, turn["deadline"] - now) if turn["deadline"] is not None else None}
-            state = {"supervisor_usage": usage, "workers": workers,
+            state = {"version": 2, "history_id": self.history_id, "totals": self._totals, "budget_clock": self.budget_clock(), "supervisor_usage": usage, "workers": workers,
                      "issue": self.issue, "recovery_history": self.recovery_history,
                      "stage_grants": self._stage_grants, "scope_revisions": self._scope_revisions,
                      "planning_turns": self._planning_turns, "worker_sequences": self._worker_sequences, "budgets": budgets, "worker_budgets": worker_budgets,
@@ -226,6 +250,21 @@ class MultiAgentService(RecoveryControl):
                      "instruction": self._instruction, "accepted_at_pause": self._accepted_at_pause,
                      "supervisor_failure_streaks": self._supervisor_failure_streaks,
                      "replanned_execution_failures": list(self._replanned_execution_failures)}
+            for row in self.recovery_history[:-20]:
+                self.past_recovery[row["issue_id"]] = row
+            for row in self.operator_instructions[:-20]:
+                if row["state"] != "queued":
+                    self.past_instructions[row["id"]] = row
+            for record in self.records.values():
+                if record.state in {"verified", "failed", "cancelled", "completed", "needs_attention"} and record.display_state:
+                    self._store_worker(record)
+            self.history_db.flush()
+            self.recovery_history = self.recovery_history[-20:]
+            self._recovered = {row["issue_id"] for row in self.recovery_history}
+            self.operator_instructions = [row for index, row in enumerate(self.operator_instructions)
+                if row["state"] == "queued" or index >= len(self.operator_instructions) - 20]
+            state["recovery_history"] = copy.deepcopy(self.recovery_history)
+            state["instructions"] = copy.deepcopy(self.operator_instructions)
             manager = self.agent.stage_manager
             with manager.progress_update():
                 manager.ucagent_info["multi_agent"] = copy.deepcopy(state)
@@ -237,6 +276,10 @@ class MultiAgentService(RecoveryControl):
         state = copy.deepcopy(manager.ucagent_info.get("multi_agent"))
         if state is None:
             return
+        self._totals = state["totals"]
+        self._budget_clock_base = state["budget_clock"]
+        self._budget_clock_started = time.monotonic()
+        self._budget_clock_paused = 0.0
         self.issue = state["issue"]
         self.recovery_history = state["recovery_history"]
         self._recovered = {row["issue_id"] for row in self.recovery_history}
@@ -249,6 +292,10 @@ class MultiAgentService(RecoveryControl):
             self._task_budgets[(item["stage"], tuple(item["target"]))] = TaskBudget(**data)
         self._restored_worker_budgets = state["worker_budgets"]
         self._restored_workers = state["workers"]
+        for key in tuple(self._restored_workers):
+            if next(self.past_workers.keys_where(business=key, limit=1), None) and (not self.issue or self.issue.get("task_id") != key):
+                self._restored_workers.pop(key)
+                self._restored_worker_budgets.pop(key, None)
         self._worker_sequences = {int(key): value for key, value in state["worker_sequences"].items()}
         self._stage_issues = {(row["stage_index"], row["kind"], row["evidence"]): row for row in state["stage_issues"]}
         self.operator_instructions = state["instructions"]
@@ -263,11 +310,14 @@ class MultiAgentService(RecoveryControl):
     def queue_instruction(self, message):
         """Queue operator guidance for the next safe Super planning boundary."""
         from uuid import uuid4
-        if not message.strip():
-            raise ValueError("Instruction cannot be empty")
+        if not message.strip() or len(message) > 32000:
+            raise ValueError("Instruction must contain 1..32000 characters")
         with self._cv:
+            if sum(row["state"] == "queued" for row in self.operator_instructions) >= 100:
+                raise ValueError("Operator guidance queue is full; wait for a planning boundary")
             item = {"id": uuid4().hex, "message": message, "state": "queued"}
             self.operator_instructions.append(item)
+            self.past_instructions[item["id"]] = item
             self.save_state()
             self._cv.notify_all()
             return dict(item)
@@ -278,8 +328,8 @@ class MultiAgentService(RecoveryControl):
             for item in self.operator_instructions:
                 if item["state"] != "queued":
                     continue
-                self._instruction = (self._instruction + "\nOperator guidance: " + item["message"]) if self._instruction else item["message"]
                 item["state"] = "delivered"
+                self.past_instructions[item["id"]] = item
                 self.emit("instruction_delivered", instruction_id=item["id"])
 
     def _execution_failure_issue(self, category, count, threshold, *, subject, error_type=None):
@@ -505,8 +555,9 @@ class MultiAgentService(RecoveryControl):
                 raise RuntimeError("Multi-agent service is closing")
             if self.issue:
                 raise RuntimeError("Workflow is paused; use the recovery controls before submitting work")
-            if plan.plan_id in self.plans:
-                if self.plans[plan.plan_id]["fingerprint"] != fingerprint:
+            previous_plan = self.plans.get(plan.plan_id) or self.past_plans.get(plan.plan_id)
+            if previous_plan is not None:
+                if previous_plan["fingerprint"] != fingerprint:
                     raise ValueError("plan_id already exists with different contents")
                 return self.status(plan.plan_id)
             if self._validating:
@@ -606,13 +657,21 @@ class MultiAgentService(RecoveryControl):
                 raise self.interrupt_budget("planning_revisions", revision, revision_limit)
             lease = self.driver.active_lease or self.driver.acquire(
                 self.settings.delegation_scope if plan.scope == "auto" else plan.scope)
+            self._totals["plans"] += 1
+            self._totals["tasks"] += len(resolved)
             self._scope_revisions[revision_key] = revision + 1
             self.plans[plan.plan_id] = {"fingerprint": fingerprint, "state": "running", "lease": lease,
                                         "validation": None, "tasks": [], "task_refs": {}}
             for task, role in resolved:
                 key = self.allocate_worker_id(revision_key)
                 target = tuple(sorted(task.outputs)) if split else ("stage", self.stage_key(lease.root))
-                budget = self._task_budgets.setdefault((budget_key, target), TaskBudget())
+                budget_identity = json.dumps([budget_key, target], separators=(",", ":"))
+                if (budget_key, target) not in self._task_budgets:
+                    saved_budget = copy.deepcopy(self.past_budgets.get(budget_identity, {}))
+                    if saved_budget.get("deadline") is not None:
+                        saved_budget["deadline"] += time.monotonic() - self.budget_clock()
+                    self._task_budgets[(budget_key, target)] = TaskBudget(**saved_budget)
+                budget = self._task_budgets[(budget_key, target)]
                 record = TaskRecord(key, task, plan.plan_id, lease, split, role,
                                     stage_index=revision_key, budget=budget)
                 self.records[key] = record
@@ -623,15 +682,119 @@ class MultiAgentService(RecoveryControl):
                 self._scheduler.start()
             if self.planning is not None:
                 self.planning["submitted"] = plan.plan_id
+            self._archive_finished_plans(keep=plan.plan_id)
             self.emit("plan_submitted", plan_id=plan.plan_id, scope=plan.scope,
                       scope_root=lease.root.name, substages=[step.name for step in lease.steps])
             return self.status(plan.plan_id)
+
+    def _archive_finished_plans(self, *, keep):
+        """Archive drained, unreferenced plans before releasing their execution objects."""
+        retiring = [name for name, plan in self.plans.items() if name != keep and plan["state"] != "running"
+                    and all(self.records[key].worker is None
+                            and (self.records[key].thread is None or not self.records[key].thread.is_alive())
+                            and (not self.issue or self.issue.get("task_id") != key)
+                            for key in plan["tasks"])]
+        for name in retiring:
+            plan = self.plans[name]
+            rows = self.status(name)["tasks"]
+            for row in rows:
+                record = self.records[row["task_id"]]
+                self._store_worker(record, row)
+            self.past_plans[name] = {key: copy.deepcopy(value) for key, value in plan.items() if key != "lease"}
+        retained = {id(record.budget) for record in self.records.values() if record.plan_id not in retiring}
+        old_budgets = [key for key, budget in self._task_budgets.items() if id(budget) not in retained]
+        now = self._paused_at if self._paused_at is not None else time.monotonic()
+        for key in old_budgets:
+            data = asdict(self._task_budgets[key])
+            if data["deadline"] is not None:
+                data["deadline"] = self.budget_clock() + data["deadline"] - now
+            self.past_budgets[json.dumps(key, separators=(",", ":"))] = data
+        self.history_db.flush()
+        for name in retiring:
+            for key in self.plans[name]["tasks"]:
+                del self.records[key]
+                self._restored_workers.pop(key, None)
+                self._restored_worker_budgets.pop(key, None)
+            del self.plans[name]
+        for key in old_budgets:
+            del self._task_budgets[key]
+
+    def _store_worker(self, record, row=None):
+        """Persist a final worker once its detached display is available."""
+        if row is None:
+            row = next(item for item in self.status(record.plan_id)["tasks"] if item["task_id"] == record.key)
+        saved = {**row, "display_state": copy.deepcopy(record.display_state),
+                 "client_id": self.agent.cfg.get_value("agent_run.client_id", "") or "",
+                 "result": copy.deepcopy(record.result)}
+        key = saved["client_id"] + "/" + record.key
+        if self.past_workers.get(key) != saved:
+            self.past_workers[key] = saved
+
+    def worker_updates(self, after=0):
+        """Export a bounded acknowledged page of final worker views for the Master archive."""
+        with self._cv, self.history_db.lock:
+            after = max(after, self.history_meta.get("export", {}).get("cursor", 0))
+            rows = self.history_db.connection.execute(
+                "SELECT seq,key FROM changes WHERE collection='workers' AND seq>? ORDER BY seq LIMIT 20",
+                (after,)).fetchall()
+            workers = []
+            for sequence, key in rows:
+                row = self.past_workers[key]
+                view = {**copy.deepcopy(row.get("display_state", {})),
+                        **{field: copy.deepcopy(row.get(field)) for field in
+                           ("client_id", "plan_id", "stage_index", "attempt", "artifacts", "budget", "role")},
+                        "worker_id": row["task_id"], "status": row["state"], "role": "sub",
+                        "summary": str(row.get("summary") or "")[:4000],
+                        "error": str(row.get("error") or "")[:2000]}
+                workers.append(view)
+            return {"workers": workers, "cursor": rows[-1][0] if rows else after,
+                    "has_more": len(rows) == 20}
+
+    def acknowledge_workers(self, cursor):
+        """Persist only a Master-confirmed export position so a relaunch does not replay all history."""
+        with self._cv:
+            previous = self.history_meta.get("export", {}).get("cursor", 0)
+            if cursor > previous:
+                self.history_meta["export"] = {"cursor": cursor}
+                self.history_db.flush()
+
+    def history(self, kind, after="", limit=20, entry_id=None):
+        """Expose paged durable history without retaining it in planning state."""
+        collections = {"workers": self.past_workers, "plans": self.past_plans,
+                       "instructions": self.past_instructions, "recovery": self.past_recovery}
+        if kind not in collections or not 1 <= limit <= 100:
+            raise ValueError("Invalid history kind or page limit")
+        collection = collections[kind]
+        if entry_id is not None:
+            if entry_id not in collection:
+                raise ValueError("History entry not found; inspect a history page first")
+            return {"entry_id": entry_id, "entry": copy.deepcopy(collection[entry_id])}
+        keys = list(collection.keys_where(after=after, limit=limit + 1))
+        rows = [{"entry_id": key, **{field: str(collection[key][field])[:2000] for field in
+                 ("state", "summary", "plan_id", "task_id", "message", "action") if field in collection[key]}}
+                for key in keys[:limit]]
+        return {"entries": rows, "cursor": keys[min(len(keys), limit) - 1] if keys else after,
+                "has_more": len(keys) > limit}
+
+    def worker_history_page(self, *, after="", limit=50, plan_id=None):
+        """Read a bounded page of archived worker display records."""
+        if not 1 <= limit <= 100:
+            raise ValueError("Worker history page limit must be between 1 and 100")
+        keys = list(self.past_workers.keys_where(after=after, limit=limit + 1, **({"owner": plan_id} if plan_id else {})))
+        return {"workers": [copy.deepcopy(self.past_workers[key]) for key in keys[:limit]], "has_more": len(keys) > limit,
+                "cursor": keys[min(len(keys), limit) - 1] if keys else after}
 
     def status(self, plan_id=None):
         """Return detached public state without leaking role connection configuration."""
         with self._cv:
             if plan_id is not None and plan_id not in self.plans:
-                raise ValueError("Unknown plan_id")
+                plan = self.past_plans.get(plan_id)
+                if plan is None:
+                    raise ValueError("Unknown plan_id")
+                page = self.worker_history_page(plan_id=plan_id)
+                return {"plans": {plan_id: copy.deepcopy(plan)}, "tasks": page["workers"],
+                        "cursor": page["cursor"], "has_more": page["has_more"], "running": self._running,
+                        "workflow_state": self.workflow_state}
             plans = {key: {"state": value["state"], "validation": value["validation"],
                             "tasks": list(value["tasks"]), "task_refs": dict(value["task_refs"])} for key, value in self.plans.items()
                      if plan_id is None or key == plan_id}
@@ -651,8 +814,7 @@ class MultiAgentService(RecoveryControl):
             return {"plans": plans, "tasks": tasks, "running": self._running,
                     "max_subagents": self.settings.max_subagents, "workflow_state": self.workflow_state,
                     "planning": self.planning is not None, "recovery": self.recovery_status(),
-                    "metrics": {"plans": len(self.plans), "tasks": len(self.records),
-                                "worker_starts": sum(b.attempts for b in self._task_budgets.values()),
+                    "metrics": {**self._totals, "hot_plans": len(self.plans), "hot_tasks": len(self.records),
                                 "planning_turns": sum(self._planning_turns.values())},
                     "events": list(self._events[-30:])}
 
@@ -678,7 +840,7 @@ class MultiAgentService(RecoveryControl):
         deadline = time.monotonic() + timeout
         with self._cv:
             if plan_id not in self.plans:
-                raise ValueError("Unknown plan_id")
+                return self.status(plan_id)
             # The scheduler waits for the planner response to drain before starting workers.
             # A wait from that same MCP turn must return the queue state immediately.
             while (self.plans[plan_id]["state"] == "running" and not self.yielded()
@@ -766,6 +928,7 @@ class MultiAgentService(RecoveryControl):
                         continue
                     self._running += 1
                     r.budget.attempts += 1
+                    self._totals["worker_starts"] += 1
                     r.state, r.attempt = "running", r.attempt + 1
                     r.result, r.error = None, None
                     r.display_state = {}
@@ -1218,6 +1381,8 @@ class MultiAgentService(RecoveryControl):
         try:
             self.emit("supervisor_started", stage_index=turn["stage_index"], final=final)
             context = {**self.planning_context(), "user_instruction": self._instruction,
+                       "operator_guidance": [{"id": row["id"], "message": row["message"][:1000], "truncated": len(row["message"]) > 1000} for row in self.operator_instructions[-10:]],
+                       "earlier_guidance": "Use TaskHistory(kind='instructions', entry_id=ID) to read truncated guidance in full before acting; use a history page for earlier guidance when relevant.",
                        "previous_result": self._feedback, "workflow_complete": final or handoff,
                        "phase": "handoff" if handoff else "business",
                        "phase_label": self.agent.cfg.get_value("multi.super.prompts.handoff_label", "Workflow handoff") if handoff else None}
