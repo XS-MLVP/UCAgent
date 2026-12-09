@@ -13,6 +13,7 @@ from ucagent import ManagerTool
 from ucagent import load_runtime_config
 from ucagent.util.file_policy import deepest_matching_write_entry, is_file_writeable, wildcard_entry_overlaps
 
+from .artifact_batch import BatchWriteArgs, write_batch
 from .audit import audit_project, summarize
 from .build import build_dut
 from .build_receipts import validate_package_receipts
@@ -48,6 +49,31 @@ def require_writable(workspace, cfg, paths, *, tree=False):
                     if len(Path(entry).parts) > write_depth and wildcard_entry_overlaps(entry, name):
                         if not is_file_writeable(entry, protected, writable)[0]:
                             raise ValueError(f"Output directory {name} overlaps protected path {entry}")
+
+
+class UTBatchWrite(UCTool):
+    """Author one maintained contract through the same batch engine used by the Skill."""
+
+    name: str = "UTBatchWrite"
+    description: str = ("Preview or atomically apply structured document batches. Upsert requirements, scenarios, "
+                        "source reviews and review fields; expand current native zeros without copying them manually. "
+                        "Uses existing artifact formats. No tests run and no stage acceptance is granted. "
+                        "Read guide_doc/ut_batch_writing.md for supported sections and coverage rules.")
+    args_schema: type[BaseModel] = BatchWriteArgs
+    workspace: str
+    project: str
+    dut: str
+    cfg: Any
+
+    def _run(self, **request):
+        """Keep the batch within configured file authority and return bounded repair diagnostics."""
+        try:
+            return write_batch(self.workspace, self.project, self.dut, request, self.cfg,
+                               authorize=lambda paths: require_writable(self.workspace, self.cfg, paths))
+        except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as error:
+            return {"ok": False, "error_code": "UT_BATCH_WRITE_INVALID", "error": str(error)[:1800],
+                    "next_action": "Read the named artifact and guide_doc/ut_batch_writing.md. Correct the batch or "
+                                   "preview the current document again; keep existing evidence and rerun Check after applying."}
 
 
 class ProjectArgs(BaseModel):
@@ -607,7 +633,7 @@ def create_tools(context):
     if context.cfg.get_value('runtime_options.ut_review_session', False):
         from .bug_review import ReviewCase
         return [ReviewCase(workspace=str(context.workspace), cfg=context.cfg)]
-    tools = [UTProject(**values), BuildToffeeDUT(**values), WaveInfo(**values), CoverageInfo(**values)]
+    tools = [UTProject(**values), BuildToffeeDUT(**values), WaveInfo(**values), CoverageInfo(**values), UTBatchWrite(**values)]
     if context.cfg.get_value('runtime_options.ut_case_followup', 'none') != 'none':
         from .case_followup import ReviewUTCase
         tools.append(ReviewUTCase(**values))

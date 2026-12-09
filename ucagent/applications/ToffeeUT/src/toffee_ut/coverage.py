@@ -244,7 +244,7 @@ def coverage_index(workspace, project, dut, checked, *, artifacts=None, native=N
     return result, locations, set(builds)
 
 
-def coverage_data(workspace, project, dut, checked, *, directory=None, index=None, thresholds=None, gains=()):
+def coverage_data(workspace, project, dut, checked, *, directory=None, index=None, thresholds=None, gains=(), review_document=None):
     """Audit real counters and exact dispositions; gains are only for delta planning."""
     counters, locations, build_ids = coverage_index(workspace, project, dut, checked) if index is None else index
     result = counters.copy()
@@ -285,13 +285,14 @@ def coverage_data(workspace, project, dut, checked, *, directory=None, index=Non
     result["review"] = {"state": "missing", "gaps": [], "tolerated": [], "issue_kind": "review_missing",
                         "error": "Record a line_coverage review for this run"}
     review_path = local_path(workspace, (Path(project) / f"docs/reviews/{dut}-stage-evidence.md").as_posix())
-    if not review_path.is_file():
+    if review_document is None and not review_path.is_file():
         result["review"].update(_unreviewed(locations, reviewed))
         return result
     from .audit import read_spec
     issue_kind, location = "review_invalid", None
     try:
-        entry = read_spec(review_path, "stage_evidence", dut).get("reviews", {}).get("line_coverage")
+        document = read_spec(review_path, "stage_evidence", dut) if review_document is None else review_document
+        entry = document.get("reviews", {}).get("line_coverage")
         if not isinstance(entry, dict) or entry.get("run") != checked["record"]["run"]:
             issue_kind = "review_stale" if isinstance(entry, dict) else "review_missing"
             raise ValueError("line_coverage review must identify the exact current run")

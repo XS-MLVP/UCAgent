@@ -152,6 +152,8 @@ Script processes use the DUT workspace as the current directory. `RunSkillScript
 
 Python skill scripts that need to import `ucagent` must be executed via `RunSkillScript`. Scripts should use `load_runtime_config(workspace)` to read runtime configuration; do not re-interpret original functional environment variables or guess the UCAgent source directory from the copied script location. If import paths in the snapshot are missing, non-absolute, or invalid, restart UCAgent to regenerate the snapshot.
 
+When bound to an Agent, `RunSkillScript` also sets `UCAGENT_SKILL_CONTEXT` to JSON containing the caller’s `write_dirs`, `un_write_dirs`, and available `tools`. Batch-writing scripts should enforce this caller-specific authority instead of inferring broader permissions from the shared snapshot. Without a bound Agent, the variable is not inherited from the host environment. This context supports explicit script checks; it is not a process-level filesystem sandbox.
+
 ## Stage Hook (Advanced)
 
 Skills can provide `setup_vstage(stage)` in a non-empty `scripts/__init__.py`, wrapping existing methods of the current stage via `stage.add_hook(method_name, hook_func)`. Skills in both stage-specific `skill_list` and `skill.general_skill_list` participate in hook loading and are deduplicated.
