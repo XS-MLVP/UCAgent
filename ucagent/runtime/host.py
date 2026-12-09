@@ -454,6 +454,7 @@ class RuntimeHost:
             self._wake.set()
             return
         steps = [("save", service.save_state if service else self.agent.stage_manager.save_stage_info),
+                 ("display", lambda: self.services.capture_display(final=True)),
                  ("receipt", self._finalize_workflow_receipt),
                  ("sync", lambda: self.services.sync_workspace_back(reason="exit")),
                  ("report", self._report_workflow_receipt),

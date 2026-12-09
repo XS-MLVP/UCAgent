@@ -134,3 +134,22 @@ python -m ucagent.runtime.task_store import-super /absolute/workspace/.ucagent/u
 For custom progress locations, pass the actual JSON file to `import-super`. Master/Global imports use their writer leases, temporary databases, integrity checks and atomic publication, retaining original JSON. Repeating a Global import can finish manifest publication after an interruption. Super import converts budget references without resetting stage evidence or balances and creates `.pre-import.json`; older Supers do not participate in this import lock, so the operator must stop them first. An old pending Master commit must first recover under its original version. Runtime does not silently convert or overwrite old state.
 
 `tests/test_runtime_scaling.py` grows history through 100, 1000 and 10000 records, checking cache/allocation bounds, indexed polling work, incremental writes, import locking and failed-publication recovery. Operation tests also cover 2000 completions. These deterministic checks do not replace a long real-backend soak.
+
+
+### Presentation snapshots and UI resources
+
+Task summaries, presentation and acceptance evidence have separate owners. Master's `displays` collection stores full stage titles, failures, elapsed time, statistics, tool counts and recent files by `task_id/client_id`; summary responses exclude these details. Supers save current presentation during execution and capture final values before releasing runtime resources. A local copy lives at `.ucagent/display/<client_id>.json`. Master acknowledges durable revisions, rejects stale updates after final capture, and never uses presentation as acceptance evidence.
+
+Live, disconnected and completed pages share stage rendering. Disconnects retain the last observed values; completion freezes timers. Missing historical measurements remain unavailable rather than becoming zero. Sub statistics are captured before backend shutdown, with stage results updated after parent validation. The parent CMD endpoint `/api/runtime/worker/{worker_id}` reads one Sub without collecting sibling file changes or statistics.
+
+Global expands branches through `/api/task/{task_id}/children`, retaining only the displayed pages. Task and worker history support forward and backward cursors. Active counts cover the selected source/workflow scope rather than one page. Global task pagination appears below the right Agent tree only when multiple pages exist. Super pages show stages and the Sub tree directly, with history navigation inside the tree; Sub pages omit descendant UI. Super/Sub pages expose a clickable `ESC Back` footer shortcut using the same action as the Escape key; open help, scroll mode or completion suggestions are dismissed before returning to the previous screen. Sub names use `stage-number-stage-name-sub-number`: both numbers start at 1, and the Sub number comes from the persisted per-stage creation sequence, with current and archived workers merged in stage order. Read errors appear in the affected section. Web history opens readable `/task/history/` details.
+
+Evicted pages retain drafts, bounded message tails, Console content, positions and column sizes in a session-private anonymous SQLite database. This is UI-session storage, not a cross-process log archive; existing logging settings still determine availability after restart. Hidden pages stop status and event polling; restored pages retain automatic following or manual scrolling. Completed browsing freezes only after final display capture and the drained exit heartbeat, with bounded retries while either is pending. Full background display capture runs at most every 30 seconds for unchanged stage/worker state; stage/worker transitions and shutdown capture immediately. File age is derived from timestamps rather than persisted on each heartbeat. Live detail polling remains unchanged.
+
+To recover stage presentation for existing completed executions, stop Master and run:
+
+```bash
+python -m ucagent.runtime.task_store repair-displays /absolute/project/.ucagent/master_db
+```
+
+The repair takes the writer lease, creates `management.before-display-repair.sqlite3`, and first reads the matching local display copy from the registered workspace. Without that copy, it restores only observed stage fields from the matching execution's final heartbeat. It is repeatable and does not alter acceptance or artifacts, or infer missing model/tool/file statistics. If both the local copy and final heartbeat have been deleted, this operation cannot recover the display.

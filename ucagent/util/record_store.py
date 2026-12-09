@@ -372,24 +372,26 @@ class RecordCollection(MutableMapping):
                 count += int(value is not None) - int(bool(exists))
             return count
 
-    def keys_where(self, *, after='', limit=None, **filters):
+    def keys_where(self, *, after='', before='', limit=None, **filters):
         """Merge indexed committed keys with pending mutations without an implicit commit."""
         allowed = {'status','owner','client','business','submission','source','workflow','dut','queue','evidence','workspace'}
         if filters.keys() - allowed:
             raise ValueError('Unsupported record query')
         if limit is not None and limit < 0:
             raise ValueError('Negative record query limit')
+        if after and before:
+            raise ValueError('Use either after or before, not both')
         with self.database.lock:
             dirty = set(self.dirty)
             pending = []
             for key, row in self.dirty.items():
-                if row is None or key <= after:
+                if row is None or (key >= before if before else key <= after):
                     continue
                 indexes = self.index(row)
                 if all(indexes.get(field) in value if isinstance(value, (list, tuple, set, frozenset))
                        else indexes.get(field) == value for field, value in filters.items()):
                     pending.append(key)
-        clauses, args = ['collection=?', 'key>?'], [self.name, after]
+        clauses, args = ['collection=?', 'key<?' if before else 'key>?'], [self.name, before or after]
         for field, value in filters.items():
             if isinstance(value, (list, tuple, set, frozenset)):
                 if not value:
@@ -406,14 +408,14 @@ class RecordCollection(MutableMapping):
                 with self.database.lock:
                     rows = self.database.connection.execute(
                         'SELECT key FROM records WHERE ' + ' AND '.join(clauses)
-                        + ' ORDER BY key LIMIT 100', parameters).fetchall()
+                        + (' ORDER BY key DESC LIMIT 100' if before else ' ORDER BY key LIMIT 100'), parameters).fetchall()
                 for (key,) in rows:
                     if key not in dirty:
                         yield key
                 if len(rows) < 100:
                     return
                 parameters[1] = rows[-1][0]
-        for number, key in enumerate(heapq.merge(sorted(pending), persisted())):
+        for number, key in enumerate(heapq.merge(sorted(pending, reverse=bool(before)), persisted(), reverse=bool(before))):
             if limit is not None and number >= limit:
                 break
             yield key

@@ -303,12 +303,17 @@ class AgentSessions:
         return self.client.history(task_id, kind=kind, after=after, limit=limit,
                                    client_id=client_id, worker_id=worker_id)
 
-    def list_agents(self, after="", limit=50):
+    def agent_counts(self):
+        """Count active tasks within the same workflow and source scope as task browsing."""
+        return self.client.counts([str(root) for root in self.duts.roots], list(self.catalog.entries))
+
+    def list_agents(self, after="", limit=50, *, before=""):
         """Return one authorized task-summary page with an explicit continuation cursor."""
-        page = self.client.task_page(after=after, limit=limit)
+        page = self.client.task_page(after=after, before=before, limit=limit)
         return {"session_id": self.session_id, "session_dir": str(self.root),
                 "agents": [self._status(row) for row in page["tasks"] if self._visible(row)],
-                "cursor": page["cursor"], "has_more": page["has_more"], "watermark": page["watermark"]}
+                "cursor": page["cursor"], "has_more": page["has_more"], "watermark": page["watermark"],
+                "first": page.get("first", ""), "has_previous": page.get("has_previous", False)}
 
     def _status(self, row):
         """Apply session workflow metadata to the shared task projection."""

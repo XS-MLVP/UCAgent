@@ -43,15 +43,28 @@ class Client:
         mapping = {"source": "source_workspace", "owner": "owner_session_id", "business": "business_key", "status": "process_status", "dut": "dut_name"}
         return copy.deepcopy([row for row in self.rows.values() if all(row.get(mapping.get(key, key)) == value for key,value in filters.items())])
 
-    def task_page(self, *, after="", limit=50, **filters):
+    def task_page(self, *, after="", before="", limit=50, **filters):
         """Emulate stable indexed pages and explicit continuation metadata."""
-        rows = sorted((row for row in self.tasks(**filters) if row["task_id"] > after), key=lambda row: row["task_id"])[:limit]
+        candidates = sorted(self.tasks(**filters), key=lambda row: row["task_id"])
+        rows = [row for row in candidates if (row["task_id"] < before if before else row["task_id"] > after)]
+        rows = rows[-limit:] if before else rows[:limit]
         from ucagent.runtime.agent_view import task_summary
-        return {"tasks": [task_summary(row) for row in rows], "cursor": rows[-1]["task_id"] if rows else after, "has_more": len(rows) == limit, "watermark": 0}
+        first, last = (rows[0]["task_id"], rows[-1]["task_id"]) if rows else (before or after, before or after)
+        return {"tasks": [task_summary(row) for row in rows], "cursor": last, "first": first,
+                "has_more": any(row["task_id"] > last for row in candidates),
+                "has_previous": any(row["task_id"] < first for row in candidates), "watermark": 0}
+
+    def counts(self, roots, workflows):
+        """Match management scope without mixing historical tasks into active counts."""
+        rows = [row for row in self.rows.values() if row.get("workflow") in workflows
+                and any(Path(row["source_workspace"]).is_relative_to(root) for root in roots)
+                and row["process_status"] not in {"stopped", "failed"} and not row.get("task_outcome")]
+        return {"active": len(rows), "waiting_input": sum(row.get("execution") == "waiting_human" for row in rows)}
 
     def changes(self, after):
         """Expose test mutations as idempotent observations without launching work."""
-        return {"changes": [{"task_id": key, "task": copy.deepcopy(row), "deleted": False} for key,row in self.rows.items()],
+        from ucagent.runtime.agent_view import task_summary
+        return {"changes": [{"task_id": key, "task": task_summary(row), "deleted": False} for key,row in self.rows.items()],
                 "cursor": after + 1, "has_more": False}
 
     def task(self, task_id):
@@ -65,6 +78,15 @@ class Client:
         """Use the production projection without an HTTP transport."""
         from ucagent.runtime.agent_view import project_task_status
         return project_task_status(self.task(task_id))
+
+    def worker_status(self, task_id, worker_id, client_id):
+        """Resolve the same exact live or saved worker contract used by the real transport."""
+        row = self.status(task_id)
+        children = [child for child in row["children"] if child["worker_id"] == worker_id
+                    and child["client_id"] == client_id]
+        if not children:
+            children = [self.request("GET", f"/api/task/{task_id}/worker/{client_id}/{worker_id}")["worker"]]
+        return {**row, "children": children}
 
     def workspaces(self, source_workspace=None, *, workspace_id=""):
         """Record discovery through the common test transport."""
@@ -104,6 +126,10 @@ class Client:
     def request(self, method, path, *, body=None, params=None):
         """Emulate only the documented task submission and relaunch responses."""
         self.calls.append((method, path, copy.deepcopy(body)))
+        if path.endswith("/children"):
+            row = self.status(path.split("/")[3])
+            return {"children": row["children"], "cursor": "", "has_more": False,
+                    "complete": row.get("history_complete", False)}
         if path.endswith("/workers"):
             return {"workers": [], "cursor": "", "has_more": False}
         if path == "/api/workspaces":

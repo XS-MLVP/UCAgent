@@ -9,6 +9,7 @@ from pathlib import Path
 from ucagent.core.multi_agent.global_agent.session_contracts import SuperProfile
 from ucagent.util.persistence import atomic_json
 from ucagent.util.record_store import RecordDatabase
+from ucagent.runtime.agent_view import DISPLAY_FIELDS, label_sub_agents
 
 
 class TaskStore:
@@ -46,6 +47,8 @@ class TaskStore:
             "workspace": row.get("workspace_dir", ""), "business": row.get("task_id", "")})
         self.removed = self.db.collection("removed")
         self.history = self.db.collection("history", encode=self.protect_launch, decode=self.restore_launch, index=self.task_index)
+        self.displays = self.db.collection("displays", index=lambda row: {"owner": row["task_id"], "client": row["client_id"]})
+        self.display_children = self.db.collection("display_children")
         self.budgets = self.db.collection("budgets")
         self.metadata = self.db.collection("metadata")
         self.workers = self.db.collection("workers", index=lambda row: {
@@ -147,6 +150,35 @@ class TaskStore:
                     (self.root / "private_launch" / (reference + ".json")).unlink(missing_ok=True)
             self._pending_material.clear()
 
+    def save_display(self, task, display):
+        """Fence presentation updates to an execution and retain final facts against stale arrivals."""
+        if (display.get("task_id"), display.get("client_id")) != (task["task_id"], task["client_id"]):
+            raise ValueError("Display snapshot belongs to a different execution")
+        if (set(display) - DISPLAY_FIELDS or type(display.get("revision")) is not int
+                or display["revision"] < 0 or type(display.get("final")) is not bool
+                or not isinstance(display.get("mission"), dict)
+                or not isinstance(display["mission"].get("stages"), list)):
+            raise ValueError("Invalid display fields or revision")
+        key = task["task_id"] + "/" + task["client_id"]
+        previous = self.displays.get(key)
+        if previous and ((previous.get("final") and not previous.get("partial")) or previous["revision"] >= display["revision"]):
+            if previous["revision"] == display["revision"] and previous != display:
+                raise ValueError("Conflicting display snapshot for the same revision")
+            return previous["revision"]
+        self.displays[key] = copy.deepcopy(display)
+        children = {"children": copy.deepcopy(display.get("children", [])),
+                    "final": display["final"], "partial": display.get("partial", False)}
+        if self.display_children.get(key) != children:
+            self.display_children[key] = children
+        return display["revision"]
+
+    def presentation_complete(self, task):
+        """Freeze browsing only after final display capture and the drained exit heartbeat."""
+        client = task.get("client_id", "")
+        display = self.display_children.get(task.get("task_id", "") + "/" + client, {})
+        return bool(display.get("final") and not display.get("partial")
+                    and self.agents.get(client, {}).get("client_exit"))
+
     def archive(self, task):
         """Save one execution by stable task/client identity without nested history."""
         saved = {key: value for key, value in task.items() if key != "worker_history"}
@@ -162,32 +194,54 @@ class TaskStore:
         """Keep an execution-scoped worker detail independent of the task summary."""
         row = copy.deepcopy(worker)
         row.update(task_id=task_id, client_id=client_id)
+        label_sub_agents([row])
         key = task_id + "/" + client_id + "/" + row["worker_id"]
         if self.workers.get(key) != row:
             self.workers[key] = row
 
-    def worker_page(self, task_id, *, client_id="", after="", limit=50):
+    def worker_page(self, task_id, *, client_id="", after="", before="", limit=50, summary=False):
         """Return a bounded worker page, explicitly separating prior execution identities."""
         if not 1 <= limit <= 100:
             raise ValueError("Worker page limit must be between 1 and 100")
         filters = {"owner": task_id, **({"client": client_id} if client_id else {})}
-        keys = list(self.workers.keys_where(after=after, limit=limit + 1, **filters))
-        rows = [copy.deepcopy(self.workers[key]) for key in keys[:limit]]
-        return {"workers": rows, "cursor": keys[min(len(keys), limit) - 1] if keys else after,
-                "has_more": len(keys) > limit}
+        keys = list(self.workers.keys_where(after=after, before=before, limit=limit, **filters))
+        if before:
+            keys.reverse()
+        if summary:
+            fields = ("task_id", "client_id", "worker_id", "display_name", "plan_id", "stage_index", "attempt", "status")
+            rows = []
+            with self.db.lock:
+                for key in keys:
+                    if key in self.workers.dirty:
+                        row = self.workers[key]
+                        rows.append({field: copy.deepcopy(row.get(field)) for field in fields})
+                    else:
+                        values = self.db.connection.execute("SELECT " + ",".join(
+                            "json_extract(data,'$." + field + "')" for field in fields)
+                            + " FROM records WHERE collection='workers' AND key=?", (key,)).fetchone()
+                        rows.append(dict(zip(fields, values)))
+        else:
+            rows = [copy.deepcopy(self.workers[key]) for key in keys]
+        first, last = (keys[0], keys[-1]) if keys else (before or after, before or after)
+        return {"workers": label_sub_agents(rows), "cursor": last, "first": first,
+                "has_previous": bool(first and next(self.workers.keys_where(before=first, limit=1, **filters), None)),
+                "has_more": bool(next(self.workers.keys_where(after=last, limit=1, **filters), None))}
 
     def execution(self, task_id, client_id):
         """Read an archived execution without scanning other tasks or runs."""
         return self.history.get(task_id + "/" + client_id)
 
-    def executions(self, task_id, *, after="", limit=50):
+    def executions(self, task_id, *, after="", before="", limit=50):
         """Read a bounded execution page using its task/client primary-key prefix."""
         prefix = task_id + "/"
         self.flush()
         with self.db.lock:
+            comparison, order = ("<", "DESC") if before else (">", "ASC")
             rows = self.db.connection.execute(
-                "SELECT key FROM records WHERE collection='history' AND key>=? AND key<? AND key>? ORDER BY key LIMIT ?",
-                (prefix, task_id + "0", after, limit)).fetchall()
+                "SELECT key FROM records WHERE collection='history' AND key>=? AND key<? AND key" + comparison
+                + "? ORDER BY key " + order + " LIMIT ?", (prefix, task_id + "0", before or after, limit)).fetchall()
+            if before:
+                rows.reverse()
         return [self.history[row[0]] for row in rows]
 
     def charge(self, request, previous=None):
@@ -244,13 +298,18 @@ class TaskStore:
             return {"keys": [row[0] for row in rows], "count": total, "online_count": live,
                     "offline_count": total - live, "total_pages": pages, "page": page}
 
-    def waiting(self, *, limit=100, after=None):
-        """Read only a bounded FIFO scheduling window from committed queue positions."""
+    def waiting(self, *, limit=100, after=None, before=None):
+        """Read a bounded FIFO window in either direction using queue positions, not task IDs."""
+        if after is not None and before is not None:
+            raise ValueError("Use either after or before")
+        boundary = before if before is not None else after
         with self.db.lock:
             keys = self.db.connection.execute(
                 "SELECT key FROM records WHERE collection='tasks' AND status='waiting'"
-                + (" AND (queue,key)>(?,?)" if after else "") + " ORDER BY queue,key LIMIT ?",
-                (*after, limit) if after else (limit,)).fetchall()
+                + ((" AND (queue,key)<(?,?)" if before is not None else " AND (queue,key)>(?,?)")
+                   if boundary is not None else "")
+                + (" ORDER BY queue DESC,key DESC LIMIT ?" if before is not None else " ORDER BY queue,key LIMIT ?"),
+                (*boundary, limit) if boundary is not None else (limit,)).fetchall()
             return [self.tasks[key] for (key,) in keys]
 
     def reorder_window(self, task_ids):
@@ -283,6 +342,28 @@ class TaskStore:
         with self.db.lock:
             return self.db.connection.execute(
                 "SELECT coalesce(max(queue),0) FROM records WHERE collection='tasks'").fetchone()[0]
+
+    def active_counts(self, roots, workflows):
+        """Aggregate indexed live tasks in the Global scope without reading historical payloads."""
+        if not roots or not workflows:
+            return {"active": 0, "waiting_input": 0}
+        clauses = ["collection='tasks'", "status IN ('waiting','preparing','starting','running','stopping')",
+                   "json_extract(data,'$.task_outcome') IS NULL",
+                   "workflow IN (" + ",".join("?" for _ in workflows) + ")"]
+        parameters = list(workflows)
+        sources = []
+        for root in roots:
+            root = str(Path(root).resolve())
+            prefix = root.rstrip("/") + "/"
+            sources.append("(source=? OR (source>=? AND source<?))")
+            parameters.extend((root, prefix, prefix[:-1] + "0"))
+        clauses.append("(" + " OR ".join(sources) + ")")
+        with self.db.lock:
+            row = self.db.connection.execute("SELECT count(*), coalesce(sum(CASE WHEN "
+                "json_extract(data,'$.execution')='waiting_human' OR "
+                "json_extract(data,'$.runtime_snapshot.execution')='waiting_human' THEN 1 ELSE 0 END),0) "
+                "FROM records WHERE " + " AND ".join(clauses), parameters).fetchone()
+        return {"active": row[0], "waiting_input": row[1]}
 
     def count(self, collection, **filters):
         """Count indexed facts; management callers flush complete mutations before polling."""
@@ -454,10 +535,81 @@ def import_super(checkpoint_path):
         lease.close()
 
 
+
+def repair_displays(directory):
+    """Recover missing stage presentation from exact final heartbeats during an offline repair."""
+    from ucagent.util.persistence import DirectoryLease
+    root = Path(directory).resolve()
+    lease = DirectoryLease(root / "writer.lock")
+    try:
+        store = TaskStore(root)
+        restored = 0
+        try:
+            # Preserve a database-level backup before adding presentation-only records.
+            import sqlite3
+            backup_path = root / "management.before-display-repair.sqlite3"
+            if not backup_path.exists():
+                import tempfile
+                descriptor, temporary = tempfile.mkstemp(prefix=".display-backup-", dir=root)
+                os.close(descriptor)
+                try:
+                    with sqlite3.connect(temporary) as backup:
+                        store.db.connection.backup(backup)
+                        if backup.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                            raise ValueError("Pre-repair database backup failed integrity validation")
+                    os.replace(temporary, backup_path)
+                finally:
+                    if os.path.exists(temporary):
+                        os.unlink(temporary)
+            for task in store.tasks.select():
+                key = task["task_id"] + "/" + task["client_id"]
+                previous = store.displays.get(key)
+                workspace = store.workspaces.get(task.get("workspace_id", ""), {})
+                source = workspace.get("picker_workspace")
+                local = Path(source) / ".ucagent" / "display" / (task["client_id"] + ".json") if source else None
+                if local is not None and local.is_file():
+                    candidate = json.loads(local.read_text())
+                    store.save_display(task, candidate)
+                    if store.displays.get(key) != previous:
+                        store.flush()
+                        restored += 1
+                    continue
+                if previous is not None:
+                    continue
+                agent = store.agents.get(task["client_id"])
+                if not agent or not agent.get("client_exit"):
+                    continue
+                saved = agent.get("task_list") or {}
+                stages = (saved.get("task_list") or {}).get("stage_list", [])
+                if not stages or any(not all(k in row for k in ("index", "title", "fail_count", "time_cost")) for row in stages):
+                    continue
+                display = {"task_id": task["task_id"], "client_id": task["client_id"],
+                           "revision": 0, "final": True, "partial": True,
+                           "captured_at": agent.get("last_seen"),
+                           "mission": {"mission_name": saved["mission_name"],
+                                       "current_index": saved["task_index"],
+                                       "stages": [{**row, "time_running": False} for row in stages]}}
+                store.save_display(task, display)
+                store.flush()
+                restored += 1
+            for worker in store.workers.select():
+                if not worker.get("display_name"):
+                    store.save_worker(worker["task_id"], worker["client_id"], worker)
+                    store.flush()
+            return restored
+        finally:
+            store.db.close()
+    finally:
+        lease.close()
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Offline management data import; stop Master first.")
-    parser.add_argument("action", choices=["import-json", "import-session", "import-super"])
+    parser.add_argument("action", choices=["import-json", "import-session", "import-super", "repair-displays"])
     parser.add_argument("directory")
     options = parser.parse_args()
-    {"import-json": import_json, "import-session": import_session, "import-super": import_super}[options.action](options.directory)
+    result = {"import-json": import_json, "import-session": import_session,
+              "import-super": import_super, "repair-displays": repair_displays}[options.action](options.directory)
+    if options.action == "repair-displays":
+        print(f"Restored stage display for {result} execution(s).")

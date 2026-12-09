@@ -72,6 +72,10 @@ class MasterTaskClient:
                 return
             cursor = page["cursor"]
 
+    def counts(self, roots, workflows):
+        """Read scope-wide active counts without downloading other task pages."""
+        return self.request("GET", "/api/task-counts", params={"roots": roots, "workflows": workflows})
+
     def changes(self, after):
         """Read one batch of task changes after a persistent management cursor."""
         return self.request("GET", "/api/task-changes", params={"after": after})
@@ -79,7 +83,7 @@ class MasterTaskClient:
     def task(self, task_id):
         """Read authoritative task state by stable business identity."""
         try:
-            return self.request("GET", f"/api/task/{task_id}")["task"]
+            return self.request("GET", f"/api/task/{task_id}", params={"include_logs": "false"})["task"]
         except MasterRequestError as error:
             if error.status_code == 404:
                 raise TaskNotFound(f"Task {task_id} was removed") from error
@@ -104,6 +108,20 @@ class MasterTaskClient:
         task = self.task(task_id)
         state = self.cmd(task_id, "runtime/status", params={"details": "false"})["data"] if task.get("cmd_api", {}).get("status") == "running" else None
         return project_task_status(task, state)
+
+    def worker_status(self, task_id, worker_id, client_id):
+        """Resolve one exact worker without refreshing its parent's complete live display."""
+        task = self.task(task_id)
+        if task["client_id"] == client_id and task.get("cmd_api", {}).get("status") == "running":
+            try:
+                child = self.cmd(task_id, f"runtime/worker/{worker_id}")["data"]
+                if child.get("client_id") == client_id:
+                    return {**project_task_status(task), "children": [child]}
+            except MasterRequestError as error:
+                if error.status_code != 404:
+                    raise
+        child = self.history(task_id, kind="workers", client_id=client_id, worker_id=worker_id)["worker"]
+        return {**project_task_status(task), "children": [child]}
 
     def history(self, task_id, *, kind="executions", after="", limit=20, client_id="", worker_id=""):
         """Read an indexed history page or one execution-scoped detail."""

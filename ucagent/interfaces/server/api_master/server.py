@@ -1876,6 +1876,10 @@ class MasterApiServer(
                                          if key in {"workflow", "plugin", "config", "backend", "output",
                                                     "selected_module", "dut_name", "launch_mode"}}
         data = json.loads(json.dumps(public))
+        display = self.store.displays.get(str(task.get("task_id", "")) + "/" + str(task.get("client_id", "")))
+        if display is not None:
+            data["display_snapshot"] = copy.deepcopy(display)
+        data["history_complete"] = self.store.presentation_complete(task)
         if isinstance(data.get("cmd_api"), dict):
             data["cmd_api"].pop("password", None)
         if isinstance(data.get("terminal_api"), dict):

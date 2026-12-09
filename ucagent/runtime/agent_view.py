@@ -1,22 +1,41 @@
 """Common CMD projection of a Super and its live workers."""
 import copy
+import re
+import time
+
+
+DISPLAY_FIELDS = frozenset({"task_id", "client_id", "revision", "captured_at", "final", "partial",
+                            "mission", "statistics", "backend", "use_skills", "tools", "changed_files", "children"})
 
 
 def label_sub_agents(children):
-    """Number ordered Sub views using the delegated stage's English name, never its root title."""
-    for number, child in enumerate(children, 1):
+    """Use persistent stage/Sub identity for labels and numeric ordering, never page position."""
+    identities = {}
+    for child in children:
+        match = re.fullmatch(r"stage-(\d+)-(.+)-sub-(\d+)", child["worker_id"])
+        if match is None:
+            if not child.get("display_name"):
+                child["display_name"] = child["worker_id"]
+            continue
+        number, slug, sequence = int(match[1]), match[2], int(match[3])
+        identities[child["worker_id"]] = (number, sequence)
         stages = child.get("mission", {}).get("stages", [])
-        stage = next((row for row in stages if row.get("index") == child.get("stage_index")), None)
-        if stage is None:
-            stage = next((row for row in stages if row.get("is_current")), stages[0] if stages else {})
-        name = stage.get("name") or child["worker_id"]
-        child["display_name"] = f"{number}-{name}"
+        stage = next((row for row in stages if row.get("index") == number - 1), {})
+        saved = re.fullmatch(rf"{number}-(.+)-{sequence}", child.get("display_name") or "")
+        name = stage.get("name") or (saved[1] if saved else slug)
+        child["display_name"] = f"{number}-{name}-{sequence}"
+    children.sort(key=lambda child: (child.get("client_id") or "",
+        *identities.get(child["worker_id"], (float("inf"), 0)), child["worker_id"]))
     return children
 
 
 def project_task_status(task, state=None):
     """Merge runtime presentation without overwriting authoritative execution identity or evidence."""
     row = copy.deepcopy(task)
+    display = row.pop("display_snapshot", {})
+    if display and (display.get("task_id"), display.get("client_id")) == (row.get("task_id"), row.get("client_id")):
+        row.update(copy.deepcopy({key: value for key, value in display.items()
+                                  if key in DISPLAY_FIELDS - {"task_id", "client_id", "children"}}))
     snapshot = row.pop("runtime_snapshot", {}) if state is None else state
     row.pop("runtime_snapshot", None)
     protected = {"task_id", "workspace_id", "client_id", "workflow", "process_status",
@@ -111,3 +130,51 @@ def task_summary(task):
     row["status"] = row.get("task_outcome") or ("waiting_input" if row.get("execution") == "waiting_human" else row.get("process_status", "unknown"))
     row["accepted"] = True
     return row
+
+
+def runtime_agent_display(host, task, *, final=False):
+    """Capture presentation facts independently of heartbeat summaries and acceptance evidence."""
+    agent = host.agent
+    multi = getattr(agent, "multi_agent", None)
+    stages = copy.deepcopy(task["task_list"]["stage_list"])
+    children = []
+    if multi:
+        with multi._cv:
+            for record in multi.records.values():
+                children.append({"worker_id": record.key, "client_id": agent.cfg.get_value("agent_run.client_id"),
+                    "display_name": record.display_name, "status": record.state,
+                    "attempt": record.attempt, "stage_index": record.stage_index})
+    label_sub_agents(children)
+    for stage in stages:
+        stage["time_running"] = False if final else bool(stage.get("time_start") and not stage.get("time_end"))
+    return {"task_id": agent.cfg.get_value("agent_run.task_id"),
+            "client_id": agent.cfg.get_value("agent_run.client_id"),
+            "captured_at": time.time(), "revision": time.time_ns(), "final": final,
+            "mission": {"mission_name": task["mission_name"], "current_index": task["task_index"], "stages": stages},
+            "statistics": host.controller.status(),
+            "backend": agent.cfg.agent.backend.get_value("key_name", "unknown"),
+            "use_skills": agent.cfg.get_value("skill.use_skill", False),
+            "tools": [{"name": row["name"], "call_count": row["call_count"],
+                       "is_hot": False if final else row["is_hot"]}
+                      for row in host.controller.tool_list(include_schema=False)],
+            "changed_files": [{key: value for key, value in row.items() if key != "age_seconds"}
+                              for row in host.controller.changed_files(count=5)], "children": children}
+
+
+def runtime_worker_snapshot(host, worker_id):
+    """Read one current worker without collecting sibling file scans and backend statistics."""
+    multi = getattr(host.agent, "multi_agent", None)
+    if multi is None:
+        raise KeyError(worker_id)
+    with multi._cv:
+        record = multi.records.get(worker_id)
+        if record is None:
+            raise KeyError(worker_id)
+        row = next(row for row in multi.status(record.plan_id)["tasks"] if row["task_id"] == worker_id)
+        worker, saved = record.worker, copy.deepcopy(record.display_state)
+    view = worker.display.snapshot() if worker is not None else saved
+    child = {**row, **view, "worker_id": worker_id, "role": "sub", "status": row["state"],
+             "client_id": host.agent.cfg.get_value("agent_run.client_id"),
+             "task_id": host.agent.cfg.get_value("agent_run.task_id")}
+    label_sub_agents([child])
+    return child

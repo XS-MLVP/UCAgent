@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ucagent.runtime.task_queue import WAITING_TASK_STATUS
+from ucagent.runtime.agent_view import label_sub_agents
 
 import asyncio
 import copy
@@ -234,6 +235,12 @@ class RoutesMixin:
             with open(path, "r", encoding="utf-8") as fh:
                 return HTMLResponse(content=fh.read())
 
+        @app.get("/task/history/", response_class=HTMLResponse, dependencies=[Depends(_check_password)])
+        def history_page():
+            """Show an execution or Sub detail using durable presentation facts."""
+            with open(os.path.join(self._TEMPLATE_DIR, "history.html"), encoding="utf-8") as stream:
+                return HTMLResponse(stream.read())
+
         @app.get("/api/ui-meta", summary="UI metadata", dependencies=[Depends(_check_password)])
         def ui_meta():
             from ucagent.version import __version__
@@ -413,6 +420,21 @@ class RoutesMixin:
                 else:
                     return {"status": "removed", "message": "This agent has been removed from the master."}
 
+            display = body.get("display_snapshot")
+            display_revision = None
+            if display is not None:
+                with self._launch_lock:
+                    task = next(self._tasks.select(client=agent_id, limit=1), None)
+                    if task is None:
+                        raise HTTPException(409, "Display belongs to a stale execution")
+                    if (not isinstance(display, dict) or type(display.get("revision")) is not int
+                            or type(display.get("final")) is not bool or not isinstance(display.get("mission"), dict)):
+                        raise HTTPException(400, "Invalid display snapshot")
+                    try:
+                        display_revision = self.store.save_display(task, display)
+                    except ValueError as error:
+                        raise HTTPException(409, str(error)) from error
+                    self._save_db()
             worker_cursor = None
             updates = body.get("worker_updates")
             if updates is not None:
@@ -555,6 +577,7 @@ class RoutesMixin:
                 "status": "ok",
                 "message": f"Agent '{agent_id}' registered.",
                 "worker_cursor": worker_cursor,
+                "display_revision": display_revision,
                 "capabilities": {
                     "workspace_sync_back": self._workspace_sync_status(agent_id),
                 },
@@ -1407,30 +1430,53 @@ class RoutesMixin:
                 return {"workspaces": result, "cursor": rows[-1]["workspace_id"] if rows else after, "has_more": more}
 
         @app.get("/api/task/{task_id}/history", dependencies=[Depends(_check_password)])
-        def task_history(task_id: str, after: str = "", limit: int = Query(default=50, ge=1, le=100)):
+        def task_history(task_id: str, after: str = "", before: str = "", limit: int = Query(default=50, ge=1, le=100)):
             """Page through archived execution summaries without loading other runs."""
             from ucagent.runtime.agent_view import task_summary
-            rows = self.store.executions(task_id, after=after, limit=limit)
-            return {"history": [task_summary(row) for row in rows], "has_more": len(rows) == limit,
-                    "cursor": task_id + "/" + rows[-1]["client_id"] if rows else after}
+            rows = self.store.executions(task_id, after=after, before=before, limit=limit)
+            first = task_id + "/" + rows[0]["client_id"] if rows else before or after
+            last = task_id + "/" + rows[-1]["client_id"] if rows else before or after
+            return {"history": [task_summary(row) for row in rows], "cursor": last, "first": first,
+                    "has_more": bool(self.store.executions(task_id, after=last, limit=1)),
+                    "has_previous": bool(first and self.store.executions(task_id, before=first, limit=1))}
 
         @app.get("/api/task/{task_id}/execution/{client_id}", dependencies=[Depends(_check_password)])
         def execution_detail(task_id: str, client_id: str):
             """Read one exact archived execution for a historical detail page."""
             task = self.store.execution(task_id, client_id)
+            current = self._tasks.get(task_id)
+            if current and current.get("client_id") == client_id:
+                task = current
             if task is None:
                 raise HTTPException(404, "Execution not found")
             return {"task": self._task_public(task)}
 
+        @app.get("/api/task/{task_id}/children", dependencies=[Depends(_check_password)])
+        def task_children(task_id: str, after: str = "", before: str = "", limit: int = Query(default=50, ge=1, le=100)):
+            """Read one lightweight child page without contacting or rendering the Super."""
+            task = self._tasks.get(task_id)
+            if task is None:
+                raise HTTPException(404, "Task not found")
+            display = self.store.display_children.get(task_id + "/" + task["client_id"], {})
+            fields = ("task_id", "client_id", "worker_id", "display_name", "status", "attempt", "stage_index")
+            current = [{**{key: child.get(key) for key in fields}, "client_id": task["client_id"]}
+                       for child in display.get("children", [])]
+            if after and before:
+                raise HTTPException(400, "Use either after or before")
+            page = self.store.worker_page(task_id, after=after, before=before, limit=limit, summary=True)
+            keys = {(child["client_id"], child["worker_id"]) for child in current}
+            history = [{**{key: row.get(key) for key in fields}, "historical": True}
+                       for row in page["workers"] if (row["client_id"], row["worker_id"]) not in keys]
+            return {"children": label_sub_agents(current + history), "complete": self.store.presentation_complete(task),
+                    **{key: value for key, value in page.items() if key != "workers"}}
+
         @app.get("/api/task/{task_id}/workers", dependencies=[Depends(_check_password)])
-        def worker_history(task_id: str, client_id: str = "", after: str = "",
+        def worker_history(task_id: str, client_id: str = "", after: str = "", before: str = "",
                            limit: int = Query(default=50, ge=1, le=100)):
             """List final worker summaries without embedding them in every task heartbeat."""
-            page = self.store.worker_page(task_id, client_id=client_id, after=after, limit=limit)
-            page["workers"] = [{key: row.get(key) for key in
-                ("task_id", "client_id", "worker_id", "plan_id", "stage_index", "attempt", "status")}
-                for row in page["workers"]]
-            return page
+            if after and before:
+                raise HTTPException(400, "Use either after or before")
+            return self.store.worker_page(task_id, client_id=client_id, after=after, before=before, limit=limit, summary=True)
 
         @app.get("/api/task/{task_id}/worker/{client_id}/{worker_id}", dependencies=[Depends(_check_password)])
         def worker_detail(task_id: str, client_id: str, worker_id: str):
@@ -1441,6 +1487,7 @@ class RoutesMixin:
             row = copy.deepcopy(row)
             if row.get("status") in {"running", "queued", "cancelling"}:
                 row["status"] = "interrupted"
+            label_sub_agents([row])
             return {"worker": {**row, "historical": True, "readonly": True, "connected": False}}
 
         @app.get("/api/task/{task_id}/events", dependencies=[Depends(_check_password)])
@@ -1473,7 +1520,7 @@ class RoutesMixin:
                     "content": content.decode("utf-8", errors="replace"), "truncated": len(content) < receipt["size"]}
 
         @app.get("/api/tasks", summary="Page through task summaries", dependencies=[Depends(_check_password)])
-        def list_tasks(status: str = "", dut: str = "", q: str = "", after: str = "",
+        def list_tasks(status: str = "", dut: str = "", q: str = "", after: str = "", before: str = "",
                        limit: int = Query(default=50, ge=1, le=100), workflow: str = "",
                        source: str = "", business: str = "", owner: str = "", client: str = ""):
             """Select a bounded indexed page before constructing public display rows."""
@@ -1483,26 +1530,51 @@ class RoutesMixin:
             # Search is an explicit historical query, never the background refresh path.
             self._save_db()
             watermark = self.store.watermark()
-            rows, cursor = [], after
-            if status == "waiting" and not any((dut, q, workflow, source, business, owner, client)):
-                previous = self._tasks.get(after) if after else None
-                start = (self.queue.order(previous), after) if previous else None
-                tasks = self.store.waiting(limit=limit, after=start)
-            else:
-                tasks = self._tasks.select(after=after, **filters)
-            for task in tasks:
-                cursor = task["task_id"]
-                if q and q.lower() not in " ".join(str(task.get(key, "")) for key in ("task_id", "dut_name", "workspace_dir")).lower():
-                    continue
+            if after and before:
+                raise HTTPException(400, "Use either after or before")
+            queued = status == "waiting" and not any((dut, q, workflow, source, business, owner, client))
+
+            def matching_tasks(*, after="", before="", limit):
+                """Apply the same ordering and search predicate to page rows and boundary probes."""
+                if queued:
+                    boundary = self._tasks.get(before or after) if before or after else None
+                    position = (self.queue.order(boundary), boundary["task_id"]) if boundary else None
+                    yield from self.store.waiting(limit=limit, after=position if not before else None,
+                                                  before=position if before else None)
+                    return
+                count = 0
+                for task in self._tasks.select(after=after, before=before, **filters):
+                    if q and q.lower() not in " ".join(str(task.get(key, "")) for key in ("task_id", "dut_name", "workspace_dir")).lower():
+                        continue
+                    yield task
+                    count += 1
+                    if count == limit:
+                        return
+
+            selected = list(matching_tasks(after=after, before=before, limit=limit + 1))
+            overflow = len(selected) > limit
+            selected = selected[:limit]
+            if before:
+                selected.reverse()
+            rows = []
+            for task in selected:
                 row = task_summary(task)
                 if task.get("process_status") == "waiting":
                     row["queue_position"] = self.store.queue_position(task)
                 rows.append(row)
-                if len(rows) == limit:
-                    break
-            return {"status": "ok", "tasks": rows, "count": len(rows), "cursor": cursor,
-                    "has_more": len(rows) == limit, "watermark": watermark, "max_task_count": self._max_task_count(),
-                    "total_count": self.store.count("tasks"), "waiting_count": self.store.count("tasks", status="waiting")}
+            first = rows[0]["task_id"] if rows else before or after
+            cursor = rows[-1]["task_id"] if rows else before or after
+            previous = overflow if before else bool(first and next(matching_tasks(before=first, limit=1), None))
+            more = bool(next(matching_tasks(after=cursor, limit=1), None)) if before else overflow
+            return {"status": "ok", "tasks": rows, "count": len(rows), "cursor": cursor, "first": first,
+                    "has_previous": previous, "has_more": more, "watermark": watermark,
+                    "max_task_count": self._max_task_count(), "total_count": self.store.count("tasks"),
+                    "waiting_count": self.store.count("tasks", status="waiting")}
+
+        @app.get("/api/task-counts", dependencies=[Depends(_check_password)])
+        def task_counts(roots: list[str] = Query(default=[]), workflows: list[str] = Query(default=[])):
+            """Return scoped live counts independent of the selected task page."""
+            return self.store.active_counts(roots, workflows)
 
         @app.get("/api/task-changes", dependencies=[Depends(_check_password)])
         def task_changes(after: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100)):
@@ -1552,12 +1624,12 @@ class RoutesMixin:
             return FileResponse(path=str(abs_path), media_type=media_type or "application/octet-stream")
 
         @app.get("/api/task/{task_id}", summary="Managed task detail", dependencies=[Depends(_check_password)])
-        def get_task(task_id: str):
+        def get_task(task_id: str, include_logs: bool = True):
             try:
                 task = self._get_task(task_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
-            data = self._task_public(task, include_logs=True)
+            data = self._task_public(task, include_logs=include_logs)
             if str(data.get("process_status") or "") == WAITING_TASK_STATUS:
                 data["queue_position"] = self.store.queue_position(task)
             return {"status": "ok", "task": data}
