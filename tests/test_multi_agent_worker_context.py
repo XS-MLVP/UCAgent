@@ -117,7 +117,10 @@ def test_worker_langfuse_context_is_independent_correlated_and_drained(tmp_path,
             return call("CurrentTips")
         if turn == 2:
             instruction = next(m.content for m in model.seen[0] if isinstance(m, HumanMessage))
-            path = instruction.splitlines()[0].removeprefix("Write ")
+            context = json.loads(instruction)
+            path = context["delegation_guidance"].removeprefix("Write ")
+            assert context["task_contract"]["task"]["id"]
+            assert "user_instruction" in context
             return call("EditTextFile", path=path, content="trace evidence")
         assert turn == 3
         return call("SubmitTaskResult", summary="Wrote traced evidence")
@@ -204,7 +207,7 @@ def test_real_worker_repairs_lifecycle_errors_without_returning_to_super(tmp_pat
             turn = len(model.seen)
             last = messages[-1]
             if turn == 1:
-                context = json.loads(last.content.split("\n", 1)[1])
+                context = json.loads(last.content)["task_contract"]
                 state["token"] = context["step_token"]
                 assert len(context["remaining_substages"]) == 2
                 return call("SubmitTaskResult", summary="Only starting; deliberately premature")

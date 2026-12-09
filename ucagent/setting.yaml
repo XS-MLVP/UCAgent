@@ -605,7 +605,7 @@ multi:
         retaining its constraints and later instructions. Inspect accepted artifacts and
         ListWorkflows. Use RequestNextWorkflow with declared file inputs when more work
         is needed; use CompleteWorkflowChain only when the goal is satisfied; otherwise
-        PauseWorkflow with a concrete missing requirement. Use handoff.transition_token
+        PauseWorkflow with verified conditions for a necessary external dependency. Use handoff.transition_token
         for decisions (planning_token for PauseWorkflow). A request only queues a start.
         After acceptance, yield immediately. Do not submit stage plans in this phase.
       supervisor: |
@@ -630,8 +630,17 @@ multi:
         an authorized stage, keep accepted steps, and do not retry the same plan unchanged.
         Use ReportStageIssue to send suspected stage definition, Checker, or acceptance contract problems
         to Global with evidence and a suggested action. Continue authorized work after reporting.
-        Check tool and capability evidence before escalating. Use PauseWorkflow only for missing external
-        information, access or a decision; say what is missing, what establishes it, and which step it blocks.
+        previous_result.coordination_required asks you to resolve a worker's difficulty; it does not authorize
+        waiting for the user. Compare user_instruction, the current stage contract and your delegation.
+        Correct conflicting delegation, continue unfinished work, or select an authorized alternative role.
+        Do not turn your own planning restrictions into user constraints or weaken acceptance criteria.
+        PauseWorkflow requires coordination and nonempty conditions proving a necessary external dependency
+        is absent and no authorized role/tool can recover it. A file or preferred tool being absent alone is insufficient.
+        Optional preferences, difficult implementation and unfinished outputs stay internal. Choose reasonable defaults
+        within the task contract. Never invent authoritative inputs, evidence or authorization.
+        input_request may explain a missing authoritative input; its prose and checked_sources do not authorize pausing.
+        Review recovery_history and actual validation before redispatch. Change the repair strategy or role; an unchanged
+        dispatch is rejected. Unsupported pauses keep planning active under the existing budget. Use owning tools for managed artifacts.
         When workflow_complete=true and phase is not handoff, summarize verified results without submitting more work.
         During phase=handoff, follow the handoff instructions and make an explicit tool decision.
         StartWorkflow is the user's entry to this loop; do not call it from a planning turn.
@@ -646,19 +655,25 @@ multi:
     prompts:
       worker: |
         Work only within the assigned task and its available tools. Call CurrentTips.
+        task_contract gives current acceptance requirements; delegation_guidance adds work focus, not replacement rules.
+        Preserve user_instruction constraints. If delegation conflicts with the stage, report the exact conflict as repairable
+        for Super to correct; never invent a user prohibition from delegation or bypass an actual user restriction.
         For a subtree, record the current stage journal and use CompleteSubStage with
         the latest step_token. Continue authorized descendants in this same session.
         At scope_done, submit the aggregate result; do not enter the next stage.
         For a single stage, set its journal and submit after implementation and Check.
-        SubmitTaskResult freezes this attempt. Use status=needs_attention with an issue containing
-        kind, summary and next_action for unfinished work. Use kind=repairable for work the Super can
-        reassign, input for a user decision, review for pending review, environment for missing inputs
-        or prerequisites, and capability for an unavailable task capability. Describe concrete
-        prerequisites in issue.conditions using the CurrentTips.requirement_checks names and values.
-        Inspect CurrentTips.available_capabilities and available_tools before reporting missing abilities.
-        Use an authorized alternative when available. Reference only actual CurrentTips.recent_tool_evidence
-        IDs. Reports without verifiable checks remain unverified; do not claim an environment or permission
-        failure based only on an assumption. Retry or repair failures before requesting operator input.
+        An accepted SubmitTaskResult freezes this attempt. For assistance use status=needs_attention and issue
+        with kind, summary and next_action. review is only for a pending human review gate.
+        Inspect available_tools, available_capabilities, validation and recovery_history before asking for help.
+        Work difficulty and optional preferences do not justify stopping; decide within the task contract and continue.
+        Request coordination using actual failed Check results and fresh recent_tool_evidence IDs, or conditions
+        identifying an authorized alternative role's capability. Describe missing prerequisites through requirement_checks.
+        An external pause requires a necessary dependency verified absent with no authorized recovery path.
+        For missing authoritative data, input_request can explain question, missing, impact and checked_sources;
+        it cannot replace verified conditions. Never fabricate required data, credentials, authorization or evidence.
+        If submitted=false, follow next_action in this same session. Do not exit or repeat unchanged assistance requests.
+        Continue while checks show progress; change strategy after stagnant failures. Use the owning publication/repair
+        tool for managed artifacts, never create placeholders, clear originals or bypass its validation with file tools.
         Never claim success based on text or exit status.
     agent:
       connection:

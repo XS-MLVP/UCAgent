@@ -372,6 +372,13 @@ All capability fields are allowed to be empty, facilitating the initial release 
 
 Tools must inherit `UCTool`, use `Pydantic` `BaseModel` as `args_schema`, and adhere to workspace path and read/write strategies. A factory may return a single tool or a list of tools. UCAgent will reject non-`UCTool` instances, tools with duplicate names across plugins, and tools sharing names with core or external tools. Plugin tools enter the same standard filtering process as Agent and MCP tools; therefore, both `tools.ignore_tools` and `tools.selected_tools` will take effect.
 
+Tools may declare files or directories owned by dedicated publication/repair operations through `UCTool.managed_artifacts`, for example
+`{"out/published": "Use PublishResult to publish or repair this artifact."}`. Keys must be canonical workspace-relative paths without wildcards; values identify an actionable owning operation. Assembly collects declarations even when a Sub lacks the owning tool.
+Generic file tools reject writes, moves, clearing and deletion within these roots, plus ancestor directory deletion. Reading, copying out, unrelated drafts and creating ancestor directories remain available. Split file tasks cannot publish these paths as ordinary outputs.
+The owning tool must still enforce user write policy and validate content. Declarations neither grant authority nor constrain arbitrary shell, Skill, or external backend-native writes.
+When a stage task lists a managed file as an input, an authorized owning-tool update within the workflow write policy remains valid; generic write protection does not make that input immutable.
+Do not declare drafts the model must edit directly or automatically delete existing damaged material.
+
 ## Launch hooks and custom help
 
 Applications and plugins can set `Plugin.launch_hooks`. Both callbacks in `PluginLaunchHooks` default to `None`.

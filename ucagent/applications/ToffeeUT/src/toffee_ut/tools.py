@@ -110,6 +110,9 @@ class UTProject(UCTool):
     def __init__(self, **data):
         """Capture configured sources before the model can write task artifacts."""
         super().__init__(**data)
+        action = ("Publish CASE originals with UTProject(action='export_case', report=..., markdown=...). "
+                  "Use ReviewUTCase for review and follow-up changes; preserve accepted originals.")
+        self.managed_artifacts = {(Path(self.project) / "docs/bugs" / state).as_posix(): action for state in ("open", "closed")}
         self._source_documents = capture_source_documents(
             self.workspace, self.dut, self.project, self.cfg.get_value("runtime_options.ut_documents", None))
 

@@ -306,20 +306,27 @@ For cross-workflow chains, Global creates a subsequent Super after upstream acce
 
 During planning, Super can call `ReportStageIssue` to send Global a suspected stage definition, Checker, or acceptance contract problem with evidence and a suggested action. Global reads the report in `AgentStatus.stage_issues`. After reporting, Super can continue delegating or call `PauseWorkflow` if an external decision is required.
 
-Policies depend on issue categories rather than specific tool names or error strings:
+Pause admission always requires three facts: the dependency is necessary for the current task, runtime has verified its absence, and no authorized recovery path exists across the system. Categories describe the issue; model prose and Super agreement cannot replace these facts.
 
 | Category | Common action | Recovery condition |
 | --- | --- | --- |
-| `repairable` | Return failure and Checker feedback to Super for replanning within the existing budget | New execution passes acceptance |
-| `capability` | Check capabilities declared by actually authorized tools; require using available capabilities when conditions are already satisfied | Missing conditions pass rechecking |
-| `environment` | Show missing environment/input conditions and concrete actions | Verifiable conditions pass; unverified items remain explicitly marked |
-| `input` | Preserve state and ask a concrete question | A reply arrives |
+| `repairable` | Continue in the same Sub; actual failed validation and fresh attempts can justify a revised strategy from Super | New execution passes acceptance |
+| `capability` | Use current tools or coordinate with another authorized role; pause only for a necessary capability unavailable system-wide | Missing conditions pass rechecking |
+| `environment` | Separate internally repairable work from necessary external dependencies; only the latter admits a pause | Missing conditions pass rechecking |
+| `input` | Decide optional preferences within the contract; verified missing authoritative data, credentials or authorization can require an external pause | Supply the input and recheck; a textual reply cannot replace the facts |
 | `review` | Use the existing review entry point and version validation | Review passes; an ordinary reply cannot replace approval |
-| `budget` | Pause and show cumulative consumption and suggested additions | The operator explicitly grants the corresponding budget |
+| `budget` | A separate execution control shows cumulative consumption and suggested additions | The operator explicitly grants the corresponding budget |
 | `operator` | Settle execution and preserve files and progress | The operator resumes |
+| `execution` | Repeated tool/backend failures, stagnant checks or unsupported assistance requests open a circuit; eligible Sub failures first return to Super for a different strategy | Repair the cause and resume |
 
 Sub reports unfinished work with `SubmitTaskResult(status="needs_attention", summary=..., issue=...)`.
-`issue` contains `kind`, `summary`, `next_action`, and optional `conditions` and `evidence_ids`. Runtime generates actual call evidence. Unverifiable judgments are labeled Agent reports; model text is not proof of permission or environment failure. `ready` still requires stage Checker acceptance.
+`issue` contains `kind`, `summary`, `next_action`, and optional `conditions`, `evidence_ids`, and `input_request`. Insufficient evidence returns `submitted=false`; the same Sub must continue. An authorized alternative role, or actual failed validation with fresh tool evidence, can justify internal coordination. Sub reports cannot pause the workflow directly, except for an actual human review gate. Unknown checks, forged receipts, preferred tools, unfinished outputs and difficulty claims cannot establish hard dependencies. `ready` still requires Checker acceptance.
+
+After all substages pass, ordinary aggregate-writing difficulty stays in the same Sub. Admitted assistance appears as `pending_submission`; one `scope=auto` task may submit the aggregate while preserving original inputs, outputs, resources and cumulative budgets. It cannot rerun accepted substages or enter another stage. Workflow completion still requires aggregate acceptance.
+
+Super compares `user_instruction`, `task_contract`, and `delegation_guidance`, correcting conflicts without treating its own restrictions as user prohibitions. `PauseWorkflow` requires `coordination` and nonempty `conditions`. Supplying `task_id` uses the current stopped Sub's actual validation and authority. Without a Sub, exact stage-declared sources and trusted extension probes can still establish necessary dependencies. Unsupported requests return `paused=false` within the same planning turn; repeated errors remain subject to execution circuits.
+
+The `question`, `missing`, `impact`, and `checked_sources` in `input_request` explain missing input; they do not authorize a pause. Authoritative specifications, private data and authorization must not be invented. Ordinary implementation choices and preferences should not become user dependencies. The following example admits an external pause only when `inputs/requirements.md` is an exact current-stage required source or a prerequisite identified by an actual Checker diagnostic, with no internal producer.
 
 ```json
 {
@@ -335,7 +342,17 @@ Sub reports unfinished work with `SubmitTaskResult(status="needs_attention", sum
 }
 ```
 
-Built-in condition checks include `file_exists`, `file_writable` (workspace write policy), `tool_available`, and `capability_available`. Their `value` is a workspace-relative path, tool name, or capability name as appropriate. Tools can declare `capabilities`; Sub's `CurrentTips` returns actually available tools and capabilities. Trusted extensions can register read-only checks through `service.requirement_checks.register(name, check)`, whose callback accepts `(service, record, value)` and returns a Boolean. Unknown checks appear as unverified and never execute arbitrary checking commands.
+Built-in conditions are `file_exists`, `file_writable` (configured workspace write policy), `tool_available`, and `capability_available`. Values are canonical workspace-relative paths, tool names, or capability names. Absence does not prove necessity: arbitrary names, glob matches and model claims are insufficient. Declared workflow outputs remain internal work. A required external source cannot be fabricated merely because its directory is writable. Tool-owned artifacts use their publishing tools and authorized roles.
+
+Trusted extensions register read-only probes with `service.requirement_checks.register(name, check)`. The callback receives `(service, record, value)`, where `record` may be absent, and returns a mapping containing `satisfied: true|false|null`, optional `required_by` (necessity source), `external` (external provision is required), `recovery_tools` (actual tools that can restore the condition), and `next_action`. There is no external blocking authority by default. Only `satisfied=false`, nonempty `required_by`, `external=true`, and no authorized recovery tool admit a pause. Unknown conditions and probe failures are unverified. Probes must verify the dependency's relationship to the current task, not copy model claims. Actual Checker diagnostics may also declare `prerequisites`; see [Checker diagnostics](../03_develop/07_checkers.en.md).
+
+Recovery rechecks only admitted hard dependencies, excluding internal outputs still to produce. All conditions must explicitly pass; unknown or failed probes cannot automatically resume execution.
+
+A logical task's `recovery_history` retains actual checks, invocation identities, roles and repair instructions across redispatch, role changes and restart. `CurrentTips` and `TaskStatus` expose recent entries. Unchanged role/instruction redispatch for unresolved work is rejected; verified validation/batch progress, a stage change or new operator recovery/guidance permits reassessment. Different wording cannot guarantee a different effective strategy; actual validation remains necessary. Repeated unsupported assistance uses the existing tool-error threshold for a separate `recovery_stalled` circuit. Unrelated successful reads cannot clear it; passing validation or real batch progress can. Super uses a separate `supervisor_recovery` count for repeated unchanged plans or unsupported pauses; reads cannot clear it, but an admitted plan or pause can. Circuits, budgets and human review remain separate execution controls, not fabricated environment or input dependencies.
+
+Redispatch preserves cumulative task budgets. A Checker may supply `progress: {scope, remaining}`. Only a new historical minimum for the same diagnostic and scope resets stagnation counting. Increasing, oscillating, rewording, or switching scopes does not establish progress or weaken acceptance.
+
+Tools may declare `managed_artifacts`; generic file tools and split-task publication protect these formal outputs and identify the owning tool. ToffeeUT uses this for formal CASE directories: publish through `UTProject` and review through `ReviewUTCase`, preventing premature handwritten placeholders or cleared originals from blocking publication. This protects framework file entry points, not arbitrary shell commands, Skill scripts, or backend-native file writes; those require their own authorization and isolation. Existing damaged artifacts are not automatically deleted or rewritten.
 
 Super distinguishes these inputs:
 

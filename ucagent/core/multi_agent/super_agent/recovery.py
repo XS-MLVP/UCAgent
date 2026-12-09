@@ -24,6 +24,17 @@ ISSUE_POLICIES = {
 }
 
 
+class InputRequest(StrictModel):
+    """Describe missing authoritative input; this model-authored explanation is not admission evidence."""
+
+    question: str = Field(min_length=1, max_length=2000, pattern=r"\S")
+    missing: str = Field(min_length=1, max_length=1000, pattern=r"\S")
+    impact: str = Field(min_length=1, max_length=2000, pattern=r"\S")
+    checked_sources: list[str] = Field(min_length=1, max_length=20, description=
+        "Sources consulted to explain the missing authoritative input: workspace paths, task_contract or user_instruction. "
+        "These model-authored references do not establish prerequisite necessity or absence.")
+
+
 class IssueReport(StrictModel):
     """Describe unfinished work; a report is not proof of a tool or environment failure."""
 
@@ -32,6 +43,7 @@ class IssueReport(StrictModel):
     next_action: str = Field(min_length=1, max_length=2000)
     conditions: list[Requirement] = Field(default_factory=list, max_length=20)
     evidence_ids: list[str] = Field(default_factory=list, max_length=20)
+    input_request: InputRequest | None = None
 
 
 class BudgetGrant(StrictModel):
@@ -77,6 +89,10 @@ class BudgetExhausted(RuntimeError):
         super().__init__(f"{dimension} budget exhausted ({used}/{limit})")
 
 
+class RecoveryPlanRequired(ValueError):
+    """An unchanged dispatch cannot count as a new internal recovery strategy."""
+
+
 class ExecutionCircuitOpen(RuntimeError):
     """Stop a worker after repeated execution failures, not healthy work volume."""
 
@@ -99,6 +115,110 @@ class RecoveryControl:
         self._pending_execution_issue = None
         self._paused_at = None
         self._accepted_at_pause = {}
+
+    def assess_report(self, report, record=None, *, recheck=False):
+        """Admit only verified necessary external dependencies; route all other work internally."""
+        report = IssueReport.model_validate(report)
+        evidence = [row for row in record.tool_evidence if row["attempt"] == record.attempt] if record else []
+        known = {row["id"] for row in evidence}
+        decision = {"disposition": "continue", "checks": [], "evidence": [],
+                    "next_action": "Continue the current task. Use available tools and Check to identify the exact unfinished work; "
+                                   "difficulty, missing preferences and unimplemented outputs do not justify stopping."}
+        if set(report.evidence_ids) - known:
+            return {**decision, "error_code": "UNKNOWN_EVIDENCE",
+                    "next_action": "Use actual current tool evidence IDs from CurrentTips; do not invent evidence."}
+        unknown = {row.kind for row in report.conditions} - self.requirement_checks.checks.keys()
+        if unknown:
+            decision.update(error_code="UNKNOWN_REQUIREMENT", requirement_checks=sorted(self.requirement_checks.checks),
+                            next_action="Use a listed prerequisite check. An unknown check does not establish an external dependency.")
+        for condition in report.conditions:
+            if condition.kind in {"file_exists", "file_writable"}:
+                try:
+                    self.path(condition.value)
+                except ValueError:
+                    return {**decision, "error_code": "INVALID_REQUIREMENT_PATH",
+                            "next_action": "Use a canonical workspace-relative prerequisite path."}
+        checks = self.requirement_checks.evaluate(self, record, [row.model_dump() for row in report.conditions])
+        decision.update(checks=checks, evidence=[row for row in evidence if row["id"] in report.evidence_ids])
+        current = self.agent.stage_manager.get_current_stage()
+        if report.kind == "review" and current is not None and current.is_hmcheck_needed() and current.get_hmcheck_state()[0] is not True:
+            return {**decision, "disposition": "external", "next_action": "Complete the required human review."}
+        if checks and all(row["satisfied"] is True for row in checks):
+            return {**decision, "error_code": "REQUIREMENTS_SATISFIED",
+                    "available_capabilities": record.capabilities if record else {},
+                    "next_action": "The prerequisites are available. Continue with authorized tools."}
+        catalog = {tool.name for tool in self.agent.multi_agent_business_tools}
+        hard, internal, alternatives = [], [], set()
+        for row in checks:
+            if row["satisfied"] is not False:
+                continue
+            roles = sorted(name for name, role in self.settings.roles.items()
+                           if set(role.allowed_tools) & catalog & set(row["recovery_tools"]))
+            if roles:
+                internal.append({"condition": {key: row[key] for key in ("kind", "value")},
+                                 "roles": roles, "tools": row["recovery_tools"], "next_action": row["next_action"]})
+                available_here = record is not None and bool(set(record.available_tools) & set(row["recovery_tools"]))
+                if not available_here:
+                    alternatives.update(roles)
+            elif row["required_by"] and row["external"]:
+                hard.append(row)
+            else:
+                internal.append({"condition": {key: row[key] for key in ("kind", "value")},
+                                 "next_action": row["next_action"] or decision["next_action"]})
+        decision.update(hard_blockers=hard, internal_actions=internal)
+        # An independent missing external prerequisite is not masked by a repairable item.
+        if hard:
+            return {**decision, "disposition": "external", "next_action": " ".join(row["next_action"] for row in hard)[:2000]}
+        if alternatives:
+            return {**decision, "disposition": "coordinate", "available_roles": sorted(alternatives),
+                    "next_action": "Delegate the missing action to a listed authorized role, preserving the completed work."}
+        if record is not None:
+            validation = record.validation
+            attempted = [row for row in decision["evidence"] if recheck or row.get("sequence", 0) > record.last_assistance_call]
+            if (validation and validation["stage_index"] == self.agent.stage_manager.stage_index
+                    and validation.get("failed") and attempted):
+                return {**decision, "disposition": "coordinate",
+                        "next_action": "Review the actual failed check and attempted actions. Correct the delegation or choose a different repair strategy."}
+            if record.lease.steps and current not in record.lease.steps:
+                decision["next_action"] = "The delegated steps passed. SubmitTaskResult with status=ready and the actual aggregate result."
+            elif internal:
+                decision["next_action"] = internal[0]["next_action"]
+        return decision
+
+    def record_recovery_attempt(self, record, report, decision):
+        """Retain bounded, runtime-observed recovery history in the logical task's durable budget."""
+        entry = {"id": uuid4().hex, "task_id": record.key, "attempt": record.attempt,
+                 "stage_index": self.agent.stage_manager.stage_index, "role": record.spec.role,
+                 "instruction": record.spec.instruction[:2000],
+                 "instruction_hash": hashlib.sha256(" ".join(record.spec.instruction.split()).encode()).hexdigest(),
+                 "operator_recovery": self.recovery_history[-1]["issue_id"] if self.recovery_history else None,
+                 "guidance_id": self.operator_instructions[-1]["id"] if self.operator_instructions else None,
+                 "kind": report["kind"], "summary": report["summary"][:2000],
+                 "disposition": decision["disposition"], "next_action": decision["next_action"],
+                 "checks": copy.deepcopy(decision.get("checks", [])),
+                 "validation": copy.deepcopy(record.validation),
+                 "actions": copy.deepcopy([row for row in record.tool_evidence
+                     if row["attempt"] == record.attempt and row.get("sequence", 0) > record.last_assistance_call][-20:])}
+        record.budget.recovery_history.append(entry)
+        record.budget.recovery_history[:] = record.budget.recovery_history[-20:]
+        record.last_assistance_call = record.calls
+        self.emit("recovery_attempt_recorded", task_id=record.key, recovery_id=entry["id"], disposition=entry["disposition"])
+        return entry
+
+    def validate_recovery_plan(self, task, history):
+        """Reject unchanged internal redispatch before leases, counters or worker records mutate."""
+        if not history:
+            return
+        previous = history[-1]
+        if (previous.get("resolved") or previous["disposition"] == "external"
+                or previous["stage_index"] != self.agent.stage_manager.stage_index
+                or previous["operator_recovery"] != (self.recovery_history[-1]["issue_id"] if self.recovery_history else None)
+                or previous["guidance_id"] != (self.operator_instructions[-1]["id"] if self.operator_instructions else None)):
+            return
+        digest = hashlib.sha256(" ".join(task.instruction.split()).encode()).hexdigest()
+        if previous["role"] == task.role and previous["instruction_hash"] == digest:
+            raise RecoveryPlanRequired("Unchanged recovery plan: inspect recovery_history and actual validation, "
+                                       "then change the repair instructions or select an authorized role with the missing capability.")
 
     def accepted_files(self):
         """Capture completed/current stage files and report unreadable evidence explicitly."""
@@ -278,7 +398,8 @@ class RecoveryControl:
                     lease = StageLease(stages[saved["root"]], tuple(stages[key] for key in saved["steps"]),
                                        self.agent.stage_manager.stage_index)
                     target = TaskRecord(issue["task_id"], spec, "restored", lease, saved["split"], role,
-                                        state="needs_attention", budget=restored, stage_index=saved.get("stage_index"))
+                                        state="needs_attention", budget=restored, stage_index=saved.get("stage_index"),
+                                        validation=saved.get("validation"))
                     # Recheck current configured capabilities; saved availability is not new authority.
                     tools = [tool for tool in self.agent.multi_agent_business_tools if tool.name in role.allowed_tools]
                     target.available_tools = [tool.name for tool in tools]
@@ -295,11 +416,9 @@ class RecoveryControl:
                     self._supervisor_failure_streaks[issue["category"]] = 0
                 checks_target = target
                 if issue.get("conditions"):
-                    if checks_target is None:
-                        raise ValueError("Recovery target is unavailable; inspect the saved work before continuing")
                     checks = self.requirement_checks.evaluate(self, checks_target, issue["conditions"])
                     issue["checks"] = checks
-                    if any(row["satisfied"] is False for row in checks):
+                    if any(row["satisfied"] is not True for row in checks):
                         self.emit("recovery_check_failed", issue=copy.deepcopy(issue))
                         raise ValueError("Prerequisites are still unmet; inspect the interruption checks before continuing")
                 worker_additions = {k: v for k, v in additions.items() if k.startswith("worker_") or k == "task_max_attempts"}

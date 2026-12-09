@@ -75,7 +75,7 @@ class RelayModel(BaseChatModel):
         else:
             if not self.tips:
                 human = next(m.content for m in messages if isinstance(m, HumanMessage))
-                self.tips = json.loads(human[human.index("\n{") + 1:])
+                self.tips = json.loads(human)["task_contract"]
             source = "\n".join(str(m.content) for m in messages if isinstance(m, ToolMessage) and m.name == "ReadTextFile")
             name, arguments = worker_action(self.index, self.tips, source)
             self.index += 1

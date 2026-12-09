@@ -17,7 +17,7 @@ from ucagent.core.tools.uctool import UCTool, EmptyArgs
 from ucagent.util.config import Config
 from ucagent.util.functions import get_tools_from_cfg
 from .contracts import StrictModel
-from .recovery import IssueReport, ISSUE_POLICIES, ExecutionCircuitOpen
+from .recovery import IssueReport, ExecutionCircuitOpen
 
 
 class SubmitArgs(StrictModel):
@@ -90,13 +90,15 @@ class BoundTool(UCTool):
                         return result
                     failed = (isinstance(result, dict) and (result.get("error") or result.get("success") is False))
                     failed = failed or (isinstance(result, str) and result.startswith("[ERROR]"))
-                    self._record_evidence("error" if failed else "returned")
+                    self._record_evidence("error" if failed else "returned", kwargs)
                     if failed:
                         if self.worker.service.observe_worker_failure(
                                 self.worker.record, "tool_failure", subject=f"Tool {self.name}"):
                             raise ExecutionCircuitOpen("tool_failure", self.worker.record.key)
                     else:
                         self.worker.service.observe_worker_success(self.worker.record, "tool_failure")
+                elif self.action in {"check", "substage"}:
+                    self._record_evidence("returned", kwargs)
                 return result
             except Exception as error:
                 if self.delegate is not None and not isinstance(error, ExecutionCircuitOpen):
@@ -108,10 +110,12 @@ class BoundTool(UCTool):
             finally:
                 self.worker.record.activity = None
 
-    def _record_evidence(self, outcome):
+    def _record_evidence(self, outcome, arguments=None):
         """Record actual invocation identity without copying sensitive tool arguments or output."""
         record = self.worker.record
-        entry = {"id": uuid4().hex, "tool": self.name, "outcome": outcome, "attempt": record.attempt}
+        entry = {"id": uuid4().hex, "tool": self.name, "outcome": outcome, "attempt": record.attempt, "sequence": record.calls}
+        if self.name == "ReadTextFile" and outcome == "returned" and arguments and arguments.get("count", -1) != 0:
+            entry["path"] = arguments["path"]
         record.tool_evidence.append(entry)
         record.tool_evidence[:] = record.tool_evidence[-100:]
         self.worker.service.emit("tool_evidence", task_id=record.key, evidence=entry)
@@ -271,6 +275,8 @@ class WorkerSession:
                 "available_capabilities": {} if scope["scope_done"] else dict(self.record.capabilities),
                 "requirement_checks": list(self.service.requirement_checks.checks),
                 "recent_tool_evidence": list(self.record.tool_evidence[-10:]),
+                "validation": copy.deepcopy(self.record.validation),
+                "recovery_history": copy.deepcopy(self.record.budget.recovery_history[-5:]),
                 "task": {"id": self.record.key, "role": self.record.spec.role,
                          "inputs": list(self.record.spec.inputs), "outputs": list(self.record.spec.outputs)},
                 "budget": self.record.budget_status(self.service.settings.limits)}
@@ -329,6 +335,7 @@ class WorkerSession:
             if name in {"EditTextFile", "ReplaceStringInFile", "DeleteTextLines"}:
                 kwargs["heading_companions"] = tuple(self.cfg.get_value("markdown.heading_companions", []))
             tool = cls(self.workspace, **kwargs)
+            tool.protected_artifacts = dict(self.parent.managed_artifacts)
             if name == "ReadTextFile":
                 if not self.isolated:
                     for stage in self.stage_manager.stages:
@@ -365,7 +372,8 @@ class WorkerSession:
             ("CurrentTips", "Read your current authorized task step and its step_token.", EmptyArgs, "tips"),
             ("SubmitTaskResult", "Submit actual work and stop this worker. Stage tasks require all authorized substages "
              "or all stage batches checked, required Skill evidence and a journal. File-only tasks submit against their "
-             "artifact contract without stage tools. Rejection keeps this worker active. This does not declare the stage passed.", SubmitArgs, "submit"),
+             "artifact contract without stage tools. needs_attention requests coordination, not automatic human waiting. "
+             "Include actual prerequisites/evidence or a concrete input_request. Rejection keeps this worker active. This does not declare the stage passed.", SubmitArgs, "submit"),
         ]
         if not r.split:
             actions.append(("Check", "Validate the authorized current step and advance its batches without stopping this worker. "
@@ -411,18 +419,14 @@ class WorkerSession:
                         return {**self.get_current_tips(), **submission, "submitted": False}
                 if status == "needs_attention":
                     report = IssueReport.model_validate(arguments.get("issue"))
-                    evidence_ids = {entry["id"] for entry in r.tool_evidence if entry["attempt"] == r.attempt}
-                    if set(report.evidence_ids) - evidence_ids:
-                        return {"submitted": False, "error_code": "UNKNOWN_EVIDENCE", "next_action": "Use evidence IDs returned by CurrentTips; do not invent tool evidence."}
-                    checks = self.service.requirement_checks.evaluate(self.service, r, [c.model_dump() for c in report.conditions])
-                    failures = [e for e in r.tool_evidence if e["id"] in report.evidence_ids and e["outcome"] == "error"]
-                    if (ISSUE_POLICIES[report.kind]["handling"] == "check_prerequisites"
-                            and checks and all(row["satisfied"] is True for row in checks) and not failures):
-                        return {"submitted": False, "error_code": "REQUIREMENTS_SATISFIED", "checks": checks,
-                                "available_capabilities": r.capabilities,
-                                "next_action": "The reported prerequisites are available. Continue with the authorized tools, or report the actual unmet condition and invocation evidence."}
-                    arguments["issue"] = {**report.model_dump(), "source": "sub_report",
-                                          "evidence": [e for e in r.tool_evidence if e["id"] in report.evidence_ids], "checks": checks}
+                    decision = self.service.assess_report(report, r)
+                    self.service.record_recovery_attempt(r, report.model_dump(), decision)
+                    self.service.save_state()
+                    if decision["disposition"] == "continue":
+                        if self.service.observe_worker_failure(r, "recovery_stalled", subject="Unsubstantiated assistance request"):
+                            raise ExecutionCircuitOpen("recovery_stalled", r.key)
+                        return {"submitted": False, **decision}
+                    arguments["issue"] = {**report.model_dump(), "source": "sub_report", **decision}
                 r.result = {"summary": arguments["summary"], "status": status, "issue": arguments.get("issue"),
                             "stage_args": arguments.get("stage_args") if arguments.get("stage_args") is not None
                                 else copy.deepcopy(self._checked_args), "timeout": arguments.get("timeout", 0)}
@@ -435,10 +439,11 @@ class WorkerSession:
             if action == "check":
                 self._checked_stage = None
                 self._checked_args = None
+                stage_index = self.stage_manager.stage_index
                 result = driver.check(r.lease, arguments.get("timeout") or self.cfg.get_value("agent.call_time_out", 300),
                                      arguments.get("stage_args"), actor=self.message_sender)
-                self.service.observe_batch_progress(r, result)
-                if self.service.observe_checker_result(r, result):
+                progressed = self.service.observe_batch_progress(r, result)
+                if self.service.observe_checker_result(r, result, stage_index=stage_index, progressed=progressed):
                     raise ExecutionCircuitOpen("checker_repeat", r.key)
                 if result.get("check_pass") is True:
                     self._checked_stage = self.stage_manager.get_current_stage()
@@ -450,11 +455,12 @@ class WorkerSession:
             if action == "substage":
                 self._checked_stage = None
                 self._checked_args = None
+                stage_index = self.stage_manager.stage_index
                 result = driver.complete_substage(r.lease, arguments["step_token"],
                     arguments.get("timeout") or self.cfg.get_value("agent.call_time_out", 300), arguments.get("stage_args"),
                     actor=self.message_sender)
-                self.service.observe_batch_progress(r, result)
-                if self.service.observe_checker_result(r, result):
+                progressed = self.service.observe_batch_progress(r, result)
+                if self.service.observe_checker_result(r, result, stage_index=stage_index, progressed=progressed):
                     raise ExecutionCircuitOpen("checker_repeat", r.key)
                 return {**result, "budget": r.budget_status(self.service.settings.limits)}
             if r.lease.steps and self.stage_manager.get_current_stage() not in r.lease.steps:
@@ -472,7 +478,13 @@ class WorkerSession:
                         continue
                     if r.split and arguments[key] in r.inputs and arguments[key] not in r.spec.outputs:
                         raise PermissionError("Write target is a read-only input; declare it as an output to update it")
-                    path = self.service.path(arguments[key], writing=True)
+                    from ucagent.util.file_policy import managed_artifact_action
+                    action = managed_artifact_action(arguments[key], self.parent.managed_artifacts,
+                                                     tree=tool.name != "CreateDirectory")
+                    if action:
+                        return {"success": False, "error_code": "TOOL_MANAGED_ARTIFACT", "error": action,
+                                "next_action": action}
+                    path = self.service.path(arguments[key], writing=True, creating=tool.name == "CreateDirectory")
                     self.artifact_path(arguments[key])
                     if r.split and str(path.relative_to(self.service.workspace)) not in r.spec.outputs:
                         # Creating a parent directory is allowed only within the configured write policy.
@@ -543,9 +555,13 @@ class WorkerSession:
         prompt = self.cfg.get_value("multi.sub.prompts.worker", "")
         system = getattr(self.parent, "_business_system_prompt", "") + "\n" + self.record.role.system + "\n" + prompt
         display = self.record.spec.instruction
-        instruction = display + "\n" + json.dumps(self.get_current_tips(), ensure_ascii=False)
+        context = {"delegation_guidance": display, "task_contract": self.get_current_tips(),
+                   "user_instruction": self.service._instruction,
+                   "operator_guidance": [row["message"] for row in self.service.operator_instructions
+                                         if row["state"] == "delivered"],
+                   "validation_feedback": self.record.feedback}
+        instruction = json.dumps(context, ensure_ascii=False)
         if self.record.feedback:
-            instruction += "\nValidation feedback:\n" + str(self.record.feedback)
             display += "\n\nValidation feedback:\n" + control_result("status", self.record.feedback)
         messages = [self.backend.get_system_message(system),
                     self.backend.get_human_message(instruction, display_text=display)]

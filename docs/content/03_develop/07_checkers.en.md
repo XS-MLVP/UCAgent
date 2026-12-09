@@ -118,6 +118,14 @@ If the result needs to retain the original command output, place the bounded dia
 
 The `is_complete` parameter in `do_check` distinguishes intermediate `Check` from final `Complete`. Do not declare all batches complete prematurely in `Check`, and do not treat intermediate progress as final verification.
 
+A Checker may add `progress: {"scope": "stable-task-or-batch", "remaining": 12}` to its explicit diagnostic.
+`scope` is a nonempty string of at most 200 characters; `remaining` is a nonnegative integer derived from current inputs and verified artifacts.
+Only a new historical minimum for the same diagnostic and scope resets stagnation counting. Scope changes, regressions followed by recovery, model claims, and ordinary error text do not establish progress.
+This field neither changes Check/Complete acceptance nor resets execution budgets.
+Repeated failures are identified by Checker identity, `error_code`, `location`, and `failure_key`. `artifact` locates evidence; changing run directories does not reset the count. Use a stable `location` or `failure_key` to distinguish independent problems, not a run identifier.
+
+When a necessary input or capability is missing, an explicit diagnostic may include `prerequisites: [{"kind": "file_exists", "value": "inputs/spec.md"}]`. This declares a genuine dependency of the current failure; never copy model-supplied `stage_args`. Runtime independently verifies absence and recovery through authorized tools or roles. Use registered condition kinds, with at most 20 entries. `tool_available` and `capability_available` must identify necessary capabilities, not preferences. Only the current actual failed check's declaration is authoritative; passing checks or stage changes invalidate it. Ordinary unfinished outputs and implementation difficulty must not be disguised as external dependencies.
+
 ## Batch Checker
 
 When processing test cases, features, or line mappings in batches, use `BatchTask` instead of writing separate checkpoints and batch state machines:
