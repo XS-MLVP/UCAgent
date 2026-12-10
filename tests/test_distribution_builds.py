@@ -71,6 +71,7 @@ from ucagent.util.config import Config
 from ucagent.util.config import load_yaml_with_env_vars, resolve_workflow_pointer_path
 root = Path(ucagent.__file__).resolve().parent
 assert root == Path.cwd() / 'ucagent'
+assert not ucagent.SOURCE_TREE_RUNTIME
 for name in ('claude', 'codex', 'copilot', 'kilo', 'opencode', 'qwen'):
     backend = UCAgentCmdLineBackend(None, Config({}), client_config=f'config_{name}.yaml')
     assert backend.executable == name

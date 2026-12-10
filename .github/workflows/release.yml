@@ -10,7 +10,7 @@ on:
         required: true
         type: string
       publish_pypi:
-        description: "Publish the Python distributions to PyPI instead of releasing the PDF"
+        description: "Publish Python packages to PyPI and GitHub Releases instead of publishing the PDF"
         type: boolean
         default: false
 
@@ -131,6 +131,75 @@ jobs:
         with:
           skip-existing: true
 
+  publish-package-release:
+    name: Publish GitHub Release with Python distributions
+    needs: [resolve-release-tag, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: ucagent-github-release-${{ needs.resolve-release-tag.outputs.tag }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.resolve-release-tag.outputs.tag }}
+    steps:
+      - name: Publish the tagged release
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          release='{}'
+          if result=$(gh release view "$TAG" --json isDraft,assets 2>release-error); then
+            release="$result"
+          elif ! grep -Fxq 'release not found' release-error; then
+            cat release-error >&2
+            exit 1
+          fi
+
+          missing=()
+          for file in "ucagent-$version-py3-none-any.whl" "ucagent-$version.tar.gz"; do
+            if ! jq -e --arg name "$file" 'any(.assets[]?; .name == $name and .state == "uploaded")' \
+              <<< "$release" > /dev/null; then
+              missing+=("$file")
+            fi
+          done
+          if ((${#missing[@]})); then
+            # A retry can rebuild different bytes; attach the files already published to PyPI.
+            curl --fail --silent --show-error --retry 5 --retry-all-errors \
+              "https://pypi.org/pypi/ucagent/$version/json" -o pypi.json
+            for file in "${missing[@]}"; do
+              url=$(jq -er --arg name "$file" '.urls[] | select(.filename == $name) | .url' pypi.json)
+              sha256=$(jq -er --arg name "$file" '.urls[] | select(.filename == $name) | .digests.sha256' pypi.json)
+              curl --fail --silent --show-error --retry 5 "$url" -o "$file"
+              printf '%s  %s\n' "$sha256" "$file" | sha256sum --check
+            done
+          fi
+
+          if [[ "$release" != '{}' ]]; then
+            if ((${#missing[@]})); then
+              gh release upload "$TAG" "${missing[@]}" --clobber
+            fi
+            if jq -e '.isDraft' <<< "$release" > /dev/null; then
+              gh release edit "$TAG" --draft=false
+            fi
+            exit 0
+          fi
+
+          cat > release-notes.md <<EOF
+          ## 安装
+
+          \`\`\`bash
+          python -m pip install "UCAgent==$version"
+          \`\`\`
+
+          - Python wheel 和源码包：[PyPI](https://pypi.org/project/UCAgent/$version/)
+          - Docker 镜像：\`ghcr.io/${GH_REPO,,}:$version\`
+
+          EOF
+          gh release create "$TAG" "${missing[@]}" --verify-tag \
+            --title "UCAgent $version" --notes-file release-notes.md --generate-notes
+
   build-docs:
     name: Build docs via reusable workflow
     needs: resolve-release-tag
@@ -155,6 +224,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    concurrency:
+      group: ucagent-github-release-${{ needs.resolve-release-tag.outputs.tag }}
+      cancel-in-progress: false
     steps:
       - name: Download PDF artifacts
         uses: actions/download-artifact@v4
