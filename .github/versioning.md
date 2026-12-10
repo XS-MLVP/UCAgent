@@ -42,10 +42,14 @@ After pushing a SemVer tag, **Version policy** sends its tag and commit to
 **Release UCAgent** (`.github/workflows/release.yml`) by `repository_dispatch`.
 The release jobs run only from `main`. The workflow builds a wheel and sdist
 from that exact commit, checks that both versions match the tag, and uploads them to
-PyPI. For a retry, run **Release UCAgent** from `main` with the existing tag as
-`release_name` and `publish_pypi` enabled. With `publish_pypi` disabled (the manual
-default), the workflow publishes the PDF from the selected tag to GitHub Releases.
-The release-notes draft workflow uses the latest tagged commit as its endpoint.
+PyPI. After PyPI succeeds, the workflow publishes `UCAgent X.Y.Z` on GitHub with
+generated change notes, installation instructions, and the same wheel and sdist.
+For a retry, run **Release UCAgent** from `main` with the existing tag as
+`release_name` and `publish_pypi` enabled. The retry fills in any missing Python
+assets on an existing release and preserves its notes and uploaded assets. With
+`publish_pypi` disabled (the manual default), the workflow publishes the PDF from
+the selected tag to GitHub Releases. The release-notes draft workflow uses the
+latest tagged commit as its endpoint.
 
 The PyPI [Trusted Publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
 uses project `UCAgent`, owner `XS-MLVP`, repository `UCAgent`, workflow filename

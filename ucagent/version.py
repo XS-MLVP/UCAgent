@@ -1,14 +1,18 @@
 # -*- coding: utf-8 -*-
 """Version information for UCAgent."""
 
+from pathlib import Path
+
+_project_root = Path(__file__).resolve().parents[1]
+# Editable installs and local builds can generate _version.py in the checkout.
+SOURCE_TREE_RUNTIME = (
+    (_project_root / "ucagent.py").is_file() and (_project_root / "pyproject.toml").is_file()
+)
+
 try:
     from ._version import __version__
-    # No generated ``_version`` module: this is the repository source tree,
-    # not an installed distribution.
-    SOURCE_TREE_RUNTIME = False
 except ImportError:
     __version__ = "2.0.0+source.code"
-    SOURCE_TREE_RUNTIME = True
 
 __author__ = "XS-MLVP"
 __email__ = "unitychip@bosc.ac.cn"

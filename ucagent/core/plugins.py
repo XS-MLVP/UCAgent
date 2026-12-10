@@ -731,9 +731,8 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
     if not root.is_dir():
         raise PluginError(f"Plugin {plugin.name!r} root directory was not found: {root}")
     if plugin.requires_ucagent and not SOURCE_TREE_RUNTIME:
-        # A source-tree checkout is the newest code by definition and moves in
-        # lockstep with the in-repo plugins, so its fallback version string
-        # never participates; the requirement gates installed hosts only.
+        # This requirement gates installed hosts. Checkout versions can come
+        # from a previous build and do not describe the current source.
         try:
             compatible = Version(__version__) in SpecifierSet(plugin.requires_ucagent)
         except (InvalidVersion, ValueError) as exc:
