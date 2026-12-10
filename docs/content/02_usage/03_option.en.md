@@ -190,7 +190,7 @@ ucagent toffee-ut output/toffee_Adder Adder --config config.yaml \
 
 ??? note "Compatibility with existing UnitTest projects"
 
-    UCAgent 2.0.0 used `unittest:unittest` when no application or workflow was selected. To continue an older project, use `ucagent unittest <workspace> <dut>` with its original configuration and output directory (usually `unit_test/`, with reports under `uc_test_report/`). Stage progress is not reused across workflows. See the [UnitTest guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) for the repository's Picker/UnitTest recipes such as `make test_Adder`.
+    UCAgent 2.0.0 used `unittest:unittest` when no application or workflow was selected. To continue an older project, use `ucagent unittest <workspace> <dut>` with its original configuration and output directory (usually `unit_test/`, with reports under `uc_test_report/`). Stage progress is not reused across workflows. See the [UnitTest guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) for explicit UnitTest recipes such as `make test_Adder APPLICATION=unittest:unittest`.
 
 ## Environment Variable Description
 

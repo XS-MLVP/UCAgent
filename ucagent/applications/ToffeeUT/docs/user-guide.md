@@ -52,6 +52,27 @@ ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
 
 `--loop` 会在界面就绪后开始执行。省略时可在 TUI 输入 `loop`。工作流会盘点输入、准备工程，并在构建阶段调用 Picker/Verilator；只完成工作区准备或编译，都不代表验证已通过。
 
+### 从源码仓库使用 Make
+
+在 UCAgent 仓库根目录执行：
+
+```bash
+make test_Adder
+make test_Adder CFG=custom.yaml BACKEND=opencode
+make test_Adder LOOP= BACKEND=blank
+make test_multi_Adder MAX_SUBAGENTS=2
+make test_with_master_Adder MASTER_IP=127.0.0.1
+make continue_Adder CFG=custom.yaml BACKEND=opencode
+```
+
+`init_<DUT>`、`test_<DUT>`、`test_multi_<DUT>` 和 `test_with_master_<DUT>` 统一使用 `APPLICATION`，默认 `toffee-ut:ut`。准备阶段从 `SRC/<DUT>`（默认 `examples/<DUT>`）复制输入到 `CWD`（默认 `output/workspace_<DUT>`），不提前编译；工作流通过 `BuildToffeeDUT` 构建。ToffeeUT 的准备参数 `PREPARE_OPTIONS` 默认是空 JSON 对象，不接受 `simulator` 或 `blackbox`。原生构建当前使用 Verilator；需要指定 RTL、顶层、包含路径等时，在 `CFG` 中登记 `runtime_options.ut_native_build_recipe`。
+
+`continue_<DUT>` 直接打开原工作区，不再复制输入。启动和续跑应使用相同的 `CWD`、`CFG`、`APPLICATION` 和输出目录；`OUTPUT=verification` 会传入 `--output verification`，未指定时使用工作流或配置文件中的输出目录（ToffeeUT 默认 `ut_project`）。旧 UnitTest 任务需显式使用 `APPLICATION=unittest:unittest`，不能把原阶段进度交给 ToffeeUT。UnitTest 准备参数见 [UnitTest 使用说明](../../UnitTest/README.md)。
+
+`make multi` 是 Global 交互入口，不指定初始任务时等待用户输入；`MULTI_TASK_WORKFLOW` 选择初始任务工作流，`MULTI_WORKFLOW` 只限制目录。`test_multi_<DUT>` 则使用 `APPLICATION` 选择初始任务，任务产物位于 Global 创建的子工作区。
+
+裸 `make` 显示帮助。`make all` / `make unittest` 执行框架 Python 和 JavaScript 测试，不自动清理工作区。
+
 ## 操作指南：按任务选择入口
 
 ### 继续已有 ToffeeUT 工程

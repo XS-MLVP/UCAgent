@@ -27,9 +27,9 @@ ucagent toffee-ut workspaces/mux Mux --tui --loop --exit-on-completion
 
 ## 2. 源码仓库示例
 
-??? note "旧 UnitTest 批处理示例"
+??? note "Make 批处理示例"
 
-    [examples/BatchRun/README.md](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/README.md) 和 [Makefile](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/Makefile) 保留 `api_batch` 与 `mcp_batch` 入口，适用于已有 UnitTest 项目。每次执行创建独立批次目录，并检查进程退出码及 `.ucagent/ucagent_info.json` 中的阶段完成与 `Exit` 状态。
+    [examples/BatchRun/README.md](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/README.md) 和 [Makefile](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/Makefile) 提供 `api_batch` 与 `mcp_batch` 入口，默认使用 `toffee-ut:ut`。每次执行创建独立批次目录，并检查进程退出码及 `.ucagent/ucagent_info.json` 中的阶段完成与 `Exit` 状态。
 
 ## 3. MCP + Hook
 

@@ -28,7 +28,15 @@ ucagent unittest <workspace> <dut>
 ucagent unittest <workspace> <dut> --application incremental
 ```
 
-源码仓库的 `make init_<DUT>` 通过 Picker 准备 UnitTest 工作区；`make test_<DUT>`、`make test_multi_<DUT>` 和 `make test_with_master_<DUT>` 继续使用这套配方。已有任务使用原配置和工作区续跑。
+源码仓库的普通 Make 验证入口默认选择 ToffeeUT。使用 UnitTest 时显式指定应用；准备和启动共享该选择：
+
+```bash
+make test_Adder APPLICATION=unittest:unittest
+make init_Adder APPLICATION=unittest:unittest PREPARE_OPTIONS='{"simulator":"vcs","blackbox":false}'
+make continue_Adder APPLICATION=unittest:unittest CFG=custom.yaml
+```
+
+UnitTest 的 `PREPARE_OPTIONS` 支持 `simulator`（默认 `verilator`，也可选 `gsim`、`vcs`、`uvs`）和 `blackbox`（默认 `false`）。已有任务使用原 `CWD`、配置和输出目录续跑。
 
 ## 复用阶段
 
