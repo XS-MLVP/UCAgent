@@ -55,14 +55,14 @@ The configuration file supports environment variable placeholders in the form `$
 
 ## 2. Prepare the Workspace
 
-Prepare the RTL, specifications, and `output/toffee_Adder/` workspace as shown in [Normal Mode](../01_start/02_normal_mode.md). ToffeeUT creates the native DUT package during the workflow's build stage.
+Prepare the RTL, specifications, and `workspace/Adder/` workspace as shown in [Normal Mode](../01_start/02_normal_mode.md). ToffeeUT creates the native DUT package during the workflow's build stage.
 
 ## 3. Using the CLI Directly
 
 Start the prepared workspace with the LangChain backend:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend langchain --tui --loop
 ```
 

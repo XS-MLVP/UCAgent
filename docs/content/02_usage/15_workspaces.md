@@ -40,6 +40,8 @@ make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B
 
 `multi.global.policy.root` 可显式选择项目内其他输出子目录，但不会改变 Master 数据库归属，也不会创建第二个独立项目。`--output` 仍表示工作流产物目录，不是项目根或 multi 的任务存储根。
 
+Make 的默认工作区统一放在仓库根的 `workspace/` 下：`make multi` 使用 `workspace/`，`make test_Adder` 使用 `workspace/Adder/`，`make formal_Adder` 使用 `workspace/formal_Adder/`。后两者是独立项目，不是 Global 创建的任务；分别用 `CWD`、`FORMAL_CWD` 覆盖路径。修改 `MULTI_WORKSPACE` 只影响 Global 入口。
+
 ## 配置、输入与日志
 
 项目级配置从 `<workspace>/.ucagent/setting.yaml` 加载，显式 `--config` 和 CLI 覆盖保持既有优先级。默认工作区在配置发现前确定，因此不再意外读取启动目录中另一个项目的 `.ucagent/setting.yaml`。工作流中的 `{WORKSPACE}` 始终指向实际执行目录，`{OUT}` 指向该工作流的产物目录。
@@ -94,7 +96,9 @@ ucagent clean-project --workspace workspace_B
 
 先停止项目及其子任务；关闭 Web 页面不等于停止项目。清理与启动互斥，正在运行的控制进程、Master 或子任务会阻止清理。路径不存在时正常返回；非空目录必须具有真实的 `.ucagent/` 目录，已有项目身份必须匹配路径。空目录、已准备但未启动的工作区和停止后的 Master 管理目录也可清理。文件系统根、用户主目录、仓库根、符号链接工作区及身份不匹配的项目会被拒绝。若目录内还有独立项目，必须先分别清理这些项目。
 
-`make clean_Adder` 完整删除 `CWD` 指定的 DUT 工作区（默认 `output/workspace_Adder`），不清理开发缓存；然后可用 `make init_Adder` 从源码重新准备输入。两条命令应使用相同的 `CWD`。`reset_Adder` 和 `clean_test_Adder` 不支持局部删除并会返回错误，避免仅删除产物而保留已完成的任务状态。Formal 使用 `make clean_formal FORMAL_CWD=examples/Formal/output/workspace_Adder` 明确选择一个工作区。
+`make clean_Adder` 完整删除 `CWD` 指定的 DUT 工作区（默认 `workspace/Adder`），不清理开发缓存；然后可用 `make init_Adder` 从源码重新准备输入。两条命令应使用相同的 `CWD`。`reset_Adder` 和 `clean_test_Adder` 不支持局部删除并会返回错误，避免仅删除产物而保留已完成的任务状态。Formal 使用 `make clean_formal FORMAL_CWD=workspace/formal_Adder` 明确选择一个工作区。
+
+若 `workspace/` 下存在已启动过的独立 single/Formal 项目，`make clean` 会拒绝递归删除；先停止并分别用 `make clean_Adder`、`make clean_formal FORMAL_CWD=workspace/formal_Adder` 清理对应项目。只运行过单任务、尚未启动 Global 时，外层 `workspace/` 可能不是受管项目，同样应按 DUT 单独清理。
 
 ## 已有运行目录
 

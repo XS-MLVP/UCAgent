@@ -57,7 +57,7 @@ nav:
   - 文档入口: index.md
   - 首页: content/00_index.md
   - 开始使用:
-      - 前置依赖安装: content/01_start/00_installation.md
+      - 安装与首次运行: content/01_start/00_installation.md
       - 运行模式总览: content/01_start/01_modes_overview.md
       - 普通模式: content/01_start/02_normal_mode.md
       - MCP接入: content/01_start/03_mcp_mode.md
@@ -165,7 +165,7 @@ plugins:
             文档入口: Documentation
             首页: Home
             开始使用: Getting Started
-            前置依赖安装: Prerequisites and Installation
+            安装与首次运行: Installation and First Run
             运行模式总览: Run Modes
             普通模式: Normal Mode
             MCP接入: MCP Integration

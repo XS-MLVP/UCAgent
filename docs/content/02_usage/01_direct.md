@@ -55,14 +55,14 @@ common:
 
 ## 2. 准备工作区
 
-按[普通模式](../01_start/02_normal_mode.md)准备 RTL、规格和 `output/toffee_Adder/` 工作区。ToffeeUT 在工作流的构建阶段生成原生 DUT 包。
+按[普通模式](../01_start/02_normal_mode.md)准备 RTL、规格和 `workspace/Adder/` 工作区。ToffeeUT 在工作流的构建阶段生成原生 DUT 包。
 
 ## 3. 直接使用 CLI
 
 用 LangChain 后端启动已经准备好的工作区：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend langchain --tui --loop
 ```
 

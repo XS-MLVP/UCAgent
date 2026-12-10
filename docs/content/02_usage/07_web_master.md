@@ -83,13 +83,13 @@ Master Web 并将 Launch 页默认模式设置为 `docker_swarm`。
 按[普通模式](../01_start/02_normal_mode.md)准备 ToffeeUT 工作区。Master 要求注册密钥时：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --master 127.0.0.1:8800 your_key
+ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800 your_key
 ```
 
 未配置注册密钥时：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --master 127.0.0.1:8800
+ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800
 ```
 
 ---

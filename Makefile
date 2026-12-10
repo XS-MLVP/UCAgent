@@ -21,6 +21,7 @@ help: ## Show grouped targets, common variables, and examples
 		/^## / { printf "\n%s\n", substr($$0, 4) } \
 		/^[[:alnum:]_.%-]+:.*## / { printf "  %-24s %s\n", $$1, $$2 } \
 		END { print "\nCommon variables: MULTI_WORKSPACE, CWD, SRC, APPLICATION, PREPARE_OPTIONS, OUTPUT, CFG, BACKEND, ARGS, MAX_SUBAGENTS, MASTER_IP, PATH_PERSISTENT"; \
+		print "Default workspaces: multi -> workspace; DUT -> workspace/<DUT>; Formal -> workspace/formal_<DUT>."; \
 		print "Default workflow: toffee-ut:ut; preparation copies inputs, workflow builds with Verilator."; \
 		print "Use LOOP= to start a single-task workspace without an automatic loop."; \
 		print "\nExamples:"; \

@@ -1,88 +1,57 @@
 
-# 前置依赖安装
+# 安装与首次运行
 
-> 注：本文所有示例输出目录统一以 `output` 为例，用户可自行修改自定义工作目录。
+选择 pip 发布版或源码安装中的一条路径即可。两条路径共享模型与 RTL 工具准备步骤；pip 用户无需克隆仓库或运行 Make。
 
-## 1.1 系统要求
+## 1. 系统与输入要求
 
-- Python：3.11+
-- 操作系统：Linux / macOS
-- API 需求：选择 LangChain 或命令行后端时，都需要一个可访问的模型服务；具体环境变量见[直接使用](../02_usage/01_direct.md)
-- 内存：建议 4GB+
-- Git：用于工作区历史
+- Python 3.11+，Linux / macOS；以下命令使用 Bash/Zsh。
+- Git：用于工作区历史。
+- 内存：建议至少 4GB，RTL 编译与仿真所需内存取决于 DUT。
+- 可访问的模型服务：通过 OpenCode 或直接 API 连接，按下文选择一种方式。
+- RTL 和独立需求资料：至少说明顶层模块、接口、时序、预期行为和验证范围。没有示例时可使用[普通模式的 Adder](02_normal_mode.md#21-准备-dut)。
 
-## 1.2 安装 UCAgent 主体
+Python 包可安装不代表原生仿真依赖也支持同一平台和 Python 版本。若使用下文 Linux x86-64 的预编译工具组合，可优先建立 Python 3.11/3.12 虚拟环境；其他环境按 Picker 安装说明准备。
 
-### 从 PyPI 安装发布版
+## 2. 安装 UCAgent：二选一
 
-UCAgent 2.0 在 PyPI 上的发行名为 [`UCAgent`](https://pypi.org/project/ucagent/)，安装后可使用 `ucagent` 命令。
+### 路径 A：pip 发布版
+
+适合验证自己的 DUT。安装后使用 `ucagent` 命令；不需要 UCAgent 源码目录。
 
 ```bash
 python3 -m venv ~/.venvs/ucagent
 source ~/.venvs/ucagent/bin/activate
-python -m pip install --upgrade pip
 python -m pip install UCAgent
+ucagent --version
+ucagent --list-apps
 ```
 
-安装包内置 [ToffeeUT](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/README.md)，并安装 `uc-toffee[runner]>=2.4,<3` 及其所需的 `uc-xcomm` 和 pytest 运行依赖。
+如需指定 Python 版本，将 `python3` 换成已安装的 `python3.11` 或 `python3.12`。用 `python -m pip install --upgrade UCAgent` 升级。新终端中重新执行 `source ~/.venvs/ucagent/bin/activate`。
 
-用 `python -m pip install --upgrade UCAgent` 升级，或用 `python -m pip install "UCAgent==2.0.0"` 固定版本。使用 `2.0.0` 时，直接启动用 `ucagent toffee-ut <workspace> <DUT>`，在 Global 中按上手示例点名 ToffeeUT。
+### 路径 B：源码安装
 
-### 从源码安装
-
-要运行仓库自带的示例（如 Adder）或修改源码，请克隆仓库。示例和 Makefile 随仓库提供。
+适合运行仓库示例、修改源码或使用仓库内扩展应用。`examples/` 和 Makefile 由仓库提供，pip 安装不会把它们复制到当前目录。
 
 ```bash
 git clone https://github.com/XS-MLVP/UCAgent.git
 cd UCAgent
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install .
+python -m pip install -r requirements.txt
 ```
 
-如果只需要 `main` 的开发版 CLI，也可以在虚拟环境中运行 `python -m pip install git+https://github.com/XS-MLVP/UCAgent@main`，无需保留仓库副本。
+这条路径安装依赖后直接运行源码。Make 命令在仓库根目录执行；新终端先进入仓库，再运行 `source .venv/bin/activate`。
 
-从 Toffee 1 升级时，请使用新建的虚拟环境。旧发行包 `pytoffee` 与 `uc-toffee` 共用 `toffee` 导入名。
+### 安装包与工作流的关系
 
-## RTL 构建与仿真
+框架 wheel 内置 ToffeeUT 和 UnitTest，并安装 `uc-toffee[runner]>=2.4,<3` 及其所需的 `uc-xcomm` 和 pytest 运行依赖。Formal、RTL2Spec、DesignWithPPA、ACT4 不随框架 wheel 分发；源码中的扩展也有各自的依赖要求。
 
-编译 RTL 需要 Picker、Verilator（含 `verilator_coverage`）、CMake、Make、C++ 编译器及匹配当前 Python 的开发头文件。以下方法使用 Linux x86-64 的预编译包；配套的 `uc-xcomm 2.0.2` wheel 支持 CPython 3.11 和 3.12。在安装 UCAgent 的同一个虚拟环境中安装 Picker：
+`python -m ucagent --list-apps` 列出当前环境发现的应用，`python -m ucagent toffee-ut --help` 查看应用帮助。当前源码的新单任务默认使用 `toffee-ut:ut`（用户配置可覆盖），pip 发布版以安装后的帮助为准；首次运行显式选择 ToffeeUT。显式选择、其他工作流的输入要求见[任务、工作区和工作流](05_architecture.md)。
 
-```bash
-python -m pip install "uc-picker==3.0.2"
-```
+## 3. 配置模型后端
 
-`uc-picker` 会安装 SWIG，其他构建工具由系统提供。其他平台的安装方式、工具版本要求及 Python 绑定见 [Picker 安装指南](https://github.com/XS-MLVP/picker/blob/master/doc/zh/guides/installation.md)。使用已有原生 DUT 包时，包须匹配当前 Python 和 xcomm ABI；纯文档类的 [Mini 示例](../03_develop/08_mini_example.md) 无需安装原生构建工具。
-
-## 安装测试
-
-在激活的虚拟环境中检查 Python 依赖和入口：
-
-```bash
-python -m pip check
-ucagent --version
-ucagent toffee-ut --help
-```
-
-验证 RTL 前也检查构建工具：
-
-```bash
-picker --check
-verilator --version
-verilator_coverage --version
-cmake --version
-```
-
-`picker --check` 需要模板和 Python/C++ 资源检查通过；其他语言可按需安装。每次打开新终端时，重新激活这个虚拟环境。
-
-`ucagent --help` 的界面示例：
-
-![ucagent --help](ucagent_help.png)
-
-各参数的分组说明、默认值与完整示例见[参数说明](../02_usage/03_option.md)。
-
-## 1.3 安装 Code Agent（可选）
+本文的首次运行使用 OpenCode，需先安装并配置它；选择 [LangChain 直接连接 API](../02_usage/01_direct.md) 时不需要安装外部 Code Agent。
 
 [Global 上手](../02_usage/13_global_agent.md)使用 OpenCode V2。可用 npm 安装，或选用 [OpenCode 官方安装方式](https://opencode.ai/docs/)：
 
@@ -94,3 +63,76 @@ opencode --version
 打开 OpenCode，通过 [`/connect` 和 `/models`](https://opencode.ai/docs/cli/providers) 连接服务并选择可用模型。启动 UCAgent 时须能从 `PATH` 找到 `opencode`。
 
 UCAgent 当前内置的命令行后端包括 `claude`、`opencode`、`copilot`、`qwen`、`kilo` 和 `codex`。安装客户端后，通过 `--backend=<name>` 选择；客户端的登录、模型和版本要求以其官方文档为准。
+
+## 4. RTL 构建与仿真
+
+编译 RTL 需要 Picker、Verilator（含 `verilator_coverage`）、CMake、Make、C++ 编译器及匹配当前 Python 的开发头文件。以下方法使用 Linux x86-64 的预编译包；配套的 `uc-xcomm 2.0.2` wheel 支持 CPython 3.11 和 3.12。在安装 UCAgent 的同一个虚拟环境中安装 Picker：
+
+```bash
+python -m pip install "uc-picker==3.0.2"
+```
+
+`uc-picker` 会安装 SWIG，其他构建工具由系统提供。其他平台的安装方式、工具版本要求及 Python 绑定见 [Picker 安装指南](https://github.com/XS-MLVP/picker/blob/master/doc/zh/guides/installation.md)。使用已有原生 DUT 包时，包须匹配当前 Python 和 xcomm ABI；纯文档类的 [Mini 示例](../03_develop/08_mini_example.md) 无需安装原生构建工具。
+
+## 5. 启动前自检
+
+在对应的虚拟环境中运行；源码用户在仓库根目录执行：
+
+```bash
+python -m pip check
+python -m ucagent --version
+python -m ucagent --list-apps
+opencode --version
+picker --check
+verilator --version
+verilator_coverage --version
+cmake --version
+```
+
+`picker --check` 需要模板和 Python/C++ 资源检查通过，其他语言可按需安装。还应单独打开 OpenCode，确认选定模型能正常对话。版本检查不替代实际编译和模型连通性检查。
+
+- `ucagent` 找不到：pip 用户重新激活虚拟环境；源码用户在仓库根目录使用 Make 或 `python -m ucagent`。
+- 模型连接失败：核对 OpenCode 认证，或实际使用的 API 地址、模型和凭据。
+- 编译失败：按日志核对构建工具与 Python 开发头文件；不要通过重装 UCAgent 替代系统工具安装。
+
+## 6. 第一次运行
+
+### pip 用户：运行自己的 DUT
+
+按[普通模式的完整示例](02_normal_mode.md#21-准备-dut)准备 `Adder/Adder.v` 和 `Adder/README.md`，或换成自己的 DUT。在包含 `Adder/` 的项目目录运行：
+
+```bash
+ucagent --agent-mode multi --backend opencode --tui --log
+```
+
+在 Global 对话框输入：
+
+> 对 Adder 进行 ToffeeUT 验证。
+
+### 源码用户：运行仓库 Adder
+
+在仓库根目录运行：
+
+```bash
+make multi
+```
+
+在 Global 对话框输入：
+
+> 对 examples/Adder 进行 ToffeeUT 验证。
+
+也可以用 `make test_Adder` 直接准备并启动单任务验证，产物位于 `workspace/Adder/ut_project/`。
+
+### 查看结果与继续
+
+Global 打开后先等待输入；提交请求后才准备任务并执行。项目默认位于 `./workspace`，任务结果在 `workspace/output/task-*/workspace/ut_project/`；可在侧栏查看实际任务和进度。示例 Adder 故意包含位宽缺陷，测试发现失败时应查看证据，不应把它视为安装失败。
+
+重开同一项目后，在 Global 输入“继续任务 task-000001”（使用实际任务 ID）恢复暂停任务。独立项目使用不同 workspace：pip 用户可运行 `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`；源码用户使用 `make multi MULTI_WORKSPACE=workspace_B`。
+
+只想直接运行一个固定 DUT，可使用[普通模式](02_normal_mode.md)的准备与启动命令。更多操作见 [Global Agent](../02_usage/13_global_agent.md)、[结果分析](06_summary.md)和[运行排障](../02_usage/14_troubleshooting.md)。
+
+`ucagent --help` 的界面示例：
+
+![ucagent --help](ucagent_help.png)
+
+各参数的说明见[参数说明](../02_usage/03_option.md)。

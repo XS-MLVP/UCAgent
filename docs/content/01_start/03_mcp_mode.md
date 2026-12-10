@@ -12,11 +12,11 @@ MCP 接入有两种用法：
 
 先完成[前置依赖安装](00_installation.md)，再从下面两种接入方式中选择一种；同一工作区只启动一个 UCAgent 进程。
 
-按[普通模式](02_normal_mode.md)准备 Adder 的 RTL、规格和 `output/toffee_Adder/` 工作区。
+按[普通模式](02_normal_mode.md)准备 Adder 的 RTL、规格和 `workspace/Adder/` 工作区。
 
 ## 3.2 使用命令行后端
 
-先[安装 OpenCode V2](00_installation.md#13-安装-code-agent可选)，按 [OpenCode 文档](https://opencode.ai/v2/docs/providers)配置模型和凭据。UCAgent 使用 OpenCode 的模型配置；也可以显式指定模型：
+先[安装 OpenCode V2](00_installation.md#3-配置模型后端)，按 [OpenCode 文档](https://opencode.ai/v2/docs/providers)配置模型和凭据。UCAgent 使用 OpenCode 的模型配置；也可以显式指定模型：
 
 ```bash
 export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
@@ -25,7 +25,7 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 启动 ToffeeUT 和 OpenCode：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
@@ -36,7 +36,7 @@ ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
 终端 A 打开 ToffeeUT 和 MCP Server，等待终端 B 连接：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend codex --no-embed-tools --mcp-server --tui
 ```
 
@@ -59,7 +59,7 @@ Codex 使用 `url` 配置 streamable HTTP MCP；不需要另写 `transport = "ht
 在终端 B 切换到同一工作区，再启动客户端：
 
 ```bash
-cd output/toffee_Adder
+cd workspace/Adder
 codex
 ```
 

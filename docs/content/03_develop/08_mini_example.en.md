@@ -21,15 +21,16 @@ The `mini.yaml` file uses the current workflow fields: `ex_tools`, `template_ove
 
 ## 2. Running
 
-First, complete the [source installation](../01_start/00_installation.md#12-installing-the-ucagent-main-package), activate the virtual environment, and then follow the [direct usage](../02_usage/01_direct.md#1-configure-the-model) to configure the model. Execute from the repository root:
+First, complete the [source installation](../01_start/00_installation.md#path-b-source-installation), activate the virtual environment, and then follow the [direct usage](../02_usage/01_direct.md#1-configure-the-model) to configure the model. Execute from the repository root:
 
 ```bash
+python -m pip install -e .
 cd examples/MiniWorkflow
 make test
 make run ARGS="--loop"
 ```
 
-`make test` only checks if custom tools and Checkers can be imported. `make run` will clean and create `output/`, copy Calculator, and then start UCAgent:
+`pip install -e .` installs the `ucagent` command for this example to use from its subdirectory. `make test` only checks if custom tools and Checkers can be imported. `make run` will clean and create `output/`, copy Calculator, and then start UCAgent:
 
 ```bash
 PYTHONPATH=. ucagent ./output/ Calculator \

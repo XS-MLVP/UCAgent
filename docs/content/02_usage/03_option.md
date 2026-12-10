@@ -81,8 +81,8 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 `--web-console` 提供独立 Web 会话；`--web-terminal` 可与本地终端同时使用。例如：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --tui --web-console '127.0.0.1:8000 mysecret'
-ucagent toffee-ut output/toffee_Adder Adder --human --web-terminal '127.0.0.1:8818 mysecret'
+ucagent toffee-ut workspace/Adder Adder --tui --web-console '127.0.0.1:8000 mysecret'
+ucagent toffee-ut workspace/Adder Adder --human --web-terminal '127.0.0.1:8818 mysecret'
 ```
 
 Master 的 Dashboard、Launch、Task 和 Agent 页面见 [Web Master 使用指南](07_web_master.md)。
@@ -171,20 +171,20 @@ ToDo 工具用于记录计划，不替代阶段验收。步骤索引从 1 开始
 直接运行已准备的 DUT：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --backend langchain --tui --loop
+ucagent toffee-ut workspace/Adder Adder --backend langchain --tui --loop
 ```
 
 使用命令行后端，通过 MCP 调用验证工具：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --backend opencode \
+ucagent toffee-ut workspace/Adder Adder --backend opencode \
   --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
 临时覆盖配置：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --config config.yaml \
+ucagent toffee-ut workspace/Adder Adder --config config.yaml \
   --override 'runtime_options.ut_reference_model=True' \
   --override 'common.agent.conversation_summary.max_tokens=16384'
 ```

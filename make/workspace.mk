@@ -1,7 +1,7 @@
 # DUT workspace preparation, verification, and cleanup.
 
 ## DUT verification
-CWD ?= output/workspace_$*
+CWD ?= workspace/$*
 GUIDE_DOC_CACHE ?= guide_doc
 CFG ?= config.yaml
 APPLICATION ?= toffee-ut:ut

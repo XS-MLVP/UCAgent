@@ -6,10 +6,10 @@ MCP is a tool protocol for external Agents. It shares the instance's tools and s
 
 ## 1. Open Multiple Interfaces for One Instance
 
-Prepare `output/toffee_Adder/` as described in [Normal Mode](../01_start/02_normal_mode.md), then launch once:
+Prepare `workspace/Adder/` as described in [Normal Mode](../01_start/02_normal_mode.md), then launch once:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --human --loop
+ucagent toffee-ut workspace/Adder Adder --human --loop
 ```
 
 Enter these commands in that Console. Wait for each service startup to finish and check it with the corresponding status command:
@@ -25,7 +25,7 @@ tui
 Connect an MCP client to `http://127.0.0.1:5000/mcp`, or open `http://127.0.0.1:8765/` in a browser. Enter `q` in TUI to return to the same Console; entering `tui` again reuses the local interaction session. Alternatively, specify the interfaces at startup:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --human --tui --loop \
+ucagent toffee-ut workspace/Adder Adder --human --tui --loop \
   --mcp-server --mcp-server-host 127.0.0.1 --mcp-server-port 5000 \
   --export-cmd-api 127.0.0.1:8765
 ```

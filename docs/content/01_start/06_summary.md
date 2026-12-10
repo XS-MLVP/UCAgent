@@ -5,10 +5,10 @@
 
 ## 工作区结构
 
-以普通模式示例的 `output/toffee_Adder/` 工作区为例：
+以普通模式示例的 `workspace/Adder/` 工作区为例：
 
 ```text
-output/toffee_Adder/
+workspace/Adder/
 ├── Adder/                   # RTL 和独立需求文档
 ├── guide_doc/               # 运行时指导文档
 ├── ut_project/
@@ -19,7 +19,7 @@ output/toffee_Adder/
 └── .ucagent/                # 配置快照、历史和运行状态
 ```
 
-这里的 `output/toffee_Adder/` 是示例显式指定的 single 项目根，不是 UCAgent 自动追加的外层目录。multi 应查看所属项目中各 Super 的 `output/task-*/workspace/`；Web Projects 沿用相同布局。详见[项目工作区](../02_usage/15_workspaces.md)。
+这里的 `workspace/Adder/` 是示例显式指定的 single 项目根，不是 UCAgent 自动追加的外层目录。multi 应查看所属项目中各 Super 的 `output/task-*/workspace/`；Web Projects 沿用相同布局。详见[项目工作区](../02_usage/15_workspaces.md)。
 
 ## 主要产物
 
