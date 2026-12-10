@@ -308,6 +308,10 @@ def coverage_data(workspace, project, dut, checked, *, directory=None, index=Non
     review_path = local_path(workspace, (Path(project) / f"docs/reviews/{dut}-stage-evidence.md").as_posix())
     if review_document is None and not review_path.is_file():
         result["review"].update(_unreviewed(locations, reviewed))
+        missing_metrics = collection_issues(counters, thresholds)
+        if missing_metrics:
+            result["review"].update(issue_kind="coverage_metric_not_collected",
+                                    error=f"Configured native coverage not collected: {', '.join(missing_metrics)}")
         return result
     from .audit import read_spec
     issue_kind, location = "review_invalid", None

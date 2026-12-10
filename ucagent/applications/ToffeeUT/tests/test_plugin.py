@@ -39,8 +39,7 @@ def test_descriptor_manifest_packaging_and_mcp_contracts(tmp_path):
     reader_specs = []
     for requirements in (metadata["dependencies"], plugin.python_requirements, (ROOT / "requirements.txt").read_text().splitlines()):
         packages = {item.name: item.specifier for item in map(Requirement, requirements)}
-        assert "wavekit" not in packages
-        reader_specs.append(packages["pywellen"])
+        reader_specs.append((packages["pywellen"], packages["wavekit"]))
     assert reader_specs[0] == reader_specs[1] == reader_specs[2]
     cfg = Config({"runtime_options": {}, "write_dirs": ["ut_project"], "un_write_dirs": []})
     for cls in (UTProject, BuildToffeeDUT, WaveInfo, CoverageInfo, UTBatchWrite):
