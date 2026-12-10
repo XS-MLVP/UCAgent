@@ -4,35 +4,36 @@
 CWD ?= output/workspace_$*
 GUIDE_DOC_CACHE ?= guide_doc
 CFG ?= config.yaml
-BBV ?= false
+APPLICATION ?= toffee-ut:ut
+PREPARE_OPTIONS ?= {}
+OUTPUT ?=
 MAX_SUBAGENTS ?= 2
 SRC ?= examples
 LOOP ?= --loop
-# Select the picker simulator, for example: make init_Adder SIM=vcs.
-SIM ?= verilator
 # Keep stem-dependent values recursive for each DUT target.
-WORKSPACE_CMD = $(CMD) $(CWD)/ $* --config $(CFG) -s -hm --tui --mcp-server $(if $(BACKEND),--backend $(BACKEND))
+WORKSPACE_ARGS = "$(CWD)/" "$(or $(DUT),$*)" --config "$(CFG)" --application "$(APPLICATION)" $(if $(OUTPUT),--output "$(OUTPUT)") $(if $(BACKEND),--backend "$(BACKEND)")
+WORKSPACE_CMD = $(CMD) $(WORKSPACE_ARGS) -s -hm --tui --mcp-server
 
 # Workspace assets
 refresh_%: ## Remove copied guide_doc and skills; restart UCAgent to refresh
 	$(PYTHON) ucagent/scripts/refresh_workspace_assets.py --workspace "$(CWD)" --guide-doc-cache "$(GUIDE_DOC_CACHE)"
 
-init_%: ## Prepare the DUT workspace and export the simulator interface
-	$(PYTHON) -m ucagent prepare-workspace --application unittest:unittest --source "$(SRC)/$*" --workspace "$(CWD)" --dut "$*" --options '{"simulator":"$(SIM)","blackbox":$(BBV)}'
+init_%: ## Prepare source inputs for the selected workflow (default: ToffeeUT)
+	$(PYTHON) -m ucagent prepare-workspace --application "$(APPLICATION)" --source "$(SRC)/$*" --workspace "$(CWD)" --dut "$(or $(DUT),$*)" --options '$(PREPARE_OPTIONS)'
 
 # Verification
 # List specialized targets first for Make versions that try patterns in order.
-test_multi_%: init_% ## Run the UnitTest-compatible Global/Super/Sub recipe
-	$(WORKSPACE_CMD) --loop --agent-mode multi --application $(or $(MULTI_WORKFLOW),unittest:unittest) --max-subagents $(MAX_SUBAGENTS) --no-embed-tools --log $(ARGS)
+test_multi_%: init_% ## Run Global/Super/Sub with the selected initial workflow
+	$(WORKSPACE_CMD) --loop --agent-mode multi --max-subagents $(MAX_SUBAGENTS) --no-embed-tools --log $(ARGS)
 
-test_with_master_%: init_% ## Run UnitTest connected to MASTER_IP
-	$(WORKSPACE_CMD) --application unittest:unittest $(LOOP) --master $(MASTER_IP) --export-cmd-api $(ARGS)
+test_with_master_%: init_% ## Run verification connected to MASTER_IP
+	$(WORKSPACE_CMD) $(LOOP) --master $(MASTER_IP) --export-cmd-api $(ARGS)
 
-test_%: init_% ## Run the UnitTest recipe in the TUI
-	$(WORKSPACE_CMD) --application unittest:unittest $(LOOP) $(ARGS)
+test_%: init_% ## Run verification in the TUI (default: ToffeeUT)
+	$(WORKSPACE_CMD) $(LOOP) $(ARGS)
 
-continue_%: ## Resume a UnitTest Make workspace; set DUT=<name> and ARGS as needed
-	$(CMD) $(CWD)/ ${DUT} --config config.yaml --application unittest:unittest ${ARGS}
+continue_%: ## Resume the selected workflow without preparing inputs again
+	$(CMD) $(WORKSPACE_ARGS) $(ARGS)
 
 # Workspace cleanup
 reset_%: ## Remove generated tests, agent state, reports, and workspace Markdown

@@ -190,7 +190,7 @@ ucagent toffee-ut output/toffee_Adder Adder --config config.yaml \
 
 ??? note "兼容已有 UnitTest 工程"
 
-    UCAgent 2.0.0 的裸命令默认选择 `unittest:unittest`。继续旧工程时，使用 `ucagent unittest <workspace> <dut>` 并沿用原配置和输出目录（通常为 `unit_test/`，报告另在 `uc_test_report/`）。旧阶段进度不会交给别的工作流续跑。源码仓库的 `make test_Adder` 等 Picker/UnitTest 配方见 [UnitTest 使用说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)。
+    UCAgent 2.0.0 的裸命令默认选择 `unittest:unittest`。继续旧工程时，使用 `ucagent unittest <workspace> <dut>` 并沿用原配置和输出目录（通常为 `unit_test/`，报告另在 `uc_test_report/`）。旧阶段进度不会交给别的工作流续跑。源码仓库显式选择 UnitTest 的配方（如 `make test_Adder APPLICATION=unittest:unittest`）见 [UnitTest 使用说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)。
 
 ## 环境变量说明
 

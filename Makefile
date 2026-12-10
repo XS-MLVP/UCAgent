@@ -5,26 +5,27 @@ PYTHON ?= python3
 NODE ?= node
 UCAGENT_PY := $(wildcard ucagent.py)
 ifdef UCAGENT_PY
-CMD ?= python3 ucagent.py
+CMD ?= $(PYTHON) ucagent.py
 else
 CMD ?= ucagent
 endif
 
 ## Development
-all: clean test
+.DEFAULT_GOAL := help
+all: unittest
 
-.PHONY: help unittest unitytest
+.PHONY: all help unittest unitytest init clean
 help: ## Show grouped targets, common variables, and examples
 	@awk 'BEGIN { FS = ":.*## "; print "Usage: make <target> [VARIABLE=value ...]"; \
 		print "Replace % with the DUT name, e.g. test_Adder." } \
 		/^## / { printf "\n%s\n", substr($$0, 4) } \
 		/^[[:alnum:]_.%-]+:.*## / { printf "  %-24s %s\n", $$1, $$2 } \
-		END { print "\nCommon variables: CWD, SRC, SIM, CFG, BACKEND, ARGS, BBV, MAX_SUBAGENTS, MASTER_IP, PATH_PERSISTENT"; \
-		print "Simulators: verilator (default), gsim, vcs, uvs"; \
+		END { print "\nCommon variables: CWD, SRC, APPLICATION, PREPARE_OPTIONS, OUTPUT, CFG, BACKEND, ARGS, MAX_SUBAGENTS, MASTER_IP, PATH_PERSISTENT"; \
+		print "Default workflow: toffee-ut:ut; preparation copies inputs, workflow builds with Verilator."; \
 		print "Use LOOP= to start a single-task workspace without an automatic loop."; \
 		print "\nExamples:"; \
 		print "  make test_Adder"; \
-		print "  make test_Adder SIM=vcs"; \
+		print "  make test_Adder CFG=custom.yaml"; \
 		print "  make test_multi_Adder MAX_SUBAGENTS=2"; \
 		print "  make test_Adder BACKEND=codex"; \
 		print "  make as_master_persist PATH_PERSISTENT=/tmp/ucagent_master" }' $(MAKEFILE_LIST)

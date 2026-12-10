@@ -29,9 +29,9 @@ Run with different workspaces; do not `rm -rf output` inside the loop while dire
 
 ## 2. Source Repository Example
 
-??? note "Legacy UnitTest batch example"
+??? note "Make batch example"
 
-    [examples/BatchRun/README.md](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/README.md) and the [Makefile](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/Makefile) retain `api_batch` and `mcp_batch` for existing UnitTest projects. Each run creates a separate batch directory and checks the process exit code, stage completion, and `Exit` in `.ucagent/ucagent_info.json`.
+    [examples/BatchRun/README.md](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/README.md) and the [Makefile](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/Makefile) provide `api_batch` and `mcp_batch`, defaulting to `toffee-ut:ut`. Each run creates a separate batch directory and checks the process exit code, stage completion, and `Exit` in `.ucagent/ucagent_info.json`.
 
 ## 3. MCP + Hook
 

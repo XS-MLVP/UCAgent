@@ -97,7 +97,7 @@ def test_documented_make_targets_keep_mcp_and_startup_options(target, variables,
     assert args.dut == "Adder" and args.tui and args.human and args.stream_output
     assert args.mcp_server and not args.mcp_server_no_file_tools
     assert bool(args.loop) is loop and args.backend == backend
-    assert args.applications == ["unittest:unittest"]
+    assert args.applications == ["toffee-ut:ut"]
     if backend is None:
         settings = load_yaml_with_env_vars(str(ROOT / "ucagent/setting.yaml"))
         assert settings["common"]["agent"]["backend"]["key_name"] == "opencode"

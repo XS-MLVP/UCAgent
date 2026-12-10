@@ -3,6 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import json
 import shutil
+import shlex
 import subprocess
 import sys
 import threading
@@ -15,6 +16,7 @@ from ucagent.core.plugins import load_plugin, PluginWorkflow, PluginError
 from ucagent.core.workspace.preparation import WorkspacePreparation, PreparationOptions
 from ucagent.runtime.workspace_preparation import PreparationJob
 from ucagent.launcher.prepare_workspace import prepare_workflow_workspace
+from ucagent.interfaces.cli.arguments import get_args
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -278,6 +280,10 @@ else:
         assert {path.name for path in batch.iterdir()} == {"Adder", "Mux"}
         args = json.loads((batch / "Adder/launch.json").read_text())
         assert args[args.index("--backend") + 1] == backend
+        prepared = json.loads((batch / "Adder/prepared.json").read_text())
+        assert prepared[prepared.index("--application") + 1] == "toffee-ut:ut"
+        assert args[args.index("--application") + 1] == "toffee-ut:ut"
+        assert json.loads(prepared[prepared.index("--options") + 1]) == {}
         assert "--exit-on-completion" in args and "--tui" not in args
         assert ("--loop" in args) == (target == "api_batch")
         if target == "mcp_batch":
@@ -401,3 +407,90 @@ def test_preparation_uses_configured_application_search_paths(tmp_path, monkeypa
     monkeypatch.setattr("ucagent.launcher.prepare_workspace.resolve_application_selection", resolve)
     target = prepare_workflow_workspace(application="formal:formal", source=source, workspace=tmp_path / "prepared", dut="Adder")
     assert (target / "Adder/Adder.v").read_text() == (source / "Adder.v").read_text()
+
+
+def make_preview(*arguments):
+    """Expand real recipes without executing preparation, cleanup, or model commands."""
+    result = subprocess.run(["make", "--no-print-directory", "-n", *arguments], cwd=ROOT,
+                            text=True, capture_output=True, timeout=20)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+@pytest.mark.parametrize("target", ["test_Adder", "test_multi_Adder", "test_with_master_Adder"])
+@pytest.mark.parametrize("application,options", [("toffee-ut:ut", {}),
+    ("unittest:unittest", {"simulator": "vcs", "blackbox": True})])
+def test_prepare_and_launch_select_same_application(target, application, options):
+    """Application overrides affect preparation and execution together, including multi mode."""
+    preview = make_preview(target, "CMD=ucagent", f"APPLICATION={application}",
+                           f"PREPARE_OPTIONS={json.dumps(options)}", "CWD=/tmp/a workspace")
+    lines = [shlex.split(line) for line in preview.splitlines()]
+    prepare = next(line for line in lines if "prepare-workspace" in line)
+    launch = next(line for line in lines if line[0] == "ucagent")
+    assert prepare[prepare.index("--application") + 1] == application
+    assert json.loads(prepare[prepare.index("--options") + 1]) == options
+    args = get_args(launch[1:])
+    assert args.applications == [application] and args.dut == "Adder"
+    assert args.workspace == "/tmp/a workspace/"
+
+
+def test_continue_preserves_launch_settings_without_preparation():
+    """Resume forwards custom configuration, output and backend without copying source inputs."""
+    preview = make_preview("continue_Adder", "PYTHON=/tmp/selected-python", "CFG=/tmp/custom config.yaml",
+                           "BACKEND=blank", "OUTPUT=verification", "LOOP=")
+    assert "prepare-workspace" not in preview
+    command = shlex.split(preview.strip())
+    assert command[:2] == ["/tmp/selected-python", "ucagent.py"]
+    args = get_args(command[2:])
+    assert args.dut == "Adder" and args.config == "/tmp/custom config.yaml"
+    assert args.output == "verification" and args.backend == "blank"
+    assert args.applications == ["toffee-ut:ut"] and not args.loop
+
+
+def test_python_selection_applies_to_preparation_and_execution():
+    """The configured interpreter is used on both sides of workspace preparation."""
+    preview = make_preview("test_Adder", "PYTHON=/tmp/selected-python")
+    commands = [shlex.split(line) for line in preview.splitlines() if "ucagent" in line]
+    assert len(commands) == 2 and all(line[0] == "/tmp/selected-python" for line in commands)
+
+
+def test_global_without_initial_task_and_formal_remain_distinct():
+    """Changing ordinary Make defaults does not submit a task on bare Global or replace Formal."""
+    preview = make_preview("multi")
+    command = next(shlex.split(line) for line in preview.splitlines() if "--agent-mode" in line)
+    args = get_args(command[2:])
+    assert args.applications is None and args.dut is None
+    formal = make_preview("formal_Adder", "CMD=ucagent")
+    assert formal.count("--application formal:formal") == 2
+
+
+def test_make_init_stages_toffee_inputs_without_picker(tmp_path):
+    """The actual Make preparation command succeeds for raw RTL without compiling it."""
+    source = tmp_path / "source/Adder"
+    source.mkdir(parents=True)
+    (source / "Adder.v").write_text("module Adder; endmodule\n")
+    (source / "README.md").write_text("Independent specification\n")
+    workspace = tmp_path / "workspace"
+    result = subprocess.run(["make", "init_Adder", f"PYTHON={sys.executable}",
+                             f"SRC={source.parent}", f"CWD={workspace}"], cwd=ROOT,
+                            text=True, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (workspace / "Adder/Adder.v").read_text() == (source / "Adder.v").read_text()
+    assert (workspace / "Adder/README.md").is_file()
+    assert not (workspace / "ut_project/dut").exists()
+
+
+def test_incremental_and_multirun_use_current_entrypoints():
+    """Maintained examples select their intended workflow and expose required MCP file tools."""
+    for target in ('init', 'init_test'):
+        result = subprocess.run(['make', '-n', '-C', 'examples/IncrementTest', target, 'CMD=ucagent'],
+                                cwd=ROOT, text=True, capture_output=True, timeout=20)
+        assert result.returncode == 0, result.stderr
+        command = next(shlex.split(line) for line in result.stdout.splitlines() if line.startswith('ucagent '))
+        args = get_args(command[1:])
+        assert args.applications == ['unittest:incremental'] and args.config is None
+        assert args.mcp_server and not args.mcp_server_no_file_tools
+    multirun = (ROOT / 'examples/MultiRun/Makefile').read_text()
+    import re
+    guide = re.search(r"while \[ ! -f '(guide_doc/[^']+)'", multirun)[1]
+    assert (ROOT / 'ucagent/applications/ToffeeUT/src/toffee_ut' / guide).is_file()
