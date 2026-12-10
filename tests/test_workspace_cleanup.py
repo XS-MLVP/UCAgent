@@ -210,17 +210,41 @@ def test_make_clean_failure_preserves_caches_and_dut_target_is_bounded(repositor
         assert result.returncode and cache.exists() and root.exists()
     finally:
         lease.close()
-    dut = project(repository / 'output/workspace_Adder', 'single')
+    dut = project(repository / 'workspace/Adder', 'single')
     result = subprocess.run(['make', 'clean_Adder', f'PYTHON={sys.executable}'], cwd=repository,
                             env=env, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
     assert not dut.exists() and root.exists() and cache.exists()
 
 
+@pytest.mark.parametrize('custom', [None, 'custom/Adder'])
+def test_make_clean_preserves_nested_projects_and_honors_dut_override(repository, custom):
+    """Global cleanup refuses nested projects; DUT cleanup removes only the selected project."""
+    root = project(repository / 'workspace')
+    dut = project(root / 'Adder', 'single')
+    selected = project(repository / custom, 'single') if custom else dut
+    sibling = project(root / 'formal_Adder', 'single')
+    cache = repository / '.pytest_cache'
+    cache.mkdir()
+    env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONSAFEPATH='1', PYTHONDONTWRITEBYTECODE='1')
+    result = subprocess.run(['make', 'clean', f'PYTHON={sys.executable}'], cwd=repository,
+                            env=env, capture_output=True, text=True, timeout=30)
+    assert result.returncode != 0 and 'Nested project' in result.stdout
+    assert root.exists() and dut.exists() and sibling.exists() and cache.exists()
+    command = ['make', 'clean_Adder', f'PYTHON={sys.executable}']
+    if custom:
+        command.append(f'CWD={custom}')
+    result = subprocess.run(command, cwd=repository, env=env, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not selected.exists() and root.exists() and sibling.exists() and cache.exists()
+    if custom:
+        assert dut.exists()
+
+
 @pytest.mark.parametrize('target', ['reset_Adder', 'clean_test_Adder'])
 def test_partial_cleanup_is_rejected_without_mutation(repository, target):
     """Old partial cleanup cannot silently leave completed state with missing evidence."""
-    dut = project(repository / 'output/workspace_Adder', 'single')
+    dut = project(repository / 'workspace/Adder', 'single')
     result = subprocess.run(['make', target], cwd=repository, capture_output=True, text=True, timeout=20)
     assert result.returncode != 0 and 'unsupported' in result.stdout
     assert (dut / 'ut_project/results/test.fst').is_file()
@@ -263,8 +287,8 @@ def test_make_cache_only_preserves_active_projects(repository):
 
 def test_formal_cleanup_requires_one_explicit_workspace(repository):
     """Formal cleanup selects a single stopped project rather than deleting all outputs."""
-    selected = project(repository / "examples/Formal/output/workspace 'Adder'", 'single')
-    sibling = project(repository / 'examples/Formal/output/workspace_Other', 'single')
+    selected = project(repository / "workspace/formal 'Adder'", 'single')
+    sibling = project(repository / 'workspace/formal_Other', 'single')
     env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONSAFEPATH='1', PYTHONDONTWRITEBYTECODE='1')
     command = ['make', 'clean_formal', f'PYTHON={sys.executable}']
     result = subprocess.run(command, cwd=repository, env=env, capture_output=True, text=True, timeout=20)

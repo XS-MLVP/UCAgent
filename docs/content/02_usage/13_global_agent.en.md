@@ -18,7 +18,7 @@ This creates the project under `./workspace`. Keep `Adder/` in the launch direct
 
 Enter one request in the Global conversation:
 
-> Start a separate ToffeeUT verification task: build `Adder/Adder.v` with Picker/Verilator (top module `Adder`), use `Adder/README.md` to verify carry and boundary inputs, run simulation, and produce a report.
+> Perform ToffeeUT verification on Adder.
 
 Global prepares a task workspace and starts a Super. Select the task in the sidebar to follow progress. ToffeeUT writes reports and run evidence under `ut_project/` in that workspace; see [Result Analysis](../01_start/06_summary.md). See the [ToffeeUT user guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md) for other workflows and existing-project recipes. For direct CLI submission or Make in a source checkout, see [Multi-Agent Startup](11_multi_agent.md).
 

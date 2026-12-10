@@ -19,7 +19,7 @@ ucagent --agent-mode multi --backend opencode --tui --log
 
 在 Global 对话框输入一句话：
 
-> 用 ToffeeUT 新建一个独立验证任务：用 Picker/Verilator 编译 `Adder/Adder.v`（顶层 `Adder`），按 `Adder/README.md` 验证进位和边界输入，运行仿真并生成报告。
+> 对 Adder 进行 ToffeeUT 验证。
 
 Global 会准备任务工作区并启动 Super。可以在侧栏选择任务查看进度；ToffeeUT 的报告和运行证据位于任务工作区的 `ut_project/`，参见[结果分析](../01_start/06_summary.md)。其他 ToffeeUT 工作流和已有工程操作见[用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。命令行直接提交任务或使用源码仓库的 Make 入口，见[多 Agent 启动](11_multi_agent.md)。
 

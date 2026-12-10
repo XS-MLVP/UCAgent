@@ -32,7 +32,57 @@ workspace/                  # single 项目根
 
 工作流是一组有顺序的阶段。每个阶段规定任务、参考文件、预期输出和 Checker。Agent 使用工具完成任务，再调用 `Check` 查看验收结果；调用 `Complete` 通过最终检查和适用门禁后，才能推进到下一阶段。
 
-新验证使用 `ucagent toffee-ut` 选择 `toffee-ut:ut`。自定义配置可通过 `--config <file>` 覆盖，具体配置方法见[工作流配置](../03_develop/03_workflow.md)。
+## 选择工作流
+
+应用是安装和发现的单位，一个应用可以提供多个工作流。工作流标识为 `应用ID:工作流名`，例如 `toffee-ut:ut`。先查看当前环境的应用与帮助：
+
+```bash
+ucagent --list-apps
+ucagent toffee-ut --help
+ucagent unittest --help
+```
+
+当前源码的默认新单任务工作流是 `toffee-ut:ut`，用户配置可以覆盖。为明确本次任务，首次运行建议显式使用 `ucagent toffee-ut ...`；pip 发布版以其实际帮助和可用工作流为准。应用前缀选择该应用的默认工作流；下面两种写法等价，假设已按[普通模式](02_normal_mode.md)准备 `workspace/Adder`：
+
+```bash
+ucagent toffee-ut workspace/Adder Adder --agent-mode single \
+  --backend opencode --mcp-server --mcp-server-port -1 --tui --loop
+```
+
+```bash
+ucagent workspace/Adder Adder --application toffee-ut:ut --agent-mode single \
+  --backend opencode --mcp-server --mcp-server-port -1 --tui --loop
+```
+
+显式选择工作流会替换默认工作流；不会先跑默认 UT 再跑所选工作流。`--config <file>` 是项目配置覆盖，可用于调整工作流参数；通常无需复制并修改整份框架配置。
+
+### 首次验证与已有工程
+
+框架 wheel 内置 ToffeeUT 和 UnitTest。两者的输入和产物契约不同，不能把更换工作流当作原任务的无缝续跑。
+
+| 标识 | 适用任务与输入 |
+| --- | --- |
+| `toffee-ut:ut` | 首次验证优先选它：提供 RTL、设计要求与验证目标；流程覆盖规划、规格与检查点、测试环境和用例、原生构建与仿真、覆盖率复盘和交付 |
+| `unittest:unittest` | 使用 UnitTest 的完整 UT 流程，按该应用的要求准备 DUT 包和规格，生成其对应的测试、覆盖率与 Bug 分析产物 |
+| `unittest:incremental` | 已有 UnitTest 测试工作区中的增量验证；需要已有测试与相关产物，不是空白 RTL 的首次入口 |
+| `unittest:vibe` | 轻量编码或调查任务；不等同于完成一套完整 UT 验收 |
+
+ToffeeUT 在主验证之外提供以下入口；第一次使用不必先执行它们：
+
+| 标识 | 前提与边界 |
+| --- | --- |
+| `toffee-ut:adopt` | 盘点已有工程中与任务有关的资产，提出范围和复验计划并等待人工确认；不构建或执行测试 |
+| `toffee-ut:review` | 已有签名运行与登记的失败 CASE；复跑原用例并记录复核，不修改 RTL |
+| `toffee-ut:fix` | 已有验收通过的复现记录，且操作者明确授权试修；在隔离副本中试修与复验，不替代全量回归 |
+| `toffee-ut:bug_review` | 从报告准备独立调试工作区；依赖独立插件环境的 `toffee-ut prepare-review`，框架主包的新手路径不提供此辅助命令 |
+
+这些入口的准备与阶段历史处理须按 [ToffeeUT 用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)执行。UnitTest 的输入准备见 [UnitTest 使用说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)。新建不同工作流任务时优先使用独立工作区；继续已有任务则保留原工作流、DUT 和输出目录。
+
+### 扩展应用与 Global 选择
+
+Formal（形式化验证）、RTL2Spec（RTL 设计文档）、DesignWithPPA（设计与 PPA 迭代）和 ACT4（RISC-V 测试套件）在源码仓库中提供，不随框架 wheel 分发。安装或配置其发现路径后，还需满足各应用的工具要求。`--list-apps` 能发现应用，不代表已完成 EDA 工具和模型环境准备；扩展安装方式见[应用与插件](../03_develop/09_plugins.md)。
+
+Global 是自然语言任务入口，启动 Global 不会立即执行默认 UT。提交请求时可明确说“用 ToffeeUT 验证……”；新单元验证优先选择可用的 `toffee-ut:ut`，续跑沿用原任务工作流。可用目录与任务选择规则见 [Global Agent](../02_usage/13_global_agent.md)。
 
 ## 配置与启动入口
 

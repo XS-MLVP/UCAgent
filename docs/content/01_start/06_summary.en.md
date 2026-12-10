@@ -5,10 +5,10 @@ After verification is complete, review the stage status, test reports, and gener
 
 ## Workspace Structure
 
-The normal-mode example uses `output/toffee_Adder/` as its workspace:
+The normal-mode example uses `workspace/Adder/` as its workspace:
 
 ```text
-output/toffee_Adder/
+workspace/Adder/
 ├── Adder/                   # RTL and independent requirements
 ├── guide_doc/               # Runtime guidance
 ├── ut_project/
@@ -19,7 +19,7 @@ output/toffee_Adder/
 └── .ucagent/                # Configuration snapshots, history, and runtime state
 ```
 
-Here `output/toffee_Adder/` is an explicitly selected single project, not an extra wrapper added by UCAgent. In multi, inspect each Super’s `output/task-*/workspace/` inside its project. Web Projects uses the same layout; see [Project Workspaces](../02_usage/15_workspaces.md).
+Here `workspace/Adder/` is an explicitly selected single project, not an extra wrapper added by UCAgent. In multi, inspect each Super’s `output/task-*/workspace/` inside its project. Web Projects uses the same layout; see [Project Workspaces](../02_usage/15_workspaces.md).
 
 ## Key Artifacts
 

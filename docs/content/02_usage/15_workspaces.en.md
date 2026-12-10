@@ -34,6 +34,8 @@ make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B
 
 Multi now defaults to project-local `output/`. An explicit `multi.global.policy.root` selects another output subdirectory, not another Master or independent project. `--output` continues to select the workflow artifact directory.
 
+Make defaults share the repository's `workspace/` directory: `make multi` uses `workspace/`, `make test_Adder` uses `workspace/Adder/`, and `make formal_Adder` uses `workspace/formal_Adder/`. The latter two are independent projects, not Global-created tasks; override their paths with `CWD` and `FORMAL_CWD` respectively. Changing `MULTI_WORKSPACE` affects only the Global entry point.
+
 ## Configuration, Inputs and Logs
 
 Project configuration loads from `<workspace>/.ucagent/setting.yaml`, with the existing explicit `--config` and CLI override precedence. The default project path is resolved before configuration discovery. Workflow `{WORKSPACE}` remains the actual execution directory and `{OUT}` remains the workflow's artifact directory.
@@ -88,7 +90,9 @@ ucagent clean-project --workspace workspace_B
 
 Stop the project and its child tasks first; closing a Web page does not stop execution. Cleanup excludes concurrent startup, and active controllers, Masters or child tasks block deletion. A missing path succeeds without creating it. A nonempty directory must contain a real `.ucagent/` directory, and any project identity must match its location. Empty directories, prepared but unstarted workspaces and stopped Master management directories can also be cleaned. Filesystem roots, user home, repository roots, symlink workspaces and mismatched project identities are rejected. Independent projects nested inside a directory must each be cleaned explicitly first.
 
-`make clean_Adder` deletes the entire DUT workspace selected by `CWD` (default `output/workspace_Adder`) without cleaning development caches. Run `make init_Adder` to prepare fresh inputs from source, using the same `CWD` for both commands. `reset_Adder` and `clean_test_Adder` reject partial deletion with an error, preventing completed task state from surviving the removal of its evidence. For Formal, explicitly select one workspace with `make clean_formal FORMAL_CWD=examples/Formal/output/workspace_Adder`.
+`make clean_Adder` deletes the entire DUT workspace selected by `CWD` (default `workspace/Adder`) without cleaning development caches. Run `make init_Adder` to prepare fresh inputs from source, using the same `CWD` for both commands. `reset_Adder` and `clean_test_Adder` reject partial deletion with an error, preventing completed task state from surviving the removal of its evidence. For Formal, explicitly select one workspace with `make clean_formal FORMAL_CWD=workspace/formal_Adder`.
+
+If `workspace/` contains independent single/Formal projects that have been started, `make clean` refuses recursive deletion. Stop and clean those projects individually with `make clean_Adder` or `make clean_formal FORMAL_CWD=workspace/formal_Adder`. If only single tasks have run and Global has never started, the outer `workspace/` may not be a managed project; clean each DUT separately in that case as well.
 
 ## Existing Directories
 

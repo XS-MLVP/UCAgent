@@ -55,7 +55,7 @@ docker exec -it ucagent-server bash
 
 MCP Server 地址：`http://localhost:5000/mcp`，超时建议设置 300 秒以上。
 
-之后进入 `/workspace/UCAgent/examples/Formal/output/workspace_Adder` 目录，启动 Code Agent，输入如下提示词：
+之后进入 `/workspace/UCAgent/workspace/formal_Adder` 目录，启动 Code Agent，输入如下提示词：
 > 请通过工具 `RoleInfo` 获取你的角色信息和基本指导，然后完成任务。请使用工具 `ReadTextFile` 读取文件。你需要在当前工作目录进行文件操作，不要超出该目录。
 
 ### WebUI 界面
@@ -170,7 +170,7 @@ make -C ../.. formal_Adder ARGS="--mcp-server --export-cmd-api"
 # 输入初始提示词
 
 # 查看验证结果
-cat output/workspace_Adder/formal_test/tests/avis.log
+cat ../../workspace/formal_Adder/formal_test/tests/avis.log
 ```
 
 **预期产物**：
@@ -190,7 +190,7 @@ cp /path/to/MyDesignREADME.md MyDesign/README.md    # 准备规格说明文档
 make -C ../.. formal_MyDesign ARGS="--mcp-server --export-cmd-api"
 
 # 3. 查看生成的验证环境
-ls -la output/workspace_MyDesign/formal_test/tests/
+ls -la ../../workspace/formal_MyDesign/formal_test/tests/
 ```
 
 ## ⚙️ 配置说明

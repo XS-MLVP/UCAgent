@@ -83,8 +83,8 @@ New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagen
 `--web-console` provides a standalone Web session; `--web-terminal` can be used simultaneously with the local terminal. For example:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --tui --web-console '127.0.0.1:8000 mysecret'
-ucagent toffee-ut output/toffee_Adder Adder --human --web-terminal '127.0.0.1:8818 mysecret'
+ucagent toffee-ut workspace/Adder Adder --tui --web-console '127.0.0.1:8000 mysecret'
+ucagent toffee-ut workspace/Adder Adder --human --web-terminal '127.0.0.1:8818 mysecret'
 ```
 
 See [Web Master User Guide](07_web_master.md) for the Master's Dashboard, Launch, Task, and Agent pages.
@@ -173,20 +173,20 @@ The ToDo tool is used to record plans and does not replace stage verification. S
 Run a prepared DUT directly:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --backend langchain --tui --loop
+ucagent toffee-ut workspace/Adder Adder --backend langchain --tui --loop
 ```
 
 Use the command-line backend to invoke verification tools via MCP:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --backend opencode \
+ucagent toffee-ut workspace/Adder Adder --backend opencode \
   --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
 Temporarily override configuration:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --config config.yaml \
+ucagent toffee-ut workspace/Adder Adder --config config.yaml \
   --override 'runtime_options.ut_reference_model=True' \
   --override 'common.agent.conversation_summary.max_tokens=16384'
 ```

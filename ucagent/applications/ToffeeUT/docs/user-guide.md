@@ -42,13 +42,13 @@ ucagent --agent-mode multi --backend opencode --tui --log
 
 ```bash
 ucagent prepare-workspace --application toffee-ut:ut \
-  --source Adder --workspace output/toffee_Adder --dut Adder
+  --source Adder --workspace workspace/Adder --dut Adder
 ```
 
 然后在项目目录启动 ToffeeUT：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
@@ -67,7 +67,7 @@ make test_with_master_Adder MASTER_IP=127.0.0.1
 make continue_Adder CFG=custom.yaml BACKEND=opencode
 ```
 
-`init_<DUT>`、`test_<DUT>`、`test_multi_<DUT>` 和 `test_with_master_<DUT>` 统一使用 `APPLICATION`，默认 `toffee-ut:ut`。准备阶段从 `SRC/<DUT>`（默认 `examples/<DUT>`）复制输入到 `CWD`（默认 `output/workspace_<DUT>`），不提前编译；工作流通过 `BuildToffeeDUT` 构建。ToffeeUT 的准备参数 `PREPARE_OPTIONS` 默认是空 JSON 对象，不接受 `simulator` 或 `blackbox`。原生构建当前使用 Verilator；需要指定 RTL、顶层、包含路径等时，在 `CFG` 中登记 `runtime_options.ut_native_build_recipe`。
+`init_<DUT>`、`test_<DUT>`、`test_multi_<DUT>` 和 `test_with_master_<DUT>` 统一使用 `APPLICATION`，默认 `toffee-ut:ut`。准备阶段从 `SRC/<DUT>`（默认 `examples/<DUT>`）复制输入到 `CWD`（默认 `workspace/<DUT>`），不提前编译；工作流通过 `BuildToffeeDUT` 构建。ToffeeUT 的准备参数 `PREPARE_OPTIONS` 默认是空 JSON 对象，不接受 `simulator` 或 `blackbox`。原生构建当前使用 Verilator；需要指定 RTL、顶层、包含路径等时，在 `CFG` 中登记 `runtime_options.ut_native_build_recipe`。
 
 `continue_<DUT>` 直接打开原工作区，不再复制输入。启动和续跑应使用相同的 `CWD`、`CFG`、`APPLICATION` 和输出目录；`OUTPUT=verification` 会传入 `--output verification`，未指定时使用工作流或配置文件中的输出目录（ToffeeUT 默认 `ut_project`）。旧 UnitTest 任务需显式使用 `APPLICATION=unittest:unittest`，不能把原阶段进度交给 ToffeeUT。UnitTest 准备参数见 [UnitTest 使用说明](../../UnitTest/README.md)。
 

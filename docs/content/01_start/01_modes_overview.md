@@ -21,7 +21,7 @@
 普通模式下，一个 UCAgent 进程驱动一个验证任务。按[普通模式](02_normal_mode.md)准备 RTL、规格和工作区后，显式选择 ToffeeUT：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui
 ```
 

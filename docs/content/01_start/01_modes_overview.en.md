@@ -21,7 +21,7 @@ Distinguish execution organization, task management, interfaces, and backends; t
 In normal mode, one UCAgent process drives a verification task. After preparing RTL, specifications, and the workspace as shown in [Normal Mode](02_normal_mode.md), select ToffeeUT explicitly:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui
 ```
 

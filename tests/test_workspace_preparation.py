@@ -85,12 +85,12 @@ def test_dut_discovery_requires_unambiguous_sources(tmp_path):
 def test_prepared_dut_catalog_and_extra_root(tmp_path):
     """List a prepared workspace once and allow explicitly configured external sources."""
     project = tmp_path / "project"
-    raw_dut(project / "output/workspace_Adder/Adder_RTL")
+    raw_dut(project / "workspace/Adder/Adder_RTL")
     external = raw_dut(tmp_path / "external", "ALU")
     catalog = DUTCatalog(project, [str(external)])
     rows = catalog.list()["duts"]
     assert {r["dut_name"] for r in rows} == {"Adder", "ALU"}
-    assert catalog.resolve("Adder", None)[1] == project / "output/workspace_Adder"
+    assert catalog.resolve("Adder", None)[1] == project / "workspace/Adder"
     assert catalog.resolve("ALU", None)[1] == external
 
 
@@ -434,6 +434,25 @@ def test_prepare_and_launch_select_same_application(target, application, options
     assert args.workspace == "/tmp/a workspace/"
 
 
+@pytest.mark.parametrize("target,variable,default", [
+    ("test_Adder", "CWD", "workspace/Adder"),
+    ("test_multi_Adder", "CWD", "workspace/Adder"),
+    ("test_with_master_Adder", "CWD", "workspace/Adder"),
+    ("formal_Adder", "FORMAL_CWD", "workspace/formal_Adder"),
+    ("formal_mcp_Adder", "FORMAL_CWD", "workspace/formal_Adder"),
+])
+@pytest.mark.parametrize("custom", [None, "/tmp/custom-workspace"])
+def test_make_preparation_and_launch_share_workspace(target, variable, default, custom):
+    """Preparation and launch share the default workspace or the caller's explicit path."""
+    overrides = [f"{variable}={custom}"] if custom else []
+    lines = [shlex.split(line) for line in make_preview(target, "CMD=ucagent", *overrides).splitlines()]
+    prepare = next(line for line in lines if "prepare-workspace" in line)
+    launch = next(line for line in lines if line[0] == "ucagent")
+    expected = Path(custom or default)
+    assert Path(prepare[prepare.index("--workspace") + 1]) == expected
+    assert Path(get_args(launch[1:]).workspace) == expected
+
+
 def test_continue_preserves_launch_settings_without_preparation():
     """Resume forwards custom configuration, output and backend without copying source inputs."""
     preview = make_preview("continue_Adder", "PYTHON=/tmp/selected-python", "CFG=/tmp/custom config.yaml",
@@ -443,6 +462,7 @@ def test_continue_preserves_launch_settings_without_preparation():
     assert command[:2] == ["/tmp/selected-python", "ucagent.py"]
     args = get_args(command[2:])
     assert args.dut == "Adder" and args.config == "/tmp/custom config.yaml"
+    assert Path(args.workspace) == Path("workspace/Adder")
     assert args.output == "verification" and args.backend == "blank"
     assert args.applications == ["toffee-ut:ut"] and not args.loop
 
@@ -460,6 +480,7 @@ def test_global_without_initial_task_and_formal_remain_distinct():
     command = next(shlex.split(line) for line in preview.splitlines() if "--agent-mode" in line)
     args = get_args(command[2:])
     assert args.applications is None and args.dut is None
+    assert Path(args.workspace) == ROOT / "workspace"
     formal = make_preview("formal_Adder", "CMD=ucagent")
     assert formal.count("--application formal:formal") == 2
 

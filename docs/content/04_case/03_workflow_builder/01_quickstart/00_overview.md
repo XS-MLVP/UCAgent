@@ -69,7 +69,7 @@ make configure-show
 
 ## 推荐安装顺序
 
-Workflow Builder 需要 UCAgent 源码和可用的 Python 环境。先完成[源码安装](../../../01_start/00_installation.md#12-安装-ucagent-主体)，再配置本目录。使用其他虚拟环境时，把 `UCAGENT_VENV` 改为该环境的实际路径，并在交互配置中确认 `PYTHON`。基础系统工具可以按发行版安装，例如 Ubuntu/Debian 使用：
+Workflow Builder 需要 UCAgent 源码和可用的 Python 环境。先完成[源码安装](../../../01_start/00_installation.md#路径-b源码安装)，再配置本目录。使用其他虚拟环境时，把 `UCAGENT_VENV` 改为该环境的实际路径，并在交互配置中确认 `PYTHON`。基础系统工具可以按发行版安装，例如 Ubuntu/Debian 使用：
 
 ```bash
 sudo apt-get update
