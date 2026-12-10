@@ -21,8 +21,75 @@
 | FSDB | `wavekit` 与 Verdi `libNPI.so` | Xpra 中的 Verdi |
 | USDB | `UVD_HOME`、`UVS_HOME` 下的 `dap` / `usdbaccess` | Xpra 中的 UVD |
 
-GSim 当前不输出原生波形。各后端配置见 [ToffeeUT 仿真器指南](../02_usage/10_vcs.md)。启动 Verdi/UVD 的 CMD 服务须能够访问原录制文件和查看器；配置 [Xpra](../02_usage/09_web_xpra.md) 后再在浏览器打开。
+编译和录制设置见 [ToffeeUT 仿真器指南](../02_usage/15_simulators.md)。启动 Verdi/UVD 的 CMD 服务须能够访问原录制文件和查看器；配置 [Xpra](../02_usage/09_web_xpra.md) 后再在浏览器打开。FSDB 的 NPI、许可证和设计库配置见 [VCS 指南](../02_usage/10_vcs.md)，USDB 的工具和设计库配置见 [UVS](../02_usage/15_simulators.md#uvs)。
 
-查看器映射位于 `cmd_api.waveform_viewers`。`kind: web` 指向同源查看器（例如 `/surfer/`）；`kind: xpra` 配置启动脚本、参数、环境与闲置超时。脚本参数中的 `{wave_meta}` 由 CMD 替换为校验后的元数据路径。改动配置后重启 CMD 服务。若录制仍存在但元数据已失效，可保留旧证据，重新从工作区原录制文件创建普通查看入口。
+## 查看入口和元数据
+
+浏览器通过 `GET /api/waveform/viewers` 获取可打开的扩展名。选择录制后，它向 `POST /api/waveform/metadata` 提交 `{"waveform_file":"waves/a.fst"}`。服务端只在必要时生成同目录的 `a.fst.json`，保留已有有效配置，并返回 `/wave/?meta=<工作区相对 JSON 路径>` 查看链接。每条链接固定指向实际录制，不会改用另一轮运行或另一格式。
+
+元数据使用 `schema_version: 1`，包含同目录录制名 `waveform_file`、`signals`、`source_files` 和 `dut_python_path`。未关联源码时用空列表，未确定 DUT Python 入口时用 `null`。关联文件路径相对于 JSON 目录，解析符号链接后仍须位于工作区内。可选 `test_file`、`test_case` 保存文件和精确节点。时间窗的 `start`、`end`、`cursor` 用非负十进制字符串保存原生时间戳，避免 JavaScript 整数精度损失。元数据最多 1 MiB，信号去重后最多 64 个。
+
+工具生成的 `integrity_hmac` 绑定元数据内容和工作区相对路径；密钥保存在服务用户的 `~/.ucagent/waveform_keys/`。修改配置或跨工作区复制签名 JSON 会使验签失败。CMD 在分发、向 Surfer 返回配置或创建 Xpra 会话前验签。若录制仍存在而查看配置已失效，可保留原工件和验证证据，重新从工作区录制创建普通查看入口。查看元数据不替代 `WaveInfo` 对运行、用例和录制工件的校验。
+
+## 配置查看器
+
+查看器按扩展名配置在 `cmd_api.waveform_viewers`。例如：
+
+```yaml
+cmd_api:
+  waveform_viewers:
+    fst:
+      kind: web
+      url: /surfer/
+    fsdb:
+      kind: xpra
+      script: verdi/launch_verdi.py
+      args: ["--meta", "{wave_meta}", "--verdi", "verdi"]
+      env: {}
+      idle_timeout: -1
+```
+
+`kind: web` 指向同源、以 `/` 开头和结尾且不含查询参数的查看器路径。Surfer 通过 `GET /api/waveform/metadata?meta=...` 读取校验后的配置，加载文件并恢复信号、窗口和游标。
+
+`kind: xpra` 的 GET 入口只展示启动页。由页面向 `POST /api/xpra/sessions` 发送 `{"wave_meta":"waves/a.fsdb.json"}` 后，CMD 才会校验元数据并按服务配置启动应用。相同查看配置可复用存活会话。相对 `script` 从当前 UCAgent 包的 `ucagent/scripts/` 下解析；Python 脚本由运行 CMD 的 Python 执行。参数列表中的 `{wave_meta}` 替换成校验后的 JSON 绝对路径。用 `env` 配置环境，`idle_timeout` 取 `-1` 或正整数秒。修改配置后重启 CMD。
+
+## Surfer 总线和重建
+
+多 bit 数字信号默认折叠为总线。点击展开按钮可查看各位；位标签沿用原始声明索引，并保留 X/Z。内置 Surfer 使用上游提交 `3ab79e7220f937cb3fadf1117f15d344e5f7e990`，源码补丁和许可位于 `ucagent/scripts/surfer/`。在该提交初始化子模块（`instruction-decoder` 为 `02bdcbfd5663a72e4a0b1b9d54519412d417fab1`，`f128` 为 `e60de395f0d6454c1dc546b87f06a6358425b6b6`）并保留 `Cargo.lock`。使用 Rust 1.90+、`wasm32-unknown-unknown` 目标、`patch` 和 `wasm-bindgen-cli 0.2.113` 重建：
+
+```bash
+python ucagent/scripts/surfer/rebuild.py --source /absolute/path/to/surfer
+```
+
+脚本校验依赖和工具版本，并更新 JS/WASM 与完整性摘要。可用 `--wasm-bindgen` 指定工具路径，或用 `--output` 指向已有预览资源目录。安装 Playwright Chromium/WebKit 后，可回归 VCD/FST、窗口、游标和逐位展开：
+
+```bash
+UCAGENT_RUN_SURFER_BROWSER_TESTS=1 python -m pytest -q tests/test_surfer_metadata_browser.py
+```
+
+可用 `UCAGENT_SURFER_CHROMIUM_EXECUTABLE` 指定已安装的 Chrome。
+
+## 无 Verdi 时验证 Xpra 查看链路
+
+`tests/fixtures/fake_verdi.py` 可验证 CMD、Xpra、Tcl 参数和浏览器交互。它使用测试夹具，不解码真实 FSDB。安装 Xpra、HTML5 客户端资源、Xvfb、Python Tk 和项目测试依赖后运行：
+
+```bash
+UCAGENT_RUN_WAVE_XPRA_INTEGRATION=1 python -m pytest -q tests/test_waveform_xpra_runtime.py
+```
+
+验证浏览器实际绘制、信号/时间定位和重连时，可启动夹具服务，再使用信息文件中的测试密码：
+
+```bash
+python tests/test_waveform_xpra_runtime.py --serve --host 127.0.0.1 --port 8765 --info /tmp/wave-xpra-info.json
+```
+
+```bash
+export UCAGENT_WAVE_XPRA_URL=http://127.0.0.1:8765
+export UCAGENT_WAVE_XPRA_PASSWORD='<password from the private info file>'
+export UCAGENT_WAVE_XPRA_ARTIFACTS=/tmp/wave-xpra-screenshots
+python -m pytest -q tests/test_waveform_xpra_browser.py
+```
+
+可用 `UCAGENT_XPRA_CHROMIUM_EXECUTABLE` 指定 Chrome。真实 FSDB 解码和 Verdi 版本兼容性仍需在相应运行环境验证。
 
 旧版重放、扩展注册和 Bug 文档示例见 [UnitTest 历史文档](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/docs/guides/waveform_analysis.md)。

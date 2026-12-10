@@ -57,7 +57,7 @@ For concurrent edit protection, request the current SHA-256 with `ReadTextFile(i
 
 Do not register test infrastructure errors as DUT bugs. Failed test cases that truly expose DUT defects should retain assertions and record evidence according to the current workflow.
 
-For supported simulators and result artifacts, see [ToffeeUT Simulators and Results](../02_usage/10_vcs.md).
+For supported simulators and result artifacts, see [ToffeeUT Simulators and Run Results](../02_usage/15_simulators.md).
 
 ## Waveform Evidence
 

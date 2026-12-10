@@ -120,21 +120,27 @@ class CaseEvidence:
                 simulator = getattr(type(value), "SIMULATOR", None)
                 if simulator is not None:
                     identity["simulator"] = simulator
+                capture = self.config.getoption("toffee_ut_waveforms") and item.get_closest_marker("selftest") is None
+                setter = getattr(value, "SetWaveform", None)
+                suffix = None
+                if callable(setter) and (capture or simulator == "gsim"):
+                    get_format = getattr(value, "GetWaveFormat", None)
+                    suffix = get_format() if callable(get_format) else (None if simulator == "gsim" else "fst")
+                    if suffix not in ("fst", "vcd", "fsdb", "usdb"):
+                        suffix = None
+                if simulator == "gsim" and suffix is not None:
+                    # Record the package capability even on runs with capture disabled.
+                    identity["waveform_format"] = suffix
                 pair = ("toffee_ut_native_dut", identity)
                 if pair not in item.user_properties:
                     item.user_properties.append(pair)
-                if self.config.getoption("toffee_ut_waveforms") and item.get_closest_marker("selftest") is None:
+                if capture:
                     previous = self.waveforms.get(id(value))
                     if previous is None or previous[0]() is not value:
-                        setter = getattr(value, "SetWaveform", None)
                         error_message = None
                         path = None
-                        get_format = getattr(value, "GetWaveFormat", None)
-                        suffix = get_format() if callable(get_format) else "fst"
-                        if simulator == "gsim":
-                            error_message = "GSim does not produce native waveform evidence"
-                        elif not callable(setter) or suffix not in {"fst", "vcd", "fsdb", "usdb"}:
-                            error_message = "Native DUT has no SetWaveform; provide a trace-enabled build"
+                        if suffix is None:
+                            error_message = "DUT package does not expose a supported waveform format; use a trace-enabled build"
                         else:
                             root = Path(self.config.getoption("toffee_ut_cases")).parent.resolve()
                             worker = getattr(self.config, "workerinput", {}).get("workerid", "main")

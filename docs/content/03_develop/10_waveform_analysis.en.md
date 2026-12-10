@@ -21,8 +21,75 @@ Open a capture from the UCAgent workspace file browser. Browser viewing uses fra
 | FSDB | `wavekit` with Verdi `libNPI.so` | Verdi via Xpra |
 | USDB | `dap` / `usdbaccess` in the installations configured by `UVD_HOME` and `UVS_HOME` | UVD via Xpra |
 
-GSim does not produce native waveforms. See the [ToffeeUT simulator guide](../02_usage/10_vcs.md) for backend setup. The CMD service launching Verdi or UVD needs access to the original recording and the viewer; configure [Xpra](../02_usage/09_web_xpra.md) before opening it from the browser.
+See the [ToffeeUT simulator guide](../02_usage/15_simulators.md) for compilation and recording setup. The CMD service launching Verdi or UVD needs access to the original recording and the viewer. Configure [Xpra](../02_usage/09_web_xpra.md) before opening it from the browser. See the [VCS guide](../02_usage/10_vcs.md) for NPI, licensing, and FSDB databases and [UVS](../02_usage/15_simulators.md#uvs) for USDB tooling and databases.
 
-Set viewers in `cmd_api.waveform_viewers`. A `kind: web` entry points to a same-origin viewer such as `/surfer/`; `kind: xpra` takes a launch script, its arguments, its environment, and an idle timeout. CMD replaces `{wave_meta}` in script arguments with the validated metadata path. Restart CMD after changing settings. If the original capture still exists but viewer metadata has become invalid, keep the evidence and recreate the ordinary viewing entry from the capture in the workspace browser.
+## Viewer Entry Points and Metadata
+
+The browser obtains enabled extensions from `GET /api/waveform/viewers`. When you open a recording, it posts `{"waveform_file":"waves/a.fst"}` to `POST /api/waveform/metadata`. The service creates the sibling `a.fst.json` only when needed, preserves existing valid settings, and returns a viewer link at `/wave/?meta=<workspace-relative JSON path>`. Each link identifies the actual recording without substituting another run or format.
+
+Metadata uses `schema_version: 1` and includes the sibling `waveform_file` name, `signals`, `source_files`, and `dut_python_path`. Use an empty list for unknown associated sources and `null` for an unknown DUT Python entry. File paths are relative to the JSON directory and must stay inside the workspace after resolving symlinks. Optional `test_file` and `test_case` identify the file and exact test node. When a time window is present, `start`, `end`, and `cursor` use nonnegative decimal strings in native timestamps to avoid JavaScript integer rounding. Metadata is capped at 1 MiB and 64 distinct signals.
+
+The tool-generated `integrity_hmac` binds the metadata content and workspace-relative path. Keys are stored under the service user's `~/.ucagent/waveform_keys/`. Editing the settings or copying signed JSON to another workspace invalidates the metadata. CMD verifies the signature before routing the viewer, returning Surfer settings, or creating an Xpra session. If the recording remains but its viewer metadata is invalid, retain the run evidence and create a new ordinary viewer entry from the workspace recording. Viewer metadata does not replace `WaveInfo`'s verification of the run, case, and artifact.
+
+## Configure Viewers
+
+Viewers are configured by extension under `cmd_api.waveform_viewers`. For example:
+
+```yaml
+cmd_api:
+  waveform_viewers:
+    fst:
+      kind: web
+      url: /surfer/
+    fsdb:
+      kind: xpra
+      script: verdi/launch_verdi.py
+      args: ["--meta", "{wave_meta}", "--verdi", "verdi"]
+      env: {}
+      idle_timeout: -1
+```
+
+`kind: web` selects a same-origin viewer path bounded by `/`, without a query string. Surfer reads the verified settings from `GET /api/waveform/metadata?meta=...`, opens the recording, and restores signals, window, and cursor.
+
+For `kind: xpra`, the GET entry only shows the launch page. The page posts `{"wave_meta":"waves/a.fsdb.json"}` to `POST /api/xpra/sessions`; CMD then verifies the metadata and starts the program from service configuration. Identical viewer settings can reuse a live session. Relative `script` paths resolve under the running package's `ucagent/scripts/`; Python scripts use CMD's Python interpreter. CMD replaces `{wave_meta}` in the arguments with the verified absolute JSON path. Set the process environment with `env`, and use `-1` or a positive number of seconds for `idle_timeout`. Restart CMD after changing the configuration.
+
+## Surfer Buses and Rebuilding
+
+Multi-bit digital signals display as collapsed buses. Expand a bus to inspect individual bits with their original indices and X/Z values. The bundled Surfer uses upstream commit `3ab79e7220f937cb3fadf1117f15d344e5f7e990`; the source patch and license are under `ucagent/scripts/surfer/`. Initialize the submodules at that revision (`instruction-decoder` at `02bdcbfd5663a72e4a0b1b9d54519412d417fab1` and `f128` at `e60de395f0d6454c1dc546b87f06a6358425b6b6`) and keep `Cargo.lock`. To rebuild, use Rust 1.90+, the `wasm32-unknown-unknown` target, `patch`, and `wasm-bindgen-cli 0.2.113`:
+
+```bash
+python ucagent/scripts/surfer/rebuild.py --source /absolute/path/to/surfer
+```
+
+The script checks dependencies and tool versions and updates the JS/WASM bundle and integrity digests. Use `--wasm-bindgen` to select the executable or `--output` to target an existing preview asset directory. With Playwright Chromium/WebKit installed, exercise VCD/FST loading, time window, cursor, and bus expansion:
+
+```bash
+UCAGENT_RUN_SURFER_BROWSER_TESTS=1 python -m pytest -q tests/test_surfer_metadata_browser.py
+```
+
+Set `UCAGENT_SURFER_CHROMIUM_EXECUTABLE` to use an installed Chrome.
+
+## Test the Xpra Viewer Without Verdi
+
+`tests/fixtures/fake_verdi.py` exercises CMD, Xpra, Tcl arguments, and browser interaction using a test fixture without decoding real FSDB. Install Xpra, its HTML5 client assets, Xvfb, Python Tk, and the project's test dependencies, then run:
+
+```bash
+UCAGENT_RUN_WAVE_XPRA_INTEGRATION=1 python -m pytest -q tests/test_waveform_xpra_runtime.py
+```
+
+To check actual browser rendering, signal and time placement, and reconnects, start the fixture service and use the test password from its private info file:
+
+```bash
+python tests/test_waveform_xpra_runtime.py --serve --host 127.0.0.1 --port 8765 --info /tmp/wave-xpra-info.json
+```
+
+```bash
+export UCAGENT_WAVE_XPRA_URL=http://127.0.0.1:8765
+export UCAGENT_WAVE_XPRA_PASSWORD='<password from the private info file>'
+export UCAGENT_WAVE_XPRA_ARTIFACTS=/tmp/wave-xpra-screenshots
+python -m pytest -q tests/test_waveform_xpra_browser.py
+```
+
+Set `UCAGENT_XPRA_CHROMIUM_EXECUTABLE` to use an installed Chrome. Real FSDB decoding and Verdi-version compatibility still require the corresponding runtime environment.
 
 See the [UnitTest archive](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/docs/guides/waveform_analysis.en.md) for historical replay, reader registration, and Bug document examples.

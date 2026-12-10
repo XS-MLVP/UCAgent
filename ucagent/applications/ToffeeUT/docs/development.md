@@ -24,7 +24,7 @@ python -m ucagent --validate-plugin ./ucagent/applications/ToffeeUT
 同一解释器要能导入选定 UCAgent、ToffeeUT 和 Toffee；重编还需核对 Picker 路径。用户级安装的工具回归
 若用临时 HOME 隔离配置，应保留原解释器的 PYTHONUSERBASE，避免子进程误换安装根。
 
-需要编译实际 DUT 时，外部工具链为 Picker、C/C++ 构建工具和[所选仿真器](../../../../docs/content/02_usage/10_vcs.md)。已有 DUT 包的 ABI 须与当前 Python 和 xcomm 绑定匹配。
+需要编译实际 DUT 时，外部工具链为 Picker、C/C++ 构建工具和[所选仿真器](../../../../docs/content/02_usage/15_simulators.md)。已有 DUT 包的 ABI 须与当前 Python 和 xcomm 绑定匹配。
 非重叠 transition 使用 `strategy="auto"` 时，Toffee 会在 xcomm 缺少 `KmpNext` 时改用 Python 采样。
 若工程指定 `strategy="native"`，用实际 DUT 绑定验证其提供 `KmpNext`，并用同一刺激核对命中。
 

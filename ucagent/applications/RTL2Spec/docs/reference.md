@@ -60,7 +60,7 @@
 
 硬件输入来自当前工程。香山 fresh 直接读取 `.cache/generation-{DUT}.json` 的 RTL 路径及同目录 `filelist.f`，不再次调用生成脚本、不猜测缓存。整体 reuse 只在当前结果缺少可用 RTL/filelist 时调用一次既有入口。参数、模块或工作区不匹配时停止诊断。Generic 保留 `rtl2spec.json` 中的顺序、include、宏和参数；picker 的 slang 解析和仿真使用同一编译集合。
 
-Generic 参数由 Picker 的 `--rtl-param NAME=VALUE` 同时应用于前端解析和生成的 DUT 包。`runtime_options.ut_simulator` 可选 `verilator`（默认）、`vcs` 和 `uvs`，后端配置见[仿真器指南](../../../../docs/content/02_usage/10_vcs.md)。
+Generic 参数由 Picker 的 `--rtl-param NAME=VALUE` 同时应用于前端解析和生成的 DUT 包。`runtime_options.ut_simulator` 可选 `verilator`（默认）、`vcs` 和 `uvs`，后端配置见[仿真器指南](../../../../docs/content/02_usage/15_simulators.md)。
 
 验证目录包含 `{DUT}/`（Python DUT 包）、`{DUT}_RTL/`（保持相对结构的分析源码）、`{DUT}_Doc/`（平铺文档）及独立 `.ucagent/`。下游使用 `runtime_options.ut_dut_package` 复用该包，通过 `RunToffee` 执行用例，结果在 `ut_project/results/<run-id>/`。完整编译集合通过 filelist 传给 Picker；Generic 的静态分析集合是配置列出的源文件，香山则使用目标 RTL 及上游 evidence manifest 登记的相关源码。
 

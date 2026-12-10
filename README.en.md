@@ -113,7 +113,7 @@ python -m ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
 
 The first command prepares the workspace. The second opens the TUI and runs verification with OpenCode.
 
-Run the [ToffeeUT regression examples](examples/ToffeeUT/README.md) without a model. See the [simulator guide](https://ucagent.open-verify.cc/en/content/02_usage/10_vcs/) for backends and reports, or the [UnitTest migration notes](ucagent/applications/UnitTest/README.md) for existing projects.
+Run the [ToffeeUT regression examples](examples/ToffeeUT/README.md) without a model. See the [simulator guide](https://ucagent.open-verify.cc/en/content/02_usage/15_simulators/) for backends and reports, or the [UnitTest migration notes](ucagent/applications/UnitTest/README.md) for existing projects.
 
 For supported backends, please refer to the `common.agent.backend` section in [ucagent/setting.yaml](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/setting.yaml).
 

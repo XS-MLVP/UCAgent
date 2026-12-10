@@ -597,8 +597,9 @@ class RunToffee(ManagerTool):
                                 coverage_artifact_revision(root / record["run"], artifact, record)
                         if args.waveforms:
                             for case in checked["cases"]["cases"].values():
-                                if (any(dut.get("simulator") != "gsim" for dut in case["native_duts"])
-                                        and not case.get("waveforms") and not case["selftest"]):
+                                if (not case["selftest"] and not case.get("waveforms") and any(
+                                        dut.get("simulator") != "gsim" or dut.get("waveform_format")
+                                        for dut in case["native_duts"])):
                                     missing.append("waveforms")
                                 for wave in case.get("waveforms", ()):
                                     waveform_revision(root, record, wave["path"])

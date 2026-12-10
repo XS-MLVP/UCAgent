@@ -1992,7 +1992,7 @@ function renderSimulatorStatus() {
   } else if (option?.enabled) {
     status.textContent = option.waveform_suffix
       ? `Waveform: .${option.waveform_suffix}`
-      : 'GSim takes one complete FIRRTL (.fir) file and has no native waveform or code coverage.';
+      : 'GSim takes one complete FIRRTL (.fir) file. Picker does not enable tracing or code coverage for this build.';
   } else {
     status.textContent = option?.reason || 'No simulator is selected. Select an available simulator to compile.';
   }

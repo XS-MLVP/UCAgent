@@ -1,30 +1,7 @@
 
-# ToffeeUT Simulators and Results
+# Verify with VCS and Inspect Results
 
-ToffeeUT uses Picker to export the native DUT and Toffee's managed pytest runner to execute tests. Install the [prerequisites](../01_start/00_installation.md) plus the tools for your selected backend. Run Picker, UCAgent, and the generated Python package with matching Python and native libraries.
-
-| Backend | Main source | Picker access | Native waves | Native code coverage |
-| --- | --- | --- | --- | --- |
-| Verilator | Verilog/SystemVerilog | `mem_direct` | FST | DAT, exact native counter and physical-line review |
-| VCS | Verilog/SystemVerilog | `dpi` | FSDB | VDB, cumulative Picker/UCAPI metrics and located misses; merge multiple instance databases with `urg` |
-| GSim | One complete FIRRTL `.fir` circuit | `mem_direct` | Unavailable | Unavailable |
-| UVS | Verilog/SystemVerilog | `dpi` | USDB | Per-instance CDB and `uvcov` native metric summary |
-
-Exact pytest outcomes and Toffee functional coverage are available on all four backends. The physical-line review gate defaults on for Verilator and VCS. VCS does not expose exact per-point hit deltas: use a new full run to evaluate coverage changes. UVS summarizes its own statement, condition, toggle and FSM metrics without treating them as physical-line counters.
-
-## Select a Backend in a ToffeeUT Workspace
-
-Prepare the RTL and specification, then select `--application toffee-ut:ut`. For a repeatable build, put the recipe in the YAML passed with `--config`:
-
-```yaml
-runtime_options:
-  ut_native_build_recipe:
-    simulator: vcs
-    source_file: Adder/Adder.v
-    top: Adder
-```
-
-Use workspace-relative paths. For an interactive build with no recipe, set `runtime_options.ut_simulator` and supply the actual source to `BuildToffeeDUT`. For an existing Picker package, set `runtime_options.ut_dut_package` to its workspace-relative directory; the declared simulator and exported wrapper must agree with the workflow. GSim accepts the FIRRTL `circuit` top and a single `.fir` input without Verilog filelists, includes, or macros.
+This guide uses `Adder` to show how to configure VCS, launch from Web Master, and inspect VDB coverage and FSDB recordings. Complete the [prerequisites](../01_start/00_installation.md) and prepare the RTL, specification, and model backend. For command-line tasks, choose `--application toffee-ut:ut` and register `simulator: vcs` as shown in the [simulator guide](15_simulators.md).
 
 ## Configure the VCS Environment
 
@@ -68,27 +45,78 @@ GLIBC_TUNABLES=glibc.rtld.optional_static_tls=262144
 
 Before viewing Verdi in your browser, complete the server-side setup in [Graphical Applications with Xpra](09_web_xpra.md).
 
-## Configure the Other Backends
+## Launch VCS from Web Master
 
-- **Verilator:** Put `verilator` and `verilator_coverage` on `PATH`; Picker also needs the native C/C++ build toolchain.
-- **GSim:** Put `gsim` on `PATH`. Use test outcomes and functional coverage. A failing test cannot provide waveform-backed root-cause evidence on this backend; preserve the failure and validate it on a trace-capable build when that evidence is required.
-- **UVS:** Put `uvs` and `uvcov` on `PATH`, or provide `uvcov` under `$UVS_HOME/bin`. Set `UVS_HOME` and `UVD_HOME` for USDB inspection with `usdbaccess` and `dap`. UVS uses the compile-time design CDB at its original absolute path. Build in the workspace that runs the tests; after relocation, rebuild at the destination before collecting coverage.
+### Use a Shared Workspace for Local Runs
 
-## Launch from Web Master
+When Master and child Agents run as the same user on the same machine and you want to view results online, merge the following into `~/.ucagent/setting.yaml`, preserving existing `launch` settings:
 
-Import the source and specification as described in [Master Mode](../01_start/04_master_mode.md). Select your backend under **Picker Simulator**, compile, then choose **UT** and launch. For GSim, tag the `.fir` as **Main RTL**; the circuit name is offered as the top. A grayed-out backend means the Master cannot find its executable or Picker; **Refresh** rechecks the service environment.
+```yaml
+launch:
+  default_args:
+    use_zip_workspace: false
+```
 
-For a local UVS launch, compile and run in the same workspace. Set `launch.default_args.use_zip_workspace: false` in the Master configuration. Archive download and extraction cannot preserve the absolute UVS build location. [Web Master](07_web_master.md) describes the shared-workspace option and browser settings.
+Child Agents use the Master's compiled workspace directly, preserving the original locations of the FSDB, design database, and signed viewer metadata. Then start Master from the configured terminal:
 
-## Inspect the Run
+```bash
+ucagent --as-master-persist --as-master
+```
 
-Call `RunToffee()` for the full registered suite or select exact pytest node IDs for a targeted rerun. The fixture must call `toffee_register_dut(dut)` before reset or transactions and release the DUT with `Finish()`. A VCS fixture must construct the wrapper using `toffee_ut_sim_args(DUTClass, *sim_args)` so each instance gets a private VDB. The same helper passes arguments through on other backends.
+Open `http://localhost:8800`. For remote deployment and authentication, see the [Web Master Guide](07_web_master.md). Running `export` in another terminal does not change an existing process's environment; coordinate running tasks before restarting the affected services.
 
-| Path below `ut_project/results/<run-id>/` | Contents |
+### Compile and Start from the Launch Page
+
+Follow [Master Mode](../01_start/04_master_mode.md) to import RTL and the specification, mark **Verification Needs**, and select the top module. Select **VCS** under **Picker Simulator** before compiling, then launch with **UT**. Recompile if you change simulators.
+
+Launch automatically builds and runs the Picker command with `--sim vcs`, DPI access (`--rw dpi`), `-c`, and FSDB output. This preview is illustrative; you do not need to run it manually:
+
+```bash
+picker export /path/to/Adder.v --sim vcs --rw dpi \
+  --sname Adder --tname Adder --tdir /path/to/workspace/ \
+  -c -w /path/to/workspace/Adder/Adder.fsdb
+```
+
+![Select VCS, compile the DUT, and launch from the Launch page](resource/vcs_launch.png)
+
+Compilation has succeeded in this screenshot, but **Launch Task** has not yet been clicked. The screenshot uses an archived workspace; with a shared workspace the launch command points to a local directory.
+
+## Monitor Progress and Read Reports
+
+Use **Task** to inspect the status and runtime output. Once the Agent registers, open it from **Dashboard** to inspect stages, artifacts, and console output. A stage can pass its checks even when DUT cases fail; use the current `cases.json` and case diagnostics to determine the outcomes.
+
+![Stages, workspace files, and console output on the Agent page](resource/vcs_task_progress.png)
+
+The screenshot shows the panel layout; current ToffeeUT runs write to `ut_project/results/`. In this workspace's file area, click **View** to preview Markdown or **Open in browser** for HTML. See [the current run's evidence](15_simulators.md#find-the-current-runs-evidence) for report and log paths. Per-case issues appear under `ut_project/docs/bugs/`; use their run and exact node ID to find the corresponding recording.
+
+## Inspect VDB Coverage
+
+Construct each fixture instance with `DUTClass(*toffee_ut_sim_args(DUTClass, *sim_args))`, register it before reset, and call `Finish()` at teardown to finalize its private VDB in the run directory. ToffeeUT uses `urg` to merge multiple instance databases and the package's `coverage/coverage` tool to query cumulative metrics and locatable misses.
+
+Open `vendor-coverage.html` from `RunToffee` and use its Verdi link to browse the native VDB. In the task, use `CoverageInfo` for metrics and gaps. Rerun changed cases by exact node ID, then use a new full `RunToffee()` for coverage comparisons. Review misses against this run's evidence and the basis for any exclusions.
+
+## Inspect FSDB Waveforms
+
+1. Get the run and exact case from its CASE report or `cases.json`. Use `WaveInfo` to locate the capture, or open the corresponding `.fsdb` from the workspace file area.
+2. The default viewer starts server-side Verdi in Xpra. If prompted, use the current CMD/Master authentication entry.
+3. Compare inputs, outputs, and expectations using clock edges and transaction context. A waveform timestamp is different from a test log's cycle count.
+
+Wait for the test to finish writing the recording. Keep `*.daidir/simv.kdb` and the associated sources from the same build. Using a compiled database requires VCS `-kdb`. With no database, the viewer can load associated Verilog/SystemVerilog sources. When multiple databases match, add `"--dbdir", "Adder/libDPIAdder.so.daidir"` before `"--"` in `cmd_api.waveform_viewers.fsdb.args` to select the correct directory inside the workspace.
+
+The launcher restores the window and cursor in the FSDB's native time unit. If time-unit detection or Tcl startup fails, inspect the application's output and exit status in Xpra diagnostics.
+
+![Verdi displaying RTL and the FSDB waveform in the browser](resource/vcs_waveform_result.png)
+
+Viewer tools generate and sign `.fsdb.json`. Keep the recording and associated artifacts together. If moving the workspace invalidates the metadata, create a new ordinary viewer entry from the original recording. If the task has exited, keep the workspace and restart its viewer service in the original run mode. See [Waveform Inspection and Viewers](../03_develop/10_waveform_analysis.md) for viewer APIs and metadata signing.
+
+## Troubleshooting
+
+| Symptom | Check first |
 | --- | --- |
-| `cases.json`, `junit.xml`, `stdout.log`, `stderr.log` | Exact case outcomes and diagnostics |
-| `receipt.json`, `manifest.json` | This run's selected cases and artifact identities |
-| Coverage reports linked by `RunToffee` | Toffee functional and Verilator coverage; `vendor-coverage.html` for VCS/UVS with links to native viewers |
-| `waveforms/` | Recordings available to `WaveInfo` by exact test node and run |
-
-Open the committed reports or traces in the UCAgent workspace browser. Verdi/UVS coverage buttons use the [Xpra service](09_web_xpra.md). For signal and time selection, see [Waveform Inspection and Viewers](../03_develop/10_waveform_analysis.md).
+| VCS is disabled in Launch | Check `picker` and `vcs` in the Master's `PATH`; refresh after fixing the environment. |
+| Compilation or simulation reports a license error | Check site licensing, service connectivity, and the exact error. |
+| Native coverage is missing | Check `RunToffee` diagnostics and run logs: the Picker build needs `-c` and `coverage/coverage`, `urg` must be available, and the fixture must call `Finish()`. |
+| WaveInfo cannot read FSDB | Check wavekit, the NPI path, and dynamic-library dependencies in the runtime environment; restart after changes. |
+| FSDB analysis works but browser-based Verdi does not | Check `verdi`, licensing, and the [Xpra session diagnostics](09_web_xpra.md). |
+| Design database is mismatched or ambiguous | Use the same build's FSDB, database, and sources. Select the correct database or rebuild as directed. |
+| Reports or waveforms are missing | Confirm the workspace and run ID, whether tests finished and capture was enabled, and whether workspace archives or sync retained the run directory. |

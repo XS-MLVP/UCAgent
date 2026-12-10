@@ -14,6 +14,7 @@ from pathlib import Path
 class DUTBlock:
     """Emit deterministic artifacts in the layout of the selected backend."""
     SIMULATOR = {simulator!r}
+    WAVE_FORMAT = {wave_format!r}
 
     def __init__(self, *args):
         """Use the runtime-selected VDB or the in-place UVS design database."""
@@ -44,11 +45,11 @@ class DUTBlock:
 
     def GetWaveFormat(self):
         """Return the native suffix in the same form as Picker."""
-        return {{'vcs': 'fsdb', 'uvs': 'usdb', 'gsim': ''}}[self.SIMULATOR]
+        return self.WAVE_FORMAT
 
     def SetWaveform(self, path):
         """Record the ToffeeUT-supplied capture destination."""
-        assert self.SIMULATOR != 'gsim'
+        assert self.WAVE_FORMAT in ('fsdb', 'usdb', 'fst')
         self.wave = Path(path)
 
     def Finish(self):
@@ -86,7 +87,9 @@ def test_native_boundary(dut, value):
     coverage = CoverGroupDef('observations', (CoverPointDef('value', {'zero': Bin.values(0), 'one': Bin.values(1)}),))
     coverage.instantiate('observed-input').sample({'value': value})
     if dut.SIMULATOR != 'gsim':
-        assert not dut.path.exists() and not dut.wave.exists()
+        assert not dut.path.exists()
+    if dut.WAVE_FORMAT in ('fsdb', 'usdb', 'fst'):
+        assert not dut.wave.exists()
     assert value == 0, 'Fixture failure retained by the real pytest runner'
 '''
 
@@ -98,13 +101,16 @@ def executable(path, source):
     path.chmod(0o755)
 
 
-@pytest.mark.parametrize(("simulator", "workers"), [("vcs", 1), ("vcs", 2), ("uvs", 1), ("gsim", 1)])
-def test_managed_vendor_runs(project, monkeypatch, simulator, workers):
+@pytest.mark.parametrize(("simulator", "workers", "wave_format"), [
+    ("vcs", 1, "fsdb"), ("vcs", 2, "fsdb"), ("uvs", 1, "usdb"),
+    ("gsim", 1, "__GISM_NOT_SUPPORT___TRACE__"), ("gsim", 1, "fst"),
+])
+def test_managed_vendor_runs(project, monkeypatch, simulator, workers, wave_format):
     """Verify native collection, wave publication, native reports and real pytest results."""
     root = project / "ut_project"
     package = root / "dut/Block"
     package.mkdir(parents=True)
-    (package / "__init__.py").write_text(WRAPPER.format(simulator=simulator))
+    (package / "__init__.py").write_text(WRAPPER.format(simulator=simulator, wave_format=wave_format))
     (package / "libUTBlock.so").write_bytes(b"a stand-in for native identity only")
     (root / "testbenches/block/tests/test_contract.py").write_text(BENCH)
     tool_bin = project / "bin"
@@ -163,8 +169,15 @@ report = Path(args[-1]); (report / 'data').mkdir(parents=True)
     cases = list(checked["cases"]["cases"].values())
     assert all(row["native_duts"][0]["simulator"] == simulator for row in cases)
     if simulator == "gsim":
-        assert all(not row["waveforms"] and row["waveform_errors"] for row in cases)
         assert "native_metrics" not in result
+        if wave_format == "fst":
+            assert all(row["native_duts"][0]["waveform_format"] == "fst" for row in cases)
+            for row in cases:
+                wave, = row["waveforms"]
+                path = root / wave["path"]
+                assert path.is_file() and path.suffix == ".fst" and not row["waveform_errors"]
+        else:
+            assert all(not row["waveforms"] and row["waveform_errors"] for row in cases)
     else:
         metrics, = result["native_metrics"].values()
         assert metrics["metrics"]["statement"]["covered"] == 1

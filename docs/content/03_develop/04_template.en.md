@@ -43,7 +43,7 @@ Templates are initial files copied or rendered into the workspace. The selected 
 
 ## Common Artifacts
 
-ToffeeUT keeps specs in `docs/spec/`, reviews in `docs/reviews/`, and per-case bug reports in `docs/bugs/`. Existing Toffee projects may organize environments and tests under `testbenches/<DUT>/`. `RunToffee` writes reports, coverage, and available waveforms to `results/<run-id>/`. See [ToffeeUT Simulators and Results](../02_usage/10_vcs.md).
+ToffeeUT keeps specs in `docs/spec/`, reviews in `docs/reviews/`, and per-case bug reports in `docs/bugs/`. Existing Toffee projects may organize environments and tests under `testbenches/<DUT>/`. `RunToffee` writes reports, coverage, and available waveforms to `results/<run-id>/`. See [ToffeeUT Simulators and Run Results](../02_usage/15_simulators.md).
 
 ## How to Add a Custom guide_doc
 

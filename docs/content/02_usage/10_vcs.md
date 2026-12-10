@@ -1,30 +1,7 @@
 
-# ToffeeUT 仿真器与结果查看
+# 使用 VCS 验证与查看结果
 
-ToffeeUT 通过 Picker 导出原生 DUT，再由 Toffee 托管的 pytest 执行用例。先安装[前置工具](../01_start/00_installation.md)和所选仿真器；Picker、UCAgent 与生成的 Python 包应使用匹配的 Python 环境和原生库。
-
-| 后端 | 主输入 | Picker 访问模式 | 原生波形 | 原生代码覆盖 |
-| --- | --- | --- | --- | --- |
-| Verilator | Verilog/SystemVerilog | `mem_direct` | FST | DAT，支持物理行审阅与精确计数对比 |
-| VCS | Verilog/SystemVerilog | `dpi` | FSDB | VDB，使用 Picker/UCAPI 查询累计指标及可定位未命中项；多实例使用 `urg` 合并 |
-| GSim | 一个完整的 FIRRTL `.fir` circuit | `mem_direct` | 不支持 | 不支持 |
-| UVS | Verilog/SystemVerilog | `dpi` | USDB | 每实例 CDB，由 `uvcov` 生成原生指标摘要 |
-
-四种后端均保留 pytest 精确结果与 Toffee 功能覆盖。Verilator 和 VCS 默认执行物理行覆盖审阅。VCS 不提供精确点计数差分，补测后用新全量验证覆盖变化。UVS 保留原生语句、条件、翻转和 FSM 指标，不将其当作物理行计数。
-
-## 在 ToffeeUT 工程选择仿真器
-
-准备 RTL 和规格后选择 `--application toffee-ut:ut`。若要登记可复用构建配方，通过 `--config` 传入以下 YAML：
-
-```yaml
-runtime_options:
-  ut_native_build_recipe:
-    simulator: vcs
-    source_file: Adder/Adder.v
-    top: Adder
-```
-
-路径相对于工作区。未登记配方时，可用 `runtime_options.ut_simulator` 选择后端，并在 `BuildToffeeDUT` 调用中提供实际输入。复用已有 Picker 包时，通过 `runtime_options.ut_dut_package` 指定工作区内的相对目录，包声明的仿真器和导出的 DUT 接口须与工作流一致。GSim 的顶层是 FIRRTL `circuit`，使用单一 `.fir` 输入，无需 Verilog 文件列表、include 或宏。
+本文用 `Adder` 演示 VCS 环境配置、Web Master 启动、VDB 覆盖率和 FSDB 查看。先完成[前置依赖安装](../01_start/00_installation.md)，准备 RTL、规格和模型后端。命令行任务选择 `--application toffee-ut:ut` 并按[仿真器指南](15_simulators.md)登记 `simulator: vcs`。
 
 ## 仿真器环境配置（VCS）
 
@@ -68,27 +45,78 @@ GLIBC_TUNABLES=glibc.rtld.optional_static_tls=262144
 
 通过浏览器查看 Verdi 前，请按 [Xpra 图形应用](09_web_xpra.md) 完成服务端安装与配置。
 
-## 配置其他后端
+## 从 Web Master 启动 VCS
 
-- **Verilator**：确认 `verilator`、`verilator_coverage` 和 Picker 所需原生编译工具均可用。
-- **GSim**：将 `gsim` 加入 `PATH`；使用实际用例结果和功能覆盖。GSim 下的失败无法提供波形根因证据；保留失败结果，要求波形取证时用支持波形的构建复验。
-- **UVS**：将 `uvs`、`uvcov` 加入 `PATH`，或在 `$UVS_HOME/bin` 提供 `uvcov`。设置 `UVS_HOME`、`UVD_HOME`，以便用 `usdbaccess` 和 `dap` 查询 USDB。UVS 运行时需要访问编译阶段写入的原绝对路径下的设计 CDB。应在执行用例的工作区构建；搬移后，先在目标环境重新构建再收集覆盖。
+### 同机运行时使用共享工作区
 
-## 从 Web Master 启动
+Master 与子 Agent 同机、同用户运行且需要在线查看时，将以下配置合并到 `~/.ucagent/setting.yaml`，保留已有的 `launch` 配置：
 
-按 [Master 模式](../01_start/04_master_mode.md) 导入源文件和规格，在 **Picker Simulator** 选择后端，完成编译后选择 **UT** 启动。GSim 将 `.fir` 标为 **Main RTL**，顶层选择可使用解析出的 circuit 名。后端置灰时检查 Master 的 `PATH` 和 Picker，点击 **Refresh** 重新检测。
+```yaml
+launch:
+  default_args:
+    use_zip_workspace: false
+```
 
-本机 UVS 任务应在同一工作区完成编译和仿真。在 Master 配置中设置 `launch.default_args.use_zip_workspace: false`；下载并解压工作区无法保持 UVS 原编译目录。共享工作区和浏览器设置见 [Web Master](07_web_master.md)。
+子 Agent 会直接使用 Master 编译出的工作区，保持 FSDB、设计库和签名查看元数据在原位置。然后从已配置的终端启动：
 
-## 查看运行证据
+```bash
+ucagent --as-master-persist --as-master
+```
 
-使用 `RunToffee()` 执行登记的全量用例，或按精确 pytest 节点定向复跑。fixture 在 reset 或事务前调用 `toffee_register_dut(dut)`，最后调用 `Finish()`。构造 VCS DUT 时，先通过 `toffee_ut_sim_args(DUTClass, *sim_args)` 获取参数，使每个实例使用独立 VDB；其他后端可用同一 fixture 原样传递参数。
+打开 `http://localhost:8800`。远程部署和认证见 [Web Master 使用指南](07_web_master.md)。另一个终端中的 `export` 不会更新已启动的进程；需要变更环境时，在妥善处理运行中的任务后重启相关服务。
 
-| `ut_project/results/<run-id>/` 下的路径 | 证据 |
+### 在 Launch 页面编译并启动
+
+按 [Master 模式](../01_start/04_master_mode.md) 导入 RTL 和规格，标记 **Verification Needs** 并选择顶层模块。编译前在 **Picker Simulator** 中选择 **VCS**；编译完成后用 **UT** 启动。切换仿真器后需要重新编译。
+
+Launch 自动生成并执行 Picker 命令，使用 `--sim vcs`、DPI 访问（`--rw dpi`）、`-c` 和 FSDB 输出。下面是命令预览示意，无需手动执行：
+
+```bash
+picker export /path/to/Adder.v --sim vcs --rw dpi \
+  --sname Adder --tname Adder --tdir /path/to/workspace/ \
+  -c -w /path/to/workspace/Adder/Adder.fsdb
+```
+
+![Launch 页面中选择 VCS、编译 DUT 和启动任务](resource/vcs_launch.png)
+
+图中编译已完成，尚未点击 **Launch Task**；截图使用了压缩工作区。同机共享工作区的启动命令指向本地目录。
+
+## 查看进度和报告
+
+在 **Task** 页面查看状态和运行输出。Agent 注册后，从 **Dashboard** 打开对应 Agent 页面查看阶段、产物和控制台。阶段检查通过不代表所有 DUT 用例通过；以当前运行的 `cases.json` 和用例诊断为准。
+
+![Agent 页面中的阶段、工作区文件和控制台](resource/vcs_task_progress.png)
+
+截图用于定位页面区域；当前 ToffeeUT 结果位于 `ut_project/results/`。在本次工作区的文件区点击 **View** 预览 Markdown，点击 **Open in browser** 打开 HTML。报告和日志的路径见[当前运行证据](15_simulators.md#找到当前运行的证据)。逐例问题在 `ut_project/docs/bugs/` 下，按报告中的 run 和精确用例节点查本轮录制。
+
+## 查看 VDB 覆盖率
+
+fixture 用 `DUTClass(*toffee_ut_sim_args(DUTClass, *sim_args))` 构造实例，在 reset 前登记，最后调用 `Finish()`，使各实例的 VDB 写入当前运行目录。ToffeeUT 用 `urg` 合并多实例数据库，并通过 DUT 包内的 `coverage/coverage` 查询累计指标和可定位的未命中项。
+
+打开 `RunToffee` 返回的 `vendor-coverage.html`，通过其中的 Verdi 链接浏览原生 VDB。在任务中使用 `CoverageInfo` 查询指标和缺口；补用例可定向复跑，判断覆盖率变化时用 `RunToffee()` 取得新全量。逐项审阅以当前 ToffeeUT 的运行证据和排除依据为准。
+
+## 查看 FSDB 波形
+
+1. 从 CASE 报告或 `cases.json` 确认运行和用例。用 `WaveInfo` 找到该例录制，或在文件区打开对应的 `.fsdb`。
+2. 默认查看器在 Xpra 中启动服务端 Verdi。若页面要求登录，使用当前 CMD/Master 的认证入口。
+3. 结合真实时钟边沿和事务上下文对比输入、输出与预期。波形时间戳不是测试日志的周期数。
+
+等待测试完成写入。保留同一次构建的 `*.daidir/simv.kdb` 和相关源码；使用编译数据库时，VCS 构建需要 `-kdb`。没有数据库时，查看器可加载已关联的 Verilog/SystemVerilog 源码；存在多份匹配数据库时，可在 `cmd_api.waveform_viewers.fsdb.args` 中加入 `"--dbdir", "Adder/libDPIAdder.so.daidir"`（放在 `"--"` 前）选择工作区内正确的库。
+
+启动器用 FSDB 的原生时间单位恢复窗口和游标。遇到时间单位或 Tcl 启动错误时，查看 Xpra 诊断中的应用输出和退出码。
+
+![Verdi 在浏览器中显示 RTL 和 FSDB 波形](resource/vcs_waveform_result.png)
+
+`.fsdb.json` 由查看工具生成并签名。保留录制和关联工件；若工作区搬移后元数据失效，重新从原录制创建普通查看入口。任务退出后可保留工作区，按原运行模式恢复查看服务。接口和签名规则见[波形分析与查看器](../03_develop/10_waveform_analysis.md)。
+
+## 常见问题
+
+| 现象 | 优先检查 |
 | --- | --- |
-| `cases.json`、`junit.xml`、`stdout.log`、`stderr.log` | 精确用例结果及诊断 |
-| `receipt.json`、`manifest.json` | 本轮运行选择与工件身份 |
-| `RunToffee` 返回的覆盖报告链接 | Toffee 功能覆盖及 Verilator 覆盖；VCS/UVS 的 `vendor-coverage.html` 提供原生查看器链接 |
-| `waveforms/` | `WaveInfo` 可按精确用例节点和运行 ID 查询的录制文件 |
-
-在 UCAgent 工作区浏览器打开报告或波形。Verdi/UVS 覆盖率按钮使用 [Xpra 服务](09_web_xpra.md)。信号、时间窗和浏览器波形入口见[波形分析与查看器](../03_develop/10_waveform_analysis.md)。
+| Launch 中 VCS 置灰 | Master 的 `PATH` 中是否有 `picker`、`vcs`；修复后刷新检测。 |
+| 编译或运行报许可证错误 | 核对站点许可证配置、服务连通性和原始错误。 |
+| 没有原生覆盖率 | 核对 `RunToffee` 的诊断和本轮日志，确认 Picker 构建启用 `-c`、生成了 `coverage/coverage`、可运行 `urg`，且 fixture 调用了 `Finish()`。 |
+| WaveInfo 无法读 FSDB | 检查当前 Python 的 wavekit、NPI 及动态库依赖；更新环境后重启。 |
+| 能读 FSDB，但浏览器打不开 Verdi | 检查 `verdi`、许可证和 [Xpra 会话诊断](09_web_xpra.md)。 |
+| 设计数据库不匹配或有多份 | 使用同一次构建的 FSDB、数据库和源码，按诊断选择数据库或重新编译。 |
+| 找不到报告或波形 | 确认当前工作区和运行 ID，测试是否完成、波形是否启用，以及归档或同步是否保留了运行目录。 |

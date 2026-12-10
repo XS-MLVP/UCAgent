@@ -65,7 +65,7 @@ make test_with_master_Adder MASTER_IP=127.0.0.1
 make continue_Adder CFG=custom.yaml BACKEND=opencode
 ```
 
-`init_<DUT>`、`test_<DUT>`、`test_multi_<DUT>` 和 `test_with_master_<DUT>` 统一使用 `APPLICATION`，默认 `toffee-ut:ut`。准备阶段从 `SRC/<DUT>`（默认 `examples/<DUT>`）复制输入到 `CWD`（默认 `output/workspace_<DUT>`），随后在工作流中调用 `BuildToffeeDUT`。在 `CFG` 中登记 `runtime_options.ut_native_build_recipe` 可指定仿真器、RTL、顶层和包含路径；见[仿真器指南](../../../../docs/content/02_usage/10_vcs.md)。
+`init_<DUT>`、`test_<DUT>`、`test_multi_<DUT>` 和 `test_with_master_<DUT>` 统一使用 `APPLICATION`，默认 `toffee-ut:ut`。准备阶段从 `SRC/<DUT>`（默认 `examples/<DUT>`）复制输入到 `CWD`（默认 `output/workspace_<DUT>`），随后在工作流中调用 `BuildToffeeDUT`。在 `CFG` 中登记 `runtime_options.ut_native_build_recipe` 可指定仿真器、RTL、顶层和包含路径；见[仿真器指南](../../../../docs/content/02_usage/15_simulators.md)。
 
 `continue_<DUT>` 直接打开原工作区，不再复制输入。启动和续跑应使用相同的 `CWD`、`CFG`、`APPLICATION` 和输出目录；`OUTPUT=verification` 会传入 `--output verification`，未指定时使用工作流或配置文件中的输出目录（ToffeeUT 默认 `ut_project`）。旧 UnitTest 任务需显式使用 `APPLICATION=unittest:unittest`，不能把原阶段进度交给 ToffeeUT。UnitTest 准备参数见 [UnitTest 使用说明](../../UnitTest/README.md)。
 

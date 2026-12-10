@@ -113,7 +113,7 @@ python -m ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
 
 第一条命令准备工作区，第二条打开 TUI 并使用 OpenCode 执行验证。
 
-无需模型即可运行[仓库的 ToffeeUT 回归示例](examples/ToffeeUT/README.md)。后端和报告位置见 [ToffeeUT 仿真器指南](https://ucagent.open-verify.cc/content/02_usage/10_vcs/)；旧工程见 [UnitTest 迁移说明](ucagent/applications/UnitTest/README.md)。
+无需模型即可运行[仓库的 ToffeeUT 回归示例](examples/ToffeeUT/README.md)。后端和报告位置见 [ToffeeUT 仿真器指南](https://ucagent.open-verify.cc/content/02_usage/15_simulators/)；旧工程见 [UnitTest 迁移说明](ucagent/applications/UnitTest/README.md)。
 
 已经支持的后端请参考 [ucagent/setting.yaml](/ucagent/setting.yaml) 中的 `common.agent.backend` 部分。
 

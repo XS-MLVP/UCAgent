@@ -53,7 +53,7 @@ guide_doc 应写清以下内容：
 
 ## 常见产物
 
-ToffeeUT 的规格位于 `docs/spec/`，复核记录在 `docs/reviews/`，逐例缺陷报告在 `docs/bugs/`。既有 Toffee 工程也可在 `testbenches/<DUT>/` 下组织环境和测试。`RunToffee` 将每轮的报告、覆盖率和可用波形写入 `results/<run-id>/`，详见[仿真器与结果查看](../02_usage/10_vcs.md)。
+ToffeeUT 的规格位于 `docs/spec/`，复核记录在 `docs/reviews/`，逐例缺陷报告在 `docs/bugs/`。既有 Toffee 工程也可在 `testbenches/<DUT>/` 下组织环境和测试。`RunToffee` 将每轮的报告、覆盖率和可用波形写入 `results/<run-id>/`，详见[仿真器与运行结果](../02_usage/15_simulators.md)。
 
 ## 如何添加一个自定义 guide_doc
 

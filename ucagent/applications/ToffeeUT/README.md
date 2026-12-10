@@ -7,7 +7,7 @@
 
 ## 开始验证
 
-使用 `uc-toffee[runner]>=2.4,<3`。实际编译需要 Picker 及所选仿真器（默认 Verilator）。其他后端和结果查看见[仿真器指南](../../../docs/content/02_usage/10_vcs.md)。
+使用 `uc-toffee[runner]>=2.4,<3`。实际编译需要 Picker 及所选仿真器（默认 Verilator）。其他后端和结果查看见[仿真器指南](../../../docs/content/02_usage/15_simulators.md)。
 
 ```bash
 python -m ucagent toffee-ut /abs/workspace MyDUT --output ut_project \
