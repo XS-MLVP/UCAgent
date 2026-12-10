@@ -47,9 +47,11 @@ generated change notes, installation instructions, and the same wheel and sdist.
 For a retry, run **Release UCAgent** from `main` with the existing tag as
 `release_name` and `publish_pypi` enabled. The retry fills in any missing Python
 assets on an existing release and preserves its notes and uploaded assets. With
-`publish_pypi` disabled (the manual default), the workflow publishes the PDF from
-the selected tag to GitHub Releases. The release-notes draft workflow uses the
-latest tagged commit as its endpoint.
+`publish_pypi` disabled (the manual default), the workflow builds the handbook PDF
+from the selected tag. It uploads the PDF to an existing GitHub Release without
+changing its title, notes, or other assets, or creates a handbook release if
+none exists for the tag. The release-notes draft workflow uses the latest tagged
+commit as its endpoint.
 
 The PyPI [Trusted Publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
 uses project `UCAgent`, owner `XS-MLVP`, repository `UCAgent`, workflow filename

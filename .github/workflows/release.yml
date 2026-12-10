@@ -239,38 +239,44 @@ jobs:
           mkdir -p dist
           find pdfs -name "*.pdf" -exec cp {} dist/ \;
 
-      - name: Verify PDFs exist
+      - name: Publish PDF assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve-release-tag.outputs.tag }}
+          COMMIT: ${{ needs.resolve-release-tag.outputs.commit }}
         run: |
-          if [ -z "$(ls -A dist/*.pdf 2>/dev/null)" ]; then
-            echo "Error: No PDF files found in dist/"
+          set -euo pipefail
+          shopt -s nullglob
+          pdfs=(dist/*.pdf)
+          if ((${#pdfs[@]} == 0)); then
+            echo "Error: No PDF files found in dist/" >&2
             exit 1
           fi
-          echo "Found PDF files:"
-          ls -lh dist/*.pdf
 
-      - name: Create GitHub Release
-        id: create_release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.resolve-release-tag.outputs.tag }}
-          target_commitish: ${{ needs.resolve-release-tag.outputs.commit }}
-          name: UCAgent 开发者手册 ${{ needs.resolve-release-tag.outputs.tag }}
-          body: |
-            **UCAgent 开发者手册 PDF**
+          if gh release view "$TAG" --json tagName > /dev/null 2>release-error; then
+            gh release upload "$TAG" "${pdfs[@]}" --clobber
+            exit 0
+          elif ! grep -Fxq 'release not found' release-error; then
+            cat release-error >&2
+            exit 1
+          fi
 
-            本 Release 包含项目文档的 PDF 版本。
+          cat > release-notes.md <<EOF
+          **UCAgent 开发者手册 PDF**
 
-            **文件说明：**
-            - `ucagent-doc.pdf` - 单面打印版本
+          本 Release 包含项目文档的 PDF 版本。
 
-            **在线文档：** https://ucagent.open-verify.cc
+          **文件说明：**
+          - \`ucagent-doc.pdf\` - 单面打印版本
 
-            ---
+          **在线文档：** https://ucagent.open-verify.cc
 
-            🔧 构建信息：
-            - Workflow Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-            - Commit: ${{ needs.resolve-release-tag.outputs.commit }}
-          files: |
-            dist/*.pdf
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ---
+
+          🔧 构建信息：
+          - Workflow Run: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID
+          - Commit: $COMMIT
+          EOF
+          gh release create "$TAG" "${pdfs[@]}" --verify-tag \
+            --title "UCAgent 开发者手册 $TAG" --notes-file release-notes.md
