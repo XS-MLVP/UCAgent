@@ -1379,20 +1379,6 @@ class StageManager(object):
         if previous is not None and previous[0] == signature:
             count, best = previous[1] + 1, previous[2].copy()
         else:
-<<<<<<< HEAD
-            count = 1
-        state[stage_index] = (signature, count)
-        agent = getattr(self, "agent", None)
-        budget = getattr(agent, "_max_stalled_rounds", 0)
-        if (failure_summary.get("progress_requires_check") is True and failure_summary.get("failure_key")
-                and type(budget) is int and 0 < budget <= count
-                and getattr(self, "stage_work", None) is None and getattr(agent, "multi_agent", None) is None):
-            result = copy.deepcopy(failure_summary)
-            result.update(repeat_failure_count=count, paused=True)
-            result["next_action"] = f"Pause automatic retries. {result['next_action']} Resume after the blocking evidence changes."
-            agent.set_break(True)
-            return result
-=======
             count, best = 1, {}
         progress = failure_summary.get("progress")
         if (isinstance(progress, dict) and isinstance(progress.get("scope"), str)
@@ -1403,7 +1389,16 @@ class StageManager(object):
                 count = 1
             best[scope] = min(remaining, best.get(scope, remaining))
         state[stage_index] = (signature, count, best)
->>>>>>> 09536f0a (fix(multi-agent): require verified external blockers and preserve recovery state across retries)
+        agent = getattr(self, "agent", None)
+        budget = getattr(agent, "_max_stalled_rounds", 0)
+        if (failure_summary.get("progress_requires_check") is True and failure_summary.get("failure_key")
+                and type(budget) is int and 0 < budget <= count
+                and getattr(self, "stage_work", None) is None and getattr(agent, "multi_agent", None) is None):
+            result = copy.deepcopy(failure_summary)
+            result.update(repeat_failure_count=count, paused=True)
+            result["next_action"] = f"Pause automatic retries. {result['next_action']} Resume after the blocking evidence changes."
+            agent.set_break(True)
+            return result
         threshold = self.REPEAT_FAILURE_ESCALATION_THRESHOLD
         cfg = getattr(self, "cfg", None)
         get_value = getattr(cfg, "get_value", None)
