@@ -57,7 +57,7 @@ New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagen
 | --interaction-mode | -im | standard/enhanced/advanced | standard | Interaction mode; enhanced includes planning and memory management, advanced includes adaptive strategies |
 | --seed | | int | Random | Random seed (automatically random if not specified) |
 | --sys-tips | | str | Empty | Override system prompt |
-| --loop | -l | flag | Off | Submit the automatic loop during initialization (supports --loop-msg) |
+| --loop / --no-loop | -l | flag | Off | Submit or disable the automatic loop during initialization (supports --loop-msg) |
 | --loop-msg | | str | Empty | The first message injected when entering the loop |
 | --agent-mode | | single / multi | Unset | Select single Agent or three-layer Global/Super/Sub execution; overrides configuration. See [Multi-agent](11_multi_agent.md) and [Global Agent](13_global_agent.md). |
 | --max-subagents | | int | Unset | Per-Super limit for concurrently running Sub agents (1–128) |
