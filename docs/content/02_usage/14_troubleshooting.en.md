@@ -17,6 +17,9 @@ See [State and Evidence Index](13_global_agent.md) for Global directories and [R
 
 | Symptom or evidence | Interpretation | Next action |
 | --- | --- | --- |
+| `Directory already has an active controller` | The project already has a writer | Stop the existing CLI/Web execution or use another workspace; do not remove the lock file |
+| Project mode/DUT conflict, or relocated identity | The requested path does not match the saved project identity | Reopen the original path with its recorded mode/DUT, or prepare a new project |
+| Global cannot find the requested source | Check saved source roots and path ambiguity | Use ListDUTs to inspect searched roots; name an exact source path or configure allowed roots without manually copying the DUT |
 | Service/interface is open but no execution operation exists | It may be waiting for an explicit request | In single, check whether `loop` / `continue` was submitted; in Global, check input acceptance and operation state rather than repeatedly submitting |
 | Configuration, plugin discovery, or workspace preparation fails | Normal model execution has not started | Follow the first error to plugins, workflow, source paths, and preparation logs before changing the model |
 | `Required workflow MCP tools are unavailable` | Business MCP tool-set preflight failed | Check file-tool enablement, filters, and plugin registration using [MCP Integration](../01_start/03_mcp_mode.md) |

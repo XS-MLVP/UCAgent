@@ -11,6 +11,7 @@ import yaml
 from ucagent.interfaces.cli.arguments import OverrideDict, OverrideValues, get_list_from_str, parse_reference_files
 from ucagent.util.functions import append_python_path
 from ucagent.util.config import get_config, discovery_overrides
+from ucagent.util.project import project_path
 from ucagent.core.multi_agent.mode import agent_role
 from ucagent.core.plugins import configured_application_selectors
 from ucagent.core.agent.settings import agent_scope, scope_path
@@ -38,10 +39,7 @@ def parse_launch_options(args) -> dict:
     if args.as_master is not None:
         if args.workspace is None:
             args.workspace = args.as_master_persist
-            if args.workspace is None:
-                temporary_prefix = "ucagent_master_"
-            else:
-                create_workspace = True
+            create_workspace = True
         if args.dut is None:
             args.dut = "empty"
         args.human = True
@@ -63,6 +61,12 @@ def parse_launch_options(args) -> dict:
         args.override = _append_override(args.override, "agent_run.role", "super")
     elif agent_mode is not None:
         args.override = _append_override(args.override, "runtime_options.agent_mode", agent_mode)
+    if temporary_prefix is None:
+        if args.workspace and (args.workspace.endswith(".tar.gz") or args.workspace.startswith(("http://", "https://"))):
+            create_workspace = False
+        else:
+            args.workspace = str(project_path(args.workspace))
+            create_workspace = True
     discovery = get_config(args.config, discovery_overrides(args.override), args.workspace, discovery=True)
     role = agent_role(discovery)
     scope = scope_path(agent_scope(discovery))
@@ -76,14 +80,12 @@ def parse_launch_options(args) -> dict:
     if internal_super and not all(discovery.get_value("agent_run." + key, None) for key in ("task_id", "workspace_id", "client_id", "result_path")):
         raise ValueError("Internal Super launches require agent_run.task_id/workspace_id/client_id and agent_run.result_path")
     agent_mode = discovery.get_value("runtime_options.agent_mode", "single")
-    if role == "global" and args.workspace is None and temporary_prefix is None:
-        args.workspace = os.getcwd()
     if args.dut is None and role == "global":
         if has_startup_workflow:
             raise ValueError("A startup application requires a DUT name")
         args.dut = "mission"
     if args.dut is None or (args.workspace is None and temporary_prefix is None):
-        argparse.ArgumentParser(prog="ucagent").error("the following arguments are required: workspace, dut")
+        argparse.ArgumentParser(prog="ucagent").error("the following argument is required: dut")
     # Prepare initial commands
     init_cmds = []
     if getattr(args, 'web_terminal', None) is not None:

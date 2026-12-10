@@ -1,10 +1,12 @@
 
 # Web Master User Guide
 
+See [Project Workspaces](15_workspaces.md) for shared CLI, single/multi and Web project rules.
+
 This document provides the complete operational workflow for UCAgent Web Master:
 
 1. Access the Master dashboard to view Agent status
-2. Create and compile tasks on the Launch page
+2. Create/open single or multi projects in Projects, or upload and compile DUT tasks in Launch
 3. Manage task lifecycle on the Task page
 4. Perform batch stage operations and review results on the Agent page
 
@@ -30,7 +32,7 @@ Master retains a local Console for executing Master API, task, terminal, status,
 
 ```bash
 
-# Source repository: temporary workspace
+# Source repository: persistent ./workspace by default
 
 make as_master
 
@@ -68,9 +70,15 @@ When Master and child Agents should run in Docker Swarm, follow the [Docker Swar
 to prepare a 2- or 3-node cluster, then run `make swarm_master` on a manager. The
 target starts Master Web and sets `docker_swarm` as the Launch page's default mode.
 
+### Projects and Launch
+
+**Projects** creates, opens and resumes single/multi projects using the same directories as CLI. The complete form and API contract is in [Project Workspaces](15_workspaces.md). Project processes use local execution; the **Launch** upload/compile flow retains its configured process/container executors. Choose Projects to reopen an existing CLI project without copying it.
+
+A management root can register several project roots. Each multi project uses its own Master database; task IDs belong to that database, so two projects may both contain `task-000001`. Web process stdout/stderr are stored under the project’s `log/web/<client_id>/`.
+
 ### Sharing Management with Multi
 
-One Master writes each management root. Multi connects to it and reuses `/api/tasks`, `/api/relaunch`, stop, CMD control and events; Web displays the same tasks. New tasks receive persistent sequential IDs such as `task-000001`, and completed records remain available. In-place relaunch retains `task_id/workspace_id`, uses a new `client_id`, and preserves logs and accepted artifacts under `.ucagent/master_db/task_history/`.
+One Master writes each management root. Multi connects to it and reuses `/api/tasks`, `/api/relaunch`, stop, CMD control and events; Web displays the same tasks. New tasks receive persistent sequential IDs such as `task-000001`, and completed records remain available. In-place relaunch retains `task_id/workspace_id`, uses a new `client_id`, and preserves preparation logs and accepted artifacts under `.ucagent/master_db/task_history/`; see [Global Agent](13_global_agent.md) for Global/Super/Sub text log locations.
 
 The shared queue still enforces the physical `master_api.max_task_count` limit. Multi additionally declares session execution capacity and named resources; paused work releases execution capacity only after its writers drain. See [Global Agent](13_global_agent.md) for default sessions, reuse decisions and capability differences.
 

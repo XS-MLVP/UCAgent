@@ -27,6 +27,14 @@ Embedded tools are not a prerequisite for standard file tools or testing tools.
 
 ## Execution and Recovery
 
+### How do I run independent projects?
+
+Use a different workspace path, for example `make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B`. An omitted workspace defaults to `./workspace`. For multi, name the existing source in the conversation; changing only `multi.global.policy.root` does not create another project. Web **Projects** supports both single and multi with the same layout. Single projects do not receive a `task-*` wrapper. See [Project Workspaces](15_workspaces.md).
+
+### Why does startup report an active controller or a project identity conflict?
+
+The same project cannot run two single/Global controllers. Stop its existing CLI/Web execution before resuming, or select a different workspace. Keep the declared mode and single DUT when reopening. Do not delete locks or edit project identity files to bypass the error.
+
 ### UCAgent exited midway, how to recover?
 
 First, confirm that the old UCAgent and any external Code Agent have exited, then restart with the same workspace, DUT, and configuration. Enter `status` to confirm the current phase, then enter `loop` or let the external Agent continue. Do not delete `.ucagent/` or output artifacts unless you explicitly intend to start over.
@@ -46,7 +54,7 @@ These `tool_invoke` calls also use the model-operation slot. If active work caus
 
 `config.yaml` is a project configuration file, not a file necessarily provided by pip installation. You can:
 
-- Create your own `config.yaml` in the workspace and pass `--config config.yaml`;
+- Create `<workspace>/config.yaml` and pass `--config <workspace>/config.yaml`, or put project settings in `<workspace>/.ucagent/setting.yaml`;
 - Use the configuration and Makefile from the source repository;
 - Omit `--config` to use the layered default configuration.
 

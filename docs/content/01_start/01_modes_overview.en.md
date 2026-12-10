@@ -14,7 +14,7 @@ Distinguish execution organization, task management, interfaces, and backends; t
 - For natural-language workflow orchestration and delegation, read [Global Agent](../02_usage/13_global_agent.md) and [Multi-Agent](../02_usage/11_multi_agent.md).
 - For browser-based task management, read [Master Mode](04_master_mode.md). Managing several tasks does not imply that those tasks execute in multi mode.
 
-These dimensions do not imply that every combination is supported: the public `multi` entry cannot currently be combined with Master.
+`--agent-mode multi` and `--as-master` cannot appear in the same launch command. A Web Master can launch separate single and multi projects through **Projects**. CLI and Web share the [project workspace rules](../02_usage/15_workspaces.md).
 
 ## Normal Mode
 
@@ -77,7 +77,7 @@ ucagent --as-master-persist --as-master
 
 Notes:
 
-- `--as-master` is required to enter Master mode; `--as-master-persist` only specifies the persistent workspace directory (default `/tmp/ucagent_master`) and must be used in combination with `--as-master`. `make as_master` uses a temporary workspace, while `make as_master_persist` retains the Master workspace.
+- `--as-master` enters Master mode with persistent storage in `./workspace` by default. `--as-master-persist` selects a management directory and must be combined with `--as-master`. Both `make as_master` and `make as_master_persist` retain the Master workspace.
 - See [Web Master User Guide](../02_usage/07_web_master.md) for Launch backend, model configuration, and console command descriptions.
 
 See [Master Mode](04_master_mode.md) for hands-on practice, and [Web Master User Guide](../02_usage/07_web_master.md) for detailed feature explanations.

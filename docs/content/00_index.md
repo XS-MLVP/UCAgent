@@ -55,6 +55,8 @@ UCAgent 是面向数字电路单元测试的 AI 验证代理。它读取 DUT 和
 
 ### 功能介绍
 
+- **[项目工作区](./02_usage/15_workspaces.md)**：选择独立项目根，在 CLI 与 Web 中共用 single/multi 目录和恢复规则。
+
 - **[直接使用](./02_usage/01_direct.md)**：使用 LangChain 后端在本地直接运行
 - **[人机协同](./02_usage/02_assit.md)**：在 UCAgent 验证过程中进行人机协同
 - **[参数说明](./02_usage/03_option.md)**：命令行的各个参数说明

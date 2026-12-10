@@ -52,8 +52,10 @@ ucagent --version
 准备好 RTL 构建工具和 OpenCode 后，在包含 RTL 和规格的项目目录打开 Global：
 
 ```bash
-ucagent --agent-mode multi --backend opencode --tui
+ucagent --agent-mode multi --backend opencode --tui --log
 ```
+
+项目自动创建在 `./workspace`，源码可以留在启动目录中；更换 workspace 就是另一套独立项目。目录规则见[项目工作区](docs/content/02_usage/15_workspaces.md)。
 
 在对话框里用一句话请求 ToffeeUT 验证，写清 DUT 顶层、RTL 和规格。完整例子见 [Global Agent 上手指南](https://ucagent.open-verify.cc/content/02_usage/13_global_agent/)。
 
@@ -143,12 +145,14 @@ python -m ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
 沿用上面的 OpenCode 与模型配置，在仓库根目录启动：
 
 ```bash
-make multi MULTI_BACKEND=opencode \
-  MULTI_OVERRIDES="--override multi.global.policy.root=output"
+make multi MULTI_BACKEND=opencode
+
+# 另起独立项目
+make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B
 ```
 
-进入后输入：“用 ToffeeUT 验证 examples/Adder 下的 Adder。”
-Global 会话保存在 `output/default/`，新任务工作区位于 `output/task-000001/workspace/` 等目录。
+启动后输入：“对 examples/Adder 进行 ToffeeUT 验证”。UCAgent 自动创建 workspace，并从原始源码准备任务，无需手动复制 DUT。
+默认项目根是 `workspace/`，其中 `.ucagent/` 保存状态，`output/default/` 保存 Global 会话，`output/task-000001/workspace/` 保存任务，`log/` 保存日志。
 在 Agent 树选择 Super/Sub 查看执行详情，后续任务继续在 Global 输入。
 更多配置见 [Multi 使用说明](docs/content/02_usage/11_multi_agent.md)。
 
@@ -176,7 +180,7 @@ make as_master_persist
 ucagent --as-master-persist  --as-master
 ```
 
-然后在浏览器中访问 `http://localhost:8800` 即可。
+然后在浏览器中访问 `http://localhost:8800`。默认管理目录为 `./workspace`；使用 `ucagent web_management --as-master` 可指定其他管理目录。
 
 ### 容器启动
 
@@ -188,7 +192,8 @@ docker run -it --rm \
   -e OPENAI_API_KEY=<your_openai_api_key> \
   -e OPENAI_MODEL=<your_openai_model> \
   -p 8800:8800 \
-  ghcr.io/xs-mlvp/ucagent:latest ucagent --as-master-persist  --as-master
+  -v "$PWD/web_management:/workspaces" \
+  ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master
 ```
 
 也可以通过 docker 的 `--env-file` 指定环境变量文件，用一份文件替代多个 `-e` 参数：
@@ -197,7 +202,8 @@ docker run -it --rm \
 docker run -it --rm \
   --env-file ~/.ucagent_docker_env \
   -p 8800:8800 \
-  ghcr.io/xs-mlvp/ucagent:latest ucagent --as-master-persist --as-master
+  -v "$PWD/web_management:/workspaces" \
+  ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master
 ```
 
 `~/.ucagent_docker_env` 内容示例如下。注意与 `~/.ucagent_env` 不同：这里不写 `export`，且 `#` 注释必须独占一行（写在行内会被当作变量值的一部分）：
@@ -221,7 +227,7 @@ OPENAI_OUTPUT_SIZE=<max_output_size>
 
 ### 基本操作
 
-1. 在Web界面中，点击`+`按钮（或者launch按钮），创建一个新的任务。
+1. 在 **Projects** 中创建或打开 workspace，选择 single/multi，再点击 **Start / resume**；已有 CLI 项目也可在此打开。需要上传和编译 RTL 时使用 **Launch**。
 2. 在Agent列表中，点击API按钮，连接到具体Agent的控制页面。
 3. 在Agent控制页面中，点击web terminal按钮，打开在线终端。
 4. 本地启动ucagent 通过 --master 参数连接到已有的Master服务。
@@ -292,7 +298,7 @@ A: 检查端口是否被占用，确认防火墙设置，可以通过 `--mcp-ser
 
 **Q: 为何有上次执行信息残留？**
 
-A: UCAgent 默认会从工作目录中查找 `.ucagent/ucagent_info.json` 文件，来加载上次执行信息接着执行。如果不需要历史信息，请删除该文件或者使用参数 `--no-history` 忽略加载历史。
+A: 相同 workspace 用于恢复原项目。single 从执行目录的 `.ucagent/ucagent_info.json` 恢复阶段；multi 恢复项目内的 Global 会话与任务。新项目请更换 workspace；`--no-history` 不是切换项目或清空 multi 历史的方式。详见[项目工作区](docs/content/02_usage/15_workspaces.md)。
 
 **Q: 如何运行长时间验证？**
 

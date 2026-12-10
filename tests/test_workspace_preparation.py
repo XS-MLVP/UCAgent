@@ -494,3 +494,24 @@ def test_incremental_and_multirun_use_current_entrypoints():
     import re
     guide = re.search(r"while \[ ! -f '(guide_doc/[^']+)'", multirun)[1]
     assert (ROOT / 'ucagent/applications/ToffeeUT/src/toffee_ut' / guide).is_file()
+
+
+def test_relative_sources_search_roots_and_reject_ambiguity(tmp_path):
+    """A user-named source resolves outside project storage while keeping path boundaries."""
+    from ucagent.util.project import declare_project
+    project = tmp_path / 'workspace'
+    project.mkdir()
+    source = raw_dut(tmp_path / 'examples/Adder')
+    catalog = DUTCatalog(project, [str(tmp_path)])
+    assert catalog.resolve('Adder', 'examples/Adder') == ('Adder', source)
+    with pytest.raises(ValueError, match='workspace roots'):
+        catalog.source('../../')
+    duplicate = raw_dut(project / 'examples/Adder')
+    with pytest.raises(ValueError, match='Ambiguous source_workspace'):
+        catalog.source('examples/Adder')
+    assert catalog.source(str(source)) == source
+    assert catalog.source(str(duplicate)) == duplicate
+    other = tmp_path / 'workspace_B'
+    declare_project(other, 'multi')
+    raw_dut(other / 'output/task-000001/workspace')
+    assert all(not Path(row['source_workspace']).is_relative_to(other) for row in catalog.list()['duts'])

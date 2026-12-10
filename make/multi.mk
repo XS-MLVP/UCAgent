@@ -6,7 +6,7 @@ ROOT_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 PYTHON ?= python3
 MULTI_PYTHON ?= $(if $(wildcard $(ROOT_DIR)/.venv/bin/python),$(ROOT_DIR)/.venv/bin/python,$(PYTHON))
 MULTI_UCAGENT ?= $(MULTI_PYTHON) "$(ROOT_DIR)/ucagent.py"
-MULTI_WORKSPACE ?= $(CURDIR)
+MULTI_WORKSPACE ?= $(CURDIR)/workspace
 MULTI_CONFIG ?= $(ROOT_DIR)/config.yaml
 MULTI_UI ?= --tui
 
@@ -45,7 +45,7 @@ multi_help: ## Show unified Multi launch options
 	@printf '%s\n' \
 		'Usage: make multi [VARIABLE=value ...]' \
 		'' \
-		'  MULTI_WORKSPACE      project/search directory (default: current directory)' \
+		'  MULTI_WORKSPACE      project/search directory (default: ./workspace)' \
 		'  MULTI_CONFIG         config file (default: repository config.yaml)' \
 		'  MULTI_BACKEND        Global backend; inherited unless a child overrides it' \
 		'  MULTI_DUT            optional initial DUT name' \

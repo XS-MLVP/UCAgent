@@ -1,6 +1,8 @@
 
 # 直接使用
 
+项目目录和 single/multi/Web 的统一规则见[项目工作区](15_workspaces.md)。
+
 使用 `--backend langchain` 时，UCAgent 在一个终端内直接连接模型，并在进程内绑定验证工具。
 
 本文用 `toffee-ut:ut` 验证已选定的 DUT，默认输出到 `<workspace>/ut_project/`。

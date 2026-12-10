@@ -69,7 +69,20 @@ tmux attach-session -t ucagent_multi
 
 不要依赖固定的 `sleep 10` 判断任务是否就绪；用日志、端口检查或 Agent 状态确认。需要停止时先在 pane 中终止对应进程，再关闭 tmux 会话。
 
+### 多个独立 Global 项目
+
+在两个终端分别启动，再在各自对话中指定要验证的源码（如 `examples/Adder`），无需手动复制到项目根：
+
+```bash
+make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_A
+make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B
+```
+
+每个根目录拥有自己的 `.ucagent/`、`output/` 和 `log/`；停止 A 不影响 B，各项目可以分别拥有 `task-000001`。使用原 workspace 是续跑原项目，不是另建独立项目；只改输出根不能绕过同项目控制锁。完整规则见[项目工作区](../02_usage/15_workspaces.md)。
+
 ## 5. Master 多任务
+
+通过 **Projects** 登记独立的 single/multi 项目根，分别启动、恢复或停止项目；项目入口当前使用本地进程。需要上传准备 DUT 或选择容器执行器时，再使用下面的 **Launch** 流程。
 
 任务数量较多时，启动一个 Master，让 Launch 页面为每个任务创建独立 workspace，并按 `process`、Docker、Docker Swarm 或 Kubernetes 拉起子 Agent。Master 的 `master_api.max_task_count` 控制同时运行的任务数，超出后进入等待队列。
 

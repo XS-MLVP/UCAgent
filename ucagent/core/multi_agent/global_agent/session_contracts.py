@@ -37,7 +37,7 @@ class SuperRequest(StrictContract):
     workflow: str = Field(pattern=r"^[^:]+:[^:]+$")
     instruction: str = Field(min_length=1, max_length=32000)
     launch_profile: str = Field(default="standard", min_length=1)
-    source_workspace: str | None = Field(default=None, description="Exact DUT source from ListDUTs, or a project-relative directory.")
+    source_workspace: str | None = Field(default=None, description="Exact DUT source from ListDUTs, or a directory relative to the project or its source roots. Use an absolute path when ambiguous.")
     dut_name: str | None = Field(default=None, min_length=1, pattern=r"^[A-Za-z_][A-Za-z0-9_$-]*$", description="Concrete DUT module name; required when the source contains multiple DUTs.")
     preparation: dict[str, Any] = Field(default_factory=dict, description="Workflow preparation options from ListWorkflows; omit to use defaults.")
     task_id: str | None = Field(default=None, pattern=ID_PATTERN, description="Explicit existing Master task to continue.")

@@ -94,6 +94,8 @@ stage:
 
 列表字段（尤其是 `stage`、`checker`、`reference_files`）由后层整体替换。需要复用已有阶段时，可以用下文的 `ref` 和 `expand` 组成所需的完整列表。
 
+项目根在发现工作区配置前确定，默认 `<启动目录>/workspace`；显式 `--config` 仍遵循上述搜索规则。运行中的工作流 `{WORKSPACE}` 指实际执行目录：single 为项目根，multi 为 Super 工作区。更换项目根不会改变 `{OUT}` 的名称。详见[项目工作区](../02_usage/15_workspaces.md)。
+
 常用模板变量：
 
 | 变量 | 含义 |

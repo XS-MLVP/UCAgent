@@ -94,6 +94,8 @@ When selecting an application workflow, its configuration baseline is inserted a
 
 Later configuration layers replace each list as a whole. Use `ref` and `expand` below to build a complete list from reusable stages.
 
+The project root is resolved before workspace configuration discovery; its default is `<launch cwd>/workspace`. Explicit `--config` paths retain the search rules above. `{WORKSPACE}` in an executing workflow remains its actual execution directory: the project root for single and the Super workspace for multi. Changing the project root does not rename `{OUT}`. See [Project Workspaces](../02_usage/15_workspaces.md).
+
 Common template variables:
 
 | Variable | Meaning |

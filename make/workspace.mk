@@ -36,14 +36,14 @@ continue_%: ## Resume the selected workflow without preparing inputs again
 	$(CMD) $(WORKSPACE_ARGS) $(ARGS)
 
 # Workspace cleanup
-reset_%: ## Remove generated tests, agent state, reports, and workspace Markdown
-	rm $(CWD)/unit_test -rf  || true
-	rm $(CWD)/.ucagent -rf  || true
-	rm $(CWD)/uc_test_report -rf  || true
-	rm $(CWD)/*.md -rf  || true
+reset_%: ## Partial reset is unsupported; use clean_<DUT> then init_<DUT>
+	@echo "Partial reset is unsupported: clean_$* deletes the whole workspace; init_$* prepares inputs again."
+	@exit 2
 
-clean_%: ## Remove the entire DUT workspace
-	rm -rf $(CWD)
+# Keep the specific pattern before clean_% so it cannot select another project.
+clean_test_%: ## Partial test deletion is unsupported; use clean_<DUT> for a fresh project
+	@echo "Partial test deletion is unsupported: use clean_$* for a fresh workspace."
+	@exit 2
 
-clean_test_%: ## Remove only the generated unit_test directory
-	rm -rf $(CWD)/unit_test
+clean_%: ## Delete the stopped DUT workspace selected by CWD, including inputs and history
+	$(PYTHON) -m ucagent.util.workspace_cleanup project --workspace '$(subst ','"'"',$(CWD))'

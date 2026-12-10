@@ -32,6 +32,14 @@ This is a responsibility tree, not one Python process per role. Super is a separ
 
 The application connects these components and injects endpoint and launcher capabilities; core does not import runtime or interfaces to construct network services. Global owns public multi workflow selection; the internal engine in `core/workflow/` is not part of this public startup chain. See [Workflow Handoff](../02_usage/12_workflow_handoff.md).
 
+## Project Paths and Ownership
+
+`util/project.py` resolves the project root and reads/writes `.ucagent/project.json`. `launcher/preparation.py` retains the project controller lease until shutdown, derives execution/log paths, and passes `project_root` separately from the task workspace. Single executes at the project root; Global executes under `output/default/global/`; internal Supers retain their own task workspace without declaring another project. Source discovery and preparation exclude project logs and managed output trees.
+
+`api_master/projects.py` registers roots in the existing workspace store and reuses launch/relaunch and task execution. It validates the shared identity and controller lease rather than creating another scheduler. A standalone Web Master keeps management records in `.ucagent/master_db/` and its controller state in `.ucagent/master/`. This avoids writing a business project's stage checkpoint. Layouts, configuration and user-facing constraints are specified in [Project Workspaces](../02_usage/15_workspaces.md).
+
+`tests/test_project_workspaces.py` covers default paths, locks, CLI/Web reopening, independent single/single, multi/multi and mixed lifetimes, project-local plugin discovery, and Global→Super→Sub completion. `tests/test_project_page.js` covers page registration and execution controls.
+
 ## Master and Runtime Boundaries
 
 `AgentSessions` receives a `TaskClient`; it does not construct HTTP paths, decode response envelopes or catch requests exceptions. The HTTP adapter maps connection failures to `TaskUnavailable` and missing tasks to `TaskNotFound`. Global and standalone TUI share state projection. Runtime snapshots cannot overwrite task identity, process state or accepted evidence, or merge another client's state into the current execution.

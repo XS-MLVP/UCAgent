@@ -65,6 +65,7 @@ nav:
       - 任务、工作区和工作流: content/01_start/05_architecture.md
       - 结果分析与流程总结: content/01_start/06_summary.md
   - 功能介绍:
+      - 项目工作区: content/02_usage/15_workspaces.md
       - 直接使用: content/02_usage/01_direct.md
       - 人机协同验证: content/02_usage/02_assit.md
       - 参数说明: content/02_usage/03_option.md
@@ -172,6 +173,7 @@ plugins:
             任务、工作区和工作流: Tasks, Workspaces, and Workflows
             结果分析与流程总结: Results and Workflow Summary
             功能介绍: User Guide
+            项目工作区: Project Workspaces
             直接使用: Direct Use
             人机协同验证: Human–Agent Collaboration
             参数说明: CLI Options

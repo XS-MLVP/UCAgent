@@ -724,7 +724,7 @@
       "--as-master-persist"
     ],
     "default": null,
-    "const": "/tmp/ucagent_master",
+    "const": "workspace",
     "nargs": "?",
     "type": "str",
     "choices": null,

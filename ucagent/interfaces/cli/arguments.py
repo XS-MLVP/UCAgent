@@ -143,7 +143,7 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
                 "  %(prog)s workspace Adder --mcp-server")
     if prog == "ucagent":
         examples = ("The default workflow for a new direct task is toffee-ut:ut.\n"
-                    "Subcommands: attach, prepare-workspace. Use --list-apps to list applications.\n\n"
+                    "Subcommands: attach, prepare-workspace, clean-project. Use --list-apps to list applications.\n\n"
                     + examples + "\n  %(prog)s unittest workspace Adder"
                     "\n  %(prog)s --as-master\n  %(prog)s --list-apps")
     parser = _TaskArgumentParser(
@@ -177,7 +177,7 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
         default=None,
         help=(
             "Workspace directory, local .tar.gz archive, or http(s) .tar.gz URL to run the agent in. "
-            "Optional when '--as-master/--upgrade' is used."
+            "Defaults to ./workspace. Relative paths are resolved from the launch directory."
         )
     )
 
@@ -602,13 +602,13 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
         "--as-master-persist",
         type=str,
         nargs="?",
-        const="/tmp/ucagent_master",
+        const="workspace",
         default=None,
         metavar="path",
         help=(
-            "Use persistent workspace directory when running as master (instead of temporary directory). "
+            "Select the Master management workspace (persistent by default). "
             "If path is provided, use it as the workspace directory. "
-            "If no path is provided, default to /tmp/ucagent_master."
+            "If no path is provided, default to ./workspace."
         )
     )
 
@@ -709,7 +709,7 @@ def get_args(argv=None) -> argparse.Namespace:
     selector.add_argument("arguments", nargs=argparse.REMAINDER)
     parsed, leading_options = selector.parse_known_args(arguments)
     name, *remaining = parsed.arguments or [""]
-    if not leading_options and name in {"attach", "prepare-workspace"}:
+    if not leading_options and name in {"attach", "prepare-workspace", "clean-project"}:
         from .attach import add_attach_arguments
         from .workspace_preparation import add_preparation_arguments
 
@@ -717,6 +717,8 @@ def get_args(argv=None) -> argparse.Namespace:
         subparsers = commands.add_subparsers(dest="subcommand", required=True)
         add_attach_arguments(subparsers.add_parser("attach", description="Connect to an existing Agent session"))
         add_preparation_arguments(subparsers.add_parser("prepare-workspace", description="Prepare a workspace for a workflow", allow_abbrev=False))
+        clean = subparsers.add_parser("clean-project", description="Delete one stopped project, including its inputs and history", allow_abbrev=False)
+        clean.add_argument("--workspace", default="workspace", help="Project directory to delete (default: ./workspace)")
         return commands.parse_args(arguments)
 
     parser = build_argument_parser()

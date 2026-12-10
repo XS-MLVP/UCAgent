@@ -52,8 +52,10 @@ See the [installation guide](https://ucagent.open-verify.cc/en/content/01_start/
 Once the RTL build tools and OpenCode are ready, open Global from the project directory containing your RTL and specification:
 
 ```bash
-ucagent --agent-mode multi --backend opencode --tui
+ucagent --agent-mode multi --backend opencode --tui --log
 ```
+
+The project is created under `./workspace`; source inputs can stay in the launch directory. Select another workspace for an independent project. See [Project Workspaces](docs/content/02_usage/15_workspaces.en.md).
 
 In one sentence, request ToffeeUT verification and name the DUT top module, RTL, and specification. See the [Global Agent guide](https://ucagent.open-verify.cc/en/content/02_usage/13_global_agent/) for a complete example.
 
@@ -143,12 +145,14 @@ If the verification results need to be delivered, it is recommended to:
 Reuse the OpenCode and model configuration above, then run from the repository root:
 
 ```bash
-make multi MULTI_BACKEND=opencode \
-  MULTI_OVERRIDES="--override multi.global.policy.root=output"
+make multi MULTI_BACKEND=opencode
+
+# Start another independent project
+make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B
 ```
 
-Then enter: “Verify Adder in examples/Adder with ToffeeUT.”
-The Global session is saved under `output/default/`; new task workspaces use paths such as `output/task-000001/workspace/`.
+After startup, enter: “Perform ToffeeUT verification on examples/Adder.” UCAgent creates the workspace automatically and prepares task inputs from the source; no manual copy is needed.
+The default project root is `workspace/`: `.ucagent/` stores state, `output/default/` stores the Global session, `output/task-000001/workspace/` stores a task, and `log/` stores logs.
 Select Super/Sub in the Agent tree to inspect execution, and enter subsequent tasks in Global.
 See the [Multi-Agent guide](https://ucagent.open-verify.cc/en/content/02_usage/11_multi_agent/) for more options.
 
@@ -176,7 +180,7 @@ make as_master_persist
 ucagent --as-master-persist --as-master
 ```
 
-Then visit `http://localhost:8800` in your browser.
+Then visit `http://localhost:8800` in your browser. Management storage defaults to `./workspace`; use `ucagent web_management --as-master` to select another directory.
 
 ### Docker Startup
 
@@ -188,7 +192,8 @@ docker run -it --rm \
   -e OPENAI_API_KEY=<your_openai_api_key> \
   -e OPENAI_MODEL=<your_openai_model> \
   -p 8800:8800 \
-  ghcr.io/xs-mlvp/ucagent:latest ucagent --as-master-persist --as-master
+  -v "$PWD/web_management:/workspaces" \
+  ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master
 ```
 
 Alternatively, use Docker's `--env-file` to provide the environment variables from a single file instead of multiple `-e` flags:
@@ -197,7 +202,8 @@ Alternatively, use Docker's `--env-file` to provide the environment variables fr
 docker run -it --rm \
   --env-file ~/.ucagent_docker_env \
   -p 8800:8800 \
-  ghcr.io/xs-mlvp/ucagent:latest ucagent --as-master-persist --as-master
+  -v "$PWD/web_management:/workspaces" \
+  ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master
 ```
 
 An example `~/.ucagent_docker_env` is shown below. Unlike `~/.ucagent_env`, do not use `export` here, and `#` comments must be on their own line (an inline `#` becomes part of the value):
@@ -221,7 +227,7 @@ After successful startup, visit `http://localhost:8800` in your browser.
 
 ### Basic Operations
 
-1. In the web interface, click the `+` button (or launch button) to create a new task.
+1. In **Projects**, create or open a workspace, select single/multi, then click **Start / resume**. Existing CLI projects can be opened here too. Use **Launch** when uploading and compiling RTL.
 2. In the Agent list, click the API button to connect to the control page of a specific Agent.
 3. In the Agent control page, click the web terminal button to open the online terminal.
 4. Start ucagent locally and connect to an existing Master service via the --master parameter.
@@ -293,7 +299,7 @@ A: Check if the port is occupied, verify firewall settings, and you can specify 
 
 **Q: Why is there information from the last execution?**
 
-A: UCAgent by default looks for the `.ucagent/ucagent_info.json` file in the working directory to load previous execution information and continue. If you don't need history, delete this file or use the `--no-history` parameter to ignore loading history.
+A: Reusing a workspace resumes its project. Single restores stages from its execution directory’s `.ucagent/ucagent_info.json`; multi restores the project’s Global session and tasks. Select another workspace for a new project. `--no-history` does not switch projects or clear multi history. See [Project Workspaces](docs/content/02_usage/15_workspaces.en.md).
 
 **Q: How to run long-duration verification?**
 

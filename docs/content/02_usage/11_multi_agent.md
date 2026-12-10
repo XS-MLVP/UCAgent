@@ -12,15 +12,17 @@
 ucagent --agent-mode multi --backend opencode --tui
 
 # 在源码仓库中直接提交 Adder 验证
-ucagent ./examples/Adder Adder --agent-mode multi --backend opencode \
-  --application toffee-ut:ut --max-subagents 2 --tui
+ucagent --agent-mode multi --backend opencode --max-subagents 2 --tui \
+  --loop-msg "对 examples/Adder 进行 ToffeeUT 验证"
 
 # 在源码仓库中用 Make 启动交互入口
-make multi MULTI_BACKEND=opencode \
-  MULTI_OVERRIDES="--override multi.global.policy.root=output"
+make multi MULTI_BACKEND=opencode
+
+# 第二套独立项目
+make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B
 ```
 
-其中 `multi.global.policy.root=output` 将 Global 会话放在项目的 `output/default/`，新任务工作区放在 `output/task-000001/workspace/` 等目录。`multi.global.policy.root` 相对项目目录解析；它与子工作流产物目录 `--output` 不同，详见 [Global Agent](13_global_agent.md)。
+CLI 和 Make 会自动创建 `./workspace`。执行 `make multi MULTI_BACKEND=opencode` 后，输入“对 examples/Adder 进行 ToffeeUT 验证”即可；Global 使用原始源码并自动准备任务工作区，无需手动复制 DUT。项目内 `output/default/` 保存 Global 会话，`output/task-000001/workspace/` 保存任务，无需覆盖输出根。换 workspace 即可另起独立项目；`--output` 选择工作流产物目录，不是项目根。详见[项目工作区](15_workspaces.md)。
 
 无初始任务时只有 Global，默认进入 TUI，不调用模型、不创建 Super/Sub。`--human` 选择 Console。`--loop-msg "任务"` 提供一次初始自然语言输入；没有指定工作流的 `--loop` 提交一次验证当前 DUT 的请求。
 
@@ -287,7 +289,7 @@ common:
 
 提交后先等 MCP 响应收拢，再让通用 CLI 后端结束本轮；CLI 取消作用于其进程组。实际模型请求、子进程、在途工具未退出时继续显示 pending，不提前释放资源。Console 的退出宽限与强退见[运行控制](10_runtime_control.md)。
 
-默认 `log/ucagent-log.log` 记录调度事件，`log/ucagent-msg.log` 记录消息；可用 `--log-file/--msg-file` 覆盖。事件关联 backend/session/task/attempt。消息沿用现有 text 正文过滤，外部事件原始字典不灌入模型或消息正文；未知 CLI 事件留在私有 stdout。必要的 planning_token/step_token 保留在实际协议中。
+启用 `--log` 后（`make multi` 默认启用），`<project>/log/global/ucagent-log.log` 记录调度事件，`<project>/log/global/ucagent-msg.log` 记录消息；可用 `--log-file/--msg-file` 覆盖。事件关联 backend/session/task/attempt。消息沿用现有 text 正文过滤，外部事件原始字典不灌入模型或消息正文；未知 CLI 事件留在私有 stdout。必要的 planning_token/step_token 保留在实际协议中。
 
 `TaskStatus` 提供累计 backend 轮次、受管工具次数与剩余时间。CLI 不可观测的内部模型轮次显示 null，不伪造为 0。`SubAgentTool.call_count` 是实际工具调用数，worker 数量另看 `metrics.worker_starts`。
 

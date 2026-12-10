@@ -116,17 +116,18 @@ master_api_start --timeout 60          # 心跳超时阈值改为 60 秒（默�
 或使用命令行参数直接开启 Master：
 
 ```bash
-# 最简：不需要 workspace/dut，自动使用 /tmp/ucagent_master 作为 fake DUT
+
+# 最简：管理目录默认持久保存到 ./workspace，不需要 DUT
 ucagent --as-master
 
 # 指定监听地址
 ucagent --as-master 0.0.0.0:9900
 
-# 在已有 workspace 下随 Agent 一起启动 Master
-ucagent workspace/ my_dut.v --as-master
+# 选择独立的管理目录
+ucagent web_management --as-master
 ```
 
-> `--as-master`（无 workspace/dut）会自动在 `/tmp/ucagent_master/` 下创建 fake DUT，并以交互模式（`-hm`）启动，仅用于托管 Master 服务，不做任何验证任务。
+> 通过首页 **Projects** 创建或打开 single/multi 项目；管理目录和业务项目目录可以分开。CLI/Web 共用的目录、输入与恢复规则见[项目工作区](../../docs/content/02_usage/15_workspaces.md)，Master 运行方式见[Web Master 指南](../../docs/content/02_usage/07_web_master.md)。
 
 ### Web 面板
 

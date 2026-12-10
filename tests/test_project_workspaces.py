@@ -1,0 +1,351 @@
+"""Project identity, launch paths and shared CLI/Web workspace regressions."""
+from contextlib import ExitStack
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ucagent.interfaces.cli.arguments import get_args
+from ucagent.interfaces.cli.options import parse_launch_options
+from ucagent.launcher.plan import LaunchRequest
+from ucagent.launcher.preparation import prepare_launch
+from ucagent.util.persistence import DirectoryLease
+from ucagent.util.project import declare_project, project_path, read_project
+from ucagent.util.config import Config, get_config
+from ucagent.interfaces.server.api_master.server import MasterApiServer
+from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
+from test_multi_launch import process_fixture
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_project_default_and_identity(tmp_path, monkeypatch):
+    """Defaults use the caller's directory and identities cannot change mode or DUT."""
+    monkeypatch.chdir(tmp_path)
+    assert project_path() == tmp_path / 'workspace'
+    a = tmp_path / 'A'
+    declare_project(a, 'single', 'DUT')
+    assert declare_project(a, 'single', 'DUT') == read_project(a)
+    for mode, dut in [('multi', None), ('single', 'Other')]:
+        with pytest.raises(ValueError, match='declared'):
+            declare_project(a, mode, dut)
+    (a / '.ucagent/project.json').write_text('{bad')
+    with pytest.raises(ValueError):
+        declare_project(a, 'single', 'DUT')
+    assert (a / '.ucagent/project.json').read_text() == '{bad'
+
+
+@pytest.mark.parametrize('mode', ['single', 'multi'])
+def test_project_paths_and_exclusive_execution(tmp_path, monkeypatch, mode):
+    """Two roots separate logs; the same root cannot start a second controller."""
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / 'config.yaml'
+    config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: blank\n')
+    for name in ('A', 'B'):
+        project = tmp_path / name
+        args = [str(project), 'DUT', '--agent-mode', mode, '--config', str(config), '--log']
+        request = LaunchRequest(**parse_launch_options(get_args(args)))
+        with ExitStack() as cleanup:
+            prepared, _, _ = prepare_launch(request, cleanup=cleanup)
+            expected = project if mode == 'single' else project / 'output/default/global'
+            assert Path(prepared.workspace) == expected
+            assert prepared.project_root == str(project)
+            log = project / 'log' / ('global' if mode == 'multi' else '')
+            assert (log / 'ucagent-log.log').is_file()
+            assert (log / 'ucagent-msg.log').is_file()
+            assert not (tmp_path / 'log').exists()
+            assert read_project(project)['mode'] == mode
+            with ExitStack() as second, pytest.raises(RuntimeError, match='active controller'):
+                prepare_launch(request, cleanup=second)
+        # Closing an instance releases the real project lock for either interface.
+        lease = DirectoryLease(project / '.ucagent/controller.lock')
+        lease.close()
+
+
+def test_master_uses_persistent_default_and_separate_control_state(tmp_path, monkeypatch):
+    """The management process never writes a single project's execution checkpoint."""
+    monkeypatch.chdir(tmp_path)
+    request = LaunchRequest(**parse_launch_options(get_args(['--as-master'])))
+    assert request.temporary_prefix is None
+    prepared, _, _ = prepare_launch(request)
+    assert prepared.project_root == str(tmp_path / 'workspace')
+    assert Path(prepared.workspace) == tmp_path / 'workspace/.ucagent/master'
+    assert read_project(tmp_path / 'workspace') is None
+
+
+@pytest.fixture
+def web_projects(tmp_path):
+    """Serve authenticated project APIs using isolated management storage."""
+    server = MasterApiServer(workspace=str(tmp_path / 'manager'), host='127.0.0.1', port=0, sock='',
+        password='test-password', cfg=Config({'launch': {'file_browser_roots': [str(tmp_path)],
+            'default_args': {'launch_mode': ['process']}}}))
+    with TestClient(server._app) as client:
+        client.auth = ('', 'test-password')
+        yield server, client
+    server.stop()
+
+
+@pytest.mark.parametrize('mode', ['single', 'multi'])
+def test_web_opens_cli_project_in_place(web_projects, tmp_path, mode):
+    """Web and CLI share project identity and never add a wrapper task directory."""
+    server, client = web_projects
+    root = tmp_path / mode
+    declare_project(root, mode, 'DUT' if mode == 'single' else None)
+    response = client.post('/api/projects', json={'workspace': str(root)})
+    assert response.status_code == 200, response.text
+    key = response.json()['project']['project_id']
+    ws = server._get_workspace(key)
+    assert ws['workspace_dir'] == ws['picker_workspace'] == str(root)
+    req = server._normalized_launch_request({'workspace_id': key, 'dut_name': 'DUT'})
+    _, prepared, _, state = server._validated_launch_context(req)
+    command, _ = server._build_ucagent_command(req, prepared, {"host": "127.0.0.1", "port": 0, "password": "fixture"})
+    assert str(root) in command and '--agent-mode' in command
+    assert command[command.index('--agent-mode') + 1] == mode
+    assert state == 'ready' and not (root / key).exists()
+    assert client.get('/api/projects').json()['projects'][0]['mode'] == mode
+    assert client.get('/projects/').status_code == 200
+    lease = DirectoryLease(root / '.ucagent/controller.lock')
+    try:
+        with pytest.raises(RuntimeError, match='active controller'):
+            server._validated_launch_context(req)
+    finally:
+        lease.close()
+
+
+def test_web_project_boundary_and_identity_errors(web_projects, tmp_path):
+    """Malformed mode, path escapes and identity changes fail before launching."""
+    _, client = web_projects
+    for body in ({'workspace': '/outside-projects', 'mode': 'single'},
+                 {'workspace': 'bad', 'mode': 'unknown'}, {'workspace': ''}):
+        assert client.post('/api/projects', json=body).status_code == 400
+    path = str(tmp_path / 'single')
+    assert client.post('/api/projects', json={'workspace': path, 'mode': 'single', 'dut': 'DUT'}).status_code == 200
+    assert client.post('/api/projects', json={'workspace': path, 'mode': 'multi'}).status_code == 400
+    client.auth = ('', 'incorrect')
+    assert client.post('/api/projects', json={'workspace': 'blocked', 'mode': 'single'}).status_code == 401
+
+
+def test_web_starts_real_multi_project_and_preserves_cli_layout(process_fixture):
+    """A Web project starts a real Global/Super/Sub and resumes the same project."""
+    workspace, plugin, config = process_fixture
+    server = MasterApiServer(workspace=str(workspace.parent / 'web'), host='127.0.0.1', port=0, sock='',
+        cfg=get_config(str(config), cfg_override=[{'launch.file_browser_roots': [str(workspace.parent)]}], workspace=str(workspace)))
+    assert server.start()[0]
+    try:
+        project = server._open_project(str(workspace), 'multi')
+        task = server._start_project(project['project_id'], {'dut_name': 'DUT',
+            'applications': ['multi-evidence:verify'], 'application_sources': [str(plugin)],
+            'config': str(config), 'backend': 'fixture_multi', 'override': {'multi.global.policy.application_selectors': [str(plugin)]},
+            'exit_on_completion': True})
+        deadline = time.monotonic() + 55
+        while time.monotonic() < deadline:
+            server._refresh_task_states()
+            if task['process_status'] in {'stopped', 'failed'}:
+                break
+            time.sleep(.1)
+        assert task['process_status'] == 'stopped', server._task_public(task)
+        assert task['exit_code'] == 0, Path(task['stderr_log_path']).read_text()[-5000:]
+        assert (workspace / 'output/default/session.json').is_file()
+        assert (workspace / 'output/task-000001/workspace/out/result.txt').read_text() == 'evidence'
+        assert (workspace / '.ucagent/master_db/management.sqlite3').is_file()
+        assert (workspace / 'log/global/ucagent-log.log').is_file()
+        assert not (workspace / project['project_id']).exists()
+        # Reopen through CLI using the exact same project and workflow evidence.
+        command = [sys.executable, str(ROOT / 'ucagent.py'), str(workspace), 'DUT', '--agent-mode', 'multi',
+            '--application', 'multi-evidence:verify', '--config', str(config), '--exit-on-completion',
+            '--override', 'multi.global.policy.application_selectors=' + json.dumps([str(plugin)])]
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=55)
+        assert result.returncode == 0, result.stdout[-5000:] + result.stderr[-5000:]
+        assert read_project(workspace)['mode'] == 'multi'
+    finally:
+        for task in list(server._tasks.values()):
+            if not server._task_is_finished(task):
+                server._terminate_task(task)
+        server.stop()
+
+
+@pytest.mark.parametrize("modes", [("single", "single"), ("multi", "multi"), ("single", "multi")])
+def test_real_web_projects_run_and_stop_independently(tmp_path, modes):
+    """Each execution mode preserves project layout and independent process lifetime."""
+    config = tmp_path / 'offline.yaml'
+    config.write_text('applications: []\ntemplate: null\nstage: []\n'
+        'common:\n  agent:\n    backend:\n      key_name: blank\n    langfuse:\n      enable: false\n')
+    server = MasterApiServer(workspace=str(tmp_path / 'manager'), host='127.0.0.1', port=0, sock='',
+        cfg=Config({'launch': {'file_browser_roots': [str(tmp_path)], 'default_args': {'launch_mode': ['process']}},
+                    'master_api': {'max_task_count': 4}}))
+    assert server.start()[0]
+    tasks = []
+    try:
+        for name, mode in zip(('A', 'B'), modes):
+            project = server._open_project(str(tmp_path / name), mode, 'DUT')
+            tasks.append(server._start_project(project['project_id'], {'config': str(config),
+                'backend': 'blank', 'loop': False, 'no_embed_tools': True}))
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            server._refresh_task_states()
+            if all(task['cmd_api']['status'] == 'running' for task in tasks):
+                break
+            time.sleep(.1)
+        assert all(task['cmd_api']['status'] == 'running' for task in tasks), [server._task_public(t) for t in tasks]
+        assert tasks[0]['cmd_api']['port'] != tasks[1]['cmd_api']['port']
+        for name, mode in zip(('A', 'B'), modes):
+            root = tmp_path / name
+            execution = root if mode == 'single' else root / 'output/default/global'
+            logs = root / 'log' if mode == 'single' else root / 'log/global'
+            assert (execution / '.ucagent/ucagent_info.json').is_file()
+            assert (logs / 'ucagent-log.log').is_file()
+            if mode == 'multi':
+                assert MasterTaskClient.discover(root) is not None
+            assert not list(root.glob('task-*'))
+            assert not (root / 'workspace').exists()
+        server._terminate_task(tasks[0])
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            server._refresh_task_states()
+            if server._task_is_finished(tasks[0]):
+                break
+            time.sleep(.1)
+        assert server._task_is_finished(tasks[0])
+        assert not server._task_is_finished(tasks[1])
+        assert server._start_project(tasks[1]['task_id'], {})['client_id'] == tasks[1]['client_id']
+        result = subprocess.run([sys.executable, str(ROOT / 'ucagent.py'), str(tmp_path / 'A'), 'DUT',
+            '--agent-mode', modes[0], '--config', str(config), '--backend', 'blank', '--no-embed-tools', '--human'],
+            cwd=ROOT, input='quit\n', capture_output=True, text=True, timeout=25)
+        assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
+        # Web resumes the same project after CLI exits and retains its saved launch choices.
+        resumed = server._start_project(tasks[0]['task_id'], {})
+        tasks.append(resumed)
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            server._refresh_task_states()
+            if resumed['cmd_api']['status'] == 'running':
+                break
+            time.sleep(.1)
+        assert resumed['cmd_api']['status'] == 'running', server._task_public(resumed)
+        assert resumed['client_id'] != tasks[0]['client_id']
+        assert resumed['workspace_id'] == tasks[0]['workspace_id']
+        assert resumed['cli_args_structured']['config'] == str(config)
+        assert resumed['cli_args_structured']['loop'] is False
+        assert not server._task_is_finished(tasks[1])
+    finally:
+        for task in tasks:
+            if not server._task_is_finished(task):
+                server._terminate_task(task)
+        server.stop()
+
+
+def test_web_reports_missing_project_without_hiding_other_projects(web_projects, tmp_path):
+    """A damaged registered project has an explicit error, not an empty successful view."""
+    _, client = web_projects
+    for name in ('A', 'B'):
+        assert client.post('/api/projects', json={'workspace': str(tmp_path / name), 'mode': 'single'}).status_code == 200
+    (tmp_path / 'A/.ucagent/project.json').unlink()
+    rows = client.get('/api/projects').json()['projects']
+    assert len(rows) == 2
+    assert next(row for row in rows if row['workspace'].endswith('/A'))['error']
+    assert 'error' not in next(row for row in rows if row['workspace'].endswith('/B'))
+
+
+def test_web_inherits_safe_cli_launch_selection(web_projects, tmp_path, monkeypatch):
+    """Opening a CLI project retains its chosen config and workflow without copying secrets."""
+    server, _ = web_projects
+    root = tmp_path / 'cli-project'
+    config = tmp_path / 'cli.yaml'
+    config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: blank\n')
+    request = LaunchRequest(**parse_launch_options(get_args([str(root), 'DUT', '--config', str(config)])))
+    prepare_launch(request)
+    data = read_project(root)
+    assert data['launch']['config'] == str(config)
+    assert data['launch']['backend'] == 'blank'
+    project = server._open_project(str(root))
+    monkeypatch.setattr(server, '_run_task_launch', lambda req: req)
+    received = server._start_project(project['project_id'], {})
+    assert received['config'] == str(config) and received['applications'] == []
+
+
+@pytest.mark.parametrize("plugin_root", ["../plugin", "{WORKSPACE}/../plugin"])
+def test_web_resolves_applications_from_project_configuration(web_projects, process_fixture, plugin_root):
+    """A local CLI workflow opens in Web without adding its plugin to the manager config."""
+    server, _ = web_projects
+    workspace, plugin, _ = process_fixture
+    (workspace / '.ucagent').mkdir()
+    (workspace / '.ucagent/setting.yaml').write_text('plugin:\n  search_paths: ' + json.dumps([plugin_root]) + '\n')
+    project = server._open_project(str(workspace), 'multi')
+    req = server._normalized_launch_request({'workspace_id': project['project_id'],
+        'applications': ['multi-evidence:verify']})
+    assert req['workflow'] == 'multi-evidence:verify'
+    assert req['application_sources'] == [str(plugin / 'ucagent-plugin.toml')]
+
+
+def test_global_sources_are_separate_from_project_storage(tmp_path, monkeypatch, web_projects):
+    """Fresh projects discover launch-directory inputs and Web reopening preserves that root."""
+    from ucagent.core.multi_agent.global_agent.duts import DUTCatalog
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / 'examples/Adder'
+    source.mkdir(parents=True)
+    (source / 'Adder.v').write_text('module Adder; endmodule')
+    config = tmp_path / 'offline.yaml'
+    config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: blank\n')
+    for name in ('workspace', 'workspace_B'):
+        root = tmp_path / name
+        request = LaunchRequest(**parse_launch_options(get_args([
+            str(root), '--agent-mode', 'multi', '--config', str(config)])))
+        with ExitStack() as cleanup:
+            prepared, _, _ = prepare_launch(request, cleanup=cleanup)
+            roots = prepared.cfg.get_value('multi.global.policy.workspace_roots')
+            catalog = DUTCatalog(root, roots)
+            assert catalog.resolve('Adder', 'examples/Adder') == ('Adder', source)
+            assert not (root / 'Adder').exists()
+            assert (root / 'output/default/global').is_dir()
+        assert read_project(root)['launch']['override']['multi.global.policy.workspace_roots'] == [str(tmp_path)]
+    # Web execution starts with a different cwd, retaining the original source root.
+    server, _ = web_projects
+    project = server._open_project(str(tmp_path / 'workspace'))
+    monkeypatch.setattr(server, '_run_task_launch', lambda req: req)
+    received = server._start_project(project['project_id'], {})
+    assert received['override']['multi.global.policy.workspace_roots'] == [str(tmp_path)]
+    monkeypatch.chdir(tmp_path / 'workspace')
+    prepared, _, _ = prepare_launch(request)
+    assert prepared.cfg.get_value('multi.global.policy.workspace_roots') == [str(tmp_path)]
+
+
+def test_real_global_prepares_external_source_in_project(process_fixture):
+    """No input is copied into a fresh project before Global launches its real Super/Sub."""
+    workspace, plugin, config = process_fixture
+    source = workspace.parent / 'examples/DUT'
+    source.mkdir(parents=True)
+    (workspace / 'DUT.v').rename(source / 'DUT.v')
+    command = [sys.executable, str(ROOT / 'ucagent.py'), str(workspace), '--agent-mode', 'multi',
+        '--config', str(config), '--exit-on-completion', '--no-embed-tools',
+        '--override', 'multi.global.policy.application_selectors=' + json.dumps([str(plugin)]),
+        '--override', 'multi.global.policy.allowed_workflows=["multi-evidence:verify"]',
+        '--loop-msg', 'Verify examples/DUT using the evidence workflow']
+    result = subprocess.run(command, cwd=workspace.parent, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout[-6000:] + result.stderr[-6000:]
+    assert not (workspace / 'DUT.v').exists() and not (workspace / 'DUT').exists()
+    assert (source / 'DUT.v').read_text() == 'module DUT; endmodule'
+    assert (workspace / 'output/task-000001/workspace/out/result.txt').read_text() == 'evidence'
+
+
+def test_configured_source_roots_replace_launch_directory(tmp_path, monkeypatch):
+    """An explicit source-root policy keeps launch-directory sources outside its scope."""
+    from ucagent.core.multi_agent.global_agent.duts import DUTCatalog
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path / 'workspace'
+    allowed = tmp_path / 'allowed'
+    allowed.mkdir()
+    outside = tmp_path / 'examples/Adder'
+    outside.mkdir(parents=True)
+    config = tmp_path / 'config.yaml'
+    config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: blank\n')
+    request = LaunchRequest(**parse_launch_options(get_args([str(root), '--agent-mode', 'multi',
+        '--config', str(config), '--override', 'multi.global.policy.workspace_roots=' + json.dumps([str(allowed)])])))
+    prepared, _, _ = prepare_launch(request)
+    roots = prepared.cfg.get_value('multi.global.policy.workspace_roots')
+    assert roots == [str(allowed)]
+    with pytest.raises(ValueError, match='workspace roots'):
+        DUTCatalog(root, roots).source(str(outside))

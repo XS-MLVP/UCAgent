@@ -11,15 +11,17 @@ Use ToffeeUT for new verification. Start Global on its own to enter a request in
 ucagent --agent-mode multi --backend opencode --tui
 
 # Submit Adder verification directly from the source repository
-ucagent ./examples/Adder Adder --agent-mode multi --backend opencode \
-  --application toffee-ut:ut --max-subagents 2 --tui
+ucagent --agent-mode multi --backend opencode --max-subagents 2 --tui \
+  --loop-msg "Perform ToffeeUT verification on examples/Adder"
 
 # Start interactive Global with Make from the source repository
-make multi MULTI_BACKEND=opencode \
-  MULTI_OVERRIDES="--override multi.global.policy.root=output"
+make multi MULTI_BACKEND=opencode
+
+# Independent second project
+make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B
 ```
 
-Setting `multi.global.policy.root=output` stores the Global session in the project's `output/default/` and new task workspaces in paths such as `output/task-000001/workspace/`. `multi.global.policy.root` is relative to the project directory and differs from the child workflow artifact directory selected by `--output`; see [Global Agent](13_global_agent.md).
+CLI and Make create `./workspace` automatically. After `make multi MULTI_BACKEND=opencode`, enter “Perform ToffeeUT verification on examples/Adder”. Global uses the original source and prepares the task workspace automatically; no manual DUT copy is needed. Its Global session uses `output/default/`, and tasks use `output/task-000001/workspace/`; no output-root override is needed. Change workspace for another independent project. `--output` selects workflow artifacts, not the project root. See [Project Workspaces](15_workspaces.md).
 
 Without an initial task, only Global starts. It opens the TUI by default, does not call the model, and creates no Super/Sub. `--human` selects the Console. `--loop-msg "task"` supplies one initial natural-language request; `--loop` without an explicit workflow submits one request to verify the current DUT.
 
@@ -288,7 +290,7 @@ The managed Codex profile uses explicit session IDs and a read-only native sandb
 
 After submission, the MCP response settles before the generic CLI backend ends the turn. CLI cancellation targets its process group. While actual model requests, child processes, or in-flight tools have not exited, status remains pending and resources are not released early. See [Runtime Control](10_runtime_control.md) for Console shutdown grace periods and forced exit.
 
-By default, `log/ucagent-log.log` records scheduling events and `log/ucagent-msg.log` records messages; override them with `--log-file/--msg-file`. Events correlate backend/session/task/attempt. Messages retain existing text-body filtering: raw external-event dictionaries do not enter the model or message body, and unknown CLI events remain in private stdout. Required planning_token/step_token values remain in the actual protocol.
+With `--log` enabled (as in `make multi`), `<project>/log/global/ucagent-log.log` records scheduling events and `<project>/log/global/ucagent-msg.log` records messages; override them with `--log-file/--msg-file`. Events correlate backend/session/task/attempt. Messages retain existing text-body filtering: raw external-event dictionaries do not enter the model or message body, and unknown CLI events remain in private stdout. Required planning_token/step_token values remain in the actual protocol.
 
 `TaskStatus` reports cumulative backend turns, managed tool calls, and remaining time. Internal CLI model rounds that cannot be observed appear as null, not a fabricated zero. `SubAgentTool.call_count` counts actual tool calls; worker counts are tracked separately by `metrics.worker_starts`.
 

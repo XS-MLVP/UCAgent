@@ -1,6 +1,8 @@
 
 # Direct Usage
 
+See [Project Workspaces](15_workspaces.md) for shared CLI, single/multi and Web project rules.
+
 Use `--backend langchain` to connect UCAgent directly to a model in one terminal. This backend binds the verification tools in process.
 
 This guide runs `toffee-ut:ut` for a selected DUT. Its default output is `<workspace>/ut_project/`.

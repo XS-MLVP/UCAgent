@@ -11,10 +11,10 @@ ToffeeUT 使用 RTL 源码与独立需求资料，通过 Picker 导出的 DUT Py
 
 ## 工作区与输出目录
 
-`workspace` 是本次任务允许操作的工程目录。ToffeeUT 默认使用 `ut_project` 作为输出目录，可用 `--output` 覆盖。
+启动参数 workspace 选择项目根，默认 `./workspace`。single 直接在根目录执行；multi 在其 `output/task-*/workspace/` 中执行各工作流。工作流内路径以实际执行目录为准。ToffeeUT 默认产物目录是 `ut_project`，可用 `--output` 覆盖。下图为 single；multi 和 Web 布局见[项目工作区](../02_usage/15_workspaces.md)。
 
 ```text
-output/                     # 启动时传入的 workspace
+workspace/                  # single 项目根
 ├── Adder/                  # DUT 源码和需求
 ├── guide_doc/              # 运行时指导文档
 ├── ut_project/             # 当前工作流的工程
@@ -22,7 +22,8 @@ output/                     # 启动时传入的 workspace
 │   ├── dut/                # 生成的原生 DUT 包
 │   ├── tests/              # 验证用例
 │   └── results/            # 实际运行产生的报告与回执
-└── .ucagent/               # 运行配置与任务状态
+├── log/                    # 启用后的文本日志
+└── .ucagent/               # 项目身份、配置与任务状态
 ```
 
 具体产物取决于工作流、启用的阶段和测试结果。波形格式及保存位置由 DUT 和测试配置决定；启动任务本身不保证生成波形或完整报告。结果阅读方法见[结果分析与流程总结](06_summary.md)。

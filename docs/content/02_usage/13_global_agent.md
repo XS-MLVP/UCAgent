@@ -1,6 +1,8 @@
 
 # Global Agent：常驻对话与工作流会话
 
+项目目录和 single/multi/Web 的统一规则见[项目工作区](15_workspaces.md)。
+
 Global 是自然语言入口：根据你的指令选择工作流，按需启动 Super，接收经过校验的结果并汇总。每个 Super 执行一个工作流，负责阶段推进、Checker 和 Sub 任务分配。任务结束后 Global 继续等待下一条输入。
 
 ## 启动与输入
@@ -10,8 +12,10 @@ Global 是自然语言入口：根据你的指令选择工作流，按需启动 
 在包含 `Adder/` 的项目目录里启动 Global：
 
 ```bash
-ucagent --agent-mode multi --backend opencode --tui
+ucagent --agent-mode multi --backend opencode --tui --log
 ```
+
+该命令会在 `./workspace` 创建项目。`Adder/` 留在启动目录即可，Global 自动将所选来源准备到任务工作区。另起项目只需更换 workspace。在仓库根目录执行 `make multi MULTI_BACKEND=opencode` 后，输入“对 examples/Adder 进行 ToffeeUT 验证”即可使用仓库示例。
 
 在 Global 对话框输入一句话：
 
@@ -58,14 +62,14 @@ multi:
 - `max_parallel_supers` 限制同时准备或执行的 Super；profile 的 `super.delegation.max_subagents` 限制该 Super 的 Sub 数量。
 - profile 的 `resources` 消耗同名容量。例如 simulator 容量为 1 时，相关 Super 串行执行。
 - `max_runs_per_request` 限制一个用户请求及其结果触发的后续启动，重试也消耗预算。`max_attempts` 限制失败序列中初次执行与重试的总次数；主动取消不作为失败计数，重连不消耗启动预算，原地续跑不会清零失败消耗。
-- 项目目录默认为启动时当前目录，可用位置参数或 `MULTI_WORKSPACE` 指定；它是 DUT 搜索范围，不是某个任务工作区。额外目录通过 `workspace_roots` 显式配置，相对路径按项目目录解析。
-- Global 默认恢复同一项目的 `default` 持久会话：`<project>/.ucagent/master_db/global_sessions/default/global/`。任务与结果属于 Master，不受某次 Global 对话隔离。新任务默认使用 `task-000001` 等持久递增编号，新工作区位于当前 Global 输出根的 `<multi.global.policy.root>/task-000001/workspace/`；未配置 root 时沿用 `.ucagent/master_db/global_sessions`。
+- 项目目录默认为启动目录下的 `workspace/`，可用位置参数或 `MULTI_WORKSPACE` 指定；它保存项目状态，与 DUT 源码位置分开。默认搜索项目根和首次启动目录；非空 `workspace_roots` 可替换额外来源根列表，配置中的相对根按项目目录解析。
+- Global 默认恢复同一项目的 `default` 持久会话：`<project>/output/default/global/`。任务与结果属于 Master，不受某次 Global 对话隔离。新任务默认使用 `task-000001` 等持久递增编号，新工作区位于当前 Global 输出根的 `<multi.global.policy.root>/task-000001/workspace/`；未配置 root 时沿用 `output`。
 
 ### 默认会话、续跑与自动退出
 
-关闭后重开会恢复任务关联、请求处理状态、最近用户消息和助手消息。中断的模型调用标为 `interrupted`，不会自动重放其工具调用；底层模型客户端的完整私有内存不保证恢复。同一管理根只允许一个 Master 写入数据库，同一 `default` 只允许一个 Global 控制器。
+关闭后重开会恢复任务关联、请求处理状态、最近用户消息和助手消息。中断的模型调用标为 `interrupted`，不会自动重放其工具调用；底层模型客户端的完整私有内存不保证恢复。同一管理根只允许一个 Master 写入数据库，同一项目只允许一个 Global 控制器。
 
-`multi.global.policy.root` 同时指定会话与新任务的输出根。例如 `--override multi.global.policy.root=output` 形成：
+以下是默认布局，无需覆盖输出根。`multi.global.policy.root` 可将会话与新任务改存到项目内其他子目录：
 
 ```text
 <project>/output/
@@ -76,7 +80,7 @@ multi:
   task-000002/workspace/
 ```
 
-输出根必须位于项目管理根内。任务仍由项目的同一个 Master 管理；普通 Web 新建仍默认放在管理根。编号由同一个 Master 递增分配，不因换输出目录而重置。已有任务按数据库记录的原路径续跑，不自动搬迁。输出树不参与 DUT 自动发现、原始源码指纹或新工作区复制；显式选择已有业务工作区续跑仍走原校验。`--output` 继续表示子工作流的产物目录，与 `multi.global.policy.root` 不同。
+输出根必须位于项目管理根内。任务仍由项目的同一个 Master 管理。Web Projects 在所选项目根执行；另一个 Launch 上传/编译入口分配受管任务工作区。编号由同一个 Master 递增分配，不因换输出目录而重置。已有任务按数据库记录的原路径续跑，不自动搬迁。输出树不参与 DUT 自动发现、原始源码指纹或新工作区复制；显式选择已有业务工作区续跑仍走原校验。`--output` 继续表示子工作流的产物目录，与 `multi.global.policy.root` 不同。
 
 本地 Super 的自动服务端口由操作系统在监听时分配，Super 向 Master 报告实际端口。重启进程时会重新分配自动端口。显式指定的端口仍按指定值绑定，端口冲突会报告错误。
 
@@ -151,7 +155,7 @@ Super 页面可直接输入 `status`、`task_status` 等已注册 Console 命令
 
 ## 从另一终端查看
 
-会话目录由 ListAgents 提供，默认是项目 `.ucagent/master_db/global_sessions/default/`，自定义时为 `<multi.global.policy.root>/default/`。
+会话目录由 ListAgents 提供，默认是项目 `output/default/`，自定义时为 `<multi.global.policy.root>/default/`。
 
 ```bash
 ucagent attach /absolute/path/to/session_dir --agent task-000001
@@ -192,7 +196,7 @@ ReadAgentArtifact 默认返回最多 64 KiB，单次上限 1 MiB。验收时将�
 | 位置（相对项目目录） | 用途与边界 |
 | --- | --- |
 | `.ucagent/master_db/management.sqlite3` | 共享任务、工作区、执行/Sub 历史、请求预算与变更游标；进程事实另行探测 |
-| `.ucagent/master_db/global_sessions/default/session.json` / `session.sqlite3` | 身份清单，以及按需读取的任务引用、请求关联与通知位置；不拥有任务调度 |
+| `output/default/session.json` / `session.sqlite3` | 身份清单，以及按需读取的任务引用、请求关联与通知位置；不拥有任务调度 |
 | 同会话的 `inbox.json` | 有界对话恢复窗口与待处理输入；不是成功凭据 |
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` | 新任务准备日志 |
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/` | 每次执行的验收产物与日志文件；历史状态在 management.sqlite3 中索引保存 |
@@ -208,10 +212,10 @@ Master 异常退出时，无法恢复的准备作业明确标记为失败并保�
 
 输出落盘由 `--log`、`--log-file PATH`、`--msg-file PATH` 控制。任一个参数启用时同时保存系统和消息两类文本日志；没有这些参数时仅保留实时内存输出。任务状态、证据、检查点和有界对话恢复状态照常保存。
 
-Global 默认使用启动目录下的 `log/ucagent-log.log`、`log/ucagent-msg.log`。自定义参数精确指定顶层对应文件；另一类未指定时使用默认文件。子级文件从各自顶层文件目录及文件名派生，启动时解析绝对路径。日志目录中的 `agents/` 是专用输出目录；准备 DUT 输入时排除该目录、两个顶层日志文件及其轮转备份：
+Global 默认使用项目目录下的 `log/global/ucagent-log.log`、`log/global/ucagent-msg.log`；显式相对日志路径也按项目根解析。自定义参数精确指定顶层对应文件；另一类未指定时使用默认文件。子级文件从各自顶层文件目录及文件名派生，启动时解析绝对路径。日志目录中的 `agents/` 是专用输出目录；准备 DUT 输入时排除该目录、两个顶层日志文件及其轮转备份：
 
 ```text
-log/
+log/global/
   ucagent-log.log
   ucagent-msg.log
   agents/<run_id>/super/<task_id>/<client_id>/

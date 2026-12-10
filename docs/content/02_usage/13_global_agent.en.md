@@ -1,5 +1,7 @@
 # Global Agent: Persistent Conversation and Workflow Sessions
 
+See [Project Workspaces](15_workspaces.md) for shared CLI, single/multi and Web project rules.
+
 Global is the natural-language entry point: it selects workflows from your instructions, starts Supers as needed, receives validated results, and summarizes them. Each Super executes one workflow and owns stage advancement, Checkers, and Sub task delegation. When a task ends, Global waits for your next input.
 
 ## Startup and Input
@@ -9,8 +11,10 @@ Follow the [installation guide](../01_start/00_installation.md) for the PyPI rel
 From the project directory containing `Adder/`, start Global:
 
 ```bash
-ucagent --agent-mode multi --backend opencode --tui
+ucagent --agent-mode multi --backend opencode --tui --log
 ```
+
+This creates the project under `./workspace`. Keep `Adder/` in the launch directory; Global prepares the selected source in its task workspace. Change only workspace to store another project’s state separately. From the repository root, `make multi MULTI_BACKEND=opencode` followed by “Perform ToffeeUT verification on examples/Adder” uses the bundled source directly.
 
 Enter one request in the Global conversation:
 
@@ -57,14 +61,14 @@ multi:
 - `max_parallel_supers` limits Supers preparing or executing concurrently. A profile's `super.delegation.max_subagents` limits Subs for that Super.
 - Profile `resources` consume capacity of the same name. For example, a simulator capacity of 1 serializes Supers requiring it.
 - `max_runs_per_request` limits launches for one user request and subsequent launches triggered by its results; retries also consume this budget. `max_attempts` permits the initial execution plus retries up to that total in a failure sequence. Operator cancellation and reconnecting do not count as failures. Reconnecting does not consume launch budget; relaunch does not erase previous failure consumption.
-- The project directory defaults to the startup current directory and can be set with a positional argument or `MULTI_WORKSPACE`. It defines the DUT search scope, not an individual task workspace. Configure additional directories explicitly through `workspace_roots`; relative paths resolve against the project directory.
-- Global reopens the same project session, `default`, at `<project>/.ucagent/master_db/global_sessions/default/global/`. Master owns tasks and results across conversations. New task/workspace IDs are allocated durably as `task-000001`, with new business workspaces under `<multi.global.policy.root>/task-000001/workspace/`. Without an explicit root, `.ucagent/master_db/global_sessions` remains the output root.
+- The project directory defaults to `workspace/` under the launch directory and can be set with a positional argument or `MULTI_WORKSPACE`. It stores project state independently of DUT source locations. By default, source discovery includes the project and the initial launch directory. A nonempty `workspace_roots` replaces that additional source-root list; configured relative roots resolve against the project.
+- Global reopens the same project session, `default`, at `<project>/output/default/global/`. Master owns tasks and results across conversations. New task/workspace IDs are allocated durably as `task-000001`, with new business workspaces under `<multi.global.policy.root>/task-000001/workspace/`. Without an explicit root, `output` remains the output root.
 
 ### Default Session, Continuation, and Automatic Exit
 
-Reopening restores task references, request status, and bounded recent user and assistant messages. An interrupted model operation becomes `interrupted`; its tools are never replayed automatically. Complete backend-private model memory is not guaranteed to resume. One Master owns each management database, and one Global controller owns each default session.
+Reopening restores task references, request status, and bounded recent user and assistant messages. An interrupted model operation becomes `interrupted`; its tools are never replayed automatically. Complete backend-private model memory is not guaranteed to resume. One Master owns each management database, and one Global controller owns each project.
 
-`multi.global.policy.root` selects the output root for both the conversation and new tasks. For example, `--override multi.global.policy.root=output` creates:
+The default layout below needs no output-root override. `multi.global.policy.root` can select another in-project subdirectory for the conversation and new tasks:
 
 ```text
 <project>/output/
@@ -75,7 +79,7 @@ Reopening restores task references, request status, and bounded recent user and 
   task-000002/workspace/
 ```
 
-The output root must be inside the project management root. Tasks still belong to the project's shared Master; ordinary Web creation continues to default to the management root. The common allocator advances IDs across output directories. Existing tasks resume at their recorded paths without being moved. Output trees are excluded from automatic DUT discovery, source fingerprints and new-workspace copies; explicitly selecting an existing business workspace still uses the continuation checks. `--output` continues to select the child workflow's artifact directory, separately from `multi.global.policy.root`.
+The output root must be inside the project management root. Tasks still belong to the project’s Master. Web Projects launches in the selected project root; the separate Launch upload/compile flow allocates managed task workspaces. The common allocator advances IDs across output directories. Existing tasks resume at their recorded paths without being moved. Output trees are excluded from automatic DUT discovery, source fingerprints and new-workspace copies; explicitly selecting an existing business workspace still uses the continuation checks. `--output` continues to select the child workflow's artifact directory, separately from `multi.global.policy.root`.
 
 For local Supers, the operating system assigns automatic service ports when the listeners bind. Each Super reports its actual ports to Master. Relaunch assigns new automatic ports. Explicit ports still bind to the requested values, and conflicts return an error.
 
@@ -150,7 +154,7 @@ The Super page accepts registered Console commands such as `status` and `task_st
 
 ## Viewing from Another Terminal
 
-ListAgents provides the session directory: `<project>/.ucagent/master_db/global_sessions/default/`, or `<multi.global.policy.root>/default/` with a custom root.
+ListAgents provides the session directory: `<project>/output/default/`, or `<multi.global.policy.root>/default/` with a custom root.
 
 ```bash
 ucagent attach /absolute/path/to/session_dir --agent task-000001
@@ -191,7 +195,7 @@ The session retains all pending messages and the latest 20 terminal turns. The l
 | Location relative to the project | Purpose and boundary |
 | --- | --- |
 | `.ucagent/master_db/management.sqlite3` | Shared task/workspace records; process liveness is probed separately |
-| `.ucagent/master_db/global_sessions/default/session.json` / `session.sqlite3` | Identity manifest, indexed references, request associations and notification cursors; no task scheduler |
+| `output/default/session.json` / `session.sqlite3` | Identity manifest, indexed references, request associations and notification cursors; no task scheduler |
 | Session `inbox.json` | Bounded conversation recovery and pending input; not success evidence |
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` | New-workspace preparation log |
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/` | Accepted artifacts and execution log files; indexed execution state lives in management.sqlite3 |
@@ -207,10 +211,10 @@ After a Master crash, interrupted preparation becomes explicitly failed with par
 
 Output persistence uses `--log`, `--log-file PATH`, and `--msg-file PATH`. Any of these enables both system and message text logs. Without them, output remains in bounded live buffers; task state, evidence, checkpoints and bounded conversation recovery remain persistent.
 
-Global defaults to `log/ucagent-log.log` and `log/ucagent-msg.log` under the launch directory. Custom paths apply exactly to the top-level channel; an unspecified channel uses its default. Paths resolve absolutely before child launch and derive from each channel's directory and filename. The adjacent `agents/` tree is reserved for output; DUT preparation excludes it along with the two top-level files and their rotations:
+Global defaults to `log/global/ucagent-log.log` and `log/global/ucagent-msg.log` under the project directory. Explicit relative log paths also resolve against the project root. Custom paths apply exactly to the top-level channel; an unspecified channel uses its default. Paths resolve absolutely before child launch and derive from each channel's directory and filename. The adjacent `agents/` tree is reserved for output; DUT preparation excludes it along with the two top-level files and their rotations:
 
 ```text
-log/
+log/global/
   ucagent-log.log
   ucagent-msg.log
   agents/<run_id>/super/<task_id>/<client_id>/

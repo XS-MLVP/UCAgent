@@ -53,6 +53,7 @@ def test_global_quickstart_waits_for_input_without_restricting_the_catalog(local
     args = get_args(shlex.split(startup[1].replace("\\\n", " "))[1:])
     assert args.agent_mode == "multi" and args.backend == "opencode" and args.tui
     assert args.workspace is None and args.dut is None and args.applications is None
+    assert args.log
     assert not args.loop and not args.loop_msg
     assert not args.override and not args.plugin
 

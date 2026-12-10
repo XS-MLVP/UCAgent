@@ -223,6 +223,12 @@ class RoutesMixin:
             except FileNotFoundError:
                 return HTMLResponse("<h2>UCAgent Master API</h2><p><a href='/docs'>Swagger UI</a></p>")
 
+        @app.get("/projects/", response_class=HTMLResponse, dependencies=[Depends(_check_password)])
+        def projects_page():
+            """Serve the shared single/multi project launcher."""
+            with open(os.path.join(self._TEMPLATE_DIR, "projects.html"), encoding="utf-8") as stream:
+                return HTMLResponse(stream.read())
+
         @app.get("/launch/", summary="Launch page", response_class=HTMLResponse, dependencies=[Depends(_check_password)])
         def launch_page():
             path = os.path.join(self._TEMPLATE_DIR, "launch.html")
@@ -851,6 +857,47 @@ class RoutesMixin:
                 "dirs": dirs,
                 "files": files,
             }
+
+        @app.get("/api/projects", dependencies=[Depends(_check_password)])
+        def list_projects():
+            """List registered project roots without reading their task artifacts."""
+            from ucagent.util.project import read_project
+            projects = []
+            for ws in self._workspaces.values():
+                if not ws.get("project_mode"):
+                    continue
+                row = {"project_id": ws["workspace_id"], "workspace": ws["workspace_dir"], "mode": ws["project_mode"]}
+                try:
+                    identity = read_project(ws["workspace_dir"])
+                    if identity is None:
+                        raise ValueError("Project identity is missing; restore the project directory before opening it")
+                    row.update(identity)
+                except (ValueError, OSError) as error:
+                    row["error"] = str(error)
+                row["task"] = (self._task_public(self._tasks[ws["task_id"]], include_logs=False)
+                               if ws["task_id"] in self._tasks else None)
+                projects.append(row)
+            return {"projects": projects}
+
+        @app.post("/api/projects", dependencies=[Depends(_check_password)])
+        def open_project(body: Dict[str, Any] = Body(...)):
+            """Create or open a project with the same layout used by the CLI."""
+            try:
+                project = self._open_project(body.get("workspace"), body.get("mode"), body.get("dut"))
+                return {"project": project}
+            except (ValueError, RuntimeError, OSError) as error:
+                raise HTTPException(400, str(error)) from error
+
+        @app.post("/api/projects/{project_id}/start", dependencies=[Depends(_check_password)])
+        def start_project(project_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
+            """Start or resume a project without allocating a nested task workspace."""
+            try:
+                task = self._start_project(project_id, body)
+                return {"task": self._task_public(task, include_logs=False)}
+            except KeyError as error:
+                raise HTTPException(404, str(error)) from error
+            except (ValueError, RuntimeError, OSError) as error:
+                raise HTTPException(400, str(error)) from error
 
         @app.post("/api/workspace", summary="Create launch workspace", dependencies=[Depends(_check_password)])
         def create_workspace():

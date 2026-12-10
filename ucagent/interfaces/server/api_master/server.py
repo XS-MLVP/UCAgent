@@ -24,7 +24,7 @@ from ucagent.util.persistence import DirectoryLease, atomic_json
 from ucagent.util.redaction import redact_config, secret_field
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
-from ucagent.util.config import get_config
+from ucagent.util.config import Config, get_config
 from ucagent.util.functions import find_available_port, get_abs_path_cwd_ucagent
 from ucagent.util.log import warning
 from ucagent.util.workspace_archive import create_workspace_archive, extract_workspace_root_archive
@@ -57,6 +57,7 @@ from ucagent.interfaces.server.api_master.common import (
 )
 
 from ucagent.interfaces.server.api_master.workspaces import WorkspaceMixin
+from ucagent.interfaces.server.api_master.projects import ProjectMixin
 from ucagent.interfaces.server.api_master.compilation import CompilationMixin
 from ucagent.interfaces.server.api_master.launch_runtime import LaunchRuntimeMixin
 from ucagent.interfaces.server.api_master.relaunch import RelaunchMixin
@@ -68,7 +69,7 @@ from ucagent.runtime.workflow_evidence import WorkflowEvidence
 
 
 class MasterApiServer(
-    ManagedWorkflowMixin, WorkspaceMixin, CompilationMixin, LaunchRuntimeMixin, RelaunchMixin, RoutesMixin,
+    ProjectMixin, ManagedWorkflowMixin, WorkspaceMixin, CompilationMixin, LaunchRuntimeMixin, RelaunchMixin, RoutesMixin,
 ):
     """FastAPI-based master that aggregates agents and manages launched tasks."""
 
@@ -505,7 +506,10 @@ class MasterApiServer(
             if requested_task_id and task_id in self._tasks and task_id not in self._dispatching:
                 raise ValueError(f"Task '{task_id}' already exists")
         client_id = str(data.get("client_id") or uuid.uuid4().hex)
-        log_dir = pathlib.Path(self._db_dir) / "task_history" / task_id / client_id
+        registered_workspace = self._workspaces.get(data.get("workspace_id"), {})
+        log_dir = (pathlib.Path(registered_workspace["workspace_dir"]) / "log" / "web" / client_id
+                   if registered_workspace.get("project_mode") else
+                   pathlib.Path(self._db_dir) / "task_history" / task_id / client_id)
         log_dir.mkdir(parents=True, exist_ok=True)
         stdout_log = str(log_dir / "stdout.log")
         stderr_log = str(log_dir / "stderr.log")
@@ -612,6 +616,8 @@ class MasterApiServer(
                 add_value(flag, value)
 
         add_flag("--internal-super", req.get("role") == "super")
+        if req.get("role") != "super":
+            add_value("--agent-mode", req.get("agent_mode"))
         add_value("--config", req.get("config"))
         add_list("--plugin", req.get("plugin", []))
         add_list("--application", req.get("applications", []))
@@ -1270,7 +1276,22 @@ class MasterApiServer(
             raise ValueError("Select the task with applications: [application-ID:workflow-name].")
         if "applications" in req:
             from ucagent.core.plugins import configured_plugin_search_paths, load_plugin, resolve_application_selection
-            paths = configured_plugin_search_paths(self.cfg)
+            application_cfg = self.cfg
+            project = self._workspaces.get(req.get("workspace_id"), {})
+            if project.get("project_mode"):
+                root = pathlib.Path(project["workspace_dir"])
+                config_path = root / (req.get("config") or "config.yaml")
+                if config_path.is_file():
+                    req["config"] = str(config_path.resolve())
+                application_cfg = get_config(req.get("config"), req.get("override"), str(root), discovery=True)
+                application_cfg.update_template({"WORKSPACE": str(root), "DUT": req.get("dut_name") or "",
+                                                 "OUT": req.get("output") or ""})
+                # The child resolves relative plugin roots from its project cwd.
+                plugin_paths = application_cfg.get_value("plugin.search_paths", [])
+                if isinstance(plugin_paths, list) and all(isinstance(path, str) and path.strip() for path in plugin_paths):
+                    application_cfg = Config({"plugin": {"search_paths": [
+                        str(root / pathlib.Path(path).expanduser()) for path in plugin_paths]}})
+            paths = configured_plugin_search_paths(application_cfg)
             sources = [load_plugin(value, search_paths=paths, check_dependencies=False)
                        for value in req.get("application_sources", [])]
             applications, selected = resolve_application_selection(
@@ -1318,6 +1339,8 @@ class MasterApiServer(
         if not workspace_id:
             raise ValueError("'workspace_id' is required for launch")
         ws = self._get_workspace(workspace_id)
+        if ws.get("project_mode"):
+            return self._project_launch_context(req, ws)
         if ws.get("workflow_preparation"):
             return self._workflow_launch_context(req, ws)
 
@@ -1620,7 +1643,7 @@ class MasterApiServer(
             req["child_access_key"] = secrets.token_hex(32)
             req["master"] = f"{self._cluster_master_ip('process')}:{self.port} {req['child_access_key']}"
         launch_mode = _normalize_launch_mode(req.get("launch_mode", "process"))
-        automatic_bind = launch_mode == "process" and req.get("role") == "super"
+        automatic_bind = launch_mode == "process" and (req.get("role") == "super" or ws.get("project_mode"))
         workspace_id = str(req.get("workspace_id") or "")
         selected_module = (req.get("selected_module") or "").strip()
         # Keep operator intent separate from resolved addresses so relaunch can allocate again.

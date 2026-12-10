@@ -747,7 +747,7 @@ class RelaunchMixin:
         info_dut_name = str(ucagent_info.get("dut_name") or ucagent_info.get("DUT") or "").strip()
         compile_ready = compile_info.get("status") == "success"
         info_ready = bool(ucagent_info.get("exists") and info_dut_name)
-        workflow_ready = ws.get("workflow_preparation", {}).get("status") == "ready"
+        workflow_ready = bool(ws.get("project_mode")) or ws.get("workflow_preparation", {}).get("status") == "ready"
         if not compile_ready and not info_ready and not workflow_ready:
             blockers.append(
                 "The relaunch workspace has no successful DUT compile result and .ucagent/ucagent_info.json does not record DUT."
