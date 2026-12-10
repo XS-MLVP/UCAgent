@@ -231,8 +231,14 @@ async def test_agent_footer_returns_to_previous_screen(global_session, navigatio
         app.open_view(SubAgentView(super_page.view, child))
         await wait_for_agent_messages(pilot, child, "SUB DETAILS")
         for previous in (super_page, global_page):
-            footer = app.screen.query_one("#agent-footer", Footer)
-            back = next(key for key in footer.query("FooterKey") if key.key == "escape")
+            deadline = asyncio.get_running_loop().time() + 3
+            back = None
+            while back is None:
+                footer = app.screen.query_one("#agent-footer", Footer)
+                back = next((key for key in footer.query("FooterKey") if key.key == "escape"), None)
+                if back is None:
+                    assert asyncio.get_running_loop().time() < deadline, "Agent footer did not publish its Back binding"
+                    await pilot.pause(.01)
             assert back.key == "escape" and back.key_display == "ESC"
             assert back.description == "Back"
             assert back.region.x < size[0] // 2 and back.region.y == size[1] - 1
