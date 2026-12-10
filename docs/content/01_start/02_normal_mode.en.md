@@ -45,7 +45,7 @@ Verify a 64-bit unsigned combinational adder with no clock and no reset.
 
 The RTL here intentionally provides one fewer bit for `sum` to demonstrate detecting inconsistencies with the specification. In actual projects, interfaces, timing, and constraints should be clearly documented; the README is a workflow input, and the Agent should not be allowed to guess the specification on its own.
 
-## 2.2 Prepare the ToffeeUT Workspace
+## 2.2 Prepare the Unit Testing Workspace
 
 After installing the prerequisites, run this from the project directory:
 
@@ -63,7 +63,7 @@ output/toffee_Adder/
     └── README.md
 ```
 
-Preparation preserves the RTL, specifications, and relative include paths. ToffeeUT inventories inputs, initializes the project, then invokes Picker and Verilator through `BuildToffeeDUT` during the build stage. For a complex DUT, register its specifications and build recipe using `--config`; workflow purposes and task recipes are in the [ToffeeUT user guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md).
+Preparation preserves the RTL, specifications, and relative include paths. The unit testing workflow inventories inputs, initializes the project, then invokes Picker and Verilator through `BuildToffeeDUT` during the build stage. For a complex DUT, register its specifications and build recipe using `--config`. See the [unit testing workflow guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md) for task recipes.
 
 ## 2.3 Configure the Model
 
@@ -102,4 +102,4 @@ Type `status` at the bottom of the TUI to view the phase status, and type `curre
 
 ## 2.6 Result Locations
 
-ToffeeUT writes to `output/toffee_Adder/ut_project/` by default. Specifications and verification summaries are in `docs/`. Actual build and test logs, per-case results, coverage, and available waveforms are in `results/`. See [Result Analysis and Workflow Summary](06_summary.md) for details.
+The default output directory for this example is `output/toffee_Adder/ut_project/`. Specifications and verification summaries are in `docs/`. Actual build and test logs, per-case results, coverage, and available waveforms are in `results/`. See [Result Analysis and Workflow Summary](06_summary.md) for details.

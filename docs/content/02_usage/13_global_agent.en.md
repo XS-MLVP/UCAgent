@@ -14,17 +14,17 @@ ucagent --agent-mode multi --backend opencode --tui
 
 Enter one request in the Global conversation:
 
-> Start a separate ToffeeUT verification task: build `Adder/Adder.v` with Picker/Verilator (top module `Adder`), use `Adder/README.md` to verify carry and boundary inputs, run simulation, and produce a report.
+> Start a separate unit testing task: build `Adder/Adder.v` with Picker/Verilator (top module `Adder`), use `Adder/README.md` to verify carry and boundary inputs, run simulation, and produce a report.
 
-Global prepares a task workspace and starts a Super. Select the task in the sidebar to follow progress. ToffeeUT writes reports and run evidence under `ut_project/` in that workspace; see [Result Analysis](../01_start/06_summary.md). See the [ToffeeUT user guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md) for other workflows and existing-project recipes. For direct CLI submission or Make in a source checkout, see [Multi-Agent Startup](11_multi_agent.md).
+Global prepares a task workspace and starts a Super. Select the task in the sidebar to follow progress. This example writes reports and run evidence under `ut_project/` in that workspace; see [Result Analysis](../01_start/06_summary.md). See the [unit testing workflow guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md) for workflow selection and existing projects. For direct CLI submission or Make in a source checkout, see [Multi-Agent Startup](11_multi_agent.md).
 
-For a new unit-verification request without a named workflow, Global prefers `toffee-ut:ut` when it is available. Existing tasks continue with their original workflows. Unless you request a separate task, Global reuses a unique compatible task and asks you to choose when several match. The source directory must be inside the project or a configured source root.
+For a new unit testing request without a named workflow, Global prefers `toffee-ut:ut` when it is available. Existing tasks continue with their original workflows. Unless you request a separate task, Global reuses a unique compatible task and asks you to choose when several match. The source directory must be inside the project or a configured source root.
 
 `--agent-mode multi` and `--as-master` select different hosts and cannot share one launch command. Multi connects to the running same-project Master or starts the same Master service. Web and Multi share tasks, workspaces, queue and control APIs. Global owns cross-workflow selection; the public entry cannot enable `workflow_handoff_enabled`. Super starts through an internal role and handles only its current workflow.
 
 ## Configuring the Workflow Catalog
 
-To restrict a project to ToffeeUT tasks, add the following workflow catalog settings to your YAML configuration.
+To restrict a project to the default unit testing workflow, merge the following into your YAML configuration.
 
 ```yaml
 multi:
@@ -49,7 +49,7 @@ multi:
 ```
 
 - Startup discovers installed plugins, repository plugins, and plugins in `plugin.search_paths`. `multi.global.policy.application_selectors` can explicitly select sources and resolve name conflicts. Catalog discovery imports plugin declarations without activating business tools or stages; configure only trusted plugin paths. One plugin's loading failure does not prevent using others.
-- An empty `allowed_workflows` allows all discovered workflows; a nonempty list explicitly restricts them to the listed `application-ID:workflow-name` values. The catalog lists purposes, inputs, outputs, preparation parameters, and reasons for unavailability. The UCAgent wheel bundles UnitTest and ToffeeUT; plugins such as Formal must be installed or available in configured search paths. Restart Global after adding plugins to discover them.
+- An empty `allowed_workflows` allows all discovered workflows; a nonempty list explicitly restricts them to the listed `application-ID:workflow-name` values. The catalog lists purposes, inputs, outputs, preparation parameters, and reasons for unavailability. The UCAgent wheel includes the unit testing workflow. Plugins such as Formal must be installed or available in configured search paths. Restart Global after adding plugins to discover them.
 - A profile uses `super.agent` for execution overrides, `super.delegation` for scheduling and `super.launch` for launch behavior. Omitted fields inherit. See [configuration scopes](11_multi_agent.en.md#configuration-scopes-and-precedence).
 - Operators define `launch_profiles`. Global selects a profile name rather than supplying arbitrary shell commands, argv, or configuration overrides. Catalog queries do not return secret profile values.
 - Child configuration precedence is `target_configs[workflow]`, the profile's `config`, then Global's launch configuration. CLI task overrides, output directory, and explicit Skill switches pass to children. The framework fixes launch mode and process identity.
@@ -99,13 +99,13 @@ Queued launch declarations are stored as private Master launch material. Configu
 
 `StartSuper` resolves the DUT, workflow and preparation options. Process states follow `waiting → preparing → starting → running → stopped/failed`; `task_outcome` and `evidence_status` separately describe business outcome and accepted evidence. Preparation consumes execution/resource capacity and has a configurable `preparation_timeout` (900 seconds by default). Cancellation drains its commands. After failed preparation, `ContinueSuper` preserves partial files in the previous client's `preparation/` history and retries the same task/workspace.
 
-- `toffee-ut:ut` stages raw DUT sources under `<DUT>/`, preserving README, RTL, and include paths. Existing ToffeeUT projects retain their layout. After inventory and scaffolding, `BuildToffeeDUT` uses Picker and the [selected simulator](15_simulators.md) to build `{OUT}/dut/<DUT>/`.
-- `formal:formal` arranges `<DUT>/` from raw RTL or a workspace's `<DUT>_RTL`, without inheriting UT tests or simulator interfaces. Operators must still configure the necessary EDA tools.
-- Workflows without a preparation hook safely copy the specified source directory. For example, incremental UT should select an existing test workspace. Copying excludes `.ucagent`, `.git`, virtual environments, and similar state, and rejects out-of-root file symlinks and directory symlinks.
+- `toffee-ut:ut` stages raw DUT sources under `<DUT>/`, preserving README, RTL, and include paths. Projects already using this workflow retain their layout. After inventory and scaffolding, `BuildToffeeDUT` uses Picker and the [selected simulator](15_simulators.md) to build `{OUT}/dut/<DUT>/`.
+- `formal:formal` arranges `<DUT>/` from raw RTL or a workspace's `<DUT>_RTL`, without inheriting unit tests or simulator interfaces. Operators must still configure the necessary EDA tools.
+- Workflows without a preparation hook safely copy the specified source directory. For example, select an existing test workspace for incremental unit testing. Copying excludes `.ucagent`, `.git`, virtual environments, and similar state, and rejects out-of-root file symlinks and directory symlinks.
 
 Master saves a separate `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` for each execution, independently of `--log`, `--log-file`, and `--msg-file`. Preparation output and failure details appear in Web Task logs and the Super TUI Console. Use `/api/task/<task_id>/logs?channel=preparation&client_id=<client_id>` to read it, or add `download=true` for the complete file. Retries use a new client directory and preserve the previous log. Global failure notifications include the preparation phase, command exit code, and log location.
 
-For older UnitTest projects, prepare inputs using the [migration notes](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) and check that `allowed_workflows` permits the new ToffeeUT workflow.
+For older UnitTest projects, prepare inputs using the [migration notes](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) and check that `allowed_workflows` permits `toffee-ut:ut`.
 
 ## Interfaces and Navigation
 

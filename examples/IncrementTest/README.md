@@ -1,5 +1,5 @@
 
-## 用 ToffeeUT 验证 Adder 的变更
+## 用单元测试验证 Adder 的变更
 
 使用两份独立工作区对比原版和新版。两次验证都用 Picker/Verilator 构建，运行证据保存在各自的 `ut_project/results/`。先按[安装指南](../../docs/content/01_start/00_installation.md)准备工具和模型后端，然后在本目录运行：
 

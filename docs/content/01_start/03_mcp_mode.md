@@ -6,7 +6,7 @@ MCP 接入有两种用法：
 1. **命令行后端（推荐）**：用 `--backend=opencode`、`--backend=codex` 等启动 UCAgent。UCAgent 启动 MCP Server、渲染客户端配置并调用外部 Code Agent，通常只需一个终端。
 2. **手动双终端**：只启动 UCAgent MCP Server，再在另一个终端手动启动 MCP 客户端，适合调试连接和交互流程。
 
-普通模式的 LangChain 后端不需要 MCP。本页用 ToffeeUT 演示两种接入方式；用 `--mcp-server` 启动的独立监听默认在 `http://127.0.0.1:5000/mcp`，并开放工作流使用的文件工具。
+普通模式的 LangChain 后端不需要 MCP。本页用单元测试演示两种接入方式；用 `--mcp-server` 启动的独立监听默认在 `http://127.0.0.1:5000/mcp`，并开放工作流使用的文件工具。
 
 ## 3.1 前置准备
 
@@ -22,7 +22,7 @@ MCP 接入有两种用法：
 export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 ```
 
-启动 ToffeeUT 和 OpenCode：
+启动单元测试和 OpenCode：
 
 ```bash
 ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
@@ -33,7 +33,7 @@ ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
 
 ## 3.3 手动双终端接入（以 Codex 为例）
 
-终端 A 打开 ToffeeUT 和 MCP Server，等待终端 B 连接：
+在终端 A 启动单元测试任务和 MCP Server，等待终端 B 连接：
 
 ```bash
 ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \

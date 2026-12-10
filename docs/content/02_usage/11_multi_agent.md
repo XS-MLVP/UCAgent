@@ -5,7 +5,7 @@
 
 ## 两种启动方式
 
-新验证选用 ToffeeUT。需要启动后输入任务时，只启动 Global；已确定 DUT 时，也可在启动时指定。
+单元测试任务可以在启动 Global 后输入；已确定 DUT 时，也可在启动时直接指定。
 
 ```bash
 # 只启动 Global，进入窗口后输入任务
@@ -352,7 +352,7 @@ Super 必须对照 `user_instruction`、`task_contract` 和 `delegation_guidance
 
 重新派发不重置累计预算。Checker 可提供 `progress: {scope, remaining}`；相同诊断、相同范围的剩余量降到历史最低值时，重新计算无进展次数。增加、波动、改写解释或换范围不算进展，也不降低验收要求。
 
-工具可声明 `managed_artifacts`，普通文件工具和拆分任务发布会保护这些正式产物并提示所属工具。ToffeeUT 的 CASE 正式目录采用此机制：通过 `UTProject` 发布，通过 `ReviewUTCase` 复核，避免先手写或清空原件导致后续发布失败。此保护覆盖框架文件入口，不是操作系统沙箱；任意 shell、Skill 脚本或后端原生文件写入仍须由各自授权与隔离机制约束。已有损坏产物不会自动删除或改写。
+工具可声明 `managed_artifacts`，普通文件工具和拆分任务发布会保护这些正式产物并提示所属工具。单元测试的 CASE 正式目录采用此机制：通过 `UTProject` 发布，通过 `ReviewUTCase` 复核，避免先手写或清空原件导致后续发布失败。此保护覆盖框架文件入口，不是操作系统沙箱；任意 shell、Skill 脚本或后端原生文件写入仍须由各自授权与隔离机制约束。已有损坏产物不会自动删除或改写。
 
 Super 的输入语义分开：
 

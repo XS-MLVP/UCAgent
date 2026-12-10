@@ -49,7 +49,7 @@
 
 | 工具 | 用途 |
 | --- | --- |
-| `UTProject` / `BuildToffeeDUT` | 盘点或初始化 ToffeeUT 工程，使用 Picker 构建原生 DUT |
+| `UTProject` / `BuildToffeeDUT` | 盘点或初始化单元测试工程，使用 Picker 构建原生 DUT |
 | `RunToffee` | 执行 Toffee 托管的全量或定向 pytest，返回用例状态和报告路径 |
 | `CoverageInfo` | 查询当前运行已验证的覆盖率和未命中项 |
 | `RunBashCommand` | 在工作区执行 Bash 命令；默认被工具过滤配置忽略 |
@@ -57,13 +57,13 @@
 
 不要把测试基础设施错误登记为 DUT Bug。真实暴露 DUT 缺陷的失败用例应保留断言，并按当前工作流记录证据。
 
-ToffeeUT 的仿真器和工件说明见[仿真器与运行结果](../02_usage/15_simulators.md)。
+支持的仿真器及其产物见[单元测试：仿真器与运行结果](../02_usage/15_simulators.md)。
 
 ## 波形证据
 
 | 工具 | 用途 |
 | --- | --- |
-| `WaveInfo` | 按确切的 ToffeeUT 用例读取信号目录与有界时间窗 |
+| `WaveInfo` | 按精确的 pytest 节点 ID 读取信号目录与有界时间窗 |
 | `ReviewUTCase` | 在复核或试修工作流中核对已登记的 CASE 与验证记录 |
 
 格式、查询参数与浏览器查看见[波形分析与查看器](10_waveform_analysis.md)。

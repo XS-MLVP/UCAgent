@@ -27,7 +27,7 @@ output/toffee_Adder/
 - `ut_project/docs/README.md` 与 `ut_project/docs/delivery-summary.json`：交付阶段生成的总览和机器可读摘要。
 - `.ucagent/runtime_config.json`：已解析的非敏感运行配置，供 Skill 和其他运行时脚本读取；不要把 API Key 写入其中。
 
-详细目录与证据归属见 [ToffeeUT 用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。
+详细目录与证据归属见[单元测试工作流指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。
 
 ## 推荐的复盘顺序
 

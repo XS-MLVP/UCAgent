@@ -24,9 +24,9 @@ python -m pip install --upgrade pip
 python -m pip install UCAgent
 ```
 
-安装包内置 [ToffeeUT](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/README.md)，并安装 `uc-toffee[runner]>=2.4,<3` 及其所需的 `uc-xcomm` 和 pytest 运行依赖。
+安装包内置单元测试功能，并安装 `uc-toffee[runner]>=2.4,<3` 及其所需的 `uc-xcomm` 和 pytest 运行依赖。
 
-用 `python -m pip install --upgrade UCAgent` 升级，或用 `python -m pip install "UCAgent==2.0.0"` 固定版本。使用 `2.0.0` 时，直接启动用 `ucagent toffee-ut <workspace> <DUT>`，在 Global 中按上手示例点名 ToffeeUT。
+用 `python -m pip install --upgrade UCAgent` 升级，或用 `python -m pip install "UCAgent==2.0.0"` 固定版本。使用 `2.0.0` 时，可用 `ucagent toffee-ut <workspace> <DUT>` 直接启动，或在 Global 中显式指定工作流 `toffee-ut:ut`。
 
 ### 从源码安装
 

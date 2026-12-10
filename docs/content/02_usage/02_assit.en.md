@@ -139,7 +139,7 @@ The parameter format for `tool_invoke` is:
 tool_invoke <tool_name> {"key": "value"}
 ```
 
-Arguments use a JSON object with `true/false` booleans. In ToffeeUT, `RunToffee.targets` accepts project-relative paths or actual pytest node IDs. Replace the node ID below with a case from your project:
+Arguments use a JSON object with `true/false` booleans. `RunToffee.targets` accepts project-relative paths or actual pytest node IDs. Replace the node ID below with a case from your project:
 
 ```text
 tool_invoke RunToffee {"targets":["tests/test_adder.py::test_add"],"timeout":120}

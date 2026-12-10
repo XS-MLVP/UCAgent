@@ -5,7 +5,7 @@ Templates and `guide_doc` are inputs to stage tasks. They instruct the Agent on 
 
 ## Relevant Directories in the Workspace
 
-Using `output/` as the workspace and the default ToffeeUT project `ut_project/` as an example:
+Using `output/` as the workspace and the default unit testing project `ut_project/` as an example:
 
 ```text
 output/
@@ -43,7 +43,7 @@ Templates are initial files copied or rendered into the workspace. The selected 
 
 ## Common Artifacts
 
-ToffeeUT keeps specs in `docs/spec/`, reviews in `docs/reviews/`, and per-case bug reports in `docs/bugs/`. Existing Toffee projects may organize environments and tests under `testbenches/<DUT>/`. `RunToffee` writes reports, coverage, and available waveforms to `results/<run-id>/`. See [ToffeeUT Simulators and Run Results](../02_usage/15_simulators.md).
+In a unit test project, specs are in `docs/spec/`, reviews are in `docs/reviews/`, and per-case bug reports are in `docs/bugs/`. Existing Toffee projects may organize environments and tests under `testbenches/<DUT>/`. `RunToffee` writes reports, coverage, and available waveforms to `results/<run-id>/`. See [Unit Testing: Simulators and Run Results](../02_usage/15_simulators.md).
 
 ## How to Add a Custom guide_doc
 

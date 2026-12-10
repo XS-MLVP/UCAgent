@@ -1,7 +1,7 @@
 
-# ToffeeUT 仿真器与运行结果
+# 单元测试：仿真器与运行结果
 
-ToffeeUT 通过 Picker 构建原生 DUT，再用 Toffee 托管的 pytest 运行用例。按[安装指南](../01_start/00_installation.md)准备工具链；Picker、UCAgent 和生成的 DUT 包需要匹配的 Python 环境及原生库。
+单元测试通过 Picker 构建原生 DUT，再用 Toffee 托管的 pytest 运行用例。按[安装指南](../01_start/00_installation.md)准备工具链；Picker、UCAgent 和生成的 DUT 包需要匹配的 Python 环境及原生库。
 
 | 仿真器 | 主输入 | Picker 访问模式 | 波形 | 原生代码覆盖 |
 | --- | --- | --- | --- | --- |

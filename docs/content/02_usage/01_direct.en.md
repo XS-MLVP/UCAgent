@@ -53,7 +53,7 @@ The configuration file supports environment variable placeholders in the form `$
 
 ## 2. Prepare the Workspace
 
-Prepare the RTL, specifications, and `output/toffee_Adder/` workspace as shown in [Normal Mode](../01_start/02_normal_mode.md). ToffeeUT creates the native DUT package during the workflow's build stage.
+Prepare the RTL, specifications, and `output/toffee_Adder/` workspace as shown in [Normal Mode](../01_start/02_normal_mode.md). The unit testing workflow creates the native DUT package during its build stage.
 
 ## 3. Using the CLI Directly
 
@@ -69,7 +69,7 @@ If you omit `--loop`, enter `loop` in the TUI to start.
 Common parameters:
 
 - `--config <path>`: Specifies the project configuration; if not specified, the hierarchical default configuration is used.
-- `--output <name>`: Changes the output directory under the workspace. ToffeeUT defaults to `ut_project`.
+- `--output <name>`: Changes the output directory under the workspace. This example defaults to `ut_project`.
 - `--human` / `-hm`: Starts human-intervention mode.
 - `--tui`: Opens the TUI; if not using the TUI, you can use `--web-console` or `--web-terminal`.
 - `--skip <index>`, `--unskip <index>`: Controls stages by runtime stage index; the index is based on what is displayed in `status`/`hmcheck_list`.

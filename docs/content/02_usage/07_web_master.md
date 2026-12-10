@@ -71,7 +71,7 @@ Master Web 并将 Launch 页默认模式设置为 `docker_swarm`。
 
 ### 2.2 连接 Agent 到 Master
 
-按[普通模式](../01_start/02_normal_mode.md)准备 ToffeeUT 工作区。Master 要求注册密钥时：
+按[普通模式](../01_start/02_normal_mode.md)准备单元测试工作区。Master 要求注册密钥时：
 
 ```bash
 ucagent toffee-ut output/toffee_Adder Adder --master 127.0.0.1:8800 your_key
@@ -118,7 +118,7 @@ ucagent toffee-ut output/toffee_Adder Adder --master 127.0.0.1:8800
 4. 选择 DUT 名称、模块与 Picker 仿真器后执行编译
 5. 检查命令预览并启动托管任务
 
-内置选择项使用 `applications`：UT 为 `toffee-ut:ut`，Formal 为 `formal:formal`。
+内置预设使用 `applications`：**UT**（单元测试）选择 `toffee-ut:ut`，**Formal** 选择 `formal:formal`。
 通过 `--application` 选择工作流基线，另选 YAML 作为用户配置。产物目录留空时采用工作流默认值。Formal 需安装对应插件。
 
 编译区的 **Picker Simulator** 使用横向单选勾选项，按 `launch.default_args.simulator` 列表顺序显示，默认勾选第一个可用仿真器。默认优先级为 `[verilator, vcs, gsim, uvs]`；例如优先使用 VCS，可配置：
@@ -138,7 +138,7 @@ launch:
 | VCS | `.fsdb` | `--rw dpi` |
 | UVS | `.usdb` | `--rw dpi` |
 
-仿真器选择适用于单任务和批量编译。批量运行期间，每个编译与启动请求均使用开始时勾选的仿真器。切换仿真器后须重新编译才能启动任务。任务启动与 Relaunch 复用已有编译产物记录的仿真器，不再检测编译工具是否可用。单任务 YAML 导入使用顶层 `simulator: vcs`，编译 API 使用字符串请求字段 `simulator`，省略时按配置顺序选择第一个可用项；批量任务统一使用表单选择。附加 `picker_args` 不能覆盖仿真器、访问模式、波形文件名或目标名称。各后端输入与配置见 [ToffeeUT 仿真器指南](15_simulators.md)。
+仿真器选择适用于单任务和批量编译。批量运行期间，每个编译与启动请求均使用开始时勾选的仿真器。切换仿真器后须重新编译才能启动任务。任务启动与 Relaunch 复用已有编译产物记录的仿真器，不再检测编译工具是否可用。单任务 YAML 导入使用顶层 `simulator: vcs`，编译 API 使用字符串请求字段 `simulator`，省略时按配置顺序选择第一个可用项；批量任务统一使用表单选择。附加 `picker_args` 不能覆盖仿真器、访问模式、波形文件名或目标名称。各后端输入与配置见[单元测试仿真器指南](15_simulators.md)。
 
 Launch 默认设置 `mcp_server: true`、`mcp_server_no_file_tools: false`，为新任务启动包含文件工具的 MCP；实际工具仍受工作流注册、`tools.ignore_tools` / `tools.selected_tools` 和文件权限约束。切换 backend、生成命令预览与提交单个或批量任务均保留文件工具开关的当前选择。
 
@@ -238,7 +238,7 @@ Web 与 TUI 可以同时显示模型消息，打开或关闭 TUI 不会使 Web �
 
 ### 6.4 报告与波形同步
 
-使用压缩工作区启动任务时，`master_api.sync_workspace.on_stage_complete` 和 `on_exit` 默认在阶段完成及退出时将工作区同步回 Master。默认保留 ToffeeUT 的 `ut_project/results/` 与 Picker 原生数据库，排除缓存及独立工作流的临时测试目录。依赖原运行路径的情形见 [VCS 查看指南](10_vcs.md)和 [UVS 配置](15_simulators.md#uvs)。
+使用压缩工作区启动任务时，`master_api.sync_workspace.on_stage_complete` 和 `on_exit` 默认在阶段完成及退出时将工作区同步回 Master。默认保留单元测试的 `ut_project/results/` 与 Picker 原生数据库，排除缓存及独立工作流的临时测试目录。依赖原运行路径的情形见 [VCS 查看指南](10_vcs.md)和 [UVS 配置](15_simulators.md#uvs)。
 
 `master_api.sync_workspace.ignore_patterns` 同时用于工作区打包下载和回传。自定义列表会完整替换默认列表；排除 DUT 数据库会影响子任务的覆盖率收集，排除结果目录会使 Master 端缺少报告及其引用的波形。修改配置后需重新加载相关服务/任务，已经被过滤的文件不会自动恢复。
 

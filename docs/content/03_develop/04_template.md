@@ -7,7 +7,7 @@ Checker 会检查哪些条件；它们本身不是测试结果，也不能替代
 
 ## 工作区中的相关目录
 
-以 `output/` 为工作区、默认 ToffeeUT 工程 `ut_project/` 为例：
+以 `output/` 为工作区、默认单元测试工程 `ut_project/` 为例：
 
 ```text
 output/
@@ -53,7 +53,7 @@ guide_doc 应写清以下内容：
 
 ## 常见产物
 
-ToffeeUT 的规格位于 `docs/spec/`，复核记录在 `docs/reviews/`，逐例缺陷报告在 `docs/bugs/`。既有 Toffee 工程也可在 `testbenches/<DUT>/` 下组织环境和测试。`RunToffee` 将每轮的报告、覆盖率和可用波形写入 `results/<run-id>/`，详见[仿真器与运行结果](../02_usage/15_simulators.md)。
+单元测试的规格位于 `docs/spec/`，复核记录在 `docs/reviews/`，逐例缺陷报告在 `docs/bugs/`。既有 Toffee 工程也可在 `testbenches/<DUT>/` 下组织环境和测试。`RunToffee` 将每轮的报告、覆盖率和可用波形写入 `results/<run-id>/`，详见[仿真器与运行结果](../02_usage/15_simulators.md)。
 
 ## 如何添加一个自定义 guide_doc
 

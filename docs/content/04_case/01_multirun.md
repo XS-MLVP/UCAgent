@@ -15,7 +15,7 @@
 
 ## 2. 普通模式：独立 workspace
 
-按[普通模式](../01_start/02_normal_mode.md)为每个 DUT 准备独立的 ToffeeUT 工作区：
+按[普通模式](../01_start/02_normal_mode.md)为每个 DUT 准备独立的单元测试工作区：
 
 ```text
 workspaces/

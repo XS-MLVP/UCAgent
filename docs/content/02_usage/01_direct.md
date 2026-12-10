@@ -53,7 +53,7 @@ common:
 
 ## 2. 准备工作区
 
-按[普通模式](../01_start/02_normal_mode.md)准备 RTL、规格和 `output/toffee_Adder/` 工作区。ToffeeUT 在工作流的构建阶段生成原生 DUT 包。
+按[普通模式](../01_start/02_normal_mode.md)准备 RTL、规格和 `output/toffee_Adder/` 工作区。单元测试工作流在构建阶段生成原生 DUT 包。
 
 ## 3. 直接使用 CLI
 
@@ -69,7 +69,7 @@ ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
 常用参数：
 
 - `--config <path>`：指定项目配置；不指定时使用分层默认配置。
-- `--output <name>`：修改工作区下的输出目录；ToffeeUT 默认使用 `ut_project`。
+- `--output <name>`：修改工作区下的输出目录；本例默认使用 `ut_project`。
 - `--human` / `-hm`：启动人工可干预模式。
 - `--tui`：打开 TUI；不使用 TUI 时可用 `--web-console` 或 `--web-terminal`。
 - `--skip <index>`、`--unskip <index>`：按运行时阶段索引控制阶段；索引以 `status`/`hmcheck_list` 显示为准。

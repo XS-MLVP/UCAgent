@@ -1,7 +1,7 @@
 
 # 串行批处理
 
-从 UCAgent 仓库根目录运行。先安装 ToffeeUT 所需的 Picker 和 Verilator，并为所选入口配置模型。
+从 UCAgent 仓库根目录运行。先安装单元测试所需的 Picker 和 Verilator，并为所选入口配置模型。
 
 ```bash
 # LangChain 自动执行

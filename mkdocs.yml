@@ -80,7 +80,7 @@ nav:
       - Docker Swarm 部署: content/02_usage/11_docker_swarm.md
       - 技能 SKILL: content/02_usage/08_skill.md
       - Xpra 图形应用: content/02_usage/09_web_xpra.md
-      - ToffeeUT 仿真器与运行结果: content/02_usage/15_simulators.md
+      - 单元测试：仿真器与运行结果: content/02_usage/15_simulators.md
       - 使用 VCS 验证与查看结果: content/02_usage/10_vcs.md
   - 定制开发:
       - 概览: content/03_develop/00_index.md
@@ -184,7 +184,7 @@ plugins:
             Docker Swarm 部署: Docker Swarm Deployment
             技能 SKILL: Skills
             Xpra 图形应用: Graphical Applications with Xpra
-            ToffeeUT 仿真器与运行结果: ToffeeUT Simulators and Run Results
+            单元测试：仿真器与运行结果: "Unit Testing: Simulators and Run Results"
             使用 VCS 验证与查看结果: Verify with VCS and Inspect Results
             定制开发: Development
             概览: Overview

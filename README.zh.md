@@ -1,7 +1,7 @@
 
 # UCAgent（UnityChip verification Agent）
 
-基于大模型进行自动化 UT 验证 AI 代理
+基于大模型的硬件单元测试代理
 
 [English Introduction](/README.en.md) | [UCAgent 在线文档](https://ucagent.open-verify.cc)
 
@@ -9,7 +9,7 @@
 
 ## 项目简介
 
-UCAgent 是一个基于大语言模型的自动化硬件验证 AI 代理。默认使用 ToffeeUT 分析 DUT 规格、生成并执行测试用例、收集覆盖率和分析缺陷。
+UCAgent 是一个基于大语言模型的自动化硬件验证 AI 代理。它根据 DUT 规格生成并执行单元测试，收集覆盖率并分析缺陷。
 
 **核心特点：**
 
@@ -55,7 +55,7 @@ ucagent --version
 ucagent --agent-mode multi --backend opencode --tui
 ```
 
-在对话框里用一句话请求 ToffeeUT 验证，写清 DUT 顶层、RTL 和规格。完整例子见 [Global Agent 上手指南](https://ucagent.open-verify.cc/content/02_usage/13_global_agent/)。
+在对话框里用一句话发起单元测试，写清 DUT 顶层、RTL 和规格。完整例子见 [Global Agent 上手指南](https://ucagent.open-verify.cc/content/02_usage/13_global_agent/)。
 
 也可以按以下步骤从源码直接运行仓库自带的 Adder 示例。
 
@@ -102,7 +102,7 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="-m opencode/deepseek-v4.1-flash-free"
 
 ### 5. 开始验证
 
-准备仓库自带的 Adder 示例，并启动 ToffeeUT：
+准备仓库自带的 Adder 示例，并启动单元测试：
 
 ```bash
 python -m ucagent prepare-workspace --application toffee-ut:ut \
@@ -113,7 +113,7 @@ python -m ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
 
 第一条命令准备工作区，第二条打开 TUI 并使用 OpenCode 执行验证。
 
-无需模型即可运行[仓库的 ToffeeUT 回归示例](examples/ToffeeUT/README.md)。后端和报告位置见 [ToffeeUT 仿真器指南](https://ucagent.open-verify.cc/content/02_usage/15_simulators/)；旧工程见 [UnitTest 迁移说明](ucagent/applications/UnitTest/README.md)。
+无需模型即可运行[单元测试回归示例](examples/ToffeeUT/README.md)。仿真器配置和报告位置见[仿真器指南](https://ucagent.open-verify.cc/content/02_usage/15_simulators/)；旧工程见 [UnitTest 迁移说明](ucagent/applications/UnitTest/README.md)。
 
 已经支持的后端请参考 [ucagent/setting.yaml](/ucagent/setting.yaml) 中的 `common.agent.backend` 部分。
 
@@ -134,7 +134,7 @@ python -m ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
 如果验证结果需要交付，建议：
 - 基于Spec和验证要求，通过Vibe coding生成高质量README.md
 - 根据规格和 RTL 源码，判断验证是否需要参考模型或 Mock 组件
-- 运行 ToffeeUT，直到不再发现缺陷；若出现误报，核对并修正规格文档
+- 执行单元测试，直到不再发现新缺陷；若出现误报，核对并修正规格文档
 - 跑formal工作流直到不能发现bug（例如 `make formal_mcp_Adder ARGS="--loop --backend=opencode"`）
 - 跑覆盖率工作流把RTL覆盖率提升至99%以上
 
@@ -149,7 +149,7 @@ make multi MULTI_BACKEND=opencode \
   MULTI_OVERRIDES="--override multi.global.policy.root=output"
 ```
 
-进入后输入：“用 ToffeeUT 验证 examples/Adder 下的 Adder。”
+进入后输入：“为 `examples/Adder` 下的 `Adder` 运行单元测试。”
 Global 会话保存在 `output/default/`，新任务工作区位于 `output/task-000001/workspace/` 等目录。
 在 Agent 树选择 Super/Sub 查看执行详情，后续任务继续在 Global 输入。
 更多配置见 [Multi 使用说明](docs/content/02_usage/11_multi_agent.md)。

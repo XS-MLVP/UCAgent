@@ -15,7 +15,7 @@ New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagen
 
 ## Input and Output
 
-- workspace: The directory used by the workflow. For ToffeeUT, inputs can live in a directory such as `workspace/Adder/`.
+- workspace: The directory used by the workflow. For example, Adder's unit test inputs can live in `workspace/Adder/`.
   - `workspace/<DUT_DIR>/README.md`: DUT verification requirements and objectives
   - `workspace/<DUT_DIR>/*.md`: Other reference files
   - `workspace/<DUT_DIR>/*.{v,sv}`: RTL sources with their includes and other dependencies
@@ -24,7 +24,7 @@ New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagen
 
 ### Output
 
-- The workflow prepares `guide_doc/` and generates documentation, tests, and run results by stage. `--output` overrides the workflow's output directory. ToffeeUT defaults to `ut_project`; actual run evidence goes under `ut_project/results/`.
+- The workflow prepares `guide_doc/` and generates documentation, tests, and run results by stage. `--output` overrides the workflow's output directory. The default unit testing workflow uses `ut_project` and writes run evidence under `ut_project/results/`.
 
 > For a detailed explanation of the output, refer to [Result Analysis and Process Summary](../01_start/06_summary.md#workspace-structure)
 

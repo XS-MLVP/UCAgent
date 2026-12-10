@@ -1,7 +1,7 @@
 
-# ToffeeUT Simulators and Run Results
+# Unit Testing: Simulators and Run Results
 
-ToffeeUT uses Picker to build the native DUT and Toffee's managed pytest runner to execute cases. Follow the [installation guide](../01_start/00_installation.md) to set up the toolchain. Picker, UCAgent, and the generated DUT package need matching Python environments and native libraries.
+Unit testing uses Picker to build the native DUT and Toffee's managed pytest runner to run the cases. Follow the [installation guide](../01_start/00_installation.md) to set up the toolchain. Picker, UCAgent, and the generated DUT package need matching Python environments and native libraries.
 
 | Simulator | Main input | Picker access mode | Waveforms | Native code coverage |
 | --- | --- | --- | --- | --- |

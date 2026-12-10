@@ -15,7 +15,7 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 
 ## 输入与输出
 
-- workspace：工作流使用的目录。以 ToffeeUT 为例，输入可放在 `workspace/Adder/`。
+- workspace：工作流使用的目录。例如，Adder 的单元测试输入可放在 `workspace/Adder/`。
   - `workspace/<DUT_DIR>/README.md`：DUT 验证需求与目标
   - `workspace/<DUT_DIR>/*.md`：其他参考文件
   - `workspace/<DUT_DIR>/*.{v,sv}`：RTL 源文件，连同所需的 include 和其他依赖
@@ -24,7 +24,7 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 
 ### 输出
 
-- 工作流在工作区准备 `guide_doc/`，并按阶段生成文档、用例与运行结果。`--output` 可覆盖工作流声明的输出目录；ToffeeUT 默认使用 `ut_project`，实际运行证据写入 `ut_project/results/`。
+- 工作流在工作区准备 `guide_doc/`，并按阶段生成文档、用例与运行结果。`--output` 可覆盖工作流声明的输出目录；默认单元测试工作流使用 `ut_project`，运行证据写入 `ut_project/results/`。
 
 > 对输出的详细解释可以参考[结果分析与流程总结](../01_start/06_summary.md#工作区结构)
 

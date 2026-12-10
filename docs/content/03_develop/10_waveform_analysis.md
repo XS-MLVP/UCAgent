@@ -21,7 +21,7 @@
 | FSDB | `wavekit` 与 Verdi `libNPI.so` | Xpra 中的 Verdi |
 | USDB | `UVD_HOME`、`UVS_HOME` 下的 `dap` / `usdbaccess` | Xpra 中的 UVD |
 
-编译和录制设置见 [ToffeeUT 仿真器指南](../02_usage/15_simulators.md)。启动 Verdi/UVD 的 CMD 服务须能够访问原录制文件和查看器；配置 [Xpra](../02_usage/09_web_xpra.md) 后再在浏览器打开。FSDB 的 NPI、许可证和设计库配置见 [VCS 指南](../02_usage/10_vcs.md)，USDB 的工具和设计库配置见 [UVS](../02_usage/15_simulators.md#uvs)。
+编译和录制设置见 [单元测试：仿真器与运行结果](../02_usage/15_simulators.md)。启动 Verdi/UVD 的 CMD 服务须能够访问原录制文件和查看器；配置 [Xpra](../02_usage/09_web_xpra.md) 后再在浏览器打开。FSDB 的 NPI、许可证和设计库配置见 [VCS 指南](../02_usage/10_vcs.md)，USDB 的工具和设计库配置见 [UVS](../02_usage/15_simulators.md#uvs)。
 
 ## 查看入口和元数据
 

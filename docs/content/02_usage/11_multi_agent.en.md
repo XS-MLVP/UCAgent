@@ -4,7 +4,7 @@
 
 ## Two Ways to Start
 
-Use ToffeeUT for new verification. Start Global on its own to enter a request interactively, or specify a known DUT at launch.
+For unit testing, start Global on its own to enter a request interactively, or specify a known DUT at launch.
 
 ```bash
 # Start only Global, then enter a task in its interface
@@ -352,7 +352,7 @@ A logical task's `recovery_history` retains actual checks, invocation identities
 
 Redispatch preserves cumulative task budgets. A Checker may supply `progress: {scope, remaining}`. Only a new historical minimum for the same diagnostic and scope resets stagnation counting. Increasing, oscillating, rewording, or switching scopes does not establish progress or weaken acceptance.
 
-Tools may declare `managed_artifacts`; generic file tools and split-task publication protect these formal outputs and identify the owning tool. ToffeeUT uses this for formal CASE directories: publish through `UTProject` and review through `ReviewUTCase`, preventing premature handwritten placeholders or cleared originals from blocking publication. This protects framework file entry points, not arbitrary shell commands, Skill scripts, or backend-native file writes; those require their own authorization and isolation. Existing damaged artifacts are not automatically deleted or rewritten.
+Tools may declare `managed_artifacts`; generic file tools and split-task publication protect these formal outputs and identify the owning tool. Unit testing uses this for formal CASE directories: publish through `UTProject` and review through `ReviewUTCase`, preventing premature handwritten placeholders or cleared originals from blocking publication. This protects framework file entry points, not arbitrary shell commands, Skill scripts, or backend-native file writes; those require their own authorization and isolation. Existing damaged artifacts are not automatically deleted or rewritten.
 
 Super distinguishes these inputs:
 

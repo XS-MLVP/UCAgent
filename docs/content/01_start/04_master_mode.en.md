@@ -40,7 +40,7 @@ Labels and page fields may vary by version; refer to the current page's required
 
 Select the following in **Launch Settings**:
 
-- **Config Path**: Select `UT` (`toffee-ut:ut`) for new unit verification.
+- **Config Path**: Select `UT` (`toffee-ut:ut`) to start a unit testing task.
 - **Backend**: Defaults to `launch.default_args.backend`, currently `opencode`; you may also select configured backends such as `langchain` or `codex`.
 - **Launch Mode**: Defaults to `process`; Docker, Docker Swarm, and Kubernetes are also supported (requiring the corresponding environments).
 - **CLI Flags**: Enable TUI, streaming output, or exit-after-completion as needed.

@@ -139,7 +139,7 @@ tool_invoke GoToStage {"index":2}
 tool_invoke <tool_name> {"key": "value"}
 ```
 
-参数使用 JSON 对象，布尔值使用 `true/false`。在 ToffeeUT 中，`RunToffee.targets` 可指定工程相对路径或实际 pytest node ID。例如，将下面的 node ID 替换为本工程已有的用例：
+参数使用 JSON 对象，布尔值使用 `true/false`。`RunToffee.targets` 可指定工程相对路径或实际 pytest node ID。例如，将下面的 node ID 替换为本工程已有的用例：
 
 ```text
 tool_invoke RunToffee {"targets":["tests/test_adder.py::test_add"],"timeout":120}

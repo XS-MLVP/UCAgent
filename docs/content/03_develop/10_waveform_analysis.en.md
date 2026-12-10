@@ -21,7 +21,7 @@ Open a capture from the UCAgent workspace file browser. Browser viewing uses fra
 | FSDB | `wavekit` with Verdi `libNPI.so` | Verdi via Xpra |
 | USDB | `dap` / `usdbaccess` in the installations configured by `UVD_HOME` and `UVS_HOME` | UVD via Xpra |
 
-See the [ToffeeUT simulator guide](../02_usage/15_simulators.md) for compilation and recording setup. The CMD service launching Verdi or UVD needs access to the original recording and the viewer. Configure [Xpra](../02_usage/09_web_xpra.md) before opening it from the browser. See the [VCS guide](../02_usage/10_vcs.md) for NPI, licensing, and FSDB databases and [UVS](../02_usage/15_simulators.md#uvs) for USDB tooling and databases.
+See the [Unit Testing: Simulators and Run Results](../02_usage/15_simulators.md) for compilation and recording setup. The CMD service launching Verdi or UVD needs access to the original recording and the viewer. Configure [Xpra](../02_usage/09_web_xpra.md) before opening it from the browser. See the [VCS guide](../02_usage/10_vcs.md) for NPI, licensing, and FSDB databases and [UVS](../02_usage/15_simulators.md#uvs) for USDB tooling and databases.
 
 ## Viewer Entry Points and Metadata
 

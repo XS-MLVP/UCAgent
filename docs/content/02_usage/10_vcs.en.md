@@ -87,11 +87,11 @@ Use **Task** to inspect the status and runtime output. Once the Agent registers,
 
 ![Stages, workspace files, and console output on the Agent page](resource/vcs_task_progress.png)
 
-The screenshot shows the panel layout; current ToffeeUT runs write to `ut_project/results/`. In this workspace's file area, click **View** to preview Markdown or **Open in browser** for HTML. See [the current run's evidence](15_simulators.md#find-the-current-runs-evidence) for report and log paths. Per-case issues appear under `ut_project/docs/bugs/`; use their run and exact node ID to find the corresponding recording.
+The screenshot shows the panel layout; unit test results are in `ut_project/results/`. In this workspace's file area, click **View** to preview Markdown or **Open in browser** for HTML. See [the current run's evidence](15_simulators.md#find-the-current-runs-evidence) for report and log paths. Per-case issues appear under `ut_project/docs/bugs/`; use their run and exact node ID to find the corresponding recording.
 
 ## Inspect VDB Coverage
 
-Construct each fixture instance with `DUTClass(*toffee_ut_sim_args(DUTClass, *sim_args))`, register it before reset, and call `Finish()` at teardown to finalize its private VDB in the run directory. ToffeeUT uses `urg` to merge multiple instance databases and the package's `coverage/coverage` tool to query cumulative metrics and locatable misses.
+Construct each fixture instance with `DUTClass(*toffee_ut_sim_args(DUTClass, *sim_args))`, register it before reset, and call `Finish()` at teardown to finalize its private VDB in the run directory. After execution, the runner uses `urg` to merge multiple instance databases and the package's `coverage/coverage` tool to query cumulative metrics and locatable misses.
 
 Open `vendor-coverage.html` from `RunToffee` and use its Verdi link to browse the native VDB. In the task, use `CoverageInfo` for metrics and gaps. Rerun changed cases by exact node ID, then use a new full `RunToffee()` for coverage comparisons. Review misses against this run's evidence and the basis for any exclusions.
 

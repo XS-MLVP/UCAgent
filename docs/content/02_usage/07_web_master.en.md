@@ -76,7 +76,7 @@ The shared queue still enforces the physical `master_api.max_task_count` limit. 
 
 ### 2.2 Connecting Agent to Master
 
-Prepare a ToffeeUT workspace as shown in [Normal Mode](../01_start/02_normal_mode.md). When Master requires a registration key:
+Prepare a unit testing workspace as shown in [Normal Mode](../01_start/02_normal_mode.md). When Master requires a registration key:
 
 ```bash
 ucagent toffee-ut output/toffee_Adder Adder --master 127.0.0.1:8800 your_key
@@ -123,7 +123,7 @@ Recommendations:
 4. Select the DUT name, module, and Picker simulator, then execute compilation
 5. Check the command preview and launch the hosted task
 
-Built-in presets use `applications`: UT selects `toffee-ut:ut`, and Formal selects `formal:formal`.
+Built-in presets use `applications`: **UT** (unit testing) selects `toffee-ut:ut`, and **Formal** selects `formal:formal`.
 `--application` selects the workflow baseline; optional YAML supplies user configuration. Leave output blank to use the workflow default. Formal requires its plugin.
 
 The compilation form's **Picker Simulator** displays inline radio choices in the order of the `launch.default_args.simulator` list and selects the first available simulator. The default priority is `[verilator, vcs, gsim, uvs]`. To prefer VCS, for example, configure:
@@ -143,7 +143,7 @@ The list must be nonempty and contain unique names. Only configured simulators a
 | VCS | `.fsdb` | `--rw dpi` |
 | UVS | `.usdb` | `--rw dpi` |
 
-The selection applies to single and batch compilation. A running batch keeps its selected simulator for every compile and launch request. Changing the simulator requires recompilation before launch. Launch and Relaunch reuse an existing compiled package's recorded simulator without repeating compiler availability detection. Single-task YAML imports use a top-level `simulator: vcs`, and compile API requests use a string `simulator` field. Omitting it selects the first available candidate by configured priority. Batch tasks use the shared form selection. Extra `picker_args` cannot override the simulator, access mode, waveform filename or target name. See the [ToffeeUT simulator guide](15_simulators.md) for backend inputs and setup.
+The selection applies to single and batch compilation. A running batch keeps its selected simulator for every compile and launch request. Changing the simulator requires recompilation before launch. Launch and Relaunch reuse an existing compiled package's recorded simulator without repeating compiler availability detection. Single-task YAML imports use a top-level `simulator: vcs`, and compile API requests use a string `simulator` field. Omitting it selects the first available candidate by configured priority. Batch tasks use the shared form selection. Extra `picker_args` cannot override the simulator, access mode, waveform filename or target name. See the [unit testing simulator guide](15_simulators.md) for backend inputs and setup.
 
 Launch defaults to `mcp_server: true` and `mcp_server_no_file_tools: false`, starting MCP with file tools for new tasks. The actual tools remain subject to workflow registration, `tools.ignore_tools` / `tools.selected_tools`, and file permissions. Switching backends, generating command previews, and submitting single or batch tasks preserve the current file-tool setting.
 
@@ -243,7 +243,7 @@ Restart the corresponding UCAgent process and refresh the page after upgrading. 
 
 ### 6.4 Report and Waveform Synchronization
 
-When tasks use archived workspaces, `master_api.sync_workspace.on_stage_complete` and `on_exit` synchronize the workspace back to Master at stage completion and exit by default. The default filters retain ToffeeUT's `ut_project/results/` and Picker native databases, and omit caches and independent workflows' temporary test directories. For cases that need the original run path, see the [VCS viewer guide](10_vcs.md) and [UVS setup](15_simulators.md#uvs).
+When tasks use archived workspaces, `master_api.sync_workspace.on_stage_complete` and `on_exit` synchronize the workspace back to Master at stage completion and exit by default. The default filters retain unit test results in `ut_project/results/` and Picker native databases, and omit caches and independent workflows' temporary test directories. For cases that need the original run path, see the [VCS viewer guide](10_vcs.md) and [UVS setup](15_simulators.md#uvs).
 
 `master_api.sync_workspace.ignore_patterns` applies to both workspace archive downloads and sync-back uploads. A custom list replaces the entire default list. Excluding DUT databases affects coverage collection in child tasks; excluding result directories removes reports and referenced waveforms from Master. Reload affected services/tasks after changing configuration; previously filtered files are not restored automatically.
 

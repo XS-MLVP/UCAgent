@@ -49,7 +49,7 @@ For concurrent edit protection, request the current SHA-256 with `ReadTextFile(i
 
 | Tool | Purpose |
 | --- | --- |
-| `UTProject` / `BuildToffeeDUT` | Inspect or initialize a ToffeeUT project and build the native DUT with Picker |
+| `UTProject` / `BuildToffeeDUT` | Inspect or initialize a unit testing project and build the native DUT with Picker |
 | `RunToffee` | Run all or selected tests through Toffee's managed pytest; return case outcomes and report paths |
 | `CoverageInfo` | Inspect coverage and missed points from validated results |
 | `RunBashCommand` | Execute Bash commands in the workspace; ignored by default in tool filter configuration |
@@ -57,13 +57,13 @@ For concurrent edit protection, request the current SHA-256 with `ReadTextFile(i
 
 Do not register test infrastructure errors as DUT bugs. Failed test cases that truly expose DUT defects should retain assertions and record evidence according to the current workflow.
 
-For supported simulators and result artifacts, see [ToffeeUT Simulators and Run Results](../02_usage/15_simulators.md).
+For supported simulators and result artifacts, see [Unit Testing: Simulators and Run Results](../02_usage/15_simulators.md).
 
 ## Waveform Evidence
 
 | Tool | Purpose |
 | --- | --- |
-| `WaveInfo` | Inspect the signal catalog and bounded time windows for an exact ToffeeUT test node |
+| `WaveInfo` | Inspect the signal catalog and bounded time windows for an exact pytest node ID |
 | `ReviewUTCase` | Inspect a registered CASE and its validation history from the review or fix workflow |
 
 See [Waveform Inspection and Viewers](10_waveform_analysis.md) for formats, query parameters, and browser viewing.

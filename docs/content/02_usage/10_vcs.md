@@ -87,13 +87,13 @@ picker export /path/to/Adder.v --sim vcs --rw dpi \
 
 ![Agent 页面中的阶段、工作区文件和控制台](resource/vcs_task_progress.png)
 
-截图用于定位页面区域；当前 ToffeeUT 结果位于 `ut_project/results/`。在本次工作区的文件区点击 **View** 预览 Markdown，点击 **Open in browser** 打开 HTML。报告和日志的路径见[当前运行证据](15_simulators.md#找到当前运行的证据)。逐例问题在 `ut_project/docs/bugs/` 下，按报告中的 run 和精确用例节点查本轮录制。
+截图用于定位页面区域；当前单元测试结果位于 `ut_project/results/`。在本次工作区的文件区点击 **View** 预览 Markdown，点击 **Open in browser** 打开 HTML。报告和日志的路径见[当前运行证据](15_simulators.md#找到当前运行的证据)。逐例问题在 `ut_project/docs/bugs/` 下，按报告中的 run 和精确用例节点查本轮录制。
 
 ## 查看 VDB 覆盖率
 
-fixture 用 `DUTClass(*toffee_ut_sim_args(DUTClass, *sim_args))` 构造实例，在 reset 前登记，最后调用 `Finish()`，使各实例的 VDB 写入当前运行目录。ToffeeUT 用 `urg` 合并多实例数据库，并通过 DUT 包内的 `coverage/coverage` 查询累计指标和可定位的未命中项。
+fixture 用 `DUTClass(*toffee_ut_sim_args(DUTClass, *sim_args))` 构造实例，在 reset 前登记，最后调用 `Finish()`，使各实例的 VDB 写入当前运行目录。执行结束后用 `urg` 合并多实例数据库，并通过 DUT 包内的 `coverage/coverage` 查询累计指标和可定位的未命中项。
 
-打开 `RunToffee` 返回的 `vendor-coverage.html`，通过其中的 Verdi 链接浏览原生 VDB。在任务中使用 `CoverageInfo` 查询指标和缺口；补用例可定向复跑，判断覆盖率变化时用 `RunToffee()` 取得新全量。逐项审阅以当前 ToffeeUT 的运行证据和排除依据为准。
+打开 `RunToffee` 返回的 `vendor-coverage.html`，通过其中的 Verdi 链接浏览原生 VDB。在任务中使用 `CoverageInfo` 查询指标和缺口；补用例可定向复跑，判断覆盖率变化时用 `RunToffee()` 取得新全量。逐项审阅以本次运行的证据和排除依据为准。
 
 ## 查看 FSDB 波形
 
