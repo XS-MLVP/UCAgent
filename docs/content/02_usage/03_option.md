@@ -188,9 +188,7 @@ ucagent toffee-ut output/toffee_Adder Adder --config config.yaml \
 
 `--override` 在 YAML 加载后处理，取值可使用 Python 字面量（如 `True` 或 `['toffee-ut:ut']`）。在 shell 中为整个 `键=值` 参数加引号；多个覆盖项可分别传入。YAML 布尔值写作 `true/false`。配置优先级和列表替换规则见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)。
 
-??? note "兼容已有 UnitTest 工程"
-
-    UCAgent 2.0.0 的裸命令默认选择 `unittest:unittest`。继续旧工程时，使用 `ucagent unittest <workspace> <dut>` 并沿用原配置和输出目录（通常为 `unit_test/`，报告另在 `uc_test_report/`）。旧阶段进度不会交给别的工作流续跑。源码仓库显式选择 UnitTest 的配方（如 `make test_Adder APPLICATION=unittest:unittest`）见 [UnitTest 使用说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)。
+旧工程迁移见 [UnitTest 迁移说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)。
 
 ## 环境变量说明
 

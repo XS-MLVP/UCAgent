@@ -742,8 +742,6 @@ WorkflowToolGenerator(
 
 ```yaml
 tools:
-  RunTestCases:
-    test_dir: .workflow/tool_tests/cases
   GeneratedTools:
     - name: my_tool
       spec: .workflow/tool_specs/my_tool.yaml
@@ -770,8 +768,8 @@ make check            → 确认闭环不破坏其他检查
 ## 第十部分：测试夹具规范
 
 - `expected.ok=true` 的测试输入放在 `.workflow/tool_tests/cases/`，不要创建根目录 `examples/`
-- 上述路径是子工作流内部契约。当前外层 Builder Agent 调用 `ReadTextFile`、`PathList`、`GetFileInfo` 或 `RunTestCases` 时，必须在前面加生成根目录（例如 `{TEST_WORKFLOW_ROOT}/.workflow/tool_tests/cases`）；只有写入子工作流的 spec、config 和 Makefile 时才保留 `.workflow/...`。外层提示 `.workflow/...` 不存在时，不得在外层 workspace 创建补丁目录。
-- 生成工具的测试不是 pytest 文件集合，而是由 `.workflow/tool_specs/*.yaml` 中的 `tests` 驱动。应在子工作流根目录运行 `make check_tool_specs`、`make check_tools`、`make test_tools`，由 `tool_direct_runner.py` 执行；不要调用外层 `RunTestCases` 查找 `test_tool_checks.py`，也不要为了消除“收集 0 项”而创建虚假 pytest 文件。
+- 上述路径是子工作流内部契约。当前外层 Builder Agent 调用 `ReadTextFile`、`PathList` 或 `GetFileInfo` 时，必须在前面加生成根目录（例如 `{TEST_WORKFLOW_ROOT}/.workflow/tool_tests/cases`）；只有写入子工作流的 spec、config 和 Makefile 时才保留 `.workflow/...`。外层提示 `.workflow/...` 不存在时，不得在外层 workspace 创建补丁目录。
+- 生成工具的测试不是 pytest 文件集合，而是由 `.workflow/tool_specs/*.yaml` 中的 `tests` 驱动。应在子工作流根目录运行 `make check_tool_specs`、`make check_tools`、`make test_tools`，由 `tool_direct_runner.py` 执行。
 - `smoke_tool_selection.yaml.fixture_paths` 可以声明普通文件，也可以声明包含实际文件的
   非空目录。源码树、图片集合等目录型输入应保留目录语义；Checker 会递归确认目录中
   至少存在一个文件。空目录不算有效正向 fixture。

@@ -13,7 +13,7 @@ from ucagent.util.log import warning
 
 from ucagent.interfaces.server.api_master.common import (
     _CATEGORY_DIRS,
-    _FILELIST_EXTS,
+    _MAIN_RTL_EXTS,
     _LAUNCH_STATUS_EXPIRE_SECONDS,
     _LAUNCH_STATUS_FILE,
     _LAUNCH_TMP_MARKER_FILE,
@@ -243,8 +243,8 @@ class WorkspaceMixin:
                 raise KeyError(f"Workspace file '{item_id}' not found")
             if category == "main_verilog":
                 suffix = pathlib.Path(item.get("stored_path", "")).suffix.lower()
-                if suffix not in _FILELIST_EXTS:
-                    raise ValueError("Main RTL must be a Verilog/SystemVerilog file")
+                if suffix not in _MAIN_RTL_EXTS:
+                    raise ValueError("Main RTL must be a Verilog/SystemVerilog or FIRRTL (.fir) file")
                 for existing in ws.get("files", []):
                     if existing is not item and existing.get("category") == "main_verilog":
                         existing["category"] = "rtl_extra"
@@ -657,8 +657,8 @@ class WorkspaceMixin:
         if category not in _CATEGORY_DIRS:
             category = "misc"
         resolved = self._resolve_launch_yaml_ref(yaml_path, raw_path)
-        if category == "main_verilog" and pathlib.Path(resolved).suffix.lower() not in _FILELIST_EXTS:
-            raise ValueError(f"main_rtl must be a Verilog/SystemVerilog file: {raw_path}")
+        if category == "main_verilog" and pathlib.Path(resolved).suffix.lower() not in _MAIN_RTL_EXTS:
+            raise ValueError(f"main_rtl must be a Verilog/SystemVerilog or FIRRTL (.fir) file: {raw_path}")
         identity = os.path.realpath(resolved)
         if identity in seen:
             return
@@ -818,7 +818,7 @@ class WorkspaceMixin:
             category = "rtl_extra"
             if not buckets["main"] and not buckets["filelist"] and index == 0:
                 resolved = self._resolve_launch_yaml_ref(yaml_path, raw_path)
-                if pathlib.Path(resolved).suffix.lower() in _FILELIST_EXTS:
+                if pathlib.Path(resolved).suffix.lower() in _MAIN_RTL_EXTS:
                     category = "main_verilog"
             self._append_launch_yaml_import(
                 imports,
@@ -972,7 +972,7 @@ class WorkspaceMixin:
         if main_verilog_path:
             item = self._find_workspace_item(ws, main_verilog_path)
             if item is None:
-                raise ValueError("Main Verilog file not found in workspace")
+                raise ValueError("Main RTL file not found in workspace")
             return item
         for item in reversed(ws.get("files", [])):
             if item.get("category") == "main_verilog":

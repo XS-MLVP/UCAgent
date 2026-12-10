@@ -3,7 +3,7 @@
 
 UCAgent classifies an extension by the capabilities it declares.
 
-- **Application** declares at least one workflow in `Plugin.workflows`. Projects such as `unittest` and `formal` provide complete task entry points and can launch with `ucagent <app-id>`.
+- **Application** declares at least one workflow in `Plugin.workflows`. Projects such as `toffee-ut` and `formal` provide complete task entry points and can launch with `ucagent <app-id>`.
 - **Plugin** leaves `Plugin.workflows` empty and can join a task through `--plugin <id-or-path>`. It can contribute Tools, Checkers, Skills, guide_doc, commands, or hooks. Applications can contribute the same capabilities.
 
 Both use the `Plugin` descriptor, the `ucagent.plugins` entry point group, and the local `ucagent-plugin.toml` manifest. UCAgent discovers installed distributions through entry points and source projects through configured search paths. Global builds its workflow catalog from discovered descriptors. A task activates the selected extensions and its workflow's owning application.
@@ -18,17 +18,17 @@ Repeat `--application` with an application ID or `application-ID:workflow-name`.
 
 ```bash
 ucagent ./workspace Adder --application toffee-ut
-ucagent ./workspace Adder --application toffee-ut:ut --application unittest
-ucagent toffee-ut:ut ./workspace Adder --application unittest
+ucagent ./workspace Adder --application toffee-ut:ut --application formal
+ucagent toffee-ut:ut ./workspace Adder --application formal
 ```
 
-The last two commands are equivalent. A positional application prefix becomes an ordinary `--application` without additional priority. Consequently, `ucagent toffee-ut ./workspace Adder --application unittest` fails because neither application specifies a workflow. `--plugin` loads only extensions without workflows.
+With Formal installed, the last two commands are equivalent. A positional prefix becomes an ordinary `--application`. When selecting two applications, specify the workflow for exactly one. `--plugin` loads only extensions without workflows.
 
 Configuration uses the same selectors:
 
 ```yaml
 applications:
-  - unittest
+  - formal
   - toffee-ut:ut
 plugin:
   selectors: []
@@ -78,7 +78,8 @@ class paths remain valid.
 | :--- | :--- |
 | `ucagent.core.checkers` | `BashScriptChecker`, `BatchTask`, `Checker` |
 | `ucagent.core.checkers.base` | `format_stage_args_examples` |
-| `ucagent.core.workspace.preparation` | `rtl_source`, `picker_export_command` |
+| `ucagent.core.plugins` | `load_plugin` (load a dependency application's Python capabilities without activating its workflow) |
+| `ucagent.core.workspace.preparation` | `rtl_source`, `picker_export_command`, `PICKER_SIMULATORS`, `simulator_rw_mode` |
 | `ucagent.util.config` | `get_config` |
 | `ucagent.util.diff_ops` | `append_ignore_file`, `get_current_branch`, `get_dirty_files`, `get_untracked_files`, `git_add_and_commit`, `has_untracked_files`, `init_git_repo`, `is_dirty`, `new_branch` |
 | `ucagent.util.file_policy` | `deepest_matching_write_entry`, `is_file_writeable`, `wildcard_entry_overlaps`, `write_entry_has_wildcards` |
@@ -113,7 +114,7 @@ An explicit `--plugin <ID>` first resolves installed distributions and configure
 paths. Only when neither matches does it consult manifests in the framework's bundled
 `ucagent/applications/` collection, independently of the current working directory.
 
-Co-located plugins are maintained under `ucagent/applications/` (the plugin loader itself is `ucagent/core/plugins.py`). Distribution splits into two tracks: the framework wheel bundles ToffeeUT and UnitTest (including its shared `common` library) as package data (the scope is pinned by the `ucagent.applications` package-data key, the `packages.find` excludes, and the `MANIFEST.in` prunes in the repository). Both applications use Toffee 2. The remaining plugins are published as independent distributions on demand. In both tracks, plugin development should be confined to their own directories: dependencies, entry points, configurations, resources, tests, and maintenance commands are managed by the plugin itself, without adding plugin content to the core's dependency list, default configurations, or Tool/Checker export tables.
+Co-located plugins are maintained under `ucagent/applications/` (the loader is `ucagent/core/plugins.py`). The framework wheel bundles ToffeeUT as package data, scoped by the `ucagent.applications` package-data key, `packages.find` excludes, and `MANIFEST.in` prunes. The remaining plugins are published as independent distributions on demand. Each plugin manages its own dependencies, entry points, configurations, resources, tests, and maintenance commands.
 
 | Content | Maintenance Location |
 | :--- | :--- |
@@ -129,10 +130,12 @@ The current co-located plugins are listed below. See the corresponding README fo
 
 | Project | Plugin ID / Workflow | Primary Purpose |
 | :--- | :--- | :--- |
+| [ToffeeUT](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/README.md) | `toffee-ut:ut` / `toffee-ut:adopt` / `toffee-ut:review` / `toffee-ut:fix` | DUT verification, project adoption and per-case review |
+| [Formal](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/Formal/README.md) | `formal:formal` | SystemVerilog assertion-based formal verification |
 | [DesignWithPPA](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/DesignWithPPA/README.md) | `design-with-ppa:unit-design-tdd` | Test-driven RTL design and PPA optimization |
 | [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` | Deliver Chinese design and functional checkpoint documentation based on XiangShan source and RTL generation evidence |
 
-UnitTest and its shared `common` library are already bundled with the core package and need no separate installation. For the remaining plugins, first install the core, then install them on-demand from the UCAgent repository root, for example:
+ToffeeUT needs no separate installation. For the remaining plugins, first install the core, then install the plugin from the repository root, for example:
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec
@@ -455,7 +458,7 @@ def create_commands(controller):
 
 Add `command_factories=(create_commands,)` to the plugin's existing `Plugin(...)` declaration. Once activated, users can run `help project_stage` and `project_stage 2`; HTTP `/api/cmd` uses the same declaration. With `handler`, `owner` identifies responsibility. Without `handler`, a matching executor must already be injected by the runtime; the declaration does not create one.
 
-For ordinary slow handlers that do not reserve the model slot, declare `blocking=True` so the registry submits work to the shared executor. Commands needing model exclusion, progress, or cancellation context should explicitly submit an operation to that executor, use cancellation boundaries such as `context.checkpoint()`, and return serializable results. Do not own threads or manipulate TUI objects. `CommandSpec.model=True` is scheduling metadata and does not itself reserve the model slot; the operation submission must also specify `model=True`. The current reference implementation is `waveform_commands` in UnitTest's `operations/waveform_replay.py`.
+For ordinary slow handlers that do not reserve the model slot, declare `blocking=True` so the registry submits work to the shared executor. Commands needing model exclusion, progress, or cancellation context should explicitly submit an operation to that executor, use cancellation boundaries such as `context.checkpoint()`, and return serializable results. Do not own threads or manipulate TUI objects. `CommandSpec.model=True` is scheduling metadata and does not itself reserve the model slot; the operation submission must also specify `model=True`.
 
 A command contribution does not automatically become an MCP Tool. Use `tool_factories` or the stage manager tool contract for MCP exposure. Both interfaces can reuse a business implementation without bypassing Check/Complete gates. See [Architecture](02_architecture.md) for ownership and [Runtime Control](../02_usage/10_runtime_control.md) for usage.
 
@@ -478,7 +481,7 @@ UCAgent explicitly passes the plugin Checker registry to the stage parser, witho
 
 ### Isolated Execution Code Generation
 
-Checkers must not import or execute workspace-generated Python modules in the UCAgent main process. When verifying Python DUTs, coverage definitions, test configurations, or other generated code, use `RunTestCases`; if checking structures obtainable only via execution is required, use a subprocess with timeouts, output limits, and side-effect isolation.
+Checkers must not import or execute workspace-generated Python modules in the UCAgent main process. ToffeeUT executes tests with `RunToffee`. If checking structures obtainable only via execution is required, use a subprocess with timeouts, output limits, and side-effect isolation.
 
 When starting an isolated subprocess with `python -I`, do not rely on `PYTHONPATH`: the isolated mode ignores this environment variable. The parent process must explicitly pass trusted import roots to the subprocess, which must add them to `sys.path`. These roots must include at least:
 
@@ -672,9 +675,9 @@ Release checklist:
 
 ## Open Contract for Workflow Execution
 
-The following requirements mix general principles with UnitTest domain examples. Resource preparation, backend permissions, and cleanup boundaries apply to plugin development; FG/FC/CK, line mapping, coverage predicates, Bug documents, and toffee report rules belong to UnitTest and workflows that explicitly reuse it, not every plugin. The generic batch engine is `BatchTask`; see [Custom Checkers](07_checkers.md). Declare plugin dependencies when reusing domain implementations rather than looking for those classes in core.
+Resource preparation, backend permissions, and cleanup boundaries apply to plugin development. Line mapping, functional coverage, and bug documentation belong to the individual workflows. The generic batch engine is `BatchTask`; see [Custom Checkers](07_checkers.md). Declare plugin dependencies when reusing workflow implementations.
 
-Plugin workflows must include the specification files that the LLM actually needs to comply with in the current stage's `reference_files`, rather than relying solely on error messages after failure. For example, when using a line mapping Checker, the stage must simultaneously provide `guide_doc/dut_line_func_map.md` and the currently generated functional contract. Task prompts should also explicitly specify the single-line physical range using the complete `start-end` format, such as `10-10`, rather than a single number like `10`. Missing specification files will cause weaker models to repeatedly trial and error, and will count avoidable format errors as stage failures.
+Include the specifications needed by the current stage in `reference_files`. For example, a source-line mapping stage should provide both its format guide and the input it maps.
 
 Stage configuration, template context, and capability dependencies are parsed and copied to the runtime workspace in a single pass during UCAgent startup. After modifying plugin YAML, `guide_doc`, or templates, you must restart the workflow and regenerate the workspace; a running Agent does not hot-load these files. When recovering or retrying, verify that the generated files match the current parsed configuration's source, hash, and language selection. Do not treat artifacts from an old workspace as evidence of the new configuration.
 
@@ -686,7 +689,7 @@ Batch processing templates must also distinguish between "covering a CK already 
 
 The coverage predicate itself is also independent evidence and cannot be substituted by the existence of a bin name for "condition implemented." Workflows implementing predicates in batches should write a unique explicit false placeholder for the complete CK set in the structure stage. During the implementation stage, distinguish placeholders from non-constant predicates via AST or equivalent source code evidence, allowing replacement only of `CurrentTips`'s current batch. Constant-true callables, early implementation of future batches, and rolling back completed items to placeholders must all be rejected. Source code gates can only prove that a condition has been written; whether the predicate is reachable and matches real stimuli still requires proof from subsequent isolated pytest coverage hits.
 
-When reusing a batch processing Checker from the UnitTest plugin, first confirm that its "report passed" semantics align with the plugin workflow. Verify that the workflow can retain DUT bugs exposed by correct tests, while design generation workflows typically require all current tests to pass; the two cannot share the same final report judgment. If different semantics are needed, inherit `UnityChipCheckerBatchTestsImplementation`, replace only the current batch's report gate via `_validate_current_batch_report(report)`, and continue reusing its source code resynchronization, precise node execution, checkpoint, and batch progression state machine. If the workflow does not use Bug documents, ensure `_cached_document_preflight(target_tests)` returns `None`, preventing irrelevant Bug document preflight checks from blocking test batches. The report gate must only check the status of the current precise node, CK association, and hit evidence; other CKs in the full coverage model not executed by this batch are normal misses in the local report and cannot be used to reject the current batch. When the gate fails, do not call batch completion or persist progress, and ensure regression tests cover "rebuilding the Checker after rejection still starts from the same batch."
+Apply each workflow's acceptance rules to Toffee outcomes. ToffeeUT can retain a correctly diagnosed DUT FAIL; DesignWithPPA requires separate all-pass Python reference and RTL regressions. A batch gate checks the current exact nodes, associations and hit evidence. Rejection must leave the batch incomplete; regression tests should verify that rebuilding the Checker still starts at the same batch.
 
 When batch implementing Python tests, you must modify existing template functions specified by `CurrentTips` in-place, rather than appending a same-named `def` before or after the file. After each write, perform an AST-level top-level function name uniqueness check on the entire test file, and confirm that `mark_function` references this unique function; otherwise, the later definition will overwrite module attributes, causing pytest collection, coverage association, and the LLM's observed implementation to point to different functions, potentially hiding the real implementation behind an old placeholder assertion.
 
@@ -702,4 +705,4 @@ Cleanup entry points provided by plugins are development convenience features an
 
 The context supplies `source`, fresh `workspace`, `dut_name`, validated `options`, `progress(text)`, `check_cancelled()` and `run_command(argv, cwd=...)`. Use `copy(source, destination)` for bounded, cancellable copying; write only inside the destination, preserve original sources, check cancellation in loops, and run child commands through the supplied runner. Report failure by raising an exception. Hooks must not create Agents or mark verification stages complete. Preparation success only permits Super startup; normal Check/Complete gates still apply.
 
-Global executes preparation asynchronously under the Super profile's timeout/resource budget. The Make preparation entry also invokes the same hook. UnitTest and Formal provide reference implementations in their respective `preparation.py` modules; the framework does not branch on their plugin names. Test success, malformed options, source boundaries, failure, cancellation and retry. Operational behavior is documented in the [Global guide](../02_usage/13_global_agent.md).
+Global executes preparation asynchronously under the Super profile's timeout/resource budget. The Make preparation entry invokes the same hook. See ToffeeUT's `prepare_workspace` and Formal's `preparation.py` for examples. Test success, malformed options, source boundaries, failure, cancellation and retry. See the [Global guide](../02_usage/13_global_agent.md) for operational behavior.

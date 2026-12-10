@@ -679,7 +679,7 @@ class DesignFinalDeliveryChecker(Checker):
                 backend,
                 self.timeout,
                 [
-                    "--ucagent-report-dir=uc_test_report",
+                    "--design-report-dir=uc_test_report",
                 ],
                 test_files=test_files,
                 rtl_dut_identity=dut_identity,

@@ -29,11 +29,6 @@ from ucagent.util.config import (
     save_runtime_config,
     validate_runtime_config,
 )
-from unit_test.report_store import (
-    CURRENT_TEST_REPORT_RELATIVE_PATH,
-    TestProtocolRuntimeHook,
-)
-from unit_test.test_runner import RunTestCasesManagerTool
 
 
 def _loaded(name: str, **fields) -> LoadedPlugin:
@@ -49,16 +44,20 @@ def _loaded(name: str, **fields) -> LoadedPlugin:
     return LoadedPlugin(plugin=plugin, selector=name, source="test")
 
 
-class _SilentManagerTool(ManagerTool):
-    """Minimal manager tool used only for registry collision tests."""
+class _ExampleManagerTool(ManagerTool):
+    """A minimal manager tool for registry validation."""
 
-    name: str = "RunTestCases"
+    name: str = "ExampleCheck"
     description: str = "Collision probe."
 
     def _run(self) -> str:
         """Return the probe result."""
 
         return "probe"
+
+
+class _SilentManagerTool(_ExampleManagerTool):
+    """A distinct provider trying to register the same name."""
 
 
 class _ReservedKeyHook:
@@ -100,18 +99,18 @@ class _ProbeSectionHook:
 def test_manager_tool_registry_dedupes_the_same_class():
     registry = create_plugin_manager_tools_registry(
         [
-            _loaded("one", manager_tools=(RunTestCasesManagerTool,)),
-            _loaded("two", manager_tools=(RunTestCasesManagerTool,)),
+            _loaded("one", manager_tools=(_ExampleManagerTool,)),
+            _loaded("two", manager_tools=(_ExampleManagerTool,)),
         ]
     )
-    assert registry == {"RunTestCases": RunTestCasesManagerTool}
+    assert registry == {"ExampleCheck": _ExampleManagerTool}
 
 
 def test_manager_tool_registry_rejects_name_collision():
     with pytest.raises(PluginError, match="Duplicate plugin manager tool name"):
         create_plugin_manager_tools_registry(
             [
-                _loaded("one", manager_tools=(RunTestCasesManagerTool,)),
+                _loaded("one", manager_tools=(_ExampleManagerTool,)),
                 _loaded("two", manager_tools=(_SilentManagerTool,)),
             ]
         )
@@ -120,18 +119,18 @@ def test_manager_tool_registry_rejects_name_collision():
 def test_manager_tool_registry_rejects_non_class_contribution():
     with pytest.raises(PluginError, match="manager_tools must be classes"):
         create_plugin_manager_tools_registry(
-            [_loaded("one", manager_tools=(RunTestCasesManagerTool(),))]
+            [_loaded("one", manager_tools=(_ExampleManagerTool(),))]
         )
 
 
 def test_runtime_hooks_instantiate_once_per_class():
     hooks = create_plugin_runtime_hooks(
         [
-            _loaded("one", runtime_hooks=(TestProtocolRuntimeHook,)),
-            _loaded("two", runtime_hooks=(TestProtocolRuntimeHook,)),
+            _loaded("one", runtime_hooks=(_ProbeSectionHook,)),
+            _loaded("two", runtime_hooks=(_ProbeSectionHook,)),
         ]
     )
-    assert [type(hook) for hook in hooks] == [TestProtocolRuntimeHook]
+    assert [type(hook) for hook in hooks] == [_ProbeSectionHook]
 
 
 def test_runtime_hooks_reject_same_name_different_class():
@@ -150,109 +149,53 @@ def test_plugin_summary_lists_manager_tools_and_hooks():
     summary = plugin_summary(
         _loaded(
             "one",
-            manager_tools=(RunTestCasesManagerTool,),
-            runtime_hooks=(TestProtocolRuntimeHook,),
+            manager_tools=(_ExampleManagerTool,),
+            runtime_hooks=(_ProbeSectionHook,),
         )
     )
-    assert summary["manager_tools"] == ["RunTestCases"]
-    assert summary["runtime_hooks"] == ["TestProtocolRuntimeHook"]
+    assert summary["manager_tools"] == ["ExampleCheck"]
+    assert summary["runtime_hooks"] == ["_ProbeSectionHook"]
 
 
-def _report_cfg(test_dir=None):
-    tools = {"RunTestCases": {}} if test_dir is None else {
-        "RunTestCases": {"test_dir": test_dir}
-    }
-    cfg = Config({"tools": tools})
-    cfg._temp_cfg = {"DUT": "Adder", "OUT": "unit_test"}
+def _runtime_cfg():
+    """Provide the framework inputs needed to publish a runtime snapshot."""
+    cfg = Config({})
+    cfg._temp_cfg = {"DUT": "Adder", "OUT": "output"}
     return cfg
 
 
-def test_test_protocol_hook_contributes_snapshot_sections():
-    sections = TestProtocolRuntimeHook().snapshot_sections(
-        _report_cfg("custom_tests")
-    )
-    assert sections == {
-        "test_output_dir": "custom_tests",
-        "current_test_report": CURRENT_TEST_REPORT_RELATIVE_PATH,
-    }
-
-
-def test_test_protocol_hook_contributes_nothing_without_test_dir():
-    assert TestProtocolRuntimeHook().snapshot_sections(_report_cfg()) == {}
-
-
-def test_test_protocol_hook_validates_report_pointer_contract():
-    hook = TestProtocolRuntimeHook()
-    valid = {
-        "test_output_dir": "tests",
-        "current_test_report": CURRENT_TEST_REPORT_RELATIVE_PATH,
-    }
-    assert hook.validate_runtime_snapshot(valid) is None
-
-    with pytest.raises(ValueError, match="requires 'test_output_dir'"):
-        hook.validate_runtime_snapshot(
-            {"current_test_report": CURRENT_TEST_REPORT_RELATIVE_PATH}
-        )
-    with pytest.raises(ValueError, match="test_output_dir.*non-empty string"):
-        hook.validate_runtime_snapshot(
-            {
-                "test_output_dir": "   ",
-                "current_test_report": CURRENT_TEST_REPORT_RELATIVE_PATH,
-            }
-        )
-
-
-def test_test_protocol_hook_clears_report_on_stage_start(tmp_path):
-    report = tmp_path / CURRENT_TEST_REPORT_RELATIVE_PATH
-    report.parent.mkdir(parents=True)
-    report.write_text('{"stale": true}', encoding="utf-8")
-
-    TestProtocolRuntimeHook().on_stage_start(str(tmp_path))
-
-    assert not report.exists()
-
-
 def test_runtime_config_merges_hook_sections(tmp_path):
-    snapshot = build_runtime_config(
-        _report_cfg("custom_tests"), snapshot_hooks=[TestProtocolRuntimeHook()]
-    )
-    assert snapshot["test_output_dir"] == "custom_tests"
-    assert snapshot["current_test_report"] == CURRENT_TEST_REPORT_RELATIVE_PATH
-
-    validate_runtime_config(snapshot, snapshot_hooks=[TestProtocolRuntimeHook()])
-    path = save_runtime_config(
-        str(tmp_path),
-        _report_cfg("custom_tests"),
-        snapshot_hooks=[TestProtocolRuntimeHook()],
-    )
-    assert load_runtime_config(str(tmp_path)) == json.loads(
-        path.read_text(encoding="utf-8")
-    )
+    hooks = [_ProbeSectionHook()]
+    snapshot = build_runtime_config(_runtime_cfg(), snapshot_hooks=hooks)
+    assert snapshot["probe_section"] == "value"
+    validate_runtime_config(snapshot, snapshot_hooks=hooks)
+    path = save_runtime_config(str(tmp_path), _runtime_cfg(), snapshot_hooks=hooks)
+    assert load_runtime_config(str(tmp_path)) == json.loads(path.read_text(encoding="utf-8"))
 
 
 def test_runtime_config_rejects_hook_reserved_key():
     with pytest.raises(ValueError, match="reserved or duplicate key"):
         build_runtime_config(
-            _report_cfg(), snapshot_hooks=[_ReservedKeyHook()]
+            _runtime_cfg(), snapshot_hooks=[_ReservedKeyHook()]
         )
 
 
 def test_runtime_config_rejects_hook_duplicate_section_key():
     with pytest.raises(ValueError, match="reserved or duplicate key"):
         build_runtime_config(
-            _report_cfg(),
+            _runtime_cfg(),
             snapshot_hooks=[_ProbeSectionHook(), _ProbeSectionHook()],
         )
 
 
 def test_runtime_config_rejects_hook_bad_section_shape():
     with pytest.raises(ValueError, match="non-empty string keys"):
-        build_runtime_config(_report_cfg(), snapshot_hooks=[_BadSectionHook()])
+        build_runtime_config(_runtime_cfg(), snapshot_hooks=[_BadSectionHook()])
 
 
 def test_runtime_config_rejects_hook_non_json_safe_value():
     with pytest.raises(ValueError, match="non-JSON-safe"):
-        build_runtime_config(_report_cfg(), snapshot_hooks=[_UnsafeValueHook()])
+        build_runtime_config(_runtime_cfg(), snapshot_hooks=[_UnsafeValueHook()])
 
 
 def test_framework_core_stays_test_domain_neutral():
@@ -268,10 +211,10 @@ def test_framework_core_stays_test_domain_neutral():
     offenders = []
     # Bundled workflow trees under ucagent/applications/ legitimately own the
     # pytest protocol; this guard covers the framework core only.
-    bundled = REPO_ROOT / "ucagent" / "applications"
-    for path in sorted((REPO_ROOT / "ucagent").rglob("*.py")):
-        if path.is_relative_to(bundled):
-            continue
+    package = REPO_ROOT / "ucagent"
+    paths = sorted(path for root in package.iterdir() if root.name not in {"applications", "plugins"}
+                   for path in (root.rglob("*.py") if root.is_dir() else (root,)) if path.suffix == ".py")
+    for path in paths:
         text = path.read_text(encoding="utf-8").lower()
         offenders.extend(
             f"{path.relative_to(REPO_ROOT)}:{token}"

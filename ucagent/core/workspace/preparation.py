@@ -134,18 +134,18 @@ def rtl_source(source, dut_name):
 
 
 PICKER_SIMULATORS = {
-    "verilator": {"label": "Verilator", "waveform_suffix": "fst"},
-    "vcs": {"label": "VCS", "waveform_suffix": "fsdb"},
-    "gsim": {"label": "GSim", "waveform_suffix": "fst"},
-    "uvs": {"label": "UVS", "waveform_suffix": "usdb"},
+    "verilator": {"label": "Verilator", "access_mode": "mem_direct", "waveform_suffix": "fst"},
+    "vcs": {"label": "VCS", "access_mode": "dpi", "waveform_suffix": "fsdb"},
+    "gsim": {"label": "GSim", "access_mode": "mem_direct", "waveform_suffix": None},
+    "uvs": {"label": "UVS", "access_mode": "dpi", "waveform_suffix": "usdb"},
 }
 
 
 def simulator_rw_mode(simulator):
-    """Use direct memory access only for Verilator exports."""
+    """Select the access mode required by the Picker backend."""
     if simulator not in PICKER_SIMULATORS:
         raise ValueError("Unsupported Picker simulator")
-    return "1" if simulator == "verilator" else "0"
+    return PICKER_SIMULATORS[simulator]["access_mode"]
 
 
 def picker_export_command(workspace, dut_name, selected_module, main_verilog_path, simulator,
@@ -156,9 +156,10 @@ def picker_export_command(workspace, dut_name, selected_module, main_verilog_pat
     cmd = ["picker", "export"]
     if main_verilog_path:
         cmd.append(str(main_verilog_path))
-    cmd.extend(["--sim", simulator, "--rw", access, "--sname", selected_module,
-                "--tdir", str(Path(workspace)) + "/", "-c", "-w",
-                str(Path(workspace) / dut_name / f"{dut_name}.{suffix}")])
+    cmd.extend(["--sim", simulator, "--rw", access, "--sname", selected_module, "--tname", dut_name,
+                "--tdir", str(Path(workspace)) + "/"])
+    if suffix:
+        cmd.extend(["-c", "-w", str(Path(workspace) / dut_name / f"{dut_name}.{suffix}")])
     if filelist_path and Path(filelist_path).is_file():
         cmd.extend(["--fs", str(filelist_path)])
     for path in f_filelist_paths:

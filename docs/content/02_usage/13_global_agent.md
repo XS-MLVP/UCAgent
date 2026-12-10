@@ -100,15 +100,13 @@ multi:
 
 `StartSuper` 按任务解析 DUT、工作流和准备参数。进程状态使用 `waiting → preparing → starting → running → stopped/failed`；`task_outcome` 和 `evidence_status` 另外表示业务结果与证据验收；准备阶段占用并发和 profile 资源配额。界面显示 DUT、工作流及准备进度。取消会终止准备命令；准备失败不会启动 Super。`ContinueSuper` 根据准备状态自动重试：先将部分文件保存在该次 client 的 `preparation/` 历史中，再准备同一 task/workspace；不会覆盖已运行任务的业务成果。profile 的 `preparation_timeout` 限制准备总时长，默认 900 秒。
 
-- `toffee-ut:ut` 将原始 DUT 来源整理到 `<DUT>/`，保留 README、RTL 和 include 相对路径；已有 ToffeeUT 工程保持布局。先盘点并初始化工程，再由 `BuildToffeeDUT` 调用 Picker/Verilator，原生包位于 `{OUT}/dut/<DUT>/`。输入盘点也能识别平铺工作区根目录的 `<DUT>.v/.sv` 与 README。
+- `toffee-ut:ut` 将原始 DUT 来源整理到 `<DUT>/`，保留 README、RTL 和 include 相对路径；已有 ToffeeUT 工程保持布局。先盘点并初始化工程，再由 `BuildToffeeDUT` 使用 Picker 和所选后端编译，原生包位于 `{OUT}/dut/<DUT>/`。见 [ToffeeUT 仿真器指南](10_vcs.md)。
 - `formal:formal` 从原始 RTL 或工作区的 `<DUT>_RTL` 整理 `<DUT>/`，不继承 UT 测试和模拟器接口。执行所需 EDA 工具仍须由操作者配置。
 - 未声明准备钩子的工作流安全复制指定源目录；例如增量 UT 应选择已有测试工作区。复制排除 `.ucagent`、`.git`、虚拟环境等，拒绝越界文件链接和目录链接。
 
 Master 为每次执行独立保存 `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log`，不受 `--log`、`--log-file`、`--msg-file` 控制。准备阶段输出及失败详情可在 Web 任务日志或 Super TUI Console 查看；API 使用 `/api/task/<task_id>/logs?channel=preparation&client_id=<client_id>`，加 `download=true` 下载完整文件。重试使用新的 client 目录，保留原日志。Global 的失败通知包含准备阶段、命令退出码和日志位置。
 
-??? note "兼容已有 UnitTest 工程"
-
-    继续旧任务时，显式指定原来使用的 `unittest:unittest`、`unittest:incremental` 或 `unittest:vibe`。如果配置了 `allowed_workflows`，先将对应工作流加入列表。有关旧工程的工作区准备和启动，见 [UnitTest 使用说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)。
+对于从旧 UnitTest 工程迁入的任务，按[迁移说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)准备输入，并检查 `allowed_workflows` 是否允许新的 ToffeeUT 工作流。
 
 ## 两种界面与导航
 

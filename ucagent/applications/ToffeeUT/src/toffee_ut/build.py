@@ -5,12 +5,31 @@ import os
 from pathlib import Path
 import re
 import shutil
+from typing import Literal
 from uuid import uuid4
+
+from ucagent.core.workspace.preparation import PICKER_SIMULATORS, simulator_rw_mode
 
 from .paths import cached_digest, local_path, write_json
 from .layout import project_layout
 from .process import execute
 from .build_receipts import package_files, workspace_origin
+
+
+Simulator = Literal["verilator", "vcs", "gsim", "uvs"]
+LINE_COVERAGE_SIMULATORS = {"verilator", "vcs"}
+
+
+def package_simulator(workspace, layout, native=None):
+    """Read Picker's static simulator declaration without importing native code."""
+    entry = layout["root"] / "dut" / layout["dut"] / "__init__.py"
+    if not entry.is_file():
+        entry = local_path(workspace, native or layout["dut"]) / "__init__.py"
+    if entry.is_file():
+        match = re.search(r'^\s+SIMULATOR\s*=\s*["\'](\w+)["\']', entry.read_text(), re.MULTILINE)
+        if match and match[1] in PICKER_SIMULATORS:
+            return match[1]
+    return None
 
 
 def _filelist_text(includes, sources, render_path):
@@ -28,9 +47,13 @@ def _picker_command(picker, source, recipe, destination, wave, options, render_p
         command.extend(["-V", "--timing"])
     for define in options["rtl_defines"]:
         command.extend(["--rtl-define", define])
-    return [*command, "--sim", "verilator", "--rw", "mem_direct",
-            "--sname", options["top"], "--tname", options["export_name"],
-            "--tdir", render_path(destination), "-c", "-w", render_path(wave), "-j", str(options["jobs"])]
+    simulator = options.get("simulator", "verilator")
+    access = simulator_rw_mode(simulator)
+    command.extend(["--sim", simulator, "--rw", access, "--sname", options["top"],
+                    "--tname", options["export_name"], "--tdir", render_path(destination)])
+    if wave is not None:
+        command.extend(["-c", "-w", render_path(wave)])
+    return [*command, "-j", str(options["jobs"])]
 
 
 def _checked_path(workspace, path):
@@ -118,11 +141,13 @@ def _input_snapshot(workspace, sources, include_dirs, cwd):
 
 
 def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, jobs=2,
-              timing=False, rtl_defines=None, include_dirs=None,
+              simulator: Simulator = "verilator", timing=False, rtl_defines=None, include_dirs=None,
               timeout=1200, cancelled=lambda: False, progress=lambda message: None):
     """Export new RTL with optional timing, canonical macros and workspace-local includes."""
     if type(timeout) is not int or not 1 <= timeout <= 14400:
         raise ValueError("Build timeout must be an integer in 1..14400 seconds")
+    if not isinstance(simulator, str) or simulator not in PICKER_SIMULATORS:
+        raise ValueError(f"simulator must be one of {', '.join(PICKER_SIMULATORS)}")
     workspace = Path(workspace).resolve()
     layout = project_layout(workspace, dut, project)
     top = layout["top"] if top is None else top
@@ -132,10 +157,14 @@ def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, 
         raise ValueError("top/export_name must be identifiers and jobs must be an integer in 1..32")
     if type(timing) is not bool:
         raise ValueError("timing must be a boolean")
+    if timing and simulator != "verilator":
+        raise ValueError("timing is a Verilator option; omit it for this simulator")
     lists = {"filelist": filelist, "rtl_defines": rtl_defines, "include_dirs": include_dirs}
     for name, value in lists.items():
         if value is not None and (not isinstance(value, list) or any(not isinstance(item, str) for item in value)):
             raise ValueError(f"{name} must be a list of strings")
+    if simulator == "gsim" and any(lists.values()):
+        raise ValueError("GSim takes one complete .fir source, without filelist, include_dirs or rtl_defines")
     defines, seen = list(rtl_defines or []), set()
     for entry in defines:
         name, equal, value = entry.partition("=")
@@ -155,8 +184,9 @@ def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, 
                 raise ValueError(f"Unsafe rtl_defines apostrophe for {name}; use an RTL literal")
     root = _checked_path(workspace, layout["root"])
     source = _checked_path(workspace, local_path(workspace, source_file))
-    if not source.is_file() or source.suffix not in {".v", ".sv"}:
-        raise ValueError("source_file must name an existing .v or .sv file")
+    suffixes = {".fir"} if simulator == "gsim" else {".v", ".sv"}
+    if not source.is_file() or source.suffix not in suffixes:
+        raise ValueError(f"source_file for {simulator} must be an existing {' or '.join(sorted(suffixes))} file")
     destination = local_path(workspace, (Path(project) / "dut" / dut).as_posix())
     if destination.exists() or destination.is_symlink():
         raise ValueError("DUT package already exists; use it or ask the operator to archive it before rebuilding")
@@ -182,7 +212,7 @@ def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, 
             raise ValueError(f"include_dirs must not overlap build output directories: {relative}")
         includes.append(path)
     before = _input_snapshot(workspace, sources, includes, root)
-    options = {"timing": timing, "rtl_defines": defines, "include_dirs": list(include_dirs or []),
+    options = {"simulator": simulator, "timing": timing, "rtl_defines": defines, "include_dirs": list(include_dirs or []),
                "source_file": source_file, "filelist": list(filelist or []), "top": top,
                "export_name": layout["export_name"], "jobs": jobs}
     picker = shutil.which("picker")
@@ -196,7 +226,8 @@ def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, 
         # Picker resolves entries relative to the filelist, independently of cwd.
         recipe = log / "inputs.f"
         recipe.write_text(_filelist_text(includes, sources[1:], lambda path: os.path.relpath(path, log)))
-    wave = log / "layout.fst"
+    suffix = PICKER_SIMULATORS[simulator]["waveform_suffix"]
+    wave = log / f"layout.{suffix}" if suffix else None
     command = _picker_command(picker, source, recipe, destination, wave, options)
     receipt_command = _picker_command("picker", source, recipe, destination, wave, options,
                                       lambda path: path.relative_to(workspace).as_posix())

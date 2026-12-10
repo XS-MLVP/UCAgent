@@ -97,9 +97,9 @@ def test_configuration_and_framework_only_selection(applications, tmp_path):
 
 def test_prefix_and_explicit_option_normalize_equally():
     """The prefix carries no extra selection priority over the ordinary option."""
-    prefix = get_args(["toffee-ut:ut", "workspace", "DUT", "--application", "unittest"])
-    explicit = get_args(["workspace", "DUT", "--application", "toffee-ut:ut", "--application", "unittest"])
-    assert prefix.applications == explicit.applications == ["toffee-ut:ut", "unittest"]
+    prefix = get_args(["toffee-ut:ut", "workspace", "DUT", "--application", "formal"])
+    explicit = get_args(["workspace", "DUT", "--application", "toffee-ut:ut", "--application", "formal"])
+    assert prefix.applications == explicit.applications == ["toffee-ut:ut", "formal"]
 
 
 def test_removed_workflow_flag_is_rejected():
@@ -131,9 +131,9 @@ def test_application_cannot_be_loaded_with_plugin_flag(tmp_path):
 
 
 @pytest.mark.parametrize("arguments", [
-    ["--application", "unittest", "--application", "toffee-ut:ut"],
-    ["unittest", "--application", "toffee-ut:ut"],
-    ["toffee-ut:ut", "--application", "unittest"],
+    ["--application", "formal", "--application", "toffee-ut:ut"],
+    ["formal", "--application", "toffee-ut:ut"],
+    ["toffee-ut:ut", "--application", "formal"],
 ])
 def test_explicit_application_help_uses_selected_provider(monkeypatch, capsys, arguments):
     """Help follows the selected workflow owner even when it is not first."""
@@ -158,7 +158,7 @@ def test_global_preserves_initial_application_composition(applications, tmp_path
     assert prepared.guide_doc_paths == ()
 
 
-@pytest.mark.parametrize("applications", [["toffee-ut"], ["unittest", "toffee-ut:ut"]])
+@pytest.mark.parametrize("applications", [["toffee-ut"], ["formal", "toffee-ut:ut"]])
 def test_global_configured_startup_requires_dut(tmp_path, applications):
     """Configuration-based startup has the same DUT requirement as explicit CLI selection."""
     from ucagent.interfaces.cli.options import parse_launch_options
@@ -178,13 +178,10 @@ def test_preparation_rejects_removed_app_flag():
                   "--workspace", "/target", "--dut", "DUT"])
 
 
-def test_labeled_spec_preset_selects_unittest_baseline(tmp_path):
-    """The maintained labeled-spec preset activates UnitTest before applying stage overrides."""
-    preset = Path(__file__).resolve().parents[1] / "ucagent/applications/UnitTest/src/unit_test/presets/labeled_spec.yaml"
-    prepared = resolve_task_configuration(str(tmp_path), "DUT", config_file=str(preset))
-    assert prepared.workflow_ref == "unittest:unittest"
-    assert prepared.applications == ("unittest:unittest",)
-    assert "已标注" in prepared.cfg.stage[2].task[0]
+def test_retired_application_is_unavailable(tmp_path):
+    """Historical UnitTest documentation cannot be selected as an application."""
+    with pytest.raises(PluginError, match="unittest"):
+        resolve_task_configuration(str(tmp_path), "DUT", applications=["unittest"])
 
 
 @pytest.mark.parametrize("reference", [False, True])
@@ -194,7 +191,7 @@ def test_business_digest_honors_explicit_application(tmp_path, monkeypatch, refe
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     config = tmp_path / "launch.yaml"
     mission = "$(ref: fragment.yaml::name)" if reference else "Review"
-    config.write_text(yaml.safe_dump({"applications": ["unittest:vibe"], "mission": {"name": mission}}))
+    config.write_text(yaml.safe_dump({"applications": ["toffee-ut:adopt"], "mission": {"name": mission}}))
     (tmp_path / "fragment.yaml").write_text("name: Review\n")
     prepared = resolve_task_configuration(str(tmp_path), "DUT", config_file=str(config),
         cfg_override={"runtime_options.agent_mode": "multi"}, applications=["toffee-ut:ut"])
@@ -237,11 +234,11 @@ def test_application_source_transport_does_not_activate_other_providers(monkeypa
     """Configuration-only providers stay inactive, and a mismatched selected ID is rejected."""
     import json
     from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
-    monkeypatch.setenv(CONFIG_APPLICATION_SOURCES_ENV, json.dumps({"unittest": "missing-provider"}))
+    monkeypatch.setenv(CONFIG_APPLICATION_SOURCES_ENV, json.dumps({"formal": "missing-provider"}))
     loaded, selected = resolve_application_selection(["toffee-ut:ut"], check_dependencies=False)
     assert [item.plugin.name for item in loaded] == ["toffee-ut"]
     assert selected[0] is loaded[0]
-    monkeypatch.setenv(CONFIG_APPLICATION_SOURCES_ENV, json.dumps({"toffee-ut": "unittest"}))
+    monkeypatch.setenv(CONFIG_APPLICATION_SOURCES_ENV, json.dumps({"toffee-ut": "formal"}))
     with pytest.raises(PluginError, match="declares"):
         resolve_application_selection(["toffee-ut:ut"], check_dependencies=False)
 

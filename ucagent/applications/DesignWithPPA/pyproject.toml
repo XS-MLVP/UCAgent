@@ -15,7 +15,7 @@ authors = [
 ]
 dependencies = [
     "UCAgent>=2.0.0,<3.0.0",
-    "ucagent-unittest>=0.1.0",
+    "uc-toffee[runner]>=2.4,<3",
     "vcdvcd>=2.3.5,<3.0.0",
     "pylibfst>=0.2.1,<0.3.0",
 ]

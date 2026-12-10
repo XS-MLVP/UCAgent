@@ -1,7 +1,7 @@
 # mini.yaml - 计算器文档生成器工作流配置
 
-# UnitTest provides UnityChipCheckerMarkdownFileFormat for this example.
-applications: [unittest]
+applications: []
+output: documents
 
 # ===== 自定义工具注册（External Tools） =====
 ex_tools:
@@ -59,10 +59,9 @@ stage:
           word_min: 500
           word_max: 2000
       - name: markdown_format_check
-        clss: "UnityChipCheckerMarkdownFileFormat"
+        clss: "my_checkers.MarkdownFormatChecker"
         args:
-          markdown_file_list: "{OUT}/{PROJECT}_analysis.md"
-          no_line_break: true
+          file_path: "{OUT}/{PROJECT}_analysis.md"
 
   # ========== 阶段2：生成项目文档 ==========
   - name: generate_documentation
@@ -96,7 +95,6 @@ stage:
             - "技术架构"
             - "使用方法"
       - name: markdown_format_check
-        clss: "UnityChipCheckerMarkdownFileFormat"
+        clss: "my_checkers.MarkdownFormatChecker"
         args:
-          markdown_file_list: "{OUT}/{PROJECT}_documentation.md"
-          no_line_break: true
+          file_path: "{OUT}/{PROJECT}_documentation.md"

@@ -123,12 +123,8 @@ Recommendations:
 4. Select the DUT name, module, and Picker simulator, then execute compilation
 5. Check the command preview and launch the hosted task
 
-Built-in presets use `applications`: UT selects `toffee-ut:ut`, Formal
-selects `formal:formal`, Vibe selects `unittest:vibe`, and Increment selects
-`unittest:incremental`. They select independent baselines through `--application`, not workflow identifiers passed as `--config` files. Separately
-selected YAML remains a user configuration override. Leave output blank to use the
-workflow default. Formal requires its plugin; Vibe/Increment require the legacy UnitTest
-environment. Preset selection does not install or mix these dependencies.
+Built-in presets use `applications`: UT selects `toffee-ut:ut`, and Formal selects `formal:formal`.
+`--application` selects the workflow baseline; optional YAML supplies user configuration. Leave output blank to use the workflow default. Formal requires its plugin.
 
 The compilation form's **Picker Simulator** displays inline radio choices in the order of the `launch.default_args.simulator` list and selects the first available simulator. The default priority is `[verilator, vcs, gsim, uvs]`. To prefer VCS, for example, configure:
 
@@ -142,16 +138,16 @@ The list must be nonempty and contain unique names. Only configured simulators a
 
 | Simulator | Automatic waveform suffix | Access mode |
 | --- | --- | --- |
-| Verilator | `.fst` | MEM_DIRECT (`--rw 1`) |
-| GSim | `.fst` | DPI (`--rw 0`) |
-| VCS | `.fsdb` | DPI (`--rw 0`) |
-| UVS | `.usdb` | DPI (`--rw 0`) |
+| Verilator | `.fst` | `--rw mem_direct` |
+| GSim | Unavailable | `--rw mem_direct` |
+| VCS | `.fsdb` | `--rw dpi` |
+| UVS | `.usdb` | `--rw dpi` |
 
-The selection applies to single and batch compilation. A running batch keeps its selected simulator for every compile and launch request. Changing the simulator requires recompilation before launch. Launch and Relaunch reuse an existing compiled package's recorded simulator without repeating compiler availability detection. Single-task YAML imports use a top-level `simulator: vcs`, and compile API requests use a string `simulator` field. Omitting it selects the first available candidate by configured priority. Batch tasks use the shared form selection. Extra `picker_args` may specify other options, but cannot override `--sim`, `--rw` / `--access-mode`, or `-w` / `--wave_file_name`.
+The selection applies to single and batch compilation. A running batch keeps its selected simulator for every compile and launch request. Changing the simulator requires recompilation before launch. Launch and Relaunch reuse an existing compiled package's recorded simulator without repeating compiler availability detection. Single-task YAML imports use a top-level `simulator: vcs`, and compile API requests use a string `simulator` field. Omitting it selects the first available candidate by configured priority. Batch tasks use the shared form selection. Extra `picker_args` cannot override the simulator, access mode, waveform filename or target name. GSim takes a `.fir` main input; UVS uses a shared workspace at the original compilation path. See the [ToffeeUT simulator guide](10_vcs.md).
 
 Launch defaults to `mcp_server: true` and `mcp_server_no_file_tools: false`, starting MCP with file tools for new tasks. The actual tools remain subject to workflow registration, `tools.ignore_tools` / `tools.selected_tools`, and file permissions. Switching backends, generating command previews, and submitting single or batch tasks preserve the current file-tool setting.
 
-Task workflows can declare required MCP tool names in `runtime_options.required_mcp_tools`; the default empty list adds no requirements. Before MCP starts, the final tool set is checked, and missing tools produce a diagnostic with recovery instructions. UnitTest's unittest, incremental, and vibe workflows require `ReadTextFile`, `EditTextFile`, `ReplaceStringInFile`, and `DeleteTextLines`, so they cannot use MCP with file tools disabled. Multi-agent supervisor MCP endpoints expose tools according to delegation permissions and do not apply this task-workflow list.
+Task workflows can declare required MCP tool names in `runtime_options.required_mcp_tools`; the default empty list adds no requirements. Before MCP starts, the final tool set is checked, and missing tools produce a diagnostic with recovery instructions. Multi-agent supervisor MCP endpoints expose tools according to delegation permissions and do not apply this task-workflow list.
 
 These defaults affect newly launched tasks only. For an existing task, pause execution, stop MCP in that task's own Console, and restart it with `start_mcp_server` on the original host/port without `--no-file-ops`. Confirm that `mcp_server_status` reports `no_file_ops` as false, then reconnect the client and rediscover tools before continuing. Refreshing the Launch page alone does not update a running task's tool list.
 
@@ -247,9 +243,9 @@ Restart the corresponding UCAgent process and refresh the page after upgrading. 
 
 ### 6.4 Report and Waveform Synchronization
 
-When tasks use archived workspaces, `master_api.sync_workspace.on_stage_complete` and `on_exit` synchronize the workspace back to Master at stage completion and exit by default. The default filters do not exclude `.vdb` or `.fsdb` by suffix, but still exclude test data and report directories (`{OUT}/tests/data/` and `uc_test_report/`). Files inside an excluded directory are omitted regardless of suffix. For the same-machine viewing workflow, disable archived workspaces as described in [Verify with VCS and Inspect Results](10_vcs.md).
+When tasks use archived workspaces, `master_api.sync_workspace.on_stage_complete` and `on_exit` synchronize the workspace back to Master at stage completion and exit by default. The default filters retain ToffeeUT's `ut_project/results/` and Picker native databases, and omit caches and independent workflows' temporary test directories. For native viewers that need the original run path, use a shared workspace as described in the [ToffeeUT simulator guide](10_vcs.md).
 
-`master_api.sync_workspace.ignore_patterns` applies to both workspace archive downloads and sync-back uploads. A custom list replaces the entire default list. Excluding DUT databases affects coverage collection in child tasks; excluding `unity_test/tests/data/` or `uc_test_report/` removes reports and referenced waveforms from Master. Reload affected services/tasks after changing configuration; previously filtered files are not restored automatically. Waveform viewing metadata copied across workspace paths must also pass signature validation; do not edit signatures manually to bypass it.
+`master_api.sync_workspace.ignore_patterns` applies to both workspace archive downloads and sync-back uploads. A custom list replaces the entire default list. Excluding DUT databases affects coverage collection in child tasks; excluding result directories removes reports and referenced waveforms from Master. Reload affected services/tasks after changing configuration; previously filtered files are not restored automatically.
 
 ---
 

@@ -144,7 +144,7 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
     if prog == "ucagent":
         examples = ("The default workflow for a new direct task is toffee-ut:ut.\n"
                     "Subcommands: attach, prepare-workspace. Use --list-apps to list applications.\n\n"
-                    + examples + "\n  %(prog)s unittest workspace Adder"
+                    + examples + "\n  %(prog)s toffee-ut workspace Adder"
                     "\n  %(prog)s --as-master\n  %(prog)s --list-apps")
     parser = _TaskArgumentParser(
         application=application,
@@ -774,4 +774,3 @@ def get_args(argv=None) -> argparse.Namespace:
     args.override = merged_override
     args.meta = get_meta_dict(args.meta)
     return args
-

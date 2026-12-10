@@ -282,7 +282,7 @@ def test_workflow_ref_selection_preserves_old_tools(repo_case):
     context = PluginContext(paths.workspace, "design", ("design",), (), paths.cfg, Path.cwd())
     assert [t.name for t in create_tools(context)] == ["RunRepoValidation"]
     paths.cfg.set_value("design_with_ppa.repo.enabled", False)
-    assert [t.name for t in create_tools(context)] == ["AnalyzePPA", "RunDesignConsistency"]
+    assert [t.name for t in create_tools(context)] == ["AnalyzePPA", "RunDesignConsistency", "InspectDesignWaveform"]
     assert [w.name for w in get_plugin().workflows] == ["unit-design-tdd", "repo-module-tdd"]
     assert RunRepoValidationArgs.model_json_schema()["properties"]["baseline"]["default"] is False
 

@@ -148,7 +148,7 @@ Sessions include `id`, `name`, `mode`, `command`, `cwd`, `idle_timeout`, `status
 
 ## Coverage reports and Xpra
 
-Open the current UnitTest run's `uc_test_report/index.html` in the UCAgent workspace browser. The Verdi and UVS buttons open existing native coverage databases through Xpra. Install the corresponding viewer in the CMD service environment. Verilator line coverage opens directly from the report.
+Open the `vendor-coverage.html` link from `RunToffee` in the UCAgent workspace browser, then follow its native viewer link. The Verdi and UVS buttons open that run's coverage databases through Xpra. Install the corresponding viewer in the CMD service environment. Verilator line coverage is visible directly in `coverage.html`.
 
 ## Display Page Operations
 

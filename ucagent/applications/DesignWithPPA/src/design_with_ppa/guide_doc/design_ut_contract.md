@@ -23,7 +23,7 @@ Python reference 是 README、Spec、已确认 architecture 和 FG/FC/CK 的可�
 expected，并重新运行受影响的 Python 与 RTL 节点。若 Python 已按权威合同通过而 RTL 失败，
 不得把 reference 或 expected 改成 RTL 的当前输出。
 
-测试必须作为 `{OUT}/tests` 下已有的真实 pytest 用例执行。开发时使用 `RunTestCases` 运行函数级节点，Check/Complete 会在独立测试进程中复验并读取结构化报告。不得把 `RunTestCases` 当作任意 Python 执行器，也不得通过直接 import、`python -c` 或临时脚本执行 DUT 来代替 pytest 证据。
+测试必须作为 `{OUT}/tests` 下已有的真实 pytest 用例执行。开发时使用 `RunDesignTests` 运行函数级节点，Check/Complete 会在独立测试进程中复验并读取结构化报告。不得把 `RunDesignTests` 当作任意 Python 执行器，也不得通过直接 import、`python -c` 或临时脚本执行 DUT 来代替 pytest 证据。
 
 RTL adapter 使用立即写入端口时，必须遵守 `guide_doc/rtl_backend.md` 的“立即写入与组合刷新”顺序：一次写完当前事务的所有输入，先调用 `RefreshComb()` 执行立即输入驱动的组合逻辑，再调用 `Step(1)` 推进延迟一个周期的时序逻辑；边沿后需要观察新状态的组合输出时再次刷新。不得在首次刷新前推进时钟。
 
@@ -101,7 +101,7 @@ def test_Adder_add(env, a, b, expected):
 ```python
 """Functional coverage matching the complete Adder FG/FC/CK contract."""
 
-from unit_test.coverage import CovGroup
+from design_with_ppa.checkpoint_coverage import CovGroup
 
 
 def get_coverage_groups(env):

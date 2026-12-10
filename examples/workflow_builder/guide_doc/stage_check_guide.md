@@ -114,7 +114,7 @@
 | 维度 | 说明 |
 |------|------|
 | **检查对象** | `{TEST_WORKFLOW_ROOT}/` 的工具 spec/checker/runner/MCP 测试基础设施和当前已注册工具 |
-| **通过条件** | Makefile 包含 `check_tool_specs`/`check_tools`/`test_tools`/`test_mcp` 且 `check` 依赖它们；config.yaml 中 `tools` 是 mapping 且保留 `RunTestCases.test_dir`；当前已注册工具均有 spec、实现和测试；`make check_tool_specs`/`check_tools`/`test_tools`/`check` 全部 exit 0 |
+| **通过条件** | Makefile 包含 `check_tool_specs`/`check_tools`/`test_tools`/`test_mcp` 且 `check` 依赖它们；config.yaml 中 `tools` 是 mapping；当前已注册工具均有 spec、实现和测试；`make check_tool_specs`/`check_tools`/`test_tools`/`check` 全部 exit 0 |
 | **失败条件** | Makefile 目标缺失；config.tools 结构错误；当前注册工具缺 spec/实现/测试；无需求依据却生成 read_text_file_tool/write_text_file_tool/run_command_tool |
 | **修复** | 固定基础设施只生成 `run_command_tool`；业务工具先从 `requirements_manifest.required_tools` 设计 smoke spec，再用 `from_spec` 和 `existing_policy=create_only` 生成并验证 |
 
@@ -179,7 +179,7 @@
 | 维度 | 说明 |
 |------|------|
 | **检查对象** | `{TEST_WORKFLOW_ROOT}/` 的运行时就绪状态 |
-| **通过条件** | `setup.py`、`config/environment.schema.yaml` 和 `ucagent_setup.sh` 存在；环境程序支持交互与 `--set`/`--config`/`--check`/`--dry-run`/`--non-interactive`，Makefile 和 shell 各有唯一受控区块，临时执行两次结果幂等；Makefile 包含 `configure:`/`configure-check:`/`run:`/`prepare_input:`/`prepare_runtime:`/`check_input:`/`check_example:`/`smoke:`/`session:`/`tmux:`/`test_mcp:`，定义 `WORKFLOW_WORKSPACE ?= $(CURDIR)`，所有运行目标使用 `$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)`，动态传入 `tools.mcp_adapters` 的 `--ex-tools`，并引用 `ucagent_env`/`proxy_on`/`--config`/`--output`/`--guide-doc-path`/`--append-py-path`/`--loop`/`--exit-on-completion`；用户输入不要求 `data/__init__.py`，隐藏运行包位于 `output/.runtime_targets/` 且不得作为 UCAgent workspace 或 DUT 参数；`config.yaml` 包含 `mission`/`stage`/`template`/`write_dirs`/`un_write_dirs`/`tools.RunTestCases`，其中 `tools` 是 mapping 而 `tools.GeneratedTools` 是记录 list；`runtime_contract` 验证通过；`make check_example` 和 `make check` exit 0 |
+| **通过条件** | `setup.py`、`config/environment.schema.yaml` 和 `ucagent_setup.sh` 存在；环境程序支持交互与 `--set`/`--config`/`--check`/`--dry-run`/`--non-interactive`，Makefile 和 shell 各有唯一受控区块，临时执行两次结果幂等；Makefile 包含 `configure:`/`configure-check:`/`run:`/`prepare_input:`/`prepare_runtime:`/`check_input:`/`check_example:`/`smoke:`/`session:`/`tmux:`/`test_mcp:`，定义 `WORKFLOW_WORKSPACE ?= $(CURDIR)`，所有运行目标使用 `$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)`，动态传入 `tools.mcp_adapters` 的 `--ex-tools`，并引用 `ucagent_env`/`proxy_on`/`--config`/`--output`/`--guide-doc-path`/`--append-py-path`/`--loop`/`--exit-on-completion`；用户输入不要求 `data/__init__.py`，隐藏运行包位于 `output/.runtime_targets/` 且不得作为 UCAgent workspace 或 DUT 参数；`config.yaml` 包含 `applications: []` 和 `mission`/`stage`/`template`/`write_dirs`/`un_write_dirs`，其中 `tools` 是 mapping 而 `tools.GeneratedTools` 是记录 list；`runtime_contract` 验证通过；`make check_example` 和 `make check` exit 0 |
 | **失败条件** | 任一必需文件/脚本内容/Makefile 目标/config 字段缺失；runtime_contract 任意项失败 |
 | **修复** | 按 task 描述补充 `setup.py`、environment schema、`ucagent_setup.sh`、Makefile 和 config.yaml；只修改环境受控区块，注意 `un_write_dirs` 写具体子目录而非 `.workflow/` |
 

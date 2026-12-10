@@ -3,18 +3,21 @@
 import hashlib
 import json
 from pathlib import Path
+from typing import get_args
 
 from ucagent import Plugin, PluginWorkflow, resolve_agent_config
 from .preparation import prepare_toffee_workspace
 
 from . import __version__
 from .adoption import ToffeeUTAdoptionChecker, stage_catalog, validate_task_selection
+from .build import LINE_COVERAGE_SIMULATORS, Simulator, package_simulator
 from .checkers import ToffeeUTBatchChecker, ToffeeUTChecker
 from .bug_review import ToffeeUTReviewChecker, prepare_bug_review
 from .case_followup import ToffeeUTFollowupChecker, case_bindings, check_case_start, publication_outputs
 from .case_history import read_publication, select_history
 from .coverage import configured_thresholds
 from .handoff import ToffeeUTHandoff
+from .layout import project_layout
 from .paths import local_path
 from .project import check_layout, has_layout, inspect_inputs
 from .runner import MAX_RUN_SEED
@@ -92,13 +95,12 @@ def prepare_workflow(cfg, context):
         if key == "ut_timeout" and value > 3600:
             raise ValueError("runtime_options.ut_timeout must not exceed 3600 seconds")
     optional = {}
-    for key in ("ut_reference_model", "ut_mock_components", "ut_line_coverage",
+    for key in ("ut_reference_model", "ut_mock_components",
                 "ut_human_env_spec_review", "ut_human_env_review"):
-        value = cfg.get_value(f"runtime_options.{key}", key == "ut_line_coverage")
+        value = cfg.get_value(f"runtime_options.{key}", False)
         if type(value) is not bool:
             raise ValueError(f"runtime_options.{key} must be true or false")
         optional[key] = value
-    configured_thresholds(cfg)
     native = cfg.get_value("runtime_options.ut_dut_package", None)
     if native is not None and not isinstance(native, str):
         raise ValueError("runtime_options.ut_dut_package must be null or a relative path")
@@ -106,6 +108,21 @@ def prepare_workflow(cfg, context):
     if run_seed is not None and (type(run_seed) is not int or not 1 <= run_seed <= MAX_RUN_SEED):
         raise ValueError(f"runtime_options.ut_run_seed must be null or an integer in [1, {MAX_RUN_SEED}]")
     recipe = registered_build(cfg)
+    layout = project_layout(context["WORKSPACE"], context["DUT"], context["OUT"])
+    compiled = package_simulator(context["WORKSPACE"], layout, native)
+    configured = cfg.get_value("runtime_options.ut_simulator", None)
+    if configured is not None and configured not in get_args(Simulator):
+        raise ValueError("ut_simulator must be verilator, vcs, gsim, uvs or null")
+    choices = {item for item in (configured, compiled, recipe.simulator if recipe else None) if item is not None}
+    if len(choices) > 1:
+        raise ValueError("The selected simulator, build recipe and compiled DUT package disagree")
+    simulator = next(iter(choices), "verilator")
+    line_coverage = cfg.get_value("runtime_options.ut_line_coverage", None)
+    if line_coverage is None:
+        line_coverage = simulator in LINE_COVERAGE_SIMULATORS
+    if type(line_coverage) is not bool or line_coverage and simulator not in LINE_COVERAGE_SIMULATORS:
+        raise ValueError(f"ut_line_coverage must be a boolean or null; {simulator} has no physical-line gate")
+    optional["ut_line_coverage"] = line_coverage
     task = cfg.get_value("runtime_options.ut_task", "")
     selected = validate_task_selection(task, cfg.get_value("runtime_options.ut_task_stages", None),
                                        stage_catalog([stage.as_dict() for stage in cfg.stage]))
@@ -114,6 +131,9 @@ def prepare_workflow(cfg, context):
     if has_layout(root):
         check_layout(root)
     cfg.un_freeze()
+    cfg.set_value("runtime_options.ut_simulator", simulator)
+    cfg.set_value("runtime_options.ut_line_coverage", line_coverage)
+    configured_thresholds(cfg)
     cfg.set_value('runtime_options.ut_review_standalone', False)
     cfg.set_value('runtime_options.ut_review_session', False)
     followup = cfg.get_value("runtime_options.ut_case_followup", "none")
@@ -244,7 +264,7 @@ def get_plugin():
     return Plugin(
         name="toffee-ut", version=__version__, root=root,
         requires_ucagent=">=2.0.0,<3.0.0",
-        python_requirements=("uc-toffee[runner]>=2.4,<3", "pywellen>=0.25.7,<0.26", "PyYAML>=6,<7", "Jinja2>=3.1.6,<4", "markdown-it-py>=3,<5"),
+        python_requirements=("uc-toffee[runner]>=2.4,<3", "pywellen>=0.25.7,<0.26", "wavekit>=0.7.0,<0.8", "PyYAML>=6,<7", "Jinja2>=3.1.6,<4", "markdown-it-py>=3,<5"),
         description="Toffee 2 UT projects with document-aware preparation and deterministic automation",
         tool_factories=(create_tools,), manager_tools=(RunToffee,),
         runtime_hooks=(ToffeeUTHandoff,),

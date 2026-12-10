@@ -10,13 +10,14 @@ runtime_options:
   ut_documents: null
   ut_rtl_dirs: null
   ut_dut_package: null
+  ut_simulator: null
   ut_native_build_recipe: null
   ut_run_seed: null
   ut_workers: 1
   ut_timeout: 1200
   ut_reference_model: false
   ut_mock_components: false
-  ut_line_coverage: true
+  ut_line_coverage: null
   ut_native_coverage_thresholds: default
   ut_human_env_spec_review: false
   ut_human_env_review: false
@@ -759,8 +760,8 @@ stage:
   - 零点较多时先读 guide_doc/ut_batch_writing.md，使用 UTBatchWrite 的 coverage 批量展开当前零点并合入处置；gap_reason 只登记待分析，不算完成语义复核。先 preview 核对摘要，再按版本 apply，无需为写审阅重跑。
   - 按 guide_doc/ut_coverage.md 在 {OUT}/docs/reviews/{DUT}-stage-evidence.md 处置所有已采集指标的零点。gap 表示必验缺口，justified 表示有依据的不适用；optional 只用于有项目依据的非必验缺口，且对应指标达到配置阈值才可保留。多构建精确区分 build，组理由须适用于每个点。
   - 同类缺口合批。第一次改用例前，用当前全量盘点同一用例、字段族或数据路径的可做缺口，划定涉及的构建和 RTL 行范围。在现有 StageWork 或阶段日志分列预期新命中、影响到的旧命中、需另行处理的项及依据。
-  - 补用例默认用 RunToffee(targets=[精确节点])。用 CoverageInfo(view="delta", run=...) 分别查受影响范围的行、分支和翻转，继续处理必验缺口及未达目标。需要当前全量时调用 RunToffee()；可按 guide_doc/ut_coverage.md 可选提交 coverage_batch 核验本批声明。显式声明不成立须修正；pending_coverage 和 unmet_coverage_targets 是后续工作提示，不阻止全量。真实 FAIL 保留原判，纯审阅复用已有回执。
-  - 对同一构建的两次完整测试，核验运行记录后按原生覆盖点双向对账（新增命中与回零分列），对审阅只复核变动和受影响的审阅条目，保留仍适用的未变处置。无法证明影响范围时扩大复核，不沿用失效理由。当轮所有已采集零点仍须通过原审计，不以登记 gap 代替关闭，也不自动要求所有行 100%。
+  - 补用例默认用 RunToffee(targets=[精确节点]) 定向验证行为。Verilator 用 CoverageInfo(view="delta", run=...) 查精确点差分，可按 guide_doc/ut_coverage.md 可选提交 coverage_batch 核验本批声明。VCS 用 RunToffee() 获取新全量，再用 CoverageInfo 审阅累计指标和可定位未命中项。继续处理必验缺口及未达目标；pending_coverage 和 unmet_coverage_targets 是后续工作提示，不阻止全量。真实 FAIL 保留原判，纯审阅复用已有回执。
+  - 对同一构建的两次完整测试，核验运行记录，再依据报告中可比较的覆盖证据核对新增命中与回零。对审阅只复核变动和受影响的审阅条目，保留仍适用的未变处置。无法证明影响范围时扩大复核。当轮所有可定位零点仍须通过原审计，不以登记 gap 代替关闭，也不自动要求所有行 100%。
   - 有 StageWork 时，不要被 Checker 报出的第一处缺口卡住。用 CoverageInfo 等查看其他组，先做有独立判据的项目；私有策略等缺规格的项目保持 gap，另记精确问题。对无需新仿真的记录修正也要收尾复查。任务范围内、不依赖该缺口的波形分析和失败归档可先做，后续阶段不得绕过检查提前记为通过。
   - 原生覆盖报出 `coverage_gaps` 且未核对点为 0 只证明审阅已登记。把有合法刺激和独立 expected 的剩余组单列为执行项，明确节点、判据和复核方式；只挂起与缺失规格/权限直接相关的组。已有能区别假设的结果可直接核对，不能仅为了交接把仍有下一步的组并入人等待项。
   skill_list:

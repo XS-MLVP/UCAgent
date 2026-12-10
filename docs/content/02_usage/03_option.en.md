@@ -188,9 +188,7 @@ ucagent toffee-ut output/toffee_Adder Adder --config config.yaml \
 
 `--override` is processed after YAML loading and accepts Python literals such as `True` or `['toffee-ut:ut']`. Quote the entire `key=value` argument in the shell; pass separate options for multiple overrides. YAML booleans use `true/false`. See [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for configuration priority and list replacement rules.
 
-??? note "Compatibility with existing UnitTest projects"
-
-    UCAgent 2.0.0 used `unittest:unittest` when no application or workflow was selected. To continue an older project, use `ucagent unittest <workspace> <dut>` with its original configuration and output directory (usually `unit_test/`, with reports under `uc_test_report/`). Stage progress is not reused across workflows. See the [UnitTest guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) for explicit UnitTest recipes such as `make test_Adder APPLICATION=unittest:unittest`.
+For existing projects, see the [UnitTest migration notes](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md).
 
 ## Environment Variable Description
 

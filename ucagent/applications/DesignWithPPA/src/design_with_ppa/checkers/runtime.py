@@ -9,10 +9,10 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-
-import unit_test
+from uuid import uuid4
 from typing import Any
 from ucagent.util.test_tools import ucagent_lib_path
+from ..managed_testing import toffee_backend
 from ..python_dut import (
     _RTL_DUT_CLASS_ENV,
     _RTL_DUT_MODULE_ENV,
@@ -181,27 +181,24 @@ def _run_pytest(
         )
     )
     # Keep cwd behind the managed DUT import root.
-    command = [
-        sys.executable, "-P", "-m", "pytest",
-        "-p", "unit_test.pytest_report", "-p", "pytest_asyncio.plugin",
-        "--rootdir", str(workspace), *targets, "-q", "-x",
-        f"--design-backend={backend}", *extra_args,
-    ]
-    environment = os.environ.copy()
+    runner = toffee_backend()
+    command = [*runner.pytest_command(plugins=("design_with_ppa.pytest_report",), safe_path=True),
+               "--rootdir", str(workspace), *targets, "-q", f"--design-backend={backend}", *extra_args]
+    run = None
+    if "--collect-only" not in extra_args:
+        run = workspace / "uc_test_report/results" / uuid4().hex
+        if not run.resolve().is_relative_to(workspace):
+            raise ValueError("Design test evidence must stay inside the workspace")
+        run.parent.mkdir(parents=True, exist_ok=True)
+        command.extend([f"--toffee-output={run}", "--toffee-export-coverage-json"])
     import_paths = [
         str(_workspace_python_dut_root(workspace)),
         str(_PLUGIN_PYTHON_IMPORT_ROOT),
-        str(Path(unit_test.__file__).resolve().parents[1]),
         str(Path(ucagent_lib_path()).resolve()),
         str(workspace),
         str(test_dir),
     ]
-    current = environment.get("PYTHONPATH", "")
-    if current:
-        import_paths.append(current)
-    environment["PYTHONPATH"] = os.pathsep.join(import_paths)
-    environment["PYTHONDONTWRITEBYTECODE"] = "1"
-    environment["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    environment = runner.pytest_environment(import_paths)
     if backend == "rtl":
         if (
             not isinstance(rtl_dut_identity, tuple)
@@ -231,10 +228,10 @@ def _run_pytest(
         )
     except Exception:
         if backend != "rtl":
-            _cleanup_transient_coverage_data(test_dir)
+            _cleanup_transient_coverage_data(test_dir, session=run.name if run else None)
         raise
     if backend != "rtl" or completed.returncode == 0:
-        _cleanup_transient_coverage_data(test_dir)
+        _cleanup_transient_coverage_data(test_dir, session=run.name if run else None)
     return completed
 
 

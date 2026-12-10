@@ -6,8 +6,29 @@ MiniWorkflow 自定义检查器
 """
 
 import os
+from pathlib import Path
 import re
 from ucagent import Checker
+
+
+class MarkdownFormatChecker(Checker):
+    """Reject Markdown written with escaped line breaks in place of newlines."""
+
+    def __init__(self, file_path: str):
+        """Check the named workspace-relative document."""
+        super().__init__()
+        self.file_path = file_path
+
+    def do_check(self, **kwargs):
+        """Report the first line with a literal escaped newline."""
+        try:
+            lines = Path(self.get_path(self.file_path)).read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError) as error:
+            return False, {"file": self.file_path, "error": str(error)}
+        for number, line in enumerate(lines, 1):
+            if "\\n" in line:
+                return False, {"file": self.file_path, "line": number, "error": "Use actual line breaks in Markdown."}
+        return True, {"file": self.file_path}
 
 
 class WordCountChecker(Checker):

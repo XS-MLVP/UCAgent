@@ -99,15 +99,13 @@ Queued launch declarations are stored as private Master launch material. Configu
 
 `StartSuper` resolves the DUT, workflow and preparation options. Process states follow `waiting → preparing → starting → running → stopped/failed`; `task_outcome` and `evidence_status` separately describe business outcome and accepted evidence. Preparation consumes execution/resource capacity and has a configurable `preparation_timeout` (900 seconds by default). Cancellation drains its commands. After failed preparation, `ContinueSuper` preserves partial files in the previous client's `preparation/` history and retries the same task/workspace.
 
-- `toffee-ut:ut` stages raw DUT sources under `<DUT>/`, preserving README, RTL, and include paths. Existing ToffeeUT projects retain their layout. After inventory and scaffolding, `BuildToffeeDUT` calls Picker/Verilator to build `{OUT}/dut/<DUT>/`. Inventory also recognizes root-level `<DUT>.v/.sv` and README in flat workspaces.
+- `toffee-ut:ut` stages raw DUT sources under `<DUT>/`, preserving README, RTL, and include paths. Existing ToffeeUT projects retain their layout. After inventory and scaffolding, `BuildToffeeDUT` uses Picker and the [selected simulator](10_vcs.en.md) to build `{OUT}/dut/<DUT>/`.
 - `formal:formal` arranges `<DUT>/` from raw RTL or a workspace's `<DUT>_RTL`, without inheriting UT tests or simulator interfaces. Operators must still configure the necessary EDA tools.
 - Workflows without a preparation hook safely copy the specified source directory. For example, incremental UT should select an existing test workspace. Copying excludes `.ucagent`, `.git`, virtual environments, and similar state, and rejects out-of-root file symlinks and directory symlinks.
 
 Master saves a separate `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` for each execution, independently of `--log`, `--log-file`, and `--msg-file`. Preparation output and failure details appear in Web Task logs and the Super TUI Console. Use `/api/task/<task_id>/logs?channel=preparation&client_id=<client_id>` to read it, or add `download=true` for the complete file. Retries use a new client directory and preserve the previous log. Global failure notifications include the preparation phase, command exit code, and log location.
 
-??? note "Compatibility with existing UnitTest projects"
-
-    To continue an older task, name its original workflow explicitly: `unittest:unittest`, `unittest:incremental`, or `unittest:vibe`. If you configured `allowed_workflows`, add that workflow to the list first. See the [UnitTest guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) for workspace preparation and startup.
+For older UnitTest projects, prepare inputs using the [migration notes](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) and check that `allowed_workflows` permits the new ToffeeUT workflow.
 
 ## Interfaces and Navigation
 

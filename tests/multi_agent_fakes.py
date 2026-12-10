@@ -22,7 +22,7 @@ class PlannerModel(BaseChatModel):
 
     def bind_tools(self, tools, **kwargs):
         """Assert the production Super capability boundary before binding tools."""
-        assert not {"EditTextFile", "Complete", "Exit", "RunTestCases"} & {t.name for t in tools}
+        assert not {"EditTextFile", "Complete", "Exit", "RunToffee"} & {t.name for t in tools}
         return self
 
     def get_num_tokens_from_messages(self, messages, tools=None):

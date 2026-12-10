@@ -14,14 +14,14 @@ endif
 .DEFAULT_GOAL := help
 all: unittest
 
-.PHONY: all help unittest unitytest init clean
+.PHONY: all help unittest init clean
 help: ## Show grouped targets, common variables, and examples
 	@awk 'BEGIN { FS = ":.*## "; print "Usage: make <target> [VARIABLE=value ...]"; \
 		print "Replace % with the DUT name, e.g. test_Adder." } \
 		/^## / { printf "\n%s\n", substr($$0, 4) } \
 		/^[[:alnum:]_.%-]+:.*## / { printf "  %-24s %s\n", $$1, $$2 } \
 		END { print "\nCommon variables: CWD, SRC, APPLICATION, PREPARE_OPTIONS, OUTPUT, CFG, BACKEND, ARGS, MAX_SUBAGENTS, MASTER_IP, PATH_PERSISTENT"; \
-		print "Default workflow: toffee-ut:ut; preparation copies inputs, workflow builds with Verilator."; \
+		print "Default workflow: toffee-ut:ut; preparation copies inputs, then Picker builds with the selected simulator."; \
 		print "Use LOOP= to start a single-task workspace without an automatic loop."; \
 		print "\nExamples:"; \
 		print "  make test_Adder"; \
@@ -33,8 +33,6 @@ help: ## Show grouped targets, common variables, and examples
 unittest: ## Run the Python and JavaScript test suites
 	$(PYTHON) -m pytest -q -ra tests
 	$(NODE) --test tests/test_*.js
-
-unitytest: unittest
 
 init: ## Install project dependencies
 	$(PYTHON) -m pip install -r requirements.txt

@@ -112,7 +112,7 @@ def test_cross_application_reference_uses_factory_and_does_not_activate_provider
 def test_application_reference_finds_bundled_workflow_data(tmp_path):
     """Use the real application discovery and package-relative path contract."""
     consumer = tmp_path / "workflow.yaml"
-    consumer.write_text('stage:\n  - "$(ref: unittest:workflows/unittest.yaml::stage[0])"\n')
+    consumer.write_text('stage:\n  - "$(ref: toffee-ut:workflows/ut.yaml::stage[0])"\n')
     prepared = resolve_task_configuration(tmp_path, "Adder", workflow_config_file=str(consumer))
     assert prepared.plugins == ()
     assert len(prepared.cfg.stage) == 1

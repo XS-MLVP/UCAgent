@@ -59,13 +59,7 @@ from design_with_ppa.checkers import (  # noqa: E402
     _run_workflow_ppa,
     select_best_accepted_record,
 )
-from unit_test.checkers.unit_test import (  # noqa: E402
-    BaseUnityChipCheckerTestCase,
-    UnityChipCheckerTestCase,
-)
-from unit_test.checkers import (  # noqa: E402
-    UnityChipCheckerTestCaseWithLineCoverage,
-)
+from design_with_ppa.checkers.test_contracts import SharedTestChecker
 
 
 
@@ -93,7 +87,7 @@ def _write_coverage_fixture(
     )
     (root / "coverage.py").write_text(
         '"""Focused coverage fixture."""\n\n'
-        "from unit_test.coverage import CovGroup\n\n\n"
+        "from design_with_ppa.checkpoint_coverage import CovGroup\n\n\n"
         "def get_coverage_groups(env):\n"
         '    """Return the fixture coverage model."""\n\n'
         '    group = CovGroup("FG-ARITH")\n'
@@ -499,7 +493,7 @@ def test_design_template_batch_counts_valid_future_template(
         "test_function_with_no_check_point_mark": 0,
     }
     monkeypatch.setattr(
-        BaseUnityChipCheckerTestCase,
+        SharedTestChecker,
         "do_check",
         lambda _self, **_kwargs: (report, "", ""),
     )

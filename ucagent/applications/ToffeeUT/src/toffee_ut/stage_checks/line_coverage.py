@@ -49,8 +49,8 @@ def check_review(run, review, *, targets=None):
         "review_stale": "Compare this run's zero points with the review. Update the review, not the receipt. No rerun is needed for the document change.",
         "selector_mismatch": "Use CoverageInfo to resolve the named selector against the current build. Change a path only when it maps uniquely to the same points.",
         "review_incomplete": "Review the remaining zero-point groups in batches. Keep any unproven group as a gap.",
-        "coverage_gaps": "Check mandatory gaps and any unmet coverage targets. Use exact cases and CoverageInfo(view='delta', run=...) to investigate actionable zeros; "
-                         "RunToffee() remains available when current full evidence is needed.",
+        "coverage_gaps": "Use CoverageInfo to locate reviewable misses and check unmet targets. Verify behavior with exact cases. "
+                         "RunToffee() remains available for new full evidence; Verilator also supports targeted deltas.",
         "coverage_metric_not_collected": "Check metric collection for the registered native build, then call RunToffee() to collect missing evidence. A full can run before coverage targets are met; escalate if the required collection remains unavailable.",
     }
     result = _failure(kind, review.get("error", "Native coverage still has required gaps"),

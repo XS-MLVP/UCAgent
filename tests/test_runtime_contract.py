@@ -172,6 +172,7 @@ def test_reference_audit_has_no_unassigned_consumers(contract: dict) -> None:
     }
     suffixes = set(scan["suffixes"])
     excluded_dirs = set(scan["excluded_directory_names"])
+    excluded_paths = {REPOSITORY_ROOT / name for name in scan["excluded_directories"]}
     excluded_files = set(scan["excluded_files"])
     paths = set()
     for relative in scan["roots"]:
@@ -181,9 +182,11 @@ def test_reference_audit_has_no_unassigned_consumers(contract: dict) -> None:
             paths.add(root)
             continue
         for directory, dirs, files in os.walk(root):
+            folder = Path(directory)
             dirs[:] = sorted(name for name in dirs if name not in excluded_dirs
-                             and not (Path(directory) / name).is_symlink())
-            paths.update(Path(directory) / name for name in files
+                             and folder / name not in excluded_paths
+                             and not (folder / name).is_symlink())
+            paths.update(folder / name for name in files
                          if Path(name).suffix in suffixes or name == "Makefile")
     recorded = {item["path"]: item for item in contract["reference_files"]}
     assert len(recorded) == len(contract["reference_files"])
@@ -215,14 +218,24 @@ def test_test_migration_ledger_covers_each_baseline_test(contract: dict) -> None
     planned = {path for batch in contract["batches"].values()
                for path in batch["planned_new_tests"]}
     files = [entry["source_file"] for entry in contract["test_migrations"]]
+    retired_destinations = contract["retired_test_destinations"]
+    for relative, reason in retired_destinations.items():
+        assert reason.strip()
+        assert not _assert_repository_path(relative, must_exist=False).exists()
     assert len(files) == len(set(files))
     assert set(contract["baseline_suites"]) <= set(files)
     for entry in contract["test_migrations"]:
         source_file = entry["source_file"]
+        if entry.get("application_retirement"):
+            assert entry["application_retirement"].strip()
+            assert not (REPOSITORY_ROOT / source_file).exists()
+            continue
         if entry.get("retired"):
             assert not (REPOSITORY_ROOT / source_file).exists()
             assert set(entry["destinations"]) == set(entry["baseline_tests"])
             for destination in entry["destinations"].values():
+                if destination["file"] in retired_destinations:
+                    continue
                 module = ast.parse((REPOSITORY_ROOT / destination["file"]).read_text())
                 names = {node.name for node in ast.walk(module) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
                 assert destination["test"] in names, destination
@@ -262,7 +275,7 @@ def test_replaced_behaviors_are_not_accidentally_preserved(contract: dict) -> No
     """The migration cannot treat obsolete debugger behavior as acceptance criteria."""
     commands = {item["name"]: item for item in contract["commands"]}
     removed = {name for name, item in commands.items() if item["disposition"] == "remove"}
-    assert removed == {"export_agent", "export_stage_manager", "export_checker", "exit_unset"}
+    assert removed == {"export_agent", "export_stage_manager", "export_checker", "exit_unset", "waveform_replay"}
     for name in ["quit", "q", "exit", "continue", "tui"]:
         assert commands[name]["disposition"] == "remap", name
     ledger = {
@@ -279,20 +292,13 @@ def test_replaced_behaviors_are_not_accidentally_preserved(contract: dict) -> No
 
 
 def test_explicit_registry_covers_retained_commands_and_aliases(contract: dict) -> None:
-    """B01 declarations must cover every retained name, with plugin-only visibility."""
+    """The framework exposes every retained name and omits retired commands."""
     from types import SimpleNamespace
 
     from ucagent.runtime.control.commands import create_registry
-    from unit_test.operations.waveform_replay import waveform_commands
     from ucagent.runtime.control.controller import Controller
 
     registry = create_registry(Controller(SimpleNamespace(workspace=str(REPOSITORY_ROOT))))
-    plugin_specs = waveform_commands(registry.controller)
-    plugin_names = {spec.name for spec in plugin_specs}
-    assert plugin_names == {"waveform_replay"}
-    assert plugin_names.isdisjoint({row["name"] for row in registry.describe()})
-    for spec in plugin_specs:
-        registry.register(spec)
     entries = [entry for section in ("commands", "inherited_commands", "frontend_commands")
                for entry in contract[section] if entry["disposition"] != "remove"]
     expected = {entry["name"]: entry["canonical_name"] for entry in entries}
@@ -303,7 +309,7 @@ def test_explicit_registry_covers_retained_commands_and_aliases(contract: dict) 
         spec = registry.resolve(name)
         assert spec is registry.resolve(canonical)
         assert spec.handler is not None or spec.owner in {
-            "operations", "services", "stages", "host", "session", "view", "unittest"
+            "operations", "services", "stages", "host", "session", "view"
         }
     b01 = {entry["canonical_name"] for entry in contract["commands"] if entry["batch"] == "B01"}
     long_business = {"tool_invoke", "messages_summary"}

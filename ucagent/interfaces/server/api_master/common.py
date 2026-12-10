@@ -29,11 +29,12 @@ except ImportError:  # pragma: no cover - optional dependency checked at runtime
 
 _ANSI_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 _MODULE_RE = re.compile(r"^\s*module\s+([A-Za-z_][A-Za-z0-9_$]*)\b", re.MULTILINE)
+_FIRRTL_CIRCUIT_RE = re.compile(r"^\s*circuit\s+([A-Za-z_][A-Za-z0-9_]*)\s*:", re.MULTILINE)
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"}
 _TEXT_EXTS = {
     ".txt", ".md", ".rst", ".py", ".js", ".ts", ".css", ".html", ".htm",
     ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".sh",
-    ".bash", ".zsh", ".fish", ".v", ".sv", ".svh", ".vh", ".f", ".vhd", ".vhdl",
+    ".bash", ".zsh", ".fish", ".v", ".sv", ".svh", ".vh", ".fir", ".f", ".vhd", ".vhdl",
     ".c", ".h", ".cpp", ".hpp", ".java", ".rs", ".go", ".rb", ".php",
     ".xml", ".csv", ".log", ".env", ".gitignore", ".makefile", ".mk",
     ".scala", ".lua", ".r", ".m", ".tex", ".bib", ".diff", ".patch",
@@ -62,8 +63,9 @@ _CATEGORY_LABELS = {
     "misc": "Unassigned",
 }
 _LAUNCH_YAML_EXTS = {".yaml", ".yml"}
-_RTL_SOURCE_EXTS = {".v", ".sv", ".vh", ".svh", ".scala"}
 _FILELIST_EXTS = {".v", ".sv", ".vh", ".svh"}
+_MAIN_RTL_EXTS = _FILELIST_EXTS | {".fir"}
+_RTL_SOURCE_EXTS = _MAIN_RTL_EXTS | {".scala"}
 _PICKER_F_EXTS = {".f"}
 _RTL_SPECIAL_FILES = {"filelist.txt"}
 _PROXY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
@@ -694,7 +696,11 @@ def _category_label(category: str) -> str:
     return _CATEGORY_LABELS.get(category, _CATEGORY_LABELS["misc"])
 
 
-def _parse_module_names(text: str) -> List[str]:
+def _parse_module_names(text: str, suffix: str = "") -> List[str]:
+    """Find Verilog modules or the FIRRTL circuit (the GSim top)."""
+    if suffix.lower() == ".fir":
+        circuit = _FIRRTL_CIRCUIT_RE.search(text)
+        return [circuit[1]] if circuit else []
     seen: List[str] = []
     for name in _MODULE_RE.findall(text):
         if name not in seen:
@@ -789,7 +795,7 @@ def _is_rtl_workspace_file(name: str, category: str) -> bool:
         return True
     if lower_name in _RTL_SPECIAL_FILES:
         return True
-    return suffix in _RTL_SOURCE_EXTS or suffix in _FILELIST_EXTS or suffix in _PICKER_F_EXTS
+    return suffix in _RTL_SOURCE_EXTS or suffix in _PICKER_F_EXTS
 
 
 def _normalize_arg_list(value: Any) -> List[str]:

@@ -5,31 +5,12 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 from typing import Any
-from unit_test.checkers.unit_test import (
-    BaseUnityChipCheckerTestCase,
-    UnityChipCheckerCoverageGroup,
-    UnityChipCheckerCoverageGroupBatchImplementation,
-    UnityChipCheckerDutApi,
-    UnityChipCheckerLabelStructure,
-    UnityChipCheckerTestCase,
-)
-from unit_test.checkers import (
-    UnityChipCheckerBatchTestsImplementation,
-    UnityChipCheckerLabelStructureRefine,
-    UnityChipCheckerMarkdownFileFormat,
-    UnityChipCheckerRefineTestCases,
-    UnityChipCheckerTestCaseWithLineCoverage,
-    UnityChipCheckerTestMustPass,
-    UnityChipCheckerTestTemplate,
-)
-from unit_test.checkers.unit_test_random import (
-    RandomTestCasesChecker,
-    _iter_test_function_defs,
-)
-from unit_test.checkers.descriptions import has_executable_mark_function_call
-from unit_test.checkers.toffee_report import (
-    get_missing_functional_coverage_message,
-)
+from design_with_ppa.checkers.test_contracts import SharedTestChecker
+from design_with_ppa.checkers.test_batches_base import SharedTestBatchChecker
+from design_with_ppa.checkers.random_batches import RandomTestCasesChecker
+from design_with_ppa.checkers.test_contracts import _iter_test_function_defs
+from design_with_ppa.checkers.contract_guidance import has_executable_mark_function_call
+from design_with_ppa.checkers.report_data import get_missing_functional_coverage_message
 import ucagent.util.functions as uc_functions
 from ..contracts import (
     diagnostic,
@@ -55,8 +36,8 @@ from .test_quality import (
     _api_assertion_quality_violations,
     _environment_contract_violations,
 )
-from unit_test.doc_marks import get_doc_marks
-from unit_test.test_report import check_has_assert_in_tc, is_run_report_pass
+from design_with_ppa.doc_marks import get_doc_marks
+from design_with_ppa.checkers.test_outcomes import check_has_assert_in_tc, is_run_report_pass
 
 
 class DesignTestTemplateChecker(DesignTestTemplateBatchChecker):
@@ -89,7 +70,7 @@ class DesignTestTemplateChecker(DesignTestTemplateBatchChecker):
         return target, target, target_blocks
 
 
-class DesignAllPassBatchTestsChecker(UnityChipCheckerBatchTestsImplementation):
+class DesignAllPassBatchTestsChecker(SharedTestBatchChecker):
     """Advance design-test batches only when every current test and CK passes."""
 
     def __init__(self, cfg: Any, **kwargs: Any) -> None:
@@ -102,12 +83,6 @@ class DesignAllPassBatchTestsChecker(UnityChipCheckerBatchTestsImplementation):
         # Later-batch tests opportunistically validated by one Check; they must
         # stay outside the CurrentTips guidance scope of the canonical batch.
         self._opportunistic_test_cases: set[str] = set()
-
-    def _cached_document_preflight(self, target_tests: str):
-        """Skip verification-only Bug-document preflight for an all-Pass design batch."""
-
-        del target_tests
-        return None
 
     @staticmethod
     def _test_case_is_implemented(workspace: Path, test_case: str) -> bool:
@@ -281,7 +256,7 @@ class DesignAllPassBatchTestsChecker(UnityChipCheckerBatchTestsImplementation):
             return False, diagnostic(
                 "design_batch_weak_api_assertion",
                 "Current tests contain weak assertions for a public API result.",
-                "At the first location in observed.violations, compare the value returned by the imported api_{DUT}_* call with an independently derived exact expected value using ==. Apply the same repair to the remaining listed violations, rerun those nodes with RunTestCases, then call Check.",
+                "At the first location in observed.violations, compare the value returned by the imported api_{DUT}_* call with an independently derived exact expected value using ==. Apply the same repair to the remaining listed violations, rerun those nodes with RunDesignTests, then call Check.",
                 artifact=self.test_dir,
                 location=f"{first_assertion_violation['file']}:{first_assertion_violation.get('line', 1)}",
                 observed={
@@ -309,7 +284,7 @@ class DesignAllPassBatchTestsChecker(UnityChipCheckerBatchTestsImplementation):
                 "diagnostic. Repair the requirements-conformant reference and affected "
                 "shared artifacts when the reference is wrong; otherwise repair the test "
                 "infrastructure or independent expected calculation. Rerun the current "
-                "nodes with RunTestCases, then call Check again without skip, xfail, or "
+                "nodes with RunDesignTests, then call Check again without skip, xfail, or "
                 "weakened assertions."
             ),
             artifact=self.test_dir,
@@ -330,7 +305,7 @@ class DesignAllPassBatchTestsChecker(UnityChipCheckerBatchTestsImplementation):
             return False, diagnostic(
                 "design_batch_report_invalid",
                 "The current batch report has no tests.test_cases mapping.",
-                "Run the current batch nodes with RunTestCases, repair the first reported collection, fixture, API, reference, or assertion error, and call Check again; do not create or edit a report manually.",
+                "Run the current batch nodes with RunDesignTests, repair the first reported collection, fixture, API, reference, or assertion error, and call Check again; do not create or edit a report manually.",
                 artifact=artifact,
                 location=artifact,
                 observed=type(test_cases).__name__,
@@ -348,7 +323,7 @@ class DesignAllPassBatchTestsChecker(UnityChipCheckerBatchTestsImplementation):
             return False, diagnostic(
                 "design_batch_node_identity_ambiguous",
                 "Multiple report entries normalize to the same pytest node ID.",
-                "Open the first node in observed, keep one uniquely named top-level test definition for that node, rename or remove the duplicate, rerun the current batch with RunTestCases, then call Check.",
+                "Open the first node in observed, keep one uniquely named top-level test definition for that node, rename or remove the duplicate, rerun the current batch with RunDesignTests, then call Check.",
                 artifact=artifact,
                 location=sorted(set(duplicate_nodes))[0],
                 observed=sorted(set(duplicate_nodes))[:20],
@@ -390,7 +365,7 @@ class DesignAllPassBatchTestsChecker(UnityChipCheckerBatchTestsImplementation):
             return False, diagnostic(
                 "design_batch_coverage_missing",
                 coverage_error,
-                "Use observed to determine whether coverage groups, the env fixture reporting call, or current CK sampling is absent. Repair the matching function_coverage_def.py/conftest.py/test call, rerun exactly the current batch with RunTestCases, then call Check; do not edit the report.",
+                "Use observed to determine whether coverage groups, the env fixture reporting call, or current CK sampling is absent. Repair the matching function_coverage_def.py/conftest.py/test call, rerun exactly the current batch with RunDesignTests, then call Check; do not edit the report.",
                 artifact=artifact,
                 location=artifact,
                 observed={
@@ -585,7 +560,7 @@ class DesignRandomTestCasesChecker(RandomTestCasesChecker):
                     "the named random test with a fixed seed, valid input constraints, an "
                     "independently derived exact assertion, and mark_function only for "
                     "the CKs its sampling actually hits; rerun that test with "
-                    "RunTestCases, then call Check again."
+                    "RunDesignTests, then call Check again."
                 ),
                 artifact=self.target_test_file,
                 expected=(
@@ -721,7 +696,7 @@ class DesignRandomTestCasesChecker(RandomTestCasesChecker):
             )
         self.total_random_test_count = total_test_count
         pytest_args = " ".join(Path(test_file).name for test_file in test_files)
-        report, stdout, stderr = BaseUnityChipCheckerTestCase.do_check(
+        report, stdout, stderr = SharedTestChecker.do_check(
             self,
             pytest_args=pytest_args,
             timeout=timeout,
@@ -732,7 +707,7 @@ class DesignRandomTestCasesChecker(RandomTestCasesChecker):
             return False, diagnostic(
                 "design_random_test_run_failed",
                 "The random-test execution did not complete successfully.",
-                "Use observed to locate the first collection, fixture, API, reference, or assertion failure; repair that exact shared artifact, rerun the node with RunTestCases, then call Check. Do not record a design Bug.",
+                "Use observed to locate the first collection, fixture, API, reference, or assertion failure; repair that exact shared artifact, rerun the node with RunDesignTests, then call Check. Do not record a design Bug.",
                 artifact=self.target_test_file,
                 location=self.target_test_file,
                 observed=message,
@@ -743,7 +718,7 @@ class DesignRandomTestCasesChecker(RandomTestCasesChecker):
             return False, diagnostic(
                 "design_random_test_report_invalid",
                 "The random-test run produced no test-case mapping.",
-                "Run the matching random test file with RunTestCases, repair the first collection/reporting error it returns, and call Check again.",
+                "Run the matching random test file with RunDesignTests, repair the first collection/reporting error it returns, and call Check again.",
                 artifact=self.target_test_file,
                 location=self.target_test_file,
                 observed={"test_case_mapping": "missing or empty"},
@@ -815,7 +790,7 @@ class DesignRandomTestCasesChecker(RandomTestCasesChecker):
                     "CK's documented trigger inputs occur, or (2) remove the CK from "
                     "that test's mark_function association and record its directed-only "
                     "reason in stage_args.generated. Rerun the random tests with "
-                    "RunTestCases, then call Check."
+                    "RunDesignTests, then call Check."
                 ),
                 artifact=self.target_test_file,
                 location=str(unhit_marked[0]),

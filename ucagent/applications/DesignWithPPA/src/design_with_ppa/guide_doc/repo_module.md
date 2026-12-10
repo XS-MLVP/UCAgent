@@ -7,7 +7,7 @@
 
 ## 阶段产物
 
-依次完成源码快照、功能合同（FG/FC/CK）、模块合同、独立可执行参考与覆盖率统计、基线、pytest 用例与反标、优化候选、最终交付。每阶段使用 CurrentTips 获取路径，完成后 Check/Complete。需要再次执行时调用 `RunRepoValidation`；不直接运行 shell 或 Python。pytest 用例可用 `RunTestCases` 自行运行调试。重启后已存在的文档/代码基于其完善，不推倒重写。无需 Skill。
+依次完成源码快照、功能合同（FG/FC/CK）、模块合同、独立可执行参考与覆盖率统计、基线、pytest 用例与反标、优化候选、最终交付。每阶段使用 CurrentTips 获取路径，完成后 Check/Complete。需要再次执行时调用 `RunRepoValidation`；不直接运行 shell 或 Python。pytest 用例可用 `RunDesignTests` 自行运行调试。重启后已存在的文档/代码基于其完善，不推倒重写。无需 Skill。
 
 `contract.yaml` 声明要求和测量边界，`verification/` 声明与接口无关的逻辑工作负载和期望，两者在基线后冻结。`functions_and_checks.md` 与 `tests/` 在 pytest 用例阶段完成时由 Check 一并封存；候选迭代期间修改它们会被拒绝。发现合同或参考错误时报告原因，并在新工作区修正后重新建立基线，不能为了匹配错误硬件修改期望。
 
@@ -69,7 +69,7 @@
 
 工作负载每个场景的 `covers` 列出覆盖的 CK 路径；Check 执行参考自测后生成 `{OUT}/repo/coverage.json`，给出每个 CK 的场景数、事务数与总覆盖率——所有 CK 必须被至少一个场景覆盖。
 
-参考模型必须先于 pytest 用例完成并覆盖每个 CK 的可计算行为；基线测量之后编写 pytest 用例：`tests/conftest.py` 提供受管 `env` 夹具，自动加载最近一次实测构建的公开引脚 DUT（与 Check 相同的 PinEnvironment 纪律）。每个 `test_*.py` 声明模块级 `COVERS = ["FG-.../FC-.../CK-..."]` 反标其覆盖的检查点；期望值通过 conftest 的 `reference` 夹具从冻结参考 `evaluate(transactions)` 计算，不硬编码常量；用 `RunTestCases` 自行运行 `{OUT}/repo/tests` 调试，断言只用公开引脚。Check 校验反标完备（全部 CK 至少一个 TC）且 pytest 全部通过；候选阶段每轮新测量后与交付复验时都会重新运行全部 pytest 用例，失败即拒绝。
+参考模型必须先于 pytest 用例完成并覆盖每个 CK 的可计算行为；基线测量之后编写 pytest 用例：`tests/conftest.py` 提供受管 `env` 夹具，自动加载最近一次实测构建的公开引脚 DUT（与 Check 相同的 PinEnvironment 纪律）。每个 `test_*.py` 声明模块级 `COVERS = ["FG-.../FC-.../CK-..."]` 反标其覆盖的检查点；期望值通过 conftest 的 `reference` 夹具从冻结参考 `evaluate(transactions)` 计算，不硬编码常量；用 `RunDesignTests` 自行运行 `{OUT}/repo/tests` 调试，断言只用公开引脚。Check 校验反标完备（全部 CK 至少一个 TC）且 pytest 全部通过；候选阶段每轮新测量后与交付复验时都会重新运行全部 pytest 用例，失败即拒绝。
 
 每次 PPA 测量都会刷新 `{OUT}/design_with_ppa_dashboard.html`（复用既有 HTML 报告），其中嵌入最新面积/时序/功耗结果。
 

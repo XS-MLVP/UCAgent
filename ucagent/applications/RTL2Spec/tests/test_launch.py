@@ -43,8 +43,8 @@ def test_bundled_config_resolves_with_the_real_cli(tmp_path, monkeypatch, profil
     args = get_args(command[4:])
     assert args.workspace == str(tmp_path / f"{profile}-spec-workspace")
     assert args.dut == ("GenericBlock" if profile == "generic" else "Sbuffer")
-    assert args.application == "rtl2spec" and not args.plugin
-    assert args.workflow == f"{profile}-design-document"
+    assert args.applications == [f"rtl2spec:{profile}-design-document"]
+    assert not args.plugin
     assert args.config == str(config_file)
     assert args.output == "outputs"
     assert args.no_history and args.mcp_server_no_file_tools
@@ -67,7 +67,7 @@ def test_config_preserves_agent_options_and_space_containing_paths(tmp_path, mon
     config_file.write_text(yaml.safe_dump({'rtl2spec': {'workspace': '../workspace with spaces', 'module': 'Top', 'workflow': 'generic-design-document', 'output': 'runs/second run'}, 'common': {'agent': {'backend': {'key_name': 'blank'}, 'langfuse': {'enable': False}}}}))
     monkeypatch.chdir(tmp_path.parent)
     command = build_command(config_file)
-    assert command[4:7] == ["rtl2spec", str(tmp_path / "workspace with spaces"), "Top"]
+    assert command[4:8] == [str(tmp_path / "workspace with spaces"), "Top", "--application", "rtl2spec:generic-design-document"]
     assert command[command.index("--config") + 1] == str(config_file)
     assert command[command.index("--output") + 1] == "runs/second run"
     assert "--backend" not in command
@@ -79,7 +79,7 @@ def test_workspace_expands_home_and_preserves_absolute_paths(tmp_path, monkeypat
     monkeypatch.setenv("HOME", str(tmp_path))
     config_file = tmp_path / "run.yaml"
     config_file.write_text(yaml.safe_dump({"rtl2spec": {"workspace": workspace, "module": "Top", "workflow": "generic-design-document"}}))
-    assert build_command(config_file)[5] == str(Path(workspace).expanduser().resolve())
+    assert build_command(config_file)[4] == str(Path(workspace).expanduser().resolve())
 
 
 @pytest.mark.parametrize("text", [
@@ -222,7 +222,7 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
     args = get_args(build_command(config_file)[4:])
     agent = VerifyAgent(
         workspace=args.workspace, dut_name=args.dut, output=args.output, config_file=args.config,
-        no_embed_tools=True, no_history=args.no_history, plugin_workflow=f"{args.application}:{args.workflow}",
+        no_embed_tools=True, no_history=args.no_history, applications=args.applications,
     )
     try:
         assert agent.cfg.agent.backend.key_name == "blank"

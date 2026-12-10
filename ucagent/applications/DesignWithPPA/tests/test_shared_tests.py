@@ -64,13 +64,7 @@ from design_with_ppa.checkers import (  # noqa: E402
     select_best_accepted_record,
 )
 import design_with_ppa.checkers.test_batches as test_batches_module
-from unit_test.checkers.unit_test import (  # noqa: E402
-    BaseUnityChipCheckerTestCase,
-    UnityChipCheckerTestCase,
-)
-from unit_test.checkers import (  # noqa: E402
-    UnityChipCheckerTestCaseWithLineCoverage,
-)
+from design_with_ppa.checkers.test_contracts import SharedTestChecker
 
 
 
@@ -223,7 +217,7 @@ def test_random_checker_rejects_only_unhit_marked_coverage_claims(
         ),
     }
     monkeypatch.setattr(
-        BaseUnityChipCheckerTestCase,
+        SharedTestChecker,
         "do_check",
         lambda self, **kwargs: (report, "1 passed", ""),
     )
@@ -301,7 +295,7 @@ def test_design_batch_checker_advances_only_an_all_pass_batch(bind_batch_checker
 
         return _design_batch_report(current_checker), "", ""
 
-    monkeypatch.setattr(BaseUnityChipCheckerTestCase, "do_check", run_current_batch)
+    monkeypatch.setattr(SharedTestChecker, "do_check", run_current_batch)
 
     passed, message = checker.do_check()
 
@@ -341,7 +335,7 @@ def test_design_batch_checker_counts_passing_future_implementations(bind_batch_c
         lambda *_args, **_kwargs: (True, ""),
     )
     monkeypatch.setattr(
-        BaseUnityChipCheckerTestCase,
+        SharedTestChecker,
         "do_check",
         lambda current_checker, **_kwargs: (
             _design_batch_report(current_checker),
@@ -379,7 +373,7 @@ def test_design_batch_checker_rejects_failing_future_implementation(bind_batch_c
         lambda *_args, **_kwargs: (True, ""),
     )
     monkeypatch.setattr(
-        BaseUnityChipCheckerTestCase,
+        SharedTestChecker,
         "do_check",
         lambda current_checker, **_kwargs: (
             _design_batch_report(current_checker, status="FAILED"),
@@ -430,7 +424,7 @@ def test_design_batch_checker_keeps_tips_guidance_scoped_to_current_batch(bind_b
         lambda *_args, **_kwargs: (True, ""),
     )
     monkeypatch.setattr(
-        BaseUnityChipCheckerTestCase,
+        SharedTestChecker,
         "do_check",
         lambda current_checker, **_kwargs: (
             _design_batch_report(current_checker, status="FAILED"),
@@ -487,7 +481,7 @@ def test_design_batch_checker_allows_public_adapter_actions(bind_batch_checker,
         lambda *_args, **_kwargs: (True, ""),
     )
     monkeypatch.setattr(
-        BaseUnityChipCheckerTestCase,
+        SharedTestChecker,
         "do_check",
         lambda current_checker, **_kwargs: (
             _design_batch_report(current_checker),

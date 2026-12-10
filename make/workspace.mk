@@ -36,14 +36,11 @@ continue_%: ## Resume the selected workflow without preparing inputs again
 	$(CMD) $(WORKSPACE_ARGS) $(ARGS)
 
 # Workspace cleanup
-reset_%: ## Remove generated tests, agent state, reports, and workspace Markdown
-	rm $(CWD)/unit_test -rf  || true
-	rm $(CWD)/.ucagent -rf  || true
-	rm $(CWD)/uc_test_report -rf  || true
-	rm $(CWD)/*.md -rf  || true
+reset_%: ## Remove the default ToffeeUT project and its agent state
+	rm -rf -- "$(CWD)/ut_project" "$(CWD)/.ucagent"
 
 clean_%: ## Remove the entire DUT workspace
 	rm -rf $(CWD)
 
-clean_test_%: ## Remove only the generated unit_test directory
-	rm -rf $(CWD)/unit_test
+clean_test_%: ## Remove only the default ToffeeUT project
+	rm -rf -- "$(CWD)/ut_project"

@@ -8,7 +8,7 @@
    布局和引用检查，直接沿用原有目录、规格和 fixtures，不插入占位 Python。此时不要求已经实现环境或用例。
 3. 阅读 `results/input_inventory.json`，确认实际 top、参数和可驱动/可观察接口。
    显式配置的路径缺失时修正配置；没有 RTL 输入时请操作者补齐，不编造输入。
-   输入指纹包含所选路径内的 `.v`、`.sv`、`.vh`、`.svh` 和 `.scala`；头文件变化也须重新盘点和复验。
+   输入指纹包含所选路径内的 `.v`、`.sv`、`.vh`、`.svh`、`.scala` 和 `.fir`；头文件变化也须重新盘点和复验。
 4. 按当前阶段处理已有规格或补建候选规格，格式见 `guide_doc/ut_contracts.md`。
 
 文档存在只决定从哪里开始阅读。有文档也可能缺协议、版本或独立 expected；无文档
@@ -86,7 +86,7 @@ fixture 注册点，不在 DUT 子目录放另一份 `conftest.py` 或 `pytest.i
 否则保留原包和诊断。没有登记配方时，仍可显式传参。Global 只调度对应的 Super，
 构建和 wrapper 检查由 Super 的 ToffeeUT 工作流完成。
 
-构建参数为 `source_file`（构建配方必填的工作区相对 `.v/.sv` 路径）、`top=None`（默认采用工程
+构建参数为 `simulator`（默认使用配置或 Verilator）、`source_file`（配方必填，工作区相对路径）、`top=None`（默认采用工程
 top）、`filelist=[]`（附加的显式 `.v/.sv` 文件）、`jobs=2`（1–32）、`timing=False`、
 `build_timeout=None`（省略时沿用 `ut_timeout`；显式值为 1–14400 的整数秒）、
 `rtl_defines=[]` 和 `include_dirs=[]`。例如：
@@ -103,7 +103,7 @@ BuildToffeeDUT(source_file="provided/top.sv", top="top",
 超时或取消仍终止本次构建并保留原件，不据此认定 RTL 编译错误。已有部分包仍需操作者授权
 归档后才能重建，不能覆盖或绕过本工具执行构建命令。
 
-`timing=True` 只允许编译 RTL 延时，不修改 RTL，不屏蔽 warning。
+Verilator、VCS 和 UVS 使用 `.v/.sv` 顶层。GSim 使用单一 `.fir`，以 `circuit` 名作为顶层，不传文件列表、宏或 include。`timing=True` 是 Verilator 编译 RTL 延时的选项，不修改 RTL，不屏蔽 warning。
 `rtl_defines` 每项必须是唯一的 `NAME` 或 `NAME=VALUE`，名称是字母或下划线开头的
 ASCII 标识符；拒绝空项、空值、重名和控制字符。值只接受可原样传递的单 token RTL
 字面量（例如 `WIDTH=32`、`RESET=1'b0`），不接受空白、Make/shell 展开字符或参数分隔符。

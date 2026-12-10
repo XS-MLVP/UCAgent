@@ -90,13 +90,9 @@ master_api:
     ignore_patterns:         # file patterns to ignore when syncing/downloading workspace archives (glob patterns, relative to workspace root)
       - "*.pyc"
       - "*.pyd"
-      - "*.dat"
-      - "*.vdb"
-      - "*.fst"
-      - "*.fdb"
-      - "*.vcd"
       - "__pycache__"
       - ".pytest_cache"
+      - ".pytest-tmp"
       - "{OUT}/tests/data/"
       - "uc_test_report/"
       - ".gitignore"
@@ -132,14 +128,6 @@ launch:
       Formal:
         applications: ["formal:formal"]
         use_skill: true
-      Vibe:
-        applications: ["unittest:vibe"]
-        tui: false
-        exit_on_completion: false
-        use_skill: true
-        loop: false
-      Increment:
-        applications: ["unittest:incremental"]
   cluster:
     image: "ghcr.nju.edu.cn/xs-mlvp/ucagent:latest" # container image used by docker, docker_swarm, and k8s launch modes
     container_command: "ucagent"                    # command inside the image; local python/cli prefix is replaced with this command
@@ -163,8 +151,6 @@ launch:
     - "OPENAI_API_KEY"
     - "OPENAI_API_BASE"
     - "ENABLE_LLM_SUGGESTION": false
-    - "NEED_REF_MODEL": false
-    - "IGNORE_MOCK_COMPONENT": true
     - "ENABLE_LLM_FAIL_SUGGESTION": "$ENABLE_LLM_SUGGESTION"
     - "FAIL_SUGGESTION_MODEL": "$OPENAI_MODEL"
     - "FAIL_SUGGESTION_API_BASE": "$OPENAI_API_BASE"
@@ -685,4 +671,4 @@ multi:
         agent: {}
         description: "Execute the delegated workflow stage."
         system: "Complete the assigned task using its authorized tools and submit actual results."
-        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, RunTestCases, WaveInfo, ApplyWaveInfoEvidence, ReviewWaveInfoEvidenceBatch, RunSkillScript]
+        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, UTProject, BuildToffeeDUT, RunToffee, WaveInfo, CoverageInfo, RunSkillScript]

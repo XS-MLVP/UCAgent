@@ -188,7 +188,7 @@ def main() -> None:
                     {
                         "status": "already_implemented",
                         "test_nodes": sorted(expected_nodes),
-                        "next_action": "Run each node with RunTestCases, then call Check.",
+                        "next_action": "Run each node with RunDesignTests, then call Check.",
                     },
                     indent=2,
                     sort_keys=True,

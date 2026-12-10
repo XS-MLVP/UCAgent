@@ -76,7 +76,7 @@ If no model call started or a task stopped, first use [Runtime Troubleshooting](
 
 Check the following settings when connecting a client manually.
 
-1. MCP started successfully; UnitTest requires `--mcp-server`, not `--mcp-server-no-file-tools`. See [MCP Integration](../01_start/03_mcp_mode.md) for required-tool validation;
+1. MCP started successfully; use `--mcp-server` if the client needs MCP file tools. See [MCP Integration](../01_start/03_mcp_mode.md) for required-tool validation;
 2. The client address is `http://<host>:<port>/mcp`;
 3. The client port matches `--mcp-server-port`;
 4. For remote scenarios, `--mcp-server-host`, firewall, and permissions allow the connection.

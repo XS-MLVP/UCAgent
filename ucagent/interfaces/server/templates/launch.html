@@ -498,7 +498,7 @@ function esc(value) {
 
 const LAUNCH_YAML_HELP = `# REQUIRED: RTL input.
 # Use main_rtl, filelist, or rtl.
-# If only rtl is set, first Verilog becomes Main RTL.
+# If only rtl is set, the first Verilog, SystemVerilog, or FIRRTL source becomes Main RTL.
 # REQUIRED: verification input.
 # Use requirement, or first doc as fallback.
 # Paths may be absolute or relative to this YAML.
@@ -1902,6 +1902,10 @@ function isVerilogFile(filename) {
   return ['v', 'sv', 'vh', 'svh'].includes(ext);
 }
 
+function isFirrtlFile(filename) {
+  return filename.toLowerCase().endsWith('.fir');
+}
+
 function isMdFile(filename) {
   const ext = filename.toLowerCase().split('.').pop();
   return ext === 'md';
@@ -1917,7 +1921,7 @@ function autoSelectCategory(filename) {
   if (isFFile(filename)) {
     return 'rtl_extra';
   }
-  if (isVerilogFile(filename)) {
+  if (isVerilogFile(filename) || isFirrtlFile(filename)) {
     const hasMainRtl = files.some((item) => item.category === 'main_verilog');
     return hasMainRtl ? 'rtl_extra' : 'main_verilog';
   }
@@ -1946,7 +1950,7 @@ function autoSelectCategoryWithCounts(filename, counts) {
   if (isFFile(filename)) {
     return 'rtl_extra';
   }
-  if (isVerilogFile(filename)) {
+  if (isVerilogFile(filename) || isFirrtlFile(filename)) {
     return counts.main_verilog ? 'rtl_extra' : 'main_verilog';
   }
   if (isMdFile(filename)) {
@@ -1986,7 +1990,9 @@ function renderSimulatorStatus() {
   if (state.relaunch) {
     status.textContent = 'Relaunch reuses the compiled DUT simulator.';
   } else if (option?.enabled) {
-    status.textContent = `Waveform: .${option.waveform_suffix}`;
+    status.textContent = option.waveform_suffix
+      ? `Waveform: .${option.waveform_suffix}`
+      : 'GSim takes one complete FIRRTL (.fir) file and has no native waveform or code coverage.';
   } else {
     status.textContent = option?.reason || 'No simulator is selected. Select an available simulator to compile.';
   }
@@ -2488,18 +2494,22 @@ function buildPickerArgs(selectedModule = getSelectedModule(), dutName = getDesi
   const mainFile = getMainFile();
   const dut = normalizeDutName(dutName || selectedModule || 'DUT');
   const pickerWorkspace = `${state.workspace.workspace_dir}/workspace`;
+  const simulator = state.simulators.find((item) => item.value === getSelectedSimulator());
   const args = ['picker', 'export'];
   if (mainFile) {
     args.push(compiledRtlPath(mainFile, dut));
   }
   args.push(
-    '--sim', getSelectedSimulator(),
-    '--rw', getSelectedSimulator() === 'verilator' ? '1' : '0',
+    '--sim', simulator?.value || '<simulator>',
+    '--rw', simulator?.access_mode || '<access mode>',
     '--sname', selectedModule || '<module>',
+    '--tname', dut,
     '--tdir', `${pickerWorkspace}/`,
-    '-c',
-    '-w', `${pickerWorkspace}/${dut}/${dut}.${state.simulators.find((item) => item.value === getSelectedSimulator())?.waveform_suffix || '<waveform>'}`,
   );
+  if (simulator?.value === 'gsim') return [...args, ...getPickerArgs()];
+  if (simulator?.waveform_suffix) {
+    args.push('-c', '-w', `${pickerWorkspace}/${dut}/${dut}.${simulator.waveform_suffix}`);
+  }
   const textFilelist = getFiles().find((item) => String(item.name || '').toLowerCase() === 'filelist.txt');
   const generatedFilelist = getGeneratedTextFilelistPath(dut);
   if (textFilelist) {
@@ -3058,7 +3068,7 @@ async function parseModules(auto = false) {
         hasPickerFFilelist() ? 'warn' : 'err',
         hasPickerFFilelist()
           ? 'No Main RTL file is tagged. Type the module name manually for the .f filelist flow.'
-          : 'Tag exactly one Verilog/SystemVerilog file as Main RTL first, or add a .f file and type the module name manually.'
+          : 'Tag a Verilog/SystemVerilog source (FIRRTL .fir for GSim) as Main RTL, or add a .f file and type the module name manually.'
       );
     }
     updateLaunchState();

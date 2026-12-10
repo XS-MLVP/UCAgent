@@ -6,13 +6,13 @@
 具体 DUT 实现。公开 fixture 只有 `env`，不得声明或使用 `dut` fixture；底层 DUT 只能保留在
 adapter 私有字段中。修改当前语言源码后调用 Check/Complete，并用同一套 pytest 验证行为。
 
-公开 `RunTestCases` 只运行 reference 路径。不要手动切换实现、添加 backend 选项或直接
+公开 `RunDesignTests` 只运行 reference 路径。不要手动切换实现、添加 backend 选项或直接
 import 测试模块模拟执行。RTL 功能回归、性能执行和波形收集由 Check/Complete 在托管运行时
 触发；测试始终只面向统一的 `env`。
 
 Python reference 是 README、Spec、architecture 和 FG/FC/CK 的可执行实现，而不是不可修改的
 黄金文件。若同一节点的 Python 执行或需求核对证明 reference 的功能、状态或时序实现错误，先
-修正 reference 和受影响的共享测试产物，再用 `RunTestCases` 通过 Python 路径并由 Check 重跑
+修正 reference 和受影响的共享测试产物，再用 `RunDesignTests` 通过 Python 路径并由 Check 重跑
 RTL。若 Python reference 已按权威合同通过而 RTL 失败，保持 reference 和 expected 不变，只
 修复当前 RTL 源码或 backend adapter。已有 RTL/PPA 证据在 reference 改动后必须重新生成。
 
@@ -88,10 +88,10 @@ runtime 写完 `.dat`，最后调用 `set_line_coverage(request, coverage_path, 
 reference 不产生 RTL 波形或行覆盖文件。
 
 `rtl_shared_regression` 的失败诊断会给出 `rtl_debug.test_target`、可直接传回 Check 的
-`rtl_debug.targeted_check`、以及 `rtl_debug.waveform_test_case_name`。先用定向 Check 只复验这
-一个节点；若 `waveform_retained=true`，再把 `waveform_test_case_name` 原样传给 WaveInfo。
-失败 RTL 运行的最新临时波形会保留用于诊断，通过的临时运行会自动清理。不要通过
-RunTestCases 尝试生成 RTL 波形，也不要手写全量 regression report；最终报告只由不带 target
+`rtl_debug.targeted_check` 和 `rtl_debug.waveform`。先用定向 Check 只复验这一个节点；若
+`waveform_retained=true`，再将路径传给 `InspectDesignWaveform(waveform=...)`。
+失败运行的波形会保留用于诊断；通过的运行只清理本轮临时数据。不要通过
+RunDesignTests 尝试生成 RTL 波形，也不要手写全量 regression report；最终报告只由不带 target
 的 Complete 在全量用例通过后生成。
 
 ## RTL 调试方法
@@ -100,20 +100,13 @@ RunTestCases 尝试生成 RTL 波形，也不要手写全量 regression report�
 只复验第一个失败节点，定位出第一个错误值后只修一处，再复验。没有证据指向具体信号之前
 不要猜测性改动 RTL。
 
-### WaveInfo 三步定位
+### InspectDesignWaveform 定位首错
 
-1. 无参数调用 `WaveInfo`，列出最新 `toffee_tmp_*` session 的波形清单与元数据，确认失败
-   节点对应的波形文件存在。
-2. 用诊断中的 `rtl_debug.waveform_test_case_name` 作为 `test_case_name` 再次调用。不带
-   `pattern` 时返回元数据与信号目录；需要查事件时用结构化 `pattern` 条目：`signal` 支持
-   wavekit 语法的精确点分路径、`*`、`**`、`/{regex}/` 与 `{}` 备选/范围，`event` 可选
-   `change`、`rising`、`falling`、`equals`（`equals` 必须带 `value`，接受整数或 Verilog
-   字面量如 `8'hff`）。先筛 clock/reset、握手 valid/ready、打包输入、输出，以及第一个
-   错误值相关的内部信号。
-3. 拿到事件时间点后，用 `start_step`/`end_step` 显式窗口，或 `logged_cycle` 加精确
-   `clock_signal`（配合 `clock_edge`、`cycle_origin`）把测试日志周期对齐到波形，再用
-   `context_steps` 取前后若干点，依据真实边沿与数据变化归因。两种窗口模式每次调用只能
-   选一种；一次查不清楚就缩小信号集拆成多次调用，`max_signals`/`max_points` 保持有界。
+1. 将定向 Check 的 `rtl_debug.waveform` 作为 `waveform` 传入，得到信号目录和时间范围。可用
+   `signal_query` 筛选 clock/reset、握手、打包输入、输出及首错相关内部信号。
+2. 从目录复制精确路径到 `signal_groups`（`clocks`、`inputs`、`outputs`、`internal`），传入
+   `begin_time`（含）和 `end_time`（不含）。组合逻辑的 `clocks` 留空。
+3. 用窗口中的真实边沿、握手和数据变化对齐日志。范围过大时缩小窗口或信号集，逐段定位首错。
 
 信号目录包含 DUT 内部层级路径，是定位内部信号最直接的入口。
 
@@ -121,7 +114,7 @@ RunTestCases 尝试生成 RTL 波形，也不要手写全量 regression report�
 
 共享测试只面向 `env` 的公开 pin 与事件合同：不得读取 `env._dut`、绕过 adapter 访问内部
 层级，也不要为观测内部信号而修改 adapter、architecture、observation contract 或测试本身
-——这些改动会改变原有 TC 的语义与证据，可能掩盖真实缺陷。基于保留波形用 WaveInfo 分析
+——这些改动会改变原有 TC 的语义与证据，可能掩盖真实缺陷。基于保留波形用 `InspectDesignWaveform` 分析
 内部信号（信号目录含 DUT 内部层级路径，依据真实边沿与数据变化定位第一个错误值）是最
 直接、证据最完整的推荐方式；在不改变原有 TC 语义与证据强度的前提下，也可以自行设计
 其他非侵入式定位方法。`guide_doc/design_observation_contract.md` 的观测规则同样禁止依赖
@@ -133,8 +126,8 @@ RunTestCases 尝试生成 RTL 波形，也不要手写全量 regression report�
   `$display("t=%0t state=%0d acc=%0d", $time, state, acc);`，只打印关键状态与数据通路
   节点，避免每拍全宽度转储。打印输出会出现在失败诊断的 `stdout_tail`/`stderr_tail` 与
   定向 Check 结果中。修复后必须删除全部调试打印；它们不属于交付源码。对生成式语言产物
-  （如 Chisel 生成的 Verilog）不可手改中间文件，用 WaveInfo 代替日志。
-- Python 侧对拍：reference 路径可用 `RunTestCases` 复跑同一向量并临时打印参考中间值，
+  （如 Chisel 生成的 Verilog）不可手改中间文件，用 `InspectDesignWaveform` 检查。
+- Python 侧对拍：reference 路径可用 `RunDesignTests` 复跑同一向量并临时打印参考中间值，
   与 RTL 波形逐级比较；同样在修复后删除。
 - 每轮只验证一个假设：先定向 Check 复现，修一处再复验，通过后再全量 Check 找下一个
   失败；不要同时改多处后跑全量。
@@ -415,7 +408,7 @@ from design_with_ppa import (
     managed_test_implementation,
     register_managed_test_options,
 )
-from unit_test.pytest_report import get_file_in_tmp_dir, set_func_coverage, set_line_coverage
+from design_with_ppa.pytest_report import get_file_in_tmp_dir, set_func_coverage, set_line_coverage
 
 from Adder_adapter import create_adapter
 from Adder_function_coverage_def import get_coverage_groups

@@ -49,26 +49,24 @@
 
 | 工具 | 用途 |
 | --- | --- |
-| `RunPyTest` | 运行 Python 测试，可提供 pytest 参数和超时，并选择返回 stdout/stderr |
-| `RunTestCases` | 运行阶段支持的测试用例集合 |
+| `UTProject` / `BuildToffeeDUT` | 盘点或初始化 ToffeeUT 工程，使用 Picker 构建原生 DUT |
+| `RunToffee` | 执行 Toffee 托管的全量或定向 pytest，返回用例状态和报告路径 |
+| `CoverageInfo` | 查询当前运行已验证的覆盖率和未命中项 |
 | `RunBashCommand` | 在工作区执行 Bash 命令；默认被工具过滤配置忽略 |
 | `WorkDiff` / `WorkCommit` | 查看 Git 工作区差异或提交允许的文件；默认被忽略 |
 
 不要把测试基础设施错误登记为 DUT Bug。真实暴露 DUT 缺陷的失败用例应保留断言，并按当前工作流记录证据。
 
-`RunPyTest` 的输入 `timeout` 默认 15 秒；UCAgent 还会设置工具级 `call_time_out`，默认 300 秒。长任务需同时考虑工具和客户端超时，具体以实际调用配置为准。
+ToffeeUT 的仿真器、工件和工具说明见[仿真器与结果查看](../02_usage/10_vcs.md)。
 
 ## 波形证据
 
 | 工具 | 用途 |
 | --- | --- |
-| `WaveInfo` | 查找测试波形、分析信号和时钟对齐，产生可校验的证据 receipt |
-| `ApplyWaveInfoEvidence` | 使用经过验证的 receipt 更新 Bug 文档中的中心波形记录 |
-| `ReviewWaveInfoEvidenceBatch` | 准备一组需要复核的波形上下文，并在全部审核完成后原子应用结果 |
+| `WaveInfo` | 按确切的 ToffeeUT 用例读取信号目录与有界时间窗 |
+| `ReviewUTCase` | 在复核或试修工作流中核对已登记的 CASE 与验证记录 |
 
-波形工具需要所选格式对应的读取后端和真实测试数据，不统一依赖某一种库。探索性查询不能替代完整证据；参数、TC 节点和 Bug 文档格式按当前工具 schema 与运行时 `guide_doc/dut_bug_analysis.md` 执行。
-
-默认按 FST、VCD、FSDB、USDB 顺序选择分析文件，可配置 `runtime_options.waveform_analysis_format_priority`。FSDB 运行依赖、浏览器限制及其他格式的读取器接口见[波形分析格式与扩展](10_waveform_analysis.md)。
+格式、查询参数与浏览器查看见[波形分析与查看器](10_waveform_analysis.md)。
 
 ## 技能、规划与检索
 

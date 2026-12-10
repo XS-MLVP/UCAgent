@@ -1,4 +1,4 @@
-"""UnitTest coverage reports use the generic Xpra sessions API."""
+"""ToffeeUT coverage reports use the generic Xpra sessions API."""
 
 import html
 import json
@@ -18,12 +18,12 @@ from test_waveform_routes import Sessions
 
 
 def application(root, simulator="vcs"):
-    """Generate the native-viewer portion of the current UnitTest report."""
-    from unit_test.pytest_report import render_native_coverage_viewers
+    """Render the same native-viewer page the managed reports link to."""
+    from toffee_ut.vendor_coverage import render_native_coverage_viewers
 
     database = root / ("DUT data.vdb" if simulator == "vcs" else "DUT data.cdb")
     database.mkdir(parents=True)
-    report = render_native_coverage_viewers([{"path": str(database), "database": str(database)}])
+    report = render_native_coverage_viewers([database])
     viewer, command = (html.unescape(value) for value in re.search(r'data-viewer="([^"]+)" data-command="([^"]+)"', report).groups())
     page = root / "index.html"
     page.write_text(report, encoding="utf-8")
@@ -93,21 +93,3 @@ const requests = [], navigations = [];
     }.items())
     completed = subprocess.run(['node', '-e', declarations + harness], text=True, capture_output=True)
     assert completed.returncode == 0, completed.stderr
-def test_test_tool_loads_unit_test_report_plugin(tmp_path):
-    """Use the UnitTest report plugin and a workspace-local destination."""
-    from unit_test.testops import RunUnityChipTest
-    tool = RunUnityChipTest(workspace=str(tmp_path))
-    args = tool.get_pytest_args()
-    assert "unit_test.pytest_report" in args
-    assert f"--ucagent-report-dir={tmp_path / 'uc_test_report'}" in args
-    assert not any(arg.startswith(("--coverage-application-", "--custom-key-value=")) for arg in args)
-
-
-def test_test_tool_serializes_list_options(tmp_path):
-    """List-valued pytest options become repeated flags, not Python list strings."""
-    from unit_test.testops import RunUnityChipTest
-    tool = RunUnityChipTest(workspace=str(tmp_path))
-    tool.set_pytest_args({'deselect': ['test_api.py::test_a', 'test_api.py::test_b']})
-    args = tool.get_pytest_args()
-    assert [arg for arg in args if arg.startswith('--deselect=')] == [
-        '--deselect=test_api.py::test_a', '--deselect=test_api.py::test_b']

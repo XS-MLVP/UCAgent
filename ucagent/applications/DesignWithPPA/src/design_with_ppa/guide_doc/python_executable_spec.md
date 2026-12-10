@@ -6,7 +6,7 @@ Python reference 是设计行为的可执行规格，不是返回固定值的 mo
 latency、backpressure、非法输入和 timeout 语义。reference 与 RTL 使用同一个 adapter、API、
 fixture、FG/FC/CK 和 pytest；测试不得根据 backend 改变 expected。
 
-只通过 `RunTestCases` 执行已有 pytest 节点。target 相对 `{OUT}/tests`，例如
+只通过 `RunDesignTests` 执行已有 pytest 节点。target 相对 `{OUT}/tests`，例如
 `test_Adder_functional.py::test_Adder_add_normal`，不能重复 `{OUT}/tests/` 前缀。禁止用
 `python -c`、临时脚本或 shell 直接 import reference、adapter、fixture、coverage 或测试模块；
 这些执行不是有效回归证据。
@@ -19,7 +19,7 @@ README、Spec、已确认的 architecture 和 FG/FC/CK 功能合同共同定义�
 行为不符合权威合同，都应修正 `{OUT}/tests/{DUT}_reference.py`。同时检查并同步受影响的
 adapter、API、fixture、coverage predicate、测试 expected 和文档。
 
-每次 reference 修正后，先用 `RunTestCases` 重新运行直接受影响的 Python 节点，再运行完整
+每次 reference 修正后，先用 `RunDesignTests` 重新运行直接受影响的 Python 节点，再运行完整
 Python 门禁；已经建立 RTL 或 PPA 证据时，还必须让 Check/Complete 用同一套 TC 重新验证 RTL、
 性能波形和 PPA。旧测试或证据不能证明新 reference。不得根据当前 DUT/RTL 的失败输出、旧
 expected、期望的 PPA 数值或“让测试通过”的目的反推 reference。若 reference 已符合权威合同且
@@ -39,7 +39,7 @@ backend adapter。
 7. 每个公开 API 的第一参数固定为 `env`，最后参数固定为正数默认值 `max_cycles=...`，
    docstring 同时包含 `Args:` 和 `Returns:`。API 不得读取底层 DUT、adapter 私有字段或私有
    事件/transaction helper，也不得伪造事件证据。
-8. 用 `RunTestCases` 分别运行每个新增测试节点，按权威需求修复 reference/API/fixture 基础设施
+8. 用 `RunDesignTests` 分别运行每个新增测试节点，按权威需求修复 reference/API/fixture 基础设施
    错误；reference 修改后重跑所有受影响节点。
 
 当 Spec 给出离散编码查表时，必须把查表当作规范本身实现，不能根据字段位置、移位或
@@ -56,7 +56,7 @@ expected 的合法公开 API transaction，以及一个在 DUT 活动前拒绝�
 transaction smoke 必须使用至少一个可静态识别的非默认数据输入，并用 `==` 将公开 API 结果
 与测试中独立写出的非默认精确 expected 比较。全零、全空、复位等价输入，或同样等于复位值的
 expected 不能验证算术/数据通路；不要从 DUT 输出计算 expected。smoke 测试不按 backend 分支，
-不使用常量断言，并通过 `RunTestCases` 执行；Check 会用 Python
+不使用常量断言，并通过 `RunDesignTests` 执行；Check 会用 Python
 backend 复验，不能用文档自述替代。
 
 ## 完整 reference 示例

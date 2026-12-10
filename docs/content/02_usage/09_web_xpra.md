@@ -148,7 +148,7 @@ curl -u :your-password \
 
 ## 覆盖率报告与 Xpra
 
-从 UCAgent 工作区浏览器打开本次 UnitTest 的 `uc_test_report/index.html`。报告中的 Verdi 和 UVS 按钮通过 Xpra 打开已有的原生覆盖率数据库。相应查看器须安装在 CMD 服务所在环境中。Verilator 行覆盖率可直接在报告中查看。
+从 UCAgent 工作区浏览器打开 `RunToffee` 返回的 `vendor-coverage.html`，再打开原生查看器链接。Verdi 和 UVS 按钮通过 Xpra 打开本轮覆盖率数据库。相应查看器须安装在 CMD 服务环境中。Verilator 行覆盖率直接在 `coverage.html` 中查看。
 
 ## 显示页操作
 

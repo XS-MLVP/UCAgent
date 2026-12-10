@@ -91,7 +91,7 @@ ucagent = [
     "interfaces/terminal/**/*.tcss",
     "scripts/**/*",
 ]
-# Built-in workflows bundled with the framework: ToffeeUT and UnitTest. The
+# ToffeeUT is bundled with the framework. The
 # project manifest and the full src tree (workflows, presets, templates,
 # skills, docs) ship as package data; tests do not. The other plugin projects
 # stay source-tree only and are distributed as their own packages. The key is quoted because the package name contains a
@@ -100,8 +100,6 @@ ucagent = [
 "ucagent.applications" = [
     "ToffeeUT/ucagent-plugin.toml",
     "ToffeeUT/src/**/*",
-    "UnitTest/ucagent-plugin.toml",
-    "UnitTest/src/**/*",
 ]
 
 [tool.setuptools.exclude-package-data]

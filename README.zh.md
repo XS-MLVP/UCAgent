@@ -9,7 +9,7 @@
 
 ## 项目简介
 
-UCAgent 是一个基于大语言模型的自动化硬件验证 AI 代理，专注于芯片设计的单元测试(Unit Test)验证工作。通过 AI 技术自动分析硬件设计，生成测试用例，执行验证任务并生成测试报告，从而提高验证效率。
+UCAgent 是一个基于大语言模型的自动化硬件验证 AI 代理。默认使用 ToffeeUT 分析 DUT 规格、生成并执行测试用例、收集覆盖率和分析缺陷。
 
 **核心特点：**
 
@@ -112,6 +112,8 @@ python -m ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
 ```
 
 第一条命令准备工作区，第二条打开 TUI 并使用 OpenCode 执行验证。
+
+无需模型即可运行[仓库的 ToffeeUT 回归示例](examples/ToffeeUT/README.md)。后端和报告位置见 [ToffeeUT 仿真器指南](https://ucagent.open-verify.cc/content/02_usage/10_vcs/)；旧工程见 [UnitTest 迁移说明](ucagent/applications/UnitTest/README.md)。
 
 已经支持的后端请参考 [ucagent/setting.yaml](/ucagent/setting.yaml) 中的 `common.agent.backend` 部分。
 

@@ -31,7 +31,7 @@ def build_artifact(project, kind):
 
 
 def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout(tmp_path):
-    """Both build routes resolve ToffeeUT by default and still load UnitTest explicitly."""
+    """Both build routes ship and resolve only the bundled ToffeeUT workflow."""
     source = tmp_path / "source"
     source.mkdir()
     for name in ("pyproject.toml", "MANIFEST.in", "LICENSE", "NOTICE.md", "README.en.md"):
@@ -42,6 +42,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
     sdist = build_artifact(source, "sdist")
     unpacked = tmp_path / "sdist"
     with tarfile.open(sdist) as archive:
+        assert all("/ucagent/applications/UnitTest/" not in name for name in archive.getnames())
         archive.extractall(unpacked, filter="data")
     rebuilt = build_artifact(next(unpacked.iterdir()), "wheel")
     for index, wheel in enumerate((direct, rebuilt)):
@@ -54,18 +55,16 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
             assert {Requirement("uc-toffee[runner]>=2.4,<3"), Requirement("pydantic>=2.7,<3"),
                     Requirement("markdown-it-py>=3,<5")} <= requirements
             assert "ucagent/applications/ToffeeUT/src/toffee_ut/plugin.py" in names
-            assert "ucagent/applications/UnitTest/src/unit_test/plugin.py" in names
             assert not any(name.startswith("ucagent/applications/" + plugin + "/") for name in names
-                           for plugin in ("Formal", "DesignWithPPA", "RTL2Spec", "ACT4"))
-            assert not any(name.startswith(f"ucagent/applications/{plugin}/tests/") for name in names
-                           for plugin in ("ToffeeUT", "UnitTest"))
+                           for plugin in ("Formal", "DesignWithPPA", "RTL2Spec", "ACT4", "UnitTest"))
+            assert not any(name.startswith("ucagent/applications/ToffeeUT/tests/") for name in names)
             assert not any("/__pycache__/" in name for name in names)
             archive.extractall(installed)
         script = """
 from pathlib import Path
 import ucagent
 from ucagent.core.agent.configuration import resolve_task_configuration
-from ucagent.core.plugins import load_plugin
+from ucagent.core.plugins import available_plugin_names, load_plugin
 from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
 from ucagent.util.config import Config
 from ucagent.util.config import load_yaml_with_env_vars, resolve_workflow_pointer_path
@@ -90,11 +89,9 @@ workspace.mkdir()
 task = resolve_task_configuration(workspace, 'DUT')
 assert task.workflow_ref == 'toffee-ut:ut' and task.output == 'ut_project'
 assert [item.plugin.name for item in task.plugins] == ['toffee-ut']
-legacy = resolve_task_configuration(workspace, 'DUT', applications=['unittest'])
-assert legacy.workflow_ref == 'unittest:unittest' and legacy.output == 'unit_test'
+assert 'unittest' not in available_plugin_names()
 from ucagent.interfaces.cli.arguments import get_args
-for app in ('unittest', 'toffee-ut'):
-    assert get_args([app, 'workspace', 'DUT']).applications == [app]
+assert get_args(['toffee-ut', 'workspace', 'DUT']).applications == ['toffee-ut']
 """
         result = subprocess.run([sys.executable, "-c", script], cwd=installed,
                                 env={**os.environ, "PYTHONPATH": str(installed), "HOME": str(tmp_path)}, capture_output=True,

@@ -3,7 +3,7 @@
 
 UCAgent 按扩展提供的能力区分两种项目。
 
-- **Application（应用）** 声明至少一个 `Plugin.workflows`，为完整任务提供工作流入口，例如 `unittest` 和 `formal`。可以用 `ucagent <app-id>` 启动。
+- **Application（应用）** 声明至少一个 `Plugin.workflows`，为完整任务提供工作流入口，例如 `toffee-ut` 和 `formal`。可以用 `ucagent <app-id>` 启动。
 - **Plugin（插件）** 的 `Plugin.workflows` 为空，通过 `--plugin <id-or-path>` 接入任务，提供 Tool、Checker、Skill、guide_doc、命令或 hook 等能力。应用也可以贡献这些能力。
 
 两类项目共用 `Plugin` 描述符、`ucagent.plugins` entry point 和本地 `ucagent-plugin.toml` 清单。安装后通过 entry point 发现，源码开发时也可以配置搜索路径。Global 从发现的扩展声明建立工作流目录，实际任务激活所选的扩展及其工作流所属应用。
@@ -22,17 +22,17 @@ Tool、Checker、模板、Skill 与工作流的组合。
 
 ```bash
 ucagent ./workspace Adder --application toffee-ut
-ucagent ./workspace Adder --application toffee-ut:ut --application unittest
-ucagent toffee-ut:ut ./workspace Adder --application unittest
+ucagent ./workspace Adder --application toffee-ut:ut --application formal
+ucagent toffee-ut:ut ./workspace Adder --application formal
 ```
 
-最后两条等价：应用前缀转换为一个 `--application`，没有额外优先权。因此 `ucagent toffee-ut ./workspace Adder --application unittest` 缺少唯一的显式工作流，会报错。`--plugin` 只加载没有工作流的普通插件，应用应通过 `--application` 加载。
+安装 Formal 后，最后两条等价：应用前缀转换为一个 `--application`，没有额外优先权。两个应用同时使用时，必须为其中一个指定工作流。`--plugin` 只加载没有工作流的普通插件，应用应通过 `--application` 加载。
 
 配置使用同一种选择器列表：
 
 ```yaml
 applications:
-  - unittest
+  - formal
   - toffee-ut:ut
 plugin:
   selectors: []
@@ -79,7 +79,8 @@ from ucagent.util.log import info, warning
 | :--- | :--- |
 | `ucagent.core.checkers` | `BashScriptChecker`, `BatchTask`, `Checker` |
 | `ucagent.core.checkers.base` | `format_stage_args_examples` |
-| `ucagent.core.workspace.preparation` | `rtl_source`、`picker_export_command` |
+| `ucagent.core.plugins` | `load_plugin`（加载依赖应用的 Python 能力，不激活其工作流） |
+| `ucagent.core.workspace.preparation` | `rtl_source`、`picker_export_command`、`PICKER_SIMULATORS`、`simulator_rw_mode` |
 | `ucagent.util.config` | `get_config` |
 | `ucagent.util.diff_ops` | `append_ignore_file`, `get_current_branch`, `get_dirty_files`, `get_untracked_files`, `git_add_and_commit`, `has_untracked_files`, `init_git_repo`, `is_dirty`, `new_branch` |
 | `ucagent.util.file_policy` | `deepest_matching_write_entry`, `is_file_writeable`, `wildcard_entry_overlaps`, `write_entry_has_wildcards` |
@@ -107,10 +108,9 @@ from ucagent.util.log import info, warning
 ## 同仓维护的内置与可选插件
 
 同仓插件维护在 `ucagent/applications/` 下（插件加载器即 `ucagent/core/plugins.py`）。
-发行口径分两类：框架 wheel 把 ToffeeUT 和 UnitTest（含共享库 `common`）作为 package data 一并
-打入（由 `pyproject.toml` 的 `ucagent.applications` package-data 键、`packages.find`
-exclude 与 `MANIFEST.in` prune 共同圈定范围）。
-UnitTest 和 ToffeeUT 随框架安装并使用 Toffee 2。其余插件不随核心安装，作为独立发行包按需发布。无论哪种口径，插件的
+框架 wheel 将 ToffeeUT 作为 package data 随框架发布（由 `pyproject.toml` 的 `ucagent.applications`
+package-data 键、`packages.find` 的 exclude 与 `MANIFEST.in` 的 prune 共同圈定范围）。
+其余插件作为独立发行包按需发布。无论哪种口径，插件的
 日常开发都应限定在自己的目录中：依赖、入口、配置、资源、测试和维护命令均由插件
 管理，不向核心的依赖清单、默认配置或 Tool/Checker 导出表添加插件内容。
 
@@ -131,13 +131,12 @@ UnitTest 和 ToffeeUT 随框架安装并使用 Toffee 2。其余插件不随核�
 
 | 项目 | 插件 ID / 工作流 | 主要用途 |
 | :--- | :--- | :--- |
-| [unittest](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) | `unittest:unittest` / `unittest:incremental` / `unittest:vibe` | UnitTest 工程的全量验证、增量验证和 Vibe 协作 |
+| [ToffeeUT](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/README.md) | `toffee-ut:ut` / `toffee-ut:adopt` / `toffee-ut:review` / `toffee-ut:fix` | DUT 验证、接手现有工程和逐例复核 |
 | [formal](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/Formal/README.md) | `formal:formal` | SystemVerilog Assertions 形式化验证（规划/SVA/环境/覆盖率/反例/报告） |
 | [DesignWithPPA](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/DesignWithPPA/README.md) | `design-with-ppa:unit-design-tdd` | 测试驱动 RTL 设计与 PPA 优化 |
 | [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` | 基于 XiangShan 源码和生成 RTL 的证据，交付中文设计与功能检测点文档 |
 
-UnitTest 及其共享库 `common` 已随核心包内置，无需单独安装。其余插件先安装核心，
-再从 UCAgent 仓库根目录按需安装，例如：
+ToffeeUT 无需单独安装。其余插件先安装核心，再从 UCAgent 仓库根目录按需安装，例如：
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec
@@ -493,7 +492,7 @@ def create_commands(controller):
 
 在插件已有的 `Plugin(...)` 声明中加入 `command_factories=(create_commands,)`。插件激活后，用户可以执行 `help project_stage`、`project_stage 2`，HTTP `/api/cmd` 也使用同一声明。传入 `handler` 时，`owner` 标记职责；省略 `handler` 则要求运行层已经注入同名执行器，不会自动创建执行器。
 
-耗时且不占模型槽位的普通处理可声明 `blocking=True`，由注册表提交到共享执行器。需要模型互斥、进度和取消上下文的命令，应显式向共享执行器提交操作，使用 `context.checkpoint()` 等取消边界，并返回可序列化结果；不要自行管理线程或操作 TUI 对象。`CommandSpec.model=True` 是调度元数据，不会单独完成模型槽位预留；实现还需在提交操作时指定 `model=True`。当前参考实现是 UnitTest 的 `operations/waveform_replay.py` 中的 `waveform_commands`。
+耗时且不占模型槽位的普通处理可声明 `blocking=True`，由注册表提交到共享执行器。需要模型互斥、进度和取消上下文的命令，应显式向共享执行器提交操作，使用 `context.checkpoint()` 等取消边界，并返回可序列化结果；不要自行管理线程或操作 TUI 对象。`CommandSpec.model=True` 是调度元数据，不会单独完成模型槽位预留；实现还需在提交操作时指定 `model=True`。
 
 命令贡献不会自动成为 MCP Tool。需要 MCP 暴露时另用 `tool_factories` / 阶段管理工具契约；两种入口可以调用同一业务实现，不能绕过 Check/Complete 门禁。运行层归属见[架构与工作原理](02_architecture.md)，调用方式见[运行控制](../02_usage/10_runtime_control.md)。
 
@@ -521,7 +520,7 @@ Checker 同名。完整 dotted path 仍可用于普通可导入类，但正式�
 ### 隔离执行生成代码
 
 Checker 不得在 UCAgent 主进程中导入或执行 workspace 生成的 Python 模块。需要验证
-Python DUT、coverage definition、测试配置或其他生成代码时，应使用 `RunTestCases`；
+Python DUT、覆盖定义或测试配置时，在 ToffeeUT 使用 `RunToffee`；
 若必须检查仅能通过执行获得的结构，则使用有超时、输出上限和副作用隔离的子进程。
 
 使用 `python -I` 启动隔离子进程时，不能依赖 `PYTHONPATH`：isolated mode 会忽略该
@@ -616,8 +615,8 @@ guide_doc:
 ## 工作流及其专属资源
 
 插件可以声明一个或多个 `PluginWorkflow`，把工作流和发行包绑定。同一插件内的多条工作流
-共享插件的检查器与资产（如 `ucagent/applications/UnitTest` 提供 `unittest`、`incremental`、`vibe`
-三条工作流）；兄弟工作流之间同样是整体替换关系，因此每条工作流都要自带完整的工具、
+共享插件的检查器与资产（例如 ToffeeUT 的 `ut`、`adopt`、`review` 与 `fix`）；
+兄弟工作流之间同样是整体替换关系，因此每条工作流都要自带完整的工具、
 运行时和 Skill 声明（自足基线）：
 
 ```python
@@ -768,13 +767,9 @@ python3 -m venv /tmp/design-with-ppa-verify
 
 ## 运行工作流的开放契约
 
-以下要求分为通用原则和 UnitTest 领域示例。资源准备、后端权限及清理边界适用于插件开发；FG/FC/CK、行映射、coverage predicate、Bug 文档和 toffee 报告规则属于 UnitTest 及显式复用它的工作流，不是所有插件的必选协议。通用批次引擎是 `BatchTask`，见 [自定义 Checker](07_checkers.md)；复用领域实现时应声明插件依赖，而不是从核心包寻找这些类。
+资源准备、后端权限和清理边界适用于插件开发。行映射、功能覆盖、缺陷文档等属于各业务工作流。通用批次引擎是 `BatchTask`，见[自定义 Checker](07_checkers.md)；复用领域实现时应声明插件依赖。
 
-插件工作流必须把 LLM 实际需要遵守的规范文件列入当前阶段的 `reference_files`，不能
-只依赖失败后的错误提示。例如使用行映射 Checker 时，阶段必须同时提供
-`guide_doc/dut_line_func_map.md` 和当前生成的功能合同；任务提示还应明确单行物理范围也
-使用完整的 `start-end`，例如 `10-10`，不能写成单个数字 `10`。规范文件缺失会让能力较弱
-的模型反复试错，也会把本可避免的格式错误计入阶段失败。
+插件工作流必须把当前阶段需要遵守的规范列入 `reference_files`。例如检查输入规格行映射时，应同时提供格式指南和当前映射依据。
 
 阶段配置、模板上下文和能力依赖在 UCAgent 启动阶段一次性解析并复制到运行 workspace。
 修改插件 YAML、guide_doc 或模板后，必须重新启动工作流并重新生成 workspace；运行中的
@@ -804,16 +799,7 @@ AST 或等价源码证据区分占位与非恒定 predicate，只允许替换 `C
 callable、提前实现未来批次、已完成项回退为占位都必须拒绝。源码门禁只能证明条件已编写；
 predicate 是否可达以及是否与真实刺激匹配，仍要由随后隔离执行的 pytest coverage hit 证明。
 
-复用 UnitTest 插件的批处理 Checker 时，先确认它的“报告通过”语义是否与插件工作流一致。验证工作流
-可以保留由正确测试暴露的 DUT Bug，而设计生成工作流通常要求当前测试全部 Pass；两者不能
-共用同一个最终报告判定。需要不同语义时，应继承
-`UnityChipCheckerBatchTestsImplementation`，通过 `_validate_current_batch_report(report)`
-只替换当前批次的报告门禁，并继续复用它的源码重同步、精确节点执行、checkpoint 和批次推进
-状态机。若工作流不使用 Bug 文档，还应让 `_cached_document_preflight(target_tests)` 返回
-`None`，不能让无关的 Bug 文档预检阻塞测试批次。报告门禁必须只检查本次精确节点的状态、
-CK 关联和命中证据；完整覆盖模型中未由本批次执行的其他 CK 是局部报告中的正常未命中，
-不能据此拒绝当前批次。门禁失败时不得调用批次完成或持久化进度，并应覆盖“拒绝后重建
-Checker 仍从同一批开始”的回归测试。
+工作流应在复用 Toffee 的执行结果时按各自的验收规则判定：ToffeeUT 可保留经证据确认的 DUT FAIL；DesignWithPPA 的 Python reference 与 RTL 回归则分别要求全部通过。批次门禁应检查本批精确节点的状态、关联和命中证据。拒绝时不完成批次或持久化进度，并验证重建 Checker 后仍从同一批开始。
 
 批量实现 Python 测试时必须原位修改 `CurrentTips` 指定的已有模板函数，不能在文件前后追加
 同名 `def`。每次写入后应对整个测试文件做 AST 级顶层函数名唯一性检查，并确认
@@ -842,4 +828,4 @@ LLM 看到的实现可能指向不同函数，真实实现也可能被旧占位�
 
 上下文提供 `source`、全新 `workspace`、`dut_name`、校验后的 `options`、`progress(text)`、`check_cancelled()` 和 `run_command(argv, cwd=...)`。使用 `copy(source, destination)` 进行可取消复制；只写目标目录、保留原始来源，在循环中检查取消，子命令统一通过提供的 runner 执行。失败直接抛出异常；准备函数不能创建 Agent 或标记验证阶段完成。准备成功只允许启动 Super，验证仍由原有 Check/Complete 把关。
 
-Global 在 Super profile 的超时和资源配额下异步执行准备；Make 准备入口复用同一钩子。UnitTest、Formal 各自的 `preparation.py` 是实现示例，框架不按插件名称分支。测试需覆盖成功、非法参数、来源边界、失败、取消和重试。运行行为见 [Global 指南](../02_usage/13_global_agent.md)。
+Global 在 Super profile 的超时和资源配额下异步执行准备；Make 准备入口复用同一钩子。可参考 ToffeeUT 的 `prepare_workspace` 和 Formal 的 `preparation.py`。测试需覆盖成功、非法参数、来源边界、失败、取消和重试。运行行为见 [Global 指南](../02_usage/13_global_agent.md)。

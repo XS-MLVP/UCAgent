@@ -17,4 +17,4 @@ Each item contains exactly `target`, `ranges`, and, for `IGNORE`, `reason`. A ra
 
 After the script succeeds, call `Check`. If the Checker reports a semantic mismatch, revise the selected target or reason and rerun the same block; do not alter the read-only Spec. After a passing Check, call `CurrentTips` for the next block.
 
-When Skill support is disabled or this directory is absent, write the same canonical mapping manually using `guide_doc/dut_line_func_map.md`. The Checker and completion standard remain unchanged.
+Write the canonical mapping manually using `guide_doc/design_spec_line_map.md` when Skill support is disabled or this directory is absent.

@@ -740,8 +740,6 @@ class WorkflowMinimalInitChecker(WorkflowBuildConfigChecker):
         tools = config.get("tools", {})
         if not isinstance(tools, dict):
             missing_config.append("tools")
-        elif not isinstance(tools.get("RunTestCases"), dict) or not tools["RunTestCases"].get("test_dir"):
-            missing_config.append("tools.RunTestCases.test_dir")
         if not isinstance(config.get("mission"), dict):
             missing_config.append("mission")
         if not isinstance(config.get("stage"), list) or not config.get("stage"):

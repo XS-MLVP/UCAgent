@@ -20,7 +20,7 @@
 8. 认知阶段只输出理解报告，不创建候选、不部署文件、不改变评估或审批状态。
 9. 后续计划、部署和验证阶段都必须读取同一份已通过检查的认知报告。
 10. finding 只说明观察到的问题，不是修改文件清单；计划阶段只切分小批次，实际影响面在各批次深读时推导。
-11. 使用 `IncrementalContextInventory` 的 initialize、update、validate 操作原子维护认知报告，禁止直接编辑 JSON，也禁止用 RunTestCases 执行临时哈希脚本。
+11. 使用 `IncrementalContextInventory` 的 initialize、update、validate 操作原子维护认知报告，禁止直接编辑 JSON。
 12. 认知阶段不得运行 make、pytest、Verilator、业务工具或其他行为测试；这些只属于验证阶段。
 
 ## 授权

@@ -161,7 +161,7 @@ Makefile 是否把 `OUT=./` 规范化为 `.`。修复后应重启父工作流并
 
 默认 `preserve_registrations=true`，生成器从已有 `config.yaml` 保留：
 
-- `tools`（包括 `RunTestCases` 和 `GeneratedTools`）
+- `tools`（包括 `GeneratedTools`）
 - `guide_docs`
 - `paths`
 - `template_overwrite`（写入时合并 `INPUT_ROOT` 和 `OUTPUT_ROOT`）

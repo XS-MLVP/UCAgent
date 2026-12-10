@@ -3,7 +3,7 @@
 
 ## 安装边界
 
-应用与 UnitTest 同级，独立包名 `ucagent-toffee-ut`，导入 `toffee_ut`。日常工作流是
+独立包名为 `ucagent-toffee-ut`，导入 `toffee_ut`。日常工作流是
 `toffee-ut:ut`、`toffee-ut:review`、`toffee-ut:fix`；`adopt` 和 `bug_review` 分别供交接和独立调试。
 使用 `ucagent toffee-ut` 启动主工作流。UCAgent 主发行包以包数据附带 ToffeeUT 的工作流与运行资源。
 
@@ -24,8 +24,7 @@ python -m ucagent --validate-plugin ./ucagent/applications/ToffeeUT
 同一解释器要能导入选定 UCAgent、ToffeeUT 和 Toffee；重编还需核对 Picker 路径。用户级安装的工具回归
 若用临时 HOME 隔离配置，应保留原解释器的 PYTHONUSERBASE，避免子进程误换安装根。
 
-需要编译实际 DUT 时，外部工具链为 Picker、Verilator、C/C++ 构建工具及
-verilator_coverage。已有 DUT 包的 ABI 须与当前 Python 和 xcomm 绑定匹配。
+需要编译实际 DUT 时，外部工具链为 Picker、C/C++ 构建工具和[所选仿真器](../../../../docs/content/02_usage/10_vcs.md)。已有 DUT 包的 ABI 须与当前 Python 和 xcomm 绑定匹配。
 非重叠 transition 使用 `strategy="auto"` 时，Toffee 会在 xcomm 缺少 `KmpNext` 时改用 Python 采样。
 若工程指定 `strategy="native"`，用实际 DUT 绑定验证其提供 `KmpNext`，并用同一刺激核对命中。
 
@@ -55,7 +54,7 @@ toffee-coverage-report --verilator-dat DUT=/abs/run/native/build-id/coverage.dat
 
 默认输入盘点读取 `<DUT>/README.md`、`<DUT>/Doc/`、`<DUT>_Doc/` 等资料，以及 `<DUT>/`、`<DUT>_RTL/` 等源码。已有平铺工作区中存在 `<DUT>.v/.sv` 时，也识别根目录 README、Doc 和源码文件；不要求搬动历史任务。显式 `ut_documents/ut_rtl_dirs` 仍优先，空列表表示不自动补入文件。新原始来源嵌入 `<DUT>/` 后，显式路径和构建配方应使用新工作区的相对路径。
 
-准备阶段只整理输入，不预先生成旧 UnitTest 的模拟器接口。工作流通过 `UTProject(inspect/scaffold)` 建立输入清单和验证工程，再由原生 DUT 构建阶段调用 `BuildToffeeDUT`。该工具执行 Picker/Verilator，将原生包放在 `{OUT}/dut/<DUT>/`，构建命令、日志及输入/输出摘要保存在 `{OUT}/results/build-*/`。已配置 `ut_native_build_recipe` 时使用该配方；未配置时需要明确的源码及编译参数，不能伪造编译成功。目录准备完成也不意味着工程初始化、原生构建或 UT 已通过。
+准备阶段整理输入。工作流通过 `UTProject(inspect/scaffold)` 建立输入清单和验证工程，再由 `BuildToffeeDUT` 按登记配方或明确的构建参数调用 Picker。原生包在 `{OUT}/dut/<DUT>/`，构建命令、日志及输入/输出摘要在 `{OUT}/results/build-*/`。
 
 ## 自己的 opencode + MCP
 
@@ -141,8 +140,8 @@ CLI 不经过 UCAgent 的文件写策略，使用者负责只对授权工作区�
 分组容器不单独执行，带跳过条件的阶段按本轮配置决定是否执行。
 
 `ut_reference_model` 和 `ut_mock_components` 默认 false，分别控制参考模型与 Mock。
-`ut_line_coverage` 默认 true，控制独立原生覆盖复盘；缺采集不会自动跳过。
-`ut_native_coverage_thresholds` 默认 `default`（行 90%、分支 90%、翻转 90%）；在原生覆盖启用时
+`ut_line_coverage` 默认 `null`，由仿真器决定是否执行物理行覆盖阶段：Verilator、VCS 启用，GSim、UVS 跳过。已启用时，缺少采集不会自动跳过。
+`ut_native_coverage_thresholds` 默认 `default`（行 99%、分支 99%、翻转 90%）；在原生覆盖启用时
 也可设置 `line`、`branch`、`toggle` 到 0–100 数值的映射，或设为 `null` 使用逐项验收。阈值和
 缺口分类见 `guide_doc/ut_coverage.md`。
 随机场景阶段排在原生覆盖之前，两者可合批发布新的全量。重新打开已有工程时，以当前流程的稳定阶段名
