@@ -1083,7 +1083,7 @@ class RoutesMixin:
         def workspace_download_compiled(workspace_id: str):
             return _workspace_download_compiled(workspace_id)
 
-        @app.post("/api/workspace/{workspace_id}/verilog/modules", summary="Parse module names from a Verilog file", dependencies=[Depends(_check_password)])
+        @app.post("/api/workspace/{workspace_id}/verilog/modules", summary="Parse Verilog modules or the FIRRTL circuit from Main RTL", dependencies=[Depends(_check_password)])
         def workspace_parse_modules(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
             try:
                 ws = self._get_workspace(workspace_id)
@@ -1095,12 +1095,12 @@ class RoutesMixin:
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             if item is None:
-                raise HTTPException(status_code=400, detail="No main Verilog file found in workspace")
+                raise HTTPException(status_code=400, detail="No Main RTL file found in workspace")
             try:
                 with open(item["stored_path"], "r", encoding="utf-8", errors="replace") as fh:
-                    modules = _parse_module_names(fh.read())
+                    modules = _parse_module_names(fh.read(), os.path.splitext(fh.name)[1])
             except Exception as exc:
-                raise HTTPException(status_code=400, detail=f"Failed to parse Verilog file: {exc}") from exc
+                raise HTTPException(status_code=400, detail=f"Failed to parse Main RTL: {exc}") from exc
             return {"status": "ok", "file": self._workspace_file_public(ws, item), "modules": modules}
 
         @app.post("/api/workspace/{workspace_id}/compile", summary="Compile DUT in launch workspace", dependencies=[Depends(_check_password)])

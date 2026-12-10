@@ -27,7 +27,7 @@ output/toffee_Adder/
 - `ut_project/docs/README.md` and `ut_project/docs/delivery-summary.json`: The overview and machine-readable summary generated at delivery.
 - `.ucagent/runtime_config.json`: Resolved non-sensitive runtime configuration, read by Skill and other runtime scripts; do not write API Keys into it.
 
-See the [ToffeeUT user guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md) for workflow selection, artifact layout, and evidence locations.
+See the [unit testing workflow guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md) for workflow selection, artifact layout, and evidence locations.
 
 ## Recommended Review Order
 

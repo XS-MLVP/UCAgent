@@ -6,31 +6,27 @@ import sys
 from pathlib import Path
 
 import pytest
-import unit_test
+import toffee_ut
 
-from unit_test.waveform_formats.read_usdb import UsdbReader
-from unit_test.waveform_formats import open_waveform_reader, WaveformBackendArgumentError
+from toffee_ut.usdb import UsdbReader
+from toffee_ut.waveform import WaveArgs, _decode
 
 
 def test_usdb_dispatch_without_wavekit():
-    """USDB factory resolution must work even when wavekit imports are blocked."""
+    """USDB reader setup must work even when wavekit imports are blocked."""
     script = """
 import sys
 sys.modules['wavekit'] = None
-from unit_test.waveform_formats import open_waveform_reader
-from unit_test.waveform_formats.read_usdb import UsdbReader
-with open_waveform_reader('capture.USDB') as reader:
-    assert isinstance(reader, UsdbReader)
+from toffee_ut.usdb import UsdbReader
+with UsdbReader('capture.USDB') as reader:
     assert reader.path == 'capture.USDB'
-    assert reader.backend_name == 'uvd'
-    assert reader.configure_backend({}) == {}
 assert sys.modules['wavekit'] is None
 """
     subprocess.run(
         [sys.executable, "-c", script],
         cwd=Path(__file__).resolve().parents[1], check=True,
         env={**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [
-            str(Path(unit_test.__file__).resolve().parent.parent), os.environ.get("PYTHONPATH"),
+            str(Path(toffee_ut.__file__).resolve().parent.parent), os.environ.get("PYTHONPATH"),
         ]))},
     )
 
@@ -47,58 +43,20 @@ def test_stateless_context_propagates_errors():
 
 def test_missing_file_does_not_invent_data(tmp_path):
     """A missing file must fail explicitly rather than return empty metadata."""
-    from unit_test.waveform_formats.read_usdb import UsdbRuntimeError
+    from toffee_ut.usdb import UsdbRuntimeError
 
     reader = UsdbReader(tmp_path / "absent.usdb")
     for attribute in ("begin_time", "end_time", "top_scopes"):
         with pytest.raises(UsdbRuntimeError, match="does not exist"):
             getattr(reader, attribute)
     with pytest.raises(UsdbRuntimeError, match="does not exist"):
-        reader.get_matched_signals("**")
-
-
-def test_backend_configuration():
-    """USDB supports defaults/help and rejects unsupported advanced options."""
-    reader = UsdbReader("capture.usdb")
-    assert reader.configure_backend({}) == {}
-    assert reader.configure_backend("help") == {"options": {}}
-    for options in ({"unknown": True}, [], None):
-        with pytest.raises(WaveformBackendArgumentError):
-            reader.configure_backend(options)
-
-
-def test_waveinfo_usdb_uses_standard_error_and_help_paths(tmp_path, monkeypatch):
-    """USDB read failures and help use the standard WaveInfo handling."""
-    pytest.importorskip("mcp.server.mcpserver", reason="mcp runtime mismatch in this environment")
-    from unit_test.waveform import WaveInfo
-    from unit_test.waveform_formats import read_usdb
-
-    def unavailable(name):
-        """Simulate an unavailable operator tool without probing the host."""
-        raise read_usdb.UsdbRuntimeError("CLI unavailable")
-
-    monkeypatch.setattr(read_usdb, "_find_tool", unavailable)
-
-    test_dir = tmp_path / "tests"
-    session = test_dir / "data" / "toffee_tmp_20261101120000_001" / "master"
-    session.mkdir(parents=True)
-    (session / "test_demo.usdb").write_bytes(b"USDB fixture")
-    tool = WaveInfo(workspace=str(tmp_path), test_dir=str(test_dir))
-    result = tool.analyze(test_case_name="test_demo")
-    assert tool.format_priority == ["fst", "vcd", "fsdb", "usdb"]
-    assert result["success"] is False
-    assert result["status"] == "waveform_parse_error"
-    assert result["suggestions"]
-    assert "NotImplementedError" not in str(result)
-    help_result = tool.analyze(test_case_name="test_demo", backend_args="help")
-    assert help_result["status"] == "advanced_help"
-    assert help_result["evidence_usable"] is False
+        _ = reader.signals
 
 
 @pytest.fixture
 def cli_reader(tmp_path, monkeypatch):
     """Emulate the documented CLI reports while exercising real reader parsing."""
-    from unit_test.waveform_formats import read_usdb as module
+    from toffee_ut import usdb as module
 
     path = tmp_path / "capture with spaces.usdb"
     path.touch()
@@ -123,50 +81,32 @@ def cli_reader(tmp_path, monkeypatch):
     return UsdbReader(path), calls, outputs
 
 
-def test_metadata_cache_and_signal_queries(cli_reader):
-    """Metadata loads once and exact/glob/regex/brace queries share sorted paging."""
+def test_metadata_cache_and_signal_catalog(cli_reader):
+    """Cache native metadata and expose the same declarations through Toffee WaveInfo."""
     reader, calls, _ = cli_reader
     assert calls == []
     assert (reader.begin_time, reader.end_time) == (0, 40)
     assert [scope.full_name for scope in reader.top_scopes] == ["TOP"]
-    for query in ("TOP.*", "**", "TOP.{clk,data}", "TOP./clk|data/"):
-        page = reader.get_matched_signals(query, offset=1, limit=1)
-        assert page["total"] == 2
-        assert list(page["signals"]) == ["TOP.data[3:0]"]
-    assert reader.get_matched_signals("TOP.data")["total"] == 1
-    assert reader.get_matched_signals("**", offset=10)["total"] == 2
-    assert reader.get_matched_signals("**", offset=10)["signals"] == {}
+    assert sorted(reader.signals) == ["TOP.clk", "TOP.data[3:0]"]
     assert len(calls) == 3
-    for kwargs in ({"offset": -1}, {"offset": True}, {"limit": 0}, {"limit": 1001}):
-        with pytest.raises(ValueError):
-            reader.get_matched_signals("**", **kwargs)
-    with pytest.raises(ValueError):
-        reader.get_matched_signals("TOP.{")
+    page = _decode(Path(reader.path), WaveArgs(test_case_name="case", signal_query="TOP.*", signal_offset=1, signal_limit=1))
+    assert page["total"] == 2
+    assert page["signals"] == [{"name": "TOP.data[3:0]", "width": 4}]
 
 
-def test_value_window_masks_and_duplicates(cli_reader):
-    """Keep the predecessor timestamp, exclusive end and identical mapped timelines."""
+def test_value_window_preserves_four_state_and_duplicates(cli_reader):
+    """Keep predecessor timestamps and the exclusive end of each native query."""
     reader, calls, _ = cli_reader
-    signal = reader.get_matched_signals("TOP.data")["signals"]["TOP.data[3:0]"]
-    mappings = (
-        {"0": 0, "1": 1, "x": 0, "z": 0},
-        {"0": 0, "1": 0, "x": 1, "z": 0},
-        {"0": 0, "1": 0, "x": 0, "z": 1},
-    )
-    expected = ([(10, 3), (20, 1)], [(10, 0), (20, 4)], [(10, 0), (20, 8)])
-    for mapping, rows in zip(mappings, expected):
-        assert reader.load_value_changes(signal, mapping, 15, 30) == {"mapped": rows}
-        assert calls[-1][-2:] == ["--end", "29"]
-        assert calls[-1][calls[-1].index("--begin") + 1] == "15"
-    assert reader.load_value_changes(signal, mappings[0], 20, 30)["mapped"] == [(20, 1)]
-    assert reader.load_value_changes(signal, mappings[0], 35)["mapped"] == [(30, 15)]
-    assert reader.load_value_changes(signal, mappings[0], end_time=0) == {"mapped": []}
-    assert len(reader.load_value_changes(signal, mappings[0])["mapped"]) == 4
+    signal = reader.signals["TOP.data[3:0]"]
+    assert reader.raw_changes(signal, 15, 30) == [(10, "0011"), (20, "zx01")]
+    assert calls[-1][-4:] == ["--begin", "15", "--end", "29"]
+    assert reader.raw_changes(signal, 20, 30) == [(20, "zx01")]
+    assert reader.raw_changes(signal, 35) == [(30, "1111")]
+    assert reader.raw_changes(signal, end_time=0) == []
+    assert len(reader.raw_changes(signal)) == 4
     for bounds in ((-1, None), (True, None), (0, 0), (20, 10), (None, 1.5)):
         with pytest.raises(ValueError):
-            reader.load_value_changes(signal, mappings[0], *bounds)
-    with pytest.raises(ValueError, match="value_mapping"):
-        reader.load_value_changes(signal, {"0": 0})
+            reader.raw_changes(signal, *bounds)
 
 
 @pytest.mark.parametrize("output", [
@@ -176,20 +116,20 @@ def test_value_window_masks_and_duplicates(cli_reader):
 ])
 def test_invalid_value_reports_raise(cli_reader, output):
     """Missing blocks, malformed states, widths and timestamps cannot imply no data."""
-    from unit_test.waveform_formats.read_usdb import UsdbRuntimeError
+    from toffee_ut.usdb import UsdbRuntimeError
 
     reader, _, outputs = cli_reader
-    signal = reader.get_matched_signals("TOP.data")["signals"]["TOP.data[3:0]"]
+    signal = reader.signals["TOP.data[3:0]"]
     outputs["values"] = output
     with pytest.raises(UsdbRuntimeError):
-        reader.load_value_changes(signal, {"0": 0, "1": 1, "x": 0, "z": 0})
+        reader.raw_changes(signal)
     outputs["values"] = "Signal: TOP.data\n"
-    assert reader.load_value_changes(signal, {"0": 0, "1": 1, "x": 0, "z": 0}) == {"mapped": []}
+    assert reader.raw_changes(signal) == []
 
 
 def test_hierarchy_arrays_and_escaped_names():
     """Preserve spaces, negative bounds, multidimensional arrays and packed widths."""
-    from unit_test.waveform_formats.read_usdb import _parse_hier, UsdbRuntimeError
+    from toffee_ut.usdb import _parse_hier, UsdbRuntimeError
 
     signals = _parse_hier(
         "Var: TOP.mem U:[0:1][-1:0] P:[7:0] Bits:8\n"
@@ -208,7 +148,7 @@ def test_hierarchy_arrays_and_escaped_names():
 
 def test_wide_values_and_foreign_descriptors(cli_reader):
     """Use Python integer precision and reject descriptors not issued by this reader."""
-    from unit_test.waveform_formats import read_usdb as module
+    from toffee_ut import usdb as module
 
     reader, _, outputs = cli_reader
     reader.begin_time
@@ -216,15 +156,14 @@ def test_wide_values_and_foreign_descriptors(cli_reader):
     reader._metadata.signals.clear()
     reader._metadata.signals[signal.full_name] = signal
     outputs["values"] = "Signal: TOP.data\nTime: 9007199254740993 Value: " + "1" * 80 + "\n"
-    mapping = {"0": 0, "1": 1, "x": 0, "z": 0}
-    assert reader.load_value_changes(signal, mapping)["mapped"] == [(9007199254740993, (1 << 80) - 1)]
+    assert reader.raw_changes(signal) == [(9007199254740993, "1" * 80)]
     with pytest.raises(module.UsdbRuntimeError, match="not from this reader"):
-        reader.load_value_changes(module.UsdbSignal(signal.full_name, "data", 80), mapping)
+        reader.raw_changes(module.UsdbSignal(signal.full_name, "data", 80))
 
 
 def test_tool_resolution_and_environment(tmp_path, monkeypatch):
     """Search only configured homes, cache probes and preserve the operator environment."""
-    from unit_test.waveform_formats import read_usdb as module
+    from toffee_ut import usdb as module
     from types import SimpleNamespace
 
     broken = tmp_path / "broken" / "bin" / "usdbaccess"
@@ -254,7 +193,7 @@ def test_tool_resolution_and_environment(tmp_path, monkeypatch):
 @pytest.mark.parametrize("failure", [OSError("unavailable"), subprocess.TimeoutExpired("tool", 120)])
 def test_cli_execution_failures(monkeypatch, failure):
     """Normalize launch and timeout failures into explicit adapter errors."""
-    from unit_test.waveform_formats import read_usdb as module
+    from toffee_ut import usdb as module
 
     def run(*args, **kwargs):
         """Raise the requested subprocess failure."""
@@ -268,7 +207,7 @@ def test_cli_execution_failures(monkeypatch, failure):
 
 def test_invalid_metadata_and_missing_scope_report(cli_reader, monkeypatch):
     """Invalid times and absent dap reports must leave the cache unpublished."""
-    from unit_test.waveform_formats import read_usdb as module
+    from toffee_ut import usdb as module
 
     for output in ("", "start time: -1\nend time: 10", "start time: 10\nend time: 1"):
         with pytest.raises(module.UsdbRuntimeError):
@@ -288,7 +227,7 @@ def test_invalid_metadata_and_missing_scope_report(cli_reader, monkeypatch):
 
 def test_real_subprocess_execution_and_exit_status():
     """Exercise shell-free execution and nonzero status handling with real processes."""
-    from unit_test.waveform_formats import read_usdb as module
+    from toffee_ut import usdb as module
 
     code, output = module._run_tool([sys.executable, "-c", "print('report')"])
     assert code == 0 and output.strip() == "report"
@@ -362,7 +301,7 @@ def _build_usdb(tmp_path: Path, source_name: str) -> Path:
     uvs = Path(home).resolve() / "bin" / "uvs"
     if not uvs.is_file() or not os.access(uvs, os.X_OK):
         pytest.skip("no uvs executable under UVS_HOME/bin for USDB fixtures")
-    from unit_test.waveform_formats.read_usdb import _find_tool, UsdbRuntimeError
+    from toffee_ut.usdb import _find_tool, UsdbRuntimeError
 
     for tool in ("usdbaccess", "dap"):
         try:
@@ -399,17 +338,9 @@ def _load_xz_reader(usdb: Path) -> UsdbReader:
     return reader
 
 
-def test_paginated_query_bounds_are_enforced():
-    """Validate page offsets and limits before touching files or tools."""
-    reader = UsdbReader("capture.usdb")
-    for kwargs in ({"offset": -1}, {"limit": 0}, {"limit": 1001}):
-        with pytest.raises(ValueError):
-            reader.get_matched_signals("TOP.**", **kwargs)
-
-
 def test_parse_info_time_bounds():
     """Extract start/end ticks from the report including its time scale field."""
-    from unit_test.waveform_formats.read_usdb import _parse_info, UsdbRuntimeError
+    from toffee_ut.usdb import _parse_info, UsdbRuntimeError
 
     assert _parse_info("start time: 0\nend time: 60\ntime scale: 1ns\n") == (0, 60)
     for report in ("no time fields here", "start time: 5\nend time: 2\n"):
@@ -419,7 +350,7 @@ def test_parse_info_time_bounds():
 
 def test_parse_hier_declares_ranges_and_elements():
     """Keep packed ranges and expand unpacked elements from complete CLI Var rows."""
-    from unit_test.waveform_formats.read_usdb import _parse_hier, UsdbRuntimeError
+    from toffee_ut.usdb import _parse_hier, UsdbRuntimeError
 
     signals = _parse_hier("\n".join([
         "banner lines",
@@ -442,7 +373,7 @@ def test_parse_hier_declares_ranges_and_elements():
 
 def test_parse_hier_multidimensional_declarations():
     """Expand merged unpacked dimensions while retaining bare multi-packed names."""
-    from unit_test.waveform_formats.read_usdb import _parse_hier, UsdbRuntimeError
+    from toffee_ut.usdb import _parse_hier, UsdbRuntimeError
 
     signals = _parse_hier("\n".join([
         "Var:tb.mem2 U:[0:1][0:3] P:[7:0] Bits:8 Idcode:0 Type:Reg",
@@ -460,7 +391,7 @@ def test_parse_hier_multidimensional_declarations():
 
 def test_parse_scopes_keeps_top_level_only():
     """Drop nested instances and signal rows while retaining genuine roots."""
-    from unit_test.waveform_formats.read_usdb import _parse_scopes
+    from toffee_ut.usdb import _parse_scopes
 
     output = "\n".join(["# header", "tb", "signal: tb.clk", "tb.d", "signal: tb.d.clk"])
     assert [scope.full_name for scope in _parse_scopes(output)] == ["tb"]
@@ -469,7 +400,7 @@ def test_parse_scopes_keeps_top_level_only():
 
 def test_parse_value_blocks_collapses_same_tick():
     """Key blocks by signal name and keep only the final state at each tick."""
-    from unit_test.waveform_formats.read_usdb import _parse_value_blocks
+    from toffee_ut.usdb import _parse_value_blocks
 
     blocks = _parse_value_blocks("\n".join([
         "noise header", "Signal: tb.a", "Time: 0             Value: 0x",
@@ -481,7 +412,7 @@ def test_parse_value_blocks_collapses_same_tick():
 
 def test_declared_name_expansion_forms():
     """Exercise scalar, packed and separate unpacked tokens through hierarchy parsing."""
-    from unit_test.waveform_formats.read_usdb import _parse_hier
+    from toffee_ut.usdb import _parse_hier
 
     for row, names in (
         ("tb.mem U:[0:2] P:[7:0]", ["tb.mem[0]", "tb.mem[1]", "tb.mem[2]"]),
@@ -493,25 +424,24 @@ def test_declared_name_expansion_forms():
         assert list(_parse_hier(f"Var:{row} Bits:32")) == names
 
 
-def test_map_state_msb_first_and_wide(cli_reader):
-    """Exercise MSB-first mapping and invalid states through the public value load."""
-    from unit_test.waveform_formats.read_usdb import UsdbRuntimeError
+def test_preserve_raw_bits_and_reject_bad_width(cli_reader):
+    """Preserve native X/Z bit order and reject malformed states."""
+    from toffee_ut.usdb import UsdbRuntimeError
 
     reader, _, outputs = cli_reader
-    signal = reader.get_matched_signals("TOP.data")["signals"]["TOP.data[3:0]"]
-    mapping = {"0": 0, "1": 1, "x": 0, "z": 1}
+    signal = reader.signals["TOP.data[3:0]"]
     outputs["values"] = "Signal: TOP.data\nTime: 0 Value: xz01\n"
-    assert reader.load_value_changes(signal, mapping)["mapped"] == [(0, 0b0101)]
+    assert reader.raw_changes(signal) == [(0, "xz01")]
     for state in ("01", "0a10"):
         outputs["values"] = f"Signal: TOP.data\nTime: 0 Value: {state}\n"
         with pytest.raises(UsdbRuntimeError):
-            reader.load_value_changes(signal, mapping)
+            reader.raw_changes(signal)
     # Wide integer conversion is also covered by test_wide_values_and_foreign_descriptors.
 
 
 def test_find_tool_requires_working_installation(monkeypatch):
     """Report the requested tool and searched locations when no installation works."""
-    from unit_test.waveform_formats import read_usdb as module
+    from toffee_ut import usdb as module
 
     monkeypatch.delenv("UVD_HOME", raising=False)
     monkeypatch.delenv("UVS_HOME", raising=False)
@@ -525,79 +455,62 @@ def test_find_tool_requires_working_installation(monkeypatch):
 def test_live_xz_metadata_and_queries(tmp_path):
     """Match real USDB metadata, scopes and signal paging to the X/Z fixture."""
     reader = _load_xz_reader(_build_usdb(tmp_path, "tb_xz.sv"))
-    matches = reader.get_matched_signals("tb.**")
-    assert matches["total"] == 10
-    assert matches["offset"] == 0 and matches["limit"] == 100
-    outz = reader.get_matched_signals("tb.outz")["signals"]["tb.outz[3:0]"]
+    assert len(reader.signals) == 10
+    outz = reader.signals["tb.outz[3:0]"]
     assert (outz.full_name, outz.base_name, outz.width) == ("tb.outz[3:0]", "outz", 4)
-    page = reader.get_matched_signals("tb.**", offset=8, limit=4)
-    assert list(page["signals"]) == ["tb.outz[3:0]", "tb.rst_n"]
-    assert page["total"] == 10
-    empty = reader.get_matched_signals("tb.**", offset=100, limit=10)
-    assert empty["signals"] == {} and empty["total"] == 10
-    regex_page = reader.get_matched_signals("tb.d./[io][a-z]+/")
-    assert list(regex_page["signals"]) == ["tb.d.outz[3:0]"]
-    with pytest.raises(ValueError):
-        reader.get_matched_signals("/unclosed")
+    args = WaveArgs(test_case_name="xz", signal_query="tb.d./[io][a-z]+/")
+    assert _decode(Path(reader.path), args)["signals"] == [{"name": "tb.d.outz[3:0]", "width": 4}]
 
 
-def test_live_xz_value_changes_and_mapping(tmp_path):
+def test_live_xz_value_changes(tmp_path):
     """Retain the state at the begin bound and exclude the exclusive end bound."""
-    from unit_test.waveform_formats.read_usdb import UsdbRuntimeError, UsdbSignal
+    from toffee_ut.usdb import UsdbRuntimeError, UsdbSignal
 
     reader = _load_xz_reader(_build_usdb(tmp_path, "tb_xz.sv"))
-    outz = reader.get_matched_signals("tb.outz")["signals"]["tb.outz[3:0]"]
-    value_map = {"0": 0, "1": 1, "x": 0, "z": 0}
-    assert reader.load_value_changes(outz, value_map)["mapped"] == [(0, 0), (15, 1), (25, 2), (45, 10)]
-    assert reader.load_value_changes(outz, value_map, 15, 30)["mapped"] == [(15, 1), (25, 2)]
-    assert reader.load_value_changes(outz, value_map, 3, 16)["mapped"] == [(0, 0), (15, 1)]
-    assert reader.load_value_changes(outz, value_map, 50, 60)["mapped"] == [(45, 10)]
-    z_mask = reader.load_value_changes(outz, {"0": 0, "1": 1, "x": 0, "z": 1}, 15, 45)
-    assert z_mask["mapped"] == [(15, 5), (25, 6)]
+    outz = reader.signals["tb.outz[3:0]"]
+    assert reader.raw_changes(outz) == [(0, "zzzz"), (15, "xz01"), (25, "0z10"), (45, "1z10")]
+    assert reader.raw_changes(outz, 15, 30) == [(15, "xz01"), (25, "0z10")]
+    assert reader.raw_changes(outz, 3, 16) == [(0, "zzzz"), (15, "xz01")]
+    assert reader.raw_changes(outz, 50, 60) == [(45, "1z10")]
     with pytest.raises(ValueError):
-        reader.load_value_changes(outz, value_map, 30, 30)
-    with pytest.raises(ValueError):
-        reader.load_value_changes(outz, {"0": 0, "1": 1, "x": 0})
+        reader.raw_changes(outz, 30, 30)
     with pytest.raises(UsdbRuntimeError):
-        reader.load_value_changes(UsdbSignal("tb.absent", "absent", 4), value_map)
+        reader.raw_changes(UsdbSignal("tb.absent", "absent", 4))
 
 
 def test_live_mem_unpacked_and_wide_signals(tmp_path):
     """Round-trip unpacked array elements and wide buses through the real CLI."""
     reader = UsdbReader(_build_usdb(tmp_path, "tb_mem.sv"))
-    assert sorted(reader.get_matched_signals("tb.mem*")["signals"]) == [f"tb.mem[{i}]" for i in range(4)]
-    mem0 = reader.get_matched_signals("tb.mem[0]")["signals"]["tb.mem[0]"]
+    assert sorted(name for name in reader.signals if name.startswith("tb.mem")) == [f"tb.mem[{i}]" for i in range(4)]
+    mem0 = reader.signals["tb.mem[0]"]
     assert mem0.width == 8
-    mapping = {"0": 0, "1": 1, "x": 0, "z": 0}
-    assert reader.load_value_changes(mem0, mapping)["mapped"] == [(0, 0b10100101)]
-    wide = reader.get_matched_signals("tb.wide")["signals"]["tb.wide[15:0]"]
-    assert reader.load_value_changes(wide, mapping, end_time=20)["mapped"] == [(0, 0x00F0), (10, 0x1234)]
+    assert reader.raw_changes(mem0) == [(0, '10100101')]
+    wide = reader.signals["tb.wide[15:0]"]
+    assert reader.raw_changes(wide, end_time=20) == [(0, 'xxxx000011110000'), (10, '0001001000110100')]
 
 
 def test_live_multidim_elements_and_packed(tmp_path):
     """Read real values for two-dimensional unpacked elements and packed buses."""
     reader = UsdbReader(_build_usdb(tmp_path, "tb_multidim.sv"))
-    names = sorted(reader.get_matched_signals("tb.**")["signals"])
+    names = sorted(reader.signals)
     assert names == ["tb.clk"] + [f"tb.mem2[{i}][{j}]" for i in range(2) for j in range(4)] + ["tb.pk"]
-    mapping = {"0": 0, "1": 1, "x": 0, "z": 0}
-    element = reader.get_matched_signals("tb.mem2[1][2]")["signals"]["tb.mem2[1][2]"]
+    element = reader.signals["tb.mem2[1][2]"]
     assert element.width == 8
-    assert reader.load_value_changes(element, mapping, end_time=20)["mapped"] == [(0, 0xB2), (10, 0xFF)]
-    untouched = reader.get_matched_signals("tb.mem2[0][1]")["signals"]["tb.mem2[0][1]"]
-    assert reader.load_value_changes(untouched, mapping, end_time=20)["mapped"] == [(0, 0)]
-    packed = reader.get_matched_signals("tb.pk")["signals"]["tb.pk"]
+    assert reader.raw_changes(element, end_time=20) == [(0, '10110010'), (10, '11111111')]
+    untouched = reader.signals["tb.mem2[0][1]"]
+    assert reader.raw_changes(untouched, end_time=20) == [(0, 'xxxxxxxx')]
+    packed = reader.signals["tb.pk"]
     assert packed.width == 32
-    assert reader.load_value_changes(packed, mapping, end_time=20)["mapped"] == [(0, 0x12345678), (10, 0x1234BB78)]
+    assert reader.raw_changes(packed, end_time=20) == [(0, '00010010001101000101011001111000'), (10, '00010010001101001011101101111000')]
 
 
 def test_live_window_bounds_validation(tmp_path):
     """Reject noninteger or negative windows for a descriptor from a real database."""
     reader = UsdbReader(_build_usdb(tmp_path, "tb_multidim.sv"))
-    signal = reader.get_matched_signals("tb.pk")["signals"]["tb.pk"]
-    value_map = {"0": 0, "1": 1, "x": 0, "z": 0}
+    signal = reader.signals["tb.pk"]
     for begin, end in ((None, -1), ("5", 10), (5.0, 10), (0, 0), (-1, 10)):
         with pytest.raises(ValueError):
-            reader.load_value_changes(signal, value_map, begin, end)
+            reader.raw_changes(signal, begin, end)
 
 
 @pytest.mark.parametrize("filename,expected", [
@@ -616,7 +529,7 @@ def test_live_window_bounds_validation(tmp_path):
 ])
 def test_captured_uvs_bounded_value_reports(filename, expected):
     """Parse UVS2026.06.P3 samples transcribed from the operator's screenshots."""
-    from unit_test.waveform_formats.read_usdb import _parse_value_blocks
+    from toffee_ut.usdb import _parse_value_blocks
 
     report = (Path(__file__).parent / "fixtures" / "usdb" / filename).read_text(encoding="utf-8")
     assert _parse_value_blocks(report) == expected
@@ -624,7 +537,7 @@ def test_captured_uvs_bounded_value_reports(filename, expected):
 
 def test_captured_unbounded_clock_excerpt():
     """Collapse the duplicate initial tick in a captured prefix, not a full trace."""
-    from unit_test.waveform_formats.read_usdb import _parse_value_blocks
+    from toffee_ut.usdb import _parse_value_blocks
 
     path = Path(__file__).parent / "fixtures" / "usdb" / "clock_unbounded_excerpt.txt"
     rows = _parse_value_blocks(path.read_text(encoding="utf-8"))["tb.ohot.clk"]
@@ -643,7 +556,7 @@ def test_captured_unbounded_clock_excerpt():
 ])
 def test_captured_reports_through_fake_cli(tmp_path, monkeypatch, begin, end, filename, expected):
     """Send native bounds and signal lists while retaining original predecessor ticks."""
-    from unit_test.waveform_formats import read_usdb as module
+    from toffee_ut import usdb as module
 
     capture = tmp_path / "vista.usdb"
     capture.touch()
@@ -667,17 +580,17 @@ def test_captured_reports_through_fake_cli(tmp_path, monkeypatch, begin, end, fi
 
     monkeypatch.setattr(module, "_find_tool", lambda name: name)
     monkeypatch.setattr(module, "_run_tool", run)
-    with open_waveform_reader(str(capture)) as reader:
+    with UsdbReader(capture) as reader:
         for name, rows in expected.items():
             full_name = f"tb.ohot.{name}"
-            signal = reader.get_matched_signals(full_name)["signals"][full_name]
-            assert reader.load_value_changes(signal, {"0": 0, "1": 1, "x": 0, "z": 0}, begin, end) == {"mapped": rows}
+            signal = reader.signals[full_name]
+            assert reader.raw_changes(signal, begin, end) == [(tick, str(bit)) for tick, bit in rows]
     assert len(calls) == 7
 
 
 def test_captured_metadata_reports():
     """Parse captured time bounds, digital types, array bounds and genuine scope roots."""
-    from unit_test.waveform_formats import read_usdb as module
+    from toffee_ut import usdb as module
 
     fixtures = Path(__file__).parent / "fixtures" / "usdb"
     assert module._parse_info((fixtures / "info_excerpt.txt").read_text(encoding="utf-8")) == (0, 9000170)
@@ -698,7 +611,7 @@ def test_captured_metadata_reports():
 @pytest.mark.parametrize("returncode,emit_report", [(0, True), (0, False), (2, True)])
 def test_dap_report_file_isolated_from_terminal_logs(tmp_path, monkeypatch, returncode, emit_report):
     """Read dap's default report in scratch cwd, rejecting missing reports or failed runs."""
-    from unit_test.waveform_formats import read_usdb as module
+    from toffee_ut import usdb as module
 
     fixtures = Path(__file__).parent / "fixtures" / "usdb"
     monkeypatch.chdir(tmp_path)
@@ -743,7 +656,7 @@ def test_dap_report_file_isolated_from_terminal_logs(tmp_path, monkeypatch, retu
 
 def test_cli_working_directory(tmp_path):
     """Pass a scratch working directory to a real child without changing the parent cwd."""
-    from unit_test.waveform_formats import read_usdb as module
+    from toffee_ut import usdb as module
 
     parent_cwd = Path.cwd()
     code, output = module._run_tool([sys.executable, "-c", "import os; print(os.getcwd())"], cwd=tmp_path)
@@ -754,7 +667,7 @@ def test_cli_working_directory(tmp_path):
 @pytest.mark.parametrize("home_value", [None, "", "missing-installation"])
 def test_tool_lookup_never_uses_path(tmp_path, monkeypatch, home_value):
     """Missing installation homes fail even when a same-named tool is on PATH."""
-    from unit_test.waveform_formats import read_usdb as module
+    from toffee_ut import usdb as module
 
     executable = tmp_path / "usdbaccess"
     executable.touch()
@@ -777,7 +690,7 @@ def test_tool_lookup_never_uses_path(tmp_path, monkeypatch, home_value):
 
 def test_tool_cache_tracks_installation_environment(tmp_path, monkeypatch):
     """A changed installation home must not return a tool cached from the previous home."""
-    from unit_test.waveform_formats import read_usdb as module
+    from toffee_ut import usdb as module
 
     monkeypatch.delenv("UVD_HOME", raising=False)
     monkeypatch.setattr(module, "_RESOLVED_TOOLS", {})
@@ -806,7 +719,7 @@ def test_tool_cache_tracks_installation_environment(tmp_path, monkeypatch):
 
 def test_dap_requires_explicit_uvd_home(tmp_path, monkeypatch):
     """A dap executable under UVS_HOME cannot manufacture the required UVD_HOME."""
-    from unit_test.waveform_formats import read_usdb as module
+    from toffee_ut import usdb as module
 
     home = tmp_path / "uvs"
     executable = home / "bin" / "dap"
@@ -822,7 +735,7 @@ def test_dap_requires_explicit_uvd_home(tmp_path, monkeypatch):
 def test_subprocess_preserves_installation_variables(tmp_path, monkeypatch):
     """Queries inherit the configured UVS/UVD roots without deriving another release."""
     import json
-    from unit_test.waveform_formats import read_usdb as module
+    from toffee_ut import usdb as module
 
     expected = {"UVS_HOME": str(tmp_path / "uvs"), "UVD_HOME": str(tmp_path / "uvd")}
     for key, value in expected.items():
@@ -832,25 +745,3 @@ def test_subprocess_preserves_installation_variables(tmp_path, monkeypatch):
     assert code == 0
     assert json.loads(output) == expected
     assert {key: os.environ[key] for key in expected} == expected
-
-
-@pytest.mark.parametrize("priority", [None, ["usdb"], ["vcd"]])
-def test_default_formats_include_usdb_and_respect_overrides(tmp_path, priority):
-    """YAML and runtime defaults include USDB; explicit format lists replace defaults."""
-    import json
-    from ucagent.util.config import Config, load_yaml_with_env_vars, load_runtime_config, save_runtime_config
-    from unit_test.waveform_formats import DEFAULT_WAVEFORM_ANALYSIS_FORMAT_PRIORITY
-
-    defaults = ["fst", "vcd", "fsdb", "usdb"]
-    assert list(DEFAULT_WAVEFORM_ANALYSIS_FORMAT_PRIORITY) == defaults
-    settings = load_yaml_with_env_vars(Path(unit_test.__file__).parent / "workflows" / "unittest.yaml")
-    assert settings["runtime_options"]["waveform_analysis_format_priority"] == defaults
-    options = dict(settings["runtime_options"])
-    if priority is not None:
-        options["waveform_analysis_format_priority"] = priority
-    cfg = Config({"runtime_options": options, "tools": {"RunTestCases": {"test_dir": "tests"}}})
-    cfg._temp_cfg = {"DUT": "Demo", "OUT": "out"}
-    path = save_runtime_config(str(tmp_path), cfg)
-    expected = defaults if priority is None else priority
-    assert json.loads(path.read_text(encoding="utf-8"))["runtime_options"]["waveform_analysis_format_priority"] == expected
-    assert load_runtime_config(str(tmp_path))["runtime_options"]["waveform_analysis_format_priority"] == expected

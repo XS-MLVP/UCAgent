@@ -5,13 +5,13 @@
 
 ## 输入资料
 
-ToffeeUT 使用 RTL 源码与独立需求资料，通过 Picker 导出的 DUT Python 包进行真实仿真。流程中可用 `BuildToffeeDUT` 构建，也可在配置中登记已有包。仅启动 `ucagent` 不表示已完成编译或验证。
+单元测试使用 RTL 源码与独立需求资料，通过 Picker 导出的 DUT Python 包进行真实仿真。流程中可用 `BuildToffeeDUT` 构建，也可在配置中登记已有包。仅启动 `ucagent` 不表示已完成编译或验证。
 
 `<workspace>/<DUT>/README.md` 应描述接口、时序、功能和验证目标。需求不完整时，应先补充资料，避免让 Agent 猜测设计行为。自定义文档工作流可以使用其他类型的输入，不一定需要 DUT 包。
 
 ## 工作区与输出目录
 
-`workspace` 是本次任务允许操作的工程目录。ToffeeUT 默认使用 `ut_project` 作为输出目录，可用 `--output` 覆盖。
+`workspace` 是本次任务允许操作的工程目录。默认单元测试工作流使用 `ut_project` 作为输出目录，可用 `--output` 覆盖。
 
 ```text
 output/                     # 启动时传入的 workspace

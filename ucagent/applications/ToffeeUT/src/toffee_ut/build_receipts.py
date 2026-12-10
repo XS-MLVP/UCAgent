@@ -6,6 +6,8 @@ from hashlib import sha256
 from pathlib import Path
 import re
 
+from ucagent.core.workspace.preparation import PICKER_SIMULATORS
+
 from .paths import cached_digest, local_path
 
 
@@ -52,12 +54,16 @@ def _current_contract(workspace, layout, receipt, record, recorded_at):
         raise ValueError("Build receipt package does not identify this DUT")
     options = record.get("options")
     keys = {"source_file", "filelist", "include_dirs", "timing", "rtl_defines", "top", "export_name", "jobs"}
-    if not isinstance(options, dict) or set(options) != keys:
+    if not isinstance(options, dict) or set(options) - {"simulator"} != keys:
         raise ValueError("Matching build receipt lacks the structured build options")
+    simulator = options.get("simulator", "verilator")
+    if not isinstance(simulator, str) or simulator not in PICKER_SIMULATORS:
+        raise ValueError("Matching build receipt declares an unknown simulator")
     for name in ("filelist", "include_dirs", "rtl_defines"):
         if not isinstance(options[name], list) or any(not isinstance(value, str) for value in options[name]):
             raise ValueError(f"Matching build receipt has invalid {name}")
-    if (type(options["timing"]) is not bool or type(options["jobs"]) is not int or not 1 <= options["jobs"] <= 32
+    if (type(options["timing"]) is not bool or simulator != "verilator" and options["timing"]
+            or type(options["jobs"]) is not int or not 1 <= options["jobs"] <= 32
             or not isinstance(options["top"], str) or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", options["top"]) is None
             or options["export_name"] != layout["export_name"] or record.get("top") != options["top"]):
         raise ValueError("Matching build receipt top/export/options do not match the native contract")
@@ -67,8 +73,10 @@ def _current_contract(workspace, layout, receipt, record, recorded_at):
         raise ValueError("Matching build receipt is unsuccessful, interrupted or source_changed")
     sources = [local_path(workspace, name) for name in [options["source_file"], *options["filelist"]]]
     includes = [local_path(workspace, name) for name in options["include_dirs"]]
-    if any(not path.is_file() or path.suffix not in {".v", ".sv"} for path in sources):
-        raise ValueError("Build receipt source_file/filelist must declare existing .v/.sv inputs")
+    suffixes = {".fir"} if simulator == "gsim" else {".v", ".sv"}
+    if (any(not path.is_file() or path.suffix not in suffixes for path in sources)
+            or simulator == "gsim" and (len(sources) != 1 or includes or options["rtl_defines"])):
+        raise ValueError(f"Build receipt has invalid {simulator} source inputs")
     if any(not path.is_dir() or any(path.resolve().is_relative_to(output.resolve())
             or output.resolve().is_relative_to(path.resolve()) for output in (root / "dut", root / "results"))
             for path in includes):
@@ -122,13 +130,16 @@ def _current_contract(workspace, layout, receipt, record, recorded_at):
     if not isinstance(command, list) or not command or not isinstance(command[0], str) or not command[0]:
         raise ValueError("Matching build receipt needs the actual build command")
     command_path = (lambda path: path.relative_to(workspace).as_posix()) if relative else original_path
+    suffix = PICKER_SIMULATORS[simulator]["waveform_suffix"]
+    wave = receipt.parent / f"layout.{suffix}" if suffix else None
     expected = _picker_command("picker" if relative else command[0], sources[0], recipe,
-                               root / record["package"], receipt.parent / "layout.fst", options, command_path)
+                                root / record["package"], wave, options, command_path)
     if command != expected:
         raise ValueError("Matching build receipt command differs from its declared build options/paths")
     # jobs and timeout are resource budgets, not native semantics. All other
     # options (including top override, macros and their order) remain distinct.
-    return json.dumps({"options": {key: value for key, value in options.items() if key != "jobs"},
+    return json.dumps({"options": {**{key: value for key, value in options.items() if key != "jobs"},
+                                   "simulator": simulator},
                        **snapshot}, sort_keys=True)
 
 
@@ -196,7 +207,8 @@ def validate_package_receipts(workspace, layout, *, recorded_at=None, expected_o
             if expected_options is not None:
                 if record.get("path_format") != "workspace-relative":
                     raise ValueError("Registered build recipe requires a workspace-bound build receipt")
-                if any(record["options"][key] != (layout["top"] if key == "top" and value is None else value)
+                if any(record["options"].get(key, "verilator" if key == "simulator" else None)
+                       != (layout["top"] if key == "top" and value is None else value)
                        for key, value in expected_options.items()):
                     raise ValueError("Build receipt does not match the registered build recipe")
             contracts.add(contract)

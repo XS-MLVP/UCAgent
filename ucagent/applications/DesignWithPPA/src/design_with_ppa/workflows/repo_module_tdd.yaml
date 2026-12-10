@@ -75,12 +75,11 @@ guide_doc:
 skill:
   general_skill_list: []
 # Stage manager tools, resolved by name from the loaded plugins' registry.
-manager_tools: ["RunTestCases"]
+manager_tools: ["RunDesignTests"]
 
 tools:
-  RunTestCases:
+  RunDesignTests:
     test_dir: "{OUT}/repo/tests"
-    free_runner_clss: "unit_test.checkers.UnityChipCheckerTestFree"
   ignore_tools: [WorkDiff, WorkCommit, RunBashCommand]
 un_write_dirs: []
 
@@ -102,7 +101,7 @@ mission:
       每阶段先调用 CurrentTips，用 ReadTextFile/EditTextFile/ReplaceStringInFile 等文件工具
       编辑产物，再调用 Check/Complete。已存在的文档/代码在重启后基于其完善，不推倒重写。
       参考模型执行、编译、单元测量、PPA 和交付复验只通过 Check 或 RunRepoValidation 产生；
-      pytest 用例可用 RunTestCases 自行运行调试。不手写通过记录或测量结果。诊断返回后修复
+      pytest 用例可用 RunDesignTests 自行运行调试。不手写通过记录或测量结果。诊断返回后修复
       指名的产物；需要完整输出时使用 stage_args.full_output。Skill 不可用时直接使用当前任务、
       guide_doc、模板和工具完成同样工作。
     tips:
@@ -188,9 +187,9 @@ stage:
   - name: module_test_cases
     desc: "编写可自测的 pytest 用例并反标 FG/FC/CK"
     task:
-      - "目标：基于已测量的构建编写 pytest 测试用例，用 RunTestCases 自主运行迭代，并以 COVERS 反标覆盖全部 CK。"
+      - "目标：基于已测量的构建编写 pytest 测试用例，用 RunDesignTests 自主运行迭代，并以 COVERS 反标覆盖全部 CK。"
       - "第1步：先有冻结参考、再写 TC：期望值一律用 tests/conftest.py 的 reference 夹具从 evaluate(transactions) 计算推导，同时用 env 夹具（自动加载最近一次实测构建的公开引脚 DUT）驱动真实引脚；每个文件声明 COVERS 列表反标其覆盖的 CK 路径。"
-      - "第2步：调用 RunTestCases 运行 {OUT}/repo/tests 自行调试用例，直到全部通过；断言只使用公开引脚，不读取内部状态。"
+      - "第2步：调用 RunDesignTests 运行 {OUT}/repo/tests 自行调试用例，直到全部通过；断言只使用公开引脚，不读取内部状态。"
       - "第3步：调用 Check 校验反标完备（全部 CK 至少一个 TC）且 pytest 全部通过；通过后 Complete。"
     reference_files: ["{OUT}/repo/functions_and_checks.md", "{OUT}/repo/candidate/interface.yaml", "{OUT}/repo/candidate/protocol.py", "{OUT}/repo/coverage.json", "guide_doc/repo_module.md"]
     output_files: ["{OUT}/repo/tests/**/*"]

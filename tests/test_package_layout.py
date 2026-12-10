@@ -186,10 +186,10 @@ def test_web_console_child_entrypoint_exists_in_current_package():
     """Web terminal subprocesses use the same public package file as Master children."""
     import shlex
     from ucagent.interfaces.server.api_terminal import _build_web_console_command
-    command = shlex.split(_build_web_console_command(["unittest", "workspace", "DUT"]))
+    command = shlex.split(_build_web_console_command(["toffee-ut", "workspace", "DUT"]))
     assert command[3] == str(ROOT / "ucagent/__main__.py")
     assert Path(command[3]).is_file()
-    assert command[4:] == ["unittest", "workspace", "DUT"]
+    assert command[4:] == ["toffee-ut", "workspace", "DUT"]
 
 
 def test_plugin_discovery_group_is_independent_of_loader_module():

@@ -10,23 +10,7 @@ import re
 import shutil
 from typing import Any
 from ucagent import Checker
-from unit_test.checkers.unit_test import (
-    BaseUnityChipCheckerTestCase,
-    UnityChipCheckerCoverageGroup,
-    UnityChipCheckerCoverageGroupBatchImplementation,
-    UnityChipCheckerDutApi,
-    UnityChipCheckerLabelStructure,
-    UnityChipCheckerTestCase,
-)
-from unit_test.checkers import (
-    UnityChipCheckerBatchTestsImplementation,
-    UnityChipCheckerLabelStructureRefine,
-    UnityChipCheckerMarkdownFileFormat,
-    UnityChipCheckerRefineTestCases,
-    UnityChipCheckerTestCaseWithLineCoverage,
-    UnityChipCheckerTestMustPass,
-    UnityChipCheckerTestTemplate,
-)
+from design_with_ppa.checkers.test_contracts import CoverageGroupsChecker, CoverageGroupBatchChecker
 
 from ..contracts import (
     diagnostic,
@@ -43,7 +27,7 @@ from .common import (
 from .test_quality import (
     _environment_contract_violations,
 )
-from unit_test.doc_marks import get_doc_marks
+from design_with_ppa.doc_marks import get_doc_marks
 
 
 def _coverage_predicate_inventory(
@@ -398,7 +382,7 @@ def _coverage_public_attributes(
     return attributes
 
 
-def _cleanup_transient_coverage_data(test_dir: Path) -> None:
+def _cleanup_transient_coverage_data(test_dir: Path, *, session: str | None = None) -> None:
     """Remove only Toffee's generated per-run coverage directories."""
 
     data_dir = test_dir / "data"
@@ -407,7 +391,8 @@ def _cleanup_transient_coverage_data(test_dir: Path) -> None:
     resolved_data = data_dir.resolve()
     for candidate in data_dir.iterdir():
         if (
-            not re.fullmatch(r"toffee_tmp_[0-9]{14}_[0-9]+", candidate.name)
+            not (re.fullmatch(r"toffee_tmp_[0-9]{14}_[0-9]+", candidate.name) if session is None
+                 else candidate.name == f"toffee_tmp_{session}")
             or candidate.is_symlink()
             or not candidate.is_dir()
             or candidate.resolve().parent != resolved_data
@@ -632,7 +617,7 @@ class _DesignCoverageEnvironmentMixin:
 
 
 class DesignCoverageStructureChecker(
-    _DesignCoverageEnvironmentMixin, UnityChipCheckerCoverageGroup
+    _DesignCoverageEnvironmentMixin, CoverageGroupsChecker
 ):
     """Require the functional CK skeleton while leaving PPA CKs to later gates."""
 
@@ -728,7 +713,7 @@ class DesignCoverageStructureChecker(
 
 
 class DesignCoverageGroupBatchChecker(
-    _DesignCoverageEnvironmentMixin, UnityChipCheckerCoverageGroupBatchImplementation
+    _DesignCoverageEnvironmentMixin, CoverageGroupBatchChecker
 ):
     """Advance CK batches from static predicate implementation evidence."""
 

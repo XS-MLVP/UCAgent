@@ -9,7 +9,7 @@ UCAgent 是面向数字电路单元测试的 AI 验证代理。它读取 DUT 和
 
 <div class="uc-home-actions" markdown="1">
 
-[开始 ToffeeUT 验证](./02_usage/13_global_agent.md){ .md-button .md-button--primary }
+[开始单元测试](./02_usage/13_global_agent.md){ .md-button .md-button--primary }
 [安装与依赖](./01_start/00_installation.md){ .md-button }
 
 </div>
@@ -17,13 +17,13 @@ UCAgent 是面向数字电路单元测试的 AI 验证代理。它读取 DUT 和
 
 ## 先跑通一次
 
-第一次使用，建议从 ToffeeUT 单元验证开始：
+第一次使用，建议从单元测试开始：
 
 <div class="uc-start-steps" markdown="1">
 
 1. [前置依赖安装](./01_start/00_installation.md)：安装 UCAgent，准备 Picker、仿真工具和 OpenCode。
-2. [Global Agent](./02_usage/13_global_agent.md)：先启动 UCAgent，再用一句话发起 ToffeeUT 验证。
-3. 已知工作区与 DUT 时，可按[普通模式](./01_start/02_normal_mode.md)直接启动；各 ToffeeUT 工作流的用途和操作见[ToffeeUT 用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。其他入口见[运行模式总览](./01_start/01_modes_overview.md)和 [MCP 接入](./01_start/03_mcp_mode.md)。
+2. [Global Agent](./02_usage/13_global_agent.md)：先启动 UCAgent，再用一句话发起单元测试。
+3. 已知工作区与 DUT 时，可按[普通模式](./01_start/02_normal_mode.md)直接启动；工作流选择和已有工程的操作见[单元测试工作流指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。其他入口见[运行模式总览](./01_start/01_modes_overview.md)和 [MCP 接入](./01_start/03_mcp_mode.md)。
 4. [结果分析与流程总结](./01_start/06_summary.md)：了解工作区和验证产物。
 
 </div>
@@ -51,7 +51,7 @@ UCAgent 是面向数字电路单元测试的 AI 验证代理。它读取 DUT 和
 7. **[结果分析 & 通用流程总结](./01_start/06_summary.md)**：统一结果解读、通用操作规范
 
 
-> 命令中的 `<workspace>`、`<DUT>` 等是需要替换的示意值。配置中的 `{WORKSPACE}`、`{DUT}`、`{OUT}` 是模板变量；`{OUT}` 取所选工作流的输出目录，ToffeeUT 默认使用 `ut_project`。
+> 命令中的 `<workspace>`、`<DUT>` 等是需要替换的示意值。配置中的 `{WORKSPACE}`、`{DUT}`、`{OUT}` 是模板变量；`{OUT}` 取所选工作流的输出目录，默认的单元测试工作流使用 `ut_project`。
 
 ### 功能介绍
 

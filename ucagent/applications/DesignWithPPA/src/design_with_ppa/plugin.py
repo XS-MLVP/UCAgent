@@ -8,10 +8,8 @@ from ucagent import (
     PluginContext,
     PluginWorkflow,
 )
-from unit_test.report_store import TestProtocolRuntimeHook
-from unit_test.test_runner import RunTestCasesManagerTool
-
 from . import __version__
+from .managed_testing import RunDesignTests, toffee_backend
 from .ppa import AnalyzePPA, resolve_ppa_config
 from .consistency import RunDesignConsistency
 from .rtl import build_rtl_template_context
@@ -66,6 +64,9 @@ def create_tools(context: PluginContext) -> list[object]:
         repo_enabled = False
     if repo_enabled is True:
         return [RunRepoValidation(workspace=str(context.workspace), cfg=context.cfg)]
+    toffee_backend()
+    from .waveform import InspectDesignWaveform
+
     return [
         AnalyzePPA(
             workspace=str(context.workspace),
@@ -81,6 +82,7 @@ def create_tools(context: PluginContext) -> list[object]:
             un_write_dirs=list(context.un_write_dirs),
             cfg=context.cfg,
         ),
+        InspectDesignWaveform(workspace=str(context.workspace), test_dir=f"{context.output_dir}/tests"),
     ]
 
 
@@ -98,8 +100,7 @@ def get_plugin() -> Plugin:
         ),
         root=root,
         tool_factories=(create_tools,),
-        manager_tools=(RunTestCasesManagerTool,),
-        runtime_hooks=(TestProtocolRuntimeHook,),
+        manager_tools=(RunDesignTests,),
         checkers=(
             RepoModuleChecker,
             RTLSourceEvidenceChecker,
@@ -218,6 +219,7 @@ def get_plugin() -> Plugin:
         ),
         requires_ucagent=">=2.0.0,<3.0.0",
         python_requirements=(
+            "uc-toffee[runner]>=2.4,<3",
             "vcdvcd>=2.3.5,<3.0.0",
             "pylibfst>=0.2.1,<0.3.0",
         ),

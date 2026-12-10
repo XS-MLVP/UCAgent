@@ -24,6 +24,8 @@ def point_selector(key):
 
 def _counts(native, include):
     """Index exact points in the requested range and reject ambiguous counters."""
+    if any(row["build"].get("simulator") == "vcs" for row in native[2].values()):
+        raise RunCoveragePreflight("VCS exports cumulative coverage, not exact hit counters; use a new full run to recheck coverage")
     counts = {}
     for metric, rows in native[0].items():
         for row in rows:

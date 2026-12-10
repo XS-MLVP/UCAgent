@@ -16,11 +16,13 @@ import sys
 import time
 from uuid import uuid4
 
+from ucagent.util.test_tools import ucagent_lib_path
+
 from .build import _input_snapshot, build_dut
 from .build_receipts import package_files, validate_package_receipts
 from .layout import project_layout
 from .paths import cached_digest, local_path, source_identity, write_json
-from .review_intake import load_review
+from .review_intake import load_review, native_binding, native_build_records
 from .runner import _signature, archived_run, run_tests
 from .sources import record_source_documents, source_record_path
 
@@ -138,7 +140,7 @@ def _worker(request, response, stop, parent):
     independent_sources = options.pop('independent_sources')
     if independent_sources:
         record_source_documents(options['workspace'], options['dut'], options['project'], independent_sources)
-    result = run_tests(**options, python_paths=[options['workspace']],
+    result = run_tests(**options, python_paths=[ucagent_lib_path(), options['workspace']],
                        cancelled=lambda: Path(stop).exists() or os.getppid() != parent)
     write_json(response, result)
 
@@ -168,11 +170,12 @@ def _run(work, plan, attempt, expected, timeout, cancelled, progress):
     env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
     env.update(PYTHONNOUSERSITE='1', PYTHONDONTWRITEBYTECODE='1', PYTHONPYCACHEPREFIX=str(attempt / 'pycache'))
     # run_tests normally preserves inherited PYTHONPATH for adopted suites. A
-    # review must instead import copied sources and installed dependencies only.
-    entry = ('import sys; sys.path.insert(0,sys.argv[1]); from toffee_ut.review_execution import _worker; '
-             '_worker(*sys.argv[2:5],int(sys.argv[5]))')
+    # review uses the trusted roots of the running plugin and framework, with
+    # installed dependencies only. This also works from a source checkout.
+    entry = ('import sys; sys.path[:0]=sys.argv[1:3]; from toffee_ut.review_execution import _worker; '
+             '_worker(*sys.argv[3:6],int(sys.argv[6]))')
     command = [sys.executable, '-I', '-B', '-c', entry, str(Path(__file__).resolve().parents[1]),
-               str(request), str(response), str(stop), str(os.getpid())]
+               ucagent_lib_path(), str(request), str(response), str(stop), str(os.getpid())]
     with (attempt / 'runner.log').open('xb') as log, subprocess.Popen(command, cwd=work, env=env, stdout=log,
                                                                     stderr=subprocess.STDOUT) as child:
         last_notice = time.monotonic()
@@ -204,7 +207,8 @@ def _build_evidence(work, plan, closure):
     ref, = evidence['receipts']
     path = _direct(layout['root'], ref['path'])
     receipt = json.loads(path.read_bytes())
-    if ({k: v for k, v in receipt['options'].items() if k != 'export_name'} != plan['recipe']
+    actual_recipe = {k: v for k, v in receipt['options'].items() if k != 'export_name'}
+    if ({'simulator': 'verilator', **actual_recipe} != {'simulator': 'verilator', **plan['recipe']}
             or any(receipt[k] != v for k, v in closure.items()) or cached_digest(path) != ref['sha256']):
         raise ValueError('Rebuilt native package differs from the candidate inputs or original recipe')
     return ref
@@ -227,12 +231,12 @@ def _inspect(root, work, plan, run):
     layout = project_layout(work, plan['dut'], project)
     package = layout['root'] / 'dut' / plan['dut']
     assets = package_files(work, package) if package.is_dir() else {}
-    wrapper = str(package / '__init__.py')
-    identity = {'class': 'DUT' + layout['export_name'], 'source': wrapper}
+    wrapper = str((package / '__init__.py').resolve())
+    expected_class = 'DUT' + layout['export_name']
     native = {str((package / n).resolve()): sha for n, sha in assets.items() if not n.endswith('.xscfg')}
-    bound = (any(n.endswith('.so') for n in native) and any(
-        a['build']['name'] == identity['class'] and a['build']['files'] == native
-        for a in checked['manifest']['artifacts'] if a['kind'] == 'native'))
+    builds = native_build_records(checked['manifest'])
+    bound = any(n.endswith('.so') for n in assets) and any(
+        build.get('name') == expected_class and build.get('files') == native for build in builds)
     statuses, failures, phases, native_bound, native_seeds = {}, {}, {}, {}, {}
     for node, row in cases['cases'].items():
         if row['selftest'] is not plan['nodes'][node]['selftest']:
@@ -241,7 +245,8 @@ def _inspect(root, work, plan, run):
         phases[node] = {p: data['outcome'] for p, data in row['phases'].items()}
         failures[node] = next((row['phases'][p]['failure'] for p in ('setup', 'call', 'teardown')
                                if row['phases'].get(p, {}).get('failure')), '')
-        native_bound[node] = bool(bound and row['native_duts'] == [identity])
+        native_bound[node] = bool(bound and native_binding(
+            row['native_duts'], builds, class_name=expected_class, source=wrapper, assets=assets))
         native_seeds[node] = row.get('declared_native_seed')
     if (all(value in {'FAIL', 'PASS'} for value in statuses.values()) and
             record['returncode'] != int('FAIL' in statuses.values())):

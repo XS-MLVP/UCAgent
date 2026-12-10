@@ -30,12 +30,12 @@ For new verification, use `ucagent toffee-ut`. The table below shows ToffeeUT's 
 | 14 | `refine_test_cases_based_on_functional_points` | Executing |
 | 15 | `static_bug_validation` | Executing |
 | 16 | `generate_random_test_cases` | Executing |
-| 17 | `line_coverage_analysis_and_improvement` | Enabled by default: `runtime_options.ut_line_coverage=true` |
+| 17 | `line_coverage_analysis_and_improvement` | Enabled by default for Verilator and VCS; controlled by `runtime_options.ut_line_coverage` |
 | 18 | `verification_review_and_summary` | Executing |
 | 19 | `record_and_report_bugs` | Executing |
 | 20 | `follow_up_failed_cases` | Runs when `runtime_options.ut_case_followup` is `reproduce` or `fix` |
 
-Human environment-spec review, human environment-implementation review, and Mock stages are controlled by `runtime_options.ut_human_env_spec_review`, `runtime_options.ut_human_env_review`, and `runtime_options.ut_mock_components`; all default to false. Without documents, derived requirements remain inferred/open; a stage's presence or skipped status is not proof of verification. After loading their plugins, select Formal, Vibe, and Increment with `--application formal:formal`, `unittest:vibe`, and `unittest:incremental`. Their acceptance settings differ from the table above.
+Human environment-spec review, human environment-implementation review, and Mock stages are controlled by `runtime_options.ut_human_env_spec_review`, `runtime_options.ut_human_env_review`, and `runtime_options.ut_mock_components`; all default to false. Without documents, derived requirements remain inferred/open; a stage's presence or skipped status is not proof of verification. Independent applications such as Formal use their own stage acceptance rules.
 
 ## 2. Stage Fields
 
@@ -172,7 +172,7 @@ The index is the flattened runtime index; do not continue using old numbers afte
 
 ## 5. Checker Configuration
 
-Checker classes are specified via `clss`. Short names first resolve through the loaded plugins' Checker registry, then fall back to `ucagent.core.checkers`; full paths can point to custom modules. Load the providing plugin before using its short names: UnitTest domain Checkers are not generic core exports:
+Checker classes are specified via `clss`. Short names first resolve through the loaded plugins' Checker registry, then fall back to `ucagent.core.checkers`; full paths can point to custom modules. Load the providing plugin before using its short names:
 
 ```yaml
 checker:
@@ -198,7 +198,7 @@ Stages for feature coverage, test templates, test cases, and line mapping use `B
 - Use `Check` to finish the current batch and expose the next one; in single the Agent calls `Complete`, while multi completes authorized substages and submits for framework finalization, without creating a new Sub for each batch;
 - Failure diagnosis returns only a bounded missing range and the next step; do not dump the entire source or logs into the prompt.
 
-The functional line mapping stage has additional constraints: `file_list` is the authoritative input; do not treat `guide_doc` as a mapping target; every non-empty physical line must have FG/FC/CK or a justified `IGNORE`; an interval can have at most 100 lines. See `guide_doc/dut_line_func_map.md` and `functional_line_mapping_gap_analysis` in the default configuration.
+ToffeeUT checks specification mappings against the registered input documents. See the runtime `guide_doc/ut_contracts.md` for the format.
 
 ## 7. Custom Workflows
 
@@ -214,7 +214,7 @@ When adding a new stage, provide the task, reference document, output, and Check
 
 ## 8. Runtime Snapshot
 
-After configuration parsing, UCAgent writes `.ucagent/runtime_config.json` to the workspace with resolved, non-sensitive fields such as `DUT`, `OUT`, `runtime_options`, and `ucagent_python_path`. Workflows that declare `tools.RunTestCases.test_dir` also publish `test_output_dir` and `current_test_report`, the shared pointer to the latest test report. Skill scripts read resolved settings and import paths from this snapshot. `ucagent_python_path` is the absolute import root containing the running package's `ucagent/__init__.py`.
+After configuration parsing, UCAgent writes `.ucagent/runtime_config.json` to the workspace with resolved, non-sensitive fields such as `DUT`, `OUT`, `runtime_options`, and `ucagent_python_path`. Skill scripts read resolved settings and import paths from this snapshot. `ucagent_python_path` is the absolute import root containing the running package's `ucagent/__init__.py`.
 
 The workspace `.ucagent/` directory and all its contents are read-only to the Agent/LLM. The shared system prompt prohibits creating, editing, deleting, moving, or changing permissions on these files through file tools, backend-native tools, shell commands, or scripts. Custom system prompts retain this rule. Built-in file tools reject writes, and the generated opencode configuration also denies native edits to this directory; reads remain available. UCAgent and public workflow tools can still maintain snapshots, progress, and evidence. When the runtime environment blocks work, the model should report the diagnostic and required operator action. The operator repairs configuration or the environment and restarts UCAgent; the model must not edit runtime state or framework/plugin source to repair the environment. Running processes do not automatically reload configuration, system prompts, or backend permissions.
 

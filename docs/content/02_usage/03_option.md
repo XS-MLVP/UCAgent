@@ -15,7 +15,7 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 
 ## 输入与输出
 
-- workspace：工作流使用的目录。以 ToffeeUT 为例，输入可放在 `workspace/Adder/`。
+- workspace：工作流使用的目录。例如，Adder 的单元测试输入可放在 `workspace/Adder/`。
   - `workspace/<DUT_DIR>/README.md`：DUT 验证需求与目标
   - `workspace/<DUT_DIR>/*.md`：其他参考文件
   - `workspace/<DUT_DIR>/*.{v,sv}`：RTL 源文件，连同所需的 include 和其他依赖
@@ -24,7 +24,7 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 
 ### 输出
 
-- 工作流在工作区准备 `guide_doc/`，并按阶段生成文档、用例与运行结果。`--output` 可覆盖工作流声明的输出目录；ToffeeUT 默认使用 `ut_project`，实际运行证据写入 `ut_project/results/`。
+- 工作流在工作区准备 `guide_doc/`，并按阶段生成文档、用例与运行结果。`--output` 可覆盖工作流声明的输出目录；默认单元测试工作流使用 `ut_project`，运行证据写入 `ut_project/results/`。
 
 > 对输出的详细解释可以参考[结果分析与流程总结](../01_start/06_summary.md#工作区结构)
 
@@ -188,9 +188,7 @@ ucagent toffee-ut output/toffee_Adder Adder --config config.yaml \
 
 `--override` 在 YAML 加载后处理，取值可使用 Python 字面量（如 `True` 或 `['toffee-ut:ut']`）。在 shell 中为整个 `键=值` 参数加引号；多个覆盖项可分别传入。YAML 布尔值写作 `true/false`。配置优先级和列表替换规则见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)。
 
-??? note "兼容已有 UnitTest 工程"
-
-    UCAgent 2.0.0 的裸命令默认选择 `unittest:unittest`。继续旧工程时，使用 `ucagent unittest <workspace> <dut>` 并沿用原配置和输出目录（通常为 `unit_test/`，报告另在 `uc_test_report/`）。旧阶段进度不会交给别的工作流续跑。源码仓库显式选择 UnitTest 的配方（如 `make test_Adder APPLICATION=unittest:unittest`）见 [UnitTest 使用说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)。
+旧工程迁移见 [UnitTest 迁移说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)。
 
 ## 环境变量说明
 

@@ -70,7 +70,7 @@ env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出
 
 ## 可配置的原生覆盖阈值
 
-`runtime_options.ut_native_coverage_thresholds` 默认使用 `default`：行覆盖 90%、分支覆盖 90%、
+`runtime_options.ut_native_coverage_thresholds` 默认使用 `default`：行覆盖 99%、分支覆盖 99%、
 翻转覆盖 90%。行覆盖仍要求采集；默认分支和翻转目标只用于本轮采集到的指标。操作者可用映射替换
 默认目标，例如 `{line: 95, branch: 90}`（数值范围 0 到 100）；显式设置的指标缺计数时阻止验收，
 映射中未列的指标继续逐项处置缺口。设为 `null` 可取消所有比例目标，沿用逐项验收。
@@ -95,6 +95,9 @@ env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出
 零点、应保持的旧命中及有依据需另行处理的项。补用例和试激励时，优先用
 `RunToffee(targets=["项目相对路径::实际节点"])` 定向执行受影响的节点；需要当前完整证据时调用
 `RunToffee()`。随机和原生覆盖改动可合批，合批不限制取得中间全量证据。
+
+使用 VCS 时，`CoverageInfo` 的原生报告是累计统计。定向复验用例行为后，用 `RunToffee()`
+取得新全量，再对照报告审阅可定位的缺口。以下精确点差分和 `coverage_batch` 只适用于 Verilator。
 
 用 `CoverageInfo(view="delta", run="results/<定向-run>", metric="line", source="rtl/queue.sv", line=42, end_line=49)`
 核对这段 RTL 的基线零点和定向计数；对该范围已采集的 `branch`、`toggle` 分别查询。

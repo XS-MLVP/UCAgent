@@ -66,7 +66,7 @@ IncrementalContextInventory(
 ```
 
 `run_dir` 必须从 `tmp/inc_runs/current.json` 读取并替换成真实路径。`action=initialize` 只枚举核心文件、计算 SHA256 并写入本轮目录。它不会分析文件内容，
-也不会修改 `workflow/`、`eval/` 或 `res/`。禁止用 `RunTestCases` 执行临时哈希脚本。
+也不会修改 `workflow/`、`eval/` 或 `res/`。
 
 读取结束后必须用 `action=update` 提交四项总览和 `file_updates`。每条 file update 包含
 初始化清单中已有的 path，以及 purpose、contract、synchronizes_with。工具拒绝未知

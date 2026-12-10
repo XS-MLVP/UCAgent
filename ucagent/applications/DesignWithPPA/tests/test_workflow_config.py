@@ -731,7 +731,7 @@ def test_workflow_uses_ordered_tdd_substages_without_exposing_builder() -> None:
         rtl_regression_task
     )
     assert "不要把测试期望改成 RTL 的错误输出" in rtl_regression_task
-    assert "RunTestCases 只验证 Python" in rtl_regression_task
+    assert "RunDesignTests 只验证 Python" in rtl_regression_task
     assert rtl_stages["rtl_shared_regression"]["skill_list"] == [
         "ext/design-with-ppa/rtl-tdd-backend"
     ]
@@ -849,7 +849,7 @@ def test_workflow_keeps_ppa_tool_available_and_requires_selected_language_only()
         for stage in workflow["stage"][0]["stage"]
         if stage["name"] == "design_spec_line_mapping"
     )
-    assert "guide_doc/dut_line_func_map.md" in line_map_stage["reference_files"]
+    assert "guide_doc/design_spec_line_map.md" in line_map_stage["reference_files"]
     assert "单行也写成 `10-10`" in "\n".join(line_map_stage["task"])
     python_stage_by_name = {
         stage["name"]: stage for stage in workflow["stage"][1]["stage"]
@@ -1190,7 +1190,7 @@ def test_workflow_routes_python_execution_without_exposing_process_details() -> 
     ]
     combined = "\n".join(path.read_text(encoding="utf-8") for path in runtime_files)
 
-    assert "RunTestCases" in combined
+    assert "RunDesignTests" in combined
     assert "target 相对 `{OUT}/tests`" in combined
     assert "`python -c`" in combined
     assert "不得直接 import" in combined

@@ -65,8 +65,7 @@ def test_file_mutations_cannot_change_runtime_state(tmp_path, tool_class, argume
 def test_runtime_files_remain_readable_and_framework_writable(tmp_path):
     """Agent read access remains available while trusted snapshot writes still work."""
     cfg = Config({
-        "runtime_options": {"need_ref_model": False, "mock_components_enabled": False},
-        "tools": {"RunTestCases": {"test_dir": "output/tests"}},
+        "runtime_options": {"ut_reference_model": False, "ut_mock_components": False},
     })
     cfg._temp_cfg = {"DUT": "Demo", "OUT": "output"}
     save_runtime_config(str(tmp_path), cfg)
@@ -78,7 +77,7 @@ def test_runtime_files_remain_readable_and_framework_writable(tmp_path):
     })
     assert "read-only" in result
     assert snapshot.read_bytes() == original
-    assert "need_ref_model" in ReadTextFile(str(tmp_path)).invoke({
+    assert "ut_reference_model" in ReadTextFile(str(tmp_path)).invoke({
         "path": ".ucagent/runtime_config.json",
     })
     CopyFile(str(tmp_path)).invoke({

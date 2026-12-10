@@ -49,26 +49,24 @@ For concurrent edit protection, request the current SHA-256 with `ReadTextFile(i
 
 | Tool | Purpose |
 | --- | --- |
-| `RunPyTest` | Run Python tests, providing pytest parameters and timeout, and select stdout/stderr return |
-| `RunTestCases` | Run a set of test cases supported by the phase |
+| `UTProject` / `BuildToffeeDUT` | Inspect or initialize a unit testing project and build the native DUT with Picker |
+| `RunToffee` | Run all or selected tests through Toffee's managed pytest; return case outcomes and report paths |
+| `CoverageInfo` | Inspect coverage and missed points from validated results |
 | `RunBashCommand` | Execute Bash commands in the workspace; ignored by default in tool filter configuration |
 | `WorkDiff` / `WorkCommit` | View Git workspace differences or commit allowed files; ignored by default |
 
 Do not register test infrastructure errors as DUT bugs. Failed test cases that truly expose DUT defects should retain assertions and record evidence according to the current workflow.
 
-The `timeout` input for `RunPyTest` defaults to 15 seconds; UCAgent also sets the tool-level `call_time_out`, defaulting to 300 seconds. Long tasks must consider both tool and client timeouts; specific behavior follows actual call configuration.
+For supported simulators and result artifacts, see [Unit Testing: Simulators and Run Results](../02_usage/15_simulators.md).
 
 ## Waveform Evidence
 
 | Tool | Purpose |
 | --- | --- |
-| `WaveInfo` | Find test waveforms, analyze signals and clock alignment, and generate verifiable evidence receipts |
-| `ApplyWaveInfoEvidence` | Update central waveform records in bug documents using verified receipts |
-| `ReviewWaveInfoEvidenceBatch` | Prepare a batch of waveform contexts for review and atomically apply results after full audit |
+| `WaveInfo` | Inspect the signal catalog and bounded time windows for an exact pytest node ID |
+| `ReviewUTCase` | Inspect a registered CASE and its validation history from the review or fix workflow |
 
-Waveform tools require a reader backend for the selected format and real test data, rather than one universal library. Exploratory queries cannot replace complete evidence; parameters, TC nodes, and bug document formats follow the current tool schema and runtime `guide_doc/dut_bug_analysis.md`.
-
-By default, analysis files are selected in FST, VCD, FSDB, USDB order; `runtime_options.waveform_analysis_format_priority` can be configured. FSDB runtime dependencies, browser limitations, and readers for other formats are documented in [Waveform Analysis Formats and Extensions](10_waveform_analysis.md).
+See [Waveform Inspection and Viewers](10_waveform_analysis.md) for formats, query parameters, and browser viewing.
 
 ## Skills, Planning, and Retrieval
 

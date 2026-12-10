@@ -11,11 +11,27 @@ from .paths import digest, local_path, write_json
 
 
 def toffee_project_api():
-    """Require the public project interface instead of substituting a private scaffold or check."""
+    """Require a consistent public project interface and its checker dependencies."""
     try:
+        import toffee
         from toffee.project import check_project, init_project
     except ImportError as error:
-        raise ValueError("Project setup needs toffee.project. Ask the operator to repair the ToffeeUT environment.") from error
+        raise ValueError(
+            "Project setup requires a consistent uc-toffee>=2.4,<3 installation; "
+            f"the toffee.project import failed: {error}. Remove legacy/conflicting "
+            "pytoffee or toffee-test distributions if installed, then reinstall with "
+            "`python -m pip install --force-reinstall --no-cache-dir 'uc-toffee[runner]>=2.4,<3'`."
+        ) from error
+    required = ("Agent", "Bundle", "Driver", "Monitor", "Scoreboard")
+    missing = [name for name in required if not hasattr(toffee, name)]
+    if missing:
+        raise ValueError(
+            "Toffee's project checker requires public exports "
+            f"{', '.join(missing)}; loaded toffee from {toffee.__file__}. "
+            "Remove legacy/conflicting pytoffee or toffee-test distributions if installed, "
+            "then reinstall with `python -m pip install --force-reinstall --no-cache-dir "
+            "'uc-toffee[runner]>=2.4,<3'`."
+        )
     return check_project, init_project
 
 
@@ -70,7 +86,7 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
     else:
         candidates = documents
     # Existing flat DUT workspaces remain usable without relocating their inputs.
-    flat_rtl = any((root / f"{dut}{suffix}").is_file() for suffix in (".v", ".sv"))
+    flat_rtl = any((root / f"{dut}{suffix}").is_file() for suffix in (".v", ".sv", ".fir"))
     if documents is None and flat_rtl:
         candidates.extend(["README.md", "Doc"])
     files = {}
@@ -93,13 +109,13 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
     selectors = rtl_dirs if rtl_dirs is not None else [f"{dut}_RTL", dut, f"{project}/rtl"]
     if rtl_dirs is None and flat_rtl:
         selectors = [*selectors, *(path.name for path in sorted(root.iterdir())
-                     if path.is_file() and path.suffix in {".v", ".sv", ".vh", ".svh", ".scala"})]
+                     if path.is_file() and path.suffix in {".v", ".sv", ".vh", ".svh", ".scala", ".fir"})]
     for value in selectors:
         path = local_path(root, value, allow_root=True)
         for item in path.rglob("*") if path.is_dir() else [path]:
             if not item.resolve().is_relative_to(root):
                 raise ValueError(f"RTL symlink escapes workspace: {item}")
-            if item.is_file() and item.suffix in {".v", ".sv", ".vh", ".svh", ".scala"}:
+            if item.is_file() and item.suffix in {".v", ".sv", ".vh", ".svh", ".scala", ".fir"}:
                 sources[item.relative_to(root).as_posix()] = digest(item)
         if rtl_dirs is not None and not path.exists():
             raise FileNotFoundError(f"Explicit RTL input not found: {value}")

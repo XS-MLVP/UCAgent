@@ -27,7 +27,7 @@
 11. 为每个待写入的 reference 建立来源表，至少记录“配置与阶段、原始路径、来源类别、声明位置或生产阶段、是否严格前序、结论”。固定交付类必须能在 manifest 的 required_guidedocs、required_user_docs、required_templates、required_configs 或 required_deliverables 中找到精确文件路径；用户输入类必须与 runtime_contract.required_input 中 type=file 的路径精确对应，type=directory 只证明目录存在，不能证明目录内某个文件存在；派生类必须与 `.workflow/workflow_spec.yaml` 中严格前序阶段的某个 output_files 完全一致。
 12. 完成来源表后按 main、inc、可选 eval 的顺序分批用 `ReadTextFile` 读取当前 spec 和 workflow_spec 中关联阶段交叉审查；每批结束立即记录来源结论，后续批次只读取此前摘要，不得重新全文读取已完成 spec。当前阶段或后续阶段才生成的文件属于前向引用；拼写相近、扩展名不同、只有 task 提到、只在示例中出现或“预计工具会创建”的文件均不构成存在性证据。无法证明的 reference 必须删除，或先把真实证据文件规划为前序 output。
 13. reference_files 只能列出可由 ReadTextFile 读取的文本、YAML、JSON 或源码文件；禁止放目录、图片、PPTX、PDF 等二进制路径。目录必须在 task 中使用 PathList，二进制产物必须用业务工具或 checker 验证。
-14. 业务阶段必须直接调用已注册工具完成产物和审查。禁止创建 output/*.py 或其他临时脚本绕过业务工具，禁止用 RunTestCases 代替业务阶段执行；需要复合审查时应扩展正式 inspector/checker 工具接口。
+14. 业务阶段必须直接调用已注册工具完成产物和审查。禁止创建 output/*.py 或其他临时脚本绕过业务工具；需要复合审查时应扩展正式 inspector/checker 工具接口。
 15. 记录主配置、增量配置和存在时的 eval 配置的阶段数量、差异和逐项引用来源审查结论，然后 Complete。
 
 ## 关键文件的最小可通过版本

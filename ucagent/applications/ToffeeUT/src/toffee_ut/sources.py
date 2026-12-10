@@ -20,7 +20,7 @@ def capture_source_documents(workspace, dut, project, documents=None):
     sources = {}
     for relative in inventory["documents"]:
         source = local_path(workspace, relative).resolve()
-        if source in maintained or source.suffix.lower() in {".v", ".sv", ".vh", ".svh", ".scala"}:
+        if source in maintained or source.suffix.lower() in {".v", ".sv", ".vh", ".svh", ".scala", ".fir"}:
             continue
         sources[source.relative_to(Path(workspace).resolve()).as_posix()] = cached_digest(source)
     return sources

@@ -1,5 +1,4 @@
 import ast
-import json
 from pathlib import Path
 import sys
 
@@ -9,23 +8,7 @@ sys.path.insert(0, str(REPOSITORY_ROOT))
 sys.path.insert(
     0, str(REPOSITORY_ROOT / "ucagent" / "applications" / "Formal" / "src")
 )
-sys.path.insert(
-    0, str(REPOSITORY_ROOT / "ucagent" / "applications" / "UnitTest" / "src")
-)
-sys.path.insert(
-    0, str(REPOSITORY_ROOT / "ucagent" / "applications" / "common" / "src")
-)
 
-from unit_test.bug_analysis_contract import (
-    BUG_ANALYSIS_SECTION_TITLES,
-    BUG_HEADING_COMPANIONS,
-    DYNAMIC_BUG_DOCUMENT_PATH,
-    NO_BUG_DOCUMENT_SECTIONS,
-    NO_BUG_DOCUMENT_TITLE,
-    STATIC_BUG_DOCUMENT_PATH,
-    TEST_CASE_SERIALIZATION,
-    TEST_CASE_IDENTITY,
-)
 from ucagent.util.markdown import (
     ensure_markdown_file_heading_spacing,
     ensure_markdown_heading_spacing,
@@ -37,27 +20,12 @@ from formal.skills.lib import formal_tools
 IMPLEMENTATION_ROOT = REPOSITORY_ROOT / "ucagent"
 LANGUAGE_ROOT = IMPLEMENTATION_ROOT / "core/locales"
 CHINESE_LANGUAGE_ROOT = LANGUAGE_ROOT
-UNITTEST_PLUGIN_ROOT = REPOSITORY_ROOT / "ucagent" / "applications" / "UnitTest"
-UNITTEST_PLUGIN_ASSETS = UNITTEST_PLUGIN_ROOT / "src" / "unit_test"
-FORMAL_PLUGIN_ASSETS = (
-    REPOSITORY_ROOT / "ucagent" / "applications" / "Formal" / "src" / "formal"
-)
-LOCALE_CONTRACT = (
-    REPOSITORY_ROOT
-    / "ucagent"
-    / "applications"
-    / "UnitTest"
-    / "src"
-    / "unit_test"
-    / "lang"
-    / "zh"
-    / "config"
-    / "bug_analysis_contract.json"
-)
+TOFFEE_PLUGIN_ASSETS = IMPLEMENTATION_ROOT / "applications/ToffeeUT/src/toffee_ut"
+FORMAL_PLUGIN_ASSETS = IMPLEMENTATION_ROOT / "applications/Formal/src/formal"
 
 
 def _markdown_heading_spacing_errors(text: str):
-    return markdown_heading_spacing_errors(text, BUG_HEADING_COMPANIONS)
+    return markdown_heading_spacing_errors(text)
 
 
 def _contains_han(value: str) -> bool:
@@ -82,12 +50,11 @@ def test_generic_implementation_python_has_no_chinese_literals():
     # The bundled workflow trees under ucagent/applications/ are plugin code with
     # their own locale rules (plus unrendered {{DUT}} templates); this guard
     # covers the framework implementation only.
-    bundled_workflows = IMPLEMENTATION_ROOT / "applications"
-    for path in sorted(IMPLEMENTATION_ROOT.rglob("*.py")):
-        if path.is_relative_to(CHINESE_LANGUAGE_ROOT):
-            continue
-        if path.is_relative_to(bundled_workflows):
-            continue
+    paths = sorted(path for root in IMPLEMENTATION_ROOT.iterdir()
+                   if root.name not in {"applications", "plugins"}
+                   for path in (root.rglob("*.py") if root.is_dir() else (root,))
+                   if path.suffix == ".py" and not path.is_relative_to(CHINESE_LANGUAGE_ROOT))
+    for path in paths:
         source = path.read_text(encoding="utf-8")
         for line_number, line in enumerate(source.splitlines(), start=1):
             if _contains_han(line):
@@ -102,69 +69,6 @@ def test_generic_implementation_python_has_no_chinese_literals():
     assert not failures, "Chinese literals found in framework Python: " + ", ".join(
         sorted(set(failures))
     )
-
-
-def test_bug_analysis_titles_come_from_zh_locale_contract():
-    payload = json.loads(LOCALE_CONTRACT.read_text(encoding="utf-8"))
-
-    assert dict(BUG_ANALYSIS_SECTION_TITLES) == payload["analysis_section_titles"]
-
-    asset = (
-        UNITTEST_PLUGIN_ASSETS
-        / "skills"
-        / "dynamic-bug-recording"
-        / "assets"
-        / "dynamic_bug_entry.md"
-    ).read_text(encoding="utf-8")
-    guide = (
-        UNITTEST_PLUGIN_ASSETS / "guide_doc" / "dut_bug_analysis.md"
-    ).read_text(encoding="utf-8")
-    for title in payload["analysis_section_titles"].values():
-        assert asset.count(title) == 1
-        assert title in guide
-
-
-def test_bug_analysis_paths_tc_forms_and_no_bug_shape_come_from_locale_contract():
-    payload = json.loads(LOCALE_CONTRACT.read_text(encoding="utf-8"))
-
-    assert DYNAMIC_BUG_DOCUMENT_PATH == "{OUT}/{DUT}_bug_analysis.md"
-    assert STATIC_BUG_DOCUMENT_PATH == "{OUT}/{DUT}_static_bug_analysis.md"
-    assert payload["document_paths"] == {
-        "dynamic": DYNAMIC_BUG_DOCUMENT_PATH,
-        "static": STATIC_BUG_DOCUMENT_PATH,
-    }
-    assert TEST_CASE_SERIALIZATION == {
-        "markdown_tag": "- {visible_title} <TC-{exact_report_node_id}>",
-        "tool_or_yaml": "TC-{exact_report_node_id}",
-        "waveinfo": "{exact_report_node_id}",
-    }
-    assert payload["test_case_serialization"] == TEST_CASE_SERIALIZATION
-    assert payload["test_case_identity"] == TEST_CASE_IDENTITY
-    assert TEST_CASE_IDENTITY["different_paths_are_equivalent"] is False
-    assert TEST_CASE_IDENTITY["different_classes_are_equivalent"] is False
-    assert TEST_CASE_IDENTITY["different_functions_are_equivalent"] is False
-    assert NO_BUG_DOCUMENT_TITLE == "# {DUT} 动态 Bug 分析"
-    assert list(NO_BUG_DOCUMENT_SECTIONS) == payload["no_bug_document"]["sections"]
-    assert payload["no_bug_document"]["container_body_must_be_empty"] is True
-
-    expected_markers = [
-        ("<DYNAMIC-BUGS>", "</DYNAMIC-BUGS>"),
-        ("<ROOT-CAUSES>", "</ROOT-CAUSES>"),
-        ("<WAVEFORM-EVIDENCE>", "</WAVEFORM-EVIDENCE>"),
-    ]
-    for root, relative_path in (
-        (
-            UNITTEST_PLUGIN_ASSETS,
-            "templates/unit_test/{{DUT}}_bug_analysis.md",
-        ),
-        (
-            UNITTEST_PLUGIN_ASSETS,
-            "skills/dynamic-bug-recording/assets/bug_analysis_document.md",
-        ),
-    ):
-        document = (root / relative_path).read_text(encoding="utf-8")
-        for start_marker, end_marker in expected_markers:
-            assert f"{start_marker}\n{end_marker}" in document
 
 
 def test_markdown_heading_spacing_scan_ignores_non_markdown_fences():
@@ -264,7 +168,7 @@ def test_markdown_file_formatter_preserves_canonical_field_companions():
     sample = "# Bug\n###### Overview\n<BUG-OVERVIEW>\ncontent\n"
 
     formatted = ensure_markdown_file_heading_spacing(
-        "bug.md", sample, BUG_HEADING_COMPANIONS
+        "bug.md", sample, ("<BUG-OVERVIEW>",)
     )
     # Without declared companions the formatter is domain-neutral: a machine
     # marker is treated like any other nonblank line.
@@ -293,9 +197,9 @@ def test_runtime_markdown_headings_are_surrounded_by_blank_lines():
         CHINESE_LANGUAGE_ROOT / "doc",
         CHINESE_LANGUAGE_ROOT / "template",
         CHINESE_LANGUAGE_ROOT / "skills",
-        UNITTEST_PLUGIN_ASSETS / "guide_doc",
-        UNITTEST_PLUGIN_ASSETS / "templates",
-        UNITTEST_PLUGIN_ASSETS / "skills",
+        TOFFEE_PLUGIN_ASSETS / "guide_doc",
+        TOFFEE_PLUGIN_ASSETS / "templates",
+        TOFFEE_PLUGIN_ASSETS / "skills",
         FORMAL_PLUGIN_ASSETS / "guide_doc",
         FORMAL_PLUGIN_ASSETS / "templates",
         FORMAL_PLUGIN_ASSETS / "skills",
@@ -311,20 +215,7 @@ def test_runtime_markdown_headings_are_surrounded_by_blank_lines():
     failures = []
     for path in sorted(paths):
         text = path.read_text(encoding="utf-8")
-        companions = (
-            BUG_HEADING_COMPANIONS
-            if (
-                path == UNITTEST_PLUGIN_ASSETS / "guide_doc" / "dut_bug_analysis.md"
-                or path.is_relative_to(
-                    UNITTEST_PLUGIN_ASSETS
-                    / "skills"
-                    / "dynamic-bug-recording"
-                    / "assets"
-                )
-            )
-            else ()
-        )
-        for line_number, side in markdown_heading_spacing_errors(text, companions):
+        for line_number, side in markdown_heading_spacing_errors(text):
             failures.append(
                 f"{path.relative_to(REPOSITORY_ROOT)}:{line_number} missing blank line {side} heading"
             )

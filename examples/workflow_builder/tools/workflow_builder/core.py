@@ -910,8 +910,8 @@ def generate_runtime_config(data: dict[str, Any]) -> str:
         tools = {"GeneratedTools": raw_tools}
     else:
         tools = {}
-    tools.setdefault("RunTestCases", {"test_dir": ".workflow/tool_tests/cases"})
     config = {
+        "applications": [],
         "workflow": {
             "name": workflow["name"],
             "version": workflow["version"],
@@ -1179,8 +1179,6 @@ def run(self, **kwargs) -> dict:
 
 ```yaml
 tools:
-  RunTestCases:
-    test_dir: .workflow/tool_tests/cases
   GeneratedTools:
     - name: read_text_file_tool
       spec: .workflow/tool_specs/read_text_file_tool.yaml

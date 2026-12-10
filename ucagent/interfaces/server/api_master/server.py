@@ -1375,6 +1375,9 @@ class MasterApiServer(
                 f"Workspace '{workspace_id}' has no successful compile matching DUT '{_safe_name(effective_dut, 'DUT')}' "
                 f"and module '{selected_module}'. Please compile first."
             )
+        if requested_simulator == "uvs" and req.get("use_zip_workspace", True):
+            raise ValueError("UVS requires its original compile directory. Set launch.default_args.use_zip_workspace: false "
+                             "and launch with the shared workspace at the same absolute path.")
 
         if compile_matches:
             # Keep the package's simulator in both immediate and persisted waiting requests.

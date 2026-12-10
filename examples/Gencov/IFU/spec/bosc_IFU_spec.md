@@ -665,31 +665,31 @@ InstrBoundary模块负责确定每条指令的位置，输入输出信号包括�
 
 负责指令定界，确定每条指令的位置。通过标记指令的开头（instrValid序列）和末尾（instrEndVec序列），支持两路推断再合并拼接的优化策略。
 
-具体请参考文档 `unity_test/bosc_IFU_spec_InstrBoundary.md`
+具体请参考 [InstrBoundary 规格](bosc_IFU_spec_InstrBoundary.md)。
 
 #### PreDecoder组件
 
 负责预译码，生成CFI指令类型、分支信息、jumpOffset等。包含RvcExpander子模块，将C指令转换为I指令。
 
-具体请参考文档 `unity_test/bosc_IFU_spec_PreDecoder.md`
+具体请参考 [PreDecoder 规格](bosc_IFU_spec_PreDecoder.md)。
 
 #### PredChecker组件
 
 负责预译码检查，及时发现并纠正预测错误，包括预测方向检查和目的地址检查。采用两级流水线结构，Stage 1检测remask fault并调整预测块范围，Stage 2准备重定向信息。
 
-具体请参考文档 `unity_test/bosc_IFU_spec_PredChecker.md`
+具体请参考 [PredChecker 规格](bosc_IFU_spec_PredChecker.md)。
 
 #### Uncache组件
 
 负责从uncache总线提取指令，判断并阻止MMIO指令的推测执行，处理跨页情况。采用4状态FSM实现（Idle、WaitLastCommit、SendReq、WaitResp）。
 
-具体请参考文档 `unity_test/bosc_IFU_spec_Uncache.md`
+具体请参考 [Uncache 规格](bosc_IFU_spec_Uncache.md)。
 
 #### Trigger组件
 
 负责调试模式下的触发器设置，配合后端Trigger模块实现断点调试。支持4个tdata寄存器，基于PC匹配，支持timing、chain、action等触发控制。
 
-具体请参考文档 `unity_test/bosc_IFU_spec_Trigger.md`
+具体请参考 [Trigger 规格](bosc_IFU_spec_Trigger.md)。
 
 ### 状态机与时序
 

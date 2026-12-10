@@ -37,7 +37,7 @@ ucagent --as-master-persist --as-master
 
 在 **Launch Settings** 中选择：
 
-- **Config Path**：新单元验证选择 `UT`（`toffee-ut:ut`）。
+- **Config Path**：新建单元测试任务时选择 `UT`（`toffee-ut:ut`）。
 - **Backend**：默认来自 `launch.default_args.backend`，当前为 `opencode`；也可以选择 `langchain`、`codex` 等已配置后端。
 - **Launch Mode**：默认 `process`，也支持 Docker、Docker Swarm 和 Kubernetes（需要相应环境）。
 - **CLI Flags**：按需开启 TUI、流式输出或完成后退出。

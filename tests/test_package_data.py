@@ -31,5 +31,4 @@ def test_package_data_declares_every_runtime_resource_type() -> None:
     assert {path.removeprefix(asset_prefix) for path in included if path.startswith(asset_prefix)} == expected_backend_assets
     assert set(patterns["ucagent.applications"]) == {
         "ToffeeUT/ucagent-plugin.toml", "ToffeeUT/src/**/*",
-        "UnitTest/ucagent-plugin.toml", "UnitTest/src/**/*",
     }

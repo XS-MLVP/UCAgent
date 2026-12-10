@@ -271,16 +271,17 @@ def test_domain_errors_and_execution_failures_are_structured(registry, tmp_path)
 
 
 def test_plugin_command_is_present_only_after_registration(registry, tmp_path):
-    """UnitTest declarations do not expose its command in an unloaded core registry."""
+    """Plugin commands are scoped to the registries that register them."""
+    from test_plugin_commands import example_commands
+
     with pytest.raises(ControlError) as caught:
-        registry.resolve("waveform_replay")
+        registry.resolve("example_check")
     assert caught.value.code == "unknown_command"
-    from unit_test.operations.waveform_replay import waveform_commands
-    registry.register(waveform_commands(registry.controller)[0])
-    assert registry.resolve("waveform_replay").parse("30 --reanalyze --max-rounds 2") == {
-        "argv": ["30", "--reanalyze", "--max-rounds", "2"]}
+    registry.register(example_commands(registry.controller)[0])
+    assert registry.resolve("example_check").parse('30 --label "a b"') == {
+        "argv": ["30", "--label", "a b"]}
     with pytest.raises(ControlError) as missing:
-        registry.execute("waveform_replay", CommandSession(tmp_path))
+        registry.execute("example_check", CommandSession(tmp_path))
     assert missing.value.code == "unavailable"
 
 

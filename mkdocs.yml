@@ -80,6 +80,7 @@ nav:
       - Docker Swarm 部署: content/02_usage/11_docker_swarm.md
       - 技能 SKILL: content/02_usage/08_skill.md
       - Xpra 图形应用: content/02_usage/09_web_xpra.md
+      - 单元测试：仿真器与运行结果: content/02_usage/15_simulators.md
       - 使用 VCS 验证与查看结果: content/02_usage/10_vcs.md
   - 定制开发:
       - 概览: content/03_develop/00_index.md
@@ -90,7 +91,7 @@ nav:
       - 模板文件: content/03_develop/04_template.md
       - 定制工具: content/03_develop/05_customize.md
       - 工具列表: content/03_develop/06_tool_list.md
-      - 波形分析格式与扩展: content/03_develop/10_waveform_analysis.md
+      - 波形分析与查看器: content/03_develop/10_waveform_analysis.md
       - 检查器: content/03_develop/07_checkers.md
       - Mini 示例: content/03_develop/08_mini_example.md
       - 应用与插件开发: content/03_develop/09_plugins.md
@@ -183,6 +184,7 @@ plugins:
             Docker Swarm 部署: Docker Swarm Deployment
             技能 SKILL: Skills
             Xpra 图形应用: Graphical Applications with Xpra
+            单元测试：仿真器与运行结果: "Unit Testing: Simulators and Run Results"
             使用 VCS 验证与查看结果: Verify with VCS and Inspect Results
             定制开发: Development
             概览: Overview
@@ -193,7 +195,7 @@ plugins:
             模板文件: Templates
             定制工具: Custom Tools
             工具列表: Tool Reference
-            波形分析格式与扩展: Waveform Formats and Extensions
+            波形分析与查看器: Waveform Inspection and Viewers
             检查器: Checkers
             Mini 示例: Mini Example
             应用与插件开发: Application and Plugin Development

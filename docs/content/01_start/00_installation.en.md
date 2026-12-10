@@ -24,9 +24,9 @@ python -m pip install --upgrade pip
 python -m pip install UCAgent
 ```
 
-The package bundles [ToffeeUT](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/README.md) and installs `uc-toffee[runner]>=2.4,<3` with its `uc-xcomm` and pytest runtime dependencies.
+The package includes unit testing and installs `uc-toffee[runner]>=2.4,<3` with its `uc-xcomm` and pytest runtime dependencies.
 
-Use `python -m pip install --upgrade UCAgent` to upgrade, or `python -m pip install "UCAgent==2.0.0"` to pin a version. On `2.0.0`, use `ucagent toffee-ut <workspace> <DUT>` for a direct launch, or name ToffeeUT in your Global request as shown in the quickstart.
+Use `python -m pip install --upgrade UCAgent` to upgrade, or `python -m pip install "UCAgent==2.0.0"` to pin a version. On `2.0.0`, use `ucagent toffee-ut <workspace> <DUT>` for a direct launch, or specify the `toffee-ut:ut` workflow in Global.
 
 ### Install from source
 

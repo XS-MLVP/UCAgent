@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import importlib
 import json
+import subprocess
 import sys
 from dataclasses import replace
 from unittest import mock
@@ -14,11 +15,8 @@ import pytest
 from ucagent import PluginLaunchHooks
 from ucagent.runtime.host import RuntimeHost
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ucagent/applications/UnitTest/src"))
-
-from unit_test.report_store import TestProtocolRuntimeHook
-from unit_test.test_runner import RunTestCasesManagerTool
-from unit_test.checkers import UnityChipCheckerTestMustPass
+from toffee_ut.process import pytest_environment
+from ucagent import ManagerTool
 from ucagent.core.plugins import (
     CommandRequirement,
     GuideDocCopyPolicy,
@@ -215,22 +213,39 @@ def test_local_project_and_collection_search_load_the_same_plugin(tmp_path: Path
     assert "sample-plugin" in available_plugin_names([tmp_path])
 
 
+class _ImportProbe(ManagerTool):
+    """Use registered import roots to load a plugin in a child process."""
+
+    name: str = "ImportProbe"
+    description: str = "Check a selected plugin's import root."
+    paths: list[str] = []
+
+    def bind(self, manager):
+        """Receive the roots for the selected plugin from StageManager."""
+        self.paths = list(manager.test_python_import_roots)
+        return self
+
+    def _run(self):
+        """Print the exact path the child resolved."""
+        return subprocess.check_output([sys.executable, "-P", "-c",
+            "import sample_plugin; print(sample_plugin.__file__)"],
+            env=pytest_environment(self.paths), text=True).strip()
+
+
 def test_local_plugin_import_root_is_available_to_test_subprocesses(
     tmp_path: Path,
 ) -> None:
-    """RunTestCases must import public helpers from an activated source plugin."""
+    """A managed tool can import public helpers from an activated source plugin."""
 
     project = tmp_path / "DesignPlugin"
     _write_local_plugin(project)
     loaded = load_plugin(str(project), check_dependencies=False)
-    # Contribute the shared manager tool + snapshot hook the way a real
-    # workflow plugin's provider does; the workflow layer then opts in.
+    # The workflow layer opts in to this provider's manager tool.
     loaded = replace(
         loaded,
         plugin=replace(
             loaded.plugin,
-            manager_tools=(RunTestCasesManagerTool,),
-            runtime_hooks=(TestProtocolRuntimeHook,),
+            manager_tools=(_ImportProbe,),
         ),
     )
     workspace = tmp_path / "workspace"
@@ -238,28 +253,13 @@ def test_local_plugin_import_root_is_available_to_test_subprocesses(
     agent = VerifyAgent(
         workspace=str(workspace),
         dut_name="empty",
-        output="unit_test",
+        output="output",
         config_file="master.yaml",
         cfg_override=[
             {"common.agent.backend.key_name": "blank"},
             {"guide_doc.enable": False},
             {"common.agent.langfuse.enable": False},
-            # master.yaml disables the default task workflow; declare the
-            # manager tool and its free runner explicitly (dotted path
-            # resolves without a registry, like DesignWithPPA workflows do).
-            # A nested dict override is required: dotted override keys are
-            # fail-fast on missing intermediate sections.
-            {"manager_tools": ["RunTestCases"]},
-            {
-                "tools": {
-                    "RunTestCases": {
-                        "test_dir": "{OUT}/tests",
-                        "free_runner_clss": (
-                            "unit_test.checkers.UnityChipCheckerTestFree"
-                        ),
-                    }
-                }
-            },
+            {"manager_tools": ["ImportProbe"]},
         ],
         no_embed_tools=True,
         no_history=True,
@@ -267,10 +267,8 @@ def test_local_plugin_import_root_is_available_to_test_subprocesses(
     )
     try:
         [tool] = agent.stage_manager.plugin_manager_tools
-        assert isinstance(tool, RunTestCasesManagerTool)
-        assert tool.free_pytest_run.run_test.extra_python_paths == [
-            str((project / "src").resolve())
-        ]
+        assert isinstance(tool, _ImportProbe)
+        assert Path(tool._run()) == project / "src/sample_plugin/__init__.py"
     finally:
         _close_agent(agent)
 
@@ -279,6 +277,23 @@ def test_plugin_import_root_is_available_to_stage_checker_pytest(
     tmp_path: Path,
 ) -> None:
     """Checker-managed pytest must receive the same trusted plugin import root."""
+
+    class ImportPathChecker(Checker):
+        """Model a checker's runner with a private import root."""
+
+        def __init__(self, *, cfg):
+            """Expose the optional runner path contract to the stage."""
+            super().__init__()
+            self.run_test = SimpleNamespace(extra_python_paths=[])
+            self.run_test.set_extra_python_paths = self.set_paths
+
+        def set_paths(self, paths):
+            """Record the stage's combined path list."""
+            self.run_test.extra_python_paths = paths
+
+        def do_check(self, **kwargs):
+            """The test only observes runner configuration."""
+            return True, ""
 
     cfg = Config(
         {
@@ -292,12 +307,7 @@ def test_plugin_import_root_is_available_to_stage_checker_pytest(
                     "checker": [
                         {
                             "name": "tests",
-                            "clss": "UnityChipCheckerTestMustPass",
-                            "args": {
-                                "target_file": "output/tests/test_*.py",
-                                "test_dir": "output/tests",
-                                "test_prefix": "test_",
-                            },
+                            "clss": "ImportPathChecker",
                         }
                     ],
                 }
@@ -310,7 +320,7 @@ def test_plugin_import_root_is_available_to_stage_checker_pytest(
         cfg.stage,
         str(tmp_path),
         None,
-        checker_registry={"UnityChipCheckerTestMustPass": UnityChipCheckerTestMustPass},
+        checker_registry={"ImportPathChecker": ImportPathChecker},
     )[0]
     private_root = str(tmp_path / "private-python-dut")
     plugin_root = str(tmp_path / "plugin" / "src")
@@ -2293,7 +2303,7 @@ def test_design_with_ppa_local_plugin_creates_mcp_compatible_tool(tmp_path: Path
 
     assert loaded.plugin.name == "design-with-ppa"
     assert plugin_summary(loaded)["tool_factories"] == 1
-    assert [tool.name for tool in tools] == ["AnalyzePPA", "RunDesignConsistency"]
+    assert [tool.name for tool in tools] == ["AnalyzePPA", "RunDesignConsistency", "InspectDesignWaveform"]
     assert tools[0].analysis_identity()["pdk"]["files"]["liberty"][0]["path"] == (
         "bundled:asap7sc7p5t_28_RVT_TT_nldm_merged.lib"
     )
@@ -2305,3 +2315,4 @@ def test_design_with_ppa_local_plugin_creates_mcp_compatible_tool(tmp_path: Path
     consistency_parameters = to_mcp_tool(tools[1]).parameters
     assert consistency_parameters["properties"]["test_dir"]["default"] == "{OUT}/tests"
     assert consistency_parameters["properties"]["test_glob"]["default"] == "{OUT}/tests/test_{DUT}_*.py"
+    assert to_mcp_tool(tools[2]).parameters["required"] == ["waveform"]

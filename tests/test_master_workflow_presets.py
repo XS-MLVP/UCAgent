@@ -12,8 +12,7 @@ from ucagent.interfaces.server.api_master import MasterApiServer
 from ucagent.util.config import Config, load_yaml_with_env_vars
 
 
-@pytest.mark.parametrize("name,selector", [("UT", "toffee-ut:ut"), ("Formal", "formal:formal"),
-                                          ("Vibe", "unittest:vibe"), ("Increment", "unittest:incremental")])
+@pytest.mark.parametrize("name,selector", [("UT", "toffee-ut:ut"), ("Formal", "formal:formal")])
 def test_web_preset_resolves_to_real_workflow_ref(tmp_path, name, selector, monkeypatch):
     """API defaults survive child argv parsing without inheriting the default workflow."""
     root = Path(__file__).resolve().parents[1]
@@ -46,12 +45,12 @@ def test_launch_rejects_obsolete_workflow_key(tmp_path, field):
     settings = Path(__file__).resolve().parents[1] / "ucagent/setting.yaml"
     server = MasterApiServer(workspace=str(tmp_path), cfg=Config(load_yaml_with_env_vars(str(settings))).freeze())
     with pytest.raises(ValueError, match="applications"):
-        server._normalized_launch_request({field: "unittest:vibe"})
+        server._normalized_launch_request({field: "toffee-ut:adopt"})
 
 
 @pytest.mark.parametrize("applications, expected", [
     (["toffee-ut"], ["toffee-ut:ut"]),
-    (["unittest", "toffee-ut:ut"], ["unittest", "toffee-ut:ut"]),
+    (["formal", "toffee-ut:ut"], ["formal", "toffee-ut:ut"]),
     ([], []),
 ])
 def test_master_normalizes_application_selection(tmp_path, applications, expected):
@@ -62,7 +61,7 @@ def test_master_normalizes_application_selection(tmp_path, applications, expecte
     assert request.get("workflow") == ("toffee-ut:ut" if expected else None)
 
 
-@pytest.mark.parametrize("applications", [["toffee-ut", "unittest"], ["toffee-ut:ut", "unittest:vibe"], ["toffee-ut:"], "toffee-ut", None])
+@pytest.mark.parametrize("applications", [["toffee-ut", "formal"], ["toffee-ut:ut", "formal:formal"], ["toffee-ut:"], "toffee-ut", None])
 def test_master_rejects_ambiguous_or_malformed_selection(tmp_path, applications):
     """Admission cannot postpone malformed application selection to a child process."""
     server = MasterApiServer(workspace=str(tmp_path), cfg=Config({}).freeze())

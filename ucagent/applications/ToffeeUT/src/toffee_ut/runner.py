@@ -17,11 +17,12 @@ from urllib.parse import urlsplit
 
 from packaging.specifiers import SpecifierSet
 
+from .build import LINE_COVERAGE_SIMULATORS, package_simulator
 from .implementation import case_input_changes, collect_test_files
 from .paths import cached_digest, direct_path, file_revision, local_path, source_identity, write_once
 from .layout import project_layout
 from .project import check_layout, package_root
-from .process import execute
+from .process import execute, pytest_command, pytest_environment
 
 
 MAX_RUN_SEED = 2**31 - 1
@@ -146,8 +147,10 @@ def validate_run(workspace, project, record, *, current=True, historical=False):
     if not historical:
         if origin != root:
             raise ValueError(f"Run belongs to another project location: {origin}")
-        for artifact in manifest.get("artifacts", []):
-            for filename, expected in artifact.get("build", {}).get("files", {}).items():
+        builds = [row["build"] for row in manifest.get("artifacts", []) if "build" in row]
+        builds.extend(manifest.get("native_builds", ()))
+        for build in builds:
+            for filename, expected in build.get("files", {}).items():
                 path = Path(filename)
                 if not path.resolve().is_relative_to(Path(workspace).resolve()):
                     raise ValueError(f"Native build input is outside the workspace: {filename}")
@@ -283,7 +286,7 @@ def default_targets(root, layout):
 
 def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="", markers="",
               workers=1, timeout=1200, seed=1, cancelled=lambda: False, progress=lambda message: None,
-              python_paths=(), waveforms=True, line_coverage_required=True, expected_sources=None,
+              python_paths=(), waveforms=True, line_coverage_required=None, expected_sources=None,
               coverage_batch=None, thresholds=None):
     """Execute selected real tests and retain partial logs on cancellation or timeout."""
     root = local_path(workspace, project, allow_root=True)
@@ -293,6 +296,8 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
 
     layout = project_layout(workspace, dut, project)
     check_layout(root)
+    if line_coverage_required is None:
+        line_coverage_required = (package_simulator(workspace, layout) or "verilator") in LINE_COVERAGE_SIMULATORS
     from .audit import contracts
     _, requirements = contracts(workspace, dut, project)
     extra_inputs = sorted({row["source"].split("#", 1)[0] for row in requirements.values()
@@ -322,12 +327,10 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
     destination = direct_path(local_path(root, run))
     # Use Toffee's managed pytest backend directly, preserving the resolved
     # plugin import roots instead of the CLI prepending its installation root.
-    pytest_command = [sys.executable, "-m", "pytest", "-p", "toffee._pytest_plugin",
-                      "-p", "pytest_asyncio.plugin", "-p", "toffee_ut.pytest_plugin",
-                      f"--toffee-ut-seed={seed}", "-o", "addopts="]
+    base_command = [*pytest_command(plugins=("toffee_ut.pytest_plugin",)), f"--toffee-ut-seed={seed}"]
     if waveforms:
-        pytest_command.append("--toffee-ut-waveforms")
-    command = [*pytest_command, f"--toffee-expected-workers={workers}"]
+        base_command.append("--toffee-ut-waveforms")
+    command = [*base_command, f"--toffee-expected-workers={workers}"]
     if workers > 1:
         command.extend(["-p", "xdist", "-n", str(workers), "--dist=load", "--max-worker-restart=0"])
     command.extend([
@@ -336,17 +339,10 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
         "-o", f"cache_dir={destination / '.pytest_cache'}", f"--basetemp={destination / '.pytest-tmp'}",
         f"-k={keyword}", f"-m={markers}", *targets,
     ])
-    env = os.environ.copy()
-    for key in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS"):
-        env.pop(key, None)
-    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
     for path in python_paths:
         if not Path(path).is_absolute() or not Path(path).is_dir():
             raise ValueError("The runtime import paths are stale; ask the operator to restart UCAgent")
-    env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys([
-        *map(str, python_paths), str(Path(__file__).resolve().parents[1]), str(package_root(root)),
-        str(Path(workspace).resolve()), *filter(None, env.get("PYTHONPATH", "").split(os.pathsep))]))
+    env = pytest_environment([*python_paths, Path(__file__).resolve().parents[1], package_root(root), Path(workspace).resolve()])
     before = source_identity(root, workspace, extra_inputs)
     if expected_sources is not None and before != expected_sources:
         return {"ok": False, "error_code": "UT_COVERAGE_PREFLIGHT", "error": "Inputs changed after targeted preflight",
@@ -383,7 +379,7 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
             with TemporaryDirectory(prefix=".full-collect-", dir=results) as temporary:
                 folder = Path(temporary)
                 cases_file = folder / "cases.json"
-                collect = [*pytest_command, "--collect-only", f"--toffee-ut-cases={cases_file}",
+                collect = [*base_command, "--collect-only", f"--toffee-ut-cases={cases_file}",
                            "-o", f"cache_dir={folder / 'cache'}", f"--basetemp={folder / 'tmp'}", *targets]
                 try:
                     code, interrupted = execute(collect, root, folder / "stdout.log", folder / "stderr.log",
@@ -423,10 +419,20 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
         if not isinstance(case_data, dict):
             raise ValueError("Run evidence needs a case object")
         requested_nodes.update(dict.fromkeys(case_data.get("collection", ())))
-        files["manifest.json"] = cached_digest(destination / "manifest.json")
         manifest = json.loads((destination / "manifest.json").read_bytes())
         if not isinstance(manifest, dict):
             raise ValueError("Run evidence needs a manifest object")
+        if manifest.get("state") == "committed" and any(row.get("vendor_coverage") for row in case_data["cases"].values()):
+            from .vendor_coverage import publish_vendor_coverage
+
+            def process(argv, log):
+                """Run the coverage processor under the same cancellation policy as pytest."""
+                code, stopped = execute(argv, destination, log, log.with_suffix(".stderr"), timeout, cancelled, progress, env)
+                if stopped or code:
+                    raise ValueError(f"Native coverage processing failed ({stopped or code}); see {log.relative_to(root)}")
+
+            publish_vendor_coverage(Path(workspace).resolve(), destination, manifest, case_data["cases"], process)
+        files["manifest.json"] = cached_digest(destination / "manifest.json")
         after = source_identity(root, workspace, extra_inputs)
         if after != before:
             raise RunSourceStale("Sources changed during the run; rerun after edits finish")
@@ -442,9 +448,9 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
         coverage_revisions = {}
         for artifact in manifest.get("artifacts", ()):
             kind = artifact["kind"]
-            if kind in {"native", "functional", "html"}:
+            if kind in {"native", "native_summary", "functional", "html", "vendor_html", "native_viewers"}:
                 _, relative, revision = coverage_artifact_revision(destination, artifact)
-                if kind != "html":
+                if kind not in {"html", "vendor_html", "native_viewers"}:
                     coverage_revisions[relative] = list(revision)
         record = {"schema_version": 2, "run": run, "dut": dut, "order": order,
                   "selection": {"targets": targets, "keyword": keyword, "markers": markers},
@@ -494,10 +500,14 @@ def run_result(root, checked, state, **details):
     run = record["run"]
     folder = local_path(root, run)
     coverage_reports = {}
+    native_metrics = {}
     for artifact in checked["manifest"].get("artifacts", ()):
-        if artifact["kind"] in {"functional", "html"}:
+        if artifact["kind"] in {"functional", "html", "vendor_html", "native_viewers"}:
             path = Path(artifact["path"])
             coverage_reports[artifact["kind"]] = f"{run}/{path.relative_to(folder).as_posix()}"
+        if artifact.get("metrics"):
+            native_metrics[artifact["build"]["build_id"]] = {"simulator": artifact["build"]["simulator"],
+                "name": artifact["build"]["name"], "metrics": artifact["metrics"]}
     failures = [{"nodeid": nodeid, "status": row["status"],
                  "phases": {key: value for key, value in row["phases"].items() if value.get("failure")}}
                  for nodeid, row in cases.items() if row["status"] in {"FAIL", "ERROR", "XPASS", "INCOMPLETE"}]
@@ -507,4 +517,5 @@ def run_result(root, checked, state, **details):
             "full_selection": record["full_selection"], "failures": failures[:12],
             "failures_total": len(failures), "uncertain": uncertain[:12], "uncertain_total": len(uncertain),
             "artifact_manifest": f"{run}/manifest.json", "coverage_reports": coverage_reports,
+            **({"native_metrics": native_metrics} if native_metrics else {}),
             "next_action": "Classify each failure and unresolved scenario; then call Check."}

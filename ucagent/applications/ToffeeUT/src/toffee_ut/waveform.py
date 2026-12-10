@@ -1,6 +1,7 @@
 """Inspect signed run-bound waveforms and replay observations against their original bytes."""
 
 from bisect import bisect_right
+from contextlib import ExitStack
 from functools import lru_cache
 import gzip
 from operator import itemgetter
@@ -26,18 +27,23 @@ class SignalGroups(BaseModel):
     internal: list[str] = Field(default_factory=list, description="Exact internal signals needed to distinguish root-cause hypotheses.")
 
 
-class WaveArgs(BaseModel):
-    """Inspect one executed case or read an explicit, bounded signal window."""
+class WaveQuery(BaseModel):
+    """Select a catalog page or an explicit, bounded signal window."""
 
     model_config = ConfigDict(extra="forbid")
-    test_case_name: str = Field(description="Exact executed pytest node ID, without a TC- prefix.")
-    waveform: str | None = Field(default=None, description="Select a project-relative waveform from this case's recorded waveforms; required when more than one exists.")
     signal_query: str = Field(default="**", description="Signal catalog query when signal_groups is omitted.")
     signal_offset: int = Field(default=0, ge=0, description="Catalog result offset.")
     signal_limit: int = Field(default=100, ge=1, le=200, description="Maximum catalog entries.")
     signal_groups: SignalGroups | None = Field(default=None, description="Relevant clocks, inputs, outputs and optional internal signals for final observations.")
     begin_time: int | None = Field(default=None, ge=0, description="Inclusive waveform timestamp, not a test log cycle count.")
     end_time: int | None = Field(default=None, ge=1, description="Exclusive waveform timestamp; final evidence requires an explicit window.")
+
+
+class WaveArgs(WaveQuery):
+    """Select a recorded ToffeeUT case and inspect its capture."""
+
+    test_case_name: str = Field(description="Exact executed pytest node ID, without a TC- prefix.")
+    waveform: str | None = Field(default=None, description="Select a project-relative waveform from this case's recorded waveforms; required when more than one exists.")
     run: str | None = Field(default=None, min_length=1, description="Read an exact results/<run-id> for current inputs. Omit to use this case's delta or the full run.")
 
 
@@ -178,7 +184,52 @@ def _inspect_time_bounds(path, file_format, revision):
 
 
 def _decode(path, args, *, revision=None):
-    """Read exact digital variables through pywellen, aligning final values at each timestamp."""
+    """Read a supported native recording with the same exact-time contract."""
+    with ExitStack() as stack:
+        if path.suffix.lower() == ".usdb":
+            from .usdb import UsdbReader
+
+            reader = stack.enter_context(UsdbReader(path))
+            return _decode_digital(args, reader.begin_time, reader.end_time,
+                                   lambda *_: ((var.full_name, var.width, var) for var in reader.signals.values()),
+                                   reader.raw_changes)
+        if path.suffix.lower() == ".fsdb":
+            try:
+                from wavekit import FsdbReader
+                from wavekit.readers.hierarchy import Signal
+            except ImportError as error:
+                raise _WaveformUnavailable("Waveform analysis is unavailable; ask the operator to repair the tool runtime") from error
+            reader = stack.enter_context(FsdbReader(str(path)))
+
+            def signals(stem, names):
+                """Walk exact FSDB declarations without matching implicit slices."""
+                pending = list(reader.top_scopes)
+                while pending:
+                    node = pending.pop()
+                    name = node.full_name
+                    if isinstance(node, Signal) and node.is_leaf:
+                        yield name, node.width, node
+                    elif (names is None and (name.startswith(stem) or stem.startswith(name))
+                          or names is not None and any(target.startswith(name) for target in names)):
+                        pending.extend(node.children)
+
+            def load(signal, begin, end):
+                """Decode wavekit's value and X/Z masks with exact integer timestamps."""
+                maps = ({"0": 0, "1": 1, "x": 0, "z": 0}, {"0": 0, "1": 0, "x": 1, "z": 0},
+                        {"0": 0, "1": 0, "x": 0, "z": 1})
+                histories = (reader._load_value_changes(signal, states, begin, end) for states in maps)
+                rows = []
+                for value, xmask, zmask in zip(*histories, strict=True):
+                    tick = int(value[0])
+                    if tick != int(xmask[0]) or tick != int(zmask[0]) or int(xmask[1]) & int(zmask[1]):
+                        raise ValueError(f"Inconsistent digital waveform states for {signal.full_name}")
+                    bits = "".join("x" if int(xmask[1]) & bit else "z" if int(zmask[1]) & bit else str(int(bool(int(value[1]) & bit)))
+                                   for bit in (1 << shift for shift in reversed(range(signal.width))))
+                    rows.append((tick, bits))
+                return rows
+
+            return _decode_digital(args, int(reader.begin_time), int(reader.end_time), signals, load)
+
     try:
         from pywellen import Waveform
     except ImportError as error:
@@ -187,11 +238,32 @@ def _decode(path, args, *, revision=None):
     reader = Waveform(str(path), stream_only=args.signal_groups is None)
     first, last = (_time_bounds(path, reader.file_format) if revision is None
                    else _inspect_time_bounds(path, reader.file_format, revision))
+
+    def signals(stem, names):
+        """Read declarations, pruning unrelated pywellen scope branches."""
+        scopes = [reader]
+        while scopes:
+            scope = scopes.pop()
+            for child in scope.scopes():
+                prefix = child.full_name + "."
+                if (names is None and (prefix.startswith(stem) or stem.startswith(prefix))
+                        or names is not None and any(name.startswith(prefix) for name in names)):
+                    scopes.append(child)
+            for var in scope.vars():
+                if var.is_bit_vector and var.bitwidth:
+                    yield var.full_name, var.bitwidth, var
+
+    return _decode_digital(args, first, last, signals, lambda var, *_: var.signal)
+
+
+def _decode_digital(args, first, last, signals, load):
+    """Build catalogs and bounded observations from any digital signal reader."""
     if args.signal_groups is None:
         matches = _signal_query(args.signal_query)
         stem = re.split(r"[*/{]", args.signal_query, maxsplit=1)[0]
         names = None
     else:
+        stem = None
         begin, end = args.begin_time, args.end_time
         if begin is None or end is None or begin >= end:
             raise ValueError("Observations require begin_time < end_time and explicit signal_groups")
@@ -205,34 +277,23 @@ def _decode(path, args, *, revision=None):
         matches = unique.__contains__
 
     variables = {}
-    scopes = [reader]
-    while scopes:
-        scope = scopes.pop()
-        # Prune unrelated branches, but check every potential match: native
-        # keyed lookup alone may silently return a slice's base or an alias.
-        for child in scope.scopes():
-            prefix = child.full_name + "."
-            if (names is None and (prefix.startswith(stem) or stem.startswith(prefix))
-                    or names is not None and any(name.startswith(prefix) for name in names)):
-                scopes.append(child)
-        for var in scope.vars():
-            name = var.full_name
-            if matches(name) and var.is_bit_vector and var.bitwidth:
-                if name in variables:
-                    raise ValueError(f"Ambiguous digital signal path: {name}; narrow the signal selection")
-                variables[name] = var.bitwidth if names is None else var
+    for name, width, var in signals(stem, names):
+        if matches(name):
+            if name in variables:
+                raise ValueError(f"Ambiguous digital signal path: {name}; narrow the signal selection")
+            variables[name] = (width, var)
     if names is None:
         page = sorted(variables)[args.signal_offset:args.signal_offset + args.signal_limit]
         return {"begin_time": first, "end_time": last, "total": len(variables),
-                "signals": [{"name": name, "width": variables[name]} for name in page],
+                "signals": [{"name": name, "width": variables[name][0]} for name in page],
                 "note": "Catalog inspection is not final waveform evidence."}
 
     changes = {begin: {}}
     for name in names:
         if name not in variables:
             raise ValueError(f"Unknown digital signal {name!r}; use an exact name from the signal catalog")
-        var = variables[name]
-        rows = var.signal
+        width, var = variables[name]
+        rows = load(var, begin, end)
         # Binary search the native indexed trace rather than copying it. Include
         # the last state at/before begin, even when no event occurs in the window.
         index = bisect_right(rows, begin, key=itemgetter(0)) - 1
@@ -247,35 +308,46 @@ def _decode(path, args, *, revision=None):
             if len(changes) > 512:
                 raise ValueError("Window exceeds 512 signal events; narrow the window or signal selection, then retry WaveInfo")
             bits = format(raw, "b") if type(raw) is int else raw
-            if not isinstance(bits, str) or not re.fullmatch("[01xz]+", bits) or len(bits) > var.bitwidth:
+            if not isinstance(bits, str) or not re.fullmatch("[01xz]+", bits) or len(bits) > width:
                 raise ValueError(f"Invalid digital value for {name} at {time}")
-            event[name] = bits.rjust(var.bitwidth, bits[0] if bits[0] in "xz" else "0")
+            event[name] = bits.rjust(width, bits[0] if bits[0] in "xz" else "0")
     timeline, state = [], {}
     for time, update in sorted(changes.items()):
         state.update(update)
         timeline.append({"time": time, "values": state.copy()})
-    return {"schema_version": 1, "nodeid": args.test_case_name, "signal_groups": groups, "begin_time": begin, "end_time": end,
+    return {"schema_version": 1, "signal_groups": groups, "begin_time": begin, "end_time": end,
             "timeline": timeline,
             "note": "Justify the root-cause interpretation against the independent requirement."}
 
 
-def _inspect_checked(workspace, project, dut, checked, args, *, inspection=False):
-    """Read the selected recording and reject changes while decoding it."""
-    relative = _selected_waveform(workspace, project, dut, checked, args)
-    record = checked["record"]
-    root = local_path(workspace, project, allow_root=True).resolve()
-    resolved, revision = waveform_revision(root, record, relative)
+def read_waveform_capture(path, query, *, revision=None, cache_metadata=True):
+    """Decode a caller-validated physical recording without advancing simulation."""
+    revision = file_revision(path) if revision is None else revision
     try:
-        result = _decode(resolved, args, revision=revision if inspection else None)
+        result = _decode(path, query, revision=revision if cache_metadata else None)
     except BaseException as error:
         # PyO3's PanicException is not an Exception and is not importable. Never
         # suppress cancellation or interrupts while translating native parse errors.
         if ((type(error).__module__, type(error).__name__) == ("pyo3_runtime", "PanicException")
                 or isinstance(error, (RuntimeError, IndexError, OverflowError, OSError, EOFError))):
-            raise ValueError(f"Cannot decode recorded waveform {relative}; verify capture and retry WaveInfo") from error
+            raise ValueError(f"Cannot decode recorded waveform {path.name}; verify the capture and retry") from error
         raise
-    if (Path(root, relative).resolve(strict=True) != resolved or file_revision(resolved) != revision):
+    if file_revision(path) != revision:
         raise ValueError("Waveform identity changed during analysis; retry after the run has finished")
+    return result
+
+
+def _inspect_checked(workspace, project, dut, checked, args, *, inspection=False):
+    """Bind a decoded observation to its signed run and exact executed node."""
+    relative = _selected_waveform(workspace, project, dut, checked, args)
+    record = checked["record"]
+    root = local_path(workspace, project, allow_root=True).resolve()
+    resolved, revision = waveform_revision(root, record, relative)
+    result = read_waveform_capture(resolved, args, revision=revision, cache_metadata=inspection)
+    if Path(root, relative).resolve(strict=True) != resolved:
+        raise ValueError("Waveform identity changed during analysis; retry after the run has finished")
+    if args.signal_groups is not None:
+        result["nodeid"] = args.test_case_name
     response = {"ok": True, "dut": dut, "project": project, "run": record["run"],
                 "run_signature": record["signature"], "waveform": relative, "test_case_name": args.test_case_name, **result}
     expected = record["waveforms"][relative]

@@ -15,7 +15,7 @@ Running multiple instances simply splits tasks; it does not alter the stages or 
 
 ## 2. Standard Mode: Independent Workspaces
 
-Prepare a separate ToffeeUT workspace for each DUT as shown in [Normal Mode](../01_start/02_normal_mode.md):
+Prepare a separate unit testing workspace for each DUT as shown in [Normal Mode](../01_start/02_normal_mode.md):
 
 ```text
 workspaces/

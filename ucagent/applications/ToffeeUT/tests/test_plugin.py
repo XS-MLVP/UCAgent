@@ -39,8 +39,7 @@ def test_descriptor_manifest_packaging_and_mcp_contracts(tmp_path):
     reader_specs = []
     for requirements in (metadata["dependencies"], plugin.python_requirements, (ROOT / "requirements.txt").read_text().splitlines()):
         packages = {item.name: item.specifier for item in map(Requirement, requirements)}
-        assert "wavekit" not in packages
-        reader_specs.append(packages["pywellen"])
+        reader_specs.append((packages["pywellen"], packages["wavekit"]))
     assert reader_specs[0] == reader_specs[1] == reader_specs[2]
     cfg = Config({"runtime_options": {}, "write_dirs": ["ut_project"], "un_write_dirs": []})
     for cls in (UTProject, BuildToffeeDUT, WaveInfo, CoverageInfo, UTBatchWrite):
@@ -81,26 +80,20 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
     ]
     assert list(stages) == original + ['follow_up_failed_cases']
     assert stages['follow_up_failed_cases'].skip
-    old_workflow = _merge_config_file(
-        Config(), ROOT.parent / "UnitTest/src/unit_test/workflows/unittest.yaml", []
+    workflow = _merge_config_file(
+        Config(), ROOT / "src/toffee_ut/workflows/ut.yaml", []
     ).as_dict()
     def stage_names(items):
         """Yield every nested name to detect missing or silently merged stages."""
         for item in items:
             yield item.name
             yield from stage_names(item.get_value("stage", []))
-    def old_names(items):
-        """Yield original stage IDs without checking legacy tools or implementation."""
+    def declared_names(items):
+        """Yield the current workflow's declared IDs in order."""
         for item in items:
             yield item["name"]
-            yield from old_names(item.get("stage", []))
-    expected = list(old_names(old_workflow["stage"])) + ['follow_up_failed_cases']
-    at = expected.index("functional_line_mapping_gap_analysis")
-    expected[at:at + 1] = ["functional_source_review", "functional_line_mapping_gap_analysis",
-                            "functional_specification_review"]
-    at = expected.index("line_coverage_analysis_and_improvement")
-    expected[at:at + 2] = reversed(expected[at:at + 2])
-    assert list(stage_names(result.cfg.stage)) == expected
+            yield from declared_names(item.get("stage", []))
+    assert list(stage_names(result.cfg.stage)) == list(declared_names(workflow["stage"]))
     assert result.cfg.get_value("runtime_options.ut_document_mode") == ("provided" if documents else "derive")
     assert result.template_context["DESIGN_SPEC"] == "ut_project/docs/spec/design/Block.md"
     assert result.cfg.manager_tools == ["RunToffee"]

@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import sys
+import types
 
 import pytest
 
@@ -82,6 +83,20 @@ def test_toffee_owns_reference_diagnostics_and_missing_api_fails_closed(tmp_path
     with pytest.raises(ValueError, match='toffee.project'):
         scaffold(tmp_path, 'Other', 'other')
     assert not (tmp_path / 'other').exists()
+
+
+def test_incomplete_toffee_exports_fail_before_scaffolding(tmp_path, monkeypatch):
+    """A mixed Toffee installation reports its repair path before writing a project."""
+    import toffee
+
+    project_api = types.ModuleType("toffee.project")
+    project_api.check_project = lambda *_: None
+    project_api.init_project = lambda *_: None
+    monkeypatch.setitem(sys.modules, "toffee.project", project_api)
+    monkeypatch.delattr(toffee, "Driver")
+    with pytest.raises(ValueError, match=r"Driver.*uc-toffee"):
+        scaffold(tmp_path, "Block", project="broken")
+    assert not (tmp_path / "broken").exists()
 
 
 def test_adoption_preserves_mapping_namespace_fixtures_and_tests(tmp_path):

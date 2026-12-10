@@ -227,22 +227,24 @@ def test_parser_accepts_explicit_vector_without_reading_process_argv():
 
 @pytest.mark.parametrize(("prefix", "selection", "workflow"), [
     ([], [], "toffee-ut:ut"),
-    (["UnitTest"], [], "unittest:unittest"),
-    ([], ["--application", "unittest"], "unittest:unittest"),
-    (["unittest:vibe"], [], "unittest:vibe"),
-    ([], ["--application", "unittest:vibe"], "unittest:vibe"),
-    (["toffee-ut"], [], "toffee-ut:ut"),
+    (["Toffee-UT"], [], "toffee-ut:ut"),
+    ([], ["--application", "toffee-ut"], "toffee-ut:ut"),
+    (["toffee-ut:adopt"], [], "toffee-ut:adopt"),
+    ([], ["--application", "toffee-ut:adopt"], "toffee-ut:adopt"),
 ])
 def test_application_prefix_selects_workflow(tmp_path, prefix, selection, workflow):
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent.launcher.preparation import prepare_launch
+    from toffee_ut.project import scaffold
 
+    if workflow == "toffee-ut:adopt":
+        scaffold(tmp_path, "DUT")
     config = tmp_path / "launch.yaml"
     config.write_text("{}\n")
     args = get_args([*prefix, str(tmp_path), "DUT", "--config", str(config), *selection])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert prepared.workflow_ref == workflow
-    assert prepared.output == ("ut_project" if workflow == "toffee-ut:ut" else "unit_test")
+    assert prepared.output == "ut_project"
 
 
 def test_default_workflow_does_not_overwrite_saved_unittest_progress(tmp_path):
@@ -260,7 +262,7 @@ def test_default_workflow_does_not_overwrite_saved_unittest_progress(tmp_path):
     config.write_text("{}\n")
     args = get_args([str(tmp_path), "DUT", "--config", str(config), "--backend", "blank"])
     _, _, options = prepare_launch(LaunchRequest(**parse_launch_options(args)))
-    with pytest.raises(ValueError, match="Continue with --application unittest:unittest"):
+    with pytest.raises(ValueError, match="Workspace progress belongs to 'unittest:unittest'.*separate workspace"):
         VerifyAgent(**options)
     assert progress.read_text() == original
     assert not (state / "runtime_config.json").exists()
@@ -271,22 +273,22 @@ def test_application_resolves_in_workspace_with_templated_plugin_paths(tmp_path,
     from ucagent.launcher.preparation import prepare_launch
 
     monkeypatch.chdir(tmp_path)
-    workspace = tmp_path / "unittest"
+    workspace = tmp_path / "toffee-ut"
     workspace.mkdir()
     (workspace / "plugins").mkdir()
     config = tmp_path / "launch.yaml"
     config.write_text('plugin:\n  search_paths: ["{WORKSPACE}/plugins"]\n')
-    plugin_path = Path(__file__).resolve().parents[1] / "ucagent/applications/UnitTest"
+    plugin_path = Path(__file__).resolve().parents[1] / "ucagent/applications/ToffeeUT"
     for selection in ([], ["--override", "plugin.search_paths=" + json.dumps([str(plugin_path)])]):
-        args = get_args(["unittest", str(workspace), "DUT", "--config", str(config), *selection])
+        args = get_args(["toffee-ut", str(workspace), "DUT", "--config", str(config), *selection])
         prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
-        assert prepared.workflow_ref == "unittest:unittest"
-        assert [item.plugin.name for item in prepared.plugins] == ["unittest"]
+        assert prepared.workflow_ref == "toffee-ut:ut"
+        assert [item.plugin.name for item in prepared.plugins] == ["toffee-ut"]
 
 
 def test_reserved_application_name_can_be_used_as_workspace():
-    assert get_args(["--", "unittest", "DUT"]).workspace == "unittest"
-    assert get_args(["--config", "unittest", "workspace", "DUT"]).config == "unittest"
+    assert get_args(["--", "toffee-ut", "DUT"]).workspace == "toffee-ut"
+    assert get_args(["--config", "toffee-ut", "workspace", "DUT"]).config == "toffee-ut"
 
 
 def test_attach_subcommand_dispatches_parsed_values():
@@ -297,7 +299,7 @@ def test_attach_subcommand_dispatches_parsed_values():
 
 @pytest.mark.parametrize(("arguments", "required_option"), [
     (["attach", "session"], "--agent"),
-    (["prepare-workspace", "--application", "unittest"], "--source"),
+    (["prepare-workspace", "--application", "toffee-ut"], "--source"),
 ])
 def test_subcommands_reject_missing_required_options(arguments, required_option, capsys):
     with pytest.raises(SystemExit) as error:
@@ -308,10 +310,10 @@ def test_subcommands_reject_missing_required_options(arguments, required_option,
 
 def test_web_console_receives_parsed_options_and_application_prefix():
     with mock.patch("ucagent.interfaces.server.api_terminal._serve_web_console") as serve:
-        run(["UnitTest", "workspace", "DUT", "--web-console=localhost:8443"])
+        run(["toffee-ut", "workspace", "DUT", "--web-console=localhost:8443"])
     serve.assert_called_once_with(
         ["workspace", "DUT", "--web-console=localhost:8443"],
-        application="unittest", spec="localhost:8443", capture_path="",
+        application="toffee-ut", spec="localhost:8443", capture_path="",
     )
 
 

@@ -1,7 +1,7 @@
 
 # UCAgent (UnityChip Verification Agent)
 
-AI-powered automated UT verification agent based on large language models
+LLM-based agent for hardware unit testing
 
 [中文介绍](https://github.com/XS-MLVP/UCAgent/blob/main/README.zh.md) | [UCAgent Online Documentation](https://ucagent.open-verify.cc/)
 
@@ -9,7 +9,7 @@ AI-powered automated UT verification agent based on large language models
 
 ## Introduction
 
-UCAgent is an automated hardware verification AI agent based on large language models, focusing on Unit Test verification for chip design. It automatically analyzes hardware designs, generates test cases, executes verification tasks, and produces test reports through AI technology, thereby improving verification efficiency.
+UCAgent is an AI agent for automated hardware verification. It uses DUT specifications to generate and run unit tests, collect coverage, and investigate failures.
 
 **Key Features:**
 
@@ -55,7 +55,7 @@ Once the RTL build tools and OpenCode are ready, open Global from the project di
 ucagent --agent-mode multi --backend opencode --tui
 ```
 
-In one sentence, request ToffeeUT verification and name the DUT top module, RTL, and specification. See the [Global Agent guide](https://ucagent.open-verify.cc/en/content/02_usage/13_global_agent/) for a complete example.
+In one sentence, request unit testing and name the DUT top module, RTL, and specification. See the [Global Agent guide](https://ucagent.open-verify.cc/en/content/02_usage/13_global_agent/) for a complete example.
 
 To launch the bundled Adder example directly from a source checkout, follow the steps below.
 
@@ -102,7 +102,7 @@ List available free models with `opencode models | grep free`.
 
 ### 5. Start Verification
 
-Prepare the repository's Adder example and start ToffeeUT:
+Prepare the repository's Adder example and start unit testing:
 
 ```bash
 python -m ucagent prepare-workspace --application toffee-ut:ut \
@@ -112,6 +112,8 @@ python -m ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
 ```
 
 The first command prepares the workspace. The second opens the TUI and runs verification with OpenCode.
+
+Run the [unit test regression examples](examples/ToffeeUT/README.md) without a model. See the [simulator guide](https://ucagent.open-verify.cc/en/content/02_usage/15_simulators/) for setup and report locations, or the [UnitTest migration notes](ucagent/applications/UnitTest/README.md) for existing projects.
 
 For supported backends, please refer to the `common.agent.backend` section in [ucagent/setting.yaml](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/setting.yaml).
 
@@ -132,7 +134,7 @@ Default stage checking order: Python Checker -> LLM -> Human
 If the verification results need to be delivered, it is recommended to:
 - Generate a high-quality README.md based on the Spec and verification requirements via Vibe coding
 - Use the specification and RTL to decide whether verification needs a reference model or mock components
-- Run ToffeeUT until no more bugs are found; if a reported bug is a false positive, fix the Spec document
+- Run unit tests until no new defects are found; if a reported bug is a false positive, review and correct the specification
 - Run the formal workflow until no more bugs are found (e.g., `make formal_mcp_Adder ARGS="--loop --backend=opencode"`)
 - Run the coverage workflow to raise RTL coverage above 99%
 
@@ -147,7 +149,7 @@ make multi MULTI_BACKEND=opencode \
   MULTI_OVERRIDES="--override multi.global.policy.root=output"
 ```
 
-Then enter: “Verify Adder in examples/Adder with ToffeeUT.”
+Then enter: “Run unit tests for `Adder` in `examples/Adder`.”
 The Global session is saved under `output/default/`; new task workspaces use paths such as `output/task-000001/workspace/`.
 Select Super/Sub in the Agent tree to inspect execution, and enter subsequent tasks in Global.
 See the [Multi-Agent guide](https://ucagent.open-verify.cc/en/content/02_usage/11_multi_agent/) for more options.

@@ -43,7 +43,7 @@ def test_http_supervisor_queues_five_tasks_with_same_permissions(tmp_path):
                 await session.initialize()
                 tools = await session.list_tools()
                 assert {t.name for t in tools.tools} == {t.name for t in agent.test_tools}
-                assert not {"Complete", "EditTextFile", "RunTestCases"} & {t.name for t in tools.tools}
+                assert not {"Complete", "EditTextFile", "RunToffee"} & {t.name for t in tools.tools}
                 plan = parallel_plan()
                 first = await session.call_tool("SubAgentTool", plan)
                 assert not first.is_error, first

@@ -15,8 +15,8 @@
 现有依据。补充文本规格后重新启动并执行逐行映射。PDF 可作为需求来源，但
 不能按二进制字节生成物理文本行号；先提供可追溯的 `.md`、`.txt` 或 `.rst` 文本版本。
 
-`runtime_options.ut_line_coverage` 默认 `true`，原生行覆盖必须有当前数据与逐缺口复核，
-不会因为未采集而自动跳过。只有本次任务明确不要求时才显式关闭或在任务选择中不涉及。
+`runtime_options.ut_line_coverage` 默认随登记的后端决定：Verilator 和 VCS 启用原生行覆盖，
+启用后必须有当前数据并逐项复核缺口。任务明确不要求时可显式关闭或在任务选择中不涉及。
 `ut_reference_model`、`ut_mock_components`、`ut_human_env_spec_review` 和
 `ut_human_env_review` 默认 `false`；如任务需要在运行前显式启用。所有阶段节点保留。
 启用人工阶段时还需要实际人工审核，文本记录不代替批准。

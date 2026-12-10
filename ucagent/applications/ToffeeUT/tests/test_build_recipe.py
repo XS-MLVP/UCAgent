@@ -58,7 +58,7 @@ def test_defaults_preserve_bounded_picker_recipe(recipe_workspace, controlled_pi
     assert not {"-e", "-V", "-S", "--rtl-define", "--fs"}.intersection(command)
     assert calls[0]["cwd"] == recipe_workspace / "ut_project"
     assert result["inputs"] == {"provided/Top.sv": digest(recipe_workspace / "provided/Top.sv")}
-    assert result["options"] == {"timing": False, "rtl_defines": [], "include_dirs": [],
+    assert result["options"] == {"simulator": "verilator", "timing": False, "rtl_defines": [], "include_dirs": [],
                                  "source_file": "provided/Top.sv", "filelist": [], "top": "Top",
                                  "export_name": "Top", "jobs": 2}
 

@@ -60,21 +60,16 @@ and fabricated evidence from being accepted.
   owns layered loading and `.ucagent/runtime_config.json`; `util/` contains only
   shared foundations and does not import `core`, `launcher`, `runtime` or `interfaces`.
 - `ucagent/util/waveform_viewer.py`: signed waveform metadata/link protocol and
-  workspace-safe paths; toffee session discovery lives in UnitTest's WaveInfo.
+  workspace-safe paths. ToffeeUT `WaveInfo` resolves captures by signed run and exact test node.
 - `ucagent/applications/`: independent workflow applications. Use the application ID
   as the CLI prefix, `--application app-ID:workflow-name` to select a workflow, and `--list-apps` to discover
   application IDs. Each application registers through the plugin protocol and keeps
   its code, workflows, guide_doc, templates, skills, dependencies and tests together.
-  UnitTest owns verification-domain helpers imported as `unit_test.*` and
-  the dynamic Bug contract. Other plugins declare sibling import roots when
-  they use those helpers. Plugins copy optional skills to
+  ToffeeUT owns its DUT fixture, run, coverage and CASE contracts. Other workflows
+  reuse the managed runner as appropriate and own their acceptance policies. Plugins copy optional skills to
   `.ucagent/skills/ext/<plugin_name>/`.
-- `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/`: `ut.yaml`, the default for new direct tasks.
-- `ucagent/applications/UnitTest/src/unit_test/workflows/`: `unittest.yaml`,
-  its reusable stage definitions in `base.yaml`, and self-contained
-  `incremental.yaml`/`vibe.yaml` baselines. The sibling
-  `presets/labeled_spec.yaml` is an overlapping `--config` preset, not a workflow.
-- ToffeeUT and UnitTest ship in the framework wheel. `ucagent.applications` is a data
+- `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/`: `ut.yaml` is the default for new direct tasks. The UnitTest directory holds historical Markdown and migration notes.
+- ToffeeUT ships in the framework wheel. `ucagent.applications` is a data
   package; its package-data key, packages.find excludes and MANIFEST.in prunes
   exclude Formal, DesignWithPPA, RTL2Spec, ACT4 and plugin tests from the wheel.
 - `tests/`: framework and focused regression tests. Plugin tests stay under
@@ -191,13 +186,9 @@ Important rules:
   consumers should use `load_runtime_config(workspace)`.
 - Plugin runtime hooks may contribute snapshot sections alongside the
   framework-owned keys; sections must not collide with reserved framework
-  keys or another section. The shared test-protocol hook publishes
-  `test_output_dir` and the `current_test_report` report pointer only when
-  the workflow declares `tools.RunTestCases.test_dir`; workflows that run no
-  tests omit both keys, and `current_test_report` without `test_output_dir`
-  is an invalid snapshot.
+  keys or another section. ToffeeUT stores test results in the selected project's `results/`.
 - A workflow declares its stage manager tools by name in `manager_tools`
-  (for example `["RunTestCases"]`); names resolve through the loaded
+  (for example `["RunToffee"]`); names resolve through the loaded
   plugins' manager-tool registry at startup. An undeclared tool never
   registers, while a declared tool whose required workflow config is missing
   fails at startup instead of silently dropping the tool.
@@ -209,8 +200,7 @@ Important rules:
   fail with an instruction to restart UCAgent and regenerate the snapshot.
 - When local workflow plugins are active, the snapshot also carries
   `plugin_python_paths`: the absolute import roots of every loaded plugin,
-  including extra manifest roots of declared sibling plugin dependencies
-  (for example DesignWithPPA's `../UnitTest/src`).
+  including extra manifest roots of declared sibling plugin dependencies.
   Subprocess consumers must place these roots in the child
   `PYTHONPATH` after `ucagent_python_path`, without duplication; a listed root
   that no longer exists must fail with an instruction to restart UCAgent and
@@ -224,15 +214,9 @@ Important rules:
   especially important for booleans, nested stages, Markdown fences, and strings
   containing `{}`.
 
-Current test-fixture contract:
-
-- `runtime_options.need_ref_model: false` -> ordinary DUT tests use `env`.
-- `runtime_options.need_ref_model: true` -> ordinary DUT tests use
-  `env, ref_model` in that order.
-- `runtime_options.mock_components_enabled: true` does not change ordinary DUT
-  test signatures.
-- independent Mock tests use only `mock_dut` and the
-  `test_api_{DUT}_mock_*` naming convention.
+For ToffeeUT, `runtime_options.ut_reference_model` and `runtime_options.ut_mock_components`
+enable the matching optional stages. The fixture contract is in the running
+workflow's `guide_doc/ut_environment.md`.
 
 ## Stage and Checker Lifecycle
 
@@ -349,13 +333,10 @@ For functional line mapping specifically:
 
 These layers form one behavioral contract and often must change together:
 
-1. UnitTest task/system prompts in `ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml`
-   and the stages it references in `base.yaml`
-2. `ucagent/applications/UnitTest/src/unit_test/guide_doc/*` runtime user guidance
-3. `ucagent/applications/UnitTest/src/unit_test/templates/unit_test/*`
-   generated-file skeletons
-4. `ucagent/applications/UnitTest/src/unit_test/skills/*/SKILL.md` and skill scripts
-   (workspace skill ids are `ext/unittest/<skill>`)
+1. ToffeeUT task/system prompts and stages in `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/`
+2. The application's `guide_doc/` runtime guidance
+3. Its `templates/project/` verification contracts alongside Toffee's scaffold
+4. Its `skills/` descriptions and scripts (workspace IDs are `ext/toffee-ut/<skill>`)
 5. checker/parser implementation
 6. focused tests
 
@@ -451,19 +432,8 @@ goal unless the current task explicitly requests a bounded migration.
   and `<RELATED-BUGS>` may remain immediately after their field headings.
   Markdown-generating scripts and renderers must preserve the same spacing in
   their generated output.
-- The dynamic Bug document target is exactly
-  `{OUT}/{DUT}_bug_analysis.md`; its visible Markdown title is not a filename
-  rule. Do not derive or create another output filename from that title.
-- Serialize one exact report node ID according to its consumer: dynamic
-  Markdown uses `- {visible_title} <TC-{exact_report_node_id}>`; recorder/Apply
-  arguments and waveform YAML `test_case` use
-  `TC-{exact_report_node_id}`; WaveInfo `test_case_name` uses
-  `{exact_report_node_id}`. These forms differ only by the required Markdown
-  wrapper and `TC-` prefix; the node ID itself is byte-for-byte identical.
-- When no dynamic Bug is found, retain the canonical document title and the
-  three ordered sections, with empty closed `DYNAMIC-BUGS`, `ROOT-CAUSES`, and
-  `WAVEFORM-EVIDENCE` bodies. Do not put explanatory prose, TC/BG placeholders,
-  ROOT entities, or waveform records inside those empty containers.
+- ToffeeUT records each CASE under `{OUT}/docs/bugs/` using the current `guide_doc/ut_results.md` contract.
+   CASE evidence and `WaveInfo.test_case_name` use the exact pytest node ID, including parameterization.
 - Every normative `guide_doc` file must include a complete canonical reference
   example for its primary artifact contract. The example must show the entire
   finished artifact from its title through its closing section, including exact
@@ -553,59 +523,16 @@ Preserve these established semantics unless the task explicitly changes them:
 - A correctly written test that reproducibly exposes a DUT defect must remain
   Fail and be recorded with the required Bug evidence. Do not weaken assertions
   to make it Pass.
-- Static candidates use `BG-STATIC-*` only in
-  `{DUT}_static_bug_analysis.md`. A dynamically reproduced Bug gets a separate
-  non-static BG tag in `{DUT}_bug_analysis.md`.
-- Dynamic Bug entries require real WaveInfo evidence for every associated TC.
-  Each TC must be immediately followed by a canonical `<WAVEFORM-REF>` link to
-  its unique record in the document-level `<WAVEFORM-EVIDENCE>` section. The
-  record's fenced `yaml` block must have `waveform_analysis` as its sole
-  top-level key, name every associated BG, and contain a verifiable receipt.
-- A verified signed waveform receipt and central record remain valid when later
-  Checks rotate sessions or remove the original waveform file. Ordinary Checks
-  must not replay or refresh historical evidence. Only a gate configured with
-  `require_current_replay=true` may require current waveform replay and
-  atomically refresh semantically equivalent machine evidence. A cached-report
-  document preflight always uses `require_current_replay=false`; it may reject a
-  malformed document but must never run tests, refresh evidence, or complete a
-  batch.
-- A `require_current_replay=true` gate must replay all unique documented TCs in
-  one Check. It must batch and atomically refresh every semantically unchanged
-  record without LLM work. If signed semantic inputs changed, return the complete
-  bounded review queue in one diagnostic and use `ReviewWaveInfoEvidenceBatch`
-  to prepare all current contexts and atomically apply all completed reviews.
-  Do not expose only one changed TC per Check, require repeated full-test reruns
-  between review items, or send the LLM through individual Apply calls. A batch
-  item failure must leave the original document unchanged and identify the exact
-  item. A concurrent target-document change is a batch-level conflict: preserve
-  that external content and report the document scope instead of blaming one TC.
-- A waveform Markdown anchor is the stable 16-hex SHA-256-derived identity of
-  the canonical TC tag. It is not the 32-hex signed `receipt_id`, must not change
-  when evidence is refreshed, and must never be supplied as an Apply receipt.
-- A failed TC has exactly one central waveform record even when it is associated
-  with multiple Bugs. The signed signal groups must cover the union of each
-  associated BG's `required_signals`.
-- Within each dynamic `<BG-*>`, list every `<TC-*>` and its immediately following
-  `<WAVEFORM-REF>` before the three ordered `<BUG-*>` analysis fields. The fields
-  begin only after the final TC/reference pair; never append another TC after the
-  first analysis field. Each field uses its canonical level-six visible title,
-  then its matching `<BUG-*>` marker on the next nonempty line, then its body.
-- Each dynamic BG contains only `<BUG-OVERVIEW>`, `<BUG-SYMPTOMS>`, and
-  `<BUG-TRIGGER>`. Its trigger ends with exactly one clickable
-  `<CAUSE-REF-ROOT-*>` reference. Each BG references exactly one root cause.
-- Define root causes once in the document-level `<ROOT-CAUSES>` section. Every
-  root entity has a document-wide unique `<ROOT-*>` tag, the five ordered ROOT
-  analysis fields, and at least one clickable `<RELATED-BUG-FG-*/FC-*/CK-*/BG-*>`
-  reverse reference. Every referenced BG must exist and both directions must
-  agree. A root cause may own multiple BG paths; a combination defect is its own
-  root cause.
-- A no-Bug result must remain valid without manufacturing waveform evidence.
-- Test log cycle values and wavekit steps may differ by zero or several cycles.
-  Align evidence by clock occurrence and transaction context; never assume they
-  are identical indexes.
-- Keep Bug-specific conclusions in the BG entry and the matching central
-  `bug_evidence` item. Keep shared receipt, viewer, alignment, and signals only
-  in the TC's central waveform record.
+- Keep static candidates distinct from failures reproduced against the DUT.
+- Confirm root cause from the actual case's signed run, waveform observations and
+  independent design requirement. Follow the current `guide_doc/ut_waveform.md` and
+  `guide_doc/ut_results.md` schemas for exact signal values, evidence and failure classification.
+- A no-Bug result must remain valid without manufacturing evidence. Preserve an
+  unresolved FAIL if the original recording or required observation is unavailable.
+- Align recorded timestamps and test log cycles by actual clock transitions and
+  transaction identity.
+- Preserve original CASE evidence. Use `ReviewUTCase` for managed reproduction and
+  authorized fixes; a report or file edit cannot substitute for the managed run.
 
 ## Python Import Contracts
 
@@ -678,19 +605,10 @@ git diff --check
 
 Useful focused suites:
 
-- config/runtime prompts: `tests/test_config_loader.py`,
-  `ucagent/applications/UnitTest/tests/test_waveform_prompt_config.py`,
-  `ucagent/applications/UnitTest/tests/test_unittest_skill_runtime_options.py`
-- stages and batches: `tests/test_stage_manager.py`,
-  `ucagent/applications/UnitTest/tests/test_file_linemap_batch_checker.py`, and the
-  relevant `ucagent/applications/UnitTest/tests/test_unity_*_checker.py`
-- tools/MCP/waveforms: `ucagent/applications/UnitTest/tests/test_waveform_tool.py`,
-  `tests/test_mcp_waveinfo_visibility.py`, `tests/test_mcps.py`
-- Bug formats/checkers:
-  `ucagent/applications/UnitTest/tests/test_toffee_report_waveform_analysis.py`,
-  `ucagent/applications/UnitTest/tests/test_toffee_report_mark_diagnostics.py`,
-  `ucagent/applications/UnitTest/tests/test_dynamic_bug_record_scripts.py`,
-  `ucagent/applications/UnitTest/tests/test_static_bug.py`
+- config/runtime prompts: `tests/test_config_loader.py`, `ucagent/applications/ToffeeUT/tests/test_plugin.py`
+- stages and batches: `tests/test_stage_manager.py` and `ucagent/applications/ToffeeUT/tests/test_stages.py`
+- tools/MCP/waveforms: `ucagent/applications/ToffeeUT/tests/test_waveform.py`, `tests/test_mcp_waveinfo_visibility.py`, `tests/test_mcps.py`
+- CASE/run evidence: `ucagent/applications/ToffeeUT/tests/test_runner.py` and `ucagent/applications/ToffeeUT/tests/test_review_intake.py`
 - server/TUI/backend changes: the matching `tests/test_api_*`,
   `tests/test_messages_panel*`, `tests/test_cmdline_backend.py`, or
   `tests/test_runtime_cli.py`

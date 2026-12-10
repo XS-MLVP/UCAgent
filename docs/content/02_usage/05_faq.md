@@ -76,7 +76,7 @@ CK 表示功能检测点，TC 表示测试用例。动态 Bug 条目应同时关
 
 手动连接客户端时，检查以下设置。
 
-1. MCP 已成功启动；UnitTest 使用 `--mcp-server`，不能使用 `--mcp-server-no-file-tools`。必需工具校验见 [MCP 接入](../01_start/03_mcp_mode.md)；
+1. MCP 已成功启动；需要通过 MCP 读写文件时使用 `--mcp-server`。必需工具校验见 [MCP 接入](../01_start/03_mcp_mode.md)；
 2. 客户端地址是 `http://<host>:<port>/mcp`；
 3. 客户端端口和 `--mcp-server-port` 一致；
 4. 远程场景的 `--mcp-server-host`、防火墙和权限允许连接。

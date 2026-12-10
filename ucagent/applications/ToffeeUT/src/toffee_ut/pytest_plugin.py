@@ -3,12 +3,28 @@
 from collections import Counter
 from pathlib import Path
 import sys
+from uuid import uuid4
 import weakref
 
 import pytest
 from toffee.outcomes import case_status, phase_record
 
 from .paths import write_json
+from .vendor_coverage import vcs_arguments
+
+
+@pytest.fixture
+def toffee_ut_sim_args(request):
+    """Keep VCS runtime coverage outside the compiled package."""
+    def arguments(dut_class, *args):
+        """Return the Picker argument vector, preserving seed and user options."""
+        cases = request.config.getoption("toffee_ut_cases")
+        if not cases:
+            raise pytest.UsageError("toffee_ut_sim_args requires a managed RunToffee execution")
+        folder = Path(cases).parent.resolve()
+        return vcs_arguments(dut_class, folder / "native-inputs", list(args))
+
+    return arguments
 
 
 def pytest_addoption(parser):
@@ -18,6 +34,7 @@ def pytest_addoption(parser):
     parser.addoption("--toffee-ut-waveforms", action="store_true", help="Capture fixture-owned native DUT waveforms without advancing simulation")
 
 
+@pytest.hookimpl(trylast=True)
 def pytest_configure(config):
     """Register markers and one controller/worker evidence adapter."""
     config.addinivalue_line("markers", "scenario(*ids): verification specification scenario identifiers")
@@ -25,7 +42,24 @@ def pytest_configure(config):
     for role in ("api", "envcheck", "modelcheck", "mockcheck", "random"):
         config.addinivalue_line("markers", f"{role}: ToffeeUT stage-specific test role")
     if config.getoption("toffee_ut_cases"):
-        config.pluginmanager.register(CaseEvidence(config), "toffee-ut-case-evidence")
+        adapter = CaseEvidence(config)
+        config.pluginmanager.register(adapter, "toffee-ut-case-evidence")
+        managed = getattr(config, "_toffee_managed_coverage", None)
+        if managed is not None and managed.coverage is not None:
+            # Toffee 2.4 owns Verilator DAT collection, outcomes and functional
+            # sampling. Intercept only Picker DUTs whose counters are not DAT.
+            collector = managed.coverage.native
+            discover = collector.discover
+
+            def discover_native(value, depth=0):
+                """Route a vendor DUT before Toffee reserves a Verilator filename."""
+                simulator = getattr(type(value), "SIMULATOR", None)
+                if depth <= 3 and simulator in {"vcs", "uvs", "gsim"} and callable(getattr(type(value), "GetCovMetrics", None)):
+                    adapter.register_vendor(value, simulator)
+                else:
+                    discover(value, depth)
+
+            collector.discover = discover_native
 
 
 class CaseEvidence:
@@ -43,6 +77,33 @@ class CaseEvidence:
         self.active_item = None
         self.waveforms = {}
         self.waveform_index = 0
+        self.vendor_duts = {}
+
+    def register_vendor(self, dut, simulator):
+        """Reserve native exports for a fixture-owned DUT before its first transaction."""
+        item = self.active_item
+        if item is None or item.get_closest_marker("selftest") is not None:
+            return
+        previous = self.vendor_duts.get(id(dut))
+        if previous is not None and previous() is dut:
+            return
+        self.vendor_duts[id(dut)] = weakref.ref(dut)
+        source = Path(sys.modules[type(dut).__module__].__file__).resolve()
+        row = {"identity": {"class": type(dut).__name__, "source": str(source), "simulator": simulator}}
+        metrics = dut.GetCovMetrics()
+        if metrics and simulator != "gsim":
+            folder = Path(self.config.getoption("toffee_ut_cases")).parent.resolve() / "native-inputs"
+            database = Path(dut.GetCoveragePath()).resolve()
+            if simulator == "vcs" and not database.is_relative_to(folder):
+                raise pytest.UsageError("Construct the VCS DUT using the fixture's toffee_ut_sim_args before calling toffee_register_dut")
+            if not database.is_dir():
+                raise pytest.UsageError(f"The {simulator.upper()} DUT has no accessible coverage database: {database}")
+            worker = getattr(self.config, "workerinput", {}).get("workerid", "main")
+            path = folder / worker / f"case_{uuid4().hex}.{'vdb' if simulator == 'vcs' else 'cdb'}"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            dut.SetCoverage(str(path))
+            row.update(path=str(path), database=str(database), metrics=metrics)
+        item.user_properties.append(("toffee_ut_vendor_coverage", row))
 
     def observe_native(self, item, value, depth=0, seen=None):
         """Associate fixture-owned native resources, without taking simulation ownership."""
@@ -56,21 +117,34 @@ class CaseEvidence:
             source = getattr(module, "__file__", None)
             if source:
                 identity = {"class": type(value).__name__, "source": str(Path(source).resolve())}
+                simulator = getattr(type(value), "SIMULATOR", None)
+                if simulator is not None:
+                    identity["simulator"] = simulator
+                capture = self.config.getoption("toffee_ut_waveforms") and item.get_closest_marker("selftest") is None
+                setter = getattr(value, "SetWaveform", None)
+                suffix = None
+                if callable(setter) and (capture or simulator == "gsim"):
+                    get_format = getattr(value, "GetWaveFormat", None)
+                    suffix = get_format() if callable(get_format) else (None if simulator == "gsim" else "fst")
+                    if suffix not in ("fst", "vcd", "fsdb", "usdb"):
+                        suffix = None
+                if simulator == "gsim" and suffix is not None:
+                    # Record the package capability even on runs with capture disabled.
+                    identity["waveform_format"] = suffix
                 pair = ("toffee_ut_native_dut", identity)
                 if pair not in item.user_properties:
                     item.user_properties.append(pair)
-                if self.config.getoption("toffee_ut_waveforms") and item.get_closest_marker("selftest") is None:
+                if capture:
                     previous = self.waveforms.get(id(value))
                     if previous is None or previous[0]() is not value:
-                        setter = getattr(value, "SetWaveform", None)
                         error_message = None
                         path = None
-                        if not callable(setter):
-                            error_message = "Native DUT has no SetWaveform; provide a trace-enabled build"
+                        if suffix is None:
+                            error_message = "DUT package does not expose a supported waveform format; use a trace-enabled build"
                         else:
                             root = Path(self.config.getoption("toffee_ut_cases")).parent.resolve()
                             worker = getattr(self.config, "workerinput", {}).get("workerid", "main")
-                            path = root / "waveforms" / worker / f"dut-{self.waveform_index}.fst"
+                            path = root / "waveforms" / worker / f"dut-{self.waveform_index}.{suffix}"
                             self.waveform_index += 1
                             path.parent.mkdir(parents=True, exist_ok=True)
                             try:
@@ -238,6 +312,10 @@ class CaseEvidence:
                 row["roles"] = value
             elif key == "toffee_ut_native_dut" and value not in row["native_duts"]:
                 row["native_duts"].append(value)
+            elif key == "toffee_ut_vendor_coverage":
+                seen = row.setdefault("vendor_coverage", [])
+                if value not in seen:
+                    seen.append(value)
             elif key == "toffee_ut_seed":
                 row["declared_native_seed"] = value
             elif key == "toffee_ut_waveform" and value not in row["waveforms"]:

@@ -1,7 +1,7 @@
 
 # 串行批处理
 
-从 UCAgent 仓库根目录运行。先安装 ToffeeUT 所需的 Picker 和 Verilator，并为所选入口配置模型。
+从 UCAgent 仓库根目录运行。先安装单元测试所需的 Picker 和 Verilator，并为所选入口配置模型。
 
 ```bash
 # LangChain 自动执行
@@ -22,4 +22,4 @@ make -C examples/BatchRun api_batch DUTS='Adder Mux' \
   BATCH_OUTPUT=/tmp/ucagent-batches CFG=/absolute/path/to/config.yaml
 ```
 
-`APPLICATION` 默认 `toffee-ut:ut`，准备和启动使用同一工作流；`PREPARE_OPTIONS` 默认 `{}`。准备只复制输入，编译由工作流完成。显式使用 UnitTest 时可设置 `APPLICATION=unittest:unittest`，并通过 `PREPARE_OPTIONS` 提供其仿真器参数。`ARGS` 可传递额外的 UCAgent 参数。任务入口与工作区准备见本目录的 [Makefile](Makefile)。
+`APPLICATION` 默认 `toffee-ut:ut`，准备和启动使用同一工作流；`PREPARE_OPTIONS` 默认 `{}`。准备只复制输入，编译由工作流完成。`ARGS` 可传递额外的 UCAgent 参数。任务入口与工作区准备见本目录的 [Makefile](Makefile)。

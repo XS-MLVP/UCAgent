@@ -2,7 +2,7 @@
 # Chisel 源码验证
 
 本阶段确认当前 Chisel 源码与已冻结 architecture、Python 可执行规格和共用测试保持一致。
-先调用 Check 获取当前诊断；修复诊断指向的 Chisel 源码或共用测试，再以 RunTestCases 验证
+先调用 Check 获取当前诊断；修复诊断指向的 Chisel 源码或共用测试，再以 RunDesignTests 验证
 Python backend，最后调用 Check 复验 Chisel backend。所有行为期望必须来自同一套测试，不能
 为某个 backend 复制 expected、弱化断言、skip 或 xfail。
 
@@ -15,7 +15,7 @@ architecture 完全一致。编译、验证和报告收集均由 Check/Complete 
 1. 对照诊断中的 artifact 和 location 定位当前 Chisel 源码或测试。
 2. 对照 Spec、architecture 和 Python reference 确认期望行为。
 3. 修正参数、端口、位宽、signedness、reset、时序或 transaction 实现。
-4. 使用 RunTestCases 运行受影响节点，确认 Python backend 的共用合同仍通过。
+4. 使用 RunDesignTests 运行受影响节点，确认 Python backend 的共用合同仍通过。
 5. 调用 Check 验证 Chisel backend；继续修正最早的具体失败。
 6. 所有功能和源码证据通过后调用 Complete。
 

@@ -63,13 +63,7 @@ from design_with_ppa.checkers import (  # noqa: E402
     _run_workflow_ppa,
     select_best_accepted_record,
 )
-from unit_test.checkers.unit_test import (  # noqa: E402
-    BaseUnityChipCheckerTestCase,
-    UnityChipCheckerTestCase,
-)
-from unit_test.checkers import (  # noqa: E402
-    UnityChipCheckerTestCaseWithLineCoverage,
-)
+from design_with_ppa.checkers.test_contracts import SharedTestChecker
 
 
 
@@ -309,11 +303,11 @@ def test_rtl_regression_description_reports_partial_pass_progress(
                 "test_target": "test_dut_functional.py::test_case_4"
             }
         },
-        "waveform_test_case_name": "test_dut_functional.py::test_case_4",
+        "waveform": None,
         "waveform_retained": False,
     }
     assert "fix the selected RTL implementation" in result["next_action"]
-    assert "RunTestCases validates Python only" in result["next_action"]
+    assert "RunDesignTests validates Python only" in result["next_action"]
     assert "byte-to-element table" in result["next_action"]
     assert "A[i][0]*B[0][j] + A[i][1]*B[1][j]" in result["next_action"]
     assert "enough signed width" in result["next_action"]
@@ -518,7 +512,7 @@ def test_core_checker_passes_private_backend_option_to_pytest(
     test_dir.mkdir(parents=True)
     doc = tmp_path / "output" / "dut_functions_and_checks.md"
     doc.write_text("\n# Contract\n", encoding="utf-8")
-    checker = BaseUnityChipCheckerTestCase(
+    checker = SharedTestChecker(
         doc_func_check="output/dut_functions_and_checks.md",
         test_dir="output/tests",
         test_func_rules=[],

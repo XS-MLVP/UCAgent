@@ -14,24 +14,9 @@ import subprocess
 import tempfile
 from typing import Any
 from ucagent import Checker
-from unit_test.checkers.unit_test import (
-    BaseUnityChipCheckerTestCase,
-    UnityChipCheckerCoverageGroup,
-    UnityChipCheckerCoverageGroupBatchImplementation,
-    UnityChipCheckerDutApi,
-    UnityChipCheckerLabelStructure,
-    UnityChipCheckerTestCase,
-)
-from unit_test.checkers import (
-    UnityChipCheckerBatchTestsImplementation,
-    UnityChipCheckerLabelStructureRefine,
-    UnityChipCheckerMarkdownFileFormat,
-    UnityChipCheckerRefineTestCases,
-    UnityChipCheckerTestCaseWithLineCoverage,
-    UnityChipCheckerTestMustPass,
-    UnityChipCheckerTestTemplate,
-)
-from unit_test.checkers.toffee_report import check_line_coverage
+from design_with_ppa.checkers.test_contracts import SharedTestChecker
+from design_with_ppa.checkers.test_batches_base import LineCoverageTestChecker
+from design_with_ppa.checkers.report_data import check_line_coverage
 
 from ucagent.util.log import warning as log_warning
 from ..contracts import (
@@ -90,10 +75,10 @@ from .test_quality import (
     _api_assertion_quality_violations,
 )
 from . import runtime  # qualified so tests patch one runtime module
-from unit_test.test_report import check_has_assert_in_tc, is_run_report_pass
+from design_with_ppa.checkers.test_outcomes import check_has_assert_in_tc, is_run_report_pass
 
 
-class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
+class RTLLineCoverageChecker(LineCoverageTestChecker):
     """Run the authored RTL line-coverage gate with the selected language backend."""
 
     def __init__(
@@ -189,7 +174,7 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
                     "1. Open the artifact path and location reported below.\n"
                     "2. Restore the file under the configured test directory, keep it "
                     "workspace-local, and fix the Python syntax/encoding error.\n"
-                    "3. Run the shared tests with RunTestCases (Python reference), "
+                    "3. Run the shared tests with RunDesignTests (Python reference), "
                     "then call Check to regenerate RTL coverage."
                 ),
                 artifact=self.test_dir,
@@ -734,23 +719,11 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
             ):
                 pytest_args.append("--design-backend=rtl")
             kwargs["pytest_args"] = pytest_args
-            if self.doc_bug_analysis is None:
-                # Design delivery has no Bug-analysis document.  Reuse the core
-                # test runner and assertion checks, but bypass the verification
-                # checker path whose contract intentionally accepts confirmed DUT
-                # failures and requires a dynamic Bug document.
-                passed, result = self._run_design_regression(
-                    timeout=timeout,
-                    pytest_ex_env=pytest_ex_env,
-                    **kwargs,
-                )
-            else:
-                passed, result = UnityChipCheckerTestCase.do_check(
-                    self,
-                    timeout=timeout,
-                    pytest_ex_env=pytest_ex_env,
-                    **kwargs,
-                )
+            passed, result = self._run_design_regression(
+                timeout=timeout,
+                pytest_ex_env=pytest_ex_env,
+                **kwargs,
+            )
         finally:
             test_dir = resolve_workspace_path(workspace, self.test_dir)
             _cleanup_transient_coverage_data(test_dir)
@@ -1326,7 +1299,7 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
         # exception in the checker diagnostic.  This does not execute workspace
         # Python in the checker process; the test runner serializes the report.
         kwargs.setdefault("return_test_details", True)
-        report, stdout, stderr = BaseUnityChipCheckerTestCase.do_check(
+        report, stdout, stderr = SharedTestChecker.do_check(
             self,
             timeout=timeout,
             **kwargs,
@@ -1498,7 +1471,7 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
                     "the specified output, state, exception, or protocol event.\n"
                     "2. Derive the expected value independently; do not use truthiness, "
                     "self-comparison, or a placeholder assertion.\n"
-                    "3. Run the Python reference suite with RunTestCases, then run the "
+                    "3. Run the Python reference suite with RunDesignTests, then run the "
                     "same test and the complete RTL suite with Check."
                 ),
                 artifact=self.test_dir,

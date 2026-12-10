@@ -1,0 +1,4 @@
+runtime_options:
+  ut_native_build_recipe:
+    source_file: Adder/Adder.v
+  ut_run_seed: 19

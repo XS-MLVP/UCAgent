@@ -7,10 +7,7 @@ from pathlib import Path
 
 PLUGIN_SOURCE = Path(__file__).resolve().parent.parent / "src"
 REPOSITORY_ROOT = PLUGIN_SOURCE.parents[3]
-UNITTEST_PLUGIN_SOURCE = REPOSITORY_ROOT / "ucagent" / "applications" / "UnitTest" / "src"
 sys.path.insert(0, str(PLUGIN_SOURCE))
-if UNITTEST_PLUGIN_SOURCE.is_dir():
-    sys.path.insert(0, str(UNITTEST_PLUGIN_SOURCE))
 
 import hashlib
 import json
@@ -146,7 +143,7 @@ def _config(
                 "need_ref_model": False,
                 "mock_components_enabled": False,
             },
-            "tools": {"RunTestCases": {"test_dir": f"{output}/tests"}},
+            "tools": {"RunDesignTests": {"test_dir": f"{output}/tests"}},
         }
     )
     cfg._temp_cfg = {"DUT": "dut", "OUT": output}

@@ -41,6 +41,9 @@
 会提前释放的工厂对象仍需显式登记。每个真实用例必须能关联到同次运行的 DUT 构建，
 不能用另一个自检的原生覆盖冒充。
 
+使用 VCS 时，构造器接收 `DUTClass(*toffee_ut_sim_args(DUTClass, *sim_args))`，随后登记 DUT
+并在 fixture 收尾时调用 `Finish()`。其他后端可用同一 `toffee_ut_sim_args` 调用传递构造参数。
+
 `RunToffee(seed=...)` 传递请求种子；已有 fixture 还需核对它确实使用该值。收据里有
 requested_seed 不证明原生构造器实际采用了该 seed，不据此声称多 seed 已生效。
 直接 `toffee run` 时模板 seed 默认 1。

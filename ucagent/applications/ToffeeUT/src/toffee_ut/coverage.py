@@ -1,6 +1,7 @@
 """Inspect native counters and reconcile exact or compact zero-point reviews."""
 
 from collections import Counter
+import json
 from pathlib import Path
 import re
 import reprlib
@@ -101,7 +102,7 @@ def _unreviewed(locations, reviewed):
 
 
 def native_artifacts(workspace, project, dut, checked):
-    """Select one signed native DAT per build of the registered DUT."""
+    """Select one signed native counter dataset per build of the registered DUT."""
     from .layout import project_layout
 
     if checked["record"]["dut"] != dut:
@@ -152,12 +153,21 @@ def native_revisions(workspace, project, checked, artifacts):
 
 
 def native_points(workspace, project, dut, checked, *, artifacts=None):
-    """Project signed Verilator counters to the physical lines and exact review points."""
+    """Project signed counters to the source locations they actually identify."""
     builds = native_artifacts(workspace, project, dut, checked) if artifacts is None else artifacts
     revisions = native_revisions(workspace, project, checked, builds)
     points = {metric: [] for metric in NATIVE_METRICS}
     for build, artifact in builds.items():
         path = Path(artifact["path"])
+        if artifact["build"].get("simulator") == "vcs":
+            evidence = json.loads(path.read_bytes())
+            # VCS reports cumulative totals and misses, not counts for hit points.
+            # A source location is reviewable only when it identifies one miss.
+            locations = Counter((row["file"], row["line"]) for row in evidence["items"] if row["kind"] == "line")
+            if len([row for row in evidence["items"] if row["kind"] == "line"]) == evidence["metrics"].get("line", {}).get("uncovered"):
+                points["line"].extend({"build": build, "source": source, "line": line, "count": 0}
+                                      for (source, line), count in sorted(locations.items()) if source and line > 0 and count == 1)
+            continue
         lines = {}
         unmapped = False
         for key, count in _dat_points(path):
@@ -228,11 +238,20 @@ def coverage_index(workspace, project, dut, checked, *, artifacts=None, native=N
                              if native is None else native)
     result = {"artifacts": paths, "builds": len(builds)}
     locations = {}
+    vcs = {build: artifact["metrics"] for build, artifact in builds.items() if artifact["build"].get("simulator") == "vcs"}
     for metric, rows in points.items():
-        found, hit = len(rows), sum(row["count"] > 0 for row in rows)
+        key = "statement" if metric == "line" else metric
+        vendor = [metrics[key] for metrics in vcs.values() if metrics.get(key, {}).get("total") is not None]
+        vendor_found = sum(row["total"] for row in vendor)
+        vendor_hit = sum(row["covered"] for row in vendor)
+        located_vendor = sum(row["build"] in vcs for row in rows)
+        found = len(rows) - located_vendor + vendor_found
+        hit = sum(row["count"] > 0 for row in rows) + vendor_hit
         result[metric] = {"state": "collected" if found else "not_collected", "found": found, "hit": hit,
                           "coverage": hit * 100.0 / found if found else None,
                           "uncovered": [row for row in rows if not row["count"]]}
+        if vendor:
+            result[metric]["unlocated"] = vendor_found - vendor_hit - located_vendor
         for row in result[metric]["uncovered"]:
             position = (metric, row["build"], row["source"], row["line"])
             identities = locations.setdefault(position, set())
@@ -240,7 +259,9 @@ def coverage_index(workspace, project, dut, checked, *, artifacts=None, native=N
             if point in identities:
                 raise ValueError(f"Duplicated native zero-point identity: {position}")
             identities.add(point)
-    result["line"]["missing_builds"] = sorted(builds.keys() - {row["build"] for row in points["line"]})
+    native_lines = {row["build"] for row in points["line"] if row["build"] not in vcs}
+    native_lines.update(build for build, metrics in vcs.items() if metrics.get("statement", {}).get("total"))
+    result["line"]["missing_builds"] = sorted(builds.keys() - native_lines)
     return result, locations, set(builds)
 
 
@@ -287,6 +308,10 @@ def coverage_data(workspace, project, dut, checked, *, directory=None, index=Non
     review_path = local_path(workspace, (Path(project) / f"docs/reviews/{dut}-stage-evidence.md").as_posix())
     if review_document is None and not review_path.is_file():
         result["review"].update(_unreviewed(locations, reviewed))
+        missing_metrics = collection_issues(counters, thresholds)
+        if missing_metrics:
+            result["review"].update(issue_kind="coverage_metric_not_collected",
+                                    error=f"Configured native coverage not collected: {', '.join(missing_metrics)}")
         return result
     from .audit import read_spec
     issue_kind, location = "review_invalid", None
@@ -383,7 +408,9 @@ def coverage_data(workspace, project, dut, checked, *, directory=None, index=Non
                 gaps.append(row)
                 gap_points += count
         missing_metrics = [metric for metric in thresholds if targets[metric]["state"] == "not_collected"]
-        result["review"] = {"state": "gaps" if gaps or missing_metrics else "complete", "gaps": gaps,
+        aggregate_gaps = [metric for metric in thresholds if counters[metric].get("unlocated")
+                          and targets[metric]["state"] == "below_threshold"]
+        result["review"] = {"state": "gaps" if gaps or missing_metrics or aggregate_gaps else "complete", "gaps": gaps,
                              "tolerated": tolerated, "gap_points": gap_points, **remaining}
         if missing_metrics:
             result["review"].update(issue_kind="coverage_metric_not_collected",
@@ -394,7 +421,10 @@ def coverage_data(workspace, project, dut, checked, *, directory=None, index=Non
             result["review"]["location"] = f"{_preview(first.get('metric'))}:{_preview(first.get('source'))}:{_preview(first.get('line'))}"
             result["review"]["error"] = (f"Native coverage review has {len(gaps)} gap dispositions ({gap_points} zero points); "
                 f"metric={_preview(first.get('metric', 'line'))} build={_preview(first.get('build'))} "
-                f"source={_preview(first.get('source'))} line={_preview(first.get('line'))}")
+                 f"source={_preview(first.get('source'))} line={_preview(first.get('line'))}")
+        elif aggregate_gaps:
+            result["review"].update(issue_kind="coverage_gaps",
+                                    error=f"Native coverage below target for {', '.join(aggregate_gaps)}; inspect the simulator report")
     except (ValueError, KeyError, TypeError, OSError) as error:
         result["review"] = {"state": "invalid", "gaps": [], "tolerated": [], "issue_kind": issue_kind,
                             "error": str(error)[:1800], **_unreviewed(locations, reviewed)}

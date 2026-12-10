@@ -791,7 +791,7 @@ def test_managed_supervisor_stops_graph_after_plan_submission(tmp_path, monkeypa
         """Return a structured plan through the production tool dispatch."""
         def bind_tools(self, tools, **kwargs):
             """Verify that the model cannot obtain business or navigation tools."""
-            assert not {"EditTextFile", "Complete", "Exit", "RunTestCases"} & {t.name for t in tools}
+            assert not {"EditTextFile", "Complete", "Exit", "RunToffee"} & {t.name for t in tools}
             return self
         def get_num_tokens_from_messages(self, messages, tools=None):
             """Keep the test independent of downloaded tokenizers."""

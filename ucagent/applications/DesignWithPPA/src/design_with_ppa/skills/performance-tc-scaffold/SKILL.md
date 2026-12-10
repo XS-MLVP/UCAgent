@@ -17,7 +17,7 @@ The script deterministically aligns file paths, function names, the `performance
 
 Give every performance pytest node one deterministic stimulus or recorded seed, one unique VCD/FST, and one atomically written JSON sidecar. Preserve the base node IDs, parameters, seed, stimulus hash, input-trace hash, and waveform scope for every optimization round. Use the helpers and complete schemas in `guide_doc/performance_contract.md` and `guide_doc/performance_measurement.md`.
 
-Run each existing performance pytest with `RunTestCases`, or let `Check`/`Complete` run the complete set. Never execute performance code by directly importing a test/reference/adapter module or by using `python -c` or a temporary script.
+Run each existing performance pytest with `RunDesignTests`, or let `Check`/`Complete` run the complete set. Never execute performance code by directly importing a test/reference/adapter module or by using `python -c` or a temporary script.
 
 If a deterministic performance vector proves that the Python reference contradicts README, Spec, architecture, or FG/FC/CK behavior, repair the reference and rerun the affected functional and performance tests before collecting RTL evidence. Do not alter reference behavior or expected values to improve a measured metric or to match an incorrect RTL result. Any reference change invalidates existing RTL waveform and PPA evidence and requires those gates to run again.
 

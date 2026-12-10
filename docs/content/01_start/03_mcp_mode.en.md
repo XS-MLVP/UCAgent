@@ -6,7 +6,7 @@ MCP integration has two usage modes:
 1. **Command-line backend (recommended)**: Launch UCAgent using `--backend=opencode`, `--backend=codex`, etc. UCAgent starts the MCP Server, renders the client configuration, and invokes the external Code Agent, typically requiring only one terminal.
 2. **Manual dual-terminal**: Start only the UCAgent MCP Server, then manually start the MCP client in another terminal. This is suitable for debugging connection and interaction flows.
 
-The LangChain backend in normal mode does not require MCP. This page uses ToffeeUT for both integration methods. The standalone listener opened by `--mcp-server` defaults to `http://127.0.0.1:5000/mcp` and provides the workflow's file tools.
+The LangChain backend in normal mode does not require MCP. This page demonstrates both integration methods with a unit testing task. The standalone listener opened by `--mcp-server` defaults to `http://127.0.0.1:5000/mcp` and provides the workflow's file tools.
 
 ## 3.1 Prerequisites
 
@@ -22,7 +22,7 @@ First [install OpenCode V2](00_installation.en.md), then configure its model and
 export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 ```
 
-Start ToffeeUT with OpenCode:
+Start unit testing with OpenCode:
 
 ```bash
 ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
@@ -33,7 +33,7 @@ The CLI backend starts a private authenticated MCP endpoint before model work. U
 
 ## 3.3 Manual Dual-Terminal Integration (Using Codex as an Example)
 
-In Terminal A, start ToffeeUT and the MCP Server, then wait for Terminal B to connect:
+In Terminal A, start the unit testing task and its MCP Server, then wait for Terminal B to connect:
 
 ```bash
 ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \

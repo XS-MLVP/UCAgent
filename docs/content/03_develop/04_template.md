@@ -7,19 +7,22 @@ Checker 会检查哪些条件；它们本身不是测试结果，也不能替代
 
 ## 工作区中的相关目录
 
-以 `output/` 为工作区、显式选择 UnitTest 工作流的输出目录 `unit_test/` 为例：
+以 `output/` 为工作区、默认单元测试工程 `ut_project/` 为例：
 
 ```text
 output/
 ├── <DUT>/                  # DUT 源码、README 和输入资料
 ├── guide_doc/              # 运行时复制的指导文档
-├── unit_test/             # 工作流生成的文档、测试和覆盖率定义
-│   └── tests/              # pytest/toffee 测试文件
-├── uc_test_report/         # 测试工具生成的报告（如果运行了测试）
+├── ut_project/             # Toffee 验证工程
+│   ├── docs/               # 设计与验证规格、逐例缺陷、交付总结
+│   ├── dut/                # Picker 原生 DUT
+│   ├── env/                # DUT 环境
+│   ├── tests/              # pytest/Toffee 用例
+│   └── results/            # RunToffee 托管运行的报告与证据
 └── .ucagent/               # 运行配置快照、历史和状态
 ```
 
-`--output` 可以改变 `unit_test/` 的目录名。具体文件由当前配置的阶段、模板和 Checker
+`--output` 可以改变 `ut_project/` 的目录名。具体文件由当前配置的阶段、模板和 Checker
 决定，因此不要把某个示例中的完整文件树当作所有工作流的固定输出。
 
 ## guide_doc 和模板的区别
@@ -39,7 +42,7 @@ guide_doc 应写清以下内容：
 - 失败时如何检查输入、修复产物并重新调用 `Check`。
 
 运行时路径始终以工作区为根。例如在提示词中引用文件时写
-`guide_doc/dut_test_case.md section 3`，不要写本仓库的绝对路径。
+`guide_doc/ut_environment.md`，不要写本仓库的绝对路径。
 
 ### 生成模板
 
@@ -50,18 +53,7 @@ guide_doc 应写清以下内容：
 
 ## 常见产物
 
-显式选择的 UnitTest 工作流通常会在 `unit_test/` 生成以下几类内容，是否出现取决于当前
-阶段是否启用：
-
-- `*_basic_info.md`、`*_verification_needs_and_plan.md`：DUT 信息、验证需求和计划；
-- `*_functions_and_checks.md`：FG/FC/CK 功能模型，供测试和覆盖率定义引用；
-- `tests/*_api.py`、`tests/test_*.py`：测试接口、夹具和测试用例；
-- `*_function_coverage_def.py`：功能覆盖组、覆盖点和采样定义；
-- `*_line_coverage_analysis.md`：行覆盖结果和补测分析（需要配置对应阶段）；
-- `*_bug_analysis.md`、`*_test_summary.md`：Bug 证据和测试总结（需要配置对应阶段）。
-
-`uc_test_report/` 通常由 `RunUnityChipTest` 或项目自己的 Make 目标生成，可能包含
-HTML 和 JSON 报告。只有实际运行测试后，才能把报告中的通过率和覆盖率当作结果。
+单元测试的规格位于 `docs/spec/`，复核记录在 `docs/reviews/`，逐例缺陷报告在 `docs/bugs/`。既有 Toffee 工程也可在 `testbenches/<DUT>/` 下组织环境和测试。`RunToffee` 将每轮的报告、覆盖率和可用波形写入 `results/<run-id>/`，详见[仿真器与运行结果](../02_usage/15_simulators.md)。
 
 ## 如何添加一个自定义 guide_doc
 

@@ -84,7 +84,7 @@ def contracts(workspace, dut, project):
                     raise ValueError(f"Requirement source does not exist: {row['source']}")
                 resolved_source = source.resolve()
                 if row["basis"] == "confirmed" and (resolved_source == path.resolve() or any(
-                        candidate.suffix.lower() in {".v", ".sv", ".vh", ".svh", ".scala"}
+                        candidate.suffix.lower() in {".v", ".sv", ".vh", ".svh", ".scala", ".fir"}
                         for candidate in (source, resolved_source))):
                     raise ValueError(f"Confirmed requirement {row['id']} needs an independent source, not its own contract or RTL")
                 if row["basis"] == "confirmed":
@@ -313,10 +313,11 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
         static_candidates = []
         problems.append("static_review_missing")
     native_builds = [row["build"] for row in checked["manifest"].get("artifacts", []) if row["kind"] == "native"]
+    native_builds.extend(checked["manifest"].get("native_builds", ()))
     expected_class = "DUT" + project_layout(workspace, dut, project)["export_name"]
     native_missing = [node for node, case in functional.items()
                       if case["phases"].get("call", {}).get("outcome") in {"passed", "failed"}
-                      and not any(identity["class"] == build["name"] == expected_class and identity["source"] in build["files"]
+                      and not any(identity["class"] == build["name"] == expected_class and identity["source"] in build.get("files", {})
                                   for identity in case["native_duts"] for build in native_builds)]
     if native_missing or not functional:
         problems.append("missing_per_case_native_registration")
@@ -324,6 +325,11 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
         problems.append("missing_native_build_evidence")
     from .coverage import coverage_artifact_revision, coverage_data
     native_coverage = coverage_data(workspace, project, dut, checked, thresholds=thresholds)
+    for artifact in checked["manifest"].get("artifacts", ()):
+        if artifact["kind"] == "native_summary":
+            coverage_artifact_revision(root.resolve() / checked["record"]["run"], artifact, checked["record"])
+            native_coverage.setdefault("native_summaries", []).append({"build": artifact["build"]["build_id"],
+                "simulator": artifact["build"]["simulator"], "path": artifact["path"], "metrics": artifact["metrics"]})
     native_coverage["required"] = (checked["record"]["line_coverage_required"]
                                    if line_coverage_required is None else line_coverage_required)
     if native_coverage["required"]:
@@ -389,7 +395,7 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
              "native_coverage": native_coverage,
             "requested_seed": checked["record"]["seed"],
             "coverage_artifacts": [row["path"] for row in checked["manifest"].get("artifacts", [])
-                                   if row["kind"] in {"html", "functional"}],
+                                    if row["kind"] in {"html", "vendor_html", "functional", "native_summary"}],
              "receipt_signature": checked["record"]["signature"],
              "case_counts": {label: {"total": len(rows), "outcomes": dict(Counter(row["status"] for row in rows))}
                              for label, rows in (("all", list(cases.values())), ("functional", list(functional.values())),

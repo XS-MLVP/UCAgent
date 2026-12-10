@@ -16,11 +16,11 @@
 
 1. 读取 requirements_manifest.required_tools 和每个业务阶段的输入输出，建立按依赖排序的单工具队列。每批默认只处理一个工具，只读取当前工具直接相关的需求片段与阶段输入输出；完成当前 spec、fixture 和简短摘要后才进入下一批，禁止一次读取全部工具细节、fixture 或未来源码。
 2. 为当前批 required_tool 创建 .workflow/tool_specs/<name>.yaml；每个 spec 必须包含正向、边界和失败测试，禁止只保留 <smoke_tool>。expected.ok=true 的测试输入夹具必须放在 .workflow/tool_tests/cases/，禁止创建根目录 examples，禁止依赖会在发布清理中删除的 output/、reports/ 或 .workflow/logs/。
-3. 区分两类路径：写入子工作流 spec/config 的路径保持 `.workflow/...` 或 `output/...`；当前外层 Builder Agent 调用 `ReadTextFile`、`PathList`、`GetFileInfo`、`RunTestCases` 等工具时，必须使用 `{TEST_WORKFLOW_ROOT}/.workflow/...` 或 `{TEST_WORKFLOW_ROOT}/output/...`。不得把子工作流相对路径直接交给外层工具。
+3. 区分两类路径：写入子工作流 spec/config 的路径保持 `.workflow/...` 或 `output/...`；当前外层 Builder Agent 调用 `ReadTextFile`、`PathList`、`GetFileInfo` 等工具时，必须使用 `{TEST_WORKFLOW_ROOT}/.workflow/...` 或 `{TEST_WORKFLOW_ROOT}/output/...`。不得把子工作流相对路径直接交给外层工具。
 4. 会创建或修改文件的测试，其输出路径必须放在 output/tool_tests/ 下；不得把输出写回只读的 docs/、tools/ 或 .workflow/tool_tests/cases/ 输入夹具目录，以保证 direct 和 MCP 两种运行方式一致。
 5. 每个业务工具的正向测试必须覆盖需求中声明的核心能力，而不是只验证返回结构。例如声明支持图片、表格、页码、格式转换或协议解析时，spec 必须提供包含这些特性的夹具，并在 data_required_keys 或后续 inspector 中验证真实产物。
 6. 工具至少覆盖需求解析中要求的 为 requirements_manifest.required_tools 中列出的全部业务工具设计 specs能力。
-7. 业务工具测试由 `.workflow/tool_specs/*.yaml` 驱动，必须在 `{TEST_WORKFLOW_ROOT}` 内运行 `make check_tool_specs` 和 `make test_tools`。全部 spec 写完后各运行一次，只读取汇总、失败工具名和必要失败片段，禁止逐份预读所有 fixture。不得虚构 `test_tool_checks.py`，也不得用外层 `RunTestCases`/pytest 代替 `tool_direct_runner`。
+7. 业务工具测试由 `.workflow/tool_specs/*.yaml` 驱动，必须在 `{TEST_WORKFLOW_ROOT}` 内运行 `make check_tool_specs` 和 `make test_tools`。全部 spec 写完后各运行一次，只读取汇总、失败工具名和必要失败片段，禁止逐份预读所有 fixture。不得虚构 `test_tool_checks.py`，也不得用外层 pytest 代替 `tool_direct_runner`。
 8. 修复全部协议和测试错误后 Complete。
 
 ## 关键文件的最小可通过版本
@@ -56,7 +56,7 @@ checks:
 | Checker 连续失败 | 产物只满足文件存在，没有满足字段或证据契约 | 阅读完整 Checker 返回值和本阶段最小版本，修正生成逻辑后重跑；不得删除 Checker |
 | 规划检查失败 | 覆盖了旧内容、阶段顺序错误或记录过短 | 保留原文件，使用 WorkflowPlanAppender 追加当前唯一阶段记录 |
 | 为了通过而修改候选结果 | 把工作流缺陷误当成一次性产物问题 | 修正生成规范、工具或 Checker，并保留失败证据；禁止代替工作流手工伪造结果 |
-| `RunTestCases` 或 `GetFileInfo` 报外层 `.workflow/tool_tests/cases` 不存在 | 把只对子工作流内部有效的 `.workflow/...` 路径直接传给了外层 Builder 工具 | spec/config 中继续写 `.workflow/...`；外层工具调用改用 `{TEST_WORKFLOW_ROOT}/.workflow/...`，不要在外层 workspace 创建同名补丁目录 |
+| `GetFileInfo` 报外层 `.workflow/tool_tests/cases` 不存在 | 把只对子工作流内部有效的 `.workflow/...` 路径直接传给了外层 Builder 工具 | spec/config 中继续写 `.workflow/...`；外层工具调用改用 `{TEST_WORKFLOW_ROOT}/.workflow/...`，不要在外层 workspace 创建同名补丁目录 |
 | pytest 报 `test_tool_checks.py` 不存在或收集 0 项 | 把 YAML spec 驱动的工具测试误当成 pytest 测试 | 在 `{TEST_WORKFLOW_ROOT}` 内运行 `make check_tool_specs`、`make check_tools` 和 `make test_tools`；测试入口是 `.workflow/checkers/tool_direct_runner.py`，不得创建虚假的 pytest 文件 |
 
 ## FAQ 维护规则

@@ -6,7 +6,7 @@ rtl2spec:
   mode: run
   export_docs: true
 
-unitytest:
+toffee_ut:
   enabled: false
   workspace: verification
 

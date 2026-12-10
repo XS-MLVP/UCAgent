@@ -17,7 +17,7 @@ Add the following when starting UCAgent:
 
 This option exits the process when the workflow passes its checks and the Agent successfully calls `Exit`. Batch scripts should also check the exit code, stage status, and actual artifacts.
 
-After preparing separate workspaces as described in [Normal Mode](../01_start/02_normal_mode.md), run ToffeeUT tasks sequentially:
+After preparing separate workspaces as described in [Normal Mode](../01_start/02_normal_mode.md), run unit testing tasks sequentially:
 
 ```bash
 set -e

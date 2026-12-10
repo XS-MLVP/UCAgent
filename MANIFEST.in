@@ -1,14 +1,12 @@
 # Framework distribution contents.
 #
-# The bundled workflow-plugin projects live in ucagent/applications/. ToffeeUT and
-# UnitTest ship with the framework (via package-data in pyproject.toml); the other
-# projects and all plugin test suites stay source-tree only and are distributed
-# as their own packages.
+# The framework bundles ToffeeUT. Other maintained applications have separate
+# distributions; historical UnitTest documentation stays in the source tree.
 prune ucagent/applications/Formal
 prune ucagent/applications/DesignWithPPA
 prune ucagent/applications/RTL2Spec
 prune ucagent/applications/ACT4
 prune ucagent/applications/ToffeeUT/tests
-prune ucagent/applications/UnitTest/tests
+prune ucagent/applications/UnitTest
 global-exclude *.py[cod]
 global-exclude __pycache__

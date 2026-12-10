@@ -15,7 +15,7 @@ from ucagent.util.file_policy import deepest_matching_write_entry, is_file_write
 
 from .artifact_batch import BatchWriteArgs, write_batch
 from .audit import audit_project, summarize
-from .build import build_dut
+from .build import Simulator, build_dut
 from .build_receipts import validate_package_receipts
 from .case_pack import export_case
 from .coverage import collection_issues, coverage_artifact_revision, configured_thresholds, coverage_data, coverage_index, native_artifacts, native_revisions
@@ -248,7 +248,7 @@ class RunArgs(BaseModel):
     timeout: int = Field(default=0, ge=0, le=3600, description="Seconds; zero uses the configured test timeout.")
     seed: int | None = Field(default=None, ge=1, le=MAX_RUN_SEED, description="Requested native seed; null uses the task seed. The project fixture must pass this seed to the native constructor.")
     waveforms: bool = Field(default=True, description="Capture native DUT waveforms before test execution. Does not advance simulation or change pin writes; false explicitly omits waveform capture.")
-    coverage_batch: CoverageBatch | None = Field(default=None, description="Optional exact coverage claims to validate before a full run. Compare with CoverageInfo(view='delta', run=...). Remaining zeros and unmet targets are reported, not execution prerequisites. Omit to acquire independent full evidence.")
+    coverage_batch: CoverageBatch | None = Field(default=None, description="Optional Verilator coverage claims to validate before a full run. Compare with CoverageInfo(view='delta', run=...). Remaining zeros and unmet targets are reported, not execution prerequisites. Omit to acquire independent full evidence.")
 
 
 class CoverageArgs(BaseModel):
@@ -256,7 +256,7 @@ class CoverageArgs(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     metric: Literal["line", "branch", "toggle"] = Field(default="line", description="Metric whose uncovered physical counters to inspect; absent metrics remain not_collected.")
-    view: Literal["points", "groups", "delta"] = Field(default="points", description="Read exact zero points, the source-line directory, or compare a targeted run against zeros in the published full.")
+    view: Literal["points", "groups", "delta"] = Field(default="points", description="Read reported misses or their source-line directory. For Verilator, delta compares a targeted run against zeros in the published full.")
     build: str | None = Field(default=None, min_length=1, description="Optional exact native build ID filter; never a glob.")
     source: str | None = Field(default=None, min_length=1, description="Optional exact counter source path filter; no path rewriting or globbing.")
     line: int | None = Field(default=None, ge=0, description="Optional exact source line, or the start of a range with end_line.")
@@ -277,7 +277,7 @@ class CoverageInfo(UCTool):
     """Inspect signed simulator counters and the current line-gap review."""
 
     name: str = "CoverageInfo"
-    description: str = "Read signed line/branch/toggle zero points or source-line groups. With view=delta and a targeted run, compare with the published full and distinguish pending coverage from justified baseline zeros. Supports exact build/source/line filters. Never runs tests or changes targets."
+    description: str = "Read signed line/branch/toggle coverage and locate reported misses. Verilator supports exact targeted delta comparisons with the published full; VCS reports cumulative metrics. Supports exact build/source/line filters."
     args_schema: type[BaseModel] = CoverageArgs
     workspace: str
     project: str
@@ -437,8 +437,9 @@ class BuildArgs(BaseModel):
     """Select existing workspace RTL, not shell commands or arbitrary build flags."""
 
     model_config = ConfigDict(extra="forbid")
-    source_file: str | None = Field(default=None, description="Workspace-relative top-level .v or .sv source. Omit all arguments to use the registered recipe.")
+    source_file: str | None = Field(default=None, description="Workspace-relative .v/.sv source (or complete .fir for GSim). Omit all arguments to use the registered recipe.")
     top: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$", description="RTL top name; defaults to the active DUT name.")
+    simulator: Simulator = Field(default="verilator", description="Native simulator for this build: verilator, vcs, gsim, or uvs.")
     filelist: list[str] = Field(default_factory=list, description="Additional explicit workspace-relative .v/.sv dependencies.")
     jobs: int = Field(default=2, ge=1, le=32, description="Native build parallelism.")
     build_timeout: int | None = Field(default=None, ge=1, le=14400, strict=True, description="Positive native build budget in seconds, at most 14400; null uses the configured ut_timeout. Independent of test budgets. Ask the operator for a sufficient call window before a long build.")
@@ -455,6 +456,9 @@ def registered_build(cfg):
         return None
     if hasattr(recipe, "as_dict"):
         recipe = recipe.as_dict()
+    simulator = runtime.get_value("ut_simulator", None)
+    if isinstance(recipe, dict) and simulator is not None:
+        recipe = {"simulator": simulator, **recipe}
     args = BuildArgs.model_validate(recipe, strict=True)
     if not args.source_file:
         raise ValueError("ut_native_build_recipe requires source_file")
@@ -473,26 +477,29 @@ class BuildToffeeDUT(UCTool):
     """Build the actual supplied DUT package with predictable, bounded Picker options."""
 
     name: str = "BuildToffeeDUT"
-    description: str = "Build supplied RTL with Verilator. With an operator-registered recipe, call without arguments to build or reuse an output-bound matching package. Otherwise provide explicit RTL inputs and options. Refuses to replace existing packages."
+    description: str = "Build supplied RTL using the selected Picker simulator. With an operator-registered recipe, call without arguments to build or reuse an output-bound matching package. Otherwise provide explicit RTL inputs and options. Refuses to replace existing packages."
     args_schema: type[BaseModel] = BuildArgs
     workspace: str
     project: str
     dut: str
     cfg: Any
 
-    def _run(self, source_file=None, top=None, filelist=None, jobs=2, run_manager=None,
+    def _run(self, source_file=None, top=None, filelist=None, jobs=2, run_manager=None, simulator=None,
              timing=False, rtl_defines=None, include_dirs=None, build_timeout=None):
         """Validate arguments and native-output permissions before invoking Picker."""
         try:
-            args = BuildArgs(source_file=source_file, top=top,
+            selected = self.cfg.get_value("runtime_options.ut_simulator", None)
+            args = BuildArgs(source_file=source_file, top=top, simulator=simulator or selected or "verilator",
                               filelist=[] if filelist is None else filelist, jobs=jobs,
                               timing=timing, rtl_defines=[] if rtl_defines is None else rtl_defines,
                               include_dirs=[] if include_dirs is None else include_dirs, build_timeout=build_timeout)
             registered = registered_build(self.cfg)
             if registered is not None:
-                if args != BuildArgs() and args != registered:
+                if args != BuildArgs(simulator=selected or "verilator") and args != registered:
                     raise ValueError("Use BuildToffeeDUT() with the registered recipe; overrides are not allowed")
                 args = registered
+            if selected is not None and args.simulator != selected:
+                raise ValueError(f"This task selected {selected}. Set ut_simulator before starting a different build.")
             if not args.source_file:
                 raise ValueError("Provide source_file or configure ut_native_build_recipe")
             root = local_path(self.workspace, self.project, allow_root=True)
@@ -510,7 +517,7 @@ class BuildToffeeDUT(UCTool):
                 raise ValueError(f"Build budget {timeout}s needs a BuildToffeeDUT call window of at least {timeout + 60}s; "
                                  "ask the operator to grant that window, then retry without shortening the build budget")
             return build_dut(self.workspace, self.dut, self.project, args.source_file,
-                             top=args.top, filelist=args.filelist, jobs=args.jobs, timing=args.timing,
+                             top=args.top, filelist=args.filelist, simulator=args.simulator, jobs=args.jobs, timing=args.timing,
                              rtl_defines=args.rtl_defines, include_dirs=args.include_dirs,
                               timeout=timeout,
                              cancelled=self.is_force_exit, progress=lambda message: self.stream_queue.put(message))
@@ -555,11 +562,14 @@ class RunToffee(ManagerTool):
             if requested_seed is None:
                 requested_seed = cfg.seed
             line_required = cfg.get_value("runtime_options.ut_line_coverage", True)
+            simulator = cfg.get_value("runtime_options.ut_simulator", None)
             thresholds = configured_thresholds(cfg)
             defaults = default_targets(root, project_layout(self.workspace, self.dut, self.project))
             full = not args.keyword and not args.markers and (not args.targets or set(args.targets) == set(defaults))
             if args.coverage_batch is not None and (not full or not line_required):
                 raise RunCoveragePreflight("coverage_batch requires a full selection with native coverage enabled")
+            if args.coverage_batch is not None and simulator not in (None, "verilator"):
+                raise RunCoveragePreflight("coverage_batch requires Verilator point counters. Call RunToffee() for a new full run.")
             runtime = load_runtime_config(self.workspace)
             with ExitStack() as stack:
                 if full:
@@ -583,11 +593,13 @@ class RunToffee(ManagerTool):
                             if not record["line_coverage_required"]:
                                 missing.append("native coverage request")
                         for artifact in checked["manifest"].get("artifacts", ()):
-                            if artifact["kind"] in {"native", "functional", "html"}:
+                            if artifact["kind"] in {"native", "native_summary", "functional", "html", "vendor_html", "native_viewers"}:
                                 coverage_artifact_revision(root / record["run"], artifact, record)
                         if args.waveforms:
                             for case in checked["cases"]["cases"].values():
-                                if case["native_duts"] and not case.get("waveforms"):
+                                if (not case["selftest"] and not case.get("waveforms") and any(
+                                        dut.get("simulator") != "gsim" or dut.get("waveform_format")
+                                        for dut in case["native_duts"])):
                                     missing.append("waveforms")
                                 for wave in case.get("waveforms", ()):
                                     waveform_revision(root, record, wave["path"])
@@ -615,9 +627,13 @@ class RunToffee(ManagerTool):
                                    python_paths=[runtime["ucagent_python_path"], *runtime.get("plugin_python_paths", [])],
                                    cancelled=lambda: self.is_force_exit() or self.manager.agent.is_break(),
                                    progress=lambda message: self.stream_queue.put(message))
-                if not full and result["ok"]:
-                    result["next_action"] = (f"With a published full, use CoverageInfo(view='delta', run={result['run']!r}) "
-                                             "with the affected source filters. Continue with exact targets for any actionable zeros.")
+                if not full and result["ok"] and line_required:
+                    if simulator == "vcs":
+                        result["next_action"] = ("Check the targeted outcomes, then use RunToffee() for new full coverage. "
+                                                 "Review the cumulative metrics and located misses with CoverageInfo.")
+                    elif simulator in (None, "verilator"):
+                        result["next_action"] = (f"With a published full, use CoverageInfo(view='delta', run={result['run']!r}) "
+                                                 "with the affected source filters. Continue with exact targets for any actionable zeros.")
                 return result
         except RunCoveragePreflight as error:
             return {"ok": False, "error_code": "UT_COVERAGE_PREFLIGHT", "error": str(error)[:1800],

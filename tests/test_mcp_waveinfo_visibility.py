@@ -21,11 +21,10 @@ def _agent(ignore_tools: list[str] | None = None):
     agent = SimpleNamespace(
         tool_list_base=[named("ReadTextFile")],
         tool_list_task=[named("Check")],
-        tool_list_ext=[named("RunTestCases")],
+        tool_list_ext=[named("RunToffee")],
         tool_list_plugin=[
             named("WaveInfo"),
-            named("ApplyWaveInfoEvidence"),
-            named("ReviewWaveInfoEvidenceBatch"),
+            named("CoverageInfo"),
             named("AnalyzePPA"),
         ],
         tool_list_file=[named("PathList"), named("EditTextFile")],
@@ -45,10 +44,9 @@ def test_no_file_ops_keeps_bounded_waveform_tools_but_hides_generic_file_tools()
     assert [tool.name for tool in tools] == [
         "ReadTextFile",
         "Check",
-        "RunTestCases",
+        "RunToffee",
         "WaveInfo",
-        "ApplyWaveInfoEvidence",
-        "ReviewWaveInfoEvidenceBatch",
+        "CoverageInfo",
         "AnalyzePPA",
     ]
 
@@ -61,10 +59,9 @@ def test_regular_mcp_mode_exposes_waveform_and_file_tools():
     assert [tool.name for tool in tools] == [
         "ReadTextFile",
         "Check",
-        "RunTestCases",
+        "RunToffee",
         "WaveInfo",
-        "ApplyWaveInfoEvidence",
-        "ReviewWaveInfoEvidenceBatch",
+        "CoverageInfo",
         "AnalyzePPA",
         "PathList",
         "EditTextFile",
@@ -118,17 +115,3 @@ def test_supervisor_endpoint_keeps_delegation_permissions():
     agent.test_tools = [SimpleNamespace(name="SubAgentTool")]
     for disabled in (False, True):
         assert [tool.name for tool in _collect_mcp_tools(agent, disabled)] == ["SubAgentTool"]
-
-
-def test_unittest_workflows_declare_required_mcp_tools(monkeypatch):
-    """Standalone UnitTest workflows declare file tools in both supported runtime boolean modes."""
-
-    root = Path(__file__).parents[1] / "ucagent/applications/UnitTest/src/unit_test/workflows"
-    for enabled in ("true", "false"):
-        monkeypatch.setenv("NEED_REF_MODEL", enabled)
-        monkeypatch.setenv("IGNORE_MOCK_COMPONENT", enabled)
-        for name in ("unittest", "incremental", "vibe"):
-            cfg = load_yaml_with_env_vars(str(root / f"{name}.yaml"))
-            assert cfg["runtime_options"]["required_mcp_tools"] == [
-                "ReadTextFile", "EditTextFile", "ReplaceStringInFile", "DeleteTextLines",
-            ]

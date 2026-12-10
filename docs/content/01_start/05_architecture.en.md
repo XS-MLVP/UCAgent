@@ -5,13 +5,13 @@ After completing the onboarding process, you can understand UCAgent through four
 
 ## Input Materials
 
-ToffeeUT uses RTL and independent requirement documents, then simulates through a Picker-exported DUT Python package. Use `BuildToffeeDUT` during the workflow or register an existing package in the configuration. Starting `ucagent` alone does not mean compilation or verification has completed.
+Unit testing uses RTL and independent requirement documents, then simulates through a Picker-exported DUT Python package. Use `BuildToffeeDUT` during the workflow or register an existing package in the configuration. Starting `ucagent` alone does not mean compilation or verification has completed.
 
 `<workspace>/<DUT>/README.md` should describe the interfaces, timing, functionality, and verification goals. If the requirements are incomplete, the materials should be supplemented first to avoid letting the Agent guess the design behavior. Custom documentation workflows can use other types of inputs and do not necessarily require a DUT package.
 
 ## Workspace and Output Directory
 
-`workspace` is the permitted project directory. ToffeeUT defaults to `ut_project` for its artifacts; `--output` overrides it.
+`workspace` is the permitted project directory. The default unit testing workflow writes artifacts to `ut_project`; `--output` overrides it.
 
 ```text
 output/                     # workspace passed at startup

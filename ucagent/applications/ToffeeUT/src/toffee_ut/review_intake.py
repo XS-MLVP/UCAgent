@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import shutil
 
+from ucagent.core.workspace.preparation import PICKER_SIMULATORS
+
 from .audit import case_report_identity, case_slug, contracts, read_spec
 from .build_receipts import package_files, validate_package_receipts
 from .case_history import check_origin_binding, read_origin
@@ -62,6 +64,49 @@ def _pack_files(folder):
 def _input_name(project, label):
     """Project and explicit workspace inputs share a single workspace-relative destination."""
     return label.removeprefix('workspace:') if label.startswith('workspace:') else (Path(project) / label).as_posix()
+
+
+def native_build_records(manifest):
+    """Return the signed native build records from artifacts and the explicit manifest index."""
+    records = [row.get('build') for row in manifest.get('artifacts', ())
+               if row.get('kind') == 'native' and isinstance(row.get('build'), dict)]
+    index = manifest.get('native_builds', ())
+    if not isinstance(index, (list, tuple)) or any(not isinstance(build, dict) for build in index):
+        raise ValueError('manifest.native_builds must list native build records')
+    records.extend(index)
+    return records
+
+
+def native_binding(native_duts, builds, *, class_name, source, assets):
+    """Require one registration whose class, source, backend and package bytes agree.
+
+    The actual Verilator registration carries a ``simulator`` key in addition to
+    ``class`` and ``source``. Compare the backend only when both the registration
+    and the signed build declare one; matching only the class name never
+    establishes a comparable native run.
+    """
+    if not isinstance(native_duts, list) or len(native_duts) != 1 or not isinstance(native_duts[0], dict):
+        return False
+    identity = native_duts[0]
+    simulator = identity.get('simulator')
+    if (identity.get('class') != class_name or identity.get('source') != source
+            or simulator is not None and simulator not in PICKER_SIMULATORS):
+        return False
+    native = {str((Path(source).parent / name).resolve()): sha
+              for name, sha in assets.items() if not name.endswith('.xscfg')}
+    for build in builds:
+        if build.get('name') != class_name or build.get('files') != native:
+            continue
+        backend = build.get('simulator')
+        if backend is not None and backend not in PICKER_SIMULATORS:
+            continue
+        # A manifest build may omit the backend; compare it only when both
+        # registrations actually declare one. Class/source and package hashes
+        # above remain mandatory in every case.
+        if simulator is not None and backend is not None and backend != simulator:
+            continue
+        return True
+    return False
 
 
 def case_directory(plan, node):
@@ -184,9 +229,9 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
     if any(sources.get(f'dut/{dut}/{name}') != sha for name, sha in assets.items()):
         raise ValueError('Native package identity differs from the original signed sources')
     native_files = {str((package / name).resolve()): sha for name, sha in assets.items() if not name.endswith('.xscfg')}
-    native_builds = [row['build'] for row in checked['manifest'].get('artifacts', []) if row['kind'] == 'native']
+    native_builds = native_build_records(checked['manifest'])
     bound_package = any(name.endswith('.so') for name in assets) and any(
-        build['name'] == native_class and build['files'] == native_files for build in native_builds)
+        build.get('name') == native_class and build.get('files') == native_files for build in native_builds)
     registered = {}
     for node, (report, _, _, issue, origin) in sorted(selected.items()):
         if origin:
@@ -216,7 +261,9 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
         failure = phases[phase].get('failure', '')
         if any(not isinstance(phases[p].get('failure'), str) for p in failed):
             raise ValueError(f'{node}: missing original diagnostic for a failed phase')
-        native_bound = bound_package and row['native_duts'] == [{'class': native_class, 'source': str(wrapper.resolve())}]
+        native_bound = bound_package and native_binding(
+            row['native_duts'], native_builds, class_name=native_class,
+            source=str(wrapper.resolve()), assets=assets)
         if issue.get('classification') == 'rtl' and (row['selftest'] or not native_bound):
             raise ValueError(f'{node}: RTL issue needs original per-case native evidence from dut/{dut}')
         registered[node] = {'case': case_slug(report), 'classification': issue.get('classification'), 'status': row['status'],

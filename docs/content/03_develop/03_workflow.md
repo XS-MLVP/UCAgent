@@ -30,12 +30,12 @@
 | 14 | `refine_test_cases_based_on_functional_points` | 执行 |
 | 15 | `static_bug_validation` | 执行 |
 | 16 | `generate_random_test_cases` | 执行 |
-| 17 | `line_coverage_analysis_and_improvement` | 默认执行，`runtime_options.ut_line_coverage=true` |
+| 17 | `line_coverage_analysis_and_improvement` | Verilator、VCS 默认执行，由 `runtime_options.ut_line_coverage` 控制 |
 | 18 | `verification_review_and_summary` | 执行 |
 | 19 | `record_and_report_bugs` | 执行 |
 | 20 | `follow_up_failed_cases` | `runtime_options.ut_case_followup` 为 `reproduce` 或 `fix` 时执行 |
 
-人工环境规格审核、人工环境实现审核和 Mock 阶段分别由 `runtime_options.ut_human_env_spec_review`、`runtime_options.ut_human_env_review`、`runtime_options.ut_mock_components` 控制，默认关闭。没有文档时生成的候选要求保持 inferred/open；阶段存在或被跳过不代表已验证。Formal、Vibe、Increment 是应用工作流（分别经 `--application formal:formal`、`unittest:vibe`、`unittest:incremental` 选用），不能套用上表的验收配置。
+人工环境规格审核、人工环境实现审核和 Mock 阶段分别由 `runtime_options.ut_human_env_spec_review`、`runtime_options.ut_human_env_review`、`runtime_options.ut_mock_components` 控制，默认关闭。没有文档时生成的候选要求保持 inferred/open；阶段存在或被跳过不代表已验证。Formal 等独立应用工作流按自己的阶段验收。
 
 ## 2. 阶段字段
 
@@ -170,7 +170,7 @@ hmcheck_set <runtime_stage_index> true
 
 ## 5. Checker 配置
 
-Checker 类通过 `clss` 指定。短名优先从已加载插件的 Checker 注册表解析，未命中时再从 `ucagent.core.checkers` 查找；完整路径可指向自定义模块。使用插件短名必须先加载提供方，不能假定 UnitTest 的领域 Checker 属于通用核心：
+Checker 类通过 `clss` 指定。短名优先从已加载插件的 Checker 注册表解析，未命中时再从 `ucagent.core.checkers` 查找；完整路径可指向自定义模块。使用插件短名必须先加载提供方：
 
 ```yaml
 checker:
@@ -196,7 +196,7 @@ checker:
 - 用 `Check` 完成当前批次并暴露下一批；single 由 Agent 调用 `Complete`，multi 按授权范围完成子阶段并提交，由框架收尾，不为每批重新创建 Sub；
 - 失败诊断只返回有界的缺失范围和下一步，不要把整个源码或日志塞入提示。
 
-功能行映射阶段另有约束：`file_list` 是唯一权威输入；不把 `guide_doc` 当作映射目标；每个非空物理行都要有 FG/FC/CK 或有理由的 `IGNORE`；一个区间最多 100 行。详见 `guide_doc/dut_line_func_map.md` 及默认配置中的 `functional_line_mapping_gap_analysis`。
+ToffeeUT 的规格映射检查以登记的实际输入文档为准。格式见运行时 `guide_doc/ut_contracts.md`。
 
 ## 7. 自定义工作流
 
@@ -212,7 +212,7 @@ ucagent <workspace> <DUT> \
 
 ## 8. 运行时快照
 
-配置解析后，UCAgent 在工作区写入 `.ucagent/runtime_config.json`。它只包含已解析的非敏感字段，例如 `DUT`、`OUT`、`runtime_options` 和 `ucagent_python_path`。声明了 `tools.RunTestCases.test_dir` 的工作流额外携带 `test_output_dir` 与 `current_test_report`（最新测试报告的共享指针）；无测试目录的工作流两者皆不携带。Skill 脚本应读取该快照，不要从脚本位置猜测源码路径或重新解释环境变量；快照中的 `ucagent_python_path` 必须是包含当前 `ucagent/__init__.py` 的绝对路径。
+配置解析后，UCAgent 在工作区写入 `.ucagent/runtime_config.json`。它只包含已解析的非敏感字段，例如 `DUT`、`OUT`、`runtime_options` 和 `ucagent_python_path`。Skill 脚本应读取该快照，不要从脚本位置猜测源码路径或重新解释环境变量；`ucagent_python_path` 是包含当前 `ucagent/__init__.py` 的绝对导入根。
 
 工作区 `.ucagent/` 及其全部内容对 Agent/LLM 只读。统一系统提示禁止模型通过文件工具、后端原生工具、shell 或脚本创建、修改、删除、移动这些文件或更改其权限，用户自定义系统提示也保留此规则。内置文件工具强制拒绝写入，opencode 生成配置同时禁止原生编辑该目录；读取仍然可用。UCAgent 及公开工作流工具仍可维护配置快照、进度与证据。遇到运行环境阻塞时，模型应报告诊断和所需人工操作；由操作者修正配置或环境并重启 UCAgent，不让模型修改运行状态或框架/插件源码来修复环境。已启动的进程不会自动重新加载配置、系统提示或后端权限。
 

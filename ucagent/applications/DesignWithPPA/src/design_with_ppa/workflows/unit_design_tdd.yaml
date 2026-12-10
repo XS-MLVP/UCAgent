@@ -97,6 +97,7 @@ guide_doc:
       - design_final_report.md
       - design_input_and_architecture.md
       - design_observation_contract.md
+      - design_spec_line_map.md
       - design_ut_contract.md
       - performance_contract.md
       - performance_measurement.md
@@ -109,31 +110,19 @@ guide_doc:
     ignore: []
   core_copy_policy:
     default_action: ignore
-    retain:
-      - dut_api_instruction.md
-      - dut_fixture.md
-      - dut_function_coverage_def.md
-      - dut_functions_and_checks.md
-      - dut_line_coverage.md
-      - dut_line_func_map.md
-      - dut_test_case.md
-      - dut_test_case_random.md
-      - dut_test_template.md
+    retain: []
     override: []
     ignore: []
 
 skill:
-  # Core UnitTest general skills describe verification-only Bug workflows that are
-  # not part of this design mission. Workflow-local optional skills remain available.
   general_skill_list: []
 
 # Stage manager tools, resolved by name from the loaded plugins' registry.
-manager_tools: ["RunTestCases"]
+manager_tools: ["RunDesignTests"]
 
 tools:
-  RunTestCases:
+  RunDesignTests:
     test_dir: "{OUT}/tests"
-    free_runner_clss: "unit_test.checkers.UnityChipCheckerTestFree"
   ignore_tools: ["WorkDiff", "WorkCommit", "RunBashCommand"]
 
 # The rendered shared conftest is template-managed: every pytest gate depends
@@ -162,7 +151,7 @@ mission:
 
       先实现 Python 可执行规格、统一 API 和一套 FG/FC/CK pytest，再实现
       `{RTL_LANGUAGE}` 电路；两者必须通过同一套功能与性能测试。不得复制测试逻辑、弱化断言、
-      skip/xfail 或伪造验证证据。Python 代码只通过 `RunTestCases` 或 Check/Complete 执行；
+      skip/xfail 或伪造验证证据。Python 代码只通过 `RunDesignTests` 或 Check/Complete 执行；
       `{RTL_LANGUAGE}` 验证、波形收集和 PPA 分析只通过 Check/Complete 执行。
 
       README、Spec、已确认的 architecture 和 FG/FC/CK 功能合同是行为权威。Python reference
@@ -207,7 +196,7 @@ mission:
         - "先调用 CurrentTips，逐一读取当前阶段列出的 reference_files，再处理当前阶段的主要产物；需求或验证证据证明共享 reference/测试基础设施不符合权威合同时，可以同步修正并重跑受影响门禁。"
         - "写完当前任务后调用 Check；修正全部明确诊断并通过后，记录阶段日志并调用 Complete。"
         - "Check/Complete 默认返回精简诊断（failure_summary 或 progress_summary）；诊断不足以定位问题时，用相同阶段参数重调 `Check(stage_args={\"full_output\": true})` 或 `Complete(stage_args={\"full_output\": true})` 获取完整 check_info 与 STDOUT/STDERR。full_output 只控制返回信息不影响验证；默认不要开启，以免重复占用上下文。"
-        - "Python reference、API、fixture、coverage 和测试只通过 RunTestCases 或 Check/Complete 执行。"
+        - "Python reference、API、fixture、coverage 和测试只通过 RunDesignTests 或 Check/Complete 执行。"
         - "Python reference 不是永久冻结的 oracle：只按 README、Spec、architecture 和 FG/FC/CK 修正；动态修正时同步核对对应 FG/FC/CK 的功能覆盖；TC 可以与 reference 一同完善，也可以单独完善，但最终必须让受影响 TC、功能覆盖和相关门禁通过；不得为匹配错误 RTL、错误测试、旧 expected 或 PPA 结果而改。"
         - "只编写当前选定的 `{RTL_LANGUAGE}` 电路源码；验证与 PPA 分析由 Check/Complete 执行。"
         - "CurrentTips 列出的参考文件、当前产物、工具诊断及固定路径 `{OUT}/tests/{DUT}_reference.py` 是完整输入；仅在需求或验证证据要求时读取并修正 reference，不调用内建 Explore/task/subagent，不搜索包实现或无关源码。"
@@ -317,13 +306,13 @@ stage:
         task:
           - "目标：让每份 Spec 的每个非空物理行都有语义准确的 FG/FC/CK 映射或有具体理由的 IGNORE，实现需求到检测点的逐行可追溯。"
           - "第1步：每个批次开始和每次 Check 后立即调用 CurrentTips；优先处理当前 Spec 行块 `{CURRENT_LINE_BLOCKS}`，规范映射目标为 `{CURRENT_LINE_MAP_TARGETS}`。已经正确映射的其他行块可以保留，Check 会复验并计入进度。"
-          - "第2步：按 `guide_doc/dut_line_func_map.md` 读取当前行块原文和已有 FG/FC/CK，只把每个非空物理行映射到语义准确的完整标签路径；确实不描述功能、接口、约束、状态、时序或边界时才写具体 IGNORE 理由。"
+          - "第2步：按 `guide_doc/design_spec_line_map.md` 读取当前行块原文和已有 FG/FC/CK，只把每个非空物理行映射到语义准确的完整标签路径；确实不描述功能、接口、约束、状态、时序或边界时才写具体 IGNORE 理由。"
           - "第3步：若 CurrentTips 列出 `ext/design-with-ppa/spec-line-mapping`，读取其 SKILL.md 后，把本批语义决定一次性传给 `write_line_map.py`，由脚本原子维护规范映射；未列出 Skill 时，手工将当前范围累计写入 `{OUT}/line_map/*_line_func_map.txt`。每个区间必须使用包含端点的 `start-end`，单行也写成 `10-10`；每块不超过 `{MAX_LINE_BLOCK_LINES}` 行，不创建带行号后缀的替代文件。"
           - "第4步：调用 Check 复验当前 batch，并同步统计规范映射文件中其他已正确完成的行块；按 `error_code` 修正遗漏、范围、标签或理由后再次 Check。"
           - "第5步：Check 通过后再次调用 CurrentTips 获取下一批；只有 CurrentTips 显示无剩余行块时才调用 Complete。"
         reference_files:
           - "guide_doc/design_input_and_architecture.md"
-          - "guide_doc/dut_line_func_map.md"
+          - "guide_doc/design_spec_line_map.md"
           - "{OUT}/{DUT}_functions_and_checks.md"
           - "{OUT}/{DUT}_design_needs_and_plan.md"
         skill_list:
@@ -419,7 +408,7 @@ stage:
       - "第2步：用独立 smoke 阶段验证 reset、非默认合法 transaction 和非法 API，再开始 coverage 与完整功能 UT。"
       - "第3步：按 FG/FC/CK 建立覆盖模型和带占位断言的测试模板。"
       - "第4步：逐批实现 directed、boundary、invalid、reset、sequence、组合和 deterministic-random 用例。"
-      - "第5步：用 RunTestCases 执行 Python 测试，用 Check/Complete 复验，直到全部通过。"
+      - "第5步：用 RunDesignTests 执行 Python 测试，用 Check/Complete 复验，直到全部通过。"
     stage:
       - name: python_reference_model
         desc: "Python pin-compatible 可执行参考模型"
@@ -519,7 +508,7 @@ stage:
           - "第1步：调用 CurrentTips，读取已经通过静态合同的 reference、adapter、fixture、API 和 smoke 规范；本阶段只实现 `{OUT}/tests/test_{DUT}_smoke.py`。"
           - "第2步：实现固定命名的 reset、legal transaction 和 invalid API 三个 smoke 节点，第一参数都为 `env`。测试不得读取实现类型、访问私有 DUT、调用私有事件/transaction helper、读取 active transaction 状态或篡改事件证据。"
           - "第3步：legal transaction 使用可静态识别的非默认数据，并精确比较独立写出的非默认 expected；禁止全零、复位等价输入输出、从 DUT 输出反推 expected 或弱化断言。invalid 节点必须验证 API 明确拒绝非法请求。"
-          - "第4步：用 RunTestCases 逐个执行三个精确节点，保留必要 STDOUT/STDERR；若失败证据明确指向基础设施、reference、adapter、fixture 或 API，可以只回修被证据指向的共享产物并重新执行其合同检查，不能 skip/xfail，也不能提前编写后续功能测试。"
+          - "第4步：用 RunDesignTests 逐个执行三个精确节点，保留必要 STDOUT/STDERR；若失败证据明确指向基础设施、reference、adapter、fixture 或 API，可以只回修被证据指向的共享产物并重新执行其合同检查，不能 skip/xfail，也不能提前编写后续功能测试。"
           - "第5步：调用 Check 执行完整静态复核和受控 smoke pytest；全部通过并生成 smoke evidence 后 Complete，不手写报告或直接 import 工作区模块。"
         reference_files:
           - "guide_doc/python_dut_interface.md"
@@ -731,7 +720,7 @@ stage:
           - "第1步：每批开始调用 CurrentTips，逐个打开当前测试节点的 docstring、mark_function、关联 CK 与 API。若其他模板已经被正确实现，不要恢复占位；Check 会把这些节点纳入同一次验证并更新进度。"
           - "第2步：为每个节点设计独立 expected、完整输入、reset/前置状态和可观察断言；删除占位断言，不从 DUT 输出反推 expected。"
           - "第3步：在原模板函数中逐个实现并立即落盘，禁止追加同名 `def`；每次保存后检查整文件顶层测试函数名唯一，且 `mark_function` 引用该唯一函数。测试文件在模块顶层从 `{DUT}_api` 导入所需 `api_{DUT}_*`；DUT transaction/reset 优先调用这些 API。禁止访问 `env._dut`、私有事件/transaction 方法、active transaction 表，或给 `last_event`、`last_event_data` 等公开观测字段赋值。每个返回值都用 `==` 对比从 README、Spec、architecture 和 FG/FC/CK 独立推导的精确 expected；reference 只有在先确认符合这些权威来源后才能用于交叉核对。禁止非零、truthiness、范围合法性或自比较代替功能结果。"
-          - "第4步：每完成一个文件，用 `RunTestCases('{TEST_BATCH_RUN_ARGS}')` 运行当前精确节点；target 相对 `{OUT}/tests`，不得直接 import 或运行临时脚本。"
+          - "第4步：每完成一个文件，用 `RunDesignTests(targets=[当前批次的精确节点])` 运行当前精确节点；target 相对 `{OUT}/tests`，不得直接 import 或运行临时脚本。"
           - "第5步：先用 README、Spec、architecture 和 FG/FC/CK 判断失败根因。若证据表明 reference 的功能、状态、reset、时序、非法输入或边界实现不符合这些权威合同，应直接修正 reference；它不是永久冻结文件。动态修正 reference 时必须同步核对对应 FG/FC/CK 的功能覆盖；TC 可以与 reference 一同完善，也可以单独完善，不要求同一轮修改，但最终必须重新运行所有受影响 TC，确认功能覆盖真实命中并通过相关门禁。同步修正被影响的 observation contract、coverage predicate、adapter、API、fixture 或 expected，并重新运行当前节点及所有受影响的 Python 节点。若 reference 已符合权威合同而测试失败，只修复测试基础设施或独立 expected；不得把 reference/expected 改成当前失败结果。已正确完成的其他批次测试必须保留。"
           - "第6步：Check 通过后再次 CurrentTips；无剩余节点时 Complete。"
         reference_files:
@@ -784,7 +773,7 @@ stage:
           - "当前优先复核的 CK": "{LIST_CURRENT_CKS}"
           - "第1步：每批开始调用 CurrentTips，读取当前 CK 文档节选和关联测试，确认测试真实构造触发条件。"
           - "第2步：确认每个测试有独立 expected、可观察断言、正确 reset/sequence，且不是只有 mark_function 的空关联。"
-          - "第3步：补充当前 CK 缺失的 boundary、invalid、reset 或组合场景，并通过 RunTestCases 执行新增节点。"
+          - "第3步：补充当前 CK 缺失的 boundary、invalid、reset 或组合场景，并通过 RunDesignTests 执行新增节点。"
           - "若复核发现 reference 对该 CK 的行为与 README、Spec、architecture 或 FG/FC/CK 不一致，修正 reference 和受影响 expected 后重新运行相关节点；不要把已确认的需求改成当前实现结果。"
           - "第4步：用 `Check(stage_args={\"refined\": {\"<完整CK路径>\": \"具体复核结果\"}})` 至少登记当前批次；可同时登记已经正确复核的其他 canonical CK，未知或无证据的记录仍会失败。"
           - "第5步：Check 通过后再次 CurrentTips；无剩余 CK 时 Complete。"
@@ -822,7 +811,7 @@ stage:
           - "当前优先判断和处理的 CK": "{LIST_CURRENT_CKS}"
           - "第1步：每批开始调用 CurrentTips，逐项判断当前 CK 是否能通过受约束的确定性随机输入扩大状态/数据覆盖。"
           - "第2步：适合时在 `test_{DUT}_random*.py` 使用固定 seed、`test_utils.repeat_count()`、字面量 mark_function、独立 expected 和真实断言；mark_function 只关联该随机测试采样能实际命中的 CK。"
-          - "第3步：用 RunTestCases 运行新增随机节点并修复全部失败；不适合随机化的 CK 写出与其行为相关的具体理由，且不要在随机测试中 mark_function 这些 CK。"
+          - "第3步：用 RunDesignTests 运行新增随机节点并修复全部失败；不适合随机化的 CK 写出与其行为相关的具体理由，且不要在随机测试中 mark_function 这些 CK。"
           - "随机向量暴露 reference 与权威功能合同不一致时可以修正 reference，并重跑受影响的 directed 与 random 节点；若 reference 符合合同，则修复测试或输入约束，不能用当前输出反推 expected。"
           - "第4步：调用 `Check(stage_args={\"generated\": {\"<完整CK路径>\": \"用例路径或不适用理由\"}})`，至少提交当前批次；可同时提交已正确分析的其他 canonical CK，Check 会运行完整随机测试集合后统一记账。"
           - "第5步：Check 通过后再次 CurrentTips；无剩余 CK 时 Complete。"
@@ -856,7 +845,7 @@ stage:
         task:
           - "目标：Python 全功能门禁——全部 directed、boundary、invalid、reset、sequence、组合与 random 节点通过，无占位断言，每个 CK 关联且覆盖 predicate 真实命中，并生成 regression 摘要。"
           - "第1步：调用 CurrentTips，确认所有功能模板已实现、所有 CK 已关联且随机批次已完成。"
-          - "第2步：用 RunTestCases 运行全部 directed、boundary、invalid、reset、sequence、组合和 random 节点。"
+          - "第2步：用 RunDesignTests 运行全部 directed、boundary、invalid、reset、sequence、组合和 random 节点。"
           - "第3步：Python reference 在本门禁仍可修改。先对照 README、Spec、architecture 和 FG/FC/CK 修正其功能、状态、reset、时序、非法输入或边界实现，再同步受影响的 adapter、API、fixture、coverage、expected 和测试。动态修正 reference 时必须同步核对对应 FG/FC/CK 的功能覆盖；TC 可以与 reference 一同完善，也可以单独完善，但最终必须重新运行所有受影响 TC，并确认对应功能覆盖真实命中、相关测试门禁全部通过。不得为了让错误测试通过而反推 reference/expected，也不得 skip、xfail、弱化断言或保留 DUT Bug。"
           - "第4步：确认不存在 `assert False, \"Not implemented\"`，每个 CK 被明确关联且对应功能覆盖 predicate 合法命中。"
           - "第5步：调用 Complete 进行独立全量复验并生成 Python regression 摘要；失败后按诊断修复再重试。"
@@ -1001,8 +990,8 @@ stage:
           - "第3步：若诊断表明 Python reference 失败，先对照 README、Spec、architecture 和 FG/FC/CK 定位根因；reference 不是永久冻结文件，其功能、状态、reset、时序、非法输入或边界实现错误时应直接修正，并同步受影响的 adapter、API、fixture、coverage、expected 或共用测试。重新运行同一目标且 Python 当前版本通过后，系统才会比较 RTL。"
           - "第4步：若诊断表明 Python reference 通过而 RTL 失败，先对照 README、Spec 和 FG/FC/CK 复核该失败向量的 expected 与 reference：若 TC 或 reference 自身与权威合同不一致，先修正它们并重跑受影响的 Python 节点，系统确认 Python 当前版本通过后再比较 RTL；否则保持与 README/Spec 一致的 expected，不要把测试期望改成 RTL 的错误输出，逐个失败向量检查端口打包、decode/product/accumulate/encode 数据路径、signed width、数值单位/缩放、舍入/饱和，以及全部时钟在 reset/首次 Step 前的注册、RefreshComb/Step 顺序、latency 和 handshake，只修复证据指向的当前 `{RTL_LANGUAGE}` 实现。"
           - "第5步：需要快速复验一个失败节点时，使用诊断中 `rtl_debug.targeted_check` 的精确参数调用 Check；target 必须是相对 `{OUT}/tests` 的一个非性能 pytest node。系统会自动用相同节点依次验证 Python reference 和当前 RTL。定向 Check 只更新当前进度，不生成全量通过凭据。"
-          - "第6步：RTL 失败时系统保留最近失败运行的波形。若诊断中 `rtl_debug.waveform_retained=true`，使用同一对象的 `waveform_test_case_name` 调用 WaveInfo，先列出或筛选 clock/reset、handshake、输入、输出和相关内部信号，再依据真实边沿与数据变化修复当前 RTL；不要用 RunTestCases 重新生成 RTL 波形。WaveInfo 的三步调用（无参数清单 → 信号目录与事件 pattern → 精确窗口/周期对齐）、共享测试访问内部信号的边界、临时 `$display` 日志与高频根因清单见 `guide_doc/rtl_backend.md` 的“RTL 调试方法”一节。"
-          - "第7步：不得直接运行或 import RTL 测试、skip/xfail 或弱化断言；RunTestCases 只验证 Python，不能证明本阶段 RTL 通过。单 TC 修复后继续 Check；最终调用不带 test_target 的 Complete 全量复验并生成 `{OUT}/reports/{DUT}_rtl_regression.json` 和 `{OUT}/{DUT}_rtl_test_summary.md`。"
+          - "第6步：RTL 定向失败时，若 `rtl_debug.waveform_retained=true`，将 `rtl_debug.waveform` 传给 InspectDesignWaveform。先查信号目录，再用精确 `signal_groups` 和 `begin_time`/`end_time` 取得窗口，依据实际时钟边沿、握手和数据变化定位首错。RTL 调试步骤见 `guide_doc/rtl_backend.md` 的‘RTL 调试方法’。"
+          - "第7步：不得直接运行或 import RTL 测试、skip/xfail 或弱化断言；RunDesignTests 只验证 Python，不能证明本阶段 RTL 通过。单 TC 修复后继续 Check；最终调用不带 test_target 的 Complete 全量复验并生成 `{OUT}/reports/{DUT}_rtl_regression.json` 和 `{OUT}/{DUT}_rtl_test_summary.md`。"
         skill_list:
           - "ext/design-with-ppa/rtl-tdd-backend"
         force_use_skill: false
@@ -1051,7 +1040,7 @@ stage:
           - "第5步：若 `error_code=rtl_line_coverage_generation_failed`，根据诊断中的产物状态、报告错误、pytest returncode 和 stdout/stderr 检查 fixture：RTL DUT 必须在 reset/Step 前绑定覆盖率，收尾时先 `Finish()` 写完 dat，再调用 `set_line_coverage()` 注册它；修复后重新运行完整当前 TC 集。"
           - "第6步：按 `guide_doc/rtl_line_coverage.md` 的“覆盖率排障流程”逐项检查：`get_coverage_groups(env)` → `adapter.bind_coverage(groups)` →（RTL）`adapter.configure_test_artifacts(...)` 必须在首个 reset/Step 前完成；测试运行后依次 `set_func_coverage(request, groups)` → `adapter.finish()` → `set_line_coverage(request, coverage_path, ignore=None)`。再读取 `uc_test_report/toffee_report.json:coverages.line.error`、`line_dat/code_coverage.json` 和 `merged.info`，不要手写或复制这些机器文件。"
           - "第7步：若 `error_code=rtl_line_coverage_below_threshold`，先用 machine JSON 定位 authored `{RTL_LANGUAGE}` 的真实未覆盖行并分类（死代码 / 缺测试 / 共享基础代码），再按优先级选择提升手段：(1) 删除与 Spec 无关或不可达的生成/遗留 RTL 代码——减少分母是最直接的方式，删除前确认 architecture 与功能合同不引用它；(2) 为 Spec 中可达但未测的行为增加 directed/boundary/reset/sequence/random 测试；(3) 对确实必需但无法逐行触发的共享/公共功能代码或基础库 glue 代码，同时写入 raw `.ignore` 和 `{RTL_SOURCE_VALIDATION_REPORT}` 的唯一 proof（标明 proof kind 与精确理由）。三种手段按行分类混合使用，不要只用增加测试一种。"
-          - "第8步：每个正常 `api_{DUT}_*` 调用都必须用 `==` 比较独立推导的精确期望值，禁止 `is not None`、`!= 0`、truthiness 或自比较；测试修改先用 RunTestCases 验证 reference 路径，再调用 Check 自动复验当前 `{RTL_LANGUAGE}` 实现，并按完整诊断修复。实现选择和 pytest 参数由运行时自动管理，不要在测试中手动切换。"
+          - "第8步：每个正常 `api_{DUT}_*` 调用都必须用 `==` 比较独立推导的精确期望值，禁止 `is not None`、`!= 0`、truthiness 或自比较；测试修改先用 RunDesignTests 验证 reference 路径，再调用 Check 自动复验当前 `{RTL_LANGUAGE}` 实现，并按完整诊断修复。实现选择和 pytest 参数由运行时自动管理，不要在测试中手动切换。"
           - "第9步：确认 `{OUT}/uc_test_report/toffee_report.json` 的全部共享 TC 为 PASSED，`line_dat/code_coverage.json` 和 `merged.info` 已由同一次 RTL 回归生成，公开 authored-source 分析报告与 machine JSON 数值一致，功能回归和覆盖率门禁全部通过后调用 Complete。"
         reference_files:
           - "guide_doc/design_ut_contract.md"
@@ -1131,7 +1120,7 @@ stage:
       - "第2步：若 CurrentTips 列出 `ext/design-with-ppa/performance-tc-scaffold`，读取其 SKILL.md 并先调用 `scaffold_performance_tests.py`，从性能合同准确生成全部 measurement_test 节点；未列出 Skill 时手工创建。每个函数必须以 `test_{DUT}_performance_` 开头、使用 `@pytest.mark.performance`、第一参数为 `env` 并包含 `request`。"
       - "第3步：按 `guide_doc/performance_measurement.md` 使用共享 API、确定性 stimulus/固定 seed、仿真 cycle/time 和 transaction 计算指标；禁止 pytest wall-clock。"
       - "第4步：Python 模式分支必须验证功能结果和性能换算；RTL 模式分支在固定 observation window 后 flush，并调用 `write_performance_result` 写入当前波形的 sidecar。"
-      - "第5步：逐个用 `RunTestCases('test_{DUT}_performance.py::test_{DUT}_performance_...')` 运行 Python 模式，修复全部失败；不得直接 import 测试或 reference。"
+      - "第5步：逐个用 `RunDesignTests(targets=['test_{DUT}_performance.py::test_{DUT}_performance_...'])` 运行 Python 模式，修复全部失败；不得直接 import 测试或 reference。"
       - "第6步：若性能向量证明 reference 的功能、状态或时序不符合 README、Spec、architecture 或 FG/FC/CK，可以修正 reference，并重新运行受影响的全部功能与性能节点；不得为了得到更好性能数据而改变功能语义或 expected。调用 Check 核对命名、marker、node/合同一一绑定并复跑全部 Python 性能 TC；至少两个节点全部通过后 Complete。"
     reference_files:
       - "guide_doc/performance_contract.md"

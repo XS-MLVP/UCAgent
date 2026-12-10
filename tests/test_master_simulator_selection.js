@@ -8,10 +8,10 @@ const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, '../ucagent/interfaces/server/templates/launch.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const simulators = [
-  {value: 'verilator', label: 'Verilator', enabled: true, waveform_suffix: 'fst'},
-  {value: 'vcs', label: 'VCS', enabled: true, waveform_suffix: 'fsdb'},
-  {value: 'gsim', label: 'GSim', enabled: false, waveform_suffix: 'fst', reason: 'Not found in Master PATH: gsim'},
-  {value: 'uvs', label: 'UVS', enabled: true, waveform_suffix: 'usdb'},
+  {value: 'verilator', label: 'Verilator', enabled: true, access_mode: 'mem_direct', waveform_suffix: 'fst'},
+  {value: 'vcs', label: 'VCS', enabled: true, access_mode: 'dpi', waveform_suffix: 'fsdb'},
+  {value: 'gsim', label: 'GSim', enabled: false, access_mode: 'mem_direct', waveform_suffix: null, reason: 'Not found in Master PATH: gsim'},
+  {value: 'uvs', label: 'UVS', enabled: true, access_mode: 'dpi', waveform_suffix: 'usdb'},
 ];
 
 /** Load the complete Launch script with radio-group exclusivity and delegated change events. */
@@ -167,8 +167,12 @@ test('all simulator previews use the matching access mode and waveform suffix', 
     page.choose(item.value);
     const args = page.evaluate('buildPickerArgs();');
     assert.equal(args[args.indexOf('--sim') + 1], item.value);
-    assert.equal(args[args.indexOf('--rw') + 1], item.value === 'verilator' ? '1' : '0');
-    assert.equal(args[args.indexOf('-w') + 1], `/tmp/launch/workspace/Adder/Adder.${item.waveform_suffix}`);
+    assert.equal(args[args.indexOf('--rw') + 1], item.access_mode);
+    if (item.waveform_suffix) {
+      assert.equal(args[args.indexOf('-w') + 1], `/tmp/launch/workspace/Adder/Adder.${item.waveform_suffix}`);
+    } else {
+      assert(!args.includes('-w') && !args.includes('-c'));
+    }
   }
 });
 

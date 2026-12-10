@@ -41,11 +41,12 @@ def master(tmp_path, monkeypatch):
     return server, TestClient(server._app), bin_dir
 
 
-def add_sources(server):
+def add_sources(server, *, firrtl=False):
     """Create a workspace with the RTL and requirement consumed by compilation."""
     ws = server._create_workspace()
-    server._store_file_bytes(ws["workspace_id"], "main_verilog", "Adder.v",
-                             b"module Adder(); endmodule\n", "upload", "")
+    name, source = ("Adder.fir", b"circuit Adder :\n  module Adder :\n") if firrtl else (
+        "Adder.v", b"module Adder(); endmodule\n")
+    server._store_file_bytes(ws["workspace_id"], "main_verilog", name, source, "upload", "")
     server._store_file_bytes(ws["workspace_id"], "requirement", "needs.md",
                              b"Verify addition.\n", "upload", "")
     return ws
@@ -53,14 +54,15 @@ def add_sources(server):
 
 @pytest.mark.parametrize("transport", ["compile", "picker", "compile/stream", "compile/start"])
 @pytest.mark.parametrize("simulator,suffix,access", [
-    ("verilator", "fst", "1"), ("gsim", "fst", "0"),
-    ("vcs", "fsdb", "0"), ("uvs", "usdb", "0"),
+    ("verilator", "fst", "mem_direct"), ("gsim", None, "mem_direct"),
+    ("vcs", "fsdb", "dpi"), ("uvs", "usdb", "dpi"),
 ])
 def test_compile_transports_dispatch_selected_simulator(master, simulator, suffix, access, transport):
     """Each API must execute and persist the same simulator, access mode, and waveform path."""
     server, client, _ = master
-    ws = add_sources(server)
+    ws = add_sources(server, firrtl=simulator == "gsim")
     base = f"/api/workspace/{ws['workspace_id']}"
+    assert client.post(f"{base}/verilog/modules", json={}).json()["modules"] == ["Adder"]
     response = client.post(f"{base}/{transport}", json={
         "selected_module": "Adder", "simulator": simulator,
         "picker_args": ["--vflag", "-Wall"],
@@ -89,14 +91,19 @@ def test_compile_transports_dispatch_selected_simulator(master, simulator, suffi
     command = json.loads((Path(ws["workspace_dir"]) / "picker-command.json").read_text())
     assert command[command.index("--sim") + 1] == simulator
     assert command[command.index("--rw") + 1] == access
-    assert command[command.index("-w") + 1] == str(Path(ws["picker_workspace"]) / "Adder" / f"Adder.{suffix}")
+    assert command[command.index("--tname") + 1] == "Adder"
+    if suffix:
+        assert command[command.index("-w") + 1] == str(Path(ws["picker_workspace"]) / "Adder" / f"Adder.{suffix}")
+    else:
+        assert command[1].endswith("Adder.fir")
+        assert not {"-w", "-c", "--fs", "--filelist"}.intersection(command)
     assert command[-2:] == ["--vflag", "-Wall"]
     assert compile_info["picker_command"][1:] == command
     assert Path(compile_info["readme_path"]).read_text() == "Verify addition.\n"
     assert server._workspaces[ws["workspace_id"]]["compile"]["simulator"] == simulator
     # A successful compile only authorizes a launch with the same simulator.
     request = {"workspace_id": ws["workspace_id"], "selected_module": "Adder",
-               "simulator": simulator, "picker_args": ["--vflag", "-Wall"]}
+               "simulator": simulator, "picker_args": ["--vflag", "-Wall"], "use_zip_workspace": False}
     assert server._validated_launch_context(request)[3] == "success"
     request["simulator"] = "vcs" if simulator != "vcs" else "verilator"
     with pytest.raises(ValueError, match="Please compile first"):
@@ -338,7 +345,7 @@ def test_relaunch_needs_no_compiler_availability(master, has_compile_record):
         return {"task_id": workspace["task_id"], "process_status": "starting"}
 
     with patch.object(server, "_launch_validated_task", side_effect=launch):
-        response = client.post("/api/relaunch", json={"workspace_id": ws["workspace_id"]})
+        response = client.post("/api/relaunch", json={"workspace_id": ws["workspace_id"], "use_zip_workspace": False})
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "ok"
 
@@ -348,7 +355,7 @@ def test_relaunch_needs_no_compiler_availability(master, has_compile_record):
 def test_launch_reuses_recorded_simulator_without_discovery(master, simulator, tools_available):
     """Launching a compiled DUT must reuse its compiler regardless of current tool availability or priority."""
     server, client, bin_dir = master
-    ws = add_sources(server)
+    ws = add_sources(server, firrtl=simulator == "gsim")
     response = client.post(f"/api/workspace/{ws['workspace_id']}/compile", json={
         "selected_module": "Adder", "simulator": simulator,
     })
@@ -368,14 +375,15 @@ def test_launch_reuses_recorded_simulator_without_discovery(master, simulator, t
         patch.object(server, "_picker_simulator_options", side_effect=AssertionError("Launch must not discover compilers")),
         patch.object(server, "_launch_validated_task", side_effect=launch),
     ):
-        request = server._normalized_launch_request({
-            "workspace_id": ws["workspace_id"], "selected_module": "Adder",
-        })
+        body = {"workspace_id": ws["workspace_id"], "selected_module": "Adder"}
+        if simulator == "uvs":
+            rejected = client.post("/api/tasks", json=body)
+            assert rejected.status_code == 400 and "original compile directory" in rejected.text
+            body["use_zip_workspace"] = False
+        request = server._normalized_launch_request(body)
         assert server._validated_launch_context(request)[3] == "success"
         assert request["simulator"] == simulator
-        response = client.post("/api/tasks", json={
-            "workspace_id": ws["workspace_id"], "selected_module": "Adder",
-        })
+        response = client.post("/api/tasks", json=body)
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "ok"
 

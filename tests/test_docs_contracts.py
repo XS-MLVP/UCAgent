@@ -25,22 +25,21 @@ STARTUP_PAGES = (
 
 
 @pytest.mark.parametrize("locale", ("", ".en"))
-def test_documented_toffeeut_and_legacy_workflows_match_configuration(locale):
-    """Keep the new-project path and the compatibility note accurate."""
+def test_documented_toffeeut_workflow_matches_configuration(locale):
+    """Keep the ToffeeUT startup path and the migration documentation accurate."""
     assert load_yaml_with_env_vars(str(ROOT / "ucagent/core/locales/zh.yaml"))["applications"] == ["toffee-ut"]
     selector = "ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml"
-    legacy = load_yaml_with_env_vars(str(ROOT / "ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml"))
     options = (CONTENT / f"02_usage/03_option{locale}.md").read_text(encoding="utf-8")
-    note = re.search(r'^\?\?\? note "[^\n]*UnitTest[^\n]*"\n\n    ([^\n]*)', options, re.MULTILINE)
-    assert note and "`unittest:unittest`" in note[1] and f"`{legacy['output']}/`" in note[1]
+    assert "ucagent/applications/UnitTest/README.md" in options
+    assert "ucagent unittest" not in options and "unittest:unittest" not in options
     toffeeut = load_yaml_with_env_vars(str(ROOT / selector))
     assert len(toffeeut["stage"]) == 21 and toffeeut["output"] == "ut_project"
-    assert toffeeut["runtime_options"]["ut_line_coverage"] is True
+    assert toffeeut["runtime_options"]["ut_line_coverage"] is None
     architecture = (CONTENT / f"01_start/05_architecture{locale}.md").read_text(encoding="utf-8")
     assert f"`{toffeeut['output']}`" in architecture and "ucagent toffee-ut" in architecture
     text = (CONTENT / f"03_develop/03_workflow{locale}.md").read_text(encoding="utf-8")
     assert "ucagent toffee-ut" in text
-    assert "runtime_options.ut_line_coverage=true" in text
+    assert "runtime_options.ut_line_coverage" in text
     assert "NEED_REF_MODEL=true" not in text
 
 

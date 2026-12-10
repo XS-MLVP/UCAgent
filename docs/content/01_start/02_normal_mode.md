@@ -45,7 +45,7 @@ endmodule
 
 这里的 RTL 有意少提供一位 `sum`，用于演示发现与规格不一致的问题。实际项目应写清接口、时序和约束；README 是工作流输入，不能让 Agent 自行猜测规格。
 
-## 2.2 准备 ToffeeUT 工作区
+## 2.2 准备单元测试工作区
 
 安装依赖后，从项目目录运行：
 
@@ -63,7 +63,7 @@ output/toffee_Adder/
     └── README.md
 ```
 
-准备命令保留 RTL、规格和相对 include 路径。ToffeeUT 会先盘点输入、初始化工程，再在构建阶段通过 `BuildToffeeDUT` 调用 Picker 和 Verilator。复杂 DUT 可在 `--config` 中登记规格和构建配方；各工作流用途与任务操作见 [ToffeeUT 用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。
+准备命令保留 RTL、规格和相对 include 路径。单元测试工作流会先盘点输入、初始化工程，再在构建阶段通过 `BuildToffeeDUT` 调用 Picker 和 Verilator。复杂 DUT 可在 `--config` 中登记规格和构建配方；各工作流的用途和操作见[单元测试工作流指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。
 
 ## 2.3 配置模型
 
@@ -102,4 +102,4 @@ ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
 
 ## 2.6 结果位置
 
-ToffeeUT 默认写入 `output/toffee_Adder/ut_project/`。规格和验证总结在 `docs/`；实际构建与测试的日志、逐例结果、覆盖率和可用波形在 `results/`。文件用途见[结果分析与流程总结](06_summary.md)。
+本例的默认输出目录为 `output/toffee_Adder/ut_project/`。规格和验证总结在 `docs/`；实际构建与测试的日志、逐例结果、覆盖率和可用波形在 `results/`。文件用途见[结果分析与流程总结](06_summary.md)。

@@ -18,7 +18,7 @@ These dimensions do not imply that every combination is supported: the public `m
 
 ## Normal Mode
 
-In normal mode, one UCAgent process drives a verification task. After preparing RTL, specifications, and the workspace as shown in [Normal Mode](02_normal_mode.md), select ToffeeUT explicitly:
+In normal mode, one UCAgent process drives a verification task. After preparing RTL, specifications, and the workspace as shown in [Normal Mode](02_normal_mode.md), start unit testing:
 
 ```bash
 ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \

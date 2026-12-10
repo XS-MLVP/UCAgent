@@ -15,7 +15,7 @@ New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagen
 
 ## Input and Output
 
-- workspace: The directory used by the workflow. For ToffeeUT, inputs can live in a directory such as `workspace/Adder/`.
+- workspace: The directory used by the workflow. For example, Adder's unit test inputs can live in `workspace/Adder/`.
   - `workspace/<DUT_DIR>/README.md`: DUT verification requirements and objectives
   - `workspace/<DUT_DIR>/*.md`: Other reference files
   - `workspace/<DUT_DIR>/*.{v,sv}`: RTL sources with their includes and other dependencies
@@ -24,7 +24,7 @@ New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagen
 
 ### Output
 
-- The workflow prepares `guide_doc/` and generates documentation, tests, and run results by stage. `--output` overrides the workflow's output directory. ToffeeUT defaults to `ut_project`; actual run evidence goes under `ut_project/results/`.
+- The workflow prepares `guide_doc/` and generates documentation, tests, and run results by stage. `--output` overrides the workflow's output directory. The default unit testing workflow uses `ut_project` and writes run evidence under `ut_project/results/`.
 
 > For a detailed explanation of the output, refer to [Result Analysis and Process Summary](../01_start/06_summary.md#workspace-structure)
 
@@ -188,9 +188,7 @@ ucagent toffee-ut output/toffee_Adder Adder --config config.yaml \
 
 `--override` is processed after YAML loading and accepts Python literals such as `True` or `['toffee-ut:ut']`. Quote the entire `key=value` argument in the shell; pass separate options for multiple overrides. YAML booleans use `true/false`. See [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for configuration priority and list replacement rules.
 
-??? note "Compatibility with existing UnitTest projects"
-
-    UCAgent 2.0.0 used `unittest:unittest` when no application or workflow was selected. To continue an older project, use `ucagent unittest <workspace> <dut>` with its original configuration and output directory (usually `unit_test/`, with reports under `uc_test_report/`). Stage progress is not reused across workflows. See the [UnitTest guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) for explicit UnitTest recipes such as `make test_Adder APPLICATION=unittest:unittest`.
+For existing projects, see the [UnitTest migration notes](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md).
 
 ## Environment Variable Description
 

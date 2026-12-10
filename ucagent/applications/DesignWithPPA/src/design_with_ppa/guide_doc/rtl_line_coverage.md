@@ -56,7 +56,7 @@ set_line_coverage(request, path, ignore=None)
    必须发生在第一次 `reset()`/`Step()` 之前，否则前面的时钟和事务没有被插桩。
 3. DUT transaction/reset 优先通过 `api_{DUT}_*`，以保持 Python reference 与 RTL 的外部
    语义一致。coverage predicate 不得 import 或访问底层 DUT、调用私有事件/transaction 方法、
-   读取 active transaction 表或篡改事件证据。先用 `RunTestCases` 确认 Python reference 通过，
+   读取 active transaction 表或篡改事件证据。先用 `RunDesignTests` 确认 Python reference 通过，
    再让 Check 用同一节点验证 RTL。
 4. fixture teardown 必须依次完成：性能 TC 先 `FlushWaveform()`，然后
    `set_func_coverage(request, groups)` 保存 FG/FC/CK 命中，调用 `adapter.finish()`（或
@@ -195,7 +195,7 @@ uncovered”，先从 `.ignore` 和分析 Markdown 同时删除诊断列出的�
 
 1. 先调用 Check 生成真实覆盖报告，定位未覆盖文件和行。
 2. 对照 Spec、architecture 和分支条件，优先补充定向、边界、reset、序列或随机测试。
-3. 用 `RunTestCases` 验证修改后的同套测试在 Python backend 通过。
+3. 用 `RunDesignTests` 验证修改后的同套测试在 Python backend 通过。
 4. 确认每个正常 API 调用都以独立精确期望值作 `==` 比较，再调用 Check 验证 RTL backend 与行覆盖。
 5. 仅对证明合法的精确范围同步更新原始 `.ignore` 和带 `proof/evidence` 的分析 Markdown。
 6. 覆盖率、完整功能回归和排除分析都通过后调用 Complete。
