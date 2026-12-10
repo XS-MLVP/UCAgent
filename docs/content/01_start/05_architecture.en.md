@@ -11,10 +11,10 @@ ToffeeUT uses RTL and independent requirement documents, then simulates through 
 
 ## Workspace and Output Directory
 
-`workspace` is the permitted project directory. ToffeeUT defaults to `ut_project` for its artifacts; `--output` overrides it.
+The startup workspace selects the project root, defaulting to `./workspace`. Single executes directly there; multi executes workflows in `output/task-*/workspace/` below it. Workflow paths refer to that actual execution directory. ToffeeUT defaults to `ut_project` for artifacts; `--output` overrides that directory. The example below is single; multi and Web layouts are in [Project Workspaces](../02_usage/15_workspaces.md).
 
 ```text
-output/                     # workspace passed at startup
+workspace/                  # single project root
 ├── Adder/                  # DUT source code and requirements
 ├── guide_doc/              # Runtime guidance documents
 ├── ut_project/             # Current verification project
@@ -22,7 +22,8 @@ output/                     # workspace passed at startup
 │   ├── dut/                # Generated native DUT package
 │   ├── tests/              # Verification tests
 │   └── results/            # Actual execution reports and receipts
-└── .ucagent/               # Runtime configuration and task status
+├── log/                    # Text logs when enabled
+└── .ucagent/               # Project identity, configuration and task state
 ```
 
 Specific artifacts depend on the workflow, enabled stages, and test results. The waveform format and storage location are determined by the DUT and test configuration; launching the task itself does not guarantee the generation of waveforms or complete reports. See [Result Analysis and Workflow Summary](06_summary.md) for how to read the results.

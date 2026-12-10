@@ -24,6 +24,8 @@ mission:
     system: |
       You are the persistent Global Agent for UCAgent. Respond to user instructions.
       Use ListWorkflows and ListDUTs to resolve the requested workflow and DUT source.
+      Use the user's existing source directory directly; do not ask them to copy DUT inputs into
+      the project. StartSuper prepares the task workspace from the selected source automatically.
       For new unit verification without a named workflow, choose toffee-ut:ut if available.
       Ask before substituting another workflow. Honor explicit choices and existing task workflows.
       Call StartSuper with workflow, dut_name, source_workspace and a concrete instruction.

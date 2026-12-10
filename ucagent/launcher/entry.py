@@ -24,6 +24,15 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
     """Dispatch management requests and task launches."""
     args = get_args(argv)
     subcommand = getattr(args, "subcommand", None)
+    if subcommand == "clean-project":
+        from ucagent.util.workspace_cleanup import clean_project
+        try:
+            removed = clean_project(args.workspace)
+        except (OSError, ValueError, RuntimeError) as error:
+            info(f"Cleanup refused or failed: {error}")
+            return 1
+        info(f"{'Removed workspace' if removed else 'Workspace already absent'}: {args.workspace}")
+        return True
     if subcommand == "attach":
         from ucagent.interfaces.cli.attach import attach
         return attach(args.session_dir, args.agent)

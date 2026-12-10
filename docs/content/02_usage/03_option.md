@@ -7,11 +7,14 @@ UCAgent 的使用方式为：
 
 ```bash
 ucagent [application] <workspace> <dut_name> [options]
+ucagent [workspace] --agent-mode multi [options]
+ucagent [workspace] --as-master [options]
 ucagent attach <session_dir> --agent <agent_id>
+ucagent clean-project [--workspace <project-dir>]
 ucagent prepare-workspace --application <app[:workflow]> --source <dir> --workspace <dir> --dut <name>
 ```
 
-新建直接任务默认选择 `toffee-ut:ut`，也可用 `ucagent toffee-ut <workspace> <dut>` 显式选择。使用 `ucagent --list-apps` 查看可用应用。`prepare-workspace` 要求所选工作流声明了工作区准备钩子。工作目录与应用或子命令同名时，使用带 `./` 的路径消除歧义。
+新建直接任务默认选择 `toffee-ut:ut`，也可用 `ucagent toffee-ut <workspace> <dut>` 显式选择。使用 `ucagent --list-apps` 查看可用应用。`prepare-workspace` 要求所选工作流声明了工作区准备钩子。工作目录与应用或子命令同名时，使用带 `./` 的路径消除歧义。`clean-project` 完整删除一个已停止的项目，默认目录为 `workspace/`，详见[项目清理](15_workspaces.md#清理项目与开发缓存)。
 
 ## 输入与输出
 
@@ -32,7 +35,7 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 
 | 参数      | 必填 | 说明                                                         | 示例     |
 | :-------- | :--: | :----------------------------------------------------------- | :------- |
-| workspace | 普通任务必填；multi 可省略 | 工作目录，也可传本地 `.tar.gz` 或 HTTP(S) 压缩包 URL；multi 省略时以当前目录为项目范围 | ./output |
+| workspace | 位置参数；交互 multi/Master 可省略 | 项目工作区，也可传本地 `.tar.gz` 或 HTTP(S) 压缩包 URL；省略时使用启动目录下的 `workspace/` | ./workspace |
 | dut | 普通任务必填；交互 multi 可省略 | DUT 名称；multi 的直接任务启动需指定 | Adder |
 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
@@ -139,15 +142,15 @@ ToDo 工具用于记录计划，不替代阶段验收。步骤索引从 1 开始
 | --client-id         |      | str           | 无     | 连接 Master 时使用的客户端标识（配合 --master 使用）              |
 | --as-master-key     |      | str           | 无     | 客户端注册时需提供的访问密钥（配合 --as-master 使用）             |
 | --as-master-password|      | str           | 无     | HTTP Basic Auth 密码保护 Master API（配合 --as-master 使用）      |
-| --as-master-persist |      | [path]         | /tmp/ucagent_master | Master 使用持久化工作区目录（配合 --as-master 使用）   |
+| --as-master-persist |      | [path]         | ./workspace | 指定 Master 的持久管理目录（配合 --as-master 使用）   |
 
 ### 日志与记录
 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | --log      |      | flag      | 否     | 启用日志                         |
-| --log-file |      | path      | 自动   | 日志输出文件（未指定则使用默认） |
-| --msg-file |      | path      | 自动   | 消息日志文件（未指定则使用默认） |
+| --log-file |      | path      | 自动   | 日志输出文件；相对路径按项目根解析 |
+| --msg-file |      | path      | 自动   | 消息日志文件；相对路径按项目根解析 |
 
 ### 检查与管理操作
 

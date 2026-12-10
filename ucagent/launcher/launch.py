@@ -11,6 +11,7 @@ from ucagent.core.plugins import PluginError, PluginLaunchContext
 from ucagent.launcher.preparation import prepare_launch
 from ucagent.launcher.plan import LaunchRequest
 from ucagent.launcher.global_agent import configure_agent_sessions
+from ucagent.interfaces.server.api_master.server import MasterApiServer
 
 
 def run_application(request: LaunchRequest):
@@ -68,6 +69,9 @@ def run_application(request: LaunchRequest):
             host = RuntimeHost(agent, mode=mode, exit_on_completion=agent._exit_on_completion, force_exit=os._exit)
             try:
                 configure_services(host.services, no_file_ops=request.mcp_no_file_tools)
+                if request.master:
+                    host.services.master_factory = lambda **kwargs: MasterApiServer(
+                        **{**kwargs, "workspace": prepared.project_root})
                 configure_agent_sessions(agent, prepared)
                 session = RuntimeSession(host, result_formatter=format_result, operation_formatter=format_operation)
                 console = (Console(host, session=session, tui_factory=enter_tui)

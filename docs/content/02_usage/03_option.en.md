@@ -7,11 +7,16 @@ The usage of UCAgent is:
 
 ```bash
 ucagent [application] <workspace> <dut_name> [options]
+ucagent [workspace] --agent-mode multi [options]
+ucagent [workspace] --as-master [options]
 ucagent attach <session_dir> --agent <agent_id>
+ucagent clean-project [--workspace <project-dir>]
 ucagent prepare-workspace --application <app[:workflow]> --source <dir> --workspace <dir> --dut <name>
 ```
 
 New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagent toffee-ut <workspace> <dut>`. Run `ucagent --list-apps` to see available applications. `prepare-workspace` requires a preparation hook on the selected workflow. If a workspace shares its name with an application or subcommand, use a path beginning with `./`.
+
+`clean-project` deletes one stopped project in full, defaulting to `workspace/`. See [Project cleanup](15_workspaces.md#cleaning-projects-and-development-caches).
 
 ## Input and Output
 
@@ -32,7 +37,7 @@ New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagen
 
 | Parameter | Required | Description | Example |
 | :-------- | :--: | :----------------------------------------------------------- | :------- |
-| workspace | Required for normal tasks; optional for multi | Working directory or local `.tar.gz` / HTTP(S) archive URL; multi defaults to the current project directory | ./output |
+| workspace | Positional; optional for idle multi/Master | Project workspace or local `.tar.gz` / HTTP(S) archive URL; defaults to `workspace/` under the launch directory | ./workspace |
 | dut | Required for normal tasks; optional for interactive multi | DUT name; required when multi starts an explicit initial workflow | Adder |
 
 | Option | Short | Value/Type | Default | Description |
@@ -139,15 +144,15 @@ The ToDo tool is used to record plans and does not replace stage verification. S
 | --client-id         |      | str           | None     | Client identifier used when connecting to the Master (used with --master)              |
 | --as-master-key     |      | str           | None     | Access key required for client registration (used with --as-master)             |
 | --as-master-password|      | str           | None     | HTTP Basic Auth password to protect the Master API (used with --as-master)      |
-| --as-master-persist |      | [path]         | /tmp/ucagent_master | Master uses a persistent workspace directory (used with --as-master)   |
+| --as-master-persist |      | [path]         | ./workspace | Select the persistent Master management directory (with --as-master)   |
 
 ### Logs and recording
 
 | Option | Short | Value/Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | --log      |      | flag      | No     | Enables logging                         |
-| --log-file |      | path      | Auto   | Log output file (uses default if not specified) |
-| --msg-file |      | path      | Auto   | Message log file (uses default if not specified) |
+| --log-file |      | path      | Auto   | Log file; relative paths resolve against the project root |
+| --msg-file |      | path      | Auto   | Message log file; relative paths resolve against the project root |
 
 ### Checks and management
 

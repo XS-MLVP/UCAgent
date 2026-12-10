@@ -45,8 +45,8 @@ def test_application_prefix_selects_global_startup_task(tmp_path):
     assert not any(command.startswith("chat ") for command in request.commands)
 
 
-def test_global_root_override_does_not_create_project_ucagent(tmp_path):
-    """Global session output honors multi.global.policy.root without creating a project state directory."""
+def test_global_root_override_keeps_identity_in_project(tmp_path):
+    """Global output overrides preserve the project identity and management root."""
     from ucagent.launcher.plan import LaunchRequest
     from ucagent.launcher.preparation import prepare_launch
 
@@ -62,7 +62,7 @@ def test_global_root_override_does_not_create_project_ucagent(tmp_path):
 
     assert prepared.cfg.get_value("multi.global.policy.root") == str(tmp_path / "output")
     assert Path(prepared.workspace).is_relative_to(tmp_path / "output" / "default")
-    assert not (tmp_path / ".ucagent").exists()
+    assert (tmp_path / ".ucagent/project.json").is_file()
 
 @pytest.mark.parametrize("backend", ["langchain", "codex"])
 @pytest.mark.parametrize("external", [True, False])

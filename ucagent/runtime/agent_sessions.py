@@ -25,7 +25,7 @@ class AgentSessions:
         """Restore references before reconciliation; corrupt state must never be replaced by empty state."""
         self.service, self.settings, self.catalog = service, service.settings, service.catalog
         self.workspace = Path(workspace).resolve()
-        self.root = Path(session_dir or self.workspace / ".ucagent/master_db/global_sessions/default").resolve()
+        self.root = Path(session_dir or self.workspace / "output/default").resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.session_id = self.root.name
         self.client, self.host, self.config_file = client, host, config_file
@@ -114,7 +114,7 @@ class AgentSessions:
     def _source_exclusions(self):
         """Exclude registered managed outputs from DUT discovery and source fingerprints."""
         output_root = self.root.parent
-        excluded = [self.root]
+        excluded = [self.root, self.workspace / "log"]
         if output_root != self.workspace:
             excluded.append(output_root)
         for row in self.client.workspaces():

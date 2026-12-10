@@ -19,6 +19,8 @@ output/toffee_Adder/
 └── .ucagent/                # 配置快照、历史和运行状态
 ```
 
+这里的 `output/toffee_Adder/` 是示例显式指定的 single 项目根，不是 UCAgent 自动追加的外层目录。multi 应查看所属项目中各 Super 的 `output/task-*/workspace/`；Web Projects 沿用相同布局。详见[项目工作区](../02_usage/15_workspaces.md)。
+
 ## 主要产物
 
 - `guide_doc/`：运行时参考文档和格式示例。它指导 Agent 编写产物，不是测试结果，也不应作为验证证据。

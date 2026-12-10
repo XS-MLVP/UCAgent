@@ -1,10 +1,12 @@
 
 # Web Master 使用指南
 
+项目目录和 single/multi/Web 的统一规则见[项目工作区](15_workspaces.md)。
+
 本文给出 UCAgent Web Master 的完整操作流：
 
 1. 进入 Master 仪表盘查看 Agent 状态
-2. 在 Launch 页面创建并编译任务
+2. 在 Projects 创建/打开 single 或 multi 项目，或在 Launch 上传并编译 DUT 任务
 3. 在 Task 页面管理任务生命周期
 4. 在 Agent 页面执行阶段批量操作与结果复盘
 
@@ -29,7 +31,8 @@ Web Master 不只是状态展示，而是完整的任务管理入口，核心能
 Master 保留本地 Console 控制台，用于执行 Master API、任务、终端、状态和文件管理命令，但不会初始化、探测或调用 API/命令行模型后端。执行 `loop`、`chat`、`next_round` 等模型工作命令时，`BlankBackend` 会直接返回不支持，不会调用模型。
 
 ```bash
-# 源码仓库：临时工作区
+
+# 源码仓库：默认持久工作区 ./workspace
 make as_master
 
 # 推荐：持久化工作区
@@ -63,9 +66,15 @@ Master 模式下的 `--backend` 用于设置 Launch 页启动子 Agent 时的默
 完成 2-3 节点集群准备，并在 manager 上执行 `make swarm_master`。该目标会启动
 Master Web 并将 Launch 页默认模式设置为 `docker_swarm`。
 
+### Projects 与 Launch
+
+**Projects** 按照与 CLI 相同的目录规则创建、打开和恢复 single/multi 项目；表单和 API 的完整说明见[项目工作区](15_workspaces.md)。项目入口使用本地进程，**Launch** 上传/编译入口继续使用所配置的进程或容器执行器。打开已有 CLI 项目时选择 Projects，无需复制工作区。
+
+一个管理根可以登记多个项目根。每个 multi 项目使用自己的 Master 数据库，任务编号属于该数据库，因此不同项目都可能出现 `task-000001`。Web 项目进程的 stdout/stderr 保存在项目 `log/web/<client_id>/`。
+
 ### 与 Multi 共用管理空间
 
-同一管理根只有一个 Master 写入数据库。Multi 连接该 Master，复用 `/api/tasks`、`/api/relaunch`、停止、CMD 控制和事件接口；Web 页面能看到相同任务。新任务默认使用 `task-000001` 等持久递增编号，已结束记录保留。原工作区 relaunch 保持 `task_id/workspace_id`，新进程使用新的 `client_id`，旧日志和已验收产物保存在 `.ucagent/master_db/task_history/`。
+同一管理根只有一个 Master 写入数据库。Multi 连接该 Master，复用 `/api/tasks`、`/api/relaunch`、停止、CMD 控制和事件接口；Web 页面能看到相同任务。新任务默认使用 `task-000001` 等持久递增编号，已结束记录保留。原工作区 relaunch 保持 `task_id/workspace_id`，新进程使用新的 `client_id`，准备日志和已验收产物保存在 `.ucagent/master_db/task_history/`；Global/Super/Sub 文本日志位置见[日志说明](13_global_agent.md#消息与日志的本地保存)。
 
 共享队列仍执行 `master_api.max_task_count` 的物理任务限制；Multi 另声明会话执行容量与命名资源，暂停后的名额须等写入者退出才释放。Global 的默认会话、复用判定与功能差异见 [Global Agent](13_global_agent.md)。
 

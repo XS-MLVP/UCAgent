@@ -27,6 +27,14 @@ export OPENAI_API_BASE="https://<provider>/v1"
 
 ## 运行和恢复
 
+### 如何同时运行多个独立项目？
+
+更换 workspace，例如 `make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B`。省略时默认为 `./workspace`；multi 在对话中指定已有源码即可，无需手动复制。只改 `multi.global.policy.root` 不会创建独立项目。Web **Projects** 同样支持 single 和 multi；single 不会多包一层 `task-*`。完整说明见[项目工作区](15_workspaces.md)。
+
+### 为什么启动提示 active controller 或项目身份冲突？
+
+同一项目不能同时运行两个 single/Global 控制进程。先停止原 CLI/Web 执行后续跑，或换新 workspace。重新打开时保持原模式和 single DUT；不要删除锁文件或修改项目身份文件来绕过错误。
+
 ### UCAgent 中途退出，如何恢复？
 
 先确认旧的 UCAgent 和外部 Code Agent 都已退出，再用相同 workspace、DUT 和配置重新启动。输入 `status` 确认阶段后，再输入 `loop` 或让外部 Agent 继续。除非明确要重新开始，不要删除 `.ucagent/` 或输出产物。
@@ -46,7 +54,7 @@ tool_invoke KillCheck
 
 `config.yaml` 是项目配置文件，不是 pip 安装必然提供的文件。可以：
 
-- 在工作区创建自己的 `config.yaml`，再传 `--config config.yaml`；
+- 创建 `<workspace>/config.yaml`，并显式传 `--config <workspace>/config.yaml`；也可把项目设置写入 `<workspace>/.ucagent/setting.yaml`；
 - 使用源码仓库中的配置和 Makefile；
 - 不传 `--config`，使用分层默认配置。
 

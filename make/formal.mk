@@ -14,5 +14,7 @@ formal_%: formal_init_% ## Start formal verification via the Formal plugin
 formal_mcp_%: formal_init_% ## Start formal verification in MCP mode
 	$(FORMAL_CMD) --mcp-server-no-file-tools --output formal_test --mcp-server-port 5000 --master 127.0.0.1 --export-cmd-api --use-skill --log $(ARGS)
 
-clean_formal: ## Remove all formal verification workspaces
-	rm -rf $(FORMAL_DIR)/output
+.PHONY: clean_formal
+clean_formal: ## Delete one stopped Formal workspace; requires explicit FORMAL_CWD
+	@test -n "$(filter command line environment,$(origin FORMAL_CWD))" || { echo "Set FORMAL_CWD to the workspace to delete."; exit 2; }
+	$(PYTHON) -m ucagent.util.workspace_cleanup project --workspace '$(subst ','"'"',$(FORMAL_CWD))'

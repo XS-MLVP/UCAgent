@@ -3,6 +3,8 @@ from pathlib import Path
 import tempfile
 from uuid import uuid4
 
+from ucagent.util.persistence import directory_scope
+
 from ucagent.core.plugins import configured_plugin_search_paths, resolve_application_selection
 from ucagent.util.config import get_config
 from ucagent.runtime.workspace_preparation import PreparationJob
@@ -22,7 +24,7 @@ def prepare_workflow_workspace(*, application, source, workspace, dut, options=N
     if not (target / ".ucagent").resolve().is_relative_to(target):
         raise ValueError("Destination runtime directory must stay inside the workspace")
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".ucagent-prepare-", dir=target.parent) as temporary:
+    with directory_scope(target), tempfile.TemporaryDirectory(prefix=".ucagent-prepare-", dir=target.parent) as temporary:
         prepared = Path(temporary) / "workspace"
         job = PreparationJob(selected, source, prepared, dut, options or {},
                              timeout=timeout, progress=print, cache=target)

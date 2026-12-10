@@ -6,17 +6,17 @@
 
 ### API 方式
 
-在API模式下，不同workspace下的UCAgent是独立的，因此不同任务可以在多个终端同时运行。
+在API模式下，不同workspace下的UCAgent是独立的，因此不同任务可以在多个终端同时运行。CLI 省略 workspace 时统一使用 `./workspace`，不要在多个终端重复省略路径来创建新项目。single/multi 和 Web Projects 的并行启动、日志和恢复规则见[多实例教程](../../docs/content/04_case/01_multirun.md)与[项目工作区](../../docs/content/02_usage/15_workspaces.md)。
 
 如果需要指定不同`API_KEY`可以通过环境变量进行传递，例如：
 
 ```bash
 
 # 第一个命令行窗口
-OPENAI_API_KEY=sk-6ba91a522d9fx8dfc458b3a0c7074b66 ucagent ....
+OPENAI_API_KEY="<your_api_key>" ucagent workspace_A DUT_A --backend langchain
 
 # 第二个命令行窗口
-OPENAI_API_KEY=sk-55h9aa522d9fx8dfc458b3a0c8074b34 ucagent ....
+OPENAI_API_KEY="<your_api_key>" ucagent workspace_B DUT_B --backend langchain
 
 ```
 

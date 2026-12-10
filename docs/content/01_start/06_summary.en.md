@@ -19,6 +19,8 @@ output/toffee_Adder/
 └── .ucagent/                # Configuration snapshots, history, and runtime state
 ```
 
+Here `output/toffee_Adder/` is an explicitly selected single project, not an extra wrapper added by UCAgent. In multi, inspect each Super’s `output/task-*/workspace/` inside its project. Web Projects uses the same layout; see [Project Workspaces](../02_usage/15_workspaces.md).
+
 ## Key Artifacts
 
 - `guide_doc/`: Runtime reference documents and format examples. It guides the Agent in writing artifacts; it is not a test result and should not be used as verification evidence.

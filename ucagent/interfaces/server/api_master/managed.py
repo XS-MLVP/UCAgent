@@ -48,7 +48,8 @@ class ManagedWorkflowMixin:
     def _workflow_source_exclusions(self, req):
         """Exclude owned output trees while allowing explicit continuation from a business workspace."""
         source = Path(req["source_workspace"]).resolve()
-        candidates = [Path(row["workspace_dir"]).resolve() for row in self._workspaces.values()]
+        candidates = [Path(self.workspace).resolve() / "log",
+                      *(Path(row["workspace_dir"]).resolve() for row in self._workspaces.values())]
         output = (Path(self.workspace) / (req.get("base_root") or self.workspace)).resolve()
         if output != Path(self.workspace).resolve():
             candidates.append(output)

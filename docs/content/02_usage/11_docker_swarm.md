@@ -185,7 +185,7 @@ make swarm_master
 | `UCAGENT_MASTER_SOURCE` | 空 | 可选的 manager 源码目录，挂载为 `/UCAgent` |
 | `ARGS` | 空 | 追加到 Master CLI 的 UCAgent 参数 |
 
-默认持久化目录是 manager 上的 `/tmp/ucagent_master`。建议为长期运行指定专用
+该部署目标显式传入 `SWARM_MASTER_PERSIST`，默认是 manager 上的 `/tmp/ucagent_master`，覆盖裸 CLI 的 `./workspace` 默认值。Web Projects 使用本地进程；Swarm 任务使用 Launch。建议为长期运行指定专用
 目录，例如：
 
 ```bash

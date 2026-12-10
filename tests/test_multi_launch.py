@@ -219,7 +219,7 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_subag
     command.extend(["--max-subagents", str(max_subagents)])
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
-    session = workspace / ".ucagent/master_db/global_sessions/default/session.json"
+    session = workspace / "output/default/session.json"
     state = json.loads(session.read_text())
     assert len(stored_records(session.with_name("session.sqlite3"), "references")) == 1
     rows = stored_records(workspace / ".ucagent/master_db/management.sqlite3", "tasks")
@@ -249,12 +249,12 @@ def test_global_without_positionals_separates_project_and_session(tmp_path, monk
     """An idle Global needs no DUT and keeps runtime files outside business inputs."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "config.yaml").write_text('common:\n  agent:\n    backend:\n      key_name: langchain\n')
-    (tmp_path / ".ucagent").mkdir()
-    (tmp_path / ".ucagent/setting.yaml").write_text('multi:\n  global:\n    policy:\n      max_parallel_supers: 3\n')
+    (tmp_path / "workspace/.ucagent").mkdir(parents=True)
+    (tmp_path / "workspace/.ucagent/setting.yaml").write_text('multi:\n  global:\n    policy:\n      max_parallel_supers: 3\n')
     request = LaunchRequest(**parse_launch_options(get_args(["--agent-mode", "multi"])))
     prepared, plan, options = prepare_launch(request)
-    assert prepared.project_root == str(tmp_path)
-    assert Path(prepared.workspace).parent.parent == tmp_path / ".ucagent/master_db/global_sessions"
+    assert prepared.project_root == str(tmp_path / "workspace")
+    assert Path(prepared.workspace).parent.parent == tmp_path / "workspace/output"
     assert Path(prepared.workspace).name == "global" and prepared.workspace != prepared.project_root
     assert options["workspace"] == prepared.workspace
     assert prepared.cfg.get_value("multi.global.policy.max_parallel_supers") == 3
@@ -312,7 +312,7 @@ def test_real_process_session_switches_workflow_and_dut(process_fixture):
         "--loop-msg", "Verify DUT, review the same DUT, then verify ALU", "--exit-on-completion", "--no-history"]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=100)
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
-    session = workspace / ".ucagent/master_db/global_sessions/default/session.json"
+    session = workspace / "output/default/session.json"
     state = json.loads(session.read_text())
     agents = list(stored_records(workspace / ".ucagent/master_db/management.sqlite3", "tasks").values())
     assert [(row["dut_name"], row["workflow"].split(":")[1]) for row in agents] == [
@@ -346,7 +346,7 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
             deadline = time.monotonic() + 50
             run = None
             while time.monotonic() < deadline:
-                sessions = list(workspace.glob(".ucagent/master_db/global_sessions/default/session.json"))
+                sessions = list(workspace.glob("output/default/session.json"))
                 if sessions:
                     client = MasterTaskClient.discover(workspace)
                     rows = list(client.tasks()) if client else []

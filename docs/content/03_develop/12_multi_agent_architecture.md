@@ -32,6 +32,14 @@ Global 宿主：持久对话、目录、任务复用与结果通知
 
 应用层连接这些现有组件并注入端点和启动能力；核心模块不导入运行层或界面层来创建网络服务。公开 multi 的跨工作流选择属于 Global；`core/workflow/` 中的内部接力引擎不参与这条公开启动链，见 [工作流接力](../02_usage/12_workflow_handoff.md)。
 
+## 项目路径与所有权
+
+`util/project.py` 解析项目根并读写 `.ucagent/project.json`；`launcher/preparation.py` 持有项目控制锁直到退出，派生执行目录和日志路径，将 `project_root` 与任务 workspace 分开传递。single 直接使用项目根，Global 使用 `output/default/global/`，内部 Super 保留自己的任务工作区，不再声明顶层项目。源码发现和准备复制排除项目日志及受管输出树。
+
+`api_master/projects.py` 将项目根登记到现有工作区存储，复用 launch/relaunch 和任务执行器，校验相同的项目身份和控制锁，不另建调度器。独立 Web Master 将管理记录写入 `.ucagent/master_db/`，自己的控制状态写入 `.ucagent/master/`，避免覆盖业务项目的阶段检查点。目录、配置和使用限制以[项目工作区](../02_usage/15_workspaces.md)为准。
+
+`tests/test_project_workspaces.py` 覆盖默认路径、独占锁、CLI/Web 互开、single/single、multi/multi 及混合项目的独立生命周期、本地插件发现和 Global→Super→Sub 完成链；`tests/test_project_page.js` 覆盖页面登记与执行控制。
+
 ## Master 与 runtime 的边界
 
 `AgentSessions` 接收 `TaskClient`，不构造 HTTP 路径、解析响应外壳或捕获 requests 异常。HTTP 适配器将连接失败映射为 `TaskUnavailable`，任务不存在映射为 `TaskNotFound`。Global 和独立 TUI 使用同一个状态投影；运行快照不能覆盖任务身份、进程状态和验收证据，也不能把另一个 client 的运行状态合并到当前执行。

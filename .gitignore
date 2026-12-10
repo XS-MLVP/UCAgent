@@ -197,3 +197,5 @@ cython_debug/
 
 # marscode extension
 .marscode/
+# Default project workspace
+/workspace/
