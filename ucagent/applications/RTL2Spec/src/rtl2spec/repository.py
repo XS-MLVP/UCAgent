@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
-import re
 import sys
 import tomllib
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from .documents import PLAN_TEMPLATE, QUALITY_TEMPLATE, TEMPLATE, markdown_tokens, template_version
 
 
 ROOT = Path.cwd()
@@ -19,7 +21,6 @@ EXCLUDED_PARTS = {
     "build",
     "dist",
 }
-LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 
 
 def is_repository_owned(path: Path) -> bool:
@@ -40,11 +41,14 @@ def main() -> int:
     errors: list[str] = []
     markdown_files = [path for path in ROOT.rglob("*.md") if is_repository_owned(path)]
     for source in markdown_files:
-        for raw in LINK_RE.findall(source.read_text(encoding="utf-8")):
-            if raw.startswith(("http://", "https://", "#")):
+        tokens = markdown_tokens(source.read_text(encoding="utf-8"))
+        for raw in (child.attrGet(attr) for token in tokens for child in token.children or []
+                    for kind, attr in (("link_open", "href"), ("image", "src")) if child.type == kind):
+            link = urlsplit(raw)
+            if link.scheme or link.netloc or not link.path:
                 continue
-            target_text, _, fragment = raw.partition("#")
-            target = (source.parent / target_text).resolve()
+            fragment = link.fragment
+            target = (source.parent / unquote(link.path)).resolve()
             if not target.exists():
                 errors.append(f"broken link: {source.relative_to(ROOT)} -> {raw}")
                 continue
@@ -58,26 +62,27 @@ def main() -> int:
                     )
 
     resources = ROOT / "src/rtl2spec"
-    template = (
-        resources / "guide_doc/chip_design_document_template_zh.md"
-    )
-    if not template.is_file() or not re.search(
-        r"^> 模板结构版本：v\d+\.\d+\.\d+$", template.read_text(encoding="utf-8"), re.M
-    ):
-        errors.append("template structure version missing or invalid")
-    if sorted(resources.rglob(template.name)) != [template]:
-        errors.append(
-            "plugin resources must contain exactly one canonical document template"
-        )
+    for template in (TEMPLATE, PLAN_TEMPLATE, QUALITY_TEMPLATE):
+        if list(resources.rglob(template.name)) != [template]:
+            errors.append(f"expected one canonical template: templates/{template.name}")
+    try:
+        template_version()
+    except (OSError, ValueError) as exc:
+        errors.append(str(exc))
     for relative in (
-        "guide_doc/generation_guide.md",
+        "guide_doc/design_document_guide.md",
+        "guide_doc/verification_plan_guide.md",
+        "guide_doc/quality_review_guide.md",
         "guide_doc/peripheral_example.md",
         "guide_doc/counter_example.md",
         "guide_doc/generic_generation_guide.md",
         "guide_doc/xiangshan_input_guide.md",
         "guide_doc/source_review_guide.md",
         "guide_doc/finalization_guide.md",
-        "guide_doc/artifact_templates.json",
+        "assets/artifact_templates.json",
+        "skills/interface-transactions/SKILL.md",
+        "skills/behavior-to-checks/SKILL.md",
+        "skills/evidence-figures/SKILL.md",
         "workflows/xiangshan_design_document.yaml",
         "workflows/generic_design_document.yaml",
     ):

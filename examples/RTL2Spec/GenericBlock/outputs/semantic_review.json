@@ -1,0 +1,197 @@
+{
+  "schema_version": 3,
+  "baseline": {
+    "module": "GenericBlock",
+    "config": "Generic",
+    "document_sha256": "987b0285d283983f3e1973be0831d3e2f5b779449724abe161d1cedd67940cb1",
+    "verification_plan_sha256": "9e2aeacd1b03064b26f7a8c040ce1ab35e4b03cab0f92e001a4a2cb5d285c39a",
+    "manifest_sha256": "714ff04c4b17cb1ccdb04c31f0926b539be4b4cc1b8a0ce35e31748685ce6629",
+    "sources": {
+      "outputs/evidence/GenericBlock.sv": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6",
+      "inputs/GenericBlock/rtl2spec.json": "84ee98184d1ab25d16bbfec7a40ba397146f841196265eee1de32edfb7e8a076",
+      "inputs/GenericBlock/GenericBlock.sv": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6",
+      "outputs/evidence/GenericBlock.preprocessed.sv": "f9b6e9d0e58bfe42d7cc048ea122ef1953ce2ac01c2e6ede9de1ed5c9e286d42"
+    },
+    "behavior_fingerprints": {
+      "P-REGISTER-UPDATE": "7b0a9b6711cee3c1e3ad434e759b4b17c8292063e6713df24db0450123051f5f"
+    },
+    "signature": "201d10e8d3eca2dae86b921188e4259a1d4a86ecca3ad1fc1dc20fc27158712b"
+  },
+  "behaviors": [
+    {
+      "id": "P-REGISTER-UPDATE",
+      "fingerprint": "7b0a9b6711cee3c1e3ad434e759b4b17c8292063e6713df24db0450123051f5f",
+      "fact_status": "asserted",
+      "facts": [
+        {
+          "kind": "assignment",
+          "lhs": "data_out",
+          "rhs": "'0",
+          "operator": "<=",
+          "process": "always_ff",
+          "event": "@(posedge clock)",
+          "guards": [
+            {
+              "condition": "reset",
+              "branch": "then"
+            }
+          ],
+          "evidence": [
+            {
+              "path": "outputs/evidence/GenericBlock.sv",
+              "start_line": 13,
+              "end_line": 13
+            }
+          ]
+        },
+        {
+          "kind": "assignment",
+          "lhs": "data_out",
+          "rhs": "data_in",
+          "operator": "<=",
+          "process": "always_ff",
+          "event": "@(posedge clock)",
+          "guards": [
+            {
+              "condition": "reset",
+              "branch": "else"
+            },
+            {
+              "condition": "enable",
+              "branch": "then"
+            }
+          ],
+          "evidence": [
+            {
+              "path": "outputs/evidence/GenericBlock.sv",
+              "start_line": 15,
+              "end_line": 15
+            }
+          ]
+        }
+      ],
+      "checks": {
+        "acceptance": {
+          "status": "reviewed",
+          "conclusion": "仅在 clock 上升沿且 reset 为低、enable 为高时接受一个输入字，入口采样与目标寄存器写入同沿。沿后观察寄存输出。端口没有独立目标握手、响应通道或消费者确认。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/GenericBlock.sv",
+              "start_line": 5,
+              "end_line": 9
+            },
+            {
+              "path": "outputs/evidence/GenericBlock.sv",
+              "start_line": 11,
+              "end_line": 16
+            }
+          ]
+        },
+        "storage_backpressure": {
+          "status": "reviewed",
+          "conclusion": "data_out 保存一个 32 位字。禁写且未复位时两个赋值分支均未取，因此保持前值。读取没有副作用，后续有效写入可直接覆盖旧值。该接口没有满空、背压、入队或等待释放的条件。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/GenericBlock.sv",
+              "start_line": 7,
+              "end_line": 9
+            },
+            {
+              "path": "outputs/evidence/GenericBlock.sv",
+              "start_line": 11,
+              "end_line": 16
+            },
+            {
+              "path": "inputs/GenericBlock/rtl2spec.json",
+              "start_line": 5,
+              "end_line": 5
+            }
+          ]
+        },
+        "bypass": {
+          "status": "not_applicable",
+          "conclusion": "输出只有时序过程中的两个驱动分支。沿间改变输入、使能或复位均没有到输出的组合路径，故无旁路条件。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/GenericBlock.sv",
+              "start_line": 9,
+              "end_line": 17
+            }
+          ]
+        },
+        "configuration": {
+          "status": "reviewed",
+          "conclusion": "配置将顶层参数 WIDTH 从默认 8 覆盖为 32，输入输出均按 WIDTH 声明。五个端口均无条件引出。enable 是每个上升沿重新采样的写控制，拉低时抑制非复位写入。没有配置锁存阶段或运行时宽度选择。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/GenericBlock.sv",
+              "start_line": 2,
+              "end_line": 9
+            },
+            {
+              "path": "outputs/evidence/GenericBlock.sv",
+              "start_line": 11,
+              "end_line": 16
+            },
+            {
+              "path": "inputs/GenericBlock/rtl2spec.json",
+              "start_line": 2,
+              "end_line": 5
+            }
+          ]
+        },
+        "reset_recovery": {
+          "status": "reviewed",
+          "conclusion": "reset 仅在时钟上升沿判断。复位有效则全字清零，优先于 enable。沿间复位脉冲不清零。释放后的首沿依使能写入或保持。端口声明和时序过程没有初始赋值，首次复位或已知写入之前不能假定零。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/GenericBlock.sv",
+              "start_line": 5,
+              "end_line": 16
+            }
+          ]
+        },
+        "assumptions": {
+          "status": "open",
+          "conclusion": "RTL 规定采样边沿及输入作用，工程的输入时序、具体对端、下游采样方式与电源域由集成资料确定。功能计划在需要判断或比较时使用已知控制和数据，并在已有已知前值时检查保持。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/GenericBlock.sv",
+              "start_line": 5,
+              "end_line": 9
+            },
+            {
+              "path": "outputs/evidence/GenericBlock.sv",
+              "start_line": 11,
+              "end_line": 16
+            }
+          ],
+          "open_id": "OPEN-ENV-01"
+        },
+        "verification_plan": {
+          "status": "reviewed",
+          "conclusion": "CK-INPUT-KNOWN 约束本沿参与判定的输入。CK-WRITE-ACCEPT 与 CK-HOLD 分别比较采样输入和已知前值，COV-WRITE 与 COV-HOLD 按相应条件计数。CK-RESET-PRIORITY 区分沿间脉冲与跨沿清零，CK-COVER-RESET-ENABLE 覆盖复位压过同沿写入。COV-RESET-PRIORITY 仅在对应结果符合预期后计数。对照 FIG-REGISTER-EDGES，在 T1、T2、T3 的更新后分别检查写入、保持与复位优先，计分板比较整个字。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/GenericBlock.sv",
+              "start_line": 11,
+              "end_line": 16
+            }
+          ],
+          "ck_ids": [
+            "CK-INPUT-KNOWN",
+            "CK-RESET-PRIORITY",
+            "CK-WRITE-ACCEPT",
+            "CK-HOLD",
+            "CK-COVER-RESET-ENABLE"
+          ],
+          "coverage_ids": [
+            "COV-WRITE",
+            "COV-HOLD",
+            "COV-RESET-PRIORITY"
+          ]
+        }
+      }
+    }
+  ]
+}

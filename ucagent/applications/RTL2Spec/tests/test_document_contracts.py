@@ -5,7 +5,7 @@ import json
 import pytest
 
 from conftest import RTL, draft
-from rtl2spec.documents import ARTIFACT_TEXT, TEMPLATE, artifact_paths, generate_port_scaffold, update_metadata
+from rtl2spec.documents import ARTIFACT_TEXT, GUIDES, QUALITY_TEMPLATE, TEMPLATE, document_sections, artifact_paths, generate_port_scaffold, markdown_tokens, update_metadata
 from rtl2spec.generic_evidence import generate_generic, record_generic_related_sources, validate_generic_evidence
 from rtl2spec.review import prepare_review
 from rtl2spec.validation import validate, validate_ports, validate_quality_report
@@ -26,7 +26,7 @@ def documents(tmp_path):
 
 def test_metadata_preserves_other_hashes_and_three_column_tables(documents):
     """Metadata updates one value cell and each registered source's own digest only."""
-    design, report = artifact_paths(documents, "Sbuffer")
+    design, _, report = artifact_paths(documents, "Sbuffer")
     manifest, _ = validate_generic_evidence(documents, "Sbuffer", "Generic")
     source = manifest["related_sources"][0]
     foreign = "a" * 64
@@ -48,7 +48,7 @@ def test_metadata_preserves_other_hashes_and_three_column_tables(documents):
 @pytest.mark.parametrize("mutation", ["missing", "duplicate", "extra", "direction", "width", "fenced"])
 def test_exact_port_contract_rejects_invalid_mappings(documents, mutation):
     """Missing, duplicate, invented and incorrectly typed ports cannot pass."""
-    design, _ = artifact_paths(documents, "Sbuffer")
+    design, _, _ = artifact_paths(documents, "Sbuffer")
     text = design.read_text()
     _, ports = validate_generic_evidence(documents, "Sbuffer", "Generic")
     row = next(line for line in text.splitlines() if line.startswith('| `IO-INPUT-01`'))
@@ -63,7 +63,7 @@ def test_exact_port_contract_rejects_invalid_mappings(documents, mutation):
 
 def test_logical_clock_alias_is_not_an_rtl_port(documents):
     """Only the exact interface column defines mappings; prose names stay logical."""
-    design, _ = artifact_paths(documents, "Sbuffer")
+    design, _, _ = artifact_paths(documents, "Sbuffer")
     _, ports = validate_generic_evidence(documents, "Sbuffer", "Generic")
     text = design.read_text().replace("`clock`", "`clk`").replace("`reset`", "`rst_n`")
     for port in ports:
@@ -86,23 +86,20 @@ def test_port_scaffold_contains_exact_facts(documents):
 
 def test_runtime_guide_example_satisfies_the_draft_contract(tmp_path):
     """Complete teaching artifacts must pass draft and review against the published RTL."""
-    guide = (TEMPLATE.parent / "generation_guide.md").read_text(encoding="utf-8")
-    rtl = guide.split("```verilog\n", 1)[1].split("\n```", 1)[0]
-    document = guide.split("````markdown\n", 1)[1].split("\n````", 1)[0]
+    def example(guide_name, language):
+        guide = (GUIDES / guide_name).read_text(encoding="utf-8")
+        block, = [token.content for token in markdown_tokens(guide) if token.type == "fence" and token.info == language]
+        return block
     source = tmp_path / "inputs/ExampleBlock"
     source.mkdir(parents=True)
-    (source / "ExampleBlock.sv").write_text(rtl + "\n", encoding="utf-8")
+    (source / "ExampleBlock.sv").write_text(example("design_document_guide.md", "verilog"), encoding="utf-8")
     generate_generic(tmp_path, "ExampleBlock", "DefaultConfig")
     generate_port_scaffold(tmp_path, "ExampleBlock", "DefaultConfig", generic=True)
-    design, report = artifact_paths(tmp_path, "ExampleBlock")
-    design.write_text(document + "\n", encoding="utf-8")
+    design, plan, report = artifact_paths(tmp_path, "ExampleBlock")
+    design.write_text(example("design_document_guide.md", "markdown"), encoding="utf-8")
+    plan.write_text(example("verification_plan_guide.md", "markdown"), encoding="utf-8")
     report.write_text(
-        (TEMPLATE.parent / "document_quality_review_template.md").read_text(encoding="utf-8")
-        .replace("[DUT]", "ExampleBlock")
-        .replace("[config]", "DefaultConfig")
-        .replace("[manifest 中的基线]", "fixture")
-        .replace("[success / partial]", "provided")
-        .replace("`[count]`", "1"),
+        example("quality_review_guide.md", "markdown"),
         encoding="utf-8",
     )
     update_metadata(tmp_path, "ExampleBlock", "DefaultConfig", generic=True)
@@ -111,7 +108,7 @@ def test_runtime_guide_example_satisfies_the_draft_contract(tmp_path):
     prepare_review(tmp_path, "ExampleBlock", "DefaultConfig", generic=True)
     path = tmp_path / "outputs/semantic_review.json"
     current = json.loads(path.read_text())
-    guide = (TEMPLATE.parent / "source_review_guide.md").read_text(encoding="utf-8")
+    guide = (GUIDES / "source_review_guide.md").read_text(encoding="utf-8")
     example = json.loads(guide.split("```json\n", 1)[1].split("\n```", 1)[0])
     example["baseline"] = current["baseline"]
     example["behaviors"][0]["fingerprint"] = current["baseline"]["behavior_fingerprints"]["P-FORWARD"]
@@ -123,7 +120,7 @@ def test_runtime_guide_example_satisfies_the_draft_contract(tmp_path):
 @pytest.mark.parametrize("public_status", [False, True])
 def test_public_status_table_keeps_the_existing_structure(documents, public_status):
     """Synthetic public encodings and an evidence-backed empty table keep draft structure valid."""
-    design, _ = artifact_paths(documents, "Sbuffer")
+    design, _, _ = artifact_paths(documents, "Sbuffer")
     text = design.read_text(encoding="utf-8")
     if public_status:
         header = "| 状态/编码 ID | 名称或编码 | 进入条件 | 退出条件 | reset 值 / 复位行为 | 证据 |"
@@ -143,13 +140,13 @@ def test_public_status_table_keeps_the_existing_structure(documents, public_stat
 def test_generation_resources_preserve_the_behavioral_boundary():
     """Writing rules agree without adding a runtime semantic or keyword gate."""
     template = TEMPLATE.read_text(encoding="utf-8")
-    generation = (TEMPLATE.parent / "generation_guide.md").read_text(encoding="utf-8")
-    review = (TEMPLATE.parent / "source_review_guide.md").read_text(encoding="utf-8")
+    generation = (GUIDES / "design_document_guide.md").read_text(encoding="utf-8")
+    review = (GUIDES / "source_review_guide.md").read_text(encoding="utf-8")
     for text in (template, generation, review):
         for obligation in ("内部控制 FSM", "事务历史", "P/CK/COV/CASE"):
             assert obligation in text
-    for guide in (generation, review):
-        assert "guide_doc/chip_design_document_template_zh.md" in guide
+    assert "generic_scaffold" in generation
+    assert "guide_doc/design_document_guide.md" in review
     for obligation in ("公开状态", "payload 保持", "吞吐"):
         assert obligation in template
     for text in (template, review):
@@ -167,7 +164,7 @@ def test_generation_resources_preserve_the_behavioral_boundary():
 
 def test_quality_report_blocks_keep_canonical_order_and_level(documents):
     """The six audit blocks cannot be hidden by reordering or demoting headings."""
-    _, report = artifact_paths(documents, "Sbuffer")
+    _, _, report = artifact_paths(documents, "Sbuffer")
     text = report.read_text(encoding="utf-8")
     swapped = text.replace("## 输入基线", "## SWAP", 1).replace(
         "## 源码复核发现", "## 输入基线", 1
@@ -198,10 +195,10 @@ def test_quality_report_blocks_keep_canonical_order_and_level(documents):
 ])
 def test_quality_report_requires_visible_findings(body, valid):
     """Each audit section needs prose or populated data, rather than an empty table."""
-    contract = ARTIFACT_TEXT["quality_report"]
-    text = "\n# " + contract["title"] + "\n"
+    title, *sections = document_sections(QUALITY_TEMPLATE.read_text())
+    text = "\n# " + title["title"] + "\n"
     text += "".join("\n## " + section["title"] + "\n\n" + body + "\n"
-                    for section in contract["sections"])
+                    for section in sections)
     errors = validate_quality_report(text)
     assert (not errors) == valid, errors
     if not valid:
@@ -211,9 +208,9 @@ def test_quality_report_requires_visible_findings(body, valid):
 @pytest.mark.parametrize("extra,before", [("# Another report", False), ("## Preamble", True)])
 def test_quality_report_has_one_leading_title(extra, before):
     """All six report sections must belong to a single canonical report title."""
-    contract = ARTIFACT_TEXT["quality_report"]
-    text = "\n# " + contract["title"] + "\n"
+    title, *sections = document_sections(QUALITY_TEMPLATE.read_text())
+    text = "\n# " + title["title"] + "\n"
     text += "".join("\n## " + section["title"] + "\n\nObserved finding.\n"
-                    for section in contract["sections"])
+                    for section in sections)
     text = "\n" + extra + "\n" + text if before else text + "\n" + extra + "\n"
     assert any(issue["rule"] == "QUALITY_REPORT_TITLE" for issue in validate_quality_report(text))

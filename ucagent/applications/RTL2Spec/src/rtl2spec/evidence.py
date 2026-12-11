@@ -16,7 +16,7 @@ PORT_RE = re.compile(
     r"^\s*(input|output|inout)\s+(?:wire\s+|logic\s+|reg\s+)?"
     r"(?:\[\s*([^\]]+)\s*\]\s+)?([A-Za-z_][A-Za-z0-9_$]*)\s*,?\s*$"
 )
-MODULE_DECL_RE_TEMPLATE = r"^\s*(?:(?:abstract|case|final|sealed|private|protected)\s+)*(?:class|object|trait)\s+{name}\b"
+MODULE_DECL_RE_TEMPLATE = r"^[ \t]*(?:(?:abstract|case|final|sealed|private|protected)\s+)*(?:class|object|trait)\s+{name}\b"
 RELATED_SOURCES_KEY = "related_sources"
 
 
@@ -223,6 +223,8 @@ def validate_evidence(
     root: Path, module: str, config: str, output_dir: str = "outputs"
 ) -> tuple[dict, list[dict]]:
     """Recompute source identity, RTL hash, and ports instead of trusting authored text."""
+    from .interface_definitions import verified_definition
+
     folder = local_path(root, output_root(root, output_dir) / "evidence")
     manifest = read_json(local_path(root, folder / "manifest.json"))
     receipt(root, manifest)
@@ -293,4 +295,7 @@ def validate_evidence(
         raise ValueError(
             f"{folder}/manifest.json: RTL generation did not produce usable module evidence"
         )
+    definition = verified_definition(root, module, manifest)
+    if definition:
+        definition.check_ports(ports)
     return manifest, ports

@@ -14,10 +14,14 @@ from markdown_it.rules_block.table import escapedSplit
 from .evidence import local_path, output_root, validate_evidence
 from .generic_evidence import validate_generic_evidence
 from .sv_frontend import port_shape
+from .interface_definitions import contract_cells, markdown_cell, verified_definition
 
-# Localized artifact labels live with the runtime writing resources.
-TEMPLATE = Path(__file__).resolve().parent / "guide_doc/chip_design_document_template_zh.md"
-ARTIFACT_TEXT = json.loads(TEMPLATE.with_name("artifact_templates.json").read_text(encoding="utf-8"))
+PACKAGE = Path(__file__).resolve().parent
+GUIDES = PACKAGE / "guide_doc"
+TEMPLATE = PACKAGE / "templates/design_document_zh.md"
+PLAN_TEMPLATE = TEMPLATE.with_name("verification_plan_zh.md")
+QUALITY_TEMPLATE = TEMPLATE.with_name("document_quality_review.md")
+ARTIFACT_TEXT = json.loads((PACKAGE / "assets/artifact_templates.json").read_text(encoding="utf-8"))
 FIELDS = ARTIFACT_TEXT["metadata_fields"]
 MARKDOWN = MarkdownIt("commonmark").enable("table")
 METADATA_RE = re.compile(r"<!-- rtl2spec: (.*?) -->", re.S)
@@ -65,8 +69,15 @@ def appendix_rows(text: str) -> list[dict]:
     if section is None:
         return []
     end = next((s["line"] for s in sections if s["line"] > section["line"] and s["level"] <= 2), len(text.splitlines()) + 1)
-    return [r for r in markdown_rows(text) if not r["header"] and section["line"] <= r["line"] < end - 1
-            and r["cells"] and re.fullmatch(r"`?IO-[A-Z0-9-]+`?", r["cells"][0])]
+    rows = []
+    port_table = False
+    for row in markdown_rows(text):
+        if section['line'] <= row['line'] < end - 1:
+            if row['header']:
+                port_table = row['cells'] == ARTIFACT_TEXT['port_header']
+            elif port_table:
+                rows.append(row)
+    return rows
 
 
 def markdown_tokens(text: str) -> list[Token]:
@@ -89,15 +100,6 @@ def markdown_tokens(text: str) -> list[Token]:
                 f"unclosed Markdown fence at line {start + 1}; close the block before Check"
             )
     return tokens
-
-
-def mermaid_sources(text: str) -> list[str]:
-    """Extract Mermaid fences for Markdown structure validation."""
-    return [
-        token.content.rstrip() + "\n"
-        for token in markdown_tokens(text)
-        if token.type == "fence" and token.info.strip().lower() == "mermaid"
-    ]
 
 
 def prose_text(text: str) -> str:
@@ -167,9 +169,10 @@ def document_sections(text: str, *, template: bool = False) -> list[dict]:
     return sections
 
 
-def validate_structure(text: str, module: str) -> list[dict]:
+def validate_structure(text: str, module: str, *, plan: bool = False) -> list[dict]:
     """Match required headings/order and minimum table counts to the template."""
-    expected = document_sections(TEMPLATE.read_text(encoding="utf-8"), template=True)
+    template = PLAN_TEMPLATE if plan else TEMPLATE
+    expected = document_sections(template.read_text(encoding="utf-8"), template=True)
     observed = document_sections(text)
     errors = []
     position = 0
@@ -220,35 +223,70 @@ def validate_structure(text: str, module: str) -> list[dict]:
                 )
             )
     for error in errors:
+        guide = "verification_plan_guide.md" if plan else "design_document_guide.md"
         error["next_action"] = (
-            "Follow guide_doc/chip_design_document_template_zh.md: restore the indicated heading/order/minimum table; retain inapplicable sections with a reason. Additional evidence tables are allowed when they do not redefine an existing fact."
+            f"Follow guide_doc/{guide}: restore the indicated heading/order/minimum table; retain inapplicable sections with a reason. Additional evidence tables are allowed when they do not redefine an existing fact."
         )
     return errors
 
 
 def template_version() -> str:
-    """Read the sole current template version from the bundled writing reference."""
-    text = TEMPLATE.read_text(encoding="utf-8")
-    match = re.search(r"^> .*?(v\d+\.\d+\.\d+)\s*$", text, re.M)
-    if not match:
-        raise ValueError("plugin template version missing; reinstall the plugin")
-    return match.group(1)
+    """Read the shared structure version; never stamp artifacts from unlike templates."""
+    versions = []
+    for path in (TEMPLATE, PLAN_TEMPLATE):
+        matches = re.findall(r"^> 模板结构版本：(v\d+\.\d+\.\d+)$", path.read_text(encoding="utf-8"), re.M)
+        if len(matches) != 1:
+            raise ValueError(f"{path.name}: expected one template structure version; reinstall the plugin")
+        versions.append(matches[0])
+    if versions[0] != versions[1]:
+        raise ValueError(f"Design and verification plan template versions differ: {versions}; reinstall matching templates")
+    return versions[0]
 
 
 def artifact_paths(
     root: Path, module: str, output_dir: str = "outputs"
-) -> tuple[Path, Path]:
-    """Return the current design document and quality report paths."""
+) -> tuple[Path, Path, Path]:
+    """Return the design, verification plan and quality report in reading order."""
     from .evidence import local_path, output_root
 
     folder = output_root(root, output_dir)
     return tuple(
-        local_path(root, folder / path)
-        for path in (
-            f"{module}_design_document_zh.md",
-            f"{module}_document_quality_review.md",
-        )
+        local_path(root, folder / f"{module}_{template.name}")
+        for template in (TEMPLATE, PLAN_TEMPLATE, QUALITY_TEMPLATE)
     )
+
+
+def scaffold_documents(root: Path, module: str, config: str, *, generic: bool = False,
+                       output_dir: str = "outputs") -> dict:
+    """Create missing authoring files only after validating this run's signed evidence."""
+    validator = validate_generic_evidence if generic else validate_evidence
+    validator(root, module, config, output_dir)
+    folder = output_root(root, output_dir)
+    if root.resolve() / output_dir != folder:
+        raise ValueError(f"Use the original output directory, not a symbolic link: {output_dir}")
+    template_version()
+    pending = {}
+    for template in (TEMPLATE, PLAN_TEMPLATE, QUALITY_TEMPLATE):
+        path = folder / f"{module}_{template.name}"
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError(f"Expected a regular document, not a link or directory: {path.name}")
+        text = template.read_text(encoding="utf-8").replace('[DUT]', module).replace('[config]', config)
+        for companion in (TEMPLATE, PLAN_TEMPLATE):
+            text = text.replace(f']({companion.name})', f']({module}_{companion.name})')
+        pending[path] = text.replace('{OUT}', output_dir).replace('{DUT}', module)
+    created, preserved = [], []
+    for path, text in pending.items():
+        name = str(path.relative_to(root))
+        try:
+            with path.open('x', encoding='utf-8') as handle:
+                handle.write(text)
+        except FileExistsError:
+            if path.is_symlink() or not path.is_file():
+                raise
+            preserved.append(name)
+        else:
+            created.append(name)
+    return {"ok": True, "created": created, "preserved": preserved}
 
 
 def require_clean_output(root: Path, output_dir: str = "outputs") -> None:
@@ -275,17 +313,46 @@ def generate_port_scaffold(root: Path, module: str, config: str, *, generic: boo
                            output_dir: str = "outputs") -> Path:
     """Generate an Appendix A drafting aid from verified ports, leaving only prose to fill."""
     validator = validate_generic_evidence if generic else validate_evidence
-    _, ports = validator(root, module, config, output_dir)
+    manifest, ports = validator(root, module, config, output_dir)
+    definition = verified_definition(root, module, manifest) if 'interface_definition' in manifest else None
+    signals = {signal.name: (interface, signal.role) for interface in definition.interfaces
+               for signal in interface.ports} if definition else {}
     locations = port_locations(root, module, ports, generic=generic, output_dir=output_dir)
-    lines = ["", "# " + ARTIFACT_TEXT["ports_title"], "", ARTIFACT_TEXT["ports_instruction"], "",
-             "| " + " | ".join(ARTIFACT_TEXT["port_header"]) + " |",
-             "| " + " | ".join(["---"] * 9) + " |"]
+    lines = ["", "# " + ARTIFACT_TEXT["ports_title"], ""]
+    if definition:
+        purposes = [interface for interface in definition.interfaces if interface.purpose is not None]
+        if purposes:
+            lines.extend([ARTIFACT_TEXT['purpose_instruction'], '', '| 逻辑接口 | 接口用途 |', '| --- | --- |'])
+            for interface in purposes:
+                lines.append(f'| {markdown_cell(interface.name)} | {markdown_cell(interface.purpose)} |')
+            lines.append('')
+        by_name = {port['name']: port for port in ports}
+        ports = [by_name[name] for name in signals] + [port for port in ports if port['name'] not in signals]
+    lines.extend([ARTIFACT_TEXT["ports_instruction"], "", "| " + " | ".join(ARTIFACT_TEXT["port_header"]) + " |",
+                  "| " + " | ".join(["---"] * 9) + " |"])
     for port in ports:
         path, line = locations[port['name']][0]
         location = f"{path}:{line}"
         cells = [f"`IO-{port['index']:03d}`", "TODO", "TODO", f"`{location}`",
                  f"`{port_shape(port)}`", "Generated", f"`{port['name']}`", "TODO", "`E-RTL-PORTS`"]
+        if port['name'] in signals:
+            interface, role = signals[port['name']]
+            cells[1], cells[2], cells[7] = map(markdown_cell, (interface.name, role, f'{interface.protocol_label} / {interface.peer}'))
         lines.append("| " + " | ".join(cells) + " |")
+    if definition:
+        header = ARTIFACT_TEXT['interface_contract_header']
+        lines.extend(['', '| ' + ' | '.join(header) + ' |', '| ' + ' | '.join(['---'] * len(header)) + ' |'])
+        for interface in definition.interfaces:
+            for rule in interface.rules:
+                cells = [markdown_cell(value) for value in contract_cells(interface, rule)]
+                lines.append('| ' + ' | '.join([*cells, 'TODO']) + ' |')
+        attributes = list(definition.signal_attributes())
+        if attributes:
+            header = ARTIFACT_TEXT['signal_attribute_header']
+            lines.extend(['', '| ' + ' | '.join(header) + ' |', '| ' + ' | '.join(['---'] * len(header)) + ' |'])
+            for attribute in attributes:
+                cells = [markdown_cell(value) for value in (*attribute, '用户定义')]
+                lines.append('| ' + ' | '.join([*cells, 'TODO']) + ' |')
     folder = local_path(root, output_root(root, output_dir) / "evidence")
     target = local_path(root, folder / "ports.md")
     target.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -359,11 +426,11 @@ def update_metadata(
     generic: bool = False,
     output_dir: str = "outputs",
 ) -> None:
-    """Add current evidence metadata to the design document and quality report."""
+    """Stamp both deliverables and their quality report with the same evidence baseline."""
     validator = validate_generic_evidence if generic else validate_evidence
     manifest, _ = validator(root, module, config, output_dir)
-    design, report = artifact_paths(root, module, output_dir)
-    texts = [path.read_bytes().decode("utf-8") for path in (design, report)]
+    paths = artifact_paths(root, module, output_dir)
+    texts = [path.read_bytes().decode("utf-8") for path in paths]
     source_field = "source_baseline" if generic else "xiangshan_commit"
     values = {
         key: manifest[key]
@@ -384,8 +451,7 @@ def update_metadata(
         + json.dumps(marker_values, ensure_ascii=False, sort_keys=True)
         + " -->"
     )
-    for index in range(2):
-        text = texts[index]
+    for index, text in enumerate(texts):
         lines = text.splitlines(keepends=True)
         source_records = {s["evidence_id"]: s for s in manifest["related_sources"]}
         for row in markdown_rows(text):
@@ -419,9 +485,9 @@ def update_metadata(
                 newline = "\r\n" if lines[row["line"]].endswith("\r\n") else "\n"
                 lines[row["line"]] = "| " + " | ".join(updated) + " |" + newline
         text = "".join(lines)
-        if index == 1:
+        if index == 2:
             text = update_related_sources_report(
-                text, manifest["related_sources"], texts[0], generic=generic
+                text, manifest["related_sources"], dict(zip(paths[:2], texts[:2])), generic=generic
             )
         newline = "\r\n" if "\r\n" in text else "\n"
         if len(METADATA_RE.findall(text)) == 1:
@@ -429,7 +495,7 @@ def update_metadata(
         else:
             text = METADATA_RE.sub("", text).rstrip() + newline * 2 + marker + newline
         texts[index] = text if text.startswith(("\n", "\r\n")) else newline + text
-    for path, text in zip((design, report), texts):
+    for path, text in zip(paths, texts):
         path.write_text(text, encoding="utf-8")
     print(
         "Updated document metadata; content and signoff conclusions require author review."
@@ -439,7 +505,7 @@ def update_metadata(
 def update_related_sources_report(
     text: str,
     related_sources: list[dict[str, object]],
-    document_text: str = "",
+    documents: dict[Path, str],
     *,
     generic: bool = False,
 ) -> str:
@@ -468,14 +534,15 @@ def update_related_sources_report(
             ]
         )
         for source in related_sources:
-            references = [
-                str(index)
-                for index, line in enumerate(document_text.splitlines(), 1)
-                if source["evidence_id"] in line
-            ]
+            references = []
+            for path, document_text in documents.items():
+                numbers = [str(index) for index, line in enumerate(document_text.splitlines(), 1)
+                           if source["evidence_id"] in line]
+                if numbers:
+                    references.append(f"{path.name} lines {', '.join(numbers)}")
             rows.append(
                 "| {evidence_id} | {module} | `{path}:{line}` | `{sha256}` | {references} |".format(
-                    references=("lines " + ", ".join(references)) if references else "not cited yet",
+                    references=", ".join(references) if references else "not cited yet",
                     **source,
                 )
             )

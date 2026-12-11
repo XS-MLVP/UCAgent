@@ -10,6 +10,9 @@ unitytest:
   enabled: false
   workspace: verification
 
+runtime_options:
+  rtl2spec_export_figures: false
+
 template_overwrite:
   XS_CONFIG: DefaultConfig
 

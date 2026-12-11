@@ -136,15 +136,16 @@ def command(workspace):
 
 def draft(root: Path, output_dir: str = "outputs") -> None:
     """Write the maintained complete fixture following the template structure."""
-    design, report = artifact_paths(root, "Sbuffer", output_dir)
+    design, plan, report = artifact_paths(root, "Sbuffer", output_dir)
     for path in (design, report):
         path.parent.mkdir(parents=True, exist_ok=True)
     design.write_text(
-        (Path(__file__).parent / "fixtures/design_document.md").read_text(
+        (Path(__file__).parent / "fixtures/Sbuffer_design_document_zh.md").read_text(
             encoding="utf-8"
         ).replace("outputs/evidence/", f"{output_dir}/evidence/"),
         encoding="utf-8",
     )
+    plan.write_text((Path(__file__).parent / "fixtures/Sbuffer_verification_plan_zh.md").read_text().replace("outputs/evidence/", f"{output_dir}/evidence/"))
     report.write_text(
         """\n# RTL2Spec 质量复核报告
 

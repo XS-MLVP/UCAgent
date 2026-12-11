@@ -1,0 +1,60 @@
+{
+  "command": "user-supplied Verilog/SystemVerilog input",
+  "compilation": {
+    "defines": {},
+    "files": [
+      "GenericBlock.sv"
+    ],
+    "include_dirs": [],
+    "parameters": {
+      "WIDTH": 32
+    }
+  },
+  "config": "Generic",
+  "generated_at": "2026-12-11T09:42:58.738263+00:00",
+  "generation_status": "provided",
+  "generator_flags": [],
+  "module": "GenericBlock",
+  "port_count": 5,
+  "port_counts": {
+    "inout": 0,
+    "input": 4,
+    "output": 1
+  },
+  "ports_file": "ports.csv",
+  "preprocessed_sha256": "f9b6e9d0e58bfe42d7cc048ea122ef1953ce2ac01c2e6ede9de1ed5c9e286d42",
+  "related_sources": [
+    {
+      "evidence_id": "E-REL-A63E93E7094D",
+      "line": 1,
+      "module": "rtl2spec.json",
+      "path": "inputs/GenericBlock/rtl2spec.json",
+      "sha256": "84ee98184d1ab25d16bbfec7a40ba397146f841196265eee1de32edfb7e8a076"
+    }
+  ],
+  "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6",
+  "rtl_source": "inputs/GenericBlock/GenericBlock.sv",
+  "schema_version": 3,
+  "signature": "dadcce76ce43671e34753a233256187d839bcb8eb8309e81970ceb682c28a078",
+  "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637",
+  "source_map_sha256": "80bd488ff91c1410410efd8ce1015557dfec803760761362a77f7ed873f01c19",
+  "source_state": {
+    "digest": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637",
+    "files": [
+      {
+        "path": "inputs/GenericBlock/GenericBlock.sv",
+        "sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6",
+        "size": 435
+      },
+      {
+        "path": "inputs/GenericBlock/rtl2spec.json",
+        "sha256": "84ee98184d1ab25d16bbfec7a40ba397146f841196265eee1de32edfb7e8a076",
+        "size": 105
+      }
+    ],
+    "input_root": "inputs/GenericBlock"
+  },
+  "tool_versions": {
+    "pyslang": "9.1.0"
+  }
+}

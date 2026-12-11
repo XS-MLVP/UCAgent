@@ -8,7 +8,9 @@ from ucagent.util.file_policy import is_file_writeable
 
 from .tools import RTL2SpecCommandArgs
 from .validation import validate
+from .figures import export_enabled
 from .evidence import local_path, output_root, read_json
+from .interface_definitions import definition_path
 
 
 class RTL2SpecArtifactsChecker(Checker):
@@ -43,7 +45,8 @@ class RTL2SpecArtifactsChecker(Checker):
                 files = [f"{self.output_dir}/evidence/manifest.json", f"{self.output_dir}/evidence/ports.md"]
             elif self.phase == "review":
                 files = [f"{self.output_dir}/evidence/manifest.json",
-                         f"{self.output_dir}/{self.module}_design_document_zh.md"]
+                         f"{self.output_dir}/{self.module}_design_document_zh.md",
+                         f"{self.output_dir}/{self.module}_verification_plan_zh.md"]
                 manifest = local_path(root, folder / "evidence/manifest.json")
                 if manifest.is_file():
                     records = read_json(manifest)
@@ -57,6 +60,10 @@ class RTL2SpecArtifactsChecker(Checker):
                             raise ValueError("manifest related_sources contains a record without path")
                         relative = local_path(root, record["path"]).relative_to(root).as_posix()
                         files.append(relative)
+            if self.phase in {'evidence', 'draft', 'review'}:
+                relative = definition_path(self.module)
+                if (root / relative).resolve() == root / relative:
+                    files.append(relative)
         except (OSError, ValueError):
             # Reference discovery is best effort. The live validator diagnoses
             # damaged inputs on each Check, so repairs never leave a stale gate.
@@ -97,6 +104,7 @@ class RTL2SpecArtifactsChecker(Checker):
             self.module,
             self.config,
             self.phase,
+            export_figures=export_enabled(self.cfg),
             output_dir=self.output_dir,
         )
         return result["ok"], result
@@ -113,6 +121,7 @@ class RTL2SpecGenericArtifactsChecker(RTL2SpecArtifactsChecker):
             self.module,
             self.config,
             self.phase,
+            export_figures=export_enabled(self.cfg),
             output_dir=self.output_dir,
             generic=True,
         )

@@ -1,13 +1,15 @@
 
 # 源码语义复核
 
-本阶段逐项核对当前设计文档与源码。不能用文档中的结论给同一结论作证。对每个 P-* 重新定位对应实现，发现问题时同时修正行为、Testplan、Coverage 和场景。
+本阶段逐项核对设计文档、验证计划与源码。不能用文档中的结论给同一结论作证。对每个 P-* 重新定位对应实现，发现问题时同时修正行为、Testplan、Coverage 和场景。
 
-按 guide_doc/chip_design_document_template_zh.md 的内容边界复核全文：省略内部控制 FSM 的定义与运转，以端口、事务历史和可观察事件检查功能、时序及恢复要求。semantic_review.json 的 facts、guards 和 evidence 保留真实内部 RTL 表达作为源码证据；文档修订同步 P/CK/COV/CASE 追溯。
+对照 guide_doc/design_document_guide.md 复核行为与证据，再按 guide_doc/verification_plan_guide.md 核对相同行为对应的检查、覆盖和场景：省略内部控制 FSM 的定义与运转，以端口、事务历史和可观察事件检查功能、时序及恢复要求。semantic_review.json 的 facts、guards 和 evidence 保留真实内部 RTL 表达作为源码证据；文档修订同步 P/CK/COV/CASE 追溯。
 
 逐个核对公开输出的实际驱动式、完整条件及寄存延迟，区分内部控制退出条件与公开完成输出；确认配置分支确实影响该输出。内部条件可保留在源码分析和复核证据中，设计文档须删除隐去状态名后仍描述控制阶段进入/退出的内容。将发现的差异同步核对至行为、CK、Coverage 和场景；参考 spec/info 与实现冲突时如实登记，保留原始参考资料。
 
 ## 七类复核项
+
+若有图，沿每条箭头找驱动与接收端，沿每个拍点数寄存级、核对采样沿和配置。只有事件的依据不得画成连续电平。检查验证计划引用同一图号且没有把可变等待断言为固定延迟。
 
 有软件视图时逐行核对附录 B：地址单位、译码方向、作用的字段及别名等价性要沿实际读写路径核实，不能仅靠常量相等。用不同周期的数据检查分次读取是否来自同一快照、分次写入何时整体生效。定量关系用边界算例复算；随相位而变的已知结果集合按实际采样条件检查，只有缺证据才记 OPEN-*。
 
@@ -18,6 +20,8 @@
 - reset_recovery：复位/取消对输出、数据有效性、接受条件及在途事务的影响，是否需要外部隔离旧事务，ready 是否真的要求为零。
 - assumptions：按接口域区分 RTL 保证与集成方的采样、复位释放、输入稳定、合法响应、互斥或公平性义务；不能凭同步器缺失推断系统连接。
 - verification_plan：CK 触发及预期与行为一致；每个覆盖分箱的采样事件确实可达，等待或空选择不要求完成握手。
+
+复核附录 A 的信号属性时，从对应端口追到采样点或驱动点，分别核对时钟、极性与边界寄存。对存在条件查当前构建配置及生成源码。用户声明与观察不符时，按 guide_doc/interface_definition.md 保留原值并登记具体差异。
 
 ## 记录流程
 
@@ -37,11 +41,12 @@
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "baseline": {
     "module": "ExampleBlock",
     "config": "Generic",
     "document_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "verification_plan_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
     "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "sources": {
       "outputs/evidence/ExampleBlock.sv": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"

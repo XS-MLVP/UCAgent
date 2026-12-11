@@ -7,6 +7,7 @@ import re
 import os
 import tempfile
 import hashlib
+from io import StringIO
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,6 +15,7 @@ from pathlib import Path
 from .documents import ARTIFACT_TEXT, artifact_paths, document_sections, prose_text, template_version, markdown_tokens
 from .evidence import digest, local_path, output_root, read_json, receipt, validate_evidence
 from .generic_evidence import validate_generic_evidence
+from .expert_review import publish_bundle, workspace_file
 from .contracts import contract_rows, ids as reference_ids, ID_RE, source_locations
 from .sv_frontend import assignment_facts, expression_tokens
 
@@ -23,7 +25,7 @@ ASPECTS = (
 )
 ACCEPTANCE_START = "<!-- rtl2spec-acceptance:start -->"
 ACCEPTANCE_END = "<!-- rtl2spec-acceptance:end -->"
-REVIEW_SCHEMA_VERSION = 2
+REVIEW_SCHEMA_VERSION = 3
 
 
 def write_record(path: Path, value: dict | str, *, expected_bytes: bytes | None,
@@ -262,16 +264,18 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
     manifest_hash = digest(manifest_path)
     validator = validate_generic_evidence if generic else validate_evidence
     manifest, _ = validator(root, module, config, output_dir)
-    design, _ = artifact_paths(root, module, output_dir)
+    design, plan, _ = artifact_paths(root, module, output_dir)
     target = local_path(root, folder / "semantic_review.json")
     previous_bytes = target.read_bytes() if target.exists() else None
     design_text = design.read_bytes().decode("utf-8")
+    plan_text = plan.read_bytes().decode("utf-8")
     ids = behavior_ids(design_text)
     if not ids or len(ids) != len(set(ids)):
         raise ValueError("Define unique P-* behavior headings before preparing semantic_review.json")
-    fingerprints = behavior_fingerprints(design_text, ids)
+    fingerprints = behavior_fingerprints(design_text + "\n\n" + plan_text, ids)
     baseline = {
         "module": module, "config": config, "document_sha256": hashlib.sha256(design_text.encode()).hexdigest(),
+        "verification_plan_sha256": hashlib.sha256(plan_text.encode()).hexdigest(),
         "manifest_sha256": manifest_hash,
         "sources": review_sources(root, manifest, output_dir),
         "behavior_fingerprints": fingerprints,
@@ -333,7 +337,7 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
         "schema_version": REVIEW_SCHEMA_VERSION, "baseline": receipt(root, baseline, sign=True),
         "behaviors": behaviors,
     }
-    if (digest(design) != baseline["document_sha256"] or digest(manifest_path) != manifest_hash
+    if (digest(design) != baseline["document_sha256"] or digest(plan) != baseline["verification_plan_sha256"] or digest(manifest_path) != manifest_hash
             or review_sources(root, manifest, output_dir) != baseline["sources"]
             or (target.read_bytes() if target.exists() else None) != previous_bytes):
         raise ValueError("Design, manifest, source or review changed while preparing review; preserve edits and retry review")
@@ -349,8 +353,8 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str) ->
     folder = output_root(root, output_dir)
     target = local_path(root, folder / "semantic_review.json")
     value = read_json(target)
-    design, _ = artifact_paths(root, module, output_dir)
-    text = design.read_text(encoding="utf-8")
+    design, plan, _ = artifact_paths(root, module, output_dir)
+    text = design.read_text(encoding="utf-8") + "\n\n" + plan.read_text(encoding="utf-8")
     baseline = value.get("baseline")
     if value.get("schema_version") != REVIEW_SCHEMA_VERSION or not isinstance(baseline, dict):
         raise ValueError(f"{target}: expected schema_version={REVIEW_SCHEMA_VERSION} and a tool-created baseline; run review")
@@ -360,6 +364,7 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str) ->
         raise ValueError(f"{target}: define unique P-* behavior headings before review")
     fingerprints = behavior_fingerprints(text, ids)
     expected = {"module": module, "config": manifest["config"], "document_sha256": digest(design),
+                "verification_plan_sha256": digest(plan),
                 "manifest_sha256": digest(local_path(root, folder / "evidence/manifest.json")),
                 "sources": review_sources(root, manifest, output_dir),
                 "behavior_fingerprints": fingerprints}
@@ -458,14 +463,16 @@ def acceptance_hashes(root: Path, module: str, output_dir: str) -> dict[str, str
 
 
 def finalize(root: Path, module: str, config: str, *, generic: bool = False,
-             output_dir: str = "outputs") -> dict:
+             output_dir: str = "outputs", export_figures: bool = False) -> dict:
     """Run acceptance once, publish the report block and sign exact final artifact hashes."""
     from .validation import validate
     from . import __version__
 
     folder = output_root(root, output_dir)
-    _, report = artifact_paths(root, module, output_dir)
-    target = local_path(root, folder / "validation.json")
+    report = workspace_file(root, f"{output_dir}/{module}_document_quality_review.md")
+    target = workspace_file(root, f"{output_dir}/validation.json")
+    binding = workspace_file(root, f"{output_dir}/expert_review.json")
+    previous_binding = binding.read_bytes() if binding.exists() else None
     previous_receipt = target.read_bytes() if target.exists() else None
     before = acceptance_hashes(root, module, output_dir)
     original = report.read_bytes()
@@ -503,9 +510,23 @@ def finalize(root: Path, module: str, config: str, *, generic: bool = False,
         "checks": result, "semantic_proof": "Unrun", "simulation": "Unrun", "formal": "Unrun",
         "artifact_sha256": expected,
     }, sign=True)
-    write_record(target, record, expected_bytes=previous_receipt, before_publish=check_artifacts)
+    serialization = StringIO()
+    json.dump(record, serialization, indent=2, ensure_ascii=False)
+    accepted = serialization.getvalue() + "\n"
+
+    def check_publication() -> None:
+        check_artifacts()
+        if (target.read_bytes() if target.exists() else None) != previous_receipt:
+            raise ValueError(f"{target}: receipt changed during finalization; preserve edits and retry")
+
+    check_publication()
+    bundle = publish_bundle(root, module, output_dir, accepted.encode('utf-8'), check_publication,
+                            export_figures=export_figures)
+    write_record(binding, bundle, expected_bytes=previous_binding, before_publish=check_publication)
+    write_record(target, accepted, expected_bytes=previous_receipt, before_publish=check_artifacts)
     check_artifacts()
-    return {"ok": True, "phase": "final", "warnings": result["warnings"], "artifact": str(target.relative_to(root))}
+    return {"ok": True, "phase": "final", "warnings": result["warnings"], "artifact": str(target.relative_to(root)),
+            "expert_review_zip": bundle["archive"], "expert_review_sha256": bundle["archive_sha256"]}
 
 
 def validate_acceptance(root: Path, module: str, config: str, output_dir: str) -> None:

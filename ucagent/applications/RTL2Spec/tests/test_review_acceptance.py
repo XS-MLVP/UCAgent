@@ -10,6 +10,20 @@ from rtl2spec.sv_frontend import assignment_facts
 from rtl2spec.validation import validate
 
 
+def test_plan_is_required_and_independently_reviewed(artifacts):
+    """Both files must exist; changing only a plan invalidates the signed review."""
+    design, plan, _ = artifact_paths(artifacts, "Sbuffer")
+    original = plan.read_bytes()
+    plan.unlink()
+    missing = validate(artifacts, "Sbuffer", "DefaultConfig", "draft")
+    assert not missing["ok"] and missing["artifact"].endswith(plan.name)
+    plan.write_bytes(original.replace(b"### Testplan\n", b"### Testplan\n\nSample only after the inputs settle.\n"))
+    stale = validate(artifacts, "Sbuffer", "DefaultConfig", "review")
+    assert not stale["ok"] and "stale review" in stale["error"]
+    assert prepare_review(artifacts, "Sbuffer", "DefaultConfig")["changed_behaviors"] == ["P-FORWARD"]
+    assert "### Testplan" not in design.read_text()
+
+
 @pytest.mark.parametrize("defect", ["pending", "missing_behavior", "duplicate_behavior", "missing_check",
                                     "empty_conclusion", "unknown_source", "line_range", "missing_open", "unknown_ck",
                                     "wrong_fact", "missing_fact", "checks_list", "checks_null", "checks_string"])
@@ -52,7 +66,7 @@ def test_review_gate_checks_actual_records(artifacts, defect):
 
 def test_formatting_change_preserves_reviewed_behavior(artifacts):
     """Changing blank-line formatting keeps the behavior's reviewed answers."""
-    design, _ = artifact_paths(artifacts, "Sbuffer")
+    design, _, _ = artifact_paths(artifacts, "Sbuffer")
     design.write_text(design.read_text() + "\n\n")
     result = validate(artifacts, "Sbuffer", "DefaultConfig", "review")
     assert not result["ok"] and "stale review" in result["error"]
@@ -64,7 +78,7 @@ def test_formatting_change_preserves_reviewed_behavior(artifacts):
 
 def test_changed_behavior_is_reset(artifacts):
     """Changing a behavior's section resets its completed review answers."""
-    design, _ = artifact_paths(artifacts, "Sbuffer")
+    design, _, _ = artifact_paths(artifacts, "Sbuffer")
     original = design.read_text()
     heading = next(line for line in original.splitlines() if line.startswith("### P-FORWARD"))
     design.write_text(original.replace(heading, heading + " (revised)"))
@@ -76,7 +90,7 @@ def test_changed_behavior_is_reset(artifacts):
 
 def test_new_behavior_gets_fresh_record_while_existing_behavior_is_preserved(artifacts):
     """Adding one P-* creates only its pending record and keeps the existing review."""
-    design, _ = artifact_paths(artifacts, "Sbuffer")
+    design, _, _ = artifact_paths(artifacts, "Sbuffer")
     text = design.read_text()
     sections = document_sections(text)
     index = next(i for i, s in enumerate(sections) if s["title"].startswith("P-FORWARD"))
@@ -173,7 +187,7 @@ def test_final_gate_rejects_changed_or_forged_acceptance(artifacts, artifact):
     """Final completion checks the signed receipt and each final artifact digest."""
     path = artifacts / "outputs/validation.json"
     if artifact == "report":
-        path = artifact_paths(artifacts, "Sbuffer")[1]
+        path = artifact_paths(artifacts, "Sbuffer")[2]
         path.write_text(path.read_text() + "\nChanged after acceptance.\n")
     elif artifact == "review":
         path = artifacts / "outputs/semantic_review.json"
@@ -196,7 +210,7 @@ def test_finalization_publishes_report_and_receipt_once(artifacts, command):
     review = (artifacts / "outputs/semantic_review.json").read_bytes()
     result = command._run("finalize", "Sbuffer")
     assert result["ok"], result
-    design, report = artifact_paths(artifacts, "Sbuffer")
+    design, _, report = artifact_paths(artifacts, "Sbuffer")
     assert report.read_text().count("<!-- rtl2spec-acceptance:start -->") == 1
     assert (artifacts / "outputs/semantic_review.json").read_bytes() == review
     assert validate(artifacts, "Sbuffer", "DefaultConfig", "final")["ok"]
@@ -216,7 +230,7 @@ def test_concurrent_change_is_never_signed(artifacts, monkeypatch):
     def edit_during_validation(*args, **kwargs):
         """Simulate an external writer after the content has been checked."""
         result = original(*args, **kwargs)
-        design, _ = artifact_paths(artifacts, "Sbuffer")
+        design, _, _ = artifact_paths(artifacts, "Sbuffer")
         design.write_text(design.read_text() + "\nConcurrent edit.\n")
         return result
 
@@ -230,7 +244,7 @@ def test_report_change_after_validation_is_never_signed(artifacts, monkeypatch):
     """A report changed after the checked hashes cannot become a new signed baseline."""
     import rtl2spec.review as review
 
-    _, report = artifact_paths(artifacts, "Sbuffer")
+    _, _, report = artifact_paths(artifacts, "Sbuffer")
     target = artifacts / "outputs/validation.json"
     before = target.read_bytes()
     external = b"\n# Invalid report written by another editor\n"
@@ -257,7 +271,7 @@ def test_report_edit_during_assembly_is_preserved(artifacts, monkeypatch):
     """An edit arriving while the acceptance block is assembled must survive publication."""
     import rtl2spec.review as review
 
-    _, report = artifact_paths(artifacts, "Sbuffer")
+    _, _, report = artifact_paths(artifacts, "Sbuffer")
     target = artifacts / "outputs/validation.json"
     before = target.read_bytes()
     external = report.read_bytes() + b"\nExternal report correction.\n"
@@ -282,18 +296,19 @@ def test_report_edit_during_assembly_is_preserved(artifacts, monkeypatch):
 
 
 @pytest.mark.parametrize("timing", ["signing", "serialization"])
-@pytest.mark.parametrize("artifact", ["design", "report", "review", "evidence", "receipt", "new_receipt", "new_evidence"])
+@pytest.mark.parametrize("artifact", ["design", "plan", "report", "review", "evidence", "receipt", "new_receipt", "new_evidence"])
 def test_finalize_rechecks_inputs_before_receipt_publication(artifacts, monkeypatch, timing, artifact):
     """Late input edits or competing receipts block publication and preserve external content."""
     import rtl2spec.review as review
 
-    design, report = artifact_paths(artifacts, "Sbuffer")
+    design, _, report = artifact_paths(artifacts, "Sbuffer")
     target = artifacts / "outputs/validation.json"
     if artifact == "new_receipt":
         target.unlink()
     before = target.read_bytes() if target.exists() else None
     paths = {
         "design": design,
+        "plan": artifact_paths(artifacts, "Sbuffer")[1],
         "report": report,
         "review": artifacts / "outputs/semantic_review.json",
         "evidence": artifacts / "outputs/evidence/Sbuffer.sv",

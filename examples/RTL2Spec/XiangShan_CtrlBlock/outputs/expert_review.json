@@ -1,0 +1,7 @@
+{
+  "archive": "outputs/CtrlBlock_ExpertReview.zip",
+  "archive_sha256": "03fd87be56f2a3f98b3c424b1e5bd46f4abf2bfe5bd290b93a775ebbc1854c5d",
+  "validation_sha256": "25d2048a6a93ab6381599a850eb63c31bf161564454afba1e266ea38d1d3d74c",
+  "export_figures": true,
+  "signature": "acc2d359be30c62a71833f2a4cedf5aad8afc997e928920e06ec6046b9d93e7f"
+}

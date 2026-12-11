@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "module": "GenericBlock",
+  "config": "Generic",
+  "workflow": "generic-design-document",
+  "plugin_version": "0.7.0",
+  "template_version": "v10.0.0",
+  "completed_at": "2026-12-11T09:52:13.958767+00:00",
+  "checks": {
+    "ok": true,
+    "phase": "final",
+    "warnings": []
+  },
+  "semantic_proof": "Unrun",
+  "simulation": "Unrun",
+  "formal": "Unrun",
+  "artifact_sha256": {
+    "GenericBlock_design_document_zh.md": "987b0285d283983f3e1973be0831d3e2f5b779449724abe161d1cedd67940cb1",
+    "GenericBlock_document_quality_review.md": "7b69fa9c1f30dbd87832c34e91d675ed5d1e1298525186fac37a1bbd0171fbab",
+    "GenericBlock_verification_plan_zh.md": "9e2aeacd1b03064b26f7a8c040ce1ab35e4b03cab0f92e001a4a2cb5d285c39a",
+    "evidence/GenericBlock.preprocessed.sv": "f9b6e9d0e58bfe42d7cc048ea122ef1953ce2ac01c2e6ede9de1ed5c9e286d42",
+    "evidence/GenericBlock.sv": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6",
+    "evidence/manifest.json": "714ff04c4b17cb1ccdb04c31f0926b539be4b4cc1b8a0ce35e31748685ce6629",
+    "evidence/ports.csv": "c3c0da4a11f36f0c2ceac1b67e1c0ae359de6af8b7974801fc09db20cc267e12",
+    "evidence/ports.md": "b7601153a8f409d99cc98e8da9ff3cb1cef69b47f71b8a7c88bc733cf421e98c",
+    "evidence/source_map.json": "80bd488ff91c1410410efd8ce1015557dfec803760761362a77f7ed873f01c19",
+    "semantic_review.json": "4f1b0384d16b95f74c763ee29588b79a3dd1da54089e2b8e28bcc3c3ed43ccd0"
+  },
+  "signature": "18894bea9afaa729da5b683ccbd2e10d01f9b9b1749670757ce7d91101f327d5"
+}

@@ -1,0 +1,52 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title description" viewBox="0 0 760 312"><title id="title">FIG-BOUNDARY · 普通指令从哪里进入，派发和重定向又分别送到哪里？</title><desc id="description">DefaultConfig 单核实例，仅画前端输入、发射请求与 FTQ 重定向的载荷方向。发射队列接收微操作，FTQ 接收重定向，两处的有效条件分别判断。P-INPUT, P-DISPATCH, P-REDIRECT, E-SRC-INPUT, E-ISSUE-OUT, E-SRC-REDIRECT</desc><rect width="100%" height="100%" fill="white" /><text x="22" y="26" fill="#466c7b" font-size="13" font-family="sans-serif">FIG-BOUNDARY</text><text x="22" y="54" fill="#173848" font-size="21" font-family="sans-serif">普通指令从哪里进入，派发和重定向又分别送到哪里？</text><text x="22" y="76" fill="#41576a" font-size="15" font-family="sans-serif">条件：DefaultConfig 单核实例，仅画前端输入、发射请求与 FTQ 重定向的载荷方向</text><svg width="561.0" height="140.0" viewBox="0.00 0.00 561.00 140.00" x="16" y="90">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(18 122)">
+<title>%3</title>
+<polygon fill="white" stroke="transparent" points="-18,18 -18,-122 543,-122 543,18 -18,18" />
+
+<g id="node1" class="node">
+<title>FE</title>
+<path fill="#eaf3f7" stroke="#28627b" d="M84,-70C84,-70 12,-70 12,-70 6,-70 0,-64 0,-58 0,-58 0,-46 0,-46 0,-40 6,-34 12,-34 12,-34 84,-34 84,-34 90,-34 96,-40 96,-46 96,-46 96,-58 96,-58 96,-64 90,-70 84,-70" />
+<text text-anchor="middle" x="48" y="-48.3" font-family="sans-serif" font-size="14.00">前端指令组</text>
+</g>
+
+<g id="node2" class="node">
+<title>CTRL</title>
+<path fill="#eaf3f7" stroke="#28627b" d="M281,-70C281,-70 221,-70 221,-70 215,-70 209,-64 209,-58 209,-58 209,-46 209,-46 209,-40 215,-34 221,-34 221,-34 281,-34 281,-34 287,-34 293,-40 293,-46 293,-46 293,-58 293,-58 293,-64 287,-70 281,-70" />
+<text text-anchor="middle" x="251" y="-48.3" font-family="sans-serif" font-size="14.00">CtrlBlock</text>
+</g>
+
+<g id="edge1" class="edge">
+<title>FE-&gt;CTRL</title>
+<path fill="none" stroke="#435468" d="M96.13,-52C126.88,-52 167.03,-52 198.6,-52" />
+<polygon fill="#435468" stroke="#435468" points="198.95,-55.5 208.95,-52 198.95,-48.5 198.95,-55.5" />
+<text text-anchor="middle" x="152.5" y="-55" font-family="sans-serif" font-size="10.00">指令槽与有效位</text>
+</g>
+
+<g id="node3" class="node">
+<title>IQ</title>
+<path fill="#eaf3f7" stroke="#28627b" d="M484.5,-104C484.5,-104 426.5,-104 426.5,-104 420.5,-104 414.5,-98 414.5,-92 414.5,-92 414.5,-80 414.5,-80 414.5,-74 420.5,-68 426.5,-68 426.5,-68 484.5,-68 484.5,-68 490.5,-68 496.5,-74 496.5,-80 496.5,-80 496.5,-92 496.5,-92 496.5,-98 490.5,-104 484.5,-104" />
+<text text-anchor="middle" x="455.5" y="-82.3" font-family="sans-serif" font-size="14.00">发射队列</text>
+</g>
+
+<g id="edge2" class="edge">
+<title>CTRL-&gt;IQ</title>
+<path fill="none" stroke="#435468" d="M293.47,-58.96C325.56,-64.35 370.12,-71.83 404.24,-77.56" />
+<polygon fill="#435468" stroke="#435468" points="404.03,-81.07 414.47,-79.28 405.19,-74.17 404.03,-81.07" />
+<text text-anchor="middle" x="339.5" y="-73" font-family="sans-serif" font-size="10.00">派发微操作</text>
+</g>
+
+<g id="node4" class="node">
+<title>FTQ</title>
+<path fill="#eaf3f7" stroke="#28627b" d="M513,-36C513,-36 398,-36 398,-36 392,-36 386,-30 386,-24 386,-24 386,-12 386,-12 386,-6 392,0 398,0 398,0 513,0 513,0 519,0 525,-6 525,-12 525,-12 525,-24 525,-24 525,-30 519,-36 513,-36" />
+<text text-anchor="middle" x="455.5" y="-14.3" font-family="sans-serif" font-size="14.00">前端取指目标队列</text>
+</g>
+
+<g id="edge3" class="edge">
+<title>CTRL-&gt;FTQ</title>
+<path fill="none" stroke="#435468" d="M293.47,-45.04C317.17,-41.06 347.68,-35.93 375.76,-31.22" />
+<polygon fill="#435468" stroke="#435468" points="376.7,-34.61 385.98,-29.5 375.54,-27.71 376.7,-34.61" />
+<text text-anchor="middle" x="339.5" y="-44" font-family="sans-serif" font-size="10.00">重定向通知</text>
+</g>
+</g>
+</svg><text x="22" y="256" fill="#173848" font-size="15" font-family="sans-serif">结论：发射队列接收微操作，FTQ 接收重定向，两处的有效条件分别判断</text><text x="22" y="275" fill="#41576a" font-size="12" font-family="sans-serif">依据：P-INPUT, P-DISPATCH, P-REDIRECT, E-SRC-INPUT,</text><text x="22" y="294" fill="#41576a" font-size="12" font-family="sans-serif">E-ISSUE-OUT, E-SRC-REDIRECT</text></svg>

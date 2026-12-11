@@ -29,6 +29,7 @@ from .generic_evidence import (
     record_generic_related_sources,
 )
 from .documents import require_clean_output
+from .interface_definitions import load_definition
 
 SCRIPTS = Path(__file__).resolve().parent / "scripts"
 
@@ -54,6 +55,7 @@ def generate(
 ) -> None:
     """Generate fresh evidence, retaining the actual RTL independently of caches."""
     require_clean_output(root, output_dir)
+    definition, binding = load_definition(root, module)
     folder = local_path(root, output_root(root, output_dir) / "evidence")
     before = source_state(root)
     result_path = local_path(root, f".cache/generation-{module}.json")
@@ -86,12 +88,15 @@ def generate(
     ports = parse_ports(data.decode("utf-8"), module)
     if not ports:
         raise ValueError(f"{rtl}: generation produced no ports")
+    if definition:
+        definition.check_ports(ports)
     # Recheck after the compiler returns so newly arrived output is preserved.
     require_clean_output(root, output_dir)
     manifest = receipt(
         root,
         {
             "schema_version": 2,
+            **binding,
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "module": module,
             "config": config,
@@ -168,6 +173,7 @@ def main() -> int:
             "validate",
             "lint",
             "ports",
+            "scaffold",
             "review",
             "finalize",
             "cache-check",
@@ -178,6 +184,7 @@ def main() -> int:
             "generic_validate",
             "generic_lint",
             "generic_ports",
+            "generic_scaffold",
             "generic_review",
             "generic_finalize",
         ),
@@ -185,6 +192,7 @@ def main() -> int:
     parser.add_argument("--module", required=True)
     parser.add_argument("--config", default="DefaultConfig")
     parser.add_argument("--output", default="outputs", help="Workspace-relative run output directory")
+    parser.add_argument('--export-figures', action='store_true', help='Include the offline figure atlas at finalization')
     parser.add_argument("--rtl", type=Path)
     parser.add_argument("--related-module", action="append", default=[])
     parser.add_argument("--related-file", action="append", default=[])
@@ -210,8 +218,8 @@ def main() -> int:
     try:
         if args.action == "cache-check":
             check_cache(root, args.rtl, args.module, args.config)
-        elif args.action.removeprefix("generic_") in {"ports", "review", "finalize"}:
-            from .documents import generate_port_scaffold
+        elif args.action.removeprefix("generic_") in {"ports", "scaffold", "review", "finalize"}:
+            from .documents import generate_port_scaffold, scaffold_documents
             from .review import prepare_review, finalize
 
             action = args.action.removeprefix("generic_")
@@ -219,13 +227,17 @@ def main() -> int:
                 path = generate_port_scaffold(root, args.module, args.config, generic=generic, output_dir=args.output)
                 result = {"ok": True, "artifact": str(path.relative_to(root))}
             else:
-                operation = prepare_review if action == "review" else finalize
-                result = operation(root, args.module, args.config, generic=generic, output_dir=args.output)
+                operation = {"scaffold": scaffold_documents, "review": prepare_review, "finalize": finalize}[action]
+                options = {'export_figures': args.export_figures} if action == 'finalize' else {}
+                result = operation(root, args.module, args.config, generic=generic, output_dir=args.output, **options)
             print(json.dumps(result, ensure_ascii=False))
             return 0 if result["ok"] else 1
         elif args.action == "generic_preflight":
             require_clean_output(root, args.output)
-            generic_input_preflight(root, args.module)
+            definition, _ = load_definition(root, args.module)
+            facts = generic_input_preflight(root, args.module)
+            if definition:
+                definition.check_ports(facts['ports'])
             print(f"Generic RTL input is ready for {args.module}")
         elif args.action == "generic_evidence":
             require_clean_output(root, args.output)
@@ -253,6 +265,7 @@ def main() -> int:
             return 0 if result["ok"] else 1
         elif args.action == "preflight":
             require_clean_output(root, args.output)
+            load_definition(root, args.module)
             source_state(root)
             subprocess.run(
                 [

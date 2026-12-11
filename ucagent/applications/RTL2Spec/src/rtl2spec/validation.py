@@ -10,18 +10,20 @@ from urllib.parse import unquote, urlsplit
 
 from .evidence import local_path, validate_evidence
 from .generic_evidence import validate_generic_evidence
+from .expert_review import bundle_name, validate_bundle
+from .figures import design_figures, check_plan
 from .contracts import contract_rows, validate_contract, ID_RE
 from .review import ACCEPTANCE_START, ACCEPTANCE_END, validate_review, validate_acceptance
 from .sv_frontend import port_shape
+from .interface_definitions import DefinitionError
 from .documents import (
-    ARTIFACT_TEXT,
+    QUALITY_TEMPLATE,
     FIELDS,
     METADATA_RE,
     RELATED_SOURCES_END,
     RELATED_SOURCES_START,
     artifact_paths,
     template_version,
-    mermaid_sources,
     prose_text,
     validate_structure,
     appendix_rows,
@@ -35,11 +37,11 @@ def validate_quality_report(text: str) -> list[dict]:
     """Require the review report's independent audit sections before review/final."""
     errors = []
     headings = document_sections(text)
-    title = ARTIFACT_TEXT["quality_report"]["title"]
+    report_title, *required = document_sections(QUALITY_TEMPLATE.read_text(encoding="utf-8"))
+    title = report_title["title"]
     top_level = [section for section in headings if section["level"] == 1]
     if len(top_level) != 1 or top_level[0]["title"] != title or headings[0] != top_level[0]:
-        errors.append({"rule": "QUALITY_REPORT_TITLE", "error": "quality report must start with its single canonical level-one title; follow guide_doc/document_quality_review_template.md"})
-    required = ARTIFACT_TEXT["quality_report"]["sections"]
+        errors.append({"rule": "QUALITY_REPORT_TITLE", "error": "quality report must start with its single canonical level-one title; follow guide_doc/quality_review_guide.md"})
     lines = text.splitlines()
     previous_line = -1
     for expected in required:
@@ -117,6 +119,7 @@ def validate(
     generic: bool = False,
     output_dir: str = "outputs",
     check_acceptance_record: bool = True,
+    export_figures: bool = False,
 ) -> dict:
     """Validate current phase artifacts; the publisher may check final content before issuing a receipt."""
     errors: list[dict] = []
@@ -133,13 +136,27 @@ def validate(
             )
         if phase != "evidence":
             paths = artifact_paths(root, module, output_dir)
+            for path in paths:
+                if not path.is_file():
+                    artifact = str(path.relative_to(root))
+                    scaffold = "generic_scaffold" if generic else "scaffold"
+                    raise ValueError(f"Missing required document: {artifact}; run {scaffold} to create missing drafts, complete them, then run {metadata_action}")
             current_template = template_version()
             texts = []
+            figures = []
             for index, path in enumerate(paths):
                 artifact = str(path.relative_to(root))
                 text = path.read_text(encoding="utf-8")
                 texts.append(text)
-                mermaid_sources(text)
+                tokens = markdown_tokens(text)
+                try:
+                    if index == 0:
+                        figures = design_figures(text, tokens)
+                    elif index == 1:
+                        check_plan(tokens, figures)
+                except ValueError as exc:
+                    errors.append({'artifact': artifact, 'rule': 'FIGURE_CONTRACT', 'error': str(exc),
+                                   'next_action': 'Correct the figure source, caption or FIG- reference using guide_doc/design_document_guide.md, then rerun Check.'})
                 # Template comments are authoring constraints and must not leak
                 # into a formal artifact. Keep only the tool-owned metadata and
                 # related-source markers that are required for auditability.
@@ -152,20 +169,20 @@ def validate(
                         {
                             "artifact": artifact,
                             "error": "formal artifact contains HTML comments; remove template/generation comments",
-                            "next_action": "Delete HTML comments from the design document and quality report, preserving only the rtl2spec metadata, related-source and acceptance markers added by the tool.",
+                            "next_action": "Delete authoring comments from this artifact, preserving the audit markers added by the tool.",
                         }
                     )
-                if index == 0:
+                if index < 2:
                     errors.extend(
                         {"artifact": artifact, **issue}
-                        for issue in validate_structure(text, module)
+                        for issue in validate_structure(text, module, plan=index == 1)
                     )
                 elif phase in {"review", "final"}:
                     errors.extend(
                         {
                             "artifact": artifact,
                             **issue,
-                            "next_action": "Complete the canonical quality report sections using guide_doc/document_quality_review_template.md, then rerun Check.",
+                            "next_action": "Complete the canonical quality report sections using guide_doc/quality_review_guide.md, then rerun Check.",
                         }
                         for issue in validate_quality_report(text)
                     )
@@ -280,10 +297,10 @@ def validate(
                                 }
                             )
             artifact = str(paths[0].relative_to(root))
-            prose = prose_text(texts[0])
+            prose = prose_text(texts[0] + "\n\n" + texts[1])
             related_sources = manifest["related_sources"]
             related_ids = {source["evidence_id"] for source in related_sources}
-            errors.extend(validate_contract(root, module, manifest, ports, texts[0], texts[1], output_dir))
+            errors.extend(validate_contract(root, module, manifest, ports, *texts, output_dir))
             definitions = {row["cells"][0] for row in contract_rows(texts[0])["evidence"]}
             unknown_related = sorted(
                 tag
@@ -303,7 +320,7 @@ def validate(
             for row in cited_rows:
                 citation_lines[row["line"] - 1] = ""
             citation_text = "\n".join(citation_lines)
-            report_text = texts[1]
+            report_text = texts[2]
             for source in related_sources:
                 evidence_id = source["evidence_id"]
                 cited_by_body = bool(
@@ -338,7 +355,7 @@ def validate(
                 ):
                     errors.append(
                         {
-                            "artifact": str(paths[1].relative_to(root)),
+                            "artifact": str(paths[2].relative_to(root)),
                             "error": f"quality report does not list related source {evidence_id}",
                             "next_action": f'Run RTL2SpecCommand(action="{metadata_action}") after recording related sources to refresh the report section.',
                         }
@@ -363,6 +380,8 @@ def validate(
             if phase == "final" and check_acceptance_record:
                 artifact = f"{output_dir}/validation.json"
                 validate_acceptance(root, module, config, output_dir)
+                artifact = f"{output_dir}/{bundle_name(module)}"
+                validate_bundle(root, module, output_dir, export_figures=export_figures)
 
     except (
         OSError,
@@ -373,12 +392,14 @@ def validate(
     ) as exc:
         issue = {"artifact": artifact, "error": str(exc)}
         action_prefix = "generic_" if generic else ""
-        if artifact == f"{output_dir}/semantic_review.json":
+        if isinstance(exc, DefinitionError):
+            issue.update(artifact=exc.artifact, next_action='Ask the user to confirm the indicated input and configuration. Restore the captured definition or start with a corrected definition and an empty output directory.')
+        elif artifact == f"{output_dir}/semantic_review.json":
             issue["next_action"] = (
                 f"Run RTL2SpecCommand(action='{action_prefix}review', module='{module}', config='{config}') "
                 "to prepare the current baseline; repair the listed P-*/check using guide_doc/source_review_guide.md and the actual source, then rerun Check."
             )
-        elif artifact == f"{output_dir}/validation.json":
+        elif artifact in {f"{output_dir}/validation.json", f"{output_dir}/{bundle_name(module)}"}:
             issue["next_action"] = (
                 f"Run RTL2SpecCommand(action='{action_prefix}finalize', module='{module}', config='{config}') "
                 "to validate and publish current acceptance; resolve any reported review failures, then rerun Complete."

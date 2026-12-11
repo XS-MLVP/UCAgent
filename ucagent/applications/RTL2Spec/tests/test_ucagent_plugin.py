@@ -287,5 +287,5 @@ def test_workflow_resources_are_opt_in():
     selected = resolve_workflow_ref([loaded], f"{plugin.name}:xiangshan-design-document")
     docs, skills = collect_plugin_resources([loaded], selected)
     assert docs == list(plugin.workflows[0].guide_doc_paths)
-    assert skills == []
+    assert skills == [(plugin.name, plugin.root / "skills")]
     assert create_plugin_checker_registry([loaded])["RTL2SpecArtifactsChecker"] is RTL2SpecArtifactsChecker

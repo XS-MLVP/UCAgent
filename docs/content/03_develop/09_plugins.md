@@ -134,7 +134,7 @@ UnitTest 和 ToffeeUT 随框架安装并使用 Toffee 2。其余插件不随核�
 | [unittest](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) | `unittest:unittest` / `unittest:incremental` / `unittest:vibe` | UnitTest 工程的全量验证、增量验证和 Vibe 协作 |
 | [formal](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/Formal/README.md) | `formal:formal` | SystemVerilog Assertions 形式化验证（规划/SVA/环境/覆盖率/反例/报告） |
 | [DesignWithPPA](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/DesignWithPPA/README.md) | `design-with-ppa:unit-design-tdd` | 测试驱动 RTL 设计与 PPA 优化 |
-| [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` | 基于 XiangShan 源码和生成 RTL 的证据，交付中文设计与功能检测点文档 |
+| [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:generic-design-document`、`rtl2spec:xiangshan-design-document` | 基于已有 RTL 或香山源码，分别交付中文设计文档和验证计划 |
 
 UnitTest 及其共享库 `common` 已随核心包内置，无需单独安装。其余插件先安装核心，
 再从 UCAgent 仓库根目录按需安装，例如：

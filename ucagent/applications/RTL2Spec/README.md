@@ -1,7 +1,7 @@
 
 # RTL2Spec
 
-从香山源码或 Verilog/SystemVerilog RTL 生成中文设计文档、功能检测点和验证计划。流程为获取证据、编写草稿、源码复核、最终验收。
+从香山源码或 Verilog/SystemVerilog RTL 分别生成中文设计文档和验证计划，两者按行为编号关联，共享源码证据和质量报告。
 
 ## 安装
 
@@ -37,6 +37,7 @@ bash ucagent/applications/RTL2Spec/scripts/install.sh --python python --fmagent-
 | 任务目录 | 存放 `rtl2spec.yaml`，执行模板导出和启动命令 |
 | YAML 的 `rtl2spec.workspace` | 存放输入与生成结果；相对路径以 YAML 所在目录为基准 |
 | YAML 的 `rtl2spec.output` | 工作区内的输出目录，必须为空或尚不存在 |
+| 工作区的 `inputs/<DUT>.interfaces.json` | 可选。按组声明接口类型、用途和行为规则，按端口补充有效电平、时钟或寄存等集成信息。见[接口定义填写指南](src/rtl2spec/guide_doc/interface_definition.md)。 |
 
 任务目录可以自行更换，后续 `cd` 路径保持一致。`rtl2spec --init` 在当前目录导出任务配置，不覆盖已有文件，也不检查 FM-Agent 环境或保存 root/python。下面的 YAML 示例展示任务字段。`guide_doc/`、`.ucagent/` 和输出由运行时生成，无需手工创建。
 
@@ -48,7 +49,7 @@ bash ucagent/applications/RTL2Spec/scripts/install.sh --python python --fmagent-
 
 ## 轻量文档包导出
 
-默认将全部 specs 和 DUT 设计文档原样平铺到 `<workspace>/<DUT>_Doc/`，保留原 outputs；设置 `rtl2spec.export_docs: false` 可关闭。该字段默认开启，与 UnityTest 开关独立。
+默认将全部 specs 和 DUT 设计文档、验证计划原样平铺到 `<workspace>/<DUT>_Doc/`，保留原 outputs。设置 `rtl2spec.export_docs: false` 可关闭导出，与 UnityTest 开关独立。
 
 仅导出已有文档时，设置 `rtl2spec.mode: reuse`、`rtl2spec.source: ../previous-workspace/outputs`，保持 `unitytest.enabled: false`，无需工程、硬件工具或模型环境。文档包可用于原生 `examples/<DUT>/Doc/`；硬件与验证由用户准备。路径与冲突规则见[参考手册](docs/reference.md#轻量文档包导出)。
 
@@ -60,7 +61,7 @@ bash ucagent/applications/RTL2Spec/scripts/install.sh --python python --fmagent-
 
 复用已有文档并接续验证时，将 `rtl2spec.mode` 改为 `reuse` 并设置 `rtl2spec.source` 为旧输出目录，同时设置 `unitytest.enabled: true`。`source` 相对 YAML 解析，只提供文档；硬件仍来自当前 workspace 的输入工程。此模式跳过整个生成 mission，忽略 FM-Agent 配置和环境，与 `fmagent.mode: reuse` 不同。
 
-下游 `{DUT}_Doc/` 包含全部 `specs/` 中递归发现的 `*_spec.md` 及 DUT 设计文档，平铺且字节原样；不按模块选择，不新增 spec 数量或质量门槛。同名冲突、构建或示例失败均停止并保留现场，不覆盖、不自动重试。配置隔离、参数支持条件和运行布局见[接续参考](docs/reference.md#完整-unitytest-接续)。
+下游 `{DUT}_Doc/` 包含全部 `specs/` 中递归发现的 `*_spec.md` 及 DUT 设计文档、验证计划，平铺且字节原样；不按模块选择，不新增 spec 数量或质量门槛。同名冲突、构建或示例失败均停止并保留现场，不覆盖、不自动重试。配置隔离、参数支持条件和运行布局见[接续参考](docs/reference.md#完整-unitytest-接续)。
 
 ## 示例一：通用 RTL（Example: GenericBlock）
 
@@ -96,6 +97,9 @@ unitytest:
   enabled: false
   workspace: verification
 
+runtime_options:
+  rtl2spec_export_figures: false       # 设为 true 可在专家包中附离线图册
+
 common:
   agent:
     backend:
@@ -119,12 +123,17 @@ fmagent:
 ├── rtl2spec.yaml
 └── generic-spec-workspace/
     └── inputs/
+        ├── GenericBlock.interfaces.json  （可选，按需创建）
         └── GenericBlock/
             ├── GenericBlock.sv
             └── rtl2spec.json
 ```
 
-`GenericBlock.sv` 是带同步复位和使能的寄存器示例。输入目录中的 `rtl2spec.json` 将 `WIDTH` 设为 32；它配置 HDL 文件顺序、include、宏和参数，与任务目录中的启动 YAML 用途不同。简单输入可以省略 JSON，支持范围见[通用输入指南](src/rtl2spec/guide_doc/generic_generation_guide.md)。
+`GenericBlock.sv` 是带同步复位和使能的寄存器示例。输入目录中的 `rtl2spec.json` 将 `WIDTH` 设为 32；它配置 HDL 文件顺序、include、宏和参数，与任务目录中的启动 YAML 用途不同。简单输入可以省略 `rtl2spec.json`，支持范围见[通用输入指南](src/rtl2spec/guide_doc/generic_generation_guide.md)。
+
+可从两个完整示例对照设计文档、验证计划和离线图册。GenericBlock 用四个时钟沿解释写入、保持与复位，香山 CtrlBlock 用三张图解释接口边界、派发通路和一次异常冲刷。见[示例与复现配置](../../../examples/RTL2Spec/README.md)。
+
+只有 RTL 时可直接启动。若希望生成的文档逐条核对你提供的接口约定，启动前把示例 JSON 保存为 `generic-spec-workspace/inputs/GenericBlock.interfaces.json`，无需修改 YAML。见[可直接使用的 GenericBlock 示例](src/rtl2spec/guide_doc/interface_definition.md#genericblock-示例)。
 
 ### 替换成自己的模块
 
@@ -178,6 +187,9 @@ unitytest:
   enabled: false
   workspace: verification
 
+runtime_options:
+  rtl2spec_export_figures: false       # 设为 true 可在专家包中附离线图册
+
 common:
   agent:
     backend:
@@ -200,6 +212,8 @@ fmagent:
 ~/rtl2spec-runs/xiangshan/
 ├── rtl2spec.yaml
 └── xiangshan-spec-workspace/
+    ├── inputs/
+    │   └── Sbuffer.interfaces.json  （可选，按需创建）
     └── third_party/
         └── XiangShan/
             ├── .git/
@@ -273,16 +287,18 @@ rtl2spec --config ~/rtl2spec-runs/generic/rtl2spec.yaml
 
 | 文件或目录 | 内容 |
 | --- | --- |
-| `[模块名]_design_document_zh.md` | 设计说明、功能检测点、Testplan 与开放项 |
-| `[模块名]_document_quality_review.md` | 复核发现、限制与自动验收区块 |
+| `[模块名]_design_document_zh.md` | 行为、接口、参数、开放项与共享证据索引。[设计模板](src/rtl2spec/templates/design_document_zh.md) · [写法与完整示例](src/rtl2spec/guide_doc/design_document_guide.md) |
+| `[模块名]_verification_plan_zh.md` | 检查点、覆盖、属性、签核与场景。[验证计划模板](src/rtl2spec/templates/verification_plan_zh.md) · [写法与完整示例](src/rtl2spec/guide_doc/verification_plan_guide.md) |
+| `[模块名]_document_quality_review.md` | 两份文档共用一份报告，记录复核发现、限制与自动验收结果。[质量报告模板](src/rtl2spec/templates/document_quality_review.md) · [写法与完整示例](src/rtl2spec/guide_doc/quality_review_guide.md) |
 | `semantic_review.json` | 各行为的源码复核记录 |
 | `validation.json` | 最终验收结果和文件摘要 |
+| `[模块名]_ExpertReview.zip` | 可直接发给专家的离线评审包，含两份文档、质量报告及核对用的源码和证据；`expert_review.json` 在工作区保留归档校验记录 |
 | `evidence/` | RTL、精确端口清单、输入基线；`ports.md` 提供附录 A 骨架 |
 | `logs/` | 工具调用和阶段耗时 |
 
-先读设计文档，再查看质量报告与验收记录。文档生成的验收覆盖结构、引用和证据一致性，不等于仿真或形式化验证，未执行项目保留 `Unrun`/`Open`。启用 UnityTest 接续后，验证结果另见验证工作区中的默认阶段、测试报告与产物；常见报错与修复入口见[工具参考](docs/reference.md#常见问题)。
+先读设计文档，再按行为编号对照验证计划，最后查看质量报告与验收记录。文档生成的验收覆盖结构、引用和证据一致性，不等于仿真或形式化验证，未执行项目保留 `Unrun`/`Open`。启用 UnityTest 接续后，验证结果另见验证工作区中的默认阶段、测试报告与产物；常见报错与修复入口见[工具参考](docs/reference.md#常见问题)。
 
-流程不依赖 Skill。Mermaid 图保留在 Markdown 源码中，阅读时使用支持 Mermaid 的查看器即可。
+可选 Skill 辅助辨别接口事务、把行为转成检查点，以及绘制有证据的图解；关闭 Skill 不改变验收标准。需要让专家直接看图时，在运行配置中启用[离线图册](docs/reference.md#离线图册)。
 
 ## 相关文档
 

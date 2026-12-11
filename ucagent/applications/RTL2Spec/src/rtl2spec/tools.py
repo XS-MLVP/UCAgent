@@ -21,6 +21,8 @@ from ucagent.util.file_policy import is_file_writeable, wildcard_entry_overlaps,
 from ucagent import UCTool
 
 from .documents import artifact_paths
+from .expert_review import bundle_name
+from .figures import export_enabled
 from .evidence import local_path, output_root
 
 
@@ -36,6 +38,7 @@ class RTL2SpecCommandArgs(BaseModel):
         "validate",
         "lint",
         "ports",
+        "scaffold",
         "review",
         "finalize",
         "generic_preflight",
@@ -45,15 +48,16 @@ class RTL2SpecCommandArgs(BaseModel):
         "generic_validate",
         "generic_lint",
         "generic_ports",
+        "generic_scaffold",
         "generic_review",
         "generic_finalize",
     ] = Field(
         description="preflight/evidence operate on XiangShan; generic_preflight/generic_evidence "
         "capture Verilog/SystemVerilog under inputs/{module}; metadata, validate and lint "
-        "operate on the matching workflow. ports generates the exact I/O scaffold; review prepares source-review records; "
-        "finalize validates, updates the report and signs validation.json. validate checks a draft; lint also checks review records. "
+        "operate on the matching workflow. ports generates the exact I/O scaffold; scaffold creates only missing draft documents after evidence capture; review prepares source-review records; "
+        "finalize validates, signs validation.json and publishes the expert review ZIP. validate checks a draft; lint also checks review records. "
         "related_sources records XiangShan Scala evidence; "
-        "generic_related_sources records input file evidence. Mermaid diagrams remain in Markdown."
+        "generic_related_sources records input file evidence."
     )
     module: str = Field(
         pattern=r"^[A-Za-z_][A-Za-z0-9_]*$",
@@ -111,11 +115,12 @@ class RTL2SpecCommand(UCTool):
         "module under inputs/{module}. All artifacts use the selected --output directory. Start with an empty output directory; "
         "For existing output, select a new directory or ask the user to archive and clear it. Generate or capture evidence "
         "before drafting. Use ports for the I/O scaffold, metadata before review, and finalize before Complete. "
-        "Mermaid diagrams stay as Markdown source."
+        "When configured, finalize includes an offline figure atlas in the expert ZIP."
     )
     args_schema: type[BaseModel] = RTL2SpecCommandArgs
     workspace: str
     output_dir: str = "outputs"
+    export_figures: bool = False
     write_dirs: list[str] = Field(default_factory=list)
     un_write_dirs: list[str] = Field(default_factory=list)
     command_timeout: int = Field(default=3600, gt=0)
@@ -220,14 +225,15 @@ class RTL2SpecCommand(UCTool):
             targets.append(evidence)
         elif action in {"generic_evidence", "generic_related_sources"}:
             targets.append(evidence)
-        elif action in {"metadata", "generic_metadata"}:
+        elif action in {"metadata", "generic_metadata", "scaffold", "generic_scaffold"}:
             targets += documents
         elif action in {"ports", "generic_ports"}:
             targets.append(evidence + "/ports.md")
         elif action in {"review", "generic_review"}:
             targets.append(self.output_dir + "/semantic_review.json")
         elif action in {"finalize", "generic_finalize"}:
-            targets += [*documents, self.output_dir + "/validation.json"]
+            targets += [*documents, self.output_dir + "/validation.json", self.output_dir + "/expert_review.json",
+                        f"{self.output_dir}/{bundle_name(module)}"]
         if action not in {"preflight", "generic_preflight"}:
             targets.append(self.output_dir + "/logs/actions.jsonl")
         for name in [
@@ -325,6 +331,8 @@ class RTL2SpecCommand(UCTool):
             "--output",
             self.output_dir,
         ]
+        if self.export_figures and action in {'finalize', 'generic_finalize'}:
+            command.append('--export-figures')
         for related in args.related_modules:
             command.extend(["--related-module", related])
         for related in args.related_files:
@@ -410,7 +418,8 @@ class RTL2SpecCommand(UCTool):
                 next_action="Inspect stdout/stderr, repair the named environment or artifact problem, then rerun this action.",
             )
         # Persist only public operation facts; subprocess output can contain unrelated context.
-        if action not in {"preflight", "generic_preflight"} and folder.exists():
+        if (action not in {"preflight", "generic_preflight"} and folder.exists()
+                and (result["ok"] or action not in {"scaffold", "generic_scaffold"})):
             log = folder / "logs/actions.jsonl"
             log.parent.mkdir(parents=True, exist_ok=True)
             record = {"action": action, "module": module, "config": config, "started_at": started_at,
@@ -426,6 +435,7 @@ def create_tools(context: PluginContext) -> list[UCTool]:
         RTL2SpecCommand(
             workspace=str(context.workspace),
             output_dir=context.output_dir,
+            export_figures=export_enabled(context.cfg),
             write_dirs=list(context.write_dirs),
             un_write_dirs=list(context.un_write_dirs),
             call_time_out=3660,

@@ -18,6 +18,7 @@ def documents(root, module="Block", specs=True):
     """Create byte-sensitive documents without ancillary handoff inputs."""
     root.mkdir(parents=True, exist_ok=True)
     (root / f"{module}_design_document_zh.md").write_bytes(b"\xef\xbb\xbfdesign\r\n")
+    (root / f"{module}_verification_plan_zh.md").write_bytes(b"plan\r\n")
     if specs:
         (root / "specs/nested").mkdir(parents=True)
         (root / "specs/nested/Child_spec.md").write_bytes(b"spec\r\n\x00")
@@ -102,13 +103,13 @@ def test_handoff_all_bytes_and_zero_specs(tmp_path, specs):
     assert timestamps == {path.name: path.stat().st_mtime_ns for path in destination.iterdir()}
     assert (destination / "keep.txt").read_bytes() == b"user data"
     delivered = [path for path in destination.iterdir() if path.name != "keep.txt"]
-    assert {path.name for path in delivered} == ({"Block_design_document_zh.md", "Child_spec.md", "Empty_spec.md"} if specs else {"Block_design_document_zh.md"})
+    assert {path.name for path in delivered} == ({"Block_design_document_zh.md", "Block_verification_plan_zh.md", "Child_spec.md", "Empty_spec.md"} if specs else {"Block_design_document_zh.md", "Block_verification_plan_zh.md"})
     for path in delivered:
         assert path.read_bytes() == next(value for name, value in before.items() if name.name == path.name)
     assert before == {path.relative_to(source): path.read_bytes() for path in source.rglob("*") if path.is_file()}
 
 
-@pytest.mark.parametrize("failure", ["duplicate", "same-duplicate", "target", "missing", "target-directory", "destination-file", "target-symlink", "source-directory"])
+@pytest.mark.parametrize("failure", ["duplicate", "same-duplicate", "target", "missing", "missing-plan", "target-directory", "destination-file", "target-symlink", "source-directory"])
 def test_handoff_preflights_without_partial_copy(tmp_path, failure):
     """Name conflicts or missing design input never leave partial document delivery."""
     source, target = tmp_path / "source", tmp_path / "target"
@@ -120,6 +121,8 @@ def test_handoff_preflights_without_partial_copy(tmp_path, failure):
         (target / "Block_design_document_zh.md").write_text("user data")
     elif failure == "missing":
         (source / "Block_design_document_zh.md").unlink()
+    elif failure == "missing-plan":
+        (source / "Block_verification_plan_zh.md").unlink()
     elif failure == "destination-file":
         target.write_text("keep")
     elif failure == "source-directory":
@@ -299,16 +302,16 @@ def test_two_missions_keep_the_explicit_unittest_workflow_isolated(tmp_path, mon
         execs.append(command)
         assert command[:4] == [sys.executable, "-P", "-m", "ucagent"]
         args = get_args(command[4:])
-        assert not args.plugin and args.application == args.workflow == "unittest"
+        assert not args.plugin and args.applications == ["unittest:unittest"]
         assert args.mcp_server and not args.mcp_server_no_file_tools
         assert command[command.index("--mcp-server-port") + 1] == "-1"
         selected_config = Path(command[command.index("--config") + 1])
         data = yaml.safe_load(selected_config.read_text())
         assert not {"mission", "tools", "stage", "template", "template_overwrite", "fmagent"}.intersection(data)
         cfg = resolve_task_configuration(args.workspace, args.dut, config_file=args.config,
-                                         application=args.application, plugin_workflow=args.workflow).cfg
+                                         applications=args.applications).cfg
         baseline = resolve_task_configuration(tmp_path / "unused", args.dut, config_file=args.config,
-                                              plugin_workflow="unittest:unittest").cfg
+                                              applications=["unittest:unittest"]).cfg
         assert [stage.as_dict() for stage in cfg.stage] == [stage.as_dict() for stage in baseline.stage]
         assert cfg.mission.as_dict() == baseline.mission.as_dict()
         assert cfg.tools.as_dict() == baseline.tools.as_dict()

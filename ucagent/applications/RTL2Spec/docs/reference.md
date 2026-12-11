@@ -7,15 +7,15 @@
 
 文档生成分为四个阶段：捕获或生成 RTL 证据、编写文档、源码语义复核、最终验收。XiangShan 工作流的实现结论来自 Chisel/Scala 源码与同 commit、同配置的 RTL；通用工作流的结论来自 `inputs/{DUT}/` 中已捕获并签名的 Verilog/SystemVerilog 源码。可选需求说明用于核对设计意图，无法确认的内容保留为 `OPEN-*`。
 
-设计文档必须遵循模板规定的固定输出顺序：文档摘要、设计概览、功能行为、验证策略与 Testplan、形式化属性契约、Sign-off 与开放项、附录 A 至附录 E。正文按职责与边界、事务模型、数据/控制通路、资源冲突、时序与状态组织；验证策略记录采样工件，形式化契约记录 harness 边界，Sign-off 和场景使用结构化表格；完整扁平 I/O、参数、源码路径和证据集中在附录。完整要求见[生成指南](../src/rtl2spec/guide_doc/generation_guide.md)和[文档模板](../src/rtl2spec/guide_doc/chip_design_document_template_zh.md)。
+[设计文档](../src/rtl2spec/templates/design_document_zh.md)定义行为、接口、参数、开放项和证据（附录 A–C）；[验证计划](../src/rtl2spec/templates/verification_plan_zh.md)引用相同的行为和证据 ID，定义检查点、覆盖、属性、签核、追溯与测试场景（附录 D–E）。两份文档分别核对结构，再联合核对追溯关系；质量报告独立交付。
 
-同一次运行中可继续修订草稿、同步 metadata 和验收。Mermaid 图直接保留在 Markdown 源码中，不生成 SVG、图形清单或其他图片文件。启动新一轮生成前选择空的输出目录，或由用户自行归档并清理旧产物，插件不会自动打包、删除或覆盖旧文件。
+同一次运行中可继续修订草稿、同步 metadata 和验收。设计图源保留在设计文档中。启动新一轮生成前选择空的输出目录，或由用户自行归档并清理旧产物，插件不会自动打包、删除或覆盖旧文件。
 
-两条工作流都使用 UCAgent 的 `--output` 目录（工作流中为 `{OUT}`）：设计文档和质量报告位于目录根部，RTL、端口清单/骨架和 `manifest.json` 位于其 `evidence/` 子目录；复核记录与最终验收记录位于目录根部，调用耗时位于 `logs/actions.jsonl`，阶段起止时间与总耗时位于 `logs/stages.jsonl`。工具、阶段参考文件和验收均使用同一目录；完整布局见 [README](../README.md#查看生成结果)。
+两条工作流都使用 UCAgent 的 `--output` 目录（工作流中为 `{OUT}`）：设计文档、验证计划和质量报告位于目录根部，RTL、端口清单/骨架和 `manifest.json` 位于其 `evidence/` 子目录；复核记录与最终验收记录位于目录根部，调用耗时位于 `logs/actions.jsonl`，阶段起止时间与总耗时位于 `logs/stages.jsonl`。工具、阶段参考文件和验收均使用同一目录；完整布局见 [README](../README.md#查看生成结果)。
 
-确定性检查从草稿阶段启用。完整字段、状态与引用规则见[生成指南](../src/rtl2spec/guide_doc/generation_guide.md#确定性验收规则)。规则允许多对多追溯、共享接口、有理由的不适用项及额外说明表；检查通过不代表实现语义或硬件功能正确。
+确定性检查从草稿阶段启用。完整字段、状态与引用规则见[设计文档自查](../src/rtl2spec/guide_doc/design_document_guide.md#设计文档自查)和[计划追溯与签核自查](../src/rtl2spec/guide_doc/verification_plan_guide.md#追溯与签核自查)。规则允许多对多追溯、共享接口、有理由的不适用项及额外说明表；检查通过不代表实现语义或硬件功能正确。
 
-软件寄存器映射的适用性、偏移/位段/复位值的校验范围及复杂译码处理见[生成指南：软件寄存器映射](../src/rtl2spec/guide_doc/generation_guide.md#软件寄存器映射)。[宽计数器完整示例](../src/rtl2spec/guide_doc/counter_example.md)展示同址读写不同义、跨字节快照和提交到到期的周期计算。
+软件寄存器映射的适用性、偏移/位段/复位值的校验范围及复杂译码处理见[生成指南：软件寄存器映射](../src/rtl2spec/guide_doc/design_document_guide.md#软件寄存器映射)。[宽计数器完整示例](../src/rtl2spec/guide_doc/counter_example.md)展示同址读写不同义、跨字节快照和提交到到期的周期计算。
 
 ## 启动配置
 
@@ -33,12 +33,27 @@
 | `unitytest.enabled` | 严格布尔值，默认 `false`；接续独立的 `unittest:unittest` 验证 |
 | `unitytest.workspace` | 默认 `verification`，相对上游 workspace 解析，也支持绝对路径和 `~` |
 | `common.agent.backend.key_name` | UCAgent 后端；两个模板均使用 `codex` |
+| `skill.use_skill` | 在启动 YAML 顶层写 `skill: {use_skill: false}` 可关闭可选分析方法；采证、起草、复核及最终验收照常执行 |
 | `template_overwrite.GENERIC_CONFIG` | 通用 RTL 的文档配置标签；实际编译选项仍来自输入目录中的 `rtl2spec.json` |
 | `template_overwrite.XS_CONFIG` | 香山生成时使用的配置类名 |
 
 启动配置中直接写明的配置标签覆盖工作流的环境变量默认值，不需要额外 export。可在同一 YAML 中增加 UCAgent 支持的配置区块；`rtl2spec` 和 `unitytest` 区块只接受上表中的对应启动字段。选择不同模块或不同参数时分别保存配置，并使用独立的工作区或输出目录。
 
-启动器使用当前 Python 环境执行 `ucagent rtl2spec <workspace> <module> --workflow <workflow>`，固定启用 `--no-history` 和 `--mcp-server-no-file-tools`，使新任务从第一阶段开始并通过 UCAgent 工具读写文件。配置文件放在输入目录之外，避免被作为 DUT 源码捕获；它与工作区可以分别存放。
+启动器使用当前 Python 环境执行 `ucagent rtl2spec:<workflow> <workspace> <module>`，固定启用 `--no-history` 和 `--mcp-server-no-file-tools`，使新任务从第一阶段开始并通过 UCAgent 工具读写文件。配置文件放在输入目录之外，避免被作为 DUT 源码捕获；它与工作区可以分别存放。
+
+## 可选接口定义
+
+生成前可在工作区放置 `inputs/<DUT>.interfaces.json`，无需在 YAML 中开启。每个接口可用 `purpose` 说明整组端口的用途，正文按组保留原文。端口可选填有效电平、采样或驱动时钟、边界寄存、存在条件和电源域。附录 A 将同组端口相邻列出，逐项保留用户声明及核对结果，RTL 独立观察的属性另标来源。参见[字段、完整 JSON 示例和核验规则](../src/rtl2spec/guide_doc/interface_definition.md)。生成时绑定输入原文摘要，专家评审 ZIP 包含原始 JSON，发送前请确认可共享。轻量文档复用不重新核验输入。
+
+## 专家评审包
+
+通用 RTL 和香山工作流（含 FM-Agent 变体）在最终验收时自动生成 `{OUT}/{DUT}_ExpertReview.zip`，无需开启 `export_docs`。最终阶段通过后即可发送 ZIP；接收方从包内 `README.md` 开始阅读，可运行 `sha256sum -c SHA256SUMS` 核对文件。包内包含原始验收记录、正式文档、RTL、端口及相关源码，不代表仿真或形式化验证已通过。`reuse` 的轻量文档导出不重新验收，也不生成评审包。
+
+### 离线图册
+
+在运行 YAML 顶层设置 `runtime_options.rtl2spec_export_figures: true`（按随附 YAML 的嵌套结构填写）。默认 `false`：不运行绘图程序、不生成图片，也不要求安装 Node、浏览器或 Graphviz。开启后，若设计包含框图，**生成端**需能在 `PATH` 中找到 Graphviz 的 `dot`；事件和电平图只用 Python 标准库。全程离线，不把 RTL 或图源提交给在线服务。若框图渲染失败，修复后重新 finalize，不降级发布缺图包。
+
+解压专家包，从首页进 `figures/README.md` 看 SVG 和对应源文件；接收方无需绘图工具。图册只收录本次验收设计的图，不收工作区任意图片；无图时说明原因而不造图。格式、支持的 Mermaid/WaveDrom 子集和条件化时序示例见[设计文档指南](../src/rtl2spec/guide_doc/design_document_guide.md#画一张能复核的图)。
 
 ## 轻量文档包导出
 
@@ -46,7 +61,7 @@
 
 导出规则：
 
-- 递归选取 `specs/**/*_spec.md` 和必需的 `<DUT>_design_document_zh.md`，按原文件名、原字节平铺；零 spec 和空 spec 允许，其他产物不导出。
+- 递归选取 `specs/**/*_spec.md` 和必需的 `<DUT>_design_document_zh.md`、`<DUT>_verification_plan_zh.md`，按原文件名、原字节平铺；零 spec 和空 spec 允许，其他产物不导出。
 - 来源同名即失败；目标同名同内容则保留，不同内容或类型冲突则失败。全部预检后复制，不覆盖冲突、不清理其他文件、不自动重试或回滚。
 - 导出目录不得与 source、outputs 或 verification 双向重叠。成功打印来源和目标，纯导出返回 0。
 
@@ -54,7 +69,7 @@
 
 ## 完整 UnityTest 接续
 
-导出与接续均关闭时保持原有 exec 启动行为；任一开启时，上游通过 `--loop --exit-on-completion` 作为子进程运行一次，完成后按开关导出、准备硬件和文档，最后可通过 `ucagent unittest <workspace> <module> --workflow unittest` 启动下游验证。导出与接续依据本次更新的 `.ucagent/ucagent_info.json` 中明确的 `all_completed` 和 DUT 信息；仅存在文档或退出码为 1 不代表完成。上游原始退出状态会打印保留，实际失败不会导出或启动验证。
+导出与接续均关闭时保持原有 exec 启动行为；任一开启时，上游通过 `--loop --exit-on-completion` 作为子进程运行一次，完成后按开关导出、准备硬件和文档，最后可通过 `ucagent unittest:unittest <workspace> <module>` 启动下游验证。导出与接续依据本次更新的 `.ucagent/ucagent_info.json` 中明确的 `all_completed` 和 DUT 信息；仅存在文档或退出码为 1 不代表完成。上游原始退出状态会打印保留，实际失败不会导出或启动验证。
 
 下游不加载 RTL2Spec 插件 workflow，也不继承上游 mission、stage、template、工具选择、目录权限及文档专用覆盖。共享配置为 common.agent、single.agent/direct/launch、multi.global/super/sub.agent、lang 和 runtime_options；各 Agent 的连接、上下文、限流和超时均在 agent 字段内解析；其他下游配置继续使用 UCAgent 原生配置层级。共享配置存放于验证目录 `.rtl2spec-unitytest/config.yaml`，权限为仅当前用户可读写，可能含服务凭据，请勿公开上传。CLI 原样继承进程环境，不加载 `.env`；FM-Agent 自身已有的环境处理保持。
 
@@ -64,7 +79,7 @@ Generic 参数覆盖使用 picker 的 `--sflag` 传给 slang；由于原生导�
 
 验证目录包含 `{DUT}/`（Python DUT 包和导出示例）、`{DUT}_RTL/`（保持相对结构的分析源码）、`{DUT}_Doc/`（平铺文档）、`unit_test/`、`uc_test_report/` 和独立 `.ucagent/`。完整编译集合通过 filelist 传给 picker，不等于默认静态分析集合：Generic 仅列入配置明确列出的源文件；香山仅列入目标 RTL 及上游 evidence manifest 登记的相关源码，并从当前工程取文件。不新增依赖发现器。
 
-准备使用 Verilator、原生 mem_direct 访问和 FST，编译后执行导出 `example.py` 检查基本可运行性。`{DUT}/README.md` 提供目标、配置和文档路径，保留原有说明和 Generic 输入 README。全部 specs 与设计文档按原字节交接，不复制 info、报告、日志或 JSON；无 spec 时仍可继续，设计文档缺失则停止。同名来源或已有目标内容冲突在复制前报告，不能覆盖。已有 DUT 包、准备记录或运行状态需更换验证工作区；失败保留 `.rtl2spec-preparation/` 日志和部分产物，不自动重试。
+准备使用 Verilator、原生 mem_direct 访问和 FST，编译后执行导出 `example.py` 检查基本可运行性。`{DUT}/README.md` 提供目标、配置和文档路径，保留原有说明和 Generic 输入 README。全部 specs 与两份文档按原字节交接，不复制 info、报告、日志或 JSON；无 spec 时仍可继续，任一必需文档缺失则停止。同名来源或已有目标内容冲突在复制前报告，不能覆盖。已有 DUT 包、准备记录或运行状态需更换验证工作区；失败保留 `.rtl2spec-preparation/` 日志和部分产物，不自动重试。
 
 ## FM-Agent 管理
 
@@ -121,13 +136,14 @@ UCAgent 在工作流中调用 `RTL2SpecCommand`，并通过 `Check`、`Complete`
 | `evidence` | `generic_evidence` | 生成或捕获 RTL、端口和签名证据；通用输入同时记录预处理配置与源码映射 |
 | `related_sources` | `generic_related_sources` | 登记确实参考的相关 Scala 模块或输入文件 |
 | `ports` | `generic_ports` | 根据当前证据生成附录 A 辅助骨架 `evidence/ports.md`，补充逻辑分组和协议后用于写作 |
+| `scaffold` | `generic_scaffold` | 校验本次证据后，从模板创建三份草稿并返回新建和保留的路径；重试只补缺失文件，不覆盖已有编辑 |
 | `metadata` | `generic_metadata` | 按字段/证据条目更新事实，保留无关文字和各源文件自己的摘要 |
-| `validate` | `generic_validate` | 草稿诊断：字段/表格完整性、精确端口、ID 与跨表追溯、源码位置、签核声明及 Mermaid 围栏 |
+| `validate` | `generic_validate` | 草稿诊断：字段与表格、端口、追溯、源码位置、签核声明、图源格式和图注证据 |
 | `review` | `generic_review` | 为当前文档生成 `semantic_review.json` 问题；按 P-* 依赖指纹保留未变化行为的答案，只为变化行为创建新问题 |
 | `lint` | `generic_lint` | 复核诊断：包含草稿检查，并验证每个行为的复核项、源码位置和当前摘要 |
-| `finalize` | `generic_finalize` | 检查全部最终内容与生成限制，自动更新报告，生成绑定最终工件的 `validation.json` |
+| `finalize` | `generic_finalize` | 检查全部最终内容与生成限制，更新报告，发布 `validation.json` 和专家评审 ZIP |
 
-正常路径为 evidence → related_sources（需要时）→ ports → 编写草稿 → metadata → 源码复核/review → finalize；各阶段记录日志后 Complete。validate/lint 用于需要诊断时，正常收尾不要求连续重复 validate、lint 和 Check。Check/Complete 始终核验当前内容；final 阶段还要求当前有效的验收记录。
+正常路径为 evidence → related_sources（需要时）→ ports → scaffold → 填写草稿 → metadata → 源码复核/review → finalize；各阶段记录日志后 Complete。validate/lint 用于需要诊断时，正常收尾不要求连续重复 validate、lint 和 Check。Check/Complete 始终核验当前内容；final 阶段还要求当前有效的验收记录。
 
 端口验收直接核对实际 RTL、ports.csv 和附录 A，不要求辅助骨架逐字保持原样。partial 生成在 finalize 时就必须保留 Open/Deferred 的 `OPEN-GENERATION-PARTIAL`，并在质量报告说明受限范围；不要求说明使用固定的英文关键词。检查依据与取舍见[Checker 设计](architecture.md#checker-设计)。
 
@@ -135,7 +151,7 @@ UCAgent 在工作流中调用 `RTL2SpecCommand`，并通过 `Check`、`Complete`
 
 每个 P-* 的七类复核证据都须与正文引用的 E-* 源码范围相交，`no_deterministic_fact` 也遵守此规则，并额外引用仍为 Open/Deferred 的 OPEN-* 解释缺口。赋值事实只对比支持范围内的赋值、条件与事件；端口和行为事实的检查边界见[插件原理与设计](architecture.md#源码复核与最终验收)。
 
-质量报告使用[质量复核模板](../src/rtl2spec/guide_doc/document_quality_review_template.md)的唯一一级标题和六个有序二级区块，每块填写具体发现或限制，不能只留下表头、全空行或子标题。报告里的统计数字和自然语言结论仍需对照当前复核记录审阅。
+质量报告使用[质量复核模板](../src/rtl2spec/templates/document_quality_review.md)的唯一一级标题和六个有序二级区块，每块填写具体发现或限制，不能只留下表头、全空行或子标题。报告里的统计数字和自然语言结论仍需对照当前复核记录审阅。
 
 调用时传入 `module` 和 `config`。需要把相关源码纳入证据时，先读取相关模块，再传入 `related_modules`：
 

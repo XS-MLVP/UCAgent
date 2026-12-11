@@ -1,0 +1,65 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title description" viewBox="0 0 789 244"><title id="title">FIG-DISPATCH · 前端指令怎样到达发射队列？</title><desc id="description">DefaultConfig 下未被冲刷的普通发射路径。前端接收和发射队列接受是不同事件，箭头不代表固定拍数。P-INPUT, P-DISPATCH, E-SRC-INPUT, E-SRC-DISPATCH, E-PIPE-DISPATCH, E-ISSUE-OUT</desc><rect width="100%" height="100%" fill="white" /><text x="22" y="26" fill="#466c7b" font-size="13" font-family="sans-serif">FIG-DISPATCH</text><text x="22" y="54" fill="#173848" font-size="21" font-family="sans-serif">前端指令怎样到达发射队列？</text><text x="22" y="76" fill="#41576a" font-size="15" font-family="sans-serif">条件：DefaultConfig 下未被冲刷的普通发射路径</text><svg width="757.0" height="72.0" viewBox="0.00 0.00 757.00 72.00" x="16" y="90">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(18 54)">
+<title>%3</title>
+<polygon fill="white" stroke="transparent" points="-18,18 -18,-54 739,-54 739,18 -18,18" />
+
+<g id="node1" class="node">
+<title>FE</title>
+<path fill="#eaf3f7" stroke="#28627b" d="M84,-36C84,-36 12,-36 12,-36 6,-36 0,-30 0,-24 0,-24 0,-12 0,-12 0,-6 6,0 12,0 12,0 84,0 84,0 90,0 96,-6 96,-12 96,-12 96,-24 96,-24 96,-30 90,-36 84,-36" />
+<text text-anchor="middle" x="48" y="-14.3" font-family="sans-serif" font-size="14.00">前端指令组</text>
+</g>
+
+<g id="node2" class="node">
+<title>DEC</title>
+<path fill="#eaf3f7" stroke="#28627b" d="M264,-36C264,-36 192,-36 192,-36 186,-36 180,-30 180,-24 180,-24 180,-12 180,-12 180,-6 186,0 192,0 192,0 264,0 264,0 270,0 276,-6 276,-12 276,-12 276,-24 276,-24 276,-30 270,-36 264,-36" />
+<text text-anchor="middle" x="228" y="-14.3" font-family="sans-serif" font-size="14.00">暂存与译码</text>
+</g>
+
+<g id="edge1" class="edge">
+<title>FE-&gt;DEC</title>
+<path fill="none" stroke="#435468" d="M96.23,-18C118.75,-18 145.89,-18 169.59,-18" />
+<polygon fill="#435468" stroke="#435468" points="169.86,-21.5 179.85,-18 169.85,-14.5 169.86,-21.5" />
+<text text-anchor="middle" x="138" y="-21" font-family="sans-serif" font-size="10.00">有效前缀</text>
+</g>
+
+<g id="node3" class="node">
+<title>REN</title>
+<path fill="#eaf3f7" stroke="#28627b" d="M415,-36C415,-36 372,-36 372,-36 366,-36 360,-30 360,-24 360,-24 360,-12 360,-12 360,-6 366,0 372,0 372,0 415,0 415,0 421,0 427,-6 427,-12 427,-12 427,-24 427,-24 427,-30 421,-36 415,-36" />
+<text text-anchor="middle" x="393.5" y="-14.3" font-family="sans-serif" font-size="14.00">重命名</text>
+</g>
+
+<g id="edge2" class="edge">
+<title>DEC-&gt;REN</title>
+<path fill="none" stroke="#435468" d="M276.29,-18C299.41,-18 327.04,-18 349.55,-18" />
+<polygon fill="#435468" stroke="#435468" points="349.82,-21.5 359.82,-18 349.82,-14.5 349.82,-21.5" />
+<text text-anchor="middle" x="318" y="-21" font-family="sans-serif" font-size="10.00">译码结果</text>
+</g>
+
+<g id="node4" class="node">
+<title>DISP</title>
+<path fill="#eaf3f7" stroke="#28627b" d="M543,-36C543,-36 513,-36 513,-36 507,-36 501,-30 501,-24 501,-24 501,-12 501,-12 501,-6 507,0 513,0 513,0 543,0 543,0 549,0 555,-6 555,-12 555,-12 555,-24 555,-24 555,-30 549,-36 543,-36" />
+<text text-anchor="middle" x="528" y="-14.3" font-family="sans-serif" font-size="14.00">派发</text>
+</g>
+
+<g id="edge3" class="edge">
+<title>REN-&gt;DISP</title>
+<path fill="none" stroke="#435468" d="M427.25,-18C446.48,-18 470.82,-18 490.64,-18" />
+<polygon fill="#435468" stroke="#435468" points="490.83,-21.5 500.83,-18 490.83,-14.5 490.83,-21.5" />
+<text text-anchor="middle" x="464" y="-21" font-family="sans-serif" font-size="10.00">微操作</text>
+</g>
+
+<g id="node5" class="node">
+<title>IQ</title>
+<path fill="#eaf3f7" stroke="#28627b" d="M709,-36C709,-36 651,-36 651,-36 645,-36 639,-30 639,-24 639,-24 639,-12 639,-12 639,-6 645,0 651,0 651,0 709,0 709,0 715,0 721,-6 721,-12 721,-12 721,-24 721,-24 721,-30 715,-36 709,-36" />
+<text text-anchor="middle" x="680" y="-14.3" font-family="sans-serif" font-size="14.00">发射队列</text>
+</g>
+
+<g id="edge4" class="edge">
+<title>DISP-&gt;IQ</title>
+<path fill="none" stroke="#435468" d="M555.13,-18C575.33,-18 603.9,-18 628.51,-18" />
+<polygon fill="#435468" stroke="#435468" points="628.78,-21.5 638.78,-18 628.78,-14.5 628.78,-21.5" />
+<text text-anchor="middle" x="597" y="-21" font-family="sans-serif" font-size="10.00">选中队列</text>
+</g>
+</g>
+</svg><text x="22" y="188" fill="#173848" font-size="15" font-family="sans-serif">结论：前端接收和发射队列接受是不同事件，箭头不代表固定拍数</text><text x="22" y="207" fill="#41576a" font-size="12" font-family="sans-serif">依据：P-INPUT, P-DISPATCH, E-SRC-INPUT, E-SRC-DISPATCH,</text><text x="22" y="226" fill="#41576a" font-size="12" font-family="sans-serif">E-PIPE-DISPATCH, E-ISSUE-OUT</text></svg>
