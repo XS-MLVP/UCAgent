@@ -15,7 +15,7 @@ UCAgent 是一个基于大语言模型的自动化硬件验证 AI 代理，专�
 
 - 自动化芯片验证工作流
 - 支持功能覆盖率与代码覆盖率分析
-- 文档、代码、报告一致性保障
+- 文档、代码与报告的一致性检查
 - 通过 MCP 与 OpenCode、Claude Code 等 Code Agent 协作
 - 提供终端交互界面（TUI）、多 Agent 协作和 Web 任务管理
 
@@ -26,12 +26,10 @@ UCAgent 是一个基于大语言模型的自动化硬件验证 AI 代理，专�
 
 - Linux / macOS，Python 3.11+，Git
 - 内存建议 4GB 以上，实际需求取决于 DUT 规模
-- OpenCode：完成安装、登录和模型配置
-- RTL 仿真工具：[Picker](https://github.com/XS-MLVP/picker)
+- 本文示例使用 OpenCode，需完成安装、登录和模型配置。其他 Code Agent 的接入方式见 [MCP 文档](https://ucagent.open-verify.cc/content/01_start/03_mcp_mode/)。
+- 依赖工具：Picker([https://github.com/XS-MLVP/picker](https://github.com/XS-MLVP/picker))
 
-工具安装见[安装指南](https://ucagent.open-verify.cc/content/01_start/00_installation/)。以下示例使用 OpenCode；其他 Code Agent 的接入方式见 [MCP 文档](https://ucagent.open-verify.cc/content/01_start/03_mcp_mode/)。
-
-以下命令在 Bash 中执行（其他 Shell 可先运行 `bash` 切换），`python3` 须为 3.11 或更高版本。先完成上述模型和仿真工具准备，再启动验证。
+以下命令在 Bash 中执行（其他 Shell 可先运行 `bash` 切换），`python3` 须为 3.11 或更高版本。先完成上述 Code Agent 和依赖工具的准备，再启动验证。
 
 想使用 OpenCode 的免费模型，可以先查看本机可用列表，再在启动 UCAgent 的同一终端设置：
 
@@ -103,7 +101,7 @@ python -m pip install --upgrade pip  # 更新当前虚拟环境的 pip
 python -m pip install .  # 从当前源码安装 UCAgent 及依赖，并注册 ucagent 命令
 ```
 
-以下 Make 命令均在仓库根目录执行。新终端中先进入仓库并激活 `.venv`。
+以下 Make 命令均在仓库根目录执行。新终端中先进入仓库并激活 `.venv`。Make 入口运行本地源码；修改源码后，需重新执行 `python -m pip install .` 更新已安装的 `ucagent` 命令。
 
 ### 2. 启动验证
 
@@ -142,7 +140,7 @@ make test_Adder  # 准备 workspace/Adder 并自动开始 Adder 单任务验证
 
 当前源码的新单任务默认加载 `toffee-ut:ut`，用户配置可覆盖；pip 发布版以安装后的帮助为准。Global 根据对话选择工作流，以上请求明确使用 ToffeeUT。
 
-pip 用户可用 `ucagent --list-apps` 查看应用，单任务通过 `--application 应用ID:工作流名` 选择。源码 Make 入口使用 `APPLICATION`，例如：
+pip 用户可用 `ucagent --list-apps` 查看应用，单任务通过 `--application 应用ID:工作流名` 选择。源码单任务 Make 入口使用 `APPLICATION`，例如：
 
 ```bash
 make test_Adder APPLICATION=toffee-ut:ut  # 显式选择 ToffeeUT 工作流运行 Adder
@@ -152,7 +150,7 @@ Formal、RTL2Spec、DesignWithPPA、ACT4 等扩展在源码仓库中提供，不
 
 ## 查看结果与继续任务
 
-以下路径均相对于启动命令时所在的目录：
+以下以默认目录下的 ToffeeUT 示例为准，路径均相对于启动命令时所在的目录；选择其他工作流或自定义工作区、输出目录时，以实际配置为准：
 
 - **Global 任务：** 结果位于 `workspace/output/task-*/workspace/ut_project/`。
 - **`make test_Adder`：** 结果位于 `workspace/Adder/ut_project/`。
@@ -231,7 +229,7 @@ make as_master_persist  # 从源码启动同一 Web 管理服务
 
 **找不到 `ucagent` 命令？**
 
-pip 用户先激活安装时的虚拟环境。源码用户直接在仓库根目录使用 Make 命令。
+pip 用户先激活安装时的虚拟环境。源码用户激活安装依赖的虚拟环境后，在仓库根目录使用 Make 命令。
 
 **找不到 `examples/Adder` 或 Make 目标？**
 
