@@ -55,9 +55,14 @@ def tables_by_section(text: str) -> dict[str, list[dict]]:
     return result
 
 
+def contract_template() -> str:
+    """Read both halves of the shared ID and table contract."""
+    return '\n\n'.join(path.read_text(encoding='utf-8') for path in (documents.TEMPLATE, documents.PLAN_TEMPLATE))
+
+
 def contract_rows(text: str) -> dict[str, list[dict]]:
     """Read only canonical tables; supplemental prose tables never define entities."""
-    template = tables_by_section(documents.TEMPLATE.read_text(encoding='utf-8'))
+    template = tables_by_section(contract_template())
     actual = tables_by_section(text)
     result = {}
     for key, title in SECTIONS.items():
@@ -94,22 +99,32 @@ def source_locations(value: str, artifact: Path, root: Path) -> list[tuple[str, 
 
 
 def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict], design: str,
-                      report: str, output_dir: str) -> list[dict]:
+                      plan: str, report: str, output_dir: str) -> list[dict]:
     """Reject objective omissions and contradictions without judging natural-language truth."""
     errors = []
     artifact = f'{output_dir}/{module}_design_document_zh.md'
-    template_text = documents.TEMPLATE.read_text(encoding='utf-8')
-    sections = document_sections(design)
-    lines = design.splitlines()
-    tables = tables_by_section(design)
+    plan_artifact = f'{output_dir}/{module}_verification_plan_zh.md'
+    report_artifact = f'{output_dir}/{module}_document_quality_review.md'
+    pages = ((artifact, design), (plan_artifact, plan), (report_artifact, report))
+    design_prefix = design + '\n\n'
+    plan_offset = len(design_prefix.splitlines())
+    specification = design_prefix + plan
+    template_text = contract_template()
+    sections = document_sections(specification)
+    lines = specification.splitlines()
+    tables = tables_by_section(specification)
     template_tables = tables_by_section(template_text)
-    rows = contract_rows(design)
+    rows = contract_rows(specification)
     open_states = {row['cells'][0]: row['cells'][4] for row in rows['open']}
 
-    def fail(code: str, detail: str, line: int = 1, *, target: str = artifact) -> None:
+    def fail(code: str, detail: str, line: int = 1, *, target: str | None = None) -> None:
         """Bound diagnostics to one artifact, machine rule and concrete repair action."""
+        if target is None:
+            target, line = (plan_artifact, line - plan_offset) if line > plan_offset else (artifact, line)
+        guide = {artifact: 'design_document_guide.md', plan_artifact: 'verification_plan_guide.md',
+                 report_artifact: 'quality_review_guide.md'}[target]
         errors.append({'artifact': target, 'line': line, 'rule': code, 'error': detail,
-                       'next_action': f'Repair {code} at the indicated artifact/line using guide_doc/generation_guide.md and guide_doc/chip_design_document_template_zh.md; rerun Check.'})
+                       'next_action': f'Repair {code} at the indicated artifact/line using guide_doc/{guide}; rerun Check.'})
 
     def section_body(section: dict) -> tuple[str, int]:
         """Return one heading's body and its first body line, excluding child sections."""
@@ -162,7 +177,7 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
     # Known template placeholders are rejected; HDL indexes and arbitrary brackets are valid.
     placeholders = set(re.findall(r'\[[^\[\]\n]+\]', prose_text(template_text)))
     placeholders.update(CONTRACT['template_placeholders'])
-    for target, text in ((artifact, design), (f'{output_dir}/{module}_document_quality_review.md', report)):
+    for target, text in pages:
         for index, line in enumerate(prose_text(text).splitlines(), 1):
             if re.search(r'\b(?:TODO|TBD)\b', line) or any(p in line for p in placeholders):
                 fail('PLACEHOLDER', 'Replace authoring placeholders with facts, a reasoned inapplicability statement or a defined OPEN-* item', index, target=target)
@@ -232,14 +247,15 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
                                ('states','STATE',0), ('changes','CHANGE',0)]:
         for row in rows[key]:
             define(prefix, row['cells'][column], row['line'])
-    reference_lines = prose_text(design).splitlines()
-    for row in markdown_rows(design):
+    reference_lines = prose_text(specification).splitlines()
+    for row in markdown_rows(specification):
         if row['header']:
             reference_lines[row['line']] = ''
     for prefix, mapping in definitions.items():
         unknown = sorted(ids('\n'.join(reference_lines), prefix) - mapping.keys())
         if unknown:
-            fail('ID_UNDEFINED', f'Undefined {prefix} references: {", ".join(unknown[:12])}')
+            first = next(index for index, line in enumerate(reference_lines, 1) if unknown[0] in ids(line, prefix))
+            fail('ID_UNDEFINED', f'Undefined {prefix} references: {", ".join(unknown[:12])}', first)
 
     plans = {}
     for row in rows['plan']:
@@ -265,7 +281,7 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
                 if observed != plans[ck][field]:
                     fail('CK_TRACE', f'{ck}: {field} references disagree with Testplan', row['line'])
     if set(plans) != set(traces):
-        fail('CK_TRACE', 'Testplan and CK trace must contain the same CK definitions')
+        fail('CK_TRACE', 'Testplan and CK trace must contain the same CK definitions', target=plan_artifact)
     fc_trace = {}
     for row in rows['fc_trace']:
         c = row['cells']
@@ -291,7 +307,7 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
         if not valid or numbers != expected_numbers:
             fail('FC_TRACE_ROWS', f'{fc}: Testplan row numbers do not identify its current checks', row['line'])
     if set(fc_trace) != set(definitions['FC']):
-        fail('FC_TRACE', 'Each defined FC needs one trace row')
+        fail('FC_TRACE', 'Each defined FC needs one trace row', target=plan_artifact)
 
     for title, scenario_tables in tables.items():
         if not title.startswith('CASE-'):
@@ -341,7 +357,7 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
         registered.update(s['path'] for s in manifest['source_state']['files'])
         registered.update({f'{output_dir}/evidence/{module}.preprocessed.sv', f'{output_dir}/evidence/source_map.json'})
     source_cache = {}
-    for target, text in ((artifact, design), (f'{output_dir}/{module}_document_quality_review.md', report)):
+    for target, text in pages:
         candidates = [(line, i) for i, line in enumerate(prose_text(text).splitlines(), 1)]
         candidates += [(cell, row['line'] + 1) for row in markdown_rows(text) for cell in row['cells']]
         checked = set()
@@ -433,14 +449,14 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
             fail('STATUS_VALUE', 'Testplan status must be Pass or Review', row['line'])
     required_signoff = {r['cells'][0] for r in template_tables[SECTIONS['signoff']][0]['rows']}
     if not required_signoff.issubset(signoff):
-        fail('SIGNOFF_FIELDS', 'Retain every canonical signoff item, including unexecuted activities')
+        fail('SIGNOFF_FIELDS', 'Retain every canonical signoff item, including unexecuted activities', target=plan_artifact)
     state_label = CONTRACT['state_labels']['document']
     if state_label in signoff and signoff[state_label] not in {'Draft','Review','Frozen'}:
-        fail('DOCUMENT_STATE', 'Choose one document state: Draft, Review or Frozen')
+        fail('DOCUMENT_STATE', 'Choose one document state: Draft, Review or Frozen', target=plan_artifact)
     for row in rows['control']:
         if row['cells'][0] == CONTRACT['state_labels']['control_document'] and row['cells'][1] != signoff.get(state_label):
             fail('DOCUMENT_STATE', 'Document control and signoff states disagree', row['line'])
-    for target, text in ((artifact, design), (f'{output_dir}/{module}_document_quality_review.md', report)):
+    for target, text in pages:
         for table_list in tables_by_section(text).values():
             for table in table_list:
                 columns = [i for i, h in enumerate(table['header']) if h in CONTRACT['status_headers']]
@@ -454,6 +470,6 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
                             fail('SIGNOFF_EVIDENCE', 'Execution status must remain Unrun/Open/Blocked/Planned or explained NotApplicable; no execution evidence was produced', row['line'], target=target)
                         if execution and value == 'NotApplicable' and bare_value(c[-1]):
                             fail('APPLICABILITY_REASON', 'Explain why this verification activity is not applicable', row['line'], target=target)
-                        if target != artifact and c[0] in signoff and value != signoff[c[0]]:
-                            fail('REPORT_STATUS', 'Quality report contradicts the design signoff table', row['line'], target=target)
+                        if target == report_artifact and c[0] in signoff and value != signoff[c[0]]:
+                            fail('REPORT_STATUS', 'Quality report contradicts the verification plan signoff table', row['line'], target=target)
     return errors

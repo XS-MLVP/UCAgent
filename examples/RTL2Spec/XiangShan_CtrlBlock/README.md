@@ -1,0 +1,28 @@
+
+# 香山昆明湖 V3 · CtrlBlock 专家评审包
+
+**评审目标**：请判断规格是否准确描述了这次构建中的 CtrlBlock，尤其是各接口在什么条件、哪一拍发生了什么。包内材料可离线阅读；这不是一套可独立编译或仿真的工程。
+
+**基线**：香山 `kunminghu-v3`，提交 `aa6b52033add528a504bdb2c2b726100d89f070a`，`DefaultConfig` 单核实例。目标 RTL 有 2,870 个端口（824 个输入、2,046 个输出）。结论不自动适用于其他配置。
+
+## 建议阅读顺序
+
+1. [模块导读](reference/CtrlBlock_模块导读.md)：先看模块边界和 ROB 冲刷逐拍示例。
+2. [完整设计规格](outputs/CtrlBlock_design_document_zh.md)：按 `P-INPUT`、`P-DISPATCH`、`P-REDIRECT`、`P-COMMIT`、`P-RESOLVE`、`P-LSQ` 查阅六类行为及其观察点。
+3. [验证计划](outputs/CtrlBlock_verification_plan_zh.md)：按同一个 `P-*` 查对应的检查点、覆盖、形式化属性和场景，不把计划当作已验证结果。
+4. [质量复核报告](outputs/CtrlBlock_document_quality_review.md)：查看 42 项静态复核覆盖了什么、哪些结论仍开放。[逐项复核记录](outputs/semantic_review.json)保留了每类行为的检查内容。
+5. 核对依据：[CtrlBlock.scala](third_party/XiangShan/src/main/scala/xiangshan/backend/CtrlBlock.scala)、[生成的 CtrlBlock.sv](outputs/evidence/CtrlBlock.sv)、[完整端口表](outputs/evidence/ports.csv)、[构建与源码清单](outputs/evidence/manifest.json)。正文证据表中以 `outputs/` 或 `third_party/` 开头的位置均从解压后的包根目录查找，冒号后的数字为行号。
+
+## 请专家重点判断
+
+- **接收与背压**：文档有没有混淆“还能接收”“本拍已传输”和“已经退休”？只接收指令组前缀时，剩余指令的顺序和取消条件是否说清？
+- **重定向优先级与延迟**：ROB 冲刷与另一重定向同时发生时，发射侧、数据通路和前端 FTQ 分别在哪一拍看到结果？导读的逐拍例子是否写清了适用条件？
+- **提交与跨模块边界**：普通 FTQ 提交通知、调用/返回通知、分支解析、LSQ 分配请求的触发条件是否被正确区分？哪些结论还需要子模块、波形或断言支持？
+
+反馈建议采用：`行为编号 / 文档小节 → 有疑问的表述 → 源码位置或反例 → 建议改法或补测场景`。
+
+## 验收范围与文件校验
+
+[文档验收记录](outputs/validation.json)绑定两份文档、质量报告、语义复核和共享证据。可直接发送[专家评审包](outputs/CtrlBlock_ExpertReview.zip)。文档结构、端口和复核记录通过检查，**不表示硬件功能通过验证**。`OPEN-HIER`：跨子模块行为尚未证明；`OPEN-RUN`：未运行仿真或形式化验证。导读中的测试场景是建议，不是测试结果。
+
+如需核对传输完整性，在解压后的本目录执行 `sha256sum -c SHA256SUMS`。包内保留引用到的 Scala 源文件及[上游许可证](third_party/XiangShan/LICENSE)，不含私有签名密钥、会话、原始日志或完整源码仓库。

@@ -173,6 +173,7 @@ def main() -> int:
             "validate",
             "lint",
             "ports",
+            "scaffold",
             "review",
             "finalize",
             "cache-check",
@@ -183,6 +184,7 @@ def main() -> int:
             "generic_validate",
             "generic_lint",
             "generic_ports",
+            "generic_scaffold",
             "generic_review",
             "generic_finalize",
         ),
@@ -215,8 +217,8 @@ def main() -> int:
     try:
         if args.action == "cache-check":
             check_cache(root, args.rtl, args.module, args.config)
-        elif args.action.removeprefix("generic_") in {"ports", "review", "finalize"}:
-            from .documents import generate_port_scaffold
+        elif args.action.removeprefix("generic_") in {"ports", "scaffold", "review", "finalize"}:
+            from .documents import generate_port_scaffold, scaffold_documents
             from .review import prepare_review, finalize
 
             action = args.action.removeprefix("generic_")
@@ -224,7 +226,7 @@ def main() -> int:
                 path = generate_port_scaffold(root, args.module, args.config, generic=generic, output_dir=args.output)
                 result = {"ok": True, "artifact": str(path.relative_to(root))}
             else:
-                operation = prepare_review if action == "review" else finalize
+                operation = {"scaffold": scaffold_documents, "review": prepare_review, "finalize": finalize}[action]
                 result = operation(root, args.module, args.config, generic=generic, output_dir=args.output)
             print(json.dumps(result, ensure_ascii=False))
             return 0 if result["ok"] else 1

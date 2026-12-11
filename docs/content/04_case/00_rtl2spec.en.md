@@ -1,13 +1,16 @@
 
 # RTL2Spec Documentation Generation
 
-RTL2Spec is an on-demand UCAgent plugin located in `ucagent/applications/RTL2Spec/`. The current workflow targets the XiangShan module, combining Chisel/Scala source code with the corresponding RTL generated in the same commit and configuration, to deliver Chinese design and functional verification point documentation and quality reports.
+RTL2Spec is an optional UCAgent application. It accepts existing Verilog/SystemVerilog or generates RTL from XiangShan Chisel/Scala sources at a specified commit and configuration. It produces two Chinese documents: a design specification explaining how the module behaves, and a verification plan that refers to those behaviors by ID. They share the same evidence and quality report.
 
-The workflow consists of three stages:
+The workflow has four stages:
 
-1. **Generate Evidence**: Check the tool environment and source code, generate RTL, port lists, and an evidence list.
-2. **Write Documentation**: Organize module behavior, interfaces, and verification plans according to templates; content that cannot be confirmed is retained as `OPEN-*`.
-3. **Acceptance**: Preserve the Mermaid source and verify the consistency of the document structure, evidence, and references.
+1. **Capture evidence**: Capture the supplied RTL or generate the target XiangShan RTL. Record the source baseline and exact ports.
+2. **Draft the documents**: Once evidence is available, create missing drafts from templates without overwriting existing edits. Fill in the design specification, verification plan, and quality report; record unresolved claims as `OPEN-*`.
+3. **Review against source**: Check each documented behavior against the implementation and the corresponding checks in the verification plan.
+4. **Validate and package**: Check the documents, evidence, and references together and publish the expert review archive.
+
+Enabling FMAgent adds a module-specification preparation stage before these four. Optional Skills help identify interface transactions and derive checks; the same acceptance criteria apply without them.
 
 To begin, install UCAgent, then install the plugin from the repository root directory:
 

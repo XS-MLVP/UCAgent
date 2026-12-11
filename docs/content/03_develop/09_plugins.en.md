@@ -101,7 +101,7 @@ The current co-located plugins are listed below. See the corresponding README fo
 | Project | Plugin ID / Workflow | Primary Purpose |
 | :--- | :--- | :--- |
 | [DesignWithPPA](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/DesignWithPPA/README.md) | `design-with-ppa:unit-design-tdd` | Test-driven RTL design and PPA optimization |
-| [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` | Deliver Chinese design and functional checkpoint documentation based on XiangShan source and RTL generation evidence |
+| [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:generic-design-document`, `rtl2spec:xiangshan-design-document` | Produce a Chinese design specification and a separate verification plan from supplied RTL or XiangShan source |
 
 UnitTest and its shared `common` library are already bundled with the core package and need no separate installation. For the remaining plugins, first install the core, then install them on-demand from the UCAgent repository root, for example:
 

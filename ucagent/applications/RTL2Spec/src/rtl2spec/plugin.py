@@ -74,13 +74,14 @@ def get_plugin() -> Plugin:
         tool_factories=(create_tools,),
         checkers=(RTL2SpecArtifactsChecker, RTL2SpecGenericArtifactsChecker,
                   RTL2SpecFMAgentPrepareChecker, RTL2SpecFMAgentExportChecker),
-        assets=(root / "scripts",),
+        assets=(root / "scripts", root / "templates", root / "assets"),
         workflows=(
             PluginWorkflow(
                 name="xiangshan-design-document",
                 config_file=root / "workflows" / "xiangshan_design_document.yaml",
-                purpose="Generate an evidence-backed XiangShan design and functional-checkpoint document.",
+                purpose="Generate a XiangShan design document and a separate verification plan with shared evidence.",
                 guide_doc_paths=(root / "guide_doc",),
+                skill_paths=(root / "skills",),
                 template_context_factory=prepare_generation,
                 command_requirements=(
                     CommandRequirement(
@@ -102,8 +103,9 @@ def get_plugin() -> Plugin:
             PluginWorkflow(
                 name="generic-design-document",
                 config_file=root / "workflows" / "generic_design_document.yaml",
-                purpose="Generate a design and functional-checkpoint document for a configured RTL project.",
+                purpose="Generate a design document and a separate verification plan for a configured RTL project.",
                 guide_doc_paths=(root / "guide_doc",),
+                skill_paths=(root / "skills",),
                 template_context_factory=prepare_generic_generation,
             ),
         ),

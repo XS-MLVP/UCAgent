@@ -23,7 +23,7 @@ def handoff_documents(source: Path, destination: Path, module: str) -> None:
     design = source / f"{module}_design_document_zh.md"
     if not design.is_file():
         raise ValueError(f"Missing design document: {design}")
-    documents = [*sorted((source / "specs").rglob("*_spec.md")), design]
+    documents = [*sorted((source / "specs").rglob("*_spec.md")), design, source / f"{module}_verification_plan_zh.md"]
     copies = {}
     for path in documents:
         if not path.is_file():

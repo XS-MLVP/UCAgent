@@ -16,7 +16,7 @@ PORT_RE = re.compile(
     r"^\s*(input|output|inout)\s+(?:wire\s+|logic\s+|reg\s+)?"
     r"(?:\[\s*([^\]]+)\s*\]\s+)?([A-Za-z_][A-Za-z0-9_$]*)\s*,?\s*$"
 )
-MODULE_DECL_RE_TEMPLATE = r"^\s*(?:(?:abstract|case|final|sealed|private|protected)\s+)*(?:class|object|trait)\s+{name}\b"
+MODULE_DECL_RE_TEMPLATE = r"^[ \t]*(?:(?:abstract|case|final|sealed|private|protected)\s+)*(?:class|object|trait)\s+{name}\b"
 RELATED_SOURCES_KEY = "related_sources"
 
 

@@ -1,15 +1,11 @@
 
-# RTL2Spec 质量复核报告
+# 质量复核报告写作指南
 
-正式报告仅保留一个一级标题，以下六个二级区块按顺序各出现一次。每块填写实际发现或明确限制；表格需要非空数据行，不能仅保留表头、全空行、子标题、注释或代码示例。事实数量须对照当前设计文档和 semantic_review.json 核实，不能复制示例数字。
+交付 `{OUT}/{DUT}_document_quality_review.md`。采证后用 scaffold（通用 RTL 用 generic_scaffold）取得报告骨架；审核结论不能从下面的示例复制。正式报告仅保留一个一级标题，以下六个二级区块按顺序各出现一次。每块填写实际发现或明确限制；表格需要非空数据行，不能仅保留表头、全空行、子标题、注释或代码示例。从设计文档核对行为与证据，从验证计划核对检查点、覆盖目标与未执行项；事实数量以当前行为和 semantic_review.json 为准，不复制示例数字。
 
 ## 输入基线
 
-- 模块：`[DUT]`
-- 配置：`[config]`
-- RTL/source 基线：`[manifest 中的基线]`
-- RTL 生成状态：`[success / partial / provided]`
-- 实际复核输入：列出本次读取的 captured RTL 和相关源码；通用 RTL 流程还应列出 preprocessed RTL、source_map 及实际编译配置。
+从本次 manifest 读取模块、配置、源码基线和生成状态。只列实际读取的 captured RTL 和相关源码；通用 RTL 流程还应列出 preprocessed RTL、source_map 及实际编译配置。
 
 ## 源码复核发现
 
@@ -19,12 +15,7 @@
 
 ## 结构化事实统计
 
-| 统计项 | 数量 | 说明 |
-| --- | ---: | --- |
-| P-* 总数 | `[count]` | 当前设计文档中的行为数 |
-| asserted | `[count]` | 已由 assignment facts 与 E-* 范围核对的行为 |
-| no_deterministic_fact | `[count]` | 复杂语义，必须关联 Open/Deferred 的 OPEN-* |
-| 关联 OPEN-* | `[count]` | 当前仍未关闭的证据或判定缺口 |
+从设计文档统计 `P-*`；源码复核结束后按 `semantic_review.json` 分别统计 `asserted` 和 `no_deterministic_fact`，再核对后者关联的 `Open` 或 `Deferred` 项。草稿阶段还没有复核记录时，明确写「待源码复核」，不要把未统计写成零。
 
 ## OPEN 与限制
 

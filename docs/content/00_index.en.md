@@ -79,7 +79,7 @@ Read [Master mode](./01_start/04_master_mode.md) when you need to manage multipl
 
 ### Examples
 
-- **[RTL2Spec documentation generation](./04_case/00_rtl2spec.md)**: generate design documents from XiangShan source and RTL evidence.
+- **[RTL2Spec documentation generation](./04_case/00_rtl2spec.md)**: generate a design specification and verification plan from generic RTL or XiangShan source.
 - **[Concurrent instances](./04_case/01_multirun.md)**: verify multiple DUTs concurrently.
 - **[Batch execution](./04_case/02_batchrun.md)**: run a series of verification tasks.
 - **[Workflow Builder](./04_case/03_workflow_builder/00_index.md)**: build, evaluate, and iterate on custom workflows.

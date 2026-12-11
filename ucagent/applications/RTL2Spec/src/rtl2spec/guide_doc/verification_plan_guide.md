@@ -1,0 +1,200 @@
+
+# 验证计划写作指南
+
+**交付物**：`{OUT}/{DUT}_verification_plan_zh.md`。填写 scaffold（通用 RTL 用 generic_scaffold）生成的验证计划骨架，写清楚怎样检查当前设计，不预测测试结果。在开头链接同目录的设计文档；从中读取适用配置、可观察行为 `P-*`、接口、证据 `E-*` 和开放项 `OPEN-*`，不另建端口表、行为定义或证据索引。
+
+## 从行为写检查点
+
+1. 按风险列出验证目标、优先级、观察者及采样时刻。在“功能分组”定义 `FG-*` 与 `FC-*`；在 Testplan 每行定义一个 `CK-*`（包括 Cover），给出关联 FC、P、激励、可判定的预期结果、覆盖/场景和关闭条件。用端口和事务历史描述采样，不把内部控制 FSM 当作激励或完成事件。
+2. 区分接受、等待、结果消费和取消。完成分箱按有效握手采样；等待或饥饿分箱按有效等待条件采样，不能要求同时完成握手。只在对应检查通过时计入覆盖。这是采样规则，不是已采集的覆盖率。
+3. 分开写环境 Assume、设计 Assert 和可达性 Cover；即使未实现也要说明适用条件、预期观测或限制。验证策略与这三个段落均需有实质说明。附录 E 的场景写参与者、前置条件、动作、观察和验收标准；需要寄存器时引用设计文档附录 B 的字段，不重复定义地址。
+
+## 追溯与签核自查
+
+- 每个设计行为至少关联一个检查，或在设计行为中引用仍为 Open/Deferred 的 `OPEN-*` 解释规划缺口。不要求每个行为都有独立恢复场景、formal 属性或覆盖项。发现行为缺证时回到设计文档登记，再引用该项，不另编一套编号。
+- `COV-*` 在 Coverage Summary、`CASE-*` 在场景标题定义。一个检查可关联多个行为、场景和覆盖项。附录 D 中 FC 的分组和行为、CK 的 FC/CASE/COV 要与 Testplan 一致；Testplan 行号从 1 开始，可写 `1,3-5`。例如下方的 `P-FORWARD` 由 `CK-EVENT-RESULT` 检查，组合输出稳定且等值检查通过后才采样 `COV-NORMAL`。
+- 本工作流没有运行仿真、formal、综合或覆盖统计。Coverage 状态使用 Planned、Unrun、Open、Blocked 或 NotApplicable；属性/CK 实现状态使用 Planned、Implemented、Unrun、Blocked 或 NotApplicable，签核使用 OPEN、Blocked 或 NotApplicable。NotApplicable 必须有相邻的适用性说明；Implemented 仅表示已写实现，不表示已编译或通过。正式属性类型为 Assume、Assert 或 Cover。
+- 验证计划保留全部签核行。Formal / assertion 和 Regression / coverage 使用 Unrun、Open、Blocked、Planned 或有说明的 NotApplicable。I/O mapping、Testplan 等文档检查可以 Pass；文档状态可为 Draft、Review、Frozen，但 Frozen 不代表硬件验证完成。质量报告若重复记录状态，使用 `项目 | 状态 | 依据`（英文可用 `Item | Status | Evidence`）表，并与验证计划一致。Proved、Covered、验证 Pass/Closed 等声明不能由自述文字或文件名证明。
+- 删除模板注释和占位符，保留规范表头、列顺序及标题前后空行。两份草稿就绪后按 guide_doc/quality_review_guide.md 另写质量报告。运行 metadata/generic_metadata 同步基线；需要诊断时运行 validate/generic_validate，再按 guide_doc/source_review_guide.md 逐项复核。
+
+## 完整验证计划示例
+
+以下计划对应 guide_doc/design_document_guide.md 的 ExampleBlock 设计文档及输入 RTL。沿用其中的端口、`P-FORWARD` 和 `E-RTL-01`，不把示例结论套用到当前 DUT。需要带寄存器、等待条件或分次访问的配套实例时，见 guide_doc/peripheral_example.md 和 guide_doc/counter_example.md。
+
+`ExampleBlock_verification_plan_zh.md`：
+
+````markdown
+
+# ExampleBlock 验证计划
+
+> 模板结构版本：v9.0.0
+
+适用范围、接口、行为、开放项和证据索引见同一基线的[设计文档](ExampleBlock_design_document_zh.md)。
+
+## 验证策略与 Testplan
+
+### 验证策略
+
+用已知输入值验证组合等值关系；覆盖全零、全一和代表性的中间值。复位切换时仍检查等值关系，不制造不存在的恢复事务。
+
+**优先级原则**
+
+- `P0`：组合等值检查及输入有效性约束。
+- `P1`：全零/全一边界及复位不影响路径的检查。
+- `P2`：补充随机已知值，提高数据取值覆盖。
+
+### 验证架构与采样点
+
+| 组件 | 责任 | 输入 / 输出 | 采样点或工件 |
+| --- | --- | --- | --- |
+| `stimulus` | 产生合法和边界值 | `input.data` | 输入值 |
+| `monitor` | 采集组合输出 | `output.data` | 输出值 |
+| `checker` | 比较输入和输出 | 输入 / 输出 | 等值检查 |
+| `formal harness` | 不适用 | N/A | 未执行 |
+
+### 功能分组
+
+`<FG-API>`
+
+- FC-INPUT-CONTRACT：采样前输入为稳定的已知 8 位数据。
+
+`<FG-CORE>`
+
+- FC-BEHAVIOR：组合输出始终与稳定输入一致。
+
+`<FG-RECOVERY>`
+
+- FC-RECOVERY：确认复位未参与数据路径，没有取消或恢复事务。
+
+### Testplan
+
+
+| 优先级 | FC | CK | Style | 关联行为 | 检查机制 | 激励 / 前置条件 | 可观察结果 | Coverage / 场景 | 关闭标准 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| P0 | `FC-INPUT-CONTRACT` | `CK-API-INPUT` | Assume | `P-FORWARD` | Assertion | 输入为已知 8 位值 | output.data | `COV-NORMAL` / `CASE-NORMAL` | 测试通过 |
+| P0 | `FC-BEHAVIOR` | `CK-EVENT-RESULT` | Seq | `P-FORWARD` | Scoreboard | 输入变化 | 输出等于输入 | `COV-NORMAL` / `CASE-NORMAL` | 测试通过 |
+| P1 | `FC-RECOVERY` | `CK-RECOVERY` | Seq | `P-FORWARD` | Scoreboard | 保持非零输入并切换复位 | 输出仍等于输入 | `COV-RECOVERY` / `CASE-RECOVERY` | 两种复位电平下等值检查通过 |
+| P1 | `FC-BEHAVIOR` | `CK-COVER-BOUNDARY` | Cover | `P-FORWARD` | Coverage | 驱动全零和全一数据 | 稳定输出与输入一致 | `COV-BOUNDARY` / `CASE-BOUNDARY` | 两个边界分箱在等值检查通过后命中 |
+
+### Coverage Summary
+
+| Coverage ID | 目标行为 | 观察事件 | 重要取值 / 分箱 | 依赖 / 交叉 | 非法 / 忽略条件 | 有效性保护 | 关闭标准 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `COV-NORMAL` | 正常组合路径 | 组合稳定后的等值检查 | 0x55、0xaa | 输入取值 | 未知输入不采样 | 等值检查通过 | 两个代表值均命中 | Planned |
+| `COV-BOUNDARY` | 全零/全一边界 | 组合稳定后的等值检查 | 0x00、0xff | 输入 x 输出 | 未知输入不采样 | 等值检查通过 | 两个边界值均命中 | Planned |
+| `COV-RECOVERY` | 复位不影响转发 | 复位切换后组合稳定 | reset=0、reset=1 | 复位电平 x 非零输入 | 未知输入不采样 | 等值检查通过 | 两种复位电平均命中 | Planned |
+
+## 形式化属性契约
+
+### 契约边界与执行条件
+
+| 项目 | 约束或定义 | 依据 / 状态 |
+| --- | --- | --- |
+| 时钟与复位 | 时钟和复位输入均未用于数据路径 | `E-RTL-01` |
+| X 态与未知值 | 仅采样已知输入 | `OPEN-FORMAL-01` |
+| 公平性与等待界限 | 不适用，无仲裁 | `E-RTL-01` |
+| Harness 边界 | 组合输入到输出 | `E-RTL-01` |
+
+### 属性实现状态
+
+| CK | 类型 | 契约 | 当前实现 | 属性状态 | 签核状态 |
+| --- | --- | --- | --- | --- | --- |
+| `CK-API-INPUT` | Assume | 输入为已知值 | 未实现 | Planned | OPEN |
+| `CK-EVENT-RESULT` | Assert | 输出等于输入 | 未实现 | Planned | OPEN |
+| `CK-RECOVERY` | Assert | 复位任意电平下输出等于输入 | 未实现 | Planned | OPEN |
+| `CK-COVER-BOUNDARY` | Cover | 边界值可达 | 未实现 | Planned | OPEN |
+
+### Assume
+
+CK-API-INPUT：比较时输入不含 X/Z。仿真驱动需给组合逻辑稳定的时间；形式化检查使用组合约束，无公平性假设。
+
+### Assert
+
+CK-EVENT-RESULT：已知输入条件下输出等于当前输入。CK-RECOVERY：复位保持任意电平时该关系仍成立，不依赖复位历史。属性尚未实现或运行。
+
+### Cover
+
+CK-COVER-BOUNDARY：在组合等值关系成立时分别到达全零和全一输入。此处仅定义目标，尚无覆盖结果。
+
+## 签核状态
+
+| 项目 | 状态 | 依据 |
+| --- | --- | --- |
+| I/O mapping | Pass | `E-RTL-01` |
+| Testplan | Review | `FC-BEHAVIOR` |
+| Formal / assertion | Unrun | `OPEN-FORMAL-01` |
+| Regression / coverage | Unrun | `OPEN-FORMAL-01` |
+| 当前文档状态 | Draft | `OPEN-FORMAL-01` |
+
+## 附录 D：CK 追溯矩阵
+
+### 功能组与 FC
+
+| FC | 所属 FG | 验证目标 | 关联行为 | Testplan 行 |
+| --- | --- | --- | --- | --- |
+| `FC-INPUT-CONTRACT` | `FG-API` | 已知且稳定的输入 | `P-FORWARD` | 1 |
+| `FC-BEHAVIOR` | `FG-CORE` | 组合等值 | `P-FORWARD` | 2,4 |
+| `FC-RECOVERY` | `FG-RECOVERY` | 复位不影响等值 | `P-FORWARD` | 3 |
+
+### CK 追溯
+
+| CK | FC | 检查目标 | Style | 属性状态 | Test Case | Coverage | 签核状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `CK-API-INPUT` | `FC-INPUT-CONTRACT` | 数据一致 | Assume | Planned | `CASE-NORMAL` | `COV-NORMAL` | OPEN |
+| `CK-EVENT-RESULT` | `FC-BEHAVIOR` | 数据一致 | Assert/Seq | Planned | `CASE-NORMAL` | `COV-NORMAL` | OPEN |
+| `CK-RECOVERY` | `FC-RECOVERY` | 数据一致 | Assert/Seq | Planned | `CASE-RECOVERY` | `COV-RECOVERY` | OPEN |
+| `CK-COVER-BOUNDARY` | `FC-BEHAVIOR` | 全零和全一可达 | Cover | Planned | `CASE-BOUNDARY` | `COV-BOUNDARY` | OPEN |
+
+## 附录 E：场景视角 Test Case
+
+
+### CASE-NORMAL：转发数据
+
+| 参与者 | 前置条件 | 输入 | 预期输出 | 关联 FC / CK |
+| --- | --- | --- | --- | --- |
+| 生产者、DUT、检查器 | 组合路径稳定 | `input.data` | `output.data` 等于输入 | `FC-BEHAVIOR`, `CK-EVENT-RESULT` |
+
+**参与者与前置条件**：生产者驱动已知数据；检查器等待组合传播稳定后采样。
+
+1. 产生合法 input.data。
+2. 组合路径稳定。
+3. 观察 output.data。
+
+**验收标准**：output.data 等于 input.data；引用 P-FORWARD、CK-EVENT-RESULT、COV-NORMAL。
+
+### CASE-BOUNDARY：取值边界
+
+| 参与者 | 前置条件 | 输入 | 预期输出 | 关联 FC / CK |
+| --- | --- | --- | --- | --- |
+| 生产者、DUT、检查器 | 输入可取全零和全一 | `0x00`, `0xff` | 输出保持等值 | `FC-BEHAVIOR`, `CK-COVER-BOUNDARY` |
+
+**参与者与前置条件**：输入取全零和全一。
+
+1. 施加边界值。
+2. 观察输出一致。
+
+**验收标准**：输出与输入一致；引用 P-FORWARD、CK-COVER-BOUNDARY、COV-BOUNDARY。
+
+### CASE-RECOVERY：恢复适用性
+
+| 参与者 | 前置条件 | 输入 | 预期输出 | 关联 FC / CK |
+| --- | --- | --- | --- | --- |
+| 生产者、DUT、检查器 | 输入稳定为非零值 | 切换 control.reset | 输出保持等于输入 | `FC-RECOVERY`, `CK-RECOVERY` |
+
+**参与者与前置条件**：该组合模块没有恢复资源；本场景只检查复位不影响组合路径。
+
+1. 保持 input.data 为 0x55。
+2. 分别驱动 control.reset 为 0 和 1，等待组合传播稳定。
+3. 两次均比较 output.data 与 input.data。
+
+**验收标准**：两种电平均保持等值；引用 P-FORWARD、CK-RECOVERY、COV-RECOVERY。
+
+
+### CASE-EXTRA：其他场景
+
+| 参与者 | 前置条件 | 输入 | 预期输出 | 关联 FC / CK |
+| --- | --- | --- | --- | --- |
+| N/A | 无额外场景 | N/A | N/A | N/A |
+
+无额外场景。
+````

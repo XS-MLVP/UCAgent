@@ -25,6 +25,8 @@ tools:
   - ReplaceStringInFile
   - DeleteTextLines
   - RTL2SpecCommand
+  - ListSkill
+  - SetSkillUsage
 write_dirs:
 - '{OUT}'
 - .cache
@@ -52,10 +54,9 @@ skill:
 mission:
   name: '{DUT} XiangShan 设计文档生成'
   prompt:
-    system: '你负责为 {DUT} 生成配置 {XS_CONFIG} 的中文设计与功能检测点文档。输入位于 third_party/XiangShan/；所有交付物写入 {OUT}。
+    system: '你负责为 {DUT} 生成配置 {XS_CONFIG} 的独立的中文设计文档与验证计划。输入位于 third_party/XiangShan/；所有交付物写入 {OUT}。
 
-      先调用 CurrentTips。每个阶段先用 ReadTextFile 读取该阶段 reference_files 中的文件，再按任务读取相关源码区间；按 guide_doc/chip_design_document_template_zh.md
-      写作。
+      先调用 CurrentTips。每个阶段先用 ReadTextFile 读取该阶段 reference_files 中的文件，再按任务读取相关源码区间；在草稿阶段先创建骨架，再按本阶段指南填写。
 
       使用 RTL2SpecCommand 的 evidence、related_sources、ports、metadata、review、finalize 操作。preflight 用于独立排查输入与环境；validate 用于草稿诊断，lint
       用于复核记录诊断；正常收尾只需 finalize 后 Complete，失败时再按诊断修订。
@@ -69,10 +70,13 @@ mission:
 stage:
 - name: inspect_and_generate_evidence
   desc: 核验输入并生成证据
+  skill_list: [ext/rtl2spec/interface-transactions]
+  force_use_skill: false
   task:
   - 先读取 guide_doc/xiangshan_input_guide.md，检查输入、配置和输出目录。
   - 如有 inputs/{DUT}.interfaces.json，读取该只读用户定义；按 guide_doc/interface_definition.md 核对接口与本次配置，不自行补写缺失的定义文件。
   - 执行 RTL2SpecCommand(action='evidence', module='{DUT}', config='{XS_CONFIG}')，该操作包含输入与环境预检；失败时按诊断修复，需要单独排查时使用 preflight。成功后读取 {OUT}/evidence/manifest.json、ports.csv 和 {DUT}.sv。
+  - 若启用 Skill，可用 ListSkill 查找接口事务分析方法并用 ReadTextFile 阅读；否则直接对照 RTL 驱动、采样条件和端口清单识别事务。
   - 读取实际支撑行为结论的相关源码，记录路径与行号；用 related_sources 登记实际使用的相关文件或模块。
   - 执行 RTL2SpecCommand(action='ports', module='{DUT}', config='{XS_CONFIG}')，生成 {OUT}/evidence/ports.md 端口骨架。
   reference_files:
@@ -91,26 +95,31 @@ stage:
       config: '{XS_CONFIG}'
       phase: evidence
 - name: draft_design_document
-  desc: 编写设计文档和质量报告
+  desc: 编写设计文档、验证计划和质量报告
+  skill_list: [ext/rtl2spec/behavior-to-checks]
+  force_use_skill: false
   task:
-  - 先读取本阶段参考文件；写作方法和完整例子见 guide_doc/generation_guide.md，固定结构见 guide_doc/chip_design_document_template_zh.md。
+  - 读取本阶段参考文件，确定本次证据基线。执行 RTL2SpecCommand(action='scaffold', module='{DUT}', config='{XS_CONFIG}')，打开返回的三个文档，已有草稿继续编辑，不覆盖。
+  - 若启用 Skill，可用 ListSkill 和 ReadTextFile 参考行为到检查点的方法；否则直接按 guide_doc/verification_plan_guide.md 将行为对应到检查、场景与覆盖。
   - 有架构依据时，先说明 DUT 在系统中的位置、对端、功能组职责和责任边界；只有 RTL 时只描述可证实的逻辑接口，不猜系统连接。仅依据权威定义或用户声明填写标准协议，列出本设计支持与不支持的特性；多阶段事务写清正常、等待、失败和恢复分支。
   - 正文逐组说明接口用途，已提供 purpose 时保留原文。仅有 RTL 的接口按实际驱动和采样关系归组。附录 A 的端口映射表中每组端口连续排列，保留 IO-ID 和证据位置。按 guide_doc/interface_definition.md 逐项核对接口规则和信号属性，填写实现 E-* 或待确认的 OPEN-*。
   - 有软件寄存器、等待事务或配置门控时，按 guide_doc/peripheral_example.md 的适用部分写字段访问、逐拍结果、集成责任及操作步骤；不从示例推断 DUT 能力。
   - 在附录 C 声明软件寄存器映射是否适用；有分次访问、计数边界时，参照 guide_doc/counter_example.md 核对快照、提交沿及定量算例。
-  - 按模板生成 {OUT}/{DUT}_design_document_zh.md，删除模板说明和占位符；正文按 P-* 定义职责、激励、结果、时序、边界及配置行为。附录 A 的端口名称、方向和位宽须与本次构建完全一致。
-  - 按 guide_doc/generation_guide.md 的确定性验收规则填写七类行为字段、规范表和追溯关系；未知事实登记 OPEN-*，源位置使用有效行范围，签核状态与实际执行一致。
+  - 按 guide_doc/design_document_guide.md 填写 {OUT}/{DUT}_design_document_zh.md，删除模板说明和占位符；正文按 P-* 定义职责、激励、结果、时序、边界及配置行为。附录 A 的端口名称、方向和位宽须与本次构建完全一致。
+  - 按 guide_doc/verification_plan_guide.md 单独填写 {OUT}/{DUT}_verification_plan_zh.md，写验证策略、检查点、覆盖、属性、签核和测试场景；用 P-*、E-* 和 OPEN-* 引用设计文档，不重复制表。
+  - 对照两份草稿：每个 P-* 有对应 CK 或明确的未关闭规划缺口；E-*、OPEN-* 回指设计文档的唯一条目，签核状态与实际执行一致。
   - 逐个接口区分握手边界、资源占用和释放；明确旁路触发、配置锁存/实时属性、复位恢复及环境假设；Testplan、Coverage 和场景与 P-* 一致。等待/空选择覆盖按有效等待条件采样，不要求不存在的完成握手。
-  - 按 guide_doc/document_quality_review_template.md 生成 {OUT}/{DUT}_document_quality_review.md，完整填写输入基线、源码复核发现、结构化事实统计、OPEN 与限制、未执行验证、验收范围；只记录实际工具结果，未执行的验证保持 Unrun/Open。
+  - 按 guide_doc/quality_review_guide.md 生成 {OUT}/{DUT}_document_quality_review.md，完整填写输入基线、源码复核发现、结构化事实统计、OPEN 与限制、未执行验证、验收范围；只记录实际工具结果，未执行的验证保持 Unrun/Open。
   - 执行 RTL2SpecCommand(action='metadata', module='{DUT}', config='{XS_CONFIG}')；需要草稿诊断时调用 validate。
   reference_files:
-  - guide_doc/generation_guide.md
-  - guide_doc/chip_design_document_template_zh.md
-  - guide_doc/document_quality_review_template.md
+  - guide_doc/design_document_guide.md
+  - guide_doc/verification_plan_guide.md
+  - guide_doc/quality_review_guide.md
   - '{OUT}/evidence/manifest.json'
   - '{OUT}/evidence/ports.md'
   output_files:
   - '{OUT}/{DUT}_design_document_zh.md'
+  - '{OUT}/{DUT}_verification_plan_zh.md'
   - '{OUT}/{DUT}_document_quality_review.md'
   checker:
   - name: draft_artifacts_check
@@ -123,7 +132,7 @@ stage:
 - name: review_source_semantics
   desc: 逐项复核源码语义
   task:
-  - 先读取 guide_doc/source_review_guide.md、当前设计文档以及本阶段列出的源文件；逐个 P-* 对照真实源码，不能只重复草稿中的结论。
+  - 先读取 guide_doc/source_review_guide.md、当前设计文档、验证计划以及本阶段列出的源文件；逐个 P-* 对照真实源码，不能只重复草稿中的结论。
   - 对照当前配置的端口、驱动与采样逻辑，复核用户规则和逐信号属性。与实现冲突或缺证据的声明保留原值并登记 Open/Deferred 的 OPEN-*。端口存在条件须核实构建参数，电源域须有独立依据。
   - 修正正文、Testplan 和 Coverage 中的矛盾；将无法确认的内容写为 OPEN-*，在质量报告中记录实际复核发现。
   - 文档修订完后执行 metadata，再执行 RTL2SpecCommand(action='review', module='{DUT}', config='{XS_CONFIG}')。
@@ -133,9 +142,10 @@ stage:
   - 需要定位复核问题时调用 lint；随后记录阶段日志并 Complete。
   reference_files:
   - guide_doc/source_review_guide.md
-  - guide_doc/document_quality_review_template.md
+  - guide_doc/quality_review_guide.md
   - '{OUT}/evidence/manifest.json'
   - '{OUT}/{DUT}_design_document_zh.md'
+  - '{OUT}/{DUT}_verification_plan_zh.md'
   - '{OUT}/{DUT}_document_quality_review.md'
   output_files:
   - '{OUT}/semantic_review.json'
@@ -157,6 +167,7 @@ stage:
   - guide_doc/finalization_guide.md
   output_files:
   - '{OUT}/{DUT}_design_document_zh.md'
+  - '{OUT}/{DUT}_verification_plan_zh.md'
   - '{OUT}/{DUT}_document_quality_review.md'
   - '{OUT}/semantic_review.json'
   - '{OUT}/validation.json'

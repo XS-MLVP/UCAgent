@@ -10,7 +10,7 @@ from rtl2spec.contracts import contract_rows
 from rtl2spec.documents import artifact_paths, document_sections
 
 
-FIXTURE = Path(__file__).parent / "fixtures/design_document.md"
+FIXTURE = Path(__file__).parent / "fixtures/Sbuffer_design_document_zh.md"
 
 
 def second_behavior(text: str, body: str = "Independent behavior.") -> str:
@@ -23,7 +23,7 @@ def second_behavior(text: str, body: str = "Independent behavior.") -> str:
 
 def test_changing_one_behavior_preserves_the_other_fingerprint():
     """An isolated body edit must not trigger a review of an unrelated P-* section."""
-    text = second_behavior(FIXTURE.read_text())
+    text = second_behavior(FIXTURE.read_text() + "\n\n" + FIXTURE.with_name("Sbuffer_verification_plan_zh.md").read_text())
     before = review.behavior_fingerprints(text, ["P-FORWARD", "P-SECOND"])
     after = review.behavior_fingerprints(text.replace("Independent behavior.", "Changed behavior."), list(before))
     assert before["P-FORWARD"] == after["P-FORWARD"]
@@ -33,7 +33,7 @@ def test_changing_one_behavior_preserves_the_other_fingerprint():
 @pytest.mark.parametrize("table", ["interfaces", "parameters", "open", "environment"])
 def test_shared_contract_edits_invalidate_all_behaviors(table):
     """Interface, configuration and environment assumptions affect every behavior review."""
-    text = second_behavior(FIXTURE.read_text())
+    text = second_behavior(FIXTURE.read_text() + "\n\n" + FIXTURE.with_name("Sbuffer_verification_plan_zh.md").read_text())
     if table == "environment":
         before = review.behavior_fingerprints(text, ["P-FORWARD", "P-SECOND"])
         marker = text.index("\n## ")
@@ -54,7 +54,7 @@ def test_shared_contract_edits_invalidate_all_behaviors(table):
 @pytest.mark.parametrize("table", ["plan", "coverage", "properties", "evidence", "ck_trace"])
 def test_indirect_table_dependency_only_invalidates_its_behavior(table):
     """Changing a linked CK/COV/E definition invalidates its owner without editing its body."""
-    text = second_behavior(FIXTURE.read_text())
+    text = second_behavior(FIXTURE.read_text() + "\n\n" + FIXTURE.with_name("Sbuffer_verification_plan_zh.md").read_text())
     rows = contract_rows(text)
     lines = text.splitlines()
     line = rows[table][0]["line"] - 1
@@ -67,7 +67,7 @@ def test_indirect_table_dependency_only_invalidates_its_behavior(table):
 
 def test_case_and_direct_behavior_dependencies_are_transitive():
     """A directly referenced behavior carries its body and linked scenario dependencies."""
-    text = second_behavior(FIXTURE.read_text(), "This behavior depends on P-FORWARD.")
+    text = second_behavior(FIXTURE.read_text() + "\n\n" + FIXTURE.with_name("Sbuffer_verification_plan_zh.md").read_text(), "This behavior depends on P-FORWARD.")
     before = review.behavior_fingerprints(text, ["P-FORWARD", "P-SECOND"])
     after = review.behavior_fingerprints(text.replace("### P-FORWARD", "### P-FORWARD revised"), list(before))
     assert all(before[p] != after[p] for p in before)
@@ -78,7 +78,7 @@ def test_case_and_direct_behavior_dependencies_are_transitive():
 
 def test_blank_lines_preserve_content_but_code_changes_do_not():
     """Ignore harmless Markdown spacing while retaining meaningful code-block contents."""
-    text = second_behavior(FIXTURE.read_text(), "Example:\n\n```text\na b\n```")
+    text = second_behavior(FIXTURE.read_text() + "\n\n" + FIXTURE.with_name("Sbuffer_verification_plan_zh.md").read_text(), "Example:\n\n```text\na b\n```")
     before = review.behavior_fingerprints(text, ["P-FORWARD", "P-SECOND"])
     after = review.behavior_fingerprints(text.replace("Example:\n\n", "Example:\n\n\n"), list(before))
     assert before == after
@@ -88,7 +88,7 @@ def test_blank_lines_preserve_content_but_code_changes_do_not():
 
 def test_prepare_preserves_unaffected_answers_and_removes_deleted_behavior(artifacts):
     """Refresh a changed P-* while retaining another record byte-for-byte, then remove deletion."""
-    design, _ = artifact_paths(artifacts, "Sbuffer")
+    design, _, _ = artifact_paths(artifacts, "Sbuffer")
     initial = design.read_text()
     path = artifacts / "outputs/semantic_review.json"
     original = json.loads(path.read_text())["behaviors"][0]
@@ -133,13 +133,13 @@ def test_invalid_previous_review_is_never_resigned(artifacts, defect):
     assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("target", ["design", "manifest", "source", "review"])
+@pytest.mark.parametrize("target", ["design", "plan", "manifest", "source", "review"])
 def test_concurrent_review_inputs_preserve_external_edit(artifacts, monkeypatch, target):
     """A changed document, source, manifest or authored answer blocks replacement of the review."""
-    design, _ = artifact_paths(artifacts, "Sbuffer")
+    design, _, _ = artifact_paths(artifacts, "Sbuffer")
     design.write_text(design.read_text() + "\n\n")
     review_path = artifacts / "outputs/semantic_review.json"
-    paths = {"design": design, "manifest": artifacts / "outputs/evidence/manifest.json",
+    paths = {"design": design, "plan": artifact_paths(artifacts, "Sbuffer")[1], "manifest": artifacts / "outputs/evidence/manifest.json",
              "source": artifacts / "outputs/evidence/Sbuffer.sv", "review": review_path}
     before = review_path.read_bytes()
     original_receipt = review.receipt

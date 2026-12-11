@@ -1,9 +1,10 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "baseline": {
     "module": "GenericBlock",
     "config": "Generic",
-    "document_sha256": "f23da7e07d81196e7026e8e3cb7759ac27b54f9f3c222af84fc1f32ec379fd77",
+    "document_sha256": "429a69c1e9ddd3eed0edcf556cd2fa326b80121873b9a9248abba1af5dd2e4ce",
+    "verification_plan_sha256": "8652ec914941cae677894214aeb85c188eef45a7203d0b7548d7d94d67dac282",
     "manifest_sha256": "06040591625e3bd519a1f89e5f836f57a33e35b1974eba60b3259cc2798e18da",
     "sources": {
       "outputs/evidence/GenericBlock.sv": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6",
@@ -12,14 +13,14 @@
       "outputs/evidence/GenericBlock.preprocessed.sv": "f9b6e9d0e58bfe42d7cc048ea122ef1953ce2ac01c2e6ede9de1ed5c9e286d42"
     },
     "behavior_fingerprints": {
-      "P-REGISTER-UPDATE": "22e065ac10ec68aca4126a69629835bbba3db92d31e980e4123c1b4b8d9ae079"
+      "P-REGISTER-UPDATE": "f693ba4266dd593c84a26909d36adc1714529496a9c3add4c028fa7dc01b6553"
     },
-    "signature": "2d7a711eb6b9711e5b24d98982b73efde825c47b79a9b91673c5c8c81a6b13cc"
+    "signature": "ec3bfdda86223cd7eec8e8a0125b52d6328688be2b1cb93ccd9af7959b6a5125"
   },
   "behaviors": [
     {
       "id": "P-REGISTER-UPDATE",
-      "fingerprint": "22e065ac10ec68aca4126a69629835bbba3db92d31e980e4123c1b4b8d9ae079",
+      "fingerprint": "f693ba4266dd593c84a26909d36adc1714529496a9c3add4c028fa7dc01b6553",
       "fact_status": "asserted",
       "facts": [
         {

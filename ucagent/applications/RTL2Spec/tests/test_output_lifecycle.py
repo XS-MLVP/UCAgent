@@ -154,6 +154,52 @@ def test_invalid_output_directory_is_rejected(command, workspace, output_dir):
     assert not (workspace / ".cache/compiler-calls").exists()
 
 
+def test_scaffold_refuses_missing_or_stale_evidence(command, workspace):
+    folder = workspace / "outputs"
+    folder.mkdir()
+    assert not command._run("scaffold", "Sbuffer")["ok"]
+    assert not list(folder.iterdir())
+    assert command._run("evidence", "Sbuffer")["ok"]
+    (folder / "evidence/ports.csv").write_text("changed")
+    assert not command._run("scaffold", "Sbuffer")["ok"]
+    assert not list(folder.glob("*.md"))
+
+
+def test_scaffold_preserves_drafts_and_only_fills_missing_files(command, workspace):
+    from rtl2spec.documents import artifact_paths
+
+    assert command._run("evidence", "Sbuffer")["ok"]
+    assert command._run("scaffold", "Sbuffer")["ok"]
+    design, plan, report = artifact_paths(workspace, "Sbuffer")
+    assert f"]({plan.name})" in design.read_text()
+    assert f"]({design.name})" in plan.read_text()
+    assert "完整参考例" not in report.read_text()
+    plan_bytes = plan.read_bytes()
+    design.write_bytes(b"author's revision\r\n")
+    plan.unlink()
+    report.write_bytes(b"")
+    assert command._run("scaffold", "Sbuffer")["ok"]
+    assert plan.read_bytes() == plan_bytes
+    assert design.read_bytes() == b"author's revision\r\n" and report.read_bytes() == b""
+
+
+@pytest.mark.parametrize("conflict", ["symlink", "directory", "protected"])
+def test_scaffold_preflights_all_three_destinations(command, workspace, conflict):
+    from rtl2spec.documents import artifact_paths
+
+    assert command._run("evidence", "Sbuffer")["ok"]
+    design, plan, report = artifact_paths(workspace, "Sbuffer")
+    if conflict == "symlink":
+        report.symlink_to(workspace / "outputs/missing-target")
+    elif conflict == "directory":
+        report.mkdir()
+    else:
+        command.un_write_dirs.append(str(report.relative_to(workspace)))
+    assert not command._run("scaffold", "Sbuffer")["ok"]
+    assert not design.exists() and not plan.exists()
+    assert not (workspace / "outputs/missing-target").exists()
+
+
 def test_custom_output_rejects_external_symlink(command, workspace, tmp_path):
     """An apparently local output path cannot redirect publication outside the workspace."""
     from rtl2spec.documents import require_clean_output

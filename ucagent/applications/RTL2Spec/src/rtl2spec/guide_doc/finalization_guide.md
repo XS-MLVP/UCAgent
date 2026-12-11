@@ -1,13 +1,13 @@
 
 # 最终验收与交付
 
-在设计文档、质量报告和 semantic_review.json 已完成后调用 finalize/generic_finalize。工具执行字段、精确端口、追溯关系、源码位置、质量报告六个固定区块、签核状态和复核记录检查，自动更新质量报告中的验收区块，并生成 validation.json。若 manifest 的 generation_status 为 partial，验收前须在开放项表保留 `OPEN-GENERATION-PARTIAL`（Open 或 Deferred），并在质量报告说明生成失败的范围和受限结论。
+在设计文档、验证计划、质量报告和 semantic_review.json 已完成后调用 finalize/generic_finalize。工具执行字段、精确端口、追溯关系、源码位置、质量报告六个固定区块、签核状态和复核记录检查，自动更新质量报告中的验收区块，并生成 validation.json。若 manifest 的 generation_status 为 partial，验收前须在开放项表保留 `OPEN-GENERATION-PARTIAL`（Open 或 Deferred），并在质量报告说明生成失败的范围和受限结论。
 
-成功后记录阶段日志并 Complete。无需依次重复 validate、lint、Check，也无需把工具结果手工抄回报告。若之后改动交付物，原验收记录会失效；按诊断处理，设计文档变化时重新 review，填写工具指出的受影响行为，最后重新 finalize。
+成功后记录阶段日志并 Complete。无需依次重复 validate、lint、Check，也无需把工具结果手工抄回报告。若之后改动交付物，原验收记录会失效；按诊断处理，设计文档或验证计划变化时重新 review，填写工具指出的受影响行为，最后重新 finalize。
 
 ## 发送专家评审包
 
-同一次 finalize 会生成 `{OUT}/{DUT}_ExpertReview.zip`。Complete 通过后只需发送该 ZIP，不发送工作区。专家解压到空目录，从 `README.md` 进入已验收的设计文档、质量报告、复核记录、端口和 RTL；源位置以解压目录为根。`SHA256SUMS` 用于离线核对每个文件，`expert_review.json` 留在工作区。若 ZIP 缺失、损坏或与本次验收不一致，重新执行对应的 finalize，不手工修补 ZIP 或校验记录。
+同一次 finalize 会生成 `{OUT}/{DUT}_ExpertReview.zip`。Complete 通过后只需发送该 ZIP，不发送工作区。专家解压到空目录，从 `README.md` 进入已验收的设计文档、验证计划、质量报告、复核记录、端口和 RTL；源位置以解压目录为根。`SHA256SUMS` 用于离线核对每个文件，`expert_review.json` 留在工作区。若 ZIP 缺失、损坏或与本次验收不一致，重新执行对应的 finalize，不手工修补 ZIP 或校验记录。
 
 包内保持工作区的相对路径，只附用于核对的 HDL/Scala 源文件和可用的项目许可证，不打包日志、配置环境、密钥或整个输入目录。FM-Agent 的 `specs/` 按原流程单独交付，不混入已验收材料。发送前确认接收方有权查看其中的源码。
 
@@ -38,6 +38,7 @@ pipeline.log、info 和 .codegraph 仅在实际存在时保留。原生目录已
 ```text
 outputs/
   ExampleBlock_design_document_zh.md
+  ExampleBlock_verification_plan_zh.md
   ExampleBlock_document_quality_review.md
   semantic_review.json
   validation.json

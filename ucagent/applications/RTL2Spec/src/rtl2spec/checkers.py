@@ -44,7 +44,8 @@ class RTL2SpecArtifactsChecker(Checker):
                 files = [f"{self.output_dir}/evidence/manifest.json", f"{self.output_dir}/evidence/ports.md"]
             elif self.phase == "review":
                 files = [f"{self.output_dir}/evidence/manifest.json",
-                         f"{self.output_dir}/{self.module}_design_document_zh.md"]
+                         f"{self.output_dir}/{self.module}_design_document_zh.md",
+                         f"{self.output_dir}/{self.module}_verification_plan_zh.md"]
                 manifest = local_path(root, folder / "evidence/manifest.json")
                 if manifest.is_file():
                     records = read_json(manifest)

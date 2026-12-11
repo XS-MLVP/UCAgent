@@ -25,7 +25,7 @@ ASPECTS = (
 )
 ACCEPTANCE_START = "<!-- rtl2spec-acceptance:start -->"
 ACCEPTANCE_END = "<!-- rtl2spec-acceptance:end -->"
-REVIEW_SCHEMA_VERSION = 2
+REVIEW_SCHEMA_VERSION = 3
 
 
 def write_record(path: Path, value: dict | str, *, expected_bytes: bytes | None,
@@ -264,16 +264,18 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
     manifest_hash = digest(manifest_path)
     validator = validate_generic_evidence if generic else validate_evidence
     manifest, _ = validator(root, module, config, output_dir)
-    design, _ = artifact_paths(root, module, output_dir)
+    design, plan, _ = artifact_paths(root, module, output_dir)
     target = local_path(root, folder / "semantic_review.json")
     previous_bytes = target.read_bytes() if target.exists() else None
     design_text = design.read_bytes().decode("utf-8")
+    plan_text = plan.read_bytes().decode("utf-8")
     ids = behavior_ids(design_text)
     if not ids or len(ids) != len(set(ids)):
         raise ValueError("Define unique P-* behavior headings before preparing semantic_review.json")
-    fingerprints = behavior_fingerprints(design_text, ids)
+    fingerprints = behavior_fingerprints(design_text + "\n\n" + plan_text, ids)
     baseline = {
         "module": module, "config": config, "document_sha256": hashlib.sha256(design_text.encode()).hexdigest(),
+        "verification_plan_sha256": hashlib.sha256(plan_text.encode()).hexdigest(),
         "manifest_sha256": manifest_hash,
         "sources": review_sources(root, manifest, output_dir),
         "behavior_fingerprints": fingerprints,
@@ -335,7 +337,7 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
         "schema_version": REVIEW_SCHEMA_VERSION, "baseline": receipt(root, baseline, sign=True),
         "behaviors": behaviors,
     }
-    if (digest(design) != baseline["document_sha256"] or digest(manifest_path) != manifest_hash
+    if (digest(design) != baseline["document_sha256"] or digest(plan) != baseline["verification_plan_sha256"] or digest(manifest_path) != manifest_hash
             or review_sources(root, manifest, output_dir) != baseline["sources"]
             or (target.read_bytes() if target.exists() else None) != previous_bytes):
         raise ValueError("Design, manifest, source or review changed while preparing review; preserve edits and retry review")
@@ -351,8 +353,8 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str) ->
     folder = output_root(root, output_dir)
     target = local_path(root, folder / "semantic_review.json")
     value = read_json(target)
-    design, _ = artifact_paths(root, module, output_dir)
-    text = design.read_text(encoding="utf-8")
+    design, plan, _ = artifact_paths(root, module, output_dir)
+    text = design.read_text(encoding="utf-8") + "\n\n" + plan.read_text(encoding="utf-8")
     baseline = value.get("baseline")
     if value.get("schema_version") != REVIEW_SCHEMA_VERSION or not isinstance(baseline, dict):
         raise ValueError(f"{target}: expected schema_version={REVIEW_SCHEMA_VERSION} and a tool-created baseline; run review")
@@ -362,6 +364,7 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str) ->
         raise ValueError(f"{target}: define unique P-* behavior headings before review")
     fingerprints = behavior_fingerprints(text, ids)
     expected = {"module": module, "config": manifest["config"], "document_sha256": digest(design),
+                "verification_plan_sha256": digest(plan),
                 "manifest_sha256": digest(local_path(root, folder / "evidence/manifest.json")),
                 "sources": review_sources(root, manifest, output_dir),
                 "behavior_fingerprints": fingerprints}

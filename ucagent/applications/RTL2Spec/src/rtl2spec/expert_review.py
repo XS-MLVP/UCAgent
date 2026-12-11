@@ -44,7 +44,7 @@ def source_files(root: Path, module: str, output_dir: str, manifest: dict) -> di
         mapping = workspace_file(root, f'{output_dir}/evidence/source_map.json')
         names.update(row['path'] for row in json.loads(mapping.read_bytes()))
         baseline = {item['path']: item['sha256'] for item in manifest['source_state']['files']}
-    for suffix in ('design_document_zh', 'document_quality_review'):
+    for suffix in ('design_document_zh', 'verification_plan_zh', 'document_quality_review'):
         doc = workspace_file(root, f'{output_dir}/{module}_{suffix}.md')
         cells = {token.content for token in markdown_tokens(doc.read_text(encoding='utf-8'))
                  if token.type == 'inline' and any(ext in token.content.lower() for ext in extensions)}
@@ -87,8 +87,9 @@ def reading_guide(module: str, output_dir: str, record: dict, manifest: dict, re
 本次复核行为：{behaviors}。
 
 1. 先读[设计文档]({folder}/{module}_design_document_zh.md)的摘要、行为和开放项。请重点核对接受条件、优先级和逐拍时序。
-2. 再看[质量报告]({folder}/{module}_document_quality_review.md)和[逐项复核]({folder}/semantic_review.json)。反馈请给出行为编号、源码行和反例。
-3. 对照[模块 RTL]({folder}/evidence/{module}.sv)、[端口表]({folder}/evidence/ports.csv)及[证据清单]({folder}/evidence/manifest.json)。源码行号以解压目录为根。{interface_note}
+2. 在[验证计划]({folder}/{module}_verification_plan_zh.md)中按行为编号核对检查点、覆盖与场景。计划项不代表已执行。
+3. 再看[质量报告]({folder}/{module}_document_quality_review.md)和[逐项复核]({folder}/semantic_review.json)。反馈请给出行为编号、源码行和反例。
+4. 对照[模块 RTL]({folder}/evidence/{module}.sv)、[端口表]({folder}/evidence/ports.csv)及[证据清单]({folder}/evidence/manifest.json)。源码行号以解压目录为根。{interface_note}
 
 [文档验收记录]({folder}/validation.json)仅证明文档和证据通过本次检查，不代表硬件功能签核。仿真：{record['simulation']}；形式化：{record['formal']}；语义证明：{record['semantic_proof']}。
 
@@ -112,7 +113,7 @@ def publish_bundle(root: Path, module: str, output_dir: str, accepted: bytes, ch
         return json.loads(data)
 
     manifest = accepted_json('evidence/manifest.json')
-    allowed = {f'{module}_design_document_zh.md', f'{module}_document_quality_review.md',
+    allowed = {f'{module}_design_document_zh.md', f'{module}_verification_plan_zh.md', f'{module}_document_quality_review.md',
                'semantic_review.json', 'evidence/manifest.json', 'evidence/ports.csv',
                'evidence/ports.md', f'evidence/{module}.sv'}
     if 'source_baseline' in manifest:

@@ -37,6 +37,7 @@ class RTL2SpecCommandArgs(BaseModel):
         "validate",
         "lint",
         "ports",
+        "scaffold",
         "review",
         "finalize",
         "generic_preflight",
@@ -46,12 +47,13 @@ class RTL2SpecCommandArgs(BaseModel):
         "generic_validate",
         "generic_lint",
         "generic_ports",
+        "generic_scaffold",
         "generic_review",
         "generic_finalize",
     ] = Field(
         description="preflight/evidence operate on XiangShan; generic_preflight/generic_evidence "
         "capture Verilog/SystemVerilog under inputs/{module}; metadata, validate and lint "
-        "operate on the matching workflow. ports generates the exact I/O scaffold; review prepares source-review records; "
+        "operate on the matching workflow. ports generates the exact I/O scaffold; scaffold creates only missing draft documents after evidence capture; review prepares source-review records; "
         "finalize validates, signs validation.json and publishes the expert review ZIP. validate checks a draft; lint also checks review records. "
         "related_sources records XiangShan Scala evidence; "
         "generic_related_sources records input file evidence. Mermaid diagrams remain in Markdown."
@@ -221,7 +223,7 @@ class RTL2SpecCommand(UCTool):
             targets.append(evidence)
         elif action in {"generic_evidence", "generic_related_sources"}:
             targets.append(evidence)
-        elif action in {"metadata", "generic_metadata"}:
+        elif action in {"metadata", "generic_metadata", "scaffold", "generic_scaffold"}:
             targets += documents
         elif action in {"ports", "generic_ports"}:
             targets.append(evidence + "/ports.md")
@@ -412,7 +414,8 @@ class RTL2SpecCommand(UCTool):
                 next_action="Inspect stdout/stderr, repair the named environment or artifact problem, then rerun this action.",
             )
         # Persist only public operation facts; subprocess output can contain unrelated context.
-        if action not in {"preflight", "generic_preflight"} and folder.exists():
+        if (action not in {"preflight", "generic_preflight"} and folder.exists()
+                and (result["ok"] or action not in {"scaffold", "generic_scaffold"})):
             log = folder / "logs/actions.jsonl"
             log.parent.mkdir(parents=True, exist_ok=True)
             record = {"action": action, "module": module, "config": config, "started_at": started_at,

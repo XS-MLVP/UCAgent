@@ -69,6 +69,11 @@ def test_composed_workflow_preserves_original_definitions(tmp_path, kind, enable
         for stage in stages:
             stage["task"].pop(0)
     assert stages == baseline
+    assert {
+        "guide_doc/design_document_guide.md",
+        "guide_doc/verification_plan_guide.md",
+        "guide_doc/quality_review_guide.md",
+    } <= set(stages[1]["reference_files"])
     for key in ("mission", "write_dirs", "un_write_dirs", "guide_doc", "skill", "tools"):
         assert cfg.get_value(key).as_dict() == base.get_value(key).as_dict() if hasattr(cfg.get_value(key), "as_dict") else cfg.get_value(key) == base.get_value(key)
 
@@ -335,7 +340,7 @@ def test_saved_stage_bypass_rejected_before_writes(tmp_path, saved):
     agent = make_agent(root, "generic", enabled=False)
     plugin = get_plugin()
     selected = next(item for item in plugin.workflows if item.name == "generic-design-document-fmagent")
-    cfg = get_config(None, [{"fmagent": {"enabled": True, "mode": "reuse"}}], str(root),
+    cfg = get_config(None, [{"skill.use_skill": agent.cfg.skill.use_skill}, {"fmagent": {"enabled": True, "mode": "reuse"}}], str(root),
                      workflow_config_file=str(selected.config_file))
     cfg.un_freeze()
     cfg.set_value("_temp_cfg", {"DUT": "Top", "OUT": "outputs", "WORKSPACE": str(root)})

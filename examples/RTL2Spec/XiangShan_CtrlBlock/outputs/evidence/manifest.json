@@ -1,0 +1,118 @@
+{
+  "command": "xiangshan.runMain top.TopMain --config DefaultConfig",
+  "config": "DefaultConfig",
+  "generated_at": "2026-12-07T06:22:27.414993+00:00",
+  "generation_status": "success",
+  "generator_flags": "--issue E.b --num-cores 1 --target systemverilog --split-verilog --dump-fir --fpga-platform --reset-gen --ignore-read-enable-mem",
+  "module": "CtrlBlock",
+  "port_count": 2870,
+  "port_counts": {
+    "inout": 0,
+    "input": 824,
+    "output": 2046
+  },
+  "ports_file": "ports.csv",
+  "related_sources": [
+    {
+      "evidence_id": "E-REL-DEFAULTCONFIG",
+      "line": 581,
+      "module": "DefaultConfig",
+      "path": "third_party/XiangShan/src/main/scala/top/Configs.scala",
+      "sha256": "c147b7dc0069c205c9e91e1416cce6d1e70268cbcbc52ebc3c5a207e94819b9d"
+    },
+    {
+      "evidence_id": "E-REL-BACKENDINLINED",
+      "line": 69,
+      "module": "BackendInlined",
+      "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/Backend.scala",
+      "sha256": "88e153c26b3abf26ec5532fe4800df10737e29e76623d76e66876dae6208bdbc"
+    },
+    {
+      "evidence_id": "E-REL-REDIRECTGENERATOR",
+      "line": 10,
+      "module": "RedirectGenerator",
+      "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/ctrlblock/RedirectGenerator.scala",
+      "sha256": "fd28ed517fb69286ef442ff401eb1787b0babd605dd05eb57572ba7b3d1329ae"
+    },
+    {
+      "evidence_id": "E-REL-MEMCTRL",
+      "line": 12,
+      "module": "MemCtrl",
+      "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/ctrlblock/MemCtrl.scala",
+      "sha256": "7f4bb87b8d19b7eda3cb6cbfc285e3a7ea91b8b62902751e008763f2b6cab2bd"
+    },
+    {
+      "evidence_id": "E-REL-FUSIONDECODER",
+      "line": 511,
+      "module": "FusionDecoder",
+      "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/decode/FusionDecoder.scala",
+      "sha256": "2cb6af53d1453639ca9a9c4c71150a81c770e66dd7dc9852218bdca19c91e91d"
+    },
+    {
+      "evidence_id": "E-REL-SNAPSHOTPTR",
+      "line": 10,
+      "module": "SnapshotPtr",
+      "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/rename/Snapshot.scala",
+      "sha256": "464d3da8f0aa6f0f575fda839df2ad300b84922c595781372bc6fb1c96c942b3"
+    },
+    {
+      "evidence_id": "E-REL-DISPATCH",
+      "line": 53,
+      "module": "Dispatch",
+      "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/dispatch/Dispatch.scala",
+      "sha256": "6e43b69ee72477c0f721f59ae4094ba0a102c7cca3f43811c33d3e220bf3cd26"
+    },
+    {
+      "evidence_id": "E-REL-LSQENQCTRL",
+      "line": 351,
+      "module": "LsqEnqCtrl",
+      "path": "third_party/XiangShan/src/main/scala/xiangshan/mem/lsqueue/LSQWrapper.scala",
+      "sha256": "4e130692cccab39069751b8270c4d1a913a55d7789cf055648788436952af86d"
+    },
+    {
+      "evidence_id": "E-REL-ROB",
+      "line": 54,
+      "module": "Rob",
+      "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/rob/Rob.scala",
+      "sha256": "262b63bea7be13d5f76cb28f76fc36110b3f7f1408fe8870db19de762b4708b5"
+    },
+    {
+      "evidence_id": "E-REL-TRACE",
+      "line": 28,
+      "module": "Trace",
+      "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/trace/Trace.scala",
+      "sha256": "c5ead4190e3ef1d5c05dd31a12149ce3d732df31d41c02c1fe8bbc4ffb62dcc2"
+    },
+    {
+      "evidence_id": "E-REL-TRACEBUFFER",
+      "line": 9,
+      "module": "TraceBuffer",
+      "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/trace/TraceBuffer.scala",
+      "sha256": "6fdad3985ea8ed89815942f2019a7117d3da60b6d3e39d702b7c1c0d3e328ae0"
+    },
+    {
+      "evidence_id": "E-REL-GPAMEM",
+      "line": 13,
+      "module": "GPAMem",
+      "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/GPAMem.scala",
+      "sha256": "790d6d3c57f43f3db1037fdf9f57489c2da8dacb465381d1dc4f258e1ade280b"
+    }
+  ],
+  "rtl_sha256": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa",
+  "rtl_source": "CtrlBlock.sv",
+  "schema_version": 2,
+  "signature": "0ff7ee20ebbc10d132a097ec0cf823d8612d21adef6e542d15cf511bc3dedfd8",
+  "source_state": {
+    "commit": "aa6b52033add528a504bdb2c2b726100d89f070a",
+    "submodules": " c8be865e4fa60d40831ff29e0a30d4269f5ff5b9 ChiselAIA (native_axi-58-gc8be865)\n b943a200635b6e0b06e96517aa086f4bf754c10d ChiselAIA/Utility (b943a20)\n dc2d83f5511232a228e3cb90a3aeba474d8ee702 ChiselAIA/Utility/rocket-chip (dc2d83f)\n 52768c97a27b254c0cc0ac9401feb55b29e18c28 ChiselAIA/Utility/rocket-chip/cde (52768c9)\n d93aa570806013dea479a92ba9bb33d1f2d4f69f ChiselAIA/Utility/rocket-chip/hardfloat (d93aa57)\n 5c06db33fc1e2130f67c045327b0ec949032df1d ChiselAIA/Utility/rocket-chip/hardfloat/berkeley-softfloat-3 (5c06db3)\n 06b20075dd3c1a5d0dd007a93643282832221612 ChiselAIA/Utility/rocket-chip/hardfloat/berkeley-testfloat-3 (06b2007)\n 99d8b2b441ecaa18b852505bb7718ee04e2753f5 ChiselAIA/Utility/rocket-chip/torture (99d8b2b)\n ce70afbf50a203be04bc326326cfa75831fe7f5d ChiselAIA/Utility/rocket-chip/torture/env (ce70afb)\n dc2d83f5511232a228e3cb90a3aeba474d8ee702 ChiselAIA/rocket-chip (dc2d83f)\n 52768c97a27b254c0cc0ac9401feb55b29e18c28 ChiselAIA/rocket-chip/cde (52768c9)\n d93aa570806013dea479a92ba9bb33d1f2d4f69f ChiselAIA/rocket-chip/hardfloat (d93aa57)\n 5c06db33fc1e2130f67c045327b0ec949032df1d ChiselAIA/rocket-chip/hardfloat/berkeley-softfloat-3 (5c06db3)\n 06b20075dd3c1a5d0dd007a93643282832221612 ChiselAIA/rocket-chip/hardfloat/berkeley-testfloat-3 (06b2007)\n 99d8b2b441ecaa18b852505bb7718ee04e2753f5 ChiselAIA/rocket-chip/torture (99d8b2b)\n ce70afbf50a203be04bc326326cfa75831fe7f5d ChiselAIA/rocket-chip/torture/env (ce70afb)\n cc1113c30a2469e27a233795a4e5705c43c84726 ChiselIOPMP (heads/master)\n dc2d83f5511232a228e3cb90a3aeba474d8ee702 ChiselIOPMP/rocket-chip (dc2d83f)\n 52768c97a27b254c0cc0ac9401feb55b29e18c28 ChiselIOPMP/rocket-chip/cde (52768c9)\n d93aa570806013dea479a92ba9bb33d1f2d4f69f ChiselIOPMP/rocket-chip/hardfloat (d93aa57)\n 5c06db33fc1e2130f67c045327b0ec949032df1d ChiselIOPMP/rocket-chip/hardfloat/berkeley-softfloat-3 (5c06db3)\n 06b20075dd3c1a5d0dd007a93643282832221612 ChiselIOPMP/rocket-chip/hardfloat/berkeley-testfloat-3 (06b2007)\n 99d8b2b441ecaa18b852505bb7718ee04e2753f5 ChiselIOPMP/rocket-chip/torture (99d8b2b)\n ce70afbf50a203be04bc326326cfa75831fe7f5d ChiselIOPMP/rocket-chip/torture/env (ce70afb)\n b943a200635b6e0b06e96517aa086f4bf754c10d ChiselIOPMP/utility (b943a20)\n dc2d83f5511232a228e3cb90a3aeba474d8ee702 ChiselIOPMP/utility/rocket-chip (dc2d83f)\n 52768c97a27b254c0cc0ac9401feb55b29e18c28 ChiselIOPMP/utility/rocket-chip/cde (52768c9)\n d93aa570806013dea479a92ba9bb33d1f2d4f69f ChiselIOPMP/utility/rocket-chip/hardfloat (d93aa57)\n 5c06db33fc1e2130f67c045327b0ec949032df1d ChiselIOPMP/utility/rocket-chip/hardfloat/berkeley-softfloat-3 (5c06db3)\n 06b20075dd3c1a5d0dd007a93643282832221612 ChiselIOPMP/utility/rocket-chip/hardfloat/berkeley-testfloat-3 (06b2007)\n 99d8b2b441ecaa18b852505bb7718ee04e2753f5 ChiselIOPMP/utility/rocket-chip/torture (99d8b2b)\n ce70afbf50a203be04bc326326cfa75831fe7f5d ChiselIOPMP/utility/rocket-chip/torture/env (ce70afb)\n 300515bc7b2f65ca988041a984204489d80ec2fb XSCache (remotes/origin/addperfevent-120-g300515b)\n 9a83eb7e6c0e36e0d6b72642ff93641ec65819cf XSCache/OpenNCB (heads/master)\n 46f1efefa1ff431bffe3262e4830bc50316842f4 XSCache/OpenNCB/external/rocket-chip (46f1efe)\n 52768c97a27b254c0cc0ac9401feb55b29e18c28 XSCache/OpenNCB/external/rocket-chip/cde (52768c9)\n d93aa570806013dea479a92ba9bb33d1f2d4f69f XSCache/OpenNCB/external/rocket-chip/hardfloat (d93aa57)\n 5c06db33fc1e2130f67c045327b0ec949032df1d XSCache/OpenNCB/external/rocket-chip/hardfloat/berkeley-softfloat-3 (5c06db3)\n 06b20075dd3c1a5d0dd007a93643282832221612 XSCache/OpenNCB/external/rocket-chip/hardfloat/berkeley-testfloat-3 (06b2007)\n 99d8b2b441ecaa18b852505bb7718ee04e2753f5 XSCache/OpenNCB/external/rocket-chip/torture (99d8b2b)\n ce70afbf50a203be04bc326326cfa75831fe7f5d XSCache/OpenNCB/external/rocket-chip/torture/env (ce70afb)\n dfcf69662f7682bbc36410b5763cc285956534c8 XSCache/ZhuJiang (heads/master)\n dc2d83f5511232a228e3cb90a3aeba474d8ee702 XSCache/rocket-chip (dc2d83f)\n 52768c97a27b254c0cc0ac9401feb55b29e18c28 XSCache/rocket-chip/cde (52768c9)\n d93aa570806013dea479a92ba9bb33d1f2d4f69f XSCache/rocket-chip/hardfloat (d93aa57)\n 5c06db33fc1e2130f67c045327b0ec949032df1d XSCache/rocket-chip/hardfloat/berkeley-softfloat-3 (5c06db3)\n 06b20075dd3c1a5d0dd007a93643282832221612 XSCache/rocket-chip/hardfloat/berkeley-testfloat-3 (06b2007)\n 99d8b2b441ecaa18b852505bb7718ee04e2753f5 XSCache/rocket-chip/torture (99d8b2b)\n ce70afbf50a203be04bc326326cfa75831fe7f5d XSCache/rocket-chip/torture/env (ce70afb)\n eb8e12b00a33e4716e7778175f6dd45b7a3a9ede XSCache/utility (eb8e12b)\n dc2d83f5511232a228e3cb90a3aeba474d8ee702 XSCache/utility/rocket-chip (dc2d83f)\n 52768c97a27b254c0cc0ac9401feb55b29e18c28 XSCache/utility/rocket-chip/cde (52768c9)\n d93aa570806013dea479a92ba9bb33d1f2d4f69f XSCache/utility/rocket-chip/hardfloat (d93aa57)\n 5c06db33fc1e2130f67c045327b0ec949032df1d XSCache/utility/rocket-chip/hardfloat/berkeley-softfloat-3 (5c06db3)\n 06b20075dd3c1a5d0dd007a93643282832221612 XSCache/utility/rocket-chip/hardfloat/berkeley-testfloat-3 (06b2007)\n 99d8b2b441ecaa18b852505bb7718ee04e2753f5 XSCache/utility/rocket-chip/torture (99d8b2b)\n ce70afbf50a203be04bc326326cfa75831fe7f5d XSCache/utility/rocket-chip/torture/env (ce70afb)\n 45638f5145aa9c7eee85cd9b08eb8962ee46b586 difftest (remotes/origin/copilot/flash-45-g45638f514)\n 4cf9983569432035d41956c65e6a58724b5954be ready-to-run (nemu-ci-workloads-20250913-14-g4cf9983)\n a2df1a42399cfe2b343eeb5293796268dc2bc211 rocket-chip (remotes/origin/chisel-7-0-0-RC-3-8-ga2df1a423)\n 52768c97a27b254c0cc0ac9401feb55b29e18c28 rocket-chip/cde (0.1.2-8-g52768c9)\n d93aa570806013dea479a92ba9bb33d1f2d4f69f rocket-chip/hardfloat (remotes/origin/dev-16-gd93aa57)\n 5c06db33fc1e2130f67c045327b0ec949032df1d rocket-chip/hardfloat/berkeley-softfloat-3 (5c06db3)\n 06b20075dd3c1a5d0dd007a93643282832221612 rocket-chip/hardfloat/berkeley-testfloat-3 (06b2007)\n 99d8b2b441ecaa18b852505bb7718ee04e2753f5 rocket-chip/torture (99d8b2b)\n ce70afbf50a203be04bc326326cfa75831fe7f5d rocket-chip/torture/env (ce70afb)\n eb8e12b00a33e4716e7778175f6dd45b7a3a9ede utility (remotes/origin/perf-2603-pf-rebase-23-geb8e12b)\n dc2d83f5511232a228e3cb90a3aeba474d8ee702 utility/rocket-chip (dc2d83f)\n 52768c97a27b254c0cc0ac9401feb55b29e18c28 utility/rocket-chip/cde (52768c9)\n d93aa570806013dea479a92ba9bb33d1f2d4f69f utility/rocket-chip/hardfloat (d93aa57)\n 5c06db33fc1e2130f67c045327b0ec949032df1d utility/rocket-chip/hardfloat/berkeley-softfloat-3 (5c06db3)\n 06b20075dd3c1a5d0dd007a93643282832221612 utility/rocket-chip/hardfloat/berkeley-testfloat-3 (06b2007)\n 99d8b2b441ecaa18b852505bb7718ee04e2753f5 utility/rocket-chip/torture (99d8b2b)\n ce70afbf50a203be04bc326326cfa75831fe7f5d utility/rocket-chip/torture/env (ce70afb)\n 098c505af11b67f57cf2cd39433276f8c8610d8e yunsuan (remotes/origin/tmp-xfb-20250724-87-g098c505)"
+  },
+  "tool_versions": {
+    "espresso": "XiangShan bundled binary",
+    "firtool": "1.149.0",
+    "host_arch": "x86_64",
+    "host_os": "Linux",
+    "java": "openjdk version \"21.0.12.1\" 2026-08-18",
+    "mill": "0.12.17"
+  },
+  "xiangshan_commit": "aa6b52033add528a504bdb2c2b726100d89f070a"
+}

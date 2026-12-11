@@ -27,7 +27,10 @@ UCAgent/ucagent/applications/RTL2Spec/
 │   ├── scripts/                 # 环境准备与 RTL 编译脚本
 │   ├── workflows/               # 工作流 YAML
 │   ├── launch_configs/          # 用户启动配置模板
-│   └── guide_doc/               # 生成指南与唯一写作模板
+│   ├── guide_doc/               # 阶段指南、必需规则与完整成品示例
+│   ├── templates/               # 草稿阶段使用的三份文档骨架
+│   ├── assets/                  # 工具使用的字段与验收文本
+│   └── skills/                  # 供选定工作流使用的可选分析方法
 ├── examples/GenericBlock/       # 可直接捕获的参数化 RTL 示例
 └── tests/                       # 回归测试及 fixtures/
 ```
@@ -57,8 +60,8 @@ UCAgent/ucagent/applications/RTL2Spec/
 
 - UCAgent 兼容范围使用 `>=2.0.0,<3.0.0`，在发行包依赖与 `requires_ucagent` 中同步维护；升级上限前验证对应核心版本。
 - 格式或行为变化时，同步工作流、guide_doc、模板、Checker 和相关测试；阶段所需规范文件列入 `reference_files`。修改资源后用新工作区验证。
-- 写作规则统一维护在[生成指南](../src/rtl2spec/guide_doc/generation_guide.md)和[文档模板](../src/rtl2spec/guide_doc/chip_design_document_template_zh.md)。模板版本独立于插件版本，使用 SemVer。
-- `tests/fixtures/design_document.md` 是合成 RTL 的独立完整样例。模板结构变化时同步审阅样例；测试样例随 sdist 发布；运行指南中的完整教学例与其保持结构一致。
+- 写作规则维护在[设计写作指南](../src/rtl2spec/guide_doc/design_document_guide.md)、[验证计划写作指南](../src/rtl2spec/guide_doc/verification_plan_guide.md)、[设计模板](../src/rtl2spec/templates/design_document_zh.md)和[验证计划模板](../src/rtl2spec/templates/verification_plan_zh.md)。两份模板共享结构版本，独立于插件版本。
+- `tests/fixtures/Sbuffer_design_document_zh.md` 与 `tests/fixtures/Sbuffer_verification_plan_zh.md` 是同一合成 RTL 的配套样例。模板结构变化时同步审阅两份样例；测试样例随 sdist 发布；运行指南中的完整教学例与其保持结构一致。
 - 提交维护源码、文档和测试；输入、产物和工具缓存放在独立工作区，不修改 XiangShan 源码来迁就工具。
 
 ## 开发与验证
@@ -76,7 +79,7 @@ make template-check
 git diff --check
 ```
 
-`make` 显式从插件目录的 `src` 加载代码。测试使用临时源码夹具，无需下载 XiangShan；`template-check` 只解析模板的 Markdown 和 Mermaid 围栏，不需要 Node.js、浏览器或网络。影响生成行为时，还需选一个真实模块在干净工作区验证。端口展开与赋值事实测试调用真实 pyslang，不用正则或模拟解析器代替。
+`make` 显式从插件目录的 `src` 加载代码。测试使用临时源码夹具，无需下载 XiangShan；`template-check` 检查设计文档与验证计划的模板版本是否一致，并解析两份模板的 Markdown 和 Mermaid 围栏，不需要 Node.js、浏览器或网络。影响生成行为时，还需选一个真实模块在干净工作区验证。端口展开与赋值事实测试调用真实 pyslang，不用正则或模拟解析器代替。
 
 按改动风险选择测试，提交前运行完整插件测试：
 
@@ -111,7 +114,7 @@ python -I -m pytest -q --import-mode=append -o pythonpath=''
 
 默认构建先生成 sdist，再从 sdist 构建 wheel。wheel 包含代码、脚本、工作流、启动配置模板及 guide_doc，并注册 `rtl2spec` 命令；sdist 还包含清单、`docs/`、示例和测试。恢复源码开发时重新执行可编辑安装。
 
-检查 wheel 中的 `sv_frontend.py`、`guide_doc/artifact_templates.json`、全部运行指南和四份工作流均存在，安装后可以加载。通过 `python -I` 运行测试可避免源码目录和 `PYTHONPATH` 遮蔽已安装的包；测试仍须使用 sdist 携带的完整 fixtures。构建和安装测试应在临时环境执行，不覆盖正在使用的 UCAgent 环境。
+检查 wheel 中的 `sv_frontend.py`、`assets/artifact_templates.json`、三份文档模板、两份 SKILL.md、全部运行指南和四份工作流均存在，安装后可以加载。通过 `python -I` 运行测试可避免源码目录和 `PYTHONPATH` 遮蔽已安装的包；测试仍须使用 sdist 携带的完整 fixtures。构建和安装测试应在临时环境执行，不覆盖正在使用的 UCAgent 环境。
 
 插件的文档工作流资源支持 wheel；FM-Agent 管理与动态路径模板另要求保留本地源码，安装态通过 `direct_url.json` 定位该来源。独立 wheel 不支持这些源码管理功能，不从当前目录猜测来源。`tomlkit` 仅用于保留本地 TOML 注释和其他内容。
 
@@ -119,6 +122,6 @@ python -I -m pytest -q --import-mode=append -o pythonpath=''
 
 ## 方法来源
 
-Coverage 方法参考 Verification Academy《Coverage Cookbook》（2013-08-21 快照），适用原则见[生成指南](../src/rtl2spec/guide_doc/generation_guide.md#写作与验收约束)。引入外部材料时记录来源与用途，并确认许可和再分发条件。
+Coverage 方法参考 Verification Academy《Coverage Cookbook》（2013-08-21 快照），适用原则见[验证计划写作指南](../src/rtl2spec/guide_doc/verification_plan_guide.md#从行为写检查点)。引入外部材料时记录来源与用途，并确认许可和再分发条件。
 
 设计文档字段参考了 [XS-MLVP/spec_generator 的 chip-design-document 模板](https://github.com/XS-MLVP/spec_generator/blob/feat/chip-dv-spec-workflow/templates/chip-design-document/chip_design_document_template_zh.md)，仅吸收职责边界、事务模型、验证架构、形式化执行条件和场景字段；RTL2Spec 自有的 evidence、相关模块签名、Mermaid-only 输出和固定附录契约仍以本插件模板为准。

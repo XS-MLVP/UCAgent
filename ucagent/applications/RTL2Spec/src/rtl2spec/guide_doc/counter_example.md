@@ -2,7 +2,7 @@
 
 # 8 位总线访问 16 位倒计数器：完整示例
 
-低字节读锁存高字节，高字节写提交装载值。以下是教学 RTL 及同一配置的完整设计文档；不要把示例协议、字节顺序或公式套到其他 DUT。
+低字节读锁存高字节，高字节写提交装载值。以下依次给出教学 RTL、同一配置的完整设计文档和独立验证计划；不要把示例协议、字节顺序或公式套到其他 DUT。
 
 ```verilog
 module ByteCounter (
@@ -47,11 +47,15 @@ module ByteCounter (
 endmodule
 ```
 
+`ByteCounter_design_document_zh.md`：
+
 ````markdown
 
-# ByteCounter 设计与功能检测点文档
+# ByteCounter 设计文档
 
-> 模板结构版本：v8.0.0
+> 模板结构版本：v9.0.0
+
+配套文档：[验证计划](ByteCounter_verification_plan_zh.md)。
 
 ## 文档摘要
 
@@ -158,6 +162,111 @@ flowchart LR
 
 **证据**：E-LOAD、E-TICK。
 
+## 开放项
+
+| ID | 缺口或问题 | 影响 | 关闭动作与所需证据 | 状态 |
+| --- | --- | --- | --- | --- |
+| OPEN-RUN | 未执行硬件签核 | 属性与覆盖未关闭 | 取得回归、覆盖及证明工件 | Open |
+
+## 附录 A：I/O 定义与接口约束
+
+| IO-ID | 正文逻辑接口 | 源字段 / 端口分组 | 定义位置 | 方向 / 位宽 | 配置状态 | 精确 RTL I/O | 协议 / 对端 | 证据 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| IO-CLK | timing | 时钟 | `outputs/evidence/ByteCounter.sv:2` | I/1 | Generated | clk_i | 上升沿 | E-PORT |
+| IO-RST | timing | 复位 | `outputs/evidence/ByteCounter.sv:3` | I/1 | Generated | rst_i | 高有效 | E-PORT |
+| IO-VALID | request | 有效 | `outputs/evidence/ByteCounter.sv:4` | I/1 | Generated | valid_i | 主机 | E-PORT |
+| IO-WR | request | 方向 | `outputs/evidence/ByteCounter.sv:5` | I/1 | Generated | wr_i | 高为写 | E-PORT |
+| IO-ADDR | request | 字节地址 | `outputs/evidence/ByteCounter.sv:6` | I/2 | Generated | addr_i | 主机 | E-PORT |
+| IO-WDATA | request | 写数据 | `outputs/evidence/ByteCounter.sv:7` | I/8 | Generated | wdata_i | 主机 | E-PORT |
+| IO-RDATA | readback | 读数据 | `outputs/evidence/ByteCounter.sv:8` | O/8 | Generated | rdata_o | 主机沿前采样 | E-PORT |
+| IO-EXP | expiry | 到期 | `outputs/evidence/ByteCounter.sv:9` | O/1 | Generated | expired_o | 消费者观察 | E-PORT |
+
+request 在 timing 上升沿采样；复位高时读口立即返回零，复位沿清除计数、暂存、快照和输出。集成方确保复位覆盖采样沿，不需要凭空加入第二个时钟域。
+
+## 附录 B：参数、编码、状态与复位
+
+### 参数与配置
+
+| 参数 ID | 参数 / 派生常量 | 配置值 | 约束或裁剪 | 证据 |
+| --- | --- | --- | --- | --- |
+| PARAM-WIDTH | 总线 / 计数位宽 | 8 / 16 | 固定，整值跨两次访问 | E-PORT |
+
+| 字节偏移 | 寄存器 | 位宽 | 方向 | 地址端口 | 同址别名目标 | 存在条件 | 译码证据 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0x00 | COUNT_LO | 8 | R | addr_i | - | 固定 | E-RLO |
+| 0x00 | LOAD_LO | 8 | W | addr_i | - | 固定 | E-WLO |
+| 0x01 | COUNT_HI | 8 | R | addr_i | - | 固定 | E-RHI |
+| 0x01 | LOAD_HI | 8 | W | addr_i | - | 固定 | E-WHI |
+
+| 寄存器 | 位段 | 字段 | 访问 | 复位值 | 读返回 / 副作用 | 写生效条件 / 效果 | 行为及证据 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| COUNT_LO | 7:0 | low | RO | 0 | 读实时低字节，同时锁存高字节 | 同址写选择 LOAD_LO | P-BYTES；E-READ、E-LOAD |
+| COUNT_HI | 7:0 | high | RO | 0 | 返回快照，不消耗 | 同址写选择 LOAD_HI | P-BYTES；E-READ、E-LOAD |
+| LOAD_LO | 7:0 | low | WO | 0 | 同址读选择 COUNT_LO | 有效写只更新暂存 | P-BYTES；E-WLO、E-LOAD |
+| LOAD_HI | 7:0 | high | WO | 无存储 | 同址读选择 COUNT_HI | 有效写与暂存一起提交 | P-BYTES、P-EXPIRE；E-WHI、E-TICK |
+
+这里只给软件可寻址的字节视图，不给内部 16 位计数另造地址。
+
+### 编码、状态与复位
+
+| 状态/编码 ID | 名称或编码 | 进入条件 | 退出条件 | reset 值 / 复位行为 | 证据 |
+| --- | --- | --- | --- | --- | --- |
+
+无公开状态编码；到期是一个输出脉冲，不是供软件读取的状态寄存器。见 E-TICK。
+
+## 附录 C：范围、文档控制、证据与版本变更
+
+### 范围与文档控制
+
+| 项目 | 内容 |
+| --- | --- |
+| 使用模板版本 | v9.0.0 |
+| DUT / 顶层模块 | ByteCounter |
+| Elaborated RTL 顶层 | ByteCounter |
+| 文档状态 | Draft |
+| RTL/source 基线 | 教学输入 ByteCounter.sv |
+| 适用配置 | DefaultConfig |
+| RTL 生成状态 | provided |
+| RTL 证据 | `outputs/evidence/manifest.json`；8 个端口 |
+| Mermaid 图形源码 | 1 |
+| 生成日期 | 2026-12-01 |
+
+| 范围或条件 | 裁定 | 理由 / 证据 |
+| --- | --- | --- |
+| DUT 边界 | 单时钟字节接口 | E-PORT |
+| 相关模块源码 | 无 | 无子模块 |
+| 未覆盖验证 | 动态和形式化 | OPEN-RUN |
+| 特性门控 | 无可覆盖参数 | E-PORT |
+| 软件寄存器映射 | Present | 两个字节地址均按方向选择用途，E-READ、E-LOAD |
+
+### 证据与版本变更
+
+| Evidence ID | 类型 | 来源位置 | Commit / 配置 | 支持内容 |
+| --- | --- | --- | --- | --- |
+| E-PORT | RTL | `outputs/evidence/ByteCounter.sv:1-13` | DefaultConfig | 接口与资源宽度 |
+| E-READ | RTL | `outputs/evidence/ByteCounter.preprocessed.sv:14-23` | DefaultConfig | 组合读 |
+| E-RLO | RTL | `outputs/evidence/ByteCounter.preprocessed.sv:18` | DefaultConfig | 低读译码 |
+| E-RHI | RTL | `outputs/evidence/ByteCounter.preprocessed.sv:19` | DefaultConfig | 高读译码 |
+| E-LOAD | RTL | `outputs/evidence/ByteCounter.preprocessed.sv:24-32` | DefaultConfig | 复位、快照、暂存与提交 |
+| E-WLO | RTL | `outputs/evidence/ByteCounter.preprocessed.sv:30` | DefaultConfig | 低写译码 |
+| E-WHI | RTL | `outputs/evidence/ByteCounter.preprocessed.sv:31` | DefaultConfig | 高写译码 |
+| E-TICK | RTL | `outputs/evidence/ByteCounter.preprocessed.sv:28-37` | DefaultConfig | 重载、递减与到期 |
+
+| 版本变更 ID | 变更类型 | 本次变更 | 影响范围 | 依据 |
+| --- | --- | --- | --- | --- |
+| CHANGE-INIT | Initial | 字节访问与计数说明 | 全文 | E-READ、E-TICK |
+````
+
+`ByteCounter_verification_plan_zh.md`：
+
+````markdown
+
+# ByteCounter 验证计划
+
+> 模板结构版本：v9.0.0
+
+适用范围、接口、行为、开放项和证据索引见同一基线的[设计文档](ByteCounter_design_document_zh.md)。
+
 ## 验证策略与 Testplan
 
 ### 验证策略
@@ -220,15 +329,7 @@ CK-SNAPSHOT 以低读沿的整值为基准；CK-TICK 从高写沿而非低写沿
 
 覆盖低读后发生借位、最小装载值、到期沿重新提交；尚无执行工件。
 
-## Sign-off 与开放项
-
-### 开放项
-
-| ID | 缺口或问题 | 影响 | 关闭动作与所需证据 | 状态 |
-| --- | --- | --- | --- | --- |
-| OPEN-RUN | 未执行硬件签核 | 属性与覆盖未关闭 | 取得回归、覆盖及证明工件 | Open |
-
-### 签核状态
+## 签核状态
 
 | 项目 | 状态 | 依据 |
 | --- | --- | --- |
@@ -237,94 +338,6 @@ CK-SNAPSHOT 以低读沿的整值为基准；CK-TICK 从高写沿而非低写沿
 | Formal / assertion | Unrun | OPEN-RUN |
 | Regression / coverage | Unrun | OPEN-RUN |
 | 当前文档状态 | Draft | 教学输入 |
-
-## 附录 A：I/O 定义与接口约束
-
-| IO-ID | 正文逻辑接口 | 源字段 / 端口分组 | 定义位置 | 方向 / 位宽 | 配置状态 | 精确 RTL I/O | 协议 / 对端 | 证据 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| IO-CLK | timing | 时钟 | `outputs/evidence/ByteCounter.sv:2` | I/1 | Generated | clk_i | 上升沿 | E-PORT |
-| IO-RST | timing | 复位 | `outputs/evidence/ByteCounter.sv:3` | I/1 | Generated | rst_i | 高有效 | E-PORT |
-| IO-VALID | request | 有效 | `outputs/evidence/ByteCounter.sv:4` | I/1 | Generated | valid_i | 主机 | E-PORT |
-| IO-WR | request | 方向 | `outputs/evidence/ByteCounter.sv:5` | I/1 | Generated | wr_i | 高为写 | E-PORT |
-| IO-ADDR | request | 字节地址 | `outputs/evidence/ByteCounter.sv:6` | I/2 | Generated | addr_i | 主机 | E-PORT |
-| IO-WDATA | request | 写数据 | `outputs/evidence/ByteCounter.sv:7` | I/8 | Generated | wdata_i | 主机 | E-PORT |
-| IO-RDATA | readback | 读数据 | `outputs/evidence/ByteCounter.sv:8` | O/8 | Generated | rdata_o | 主机沿前采样 | E-PORT |
-| IO-EXP | expiry | 到期 | `outputs/evidence/ByteCounter.sv:9` | O/1 | Generated | expired_o | 消费者观察 | E-PORT |
-
-request 在 timing 上升沿采样；复位高时读口立即返回零，复位沿清除计数、暂存、快照和输出。集成方确保复位覆盖采样沿，不需要凭空加入第二个时钟域。
-
-## 附录 B：参数、编码、状态与复位
-
-### 参数与配置
-
-| 参数 ID | 参数 / 派生常量 | 配置值 | 约束或裁剪 | 证据 |
-| --- | --- | --- | --- | --- |
-| PARAM-WIDTH | 总线 / 计数位宽 | 8 / 16 | 固定，整值跨两次访问 | E-PORT |
-
-| 字节偏移 | 寄存器 | 位宽 | 方向 | 地址端口 | 同址别名目标 | 存在条件 | 译码证据 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 0x00 | COUNT_LO | 8 | R | addr_i | - | 固定 | E-RLO |
-| 0x00 | LOAD_LO | 8 | W | addr_i | - | 固定 | E-WLO |
-| 0x01 | COUNT_HI | 8 | R | addr_i | - | 固定 | E-RHI |
-| 0x01 | LOAD_HI | 8 | W | addr_i | - | 固定 | E-WHI |
-
-| 寄存器 | 位段 | 字段 | 访问 | 复位值 | 读返回 / 副作用 | 写生效条件 / 效果 | 行为及证据 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| COUNT_LO | 7:0 | low | RO | 0 | 读实时低字节，同时锁存高字节 | 同址写选择 LOAD_LO | P-BYTES；E-READ、E-LOAD |
-| COUNT_HI | 7:0 | high | RO | 0 | 返回快照，不消耗 | 同址写选择 LOAD_HI | P-BYTES；E-READ、E-LOAD |
-| LOAD_LO | 7:0 | low | WO | 0 | 同址读选择 COUNT_LO | 有效写只更新暂存 | P-BYTES；E-WLO、E-LOAD |
-| LOAD_HI | 7:0 | high | WO | 无存储 | 同址读选择 COUNT_HI | 有效写与暂存一起提交 | P-BYTES、P-EXPIRE；E-WHI、E-TICK |
-
-这里只给软件可寻址的字节视图，不给内部 16 位计数另造地址。
-
-### 编码、状态与复位
-
-| 状态/编码 ID | 名称或编码 | 进入条件 | 退出条件 | reset 值 / 复位行为 | 证据 |
-| --- | --- | --- | --- | --- | --- |
-
-无公开状态编码；到期是一个输出脉冲，不是供软件读取的状态寄存器。见 E-TICK。
-
-## 附录 C：范围、文档控制、证据与版本变更
-
-### 范围与文档控制
-
-| 项目 | 内容 |
-| --- | --- |
-| 使用模板版本 | v8.0.0 |
-| DUT / 顶层模块 | ByteCounter |
-| Elaborated RTL 顶层 | ByteCounter |
-| 文档状态 | Draft |
-| RTL/source 基线 | 教学输入 ByteCounter.sv |
-| 适用配置 | DefaultConfig |
-| RTL 生成状态 | provided |
-| RTL 证据 | `outputs/evidence/manifest.json`；8 个端口 |
-| Mermaid 图形源码 | 1 |
-| 生成日期 | 2026-12-01 |
-
-| 范围或条件 | 裁定 | 理由 / 证据 |
-| --- | --- | --- |
-| DUT 边界 | 单时钟字节接口 | E-PORT |
-| 相关模块源码 | 无 | 无子模块 |
-| 未覆盖验证 | 动态和形式化 | OPEN-RUN |
-| 特性门控 | 无可覆盖参数 | E-PORT |
-| 软件寄存器映射 | Present | 两个字节地址均按方向选择用途，E-READ、E-LOAD |
-
-### 证据与版本变更
-
-| Evidence ID | 类型 | 来源位置 | Commit / 配置 | 支持内容 |
-| --- | --- | --- | --- | --- |
-| E-PORT | RTL | `outputs/evidence/ByteCounter.sv:1-13` | DefaultConfig | 接口与资源宽度 |
-| E-READ | RTL | `outputs/evidence/ByteCounter.preprocessed.sv:14-23` | DefaultConfig | 组合读 |
-| E-RLO | RTL | `outputs/evidence/ByteCounter.preprocessed.sv:18` | DefaultConfig | 低读译码 |
-| E-RHI | RTL | `outputs/evidence/ByteCounter.preprocessed.sv:19` | DefaultConfig | 高读译码 |
-| E-LOAD | RTL | `outputs/evidence/ByteCounter.preprocessed.sv:24-32` | DefaultConfig | 复位、快照、暂存与提交 |
-| E-WLO | RTL | `outputs/evidence/ByteCounter.preprocessed.sv:30` | DefaultConfig | 低写译码 |
-| E-WHI | RTL | `outputs/evidence/ByteCounter.preprocessed.sv:31` | DefaultConfig | 高写译码 |
-| E-TICK | RTL | `outputs/evidence/ByteCounter.preprocessed.sv:28-37` | DefaultConfig | 重载、递减与到期 |
-
-| 版本变更 ID | 变更类型 | 本次变更 | 影响范围 | 依据 |
-| --- | --- | --- | --- | --- |
-| CHANGE-INIT | Initial | 字节访问与计数说明 | 全文 | E-READ、E-TICK |
 
 ## 附录 D：CK 追溯矩阵
 
@@ -359,5 +372,4 @@ request 在 timing 上升沿采样；复位高时读口立即返回零，复位�
 | 主机、事件消费者 | 已复位 | 分别装入 0、1；再次装入 0 后在下一沿高写 | 首两次在第 1、2 后续沿产生脉冲；第三次旧脉冲被重载抑制 | FC-TIME / CK-TICK |
 
 每次以上一次高写为起点，比较沿后 expiry；脉冲不能延长到下一沿。按 P-EXPIRE 验收 COV-TICK。
-
 ````

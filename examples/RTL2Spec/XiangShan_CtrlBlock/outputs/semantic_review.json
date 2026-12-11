@@ -1,0 +1,708 @@
+{
+  "schema_version": 3,
+  "baseline": {
+    "module": "CtrlBlock",
+    "config": "DefaultConfig",
+    "document_sha256": "27ae490c996b94435ae2030b52629a3b46193e33d0a1abeb53489f2875359a75",
+    "verification_plan_sha256": "f7857620d5c43238d4505bc41bb73e47f3955e5ca54ef98423f07a2ab4520fe9",
+    "manifest_sha256": "eb8670110feb8f80b1685d5c3b1f3774768752c2b3f5d5518c3538a9cf2c244f",
+    "sources": {
+      "outputs/evidence/CtrlBlock.sv": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa",
+      "third_party/XiangShan/src/main/scala/top/Configs.scala": "c147b7dc0069c205c9e91e1416cce6d1e70268cbcbc52ebc3c5a207e94819b9d",
+      "third_party/XiangShan/src/main/scala/xiangshan/backend/Backend.scala": "88e153c26b3abf26ec5532fe4800df10737e29e76623d76e66876dae6208bdbc",
+      "third_party/XiangShan/src/main/scala/xiangshan/backend/ctrlblock/RedirectGenerator.scala": "fd28ed517fb69286ef442ff401eb1787b0babd605dd05eb57572ba7b3d1329ae",
+      "third_party/XiangShan/src/main/scala/xiangshan/backend/ctrlblock/MemCtrl.scala": "7f4bb87b8d19b7eda3cb6cbfc285e3a7ea91b8b62902751e008763f2b6cab2bd",
+      "third_party/XiangShan/src/main/scala/xiangshan/backend/decode/FusionDecoder.scala": "2cb6af53d1453639ca9a9c4c71150a81c770e66dd7dc9852218bdca19c91e91d",
+      "third_party/XiangShan/src/main/scala/xiangshan/backend/rename/Snapshot.scala": "464d3da8f0aa6f0f575fda839df2ad300b84922c595781372bc6fb1c96c942b3",
+      "third_party/XiangShan/src/main/scala/xiangshan/backend/dispatch/Dispatch.scala": "6e43b69ee72477c0f721f59ae4094ba0a102c7cca3f43811c33d3e220bf3cd26",
+      "third_party/XiangShan/src/main/scala/xiangshan/mem/lsqueue/LSQWrapper.scala": "4e130692cccab39069751b8270c4d1a913a55d7789cf055648788436952af86d",
+      "third_party/XiangShan/src/main/scala/xiangshan/backend/rob/Rob.scala": "262b63bea7be13d5f76cb28f76fc36110b3f7f1408fe8870db19de762b4708b5",
+      "third_party/XiangShan/src/main/scala/xiangshan/backend/trace/Trace.scala": "c5ead4190e3ef1d5c05dd31a12149ce3d732df31d41c02c1fe8bbc4ffb62dcc2",
+      "third_party/XiangShan/src/main/scala/xiangshan/backend/trace/TraceBuffer.scala": "6fdad3985ea8ed89815942f2019a7117d3da60b6d3e39d702b7c1c0d3e328ae0",
+      "third_party/XiangShan/src/main/scala/xiangshan/backend/GPAMem.scala": "790d6d3c57f43f3db1037fdf9f57489c2da8dacb465381d1dc4f258e1ade280b"
+    },
+    "behavior_fingerprints": {
+      "P-INPUT": "96225b7e89e636bc910699a949a417004a7405bb13d443aa9ec9cba480e059b6",
+      "P-DISPATCH": "a712ecdec473260e3af359393e298e69b2071f80b761061caba1a4d18fc28abe",
+      "P-REDIRECT": "71d5ad32547df4e15c741ce88f5782a7caca6c28842da0ce5f0e3e4f7d114915",
+      "P-COMMIT": "3c70e7d47881db9c3f4c6fb60b342e444466e9ca011a2d71370f02a2fb8f6a22",
+      "P-RESOLVE": "90ec0c946add31dffbf25e915e7de86bea9ad407690ea73b7b395cdd391cd049",
+      "P-LSQ": "964d626010d3e08e09e5cf4a6f87d96d749c0beeb4d0df776ddf4ff6713df09a"
+    },
+    "signature": "d30fc04ac55db7be9dd601ab42fcec62da6b1de301f3e557eb73b6f0122997ec"
+  },
+  "behaviors": [
+    {
+      "id": "P-INPUT",
+      "fingerprint": "96225b7e89e636bc910699a949a417004a7405bb13d443aa9ec9cba480e059b6",
+      "fact_status": "no_deterministic_fact",
+      "facts": [],
+      "checks": {
+        "acceptance": {
+          "status": "reviewed",
+          "conclusion": "ready 提示是缓冲首槽为空或前端首槽无效，不等价于译码消费整组。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37457,
+              "end_line": 37458
+            }
+          ]
+        },
+        "storage_backpressure": {
+          "status": "reviewed",
+          "conclusion": "缓冲有效而译码未就绪时形成未接受前缀边界；新数据不能覆盖未消费的有效指令。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37457,
+              "end_line": 37458
+            },
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 7534,
+              "end_line": 7569
+            }
+          ]
+        },
+        "bypass": {
+          "status": "reviewed",
+          "conclusion": "空缓冲直接选前端有效位，非空缓冲选择暂存有效；这是有条件的数据来源选择。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37457,
+              "end_line": 37458
+            },
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 7688,
+              "end_line": 7707
+            }
+          ]
+        },
+        "configuration": {
+          "status": "reviewed",
+          "conclusion": "捕获实例的槽 0 至 7 有独立有效位；不推出其他译码宽度。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37457,
+              "end_line": 37458
+            },
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 7566,
+              "end_line": 7582
+            }
+          ]
+        },
+        "reset_recovery": {
+          "status": "reviewed",
+          "conclusion": "复位分支清除各缓冲有效位；观察时不要要求无效载荷归零。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37457,
+              "end_line": 37458
+            },
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 8734,
+              "end_line": 8746
+            }
+          ]
+        },
+        "assumptions": {
+          "status": "reviewed",
+          "conclusion": "测试应分别提供前端有效、译码 ready 的合法组合，不把容量提示当作握手计数。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37457,
+              "end_line": 37458
+            },
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 7534,
+              "end_line": 7569
+            }
+          ]
+        },
+        "verification_plan": {
+          "status": "reviewed",
+          "conclusion": "覆盖首槽有效/无效与缓冲空/非空，配合逐指令序号检查重发或遗漏。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37457,
+              "end_line": 37458
+            }
+          ],
+          "ck_ids": [
+            "CK-INPUT"
+          ],
+          "coverage_ids": [
+            "COV-INPUT"
+          ]
+        }
+      },
+      "fact_reason": "捕获 RTL 带条件编译，香山本次证据没有匹配的预处理视图，应用拒绝建立赋值事实；本行为的文本比较不是机器证明。OPEN-HIER"
+    },
+    {
+      "id": "P-DISPATCH",
+      "fingerprint": "a712ecdec473260e3af359393e298e69b2071f80b761061caba1a4d18fc28abe",
+      "fact_status": "no_deterministic_fact",
+      "facts": [],
+      "checks": {
+        "acceptance": {
+          "status": "reviewed",
+          "conclusion": "就绪由接收队列返回，派发 valid 和该 ready 同沿为真才记传输。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 25334,
+              "end_line": 25348
+            }
+          ]
+        },
+        "storage_backpressure": {
+          "status": "reviewed",
+          "conclusion": "各发射队列通过反向 ready 参与选择；不能以全体队列均就绪作为任一条出队的条件。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 25334,
+              "end_line": 25348
+            },
+            {
+              "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/dispatch/Dispatch.scala",
+              "start_line": 637,
+              "end_line": 659
+            }
+          ]
+        },
+        "bypass": {
+          "status": "reviewed",
+          "conclusion": "融合会清除相邻槽位；被清除的槽不是另一次独立发射。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 25334,
+              "end_line": 25348
+            },
+            {
+              "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/decode/FusionDecoder.scala",
+              "start_line": 625,
+              "end_line": 639
+            }
+          ]
+        },
+        "configuration": {
+          "status": "reviewed",
+          "conclusion": "融合使能在有效接受条件下进入判定；不能把运行时禁止融合解释为接口被裁掉。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 25334,
+              "end_line": 25348
+            },
+            {
+              "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/decode/FusionDecoder.scala",
+              "start_line": 552,
+              "end_line": 572
+            }
+          ]
+        },
+        "reset_recovery": {
+          "status": "reviewed",
+          "conclusion": "所选重定向广播给发射侧；本模块的通知不证明每个队列已经清空。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 25334,
+              "end_line": 25348
+            },
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37480,
+              "end_line": 37490
+            }
+          ]
+        },
+        "assumptions": {
+          "status": "reviewed",
+          "conclusion": "以下游自行产生的 ready 驱动背压，计分板只在握手时采样。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 25334,
+              "end_line": 25348
+            }
+          ]
+        },
+        "verification_plan": {
+          "status": "reviewed",
+          "conclusion": "用同一 ROB 标识分别跟踪各类型发射队列的有效接受；覆盖停顿后恢复。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 25334,
+              "end_line": 25348
+            }
+          ],
+          "ck_ids": [
+            "CK-DISPATCH"
+          ],
+          "coverage_ids": [
+            "COV-DISPATCH"
+          ]
+        }
+      },
+      "fact_reason": "捕获 RTL 带条件编译，香山本次证据没有匹配的预处理视图，应用拒绝建立赋值事实；本行为的文本比较不是机器证明。OPEN-HIER"
+    },
+    {
+      "id": "P-REDIRECT",
+      "fingerprint": "71d5ad32547df4e15c741ce88f5782a7caca6c28842da0ce5f0e3e4f7d114915",
+      "fact_status": "no_deterministic_fact",
+      "facts": [],
+      "checks": {
+        "acceptance": {
+          "status": "reviewed",
+          "conclusion": "执行和重放候选按年龄选择；已有冲刷和 ROB 冲刷可抑制候选有效。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37294,
+              "end_line": 37328
+            },
+            {
+              "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/ctrlblock/RedirectGenerator.scala",
+              "start_line": 27,
+              "end_line": 39
+            }
+          ]
+        },
+        "storage_backpressure": {
+          "status": "reviewed",
+          "conclusion": "候选结果寄存并按有效限定；不能把载荷仍存在解释成第二个有效事件。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37294,
+              "end_line": 37328
+            },
+            {
+              "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/ctrlblock/RedirectGenerator.scala",
+              "start_line": 33,
+              "end_line": 39
+            }
+          ]
+        },
+        "bypass": {
+          "status": "reviewed",
+          "conclusion": "FTQ 目标由 ROB 延迟冲刷与另一来源选择；二者不是无条件线与或共用载荷。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37294,
+              "end_line": 37328
+            },
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37319,
+              "end_line": 37341
+            }
+          ]
+        },
+        "configuration": {
+          "status": "reviewed",
+          "conclusion": "本说明针对该次展开所得的 FTQ 目标及指针宽度，未比较其他构建。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37294,
+              "end_line": 37328
+            }
+          ]
+        },
+        "reset_recovery": {
+          "status": "reviewed",
+          "conclusion": "新的后端冲刷在发射与下一拍的数据通路上分开观察；FTQ 的通知采用独立的有效组合。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37294,
+              "end_line": 37328
+            },
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 8749,
+              "end_line": 8763
+            }
+          ]
+        },
+        "assumptions": {
+          "status": "reviewed",
+          "conclusion": "用带环绕的 ROB 位置关联候选，不假设有效来源永远互斥。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37294,
+              "end_line": 37328
+            },
+            {
+              "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/ctrlblock/RedirectGenerator.scala",
+              "start_line": 27,
+              "end_line": 39
+            }
+          ]
+        },
+        "verification_plan": {
+          "status": "reviewed",
+          "conclusion": "比较同拍竞争时目标与 valid，并为 ROB 到 FTQ 和执行来源分开计时。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37294,
+              "end_line": 37328
+            }
+          ],
+          "ck_ids": [
+            "CK-REDIRECT"
+          ],
+          "coverage_ids": [
+            "COV-REDIRECT"
+          ]
+        }
+      },
+      "fact_reason": "捕获 RTL 带条件编译，香山本次证据没有匹配的预处理视图，应用拒绝建立赋值事实；本行为的文本比较不是机器证明。OPEN-HIER"
+    },
+    {
+      "id": "P-COMMIT",
+      "fingerprint": "3c70e7d47881db9c3f4c6fb60b342e444466e9ca011a2d71370f02a2fb8f6a22",
+      "fact_status": "no_deterministic_fact",
+      "facts": [],
+      "checks": {
+        "acceptance": {
+          "status": "reviewed",
+          "conclusion": "至少一个槽提交有效、正在提交且无同拍 ROB 冲刷，三者共同限定新通知。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 10664,
+              "end_line": 10670
+            }
+          ]
+        },
+        "storage_backpressure": {
+          "status": "reviewed",
+          "conclusion": "普通 FTQ commit valid 在时钟沿寄存；没有独立 ready 将其保留至接收。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 10664,
+              "end_line": 10670
+            },
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 16619,
+              "end_line": 16625
+            }
+          ]
+        },
+        "bypass": {
+          "status": "reviewed",
+          "conclusion": "FTQ 看到寄存的 valid 而非当前 ROB 条件的组合旁路。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 10664,
+              "end_line": 10670
+            },
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37405,
+              "end_line": 37412
+            }
+          ]
+        },
+        "configuration": {
+          "status": "reviewed",
+          "conclusion": "本配置的归约显式包含 8 个槽；单周期最多通知的接口形式不可外推其他构建。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 10664,
+              "end_line": 10670
+            }
+          ]
+        },
+        "reset_recovery": {
+          "status": "reviewed",
+          "conclusion": "冲刷屏蔽本拍新提交条件，不 反向取消上一拍已经产生的通知。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 10664,
+              "end_line": 10670
+            }
+          ]
+        },
+        "assumptions": {
+          "status": "reviewed",
+          "conclusion": "只在普通提交有效时比较其指针；调用/返回另有逐槽有效，不能混计。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 10664,
+              "end_line": 10670
+            },
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37405,
+              "end_line": 37422
+            }
+          ]
+        },
+        "verification_plan": {
+          "status": "reviewed",
+          "conclusion": "固定有效槽和标识，只改变当拍冲刷，在下一拍比较普通 FTQ 通知。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 10664,
+              "end_line": 10670
+            },
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 16619,
+              "end_line": 16625
+            }
+          ],
+          "ck_ids": [
+            "CK-COMMIT"
+          ],
+          "coverage_ids": [
+            "COV-COMMIT"
+          ]
+        }
+      },
+      "fact_reason": "捕获 RTL 带条件编译，香山本次证据没有匹配的预处理视图，应用拒绝建立赋值事实；本行为的文本比较不是机器证明。OPEN-HIER"
+    },
+    {
+      "id": "P-RESOLVE",
+      "fingerprint": "90ec0c946add31dffbf25e915e7de86bea9ad407690ea73b7b395cdd391cd049",
+      "fact_status": "no_deterministic_fact",
+      "facts": [],
+      "checks": {
+        "acceptance": {
+          "status": "reviewed",
+          "conclusion": "分支解析按 lane 的 valid 计事件，无 ready 返回条件。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37358,
+              "end_line": 37373
+            }
+          ]
+        },
+        "storage_backpressure": {
+          "status": "reviewed",
+          "conclusion": "所查 lane 的 valid 与载荷以连续赋值连接，没有独立缓存或背压。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37358,
+              "end_line": 37373
+            }
+          ]
+        },
+        "bypass": {
+          "status": "reviewed",
+          "conclusion": "FTQ 解析直接选取同号 BJU 输入；不要通过误预测重定向的输出间接推断。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37358,
+              "end_line": 37373
+            }
+          ]
+        },
+        "configuration": {
+          "status": "reviewed",
+          "conclusion": "lane 0 和 lane 1 分别映射，当前实例的有效端口以附录 A 为准。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37358,
+              "end_line": 37373
+            },
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37374,
+              "end_line": 37389
+            }
+          ]
+        },
+        "reset_recovery": {
+          "status": "reviewed",
+          "conclusion": "这些连续赋值未用复位门控；在复位或恢复期只按上游声明的有效周期解释载荷。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37358,
+              "end_line": 37373
+            }
+          ]
+        },
+        "assumptions": {
+          "status": "reviewed",
+          "conclusion": "在组合稳定后对比同号 lane 的完整有效载荷；不假设预测总错或总对。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37358,
+              "end_line": 37373
+            }
+          ]
+        },
+        "verification_plan": {
+          "status": "reviewed",
+          "conclusion": "针对预测正确和错误各激励一次；分别检查 FTQ 解析与重定向，不能用一个代替另一个。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 37358,
+              "end_line": 37373
+            }
+          ],
+          "ck_ids": [
+            "CK-RESOLVE"
+          ],
+          "coverage_ids": [
+            "COV-RESOLVE"
+          ]
+        }
+      },
+      "fact_reason": "捕获 RTL 带条件编译，香山本次证据没有匹配的预处理视图，应用拒绝建立赋值事实；本行为的文本比较不是机器证明。OPEN-HIER"
+    },
+    {
+      "id": "P-LSQ",
+      "fingerprint": "964d626010d3e08e09e5cf4a6f87d96d749c0beeb4d0df776ddf4ff6713df09a",
+      "fact_status": "no_deterministic_fact",
+      "facts": [],
+      "checks": {
+        "acceptance": {
+          "status": "reviewed",
+          "conclusion": "访存侧分配请求和有效位通过 LSQ 入队控制，与访存实际完成不同。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 33032,
+              "end_line": 33039
+            },
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 32903,
+              "end_line": 32918
+            }
+          ]
+        },
+        "storage_backpressure": {
+          "status": "reviewed",
+          "conclusion": "控制器分别保留加载和存储头尾指针；派发可接受还依赖容量和是否更新恢复指针。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 33032,
+              "end_line": 33039
+            },
+            {
+              "path": "third_party/XiangShan/src/main/scala/xiangshan/mem/lsqueue/LSQWrapper.scala",
+              "start_line": 451,
+              "end_line": 488
+            }
+          ]
+        },
+        "bypass": {
+          "status": "reviewed",
+          "conclusion": "观察点是队列分配与恢复，不含加载数据的组合转发或存储退休旁路。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 33032,
+              "end_line": 33039
+            },
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 32903,
+              "end_line": 32918
+            }
+          ]
+        },
+        "configuration": {
+          "status": "reviewed",
+          "conclusion": "LQ/SQ 不是同一套字段：各有恢复停顿输入，取本实例的通道宽度。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 33032,
+              "end_line": 33039
+            }
+          ]
+        },
+        "reset_recovery": {
+          "status": "reviewed",
+          "conclusion": "遇重定向时看两类反馈和恢复停顿，不能只凭一个指针有效断言另一个队列已恢复。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 33032,
+              "end_line": 33039
+            },
+            {
+              "path": "third_party/XiangShan/src/main/scala/xiangshan/mem/lsqueue/LSQWrapper.scala",
+              "start_line": 391,
+              "end_line": 410
+            }
+          ]
+        },
+        "assumptions": {
+          "status": "reviewed",
+          "conclusion": "访存侧反馈必须与对应队列一致；建立独立监视器观察有效指针与恢复停顿的对应。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 33032,
+              "end_line": 33039
+            },
+            {
+              "path": "third_party/XiangShan/src/main/scala/xiangshan/mem/lsqueue/LSQWrapper.scala",
+              "start_line": 401,
+              "end_line": 409
+            }
+          ]
+        },
+        "verification_plan": {
+          "status": "reviewed",
+          "conclusion": "在只停 LQ、只停 SQ 和两者均停的情况下，分别比较分配事件与队列指针。",
+          "evidence": [
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 33032,
+              "end_line": 33039
+            }
+          ],
+          "ck_ids": [
+            "CK-LSQ"
+          ],
+          "coverage_ids": [
+            "COV-LSQ"
+          ]
+        }
+      },
+      "fact_reason": "捕获 RTL 带条件编译，香山本次证据没有匹配的预处理视图，应用拒绝建立赋值事实；本行为的文本比较不是机器证明。OPEN-HIER"
+    }
+  ]
+}

@@ -52,14 +52,15 @@ def generic_command(generic_workspace: Path) -> RTL2SpecCommand:
 def write_generic_documents(root: Path, output_dir: str = "outputs") -> None:
     """Write the maintained complete template fixture for the generic module."""
 
-    design, report = artifact_paths(root, "GenericBlock", output_dir)
+    design, plan, report = artifact_paths(root, "GenericBlock", output_dir)
     design.parent.mkdir(parents=True, exist_ok=True)
     report.parent.mkdir(parents=True, exist_ok=True)
-    text = (Path(__file__).parent / "fixtures/design_document.md").read_text(
+    text = (Path(__file__).parent / "fixtures/Sbuffer_design_document_zh.md").read_text(
         encoding="utf-8"
     )
     text = text.replace("Sbuffer", "GenericBlock").replace("outputs/evidence/", f"{output_dir}/evidence/")
     design.write_text(text, encoding="utf-8")
+    plan.write_text((Path(__file__).parent / "fixtures/Sbuffer_verification_plan_zh.md").read_text().replace("Sbuffer", "GenericBlock").replace("outputs/evidence/", f"{output_dir}/evidence/"))
     report.write_text(
         """# RTL2Spec 质量复核报告
 
@@ -282,7 +283,7 @@ def test_generic_lint_accepts_arbitrary_port_names_mapped_in_appendix_a(
         )
         assert result["ok"], result
     write_generic_documents(generic_workspace)
-    design, _ = artifact_paths(generic_workspace, "GenericBlock")
+    design, _, _ = artifact_paths(generic_workspace, "GenericBlock")
     design.write_text(
         design.read_text()
         .replace("io_data", "data_i")
