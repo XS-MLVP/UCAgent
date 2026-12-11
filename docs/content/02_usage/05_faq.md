@@ -39,6 +39,10 @@ export OPENAI_API_BASE="https://<provider>/v1"
 
 先确认旧的 UCAgent 和外部 Code Agent 都已退出，再用相同 workspace、DUT 和配置重新启动。输入 `status` 确认阶段后，再输入 `loop` 或让外部 Agent 继续。除非明确要重新开始，不要删除 `.ucagent/` 或输出产物。
 
+### 如何运行长时间验证？
+
+使用已经配置好的命令行后端，按[Global Agent](13_global_agent.md)启动、记录日志并继续任务；需要远程管理时使用 [Web Master](07_web_master.md)。关闭浏览器页面不会停止托管任务，但退出 Global 的 `/quit` 会回收子进程。接入自有客户端时，可参考[自定义 CLI 后端示例](https://github.com/XS-MLVP/UCAgent/blob/main/examples/CustomBackend/README.md)，确认其会话续接与 MCP 配置。
+
 ### Check 失败怎么办？
 
 先读取 Checker 返回的 `artifact`、`location`、`observed`、`expected` 和 `next_action`。必要时使用：
@@ -90,3 +94,7 @@ CK 表示功能检测点，TC 表示测试用例。动态 Bug 条目应同时关
 4. 远程场景的 `--mcp-server-host`、防火墙和权限允许连接。
 
 内置命令行后端自动使用私有 MCP 端点。若端点或客户端配置校验失败，查看该会话的后端错误。
+
+### 如何自定义阶段或工具？
+
+修改阶段见[工作流配置](../03_develop/03_workflow.md)；新增工具见[定制工具](../03_develop/05_customize.md)，可用能力见[工具列表](../03_develop/06_tool_list.md)。独立分发扩展时，按[应用与插件开发](../03_develop/09_plugins.md)组织。

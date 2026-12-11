@@ -1050,15 +1050,13 @@ def resolve_workflow_pointer_path(workflow_selector, lang):
 
 
 def resolve_user_config_file(config_file, user_home, lang):
-    """Resolve the explicit --config file (default: config.yaml) against the
-    standard search paths: cwd, ~/.ucagent/, launcher presets for the selected language, repo root.
-    """
+    """Resolve user YAML from cwd, the user directory, or packaged launch presets."""
     target_file = 'config.yaml' if config_file is None else os.fspath(config_file)
-    return find_file_in_paths(target_file, [os.getcwd(),
-                                             os.path.join(user_home, '.ucagent/'),
-                                             os.path.join(os.path.dirname(__file__), f"../launcher/presets/{lang}/"),
-                                             os.path.join(os.path.dirname(__file__), "../..")
-                                             ])
+    return find_file_in_paths(target_file, [
+        os.getcwd(),
+        os.path.join(user_home, '.ucagent'),
+        os.path.join(os.path.dirname(__file__), f"../launcher/presets/{lang}"),
+    ])
 
 
 def get_config(

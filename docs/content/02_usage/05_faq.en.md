@@ -39,6 +39,10 @@ The same project cannot run two single/Global controllers. Stop its existing CLI
 
 First, confirm that the old UCAgent and any external Code Agent have exited, then restart with the same workspace, DUT, and configuration. Enter `status` to confirm the current phase, then enter `loop` or let the external Agent continue. Do not delete `.ucagent/` or output artifacts unless you explicitly intend to start over.
 
+### How do I run long verification tasks?
+
+Use a configured CLI backend and follow [Global Agent](13_global_agent.md) to launch, log, and continue tasks. Use [Web Master](07_web_master.md) for remote management. Closing the browser does not stop managed tasks, but Global's `/quit` stops child processes. For your own client, follow the [custom CLI backend example](https://github.com/XS-MLVP/UCAgent/blob/main/examples/CustomBackend/README.md) and verify session resumption and MCP configuration.
+
 ### What to do if a Check fails?
 
 First, read the `artifact`, `location`, `observed`, `expected`, and `next_action` returned by the Checker. If necessary, use:
@@ -90,3 +94,7 @@ Check the following settings when connecting a client manually.
 4. For remote scenarios, `--mcp-server-host`, firewall, and permissions allow the connection.
 
 Built-in CLI backends start a private MCP endpoint for the session. If endpoint setup or client configuration validation fails, check the backend error for that session.
+
+### How do I customize stages or tools?
+
+See [Workflow Configuration](../03_develop/03_workflow.md) for stages, [Custom Tools](../03_develop/05_customize.md) for new tools, and the [Tool Reference](../03_develop/06_tool_list.md) for available capabilities. Use [Application and Plugin Development](../03_develop/09_plugins.md) to package independently distributed extensions.

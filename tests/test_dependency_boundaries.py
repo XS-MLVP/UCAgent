@@ -213,7 +213,7 @@ def test_workspace_services_do_not_import_http():
 
 
 def test_master_default_root_does_not_load_launch_entrypoints():
-    """Resolve source and installed package locations with startup imports blocked."""
+    """Resolve the management workspace with startup imports blocked."""
     source = r'''import importlib.abc
 import os
 import sys
@@ -225,11 +225,13 @@ class EntryBlocked(importlib.abc.MetaPathFinder):
             raise AssertionError("Path discovery loaded startup: " + fullname)
 
 sys.meta_path.insert(0, EntryBlocked())
-from ucagent.interfaces.server.api_master.common import _default_launch_root
-original = ucagent.__file__
-assert _default_launch_root() == os.path.abspath(os.path.join(os.path.dirname(original), "..", "examples"))
+from ucagent.interfaces.server.api_master.server import MasterApiServer
+from ucagent.util.config import Config
+server = object.__new__(MasterApiServer)
+server.workspace = os.getcwd()
+server.cfg = Config({})
 ucagent.__file__ = "/installed/site-packages/ucagent/__init__.py"
-assert _default_launch_root() == "/installed/site-packages/examples"
+assert server._resolve_launch_roots()[0]["path"] == server.workspace
 assert "ucagent.__main__" not in sys.modules
 assert not any(name.startswith("ucagent.launcher") for name in sys.modules)
 '''

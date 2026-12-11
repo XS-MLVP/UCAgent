@@ -242,17 +242,9 @@ pip 用户先激活安装时的虚拟环境。源码用户直接在仓库根目�
 - [定制开发](https://ucagent.open-verify.cc/content/03_develop/01_quick_start/)
 - [GitHub Issues](https://github.com/XS-MLVP/UCAgent/issues)
 
-## 文档构建与贡献
+## 参与贡献
 
-欢迎提交 Issue 和 Pull Request。在源码仓库中预览或构建文档：
-
-```bash
-make docs-install  # 安装文档构建和预览所需依赖
-make docs-serve  # 启动预览服务，浏览器访问 http://127.0.0.1:8030；按 Ctrl+C 停止后再执行下一条
-make docs-build  # 生成静态文档网站到 site/ 目录
-```
-
-更多目标见 `make docs-help`。PDF 手册使用 `make pdf`，所需工具和字体见 [docs/pandoc.mk](docs/pandoc.mk)。
+欢迎提交 Issue 和 Pull Request！
 
 <div align="center">
 <img src="/.github/group.png"/>

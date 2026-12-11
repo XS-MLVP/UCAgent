@@ -32,4 +32,5 @@ def test_package_data_declares_every_runtime_resource_type() -> None:
     assert set(patterns["ucagent.applications"]) == {
         "ToffeeUT/ucagent-plugin.toml", "ToffeeUT/src/**/*",
         "UnitTest/ucagent-plugin.toml", "UnitTest/src/**/*",
+        "UnitTest/src/unit_test/templates/unit_test/.pytest.ini",
     }

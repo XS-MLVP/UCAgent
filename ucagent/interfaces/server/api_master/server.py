@@ -36,7 +36,6 @@ from ucagent.interfaces.server.api_master.common import (
     _LAUNCH_CLEANUP_INTERVAL_SECONDS,
     _as_bool,
     _config_default_env_bool_literals,
-    _default_launch_root,
     _is_picker_f_file,
     _is_pid_alive,
     _mask_secret,
@@ -180,10 +179,11 @@ class MasterApiServer(
             raise
 
     def _resolve_launch_roots(self) -> List[Dict[str, str]]:
-        configured = self.cfg.get_value("launch.file_browser_roots", None)
+        """Browse configured input roots, defaulting to the writable management workspace."""
+        configured = _plain_config_value(self.cfg.get_value("launch.file_browser_roots", None))
         raw_roots = configured if isinstance(configured, list) else []
         if not raw_roots:
-            raw_roots = [_default_launch_root()]
+            raw_roots = [self.workspace]
         resolved: List[Dict[str, str]] = []
         seen = set()
         for idx, item in enumerate(raw_roots):
@@ -198,9 +198,7 @@ class MasterApiServer(
             seen.add(path)
             resolved.append({"id": f"root-{idx + 1}", "name": name, "path": path})
         if not resolved:
-            default_path = _default_launch_root()
-            os.makedirs(default_path, exist_ok=True)
-            resolved.append({"id": "root-1", "name": os.path.basename(default_path) or "examples", "path": default_path})
+            resolved.append({"id": "root-1", "name": os.path.basename(self.workspace) or "workspace", "path": self.workspace})
         return resolved
 
     def _load_db(self) -> None:

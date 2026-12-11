@@ -149,3 +149,64 @@ def test_resolved_global_prompts_distinguish_stop_from_end(tmp_path, backend):
         assert "PauseSuper(A), CancelSuper(B)" in prompt, key
         assert "do not substitute cancellation or start/restart a task just to pause it" in prompt, key
         assert "CancelSuper stops the task" not in prompt, key
+
+
+@pytest.mark.parametrize("config_source", ["absent", "implicit", "explicit"])
+def test_global_submits_toffeeut_with_optional_user_config(tmp_path, monkeypatch, config_source):
+    """Actual Global construction must preserve optional config semantics when starting a Super."""
+    from types import SimpleNamespace
+    from ucagent import VerifyAgent
+    from ucagent.core.agent.configuration import resolve_task_configuration
+    from ucagent.interfaces.server.api_master.managed import ManagedWorkflowMixin
+    from ucagent.launcher.global_agent import configure_agent_sessions
+    from ucagent.launcher.plan import LaunchRequest
+    from ucagent.launcher.preparation import prepare_launch
+    from ucagent.runtime.agent_sessions import AgentSessions
+    from ucagent.runtime.events import EventBuffer
+    from ucagent.util.config import LAUNCH_CONFIG
+    from test_global_agent import Client
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / "Adder"
+    source.mkdir()
+    (source / "Adder.v").write_text("module Adder; endmodule\n")
+    flags = [str(tmp_path), "--agent-mode", "multi", "--backend", "opencode", "--tui"]
+    config = None
+    if config_source != "absent":
+        config = tmp_path / ("config.yaml" if config_source == "implicit" else "custom.yaml")
+        config.write_text("multi:\n  super:\n    agent: {cmd_timeout: 37}\n")
+        if config_source == "explicit":
+            flags.extend(["--config", str(config)])
+    prepared, _, options = prepare_launch(LaunchRequest(**parse_launch_options(get_args(flags))))
+    options["_run_backend_startup"] = False
+    agent = VerifyAgent(**options)
+    client = Client()
+    agent.runtime_host = SimpleNamespace(events=EventBuffer(), log_settings={})
+    monkeypatch.setattr("ucagent.launcher.global_agent.MasterTaskClient.discover", lambda project: client)
+    monkeypatch.setattr(AgentSessions, "start", lambda self: None)
+    runtime = None
+    try:
+        runtime = configure_agent_sessions(agent, prepared)
+        assert agent.global_service.list_launch_profiles()["standard"]["backend"] is None
+        task = runtime.start_super({"workflow": "toffee-ut:ut", "dut_name": "Adder",
+            "source_workspace": str(source), "instruction": "Verify Adder with ToffeeUT"})
+        payload = next(body for method, path, body in client.calls if path == "/api/tasks")
+        assert payload["config"] == (str(config) if config else None)
+        assert task["process_status"] == "waiting"
+        child_request = ManagedWorkflowMixin._managed_launch_request(
+            SimpleNamespace(_db_dir=str(tmp_path / "master")), client.task(task["task_id"]))
+        token = LAUNCH_CONFIG.set(child_request["launch_config"])
+        try:
+            child = resolve_task_configuration(str(source), "Adder", config_file=payload["config"],
+                applications=["toffee-ut:ut"])
+        finally:
+            LAUNCH_CONFIG.reset(token)
+        assert child.workflow_ref == "toffee-ut:ut"
+        assert child.cfg.agent.backend.key_name == "opencode"
+        if config:
+            assert child.cfg.agent.cmd_timeout == 37
+    finally:
+        if runtime is not None:
+            runtime.close()
+        agent._startup_cleanup.close()

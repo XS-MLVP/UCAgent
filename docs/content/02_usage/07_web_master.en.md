@@ -96,6 +96,38 @@ When no registration key is configured:
 ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800
 ```
 
+### 2.3 Single-host container startup
+
+Run on a host with Docker installed. These commands publish the management port only on localhost and persist projects in the host's `web_management/` directory, which remains after the container exits:
+
+```bash
+mkdir -p web_management  # Create host storage for projects and execution records
+docker run --init -it --rm -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800  # Start Master inside the container
+```
+
+Visit `http://localhost:8800`. Container paths are rooted at `/workspaces`; place DUT inputs in the host mount directory or upload them through Launch. Configure model clients inside the container; host login state is not available unless mounted.
+
+If child Agents use an API model, export model variables on the host as described in [Direct Usage](01_direct.md#1-configure-the-model), then use this command instead of the `docker run` above. Bare variable names after `-e` let Docker read the current environment:
+
+```bash
+docker run --init -it --rm -e OPENAI_API_BASE -e OPENAI_API_KEY -e OPENAI_MODEL -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --backend langchain  # Pass API settings to child Agents
+```
+
+Alternatively, create `~/.ucagent_docker_env` and replace the placeholders below. Unlike a shell configuration, it must omit `export`, and comments must be on separate lines:
+
+```dotenv
+OPENAI_MODEL=<model_name>
+OPENAI_API_KEY=<your_key>
+OPENAI_API_BASE=https://<provider>/v1
+# Optionally add OPENAI_CONTEXT_SIZE and OPENAI_OUTPUT_SIZE to suit the model
+```
+
+```bash
+docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --backend langchain  # Load child-Agent API settings from a file
+```
+
+Choose either `-e` or `--env-file`. Keep credential files private and out of version control. If `ghcr.io` is inaccessible, you can try `ghcr.nju.edu.cn/xs-mlvp/ucagent:latest`, the mirror used in the project's Make configuration; availability depends on the mirror. For multiple hosts, see [Docker Swarm Deployment](11_docker_swarm.md).
+
 ---
 
 ## 3. Dashboard (Overview Page)
@@ -124,6 +156,8 @@ Recommendations:
 ## 4. Launch (Task Creation Page)
 
 ### 4.1 Standard Workflow
+
+File browsing defaults to the Master management workspace. Set `launch.file_browser_roots` to expose other input directories, including a source checkout's examples. Neither source nor installed execution creates browsing directories in the UCAgent installation.
 
 1. Create a Launch Workspace
 2. Upload or import RTL/Spec/Requirement/Config files
