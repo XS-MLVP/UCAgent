@@ -88,7 +88,13 @@ multi:
 
 `StartSuper` 找到兼容的未完成任务时，也走同一续跑路径；已验收成功则复用结果。多个兼容候选需要明确 `task_id` 或 `workspace_id`；没有兼容任务或用户明确要求 `independent=true` 时才新建任务。
 
-续跑请求返回 `pending`、`succeeded` 或 `blocked`，与任务是否完成分开表达。“正在启动”不代表“已经恢复执行”；Global 会跟进启动和恢复，自动通知后续状态。出现新的中断时等待新的用户指令。`CancelSuper` 停止任务及其 Subs，保留文件和历史；`MessageSuper` 只补充指导，不触发续跑。
+续跑操作返回 `pending`、`succeeded`、`blocked` 或 `cancelled`，与任务是否完成分开表达。“正在启动”不代表“已经恢复执行”；Global 会跟进启动和恢复，自动通知后续状态。用户说“停止”“暂停”“先停一下”时使用 `PauseSuper`，中断当前执行并保留 Super 进程；正在运行的 Sub 会中断而非冻结，之后通过 `ContinueSuper` 从已有进度继续。暂停要求 Super 已启动且尚未关闭；排队和准备中的任务需等待启动，或结束本次执行。只有明确要求“结束”“取消任务”“终止进程”时才使用 `CancelSuper`，关闭 Super 及其 Subs，保留文件和历史。混合指令按任务分别执行，例如“停止 A，结束 B”对应 `PauseSuper(A)`、`CancelSuper(B)`。暂停不可用时报告当前状态，不自动改为结束或先重启再暂停。`MessageSuper` 只补充指导，不触发续跑。
+
+一条用户请求可以关联多个 Super。请求归属和启动预算由 `request_id` 管理，继续/暂停/取消按消息、任务和操作分别去重。同一操作重放只返回已有结果；取消后，新的明确用户指令可以继续原任务，即使仍属于同一请求。新操作不会清零请求预算或任务失败计数。结束执行尚未完成时，新的继续操作等待旧进程退出；再次取消会撤销这次等待。已完成的继续操作保留原结果，不因后来结束执行而改写。
+
+自动状态通知可以推进用户已要求的后续新任务，但不能继续、暂停或取消现有任务，也不能通过 `StartSuper` 绕过这一限制。出现新的中断时需要新的用户指令。Global 重启后，未完成的控制操作标为 `blocked`，不会自动重新执行。直接 `/continue TASK_ID`、`/pause TASK_ID`、`/cancel TASK_ID` 每次输入均表示一次新操作。
+
+控制记录保存在会话的 `session.sqlite3` 中。若启动提示需要导入控制记录，先停止 Global，再执行 `python -m ucagent.runtime.task_store import-controls <session_directory>`，其中目录为 `<project>/output/default/` 或所配置输出根下的 `default/`。命令先保存 `session.before-controls.sqlite3`，再原子转换记录；任务、工作区和预算不变，不会启动任务。转换后重新启动 Global，检查任务状态，再明确继续。若报控制记录缺失，应从已验证的备份恢复会话，不要删除记录来绕过去重。
 
 旧 Web 或独立运行工作区可用准确的 `source_workspace` 或 `workspace_id` 继续。Master 复用现有 relaunch 的登记和校验，核对 DUT、工作流与保存配置。无法确认兼容性的工作区明确拒绝，不能靠模块同名跳过校验。源内容、准备参数或业务配置变化时不能复用旧成功证据。普通隐藏输入（如 `.include/defs.vh`）也参与指纹；若入队之后输入发生变化，准备会明确失败，应针对更新后的源文件重新提交。旧指纹算法的任务不自动视为新算法下的兼容结果。
 
@@ -141,7 +147,8 @@ Console 保留滚动位置和自动跟随状态。`clear` / Shift-Right 只清�
 | 自然语言 | 发起任务、提问、描述后续工作 |
 | `/agents` | 查询 Agent 状态 |
 | `/open TASK_ID` | 打开指定 Super |
-| `/cancel TASK_ID` | 取消指定 Super 及其所属执行 |
+| `/pause TASK_ID` | 暂停当前执行，保留 Super 进程 |
+| `/cancel TASK_ID` | 结束本次执行，关闭 Super 及其 Subs |
 | `/continue TASK_ID` | 保留已保存进度，继续原任务 |
 | `/help` | 查看 Global 界面命令 |
 | `/quit` | 退出 Global 宿主并回收子进程 |
@@ -151,7 +158,7 @@ Console 保留滚动位置和自动跟随状态。`clear` / Shift-Right 只清�
 | Ctrl-Up/Down 或 Ctrl-K/J | 在 Super/Sub 页面调整上下分区 |
 | F1 / Ctrl-T | 在 Super/Sub 页面查看快捷键 / 选择主题 |
 
-Super 页面可直接输入 `status`、`task_status` 等已注册 Console 命令，也支持 `/status` 形式；其他普通文本作为补充指令，在安全的规划边界交付。Sub 页的补充指令交给父 Super，不直接改写正在运行的 Sub 任务。Super 页的 Ctrl-C 中断该 Super 的操作，不取消其他 Super；Sub 的暂停或取消在父 Super 页面执行。
+Super 页面可直接输入 `status`、`task_status` 等已注册 Console 命令，也支持 `/status` 形式；其他普通文本作为补充指令，在安全的规划边界交付。Sub 页的补充指令交给父 Super，不直接改写正在运行的 Sub 任务。Super 页的 Ctrl-C 暂停该 Super 的执行并保留进程，其他 Super 继续运行；Sub 的暂停或取消在父 Super 页面执行。
 
 ## 从另一终端查看
 
@@ -163,7 +170,7 @@ ucagent attach /absolute/path/to/session_dir --agent task-000001
 
 attach 连接已有运行实例，不创建 Agent 或重跑工作流。关闭查看窗口不停止任务。任务结束后，只要 Master 可用，仍可查看保存的只读状态和消息；Master 离线时需先重开项目管理服务。
 
-当前支持同根本地 Master 发现与经过验证的本地进程执行。连接已有外部 Master 时，关闭 Global 只脱离视图；Global 自己创建的 Master 则在退出前停止所引用任务并保存进度。重开后继续复用同一管理空间。远程自动发现和受管工作流的容器执行尚未开放。工作区和进程隔离不等同于操作系统安全沙箱。
+当前支持同根本地 Master 发现与经过验证的本地进程执行。连接已有外部 Master 时，关闭 Global 只脱离视图；Global 自己创建的 Master 则在退出前结束所引用任务的执行并保存进度。重开后继续复用同一管理空间。远程自动发现和受管工作流的容器执行尚未开放。工作区和进程隔离不等同于操作系统安全沙箱。
 
 ## Global 可用工具
 
@@ -176,7 +183,8 @@ attach 连接已有运行实例，不创建 Agent 或重跑工作流。关闭查
 | AgentHistory | 分页查询执行/Sub 历史，按 client_id、worker_id 读取详情 |
 | MessageSuper | 向活动 Super 投递补充指令 |
 | ContinueSuper | 继续原任务，需要时自动恢复进程 |
-| CancelSuper | 停止任务及其 Subs，保留文件和历史 |
+| PauseSuper | 停止/暂停当前工作，保留 Super 进程 |
+| CancelSuper | 结束本次执行，关闭 Super 及其 Subs，保留文件和历史 |
 | ReadAgentArtifact | 有界读取已验收产物，复核文件摘要 |
 
 完成结果包含 `dut_name` 和 `source_workspace`，供“同一个 DUT”的后续任务明确复用。不同工作流默认从相同源文件独立准备；不会自动把上一任务整个目录当作新输入。完成结果自动进入 Global 后续对话，无需模型反复调用状态工具等待。需要串联工作流时，Global 等上游产物验收后再决定后续启动；inputs 使用 `task_id`、`client_id`、`path` 指向已验收产物，并复制到目标 `inputs/` 路径。
@@ -242,6 +250,8 @@ Super 保留 Mission / Messages / Console 布局，在 Messages 上方显示执�
 
 Sub 只显示分配给它的阶段、自己的工具统计、工具结果正文和自身 Console。任务尝试结束后显示“交由 Super 处理”，可直接打开父 Super；Sub 输入框中的文字是给 Super 的指导。
 
+Sub 列表及历史分页按阶段、执行启动时间、Sub 序号排序；旧执行标注 `previous run`。正常结束任务会等待 Sub 收尾并保存最终展示快照，Global、Super、Sub 保留原有内容并更新状态，结束后的详情只读且不再计时。运行期间也会定期保存完整展示快照；异常退出时显示最后一次保存的内容，并明确标注最终快照不可用。已完成的 Sub 保持原结果，未完成的 Sub 根据任务终态显示 `cancelled` 或 `interrupted`。展示快照不替代验收证据；消息历史仍遵循日志设置。
+
 普通续跑使用 `ContinueSuper` 或 `/continue TASK_ID`。用户回复放在 `message`；预算追加和正式审核仍由 Super 的操作入口执行，无法继续时返回具体原因及下一步。若 Global 在续跑尚未完成时退出，再次明确要求继续即可接着处理。操作命令详见 [多 Agent 的暂停与恢复](11_multi_agent.md#分类处理暂停与恢复)。
 
 已验收阶段的指定重新验证仍由操作者通过 Master `/api/relaunch` 执行，提供当前 `expected_client_id`、`force_stage_index` 和新的 `instruction`；普通续跑不选择阶段。
@@ -254,3 +264,33 @@ Global 任务树每页最多 50 个摘要，`/next`、`/first` 切换页面；�
 `ListAgents(after="", limit=50)` 返回 `cursor`、`has_more`。`AgentHistory(task_id=..., kind="executions")` 查询执行历史；`kind="workers"` 查询 Sub 历史。指定 `client_id` 读取某次执行，进一步指定 `worker_id` 读取一个 Sub 的完整结果。当前任务摘要不再携带全部旧执行、Sub 正文或日志。
 
 旧管理数据需要停机后显式导入；操作步骤和资源边界见 [Multi-Agent 开发架构](../03_develop/12_multi_agent_architecture.md#历史存储与资源边界)。这些改动不减少验收要求，也不因归档重置请求预算或通知去重记录。
+
+
+### Agent 主状态与进程生命周期
+
+Global 任务树、Super 页面和 Sub 页面共用主状态 `status` 的展示规则。排队统一展示为 `queued`，
+Master 的进程字段仍保留 `waiting`。Super 进程存活时，
+主状态反映实际执行情况：`idle`、`running`、`pausing`、`paused`、`waiting_human`、`handoff`、
+`completed` 或 `failed`，不会仅因进程存活就显示 `running`。启动、关闭及进程终态优先于
+历史执行快照。`process_status` 单独表达进程生命周期，`evidence_status` 单独表达证据验收。
+
+用户主动暂停使用 `paused`；需要补充输入、审核、解决环境问题或增加预算时使用 `waiting_human`。
+Global 待人工处理计数也使用 `waiting_human`。Super 调度器拥有工作流执行事实，Runtime 将
+`waiting_plan` 投影为 `idle`、`needs_attention` 投影为 `waiting_human`，各界面不再自行推断。
+Super 提交计划后结束本次规划调用属于正常调度，不表示工作流暂停；只读对话也不改变工作流状态。
+Global 对新增的暂停通知先向存活实例确认，避免恢复后的旧心跳再次要求用户决定是否继续。
+自动通知明确标记为运行时事件；模型历史只包含当前回合之前的消息，不提前混入排队中的后续用户指令。
+
+Sub 提交结果后主状态为 `validating`，本次执行通过校验后为 `verified`，界面展示 **Verified**；详情中的 `state`
+保留 `submitted`、`verified` 等调度事实。Sub 的 `needs_attention` 单独保留：它请求 Super 处理，
+Super 可能自动修复，并不一定需要人工。Sub 的 `verified` 不代表父阶段或整个任务已经通过。Super 的 `completed` 展示为 **Execution complete**（执行完成）；
+只有 Master 的 `task_outcome=succeeded` 且 `evidence_status=accepted` 才表示任务验收成功。
+控制操作的 `succeeded` 仅表示动作已受理，暂停或关闭可能仍在收尾。重放旧暂停操作不会再次
+暂停已恢复的执行；新的暂停操作会撤销待执行的续跑请求。Super 页面 Ctrl-C 与 Global `/pause`
+使用同一暂停机制。
+
+成功结果与展示／追踪警告分开记录。最终展示快照采集或 Sub 追踪导出失败，不会把已验收的
+`succeeded`／`verified` 改成 `failed`；树和详情显示警告数量及原因。展示采集失败时保留最近
+有效快照，并如实标记最终展示不完整，最终心跳与结果验收仍继续。
+保存进度、产物校验、执行收尾、结果上报或最终心跳失败仍会阻止成功验收；阶段进度全部完成
+也不能替代 Sub 的正式结果提交。失败诊断保留具体出错环节，不以 `mission_completed` 充当失败原因。

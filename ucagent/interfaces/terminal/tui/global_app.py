@@ -14,9 +14,10 @@ from ucagent.interfaces.terminal.tui.widgets.splitter import VerticalSplitter
 from ucagent.interfaces.terminal.tui.widgets.messages_panel import MessagesPanel
 from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentView
 from ucagent.runtime.task_contracts import TaskUnavailable
+from ucagent.runtime.agent_view import task_status
 from ucagent.core.multi_agent.global_agent.display import session_summary
 from ucagent.interfaces.terminal.tui.agent_screen import AgentScreen
-from ucagent.interfaces.terminal.tui.widgets.recovery import reason_label
+from ucagent.interfaces.terminal.tui.widgets.recovery import reason_label, status_label
 
 SESSION_CSS = """
 Screen { background: $background; }
@@ -100,7 +101,7 @@ class GlobalApp(SessionApp):
         self.agent_rows = {}
         self.child_pages = {}
         self.child_cursors = {}
-        self.counts = {"active": 0, "waiting_input": 0}
+        self.counts = {"active": 0, "waiting_human": 0}
         self.counts_at = 0.0
         self.history = []
         self.history_index = 0
@@ -300,13 +301,20 @@ class GlobalApp(SessionApp):
                     stage_count = agent.get("stage_count", len(agent.get("stages", [])))
                     progress = f" {min(agent.get('stage_index', 0) + 1, stage_count)}/{stage_count}" if stage_count else ""
                     issue = agent.get("recovery", {}).get("issue")
-                    label = "⏸ " + reason_label(issue) if issue else agent["status"]
+                    label = status_label(agent["status"])
+                    if agent.get("warnings"):
+                        label += f" · {len(agent['warnings'])} warning(s)"
+                    if issue:
+                        label += " · " + reason_label(issue)
                     node = tree.root.add(Text(f"{label}{progress} · {agent.get('dut_name', '')} / {agent['workflow'].rsplit(':', 1)[-1]} · {agent['task_id']}"), data=agent["task_id"], expand=expanded.get(agent["task_id"], True))
                     if agent["status"] == "preparing" and agent.get("preparation_progress"):
                         node.add_leaf(Text(agent["preparation_progress"]))
                     if agent["task_id"] == selected: tree.move_cursor(node)
                     for child in agent.get("children", []):
-                        leaf = node.add_leaf(Text(f"{child.get('status', '')} · {child.get('display_name', child['worker_id'])}"),
+                        history = " · previous run" if child.get("client_id") not in {None, agent["client_id"]} else ""
+                        if child.get("warnings"):
+                            history += f" · {len(child['warnings'])} warning(s)"
+                        leaf = node.add_leaf(Text(f"{status_label(child.get('status', 'unknown'))} · {child.get('display_name', child['worker_id'])}{history}"),
                                              data=(agent["task_id"], child.get("client_id"), child["worker_id"]))
                         if leaf.data == selected: tree.move_cursor(leaf)
                     if agent.get("children_error"):
@@ -323,8 +331,8 @@ class GlobalApp(SessionApp):
                 tree.scroll_to(y=scroll_y, animate=False)
             pending = sum(x["state"] == "queued" for x in self.runtime.inbox.items)
             active = self.counts["active"]
-            waiting = [a for a in state["agents"] if a["status"] == "waiting_input"]
-            self.status_panel.update(Text(f"Global | {active} active · {self.counts['waiting_input']} need attention | {pending} queued messages | /next: more tasks · /first · /help"))
+            waiting = [a for a in state["agents"] if a["status"] == "waiting_human"]
+            self.status_panel.update(Text(f"Global · {status_label(task_status(self.host.snapshot()))} | {active} active · {self.counts['waiting_human']} need attention | {pending} queued messages | /next: more tasks · /first · /help"))
             notice = "Earlier output is no longer in memory; saved text logs are available only when logging was enabled." if page.get("gap") else ""
             if waiting:
                 selected = waiting[0]
@@ -349,16 +357,19 @@ class GlobalApp(SessionApp):
         panel = self.query_one("#global-conversation", MessagesPanel)
         try:
             if text == "/help":
-                panel.append_message("/agents · /next · /previous · /first · /open TASK_ID · /cancel TASK_ID · /continue TASK_ID · /quit · Ctrl-Q: console · Drag divider / Ctrl-Left/Right: resize\n")
+                panel.append_message("/agents · /next · /previous · /first · /open TASK_ID · /pause TASK_ID · /cancel TASK_ID · /continue TASK_ID · /quit · Ctrl-Q: console · Drag divider / Ctrl-Left/Right: resize\n")
             elif text == "/agents":
                 panel.append_message(str(self.runtime.root) + "\n" + session_summary(await asyncio.to_thread(self.runtime.list_agents)) + "\n")
             elif text in {"/next", "/previous", "/first"}:
                 await self.navigate_tasks(text[1:])
             elif text.startswith("/open "):
                 self.open_agent(text.split(maxsplit=1)[1])
+            elif text.startswith("/pause "):
+                result = await asyncio.to_thread(self.runtime.pause_super, text.split(maxsplit=1)[1])
+                panel.append_message(session_summary(result) + "\n")
             elif text.startswith("/cancel "):
                 result = await asyncio.to_thread(self.runtime.cancel_super, text.split(maxsplit=1)[1])
-                panel.append_message(f"{result['task_id']}: {result['status']}\n")
+                panel.append_message(session_summary(result) + "\n")
             elif text.startswith("/continue "):
                 task_id = text.split(maxsplit=1)[1]
                 result = await asyncio.to_thread(self.runtime.continue_super, task_id)

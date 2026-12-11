@@ -31,7 +31,7 @@ async def test_terminal_transition_refreshes_children(global_session):
         await app.refresh_global()
         await app.refresh_global()
         actual = app.query_one('#agent-tree', Tree).root.children[0].children[0].label.plain
-        assert actual.startswith('verified'), actual
+        assert actual.startswith('Verified'), actual
 
 
 def test_actual_exact_last_page_has_no_next(managed):

@@ -107,7 +107,8 @@ def test_cli_override_and_max_limit(tmp_path):
     args = get_args([str(tmp_path), "DUT", "--config", str(config), "--agent-mode", "single"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert prepared.cfg.get_value("runtime_options.agent_mode") == "single"
-    args = get_args([str(tmp_path), "DUT", "--config", str(config), "--max-subagents", "2"])
+    # Each mode declares a distinct project identity.
+    args = get_args([str(tmp_path / "multi"), "DUT", "--config", str(config), "--max-subagents", "2"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert prepared.cfg.get_value("multi.global.launch_profiles.standard.super.delegation.max_subagents") == 2
     args = get_args([str(tmp_path), "DUT", "--agent-mode", "single", "--max-subagents", "2"])

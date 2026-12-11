@@ -4747,6 +4747,13 @@
       "review_scope": "inspect_command_usage"
     },
     {
+      "path": "tests/test_lifecycle_review.py",
+      "markers": ["business_command"],
+      "batches": ["B05", "B06"],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "tests/test_runtime_safety.py",
       "markers": ["business_command"],
       "batches": ["B01", "B04", "B05"],

@@ -1,3 +1,5 @@
+"""File logging stays independent from root handlers and console output."""
+
 import io
 import logging
 
@@ -36,3 +38,37 @@ def test_file_loggers_do_not_duplicate_records_through_root(tmp_path, monkeypatc
             logger.handlers.clear()
         log_util.__log_logger__ = previous_log_logger
         log_util.__msg_logger__ = previous_msg_logger
+
+
+def test_closed_launch_logs_do_not_duplicate_console_warnings(tmp_path, monkeypatch, capsys):
+    """After launch cleanup, file logging must not fall back to a second stderr echo."""
+    from contextlib import ExitStack
+    from ucagent.launcher.plan import LaunchRequest
+    from ucagent.launcher.preparation import prepare_launch
+
+    monkeypatch.setattr(log_util, "__log_logger__", None)
+    monkeypatch.setattr(log_util, "__msg_logger__", None)
+    monkeypatch.setattr(log_util, "get_log_time_str", lambda: "2026-12-10 12:00:00")
+    request = LaunchRequest(task_options={"workspace": str(tmp_path), "dut_name": "DUT",
+        "config_file": "master.yaml", "applications": [], "no_embed_tools": True}, log=True)
+    with ExitStack() as cleanup:
+        prepare_launch(request, cleanup=cleanup)
+        log_util.warning("before cleanup")
+        log_util.msg_msg("saved message")
+    system_path = tmp_path / "log/ucagent-log.log"
+    message_path = tmp_path / "log/ucagent-msg.log"
+    system_before = system_path.read_text()
+    messages_before = message_path.read_text()
+    assert "before cleanup" in system_before and "saved message" in messages_before
+    capsys.readouterr()
+
+    # Exercise both file channels even when the application's fallback accepts INFO.
+    monkeypatch.setattr(logging.lastResort, "level", logging.INFO)
+    log_util.warning("after cleanup")
+    log_util.message("visible message")
+    captured = capsys.readouterr()
+    assert captured.out == ("\x1b[33m[2026-12-10 12:00:00 WARN] after cleanup\x1b[0m\n"
+                            "visible message\n")
+    assert captured.err == ""
+    assert system_path.read_text() == system_before
+    assert message_path.read_text() == messages_before

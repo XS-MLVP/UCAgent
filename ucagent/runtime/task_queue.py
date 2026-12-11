@@ -68,7 +68,7 @@ class TaskQueue:
         policy = request.get("execution_policy", {})
         active = [row for row in tasks if row["task_id"] != exclude
                   and row.get("process_status") in ACTIVE_TASK_STATUSES]
-        executing = [row for row in active if row.get("execution") != "waiting_human"
+        executing = [row for row in active if row.get("execution") not in {"paused", "waiting_human"}
                      or not row.get("workers_drained", False)]
         if sum(row.get("owner_session_id") == owner for row in executing) >= int(policy.get("max_parallel_supers", 1)):
             return False

@@ -19,7 +19,7 @@ def global_session(runtime, tmp_path):
     host.agent_sessions = runtime
     runtime.host = host
     runtime.events = host.events
-    runtime.inbox = GlobalInbox(host, runtime.root)
+    runtime.inbox = GlobalInbox(host, runtime.root, service=runtime.service)
     seen = []
     host.agent.one_loop = lambda text=None: seen.append(text)
     frontend = RuntimeSession(host, result_formatter=format_result, operation_formatter=format_operation)
@@ -33,6 +33,33 @@ def panel_text(panel):
         return "".join(row.text + "\n" for row in panel.lines)
     state = panel.export_state()
     return "\n".join(row.plain for row in state.render_history) + state.current_line_buffer
+
+
+def test_page_state_cleanup_can_run_after_release_on_another_thread(monkeypatch):
+    """Releasing the last UI cache reference on another thread still closes its temporary database."""
+    import sqlite3
+    import sys
+    import threading
+    import weakref
+    from ucagent.interfaces.terminal.tui.page_state import PageStateStore
+    errors = []
+    monkeypatch.setattr(sys, "unraisablehook", errors.append)
+    store = PageStateStore()
+    store.save("task/run/sub", {"draft": "Keep this draft", "messages": ["retained"]})
+    assert store.load("task/run/sub") == {"draft": "Keep this draft", "messages": ["retained"]}
+    connection, reference = store.connection, weakref.ref(store)
+    pending = [store]
+    del store
+    thread = threading.Thread(target=pending.clear)
+    try:
+        thread.start()
+        thread.join(2)
+        assert not thread.is_alive() and reference() is None
+        assert not errors
+        with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+            connection.execute("SELECT 1")
+    finally:
+        connection.close()
 
 
 @pytest.mark.asyncio
@@ -178,9 +205,9 @@ async def test_independent_super_sub_pages_and_draft(global_session):
         text = panel_text(app.query_one("#global-conversation", MessagesPanel))
         assert "GLOBAL CHAT" in text and "CHILD NOISE" not in text
         node = app.query_one("#agent-tree", Tree).root.children[0]
-        assert "running" in node.label.plain and "produce" in node.label.plain
+        assert "Running" in node.label.plain and "produce" in node.label.plain
         assert "\n" not in node.label.plain
-        assert node.children[0].label.plain == "running · 1-prepare-1"
+        assert node.children[0].label.plain == "Running · 1-prepare-1"
         app.open_agent(a)
         await wait_for_agent_messages(pilot, a, "SUPER DETAILS")
         assert isinstance(app.screen, AgentScreen)
@@ -578,7 +605,7 @@ async def test_global_shows_preparation_without_changing_execution_layout(global
                 pytest.fail(f"Agent {agent_id} did not appear in the Global tree")
             await pilot.pause(.02)
         node = tree.root.children[0]
-        assert "preparing" in node.label.plain and "dut / produce" in node.label.plain
+        assert "Preparing" in node.label.plain and "dut / produce" in node.label.plain
         assert node.children[0].label.plain == "Exporting simulator interface"
         assert "Exporting simulator interface" not in panel_text(app.query_one("#global-conversation", MessagesPanel))
 
@@ -716,7 +743,7 @@ async def test_global_split_drag_keys_and_viewport_bounds(global_session):
         await app.refresh_global()
         await pilot.pause()
         tree = app.query_one("#agent-tree", Tree)
-        assert tree.root.children[0].children[0].label.plain == "running · 3-build-dut-2"
+        assert tree.root.children[0].children[0].label.plain == "Running · 3-build-dut-2"
         assert tree.root.children[0].children[0].data[-1] == worker_id
         messages = app.query_one("#global-conversation", MessagesPanel)
         assert tree.region.width == 38
@@ -752,7 +779,7 @@ async def test_global_split_drag_keys_and_viewport_bounds(global_session):
         width = tree.region.width
         app.open_agent(task_id)
         await wait_for_agent_messages(pilot, task_id, "SUPER DETAILS")
-        assert app.screen.query_one("#sub-tree", Tree).root.children[0].label.plain == "running · 3-build-dut-2"
+        assert app.screen.query_one("#sub-tree", Tree).root.children[0].label.plain == "Running · 3-build-dut-2"
         assert app.screen.query_one("#sub-tree", Tree).root.children[0].data[-1] == worker_id
         await pilot.press("escape")
         assert tree.region.width == width
@@ -815,7 +842,7 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
     task = runtime.client.rows[task_id]
     old = copy.deepcopy(task["children"][0])
     old.update(client_id="client-1", historical=True, readonly=True, connected=False,
-               status="verified", summary="Original result")
+               status="verified", state="verified", summary="Original result")
     task.update(client_id="client-2")
     prior = runtime.client.request
     event_reads, log_reads = [], []
@@ -855,7 +882,7 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
         tree = parent_page.query_one("#sub-tree", Tree)
         old_node = next(node for node in tree.root.children if node.data == ("client-1", worker_id))
         new_node = next(node for node in tree.root.children if node.data == ("client-2", worker_id))
-        assert "verified" in old_node.label.plain
+        assert "Verified" in old_node.label.plain
         await parent_page.on_tree_node_selected(Tree.NodeSelected(old_node))
         await wait_for_agent_messages(pilot, worker_id, "Original result")
         old_page = app.screen
@@ -1125,7 +1152,7 @@ async def test_global_tree_preserves_expansion_across_snapshot_changes(global_se
         state["agents"][0]["children"][0]["status"] = "succeeded"
         await app.refresh_global()
         assert [node.is_expanded for node in tree.root.children] == [True, False]
-        assert "succeeded" in tree.root.children[0].children[0].label.plain
+        assert "Succeeded" in tree.root.children[0].children[0].label.plain
         tree.root.children[0].collapse()
         state["agents"][1]["stage_index"] = 1
         await app.refresh_global()
@@ -1171,7 +1198,7 @@ async def test_agent_sub_tree_preserves_root_expansion_on_refresh(global_session
         runtime.client.rows[task_id]["children"][0]["status"] = "succeeded"
         await screen.refresh_snapshot()
         assert not tree.root.is_expanded
-        assert "succeeded" in tree.root.children[0].label.plain
+        assert "Succeeded" in tree.root.children[0].label.plain
         runtime.client.rows[task_id]["children"] = []
         await screen.refresh_snapshot()
         assert tree.display
@@ -1386,3 +1413,91 @@ async def test_super_worker_pagination_uses_tree_entries(global_session):
         await pilot.pause()
         assert requests[-1]['before'] == 'middle'
         assert tree.root.children[-1].data == 'next'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('open_before_stop', [False, True])
+async def test_cancelled_sub_keeps_sections_on_first_open_and_refresh(global_session, open_before_stop):
+    """Stopping changes status and controls while retaining the Sub's Mission, files and tools."""
+    import copy
+    from ucagent.runtime.agent_view import project_worker_status
+    frontend, runtime, _ = global_session
+    task_id = start(runtime)['task_id']
+    worker_id = saved_output(runtime, task_id)
+    task = runtime.client.rows[task_id]
+    worker = task['children'][0]
+    worker['mission']['stages'][0].update(title='Prepare inputs', fail_count=2, time_cost='02m 08s')
+    worker.update(client_id=task['client_id'], final=True)
+    previous_request = runtime.client.request
+
+    def request(method, path, *, body=None, params=None):
+        """Serve the archived detail independently of any previously opened TUI page."""
+        if '/worker/' in path:
+            return {'worker': project_worker_status(worker, task)}
+        if path.endswith('/logs'):
+            return {'available': False, 'message': 'Logging was disabled'}
+        if path.endswith('/events'):
+            return {'available': False, 'data': [], 'cursor': 0, 'has_more': False}
+        return previous_request(method, path, body=body, params=params)
+
+    runtime.client.request = request
+    app = GlobalApp(frontend)
+    async with app.run_test(size=(140, 46)) as pilot:
+        fields = ('#task-list', '#tool-status', '#changed-files')
+        if open_before_stop:
+            app.open_view(SubAgentView(SuperAgentView(runtime, task_id), worker_id, client_id=task['client_id']))
+            await wait_for_agent_messages(pilot, worker_id, 'SUB DETAILS')
+            before = {field: str(app.screen.query_one(field, Static).render()) for field in fields}
+        saved = {key: copy.deepcopy(task[key]) for key in ('mission', 'statistics', 'backend', 'tools', 'changed_files', 'children') if key in task}
+        saved.update(task_id=task_id, client_id=task['client_id'], revision=1, final=True)
+        task.update(display_snapshot=saved, process_status='stopped', task_outcome='cancelled', cmd_api={'status': 'stopped'})
+        if not open_before_stop:
+            app.open_view(SubAgentView(SuperAgentView(runtime, task_id), worker_id, client_id=task['client_id']))
+        await pilot.pause(.2)
+        await app.screen.refresh_view()
+        page = app.screen
+        assert page.snapshot_data['status'] == 'cancelled'
+        assert page.snapshot_data['readonly'] and not page.snapshot_data['connected']
+        assert 'Prepare inputs' in str(page.query_one('#task-list', Static).render())
+        assert '02m 08s' in str(page.query_one('#task-list', Static).render())
+        assert 'ReadTextFile(3)' in str(page.query_one('#tool-status', Static).render())
+        assert 'out/sub.txt' in str(page.query_one('#changed-files', Static).render())
+        assert 'sub-model' in str(page.query_one('#status-summary', Static).render())
+        if open_before_stop:
+            assert {field: str(page.query_one(field, Static).render()) for field in fields} == before
+
+
+@pytest.mark.asyncio
+async def test_global_pause_continue_and_end_have_distinct_states(global_session):
+    """The Global command and an independently opened Super show the same pause without exit."""
+    frontend, runtime, _ = global_session
+    task_id = start(runtime)['task_id']
+    saved_output(runtime, task_id)
+    task = runtime.client.rows[task_id]
+    task['execution'] = 'running'
+    original_client = task['client_id']
+    app = GlobalApp(frontend)
+    async with app.run_test(size=(120, 38)) as pilot:
+        field = app.query_one('#global-input', Input)
+        field.value = '/pause ' + task_id
+        await pilot.press('enter')
+        assert task['execution'] == 'paused' and task['process_status'] == 'running'
+        await app.refresh_global()
+        node = app.query_one('#agent-tree', Tree).root.children[0]
+        assert node.label.plain.startswith('Paused')
+        view = SuperAgentView(runtime, task_id)
+        assert view.snapshot()['status'] == 'paused' and not view.last_snapshot['readonly']
+        app.open_view(view)
+        await pilot.pause(.1)
+        assert str(app.screen.query_one('#recovery-title', Static).render()).startswith('Paused')
+        assert 'Process: running' in str(app.screen.query_one('#status-summary', Static).render())
+        await pilot.press('escape')
+        field.value = '/continue ' + task_id
+        await pilot.press('enter')
+        assert task['execution'] == 'running' and task['client_id'] == original_client
+        field.value = '/cancel ' + task_id
+        await pilot.press('enter')
+        assert task['process_status'] == 'stopping'
+        await app.refresh_global()
+        assert app.query_one('#agent-tree', Tree).root.children[0].label.plain.startswith('Ending execution')
+        assert not any(call[1] == '/api/relaunch' for call in runtime.client.calls)

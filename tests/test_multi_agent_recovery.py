@@ -683,7 +683,7 @@ def test_resume_unreadable_evidence_stays_paused_until_repaired(tmp_path, monkey
             with pytest.raises(ValueError, match="out/result.txt"):
                 agent.multi_agent.recover({"issue_id": issue_id}, start=False)
             assert agent.multi_agent.issue["id"] == issue_id
-            assert agent.multi_agent.workflow_state == "waiting_human"
+            assert agent.multi_agent.workflow_state == "paused"
             assert agent.stage_manager.stage_index == 1
             assert not agent.multi_agent.recovery_history
         agent.multi_agent.recover({"issue_id": issue_id}, start=False)

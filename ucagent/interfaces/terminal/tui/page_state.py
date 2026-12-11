@@ -9,7 +9,8 @@ class PageStateStore:
 
     def __init__(self):
         """Use an anonymous temporary database owned exclusively by this UI session."""
-        self.connection = sqlite3.connect("")
+        # Page access stays on the UI thread; finalization can run on any GC thread.
+        self.connection = sqlite3.connect("", check_same_thread=False)
         self.connection.execute("PRAGMA cache_size=-512")
         self.connection.execute("CREATE TABLE pages(identity TEXT PRIMARY KEY, state BLOB NOT NULL)")
         self._cleanup = weakref.finalize(self, self.connection.close)

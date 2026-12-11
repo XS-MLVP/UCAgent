@@ -411,7 +411,7 @@ async def test_sub_result_follows_backlog_once_and_survives_reopening():
         events.append(f"Message {index}\n", source="model", message_role="assistant")
     view = View(events)
     view.snapshot = lambda: {"role": "sub", "task_id": view.task_id, "stream_id": view.client,
-        "connected": True, "status": "verified", "summary": "Final verification result",
+        "connected": True, "status": "verified", "state": "verified", "summary": "Final verification result",
         "display_name": "2-check_interfaces", "children": [], "error": "Check detail",
         "artifacts": {"out/evidence.txt": "digest"}}
     app = AttachApp(view)

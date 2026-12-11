@@ -134,6 +134,10 @@ Master 在 Super 实际退出后验证框架回执中的 task/workspace/client �
 
 任务列表 `/api/tasks` 使用 `after/limit`，每页最多 100 条摘要；`/api/task-changes` 使用数值游标。详情、执行历史、Sub 历史分别位于 `/api/task/{task_id}`、`/history`、`/workers`，具体 Sub 用 `/worker/{client_id}/{worker_id}`。普通 `/api/runtime/status` 只附活动操作元数据，完成历史通过 `/api/operations?after=...&limit=...` 分页，完整结果按 operation ID 获取。等待队列按索引读取 100 条候选；无可执行候选时下一周期继续后面的窗口，不会被前一页阻塞。Web 调整顺序只改一个完整连续窗口。
 
+任务列表支持重复的 `status` 参数，例如 `status=running&status=stopping`，在同一次分页查询中按状态并集筛选；其他范围条件继续同时生效。Global 退出时合并查询活动状态，按 `task_id/client_id` 记录已受理的结束请求，每 0.5 秒检查收尾进度；传输结果不确定时允许重试，已在结束中的执行不重复提交。退出前仍等待活动控制调用和任务收尾。
+
+CMD 的 `operation_id` 必须属于当前执行器，不能仅凭业务结果包含 `id/state` 就复用它。同步指导命令返回可查询的已完成操作，其结果另存指导消息的排队状态；命令受理与指导被消费仍是两件事。
+
 Super 历史位于业务工作区 `.ucagent/multi_agent/history/<history_id>.sqlite3`。进度记录保存 `history_id`、累计指标及稳定的预算身份。新工作流生成新身份，续跑沿用原身份；归档期间仍消耗自动规划时间，人工等待和进程停止时间不计入剩余预算。原阶段/批次验收状态保持由 StageManager 管理。历史不是批准恢复或补充预算的依据。
 
 升级时先停止 Global、Master 和全部 Super，备份管理目录与任务进度文件，再显式运行：
@@ -154,6 +158,8 @@ python -m ucagent.runtime.task_store import-super /absolute/workspace/.ucagent/u
 任务摘要、执行展示和验收记录分别保存。Master 的 `displays` 集合按 `task_id/client_id` 保存阶段完整标题、失败次数、用时、统计、工具调用和最近文件；摘要接口不携带这些详情。Super 在运行期间保存最新展示，在执行停止且资源释放前保存最终展示，本地副本位于 `.ucagent/display/<client_id>.json`。Master 持久化后返回版本确认；过期版本和最终快照之后的普通更新不能覆盖历史。展示记录不参与任务验收。
 
 任务完成、断连和重新打开时沿用同一阶段渲染格式。断连时显示最近有效内容；正常结束后计时冻结。历史字段没有保存时显示不可用，不以零值补齐。Sub 的统计在关闭后端之前采集，父级验收后再更新阶段结果。精确的 Sub 状态通过父级 CMD 的 `/api/runtime/worker/{worker_id}` 获取，避免重复采集兄弟任务的文件和统计。
+
+实时树、单个 Sub 查询和持久展示共用同一次 attempt 的调度事实与展示数据。采集期间发生重试、归档或执行切换时重新读取，最多尝试三次；持续冲突时实时接口返回 503，前端保留最近有效内容，不能拼接旧统计与新执行编号。文件扫描不持有调度锁。
 
 Global 树按展开分支读取 `/api/task/{task_id}/children`，当前页之外的数据不进入节点缓存。任务与 Sub 历史支持前后游标分页；全局活动数量由范围内的活动任务聚合得到。Global 任务分页控件位于右侧 Agent 树底部，仅在存在多页时显示。Super 左栏直接展示阶段和 Sub 树，历史分页使用树内入口；Sub 页面不显示下级 Agent 区域。Super/Sub 左下角的 `ESC Back` 快捷键标签支持鼠标点击，与键盘 `ESC` 共用返回逻辑；若帮助、滚动或补全处于打开状态，先退出该状态，再返回上一界面。Sub 名称采用“阶段序号-阶段名-Sub 序号”，两个序号均从 1 开始，Sub 序号复用持久化的阶段内创建序列，翻页、重新打开和恢复执行均不重编号，当前与历史 Sub 按阶段顺序合并展示，读取错误在所属区域呈现。Web 历史链接进入 `/task/history/` 的可读详情页面。
 

@@ -58,6 +58,7 @@ class TaskRecord:
     budget: TaskBudget = field(default_factory=TaskBudget)
     result: dict | None = None
     error: str | None = None
+    warnings: list = field(default_factory=list)
     feedback: object = None
     artifacts: dict = field(default_factory=dict)
     inputs: dict = field(default_factory=dict)
@@ -307,7 +308,7 @@ class MultiAgentService(RecoveryControl):
         self._supervisor_failure_streaks = state["supervisor_failure_streaks"]
         self._replanned_execution_failures = {tuple(key) for key in state["replanned_execution_failures"]}
         if self.issue:
-            self.workflow_state = "waiting_human"
+            self.workflow_state = "paused" if self.issue["kind"] == "operator" else "waiting_human"
             self.agent._need_human = True
             self._paused_at = time.monotonic()
 
@@ -799,7 +800,7 @@ class MultiAgentService(RecoveryControl):
                 row = self.past_workers[key]
                 view = {**copy.deepcopy(row.get("display_state", {})),
                         **{field: copy.deepcopy(row.get(field)) for field in
-                           ("client_id", "plan_id", "stage_index", "attempt", "artifacts", "budget", "role", "display_name")},
+                           ("client_id", "plan_id", "stage_index", "attempt", "artifacts", "budget", "role", "display_name", "warnings")},
                         "worker_id": row["task_id"], "status": row["state"], "role": "sub",
                         "summary": str(row.get("summary") or "")[:4000],
                         "error": str(row.get("error") or "")[:2000]}
@@ -865,7 +866,7 @@ class MultiAgentService(RecoveryControl):
                       "validation": copy.deepcopy(r.validation),
                       "recovery_history": copy.deepcopy(r.budget.recovery_history[-5:]),
                       "evidence": list(r.tool_evidence[-10:]),
-                      "error": r.error, "role": r.spec.role or self.settings.default_role,
+                      "error": r.error, "warnings": copy.deepcopy(r.warnings), "role": r.spec.role or self.settings.default_role,
                       "budget": r.budget_status(self.settings.limits),
                       "activity": r.activity or (r.worker.backend.requests.status() if r.worker is not None
                           and getattr(r.worker.backend, "requests", None) is not None else None)}
@@ -877,20 +878,32 @@ class MultiAgentService(RecoveryControl):
                                 "planning_turns": sum(self._planning_turns.values())},
                     "events": list(self._events[-30:])}
 
-    def worker_snapshots(self):
-        """Expose detached worker views separately from the planner's task summaries."""
-        import copy
-        from .view import scope_mission
-        with self._cv:
-            records = [(r, r.worker, r.display_state) for r in self.records.values()]
-        views = {}
-        for record, worker, saved in records:
-            views[record.key] = (worker.display.snapshot() if worker is not None else copy.deepcopy(saved))
-            if not views[record.key]:
-                views[record.key] = {"mission": scope_mission(self.agent.stage_manager,
-                    (record.lease.root, *record.lease.steps)), "tools": [], "changed_files": [],
-                    "statistics": {}, "backend": record.role.backend}
-        return views
+    def worker_snapshots(self, worker_id=None):
+        """Capture scheduler facts and display data from the same worker attempt without locking file scans."""
+        from .view import scope_mission, WorkerSnapshotChanged
+        for _ in range(3):
+            with self._cv:
+                if worker_id is not None and worker_id not in self.records:
+                    raise KeyError(worker_id)
+                plan_id = self.records[worker_id].plan_id if worker_id is not None else None
+                rows = self.status(plan_id)["tasks"]
+                records = [(row, self.records[row["task_id"]], self.records[row["task_id"]].worker,
+                            copy.deepcopy(self.records[row["task_id"]].display_state))
+                           for row in rows if worker_id is None or row["task_id"] == worker_id]
+            views = {}
+            for row, record, worker, saved in records:
+                view = worker.display.snapshot() if worker is not None else saved
+                if not view:
+                    view = {"mission": scope_mission(self.agent.stage_manager,
+                        (record.lease.root, *record.lease.steps)), "tools": [], "changed_files": [],
+                        "statistics": {}, "backend": record.role.backend}
+                views[record.key] = {**view, **row}
+            with self._cv:
+                if all(self.records.get(record.key) is record and record.attempt == row["attempt"]
+                       and record.state == row["state"] and record.worker is worker
+                       for row, record, worker, _ in records):
+                    return views
+        raise WorkerSnapshotChanged("Sub execution changed during capture; refresh task status.")
 
     def wait(self, plan_id, timeout=30):
         """Provide bounded event waiting for MCP clients, never an unbounded tool call."""
@@ -933,6 +946,19 @@ class MultiAgentService(RecoveryControl):
             return (self._running > 0 or self._validating or self._workflow_lock.locked()
                     or self.workflow_state == "running"
                     or any(p["state"] == "running" for p in self.plans.values()))
+
+    @property
+    def execution_state(self):
+        """Project workflow scheduling into execution facts for the runtime and its views."""
+        with self._cv:
+            # A submitted MCP plan interrupts its planning turn, not the workflow.
+            stopping = self.agent._need_break or self._workflow_stop.is_set()
+            if self.has_active():
+                return "pausing" if stopping else "running"
+            if self.workflow_state in {"idle", "waiting_plan", "paused"} and stopping:
+                return "paused"
+            return {"waiting_plan": "idle", "needs_attention": "waiting_human"}.get(
+                self.workflow_state, self.workflow_state)
 
     def close(self, timeout=5):
         """Cancel and join workers; report pending owners instead of releasing live state."""
@@ -990,6 +1016,7 @@ class MultiAgentService(RecoveryControl):
                     self._totals["worker_starts"] += 1
                     r.state, r.attempt = "running", r.attempt + 1
                     r.result, r.error = None, None
+                    r.warnings = []
                     r.validation = None
                     r.display_state = {}
                     r.started = time.monotonic()
@@ -1021,6 +1048,15 @@ class MultiAgentService(RecoveryControl):
             finally:
                 from ucagent.util.log import close_worker_logs
                 close_worker_logs(record.key, attempt)
+
+    def warn_worker(self, record, step, error):
+        """Persist a nonessential worker failure separately from submitted and validated evidence."""
+        entry = {"step": step, "message": str(error)[:2000]}
+        with self._cv:
+            if entry in record.warnings:
+                return
+            record.warnings.append(entry)
+        warning(f"Sub {record.key} warning ({step}): {entry['message']}")
 
     def _execute_worker(self, record):
         """Retain capacity through construction, tool draining, and runner teardown."""
@@ -1108,7 +1144,7 @@ class MultiAgentService(RecoveryControl):
                 try:
                     record.display_state = worker.display.snapshot(final=True)
                 except Exception as display_error:
-                    warning(f"Worker display snapshot failed: {display_error}")
+                    self.warn_worker(record, "display", display_error)
             if worker is not None and not worker.closed:
                 try:
                     worker.close()

@@ -134,3 +134,18 @@ def test_global_mcp_prompt_uses_available_tools(tmp_path):
     assert "ContinueSuper(task_id, message)" in cfg.get_value("multi.global.prompts.system")
     assert "toffee-ut:ut" in prompt and "toffee-ut:ut" in cfg.get_value("multi.global.prompts.system")
     assert "RoleInfo" not in prompt and "ReadTextFile" not in prompt
+
+
+@pytest.mark.parametrize("backend", ["langchain", "codex"])
+def test_resolved_global_prompts_distinguish_stop_from_end(tmp_path, backend):
+    """Default, embedded and MCP prompts all teach the same per-task control decision."""
+    from ucagent.util.config import get_config
+    cfg = get_config(workspace=str(tmp_path), cfg_override={"multi.global.agent.backend.key_name": backend},
+                     workflow_config_file=str(ROOT / "ucagent/core/multi_agent/global_agent/workflow.yaml"))
+    for key in ("multi.global.prompts.system", "mission.prompt.system", "mcp_server.init_prompt"):
+        prompt = cfg.get_value(key)
+        assert '"停止/暂停/先停一下" (stop/pause) means PauseSuper' in prompt, key
+        assert '"结束/取消任务/终止进程" (end/cancel/terminate) means CancelSuper' in prompt, key
+        assert "PauseSuper(A), CancelSuper(B)" in prompt, key
+        assert "do not substitute cancellation or start/restart a task just to pause it" in prompt, key
+        assert "CancelSuper stops the task" not in prompt, key

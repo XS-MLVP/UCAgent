@@ -584,4 +584,9 @@ class WorkerSession:
                 self.backend.close()
         finally:
             if self._release_trace is not None:
-                self._release_trace()
+                release, self._release_trace = self._release_trace, None
+                try:
+                    release()
+                except Exception as error:
+                    # Tools are revoked and trace export cannot change task artifacts.
+                    self.service.warn_worker(self.record, "trace", error)

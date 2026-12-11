@@ -13,7 +13,7 @@ class View:
 
     def __init__(self, kind="budget"):
         self.calls = []
-        self.data = {"role": "super", "status": "waiting_input", "readonly": False, "connected": True,
+        self.data = {"role": "super", "status": "waiting_human", "readonly": False, "connected": True,
                      "stage_index": 1, "control_revision": 4, "children": [], "stages": [], "commands": [],
                      "recovery": {"issue": {"id": "pause-1", "kind": kind, "source": "runtime",
                         "summary": "Execution needs operator attention", "next_action": "Resolve and continue",
@@ -82,3 +82,21 @@ async def test_reply_requires_content_and_close_never_resumes():
         await pilot.click("#recovery-confirm")
         await pilot.pause(.2)
         assert view.calls[0]["action"] == "reply"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('role,status,label', [('super', 'succeeded', 'Succeeded'), ('sub', 'verified', 'Verified')])
+async def test_success_card_keeps_warning_separate_from_recovery(role, status, label):
+    """An accepted task with optional cleanup warnings stays successful and offers no resume action."""
+    view = View()
+    view.data.update(role=role, status=status, readonly=True, connected=False, recovery={},
+                     warnings=[{'step': 'trace', 'message': 'Trace export unavailable'}])
+    app = AttachApp(view)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause(.2)
+        title = app.screen.query_one('#recovery-title', Static).render()
+        summary = app.screen.query_one('#recovery-summary', Static).render()
+        assert label in str(title) and '1 warning(s)' in str(title)
+        assert 'Trace export unavailable' in str(summary)
+        assert not app.screen.query_one('#recovery-resume', Button).display
+        assert not app.screen.query_one('#recovery-grant', Button).display

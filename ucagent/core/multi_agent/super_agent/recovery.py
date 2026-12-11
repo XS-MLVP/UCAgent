@@ -289,7 +289,7 @@ class RecoveryControl:
             self._accepted_at_pause = {}
             self._accepted_at_pause, file_errors = self.accepted_files()
             self.issue["checks"].extend(file_errors[:20])
-            self.workflow_state = "waiting_human"
+            self.workflow_state = "paused" if kind == "operator" else "waiting_human"
             self.agent._need_human = True
             self.emit("workflow_attention", issue=copy.deepcopy(self.issue))
 

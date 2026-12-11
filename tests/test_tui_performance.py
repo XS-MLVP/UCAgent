@@ -401,7 +401,7 @@ async def test_initial_state_messages_and_input_do_not_wait_for_live_status(sub,
 def test_sub_initial_snapshot_preserves_pinned_history_without_live_query(listed):
     """First paint loads the exact historical worker even when the parent has relaunched."""
     historical = {"worker_id": "same-id", "client_id": "old", "attempt": 2,
-                  "historical": True, "status": "verified", "summary": "Original evidence"}
+                  "historical": True, "status": "verified", "state": "verified", "summary": "Original evidence"}
     current = {"worker_id": "same-id", "client_id": "new", "attempt": 1, "status": "running"}
     reads, requests = [], []
 
