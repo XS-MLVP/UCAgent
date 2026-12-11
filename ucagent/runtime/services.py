@@ -514,16 +514,22 @@ class ServiceManager:
             if (previous and not final and observation == self._display_observation
                     and now - self._display_captured_at < 30):
                 return copy.deepcopy(previous)
-            display = runtime_agent_display(runtime, task, final=final)
-            fields = set(display) - {"revision", "captured_at"}
-            if previous and all(previous.get(key) == display[key] for key in fields):
+            try:
+                display = runtime_agent_display(runtime, task, final=final)
+                fields = set(display) - {"revision", "captured_at"}
+                if previous and all(previous.get(key) == display[key] for key in fields):
+                    self._display_observation, self._display_captured_at = observation, now
+                    return copy.deepcopy(previous)
+                path = Path(self.agent.workspace) / ".ucagent" / "display" / (display["client_id"] + ".json")
+                atomic_json(path, display, private=True)
                 self._display_observation, self._display_captured_at = observation, now
+                self._display_snapshot = display
+                return copy.deepcopy(display)
+            except Exception as error:
+                # Display is optional evidence of presentation, never of task success.
+                # Return the unchanged revision so Master cannot confuse it with a final capture.
+                runtime.record_warning("display", error)
                 return copy.deepcopy(previous)
-            path = Path(self.agent.workspace) / ".ucagent" / "display" / (display["client_id"] + ".json")
-            atomic_json(path, display, private=True)
-            self._display_observation, self._display_captured_at = observation, now
-            self._display_snapshot = display
-            return copy.deepcopy(display)
 
     def heartbeat_payload(self):
         """Build the existing Master registration contract from injected control and services."""
@@ -554,9 +560,7 @@ class ServiceManager:
                 **(agent_meta if isinstance(agent_meta, dict) else {})}
         runtime = getattr(self.agent, "runtime_host", None)
         multi = getattr(self.agent, "multi_agent", None)
-        execution = runtime.snapshot().get("execution") if runtime else "idle"
-        if multi and multi.issue:
-            execution = "waiting_human"
+        execution = runtime.snapshot()["execution"] if runtime else multi.execution_state if multi else "idle"
         owner = multi if multi is not None else (runtime.operations if runtime else None)
         if owner and getattr(owner, "execution_admitting", False):
             execution = "resuming"

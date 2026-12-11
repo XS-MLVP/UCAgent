@@ -97,7 +97,9 @@ def test_master_commits_worker_page_before_ack_and_rejects_partial_invalid_page(
         invalid['worker_updates']['workers'] = [{**row, 'worker_id': 'valid-prefix'}, {**row, 'worker_id': '../escape'}]
         assert client.post('/api/register', headers=headers, json=invalid).status_code == 400
         server._save_db()
-        assert server.store.worker_page(task['task_id'])['workers'] == [server.store.workers[key]]
+        assert server.store.workers[key]['state'] == 'verified'
+        assert server.store.worker_page(task['task_id'])['workers'] == [
+            server.store.workers[key]]
         client.auth = ('', 'operator-test')
         assert client.get(f"/api/task/{task['task_id']}/worker/{client_id}/{row['worker_id']}").json()['worker']['readonly']
 

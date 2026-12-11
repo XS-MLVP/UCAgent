@@ -1076,7 +1076,7 @@ class MasterApiServer(
                 if key in runtime and task.get(key) != runtime[key]:
                     task[key] = runtime[key]
                     changed = True
-            if runtime.get("workers_drained") and runtime.get("execution") == "waiting_human":
+            if runtime.get("workers_drained") and runtime.get("execution") in {"paused", "waiting_human"}:
                 task["execution_reserved"] = False
         cmd_api_tcp = str(agent.get("cmd_api_tcp") or "").strip()
         if cmd_api_tcp:
@@ -1902,6 +1902,9 @@ class MasterApiServer(
         display = self.store.displays.get(str(task.get("task_id", "")) + "/" + str(task.get("client_id", "")))
         if display is not None:
             data["display_snapshot"] = copy.deepcopy(display)
+            data["display_snapshot"]["children"] = [copy.deepcopy(self.store.workers.get(
+                task["task_id"] + "/" + task["client_id"] + "/" + child["worker_id"], child))
+                for child in display.get("children", [])]
         data["history_complete"] = self.store.presentation_complete(task)
         if isinstance(data.get("cmd_api"), dict):
             data["cmd_api"].pop("password", None)

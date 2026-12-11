@@ -38,7 +38,12 @@ def master(tmp_path, monkeypatch):
         "simulator": ["verilator", "vcs", "gsim", "uvs"], "picker_args": [],
     }}, "master_api": {"max_task_count": 100}}).freeze()
     server = MasterApiServer(workspace=str(tmp_path / "master"), cfg=cfg)
-    return server, TestClient(server._app), bin_dir
+    try:
+        with TestClient(server._app) as client:
+            yield server, client, bin_dir
+    finally:
+        ok, message = server.stop()
+        assert ok, message
 
 
 def add_sources(server):
@@ -281,18 +286,22 @@ def test_no_available_priority_allows_master_but_blocks_compile(master, tmp_path
         "simulator": ["vcs", "verilator"],
     }}}).freeze()
     server = MasterApiServer(workspace=str(tmp_path / "unavailable-master"), cfg=cfg)
-    client = TestClient(server._app)
-    for endpoint in ("/api/launch/config", "/api/launch/simulators"):
-        response = client.get(endpoint)
-        assert response.status_code == 200
-        assert response.json()["default_simulator"] == ""
-        assert all(not item["enabled"] for item in response.json()["simulators"])
-    ws = server._create_workspace()
-    response = client.post(f"/api/workspace/{ws['workspace_id']}/{transport}", json={"selected_module": "Adder"})
-    assert response.status_code == 400
-    assert "No configured Picker simulator is available" in response.text
-    assert not Path(ws["workspace_dir"]).exists()
-    assert ws["workspace_id"] not in server._compile_runtime
+    try:
+        with TestClient(server._app) as client:
+            for endpoint in ("/api/launch/config", "/api/launch/simulators"):
+                response = client.get(endpoint)
+                assert response.status_code == 200
+                assert response.json()["default_simulator"] == ""
+                assert all(not item["enabled"] for item in response.json()["simulators"])
+            ws = server._create_workspace()
+            response = client.post(f"/api/workspace/{ws['workspace_id']}/{transport}", json={"selected_module": "Adder"})
+            assert response.status_code == 400
+            assert "No configured Picker simulator is available" in response.text
+            assert not Path(ws["workspace_dir"]).exists()
+            assert ws["workspace_id"] not in server._compile_runtime
+    finally:
+        ok, message = server.stop()
+        assert ok, message
 
 
 @pytest.mark.parametrize("transport", ["compile", "compile/stream", "compile/start"])

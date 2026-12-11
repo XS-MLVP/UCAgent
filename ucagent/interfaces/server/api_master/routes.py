@@ -1505,16 +1505,16 @@ class RoutesMixin:
             if task is None:
                 raise HTTPException(404, "Task not found")
             display = self.store.display_children.get(task_id + "/" + task["client_id"], {})
-            fields = ("task_id", "client_id", "worker_id", "display_name", "status", "attempt", "stage_index")
-            current = [{**{key: child.get(key) for key in fields}, "client_id": task["client_id"]}
-                       for child in display.get("children", [])]
             if after and before:
                 raise HTTPException(400, "Use either after or before")
-            page = self.store.worker_page(task_id, after=after, before=before, limit=limit, summary=True)
-            keys = {(child["client_id"], child["worker_id"]) for child in current}
-            history = [{**{key: row.get(key) for key in fields}, "historical": True}
-                       for row in page["workers"] if (row["client_id"], row["worker_id"]) not in keys]
-            return {"children": label_sub_agents(current + history), "complete": self.store.presentation_complete(task),
+            try:
+                page = self.store.worker_page(task_id, after=after, before=before, limit=limit, summary=True)
+            except ValueError as error:
+                raise HTTPException(400, str(error)) from error
+            keys = {(task["client_id"], child["worker_id"]) for child in display.get("children", [])}
+            children = [{**row, "historical": row.get("historical", False)
+                         or (row["client_id"], row["worker_id"]) not in keys} for row in page["workers"]]
+            return {"children": children, "complete": self.store.presentation_complete(task),
                     **{key: value for key, value in page.items() if key != "workers"}}
 
         @app.get("/api/task/{task_id}/workers", dependencies=[Depends(_check_password)])
@@ -1523,7 +1523,10 @@ class RoutesMixin:
             """List final worker summaries without embedding them in every task heartbeat."""
             if after and before:
                 raise HTTPException(400, "Use either after or before")
-            return self.store.worker_page(task_id, client_id=client_id, after=after, before=before, limit=limit, summary=True)
+            try:
+                return self.store.worker_page(task_id, client_id=client_id, after=after, before=before, limit=limit, summary=True)
+            except ValueError as error:
+                raise HTTPException(400, str(error)) from error
 
         @app.get("/api/task/{task_id}/worker/{client_id}/{worker_id}", dependencies=[Depends(_check_password)])
         def worker_detail(task_id: str, client_id: str, worker_id: str):
@@ -1531,9 +1534,11 @@ class RoutesMixin:
             row = self.store.workers.get(task_id + "/" + client_id + "/" + worker_id)
             if row is None:
                 raise HTTPException(404, "Worker history not found")
-            row = copy.deepcopy(row)
-            if row.get("status") in {"running", "queued", "cancelling"}:
-                row["status"] = "interrupted"
+            from ucagent.runtime.agent_view import project_worker_status
+            task = self._tasks.get(task_id, {})
+            if task.get("client_id") != client_id:
+                task = self.store.execution(task_id, client_id) or {}
+            row = project_worker_status(row, task)
             label_sub_agents([row])
             return {"worker": {**row, "historical": True, "readonly": True, "connected": False}}
 
@@ -1567,11 +1572,12 @@ class RoutesMixin:
                     "content": content.decode("utf-8", errors="replace"), "truncated": len(content) < receipt["size"]}
 
         @app.get("/api/tasks", summary="Page through task summaries", dependencies=[Depends(_check_password)])
-        def list_tasks(status: str = "", dut: str = "", q: str = "", after: str = "", before: str = "",
+        def list_tasks(status: list[str] = Query(default=[]), dut: str = "", q: str = "", after: str = "", before: str = "",
                        limit: int = Query(default=50, ge=1, le=100), workflow: str = "",
                        source: str = "", business: str = "", owner: str = "", client: str = ""):
             """Select a bounded indexed page before constructing public display rows."""
             from ucagent.runtime.agent_view import task_summary
+            status = list(dict.fromkeys(value for value in status if value))
             filters = {key: value for key, value in (("status", status), ("dut", dut), ("workflow", workflow),
                        ("source", source), ("business", business), ("owner", owner), ("client", client)) if value}
             # Search is an explicit historical query, never the background refresh path.
@@ -1579,7 +1585,7 @@ class RoutesMixin:
             watermark = self.store.watermark()
             if after and before:
                 raise HTTPException(400, "Use either after or before")
-            queued = status == "waiting" and not any((dut, q, workflow, source, business, owner, client))
+            queued = status == ["waiting"] and not any((dut, q, workflow, source, business, owner, client))
 
             def matching_tasks(*, after="", before="", limit):
                 """Apply the same ordering and search predicate to page rows and boundary probes."""
@@ -1746,6 +1752,9 @@ class RoutesMixin:
                     task = self._get_task(task_id)
                 except KeyError as exc:
                     raise HTTPException(status_code=404, detail=str(exc)) from exc
+                expected = body.get("expected_client_id")
+                if expected is not None and task["client_id"] != expected:
+                    raise HTTPException(409, "Stale client_id; inspect the current task before stopping")
                 if task["process_status"] in {"stopped", "failed"}:
                     return {"status": "ok", "task": self._task_public(task), "message": "Task already stopped"}
                 task["stop_requested"] = True
@@ -1774,7 +1783,9 @@ class RoutesMixin:
                         response = requests.post(self._cmd_proxy_url(task, "api/cmd"), json={"cmd": "shutdown"},
                             headers=self._build_proxy_headers(task["cmd_api"].get("password", ""), {}), timeout=5)
                         response.raise_for_status()
-                        graceful = response.json().get("status") == "ok"
+                        result = response.json()
+                        graceful = (result.get("status") == "accepted"
+                                    and result.get("data", {}).get("state") in {"queued", "running", "succeeded"})
                     except requests.RequestException as error:
                         self._append_task_log(task["stderr_log_path"], f"Graceful shutdown unavailable: {error}")
                 if not graceful:

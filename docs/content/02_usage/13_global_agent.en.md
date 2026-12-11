@@ -87,7 +87,13 @@ For an existing task, “continue”, “restart”, “recover” and “try ag
 
 `StartSuper` uses the same continuation path when it finds compatible unfinished work. Accepted results are reused. Several compatible candidates require an explicit `task_id` or `workspace_id`; a new task is created only when no compatible task exists or the user explicitly requests `independent=true`.
 
-Continuation reports `pending`, `succeeded` or `blocked` separately from task completion. Startup is not a claim that execution has resumed; Global follows startup and recovery, then delivers status automatically. A later interruption needs a new user instruction. `CancelSuper` stops the task and its Subs while preserving files and history. `MessageSuper` supplies guidance without resuming execution.
+Continuation operations return `pending`, `succeeded`, `blocked`, or `cancelled`, separately from task completion. Starting a process does not mean execution has resumed. Global follows startup and recovery and delivers status automatically. Requests to stop, pause, or stop for now use `PauseSuper`, which interrupts current work while keeping the Super process available. Active Subs are interrupted rather than frozen; `ContinueSuper` resumes saved progress. Pause requires an available Super after startup and before shutdown; queued/preparing tasks must finish startup or be cancelled. Use `CancelSuper` only for an explicit request to end, cancel, terminate, or shut down the process; it shuts down the Super and its Subs while preserving files and history. Interpret mixed instructions separately: “stop A, end B” means `PauseSuper(A)` and `CancelSuper(B)`. If pausing is unavailable, report that state; do not substitute shutdown or relaunch the task to pause it. `MessageSuper` adds guidance without resuming execution.
+
+One user request may own multiple Supers. `request_id` controls request attribution and launch budgets; continuation, pause and cancellation are deduplicated by message, task, and action. Replaying an operation returns its recorded result. After cancellation, a new explicit user instruction can continue the original task even within the same request. A new operation resets neither request budgets nor task failure counts. Continuation during shutdown waits for the old process to exit; another cancellation withdraws that wait. Completed continuation records retain their original results when a task execution is ended later.
+
+Automatic notifications may start downstream new work already requested by the user, but cannot continue, pause or cancel an existing task, including through `StartSuper`. New interruptions require new user instructions. After Global restarts, unfinished control operations become `blocked` and are not replayed. Each explicit `/continue TASK_ID`, `/pause TASK_ID` or `/cancel TASK_ID` input is a new operation.
+
+Control records are stored in the session's `session.sqlite3`. If startup requests a control import, stop Global and run `python -m ucagent.runtime.task_store import-controls <session_directory>`, using `<project>/output/default/` or `default/` beneath the configured output root. The command saves `session.before-controls.sqlite3` before converting records atomically. It preserves tasks, workspaces, and budgets and starts no tasks. Restart Global, inspect task status, then explicitly continue. Missing control records require recovery from a verified session backup; do not delete records to bypass deduplication.
 
 Existing Web or standalone workspaces can continue through an exact `source_workspace` or `workspace_id`. Master uses existing relaunch registration and checks DUT, workflow and saved configuration. An unprovable match is rejected; identical DUT names alone are insufficient. Changed source content, preparation options or business configuration cannot reuse stale successful evidence. Ordinary hidden inputs such as `.include/defs.vh` participate in the fingerprint. Changes after queue admission fail preparation explicitly; submit the updated source again. Tasks with the older fingerprint algorithm are not automatically considered compatible under the new algorithm.
 
@@ -140,7 +146,8 @@ Console retains scrolling and following. `clear` / Shift-Right clears only the d
 | Natural language | Start tasks, ask questions, or describe follow-up work |
 | `/agents` | Query Agent status |
 | `/open TASK_ID` | Open a specific Super |
-| `/cancel TASK_ID` | Cancel a Super and its owned execution |
+| `/pause TASK_ID` | Pause current work while keeping the Super process available |
+| `/cancel TASK_ID` | End the current execution and shut down the Super and its Subs |
 | `/continue TASK_ID` | Continue the original task with saved progress |
 | `/help` | Show Global interface commands |
 | `/quit` | Exit the Global host and clean up child processes |
@@ -150,7 +157,7 @@ Console retains scrolling and following. `clear` / Shift-Right clears only the d
 | Ctrl-Up/Down or Ctrl-K/J | Resize rows on Super/Sub pages |
 | F1 / Ctrl-T | Show shortcuts / choose a theme on Super/Sub pages |
 
-The Super page accepts registered Console commands such as `status` and `task_status`, including `/status` forms. Other plain text becomes supplemental guidance delivered at a safe planning boundary. Guidance from a Sub page goes to its parent Super rather than directly rewriting a running Sub task. Ctrl-C on a Super page interrupts that Super's operation without cancelling other Supers. Pause or cancel a Sub from its parent Super page.
+The Super page accepts registered Console commands such as `status` and `task_status`, including `/status` forms. Other plain text becomes supplemental guidance delivered at a safe planning boundary. Guidance from a Sub page goes to its parent Super rather than directly rewriting a running Sub task. Ctrl-C on a Super page pauses that Super's execution while retaining its process; other Supers keep running. Pause or cancel a Sub from its parent Super page.
 
 ## Viewing from Another Terminal
 
@@ -162,7 +169,7 @@ ucagent attach /absolute/path/to/session_dir --agent task-000001
 
 Attach connects to an existing instance without creating an Agent or rerunning a workflow. Closing the viewer does not stop tasks. Saved read-only status and messages remain viewable after task completion while Master is available; if Master is offline, reopen the project manager first.
 
-Same-root local Master discovery and verified local process execution are supported. Closing Global detaches from an existing external Master. When Global owns the Master, it stops referenced tasks and saves progress before closing. Reopening uses the same management space. Remote automatic discovery and managed-workflow container execution are not enabled. Workspace/process isolation is not an OS sandbox.
+Same-root local Master discovery and verified local process execution are supported. Closing Global detaches from an existing external Master. When Global owns the Master, it ends referenced task executions and saves progress before closing. Reopening uses the same management space. Remote automatic discovery and managed-workflow container execution are not enabled. Workspace/process isolation is not an OS sandbox.
 
 ## Global Tools
 
@@ -175,7 +182,8 @@ Same-root local Master discovery and verified local process execution are suppor
 | AgentHistory | Page through execution/Sub history or select details by client_id and worker_id |
 | MessageSuper | Deliver supplemental guidance to an active Super |
 | ContinueSuper | Continue the original task; recover its process automatically when needed |
-| CancelSuper | Stop the task and its Subs, retaining files and history |
+| PauseSuper | Stop or pause current work while keeping the Super available |
+| CancelSuper | End the current execution and shut down the Super and its Subs, retaining files and history |
 | ReadAgentArtifact | Read accepted artifacts within size limits and recheck file digests |
 
 Completion results include `dut_name` and `source_workspace` so follow-up tasks for "the same DUT" can explicitly reuse them. Different workflows prepare independently from the same source files by default; the entire previous task directory is not automatically used as new input. Completion results enter Global's subsequent conversation automatically, without repeated model status polling. To chain workflows, Global waits for upstream artifact acceptance before deciding the next launch. Inputs reference accepted artifacts through `task_id`, `client_id`, and `path` and are copied to target `inputs/` paths.
@@ -241,6 +249,8 @@ Super retains the Mission / Messages / Console layout and adds an execution stat
 
 Sub shows only its assigned stages, own tool statistics, tool-result bodies, and own Console. After an attempt ends, it indicates that Super is handling the task and offers a direct link to the parent. Text entered in Sub's input box is guidance for Super.
 
+Sub lists and history pages sort by stage, execution start time, and Sub sequence; earlier executions are marked `previous run`. Normal task termination waits for Subs to drain and saves final presentation snapshots. Global, Super, and Sub retain their content with updated status; ended details become read-only and their clocks stop. Full presentation snapshots are also saved periodically during execution. After an abnormal exit, pages show the last saved content and explicitly indicate that the final snapshot is unavailable. Completed Subs retain their results; unfinished Subs show `cancelled` or `interrupted` according to the task outcome. Presentation snapshots do not replace acceptance evidence, and message history still follows the logging settings.
+
 Use `ContinueSuper` or `/continue TASK_ID` for ordinary continuation. User replies go in `message`; budget additions and formal reviews still use the Super operator controls. A blocked result explains the required next action. If Global itself exits while continuation is pending, a fresh continuation request resumes the follow-up. See [Multi-Agent Pausing and Recovery](11_multi_agent.md#issue-categories-pausing-and-recovery) for operator controls.
 
 Explicit revalidation of accepted stages remains an operator action through Master `/api/relaunch`, with the current `expected_client_id`, `force_stage_index` and new `instruction`; ordinary continuation does not select a stage.
@@ -253,3 +263,40 @@ The Global tree displays at most 50 task summaries per page. Use `/next` and `/f
 `ListAgents(after="", limit=50)` returns `cursor` and `has_more`. `AgentHistory(task_id=..., kind="executions")` pages through executions; `kind="workers"` selects Sub history. Supply `client_id` for one execution and `worker_id` for a complete archived Sub result. Task summaries exclude historical bodies and logs.
 
 Existing management data requires explicit offline import. See [Multi-Agent architecture](../03_develop/12_multi_agent_architecture.en.md#history-storage-and-resource-bounds) for commands and limits. Archiving does not reset request budgets, notification deduplication or acceptance requirements.
+
+
+### Agent status and process lifetime
+
+Global trees, Super pages and Sub pages share one primary `status` vocabulary. Queued work uses
+`queued`, while Master retains process `waiting`. For a live Super,
+`status` follows execution (`idle`, `running`, `pausing`, `paused`, `waiting_human`, `handoff`,
+`completed`, `failed`); it does not simply repeat process `running`. Startup, shutdown and terminal
+process facts take precedence over stale execution snapshots. Process state remains separate in
+`process_status`, and evidence acceptance remains in `evidence_status`.
+
+An operator pause is `paused`; a missing input, review, environment prerequisite or exhausted budget
+is `waiting_human`. Global attention counts use the same `waiting_human` key. The Super workflow
+scheduler owns execution facts; Runtime projects `waiting_plan` to `idle` and `needs_attention` to
+`waiting_human` instead of maintaining separate interpretations in each view.
+Ending a planning call after submitting a plan is normal scheduling, not a workflow pause; read-only
+chat also preserves workflow state. Global confirms new pause notifications with the live instance
+before requesting user intervention, so an older heartbeat cannot undo an observed resume.
+Automatic notifications are labeled as runtime events. Model history includes only earlier turns,
+excluding later queued user instructions.
+
+Sub `status` maps submission to `validating` and retains `verified` after validation, displayed as **Verified**; its detailed
+`state` retains `submitted` or `verified`. Sub `needs_attention` remains distinct: it requests Super
+intervention, which may be automatic, rather than necessarily requiring a human. A completed Sub does
+not prove that the parent stage or whole task passed.
+Super `completed` is displayed as **Execution complete**. Only the Master's `task_outcome=succeeded` and
+`evidence_status=accepted` establish task success. Control-operation `succeeded` merely acknowledges
+the action; pause and shutdown can still be draining. Replaying an old pause does not pause a resumed
+execution again, and a new pause withdraws any pending continuation.
+
+Successful results are separate from presentation and tracing warnings. A final display capture or
+Sub trace export failure does not turn accepted `succeeded` / `verified` results into `failed`;
+trees show the warning count and details show its cause. Failed display capture retains the last
+valid snapshot and marks incomplete final presentation, while final heartbeats and acceptance continue.
+Progress persistence, artifact validation, execution teardown, result reporting and final heartbeat
+failures still block acceptance. Completing every stage does not replace formal Sub result submission.
+Failure diagnostics identify the failing step rather than using `mission_completed` as the error.

@@ -21,9 +21,10 @@ class GlobalInbox:
     RETAINED_TURNS = 20
     MAX_PENDING = 1000
 
-    def __init__(self, host, root):
+    def __init__(self, host, root, *, service=None):
         """Restore delivery state without replaying tool actions from interrupted turns."""
         self.host, self.events = host, host.events
+        self.service = service
         self.path = Path(root) / "inbox.json"
         self.items = json.loads(self.path.read_text()) if self.path.exists() else []
         for item in self.items:
@@ -134,13 +135,22 @@ class GlobalInbox:
                 context.checkpoint()
                 token = CURRENT_REQUEST.set(item["request_id"])
                 try:
-                    previous = [{"request_id": row["request_id"], "text": row["text"][:2000], "state": row["state"]}
-                                for row in self.items[-20:] if row is not item]
+                    with self.lock:
+                        earlier = copy.deepcopy(self.items[:self.items.index(item)][-self.RETAINED_TURNS:])
+                    previous = [{"request_id": row["request_id"], "text": row["text"][:2000], "state": row["state"],
+                                 "source": "notification" if row["event_id"] is not None else "user"}
+                                for row in earlier]
                     replies = [{"text": row["assistant_reply"], "truncated": row.get("reply_truncated", False)}
-                               for row in self.items[-20:] if row.get("assistant_reply")]
+                               for row in earlier if row.get("assistant_reply")]
                     context = "Persisted conversation context (historical, do not replay tool calls):\n" + json.dumps(
                         {"requests": previous, "assistant_messages": replies})
-                    self.host.agent.one_loop(context + "\nCurrent request:\n" + item["text"])
+                    heading = ("\nCurrent request:\n" if item["event_id"] is None else
+                               "\nAutomatic task notification (not a user instruction; recorded state may have changed):\n")
+                    if self.service is None:
+                        self.host.agent.one_loop(context + heading + item["text"])
+                    else:
+                        with self.service.delivering(item):
+                            self.host.agent.one_loop(context + heading + item["text"])
                     return {"reason": "round_complete"}
                 finally:
                     CURRENT_REQUEST.reset(token)

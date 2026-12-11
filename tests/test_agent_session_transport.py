@@ -158,3 +158,30 @@ def test_event_api_filters_before_recent_page_selection(view):
     assert not any(row.get("worker_id") for row in parent["data"])
     unfiltered = client.get("/api/events", params={"view": "activity", "after": 0, "limit": 1000}).json()
     assert {row.get("worker_id") for row in unfiltered["data"]} >= {None, "target", "sibling"}
+
+
+def test_pause_fences_execution_at_receiving_runtime(view):
+    """A proxy redirected to a replacement execution must not pause the new Agent."""
+    host, client = view
+    response = client.post('/api/runtime/pause', json={'expected_client_id': 'old-client'})
+    assert response.status_code == 409
+    assert not host.agent.is_break()
+    response = client.post('/api/runtime/pause', json={'expected_client_id': 'client-1'})
+    assert response.status_code == 200
+    assert response.json()['data']['execution'] == 'paused'
+    assert host.agent.is_break() and host.snapshot()['instance'] == 'ready'
+    assert client.get('/api/runtime/status').json()['data']['status'] == 'paused'
+
+
+def test_pause_transport_carries_exact_execution_identity(monkeypatch):
+    """The shared Master client uses the existing pause endpoint with an execution fence."""
+    from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
+    client = MasterTaskClient('http://unused.invalid')
+    calls = []
+    def request(method, path, *, body=None, params=None):
+        """Record the boundary payload without connecting to a real endpoint."""
+        calls.append((method, path, body))
+        return {'status': 'ok', 'data': {'execution': 'pausing'}}
+    monkeypatch.setattr(client, 'request', request)
+    assert client.pause_task('task', expected_client_id='run') == {'execution': 'pausing'}
+    assert calls == [('POST', '/task/task/cmd/api/runtime/pause', {'expected_client_id': 'run'})]

@@ -336,7 +336,7 @@ def test_inflight_planner_retains_ownership_and_cannot_submit_late(tmp_path, mon
         assert value.multi_agent.has_active()
         release.set()
         value.multi_agent.workflow_thread.join(4)
-        assert value.multi_agent.workflow_state == "waiting_human"
+        assert value.multi_agent.workflow_state == ("paused" if action == "pause" else "waiting_human")
         assert value.multi_agent.issue["kind"] == ("operator" if action == "pause" else "budget")
         assert not value.multi_agent.records
     finally:
@@ -448,7 +448,7 @@ def test_cancelled_task_does_not_get_automatically_replanned(tmp_path, monkeypat
         assert value.multi_agent.status()["running"] == 1
         release.set()
         value.multi_agent.workflow_thread.join(4)
-        assert value.multi_agent.workflow_state == "waiting_human"
+        assert value.multi_agent.workflow_state == "paused"
         assert value.multi_agent.issue["kind"] == "operator"
         assert len(planner.contexts) == 1
         assert value.is_break()
@@ -551,7 +551,7 @@ def test_background_super_owns_model_slot_and_cancel_can_resume(tmp_path, monkey
         value.multi_agent.cancel("plan-1")
         release.set()
         value.multi_agent.workflow_thread.join(4)
-        assert value.multi_agent.workflow_state == "waiting_human"
+        assert value.multi_agent.workflow_state == "paused"
         assert value.multi_agent.issue["kind"] == "operator"
         operation = host.registry.execute("continue", session).data
         outcome = host.operations.wait(operation["id"], 5)

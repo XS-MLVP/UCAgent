@@ -353,12 +353,12 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
                     run = next(iter(rows), None)
                     if run and run.get("cmd_api", {}).get("status") == "running":
                         run.update(client.cmd(run["task_id"], "runtime/status")["data"])
-                        run["status"] = "waiting_input" if run.get("execution") == "waiting_human" else "running"
-                    if run and run.get("status") == "waiting_input":
+                        run["status"] = "waiting_human" if run.get("execution") == "waiting_human" else "running"
+                    if run and run.get("status") == "waiting_human":
                         break
                 assert process.poll() is None, log.read_text()[-10000:]
                 time.sleep(.05)
-            assert run and run.get("status") == "waiting_input", log.read_text()[-10000:]
+            assert run and run.get("status") == "waiting_human", log.read_text()[-10000:]
             view = SuperAgentView(DiskRunProvider(sessions[0].parent), run["task_id"])
             snapshot = view.snapshot()
             issue = snapshot["recovery"]["issue"]
@@ -604,3 +604,144 @@ def test_real_child_config_inherits_private_execution_settings(process_fixture):
     for path in workspace.rglob("*"):
         if path.is_file() and path.suffix in {".json", ".jsonl", ".log"} and "private_launch" not in path.parts:
             assert marker not in path.read_text(errors="replace"), str(path)
+
+
+@pytest.mark.parametrize("pause_first", [False, True])
+def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pause_first, monkeypatch):
+    """Real HTTP stop drains a live MCP worker and preserves its complete page after process exit."""
+    import time
+    from ucagent.util.config import get_config
+    from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentView
+    from types import SimpleNamespace
+    workspace, plugin, config = process_fixture
+    cfg = yaml.safe_load(config.read_text())
+    cfg['common']['agent']['backend']['fixture_multi']['args']['argv'].append('--stop-fixture')
+    config.write_text(yaml.safe_dump(cfg))
+    server = MasterApiServer(workspace=str(workspace), cfg=get_config(str(config), workspace=str(workspace)),
+                             host='127.0.0.1', port=0, sock='', password='stop-test', access_key='stop-report')
+    assert server.start()[0]
+    sessions = None
+    try:
+        client = MasterTaskClient.discover(workspace)
+        request = {'workflow': 'multi-evidence:verify', 'applications': ['multi-evidence:verify'],
+            'application_sources': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace),
+            'dut_name': 'DUT', 'instruction': 'Verify evidence', 'role': 'super',
+            'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi'}}}},
+            'owner_session_id': str(workspace / 'output/default'), 'base_root': str(workspace / 'output'),
+            'execution_policy': {'max_parallel_supers': 1, 'max_runs_per_request': 3},
+            'use_zip_workspace': False, 'request_id': 'stop-request', 'submission_key': 'stop-submission'}
+        task = client.submit(request)
+        deadline = time.monotonic() + 50
+        child = None
+        while time.monotonic() < deadline:
+            row = client.task(task['task_id'])
+            saved = row.get('display_snapshot', {})
+            child = next((item for item in saved.get('children', [])
+                          if item.get('status') == 'running' and item.get('statistics', {}).get('Tool Calls', 0) >= 2), None)
+            if child:
+                break
+            time.sleep(.1)
+        assert child is not None, {key: row.get(key) for key in ('process_status', 'error', 'exit_code', 'display_snapshot')}
+        provider = SimpleNamespace(client=client, agent_status=lambda key, **kwargs: client.status(key))
+        parent = SuperAgentView(provider, task['task_id'])
+        live = parent.snapshot()
+        matching = [item for item in live['children'] if item['worker_id'] == child['worker_id']]
+        assert len(matching) == 1, matching
+        assert matching[0]['client_id'] == task['client_id']
+        assert matching[0]['status'] == 'running' and not matching[0].get('historical')
+        selected = SubAgentView(parent, child['worker_id'], client_id=task['client_id']).initial_snapshot()
+        assert selected['connected'] and not selected['historical'] and not selected['readonly']
+        guidance = client.guide(task['task_id'], 'Preserve the current verification artifacts.')
+        operation = client.operation(task['task_id'], guidance['operation_id'])
+        assert operation['state'] == 'succeeded'
+        assert operation['result']['state'] == 'queued'
+        assert operation['id'] != operation['result']['id']
+        if pause_first:
+            original_pid = row['pid']
+            paused = client.pause_task(task['task_id'], expected_client_id=task['client_id'])
+            assert paused['execution'] in {'pausing', 'paused'}
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                paused = client.status(task['task_id'])
+                if paused['execution'] == 'paused':
+                    break
+                time.sleep(.1)
+            assert paused['status'] == paused['execution'] == 'paused', paused
+            assert paused['process_status'] == 'running' and paused['pid'] == original_pid
+            assert paused['client_id'] == task['client_id']
+            summary = next(item for item in client.tasks() if item['task_id'] == task['task_id'])
+            deadline = time.monotonic() + 10
+            while summary['status'] != 'paused' and time.monotonic() < deadline:
+                time.sleep(.1)
+                summary = next(item for item in client.tasks() if item['task_id'] == task['task_id'])
+            assert summary['status'] == 'paused', summary
+            assert client.task(task['task_id'])['execution'] == 'paused'
+            issue = paused['recovery']['issue']
+            assert issue['kind'] == 'operator'
+            response = client.recover(task['task_id'], {'issue_id': issue['id'], 'action': 'resume'})
+            assert response['status'] == 'accepted'
+            deadline = time.monotonic() + 20
+            resumed_child = None
+            while time.monotonic() < deadline:
+                resumed = client.status(task['task_id'])
+                resumed_child = next((item for item in resumed['children']
+                                      if item['status'] == 'running'), None)
+                if resumed['execution'] == 'running' and resumed_child:
+                    break
+                time.sleep(.1)
+            assert resumed['execution'] == resumed['status'] == 'running' and resumed_child, resumed
+            assert resumed['client_id'] == task['client_id'] and resumed['pid'] == original_pid
+        sessions = None
+        shutdown_calls = []
+        closing_started = time.monotonic()
+        if pause_first:
+            from ucagent.core.multi_agent.global_agent.session_contracts import GlobalSettings
+            from ucagent.runtime.agent_sessions import AgentSessions
+            service = SimpleNamespace(settings=GlobalSettings(launch_profiles={"standard": {}}), catalog=None, delivery=None)
+            sessions = AgentSessions(service, workspace, client=client)
+            sessions.owns_master = True
+            request_method = client.request
+            def observed(method, path, **kwargs):
+                """Count real shutdown requests while retaining the production HTTP transport."""
+                shutdown_calls.append((method, path, kwargs.get('params', {})))
+                return request_method(method, path, **kwargs)
+            monkeypatch.setattr(client, 'request', observed)
+            assert not sessions.close()['closed']
+        else:
+            response = client.stop_task(task['task_id'], expected_client_id=task['client_id'])
+            assert response['process_status'] == 'stopping'
+        deadline = time.monotonic() + 35
+        while time.monotonic() < deadline:
+            closed = sessions.close()['closed'] if sessions else True
+            ended = client.task(task['task_id'])
+            if closed and ended['process_status'] in {'stopped', 'failed'} and ended.get('history_complete'):
+                break
+            time.sleep(.1)
+        assert ended['process_status'] == 'stopped', ended
+        if sessions:
+            assert closed
+            assert sum(path.endswith('/stop') for _, path, _ in shutdown_calls) == 1
+            queries = [params for _, path, params in shutdown_calls if path == '/api/tasks']
+            assert all(isinstance(params['status'], list) for params in queries)
+            assert len(queries) <= int((time.monotonic() - closing_started) / .5) + 2
+        assert ended['task_outcome'] == 'cancelled' and ended['exit_code'] != -15
+        assert ended['history_complete'] and ended['display_snapshot']['final']
+        assert parent.snapshot()['readonly']
+        final = SubAgentView(parent, child['worker_id'], client_id=task['client_id']).initial_snapshot()
+        assert final['readonly'] and final['final'] and not final.get('partial')
+        assert final['status'] == 'cancelled'
+        assert final['mission']['stages'] and not any(s['time_running'] for s in final['mission']['stages'])
+        assert final['backend'] == child['backend']
+        assert final['statistics']['Tool Calls'] >= child['statistics']['Tool Calls']
+        assert any(tool['name'] == 'EditTextFile' and tool['call_count'] == 1 for tool in final['tools'])
+        assert any(item['path'] == 'out/result.txt' for item in final['changed_files'])
+        tree = client.request('GET', f"/api/task/{task['task_id']}/children")['children']
+        assert tree[0]['status'] == final['status']
+    finally:
+        if sessions:
+            sessions.owns_master = False
+            sessions.close()
+        for row in list(server._tasks.values()):
+            if row.get('process_status') not in {'stopped', 'failed'}:
+                server._terminate_task(row)
+        server.stop()

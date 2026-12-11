@@ -247,6 +247,9 @@ async def main():
                 else:
                     assert "SubmitTaskResult" in names and "SubAgentTool" not in names
                     assert "Complete" not in names
+                    if "--stop-fixture" in options:
+                        await call("EditTextFile", path="out/result.txt", content="in-progress evidence")
+                        await asyncio.Event().wait()
                     if "--batch-fixture" in options:
                         assert "Check" in names and "CompleteSubStage" not in names
                         name = "second" if resumed else "first"

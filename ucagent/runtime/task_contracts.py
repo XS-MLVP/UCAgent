@@ -50,7 +50,11 @@ class TaskClient(Protocol):
         """Continue one task with a fenced execution identity."""
         ...
 
-    def stop_task(self, task_id):
+    def pause_task(self, task_id, *, expected_client_id):
+        """Pause the identified execution while retaining its Super process."""
+        ...
+
+    def stop_task(self, task_id, *, expected_client_id=None):
         """Request task shutdown and return its current state."""
         ...
 

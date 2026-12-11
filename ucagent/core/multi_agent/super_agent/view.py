@@ -12,6 +12,10 @@ import heapq
 from ucagent.util.output import AGENT_ACTOR
 
 
+class WorkerSnapshotChanged(RuntimeError):
+    """A worker changed repeatedly during capture; callers must retry rather than mix attempts."""
+
+
 def worker_actor(agent, record):
     """Keep logical Sub identity stable while identifying each execution attempt."""
     from ucagent.util.config import Config
@@ -146,7 +150,12 @@ class WorkerDisplay:
                 usage = observed.get("usage") or observed.get("provider_usage", {}).get("all", {})
                 for key, label in (("input_tokens", "Input Tokens"), ("output_tokens", "Output Tokens")):
                     if key in usage: stats[label] = usage[key]
-            return copy.deepcopy({"mission": scope_mission(worker.stage_manager, self.stages),
+            mission = scope_mission(worker.stage_manager, self.stages)
+            if self.ended_at:
+                for stage in mission["stages"]:
+                    stage["time_running"] = False
+            return copy.deepcopy({"mission": mission, "final": bool(self.ended_at),
+                                  "captured_at": time.time(),
                                   "changed_files": files, "tools": tools, "statistics": stats,
                                   "backend": worker.cfg.agent.backend.key_name,
                                   "use_skills": worker.cfg.get_value("skill.use_skill", False)})

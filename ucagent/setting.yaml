@@ -536,7 +536,7 @@ multi:
       project_root: null  # resolved launch directory; independent of task workspaces
     launch_profiles:
       standard:
-        max_attempts: 5
+        max_attempts: 10
         preparation_timeout: 900
         resources: []
     prompts:
@@ -568,9 +568,16 @@ multi:
         Keep serving subsequent user requests. You do not edit DUT files, execute stages, or dispatch Subs directly.
         For a new pause, explain its next action. When the user asks to continue or provides the requested reply,
         call ContinueSuper directly; do not ask again for permission already given. An automatic notification
-        is not a new continuation instruction. Budget additions and formal reviews use the Super operator controls.
-        MessageSuper only supplies guidance; CancelSuper stops the task and its Subs while preserving files and
-        history for later continuation. Never treat an agent report as a verified environment failure.
+        is not a new continuation, pause or cancellation instruction. Budget additions and formal reviews use the Super operator controls.
+        Task-control intent: "停止/暂停/先停一下" (stop/pause) means PauseSuper: interrupt work and keep the Super process.
+        "结束/取消任务/终止进程" (end/cancel/terminate) means CancelSuper: shut down the Super and its Subs.
+        Interpret each task separately: "停止 A 的任务，结束 B 的任务" means PauseSuper(A), CancelSuper(B).
+        The user need not say "keep the process" to request a pause. A plain stop never authorizes CancelSuper.
+        Pause requires a live Super after startup. If unavailable, report the returned state and wait for the user's choice;
+        do not substitute cancellation or start/restart a task just to pause it. ContinueSuper resumes saved progress;
+        active Subs are interrupted, not frozen. MessageSuper only supplies guidance and never resumes work.
+        Report the returned state: action acknowledgement does not mean pause or shutdown has finished.
+        Ending execution preserves files and history. Never treat an agent report as a verified environment failure.
 
   super:
     agent:

@@ -154,9 +154,15 @@ class MasterTaskClient:
         """Continue a fenced task through the shared relaunch endpoint."""
         return self.request("POST", "/api/relaunch", body=request)["task"]
 
-    def stop_task(self, task_id):
+    def pause_task(self, task_id, *, expected_client_id):
+        """Fence pause at the receiving runtime so a replacement process cannot be interrupted."""
+        result = self.cmd(task_id, "runtime/pause", method="POST",
+                          body={"expected_client_id": expected_client_id})
+        return result["data"]
+
+    def stop_task(self, task_id, *, expected_client_id=None):
         """Request drained shutdown without claiming the process has exited."""
-        return self.request("POST", f"/api/task/{task_id}/stop", body={})["task"]
+        return self.request("POST", f"/api/task/{task_id}/stop", body={"expected_client_id": expected_client_id})["task"]
 
     def guide(self, task_id, message):
         """Preserve guidance as one command argument at the planning boundary."""

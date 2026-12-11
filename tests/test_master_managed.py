@@ -207,11 +207,12 @@ def test_interrupted_preparation_preserves_partial_assets(managed):
         restored.stop()
 
 
-def test_scoped_credentials_and_late_heartbeat_cannot_release_new_capacity(managed):
+@pytest.mark.parametrize("execution", ["paused", "waiting_human"])
+def test_scoped_credentials_and_late_heartbeat_cannot_release_new_capacity(managed, execution):
     """Reporting keys cannot control another task or undo a newly reserved execution."""
     server, request = managed
     task = prepare(server, request)
-    task.update(process_status="starting", child_access_key="child-test", execution="waiting_human", workers_drained=True)
+    task.update(process_status="starting", child_access_key="child-test", execution=execution, workers_drained=True)
     with TestClient(server._app) as client:
         headers = {"X-Access-Key": "child-test"}
         assert client.post("/api/register", headers=headers, json={"id": "someone-else"}).status_code == 403
@@ -220,10 +221,10 @@ def test_scoped_credentials_and_late_heartbeat_cannot_release_new_capacity(manag
             "task_id": task["task_id"], "agent_id": task["client_id"], "reservation": "new-reservation"})
         assert reserve.status_code == 200, reserve.text
         server._merge_task_agent_runtime_info(task, {"extra": {"runtime": {
-            "execution": "waiting_human", "workers_drained": True, "reservation": "old-reservation"}}})
+            "execution": execution, "workers_drained": True, "reservation": "old-reservation"}}})
         assert task["execution_reserved"] and task["execution"] == "running"
         server._merge_task_agent_runtime_info(task, {"extra": {"runtime": {
-            "execution": "waiting_human", "workers_drained": True, "reservation": "new-reservation"}}})
+            "execution": execution, "workers_drained": True, "reservation": "new-reservation"}}})
         assert task["execution_reserved"] is False
         task["resolved_command"] = ["ucagent", "--master", "127.0.0.1:1", "child-test", "--override", "secret=value"]
         response = client.get(f"/api/task/{task['task_id']}/command", auth=("", "operator-test"))
@@ -274,11 +275,12 @@ def test_request_budget_and_old_submission_keys_survive_relaunch(managed, monkey
     assert next(iter(saved.values()))["submissions"] == ["submit-1", "continue-1"]
 
 
-def test_paused_execution_releases_only_drained_capacity_across_sessions(managed):
+@pytest.mark.parametrize("execution", ["paused", "waiting_human"])
+def test_paused_execution_releases_only_drained_capacity_across_sessions(managed, execution):
     """Named resources stay occupied until draining and cannot be reacquired while another task uses them."""
     server, request = managed
     task = prepare(server, request)
-    task.update(process_status="running", execution="waiting_human", workers_drained=False)
+    task.update(process_status="running", execution=execution, workers_drained=False)
     other = {**request, "owner_session_id": "other-session", "submission_key": "other"}
     assert not server._workflow_capacity(other)
     task["workers_drained"] = True
@@ -745,3 +747,65 @@ def test_managed_automatic_services_bind_in_child(managed, monkeypatch):
     assert args["export_cmd_api"].split()[0].endswith(":0")
     assert args["web_console"].split()[0].endswith(":-1")
     assert args["web_terminal"].split()[0].endswith(":0")
+
+
+def test_stop_rejects_stale_execution_before_mutating_task(managed):
+    """A delayed stop of an earlier client must not stop the current queued execution."""
+    server, request = managed
+    task = server._run_task_launch(request)
+    client = TestClient(server._app)
+    response = client.post(f"/api/task/{task['task_id']}/stop", auth=("", "operator-test"),
+                           json={"expected_client_id": "previous-client"})
+    assert response.status_code == 409
+    assert task['process_status'] == 'waiting' and not task.get('stop_requested')
+    response = client.post(f"/api/task/{task['task_id']}/stop", auth=("", "operator-test"),
+                           json={"expected_client_id": task['client_id']})
+    assert response.status_code == 200
+    assert task['process_status'] == 'stopped'
+
+
+def test_stop_accepts_real_cmd_response_without_signalling_process(managed, tmp_path, monkeypatch):
+    """An accepted shutdown from the actual CMD route must drain rather than fall back to SIGTERM."""
+    from test_runtime_host import make_host
+    from ucagent.interfaces.server.api_cmd.server import ControlApiServer
+    server, request = managed
+    task = prepare(server, request)
+    task.update(process_status='running', cmd_api={'status': 'running', 'host': '127.0.0.1',
+                                                  'port': 12345, 'password': 'test-password'})
+    host, _ = make_host(tmp_path / 'child', mode='console')
+    host.agent.cfg.set_value('cmd_api', {'xpra': {}})
+    host.start()
+    child = ControlApiServer(host.controller, host_control=host, operations=host.operations,
+                             registry=host.registry, services=host.services, password='test-password')
+    terminated = []
+    monkeypatch.setattr(server, '_terminate_task', lambda *args, **kwargs: terminated.append(True))
+    try:
+        with TestClient(child._app) as cmd, TestClient(server._app) as master:
+            def post(url, *, json, headers, timeout):
+                """Bridge the Master stop call to the real child command protocol."""
+                return cmd.post('/api/cmd', json=json, auth=('', 'test-password'))
+            monkeypatch.setattr('requests.post', post)
+            response = master.post(f"/api/task/{task['task_id']}/stop", auth=('', 'operator-test'))
+            assert response.status_code == 200, response.text
+            assert response.json()['task']['process_status'] == 'stopping'
+            assert not terminated
+            assert host.wait(5)['instance'] == 'closed'
+    finally:
+        host.request_shutdown()
+        host.wait(5)
+
+
+@pytest.mark.parametrize('force,command_state', [(False, 'failed'), (True, 'succeeded')])
+def test_stop_still_terminates_when_rejected_or_explicitly_forced(managed, monkeypatch, force, command_state):
+    """Only an accepted nonfailed graceful operation suppresses process termination."""
+    server, request = managed
+    task = prepare(server, request)
+    task.update(process_status='running', cmd_api={'status': 'running', 'host': '127.0.0.1', 'port': 12345})
+    terminated = []
+    monkeypatch.setattr(server, '_terminate_task', lambda task, force=False: terminated.append(force))
+    monkeypatch.setattr('requests.post', lambda *args, **kwargs: SimpleNamespace(raise_for_status=lambda: None,
+        json=lambda: {'status': 'accepted', 'data': {'state': command_state}}))
+    with TestClient(server._app) as client:
+        response = client.post(f"/api/task/{task['task_id']}/stop", auth=('', 'operator-test'), json={'force': force})
+        assert response.status_code == 200, response.text
+    assert terminated == [force]

@@ -154,11 +154,11 @@ def init_msg_logger(name: str = "ucagent-msg", level: int = logging.INFO,
 
 
 def msg_msg(msg: str, end: str = "\n"):
-    """Record exact message fragments once, after any frontend forwarding completes."""
+    """Record message fragments to attached files after frontend forwarding completes."""
     if is_silent() or MESSAGE_LOG_DEFERRED.get():
         return
     logger = get_msg_logger()
-    if logger:
+    if logger is not None and logger.handlers:
         logger.info(msg, extra={"end": end})
 
 
@@ -173,10 +173,11 @@ def message(msg: str, end: str = "\n"):
 
 
 def log_msg(msg: str, level = logging.INFO, end: str = "\n"):
+    """Write to attached file handlers without a stderr fallback after cleanup."""
     if is_silent() and level < logging.ERROR:
         return
     logger = get_log_logger()
-    if logger:
+    if logger is not None and logger.handlers:
         extra = {"end": end}
         if level == logging.DEBUG:
             logger.debug(msg, extra=extra)

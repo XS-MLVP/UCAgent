@@ -41,7 +41,9 @@ class Client:
     def tasks(self, **filters):
         """Return detached management-space facts."""
         mapping = {"source": "source_workspace", "owner": "owner_session_id", "business": "business_key", "status": "process_status", "dut": "dut_name"}
-        return copy.deepcopy([row for row in self.rows.values() if all(row.get(mapping.get(key, key)) == value for key,value in filters.items())])
+        return copy.deepcopy([row for row in self.rows.values() if all(
+            row.get(mapping.get(key, key)) in value if isinstance(value, (list, tuple, set, frozenset))
+            else row.get(mapping.get(key, key)) == value for key, value in filters.items())])
 
     def task_page(self, *, after="", before="", limit=50, **filters):
         """Emulate stable indexed pages and explicit continuation metadata."""
@@ -59,7 +61,7 @@ class Client:
         rows = [row for row in self.rows.values() if row.get("workflow") in workflows
                 and any(Path(row["source_workspace"]).is_relative_to(root) for root in roots)
                 and row["process_status"] not in {"stopped", "failed"} and not row.get("task_outcome")]
-        return {"active": len(rows), "waiting_input": sum(row.get("execution") == "waiting_human" for row in rows)}
+        return {"active": len(rows), "waiting_human": sum(row.get("execution") == "waiting_human" for row in rows)}
 
     def changes(self, after):
         """Expose test mutations as idempotent observations without launching work."""
@@ -101,9 +103,16 @@ class Client:
         """Record fenced continuation through the common test transport."""
         return self.request("POST", "/api/relaunch", body=request)["task"]
 
-    def stop_task(self, task_id):
+    def pause_task(self, task_id, *, expected_client_id):
+        """Pause an exact execution without releasing its process or launching another one."""
+        self.calls.append(("POST", "pause", {"task_id": task_id, "expected_client_id": expected_client_id}))
+        assert self.rows[task_id]["client_id"] == expected_client_id
+        self.rows[task_id]["execution"] = "paused"
+        return {"instance": "ready", "execution": "paused"}
+
+    def stop_task(self, task_id, *, expected_client_id=None):
         """Record a task stop without creating execution resources."""
-        return self.request("POST", f"/api/task/{task_id}/stop", body={})["task"]
+        return self.request("POST", f"/api/task/{task_id}/stop", body={"expected_client_id": expected_client_id})["task"]
 
     def guide(self, task_id, message):
         """Record guidance without changing execution state."""
@@ -256,10 +265,12 @@ def test_tools_use_canonical_schema_and_protected_recovery(runtime):
         assert to_mcp_tool(tool).parameters
     assert "workflow" in tools["StartSuper"].args_schema.model_fields
     assert set(tools["ContinueSuper"].args_schema.model_fields) == {"task_id", "message"}
-    assert len(tools) == 11
+    assert len(tools) == 12
+    assert set(tools["PauseSuper"].args_schema.model_fields) == {"task_id"}
     assert tools["AgentHistory"].args_schema.model_fields["limit"].default == 20
     task_id = start(runtime)["task_id"]
-    result = tools["ContinueSuper"].invoke({"task_id": task_id})
+    with runtime.service.delivering({"id": "message-1", "request_id": "request-1", "event_id": None}):
+        result = tools["ContinueSuper"].invoke({"task_id": task_id})
     assert result["continuation"]["status"] == "pending"
     with pytest.raises(ValueError):
         tools["ContinueSuper"].args_schema(task_id=task_id, force_stage_index=0)

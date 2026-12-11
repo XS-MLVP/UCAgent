@@ -9,7 +9,7 @@ from textual.containers import Horizontal, Vertical
 from textual.reactive import reactive
 from textual.screen import Screen
 from textual.widgets import Static, Tree, HelpPanel, Button, Input, Footer
-from ucagent.interfaces.terminal.tui.widgets.recovery import RecoveryPanel, RecoveryDialog
+from ucagent.interfaces.terminal.tui.widgets.recovery import RecoveryPanel, RecoveryDialog, status_label
 
 from ucagent.interfaces.terminal.presentation import format_mission, format_status, format_data
 from ucagent.interfaces.terminal.tui.agent_view import SubAgentView, SuperAgentView
@@ -69,7 +69,7 @@ class AgentTaskPanel(TaskPanel):
         mission = snapshot.get("mission")
         if mission:
             live = snapshot.get("connected") and (snapshot.get("role") != "sub"
-                or snapshot.get("status") in {"running", "submitted", "cancelling"})
+                or snapshot.get("status") in {"running", "validating", "cancelling"})
             delta = max(0, time.monotonic() - self._clock_received) if live else 0
             self.query_one("#task-list", Static).update(Text.from_ansi("\n".join(format_mission(
                 mission, use_skills=snapshot.get("use_skills", False), elapsed_delta=delta))))
@@ -105,7 +105,9 @@ class AgentTaskPanel(TaskPanel):
         notice = self.query_one("#workers-notice", Static)
         notice.display = not sub and bool(snapshot.get("workers_error"))
         notice.update(snapshot.get("workers_error", ""))
-        rows = [((x.get("client_id"), x["worker_id"]), x.get("display_name", x["worker_id"]), x.get("status", ""))
+        rows = [((x.get("client_id"), x["worker_id"]), x.get("display_name", x["worker_id"])
+                 + (" · previous run" if x.get("client_id") not in {None, snapshot.get("client_id")} else "")
+                 + (f" · {len(x['warnings'])} warning(s)" if x.get("warnings") else ""), status_label(x.get("status", "unknown")))
                 for x in snapshot.get("children", [])]
         if not sub:
             if snapshot.get("workers_has_previous"):
@@ -138,11 +140,15 @@ class AgentTaskPanel(TaskPanel):
         for tool in snapshot.get("tools", []):
             tools.append(f"{tool['name']}({tool['call_count']}) ", style="yellow" if tool["is_hot"] else "")
         self.query_one("#tool-status", Static).update(tools)
-        state = f"{snapshot.get('status', 'unknown')} | {snapshot.get('task_id', '')}"
+        state = f"{status_label(snapshot.get('status', 'unknown'))} | {snapshot.get('task_id', '')}"
+        if snapshot.get("process_status"):
+            state += f" | Process: {snapshot['process_status']}"
+        if snapshot.get("evidence_status"):
+            state += f" | Evidence: {snapshot['evidence_status']}"
         if snapshot.get("readonly"): state += " | read-only"
         if snapshot.get("connected") is False and not snapshot.get("final"): state += " | disconnected"
-        if snapshot.get("final"): state += " | saved final state"
-        if snapshot.get("partial"): state += " | some historical fields unavailable"
+        if snapshot.get("partial"): state += " | last saved state; final snapshot unavailable"
+        elif snapshot.get("final"): state += " | saved final state"
         if snapshot.get("statistics"): state += "\n" + format_status(snapshot["statistics"])
         self.query_one("#status-summary", Static).update(Text(state))
 
@@ -161,7 +167,7 @@ class AgentStatusBar(StatusBar):
         parts.extend([f"Backend: {snapshot.get('backend', '—')}",
                       f"Stream: {stats.get('Stream', '—')}",
                       f"Mode: {stats.get('Interaction Mode', '—')}"])
-        if snapshot.get("role") == "sub": parts.insert(0, f"Sub: {snapshot.get('status', 'unknown')}")
+        if snapshot.get("role") == "sub": parts.insert(0, f"Sub: {status_label(snapshot.get('status', 'unknown'))}")
         self._raw_text = " | ".join(parts)
         self.query_one("#status-left", Static).update(Text(self._truncate_left(self._raw_text)))
 
@@ -179,7 +185,7 @@ class AgentScreen(Screen):
 
     BINDINGS = [Binding("escape", "back", "Back", priority=True, key_display="ESC",
                         tooltip="Return to the previous screen"),
-                Binding("ctrl+c", "interrupt", "Cancel operation", priority=True),
+                Binding("ctrl+c", "interrupt", "Pause execution", priority=True),
                 Binding("ctrl+q", "back", "Back", priority=True, show=False),
                 Binding("f1", "toggle_help", "Help"),
                 Binding("ctrl+t", "choose_theme", "Theme")]
@@ -526,7 +532,7 @@ class AgentScreen(Screen):
         if command == "help":
             history_help = ("/workers-next · /workers-previous · /workers-first: worker history pages\n"
                             if isinstance(self.view, SuperAgentView) else "")
-            self.console_panel.append_output("Enter a registered command or supplemental instruction. Sub guidance goes to its Super.\n" + history_help + "Esc/back: return · Ctrl-C: interrupt · Ctrl-arrows: resize · F1: shortcuts\n" + ", ".join(sorted(self.command_names())) + "\n", sync_to_console=False)
+            self.console_panel.append_output("Enter a registered command or supplemental instruction. Sub guidance goes to its Super.\n" + history_help + "Esc/back: return · Ctrl-C: pause · Ctrl-arrows: resize · F1: shortcuts\n" + ", ".join(sorted(self.command_names())) + "\n", sync_to_console=False)
             return
         try:
             if self.snapshot_data.get("readonly"):

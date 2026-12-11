@@ -36,7 +36,8 @@ class SuperAgentView:
             for key in ("mission", "statistics", "backend", "tools", "changed_files", "use_skills"):
                 if key not in row and key in previous:
                     row[key] = previous[key]
-        connected = row.get("cmd_api", {}).get("status") == "running" and not row.get("connection_error")
+        connected = (row.get("process_status") not in {"stopped", "failed"}
+                     and row.get("cmd_api", {}).get("status") == "running" and not row.get("connection_error"))
         self.last_snapshot = {**row, "connected": connected, "readonly": not connected,
                               "stream_id": f"{self.task_id}/{row['client_id']}"}
         return self.last_snapshot
@@ -76,6 +77,9 @@ class SuperAgentView:
         self.worker_first = history.get("first", "")
         self.workers_previous = history.get("has_previous", False)
         live = row.get("children", [])
+        if history.get("has_more") or history.get("has_previous"):
+            page_keys = {(child["client_id"], child["worker_id"]) for child in history["workers"]}
+            live = [child for child in live if (child.get("client_id", row["client_id"]), child["worker_id"]) in page_keys]
         keys = {(child.get("client_id", row["client_id"]), child["worker_id"]) for child in live}
         archived = [{**child, "historical": True, "readonly": True, "connected": False}
                     for child in history["workers"] if (child["client_id"], child["worker_id"]) not in keys]
@@ -156,7 +160,8 @@ class SuperAgentView:
 
     def cancel_operation(self):
         """Pause through the common runtime control endpoint."""
-        return self.client.cmd(self.task_id, "runtime/pause", body={}, method="POST")
+        row = self.last_snapshot or self.initial_snapshot()
+        return self.client.pause_task(self.task_id, expected_client_id=row["client_id"])
 
 
 class SubAgentView:
@@ -183,7 +188,8 @@ class SubAgentView:
 
     def snapshot(self, *, live=True):
         """Project the pinned worker using live or saved parent state."""
-        if self.last_snapshot and self.last_snapshot.get("historical"):
+        if (self.last_snapshot and self.last_snapshot.get("historical")
+                and self.last_snapshot.get("final") and not self.last_snapshot.get("partial")):
             return self.last_snapshot
         if live:
             if self.client_id is None:
@@ -213,6 +219,10 @@ class SubAgentView:
         self.client_id = child.get("client_id", parent.get("client_id"))
         historical = child.get("historical", False) or self.client_id != parent.get("client_id")
         self.worker_attempt = child.get("attempt", 1)
+        previous = self.last_snapshot or {}
+        if previous.get("client_id") == self.client_id and previous.get("attempt") == self.worker_attempt:
+            child = {**{key: previous[key] for key in ("mission", "statistics", "backend", "tools", "changed_files", "use_skills")
+                        if key in previous}, **child}
         self.last_snapshot = {**child, "role": "sub", "task_id": self.task_id, "worker_id": self.worker_id,
                 "children": [], "workflow": parent.get("workflow", ""),
                 "historical": historical, "readonly": historical or parent["readonly"],
