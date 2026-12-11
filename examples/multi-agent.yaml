@@ -1,0 +1,25 @@
+# Interactive: ucagent ./workspace --config docs/examples/multi-agent.yaml
+# Direct task: ucagent toffee-ut ./workspace Adder --config docs/examples/multi-agent.yaml
+# Configure model credentials separately.
+runtime_options: {agent_mode: multi}
+common:
+  agent:
+    backend: {key_name: opencode}
+multi:
+  global:
+    policy:
+      allowed_workflows: [toffee-ut:ut]
+    launch_profiles:
+      standard:
+        super:
+          agent:
+            backend: {key_name: codex}
+          delegation:
+            max_subagents: 2
+          launch:
+            no_embed_tools: true
+  sub:
+    roles:
+      worker:
+        agent:
+          backend: {key_name: langchain}
