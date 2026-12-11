@@ -26,12 +26,10 @@ UCAgent is an automated hardware verification agent focused on unit testing chip
 
 - Linux / macOS, Python 3.11+, and Git
 - At least 4GB RAM suggested; actual requirements depend on the DUT size
-- OpenCode, installed with authentication and a model configured
-- RTL simulation tool: [Picker](https://github.com/XS-MLVP/picker)
+- OpenCode for the examples below, installed with authentication and a model configured. See [MCP integration](https://ucagent.open-verify.cc/en/content/01_start/03_mcp_mode/) for other Code Agents.
+- Required tool: Picker([https://github.com/XS-MLVP/picker](https://github.com/XS-MLVP/picker))
 
-See the [installation guide](https://ucagent.open-verify.cc/en/content/01_start/00_installation/) for tool setup. The examples below use OpenCode; see [MCP integration](https://ucagent.open-verify.cc/en/content/01_start/03_mcp_mode/) for other Code Agents.
-
-Run these commands in Bash (run `bash` first if using another shell), with `python3` version 3.11 or newer. Set up the model and simulation tools above before starting verification.
+Run these commands in Bash (run `bash` first if using another shell), with `python3` version 3.11 or newer. Set up the Code Agent and required tools above before starting verification.
 
 To use a free OpenCode model, list the models available locally, then configure one in the same terminal that will launch UCAgent:
 
@@ -103,7 +101,7 @@ python -m pip install --upgrade pip  # Update pip in the active virtual environm
 python -m pip install .  # Install UCAgent and dependencies from this source and register the ucagent command
 ```
 
-Run all Make commands below from the repository root. In each new terminal, enter the repository and activate `.venv`.
+Run all Make commands below from the repository root. In each new terminal, enter the repository and activate `.venv`. Make targets run the local source; after editing it, rerun `python -m pip install .` to update the installed `ucagent` command.
 
 ### 2. Start verification
 
@@ -142,7 +140,7 @@ The package bundles these common workflows:
 
 The current source defaults new single tasks to `toffee-ut:ut`, unless user configuration overrides it; consult the installed release's help when using pip. Global chooses a workflow from your request; the requests above explicitly select ToffeeUT.
 
-Pip users can list applications with `ucagent --list-apps` and select a workflow for a single task with `--application application-ID:workflow-name`. Source Make targets use `APPLICATION`, for example:
+Pip users can list applications with `ucagent --list-apps` and select a workflow for a single task with `--application application-ID:workflow-name`. Single-task source Make targets use `APPLICATION`, for example:
 
 ```bash
 make test_Adder APPLICATION=toffee-ut:ut  # Run Adder with the ToffeeUT workflow selected explicitly
@@ -152,7 +150,7 @@ Extensions such as Formal, RTL2Spec, DesignWithPPA, and ACT4 are provided in the
 
 ## Inspect results and continue tasks
 
-The paths below are relative to the directory where you launch UCAgent:
+The paths below apply to the ToffeeUT examples with default directories and are relative to the directory where you launch UCAgent. Other workflows or custom workspace and output settings may use different paths:
 
 - **Global tasks:** Results are in `workspace/output/task-*/workspace/ut_project/`.
 - **`make test_Adder`:** Results are in `workspace/Adder/ut_project/`.
@@ -231,7 +229,7 @@ See the [Web Master guide](https://ucagent.open-verify.cc/en/content/02_usage/07
 
 **Cannot find the `ucagent` command?**
 
-Pip users should activate the installation's virtual environment. Source users can run Make commands directly from the repository root.
+Pip users should activate the installation's virtual environment. Source users should activate the virtual environment containing the installed dependencies, then run Make commands from the repository root.
 
 **Missing `examples/Adder` or Make targets?**
 
