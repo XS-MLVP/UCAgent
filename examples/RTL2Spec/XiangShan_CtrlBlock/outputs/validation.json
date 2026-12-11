@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "module": "CtrlBlock",
+  "config": "DefaultConfig",
+  "workflow": "xiangshan-design-document",
+  "plugin_version": "0.7.0",
+  "template_version": "v9.0.0",
+  "completed_at": "2026-12-11T06:40:42.246538+00:00",
+  "checks": {
+    "ok": true,
+    "phase": "final",
+    "warnings": []
+  },
+  "semantic_proof": "Unrun",
+  "simulation": "Unrun",
+  "formal": "Unrun",
+  "artifact_sha256": {
+    "CtrlBlock_design_document_zh.md": "27ae490c996b94435ae2030b52629a3b46193e33d0a1abeb53489f2875359a75",
+    "CtrlBlock_document_quality_review.md": "a87692a86800315c6a72c0c7b22cb9479ddcacf54ec113f0c974bcc0f31b50fd",
+    "CtrlBlock_verification_plan_zh.md": "f7857620d5c43238d4505bc41bb73e47f3955e5ca54ef98423f07a2ab4520fe9",
+    "evidence/CtrlBlock.sv": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa",
+    "evidence/manifest.json": "eb8670110feb8f80b1685d5c3b1f3774768752c2b3f5d5518c3538a9cf2c244f",
+    "evidence/ports.csv": "1ee2c6bcb50c7a9ae9b7ee1392232e3799808a8407fe76ce3c9e6957d7726c2a",
+    "evidence/ports.md": "1b4efc59307316be732df98724c1b302fd4c45ff31a26e5def94d7fbf0ca38fd",
+    "semantic_review.json": "bb48755cdf9687008397c396806b92dada8a42527d9384439f58b6ad8063d31b"
+  },
+  "signature": "4d29a01006e41abd7111bf8bc024a62abcfab9430b8dada7efd63ac74bcb7279"
+}

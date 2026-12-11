@@ -16,9 +16,12 @@ from .generic_evidence import validate_generic_evidence
 from .sv_frontend import port_shape
 from .interface_definitions import contract_cells, markdown_cell, verified_definition
 
-# Localized artifact labels live with the runtime writing resources.
-TEMPLATE = Path(__file__).resolve().parent / "guide_doc/chip_design_document_template_zh.md"
-ARTIFACT_TEXT = json.loads(TEMPLATE.with_name("artifact_templates.json").read_text(encoding="utf-8"))
+PACKAGE = Path(__file__).resolve().parent
+GUIDES = PACKAGE / "guide_doc"
+TEMPLATE = PACKAGE / "templates/design_document_zh.md"
+PLAN_TEMPLATE = TEMPLATE.with_name("verification_plan_zh.md")
+QUALITY_TEMPLATE = TEMPLATE.with_name("document_quality_review.md")
+ARTIFACT_TEXT = json.loads((PACKAGE / "assets/artifact_templates.json").read_text(encoding="utf-8"))
 FIELDS = ARTIFACT_TEXT["metadata_fields"]
 MARKDOWN = MarkdownIt("commonmark").enable("table")
 METADATA_RE = re.compile(r"<!-- rtl2spec: (.*?) -->", re.S)
@@ -175,9 +178,10 @@ def document_sections(text: str, *, template: bool = False) -> list[dict]:
     return sections
 
 
-def validate_structure(text: str, module: str) -> list[dict]:
+def validate_structure(text: str, module: str, *, plan: bool = False) -> list[dict]:
     """Match required headings/order and minimum table counts to the template."""
-    expected = document_sections(TEMPLATE.read_text(encoding="utf-8"), template=True)
+    template = PLAN_TEMPLATE if plan else TEMPLATE
+    expected = document_sections(template.read_text(encoding="utf-8"), template=True)
     observed = document_sections(text)
     errors = []
     position = 0
@@ -228,35 +232,70 @@ def validate_structure(text: str, module: str) -> list[dict]:
                 )
             )
     for error in errors:
+        guide = "verification_plan_guide.md" if plan else "design_document_guide.md"
         error["next_action"] = (
-            "Follow guide_doc/chip_design_document_template_zh.md: restore the indicated heading/order/minimum table; retain inapplicable sections with a reason. Additional evidence tables are allowed when they do not redefine an existing fact."
+            f"Follow guide_doc/{guide}: restore the indicated heading/order/minimum table; retain inapplicable sections with a reason. Additional evidence tables are allowed when they do not redefine an existing fact."
         )
     return errors
 
 
 def template_version() -> str:
-    """Read the sole current template version from the bundled writing reference."""
-    text = TEMPLATE.read_text(encoding="utf-8")
-    match = re.search(r"^> .*?(v\d+\.\d+\.\d+)\s*$", text, re.M)
-    if not match:
-        raise ValueError("plugin template version missing; reinstall the plugin")
-    return match.group(1)
+    """Read the shared structure version; never stamp artifacts from unlike templates."""
+    versions = []
+    for path in (TEMPLATE, PLAN_TEMPLATE):
+        matches = re.findall(r"^> 模板结构版本：(v\d+\.\d+\.\d+)$", path.read_text(encoding="utf-8"), re.M)
+        if len(matches) != 1:
+            raise ValueError(f"{path.name}: expected one template structure version; reinstall the plugin")
+        versions.append(matches[0])
+    if versions[0] != versions[1]:
+        raise ValueError(f"Design and verification plan template versions differ: {versions}; reinstall matching templates")
+    return versions[0]
 
 
 def artifact_paths(
     root: Path, module: str, output_dir: str = "outputs"
-) -> tuple[Path, Path]:
-    """Return the current design document and quality report paths."""
+) -> tuple[Path, Path, Path]:
+    """Return the design, verification plan and quality report in reading order."""
     from .evidence import local_path, output_root
 
     folder = output_root(root, output_dir)
     return tuple(
-        local_path(root, folder / path)
-        for path in (
-            f"{module}_design_document_zh.md",
-            f"{module}_document_quality_review.md",
-        )
+        local_path(root, folder / f"{module}_{template.name}")
+        for template in (TEMPLATE, PLAN_TEMPLATE, QUALITY_TEMPLATE)
     )
+
+
+def scaffold_documents(root: Path, module: str, config: str, *, generic: bool = False,
+                       output_dir: str = "outputs") -> dict:
+    """Create missing authoring files only after validating this run's signed evidence."""
+    validator = validate_generic_evidence if generic else validate_evidence
+    validator(root, module, config, output_dir)
+    folder = output_root(root, output_dir)
+    if root.resolve() / output_dir != folder:
+        raise ValueError(f"Use the original output directory, not a symbolic link: {output_dir}")
+    template_version()
+    pending = {}
+    for template in (TEMPLATE, PLAN_TEMPLATE, QUALITY_TEMPLATE):
+        path = folder / f"{module}_{template.name}"
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError(f"Expected a regular document, not a link or directory: {path.name}")
+        text = template.read_text(encoding="utf-8").replace('[DUT]', module).replace('[config]', config)
+        for companion in (TEMPLATE, PLAN_TEMPLATE):
+            text = text.replace(f']({companion.name})', f']({module}_{companion.name})')
+        pending[path] = text.replace('{OUT}', output_dir).replace('{DUT}', module)
+    created, preserved = [], []
+    for path, text in pending.items():
+        name = str(path.relative_to(root))
+        try:
+            with path.open('x', encoding='utf-8') as handle:
+                handle.write(text)
+        except FileExistsError:
+            if path.is_symlink() or not path.is_file():
+                raise
+            preserved.append(name)
+        else:
+            created.append(name)
+    return {"ok": True, "created": created, "preserved": preserved}
 
 
 def require_clean_output(root: Path, output_dir: str = "outputs") -> None:
@@ -396,11 +435,11 @@ def update_metadata(
     generic: bool = False,
     output_dir: str = "outputs",
 ) -> None:
-    """Add current evidence metadata to the design document and quality report."""
+    """Stamp both deliverables and their quality report with the same evidence baseline."""
     validator = validate_generic_evidence if generic else validate_evidence
     manifest, _ = validator(root, module, config, output_dir)
-    design, report = artifact_paths(root, module, output_dir)
-    texts = [path.read_bytes().decode("utf-8") for path in (design, report)]
+    paths = artifact_paths(root, module, output_dir)
+    texts = [path.read_bytes().decode("utf-8") for path in paths]
     source_field = "source_baseline" if generic else "xiangshan_commit"
     values = {
         key: manifest[key]
@@ -421,8 +460,7 @@ def update_metadata(
         + json.dumps(marker_values, ensure_ascii=False, sort_keys=True)
         + " -->"
     )
-    for index in range(2):
-        text = texts[index]
+    for index, text in enumerate(texts):
         lines = text.splitlines(keepends=True)
         source_records = {s["evidence_id"]: s for s in manifest["related_sources"]}
         for row in markdown_rows(text):
@@ -456,9 +494,9 @@ def update_metadata(
                 newline = "\r\n" if lines[row["line"]].endswith("\r\n") else "\n"
                 lines[row["line"]] = "| " + " | ".join(updated) + " |" + newline
         text = "".join(lines)
-        if index == 1:
+        if index == 2:
             text = update_related_sources_report(
-                text, manifest["related_sources"], texts[0], generic=generic
+                text, manifest["related_sources"], dict(zip(paths[:2], texts[:2])), generic=generic
             )
         newline = "\r\n" if "\r\n" in text else "\n"
         if len(METADATA_RE.findall(text)) == 1:
@@ -466,7 +504,7 @@ def update_metadata(
         else:
             text = METADATA_RE.sub("", text).rstrip() + newline * 2 + marker + newline
         texts[index] = text if text.startswith(("\n", "\r\n")) else newline + text
-    for path, text in zip((design, report), texts):
+    for path, text in zip(paths, texts):
         path.write_text(text, encoding="utf-8")
     print(
         "Updated document metadata; content and signoff conclusions require author review."
@@ -476,7 +514,7 @@ def update_metadata(
 def update_related_sources_report(
     text: str,
     related_sources: list[dict[str, object]],
-    document_text: str = "",
+    documents: dict[Path, str],
     *,
     generic: bool = False,
 ) -> str:
@@ -505,14 +543,15 @@ def update_related_sources_report(
             ]
         )
         for source in related_sources:
-            references = [
-                str(index)
-                for index, line in enumerate(document_text.splitlines(), 1)
-                if source["evidence_id"] in line
-            ]
+            references = []
+            for path, document_text in documents.items():
+                numbers = [str(index) for index, line in enumerate(document_text.splitlines(), 1)
+                           if source["evidence_id"] in line]
+                if numbers:
+                    references.append(f"{path.name} lines {', '.join(numbers)}")
             rows.append(
                 "| {evidence_id} | {module} | `{path}:{line}` | `{sha256}` | {references} |".format(
-                    references=("lines " + ", ".join(references)) if references else "not cited yet",
+                    references=", ".join(references) if references else "not cited yet",
                     **source,
                 )
             )

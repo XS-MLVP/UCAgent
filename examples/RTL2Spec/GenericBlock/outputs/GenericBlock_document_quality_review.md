@@ -51,11 +51,11 @@ The current document may cite these source files with the listed evidence IDs.
 
 | Evidence ID | Module | Source location | Source SHA-256 | Document references |
 | --- | --- | --- | --- | --- |
-| E-REL-A63E93E7094D | rtl2spec.json | `inputs/GenericBlock/rtl2spec.json:1` | `84ee98184d1ab25d16bbfec7a40ba397146f841196265eee1de32edfb7e8a076` | lines 104, 250, 281, 283, 292, 296 |
+| E-REL-A63E93E7094D | rtl2spec.json | `inputs/GenericBlock/rtl2spec.json:1` | `84ee98184d1ab25d16bbfec7a40ba397146f841196265eee1de32edfb7e8a076` | GenericBlock_design_document_zh.md lines 106, 161, 192, 194, 203, 207 |
 
 <!-- rtl2spec-related-sources:end -->
 
-<!-- rtl2spec: {"config": "Generic", "date": "2026-12-11", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v8.0.0"} -->
+<!-- rtl2spec: {"config": "Generic", "date": "2026-12-11", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v9.0.0"} -->
 
 <!-- rtl2spec-acceptance:start -->
 

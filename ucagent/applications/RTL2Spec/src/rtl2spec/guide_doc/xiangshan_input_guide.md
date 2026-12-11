@@ -26,4 +26,4 @@ outputs/
     actions.jsonl
 ```
 
-manifest 由工具生成并校验；不得手工修改。正式设计文档的完整参考例见 guide_doc/generation_guide.md，固定结构见 guide_doc/chip_design_document_template_zh.md。
+manifest 由工具生成并校验；不得手工修改。下一阶段分别按 guide_doc/design_document_guide.md 和 guide_doc/verification_plan_guide.md 编写两份文档；两份指南各含对应模板的完整成品示例。

@@ -7,7 +7,7 @@ import pytest
 
 from conftest import RTL, complete_review, draft
 from rtl2spec.contracts import tables_by_section
-from rtl2spec.documents import ARTIFACT_TEXT, TEMPLATE, artifact_paths, generate_port_scaffold, update_metadata
+from rtl2spec.documents import ARTIFACT_TEXT, GUIDES, artifact_paths, generate_port_scaffold, update_metadata
 from rtl2spec.generic_evidence import generate_generic
 from rtl2spec.interface_definitions import definition_path, load_definition
 from rtl2spec.review import finalize
@@ -15,7 +15,7 @@ from rtl2spec.validation import validate
 
 
 def write_definition(root, module='Sbuffer'):
-    example = TEMPLATE.with_name('interface_definition.md').read_text().split('```json\n')[1].split('\n```')[0]
+    example = (GUIDES / 'interface_definition.md').read_text().split('```json\n')[1].split('\n```')[0]
     value = json.loads(example)
     value['module'] = module
     standard, custom = value['interfaces']
@@ -47,7 +47,7 @@ def test_optional_interfaces_end_to_end(workspace, command, generic):
     assert manifest['interface_definition'] == {'path': 'inputs/Sbuffer.interfaces.json',
                                                 'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}
     draft(workspace)
-    design, _ = artifact_paths(workspace, 'Sbuffer')
+    design, _, _ = artifact_paths(workspace, 'Sbuffer')
     scaffold = (folder / 'evidence/ports.md').read_text()
     table = scaffold[scaffold.index('| 用户定义接口'):].replace(
         'TODO', 'OPEN-SENDER-01：等待上游提供实现以核对。', 1).replace('TODO', 'E-RTL-01：组合输出取当前输入。')
@@ -58,8 +58,8 @@ def test_optional_interfaces_end_to_end(workspace, command, generic):
     text = text.replace('测试激励 / DUT', '上游发送方 / DUT').replace('DUT / 检查器', 'DUT / 错误收集器')
     assert '| `input.data` | `接收上游数据供组合转发` |' in scaffold
     text = text.replace('提供需组合转发的数据', '接收上游数据供组合转发')
-    design.write_text(text.replace('\n\n### 签核状态', '\n| `OPEN-SENDER-01` | input.data 未见发送端 | 环境假设 | 核对上游实现 | Open |\n'
-                                   '| `OPEN-DOMAIN` | io_result.power_domain 缺电源域资料 | 域归属 | 确认域映射 | Open |\n\n### 签核状态'))
+    design.write_text(text.replace('\n\n## 附录 A', '\n| `OPEN-SENDER-01` | input.data 未见发送端 | 环境假设 | 核对上游实现 | Open |\n'
+                                   '| `OPEN-DOMAIN` | io_result.power_domain 缺电源域资料 | 域归属 | 确认域映射 | Open |\n\n## 附录 A'))
     update_metadata(workspace, 'Sbuffer', config, generic=generic)
     original = design.read_text()
 
@@ -204,7 +204,7 @@ def test_invalid_signal_attributes(tmp_path, attributes):
 
 
 def test_published_interface_examples(tmp_path):
-    guide = TEMPLATE.with_name('interface_definition.md').read_text()
+    guide = (GUIDES / 'interface_definition.md').read_text()
     examples = [json.loads(block.split('\n```')[0]) for block in guide.split('```json\n')[1:]]
     (tmp_path / 'inputs').mkdir()
     for example in examples:
@@ -217,7 +217,7 @@ def test_published_interface_examples(tmp_path):
             table = next(table for tables in tables_by_section(guide).values() for table in tables
                          if table['header'] == ARTIFACT_TEXT['signal_attribute_header'])
             assert expected == {tuple(row['cells'][:4]) for row in table['rows']}
-    shutil.copytree(TEMPLATE.parents[3] / 'examples/GenericBlock', tmp_path / 'inputs/GenericBlock')
+    shutil.copytree(GUIDES.parents[2] / 'examples/GenericBlock', tmp_path / 'inputs/GenericBlock')
     generate_generic(tmp_path, 'GenericBlock', 'Generic')
     scaffold = generate_port_scaffold(tmp_path, 'GenericBlock', 'Generic', generic=True).read_text()
     assert '| `reg.write` | `使能时将上游数据写入寄存器` |' in scaffold

@@ -1,14 +1,16 @@
 
 # RTL2Spec Documentation Generation
 
-RTL2Spec is a separately installable UCAgent application in `ucagent/applications/RTL2Spec/`. It produces a Chinese design document, functional checkpoints, a test plan, and a quality report from either XiangShan Chisel/Scala source and RTL generated at the same commit and configuration, or user-supplied Verilog/SystemVerilog.
+RTL2Spec is an optional UCAgent application. It accepts existing Verilog/SystemVerilog or generates RTL from XiangShan Chisel/Scala sources at a specified commit and configuration. It produces two Chinese documents: a design specification explaining how the module behaves, and a verification plan that refers to those behaviors by ID. They share the same evidence and quality report.
 
-The default documentation workflow has four stages:
+The workflow has four stages:
 
-1. **Collect evidence**: Check the inputs, generate or capture RTL, and record the ports and input baseline.
-2. **Write the document**: Use the template to describe module behavior, interfaces, and verification plans. Record unresolved questions as `OPEN-*`.
-3. **Review against source**: Check each behavior, source reference, and test plan entry against the source, and record findings and evidence gaps.
-4. **Finalize**: Check that the document structure, evidence, and references agree, and record the current deliverables. Mermaid diagrams stay in Markdown.
+1. **Capture evidence**: Capture the supplied RTL or generate the target XiangShan RTL. Record the source baseline and exact ports.
+2. **Draft the documents**: Once evidence is available, create missing drafts from templates without overwriting existing edits. Fill in the design specification, verification plan, and quality report; record unresolved claims as `OPEN-*`.
+3. **Review against source**: Check each documented behavior against the implementation and the corresponding checks in the verification plan.
+4. **Validate and package**: Check the documents, evidence, and references together and publish the expert review archive.
+
+Enabling FMAgent adds a module-specification preparation stage before these four. Optional Skills help identify interface transactions and derive checks; the same acceptance criteria apply without them.
 
 RTL2Spec requires Python 3.11+ and UCAgent `>=2.0.0,<3.0.0`. Install UCAgent first, then install the application from the repository root in the same Python environment. FM-Agent is optional for documentation generation:
 

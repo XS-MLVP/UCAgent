@@ -51,4 +51,4 @@ outputs/
 
 原始 RTL 按输入字节捕获；预处理视图只保留选定分支并展开对象宏/include。source_map.json 的每个元素将对应的预处理物理行映射到原文件 path 和 line。manifest 记录完整输入摘要、实际 files/include_dirs/defines/parameters、预处理视图摘要和端口信息；任何输入或配置变化都会使证据失效。
 
-本阶段没有运行综合、仿真、SVA、formal 或 coverage。设计文档的完整示例见 guide_doc/generation_guide.md，固定结构见 guide_doc/chip_design_document_template_zh.md。
+本阶段没有运行综合、仿真、SVA、formal 或 coverage。下一阶段分别按 guide_doc/design_document_guide.md 和 guide_doc/verification_plan_guide.md 编写两份文档；两份指南各含对应模板的完整成品示例。

@@ -14,6 +14,7 @@
 ```text
 outputs/
   Top_design_document_zh.md
+  Top_verification_plan_zh.md
   Top_document_quality_review.md
   semantic_review.json
   validation.json

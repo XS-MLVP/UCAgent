@@ -7,28 +7,43 @@ import pytest
 
 from rtl2spec.documents import TEMPLATE, document_sections, template_version, validate_structure
 
-FIXTURE = Path(__file__).parent / "fixtures/design_document.md"
+PLAN = Path(__file__).parent / "fixtures/Sbuffer_verification_plan_zh.md"
+FIXTURE = Path(__file__).parent / "fixtures/Sbuffer_design_document_zh.md"
 
 
 def test_complete_fixture_and_template_agree():
     """The complete fixture follows the formal section order without comments."""
     text = FIXTURE.read_text(encoding="utf-8")
     assert validate_structure(text, "Sbuffer") == []
-    assert sum(section["tables"] for section in document_sections(text)) == 22
+    plan = PLAN.read_text()
+    assert validate_structure(plan, "Sbuffer", plan=True) == []
+    assert sum(section["tables"] for section in document_sections(text + "\n\n" + plan)) == 22
+    assert validate_structure(text + "\n\n" + plan, "Sbuffer")
+    assert validate_structure(text, "Sbuffer", plan=True)
     assert "<!--" not in text
     assert f"> 模板结构版本：{template_version()}" in TEMPLATE.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("version", ["", "> 模板结构版本：v0.0.0"])
+def test_plan_version_must_match_design(tmp_path, monkeypatch, version):
+    from rtl2spec import documents
+
+    template = tmp_path / documents.PLAN_TEMPLATE.name
+    template.write_text(version + "\n", encoding="utf-8")
+    monkeypatch.setattr(documents, "PLAN_TEMPLATE", template)
+    with pytest.raises(ValueError, match="version"):
+        template_version()
 
 
 @pytest.mark.parametrize(
     "original,replacement",
     [
-        ("# Sbuffer 设计与功能检测点文档", "# Another 设计与功能检测点文档"),
+        ("# Sbuffer 设计文档", "# Another 设计文档"),
         ("## 文档摘要", "## 自定义摘要"),
         ("## 文档摘要", "### 文档摘要"),
         ("## 文档摘要", ""),
         ("## 文档摘要", "## 文档摘要\n\n## 额外小节"),
         ("### P-FORWARD：组合转发", "### P-[NAME]：[行为名称]"),
-        ("## 附录 E：场景视角 Test Case", "## 附录 E：其他清单"),
     ],
 )
 def test_heading_contract(original, replacement):
@@ -36,16 +51,16 @@ def test_heading_contract(original, replacement):
     text = FIXTURE.read_text(encoding="utf-8").replace(original, replacement)
     result = validate_structure(text, "Sbuffer")
     assert result and result[0]["expected"]
-    assert "guide_doc/chip_design_document_template_zh.md" in result[0]["next_action"]
+    assert "guide_doc/design_document_guide.md" in result[0]["next_action"]
 
 
 def test_heading_order_is_checked():
     """The right titles in the wrong order are rejected."""
-    text = FIXTURE.read_text(encoding="utf-8")
+    text = PLAN.read_text(encoding="utf-8")
     text = text.replace("## 形式化属性契约", "## SWAP").replace(
         "## 验证策略与 Testplan", "## 形式化属性契约"
     ).replace("## SWAP", "## 验证策略与 Testplan")
-    assert validate_structure(text, "Sbuffer")
+    assert validate_structure(text, "Sbuffer", plan=True)
 
 
 @pytest.mark.parametrize("mutation", ["missing", "extra", "moved", "fenced", "commented", "quoted"])
@@ -76,34 +91,17 @@ def test_tables_are_checked_per_section(mutation):
 
 def test_inapplicable_scenarios_can_be_omitted():
     """A DUT without a boundary or recovery path need not manufacture CASE sections."""
-    text = FIXTURE.read_text(encoding="utf-8")
-    for title in ("CASE-NORMAL", "CASE-BOUNDARY", "CASE-RECOVERY"):
-        text = re.sub(
-            rf"\n<!-- STRUCTURE: repeat min=0 -->\n\n### {title}：.*?(?=\n<!-- STRUCTURE: repeat min=0 -->|\n### CASE-EXTRA：)",
-            "\n",
-            text,
-            flags=re.S,
-        )
-    assert validate_structure(text, "Sbuffer") == []
+    text = PLAN.read_text().split("### CASE-NORMAL", 1)[0]
+    assert validate_structure(text, "Sbuffer", plan=True) == []
 
 
 def test_repeatable_sections_are_explicit():
-    """P-* and CASE-* blocks repeat without HTML structure comments in artifacts."""
-    text = FIXTURE.read_text(encoding="utf-8")
-    text = text.replace(
-        "## 验证策略与 Testplan", "### P-ZERO：零输入\n\n输入为零时输出为零。\n\n## 验证策略与 Testplan"
-    )
-    # The inserted P block belongs to the repeatable behavior section, so put
-    # it immediately before the next top-level section.
-    text = text.replace(
-        "### P-ZERO：零输入\n\n输入为零时输出为零。\n\n## 验证策略与 Testplan",
-        "### P-FORWARD：组合转发\n\n### P-ZERO：零输入\n\n输入为零时输出为零。\n\n## 验证策略与 Testplan",
-    )
-    text = text.replace(
-        "### CASE-EXTRA：其他场景",
-        "### CASE-ZERO：全零数据\n\n| 参与者 | 前置条件 | 输入 | 预期输出 | 关联 FC / CK |\n| --- | --- | --- | --- | --- |\n| 测试 | 输入为零 | 0x00 | 0x00 | FC-BEHAVIOR, CK-EVENT-RESULT |\n\n验证 P-ZERO。\n\n### CASE-EXTRA：其他场景",
-    )
-    assert validate_structure(text, "Sbuffer") == []
+    """Each document owns one repeatable entity kind."""
+    design = FIXTURE.read_text().replace("## 开放项", "### P-ZERO：零输入\n\n输入为零时输出为零。\n\n## 开放项")
+    plan = PLAN.read_text()
+    extra = plan[plan.index("### CASE-EXTRA"):].replace("CASE-EXTRA", "CASE-ZERO")
+    assert validate_structure(design, "Sbuffer") == []
+    assert validate_structure(plan + "\n" + extra, "Sbuffer", plan=True) == []
 
 
 def test_no_behavior_definition_fails():

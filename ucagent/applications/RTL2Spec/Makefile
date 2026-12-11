@@ -1,6 +1,5 @@
 PLUGIN := src/rtl2spec
 export PYTHONPATH := $(CURDIR)/src$(if $(PYTHONPATH),:$(PYTHONPATH))
-TEMPLATE := $(PLUGIN)/guide_doc/chip_design_document_template_zh.md
 
 .PHONY: repo-lint template-check plugin-check test
 
@@ -10,7 +9,7 @@ repo-lint:
 	python3 -m rtl2spec.repository
 
 template-check:
-	python3 -c 'from pathlib import Path; from rtl2spec.documents import markdown_tokens; markdown_tokens(Path("$(TEMPLATE)").read_text(encoding="utf-8"))'
+	python3 -c 'from rtl2spec.documents import TEMPLATE, PLAN_TEMPLATE, QUALITY_TEMPLATE, markdown_tokens, template_version; print(template_version()); [markdown_tokens(path.read_text(encoding="utf-8")) for path in (TEMPLATE, PLAN_TEMPLATE, QUALITY_TEMPLATE)]'
 
 plugin-check:
 	python3 -m ucagent --validate-plugin .

@@ -30,6 +30,7 @@ def check_offline_bundle(workspace, output, destination):
         expected, relative = line.split('  ', 1)
         assert hashlib.sha256((destination / relative).read_bytes()).hexdigest() == expected
         checked.add(relative)
+    assert {f'{output}/Sbuffer_design_document_zh.md', f'{output}/Sbuffer_verification_plan_zh.md'} <= members
     assert members == checked | {'SHA256SUMS'}
     accepted = destination / output / 'validation.json'
     assert accepted.read_bytes() == (workspace / output / 'validation.json').read_bytes()
@@ -80,7 +81,7 @@ def test_xiangshan_registered_and_cited_sources(command, workspace):
     assert command._run('evidence', 'Sbuffer')['ok']
     assert command._run('related_sources', 'Sbuffer', related_modules=['DefaultConfig'])['ok']
     draft(workspace)
-    design, _ = artifact_paths(workspace, 'Sbuffer')
+    design, _, _ = artifact_paths(workspace, 'Sbuffer')
     dut_source = (project / 'src/main/scala/Sbuffer.scala').as_posix()
     design.write_text(design.read_text() + f'\nDUT: `{dut_source}:1`.\n')
     update_metadata(workspace, 'Sbuffer', 'DefaultConfig')
