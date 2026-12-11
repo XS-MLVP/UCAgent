@@ -27,7 +27,7 @@ UCAgent 是一个基于大语言模型的自动化硬件验证 AI 代理，专�
 - Linux / macOS，Python 3.11+，Git
 - 内存建议 4GB 以上，实际需求取决于 DUT 规模
 - OpenCode：完成安装、登录和模型配置
-- RTL 仿真工具：Picker、Verilator、CMake、Make、C++ 编译器及 Python 开发头文件
+- RTL 仿真工具：[Picker](https://github.com/XS-MLVP/picker)
 
 工具安装见[安装指南](https://ucagent.open-verify.cc/content/01_start/00_installation/)。以下示例使用 OpenCode；其他 Code Agent 的接入方式见 [MCP 文档](https://ucagent.open-verify.cc/content/01_start/03_mcp_mode/)。
 
@@ -82,7 +82,13 @@ ucagent --agent-mode multi --backend opencode --tui --log  # 打开 Global 对�
 
 > 对 Adder 进行 ToffeeUT 验证。
 
-UCAgent 会自动准备任务工作区，默认项目目录为 `./workspace`。在侧栏选择任务查看进度。
+在上面的 `my-project/` 中启动后，会自动创建 `workspace/` 项目目录，首个任务的验证结果位于：
+
+```text
+my-project/workspace/output/task-000001/workspace/ut_project/
+```
+
+其中 `docs/` 保存规格和报告，`tests/` 保存测试，`results/` 保存运行记录和覆盖率；`task-000001` 请替换为实际任务编号。
 
 ## 从源码安装与使用
 
@@ -93,12 +99,15 @@ git clone https://github.com/XS-MLVP/UCAgent.git  # 下载 UCAgent 源码到当�
 cd UCAgent  # 进入仓库根目录，后续源码命令在这里执行
 python3 -m venv .venv  # 在仓库内创建独立的 Python 虚拟环境
 source .venv/bin/activate  # 激活仓库的虚拟环境
-python -m pip install -r requirements.txt  # 安装源码运行所需的 Python 依赖
+python -m pip install --upgrade pip  # 更新当前虚拟环境的 pip
+python -m pip install .  # 从当前源码安装 UCAgent 及依赖，并注册 ucagent 命令
 ```
 
 以下 Make 命令均在仓库根目录执行。新终端中先进入仓库并激活 `.venv`。
 
 ### 2. 启动验证
+
+下面验证仓库自带的 64 位加法器 **Adder**：RTL 位于 [examples/Adder/Adder.v](examples/Adder/Adder.v)，接口与验证要求见 [examples/Adder/README.md](examples/Adder/README.md)。两种启动方式使用同一个示例。
 
 ```bash
 make multi  # 打开 Global 对话界面，等待输入验证任务
@@ -107,6 +116,8 @@ make multi  # 打开 Global 对话界面，等待输入验证任务
 在 Global 对话框输入：
 
 > 对 examples/Adder 进行 ToffeeUT 验证。
+
+`make multi` 默认在仓库根目录下创建 `workspace/`，首个任务的结果位于 `workspace/output/task-000001/workspace/ut_project/`（任务编号以实际为准）。运行时，在 Global 终端界面右侧的 Agent 树中点击对应任务（Super），即可打开该任务的阶段进度、消息和日志。
 
 也可以直接启动仓库 Adder 的单任务验证：
 
@@ -141,6 +152,8 @@ Formal、RTL2Spec、DesignWithPPA、ACT4 等扩展在源码仓库中提供，不
 
 ## 查看结果与继续任务
 
+以下路径均相对于启动命令时所在的目录：
+
 - **Global 任务：** 结果位于 `workspace/output/task-*/workspace/ut_project/`。
 - **`make test_Adder`：** 结果位于 `workspace/Adder/ut_project/`。
 
@@ -162,7 +175,7 @@ Global 中输入“继续任务 task-000001”（替换为实际任务 ID）可�
 - **Messages（右侧）：** 当前 Agent 的模型回复、工具调用和返回结果。
 - **Console（下方）：** 运行日志、命令输出和命令输入框。
 
-阶段颜色：默认文字颜色表示待执行，红色表示当前阶段，绿色表示已完成，黄色表示跳过。阶段旁的 `*` 表示额外检查：蓝色为失败后 LLM 建议，绿色为通过后 LLM 复核，红色为人工检查。
+阶段颜色：默认文字颜色表示待执行，🔴 红色表示当前阶段，🟢 绿色表示已完成，🟡 黄色表示跳过。阶段旁的 `*` 表示额外检查：🔵 蓝色为失败后 LLM 建议，🟢 绿色为通过后 LLM 复核，🔴 红色为人工检查。
 
 ### 常用快捷键
 
