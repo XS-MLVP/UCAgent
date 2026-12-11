@@ -1,0 +1,4 @@
+{"completed_at": 1796953138.9734678, "elapsed_seconds": 198.752, "phase": "evidence", "stage": "inspect_and_capture_evidence", "started_at": 1796953006.545758}
+{"completed_at": 1796953762.9819217, "elapsed_seconds": 623.988, "phase": "draft", "stage": "draft_design_document", "started_at": 1796953138.9935813}
+{"completed_at": 1796954413.3041778, "elapsed_seconds": 650.302, "phase": "review", "stage": "review_source_semantics", "started_at": 1796953763.0021868}
+{"completed_at": 1796954458.542484, "elapsed_seconds": 45.22, "phase": "final", "stage": "validate_and_finalize", "started_at": 1796954413.3224673}

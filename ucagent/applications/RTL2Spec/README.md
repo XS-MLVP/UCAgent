@@ -126,6 +126,8 @@ fmagent:
 
 `GenericBlock.sv` 是带同步复位和使能的寄存器示例。输入目录中的 `rtl2spec.json` 将 `WIDTH` 设为 32；它配置 HDL 文件顺序、include、宏和参数，与任务目录中的启动 YAML 用途不同。简单输入可以省略 `rtl2spec.json`，支持范围见[通用输入指南](src/rtl2spec/guide_doc/generic_generation_guide.md)。
 
+更新后的 RTL2Spec 输出示例（含输入、证据、设计文档、复核和验收记录）见 [`examples/RTL2Spec/GenericBlock/`](../../../examples/RTL2Spec/GenericBlock/)。
+
 只有 RTL 时可直接启动。若希望生成的文档逐条核对你提供的接口约定，启动前把示例 JSON 保存为 `generic-spec-workspace/inputs/GenericBlock.interfaces.json`，无需修改 YAML。见[可直接使用的 GenericBlock 示例](src/rtl2spec/guide_doc/interface_definition.md#genericblock-示例)。
 
 ### 替换成自己的模块

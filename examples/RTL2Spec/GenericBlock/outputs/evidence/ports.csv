@@ -1,0 +1,6 @@
+index,direction,name,range,width,unpacked_range,type,signedness,canonical_type,packed_dimensions,unpacked_dimensions,source_line,source_end_line,header_line,header_end_line
+0,input,clock,,1,,logic,unsigned,logic,,,5,5,5,5
+1,input,reset,,1,,logic,unsigned,logic,,,6,6,6,6
+2,input,enable,,1,,logic,unsigned,logic,,,7,7,7,7
+3,input,data_in,[31:0],32,,logic[31:0],unsigned,logic[31:0],[31:0],,8,8,8,8
+4,output,data_out,[31:0],32,,logic[31:0],unsigned,logic[31:0],[31:0],,9,9,9,9
