@@ -5455,6 +5455,30 @@
       "review_note": "Scoped command timeout and private launch transport obey source precedence."
     },
     {
+      "path": "tests/distribution_probe.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Installed distribution probes verify scoped command timeout propagation from project configuration to child Agents."
+    },
+    {
+      "path": "tests/test_global_launch.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Global launch tests verify scoped command timeout propagation from explicit and default project configuration."
+    },
+    {
       "path": "tests/test_multi_launch.py",
       "markers": [
         "business_command"

@@ -120,7 +120,9 @@ def test_parallel_subs_remain_visibly_distinguishable():
 
 def test_unchanged_files_age_does_not_force_display_rewrite(tmp_path, monkeypatch):
     """A derived file age alone cannot create another durable presentation revision."""
+    import json
     import threading
+    from unittest.mock import Mock
     from ucagent.runtime.services import ServiceManager
     from ucagent.util.config import Config
     age, clock, scans = [1], [0], []
@@ -135,7 +137,8 @@ def test_unchanged_files_age_does_not_force_display_rewrite(tmp_path, monkeypatc
         tool_list=lambda **kwargs: [], changed_files=files)
     agent = SimpleNamespace(workspace=str(tmp_path), cfg=Config({'agent_run': {'task_id': 'task', 'client_id': 'run'},
         'agent': {'backend': {'key_name': 'fixture'}}}))
-    agent.runtime_host = SimpleNamespace(agent=agent, controller=controller)
+    record_warning = Mock()
+    agent.runtime_host = SimpleNamespace(agent=agent, controller=controller, record_warning=record_warning)
     service = object.__new__(ServiceManager)
     service.agent, service.controller, service._lock = agent, controller, threading.RLock()
     first = service.capture_display(task=task)
@@ -155,15 +158,23 @@ def test_unchanged_files_age_does_not_force_display_rewrite(tmp_path, monkeypatc
     changed = service.capture_display(task=task)
     assert changed['revision'] != first['revision'] and len(scans) == 3
     task['task_list']['stage_list'][0]['fail_count'] = 2
+    snapshot_path = tmp_path / '.ucagent/display/run.json'
+    assert json.loads(snapshot_path.read_text()) == changed
+    record_warning.assert_not_called()
+    write_error = OSError('Simulated snapshot write failure')
     def failed_write(*args, **kwargs):
         """A disk error cannot consume the next successful capture's retry opportunity."""
-        raise OSError('Simulated snapshot write failure')
+        raise write_error
     with monkeypatch.context() as patch:
         patch.setattr('ucagent.util.persistence.atomic_json', failed_write)
-        with pytest.raises(OSError, match='snapshot write failure'):
-            service.capture_display(task=task)
+        assert service.capture_display(task=task) == changed
+    record_warning.assert_called_once_with('display', write_error)
+    assert json.loads(snapshot_path.read_text()) == changed
     retried = service.capture_display(task=task)
     assert retried['mission']['stages'][0]['fail_count'] == 2 and len(scans) == 5
+    assert retried['revision'] > changed['revision']
+    assert json.loads(snapshot_path.read_text()) == retried
+    record_warning.assert_called_once_with('display', write_error)
     controller.status = lambda: {'LLM': 'final-model', 'Tool Calls': 42}
     final = service.capture_display(final=True, task=task)
     assert final['final'] and final['statistics']['Tool Calls'] == 42 and len(scans) == 6
