@@ -41,7 +41,13 @@ This call lets the Docker build run after a tag created with `GITHUB_TOKEN`.
 After pushing a SemVer tag, **Version policy** sends its tag and commit to
 **Release UCAgent** (`.github/workflows/release.yml`) by `repository_dispatch`.
 The release jobs run only from `main`. The workflow builds a wheel and sdist
-from that exact commit, checks that both versions match the tag, and uploads them to
+from that exact commit and checks that both versions match the tag. Before upload,
+it compares the source runtime with a direct wheel and a wheel rebuilt from the sdist:
+bundled runtime resources (including dotfiles), rendered templates and guides, Skills
+on/off, default and explicit configuration, Global-to-Super submission, backend
+inheritance, subprocess import paths, and Master browsing/child launch paths. It also
+installs and probes the exact wheel to be uploaded from outside the checkout. These
+checks do not call a model or run a simulator; a failed check blocks publication to
 PyPI. After PyPI succeeds, the workflow publishes `UCAgent X.Y.Z` on GitHub with
 generated change notes, installation instructions, and the same wheel and sdist.
 For a retry, run **Release UCAgent** from `main` with the existing tag as

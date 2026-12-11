@@ -103,7 +103,7 @@ master_api:
       - ".git/"
 
 launch:
-  file_browser_roots: []              # empty means fallback to <cli.py parent>/examples
+  file_browser_roots: []              # empty means the Master management workspace
   default_args:
     launch_mode: ["process"]          # full support: ["process", "docker", "docker_swarm", "k8s"]
     stream_output: true               # -s flag

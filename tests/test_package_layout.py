@@ -201,3 +201,70 @@ def test_plugin_discovery_group_is_independent_of_loader_module():
     assert PLUGIN_ENTRY_POINT_GROUP == "ucagent.plugins"
     metadata = tomllib.loads((ROOT / "pyproject.toml").read_text())
     assert "ucagent.applications" in metadata["tool"]["setuptools"]["package-data"]
+
+
+@pytest.mark.parametrize("config_name", [None, "only-in-package-parent.yaml"])
+def test_user_config_does_not_search_package_parent(tmp_path, monkeypatch, config_name):
+    """A checkout example or unrelated site-packages YAML cannot become task configuration."""
+    from ucagent.util import config
+    package = tmp_path / "installation" / "ucagent"
+    (package / "util").mkdir(parents=True)
+    (package.parent / (config_name or "config.yaml")).write_text("output: unexpected\n")
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    monkeypatch.setattr(config, "__file__", str(package / "util/config.py"))
+    assert config.resolve_user_config_file(config_name, str(tmp_path / "home"), "zh") is None
+
+
+def test_user_config_search_preserves_user_files_and_bundled_presets(tmp_path, monkeypatch):
+    """Local configuration wins over home settings, followed by a packaged named preset."""
+    from ucagent.util.config import resolve_user_config_file
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "home"
+    (home / ".ucagent").mkdir(parents=True)
+    user = home / ".ucagent/config.yaml"
+    user.write_text("{}\n")
+    assert Path(resolve_user_config_file(None, str(home), "zh")) == user
+    local = tmp_path / "config.yaml"
+    local.write_text("{}\n")
+    assert Path(resolve_user_config_file(None, str(home), "zh")) == local
+    preset = Path(resolve_user_config_file("master.yaml", str(home), "zh")).resolve()
+    assert preset == ROOT / "ucagent/launcher/presets/zh/master.yaml"
+
+
+@pytest.mark.parametrize("roots", [None, [], ["missing-directory"]])
+def test_master_default_browser_root_is_management_workspace(tmp_path, monkeypatch, roots):
+    """Master never creates browsing roots in its package installation."""
+    from ucagent.interfaces.server.api_master.server import MasterApiServer
+    from ucagent.util.config import Config
+    import ucagent
+    monkeypatch.chdir(tmp_path)
+    installation = tmp_path / "read-only-installation"
+    monkeypatch.setattr(ucagent, "__file__", str(installation / "ucagent/__init__.py"))
+    server = object.__new__(MasterApiServer)
+    server.workspace = str(tmp_path / "management")
+    Path(server.workspace).mkdir()
+    server.cfg = Config({"launch": {"file_browser_roots": roots}})
+    assert server._resolve_launch_roots() == [{"id": "root-1", "name": "management", "path": server.workspace}]
+    assert not installation.exists()
+
+
+def test_master_explicit_browser_roots_are_preserved(tmp_path):
+    """Operators can expose source examples or other input directories explicitly."""
+    from ucagent.interfaces.server.api_master.server import MasterApiServer
+    from ucagent.util.config import Config
+    root = tmp_path / "inputs"
+    root.mkdir()
+    server = object.__new__(MasterApiServer)
+    server.workspace = str(tmp_path / "management")
+    server.cfg = Config({"launch": {"file_browser_roots": [{"name": "RTL", "path": str(root)}]}})
+    assert server._resolve_launch_roots() == [{"id": "root-1", "name": "RTL", "path": str(root)}]
+
+
+def test_runtime_import_root_handles_ancestor_named_ucagent(tmp_path, monkeypatch):
+    """Repository and virtualenv directory names cannot truncate the running package root."""
+    from ucagent.util import test_tools
+    root = tmp_path / "ucagent" / "venv" / "site-packages"
+    monkeypatch.setattr(test_tools, "__file__", str(root / "ucagent/util/test_tools.py"))
+    assert test_tools.ucagent_lib_path() == str(root)

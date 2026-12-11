@@ -814,11 +814,3 @@ def _normalize_arg_list(value: Any) -> List[str]:
         return result
     text = str(value).strip()
     return [text] if text else []
-
-
-def _default_launch_root() -> str:
-    """Locate the source examples without importing a launch entrypoint."""
-    import ucagent
-
-    cli_dir = os.path.dirname(os.path.abspath(ucagent.__file__))
-    return os.path.abspath(os.path.join(cli_dir, os.pardir, "examples"))

@@ -102,6 +102,14 @@ jobs:
                   raise SystemExit(f"{path.name} contains {metadata['Name']} {metadata['Version']}; expected UCAgent {expected}")
               print(f"Verified {path.name}: UCAgent {expected}")
           PY
+      - name: Verify source and installed runtime parity
+        run: |
+          set -euo pipefail
+          python -m pip install dist/*.whl pytest 'setuptools>=80' 'setuptools-scm>=8' wheel
+          python -m pytest -q tests/test_distribution_builds.py tests/test_package_data.py tests/test_package_layout.py
+          installed_root="$(python -I -c 'import pathlib, ucagent; print(pathlib.Path(ucagent.__file__).resolve().parent.parent)')"
+          python -I -B tests/distribution_probe.py --expected-root "$installed_root" \
+            --workspace "$RUNNER_TEMP/ucagent-release-probe" --report "$RUNNER_TEMP/ucagent-release-probe.json"
       - uses: actions/upload-artifact@v4
         with:
           name: ucagent-dist-${{ needs.resolve-release-tag.outputs.tag }}

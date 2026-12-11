@@ -92,6 +92,38 @@ ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800 your_key
 ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800
 ```
 
+### 2.3 单机容器启动
+
+在已安装 Docker 的主机运行。以下命令只向本机发布管理端口，并把工作区保存在宿主机 `web_management/`；退出容器后目录仍保留：
+
+```bash
+mkdir -p web_management  # 创建用于持久化项目和运行记录的宿主机目录
+docker run --init -it --rm -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800  # 在容器内启动 Master
+```
+
+浏览器访问 `http://localhost:8800`。容器内路径以 `/workspaces` 为准；已有 DUT 可放入宿主机的挂载目录，也可通过 Launch 上传。容器中的模型客户端需自行完成配置，不能直接复用宿主机上未挂载的登录状态。
+
+若子 Agent 使用 API 模型，先按[直接使用](01_direct.md#1-配置模型)在宿主机导出模型变量，再用以下命令替代上面的 `docker run`。`-e` 只写变量名，由 Docker 读取当前环境：
+
+```bash
+docker run --init -it --rm -e OPENAI_API_BASE -e OPENAI_API_KEY -e OPENAI_MODEL -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --backend langchain  # 为子 Agent 传入 API 配置
+```
+
+也可自行创建 `~/.ucagent_docker_env`，填写以下占位值；与 shell 配置不同，此文件不写 `export`，注释必须独占一行：
+
+```dotenv
+OPENAI_MODEL=<model_name>
+OPENAI_API_KEY=<your_key>
+OPENAI_API_BASE=https://<provider>/v1
+# 可按模型能力添加 OPENAI_CONTEXT_SIZE 和 OPENAI_OUTPUT_SIZE
+```
+
+```bash
+docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --backend langchain  # 从文件加载子 Agent 的 API 配置
+```
+
+`-e` 和 `--env-file` 二选一。妥善保管凭据文件，不提交到仓库。无法访问 `ghcr.io` 时，可尝试项目 Make 配置中使用的 `ghcr.nju.edu.cn/xs-mlvp/ucagent:latest`，以镜像站实际可用版本为准。多机部署见 [Docker Swarm 部署](11_docker_swarm.md)。
+
 ---
 
 ## 3. Dashboard（总览页）
@@ -120,6 +152,8 @@ ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800
 ## 4. Launch（任务创建页）
 
 ### 4.1 标准流程
+
+文件浏览默认从 Master 管理工作区开始；`launch.file_browser_roots` 可指定额外输入目录。源码示例目录需要显式加入该配置。源码运行和安装包均不会在 UCAgent 安装目录中创建浏览目录。
 
 1. 创建 Launch Workspace
 2. 上传或导入 RTL/Spec/Requirement/Config 文件

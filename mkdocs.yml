@@ -95,6 +95,7 @@ nav:
       - 检查器: content/03_develop/07_checkers.md
       - Mini 示例: content/03_develop/08_mini_example.md
       - 应用与插件开发: content/03_develop/09_plugins.md
+      - 文档构建与贡献: content/03_develop/13_documentation.md
   - 实践案例:
       - RTL2Spec 文档生成: content/04_case/00_rtl2spec.md
       - 多实例并发执行: content/04_case/01_multirun.md
@@ -199,6 +200,7 @@ plugins:
             检查器: Checkers
             Mini 示例: Mini Example
             应用与插件开发: Application and Plugin Development
+            文档构建与贡献: Documentation Builds and Contributions
             实践案例: Examples
             RTL2Spec 文档生成: RTL2Spec Documentation Generation
             多实例并发执行: Concurrent Instances

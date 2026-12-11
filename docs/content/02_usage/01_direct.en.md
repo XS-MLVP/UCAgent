@@ -17,6 +17,14 @@ export OPENAI_API_KEY="<api_key>"
 export OPENAI_API_BASE="https://<provider>/v1"
 ```
 
+Optional context and output limits use `OPENAI_CONTEXT_SIZE` and `OPENAI_OUTPUT_SIZE`. Choose values supported by your model; see the [environment variable reference](03_option.md) for their effects. You can save the `export` lines above in a private `~/.ucagent_env` file and load it in each launch terminal:
+
+```bash
+source ~/.ucagent_env  # Load your saved model configuration; this does not create the file
+```
+
+Do not commit files containing actual credentials.
+
 UCAgent uses the OpenAI-compatible interface. The `OPENAI_API_MODE` for the LangChain backend defaults to `auto`: it probes the Responses API before the first model operation and falls back to Chat Completions only if the server explicitly does not support it. Set it to `responses` or `chat_completions` if you need to fix the protocol. `OPENAI_REASONING_EFFORT` defaults to `xhigh`; the value is passed to the server as-is, so please fill in a value supported by your model.
 
 Configure an embedding model if you need semantic search or memory tools:

@@ -242,17 +242,9 @@ See the [FAQ](https://ucagent.open-verify.cc/en/content/02_usage/05_faq/) for mo
 - [Development](https://ucagent.open-verify.cc/en/content/03_develop/01_quick_start/)
 - [GitHub Issues](https://github.com/XS-MLVP/UCAgent/issues)
 
-## Documentation and contributions
+## Contributing
 
-Issues and Pull Requests are welcome. Preview or build documentation from the source repository:
-
-```bash
-make docs-install  # Install documentation build and preview dependencies
-make docs-serve  # Preview at http://127.0.0.1:8030; stop with Ctrl+C before the next command
-make docs-build  # Build the static documentation website in site/
-```
-
-See `make docs-help` for more targets. Use `make pdf` to build the PDF manual; required tools and fonts are listed in [docs/pandoc.mk](https://github.com/XS-MLVP/UCAgent/blob/main/docs/pandoc.mk).
+Issues and Pull Requests are welcome!
 
 <div align="center">
 <img src="https://raw.githubusercontent.com/XS-MLVP/UCAgent/main/.github/group.png"/>
