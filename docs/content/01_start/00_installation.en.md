@@ -38,10 +38,11 @@ git clone https://github.com/XS-MLVP/UCAgent.git
 cd UCAgent
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install --upgrade pip
+python -m pip install .
 ```
 
-This path installs dependencies and runs the source directly. Run Make commands from the repository root. In a new terminal, enter the repository and run `source .venv/bin/activate`.
+This path installs UCAgent, its dependencies, and the `ucagent` command from the current source. Make commands still run the source in the repository. In a new terminal, enter the repository and run `source .venv/bin/activate`. After changing source files, rerun `python -m pip install .` to update the installed command.
 
 ### Packages and workflows
 
@@ -130,6 +131,21 @@ Global initially waits for input; submitting a request starts preparation and ex
 After reopening the same project, enter “Continue task task-000001” in Global using the actual task ID to resume a paused task. For an independent project, pip users can run `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`; source users can run `make multi MULTI_WORKSPACE=workspace_B`.
 
 To run a fixed DUT directly, use the preparation and startup commands in [Normal mode](02_normal_mode.md). See [Global Agent](../02_usage/13_global_agent.md), [Results analysis](06_summary.md), and [Runtime troubleshooting](../02_usage/14_troubleshooting.md) for further steps.
+
+### Where is the project directory?
+
+Relative paths resolve from the directory where you launch UCAgent, not its virtual environment or package directory. The pip-installed command creates `<launch-directory>/workspace/` during startup preparation; source `make multi` creates `workspace/` under the repository root. Neither waits for an Adder request to create the project directory.
+
+Global sessions are stored in `workspace/output/default/`. ToffeeUT task results are in `workspace/output/task-000001/workspace/ut_project/`; use the actual task ID.
+
+Run these commands from the same directory where you launched UCAgent:
+
+```bash
+pwd  # Print the absolute launch directory
+ls workspace/output  # List the Global session and created task directories
+```
+
+Resolve initialization errors first; the directory may not exist if startup stopped before workspace preparation.
 
 Example interface of `ucagent --help`:
 

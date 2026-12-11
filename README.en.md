@@ -27,7 +27,7 @@ UCAgent is an automated hardware verification agent focused on unit testing chip
 - Linux / macOS, Python 3.11+, and Git
 - At least 4GB RAM suggested; actual requirements depend on the DUT size
 - OpenCode, installed with authentication and a model configured
-- RTL simulation tools: Picker, Verilator, CMake, Make, a C++ compiler, and Python development headers
+- RTL simulation tool: [Picker](https://github.com/XS-MLVP/picker)
 
 See the [installation guide](https://ucagent.open-verify.cc/en/content/01_start/00_installation/) for tool setup. The examples below use OpenCode; see [MCP integration](https://ucagent.open-verify.cc/en/content/01_start/03_mcp_mode/) for other Code Agents.
 
@@ -82,7 +82,13 @@ In the Global conversation, enter:
 
 > Perform ToffeeUT verification on Adder.
 
-UCAgent prepares the task workspace automatically. The project defaults to `./workspace`; select a task in the sidebar to follow progress.
+Launching from `my-project/` above automatically creates the `workspace/` project directory. The first task's verification results are in:
+
+```text
+my-project/workspace/output/task-000001/workspace/ut_project/
+```
+
+Inside it, `docs/` holds specifications and reports, `tests/` holds tests, and `results/` holds run records and coverage. Replace `task-000001` with the actual task ID.
 
 ## Install and use from source
 
@@ -93,12 +99,15 @@ git clone https://github.com/XS-MLVP/UCAgent.git  # Clone the source into a UCAg
 cd UCAgent  # Enter the repository root for the source commands below
 python3 -m venv .venv  # Create a separate Python virtual environment in the repository
 source .venv/bin/activate  # Activate the repository virtual environment
-python -m pip install -r requirements.txt  # Install the Python dependencies needed to run from source
+python -m pip install --upgrade pip  # Update pip in the active virtual environment
+python -m pip install .  # Install UCAgent and dependencies from this source and register the ucagent command
 ```
 
 Run all Make commands below from the repository root. In each new terminal, enter the repository and activate `.venv`.
 
 ### 2. Start verification
+
+The commands below verify the bundled 64-bit **Adder**. Its RTL is in [examples/Adder/Adder.v](examples/Adder/Adder.v), with interfaces and verification requirements in [examples/Adder/README.md](examples/Adder/README.md). Both entry points use this example.
 
 ```bash
 make multi  # Open the Global conversation and wait for a verification request
@@ -107,6 +116,8 @@ make multi  # Open the Global conversation and wait for a verification request
 In the Global conversation, enter:
 
 > Perform ToffeeUT verification on examples/Adder.
+
+`make multi` creates `workspace/` under the repository root. The first task's results are in `workspace/output/task-000001/workspace/ut_project/`; use the actual task ID. While it runs, click the corresponding task (Super) in the Agent tree on the right of the Global terminal interface to view its stage progress, messages, and logs.
 
 Alternatively, start single-task verification of the bundled Adder directly:
 
@@ -141,6 +152,8 @@ Extensions such as Formal, RTL2Spec, DesignWithPPA, and ACT4 are provided in the
 
 ## Inspect results and continue tasks
 
+The paths below are relative to the directory where you launch UCAgent:
+
 - **Global tasks:** Results are in `workspace/output/task-*/workspace/ut_project/`.
 - **`make test_Adder`:** Results are in `workspace/Adder/ut_project/`.
 
@@ -162,7 +175,7 @@ Single-task and Super/Sub execution views contain:
 - **Messages (right):** The selected Agent's model responses, tool calls, and results.
 - **Console (bottom):** Runtime logs, command output, and a command input field.
 
-Stage colors: the default text color means pending, red marks the current stage, green means completed, and yellow means skipped. A `*` marks an extra check: blue for LLM suggestions after failures, green for LLM review after passing, and red for human review.
+Stage colors: the default text color means pending, 🔴 red marks the current stage, 🟢 green means completed, and 🟡 yellow means skipped. A `*` marks an extra check: 🔵 blue for LLM suggestions after failures, 🟢 green for LLM review after passing, and 🔴 red for human review.
 
 ### Common shortcuts
 

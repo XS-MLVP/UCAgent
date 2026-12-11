@@ -38,10 +38,11 @@ git clone https://github.com/XS-MLVP/UCAgent.git
 cd UCAgent
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install --upgrade pip
+python -m pip install .
 ```
 
-这条路径安装依赖后直接运行源码。Make 命令在仓库根目录执行；新终端先进入仓库，再运行 `source .venv/bin/activate`。
+这条路径从当前源码安装 UCAgent、依赖和 `ucagent` 命令。Make 命令仍从仓库运行源码；新终端先进入仓库，再运行 `source .venv/bin/activate`。修改源码后，要更新已安装的命令，重新执行 `python -m pip install .`。
 
 ### 安装包与工作流的关系
 
@@ -130,6 +131,21 @@ Global 打开后先等待输入；提交请求后才准备任务并执行。项�
 重开同一项目后，在 Global 输入“继续任务 task-000001”（使用实际任务 ID）恢复暂停任务。独立项目使用不同 workspace：pip 用户可运行 `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`；源码用户使用 `make multi MULTI_WORKSPACE=workspace_B`。
 
 只想直接运行一个固定 DUT，可使用[普通模式](02_normal_mode.md)的准备与启动命令。更多操作见 [Global Agent](../02_usage/13_global_agent.md)、[结果分析](06_summary.md)和[运行排障](../02_usage/14_troubleshooting.md)。
+
+### 项目目录在哪里
+
+相对路径从执行启动命令的目录计算，与虚拟环境或安装包目录无关。pip 安装的命令在启动准备阶段创建 `<启动目录>/workspace/`；源码 `make multi` 在仓库根目录创建 `workspace/`。两者都不需要等到提交 Adder 任务。
+
+Global 会话保存在 `workspace/output/default/`，ToffeeUT 任务结果位于 `workspace/output/task-000001/workspace/ut_project/`，任务编号以实际为准。
+
+在启动 UCAgent 的同一目录运行：
+
+```bash
+pwd  # 查看启动目录的绝对路径
+ls workspace/output  # 查看 Global 会话和已创建的任务目录
+```
+
+若初始化就报错，先排除该错误；尚未进入工作区准备阶段时，目录可能还未创建。
 
 `ucagent --help` 的界面示例：
 
