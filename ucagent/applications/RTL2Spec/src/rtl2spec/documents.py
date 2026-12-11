@@ -102,15 +102,6 @@ def markdown_tokens(text: str) -> list[Token]:
     return tokens
 
 
-def mermaid_sources(text: str) -> list[str]:
-    """Extract Mermaid fences for Markdown structure validation."""
-    return [
-        token.content.rstrip() + "\n"
-        for token in markdown_tokens(text)
-        if token.type == "fence" and token.info.strip().lower() == "mermaid"
-    ]
-
-
 def prose_text(text: str) -> str:
     """Exclude comments and code blocks from prose-level reference checks."""
     text = re.sub(r"<!--.*?-->", "", text, flags=re.S)

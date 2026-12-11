@@ -5,7 +5,7 @@
 <!-- 输出 {OUT}/{DUT}_design_document_zh.md。按 guide_doc/design_document_guide.md 写作；链接同目录的验证计划，但不在此定义检查点或测试场景。删除模板说明，保留工具生成的审计标记。 -->
 
 [配套验证计划](verification_plan_zh.md)
-> 模板结构版本：v9.0.0
+> 模板结构版本：v10.0.0
 >
 > 正式输出顺序固定为：文档摘要、设计概览、功能行为、开放项、附录 A 至附录 C。正文只使用逻辑接口名；完整端口、源码路径、参数、证据和版本变更放在附录。无法证实的内容写入 `OPEN-*`。
 
@@ -89,21 +89,7 @@
 
 <!-- CONDITIONAL: 有等待、流水或接受与完成分离时，为代表性事务补逐拍表：采样域/边沿｜前置条件｜输入动作或保持义务｜可观察结果｜是否接受/完成。区分沿前采样与沿后寄存结果；可变等待用事件条件而非固定拍数。组合直连只写稳定后的观察条件，不造握手或逐拍表。 -->
 
-```mermaid
-flowchart LR
-    P[Producer]
-    C[Consumer]
-    R[Recovery control]
-    subgraph DUT["DUT: [名称]"]
-        IN[Ingress]
-        CORE[Processing or storage]
-        OUT[Egress]
-        IN --> CORE --> OUT
-    end
-    P -->|logical ingress| IN
-    OUT -->|logical egress| C
-    R -.->|flush / cancel / error| CORE
-```
+<!-- GENERATOR: 一图只回答一个问题：边界图放“职责与边界”，正常路径放“数据与控制通路”，单事务事件或已知电平放“时序与状态”。按 guide_doc/design_document_guide.md 给图号、条件、结论和 P/E 依据。不把未知等待画成固定拍数；无恢复路径不画恢复，简单直连可不画图。 -->
 
 ## 功能行为
 
@@ -181,7 +167,7 @@ flowchart LR
 
 | 项目 | 内容 |
 | --- | --- |
-| 使用模板版本 | v9.0.0 |
+| 使用模板版本 | v10.0.0 |
 | DUT / 顶层模块 | `[name]` |
 | Elaborated RTL 顶层 | `[module]` |
 | 文档状态 | Draft / Review / Frozen |
@@ -189,7 +175,7 @@ flowchart LR
 | 适用配置 | `[config]` |
 | RTL 生成状态 | `[success / partial / failed]` |
 | RTL 证据 | `[manifest path, hash, port count]` |
-| Mermaid 图形源码 | `[Markdown code fence count]` |
+| 设计图数 | `[设计图数量，无图填 0]` |
 | 生成日期 | `[YYYY-MM-DD]` |
 
 | 范围或条件 | 裁定 | 理由 / 证据 |

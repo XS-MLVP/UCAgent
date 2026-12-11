@@ -97,6 +97,9 @@ unitytest:
   enabled: false
   workspace: verification
 
+runtime_options:
+  rtl2spec_export_figures: false       # 设为 true 可在专家包中附离线图册
+
 backend:
   key_name: codex                      # [已配置的后端]
 
@@ -126,7 +129,7 @@ fmagent:
 
 `GenericBlock.sv` 是带同步复位和使能的寄存器示例。输入目录中的 `rtl2spec.json` 将 `WIDTH` 设为 32；它配置 HDL 文件顺序、include、宏和参数，与任务目录中的启动 YAML 用途不同。简单输入可以省略 `rtl2spec.json`，支持范围见[通用输入指南](src/rtl2spec/guide_doc/generic_generation_guide.md)。
 
-要对照同一模块的设计文档、验证计划和评审材料，可直接阅读 [GenericBlock 和香山 CtrlBlock 的完整输出示例](../../../examples/RTL2Spec/README.md)。
+可从两个完整示例对照设计文档、验证计划和离线图册。GenericBlock 用四个时钟沿解释写入、保持与复位，香山 CtrlBlock 用三张图解释接口边界、派发通路和一次异常冲刷。见[示例与复现配置](../../../examples/RTL2Spec/README.md)。
 
 只有 RTL 时可直接启动。若希望生成的文档逐条核对你提供的接口约定，启动前把示例 JSON 保存为 `generic-spec-workspace/inputs/GenericBlock.interfaces.json`，无需修改 YAML。见[可直接使用的 GenericBlock 示例](src/rtl2spec/guide_doc/interface_definition.md#genericblock-示例)。
 
@@ -181,6 +184,9 @@ rtl2spec:
 unitytest:
   enabled: false
   workspace: verification
+
+runtime_options:
+  rtl2spec_export_figures: false       # 设为 true 可在专家包中附离线图册
 
 backend:
   key_name: codex                        # [已配置的后端]
@@ -288,7 +294,7 @@ rtl2spec --config ~/rtl2spec-runs/generic/rtl2spec.yaml
 
 先读设计文档，再按行为编号对照验证计划，最后查看质量报告与验收记录。文档生成的验收覆盖结构、引用和证据一致性，不等于仿真或形式化验证，未执行项目保留 `Unrun`/`Open`。启用 UnityTest 接续后，验证结果另见验证工作区中的默认阶段、测试报告与产物；常见报错与修复入口见[工具参考](docs/reference.md#常见问题)。
 
-两类可选 Skill 分别辅助辨别接口事务、把行为转成检查点。关闭 Skill 不影响工作流和验收标准。Mermaid 图保留在 Markdown 源码中，阅读时使用支持 Mermaid 的查看器即可。
+可选 Skill 辅助辨别接口事务、把行为转成检查点，以及绘制有证据的图解；关闭 Skill 不改变验收标准。需要让专家直接看图时，在运行配置中启用[离线图册](docs/reference.md#离线图册)。
 
 ## 相关文档
 

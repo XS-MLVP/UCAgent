@@ -1,11 +1,13 @@
 
-# 香山昆明湖 V3 · CtrlBlock 专家评审包
+# 香山昆明湖 V3 · CtrlBlock 专家评审示例
 
 **评审目标**：请判断规格是否准确描述了这次构建中的 CtrlBlock，尤其是各接口在什么条件、哪一拍发生了什么。包内材料可离线阅读；这不是一套可独立编译或仿真的工程。
 
 **基线**：香山 `kunminghu-v3`，提交 `aa6b52033add528a504bdb2c2b726100d89f070a`，`DefaultConfig` 单核实例。目标 RTL 有 2,870 个端口（824 个输入、2,046 个输出）。结论不自动适用于其他配置。
 
 ## 建议阅读顺序
+
+先用[接口边界图](figures/FIG-BOUNDARY.svg)辨认谁提供指令、谁接收微操作、谁接收重定向，再用[派发通路图](figures/FIG-DISPATCH.svg)追踪一条普通指令。核对延迟时，打开[孤立 ROB 异常冲刷时序图](figures/FIG-ROB-FLUSH.svg)，从 T0 跟到 FTQ 的 T5 通知。[图册](figures/README.md)保留了这次专家包中的图源、适用条件和证据编号。
 
 1. [模块导读](reference/CtrlBlock_模块导读.md)：先看模块边界和 ROB 冲刷逐拍示例。
 2. [完整设计规格](outputs/CtrlBlock_design_document_zh.md)：按 `P-INPUT`、`P-DISPATCH`、`P-REDIRECT`、`P-COMMIT`、`P-RESOLVE`、`P-LSQ` 查阅六类行为及其观察点。
@@ -23,6 +25,6 @@
 
 ## 验收范围与文件校验
 
-[文档验收记录](outputs/validation.json)绑定两份文档、质量报告、语义复核和共享证据。可直接发送[专家评审包](outputs/CtrlBlock_ExpertReview.zip)。文档结构、端口和复核记录通过检查，**不表示硬件功能通过验证**。`OPEN-HIER`：跨子模块行为尚未证明；`OPEN-RUN`：未运行仿真或形式化验证。导读中的测试场景是建议，不是测试结果。
+[文档验收记录](outputs/validation.json)绑定两份文档、质量报告、语义复核和共享证据。需要发送 ZIP 时，按[示例复现说明](../README.md#本次生成与复现)运行工作流，从任务工作区取出 `outputs/CtrlBlock_ExpertReview.zip`。文档结构、端口和复核记录通过检查，**不表示硬件功能通过验证**。`OPEN-HIER`：跨子模块行为尚未证明；`OPEN-RUN`：未运行仿真或形式化验证。导读中的测试场景是建议，不是测试结果。
 
-如需核对传输完整性，在解压后的本目录执行 `sha256sum -c SHA256SUMS`。包内保留引用到的 Scala 源文件及[上游许可证](third_party/XiangShan/LICENSE)，不含私有签名密钥、会话、原始日志或完整源码仓库。
+在本示例目录执行 `sha256sum -c SHA256SUMS` 可核对仓库中的评审材料，包括[本次生成的四阶段记录](outputs/logs/stages.jsonl)。单独收到 ZIP 时，解压后在包根目录执行同一命令，核对包内文档、证据、图源及引用到的 Scala 文件。随附[上游许可证](third_party/XiangShan/LICENSE)。

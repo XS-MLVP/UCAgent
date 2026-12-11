@@ -31,6 +31,14 @@ pytest.ini
 *.so
 
 # Distribution / packaging
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.tar.bz2
+*.tar.xz
+*.tgz
+*.whl
 .Python
 build/
 develop-eggs/

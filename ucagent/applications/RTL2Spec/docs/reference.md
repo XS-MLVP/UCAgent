@@ -9,7 +9,7 @@
 
 [设计文档](../src/rtl2spec/templates/design_document_zh.md)定义行为、接口、参数、开放项和证据（附录 A–C）；[验证计划](../src/rtl2spec/templates/verification_plan_zh.md)引用相同的行为和证据 ID，定义检查点、覆盖、属性、签核、追溯与测试场景（附录 D–E）。两份文档分别核对结构，再联合核对追溯关系；质量报告独立交付。
 
-同一次运行中可继续修订草稿、同步 metadata 和验收。Mermaid 图直接保留在 Markdown 源码中，不生成 SVG、图形清单或其他图片文件。启动新一轮生成前选择空的输出目录，或由用户自行归档并清理旧产物，插件不会自动打包、删除或覆盖旧文件。
+同一次运行中可继续修订草稿、同步 metadata 和验收。设计图源保留在设计文档中。启动新一轮生成前选择空的输出目录，或由用户自行归档并清理旧产物，插件不会自动打包、删除或覆盖旧文件。
 
 两条工作流都使用 UCAgent 的 `--output` 目录（工作流中为 `{OUT}`）：设计文档、验证计划和质量报告位于目录根部，RTL、端口清单/骨架和 `manifest.json` 位于其 `evidence/` 子目录；复核记录与最终验收记录位于目录根部，调用耗时位于 `logs/actions.jsonl`，阶段起止时间与总耗时位于 `logs/stages.jsonl`。工具、阶段参考文件和验收均使用同一目录；完整布局见 [README](../README.md#查看生成结果)。
 
@@ -48,6 +48,12 @@
 ## 专家评审包
 
 通用 RTL 和香山工作流（含 FM-Agent 变体）在最终验收时自动生成 `{OUT}/{DUT}_ExpertReview.zip`，无需开启 `export_docs`。最终阶段通过后即可发送 ZIP；接收方从包内 `README.md` 开始阅读，可运行 `sha256sum -c SHA256SUMS` 核对文件。包内包含原始验收记录、正式文档、RTL、端口及相关源码，不代表仿真或形式化验证已通过。`reuse` 的轻量文档导出不重新验收，也不生成评审包。
+
+### 离线图册
+
+在运行 YAML 顶层设置 `runtime_options.rtl2spec_export_figures: true`（按随附 YAML 的嵌套结构填写）。默认 `false`：不运行绘图程序、不生成图片，也不要求安装 Node、浏览器或 Graphviz。开启后，若设计包含框图，**生成端**需能在 `PATH` 中找到 Graphviz 的 `dot`；事件和电平图只用 Python 标准库。全程离线，不把 RTL 或图源提交给在线服务。若框图渲染失败，修复后重新 finalize，不降级发布缺图包。
+
+解压专家包，从首页进 `figures/README.md` 看 SVG 和对应源文件；接收方无需绘图工具。图册只收录本次验收设计的图，不收工作区任意图片；无图时说明原因而不造图。格式、支持的 Mermaid/WaveDrom 子集和条件化时序示例见[设计文档指南](../src/rtl2spec/guide_doc/design_document_guide.md#画一张能复核的图)。
 
 ## 轻量文档包导出
 
@@ -132,7 +138,7 @@ UCAgent 在工作流中调用 `RTL2SpecCommand`，并通过 `Check`、`Complete`
 | `ports` | `generic_ports` | 根据当前证据生成附录 A 辅助骨架 `evidence/ports.md`，补充逻辑分组和协议后用于写作 |
 | `scaffold` | `generic_scaffold` | 校验本次证据后，从模板创建三份草稿并返回新建和保留的路径；重试只补缺失文件，不覆盖已有编辑 |
 | `metadata` | `generic_metadata` | 按字段/证据条目更新事实，保留无关文字和各源文件自己的摘要 |
-| `validate` | `generic_validate` | 草稿诊断：字段/表格完整性、精确端口、ID 与跨表追溯、源码位置、签核声明及 Mermaid 围栏 |
+| `validate` | `generic_validate` | 草稿诊断：字段与表格、端口、追溯、源码位置、签核声明、图源格式和图注证据 |
 | `review` | `generic_review` | 为当前文档生成 `semantic_review.json` 问题；按 P-* 依赖指纹保留未变化行为的答案，只为变化行为创建新问题 |
 | `lint` | `generic_lint` | 复核诊断：包含草稿检查，并验证每个行为的复核项、源码位置和当前摘要 |
 | `finalize` | `generic_finalize` | 检查全部最终内容与生成限制，更新报告，发布 `validation.json` 和专家评审 ZIP |

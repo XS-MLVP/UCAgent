@@ -1,7 +1,7 @@
 
 # CtrlBlock 验证计划
 
-> 模板结构版本：v9.0.0
+> 模板结构版本：v10.0.0
 
 适用范围、接口、行为、开放项和证据索引见同一基线的[设计文档](CtrlBlock_design_document_zh.md)。
 
@@ -12,6 +12,10 @@
 优先检查取消是否污染退休，以及各消费者的周期是否对齐。分别记账前端接受、发射传输和退休；用 ROB 指针（含环绕）或 FTQ 指针加偏移关联。先比较孤立事件，再加入同拍竞争和背压。
 
 ### 验证架构与采样点
+
+对照 FIG-BOUNDARY，在前端记录指令槽，在目标发射队列记录有效且就绪的传输，在 FTQ 单独记录有效的重定向通知。三个观察点分别对应 P-INPUT、P-DISPATCH 和 P-REDIRECT。
+
+对照 FIG-DISPATCH，入口接受与目标队列握手分别记账，不逐拍比较两端有效位。对照 FIG-ROB-FLUSH，在孤立异常条件下以 ROB 发起为 T0，分别比较发射侧 T1、数据通路 T2 的有效事件和 FTQ T5 携带的目标与 T4 采样值。不要对图中未列的拍点断言低电平。
 
 | 组件 | 责任 | 输入 / 输出 | 采样点或工件 |
 | --- | --- | --- | --- |
@@ -150,4 +154,4 @@
 
 **操作与验收**：先建立正常输入和复位历史；每轮仅改变表中的竞争或握手条件，用对应检查逐拍核对。未经执行，此处不记录通过次数。
 
-<!-- rtl2spec: {"config": "DefaultConfig", "date": "2026-12-11", "generation_status": "success", "module": "CtrlBlock", "rtl_sha256": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa", "template_version": "v9.0.0", "xiangshan_commit": "aa6b52033add528a504bdb2c2b726100d89f070a"} -->
+<!-- rtl2spec: {"config": "DefaultConfig", "date": "2026-12-11", "generation_status": "success", "module": "CtrlBlock", "rtl_sha256": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa", "template_version": "v10.0.0", "xiangshan_commit": "aa6b52033add528a504bdb2c2b726100d89f070a"} -->

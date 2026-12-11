@@ -13,6 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from .contracts import source_locations
 from .documents import markdown_tokens
 from .evidence import digest, read_json, receipt
+from .figures import atlas
 
 
 def bundle_name(module: str) -> str:
@@ -97,7 +98,8 @@ def reading_guide(module: str, output_dir: str, record: dict, manifest: dict, re
 """.encode('utf-8')
 
 
-def publish_bundle(root: Path, module: str, output_dir: str, accepted: bytes, check_current: Callable[[], None]) -> dict:
+def publish_bundle(root: Path, module: str, output_dir: str, accepted: bytes, check_current: Callable[[], None],
+                   *, export_figures: bool = False) -> dict:
     """Stage verified bytes, then publish the ZIP and bind it to the signed document receipt."""
     output_dir = Path(output_dir).as_posix()
     name = f'{output_dir}/{bundle_name(module)}'
@@ -130,6 +132,15 @@ def publish_bundle(root: Path, module: str, output_dir: str, accepted: bytes, ch
         staged = Path(temporary) / archive.name
         with ZipFile(staged, 'w', ZIP_DEFLATED) as bundle:
             guide = reading_guide(module, output_dir, record, manifest, accepted_json('semantic_review.json'))
+            if export_figures:
+                design_name = f'{module}_design_document_zh.md'
+                design = workspace_file(root, f'{output_dir}/{design_name}').read_bytes()
+                if hashlib.sha256(design).hexdigest() != signed[design_name]:
+                    raise ValueError(f'{design_name} changed before figure export; rerun finalize')
+                figure_files = atlas(design.decode('utf-8'))
+                guide += '\n[离线设计图册（SVG、图源与证据编号）](figures/README.md)\n'.encode()
+            else:
+                figure_files = {}
             bundle.writestr('README.md', guide)
             for relative, expected in sorted(hashes.items()):
                 path = workspace_file(root, relative)
@@ -140,6 +151,11 @@ def publish_bundle(root: Path, module: str, output_dir: str, accepted: bytes, ch
                         writer.write(chunk)
                 if fingerprint.hexdigest() != expected:
                     raise ValueError(f'{relative} changed while packaging; restore the accepted source and rerun finalize')
+            for member, data in figure_files.items():
+                if member in hashes:
+                    raise ValueError(f'figure archive path collides with input: {member}')
+                bundle.writestr(member, data)
+                hashes[member] = hashlib.sha256(data).hexdigest()
             bundle.writestr(f'{output_dir}/validation.json', accepted)
             hashes[f'{output_dir}/validation.json'] = validation_hash
             hashes['README.md'] = hashlib.sha256(guide).hexdigest()
@@ -152,18 +168,20 @@ def publish_bundle(root: Path, module: str, output_dir: str, accepted: bytes, ch
         if (digest(archive) if archive.exists() else None) != previous:
             raise ValueError(f'{name} changed during expert review publication; preserve edits and rerun finalize')
         signed_bundle = receipt(root, {'archive': name, 'archive_sha256': digest(staged),
-                                       'validation_sha256': validation_hash}, sign=True)
+                                       'validation_sha256': validation_hash, 'export_figures': export_figures}, sign=True)
         staged.chmod(0o600)
         os.replace(staged, archive)
     return signed_bundle
 
 
-def validate_bundle(root: Path, module: str, output_dir: str) -> None:
+def validate_bundle(root: Path, module: str, output_dir: str, *, export_figures: bool = False) -> None:
     """Reject missing, replaced or stale ZIPs without extracting untrusted archives."""
     output_dir = Path(output_dir).as_posix()
     name = f'{output_dir}/{bundle_name(module)}'
     binding = read_json(workspace_file(root, f'{output_dir}/expert_review.json'))
     receipt(root, binding)
+    if binding.get('export_figures') is not export_figures:
+        raise ValueError(f'{name}: figure export setting differs from this run; rerun finalize')
     if (binding.get('archive') != name or binding.get('archive_sha256') != digest(workspace_file(root, name))
             or binding.get('validation_sha256') != digest(workspace_file(root, f'{output_dir}/validation.json'))):
         raise ValueError(f'{name}: archive does not match current acceptance; rerun finalize')

@@ -22,6 +22,7 @@ from ucagent import UCTool
 
 from .documents import artifact_paths
 from .expert_review import bundle_name
+from .figures import export_enabled
 from .evidence import local_path, output_root
 
 
@@ -56,7 +57,7 @@ class RTL2SpecCommandArgs(BaseModel):
         "operate on the matching workflow. ports generates the exact I/O scaffold; scaffold creates only missing draft documents after evidence capture; review prepares source-review records; "
         "finalize validates, signs validation.json and publishes the expert review ZIP. validate checks a draft; lint also checks review records. "
         "related_sources records XiangShan Scala evidence; "
-        "generic_related_sources records input file evidence. Mermaid diagrams remain in Markdown."
+        "generic_related_sources records input file evidence."
     )
     module: str = Field(
         pattern=r"^[A-Za-z_][A-Za-z0-9_]*$",
@@ -114,11 +115,12 @@ class RTL2SpecCommand(UCTool):
         "module under inputs/{module}. All artifacts use the selected --output directory. Start with an empty output directory; "
         "For existing output, select a new directory or ask the user to archive and clear it. Generate or capture evidence "
         "before drafting. Use ports for the I/O scaffold, metadata before review, and finalize before Complete. "
-        "Mermaid diagrams stay as Markdown source."
+        "When configured, finalize includes an offline figure atlas in the expert ZIP."
     )
     args_schema: type[BaseModel] = RTL2SpecCommandArgs
     workspace: str
     output_dir: str = "outputs"
+    export_figures: bool = False
     write_dirs: list[str] = Field(default_factory=list)
     un_write_dirs: list[str] = Field(default_factory=list)
     command_timeout: int = Field(default=3600, gt=0)
@@ -329,6 +331,8 @@ class RTL2SpecCommand(UCTool):
             "--output",
             self.output_dir,
         ]
+        if self.export_figures and action in {'finalize', 'generic_finalize'}:
+            command.append('--export-figures')
         for related in args.related_modules:
             command.extend(["--related-module", related])
         for related in args.related_files:
@@ -431,6 +435,7 @@ def create_tools(context: PluginContext) -> list[UCTool]:
         RTL2SpecCommand(
             workspace=str(context.workspace),
             output_dir=context.output_dir,
+            export_figures=export_enabled(context.cfg),
             write_dirs=list(context.write_dirs),
             un_write_dirs=list(context.un_write_dirs),
             call_time_out=3660,

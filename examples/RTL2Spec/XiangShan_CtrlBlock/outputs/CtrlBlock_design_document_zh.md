@@ -1,7 +1,7 @@
 
 # CtrlBlock 设计文档
 
-> 模板结构版本：v9.0.0
+> 模板结构版本：v10.0.0
 
 配套文档：[验证计划](CtrlBlock_verification_plan_zh.md)。
 
@@ -21,11 +21,30 @@
 
 CtrlBlock 集成译码、重命名、派发、重排序缓冲区（ROB）及重定向协调。整数/浮点/向量执行结果来自外部，访存数据本身由访存侧处理。FTQ 是前端取指目标队列；解析、提交和重定向是它接收的三种不同消息。
 
+```mermaid
+flowchart LR
+  FE[前端指令组] -->|指令槽与有效位| CTRL[CtrlBlock]
+  CTRL -->|派发微操作| IQ[发射队列]
+  CTRL -->|重定向通知| FTQ[前端取指目标队列]
+```
+
+FIG-BOUNDARY｜普通指令从哪里进入，派发和重定向又分别送到哪里？｜条件：DefaultConfig 单核实例，仅画前端输入、发射请求与 FTQ 重定向的载荷方向｜结论：发射队列接收微操作，FTQ 接收重定向，两处的有效条件分别判断｜依据：P-INPUT, P-DISPATCH, P-REDIRECT, E-SRC-INPUT, E-ISSUE-OUT, E-SRC-REDIRECT
+
 ### 事务模型
 
 前端以槽位产生指令；接受后可能暂存而非立即译码。微操作经过重命名、派发，只有对应发射队列握手才算该边界传输。写回可能被较老的重定向筛掉；最终由 ROB 退休，满足额外条件才通知 FTQ。冲刷取消受影响的年轻指令，不回滚已经记账的其他存活事务。
 
 ### 数据与控制通路
+
+```mermaid
+flowchart LR
+  FE[前端指令组] -->|有效前缀| DEC[暂存与译码]
+  DEC -->|译码结果| REN[重命名]
+  REN -->|微操作| DISP[派发]
+  DISP -->|选中队列| IQ[发射队列]
+```
+
+FIG-DISPATCH｜前端指令怎样到达发射队列？｜条件：DefaultConfig 下未被冲刷的普通发射路径｜结论：前端接收和发射队列接受是不同事件，箭头不代表固定拍数｜依据：P-INPUT, P-DISPATCH, E-SRC-INPUT, E-SRC-DISPATCH, E-PIPE-DISPATCH, E-ISSUE-OUT
 
 | 逻辑接口 | 接口用途 | 生产者 / 消费者 | 方向 | 事务阶段 | 有效与背压约束 |
 | --- | --- | --- | --- | --- | --- |
@@ -70,16 +89,17 @@ CtrlBlock 集成译码、重命名、派发、重排序缓冲区（ROB）及重�
 
 以单个、未受其他事件干扰的 ROB 冲刷为例：T0 ROB 发出冲刷；T1 发射侧见后端选择；T2 数据通路见其寄存版本；T4 取异常目标，T5 FTQ 收到最终重定向。分支正确解析则是组合反馈，不走这条五拍路径。复位后先确认有效位，再解释载荷；无效周期的旧载荷不代表事件。
 
-```mermaid
-flowchart LR
-  FE[前端指令] --> DEC[暂存与译码] --> REN[重命名] --> DISP[派发]
-  DISP --> IQ[发射队列]
-  DISP --> LSQ[访存队列分配]
-  DISP --> ROB[按序退休]
-  WB[执行写回和访存重放] --> RED[重定向选择]
-  ROB --> RED --> FTQ[前端 FTQ]
-  ROB -->|提交| FTQ
+```rtl-events
+{"events":[
+  ["T0","ROB","发起异常冲刷"],
+  ["T1","发射侧","看到选择后的冲刷"],
+  ["T2","数据通路","看到再寄存一拍的冲刷"],
+  ["T4","异常目标路径","采样 CSR 陷阱目标"],
+  ["T5","前端 FTQ","收到带目标的重定向"]
+]}
 ```
+
+FIG-ROB-FLUSH｜一次 ROB 异常冲刷何时到达各观察点？｜条件：DefaultConfig，孤立异常，无复位或其他重定向干扰，T0 为 ROB 发起拍｜结论：各观察点分拍生效；未列拍点不代表低电平，这是 RTL 推导而非实测波形｜依据：P-REDIRECT, E-PIPE-REDIRECT, E-SRC-REDIRECT, E-ISSUE-OUT, E-RTL-REDIRECT
 
 ## 功能行为
 
@@ -113,7 +133,7 @@ flowchart LR
 
 **配置裁剪**：单步或融合使能关闭时禁止融合；不是删除当前端口的构建时配置。
 
-**证据**：E-SRC-DISPATCH、E-RTL-DISPATCH、E-AUX-DISPATCH、E-REL-FUSIONDECODER、E-CHECK-DISPATCH-2、E-REL-DISPATCH。涉及子模块整体行为的判定界限见 OPEN-HIER。
+**证据**：E-SRC-DISPATCH、E-RTL-DISPATCH、E-AUX-DISPATCH、E-REL-FUSIONDECODER、E-CHECK-DISPATCH-2、E-REL-DISPATCH、E-PIPE-DISPATCH、E-ISSUE-OUT。涉及子模块整体行为的判定界限见 OPEN-HIER。
 
 ### P-REDIRECT：重定向选择与分拍冲刷
 
@@ -129,7 +149,7 @@ flowchart LR
 
 **配置裁剪**：以下为 DefaultConfig 当前流水，不推出其他构建具有相同消费者或延迟。
 
-**证据**：E-SRC-REDIRECT、E-RTL-REDIRECT、E-AUX-REDIRECT、E-CHECK-REDIRECT-1、E-REL-REDIRECTGENERATOR。涉及子模块整体行为的判定界限见 OPEN-HIER。
+**证据**：E-SRC-REDIRECT、E-RTL-REDIRECT、E-AUX-REDIRECT、E-CHECK-REDIRECT-1、E-REL-REDIRECTGENERATOR、E-PIPE-REDIRECT、E-ISSUE-OUT。涉及子模块整体行为的判定界限见 OPEN-HIER。
 
 ### P-COMMIT：写回过滤与 FTQ 提交
 
@@ -3085,7 +3105,7 @@ flowchart LR
 
 | 项目 | 内容 |
 | --- | --- |
-| 使用模板版本 | v9.0.0 |
+| 使用模板版本 | v10.0.0 |
 | DUT / 顶层模块 | CtrlBlock |
 | Elaborated RTL 顶层 | CtrlBlock |
 | 文档状态 | Draft |
@@ -3093,7 +3113,7 @@ flowchart LR
 | 适用配置 | DefaultConfig |
 | RTL 生成状态 | success |
 | RTL 证据 | outputs/evidence/manifest.json；2870 ports |
-| Mermaid 图形源码 | 1 |
+| 设计图数 | 3 |
 | 生成日期 | 2026-12-11 |
 
 | 范围或条件 | 裁定 | 理由 / 证据 |
@@ -3130,6 +3150,9 @@ flowchart LR
 | E-RTL-DISPATCH | RTL | `outputs/evidence/CtrlBlock.sv:25334-25348` | aa6b5203 / DefaultConfig | 重命名、融合与派发的实现观察点 |
 | E-AUX-DISPATCH | RTL | `outputs/evidence/CtrlBlock.sv:37480-37490` | aa6b5203 / DefaultConfig | 重命名、融合与派发的实现观察点 |
 | E-SRC-REDIRECT | Scala | `third_party/XiangShan/src/main/scala/xiangshan/backend/CtrlBlock.scala:403-467` | aa6b5203 / DefaultConfig | 重定向选择与分拍冲刷的实现观察点 |
+| E-PIPE-DISPATCH | Scala | `third_party/XiangShan/src/main/scala/xiangshan/backend/CtrlBlock.scala:769-786` | aa6b5203 / DefaultConfig | 重命名输出到派发的流水连接 |
+| E-PIPE-REDIRECT | Scala | `third_party/XiangShan/src/main/scala/xiangshan/backend/CtrlBlock.scala:127-152` | aa6b5203 / DefaultConfig | ROB 请求寄存、选择及下一拍传播 |
+| E-ISSUE-OUT | Scala | `third_party/XiangShan/src/main/scala/xiangshan/backend/CtrlBlock.scala:846-858` | aa6b5203 / DefaultConfig | 发射队列连接、发射侧和数据通路冲刷观察点 |
 | E-RTL-REDIRECT | RTL | `outputs/evidence/CtrlBlock.sv:37294-37328` | aa6b5203 / DefaultConfig | 重定向选择与分拍冲刷的实现观察点 |
 | E-AUX-REDIRECT | RTL | `outputs/evidence/CtrlBlock.sv:37480-37502` | aa6b5203 / DefaultConfig | 重定向选择与分拍冲刷的实现观察点 |
 | E-SRC-COMMIT | Scala | `third_party/XiangShan/src/main/scala/xiangshan/backend/CtrlBlock.scala:404-425` | aa6b5203 / DefaultConfig | 写回过滤与 FTQ 提交的实现观察点 |
@@ -3144,6 +3167,6 @@ flowchart LR
 
 | 版本变更 ID | 变更类型 | 本次变更 | 影响范围 | 依据 |
 | --- | --- | --- | --- | --- |
-| CHANGE-01 | Initial | 按本次实生 CtrlBlock RTL 整理接口、行为和测试计划 | 全篇 | E-RTL-PORTS |
+| CHANGE-01 | Initial | 按本次构建的 RTL 核对接口和六类行为，补入边界图并关联验证观察点 | 全篇 | E-RTL-PORTS |
 
-<!-- rtl2spec: {"config": "DefaultConfig", "date": "2026-12-11", "generation_status": "success", "module": "CtrlBlock", "rtl_sha256": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa", "template_version": "v9.0.0", "xiangshan_commit": "aa6b52033add528a504bdb2c2b726100d89f070a"} -->
+<!-- rtl2spec: {"config": "DefaultConfig", "date": "2026-12-11", "generation_status": "success", "module": "CtrlBlock", "rtl_sha256": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa", "template_version": "v10.0.0", "xiangshan_commit": "aa6b52033add528a504bdb2c2b726100d89f070a"} -->

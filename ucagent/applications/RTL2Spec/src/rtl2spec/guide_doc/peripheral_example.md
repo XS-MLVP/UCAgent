@@ -39,7 +39,7 @@ endmodule
 
 # EventLatch 设计文档
 
-> 模板结构版本：v9.0.0
+> 模板结构版本：v10.0.0
 
 配套文档：[验证计划](EventLatch_verification_plan_zh.md)。
 
@@ -80,6 +80,19 @@ DUT 保存「至少一个事件待处理」，不是事件计数器。逻辑上�
 | event | 送入待捕获的外部事件及其使能 | 事件源 / DUT | 输入 | 捕获 | 使能与事件同沿有效 |
 | interrupt | 向消费者报告待处理事件 | DUT / 消费者 | 输出 | 通知 | 寄存电平，保持至复位或有效清除 |
 
+```mermaid
+flowchart LR
+    Host[主机] -->|request| Bus[字节访问]
+    Arb[仲裁方] -->|permit| Bus
+    Bus -->|response| Host
+    Bus -->|确认写| Flag[待处理标志]
+    Event[事件源] -->|event| Flag
+    Flag -->|状态读| Bus
+    Flag -->|interrupt| Consumer[消费者]
+```
+
+FIG-EVENT｜谁能观察和清除待处理事件？｜条件：当前实例，访问须获许可｜结论：主机通过状态读和确认写访问标志，消费者可观察中断｜依据：P-ACCESS, P-PENDING, E-BUS, E-FLAG
+
 ### 关键资源与冲突
 
 | 资源 | 类型 / 容量 | 写入 / 产生 | 读取 / 消费 | 冲突 / 优先级 | 观测点 |
@@ -95,17 +108,6 @@ DUT 保存「至少一个事件待处理」，不是事件计数器。逻辑上�
 | 等待期间的每个上升沿 | 无许可 | 保持 ACK 写请求及数据 | 不就绪；中断仍高 | 否 / 否 |
 | 首个获准上升沿 | 非复位、有许可 | 保持同一请求至采样沿 | 沿前就绪、沿后中断低 | 是 / 是 |
 | 下一获准上升沿 | 无新事件 | 改读 STATUS | 采样到零，读本身不改变中断 | 是 / 是 |
-
-```mermaid
-flowchart LR
-    Host[主机] -->|request| Bus[字节访问]
-    Arb[仲裁方] -->|permit| Bus
-    Bus -->|response| Host
-    Bus -->|确认写| Flag[待处理标志]
-    Event[事件源] -->|event| Flag
-    Flag -->|状态读| Bus
-    Flag -->|interrupt| Consumer[消费者]
-```
 
 ## 功能行为
 
@@ -217,7 +219,7 @@ flowchart LR
 
 | 项目 | 内容 |
 | --- | --- |
-| 使用模板版本 | v9.0.0 |
+| 使用模板版本 | v10.0.0 |
 | DUT / 顶层模块 | EventLatch |
 | Elaborated RTL 顶层 | EventLatch |
 | 文档状态 | Draft |
@@ -225,7 +227,7 @@ flowchart LR
 | 适用配置 | DefaultConfig |
 | RTL 生成状态 | provided |
 | RTL 证据 | `outputs/evidence/manifest.json`；12 个端口 |
-| Mermaid 图形源码 | 1 |
+| 设计图数 | 1 |
 | 生成日期 | 2026-12-01 |
 
 | 范围或条件 | 裁定 | 理由 / 证据 |
@@ -255,7 +257,7 @@ flowchart LR
 
 # EventLatch 验证计划
 
-> 模板结构版本：v9.0.0
+> 模板结构版本：v10.0.0
 
 适用范围、接口、行为、开放项和证据索引见同一基线的[设计文档](EventLatch_design_document_zh.md)。
 

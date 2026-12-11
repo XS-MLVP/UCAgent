@@ -11,6 +11,7 @@ from urllib.parse import unquote, urlsplit
 from .evidence import local_path, validate_evidence
 from .generic_evidence import validate_generic_evidence
 from .expert_review import bundle_name, validate_bundle
+from .figures import design_figures, check_plan
 from .contracts import contract_rows, validate_contract, ID_RE
 from .review import ACCEPTANCE_START, ACCEPTANCE_END, validate_review, validate_acceptance
 from .sv_frontend import port_shape
@@ -23,7 +24,6 @@ from .documents import (
     RELATED_SOURCES_START,
     artifact_paths,
     template_version,
-    mermaid_sources,
     prose_text,
     validate_structure,
     appendix_rows,
@@ -119,6 +119,7 @@ def validate(
     generic: bool = False,
     output_dir: str = "outputs",
     check_acceptance_record: bool = True,
+    export_figures: bool = False,
 ) -> dict:
     """Validate current phase artifacts; the publisher may check final content before issuing a receipt."""
     errors: list[dict] = []
@@ -142,11 +143,20 @@ def validate(
                     raise ValueError(f"Missing required document: {artifact}; run {scaffold} to create missing drafts, complete them, then run {metadata_action}")
             current_template = template_version()
             texts = []
+            figures = []
             for index, path in enumerate(paths):
                 artifact = str(path.relative_to(root))
                 text = path.read_text(encoding="utf-8")
                 texts.append(text)
-                mermaid_sources(text)
+                tokens = markdown_tokens(text)
+                try:
+                    if index == 0:
+                        figures = design_figures(text, tokens)
+                    elif index == 1:
+                        check_plan(tokens, figures)
+                except ValueError as exc:
+                    errors.append({'artifact': artifact, 'rule': 'FIGURE_CONTRACT', 'error': str(exc),
+                                   'next_action': 'Correct the figure source, caption or FIG- reference using guide_doc/design_document_guide.md, then rerun Check.'})
                 # Template comments are authoring constraints and must not leak
                 # into a formal artifact. Keep only the tool-owned metadata and
                 # related-source markers that are required for auditability.
@@ -371,7 +381,7 @@ def validate(
                 artifact = f"{output_dir}/validation.json"
                 validate_acceptance(root, module, config, output_dir)
                 artifact = f"{output_dir}/{bundle_name(module)}"
-                validate_bundle(root, module, output_dir)
+                validate_bundle(root, module, output_dir, export_figures=export_figures)
 
     except (
         OSError,

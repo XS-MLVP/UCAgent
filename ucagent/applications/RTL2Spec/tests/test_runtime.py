@@ -1,6 +1,7 @@
 """Regress source/RTL evidence, flexible writing, packaged execution and stage lifecycle."""
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -469,6 +470,7 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
         inputs.mkdir(parents=True)
         (inputs / "Sbuffer.sv").write_text(RTL)
     action_prefix = "generic_" if workflow == "generic" else ""
+    export_figures = (fmagent or output_dir.startswith('runs/')) and shutil.which('dot') is not None
     if fmagent:
         project_root = workspace / ("inputs/Sbuffer" if workflow == "generic" else "third_party/XiangShan")
         extracted = project_root / "fm_agent/extracted_functions"
@@ -482,6 +484,7 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
             {"backend.key_name": "blank"},
             {"langfuse.enable": False},
             {"skill.use_skill": enabled},
+            {"runtime_options.rtl2spec_export_figures": export_figures},
             {"fmagent": {"enabled": fmagent, "mode": "reuse"}},
         ],
         no_embed_tools=True,
@@ -496,6 +499,7 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
     try:
         command = next(tool for tool in agent.test_tools if tool.name == "RTL2SpecCommand")
         assert command.output_dir == output_dir
+        assert command.export_figures is export_figures
         assert skills == [("rtl2spec", get_plugin().root / "skills")]
         tool_names = {tool.name for tool in agent.test_tools}
         expected = set(agent.cfg.tools.selected_tools)
@@ -513,10 +517,12 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
             stage.need_pass_llm_suggestion = False
             if enabled and index in (0, 1):
                 skill = ("ext/rtl2spec/interface-transactions", "ext/rtl2spec/behavior-to-checks")[index]
-                assert set(stage.skill_list) == {skill} and not stage.force_use_skill
+                expected = {skill, 'ext/rtl2spec/evidence-figures'} if index == 1 else {skill}
+                assert set(stage.skill_list) == expected and not stage.force_use_skill
                 listed = next(tool for tool in agent.test_tools if tool.name == "ListSkill").invoke({})
-                assert skill in listed
-                assert "description:" in agent.tool_read_text.invoke({"path": f".ucagent/skills/{skill}/SKILL.md"})
+                for identifier in expected:
+                    assert identifier in listed
+                    assert "description:" in agent.tool_read_text.invoke({"path": f".ucagent/skills/{identifier}/SKILL.md"})
             else:
                 assert not stage.skill_list
             if index == 1:
@@ -552,6 +558,7 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
                 assert not stage.do_check(is_complete=True)[0]
                 result = command._run(f"{action_prefix}finalize", "Sbuffer", config="TestConfig")
                 assert result["ok"], result
+                assert json.loads((workspace/output_dir/'expert_review.json').read_bytes())['export_figures'] is export_figures
             passed, result = stage.do_check(is_complete=True)
             assert passed, result
             stage.meta_set_journal(
@@ -646,13 +653,11 @@ def test_elaborated_port_parser(text, valid):
 
 def test_markdown_fences_are_checked_without_fixed_layout():
     """Alternative Markdown fence delimiters work; unfinished blocks fail."""
-    from rtl2spec.documents import mermaid_sources
+    from rtl2spec.documents import markdown_tokens
 
-    assert mermaid_sources("~~~mermaid\nflowchart LR\n A --> B\n~~~\n") == [
-        "flowchart LR\n A --> B\n"
-    ]
+    assert markdown_tokens("~~~mermaid\nflowchart LR\n A --> B\n~~~\n")[0].content == "flowchart LR\n A --> B\n"
     with pytest.raises(ValueError, match="unclosed"):
-        mermaid_sources("```mermaid\nflowchart LR\n")
+        markdown_tokens("```mermaid\nflowchart LR\n")
 
 
 @pytest.mark.parametrize("config", ["DefaultConfig", "TestConfig"])

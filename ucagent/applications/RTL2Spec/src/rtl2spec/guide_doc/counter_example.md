@@ -53,7 +53,7 @@ endmodule
 
 # ByteCounter 设计文档
 
-> 模板结构版本：v9.0.0
+> 模板结构版本：v10.0.0
 
 配套文档：[验证计划](ByteCounter_verification_plan_zh.md)。
 
@@ -111,16 +111,11 @@ endmodule
 | 2 | 采样到运行中的零 | 0 | 高 |
 | 3 | 保持空闲 | 0 | 低 |
 
-```mermaid
-flowchart LR
-    Host[主机] -->|写低字节| Stage[暂存低字节]
-    Host -->|写高字节| Counter[16 位计数器]
-    Stage --> Counter
-    Counter -->|低读时捕获| Snapshot[高字节快照]
-    Snapshot -->|高读| Host
-    Counter -->|低读| Host
-    Counter -->|到期| Consumer[事件消费者]
+```wavedrom
+{"signal":[{"name":"沿后到期输出","wave":"0.10"}]}
 ```
+
+FIG-EXPIRY｜装入 1 后哪一拍报告到期？｜条件：T0 上升沿提交 1，之后持续空闲且不复位，各列取沿后值｜结论：T1 递减到零，T2 才报告到期；这是 RTL 推导而非实测波形｜依据：P-EXPIRE, E-TICK
 
 ## 功能行为
 
@@ -220,7 +215,7 @@ request 在 timing 上升沿采样；复位高时读口立即返回零，复位�
 
 | 项目 | 内容 |
 | --- | --- |
-| 使用模板版本 | v9.0.0 |
+| 使用模板版本 | v10.0.0 |
 | DUT / 顶层模块 | ByteCounter |
 | Elaborated RTL 顶层 | ByteCounter |
 | 文档状态 | Draft |
@@ -228,7 +223,7 @@ request 在 timing 上升沿采样；复位高时读口立即返回零，复位�
 | 适用配置 | DefaultConfig |
 | RTL 生成状态 | provided |
 | RTL 证据 | `outputs/evidence/manifest.json`；8 个端口 |
-| Mermaid 图形源码 | 1 |
+| 设计图数 | 1 |
 | 生成日期 | 2026-12-01 |
 
 | 范围或条件 | 裁定 | 理由 / 证据 |
@@ -263,7 +258,7 @@ request 在 timing 上升沿采样；复位高时读口立即返回零，复位�
 
 # ByteCounter 验证计划
 
-> 模板结构版本：v9.0.0
+> 模板结构版本：v10.0.0
 
 适用范围、接口、行为、开放项和证据索引见同一基线的[设计文档](ByteCounter_design_document_zh.md)。
 

@@ -192,6 +192,7 @@ def main() -> int:
     parser.add_argument("--module", required=True)
     parser.add_argument("--config", default="DefaultConfig")
     parser.add_argument("--output", default="outputs", help="Workspace-relative run output directory")
+    parser.add_argument('--export-figures', action='store_true', help='Include the offline figure atlas at finalization')
     parser.add_argument("--rtl", type=Path)
     parser.add_argument("--related-module", action="append", default=[])
     parser.add_argument("--related-file", action="append", default=[])
@@ -227,7 +228,8 @@ def main() -> int:
                 result = {"ok": True, "artifact": str(path.relative_to(root))}
             else:
                 operation = {"scaffold": scaffold_documents, "review": prepare_review, "finalize": finalize}[action]
-                result = operation(root, args.module, args.config, generic=generic, output_dir=args.output)
+                options = {'export_figures': args.export_figures} if action == 'finalize' else {}
+                result = operation(root, args.module, args.config, generic=generic, output_dir=args.output, **options)
             print(json.dumps(result, ensure_ascii=False))
             return 0 if result["ok"] else 1
         elif args.action == "generic_preflight":

@@ -463,7 +463,7 @@ def acceptance_hashes(root: Path, module: str, output_dir: str) -> dict[str, str
 
 
 def finalize(root: Path, module: str, config: str, *, generic: bool = False,
-             output_dir: str = "outputs") -> dict:
+             output_dir: str = "outputs", export_figures: bool = False) -> dict:
     """Run acceptance once, publish the report block and sign exact final artifact hashes."""
     from .validation import validate
     from . import __version__
@@ -520,7 +520,8 @@ def finalize(root: Path, module: str, config: str, *, generic: bool = False,
             raise ValueError(f"{target}: receipt changed during finalization; preserve edits and retry")
 
     check_publication()
-    bundle = publish_bundle(root, module, output_dir, accepted.encode('utf-8'), check_publication)
+    bundle = publish_bundle(root, module, output_dir, accepted.encode('utf-8'), check_publication,
+                            export_figures=export_figures)
     write_record(binding, bundle, expected_bytes=previous_binding, before_publish=check_publication)
     write_record(target, accepted, expected_bytes=previous_receipt, before_publish=check_artifacts)
     check_artifacts()

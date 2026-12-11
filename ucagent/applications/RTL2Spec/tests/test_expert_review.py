@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import subprocess
+import shutil
 from pathlib import Path
 from urllib.parse import unquote
 from zipfile import ZipFile
@@ -41,6 +42,30 @@ def check_offline_bundle(workspace, output, destination):
     for link in re.findall(r'\]\(([^)]+)\)', guide):
         assert (destination / unquote(link)).is_file(), link
     return members
+
+
+def test_enabled_figure_atlas_is_bound_to_the_review_package(artifacts, monkeypatch):
+    from rtl2spec.expert_review import validate_bundle
+
+    with ZipFile(artifacts / 'outputs/Sbuffer_ExpertReview.zip') as bundle:
+        assert not any(name.startswith('figures/') for name in bundle.namelist())
+    with pytest.raises(ValueError, match='figure export setting'):
+        validate_bundle(artifacts, 'Sbuffer', 'outputs', export_figures=True)
+    if shutil.which('dot') is None:
+        pytest.skip('Graphviz is needed for the successful optional flowchart export')
+    assert finalize(artifacts, 'Sbuffer', 'DefaultConfig', export_figures=True)['ok']
+    validate_bundle(artifacts, 'Sbuffer', 'outputs', export_figures=True)
+    dest = artifacts / 'atlas-delivery'
+    members = check_offline_bundle(artifacts, 'outputs', dest)
+    assert {'figures/FIG-FORWARD.svg', 'figures/FIG-FORWARD.mmd', 'figures/README.md'} <= members
+    for link in re.findall(r'\]\(([^)]+)\)', (dest/'figures/README.md').read_text()):
+        assert (dest/'figures'/link).is_file()
+    assert (dest/'figures/FIG-FORWARD.mmd').read_text() in (dest/'outputs/Sbuffer_design_document_zh.md').read_text()
+    saved = {path: path.read_bytes() for path in (artifacts/'outputs').iterdir() if path.suffix in {'.zip','.json'}}
+    monkeypatch.setattr('rtl2spec.figures.shutil.which', lambda name: None)
+    with pytest.raises(ValueError, match='FIG-FORWARD.*dot'):
+        finalize(artifacts, 'Sbuffer', 'DefaultConfig', export_figures=True)
+    assert all(path.read_bytes() == value for path,value in saved.items())
 
 
 def test_generic_offline_bundle_with_nested_output(tmp_path):

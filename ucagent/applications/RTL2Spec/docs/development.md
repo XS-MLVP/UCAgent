@@ -124,4 +124,8 @@ python -I -m pytest -q --import-mode=append -o pythonpath=''
 
 Coverage 方法参考 Verification Academy《Coverage Cookbook》（2013-08-21 快照），适用原则见[验证计划写作指南](../src/rtl2spec/guide_doc/verification_plan_guide.md#从行为写检查点)。引入外部材料时记录来源与用途，并确认许可和再分发条件。
 
-设计文档字段参考了 [XS-MLVP/spec_generator 的 chip-design-document 模板](https://github.com/XS-MLVP/spec_generator/blob/feat/chip-dv-spec-workflow/templates/chip-design-document/chip_design_document_template_zh.md)，仅吸收职责边界、事务模型、验证架构、形式化执行条件和场景字段；RTL2Spec 自有的 evidence、相关模块签名、Mermaid-only 输出和固定附录契约仍以本插件模板为准。
+设计文档字段参考了 [XS-MLVP/spec_generator 的 chip-design-document 模板](https://github.com/XS-MLVP/spec_generator/blob/feat/chip-dv-spec-workflow/templates/chip-design-document/chip_design_document_template_zh.md)，仅吸收职责边界、事务模型、验证架构、形式化执行条件和场景字段；证据、相关模块签名、图解和固定附录契约仍以本插件模板为准。
+
+绘图 Skill 选型时核对了 [softaworks/agent-toolkit 的 mermaid-diagrams](https://github.com/softaworks/agent-toolkit/tree/3027f20f3181758385a1bb8c022d4041dfb4de84/skills/mermaid-diagrams)（MIT）。它适合从读者问题选软件图形，但不约束 RTL 采样、电平、证据追溯或专家包。这里采用本应用自己的 `evidence-figures`，未复制上游内容或安装第三方 Skill。`figures.py` 只接受有限的声明式图源，不调用浏览器或在线服务。
+
+[Open Logic 的 olo-wavedrom](https://github.com/open-logic/open-logic/blob/5136eedce163fb23fecb647d7a00fc6861e4d6d0/.claude/skills/olo-wavedrom/SKILL.md)更接近硬件手册：保留严格 JSON、各信号对齐、检查实际渲染图。它的交付约定是在指定文档目录用 Python wavedrom 和无头 Chrome 生成 PNG。本应用采用等宽采样列和图源随包交付的做法，直接输出 SVG，另用事件图表达只有先后关系的场景。

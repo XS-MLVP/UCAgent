@@ -1,7 +1,7 @@
 
 # GenericBlock 设计文档
 
-> 模板结构版本：v9.0.0
+> 模板结构版本：v10.0.0
 
 配套文档：[验证计划](GenericBlock_verification_plan_zh.md)。
 
@@ -82,6 +82,19 @@ GenericBlock 的可证实边界是一组同步写入输入、一个时钟和一�
 | `复位=1`，写使能任意 | 清零寄存值。复位优先 | `寄存输出=0` |
 | `复位=0` 且 `写使能=1` | 采样并保存 `输入数据` | 非阻塞更新后 `寄存输出=输入数据` |
 | `复位=0` 且 `写使能=0` | 不写入 | `寄存输出` 保持沿前值 |
+
+T0 到 T3 分别表示四个连续上升沿。每列的前三行是该沿采样的输入，末行是非阻塞赋值生效后的输出。图中只展开数据位 0，便于看清 T2 的输入变化和 T3 的优先级。
+
+```wavedrom
+{"signal":[
+  {"name":"复位（沿前）","wave":"1001"},
+  {"name":"写使能（沿前）","wave":"1101"},
+  {"name":"输入位0（沿前）","wave":"0101"},
+  {"name":"输出位0（沿后）","wave":"0110"}
+]}
+```
+
+FIG-REGISTER-EDGES｜四个采样沿上，何时写入、保持或清零？｜条件：WIDTH=32，输入在每个上升沿前稳定，图示第 0 位，沿后读取输出｜结论：T1 写入 1，T2 输入变为 0 时仍保持 1，T3 同时请求复位和写入时清零｜依据：P-REGISTER-UPDATE, E-RTL-01, E-RTL-02
 
 复位脉冲若完整落在相邻上升沿之间，寄存值保持。对外可见的是 32 位数据，没有单独的状态编码。复位释放本身不产生额外动作，释放后的第一个上升沿仍按写使能决定写入或保持。时钟频率、物理建立/保持时间和下游采样要求属于集成约定，当前输入资料未定义。E-RTL-01、OPEN-ENV-01。
 
@@ -175,7 +188,7 @@ GenericBlock 的可证实边界是一组同步写入输入、一个时钟和一�
 
 | 项目 | 内容 |
 | --- | --- |
-| 使用模板版本 | v9.0.0 |
+| 使用模板版本 | v10.0.0 |
 | DUT / 顶层模块 | `GenericBlock` |
 | Elaborated RTL 顶层 | `GenericBlock` |
 | 文档状态 | Review |
@@ -183,7 +196,7 @@ GenericBlock 的可证实边界是一组同步写入输入、一个时钟和一�
 | 适用配置 | `Generic` |
 | RTL 生成状态 | `provided` |
 | RTL 证据 | `outputs/evidence/manifest.json`。5 ports。pyslang 9.1.0 |
-| Mermaid 图形源码 | 0 |
+| 设计图数 | 1 |
 | 生成日期 | 2026-12-11 |
 
 | 范围或条件 | 裁定 | 理由 / 证据 |
@@ -204,6 +217,6 @@ GenericBlock 的可证实边界是一组同步写入输入、一个时钟和一�
 
 | 版本变更 ID | 变更类型 | 本次变更 | 影响范围 | 依据 |
 | --- | --- | --- | --- | --- |
-| `CHANGE-01` | Initial | 创建 GenericBlock 中文设计文档与功能检测点计划 | 全部章节 | E-RTL-01、E-RTL-02、E-REL-A63E93E7094D、OPEN-ENV-01、OPEN-WIDTH-RANGE-01、OPEN-VERIFY-01 |
+| `CHANGE-01` | Initial | 按 WIDTH=32 展开端口，补入写入、保持和复位的逐沿时序图及配套检查点 | 全部章节 | E-RTL-01、E-RTL-02、E-REL-A63E93E7094D、OPEN-ENV-01、OPEN-WIDTH-RANGE-01、OPEN-VERIFY-01 |
 
-<!-- rtl2spec: {"config": "Generic", "date": "2026-12-11", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v9.0.0"} -->
+<!-- rtl2spec: {"config": "Generic", "date": "2026-12-11", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v10.0.0"} -->

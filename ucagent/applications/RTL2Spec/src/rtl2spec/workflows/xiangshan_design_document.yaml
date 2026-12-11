@@ -1,4 +1,6 @@
 template: null
+runtime_options:
+  rtl2spec_export_figures: false
 template_overwrite:
   XS_CONFIG: '$(XIANGSHAN_CONFIG: DefaultConfig)'
 call_time_out: 3660
@@ -96,10 +98,11 @@ stage:
       phase: evidence
 - name: draft_design_document
   desc: 编写设计文档、验证计划和质量报告
-  skill_list: [ext/rtl2spec/behavior-to-checks]
+  skill_list: [ext/rtl2spec/behavior-to-checks, ext/rtl2spec/evidence-figures]
   force_use_skill: false
   task:
   - 读取本阶段参考文件，确定本次证据基线。执行 RTL2SpecCommand(action='scaffold', module='{DUT}', config='{XS_CONFIG}')，打开返回的三个文档，已有草稿继续编辑，不覆盖。
+  - 按 guide_doc/design_document_guide.md 的“画一张能复核的图”选择边界、通路或单事务图；简单直连可不画。计划只引用图号并说明采样与判定。启用 Skill 时可参考 evidence-figures，否则直接按该指南操作。
   - 若启用 Skill，可用 ListSkill 和 ReadTextFile 参考行为到检查点的方法；否则直接按 guide_doc/verification_plan_guide.md 将行为对应到检查、场景与覆盖。
   - 有架构依据时，先说明 DUT 在系统中的位置、对端、功能组职责和责任边界；只有 RTL 时只描述可证实的逻辑接口，不猜系统连接。仅依据权威定义或用户声明填写标准协议，列出本设计支持与不支持的特性；多阶段事务写清正常、等待、失败和恢复分支。
   - 正文逐组说明接口用途，已提供 purpose 时保留原文。仅有 RTL 的接口按实际驱动和采样关系归组。附录 A 的端口映射表中每组端口连续排列，保留 IO-ID 和证据位置。按 guide_doc/interface_definition.md 逐项核对接口规则和信号属性，填写实现 E-* 或待确认的 OPEN-*。
