@@ -13,14 +13,14 @@ from ucagent.core.plugins import (
     find_owning_plugin_project,
     load_plugin,
     load_pointer_workflow_plugin,
-    resolve_plugin_workflow,
+    resolve_workflow_ref,
+    resolve_default_task_workflow,
 )
 from ucagent import (
     Config,
 )
 from ucagent.util.config import (
     get_config,
-    resolve_default_task_workflow,
     resolve_workflow_pointer_path,
 )
 from unit_test.checkers import (
@@ -170,10 +170,10 @@ def test_pointer_activation_reuses_explicitly_loaded_plugin():
 
 def test_unit_test_workflow_resolves_by_name():
     loaded = load_plugin(str(PLUGIN_PATH))
-    pair = resolve_plugin_workflow([loaded], "unittest:unittest")
+    pair = resolve_workflow_ref([loaded], "unittest:unittest")
     assert pair is not None
     assert pair[1].config_file == WORKFLOW_CONFIG.resolve()
-    bare = resolve_plugin_workflow([loaded], "unittest")
+    bare = resolve_workflow_ref([loaded], "unittest")
     assert bare is not None and bare[1].name == "unittest"
 
 
@@ -185,7 +185,7 @@ def test_pointer_path_and_plugin_path_produce_equivalent_config(
     monkeypatch.setenv("HOME", str(tmp_path))
     # The config loader does not interpret the pointer on its own.
     via_pointer = get_config(
-        workflow_config_file=resolve_default_task_workflow(cfg_override={"workflow": str(WORKFLOW_CONFIG)})
+        workflow_config_file=resolve_default_task_workflow(cfg_override={"workflow_config_file": str(WORKFLOW_CONFIG)})
     )
     via_plugin = get_config(workflow_config_file=str(WORKFLOW_CONFIG))
 
@@ -212,7 +212,7 @@ def test_get_config_without_workflow_file_is_framework_only(tmp_path, monkeypatc
     assert cfg.get_value("runtime_options.ut_document_mode", "absent") == "absent"
     assert not cfg.get_value("stage", [])
     # the selector itself is still plain merged data for the launcher to read
-    assert isinstance(cfg.get_value("workflow"), str)
+    assert cfg.get_value("applications") == ["toffee-ut"]
 
 
 def test_default_task_workflow_resolution_follows_config_layers(
@@ -228,7 +228,7 @@ def test_default_task_workflow_resolution_follows_config_layers(
 
     redirected = tmp_path / "redirect.yaml"
     redirected.write_text(
-        f"workflow: {WORKFLOW_CONFIG.resolve()}\n",
+        f"applications: [unittest]\n",
         encoding="utf-8",
     )
     assert Path(
@@ -236,7 +236,7 @@ def test_default_task_workflow_resolution_follows_config_layers(
     ) == WORKFLOW_CONFIG.resolve()
 
     nulled = tmp_path / "nulled.yaml"
-    nulled.write_text("workflow: Null\n", encoding="utf-8")
+    nulled.write_text("applications: []\n", encoding="utf-8")
     assert resolve_default_task_workflow(config_file=str(nulled)) is None
 
 
@@ -249,7 +249,7 @@ def test_pointer_selector_supports_installed_package_form():
     assert Path(resolved) == WORKFLOW_CONFIG.resolve()
 
 
-def test_explicit_plugin_workflow_replaces_pointer_baseline(
+def test_explicit_workflow_ref_replaces_pointer_baseline(
     tmp_path, monkeypatch
 ):
     """An explicit plugin workflow must not stack the pointer workflow under it."""
@@ -349,8 +349,8 @@ def test_unit_test_declares_incremental_and_vibe_workflows():
 
 def test_incremental_and_vibe_resolve_by_name():
     loaded = load_plugin(str(PLUGIN_PATH))
-    incremental = resolve_plugin_workflow([loaded], "unittest:incremental")
-    vibe = resolve_plugin_workflow([loaded], "unittest:vibe")
+    incremental = resolve_workflow_ref([loaded], "unittest:incremental")
+    vibe = resolve_workflow_ref([loaded], "unittest:vibe")
     assert incremental is not None and incremental[1].name == "incremental"
     assert vibe is not None and vibe[1].name == "vibe"
 

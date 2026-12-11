@@ -35,7 +35,7 @@ enabled = false
     owner = SimpleNamespace(workspace=str(tmp_path), is_break=lambda: False, test_tools=[],
                             execution_session=SimpleNamespace(directory=tmp_path / "session") if managed else None)
     cfg = Config(load_yaml_with_env_vars(Path(__file__).parents[1] / "ucagent/setting.yaml"))
-    cfg.set_value("backend.key_name", "codex")
+    cfg.set_value("common.agent.backend.key_name", "codex")
     backend = get_backend(owner, cfg)
     backend.init()
     backend.endpoint = {"url": "http://127.0.0.1:12345/mcp", "token": ""}
@@ -66,7 +66,7 @@ def test_codex_setup_override_installs_home_config(tmp_path, monkeypatch, existi
     if existing:
         codex_home.mkdir()
         home_config.write_text(initial)
-    overrides = get_override_dict("backend.key_name=codex,backend.codex.args.cfg_bash_enable=True")
+    overrides = get_override_dict("common.agent.backend.key_name=codex,common.agent.backend.codex.args.cfg_bash_enable=True")
     agent = make_agent(tmp_path, multi=False, config_overrides=overrides)
     try:
         if existing:
@@ -86,11 +86,10 @@ def test_sub_backend_startup_script_runs_once_before_any_sub(tmp_path, enabled):
     """Two Codex roles under an OpenCode Super share startup work."""
     log = tmp_path / "startup-runs"
     agent = make_agent(tmp_path, config_overrides={
-        "backend.key_name": "opencode",
-        "backend.codex.args.cfg_bash_enable": enabled,
-        "backend.codex.args.startup_bash_cmd": ["echo codex >> {CWD}/startup-runs"],
-    }, roles={"worker": {"backend": "codex", "system": "Work"},
-              "reviewer": {"backend": "codex", "system": "Review"}})
+        "common.agent.backend.key_name": "opencode",
+        "common.agent.backend.codex.args.cfg_bash_enable": enabled,
+        "common.agent.backend.codex.args.startup_bash_cmd": ["echo codex >> {CWD}/startup-runs"],
+    }, roles={'worker': {'agent': {'backend': {'key_name': 'codex'}}, 'system': 'Work'}, 'reviewer': {'agent': {'backend': {'key_name': 'codex'}}, 'system': 'Review'}})
     try:
         assert not agent.multi_agent.records
         if enabled:
@@ -126,10 +125,10 @@ def test_managed_cli_super_and_subtree_resume_without_langchain(tmp_path, monkey
     launcher = tmp_path / "fixture-cli"
     launcher.write_text(f"#!{sys.executable}\nimport runpy\nrunpy.run_path({str(helper)!r}, run_name='__main__')\n")
     launcher.chmod(0o700)
-    overrides = {"backend.key_name": backend_name, f"backend.{backend_name}.args.executable": str(launcher)}
+    overrides = {"common.agent.backend.key_name": backend_name, f"common.agent.backend.{backend_name}.args.executable": str(launcher)}
     if backend_name == "client_a":
-        overrides.pop("backend.client_a.args.executable")
-        overrides["backend.client_a"] = {
+        overrides.pop("common.agent.backend.client_a.args.executable")
+        overrides["common.agent.backend.client_a"] = {
             "clss": "ucagent.core.backends.cmdline.UCAgentCmdLineBackend",
             "args": {"argv": [str(launcher), "--dialect-simple"],
                      "resume_args": ["--resume-id", "{{ session_id }}"],
@@ -138,8 +137,8 @@ def test_managed_cli_super_and_subtree_resume_without_langchain(tmp_path, monkey
                          {"match": {"event": "message"}, "text": "body.text"},
                          {"match": {"event": "done"}, "done": True}]}}}
     if backend_name == "codex":
-        overrides["backend.codex.args.cfg_bash_enable"] = True
-        overrides["backend.codex.args.startup_bash_cmd"] = ["echo startup >> {CWD}/startup-runs"]
+        overrides["common.agent.backend.codex.args.cfg_bash_enable"] = True
+        overrides["common.agent.backend.codex.args.startup_bash_cmd"] = ["echo startup >> {CWD}/startup-runs"]
     agent = make_agent(tmp_path, stages=[stage("root", stage=[
         stage("first", output_files=["out/first.txt"]), stage("second", output_files=["out/second.txt"])]),
         stage("next", output_files=["out/next.txt"])], config_overrides=overrides)
@@ -148,8 +147,12 @@ def test_managed_cli_super_and_subtree_resume_without_langchain(tmp_path, monkey
         agent.multi_agent.start_workflow()
         agent.multi_agent.workflow_thread.join(20)
         assert agent.multi_agent.workflow_state == "completed", agent.multi_agent.status()
-        records = list(agent.multi_agent.records.values())
-        assert len(records) == 2 and all(r.attempt == 1 for r in records)
+        history = agent.multi_agent.worker_history_page()
+        records = history["workers"]
+        assert not history["has_more"]
+        assert len(records) == 2 and all(r["attempt"] == 1 for r in records)
+        assert len({r["task_id"] for r in records}) == 2
+        assert all(r["state"] == "verified" for r in records)
         calls = [json.loads(line) for line in (created[0].vagent.session_dir / "invocations.jsonl").read_text().splitlines()]
         assert len(calls) == 2 and [call["resumed"] for call in calls] == [False, True]
         assert calls[0]["session_id"] == calls[1]["session_id"]
@@ -179,7 +182,7 @@ def test_managed_cli_keeps_all_batches_in_one_worker_session(tmp_path, backend_n
                           f"runpy.run_path({str(helper)!r}, run_name='__main__')\n")
     executable.chmod(0o700)
     agent = make_agent(tmp_path, stages=[batch_stage()], config_overrides={
-        "backend.key_name": backend_name, f"backend.{backend_name}.args.executable": str(executable)})
+        "common.agent.backend.key_name": backend_name, f"common.agent.backend.{backend_name}.args.executable": str(executable)})
     workers = []
 
     def run(worker):
@@ -213,7 +216,7 @@ def test_cli_events_do_not_leak_raw_structures_or_switch_identity(tmp_path):
     messages = []
     owner = SimpleNamespace(workspace=str(tmp_path), message_echo=messages.append)
     cfg = Config(load_yaml_with_env_vars(Path(__file__).parents[1] / "ucagent/setting.yaml"))
-    cfg.set_value("backend.key_name", "codex")
+    cfg.set_value("common.agent.backend.key_name", "codex")
     backend = get_backend(owner, cfg)
     backend.init()
     try:
@@ -279,9 +282,9 @@ def test_backends_share_dependency_validation_and_capacity(tmp_path, monkeypatch
     executable = tmp_path / "fixture-cli"
     executable.write_text(f"#!{sys.executable}\nimport runpy\nrunpy.run_path({str(helper)!r}, run_name='__main__')\n")
     executable.chmod(0o700)
-    agent = make_agent(tmp_path, max_workers=2, stages=[stage("files", output_files=[f"out/{n}.txt" for n in "abc"])],
-                       roles={"worker": {"backend": worker_backend, "system": "Produce checked evidence"}},
-                       config_overrides={"backend.key_name": backend, "backend.opencode.args.executable": str(executable)})
+    agent = make_agent(tmp_path, max_subagents=2, stages=[stage("files", output_files=[f"out/{n}.txt" for n in "abc"])],
+                       roles={'worker': {'agent': {'backend': {'key_name': worker_backend}}, 'system': 'Produce checked evidence'}},
+                       config_overrides={"common.agent.backend.key_name": backend, "common.agent.backend.opencode.args.executable": str(executable)})
     agent.multi_agent.endpoint_factory = worker_endpoint
     try:
         agent.multi_agent.submit({"plan_id": "dag", "scope": "task", "tasks": [
@@ -364,7 +367,7 @@ def test_generic_cli_keeps_idle_timeout_and_tool_activity(tmp_path, busy_seconds
     owner = SimpleNamespace(workspace=str(tmp_path), is_break=lambda: False,
                             message_echo=lambda text: None,
                             test_tools=[SimpleNamespace(name="Check", is_busy=lambda: time.monotonic() < started + busy_seconds)])
-    backend = UCAgentCmdLineBackend(owner, Config({"cmd_timeout": 0.15}),
+    backend = UCAgentCmdLineBackend(owner, Config({'common': {'agent': {'cmd_timeout': 0.15}}}),
                                     argv=[sys.executable, "-c", "import time; time.sleep(30)"])
     backend.init()
     backend.endpoint = {"url": "http://127.0.0.1:12345/mcp", "token": "test-only"}
@@ -398,6 +401,7 @@ def test_codex_preserves_tool_names_through_mcp_calls_and_resume(tmp_path, monke
     requests = []
     expected_namespace = ""
     expected_name = "SetCurrentStageJournal"
+    advertised_calls = []
 
     class ModelHandler(BaseHTTPRequestHandler):
         """Emit deterministic Responses events without contacting an external model."""
@@ -411,9 +415,21 @@ def test_codex_preserves_tool_names_through_mcp_calls_and_resume(tmp_path, monke
             requests.append(body)
             number = len(requests)
             if number % 2:
+                # Codex can advertise MCP tools as flat functions or inside a namespace.
+                advertised = [entry for entry in body["tools"] if entry.get("name", "").startswith("mcp__")]
+                if len(advertised) == 1 and advertised[0]["type"] == "namespace":
+                    entry = advertised[0]
+                    calls = [(entry["name"], tool["name"]) for tool in entry["tools"]
+                             if tool["type"] == "function"]
+                else:
+                    calls = [(None, entry["name"]) for entry in advertised if entry["type"] == "function"]
+                advertised_calls.append(calls)
+                namespace, name = calls[0] if calls else (None, expected_name)
                 item = {"id": f"fc_{number}", "type": "function_call", "status": "completed",
-                        "call_id": f"call_{number}", "namespace": expected_namespace, "name": expected_name,
+                        "call_id": f"call_{number}", "name": name,
                         "arguments": json.dumps({"journal": f"evidence-{number}", "mode": "append"})}
+                if namespace is not None:
+                    item["namespace"] = namespace
             else:
                 item = {"id": f"msg_{number}", "type": "message", "role": "assistant",
                         "status": "completed", "content": [
@@ -453,9 +469,7 @@ def test_codex_preserves_tool_names_through_mcp_calls_and_resume(tmp_path, monke
                                     message_echo=lambda text: None, test_tools=[tool])
             if managed:
                 owner.execution_session = SimpleNamespace(directory=workspace / "session", yielded=lambda: False)
-            cfg = Config({"cmd_timeout": 15, "openai": {"model_name": "local-fixture",
-                "openai_api_base": f"http://127.0.0.1:{model.server_port}/v1",
-                "openai_api_key": "local-fixture-key"}})
+            cfg = Config({'common': {'agent': {'cmd_timeout': 15, 'openai': {'model_name': 'local-fixture', 'openai_api_base': f'http://127.0.0.1:{model.server_port}/v1', 'openai_api_key': 'local-fixture-key'}}}})
             backend = UCAgentCmdLineBackend(owner, cfg, client_config="config_codex.yaml", executable=executable)
             backend.init()
             try:
@@ -468,12 +482,10 @@ def test_codex_preserves_tool_names_through_mcp_calls_and_resume(tmp_path, monke
                         start = len(requests)
                         backend.run_turn({"messages": ["Record a journal entry through the provided tool."]})
                         assert len(requests) == start + 2
-                        advertised = [entry for entry in requests[start]["tools"]
-                                      if entry.get("name", "").startswith("mcp__")]
-                        assert [(entry["type"], entry["name"]) for entry in advertised] == [
-                            ("namespace", expected_namespace)]
-                        assert [(entry["type"], entry["name"]) for entry in advertised[0]["tools"]] == [
-                            ("function", expected_name)]
+                        assert advertised_calls[-1] in (
+                            [(expected_namespace, expected_name)],
+                            [(None, f"{expected_namespace}__{expected_name}")],
+                        )
                         assert "Set journal success." in json.dumps(requests[start + 1]["input"])
                         assert "unsupported call" not in json.dumps(requests[start + 1]["input"])
                         assert recorded[-1] == (f"evidence-{start + 1}", "append")

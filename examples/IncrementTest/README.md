@@ -3,19 +3,19 @@
 
 大多数情况下，芯片验证任务都是增量验证，即DUT或者Spec做出了小的变更，需要针对这些变更进行新的验证。
 
-UCAgent默认的配置为全量验证，需要编写所有测试用例。如果需要进行增量验证，可通过内置配置文件 `--config inc.yaml`进行。
+本示例用于已有 UnitTest 工程，使用 `--application unittest:incremental` 进行增量验证。
 
 本目录的目标：在已有 Adder 全量验证结果的基础上，对 RTL 做小改动（修 bug + 增强功能），然后仅针对改动部分进行增量验证。
 
 ### 前置条件
 
-- 已完成 Adder 的一次“全量验证”，并且验证结果目录位于上级目录 `UCagent/output`（本例的 `make init` 会从 `../output` 复制基线结果）。
+- 已完成 Adder 的一次“全量验证”，并且验证结果目录位于上级目录 `UCagent/output`（本例的 `make init` 会从 `../../output` 复制基线结果）。
 - 已安装 `picker`。
 
 流程如下：
 
 1. 完成原始全量验证（前置条件）
-2. 通过参数`--config inc.yaml`启动UCAgent（记录修改前信息）
+2. 通过参数`--application unittest:incremental`启动UCAgent（记录修改前信息）
 3. 对工作目录进行修改
 4. 通过命令`hmcheck_pass [your_needs]`写入验证要求
 5. 告诉LLM：`增量任务已给出，请Complete该阶段，从下一个阶段获取具体任务并进行完成`
@@ -35,7 +35,7 @@ UCAgent默认的配置为全量验证，需要编写所有测试用例。如果�
    - 在仓库根目录执行：
 
      ```bash
-     make test_Adder CWD=output
+     make test_Adder CWD=output APPLICATION=unittest:unittest
      ```
    等待自动验证完成。
 

@@ -12,7 +12,7 @@ The LangChain backend in normal mode does not require MCP. This page uses Toffee
 
 First, complete the [prerequisite installation](00_installation.md), then choose one of the two integration methods below; only one UCAgent process should be started per workspace.
 
-Prepare Adder's RTL, specifications, and `output/toffee_Adder/` workspace as shown in [Normal Mode](02_normal_mode.md).
+Prepare Adder's RTL, specifications, and `workspace/Adder/` workspace as shown in [Normal Mode](02_normal_mode.md).
 
 ## 3.2 Using the Command-line Backend
 
@@ -25,7 +25,7 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 Start ToffeeUT with OpenCode:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
@@ -36,7 +36,7 @@ The CLI backend starts a private authenticated MCP endpoint before model work. U
 In Terminal A, start ToffeeUT and the MCP Server, then wait for Terminal B to connect:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend codex --no-embed-tools --mcp-server --tui
 ```
 
@@ -59,7 +59,7 @@ Codex uses `url` to configure streamable HTTP MCP; there is no need to write `tr
 In Terminal B, switch to the same workspace and start the client:
 
 ```bash
-cd output/toffee_Adder
+cd workspace/Adder
 codex
 ```
 

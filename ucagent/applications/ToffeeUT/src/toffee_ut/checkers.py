@@ -1,5 +1,6 @@
 """Stage acceptance using the same deterministic audit as the command-line tools."""
 
+import hashlib
 import json
 
 import yaml
@@ -157,6 +158,9 @@ class ToffeeUTBatchChecker(Checker):
                             "error_code": "UT_SOURCE_REVIEW_PENDING",
                             "error": "The current batch has changed source versions or incomplete entries.",
                             "observed": {"changed_sources": stale, "invalid_entries": issues},
+                            "progress": {"scope": self.phase + ":" + hashlib.sha256(
+                                json.dumps(sorted(current)).encode()).hexdigest(),
+                                "remaining": len(set(stale) | set(issues))},
                             "next_action": action,
                         }
                 return passed, result

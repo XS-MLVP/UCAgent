@@ -312,6 +312,9 @@ def prepare_workspace(workspace, dut_name, workspace_base="/tmp/ucagent_workspac
         workspace = temporary.name
     if workspace is None or dut_name is None:
         raise ValueError("workspace and dut_name are required")
+    if cleanup is not None and not _is_workspace_archive_source(workspace):
+        from ucagent.util.persistence import directory_scope
+        cleanup.enter_context(directory_scope(workspace))
     if create_workspace:
         os.makedirs(workspace, exist_ok=True)
     if create_dut:
@@ -319,4 +322,8 @@ def prepare_workspace(workspace, dut_name, workspace_base="/tmp/ucagent_workspac
         os.makedirs(dut_path, exist_ok=True)
         with open(os.path.join(dut_path, "__init__.py"), "w", encoding="utf-8"):
             pass
-    return _prepare_workspace_archive_source(workspace, dut_name, workspace_base)
+    effective = _prepare_workspace_archive_source(workspace, dut_name, workspace_base)
+    if cleanup is not None and _is_workspace_archive_source(workspace):
+        from ucagent.util.persistence import directory_scope
+        cleanup.enter_context(directory_scope(effective))
+    return effective

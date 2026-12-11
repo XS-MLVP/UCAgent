@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from act4_privileged_suite.checkers.act4_file_manifest_checker import ACT4FileManifestChecker
+from ucagent_act4.checkers.act4_file_manifest_checker import ACT4FileManifestChecker
 
 
 def _sha(path: Path) -> str:
@@ -179,14 +179,14 @@ def test_local_asset_cannot_be_relabelled_as_act4_contribution(tmp_path):
 
 
 @pytest.mark.parametrize(("suffix", "content"), [
-    (".py", "from act4_privileged_suite.checkers import load_contract"),
+    (".py", "from ucagent_act4.checkers import load_contract"),
     (".py", 'from pathlib import Path\np = Path("out/artifact.txt")\np.read_text()'),
     (".py", 'import os\nos.getenv("ITGEN_WORKSPACE")'),
-    (".svh", '`include "../../../unit_test/H/local.svh"'),
+    (".svh", '`include "../../../unity_test/H/local.svh"'),
     (".svh", '`include "out/artifact.txt"'),
     (".svh", 'initial $readmemh("out/artifact.txt", data);'),
     (".adoc", 'include::out/artifact.txt[]'),
-    (".adoc", 'image::unit_test/H/chart.png[]'),
+    (".adoc", 'image::unity_test/H/chart.png[]'),
 ])
 def test_final_gate_rejects_explicit_local_dependencies(tmp_path, suffix, content):
     manifest = _manifest(tmp_path)
@@ -220,17 +220,17 @@ def test_local_helpers_comments_native_inputs_and_source_dependencies_are_allowe
     manifest = _manifest(tmp_path)
     # Internal scripts may read contracts. Only the declared PR set is checked.
     helper = tmp_path / "out/artifact.txt"
-    helper.write_text('import itgen\nopen("unit_test/H/H_vm_resource_contract.yaml")')
+    helper.write_text('import itgen\nopen("unity_test/H/H_vm_resource_contract.yaml")')
     manifest["files"][0]["sha256_after"] = _sha(helper)
     _add_contribution(tmp_path, manifest, "riscv-arch-test/coverpoints/priv/data.svh", "// native source")
     _add_contribution(tmp_path, manifest, "riscv-arch-test/coverpoints/priv/H.svh", '''
 // `include "out/artifact.txt"
-/* `include "unit_test/H/local.svh" */
+/* `include "unity_test/H/local.svh" */
 `include "data.svh"
 `include "coverage/RISCV_coverage.svh"
 ''')
     _add_contribution(tmp_path, manifest, "riscv-arch-test/coverpoints/priv/H.py", '''
-"""See unit_test/H/H_vm_resource_contract.yaml for local review history."""
+"""See unity_test/H/H_vm_resource_contract.yaml for local review history."""
 from pathlib import Path
 from testgen.priv.registry import add_priv_test_generator
 Path("testplans/H.csv").read_text()
@@ -500,8 +500,8 @@ def test_modifying_protected_baseline_object_blocks(tmp_path: Path) -> None:
     )
 
 
-def test_existing_suite_generator_is_not_a_new_file_exception(tmp_path: Path) -> None:
-    """Block a new-suite workflow when its generator was already in the baseline."""
+def test_existing_suite_generator_can_be_completed(tmp_path: Path) -> None:
+    """An existing suite generator is an asset to improve, not a reason to reject generation."""
     generator = tmp_path / "riscv-arch-test/generators/testgen/src/testgen/priv/extensions/H.py"
     generator.parent.mkdir(parents=True)
     generator.write_text("def generate():\n    return []\n", encoding="utf-8")
@@ -509,8 +509,27 @@ def test_existing_suite_generator_is_not_a_new_file_exception(tmp_path: Path) ->
 
     passed, report = _checker(tmp_path, integrity_only=True).do_check()
 
-    assert not passed
-    assert any(item["check"] == "manifest_suite_generator_exists" for item in report["findings"])
+    assert passed, report
+
+
+def test_only_declared_native_extension_sources_are_writable(tmp_path: Path) -> None:
+    """A shared generator can be completed without authorizing arbitrary core changes."""
+    name = "generators/testgen/src/testgen/priv/extensions/memory/shared.py"
+    generator = tmp_path / "riscv-arch-test" / name
+    generator.parent.mkdir(parents=True)
+    generator.write_text("original\n")
+    _manifest(tmp_path, [_inventory_entry(generator, tmp_path)])
+    generator.write_text("completed\n")
+    path = tmp_path / "out/asset_contract.yaml"
+    path.write_text(yaml.safe_dump({"suite": "H", "extension_sources": [name]}))
+    checker = _checker(tmp_path, integrity_only=True, asset_contract_file="out/asset_contract.yaml")
+    passed, report = checker.do_check()
+    assert passed, report
+    path.write_text(yaml.safe_dump({"suite": "H", "extension_sources": []}))
+    assert not checker.do_check()[0]
+    path.write_text(yaml.safe_dump({"suite": "H", "extension_sources": ["Makefile"]}))
+    passed, report = checker.do_check()
+    assert not passed and any(item["check"] == "manifest_generation_sources" for item in report["findings"])
 
 
 @pytest.mark.parametrize("missing", ["type", "mode", "sha256"])

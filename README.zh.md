@@ -1,429 +1,259 @@
 
-# UCAgent（UnityChip verification Agent）
+# UCAgent（UnityChip Verification Agent）
 
-基于大模型进行自动化 UT 验证 AI 代理
+基于大模型进行自动化 UT 验证的 AI 代理。
 
-[English Introduction](/README.en.md) | [UCAgent 在线文档](https://ucagent.open-verify.cc)
+[English](README.en.md) | [UCAgent 在线文档](https://ucagent.open-verify.cc)
 
 [![PyPI](https://img.shields.io/pypi/v/ucagent?style=flat-square&logo=pypi&logoColor=white)](https://pypi.org/project/ucagent/)
 
 ## 项目简介
 
-UCAgent 是一个基于大语言模型的自动化硬件验证 AI 代理，专注于芯片设计的单元测试(Unit Test)验证工作。通过 AI 技术自动分析硬件设计，生成测试用例，执行验证任务并生成测试报告，从而提高验证效率。
+UCAgent 是一个基于大语言模型的自动化硬件验证 AI 代理，专注于芯片设计的单元测试（Unit Test）。它根据 RTL 和设计规格生成测试用例、执行验证任务并生成报告，通过阶段检查保持文档、代码与运行结果一致。
 
 **核心特点：**
 
 - 自动化芯片验证工作流
 - 支持功能覆盖率与代码覆盖率分析
-- 文档、代码、报告一致性保障
-- 支持 MCP 协议与主流 Code Agent（OpenHands、Copilot、Claude Code、Gemini-CLI、Qwen-Code 等）深度协同
-- 提供三种智能交互模式（standard、enhanced、advanced）
-
-更多**详细介绍请参考 [UCAgent 在线文档](https://ucagent.open-verify.cc)**
+- 文档、代码与报告的一致性检查
+- 通过 MCP 与 OpenCode、Claude Code 等 Code Agent 协作
+- 提供终端交互界面（TUI）、多 Agent 协作和 Web 任务管理
 
 > [!TIP]
-> **RISC-V Summit Europe 2026** 上 UCAgent workshop 的幻灯片、代码和环境已经全部开源在官方仓库中：[https://github.com/XS-MLVP/tutorial-records](https://github.com/XS-MLVP/tutorial-records)
-
----
+> RISC-V Summit Europe 2026 UCAgent workshop 的幻灯片、代码和环境见 [tutorial-records](https://github.com/XS-MLVP/tutorial-records)。
 
 ## 系统要求
 
-- Python 3.11+
-- 支持的操作系统: Linux, macOS
-- 内存: 建议 4GB 以上
-- 网络: 需要访问 AI 模型 API（OpenAI 兼容）
-- picker: https://github.com/XS-MLVP/picker
+- Linux / macOS，Python 3.11+，Git
+- 内存建议 4GB 以上，实际需求取决于 DUT 规模
+- 本文示例使用 OpenCode，需完成安装、登录和模型配置。其他 Code Agent 的接入方式见 [MCP 文档](https://ucagent.open-verify.cc/content/01_start/03_mcp_mode/)。
+- 依赖工具：Picker([https://github.com/XS-MLVP/picker](https://github.com/XS-MLVP/picker))
 
----
+以下命令在 Bash 中执行（其他 Shell 可先运行 `bash` 切换），`python3` 须为 3.11 或更高版本。先完成上述 Code Agent 和依赖工具的准备，再启动验证。
 
-## 从 PyPI 安装
-
-在 Python 3.11+ 的虚拟环境中从 [PyPI](https://pypi.org/project/ucagent/) 安装 **UCAgent 2.0**：
+想使用 OpenCode 的免费模型，可以先查看本机可用列表，再在启动 UCAgent 的同一终端设置：
 
 ```bash
-python -m pip install UCAgent
-ucagent --version
+opencode models | grep free  # 筛选名称含 free 的模型，查看当前可选的免费模型 ID
+export UC_ENV_CMD_BACKEND_EX_ARGS="-m opencode/deepseek-v4.1-flash-free"  # 使用此免费模型；若列表中没有它，替换为列表中的其他可用模型 ID
 ```
 
-虚拟环境和 RTL 验证依赖的配置见[安装指南](https://ucagent.open-verify.cc/content/01_start/00_installation/)。
+设置后再启动 UCAgent；新终端需重新设置。
 
-## 快速开始
+下面的 **pip 和源码安装二选一**。使用发布版验证自己的 DUT，选 pip；运行仓库示例或修改源码，选源码安装。
 
-准备好 RTL 构建工具和 OpenCode 后，在包含 RTL 和规格的项目目录打开 Global：
+## 从 pip 安装与使用
+
+### 1. 安装
 
 ```bash
-ucagent --agent-mode multi --backend opencode --tui
+python3 -m venv ~/.venvs/ucagent  # 创建独立的 Python 虚拟环境
+source ~/.venvs/ucagent/bin/activate  # 激活环境，后续安装和运行都使用它
+python -m pip install UCAgent  # 从 PyPI 安装 UCAgent 及其 Python 依赖
+ucagent --version  # 显示版本号，检查命令是否安装成功
 ```
 
-在对话框里用一句话请求 ToffeeUT 验证，写清 DUT 顶层、RTL 和规格。完整例子见 [Global Agent 上手指南](https://ucagent.open-verify.cc/content/02_usage/13_global_agent/)。
+新终端中先执行 `source ~/.venvs/ucagent/bin/activate`。升级使用 `python -m pip install --upgrade UCAgent`。
 
-也可以按以下步骤从源码直接运行仓库自带的 Adder 示例。
+### 2. 准备 DUT
 
-### 1. 下载源码
+在自己的项目目录中放好 RTL 和设计规格，例如：
+
+```text
+my-project/
+└── Adder/
+    ├── Adder.v
+    └── README.md
+```
+
+`README.md` 写明接口、预期行为和验证要求。没有现成 DUT 时，可直接使用[教程中的 Adder 示例](https://ucagent.open-verify.cc/content/01_start/02_normal_mode/)。
+
+### 3. 启动验证
+
+在包含 `Adder/` 的项目目录运行：
 
 ```bash
-git clone https://github.com/XS-MLVP/UCAgent.git
-cd UCAgent
+ucagent --agent-mode multi --backend opencode --tui --log  # 打开 Global 对话界面，使用 OpenCode 并记录日志
 ```
 
-### 2. 安装依赖
+在 Global 对话框输入：
+
+> 对 Adder 进行 ToffeeUT 验证。
+
+在上面的 `my-project/` 中启动后，会自动创建 `workspace/` 项目目录，首个任务的验证结果位于：
+
+```text
+my-project/workspace/output/task-000001/workspace/ut_project/
+```
+
+其中 `docs/` 保存规格和报告，`tests/` 保存测试，`results/` 保存运行记录和覆盖率；`task-000001` 请替换为实际任务编号。
+
+## 从源码安装与使用
+
+### 1. 下载源码并安装依赖
 
 ```bash
-pip3 install -r requirements.txt
+git clone https://github.com/XS-MLVP/UCAgent.git  # 下载 UCAgent 源码到当前目录下的 UCAgent 文件夹
+cd UCAgent  # 进入仓库根目录，后续源码命令在这里执行
+python3 -m venv .venv  # 在仓库内创建独立的 Python 虚拟环境
+source .venv/bin/activate  # 激活仓库的虚拟环境
+python -m pip install --upgrade pip  # 更新当前虚拟环境的 pip
+python -m pip install .  # 从当前源码安装 UCAgent 及依赖，并注册 ucagent 命令
 ```
 
-### 3. 安装 OpenCode
+以下 Make 命令均在仓库根目录执行。新终端中先进入仓库并激活 `.venv`。Make 入口运行本地源码；修改源码后，需重新执行 `python -m pip install .` 更新已安装的 `ucagent` 命令。
 
-请参考 [https://opencode.ai/](https://opencode.ai/) 安装opencode。
-其他 Code Agent 请参考对应文档，例如 [claude code](https://claude.com/product/claude-code), [copilot-cli](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/use-copilot-cli), [kilo-cli](https://kilo.ai/cli), [qwen-code](https://qwenlm.github.io/qwen-code-docs/en/) 等。
+### 2. 启动验证
 
-### 4. 配置 LLM API
+下面验证仓库自带的 64 位加法器 **Adder**：RTL 位于 [examples/Adder/Adder.v](examples/Adder/Adder.v)，接口与验证要求见 [examples/Adder/README.md](examples/Adder/README.md)。两种启动方式使用同一个示例。
 
 ```bash
-export OPENAI_MODEL=<model_name>              # 例如 glm-5.3-flash
-export OPENAI_API_KEY=<your_key>              # API key
-export OPENAI_API_BASE=<base_url>             # 类似 http://my_base_url/v1
-export OPENAI_CONTEXT_SIZE=<max_context_size> # 可选，例如 819200 （800k上下文）
-export OPENAI_OUTPUT_SIZE=<max_output_size>   # 可选，例如 131072 （128k最大输出）
+make multi  # 打开 Global 对话界面，等待输入验证任务
 ```
 
-也可以把上述内容写入 `~/.ucagent_env`，然后：
-```bash
-source ~/.ucagent_env
-```
+在 Global 对话框输入：
 
-未配置模型连接时，默认后端 OpenCode 使用客户端自身的模型和认证设置。也可以指定 OpenCode 的模型标识：
+> 对 examples/Adder 进行 ToffeeUT 验证。
+
+`make multi` 默认在仓库根目录下创建 `workspace/`，首个任务的结果位于 `workspace/output/task-000001/workspace/ut_project/`（任务编号以实际为准）。运行时，在 Global 终端界面右侧的 Agent 树中点击对应任务（Super），即可打开该任务的阶段进度、消息和日志。
+
+也可以直接启动仓库 Adder 的单任务验证：
 
 ```bash
-export UC_ENV_CMD_BACKEND_EX_ARGS="-m opencode/deepseek-v4.1-flash-free"
+make test_Adder  # 准备 workspace/Adder 并自动开始 Adder 单任务验证
 ```
 
-可用免费模型可通过 `opencode models | grep free` 查看。
+这两个入口默认使用 OpenCode。`make test_Adder` 会准备工作区并自动开始验证；示例有意保留了位宽缺陷，可用于观察缺陷发现过程。更多 Make 参数见 `make help`。
 
-### 5. 开始验证
+## 工作流选择
 
-准备仓库自带的 Adder 示例，并启动 ToffeeUT：
+工作流规定验证阶段、产物和验收标准。首次使用推荐 **ToffeeUT**：从 RTL 和规格开始，完成验证规划、测试环境与用例编写、仿真、覆盖率分析和报告交付。
+
+安装包内置以下常用工作流：
+
+| 工作流 | 用途 |
+| --- | --- |
+| `toffee-ut:ut` | 新 DUT 的完整 UT 验证 |
+| `unittest:unittest` | UnitTest 的测试、覆盖率和 Bug 分析流程 |
+| `unittest:incremental` | 在已有 UnitTest 测试工作区中补充验证 |
+| `unittest:vibe` | 轻量编码或调查任务 |
+
+当前源码的新单任务默认加载 `toffee-ut:ut`，用户配置可覆盖；pip 发布版以安装后的帮助为准。Global 根据对话选择工作流，以上请求明确使用 ToffeeUT。
+
+pip 用户可用 `ucagent --list-apps` 查看应用，单任务通过 `--application 应用ID:工作流名` 选择。源码单任务 Make 入口使用 `APPLICATION`，例如：
 
 ```bash
-python -m ucagent prepare-workspace --app toffee-ut --workflow ut \
-  --source examples/Adder --workspace output/toffee_Adder --dut Adder
-python -m ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
-  --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
+make test_Adder APPLICATION=toffee-ut:ut  # 显式选择 ToffeeUT 工作流运行 Adder
 ```
 
-第一条命令准备工作区，第二条打开 TUI 并使用 OpenCode 执行验证。
+Formal、RTL2Spec、DesignWithPPA、ACT4 等扩展在源码仓库中提供，不随框架 wheel 分发。其他工作流及其输入要求见[工作流指南](https://ucagent.open-verify.cc/content/01_start/05_architecture/)。
 
-已经支持的后端请参考 [ucagent/setting.yaml](/ucagent/setting.yaml) 中的`backend`部分。
+## 查看结果与继续任务
 
-其他启动方式见[使用文档](https://ucagent.open-verify.cc/content/02_usage/01_direct/)。
+以下以默认目录下的 ToffeeUT 示例为准，路径均相对于启动命令时所在的目录；选择其他工作流或自定义工作区、输出目录时，以实际配置为准：
 
-### 6. 如何提升验证质量(可选)
+- **Global 任务：** 结果位于 `workspace/output/task-*/workspace/ut_project/`。
+- **`make test_Adder`：** 结果位于 `workspace/Adder/ut_project/`。
 
-默认情况下，UCAgent只是启用内部的`Python Checker`进行阶段结果检查，属于启发式。如果需要验证质量提升，可以引入 `LLM 阶段结果检查`，如果需要达到“交付级”质量，还需要进一步引入`人工阶段检查`。
+其中 `docs/` 保存规格与交付报告，`tests/` 保存测试，`results/` 保存运行记录和覆盖率。详细说明见[结果分析](https://ucagent.open-verify.cc/content/01_start/06_summary/)。
 
-1. [开启LLM阶段结果检查](/examples/LLMCheck/README.md)
+Global 中输入“继续任务 task-000001”（替换为实际任务 ID）可恢复暂停任务。单任务控制台使用 `status` 查看进度，`loop` 继续。
 
-2. [开启人工阶段结果检查](https://ucagent.open-verify.cc/content/02_usage/02_assit/)
+相同 workspace 用于恢复原项目。另建项目可指定新目录：pip 使用 `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`；源码使用 `make multi MULTI_WORKSPACE=workspace_B`。
 
-阶段默认检查顺序：Python Checker -> LLM -> 人工
+## TUI 界面与基本操作
 
-### 7. 验证交付
+### Global 首页与任务界面
 
-如果验证结果需要交付，建议：
-- 基于Spec和验证要求，通过Vibe coding生成高质量README.md
-- 根据规格和 RTL 源码，判断验证是否需要参考模型或 Mock 组件
-- 运行 ToffeeUT，直到不再发现缺陷；若出现误报，核对并修正规格文档
-- 跑formal工作流直到不能发现bug（例如 `make formal_mcp_Adder ARGS="--loop --backend=opencode"`）
-- 跑覆盖率工作流把RTL覆盖率提升至99%以上
+`make multi` 或前面的 pip 启动命令会打开 **Global 首页**：在对话区输入验证需求，右侧 Agent 树显示任务及其状态。点击 Super（任务负责人）或 Sub（子任务执行者）查看执行详情，按 `Esc` 返回上一级；切换页面不会停止任务。
 
----
+单任务及 Super/Sub 的执行界面主要包含：
 
-## 使用 Multi 多 Agent
+- **Mission（左侧）：** 阶段进度、文件变更和工具调用；Super 还会显示 Sub 列表。
+- **Messages（右侧）：** 当前 Agent 的模型回复、工具调用和返回结果。
+- **Console（下方）：** 运行日志、命令输出和命令输入框。
 
-沿用上面的 OpenCode 与模型配置，在仓库根目录启动：
+阶段颜色：默认文字颜色表示待执行，🔴 红色表示当前阶段，🟢 绿色表示已完成，🟡 黄色表示跳过。阶段旁的 `*` 表示额外检查：🔵 蓝色为失败后 LLM 建议，🟢 绿色为通过后 LLM 复核，🔴 红色为人工检查。
 
-```bash
-make multi MULTI_BACKEND=opencode \
-  MULTI_PLUGIN=toffee-ut MULTI_WORKFLOW=toffee-ut:ut \
-  MULTI_OVERRIDES="--override global_agent.root=output"
-```
+### 常用快捷键
 
-进入后输入：“用 ToffeeUT 验证 examples/Adder 下的 Adder。”
-Global 会话保存在 `output/default/`，新任务工作区位于 `output/task-000001/workspace/` 等目录。
-在 Agent 树选择 Super/Sub 查看执行详情，后续任务继续在 Global 输入。
-更多配置见 [Multi 使用说明](docs/content/02_usage/11_multi_agent.md)。
-
----
-
-## 通过Web界面交互
-
-UCAgent提供了Master模式，基于它可以通过Web界面进行Agent集中管理、创建任务、查看状态、在线终端等操作。
-
-### 本地启动
-
-#### 1. 配置环境变量
-
-环境变量与快速开始的[配置 LLM API](#4-配置-llm-api)一节相同（`OPENAI_MODEL`、`OPENAI_API_KEY`、`OPENAI_API_BASE` 等）。若已持久化到 `~/.ucagent_env`，启动前加载即可：
-
-```bash
-source ~/.ucagent_env
-```
-
-#### 2. 启动 UCAgent Master
-
-```bash
-make as_master_persist
-# 或者，如果安装了ucagent，也可以直接运行ucagent启动master模式
-ucagent --as-master-persist  --as-master
-```
-
-然后在浏览器中访问 `http://localhost:8800` 即可。
-
-### 容器启动
-
-容器启动时通过 `-e` 传入相同的 LLM API 环境变量：
-
-```bash
-docker run -it --rm \
-  -e OPENAI_API_BASE=<your_openai_api_base> \
-  -e OPENAI_API_KEY=<your_openai_api_key> \
-  -e OPENAI_MODEL=<your_openai_model> \
-  -p 8800:8800 \
-  ghcr.io/xs-mlvp/ucagent:latest ucagent --as-master-persist  --as-master
-```
-
-也可以通过 docker 的 `--env-file` 指定环境变量文件，用一份文件替代多个 `-e` 参数：
-
-```bash
-docker run -it --rm \
-  --env-file ~/.ucagent_docker_env \
-  -p 8800:8800 \
-  ghcr.io/xs-mlvp/ucagent:latest ucagent --as-master-persist --as-master
-```
-
-`~/.ucagent_docker_env` 内容示例如下。注意与 `~/.ucagent_env` 不同：这里不写 `export`，且 `#` 注释必须独占一行（写在行内会被当作变量值的一部分）：
-
-```bash
-# 模型名称，例如 glm-5.3-flash
-OPENAI_MODEL=<model_name>
-# API key
-OPENAI_API_KEY=<your_key>
-# API 基础 URL，例如 http://my_base_url/v1
-OPENAI_API_BASE=<base_url>
-# 可选：上下文窗口大小（token 数），例如 819200（800k 上下文）
-OPENAI_CONTEXT_SIZE=<max_context_size>
-# 可选：单次最大输出（token 数），例如 131072（128k 最大输出）
-OPENAI_OUTPUT_SIZE=<max_output_size>
-```
-
-如果 ghcr.io 无法访问，可以直接替换其为 `ghcr.nju.edu.cn` 等镜像地址。
-
-启动成功后，在浏览器中访问 `http://localhost:8800` 即可。
-
-### 基本操作
-
-1. 在Web界面中，点击`+`按钮（或者launch按钮），创建一个新的任务。
-2. 在Agent列表中，点击API按钮，连接到具体Agent的控制页面。
-3. 在Agent控制页面中，点击web terminal按钮，打开在线终端。
-4. 本地启动ucagent 通过 --master 参数连接到已有的Master服务。
-
-### 更多功能
-
-1. Launch 页面：可在浏览器内完成工作区创建、文件导入/上传、模块解析、编译与启动参数预览。
-2. Task 页面：支持托管任务筛选、分页、详情与日志查看，以及停止/删除操作。
-3. Agent 页面增强：支持阶段多选与批量开关（HM/Skip/LFail/LPass），并支持阶段产物文件内容与 Diff 复盘。
-4. 统一代理访问：Master 可统一代理 task/agent 的 cmd、terminal、web-console 路径，减少跨地址跳转。
-5. Web Terminal 增强：支持多会话访问（不同 URL）。
-
-> 📖 **详细操作说明：** 查看 [TUI 使用文档](https://ucagent.open-verify.cc/content/02_usage/07_web_master/)
----
-
-## 基本操作
-
-### TUI 快捷键
-
-- `ctrl + 上/下/左/右`：调节界面布局（Console 高度 / Mission 面板宽度）
-- `ctrl + h/j/k/l`：Vim 风格调节界面布局（等同于 ctrl+左/下/上/右）
-- `ctrl + c`：取消运行中的命令；无命令运行时退出 TUI
-- `ctrl + t`：打开主题选择器
-- `ctrl + /` 或 `f1`：显示/隐藏快捷键帮助面板
-- `shift + 右`：清空控制台输出
-- `shift + 左`：清空输入行
-- `tab`：命令补全；连续按 Tab 循环浏览候选项
-- `pageup / pagedown`：Console 输出区翻页
-- `esc`：退出滚动/分页/帮助面板，或清空输入行
-
-### 阶段颜色提示
-
-- `白色`：待执行
-- `红色`：正在执行
-- `绿色`：执行通过
-- `*`：
-  - 蓝色表示该阶段启用了LLM Fail检查，当阶段检查Fail次数大于3时，让LLM给出修改建议
-  - 绿色表示该阶段启用了LLM Pass检查，阶段任务完成时，让LLM检查是否满足阶段任务要求
-  - 红色表示该阶段需要强制人工检查，输入命令 `hmcheck_pass [msg]` 后 AI 才能继续
-- `黄色`：跳过该阶段
+- `Ctrl+左/右`：调整左右面板宽度，也可用鼠标拖动分隔条。
+- `Ctrl+上/下`：调整执行界面的 Console 高度。
+- `Tab`：补全 Console 命令；`↑/↓`：浏览命令历史。
+- `PageUp / PageDown`：翻阅 Console 输出；`Esc`：退出翻页或关闭帮助，在 Super/Sub 页面返回上一级。
+- `Shift+左/右`：分别清空输入行 / Console 输出。
+- `F1` / `Ctrl+T`：在执行界面查看快捷键 / 切换主题。
+- `Ctrl+C`：取消当前前台操作，空闲时保留界面。
+- `Ctrl+Q`：在首页或单任务 TUI 返回 Console，任务继续运行；在 Super/Sub 页面返回上一级。
 
 ### 常用交互命令
 
-- `q`：退出 TUI（或退出 UCAgent）
-- `tui`：进入 TUI
-- `tab`: 命令补全
-- `tool_list`：列出所有可用工具
-- `help`：查看所有命令帮助
-- `loop [prompt]`：继续当前任务
+在 **Global 对话框**中直接描述任务，也可输入 `/agents` 查看 Agent 状态、`/help` 查看命令。输入 `/quit` 退出 Global 并回收子进程。
 
-> 📖 **详细操作说明：** 查看 [TUI 使用文档](https://ucagent.open-verify.cc/content/02_usage/04_tui/)
+在 **单任务或 Super 的 Console** 中，`status` 查看状态，`tool_list` 列出工具，`loop` 继续任务，`help` 查看命令。单任务 TUI 中输入 `q` 返回普通 Console，输入 `tui` 可重新进入界面；结束整个单任务实例使用 `shutdown`。
 
----
+更多操作见 [TUI 使用说明](https://ucagent.open-verify.cc/content/02_usage/04_tui/)和 [Global Agent 指南](https://ucagent.open-verify.cc/content/02_usage/13_global_agent/)。
 
-## 常见问题 (FAQ)
+## 通过 Web 界面管理任务
 
-**Q: 如何配置不同的 AI 模型？**
-
-A: 在 `config.yaml` 中修改 `openai.model_name` 字段，支持任何 OpenAI 兼容的 API。详见[配置文档](https://ucagent.open-verify.cc/content/02_usage/01_direct/)。
-
-**Q: 验证过程中出现错误怎么办？**
-
-A: 使用 `Ctrl+C` 进入交互模式，通过 `status` 查看当前状态，使用 `help` 获取调试命令。
-
-**Q: MCP 服务器无法连接？**
-
-A: 检查端口是否被占用，确认防火墙设置，可以通过 `--mcp-server-port` 指定其他端口。
-
-**Q: 为何有上次执行信息残留？**
-
-A: UCAgent 默认会从工作目录中查找 `.ucagent/ucagent_info.json` 文件，来加载上次执行信息接着执行。如果不需要历史信息，请删除该文件或者使用参数 `--no-history` 忽略加载历史。
-
-**Q: 如何运行长时间验证？**
-
-A: 请参考 CodeAgent 的自定义后端 [examples/CustomBackend/README.md](/examples/CustomBackend/README.md)。
-
-**Q: 可以自定义验证阶段吗？**
-
-A: 可以，详见[自定义文档](https://ucagent.open-verify.cc/content/03_develop/01_customize/)。
-
-**Q: 如何添加自定义工具？**
-
-A: 在 `ucagent/core/tools/` 目录下创建新的工具类，继承 `UCTool` 基类，并通过 `--ex-tools` 参数加载。详见[工具列表文档](https://ucagent.open-verify.cc/content/03_develop/02_tool_list/)。
-
-> 🔍 **更多问题：** 查看完整 [FAQ 文档](https://ucagent.open-verify.cc/content/02_usage/05_faq/)
-
----
-
-## 文档构建与预览（MkDocs）
-
-Makefile 提供文档相关辅助目标（MkDocs + Material）：
-
-| 目标                | 作用                                         | 使用场景             |
-| ------------------- | -------------------------------------------- | -------------------- |
-| `make docs-help`    | 显示文档相关目标帮助                         | 查看可用命令         |
-| `make docs-install` | 从 `docs/requirements-docs.txt` 安装构建依赖 | 首次使用或依赖更新时 |
-| `make docs-serve`   | 本地预览（默认 127.0.0.1:8030）              | 开发和预览文档时     |
-| `make docs-build`   | 构建静态站点到 `site`                   | 本地生成生产版本     |
-| `make docs-clean`   | 删除 `site` 目录                        | 清理构建产物时       |
-
-### 使用流程
-
-**第一次使用（安装依赖）：**
+pip 安装后运行：
 
 ```bash
-make docs-install    # 安装 mkdocs 和 material 主题等依赖
+ucagent --as-master-persist --as-master  # 启动 Web 管理服务，项目保存在 ./workspace
 ```
 
-**日常开发（预览文档）：**
+源码仓库中运行：
 
 ```bash
-make docs-serve      # 启动本地服务器，访问 http://127.0.0.1:8030 查看
-# 修改文档后浏览器会自动刷新
+make as_master_persist  # 从源码启动同一 Web 管理服务
 ```
 
-**本地生成和查看（构建生产版本）：**
+浏览器访问 `http://localhost:8800`，进入管理页面。
 
-```bash
-make docs-build      # 生成静态网站到 site 目录
-# 在本地浏览器中打开 site/index.html 查看
-make docs-clean      # 清理构建产物（可选）
-```
+### 基本操作
 
-### 完整工作流示例
+1. 打开 **Projects**，填写项目 workspace；新项目选择 `multi`，Backend 填 `opencode`，点击 **Create / open project**。已有 CLI 项目可填写原工作区路径，使用 **Read existing project**。
+2. 点击项目的 **Start / resume** 启动或恢复项目，再通过 **Open console** 进入 Global，输入验证需求。
+3. 在 **Task** 页面查看执行状态、准备日志和运行日志；需要中断时使用停止操作。
+4. 在 Dashboard 的 Agent 列表中点击 **Open** 进入 Agent 控制页，查看阶段进度和产物。点击 **Web Terminal** 打开在线终端；按钮不可用时，先在该 Agent 的命令输入框执行 `terminal_api_start` 启用终端服务。
+5. 下次从 **Projects** 打开相同 workspace，并点击 **Start / resume**，继续原项目。
 
-```bash
-# 1. 首次设置：安装依赖
-make docs-install
+### 文件上传与结果查看
 
-# 2. 开发阶段：预览文档（可反复执行）
-make docs-serve      # 在浏览器中访问 http://127.0.0.1:8030
-# ...编辑文档...
-# 按 Ctrl+C 停止服务
+- **Launch：** 在浏览器中创建工作区、上传 RTL 和规格、解析模块、编译，并预览启动命令。
+- **Agent：** 查看阶段产物及文件 Diff；按需设置人工检查（HM）、跳过（Skip）及 LLM 检查（LFail/LPass），支持批量操作。
 
-# 3. 本地生成：构建生产版本
-make docs-build      # 生成 site 目录
-# 在本地浏览器中打开 site/index.html 查看
+容器部署、已有 Agent 接入及完整操作见 [Web Master 指南](https://ucagent.open-verify.cc/content/02_usage/07_web_master/)。
 
-# 4. 清理（可选）
-make docs-clean      # 删除 site 目录
-```
+## 常见问题
 
-### 说明
+**找不到 `ucagent` 命令？**
 
-- 端口与地址目前写死于 `docs/Makefile` 中，可自行修改。
-- `make docs-serve` 适合开发时使用，支持热重载
-- `make docs-build` 生成完整的静态网站文件，输出到 site 目录，可本地预览最终效果（打开 site/index.html）
+pip 用户先激活安装时的虚拟环境。源码用户激活安装依赖的虚拟环境后，在仓库根目录使用 Make 命令。
 
----
+**找不到 `examples/Adder` 或 Make 目标？**
 
-## PDF 手册构建（Pandoc + XeLaTeX）
+这些资源随源码仓库提供；pip 用户使用自己的 DUT 或教程示例。
 
-用于生成较高排版质量开发者 PDF 手册：
+**模型连接或 RTL 编译失败？**
 
-| 目标             | 作用                                     |
-| ---------------- | ---------------------------------------- |
-| `make pdf`       | 从有序 Markdown 源生成 `ucagent-doc.pdf` |
-| `make pdf-one`   | 与 `pdf` 等价（方便 CI 调用）            |
-| `make pdf-clean` | 清理生成的 PDF 与 LaTeX 临时文件         |
+先确认 OpenCode 能正常对话，并按安装指南运行 `picker --check` 检查构建环境。具体诊断见[运行排障](https://ucagent.open-verify.cc/content/02_usage/14_troubleshooting/)。
 
-### 示例
+**如何提升验证质量？**
 
-```bash
-make pdf
-make MONO="JetBrains Mono" pdf      # 覆盖等宽字体
-make TWOSIDE=1 pdf                   # 双面排版（文件名添加 -twoside）
-make pdf-clean
-```
+可增加 [LLM 阶段复核](https://ucagent.open-verify.cc/content/02_usage/06_llm_check/)和[人工审核](https://ucagent.open-verify.cc/content/02_usage/02_assit/)。交付前仍需核对真实测试结果、覆盖目标和未验证范围。
 
-### 依赖
-
-- pandoc
-- XeLaTeX (TexLive)
-- 中文字体 "Noto Serif CJK SC"
-- 等宽字体（默认 DejaVu Sans Mono）
-- 可选过滤器 `pandoc-crossref`
-
-### 自定义变量
-
-- `MONO` 更换等宽字体
-- `TWOSIDE` 非空启用双面模式
-
-### 常见问题
-
-- **字体缺失：** 安装 CJK 字体包（如 `fonts-noto-cjk`）。
-- **LaTeX 报错：** 确保安装完整 XeLaTeX 套件（必要时 `texlive-full`）。
-- **交叉引用缺失：** 确认 `pandoc-crossref` 在 PATH 中。
-
-输出：`ucagent-doc.pdf` 可随版本发布分发。
-
----
+更多问题见 [FAQ](https://ucagent.open-verify.cc/content/02_usage/05_faq/)。
 
 ## 获取更多帮助
 
-- 📚 [UCAgent 在线文档](https://ucagent.open-verify.cc)
-- 🚀 [快速开始指南](https://ucagent.open-verify.cc/content/02_usage/01_direct/)
-- 🔧 [自定义配置](https://ucagent.open-verify.cc/content/03_develop/01_customize/)
-- 🛠️ [工具列表](https://ucagent.open-verify.cc/content/03_develop/02_tool_list/)
-- 💬 [GitHub Issues](https://github.com/XS-MLVP/UCAgent/issues)
+- [Global Agent 上手](https://ucagent.open-verify.cc/content/02_usage/13_global_agent/)
+- [TUI 使用说明](https://ucagent.open-verify.cc/content/02_usage/04_tui/)
+- [参数说明](https://ucagent.open-verify.cc/content/02_usage/03_option/)
+- [定制开发](https://ucagent.open-verify.cc/content/03_develop/01_quick_start/)
+- [GitHub Issues](https://github.com/XS-MLVP/UCAgent/issues)
 
-### 贡献指南
+## 参与贡献
 
 欢迎提交 Issue 和 Pull Request！
 

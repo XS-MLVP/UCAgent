@@ -526,14 +526,7 @@ def test_runtime_config_build_omits_test_report_without_test_dir(tmp_path):
 
 def test_runtime_config_excludes_unrelated_cfg_and_secrets(tmp_path):
     cfg = Config(
-        {
-            "runtime_options": {
-                "need_ref_model": False,
-                "mock_components_enabled": True,
-            },
-            "tools": {"RunTestCases": {"test_dir": "unit_test/tests"}},
-            "openai": {"openai_api_key": "must-not-be-exported"},
-        }
+        {'runtime_options': {'need_ref_model': False, 'mock_components_enabled': True}, 'tools': {'RunTestCases': {'test_dir': 'unit_test/tests'}}, 'common': {'agent': {'openai': {'openai_api_key': 'must-not-be-exported'}}}}
     )
     cfg._temp_cfg = {"DUT": "Adder", "OUT": "unit_test"}
 
@@ -952,7 +945,7 @@ def test_unittest_skills_document_fixture_boundaries():
     assert "CMD API" not in static_skill
 
 
-def test_plugin_workflow_appends_mission_prompts_over_framework(tmp_path, monkeypatch):
+def test_workflow_ref_appends_mission_prompts_over_framework(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     plugin_config = tmp_path / "plugin-workflow.yaml"
     plugin_config.write_text(

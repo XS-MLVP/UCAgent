@@ -11,7 +11,10 @@ import yaml
 from ucagent.interfaces.cli.arguments import OverrideDict, OverrideValues, get_list_from_str, parse_reference_files
 from ucagent.util.functions import append_python_path
 from ucagent.util.config import get_config, discovery_overrides
+from ucagent.util.project import project_path
 from ucagent.core.multi_agent.mode import agent_role
+from ucagent.core.plugins import configured_application_selectors
+from ucagent.core.agent.settings import agent_scope, scope_path
 
 
 def _append_override(overrides: Optional[OverrideValues], key: str, value: Any) -> List[OverrideDict]:
@@ -36,10 +39,7 @@ def parse_launch_options(args) -> dict:
     if args.as_master is not None:
         if args.workspace is None:
             args.workspace = args.as_master_persist
-            if args.workspace is None:
-                temporary_prefix = "ucagent_master_"
-            else:
-                create_workspace = True
+            create_workspace = True
         if args.dut is None:
             args.dut = "empty"
         args.human = True
@@ -61,27 +61,31 @@ def parse_launch_options(args) -> dict:
         args.override = _append_override(args.override, "agent_run.role", "super")
     elif agent_mode is not None:
         args.override = _append_override(args.override, "runtime_options.agent_mode", agent_mode)
+    if temporary_prefix is None:
+        if args.workspace and (args.workspace.endswith(".tar.gz") or args.workspace.startswith(("http://", "https://"))):
+            create_workspace = False
+        else:
+            args.workspace = str(project_path(args.workspace))
+            create_workspace = True
     discovery = get_config(args.config, discovery_overrides(args.override), args.workspace, discovery=True)
     role = agent_role(discovery)
-    application = getattr(args, "application", None)
-    has_startup_workflow = bool(application or args.workflow)
-    if application and (internal_super or args.as_master is not None):
-        raise ValueError("An application name selects a task, so use it outside Master and internal Super launches")
+    scope = scope_path(agent_scope(discovery))
+    applications = args.applications
+    configured_apps = configured_application_selectors(discovery, skip_default=role == "global")
+    has_startup_workflow = bool(applications if applications is not None else configured_apps)
+    if applications and args.as_master is not None:
+        raise ValueError("Master does not execute application workflows; select applications for its child tasks")
     if discovery.get_value("agent_run.role", None) is not None and not internal_super:
         raise ValueError("agent_run.role is reserved for internal Super launches; use --agent-mode multi")
     if internal_super and not all(discovery.get_value("agent_run." + key, None) for key in ("task_id", "workspace_id", "client_id", "result_path")):
         raise ValueError("Internal Super launches require agent_run.task_id/workspace_id/client_id and agent_run.result_path")
     agent_mode = discovery.get_value("runtime_options.agent_mode", "single")
-    if role == "global" and args.workspace is None and temporary_prefix is None:
-        args.workspace = os.getcwd()
     if args.dut is None and role == "global":
         if has_startup_workflow:
-            raise ValueError("A startup application or --workflow requires a DUT name")
+            raise ValueError("A startup application requires a DUT name")
         args.dut = "mission"
     if args.dut is None or (args.workspace is None and temporary_prefix is None):
-        argparse.ArgumentParser(prog="ucagent").error("the following arguments are required: workspace, dut")
-    if role == "global" and not args.human and not args.exit_on_completion and not args.emulate_config:
-        args.tui = True
+        argparse.ArgumentParser(prog="ucagent").error("the following argument is required: dut")
     # Prepare initial commands
     init_cmds = []
     if getattr(args, 'web_terminal', None) is not None:
@@ -101,40 +105,26 @@ def parse_launch_options(args) -> dict:
         else:
             init_cmds += [f"terminal_api_start {addr_part}{extra_web_term_opts}"]
 
-    profiles = discovery.get_value("global_agent.launch_profiles", {})
+    profiles = discovery.get_value("multi.global.launch_profiles", {})
     profile_names = profiles.as_dict() if hasattr(profiles, "as_dict") else profiles
     max_subagents = getattr(args, "max_subagents", None)
     if args.as_master is not None and agent_mode == "multi":
         raise ValueError("Multi-agent execution is not supported in Master mode")
     if max_subagents is not None:
-        if not 0 <= max_subagents <= 128:
-            raise ValueError("--max-subagents requires an integer in 0..128")
-        if args.as_master is not None or (agent_mode == "single" and getattr(args, "agent_mode", None) == "single" and max_subagents):
-            raise ValueError("--max-subagents requires delegated execution for a nonzero value")
+        if not 1 <= max_subagents <= 128:
+            raise ValueError("--max-subagents requires an integer in 1..128")
+        if args.as_master is not None or agent_mode == "single":
+            raise ValueError("--max-subagents requires multi-agent execution")
         if role == "global":
             for name in profile_names:
-                args.override = _append_override(args.override, f"global_agent.launch_profiles.{name}.max_subagents", max_subagents)
+                args.override = _append_override(args.override, f"multi.global.launch_profiles.{name}.super.delegation.max_subagents", max_subagents)
         else:
-            args.override = _append_override(args.override, "multi_agent.max_workers", max_subagents)
-    elif getattr(args, "agent_mode", None) == "single":
-        args.override = _append_override(args.override, "multi_agent.max_workers", 0)
+            args.override = _append_override(args.override, "multi.super.delegation.max_subagents", max_subagents)
     if role == "global":
         child_no_embed_tools = args.no_embed_tools
-        # Global's CLI backend needs its tools even when the first task comes later.
-        from ucagent.core.backends import get_backend_class
-        backend_overrides = [
-            {key: value for key, value in item.items() if key == "backend" or key.startswith("backend.")}
-            for item in args.override or ()
-        ]
-        if args.backend:
-            backend_overrides = _append_override(backend_overrides, "backend.key_name", args.backend)
-        backend_cfg = get_config(args.config, backend_overrides, args.workspace, discovery=True)
-        backend_class = get_backend_class(backend_cfg)
-        if not backend_class.capabilities.model_rounds:
-            args.no_embed_tools = True
         from ucagent.core.multi_agent.global_agent.session_contracts import PROTECTED_OVERRIDES
         inherited = {key: value for item in task_overrides for key, value in item.items()
-                     if key not in PROTECTED_OVERRIDES and not key.startswith(("global_agent", "agent_run.", "mcp_server."))}
+                     if key not in PROTECTED_OVERRIDES and not key.startswith(("multi.global", "agent_run.", "mcp_server.", "single", "common", "multi"))}
         if args.output is not None:
             inherited["output"] = args.output
             args.output = None
@@ -146,10 +136,10 @@ def parse_launch_options(args) -> dict:
                 inherited["skill.use_skill"] = True
         for name, profile in profile_names.items():
             if inherited:
-                values = {**profile.get("override", {}), **inherited}
-                args.override = _append_override(args.override, f"global_agent.launch_profiles.{name}.override", values)
+                values = {**profile.get("task", {}), **inherited}
+                args.override = _append_override(args.override, f"multi.global.launch_profiles.{name}.task", values)
             if args._no_embed_tools_explicit:
-                args.override = _append_override(args.override, f"global_agent.launch_profiles.{name}.no_embed_tools", child_no_embed_tools)
+                args.override = _append_override(args.override, f"multi.global.launch_profiles.{name}.super.launch.no_embed_tools", child_no_embed_tools)
     # Handle MCP server commands
     args.override = args.override or []
     if args.mcp_server_port == -1:
@@ -165,8 +155,8 @@ def parse_launch_options(args) -> dict:
             args.override = _append_override(
                 args.override, "launch.default_args.backend", args.backend
             )
-        args.override = _append_override(args.override, "backend.key_name", "blank")
-        args.override = _append_override(args.override, "langfuse.enable", False)
+        args.override = _append_override(args.override, "single.agent.backend.key_name", "blank")
+        args.override = _append_override(args.override, "single.agent.langfuse.enable", False)
         args.override = _append_override(
             args.override,
             "vmanager.llm_suggestion.check_fail_refinement.enable",
@@ -179,7 +169,7 @@ def parse_launch_options(args) -> dict:
         )
         args.no_embed_tools = True
     elif args.backend:
-        args.override = _append_override(args.override, "backend.key_name", args.backend)
+        args.override = _append_override(args.override, scope + ".agent.backend.key_name", args.backend)
 
     if args.extra_skill_path and args.use_skill is False:
         raise ValueError("--extra-skill-path cannot be used with --no-use-skill")
@@ -258,12 +248,16 @@ def parse_launch_options(args) -> dict:
     if args.icmd:
         init_cmds += args.icmd
 
-    if role == "global" and (args.loop_msg or args.loop) and not has_startup_workflow:
-        message = args.loop_msg or f"Verify {args.dut} using an appropriate configured workflow."
-        init_cmds += ["chat " + shlex.quote(message)]
-    elif args.loop and role != "global":
-        suffix = f" {shlex.quote(args.loop_msg)}" if args.loop_msg else ""
-        init_cmds += ["loop" + suffix]
+    for key in ("loop", "loop_msg", "exit_on_completion", "no_embed_tools"):
+        value = getattr(args, key)
+        if value is not None:
+            args.override = _append_override(args.override, f"{scope}.launch.{key}", value)
+
+    if scope == "single":
+        for key in ("interaction_mode", "force_todo", "use_todo_tools"):
+            value = getattr(args, key)
+            if value is not None:
+                args.override = _append_override(args.override, f"single.direct.{key}", value)
 
     if args.append_py_path:
         append_python_path(args.append_py_path)
@@ -301,7 +295,7 @@ def parse_launch_options(args) -> dict:
         enable_context_manage_tools=args.enable_context_manage_tools,
         exit_on_completion=args.exit_on_completion,
         meta=args.meta,
-        plugin_workflow=args.workflow,
+        applications=applications,
     )
     services = tuple(name for name, enabled in (
         ("mcp", args.mcp_server or args.mcp_server_no_file_tools),
@@ -312,10 +306,11 @@ def parse_launch_options(args) -> dict:
     if args.web_console_session_host is not None or args.web_console_session_port is not None:
         web_console_session = {"host": args.web_console_session_host, "port": args.web_console_session_port}
     return dict(
-        application=application,
+        applications=applications,
         initial_instruction=args.loop_msg if role == "global" and has_startup_workflow else None,
-        task_options=agent_options, plugin_selectors=tuple(args.plugin), workspace_base=args.workspace_base,
+        task_options=agent_options, plugin_selectors=tuple(args.plugin) if args.plugin is not None else None, workspace_base=args.workspace_base,
         temporary_prefix=temporary_prefix, create_workspace=create_workspace, create_dut=create_dut,
+        automatic_interface=role == "global" and not args.human and not args.tui,
         master=args.as_master is not None, emulate_config=args.emulate_config, interface="tui" if args.tui else "console" if args.human else "none",
         services=services, service_commands=tuple(init_cmds[:service_command_count]),
         commands=tuple(init_cmds[service_command_count:]),

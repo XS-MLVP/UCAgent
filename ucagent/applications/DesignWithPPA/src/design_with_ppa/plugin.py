@@ -89,6 +89,7 @@ def get_plugin() -> Plugin:
 
     root = Path(__file__).resolve().parent
     return Plugin(
+        config_sections=("design_with_ppa",),
         name="design-with-ppa",
         version=__version__,
         description=(

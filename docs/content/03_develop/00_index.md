@@ -27,3 +27,5 @@
 | 封装和发布 Tool、Checker、Skill 或工作流 | [插件开发与发布](09_plugins.md) |
 
 首次使用 UCAgent 时，先完成[安装](../01_start/00_installation.md)和[普通模式上手](../01_start/02_normal_mode.md)。CLI 参数见[参数说明](../02_usage/03_option.md)。
+
+维护文档、预览网站或生成 PDF 手册，见[文档构建与贡献](13_documentation.md)。

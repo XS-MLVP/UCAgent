@@ -20,10 +20,10 @@ ucagent --validate-plugin formal
 
 ```bash
 # 源码树内直接选择（本仓库示例运行方式，见 Makefile 的 formal_% 目标）
-ucagent <workspace> <DUT> --plugin ucagent/applications/Formal --workflow formal:formal --output formal_test
+ucagent <workspace> <DUT> --application formal:formal --output formal_test
 
 # 按应用 ID 启动
 ucagent formal <workspace> <DUT> --output formal_test
 ```
 
-也可以把 `ucagent/core/locales/zh.yaml`（或 `~/.ucagent/setting.yaml`）中的 `workflow` 指针改为本工作流，使其成为默认任务工作流（源码树用路径，安装后用 `formal:workflows/formal.yaml`）。
+也可在任务配置中设置 `applications: [formal:formal]` 选择本工作流。

@@ -16,12 +16,12 @@ clean:
 	make -C ../../ clean
 
 # command to run MCP Adder server
-mcp_cmd = make -C ../../ test_Adder LOOP=
+mcp_cmd = make -C ../../ test_Adder LOOP= BACKEND=blank
 mcp_cwd = output/Adder_$(APORT)
 ifw_cfg = ~/.iflow/settings.json
 ifw_prt = 5000# original mcp port in iflow settings.json
 
-bash_iflow_wait = while [ ! -f 'guide_doc/dut_fixture.md' ]; do \
+bash_iflow_wait = while [ ! -f 'guide_doc/ut_environment.md' ]; do \
 		sleep 5; \
 	done;(sleep 10; tmux send-keys \`ucagent --hook-message cagent_init\`; sleep 1; tmux send-keys Enter)& \
 	npx -y @iflow-ai/iflow-cli@latest -y

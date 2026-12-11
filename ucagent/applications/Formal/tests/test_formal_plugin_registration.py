@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from ucagent.core.plugins import (
     create_plugin_checker_registry,
     load_plugin,
-    resolve_plugin_workflow,
+    resolve_workflow_ref,
 )
 from ucagent.util.config import get_config
 

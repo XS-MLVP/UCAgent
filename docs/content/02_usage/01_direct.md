@@ -1,6 +1,8 @@
 
 # 直接使用
 
+项目目录和 single/multi/Web 的统一规则见[项目工作区](15_workspaces.md)。
+
 使用 `--backend langchain` 时，UCAgent 在一个终端内直接连接模型，并在进程内绑定验证工具。
 
 本文用 `toffee-ut:ut` 验证已选定的 DUT，默认输出到 `<workspace>/ut_project/`。
@@ -15,6 +17,14 @@ export OPENAI_API_KEY="<api_key>"
 export OPENAI_API_BASE="https://<provider>/v1"
 ```
 
+可选的上下文和输出上限分别使用 `OPENAI_CONTEXT_SIZE`、`OPENAI_OUTPUT_SIZE`，取值应符合所选模型，具体作用见[环境变量说明](03_option.md)。可把上述 `export` 行保存在仅自己可读的 `~/.ucagent_env` 中，在每个启动终端加载：
+
+```bash
+source ~/.ucagent_env  # 加载自己保存的模型配置；不会自动创建该文件
+```
+
+不要把含真实凭据的文件提交到仓库。
+
 UCAgent 使用 OpenAI 兼容接口。LangChain 后端的 `OPENAI_API_MODE` 默认为 `auto`：首次模型工作前探测 Responses API，服务端明确不支持时才回退到 Chat Completions。需要固定协议时设置为 `responses` 或 `chat_completions`。`OPENAI_REASONING_EFFORT` 默认是 `xhigh`，值会原样传给服务端，请按模型支持的值填写。
 
 需要语义检索或记忆工具时，再配置嵌入模型：
@@ -25,7 +35,7 @@ export EMBED_OPENAI_API_KEY="$OPENAI_API_KEY"
 export EMBED_OPENAI_API_BASE="$OPENAI_API_BASE"
 ```
 
-当前 CLI 的 `--no-embed-tools` 默认值就是 `true`，即默认关闭嵌入工具。需要开启时显式传入：
+single 模式默认关闭嵌入工具；可通过 `single.launch.no_embed_tools` 配置，或在启动时显式传入以下参数开启：
 
 ```bash
 --no-embed-tools false
@@ -34,31 +44,33 @@ export EMBED_OPENAI_API_BASE="$OPENAI_API_BASE"
 也可以把同样的键写入项目 `config.yaml`：
 
 ```yaml
-openai:
-  model_name: "<model_name>"
-  openai_api_key: "<api_key>"
-  openai_api_base: "https://<provider>/v1"
-  api_mode: auto
-  reasoning_effort: xhigh
-embed:
-  model_name: "<embedding_model>"
-  openai_api_key: "<api_key>"
-  openai_api_base: "https://<provider>/v1"
-  dims: 4096
+common:
+  agent:
+    openai:
+      model_name: "<model_name>"
+      openai_api_key: "<api_key>"
+      openai_api_base: "https://<provider>/v1"
+      api_mode: auto
+      reasoning_effort: xhigh
+    embed:
+      model_name: "<embedding_model>"
+      openai_api_key: "<api_key>"
+      openai_api_base: "https://<provider>/v1"
+      dims: 4096
 ```
 
 配置文件支持 `$(NAME: default)` 形式的环境变量占位。分层加载顺序、CLI 覆盖方式和其他模型提供商见[参数说明](./03_option.md)。
 
 ## 2. 准备工作区
 
-按[普通模式](../01_start/02_normal_mode.md)准备 RTL、规格和 `output/toffee_Adder/` 工作区。ToffeeUT 在工作流的构建阶段生成原生 DUT 包。
+按[普通模式](../01_start/02_normal_mode.md)准备 RTL、规格和 `workspace/Adder/` 工作区。ToffeeUT 在工作流的构建阶段生成原生 DUT 包。
 
 ## 3. 直接使用 CLI
 
 用 LangChain 后端启动已经准备好的工作区：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend langchain --tui --loop
 ```
 

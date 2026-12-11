@@ -4229,51 +4229,6 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "ucagent/applications/ACT4/README.md",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/applications/ACT4/src/act4_privileged_suite/guide_doc/act4_extension_review_guide.md",
-      "markers": [
-        "pdb_mention",
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "documentation",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "ucagent/applications/ACT4/src/act4_privileged_suite/checkers/act4_review_checker.py",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/applications/ACT4/src/act4_privileged_suite/workflows/extension_review.yaml",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
       "path": "ucagent/applications/DesignWithPPA/Makefile",
       "markers": [
         "business_command"
@@ -4788,6 +4743,13 @@
       "path": "tests/test_stage_work.py",
       "markers": ["business_command"],
       "batches": ["B04"],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_lifecycle_review.py",
+      "markers": ["business_command"],
+      "batches": ["B05", "B06"],
       "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage"
     },
@@ -5423,6 +5385,172 @@
       "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage",
       "review_note": "cmd_timeout is forwarded in resolved downstream launch configuration."
+    },
+    {
+      "path": "ucagent/core/agent/settings.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "tests/test_agent_settings.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "test",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "docs/content/02_usage/11_multi_agent.md",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/02_usage/11_multi_agent.en.md",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_global_agent.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Current Global declarations and command timeout follow a restarted Super."
+    },
+    {
+      "path": "tests/test_launch_configuration_contract.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Scoped command timeout and private launch transport obey source precedence."
+    },
+    {
+      "path": "tests/distribution_probe.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Installed distribution probes verify scoped command timeout propagation from project configuration to child Agents."
+    },
+    {
+      "path": "tests/test_global_launch.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Global launch tests verify scoped command timeout propagation from explicit and default project configuration."
+    },
+    {
+      "path": "tests/test_multi_launch.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Real child processes preserve scoped command timeout across independent config files."
+    },
+    {
+      "path": "tests/test_agent_presentation_regressions.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B06",
+        "B07"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Exercise display and task query projections without dispatching legacy commands."
+    },
+    {
+      "path": "tests/test_display_lifecycle.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B06",
+        "B07"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Verify durable display fields and history delivery through current runtime APIs."
+    },
+    {
+      "path": "tests/test_history_pagination.js",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B06"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Verify web history pagination and changed-files display data."
+    },
+    {
+      "path": "ucagent/interfaces/server/templates/history.html",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B06"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Render stored changed-files display data through the history detail page."
+    },
+    {
+      "path": "ucagent/interfaces/terminal/tui/agent_view.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B07"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Project persisted changed-files display data for Super/Sub pages."
     }
   ],
   "test_migrations": [
@@ -5606,6 +5734,15 @@
           "contract": "Pass the selected application and preserve the end-of-options marker when starting the Web Console child.",
           "tests": [
             "test_web_console_child_preserves_application_and_end_of_options"
+          ]
+        },
+        {
+          "disposition": "retain",
+          "batch": "B04",
+          "target_file": "tests/test_api_terminal_web_console.py",
+          "contract": "Generate the Web Console child command after binding an automatic port, and pass the actual listener address to the child.",
+          "tests": [
+            "test_automatic_web_console_command_uses_bound_port"
           ]
         }
       ]
@@ -6013,7 +6150,7 @@
             "test_installed_entry_point_is_discovered_and_loaded",
             "test_cli_discovers_plugin_id_from_configured_collection",
             "test_plugin_discovery_uses_only_search_path_overrides",
-            "test_plugin_workflow_keeps_declared_skills_optional_when_disabled",
+            "test_workflow_ref_keeps_declared_skills_optional_when_disabled",
             "test_cli_activates_plugin_level_docs_and_skills_without_a_workflow",
             "test_verify_agent_direct_plugin_activation_copies_docs_and_optional_skills",
             "test_verify_agent_refreshes_plugin_docs_after_interrupted_run",
@@ -6141,7 +6278,21 @@
             "test_complete_with_journal_still_requires_human_approval",
             "test_check_success_prompts_for_missing_journal",
             "test_skill_readiness_diagnostic_keeps_successful_check_intact",
-            "test_checker_failure_key_distinguishes_errors_at_the_same_location"
+            "test_checker_failure_key_distinguishes_errors_at_the_same_location",
+            "test_keyed_evidence_retry_respects_loop_owner"
+          ]
+        },
+        {
+          "disposition": "retain",
+          "batch": "B03",
+          "target_file": "tests/test_stage_manager.py",
+          "contract": "Retain verified progress and stable failure identity checks so real progress prevents premature escalation while changing paths or measurement scopes cannot hide stagnation.",
+          "tests": [
+            "test_verified_remaining_work_prevents_premature_escalation",
+            "test_unverified_or_invalid_progress_cannot_reset_stagnation",
+            "test_progress_scope_changes_do_not_reset_stagnation",
+            "test_distinct_checker_or_failure_key_is_not_an_identical_failure",
+            "test_changing_evidence_paths_does_not_reset_stagnation"
           ]
         }
       ]

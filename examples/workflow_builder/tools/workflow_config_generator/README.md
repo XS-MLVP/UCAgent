@@ -15,7 +15,7 @@
 - `mode`：主配置使用 `default`，增量配置使用 `inc`，可选独立评估配置使用 `eval`；兼容的 `empty` 模式只能有一个阶段，但工作流构建交付不再生成 empty 配置。
 - `stages`：最终执行阶段；每项可包含 `task`、`reference_files`、`output_files`、`checker`。
 - `template_overwrite`：运行时附加变量。生成器固定写入 `INPUT_ROOT: input/{DUT}` 和 `OUTPUT_ROOT: {OUT}/{DUT}`。
-- `model`、`loop_settings`：模型和循环策略。
+- `model`：模型描述元数据；`common.agent.loop_settings`：Agent 循环策略。
 - `guide_docs`：运行时提供给 Agent 的文档。
 - `write_dirs`、`un_write_dirs`：工作区写权限边界。`write_dirs` 必须且只能为 `{OUT}/{DUT}`。
 

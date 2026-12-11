@@ -10,7 +10,7 @@ on:
         required: true
         type: string
       publish_pypi:
-        description: "Publish the Python distributions to PyPI instead of releasing the PDF"
+        description: "Publish Python packages to PyPI and GitHub Releases instead of publishing the PDF"
         type: boolean
         default: false
 
@@ -102,6 +102,14 @@ jobs:
                   raise SystemExit(f"{path.name} contains {metadata['Name']} {metadata['Version']}; expected UCAgent {expected}")
               print(f"Verified {path.name}: UCAgent {expected}")
           PY
+      - name: Verify source and installed runtime parity
+        run: |
+          set -euo pipefail
+          python -m pip install dist/*.whl pytest 'setuptools>=80' 'setuptools-scm>=8' wheel
+          python -m pytest -q tests/test_distribution_builds.py tests/test_package_data.py tests/test_package_layout.py
+          installed_root="$(python -I -c 'import pathlib, ucagent; print(pathlib.Path(ucagent.__file__).resolve().parent.parent)')"
+          python -I -B tests/distribution_probe.py --expected-root "$installed_root" \
+            --workspace "$RUNNER_TEMP/ucagent-release-probe" --report "$RUNNER_TEMP/ucagent-release-probe.json"
       - uses: actions/upload-artifact@v4
         with:
           name: ucagent-dist-${{ needs.resolve-release-tag.outputs.tag }}
@@ -131,6 +139,75 @@ jobs:
         with:
           skip-existing: true
 
+  publish-package-release:
+    name: Publish GitHub Release with Python distributions
+    needs: [resolve-release-tag, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: ucagent-github-release-${{ needs.resolve-release-tag.outputs.tag }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.resolve-release-tag.outputs.tag }}
+    steps:
+      - name: Publish the tagged release
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          release='{}'
+          if result=$(gh release view "$TAG" --json isDraft,assets 2>release-error); then
+            release="$result"
+          elif ! grep -Fxq 'release not found' release-error; then
+            cat release-error >&2
+            exit 1
+          fi
+
+          missing=()
+          for file in "ucagent-$version-py3-none-any.whl" "ucagent-$version.tar.gz"; do
+            if ! jq -e --arg name "$file" 'any(.assets[]?; .name == $name and .state == "uploaded")' \
+              <<< "$release" > /dev/null; then
+              missing+=("$file")
+            fi
+          done
+          if ((${#missing[@]})); then
+            # A retry can rebuild different bytes; attach the files already published to PyPI.
+            curl --fail --silent --show-error --retry 5 --retry-all-errors \
+              "https://pypi.org/pypi/ucagent/$version/json" -o pypi.json
+            for file in "${missing[@]}"; do
+              url=$(jq -er --arg name "$file" '.urls[] | select(.filename == $name) | .url' pypi.json)
+              sha256=$(jq -er --arg name "$file" '.urls[] | select(.filename == $name) | .digests.sha256' pypi.json)
+              curl --fail --silent --show-error --retry 5 "$url" -o "$file"
+              printf '%s  %s\n' "$sha256" "$file" | sha256sum --check
+            done
+          fi
+
+          if [[ "$release" != '{}' ]]; then
+            if ((${#missing[@]})); then
+              gh release upload "$TAG" "${missing[@]}" --clobber
+            fi
+            if jq -e '.isDraft' <<< "$release" > /dev/null; then
+              gh release edit "$TAG" --draft=false
+            fi
+            exit 0
+          fi
+
+          cat > release-notes.md <<EOF
+          ## 安装
+
+          \`\`\`bash
+          python -m pip install "UCAgent==$version"
+          \`\`\`
+
+          - Python wheel 和源码包：[PyPI](https://pypi.org/project/UCAgent/$version/)
+          - Docker 镜像：\`ghcr.io/${GH_REPO,,}:$version\`
+
+          EOF
+          gh release create "$TAG" "${missing[@]}" --verify-tag \
+            --title "UCAgent $version" --notes-file release-notes.md --generate-notes
+
   build-docs:
     name: Build docs via reusable workflow
     needs: resolve-release-tag
@@ -155,6 +232,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    concurrency:
+      group: ucagent-github-release-${{ needs.resolve-release-tag.outputs.tag }}
+      cancel-in-progress: false
     steps:
       - name: Download PDF artifacts
         uses: actions/download-artifact@v4
@@ -167,38 +247,44 @@ jobs:
           mkdir -p dist
           find pdfs -name "*.pdf" -exec cp {} dist/ \;
 
-      - name: Verify PDFs exist
+      - name: Publish PDF assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve-release-tag.outputs.tag }}
+          COMMIT: ${{ needs.resolve-release-tag.outputs.commit }}
         run: |
-          if [ -z "$(ls -A dist/*.pdf 2>/dev/null)" ]; then
-            echo "Error: No PDF files found in dist/"
+          set -euo pipefail
+          shopt -s nullglob
+          pdfs=(dist/*.pdf)
+          if ((${#pdfs[@]} == 0)); then
+            echo "Error: No PDF files found in dist/" >&2
             exit 1
           fi
-          echo "Found PDF files:"
-          ls -lh dist/*.pdf
 
-      - name: Create GitHub Release
-        id: create_release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.resolve-release-tag.outputs.tag }}
-          target_commitish: ${{ needs.resolve-release-tag.outputs.commit }}
-          name: UCAgent 开发者手册 ${{ needs.resolve-release-tag.outputs.tag }}
-          body: |
-            **UCAgent 开发者手册 PDF**
+          if gh release view "$TAG" --json tagName > /dev/null 2>release-error; then
+            gh release upload "$TAG" "${pdfs[@]}" --clobber
+            exit 0
+          elif ! grep -Fxq 'release not found' release-error; then
+            cat release-error >&2
+            exit 1
+          fi
 
-            本 Release 包含项目文档的 PDF 版本。
+          cat > release-notes.md <<EOF
+          **UCAgent 开发者手册 PDF**
 
-            **文件说明：**
-            - `ucagent-doc.pdf` - 单面打印版本
+          本 Release 包含项目文档的 PDF 版本。
 
-            **在线文档：** https://ucagent.open-verify.cc
+          **文件说明：**
+          - \`ucagent-doc.pdf\` - 单面打印版本
 
-            ---
+          **在线文档：** https://ucagent.open-verify.cc
 
-            🔧 构建信息：
-            - Workflow Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-            - Commit: ${{ needs.resolve-release-tag.outputs.commit }}
-          files: |
-            dist/*.pdf
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ---
+
+          🔧 构建信息：
+          - Workflow Run: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID
+          - Commit: $COMMIT
+          EOF
+          gh release create "$TAG" "${pdfs[@]}" --verify-tag \
+            --title "UCAgent 开发者手册 $TAG" --notes-file release-notes.md

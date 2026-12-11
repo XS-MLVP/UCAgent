@@ -16,7 +16,7 @@ from ucagent.core.plugins import (
     collect_plugin_resources,
     create_plugin_checker_registry,
     create_plugin_tools,
-    resolve_plugin_workflow,
+    resolve_workflow_ref,
     validate_workflow_dependencies,
     validate_plugin,
 )
@@ -284,7 +284,7 @@ def test_workflow_resources_are_opt_in():
     plugin = validate_plugin(get_plugin(), check_dependencies=False)
     loaded = LoadedPlugin(plugin, plugin.name, "test")
     assert collect_plugin_resources([loaded], None) == ([], [])
-    selected = resolve_plugin_workflow([loaded], f"{plugin.name}:xiangshan-design-document")
+    selected = resolve_workflow_ref([loaded], f"{plugin.name}:xiangshan-design-document")
     docs, skills = collect_plugin_resources([loaded], selected)
     assert docs == list(plugin.workflows[0].guide_doc_paths)
     assert skills == [(plugin.name, plugin.root / "skills")]

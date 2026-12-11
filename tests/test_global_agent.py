@@ -38,12 +38,42 @@ class Client:
         """Keep launch and relaunch observations independent of Global state."""
         self.rows, self.calls = {}, []
 
-    def tasks(self):
+    def tasks(self, **filters):
         """Return detached management-space facts."""
-        return copy.deepcopy(list(self.rows.values()))
+        mapping = {"source": "source_workspace", "owner": "owner_session_id", "business": "business_key", "status": "process_status", "dut": "dut_name"}
+        return copy.deepcopy([row for row in self.rows.values() if all(
+            row.get(mapping.get(key, key)) in value if isinstance(value, (list, tuple, set, frozenset))
+            else row.get(mapping.get(key, key)) == value for key, value in filters.items())])
+
+    def task_page(self, *, after="", before="", limit=50, **filters):
+        """Emulate stable indexed pages and explicit continuation metadata."""
+        candidates = sorted(self.tasks(**filters), key=lambda row: row["task_id"])
+        rows = [row for row in candidates if (row["task_id"] < before if before else row["task_id"] > after)]
+        rows = rows[-limit:] if before else rows[:limit]
+        from ucagent.runtime.agent_view import task_summary
+        first, last = (rows[0]["task_id"], rows[-1]["task_id"]) if rows else (before or after, before or after)
+        return {"tasks": [task_summary(row) for row in rows], "cursor": last, "first": first,
+                "has_more": any(row["task_id"] > last for row in candidates),
+                "has_previous": any(row["task_id"] < first for row in candidates), "watermark": 0}
+
+    def counts(self, roots, workflows):
+        """Match management scope without mixing historical tasks into active counts."""
+        rows = [row for row in self.rows.values() if row.get("workflow") in workflows
+                and any(Path(row["source_workspace"]).is_relative_to(root) for root in roots)
+                and row["process_status"] not in {"stopped", "failed"} and not row.get("task_outcome")]
+        return {"active": len(rows), "waiting_human": sum(row.get("execution") == "waiting_human" for row in rows)}
+
+    def changes(self, after):
+        """Expose test mutations as idempotent observations without launching work."""
+        from ucagent.runtime.agent_view import task_summary
+        return {"changes": [{"task_id": key, "task": task_summary(row), "deleted": False} for key,row in self.rows.items()],
+                "cursor": after + 1, "has_more": False}
 
     def task(self, task_id):
         """Read a stable task identity."""
+        from ucagent.runtime.task_contracts import TaskNotFound
+        if task_id not in self.rows:
+            raise TaskNotFound(task_id)
         return copy.deepcopy(self.rows[task_id])
 
     def status(self, task_id):
@@ -51,9 +81,19 @@ class Client:
         from ucagent.runtime.agent_view import project_task_status
         return project_task_status(self.task(task_id))
 
-    def workspaces(self, source_workspace=None):
+    def worker_status(self, task_id, worker_id, client_id):
+        """Resolve the same exact live or saved worker contract used by the real transport."""
+        row = self.status(task_id)
+        children = [child for child in row["children"] if child["worker_id"] == worker_id
+                    and child["client_id"] == client_id]
+        if not children:
+            children = [self.request("GET", f"/api/task/{task_id}/worker/{client_id}/{worker_id}")["worker"]]
+        return {**row, "children": children}
+
+    def workspaces(self, source_workspace=None, *, workspace_id=""):
         """Record discovery through the common test transport."""
-        return self.request("GET", "/api/workspaces", params={"source_workspace": source_workspace})["workspaces"]
+        rows = self.request("GET", "/api/workspaces", params={"source_workspace": source_workspace})["workspaces"]
+        return [row for row in rows if not workspace_id or row.get("workspace_id") == workspace_id]
 
     def submit(self, request):
         """Record task admission through the common test transport."""
@@ -63,9 +103,16 @@ class Client:
         """Record fenced continuation through the common test transport."""
         return self.request("POST", "/api/relaunch", body=request)["task"]
 
-    def stop_task(self, task_id):
+    def pause_task(self, task_id, *, expected_client_id):
+        """Pause an exact execution without releasing its process or launching another one."""
+        self.calls.append(("POST", "pause", {"task_id": task_id, "expected_client_id": expected_client_id}))
+        assert self.rows[task_id]["client_id"] == expected_client_id
+        self.rows[task_id]["execution"] = "paused"
+        return {"instance": "ready", "execution": "paused"}
+
+    def stop_task(self, task_id, *, expected_client_id=None):
         """Record a task stop without creating execution resources."""
-        return self.request("POST", f"/api/task/{task_id}/stop", body={})["task"]
+        return self.request("POST", f"/api/task/{task_id}/stop", body={"expected_client_id": expected_client_id})["task"]
 
     def guide(self, task_id, message):
         """Record guidance without changing execution state."""
@@ -88,6 +135,12 @@ class Client:
     def request(self, method, path, *, body=None, params=None):
         """Emulate only the documented task submission and relaunch responses."""
         self.calls.append((method, path, copy.deepcopy(body)))
+        if path.endswith("/children"):
+            row = self.status(path.split("/")[3])
+            return {"children": row["children"], "cursor": "", "has_more": False,
+                    "complete": row.get("history_complete", False)}
+        if path.endswith("/workers"):
+            return {"workers": [], "cursor": "", "has_more": False}
         if path == "/api/workspaces":
             return {"workspaces": [{key: row[key] for key in ("workspace_dir", "workspace_id", "workflow_preparation") if key in row} for row in self.rows.values()]}
         if path == "/api/tasks":
@@ -212,9 +265,12 @@ def test_tools_use_canonical_schema_and_protected_recovery(runtime):
         assert to_mcp_tool(tool).parameters
     assert "workflow" in tools["StartSuper"].args_schema.model_fields
     assert set(tools["ContinueSuper"].args_schema.model_fields) == {"task_id", "message"}
-    assert len(tools) == 10
+    assert len(tools) == 12
+    assert set(tools["PauseSuper"].args_schema.model_fields) == {"task_id"}
+    assert tools["AgentHistory"].args_schema.model_fields["limit"].default == 20
     task_id = start(runtime)["task_id"]
-    result = tools["ContinueSuper"].invoke({"task_id": task_id})
+    with runtime.service.delivering({"id": "message-1", "request_id": "request-1", "event_id": None}):
+        result = tools["ContinueSuper"].invoke({"task_id": task_id})
     assert result["continuation"]["status"] == "pending"
     with pytest.raises(ValueError):
         tools["ContinueSuper"].args_schema(task_id=task_id, force_stage_index=0)
@@ -237,7 +293,7 @@ def test_receipt_fences_identity_and_recomputes_evidence(tmp_path, mutation):
     if mutation == "path": payload["artifacts"][0]["path"] = "../secret"
     receipt = tmp_path / "receipt.json"
     receipt.write_text(json.dumps(payload))
-    spec = SuperSpec(task_id="task-000001", workflow="p:produce", plugin=["p"], instruction="Verify")
+    spec = SuperSpec(task_id="task-000001", workflow="p:produce", applications=["p:produce"], instruction="Verify")
     with pytest.raises(ValueError):
         verify_workflow_run_result(receipt, workspace, spec, ["out/result.txt"], client_id="client-1", workspace_id="task-000001")
 
@@ -245,10 +301,10 @@ def test_receipt_fences_identity_and_recomputes_evidence(tmp_path, mutation):
 def test_model_configuration_change_does_not_discard_business_progress(runtime):
     """Changing providers must not allocate a fresh workspace for compatible work."""
     config = runtime.workspace / "model.yaml"
-    config.write_text("backend: {key_name: first}\n")
+    config.write_text('common:\n  agent:\n    backend:\n      key_name: first\n')
     runtime.config_file = str(config)
     first = start(runtime)
-    config.write_text("backend: {key_name: second}\n")
+    config.write_text('common:\n  agent:\n    backend:\n      key_name: second\n')
     second = start(runtime, request_id="new-provider")
     assert second["task_id"] == first["task_id"]
 
@@ -260,7 +316,7 @@ def test_startup_requests_remain_distinct_across_default_reopen(runtime):
     second = restored.start_initial_task(workflow="p:produce", dut_name="dut")
     assert first["task_id"] == second["task_id"]
     assert restored.references[second["task_id"]]["request_id"] == "startup-000002"
-    assert json.loads((runtime.root / "session.json").read_text())["startup_sequence"] == 2
+    assert restored.progress["startup_sequence"] == 2
 
 
 def test_notifications_wait_for_acceptance_and_deduplicate_valid_json(runtime):
@@ -350,6 +406,9 @@ def test_referenced_business_configuration_controls_task_reuse(runtime, tmp_path
     entry = runtime.catalog.entries["p:produce"].workflow
     entry.config_file = workflow
     entry.template_context_factory = lambda cfg, values: {"LABEL": values["DUT"] + " evidence"}
+    owner = LoadedPlugin(Plugin("p", "1.0", "Selected workflow", tmp_path,
+        workflows=(PluginWorkflow("produce", workflow, template_context_factory=entry.template_context_factory),)), "p", "test")
+    runtime.catalog.plugins["p"] = owner
     first = start(runtime)
     assert start(runtime, request_id="same")["task_id"] == first["task_id"]
     fragment.write_text('entry: {name: second, desc: "{LABEL}"}\n')
@@ -426,15 +485,15 @@ def test_deleted_task_notifies_once_and_other_tasks_continue(runtime, monkeypatc
     del runtime.client.rows[first["task_id"]]
     runtime.client.rows[second["task_id"]].update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
     queries = []
-    original = runtime.client.tasks
-    def batch():
+    original = runtime.client.changes
+    def batch(after):
         """Count one transport round trip for a complete notification pass."""
         queries.append(True)
-        return original()
+        return original(after)
     def individual(*args):
         """Fail if reconciliation or list projection performs individual task probes."""
         raise AssertionError("unexpected per-task query")
-    monkeypatch.setattr(runtime.client, "tasks", batch)
+    monkeypatch.setattr(runtime.client, "changes", batch)
     monkeypatch.setattr(runtime.client, "status", individual)
     runtime.tick()
     assert len(queries) == 1 and len(inbox.items) == 2
@@ -443,7 +502,7 @@ def test_deleted_task_notifies_once_and_other_tasks_continue(runtime, monkeypatc
     runtime.tick()
     assert len(queries) == 2 and len(inbox.items) == 2
     assert runtime.list_agents()["agents"][0]["task_id"] == second["task_id"]
-    assert len(queries) == 3
+    assert len(queries) == 2  # Listing a page does not replay the changes feed.
     restored = AgentSessions(runtime.service, runtime.workspace, client=runtime.client)
     restored.inbox, restored.host = runtime.inbox, runtime.host
     restored.tick()
@@ -508,3 +567,50 @@ def test_preparation_failure_notification_includes_phase_and_log_location(runtim
     assert payload["preparation_failure"]["exit_code"] == 7
     assert payload["preparation_failure"]["log_path"] == "/execution/preparation.log"
     assert payload["preparation_progress"] == "Validating simulator interface"
+
+
+def test_checker_circuit_change_does_not_discard_business_progress(runtime):
+    """Changing the relocated runtime circuit retains the same task and workspace."""
+    config = runtime.workspace / "circuit.yaml"
+    config.write_text("vmanager: {checker_repeat_failures: 2}\n")
+    runtime.config_file = str(config)
+    first = start(runtime)
+    config.write_text("vmanager: {checker_repeat_failures: 10}\n")
+    second = start(runtime, request_id="new-circuit-limit")
+    assert second["task_id"] == first["task_id"]
+
+
+def test_continuation_uses_current_execution_declarations(runtime):
+    """Relaunch sends current scoped settings while preserving task/workspace identity."""
+    from ucagent.core.agent.settings import resolve_agent_config
+    from ucagent.util.config import Config
+    runtime.service.agent.cfg = resolve_agent_config(Config({"multi": {"global": {"agent": {"cmd_timeout": 17}}}}), "global")
+    first = start(runtime)
+    original = runtime.client.calls[-1][2]["execution_config"]
+    runtime.client.rows[first["task_id"]].update(process_status="stopped", task_outcome="failed")
+    runtime.service.agent.cfg = resolve_agent_config(Config({"multi": {"global": {"agent": {"cmd_timeout": 31}},
+        "sub": {"agent": {"cmd_timeout": 7}}}}), "global")
+    continued = start(runtime, request_id="new-execution-settings")
+    assert "config" in runtime.client.calls[-1][2]
+    current = runtime.client.calls[-1][2]["execution_config"]
+    assert current != original
+    assert current["layers"][0]["values"]["multi"]["global"]["agent"]["cmd_timeout"] == 31
+    assert current["layers"][0]["values"]["multi"]["sub"]["agent"]["cmd_timeout"] == 7
+    assert continued["task_id"] == first["task_id"]
+    assert continued["workspace_id"] == first["workspace_id"]
+    assert continued["client_id"] != first["client_id"]
+
+
+def test_initial_task_composition_survives_submission_and_affects_reuse(runtime):
+    """Additional apps and plugins reach Master and prevent reuse of a differently composed task."""
+    runtime.catalog.plugins["helper"] = SimpleNamespace(selector="helper", source="helper",
+        python_import_root=None, plugin=SimpleNamespace(kind="application"))
+    first = runtime.start_initial_task(workflow="p:produce", dut_name="dut",
+        applications=["helper", "p:produce"], plugins=["extension"])
+    submitted = runtime.client.rows[first["task_id"]]
+    assert set(submitted["applications"]) == {"helper", "p:produce"}
+    assert submitted["application_sources"] == ["helper", "p"]
+    assert submitted["plugin"] == ["extension"]
+    submitted.update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
+    second = runtime.start_initial_task(workflow="p:produce", dut_name="dut")
+    assert second["task_id"] != first["task_id"]

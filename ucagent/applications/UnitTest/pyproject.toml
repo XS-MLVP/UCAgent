@@ -29,6 +29,7 @@ unit_test = [
     "lang/**/*.json",
     "guide_doc/*.md",
     "templates/**/*",
+    "templates/unit_test/.pytest.ini",
     "skills/**/*",
 ]
 

@@ -14,11 +14,11 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from act4_privileged_suite import xiangshan_bundle as bundle
-from act4_privileged_suite import environment
-from act4_privileged_suite.checkers.act4_xiangshan_checker import ACT4XiangShanChecker, TARGET_TOPICS
-from act4_privileged_suite.plugin import get_plugin
-from act4_privileged_suite.workspace import validate_xiangshan_paths
+from ucagent_act4 import xiangshan_bundle as bundle
+from ucagent_act4 import environment
+from ucagent_act4.checkers.act4_xiangshan_checker import ACT4XiangShanChecker, TARGET_TOPICS
+from ucagent_act4.plugin import get_plugin
+from ucagent_act4.workspace import validate_xiangshan_paths
 from ucagent import PluginError
 from ucagent.core.plugins import load_plugin
 from ucagent import VerifyAgent
@@ -47,11 +47,12 @@ class HandoffHarness:
     def __init__(self, root: Path, monkeypatch):
         """Prepare a local module, matching framework, V3 references and native CLI fixture."""
         self.root = root
-        self.output = root / "out/Sstc/handoff"
+        self.results = root / "out"
+        self.output = root / "out/intermediate/Sstc/handoff"
         self.output.mkdir(parents=True)
         self.source = root / "local"
         self.source.mkdir()
-        (self.source / "sample.S").write_text("// START_TEST_CONFIG\n// NEEDS_SIGNATURE: true\n// END_TEST_CONFIG\naddi a0, zero, 0\n")
+        (self.source / "sample.S").write_text("// START_TEST_CONFIG\n// REQUIRED_EXTENSIONS: [I, Sstc]\n// MARCH: rv64i_zicsr\n// NEEDS_SIGNATURE: true\n// END_TEST_CONFIG\naddi a0, zero, 0\n")
         self.framework = root / "framework"
         for name in ("README.md", "pyproject.toml", "uv.lock", "framework/src/act/act.py", "tests/env/rvtest_macros.h"):
             destination = self.framework / name
@@ -96,7 +97,7 @@ class HandoffHarness:
                 "limitations": "No hardware validation in this fixture",
                 "cases": [{"id": "file", "description": "Synthetic zero-result fixture", "stimulus": "Write zero to a0",
                     "expected": "Fixture success; not an ISA validation", "coverpoints": ["Sstc_cg/cp_timer"],
-                    "evidence": {"path": "tests/priv/Sstc/sample.S", "lines": [4, 4], "quote": "addi a0, zero, 0"}}]}]}
+                    "evidence": {"path": "tests/priv/Sstc/sample.S", "lines": [6, 6], "quote": "addi a0, zero, 0"}}]}]}
         self.write("traceability.yaml", self.trace)
         self.write("input.yaml", self.plan)
         self.target = {"schema_version": 1, "family": "kunminghu-v3", "commit": self.commit,
@@ -212,7 +213,7 @@ else:
 
     def checker(self, phase: str) -> ACT4XiangShanChecker:
         """Construct a fresh stage checker sharing persisted controller receipts."""
-        checker = ACT4XiangShanChecker(phase, "Sstc", "out/Sstc/handoff", "local", "framework", "XiangShan")
+        checker = ACT4XiangShanChecker(phase, "Sstc", "out/intermediate/Sstc/handoff", "local", "framework", "XiangShan", result_dir="out")
         checker.set_workspace(str(self.root))
         checker.stage_manager = self.manager
         checker.on_init()
@@ -250,7 +251,7 @@ def test_local_source_build_archive_and_relocated_run(harness, tmp_path):
     harness.built()
     passed, report = harness.checker("delivery").do_check(action="package")
     assert passed and report["status"] == "built_not_run", report
-    archive = harness.output / "Sstc-kunminghu-v3.tar.gz"
+    archive = harness.results / "Sstc-kunminghu-v3.tar.gz"
     destination = tmp_path / "received"
     with tarfile.open(archive) as stream:
         assert not any(name.endswith(".sig.elf") or "/.venv/" in name for name in stream.getnames())
@@ -287,9 +288,23 @@ def test_source_only_delivery_requires_real_attempt_and_states_missing_build(har
     assert harness.checker("build").do_check(action="build", timeout=30)[0]
     passed, report = harness.checker("delivery").do_check(action="package")
     assert passed and report["status"] == "source_only", report
-    assert "NOT ready to run" in (harness.output / "delivery/README.md").read_text()
-    with tarfile.open(harness.output / "Sstc-kunminghu-v3.tar.gz") as stream:
+    assert "NOT ready to run" in (harness.results / "delivery/README.md").read_text()
+    with tarfile.open(harness.results / "Sstc-kunminghu-v3.tar.gz") as stream:
         assert not any(name.endswith(".elf") for name in stream.getnames())
+
+
+@pytest.mark.parametrize("replacement,code", [
+    ("MARCH: invalid", "test_config_march"),
+    ("MARCH: rv64i_zicsr\n// params: []", "test_config_params"),
+    ("MARCH: rv64i_zicsr\n// MIN_HARTS: 0", "test_config_harts"),
+])
+def test_handoff_rejects_invalid_native_header_before_build(harness, replacement, code):
+    """Do not package selected tests with invalid filtering metadata or defer errors to recipients."""
+    source = harness.source / "sample.S"
+    source.write_text(source.read_text().replace("MARCH: rv64i_zicsr", replacement))
+    assert harness.checker("inputs").do_check(action="prepare")[0]
+    passed, result = harness.checker("target").do_check(action="adapt")
+    assert not passed and code in result["error"], result
 
 
 @pytest.mark.parametrize("output,code,expected", [
@@ -335,6 +350,23 @@ def test_modified_evidence_invalidates_completion(harness, mutation):
         stream.write(b"\nchanged\n")
     passed, result = harness.checker("build").do_check(is_complete=True)
     assert not passed, result
+
+
+@pytest.mark.parametrize("resource", ["scripts/handoff.py", "xiangshan_bundle.py", "handoff/Makefile"])
+def test_delivery_resources_remain_bound_to_target_evidence(harness, monkeypatch, resource):
+    """Invalidate old builds when a shipped script or template changes after adaptation."""
+    harness.built()
+    changed = get_plugin().root / resource
+    original_sha256 = bundle.sha256
+
+    def changed_resource_sha256(path):
+        """Simulate changed delivery bytes without editing the plugin source under test."""
+        return "0" * 64 if Path(path) == changed else original_sha256(path)
+
+    monkeypatch.setattr(bundle, "sha256", changed_resource_sha256)
+    passed, result = harness.checker("build").do_check(is_complete=True)
+    assert not passed, result
+    assert "adapt" in str(result)
 
 
 def test_read_only_checks_do_not_rerun_and_adaptation_requires_rebuild(harness, monkeypatch):
@@ -384,7 +416,7 @@ def test_target_and_input_boundaries(harness, failure):
 def test_native_generator_is_explicit_and_preserves_input(harness):
     """Support generator-only local assets without regenerating an already imported .S."""
     generator = harness.source / "generator.py"
-    generator.write_text('"""Synthetic local module generator."""\nfrom pathlib import Path\npath = Path("tests/priv/Sstc/sample.S")\npath.parent.mkdir(parents=True, exist_ok=True)\npath.write_text("// START_TEST_CONFIG\\n// NEEDS_SIGNATURE: true\\n// END_TEST_CONFIG\\naddi a0, zero, 0\\n")\n')
+    generator.write_text('"""Synthetic local module generator."""\nfrom pathlib import Path\npath = Path("tests/priv/Sstc/sample.S")\npath.parent.mkdir(parents=True, exist_ok=True)\npath.write_text("// START_TEST_CONFIG\\n// REQUIRED_EXTENSIONS: [I, Sstc]\\n// MARCH: rv64i_zicsr\\n// NEEDS_SIGNATURE: true\\n// END_TEST_CONFIG\\naddi a0, zero, 0\\n")\n')
     harness.plan["imports"] = [asset_import("generator.py", "generators/testgen/generator.py"), *harness.plan["imports"][1:]]
     harness.plan["generation"] = [["python3", "generators/testgen/generator.py"]]
     harness.write("input.yaml", harness.plan)
@@ -459,18 +491,18 @@ def test_workflow_initializes_with_optional_skills_and_environment(tmp_path, mon
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     agent = VerifyAgent(workspace=str(workspace), dut_name="Sstc", output="handoffs",
-                        workflow_config_file=str(workflow.config_file), plugin_workflow=f"{loaded.plugin.name}:{workflow.name}",
+                        workflow_config_file=str(workflow.config_file), applications=[f"{loaded.plugin.name}:{workflow.name}"],
                         plugins=[loaded], template_context_factory=workflow.template_context_factory,
                         plugin_guide_doc_paths=[str(path) for path in workflow.guide_doc_paths],
-                        cfg_override=[{"backend.key_name": "blank"}, {"skill.use_skill": skills}, {"langfuse.enable": False}],
+                        cfg_override=[{"common.agent.backend.key_name": "blank"}, {"skill.use_skill": skills}, {"common.agent.langfuse.enable": False}],
                         no_embed_tools=True, no_history=True)
     try:
-        assert len(agent.stage_manager.stages) == 6
+        assert len(agent.stage_manager.stages) == 7
         assert agent.cfg.write_dirs == ["handoffs"]
         assert agent.cfg.un_write_dirs == ["guide_doc"]
         if not skills:
             assert not (workspace / ".ucagent/skills").exists()
-        for stage in [agent.stage_manager.stages[0], *agent.stage_manager.stages[2:]]:
+        for stage in [agent.stage_manager.stages[1], *agent.stage_manager.stages[3:]]:
             assert len(stage.checker) == 1
             checker = stage.checker[0]
             checker.on_init()
@@ -485,10 +517,10 @@ def test_workflow_initializes_with_optional_skills_and_environment(tmp_path, mon
 def test_generation_and_review_registration_stay_separate():
     """Add one opt-in workflow without changing the existing entry point order or requirements."""
     plugin = get_plugin()
-    assert [item.name for item in plugin.workflows] == ["privileged-suite-generation", "extension-review", "xiangshan-v3-handoff"]
+    assert [item.name for item in plugin.workflows] == ["privileged-suite-generation", "xiangshan-v3-handoff", "unprivileged-suite-generation"]
     assert not plugin.workflows[0].command_requirements
     assert not plugin.workflows[2].command_requirements
-    for workflow in plugin.workflows[:2]:
+    for workflow in (item for item in plugin.workflows if item.name.endswith("suite-generation")):
         assert "ACT4XiangShanChecker" not in workflow.config_file.read_text()
 
 
@@ -497,7 +529,7 @@ def test_relocated_package_can_rebuild_with_its_own_framework(harness, tmp_path)
     harness.built()
     assert harness.checker("delivery").do_check(action="package")[0]
     destination = tmp_path / "different-machine"
-    with tarfile.open(harness.output / "Sstc-kunminghu-v3.tar.gz") as archive:
+    with tarfile.open(harness.results / "Sstc-kunminghu-v3.tar.gz") as archive:
         archive.extractall(destination, filter="data")
     package = destination / "Sstc-kunminghu-v3"
     command = subprocess.run([sys.executable, str(package / "handoff.py"), "build", "--timeout", "30"], cwd=tmp_path)
@@ -620,6 +652,6 @@ def test_archive_mutation_blocks_complete(harness):
     """Seal the archive itself, not just loose files in the producer workspace."""
     harness.built()
     assert harness.checker("delivery").do_check(action="package")[0]
-    with (harness.output / "Sstc-kunminghu-v3.tar.gz").open("ab") as stream:
+    with (harness.results / "Sstc-kunminghu-v3.tar.gz").open("ab") as stream:
         stream.write(b"changed")
     assert not harness.checker("delivery").do_check(is_complete=True)[0]

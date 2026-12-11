@@ -181,9 +181,9 @@ def test_setting_yaml_exposes_block_log_settings() -> None:
         os.path.dirname(__file__), "..", "ucagent", "setting.yaml"
     )
     data = load_yaml_with_env_vars(setting_path)
-    assert data["tool_block_log_count"] == 100
-    assert data["tool_block_log_min_interval"] == 10
-    assert data["tool_block_log_max_interval"] == 0
+    assert data["common"]["agent"]["tool_block_log_count"] == 100
+    assert data["common"]["agent"]["tool_block_log_min_interval"] == 10
+    assert data["common"]["agent"]["tool_block_log_max_interval"] == 0
 
 
 def test_agent_block_log_interval_validation() -> None:

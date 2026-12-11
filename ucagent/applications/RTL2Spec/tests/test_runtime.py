@@ -445,7 +445,7 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
     from ucagent.core.plugins import (
         collect_plugin_resources,
         load_plugin,
-        resolve_plugin_workflow,
+        resolve_workflow_ref,
     )
 
     from rtl2spec.plugin import get_plugin
@@ -461,7 +461,7 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
     else:
         loaded = load_plugin("rtl2spec")
     workflow_id = f"rtl2spec:{workflow}-design-document" + ("-fmagent" if fmagent else "")
-    selected = resolve_plugin_workflow([loaded], workflow_id)
+    selected = resolve_workflow_ref([loaded], workflow_id)
     docs, skills = collect_plugin_resources([loaded], selected)
     monkeypatch.setenv("XIANGSHAN_CONFIG", "TestConfig")
     monkeypatch.setenv("RTL2SPEC_CONFIG", "TestConfig")
@@ -481,8 +481,8 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
         dut_name="Sbuffer",
         output=output_dir,
         cfg_override=[
-            {"backend.key_name": "blank"},
-            {"langfuse.enable": False},
+            {"common.agent.backend.key_name": "blank"},
+            {"common.agent.langfuse.enable": False},
             {"skill.use_skill": enabled},
             {"runtime_options.rtl2spec_export_figures": export_figures},
             {"fmagent": {"enabled": fmagent, "mode": "reuse"}},
@@ -493,7 +493,7 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
         plugin_guide_doc_paths=[str(path) for path in docs],
         plugin_skill_paths=skills,
         workflow_config_file=str(selected[1].config_file),
-        plugin_workflow=workflow_id,
+        applications=[workflow_id],
         template_context_factory=selected[1].template_context_factory,
     )
     try:

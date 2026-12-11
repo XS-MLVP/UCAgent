@@ -57,39 +57,40 @@ def test_inbox_legacy_list_migrates_and_overflow_never_drops_pending(tmp_path, m
     assert [item["text"] for item in inbox.items if item["state"] == "queued"] == ["pending"]
 
 
-@pytest.mark.parametrize("failed_write", [0, 1, 2, 3])
-def test_master_commit_recovers_one_complete_generation(tmp_path, monkeypatch, failed_write):
-    """Interrupt each write boundary and reopen either the old or the fully committed snapshot."""
-    import ucagent.runtime.task_store as module
+@pytest.mark.parametrize("collection", ["agents", "workspaces", "tasks"])
+def test_master_commit_recovers_one_complete_generation(tmp_path, collection):
+    """A failed indexed write rolls back every public record while retaining private input integrity."""
+    import sqlite3
     store = TaskStore(tmp_path)
-    old = dict(agents={"version": 1}, tasks={"version": 1}, workspaces={"version": 1})
-    new = dict(agents={"version": 2}, tasks={"version": 2}, workspaces={"version": 2})
-    store.save(**old)
-    writes = []
-    def broken(path, data, **kwargs):
-        """Inject an I/O failure before a single real atomic publication."""
-        writes.append(Path(path).name)
-        if len(writes) == failed_write + 1:
-            raise OSError("simulated disk failure")
-        return atomic_json(path, data, **kwargs)
-    with monkeypatch.context() as patch:
-        patch.setattr(module, "atomic_json", broken)
-        with pytest.raises(OSError, match="disk failure"):
-            store.save(**new)
+    for name in ("agents", "workspaces", "tasks"):
+        getattr(store, name)["item"] = {"version": 1}
+    store.flush()
+    store.db.connection.execute(f"CREATE TRIGGER fail_commit BEFORE UPDATE ON records WHEN new.collection='{collection}' BEGIN SELECT RAISE(ABORT,'injected'); END")
+    for name in ("agents", "workspaces", "tasks"):
+        getattr(store, name)["item"]["version"] = 2
+    with pytest.raises(sqlite3.IntegrityError, match="injected"):
+        store.flush()
     reopened = TaskStore(tmp_path)
-    reopened.recover()
-    expected = old if failed_write == 0 else new
-    assert {name: reopened.read(name + ".json", None) for name in expected} == expected
-    assert not reopened.pending.exists()
+    assert [getattr(reopened, name)["item"]["version"] for name in ("agents", "workspaces", "tasks")] == [1, 1, 1]
+    reopened.db.close()
+    store.db.connection.execute("DROP TRIGGER fail_commit")
+    store.flush()
+    store.db.close()
+    reopened = TaskStore(tmp_path)
+    assert [getattr(reopened, name)["item"]["version"] for name in ("agents", "workspaces", "tasks")] == [2, 2, 2]
+    reopened.db.close()
 
 
 def test_corrupt_master_commit_is_preserved(tmp_path):
-    """A malformed redo record cannot silently publish an empty management database."""
-    store = TaskStore(tmp_path)
-    store.pending.write_text('{"version": 1, "documents": {}}')
-    with pytest.raises(ValueError, match="Invalid pending Master commit"):
-        store.recover()
-    assert store.pending.exists() and not (tmp_path / "tasks.json").exists()
+    """An unfinished old commit requires recovery by its original writer before explicit import."""
+    from ucagent.runtime.task_store import import_json
+    atomic_json(tmp_path / "pending_commit.json", {"version": 1, "documents": {}})
+    with pytest.raises(ValueError, match="offline import"):
+        TaskStore(tmp_path)
+    with pytest.raises(ValueError, match="pending commit"):
+        import_json(tmp_path)
+    assert (tmp_path / "pending_commit.json").exists()
+    assert not (tmp_path / "management.sqlite3").exists()
 
 
 def test_queue_reopen_reserves_positions_after_saved_future_sequence(monkeypatch):

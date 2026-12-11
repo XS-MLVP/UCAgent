@@ -173,6 +173,15 @@ class Plugin:
     command_factories: tuple[Callable[[Any], Sequence[Any]], ...] = ()
     launch_hooks: PluginLaunchHooks = field(default_factory=PluginLaunchHooks)
     default_workflow: str | None = None
+    config_sections: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        """Validate explicitly owned business configuration namespaces."""
+        if (not isinstance(self.config_sections, tuple)
+                or any(not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", name)
+                       for name in self.config_sections)
+                or len(set(self.config_sections)) != len(self.config_sections)):
+            raise PluginError("config_sections must be a tuple of unique business section names")
 
     @property
     def kind(self) -> str:
@@ -722,9 +731,8 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
     if not root.is_dir():
         raise PluginError(f"Plugin {plugin.name!r} root directory was not found: {root}")
     if plugin.requires_ucagent and not SOURCE_TREE_RUNTIME:
-        # A source-tree checkout is the newest code by definition and moves in
-        # lockstep with the in-repo plugins, so its fallback version string
-        # never participates; the requirement gates installed hosts only.
+        # This requirement gates installed hosts. Checkout versions can come
+        # from a previous build and do not describe the current source.
         try:
             compatible = Version(__version__) in SpecifierSet(plugin.requires_ucagent)
         except (InvalidVersion, ValueError) as exc:
@@ -890,6 +898,7 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
         assets=assets,
         api_version=plugin.api_version,
         runtime_config_keys=runtime_config_keys,
+        config_sections=plugin.config_sections,
     )
 
 
@@ -1088,15 +1097,94 @@ def load_plugins(
     return loaded
 
 
-def resolve_plugin_workflow(
+def pinned_application_sources(environ=None):
+    """Read exact application providers passed by the parent without activating them."""
+    from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
+    try:
+        sources = json.loads((os.environ if environ is None else environ).get(CONFIG_APPLICATION_SOURCES_ENV, "{}"))
+    except json.JSONDecodeError as error:
+        raise PluginError("Invalid application source transport; restart the task from its parent") from error
+    if (not isinstance(sources, dict) or any(
+            not isinstance(name, str) or not _PLUGIN_NAME_RE.fullmatch(name)
+            or not isinstance(source, str) or not source.strip()
+            for name, source in sources.items())):
+        raise PluginError("Application sources must map application IDs to non-empty provider selectors")
+    return sources
+
+
+def configured_application_selectors(cfg, *, skip_default=False):
+    """Read application intent, optionally excluding the framework's direct-task default."""
+    if cfg.has_attr("workflow"):
+        raise PluginError("Use applications: [application-ID:workflow-name] to select a task, or applications: [] for framework-only execution; workflow is not a configuration field")
+    source = cfg.__dict__.get("_config_sources", {}).get("applications", "")
+    if skip_default and Path(source).parent == Path(__file__).resolve().parent / "locales":
+        return []
+    return cfg.get_value("applications", [])
+
+
+def resolve_default_task_workflow(config_file=None, cfg_override=None, workspace=None, lang=None):
+    """Resolve configured application selection or an explicit file baseline without starting a task."""
+    from ucagent.util.config import get_config, discovery_overrides, resolve_workflow_pointer_path
+    cfg = get_config(config_file, discovery_overrides(cfg_override), workspace, discovery=True)
+    cfg.update_template({"WORKSPACE": os.path.abspath(workspace or os.curdir)})
+    pointer = cfg.get_value("workflow_config_file")
+    _, selected = resolve_application_selection(configured_application_selectors(cfg, skip_default=pointer is not None),
+        search_paths=configured_plugin_search_paths(cfg), check_dependencies=False)
+    if pointer is not None:
+        path = resolve_workflow_pointer_path(pointer, lang or cfg.get_value("lang", "zh"))
+        if selected and Path(path).resolve() != selected[1].config_file.resolve():
+            raise PluginError("workflow_config_file conflicts with the selected application workflow")
+        return path
+    return str(selected[1].config_file) if selected else None
+
+
+def resolve_application_selection(selectors, loaded=(), *, search_paths=(), check_dependencies=True):
+    """Load application capabilities and select exactly one workflow independently of order."""
+    if not isinstance(selectors, (list, tuple)):
+        raise PluginError("applications must be a list of application IDs or application-ID:workflow-name selectors")
+    applications, explicit, seen = [], [], set()
+    known = {item.plugin.name: item for item in loaded}
+    sources = pinned_application_sources()
+    for selector in selectors:
+        if not isinstance(selector, str):
+            raise PluginError("Application selectors must be non-empty strings")
+        parts = selector.split(":")
+        if len(parts) > 2 or any(not _PLUGIN_NAME_RE.fullmatch(part) for part in parts):
+            raise PluginError(f"Invalid application selector {selector!r}; use application-ID or application-ID:workflow-name")
+        name = parts[0]
+        if name in seen:
+            raise PluginError(f"Application {name!r} was selected more than once")
+        seen.add(name)
+        item = known.get(name)
+        if item is None:
+            item = load_plugin(sources.get(name, name), search_paths=() if name in sources else search_paths,
+                               check_dependencies=check_dependencies)
+        if item.plugin.name != name:
+            raise PluginError(f"Application source for {name!r} declares {item.plugin.name!r}")
+        if item.plugin.kind != "application":
+            raise PluginError(f"{name!r} is a plugin; load it with --plugin")
+        applications.append(item)
+        if len(parts) == 2:
+            explicit.append((item, parts[1]))
+    if len(explicit) > 1:
+        raise PluginError("Only one application may select a workflow; use application-ID:workflow-name once and bare IDs for additional applications")
+    if not explicit and len(applications) > 1:
+        raise PluginError("Multiple applications require exactly one explicit application-ID:workflow-name selector")
+    if not applications:
+        return [], None
+    owner, name = explicit[0] if explicit else (applications[0], None)
+    return applications, (owner, resolve_application_workflow(owner, name))
+
+
+def resolve_workflow_ref(
     plugins: Sequence[LoadedPlugin], selector: str | None
 ) -> tuple[LoadedPlugin, PluginWorkflow] | None:
-    """Resolve plugin:workflow or an unambiguous workflow name from selected plugins."""
+    """Resolve application-ID:workflow-name or an unambiguous workflow name from selected plugins."""
 
     if selector is None:
         return None
     if not isinstance(selector, str) or not selector.strip():
-        raise PluginError("plugin workflow selector must be non-empty")
+        raise PluginError("workflow reference must be non-empty")
     plugin_name = None
     workflow_name = selector.strip()
     if ":" in workflow_name:
@@ -1126,7 +1214,7 @@ def resolve_application_workflow(application: LoadedPlugin, selector: str | None
     plugin = application.plugin
     if not plugin.workflows:
         raise PluginError(f"Application {plugin.name!r} declares no workflows")
-    _, workflow = resolve_plugin_workflow((application,), plugin.default_workflow_name if selector is None else selector)
+    _, workflow = resolve_workflow_ref((application,), plugin.default_workflow_name if selector is None else selector)
     return workflow
 
 
@@ -1190,7 +1278,7 @@ def load_pointer_workflow_plugin(
     The default launch loads no explicit plugins, but the pointer workflow
     config may live inside a local plugin project (ucagent/applications/<name>/...); load
     that project so the workflow's template, skill, and guide-doc resources
-    become available exactly as on the explicit --workflow path. A
+    become available exactly as on the explicit --application path. A
     pointer file inside a pip-installed plugin package (no local manifest)
     activates the installed entry-point plugin that owns it. Returns the
     (plugin, workflow) pair matching the pointer file.

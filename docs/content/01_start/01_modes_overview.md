@@ -14,14 +14,14 @@
 - 需要自然语言编排工作流和委派执行：阅读 [Global Agent](../02_usage/13_global_agent.md) 与 [多 Agent](../02_usage/11_multi_agent.md)。
 - 需要浏览器管理多个任务：阅读 [Master 模式](04_master_mode.md)。不能仅因 Master 管理多个任务，就推断子任务使用 multi。
 
-这些维度不代表任意组合都受支持；当前公开 `multi` 入口不能与 Master 组合。
+`--agent-mode multi` 与 `--as-master` 不能写在同一条启动命令中；Web Master 可以通过 **Projects** 分别启动 single 和 multi 项目。CLI 与 Web 共用[项目工作区规则](../02_usage/15_workspaces.md)。
 
 ## 普通模式
 
 普通模式下，一个 UCAgent 进程驱动一个验证任务。按[普通模式](02_normal_mode.md)准备 RTL、规格和工作区后，显式选择 ToffeeUT：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui
 ```
 
@@ -77,7 +77,7 @@ ucagent --as-master-persist --as-master
 
 说明：
 
-- `--as-master` 才会进入 Master 模式；`--as-master-persist` 仅指定持久化工作区目录（默认 `/tmp/ucagent_master`），必须与 `--as-master` 搭配使用。`make as_master` 使用临时工作区，`make as_master_persist` 才会保留 Master 工作区。
+- `--as-master` 进入 Master 模式，默认持久保存到 `./workspace`；`--as-master-persist` 用于指定管理目录，必须与 `--as-master` 搭配使用。`make as_master` 和 `make as_master_persist` 均保留 Master 工作区。
 - Launch 的后端、模型配置和控制台命令说明见 [Web Master 使用指南](../02_usage/07_web_master.md)。
 
 上手实操见[Master 模式](04_master_mode.md)，功能详解见[Web Master 使用指南](../02_usage/07_web_master.md)。

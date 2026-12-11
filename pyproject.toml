@@ -102,6 +102,7 @@ ucagent = [
     "ToffeeUT/src/**/*",
     "UnitTest/ucagent-plugin.toml",
     "UnitTest/src/**/*",
+    "UnitTest/src/unit_test/templates/unit_test/.pytest.ini",
 ]
 
 [tool.setuptools.exclude-package-data]

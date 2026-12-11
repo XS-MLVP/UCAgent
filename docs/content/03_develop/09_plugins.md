@@ -14,7 +14,36 @@ UCAgent 按扩展提供的能力区分两种项目。
 `ucagent/applications/RTL2Spec/` 提供文档生成应用，`ucagent/applications/DesignWithPPA/` 展示自定义
 Tool、Checker、模板、Skill 与工作流的组合。
 
-应用可以用 `Plugin(default_workflow="review", ...)` 指定默认工作流，值必须是该应用在 `workflows` 中声明的工作流名。启动应用和 `prepare-workspace --app` 优先使用显式 `--workflow`，其次使用声明的默认工作流，再依次选择与应用 ID 同名的工作流和首个声明的工作流。运行 `prepare-workspace` 时，所选工作流须声明 `PluginWorkflow.prepare_workspace`。`--validate-plugin` 的 `default_workflow` 字段显示实际生效的默认工作流名。
+应用可以用 `Plugin(default_workflow="review", ...)` 指定默认工作流，值必须是该应用在 `workflows` 中声明的工作流名。启动应用和 `prepare-workspace --application` 优先使用选择器中的显式工作流名，其次使用声明的默认工作流，再依次选择与应用 ID 同名的工作流和首个声明的工作流。运行 `prepare-workspace` 时，所选工作流须声明 `PluginWorkflow.prepare_workspace`。`--validate-plugin` 的 `default_workflow` 字段显示实际生效的默认工作流名。
+
+## 应用选择与组合
+
+`--application` 可重复，值为应用 ID 或 `应用ID:工作流名`。一个裸应用使用其默认工作流；多个应用必须且只能有一个值显式指定工作流，其他应用只提供公共能力。参数顺序不决定工作流归属。重复应用、空工作流名和多个工作流入口均报错。
+
+```bash
+ucagent ./workspace Adder --application toffee-ut
+ucagent ./workspace Adder --application toffee-ut:ut --application unittest
+ucagent toffee-ut:ut ./workspace Adder --application unittest
+```
+
+最后两条等价：应用前缀转换为一个 `--application`，没有额外优先权。因此 `ucagent toffee-ut ./workspace Adder --application unittest` 缺少唯一的显式工作流，会报错。`--plugin` 只加载没有工作流的普通插件，应用应通过 `--application` 加载。
+
+配置使用同一种选择器列表：
+
+```yaml
+applications:
+  - unittest
+  - toffee-ut:ut
+plugin:
+  selectors: []
+  search_paths: []
+```
+
+`plugin.search_paths` 提供本地应用与插件项目或集合目录；发现不等于激活。应用选择器使用清单中的 ID，本地源码通过搜索路径定位。CLI 提供的 application 列表整体替换配置中的 `applications`；CLI 插件列表同样替换 `plugin.selectors`。`applications: []` 表示不加载业务工作流，框架默认列表为 `[toffee-ut]`。
+
+附加应用只贡献应用级 Tool、Checker、公共 guide_doc、Skill 和 hook，不加载它的工作流 YAML、阶段、模板和流程专属资源或依赖。公共能力必须满足自己的配置和依赖要求；工具仍受当前任务工具筛选规则约束。冲突应报错，不按列表顺序覆盖。
+
+内部 `workflow_ref` 是解析后的完整身份（例如 `toffee-ut:ut`），用于恢复校验与跨应用交接，不是额外的用户配置。`workflow_config_file` 是独立文件基线接口，不能与不同的应用工作流同时选择。Global 的 `multi.global.policy.application_selectors` 用于目录来源，不是应用执行列表；只有具体任务选择才适用唯一工作流规则。
 
 ## Python 导入与公共接口
 
@@ -25,7 +54,7 @@ Tool、Checker、模板、Skill 与工作流的组合。
 
 根包公开以下接口：
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `to_mcp_tool`。
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`。
 
 版本和包信息保留 `__version__`、`__author__`、`__email__`、`__description__`、
 `banner` 和 `SOURCE_TREE_RUNTIME`。需要定位运行中的安装时，可以读取
@@ -115,10 +144,7 @@ python -m pip install ./ucagent/applications/RTL2Spec
 ucagent --validate-plugin rtl2spec
 ```
 
-运行时显式选择 `--plugin rtl2spec`
-和 `--workflow rtl2spec:xiangshan-design-document`。
-源码开发时可将插件 ID 换成 `--plugin ./ucagent/applications/RTL2Spec`，无需先安装插件。
-工作区独立于插件实现；随包指导文档和其他资源由选中的工作流自动定位和复制。
+运行时使用 `--application rtl2spec:xiangshan-design-document`。源码开发可配置 `plugin.search_paths` 指向 `ucagent/applications/RTL2Spec`。工作区独立于应用实现，所选工作流自动定位并复制随包资源。
 
 ### 仓库政策与插件专属说明
 
@@ -200,8 +226,7 @@ DesignWithPPA/
 └── tests/
 ```
 
-只创建实际发布的资源目录。纯 Tool、纯 Checker、纯 Skill、纯 guide_doc 或纯工作流
-插件都是有效插件。后续可以在同一发行包中增加其他贡献，无需修改 UCAgent 核心包。
+只创建实际发布的资源目录。纯 Tool、纯 Checker、纯 Skill 或纯 guide_doc 项目属于插件；声明工作流的项目属于应用。后续可以在同一发行包中增加其他贡献，无需修改 UCAgent 核心包。
 运行时脚本可放在包内的 `scripts/`；测试和维护配置放在插件项目根目录。
 同仓插件遵守相同结构，项目根位于 `ucagent/applications/<项目目录>/`。加载器按清单定位项目，
 不依赖父目录名称。标准结构不要求保留空目录。
@@ -255,7 +280,7 @@ design-with-ppa = "design_with_ppa.plugin:get_plugin"
 python3 -m pip install ./ucagent/applications/DesignWithPPA
 ucagent --list-plugins
 ucagent --validate-plugin design-with-ppa
-ucagent <workspace> <dut> --plugin design-with-ppa
+ucagent <workspace> <dut> --application design-with-ppa
 ```
 
 `--list-plugins` 列出可发现的应用和插件，每行用 Tab 分隔 ID、类型（`application` 或 `plugin`）和简介。简介来自 `Plugin.description`，折叠为单行并限制在 80 个字符内。截断处显示 `...`。
@@ -285,12 +310,14 @@ plugin:
 相对搜索路径以启动 UCAgent 时的当前工作目录为基准。用户级或 workspace 配置需要跨
 目录稳定运行时，应使用绝对路径或 `{WORKSPACE}` 模板。
 
-需要强制调试某个源码副本时，直接传项目路径：
+Master/Global 启动子任务时会传递已解析的应用来源，本地来源固定为绝对清单路径。子任务沿用该来源，不会因工作目录改变或已安装的同名应用而重新选择。仅作为配置引用来源的应用不会因此激活工作流或运行时扩展。
+
+通过搜索路径加载源码应用；如果同 ID 也已安装，需要先消除来源冲突：
 
 ```bash
 ucagent --validate-plugin /opt/ucagent-ucagent/ucagent/applications/DesignWithPPA
 ucagent <workspace> <dut> \
-  --plugin /opt/ucagent-ucagent/ucagent/applications/DesignWithPPA
+  --application design-with-ppa --override 'plugin.search_paths=["/opt/ucagent-ucagent/ucagent/applications/DesignWithPPA"]'
 ```
 
 使用稳定 ID 的配置示例：
@@ -299,7 +326,7 @@ ucagent <workspace> <dut> \
 ucagent --config config.yaml --list-plugins
 ucagent <workspace> <dut> \
   --config config.yaml \
-  --plugin design-with-ppa
+  --application design-with-ppa
 ```
 
 配置列表按 UCAgent 的整体替换语义处理。工作区配置覆盖用户配置时，应写出完整的预期
@@ -382,6 +409,13 @@ def get_plugin():
 路径和读写策略。一个工厂可以返回一个工具或工具列表。UCAgent 会拒绝非 `UCTool`、
 插件间同名工具以及和核心/外部工具同名的工具。插件工具进入 Agent 与 MCP 的同一标准
 过滤流程，因此 `tools.ignore_tools` 和 `tools.selected_tools` 都会生效。
+
+工具可以通过 `UCTool.managed_artifacts` 声明由专用发布/修复操作管理的文件或目录，例如
+`{"out/published": "Use PublishResult to publish or repair this artifact."}`。键必须是规范工作区相对路径，不能使用通配符；值给出实际可调用的修复动作。框架在装配时收集声明，即使某个 Sub 没有所属工具，也会保护该路径。
+通用文件工具禁止写入、移动、清空和删除这些路径，以及删除其祖先目录；读取、复制出副本和无关草稿不受影响。创建祖先目录仍可用于搭建工作区。独立文件任务不能把这些路径作为普通输出发布。
+所属工具仍须遵守用户读写策略并验证内容；此声明不会赋予权限，也不约束任意 shell、Skill 或外部后端原生写入。
+阶段任务将受管文件列为输入时，所属工具在用户写策略允许范围内的合法更新仍可验收；普通文件写入限制不等于该输入不可更新。
+不要声明需要模型直接编写的草稿路径，也不要用此机制自动删除已有损坏材料。
 
 ## 启动 hook 与自定义帮助
 
@@ -509,7 +543,7 @@ Python DUT、coverage definition、测试配置或其他生成代码时，应使
 ## 独立 guide_doc 与 Skill
 
 `guide_doc_paths` 和 `skill_paths` 是插件级贡献，选中插件后即可生效，不要求选择
-`--workflow`。guide_doc 可以声明单个文件或目录；Skill 路径必须是包含至少一个
+`--application`。guide_doc 可以声明单个文件或目录；Skill 路径必须是包含至少一个
 有效 `SKILL.md` 的集合目录。每个 Skill 的 YAML frontmatter 必须包含规范的 `name` 和
 非空 `description`，且 `name` 必须与目录名一致。guide_doc 贡献要求最终配置的
 `guide_doc.enable` 为 `true`；禁用 runtime guide_doc 的特殊运行模式会明确拒绝 Doc
@@ -606,25 +640,13 @@ workflow = PluginWorkflow(
 
 ```bash
 ucagent <workspace> <dut> \
-  --plugin design-with-ppa \
-  --workflow design-with-ppa:unit-design-tdd \
+  --application design-with-ppa:unit-design-tdd \
   --config config.yaml
 ```
 
-`--workflow` 和 `--config` 可以同时使用。工作流配置是独立基线层，不会冒充用户
-配置文件；最终优先级为：核心全局、用户全局、核心语言默认、任务工作流基线（显式选择的
-插件工作流，或启动时由 `workflow` 指针解析出的默认任务工作流）、workspace 设置、显式
-`--config`、CLI `--override`。`workflow` 指针是启动期选择数据，由命令行在启动时解析，
-任何后层（工作区配置、`--config`、`--override`）都可以重定义或置空它（置空即纯框架运
-行）。默认工作流是 ToffeeUT 的 `toffee-ut:ut`，由
-`ucagent/core/locales/zh.yaml` 的 `workflow` 指针自动解析并激活；pip 安装场景下指针可写成
-`<可导入模块>:<包内相对路径>`（如 `toffee_ut:workflows/ut.yaml`）以定
-位已安装插件包内的配置。显式选择某个插件工作流时，默认工作流被整体替换而非叠加，因此
-每个插件工作流应自带其工具、运行时和 Skill 配置。未限定插件 ID 的短工作流名只有在已激
-活插件中唯一时才允许。运行元数据会分别保留显式配置、插件与工作流选择器和工作流配置来
-源。
-同一信息也写入 `.ucagent/runtime_config.json` 的 `launch_context`；插件显式声明的非秘密
-最终配置标量单独写入 `plugin_options`，不会把完整配置或凭据复制到运行时快照。
+`--application` 和 `--config` 可以同时使用。工作流配置为独立基线层；优先级为核心全局、用户全局、语言默认、所选工作流、workspace 设置、显式配置及 CLI 覆盖。所选工作流整体替换默认流程。运行快照的 `launch_context` 保存 `config_file`、`applications`、普通 `plugin_selectors`、`workflow_ref` 和 `workflow_config_file`；插件声明的非秘密标量单独写入 `plugin_options`。
+
+插件通过 `Plugin(config_sections=("design_with_ppa",), ...)` 声明顶层业务配置域。名称必须为不重复的小写字母、数字、下划线标识符，首字符为字母；未声明的顶层配置字段在启动时拒绝。此字段属于 `Plugin`，仅声明配置归属，不自动导出到 runtime snapshot。配置数据提供方也可声明这些域，不需要激活运行扩展。
 
 `PluginWorkflow` 的资源和依赖字段都可选：
 
@@ -710,8 +732,7 @@ python3 -m venv /tmp/design-with-ppa-verify
 /tmp/design-with-ppa-verify/bin/ucagent --list-plugins
 /tmp/design-with-ppa-verify/bin/ucagent --validate-plugin design-with-ppa
 /tmp/design-with-ppa-verify/bin/ucagent <workspace> <dut> \
-  --plugin design-with-ppa \
-  --workflow design-with-ppa:unit-design-tdd
+  --application design-with-ppa:unit-design-tdd
 ```
 
 发布检查清单：

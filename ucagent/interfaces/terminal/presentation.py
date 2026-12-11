@@ -36,7 +36,7 @@ def format_mission(mission, *, use_skills=False, elapsed_delta=0):
         elapsed = stage.get("time_cost", "")
         if elapsed_delta and stage.get("time_running") and "time_cost_seconds" in stage:
             elapsed = format_stage_elapsed(stage["time_cost_seconds"] + elapsed_delta)
-        suffix = f" ({skills_text}{stage.get('fail_count', 0)} fails{', ' + elapsed if elapsed else ''})"
+        suffix = f" ({skills_text}{stage.get('fail_count', '—')} fails{', ' + elapsed if elapsed else ''})"
         if stage.get("is_skipped"):
             color, suffix = L_YELLOW, " (skipped)"
         end = RESET if color else ""

@@ -24,6 +24,15 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
     """Dispatch management requests and task launches."""
     args = get_args(argv)
     subcommand = getattr(args, "subcommand", None)
+    if subcommand == "clean-project":
+        from ucagent.util.workspace_cleanup import clean_project
+        try:
+            removed = clean_project(args.workspace)
+        except (OSError, ValueError, RuntimeError) as error:
+            info(f"Cleanup refused or failed: {error}")
+            return 1
+        info(f"{'Removed workspace' if removed else 'Workspace already absent'}: {args.workspace}")
+        return True
     if subcommand == "attach":
         from ucagent.interfaces.cli.attach import attach
         return attach(args.session_dir, args.agent)
@@ -38,17 +47,43 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
     if run_management_commands(args):
         return True
 
+    if args.explain_config:
+        import json
+        from ucagent.core.agent.configuration import resolve_task_configuration
+        from ucagent.core.agent.settings import explain_agent_config
+        request = parse_launch_options(args)
+        options = request["task_options"]
+        prepared = resolve_task_configuration(
+            options["workspace"], options["dut_name"], options.get("output"),
+            options.get("config_file"), options.get("cfg_override"),
+            plugin_selectors=request["plugin_selectors"], applications=request["applications"],
+        )
+        info(json.dumps(explain_agent_config(prepared.cfg,
+            None if args.explain_config == "current" else args.explain_config), ensure_ascii=False, indent=2))
+        return True
+
     if args.web_console is not None and \
        args.web_console_session_host is None and \
        args.web_console_session_port is None:
         from ucagent.interfaces.server.api_terminal import _serve_web_console
         try:
             return _serve_web_console(args._task_arguments,
-                                      application=args.application, spec=args.web_console,
+                                      application=args._application_prefix, spec=args.web_console,
                                       capture_path=args.web_console_capture_path)
         except Exception as e:
             info(f"Failed to start Web UI: {e}")
             sys.exit(1)
+
+    # The Web Console wrapper forwards this descriptor; only the actual Agent consumes it.
+    from ucagent.util.config import LAUNCH_CONFIG, validate_launch_config
+    import json
+    context_token = None
+    descriptor = os.environ.pop("UCAGENT_LAUNCH_CONFIG_FD", None)
+    if descriptor is not None:
+        with os.fdopen(int(descriptor), "r", encoding="utf-8") as stream:
+            context = json.load(stream)
+        validate_launch_config(context)
+        context_token = LAUNCH_CONFIG.set(context)
 
     from ucagent.launcher.launch import run_application
     try:
@@ -64,6 +99,9 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
             except OSError:
                 pass
         raise
+    finally:
+        if context_token is not None:
+            LAUNCH_CONFIG.reset(context_token)
 
 
 def main() -> None:

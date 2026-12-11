@@ -13,9 +13,6 @@ unitytest:
 runtime_options:
   rtl2spec_export_figures: false
 
-backend:
-  key_name: codex
-
 template_overwrite:
   XS_CONFIG: DefaultConfig
 
@@ -25,3 +22,8 @@ fmagent:
   resume: false
   isolate: false
   submodule: src/main/scala/xiangshan/mem/sbuffer
+
+common:
+  agent:
+    backend:
+      key_name: codex

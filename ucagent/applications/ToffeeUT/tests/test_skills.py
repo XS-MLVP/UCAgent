@@ -20,6 +20,7 @@ METHODS = {
     "traceability-and-implementation", "closure-and-residuals", "package-layout",
     "legal-stimulus", "independent-oracle", "checker-and-runtime", "triage-and-evidence",
 }
+AUTHORING = {"artifact-batch-writing"}
 NAVIGATION = {"verification-completeness", "rtl-verification-soundness", "ucv4xs-workflow"}
 PENDING = {
     "dependency_upgrade_and_capability_audit", "fixture_consolidation",
@@ -32,11 +33,12 @@ def test_native_copy_and_discovery_keep_references_without_registering_pending(t
     """The existing copier includes nested resources, while only SKILL.md defines entries."""
     destination = tmp_path / ".ucagent/skills/ext/toffee-ut"
     copied = copytree_incremental(str(SKILLS), str(destination), enable_skill_list=enabled or [])
-    expected = set(enabled) if enabled else METHODS | NAVIGATION
+    expected = set(enabled) if enabled else METHODS | NAVIGATION | AUTHORING
     assert set(copied) == expected
     entries = _scan_skills(str(tmp_path))
     assert {entry["name"] for entry in entries} == {f"ext/toffee-ut/{name}" for name in expected}
-    assert all(not entry["script"] for entry in entries)
+    for entry in entries:
+        assert set(entry["script"]) == ({"write_batch.py"} if entry["name"].endswith("/artifact-batch-writing") else set())
     for name in expected:
         for source in (SKILLS / name).rglob("*"):
             if source.is_file():
@@ -59,7 +61,7 @@ def test_each_method_and_reference_has_provenance_and_packaging_coverage():
     assert len(rows) == len({row[0] for row in rows}) == 20
     retained = {source: (target, digest) for source, target, digest in rows}
     assets = {path for path in SKILLS.rglob("*") if path.is_file()}
-    assert {path.parent.name for path in SKILLS.rglob("SKILL.md")} == METHODS | NAVIGATION
+    assert {path.parent.name for path in SKILLS.rglob("SKILL.md")} == METHODS | NAVIGATION | AUTHORING
     for source, (target, digest) in retained.items():
         path = (SKILLS / target).resolve()
         assert path.is_relative_to(PACKAGE) and path.is_file()
@@ -75,6 +77,8 @@ def test_each_method_and_reference_has_provenance_and_packaging_coverage():
             assert frontmatter["source_sha256"] == digest
     assert assets == {SKILLS / target for target, _ in retained.values() if not target.startswith("../")} | {
         notice, SKILLS / "ucv4xs-workflow/references/LICENSE-MPL-2.0.txt",
+        SKILLS / "artifact-batch-writing/SKILL.md",
+        SKILLS / "artifact-batch-writing/scripts/write_batch.py",
     }
     packaged = set()
     for pattern in metadata["tool"]["setuptools"]["package-data"]["toffee_ut"]:

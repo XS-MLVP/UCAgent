@@ -152,6 +152,8 @@ metadata:
 
 Python 技能脚本需要导入 `ucagent` 时，通过 `RunSkillScript` 执行。脚本用 `load_runtime_config(workspace)` 读取运行配置，不要重新解释原始功能环境变量，或从复制后的脚本位置猜测 UCAgent 源码目录。快照中的导入路径缺失、非绝对路径或已失效时，重启 UCAgent 重新生成快照。
 
+绑定 Agent 时，`RunSkillScript` 还会设置 `UCAGENT_SKILL_CONTEXT`，内容为当前调用者的 `write_dirs`、`un_write_dirs` 和可用 `tools` 的 JSON。批量写入脚本应使用这些实际权限，不从全局快照推断更大的权限；未绑定 Agent 时该变量不继承宿主环境。这个上下文供脚本主动检查，并不是进程级文件沙箱。
+
 ## 阶段 hook（高级）
 
 技能可以在非空 `scripts/__init__.py` 中提供 `setup_vstage(stage)`，通过 `stage.add_hook(method_name, hook_func)` 包装当前阶段已有的方法。阶段专用 `skill_list` 和 `skill.general_skill_list` 中的技能都会参与 hook 加载，并去重。

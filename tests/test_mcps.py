@@ -100,12 +100,12 @@ def test_mcp_conversion_preserves_local_defaults_and_validation():
 
 @pytest.mark.parametrize("action,payload,visible,hidden", [
     ("tips", {"stage": "Current stage\n  Write the report", "planning_token": "coordination-marker",
-              "roles": {"worker": {}}, "max_workers": 2}, ["Current stage\n  Write the report"],
-     ["coordination-marker", "roles", "max_workers"]),
+              "roles": {"worker": {}}, "max_subagents": 2}, ["Current stage\n  Write the report"],
+     ["coordination-marker", "roles", "max_subagents"]),
     ("submit", {"accepted": False, "error": "Finish the current stage", "next_action": "CompleteSubStage",
                 "step_token": "coordination-marker", "budget": {"seconds_remaining": 2}},
      ["Finish the current stage", "CompleteSubStage"], ["coordination-marker", "seconds_remaining"]),
-    ("status", {"workflow_state": "failed", "running": 0, "max_workers": 2,
+    ("status", {"workflow_state": "failed", "running": 0, "max_subagents": 2,
                 "plans": {"plan": {"state": "failed", "tasks": ["sub-1"]}},
                 "tasks": [{"task_id": "sub-1", "error": "missing artifact", "budget": {"seconds_remaining": 2}}],
                 "events": [{"event": "tool_failed", "error": "compiler unavailable"}], "metrics": {"plans": 1}},

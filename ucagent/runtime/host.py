@@ -50,13 +50,15 @@ class RuntimeHost:
         self._interrupt_handlers = {}
         self._message_views = set()
         self.errors = []
+        self.warnings = []
         self._lock = threading.RLock()
         self._wake = threading.Event()
         self._closed = threading.Event()
         self._thread = None
         self._steps = set()
         self._controls = set()
-        self._seen_operations = set()
+        self._completion_cursor = 0
+        self._model_finished = False
         from ucagent.util.log import multi_log_settings
         from uuid import uuid4
         from ucagent.util.config import Config
@@ -215,7 +217,7 @@ class RuntimeHost:
             return public_data({"instance": self.instance_state, "execution": self.execution_state,
                                 "stop_reason": self.stop_reason,
                                 "task_outcome": self.task_outcome, "close_reason": self.close_reason,
-                                "exit_code": self.exit_code, "errors": self.errors,
+                                "exit_code": self.exit_code, "errors": self.errors, "warnings": self.warnings,
                                 "controls": sorted(self._controls),
                                 "shutdown": {"phase": self._shutdown_phase,
                                     "grace_seconds": self.shutdown_timeout,
@@ -225,9 +227,14 @@ class RuntimeHost:
 
     def pause(self):
         """Prevent future rounds; the current call keeps its model reservation."""
-        self.agent.set_break(True)
         with self._lock:
-            self.execution_state = "pausing" if self.operations._model_id else "paused"
+            if self.instance_state in {"closing", "closed", "failed"} or self.task_outcome == "completed":
+                return self.snapshot()
+        self.agent.set_break(True)
+        service = getattr(self.agent, "multi_agent", None)
+        active = bool(self.operations._model_id or (service is not None and service.has_active()))
+        with self._lock:
+            self.execution_state = "pausing" if active else "paused"
             self.stop_reason = None
         self._wake.set()
         return self.snapshot()
@@ -324,13 +331,15 @@ class RuntimeHost:
                     self._wake.wait(0.1)
                     self._wake.set()
                 continue
-            records = self.operations.list(details=False)
-            active_models = any(row["model"] and row["state"] not in TERMINAL_STATES for row in records)
-            for record in records:
-                if not record["model"] or record["state"] not in TERMINAL_STATES or record["id"] in self._seen_operations:
-                    continue
-                self._seen_operations.add(record["id"])
-                record = self.operations.get(record["id"])
+            with self.operations._lock:
+                self._completion_cursor, completed = self.operations.completed_since(
+                    self._completion_cursor, model=True)
+                records = self.operations.list(active=True, details=False)
+                active_models = any(row["model"] for row in records)
+            if len(completed) == 32:
+                self._wake.set()
+            for record in completed:
+                self._model_finished = True
                 if getattr(self.agent, "multi_agent", None) is not None and record["command"] in {"chat", "short_prompt"}:
                     continue
                 reason = (record["result"] or {}).get("reason") if isinstance(record["result"], dict) else None
@@ -348,28 +357,21 @@ class RuntimeHost:
                             else:
                                 self.task_outcome = "failed"
             service = getattr(self.agent, "multi_agent", None)
-            if service is not None and not any(row["model"] and row["state"] not in TERMINAL_STATES for row in records):
+            if service is not None:
                 # Super publication reads the host snapshot; never take its lock
                 # while holding the host lock in the opposite direction.
-                service_active = service.has_active()
+                execution = service.execution_state
                 with self._lock:
-                    if self.task_outcome != "completed":
-                        if service_active:
-                            self.execution_state = "pausing" if self.agent.is_break() else "running"
-                        elif service.workflow_state in {"failed", "waiting_human", "paused"}:
-                            self.execution_state = service.workflow_state
-                            if service.workflow_state == "failed":
-                                self.task_outcome = "failed"
-                        elif service.workflow_state == "handoff":
-                            self.execution_state = "handoff"
-                        elif service.workflow_state == "waiting_plan":
-                            self.execution_state = "idle"
-            if (not getattr(self, "agent_sessions", None) and not self.workflow_chain_owned and self.mode == "once" and self._seen_operations and not self.startup.active
+                    # An idle scheduler has no newer result that could clear a failed model operation.
+                    if self.task_outcome != "completed" and not (execution == "idle" and self.execution_state == "failed"):
+                        self.execution_state = execution
+                        self.task_outcome = "failed" if execution == "failed" else None
+            if (not getattr(self, "agent_sessions", None) and not self.workflow_chain_owned and self.mode == "once" and self._model_finished and not self.startup.active
                     and self.execution_state in {"idle", "failed"}
                     and not (getattr(self.agent, "multi_agent", None) and self.agent.multi_agent.has_active())
                     and not any(row["model"] and row["state"] not in TERMINAL_STATES for row in records)):
                 self.request_shutdown("operation_finished", exit_code=int(self.execution_state == "failed"))
-            if active_models:
+            if active_models and service is None:
                 with self._lock:
                     self.execution_state = "pausing" if self.agent.is_break() else "running"
                     self.stop_reason = None
@@ -383,6 +385,15 @@ class RuntimeHost:
                   and not self.workflow_chain_owned and not self.startup.active and not active_models):
                 self.task_outcome = "blocked"
                 self.request_shutdown(self.stop_reason, exit_code=2)
+
+    def record_warning(self, step, error):
+        """Retain nonessential presentation or telemetry failures without changing execution results."""
+        entry = {"step": step, "message": str(error)[:2000]}
+        with self._lock:
+            if entry in self.warnings:
+                return
+            self.warnings.append(entry)
+        self.output.emit(f"Runtime warning ({step}): {entry['message']}\n")
 
     def _record_shutdown_error(self, name, error):
         """Keep bounded retry diagnostics without duplicating the same persistent failure."""
@@ -414,8 +425,9 @@ class RuntimeHost:
         status = "succeeded" if complete and not self.errors else "failed"
         if not complete and not self.errors and state.get("task_outcome") != "failed" and self.close_reason in {"quit", "signal", "forced_exit", "console_eof"}:
             status = "cancelled"
+        failure = "; ".join(f"{row['step']}: {row['message']}" for row in self.errors)
         self._workflow_receipt = write_workflow_run_result(
-            self.agent, status, error=None if status == "succeeded" else self.close_reason)
+            self.agent, status, error=None if status == "succeeded" else failure or self.close_reason)
 
     def _report_workflow_receipt(self):
         """Require durable Master acceptance before sending the final exit heartbeat."""
@@ -451,6 +463,7 @@ class RuntimeHost:
             self._wake.set()
             return
         steps = [("save", service.save_state if service else self.agent.stage_manager.save_stage_info),
+                 ("display", lambda: self.services.capture_display(final=True)),
                  ("receipt", self._finalize_workflow_receipt),
                  ("sync", lambda: self.services.sync_workspace_back(reason="exit")),
                  ("report", self._report_workflow_receipt),
@@ -467,7 +480,10 @@ class RuntimeHost:
                     self.errors.extend({"step": name, "message": row.get("message", "Cleanup failed")}
                                        for row in result if isinstance(row, dict) and row.get("ok") is False)
             except Exception as error:
-                self.errors.append({"step": name, "message": str(error)})
+                if name == "display":
+                    self.record_warning(name, error)
+                else:
+                    self._record_shutdown_error(name, error)
         if not self._drain_owner("services", lambda: self.services.close(
                 max(0, self._shutdown_deadline - time.monotonic()))):
             # A listener can finish independently of operation notifications.

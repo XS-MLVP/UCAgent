@@ -109,6 +109,18 @@ def test_dynamic_summary_metadata_does_not_hide_unchanged_failure():
     assert agent._need_human is False
 
 
+def test_stall_counter_uses_explicit_evidence_identity():
+    """A changed affected set is progress; rewording the same diagnostic is not."""
+    agent = _stall_probe(max_stalled_rounds=2)
+    result = _failure_result()
+    result["failure_summary"]["failure_key"] = "first-set"
+    assert not _record_validation_round(agent, result)
+    result["failure_summary"]["failure_key"] = "second-set"
+    assert not _record_validation_round(agent, result)
+    result["failure_summary"]["error"] = "same unresolved set, updated log path"
+    assert _record_validation_round(agent, result)
+
+
 def test_validation_progress_resets_stalled_round_count():
     agent = _stall_probe(max_stalled_rounds=3)
     _record_validation_round(agent, _failure_result())
@@ -149,7 +161,7 @@ def test_default_config_disables_stalled_checker_pause():
 
     config = load_yaml_with_env_vars(config_path)
 
-    assert config["loop_settings"]["max_stalled_rounds"] == 0
+    assert config["single"]["direct"]["max_stalled_rounds"] == 0
 
 
 def test_swarm_launch_does_not_force_human_check():

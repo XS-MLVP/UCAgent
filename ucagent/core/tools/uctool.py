@@ -137,6 +137,8 @@ class UCTool(BaseTool):
         description="Maximum blocking-wait log interval in seconds; 0 is unlimited."
     )
     capabilities: tuple[str, ...] = Field(default=(), exclude=True, description="Declared task capabilities; available only when this tool is authorized.")
+    managed_artifacts: dict[str, str] = Field(default_factory=dict, exclude=True,
+        description="Workspace-relative artifact roots mapped to their authorized publication/repair action. Generic file tools cannot mutate these roots.")
     call_lock_arguments: tuple[str, ...] = Field(
         default=(),
         description="Tool input paths used to serialize conflicting calls."

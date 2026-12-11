@@ -62,6 +62,7 @@ def test_worker_langfuse_context_is_independent_correlated_and_drained(tmp_path,
     client.auth_check.return_value = True
     client_factory = Mock(return_value=client)
     monkeypatch.setattr(construction, "Langfuse", client_factory)
+    monkeypatch.setattr("langfuse.Langfuse", client_factory)
 
     class RecordingCallback(BaseCallbackHandler):
         """Spy on the same public events consumed by the Langfuse integration."""
@@ -116,7 +117,10 @@ def test_worker_langfuse_context_is_independent_correlated_and_drained(tmp_path,
             return call("CurrentTips")
         if turn == 2:
             instruction = next(m.content for m in model.seen[0] if isinstance(m, HumanMessage))
-            path = instruction.splitlines()[0].removeprefix("Write ")
+            context = json.loads(instruction)
+            path = context["delegation_guidance"].removeprefix("Write ")
+            assert context["task_contract"]["task"]["id"]
+            assert "user_instruction" in context
             return call("EditTextFile", path=path, content="trace evidence")
         assert turn == 3
         return call("SubmitTaskResult", summary="Wrote traced evidence")
@@ -137,15 +141,12 @@ def test_worker_langfuse_context_is_independent_correlated_and_drained(tmp_path,
     monkeypatch.setattr(WorkerSession, "run", run)
     monkeypatch.setattr(backend_module, "get_chat_model", factory)
     monkeypatch.setattr(backend_module, "negotiate_openai_api_mode", lambda cfg, **kwargs: None)
-    value = make_agent(tmp_path, max_workers=2,
+    value = make_agent(tmp_path, max_subagents=2,
         stages=[stage("parallel", output_files=["out/0.txt", "out/1.txt"])],
-        config_overrides={"langfuse.enable": enabled, "langfuse.public_key": "test-project",
-                          "langfuse.secret_key": "test-secret", "langfuse.base_url": "http://unused.invalid",
-                          "conversation_summary.max_keep_msgs": 4, "conversation_summary.tail_keep_msgs": 2,
-                          "conversation_summary.max_tokens": 0})
-    value.backend = backend_module.UCAgentLangChainBackend(value, value.cfg)
-    value.backend.init()
-    value._startup_cleanup.callback(value.backend.exit)
+        config_overrides={"common.agent.backend.key_name": "langchain", "common.agent.langfuse.enable": enabled, "common.agent.langfuse.public_key": "test-project",
+                          "common.agent.langfuse.secret_key": "test-secret", "common.agent.langfuse.base_url": "http://unused.invalid",
+                          "common.agent.conversation_summary.max_keep_msgs": 4, "common.agent.conversation_summary.tail_keep_msgs": 2,
+                          "common.agent.conversation_summary.max_tokens": 0})
     try:
         value.one_loop()
         assert value.multi_agent.workflow_state == "completed", value.multi_agent.status()
@@ -206,7 +207,7 @@ def test_real_worker_repairs_lifecycle_errors_without_returning_to_super(tmp_pat
             turn = len(model.seen)
             last = messages[-1]
             if turn == 1:
-                context = json.loads(last.content.split("\n", 1)[1])
+                context = json.loads(last.content)["task_contract"]
                 state["token"] = context["step_token"]
                 assert len(context["remaining_substages"]) == 2
                 return call("SubmitTaskResult", summary="Only starting; deliberately premature")
@@ -319,10 +320,12 @@ def test_langfuse_shutdown_waits_for_active_worker(tmp_path, monkeypatch):
     client = Mock()
     client.auth_check.return_value = True
     client.shutdown.side_effect = lambda: closed.set()
-    monkeypatch.setattr(construction, "Langfuse", Mock(return_value=client))
+    client_factory = Mock(return_value=client)
+    monkeypatch.setattr(construction, "Langfuse", client_factory)
+    monkeypatch.setattr("langfuse.Langfuse", client_factory)
     monkeypatch.setattr(construction, "CallbackHandler", Mock())
     monkeypatch.setattr(tracing, "CallbackHandler", Mock())
-    value = make_agent(tmp_path, config_overrides={"langfuse.enable": True})
+    value = make_agent(tmp_path, config_overrides={"common.agent.langfuse.enable": True})
 
     def run(worker):
         """Keep an in-flight worker alive until its final trace is allowed to finish."""

@@ -1,7 +1,7 @@
 
 # 串行批处理
 
-从 UCAgent 仓库根目录运行。先安装 UnitTest 所需的 Picker 和仿真器，并为所选入口配置模型。
+从 UCAgent 仓库根目录运行。先安装 ToffeeUT 所需的 Picker 和 Verilator，并为所选入口配置模型。
 
 ```bash
 # LangChain 自动执行
@@ -18,8 +18,8 @@ make -C examples/BatchRun mcp_batch
 `mcp_batch` 每次只启动一个任务，并在本机分配空闲端口。按终端输出的地址在外部客户端添加当前任务的 `/mcp` 端点，将客户端的工作目录设为打印的 DUT 工作区。当前任务通过阶段验收并调用 `Exit` 后，再连接下一个任务输出的地址。外部客户端的 Stop hook 用法见[批处理指南](../../docs/content/04_case/02_batchrun.md)。
 
 ```bash
-make -C examples/BatchRun api_batch DUTS='Adder Mux' SIM=verilator \
+make -C examples/BatchRun api_batch DUTS='Adder Mux' \
   BATCH_OUTPUT=/tmp/ucagent-batches CFG=/absolute/path/to/config.yaml
 ```
 
-`ARGS` 可传递额外的 UCAgent 参数。任务入口与工作区准备见本目录的 [Makefile](Makefile)。
+`APPLICATION` 默认 `toffee-ut:ut`，准备和启动使用同一工作流；`PREPARE_OPTIONS` 默认 `{}`。准备只复制输入，编译由工作流完成。显式使用 UnitTest 时可设置 `APPLICATION=unittest:unittest`，并通过 `PREPARE_OPTIONS` 提供其仿真器参数。`ARGS` 可传递额外的 UCAgent 参数。任务入口与工作区准备见本目录的 [Makefile](Makefile)。

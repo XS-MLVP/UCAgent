@@ -213,3 +213,16 @@ def test_selftest_fail_also_requires_its_own_case_report(project, checked_eviden
     data = delivery_data(project, "Block", "ut_project")
     assert data["issue_problems"] == [] and data["unclassified_failures"] == []
     assert data["case_counts"]["selftest"] == {"total": 1, "outcomes": {"FAIL": 1}}
+
+
+def test_case_publisher_declares_formal_roots(project):
+    """Formal CASE paths route generic writes to the publication and review tools."""
+    from ucagent.core.tools.fileops import EditTextFile
+    publisher = UTProject(workspace=str(project), project="ut_project", dut="Block", cfg=Config({}))
+    writer = EditTextFile(str(project), write_dirs=["ut_project"])
+    writer.protected_artifacts = publisher.managed_artifacts
+    report = "ut_project/docs/bugs/open/BUG-001-CASE-001-example/report.md"
+    result = writer.invoke({"path": report, "content": ""})
+    assert result.startswith("[ERROR]") and "export_case" in result
+    assert not (project / report).exists()
+    assert set(publisher.managed_artifacts) == {"ut_project/docs/bugs/open", "ut_project/docs/bugs/closed"}

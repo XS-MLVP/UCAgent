@@ -1,6 +1,7 @@
 """Exercise automatic extension review, scoped repairs, and honest partial reports."""
 
 import json
+from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
 import re
@@ -11,13 +12,16 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from act4_privileged_suite.checkers.act4_review_checker import ACT4ReviewChecker, ASSET_KINDS
-from act4_privileged_suite.checkers import act4_review_checker
-from act4_privileged_suite.checkers.act4_asset_checker import ACT4AssetChecker
-from act4_privileged_suite import environment
-from act4_privileged_suite.plugin import get_plugin
-from ucagent.core.plugins import LoadedPlugin, create_plugin_checker_registry, load_plugin
+from ucagent_act4.checkers.act4_review_checker import ACT4ReviewChecker, ASSET_KINDS
+from ucagent_act4.checkers import act4_review_checker
+from ucagent_act4.checkers.act4_asset_checker import ACT4AssetChecker
+from ucagent_act4 import environment
+from ucagent_act4.plugin import get_plugin
+from ucagent.core.plugins import load_plugin
 from ucagent import VerifyAgent
+from ucagent.core.stage.vmanager import StageManager
+from ucagent.core.stage.vstage import VerifyStage
+from ucagent.core.agent.configuration import resolve_task_configuration
 
 
 @pytest.fixture(autouse=True)
@@ -30,7 +34,17 @@ def isolate_optional_simulators(monkeypatch) -> None:
 
 def complete_environment_stage(manager, workspace: Path) -> None:
     """Exercise the real first-stage checker before automatic review-stage transitions."""
-    stage = manager.stages[0]
+    (workspace / "riscv-isa-manual").mkdir(exist_ok=True)
+    resources = manager.stages[0]
+    resources.on_init()
+    resources.set_reference_file_status({name: "Readed" for name in resources.reference_files})
+    resources.meta_set_journal({"summary": "Reuse the isolated fixture inputs"})
+    resources.need_pass_llm_suggestion = False
+    passed, result = resources.checker[0].do_check(action="prepare")
+    assert passed, result
+    result = manager.complete(timeout=30)
+    assert result["complete"], result
+    stage = manager.stages[1]
     stage.on_init()
     stage.set_reference_file_status({name: "Readed" for name in stage.reference_files})
     stage.meta_set_journal({"summary": "Probe the host and prepare isolated review tools"})
@@ -38,8 +52,8 @@ def complete_environment_stage(manager, workspace: Path) -> None:
     checker = stage.checker[0]
     passed, result = checker.do_check(action="probe")
     assert not passed and result["error_code"] == "act4_environment_plan_required"
-    directory = workspace / "reports/H/environment"
-    plan = {"schema_version": 1, "tools": []}
+    directory = workspace / "reports/intermediate/H/environment"
+    plan = {"schema_version": 1, "tools": [], "native_smoke": {"suite": "H", "config": "config/sail/fixture/test_config.yaml"}}
     for identifier in sorted(environment.TOOL_IDS):
         plan["tools"].append({
             "id": identifier, "version": "current host probe", "basis": "isolated workflow test",
@@ -62,17 +76,21 @@ class ReviewHarness:
         self.root = root
         self.source = root / "riscv-arch-test"
         self.source.mkdir()
-        subprocess.run(["git", "init", "-q", str(self.source)], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "act4", str(self.source)], check=True)
         (self.source / "README.md").write_text("Native CI: python3 check.py\n")
         (self.source / "generators").mkdir()
         (self.source / "generators/H.py").write_text('"""Native H generator fixture."""\nVALUE = 1\n')
         (self.source / "check.py").write_text('from pathlib import Path\nPath("result.txt").write_text("coverage fixture\\nPASS\\n")\nPath("fixture.elf").write_bytes(b"\\x7fELFfixture")\n')
         subprocess.run(["git", "-C", str(self.source), "add", "."], check=True)
         subprocess.run(["git", "-C", str(self.source), "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "fixture"], check=True)
-        self.output = root / "reports/H/review"
+        self.results = root / "reports"
+        self.output = root / "reports/intermediate/H/review"
         self.output.mkdir(parents=True)
         self.data = {}
-        self.manager = SimpleNamespace(get_data=self.data.get, set_data=self.data.__setitem__, get_current_stage=lambda: None)
+        self.saved_stages = {}
+        self.stage = None
+        self.manager = SimpleNamespace(get_data=self.data.get, set_data=self.data.__setitem__,
+            get_current_stage=lambda: self.stage, progress_update=nullcontext, save_stage_info=self.save_stage_info)
         if accept_plan:
             self.write("isa-plan.yaml", {"schema_version": 1, "suite": "H", "target_context": "Synthetic review fixture only",
                 "reference_files": [], "reference_scope": {}, "requirements": [], "source_reviews": [],
@@ -106,11 +124,22 @@ class ReviewHarness:
         """Publish one agent-authored structured artifact."""
         (self.output / name).write_text(yaml.safe_dump(value))
 
-    def checker(self, phase: str) -> ACT4ReviewChecker:
+    def save_stage_info(self):
+        """Snapshot the active fixture stage so a fresh checker restores its batch."""
+        if self.stage is not None:
+            self.saved_stages[self.stage.name] = deepcopy(self.stage.meta_data)
+
+    def attach_review(self, checker):
+        """Attach restored stage metadata before the manager initializes the review batch."""
+        name = f"review_{checker.phase}"
+        self.stage = SimpleNamespace(name=name, title=lambda: name, checker=[checker], meta_data=deepcopy(self.saved_stages.get(name, {})),
+                                     reset_continue_fail_count_with_batch_pass=lambda: None)
+        return checker.set_workspace(str(self.root)).set_stage(self.stage).set_stage_manager(self.manager)
+
+    def checker(self, phase: str, **options) -> ACT4ReviewChecker:
         """Construct a normal stage checker with trusted controller state."""
-        checker = ACT4ReviewChecker(phase, "H", "reports/H/review", act4_root=str(self.source.relative_to(self.root))).set_workspace(str(self.root))
-        checker.set_stage_manager(self.manager)
-        return checker
+        return self.attach_review(ACT4ReviewChecker(phase, "H", "reports/intermediate/H/review", result_dir="reports",
+                                                    act4_root=str(self.source.relative_to(self.root)), **options))
 
     def assess(self, document: dict, label: str = "before") -> dict:
         """Build source-quoted semantic judgments without certifying synthetic ISA assets."""
@@ -262,7 +291,7 @@ def test_scope_reports_independent_fields_without_freezing(tmp_path: Path, monke
                       "scope.jobs[0].argv", "scope.jobs[0].cwd"}
     assert result["error_count"] == 10 and result["errors_omitted"] == 0
     assert all(item["next_action"] and item["error"] for item in result["errors"])
-    assert result["artifact"] == "reports/H/review/scope.yaml"
+    assert result["artifact"] == "reports/intermediate/H/review/scope.yaml"
     assert not (harness.output / "baseline").exists()
     harness.write("scope.yaml", original)
     assert checker.do_check()[0]
@@ -688,9 +717,9 @@ def test_compact_reports_keep_counts_and_link_complete_evidence(tmp_path: Path) 
         "remaining_risks": ["Deferred finding"], "coverage_changes": [], "traceability": []})
     passed, result = harness.checker("final").do_check()
     assert passed, result
-    final_report = (harness.output / "final.md").read_text()
-    assert "[review.md](review.md)" in final_report
-    assert "[evidence-after.json](evidence-after.json)" in final_report
+    final_report = (harness.results / "final.md").read_text()
+    assert "[review.md](intermediate/H/review/review.md)" in final_report
+    assert "[evidence-after.json](intermediate/H/review/evidence-after.json)" in final_report
     assert "Original Review\n" not in final_report and "reachability:" not in final_report
     assert len(final_report) < len((harness.output / "evidence-after.json").read_text())
     assert all("artifacts" not in item for item in result["ci"])
@@ -758,10 +787,10 @@ def test_information_gaps_allow_partial_or_unchanged_delivery(tmp_path: Path,
     harness.write_final(final)
     passed, result = harness.checker("final").do_check(is_complete=True)
     assert passed, result
-    report = (harness.output / "final.md").read_text()
+    report = (harness.results / "final.md").read_text()
     assert "Target configuration and expected trap behavior are missing" in report
     assert "Next action (agent):" in report and f" / {status}**" in report
-    assert bool((harness.output / "changes.patch").read_text()) is repair_supported
+    assert bool((harness.results / "changes.patch").read_text()) is repair_supported
     assert "VALUE = 1" in (harness.source / "generators/H.py").read_text()
     dispositions[-1].pop("next_action")
     harness.write_final(final)
@@ -783,7 +812,7 @@ def test_clean_review_delivers_an_empty_patch(tmp_path: Path) -> None:
         "coverage_changes": [], "traceability": []})
     passed, result = harness.checker("final").do_check(is_complete=True)
     assert passed, result
-    assert not (harness.output / "changes.patch").read_text()
+    assert not (harness.results / "changes.patch").read_text()
 
 
 def test_repair_plan_can_be_updated_without_recollecting_unchanged_evidence(tmp_path: Path) -> None:
@@ -818,8 +847,8 @@ def test_review_and_automatic_repair_end_to_end(tmp_path: Path) -> None:
     passed, result = harness.checker("final").do_check()
     assert passed, result
     assert "VALUE = 1" in (harness.source / "generators/H.py").read_text()
-    subprocess.run(["git", "-C", str(harness.source), "apply", "--check", str(harness.output / "changes.patch")], check=True)
-    assert (harness.output / "final.md").read_text().startswith("\n# ")
+    subprocess.run(["git", "-C", str(harness.source), "apply", "--check", str(harness.results / "changes.patch")], check=True)
+    assert (harness.results / "final.md").read_text().startswith("\n# ")
 
 
 @pytest.mark.parametrize("missing", ["review", "evidence", "semantic_review"])
@@ -902,53 +931,7 @@ def test_guide_complete_no_repair_examples(tmp_path: Path) -> None:
     harness.write("final.yaml", final)
     passed, result = harness.checker("final").do_check()
     assert passed, result
-    assert not (harness.output / "changes.patch").read_text()
-
-
-@pytest.mark.parametrize("skill_enabled", [True, False])
-@pytest.mark.parametrize("input_root", ["riscv-arch-test", "local-module"])
-def test_review_workflow_initializes_without_skill_dependency(tmp_path: Path, monkeypatch, skill_enabled: bool, input_root: str) -> None:
-    """Initialize all three automatic stages for either input source in both skill modes."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("ACT4_REVIEW_ROOT", input_root)
-    loaded = load_plugin(str(Path(__file__).resolve().parents[1]))
-    workflow = next(item for item in loaded.plugin.workflows if item.name == "extension-review")
-    config = yaml.safe_load(workflow.config_file.read_text())
-    registry = create_plugin_checker_registry([LoadedPlugin(loaded.plugin, loaded.plugin.name, "test")])
-    for stage in config["stage"]:
-        for gate in stage["checker"]:
-            registry[gate["clss"]](**gate["args"])
-    agent = VerifyAgent(workspace=str(tmp_path), dut_name="H", output="reports",
-        workflow_config_file=str(workflow.config_file), plugins=[loaded],
-        plugin_workflow=f"{loaded.plugin.name}:{workflow.name}",
-        template_context_factory=workflow.template_context_factory,
-        plugin_guide_doc_paths=[str(path) for path in workflow.guide_doc_paths],
-        cfg_override=[{"backend.key_name": "blank"}, {"skill.use_skill": skill_enabled}, {"langfuse.enable": False}],
-        no_embed_tools=True, no_history=True)
-    try:
-        assert [stage.name for stage in agent.stage_manager.stages] == ["prepare_environment", "review_plan", "review_audit", "review_repair"]
-        assert all(gate.act4_root == input_root for stage in agent.stage_manager.stages[1:] for gate in stage.checker)
-        assert "isa-plan.yaml" in str(agent.stage_manager.stages[1].task())
-        assert all(not stage.is_hmcheck_needed() for stage in agent.stage_manager.stages)
-        assert all(not stage.skill_list for stage in agent.stage_manager.stages)
-        assert [tool.name for tool in agent.tool_list_plugin] == ["ACT4ReviewDocument"]
-        assert agent.cfg.loop_settings.max_stalled_rounds == 8
-        assert "static_bug_analysis" not in str(agent.cfg.mission.prompt.tips)
-        audit = agent.stage_manager.stages[2]
-        final = agent.stage_manager.stages[-1]
-        assert "semantic_review" in str(audit.task()) and "review_tasks" in str(audit.task())
-        assert '"prepare_environment": true' in str(audit.task())
-        assert "prepare_environment" in audit.checker[0].accepted_stage_args
-        assert "finding:<ID>" in str(final.task())
-        if not skill_enabled:
-            assert not (tmp_path / ".ucagent/skills").exists()
-        assert agent.cfg.write_dirs == ["reports"]
-        assert agent.cfg.un_write_dirs == ["guide_doc"]
-        assert (tmp_path / "guide_doc/act4_extension_review_guide.md").is_file()
-        from ucagent.util.file_policy import is_file_writeable
-        assert not is_file_writeable(f"{input_root}/generators/H.py", agent.cfg.un_write_dirs, agent.cfg.write_dirs)[0]
-    finally:
-        agent._startup_cleanup.close()
+    assert not (harness.results / "changes.patch").read_text()
 
 
 @pytest.mark.parametrize("skill_enabled", [True, False])
@@ -964,46 +947,57 @@ def test_real_complete_advances_automatically_and_resumes_repairs(tmp_path: Path
         review["changes"] = []
         harness.write("review.yaml", review)
     loaded = load_plugin(str(Path(__file__).resolve().parents[1]))
-    workflow = next(item for item in loaded.plugin.workflows if item.name == "extension-review")
+    workflow = next(item for item in loaded.plugin.workflows if item.name == "privileged-suite-generation")
+    definition = yaml.safe_load(workflow.config_file.read_text())
+    stages = {stage["name"]: stage for stage in definition["stage"]}
+    selected = [stages[name] for name in ("prepare_resources", "prepare_environment", "review_plan", "review_audit", "review_repair")]
+    for stage in selected:
+        for gate in stage["checker"]:
+            if gate["clss"] in {"ACT4ReviewChecker", "ACT4GenerationReviewChecker"}:
+                gate["args"].pop("generation_root")
+                gate["args"].update(act4_root="riscv-arch-test", result_dir="{OUT}")
+    configuration = tmp_path / "review-stage-fixture.yaml"
+    configuration.write_text(yaml.safe_dump({"stage": selected, "template": "", "write_dirs": ["reports"],
+        "un_write_dirs": ["guide_doc"], "template_overwrite": {"PROJECT": "act4_priv_suite_generate", "ACT4_RESOURCE_ROOT": "",
+        "ACT4_ACT_ROOT": "riscv-arch-test", "ACT4_MANUAL_ROOT": "riscv-isa-manual", "ACT4_ACT_REF": "act4", "ACT4_MANUAL_REF": "HEAD", "ACT4_TARGET_CONTEXT": "Synthetic review fixture only"},
+        "guide_doc": definition["guide_doc"]}, allow_unicode=True))
     options = dict(workspace=str(tmp_path), dut_name="H", output="reports",
-        workflow_config_file=str(workflow.config_file), plugins=[loaded],
-        plugin_workflow=f"{loaded.plugin.name}:{workflow.name}",
-        template_context_factory=workflow.template_context_factory,
+        workflow_config_file=str(configuration), plugins=[loaded],
         plugin_guide_doc_paths=[str(path) for path in workflow.guide_doc_paths],
-        cfg_override=[{"backend.key_name": "blank"}, {"skill.use_skill": skill_enabled},
-                      {"langfuse.enable": False}], no_embed_tools=True, no_history=False)
+        cfg_override=[{"common.agent.backend.key_name": "blank"}, {"skill.use_skill": skill_enabled},
+                      {"common.agent.langfuse.enable": False}], no_embed_tools=True, no_history=False)
     agent = VerifyAgent(**options)
     try:
         manager = agent.stage_manager
         manager.data.update(harness.data)
         complete_environment_stage(manager, tmp_path)
-        planning = manager.stages[1]
+        planning = manager.stages[2]
         planning.on_init()
         planning.set_reference_file_status({name: "Readed" for name in planning.reference_files})
         planning.meta_set_journal({"summary": "Independent ISA scope accepted with explicit fixture limitations"})
         planning.need_pass_llm_suggestion = False
         result = manager.complete(timeout=30)
         assert result["complete"], result
-        gate = manager.stages[2]
+        gate = manager.stages[3]
         gate.on_init()
         gate.set_reference_file_status({name: "Readed" for name in gate.reference_files})
         gate.meta_set_journal({"summary": "Review and proposal delivered"})
         gate.need_pass_llm_suggestion = False
         result = manager.check(timeout=30, stage_args={"prepare_environment": True})
         assert result["check_pass"], result
-        assert manager.stage_index == 2
+        assert manager.stage_index == 3
         if not skill_enabled:
             assert not (tmp_path / ".ucagent/skills").exists()
         result = manager.complete(timeout=30, stage_args={"prepare_environment": True})
         assert not result.get("complete", result.get("check_pass")), result
-        assert manager.stage_index == 2
+        assert manager.stage_index == 3
         result = manager.complete(timeout=30)
         assert result["complete"], result
         assert not agent._need_human
-        assert manager.stage_index == 3
+        assert manager.stage_index == 4
         assert not (harness.output / "candidate").exists()
         if prepare_before_restart:
-            passed, result = manager.stages[3].checker[0].do_check()
+            passed, result = manager.stages[4].checker[0].do_check()
             assert passed, result
             if repair_supported:
                 (harness.output / "candidate/generators/H.py").write_text('"""Native H generator fixture."""\nVALUE = 2\n')
@@ -1013,8 +1007,8 @@ def test_real_complete_advances_automatically_and_resumes_repairs(tmp_path: Path
     restored = VerifyAgent(**options)
     try:
         manager = restored.stage_manager
-        assert manager.stage_index == 3
-        gate = manager.stages[3]
+        assert manager.stage_index == 4
+        gate = manager.stages[4]
         assert all(not stage.is_hmcheck_needed() for stage in manager.stages)
         assert gate.checker[0].do_check()[0]
         candidate = harness.output / "candidate/generators/H.py"
@@ -1030,7 +1024,7 @@ def test_real_complete_advances_automatically_and_resumes_repairs(tmp_path: Path
         assert (harness.output / "evidence-after.json").is_file()
         result = manager.complete(timeout=30)
         assert not result.get("complete", result.get("check_pass")), result
-        assert manager.stage_index == 3 and not restored._need_human
+        assert manager.stage_index == 4 and not restored._need_human
         harness.write_final({"schema_version": 1, "suite": "H", "summary": "Review and repair completed with limitations",
             "findings": [{"id": "F1", "status": "fixed" if repair_supported else "deferred",
                 "reason": "Added case" if repair_supported else "Missing specification prevents a reliable repair",
@@ -1042,8 +1036,8 @@ def test_real_complete_advances_automatically_and_resumes_repairs(tmp_path: Path
         assert result["complete"], result
         assert all(stage.is_completed() for stage in manager.stages)
         assert not restored._need_human
-        assert (harness.output / "final.md").is_file()
-        assert bool((harness.output / "changes.patch").read_text()) is repair_supported
+        assert (harness.results / "final.md").is_file()
+        assert bool((harness.results / "changes.patch").read_text()) is repair_supported
         assert "VALUE = 1" in (harness.source / "generators/H.py").read_text()
         if not skill_enabled:
             assert not (tmp_path / ".ucagent/skills").exists()
@@ -1136,9 +1130,9 @@ def test_review_patch_preserves_source_forms(tmp_path: Path, kind: str) -> None:
         "ci_passed": True, "remaining_risks": ["Fixture is incomplete ACT4"], "coverage_changes": [], "traceability": []})
     passed, result = harness.checker("final").do_check()
     assert passed, result
-    subprocess.run(["git", "-C", str(harness.source), "apply", "--check", str(harness.output / "changes.patch")], check=True)
+    subprocess.run(["git", "-C", str(harness.source), "apply", "--check", str(harness.results / "changes.patch")], check=True)
     if kind == "crlf":
-        assert b"-old\r\n+new\r\n" in (harness.output / "changes.patch").read_bytes()
+        assert b"-old\r\n+new\r\n" in (harness.results / "changes.patch").read_bytes()
 
 
 def test_preexisting_candidate_cannot_smuggle_source_changes(tmp_path: Path) -> None:
@@ -1291,6 +1285,42 @@ def test_review_reuses_format_checks_and_queues_diagnostics(tmp_path: Path, exte
     expected = set(evidence["review_tasks"]) | {f"finding:{item['id']}" for item in review["findings"]} | {f"obligation:{item['id']}" for item in review["obligations"]}
     assert {task for item in review["semantic_review"]["judgments"] for task in item["tasks"]} == expected
     assert harness.checker("audit").do_check(is_complete=True)[0]
+
+
+@pytest.mark.parametrize("generated", [True, False])
+@pytest.mark.parametrize("valid", [True, False])
+@pytest.mark.parametrize("suffix", [".S", ".c"])
+def test_review_headers_cover_declared_and_generated_sources(tmp_path: Path, generated: bool, valid: bool, suffix: str) -> None:
+    """Keep header defects as located, reviewable facts rather than rejecting the entire audit."""
+    harness = ReviewHarness(tmp_path)
+    text = "// START_TEST_CONFIG\n// REQUIRED_EXTENSIONS: [I]\n// MARCH: rv64i\n// params:\n//   MXLEN: 64\n// END_TEST_CONFIG\n.text\n"
+    if not valid:
+        text = text.replace("// MARCH: rv64i\n", "")
+    name = f"H-00{suffix}"
+    if suffix == ".c":
+        text = text.replace(".text\n", "int main(void) { return 0; }\n")
+    if generated:
+        script = harness.source / "check.py"
+        script.write_text(script.read_text() + f'Path({name!r}).write_text({text!r})\n')
+        harness.scope["jobs"][0]["artifacts"].append({"path": name, "kind": "generated"})
+        retained = f"artifacts-before/generation/{name}"
+    else:
+        (harness.source / name).write_text(text)
+        harness.scope["assets"]["test_cases"] = [name]
+        retained = f"baseline/{name}"
+    harness.write("scope.yaml", harness.scope)
+    harness.audit()
+    evidence = json.loads((harness.output / "evidence-before.json").read_text())
+    header = evidence["test_headers"][retained]
+    assert bool(header["findings"]) is not valid
+    if suffix == ".c":
+        assert retained not in evidence["reachability"]
+    if valid:
+        assert header["metadata"]["params"] == {"MXLEN": 64}
+    else:
+        assert not evidence["static_passed"]
+        assert any(task.get("check") == "test_config_march" and task.get("path") == retained
+                   and task["line"] > 0 for task in evidence["review_tasks"].values())
 
 
 @pytest.mark.parametrize("generated", [True, False])
@@ -1575,7 +1605,7 @@ def test_reference_drift_invalidates_review_and_repair(tmp_path: Path, drift: st
     assert not (harness.output / "candidate").exists()
 
 
-@pytest.mark.parametrize("value", [None, "manual.adoc", [True], ["missing.adoc"], ["../manual.adoc"], ["reports/H/review/scope.yaml"]])
+@pytest.mark.parametrize("value", [None, "manual.adoc", [True], ["missing.adoc"], ["../manual.adoc"], ["reports/intermediate/H/review/scope.yaml"]])
 def test_scope_requires_safe_existing_reference_files(tmp_path: Path, value) -> None:
     """Reject nonexistent, output-owned and malformed reference inputs before snapshotting."""
     harness = ReviewHarness(tmp_path)
@@ -1599,7 +1629,8 @@ def test_noncoverage_job_artifact_cannot_prove_measured_hits(tmp_path: Path) -> 
     assert not passed and "Measured coverpoints" in error["error"]
     review["traceability"][0]["evidence"] = [evidence["jobs"][3]["artifacts"][0]["path"]]
     harness.write("review.yaml", review)
-    assert harness.checker("audit").do_check()[0]
+    passed, error = harness.checker("audit").do_check()
+    assert not passed and 'testcases: []' in error['error']
 
 
 @pytest.mark.parametrize("defect", ["before_digest", "missing_finding", "missing_change", "fixed_unverified", "fixed_wrong_source", "change_wrong_source", "no_risks"])
@@ -1744,14 +1775,14 @@ def test_optional_coverage_unavailable_allows_independent_validation_and_deliver
         "ci_passed": False, "remaining_risks": ["No measured coverage"], "coverage_changes": [], "traceability": []})
     passed, result = harness.checker("final").do_check(is_complete=True)
     assert passed, result
-    report = (harness.output / "final.md").read_text()
+    report = (harness.results / "final.md").read_text()
     assert "Required declared validation: **passed**" in report
     assert "Confirmed defects: **0**" in report and "validation gaps: **1**" in report
     assert "Fixed: **0**; deferred: **1**" in report
     assert "Optionally supply an existing Questa" in report
     assert report.index("Source audit finished") < report.index("Help requested") < report.index("Findings and outcomes") < report.index("Native validation (before)")
     assert "```yaml" not in report
-    assert (harness.output / "changes.patch").read_text() == ""
+    assert (harness.results / "changes.patch").read_text() == ""
 
 
 @pytest.mark.parametrize("defect", ["required_dependency", "install", "unknown", "manual_skip", "model_optional"])
@@ -1923,10 +1954,10 @@ def test_dismissed_finding_is_not_counted_as_a_fix(tmp_path: Path) -> None:
     harness.write("final.yaml", final)
     passed, result = harness.checker("final").do_check()
     assert passed, result
-    report = (harness.output / "final.md").read_text()
+    report = (harness.results / "final.md").read_text()
     assert "Fixed: **0**" in report and "dismissed without a patch: **1**" in report
     assert "No user input is currently required" in report
-    assert (harness.output / "changes.patch").read_text() == ""
+    assert (harness.results / "changes.patch").read_text() == ""
 
 
 @pytest.mark.parametrize("defect", ["none", "plan_as_implementation", "missing_definition", "unconfirmed_finding"])

@@ -34,7 +34,7 @@ class TestBackend(AgentBackendBase):
     def do_work_values(self, instructions, config):
         """Run the real stage gate and emit completion only after approval."""
         manager = self.vagent.stage_manager
-        if self.config.get_value("test_require_mcp", False):
+        if self.config.get_value("runtime_options.test_require_mcp", False):
             endpoint = self.vagent.services.require_endpoint("mcp")
             Path(self.vagent.workspace, "ready-port").write_text(str(endpoint["port"]))
         if manager.stage_index < len(manager.stages):
@@ -54,14 +54,7 @@ def cli_command(tmp_path, *, human=False, backend="test", require_mcp=False):
     (tmp_path / "DUT").mkdir(exist_ok=True)
     (tmp_path / "DUT/README.md").write_text("# DUT\nTest configuration\n")
     (tmp_path / "runtime_test_backend.py").write_text(BACKEND)
-    config = {"workflow": None, "backend": {"key_name": backend, "test": {"clss": "runtime_test_backend.TestBackend"}},
-              "test_require_mcp": require_mcp,
-              "langfuse": {"enable": False}, "skill": {"use_skill": False},
-              "vmanager": {"llm_suggestion": {"check_fail_refinement": {"enable": False},
-                                                "check_pass_refinement": {"enable": False}}},
-              "loop_settings": {"max_loop_retry": 1, "retry_delay_start": 0, "retry_delay_end": 0},
-              "stage": [{"name": "review", "desc": "Evidence", "task": ["Verify evidence"],
-                         "need_human_check": human, "checker": []}]}
+    config = {'applications': [], 'common': {'agent': {'backend': {'key_name': backend, 'test': {'clss': 'runtime_test_backend.TestBackend'}}, 'langfuse': {'enable': False}, 'loop_settings': {'max_loop_retry': 1, 'retry_delay_start': 0, 'retry_delay_end': 0}}}, 'runtime_options': {'test_require_mcp': require_mcp}, 'skill': {'use_skill': False}, 'vmanager': {'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': 'review', 'desc': 'Evidence', 'task': ['Verify evidence'], 'need_human_check': human, 'checker': []}]}
     path = tmp_path / "runtime.yaml"
     path.write_text(yaml.safe_dump(config))
     return [sys.executable, str(ROOT / "ucagent.py"), str(tmp_path), "DUT", "--config", str(path),
@@ -259,7 +252,7 @@ def test_real_cli_service_queries_do_not_probe_main_model(tmp_path):
     command = cli_command(tmp_path, backend="langchain")
     path = tmp_path / "runtime.yaml"
     config = yaml.safe_load(path.read_text())
-    config["openai"] = {"api_mode": "invalid-test-protocol"}
+    config["common"]["agent"]["openai"] = {"api_mode": "invalid-test-protocol"}
     path.write_text(yaml.safe_dump(config))
     logfile = tmp_path / "service.log"
     command += ["--mcp-server", "--mcp-server-port", "0", "--export-cmd-api", f"127.0.0.1:{port}"]

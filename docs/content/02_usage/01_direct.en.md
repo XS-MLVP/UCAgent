@@ -1,6 +1,8 @@
 
 # Direct Usage
 
+See [Project Workspaces](15_workspaces.md) for shared CLI, single/multi and Web project rules.
+
 Use `--backend langchain` to connect UCAgent directly to a model in one terminal. This backend binds the verification tools in process.
 
 This guide runs `toffee-ut:ut` for a selected DUT. Its default output is `<workspace>/ut_project/`.
@@ -15,6 +17,14 @@ export OPENAI_API_KEY="<api_key>"
 export OPENAI_API_BASE="https://<provider>/v1"
 ```
 
+Optional context and output limits use `OPENAI_CONTEXT_SIZE` and `OPENAI_OUTPUT_SIZE`. Choose values supported by your model; see the [environment variable reference](03_option.md) for their effects. You can save the `export` lines above in a private `~/.ucagent_env` file and load it in each launch terminal:
+
+```bash
+source ~/.ucagent_env  # Load your saved model configuration; this does not create the file
+```
+
+Do not commit files containing actual credentials.
+
 UCAgent uses the OpenAI-compatible interface. The `OPENAI_API_MODE` for the LangChain backend defaults to `auto`: it probes the Responses API before the first model operation and falls back to Chat Completions only if the server explicitly does not support it. Set it to `responses` or `chat_completions` if you need to fix the protocol. `OPENAI_REASONING_EFFORT` defaults to `xhigh`; the value is passed to the server as-is, so please fill in a value supported by your model.
 
 Configure an embedding model if you need semantic search or memory tools:
@@ -25,7 +35,7 @@ export EMBED_OPENAI_API_KEY="$OPENAI_API_KEY"
 export EMBED_OPENAI_API_BASE="$OPENAI_API_BASE"
 ```
 
-The default value for `--no-embed-tools` in the current CLI is `true`, meaning embedding tools are disabled by default. To enable them, pass the flag explicitly:
+Single mode disables embedding tools by default. Configure `single.launch.no_embed_tools`, or explicitly enable them at startup with:
 
 ```bash
 --no-embed-tools false
@@ -34,31 +44,33 @@ The default value for `--no-embed-tools` in the current CLI is `true`, meaning e
 You can also write the same keys into the project `config.yaml`:
 
 ```yaml
-openai:
-  model_name: "<model_name>"
-  openai_api_key: "<api_key>"
-  openai_api_base: "https://<provider>/v1"
-  api_mode: auto
-  reasoning_effort: xhigh
-embed:
-  model_name: "<embedding_model>"
-  openai_api_key: "<api_key>"
-  openai_api_base: "https://<provider>/v1"
-  dims: 4096
+common:
+  agent:
+    openai:
+      model_name: "<model_name>"
+      openai_api_key: "<api_key>"
+      openai_api_base: "https://<provider>/v1"
+      api_mode: auto
+      reasoning_effort: xhigh
+    embed:
+      model_name: "<embedding_model>"
+      openai_api_key: "<api_key>"
+      openai_api_base: "https://<provider>/v1"
+      dims: 4096
 ```
 
 The configuration file supports environment variable placeholders in the form `$(NAME: default)`. For the hierarchical loading order, CLI override methods, and other model providers, see [Parameter Description](./03_option.md).
 
 ## 2. Prepare the Workspace
 
-Prepare the RTL, specifications, and `output/toffee_Adder/` workspace as shown in [Normal Mode](../01_start/02_normal_mode.md). ToffeeUT creates the native DUT package during the workflow's build stage.
+Prepare the RTL, specifications, and `workspace/Adder/` workspace as shown in [Normal Mode](../01_start/02_normal_mode.md). ToffeeUT creates the native DUT package during the workflow's build stage.
 
 ## 3. Using the CLI Directly
 
 Start the prepared workspace with the LangChain backend:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend langchain --tui --loop
 ```
 

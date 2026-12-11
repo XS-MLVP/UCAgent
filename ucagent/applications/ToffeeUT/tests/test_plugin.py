@@ -13,7 +13,7 @@ from packaging.requirements import Requirement
 from toffee_ut.audit import summarize
 from toffee_ut.coverage import configured_thresholds
 from toffee_ut.plugin import get_plugin
-from toffee_ut.tools import BuildToffeeDUT, CoverageInfo, RunToffee, UTProject
+from toffee_ut.tools import BuildToffeeDUT, CoverageInfo, RunToffee, UTProject, UTBatchWrite
 from toffee_ut.waveform import WaveInfo
 from toffee_ut.sources import capture_source_documents, record_source_documents
 from ucagent import VerifyAgent
@@ -43,7 +43,7 @@ def test_descriptor_manifest_packaging_and_mcp_contracts(tmp_path):
         reader_specs.append(packages["pywellen"])
     assert reader_specs[0] == reader_specs[1] == reader_specs[2]
     cfg = Config({"runtime_options": {}, "write_dirs": ["ut_project"], "un_write_dirs": []})
-    for cls in (UTProject, BuildToffeeDUT, WaveInfo, CoverageInfo):
+    for cls in (UTProject, BuildToffeeDUT, WaveInfo, CoverageInfo, UTBatchWrite):
         tool = cls(workspace=str(tmp_path), project="ut_project", dut="Block", cfg=cfg)
         schema = to_mcp_tool(tool).parameters
         assert schema["additionalProperties"] is False
@@ -62,7 +62,7 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
         path.parent.mkdir()
         path.write_text("Independent supplied contract\n")
     loaded = LoadedPlugin(get_plugin(), "toffee-ut", "test")
-    result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], plugin_workflow="toffee-ut:ut",
+    result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], applications=["toffee-ut:ut"],
                                         cfg_override=[{"skill.use_skill": skills}])
     stages = {stage.name: stage for stage in result.cfg.stage}
     available = {f"ext/toffee-ut/{path.parent.name}" for path in (ROOT / "src/toffee_ut/skills").rglob("SKILL.md")}
@@ -148,7 +148,7 @@ def test_invalid_runtime_options_fail_before_agent_construction(tmp_path, monkey
     # Core template validation rejects non-string list members before the
     # workflow factory runs; other invalid options reach the plugin's gate.
     with pytest.raises((ValueError, AssertionError)):
-        resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], plugin_workflow="toffee-ut:ut",
+        resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], applications=["toffee-ut:ut"],
                                     cfg_override=[{f"runtime_options.{key}": value}])
 
 
@@ -161,7 +161,7 @@ def test_valid_run_options_are_preserved(tmp_path, monkeypatch, seed, native, th
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     loaded = LoadedPlugin(get_plugin(), "toffee-ut", "test")
-    result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], plugin_workflow="toffee-ut:ut",
+    result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], applications=["toffee-ut:ut"],
                                         cfg_override=[{"runtime_options.ut_run_seed": seed,
                                                        "runtime_options.ut_line_coverage": native,
                                                        "runtime_options.ut_native_coverage_thresholds": thresholds}])
@@ -183,7 +183,7 @@ def test_reopened_workflow_does_not_map_its_own_design_spec(tmp_path, monkeypatc
                         "documents": {design.relative_to(tmp_path).as_posix(): "old digest"}})
     inventory.write_text(saved)
     loaded = LoadedPlugin(get_plugin(), "toffee-ut", "test")
-    result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], plugin_workflow="toffee-ut:ut")
+    result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], applications=["toffee-ut:ut"])
     specification = next(stage for stage in result.cfg.stage if stage.name == "functional_specification_analysis")
     review = next(stage for stage in specification.stage if stage.name == "functional_source_review")
     mapping, checks = review.stage
@@ -202,8 +202,8 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
         monkeypatch.setenv("PYTHONUSERBASE", site.USER_BASE)
     monkeypatch.setenv("HOME", str(project / "home"))
     agent = VerifyAgent(workspace=str(project), dut_name="Block", output="ut_project",
-        plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")], plugin_workflow="toffee-ut:ut",
-        cfg_override=[{"backend.key_name": "blank"}, {"skill.use_skill": skills}, {"langfuse.enable": False},
+        plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")], applications=["toffee-ut:ut"],
+        cfg_override=[{"common.agent.backend.key_name": "blank"}, {"skill.use_skill": skills}, {"common.agent.langfuse.enable": False},
                       {"runtime_options.ut_rtl_dirs": ["inputs/Block.sv"]},
                       {"runtime_options.ut_documents": ["inputs/interface.md"]},
                       {"vmanager.llm_suggestion.check_fail_refinement.enable": False},
@@ -240,6 +240,17 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
         inspected = agent.get_tool_by_name("UTProject")._run("inspect")
         assert inspected["ok"], inspected
         assert agent.get_tool_by_name("UTProject")._run("scaffold")["ok"]
+        assert (project / "guide_doc/ut_batch_writing.md").is_file()
+        batch = agent.get_tool_by_name("UTBatchWrite")
+        request = {"kind": "stage_evidence", "updates": [{"section": "reviews.review", "fields": {
+            "source": "inputs/interface.md", "observation": "Authoring test only; no hardware acceptance",
+            "next_action": "Continue stage validation"}}]}
+        preview = batch.invoke(request)
+        assert preview["ok"], preview
+        written = batch.invoke({**request, "action": "apply", "expected_sha256": preview["current_sha256"]})
+        assert written["ok"] and written["written"], written
+        if not skills:
+            assert not skill_root.exists()
         # This real tool call still runs pure Python only. Typed native audit
         # inputs above are separate and never become claimed simulation output.
         run = agent.get_tool_by_name("RunToffee")._run(seed=23)
@@ -298,7 +309,7 @@ def test_root_project_can_be_scaffolded_without_a_root_template_target(tmp_path,
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     loaded = LoadedPlugin(get_plugin(), "toffee-ut", "test")
     prepared = resolve_task_configuration(str(tmp_path), "Block", output=".", plugins=[loaded],
-                                          plugin_workflow="toffee-ut:ut")
+                                          applications=["toffee-ut:ut"])
     tool = UTProject(workspace=str(tmp_path), project=".", dut="Block", cfg=prepared.cfg)
     assert prepared.template_dir is None
     assert tool._run("scaffold")["ok"]

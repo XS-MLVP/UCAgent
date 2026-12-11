@@ -3,6 +3,7 @@
 """Tests for StageManager progress loading behavior."""
 
 import os
+import json
 import sys
 import asyncio
 import pytest
@@ -580,11 +581,14 @@ def test_mcp_complete_preserves_stage_args():
     )]
 
 
-def test_stage_manager_check_and_complete_forward_stage_args():
+def test_stage_manager_check_and_complete_forward_stage_args(tmp_path):
     """Resume final validation after recording a journal without losing stage arguments."""
     stage = _RecordingCheckStage(journal=None)
     next_stage = _RecordingCheckStage()
     manager = _bare_manager()
+    manager.workspace = str(tmp_path)
+    (tmp_path / ".ucagent").mkdir()
+    status = tmp_path / ".ucagent/last_validation.json"
     manager.stage_index = 0
     manager.stages = [stage, next_stage]
     manager.last_check_info = None
@@ -609,6 +613,7 @@ def test_stage_manager_check_and_complete_forward_stage_args():
         "detail": True,
     })
     missing_journal = manager.complete(10, stage_args={"full_output": True})
+    assert json.loads(status.read_text())["passed"] is False
     assert missing_journal["complete"] is False
     assert "SetCurrentStageJournal" in missing_journal["error"]
     assert len(stage.calls) == 1
@@ -620,6 +625,8 @@ def test_stage_manager_check_and_complete_forward_stage_args():
 
     assert check_ret["check_pass"] is True
     assert complete_ret["complete"] is True
+    event = json.loads(status.read_text())
+    assert (event["operation"], event["stage_index"], event["passed"], event["diagnostic"]) == ("Complete", 0, True, {})
     assert manager.validation_revision == 2
     assert stage.calls == [
         {
@@ -1268,7 +1275,7 @@ def test_failure_without_explicit_diagnostic_preserves_all_checker_output():
     assert "call `Complete` again" in complete_result["action"]
 
 
-def test_stage_args_full_output_preserves_raw_output_with_diagnostic():
+def test_stage_args_full_output_preserves_raw_output_with_diagnostic(tmp_path):
     calls = []
     raw_message = {
         "error": "short error",
@@ -1307,6 +1314,8 @@ def test_stage_args_full_output_preserves_raw_output_with_diagnostic():
     manager.gen_fail_suggestion = lambda _data: pytest.fail(
         "full_output must bypass compact or generated suggestions"
     )
+    manager.workspace = str(tmp_path)
+    (tmp_path / ".ucagent").mkdir()
 
     result = manager.check(30, stage_args={
         "full_output": True,
@@ -1318,6 +1327,11 @@ def test_stage_args_full_output_preserves_raw_output_with_diagnostic():
         "candidates": ["tests/test_a.py::test_a"],
     }
     assert result["check_info"][0]["last_msg"] == raw_message
+    event = json.loads((tmp_path / ".ucagent/last_validation.json").read_text())
+    assert (event["operation"], event["stage_index"], event["passed"]) == ("Check", 0, False)
+    assert event["diagnostic"] == {"error_code": "EXPLICIT_FAILURE", "failed_validation_gate_index": 0,
+                                   "next_action": raw_message["diagnostic"]["next_action"]}
+    assert "complete raw output" not in str(event) and "CK-A" not in str(event)
     assert calls == [{
         "timeout": 30,
         "stage_args": {"refined": {"CK-A": "done"}},
@@ -2495,6 +2509,22 @@ def test_checker_failure_key_distinguishes_errors_at_the_same_location():
     assert result["repeat_failure_count"] == 8
 
 
+@pytest.mark.parametrize("stage_work,multi_agent,should_pause", [(None, None, True), (object(), None, False), (None, object(), False)])
+def test_keyed_evidence_retry_respects_loop_owner(stage_work, multi_agent, should_pause):
+    """Stop unchanged single-agent checks without cancelling other StageWork or agent tasks."""
+    manager = _bare_manager()
+    pauses = []
+    manager.agent = SimpleNamespace(_max_stalled_rounds=2, set_break=pauses.append, multi_agent=multi_agent)
+    manager.stage_work = stage_work
+    summary = {"error_code": "missing", "location": "report", "failure_key": "first", "next_action": "Repair the inputs",
+               "progress_requires_check": True}
+    assert "paused" not in manager._escalate_repeated_failure(1, summary)
+    changed = {**summary, "failure_key": "second"}
+    assert "paused" not in manager._escalate_repeated_failure(1, changed)
+    assert bool(manager._escalate_repeated_failure(1, changed).get("paused")) is should_pause
+    assert pauses == ([True] if should_pause else [])
+
+
 def test_previous_stage_journal_carried_into_tips():
     """CurrentTips surfaces the completed previous stage's journal excerpt."""
 
@@ -2653,3 +2683,62 @@ def _bare_manager():
     manager._progress_updates = 0
     manager._progress_dirty = False
     return manager
+
+
+def test_verified_remaining_work_prevents_premature_escalation():
+    """Decreasing same-scope work is progress; equal, regressing or oscillating counts are not."""
+    manager = _bare_manager()
+    summary = {"error_code": "unfinished", "location": "output", "next_action": "Continue"}
+    for remaining in range(20, 0, -1):
+        result = manager._escalate_repeated_failure(0, {**summary, "progress": {"scope": "stable", "remaining": remaining}})
+        assert "repeat_failure_count" not in result
+    for remaining in [2, 1] * 4:
+        result = manager._escalate_repeated_failure(0, {**summary, "progress": {"scope": "stable", "remaining": remaining}})
+    assert result["repeat_failure_count"] == 9
+    assert "repeat_failure_count" not in manager._escalate_repeated_failure(
+        0, {**summary, "progress": {"scope": "stable", "remaining": 0}})
+
+
+@pytest.mark.parametrize("progress", [None, {}, {"scope": "x", "remaining": True},
+                                     {"scope": "x", "remaining": -1}, {"scope": "x", "remaining": "1"}])
+def test_unverified_or_invalid_progress_cannot_reset_stagnation(progress):
+    """Only a well-formed Checker progress observation can affect the loop counter."""
+    manager = _bare_manager()
+    for _ in range(8):
+        result = manager._escalate_repeated_failure(0, {"error_code": "stuck", "next_action": "Repair", "progress": progress})
+    assert result["repeat_failure_count"] == 8
+
+
+def test_progress_scope_changes_do_not_reset_stagnation():
+    """Switching measurement scopes does not manufacture a reduction of outstanding work."""
+    manager = _bare_manager()
+    for index in range(8):
+        result = manager._escalate_repeated_failure(0, {"error_code": "stuck", "next_action": "Repair",
+            "progress": {"scope": f"new-scope-{index}", "remaining": 8 - index}})
+    assert result["repeat_failure_count"] == 8
+
+
+@pytest.mark.parametrize("changed", [{"checker_name": "second"}, {"checker_class": "OtherChecker"},
+                                     {"failure_key": "other-logical-task"}])
+def test_distinct_checker_or_failure_key_is_not_an_identical_failure(changed):
+    """Different gates and explicit logical task identities have separate failure streaks."""
+    manager = _bare_manager()
+    summary = {"checker_name": "first", "checker_class": "FileChecker", "artifact": "out/first.md",
+               "error_code": "incomplete", "next_action": "Repair"}
+    for _ in range(7):
+        manager._escalate_repeated_failure(0, summary)
+    result = manager._escalate_repeated_failure(0, {**summary, **changed})
+    assert "repeat_failure_count" not in result
+
+
+@pytest.mark.parametrize("with_progress", [False, True])
+def test_changing_evidence_paths_does_not_reset_stagnation(with_progress):
+    """Fresh report files cannot make an unchanged failure or unchanged work count healthy."""
+    manager = _bare_manager()
+    for index in range(12):
+        summary = {"checker_name": "coverage", "error_code": "incomplete",
+                   "artifact": f"results/run-{index}/manifest.json", "next_action": "Cover missing bins"}
+        if with_progress:
+            summary["progress"] = {"scope": "coverage-goals", "remaining": 5}
+        result = manager._escalate_repeated_failure(0, summary)
+    assert result["repeat_failure_count"] == 12

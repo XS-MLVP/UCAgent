@@ -3,13 +3,10 @@
 import json
 from pathlib import Path
 import subprocess
-from types import SimpleNamespace
 
 import pytest
 
-from act4_privileged_suite.workspace import validate_review_paths
-from act4_privileged_suite.plugin import get_plugin
-from ucagent import PluginError
+from ucagent_act4.plugin import get_plugin
 from test_act4_review_checker import ReviewHarness
 from test_act4_review_checker import isolate_optional_simulators as isolate_optional_simulators
 
@@ -41,11 +38,11 @@ def test_local_directory_review_repair_and_patch(local_review: ReviewHarness) ->
         "coverage_changes": [], "traceability": []})
     passed, result = harness.checker("final").do_check(is_complete=True)
     assert passed, result
-    subprocess.run(["git", "apply", "--check", str(harness.output / "changes.patch")], cwd=harness.source, check=True)
+    subprocess.run(["git", "apply", "--check", str(harness.results / "changes.patch")], cwd=harness.source, check=True)
     assert "VALUE = 1" in (harness.source / "generators/H.py").read_text()
     assert not (harness.source / "result.txt").exists()
     assert not (harness.source / ".git").exists()
-    assert "Local source snapshot" in (harness.output / "final.md").read_text()
+    assert "Local source snapshot" in (harness.results / "final.md").read_text()
 
 
 @pytest.mark.parametrize("mutation", ["source", "baseline", "mode", "new_dependency"])
@@ -71,28 +68,6 @@ def test_local_directory_symlink_escape_rejected(local_review: ReviewHarness) ->
     (harness.source / "link.txt").symlink_to("../secret.txt")
     passed, result = harness.checker("audit").do_check()
     assert not passed and "escapes" in result["error"]
-
-
-@pytest.mark.parametrize("source,output,manual", [
-    ("local-module", "reports", "manual"),
-    ("../outside", "reports", "manual"),
-    ("/absolute", "reports", "manual"),
-    (".", "reports", "manual"),
-    ("local-module", "local-module/out", "manual"),
-    ("reports/input", "reports", "manual"),
-    ("local-module", "reports", "local-module/manual"),
-    ("local-module", "reports", "reports/manual"),
-    ("local-module", ".", "manual"),
-])
-def test_review_path_contract(tmp_path: Path, source: str, output: str, manual: str) -> None:
-    """Validate configurable input boundaries before any workflow initialization writes."""
-    values = {"template_overwrite.ACT4_REVIEW_ROOT": source, "template_overwrite.ACT4_MANUAL_ROOT": manual}
-    config = SimpleNamespace(get_value=values.__getitem__)
-    if (source, output, manual) == ("local-module", "reports", "manual"):
-        assert validate_review_paths(config, {"WORKSPACE": str(tmp_path), "OUT": output}) == {}
-    else:
-        with pytest.raises(PluginError):
-            validate_review_paths(config, {"WORKSPACE": str(tmp_path), "OUT": output})
 
 
 def test_local_commands_do_not_depend_on_git(local_review: ReviewHarness, monkeypatch) -> None:
@@ -129,5 +104,5 @@ def test_local_assets_with_missing_validation_entrypoints(local_review: ReviewHa
         "ci_passed": False, "remaining_risks": ["Local validation is unavailable; no upstream CI claim"], "coverage_changes": [], "traceability": []})
     passed, result = harness.checker("final").do_check(is_complete=True)
     assert passed, result
-    assert not (harness.output / "changes.patch").read_text()
-    assert "incomplete or failed" in (harness.output / "final.md").read_text()
+    assert not (harness.results / "changes.patch").read_text()
+    assert "incomplete or failed" in (harness.results / "final.md").read_text()

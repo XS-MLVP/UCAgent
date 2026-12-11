@@ -278,6 +278,7 @@ def test_framework_core_stays_test_domain_neutral():
             for token in forbidden
             if token in text
         )
-        if "pytest" in text:
+        # Removing the repository test runner cache is not a task/report protocol.
+        if "pytest" in text.replace(".pytest_cache", ""):
             offenders.append(f"{path.relative_to(REPO_ROOT)}:pytest")
     assert offenders == []

@@ -23,7 +23,8 @@ import weakref
 from ucagent.util.persistence import DirectoryLease, atomic_json
 from ucagent.util.redaction import redact_config, secret_field
 from typing import Any, Dict, List, Optional, Tuple
-from ucagent.util.config import get_config
+from urllib.parse import urlsplit
+from ucagent.util.config import Config, get_config
 from ucagent.util.functions import find_available_port, get_abs_path_cwd_ucagent
 from ucagent.util.log import warning
 from ucagent.util.workspace_archive import create_workspace_archive, extract_workspace_root_archive
@@ -35,7 +36,6 @@ from ucagent.interfaces.server.api_master.common import (
     _LAUNCH_CLEANUP_INTERVAL_SECONDS,
     _as_bool,
     _config_default_env_bool_literals,
-    _default_launch_root,
     _is_picker_f_file,
     _is_pid_alive,
     _mask_secret,
@@ -56,6 +56,7 @@ from ucagent.interfaces.server.api_master.common import (
 )
 
 from ucagent.interfaces.server.api_master.workspaces import WorkspaceMixin
+from ucagent.interfaces.server.api_master.projects import ProjectMixin
 from ucagent.interfaces.server.api_master.compilation import CompilationMixin
 from ucagent.interfaces.server.api_master.launch_runtime import LaunchRuntimeMixin
 from ucagent.interfaces.server.api_master.relaunch import RelaunchMixin
@@ -67,7 +68,7 @@ from ucagent.runtime.workflow_evidence import WorkflowEvidence
 
 
 class MasterApiServer(
-    ManagedWorkflowMixin, WorkspaceMixin, CompilationMixin, LaunchRuntimeMixin, RelaunchMixin, RoutesMixin,
+    ProjectMixin, ManagedWorkflowMixin, WorkspaceMixin, CompilationMixin, LaunchRuntimeMixin, RelaunchMixin, RoutesMixin,
 ):
     """FastAPI-based master that aggregates agents and manages launched tasks."""
 
@@ -122,11 +123,12 @@ class MasterApiServer(
         self._db_lease = DirectoryLease(os.path.join(self._db_dir, "writer.lock"))
         self._lease_finalizer = weakref.finalize(self, self._db_lease.close)
         self._persistence_lock = threading.RLock()
-        self.store = TaskStore(self._db_dir)
+        try:
+            self.store = TaskStore(self._db_dir)
+        except BaseException:
+            self._db_lease.close()
+            raise
         self.evidence = WorkflowEvidence(self._db_dir)
-        self._db_path = os.path.join(self._db_dir, "agents.json")
-        self._tasks_path = os.path.join(self._db_dir, "tasks.json")
-        self._workspaces_path = os.path.join(self._db_dir, "workspaces.json")
         self._logs_dir = os.path.join(self._db_dir, "task_logs")
         os.makedirs(self._logs_dir, exist_ok=True)
 
@@ -170,17 +172,18 @@ class MasterApiServer(
 
         try:
             self._load_db()
-            self.queue = TaskQueue(self._tasks.values())
+            self.queue = TaskQueue([{"queue_seq": self.store.queue_sequence()}])
             self._app = self._build_app()
         except BaseException:
             self._db_lease.close()
             raise
 
     def _resolve_launch_roots(self) -> List[Dict[str, str]]:
-        configured = self.cfg.get_value("launch.file_browser_roots", None)
+        """Browse configured input roots, defaulting to the writable management workspace."""
+        configured = _plain_config_value(self.cfg.get_value("launch.file_browser_roots", None))
         raw_roots = configured if isinstance(configured, list) else []
         if not raw_roots:
-            raw_roots = [_default_launch_root()]
+            raw_roots = [self.workspace]
         resolved: List[Dict[str, str]] = []
         seen = set()
         for idx, item in enumerate(raw_roots):
@@ -195,66 +198,41 @@ class MasterApiServer(
             seen.add(path)
             resolved.append({"id": f"root-{idx + 1}", "name": name, "path": path})
         if not resolved:
-            default_path = _default_launch_root()
-            os.makedirs(default_path, exist_ok=True)
-            resolved.append({"id": "root-1", "name": os.path.basename(default_path) or "examples", "path": default_path})
+            resolved.append({"id": "root-1", "name": os.path.basename(self.workspace) or "workspace", "path": self.workspace})
         return resolved
 
-    def _load_json_file(self, path: str, default: Any) -> Any:
-        """Read management documents through the single persistence owner."""
-        return self.store.read(os.path.relpath(path, self._db_dir), default)
-
     def _load_db(self) -> None:
-        """Recover a committed document set before installing management state."""
-        self.store.recover()
-        agents_data = self._load_json_file(self._db_path, {"agents": {}, "removed": []})
-        with self._agents_lock:
-            self._agents = agents_data.get("agents", {})
-        self._removed = set(agents_data.get("removed", []))
-
-        tasks_data = self._load_json_file(self._tasks_path, {"tasks": {}})
-        with self._tasks_lock:
-            self._tasks = tasks_data.get("tasks", {})
-        workspaces_data = self._load_json_file(self._workspaces_path, {"workspaces": {}})
-        with self._workspaces_lock:
-            self._workspaces = workspaces_data.get("workspaces", {})
-
-        for task in self._tasks.values():
-            task["worker_history"] = self.store.worker_history(task["task_id"], task["client_id"])
-            if task.get("process_status") == "preparing":
-                task.update(process_status="failed", finished_at=_now(), task_outcome="failed",
-                            error="Master stopped during preparation; partial files were preserved. Retry preparation explicitly.")
-                ws = self._workspaces.get(task.get("workspace_id"), {})
-                if ws.get("workflow_preparation"):
-                    ws["workflow_preparation"]["status"] = "interrupted"
-                self._mark_dirty()
-
-        if self._agents or self._tasks or self._workspaces:
-            _master_log(
-                f"Loaded {len(self._agents)} agent(s), {len(self._tasks)} task(s), "
-                f"{len(self._workspaces)} workspace(s) from '{self._db_dir}'"
-            )
+        """Attach lazy indexed collections and reconcile only interrupted preparations."""
+        self._agents, self._tasks = self.store.agents, self.store.tasks
+        self._workspaces, self._removed = self.store.workspaces, self.store.removed
+        for task in self._tasks.select(status="preparing"):
+            task.update(process_status="failed", finished_at=_now(), task_outcome="failed",
+                        error="Master stopped during preparation; partial files were preserved. Retry preparation explicitly.")
+            ws = self._workspaces.get(task.get("workspace_id"), {})
+            if ws.get("workflow_preparation"):
+                ws["workflow_preparation"]["status"] = "interrupted"
+        self.store.flush()
 
     def _save_db(self) -> None:
-        """Persist detached snapshots; never acknowledge a failed database write."""
+        """Commit changed records; historical records are never copied for a save."""
         with self._launch_lock, self._persistence_lock:
-            with self._agents_lock, self._tasks_lock, self._workspaces_lock:
-                agents = {key: {field: copy.deepcopy(value) for field, value in row.items()
-                                if field != "cmd_api_password"} for key, row in self._agents.items()}
-                removed = list(self._removed)
-                tasks = {key: {field: copy.deepcopy(value) for field, value in row.items()
-                               if field != "worker_history"} for key, row in self._tasks.items()}
-                workspaces = copy.deepcopy(self._workspaces)
-            self.store.save(agents={"agents": agents, "removed": removed},
-                            tasks={"tasks": tasks}, workspaces={"workspaces": workspaces})
+            self.store.flush()
             self._dirty = False
             self._last_saved = _now()
+
+    def _live_tasks(self):
+        """Select executors still needing process supervision or final evidence."""
+        yield from self._tasks.select(status=("preparing", "unknown", "pending", "starting", "running", "stopping"))
+        for task_id in tuple(self._task_runtime):
+            task = self._tasks.get(task_id)
+            if task and task.get("process_status") in {"stopped", "failed"}:
+                yield task
 
     def _allocate_task_id(self, *, base_root: str | None = None) -> str:
         """Reserve a readable identifier durably, including deleted and imported identities."""
         with self._persistence_lock:
             path = os.path.join(self._db_dir, "sequence.json")
-            state = self._load_json_file(path, {"last": 0})
+            state = json.loads(pathlib.Path(path).read_text()) if os.path.exists(path) else {"last": 0}
             sequence = int(state["last"])
             while True:
                 sequence += 1
@@ -361,10 +339,11 @@ class MasterApiServer(
         if not agent_id:
             raise ValueError("'agent_id' is required")
         with self._agents_lock:
-            agents = list(self._agents.values())
+            agents = list(self._agents.select(status="online"))
             agent = next((item for item in agents if str(item.get("id") or "").strip() == agent_id), None)
+        associated = self._launched_task_for_agent_id(agent_id)
         with self._tasks_lock:
-            tasks = list(self._tasks.values())
+            tasks = [associated] if associated is not None else list(self._live_tasks())
 
         def task_sort_key(task: Dict[str, Any]) -> float:
             try:
@@ -514,7 +493,7 @@ class MasterApiServer(
 
     def _snapshot_agents(self) -> List[Dict[str, Any]]:
         with self._agents_lock:
-            return [dict(v) for v in self._agents.values()]
+            return [dict(v) for v in self._agents.select(status="online")]
 
     def _create_task_record(self, data: Dict[str, Any]) -> Dict[str, Any]:
         task_id = _safe_name(str(data.get("task_id") or "").strip(), "")
@@ -525,7 +504,10 @@ class MasterApiServer(
             if requested_task_id and task_id in self._tasks and task_id not in self._dispatching:
                 raise ValueError(f"Task '{task_id}' already exists")
         client_id = str(data.get("client_id") or uuid.uuid4().hex)
-        log_dir = pathlib.Path(self._db_dir) / "task_history" / task_id / client_id
+        registered_workspace = self._workspaces.get(data.get("workspace_id"), {})
+        log_dir = (pathlib.Path(registered_workspace["workspace_dir"]) / "log" / "web" / client_id
+                   if registered_workspace.get("project_mode") else
+                   pathlib.Path(self._db_dir) / "task_history" / task_id / client_id)
         log_dir.mkdir(parents=True, exist_ok=True)
         stdout_log = str(log_dir / "stdout.log")
         stderr_log = str(log_dir / "stderr.log")
@@ -535,7 +517,6 @@ class MasterApiServer(
             "task_id": task_id,
             "task_name": data.get("task_name", "") or task_id,
             "client_id": client_id,
-            "worker_history": self.store.worker_history(task_id, client_id),
             "workspace_id": data.get("workspace_id", ""),
             "launch_mode": launch_mode,
             "cluster": data.get("cluster", {}),
@@ -589,6 +570,7 @@ class MasterApiServer(
                     if key in previous:
                         task[key] = copy.deepcopy(previous[key])
             self._tasks[task_id] = task
+            task = self._tasks[task_id]
         if task["workspace_id"]:
             with self._workspaces_lock:
                 ws = self._workspaces.get(task["workspace_id"])
@@ -632,9 +614,11 @@ class MasterApiServer(
                 add_value(flag, value)
 
         add_flag("--internal-super", req.get("role") == "super")
+        if req.get("role") != "super":
+            add_value("--agent-mode", req.get("agent_mode"))
         add_value("--config", req.get("config"))
         add_list("--plugin", req.get("plugin", []))
-        add_value("--workflow", req.get("workflow"))
+        add_list("--application", req.get("applications", []))
         add_value("--workspace-base", req.get("workspace_base"))
         add_value("--template-dir", req.get("template_dir"))
         add_flag("--template-overwrite", req.get("template_overwrite"))
@@ -645,12 +629,18 @@ class MasterApiServer(
         if override:
             override_str = ",".join(f"{k}={v!r}" for k, v in override.items())
             add_value("--override", override_str)
+        if req.get("applications") == []:
+            add_value("--override", "applications=[]")
+        if req.get("plugin") == []:
+            add_value("--override", "plugin.selectors=[]")
 
         add_flag("--stream-output", req.get("stream_output"))
         add_flag("--human", req.get("human"))
-        add_value("--interaction-mode", req.get("interaction_mode") or "standard")
-        add_flag("--force-todo", req.get("force_todo"))
-        add_flag("--use-todo-tools", req.get("use_todo_tools"))
+        add_value("--interaction-mode", req.get("interaction_mode"))
+        if req.get("force_todo") is not None:
+            argv.append("--force-todo" if req["force_todo"] else "--no-force-todo")
+        if req.get("use_todo_tools") is not None:
+            argv.append("--use-todo-tools" if req["use_todo_tools"] else "--no-use-todo-tools")
         add_flag("--emulate-config", req.get("emulate_config"))
         if req.get("use_skill") is True:
             argv.append("--use-skill")
@@ -682,7 +672,8 @@ class MasterApiServer(
                 argv.append("--no-embed-tools")
             else:
                 add_value("--no-embed-tools", "false")
-        add_flag("--loop", req.get("loop"))
+        if req.get("loop") is not None:
+            argv.append("--loop" if req["loop"] else "--no-loop")
         add_value("--loop-msg", req.get("loop_msg"))
         add_flag("--log", req.get("log"))
         add_value("--log-file", req.get("log_file"))
@@ -706,7 +697,8 @@ class MasterApiServer(
         add_list("--icmd", req.get("icmd", []))
         add_flag("--no-history", req.get("no_history"))
         add_flag("--enable-context-manage-tools", req.get("enable_context_manage_tools"))
-        add_flag("--exit-on-completion", req.get("exit_on_completion"))
+        if req.get("exit_on_completion") is not None:
+            argv.append("--exit-on-completion" if req["exit_on_completion"] else "--no-exit-on-completion")
         add_value("--client-id", req.get("client_id"))
         raw_meta = req.get("meta") or {}
         if isinstance(raw_meta, dict):
@@ -756,6 +748,13 @@ class MasterApiServer(
         env_updates = self._launch_default_env_updates()
         env_updates.update(_resolve_launch_env_references(req.get("env") or {}, {**env, **env_updates}))
         env.update({str(k): str(v) for k, v in env_updates.items()})
+        if req.get("application_sources"):
+            from ucagent.core.plugins import load_plugins, pinned_application_sources
+            from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
+            sources = pinned_application_sources(env)
+            for item in load_plugins(req["application_sources"], check_dependencies=False):
+                sources[item.plugin.name] = str(pathlib.Path(item.source).resolve()) if item.python_import_root is not None else item.selector
+            env[CONFIG_APPLICATION_SOURCES_ENV] = json.dumps(sources)
         if self.access_key:
             env["UCAGENT_WORKSPACE_ARCHIVE_KEY"] = self.access_key
         if self.password:
@@ -1057,7 +1056,7 @@ class MasterApiServer(
             if self._remember_agent_launch_task_id(str((task or {}).get(key) or ""), task_id):
                 return
         with self._agents_lock:
-            agents = list(self._agents.values())
+            agents = list(self._agents.select(status="online"))
         matched_agent = self._agent_for_task_unlocked(task or {}, agents)
         matched_agent_id = str((matched_agent or {}).get("id") or "").strip()
         self._remember_agent_launch_task_id(matched_agent_id, task_id)
@@ -1075,11 +1074,13 @@ class MasterApiServer(
                 if key in runtime and task.get(key) != runtime[key]:
                     task[key] = runtime[key]
                     changed = True
-            if runtime.get("workers_drained") and runtime.get("execution") == "waiting_human":
+            if runtime.get("workers_drained") and runtime.get("execution") in {"paused", "waiting_human"}:
                 task["execution_reserved"] = False
         cmd_api_tcp = str(agent.get("cmd_api_tcp") or "").strip()
         if cmd_api_tcp:
             reported_cmd_api = {"tcp_url": cmd_api_tcp}
+            if task.get("cmd_api", {}).get("port") == 0:
+                reported_cmd_api["port"] = urlsplit(cmd_api_tcp).port
             if task.get("launch_mode") != "docker_swarm":
                 reported_cmd_api["base_url_internal"] = cmd_api_tcp
             merged_cmd_api = _merge_runtime_service_info(task.get("cmd_api"), reported_cmd_api)
@@ -1100,7 +1101,7 @@ class MasterApiServer(
 
     def _refresh_task_runtime_info_from_agent(self, task: Dict[str, Any]) -> None:
         with self._agents_lock:
-            agent = self._agent_for_task_unlocked(task, list(self._agents.values()))
+            agent = self._agent_for_task_unlocked(task, list(self._agents.select(status="online")))
         if agent and self._merge_task_agent_runtime_info(task, agent):
             self._mark_dirty()
 
@@ -1109,7 +1110,8 @@ class MasterApiServer(
         agents = self._snapshot_agents()
         remembered_launch_agents: List[Tuple[str, str]] = []
         with self._tasks_lock:
-            for task_id, task in list(self._tasks.items()):
+            for task in list(self._live_tasks()):
+                task_id = task["task_id"]
                 if str(task.get("process_status") or "") in {WAITING_TASK_STATUS, "preparing"}:
                     # Waiting tasks have no process, agent, or services to probe;
                     # the dispatch loop starts them when a slot frees up.
@@ -1117,7 +1119,8 @@ class MasterApiServer(
                 launch_mode = task.get("launch_mode", "process")
                 pid = task.get("pid")
                 runtime = self._task_runtime.get(task_id)
-                matched_agent = self._agent_for_task_unlocked(task, agents)
+                registered = self._agents.get(task.get("client_id"))
+                matched_agent = self._agent_for_task_unlocked(task, [registered] if registered else agents)
                 matched_agent_id = str((matched_agent or {}).get("id") or "").strip()
                 matched_agent_online = bool(matched_agent and self._agent_is_online(matched_agent))
                 matched_agent_exited = bool(matched_agent and matched_agent.get("client_exit"))
@@ -1265,8 +1268,41 @@ class MasterApiServer(
             # A configured priority list must never become a task's selected simulator.
             default_args = {key: value for key, value in default_args.items() if key != "simulator"}
             req = _merge_launch_default_args(req, default_args)
-        if "plugin_workflow" in req:
-            raise ValueError("Select the application workflow with the 'workflow' field, as app-ID:workflow-name.")
+        if any(key in req for key in ("workflow_ref", "plugin_workflow")):
+            raise ValueError("Select the task with applications: [application-ID:workflow-name].")
+        if "workflow" in req and not req.get("applications"):
+            raise ValueError("Select the task with applications: [application-ID:workflow-name].")
+        if "applications" in req:
+            from ucagent.core.plugins import configured_plugin_search_paths, load_plugin, resolve_application_selection
+            application_cfg = self.cfg
+            project = self._workspaces.get(req.get("workspace_id"), {})
+            if project.get("project_mode"):
+                root = pathlib.Path(project["workspace_dir"])
+                config_path = root / (req.get("config") or "config.yaml")
+                if config_path.is_file():
+                    req["config"] = str(config_path.resolve())
+                application_cfg = get_config(req.get("config"), req.get("override"), str(root), discovery=True)
+                application_cfg.update_template({"WORKSPACE": str(root), "DUT": req.get("dut_name") or "",
+                                                 "OUT": req.get("output") or ""})
+                # The child resolves relative plugin roots from its project cwd.
+                plugin_paths = application_cfg.get_value("plugin.search_paths", [])
+                if isinstance(plugin_paths, list) and all(isinstance(path, str) and path.strip() for path in plugin_paths):
+                    application_cfg = Config({"plugin": {"search_paths": [
+                        str(root / pathlib.Path(path).expanduser()) for path in plugin_paths]}})
+            paths = configured_plugin_search_paths(application_cfg)
+            sources = [load_plugin(value, search_paths=paths, check_dependencies=False)
+                       for value in req.get("application_sources", [])]
+            applications, selected = resolve_application_selection(
+                req["applications"], sources, search_paths=paths, check_dependencies=False)
+            req["application_sources"] = [str(pathlib.Path(item.source).resolve())
+                if item.python_import_root is not None else item.selector for item in applications]
+            if selected:
+                workflow_ref = f"{selected[0].plugin.name}:{selected[1].name}"
+                if req.get("workflow") not in (None, workflow_ref):
+                    raise ValueError("Task workflow identity conflicts with its application selection")
+                req["workflow"] = workflow_ref
+                req["applications"] = [workflow_ref if item.plugin.name == selected[0].plugin.name
+                                       else item.plugin.name for item in applications]
         if req.get("simulator") is not None:
             req["simulator"] = self._effective_simulator(req["simulator"])
         enabled_launch_modes = self._enabled_launch_modes()
@@ -1301,6 +1337,8 @@ class MasterApiServer(
         if not workspace_id:
             raise ValueError("'workspace_id' is required for launch")
         ws = self._get_workspace(workspace_id)
+        if ws.get("project_mode"):
+            return self._project_launch_context(req, ws)
         if ws.get("workflow_preparation"):
             return self._workflow_launch_context(req, ws)
 
@@ -1428,18 +1466,19 @@ class MasterApiServer(
     def _active_task_count(self) -> int:
         """Number of tasks currently occupying an execution slot."""
         with self._tasks_lock:
-            return self.queue.active_count(self._tasks.values())
+            return self.queue.active_count(self._live_tasks())
 
     def _waiting_tasks(self) -> List[Dict[str, Any]]:
         """Read the runtime queue's ordering from the canonical task records."""
-        with self._tasks_lock:
-            return self.queue.waiting(self._tasks.values())
+        with self._launch_lock:
+            self._save_db()
+            return self.store.waiting()
 
     def _reorder_waiting_tasks(self, task_ids: List[Any]) -> List[str]:
         """Serialize validated ordering changes with dispatch and concurrent enqueue."""
         with self._launch_lock:
             with self._tasks_lock:
-                normalized = self.queue.reorder(self._tasks.values(), task_ids)
+                normalized = self.queue.reorder(self._tasks.select(status="waiting"), task_ids)
             self._mark_dirty()
         return normalized
 
@@ -1476,7 +1515,7 @@ class MasterApiServer(
         task["waiting_request"] = dict(req)
         self._append_task_log(
             task["stderr_log_path"],
-            f"Task queued at position {len(self._waiting_tasks())}: "
+            f"Task queued: "
             f"{self._active_task_count()}/{self._max_task_count()} task slot(s) in use. "
             "It starts automatically in submission order when a slot frees up.",
         )
@@ -1487,12 +1526,18 @@ class MasterApiServer(
         """Start waiting tasks in submission order while execution slots are free."""
         while True:
             with self._launch_lock:
-                waiting = self._waiting_tasks()
+                self._save_db()
+                waiting = self.store.waiting(after=getattr(self, "_queue_scan_after", None))
+                if not waiting:
+                    self._queue_scan_after = None
+                    return
                 if not waiting or self._active_task_count() >= self._max_task_count():
                     return
                 first = next((row for row in waiting if self._workflow_capacity(row.get("waiting_request", {}))), None)
                 if first is None:
+                    self._queue_scan_after = (self.queue.order(waiting[-1]), waiting[-1]["task_id"]) if len(waiting) == 100 else None
                     return
+                self._queue_scan_after = None
                 task_id = str(first.get("task_id") or "")
                 req = dict(first.get("waiting_request") or {})
                 ws = self._workspaces.get(req.get("workspace_id"), {})
@@ -1596,12 +1641,13 @@ class MasterApiServer(
             req["child_access_key"] = secrets.token_hex(32)
             req["master"] = f"{self._cluster_master_ip('process')}:{self.port} {req['child_access_key']}"
         launch_mode = _normalize_launch_mode(req.get("launch_mode", "process"))
+        automatic_bind = launch_mode == "process" and (req.get("role") == "super" or ws.get("project_mode"))
         workspace_id = str(req.get("workspace_id") or "")
         selected_module = (req.get("selected_module") or "").strip()
         # Keep operator intent separate from resolved addresses so relaunch can allocate again.
         req.setdefault("service_requests", {name: req.get(name) for name in
                         ("export_cmd_api", "web_terminal", "web_console")})
-        reserved_ports = {int(service["port"]) for task in self._tasks.values()
+        reserved_ports = {int(service["port"]) for task in self._live_tasks()
                           if task.get("launch_mode", "process") == "process"
                           and task.get("process_status") in ACTIVE_TASK_STATUSES
                           for name in ("cmd_api", "terminal_api", "web_console")
@@ -1620,17 +1666,18 @@ class MasterApiServer(
 
         cmd_spec = str(req.get("export_cmd_api") or "")
         cmd_explicit = ":" in cmd_spec.partition(" ")[0]
-        cmd_api_host, cmd_api_port, cmd_api_password = _parse_service_spec(
-            cmd_spec, "127.0.0.1",
-            find_available_port(start_port=int(self.cfg.get_value("cmd_api.port", 8765))),
-        )
-        cmd_api_port = reserve_port(cmd_api_port, explicit=cmd_explicit, service="CMD API")
+        # Bind automatic Super services in the child to avoid a race across independent Masters.
+        cmd_default_port = (0 if automatic_bind else
+                            find_available_port(start_port=int(self.cfg.get_value("cmd_api.port", 8765))))
+        cmd_api_host, cmd_api_port, cmd_api_password = _parse_service_spec(cmd_spec, "127.0.0.1", cmd_default_port)
+        if cmd_api_port:
+            cmd_api_port = reserve_port(cmd_api_port, explicit=cmd_explicit, service="CMD API")
         cmd_api = {
             "enabled": True,
             "host": self._launch_bind_host(launch_mode, cmd_api_host),
             "port": cmd_api_port,
             "password": cmd_api_password or secrets.token_hex(8),
-            "base_url_internal": self._service_base_url(launch_mode, cmd_api_host, cmd_api_port),
+            "base_url_internal": self._service_base_url(launch_mode, cmd_api_host, cmd_api_port) if cmd_api_port else "",
             "status": "starting",
         }
         req["export_cmd_api"] = f"{cmd_api['host']}:{cmd_api['port']} {cmd_api['password']}"
@@ -1641,8 +1688,9 @@ class MasterApiServer(
             term_host, term_port, term_password = _parse_web_terminal_spec(str(web_terminal_spec))
             term_explicit = ":" in str(web_terminal_spec).partition(" ")[0]
             if not term_explicit:
-                term_port = find_available_port(start_port=term_port)
-            term_port = reserve_port(term_port, explicit=term_explicit, service="Web terminal")
+                term_port = 0 if automatic_bind else find_available_port(start_port=term_port)
+            if term_port:
+                term_port = reserve_port(term_port, explicit=term_explicit, service="Web terminal")
             # Use cmd_api password if web terminal password is not provided
             if not term_password:
                 term_password = cmd_api["password"]
@@ -1652,27 +1700,28 @@ class MasterApiServer(
                 "host": self._launch_bind_host(launch_mode, term_host),
                 "port": term_port,
                 "password": term_password,
-                "base_url_internal": self._service_base_url(launch_mode, term_host, term_port),
+                "base_url_internal": self._service_base_url(launch_mode, term_host, term_port) if term_port else "",
                 "status": "starting",
             }
         web_console = {"enabled": False, "status": "stopped"}
         web_console_spec = req.get("web_console")
         if web_console_spec not in (None, False, ""):
-            wc_host, wc_port, wc_password = _resolve_web_console_spec(web_console_spec)
+            wc_host, wc_port, wc_password = _resolve_web_console_spec(web_console_spec, bind_automatically=automatic_bind)
             wc_address = str(web_console_spec).partition(" ")[0]
             wc_explicit = ":" in wc_address and not wc_address.endswith(":-1")
-            wc_port = reserve_port(wc_port, explicit=wc_explicit, service="Web console")
+            if wc_port:
+                wc_port = reserve_port(wc_port, explicit=wc_explicit, service="Web console")
             # Use cmd_api password if web console password is not provided
             if not wc_password:
                 wc_password = cmd_api["password"]
             # Build command line argument with space-separated format
-            req["web_console"] = f"{self._launch_bind_host(launch_mode, wc_host)}:{wc_port} {wc_password}"
+            req["web_console"] = f"{self._launch_bind_host(launch_mode, wc_host)}:{wc_port or -1} {wc_password}"
             web_console = {
                 "enabled": True,
                 "host": self._launch_bind_host(launch_mode, wc_host),
                 "port": wc_port,
                 "password": wc_password,
-                "base_url_internal": self._service_base_url(launch_mode, wc_host, wc_port),
+                "base_url_internal": self._service_base_url(launch_mode, wc_host, wc_port) if wc_port else "",
                 "status": "starting",
             }
 
@@ -1848,6 +1897,13 @@ class MasterApiServer(
                                          if key in {"workflow", "plugin", "config", "backend", "output",
                                                     "selected_module", "dut_name", "launch_mode"}}
         data = json.loads(json.dumps(public))
+        display = self.store.displays.get(str(task.get("task_id", "")) + "/" + str(task.get("client_id", "")))
+        if display is not None:
+            data["display_snapshot"] = copy.deepcopy(display)
+            data["display_snapshot"]["children"] = [copy.deepcopy(self.store.workers.get(
+                task["task_id"] + "/" + task["client_id"] + "/" + child["worker_id"], child))
+                for child in display.get("children", [])]
+        data["history_complete"] = self.store.presentation_complete(task)
         if isinstance(data.get("cmd_api"), dict):
             data["cmd_api"].pop("password", None)
         if isinstance(data.get("terminal_api"), dict):
@@ -2081,8 +2137,10 @@ class MasterApiServer(
                 break
             now = _now()
             with self._agents_lock:
-                current_ids = set(self._agents.keys())
-                for aid, agent in self._agents.items():
+                current_ids = set()
+                for agent in self._agents.select(status="online"):
+                    aid = agent["id"]
+                    current_ids.add(aid)
                     is_online = self._agent_is_online(agent)
                     was_online = self._online_cache.get(aid, True)
                     if was_online and not is_online:
@@ -2097,6 +2155,9 @@ class MasterApiServer(
                                 f"Agent '{aid}' went offline (no heartbeat for {elapsed}s, host={agent.get('host', '?')})"
                             )
                     self._online_cache[aid] = is_online
+                    if not is_online:
+                        agent["monitor_offline"] = True
+                        self._mark_dirty()
             for aid in list(self._online_cache):
                 if aid not in current_ids:
                     del self._online_cache[aid]
@@ -2121,8 +2182,9 @@ class MasterApiServer(
                 self._db_lease = DirectoryLease(os.path.join(self._db_dir, "writer.lock"))
                 self._lease_finalizer = weakref.finalize(self, self._db_lease.close)
                 try:
+                    self.store = TaskStore(self._db_dir)
                     self._load_db()
-                    self.queue = TaskQueue(self._tasks.values())
+                    self.queue = TaskQueue([{"queue_seq": self.store.queue_sequence()}])
                 except BaseException:
                     self._db_lease.close()
                     raise
@@ -2152,6 +2214,8 @@ class MasterApiServer(
         """Drain listeners and retain the monitor until its current operation finishes."""
         deadline = time.monotonic() + lifecycle_timeout(timeout)
         with self._lifecycle_lock:
+            if self.store.db._closed:
+                return True, "Master API server stopped"
             self._monitor_stop.set()
             ok, message = stop_http_listeners(self, timeout=max(0, deadline - time.monotonic()))
             monitor = self._monitor_thread
@@ -2171,6 +2235,11 @@ class MasterApiServer(
             self._online_cache.clear()
             if self._dirty:
                 self._save_db()
+            scan = getattr(self, "_orphan_scan", None)
+            if scan is not None:
+                scan.close()
+                self._orphan_scan = None
+            self.store.db.close()
             self._db_lease.close()
             return True, "Master API server stopped"
 
@@ -2197,11 +2266,7 @@ class MasterApiServer(
         return " | ".join(parts) if parts else "(none)"
 
     def agent_count(self) -> Dict[str, int]:
-        online = offline = 0
+        """Count indexed registrations without loading historical client payloads."""
         with self._agents_lock:
-            for agent in self._agents.values():
-                if self._agent_is_online(agent):
-                    online += 1
-                else:
-                    offline += 1
-        return {"online": online, "offline": offline}
+            online = sum(self._agent_is_online(row) for row in self._agents.select(status="online"))
+            return {"online": online, "offline": len(self._agents) - online}

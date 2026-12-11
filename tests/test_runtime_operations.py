@@ -9,6 +9,7 @@ import pytest
 from ucagent.runtime.control.commands import CommandSession, create_registry
 from ucagent.runtime.control.controller import Controller, ControlError
 from ucagent.runtime.operations import OperationExecutor, OperationFailure, RetryPolicy, TERMINAL_STATES
+from ucagent.core.agent.settings import resolve_agent_config
 from ucagent.util.config import Config
 from ucagent.util.functions import PROCESS_CANCELLATION
 
@@ -19,9 +20,7 @@ class Agent:
     def __init__(self, workspace):
         """Initialize state only, without model, services or debugger construction."""
         self.workspace = str(workspace)
-        self.cfg = Config({"cmd_timeout": 2, "loop_settings": {
-            "max_loop_retry": 2, "retry_delay_start": 0, "retry_delay_end": 0, "loop_alive_time": 10},
-            "vibe_coding": {"short_prompts": {"inspect": "Inspect evidence"}}})
+        self.cfg = resolve_agent_config(Config({'common': {'agent': {'cmd_timeout': 2, 'loop_settings': {'max_loop_retry': 2, 'retry_delay_start': 0, 'retry_delay_end': 0, 'loop_alive_time': 10}}}, 'vibe_coding': {'short_prompts': {'inspect': 'Inspect evidence'}}}), "single").un_freeze()
         self.stage_manager = SimpleNamespace(stage_index=0, validation_revision=0)
         self.invoke_round = 0
         self.round_messages = []

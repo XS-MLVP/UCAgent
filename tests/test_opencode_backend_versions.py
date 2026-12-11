@@ -106,8 +106,7 @@ def test_prepare_renders_detected_config_with_fixture_client(tmp_path, monkeypat
     launcher.chmod(0o700)
     backend = UCAgentCmdLineBackend(
         SimpleNamespace(workspace=str(tmp_path), test_tools=(), is_break=lambda: False),
-        Config({"openai": {"model_name": "fixture-model", "openai_api_base": "https://example.invalid/v1",
-                           "openai_api_key": "fixture-secret"}}),
+        Config({'common': {'agent': {'openai': {'model_name': 'fixture-model', 'openai_api_base': 'https://example.invalid/v1', 'openai_api_key': 'fixture-secret'}}}}),
         client_config="config_opencode.yaml", executable=str(launcher),
     )
     backend.init()

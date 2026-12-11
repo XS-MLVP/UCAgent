@@ -21,15 +21,16 @@ examples/MiniWorkflow/
 
 ## 2. 运行
 
-先完成[源码安装](../01_start/00_installation.md#12-安装-ucagent-主体)，激活虚拟环境，再按[直接使用](../02_usage/01_direct.md#1-配置模型)配置模型。在仓库根目录执行：
+先完成[源码安装](../01_start/00_installation.md#路径-b源码安装)，激活虚拟环境，再按[直接使用](../02_usage/01_direct.md#1-配置模型)配置模型。在仓库根目录执行：
 
 ```bash
+python -m pip install -e .
 cd examples/MiniWorkflow
 make test
 make run ARGS="--loop"
 ```
 
-`make test` 只检查自定义工具和 Checker 是否可以导入。`make run` 会清理并创建 `output/`，复制 Calculator，再启动 UCAgent：
+`pip install -e .` 为此示例安装 `ucagent` 命令，使其能在子目录运行。`make test` 只检查自定义工具和 Checker 是否可以导入。`make run` 会清理并创建 `output/`，复制 Calculator，再启动 UCAgent：
 
 ```bash
 PYTHONPATH=. ucagent ./output/ Calculator \

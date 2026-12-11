@@ -12,7 +12,7 @@ make run-repo CASE=my_module CASE_SOURCE_ROOT=/path/to/tasks \
   SOURCE_PATH=/path/to/source-git REPO_WORKSPACE=/path/to/independent-workspace
 ```
 
-等价的工作流选择器是 `--workflow design-with-ppa:repo-module-tdd`。现有的 `make run`、`make run-chisel` 和 `unit-design-tdd` 工作流保持不变。工作区必须位于源仓库之外；两个目录互相不得包含。
+等价的工作流选择器是 `--application design-with-ppa:repo-module-tdd`。现有的 `make run`、`make run-chisel` 和 `unit-design-tdd` 工作流保持不变。工作区必须位于源仓库之外；两个目录互相不得包含。
 
 维护的 `repo_byte_increment` 案例需要一个包含 `rtl/unit.v`（模块 `Unit`，无符号 8 位 `a`/`y`，`y = (a + 1) mod 256`）的源 Git 仓库。一条命令生成配套演示源仓库后即可完整跑通：
 

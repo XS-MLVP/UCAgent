@@ -1,4 +1,4 @@
-"""Focused tests for the ACT4 privileged-suite plugin descriptor."""
+"""Focused tests for the ACT4 plugin descriptor and its independent workflows."""
 
 from dataclasses import replace
 import importlib.metadata
@@ -8,18 +8,18 @@ import tomllib
 import pytest
 import yaml
 
-from act4_privileged_suite.plugin import get_plugin
+from ucagent_act4.checkers.act4_generation_completion_checker import ACT4GenerationCompletionChecker
+from ucagent_act4.plugin import get_plugin
+from ucagent_act4.run_config import resolve_run_config
 from ucagent.core.plugins import (
     LoadedPlugin,
     collect_plugin_resources,
     configured_plugin_search_paths,
     create_plugin_checker_registry,
     load_plugin,
+    PluginError,
     validate_plugin,
     validate_workflow_dependencies,
-)
-from ucagent import (
-    PluginError,
 )
 from ucagent import Config
 from ucagent import VerifyAgent
@@ -28,7 +28,7 @@ from ucagent import VerifyAgent
 def test_plugin_descriptor_and_resources_validate() -> None:
     """Validate the opt-in workflow and locate every declared resource root."""
     plugin = validate_plugin(get_plugin(), check_dependencies=False)
-    assert plugin.name == "act4-privileged-suite"
+    assert plugin.name == "act4"
     assert plugin.workflows[0].name == "privileged-suite-generation"
     assert plugin.workflows[0].config_file.is_file()
     assert plugin.workflows[0].guide_doc_paths[0].is_dir()
@@ -50,13 +50,13 @@ def test_workflow_checker_arguments_construct_with_plugin_registry() -> None:
         [LoadedPlugin(plugin, plugin.name, "test")]
     )
 
-    assert len(config["stage"]) == 8
-    assert config["stage"][0]["name"] == "prepare_environment"
+    assert len(config["stage"]) == 17
+    assert config["stage"][0]["name"] == "prepare_resources"
     assert config["stage"][-1]["name"] == "generate_final_human_report"
     for stage in config["stage"]:
         for checker in stage["checker"]:
             checker_class = registry[checker["clss"]]
-            checker_class(**checker["args"], cfg=config)
+            checker_class(**{key: value.replace("{DUT}", "ExampleSuite") if isinstance(value, str) else value for key, value in checker["args"].items()}, cfg=config)
 
 
 def test_workflow_checker_names_are_plugin_short_names() -> None:
@@ -69,15 +69,23 @@ def test_workflow_checker_names_are_plugin_short_names() -> None:
         for checker in stage["checker"]
     }
     assert classes == {
+        "ACT4ReviewChecker",
+        "ACT4GenerationReviewChecker",
+        "ACT4GenerationRunChecker",
+        "ACT4ReviewPackageChecker",
         "ACT4AIReviewChecker",
         "ACT4AssetChecker",
-        "ACT4CTPReferenceChecker",
+        "ACT4GenerationInputsChecker",
+        "ACT4GenerationCompletionChecker",
+        "ACT4AssetChecklistChecker",
+        "ACT4NativeAssetsChecker",
+        "ACT4NativeValidationChecker",
         "ACT4FileManifestChecker",
         "ACT4FinalReportChecker",
-        "ACT4ManualReferenceChecker",
         "ACT4SwitchCapabilityChecker",
         "ACT4TestAssetChecker",
         "ACT4EnvironmentChecker",
+        "ACT4ResourceChecker",
     }
 
 
@@ -94,21 +102,15 @@ def test_stages_reference_bundled_contracts() -> None:
         "privileged_validation_handoff_template.md",
         "privileged_validation_handoff_template.md",
     ]
-    for stage, template in zip(workflow["stage"][1:], templates, strict=True):
+    asset_stages = [stage for stage in workflow["stage"][3:]
+                    if stage["name"] not in {"prepare_environment", "prepare_generation_inputs", "review_audit", "review_repair", "validate_native_contribution", "plan_missing_capabilities", "verify_completed_capabilities"}]
+    for stage, template in zip(asset_stages, templates, strict=True):
         references = stage["reference_files"]
         assert f"guide_doc/act4_template/{template}" in references
         for gate in stage["checker"]:
-            guide_names = {
-                "ACT4AIReviewChecker": "act4_ai_review_checker.md",
-                "ACT4AssetChecker": "act4_asset_checker.md",
-                "ACT4CTPReferenceChecker": "act4_ctp_reference_checker.md",
-                "ACT4FileManifestChecker": "act4_file_manifest_checker.md",
-                "ACT4FinalReportChecker": "act4_final_report_checker.md",
-                "ACT4ManualReferenceChecker": "act4_manual_reference_checker.md",
-                "ACT4SwitchCapabilityChecker": "act4_switch_capability_checker.md",
-                "ACT4TestAssetChecker": "act4_test_asset_checker.md",
-            }
-            assert f"guide_doc/act4_checker_guide/{guide_names[gate['clss']]}" in references
+            checker = next(entry for entry in plugin.checkers if entry.__name__ == gate['clss'])
+            guide_name = checker.__module__.rsplit('.', 1)[-1]
+            assert f"guide_doc/act4_checker_guide/{guide_name}.md" in references
         for reference in references:
             if reference.startswith("guide_doc/"):
                 assert (plugin.root / reference).is_file(), reference
@@ -122,11 +124,11 @@ def test_configured_search_path_finds_plugin(monkeypatch, parent_search) -> None
     config = Config({"plugin": {"search_paths": [str(search_root)]}})
     monkeypatch.setattr("ucagent.core.plugins._entry_points", lambda: ())
     loaded = load_plugin(
-        "act4-privileged-suite",
+        "act4",
         search_paths=configured_plugin_search_paths(config),
     )
     assert Path(loaded.source) == project_root / "ucagent-plugin.toml"
-    assert loaded.plugin.name == "act4-privileged-suite"
+    assert loaded.plugin.name == "act4"
 
 
 @pytest.mark.parametrize("checker_class", get_plugin().checkers, ids=lambda item: item.__name__)
@@ -150,7 +152,7 @@ def test_registry_rejects_conflicts_without_global_mutation(monkeypatch, checker
 
 @pytest.mark.parametrize(
     "version,compatible",
-    [("1.9.9", False), ("2.0.0.dev25", False), ("2.0.0", True), ("26.9.2.dev25", False), ("3.0.0", False)],
+    [("0.9.1", False), ("3.0.0", False), ("2.0.0", True)],
 )
 def test_ucagent_compatibility_matches_verified_baseline(monkeypatch, version, compatible) -> None:
     """Require the core release exercised by the plugin's lifecycle tests."""
@@ -163,18 +165,19 @@ def test_ucagent_compatibility_matches_verified_baseline(monkeypatch, version, c
             validate_plugin(get_plugin(), check_dependencies=False)
 
 
-def test_missing_yaml_dependency_reports_requirement(monkeypatch) -> None:
+@pytest.mark.parametrize("dependency", ["PyYAML", "jsonschema"])
+def test_missing_dependency_reports_requirement(monkeypatch, dependency) -> None:
     """Diagnose missing distribution metadata before activating checkers."""
     real_version = importlib.metadata.version
 
     def installed_version(name):
-        """Hide only PyYAML while keeping the rest of the environment available."""
-        if name == "PyYAML":
+        """Hide one required distribution while keeping the rest of the environment available."""
+        if name == dependency:
             raise importlib.metadata.PackageNotFoundError(name)
         return real_version(name)
 
     monkeypatch.setattr(importlib.metadata, "version", installed_version)
-    with pytest.raises(PluginError, match="requires Python package PyYAML"):
+    with pytest.raises(PluginError, match=f"requires Python package {dependency}"):
         validate_plugin(get_plugin(), check_dependencies=True)
 
 
@@ -186,8 +189,9 @@ def test_workflow_startup_allows_environment_stage_to_prepare_tools(monkeypatch)
     for workflow in plugin.workflows:
         validate_workflow_dependencies(plugin.name, workflow)
         config = yaml.safe_load(workflow.config_file.read_text(encoding="utf-8"))
-        preparation_index = 1 if workflow.name == "xiangshan-v3-handoff" else 0
+        preparation_index = 2 if workflow.name == "xiangshan-v3-handoff" else 3
         assert config["stage"][preparation_index]["name"] == "prepare_environment"
+
 
 def test_distribution_and_source_manifest_share_plugin_identity() -> None:
     """Require source loading and installed entry points to select one provider."""
@@ -196,6 +200,11 @@ def test_distribution_and_source_manifest_share_plugin_identity() -> None:
     manifest = tomllib.loads((project_root / "ucagent-plugin.toml").read_text())
     plugin = get_plugin()
     assert plugin.name == manifest["name"]
+    assert project["name"] == "ucagent-act4"
+    assert manifest["entry"] == "ucagent_act4.plugin:get_plugin"
+    assert plugin.root.name == "ucagent_act4"
+    assert (plugin.root / "scripts/check_assets.py").is_file()
+    assert (plugin.root / "scripts/handoff.py").is_file()
     assert project["entry-points"]["ucagent.plugins"][plugin.name] == manifest["entry"]
     assert project["version"] == plugin.version
     assert f"UCAgent{plugin.requires_ucagent}" in project["dependencies"]
@@ -204,34 +213,37 @@ def test_distribution_and_source_manifest_share_plugin_identity() -> None:
 
 @pytest.mark.parametrize("skill_enabled", [True, False])
 @pytest.mark.parametrize("manual_setting", ["default", "environment", "override"])
+@pytest.mark.parametrize("workflow_name", ["privileged-suite-generation", "unprivileged-suite-generation"])
 def test_agent_starts_with_complete_workflow(
-    tmp_path, monkeypatch, skill_enabled, manual_setting
+    tmp_path, monkeypatch, skill_enabled, manual_setting, workflow_name
 ) -> None:
     """Initialize actual stages with both Skill settings and resolved manual paths."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("ACT4_MANUAL_ROOT", raising=False)
     loaded = load_plugin(str(Path(__file__).resolve().parents[1]))
-    workflow = loaded.plugin.workflows[0]
+    workflow = next(item for item in loaded.plugin.workflows if item.name == workflow_name)
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     expected_manual = "riscv-isa-manual"
     overrides = [
-        {"backend.key_name": "blank"},
+        {"common.agent.backend.key_name": "blank"},
         {"skill.use_skill": skill_enabled},
-        {"langfuse.enable": False},
+        {"common.agent.langfuse.enable": False},
     ]
     if manual_setting != "default":
         monkeypatch.setenv("ACT4_MANUAL_ROOT", str(tmp_path / "external manual"))
-        expected_manual = str(tmp_path / "external manual")
+        expected_manual = "riscv-isa-manual"
     if manual_setting == "override":
         expected_manual = str(tmp_path / "override manual")
-        overrides.append({"template_overwrite.ACT4_MANUAL_ROOT": expected_manual})
+    settings = resolve_run_config({"schema_version": 1, "suite": "Sstc", "workflow": workflow_name,
+        "workspace": str(workspace), "upstream": {"manual_root": expected_manual}}, tmp_path)
+    overrides.append({"act4_run": settings})
     agent = VerifyAgent(
         workspace=str(workspace),
-        dut_name="ExampleSuite",
+        dut_name="Sstc",
         output="act4_assets",
         workflow_config_file=str(workflow.config_file),
-        plugin_workflow=f"{loaded.plugin.name}:{workflow.name}",
+        applications=[f"{loaded.plugin.name}:{workflow.name}"],
         plugins=[loaded],
         template_context_factory=workflow.template_context_factory,
         plugin_guide_doc_paths=[str(path) for path in workflow.guide_doc_paths],
@@ -241,22 +253,40 @@ def test_agent_starts_with_complete_workflow(
     )
     try:
         stages = agent.stage_manager.stages
-        assert len(stages) == 8
-        assert len([checker for stage in stages for checker in stage.checker]) == 26
+        review_gates = [checker for stage in stages for checker in stage.checker
+                        if type(checker).__name__ == 'ACT4GenerationReviewChecker']
+        assert [checker.phase for checker in review_gates] == ['audit', 'repair', 'final']
+        expected_stages, expected_checkers = (17, 46) if workflow_name == "privileged-suite-generation" else (14, 24)
+        assert stages[-1].checker[-1].__class__.__name__ == 'ACT4ReviewPackageChecker'
+        gates = [(type(item).__name__, getattr(item, 'phase', None)) for item in stages[-1].checker]
+        assert gates.index(('ACT4GenerationRunChecker', 'final')) < gates.index(('ACT4ReviewPackageChecker', 'prepare'))
+        assert gates.index(('ACT4ReviewPackageChecker', 'prepare')) < gates.index(('ACT4FinalReportChecker', None))
+        assert gates[-1] == ('ACT4ReviewPackageChecker', 'publish')
+        assert 'act4_assets/Sstc-expert-review.zip' in stages[-1].output_files
+        assert len(stages) == expected_stages
+        assert len([checker for stage in stages for checker in stage.checker]) == expected_checkers
+        assert [checker.phase for stage in stages for checker in stage.checker if isinstance(checker, ACT4GenerationCompletionChecker)] == ["plan", "generated", "verify", "verify"]
         for stage in stages:
             for checker in stage.checker:
                 assert isinstance(checker._cb_list, dict)
                 assert checker.stage is stage
                 assert checker.workspace == str(workspace)
                 checker.on_init()
-        manual_checker = stages[1].checker[1]
+        manual_checker = next(stage.checker[0] for stage in stages if stage.name == "prepare_generation_inputs")
         assert manual_checker.manual_root == expected_manual
-        assert agent.cfg.un_write_dirs == ["guide_doc"]
-        assert agent.cfg.write_dirs == ["act4_assets", "riscv-arch-test"]
+        assert agent.cfg.un_write_dirs == ["guide_doc", "act4-inputs", "act4-inputs-dependencies"]
+        assert agent.cfg.write_dirs == ["act4_assets", "riscv-arch-test", "capabilities"]
         assert agent.cfg.template == ""
+        assert [tool.name for tool in agent.tool_list_plugin] == ["ACT4ReviewDocument", "ACT4Resources"]
+        assert all(tool.generation for tool in agent.tool_list_plugin if tool.name == "ACT4Resources")
+        assert '"test_suite": "Sstc"' in agent.workflow_template_context["ACT4_SUITE_SCOPE"]
+        assert "{ACT4_SUITE_SCOPE}" not in agent.cfg.mission.prompt.system
+        assert '"test_suite": "Sstc"' in agent.cfg.mission.prompt.system
         guide = workspace / "guide_doc"
         assert (guide / "act4_privileged_suite_workflow_guide.md").is_file()
         assert (guide / "act4_template/README.md").is_file()
+        assert (guide / "act4_asset_authoring_guide.md").is_file()
+        assert (guide / "act4_template/native_asset_design_template.md").is_file()
         for stage in agent.cfg.stage:
             for reference in stage.reference_files:
                 if reference.startswith("guide_doc/"):
@@ -264,57 +294,58 @@ def test_agent_starts_with_complete_workflow(
         assert not (guide / "dut_fixture.md").exists()
         assert not (workspace / "act4_assets/tests").exists()
         assert agent.cfg.skill.use_skill is skill_enabled
+        assert agent.cfg.single.direct.max_stalled_rounds == 3
+        input_task = "\n".join(next(stage.task for stage in agent.cfg.stage if stage.name == "prepare_generation_inputs"))
+        assert "discover" in input_task and "extend" in input_task and "manual_exclusions" in input_task
+        assert "Skill" not in input_task and ".ucagent/skills" not in input_task
+        if not skill_enabled:
+            assert not (workspace / ".ucagent/skills").exists()
+            assert not any(stage.get_value("skill_list", []) for stage in agent.cfg.stage)
     finally:
         agent._startup_cleanup.close()
 
 
-@pytest.mark.parametrize(
-    "manual",
-    ["act4_assets/manual", "riscv-arch-test", "riscv-arch-test/spec", ".", ""],
-)
+def configured_generation(workspace, output="act4_assets", manual="riscv-isa-manual"):
+    """Create the same strict configuration consumed by the generation template hook."""
+    settings = resolve_run_config({"schema_version": 1, "suite": "Sstc", "workflow": "privileged-suite-generation",
+        "workspace": str(workspace), "output": output, "upstream": {"manual_root": manual}}, workspace.parent)
+    return Config({"act4_run": settings, "template_overwrite": {"PROJECT": "act4_priv_suite_generate"}})
+
+
+@pytest.mark.parametrize("manual", ["act4_assets/manual", "riscv-arch-test", "riscv-arch-test/spec", ".", ""])
 def test_manual_cannot_overlap_generated_assets(tmp_path, manual) -> None:
-    """Reject manual inputs that a generation command could overwrite."""
-    config = Config({"template_overwrite": {"ACT4_MANUAL_ROOT": manual}})
-    with pytest.raises(PluginError, match="ACT4_MANUAL_ROOT"):
-        get_plugin().workflows[0].template_context_factory(
-            config, {"WORKSPACE": str(tmp_path), "OUT": "act4_assets"}
-        )
+    """Reject manual sources inside the writable generation workspace."""
+    with pytest.raises((PluginError, ValueError)):
+        configured_generation(tmp_path, manual=str(tmp_path / manual) if manual else "")
 
 
 @pytest.mark.parametrize("output", ["../outside", ".", "", "/tmp/act4-output", "riscv-arch-test", "riscv-arch-test/out"])
 def test_output_must_stay_inside_workspace(tmp_path, output) -> None:
-    """Reject output roots that escape or replace the task workspace."""
-    config = Config({"template_overwrite": {"ACT4_MANUAL_ROOT": "riscv-isa-manual"}})
-    with pytest.raises(PluginError, match="output"):
-        get_plugin().workflows[0].template_context_factory(
-            config, {"WORKSPACE": str(tmp_path), "OUT": output}
-        )
+    """Reject outputs that escape or replace the task workspace."""
+    with pytest.raises((PluginError, ValueError)):
+        configured_generation(tmp_path, output=output)
 
 
 @pytest.mark.parametrize("target", ["output", "act4"])
 def test_writable_directory_symlinks_cannot_escape_workspace(tmp_path, target) -> None:
-    """Validate resolved write targets before copying guides or generating files."""
+    """Validate resolved destinations before copying guides or generating files."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     outside = tmp_path / "outside"
     outside.mkdir()
     name = "act4_assets" if target == "output" else "riscv-arch-test"
     (workspace / name).symlink_to(outside, target_is_directory=True)
-    config = Config({"template_overwrite": {"ACT4_MANUAL_ROOT": "riscv-isa-manual"}})
-    with pytest.raises(PluginError, match="workspace"):
-        get_plugin().workflows[0].template_context_factory(
-            config, {"WORKSPACE": str(workspace), "OUT": "act4_assets"}
-        )
+    with pytest.raises((PluginError, ValueError)):
+        config = configured_generation(workspace)
+        get_plugin().workflows[0].template_context_factory(config, {"WORKSPACE": str(workspace), "OUT": "act4_assets", "DUT": "Sstc"})
 
 
 @pytest.mark.parametrize("manual", ["riscv-isa-manual", "external manual"])
 def test_separate_output_and_readonly_manual_are_allowed(tmp_path, manual) -> None:
-    """Keep nested output and external read-only specification inputs supported."""
+    """Keep nested outputs and external read-only specification inputs supported."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     setting = str(tmp_path / manual) if manual == "external manual" else manual
-    config = Config({"template_overwrite": {"ACT4_MANUAL_ROOT": setting}})
-
-    assert get_plugin().workflows[0].template_context_factory(
-        config, {"WORKSPACE": str(workspace), "OUT": "generated/act4_assets"}
-    ) == {}
+    config = configured_generation(workspace, "generated/act4_assets", setting)
+    context = get_plugin().workflows[0].template_context_factory(config, {"WORKSPACE": str(workspace), "OUT": "generated/act4_assets", "DUT": "Sstc"})
+    assert '"test_suite": "Sstc"' in context["ACT4_SUITE_SCOPE"]

@@ -16,7 +16,7 @@ def test_later_stage_can_read_and_update_previous_output(tmp_path, backend, scop
     relative = "out/shared.txt"
     agent = make_agent(tmp_path, stages=[stage("first", output_files=[relative]),
                                        stage("second", output_files=[relative])],
-                       config_overrides={"backend.key_name": backend})
+                       config_overrides={"common.agent.backend.key_name": backend})
     observed = []
 
     def run(worker):
@@ -56,7 +56,7 @@ def test_split_worker_can_create_only_its_output_parent_directories(tmp_path, ba
     """Nested output scaffolding is writable without granting sibling files or directories."""
     relative = "out/nested/deep/result.txt"
     agent = make_agent(tmp_path, stages=[stage("split", output_files=[relative])],
-                       config_overrides={"backend.key_name": backend})
+                       config_overrides={"common.agent.backend.key_name": backend})
 
     def run(worker):
         """Create required directories and prove task output fences still reject siblings."""
@@ -87,7 +87,7 @@ def test_split_input_only_artifact_is_reported_and_enforced_as_read_only(tmp_pat
     source = "out/reference.txt"
     output = "out/result.txt"
     agent = make_agent(tmp_path, stages=[stage("one", output_files=[output])],
-                       config_overrides={"backend.key_name": backend})
+                       config_overrides={"common.agent.backend.key_name": backend})
     (tmp_path / "out").mkdir(exist_ok=True)
     (tmp_path / source).write_text("reference evidence")
 
@@ -239,7 +239,7 @@ def test_stage_handoff_can_update_inputs_without_listing_them_as_outputs(
                    stage("environment", stage=[stage("bundle", output_files=[api]),
                                                stage("fixture", output_files=[api])]))
     agent = make_agent(tmp_path, stages=[stage("create_dut", output_files=[api]), environment],
-                       config_overrides={"backend.key_name": backend})
+                       config_overrides={"common.agent.backend.key_name": backend})
     observed = []
 
     def run(worker):

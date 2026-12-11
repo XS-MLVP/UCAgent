@@ -3,7 +3,6 @@ runtime_options:
   rtl2spec_export_figures: false
 template_overwrite:
   XS_CONFIG: '$(XIANGSHAN_CONFIG: DefaultConfig)'
-call_time_out: 3660
 tools:
   selected_tools:
   - RoleInfo
@@ -184,3 +183,7 @@ stage:
       output_dir: '{OUT}'
       config: '{XS_CONFIG}'
       phase: final
+
+common:
+  agent:
+    call_time_out: 3660

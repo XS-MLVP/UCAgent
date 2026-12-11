@@ -574,7 +574,8 @@ def _parse_web_terminal_spec(spec: str) -> Tuple[str, int, str]:
     return _parse_service_spec(spec, "127.0.0.1", 8818)
 
 
-def _resolve_web_console_spec(spec: Any) -> Tuple[str, int, str]:
+def _resolve_web_console_spec(spec: Any, *, bind_automatically: bool = False) -> Tuple[str, int, str]:
+    """Resolve the requested address, deferring automatic binds to managed child listeners."""
     raw = "" if spec in (None, True, "__default__", "__bare__", "__enabled__") else str(spec).strip()
     if not raw or raw == "-1":
         host = "localhost"
@@ -608,15 +609,18 @@ def _resolve_web_console_spec(spec: Any) -> Tuple[str, int, str]:
             ) from exc
         password = parts[2] if len(parts) == 3 else ""
         if port == -1:
-            port = find_available_port(start_port=8000, end_port=65535)
+            port = 0 if bind_automatically else find_available_port(start_port=8000, end_port=65535)
         elif port < 1 or port > 65535:
             raise ValueError(
                 f"Invalid --web-console value '{raw}'. Port must be in range 1..65535."
             )
         elif not is_port_free(host, port):
             raise ValueError(f"Port {port} on host '{host}' is unavailable for --web-console.")
-    if raw in {"", "-1"} and not is_port_free(host, port):
-        port = find_available_port(start_port=port, end_port=65535)
+    if raw in {"", "-1"}:
+        if bind_automatically:
+            port = 0
+        elif not is_port_free(host, port):
+            port = find_available_port(start_port=port, end_port=65535)
     return host, port, password
 
 
@@ -810,11 +814,3 @@ def _normalize_arg_list(value: Any) -> List[str]:
         return result
     text = str(value).strip()
     return [text] if text else []
-
-
-def _default_launch_root() -> str:
-    """Locate the source examples without importing a launch entrypoint."""
-    import ucagent
-
-    cli_dir = os.path.dirname(os.path.abspath(ucagent.__file__))
-    return os.path.abspath(os.path.join(cli_dir, os.pardir, "examples"))

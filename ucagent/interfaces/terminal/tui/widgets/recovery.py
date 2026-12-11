@@ -22,6 +22,20 @@ BUDGET_LABELS = {
 }
 
 
+def status_label(state):
+    """Name primary Agent states consistently while distinguishing execution from accepted results."""
+    return {
+        "pending": "Pending", "queued": "Queued", "preparing": "Preparing",
+        "starting": "Starting", "running": "Running", "idle": "Idle", "pausing": "Pausing",
+        "paused": "Paused", "waiting_human": "Waiting for human", "waiting_dependency": "Waiting for dependency",
+        "validating": "Validating", "verified": "Verified", "completed": "Execution complete", "succeeded": "Succeeded",
+        "needs_attention": "Needs Super attention",
+        "failed": "Failed", "cancelling": "Cancelling", "cancelled": "Cancelled", "stopping": "Ending execution",
+        "stopped": "Execution ended", "interrupted": "Interrupted", "handoff": "Switching workflow",
+        "unknown": "Unknown",
+    }.get(state, state)
+
+
 def reason_label(issue):
     """Name the policy category without guessing from a provider error."""
     return REASONS.get((issue or {}).get("kind"), "Needs attention")
@@ -63,17 +77,20 @@ class RecoveryPanel(Vertical):
         state = snapshot.get("status", "unknown")
         self.set_class(bool(issue), "attention")
         if issue:
-            title = "⏸ " + reason_label(issue)
+            title = status_label(state) + " · " + reason_label(issue)
             if sub:
                 title += " · Attempt ended; Super owns recovery"
-            elif snapshot.get("readonly"):
-                title += " · Process ended; retry from Global"
+            elif snapshot.get("process_status") in {"stopped", "failed"}:
+                title += " · Process ended; continue from Global"
             summary = issue.get("summary", "")[:240] + "\nNext: " + issue.get("next_action", "")[:180]
         else:
-            title = {"running": "● Running", "verified": "✓ Task verified", "succeeded": "✓ Completed",
-                     "completed": "✓ Completed", "waiting_dependency": "◷ Waiting for dependency", "queued": "◷ Queued",
-                     "failed": "✕ Terminated", "cancelled": "Cancelled"}.get(state, state)
+            title = status_label(state)
             summary = ""
+        warnings = snapshot.get("warnings") or []
+        if warnings:
+            title += f" · {len(warnings)} warning(s)"
+            details = "\n".join(f"Warning ({row['step']}): {row['message'][:240]}" for row in warnings[:3])
+            summary = "\n".join(part for part in (summary, details) if part)
         planning = recovery.get("planning", {})
         if planning and not sub:
             title += f" · Planning {planning['used']}/{planning['limit']}"

@@ -17,16 +17,16 @@ init_workspace:
 		echo "clean output"; \
 		rm output -rf || true; \
 		cp -r ../../output output; \
-		rm output/.ucagent -f || true; \
+		rm -rf output/.ucagent; \
 	fi
 
-# default init with mcp server no file tools
+# Expose the verification and file tools required by the incremental workflow
 init: init_workspace
-	$(CMD) output/ Adder --config inc.yaml -hm --tui --mcp-server-no-file-tools --no-embed-tools $(ARGS)
+	$(CMD) output/ Adder --application unittest:incremental -hm --tui --mcp-server --no-embed-tools $(ARGS)
 
 
 init_test: init_workspace
-	$(CMD) output/ Adder --config inc.yaml -s -hm --tui --no-embed-tools $(ARGS)
+	$(CMD) output/ Adder --application unittest:incremental -s -hm --tui --mcp-server --no-embed-tools $(ARGS)
 
 
 diff:

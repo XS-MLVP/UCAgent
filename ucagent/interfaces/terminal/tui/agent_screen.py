@@ -8,11 +8,11 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.reactive import reactive
 from textual.screen import Screen
-from textual.widgets import Static, Tree, HelpPanel, Button
-from ucagent.interfaces.terminal.tui.widgets.recovery import RecoveryPanel, RecoveryDialog
+from textual.widgets import Static, Tree, HelpPanel, Button, Input, Footer
+from ucagent.interfaces.terminal.tui.widgets.recovery import RecoveryPanel, RecoveryDialog, status_label
 
 from ucagent.interfaces.terminal.presentation import format_mission, format_status, format_data
-from ucagent.interfaces.terminal.tui.agent_view import SubAgentView
+from ucagent.interfaces.terminal.tui.agent_view import SubAgentView, SuperAgentView
 from ucagent.interfaces.terminal.tui.event_display import event_channel
 from ucagent.interfaces.terminal.tui.screens.theme_picker import ThemePickerScreen
 from ucagent.interfaces.terminal.tui.widgets.task_panel import (
@@ -45,6 +45,7 @@ class AgentTaskPanel(TaskPanel):
         yield Static(id="mission-title", classes="section-title", markup=False)
         yield Static(id="task-list", markup=False)
         yield Static(id="task-detail", markup=False)
+        yield Static(id="workers-notice", markup=False)
         yield Tree("Sub agents", id="sub-tree")
         yield Static("Changed Files", classes="section-title")
         yield Static(id="changed-files", markup=False)
@@ -68,7 +69,7 @@ class AgentTaskPanel(TaskPanel):
         mission = snapshot.get("mission")
         if mission:
             live = snapshot.get("connected") and (snapshot.get("role") != "sub"
-                or snapshot.get("status") in {"running", "submitted", "cancelling"})
+                or snapshot.get("status") in {"running", "validating", "cancelling"})
             delta = max(0, time.monotonic() - self._clock_received) if live else 0
             self.query_one("#task-list", Static).update(Text.from_ansi("\n".join(format_mission(
                 mission, use_skills=snapshot.get("use_skills", False), elapsed_delta=delta))))
@@ -100,14 +101,24 @@ class AgentTaskPanel(TaskPanel):
         if snapshot.get("artifacts"): detail.extend(["", "Artifacts", *snapshot["artifacts"].keys()])
         self.query_one("#task-detail", Static).update("\n".join(detail))
         tree = self.query_one("#sub-tree", Tree)
-        tree.display = not sub and bool(snapshot.get("children"))
-        rows = [((x.get("client_id"), x["worker_id"]), x.get("display_name", x["worker_id"]), x.get("status", ""))
+        tree.display = not sub
+        notice = self.query_one("#workers-notice", Static)
+        notice.display = not sub and bool(snapshot.get("workers_error"))
+        notice.update(snapshot.get("workers_error", ""))
+        rows = [((x.get("client_id"), x["worker_id"]), x.get("display_name", x["worker_id"])
+                 + (" · previous run" if x.get("client_id") not in {None, snapshot.get("client_id")} else "")
+                 + (f" · {len(x['warnings'])} warning(s)" if x.get("warnings") else ""), status_label(x.get("status", "unknown")))
                 for x in snapshot.get("children", [])]
+        if not sub:
+            if snapshot.get("workers_has_previous"):
+                rows.extend([("first", "First Sub page", ""), ("previous", "Previous Sub page", "")])
+            if snapshot.get("workers_has_more"):
+                rows.append(("next", "Next Sub page", ""))
         if rows != self.child_rows:
             selected = tree.cursor_node.data if tree.cursor_node else None
             tree.clear()
             for key, name, state in rows:
-                node = tree.root.add_leaf(Text(f"{state} · {name}"), data=key)
+                node = tree.root.add_leaf(Text(f"{state} · {name}" if state else name), data=key)
                 if selected == key: tree.move_cursor(node)
             # Preserve the root state across refreshes, including child removal/reappearance.
             if self.child_rows is None: tree.root.expand()
@@ -116,6 +127,9 @@ class AgentTaskPanel(TaskPanel):
         changed = Text()
         for row in snapshot.get("changed_files", [])[:5]:
             age = row.get("age_seconds")
+            if age is None and row.get("mtime"):
+                observed_at = snapshot.get("captured_at", time.time()) if snapshot.get("final") else time.time()
+                age = max(0, observed_at - row["mtime"])
             when = fmt_time_stamp(row["mtime"]) if row.get("mtime") else ""
             if age is not None and age < 180: when += f" ({fmt_time_deta(age)})"
             path = row["path"] + (" (deleted)" if row.get("deleted") else "")
@@ -126,9 +140,15 @@ class AgentTaskPanel(TaskPanel):
         for tool in snapshot.get("tools", []):
             tools.append(f"{tool['name']}({tool['call_count']}) ", style="yellow" if tool["is_hot"] else "")
         self.query_one("#tool-status", Static).update(tools)
-        state = f"{snapshot.get('status', 'unknown')} | {snapshot.get('task_id', '')}"
+        state = f"{status_label(snapshot.get('status', 'unknown'))} | {snapshot.get('task_id', '')}"
+        if snapshot.get("process_status"):
+            state += f" | Process: {snapshot['process_status']}"
+        if snapshot.get("evidence_status"):
+            state += f" | Evidence: {snapshot['evidence_status']}"
         if snapshot.get("readonly"): state += " | read-only"
-        if snapshot.get("connected") is False: state += " | disconnected"
+        if snapshot.get("connected") is False and not snapshot.get("final"): state += " | disconnected"
+        if snapshot.get("partial"): state += " | last saved state; final snapshot unavailable"
+        elif snapshot.get("final"): state += " | saved final state"
         if snapshot.get("statistics"): state += "\n" + format_status(snapshot["statistics"])
         self.query_one("#status-summary", Static).update(Text(state))
 
@@ -138,7 +158,7 @@ class AgentStatusBar(StatusBar):
 
     def on_mount(self, event):
         event.prevent_default()
-        self.query_one("#status-hint", Static).update("F1 shortcuts · Esc back")
+        self.query_one("#status-hint", Static).update("F1 shortcuts")
 
     def update_snapshot(self, snapshot):
         stats = snapshot.get("statistics", {})
@@ -147,7 +167,7 @@ class AgentStatusBar(StatusBar):
         parts.extend([f"Backend: {snapshot.get('backend', '—')}",
                       f"Stream: {stats.get('Stream', '—')}",
                       f"Mode: {stats.get('Interaction Mode', '—')}"])
-        if snapshot.get("role") == "sub": parts.insert(0, f"Sub: {snapshot.get('status', 'unknown')}")
+        if snapshot.get("role") == "sub": parts.insert(0, f"Sub: {status_label(snapshot.get('status', 'unknown'))}")
         self._raw_text = " | ".join(parts)
         self.query_one("#status-left", Static).update(Text(self._truncate_left(self._raw_text)))
 
@@ -156,13 +176,17 @@ class AgentScreen(Screen):
     """A persistent execution page with the same layout and controls as VerifyApp."""
 
     CSS_PATH = "styles/default.tcss"
-    CSS = "#sub-tree { height: auto; max-height: 12; } #task-detail { height: auto; }"
+    CSS = """
+    #sub-tree { height: auto; max-height: 12; }
+    #task-detail, #workers-notice { height: auto; }
+    """
     # Recovery controls must not take the initial command input focus.
     AUTO_FOCUS = "#console-input"
 
-    BINDINGS = [Binding("escape", "back", "Back", priority=True),
-                Binding("ctrl+c", "interrupt", "Cancel operation", priority=True),
-                Binding("ctrl+q", "back", "Back", priority=True),
+    BINDINGS = [Binding("escape", "back", "Back", priority=True, key_display="ESC",
+                        tooltip="Return to the previous screen"),
+                Binding("ctrl+c", "interrupt", "Pause execution", priority=True),
+                Binding("ctrl+q", "back", "Back", priority=True, show=False),
                 Binding("f1", "toggle_help", "Help"),
                 Binding("ctrl+t", "choose_theme", "Theme")]
     BINDINGS += [Binding(key, "split_" + direction, show=False, priority=True)
@@ -178,6 +202,7 @@ class AgentScreen(Screen):
         self.title_text = title or (getattr(view, "worker_id", None) or view.task_id)
         self.cursors = {"activity": None, "system": None}
         self.stream_id = None
+        self._restored_identity = None
         self.result_displayed = None
         self.history = []
         self.history_index = 0
@@ -202,6 +227,7 @@ class AgentScreen(Screen):
             with Vertical(id="console-container"):
                 yield ConsoleWidget(id="console", prompt="(UnityChip) ", owner=self, event_output=True)
                 yield AgentStatusBar(id="status-bar")
+        yield Footer(id="agent-footer", show_command_palette=False)
 
     def on_mount(self):
         self.messages_panel = self.query_one(MessagesPanel)
@@ -221,10 +247,66 @@ class AgentScreen(Screen):
         self.snapshot_timer = self.set_interval(1.0, self.refresh_view)
         self.call_after_refresh(self.start_refresh)
 
+    def on_screen_suspend(self):
+        """Pause inactive page timers; in-flight results remain guarded by page identity."""
+        if self.is_mounted:
+            self.view_timer.pause()
+            self.snapshot_timer.pause()
+
     def on_screen_resume(self):
         """Refresh a reopened page immediately while retaining its draft, scroll and content."""
         if self.is_mounted:
+            self.view_timer.resume()
+            self.snapshot_timer.resume()
             self.call_after_refresh(self.start_refresh)
+
+    def save_ui_state(self):
+        """Detach execution-scoped drafts and view state before releasing widgets."""
+        if not self.stream_id or not self.is_mounted:
+            return
+        tree = self.query_one("#sub-tree", Tree)
+        self.app.page_states.save(self.stream_id, {
+            "draft": self.query_one("#console-input", Input).value,
+            "messages": self.messages_panel.export_state(), "console": self.console_panel.export_state(),
+            "messages_auto_scroll": self.messages_panel.auto_scroll,
+            "cursors": self.cursors, "history": self.history, "result_displayed": self.result_displayed,
+            "task_width": self.task_width, "console_height": self.console_height,
+            "expanded": tree.root.is_expanded, "selected": tree.cursor_node.data if tree.cursor_node else None,
+            "scroll": [(name, self.query_one(name).scroll_x, self.query_one(name).scroll_y)
+                       for name in ("#task-panel", "#messages-panel", "#console-output")],
+            "worker_cursor": getattr(self.view, "worker_cursor", ""),
+            "worker_before": getattr(self.view, "worker_before", "")})
+
+    def restore_ui_state(self):
+        """Restore a bounded page from session storage without replaying already displayed events."""
+        if self._restored_identity == self.stream_id:
+            return
+        self._restored_identity = self.stream_id
+        state = self.app.page_states.load(self.stream_id)
+        if state is None:
+            return
+        self.query_one("#console-input", Input).value = state["draft"]
+        self.history = state["history"]
+        self.history_index = len(self.history)
+        self.cursors = state["cursors"]
+        self.result_displayed = state["result_displayed"]
+        self.messages_panel.restore_state(state["messages"])
+        self.messages_panel.auto_scroll = state["messages_auto_scroll"]
+        self.messages_panel._manual_scroll = not state["messages_auto_scroll"]
+        self.messages_panel._on_manual_scroll_changed(not state["messages_auto_scroll"])
+        self.console_panel.restore_state(state["console"])
+        self.task_width, self.console_height = state["task_width"], state["console_height"]
+        if isinstance(self.view, SuperAgentView):
+            self.view.worker_cursor, self.view.worker_before = state["worker_cursor"], state["worker_before"]
+        tree = self.query_one("#sub-tree", Tree)
+        tree.root.expand() if state["expanded"] else tree.root.collapse()
+        self._restore_selection = state["selected"]
+        for name, x, y in state["scroll"]:
+            widget = self.query_one(name)
+            if name == "#messages-panel" and state["messages_auto_scroll"]:
+                self.call_after_refresh(widget.scroll_end, animate=False)
+            else:
+                self.call_after_refresh(widget.scroll_to, x=x, y=y, animate=False)
 
     def start_refresh(self):
         """Run network work outside the Screen message pump so first paint and input can proceed."""
@@ -238,6 +320,9 @@ class AgentScreen(Screen):
         """Paint available facts immediately, resetting cursors only for a different execution."""
         stream_id = snapshot.get("stream_id")
         if self.stream_id is not None and self.stream_id != stream_id:
+            self.save_ui_state()
+            self.query_one("#console-input", Input).value = ""
+            self.history = []
             self.cursors = dict.fromkeys(self.cursors)
             self.messages_panel.clear()
             self.result_displayed = None
@@ -262,6 +347,18 @@ class AgentScreen(Screen):
                    if r["state"] not in {"succeeded", "failed", "cancelled"}] if role != "Sub" else []
         self.input_panel.set_busy(bool(running) and not snapshot.get("readonly"))
         self.input_panel.update_running_commands(running)
+        self.restore_ui_state()
+        selected = getattr(self, "_restore_selection", None)
+        if selected is not None:
+            tree = self.query_one("#sub-tree", Tree)
+            for child in tree.root.children:
+                if child.data == selected:
+                    tree.move_cursor(child)
+                    self._restore_selection = None
+                    break
+        if (snapshot.get("final") and snapshot.get("history_complete") and snapshot.get("readonly") and not snapshot.get("workers_error")
+                and hasattr(self, "snapshot_timer")):
+            self.snapshot_timer.pause()
 
     def show_refresh_error(self, error):
         """Keep the last content visible and freeze its clock when a request fails."""
@@ -296,7 +393,7 @@ class AgentScreen(Screen):
         self.snapshot_refreshing = True
         try:
             snapshot = await asyncio.to_thread(self.view.snapshot)
-            if self.messages_panel.is_attached:
+            if self.messages_panel.is_attached and self.app.screen_stack[-1] is self:
                 self.apply_snapshot(snapshot)
         except Exception as error:
             self.show_refresh_error(error)
@@ -408,6 +505,8 @@ class AgentScreen(Screen):
         if " " in text: return []
         prefix = "/" if text.startswith("/") else ""
         names = self.command_names() | {"back", "help", "clear", "quit"}
+        if isinstance(self.view, SuperAgentView):
+            names.update({"workers-next", "workers-previous", "workers-first"})
         return sorted(prefix + name for name in names if (prefix + name).startswith(text))
 
     def get_history_item(self, direction):
@@ -419,14 +518,21 @@ class AgentScreen(Screen):
         text = event.command.strip()
         if not text: return
         self.history.append(text)
+        self.history[:] = self.history[-100:]
         self.history_index = len(self.history)
         command = text.removeprefix("/")
         if command in {"back", "global", "quit", "exit", "q"}: self.action_back(); return
         if command == "clear": self.console_panel.clear_output(sync_to_console=False); return
+        if command in {"workers-next", "workers-previous", "workers-first"} and isinstance(self.view, SuperAgentView):
+            self.view.next_workers(first=command == "workers-first", previous=command == "workers-previous")
+            await self.refresh_view()
+            return
         if command == "help" or text.startswith("/") or text.split()[0] in self.command_names():
             self.console_panel.echo_command(text, sync_to_console=False)
         if command == "help":
-            self.console_panel.append_output("Enter a registered command or supplemental instruction. Sub guidance goes to its Super.\nEsc/back: return · Ctrl-C: interrupt · Ctrl-arrows: resize · F1: shortcuts\n" + ", ".join(sorted(self.command_names())) + "\n", sync_to_console=False)
+            history_help = ("/workers-next · /workers-previous · /workers-first: worker history pages\n"
+                            if isinstance(self.view, SuperAgentView) else "")
+            self.console_panel.append_output("Enter a registered command or supplemental instruction. Sub guidance goes to its Super.\n" + history_help + "Esc/back: return · Ctrl-C: pause · Ctrl-arrows: resize · F1: shortcuts\n" + ", ".join(sorted(self.command_names())) + "\n", sync_to_console=False)
             return
         try:
             if self.snapshot_data.get("readonly"):
@@ -478,9 +584,14 @@ class AgentScreen(Screen):
                 self.console_panel.append_output(str(error) + "\n", sync_to_console=False)
         self.app.push_screen(RecoveryDialog(recovery, action), apply)
 
-    def on_tree_node_selected(self, event: Tree.NodeSelected):
+    async def on_tree_node_selected(self, event: Tree.NodeSelected):
+        """Open the selected Sub or request one bounded history page from its tree entry."""
         if event.control.id == "sub-tree" and event.node.data:
             event.stop()
+            if isinstance(event.node.data, str):
+                self.view.next_workers(first=event.node.data == "first", previous=event.node.data == "previous")
+                await self.refresh_view()
+                return
             client, worker = event.node.data
             self.app.open_view(SubAgentView(self.view, worker, client_id=client))
 

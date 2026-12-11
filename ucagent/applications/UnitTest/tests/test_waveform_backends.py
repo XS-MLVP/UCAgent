@@ -565,7 +565,7 @@ def test_resolved_yaml_backend_order_overrides_per_format(tmp_path, monkeypatch,
     loaded = []
     _merge_config_file(cfg, str(root / 'ucagent/setting.yaml'), loaded)
     _merge_config_file(cfg, str(workflow), loaded)
-    override = tmp_path / 'backend.yaml'
+    override = tmp_path / 'common.agent.backend.yaml'
     override.write_text('runtime_options:\n  waveform_analysis_backend_priority:\n    vcd: [wavekit]\n')
     _merge_config_file(cfg, str(override), loaded)
     order = cfg.runtime_options.waveform_analysis_backend_priority.as_dict()

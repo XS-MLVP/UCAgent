@@ -197,6 +197,7 @@ class BaseReadWrite:
         default=None,
         description="List of directories where files cannot be modified. If empty, no directories are restricted."
     )
+    protected_artifacts: dict[str, str] = Field(default_factory=dict, exclude=True)
     create_file: bool = Field(
         default=False,
         description="Deprecated compatibility flag. Path validation never creates files; write tools commit creation explicitly."
@@ -315,6 +316,9 @@ class BaseReadWrite:
         if path.endswith('/'):
             return False, f"Path '{path}' should not end with a slash. Please provide a file path, not a directory.", ""
         if for_write:
+            action = file_policy.managed_artifact_action(normalized, self.protected_artifacts, tree=True)
+            if action:
+                return False, action, ""
             write_able, msg = file_policy.is_file_writeable(
                 normalized, self.un_write_able_dirs, self.write_able_dirs
             )
@@ -336,6 +340,7 @@ class BaseReadWrite:
         *,
         for_write: bool = False,
         allow_missing: bool = False,
+        creating: bool = False,
     ) -> Tuple[bool, str, str]:
         """Check if the directory exists and is accessible."""
         if not path or path == ".":
@@ -346,6 +351,9 @@ class BaseReadWrite:
         except ValueError as exc:
             return False, str(exc), ""
         if for_write:
+            action = file_policy.managed_artifact_action(normalized, self.protected_artifacts, tree=not creating)
+            if action:
+                return False, action, ""
             if normalized == ".":
                 return False, "The workspace root cannot be modified directly.", ""
             write_able, msg = file_policy.is_file_writeable(
@@ -1530,7 +1538,7 @@ class CreateDirectory(UCTool, BaseReadWrite):
              run_manager: Optional[CallbackManagerForToolRun] = None) -> str:
         """Create a directory in the workspace."""
         success, msg, target_path = self.check_dir(
-            path, for_write=True, allow_missing=True
+            path, for_write=True, allow_missing=True, creating=True
         )
         if not success:
             self.do_callback(False, path, msg)

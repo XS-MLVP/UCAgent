@@ -28,7 +28,7 @@ class WaveformReplay:
 
         Usage: waveform_replay [timeout_seconds] [--reanalyze] [--max-rounds N]
         Uses the unique configured current-replay gate and its preceding test
-        classification checker. Defaults to cfg.call_time_out for the test run.
+        classification checker. Defaults to cfg.agent.call_time_out for the test run.
         Changed TCs fail replay even if waveforms match. With --reanalyze, send
         failures to the configured LLM to re-analyze Bugs, repair invalid tests,
         update confirmed Bugs, and remove disproved associations. Revalidate after
@@ -68,7 +68,7 @@ class WaveformReplay:
                 else:
                     timeout_arg = token
             try:
-                timeout = int(timeout_arg) if timeout_arg is not None else self.agent.cfg.call_time_out
+                timeout = int(timeout_arg) if timeout_arg is not None else self.agent.cfg.agent.call_time_out
             except ValueError:
                 raise ValueError("timeout_seconds must be a positive integer") from None
             if type(timeout) is not int or timeout <= 0:

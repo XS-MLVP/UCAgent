@@ -15,10 +15,15 @@ class DUTCatalog:
         self.excluded_paths = ()
 
     def source(self, value):
-        """Resolve source paths relative to the project and enforce configured boundaries."""
-        path = (self.project / value).resolve()
-        if not path.is_dir() or not any(path.is_relative_to(root) for root in self.roots):
+        """Resolve an exact source under project/source roots without choosing ambiguous paths."""
+        candidates = list(dict.fromkeys((root / value).resolve() for root in self.roots))
+        candidates = [path for path in candidates if path.is_dir()
+                      and any(path.is_relative_to(root) for root in self.roots)]
+        if not candidates:
             raise ValueError("source_workspace must be an existing directory inside the configured workspace roots")
+        if len(candidates) > 1:
+            raise ValueError(f"Ambiguous source_workspace; select an absolute source path: {[str(path) for path in candidates]}")
+        path = candidates[0]
         if ".ucagent" in path.relative_to(next(root for root in self.roots if path.is_relative_to(root))).parts or (self.runtime_root and path.is_relative_to(self.runtime_root)):
             raise ValueError("Cannot use session runtime state as a source workspace")
         return path
@@ -32,6 +37,8 @@ class DUTCatalog:
                 dirs[:] = sorted(name for name in dirs if not name.startswith('.') and name not in {
                     "node_modules", "__pycache__", "guide_doc", "docs", "tests", "ucagent", "build"}
                     and not (path / name).is_symlink()
+                    and not ((path / name / ".ucagent/project.json").is_file()
+                             and (path / name).resolve() != self.project)
                     and not any((path / name).resolve().is_relative_to(root) for root in self.excluded_paths)
                     and not (self.runtime_root and (path / name).resolve().is_relative_to(self.runtime_root)))
                 visited += 1

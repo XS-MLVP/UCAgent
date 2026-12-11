@@ -169,8 +169,8 @@ def test_launch_flags_preserve_top_level_files_and_resolve_child_settings(tmp_pa
             if not flags:
                 assert files == {} and not (tmp_path / "log").exists()
             else:
-                system = flags[flags.index("--log-file") + 1] if "--log-file" in flags else "log/ucagent-log.log"
-                messages = flags[flags.index("--msg-file") + 1] if "--msg-file" in flags else "log/ucagent-msg.log"
+                system = flags[flags.index("--log-file") + 1] if "--log-file" in flags else "log/global/ucagent-log.log"
+                messages = flags[flags.index("--msg-file") + 1] if "--msg-file" in flags else "log/global/ucagent-msg.log"
                 assert files == {"system": str(tmp_path / system), "messages": str(tmp_path / messages)}
                 assert all(Path(path).is_file() for path in files.values())
         assert not log.multi_log_settings()

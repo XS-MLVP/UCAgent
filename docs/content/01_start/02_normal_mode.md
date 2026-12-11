@@ -1,7 +1,7 @@
 
 # 普通模式
 
-本章直接启动一个 `toffee-ut:ut` 验证任务，由单个 Super 执行。OpenCode 运行模型，通过 MCP 调用验证工具。想先启动 UCAgent、再用一句话指定 DUT，请见 [Global Agent](../02_usage/13_global_agent.md)。
+本章直接启动一个 `toffee-ut:ut` 验证任务，由单个 Agent 执行。先完成[安装与模型、仿真工具准备](00_installation.md)。以下 CLI 示例面向 pip 安装；源码用户可在仓库根目录运行 `make test_Adder` 使用自带示例，产物位于 `workspace/Adder/ut_project/`。OpenCode 运行模型，通过 MCP 调用验证工具。想先启动 UCAgent、再用一句话指定 DUT，请见 [Global Agent](../02_usage/13_global_agent.md)。
 
 本章使用一个有意截断 `sum` 位宽的 64 位加法器示例。示例用于说明流程，实际项目应替换为自己的 RTL 和验证需求。
 
@@ -47,17 +47,17 @@ endmodule
 
 ## 2.2 准备 ToffeeUT 工作区
 
-安装依赖后，从项目目录运行：
+以下命令中的 `--source` 是原始输入目录，`--workspace` 是准备后的任务目录，`--dut` 是 DUT 名称。这里三者分别使用 `Adder`、`workspace/Adder` 和 `Adder`。安装依赖后，从项目目录运行：
 
 ```bash
-ucagent prepare-workspace --app toffee-ut --workflow ut \
-  --source Adder --workspace output/toffee_Adder --dut Adder
+ucagent prepare-workspace --application toffee-ut:ut \
+  --source Adder --workspace workspace/Adder --dut Adder
 ```
 
 使用源码仓库自带的示例时，在仓库根目录运行，并将 `--source Adder` 换成 `--source examples/Adder`。准备后的工作区包含：
 
 ```text
-output/toffee_Adder/
+workspace/Adder/
 └── Adder/
     ├── Adder.v
     └── README.md
@@ -75,7 +75,7 @@ export OPENAI_API_KEY="<api_key>"
 export OPENAI_API_BASE="https://<provider>/v1"
 ```
 
-也可以在 `config.yaml` 中写入 `openai.model_name`、`openai.openai_api_key` 和 `openai.openai_api_base`。配置加载顺序和覆盖规则见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)。
+也可以在 `config.yaml` 中写入 `common.agent.openai.model_name`、`common.agent.openai.openai_api_key` 和 `common.agent.openai.openai_api_base`。配置加载顺序和覆盖规则见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)。
 
 内置配置默认将 `--no-embed-tools` 视为开启，即禁用嵌入/检索工具。需要使用这些工具时显式传入：
 
@@ -87,11 +87,11 @@ export OPENAI_API_BASE="https://<provider>/v1"
 
 ## 2.4 启动验证
 
-使用本章准备的 `output/toffee_Adder/`，在项目目录中启动：
+使用本章准备的 `workspace/Adder/`，在项目目录中启动：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
-  --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
+ucagent toffee-ut workspace/Adder Adder --agent-mode single \
+  --backend opencode --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
 `--loop` 在 TUI 就绪后开始执行；省略它时，可以在控制台输入 `loop` 或 `loop "补充要求"`。再次打开同一任务时，使用相同的工作区、DUT 和输出目录。
@@ -102,4 +102,4 @@ ucagent toffee-ut output/toffee_Adder Adder --agent-mode single \
 
 ## 2.6 结果位置
 
-ToffeeUT 默认写入 `output/toffee_Adder/ut_project/`。规格和验证总结在 `docs/`；实际构建与测试的日志、逐例结果、覆盖率和可用波形在 `results/`。文件用途见[结果分析与流程总结](06_summary.md)。
+ToffeeUT 默认写入 `workspace/Adder/ut_project/`。规格和验证总结在 `docs/`；实际构建与测试的日志、逐例结果、覆盖率和可用波形在 `results/`。文件用途见[结果分析与流程总结](06_summary.md)。

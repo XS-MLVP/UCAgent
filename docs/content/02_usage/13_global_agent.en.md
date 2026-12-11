@@ -1,5 +1,7 @@
 # Global Agent: Persistent Conversation and Workflow Sessions
 
+See [Project Workspaces](15_workspaces.md) for shared CLI, single/multi and Web project rules.
+
 Global is the natural-language entry point: it selects workflows from your instructions, starts Supers as needed, receives validated results, and summarizes them. Each Super executes one workflow and owns stage advancement, Checkers, and Sub task delegation. When a task ends, Global waits for your next input.
 
 ## Startup and Input
@@ -9,12 +11,14 @@ Follow the [installation guide](../01_start/00_installation.md) for the PyPI rel
 From the project directory containing `Adder/`, start Global:
 
 ```bash
-ucagent --agent-mode multi --backend opencode --tui
+ucagent --agent-mode multi --backend opencode --tui --log
 ```
+
+This creates the project under `./workspace`. Keep `Adder/` in the launch directory; Global prepares the selected source in its task workspace. Change only workspace to store another project’s state separately. From the repository root, `make multi MULTI_BACKEND=opencode` followed by “Perform ToffeeUT verification on examples/Adder” uses the bundled source directly.
 
 Enter one request in the Global conversation:
 
-> Start a separate ToffeeUT verification task: build `Adder/Adder.v` with Picker/Verilator (top module `Adder`), use `Adder/README.md` to verify carry and boundary inputs, run simulation, and produce a report.
+> Perform ToffeeUT verification on Adder.
 
 Global prepares a task workspace and starts a Super. Select the task in the sidebar to follow progress. ToffeeUT writes reports and run evidence under `ut_project/` in that workspace; see [Result Analysis](../01_start/06_summary.md). See the [ToffeeUT user guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md) for other workflows and existing-project recipes. For direct CLI submission or Make in a source checkout, see [Multi-Agent Startup](11_multi_agent.md).
 
@@ -27,43 +31,44 @@ For a new unit-verification request without a named workflow, Global prefers `to
 To restrict a project to ToffeeUT tasks, add the following workflow catalog settings to your YAML configuration.
 
 ```yaml
-global_agent:
-  plugin_selectors: []
-  allowed_workflows: [toffee-ut:ut]
-  target_configs: {}
-  max_parallel_supers: 2
-  max_runs_per_request: 12
-  workspace_roots: []
-  resources:
-    simulator: 1
-  launch_profiles:
-    standard:
-      backend: null
-      max_subagents: 2
-      max_attempts: 2
-      preparation_timeout: 900
-      no_embed_tools: false
-      resources:
-        - simulator
+multi:
+  global:
+    policy:
+      application_selectors: []
+      allowed_workflows: [toffee-ut:ut]
+      target_configs: {}
+      max_parallel_supers: 2
+      max_runs_per_request: 12
+      workspace_roots: []
+      resources: {simulator: 1}
+    launch_profiles:
+      standard:
+        super:
+          agent: {}
+          delegation: {max_subagents: 2}
+          launch: {no_embed_tools: null}
+        max_attempts: 2
+        preparation_timeout: 900
+        resources: [simulator]
 ```
 
-- Startup discovers installed plugins, repository plugins, and plugins in `plugin.search_paths`. `--plugin` / `plugin_selectors` can explicitly select sources and resolve name conflicts. Catalog discovery imports plugin declarations without activating business tools or stages; configure only trusted plugin paths. One plugin's loading failure does not prevent using others.
-- An empty `allowed_workflows` allows all discovered workflows; a nonempty list explicitly restricts them to the listed `plugin:workflow` values. The catalog lists purposes, inputs, outputs, preparation parameters, and reasons for unavailability. The UCAgent wheel bundles UnitTest and ToffeeUT; plugins such as Formal must be installed or available in configured search paths. Restart Global after adding plugins to discover them.
-- A profile with `backend: null` inherits Global's backend. A Sub role can select its own backend and otherwise inherits Super's.
+- Startup discovers installed plugins, repository plugins, and plugins in `plugin.search_paths`. `multi.global.policy.application_selectors` can explicitly select sources and resolve name conflicts. Catalog discovery imports plugin declarations without activating business tools or stages; configure only trusted plugin paths. One plugin's loading failure does not prevent using others.
+- An empty `allowed_workflows` allows all discovered workflows; a nonempty list explicitly restricts them to the listed `application-ID:workflow-name` values. The catalog lists purposes, inputs, outputs, preparation parameters, and reasons for unavailability. The UCAgent wheel bundles UnitTest and ToffeeUT; plugins such as Formal must be installed or available in configured search paths. Restart Global after adding plugins to discover them.
+- A profile uses `super.agent` for execution overrides, `super.delegation` for scheduling and `super.launch` for launch behavior. Omitted fields inherit. See [configuration scopes](11_multi_agent.en.md#configuration-scopes-and-precedence).
 - Operators define `launch_profiles`. Global selects a profile name rather than supplying arbitrary shell commands, argv, or configuration overrides. Catalog queries do not return secret profile values.
 - Child configuration precedence is `target_configs[workflow]`, the profile's `config`, then Global's launch configuration. CLI task overrides, output directory, and explicit Skill switches pass to children. The framework fixes launch mode and process identity.
-- `no_embed_tools: false` selects tool paths according to backend capabilities; `true` forces external tools. When MCP is needed, it listens on a dynamically allocated local port.
-- `max_parallel_supers` limits Supers preparing or executing concurrently. A profile's `max_subagents` limits Subs for that Super.
+- `super.launch.no_embed_tools: null` selects tool paths according to backend capabilities; `true` forces external tools. When MCP is needed, it listens on a dynamically allocated local port.
+- `max_parallel_supers` limits Supers preparing or executing concurrently. A profile's `super.delegation.max_subagents` limits Subs for that Super.
 - Profile `resources` consume capacity of the same name. For example, a simulator capacity of 1 serializes Supers requiring it.
 - `max_runs_per_request` limits launches for one user request and subsequent launches triggered by its results; retries also consume this budget. `max_attempts` permits the initial execution plus retries up to that total in a failure sequence. Operator cancellation and reconnecting do not count as failures. Reconnecting does not consume launch budget; relaunch does not erase previous failure consumption.
-- The project directory defaults to the startup current directory and can be set with a positional argument or `MULTI_WORKSPACE`. It defines the DUT search scope, not an individual task workspace. Configure additional directories explicitly through `workspace_roots`; relative paths resolve against the project directory.
-- Global reopens the same project session, `default`, at `<project>/.ucagent/master_db/global_sessions/default/global/`. Master owns tasks and results across conversations. New task/workspace IDs are allocated durably as `task-000001`, with new business workspaces under `<global_agent.root>/task-000001/workspace/`. Without an explicit root, `.ucagent/master_db/global_sessions` remains the output root.
+- The project directory defaults to `workspace/` under the launch directory and can be set with a positional argument or `MULTI_WORKSPACE`. It stores project state independently of DUT source locations. By default, source discovery includes the project and the initial launch directory. A nonempty `workspace_roots` replaces that additional source-root list; configured relative roots resolve against the project.
+- Global reopens the same project session, `default`, at `<project>/output/default/global/`. Master owns tasks and results across conversations. New task/workspace IDs are allocated durably as `task-000001`, with new business workspaces under `<multi.global.policy.root>/task-000001/workspace/`. Without an explicit root, `output` remains the output root.
 
 ### Default Session, Continuation, and Automatic Exit
 
-Reopening restores task references, request status, and bounded recent user and assistant messages. An interrupted model operation becomes `interrupted`; its tools are never replayed automatically. Complete backend-private model memory is not guaranteed to resume. One Master owns each management database, and one Global controller owns each default session.
+Reopening restores task references, request status, and bounded recent user and assistant messages. An interrupted model operation becomes `interrupted`; its tools are never replayed automatically. Complete backend-private model memory is not guaranteed to resume. One Master owns each management database, and one Global controller owns each project.
 
-`global_agent.root` selects the output root for both the conversation and new tasks. For example, `--override global_agent.root=output` creates:
+The default layout below needs no output-root override. `multi.global.policy.root` can select another in-project subdirectory for the conversation and new tasks:
 
 ```text
 <project>/output/
@@ -74,21 +79,29 @@ Reopening restores task references, request status, and bounded recent user and 
   task-000002/workspace/
 ```
 
-The output root must be inside the project management root. Tasks still belong to the project's shared Master; ordinary Web creation continues to default to the management root. The common allocator advances IDs across output directories. Existing tasks resume at their recorded paths without being moved. Output trees are excluded from automatic DUT discovery, source fingerprints and new-workspace copies; explicitly selecting an existing business workspace still uses the continuation checks. `--output` continues to select the child workflow's artifact directory, separately from `global_agent.root`.
+The output root must be inside the project management root. Tasks still belong to the project’s Master. Web Projects launches in the selected project root; the separate Launch upload/compile flow allocates managed task workspaces. The common allocator advances IDs across output directories. Existing tasks resume at their recorded paths without being moved. Output trees are excluded from automatic DUT discovery, source fingerprints and new-workspace copies; explicitly selecting an existing business workspace still uses the continuation checks. `--output` continues to select the child workflow's artifact directory, separately from `multi.global.policy.root`.
 
-Local child-service allocation excludes both occupied sockets and ports already assigned to starting tasks, even before their listeners bind. Automatic ports are allocated again on relaunch; explicit conflicts with other managed services fail with a diagnostic. This reservation covers launches within one Master; it does not hand a bound socket to the child or eliminate races with external programs.
+For local Supers, the operating system assigns automatic service ports when the listeners bind. Each Super reports its actual ports to Master. Relaunch assigns new automatic ports. Explicit ports still bind to the requested values, and conflicts return an error.
 
 For an existing task, “continue”, “restart”, “recover” and “try again” all use `ContinueSuper(task_id, message="")`. UCAgent keeps the same task and saved progress, resumes paused work, and starts a replacement process when necessary. A running task keeps running. Include any user reply or new guidance in `message`; process and interruption IDs are selected automatically.
 
 `StartSuper` uses the same continuation path when it finds compatible unfinished work. Accepted results are reused. Several compatible candidates require an explicit `task_id` or `workspace_id`; a new task is created only when no compatible task exists or the user explicitly requests `independent=true`.
 
-Continuation reports `pending`, `succeeded` or `blocked` separately from task completion. Startup is not a claim that execution has resumed; Global follows startup and recovery, then delivers status automatically. A later interruption needs a new user instruction. `CancelSuper` stops the task and its Subs while preserving files and history. `MessageSuper` supplies guidance without resuming execution.
+Continuation operations return `pending`, `succeeded`, `blocked`, or `cancelled`, separately from task completion. Starting a process does not mean execution has resumed. Global follows startup and recovery and delivers status automatically. Requests to stop, pause, or stop for now use `PauseSuper`, which interrupts current work while keeping the Super process available. Active Subs are interrupted rather than frozen; `ContinueSuper` resumes saved progress. Pause requires an available Super after startup and before shutdown; queued/preparing tasks must finish startup or be cancelled. Use `CancelSuper` only for an explicit request to end, cancel, terminate, or shut down the process; it shuts down the Super and its Subs while preserving files and history. Interpret mixed instructions separately: “stop A, end B” means `PauseSuper(A)` and `CancelSuper(B)`. If pausing is unavailable, report that state; do not substitute shutdown or relaunch the task to pause it. `MessageSuper` adds guidance without resuming execution.
+
+One user request may own multiple Supers. `request_id` controls request attribution and launch budgets; continuation, pause and cancellation are deduplicated by message, task, and action. Replaying an operation returns its recorded result. After cancellation, a new explicit user instruction can continue the original task even within the same request. A new operation resets neither request budgets nor task failure counts. Continuation during shutdown waits for the old process to exit; another cancellation withdraws that wait. Completed continuation records retain their original results when a task execution is ended later.
+
+Automatic notifications may start downstream new work already requested by the user, but cannot continue, pause or cancel an existing task, including through `StartSuper`. New interruptions require new user instructions. After Global restarts, unfinished control operations become `blocked` and are not replayed. Each explicit `/continue TASK_ID`, `/pause TASK_ID` or `/cancel TASK_ID` input is a new operation.
+
+Control records are stored in the session's `session.sqlite3`. If startup requests a control import, stop Global and run `python -m ucagent.runtime.task_store import-controls <session_directory>`, using `<project>/output/default/` or `default/` beneath the configured output root. The command saves `session.before-controls.sqlite3` before converting records atomically. It preserves tasks, workspaces, and budgets and starts no tasks. Restart Global, inspect task status, then explicitly continue. Missing control records require recovery from a verified session backup; do not delete records to bypass deduplication.
 
 Existing Web or standalone workspaces can continue through an exact `source_workspace` or `workspace_id`. Master uses existing relaunch registration and checks DUT, workflow and saved configuration. An unprovable match is rejected; identical DUT names alone are insufficient. Changed source content, preparation options or business configuration cannot reuse stale successful evidence. Ordinary hidden inputs such as `.include/defs.vh` participate in the fingerprint. Changes after queue admission fail preparation explicitly; submit the updated source again. Tasks with the older fingerprint algorithm are not automatically considered compatible under the new algorithm.
 
 Opening Global alone does not resume a paused task. An explicit continuation uses the current user instruction; generic startup text is never an answer to a saved question. Reviews and budget decisions retain their operator controls.
 
 `--exit-on-completion` waits until accepted requests and result notifications have finished processing, all Supers are terminal, and Global has no active model operation, then selects an exit code from request-processing and task outcomes. A Sub submission or one Super finishing does not directly exit Global. Without the flag, Global keeps waiting for user messages; paused live tasks must first be handled through their recovery actions.
+
+Queued launch declarations are stored as private Master launch material. Configuration reaches the child through an anonymous file descriptor, outside argv and ordinary task JSON. The `private_launch` directory uses mode 0700 and material files use 0600; tasks and execution archives hold references. Back up and restore this material with the database; missing material fails explicitly. History references retain their material; unreferenced material is removed after persistence. When `ContinueSuper` creates a new process, it uses the current Global execution declarations and targeted overrides while preserving task identity and business recovery checks. Running Supers are unaffected.
 
 ## DUT Selection and Workspace Preparation
 
@@ -133,7 +146,8 @@ Console retains scrolling and following. `clear` / Shift-Right clears only the d
 | Natural language | Start tasks, ask questions, or describe follow-up work |
 | `/agents` | Query Agent status |
 | `/open TASK_ID` | Open a specific Super |
-| `/cancel TASK_ID` | Cancel a Super and its owned execution |
+| `/pause TASK_ID` | Pause current work while keeping the Super process available |
+| `/cancel TASK_ID` | End the current execution and shut down the Super and its Subs |
 | `/continue TASK_ID` | Continue the original task with saved progress |
 | `/help` | Show Global interface commands |
 | `/quit` | Exit the Global host and clean up child processes |
@@ -143,11 +157,11 @@ Console retains scrolling and following. `clear` / Shift-Right clears only the d
 | Ctrl-Up/Down or Ctrl-K/J | Resize rows on Super/Sub pages |
 | F1 / Ctrl-T | Show shortcuts / choose a theme on Super/Sub pages |
 
-The Super page accepts registered Console commands such as `status` and `task_status`, including `/status` forms. Other plain text becomes supplemental guidance delivered at a safe planning boundary. Guidance from a Sub page goes to its parent Super rather than directly rewriting a running Sub task. Ctrl-C on a Super page interrupts that Super's operation without cancelling other Supers. Pause or cancel a Sub from its parent Super page.
+The Super page accepts registered Console commands such as `status` and `task_status`, including `/status` forms. Other plain text becomes supplemental guidance delivered at a safe planning boundary. Guidance from a Sub page goes to its parent Super rather than directly rewriting a running Sub task. Ctrl-C on a Super page pauses that Super's execution while retaining its process; other Supers keep running. Pause or cancel a Sub from its parent Super page.
 
 ## Viewing from Another Terminal
 
-ListAgents provides the session directory: `<project>/.ucagent/master_db/global_sessions/default/`, or `<global_agent.root>/default/` with a custom root.
+ListAgents provides the session directory: `<project>/output/default/`, or `<multi.global.policy.root>/default/` with a custom root.
 
 ```bash
 ucagent attach /absolute/path/to/session_dir --agent task-000001
@@ -155,7 +169,7 @@ ucagent attach /absolute/path/to/session_dir --agent task-000001
 
 Attach connects to an existing instance without creating an Agent or rerunning a workflow. Closing the viewer does not stop tasks. Saved read-only status and messages remain viewable after task completion while Master is available; if Master is offline, reopen the project manager first.
 
-Same-root local Master discovery and verified local process execution are supported. Closing Global detaches from an existing external Master. When Global owns the Master, it stops referenced tasks and saves progress before closing. Reopening uses the same management space. Remote automatic discovery and managed-workflow container execution are not enabled. Workspace/process isolation is not an OS sandbox.
+Same-root local Master discovery and verified local process execution are supported. Closing Global detaches from an existing external Master. When Global owns the Master, it ends referenced task executions and saves progress before closing. Reopening uses the same management space. Remote automatic discovery and managed-workflow container execution are not enabled. Workspace/process isolation is not an OS sandbox.
 
 ## Global Tools
 
@@ -164,10 +178,12 @@ Same-root local Master discovery and verified local process execution are suppor
 | ListDUTs | Query DUT names and raw or prepared source paths |
 | ListWorkflows / ListLaunchProfiles | Query the workflow catalog and launch profiles |
 | StartSuper | Prefer a compatible existing task; otherwise prepare a new task asynchronously, returning `task_id` |
-| ListAgents / AgentStatus | Query the Agent tree, stages, errors, executions, and artifacts |
+| ListAgents / AgentStatus | Page through task summaries or read one task’s current details and artifacts |
+| AgentHistory | Page through execution/Sub history or select details by client_id and worker_id |
 | MessageSuper | Deliver supplemental guidance to an active Super |
 | ContinueSuper | Continue the original task; recover its process automatically when needed |
-| CancelSuper | Stop the task and its Subs, retaining files and history |
+| PauseSuper | Stop or pause current work while keeping the Super available |
+| CancelSuper | End the current execution and shut down the Super and its Subs, retaining files and history |
 | ReadAgentArtifact | Read accepted artifacts within size limits and recheck file digests |
 
 Completion results include `dut_name` and `source_workspace` so follow-up tasks for "the same DUT" can explicitly reuse them. Different workflows prepare independently from the same source files by default; the entire previous task directory is not automatically used as new input. Completion results enter Global's subsequent conversation automatically, without repeated model status polling. To chain workflows, Global waits for upstream artifact acceptance before deciding the next launch. Inputs reference accepted artifacts through `task_id`, `client_id`, and `path` and are copied to target `inputs/` paths.
@@ -180,20 +196,20 @@ ReadAgentArtifact returns at most 64 KiB by default, with a 1 MiB limit. Accepta
 
 When Web deletes a task, Global sends one notification, closes that reference and continues tracking other tasks. Execution history remains available through the Master task-history endpoint.
 
-The session retains all pending messages and the latest 20 terminal turns. The last assistant reply per turn has a 2000-character recovery budget with explicit truncation, independent of logging. Older terminal turns retain only identity, request association and delivery deduplication under `inbox_history/`, without input/reply bodies. A backlog of 1000 pending messages rejects further admission without dropping accepted work. Master completes durable management commits on restart. See [Development Architecture](../03_develop/12_multi_agent_architecture.en.md).
+The session retains all pending messages and the latest 20 terminal turns. The last assistant reply per turn has a 2000-character recovery budget with explicit truncation, independent of logging. Older terminal turns retain only identity, request association and delivery deduplication under `inbox_history/`, without input/reply bodies. A backlog of 1000 pending messages rejects further admission without dropping accepted work. Master commits related records atomically in SQLite; restart reads the last committed state. See [Development Architecture](../03_develop/12_multi_agent_architecture.en.md).
 
 ### State and Evidence Index
 
 | Location relative to the project | Purpose and boundary |
 | --- | --- |
-| `.ucagent/master_db/tasks.json` / `workspaces.json` | Shared task/workspace records; process liveness is probed separately |
-| `.ucagent/master_db/global_sessions/default/session.json` | Conversation references, requests and notification positions, not another scheduler |
+| `.ucagent/master_db/management.sqlite3` | Shared task/workspace records; process liveness is probed separately |
+| `output/default/session.json` / `session.sqlite3` | Identity manifest, indexed references, request associations and notification cursors; no task scheduler |
 | Session `inbox.json` | Bounded conversation recovery and pending input; not success evidence |
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` | New-workspace preparation log |
-| `.ucagent/master_db/task_history/<task_id>/<client_id>/` | Execution receipts, historical state and registered log locations |
+| `.ucagent/master_db/task_history/<task_id>/<client_id>/` | Accepted artifacts and execution log files; indexed execution state lives in management.sqlite3 |
 | Execution history `accepted/` | Accepted receipt and artifact snapshot |
-| `<global_agent.root>/<task_id>/workspace/.ucagent/ucagent_info.json` | Unified task progress: stages, batches, Super budgets, pending decisions and guidance (default filename) |
-| `<global_agent.root>/<task_id>/workspace/` | Business workspace retained across relaunches |
+| `<multi.global.policy.root>/<task_id>/workspace/.ucagent/ucagent_info.json` | Unified task progress: stages, batches, Super budgets, pending decisions and guidance (default filename) |
+| `<multi.global.policy.root>/<task_id>/workspace/` | Business workspace retained across relaunches |
 
 Global business identity has no `attempt`. Worker attempts remain execution-budget counters. The framework assigns actual Sub IDs as `stage-NNN-<stage-name>-sub-NNN`; see the [Multi-Agent delegation contract](11_multi_agent.en.md) for numbering and plan-local dependency references. Events use `id/time/generation/cursor/gap`.
 
@@ -203,10 +219,10 @@ After a Master crash, interrupted preparation becomes explicitly failed with par
 
 Output persistence uses `--log`, `--log-file PATH`, and `--msg-file PATH`. Any of these enables both system and message text logs. Without them, output remains in bounded live buffers; task state, evidence, checkpoints and bounded conversation recovery remain persistent.
 
-Global defaults to `log/ucagent-log.log` and `log/ucagent-msg.log` under the launch directory. Custom paths apply exactly to the top-level channel; an unspecified channel uses its default. Paths resolve absolutely before child launch and derive from each channel's directory and filename. The adjacent `agents/` tree is reserved for output; DUT preparation excludes it along with the two top-level files and their rotations:
+Global defaults to `log/global/ucagent-log.log` and `log/global/ucagent-msg.log` under the project directory. Explicit relative log paths also resolve against the project root. Custom paths apply exactly to the top-level channel; an unspecified channel uses its default. Paths resolve absolutely before child launch and derive from each channel's directory and filename. The adjacent `agents/` tree is reserved for output; DUT preparation excludes it along with the two top-level files and their rotations:
 
 ```text
-log/
+log/global/
   ucagent-log.log
   ucagent-msg.log
   agents/<run_id>/super/<task_id>/<client_id>/
@@ -233,6 +249,54 @@ Super retains the Mission / Messages / Console layout and adds an execution stat
 
 Sub shows only its assigned stages, own tool statistics, tool-result bodies, and own Console. After an attempt ends, it indicates that Super is handling the task and offers a direct link to the parent. Text entered in Sub's input box is guidance for Super.
 
+Sub lists and history pages sort by stage, execution start time, and Sub sequence; earlier executions are marked `previous run`. Normal task termination waits for Subs to drain and saves final presentation snapshots. Global, Super, and Sub retain their content with updated status; ended details become read-only and their clocks stop. Full presentation snapshots are also saved periodically during execution. After an abnormal exit, pages show the last saved content and explicitly indicate that the final snapshot is unavailable. Completed Subs retain their results; unfinished Subs show `cancelled` or `interrupted` according to the task outcome. Presentation snapshots do not replace acceptance evidence, and message history still follows the logging settings.
+
 Use `ContinueSuper` or `/continue TASK_ID` for ordinary continuation. User replies go in `message`; budget additions and formal reviews still use the Super operator controls. A blocked result explains the required next action. If Global itself exits while continuation is pending, a fresh continuation request resumes the follow-up. See [Multi-Agent Pausing and Recovery](11_multi_agent.md#issue-categories-pausing-and-recovery) for operator controls.
 
 Explicit revalidation of accepted stages remains an operator action through Master `/api/relaunch`, with the current `expected_client_id`, `force_stage_index` and new `instruction`; ordinary continuation does not select a stage.
+
+
+## Long Runs and History Queries
+
+The Global tree displays at most 50 task summaries per page. Use `/next` and `/first`; normal refreshes consume a change cursor. Open a Super to load its Subs, then use `/workers-next` and `/workers-first` for historical pages. Hidden detail pages stop polling. The two most recent hidden pages retain drafts and display positions; older pages are released and reload on reopening. Input history retains 100 entries.
+
+`ListAgents(after="", limit=50)` returns `cursor` and `has_more`. `AgentHistory(task_id=..., kind="executions")` pages through executions; `kind="workers"` selects Sub history. Supply `client_id` for one execution and `worker_id` for a complete archived Sub result. Task summaries exclude historical bodies and logs.
+
+Existing management data requires explicit offline import. See [Multi-Agent architecture](../03_develop/12_multi_agent_architecture.en.md#history-storage-and-resource-bounds) for commands and limits. Archiving does not reset request budgets, notification deduplication or acceptance requirements.
+
+
+### Agent status and process lifetime
+
+Global trees, Super pages and Sub pages share one primary `status` vocabulary. Queued work uses
+`queued`, while Master retains process `waiting`. For a live Super,
+`status` follows execution (`idle`, `running`, `pausing`, `paused`, `waiting_human`, `handoff`,
+`completed`, `failed`); it does not simply repeat process `running`. Startup, shutdown and terminal
+process facts take precedence over stale execution snapshots. Process state remains separate in
+`process_status`, and evidence acceptance remains in `evidence_status`.
+
+An operator pause is `paused`; a missing input, review, environment prerequisite or exhausted budget
+is `waiting_human`. Global attention counts use the same `waiting_human` key. The Super workflow
+scheduler owns execution facts; Runtime projects `waiting_plan` to `idle` and `needs_attention` to
+`waiting_human` instead of maintaining separate interpretations in each view.
+Ending a planning call after submitting a plan is normal scheduling, not a workflow pause; read-only
+chat also preserves workflow state. Global confirms new pause notifications with the live instance
+before requesting user intervention, so an older heartbeat cannot undo an observed resume.
+Automatic notifications are labeled as runtime events. Model history includes only earlier turns,
+excluding later queued user instructions.
+
+Sub `status` maps submission to `validating` and retains `verified` after validation, displayed as **Verified**; its detailed
+`state` retains `submitted` or `verified`. Sub `needs_attention` remains distinct: it requests Super
+intervention, which may be automatic, rather than necessarily requiring a human. A completed Sub does
+not prove that the parent stage or whole task passed.
+Super `completed` is displayed as **Execution complete**. Only the Master's `task_outcome=succeeded` and
+`evidence_status=accepted` establish task success. Control-operation `succeeded` merely acknowledges
+the action; pause and shutdown can still be draining. Replaying an old pause does not pause a resumed
+execution again, and a new pause withdraws any pending continuation.
+
+Successful results are separate from presentation and tracing warnings. A final display capture or
+Sub trace export failure does not turn accepted `succeeded` / `verified` results into `failed`;
+trees show the warning count and details show its cause. Failed display capture retains the last
+valid snapshot and marks incomplete final presentation, while final heartbeats and acceptance continue.
+Progress persistence, artifact validation, execution teardown, result reporting and final heartbeat
+failures still block acceptance. Completing every stage does not replace formal Sub result submission.
+Failure diagnostics identify the failing step rather than using `mission_completed` as the error.

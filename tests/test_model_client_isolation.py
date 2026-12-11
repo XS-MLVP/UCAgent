@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from openai import InternalServerError
 
-from ucagent.core.agent.model_config import resolve_agent_model_config
+from ucagent.core.agent.settings import resolve_agent_config
 from ucagent.core.backends.langchain.agent import UCAgentLangChainBackend
 from ucagent.util.config import Config
 
@@ -55,12 +55,10 @@ def test_super_worker_retry_own_independent_http_clients(mode):
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     thread.start()
     local_api = f"http://127.0.0.1:{server.server_port}"
-    cfg = Config({"seed": 0, "model_type": "openai", "rate_limiter": {"enabled": False},
-                  "agent_models": {layer: {"model_name": f"{layer}-model", "api_key": f"{layer}-fixture-key",
-                                           "api_base": f"{local_api}/{layer}/v1"} for layer in ("super", "sub")},
-                  "openai": {"model_name": "common-model", "api_key": "local-test-only",
-                             "base_url": f"{local_api}/v1", "api_mode": mode,
-                             "timeout": 3, "responses_probe_timeout": 2, "max_retries": 0}})
+    cfg = Config({'seed': 0, 'common': {'agent': {'model_type': 'openai', 'rate_limiter': {'enabled': False}, 'openai': {'model_name': 'common-model', 'openai_api_key': 'local-test-only', 'openai_api_base': f'{local_api}/v1', 'api_mode': mode, 'timeout': 3, 'responses_probe_timeout': 2, 'max_retries': 0}}}})
+    cfg.merge_from_dict({"multi": {layer: {"agent": {"connection": {
+        "model_name": f"{layer}-model", "api_base": f"{local_api}/{layer}/v1",
+        "api_key": f"{layer}-fixture-key"}}} for layer in ("super", "sub")}})
     backends = []
 
     def backend(layer):
@@ -68,7 +66,7 @@ def test_super_worker_retry_own_independent_http_clients(mode):
         owner = SimpleNamespace(is_break=lambda: False, test_tools=[], stream_output=False,
                                 context_management_strategy="TrimAndSummaryMiddleware",
                                 max_summary_tokens=32, max_keep_msgs=10, max_token=1000, tail_keep_msgs=2)
-        value = UCAgentLangChainBackend(owner, resolve_agent_model_config(cfg, layer))
+        value = UCAgentLangChainBackend(owner, resolve_agent_config(cfg, layer))
         backends.append(value)
         value.init()
         value.prepare()

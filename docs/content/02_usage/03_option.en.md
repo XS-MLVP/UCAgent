@@ -7,11 +7,16 @@ The usage of UCAgent is:
 
 ```bash
 ucagent [application] <workspace> <dut_name> [options]
+ucagent [workspace] --agent-mode multi [options]
+ucagent [workspace] --as-master [options]
 ucagent attach <session_dir> --agent <agent_id>
-ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> --workspace <dir> --dut <name>
+ucagent clean-project [--workspace <project-dir>]
+ucagent prepare-workspace --application <app[:workflow]> --source <dir> --workspace <dir> --dut <name>
 ```
 
 New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagent toffee-ut <workspace> <dut>`. Run `ucagent --list-apps` to see available applications. `prepare-workspace` requires a preparation hook on the selected workflow. If a workspace shares its name with an application or subcommand, use a path beginning with `./`.
+
+`clean-project` deletes one stopped project in full, defaulting to `workspace/`. See [Project cleanup](15_workspaces.md#cleaning-projects-and-development-caches).
 
 ## Input and Output
 
@@ -32,7 +37,7 @@ New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagen
 
 | Parameter | Required | Description | Example |
 | :-------- | :--: | :----------------------------------------------------------- | :------- |
-| workspace | Required for normal tasks; optional for multi | Working directory or local `.tar.gz` / HTTP(S) archive URL; multi defaults to the current project directory | ./output |
+| workspace | Positional; optional for idle multi/Master | Project workspace or local `.tar.gz` / HTTP(S) archive URL; defaults to `workspace/` under the launch directory | ./workspace |
 | dut | Required for normal tasks; optional for interactive multi | DUT name; required when multi starts an explicit initial workflow | Adder |
 
 | Option | Short | Value/Type | Default | Description |
@@ -45,9 +50,10 @@ New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagen
 | Option | Short | Value/Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | --config | | path | None | Path to the configuration file, e.g., `--config config.yaml` |
-| --plugin | | name/path (repeatable) | [] | Activate installed plugin ID or local plugin project path |
-| --workflow | | [app:]workflow | None | Select an application's workflow. A qualified ID also selects the application, for example `toffee-ut:ut` |
+| --plugin | | id/path (repeatable) | Configuration | Load ordinary plugins without workflows |
+| --application | | app[:workflow] (repeatable) | Configuration | Load applications; multiple apps require exactly one explicit workflow |
 | --override | | A.B.C=VALUE[,X.Y=VAL2,...] | None | Override configuration using dot-path notation, can be used repeatedly; values are parsed as Python literals, booleans should be written as `True/False`, unparsed values are treated as strings |
+| --explain-config | | current/single/global/super/sub | current | Show effective Agent settings and their sources, with secrets redacted; do not start execution |
 
 ### Execution and models
 
@@ -56,13 +62,13 @@ New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagen
 | --interaction-mode | -im | standard/enhanced/advanced | standard | Interaction mode; enhanced includes planning and memory management, advanced includes adaptive strategies |
 | --seed | | int | Random | Random seed (automatically random if not specified) |
 | --sys-tips | | str | Empty | Override system prompt |
-| --loop | -l | flag | Off | Submit the automatic loop during initialization (supports --loop-msg) |
+| --loop / --no-loop | -l | flag | Off | Submit or disable the automatic loop during initialization (supports --loop-msg) |
 | --loop-msg | | str | Empty | The first message injected when entering the loop |
 | --agent-mode | | single / multi | Unset | Select single Agent or three-layer Global/Super/Sub execution; overrides configuration. See [Multi-agent](11_multi_agent.md) and [Global Agent](13_global_agent.md). |
-| --max-subagents | | int | Unset | Per-Super limit for concurrently running Sub agents (0–128) |
+| --max-subagents | | int | Unset | Per-Super limit for concurrently running Sub agents (1–128) |
 | --backend | | str | None | Specify backend (overrides configuration file settings) |
 | --icmd | | str (repeatable) | [] | Initial commands to execute at startup, can be used multiple times |
-| --exit-on-completion | -eoc | flag | Off | Exit when the current mode's task finalization conditions are met; see [Global Agent](13_global_agent.md) for multi |
+| --exit-on-completion / --no-exit-on-completion | -eoc | flag | Off | Exit when the current mode's task finalization conditions are met; see [Global Agent](13_global_agent.md) for multi |
 
 ### Interface and display
 
@@ -77,8 +83,8 @@ New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagen
 `--web-console` provides a standalone Web session; `--web-terminal` can be used simultaneously with the local terminal. For example:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --tui --web-console '127.0.0.1:8000 mysecret'
-ucagent toffee-ut output/toffee_Adder Adder --human --web-terminal '127.0.0.1:8818 mysecret'
+ucagent toffee-ut workspace/Adder Adder --tui --web-console '127.0.0.1:8000 mysecret'
+ucagent toffee-ut workspace/Adder Adder --human --web-terminal '127.0.0.1:8818 mysecret'
 ```
 
 See [Web Master User Guide](07_web_master.md) for the Master's Dashboard, Launch, Task, and Agent pages.
@@ -108,8 +114,8 @@ See [Web Master User Guide](07_web_master.md) for the Master's Dashboard, Launch
 
 | Option | Short | Value/Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| --force-todo     | -fp  | flag      | No     | Enables the ToDo tool in standard mode and includes ToDo information in each round's prompt |
-| --use-todo-tools | -utt | flag      | No     | Enables ToDo-related tools (not limited to standard mode)                       |
+| --force-todo / --no-force-todo     | -fp  | flag      | No     | Enables the ToDo tool in standard mode and includes ToDo information in each round's prompt |
+| --use-todo-tools / --no-use-todo-tools | -utt | flag      | No     | Enables ToDo-related tools (not limited to standard mode)                       |
 | --use-skill / --no-use-skill | | flag | On | Explicitly enable/disable SKILL; uses configuration value if not specified, built-in configuration defaults to on |
 | --extra-skill-path | | path | None | In addition to the default SKILL, use SKILLs from the specified path; cannot be used with `--no-use-skill` |
 | --ex-tools       | -et  | name1[,name2...] | None     | Comma-separated list of external tool class names (e.g., SqThink); can be used multiple times |
@@ -138,15 +144,15 @@ The ToDo tool is used to record plans and does not replace stage verification. S
 | --client-id         |      | str           | None     | Client identifier used when connecting to the Master (used with --master)              |
 | --as-master-key     |      | str           | None     | Access key required for client registration (used with --as-master)             |
 | --as-master-password|      | str           | None     | HTTP Basic Auth password to protect the Master API (used with --as-master)      |
-| --as-master-persist |      | [path]         | /tmp/ucagent_master | Master uses a persistent workspace directory (used with --as-master)   |
+| --as-master-persist |      | [path]         | ./workspace | Select the persistent Master management directory (with --as-master)   |
 
 ### Logs and recording
 
 | Option | Short | Value/Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | --log      |      | flag      | No     | Enables logging                         |
-| --log-file |      | path      | Auto   | Log output file (uses default if not specified) |
-| --msg-file |      | path      | Auto   | Message log file (uses default if not specified) |
+| --log-file |      | path      | Auto   | Log file; relative paths resolve against the project root |
+| --msg-file |      | path      | Auto   | Message log file; relative paths resolve against the project root |
 
 ### Checks and management
 
@@ -167,29 +173,29 @@ The ToDo tool is used to record plans and does not replace stage verification. S
 Run a prepared DUT directly:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --backend langchain --tui --loop
+ucagent toffee-ut workspace/Adder Adder --backend langchain --tui --loop
 ```
 
 Use the command-line backend to invoke verification tools via MCP:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --backend opencode \
+ucagent toffee-ut workspace/Adder Adder --backend opencode \
   --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
 Temporarily override configuration:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --config config.yaml \
+ucagent toffee-ut workspace/Adder Adder --config config.yaml \
   --override 'runtime_options.ut_reference_model=True' \
-  --override 'conversation_summary.max_tokens=16384'
+  --override 'common.agent.conversation_summary.max_tokens=16384'
 ```
 
 `--override` is processed after YAML loading and accepts Python literals such as `True` or `['toffee-ut:ut']`. Quote the entire `key=value` argument in the shell; pass separate options for multiple overrides. YAML booleans use `true/false`. See [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for configuration priority and list replacement rules.
 
 ??? note "Compatibility with existing UnitTest projects"
 
-    UCAgent 2.0.0 used `unittest:unittest` when no application or workflow was selected. To continue an older project, use `ucagent unittest <workspace> <dut>` with its original configuration and output directory (usually `unit_test/`, with reports under `uc_test_report/`). Stage progress is not reused across workflows. See the [UnitTest guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) for the repository's Picker/UnitTest recipes such as `make test_Adder`.
+    UCAgent 2.0.0 used `unittest:unittest` when no application or workflow was selected. To continue an older project, use `ucagent unittest <workspace> <dut>` with its original configuration and output directory (usually `unit_test/`, with reports under `uc_test_report/`). Stage progress is not reused across workflows. See the [UnitTest guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) for explicit UnitTest recipes such as `make test_Adder APPLICATION=unittest:unittest`.
 
 ## Environment Variable Description
 
@@ -274,7 +280,7 @@ UCAgent supports configuring various parameters via environment variables. Envir
 | `HUMAN_CHECK_CK` | Whether to enable human review of check points when verifying complex DUTs | `false` |
 | `UC_ENV_CMD_BACKEND_EX_ARGS` | Additional arguments for command-line backend execution | None |
 
-`loop_settings.max_stalled_rounds` defaults to `18` and limits consecutive stalled rounds in `--loop`. Set it to `0` to disable, or override it with `--override loop_settings.max_stalled_rounds=VALUE`. See [Loop Stall Protection](../03_develop/03_workflow.en.md#9-loop-stall-protection) for counting and recovery rules.
+`single.direct.max_stalled_rounds` defaults to `0` and limits consecutive stalled rounds in `--loop`. Set it to `0` to disable, or override it with `--override single.direct.max_stalled_rounds=VALUE`. See [Loop Stall Protection](../03_develop/03_workflow.en.md#9-loop-stall-protection) for counting and recovery rules.
 
 ### Test Tool Configuration
 

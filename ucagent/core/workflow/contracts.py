@@ -28,7 +28,7 @@ class DecisionLimits(Contract):
 class HandoffSettings(Contract):
     """Keep candidate policy under operator ownership for the whole execution chain."""
 
-    plugin_selectors: list[str] = Field(default_factory=list)
+    application_selectors: list[str] = Field(default_factory=list)
     allowed_workflows: list[str] = Field(min_length=1)
     allowed_next: dict[str, list[str]]
     target_configs: dict[str, str] = Field(default_factory=dict)
@@ -50,7 +50,7 @@ class HandoffSettings(Contract):
         if set(self.target_configs) - allowed or any(set(v) - allowed for v in self.allowed_next.values()):
             raise ValueError("Workflow policy contains an unknown target")
         if any(not ref or ref.count(":") != 1 for ref in allowed):
-            raise ValueError("Workflow references must be plugin:workflow")
+            raise ValueError("Workflow references must be application-ID:workflow-name")
         return self
 
 
@@ -110,10 +110,9 @@ def load_handoff_settings(cfg):
         raise ValueError("runtime_options.workflow_handoff_enabled must be boolean")
     if not enabled:
         return None
-    from ucagent.core.multi_agent.mode import agent_role
-    multi = cfg.get_value("multi_agent", None)
-    if (agent_role(cfg) != "super" or multi is None or not multi.get_value("max_workers", 0)
-            or cfg.get_value("backend.key_name", None) == "blank"):
+    from ucagent.core.agent.settings import agent_scope, execution_config
+    if (agent_scope(cfg) != "super"
+            or execution_config(cfg).get_value("agent.backend.key_name", None) == "blank"):
         raise ValueError("Workflow handoff requires an internal non-blank Super; multi workflow chaining belongs to Global")
     raw = cfg.get_value("workflow_handoff", {})
     return HandoffSettings.model_validate(raw.as_dict() if hasattr(raw, "as_dict") else raw)
@@ -141,7 +140,7 @@ class WorkflowCatalog:
     def __init__(self, settings, plugins=()):
         """Load declarations, validate all references, and retain a fresh target factory input."""
         loaded = {p.plugin.name: p for p in plugins}
-        for item in load_plugins(settings.plugin_selectors):
+        for item in load_plugins(settings.application_selectors):
             if item.plugin.name in loaded and loaded[item.plugin.name].plugin.root != item.plugin.root:
                 raise ValueError("Conflicting plugin sources in workflow catalog")
             loaded[item.plugin.name] = item
@@ -163,7 +162,7 @@ class WorkflowCatalog:
                 self.entries[ref] = CatalogEntry(ref, item, workflow, unavailable)
         missing = set(settings.allowed_workflows) - self.entries.keys()
         if missing:
-            raise ValueError(f"Unknown allowed workflows: {sorted(missing)}; provide trusted plugin_selectors")
+            raise ValueError(f"Unknown allowed workflows: {sorted(missing)}; provide trusted application_selectors")
         self.settings = settings
 
     def select(self, source, request, visited):
@@ -182,10 +181,9 @@ class WorkflowCatalog:
 
 def execution_overrides(cfg):
     """Copy only connection/execution settings; never inherit source workflow policy or stages."""
-    keys = ("backend", "cli_backend", "agent_models", "model_type", "openai", "anthropic",
-            "google_genai", "rate_limiter", "conversation_summary", "langfuse", "lang")
-    return {key: copy.deepcopy(value.as_dict() if hasattr(value, "as_dict") else value)
-            for key in keys if (value := cfg.get_value(key, None)) is not None}
+    from ucagent.core.agent.settings import plain
+    keys = ("common.agent", "single.agent", "multi.global.agent", "multi.super.agent", "multi.sub.agent", "lang")
+    return {key: plain(value) for key in keys if (value := cfg.get_value(key)) is not None}
 
 
 def workflow_fingerprint(entry, config_file=None):

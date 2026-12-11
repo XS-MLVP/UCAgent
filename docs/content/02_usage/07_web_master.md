@@ -1,10 +1,12 @@
 
 # Web Master 使用指南
 
+项目目录和 single/multi/Web 的统一规则见[项目工作区](15_workspaces.md)。
+
 本文给出 UCAgent Web Master 的完整操作流：
 
 1. 进入 Master 仪表盘查看 Agent 状态
-2. 在 Launch 页面创建并编译任务
+2. 在 Projects 创建/打开 single 或 multi 项目，或在 Launch 上传并编译 DUT 任务
 3. 在 Task 页面管理任务生命周期
 4. 在 Agent 页面执行阶段批量操作与结果复盘
 
@@ -29,7 +31,8 @@ Web Master 不只是状态展示，而是完整的任务管理入口，核心能
 Master 保留本地 Console 控制台，用于执行 Master API、任务、终端、状态和文件管理命令，但不会初始化、探测或调用 API/命令行模型后端。执行 `loop`、`chat`、`next_round` 等模型工作命令时，`BlankBackend` 会直接返回不支持，不会调用模型。
 
 ```bash
-# 源码仓库：临时工作区
+
+# 源码仓库：默认持久工作区 ./workspace
 make as_master
 
 # 推荐：持久化工作区
@@ -63,9 +66,15 @@ Master 模式下的 `--backend` 用于设置 Launch 页启动子 Agent 时的默
 完成 2-3 节点集群准备，并在 manager 上执行 `make swarm_master`。该目标会启动
 Master Web 并将 Launch 页默认模式设置为 `docker_swarm`。
 
+### Projects 与 Launch
+
+**Projects** 按照与 CLI 相同的目录规则创建、打开和恢复 single/multi 项目；表单和 API 的完整说明见[项目工作区](15_workspaces.md)。项目入口使用本地进程，**Launch** 上传/编译入口继续使用所配置的进程或容器执行器。打开已有 CLI 项目时选择 Projects，无需复制工作区。
+
+一个管理根可以登记多个项目根。每个 multi 项目使用自己的 Master 数据库，任务编号属于该数据库，因此不同项目都可能出现 `task-000001`。Web 项目进程的 stdout/stderr 保存在项目 `log/web/<client_id>/`。
+
 ### 与 Multi 共用管理空间
 
-同一管理根只有一个 Master 写入数据库。Multi 连接该 Master，复用 `/api/tasks`、`/api/relaunch`、停止、CMD 控制和事件接口；Web 页面能看到相同任务。新任务默认使用 `task-000001` 等持久递增编号，已结束记录保留。原工作区 relaunch 保持 `task_id/workspace_id`，新进程使用新的 `client_id`，旧日志和已验收产物保存在 `.ucagent/master_db/task_history/`。
+同一管理根只有一个 Master 写入数据库。Multi 连接该 Master，复用 `/api/tasks`、`/api/relaunch`、停止、CMD 控制和事件接口；Web 页面能看到相同任务。新任务默认使用 `task-000001` 等持久递增编号，已结束记录保留。原工作区 relaunch 保持 `task_id/workspace_id`，新进程使用新的 `client_id`，准备日志和已验收产物保存在 `.ucagent/master_db/task_history/`；Global/Super/Sub 文本日志位置见[日志说明](13_global_agent.md#消息与日志的本地保存)。
 
 共享队列仍执行 `master_api.max_task_count` 的物理任务限制；Multi 另声明会话执行容量与命名资源，暂停后的名额须等写入者退出才释放。Global 的默认会话、复用判定与功能差异见 [Global Agent](13_global_agent.md)。
 
@@ -74,14 +83,46 @@ Master Web 并将 Launch 页默认模式设置为 `docker_swarm`。
 按[普通模式](../01_start/02_normal_mode.md)准备 ToffeeUT 工作区。Master 要求注册密钥时：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --master 127.0.0.1:8800 your_key
+ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800 your_key
 ```
 
 未配置注册密钥时：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --master 127.0.0.1:8800
+ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800
 ```
+
+### 2.3 单机容器启动
+
+在已安装 Docker 的主机运行。以下命令只向本机发布管理端口，并把工作区保存在宿主机 `web_management/`；退出容器后目录仍保留：
+
+```bash
+mkdir -p web_management  # 创建用于持久化项目和运行记录的宿主机目录
+docker run --init -it --rm -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800  # 在容器内启动 Master
+```
+
+浏览器访问 `http://localhost:8800`。容器内路径以 `/workspaces` 为准；已有 DUT 可放入宿主机的挂载目录，也可通过 Launch 上传。容器中的模型客户端需自行完成配置，不能直接复用宿主机上未挂载的登录状态。
+
+若子 Agent 使用 API 模型，先按[直接使用](01_direct.md#1-配置模型)在宿主机导出模型变量，再用以下命令替代上面的 `docker run`。`-e` 只写变量名，由 Docker 读取当前环境：
+
+```bash
+docker run --init -it --rm -e OPENAI_API_BASE -e OPENAI_API_KEY -e OPENAI_MODEL -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --backend langchain  # 为子 Agent 传入 API 配置
+```
+
+也可自行创建 `~/.ucagent_docker_env`，填写以下占位值；与 shell 配置不同，此文件不写 `export`，注释必须独占一行：
+
+```dotenv
+OPENAI_MODEL=<model_name>
+OPENAI_API_KEY=<your_key>
+OPENAI_API_BASE=https://<provider>/v1
+# 可按模型能力添加 OPENAI_CONTEXT_SIZE 和 OPENAI_OUTPUT_SIZE
+```
+
+```bash
+docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --backend langchain  # 从文件加载子 Agent 的 API 配置
+```
+
+`-e` 和 `--env-file` 二选一。妥善保管凭据文件，不提交到仓库。无法访问 `ghcr.io` 时，可尝试项目 Make 配置中使用的 `ghcr.nju.edu.cn/xs-mlvp/ucagent:latest`，以镜像站实际可用版本为准。多机部署见 [Docker Swarm 部署](11_docker_swarm.md)。
 
 ---
 
@@ -112,15 +153,17 @@ ucagent toffee-ut output/toffee_Adder Adder --master 127.0.0.1:8800
 
 ### 4.1 标准流程
 
+文件浏览默认从 Master 管理工作区开始；`launch.file_browser_roots` 可指定额外输入目录。源码示例目录需要显式加入该配置。源码运行和安装包均不会在 UCAgent 安装目录中创建浏览目录。
+
 1. 创建 Launch Workspace
 2. 上传或导入 RTL/Spec/Requirement/Config 文件
 3. 标记主 RTL 并解析模块
 4. 选择 DUT 名称、模块与 Picker 仿真器后执行编译
 5. 检查命令预览并启动托管任务
 
-内置选择项使用 `plugin` / `workflow`：UT 为 `toffee-ut:ut`，Formal 为
+内置选择项使用 `applications`：UT 为 `toffee-ut:ut`，Formal 为
 `formal:formal`，Vibe 为 `unittest:vibe`，Increment 为 `unittest:incremental`。
-它们通过 `--plugin` 和 `--workflow` 选择独立基线，不把工作流标识当作 `--config` 文件。
+它们通过 `--application` 选择独立基线，不把工作流标识当作 `--config` 文件。
 另选 YAML 仍作为用户配置；产物目录留空时采用工作流默认值。Formal 需安装对应插件，
 Vibe/Increment 需旧版 UnitTest 环境，选择预设不会自动安装或混合依赖。
 
@@ -148,6 +191,8 @@ Launch 默认设置 `mcp_server: true`、`mcp_server_no_file_tools: false`，为
 普通任务工作流可以用 `runtime_options.required_mcp_tools` 声明必需的 MCP 工具名列表，默认空列表表示没有额外要求。MCP 启动前检查最终工具集合；缺失必需工具时返回缺失项与恢复方式。UnitTest 的 unittest、incremental、vibe 工作流要求 `ReadTextFile`、`EditTextFile`、`ReplaceStringInFile`、`DeleteTextLines`，因此不能使用禁用文件工具的 MCP 模式。多 Agent 监督器的 MCP 端点按委派权限提供工具，不套用业务工作流的这份清单。
 
 默认配置只影响新启动的任务。已有任务需先暂停执行，在该任务自己的 Console 中停止 MCP，再使用 `start_mcp_server`（不带 `--no-file-ops`）按原 host/port 启动；确认 `mcp_server_status` 的 `no_file_ops` 为 false，并让客户端重新连接、发现工具后继续。仅刷新 Launch 页面不会更新运行中任务的工具列表。
+
+Docker、Docker Swarm 和 Kubernetes 启动会保留 Master 已解析的应用来源。本地应用项目及清单声明的额外 Python 导入目录会挂载到容器中的相同绝对路径；已有覆盖这些路径的挂载会复用。使用 `UCAGENT_MASTER_SOURCE` 时，仓库内应用的挂载来源按该宿主机路径换算。运行节点必须能访问这些宿主机目录，镜像仍需安装应用依赖；安装态应用则继续按 ID 从镜像中加载。
 
 ### 4.2 建议实践
 
@@ -298,3 +343,8 @@ Master 支持统一代理转发到 task/agent 的 cmd、terminal、web-console �
 
 1. TUI：本地快速调试、命令细粒度操作
 2. Web：集中管理、多任务运维、远程协作
+
+
+### 历史分页与长期运行
+
+任务页及等待队列按服务端游标分页，单页最多 100 条；队列顺序调整只作用于当前连续窗口。任务详情的 Executions / Subs 可分页查看旧执行或 Sub，并按完整执行身份打开详情。Agent Dashboard 的筛选和分页在服务端完成，后台刷新不再下载整个历史列表。管理记录使用 `.ucagent/master_db/management.sqlite3`，旧 JSON 管理目录需先停机显式导入，详见 [开发架构](../03_develop/12_multi_agent_architecture.md#历史存储与资源边界)。

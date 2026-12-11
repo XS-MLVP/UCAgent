@@ -93,7 +93,7 @@ def test_delegated_subtree_statistics_and_final_state(tmp_path):
 
 def test_parallel_mcp_workers_keep_tools_files_and_logs_separate(tmp_path, monkeypatch):
     """Real concurrent HTTP tool calls route detail and Console events to their own Sub."""
-    roles = {name: {"backend": "codex", "system": name + " task", "allowed_tools": ["ReadTextFile", "EditTextFile"]}
+    roles = {name: {"agent": {"backend": {"key_name": "codex"}}, "system": name + " task", "allowed_tools": ["ReadTextFile", "EditTextFile"]}
              for name in ("author", "reviewer")}
     agent = parallel_agent(tmp_path, count=2, roles=roles,
                            config_overrides={"agent_run": {"role": "super", "task_id": "super-a", "client_id": "client-1"}})

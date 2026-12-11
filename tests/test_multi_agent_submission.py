@@ -57,6 +57,11 @@ def test_all_batches_stay_in_one_worker_and_submit_only_after_check(tmp_path, sc
         checked = tool(worker, "Check")
         assert not checked["check_pass"]
         assert checked["progress_summary"]["status"] == "batch_advanced"
+        assert worker.record.validation["failed"] is False
+        assistance = tool(worker, "SubmitTaskResult", status="needs_attention", summary="Need help finishing",
+                          issue={"kind": "repairable", "summary": "Another batch remains", "next_action": "Reassign",
+                                 "evidence_ids": [worker.record.tool_evidence[-1]["id"]]})
+        assert assistance["submitted"] is False and assistance["disposition"] == "continue"
         assert checked["next_action"] == "Check" and not checked["submission"]["ready"]
         tool(worker, "SetCurrentStageJournal", journal="First batch checked")
         rejected = tool(worker, "SubmitTaskResult", summary="Only the first batch")

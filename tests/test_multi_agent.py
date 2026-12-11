@@ -26,24 +26,25 @@ def stage(name, **extra):
 def make_agent(tmp_path, *, stages=None, multi=True, config_overrides=None, no_history=True, **settings):
     """Use production construction with framework-only resources in a temporary workspace."""
     cfg = {
-        "workflow": None, "backend.key_name": "blank", "langfuse.enable": False,
+        "applications": [], "common.agent.backend.key_name": "blank", "common.agent.langfuse.enable": False,
         "skill.use_skill": False, "runtime_options.agent_mode": "multi" if multi else "single",
-        "agent_run.role": "super" if multi else None, "multi_agent.max_workers": int(multi),
+        "agent_run.role": "super" if multi else None, "multi.super.delegation.max_subagents": 1,
         "output": "out", "write_dirs": ["out"], "un_write_dirs": [], "template": None,
         "stage": stages or [stage("one", output_files=["out/result.md"])],
         "vmanager.llm_suggestion.check_fail_refinement.enable": False,
         "vmanager.llm_suggestion.check_pass_refinement.enable": False,
     }
-    cfg.update({"multi_agent." + key: value for key, value in settings.items()})
+    cfg.update({("multi.sub.roles" if key == "roles" else "multi.super.delegation." + key): value
+                for key, value in settings.items()})
     cfg.update(config_overrides or {})
-    if cfg["backend.key_name"] == "blank":
-        if "multi_agent.roles" in cfg:
-            cfg["multi_agent.roles"] = {name: {"backend": "langchain", **role}
-                                       for name, role in cfg["multi_agent.roles"].items()}
+    if cfg["common.agent.backend.key_name"] == "blank":
+        if "multi.sub.roles" in cfg:
+            cfg["multi.sub.roles"] = {name: {"agent": {"backend": {"key_name": "langchain"}}, **role}
+                                       for name, role in cfg["multi.sub.roles"].items()}
         else:
-            cfg["multi_agent.roles.worker.backend"] = "langchain"
+            cfg["multi.sub.roles.worker.agent.backend.key_name"] = "langchain"
     config_file = tmp_path / "test-launch.yaml"
-    config_file.write_text("workflow: null\n")
+    config_file.write_text("applications: []\n")
     agent = VerifyAgent(str(tmp_path), "DUT", None, config_file=str(config_file), cfg_override=cfg,
                         no_embed_tools=True, no_history=no_history)
     return agent
@@ -80,20 +81,19 @@ def submit_ready(worker, **arguments):
 
 def test_single_mode_and_configuration_validation(tmp_path):
     """Default/single construction never reads unused role files or creates workers."""
-    cfg = Config({"runtime_options": {"agent_mode": "single"},
-                  "multi_agent": {"roles": {"bad": {"system_file": "missing"}}}})
+    cfg = Config({'runtime_options': {'agent_mode': 'single'}, 'multi': {'sub': {'roles': {'bad': {'system_file': 'missing'}}}}})
     assert load_settings(cfg, tmp_path) is None
     cfg.set_value("runtime_options.agent_mode", "invalid")
     with pytest.raises(ValueError, match="single or multi"):
         load_settings(cfg, tmp_path)
-    single = make_agent(tmp_path, multi=False, max_workers=0)
+    single = make_agent(tmp_path, multi=False)
     try:
         assert not hasattr(single, "multi_agent")
         assert "Complete" in {t.name for t in single.test_tools}
     finally:
         single._startup_cleanup.close()
-    settings = Settings.model_validate({"max_workers": 0, "roles": {"worker": {"system": "Work"}}})
-    assert settings.max_workers == 0
+    with pytest.raises(ValueError):
+        Settings.model_validate({"max_subagents": 0, "roles": {"worker": {"system": "Work"}}})
 
 
 def test_cli_override_and_max_limit(tmp_path):
@@ -103,15 +103,16 @@ def test_cli_override_and_max_limit(tmp_path):
     from ucagent.launcher.preparation import prepare_launch
     from ucagent.launcher.plan import LaunchRequest
     config = tmp_path / "launch.yaml"
-    config.write_text("workflow: null\nbackend: {key_name: langchain}\nruntime_options: {agent_mode: multi}\nmulti_agent: {roles: {worker: {backend: langchain}}}\n")
+    config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: langchain\nruntime_options:\n  agent_mode: multi\nmulti:\n  sub:\n    roles:\n      worker:\n        agent:\n          backend:\n            key_name: langchain\n')
     args = get_args([str(tmp_path), "DUT", "--config", str(config), "--agent-mode", "single"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert prepared.cfg.get_value("runtime_options.agent_mode") == "single"
-    args = get_args([str(tmp_path), "DUT", "--config", str(config), "--max-subagents", "2"])
+    # Each mode declares a distinct project identity.
+    args = get_args([str(tmp_path / "multi"), "DUT", "--config", str(config), "--max-subagents", "2"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
-    assert prepared.cfg.get_value("global_agent.launch_profiles.standard.max_subagents") == 2
+    assert prepared.cfg.get_value("multi.global.launch_profiles.standard.super.delegation.max_subagents") == 2
     args = get_args([str(tmp_path), "DUT", "--agent-mode", "single", "--max-subagents", "2"])
-    with pytest.raises(ValueError, match="delegated execution"):
+    with pytest.raises(ValueError, match="multi-agent execution"):
         parse_launch_options(args)
 
 
@@ -221,7 +222,7 @@ def parallel_agent(tmp_path, count=5, **settings):
     contracts = {f"c{i}": {"rules": [{"path": f"out/{i}.txt", "contains": ["evidence"]}]}
                  for i in range(count)}
     return make_agent(tmp_path, stages=[stage("parallel", output_files=[f"out/{i}.txt" for i in range(count)])],
-                      max_workers=2, default_role="author", roles=roles, task_contracts=contracts, **settings)
+                      max_subagents=2, default_role="author", roles=roles, task_contracts=contracts, **settings)
 
 
 def test_bounded_queue_roles_dependencies_idempotency_and_tools(tmp_path):
@@ -422,7 +423,7 @@ def test_worker_circuit_gives_super_one_repair_turn(tmp_path, monkeypatch, repai
     """The Super sees the concrete failure before any external pause, with a bounded retry."""
     from langchain_core.messages import AIMessage
 
-    value = make_agent(tmp_path, limits={"checker_repeat_failures": 1})
+    value = make_agent(tmp_path, config_overrides={"vmanager.checker_repeat_failures": 1})
     service = value.multi_agent
     instructions = []
 
@@ -645,16 +646,16 @@ def test_batch_gate_remains_in_same_stage(tmp_path):
     agent = runtime.agent
     agent.cfg.set_value("write_dirs", ["out"])
     agent.cfg.set_value("tools", {})
-    agent.cfg.set_value("conversation_summary", {})
-    agent.cfg.set_value("backend", {"key_name": "langchain", "langchain": {"clss": "ucagent.core.backends.langchain.UCAgentLangChainBackend", "args": {}}})
+    agent.cfg.set_value("common.agent.conversation_summary", {})
+    agent.cfg.set_value("common.agent.backend", {"key_name": "langchain", "langchain": {"clss": "ucagent.core.backends.langchain.UCAgentLangChainBackend", "args": {}}})
     agent.dut_name = "DUT"
     from uuid import uuid4
     agent.session_id = uuid4()
     agent.plugins = []
     agent.message_echo = lambda *args, **kwargs: None
     runtime.manager.stages[0].do_set_hmcheck_needed(False)
-    settings = Settings.model_validate({"max_workers": 1,
-        "roles": {"worker": {"system": "work", "backend": "langchain", "allowed_tools": []}}})
+    settings = Settings.model_validate({"max_subagents": 1,
+        "roles": {"worker": {"system": "work", "agent": {"backend": {"key_name": "langchain"}}, "allowed_tools": []}}})
     service = MultiAgentService(agent, settings)
     agent.multi_agent = service
     observed = []
@@ -690,25 +691,29 @@ def test_new_plan_id_cannot_refresh_exhausted_logical_budget(agent):
         tool(worker, "CurrentTips")
         tool(worker, "CurrentTips")
     service.runner_factory = run
+    first = None
     for name in ["first", "renamed"]:
         service.submit({"plan_id": name, "tasks": [{"id": name, "instruction": "same target"}]})
         result = finish(service, name)
         assert result["tasks"][0]["state"] == "needs_attention"
-    first, second = service.records.values()
+        if first is None:
+            first = next(iter(service.records.values()))
+    second = next(iter(service.records.values()))
+    assert first.key not in service.records
+    assert service.status("first")["tasks"][0]["task_id"] == first.key
     assert first.budget is second.budget
     assert first.deadline == second.deadline
     assert first.calls == 3
 
 
-def test_role_files_and_model_overrides_are_resolved_without_widening_policy(tmp_path):
+def test_role_files_and_agent_settings_are_resolved_without_widening_policy(tmp_path):
     """Relative role prompts resolve in the workspace and model overrides cannot edit policy."""
     from ucagent.core.multi_agent.super_agent.contracts import Role
     (tmp_path / "role.md").write_text("custom role prompt")
-    cfg = Config({"backend": {"key_name": "langchain", "langchain": {"clss": "ucagent.core.backends.langchain.UCAgentLangChainBackend", "args": {}}}, "runtime_options": {"agent_mode": "multi"}, "agent_run": {"role": "super"}, "multi_agent": {
-        "max_workers": 1, "roles": {"worker": {"system_file": "role.md"}}}})
+    cfg = Config({'common': {'agent': {'backend': {'key_name': 'langchain', 'langchain': {'clss': 'ucagent.core.backends.langchain.UCAgentLangChainBackend', 'args': {}}}}}, 'runtime_options': {'agent_mode': 'multi'}, 'agent_run': {'role': 'super'}, 'multi': {'super': {'delegation': {'max_subagents': 1}}, 'sub': {'roles': {'worker': {'system_file': 'role.md'}}}}})
     assert load_settings(cfg, tmp_path).roles["worker"].system == "custom role prompt"
-    with pytest.raises(ValueError, match="model_overrides"):
-        Role(system="role", model_overrides={"write_dirs": ["."]})
+    with pytest.raises(ValueError, match="write_dirs"):
+        Role(system='role', agent={'write_dirs': ['.']})
 
 
 def test_background_driver_survives_mcp_client_turn_and_host_shutdown(tmp_path, monkeypatch):
@@ -792,7 +797,7 @@ def test_managed_supervisor_stops_graph_after_plan_submission(tmp_path, monkeypa
         def get_num_tokens_from_messages(self, messages, tools=None):
             """Keep the test independent of downloaded tokenizers."""
             return 20
-    value = make_agent(tmp_path, config_overrides={"backend.key_name": "langchain"})
+    value = make_agent(tmp_path, config_overrides={"common.agent.backend.key_name": "langchain"})
     planner = PlannerModel(responses=[AIMessage(content="", tool_calls=[{
         "name": "SubAgentTool", "args": {"plan_id": "planned", "tasks": [{"id": "t", "instruction": "write"}]},
         "id": "plan"}]), AIMessage(content="All stage checks passed.")])

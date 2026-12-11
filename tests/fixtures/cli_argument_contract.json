@@ -60,7 +60,7 @@
     "options": [
       "--plugin"
     ],
-    "default": [],
+    "default": null,
     "const": null,
     "nargs": null,
     "type": "str",
@@ -68,15 +68,21 @@
     "required": false,
     "hidden": false
   },
-  "workflow": {
+  "explain_config": {
     "options": [
-      "--workflow"
+      "--explain-config"
     ],
     "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
+    "const": "current",
+    "nargs": "?",
+    "type": null,
+    "choices": [
+      "current",
+      "single",
+      "global",
+      "super",
+      "sub"
+    ],
     "required": false,
     "hidden": false
   },
@@ -219,7 +225,7 @@
       "--interaction-mode",
       "-im"
     ],
-    "default": "standard",
+    "default": null,
     "const": null,
     "nargs": null,
     "type": "str",
@@ -234,10 +240,11 @@
   "force_todo": {
     "options": [
       "--force-todo",
+      "--no-force-todo",
       "-fp"
     ],
-    "default": false,
-    "const": true,
+    "default": null,
+    "const": null,
     "nargs": 0,
     "type": null,
     "choices": null,
@@ -247,10 +254,11 @@
   "use_todo_tools": {
     "options": [
       "--use-todo-tools",
+      "--no-use-todo-tools",
       "-utt"
     ],
-    "default": false,
-    "const": true,
+    "default": null,
+    "const": null,
     "nargs": 0,
     "type": null,
     "choices": null,
@@ -382,10 +390,11 @@
   "loop": {
     "options": [
       "--loop",
+      "--no-loop",
       "-l"
     ],
-    "default": false,
-    "const": true,
+    "default": null,
+    "const": null,
     "nargs": 0,
     "type": null,
     "choices": null,
@@ -396,7 +405,7 @@
     "options": [
       "--loop-msg"
     ],
-    "default": "",
+    "default": null,
     "const": null,
     "nargs": null,
     "type": "str",
@@ -538,6 +547,45 @@
     "required": false,
     "hidden": false
   },
+  "agent_mode": {
+    "options": [
+      "--agent-mode"
+    ],
+    "default": null,
+    "const": null,
+    "nargs": null,
+    "type": null,
+    "choices": [
+      "single",
+      "multi"
+    ],
+    "required": false,
+    "hidden": false
+  },
+  "internal_super": {
+    "options": [
+      "--internal-super"
+    ],
+    "default": false,
+    "const": true,
+    "nargs": 0,
+    "type": null,
+    "choices": null,
+    "required": false,
+    "hidden": true
+  },
+  "max_subagents": {
+    "options": [
+      "--max-subagents"
+    ],
+    "default": null,
+    "const": null,
+    "nargs": null,
+    "type": "int",
+    "choices": null,
+    "required": false,
+    "hidden": false
+  },
   "backend": {
     "options": [
       "--backend"
@@ -647,18 +695,6 @@
     "required": false,
     "hidden": false
   },
-  "meta": {
-    "options": [
-      "--meta"
-    ],
-    "default": [],
-    "const": null,
-    "nargs": null,
-    "type": "get_meta_pair",
-    "choices": null,
-    "required": false,
-    "hidden": true
-  },
   "as_master_key": {
     "options": [
       "--as-master-key"
@@ -688,7 +724,7 @@
       "--as-master-persist"
     ],
     "default": null,
-    "const": "/tmp/ucagent_master",
+    "const": "workspace",
     "nargs": "?",
     "type": "str",
     "choices": null,
@@ -734,21 +770,10 @@
   "exit_on_completion": {
     "options": [
       "--exit-on-completion",
+      "--no-exit-on-completion",
       "-eoc"
     ],
-    "default": false,
-    "const": true,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "version": {
-    "options": [
-      "--version"
-    ],
-    "default": "==SUPPRESS==",
+    "default": null,
     "const": null,
     "nargs": 0,
     "type": null,
@@ -763,6 +788,18 @@
     "default": null,
     "const": "",
     "nargs": "?",
+    "type": null,
+    "choices": null,
+    "required": false,
+    "hidden": false
+  },
+  "version": {
+    "options": [
+      "--version"
+    ],
+    "default": "==SUPPRESS==",
+    "const": null,
+    "nargs": 0,
     "type": null,
     "choices": null,
     "required": false,
@@ -791,6 +828,18 @@
     "choices": null,
     "required": false,
     "hidden": false
+  },
+  "meta": {
+    "options": [
+      "--meta"
+    ],
+    "default": [],
+    "const": null,
+    "nargs": null,
+    "type": "get_meta_pair",
+    "choices": null,
+    "required": false,
+    "hidden": true
   },
   "web_console_session_host": {
     "options": [
@@ -828,43 +877,16 @@
     "required": false,
     "hidden": true
   },
-  "agent_mode": {
+  "applications": {
     "options": [
-      "--agent-mode"
+      "--application"
     ],
     "default": null,
     "const": null,
     "nargs": null,
-    "type": null,
-    "choices": [
-      "single",
-      "multi"
-    ],
-    "required": false,
-    "hidden": false
-  },
-  "max_subagents": {
-    "options": [
-      "--max-subagents"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "int",
+    "type": "str",
     "choices": null,
     "required": false,
     "hidden": false
-  },
-  "internal_super": {
-    "options": [
-      "--internal-super"
-    ],
-    "default": false,
-    "const": true,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": true
   }
 }
