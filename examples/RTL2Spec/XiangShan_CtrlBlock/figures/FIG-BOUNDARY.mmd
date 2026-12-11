@@ -1,0 +1,4 @@
+flowchart LR
+  FE[前端指令组] -->|指令槽与有效位| CTRL[CtrlBlock]
+  CTRL -->|派发微操作| IQ[发射队列]
+  CTRL -->|重定向通知| FTQ[前端取指目标队列]

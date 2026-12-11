@@ -82,6 +82,7 @@ def main() -> int:
         "assets/artifact_templates.json",
         "skills/interface-transactions/SKILL.md",
         "skills/behavior-to-checks/SKILL.md",
+        "skills/evidence-figures/SKILL.md",
         "workflows/xiangshan_design_document.yaml",
         "workflows/generic_design_document.yaml",
     ):

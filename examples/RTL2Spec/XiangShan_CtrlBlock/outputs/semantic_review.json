@@ -3,9 +3,9 @@
   "baseline": {
     "module": "CtrlBlock",
     "config": "DefaultConfig",
-    "document_sha256": "27ae490c996b94435ae2030b52629a3b46193e33d0a1abeb53489f2875359a75",
-    "verification_plan_sha256": "f7857620d5c43238d4505bc41bb73e47f3955e5ca54ef98423f07a2ab4520fe9",
-    "manifest_sha256": "eb8670110feb8f80b1685d5c3b1f3774768752c2b3f5d5518c3538a9cf2c244f",
+    "document_sha256": "8176ea767228474b293a2d7dbe12939dba249d928ed85ee2bf9c869bde769591",
+    "verification_plan_sha256": "90380922e1395273e6fe387028b8d229f44fb8e62d39732a14f6b9d1e1284a05",
+    "manifest_sha256": "86ce2964c7ed387a2fc85f9d6bbd2968dfe3ccd8836bffbca7d5411147104f17",
     "sources": {
       "outputs/evidence/CtrlBlock.sv": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa",
       "third_party/XiangShan/src/main/scala/top/Configs.scala": "c147b7dc0069c205c9e91e1416cce6d1e70268cbcbc52ebc3c5a207e94819b9d",
@@ -22,19 +22,19 @@
       "third_party/XiangShan/src/main/scala/xiangshan/backend/GPAMem.scala": "790d6d3c57f43f3db1037fdf9f57489c2da8dacb465381d1dc4f258e1ade280b"
     },
     "behavior_fingerprints": {
-      "P-INPUT": "96225b7e89e636bc910699a949a417004a7405bb13d443aa9ec9cba480e059b6",
-      "P-DISPATCH": "a712ecdec473260e3af359393e298e69b2071f80b761061caba1a4d18fc28abe",
-      "P-REDIRECT": "71d5ad32547df4e15c741ce88f5782a7caca6c28842da0ce5f0e3e4f7d114915",
-      "P-COMMIT": "3c70e7d47881db9c3f4c6fb60b342e444466e9ca011a2d71370f02a2fb8f6a22",
-      "P-RESOLVE": "90ec0c946add31dffbf25e915e7de86bea9ad407690ea73b7b395cdd391cd049",
-      "P-LSQ": "964d626010d3e08e09e5cf4a6f87d96d749c0beeb4d0df776ddf4ff6713df09a"
+      "P-INPUT": "13a853874372cfa0c7b27d633609b1c92d4afd57fcd6d965dfd22ea84415e17f",
+      "P-DISPATCH": "0987914ef4f38f721af0c44929a9e58901a76e23013eb40b3868cd08fefa1625",
+      "P-REDIRECT": "febf2f4ac372bb601ef336d87fddcf47ee0991f21b0e82227fe7478775013e2a",
+      "P-COMMIT": "71799ff014e2da65dd8c73eb1e8e6542dab9f6c35395f22577d0cbe20a5816c5",
+      "P-RESOLVE": "11aa3350a6562530d055ea9440f762c5b2618ddbc41d78e87af309f9e3da5040",
+      "P-LSQ": "891f58ba77b534dabe1678e36d922d7eba14dade98c39978a4ee30c3f7ca5d54"
     },
-    "signature": "d30fc04ac55db7be9dd601ab42fcec62da6b1de301f3e557eb73b6f0122997ec"
+    "signature": "c5e05c41f7479b05c2ca2203dc88a5013d5521364aaa51274d3154343a6f57b3"
   },
   "behaviors": [
     {
       "id": "P-INPUT",
-      "fingerprint": "96225b7e89e636bc910699a949a417004a7405bb13d443aa9ec9cba480e059b6",
+      "fingerprint": "13a853874372cfa0c7b27d633609b1c92d4afd57fcd6d965dfd22ea84415e17f",
       "fact_status": "no_deterministic_fact",
       "facts": [],
       "checks": {
@@ -131,7 +131,7 @@
         },
         "verification_plan": {
           "status": "reviewed",
-          "conclusion": "覆盖首槽有效/无效与缓冲空/非空，配合逐指令序号检查重发或遗漏。",
+          "conclusion": "覆盖首槽有效/无效与缓冲空/非空，配合逐指令序号检查重发或遗漏。FIG-DISPATCH 的入口不等于队列传输。FIG-BOUNDARY 的输入箭头表示前端提供槽位，实际接受还要结合缓冲占用和译码条件。",
           "evidence": [
             {
               "path": "outputs/evidence/CtrlBlock.sv",
@@ -151,7 +151,7 @@
     },
     {
       "id": "P-DISPATCH",
-      "fingerprint": "a712ecdec473260e3af359393e298e69b2071f80b761061caba1a4d18fc28abe",
+      "fingerprint": "0987914ef4f38f721af0c44929a9e58901a76e23013eb40b3868cd08fefa1625",
       "fact_status": "no_deterministic_fact",
       "facts": [],
       "checks": {
@@ -243,7 +243,7 @@
         },
         "verification_plan": {
           "status": "reviewed",
-          "conclusion": "用同一 ROB 标识分别跟踪各类型发射队列的有效接受；覆盖停顿后恢复。",
+          "conclusion": "用同一 ROB 标识分别跟踪各类型发射队列的有效接受；覆盖停顿后恢复。FIG-DISPATCH 的每条边表示通路，不承诺固定时延。FIG-BOUNDARY 的发射箭头只画正向载荷，对应 ready 从目标队列返回。",
           "evidence": [
             {
               "path": "outputs/evidence/CtrlBlock.sv",
@@ -263,7 +263,7 @@
     },
     {
       "id": "P-REDIRECT",
-      "fingerprint": "71d5ad32547df4e15c741ce88f5782a7caca6c28842da0ce5f0e3e4f7d114915",
+      "fingerprint": "febf2f4ac372bb601ef336d87fddcf47ee0991f21b0e82227fe7478775013e2a",
       "fact_status": "no_deterministic_fact",
       "facts": [],
       "checks": {
@@ -360,7 +360,7 @@
         },
         "verification_plan": {
           "status": "reviewed",
-          "conclusion": "比较同拍竞争时目标与 valid，并为 ROB 到 FTQ 和执行来源分开计时。",
+          "conclusion": "比较同拍竞争时目标与 valid，并为 ROB 到 FTQ 和执行来源分开计时。FIG-ROB-FLUSH 仅覆盖孤立异常；T4 采样的 CSR 目标在 T5 通知 FTQ，未标拍点不作电平断言。FIG-BOUNDARY 的 FTQ 箭头表示独立通知，需在 FTQ 有效时核对其目标。",
           "evidence": [
             {
               "path": "outputs/evidence/CtrlBlock.sv",
@@ -380,7 +380,7 @@
     },
     {
       "id": "P-COMMIT",
-      "fingerprint": "3c70e7d47881db9c3f4c6fb60b342e444466e9ca011a2d71370f02a2fb8f6a22",
+      "fingerprint": "71799ff014e2da65dd8c73eb1e8e6542dab9f6c35395f22577d0cbe20a5816c5",
       "fact_status": "no_deterministic_fact",
       "facts": [],
       "checks": {
@@ -440,7 +440,7 @@
         },
         "reset_recovery": {
           "status": "reviewed",
-          "conclusion": "冲刷屏蔽本拍新提交条件，不 反向取消上一拍已经产生的通知。",
+          "conclusion": "冲刷屏蔽本拍新提交条件，不反向取消上一拍已经产生的通知。",
           "evidence": [
             {
               "path": "outputs/evidence/CtrlBlock.sv",
@@ -492,7 +492,7 @@
     },
     {
       "id": "P-RESOLVE",
-      "fingerprint": "90ec0c946add31dffbf25e915e7de86bea9ad407690ea73b7b395cdd391cd049",
+      "fingerprint": "11aa3350a6562530d055ea9440f762c5b2618ddbc41d78e87af309f9e3da5040",
       "fact_status": "no_deterministic_fact",
       "facts": [],
       "checks": {
@@ -589,7 +589,7 @@
     },
     {
       "id": "P-LSQ",
-      "fingerprint": "964d626010d3e08e09e5cf4a6f87d96d749c0beeb4d0df776ddf4ff6713df09a",
+      "fingerprint": "891f58ba77b534dabe1678e36d922d7eba14dade98c39978a4ee30c3f7ca5d54",
       "fact_status": "no_deterministic_fact",
       "facts": [],
       "checks": {

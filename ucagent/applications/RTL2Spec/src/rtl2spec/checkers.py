@@ -8,6 +8,7 @@ from ucagent.util.file_policy import is_file_writeable
 
 from .tools import RTL2SpecCommandArgs
 from .validation import validate
+from .figures import export_enabled
 from .evidence import local_path, output_root, read_json
 from .interface_definitions import definition_path
 
@@ -103,6 +104,7 @@ class RTL2SpecArtifactsChecker(Checker):
             self.module,
             self.config,
             self.phase,
+            export_figures=export_enabled(self.cfg),
             output_dir=self.output_dir,
         )
         return result["ok"], result
@@ -119,6 +121,7 @@ class RTL2SpecGenericArtifactsChecker(RTL2SpecArtifactsChecker):
             self.module,
             self.config,
             self.phase,
+            export_figures=export_enabled(self.cfg),
             output_dir=self.output_dir,
             generic=True,
         )

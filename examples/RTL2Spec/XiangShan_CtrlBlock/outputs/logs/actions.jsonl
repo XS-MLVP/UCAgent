@@ -1,0 +1,7 @@
+{"action": "evidence", "config": "DefaultConfig", "elapsed_seconds": 354.897, "module": "CtrlBlock", "ok": true, "returncode": 0, "started_at": "2026-12-11T09:56:06.121952+00:00"}
+{"action": "related_sources", "config": "DefaultConfig", "elapsed_seconds": 2.92, "module": "CtrlBlock", "ok": true, "returncode": 0, "started_at": "2026-12-11T10:02:01.021260+00:00"}
+{"action": "ports", "config": "DefaultConfig", "elapsed_seconds": 62.924, "module": "CtrlBlock", "ok": true, "returncode": 0, "started_at": "2026-12-11T10:02:03.943620+00:00"}
+{"action": "scaffold", "config": "DefaultConfig", "elapsed_seconds": 1.567, "module": "CtrlBlock", "ok": true, "returncode": 0, "started_at": "2026-12-11T10:03:08.323375+00:00"}
+{"action": "metadata", "config": "DefaultConfig", "elapsed_seconds": 1.818, "module": "CtrlBlock", "ok": true, "returncode": 0, "started_at": "2026-12-11T10:03:11.893476+00:00"}
+{"action": "review", "config": "DefaultConfig", "elapsed_seconds": 2.971, "module": "CtrlBlock", "ok": true, "returncode": 0, "started_at": "2026-12-11T10:04:26.427935+00:00"}
+{"action": "finalize", "config": "DefaultConfig", "elapsed_seconds": 74.831, "module": "CtrlBlock", "ok": true, "returncode": 0, "started_at": "2026-12-11T10:05:48.167259+00:00"}

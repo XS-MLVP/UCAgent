@@ -1,7 +1,7 @@
 
 # Sbuffer 设计文档
 
-> 模板结构版本：v9.0.0
+> 模板结构版本：v10.0.0
 
 配套文档：[验证计划](Sbuffer_verification_plan_zh.md)。
 
@@ -78,17 +78,10 @@ input.data 通过组合路径到达 output.data；没有控制、错误或取消
 
 ```mermaid
 flowchart LR
-    P[生产者]
-    C[检查器]
-    subgraph DUT[Sbuffer]
-        IN[input.data]
-        CORE[组合连接]
-        OUT[output.data]
-        IN --> CORE --> OUT
-    end
-    P -->|logical ingress| IN
-    OUT -->|logical egress| C
+    IN[输入数据] -->|组合转发| OUT[输出数据]
 ```
+
+FIG-FORWARD｜输出来自哪里？｜条件：输入组合传播稳定后｜结论：直连不经过寄存器，也没有握手｜依据：P-FORWARD, E-RTL-01
 
 ## 功能行为
 
@@ -150,7 +143,7 @@ flowchart LR
 
 | 项目 | 内容 |
 | --- | --- |
-| 使用模板版本 | v9.0.0 |
+| 使用模板版本 | v10.0.0 |
 | DUT / 顶层模块 | `Sbuffer` |
 | Elaborated RTL 顶层 | `Sbuffer` |
 | 文档状态 | Draft |
@@ -158,7 +151,7 @@ flowchart LR
 | 适用配置 | `DefaultConfig` |
 | RTL 生成状态 | `success` |
 | RTL 证据 | `outputs/evidence/manifest.json；4 ports` |
-| Mermaid 图形源码 | `1` |
+| 设计图数 | `1` |
 | 生成日期 | `2026-09-23` |
 
 | 范围或条件 | 裁定 | 理由 / 证据 |

@@ -1,6 +1,7 @@
 {
   "archive": "outputs/GenericBlock_ExpertReview.zip",
-  "archive_sha256": "392e85a00b685abda0b73226b60b3babb2b831449577b664da32c66f3c2a2b10",
-  "validation_sha256": "c75da2171d6697f25fb643493bbc73015961bfca99118c7696622a91e7791ca5",
-  "signature": "c69948dbd130c4e302f9b3acf2d1b3ccebe6a401a17c50da61bfd0f7e6624b02"
+  "archive_sha256": "b3427385742d9ce02a84da119f0a013322a49c1ee8cf59ab9634ae1d7af6343c",
+  "validation_sha256": "08c6b24495286cf8843df7e6f5a59eced86af8e56a0df5d8a2460fe2bcda2721",
+  "export_figures": true,
+  "signature": "6cac8713bd6ea1da57b4e98b8bf05ae562948d0a38d3ff537370f7ad3454d016"
 }

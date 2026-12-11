@@ -9,13 +9,24 @@
 
 ## 示例
 
-- GenericBlock：对照[设计文档](GenericBlock/outputs/GenericBlock_design_document_zh.md)和[验证计划](GenericBlock/outputs/GenericBlock_verification_plan_zh.md)，查看通用 RTL 的寄存器更新行为及对应检查点。
-- 香山昆明湖 V3 CtrlBlock：对照[设计文档](XiangShan_CtrlBlock/outputs/CtrlBlock_design_document_zh.md)和[验证计划](XiangShan_CtrlBlock/outputs/CtrlBlock_verification_plan_zh.md)，也可从[模块导读与专家评审入口](XiangShan_CtrlBlock/README.md)开始阅读。
+| 示例与本次输入 | 从图看行为 | 交付文档 | 评审材料 |
+| --- | --- | --- | --- |
+| GenericBlock · [SystemVerilog](GenericBlock/inputs/GenericBlock/GenericBlock.sv) · [参数配置](GenericBlock/inputs/GenericBlock/rtl2spec.json) | [寄存器逐沿时序](GenericBlock/figures/FIG-REGISTER-EDGES.svg)用一位数据演示写入、禁止写入时保持、同步复位优先。验证计划据此比较全部 32 位。 | [设计文档](GenericBlock/outputs/GenericBlock_design_document_zh.md) · [验证计划](GenericBlock/outputs/GenericBlock_verification_plan_zh.md) · [质量报告](GenericBlock/outputs/GenericBlock_document_quality_review.md) | [图册与图源](GenericBlock/figures/README.md) · [打包记录](GenericBlock/outputs/expert_review.json) |
+| 香山昆明湖 V3 CtrlBlock · [Chisel 源码](XiangShan_CtrlBlock/third_party/XiangShan/src/main/scala/xiangshan/backend/CtrlBlock.scala) · [构建基线](XiangShan_CtrlBlock/outputs/evidence/manifest.json) | [模块导读](XiangShan_CtrlBlock/reference/CtrlBlock_模块导读.md)从接口边界进入派发通路，再按拍追踪一次 ROB 异常冲刷。 | [设计文档](XiangShan_CtrlBlock/outputs/CtrlBlock_design_document_zh.md) · [验证计划](XiangShan_CtrlBlock/outputs/CtrlBlock_verification_plan_zh.md) · [质量报告](XiangShan_CtrlBlock/outputs/CtrlBlock_document_quality_review.md) | [图册与图源](XiangShan_CtrlBlock/figures/README.md) · [打包记录](XiangShan_CtrlBlock/outputs/expert_review.json) |
 
-两组文档均按模板 `v9.0.0` 使用原构建的 RTL 证据重新验收，结果均无警告；这不是一次新的硬件构建、仿真或形式化运行。GenericBlock 的 `logs/` 保留原运行日志，不计入本次文档验收。
+## 本次生成与复现
+
+两个示例均从空输出目录开始，依次完成采证、文档编写、源码复核和最终验收。复现时可沿用[应用启动说明](../../ucagent/applications/RTL2Spec/README.md)，在启动 YAML 的 `runtime_options` 下设置 `rtl2spec_export_figures: true`，并选用下列输入。
+
+- GenericBlock 使用 `generic-design-document`。将上表中的两个输入文件放在工作区 `inputs/GenericBlock/` 下，保留 `WIDTH=32` 参数覆盖。工作流重新预处理 RTL，按此配置导出 5 个端口。离线评审时可从包内的[采证清单](GenericBlock/outputs/evidence/manifest.json)核对编译单元与参数，复现时使用上表链接的原始参数文件。[阶段记录](GenericBlock/outputs/logs/stages.jsonl)记录四个阶段。
+- CtrlBlock 使用 `xiangshan-design-document`。将香山源码固定到 `aa6b52033add528a504bdb2c2b726100d89f070a` 并初始化子模块，将 `rtl2spec.module` 设为 `CtrlBlock`、`template_overwrite.XS_CONFIG` 设为 `DefaultConfig`。本次由 Chisel 重新生成单核 SystemVerilog，提取 2,870 个端口。[阶段记录](XiangShan_CtrlBlock/outputs/logs/stages.jsonl)和[评审入口](XiangShan_CtrlBlock/README.md)可用于核对本次输出。
+
+两组示例均使用原生工作流和 `v10.0.0` 模板。验收范围包括文档、端口、源码复核和图册。时序图表达源码推导，硬件仿真和形式化验证的状态均为 `Unrun`。详见 [GenericBlock 验收记录](GenericBlock/outputs/validation.json)和 [CtrlBlock 验收记录](XiangShan_CtrlBlock/outputs/validation.json)。
+
+需要把材料发给专家时，完成上述工作流后，从任务工作区取出 `outputs/<模块名>_ExpertReview.zip`。同目录的 `expert_review.json` 记录本次压缩包的 SHA-256。
 
 ## 示例维护
 
 每次修改 RTL2Spec 的工作流、生成指南、接口定义、文档模板、证据格式或验收规则时，都要检查本目录中的相关输出示例并同步更新受影响的工作流示例。共享文档契约变化时，检查 GenericBlock 和 XiangShan CtrlBlock 两份示例；单一工作流的变化至少更新对应示例。
 
-更新示例时，使用修改后的 RTL2Spec 完成生成和源码复核，并重新执行最终验收。只有当 `validation.json` 显示最终检查通过、没有警告，且文档、语义复核记录和证据均对应当前输入与机制版本时，才替换已跟踪的输出。不要手工改写验收记录、摘要或校验和来伪装重新生成。
+使用修改后的 RTL2Spec 完成生成和源码复核，确认 `validation.json` 的最终检查通过且无文档告警。校验专家包内的文件摘要，把 `figures/` 原样提取到对应示例目录。提交文档、证据、阶段记录、打包记录和图册，压缩包保存在本地。更新 CtrlBlock 示例的 `SHA256SUMS` 时只列入 Git 跟踪的示例文件，清单自身除外。

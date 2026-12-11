@@ -7,6 +7,7 @@ from ucagent import CommandRequirement, Plugin, PluginWorkflow
 from . import __version__
 from .checkers import RTL2SpecArtifactsChecker, RTL2SpecGenericArtifactsChecker
 from .documents import require_clean_output
+from .figures import export_enabled
 from .fmagent_checker import RTL2SpecFMAgentPrepareChecker, RTL2SpecFMAgentExportChecker
 from .fmagent_workflow import settings_from_cfg, workflow_paths
 from .tools import RTL2SpecCommandArgs, create_tools
@@ -23,6 +24,7 @@ def prepare_generation(cfg, context: dict) -> dict:
 
 def validate_fmagent_selection(cfg, context: dict, kind: str, enabled: bool) -> None:
     """Enforce explicit workflow selection and protect native outputs only when enabled."""
+    export_enabled(cfg)
     settings = settings_from_cfg(cfg)
     if settings.enabled != enabled:
         raise ValueError("fmagent.enabled must match the selected -fmagent workflow; use the original workflow when disabled")
