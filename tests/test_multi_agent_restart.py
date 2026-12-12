@@ -21,11 +21,11 @@ def test_restart_after_last_child_requires_real_aggregate_submission(tmp_path, m
     service = agent.multi_agent
     completed, release = threading.Event(), threading.Event()
 
-    def interrupted(worker):
+    def interrupted(sub):
         """Stop between successful child completion and aggregate submission."""
-        tool(worker, "EditTextFile", path="out/result.md", content="checked evidence")
-        tool(worker, "SetCurrentStageJournal", journal="Child passed")
-        assert tool(worker, "CompleteSubStage", step_token=worker.get_current_tips()["step_token"])["scope_done"]
+        tool(sub, "EditTextFile", path="out/result.md", content="checked evidence")
+        tool(sub, "SetCurrentStageJournal", journal="Child passed")
+        assert tool(sub, "CompleteSubStage", step_token=sub.get_current_tips()["step_token"])["scope_done"]
         completed.set()
         assert release.wait(5)
 
@@ -48,16 +48,16 @@ def test_restart_after_last_child_requires_real_aggregate_submission(tmp_path, m
         planner = install_planner(agent, monkeypatch)
         calls = []
 
-        def submit(worker):
+        def submit(sub):
             """Submit completed evidence without repeating a completed child."""
-            calls.append(worker.record.key)
-            assert worker.get_current_tips()["scope_done"]
+            calls.append(sub.record.key)
+            assert sub.get_current_tips()["scope_done"]
             assert (tmp_path / "out/result.md").read_text() == "checked evidence"
-            assert submit_ready(worker, summary="Completed evidence accepted")["submitted"]
+            assert submit_ready(sub, summary="Completed evidence accepted")["submitted"]
 
         service.runner_factory = submit
         assert service.issue["kind"] == "operator"
-        assert service.issue["task_id"] == "stage-001-last-sub-001"
+        assert service.issue["sub_id"] == "stage-001-last-sub-001"
         assert service._feedback["tasks"][0]["summary"] is None
         assert service.workflow_state != "completed"
         if interrupt_recovery:
@@ -82,7 +82,7 @@ def test_restart_after_last_child_requires_real_aggregate_submission(tmp_path, m
             planner = install_planner(agent, monkeypatch)
             service.runner_factory = submit
             calls.clear()
-            assert service.issue["task_id"] == "stage-001-last-sub-001"
+            assert service.issue["sub_id"] == "stage-001-last-sub-001"
         service.recover({"issue_id": service.issue["id"], "message": "Continue and retain the checked evidence"})
         service.workflow_thread.join(5)
         assert service.workflow_state == "completed", service.status()
@@ -143,13 +143,13 @@ def test_first_restarted_plan_retains_goal_feedback_and_new_guidance(tmp_path, m
     service = agent.multi_agent
     service._instruction = "Verify both outputs against the specification"
 
-    def first(worker):
+    def first(sub):
         """Accept only the first scope before the process ends."""
-        tool(worker, "EditTextFile", path="out/first.txt", content="first evidence")
-        submit_ready(worker, summary="First output verified")
+        tool(sub, "EditTextFile", path="out/first.txt", content="first evidence")
+        submit_ready(sub, summary="First output verified")
 
     service.runner_factory = first
-    service.submit({"plan_id": "first", "scope": "stage", "tasks": [{"id": "first", "instruction": "Verify first"}]})
+    service.submit({"plan_id": "first", "scope": "stage", "tasks": [{"task_ref": "first", "instruction": "Verify first"}]})
     assert finish(service, "first")["plans"]["first"]["state"] == "completed"
     agent._startup_cleanup.close()
     agent = make_agent(tmp_path, stages=stages, no_history=False)
@@ -157,11 +157,11 @@ def test_first_restarted_plan_retains_goal_feedback_and_new_guidance(tmp_path, m
         service = agent.multi_agent
         planner = install_planner(agent, monkeypatch)
 
-        def next_stage(worker):
+        def next_stage(sub):
             """Run only the uncompleted scope after context has reached the model."""
             assert planner.contexts[0]["operator_guidance"][-1]["message"] == "Also verify reset"
-            tool(worker, "EditTextFile", path="out/next.txt", content="next evidence")
-            submit_ready(worker, summary="Next output verified")
+            tool(sub, "EditTextFile", path="out/next.txt", content="next evidence")
+            submit_ready(sub, summary="Next output verified")
 
         service.runner_factory = next_stage
         service.recover({"issue_id": service.issue["id"], "message": "Also verify reset"})
@@ -193,7 +193,9 @@ def test_recovery_wait_freezes_stage_and_sub_display_keeps_own_duration(tmp_path
             assert current.get_time_cost() == elapsed
             mission = scope_mission(agent.stage_manager, [current])
             assert not mission["stages"][0]["time_running"]
-            assert "Stage total:" in "".join(format_mission(mission))
+            rendered = "".join(format_mission(mission))
+            assert mission["stages"][0]["time_cost"] in rendered
+            assert "Stage total:" not in rendered and "Run time:" not in rendered
             service.recover({"issue_id": service.issue["id"]}, start=False)
             assert current.get_time_cost() == pytest.approx(elapsed)
             patch.setattr("ucagent.core.stage.vstage.time.time", lambda: wall + 607)
@@ -209,20 +211,24 @@ def test_verified_sub_runtime_is_separate_from_cumulative_stage_time(tmp_path):
     service = agent.multi_agent
     agent.stage_manager.get_current_stage().time_prev_cost = 120
 
-    def run(worker):
-        """Produce and submit evidence through the worker-owned display lifecycle."""
-        tool(worker, "EditTextFile", path="out/result.md", content="evidence")
-        submit_ready(worker, summary="Verified")
+    def run(sub):
+        """Produce and submit evidence through the sub-owned display lifecycle."""
+        tool(sub, "EditTextFile", path="out/result.md", content="evidence")
+        submit_ready(sub, summary="Verified")
 
     service.runner_factory = run
     try:
-        service.submit({"plan_id": "p", "tasks": [{"id": "work", "instruction": "Verify"}]})
+        service.submit({"plan_id": "p", "tasks": [{"task_ref": "work", "instruction": "Verify"}]})
         assert finish(service, "p")["plans"]["p"]["state"] == "completed"
-        view = next(iter(service.worker_snapshots().values()))
+        view = next(iter(service.sub_snapshots().values()))
         own_seconds = float(view["statistics"]["Run Time"].removesuffix("s"))
-        stage_seconds = view["mission"]["stages"][0]["time_cost_seconds"]
+        sub_seconds = view["mission"]["stages"][0]["time_cost_seconds"]
+        stage_seconds = agent.stage_manager.stages[0].get_time_cost()
+        assert sub_seconds == pytest.approx(own_seconds, abs=0.1)
         assert own_seconds < 120 <= stage_seconds
-        assert "Stage total:" in "".join(format_mission(view["mission"]))
+        rendered = "".join(format_mission(view["mission"]))
+        assert view["mission"]["stages"][0]["time_cost"] in rendered
+        assert "Stage total:" not in rendered and "Run time:" not in rendered
         assert not view["mission"]["stages"][0]["time_running"]
     finally:
         agent._startup_cleanup.close()
@@ -255,30 +261,30 @@ def test_revalidation_preserves_elapsed_time_without_charging_inactive_stages(tm
 
 @pytest.mark.parametrize("restart", [False, True])
 def test_pause_after_last_child_retains_pending_submission(tmp_path, monkeypatch, restart):
-    """Operator pause keeps the same acceptance fence as shutdown and worker timeout."""
+    """Operator pause keeps the same acceptance fence as shutdown and sub timeout."""
     stages = [stage("group", stage=[stage("last", output_files=["out/result.md"])])]
     agent = make_agent(tmp_path, stages=stages)
     install_planner(agent, monkeypatch)
     service = agent.multi_agent
     calls = []
 
-    def run(worker):
+    def run(sub):
         """Pause only the first attempt, after its child has really passed."""
-        calls.append(worker.record.key)
+        calls.append(sub.record.key)
         if len(calls) == 1:
-            tool(worker, "EditTextFile", path="out/result.md", content="evidence")
-            tool(worker, "SetCurrentStageJournal", journal="Child complete")
-            assert tool(worker, "CompleteSubStage", step_token=worker.get_current_tips()["step_token"])["scope_done"]
-            worker.parent.set_break(True)
+            tool(sub, "EditTextFile", path="out/result.md", content="evidence")
+            tool(sub, "SetCurrentStageJournal", journal="Child complete")
+            assert tool(sub, "CompleteSubStage", step_token=sub.get_current_tips()["step_token"])["scope_done"]
+            sub.parent.set_break(True)
         else:
-            assert worker.get_current_tips()["scope_done"]
-            submit_ready(worker, summary="Scope accepted")
+            assert sub.get_current_tips()["scope_done"]
+            submit_ready(sub, summary="Scope accepted")
 
     service.runner_factory = run
     try:
         agent.one_loop()
         assert service.issue["kind"] == "operator"
-        assert service.issue["task_id"] == calls[0]
+        assert service.issue["sub_id"] == calls[0]
         if restart:
             agent._startup_cleanup.close()
             agent = make_agent(tmp_path, stages=stages, no_history=False)
@@ -305,10 +311,10 @@ def test_continuation_before_first_plan_preserves_launch_goal(tmp_path, monkeypa
         service = agent.multi_agent
         planner = install_planner(agent, monkeypatch)
 
-        def run(worker):
+        def run(sub):
             """Complete a real stage after the first planning turn sees both instructions."""
-            tool(worker, "EditTextFile", path="out/result.md", content="evidence")
-            submit_ready(worker, summary="Done")
+            tool(sub, "EditTextFile", path="out/result.md", content="evidence")
+            submit_ready(sub, summary="Done")
 
         service.runner_factory = run
         if restart:
@@ -331,12 +337,12 @@ def test_restarted_submission_launch_failure_keeps_recovery_gate(tmp_path, monke
     agent = make_agent(tmp_path, stages=stages)
     install_planner(agent, monkeypatch)
 
-    def interrupted(worker):
+    def interrupted(sub):
         """Finish the child and force a recovery boundary before its final submission."""
-        tool(worker, "EditTextFile", path="out/result.md", content="evidence")
-        tool(worker, "SetCurrentStageJournal", journal="Child passed")
-        tool(worker, "CompleteSubStage", step_token=worker.get_current_tips()["step_token"])
-        worker.timeout()
+        tool(sub, "EditTextFile", path="out/result.md", content="evidence")
+        tool(sub, "SetCurrentStageJournal", journal="Child passed")
+        tool(sub, "CompleteSubStage", step_token=sub.get_current_tips()["step_token"])
+        sub.timeout()
 
     agent.multi_agent.runner_factory = interrupted
     agent.one_loop()
@@ -352,10 +358,10 @@ def test_restarted_submission_launch_failure_keeps_recovery_gate(tmp_path, monke
             raise RuntimeError("Execution service unavailable")
         return original_start(thread)
 
-    def submit(worker):
+    def submit(sub):
         """Accept the existing evidence once execution resources become available."""
-        assert worker.get_current_tips()["scope_done"]
-        submit_ready(worker, summary="Accepted")
+        assert sub.get_current_tips()["scope_done"]
+        submit_ready(sub, summary="Accepted")
 
     service.runner_factory = submit
     try:
@@ -365,7 +371,7 @@ def test_restarted_submission_launch_failure_keeps_recovery_gate(tmp_path, monke
             with pytest.raises(RuntimeError, match="unavailable"):
                 service.recover(request)
         assert service.issue["kind"] == "environment"
-        assert service.issue["task_id"] == "stage-001-last-sub-001"
+        assert service.issue["sub_id"] == "stage-001-last-sub-001"
         assert service.driver.active_lease is None
         assert not service.plans and not service.records
         assert service.recover(request)["duplicate"]

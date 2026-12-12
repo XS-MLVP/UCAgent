@@ -62,7 +62,7 @@ ucagent toffee-ut workspace/Adder Adder --agent-mode single \
 make test_Adder
 make test_Adder CFG=custom.yaml BACKEND=opencode
 make test_Adder LOOP= BACKEND=blank
-make test_multi_Adder MAX_SUBAGENTS=2
+make test_multi_Adder MAX_PARALLEL_SUBS=2
 make test_with_master_Adder MASTER_IP=127.0.0.1
 make continue_Adder CFG=custom.yaml BACKEND=opencode
 ```

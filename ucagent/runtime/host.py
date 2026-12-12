@@ -90,7 +90,7 @@ class RuntimeHost:
         if getattr(agent, "multi_agent", None) is not None:
             agent.multi_agent.on_change = self._wake.set
             agent.multi_agent.event_sink = self.events.append
-            agent.multi_agent.worker_output_context = self.capture_output
+            agent.multi_agent.sub_output_context = self.capture_output
         agent.stage_manager.completion_callback = self.complete_mission
         startup_cleanup = getattr(agent, "_startup_cleanup", None)
         self._owns_prepared_resources = isinstance(startup_cleanup, ExitStack)
@@ -261,7 +261,7 @@ class RuntimeHost:
             if service is not None:
                 for row in service.status()["tasks"]:
                     if row["state"] in {"running", "cancelling", "submitted"}:
-                        pending.append(f"worker:{row['task_id']} ({row.get('activity') or row['state']})")
+                        pending.append(f"sub:{row['sub_id']} ({row.get('activity') or row['state']})")
             requests = getattr(getattr(self.agent, "backend", None), "requests", None)
             request = requests.status() if requests is not None else None
             if request:

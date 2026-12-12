@@ -81,13 +81,13 @@ class Client:
         from ucagent.runtime.agent_view import project_task_status
         return project_task_status(self.task(task_id))
 
-    def worker_status(self, task_id, worker_id, client_id):
-        """Resolve the same exact live or saved worker contract used by the real transport."""
+    def sub_status(self, task_id, sub_id, client_id):
+        """Resolve the same exact live or saved sub contract used by the real transport."""
         row = self.status(task_id)
-        children = [child for child in row["children"] if child["worker_id"] == worker_id
+        children = [child for child in row["children"] if child["sub_id"] == sub_id
                     and child["client_id"] == client_id]
         if not children:
-            children = [self.request("GET", f"/api/task/{task_id}/worker/{client_id}/{worker_id}")["worker"]]
+            children = [self.request("GET", f"/api/task/{task_id}/sub/{client_id}/{sub_id}")["sub"]]
         return {**row, "children": children}
 
     def workspaces(self, source_workspace=None, *, workspace_id=""):
@@ -139,8 +139,8 @@ class Client:
             row = self.status(path.split("/")[3])
             return {"children": row["children"], "cursor": "", "has_more": False,
                     "complete": row.get("history_complete", False)}
-        if path.endswith("/workers"):
-            return {"workers": [], "cursor": "", "has_more": False}
+        if path.endswith("/subs"):
+            return {"subs": [], "cursor": "", "has_more": False}
         if path == "/api/workspaces":
             return {"workspaces": [{key: row[key] for key in ("workspace_dir", "workspace_id", "workflow_preparation") if key in row} for row in self.rows.values()]}
         if path == "/api/tasks":

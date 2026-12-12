@@ -78,7 +78,7 @@ def test_flag_is_strict(value):
 def test_disabled_is_inert_and_single_blank_are_rejected():
     """Disabled mode ignores unused policy; enabled mode fails without a managed Super."""
     assert load_handoff_settings(Config({"runtime_options": {}, "workflow_handoff": {"bad": True}})) is None
-    for cfg in ({"runtime_options": {}}, {'runtime_options': {'agent_mode': 'multi'}, 'agent_run': {'role': 'super'}, 'common': {'agent': {'backend': {'key_name': 'blank'}}}}):
+    for cfg in ({"runtime_options": {}}, {'runtime_options': {'agent_mode': 'multi'}, 'agent_run': {"agent_role": 'super'}, 'common': {'agent': {'backend': {'key_name': 'blank'}}}}):
         value = Config(cfg)
         value.set_value("runtime_options.workflow_handoff_enabled", True)
         with pytest.raises(ValueError, match="internal non-blank Super"):
@@ -97,8 +97,8 @@ def test_policy_is_finite_and_strict(tmp_path, changes):
 
 
 def test_successor_inherits_connections_but_no_workflow_config():
-    """Source stages, roles and file permissions never become successor overrides."""
-    cfg = Config({'common': {'agent': {'backend': {'key_name': 'langchain'}, 'openai': {'model_name': 'fixture'}, 'cli_backend': {'extra_args': '--flag'}}}, 'multi': {'super': {'agent': {'connection': {'model_name': 'review'}}}, 'sub': {'roles': {'source': {'system': 'source'}}}}, 'stage': [{'name': 'a'}], 'write_dirs': ['result_a'], 'output': 'result_a'})
+    """Source stages, profiles and file permissions never become successor overrides."""
+    cfg = Config({'common': {'agent': {'backend': {'key_name': 'langchain'}, 'openai': {'model_name': 'fixture'}, 'cli_backend': {'extra_args': '--flag'}}}, 'multi': {'super': {'agent': {'connection': {'model_name': 'review'}}}, 'sub': {'profiles': {'source': {'system': 'source'}}}}, 'stage': [{'name': 'a'}], 'write_dirs': ['result_a'], 'output': 'result_a'})
     overrides = execution_overrides(cfg)
     assert set(overrides) == {"common.agent", "multi.super.agent"}
     assert overrides["multi.super.agent"] == {"connection": {"model_name": "review"}}

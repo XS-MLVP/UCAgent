@@ -406,28 +406,28 @@ class ControlApiServer:
                               if row["session_id"] in sessions]
                 return {"status": "ok", "data": {"instance": "historical", "execution": "idle", "operations": operations}}
             from ucagent.runtime.agent_view import runtime_agent_snapshot
-            from ucagent.core.multi_agent.super_agent.view import WorkerSnapshotChanged
+            from ucagent.core.multi_agent.super_agent.view import SubSnapshotChanged
             try:
                 state = runtime_agent_snapshot(self.host_control, include_outcomes=details) if self.host_control else {"instance": "ready", "execution": "idle"}
-            except WorkerSnapshotChanged as error:
+            except SubSnapshotChanged as error:
                 raise HTTPException(503, str(error)) from error
             return {"status": "ok", "data": {**state, "operations": self.operations.list(
                 active=True, details=False)}}
 
-        @app.get("/api/runtime/worker/{worker_id}")
-        def runtime_worker(worker_id: str, request: Request):
-            """Return one worker view through its parent's authenticated runtime boundary."""
+        @app.get("/api/runtime/sub/{sub_id}")
+        def runtime_sub(sub_id: str, request: Request):
+            """Return one sub view through its parent's authenticated runtime boundary."""
             if _request_workspace(request)[2]:
-                raise HTTPException(403, "Open the parent runtime to query workers")
-            from ucagent.runtime.agent_view import runtime_worker_snapshot
-            from ucagent.core.multi_agent.super_agent.view import WorkerSnapshotChanged
+                raise HTTPException(403, "Open the parent runtime to query subs")
+            from ucagent.runtime.agent_view import runtime_sub_snapshot
+            from ucagent.core.multi_agent.super_agent.view import SubSnapshotChanged
             try:
-                worker = runtime_worker_snapshot(self.host_control, worker_id)
+                sub = runtime_sub_snapshot(self.host_control, sub_id)
             except KeyError:
-                raise HTTPException(404, "Worker is no longer current; read its saved history") from None
-            except WorkerSnapshotChanged as error:
+                raise HTTPException(404, "Sub is no longer current; read its saved history") from None
+            except SubSnapshotChanged as error:
                 raise HTTPException(503, str(error)) from error
-            return {"status": "ok", "data": worker}
+            return {"status": "ok", "data": sub}
 
         @app.get("/api/operations", summary="Page through completed operation metadata")
         def operation_history(request: Request, after: int = Query(default=0, ge=0),
@@ -440,7 +440,7 @@ class ControlApiServer:
 
         @app.get("/api/operations/{operation_id}")
         def operation_status(operation_id: str):
-            """Read a detached operation without joining its worker."""
+            """Read a detached operation without joining its sub."""
             return {"status": "ok", "data": control.operation_status(operation_id)}
 
         @app.post("/api/operations/{operation_id}/cancel")
@@ -551,8 +551,8 @@ class ControlApiServer:
         @app.get("/api/events", summary="Source-classified output with independent view cursors")
         def get_events(request: Request, view: str = "activity", after: Optional[int] = Query(default=None, ge=0),
                        generation: Optional[str] = None, limit: int = Query(default=200, ge=1, le=1000),
-                       tail: bool = False, recent: bool = False, worker_id: Optional[str] = None,
-                       worker_attempt: Optional[int] = Query(default=None, ge=0)):
+                       tail: bool = False, recent: bool = False, sub_id: Optional[str] = None,
+                       sub_attempt: Optional[int] = Query(default=None, ge=0)):
             """Never substitute the host's live output for a selected child's saved transcript."""
             _, _, is_sub = _request_workspace(request)
             if view not in ("activity", "system", "raw", "combined"):
@@ -562,7 +562,7 @@ class ControlApiServer:
                         "message": "No saved execution transcript is available for this workspace."}
             return {"status": "ok", "available": True,
                     **_capture.events.read(view, after=None if recent else after, generation=generation,
-                                           limit=limit, tail=tail, worker_id=worker_id, worker_attempt=worker_attempt)}
+                                           limit=limit, tail=tail, sub_id=sub_id, sub_attempt=sub_attempt)}
 
         @app.get("/api/console", summary="Captured stdout ring buffer")
         def get_console(

@@ -20,17 +20,17 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; } nav { position: sticky; 
 function element(tag, text) { const node = document.createElement(tag); node.textContent = text; return node; }
 async function load() {
   const params = new URLSearchParams(location.search);
-  const task = params.get('task'), client = params.get('client'), worker = params.get('worker');
+  const task = params.get('task'), client = params.get('client'), sub_id = params.get('sub');
   if (!task || !client) throw new Error('Task and execution identities are required.');
   document.getElementById('back').href = `/task/#task-${encodeURIComponent(task)}`;
-  const path = `/api/task/${encodeURIComponent(task)}/` + (worker
-    ? `worker/${encodeURIComponent(client)}/${encodeURIComponent(worker)}` : `execution/${encodeURIComponent(client)}`);
+  const path = `/api/task/${encodeURIComponent(task)}/` + (sub_id
+    ? `sub/${encodeURIComponent(client)}/${encodeURIComponent(sub_id)}` : `execution/${encodeURIComponent(client)}`);
   const response = await fetch(path);
   if (!response.ok) throw new Error(`Unable to read execution: HTTP ${response.status}`);
   const data = await response.json();
-  const base = data.worker || data.task;
+  const base = data.sub || data.task;
   const row = {...base, ...(base.display_snapshot || {})};
-  document.getElementById('title').textContent = row.display_name || `${task} · ${worker || client}`;
+  document.getElementById('title').textContent = row.display_name || `${task} · ${sub_id || client}`;
   document.getElementById('status').textContent = `${row.task_outcome || row.status || row.process_status} · Read-only`
     + (row.captured_at ? ` · Saved ${new Date(row.captured_at * 1000).toLocaleString()}` : '')
     + (row.partial ? ' · Some historical fields are unavailable' : '');

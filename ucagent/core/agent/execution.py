@@ -159,7 +159,7 @@ class VerifyAgent:
         """Echo a message using the custom message echo handler if set."""
         if self.message_echo_handler is not None:
             # Frontends may forward through message(), which also logs. The
-            # outer Agent owns this record; context-local deferral isolates workers.
+            # outer Agent owns this record; context-local deferral isolates Subs.
             from ucagent.util.output import defer_file_log
             token = MESSAGE_LOG_DEFERRED.set(True)
             try:
@@ -730,8 +730,8 @@ class VerifyAgent:
         if service is not None:
             state = service.status()
             stats["Multi-Agent"] = (f"{state['workflow_state']} / "
-                f"workers={state['running']}/{state['max_subagents']} / "
-                f"plans={state['metrics']['plans']} / starts={state['metrics']['worker_starts']}")
+                f"subs={state['running']}/{state['max_parallel_subs']} / "
+                f"plans={state['metrics']['plans']} / starts={state['metrics']['sub_attempt_starts']}")
         return stats
 
     def message_get_str(self, index, count):

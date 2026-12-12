@@ -441,29 +441,29 @@ class RoutesMixin:
                     except ValueError as error:
                         raise HTTPException(409, str(error)) from error
                     self._save_db()
-            worker_cursor = None
-            updates = body.get("worker_updates")
+            sub_cursor = None
+            updates = body.get("sub_updates")
             if updates is not None:
                 with self._launch_lock:
                     task = next(self._tasks.select(client=agent_id, limit=1), None)
                     if task is None:
-                        raise HTTPException(409, "Worker history belongs to a stale execution")
+                        raise HTTPException(409, "Sub history belongs to a stale execution")
                     if (not isinstance(updates, dict) or type(updates.get("cursor")) is not int
-                            or updates["cursor"] < 0 or not isinstance(updates.get("workers"), list)
-                            or len(updates["workers"]) > 20):
-                        raise HTTPException(400, "Invalid worker update page")
-                    for row in updates["workers"]:
-                        if not isinstance(row, dict) or not re.fullmatch(r"[A-Za-z0-9_.-]+", str(row.get("worker_id", ""))):
-                            raise HTTPException(400, "Invalid worker identity")
+                            or updates["cursor"] < 0 or not isinstance(updates.get("subs"), list)
+                            or len(updates["subs"]) > 20):
+                        raise HTTPException(400, "Invalid sub update page")
+                    for row in updates["subs"]:
+                        if not isinstance(row, dict) or not re.fullmatch(r"[A-Za-z0-9_.-]+", str(row.get("sub_id", ""))):
+                            raise HTTPException(400, "Invalid sub identity")
                         origin = row.get("client_id")
                         if origin != agent_id and self.store.execution(task["task_id"], origin or "") is None:
-                            raise HTTPException(409, "Worker history belongs to an unknown execution")
-                    for row in updates["workers"]:
-                        self.store.save_worker(task["task_id"], row["client_id"], row)
-                    marker = self.store.metadata.setdefault("workers/" + agent_id, {"cursor": 0})
+                            raise HTTPException(409, "Sub history belongs to an unknown execution")
+                    for row in updates["subs"]:
+                        self.store.save_sub(task["task_id"], row["client_id"], row)
+                    marker = self.store.metadata.setdefault("subs/" + agent_id, {"cursor": 0})
                     marker["cursor"] = max(marker["cursor"], updates["cursor"])
                     self._save_db()
-                    worker_cursor = marker["cursor"]
+                    sub_cursor = marker["cursor"]
             now = _now()
             with self._agents_lock:
                 existing = self._agents.get(agent_id, {})
@@ -582,7 +582,7 @@ class RoutesMixin:
             return {
                 "status": "ok",
                 "message": f"Agent '{agent_id}' registered.",
-                "worker_cursor": worker_cursor,
+                "sub_cursor": sub_cursor,
                 "display_revision": display_revision,
                 "capabilities": {
                     "workspace_sync_back": self._workspace_sync_status(agent_id),
@@ -1445,7 +1445,7 @@ class RoutesMixin:
                 reservation = body.get("reservation")
                 if not isinstance(reservation, str) or not reservation:
                     raise HTTPException(400, "A reservation token is required")
-                task.update(execution_reserved=True, execution="running", workers_drained=False,
+                task.update(execution_reserved=True, execution="running", subs_drained=False,
                             execution_reservation=reservation)
                 self._save_db()
                 return {"accepted": True, "task_id": task["task_id"], "client_id": task["client_id"]}
@@ -1508,45 +1508,45 @@ class RoutesMixin:
             if after and before:
                 raise HTTPException(400, "Use either after or before")
             try:
-                page = self.store.worker_page(task_id, after=after, before=before, limit=limit, summary=True)
+                page = self.store.sub_page(task_id, after=after, before=before, limit=limit, summary=True)
             except ValueError as error:
                 raise HTTPException(400, str(error)) from error
-            keys = {(task["client_id"], child["worker_id"]) for child in display.get("children", [])}
+            keys = {(task["client_id"], child["sub_id"]) for child in display.get("children", [])}
             children = [{**row, "historical": row.get("historical", False)
-                         or (row["client_id"], row["worker_id"]) not in keys} for row in page["workers"]]
+                         or (row["client_id"], row["sub_id"]) not in keys} for row in page["subs"]]
             return {"children": children, "complete": self.store.presentation_complete(task),
-                    **{key: value for key, value in page.items() if key != "workers"}}
+                    **{key: value for key, value in page.items() if key != "subs"}}
 
-        @app.get("/api/task/{task_id}/workers", dependencies=[Depends(_check_password)])
-        def worker_history(task_id: str, client_id: str = "", after: str = "", before: str = "",
+        @app.get("/api/task/{task_id}/subs", dependencies=[Depends(_check_password)])
+        def sub_history(task_id: str, client_id: str = "", after: str = "", before: str = "",
                            limit: int = Query(default=50, ge=1, le=100)):
-            """List final worker summaries without embedding them in every task heartbeat."""
+            """List final sub summaries without embedding them in every task heartbeat."""
             if after and before:
                 raise HTTPException(400, "Use either after or before")
             try:
-                return self.store.worker_page(task_id, client_id=client_id, after=after, before=before, limit=limit, summary=True)
+                return self.store.sub_page(task_id, client_id=client_id, after=after, before=before, limit=limit, summary=True)
             except ValueError as error:
                 raise HTTPException(400, str(error)) from error
 
-        @app.get("/api/task/{task_id}/worker/{client_id}/{worker_id}", dependencies=[Depends(_check_password)])
-        def worker_detail(task_id: str, client_id: str, worker_id: str):
+        @app.get("/api/task/{task_id}/sub/{client_id}/{sub_id}", dependencies=[Depends(_check_password)])
+        def sub_detail(task_id: str, client_id: str, sub_id: str):
             """Read one final Sub by its full execution identity."""
-            row = self.store.workers.get(task_id + "/" + client_id + "/" + worker_id)
+            row = self.store.subs.get(task_id + "/" + client_id + "/" + sub_id)
             if row is None:
-                raise HTTPException(404, "Worker history not found")
-            from ucagent.runtime.agent_view import project_worker_status
+                raise HTTPException(404, "Sub history not found")
+            from ucagent.runtime.agent_view import project_sub_status
             task = self._tasks.get(task_id, {})
             if task.get("client_id") != client_id:
                 task = self.store.execution(task_id, client_id) or {}
-            row = project_worker_status(row, task)
+            row = project_sub_status(row, task)
             label_sub_agents([row])
-            return {"worker": {**row, "historical": True, "readonly": True, "connected": False}}
+            return {"sub": {**row, "historical": True, "readonly": True, "connected": False}}
 
         @app.get("/api/task/{task_id}/events", dependencies=[Depends(_check_password)])
         def historical_events(task_id: str, client_id: str, after: int = 0, view: str = "combined",
                               recent: bool = False, limit: int = Query(default=200, ge=1, le=1000),
-                              worker_id: Optional[str] = None,
-                              worker_attempt: Optional[int] = Query(default=None, ge=0)):
+                              sub_id: Optional[str] = None,
+                              sub_attempt: Optional[int] = Query(default=None, ge=0)):
             """Explain the live-only event contract without interpreting old output archives."""
             from ucagent.core.multi_agent.global_agent.session_contracts import ID_PATTERN
             if not re.fullmatch(ID_PATTERN, task_id) or not re.fullmatch(ID_PATTERN, client_id) or after < 0:
@@ -1698,7 +1698,7 @@ class RoutesMixin:
 
         @app.get("/api/task/{task_id}/logs", summary="Managed task logs", dependencies=[Depends(_check_password)])
         def get_task_logs(task_id: str, client_id: Optional[str] = None, channel: Optional[str] = None,
-                          worker_id: str = "", worker_attempt: int = Query(default=1, ge=1),
+                          sub_id: str = "", sub_attempt: int = Query(default=1, ge=1),
                           backup: int = Query(default=0, ge=0, le=5), download: bool = False):
             """Read or download a registered actor's text log, never an arbitrary caller path."""
             from ucagent.core.multi_agent.global_agent.session_contracts import ID_PATTERN
@@ -1721,7 +1721,7 @@ class RoutesMixin:
                 raise HTTPException(400, "Log channel must be system, messages or preparation")
             files = task.get("output_logs", {})
             if channel == "preparation":
-                if worker_id:
+                if sub_id:
                     raise HTTPException(400, "Preparation belongs to the Super execution, not a Sub")
                 if backup:
                     raise HTTPException(400, "Preparation logs have no rotation backups")
@@ -1734,8 +1734,8 @@ class RoutesMixin:
                         "message": "Logging was not enabled for this execution; no Agent system/message history is saved."}
             try:
                 path = pathlib.Path(files[channel])
-                if worker_id:
-                    path = sub_log_path(path, worker_id, worker_attempt)
+                if sub_id:
+                    path = sub_log_path(path, sub_id, sub_attempt)
                 result = read_text_log(path, backup=backup, download=download)
                 if isinstance(result, pathlib.Path):
                     from fastapi.responses import FileResponse
@@ -1777,7 +1777,7 @@ class RoutesMixin:
                     return {"status": "ok", "task": self._task_public(task), "message": "Task is still draining"}
                 task["process_status"] = "stopping"
                 graceful = False
-                if not force and task.get("role") == "super" and task.get("cmd_api", {}).get("status") == "running":
+                if not force and task.get("agent_role") == "super" and task.get("cmd_api", {}).get("status") == "running":
                     import requests
                     try:
                         response = requests.post(self._cmd_proxy_url(task, "api/cmd"), json={"cmd": "shutdown"},

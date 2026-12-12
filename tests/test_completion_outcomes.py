@@ -77,37 +77,37 @@ def test_failed_display_capture_keeps_previous_revision_and_warns(tmp_path, monk
 
 
 @pytest.mark.parametrize('fault', ['trace', 'display', 'backend', 'artifact'])
-def test_worker_completion_preserves_validation_and_optional_warnings(agent, monkeypatch, fault):
+def test_sub_completion_preserves_validation_and_optional_warnings(agent, monkeypatch, fault):
     """Trace/display faults retain verified; undrained backend or invalid outputs cannot pass."""
     service = agent.multi_agent
     service.settings.limits.task_max_attempts = 1
     def fail():
         """Represent a failed release without touching the actual backend or files."""
         raise OSError(fault + ' unavailable')
-    def run(worker):
+    def run(sub):
         """Use actual tools and submission gates before injecting a finishing fault."""
-        tool(worker, 'EditTextFile', path='out/result.md', content='real evidence')
-        submit_ready(worker, summary='Produced result')
+        tool(sub, 'EditTextFile', path='out/result.md', content='real evidence')
+        submit_ready(sub, summary='Produced result')
         if fault == 'trace':
-            worker._release_trace = fail
+            sub._release_trace = fail
         elif fault == 'display':
-            monkeypatch.setattr(worker.display, 'snapshot', Mock(side_effect=OSError('display unavailable')))
+            monkeypatch.setattr(sub.display, 'snapshot', Mock(side_effect=OSError('display unavailable')))
         elif fault == 'backend':
             from ucagent.core.backends.blank import BlankBackend
-            worker.backend = BlankBackend(worker, worker.cfg)
-            monkeypatch.setattr(worker.backend, 'exit', fail)
+            sub.backend = BlankBackend(sub, sub.cfg)
+            monkeypatch.setattr(sub.backend, 'exit', fail)
         else:
             (Path(agent.workspace) / 'out/result.md').unlink()
     service.runner_factory = run
-    service.submit({'plan_id': 'one', 'tasks': [{'id': 'work', 'instruction': 'Write evidence', 'outputs': ['out/result.md']}]})
+    service.submit({'plan_id': 'one', 'tasks': [{"task_ref": 'work', 'instruction': 'Write evidence', 'outputs': ['out/result.md']}]})
     result = finish(service, 'one')
     row = result['tasks'][0]
     if fault in {'trace', 'display'}:
         assert result['plans']['one']['state'] == 'completed'
-        assert row['state'] == 'verified' and not row['error'] and row['attempt'] == 1
+        assert row['state'] == 'verified' and not row['error'] and row['sub_attempt'] == 1
         assert row['warnings'] == [{'step': fault, 'message': fault + ' unavailable'}]
         service.save_state()
-        update = service.worker_updates()['workers'][0]
+        update = service.sub_updates()['subs'][0]
         assert update['status'] == 'verified' and update['warnings'] == row['warnings']
     else:
         assert result['plans']['one']['state'] == 'failed'
@@ -116,19 +116,19 @@ def test_worker_completion_preserves_validation_and_optional_warnings(agent, mon
             assert row['error'] == 'backend unavailable'
 
 
-def test_worker_warning_survives_indexed_history_and_task_summary(managed):
+def test_sub_warning_survives_indexed_history_and_task_summary(managed):
     """Persisted warning arrays must survive SQLite summary projection without becoming strings."""
     server, request = managed
     task = prepare(server, request)
     complete(server, task)
     warning = {'step': 'trace', 'message': 'Trace export unavailable'}
-    server.store.save_worker(task['task_id'], task['client_id'], {
-        'worker_id': 'stage-001-evidence-sub-001', 'status': 'verified', 'attempt': 1,
+    server.store.save_sub(task['task_id'], task['client_id'], {
+        'sub_id': 'stage-001-evidence-sub-001', 'status': 'verified', 'attempt': 1,
         'warnings': [warning], 'final': True})
     server.store.flush()
-    page = server.store.worker_page(task['task_id'], summary=True)
-    assert page['workers'][0]['status'] == 'verified'
-    assert page['workers'][0]['warnings'] == [warning]
+    page = server.store.sub_page(task['task_id'], summary=True)
+    assert page['subs'][0]['status'] == 'verified'
+    assert page['subs'][0]['warnings'] == [warning]
     task['runtime_snapshot'] = {'warnings': [warning]}
     summary = task_summary(task)
     assert summary['status'] == 'succeeded' and summary['warnings'] == [warning]
@@ -147,14 +147,14 @@ import ucagent.runtime.agent_view as views
 original_display = views.runtime_agent_display
 def display(host, task, *, final=False):
     """Fail display capture throughout managed shutdown, including the final heartbeat."""
-    if host.agent.cfg.get_value('agent_run.role', None) == 'super' and host.snapshot()['instance'] == 'closing':
+    if host.agent.cfg.get_value('agent_run.agent_role', None) == 'super' and host.snapshot()['instance'] == 'closing':
         raise OSError('fixture final display unavailable')
     return original_display(host, task, final=final)
 views.runtime_agent_display = display
 ''',
         'trace': '''
-from ucagent.core.multi_agent.super_agent.worker import WorkerSession
-original_close = WorkerSession.close
+from ucagent.core.multi_agent.super_agent.sub import SubSession
+original_close = SubSession.close
 def release():
     """Represent an unavailable optional trace exporter."""
     raise OSError('fixture trace unavailable')
@@ -162,7 +162,7 @@ def close(self):
     """Retain real tool/backend draining while failing optional trace release."""
     self._release_trace = release
     return original_close(self)
-WorkerSession.close = close
+SubSession.close = close
 ''',
         'save': '''
 from ucagent.core.multi_agent.super_agent.service import MultiAgentService
@@ -190,9 +190,9 @@ MultiAgentService.save_state = save
     assert result.returncode == 0, result.stdout[-8000:] + result.stderr[-4000:]
     assert task['task_outcome'] == 'succeeded' and task['evidence_status'] == 'accepted'
     assert task_summary(task)['status'] == 'succeeded'
-    workers = stored_records(workspace / '.ucagent/master_db/management.sqlite3', 'workers')
-    assert workers and all(row['status'] == 'verified' for row in workers.values())
+    subs = stored_records(workspace / '.ucagent/master_db/management.sqlite3', 'subs')
+    assert subs and all(row['status'] == 'verified' for row in subs.values())
     if fault == 'display':
         assert task['runtime_snapshot']['warnings'][0]['step'] == 'display'
     else:
-        assert all(row['warnings'][0]['step'] == 'trace' for row in workers.values())
+        assert all(row['warnings'][0]['step'] == 'trace' for row in subs.values())

@@ -16,7 +16,7 @@ def decision(tips):
     handoff = tips.get("handoff")
     if tips.get("stage") is not None:
         return "SubAgentTool", {"plan_id": "work-" + uuid4().hex[:8], "planning_token": tips["planning_token"],
-            "tasks": [{"id": "produce", "instruction": "Read the guide and input, produce the required JSON, journal, Check and submit."}]}
+            "tasks": [{"task_ref": "produce", "instruction": "Read the guide and input, produce the required JSON, journal, Check and submit."}]}
     args = {"transition_token": handoff["transition_token"], "reason": "Follow the original goal", "summary": "Validated artifact produced"}
     if handoff["workflow_ref"] == "relay-source:produce" and "increment" in handoff["original_goal"]:
         args.update(workflow_ref="relay-sink:consume", inputs={"inputs/payload.json": "result_a/payload.json"})
@@ -24,7 +24,7 @@ def decision(tips):
     return "CompleteWorkflowChain", args
 
 
-def worker_action(index, tips, source):
+def sub_action(index, tips, source):
     """Drive file and stage tools using their public context and actual input contents."""
     sink = bool(tips["handoff_inputs"])
     folder, filename, guide = ("result_b", "result", "sink") if sink else ("result_a", "payload", "source")
@@ -77,7 +77,7 @@ class RelayModel(BaseChatModel):
                 human = next(m.content for m in messages if isinstance(m, HumanMessage))
                 self.tips = json.loads(human)["task_contract"]
             source = "\n".join(str(m.content) for m in messages if isinstance(m, ToolMessage) and m.name == "ReadTextFile")
-            name, arguments = worker_action(self.index, self.tips, source)
+            name, arguments = sub_action(self.index, self.tips, source)
             self.index += 1
         message = AIMessage(content="", tool_calls=[{"name": name, "args": arguments, "id": uuid4().hex}])
         return ChatResult(generations=[ChatGeneration(message=message)])

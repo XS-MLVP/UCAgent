@@ -2,6 +2,8 @@
 
 Date: November 13, 2026. This is the historical validation record for H1–H5. The tests used internal roles to start and switch Supers within one host process. The user's existing `config.yaml` changes were preserved and the worktree was left uncommitted at the time. The current public `multi` entry uses Global to coordinate independent Super tasks, as described in [Workflow Handoff](../02_usage/12_workflow_handoff.en.md). This record does not validate that entry point or current production workflows.
 
+The attached JSON preserves the field names from that historical run. For current interface names, see the [Multi Agent](../02_usage/11_multi_agent.md) contract.
+
 ## Implementation Batches
 
 | Batch | Implemented scope | Validation |
@@ -14,7 +16,7 @@ Date: November 13, 2026. This is the historical validation record for H1–H5. T
 
 ## Automated Results from That Run
 
-- Targeted affected-framework regressions: **315 passed, 1 skipped**. These cover workflow handoff, multi-agent, worker context, Host/shutdown, initialization, operation scheduling, plugins, CLI sessions, cmdline backend, dependency direction, HTTP control, and runtime text. The skipped test is the real-model self-test, which is offline by default and was separately enabled and run.
+- Targeted affected-framework regressions: **315 passed, 1 skipped**. These cover workflow handoff, multi-agent, Sub context, Host/shutdown, initialization, operation scheduling, plugins, CLI sessions, cmdline backend, dependency direction, HTTP control, and runtime text. The skipped test is the real-model self-test, which is offline by default and was separately enabled and run.
 - Final functional, same-turn MCP replay, TUI, display, and Host checks: **91 passed, 1 skipped**.
 - Additional configuration-loading, package-layout, tool-isolation, and application-entry regressions: **60 passed, 1 skipped**.
 - Final regressions for settling public HTTP in-flight writes and rejecting business writes during handoff: **38 passed, 1 skipped**. These test sets overlap and are not summed as a count of distinct cases.
@@ -27,6 +29,8 @@ Offline tests use controlled models, while production Agent construction, plugin
 Successful paths cover both "complete the incremented result" and "produce only the payload" goals. The latter ends after A without B, demonstrating that runtime does not hard-code A → B.
 
 Failure coverage includes invalid policies/paths/inputs, undeclared source files, artifacts changed after acceptance or request acceptance, missing stage artifacts, failed business acceptance, stale tokens, same-token conflicts, duplicate requests, exhausted budgets, candidate initialization failures, ready timeouts, pauses after commit, checkpoint-write failures, lock conflicts, configuration changes, and stale HTTP requests. Recovery covers accepted, ready, committed, and activated states; the committed successor ID and A's artifact modification times remain unchanged.
+
+An explicit `workflow_handoff.resume_chain` restart of a drained internal chain resumes an ordinary operator stop through the existing recovery checks for files and remaining budgets. Pending input, human review and budget additions still require their respective actions; restart does not approve them or allocate a replacement for a committed successor.
 
 ## Real-Model Evidence
 

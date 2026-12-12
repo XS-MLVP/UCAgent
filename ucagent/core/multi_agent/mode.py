@@ -13,7 +13,7 @@ def agent_role(cfg):
     mode = runtime.get("agent_mode", "single")
     if mode not in ("single", "multi"):
         raise ValueError("runtime_options.agent_mode must be single or multi")
-    role = run.get("role")
+    role = run.get("agent_role")
     if role is not None and (role != "super" or mode != "multi"):
-        raise ValueError("agent_run.role is reserved for an internal Super in multi mode")
+        raise ValueError("agent_run.agent_role is reserved for an internal Super in multi mode")
     return role or ("global" if mode == "multi" else "super")

@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from test_multi_agent import make_agent, stage
-from ucagent.interfaces.server.worker_mcp import worker_endpoint
+from ucagent.interfaces.server.sub_mcp import sub_endpoint
 
 
 @pytest.mark.parametrize("managed", [False, True])
@@ -83,13 +83,13 @@ def test_codex_setup_override_installs_home_config(tmp_path, monkeypatch, existi
 
 @pytest.mark.parametrize("enabled", [False, True])
 def test_sub_backend_startup_script_runs_once_before_any_sub(tmp_path, enabled):
-    """Two Codex roles under an OpenCode Super share startup work."""
+    """Two Codex profiles under an OpenCode Super share startup work."""
     log = tmp_path / "startup-runs"
     agent = make_agent(tmp_path, config_overrides={
         "common.agent.backend.key_name": "opencode",
         "common.agent.backend.codex.args.cfg_bash_enable": enabled,
         "common.agent.backend.codex.args.startup_bash_cmd": ["echo codex >> {CWD}/startup-runs"],
-    }, roles={'worker': {'agent': {'backend': {'key_name': 'codex'}}, 'system': 'Work'}, 'reviewer': {'agent': {'backend': {'key_name': 'codex'}}, 'system': 'Review'}})
+    }, profiles={'default': {'agent': {'backend': {'key_name': 'codex'}}, 'system': 'Work'}, 'reviewer': {'agent': {'backend': {'key_name': 'codex'}}, 'system': 'Review'}})
     try:
         assert not agent.multi_agent.records
         if enabled:
@@ -102,7 +102,7 @@ def test_sub_backend_startup_script_runs_once_before_any_sub(tmp_path, enabled):
 
 @pytest.mark.parametrize("backend_name", ["claude", "codex", "copilot", "kilo", "opencode", "qwen", "client_a"])
 def test_managed_cli_super_and_subtree_resume_without_langchain(tmp_path, monkeypatch, backend_name):
-    """One factory controls Super/Sub; ordinary child replies preserve the worker session."""
+    """One factory controls Super/Sub; ordinary child replies preserve the sub session."""
     import ucagent.core.backends.langchain.agent as langchain
 
     def forbidden(*args, **kwargs):
@@ -142,16 +142,16 @@ def test_managed_cli_super_and_subtree_resume_without_langchain(tmp_path, monkey
     agent = make_agent(tmp_path, stages=[stage("root", stage=[
         stage("first", output_files=["out/first.txt"]), stage("second", output_files=["out/second.txt"])]),
         stage("next", output_files=["out/next.txt"])], config_overrides=overrides)
-    agent.multi_agent.endpoint_factory = worker_endpoint
+    agent.multi_agent.endpoint_factory = sub_endpoint
     try:
         agent.multi_agent.start_workflow()
         agent.multi_agent.workflow_thread.join(20)
         assert agent.multi_agent.workflow_state == "completed", agent.multi_agent.status()
-        history = agent.multi_agent.worker_history_page()
-        records = history["workers"]
+        history = agent.multi_agent.sub_history_page()
+        records = history["subs"]
         assert not history["has_more"]
-        assert len(records) == 2 and all(r["attempt"] == 1 for r in records)
-        assert len({r["task_id"] for r in records}) == 2
+        assert len(records) == 2 and all(r["sub_attempt"] == 1 for r in records)
+        assert len({r["sub_id"] for r in records}) == 2
         assert all(r["state"] == "verified" for r in records)
         calls = [json.loads(line) for line in (created[0].vagent.session_dir / "invocations.jsonl").read_text().splitlines()]
         assert len(calls) == 2 and [call["resumed"] for call in calls] == [False, True]
@@ -171,7 +171,7 @@ def test_managed_cli_super_and_subtree_resume_without_langchain(tmp_path, monkey
 
 
 @pytest.mark.parametrize("backend_name", ["codex", "opencode"])
-def test_managed_cli_keeps_all_batches_in_one_worker_session(tmp_path, backend_name):
+def test_managed_cli_keeps_all_batches_in_one_sub_session(tmp_path, backend_name):
     """Real CLI subprocess/MCP resumes retain batch ownership after a rejected early result."""
     from test_multi_agent import finish
     from test_multi_agent_submission import batch_stage
@@ -183,22 +183,22 @@ def test_managed_cli_keeps_all_batches_in_one_worker_session(tmp_path, backend_n
     executable.chmod(0o700)
     agent = make_agent(tmp_path, stages=[batch_stage()], config_overrides={
         "common.agent.backend.key_name": backend_name, f"common.agent.backend.{backend_name}.args.executable": str(executable)})
-    workers = []
+    subs = []
 
-    def run(worker):
+    def run(sub):
         """Observe identity while preserving the production backend and endpoint lifecycle."""
-        workers.append(worker)
-        worker.run_backend()
+        subs.append(sub)
+        sub.run_backend()
 
     agent.multi_agent.runner_factory = run
-    agent.multi_agent.endpoint_factory = worker_endpoint
+    agent.multi_agent.endpoint_factory = sub_endpoint
     try:
-        agent.multi_agent.submit({"plan_id": "batches", "tasks": [{"id": "work", "instruction": "Complete all batches"}]})
+        agent.multi_agent.submit({"plan_id": "batches", "tasks": [{"task_ref": "work", "instruction": "Complete all batches"}]})
         result = finish(agent.multi_agent, "batches", 20)
         assert result["plans"]["batches"]["state"] == "completed", result
-        assert len(workers) == result["metrics"]["worker_starts"] == 1
-        assert workers[0].record.attempt == 1 and workers[0].closed
-        calls = [json.loads(line) for line in (workers[0].session_dir / "invocations.jsonl").read_text().splitlines()]
+        assert len(subs) == result["metrics"]["sub_attempt_starts"] == 1
+        assert subs[0].record.sub_attempt == 1 and subs[0].closed
+        calls = [json.loads(line) for line in (subs[0].session_dir / "invocations.jsonl").read_text().splitlines()]
         assert [entry["resumed"] for entry in calls] == [False, True]
         assert calls[0]["session_id"] == calls[1]["session_id"]
         assert calls[0]["pid"] != calls[1]["pid"]
@@ -231,11 +231,11 @@ def test_cli_events_do_not_leak_raw_structures_or_switch_identity(tmp_path):
         backend.exit()
 
 
-@pytest.mark.parametrize("backend,worker_backend", [
+@pytest.mark.parametrize("backend,sub_backend", [
     ("langchain", "langchain"), ("opencode", "opencode"), ("opencode", "langchain"),
     ("langchain", "opencode"),
 ])
-def test_backends_share_dependency_validation_and_capacity(tmp_path, monkeypatch, backend, worker_backend):
+def test_backends_share_dependency_validation_and_capacity(tmp_path, monkeypatch, backend, sub_backend):
     """Actual backend instances execute A/B then C through the same bounded scheduler."""
     from langchain_core.language_models import BaseChatModel
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -250,7 +250,7 @@ def test_backends_share_dependency_validation_and_capacity(tmp_path, monkeypatch
         @property
         def _llm_type(self):
             """Identify the offline model without network configuration."""
-            return "offline-file-worker"
+            return "offline-file-sub"
 
         def bind_tools(self, tools, **kwargs):
             """Retain task boundaries supplied by the production backend."""
@@ -273,7 +273,7 @@ def test_backends_share_dependency_validation_and_capacity(tmp_path, monkeypatch
 
     def model_factory(*args, **kwargs):
         """Fail a CLI fallback; allocate a fresh scripted model for LangChain sessions."""
-        assert worker_backend == "langchain"
+        assert sub_backend == "langchain"
         return FileModel()
 
     monkeypatch.setattr(langchain, "get_chat_model", model_factory)
@@ -282,30 +282,31 @@ def test_backends_share_dependency_validation_and_capacity(tmp_path, monkeypatch
     executable = tmp_path / "fixture-cli"
     executable.write_text(f"#!{sys.executable}\nimport runpy\nrunpy.run_path({str(helper)!r}, run_name='__main__')\n")
     executable.chmod(0o700)
-    agent = make_agent(tmp_path, max_subagents=2, stages=[stage("files", output_files=[f"out/{n}.txt" for n in "abc"])],
-                       roles={'worker': {'agent': {'backend': {'key_name': worker_backend}}, 'system': 'Produce checked evidence'}},
+    agent = make_agent(tmp_path, max_parallel_subs=2, stages=[stage("files", output_files=[f"out/{n}.txt" for n in "abc"])],
+                       profiles={'default': {'agent': {'backend': {'key_name': sub_backend}}, 'system': 'Produce checked evidence'}},
                        config_overrides={"common.agent.backend.key_name": backend, "common.agent.backend.opencode.args.executable": str(executable)})
-    agent.multi_agent.endpoint_factory = worker_endpoint
+    agent.multi_agent.endpoint_factory = sub_endpoint
     try:
         agent.multi_agent.submit({"plan_id": "dag", "scope": "task", "tasks": [
-            {"id": name, "instruction": f"Write out/{name}.txt", "outputs": [f"out/{name}.txt"],
+            {"task_ref": name, "instruction": f"Write out/{name}.txt", "outputs": [f"out/{name}.txt"],
              "depends_on": ["a", "b"] if name == "c" else [],
              "inputs": ["out/a.txt", "out/b.txt"] if name == "c" else []} for name in "abc"]})
         result = finish(agent.multi_agent, "dag", 20)
         assert result["plans"]["dag"]["state"] == "completed", result
         active, peak, verified = 0, 0, set()
+        task_refs = result["plans"]["dag"]["task_refs"]
         for event in result["events"]:
             if event["event"] == "task_started":
-                if event["task_id"] == "dag/c":
-                    assert verified == {"dag/a", "dag/b"}
+                if event["sub_id"] == task_refs["c"]:
+                    assert verified == {task_refs["a"], task_refs["b"]}
                 active += 1
                 peak = max(peak, active)
             elif event["event"] == "task_finished":
                 assert event["state"] == "verified"
-                verified.add(event["task_id"])
+                verified.add(event["sub_id"])
                 active -= 1
         assert peak == 2 and active == 0
-        assert all((task["budget"]["model_rounds_used"] is None) == (worker_backend != "langchain")
+        assert all((task["budget"]["model_rounds_used"] is None) == (sub_backend != "langchain")
                    for task in result["tasks"])
     finally:
         agent._startup_cleanup.close()
@@ -455,7 +456,7 @@ def test_codex_preserves_tool_names_through_mcp_calls_and_resume(tmp_path, monke
     identities, names, directories, journals = [], [], [], []
     try:
         for index in range(2):
-            workspace = tmp_path / f"worker-{index}"
+            workspace = tmp_path / f"sub-{index}"
             workspace.mkdir()
             recorded = []
 
@@ -473,7 +474,7 @@ def test_codex_preserves_tool_names_through_mcp_calls_and_resume(tmp_path, monke
             backend = UCAgentCmdLineBackend(owner, cfg, client_config="config_codex.yaml", executable=executable)
             backend.init()
             try:
-                with worker_endpoint(owner.test_tools, cfg) as endpoint:
+                with sub_endpoint(owner.test_tools, cfg) as endpoint:
                     backend.endpoint = endpoint
                     expected_namespace = f"mcp__{backend._context()['server_name']}"
                     names.append(expected_namespace)

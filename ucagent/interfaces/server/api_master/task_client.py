@@ -109,30 +109,30 @@ class MasterTaskClient:
         state = self.cmd(task_id, "runtime/status", params={"details": "false"})["data"] if task.get("cmd_api", {}).get("status") == "running" else None
         return project_task_status(task, state)
 
-    def worker_status(self, task_id, worker_id, client_id):
-        """Resolve one exact worker without refreshing its parent's complete live display."""
+    def sub_status(self, task_id, sub_id, client_id):
+        """Resolve one exact sub without refreshing its parent's complete live display."""
         task = self.task(task_id)
         if task["client_id"] == client_id and task.get("cmd_api", {}).get("status") == "running":
             try:
-                child = self.cmd(task_id, f"runtime/worker/{worker_id}")["data"]
+                child = self.cmd(task_id, f"runtime/sub/{sub_id}")["data"]
                 if child.get("client_id") == client_id:
                     return {**project_task_status(task), "children": [child]}
             except MasterRequestError as error:
                 if error.status_code != 404:
                     raise
-        child = self.history(task_id, kind="workers", client_id=client_id, worker_id=worker_id)["worker"]
+        child = self.history(task_id, kind="subs", client_id=client_id, sub_id=sub_id)["sub"]
         return {**project_task_status(task), "children": [child]}
 
-    def history(self, task_id, *, kind="executions", after="", limit=20, client_id="", worker_id=""):
+    def history(self, task_id, *, kind="executions", after="", limit=20, client_id="", sub_id=""):
         """Read an indexed history page or one execution-scoped detail."""
-        if kind == "workers":
-            if worker_id and not client_id:
-                raise ValueError("Worker details require client_id")
-            path = f"/api/task/{task_id}/worker/{client_id}/{worker_id}" if worker_id else f"/api/task/{task_id}/workers"
+        if kind == "subs":
+            if sub_id and not client_id:
+                raise ValueError("Sub details require client_id")
+            path = f"/api/task/{task_id}/sub/{client_id}/{sub_id}" if sub_id else f"/api/task/{task_id}/subs"
         elif kind == "executions":
             path = f"/api/task/{task_id}/execution/{client_id}" if client_id else f"/api/task/{task_id}/history"
         else:
-            raise ValueError("History kind must be executions or workers")
+            raise ValueError("History kind must be executions or subs")
         return self.request("GET", path, params={"after": after, "limit": limit, "client_id": client_id})
 
     def workspaces(self, source_workspace=None, *, workspace_id=""):

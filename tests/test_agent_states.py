@@ -3,7 +3,7 @@ import copy
 
 import pytest
 
-from ucagent.runtime.agent_view import project_task_status, project_worker_status, task_summary
+from ucagent.runtime.agent_view import project_task_status, project_sub_status, task_summary
 
 
 @pytest.mark.parametrize('process,execution,outcome,evidence,expected', [
@@ -54,25 +54,25 @@ def test_shutdown_instance_precedes_previous_execution_state():
     ('verified', 'verified'), ('needs_attention', 'needs_attention'),
     ('waiting_dependency', 'waiting_dependency'), ('failed', 'failed'), ('cancelled', 'cancelled'),
 ])
-def test_worker_status_keeps_scheduler_fact_and_is_idempotent(state, expected):
-    """Presentation names are shared without losing the worker's validation/scheduling facts."""
-    worker = {'worker_id': 'stage-001-build-sub-001', 'status': state}
+def test_sub_status_keeps_scheduler_fact_and_is_idempotent(state, expected):
+    """Presentation names are shared without losing the sub's validation/scheduling facts."""
+    sub = {'sub_id': 'stage-001-build-sub-001', 'status': state}
     task = {'client_id': 'run', 'process_status': 'running'}
-    row = project_worker_status(worker, task)
+    row = project_sub_status(sub, task)
     assert row['status'] == expected and row['state'] == state
-    assert project_worker_status(row, task) == row
-    assert worker == {'worker_id': 'stage-001-build-sub-001', 'status': state}
+    assert project_sub_status(row, task) == row
+    assert sub == {'sub_id': 'stage-001-build-sub-001', 'status': state}
 
 
-def test_parent_exit_overrides_validating_worker_without_losing_details():
+def test_parent_exit_overrides_validating_sub_without_losing_details():
     """An interrupted validation never becomes a completed Sub or an empty historical page."""
-    worker = {'worker_id': 'worker', 'status': 'submitted', 'mission': {'stages': [{'time_running': True}]}}
+    sub = {'sub_id': 'sub', 'status': 'submitted', 'mission': {'stages': [{'time_running': True}]}}
     task = {'client_id': 'run', 'process_status': 'stopped', 'task_outcome': 'cancelled'}
-    row = project_worker_status(worker, task)
+    row = project_sub_status(sub, task)
     assert row['status'] == 'cancelled' and row['state'] == 'submitted'
     assert row['readonly'] and row['partial']
     assert row['mission']['stages'] == [{'time_running': False}]
-    assert project_worker_status(row, task) == row
+    assert project_sub_status(row, task) == row
 
 
 def test_super_owns_execution_projection_and_operator_pause(tmp_path):

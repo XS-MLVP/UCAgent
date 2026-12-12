@@ -1362,7 +1362,7 @@ def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, o
     set_hooks("sample_app", before_launch=application_hook)
     overrides = {"common.agent.backend.key_name": "blank"}
     if managed:
-        overrides.update({"runtime_options.agent_mode": "multi", "agent_run.role": "super",
+        overrides.update({"runtime_options.agent_mode": "multi", "agent_run.agent_role": "super",
                           "multi.sub.agent.backend.key_name": "langchain", "agent_run.task_id": "verify", "agent_run.result_path": str(tmp_path / "result.json")})
     request = LaunchRequest(
         task_options={"workspace": None, "dut_name": "Adder", "config_file": str(config),

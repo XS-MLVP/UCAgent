@@ -132,8 +132,8 @@ def test_offline_super_import_preserves_stage_evidence_and_budget(tmp_path):
     from ucagent.runtime.task_store import import_super
     path = tmp_path / 'progress.json'
     budget = {'attempts': 3, 'calls': 19, 'deadline': 12.5}
-    state = {'worker_budgets': {'worker': 0}, 'budgets': [{'stage': 2, 'target': ['out/a'], 'budget': budget}],
-             'scope_revisions': {'2': 4}, 'worker_sequences': {'2': 7}, 'issue': {'id': 'pending'},
+    state = {'sub_budgets': {'sub': 0}, 'budgets': [{'stage': 2, 'target': ['out/a'], 'budget': budget}],
+             'scope_revisions': {'2': 4}, 'sub_sequences': {'2': 7}, 'issue': {'id': 'pending'},
              'previous_result': {'error': 'Interrupted'}, 'pending_submission': None, 'resume_required': True}
     document = {'multi_agent': state, 'stages': [{'completed': True, 'journal': 'checked'}]}
     atomic_json(path, document)
@@ -144,8 +144,8 @@ def test_offline_super_import_preserves_stage_evidence_and_budget(tmp_path):
     assert restored['multi_agent']['issue'] == state['issue']
     for key in ('previous_result', 'pending_submission', 'resume_required'):
         assert restored['multi_agent'][key] == state[key]
-    assert restored['multi_agent']['worker_budgets'] == {'worker': [2, ['out/a']]}
-    assert restored['multi_agent']['totals'] == {'plans': 4, 'tasks': 7, 'worker_starts': 3}
+    assert restored['multi_agent']['sub_budgets'] == {'sub': [2, ['out/a']]}
+    assert restored['multi_agent']['totals'] == {'plans': 4, 'tasks': 7, 'sub_attempt_starts': 3}
     assert json.loads(path.with_name('progress.json.pre-import.json').read_text()) == document
     with pytest.raises(ValueError, match='unversioned'):
         import_super(path)
@@ -232,7 +232,7 @@ def test_task_summaries_preserve_navigation_without_credentials_or_history():
     row = task_summary({'task_id': 'task', 'client_id': 'run', 'process_status': 'running',
         'registered_to_master': True, 'registered_agent_id': 'run',
         'web_console': {'enabled': True, 'status': 'running', 'host': 'localhost', 'port': 8800, 'password': 'fixture-only'},
-        'runtime_snapshot': {'children': [{'worker_id': 'worker', 'mission': 'large detail'}]},
+        'runtime_snapshot': {'children': [{'sub_id': 'sub', 'mission': 'large detail'}]},
         'cli_args_structured': {'env': {'PRIVATE': 'fixture-only'}}})
     assert row['registered_to_master'] and row['registered_agent_id'] == 'run'
     assert row['web_console']['port'] == 8800 and row['child_count'] == 1
@@ -251,18 +251,18 @@ def test_display_history_cache_and_summary_reads_stay_bounded(tmp_path):
                 row = display(task, final=True)
                 row['mission']['stages'][0]['title'] += 'x' * 2048
                 store.save_display(task, row)
-                store.save_worker('parent', 'run', {'worker_id': f'worker-{number:05d}', 'status': 'verified',
+                store.save_sub('parent', 'run', {'sub_id': f'sub-{number:05d}', 'status': 'verified',
                     'mission': row['mission'], 'statistics': {'LLM': 'fixture'}})
                 if number % 50 == 49:
                     store.flush()
             store.flush()
             store.db.close()
             store = TaskStore(tmp_path)
-            assert not store.displays.cache and not store.workers.cache
-            page = store.worker_page('parent', summary=True)
-            assert len(page['workers']) == 50
-            assert not store.workers.cache  # SQL projection must not hydrate 50 mission/statistics blobs.
-            assert all('mission' not in row for row in page['workers'])
+            assert not store.displays.cache and not store.subs.cache
+            page = store.sub_page('parent', summary=True)
+            assert len(page['subs']) == 50
+            assert not store.subs.cache  # SQL projection must not hydrate 50 mission/statistics blobs.
+            assert all('mission' not in row for row in page['subs'])
             for number in range(count - 100, count):
                 assert store.displays[f'task-{number:05d}/run']['final']
             assert len(store.displays.cache) <= 64
@@ -275,9 +275,28 @@ def test_super_import_cannot_invent_missing_acceptance_evidence(tmp_path):
     """Offline conversion preserves unknown evidence instead of defaulting it to acceptance."""
     from ucagent.runtime.task_store import import_super
     path = tmp_path / "progress.json"
-    original = {"multi_agent": {"worker_budgets": {}, "budgets": []}}
+    original = {"multi_agent": {"sub_budgets": {}, "budgets": []}}
     atomic_json(path, original)
     before = path.read_bytes()
     with pytest.raises(ValueError, match="lacks restart acceptance evidence"):
         import_super(path)
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("collection,row", [
+    ("workers", {"worker_id": "old-sub", "task_id": "parent", "client_id": "run"}),
+    ("tasks", {"task_id": "parent", "role": "super", "client_id": "run"}),
+])
+def test_superseded_multi_history_is_rejected_without_rewriting_rows(tmp_path, collection, row):
+    """Old names cannot hide history or silently change the meaning of a saved Agent."""
+    database = RecordDatabase(tmp_path / "management.sqlite3")
+    database.collection(collection)["saved"] = row
+    database.close()
+    with pytest.raises(ValueError, match="superseded Multi Agent contract"):
+        TaskStore(tmp_path)
+    database = RecordDatabase(tmp_path / "management.sqlite3")
+    try:
+        assert database.collection(collection)["saved"] == row
+        assert not list(database.collection("subs"))
+    finally:
+        database.close()

@@ -156,7 +156,7 @@ def test_continue_preserves_actual_super_recovery_gates(runtime, tmp_path, monke
     service = agent.multi_agent
     try:
         service.set_issue(kind, "Operator decision needed", "Resolve the pending decision",
-                          budget={"dimension": "worker_tool_calls", "used": 1, "limit": 1} if kind == "budget" else None)
+                          budget={"dimension": "sub_tool_calls", "used": 1, "limit": 1} if kind == "budget" else None)
         row["recovery"] = service.recovery_status()
         monkeypatch.setattr(runtime.client, "recover", lambda task, request: service.recover(request, start=False))
         result = runtime.continue_super(task_id)

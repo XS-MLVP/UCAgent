@@ -45,7 +45,7 @@ class AgentTaskPanel(TaskPanel):
         yield Static(id="mission-title", classes="section-title", markup=False)
         yield Static(id="task-list", markup=False)
         yield Static(id="task-detail", markup=False)
-        yield Static(id="workers-notice", markup=False)
+        yield Static(id="subs-notice", markup=False)
         yield Tree("Sub agents", id="sub-tree")
         yield Static("Changed Files", classes="section-title")
         yield Static(id="changed-files", markup=False)
@@ -77,7 +77,7 @@ class AgentTaskPanel(TaskPanel):
         """Keep stage colors, file timestamps, tool counts and task identity visible."""
         self._clock_snapshot = snapshot
         self._clock_received = time.monotonic()
-        sub = snapshot.get("role") == "sub"
+        sub = snapshot.get("agent_role") == "sub"
         mission = snapshot.get("mission")
         if mission:
             self.query_one("#mission-title", Static).update(mission["mission_name"])
@@ -101,17 +101,17 @@ class AgentTaskPanel(TaskPanel):
         self.query_one("#task-detail", Static).update("\n".join(detail))
         tree = self.query_one("#sub-tree", Tree)
         tree.display = not sub
-        notice = self.query_one("#workers-notice", Static)
-        notice.display = not sub and bool(snapshot.get("workers_error"))
-        notice.update(snapshot.get("workers_error", ""))
-        rows = [((x.get("client_id"), x["worker_id"]), x.get("display_name", x["worker_id"])
+        notice = self.query_one("#subs-notice", Static)
+        notice.display = not sub and bool(snapshot.get("subs_error"))
+        notice.update(snapshot.get("subs_error", ""))
+        rows = [((x.get("client_id"), x["sub_id"]), x.get("display_name", x["sub_id"])
                  + (" · previous run" if x.get("client_id") not in {None, snapshot.get("client_id")} else "")
                  + (f" · {len(x['warnings'])} warning(s)" if x.get("warnings") else ""), status_label(x.get("status", "unknown")))
                 for x in snapshot.get("children", [])]
         if not sub:
-            if snapshot.get("workers_has_previous"):
+            if snapshot.get("subs_has_previous"):
                 rows.extend([("first", "First Sub page", ""), ("previous", "Previous Sub page", "")])
-            if snapshot.get("workers_has_more"):
+            if snapshot.get("subs_has_more"):
                 rows.append(("next", "Next Sub page", ""))
         if rows != self.child_rows:
             selected = tree.cursor_node.data if tree.cursor_node else None
@@ -166,7 +166,7 @@ class AgentStatusBar(StatusBar):
         parts.extend([f"Backend: {snapshot.get('backend', '—')}",
                       f"Stream: {stats.get('Stream', '—')}",
                       f"Mode: {stats.get('Interaction Mode', '—')}"])
-        if snapshot.get("role") == "sub": parts.insert(0, f"Sub: {status_label(snapshot.get('status', 'unknown'))}")
+        if snapshot.get("agent_role") == "sub": parts.insert(0, f"Sub: {status_label(snapshot.get('status', 'unknown'))}")
         self._raw_text = " | ".join(parts)
         self.query_one("#status-left", Static).update(Text(self._truncate_left(self._raw_text)))
 
@@ -177,7 +177,7 @@ class AgentScreen(Screen):
     CSS_PATH = "styles/default.tcss"
     CSS = """
     #sub-tree { height: auto; max-height: 12; }
-    #task-detail, #workers-notice { height: auto; }
+    #task-detail, #subs-notice { height: auto; }
     """
     # Recovery controls must not take the initial command input focus.
     AUTO_FOCUS = "#console-input"
@@ -198,7 +198,7 @@ class AgentScreen(Screen):
     def __init__(self, view, *, title=None):
         super().__init__()
         self.view = view
-        self.title_text = title or (getattr(view, "worker_id", None) or view.task_id)
+        self.title_text = title or (getattr(view, "sub_id", None) or view.task_id)
         self.cursors = {"activity": None, "system": None}
         self.stream_id = None
         self._restored_identity = None
@@ -273,8 +273,8 @@ class AgentScreen(Screen):
             "expanded": tree.root.is_expanded, "selected": tree.cursor_node.data if tree.cursor_node else None,
             "scroll": [(name, self.query_one(name).scroll_x, self.query_one(name).scroll_y)
                        for name in ("#task-panel", "#messages-panel", "#console-output")],
-            "worker_cursor": getattr(self.view, "worker_cursor", ""),
-            "worker_before": getattr(self.view, "worker_before", "")})
+            "sub_cursor": getattr(self.view, "sub_cursor", ""),
+            "sub_before": getattr(self.view, "sub_before", "")})
 
     def restore_ui_state(self):
         """Restore a bounded page from session storage without replaying already displayed events."""
@@ -296,7 +296,7 @@ class AgentScreen(Screen):
         self.console_panel.restore_state(state["console"])
         self.task_width, self.console_height = state["task_width"], state["console_height"]
         if isinstance(self.view, SuperAgentView):
-            self.view.worker_cursor, self.view.worker_before = state["worker_cursor"], state["worker_before"]
+            self.view.sub_cursor, self.view.sub_before = state["sub_cursor"], state["sub_before"]
         tree = self.query_one("#sub-tree", Tree)
         tree.root.expand() if state["expanded"] else tree.root.collapse()
         self._restore_selection = state["selected"]
@@ -332,7 +332,7 @@ class AgentScreen(Screen):
             self.history_loaded_stream = None
         self.stream_id = stream_id
         self.snapshot_data = snapshot
-        role = snapshot.get("role", "super").capitalize()
+        role = snapshot.get("agent_role", "super").capitalize()
         self.title_text = snapshot.get("display_name") or self.title_text
         self.title_panel.update(Text(f"{role} · {self.title_text}"))
         self.task_panel.update_snapshot(snapshot)
@@ -355,7 +355,7 @@ class AgentScreen(Screen):
                     tree.move_cursor(child)
                     self._restore_selection = None
                     break
-        if (snapshot.get("final") and snapshot.get("history_complete") and snapshot.get("readonly") and not snapshot.get("workers_error")
+        if (snapshot.get("final") and snapshot.get("history_complete") and snapshot.get("readonly") and not snapshot.get("subs_error")
                 and hasattr(self, "snapshot_timer")):
             self.snapshot_timer.pause()
 
@@ -430,7 +430,7 @@ class AgentScreen(Screen):
                     self.call_after_refresh(self.start_event_refresh)
                 return
             snapshot = self.snapshot_data
-            role = snapshot.get("role", "super").capitalize()
+            role = snapshot.get("agent_role", "super").capitalize()
             if any(page.get("available") is False for page in pages.values()):
                 logs = await asyncio.to_thread(self.view.logs)
                 if not self.messages_panel.is_attached or stream_id != self.stream_id:
@@ -471,7 +471,7 @@ class AgentScreen(Screen):
             for view, page in pages.items():
                 after = cursors[view] or 0
                 for event in page["data"]:
-                    if event["id"] <= after or (role != "Sub" and event.get("worker_id")):
+                    if event["id"] <= after or (role != "Sub" and event.get("sub_id")):
                         continue
                     channel = event_channel(event)
                     if channel == "messages":
@@ -508,7 +508,7 @@ class AgentScreen(Screen):
         self.snapshot_timer.stop()
 
     def command_names(self):
-        if self.snapshot_data.get("role") == "sub": return set()
+        if self.snapshot_data.get("agent_role") == "sub": return set()
         return {name for row in self.snapshot_data.get("commands", []) for name in (row["name"], *row["aliases"])}
 
     def complete_command(self, text):
@@ -516,7 +516,7 @@ class AgentScreen(Screen):
         prefix = "/" if text.startswith("/") else ""
         names = self.command_names() | {"back", "help", "clear", "quit"}
         if isinstance(self.view, SuperAgentView):
-            names.update({"workers-next", "workers-previous", "workers-first"})
+            names.update({"subs-next", "subs-previous", "subs-first"})
         return sorted(prefix + name for name in names if (prefix + name).startswith(text))
 
     def get_history_item(self, direction):
@@ -533,14 +533,14 @@ class AgentScreen(Screen):
         command = text.removeprefix("/")
         if command in {"back", "global", "quit", "exit", "q"}: self.action_back(); return
         if command == "clear": self.console_panel.clear_output(sync_to_console=False); return
-        if command in {"workers-next", "workers-previous", "workers-first"} and isinstance(self.view, SuperAgentView):
-            self.view.next_workers(first=command == "workers-first", previous=command == "workers-previous")
+        if command in {"subs-next", "subs-previous", "subs-first"} and isinstance(self.view, SuperAgentView):
+            self.view.next_subs(first=command == "subs-first", previous=command == "subs-previous")
             await self.refresh_view()
             return
         if command == "help" or text.startswith("/") or text.split()[0] in self.command_names():
             self.console_panel.echo_command(text, sync_to_console=False)
         if command == "help":
-            history_help = ("/workers-next · /workers-previous · /workers-first: worker history pages\n"
+            history_help = ("/subs-next · /subs-previous · /subs-first: Sub history pages\n"
                             if isinstance(self.view, SuperAgentView) else "")
             self.console_panel.append_output("Enter a registered command or supplemental instruction. Sub guidance goes to its Super.\n" + history_help + "Esc/back: return · Ctrl-C: pause · Ctrl-arrows: resize · F1: shortcuts\n" + ", ".join(sorted(self.command_names())) + "\n", sync_to_console=False)
             return
@@ -599,11 +599,11 @@ class AgentScreen(Screen):
         if event.control.id == "sub-tree" and event.node.data:
             event.stop()
             if isinstance(event.node.data, str):
-                self.view.next_workers(first=event.node.data == "first", previous=event.node.data == "previous")
+                self.view.next_subs(first=event.node.data == "first", previous=event.node.data == "previous")
                 await self.refresh_view()
                 return
-            client, worker = event.node.data
-            self.app.open_view(SubAgentView(self.view, worker, client_id=client))
+            client, sub_id = event.node.data
+            self.app.open_view(SubAgentView(self.view, sub_id, client_id=client))
 
     def action_back(self):
         if self.query("#help-overlay"):

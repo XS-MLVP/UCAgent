@@ -42,8 +42,8 @@ class SessionApp(App):
         from ucagent.interfaces.terminal.tui.page_state import PageStateStore
         self.page_states = PageStateStore()
     def open_view(self, view):
-        key = view.task_id + (f"/{view.client_id}/{view.worker_id}" if isinstance(view, SubAgentView)
-                              else "/" + view.worker_id if hasattr(view, "worker_id") else "")
+        key = view.task_id + (f"/{view.client_id}/{view.sub_id}" if isinstance(view, SubAgentView)
+                              else "/" + view.sub_id if hasattr(view, "sub_id") else "")
         if key not in self.pages:
             page = AgentScreen(view)
             self.pages[key] = page
@@ -273,7 +273,7 @@ class GlobalApp(SessionApp):
             self.cursor = page["cursor"]
             panel = self.conversation_panel
             for event in page["data"]:
-                if event.get("task_id") or event.get("worker_id") or event.get("scope", "instance") != "instance":
+                if event.get("task_id") or event.get("sub_id") or event.get("scope", "instance") != "instance":
                     continue
                 conversational = ((event["source"] == "user" and event["kind"] == "user_input")
                                   or (event["source"] in {"model", "backend"}
@@ -289,7 +289,7 @@ class GlobalApp(SessionApp):
             self.agent_rows = {row["task_id"]: row for row in state["agents"]}
             signature = [(a["task_id"], a["status"], a["client_id"], a.get("stage_index"), a.get("preparation_progress"), (a.get("recovery", {}).get("issue") or {}).get("id"),
                           a.get("children_more"), a.get("children_error"), self.child_cursors.get(a["task_id"], ""),
-                          [(c.get("client_id"), c["worker_id"], c.get("display_name"), c.get("status")) for c in a.get("children", [])]) for a in state["agents"]]
+                          [(c.get("client_id"), c["sub_id"], c.get("display_name"), c.get("status")) for c in a.get("children", [])]) for a in state["agents"]]
             if signature != self.tree_state:
                 tree = self.agents_tree
                 selected = tree.cursor_node.data if tree.cursor_node else None
@@ -314,8 +314,8 @@ class GlobalApp(SessionApp):
                         history = " · previous run" if child.get("client_id") not in {None, agent["client_id"]} else ""
                         if child.get("warnings"):
                             history += f" · {len(child['warnings'])} warning(s)"
-                        leaf = node.add_leaf(Text(f"{status_label(child.get('status', 'unknown'))} · {child.get('display_name', child['worker_id'])}{history}"),
-                                             data=(agent["task_id"], child.get("client_id"), child["worker_id"]))
+                        leaf = node.add_leaf(Text(f"{status_label(child.get('status', 'unknown'))} · {child.get('display_name', child['sub_id'])}{history}"),
+                                             data=(agent["task_id"], child.get("client_id"), child["sub_id"]))
                         if leaf.data == selected: tree.move_cursor(leaf)
                     if agent.get("children_error"):
                         node.add_leaf(Text("Sub list unavailable · select Super for details"))

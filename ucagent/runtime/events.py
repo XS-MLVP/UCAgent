@@ -8,10 +8,10 @@ from uuid import uuid4
 from ucagent.util.output import AGENT_ACTOR, FILE_LOG_DEFERRED
 
 
-def _worker_matches(row, worker_id, worker_attempt):
-    """None selects all actors; an empty worker ID selects only the parent Agent."""
-    return (worker_id is None or (row.get("worker_id") or "") == worker_id) and (
-        worker_attempt is None or row.get("worker_attempt", 1) == worker_attempt)
+def _sub_matches(row, sub_id, sub_attempt):
+    """None selects all actors; an empty sub ID selects only the parent Agent."""
+    return (sub_id is None or (row.get("sub_id") or "") == sub_id) and (
+        sub_attempt is None or row.get("sub_attempt", 1) == sub_attempt)
 
 
 class EventBuffer:
@@ -76,9 +76,7 @@ class EventBuffer:
                 row["truncated"] = truncated or len(body) > self.max_bytes
             actor = dict(AGENT_ACTOR.get() or {})
             row.update(self.identity)
-            row.update({key: value for key, value in actor.items() if key in {"worker_id", "worker_attempt", "role"}})
-            if actor.get("role") == "sub":
-                row["worker_id"] = actor.get("worker_id", actor.get("agent_id"))
+            row.update({key: value for key, value in actor.items() if key in {"sub_id", "sub_attempt", "agent_role"}})
             self._retain(row)
             if view == "activity" and self.on_activity is not None:
                 self.on_activity(row)
@@ -87,7 +85,7 @@ class EventBuffer:
                 write_event_log(original_text, view=view, level=level)
 
     def read(self, view, *, after=None, generation=None, limit=200, tail=False,
-             worker_id=None, worker_attempt=None):
+             sub_id=None, sub_attempt=None):
         """Return a detached page; reset stale generations and explicitly report lost history."""
         if view not in {*self._rows, "combined"} or not 1 <= limit <= 1000 or (after is not None and after < 0):
             raise ValueError("Invalid event view, cursor or page limit")
@@ -97,7 +95,7 @@ class EventBuffer:
                 after = None
             views = ("activity", "system") if view == "combined" else (view,)
             rows = sorted((row for name in views for row in self._rows[name]
-                           if _worker_matches(row, worker_id, worker_attempt)), key=lambda row: row["id"])
+                           if _sub_matches(row, sub_id, sub_attempt)), key=lambda row: row["id"])
             last = max(self._last[name] for name in views)
             evicted = max(self._evicted[name] for name in views)
             if tail:

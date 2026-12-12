@@ -1,4 +1,4 @@
-"""Worker tracing, recoverable lifecycle feedback and continuous subtree acceptance."""
+"""Sub tracing, recoverable lifecycle feedback and continuous subtree acceptance."""
 
 import json
 import threading
@@ -14,7 +14,7 @@ from pydantic import Field
 
 from multi_agent_fakes import install_planner
 from test_multi_agent import make_agent, stage, tool, finish, submit_ready
-from ucagent.core.multi_agent.super_agent.worker import WorkerSession
+from ucagent.core.multi_agent.super_agent.sub import SubSession
 
 
 class ContextModel(BaseChatModel):
@@ -27,7 +27,7 @@ class ContextModel(BaseChatModel):
     @property
     def _llm_type(self):
         """Identify the offline provider without importing any network model."""
-        return "worker-context-test"
+        return "sub-context-test"
 
     def bind_tools(self, tools, **kwargs):
         """Retain the production capability set for each test decision."""
@@ -52,12 +52,12 @@ def call(name, **args):
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-def test_worker_langfuse_context_is_independent_correlated_and_drained(tmp_path, monkeypatch, enabled):
+def test_sub_langfuse_context_is_independent_correlated_and_drained(tmp_path, monkeypatch, enabled):
     """Trace parallel models, tools and summaries without an exporter or shared callback maps."""
     import langfuse.langchain as tracing
     import ucagent.core.agent.construction as construction
     import ucagent.core.backends.langchain.agent as backend_module
-    callbacks, workers, models, roots = [], [], [], []
+    callbacks, subs, models, roots = [], [], [], []
     client = Mock()
     client.auth_check.return_value = True
     client_factory = Mock(return_value=client)
@@ -76,7 +76,7 @@ def test_worker_langfuse_context_is_independent_correlated_and_drained(tmp_path,
             callbacks.append(self)
 
         def on_chain_start(self, serialized, inputs, *, run_id, parent_run_id=None, **kwargs):
-            """Retain root names and metadata for the Super and worker traces."""
+            """Retain root names and metadata for the Super and sub traces."""
             if parent_run_id is None:
                 roots.append((kwargs.get("name"), kwargs.get("metadata", {})))
 
@@ -101,7 +101,7 @@ def test_worker_langfuse_context_is_independent_correlated_and_drained(tmp_path,
     barrier = threading.Barrier(2)
 
     def decide(model, messages):
-        """Plan two independent workers, then exercise tools and context compression."""
+        """Plan two independent subs, then exercise tools and context compression."""
         if not model.names:
             return AIMessage(content="Retain the authorized task and continue its remaining tools.")
         if "SubAgentTool" in model.names:
@@ -109,7 +109,7 @@ def test_worker_langfuse_context_is_independent_correlated_and_drained(tmp_path,
             if context["workflow_complete"]:
                 return AIMessage(content="Both artifacts passed the original Checker.")
             return call("SubAgentTool", plan_id="traced", scope="task", tasks=[
-                {"id": str(i), "instruction": f"Write out/{i}.txt", "outputs": [f"out/{i}.txt"]}
+                {"task_ref": str(i), "instruction": f"Write out/{i}.txt", "outputs": [f"out/{i}.txt"]}
                 for i in range(2)])
         turn = len(model.seen)
         if turn == 1:
@@ -119,7 +119,7 @@ def test_worker_langfuse_context_is_independent_correlated_and_drained(tmp_path,
             instruction = next(m.content for m in model.seen[0] if isinstance(m, HumanMessage))
             context = json.loads(instruction)
             path = context["delegation_guidance"].removeprefix("Write ")
-            assert context["task_contract"]["task"]["id"]
+            assert context["task_contract"]["task"]["sub_id"]
             assert "user_instruction" in context
             return call("EditTextFile", path=path, content="trace evidence")
         assert turn == 3
@@ -131,17 +131,17 @@ def test_worker_langfuse_context_is_independent_correlated_and_drained(tmp_path,
         models.append(model)
         return model
 
-    original_run = WorkerSession.run
+    original_run = SubSession.run
 
-    def run(worker, runner_factory=None):
-        """Retain worker identities while executing their unmodified production graph."""
-        workers.append(worker)
-        return original_run(worker, runner_factory)
+    def run(sub, runner_factory=None):
+        """Retain sub identities while executing their unmodified production graph."""
+        subs.append(sub)
+        return original_run(sub, runner_factory)
 
-    monkeypatch.setattr(WorkerSession, "run", run)
+    monkeypatch.setattr(SubSession, "run", run)
     monkeypatch.setattr(backend_module, "get_chat_model", factory)
     monkeypatch.setattr(backend_module, "negotiate_openai_api_mode", lambda cfg, **kwargs: None)
-    value = make_agent(tmp_path, max_subagents=2,
+    value = make_agent(tmp_path, max_parallel_subs=2,
         stages=[stage("parallel", output_files=["out/0.txt", "out/1.txt"])],
         config_overrides={"common.agent.backend.key_name": "langchain", "common.agent.langfuse.enable": enabled, "common.agent.langfuse.public_key": "test-project",
                           "common.agent.langfuse.secret_key": "test-secret", "common.agent.langfuse.base_url": "http://unused.invalid",
@@ -150,28 +150,28 @@ def test_worker_langfuse_context_is_independent_correlated_and_drained(tmp_path,
     try:
         value.one_loop()
         assert value.multi_agent.workflow_state == "completed", value.multi_agent.status()
-        assert len(workers) == 2 and all(w.closed for w in workers)
-        assert len({w.thread_id for w in workers}) == 2
-        assert all(w.record.attempt == 1 for w in workers)
+        assert len(subs) == 2 and all(w.closed for w in subs)
+        assert len({w.thread_id for w in subs}) == 2
+        assert all(w.record.sub_attempt == 1 for w in subs)
         if enabled:
             assert len(callbacks) == 3
             assert client_factory.call_count == 1
-            assert len({id(w.langfuse_handler) for w in workers}) == 2
-            for worker in workers:
-                handler = worker.langfuse_handler
+            assert len({id(w.langfuse_handler) for w in subs}) == 2
+            for sub in subs:
+                handler = sub.langfuse_handler
                 assert handler is not value.langfuse_handler
                 assert len(handler.inputs) == len(handler.outputs) >= 4  # main + summary
                 assert not handler.errors
                 assert any("Summarize the conversation" in str(m.content)
                            for messages, _ in handler.inputs for m in messages)
                 assert any(isinstance(m, ToolMessage) for messages, _ in handler.inputs for m in messages)
-                assert worker.record.spec.instruction in handler.inputs[0][0][-1].content
+                assert sub.record.spec.instruction in handler.inputs[0][0][-1].content
                 for _, metadata in handler.inputs:
                     assert metadata["langfuse_session_id"] == value.session_id.hex
-                    assert metadata["ucagent_task_id"] == worker.record.key
-                    assert metadata["ucagent_attempt"] == 1
-                    assert metadata["ucagent_worker_session_id"] == worker.session_id.hex
-                    assert metadata["ucagent_role"] == "worker"
+                    assert metadata["ucagent_sub_id"] == sub.record.key
+                    assert metadata["ucagent_sub_attempt"] == 1
+                    assert metadata["ucagent_sub_session_id"] == sub.session_id.hex
+                    assert metadata["ucagent_agent_role"] == "sub"
                 assert all(m.usage_metadata["total_tokens"] == 15 for m in handler.outputs)
                 assert any("submitted" in str(result) for result in handler.tools)
             assert any(name == "Super-Agent" for name, _ in roots)
@@ -180,7 +180,7 @@ def test_worker_langfuse_context_is_independent_correlated_and_drained(tmp_path,
         else:
             assert callbacks == []
             client_factory.assert_not_called()
-            assert all("callbacks" not in w.backend.get_work_config() for w in workers)
+            assert all("callbacks" not in w.backend.get_work_config() for w in subs)
     finally:
         value._startup_cleanup.close()
     if enabled:
@@ -188,22 +188,22 @@ def test_worker_langfuse_context_is_independent_correlated_and_drained(tmp_path,
 
 
 @pytest.mark.parametrize("group", [True, False])
-def test_real_worker_repairs_lifecycle_errors_without_returning_to_super(tmp_path, monkeypatch, group):
+def test_real_sub_repairs_lifecycle_errors_without_returning_to_super(tmp_path, monkeypatch, group):
     """Early result, ordinary text, failed gate and stale token keep 3.1/3.2 in one session."""
     import ucagent.core.backends.langchain.agent as backend_module
     children = [stage("first", output_files=["out/first.txt"]), stage("second", output_files=["out/second.txt"])]
     value = make_agent(tmp_path, stages=[stage("root", stage=children,
         **({} if group else {"output_files": ["out/second.txt"]})), stage("next", output_files=["out/next.txt"])])
     planner = install_planner(value, monkeypatch)
-    workers = []
+    subs = []
     state = {}
 
     def decide(model, messages):
         """Read real tool feedback before each corrective call and assert unchanged ownership."""
-        worker = workers[-1]
-        if worker.record.lease.steps:
+        sub = subs[-1]
+        if sub.record.lease.steps:
             assert len(planner.contexts) == 1
-            assert len(workers) == 1 and worker.record.attempt == 1
+            assert len(subs) == 1 and sub.record.sub_attempt == 1
             turn = len(model.seen)
             last = messages[-1]
             if turn == 1:
@@ -213,7 +213,7 @@ def test_real_worker_repairs_lifecycle_errors_without_returning_to_super(tmp_pat
                 return call("SubmitTaskResult", summary="Only starting; deliberately premature")
             if turn == 2:
                 assert json.loads(last.content)["error_code"] == "SUBSTAGES_REMAIN"
-                assert worker.record.result is None
+                assert sub.record.result is None
                 return AIMessage(content="A status update, without submitting the subtree.")
             if turn == 3:
                 assert isinstance(last, HumanMessage) and "Continue in this session" in last.content
@@ -253,19 +253,19 @@ def test_real_worker_repairs_lifecycle_errors_without_returning_to_super(tmp_pat
                 return call("SetCurrentStageJournal", journal="Next stage evidence checked")
         return call("SubmitTaskResult", summary="All authorized work passed")
 
-    worker_models = []
+    sub_models = []
 
-    def run(worker):
-        """Bind a fresh provider while preserving the worker graph and tool lifecycle."""
-        workers.append(worker)
-        worker.run_backend()
+    def run(sub):
+        """Bind a fresh provider while preserving the sub graph and tool lifecycle."""
+        subs.append(sub)
+        sub.run_backend()
 
     def factory(cfg, handlers, **kwargs):
         """Reuse the installed planner only for its own first two provider allocations."""
         if not value.backend.agent:
             return planner
         model = ContextModel(choose=decide, callbacks=handlers)
-        worker_models.append(model)
+        sub_models.append(model)
         return model
 
     monkeypatch.setattr(backend_module, "get_chat_model", factory)
@@ -273,33 +273,33 @@ def test_real_worker_repairs_lifecycle_errors_without_returning_to_super(tmp_pat
     try:
         value.one_loop()
         assert value.multi_agent.workflow_state == "completed", value.multi_agent.status()
-        assert len(workers) == 2 and workers[0].thread_id != workers[1].thread_id
+        assert len(subs) == 2 and subs[0].thread_id != subs[1].thread_id
         assert len(planner.contexts) == 3  # root, next, final summary
         assert [c["stage_name"] for c in planner.contexts] == ["first", "next", None]
         assert len(planner.contexts[0]["delegation"]["remaining_substages"]) == 2
-        assert workers[0].record.rounds == 11
+        assert subs[0].record.rounds == 11
         assert all(s.is_completed() for s in value.stage_manager.stages)
     finally:
         value._startup_cleanup.close()
 
 
 @pytest.mark.parametrize("scope", ["stage", "task"])
-def test_narrow_subtree_requires_explicit_reason_without_starting_worker(tmp_path, scope):
-    """An accidental leaf/file plan can be corrected before consuming worker attempts."""
+def test_narrow_subtree_requires_explicit_reason_without_starting_sub(tmp_path, scope):
+    """An accidental leaf/file plan can be corrected before consuming sub attempts."""
     value = make_agent(tmp_path, stages=[stage("root", stage=[stage("first"), stage("second")])])
-    plan = {"plan_id": "narrow", "scope": scope, "tasks": [{"id": "t", "instruction": "Work"}]}
+    plan = {"plan_id": "narrow", "scope": scope, "tasks": [{"task_ref": "t", "instruction": "Work"}]}
     try:
         context = value.multi_agent.planning_context()["delegation"]
         assert context["root"] == "1-root" and context["narrow_scope_requires_reason"]
         with pytest.raises(ValueError, match="scope_reason"):
             value.multi_agent.submit(plan)
         assert value.multi_agent.records == {} and value.multi_agent.driver.active_lease is None
-        assert value.multi_agent.status()["metrics"]["worker_starts"] == 0
+        assert value.multi_agent.status()["metrics"]["sub_attempt_starts"] == 0
 
-        def run(worker):
+        def run(sub):
             """Explicit narrowing still supports a deliberate file or single-step task."""
-            tool(worker, "EditTextFile", path="out/narrow.txt", content="evidence")
-            submit_ready(worker, summary="Explicitly bounded work")
+            tool(sub, "EditTextFile", path="out/narrow.txt", content="evidence")
+            submit_ready(sub, summary="Explicitly bounded work")
 
         value.multi_agent.runner_factory = run
         plan["scope_reason"] = "Intentional single-step delivery; this stage has no Skill or reference gates."
@@ -312,8 +312,8 @@ def test_narrow_subtree_requires_explicit_reason_without_starting_worker(tmp_pat
         value._startup_cleanup.close()
 
 
-def test_langfuse_shutdown_waits_for_active_worker(tmp_path, monkeypatch):
-    """Shared telemetry outlives a cancelled worker's final callback and resource teardown."""
+def test_langfuse_shutdown_waits_for_active_sub(tmp_path, monkeypatch):
+    """Shared telemetry outlives a cancelled sub's final callback and resource teardown."""
     import langfuse.langchain as tracing
     import ucagent.core.agent.construction as construction
     entered, release, closed = threading.Event(), threading.Event(), threading.Event()
@@ -327,14 +327,14 @@ def test_langfuse_shutdown_waits_for_active_worker(tmp_path, monkeypatch):
     monkeypatch.setattr(tracing, "CallbackHandler", Mock())
     value = make_agent(tmp_path, config_overrides={"common.agent.langfuse.enable": True})
 
-    def run(worker):
-        """Keep an in-flight worker alive until its final trace is allowed to finish."""
+    def run(sub):
+        """Keep an in-flight sub alive until its final trace is allowed to finish."""
         entered.set()
         assert release.wait(5)
         assert not closed.is_set()
 
     value.multi_agent.runner_factory = run
-    value.multi_agent.submit({"plan_id": "live", "tasks": [{"id": "t", "instruction": "Wait"}]})
+    value.multi_agent.submit({"plan_id": "live", "tasks": [{"task_ref": "t", "instruction": "Wait"}]})
     assert entered.wait(3)
     cleanup = threading.Thread(target=value._startup_cleanup.close)
     cleanup.start()
@@ -349,7 +349,7 @@ def test_langfuse_shutdown_waits_for_active_worker(tmp_path, monkeypatch):
 
 
 def test_recoverable_submission_errors_still_exhaust_model_budget(tmp_path, monkeypatch):
-    """A worker cannot evade finite budgets by repeatedly requesting an early submission."""
+    """A sub cannot evade finite budgets by repeatedly requesting an early submission."""
     import ucagent.core.backends.langchain.agent as backend_module
     models = []
 
@@ -362,13 +362,13 @@ def test_recoverable_submission_errors_still_exhaust_model_budget(tmp_path, monk
     monkeypatch.setattr(backend_module, "get_chat_model", factory)
     monkeypatch.setattr(backend_module, "negotiate_openai_api_mode", lambda cfg, **kwargs: None)
     value = make_agent(tmp_path, stages=[stage("root", stage=[stage("first"), stage("second")])],
-                       limits={"worker_model_rounds": 2})
+                       limits={"sub_model_rounds": 2})
     try:
-        value.multi_agent.submit({"plan_id": "bounded", "tasks": [{"id": "t", "instruction": "Work"}]})
+        value.multi_agent.submit({"plan_id": "bounded", "tasks": [{"task_ref": "t", "instruction": "Work"}]})
         result = finish(value.multi_agent, "bounded")
         assert result["tasks"][0]["state"] == "needs_attention"
-        assert "worker_model_rounds budget" in result["tasks"][0]["error"]
-        assert result["metrics"]["worker_starts"] == 1
+        assert "sub_model_rounds budget" in result["tasks"][0]["error"]
+        assert result["metrics"]["sub_attempt_starts"] == 1
         assert value.stage_manager.stage_index == 0 and len(models[0].seen) == 2
     finally:
         value._startup_cleanup.close()
@@ -378,17 +378,17 @@ def test_explicit_stage_overrides_subtree_default_for_leaf(tmp_path):
     """Planning previews cannot invalidate an explicit scope on a standalone stage."""
     value = make_agent(tmp_path, delegation_scope="subtree")
 
-    def run(worker):
+    def run(sub):
         """Produce a standalone artifact using the explicitly selected single-stage scope."""
-        tool(worker, "EditTextFile", path="out/result.md", content="evidence")
-        submit_ready(worker, summary="Standalone work")
+        tool(sub, "EditTextFile", path="out/result.md", content="evidence")
+        submit_ready(sub, summary="Standalone work")
 
     value.multi_agent.runner_factory = run
     try:
         assert value.multi_agent.planning_context()["delegation"]["remaining_substages"] == []
         with pytest.raises(ValueError, match="no subtree"):
-            value.multi_agent.submit({"plan_id": "auto", "tasks": [{"id": "t", "instruction": "Work"}]})
-        value.multi_agent.submit({"plan_id": "leaf", "scope": "stage", "tasks": [{"id": "t", "instruction": "Work"}]})
+            value.multi_agent.submit({"plan_id": "auto", "tasks": [{"task_ref": "t", "instruction": "Work"}]})
+        value.multi_agent.submit({"plan_id": "leaf", "scope": "stage", "tasks": [{"task_ref": "t", "instruction": "Work"}]})
         assert finish(value.multi_agent, "leaf")["plans"]["leaf"]["state"] == "completed"
     finally:
         value._startup_cleanup.close()

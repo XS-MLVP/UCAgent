@@ -111,7 +111,7 @@ async def wait_for_agent_messages(pilot, agent_id, expected):
     while asyncio.get_running_loop().time() < deadline:
         await pilot.pause(.02)
         page = pilot.app.screen
-        if not isinstance(page, AgentScreen) or (getattr(page.view, "worker_id", None) or page.view.task_id) != agent_id:
+        if not isinstance(page, AgentScreen) or (getattr(page.view, "sub_id", None) or page.view.task_id) != agent_id:
             continue
         panels = list(page.query(MessagesPanel))
         if panels:
@@ -124,14 +124,14 @@ async def wait_for_agent_messages(pilot, agent_id, expected):
 def saved_output(runtime, agent_id):
     run = runtime.client.rows[agent_id]
     child = "stage-001-prepare-sub-001"
-    run["children"] = [{"worker_id": child, "parent_id": agent_id, "role": "sub", "task_id": agent_id, "status": "running", "instruction": "Produce the verified task artifact"}]
+    run["children"] = [{"sub_id": child, "parent_id": agent_id, "profile": "default", "task_id": agent_id, "status": "running", "instruction": "Produce the verified task artifact"}]
     run["stages"] = [{"name": "prepare", "completed": False}]
     run["mission"] = {"mission_name": "Full workflow", "current_index": 0, "stages": [
         {"index": 0, "name": "prepare", "title": "prepare", "is_current": True},
         {"index": 1, "name": "later", "title": "later"}]}
     run["statistics"] = {"LLM": "super-model", "Tool Calls": 100}
     run["tools"] = [{"name": "SubAgentTool", "call_count": 4, "is_hot": False}]
-    run["children"][0].update(attempt=1,
+    run["children"][0].update(sub_attempt=1,
         mission={"mission_name": "Full workflow", "current_index": 0,
                  "stages": [run["mission"]["stages"][0]]},
         statistics={"LLM": "sub-model", "Tool Calls": 3},
@@ -139,23 +139,23 @@ def saved_output(runtime, agent_id):
         changed_files=[{"path": "out/sub.txt"}], backend="codex")
     run.update(process_status="running", workflow="p:produce", cmd_api={"status": "running"})
     rows = [dict(id=1, task_id=agent_id, kind="message", view="activity", text="SUPER DETAILS\n"),
-            dict(id=2, task_id=agent_id, worker_id=child, kind="message", view="activity", text="SUB DETAILS\n"),
+            dict(id=2, task_id=agent_id, sub_id=child, kind="message", view="activity", text="SUB DETAILS\n"),
             dict(id=3, task_id=agent_id, kind="log", view="system", text="SERVICE READY\n"),
-            dict(id=4, task_id=agent_id, worker_id=child, kind="log", view="system", text="SUB EXECUTION LOG\n", worker_attempt=1),
-            dict(id=5, task_id=agent_id, worker_id=child, kind="tool_detail", view="activity", text="Tool Result: ReadTextFile\nFILE BODY\n", worker_attempt=1),
-            dict(id=6, task_id=agent_id, worker_id="plan/sibling", kind="log", view="system", text="SIBLING LOG\n", worker_attempt=1),
+            dict(id=4, task_id=agent_id, sub_id=child, kind="log", view="system", text="SUB EXECUTION LOG\n", sub_attempt=1),
+            dict(id=5, task_id=agent_id, sub_id=child, kind="tool_detail", view="activity", text="Tool Result: ReadTextFile\nFILE BODY\n", sub_attempt=1),
+            dict(id=6, task_id=agent_id, sub_id="plan/sibling", kind="log", view="system", text="SIBLING LOG\n", sub_attempt=1),
             dict(id=7, task_id=agent_id, kind="output", view="raw", text="RAW MODEL OUTPUT\n"),
-            dict(id=8, task_id=agent_id, worker_id=child, kind="output", view="raw", text="SUB RAW OUTPUT\n", worker_attempt=1),
+            dict(id=8, task_id=agent_id, sub_id=child, kind="output", view="raw", text="SUB RAW OUTPUT\n", sub_attempt=1),
              dict(id=9, task_id=agent_id, kind="attention", view="activity", text="REVIEW REQUIRED\n"),
              dict(id=10, task_id=agent_id, kind="result", view="activity", text="CHECK COMPLETE\n"),
-             dict(id=11, task_id=agent_id, worker_id=child, kind="call", view="activity", text="SUB TOOL STARTED\n", worker_attempt=1)]
+             dict(id=11, task_id=agent_id, sub_id=child, kind="call", view="activity", text="SUB TOOL STARTED\n", sub_attempt=1)]
     for row in rows:
         if row["view"] == "activity":
             row["source"] = "tool" if row["kind"] in {"tool_detail", "call", "result"} else "model"
         elif row["view"] == "system":
             row.update(source="runtime", level="INFO")
-        if row.get("worker_id"):
-            row.setdefault("worker_attempt", 1)
+        if row.get("sub_id"):
+            row.setdefault("sub_attempt", 1)
     previous = getattr(runtime.client, "cmd", None)
     def cmd(task_id, endpoint, *, params):
         """Serve bounded live events only from the requested running execution."""
@@ -572,17 +572,17 @@ async def test_super_and_sub_missions_console_and_details_are_scoped(global_sess
 def test_sub_retry_changes_stream_and_filters_previous_attempt():
     """Retrying a logical task starts a clean display and does not replay prior logs."""
     from types import SimpleNamespace
-    child = {"worker_id": "stage-001-prepare-sub-001", "attempt": 1, "statistics": {"Tool Calls": 2}}
-    events = [{"worker_id": child["worker_id"], "worker_attempt": i, "kind": "console"} for i in (1, 2)]
+    child = {"sub_id": "stage-001-prepare-sub-001", "sub_attempt": 1, "statistics": {"Tool Calls": 2}}
+    events = [{"sub_id": child["sub_id"], "sub_attempt": i, "kind": "console"} for i in (1, 2)]
     parent = SimpleNamespace(task_id="super", snapshot=lambda: {
         "client_id": "client-1", "children": [child], "statistics": {"Tool Calls": 999}, "readonly": False, "connected": True, "stream_id": "super/client-1"},
         events_since=lambda cursor, **kwargs: {"data": events, "cursor": 2})
     parent.initial_snapshot = parent.snapshot
-    parent.worker_snapshot = lambda worker_id, client_id: parent.snapshot()
-    view = SubAgentView(parent, child["worker_id"])
+    parent.sub_snapshot = lambda sub_id, client_id: parent.snapshot()
+    view = SubAgentView(parent, child["sub_id"])
     first = view.snapshot()
     assert len(view.events_since()["data"]) == 1
-    child.update(attempt=2, statistics={"Tool Calls": 0})
+    child.update(sub_attempt=2, statistics={"Tool Calls": 0})
     second = view.snapshot()
     assert first["stream_id"] != second["stream_id"]
     assert second["statistics"]["Tool Calls"] == 0
@@ -693,7 +693,7 @@ def test_super_live_events_keep_generation_per_view():
     view.events_since(0, view="activity")
     view.events_since(0, view="raw")
     view.events_since(7, view="activity")
-    assert calls[-1] == {"view": "activity", "after": 7, "worker_id": "", "generation": "activity-generation"}
+    assert calls[-1] == {"view": "activity", "after": 7, "sub_id": "", "generation": "activity-generation"}
 
 
 @pytest.mark.asyncio
@@ -734,8 +734,8 @@ async def test_global_split_drag_keys_and_viewport_bounds(global_session):
     task_id = start(runtime)["task_id"]
     runtime.tick()
     saved_output(runtime, task_id)
-    worker_id = "stage-003-build-dut-sub-002"
-    runtime.client.rows[task_id]["children"][0].update(worker_id=worker_id, stage_index=2)
+    sub_id = "stage-003-build-dut-sub-002"
+    runtime.client.rows[task_id]["children"][0].update(sub_id=sub_id, stage_index=2)
     runtime.client.rows[task_id]["children"][0]["mission"]["stages"] = [
         {"index": 2, "name": "build-dut", "title": "Build DUT"}]
     app = GlobalApp(frontend)
@@ -744,7 +744,7 @@ async def test_global_split_drag_keys_and_viewport_bounds(global_session):
         await pilot.pause()
         tree = app.query_one("#agent-tree", Tree)
         assert tree.root.children[0].children[0].label.plain == "Running · 3-build-dut-2"
-        assert tree.root.children[0].children[0].data[-1] == worker_id
+        assert tree.root.children[0].children[0].data[-1] == sub_id
         messages = app.query_one("#global-conversation", MessagesPanel)
         assert tree.region.width == 38
         divider = app.query_one("#global-split").region
@@ -780,7 +780,7 @@ async def test_global_split_drag_keys_and_viewport_bounds(global_session):
         app.open_agent(task_id)
         await wait_for_agent_messages(pilot, task_id, "SUPER DETAILS")
         assert app.screen.query_one("#sub-tree", Tree).root.children[0].label.plain == "Running · 3-build-dut-2"
-        assert app.screen.query_one("#sub-tree", Tree).root.children[0].data[-1] == worker_id
+        assert app.screen.query_one("#sub-tree", Tree).root.children[0].data[-1] == sub_id
         await pilot.press("escape")
         assert tree.region.width == width
 
@@ -833,12 +833,12 @@ async def test_global_messages_only_include_conversation_and_published_thinking(
 
 @pytest.mark.asyncio
 async def test_historical_sub_selection_is_readonly_and_keeps_original_client(global_session):
-    """Identical worker IDs from two executions open separate pages and never mix their logs."""
+    """Identical sub IDs from two executions open separate pages and never mix their logs."""
     import copy
     frontend, runtime, _ = global_session
     task_id = start(runtime)["task_id"]
     runtime.tick()
-    worker_id = saved_output(runtime, task_id)
+    sub_id = saved_output(runtime, task_id)
     task = runtime.client.rows[task_id]
     old = copy.deepcopy(task["children"][0])
     old.update(client_id="client-1", historical=True, readonly=True, connected=False,
@@ -849,10 +849,10 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
 
     def request(method, path, *, body=None, params=None):
         """Use saved text logs after the requested historical live stream has ended."""
-        if path.endswith("/workers"):
-            return {"workers": [{key: old[key] for key in ("worker_id", "client_id", "status", "attempt")}], "cursor": "old", "has_more": False}
-        if "/worker/client-1/" in path:
-            return {"worker": old}
+        if path.endswith("/subs"):
+            return {"subs": [{key: old[key] for key in ("sub_id", "client_id", "status", "sub_attempt")}], "cursor": "old", "has_more": False}
+        if "/sub/client-1/" in path:
+            return {"sub": old}
         if path.endswith("/events"):
             event_reads.append(params["client_id"])
             return {"available": False, "data": [], "cursor": params["after"], "has_more": False}
@@ -865,7 +865,7 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
 
     def cmd(task_id, endpoint, *, params):
         """Only the current execution supplies live events."""
-        row = {"id": 1, "worker_id": worker_id, "worker_attempt": 1, "client_id": "client-2",
+        row = {"id": 1, "sub_id": sub_id, "sub_attempt": 1, "client_id": "client-2",
                "view": "activity", "kind": "message", "source": "model", "text": "Message from client-2\n"}
         return {"data": [row] if params["after"] == 0 and params["view"] == "activity" else [],
                 "cursor": 1, "has_more": False, "client_id": "client-2"}
@@ -880,19 +880,19 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
         parent_page = app.screen
         await parent_page.refresh_snapshot()
         tree = parent_page.query_one("#sub-tree", Tree)
-        old_node = next(node for node in tree.root.children if node.data == ("client-1", worker_id))
-        new_node = next(node for node in tree.root.children if node.data == ("client-2", worker_id))
+        old_node = next(node for node in tree.root.children if node.data == ("client-1", sub_id))
+        new_node = next(node for node in tree.root.children if node.data == ("client-2", sub_id))
         assert "Verified" in old_node.label.plain
         await parent_page.on_tree_node_selected(Tree.NodeSelected(old_node))
-        await wait_for_agent_messages(pilot, worker_id, "Original result")
+        await wait_for_agent_messages(pilot, sub_id, "Original result")
         old_page = app.screen
         assert old_page.snapshot_data["readonly"] and not old_page.snapshot_data["connected"]
         text = panel_text(old_page.messages_panel)
         assert text.count("Message from client-1") == 1 and "Message from client-2" not in text
         assert event_reads.count("client-1") == 2
         assert {row["channel"] for row in log_reads} == {"messages", "system"}
-        assert all(row["client_id"] == "client-1" and row["worker_id"] == worker_id
-                   and row["worker_attempt"] == 1 for row in log_reads)
+        assert all(row["client_id"] == "client-1" and row["sub_id"] == sub_id
+                   and row["sub_attempt"] == 1 for row in log_reads)
         console = panel_text(old_page.console_panel._output_log())
         assert "HTTP PRIVATE LINE" not in console and "/saved/client-1/system.log" in console
         await pilot.pause(1.1)
@@ -901,7 +901,7 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
             old_page.view.submit_input("do not send to replacement")
         await pilot.press("escape")
         await parent_page.on_tree_node_selected(Tree.NodeSelected(new_node))
-        await wait_for_agent_messages(pilot, worker_id, "Message from client-2")
+        await wait_for_agent_messages(pilot, sub_id, "Message from client-2")
         assert app.screen is not old_page
         assert "Message from client-1" not in panel_text(app.screen.messages_panel)
         await pilot.press("escape")
@@ -916,29 +916,29 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
 def test_sub_relaunch_between_snapshot_and_event_query_uses_original_cursor(empty):
     """A proxy switch cannot feed new-client messages or cursors into a pinned Sub page."""
     from types import SimpleNamespace
-    old_row = {"worker_id": "same-id", "worker_attempt": 1, "client_id": "old", "id": 8}
+    old_row = {"sub_id": "same-id", "sub_attempt": 1, "client_id": "old", "id": 8}
     new_row = {**old_row, "client_id": "new", "id": 500}
     requests = []
 
     def unavailable(method, path, *, params):
         """Report the original live stream as ended without serving replacement events."""
-        if path.endswith("/workers"):
-            return {"workers": [], "cursor": "", "has_more": False}
+        if path.endswith("/subs"):
+            return {"subs": [], "cursor": "", "has_more": False}
         requests.append(params)
         return {"available": False, "data": [], "cursor": params["after"]}
 
     provider = SimpleNamespace(client=SimpleNamespace(request=unavailable,
         cmd=lambda task, path, **kwargs: {"data": [] if empty else [new_row], "cursor": 500, "client_id": "new"}),
         agent_status=lambda task, **kwargs: {"client_id": "old", "cmd_api": {"status": "running"},
-            "children": [{"worker_id": "same-id", "client_id": "old", "attempt": 1}]})
-    provider.client.worker_status = lambda task, worker, client: provider.agent_status(task)
+            "children": [{"sub_id": "same-id", "client_id": "old", "sub_attempt": 1}]})
+    provider.client.sub_status = lambda task, sub, client: provider.agent_status(task)
     parent = SuperAgentView(provider, "task")
     sub = SubAgentView(parent, "same-id")
     sub.snapshot()
     page = sub.events_since(7)
     assert page == {"available": False, "data": [], "cursor": 7}
     assert requests == [{"client_id": "old", "after": 7, "view": "combined",
-                         "worker_id": "same-id", "worker_attempt": 1}]
+                         "sub_id": "same-id", "sub_attempt": 1}]
 
 
 @pytest.mark.asyncio
@@ -1014,7 +1014,7 @@ async def test_offline_agent_without_logging_keeps_result_and_explains_history(g
     from textual.widgets import Tabs
     _, runtime, _ = global_session
     task_id = start(runtime)["task_id"]
-    worker_id = saved_output(runtime, task_id)
+    sub_id = saved_output(runtime, task_id)
     task = runtime.client.rows[task_id]
     task.update(process_status="stopped", cmd_api={"status": "stopped"})
     task["children"][0].update(status="verified", summary="Verified result")
@@ -1028,9 +1028,9 @@ async def test_offline_agent_without_logging_keeps_result_and_explains_history(g
         return prior(method, path, body=body, params=params)
     runtime.client.request = request
     parent = SuperAgentView(runtime, task_id)
-    app = AttachApp(SubAgentView(parent, worker_id) if sub else parent)
+    app = AttachApp(SubAgentView(parent, sub_id) if sub else parent)
     async with app.run_test(size=(120, 38)) as pilot:
-        await wait_for_agent_messages(pilot, worker_id if sub else task_id, "Logging was not enabled")
+        await wait_for_agent_messages(pilot, sub_id if sub else task_id, "Logging was not enabled")
         assert not list(app.screen.console_panel.query(Tabs))
         assert "Logging was not enabled" in panel_text(app.screen.console_panel._output_log())
         if sub:
@@ -1202,9 +1202,9 @@ async def test_agent_sub_tree_preserves_root_expansion_on_refresh(global_session
         runtime.client.rows[task_id]["children"] = []
         await screen.refresh_snapshot()
         assert tree.display
-        assert not screen.query_one("#workers-notice", Static).display
+        assert not screen.query_one("#subs-notice", Static).display
         runtime.client.rows[task_id]["children"] = [
-            {"worker_id": "next-child", "status": "running"}]
+            {"sub_id": "next-child", "status": "running"}]
         await screen.refresh_snapshot()
         assert tree.display and not tree.root.is_expanded
         tree.root.expand()
@@ -1272,7 +1272,7 @@ async def test_sub_tree_remains_keyboard_accessible_below_long_mission(global_se
     async with app.run_test(size=(120, 38)) as pilot:
         app.open_agent(task)
         await wait_for_agent_messages(pilot, task, 'SUPER DETAILS')
-        assert not app.screen.query('#task-navigation, #worker-pages')
+        assert not app.screen.query('#task-navigation, #sub-pages')
         tree = app.screen.query_one('#sub-tree', Tree)
         for _ in range(12):
             await pilot.press('shift+tab')
@@ -1284,9 +1284,9 @@ async def test_sub_tree_remains_keyboard_accessible_below_long_mission(global_se
         tree.move_cursor(tree.root.children[0])
         await pilot.press('enter')
         await wait_for_agent_messages(pilot, 'stage-001-prepare-sub-001', 'SUB DETAILS')
-        assert not app.screen.query_one('#workers-notice').display
+        assert not app.screen.query_one('#subs-notice').display
         assert not app.screen.query_one('#sub-tree').display
-        assert not app.screen.complete_command('/workers-')
+        assert not app.screen.complete_command('/subs-')
 
 
 @pytest.mark.asyncio
@@ -1318,7 +1318,7 @@ async def test_super_completion_keeps_all_display_sections(global_session):
         assert 'super-model' in str(page.query_one('#status-summary', Static).render())
         assert '02m 08s' in str(page.query_one('#task-list', Static).render())
         assert '2 fails' in str(page.query_one('#task-list', Static).render())
-        assert not page.query('#task-navigation, #worker-pages')
+        assert not page.query('#task-navigation, #sub-pages')
         page.query_one('#sub-tree', Tree).focus()
         await pilot.pause()
         assert page.query_one('#sub-tree', Tree).has_focus
@@ -1430,7 +1430,7 @@ async def test_global_pagination_lives_under_tree_and_only_when_needed(global_se
 
 
 @pytest.mark.asyncio
-async def test_super_worker_pagination_uses_tree_entries(global_session):
+async def test_super_sub_pagination_uses_tree_entries(global_session):
     """History remains reachable without adding button rows to the Mission panel."""
     frontend, runtime, _ = global_session
     task = start(runtime)['task_id']
@@ -1440,10 +1440,10 @@ async def test_super_worker_pagination_uses_tree_entries(global_session):
 
     def request(method, path, *, params=None, **kwargs):
         """Serve two bounded history pages while recording forward and reverse cursors."""
-        if path.endswith('/workers'):
+        if path.endswith('/subs'):
             requests.append(dict(params))
             later = bool(params.get('after'))
-            return {'workers': [], 'cursor': 'last' if later else 'middle', 'first': 'middle' if later else 'start',
+            return {'subs': [], 'cursor': 'last' if later else 'middle', 'first': 'middle' if later else 'start',
                     'has_more': not later, 'has_previous': later}
         return original(method, path, params=params, **kwargs)
 
@@ -1454,7 +1454,7 @@ async def test_super_worker_pagination_uses_tree_entries(global_session):
         screen = app.screen
         screen.snapshot_timer.stop()
         tree = screen.query_one('#sub-tree', Tree)
-        assert not screen.query('#task-navigation, #worker-pages')
+        assert not screen.query('#task-navigation, #sub-pages')
         assert tree.root.children[-1].data == 'next'
         tree.focus()
         tree.move_cursor(tree.root.children[-1])
@@ -1474,20 +1474,20 @@ async def test_super_worker_pagination_uses_tree_entries(global_session):
 async def test_cancelled_sub_keeps_sections_on_first_open_and_refresh(global_session, open_before_stop):
     """Stopping changes status and controls while retaining the Sub's Mission, files and tools."""
     import copy
-    from ucagent.runtime.agent_view import project_worker_status
+    from ucagent.runtime.agent_view import project_sub_status
     frontend, runtime, _ = global_session
     task_id = start(runtime)['task_id']
-    worker_id = saved_output(runtime, task_id)
+    sub_id = saved_output(runtime, task_id)
     task = runtime.client.rows[task_id]
-    worker = task['children'][0]
-    worker['mission']['stages'][0].update(title='Prepare inputs', fail_count=2, time_cost='02m 08s')
-    worker.update(client_id=task['client_id'], final=True)
+    sub = task['children'][0]
+    sub['mission']['stages'][0].update(title='Prepare inputs', fail_count=2, time_cost='02m 08s')
+    sub.update(client_id=task['client_id'], final=True)
     previous_request = runtime.client.request
 
     def request(method, path, *, body=None, params=None):
         """Serve the archived detail independently of any previously opened TUI page."""
-        if '/worker/' in path:
-            return {'worker': project_worker_status(worker, task)}
+        if '/sub/' in path:
+            return {'sub': project_sub_status(sub, task)}
         if path.endswith('/logs'):
             return {'available': False, 'message': 'Logging was disabled'}
         if path.endswith('/events'):
@@ -1499,14 +1499,14 @@ async def test_cancelled_sub_keeps_sections_on_first_open_and_refresh(global_ses
     async with app.run_test(size=(140, 46)) as pilot:
         fields = ('#task-list', '#tool-status', '#changed-files')
         if open_before_stop:
-            app.open_view(SubAgentView(SuperAgentView(runtime, task_id), worker_id, client_id=task['client_id']))
-            await wait_for_agent_messages(pilot, worker_id, 'SUB DETAILS')
+            app.open_view(SubAgentView(SuperAgentView(runtime, task_id), sub_id, client_id=task['client_id']))
+            await wait_for_agent_messages(pilot, sub_id, 'SUB DETAILS')
             before = {field: str(app.screen.query_one(field, Static).render()) for field in fields}
         saved = {key: copy.deepcopy(task[key]) for key in ('mission', 'statistics', 'backend', 'tools', 'changed_files', 'children') if key in task}
         saved.update(task_id=task_id, client_id=task['client_id'], revision=1, final=True)
         task.update(display_snapshot=saved, process_status='stopped', task_outcome='cancelled', cmd_api={'status': 'stopped'})
         if not open_before_stop:
-            app.open_view(SubAgentView(SuperAgentView(runtime, task_id), worker_id, client_id=task['client_id']))
+            app.open_view(SubAgentView(SuperAgentView(runtime, task_id), sub_id, client_id=task['client_id']))
         await pilot.pause(.2)
         await app.screen.refresh_view()
         page = app.screen

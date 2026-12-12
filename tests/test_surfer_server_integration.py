@@ -63,7 +63,10 @@ def test_surfer_adapter_and_readiness_command_are_served_before_wasm(tmp_path):
         for response in (page, adapter, fallback, worker, converter, readiness):
             assert response.headers["cross-origin-embedder-policy"] == "require-corp"
             assert response.headers["cross-origin-opener-policy"] == "same-origin"
-            assert response.headers["cache-control"] == "no-store"
+            assert response.headers["cache-control"] == "no-store", response.request.url
+            head = client.head(response.request.url)
+            assert head.status_code == 200 and head.content == b""
+            assert head.headers["cache-control"] == "no-store", response.request.url
         surfer_wasm = client.get("/surfer/surfer_bg.wasm")
         assert surfer_wasm.status_code == 200
         assert "cache-control" not in surfer_wasm.headers

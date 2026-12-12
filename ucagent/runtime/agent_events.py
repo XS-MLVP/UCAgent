@@ -68,7 +68,7 @@ class GlobalInbox:
         """Keep only this turn's last assistant message, joining stream fragments within a fixed budget."""
         from ucagent.core.multi_agent.global_agent.service import CURRENT_REQUEST
         request_id = CURRENT_REQUEST.get()
-        if (request_id is None or row.get("worker_id") or row.get("message_role") != "assistant"
+        if (request_id is None or row.get("sub_id") or row.get("message_role") != "assistant"
                 or row.get("kind") != "message"):
             return
         message_id = row.get("message_id")

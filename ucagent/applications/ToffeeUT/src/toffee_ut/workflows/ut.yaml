@@ -932,10 +932,10 @@ single:
 multi:
   super:
     delegation:
-      default_role: toffee_ut_runner
-      stage_roles: {follow_up_failed_cases: toffee_case_reviewer}
+      default_profile: toffee_ut_runner
+      stage_profiles: {follow_up_failed_cases: toffee_case_reviewer}
   sub:
-    roles:
+    profiles:
       toffee_ut_runner:
         system: 按当前 UT 阶段使用项目、编译、运行和证据工具。保留实际失败，按阶段检查结果提交。
         allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, UTProject, BuildToffeeDUT, RunToffee, WaveInfo, CoverageInfo, UTBatchWrite, RunSkillScript]

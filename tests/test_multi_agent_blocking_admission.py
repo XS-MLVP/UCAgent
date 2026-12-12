@@ -33,29 +33,29 @@ class RequiredCapabilityChecker(Checker):
     ("capability", [{"kind": "capability_available", "value": "invented_ability"}]),
 ])
 def test_unsupported_report_continues_same_session_and_finishes(tmp_path, monkeypatch, kind, conditions):
-    """Empty claims, false review and unfinished outputs leave the current worker active."""
+    """Empty claims, false review and unfinished outputs leave the current sub active."""
     agent = make_agent(tmp_path)
     planner = install_planner(agent, monkeypatch)
-    workers = []
+    subs = []
 
-    def run(worker):
-        workers.append(worker)
-        if len(workers) == 1:
-            result = tool(worker, "SubmitTaskResult", status="needs_attention", summary="Need help",
+    def run(sub):
+        subs.append(sub)
+        if len(subs) == 1:
+            result = tool(sub, "SubmitTaskResult", status="needs_attention", summary="Need help",
                           issue={"kind": kind, "summary": "I cannot continue", "next_action": "Help",
                                  "conditions": conditions})
             assert not result["submitted"] and result["disposition"] == "continue"
-        tool(worker, "EditTextFile", path="out/result.md", content="Verified work")
-        submit_ready(worker, summary="Completed")
+        tool(sub, "EditTextFile", path="out/result.md", content="Verified work")
+        submit_ready(sub, summary="Completed")
 
     agent.multi_agent.runner_factory = run
     try:
         agent.one_loop()
         assert agent.multi_agent.workflow_state == "completed", agent.multi_agent.status()
         assert agent.multi_agent.issue is None and not agent._need_human
-        assert len(workers) == 1
-        assert workers[0].record.budget.attempts == 1
-        assert workers[0].record.budget.recovery_history[0]["disposition"] == "continue"
+        assert len(subs) == 1
+        assert subs[0].record.budget.attempts == 1
+        assert subs[0].record.budget.recovery_history[0]["disposition"] == "continue"
     finally:
         agent._startup_cleanup.close()
 
@@ -66,18 +66,18 @@ def test_bad_checks_and_unrelated_error_cannot_end_attempt(tmp_path, unknown):
     from test_multi_agent import finish
     agent = make_agent(tmp_path)
 
-    def run(worker):
-        tool(worker, "ReadTextFile", path="nonexistent.md")
-        receipt = worker.record.tool_evidence[-1]
+    def run(sub):
+        tool(sub, "ReadTextFile", path="nonexistent.md")
+        receipt = sub.record.tool_evidence[-1]
         assert receipt["outcome"] == "error"
         report = {"kind": "capability", "summary": "Cannot edit", "next_action": "Install editor",
                   "conditions": [{"kind": "invented" if unknown else "capability_available", "value": "edit_file"}],
                   "evidence_ids": [receipt["id"]]}
-        result = tool(worker, "SubmitTaskResult", status="needs_attention", summary="Blocked", issue=report)
+        result = tool(sub, "SubmitTaskResult", status="needs_attention", summary="Blocked", issue=report)
         assert result["error_code"] == ("UNKNOWN_REQUIREMENT" if unknown else "REQUIREMENTS_SATISFIED")
-        assert result["submitted"] is False and worker.record.result is None
-        tool(worker, "EditTextFile", path="out/result.md", content="Actual result")
-        submit_ready(worker, summary="Done")
+        assert result["submitted"] is False and sub.record.result is None
+        tool(sub, "EditTextFile", path="out/result.md", content="Actual result")
+        submit_ready(sub, summary="Done")
 
     agent.multi_agent.runner_factory = run
     try:
@@ -87,10 +87,10 @@ def test_bad_checks_and_unrelated_error_cannot_end_attempt(tmp_path, unknown):
         agent._startup_cleanup.close()
 
 
-def test_authorized_alternative_role_is_selected(tmp_path, monkeypatch):
-    """A missing worker tool is resolved through an already authorized role in the same workflow."""
-    agent = make_agent(tmp_path, roles={
-        "worker": {"system": "Read inputs", "allowed_tools": ["ReadTextFile"]},
+def test_authorized_alternative_profile_is_selected(tmp_path, monkeypatch):
+    """A missing sub tool is resolved through an already authorized role in the same workflow."""
+    agent = make_agent(tmp_path, profiles={
+        "default": {"system": "Read inputs", "allowed_tools": ["ReadTextFile"]},
         "writer": {"system": "Write output", "allowed_tools": ["EditTextFile"]},
     })
 
@@ -98,23 +98,23 @@ def test_authorized_alternative_role_is_selected(tmp_path, monkeypatch):
         if context["workflow_complete"]:
             return AIMessage(content="Verified")
         feedback = (context.get("previous_result") or {}).get("coordination_required")
-        role = "worker"
+        profile = "default"
         if feedback:
             assert feedback["disposition"] == "coordinate"
-            assert feedback["available_roles"] == ["writer"]
-            role = "writer"
-        return plan_message(context, f"p{turn}", [{"instruction": "Produce output", "role": role}])
+            assert feedback["available_profiles"] == ["writer"]
+            profile = "writer"
+        return plan_message(context, f"p{turn}", [{"instruction": "Produce output", "profile": profile}])
 
     install_planner(agent, monkeypatch, decide)
 
-    def run(worker):
-        if worker.record.spec.role == "worker":
-            tool(worker, "SubmitTaskResult", status="needs_attention", summary="Need writer",
+    def run(sub):
+        if sub.record.spec.profile == "default":
+            tool(sub, "SubmitTaskResult", status="needs_attention", summary="Need writer",
                  issue={"kind": "capability", "summary": "Cannot edit", "next_action": "Choose writer",
                         "conditions": [{"kind": "capability_available", "value": "edit_file"}]})
         else:
-            tool(worker, "EditTextFile", path="out/result.md", content="Written")
-            submit_ready(worker, summary="Done")
+            tool(sub, "EditTextFile", path="out/result.md", content="Written")
+            submit_ready(sub, summary="Done")
 
     agent.multi_agent.runner_factory = run
     try:
@@ -151,9 +151,9 @@ def test_super_unjustified_pause_keeps_planning_active(tmp_path, monkeypatch, cl
 
     install_planner(agent, monkeypatch, decide)
 
-    def run(worker):
-        tool(worker, "EditTextFile", path="out/result.md", content="Finished")
-        submit_ready(worker, summary="Done")
+    def run(sub):
+        tool(sub, "EditTextFile", path="out/result.md", content="Finished")
+        submit_ready(sub, summary="Done")
 
     agent.multi_agent.runner_factory = run
     try:
@@ -186,10 +186,10 @@ def test_read_source_does_not_authorize_preference_pause(tmp_path, monkeypatch):
         return AIMessage(content="", tool_calls=[{"name": name, "id": f"c{turn}", "args": args}])
 
     install_planner(agent, monkeypatch, decide)
-    def run(worker):
+    def run(sub):
         """Make the reasonable format choice within the existing task contract."""
-        tool(worker, "EditTextFile", path="out/result.md", content="Result")
-        submit_ready(worker, summary="Done")
+        tool(sub, "EditTextFile", path="out/result.md", content="Result")
+        submit_ready(sub, summary="Done")
     agent.multi_agent.runner_factory = run
     try:
         agent.one_loop()
@@ -205,12 +205,12 @@ def test_repeated_unsupported_reports_open_execution_circuit(tmp_path, monkeypat
     (tmp_path / "source.md").write_text("Instructions")
     attempts = []
 
-    def run(worker):
+    def run(sub):
         """Repeated refusal cannot reset its streak by reading a file."""
-        attempts.append(worker)
+        attempts.append(sub)
         for _ in range(4):
-            tool(worker, "ReadTextFile", path="source.md")
-            tool(worker, "SubmitTaskResult", status="needs_attention", summary="Too difficult",
+            tool(sub, "ReadTextFile", path="source.md")
+            tool(sub, "SubmitTaskResult", status="needs_attention", summary="Too difficult",
                  issue={"kind": "capability", "summary": "Cannot", "next_action": "Ask user"})
 
     agent.multi_agent.runner_factory = run
@@ -230,14 +230,14 @@ def test_invalid_prerequisite_path_is_not_external_dependency(tmp_path):
     from test_multi_agent import finish
     agent = make_agent(tmp_path)
 
-    def run(worker):
-        result = tool(worker, "SubmitTaskResult", status="needs_attention", summary="Missing input",
+    def run(sub):
+        result = tool(sub, "SubmitTaskResult", status="needs_attention", summary="Missing input",
             issue={"kind": "environment", "summary": "Missing", "next_action": "Provide",
                    "conditions": [{"kind": "file_exists", "value": "../outside"}]})
         assert result["error_code"] == "INVALID_REQUIREMENT_PATH"
         assert not result["submitted"]
-        tool(worker, "EditTextFile", path="out/result.md", content="Done")
-        submit_ready(worker, summary="Done")
+        tool(sub, "EditTextFile", path="out/result.md", content="Done")
+        submit_ready(sub, summary="Done")
 
     agent.multi_agent.runner_factory = run
     try:
@@ -255,7 +255,7 @@ def test_pause_schema_exposes_required_coordination_and_input_request(tmp_path):
         pause = next(item for item in agent.test_tools if item.name == "PauseWorkflow")
         schema = to_mcp_tool(pause).parameters
         assert "coordination" in schema["required"]
-        assert {"input_request", "conditions", "evidence_ids", "task_id"} <= schema["properties"].keys()
+        assert {"input_request", "conditions", "evidence_ids", "sub_id"} <= schema["properties"].keys()
     finally:
         agent._startup_cleanup.close()
 
@@ -266,14 +266,14 @@ def test_pause_schema_exposes_required_coordination_and_input_request(tmp_path):
 ])
 def test_no_authorized_role_with_declared_capability_allows_verified_pause(tmp_path, monkeypatch, condition):
     """A real catalog capability absent from every authorized role remains actionable externally."""
-    agent = make_agent(tmp_path, roles={"worker": {"system": "Read inputs", "allowed_tools": ["ReadTextFile"]}},
+    agent = make_agent(tmp_path, profiles={"default": {"system": "Read inputs", "allowed_tools": ["ReadTextFile"]}},
         stages=[stage("one", checker=[{"name": "required_action",
             "clss": "test_multi_agent_blocking_admission.RequiredCapabilityChecker", "args": {"condition": condition}}])])
     install_planner(agent, monkeypatch, confirm_external=True)
 
-    def run(worker):
-        tool(worker, "Check")
-        tool(worker, "SubmitTaskResult", status="needs_attention", summary="Need authorized editing",
+    def run(sub):
+        tool(sub, "Check")
+        tool(sub, "SubmitTaskResult", status="needs_attention", summary="Need authorized editing",
              issue={"kind": "capability", "summary": "No role may edit", "next_action": "Authorize an editing role",
                     "conditions": [condition]})
 
@@ -337,9 +337,9 @@ def test_only_hard_conditions_gate_resume_with_mixed_unknown_and_internal_work(t
     install_planner(agent, monkeypatch, confirm_external=True)
     conditions = [{"kind": "file_exists", "value": "out/result.md"},
                   {"kind": "unregistered_probe", "value": "unknown"}, *hard]
-    def run(worker):
+    def run(sub):
         """Publish one factual report for the planner's independent admission."""
-        assert tool(worker, "SubmitTaskResult", status="needs_attention", summary="Input missing",
+        assert tool(sub, "SubmitTaskResult", status="needs_attention", summary="Input missing",
             issue={"kind": "input", "summary": "Required data absent", "next_action": "Supply it",
                    "conditions": conditions})["submitted"]
     agent.multi_agent.runner_factory = run
@@ -406,12 +406,12 @@ def test_unchanged_recovery_plan_rejected_atomically_and_history_survives_restar
     from test_multi_agent import finish
     from ucagent.core.multi_agent.super_agent.recovery import RecoveryPlanRequired
     agent = make_agent(tmp_path)
-    def run(worker):
+    def run(sub):
         """Request a strategy change using a real failed check and its receipt."""
-        tool(worker, "Check")
-        result = tool(worker, "SubmitTaskResult", status="needs_attention", summary="Need different strategy",
+        tool(sub, "Check")
+        result = tool(sub, "SubmitTaskResult", status="needs_attention", summary="Need different strategy",
             issue={"kind": "repairable", "summary": "Validation failed", "next_action": "Revise implementation",
-                   "evidence_ids": [worker.record.tool_evidence[-1]["id"]]})
+                   "evidence_ids": [sub.record.tool_evidence[-1]["id"]]})
         assert result["submitted"]
     service = agent.multi_agent
     service.runner_factory = run
@@ -447,11 +447,11 @@ def test_unchanged_recovery_plan_rejected_atomically_and_history_survives_restar
             restored_service.validate_recovery_plan(record.spec, saved.recovery_history)
         restored_service.recover({"issue_id": restored_service.issue["id"]}, start=False)
         assert saved.attempts == 1 and saved.recovery_history == history
-        def finish_work(worker):
+        def finish_work(sub):
             """The revised task inherits verified recovery context and the original budget."""
-            assert worker.get_current_tips()["recovery_history"] == history
-            tool(worker, "EditTextFile", path="out/result.md", content="Evidence")
-            submit_ready(worker, summary="Done")
+            assert sub.get_current_tips()["recovery_history"] == history
+            tool(sub, "EditTextFile", path="out/result.md", content="Evidence")
+            submit_ready(sub, summary="Done")
         restored_service.runner_factory = finish_work
         restored_service.submit({"plan_id": "revised", "tasks": [{"instruction": "Implement the missing result.md, then Check"}]})
         assert finish(restored_service, "revised")["plans"]["revised"]["state"] == "completed"
@@ -464,24 +464,24 @@ def test_fresh_validation_required_and_success_clears_refusal_streak(tmp_path):
     """Old evidence cannot justify repeated coordination, and genuine validation clears refusal streaks."""
     from test_multi_agent import finish
     agent = make_agent(tmp_path)
-    def run(worker):
-        """Exercise both denied and evidence-backed assistance through the real worker controls."""
-        result = tool(worker, "SubmitTaskResult", status="needs_attention", summary="Difficult",
+    def run(sub):
+        """Exercise both denied and evidence-backed assistance through the real sub controls."""
+        result = tool(sub, "SubmitTaskResult", status="needs_attention", summary="Difficult",
                       issue={"kind": "repairable", "summary": "Cannot", "next_action": "Help"})
         assert not result["submitted"]
-        assert worker.record.budget.failure_streaks["recovery_stalled"] == 1
-        tool(worker, "Check")
-        evidence = worker.record.tool_evidence[-1]["id"]
+        assert sub.record.budget.failure_streaks["recovery_stalled"] == 1
+        tool(sub, "Check")
+        evidence = sub.record.tool_evidence[-1]["id"]
         report = {"kind": "repairable", "summary": "Failed", "next_action": "Change method", "evidence_ids": [evidence]}
-        assert worker.service.assess_report(report, worker.record)["disposition"] == "coordinate"
-        worker.record.last_assistance_call = worker.record.calls
-        assert worker.service.assess_report(report, worker.record)["disposition"] == "continue"
-        tool(worker, "EditTextFile", path="out/result.md", content="Evidence")
-        tool(worker, "Check")
-        assert worker.record.budget.failure_streaks["recovery_stalled"] == 0
-        assert not worker.record.validation["failed"]
-        assert worker.service.assess_report(report, worker.record)["disposition"] == "continue"
-        submit_ready(worker, summary="Done")
+        assert sub.service.assess_report(report, sub.record)["disposition"] == "coordinate"
+        sub.record.last_assistance_call = sub.record.calls
+        assert sub.service.assess_report(report, sub.record)["disposition"] == "continue"
+        tool(sub, "EditTextFile", path="out/result.md", content="Evidence")
+        tool(sub, "Check")
+        assert sub.record.budget.failure_streaks["recovery_stalled"] == 0
+        assert not sub.record.validation["failed"]
+        assert sub.service.assess_report(report, sub.record)["disposition"] == "continue"
+        submit_ready(sub, summary="Done")
     agent.multi_agent.runner_factory = run
     try:
         agent.multi_agent.submit({"plan_id": "p", "tasks": [{"instruction": "Work"}]})
@@ -506,19 +506,19 @@ def test_repeated_super_recovery_requests_are_bounded_despite_reads(tmp_path, mo
             "planning_token": context["planning_token"], "reason": "Too difficult",
             "coordination": "Cannot do it"}}])
     planner = install_planner(agent, monkeypatch, decide)
-    def run(worker):
+    def run(sub):
         """Create an internal episode with actual Check evidence."""
-        tool(worker, "Check")
-        tool(worker, "SubmitTaskResult", status="needs_attention", summary="Needs repair",
+        tool(sub, "Check")
+        tool(sub, "SubmitTaskResult", status="needs_attention", summary="Needs repair",
              issue={"kind": "repairable", "summary": "Check failed", "next_action": "Revise the strategy",
-                    "evidence_ids": [worker.record.tool_evidence[-1]["id"]]})
+                    "evidence_ids": [sub.record.tool_evidence[-1]["id"]]})
     agent.multi_agent.runner_factory = run
     try:
         agent.one_loop()
         assert len(planner.contexts) <= 8
         assert agent.multi_agent.issue["kind"] == "execution", agent.multi_agent.status()
         assert agent.multi_agent.issue["category"] == "supervisor_recovery"
-        assert agent.multi_agent._totals["worker_starts"] == (1 if scenario == "unchanged_plan" else 0)
+        assert agent.multi_agent._totals["sub_attempt_starts"] == (1 if scenario == "unchanged_plan" else 0)
     finally:
         agent._startup_cleanup.close()
 
@@ -530,19 +530,19 @@ def test_real_checker_necessity_expires_after_pass_and_cannot_be_forged_in_stage
     arbitrary = {"kind": "file_exists", "value": "not-a-real-input.txt"}
     agent = make_agent(tmp_path, stages=[stage("one", checker=[{"name": "action",
         "clss": "test_multi_agent_blocking_admission.RequiredCapabilityChecker", "args": {"condition": required}}])])
-    def run(worker):
+    def run(sub):
         """Inject a model field, run actual validation and then fix the task to invalidate the failure."""
-        tool(worker, "Check", stage_args={"prerequisites": [arbitrary]})
-        assert worker.record.validation["prerequisites"] == [required]
+        tool(sub, "Check", stage_args={"prerequisites": [arbitrary]})
+        assert sub.record.validation["prerequisites"] == [required]
         report = {"kind": "capability", "summary": "Required action unavailable", "next_action": "Supply tool",
                   "conditions": [required]}
-        assert worker.service.assess_report(report, worker.record)["disposition"] == "external"
-        assert worker.service.assess_report({**report, "conditions": [arbitrary]}, worker.record)["disposition"] == "continue"
-        tool(worker, "EditTextFile", path="out/result.md", content="Real artifact")
-        tool(worker, "Check")
-        assert worker.record.validation["prerequisites"] == []
-        assert worker.service.assess_report(report, worker.record)["disposition"] == "continue"
-        submit_ready(worker, summary="Done")
+        assert sub.service.assess_report(report, sub.record)["disposition"] == "external"
+        assert sub.service.assess_report({**report, "conditions": [arbitrary]}, sub.record)["disposition"] == "continue"
+        tool(sub, "EditTextFile", path="out/result.md", content="Real artifact")
+        tool(sub, "Check")
+        assert sub.record.validation["prerequisites"] == []
+        assert sub.service.assess_report(report, sub.record)["disposition"] == "continue"
+        submit_ready(sub, summary="Done")
     agent.multi_agent.runner_factory = run
     try:
         agent.multi_agent.submit({"plan_id": "p", "tasks": [{"instruction": "Work"}]})

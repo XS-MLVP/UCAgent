@@ -153,7 +153,7 @@ class ManagedWorkflowMixin:
                     task["process_status"] = "waiting"
                 self._save_db()
             for task in list(self._tasks.select(evidence="pending")):
-                if task.get("role") != "super" or task.get("process_status") not in {"stopped", "failed"}:
+                if task.get("agent_role") != "super" or task.get("process_status") not in {"stopped", "failed"}:
                     continue
                 if task.get("evidence_status") in {"accepted", "rejected", "missing"}:
                     continue
@@ -185,7 +185,7 @@ class ManagedWorkflowMixin:
 
     def _managed_launch_request(self, req):
         """Bind role and execution identity before using the shared command builder."""
-        if req.get("role") != "super":
+        if req.get("agent_role") != "super":
             return req
         profile = SuperProfile.model_validate(req["profile"])
         history = Path(self._db_dir) / "task_history" / req["task_id"] / req["client_id"]
@@ -201,7 +201,7 @@ class ManagedWorkflowMixin:
             req["use_skill"] = profile.task["skill.use_skill"]
         req.pop("extra_skill_path", None)
         override.update({"runtime_options.agent_mode": "multi", "runtime_options.workflow_handoff_enabled": False,
-                         "agent_run.role": "super", "agent_run.task_id": req["task_id"],
+                         "agent_run.agent_role": "super", "agent_run.task_id": req["task_id"],
                          "agent_run.workspace_id": req["workspace_id"], "agent_run.client_id": req["client_id"],
                          "agent_run.result_path": str(history / "run_result.json")})
         from ucagent.util.config import validate_launch_config
@@ -325,7 +325,7 @@ class ManagedWorkflowMixin:
             req.pop("template_overwrite", None)
             # Original submissions also recover intent for records predating service_requests.
             services = req.get("service_requests")
-            if services is None and req.get("role") == "super":
+            if services is None and req.get("agent_role") == "super":
                 services = {name: req.get("submission_request", {}).get(name) for name in
                             ("export_cmd_api", "web_terminal", "web_console")}
             if services is not None:
@@ -349,25 +349,25 @@ class ManagedWorkflowMixin:
             if status.get("workspace_source") == "ucagent_info":
                 req["_relaunch_from_ucagent_info"] = True
             req = self._normalized_launch_request(req)
-            if req.get("role") == "super" and (current or {}).get("role") != "super":
+            if req.get("agent_role") == "super" and (current or {}).get("agent_role") != "super":
                 self._validate_workflow_continuation(req, status)
-            elif req.get("role") == "super" and req.get("config_digest"):
+            elif req.get("agent_role") == "super" and req.get("config_digest"):
                 digest = self._workflow_configuration_digest(
                     req, req["source_workspace"], req.get("config"), SuperProfile.model_validate(req["profile"]).config_overrides())
                 if digest != req["config_digest"]:
                     raise ValueError("Business configuration changed; select the original configuration or create independent work")
             rewind = req.get("force_stage_index")
-            if req.get("role") == "super" and rewind is not None:
+            if req.get("agent_role") == "super" and rewind is not None:
                 if (type(rewind) is not int or not 0 <= rewind < len((current or {}).get("stages", []))
                         or (current or {}).get("evidence_status") != "accepted" or not body.get("instruction")):
                     raise ValueError("Reopening stages requires an accepted task, a valid force_stage_index and an explicit instruction")
-            if req.get("role") == "super" and (req.get("no_history") or req.get("template_overwrite")):
+            if req.get("agent_role") == "super" and (req.get("no_history") or req.get("template_overwrite")):
                 raise ValueError("Relaunch must preserve existing history and templates")
             self._validated_launch_context(req)
-            if req.get("role") != "super" and body.get("config"):
+            if req.get("agent_role") != "super" and body.get("config"):
                 # Web's explicit configuration switch retains its existing progress backups.
                 self._switch_relaunch_ucagent_info_config(self._get_workspace(status["workspace_id"]), body["config"])
-            if req.get("role") == "super":
+            if req.get("agent_role") == "super":
                 self._charge_request(req, previous=current)
             if current:
                 self._archive_task(current)

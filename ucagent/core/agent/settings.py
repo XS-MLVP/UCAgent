@@ -165,15 +165,16 @@ def validate_scopes(cfg, *, config_sections=()):
         raise ValueError("Unknown configuration sections: " + ", ".join(sorted(unknown))
                          + ". Declare Agent settings under common.agent, single or multi; "
                            "plugin business sections must be declared by the plugin.")
-    from ucagent.core.multi_agent.super_agent.contracts import DelegationSettings, Role
+    from ucagent.core.multi_agent.super_agent.contracts import DelegationSettings, SubProfile
     from ucagent.core.multi_agent.global_agent.session_contracts import GlobalSettings
     scopes = {
         "common": {"agent"}, "single": {"agent", "direct", "launch"},
         "multi": {"global", "super", "sub"},
         "multi.global": {"agent", "policy", "launch_profiles", "prompts", "launch"},
-        "multi.super": {"agent", "delegation", "prompts", "launch"},
-        "multi.sub": {"agent", "roles", "prompts"},
-        "agent_run": {"role", "task_id", "workspace_id", "client_id", "result_path", "session_dir"},
+        "multi.super": {"agent", "delegation", "prompt", "prompts", "launch"},
+        "multi.super.prompts": {"handoff", "handoff_label"},
+        "multi.sub": {"agent", "profiles", "prompt"},
+        "agent_run": {"agent_role", "task_id", "workspace_id", "client_id", "result_path", "session_dir"},
     }
     for path, fields in scopes.items():
         value = plain(cfg.get_value(path, {}))
@@ -193,10 +194,10 @@ def validate_scopes(cfg, *, config_sections=()):
     unsupported = {"loop_settings", "embed"}
     if unsupported & sub.keys():
         raise ValueError("multi.sub.agent does not support loop_settings or embed; use Super delegation limits for Sub execution")
-    for value in plain(cfg.get_value("multi.sub.roles", {})).values():
-        Role.model_validate(value)
+    for value in plain(cfg.get_value("multi.sub.profiles", {})).values():
+        SubProfile.model_validate(value)
         if unsupported & value.get("agent", {}).keys():
-            raise ValueError("Sub role agent settings do not support loop_settings or embed")
+            raise ValueError("Sub profile agent settings do not support loop_settings or embed")
     if cfg.get_value("multi.global.launch_profiles") is not None:
         GlobalSettings.model_validate({**plain(cfg.get_value("multi.global.policy", {})),
             "launch_profiles": plain(cfg.get_value("multi.global.launch_profiles"))})
@@ -304,13 +305,13 @@ def scope_declarations(cfg, path):
     return declarations
 
 
-def resolve_agent_config(cfg, scope=None, *, role_agent=None):
+def resolve_agent_config(cfg, scope=None, *, profile_agent=None):
     """Resolve ordered declarations into one independent runtime execution projection."""
     validate_scopes(cfg)
     scope = scope or agent_scope(cfg)
     if scope not in {"single", "global", "super", "sub"}:
         raise ValueError("Unknown Agent configuration scope")
-    if scope == "sub" and {"loop_settings", "embed"} & (plain(cfg.get_value("multi.sub.agent", {})) | (role_agent or {})).keys():
+    if scope == "sub" and {"loop_settings", "embed"} & (plain(cfg.get_value("multi.sub.agent", {})) | (profile_agent or {})).keys():
         raise ValueError("Sub agent settings do not support loop_settings or embed")
     data = cfg.as_dict()
     data.pop("agent", None)
@@ -322,8 +323,8 @@ def resolve_agent_config(cfg, scope=None, *, role_agent=None):
         paths.extend(f"multi.{name}.agent" for name in ("global", "super", "sub")[:
             ("global", "super", "sub").index(scope) + 1])
     declarations = [{**layer, "path": path} for path in paths for layer in scope_declarations(cfg, path)]
-    if role_agent is not None:
-        declarations.append({"path": "role.agent", "source": "role.agent", "values": role_agent})
+    if profile_agent is not None:
+        declarations.append({"path": "profile.agent", "source": "profile.agent", "values": profile_agent})
     provider = next((layer["values"]["model_type"] for layer in reversed(declarations)
                      if "model_type" in layer["values"]), "openai")
     effective, origins = {}, {}
@@ -409,6 +410,6 @@ def explain_agent_config(cfg, scope=None):
                 "scope": section, "source": source,
                 **({"derived_from": section + ".loop_msg"} if derived else {})})
     if selected in {"super", "sub"}:
-        report["roles"] = {name: execution_rows(resolve_agent_config(resolved, "sub", role_agent=role.get("agent", {})))
-                           for name, role in plain(resolved.get_value("multi.sub.roles", {})).items()}
+        report["profiles"] = {name: execution_rows(resolve_agent_config(resolved, "sub", profile_agent=profile.get("agent", {})))
+                           for name, profile in plain(resolved.get_value("multi.sub.profiles", {})).items()}
     return report

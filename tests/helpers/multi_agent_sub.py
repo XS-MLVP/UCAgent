@@ -13,10 +13,10 @@ from mcp.client.streamable_http import streamable_http_client
 
 async def main():
     """Verify task scope, write the private artifact, and submit through HTTP MCP."""
-    prompt = Path(os.environ["UCAGENT_WORKER_PROMPT_FILE"]).read_text()
+    prompt = Path(os.environ["UCAGENT_SUB_PROMPT_FILE"]).read_text()
     assert sys.argv[1] in prompt
-    async with httpx2.AsyncClient(headers={"Authorization": "Bearer " + os.environ["UCAGENT_WORKER_MCP_TOKEN"]}) as client:
-        async with streamable_http_client(os.environ["UCAGENT_WORKER_MCP_URL"], http_client=client) as (read, write):
+    async with httpx2.AsyncClient(headers={"Authorization": "Bearer " + os.environ["UCAGENT_SUB_MCP_TOKEN"]}) as client:
+        async with streamable_http_client(os.environ["UCAGENT_SUB_MCP_URL"], http_client=client) as (read, write):
             async with ClientSession(read, write, read_timeout_seconds=5) as session:
                 await session.initialize()
                 tools = await session.list_tools()

@@ -52,7 +52,7 @@ def test_idle_multi_has_global_only_and_no_business_resources(tmp_path, source):
     assert plan.interface == "tui" and not plan.default_model and not plan.model_requested
     assert prepared.initial_workflow is None and not prepared.plugins
     assert prepared.cfg.get_value("stage") == [] and prepared.template_dir is None
-    assert "toffee-ut:ut" in prepared.global_catalog.entries
+    assert "unittest:unittest" in prepared.global_catalog.entries
     assert load_global_settings(prepared.cfg).allowed_workflows == []
 
 
@@ -61,9 +61,9 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continua
     """Preserve explicit task constraints while launching a non-recursive Super."""
     example = yaml.safe_load((ROOT / "docs/examples/multi-agent.yaml").read_text())
     launch = request(tmp_path, "Adder",
-                     "--application", "toffee-ut:ut", "--max-subagents", "3",
+                     "--application", "toffee-ut:ut", "--max-subs", "3",
                      "--loop-msg", "Keep exact instruction", "--output", "verification",
-                     "--override", "multi.super.delegation.limits.worker_tool_calls=17", "--no-use-skill",
+                     "--override", "multi.super.delegation.limits.sub_tool_calls=17", "--no-use-skill",
                      config=example)
     prepared, plan, _ = prepare_launch(launch)
     assert prepared.initial_workflow == "toffee-ut:ut"
@@ -71,7 +71,7 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continua
     assert not any(c.startswith(("chat ", "loop")) for c in plan.commands)
     settings = load_global_settings(prepared.cfg)
     assert settings.launch_profiles["standard"].super.agent.backend["key_name"] == "codex"
-    assert settings.launch_profiles["standard"].super.delegation.max_subagents == 3
+    assert settings.launch_profiles["standard"].super.delegation.max_parallel_subs == 3
     assert plan.backend == "opencode"
     assert prepared.output == "mission" and "mcp" not in plan.services
     child = tmp_path / "child"
@@ -80,7 +80,7 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continua
     ws = server._create_workspace()
     server._workspaces[ws["workspace_id"]]["picker_workspace"] = str(child)
     profile = settings.launch_profiles["standard"]
-    req = {"role": "super", "task_id": ws["task_id"], "workspace_id": ws["workspace_id"], "client_id": "test-client",
+    req = {"agent_role": "super", "task_id": ws["task_id"], "workspace_id": ws["workspace_id"], "client_id": "test-client",
            "profile": profile.model_dump(exclude_unset=True), "workflow": prepared.initial_workflow,
            "execution_config": child_launch_config(prepared.cfg),
            "applications": ["toffee-ut:ut"], "application_sources": [str(ROOT / "ucagent/applications/ToffeeUT")], "dut_name": "Adder",
@@ -104,10 +104,10 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continua
     assert agent_role(child_prepared.cfg) == "super" and child_prepared.initial_workflow is None
     assert child_prepared.workflow_ref == "toffee-ut:ut" and child_prepared.dut_name == "Adder"
     assert child_prepared.output == "verification"
-    assert child_prepared.cfg.get_value("multi.super.delegation.max_subagents") == 3
+    assert child_prepared.cfg.get_value("multi.super.delegation.max_parallel_subs") == 3
     assert child_plan.backend == "codex"
-    assert load_settings(child_prepared.cfg, child).roles["worker"].backend == "langchain"
-    assert child_prepared.cfg.get_value("multi.super.delegation.limits.worker_tool_calls") == 17
+    assert load_settings(child_prepared.cfg, child).profiles["default"].backend == "langchain"
+    assert child_prepared.cfg.get_value("multi.super.delegation.limits.sub_tool_calls") == 17
     assert child_prepared.cfg.get_value("skill.use_skill") is False
     assert child_plan.interface == "none"
     assert ("loop 'Keep exact instruction'" in child_plan.commands) is not continuation
@@ -119,9 +119,9 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continua
     ([], False, False), ([], True, True),
     (["--no-embed-tools"], False, True), (["--no-embed-tools", "false"], True, False),
 ])
-def test_explicit_profile_backend_and_worker_limit(tmp_path, flags, configured, expected):
+def test_explicit_profile_backend_and_sub_limit(tmp_path, flags, configured, expected):
     """Apply only explicit CLI embedding choices to independently configured child backends."""
-    launch = request(tmp_path, "--agent-mode", "multi", "--backend", "codex", "--max-subagents", "4", *flags,
+    launch = request(tmp_path, "--agent-mode", "multi", "--backend", "codex", "--max-subs", "4", *flags,
         config={'multi': {'global': {'launch_profiles': {'special': {'super': {'agent': {'backend': {'key_name': 'langchain'}}, 'launch': {'no_embed_tools': configured}}}}}}})
     prepared, _, _ = prepare_launch(launch)
     profiles = load_global_settings(prepared.cfg).launch_profiles
@@ -129,13 +129,13 @@ def test_explicit_profile_backend_and_worker_limit(tmp_path, flags, configured, 
     assert "key_name" not in profiles["standard"].super.agent.backend
     assert profiles["special"].super.agent.backend["key_name"] == "langchain"
     assert profiles["special"].super.launch.no_embed_tools is expected
-    assert all(p.super.delegation.max_subagents == 4 for p in profiles.values())
+    assert all(p.super.delegation.max_parallel_subs == 4 for p in profiles.values())
 
 
 @pytest.mark.parametrize("flags,error", [
-    (["--agent-mode", "multi", "--application", "toffee-ut:ut"], "DUT name"),
-    (["DUT", "--agent-mode", "single", "--max-subagents", "2"], "multi-agent execution"),
-    (["--agent-mode", "multi", "--max-subagents", "129"], "1..128"),
+    (["--agent-mode", "multi", "--application", "unittest:unittest"], "DUT name"),
+    (["DUT", "--agent-mode", "single", "--max-subs", "2"], "multi-agent execution"),
+    (["--agent-mode", "multi", "--max-subs", "129"], "1..128"),
     (["DUT", "--internal-super"], "agent_run.task_id"),
     (["--agent-mode", "multi", "--as-master"], "Master"),
 ])
@@ -164,10 +164,10 @@ def test_replaced_mode_fields_are_rejected(tmp_path, key, value):
         request(tmp_path, "--agent-mode", "multi", config={"runtime_options": {key: value}})
 
 
-@pytest.mark.parametrize("allowed", ["toffee-ut:ut", ["formal:formal"]])
+@pytest.mark.parametrize("allowed", ["unittest:unittest", ["unittest:incremental"]])
 def test_startup_workflow_obeys_catalog_policy(tmp_path, allowed):
     """Reject malformed policy and exact startup tasks outside the allowed catalog."""
-    launch = request(tmp_path, "Adder", "--agent-mode", "multi", "--application", "toffee-ut:ut",
+    launch = request(tmp_path, "Adder", "--agent-mode", "multi", "--application", "unittest:unittest",
                      config={'multi': {'global': {'policy': {'allowed_workflows': allowed}}}})
     with pytest.raises(ValueError, match="multi.global.policy.allowed_workflows"):
         prepare_launch(launch)
@@ -212,8 +212,8 @@ def get_plugin():
     return workspace, plugin, config
 
 
-@pytest.mark.parametrize("direct,max_subagents,logged", [(False, 2, False), (True, 2, False), (True, 1, False), (True, 2, True)])
-def test_real_cli_global_super_sub_completion(process_fixture, direct, max_subagents, logged):
+@pytest.mark.parametrize("direct,max_parallel_subs,logged", [(False, 2, False), (True, 2, False), (True, 1, False), (True, 2, True)])
+def test_real_cli_global_super_sub_completion(process_fixture, direct, max_parallel_subs, logged):
     """Use real processes, MCP, delegation, Checker receipts and final Global delivery."""
     workspace, plugin, config = process_fixture
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
@@ -222,7 +222,7 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_subag
     if logged:
         command += ["--log-file", str(workspace / "logs/system.log"),
                     "--msg-file", str(workspace / "messages/chat.log")]
-    command.extend(["--max-subagents", str(max_subagents)])
+    command.extend(["--max-subs", str(max_parallel_subs)])
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
     session = workspace / "output/default/session.json"
@@ -230,7 +230,7 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_subag
     assert len(stored_records(session.with_name("session.sqlite3"), "references")) == 1
     rows = stored_records(workspace / ".ucagent/master_db/management.sqlite3", "tasks")
     run = next(iter(rows.values()))
-    assert run["role"] == "super" and run["task_outcome"] == "succeeded" and run["workflow"] == "multi-evidence:verify"
+    assert run["agent_role"] == "super" and run["task_outcome"] == "succeeded" and run["workflow"] == "multi-evidence:verify"
     child = Path(run["workspace_dir"]) / "workspace"
     assert (child / "out/result.txt").read_text() == "evidence"
     assert len(list(child.glob(".ucagent/multi_agent/**/invocations.jsonl"))) == 2
@@ -272,7 +272,7 @@ def test_global_discovers_toffeeut_and_explicit_workflow_alternatives_without_ac
     """The default Global catalog keeps alternative workflows without loading business tools."""
     launch = request(tmp_path, "--agent-mode", "multi")
     prepared, _, _ = prepare_launch(launch)
-    assert {"toffee-ut:ut", "toffee-ut:adopt", "formal:formal"} <= prepared.global_catalog.entries.keys()
+    assert {"toffee-ut:ut", "unittest:unittest", "formal:formal"} <= prepared.global_catalog.entries.keys()
     assert not prepared.plugins and not prepared.guide_doc_paths and not prepared.skill_paths
     assert prepared.cfg.get_value("stage") == []
 
@@ -284,7 +284,7 @@ def test_broken_discovered_plugin_does_not_block_other_workflows(tmp_path):
     (broken / "ucagent-plugin.toml").write_text("invalid = true\n")
     launch = request(tmp_path, "--agent-mode", "multi", config={"plugin": {"search_paths": [str(broken.parent)]}})
     prepared, _, _ = prepare_launch(launch)
-    assert "toffee-ut:ut" in prepared.global_catalog.entries
+    assert "unittest:unittest" in prepared.global_catalog.entries
     assert any("broken" in row["plugin"] for row in prepared.global_catalog.errors)
 
 
@@ -550,7 +550,7 @@ def test_real_concurrent_supers_use_distinct_ports_and_output_workspaces(process
     assert server.start()[0]
     try:
         client = MasterTaskClient.discover(workspace)
-        request = {'workflow': 'multi-evidence:verify', 'applications': ['multi-evidence:verify'], 'application_sources': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace), 'dut_name': 'DUT', 'instruction': 'Verify evidence', 'role': 'super', 'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi', 'fixture_multi': {'args': {}}}}, 'delegation': {'max_subagents': 1}}}, 'owner_session_id': str(workspace / 'output/default'), 'base_root': str(workspace / 'output'), 'execution_policy': {'max_parallel_supers': 2, 'max_runs_per_request': 3}, 'use_zip_workspace': False}
+        request = {'workflow': 'multi-evidence:verify', 'applications': ['multi-evidence:verify'], 'application_sources': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace), 'dut_name': 'DUT', 'instruction': 'Verify evidence', "agent_role": 'super', 'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi', 'fixture_multi': {'args': {}}}}, 'delegation': {'max_parallel_subs': 1}}}, 'owner_session_id': str(workspace / 'output/default'), 'base_root': str(workspace / 'output'), 'execution_policy': {'max_parallel_supers': 2, 'max_runs_per_request': 3}, 'use_zip_workspace': False}
         for i in range(2):
             client.request("POST", "/api/tasks", body={**request, "submission_key": f"parallel-{i}", "request_id": f"request-{i}"})
         deadline = time.monotonic() + 60
@@ -614,7 +614,7 @@ def test_real_child_config_inherits_private_execution_settings(process_fixture):
 
 @pytest.mark.parametrize("pause_first", [False, True])
 def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pause_first, monkeypatch):
-    """Real HTTP stop drains a live MCP worker and preserves its complete page after process exit."""
+    """Real HTTP stop drains a live MCP sub and preserves its complete page after process exit."""
     import time
     from ucagent.util.config import get_config
     from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentView
@@ -631,7 +631,7 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
         client = MasterTaskClient.discover(workspace)
         request = {'workflow': 'multi-evidence:verify', 'applications': ['multi-evidence:verify'],
             'application_sources': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace),
-            'dut_name': 'DUT', 'instruction': 'Verify evidence', 'role': 'super',
+            'dut_name': 'DUT', 'instruction': 'Verify evidence', "agent_role": 'super',
             'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi'}}}},
             'owner_session_id': str(workspace / 'output/default'), 'base_root': str(workspace / 'output'),
             'execution_policy': {'max_parallel_supers': 1, 'max_runs_per_request': 3},
@@ -651,11 +651,11 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
         provider = SimpleNamespace(client=client, agent_status=lambda key, **kwargs: client.status(key))
         parent = SuperAgentView(provider, task['task_id'])
         live = parent.snapshot()
-        matching = [item for item in live['children'] if item['worker_id'] == child['worker_id']]
+        matching = [item for item in live['children'] if item['sub_id'] == child['sub_id']]
         assert len(matching) == 1, matching
         assert matching[0]['client_id'] == task['client_id']
         assert matching[0]['status'] == 'running' and not matching[0].get('historical')
-        selected = SubAgentView(parent, child['worker_id'], client_id=task['client_id']).initial_snapshot()
+        selected = SubAgentView(parent, child['sub_id'], client_id=task['client_id']).initial_snapshot()
         assert selected['connected'] and not selected['historical'] and not selected['readonly']
         guidance = client.guide(task['task_id'], 'Preserve the current verification artifacts.')
         operation = client.operation(task['task_id'], guidance['operation_id'])
@@ -720,9 +720,7 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
         while time.monotonic() < deadline:
             closed = sessions.close()['closed'] if sessions else True
             ended = client.task(task['task_id'])
-            # Exit and final display can be visible before the workflow receipt is verified.
-            if (closed and ended['process_status'] in {'stopped', 'failed'}
-                    and ended.get('history_complete') and ended.get('task_outcome')):
+            if closed and ended['process_status'] in {'stopped', 'failed'} and ended.get('history_complete'):
                 break
             time.sleep(.1)
         assert ended['process_status'] == 'stopped', ended
@@ -732,10 +730,10 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
             queries = [params for _, path, params in shutdown_calls if path == '/api/tasks']
             assert all(isinstance(params['status'], list) for params in queries)
             assert len(queries) <= int((time.monotonic() - closing_started) / .5) + 2
-        assert ended.get('task_outcome') == 'cancelled' and ended['exit_code'] != -15, ended
+        assert ended['task_outcome'] == 'cancelled' and ended['exit_code'] != -15
         assert ended['history_complete'] and ended['display_snapshot']['final']
         assert parent.snapshot()['readonly']
-        final = SubAgentView(parent, child['worker_id'], client_id=task['client_id']).initial_snapshot()
+        final = SubAgentView(parent, child['sub_id'], client_id=task['client_id']).initial_snapshot()
         assert final['readonly'] and final['final'] and not final.get('partial')
         assert final['status'] == 'cancelled'
         assert final['mission']['stages'] and not any(s['time_running'] for s in final['mission']['stages'])

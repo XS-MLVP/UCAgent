@@ -574,9 +574,9 @@
     "required": false,
     "hidden": true
   },
-  "max_subagents": {
+  "max_parallel_subs": {
     "options": [
-      "--max-subagents"
+      "--max-subs"
     ],
     "default": null,
     "const": null,

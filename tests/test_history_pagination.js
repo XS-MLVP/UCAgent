@@ -48,11 +48,11 @@ test('history opens during the click and links exact execution identities', asyn
   const context = page(async url => {
     calls.push('fetch');
     assert.ok(url.includes('limit=50'));
-    return {workers: [{client_id: 'run', worker_id: 'sub', status: 'verified'}], has_more: true, cursor: 'next'};
+    return {subs: [{client_id: 'run', sub_id: 'sub', status: 'verified'}], has_more: true, cursor: 'next'};
   }, () => {calls.push('open'); return {document};});
-  await context.openTaskHistory('task', 'workers');
+  await context.openTaskHistory('task', 'subs');
   assert.deepEqual(calls, ['open', 'fetch']);
-  assert.equal(children[1].children[0].href, '/task/history/?task=task&client=run&worker=sub');
+  assert.equal(children[1].children[0].href, '/task/history/?task=task&client=run&sub=sub');
   assert.equal(children[2].textContent, 'Next page');
 });
 
