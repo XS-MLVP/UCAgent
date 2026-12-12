@@ -20,7 +20,7 @@
 将 **【】中的内容**替换为自己的需求，再交给 agent 执行：
 
 ```text
-请先阅读 ucagent/applications/ACT4/docs/agent-run.md，使用 UCAgent ACT4 插件，以 codex 后端运行【工作流：privileged-suite-generation】，为【目标：Sstc】完成任务，请创建或复用【运行配置：run-Sstc.yaml】，工作区使用【工作区：output/act4-Sstc】，资产策略为【策略：默认改进上游已有资产，缺失则生成】，请准备启动条件、实际调用并跟踪 UCAgent，结束后告诉我完成情况、最终报告与补丁或交付包的位置，以及尚未完成的事项及原因。
+请先阅读 ucagent/applications/ACT4/docs/agent-run.md，使用 UCAgent ACT4 插件，以 codex 后端运行【工作流：privileged-suite-generation】，为【目标：Sstc】完成任务，请创建或复用【运行配置：run-Sstc.yaml】，工作区使用【工作区：output/act4-Sstc】，资产策略为【策略：默认改进上游已有资产，缺失则生成】。请实际启动并跟踪任务，网页面板就绪后立即把监看地址发给我；结束后告诉我完成情况、最终报告与补丁或交付包的位置，以及尚未完成的事项及原因。
 ```
 
 | 替换内容 | 怎么填写 |

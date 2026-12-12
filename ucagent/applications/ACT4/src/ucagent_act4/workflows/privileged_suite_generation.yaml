@@ -2,6 +2,9 @@
 loop_settings:
   max_stalled_rounds: 3
 
+runtime_options:
+  required_mcp_tools: [ReadTextFile, EditTextFile]
+
 template_overwrite:
   PROJECT: "act4_priv_suite_generate" # 项目名称
   DOC_GEN_LANG: "英文" # 文档生成语言
@@ -251,7 +254,7 @@ stage:
     task:
       - "遵守 guide_doc/act4_run_guide.md：本阶段是生成流程的内置审查；重生成类别的旧设计不能作为输入。"
       - 第一步：读取 guide_doc/act4_extension_review_guide.md section 10，调用 Check 探测可选工具。此阶段不读取既有测试资产、CI 和旧审查报告。
-      - 第二步：用普通文件工具创建 {OUT}/intermediate/{DUT}/review/isa-plan.yaml，填写 suite、运行配置中的 target_context（逐字使用 {ACT4_TARGET_CONTEXT}）、ISA 原文 reference_files 和 reference_scope。
+      - 第二步：用 EditTextFile 创建 {OUT}/intermediate/{DUT}/review/isa-plan.yaml，填写 suite、运行配置中的 target_context（逐字使用 {ACT4_TARGET_CONTEXT}）、ISA 原文 reference_files 和 reference_scope。
         requirements、source_reviews 先写空列表，limitations 如实说明范围或输入缺失。普通 Check 生成 isa-plan-context.json 和只读 isa-references 后提示补齐设计。
       - 第三步：仅阅读这些 ISA 来源及用户范围，为每条规则独立设计 I<number> 条目，写 requirement、applicability、stimulus、observation 和准确 basis。
         主动考虑正常行为、异常、边界值、特权级、XLEN、扩展依赖和状态切换；适用性未知时写明条件，不按已有用例决定是否需要测试。

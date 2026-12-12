@@ -8,7 +8,8 @@ import pytest
 import yaml
 
 from ucagent_act4.run_config import main as launch
-from ucagent_act4.run_status import read_status
+from ucagent.util.config import Config
+from ucagent_act4.run_status import GenerationActivity, read_status
 from ucagent_act4.xiangshan_bundle import sha256
 
 
@@ -52,6 +53,12 @@ def test_launch_lock_and_last_formal_validation(tmp_path, monkeypatch):
     def active(command, **kwargs):
         """Simulate a running child while retaining the real lock and official snapshots."""
         assert kwargs["pass_fds"] and read_status(workspace)["process"] == "running"
+        assert read_status(workspace)['activity']['loop'] == 'unknown'
+        hook = GenerationActivity()
+        assert hook.runtime_activity_sink(Config({}), workspace) is None
+        sink = hook.runtime_activity_sink(Config({'act4_run': {'workspace': str(workspace)}}), workspace)
+        sink({'service': 'ready', 'loop': 'failed', 'reason': 'rate_limited', 'last_activity_at': 42, 'check': None})
+        assert read_status(workspace)['activity']['reason'] == 'rate_limited'
         with pytest.raises(SystemExit):
             launch([str(source)])
         return 0

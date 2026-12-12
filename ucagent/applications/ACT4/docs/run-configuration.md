@@ -18,11 +18,22 @@ act4-status /absolute/path/to/workspace
 每次 `act4-run` 首先打印本轮解析后的配置（含九类策略、来源、限制、工作区）和实际启动参数，不打印 UCAgent 全局配置或认证环境。`--print-command` 打印同一份 JSON，不创建工作区、不启动模型。
 也可用 `python -m ucagent_act4.run_config <run.yaml>` 调用同一入口。
 启动器固定使用 Codex 后端、MCP、自动循环和完成退出；模型认证沿用 UCAgent 的设置，配置文件不放密钥。
+两个生成工作流均需通过 MCP 暴露 `ReadTextFile` 和 `EditTextFile`，否则启动检查会报错。首份 ISA 计划写入任务输出目录，无需放宽 Codex 沙箱或更改操作系统权限。
 工作区保存解析后的 `.ucagent/act4-run.yaml`。恢复时使用同一配置；修改目标、来源、策略或限制时换新工作区，
 不要编辑旧运行的证据来强行续跑。配置中选择分支只代表版本选择策略，实际提交由资源阶段固定并记录；
 若要跨运行复现同一版本，请把 `act4_ref`、`manual_ref` 改为记录的提交 SHA。
 
 恢复生成审查时，`act4-inputs/` 中同一文件无论作为资产还是参考资料，都按导入时记录的权限核对；运行时的只读保护不算源码变化。内容或可执行位不符仍会阻塞，不要用 `chmod` 或修改 `baseline.json` 来通过检查。
+
+## 网页监看
+
+`act4-run` 默认启动**当前任务的 UCAgent 网页面板**，用于查看阶段列表、当前阶段及执行输出。它不需要 [Master](../../../../docs/content/02_usage/07_web_master.md)，不会自动打开浏览器，也不会切换外层 AI 的对话界面。
+
+在本次启动日志找到包含 `"name": "cmd"` 和 `"state": "ready"` 的记录，用浏览器打开其中的 `endpoint.url`。启动参数 `--export-cmd-api 127.0.0.1:0` 中的 `0` 让系统分配空闲端口；每次启动或恢复都以实际地址为准。关闭网页不会停止任务，任务进程退出后网页也随之关闭。
+
+例如服务器日志给出 `http://127.0.0.1:43125`，就在**自己的电脑**运行 `ssh -N -L 127.0.0.1:8765:127.0.0.1:43125 用户@服务器`，然后打开 `http://127.0.0.1:8765/`。把 `43125` 换成实际端口。
+
+面板也是控制接口，不是只读页面；默认没有密码，只绑定回环地址，不要将其公开。若运行主机有不受信任的本地用户，使用 `act4-run <run.yaml> --no-dashboard` 禁用面板，改用下方的只读状态命令。此选项仅影响本次启动，不改变工作区的恢复配置。
 
 ## 读取运行进度
 
@@ -30,6 +41,7 @@ act4-status /absolute/path/to/workspace
 
 | 想确认什么 | 查看哪些字段 |
 | --- | --- |
+| 服务在线是否代表模型在干活？ | 不代表。网页及 `activity` 分开显示 `service`、模型操作 `loop`、在途 `check`、最近操作或工具活动时间 `last_activity_at`（Unix 秒）及 `next_action`。检查在途时等待，不重复提交；模型失败且 `reason=rate_limited` 时先确认模型可用，在原实例提交一次 `loop`。缺少活动快照表示未知，不用静默时长判断故障，不自动重启。关闭网页监看不影响命令行状态。 |
 | 是否还在运行、到了哪一步？ | `process` 来自启动器锁，`unknown` 表示缺少锁记录。`completed` / `total` 是已完成阶段数和总数，`stage` 是当前阶段。若 `process` 为 `stopped`，用 `all_completed` 区分正常完成和中断。 |
 | 当前检查要求做什么？ | `last_validation` 读取 `.ucagent/last_validation.json` 中最近一次正式 `Check` 或 `Complete`；尚无记录（或所用核心不输出此文件）时为 `null`，不代表通过。`current_blocker` 仅显示与当前阶段匹配的失败诊断；详情查运行日志。 |
 | 为什么审查阶段编号一直没变？ | `review_audit` 和 `review_repair` 分批审查。出现 `review_progress` 时，`fresh` 为本阶段新审数，`reused` 为复用数，`remaining` 为待审数。比较相邻两次查询可看出批次进展。 |

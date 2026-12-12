@@ -194,7 +194,7 @@ class XiangShanAcquisition:
                 "Generate only the declared missing suite using the selected native style and all its checks. "
                 "Do not modify unrelated suites or replace trap scenarios with table-driven tests."]
         if backend == "codex":
-            argv.extend(["--mcp-server-no-file-tools", "--mcp-server-port", "-1"])
+            argv.extend(["--mcp-server", "--mcp-server-port", "-1"])
         import_roots = [str(Path(ucagent.__file__).resolve().parent.parent), str(Path(__file__).resolve().parent.parent)]
         import_roots += [path for path in self.environment.get("PYTHONPATH", "").split(os.pathsep) if path and path not in import_roots]
         environment = {**self.environment, "PYTHONPATH": os.pathsep.join(import_roots)}

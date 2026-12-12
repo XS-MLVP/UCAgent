@@ -90,7 +90,8 @@ def test_launcher_dry_run_and_immutable_configuration(tmp_path, monkeypatch, cap
         parsed = get_args(argv[1:])
         assert parsed.application == "act4" and parsed.workflow == workflow
         assert parsed.backend == "codex" and parsed.loop and parsed.exit_on_completion
-        assert parsed.mcp_server_no_file_tools
+        assert parsed.mcp_server and not parsed.mcp_server_no_file_tools
+        assert parsed.export_cmd_api == '127.0.0.1:0' and parsed.as_master is None
         calls.append(argv)
         return 0
 
@@ -104,6 +105,20 @@ def test_launcher_dry_run_and_immutable_configuration(tmp_path, monkeypatch, cap
     with pytest.raises(SystemExit):
         run_config.main([str(source)])
     assert len(calls) == 2
+
+
+def test_dashboard_opt_out_on_resume(tmp_path, monkeypatch):
+    """Disabling the dashboard on resume leaves the frozen generation settings intact."""
+    source = tmp_path / 'run.yaml'
+    source.write_text(yaml.safe_dump(request_data()))
+    commands = []
+    monkeypatch.setattr(run_config.subprocess, 'call', lambda argv, **kwargs: commands.append(argv) or 0)
+    assert run_config.main([str(source)]) == 0
+    snapshot = tmp_path / 'run/.ucagent/act4-run.yaml'
+    original = snapshot.read_bytes()
+    assert run_config.main([str(source), '--no-dashboard']) == 0
+    assert commands[0] == [*commands[1], '--export-cmd-api', '127.0.0.1:0']
+    assert snapshot.read_bytes() == original
 
 
 def test_workflow_mismatch_and_missing_config_fail(tmp_path):

@@ -8,9 +8,21 @@ from pathlib import Path
 import re
 
 import yaml
+from ucagent.util.functions import save_json_file
 
 from .finding_acceptance import finding_outcome
 from .xiangshan_bundle import safe_path, sha256
+
+
+class GenerationActivity:
+    """Publish the task service's read-only operational view for an ACT4 launch."""
+
+    def runtime_activity_sink(self, cfg, workspace):
+        """Publish only the owning generation instance's operational status, never checker evidence."""
+        if not cfg.has_attr('act4_run') or cfg.get_value('act4_run.workspace') != str(Path(workspace).resolve()):
+            return None
+        path = safe_path(Path(workspace), '.ucagent/act4-activity.json')
+        return lambda activity: save_json_file(str(path), activity)
 
 
 def read_status(workspace: Path) -> dict:
@@ -41,6 +53,14 @@ def read_status(workspace: Path) -> dict:
               "stage": stage.get("task", {}).get("title"), "last_validation": event,
               "current_blocker": (event.get("diagnostic") if event and event.get("stage_index") == index and not event.get("passed") else None),
               "configs": {}}
+    activity_file = safe_path(runtime, 'act4-activity.json')
+    activity = json.loads(activity_file.read_bytes()) if activity_file.is_file() else {}
+    if process != 'running':
+        activity.update(service=process, loop='stopped' if process == 'stopped' else 'unknown', check=None,
+                        next_action='Mission completed.' if result['all_completed'] else 'Verify ownership, then resume the same run configuration.')
+    activity['last_activity_at'] = max(activity.get('last_activity_at') or 0, (event or {}).get('time') or 0, info.get('time_end') or 0) or None
+    result['activity'] = {'service': 'unknown', 'loop': 'unknown', 'check': None, 'last_activity_at': None,
+                          'reason': None, 'operation_id': None, 'next_action': 'No live execution snapshot yet; inspect the task service.', **activity}
     reports = safe_path(workspace, f"{config['output']}/intermediate/{config['suite']}/reports")
     data = info.get("stage_data", {})
     review_dir = f"{config['output']}/intermediate/{config['suite']}/review"

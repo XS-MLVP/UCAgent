@@ -36,7 +36,7 @@ def validate_input_paths(cfg: Any, context: Mapping[str, Any]) -> dict[str, Any]
         arguments = {"DUT": settings["suite"], "WORKSPACE": settings["workspace"], "OUT": settings["output"]}
         for index, token in enumerate(sys.argv[1:], 1):
             flag, separator, value = token.partition("=")
-            if flag in {"--loop", "--exit-on-completion", "--mcp-server-no-file-tools", "--no-history"}:
+            if flag in {"--loop", "--exit-on-completion", "--mcp-server", "--mcp-server-no-file-tools", "--no-history"}:
                 arguments[flag] = True
             elif flag in {"--backend", "--plugin", "--workflow", "--config", "--mcp-server-port"} and (separator or index + 1 < len(sys.argv)):
                 arguments[flag] = value if separator else sys.argv[index + 1]
