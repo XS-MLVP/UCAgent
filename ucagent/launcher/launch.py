@@ -150,15 +150,15 @@ def configure_services(services, *, no_file_ops=False):
     from ucagent.interfaces.server.api_mcp import McpServer, _collect_mcp_tools
     from ucagent.interfaces.server.api_terminal import WebTerminalServer
 
-    from ucagent.interfaces.server.worker_mcp import worker_endpoint
+    from ucagent.interfaces.server.sub_mcp import sub_endpoint
     session = getattr(services.agent, "execution_session", None)
     if getattr(services.agent, "multi_agent", None) is not None:
-        services.agent.multi_agent.endpoint_factory = worker_endpoint
+        services.agent.multi_agent.endpoint_factory = sub_endpoint
     elif session is not None and services.agent.backend.requires_mcp:
         def endpoint(tools, cfg):
             """Apply workflow tool requirements before exposing the private endpoint."""
             visible = _collect_mcp_tools(services.agent, no_file_ops)
-            return worker_endpoint(visible if no_file_ops else tools, cfg)
+            return sub_endpoint(visible if no_file_ops else tools, cfg)
         session.mcp_factory = endpoint
     services.client_factory = MasterClient
     services.master_factory = MasterApiServer

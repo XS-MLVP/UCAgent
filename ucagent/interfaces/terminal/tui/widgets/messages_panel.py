@@ -278,7 +278,7 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
 
     @staticmethod
     def _message_text(line: str) -> Text:
-        """Compact model banners and distinguish the three Agent roles visually."""
+        """Compact model banners and distinguish the Global, Super and Sub visually."""
         text = Text.from_ansi(line)
         header = re.fullmatch(r"=+\s*(AI|Human|Tool|System) Message(?: · (.+?))?\s*=+", text.plain)
         if header:

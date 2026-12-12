@@ -5189,7 +5189,7 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "tests/test_worker_display.py",
+      "path": "tests/test_sub_display.py",
       "markers": [
         "business_command"
       ],

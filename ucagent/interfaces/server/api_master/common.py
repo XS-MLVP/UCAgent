@@ -255,7 +255,7 @@ def _file_contains_any(path: str, markers: Tuple[str, ...]) -> bool:
 
 
 def _task_stderr_tail(task: Dict[str, Any], max_lines: int = 200) -> str:
-    if task.get("role") == "super":
+    if task.get("agent_role") == "super":
         return task.get("launch_error", "")
     stderr_log = task.get("stderr_log_path", "")
     web_console_log = task.get("web_console_log_path", "")
@@ -271,7 +271,7 @@ def _task_stderr_tail(task: Dict[str, Any], max_lines: int = 200) -> str:
 
 def _task_logs_for_display(task: Dict[str, Any]) -> Dict[str, str]:
     """Show managed text files or bounded startup failure facts, without raw transcript copies."""
-    if task.get("role") == "super":
+    if task.get("agent_role") == "super":
         from ucagent.util.log_files import read_text_log
         preparation = (read_text_log(task["preparation_log_path"]).get("text", "")
                        if task.get("preparation_log_path") else "")

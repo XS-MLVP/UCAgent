@@ -18,7 +18,7 @@ MULTI_LAUNCH = $(MULTI_UCAGENT) "$(MULTI_WORKSPACE_ABS)/" $(if $(MULTI_DUT),"$(M
 	$(if $(MULTI_WORKFLOW),--override 'multi.global.policy.allowed_workflows=["$(MULTI_WORKFLOW)"]') \
 	$(if $(MULTI_TASK_WORKFLOW),--application $(MULTI_TASK_WORKFLOW)) \
 	$(if $(MULTI_BACKEND),--backend $(MULTI_BACKEND)) \
-	$(if $(MULTI_MAX_SUBAGENTS),--max-subagents $(MULTI_MAX_SUBAGENTS)) \
+	$(if $(MULTI_MAX_PARALLEL_SUBS),--max-subs $(MULTI_MAX_PARALLEL_SUBS)) \
 	$(if $(MULTI_MAX_PARALLEL),--override 'multi.global.policy.max_parallel_supers=$(MULTI_MAX_PARALLEL)') \
 	$(if $(MULTI_MAX_RUNS),--override 'multi.global.policy.max_runs_per_request=$(MULTI_MAX_RUNS)') \
 	$(MULTI_OVERRIDES) $(MULTI_MCP_SERVER) \
@@ -53,7 +53,7 @@ multi_help: ## Show unified Multi launch options
 		'  MULTI_PROMPT         initial request or supplemental task instructions' \
 		'  MULTI_APPLICATION    optional application source path or ID' \
 		'  MULTI_WORKFLOW       restrict the catalog to one workflow' \
-		'  MULTI_MAX_SUBAGENTS / MULTI_MAX_PARALLEL / MULTI_MAX_RUNS  execution limits' \
+		'  MULTI_MAX_PARALLEL_SUBS / MULTI_MAX_PARALLEL / MULTI_MAX_RUNS  execution limits' \
 		'  MULTI_UI             --tui (default), --human, or empty for headless' \
 		'  MULTI_OVERRIDES      additional --override arguments' \
 		'  MULTI_ARGS           additional UCAgent flags' \

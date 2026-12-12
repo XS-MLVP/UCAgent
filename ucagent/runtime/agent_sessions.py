@@ -216,7 +216,7 @@ class AgentSessions:
         if Path(selector).exists():
             selector = str(Path(selector).resolve())
         payload = {**identity, "business_key": business_key, "submission_key": submission_key,
-                   "instruction": spec.instruction, "role": "super",
+                   "instruction": spec.instruction, "agent_role": "super",
                    "application_sources": [selector if value == spec.workflow else self.catalog.plugins[value.split(":")[0]].selector for value in applications],
                    "output_logs": dict(self.host.log_settings) if self.host else {},
                    "base_root": str(self.root.parent), "source_manifest": manifest,
@@ -278,7 +278,7 @@ class AgentSessions:
             with self.lock:
                 if self.closed:
                     raise RuntimeError("Global session is closing")
-                if task.get("role") != "super" and task["process_status"] in {"stopped", "failed"}:
+                if task.get("agent_role") != "super" and task["process_status"] in {"stopped", "failed"}:
                     task = self.client.relaunch({**payload,
                         "task_id": task["task_id"], "workspace_id": task["workspace_id"],
                         "expected_client_id": task.get("client_id")})
@@ -329,11 +329,11 @@ class AgentSessions:
             rows.append(row)
         return {"agents": rows, "next_action": "Use ListAgents or AgentStatus to inspect other tasks or details."}
 
-    def agent_history(self, task_id, kind="executions", after="", limit=20, client_id="", worker_id=""):
-        """Read authorized execution/worker history through Master's indexed endpoints."""
+    def agent_history(self, task_id, kind="executions", after="", limit=20, client_id="", sub_id=""):
+        """Read authorized execution/sub history through Master's indexed endpoints."""
         self.agent_status(task_id, live=False)
         return self.client.history(task_id, kind=kind, after=after, limit=limit,
-                                   client_id=client_id, worker_id=worker_id)
+                                   client_id=client_id, sub_id=sub_id)
 
     def agent_counts(self):
         """Count active tasks within the same workflow and source scope as task browsing."""

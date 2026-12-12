@@ -40,12 +40,12 @@ class View:
 
     task_id = "task-1"
 
-    def __init__(self, events, *, worker=None):
+    def __init__(self, events, *, sub=None):
         """Retain the same task stream across retries and page recreation."""
         self.events = events
-        self.worker = worker
-        if worker:
-            self.worker_id = worker
+        self.sub = sub
+        if sub:
+            self.sub_id = sub
         self.generation = None
         self.client = "client-1"
         self.fail = False
@@ -54,17 +54,17 @@ class View:
         """Expose enough current task identity to exercise the real detail page."""
         if self.fail:
             raise ConnectionError("temporarily offline")
-        return {"role": "sub" if self.worker else "super", "task_id": self.task_id,
+        return {"agent_role": "sub" if self.sub else "super", "task_id": self.task_id,
                 "stream_id": self.client, "connected": True, "status": "running", "children": [],
-                "backend": "codex" if self.worker else "langchain"}
+                "backend": "codex" if self.sub else "langchain"}
 
     def events_since(self, cursor=0, *, view="combined"):
-        """Preserve stream cursors even when all rows belong to other workers."""
+        """Preserve stream cursors even when all rows belong to other subs."""
         result = self.events.read(view, after=cursor, generation=self.generation)
         self.generation = result["generation"]
-        if self.worker:
-            result["data"] = [row for row in result["data"] if row.get("worker_id") == self.worker
-                              and row.get("worker_attempt") == 1]
+        if self.sub:
+            result["data"] = [row for row in result["data"] if row.get("sub_id") == self.sub
+                              and row.get("sub_attempt") == 1]
         return result
 
 
@@ -75,10 +75,10 @@ async def test_real_page_routes_once_and_preserves_original_format(tmp_path, sub
     from ucagent.util.output import AGENT_ACTOR
     events = EventBuffer()
     expected = {}
-    for worker in (None, "sub-1", "sub-2"):
-        token = AGENT_ACTOR.set({"worker_id": worker, "worker_attempt": 1, "role": "sub"} if worker else None)
-        who = worker or "super"
-        sender = "Sub:" + who if worker else "Super:" + who
+    for sub in (None, "sub-1", "sub-2"):
+        token = AGENT_ACTOR.set({"sub_id": sub, "sub_attempt": 1, "agent_role": "sub"} if sub else None)
+        who = sub or "super"
+        sender = "Sub:" + who if sub else "Super:" + who
         texts = ["\n" + f" Human Message · {sender} ".center(80, "=") + "\n\nshort display\n",
                  "\n" + f" AI Message · {sender} ".center(80, "=") + "\n\n" + who + " ANSWER ",
                  "TAIL\n", "\nTool Calls:\n  ReadTextFile (call-1)\n    Args:\n      path: file.txt\n",
@@ -102,7 +102,7 @@ async def test_real_page_routes_once_and_preserves_original_format(tmp_path, sub
         expected[who] = ("\n".join(MessagesPanel._message_text(line).plain for line in "".join(texts).split("\n")),
                          system, http * 2)
         AGENT_ACTOR.reset(token)
-    view = View(events, worker="sub-1" if sub else None)
+    view = View(events, sub="sub-1" if sub else None)
     app = AttachApp(view)
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause(.2)
@@ -137,7 +137,7 @@ async def test_real_page_routes_once_and_preserves_original_format(tmp_path, sub
         # New executions can repeat the same response under a new event identity.
         replacement = EventBuffer()
         if sub:
-            token = AGENT_ACTOR.set({"worker_id": "sub-1", "worker_attempt": 1, "role": "sub"})
+            token = AGENT_ACTOR.set({"sub_id": "sub-1", "sub_attempt": 1, "agent_role": "sub"})
         replacement.append(who + " ANSWER TAIL\n", source="model", message_role="assistant", message_id="new-answer")
         if sub:
             AGENT_ACTOR.reset(token)
@@ -170,9 +170,9 @@ async def test_real_tool_console_logs_survive_capture_and_page_routing(tmp_path,
     (tmp_path / "input.txt").write_text("UNIQUE FILE BODY\n")
     sink = OUTPUT_SINK.set(events.append)
     try:
-        for worker in (None, "sub-1", "sub-2"):
-            actor = AGENT_ACTOR.set({"worker_id": worker, "worker_attempt": 1, "role": "sub"} if worker else None)
-            who = worker or "super"
+        for sub in (None, "sub-1", "sub-2"):
+            actor = AGENT_ACTOR.set({"sub_id": sub, "sub_attempt": 1, "agent_role": "sub"} if sub else None)
+            who = sub or "super"
             try:
                 with redirect_stdout(StreamBridge(StringIO(), owner=output, echo=False)):
                     result = await to_mcp_tool(ReadTextFile(workspace=str(tmp_path))).fn(path="input.txt")
@@ -190,7 +190,7 @@ async def test_real_tool_console_logs_survive_capture_and_page_routing(tmp_path,
     finally:
         OUTPUT_SINK.reset(sink)
 
-    app = AttachApp(View(events, worker="sub-1" if sub else None))
+    app = AttachApp(View(events, sub="sub-1" if sub else None))
     async with app.run_test(size=(160, 46)) as pilot:
         await pilot.pause(.2)
         page = app.screen
@@ -230,7 +230,7 @@ async def test_mcp_control_result_uses_original_projection_in_messages():
     from ucagent.util.output import OUTPUT_SINK
 
     payload = {"stage": "mission: example\ncurrent_stage:\n  task: write report",
-               "planning_token": "coordination-marker", "roles": {"worker": {}}, "max_subagents": 2}
+               "planning_token": "coordination-marker", "profiles": {"sub": {}}, "max_parallel_subs": 2}
     service = SimpleNamespace(charge_planning_tool=lambda action: None,
                               observe_supervisor_success=lambda *args: None,
                               planning_context=lambda: payload)
@@ -249,7 +249,7 @@ async def test_mcp_control_result_uses_original_projection_in_messages():
         page = app.screen
         messages = page.query_one(MessagesPanel)
         expected = "CurrentTips: started\nCurrentTips: " + payload["stage"] + "\n"
-        # The page fetches events in a background worker. Wait for delivery before checking rendering.
+        # The page fetches events in a background sub. Wait for delivery before checking rendering.
         async with asyncio.timeout(5):
             while not displayed(messages):
                 await pilot.pause(.02)
@@ -375,14 +375,14 @@ async def test_cli_task_context_uses_preview_in_actual_message_panel(tmp_path, s
         "import sys; from pathlib import Path; Path('received.txt').write_text(sys.stdin.read())"])
     backend.init()
     context = {"stage": "Inspect the DUT and write the report.", "planning_token": "coordination-only",
-               "step_token": "worker-only", "budget": {"turns": 20}, "scope_root": "internal-scope"}
+               "step_token": "sub-only", "budget": {"turns": 20}, "scope_root": "internal-scope"}
     raw = json.dumps(context)
     instruction = "Verify the assigned module."
     full = instruction + "\n" + raw if sub else raw
     preview = instruction if sub else planning_message(context)
     events = EventBuffer()
     sink = OUTPUT_SINK.set(events.append)
-    actor = AGENT_ACTOR.set({"worker_id": "sub-1", "worker_attempt": 1, "role": "sub"} if sub else None)
+    actor = AGENT_ACTOR.set({"sub_id": "sub-1", "sub_attempt": 1, "agent_role": "sub"} if sub else None)
     try:
         await asyncio.to_thread(backend.run_turn, {"messages": [backend.get_human_message(full, display_text=preview)]})
     finally:
@@ -390,7 +390,7 @@ async def test_cli_task_context_uses_preview_in_actual_message_panel(tmp_path, s
         OUTPUT_SINK.reset(sink)
         backend.close()
     assert (tmp_path / "received.txt").read_text() == "[Human]: " + full
-    app = AttachApp(View(events, worker="sub-1" if sub else None))
+    app = AttachApp(View(events, sub="sub-1" if sub else None))
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause(.2)
         await app.screen.refresh_view()
@@ -410,7 +410,7 @@ async def test_sub_result_follows_backlog_once_and_survives_reopening():
     for index in range(205):
         events.append(f"Message {index}\n", source="model", message_role="assistant")
     view = View(events)
-    view.snapshot = lambda: {"role": "sub", "task_id": view.task_id, "stream_id": view.client,
+    view.snapshot = lambda: {"agent_role": "sub", "task_id": view.task_id, "stream_id": view.client,
         "connected": True, "status": "verified", "state": "verified", "summary": "Final verification result",
         "display_name": "2-check_interfaces", "children": [], "error": "Check detail",
         "artifacts": {"out/evidence.txt": "digest"}}

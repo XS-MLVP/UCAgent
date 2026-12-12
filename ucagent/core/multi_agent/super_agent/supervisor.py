@@ -22,7 +22,7 @@ class StageLease:
 
 
 class StageDriver:
-    """Keep the real checkers authoritative and deny raw worker stage mutations."""
+    """Keep the real checkers authoritative and deny raw sub stage mutations."""
 
     def __init__(self, manager):
         """Attach one access guard without replacing the runtime coordinator."""
@@ -128,7 +128,7 @@ class StageDriver:
             return {"validation": result, **tips}
 
     def finish(self, lease, timeout, *, summaries=(), stage_args=None):
-        """Apply parent gates only after all workers relinquish write access."""
+        """Apply parent gates only after all subs relinquish write access."""
         with self.ownership():
             self.validate(lease)
             if self.manager.get_current_stage() in lease.steps:
@@ -148,7 +148,7 @@ class StageDriver:
             return result
 
     def release(self, lease):
-        """Release a failed or paused scope only after worker teardown."""
+        """Release a failed or paused scope only after sub teardown."""
         with self.lock:
             if self.active_lease is lease:
                 self.active_lease = None

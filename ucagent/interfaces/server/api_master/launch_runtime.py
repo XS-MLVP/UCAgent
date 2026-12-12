@@ -42,7 +42,7 @@ class LaunchRuntimeMixin:
     """Process and cluster launch runtimes, availability checks, and log collection."""
 
     def _start_task_process(self, task: Dict[str, Any], env: Dict[str, str]) -> subprocess.Popen:
-        if task.get("role") == "super":
+        if task.get("agent_role") == "super":
             from ucagent.util.log_files import DiagnosticTail
             stdout_log, stderr_log = DiagnosticTail(), DiagnosticTail()
         else:
@@ -50,7 +50,7 @@ class LaunchRuntimeMixin:
             stderr_log = open(task["stderr_log_path"], "a", encoding="utf-8", buffering=1)
         with ExitStack() as resources:
             descriptors = ()
-            if task.get("role") == "super":
+            if task.get("agent_role") == "super":
                 context = task["cli_args_structured"]["launch_config"]
                 stream = resources.enter_context(tempfile.TemporaryFile(mode="w+b"))
                 stream.write(json.dumps(context).encode("utf-8"))

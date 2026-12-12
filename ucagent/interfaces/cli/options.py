@@ -58,7 +58,7 @@ def parse_launch_options(args) -> dict:
         if agent_mode is not None:
             raise ValueError("Internal Super launches must not specify --agent-mode")
         args.override = _append_override(args.override, "runtime_options.agent_mode", "multi")
-        args.override = _append_override(args.override, "agent_run.role", "super")
+        args.override = _append_override(args.override, "agent_run.agent_role", "super")
     elif agent_mode is not None:
         args.override = _append_override(args.override, "runtime_options.agent_mode", agent_mode)
     if temporary_prefix is None:
@@ -75,8 +75,8 @@ def parse_launch_options(args) -> dict:
     has_startup_workflow = bool(applications if applications is not None else configured_apps)
     if applications and args.as_master is not None:
         raise ValueError("Master does not execute application workflows; select applications for its child tasks")
-    if discovery.get_value("agent_run.role", None) is not None and not internal_super:
-        raise ValueError("agent_run.role is reserved for internal Super launches; use --agent-mode multi")
+    if discovery.get_value("agent_run.agent_role", None) is not None and not internal_super:
+        raise ValueError("agent_run.agent_role is reserved for internal Super launches; use --agent-mode multi")
     if internal_super and not all(discovery.get_value("agent_run." + key, None) for key in ("task_id", "workspace_id", "client_id", "result_path")):
         raise ValueError("Internal Super launches require agent_run.task_id/workspace_id/client_id and agent_run.result_path")
     agent_mode = discovery.get_value("runtime_options.agent_mode", "single")
@@ -107,19 +107,19 @@ def parse_launch_options(args) -> dict:
 
     profiles = discovery.get_value("multi.global.launch_profiles", {})
     profile_names = profiles.as_dict() if hasattr(profiles, "as_dict") else profiles
-    max_subagents = getattr(args, "max_subagents", None)
+    max_parallel_subs = getattr(args, "max_parallel_subs", None)
     if args.as_master is not None and agent_mode == "multi":
         raise ValueError("Multi-agent execution is not supported in Master mode")
-    if max_subagents is not None:
-        if not 1 <= max_subagents <= 128:
-            raise ValueError("--max-subagents requires an integer in 1..128")
+    if max_parallel_subs is not None:
+        if not 1 <= max_parallel_subs <= 128:
+            raise ValueError("--max-subs requires an integer in 1..128")
         if args.as_master is not None or agent_mode == "single":
-            raise ValueError("--max-subagents requires multi-agent execution")
+            raise ValueError("--max-subs requires multi-agent execution")
         if role == "global":
             for name in profile_names:
-                args.override = _append_override(args.override, f"multi.global.launch_profiles.{name}.super.delegation.max_subagents", max_subagents)
+                args.override = _append_override(args.override, f"multi.global.launch_profiles.{name}.super.delegation.max_parallel_subs", max_parallel_subs)
         else:
-            args.override = _append_override(args.override, "multi.super.delegation.max_subagents", max_subagents)
+            args.override = _append_override(args.override, "multi.super.delegation.max_parallel_subs", max_parallel_subs)
     if role == "global":
         child_no_embed_tools = args.no_embed_tools
         from ucagent.core.multi_agent.global_agent.session_contracts import PROTECTED_OVERRIDES

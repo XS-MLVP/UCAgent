@@ -485,7 +485,7 @@ def test_root_flat_project_can_run_and_replay_without_bootstrap_again(tmp_path, 
 
 
 def test_super_delegates_followup_to_a_tool_enabled_sub(original, monkeypatch):
-    """Drive the real Super/Sub dispatcher with a scripted worker and a real pytest replay."""
+    """Drive the real Super/Sub dispatcher with a scripted Sub and a real pytest replay."""
     from ucagent import VerifyAgent
     from ucagent.core.plugins import LoadedPlugin
     from toffee_ut.plugin import get_plugin
@@ -494,12 +494,12 @@ def test_super_delegates_followup_to_a_tool_enabled_sub(original, monkeypatch):
     monkeypatch.setenv('HOME', str(original.parent / 'home'))
     agent = VerifyAgent(workspace=str(original), dut_name='Block', output='ut_project',
         plugins=[LoadedPlugin(get_plugin(), 'toffee-ut', 'test')], applications=['toffee-ut:ut'],
-        cfg_override={'runtime_options.agent_mode': 'multi', 'agent_run.role': 'super', 'multi.super.delegation.max_subagents': 1, 'runtime_options.ut_case_followup': 'reproduce', 'runtime_options.ut_task': 'Reproduce the recorded CASE', 'runtime_options.ut_task_stages': ['follow_up_failed_cases'], 'common.agent.backend.key_name': 'blank', 'multi.sub.roles.worker.agent.backend.key_name': 'langchain', 'multi.sub.roles.toffee_ut_runner.agent.backend.key_name': 'langchain', 'multi.sub.roles.toffee_case_reviewer.agent.backend.key_name': 'langchain', 'skill.use_skill': False, 'common.agent.langfuse.enable': False, 'vmanager.llm_suggestion.check_fail_refinement.enable': False, 'vmanager.llm_suggestion.check_pass_refinement.enable': False}, no_embed_tools=True, no_history=True)
+        cfg_override={'runtime_options.agent_mode': 'multi', 'agent_run.agent_role': 'super', 'multi.super.delegation.max_parallel_subs': 1, 'runtime_options.ut_case_followup': 'reproduce', 'runtime_options.ut_task': 'Reproduce the recorded CASE', 'runtime_options.ut_task_stages': ['follow_up_failed_cases'], 'common.agent.backend.key_name': 'blank', 'multi.sub.profiles.default.agent.backend.key_name': 'langchain', 'multi.sub.profiles.toffee_ut_runner.agent.backend.key_name': 'langchain', 'multi.sub.profiles.toffee_case_reviewer.agent.backend.key_name': 'langchain', 'skill.use_skill': False, 'common.agent.langfuse.enable': False, 'vmanager.llm_suggestion.check_fail_refinement.enable': False, 'vmanager.llm_suggestion.check_pass_refinement.enable': False}, no_embed_tools=True, no_history=True)
     service = agent.multi_agent
 
-    def run(worker):
+    def run(sub):
         """Use the same bound tools as the model, then submit the checked stage."""
-        tools = {tool.name: tool for tool in worker.test_tools}
+        tools = {tool.name: tool for tool in sub.test_tools}
         assert {'ReviewUTCase', 'Check', 'SubmitTaskResult'} <= tools.keys()
         assert not {'RunToffee', 'RunBashCommand', 'EditTextFile'} & tools.keys()
         tools['ReadTextFile'].invoke({'path': 'guide_doc/ut_bug_review.md'})
@@ -522,7 +522,7 @@ def test_super_delegates_followup_to_a_tool_enabled_sub(original, monkeypatch):
 
     try:
         service.runner_factory = run
-        service.submit({'plan_id': 'review', 'tasks': [{'id': 'case', 'instruction': 'Use the case follow-up tool'}]})
+        service.submit({'plan_id': 'review', 'tasks': [{'task_ref': 'case', 'instruction': 'Use the case follow-up tool'}]})
         result = service.wait('review', 20)
         assert result['plans']['review']['state'] == 'completed', result
         assert list((original / 'ut_project/docs/bugs/open').rglob('reproduce.md'))

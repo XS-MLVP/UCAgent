@@ -66,7 +66,7 @@ def test_target_file_retains_descendant_declarations(tmp_path, monkeypatch, chil
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("GLOBAL_MODEL_NAME", "global-environment-model")
     parent_file = tmp_path / "parent.yaml"
-    parent_file.write_text("applications: []\nmulti:\n  super:\n    agent: {cmd_timeout: 17}\n    delegation: {max_subagents: 2}\n    launch: {loop: false}\n  sub:\n    agent: {cmd_timeout: 31}\n    prompts: {worker: parent-prompt}\n")
+    parent_file.write_text("applications: []\nmulti:\n  super:\n    agent: {cmd_timeout: 17}\n    delegation: {max_parallel_subs: 2}\n    launch: {loop: false}\n  sub:\n    agent: {cmd_timeout: 31}\n    prompt: parent-prompt\n")
     parent = resolve_agent_config(get_config(str(parent_file), workspace=str(tmp_path)), "global")
     child_file = tmp_path / "child.yaml"
     child_file.write_text("applications: []\n" + ("multi:\n  super:\n    agent: {cmd_timeout: 19}\n" if child_override else ""))
@@ -78,11 +78,11 @@ def test_target_file_retains_descendant_declarations(tmp_path, monkeypatch, chil
         LAUNCH_CONFIG.reset(token)
     assert cfg.agent.cmd_timeout == (19 if child_override else 17)
     assert cfg.agent.openai.model_name == "global-environment-model"
-    assert cfg.get_value("multi.super.delegation.max_subagents") == 2
+    assert cfg.get_value("multi.super.delegation.max_parallel_subs") == 2
     assert cfg.get_value("multi.super.launch.loop") is False
     sub = resolve_agent_config(cfg, "sub")
     assert sub.agent.cmd_timeout == 31
-    assert sub.get_value("multi.sub.prompts.worker") == "parent-prompt"
+    assert sub.get_value("multi.sub.prompt") == "parent-prompt"
 
 
 def test_profile_and_targeted_startup_overrides_follow_child_file(tmp_path, monkeypatch):
@@ -91,7 +91,7 @@ def test_profile_and_targeted_startup_overrides_follow_child_file(tmp_path, monk
     parent = resolve_agent_config(get_config(None, [{"multi.super.agent.cmd_timeout": 23}], str(tmp_path)), "global")
     child = tmp_path / "child.yaml"
     child.write_text("applications: []\nmulti:\n  super:\n    agent: {cmd_timeout: 17}\n")
-    request = {"role": "super", "profile": {"super": {"agent": {"cmd_timeout": 19}}},
+    request = {"agent_role": "super", "profile": {"super": {"agent": {"cmd_timeout": 19}}},
                "task_id": "task", "client_id": "client", "workspace_id": "ws", "instruction": "work",
                "execution_config": child_launch_config(parent)}
     request = ManagedWorkflowMixin._managed_launch_request(SimpleNamespace(_db_dir=str(tmp_path)), request)
@@ -171,7 +171,7 @@ def test_unprepared_langchain_status_reads_resolved_provider():
 def test_private_task_storage_survives_recovery_without_public_credentials(tmp_path):
     """Task commits and archives reference protected launch inputs and fail if those inputs disappear."""
     marker = "fixture-private-launch-marker"
-    task = {"role": "super", "task_id": "task", "client_id": "client", "created_at": 1,
+    task = {"agent_role": "super", "task_id": "task", "client_id": "client", "created_at": 1,
             "cli_args_structured": {"execution_config": {"layers": [], "overrides": [{"common.agent.connection.api_key": marker}]}},
             "waiting_request": {"profile": {"super": {"agent": {"backend": {"custom": {"args": {"header": marker}}}}}}},
             "env": {"CUSTOM_CREDENTIAL": marker}, "resolved_command": ["ucagent", "--internal-super"]}
@@ -196,7 +196,7 @@ def test_private_task_storage_survives_recovery_without_public_credentials(tmp_p
 def test_superseded_private_material_is_pruned_but_history_is_retained(tmp_path):
     """Cleanup follows committed references, preserving archived execution recovery."""
     store = TaskStore(tmp_path)
-    task = {"role": "super", "task_id": "task", "client_id": "first", "cli_args_structured": {"value": 1}}
+    task = {"agent_role": "super", "task_id": "task", "client_id": "first", "cli_args_structured": {"value": 1}}
     store.tasks["task"] = task
     store.flush()
     store.archive(task)

@@ -21,15 +21,15 @@ class WorkflowInstanceFactory:
         self.empty_config = self.root / "target-defaults.yaml"
         self.empty_config.write_text("{}\n", encoding="utf-8")
         self.dut_name = prepared.dut_name
-        self.max_subagents = prepared.cfg.get_value("multi.super.delegation.max_subagents")
+        self.max_parallel_subs = prepared.cfg.get_value("multi.super.delegation.max_parallel_subs")
 
     def __call__(self, run):
         """Construct one ready Host with no startup commands or business model execution."""
         entry = self.catalog.entries[run["workflow_ref"]]
         if workflow_fingerprint(entry, self.catalog.settings.target_configs.get(entry.ref)) != run["fingerprint"]:
             raise ValueError("Successor workflow sources changed; refusing checkpoint recovery")
-        overrides = {**self.execution, "runtime_options.agent_mode": "multi", "agent_run.role": "super",
-                     "multi.super.delegation.max_subagents": self.max_subagents,
+        overrides = {**self.execution, "runtime_options.agent_mode": "multi", "agent_run.agent_role": "super",
+                     "multi.super.delegation.max_parallel_subs": self.max_parallel_subs,
                      "runtime_options.workflow_handoff_enabled": True,
                      "workflow_handoff": self.catalog.settings.model_dump()}
         config = self.catalog.settings.target_configs.get(run["workflow_ref"], str(self.empty_config))
@@ -169,7 +169,12 @@ def run_workflow_application(request, prepared, plan, agent_options):
             commands = [command for command in plan.commands if command != "tui"]
             commands.extend(host.agent.cfg.get_value("init_cmds", []))
             if state is not None or not commands:
-                host.agent.multi_agent.start_workflow(settings.goal or None)
+                service = host.agent.multi_agent
+                if state is not None and service.issue and service.issue["kind"] == "operator":
+                    # Explicit chain restart resumes a drained operator stop through the normal
+                    # evidence and budget checks; other pending decisions remain gated.
+                    service.recover({"issue_id": service.issue["id"], "action": "resume"}, start=False)
+                service.start_workflow(settings.goal or None)
             else:
                 host.startup.start(commands, session, default_model=plan.default_model,
                                    interactive=plan.mode != "once")

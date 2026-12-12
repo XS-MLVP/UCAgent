@@ -34,8 +34,8 @@ class TaskClient(Protocol):
         ...
 
     def history(self, task_id: str, *, kind: str = "executions", after: str = "", limit: int = 20,
-                client_id: str = "", worker_id: str = "") -> dict:
-        """Read one bounded execution/worker history page or exact detail."""
+                client_id: str = "", sub_id: str = "") -> dict:
+        """Read one bounded execution/sub history page or exact detail."""
         ...
 
     def workspaces(self, source_workspace=None, *, workspace_id=""):

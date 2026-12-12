@@ -92,22 +92,22 @@ class RequirementChecks:
                                               f"Correct the delegated scope for {value}."))
 
     def _tool(self, service, record, value):
-        """Missing tools are external only when required and absent from all authorized roles."""
+        """Missing tools are external only when required and absent from all authorized Sub profiles."""
         tools = {tool.name for tool in service.agent.multi_agent_business_tools}
         available = record.available_tools if record is not None else {
-            name for role in service.settings.roles.values() for name in role.allowed_tools if name in tools}
+            name for profile in service.settings.profiles.values() for name in profile.allowed_tools if name in tools}
         return RequirementObservation(satisfied=value in available,
             required_by=self.required_by(service, record, "tool_available", value), external=True,
-            recovery_tools=[value], next_action=f"Make the required tool {value} available to an authorized role.")
+            recovery_tools=[value], next_action=f"Make the required tool {value} available to an authorized Sub profile.")
 
     def _capability(self, service, record, value):
         """Resolve a capability through every actual declared tool, including alternate implementations."""
         tools = [tool.name for tool in service.agent.multi_agent_business_tools if value in tool.capabilities]
         available = bool(record.capabilities.get(value)) if record is not None else any(
-            name in role.allowed_tools for name in tools for role in service.settings.roles.values())
+            name in profile.allowed_tools for name in tools for profile in service.settings.profiles.values())
         return RequirementObservation(satisfied=available,
             required_by=self.required_by(service, record, "capability_available", value), external=True,
-            recovery_tools=tools, next_action=f"Provide the required capability {value} to an authorized role.")
+            recovery_tools=tools, next_action=f"Provide the required capability {value} to an authorized Sub profile.")
 
     def evaluate(self, service, record, conditions):
         """Return observations; failed probes remain unverified and cannot authorize an external pause."""

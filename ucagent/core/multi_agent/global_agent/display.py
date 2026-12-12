@@ -13,7 +13,7 @@ def session_summary(content):
                          (f" | unavailable: {w['unavailable']}" if w.get("unavailable") else "")
                          for w in content["workflows"]) or "No workflows available."
     if content and all(isinstance(p, dict) and "backend" in p for p in content.values()):
-        return "\n".join(f"{name} | {p['backend']} | max Subs: {p.get('max_subagents', 1)}" for name, p in content.items())
+        return "\n".join(f"{name} | {p['backend']} | max Subs: {p.get('max_parallel_subs', 1)}" for name, p in content.items())
     if "agents" in content:
         return "\n".join(f"{a['task_id']} | {a['status']} | {a.get('dut_name', '')} / {a.get('workflow', '')}" for a in content["agents"]) or "No Super agents yet."
     if "task_id" in content and "control" in content:

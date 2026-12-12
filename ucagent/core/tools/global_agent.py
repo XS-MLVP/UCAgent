@@ -19,11 +19,11 @@ class AgentArgs(StrictContract):
 
 class AgentHistoryArgs(AgentArgs):
     """Select one bounded execution or Sub history page, or an exact detail."""
-    kind: Literal["executions", "workers"] = "executions"
+    kind: Literal["executions", "subs"] = "executions"
     after: str = Field(default="", description="Cursor from the preceding history page.")
     limit: int = Field(default=20, ge=1, le=100)
-    client_id: str = Field(default="", description="Execution ID; required when selecting one worker.")
-    worker_id: str = Field(default="", description="Optional exact worker ID for detailed archived results.")
+    client_id: str = Field(default="", description="Execution ID; required when selecting one sub.")
+    sub_id: str = Field(default="", description="Optional exact sub ID for detailed archived results.")
 
 class MessageArgs(AgentArgs):
     """Provide guidance without changing task execution authority."""
@@ -71,7 +71,7 @@ def global_tools(agent):
         ("StartSuper", "Start the requested work. Reuse and continue a compatible unfinished task, reuse accepted results, or prepare a new task when needed. For a known task, use ContinueSuper. Status and completion arrive automatically; do not poll.", SuperRequest, "start_super"),
         ("ListAgents", "Inspect a page of task summaries. Follow cursor when has_more is true; use AgentStatus for details.", AgentListArgs, "list_agents"),
         ("AgentStatus", "Inspect one Agent's current stage, errors and accepted artifacts.", AgentArgs, "agent_status"),
-        ("AgentHistory", "Read execution or Sub history in pages; select client_id and worker_id for an exact archived result.", AgentHistoryArgs, "agent_history"),
+        ("AgentHistory", "Read execution or Sub history in pages; select client_id and sub_id for an exact archived result.", AgentHistoryArgs, "agent_history"),
         ("ContinueSuper", "Continue or restart the original task with saved progress. Running tasks keep running; exited processes are relaunched automatically. Supply any user reply in message. After cancellation, a new user instruction can continue the task; notifications cannot authorize continuation. Follow-up status arrives automatically. Budget grants and reviews use operator controls.", ContinueArgs, "continue_super"),
         ("PauseSuper", "Stop or pause current work while keeping the Super process available. Use for stop, pause, or stop for now; the user need not explicitly ask to keep the process. Active Subs are interrupted; ContinueSuper resumes saved progress. If pause is unavailable, report that state; never substitute CancelSuper or restart the task to pause it. Notifications do not authorize pausing.", AgentArgs, "pause_super"),
         ("MessageSuper", "Queue guidance for the next planning boundary; this does not resume a paused task.", MessageArgs, "message_super"),

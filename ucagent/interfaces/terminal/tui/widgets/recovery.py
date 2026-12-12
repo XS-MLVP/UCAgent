@@ -14,11 +14,11 @@ REASONS = {
     "operator": "Execution interrupted", "execution": "Repeated execution failure",
 }
 BUDGET_LABELS = {
-    "planning_revisions": "Additional planning revisions", "supervisor_backend_turns": "Super backend turns",
-    "supervisor_model_rounds": "Super model calls", "supervisor_tool_calls": "Super tool calls",
-    "supervisor_timeout_seconds": "Super seconds per turn", "worker_backend_turns": "Sub backend turns",
-    "worker_model_rounds": "Sub model calls", "worker_tool_calls": "Sub tool calls",
-    "worker_timeout_seconds": "Sub execution seconds", "task_max_attempts": "Sub attempts",
+    "planning_revisions": "Additional planning revisions", "super_backend_turns": "Super backend turns",
+    "super_model_rounds": "Super model calls", "super_tool_calls": "Super tool calls",
+    "super_timeout_seconds": "Super seconds per turn", "sub_backend_turns": "Sub backend turns",
+    "sub_model_rounds": "Sub model calls", "sub_tool_calls": "Sub tool calls",
+    "sub_timeout_seconds": "Sub execution seconds", "task_max_attempts": "Sub attempts",
 }
 
 
@@ -68,7 +68,7 @@ class RecoveryPanel(Vertical):
 
     def update_snapshot(self, snapshot):
         """Render authoritative state while keeping Sub controls with its parent."""
-        sub = snapshot.get("role") == "sub"
+        sub = snapshot.get("agent_role") == "sub"
         recovery = snapshot.get("recovery") or {}
         issue = recovery.get("issue") or snapshot.get("issue")
         parent_issue = (snapshot.get("parent_recovery") or {}).get("issue")
@@ -157,8 +157,8 @@ class RecoveryDialog(ModalScreen):
                 if self.action == "grant":
                     yield Static("Additional budget (usage is retained; 0 means no addition)")
                     for name, label in BUDGET_LABELS.items():
-                        if name.startswith("worker_") or name == "task_max_attempts":
-                            if not self.issue.get("task_id"):
+                        if name.startswith("sub_") or name == "task_max_attempts":
+                            if not self.issue.get("sub_id"):
                                 continue
                         yield Static(label)
                         yield Input(str(self.recovery.get("suggested_grant", {}).get(name, 0)), type="number", id="grant-" + name)

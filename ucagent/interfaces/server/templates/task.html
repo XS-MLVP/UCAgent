@@ -685,7 +685,7 @@ async function loadTasks() {
 async function openTaskHistory(taskId, kind, after='', before='') {
   const target = window.open('', 'ucagent-task-history');
   if (!target) return;
-  const route = kind === 'workers' ? 'workers' : 'history';
+  const route = kind === 'subs' ? 'subs' : 'history';
   let data;
   try {
     data = await api(`/api/task/${encodeURIComponent(taskId)}/${route}?limit=50&after=${encodeURIComponent(after)}&before=${encodeURIComponent(before)}`);
@@ -693,15 +693,15 @@ async function openTaskHistory(taskId, kind, after='', before='') {
     const message = target.document.createElement('p'); message.textContent = error.message;
     target.document.body.append(message); return;
   }
-  const rows = data.workers || data.history || [];
+  const rows = data.subs || data.history || [];
   target.document.body.replaceChildren();
   const title = target.document.createElement('h2');
   title.textContent = `${taskId}: ${kind}`; target.document.body.append(title);
   for (const row of rows) {
     const link = target.document.createElement('a');
-    link.textContent = `${row.client_id} ${row.worker_id || ''} ${row.status || row.process_status || ''}`;
+    link.textContent = `${row.client_id} ${row.sub_id || ''} ${row.status || row.process_status || ''}`;
     link.href = `/task/history/?task=${encodeURIComponent(taskId)}&client=${encodeURIComponent(row.client_id)}`
-      + (row.worker_id ? `&worker=${encodeURIComponent(row.worker_id)}` : '');
+      + (row.sub_id ? `&sub=${encodeURIComponent(row.sub_id)}` : '');
     link.target = '_blank';
     const line = target.document.createElement('p'); line.append(link); target.document.body.append(line);
   }
@@ -746,7 +746,7 @@ async function showTask(taskId) {
         <div>
           <strong>History</strong>
           <div><button class="btn" onclick="openTaskHistory('${esc(task.task_id)}','executions')">Executions</button>
-          <button class="btn" onclick="openTaskHistory('${esc(task.task_id)}','workers')">Subs</button></div>
+          <button class="btn" onclick="openTaskHistory('${esc(task.task_id)}','subs')">Subs</button></div>
           <strong>Command</strong>
           <pre class="detail-command">${esc((task.resolved_command || []).join(' '))}</pre>
         </div>

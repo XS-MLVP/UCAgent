@@ -25,7 +25,7 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
                            configuration_workspace, discovery=True)
     project = Path(configuration_workspace)
     role = agent_role(discovery)
-    if not request.master and discovery.get_value("agent_run.role") is None and not request.emulate_config:
+    if not request.master and discovery.get_value("agent_run.agent_role") is None and not request.emulate_config:
         if cleanup is not None:
             from ucagent.util.persistence import DirectoryLease
             lease = DirectoryLease(project / ".ucagent/controller.lock")
@@ -94,7 +94,7 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
             "plugin_runtime_config_keys", "seed",
         ) if key in options},
     )
-    if not request.master and discovery.get_value("agent_run.role") is None and not request.emulate_config:
+    if not request.master and discovery.get_value("agent_run.agent_role") is None and not request.emulate_config:
         config_path = resolve_user_config_file(
             options.get("config_file"), os.path.expanduser("~"), prepared.cfg.get_value("lang", "zh"))
         selected = prepared.initial_applications if role == "global" else prepared.applications

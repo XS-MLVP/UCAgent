@@ -95,7 +95,7 @@ def test_client_configs_render_private_connection_and_explicit_resume(owner, nam
     monkeypatch.setattr(backend, "_capture", probe)
     try:
         env = backend.prepare()
-        assert env["UCAGENT_WORKER_MCP_URL"] == backend.endpoint["url"]
+        assert env["UCAGENT_SUB_MCP_URL"] == backend.endpoint["url"]
         assert not (set(scoped) | {"SINGLE_API_KEY"}) & env.keys()
         context = backend._context()
         assert len(backend.session_key) == 32
@@ -210,7 +210,7 @@ def test_setup_commands_bracket_rendering_once_per_session(owner, enabled):
     backend = UCAgentCmdLineBackend(owner, Config({}), argv=[sys.executable],
         pre_bash_cmd=["mkdir -p {CWD}/setup", "echo pre >> {CWD}/setup/steps"],
         cfg_bash_enable=enabled,
-        cfg_bash_cmd=['cp "${UCAGENT_WORKER_SESSION_DIR}/fixture" {CWD}/setup/copy',
+        cfg_bash_cmd=['cp "${UCAGENT_SUB_SESSION_DIR}/fixture" {CWD}/setup/copy',
                       "echo cfg >> {CWD}/setup/steps"],
         files={"fixture": "{{ workspace }}"})
     backend.init()

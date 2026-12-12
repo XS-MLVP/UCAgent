@@ -22,8 +22,8 @@ def business_configuration_digest(config, override, workspace, workflow_config_f
                      workflow_config_file=workflow_config_file, renderer=renderer).as_dict()
     if renderer.has_references:
         from ucagent.core.agent.configuration import resolve_task_configuration
-        # Use the task resolver for reference/factory semantics, without starting workers.
-        overrides.append({"runtime_options.agent_mode": "multi", "agent_run.role": "super",
+        # Use the task resolver for reference/factory semantics, without starting subs.
+        overrides.append({"runtime_options.agent_mode": "multi", "agent_run.agent_role": "super",
                           "runtime_options.workflow_handoff_enabled": False})
         names = {selector.split(":", 1)[0] for selector in applications}
         cfg = resolve_task_configuration(

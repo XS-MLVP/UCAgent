@@ -14,7 +14,7 @@ from ucagent.core.workflow.contracts import NextWorkflow
 
 
 def setup_agent(tmp_path, monkeypatch, action="next"):
-    """Attach a chain to real stage/worker tools and a deterministic Super provider."""
+    """Attach a chain to real stage/sub tools and a deterministic Super provider."""
     value = make_agent(tmp_path)
     conditions = require_external_file(value)
     chain = WorkflowChain(catalog(tmp_path), "fixture:a", tmp_path, goal="Produce the final result")
@@ -40,18 +40,18 @@ def setup_agent(tmp_path, monkeypatch, action="next"):
                                       "checked_sources": ["user_instruction"]}}
         else:
             name, args = "SubAgentTool", {"plan_id": f"plan-{turn}", "planning_token": context["planning_token"],
-                "tasks": [{"id": "write", "instruction": "Write evidence"}]}
+                "tasks": [{"task_ref": "write", "instruction": "Write evidence"}]}
         return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": f"call-{turn}"}])
 
     planner = install_planner(value, monkeypatch, decide)
 
-    def worker_run(worker):
-        """Pass the real stage checker and ensure workers have no handoff authority."""
-        assert not {"RequestNextWorkflow", "CompleteWorkflowChain"} & {t.name for t in worker.test_tools}
-        tool(worker, "EditTextFile", path="out/result.md", content="evidence")
-        submit_ready(worker, summary="Evidence created")
+    def sub_run(sub):
+        """Pass the real stage checker and ensure subs have no handoff authority."""
+        assert not {"RequestNextWorkflow", "CompleteWorkflowChain"} & {t.name for t in sub.test_tools}
+        tool(sub, "EditTextFile", path="out/result.md", content="evidence")
+        submit_ready(sub, summary="Evidence created")
 
-    value.multi_agent.runner_factory = worker_run
+    value.multi_agent.runner_factory = sub_run
     return value, chain, planner
 
 
@@ -86,7 +86,7 @@ def test_no_handoff_before_real_acceptance(tmp_path, monkeypatch):
         with pytest.raises(PermissionError):
             agent.multi_agent.request_next_workflow(workflow_ref="fixture:b", reason="skip", summary="skip",
                 inputs={"inputs/a.json": "out/result.md"}, transition_token="stale")
-        agent.multi_agent.runner_factory = lambda worker: tool(worker, "SubmitTaskResult", summary="No artifact")
+        agent.multi_agent.runner_factory = lambda sub: tool(sub, "SubmitTaskResult", summary="No artifact")
         agent.one_loop()
         assert chain.current["business_status"] == "pending"
         assert chain.current["transition"] is None

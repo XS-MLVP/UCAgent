@@ -1,4 +1,4 @@
-"""Worker-owned telemetry and message bodies across local and real MCP execution."""
+"""Sub-owned telemetry and message bodies across local and real MCP execution."""
 import asyncio
 import json
 import logging
@@ -14,7 +14,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 from test_multi_agent import make_agent, parallel_agent, parallel_plan, stage, tool, finish
 from ucagent.core.multi_agent.super_agent.display import tool_body
-from ucagent.interfaces.server.worker_mcp import worker_endpoint
+from ucagent.interfaces.server.sub_mcp import sub_endpoint
 from ucagent.runtime.agent_view import runtime_agent_snapshot
 from ucagent.runtime.host import RuntimeHost
 
@@ -37,7 +37,7 @@ def test_tool_body_preserves_literal_content_and_diagnostics(value, expected):
 
 
 def test_delegated_subtree_statistics_and_final_state(tmp_path):
-    """A completed worker retains only its lease, calls and files after teardown."""
+    """A completed sub retains only its lease, calls and files after teardown."""
     from ucagent.core.backends.langchain.agent import UCAgentLangChainBackend
     agent = make_agent(tmp_path, stages=[stage("parent", output_files=["out/0.txt"], stage=[
         stage("child0", output_files=["out/0.txt"]),
@@ -48,32 +48,32 @@ def test_delegated_subtree_statistics_and_final_state(tmp_path):
     echoes = []
     agent.message_echo = lambda text, **kwargs: echoes.append(text)
 
-    def run(worker):
+    def run(sub):
         for i in range(2):
-            tips = tool(worker, "CurrentTips")
-            tool(worker, "EditTextFile", path=f"out/{i}.txt", content=f"evidence {i}")
+            tips = tool(sub, "CurrentTips")
+            tool(sub, "EditTextFile", path=f"out/{i}.txt", content=f"evidence {i}")
             if i == 1:
-                reader = next(t for t in worker.test_tools if t.name == "ReadTextFile")
+                reader = next(t for t in sub.test_tools if t.name == "ReadTextFile")
                 reply = reader.invoke({"path": "out/0.txt"})
-            tool(worker, "SetCurrentStageJournal", journal=f"Produced {i}.txt")
-            assert tool(worker, "CompleteSubStage", step_token=tips["step_token"])["validation"]["complete"]
+            tool(sub, "SetCurrentStageJournal", journal=f"Produced {i}.txt")
+            assert tool(sub, "CompleteSubStage", step_token=tips["step_token"])["validation"]["complete"]
         backend = UCAgentLangChainBackend.__new__(UCAgentLangChainBackend)
-        backend.vagent = worker
+        backend.vagent = sub
         rendered = backend.format_message(ToolMessage(content=reply if isinstance(reply, str) else json.dumps(reply), name=reader.name, tool_call_id="read"))
         assert "evidence 0" in rendered and '"context"' not in rendered
         assert not any("Tool Call:" in text or "Tool Result:" in text for text in echoes)
-        worker.display.scanned_at = 0
-        live.append(service.worker_snapshots()[worker.record.key])
-        tool(worker, "SubmitTaskResult", summary="Produced both delegated outputs")
+        sub.display.scanned_at = 0
+        live.append(service.sub_snapshots()[sub.record.key])
+        tool(sub, "SubmitTaskResult", summary="Produced both delegated outputs")
 
     service.runner_factory = run
     try:
-        service.submit({"plan_id": "scoped", "tasks": [{"id": "work", "instruction": "complete the subtree"}]})
+        service.submit({"plan_id": "scoped", "tasks": [{"task_ref": "work", "instruction": "complete the subtree"}]})
         result = finish(service, "scoped")
         assert result["plans"]["scoped"]["state"] == "completed", json.dumps(result["events"], indent=2)
-        worker_id = service.status("scoped")["tasks"][0]["task_id"]
-        final = service.worker_snapshots()[worker_id]
-        assert service.records[worker_id].worker is None
+        sub_id = service.status("scoped")["tasks"][0]["sub_id"]
+        final = service.sub_snapshots()[sub_id]
+        assert service.records[sub_id].sub is None
         for snapshot in [*live, final]:
             rows = snapshot["mission"]["stages"]
             assert len(rows) == 3 and all("later" not in r["name"] for r in rows)
@@ -98,12 +98,12 @@ def test_delegated_subtree_statistics_and_final_state(tmp_path):
         agent._startup_cleanup.close()
 
 
-def test_parallel_mcp_workers_keep_tools_files_and_logs_separate(tmp_path, monkeypatch):
+def test_parallel_mcp_subs_keep_tools_files_and_logs_separate(tmp_path, monkeypatch):
     """Real concurrent HTTP tool calls route detail and Console events to their own Sub."""
-    roles = {name: {"agent": {"backend": {"key_name": "codex"}}, "system": name + " task", "allowed_tools": ["ReadTextFile", "EditTextFile"]}
+    profiles = {name: {"agent": {"backend": {"key_name": "codex"}}, "system": name + " task", "allowed_tools": ["ReadTextFile", "EditTextFile"]}
              for name in ("author", "reviewer")}
-    agent = parallel_agent(tmp_path, count=2, roles=roles,
-                           config_overrides={"agent_run": {"role": "super", "task_id": "super-a", "client_id": "client-1"}})
+    agent = parallel_agent(tmp_path, count=2, profiles=profiles,
+                           config_overrides={"agent_run": {"agent_role": "super", "task_id": "super-a", "client_id": "client-1"}})
     logger = logging.getLogger("uvicorn.access")
     previous_level = logger.level
     terminal_handler = logging.StreamHandler(sys.stderr)
@@ -118,20 +118,20 @@ def test_parallel_mcp_workers_keep_tools_files_and_logs_separate(tmp_path, monke
     barrier = threading.Barrier(2)
     returns = {}
 
-    def run(worker):
-        task = worker.record.spec.id
-        original = worker.invoke
+    def run(sub):
+        task = sub.record.spec.task_ref
+        original = sub.invoke
         def logged(action, delegate, arguments):
             host.service_message(f"MCP execution {task}")
             return original(action, delegate, arguments)
-        worker.invoke = logged
+        sub.invoke = logged
         barrier.wait(timeout=5)
         async def exercise(endpoint):
             async with httpx2.AsyncClient(headers={"Authorization": "Bearer " + endpoint["token"]}) as http:
                 async with streamable_http_client(endpoint["url"], http_client=http) as (read, write):
                     async with ClientSession(read, write, read_timeout_seconds=10) as session:
                         await session.initialize()
-                        path = worker.record.spec.outputs[0]
+                        path = sub.record.spec.outputs[0]
                         result = await session.call_tool("EditTextFile", {"path": path, "content": "evidence " + task})
                         assert not result.is_error, result
                         result = await session.call_tool("ReadTextFile", {"path": path})
@@ -139,7 +139,7 @@ def test_parallel_mcp_workers_keep_tools_files_and_logs_separate(tmp_path, monke
                         returns[task] = result.content[0].text
                         result = await session.call_tool("SubmitTaskResult", {"summary": "Produced " + task})
                         assert not result.is_error, result
-        with worker_endpoint(worker.test_tools, worker.cfg) as endpoint:
+        with sub_endpoint(sub.test_tools, sub.cfg) as endpoint:
             asyncio.run(exercise(endpoint))
 
     agent.multi_agent.runner_factory = run
@@ -153,28 +153,28 @@ def test_parallel_mcp_workers_keep_tools_files_and_logs_separate(tmp_path, monke
         snapshot = runtime_agent_snapshot(host)
         events = host.events.read("activity", after=0)["data"] + host.events.read("system", after=0)["data"]
         access = [e for e in events if e["source"] == "http"]
-        assert access and {e.get("worker_id") for e in access} == set(snapshot["children"][i]["worker_id"] for i in range(2))
+        assert access and {e.get("sub_id") for e in access} == set(snapshot["children"][i]["sub_id"] for i in range(2))
         assert all(e["http"]["path"] == "/mcp" for e in access)
         raw_access = [e for e in host.events.read("raw", after=0)["data"] if "HTTP/1.1" in e["text"]]
-        assert raw_access and all(e.get("worker_id") for e in raw_access)
-        super_logs = "".join(e["text"] for e in events if e["source"] == "service" and not e.get("worker_id"))
+        assert raw_access and all(e.get("sub_id") for e in raw_access)
+        super_logs = "".join(e["text"] for e in events if e["source"] == "service" and not e.get("sub_id"))
         assert "SUPER DIAGNOSTIC" in super_logs and "MCP execution" not in super_logs
-        for i, child in enumerate(sorted(snapshot["children"], key=lambda r: r["worker_id"])):
+        for i, child in enumerate(sorted(snapshot["children"], key=lambda r: r["sub_id"])):
             task = f"t{i}"
-            assert child["worker_id"] == f"stage-001-parallel-sub-{i + 1:03d}"
+            assert child["sub_id"] == f"stage-001-parallel-sub-{i + 1:03d}"
             assert child["backend"] == "codex"
             assert {row["path"] for row in child["changed_files"]} == {f"out/{i}.txt"}
             counts = {r["name"]: r["call_count"] for r in child["tools"]}
             assert counts["ReadTextFile"] == counts["EditTextFile"] == counts["SubmitTaskResult"] == 1
-            rows = [e for e in events if e.get("worker_id") == child["worker_id"]]
-            assert rows and all(e["worker_attempt"] == 1 for e in rows)
+            rows = [e for e in events if e.get("sub_id") == child["sub_id"]]
+            assert rows and all(e["sub_attempt"] == 1 for e in rows)
             calls = [e for e in rows if e.get("message_role") == "tool_call"]
             replies = [e for e in rows if e.get("message_role") == "tool"]
             assert len(calls) == len(replies) == 3
             assert {e["tool_call_id"] for e in calls} == {e["tool_call_id"] for e in replies}
             reads = [e for e in calls if e["content"].startswith("ReadTextFile\n")]
             assert len(reads) == 1
-            sender = "Sub:super-a/" + child["worker_id"]
+            sender = "Sub:super-a/" + child["sub_id"]
             assert reads[0]["text"] == (f"[{sender}] \nTool Call: ReadTextFile\npath: out/{i}.txt\n"
                                         "start: 1\ncount: -1\ninclude_line_numbers: True\nstructured_output: False\n"
                                         "include_sha256: False\ninclude_total_lines: False\n")
@@ -199,10 +199,10 @@ def test_parallel_mcp_workers_keep_tools_files_and_logs_separate(tmp_path, monke
         logger.setLevel(previous_level)
 
 
-def test_worker_mcp_failure_keeps_original_format_once(monkeypatch):
+def test_sub_mcp_failure_keeps_original_format_once(monkeypatch):
     """Failed calls keep the old Sub tool error block without a second MCP copy."""
     from types import SimpleNamespace
-    from ucagent.core.multi_agent.super_agent.worker import BoundTool
+    from ucagent.core.multi_agent.super_agent.sub import BoundTool
     from ucagent.core.tools.uctool import EmptyArgs, to_mcp_tool
     from ucagent.runtime.events import EventBuffer
     from ucagent.util.output import OUTPUT_SINK
@@ -212,8 +212,8 @@ def test_worker_mcp_failure_keeps_original_format_once(monkeypatch):
         raise RuntimeError("tool unavailable")
 
     monkeypatch.setattr(BoundTool, "ainvoke", fail)
-    worker = SimpleNamespace(message_sender="Sub:worker-1")
-    bound = BoundTool(name="Read", description="Read inputs", args_schema=EmptyArgs, worker=worker)
+    sub = SimpleNamespace(message_sender="Sub:sub-1")
+    bound = BoundTool(name="Read", description="Read inputs", args_schema=EmptyArgs, sub=sub)
     events = EventBuffer()
     token = OUTPUT_SINK.set(events.append)
     try:
@@ -223,7 +223,7 @@ def test_worker_mcp_failure_keeps_original_format_once(monkeypatch):
         OUTPUT_SINK.reset(token)
     rows = events.read("activity")["data"]
     assert [row["text"] for row in rows] == [
-        "[Sub:worker-1] \nTool Call: Read\n{}\n",
-        "[Sub:worker-1] \nTool Error: Read\ntool unavailable\n",
+        "[Sub:sub-1] \nTool Call: Read\n{}\n",
+        "[Sub:sub-1] \nTool Error: Read\ntool unavailable\n",
     ]
     assert rows[0]["tool_call_id"] == rows[1]["tool_call_id"]

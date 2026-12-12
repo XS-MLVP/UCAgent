@@ -1,4 +1,4 @@
-"""Independent worker sessions with task-bound tools and replaceable execution runners."""
+"""Independent sub sessions with task-bound tools and replaceable execution runners."""
 
 import json
 import copy
@@ -49,7 +49,7 @@ class SubstageArgs(StrictModel):
 class BoundTool(UCTool):
     """Expose the delegate schema while enforcing a non-forgeable task identity."""
 
-    worker: Any = Field(exclude=True)
+    sub: Any = Field(exclude=True)
     delegate: Any = Field(default=None, exclude=True)
     action: str = Field(default="", exclude=True)
 
@@ -62,7 +62,7 @@ class BoundTool(UCTool):
         return tool_body(control_result(self.action, content))
 
     def format_mcp_message(self, kind, content, *, elapsed):
-        """Preserve the existing CLI worker tool layout at the single MCP publication boundary."""
+        """Preserve the existing CLI sub tool layout at the single MCP publication boundary."""
         from ucagent.util.functions import format_message_value
         if kind == "call":
             body = f"\nTool Call: {self.name}\n{format_message_value(content)}"
@@ -70,20 +70,20 @@ class BoundTool(UCTool):
             body = f"\nTool Error: {self.name}\n{content}"
         else:
             body = f"\nTool Result: {self.name} ({elapsed:.2f}s)\n" + self.display_result(content)
-        return f"[{self.worker.message_sender}] {body}\n"
+        return f"[{self.sub.message_sender}] {body}\n"
 
     def invoke(self, input, config=None, **kwargs):
         """Bind execution to its Sub; the MCP boundary publishes the interaction once."""
-        from .view import worker_output
-        with worker_output(self.worker.parent, self.worker.record):
+        from .view import sub_output
+        with sub_output(self.sub.parent, self.sub.record):
             return super().invoke(input, config, **kwargs)
 
     def _run(self, **kwargs):
         """Check ownership on every invocation, including calls after submission."""
-        with self.worker.record.lock:
-            self.worker.record.activity = "tool:" + self.name
+        with self.sub.record.lock:
+            self.sub.record.activity = "tool:" + self.name
             try:
-                result = self.worker.invoke(self.action, self.delegate, kwargs)
+                result = self.sub.invoke(self.action, self.delegate, kwargs)
                 if self.delegate is not None:
                     # The finished scope supplies a next action without executing the tool.
                     if isinstance(result, dict) and result.get("error_code") == "SUBTREE_FINISHED":
@@ -92,33 +92,33 @@ class BoundTool(UCTool):
                     failed = failed or (isinstance(result, str) and result.startswith("[ERROR]"))
                     self._record_evidence("error" if failed else "returned", kwargs)
                     if failed:
-                        if self.worker.service.observe_worker_failure(
-                                self.worker.record, "tool_failure", subject=f"Tool {self.name}"):
-                            raise ExecutionCircuitOpen("tool_failure", self.worker.record.key)
+                        if self.sub.service.observe_sub_failure(
+                                self.sub.record, "tool_failure", subject=f"Tool {self.name}"):
+                            raise ExecutionCircuitOpen("tool_failure", self.sub.record.key)
                     else:
-                        self.worker.service.observe_worker_success(self.worker.record, "tool_failure")
+                        self.sub.service.observe_sub_success(self.sub.record, "tool_failure")
                 elif self.action in {"check", "substage"}:
                     self._record_evidence("returned", kwargs)
                 return result
             except Exception as error:
                 if self.delegate is not None and not isinstance(error, ExecutionCircuitOpen):
                     self._record_evidence("error")
-                    if self.worker.service.observe_worker_failure(
-                            self.worker.record, "tool_failure", subject=f"Tool {self.name}", error=error):
-                        raise ExecutionCircuitOpen("tool_failure", self.worker.record.key) from error
+                    if self.sub.service.observe_sub_failure(
+                            self.sub.record, "tool_failure", subject=f"Tool {self.name}", error=error):
+                        raise ExecutionCircuitOpen("tool_failure", self.sub.record.key) from error
                 raise
             finally:
-                self.worker.record.activity = None
+                self.sub.record.activity = None
 
     def _record_evidence(self, outcome, arguments=None):
         """Record actual invocation identity without copying sensitive tool arguments or output."""
-        record = self.worker.record
-        entry = {"id": uuid4().hex, "tool": self.name, "outcome": outcome, "attempt": record.attempt, "sequence": record.calls}
+        record = self.sub.record
+        entry = {"id": uuid4().hex, "tool": self.name, "outcome": outcome, "sub_attempt": record.sub_attempt, "sequence": record.calls}
         if self.name == "ReadTextFile" and outcome == "returned" and arguments and arguments.get("count", -1) != 0:
             entry["path"] = arguments["path"]
         record.tool_evidence.append(entry)
         record.tool_evidence[:] = record.tool_evidence[-100:]
-        self.worker.service.emit("tool_evidence", task_id=record.key, evidence=entry)
+        self.sub.service.emit("tool_evidence", sub_id=record.key, evidence=entry)
 
     async def ainvoke(self, input, config=None, **kwargs):
         """Preserve capability errors across MCP and retain synchronous task locking."""
@@ -127,7 +127,7 @@ class BoundTool(UCTool):
         return await asyncio.to_thread(self.invoke, arguments, config, **kwargs)
 
 
-class WorkerSession:
+class SubSession:
     """Own only execution state; reuse prepared resources without initializing an Agent."""
 
     def __init__(self, service, record):
@@ -136,14 +136,14 @@ class WorkerSession:
         self.parent = service.agent
         super_name = getattr(self.parent, "message_sender", "Super:DUT").removeprefix("Super:")
         self.message_sender = f"Sub:{super_name}/{record.key}"
-        from .contracts import role_backend_config
-        self.cfg = role_backend_config(self.parent.cfg, record.role)
+        from .contracts import profile_backend_config
+        self.cfg = profile_backend_config(self.parent.cfg, record.profile)
         from ucagent.core.backends import get_backend_class
         from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
-        self.backend_class = UCAgentCmdLineBackend if record.role.command else get_backend_class(self.cfg)
+        self.backend_class = UCAgentCmdLineBackend if record.profile.command else get_backend_class(self.cfg)
         record.model_rounds_available = self.backend_class.capabilities.model_rounds
         self.isolated = record.split and self.backend_class.requires_mcp
-        self.session_dir = service.workspace / ".ucagent" / "multi_agent" / self.parent.session_id.hex / record.key / str(record.attempt)
+        self.session_dir = service.workspace / ".ucagent" / "multi_agent" / self.parent.session_id.hex / record.key / str(record.sub_attempt)
         self.workspace = str(self.session_dir / "workspace" if self.isolated else service.workspace)
         self.output_baselines = {}
         if self.isolated:
@@ -177,13 +177,13 @@ class WorkerSession:
             except BaseException:
                 self._release_trace()
                 raise
-            self.langfuse_run_name = f"Sub-Agent:{record.key}:attempt-{record.attempt}"
+            self.langfuse_run_name = f"Sub-Agent:{record.key}:attempt-{record.sub_attempt}"
             self.langfuse_metadata = {
                 "langfuse_session_id": self.parent.session_id.hex,
-                "langfuse_tags": ["sub-agent", record.spec.role],
-                "ucagent_agent": "sub-agent", "ucagent_plan_id": record.plan_id,
-                "ucagent_task_id": record.key, "ucagent_attempt": record.attempt,
-                "ucagent_role": record.spec.role, "ucagent_worker_session_id": self.session_id.hex,
+                "langfuse_tags": ["sub", record.spec.profile],
+                "ucagent_agent": "sub", "ucagent_plan_id": record.plan_id,
+                "ucagent_sub_id": record.key, "ucagent_sub_attempt": record.sub_attempt,
+                "ucagent_agent_role": "sub", "ucagent_sub_profile": record.spec.profile, "ucagent_sub_session_id": self.session_id.hex,
                 "ucagent_scope_root": record.lease.root.name,
             }
         self.stream_output = False
@@ -199,8 +199,8 @@ class WorkerSession:
         self.closed = False
         self.test_tools = []
         self.suppress_tool_result_messages = False
-        from .view import WorkerDisplay
-        self.display = WorkerDisplay(self)
+        from .view import SubDisplay
+        self.display = SubDisplay(self)
 
     def artifact_path(self, name):
         """Reject symlink outputs even when an external process wrote the private copy."""
@@ -208,9 +208,9 @@ class WorkerSession:
         root = Path(self.workspace)
         path = root / name
         if not path.resolve().is_relative_to(root.resolve()):
-            raise ValueError("Worker artifact escapes its workspace")
+            raise ValueError("Sub artifact escapes its workspace")
         if any(part.is_symlink() for part in [path, *path.parents] if part != root.parent):
-            raise ValueError("Worker artifact cannot be a symlink")
+            raise ValueError("Sub artifact cannot be a symlink")
         return path
 
     def ensure_active(self):
@@ -225,32 +225,32 @@ class WorkerSession:
 
     def timeout(self):
         """Signal an explicitly configured deadline; the service retains the slot until return."""
-        limit = self.service.worker_limit(self.record, "worker_timeout_seconds")
+        limit = self.service.sub_limit(self.record, "sub_timeout_seconds")
         if limit > 0:
             self.record.budget_error = self.service.interrupt_budget(
-                "worker_timeout_seconds", limit, limit, self.record.key)
+                "sub_timeout_seconds", limit, limit, self.record.key)
             self.record.error = str(self.record.budget_error)
         else:
-            self.record.execution_issue = {"kind": "execution", "category": "worker_timeout",
-                "summary": "The worker was interrupted while its task was active.",
+            self.record.execution_issue = {"kind": "execution", "category": "sub_timeout",
+                "summary": "The sub was interrupted while its task was active.",
                 "next_action": "Inspect the Sub status and resume after confirming the task can continue."}
             self.record.error = self.record.execution_issue["summary"]
         self.record.cancel.set()
-        self.service.emit("task_timeout", task_id=self.record.key)
+        self.service.emit("task_timeout", sub_id=self.record.key)
 
     def is_break(self):
         """Provide the existing backend cancellation contract."""
         return self.closed or self.record.cancel.is_set() or self.record.result is not None
 
     def message_echo(self, text, end="\n"):
-        """Attribute worker output without exposing model or connection configuration."""
+        """Attribute sub output without exposing model or connection configuration."""
         rendered = str(text)
         sender = self.message_sender
         if (rendered and not rendered.isspace() and f"· {sender}" not in rendered
                 and not rendered.lstrip().startswith(f"[{sender}]")):
             rendered = f"[{self.message_sender}] {rendered}"
-        from .view import worker_output
-        with worker_output(self.parent, self.record):
+        from .view import sub_output
+        with sub_output(self.parent, self.record):
             self.parent.message_echo(rendered, end=end)
 
     def file_access_policy(self):
@@ -277,12 +277,12 @@ class WorkerSession:
                 "recent_tool_evidence": list(self.record.tool_evidence[-10:]),
                 "validation": copy.deepcopy(self.record.validation),
                 "recovery_history": copy.deepcopy(self.record.budget.recovery_history[-5:]),
-                "task": {"id": self.record.key, "role": self.record.spec.role,
+                "task": {"sub_id": self.record.key, "profile": self.record.spec.profile,
                          "inputs": list(self.record.spec.inputs), "outputs": list(self.record.spec.outputs)},
                 "budget": self.record.budget_status(self.service.settings.limits)}
 
     def submission_state(self):
-        """Keep unfinished batches and missing completion evidence in the current worker."""
+        """Keep unfinished batches and missing completion evidence in the current sub."""
         record = self.record
         if not record.split:
             current = self.stage_manager.get_current_stage()
@@ -320,10 +320,10 @@ class WorkerSession:
                       "CreateDirectory", "CopyFile", "MoveFile"}
         writable = {"EditTextFile", "ReplaceStringInFile", "DeleteTextLines", "DeleteFile",
                     "CreateDirectory", "CopyFile", "MoveFile"}
-        allowed = set(r.role.allowed_tools)
+        allowed = set(r.profile.allowed_tools)
         parent_names = {t.name for t in self.parent.test_tools}
         # The parent test_tools is the supervisor view after assembly; the original
-        # workflow catalog supplies business-tool availability, never role authority.
+        # workflow catalog supplies business-tool availability, never profile authority.
         parent_names |= set(getattr(self.parent, "multi_agent_business_names", ()))
         for name in sorted(allowed & file_names & parent_names):
             cls = getattr(fileops, name)
@@ -367,23 +367,23 @@ class WorkerSession:
             delegate.set_block_log_intervals(self.cfg.agent.tool_block_log_min_interval,
                                             self.cfg.agent.tool_block_log_max_interval)
         self.test_tools = [BoundTool(name=t.name, description=t.description, args_schema=t.args_schema,
-                                    worker=self, delegate=t) for t in tools]
+                                    sub=self, delegate=t) for t in tools]
         actions = [
             ("CurrentTips", "Read your current authorized task step and its step_token.", EmptyArgs, "tips"),
-            ("SubmitTaskResult", "Submit actual work and stop this worker. Stage tasks require all authorized substages "
+            ("SubmitTaskResult", "Submit actual work and stop this sub. Stage tasks require all authorized substages "
              "or all stage batches checked, required Skill evidence and a journal. File-only tasks submit against their "
              "artifact contract without stage tools. needs_attention requests coordination, not automatic human waiting. "
-             "Include actual prerequisites/evidence or a concrete input_request. Rejection keeps this worker active. This does not declare the stage passed.", SubmitArgs, "submit"),
+             "Include actual prerequisites/evidence or a concrete input_request. Rejection keeps this sub active. This does not declare the stage passed.", SubmitArgs, "submit"),
         ]
         if not r.split:
-            actions.append(("Check", "Validate the authorized current step and advance its batches without stopping this worker. "
+            actions.append(("Check", "Validate the authorized current step and advance its batches without stopping this sub. "
                             "Continue after batch_advanced; after all checks pass, finish required Skill evidence and journal, "
                             "then follow next_action to complete the substage or submit the task.", ArgsDoCheck, "check"))
             if r.lease.steps:
                 actions.append(("CompleteSubStage", "Validate and complete the authorized current substage with the latest step_token. "
                                 "Finish required file review before completing the last substage. "
                                 "If scope_done=true, call SubmitTaskResult directly.", SubstageArgs, "substage"))
-        self.test_tools += [BoundTool(name=n, description=d, args_schema=a, worker=self, action=k)
+        self.test_tools += [BoundTool(name=n, description=d, args_schema=a, sub=self, action=k)
                             for n, d, a, k in actions]
         for tool in self.test_tools:
             tool.set_call_time_out(self.cfg.agent.call_time_out)
@@ -398,16 +398,16 @@ class WorkerSession:
         return self.test_tools
 
     def invoke(self, action, tool, arguments):
-        """Serialize each worker's tools and fence stage changes and result submission."""
+        """Serialize each sub's tools and fence stage changes and result submission."""
         r = self.record
         with r.lock:
             self.ensure_active()
             r.calls += 1
             self.service.save_state()
-            call_limit = self.service.worker_limit(r, "worker_tool_calls")
+            call_limit = self.service.sub_limit(r, "sub_tool_calls")
             if call_limit > 0 and r.calls > call_limit:
                 r.cancel.set()
-                raise self.service.interrupt_budget("worker_tool_calls", r.calls, call_limit, r.key)
+                raise self.service.interrupt_budget("sub_tool_calls", r.calls, call_limit, r.key)
             driver = self.service.driver
             if action == "tips":
                 return self.get_current_tips()
@@ -423,7 +423,7 @@ class WorkerSession:
                     self.service.record_recovery_attempt(r, report.model_dump(), decision)
                     self.service.save_state()
                     if decision["disposition"] == "continue":
-                        if self.service.observe_worker_failure(r, "recovery_stalled", subject="Unsubstantiated assistance request"):
+                        if self.service.observe_sub_failure(r, "recovery_stalled", subject="Unsubstantiated assistance request"):
                             raise ExecutionCircuitOpen("recovery_stalled", r.key)
                         return {"submitted": False, **decision}
                     arguments["issue"] = {**report.model_dump(), "source": "sub_report", **decision}
@@ -431,9 +431,9 @@ class WorkerSession:
                             "stage_args": arguments.get("stage_args") if arguments.get("stage_args") is not None
                                 else copy.deepcopy(self._checked_args), "timeout": arguments.get("timeout", 0)}
                 r.state = "submitted"
-                self.service.emit("task_submitted", task_id=r.key)
+                self.service.emit("task_submitted", sub_id=r.key)
                 return {"submitted": True, "stop": True, "validation_pending": True,
-                        "message": "Result submitted; final validation runs after this worker stops."}
+                        "message": "Result submitted; final validation runs after this sub stops."}
             if getattr(self.parent, "_need_human", False):
                 raise PermissionError("Human review is pending; submit status=needs_attention with issue.kind=review")
             if action == "check":
@@ -504,7 +504,7 @@ class WorkerSession:
                 return tool.invoke(arguments)
 
     def run(self, runner_factory=None):
-        """Execute through an injected test runner or a role-selected production backend."""
+        """Execute through an injected test runner or a profile-selected production backend."""
         self.ensure_active()
         self.display.start()
         self.build_tools()
@@ -515,23 +515,23 @@ class WorkerSession:
 
     def observe_backend_failure(self, error, *, phase="model"):
         """Feed provider and managed-CLI failures into the shared Sub circuit."""
-        opened = self.service.observe_worker_failure(self.record, "backend_failure",
+        opened = self.service.observe_sub_failure(self.record, "backend_failure",
             subject=f"Sub backend {phase}", error=error)
         return opened
 
     def observe_backend_success(self):
         """Clear a consecutive backend-error streak after a completed request."""
-        self.service.observe_worker_success(self.record, "backend_failure")
+        self.service.observe_sub_success(self.record, "backend_failure")
 
     def before_backend_turn(self):
         """Count backend turns and enforce only an explicitly enabled fuse."""
         self.ensure_active()
         self.record.budget.backend_turns += 1
         self.service.save_state()
-        limit = self.service.worker_limit(self.record, "worker_backend_turns")
+        limit = self.service.sub_limit(self.record, "sub_backend_turns")
         if limit > 0 and self.record.budget.backend_turns > limit:
             self.record.cancel.set()
-            raise self.service.interrupt_budget("worker_backend_turns", self.record.budget.backend_turns, limit, self.record.key)
+            raise self.service.interrupt_budget("sub_backend_turns", self.record.budget.backend_turns, limit, self.record.key)
 
     def before_model(self):
         """Charge real model calls only for backends exposing a model boundary."""
@@ -540,10 +540,10 @@ class WorkerSession:
         self.ensure_active()
         self.record.rounds += 1
         self.service.save_state()
-        limit = self.service.worker_limit(self.record, "worker_model_rounds")
+        limit = self.service.sub_limit(self.record, "sub_model_rounds")
         if limit > 0 and self.record.rounds > limit:
             self.record.cancel.set()
-            raise self.service.interrupt_budget("worker_model_rounds", self.record.rounds, limit, self.record.key)
+            raise self.service.interrupt_budget("sub_model_rounds", self.record.rounds, limit, self.record.key)
         return None
 
     def run_backend(self):
@@ -555,10 +555,10 @@ class WorkerSession:
             yielded=lambda: self.record.result is not None,
             endpoint_factory=lambda: self.service.endpoint_factory,
             yield_timeout_seconds=self.cfg.agent.session.yield_timeout_seconds,
-            command=self.record.role.command)
+            command=self.record.profile.command)
         self.ensure_active()
-        prompt = self.cfg.get_value("multi.sub.prompts.worker", "")
-        system = getattr(self.parent, "_business_system_prompt", "") + "\n" + self.record.role.system + "\n" + prompt
+        prompt = self.cfg.get_value("multi.sub.prompt", "")
+        system = getattr(self.parent, "_business_system_prompt", "") + "\n" + self.record.profile.system + "\n" + prompt
         display = self.record.spec.instruction
         context = {"delegation_guidance": display, "task_contract": self.get_current_tips(),
                    "user_instruction": self.service._instruction,
@@ -594,4 +594,4 @@ class WorkerSession:
                     release()
                 except Exception as error:
                     # Tools are revoked and trace export cannot change task artifacts.
-                    self.service.warn_worker(self.record, "trace", error)
+                    self.service.warn_sub(self.record, "trace", error)

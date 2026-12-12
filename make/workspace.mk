@@ -7,7 +7,7 @@ CFG ?= config.yaml
 APPLICATION ?= toffee-ut:ut
 PREPARE_OPTIONS ?= {}
 OUTPUT ?=
-MAX_SUBAGENTS ?= 2
+MAX_PARALLEL_SUBS ?= 2
 SRC ?= examples
 LOOP ?= --loop
 # Keep stem-dependent values recursive for each DUT target.
@@ -24,7 +24,7 @@ init_%: ## Prepare source inputs for the selected workflow (default: ToffeeUT)
 # Verification
 # List specialized targets first for Make versions that try patterns in order.
 test_multi_%: init_% ## Run Global/Super/Sub with the selected initial workflow
-	$(WORKSPACE_CMD) --loop --agent-mode multi --max-subagents $(MAX_SUBAGENTS) --no-embed-tools --log $(ARGS)
+	$(WORKSPACE_CMD) --loop --agent-mode multi --max-subs $(MAX_PARALLEL_SUBS) --no-embed-tools --log $(ARGS)
 
 test_with_master_%: init_% ## Run verification connected to MASTER_IP
 	$(WORKSPACE_CMD) $(LOOP) --master $(MASTER_IP) --export-cmd-api $(ARGS)

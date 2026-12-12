@@ -364,8 +364,8 @@ class ServiceManager:
                                   interval=interval, reconnect_interval=reconnect_interval, access_key=access_key)
             multi = getattr(self.agent, "multi_agent", None)
             if multi is not None and self.agent.cfg.get_value("agent_run.task_id", None):
-                client.worker_updates = multi.worker_updates
-                client.worker_ack = multi.acknowledge_workers
+                client.sub_updates = multi.sub_updates
+                client.sub_ack = multi.acknowledge_subs
             self._clients[master_url] = client
             ok, message = client.start()
             return {"ok": ok, "url": master_url, "message": message}
@@ -507,10 +507,10 @@ class ServiceManager:
             multi = getattr(self.agent, "multi_agent", None)
             if multi:
                 with multi._cv:
-                    observation["children"] = [(record.key, record.state, record.attempt) for record in multi.records.values()]
+                    observation["children"] = [(record.key, record.state, record.sub_attempt) for record in multi.records.values()]
             now = time.monotonic()
             # Heartbeats keep cheap lifecycle facts current. Full presentation is a periodic
-            # checkpoint, or an immediate capture at stage/worker transitions and shutdown.
+            # checkpoint, or an immediate capture at stage/Sub transitions and shutdown.
             if (previous and not final and observation == self._display_observation
                     and now - self._display_captured_at < 30):
                 return copy.deepcopy(previous)
@@ -567,7 +567,7 @@ class ServiceManager:
         operations = runtime.operations if runtime else None
         drained = (not multi or not multi.has_active()) and (not operations or (
             operations._model_id is None and (not operations.stages or operations.stages._active is None)))
-        managed_state = {"execution": execution, "workers_drained": drained,
+        managed_state = {"execution": execution, "subs_drained": drained,
                          "reservation": getattr(owner, "execution_reservation", None)}
         if runtime and self.agent.cfg.has_attr("agent_run") and self.agent.cfg.get_value("agent_run.task_id"):
             from ucagent.runtime.agent_view import runtime_agent_summary

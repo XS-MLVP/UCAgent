@@ -43,7 +43,7 @@ class ProjectMixin:
         data = read_project(root)
         if data is None or data['mode'] != ws['project_mode']:
             raise ValueError("Project identity changed; reopen the project before launching")
-        if req.get('agent_mode', data['mode']) != data['mode'] or req.get('role'):
+        if req.get('agent_mode', data['mode']) != data['mode'] or req.get('agent_role'):
             raise ValueError("Launch mode must match the project identity")
         if req['launch_mode'] != 'process':
             raise ValueError("Project launch requires local process execution")

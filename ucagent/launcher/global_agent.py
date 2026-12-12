@@ -57,7 +57,7 @@ def configure_agent_sessions(agent, prepared):
             raise RuntimeError(status["message"])
         server = host.services.get("master")
         client = MasterTaskClient(f"http://127.0.0.1:{server.port}", server.password)
-    host.events.identity = {"session_id": session.name, "role": "global"}
+    host.events.identity = {"session_id": session.name, "agent_role": "global"}
     # Agent metadata uses an empty string for an omitted config; the loader expects None.
     runtime = AgentSessions(service, project, client=client, host=host, session_dir=session,
                             config_file=getattr(agent, "config_file", None) or None)

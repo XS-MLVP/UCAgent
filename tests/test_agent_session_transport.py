@@ -48,17 +48,17 @@ def test_authentication_uses_cmd_contract(view):
     assert client.get("/api/runtime/status", auth=("", "wrong")).status_code == 401
 
 
-def test_worker_metadata_and_cursor_preserved(view):
+def test_sub_metadata_and_cursor_preserved(view):
     """Sub messages retain scoped identity within standard EventBuffer events."""
     host, client = view
-    token = AGENT_ACTOR.set({"worker_id": "plan/task", "role": "sub", "worker_attempt": 2})
+    token = AGENT_ACTOR.set({"sub_id": "plan/task", "agent_role": "sub", "sub_attempt": 2})
     try:
-        host.message_echo("worker content")
+        host.message_echo("sub content")
     finally:
         AGENT_ACTOR.reset(token)
     page = client.get("/api/events", params={"view": "activity", "after": 0}).json()
-    row = next(row for row in page["data"] if "worker content" in row["text"])
-    assert row["worker_id"] == "plan/task" and row["worker_attempt"] == 2
+    row = next(row for row in page["data"] if "sub content" in row["text"])
+    assert row["sub_id"] == "plan/task" and row["sub_attempt"] == 2
     assert row["task_id"] == "task-000001" and row["client_id"] == "client-1"
     assert not client.get("/api/events", params={"after": page["cursor"], "generation": page["generation"]}).json()["data"]
 
@@ -113,7 +113,7 @@ def test_sub_names_use_delegated_leaf_and_sequential_numbers():
     for index, name, sequence in ((4, "check_interfaces", 1),
                                   (3, "parse_specification", 2),
                                   (3, "parse_specification", 1)):
-        children.append({"worker_id": f"stage-{index + 1:03d}-{name.replace('_', '-')}-sub-{sequence:03d}",
+        children.append({"sub_id": f"stage-{index + 1:03d}-{name.replace('_', '-')}-sub-{sequence:03d}",
             "stage_index": index,
             "mission": {"stages": [{"index": 2, "name": "parent", "title": "3-parent"},
                                    {"index": index, "name": name, "title": f"3.{index - 2}-{name}"}]}})
@@ -121,43 +121,43 @@ def test_sub_names_use_delegated_leaf_and_sequential_numbers():
     rows = project_task_status(task)["children"]
     assert [row["display_name"] for row in rows] == [
         "4-parse_specification-1", "4-parse_specification-2", "5-check_interfaces-1"]
-    assert [row["worker_id"] for row in rows] == [
-        children[2]["worker_id"], children[1]["worker_id"], children[0]["worker_id"]]
+    assert [row["sub_id"] for row in rows] == [
+        children[2]["sub_id"], children[1]["sub_id"], children[0]["sub_id"]]
     page = project_task_status({**task, "children": [children[1]]})["children"]
     assert page[0]["display_name"] == "4-parse_specification-2"
     assert all("display_name" not in child for child in children)
 
 
-def test_sub_names_preserve_unknown_worker_identity():
-    """Workers without a persistent stage/Sub identity must not get invented numbers."""
+def test_sub_names_preserve_unknown_sub_identity():
+    """Subs without a persistent stage/Sub identity must not get invented numbers."""
     from ucagent.runtime.agent_view import project_task_status
     task = {"task_id": "task", "client_id": "client", "process_status": "running",
-            "children": [{"worker_id": "opaque-3", "stage_index": 3},
-                         {"worker_id": "opaque-4", "display_name": "Named worker"}]}
+            "children": [{"sub_id": "opaque-3", "stage_index": 3},
+                         {"sub_id": "opaque-4", "display_name": "Named sub"}]}
     rows = project_task_status(task)["children"]
-    assert [row["display_name"] for row in rows] == ["opaque-3", "Named worker"]
+    assert [row["display_name"] for row in rows] == ["opaque-3", "Named sub"]
 
 
 def test_event_api_filters_before_recent_page_selection(view):
-    """The live API returns a sparse worker directly while preserving the default all-actor API."""
+    """The live API returns a sparse sub directly while preserving the default all-actor API."""
     host, client = view
     host.events.append("parent message")
-    for worker, attempt in (("target", 1), ("target", 2), ("sibling", 1)):
-        token = AGENT_ACTOR.set({"worker_id": worker, "worker_attempt": attempt})
+    for sub, attempt in (("target", 1), ("target", 2), ("sibling", 1)):
+        token = AGENT_ACTOR.set({"sub_id": sub, "sub_attempt": attempt})
         try:
             for index in range(205):
-                host.events.append(f"{worker}/{attempt}/{index}")
+                host.events.append(f"{sub}/{attempt}/{index}")
         finally:
             AGENT_ACTOR.reset(token)
-    params = {"view": "activity", "recent": True, "worker_id": "target", "worker_attempt": 2, "limit": 2}
+    params = {"view": "activity", "recent": True, "sub_id": "target", "sub_attempt": 2, "limit": 2}
     page = client.get("/api/events", params=params).json()
     assert [row["text"] for row in page["data"]] == ["target/2/203", "target/2/204"]
     assert not page["has_more"] and page["client_id"] == "client-1"
-    parent = client.get("/api/events", params={"view": "activity", "recent": True, "worker_id": ""}).json()
+    parent = client.get("/api/events", params={"view": "activity", "recent": True, "sub_id": ""}).json()
     assert "parent message" in [row["text"] for row in parent["data"]]
-    assert not any(row.get("worker_id") for row in parent["data"])
+    assert not any(row.get("sub_id") for row in parent["data"])
     unfiltered = client.get("/api/events", params={"view": "activity", "after": 0, "limit": 1000}).json()
-    assert {row.get("worker_id") for row in unfiltered["data"]} >= {None, "target", "sibling"}
+    assert {row.get("sub_id") for row in unfiltered["data"]} >= {None, "target", "sibling"}
 
 
 def test_pause_fences_execution_at_receiving_runtime(view):

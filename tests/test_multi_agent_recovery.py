@@ -20,43 +20,43 @@ def issue(kind="capability", **extra):
             **({"conditions": [{"kind": "capability_available", "value": "edit_file"}, {"kind": "file_writable", "value": "out/result.md"}]} if kind == "capability" else {}), **extra}
 
 
-def test_missing_preferred_editor_does_not_freeze_worker(tmp_path):
+def test_missing_preferred_editor_does_not_freeze_sub(tmp_path):
     """An available task capability prevents an unsupported missing-tool pause."""
     agent = make_agent(tmp_path)
-    def run(worker):
+    def run(sub):
         """Exercise the delegated attempt through real scoped tools and acceptance gates."""
         args = {"status": "needs_attention", "summary": "No apply_patch", "issue": issue()}
-        assert to_mcp_tool(next(t for t in worker.test_tools if t.name == "SubmitTaskResult")).parameters
-        rejected = tool(worker, "SubmitTaskResult", **args)
+        assert to_mcp_tool(next(t for t in sub.test_tools if t.name == "SubmitTaskResult")).parameters
+        rejected = tool(sub, "SubmitTaskResult", **args)
         assert rejected["error_code"] == "REQUIREMENTS_SATISFIED"
         assert "EditTextFile" in rejected["available_capabilities"]["edit_file"]
-        assert worker.record.result is None
-        tool(worker, "EditTextFile", path="out/result.md", content="Evidence")
-        evidence = worker.get_current_tips()["recent_tool_evidence"]
+        assert sub.record.result is None
+        tool(sub, "EditTextFile", path="out/result.md", content="Evidence")
+        evidence = sub.get_current_tips()["recent_tool_evidence"]
         assert evidence[-1]["tool"] == "EditTextFile"
         assert "content" not in evidence[-1]
-        submit_ready(worker, summary="Done")
+        submit_ready(sub, summary="Done")
     agent.multi_agent.runner_factory = run
     try:
-        agent.multi_agent.submit({"plan_id": "p", "tasks": [{"id": "t", "instruction": "Write"}]})
+        agent.multi_agent.submit({"plan_id": "p", "tasks": [{"task_ref": "t", "instruction": "Write"}]})
         assert finish(agent.multi_agent, "p")["plans"]["p"]["state"] == "completed"
     finally:
         agent._startup_cleanup.close()
 
 
 def test_forged_evidence_rejected(tmp_path):
-    """Only invocation receipts produced by the current worker may support a report."""
+    """Only invocation receipts produced by the current sub may support a report."""
     agent = make_agent(tmp_path)
-    def run(worker):
+    def run(sub):
         """Exercise the delegated attempt through real scoped tools and acceptance gates."""
-        result = tool(worker, "SubmitTaskResult", status="needs_attention", summary="Claim",
+        result = tool(sub, "SubmitTaskResult", status="needs_attention", summary="Claim",
                       issue=issue(evidence_ids=["invented"]))
         assert result["error_code"] == "UNKNOWN_EVIDENCE"
-        tool(worker, "EditTextFile", path="out/result.md", content="Evidence")
-        submit_ready(worker, summary="Done")
+        tool(sub, "EditTextFile", path="out/result.md", content="Evidence")
+        submit_ready(sub, summary="Done")
     agent.multi_agent.runner_factory = run
     try:
-        agent.multi_agent.submit({"plan_id": "p", "tasks": [{"id": "t", "instruction": "Write"}]})
+        agent.multi_agent.submit({"plan_id": "p", "tasks": [{"task_ref": "t", "instruction": "Write"}]})
         assert finish(agent.multi_agent, "p")["plans"]["p"]["state"] == "completed"
     finally:
         agent._startup_cleanup.close()
@@ -83,24 +83,24 @@ def test_chat_preserves_interruption_and_planning_budget(tmp_path, monkeypatch):
 
 def test_budget_pause_can_grant_and_resume_exactly_once(tmp_path, monkeypatch):
     """Explicit additions preserve usage and duplicate recovery cannot launch twice."""
-    agent = make_agent(tmp_path, limits={"worker_tool_calls": 1})
+    agent = make_agent(tmp_path, limits={"sub_tool_calls": 1})
     install_planner(agent, monkeypatch)
     service = agent.multi_agent
     starts = []
-    def run(worker):
+    def run(sub):
         """Exercise the delegated attempt through real scoped tools and acceptance gates."""
-        starts.append(worker)
+        starts.append(sub)
         if len(starts) == 1:
-            tool(worker, "CurrentTips")
-        tool(worker, "EditTextFile", path="out/result.md", content="Evidence")
-        submit_ready(worker, summary="Done")
+            tool(sub, "CurrentTips")
+        tool(sub, "EditTextFile", path="out/result.md", content="Evidence")
+        submit_ready(sub, summary="Done")
     service.runner_factory = run
     try:
         agent.one_loop()
         assert service.issue["kind"] == "budget"
-        assert service.issue["budget"]["dimension"] == "worker_tool_calls"
+        assert service.issue["budget"]["dimension"] == "sub_tool_calls"
         old_calls = starts[0].record.calls
-        request = {"issue_id": service.issue["id"], "action": "grant", "grant": {"worker_tool_calls": 10}}
+        request = {"issue_id": service.issue["id"], "action": "grant", "grant": {"sub_tool_calls": 10}}
         service.recover(request)
         service.recover(request)
         service.workflow_thread.join(5)
@@ -117,7 +117,7 @@ def test_chat_cannot_dispatch_and_review_cannot_be_bypassed(tmp_path, monkeypatc
     """Read-only conversation and normal replies cannot bypass execution gates."""
     from test_multi_agent_supervisor import plan_message
     agent = make_agent(tmp_path, stages=[stage("review", need_human_check=True)])
-    install_planner(agent, monkeypatch, lambda context, turn: plan_message(context, "forbidden", [{"id": "t", "instruction": "Write"}]))
+    install_planner(agent, monkeypatch, lambda context, turn: plan_message(context, "forbidden", [{"task_ref": "t", "instruction": "Write"}]))
     try:
         with pytest.raises(PermissionError, match="read-only"):
             agent.custom_chat("Explain")
@@ -139,16 +139,16 @@ def test_general_prerequisite_pause_rechecks_before_resume(tmp_path, monkeypatch
     service.requirement_checks.register("fixture_ready", lambda service, record, value: {
         "satisfied": available, "required_by": "Fixture contract", "external": True, "next_action": "Prepare the fixture."})
     starts = []
-    def run(worker):
+    def run(sub):
         """Exercise the delegated attempt through real scoped tools and acceptance gates."""
-        starts.append(worker)
+        starts.append(sub)
         if len(starts) == 1:
-            tool(worker, "SubmitTaskResult", status="needs_attention", summary="A prerequisite is missing",
+            tool(sub, "SubmitTaskResult", status="needs_attention", summary="A prerequisite is missing",
                  issue={"kind": kind, "summary": "Fixture prerequisite is missing", "next_action": "Prepare it and recheck",
                         "conditions": [{"kind": "fixture_ready", "value": "fixture"}]})
         else:
-            tool(worker, "EditTextFile", path="out/result.md", content="evidence")
-            submit_ready(worker, summary="Done")
+            tool(sub, "EditTextFile", path="out/result.md", content="evidence")
+            submit_ready(sub, summary="Done")
     service.runner_factory = run
     try:
         agent.one_loop()
@@ -172,17 +172,17 @@ def test_repairable_report_returns_to_super_without_human_pause(tmp_path, monkey
     agent = make_agent(tmp_path)
     planner = install_planner(agent, monkeypatch)
     attempts = []
-    def run(worker):
+    def run(sub):
         """Exercise the delegated attempt through real scoped tools and acceptance gates."""
-        attempts.append(worker)
+        attempts.append(sub)
         if len(attempts) == 1:
-            tool(worker, "Check")
-            tool(worker, "SubmitTaskResult", status="needs_attention", summary="Revise the task",
+            tool(sub, "Check")
+            tool(sub, "SubmitTaskResult", status="needs_attention", summary="Revise the task",
                  issue={"kind": "repairable", "summary": "Need a revised implementation", "next_action": "Replan with the feedback",
-                        "evidence_ids": [worker.record.tool_evidence[-1]["id"]]})
+                        "evidence_ids": [sub.record.tool_evidence[-1]["id"]]})
         else:
-            tool(worker, "EditTextFile", path="out/result.md", content="evidence")
-            submit_ready(worker, summary="Done")
+            tool(sub, "EditTextFile", path="out/result.md", content="evidence")
+            submit_ready(sub, summary="Done")
     agent.multi_agent.runner_factory = run
     try:
         agent.one_loop()
@@ -200,22 +200,22 @@ def test_subtree_pause_preserves_accepted_child_and_resumes_remaining_work(tmp_p
     install_planner(agent, monkeypatch, confirm_external=True)
     conditions = require_external_file(agent)
     calls = []
-    def run(worker):
+    def run(sub):
         """Exercise the delegated attempt through real scoped tools and acceptance gates."""
-        tips = worker.get_current_tips()
+        tips = sub.get_current_tips()
         calls.append(tips["stage_index"])
         if tips["stage_index"] == 0:
-            tool(worker, "EditTextFile", path="out/first.txt", content="accepted evidence")
-            tool(worker, "SetCurrentStageJournal", journal="First done")
-            tool(worker, "CompleteSubStage", step_token=tips["step_token"])
-            tool(worker, "SubmitTaskResult", status="needs_attention", summary="First accepted; second needs input",
+            tool(sub, "EditTextFile", path="out/first.txt", content="accepted evidence")
+            tool(sub, "SetCurrentStageJournal", journal="First done")
+            tool(sub, "CompleteSubStage", step_token=tips["step_token"])
+            tool(sub, "SubmitTaskResult", status="needs_attention", summary="First accepted; second needs input",
                  issue={"kind": "input", "summary": "Choose the format", "next_action": "Specify the format", "input_request": format_question(), "conditions": conditions})
         else:
             assert (tmp_path / "out/first.txt").read_text() == "accepted evidence"
-            tool(worker, "EditTextFile", path="out/second.txt", content="evidence")
-            tool(worker, "SetCurrentStageJournal", journal="Second done")
-            tool(worker, "CompleteSubStage", step_token=tips["step_token"])
-            submit_ready(worker, summary="Both accepted")
+            tool(sub, "EditTextFile", path="out/second.txt", content="evidence")
+            tool(sub, "SetCurrentStageJournal", journal="Second done")
+            tool(sub, "CompleteSubStage", step_token=tips["step_token"])
+            submit_ready(sub, summary="Both accepted")
     service = agent.multi_agent
     service.runner_factory = run
     try:
@@ -238,19 +238,19 @@ def test_final_submission_is_recovered_without_reexecuting_completed_children(tm
     agent = make_agent(tmp_path, stages=[stage("spec", stage=[stage("last", output_files=["out/result.md"])])])
     install_planner(agent, monkeypatch)
     starts = []
-    def run(worker):
+    def run(sub):
         """Exercise the delegated attempt through real scoped tools and acceptance gates."""
-        starts.append(worker)
-        tips = worker.get_current_tips()
+        starts.append(sub)
+        tips = sub.get_current_tips()
         if len(starts) == 1:
-            tool(worker, "EditTextFile", path="out/result.md", content="evidence")
-            tool(worker, "SetCurrentStageJournal", journal="Completed the child")
-            tool(worker, "CompleteSubStage", step_token=tips["step_token"])
+            tool(sub, "EditTextFile", path="out/result.md", content="evidence")
+            tool(sub, "SetCurrentStageJournal", journal="Completed the child")
+            tool(sub, "CompleteSubStage", step_token=tips["step_token"])
         if len(starts) <= interruptions:
-            worker.timeout()
+            sub.timeout()
         else:
             assert tips["scope_done"]
-            submit_ready(worker, summary="Completed child evidence verified")
+            submit_ready(sub, summary="Completed child evidence verified")
     service = agent.multi_agent
     service.runner_factory = run
     try:
@@ -258,7 +258,7 @@ def test_final_submission_is_recovered_without_reexecuting_completed_children(tm
         seen = set()
         for _ in range(interruptions):
             assert service.issue["kind"] == "execution", service.status()
-            assert service.issue["category"] == "worker_timeout"
+            assert service.issue["category"] == "sub_timeout"
             assert service.issue["id"] not in seen
             seen.add(service.issue["id"])
             request = {"issue_id": service.issue["id"], "action": "resume"}
@@ -276,9 +276,9 @@ def test_final_submission_is_recovered_without_reexecuting_completed_children(tm
             service.workflow_thread.join(5)
         assert service.workflow_state == "completed", service.status()
         assert len(starts) == interruptions + 1
-        assert [worker.record.key for worker in starts] == [
+        assert [sub.record.key for sub in starts] == [
             f"stage-001-last-sub-{number:03d}" for number in range(1, interruptions + 2)]
-        assert [worker.record.display_name for worker in starts] == [
+        assert [sub.record.display_name for sub in starts] == [
             f"1-last-{number}" for number in range(1, interruptions + 2)]
     finally:
         agent._startup_cleanup.close()
@@ -292,19 +292,19 @@ def test_tool_circuit_recovers_final_subtree_submission(tmp_path, monkeypatch):
     service = agent.multi_agent
     starts = []
 
-    def run(worker):
+    def run(sub):
         """Complete the child once, then submit its result under the recovered lease."""
-        starts.append(worker)
-        tips = worker.get_current_tips()
+        starts.append(sub)
+        tips = sub.get_current_tips()
         if not tips["scope_done"]:
-            tool(worker, "EditTextFile", path="out/result.md", content="evidence")
-            tool(worker, "SetCurrentStageJournal", journal="Completed the child")
-            assert tool(worker, "CompleteSubStage", step_token=tips["step_token"])["scope_done"]
-            assert service.observe_worker_failure(worker.record, "tool_failure", subject="Tool")
+            tool(sub, "EditTextFile", path="out/result.md", content="evidence")
+            tool(sub, "SetCurrentStageJournal", journal="Completed the child")
+            assert tool(sub, "CompleteSubStage", step_token=tips["step_token"])["scope_done"]
+            assert service.observe_sub_failure(sub.record, "tool_failure", subject="Tool")
             return
-        assert "Completed the child" in worker.record.feedback.values()
-        assert worker.record.budget is starts[0].record.budget
-        assert tool(worker, "SubmitTaskResult", summary="Completed child evidence verified")["submitted"]
+        assert "Completed the child" in sub.record.feedback.values()
+        assert sub.record.budget is starts[0].record.budget
+        assert tool(sub, "SubmitTaskResult", summary="Completed child evidence verified")["submitted"]
 
     service.runner_factory = run
     try:
@@ -322,20 +322,20 @@ def test_modified_accepted_artifacts_require_revalidation(tmp_path, monkeypatch)
         stage("first", output_files=["out/first.txt"]), stage("second", output_files=["out/second.txt"])])])
     install_planner(agent, monkeypatch, confirm_external=True)
     conditions = require_external_file(agent)
-    def run(worker):
+    def run(sub):
         """Accept the first child and request input for the second."""
-        tips = worker.get_current_tips()
-        tool(worker, "EditTextFile", path="out/first.txt", content="accepted")
-        tool(worker, "SetCurrentStageJournal", journal="First accepted")
-        tool(worker, "CompleteSubStage", step_token=tips["step_token"])
-        tool(worker, "SubmitTaskResult", status="needs_attention", summary="Need a decision",
+        tips = sub.get_current_tips()
+        tool(sub, "EditTextFile", path="out/first.txt", content="accepted")
+        tool(sub, "SetCurrentStageJournal", journal="First accepted")
+        tool(sub, "CompleteSubStage", step_token=tips["step_token"])
+        tool(sub, "SubmitTaskResult", status="needs_attention", summary="Need a decision",
              issue={"kind": "input", "summary": "Choose format", "next_action": "Reply", "input_request": format_question(), "conditions": conditions})
     service = agent.multi_agent
     service.runner_factory = run
     try:
         agent.one_loop()
         assert agent.stage_manager.stages[0].is_completed()
-        (tmp_path / "out/first.txt").write_text("changed outside the worker")
+        (tmp_path / "out/first.txt").write_text("changed outside the sub")
         (tmp_path / "authority.txt").write_text("Required specification")
         service.recover({"issue_id": service.issue["id"], "action": "reply", "message": "Use text"}, start=False)
         assert agent.stage_manager.stage_index == 0
@@ -351,7 +351,7 @@ def test_failed_chat_does_not_close_paused_runtime(tmp_path, monkeypatch):
     from ucagent.runtime.control.commands import CommandSession
     from test_multi_agent_supervisor import plan_message
     agent = make_agent(tmp_path)
-    install_planner(agent, monkeypatch, lambda context, turn: plan_message(context, "forbidden", [{"id": "t", "instruction": "Write"}]))
+    install_planner(agent, monkeypatch, lambda context, turn: plan_message(context, "forbidden", [{"task_ref": "t", "instruction": "Write"}]))
     host = RuntimeHost(agent, mode="once")
     host.attach_control("test")
     service = agent.multi_agent
@@ -382,10 +382,10 @@ def test_recovery_start_failure_retains_grant_and_actionable_pause(tmp_path, mon
     service = agent.multi_agent
     service.set_issue("budget", "Planning exhausted", "Add planning budget",
                       budget={"dimension": "planning_revisions", "used": 3, "limit": 3})
-    def run(worker):
+    def run(sub):
         """Produce real evidence after the execution service becomes available."""
-        tool(worker, "EditTextFile", path="out/result.md", content="evidence")
-        submit_ready(worker, summary="Done")
+        tool(sub, "EditTextFile", path="out/result.md", content="evidence")
+        submit_ready(sub, summary="Done")
     service.runner_factory = run
     request = {"issue_id": service.issue["id"], "action": "grant", "grant": {"planning_revisions": 2}}
     original_start = threading.Thread.start
@@ -410,14 +410,14 @@ def test_recovery_start_failure_retains_grant_and_actionable_pause(tmp_path, mon
         agent._startup_cleanup.close()
 
 
-def test_restart_preserves_worker_budget_and_rechecks_pending_file(tmp_path, monkeypatch):
-    """Restart never erases a worker's usage or bypasses a saved prerequisite check."""
+def test_restart_preserves_sub_budget_and_rechecks_pending_file(tmp_path, monkeypatch):
+    """Restart never erases a sub's usage or bypasses a saved prerequisite check."""
     agent = make_agent(tmp_path, stages=[stage("one", reference_files=["ready.txt"], output_files=["out/result.md"])])
     install_planner(agent, monkeypatch, confirm_external=True)
     service = agent.multi_agent
-    def waiting(worker):
-        """Pause through the public worker result contract."""
-        tool(worker, "SubmitTaskResult", status="needs_attention", summary="Missing input",
+    def waiting(sub):
+        """Pause through the public sub result contract."""
+        tool(sub, "SubmitTaskResult", status="needs_attention", summary="Missing input",
              issue={"kind": "environment", "summary": "Required input missing", "next_action": "Provide input",
                     "conditions": [{"kind": "file_exists", "value": "ready.txt"}]})
     service.runner_factory = waiting
@@ -438,7 +438,7 @@ def test_restart_preserves_worker_budget_and_rechecks_pending_file(tmp_path, mon
         assert service.issue is None
         assert next(iter(service._task_budgets.values())).attempts == used
         assert service.recovery_history[-1]["issue_id"] == original_issue
-        assert service.allocate_worker_id(0) == "stage-001-one-sub-002"
+        assert service.allocate_sub_id(0) == "stage-001-one-sub-002"
     finally:
         restored._startup_cleanup.close()
 
@@ -747,7 +747,7 @@ def test_unified_progress_restores_stage_batch_and_super(tmp_path, multi, progre
             assert not (tmp_path / ".ucagent/ucagent_info.json").exists()
         if multi:
             assert not {"workflow", "stages", "recovered"} & saved["multi_agent"].keys()
-            assert saved["multi_agent"]["version"] == 2
+            assert saved["multi_agent"]["version"] == 3
         agent = make_agent(tmp_path, stages=[batch_stage()], multi=multi, no_history=False, config_overrides=cfg)
         restored = agent.stage_manager.get_current_stage().checker[0].batch
         assert restored.gen_task_list == batch["gen_task_list"]

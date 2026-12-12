@@ -204,10 +204,10 @@ def test_remote_events_reuse_snapshot_but_refresh_execution_identity():
     history_requests = []
 
     def request(method, path, *, params):
-        """Serve bounded worker history without querying live execution status."""
-        assert (method, path, params) == ("GET", "/api/task/task/workers", {"after": "", "before": "", "limit": 50})
+        """Serve bounded sub history without querying live execution status."""
+        assert (method, path, params) == ("GET", "/api/task/task/subs", {"after": "", "before": "", "limit": 50})
         history_requests.append(path)
-        return {"workers": [], "cursor": "", "has_more": False}
+        return {"subs": [], "cursor": "", "has_more": False}
 
     view = SuperAgentView(SimpleNamespace(agent_status=status,
         client=SimpleNamespace(cmd=cmd, request=request)), "task")
@@ -231,7 +231,7 @@ async def test_remote_stage_clock_advances_without_new_snapshot_and_stops_when_d
     app = AttachApp(View(EventBuffer()))
     async with app.run_test(size=(140, 46)):
         panel = app.screen.task_panel
-        snapshot = {"connected": True, "mission": {"mission_name": "Clock", "current_index": 1,
+        snapshot = {"connected": True, "status": "running", "mission": {"mission_name": "Clock", "current_index": 1,
             "stages": [
                 {"index": 0, "title": "done", "fail_count": 0, "time_cost": "01s", "time_cost_seconds": 1, "time_running": False},
                 {"index": 1, "title": "running", "fail_count": 0, "time_cost": "01s", "time_cost_seconds": 1, "time_running": True}]}}
@@ -240,7 +240,7 @@ async def test_remote_stage_clock_advances_without_new_snapshot_and_stops_when_d
         panel.update_clock()
         rendered = str(panel.query_one("#task-list", Static).render())
         assert "done (0 fails, 01s)" in rendered and "running (0 fails, 03s)" in rendered
-        panel.update_snapshot({**snapshot, "role": "sub", "status": "failed"})
+        panel.update_snapshot({**snapshot, "agent_role": "sub", "status": "failed"})
         panel._clock_received -= 10
         panel.update_clock()
         assert "running (0 fails, 01s)" in str(panel.query_one("#task-list", Static).render())
@@ -335,7 +335,7 @@ async def test_initial_state_messages_and_input_do_not_wait_for_live_status(sub,
     events = EventBuffer()
     mission = {"mission_name": "Saved mission", "current_index": 0,
                "stages": [{"index": 0, "title": "1-check_interface", "is_current": True}]}
-    child = {"worker_id": "target", "attempt": 1, "status": "running", "display_name": "1-check_interface",
+    child = {"sub_id": "target", "sub_attempt": 1, "status": "running", "display_name": "1-check_interface",
              "mission": mission}
     state = {"task_id": "task", "client_id": "client", "cmd_api": {"status": "running"},
              "mission": mission, "children": [child], "status": "running"}
@@ -353,19 +353,19 @@ async def test_initial_state_messages_and_input_do_not_wait_for_live_status(sub,
     def cmd(task_id, path, *, params):
         """Exercise production filtering and cursors without network timing noise."""
         return events.read(params["view"], after=None if params.get("recent") else params["after"],
-            generation=params.get("generation"), worker_id=params["worker_id"],
-            worker_attempt=params.get("worker_attempt"))
+            generation=params.get("generation"), sub_id=params["sub_id"],
+            sub_attempt=params.get("sub_attempt"))
 
     def request(method, path, *, params):
-        """Serve the worker history page after the blocked live refresh finishes."""
-        assert (method, path, params) == ("GET", "/api/task/task/workers", {"after": "", "before": "", "limit": 50})
-        return {"workers": [], "cursor": "", "has_more": False}
+        """Serve the sub history page after the blocked live refresh finishes."""
+        assert (method, path, params) == ("GET", "/api/task/task/subs", {"after": "", "before": "", "limit": 50})
+        return {"subs": [], "cursor": "", "has_more": False}
 
     parent = SuperAgentView(SimpleNamespace(agent_status=status,
         client=SimpleNamespace(cmd=cmd, request=request,
-            worker_status=lambda task, worker, client: status(task))), "task", snapshot=state if seeded else None)
+            sub_status=lambda task, sub, client: status(task))), "task", snapshot=state if seeded else None)
     view = SubAgentView(parent, "target") if sub else parent
-    token = AGENT_ACTOR.set({"worker_id": "target", "worker_attempt": 1} if sub else None)
+    token = AGENT_ACTOR.set({"sub_id": "target", "sub_attempt": 1} if sub else None)
     try:
         events.append("First message\n")
     finally:
@@ -382,7 +382,7 @@ async def test_initial_state_messages_and_input_do_not_wait_for_live_status(sub,
             assert reads.count(False) == (0 if seeded else 1)
             await pilot.press("a", "b")
             assert screen.query_one(Input).value == "ab"
-            token = AGENT_ACTOR.set({"worker_id": "target", "worker_attempt": 1} if sub else None)
+            token = AGENT_ACTOR.set({"sub_id": "target", "sub_attempt": 1} if sub else None)
             try:
                 events.append("Continued streaming\n")
             finally:
@@ -399,24 +399,24 @@ async def test_initial_state_messages_and_input_do_not_wait_for_live_status(sub,
 
 @pytest.mark.parametrize("listed", [False, True])
 def test_sub_initial_snapshot_preserves_pinned_history_without_live_query(listed):
-    """First paint loads the exact historical worker even when the parent has relaunched."""
-    historical = {"worker_id": "same-id", "client_id": "old", "attempt": 2,
+    """First paint loads the exact historical sub even when the parent has relaunched."""
+    historical = {"sub_id": "same-id", "client_id": "old", "sub_attempt": 2,
                   "historical": True, "status": "verified", "state": "verified", "summary": "Original evidence"}
-    current = {"worker_id": "same-id", "client_id": "new", "attempt": 1, "status": "running"}
+    current = {"sub_id": "same-id", "client_id": "new", "sub_attempt": 1, "status": "running"}
     reads, requests = [], []
 
     def status(task_id, *, live=True):
-        """Allow saved parent state only, without borrowing the new worker's identity."""
+        """Allow saved parent state only, without borrowing the new sub's identity."""
         assert task_id == "task" and not live
         reads.append(live)
         return {"client_id": "new", "cmd_api": {"status": "running"},
                 "children": [historical, current] if listed else [current]}
 
     def request(method, path):
-        """Retrieve the pinned archive record instead of querying the replacement worker."""
-        assert (method, path) == ("GET", "/api/task/task/worker/old/same-id")
+        """Retrieve the pinned archive record instead of querying the replacement sub."""
+        assert (method, path) == ("GET", "/api/task/task/sub/old/same-id")
         requests.append(path)
-        return {"worker": historical}
+        return {"sub": historical}
 
     parent = SuperAgentView(SimpleNamespace(agent_status=status,
         client=SimpleNamespace(request=request)), "task")

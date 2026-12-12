@@ -27,7 +27,7 @@ Global 宿主：持久对话、目录、任务复用与结果通知
 | `ucagent/interfaces/server/api_cmd/` | 统一运行状态、事件、操作、暂停、指导与审核接口 |
 | `ucagent/core/multi_agent/super_agent/service.py` | 计划、Sub 调度、取消、执行结束后的验收 |
 | `ucagent/core/multi_agent/super_agent/supervisor.py` | StageDriver、阶段授权 lease、独占写入与 step token |
-| `ucagent/core/multi_agent/super_agent/worker.py` | Sub 工具绑定、输入输出边界和提交前条件 |
+| `ucagent/core/multi_agent/super_agent/sub.py` | Sub 工具绑定、输入输出边界和提交前条件 |
 | `ucagent/core/agent/session.py` / `ucagent/core/backends/cmdline.py` | 后端执行会话、客户端端点/配置/进程生命周期 |
 
 应用层连接这些现有组件并注入端点和启动能力；核心模块不导入运行层或界面层来创建网络服务。公开 multi 的跨工作流选择属于 Global；`core/workflow/` 中的内部接力引擎不参与这条公开启动链，见 [工作流接力](../02_usage/12_workflow_handoff.md)。
@@ -58,7 +58,7 @@ Master 保留唯一任务集合、启动锁和执行器；`TaskQueue` 接收这�
 
 ## 事件归属与展示契约
 
-生产者通过 source/kind/message_role 区分消息与系统输出。Super/Sub TUI 用 `event_display.py` 选择 Messages 或 Console，HTTP 不展示；Console 没有标签切换栏，不解析正文中的 `[INFO]` 判定归属。Sub 使用 worker_id/worker_attempt；私有 MCP 显式归 Sub，共享服务归宿主。
+生产者通过 source/kind/message_role 区分消息与系统输出。Super/Sub TUI 用 `event_display.py` 选择 Messages 或 Console，HTTP 不展示；Console 没有标签切换栏，不解析正文中的 `[INFO]` 判定归属。Sub 使用 sub_id/sub_attempt；私有 MCP 显式归 Sub，共享服务归宿主。
 
 工具事件的 `text` 是显示投影，`content` 保存原始正文。MCP 适配优先使用工具的 `format_mcp_message`；未定义时对结果使用既有 `display_result`，剩余字典/列表通过 `format_message_value` 渲染。字符串保持原文，MCP 实际返回值不变。显示字段不能替代协议数据或验收证据；日志路径与保留边界见 [Global Agent](../02_usage/13_global_agent.md#消息与日志的本地保存)。
 
@@ -125,20 +125,22 @@ Master 在 Super 实际退出后验证框架回执中的 task/workspace/client �
 | --- | --- | --- |
 | Master 管理状态 | 载入整个历史集合，保存完整 JSON 文档 | SQLite 索引查询，事务只更新脏记录；总数由事务内计数维护 |
 | Global 引用与通知 | 历史引用常驻，周期性遍历任务集合 | 引用与去重位置落盘，活动引用分批轮转，按变更游标处理；收件箱满时不推进游标 |
-| Super 已结束计划 | 计划、Worker 与历史展示对象持续累积 | 已退出且未被当前恢复事项引用的旧计划归档；当前计划与待恢复对象保留 |
+| Super 已结束计划 | 计划、Sub 与历史展示对象持续累积 | 已退出且未被当前恢复事项引用的旧计划归档；当前计划与待恢复对象保留 |
 | 普通心跳 | 生成完整 mission、Sub 展示与文件变化信息 | 仅发送当前摘要；结束的 Sub 每批最多 20 条，Master 提交后确认游标，退出前排空未确认批次 |
 | 操作完成记录 | 内存索引随历史增长 | 匿名磁盘 SQLite 保存结果，线程真正退出后释放运行对象；当前实例内仍可按 ID 查询 |
-| 文件展示与页面 | 多页面重复扫描、隐藏页持续保留 | 最近文件扫描共享一秒缓存；Worker 文件基线存临时磁盘索引；仅活动页轮询，两个隐藏页缓存 |
+| 文件展示与页面 | 多页面重复扫描、隐藏页持续保留 | 最近文件扫描共享一秒缓存；Sub 文件基线存临时磁盘索引；仅活动页轮询，两个隐藏页缓存 |
 
 每个记录集合最多缓存 64 条干净记录，序列化数据总量上限 2 MiB；脏记录与调用方仍持有的活动记录不受淘汰。数据库页缓存为 2 MiB。文件列表缓存最多 16 个查询、2 MiB 路径数据；这不是 Python 总堆/RSS 的硬限额。固定活动负载下，历史增长应体现在磁盘，而非常驻对象数。活动任务、尚未消费的输入、单个大产物及显式源码发现/历史搜索仍有实际资源成本；磁盘历史不会自动删除。
 
-任务列表 `/api/tasks` 使用 `after/limit`，每页最多 100 条摘要；`/api/task-changes` 使用数值游标。详情、执行历史、Sub 历史分别位于 `/api/task/{task_id}`、`/history`、`/workers`，具体 Sub 用 `/worker/{client_id}/{worker_id}`。普通 `/api/runtime/status` 只附活动操作元数据，完成历史通过 `/api/operations?after=...&limit=...` 分页，完整结果按 operation ID 获取。等待队列按索引读取 100 条候选；无可执行候选时下一周期继续后面的窗口，不会被前一页阻塞。Web 调整顺序只改一个完整连续窗口。
+任务列表 `/api/tasks` 使用 `after/limit`，每页最多 100 条摘要；`/api/task-changes` 使用数值游标。详情、执行历史、Sub 历史分别位于 `/api/task/{task_id}`、`/history`、`/subs`，具体 Sub 用 `/sub/{client_id}/{sub_id}`。普通 `/api/runtime/status` 只附活动操作元数据，完成历史通过 `/api/operations?after=...&limit=...` 分页，完整结果按 operation ID 获取。等待队列按索引读取 100 条候选；无可执行候选时下一周期继续后面的窗口，不会被前一页阻塞。Web 调整顺序只改一个完整连续窗口。
 
 任务列表支持重复的 `status` 参数，例如 `status=running&status=stopping`，在同一次分页查询中按状态并集筛选；其他范围条件继续同时生效。Global 退出时合并查询活动状态，按 `task_id/client_id` 记录已受理的结束请求，每 0.5 秒检查收尾进度；传输结果不确定时允许重试，已在结束中的执行不重复提交。退出前仍等待活动控制调用和任务收尾。
 
 CMD 的 `operation_id` 必须属于当前执行器，不能仅凭业务结果包含 `id/state` 就复用它。同步指导命令返回可查询的已完成操作，其结果另存指导消息的排队状态；命令受理与指导被消费仍是两件事。
 
 Super 历史位于业务工作区 `.ucagent/multi_agent/history/<history_id>.sqlite3`。进度记录保存 `history_id`、累计指标及稳定的预算身份。新工作流生成新身份，续跑沿用原身份；归档期间仍消耗自动规划时间，人工等待和进程停止时间不计入剩余预算。原阶段/批次验收状态保持由 StageManager 管理。历史不是批准恢复或补充预算的依据。
+
+当前 Multi 契约统一使用 `agent_role`、`sub_id`、`sub_attempt`、`task_ref` 和 `profile`，Super checkpoint 版本为 `3`，历史集合为 `subs`。旧命名的管理记录或 checkpoint 不自动转换；保留原目录和证据，使用新管理目录与独立任务重新验收。下面的离线导入只处理使用当前字段的旧存储布局，不负责旧命名契约迁移。
 
 升级时先停止 Global、Master 和全部 Super，备份管理目录与任务进度文件，再显式运行：
 
@@ -157,7 +159,7 @@ python -m ucagent.runtime.task_store import-super /absolute/workspace/.ucagent/u
 
 任务摘要、执行展示和验收记录分别保存。Master 的 `displays` 集合按 `task_id/client_id` 保存阶段完整标题、失败次数、用时、统计、工具调用和最近文件；摘要接口不携带这些详情。Super 在运行期间保存最新展示，在执行停止且资源释放前保存最终展示，本地副本位于 `.ucagent/display/<client_id>.json`。Master 持久化后返回版本确认；过期版本和最终快照之后的普通更新不能覆盖历史。展示记录不参与任务验收。
 
-任务完成、断连和重新打开时沿用同一阶段渲染格式。断连时显示最近有效内容；正常结束后计时冻结。历史字段没有保存时显示不可用，不以零值补齐。Sub 的统计在关闭后端之前采集，父级验收后再更新阶段结果。精确的 Sub 状态通过父级 CMD 的 `/api/runtime/worker/{worker_id}` 获取，避免重复采集兄弟任务的文件和统计。
+任务完成、断连和重新打开时沿用同一阶段渲染格式。断连时显示最近有效内容；正常结束后计时冻结。历史字段没有保存时显示不可用，不以零值补齐。Sub 的统计在关闭后端之前采集，父级验收后再更新阶段结果。精确的 Sub 状态通过父级 CMD 的 `/api/runtime/sub/{sub_id}` 获取，避免重复采集兄弟任务的文件和统计。
 
 实时树、单个 Sub 查询和持久展示共用同一次 attempt 的调度事实与展示数据。采集期间发生重试、归档或执行切换时重新读取，最多尝试三次；持续冲突时实时接口返回 503，前端保留最近有效内容，不能拼接旧统计与新执行编号。文件扫描不持有调度锁。
 

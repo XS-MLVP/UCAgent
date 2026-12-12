@@ -547,11 +547,11 @@ class MasterApiServer(
             "web_console": data.get("web_console", {}),
         }
         req = data.get("cli_args_structured", {})
-        for key in ("workflow", "plugin", "source_workspace", "role", "owner_session_id", "resources",
+        for key in ("workflow", "plugin", "source_workspace", "agent_role", "owner_session_id", "resources",
                     "submission_key", "business_key", "instruction", "request_id", "failure_count", "launch_profile"):
             if key in req:
                 task[key] = copy.deepcopy(req[key])
-        if task.get("role") == "super":
+        if task.get("agent_role") == "super":
             task["output_logs"] = ({"system": req["log_file"], "messages": req["msg_file"]}
                                    if req.get("log_file") and req.get("msg_file") else {})
             task.update(stdout_log_path="", stderr_log_path="", web_console_log_path="")
@@ -613,8 +613,8 @@ class MasterApiServer(
             for value in values or []:
                 add_value(flag, value)
 
-        add_flag("--internal-super", req.get("role") == "super")
-        if req.get("role") != "super":
+        add_flag("--internal-super", req.get("agent_role") == "super")
+        if req.get("agent_role") != "super":
             add_value("--agent-mode", req.get("agent_mode"))
         add_value("--config", req.get("config"))
         add_list("--plugin", req.get("plugin", []))
@@ -763,7 +763,7 @@ class MasterApiServer(
 
     def _pipe_task_log(self, task_id: str, stream: Any, log_fh: Any, stream_name: str) -> None:
         try:
-            read = ((lambda: stream.read(4096)) if self._tasks.get(task_id, {}).get("role") == "super"
+            read = ((lambda: stream.read(4096)) if self._tasks.get(task_id, {}).get("agent_role") == "super"
                     else stream.readline)
             for line in iter(read, ""):
                 log_fh.write(line)
@@ -823,7 +823,7 @@ class MasterApiServer(
                 except RuntimeError:
                     pass
         task = self._tasks.get(task_id)
-        if task and task.get("role") == "super" and runtime.get("stderr_log") is not None:
+        if task and task.get("agent_role") == "super" and runtime.get("stderr_log") is not None:
             process = runtime.get("process")
             if process is not None and process.poll() not in (None, 0):
                 task["launch_error"] = (runtime["stdout_log"].snapshot()
@@ -942,7 +942,7 @@ class MasterApiServer(
         if not runtime:
             return
         task = self._tasks.get(task_id)
-        if task and task.get("role") == "super" and runtime.get("stderr_log") is not None:
+        if task and task.get("agent_role") == "super" and runtime.get("stderr_log") is not None:
             process = runtime.get("process")
             if process is not None and process.poll() not in (None, 0):
                 task["launch_error"] = (runtime["stdout_log"].snapshot()
@@ -1024,7 +1024,7 @@ class MasterApiServer(
             agent_id = str(agent.get("id") or "").strip()
             if task_client_id and agent_id == task_client_id:
                 return agent
-            if task.get("role") == "super":
+            if task.get("agent_role") == "super":
                 continue
             extra = agent.get("extra") or {}
             agent_pid = extra.get("pid")
@@ -1063,18 +1063,18 @@ class MasterApiServer(
 
     def _merge_task_agent_runtime_info(self, task: Dict[str, Any], agent: Dict[str, Any]) -> bool:
         changed = False
-        if task.get("role") == "super":
+        if task.get("agent_role") == "super":
             runtime = (agent.get("extra") or {}).get("runtime", {})
             if task.get("execution_reserved") and runtime.get("reservation") != task.get("execution_reservation"):
                 runtime = {}  # A heartbeat captured before resume cannot release its new reservation.
             if runtime.get("snapshot") and task.get("runtime_snapshot") != runtime["snapshot"]:
                 task["runtime_snapshot"] = copy.deepcopy(runtime["snapshot"])
                 changed = True
-            for key in ("execution", "workers_drained"):
+            for key in ("execution", "subs_drained"):
                 if key in runtime and task.get(key) != runtime[key]:
                     task[key] = runtime[key]
                     changed = True
-            if runtime.get("workers_drained") and runtime.get("execution") in {"paused", "waiting_human"}:
+            if runtime.get("subs_drained") and runtime.get("execution") in {"paused", "waiting_human"}:
                 task["execution_reserved"] = False
         cmd_api_tcp = str(agent.get("cmd_api_tcp") or "").strip()
         if cmd_api_tcp:
@@ -1249,7 +1249,7 @@ class MasterApiServer(
         """
         with self._launch_lock:
             req = self._normalized_launch_request(req)
-            if req.get("role") == "super" and not req.get("workspace_id"):
+            if req.get("agent_role") == "super" and not req.get("workspace_id"):
                 return self._workflow_submit(req)
             ws, prepared, compile_info, picker_status = self._validated_launch_context(req)
             if picker_status in {"success", "ready"} and (
@@ -1544,7 +1544,7 @@ class MasterApiServer(
                 task_id = str(first.get("task_id") or "")
                 req = dict(first.get("waiting_request") or {})
                 ws = self._workspaces.get(req.get("workspace_id"), {})
-                if req.get("role") == "super" and ws.get("workflow_preparation", {}).get("status") == "pending":
+                if req.get("agent_role") == "super" and ws.get("workflow_preparation", {}).get("status") == "pending":
                     try:
                         self._prepare_workflow_task(first, req)
                     except (ValueError, OSError) as error:
@@ -1640,11 +1640,11 @@ class MasterApiServer(
         process/container, and marks the workspace as launched.
         """
         req = self._managed_launch_request(req)
-        if req.get("role") == "super":
+        if req.get("agent_role") == "super":
             req["child_access_key"] = secrets.token_hex(32)
             req["master"] = f"{self._cluster_master_ip('process')}:{self.port} {req['child_access_key']}"
         launch_mode = _normalize_launch_mode(req.get("launch_mode", "process"))
-        automatic_bind = launch_mode == "process" and (req.get("role") == "super" or ws.get("project_mode"))
+        automatic_bind = launch_mode == "process" and (req.get("agent_role") == "super" or ws.get("project_mode"))
         workspace_id = str(req.get("workspace_id") or "")
         selected_module = (req.get("selected_module") or "").strip()
         # Keep operator intent separate from resolved addresses so relaunch can allocate again.
@@ -1806,7 +1806,7 @@ class MasterApiServer(
             task["finished_at"] = _now()
             task["cmd_api"]["status"] = "stopped"
             task["terminal_api"]["status"] = "stopped"
-            if task.get("role") == "super":
+            if task.get("agent_role") == "super":
                 task["launch_error"] = str(exc)[-16384:]
             else:
                 self._append_task_log(task["stderr_log_path"], f"Launch failed in {launch_mode} mode: {exc}")
@@ -1903,8 +1903,8 @@ class MasterApiServer(
         display = self.store.displays.get(str(task.get("task_id", "")) + "/" + str(task.get("client_id", "")))
         if display is not None:
             data["display_snapshot"] = copy.deepcopy(display)
-            data["display_snapshot"]["children"] = [copy.deepcopy(self.store.workers.get(
-                task["task_id"] + "/" + task["client_id"] + "/" + child["worker_id"], child))
+            data["display_snapshot"]["children"] = [copy.deepcopy(self.store.subs.get(
+                task["task_id"] + "/" + task["client_id"] + "/" + child["sub_id"], child))
                 for child in display.get("children", [])]
         data["history_complete"] = self.store.presentation_complete(task)
         if isinstance(data.get("cmd_api"), dict):

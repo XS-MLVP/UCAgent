@@ -1,4 +1,4 @@
-"""Keep-alive reuse across Super, worker cleanup and worker retry on one provider."""
+"""Keep-alive reuse across Super, sub cleanup and sub retry on one provider."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -14,7 +14,7 @@ from ucagent.util.config import Config
 
 
 @pytest.mark.parametrize("mode", ["auto", "chat_completions"])
-def test_super_worker_retry_own_independent_http_clients(mode):
+def test_super_sub_retry_own_independent_http_clients(mode):
     """Real factory/probes and pooled HTTP requests survive another backend's failure/close."""
     requests = []
 
@@ -27,12 +27,12 @@ def test_super_worker_retry_own_independent_http_clients(mode):
             """Keep expected HTTP failures out of the test's console output."""
 
         def do_POST(self):
-            """Return a valid model response or an intentional worker request failure."""
+            """Return a valid model response or an intentional sub request failure."""
             body = self.rfile.read(int(self.headers["Content-Length"]))
             requests.append((self.path, json.loads(body)["model"], self.headers["Authorization"]))
-            failing = b"fail-worker" in body
+            failing = b"fail-sub" in body
             if failing:
-                payload = {"error": {"message": "worker request failed", "type": "server_error", "code": None}}
+                payload = {"error": {"message": "sub request failed", "type": "server_error", "code": None}}
             elif self.path.endswith("/responses"):
                 payload = {"id": "resp-local", "object": "response", "created_at": 0,
                            "status": "completed", "model": "test-model", "error": None,
@@ -75,15 +75,15 @@ def test_super_worker_retry_own_independent_http_clients(mode):
     try:
         supervisor = backend("super")
         assert supervisor.requests.invoke(supervisor.model, "super").text == "OK"
-        worker = backend("sub")
-        assert worker.requests.invoke(worker.model, "worker").text == "OK"
-        assert supervisor.model.root_async_client._client is not worker.model.root_async_client._client
-        with pytest.raises(InternalServerError, match="worker request failed"):
-            worker.requests.invoke(worker.model, "fail-worker")
-        worker.exit()
-        assert worker.model.root_async_client.is_closed()
+        sub = backend("sub")
+        assert sub.requests.invoke(sub.model, "sub").text == "OK"
+        assert supervisor.model.root_async_client._client is not sub.model.root_async_client._client
+        with pytest.raises(InternalServerError, match="sub request failed"):
+            sub.requests.invoke(sub.model, "fail-sub")
+        sub.exit()
+        assert sub.model.root_async_client.is_closed()
         assert not supervisor.model.root_async_client.is_closed()
-        assert supervisor.requests.invoke(supervisor.model, "super after worker").text == "OK"
+        assert supervisor.requests.invoke(supervisor.model, "super after sub").text == "OK"
         assert supervisor.requests.invoke(supervisor.sumary_model, "summary", phase="summary").text == "OK"
         retry = backend("sub")
         assert retry.requests.invoke(retry.model, "retry").text == "OK"

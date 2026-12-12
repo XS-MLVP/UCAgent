@@ -11,12 +11,12 @@ LOG_BYTES = 10 * 1024 * 1024
 LOG_BACKUPS = 5
 
 
-def sub_log_path(base, worker_id, attempt):
-    """Keep a worker's exact identity in one safe component below its Super log root."""
-    if not isinstance(worker_id, str) or not worker_id or type(attempt) is not int or attempt < 1:
-        raise ValueError("A Sub log requires a worker ID and positive attempt")
+def sub_log_path(base, sub_id, attempt):
+    """Keep a sub's exact identity in one safe component below its Super log root."""
+    if not isinstance(sub_id, str) or not sub_id or type(attempt) is not int or attempt < 1:
+        raise ValueError("A Sub log requires a sub ID and positive attempt")
     base = Path(base).absolute()
-    target = base.parent / "sub" / ("worker-" + quote(worker_id, safe="")) / f"attempt-{attempt}" / base.name
+    target = base.parent / "sub" / ("sub-" + quote(sub_id, safe="")) / f"attempt-{attempt}" / base.name
     if not target.resolve().is_relative_to(base.parent.resolve()):
         raise ValueError("Sub log path escapes its Super log directory")
     return target
@@ -85,7 +85,7 @@ class AgentFileHandler(logging.Handler):
     """Route same-process Subs to separate handlers under the owning Super file."""
 
     def __init__(self, path, *, formatter=None):
-        """Open the parent's file before accepting any worker execution."""
+        """Open the parent's file before accepting any sub execution."""
         super().__init__()
         self.baseFilename = str(Path(path).resolve())
         self.setFormatter(formatter)
@@ -101,15 +101,15 @@ class AgentFileHandler(logging.Handler):
     def emit(self, record):
         """Use actor context, never display prefixes, to select a file under our lock."""
         actor = AGENT_ACTOR.get() or {}
-        key = ((actor["worker_id"], actor.get("worker_attempt", 1)) if actor.get("role") == "sub" else None)
+        key = ((actor["sub_id"], actor.get("sub_attempt", 1)) if actor.get("agent_role") == "sub" else None)
         if key not in self.targets:
             self.targets[key] = self._open(sub_log_path(self.baseFilename, *key))
         self.targets[key].handle(record)
 
-    def close_worker(self, worker_id, attempt):
-        """Release a completed worker without retaining one descriptor per past task."""
+    def close_sub(self, sub_id, attempt):
+        """Release a completed sub without retaining one descriptor per past task."""
         with self.lock:
-            handler = self.targets.pop((worker_id, attempt), None)
+            handler = self.targets.pop((sub_id, attempt), None)
             if handler is not None:
                 handler.close()
 

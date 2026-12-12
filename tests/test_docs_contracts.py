@@ -157,3 +157,30 @@ def test_documented_batch_engine_uses_the_public_class(page, locale):
     assert BatchTask is CoreBatchTask
     assert "`BatchTask`" in source
     assert set(re.findall(r"`([A-Za-z_]*BatchTask)`", source)) == {BatchTask.__name__}
+
+
+@pytest.mark.parametrize("locale", ("", ".en"))
+def test_multi_examples_validate_current_profiles_and_task_references(locale):
+    """Copyable Multi configuration and delegation examples use the executable public contract."""
+    import json
+    import yaml
+    from ucagent.core.agent.settings import merge_settings, validate_scopes
+    from ucagent.core.multi_agent.super_agent.contracts import TaskPlan
+    from ucagent.util.config import Config
+
+    source = (CONTENT / f"02_usage/11_multi_agent{locale}.md").read_text()
+    defaults = load_yaml_with_env_vars(str(ROOT / "ucagent/setting.yaml"))
+    examples = [load_yaml_with_env_vars(str(ROOT / "docs/examples/multi-agent.yaml"))]
+    examples.extend(yaml.safe_load(block) for block in re.findall(r"```yaml\n(.*?)```", source, re.DOTALL)
+                    if "agent_mode: multi" in block)
+    for example in examples:
+        cfg = Config(merge_settings(defaults, example))
+        validate_scopes(cfg)
+        assert cfg.get_value("multi.sub.profiles") is not None
+    plans = [json.loads(block) for block in re.findall(r"```json\n(.*?)```", source, re.DOTALL)
+             if '"plan_id"' in block]
+    assert plans
+    for document in plans:
+        plan = TaskPlan.model_validate(document)
+        assert plan.tasks[0].task_ref == "work"
+        assert plan.tasks[0].profile == "analyst"

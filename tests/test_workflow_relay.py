@@ -25,7 +25,7 @@ def relay_request(tmp_path, *, backend="langchain", goal="increment the supplied
     config = tmp_path / "launch.yaml"
     config.write_text("{}\n")
     overrides = {"plugin.search_paths": [str(PLUGINS)], "common.agent.backend.key_name": backend, "runtime_options.workflow_handoff_enabled": True,
-        "runtime_options.agent_mode": "multi", "agent_run.role": "super", "multi.super.delegation.max_subagents": 1,
+        "runtime_options.agent_mode": "multi", "agent_run.agent_role": "super", "multi.super.delegation.max_parallel_subs": 1,
         "common.agent.langfuse.enable": False, "workflow_handoff": {
             "goal": goal, "chain_root": str(tmp_path / "chain"),
             "application_selectors": [str(PLUGINS / "relay_sink")],
@@ -104,7 +104,7 @@ def test_sink_business_failure_does_not_replay_source(tmp_path, monkeypatch):
     import relay_fakes
     monkeypatch.setattr(module, "get_chat_model", lambda *a, **kw: RelayModel())
     monkeypatch.setattr(module, "negotiate_openai_api_mode", lambda *a, **kw: None)
-    original = relay_fakes.worker_action
+    original = relay_fakes.sub_action
 
     def wrong_arithmetic(index, tips, source):
         """Inject a model output defect without changing the real Checker or runtime."""
@@ -115,7 +115,7 @@ def test_sink_business_failure_does_not_replay_source(tmp_path, monkeypatch):
             args["content"] = json.dumps(value)
         return name, args
 
-    monkeypatch.setattr(relay_fakes, "worker_action", wrong_arithmetic)
+    monkeypatch.setattr(relay_fakes, "sub_action", wrong_arithmetic)
     with pytest.raises(SystemExit) as error:
         run_application(relay_request(tmp_path))
     assert error.value.code == 2
@@ -127,9 +127,13 @@ def test_sink_business_failure_does_not_replay_source(tmp_path, monkeypatch):
     assert sum(e["event"] == "candidate_ready" for e in state["events"]) == 1
 
 
-@pytest.mark.parametrize("checkpoint", ["accepted", "ready", "committed", "activated"])
-def test_restart_at_handoff_checkpoint_never_duplicates_successor(tmp_path, monkeypatch, checkpoint):
-    """A drained shutdown resumes its checkpoint without replaying source business work."""
+@pytest.mark.parametrize("checkpoint,blocker", [
+    pytest.param(checkpoint, None, id=checkpoint)
+    for checkpoint in ("accepted", "ready", "committed", "activated")
+] + [pytest.param("activated", kind, id="activated-" + kind)
+     for kind in ("operator", "input", "review", "budget")])
+def test_restart_at_handoff_checkpoint_never_duplicates_successor(tmp_path, monkeypatch, checkpoint, blocker):
+    """Restart preserves the successor and resumes only an ordinary operator stop."""
     from dataclasses import replace
     import ucagent.core.backends.langchain.agent as module
     from ucagent.runtime.workflow_handoff import WorkflowHandoff
@@ -146,6 +150,11 @@ def test_restart_at_handoff_checkpoint_never_duplicates_successor(tmp_path, monk
         match = next((t for t in transitions if t["kind"] == "next" and t["status"] == checkpoint), None)
         if match is not None and not stopped:
             stopped.append(match["target_run_id"])
+            if blocker:
+                executor.active.agent.multi_agent.set_issue(
+                    blocker, "Explicit decision required", "Resolve the pending decision before continuing",
+                    budget={"dimension": "super_backend_turns", "used": 1, "limit": 1}
+                        if blocker == "budget" else None)
             executor.shutdown()
         if checkpoint == "accepted":
             original(executor)
@@ -156,12 +165,32 @@ def test_restart_at_handoff_checkpoint_never_duplicates_successor(tmp_path, monk
     state = json.loads((tmp_path / "chain/chain.json").read_text())
     assert stopped and state["quiescent"]
     payload = (tmp_path / "source/result_a/payload.json").stat().st_mtime_ns
+    progress_path = Path(state["runs"][-1]["workspace"]) / ".ucagent/ucagent_info.json"
+    saved = json.loads(progress_path.read_text())["multi_agent"]
+    if blocker:
+        assert saved["issue"]["kind"] == blocker
     monkeypatch.setattr(WorkflowHandoff, "step", original)
     overrides = dict(request.task_options["cfg_override"])
     overrides["workflow_handoff"] = {**overrides["workflow_handoff"], "resume_chain": str(tmp_path / "chain")}
     resumed = replace(request, task_options={**request.task_options, "cfg_override": overrides})
-    result = run_application(resumed)
-    assert result["status"] == "completed"
+    if blocker and blocker != "operator":
+        with pytest.raises(SystemExit) as error:
+            run_application(resumed)
+        assert error.value.code == 2
+        result = json.loads((tmp_path / "chain/chain.json").read_text())
+        restored = json.loads(progress_path.read_text())["multi_agent"]
+        assert restored["issue"]["id"] == saved["issue"]["id"]
+        assert restored["issue"]["kind"] == blocker
+        assert restored["budgets"] == saved["budgets"]
+        assert restored["recovery_history"] == saved["recovery_history"]
+        assert result["runs"][-1]["business_status"] == "pending"
+    else:
+        result = run_application(resumed)
+        assert result["status"] == "completed"
+        if checkpoint == "activated" and saved["issue"]:
+            restored = json.loads(progress_path.read_text())["multi_agent"]
+            recovery = [row for row in restored["recovery_history"] if row["issue_id"] == saved["issue"]["id"]]
+            assert len(recovery) == 1 and recovery[0]["grant"] == {}
     assert len(result["runs"]) == 2
     if checkpoint in {"committed", "activated"}:
         assert result["runs"][1]["run_id"] == stopped[0]
@@ -184,8 +213,8 @@ def test_configured_real_model_relay(tmp_path):
     overrides = dict(request.task_options["cfg_override"])
     overrides.update(connections)
     overrides["common.agent.langfuse.enable"] = False
-    overrides["multi.super.delegation.limits.worker_timeout_seconds"] = 120
-    overrides["multi.super.delegation.limits.supervisor_timeout_seconds"] = 120
+    overrides["multi.super.delegation.limits.sub_timeout_seconds"] = 120
+    overrides["multi.super.delegation.limits.super_timeout_seconds"] = 120
     overrides["workflow_handoff"]["ready_timeout_seconds"] = 60
     state = run_application(replace(request, task_options={**request.task_options, "cfg_override": overrides}))
     assert state["status"] == "completed"

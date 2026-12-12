@@ -20,7 +20,7 @@ def managed(process_fixture):
     workspace, plugin, config = process_fixture
     cfg = Config({'launch': {'file_browser_roots': [], 'default_args': {'launch_mode': ['process']}}, 'master_api': {'max_task_count': 4}, 'cmd_api': {'port': 8765}, 'multi': {'global': {'policy': {'workspace_roots': []}}}}).freeze()
     server = MasterApiServer(workspace=str(workspace), cfg=cfg, password="operator-test", access_key="report-test")
-    request = {'workflow': 'multi-evidence:verify', 'applications': ['multi-evidence:verify'], 'application_sources': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace), 'dut_name': 'DUT', 'instruction': 'Verify evidence', 'role': 'super', 'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi'}}}, 'max_attempts': 3}, 'owner_session_id': 'default', 'request_id': 'request-000001', 'submission_key': 'submit-1', 'execution_policy': {'max_parallel_supers': 1, 'max_runs_per_request': 3, 'resources': {'sim': 1}}, 'resources': ['sim'], 'use_zip_workspace': False}
+    request = {'workflow': 'multi-evidence:verify', 'applications': ['multi-evidence:verify'], 'application_sources': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace), 'dut_name': 'DUT', 'instruction': 'Verify evidence', "agent_role": 'super', 'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi'}}}, 'max_attempts': 3}, 'owner_session_id': 'default', 'request_id': 'request-000001', 'submission_key': 'submit-1', 'execution_policy': {'max_parallel_supers': 1, 'max_runs_per_request': 3, 'resources': {'sim': 1}}, 'resources': ['sim'], 'use_zip_workspace': False}
     yield server, request
     server.stop()
 
@@ -212,7 +212,7 @@ def test_scoped_credentials_and_late_heartbeat_cannot_release_new_capacity(manag
     """Reporting keys cannot control another task or undo a newly reserved execution."""
     server, request = managed
     task = prepare(server, request)
-    task.update(process_status="starting", child_access_key="child-test", execution=execution, workers_drained=True)
+    task.update(process_status="starting", child_access_key="child-test", execution=execution, subs_drained=True)
     with TestClient(server._app) as client:
         headers = {"X-Access-Key": "child-test"}
         assert client.post("/api/register", headers=headers, json={"id": "someone-else"}).status_code == 403
@@ -221,10 +221,10 @@ def test_scoped_credentials_and_late_heartbeat_cannot_release_new_capacity(manag
             "task_id": task["task_id"], "agent_id": task["client_id"], "reservation": "new-reservation"})
         assert reserve.status_code == 200, reserve.text
         server._merge_task_agent_runtime_info(task, {"extra": {"runtime": {
-            "execution": execution, "workers_drained": True, "reservation": "old-reservation"}}})
+            "execution": execution, "subs_drained": True, "reservation": "old-reservation"}}})
         assert task["execution_reserved"] and task["execution"] == "running"
         server._merge_task_agent_runtime_info(task, {"extra": {"runtime": {
-            "execution": execution, "workers_drained": True, "reservation": "new-reservation"}}})
+            "execution": execution, "subs_drained": True, "reservation": "new-reservation"}}})
         assert task["execution_reserved"] is False
         task["resolved_command"] = ["ucagent", "--master", "127.0.0.1:1", "child-test", "--override", "secret=value"]
         response = client.get(f"/api/task/{task['task_id']}/command", auth=("", "operator-test"))
@@ -249,7 +249,7 @@ def test_old_web_workspace_uses_common_relaunch_validation(managed, monkeypatch)
                                          "client_id": req["client_id"], "cli_args_structured": req})
     monkeypatch.setattr(server, "_launch_validated_task", launch)
     task = server._run_relaunch({**request, "task_id": ws["task_id"], "workspace_id": ws["workspace_id"]})
-    assert task["role"] == "super" and task["workflow"] == request["workflow"]
+    assert task["agent_role"] == "super" and task["workflow"] == request["workflow"]
     assert json.loads((original / ".ucagent/ucagent_info.json").read_text())["stage_index"] == 1
     assert (original / "partial-ut.py").read_text() == "# existing tests"
 
@@ -280,10 +280,10 @@ def test_paused_execution_releases_only_drained_capacity_across_sessions(managed
     """Named resources stay occupied until draining and cannot be reacquired while another task uses them."""
     server, request = managed
     task = prepare(server, request)
-    task.update(process_status="running", execution=execution, workers_drained=False)
+    task.update(process_status="running", execution=execution, subs_drained=False)
     other = {**request, "owner_session_id": "other-session", "submission_key": "other"}
     assert not server._workflow_capacity(other)
-    task["workers_drained"] = True
+    task["subs_drained"] = True
     assert server._workflow_capacity(other)
     rival = server._run_task_launch(other)
     rival.update(process_status="running", execution="running")
@@ -565,9 +565,9 @@ def test_relaunch_retains_sub_views_and_original_text_log(managed, monkeypatch):
     task = prepare(server, request)
     old_client = task["client_id"]
     task["runtime_snapshot"] = {"task_id": task["task_id"], "client_id": old_client, "children": [
-        {"worker_id": "stage-001-prepare-sub-001", "stage_index": 0, "status": "verified", "attempt": 1,
+        {"sub_id": "stage-001-prepare-sub-001", "stage_index": 0, "status": "verified", "sub_attempt": 1,
          "summary": "Verified first stage", "mission": {"stages": [{"index": 0, "name": "prepare"}]}},
-        {"worker_id": "stage-002-implement-sub-001", "stage_index": 1, "status": "running", "attempt": 2,
+        {"sub_id": "stage-002-implement-sub-001", "stage_index": 1, "status": "running", "sub_attempt": 2,
          "mission": {"stages": [{"index": 1, "name": "implement"}]}}]}
     task.update(process_status="stopped", exit_code=1, task_outcome="failed")
     from ucagent.util.log_files import sub_log_path
@@ -575,7 +575,7 @@ def test_relaunch_retains_sub_views_and_original_text_log(managed, monkeypatch):
     task["output_logs"] = {"system": str(base / "system.log"), "messages": str(base / "messages.log")}
     archive = sub_log_path(task["output_logs"]["messages"], "stage-002-implement-sub-001", 2)
     archive.parent.mkdir(parents=True)
-    archive.write_text("Original worker message\n")
+    archive.write_text("Original sub message\n")
     original_archive = archive.read_bytes()
 
     def launch(req, ws, prepared, compile_info, picker_status):
@@ -588,10 +588,10 @@ def test_relaunch_retains_sub_views_and_original_text_log(managed, monkeypatch):
                                         "submission_key": "resume-with-subs", "request_id": "request-000002"})
     pending = project_task_status(server._task_public(replacement))
     assert pending["children"] == []
-    history = server.store.worker_page(task["task_id"], client_id=old_client)
-    assert {row["worker_id"] for row in history["workers"]} == {"stage-001-prepare-sub-001", "stage-002-implement-sub-001"}
+    history = server.store.sub_page(task["task_id"], client_id=old_client)
+    assert {row["sub_id"] for row in history["subs"]} == {"stage-001-prepare-sub-001", "stage-002-implement-sub-001"}
     live = {"task_id": replacement["task_id"], "client_id": replacement["client_id"], "children": [
-        {"worker_id": "stage-002-implement-sub-001", "stage_index": 1, "status": "running", "attempt": 1,
+        {"sub_id": "stage-002-implement-sub-001", "stage_index": 1, "status": "running", "sub_attempt": 1,
          "mission": {"stages": [{"index": 1, "name": "implement"}]}}]}
     replacement["runtime_snapshot"] = live
     projected = project_task_status(server._task_public(replacement), live)
@@ -606,14 +606,14 @@ def test_relaunch_retains_sub_views_and_original_text_log(managed, monkeypatch):
             client.auth = ("", "operator-test")
             current = client.get(f"/api/task/{task['task_id']}").json()["task"]
             assert project_task_status(current)["children"] == projected["children"]
-            archived = client.get(f"/api/task/{task['task_id']}/worker/{old_client}/stage-002-implement-sub-001").json()["worker"]
+            archived = client.get(f"/api/task/{task['task_id']}/sub/{old_client}/stage-002-implement-sub-001").json()["sub"]
             assert archived["status"] == "interrupted"
             assert archived["historical"] and archived["readonly"] and not archived["connected"]
-            assert archived["attempt"] == 2
+            assert archived["sub_attempt"] == 2
             page = client.get(f"/api/task/{task['task_id']}/logs",
                               params={"client_id": old_client, "channel": "messages",
-                                      "worker_id": "stage-002-implement-sub-001", "worker_attempt": 2}).json()
-            assert page["text"] == "Original worker message\n"
+                                      "sub_id": "stage-002-implement-sub-001", "sub_attempt": 2}).json()
+            assert page["text"] == "Original sub message\n"
         assert archive.read_bytes() == original_archive
     finally:
         reopened.stop()
@@ -640,7 +640,7 @@ def test_logs_select_registered_actor_channel_and_rotation(managed, tmp_path):
         path.write_text("sub attempt two")
         backup = Path(str(path) + ".1")
         backup.write_text("previous window")
-        params = {"channel": "messages", "worker_id": "plan/sub", "worker_attempt": 2}
+        params = {"channel": "messages", "sub_id": "plan/sub", "sub_attempt": 2}
         assert client.get(url, params=params).json()["text"] == "sub attempt two"
         assert client.get(url, params={**params, "backup": 1}).json()["text"] == "previous window"
         response = client.get(url, params={**params, "download": True})
@@ -660,7 +660,7 @@ def test_super_process_capture_keeps_only_bounded_failure_diagnostics(managed, t
     workspace = server._create_workspace()
     task = server._create_task_record({
         "task_id": workspace["task_id"], "workspace_id": workspace["workspace_id"],
-        "workspace_dir": str(tmp_path), "cli_args_structured": {"role": "super", "launch_config": {"layers": [], "overrides": []}},
+        "workspace_dir": str(tmp_path), "cli_args_structured": {"agent_role": "super", "launch_config": {"layers": [], "overrides": []}},
         "resolved_command": [sys.executable, "-c",
             f"import sys; print('x' * 100000); print('failure detail', file=sys.stderr); sys.exit({exit_code})"],
     })
@@ -706,7 +706,7 @@ def test_preparation_failure_logs_survive_without_logging_and_isolate_retries(ma
         log = client.get(url, params={"channel": "preparation"}, auth=auth).json()
         assert log["available"] and "specific build failure" in log["text"]
         assert client.get(url, params={"channel": "preparation", "download": True}, auth=auth).content == before
-        assert client.get(url, params={"channel": "preparation", "worker_id": "sub"}, auth=auth).status_code == 400
+        assert client.get(url, params={"channel": "preparation", "sub_id": "sub"}, auth=auth).status_code == 400
         retry = server._run_relaunch({"task_id": task["task_id"], "submission_key": "prep-retry", "retry_preparation": True})
         server._dispatch_waiting_tasks()
         job = server._preparation_jobs[retry["task_id"]]

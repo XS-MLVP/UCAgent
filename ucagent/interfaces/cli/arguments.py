@@ -521,7 +521,7 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
     execution.add_argument("--agent-mode", choices=["single", "multi"], default=None,
                         help="Run a single Agent or start Global/Super/Sub execution")
     parser.add_argument("--internal-super", action="store_true", help=argparse.SUPPRESS)
-    execution.add_argument("--max-subagents", type=int, default=None,
+    execution.add_argument("--max-subs", dest="max_parallel_subs", type=int, default=None,
                         help="Maximum concurrent Subs per Super (1..128)")
     execution.add_argument(
         "--backend",

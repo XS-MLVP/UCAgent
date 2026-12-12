@@ -95,16 +95,16 @@ async def test_eviction_preserves_following_new_output(global_session, follow):
 
 
 def test_final_display_arrival_refreshes_history_once():
-    """A final display invalidates history observed before workers finished reporting."""
+    """A final display invalidates history observed before subs finished reporting."""
     task = {'task_id': 'task', 'client_id': 'run', 'process_status': 'stopped', 'children': [], 'cmd_api': {'status': 'stopped'}}
-    workers = []
+    subs = []
     def request(*args, **kwargs):
-        """Return the workers that have reached the history service so far."""
-        return {'workers': copy.deepcopy(workers), 'cursor': '', 'has_more': False}
+        """Return the subs that have reached the history service so far."""
+        return {'subs': copy.deepcopy(subs), 'cursor': '', 'has_more': False}
     provider = SimpleNamespace(client=SimpleNamespace(request=request), agent_status=lambda _: copy.deepcopy(task))
     view = SuperAgentView(provider, 'task')
     assert not view.snapshot()['children']
-    workers.append({'worker_id': 'stage-001-prepare-sub-001', 'client_id': 'run', 'stage_index': 0, 'status': 'verified'})
+    subs.append({'sub_id': 'stage-001-prepare-sub-001', 'client_id': 'run', 'stage_index': 0, 'status': 'verified'})
     task['final'] = True
     assert view.snapshot()['children'], 'Final display arrived but history stayed empty'
 
@@ -112,7 +112,7 @@ def test_final_display_arrival_refreshes_history_once():
 def test_parallel_subs_remain_visibly_distinguishable():
     """The stage and creation sequence identify each Sub without depending on pagination."""
     from ucagent.runtime.agent_view import label_sub_agents
-    rows = [dict(worker_id=f'stage-002-build-sub-{i:03d}', client_id='run', stage_index=1,
+    rows = [dict(sub_id=f'stage-002-build-sub-{i:03d}', client_id='run', stage_index=1,
                  display_name=f'2-build-{i}', status='running') for i in (1, 2)]
     labels = [row['display_name'] for row in label_sub_agents(rows)]
     assert labels == ['2-build-1', '2-build-2']
@@ -250,8 +250,8 @@ def test_final_display_is_not_history_delivery_confirmation(managed):
         assert client.post('/api/register', headers={'X-Access-Key': 'report-test'}, json=payload).status_code == 200
         assert not client.get(path + '/children', auth=auth).json()['complete']
         assert not client.get(path, params={'include_logs': False}, auth=auth).json()['task']['history_complete']
-        payload.update(client_exit=True, worker_updates={'cursor': 1, 'workers': [
-            {'worker_id': 'stage-001-prepare-sub-001', 'client_id': task['client_id'],
+        payload.update(client_exit=True, sub_updates={'cursor': 1, 'subs': [
+            {'sub_id': 'stage-001-prepare-sub-001', 'client_id': task['client_id'],
              'stage_index': 0, 'status': 'verified', 'display_name': '1-prepare-1'}]})
         assert client.post('/api/register', headers={'X-Access-Key': 'report-test'}, json=payload).status_code == 200
         children = client.get(path + '/children', auth=auth).json()
@@ -262,20 +262,20 @@ def test_final_display_is_not_history_delivery_confirmation(managed):
 
 
 def test_history_retries_until_exit_confirmation_then_stops():
-    """Late workers after a final snapshot are retried and a confirmed cache needs no reads."""
+    """Late subs after a final snapshot are retried and a confirmed cache needs no reads."""
     task = {'task_id': 'task', 'client_id': 'run', 'process_status': 'stopped',
             'final': True, 'revision': 1, 'children': [], 'cmd_api': {'status': 'stopped'}}
-    workers, calls = [], []
+    subs, calls = [], []
 
     def request(*args, **kwargs):
         """Record bounded history reads while delivery is incomplete."""
         calls.append(kwargs)
-        return {'workers': copy.deepcopy(workers), 'cursor': '', 'has_more': False}
+        return {'subs': copy.deepcopy(subs), 'cursor': '', 'has_more': False}
 
     provider = SimpleNamespace(client=SimpleNamespace(request=request), agent_status=lambda _: copy.deepcopy(task))
     view = SuperAgentView(provider, 'task')
     assert not view.snapshot()['children']
-    workers.append({'worker_id': 'stage-001-prepare-sub-001', 'client_id': 'run', 'status': 'verified'})
+    subs.append({'sub_id': 'stage-001-prepare-sub-001', 'client_id': 'run', 'status': 'verified'})
     view._history_at -= 6
     assert view.snapshot()['children']
     task['history_complete'] = True
@@ -299,7 +299,7 @@ async def test_global_retries_late_children_until_confirmed(global_session):
         app.global_timer.stop()
         await app.refresh_global()
         assert not app.child_pages[task]['children']
-        row['children'] = [{'worker_id': 'stage-001-prepare-sub-001', 'status': 'verified'}]
+        row['children'] = [{'sub_id': 'stage-001-prepare-sub-001', 'status': 'verified'}]
         app.child_pages[task]['loaded_at'] -= 6
         await app.refresh_global()
         assert app.child_pages[task]['children'][0]['status'] == 'verified'

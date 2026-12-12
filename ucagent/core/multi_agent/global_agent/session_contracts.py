@@ -10,7 +10,7 @@ from ucagent.core.multi_agent.super_agent.contracts import DelegationSettings
 ID_PATTERN = r"^[A-Za-z0-9_-]{1,80}$"
 TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled"})
 PROTECTED_OVERRIDES = frozenset({
-    "applications", "workflow_config_file", "plugin", "plugin.selectors", "runtime_options", "runtime_options.agent_mode", "agent_run", "agent_run.role",
+    "applications", "workflow_config_file", "plugin", "plugin.selectors", "runtime_options", "runtime_options.agent_mode", "agent_run", "agent_run.agent_role",
     "runtime_options.workflow_handoff_enabled", "agent_run.task_id", "agent_run.client_id", "agent_run.workspace_id",
     "agent_run.result_path", "agent_run.session_dir",
 })
@@ -99,8 +99,8 @@ class SuperProfile(StrictContract):
     def describe(self):
         """Expose safe profile limits without credentials or arbitrary overrides."""
         return {"backend": self.super.agent.backend.get("key_name"),
-                "max_subagents": (self.super.delegation.max_subagents
-                                  if "max_subagents" in self.super.delegation.model_fields_set else None),
+                "max_parallel_subs": (self.super.delegation.max_parallel_subs
+                                  if "max_parallel_subs" in self.super.delegation.model_fields_set else None),
                 "max_attempts": self.max_attempts, "preparation_timeout": self.preparation_timeout,
                 "resources": list(self.resources)}
 

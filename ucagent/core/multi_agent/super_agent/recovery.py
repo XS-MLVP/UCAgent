@@ -50,14 +50,14 @@ class BudgetGrant(StrictModel):
     """Explicit positive additions, never resets, scoped to this interruption."""
 
     planning_revisions: int = Field(default=0, ge=0, le=20, strict=True)
-    supervisor_backend_turns: int = Field(default=0, ge=0, le=100, strict=True)
-    supervisor_model_rounds: int = Field(default=0, ge=0, le=100, strict=True)
-    supervisor_tool_calls: int = Field(default=0, ge=0, le=1000, strict=True)
-    supervisor_timeout_seconds: int = Field(default=0, ge=0, le=86400, strict=True)
-    worker_backend_turns: int = Field(default=0, ge=0, le=1000, strict=True)
-    worker_model_rounds: int = Field(default=0, ge=0, le=1000, strict=True)
-    worker_tool_calls: int = Field(default=0, ge=0, le=10000, strict=True)
-    worker_timeout_seconds: int = Field(default=0, ge=0, le=86400, strict=True)
+    super_backend_turns: int = Field(default=0, ge=0, le=100, strict=True)
+    super_model_rounds: int = Field(default=0, ge=0, le=100, strict=True)
+    super_tool_calls: int = Field(default=0, ge=0, le=1000, strict=True)
+    super_timeout_seconds: int = Field(default=0, ge=0, le=86400, strict=True)
+    sub_backend_turns: int = Field(default=0, ge=0, le=1000, strict=True)
+    sub_model_rounds: int = Field(default=0, ge=0, le=1000, strict=True)
+    sub_tool_calls: int = Field(default=0, ge=0, le=10000, strict=True)
+    sub_timeout_seconds: int = Field(default=0, ge=0, le=86400, strict=True)
     task_max_attempts: int = Field(default=0, ge=0, le=10, strict=True)
 
 
@@ -83,9 +83,9 @@ class RecoveryRequest(StrictModel):
 class BudgetExhausted(RuntimeError):
     """A typed execution limit whose identity is not inferred from exception text."""
 
-    def __init__(self, dimension, used, limit, task_id=None):
+    def __init__(self, dimension, used, limit, sub_id=None):
         """Retain the measured limit separately from its readable diagnostic."""
-        self.dimension, self.used, self.limit, self.task_id = dimension, used, limit, task_id
+        self.dimension, self.used, self.limit, self.sub_id = dimension, used, limit, sub_id
         super().__init__(f"{dimension} budget exhausted ({used}/{limit})")
 
 
@@ -94,10 +94,10 @@ class RecoveryPlanRequired(ValueError):
 
 
 class ExecutionCircuitOpen(RuntimeError):
-    """Stop a worker after repeated execution failures, not healthy work volume."""
+    """Stop a sub after repeated execution failures, not healthy work volume."""
 
-    def __init__(self, category, task_id=None):
-        self.category, self.task_id = category, task_id
+    def __init__(self, category, sub_id=None):
+        self.category, self.sub_id = category, sub_id
         super().__init__(f"Repeated {category.replace('_', ' ')} failures opened the execution circuit")
 
 
@@ -119,7 +119,7 @@ class RecoveryControl:
     def assess_report(self, report, record=None, *, recheck=False):
         """Admit only verified necessary external dependencies; route all other work internally."""
         report = IssueReport.model_validate(report)
-        evidence = [row for row in record.tool_evidence if row["attempt"] == record.attempt] if record else []
+        evidence = [row for row in record.tool_evidence if row["sub_attempt"] == record.sub_attempt] if record else []
         known = {row["id"] for row in evidence}
         decision = {"disposition": "continue", "checks": [], "evidence": [],
                     "next_action": "Continue the current task. Use available tools and Check to identify the exact unfinished work; "
@@ -152,14 +152,14 @@ class RecoveryControl:
         for row in checks:
             if row["satisfied"] is not False:
                 continue
-            roles = sorted(name for name, role in self.settings.roles.items()
-                           if set(role.allowed_tools) & catalog & set(row["recovery_tools"]))
-            if roles:
+            profiles = sorted(name for name, profile in self.settings.profiles.items()
+                           if set(profile.allowed_tools) & catalog & set(row["recovery_tools"]))
+            if profiles:
                 internal.append({"condition": {key: row[key] for key in ("kind", "value")},
-                                 "roles": roles, "tools": row["recovery_tools"], "next_action": row["next_action"]})
+                                 "profiles": profiles, "tools": row["recovery_tools"], "next_action": row["next_action"]})
                 available_here = record is not None and bool(set(record.available_tools) & set(row["recovery_tools"]))
                 if not available_here:
-                    alternatives.update(roles)
+                    alternatives.update(profiles)
             elif row["required_by"] and row["external"]:
                 hard.append(row)
             else:
@@ -170,8 +170,8 @@ class RecoveryControl:
         if hard:
             return {**decision, "disposition": "external", "next_action": " ".join(row["next_action"] for row in hard)[:2000]}
         if alternatives:
-            return {**decision, "disposition": "coordinate", "available_roles": sorted(alternatives),
-                    "next_action": "Delegate the missing action to a listed authorized role, preserving the completed work."}
+            return {**decision, "disposition": "coordinate", "available_profiles": sorted(alternatives),
+                    "next_action": "Delegate the missing action to a listed authorized Sub profile, preserving the completed work."}
         if record is not None:
             validation = record.validation
             attempted = [row for row in decision["evidence"] if recheck or row.get("sequence", 0) > record.last_assistance_call]
@@ -187,8 +187,8 @@ class RecoveryControl:
 
     def record_recovery_attempt(self, record, report, decision):
         """Retain bounded, runtime-observed recovery history in the logical task's durable budget."""
-        entry = {"id": uuid4().hex, "task_id": record.key, "attempt": record.attempt,
-                 "stage_index": self.agent.stage_manager.stage_index, "role": record.spec.role,
+        entry = {"id": uuid4().hex, "sub_id": record.key, "sub_attempt": record.sub_attempt,
+                 "stage_index": self.agent.stage_manager.stage_index, "profile": record.spec.profile,
                  "instruction": record.spec.instruction[:2000],
                  "instruction_hash": hashlib.sha256(" ".join(record.spec.instruction.split()).encode()).hexdigest(),
                  "operator_recovery": self.recovery_history[-1]["issue_id"] if self.recovery_history else None,
@@ -198,15 +198,15 @@ class RecoveryControl:
                  "checks": copy.deepcopy(decision.get("checks", [])),
                  "validation": copy.deepcopy(record.validation),
                  "actions": copy.deepcopy([row for row in record.tool_evidence
-                     if row["attempt"] == record.attempt and row.get("sequence", 0) > record.last_assistance_call][-20:])}
+                     if row["sub_attempt"] == record.sub_attempt and row.get("sequence", 0) > record.last_assistance_call][-20:])}
         record.budget.recovery_history.append(entry)
         record.budget.recovery_history[:] = record.budget.recovery_history[-20:]
         record.last_assistance_call = record.calls
-        self.emit("recovery_attempt_recorded", task_id=record.key, recovery_id=entry["id"], disposition=entry["disposition"])
+        self.emit("recovery_attempt_recorded", sub_id=record.key, recovery_id=entry["id"], disposition=entry["disposition"])
         return entry
 
     def validate_recovery_plan(self, task, history):
-        """Reject unchanged internal redispatch before leases, counters or worker records mutate."""
+        """Reject unchanged internal redispatch before leases, counters or sub records mutate."""
         if not history:
             return
         previous = history[-1]
@@ -216,9 +216,9 @@ class RecoveryControl:
                 or previous["guidance_id"] != (self.operator_instructions[-1]["id"] if self.operator_instructions else None)):
             return
         digest = hashlib.sha256(" ".join(task.instruction.split()).encode()).hexdigest()
-        if previous["role"] == task.role and previous["instruction_hash"] == digest:
+        if previous["profile"] == task.profile and previous["instruction_hash"] == digest:
             raise RecoveryPlanRequired("Unchanged recovery plan: inspect recovery_history and actual validation, "
-                                       "then change the repair instructions or select an authorized role with the missing capability.")
+                                       "then change the repair instructions or select an authorized Sub profile with the missing capability.")
 
     def accepted_files(self):
         """Capture completed/current stage files and report unreadable evidence explicitly."""
@@ -253,7 +253,7 @@ class RecoveryControl:
         stage = self.agent.stage_manager.get_current_stage()
         return getattr(self.settings.limits, dimension) + self._stage_grants.get(self.stage_key(stage), {}).get(dimension, 0)
 
-    def worker_limit(self, record, dimension):
+    def sub_limit(self, record, dimension):
         """Retain task additions across attempts and plan identifiers."""
         return getattr(self.settings.limits, dimension) + record.budget.grants.get(dimension, 0)
 
@@ -262,24 +262,24 @@ class RecoveryControl:
         key = self.stage_key(self.agent.stage_manager.get_current_stage())
         return max(self._planning_turns.get(key, 0), self._scope_revisions.get(key, 0))
 
-    def interrupt_budget(self, dimension, used, limit, task_id=None):
+    def interrupt_budget(self, dimension, used, limit, sub_id=None):
         """Carry typed exhaustion through backends that may wrap tool exceptions."""
-        error = BudgetExhausted(dimension, used, limit, task_id)
-        if task_id is None:
+        error = BudgetExhausted(dimension, used, limit, sub_id)
+        if sub_id is None:
             self._pending_budget = error
-        elif task_id in self.records:
-            self.records[task_id].budget_error = error
+        elif sub_id in self.records:
+            self.records[sub_id].budget_error = error
         return error
 
-    def set_issue(self, kind, summary, next_action, *, source="runtime", task_id=None,
+    def set_issue(self, kind, summary, next_action, *, source="runtime", sub_id=None,
                   evidence=None, budget=None, conditions=None, checks=None, category=None, diagnostic=None,
                   capture_files=True):
         """Publish one actionable interruption after writers have drained."""
         with self._cv:
-            if kind == "operator" and task_id is None:
-                task_id = self._pending_submission
+            if kind == "operator" and sub_id is None:
+                sub_id = self._pending_submission
             self.issue = {"id": uuid4().hex, "kind": kind, "summary": summary,
-                          "next_action": next_action, "source": source, "task_id": task_id,
+                          "next_action": next_action, "source": source, "sub_id": sub_id,
                           "stage_index": self.agent.stage_manager.stage_index, "handling": ISSUE_POLICIES[kind]["handling"],
                           "evidence": copy.deepcopy(evidence or []), "budget": budget,
                           "conditions": copy.deepcopy(conditions or []), "checks": copy.deepcopy(checks or []),
@@ -302,7 +302,7 @@ class RecoveryControl:
     def pause_for_budget(self, error):
         """Route measured exhaustion into the shared recoverable pause policy."""
         self.set_issue("budget", str(error), "Add execution budget to continue the unfinished work.",
-                       task_id=error.task_id,
+                       sub_id=error.sub_id,
                        budget={"dimension": error.dimension, "used": error.used, "limit": error.limit})
         self._pending_budget = None
 
@@ -386,16 +386,16 @@ class RecoveryControl:
                 planning_limit = self.supervisor_limit("planning_revisions")
                 if planning_limit > 0 and self.planning_used() >= planning_limit and not additions.get("planning_revisions"):
                     raise ValueError("Add planning_revisions budget before continuing")
-                target = self.records.get(issue.get("task_id"))
-                restored_index = self._restored_worker_budgets.get(issue.get("task_id"))
+                target = self.records.get(issue.get("sub_id"))
+                restored_index = self._restored_sub_budgets.get(issue.get("sub_id"))
                 restored = self._task_budgets[(restored_index[0], tuple(restored_index[1]))] if restored_index is not None else None
-                if target is None and issue.get("task_id") in self._restored_workers:
+                if target is None and issue.get("sub_id") in self._restored_subs:
                     from .service import TaskRecord
                     from .contracts import TaskSpec
                     from .supervisor import StageLease
-                    saved = self._restored_workers[issue["task_id"]]
+                    saved = self._restored_subs[issue["sub_id"]]
                     spec = TaskSpec.model_validate(saved["spec"])
-                    role = self.settings.roles[spec.role]
+                    profile = self.settings.profiles[spec.profile]
                     stages = {}
                     for stage in self.agent.stage_manager.stages:
                         while stage is not None:
@@ -403,11 +403,11 @@ class RecoveryControl:
                             stage = getattr(stage, "parent", None)
                     lease = StageLease(stages[saved["root"]], tuple(stages[key] for key in saved["steps"]),
                                        self.agent.stage_manager.stage_index)
-                    target = TaskRecord(issue["task_id"], spec, "restored", lease, saved["split"], role,
+                    target = TaskRecord(issue["sub_id"], spec, "restored", lease, saved["split"], profile,
                                         state="needs_attention", budget=restored, stage_index=saved.get("stage_index"),
                                         validation=saved.get("validation"))
                     # Recheck current configured capabilities; saved availability is not new authority.
-                    tools = [tool for tool in self.agent.multi_agent_business_tools if tool.name in role.allowed_tools]
+                    tools = [tool for tool in self.agent.multi_agent_business_tools if tool.name in profile.allowed_tools]
                     target.available_tools = [tool.name for tool in tools]
                     target.capabilities = {}
                     for tool in tools:
@@ -427,9 +427,9 @@ class RecoveryControl:
                     if any(row["satisfied"] is not True for row in checks):
                         self.emit("recovery_check_failed", issue=copy.deepcopy(issue))
                         raise ValueError("Prerequisites are still unmet; inspect the interruption checks before continuing")
-                worker_additions = {k: v for k, v in additions.items() if k.startswith("worker_") or k == "task_max_attempts"}
-                if worker_additions and target is None and restored is None:
-                    raise ValueError("This interruption has no worker budget to extend")
+                sub_additions = {k: v for k, v in additions.items() if k.startswith("sub_") or k == "task_max_attempts"}
+                if sub_additions and target is None and restored is None:
+                    raise ValueError("This interruption has no sub budget to extend")
                 snapshots, file_errors = self.accepted_files()
                 issue["checks"] = [row for row in issue["checks"] if row["kind"] != "file_readable"]
                 if file_errors:
@@ -475,21 +475,21 @@ class RecoveryControl:
                         self.agent.stage_manager.init_current_stage()
                 stage_grants = self._stage_grants.setdefault(self.stage_key(current), {})
                 for key, value in additions.items():
-                    grants = (target.budget if target else restored).grants if key in worker_additions else stage_grants
+                    grants = (target.budget if target else restored).grants if key in sub_additions else stage_grants
                     grants[key] = grants.get(key, 0) + value
-                if additions.get("supervisor_timeout_seconds"):
+                if additions.get("super_timeout_seconds"):
                     usage = self._supervisor_usage.get(self.stage_key(current))
                     if usage is not None and usage["remaining"] is not None:
-                        usage["remaining"] += additions["supervisor_timeout_seconds"]
+                        usage["remaining"] += additions["super_timeout_seconds"]
                 # Exclude only actual human wait; automatic repair and execution still consume time.
                 waited = max(0, time.monotonic() - self._paused_at) if self._paused_at is not None else 0
                 self._budget_clock_paused += waited
                 for budget in self._task_budgets.values():
                     if budget.deadline is not None:
                         budget.deadline += waited
-                if additions.get("worker_timeout_seconds"):
+                if additions.get("sub_timeout_seconds"):
                     budget = target.budget if target else restored
-                    budget.deadline = max(budget.deadline or time.monotonic(), time.monotonic()) + additions["worker_timeout_seconds"]
+                    budget.deadline = max(budget.deadline or time.monotonic(), time.monotonic()) + additions["sub_timeout_seconds"]
                 self.recovery_history.append({"issue_id": issue["id"], "action": request.action,
                                               "grant": additions, "message": request.message, "time": time.time(),
                                               **({"revalidation": revalidation} if revalidation else {})})
@@ -513,14 +513,14 @@ class RecoveryControl:
                     if start:
                         return self.start_workflow(_admitted=True)
                 except Exception:
-                    # No worker can start while this lock is held. Roll back only the queued lease.
+                    # No sub can start while this lock is held. Roll back only the queued lease.
                     if resumed_key is not None:
                         record = self.records.pop(resumed_key)
                         self.plans.pop(record.plan_id)
                         self.driver.release(record.lease)
                     # Keep the grant and a new actionable issue; retry cannot spend it twice.
                     self.set_issue("environment", "Execution could not be restarted.",
-                                   "Retry resume when the execution service is available.", task_id=issue.get("task_id"))
+                                   "Retry resume when the execution service is available.", sub_id=issue.get("sub_id"))
                     raise
             self.agent.set_break(False)
             self.workflow_state = "idle"

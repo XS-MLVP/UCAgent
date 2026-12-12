@@ -397,7 +397,7 @@ class UCAgentLangChainBackend(AgentBackendBase):
         return True
 
     def get_work_config(self):
-        """Attach the session callback and optional worker correlation to every graph run."""
+        """Attach the session callback and optional Sub correlation to every graph run."""
         work_config = {
             "configurable": {"thread_id": f"{self.vagent.thread_id}"},
             "recursion_limit": self.config.get_value("agent.recursion_limit", 100000),

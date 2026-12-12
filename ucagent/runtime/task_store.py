@@ -9,14 +9,14 @@ from pathlib import Path
 from ucagent.core.multi_agent.global_agent.session_contracts import SuperProfile
 from ucagent.util.persistence import atomic_json
 from ucagent.util.record_store import RecordDatabase
-from ucagent.runtime.agent_view import DISPLAY_FIELDS, label_sub_agents, project_worker_status
+from ucagent.runtime.agent_view import DISPLAY_FIELDS, label_sub_agents, project_sub_status
 
 
 class TaskStore:
     """Keep management history on disk and commit changed records atomically."""
 
     def __init__(self, root):
-        """Open canonical storage; old documents require explicit offline import."""
+        """Open canonical storage and reject superseded naming contracts."""
         self.root = Path(root)
         path = self.root / "management.sqlite3"
         if not path.exists() and any((self.root / name).exists() for name in
@@ -24,6 +24,13 @@ class TaskStore:
             raise ValueError("Management data requires offline import: stop Master, then run "
                              "python -m ucagent.runtime.task_store import-json <master_db_directory>")
         self.db = RecordDatabase(path)
+        obsolete = self.db.connection.execute(
+            "SELECT 1 FROM records WHERE collection='workers' OR "
+            "(collection IN ('tasks','history') AND json_type(data,'$.role') IS NOT NULL) LIMIT 1").fetchone()
+        if obsolete:
+            self.db.close()
+            raise ValueError("Management data uses a superseded Multi Agent contract. Preserve this directory "
+                             "and start with a new management directory using agent_role, sub_id and sub_attempt.")
         self.db.connection.execute("CREATE INDEX IF NOT EXISTS launch_refs ON records(json_extract(data,'$.launch_material'))")
         self.db.connection.execute("CREATE INDEX IF NOT EXISTS record_workspace_dir ON records(collection,json_extract(data,'$.workspace_dir'))")
         self.db.connection.execute("CREATE INDEX IF NOT EXISTS task_registered_agent ON records(collection,json_extract(data,'$.registered_agent_id'))")
@@ -37,11 +44,11 @@ class TaskStore:
                 ("workspace_picker", "json_extract(data,'$.picker_workspace')"),
                 ("workspace_compiled", "json_extract(data,'$.compile.picker_workspace')")):
             self.db.connection.execute(f"CREATE INDEX IF NOT EXISTS {name} ON records(collection,{expression},key)")
-        self._worker_order = ("coalesce(json_extract(data,'$.stage_index'),2147483647)",
+        self._sub_order = ("coalesce(json_extract(data,'$.stage_index'),2147483647)",
             "coalesce(json_extract(data,'$.execution_started_at'),0)",
-            "coalesce(json_extract(data,'$.sub_sequence'),0)", "json_extract(data,'$.worker_id')", "key")
-        self.db.connection.execute("CREATE INDEX IF NOT EXISTS worker_stage_order ON records(collection,owner,"
-                                   + ",".join(self._worker_order) + ")")
+            "coalesce(json_extract(data,'$.sub_sequence'),0)", "json_extract(data,'$.sub_id')", "key")
+        self.db.connection.execute("CREATE INDEX IF NOT EXISTS sub_stage_order ON records(collection,owner,"
+                                   + ",".join(self._sub_order) + ")")
         self._pending_material = set()
         self.tasks = self.db.collection("tasks", encode=self.protect_launch, decode=self.restore_launch, index=self.task_index)
         self.agents = self.db.collection("agents", encode=self.encode_agent,
@@ -56,7 +63,7 @@ class TaskStore:
         self.display_children = self.db.collection("display_children")
         self.budgets = self.db.collection("budgets")
         self.metadata = self.db.collection("metadata")
-        self.workers = self.db.collection("workers", index=lambda row: {
+        self.subs = self.db.collection("subs", index=lambda row: {
             "owner": row["task_id"], "client": row["client_id"], "status": row.get("status", "unknown")})
 
     @staticmethod
@@ -72,7 +79,7 @@ class TaskStore:
                 "submission": row.get("submission_key", ""), "source": row.get("source_workspace", row.get("workspace_dir", "")),
                 "workflow": row.get("workflow", ""), "dut": row.get("dut_name", ""),
                 "queue": row.get("queue_seq", row.get("created_at", 0)), "workspace": row.get("workspace_id", ""),
-                "evidence": "pending" if row.get("role") == "super" and row.get("process_status") in {"stopped", "failed"}
+                "evidence": "pending" if row.get("agent_role") == "super" and row.get("process_status") in {"stopped", "failed"}
                     and row.get("evidence_status") not in {"accepted", "rejected", "missing"} else "settled"}
 
     def workspaces_for_agent(self, agent_id, workspace=""):
@@ -97,7 +104,7 @@ class TaskStore:
     def protect_launch(self, task):
         """Move managed launch inputs into private storage before publishing task metadata."""
         saved = copy.deepcopy(task)
-        if task.get("role") != "super":
+        if task.get("agent_role") != "super":
             return saved
         fields = ("cli_args_structured", "waiting_request", "env", "cli_args_extra")
         private = {key: saved.pop(key) for key in fields if key in saved}
@@ -118,7 +125,7 @@ class TaskStore:
         saved = dict(task)
         reference = saved.pop("launch_material", None)
         if reference is None:
-            if task.get("role") == "super":
+            if task.get("agent_role") == "super":
                 raise ValueError("Managed task is missing private launch material; restart this task from Global")
             return saved
         if not isinstance(reference, str) or not re.fullmatch(r"[a-f0-9]{64}", reference):
@@ -166,10 +173,10 @@ class TaskStore:
             raise ValueError("Invalid display fields or revision")
         children = display.get("children", [])
         if (not isinstance(children, list) or any(not isinstance(child, dict)
-                or not re.fullmatch(r"[A-Za-z0-9_.-]+", str(child.get("worker_id", "")))
+                or not re.fullmatch(r"[A-Za-z0-9_.-]+", str(child.get("sub_id", "")))
                 or child.get("client_id", task["client_id"]) != task["client_id"] for child in children)
-                or len({child["worker_id"] for child in children}) != len(children)):
-            raise ValueError("Invalid display worker identities")
+                or len({child["sub_id"] for child in children}) != len(children)):
+            raise ValueError("Invalid display sub identities")
         key = task["task_id"] + "/" + task["client_id"]
         previous = self.displays.get(key)
         if previous and ((previous.get("final") and not previous.get("partial")) or previous["revision"] >= display["revision"]):
@@ -177,12 +184,12 @@ class TaskStore:
                 raise ValueError("Conflicting display snapshot for the same revision")
             return previous["revision"]
         self.displays[key] = copy.deepcopy(display)
-        child_fields = ("task_id", "client_id", "worker_id", "display_name", "status", "attempt", "stage_index",
+        child_fields = ("task_id", "client_id", "sub_id", "display_name", "status", "sub_attempt", "stage_index",
                         "execution_started_at", "sub_sequence", "final", "partial", "warnings")
         summaries = []
         for child in display.get("children", []):
-            self.save_worker(task["task_id"], task["client_id"], child)
-            saved = self.workers[task["task_id"] + "/" + task["client_id"] + "/" + child["worker_id"]]
+            self.save_sub(task["task_id"], task["client_id"], child)
+            saved = self.subs[task["task_id"] + "/" + task["client_id"] + "/" + child["sub_id"]]
             summaries.append({key: copy.deepcopy(saved[key]) for key in child_fields if key in saved})
         children = {"children": summaries, "final": display["final"], "partial": display.get("partial", False)}
         if self.display_children.get(key) != children:
@@ -198,18 +205,18 @@ class TaskStore:
 
     def archive(self, task):
         """Save one execution by stable task/client identity without nested history."""
-        saved = {key: value for key, value in task.items() if key != "worker_history"}
+        saved = {key: value for key, value in task.items() if key != "sub_history"}
         for child in task.get("runtime_snapshot", {}).get("children", []):
-            self.save_worker(task["task_id"], task["client_id"], child)
-        saved.pop("worker_history", None)
+            self.save_sub(task["task_id"], task["client_id"], child)
+        saved.pop("sub_history", None)
         if "runtime_snapshot" in saved:
             saved["runtime_snapshot"] = {key: value for key, value in saved["runtime_snapshot"].items() if key != "children"}
         self.history[task["task_id"] + "/" + task["client_id"]] = saved
         self.flush()
 
-    def save_worker(self, task_id, client_id, worker):
-        """Keep an execution-scoped worker detail independent of the task summary."""
-        row = copy.deepcopy(worker)
+    def save_sub(self, task_id, client_id, sub):
+        """Keep an execution-scoped sub detail independent of the task summary."""
+        row = copy.deepcopy(sub)
         row["state"] = row["status"] = row.get("state", row.get("status", "unknown"))
         row.update(task_id=task_id, client_id=client_id)
         task = self.tasks.get(task_id, {})
@@ -217,11 +224,11 @@ class TaskStore:
             task = self.execution(task_id, client_id) or {}
         row["execution_started_at"] = task.get("started_at") or task.get("created_at") or row.get("execution_started_at", 0)
         label_sub_agents([row])
-        key = task_id + "/" + client_id + "/" + row["worker_id"]
-        previous = self.workers.get(key, {})
-        if previous.get("attempt", 0) > row.get("attempt", 0):
+        key = task_id + "/" + client_id + "/" + row["sub_id"]
+        previous = self.subs.get(key, {})
+        if previous.get("sub_attempt", 0) > row.get("sub_attempt", 0):
             return
-        if previous.get("attempt", 0) == row.get("attempt", 0):
+        if previous.get("sub_attempt", 0) == row.get("sub_attempt", 0):
             terminal = {"verified", "failed", "cancelled", "completed", "needs_attention"}
             if (previous.get("status") in terminal
                     and row.get("status") in {"queued", "submitted", "running", "cancelling"}):
@@ -232,20 +239,20 @@ class TaskStore:
                 return
             row = {**copy.deepcopy(previous), **row}
         if previous != row:
-            self.workers[key] = row
+            self.subs[key] = row
 
-    def worker_page(self, task_id, *, client_id="", after="", before="", limit=50, summary=False):
-        """Return a bounded worker page, explicitly separating prior execution identities."""
+    def sub_page(self, task_id, *, client_id="", after="", before="", limit=50, summary=False):
+        """Return a bounded sub page, explicitly separating prior execution identities."""
         if not 1 <= limit <= 100:
-            raise ValueError("Worker page limit must be between 1 and 100")
+            raise ValueError("Sub page limit must be between 1 and 100")
         if after and before:
             raise ValueError("Use either after or before")
-        filters, args = "collection='workers' AND owner=?", [task_id]
+        filters, args = "collection='subs' AND owner=?", [task_id]
         if client_id:
             filters += " AND client=?"
             args.append(client_id)
         self.flush()
-        ordering = ",".join(self._worker_order)
+        ordering = ",".join(self._sub_order)
         with self.db.lock:
             boundary = before or after
             values = None
@@ -253,10 +260,10 @@ class TaskStore:
                 values = self.db.connection.execute("SELECT " + ordering + " FROM records WHERE "
                     + filters + " AND key=?", (*args, boundary)).fetchone()
                 if values is None:
-                    raise ValueError("Unknown worker cursor; return to the first Sub page")
+                    raise ValueError("Unknown sub cursor; return to the first Sub page")
             comparison, direction = ("<", " DESC") if before else (">", " ASC")
             where = filters + (" AND (" + ordering + ")" + comparison + "(?,?,?,?,?)" if values else "")
-            order = ",".join(expression + direction for expression in self._worker_order)
+            order = ",".join(expression + direction for expression in self._sub_order)
             selected = self.db.connection.execute("SELECT key FROM records WHERE " + where
                 + " ORDER BY " + order + " LIMIT ?", (*args, *(values or ()), limit)).fetchall()
             keys = [row[0] for row in selected]
@@ -266,36 +273,36 @@ class TaskStore:
             availability = []
             for cursor, comparison in ((first, "<"), (last, ">")):
                 edge = self.db.connection.execute("SELECT " + ordering
-                    + " FROM records WHERE collection='workers' AND key=?", (cursor,)).fetchone() if cursor else None
+                    + " FROM records WHERE collection='subs' AND key=?", (cursor,)).fetchone() if cursor else None
                 availability.append(bool(edge and self.db.connection.execute("SELECT 1 FROM records WHERE "
                     + filters + " AND (" + ordering + ")" + comparison + "(?,?,?,?,?) LIMIT 1",
                     (*args, *edge)).fetchone()))
         if summary:
-            fields = ("task_id", "client_id", "worker_id", "display_name", "plan_id", "stage_index", "attempt", "status",
+            fields = ("task_id", "client_id", "sub_id", "display_name", "plan_id", "stage_index", "sub_attempt", "status",
                       "execution_started_at", "sub_sequence", "final", "partial", "warnings")
             rows = []
             with self.db.lock:
                 for key in keys:
-                    if key in self.workers.dirty:
-                        row = self.workers[key]
+                    if key in self.subs.dirty:
+                        row = self.subs[key]
                         rows.append({field: copy.deepcopy(row.get(field)) for field in fields})
                     else:
                         values = self.db.connection.execute("SELECT " + ",".join(
                             "json_extract(data,'$." + field + "')" for field in fields)
-                            + " FROM records WHERE collection='workers' AND key=?", (key,)).fetchone()
+                            + " FROM records WHERE collection='subs' AND key=?", (key,)).fetchone()
                         row = dict(zip(fields, values))
                         row["warnings"] = json.loads(row["warnings"]) if row["warnings"] is not None else []
                         rows.append(row)
         else:
-            rows = [copy.deepcopy(self.workers[key]) for key in keys]
+            rows = [copy.deepcopy(self.subs[key]) for key in keys]
         executions = {}
         for index, row in enumerate(rows):
             origin = row["client_id"]
             if origin not in executions:
                 current = self.tasks.get(task_id, {})
                 executions[origin] = current if current.get("client_id") == origin else self.execution(task_id, origin) or {}
-            rows[index] = project_worker_status(row, executions[origin])
-        return {"workers": label_sub_agents(rows), "cursor": last, "first": first,
+            rows[index] = project_sub_status(row, executions[origin])
+        return {"subs": label_sub_agents(rows), "cursor": last, "first": first,
                 "has_previous": availability[0], "has_more": availability[1]}
 
     def execution(self, task_id, client_id):
@@ -663,16 +670,16 @@ def import_super(checkpoint_path):
         if missing:
             raise ValueError("Super checkpoint lacks restart acceptance evidence: " + ", ".join(sorted(missing))
                              + ". Keep the checkpoint and history; start an independent task to revalidate the workspace.")
-        workers = {}
-        for key, index in state["worker_budgets"].items():
+        subs = {}
+        for key, index in state["sub_budgets"].items():
             if type(index) is not int or not 0 <= index < len(state["budgets"]):
-                raise ValueError("Invalid saved worker budget reference")
+                raise ValueError("Invalid saved Sub budget reference")
             budget = state["budgets"][index]
-            workers[key] = [budget["stage"], budget["target"]]
-        state.update(version=2, history_id=uuid4().hex, worker_budgets=workers, budget_clock=0.0,
+            subs[key] = [budget["stage"], budget["target"]]
+        state.update(version=3, history_id=uuid4().hex, sub_budgets=subs, budget_clock=0.0,
             totals={"plans": sum(state["scope_revisions"].values()),
-                    "tasks": sum(state["worker_sequences"].values()),
-                    "worker_starts": sum(row["budget"]["attempts"] for row in state["budgets"])})
+                    "tasks": sum(state["sub_sequences"].values()),
+                    "sub_attempt_starts": sum(row["budget"]["attempts"] for row in state["budgets"])})
         atomic_json(path.with_name(path.name + ".pre-import.json"), json.loads(original), private=True)
         if path.read_bytes() != original:
             raise ValueError("Checkpoint changed during offline import; stop the Super before retrying")
@@ -738,9 +745,9 @@ def repair_displays(directory):
                 store.save_display(task, display)
                 store.flush()
                 restored += 1
-            for worker in store.workers.select():
-                if not worker.get("display_name"):
-                    store.save_worker(worker["task_id"], worker["client_id"], worker)
+            for sub in store.subs.select():
+                if not sub.get("display_name"):
+                    store.save_sub(sub["task_id"], sub["client_id"], sub)
                     store.flush()
             return restored
         finally:
