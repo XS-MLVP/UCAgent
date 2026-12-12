@@ -111,16 +111,22 @@ def test_stage_completion_is_independent_of_accepted_scope_and_runner_counts(tmp
     review.mkdir()
     accepted, receipt, log = review / "final-accepted.json", native / "receipt.json", native / "run_0.log"
     log.write_text("RESULT: All 34 tests passed.\n")
-    receipt.write_text(json.dumps({"results": [{"name": "build_0", "status": "passed", "argv": ["make", "CONFIG_FILES=config/target"]},
+    receipt.write_text(json.dumps({'basis': {'audit_snapshot': 'audit'}, "results": [{"name": "build_0", "status": "passed", "argv": ["make", "CONFIG_FILES=config/target"]},
         {"name": "run_0", "status": "passed", "log": log.name, "sha256": sha256(log)}]}))
-    accepted.write_text(json.dumps({"findings": [{"id": "F1", "status": "deferred", "blocker": {"stop_reason": "external_dependency"}},
+    accepted.write_text(json.dumps({'audit_snapshot': 'audit', "findings": [{"id": "F1", "status": "deferred", "blocker": {"stop_reason": "external_dependency"}},
         {"id": "F2", "status": "not_fixed", "blocker": {"stop_reason": "unfinished_work"}}]}))
-    info = {"all_completed": True, "stage_data": {"act4_review:out/intermediate/H/review:H": {"final_snapshot": sha256(accepted)},
+    info = {"all_completed": True, "stage_data": {"act4_review:out/intermediate/H/review:H": {'audit_snapshot': 'audit', "final_snapshot": sha256(accepted)},
         f"act4_native_validation:{native}": sha256(receipt)}}
     (runtime / "ucagent_info.json").write_text(json.dumps(info))
     status = read_status(tmp_path)
     assert status["all_completed"] and status["finding_outcome"] == {"finding_scope": "partial", "fixed": 0, "local_pending": ["F2"], "external_pending": ["F1"]}
     assert status["configs"]["config/target"]["native_tests_passed"] == 34
+    info['stage_data']['act4_review:out/intermediate/H/review:H']['audit_snapshot'] = 'new'
+    (runtime / 'ucagent_info.json').write_text(json.dumps(info))
+    status = read_status(tmp_path)
+    assert status['finding_outcome'] is None and not status['configs']
+    info['stage_data']['act4_review:out/intermediate/H/review:H']['audit_snapshot'] = 'audit'
+    (runtime / 'ucagent_info.json').write_text(json.dumps(info))
     log.write_text("RESULT: All 999 tests passed.\n")
     accepted.write_text('{"findings": []}')
     status = read_status(tmp_path)
@@ -138,11 +144,12 @@ def test_status_separates_measured_failed_and_stale_coverage(tmp_path):
     database.write_bytes(b'measurement')
     groups = {database.name: {'example::Example_cg': {'hit': 2, 'total': 6}}}
     receipt = native / 'receipt.json'
-    receipt.write_text(json.dumps({'results': [
+    receipt.write_text(json.dumps({'basis': {'audit_snapshot': 'audit'}, 'results': [
         {'name': 'coverage_0', 'config': 'rv64', 'status': 'failed', 'log': 'coverage_0.log'},
         {'name': 'coverage_1', 'config': 'rv32', 'status': 'passed', 'outputs': {database.name: sha256(database)}, 'groups_by_database': groups}]}))
     assert not read_status(tmp_path)['configs']
-    (runtime / 'ucagent_info.json').write_text(json.dumps({'stage_data': {f'act4_native_validation:{native}': sha256(receipt)}}))
+    (runtime / 'ucagent_info.json').write_text(json.dumps({'stage_data': {f'act4_native_validation:{native}': sha256(receipt),
+        'act4_review:out/intermediate/Example/review:Example': {'audit_snapshot': 'audit'}}}))
     configs = read_status(tmp_path)['configs']
     assert configs['rv64']['native_coverage']['status'] == 'failed'
     assert configs['rv32']['native_coverage']['groups_by_database'] == groups

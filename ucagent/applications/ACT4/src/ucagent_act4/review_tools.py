@@ -27,7 +27,7 @@ class ReviewDocumentArgs(BaseModel):
     """Select a bounded document operation without exposing arbitrary filesystem writes."""
 
     model_config = ConfigDict(extra="forbid")
-    action: Literal["status", "initialize", "quote", "update", "context", "reuse"] = Field(description="Read progress, initialize, quote, update, collect finding context, or reference unchanged audit judgments approved for final reuse by Check.")
+    action: Literal["status", "initialize", "quote", "preflight", "update", "context", "reuse"] = Field(description="Read progress, initialize, quote, preflight all recorded citations, update, collect finding context, or reference unchanged audit judgments approved for final reuse by Check.")
     finding_id: str = Field(default="", description="For context only: an existing F<number> finding to investigate; no semantic verdict is generated.")
     document: Literal["isa-plan", "review", "final"] = Field(default="review", description="Independent ISA design, audit review, or post-repair final document. isa-plan supports status/quote/update before acceptance.")
     expected_sha256: str = Field(default="", description="For update/reuse, the document revision returned by status; an empty value requires an absent document.")
@@ -59,13 +59,53 @@ def extract_citations(value: Any, root: Path, allowed: dict[str, str],
             extract_citations(item, root, allowed, source_lines, f"{location}.{key}", citation_list=key == "basis")
 
 
+def citation_preflight(data, root, allowed, evidence_digest):
+    """Inspect authored basis entries against the same frozen bytes as Check, without editing them."""
+    if not isinstance(data, dict):
+        raise ValueError('Read or create the review document before checking its citations')
+    issues, source_lines = [], {}
+    total = 0
+
+    def visit(node, location, owner):
+        """Preserve the enclosing finding or task identity when walking nested basis lists."""
+        nonlocal total
+        if isinstance(node, list):
+            for index, item in enumerate(node):
+                visit(item, f'{location}[{index}]', owner)
+        elif isinstance(node, dict):
+            if owner is None:
+                owner = node.get('id') or node.get('tasks')
+            for key, value in node.items():
+                field = f'{location}.{key}' if location else key
+                if key != 'basis':
+                    visit(value, field, owner)
+                    continue
+                for index, citation in enumerate(value if isinstance(value, list) and value else [None]):
+                    try:
+                        read_review_quote(root, citation, allowed, source_lines)
+                    except CitationValidationError as error:
+                        total += 1
+                        if len(issues) < 24:
+                            entry = citation if isinstance(citation, dict) else {}
+                            issues.append({'location': f'{field}[{index}]', 'record': owner[:12] if isinstance(owner, list) else owner,
+                                           'path': entry.get('path'), 'lines': entry.get('lines'), 'field': error.field,
+                                           'error': str(error)})
+
+    visit(data, '', None)
+    semantic = data.get('semantic_review')
+    actual = semantic.get('evidence_digest') if isinstance(semantic, dict) else None
+    return {'ok': total == 0 and actual == evidence_digest, 'invalid_citations': total, 'issues': issues,
+            'digest_current': actual == evidence_digest, 'expected_evidence_digest': evidence_digest,
+            'next_action': 'Read each affected source and reassess its observation and conclusion. Use update with path/lines/observation and omit quote for exact extraction. Recheck changed evidence before adopting its digest. Repeat preflight, then Check; this scan does not accept any judgment.'}
+
+
 class ACT4ReviewDocument(UCTool):
     """Edit only the active review's documents and extract retained, byte-checked quotations."""
 
     name: str = "ACT4ReviewDocument"
     description: str = (
         "Use status for the document revision and current review batch. After native evidence collection, "
-        "initialize creates an explicitly unfinished audit draft, not judgments. Use quote for exact source excerpts; "
+        "initialize creates an explicitly unfinished audit draft, not judgments. Use preflight to locate stale citations across the document; use quote for exact source excerpts; "
         "update upserts your obligations, findings, traceability and judgments without manually editing YAML. "
         "Provide path/lines/observation and omit quote to extract it exactly. Changes require the current SHA-256. "
         "This tool never decides semantics, records completion, or replaces Check/Complete."
@@ -105,6 +145,17 @@ class ACT4ReviewDocument(UCTool):
             revision = hashlib.sha256(original).hexdigest() if original is not None else ""
             if args.document == "isa-plan" and args.action == "update" and (root / "isa-plan-accepted.json").exists():
                 raise ValueError("Accepted ISA plan is frozen; record later corrections in review obligations without rewriting the original design")
+            if args.document == 'isa-plan':
+                has_context = safe_path(root, 'isa-plan-context.json').is_file()
+                if original is None:
+                    next_action = f'Use EditTextFile to create {self.review_dir}/isa-plan.yaml with the ISA-only scope, then call Check.'
+                elif not has_context:
+                    next_action = 'Call Check on isa-plan.yaml to validate its source scope and generate isa-plan-context.json.'
+                else:
+                    next_action = 'Read ISA sources in isa-plan-context.json, write requirements and source_reviews, then Check and Complete before reading assets.'
+                if args.action != 'status' and (original is None or not has_context):
+                    return {'ok': False, 'error_code': 'act4_review_document', 'error': 'ISA plan scope is not ready.',
+                            'artifact': f'{self.review_dir}/{path.name}', 'location': path.name, 'next_action': next_action}
             if args.action == "status":
                 progress_path = safe_path(root, "isa-plan-context.json" if args.document == "isa-plan" else f"progress-{'audit' if args.document == 'review' else 'final'}.json")
                 progress = json.loads(progress_path.read_text()) if progress_path.is_file() else {}
@@ -113,10 +164,10 @@ class ACT4ReviewDocument(UCTool):
                     sources = progress.get("sources", {})
                     progress = {"source_count": len(sources), "sources": dict(list(sources.items())[:12]),
                                 "full_context": "isa-plan-context.json", "accepted": (root / "isa-plan-accepted.json").exists()}
+                else:
+                    next_action = 'Review the batch inputs, update its records, then Check; progress reflects the last Check.'
                 return {"ok": True, "path": f"{self.review_dir}/{path.name}", "sha256": revision,
-                        "exists": original is not None, "progress": progress,
-                        "next_action": "Read ISA sources in isa-plan-context.json, write requirements and source_reviews, then Check and Complete before reading assets."
-                        if args.document == "isa-plan" else "Review the batch inputs, update its records, then Check; progress reflects the last Check."}
+                        "exists": original is not None, "progress": progress, "next_action": next_action}
             snapshots: dict[str, bytes | None] = {}
 
             def read_snapshot(name: str, *, required: bool = True) -> bytes | None:
@@ -142,6 +193,9 @@ class ACT4ReviewDocument(UCTool):
                     read_snapshot(name)
                 allowed.update(experiment_sources(root, experiment_index["receipts"],
                     hashlib.sha256(index_content).hexdigest() if index_content is not None else None))
+            if args.action == 'preflight':
+                return {**citation_preflight(yaml.safe_load(original) if original else None, root, allowed, evidence['review_digest']),
+                        'artifact': f'{self.review_dir}/{path.name}', 'sha256': revision}
             if args.action == "context":
                 data = yaml.safe_load(original) if original else {}
                 finding = next((item for item in data.get("findings", []) if item["id"] == args.finding_id), None)

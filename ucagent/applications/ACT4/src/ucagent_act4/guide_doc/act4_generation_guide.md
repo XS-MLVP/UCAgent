@@ -102,6 +102,13 @@ coverpoints:
 `source_items,coverpoint,normative_rules,disposition`，数组字段为 JSON 数组；不要手工维护
 第二份权威计划。人类视图按原生行列出字段，可回溯原生路径；设计细节写在原生行内。
 
+若冻结的原生请求已明确分给外部测试计划，保留请求、规则和预期，在当前原生行写明
+`status: Deferred to <外部计划>. <原因>`。冻结行须已声明该延期，或在 `notes` 中明确要求
+将该请求加入另一测试计划（如 `Should be added in Debug testplan`）。缺少工具、泛称未测试或
+作者新写的说明都不能把活动请求改为延期。每条关联规则的 `coverpoint` 列表须分别包含
+`OUT-OF-SCOPE: <精确点名> <具体原因>`。延期行仍计入规范追踪，不计为已覆盖；其他子计划中的
+同名活动行仍须解析到实际覆盖符号。修改原生输入后重新 Check，不要编辑派生视图。
+
 非特权完整最小矩阵示例：
 
 ```csv
@@ -247,6 +254,8 @@ Native validation passed for the selected configuration. Maintainer review and c
 
 ## Asset checklist
 
+Primary contribution tool: [UCAgent ACT4](https://github.com/XS-MLVP/UCAgent/tree/main/ucagent/applications/ACT4). Reused inputs retain their original attribution.
+
 | Asset | Actions | Verification | Scope / follow-up | Evidence / patches |
 | --- | --- | --- | --- | --- |
 | Norm Rules | reused: 1 | 1 checked; 0 reported, not verified | norm_rules: Example rules — Existing published rules match the pinned manual | [validation](intermediate/Example/asset-validation/receipt.json) |
@@ -300,7 +309,7 @@ generation_result:
 
 `validation_complete` 仅表示本次贡献范围已通过验证，不代表未选配置或可选 coverage 已验证。
 逐个选定 Sail 配置引用 `native-validation/receipt.json` 的 `coverage_<序号>`，并链接其读回日志。在 Coverage scope 中写出本次新增或修复覆盖点的命中数/总数、配置差异和剩余缺口；`passed` 表示数据库可读，不代表 100% 命中。工具对不可用时将对应 `coverage_<序号>` 列入 `limitations`，保留 `coverage_unavailable` 原因，不能宣称已测量。
-若原生收据标记 CTP 为 `baseline_limited`，较窄的套件表格 HTML/PDF 已通过，整书仍失败；在 `limitations` 中保留 `ctp`，并原样保留收据的 `source_limitations`。不得修改冻结规则来消除此限制。
+CTP 验证只生成并渲染本目标的 native plan、norm rule 和适用的参数表，并确认声明章节包含这些表格。它不构建整本 CTP 文档，也不以其他 suite 的映射状态判断本目标；报告不得据此声称整本 CTP 文档通过。
 source_limitations 保留输入收据的来源边界，包括发布版本与原文独立、非文本规则需核对图表等。
 必需步骤失败时为 false，并在 limitations 中列其真实步骤名，同时在人类摘要中说明原因和
 恢复办法。特权报告还保留其 validation state 与专用章节，不能用此汇总代替签名或范围验收。

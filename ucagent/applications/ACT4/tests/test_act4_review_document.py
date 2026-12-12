@@ -64,6 +64,23 @@ def test_document_preserves_semantics_quotes_and_permissions(citation_case) -> N
     assert case.path.stat().st_mode & 0o777 == 0o640
 
 
+def test_citation_preflight_reports_all_owners_without_approving_or_mutating(citation_case):
+    """A stale finding and judgment must be identified together, without rewriting either."""
+    case = citation_case
+    citation = {**case.citation, 'quote': 'obsolete'}
+    case.report['findings'] = [{'id': 'F4', 'investigation': [{'basis': [citation]}]}]
+    case.report['semantic_review'].update(evidence_digest='older', judgments=[{'tasks': ['topic:ci'], 'basis': [citation]}])
+    case.path.write_text(yaml.safe_dump(case.report))
+    initial = case.path.read_bytes()
+    result = case.tool.invoke({'action': 'preflight'})
+    assert not result['ok'] and not result['digest_current'] and result['invalid_citations'] == 2
+    assert [item['record'] for item in result['issues']] == ['F4', ['topic:ci']]
+    assert all(item['lines'] == case.citation['lines'] and item['field'] == 'quote' for item in result['issues'])
+    assert case.path.read_bytes() == initial and not (case.root / 'review-accepted.json').exists()
+    case.source.write_text('replaced')
+    assert all(item['field'] == 'source' for item in case.tool.invoke({'action': 'preflight'})['issues'])
+
+
 @pytest.mark.parametrize("lines", [[1, 100], [0, 1], [2, 1], [1, 151], [1, 101], [True, 2], [1.0, 2], [1], "1:2"])
 def test_document_enforces_exact_physical_line_bounds(citation_case, lines) -> None:
     """Only existing inclusive integer ranges of at most one hundred lines may be quoted."""

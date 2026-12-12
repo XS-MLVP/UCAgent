@@ -256,7 +256,7 @@ def test_agent_starts_with_complete_workflow(
         review_gates = [checker for stage in stages for checker in stage.checker
                         if type(checker).__name__ == 'ACT4GenerationReviewChecker']
         assert [checker.phase for checker in review_gates] == ['audit', 'repair', 'final']
-        expected_stages, expected_checkers = (17, 46) if workflow_name == "privileged-suite-generation" else (14, 24)
+        expected_stages, expected_checkers = (17, 48) if workflow_name == "privileged-suite-generation" else (14, 24)
         assert stages[-1].checker[-1].__class__.__name__ == 'ACT4ReviewPackageChecker'
         gates = [(type(item).__name__, getattr(item, 'phase', None)) for item in stages[-1].checker]
         assert gates.index(('ACT4GenerationRunChecker', 'final')) < gates.index(('ACT4ReviewPackageChecker', 'prepare'))

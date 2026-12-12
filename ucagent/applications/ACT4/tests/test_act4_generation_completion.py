@@ -1,5 +1,6 @@
 """Verify missing-capability planning and real, tamper-evident completion validation offline."""
 
+from copy import deepcopy
 import json
 import os
 import subprocess
@@ -10,8 +11,8 @@ import pytest
 import yaml
 
 from ucagent_act4.checkers import act4_generation_completion_checker as completion
-from ucagent_act4.checkers.act4_review_checker import tree_state
-from ucagent_act4.finding_acceptance import instruction_sequence
+from ucagent_act4.checkers.act4_review_checker import ACT4ReviewChecker, tree_state
+from ucagent_act4.finding_acceptance import instruction_sequence, restore_finding_revision
 from ucagent_act4.xiangshan_bundle import sha256
 
 
@@ -57,13 +58,93 @@ def test_same_case_behavior(steps, body, expected):
     assert instruction_sequence("case_label:\n" + body, "case_label", steps) is expected
 
 
+@pytest.fixture
+def paired(scope):
+    review = scope.root / 'review'
+    review.mkdir()
+    audit = review / 'review-accepted.json'
+    pair = ['VS_DETAIL', 'S_DETAIL']
+    audit.write_text(json.dumps({'review': {'findings': [{'id': 'F6', 'classification': 'confirmed_defect', 'parameter_pair': pair}]}}))
+    scope.state['act4_review:review:Example'] = {'audit_snapshot': sha256(audit)}
+    config = 'config/sail/rv64-max/test_config.yaml'
+    (scope.root / 'asset_contract.yaml').write_text(yaml.safe_dump({'suite': 'Example', 'validation_configs': [config]}))
+    probe = {'parameters': pair, 'on_off': 'detail', 'off_on': 'zero'}
+    scope.plan['finding_checks'] = {'F6': {'item': 'coverage', 'kind': 'artifact', 'cases': [], 'configs': [config], 'parameter_probe': probe}}
+    path = 'riscv-arch-test/coverpoints/consumer.py'
+    consumer = scope.root / path
+    consumer.parent.mkdir(parents=True)
+    consumer.write_text("def sample(params):\n    return 'detail' if params['S_DETAIL'] == 'true' else 'zero'\n")
+    (scope.root / 'probe.py').write_text("import runpy, sys\nparams = dict(arg.split('=') for arg in sys.argv[2:])\n"
+        "print('ACT4-OBSERVED:', runpy.run_path(sys.argv[1])['sample'](params))\n")
+    item = next(item for item in scope.plan['items'] if item['id'] == 'coverage')
+    item['artifacts'] = [path]
+    item['checks'] = [{'argv': [sys.executable, 'probe.py', path, f'VS_DETAIL={first}', f'S_DETAIL={second}'],
+                       'cwd': '.', 'inputs': ['probe.py', path]} for first, second in [('true', 'false'), ('false', 'true')]]
+    return SimpleNamespace(probe=probe, checks=item['checks'], consumer=consumer, audit=audit)
+
+
+@pytest.mark.parametrize('invalid', ['max_only', 'missing_case', 'duplicate', 'unbound_input', 'other_command', 'equal_expectations', 'missing_probe', 'swapped_pair', 'audit_omitted'])
+def test_freeze_rejects_nondiscriminating_parameter_plan(scope, paired, invalid):
+    if invalid == 'max_only':
+        paired.checks[0]['argv'][-1] = 'S_DETAIL=true'
+    elif invalid == 'missing_case':
+        paired.checks.pop()
+    elif invalid == 'duplicate':
+        paired.checks.append(deepcopy(paired.checks[0]))
+    elif invalid == 'unbound_input':
+        for check in paired.checks:
+            check['inputs'] = ['probe.py']
+    elif invalid == 'other_command':
+        paired.checks[1]['argv'][1] = 'another.py'
+    elif invalid == 'equal_expectations':
+        paired.probe['off_on'] = paired.probe['on_off']
+    elif invalid == 'missing_probe':
+        del scope.plan['finding_checks']['F6']['parameter_probe']
+    elif invalid == 'swapped_pair':
+        paired.probe['parameters'].reverse()
+    else:
+        audit = json.loads(paired.audit.read_bytes())
+        del audit['review']['findings'][0]['parameter_pair']
+        paired.audit.write_text(json.dumps(audit))
+        scope.state['act4_review:review:Example']['audit_snapshot'] = sha256(paired.audit)
+    scope.path.write_text(yaml.safe_dump(scope.plan))
+    passed, diagnostic = scope.checker(review_dir='review').do_check(is_complete=True)
+    assert not passed and 'F6' in diagnostic['error'] and 'act4_finding_plan:review' not in scope.state
+
+
+def test_parameter_probe_distinguishes_swapped_consumer_and_authenticates_results(scope, paired):
+    scope.path.write_text(yaml.safe_dump(scope.plan))
+    planner = scope.checker(review_dir='review')
+    assert planner.do_check(is_complete=True)[0]
+    verify = scope.checker('verify', review_dir='review')
+    passed, diagnostic = verify.do_check(action='validate')
+    assert not passed and 'F6' in diagnostic['error'] and 'coverage-0.log' in diagnostic['error']
+    assert diagnostic['observed'] == ['zero'] and diagnostic['expected'] == 'detail'
+    paired.consumer.write_text(paired.consumer.read_text().replace('S_DETAIL', 'VS_DETAIL'))
+    assert not verify.do_check(is_complete=True)[0]
+    assert verify.do_check(action='validate')[0] and verify.do_check(is_complete=True)[0]
+    log = scope.root / 'validation/coverage-1.log'
+    assert log.read_text().strip() == 'ACT4-OBSERVED: zero'
+    log.write_text('ACT4-OBSERVED: detail\n')
+    assert 'evidence changed' in verify.do_check(is_complete=True)[1]['error']
+    (scope.root / 'probe.py').write_text("print('ACT4-OBSERVED: detail\\nACT4-OBSERVED: zero')\n")
+    assert not verify.do_check(action='validate')[0]
+    audit = json.loads(paired.audit.read_bytes())
+    audit['review']['findings'][0]['parameter_pair'] = []
+    paired.audit.write_text(json.dumps(audit))
+    scope.state['act4_review:review:Example']['audit_snapshot'] = sha256(paired.audit)
+    del scope.plan['finding_checks']['F6']['parameter_probe']
+    scope.path.write_text(yaml.safe_dump(scope.plan))
+    assert not planner.do_check(is_complete=True)[0]
+
+
 def test_finding_contract_across_generation_and_delivery(scope):
     """Bind the audited IDs and native cases; refuse silent downgrades, stale evidence and false closure."""
     review_dir = 'out/intermediate/Example/review'
     review = scope.root / review_dir
     review.mkdir(parents=True)
     accepted = review / "review-accepted.json"
-    accepted.write_text(json.dumps({"review": {"findings": [{"id": "F8", "classification": "confirmed_defect"},
+    accepted.write_text(json.dumps({"review": {"findings": [{"id": "F8", "classification": "confirmed_defect", "parameter_pair": []},
         {"id": "F9", "classification": "not_a_defect"}]}}))
     state = {"audit_snapshot": sha256(accepted)}
     scope.state[f"act4_review:{review_dir}:Example"] = state
@@ -90,13 +171,13 @@ def test_finding_contract_across_generation_and_delivery(scope):
     verifier = scope.checker("verify", review_dir=review_dir, cfg=partial)
     assert 'Complete review_repair' in verifier.do_check(action='validate')[1]['error']
     final = review / "final-accepted.json"
-    final.write_text(json.dumps({'findings': [{'id': 'F8', 'status': 'deferred'}]}))
+    final.write_text(json.dumps({'audit_snapshot': state['audit_snapshot'], 'findings': [{'id': 'F8', 'status': 'deferred'}]}))
     checkout = scope.root / 'riscv-arch-test'
     subprocess.run(['git', 'init', '-q', str(checkout)], check=True)
     state.update(final_snapshot=sha256(final), generation_snapshot=tree_state(checkout))
     passed, result = verifier.do_check(action="validate")
     assert passed and not result["scope_complete"] and result["missing_witnesses"] == ["F8"]
-    final.write_text(json.dumps({"findings": [{"id": "F8", "status": "fixed"}]}))
+    final.write_text(json.dumps({'audit_snapshot': state['audit_snapshot'], "findings": [{"id": "F8", "status": "fixed"}]}))
     state["final_snapshot"] = sha256(final)
     assert "cannot be reported as closed" in scope.checker("verify", "final.md", review_dir, partial).do_check()[1]["error"]
     assembly.write_text(assembly.read_text().replace("vlse32", "vsse32"))
@@ -113,7 +194,7 @@ def test_artifact_and_execution_acceptance_preserve_dedicated_checks(scope):
     review = scope.root / "review"
     review.mkdir()
     accepted = review / "review-accepted.json"
-    accepted.write_text(json.dumps({"review": {"findings": [{"id": identity, "classification": "confirmed_defect"} for identity in ("F1", "F3")]}}))
+    accepted.write_text(json.dumps({"review": {"findings": [{"id": identity, "classification": "confirmed_defect", "parameter_pair": []} for identity in ("F1", "F3")]}}))
     scope.state["act4_review:review:Example"] = {"audit_snapshot": sha256(accepted)}
     config = "config/sail/rv64/test_config.yaml"
     scope.plan["finding_checks"] = {"F3": {"item": "norm_mapping", "kind": "artifact", "cases": [], "configs": []},
@@ -136,6 +217,136 @@ def test_artifact_and_execution_acceptance_preserve_dedicated_checks(scope):
     checks.pop(0)
     scope.path.write_text(yaml.safe_dump(scope.plan))
     assert "Restore the accepted" in generated.do_check()[1]["error"]
+
+
+def test_reaudit_preserves_versions_and_rejects_stale_evidence(scope):
+    review = scope.root / 'review'
+    review.mkdir()
+    state = scope.state['act4_review:review:Example'] = {}
+    auditor = ACT4ReviewChecker('audit', 'Example', 'review', 'results', generation_root='riscv-arch-test')
+    auditor.output = review
+    original = {'findings': [{'id': 'F1', 'classification': 'confirmed_defect', 'parameter_pair': []}]}
+    auditor._accept_audit(state, original, 'first')
+    source = review / 'review-accepted.json'
+    audit1 = source.read_bytes()
+    scope.plan['finding_checks'] = {'F1': {'item': 'norm_mapping', 'kind': 'artifact', 'cases': [], 'configs': []}}
+    scope.path.write_text(yaml.safe_dump(scope.plan))
+    planner = scope.checker(review_dir='review')
+    verifier = scope.checker('verify', review_dir='review')
+    key = 'act4_finding_plan:review'
+    assert planner.do_check()[0] and key not in scope.state
+    assert planner.do_check(is_complete=True)[0]
+    pin1 = deepcopy(scope.state[key])
+    (scope.root / 'asset_contract.yaml').write_text('suite: Example\nvalidation_configs: []\n')
+    assert verifier.do_check(action='validate')[0]
+    state.update({'evidence-after': 'after', 'final_snapshot': 'final'})
+    auditor._accept_audit(state, original, 'first')
+    assert verifier.do_check(is_complete=True)[0] and state['final_snapshot'] == 'final'
+    auditor._accept_audit(state, original, 'second')
+    assert 'evidence-after' not in state and 'final_snapshot' not in state
+    assert 'Complete plan_missing_capabilities' in verifier.do_check()[1]['error']
+    assert planner.do_check()[0] and scope.state[key] == pin1
+    assert planner.do_check(is_complete=True)[0]
+    assert 'rerun validation' in verifier.do_check(is_complete=True)[1]['error']
+    assert verifier.do_check(action='validate')[0]
+    expanded = {'findings': [*original['findings'], {'id': 'F2', 'classification': 'confirmed_defect', 'parameter_pair': []}]}
+    auditor._accept_audit(state, expanded, 'third')
+    assert 'exact accepted' in planner.do_check()[1]['error']
+    scope.plan['finding_checks']['F2'] = {'item': 'ctp', 'kind': 'artifact', 'cases': [], 'configs': []}
+    scope.path.write_text(yaml.safe_dump(scope.plan))
+    assert planner.do_check(is_complete=True)[0]
+    pin3 = deepcopy(scope.state[key])
+    assert len(pin3['previous']) == 2 and pin3['previous'][0]['digest'] == pin1['digest']
+    assert planner.do_check(is_complete=True)[0] and scope.state[key] == pin3
+    with pytest.raises(ValueError, match='superseded'):
+        auditor._accept_audit(state, original, 'first')
+    current = source.read_bytes()
+    source.write_bytes(audit1)
+    assert 'accepted audit' in planner.do_check()[1]['error']
+    state['audit_snapshot'] = sha256(source)
+    del scope.plan['finding_checks']['F2']
+    scope.path.write_text(yaml.safe_dump(scope.plan))
+    assert 'superseded' in planner.do_check(is_complete=True)[1]['error']
+    source.write_bytes(current)
+    state['audit_snapshot'] = sha256(source)
+    scope.plan['finding_checks']['F2'] = {'item': 'ctp', 'kind': 'artifact', 'cases': [], 'configs': []}
+    scope.path.write_text(yaml.safe_dump(scope.plan))
+    (review / 'finding-revisions' / (pin1['digest'] + '.json')).write_text('{}')
+    assert 'archive' in verifier.do_check()[1]['error'] and scope.state[key] == pin3
+
+
+@pytest.mark.parametrize('change', ['missing', 'kind', 'scope', 'config', 'witness', 'command', 'artifact'])
+def test_reaudit_cannot_weaken_accepted_terms(scope, change):
+    review = scope.root / 'review'
+    review.mkdir()
+    path = review / 'review-accepted.json'
+    findings = [{'id': identity, 'classification': 'confirmed_defect', 'parameter_pair': []} for identity in ('F1', 'F2')]
+    path.write_text(json.dumps({'review': {'findings': findings}}))
+    state = scope.state['act4_review:review:Example'] = {'audit_snapshot': sha256(path)}
+    config = 'config/sail/rv64/test_config.yaml'
+    case = {'source': 'riscv-arch-test/tests/example.S', 'label': 'example', 'stimulus': ['add x8, *'], 'observation': ['RVTEST_SIGUPD(*)']}
+    contracts = scope.plan['finding_checks'] = {'F1': {'item': 'ctp', 'kind': 'artifact', 'configs': [], 'cases': []},
+        'F2': {'item': 'stimulus', 'kind': 'behavior', 'configs': [config], 'cases': [case]}}
+    scope.path.write_text(yaml.safe_dump(scope.plan))
+    checker = scope.checker(review_dir='review')
+    assert checker.do_check(is_complete=True)[0]
+    frozen = deepcopy(scope.state['act4_finding_plan:review'])
+    item = next(item for item in scope.plan['items'] if item['id'] == 'ctp')
+    if change == 'missing':
+        findings.pop()
+        del contracts['F2']
+    elif change == 'kind':
+        contracts['F1'].update(kind='execution', configs=[config])
+    elif change == 'scope':
+        item['scope'] = 'Different scope'
+    elif change == 'config':
+        contracts['F2']['configs'] = ['config/sail/rv32/test_config.yaml']
+    elif change == 'witness':
+        case['stimulus'] = ['add *']
+    elif change == 'artifact':
+        item['artifacts'].pop()
+    else:
+        item['checks'][0]['argv'] = ['true']
+    path.write_text(json.dumps({'review': {'findings': findings}, 'updated': True}))
+    state['audit_snapshot'] = sha256(path)
+    scope.path.write_text(yaml.safe_dump(scope.plan))
+    for complete in (False, True):
+        passed, result = checker.do_check(is_complete=complete)
+        assert not passed and 'restore the accepted' in result['error'].lower()
+    assert scope.state['act4_finding_plan:review'] == frozen
+
+
+def test_archive_recovery_requires_both_historical_inputs_and_the_pinned_commands(scope):
+    review = scope.root / 'review'
+    review.mkdir()
+    audit = review / 'review-accepted.json'
+    audit.write_text(json.dumps({'review': {'findings': [{'id': 'F1', 'classification': 'confirmed_defect', 'parameter_pair': []}]}}))
+    scope.state['act4_review:review:Example'] = {'audit_snapshot': sha256(audit)}
+    scope.plan['finding_checks'] = {'F1': {'item': 'ctp', 'kind': 'artifact', 'cases': [], 'configs': []}}
+    scope.path.write_text(yaml.safe_dump(scope.plan))
+    planner = scope.checker(review_dir='review')
+    assert planner.do_check(is_complete=True)[0]
+    pin = scope.state['act4_finding_plan:review']
+    pin.pop('previous')
+    pin.pop('artifacts')
+    archive = review / 'finding-revisions'
+    for entry in archive.iterdir():
+        entry.unlink()
+    assert not planner.do_check(is_complete=True)[0]
+    for tamper in ('audit', 'criteria', 'command'):
+        plan = deepcopy(scope.plan)
+        original = audit.read_bytes()
+        if tamper == 'criteria':
+            plan['finding_checks']['F1']['item'] = 'build'
+        elif tamper == 'command':
+            next(item for item in plan['items'] if item['id'] == 'ctp')['checks'] = []
+        else:
+            original += b' '
+        with pytest.raises(ValueError, match='do not match'):
+            restore_finding_revision(review, pin, original, plan)
+        assert not list(archive.iterdir())
+    restore_finding_revision(review, pin, audit.read_bytes(), scope.plan)
+    assert planner.do_check()[0]
 
 
 def test_missing_assets_become_work_then_require_actual_validation(scope):

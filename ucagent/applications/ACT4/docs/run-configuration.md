@@ -25,6 +25,8 @@ act4-status /absolute/path/to/workspace
 
 恢复生成审查时，`act4-inputs/` 中同一文件无论作为资产还是参考资料，都按导入时记录的权限核对；运行时的只读保护不算源码变化。内容或可执行位不符仍会阻塞，不要用 `chmod` 或修改 `baseline.json` 来通过检查。
 
+复审后重新完成补全计划；每版判据及对应的正式审查保存在 `review/finding-revisions/`。仅当提示缺少归档时，停止运行，从工作区 `.ucagent/history` 选择**原计划通过时**的完整 Git 提交 ID，并使用已安装 ACT4 的 Python 在插件源码目录执行 `python scripts/restore_finding_revision.py <工作区> <工作区相对审查目录> <历史提交ID> <冻结计划摘要>`。脚本核对原审查、逐项判据和冻结命令，不改阶段状态或签发验证收据。材料不匹配时不要删除冻结记录；找回匹配备份或另起工作区。
+
 ## 网页监看
 
 `act4-run` 默认启动**当前任务的 UCAgent 网页面板**，用于查看阶段列表、当前阶段及执行输出。它不需要 [Master](../../../../docs/content/02_usage/07_web_master.md)，不会自动打开浏览器，也不会切换外层 AI 的对话界面。

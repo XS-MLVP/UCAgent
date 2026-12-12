@@ -81,6 +81,21 @@ def test_composite_generation_has_no_single_filename_completion_gate() -> None:
             assert "riscv-arch-test/testplans/priv/{DUT}.yaml" not in checker["args"].get("required_artifacts", [])
 
 
+def test_every_privileged_sheet_consumer_refreshes_from_native_plans() -> None:
+    """A resumed check must not trust an obsolete or manually changed derived CSV."""
+    stages = _load_workflow()["stage"]
+    consumers = []
+    for stage in stages:
+        gates = stage["checker"]
+        for index, gate in enumerate(gates):
+            if sheet := gate["args"].get("sheet_csv"):
+                consumers.append(gate["name"])
+                assert index > 0 and gates[index - 1]["clss"] == "ACT4NativeAssetsChecker"
+                assert gates[index - 1]["args"]["phase"] == "plan"
+                assert gates[index - 1]["args"]["normalized_csv"] == sheet
+    assert set(consumers) == {"act4_norm_mapping_asset_check", "act4_generator_asset_check"}
+
+
 def test_priv_workflow_checkers_accept_ucagent_cfg_injection() -> None:
     """UCAgent injects cfg into every checker constructor at stage startup."""
     workflow = _load_workflow()

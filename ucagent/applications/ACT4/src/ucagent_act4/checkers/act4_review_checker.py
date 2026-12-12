@@ -24,8 +24,9 @@ import yaml
 
 from ucagent import Checker, BatchTask
 from ucagent.util.log import warning
+from ..attribution import SourceAttributionError, validate_source_attribution
 from ..environment import prepared_environment
-from ..finding_acceptance import check_finding_closure, check_finding_plan
+from ..finding_acceptance import check_finding_closure, check_finding_plan, finding_parameter_pair
 from ..generation_run import reconcile_protected_modes, validation_implementations
 from ..native_coverage import compare_coverage, coverage_readbacks
 from ..run_config import run_settings
@@ -1214,10 +1215,13 @@ class ACT4ReviewChecker(Checker):
                               "isa_plan": state["isa_plan"]})
         evidence_path = safe_path(self.output, f"evidence-{label}.json")
         cached = state.get(f"evidence-{label}")
+        bind_audit = self.generation_root is not None and label == 'after'
         if not run_commands:
             if not cached or not evidence_path.exists() or digest(json.loads(evidence_path.read_text())) != cached:
                 raise ValueError(f"Run Check(stage_args={{\"run_commands\": true}}) to collect {label} evidence")
             evidence = json.loads(evidence_path.read_text())
+            if bind_audit and (not state.get('audit_snapshot') or evidence.get('audit_snapshot') != state['audit_snapshot']):
+                raise ValueError('Collect fresh after evidence for the current accepted audit')
             if evidence["fingerprint"] != fingerprint:
                 raise ValueError(f"{label} evidence is stale; rerun the declared commands")
             if baseline is not None and evidence.get('baseline_digest') != baseline['review_digest']:
@@ -1430,6 +1434,8 @@ class ACT4ReviewChecker(Checker):
                 "sources": [f"{source_prefix}/{name}" for name in names],
                 "question": SEMANTIC_QUESTIONS["redundancy"]}
         evidence["review_tasks"] = tasks
+        if bind_audit:
+            evidence['audit_snapshot'] = state['audit_snapshot']
         evidence["review_digest"] = digest(evidence)
         self._isa_plan(state, is_complete=False)
         if digest({"sources": evidence_fingerprint(tree, scope),
@@ -1562,6 +1568,8 @@ class ACT4ReviewChecker(Checker):
             self._validation_location = f"findings/{finding['id']}"
             if finding.get("classification") not in {"confirmed_defect", "suspected_defect", "validation_gap", "not_a_defect"}:
                 raise ValueError(f"Finding {finding['id']} needs classification separating defects from suspicion and validation gaps")
+            if self.generation_root and review is None and finding['classification'] != 'not_a_defect':
+                finding_parameter_pair(finding)
             if finding.get("diagnosis") not in {"symptoms_only", "cause_identified", "repair_ready"}:
                 raise ValueError(f"Finding {finding['id']} needs diagnosis: symptoms_only/cause_identified/repair_ready")
             if finding["classification"] == "confirmed_defect":
@@ -2310,9 +2318,11 @@ class ACT4ReviewChecker(Checker):
         if not publish:
             return final
         frozen = self.smanager_get_value(f"act4_finding_plan:{self.review_dir}", None)
-        if self.generation_root and frozen:
+        if self.generation_root:
+            if not frozen:
+                raise ValueError('Complete plan_missing_capabilities for the accepted audit before final review')
             plan = yaml.safe_load(safe_path(Path(self.workspace), frozen["path"]).read_bytes())
-            _, missing = check_finding_plan(self, plan, self.review_dir, verify=True, freeze=False)
+            _, missing, _ = check_finding_plan(self, plan, self.review_dir, verify=True, freeze=False)
             check_finding_closure(results, missing)
         state = self._state()
         base_files = state.get('generation_comparison', state['baseline']['files'])
@@ -2352,6 +2362,7 @@ class ACT4ReviewChecker(Checker):
                                        'paths': sorted(paths), 'action': change['action']})
         originals = {item['id']: item for item in review['findings']}
         self._write("final-accepted.json", {"summary": final["summary"],
+                                          **({'audit_snapshot': state['audit_snapshot']} if self.generation_root else {}),
                                           "findings": [{**item, **{key: value for key, value in originals[item['id']].items()
                                                                   if key in {'problem', 'root_cause_key'}}} for item in results],
                                           "source_changes": source_changes,
@@ -2366,11 +2377,25 @@ class ACT4ReviewChecker(Checker):
         self._state()["final_snapshot"] = hashlib.sha256(safe_path(self.output, "final-accepted.json").read_bytes()).hexdigest()
         return final
 
+    def _accept_audit(self, state, review, evidence_digest):
+        snapshot = {'schema_version': 1, 'review': review, 'evidence_digest': evidence_digest}
+        current = hashlib.sha256((json.dumps(snapshot, indent=2) + '\n').encode()).hexdigest()
+        previous = state.get('audit_snapshot')
+        if self.generation_root and current in state.get('retired_audits', []):
+            raise ValueError('Cannot reactivate a superseded audit; review the current sources and evidence')
+        self._write('review-accepted.json', snapshot)
+        if self.generation_root and previous and previous != current:
+            state.setdefault('retired_audits', []).append(previous)
+            state.pop('evidence-after', None)
+            state.pop('final_snapshot', None)
+        state['audit_snapshot'] = current
+
     def do_check(self, is_complete: bool = False, run_commands: bool = False, refresh_tools: bool = False,
                  experiment: dict[str, Any] | None = None, prepare_environment: bool = False,
                  **kwargs: Any) -> tuple[bool, dict[str, Any]]:
         """Validate current review evidence, scoped candidate repairs, and final dispositions."""
         self._validation_section, self._validation_location = "scope", "scope.yaml"
+        review_document = None
         try:
             preparation_started = time.monotonic()
             preparation_started_at = datetime.now(timezone.utc).isoformat()
@@ -2418,7 +2443,7 @@ class ACT4ReviewChecker(Checker):
             environment = self._environment(state, refresh_tools)
             if self.phase == "plan" and not (self.output / "isa-plan.yaml").exists() and not is_complete:
                 return self._checked_result(True, {"environment": "environment.json",
-                    "next_action": "Create isa-plan.yaml from user scope and ISA only, then Check to obtain isa-plan-context.json. Do not read existing CTP, coverage, generators, mappings or CI yet."})
+                    "next_action": "Use EditTextFile to create isa-plan.yaml from user scope and ISA only, then Check to obtain isa-plan-context.json. Do not read existing CTP, coverage, generators, mappings or CI yet."})
             plan = self._isa_plan(state, is_complete)
             if self.phase == "plan":
                 return self._checked_result(True, {"plan": "isa-plan.yaml", "requirements": len(plan["requirements"]),
@@ -2477,6 +2502,7 @@ class ACT4ReviewChecker(Checker):
             before = self._evidence(state, scope, self.output / "baseline", "before",
                                     run_commands and self.phase == "audit")
             self._validation_section, self._validation_location = "document", "review.yaml"
+            review_document = 'review'
             review = self._review(scope, before, partial=self.phase == "audit")
             if experiment is not None:
                 self._validation_section, self._validation_location = "experiment", str(experiment["id"])
@@ -2546,8 +2572,7 @@ class ACT4ReviewChecker(Checker):
                 self._review(scope, before)
             self._markdown("review.md", "ACT4 Extension Review", review, [("before", before)])
             if self.phase == "audit":
-                self._write("review-accepted.json", {"schema_version": 1, "review": review, "evidence_digest": before["review_digest"]})
-                state["audit_snapshot"] = hashlib.sha256(safe_path(self.output, "review-accepted.json").read_bytes()).hexdigest()
+                self._accept_audit(state, review, before['review_digest'])
                 return self._checked_result(True, {"report": "review.md", "asset_health": before["static_passed"]})
             if not candidate.exists():
                 if self.phase != "repair":
@@ -2560,6 +2585,7 @@ class ACT4ReviewChecker(Checker):
                 generated = safe_path(Path(self.workspace), self.generation_root)
                 names = [name for name in git_source_files(generated) if not (generated / name).is_dir()]
                 generated_state = tree_state(generated, names)
+                validate_source_attribution(self.source, generated, state['generation_comparison'], generated_state)
                 previous_state = state.get("generation_snapshot")
                 candidate_state = tree_state(candidate)
                 expected_candidate = previous_state if previous_state is not None else state["baseline"]["files"]
@@ -2613,6 +2639,7 @@ class ACT4ReviewChecker(Checker):
             after = self._evidence(state, post_scope, candidate, "after", run_commands and self.phase == "repair", baseline=before)
             if self.phase == "final":
                 self._validation_section, self._validation_location = "document", "final.yaml"
+                review_document = 'final'
                 self._final(review, after, changed, publish=False)
                 passed, result = self._review_batch(is_complete)
                 if not passed:
@@ -2628,6 +2655,9 @@ class ACT4ReviewChecker(Checker):
             return self._checked_result(False, {"error_code": "act4_local_repair_required", "error": str(exc),
                 "artifact": f"{self.review_dir}/final.yaml", "observed": {"pending": len(exc.queue), "pending_ids": [item["id"] for item in exc.queue[:64]], "items": exc.queue[:12]},
                 "next_action": 'Repair the named working sources or review ranges. Return to the earliest affected generation/validation stage for fresh artifacts and receipts, then Check(stage_args={"run_commands":true}) in review_repair and reassess. Only an evidenced external dependency, exhausted budget or operator-accepted ID permits partial delivery.'})
+        except SourceAttributionError as exc:
+            return self._checked_result(False, {"error_code": "act4_source_attribution", "error": str(exc),
+                "artifact": f"{self.generation_root}/{exc.name}", "next_action": f"{exc.correction}. Rerun the post-generation review Check."})
         except ScopeValidationError as exc:
             return False, {"error_code": "act4_review_contract", "error": str(exc),
                            "artifact": f"{self.review_dir}/scope.yaml", "phase": self.phase,
@@ -2638,7 +2668,10 @@ class ACT4ReviewChecker(Checker):
             if isinstance(exc, yaml.YAMLError) and getattr(exc, "problem_mark", None):
                 self._validation_section = "yaml"
                 self._validation_location += f":{exc.problem_mark.line + 1}:{exc.problem_mark.column + 1}"
+            next_action = 'Correct the named review artifact and rerun Check; follow guide_doc/act4_extension_review_guide.md'
+            if review_document and (self._validation_section.startswith('citation_') or self._validation_section == 'semantic'):
+                next_action = f'Run ACT4ReviewDocument(action="preflight", document="{review_document}") to locate changed evidence, reassess the affected records, then Check.'
             return self._checked_result(False, {"error_code": f"act4_review_{self._validation_section}", "error": str(exc),
                            "location": self._validation_location,
                            "artifact": self.review_dir, "phase": self.phase,
-                           "next_action": "Correct the named review artifact and rerun Check; follow guide_doc/act4_extension_review_guide.md"})
+                           "next_action": next_action})

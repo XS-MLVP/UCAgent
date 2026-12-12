@@ -54,6 +54,15 @@ norm tag，但必须说明来源与意图，不能发明规则编号。实现参
 - header/footer、签名和 .S 由匹配版本的 writer 产生。修复 generator 后重新生成，
   不手改生成汇编、生成 SV 或签名来规避失败；仅手写原生资产才直接修复相应源文件。
 
+两个 suite 生成工作流只在本轮从零编写的 testgen Python 生成器源码（特权扩展、coverpoint 生成器、formatter 或配套生成脚本）加以下单行注释，放在文件头的 shebang、编码声明及原有版权/SPDX 之后、Python 代码之前：
+
+```python
+
+# Generated/Assisted by UCAgent（https://github.com/XS-MLVP/UCAgent/tree/main/ucagent/applications/ACT4）
+```
+
+生成草案时保留 `Generated/Assisted` 两个选项，不替专家选择。导入、复制、修复或在原路径重新生成的既有文件不新增这行；保留原作者和许可证。不把注释写进模板、注册元数据、`.S`、生成的 SV 或其他测试输出。其他贡献在清单和 PR 中说明。
+
 特权/场景型的 VM、CSR、guard、实验和 AI review 字段仍按
 `guide_doc/act4_template/privileged_test_generator_template.md` 执行，不因共用本指南而省略。
 

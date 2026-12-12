@@ -77,8 +77,11 @@ def read_status(workspace: Path) -> dict:
             progress = json.loads(progress_path.read_bytes())
             if hashlib.sha256(json.dumps(progress, sort_keys=True).encode()).hexdigest() == state[f'progress-{phase}']:
                 result['review_progress'] = {key: progress[key] for key in ('phase', 'total', 'fresh', 'reused', 'remaining')}
-    if trusted and review.is_file() and sha256(review) == trusted:
-        result["finding_outcome"] = finding_outcome(json.loads(review.read_bytes())["findings"])
+    audit = state.get('audit_snapshot')
+    if audit and trusted and review.is_file() and sha256(review) == trusted:
+        final = json.loads(review.read_bytes())
+        if final.get('audit_snapshot') == audit:
+            result["finding_outcome"] = finding_outcome(final['findings'])
     paths = [safe_path(reports, f"{directory}/test-assets.json") for directory in ("native-selection", "act4_test_asset_check", "contribution-test-assets")]
     for path in sorted((path for path in paths if path.is_file()), key=lambda path: path.stat().st_mtime_ns):
         report = json.loads(path.read_bytes())
@@ -99,8 +102,9 @@ def read_status(workspace: Path) -> dict:
     validation = safe_path(reports, f"{config['suite']}_validation_state.yaml")
     native = safe_path(reports.parent, "native-validation")
     receipt = safe_path(native, "receipt.json")
-    if receipt.is_file() and data.get(f"act4_native_validation:{native}") == sha256(receipt):
-        jobs = {job["name"]: job for job in json.loads(receipt.read_bytes())["results"]}
+    if audit and receipt.is_file() and data.get(f"act4_native_validation:{native}") == sha256(receipt):
+        validation_data = json.loads(receipt.read_bytes())
+        jobs = {job['name']: job for job in validation_data['results']} if validation_data.get('basis', {}).get('audit_snapshot') == audit else {}
         for name, job in jobs.items():
             if name.startswith('coverage_') and job.get('config'):
                 entry = result['configs'].setdefault(job['config'], {})

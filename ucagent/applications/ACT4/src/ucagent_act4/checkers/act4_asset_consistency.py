@@ -602,6 +602,12 @@ def parse_mapping_targets(raw: Any) -> tuple[list[dict[str, Any]], list[str]]:
 # For example, Suite_cg/cp_field/bin_value is split into its three components.
 
 
+def missing_request_waivers(name: str, rules: Iterable[str], rule_waivers: dict) -> list[str]:
+    """Return rules without an explicit, reasoned waiver for this exact deferred request."""
+    pattern = re.compile(rf"^OUT-OF-SCOPE:\s+{re.escape(name)}\s+\S")
+    return sorted(rule for rule in rules if not any(pattern.match(text) for text in rule_waivers.get(rule, ())))
+
+
 def _parse_json_array(value: Any, *, field: str, row: int, item_type: type) -> list[Any]:
     try:
         parsed = json.loads(str(value or ""))
@@ -630,6 +636,7 @@ def parse_canonical_sheet(path: Path, findings: list[dict[str, Any]]) -> dict[st
     records: list[dict[str, Any]] = []
     source_items: list[str] = []
     coverpoints: dict[str, dict[str, Any]] = {}
+    deferred: dict[str, dict[str, Any]] = {}
     rules: set[str] = set()
     for row_number, raw in enumerate(rows, start=2):
         row = {str(key): str(value or "").strip() for key, value in raw.items()}
@@ -664,7 +671,7 @@ def parse_canonical_sheet(path: Path, findings: list[dict[str, Any]]) -> dict[st
             _add(findings, "error", "sheet_schema", str(exc), file=str(path))
             row_rules = []
         source_items.extend(row_sources)
-        if disposition not in {"coverpoint", "removed"}:
+        if disposition not in {"coverpoint", "deferred", "removed"}:
             _add(
                 findings,
                 "error",
@@ -686,9 +693,12 @@ def parse_canonical_sheet(path: Path, findings: list[dict[str, Any]]) -> dict[st
         name = row.get("coverpoint", "")
         if not IDENTIFIER_RE.fullmatch(name):
             _add(findings, "error", "sheet_coverpoint_identifier", f"invalid coverpoint identifier {name!r}", row=row_number)
-        if name in coverpoints:
+        requests = deferred if disposition == "deferred" else coverpoints
+        if disposition == "deferred" and (not row_sources or not row_rules):
+            _add(findings, "error", "sheet_semantics", f"deferred request {name} must retain captured sources and rules", row=row_number)
+        if name in requests:
             _add(findings, "error", "sheet_duplicate_coverpoint", f"duplicate plan coverpoint {name!r}", row=row_number)
-        coverpoints[name] = {
+        requests[name] = {
             "row": row_number,
             "source_items": row_sources,
             "rules": row_rules,
@@ -722,6 +732,7 @@ def parse_canonical_sheet(path: Path, findings: list[dict[str, Any]]) -> dict[st
         "path": str(path),
         "rows": records,
         "coverpoints": coverpoints,
+        "deferred": deferred,
         "rules": rules,
         "headers": sorted(headers),
         "row_count": len(rows),
@@ -2617,6 +2628,11 @@ def run_asset_checks(
     else:
         suite_cps = set()
     if profile["mapping"] and profile["coverage"] and sheet_path:
+        rule_waivers = {rule: entry["waivers"] for entry in mapping_entries for rule in entry["names"]}
+        for name, request in sheet.get("deferred", {}).items():
+            missing = missing_request_waivers(name, request["rules"], rule_waivers)
+            if missing:
+                _add(findings, "error", "sheet_deferred_waiver", f"{name} needs 'OUT-OF-SCOPE: {name} <reason>' for rules: {missing}", coverpoint=name)
         for cp in sorted(sheet_cps - suite_cps):
             _add(findings, "error", "sheet_coverpoint_exists", f"plan coverpoint is absent from {expected_group}: {cp}", coverpoint=cp)
         extras = sorted(suite_cps - sheet_cps)
@@ -2636,6 +2652,7 @@ def run_asset_checks(
         if exact_sheet_rules and mapping_rules - sheet_rules:
             _add(findings, "error", "mapping_extra_rule", f"mapping rules absent from plan: {sorted(mapping_rules - sheet_rules)}")
     checks["sheet_coverpoints"] = len(sheet_cps)
+    checks["sheet_deferred_coverpoints"] = len(sheet.get("deferred", {}))
     checks["sheet_rules"] = len(sheet_rules)
     checks["mapping_rules"] = len(mapping_rules)
     checks["mapping_targets"] = len(mapping_targets)

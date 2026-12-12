@@ -24,6 +24,7 @@ mission:
       suite 资产按类别执行 improve/regenerate；共享输入一律 repair_only，只有复现既有缺陷才改，不为清单制造改动。重生成忽略该类别旧设计，但保留 ISA、框架接口及跨类别依赖。
       独立设计验收前不读已有资产及旧报告；导入后只读选定的工作副本，不能借补丁或历史报告绕过重生成边界。
       本轮 Test Suite 范围：{ACT4_SUITE_SCOPE}。按原名、说明及全部来源行定位规范；CLI 标识不等于原生文件名。
+      各阶段只验收目标、所含子计划和它们实际使用或本次改动影响的依赖；不构建整本 CTP，也不要求修复无关 suite 的既有错误。
       组合目标先明确各部分的规范和原生入口；缺现成资产是补全任务，不能据此拒绝目标或缩小范围。
       你是一名资深芯片系统工程师，目标是为 RISC-V Architectural Certification Tests(ACTs)项目贡献场景型测试资产。
       按 guide_doc/act4_asset_authoring_guide.md 区分原生生成机制：本入口也适用于需要 trap 或非规则状态序列的非特权 ISA 测试，不按扩展名称推断 VM 或特权资源。
@@ -120,6 +121,7 @@ mission:
 
       第一阶段创建 {OUT}/intermediate/{DUT}/reports/{DUT}_file_manifest.yaml 记录基线；04_generator、05_build、06_contribution 和 07_final_report 再更新贡献源码、生成测试、最终 ELF/signature/results、每个测试用于证明完整参考模型运行的 `.sig.log`、内部契约、辅助配置、报告和 checker 输出。02/03 阶段不单独更新 manifest，其输出在最终清单统一登记。`.venv/**`、`work_itgen_{DUT}/**` 中未作为通过证据的文件、缓存和中间日志/stamp 不进入 manifest；会被交付或作为通过证据的 `.S`、`.sig`、`.results`、`.sig.log` 和最终 `.elf` 仍逐文件登记。清单 schema：
         schema_version: 2
+        primary_contribution_tool: https://github.com/XS-MLVP/UCAgent/tree/main/ucagent/applications/ACT4
         suite: <DUT>
         workspace_root: <当前 workspace 相对或绝对路径>
         baseline:
@@ -316,6 +318,7 @@ stage:
       - 第一步：读取已验收的 isa-plan.yaml；读取 guide_doc/act4_extension_review_guide.md 和 environment.json；此时才阅读输入目录 README、DeveloperGuide、
         .github/workflows、规范和该 extension 的资产，确定当前版本的审查契约与原生验证入口。
       - 阅读 guide_doc/act4_asset_authoring_guide.md，按原生路线审查生成 API、testcase 关联、signature、恢复与 header 筛选条件；把发现写入既有 findings，不新建重复报告。test_headers 预检失败是待核验事实，不等于 RTL Bug；合法筛选造成未运行须与缺陷区分。
+      - '每个未排除的 finding 填 parameter_pair：若观察可能误用另一个独立布尔开关，按 [应控制结果的参数, 可能误用的参数] 填真实名称，否则填 []。'
       - 第二步：盘点 act4-inputs 下已有资产；Git 输入记录实际 HEAD 和 dirty 输入，本地目录记录路径和文件快照，不虚构上游提交。
         scope 中所有资产、共享背景和命令来源路径均相对于该输入目录；缺失的依赖或验证入口如实记录，不把本地验证声称为完整上游 CI。
       - 第三步：创建 {OUT}/intermediate/{DUT}/review/scope.yaml，逐项填写 test_plans、coverage、generators、
@@ -399,6 +402,8 @@ stage:
     desc: 从规范确定范围，把缺失资产与免费验证能力转成实施任务
     task:
       - "在 completion_plan.yaml 的 finding_checks 中逐项绑定已验收的 F-ID、配置、验收项和同一用例内的刺激及观察序列；非行为项使用对应的文档或原生执行检查。格式见 guide_doc/act4_checker_guide/act4_generation_completion_checker.md。"
+      - "对非空 parameter_pair，冻结 parameter_probe 的相反取值、不同预期与两条真实消费者检查；同值的 max 配置只用于回归。"
+      - "正式复审后保留原 F-ID、判据与命令，补齐新 finding。Check 核对后 Complete 确认新版计划；重新收集修复后证据并执行原生和补全验证。"
       - "在 asset_contract.yaml 同时列出验收使用的 validation_configs；后续贡献阶段可补充配置，但不能删去承诺的配置。"
       - "先阅读 guide_doc/act4_checker_guide/act4_asset_checklist_checker.md，创建 {OUT}/intermediate/{DUT}/asset_checklist.yaml。逐项评估 Norm Rules、UDB/Params、RVVI、RVMODEL Macros、Testplan、CTP、Coverpoints、Sail、Tests，按实际范围选择 reference/reuse/generate/repair/report/not_applicable；不同平台和子范围分别列项。需要修改的规范/UDB/RVVI/Sail 等依赖先准备工作区内的独立干净 Git 副本并登记 repositories；首次 Check 在任何源码修改前冻结基线。不得改共享规范或把已有能力全部重写。"
       - "共享输入（Norm Rules、UDB/Params、RVVI、RVMODEL Macros、Sail）只用 repair_only：未使用可 not_applicable，仅读固定来源用 reference，实测复用用 reuse；缺失或疑似问题 report。只有已选原件有可复现缺陷才 repair，先按指南登记基线失败及同一检查的修后通过条件。suite 的规则映射不是 Norm Rules 原文。"
@@ -407,16 +412,6 @@ stage:
       - "先独立从规范形成完整测试意图，再对照既有资产寻找缺项。建立 asset_contract.yaml，声明实际 extension_sources、native_suites 和必要 source_request_map。允许修复已有生成器、共享/子目录源码和配套 priv CSV；已有资产不限制规范内的新增范围。共享源码需列影响对象及回归命令。Check 后 Complete。"
     reference_files: ["guide_doc/act4_checker_guide/act4_generation_completion_checker.md", "guide_doc/act4_generation_guide.md", "guide_doc/act4_checker_guide/act4_asset_checklist_checker.md"]
     checker:
-      - name: generation_completion_plan
-        clss: ACT4GenerationCompletionChecker
-        args:
-          suite: "{DUT}"
-          plan_file: "{OUT}/intermediate/{DUT}/completion_plan.yaml"
-          review_dir: "{OUT}/intermediate/{DUT}/review"
-          input_dir: "{OUT}/intermediate/{DUT}/inputs"
-          output_dir: "{OUT}/intermediate/{DUT}/completion-validation"
-          environment_dir: "{OUT}/intermediate/{DUT}/environment"
-          phase: plan
       - name: nine_asset_plan
         clss: ACT4AssetChecklistChecker
         args:
@@ -426,6 +421,16 @@ stage:
           environment_dir: "{OUT}/intermediate/{DUT}/environment"
           output_dir: "{OUT}/intermediate/{DUT}/asset-validation"
           patch_dir: "{OUT}/dependency-patches"
+          phase: plan
+      - name: generation_completion_plan
+        clss: ACT4GenerationCompletionChecker
+        args:
+          suite: "{DUT}"
+          plan_file: "{OUT}/intermediate/{DUT}/completion_plan.yaml"
+          review_dir: "{OUT}/intermediate/{DUT}/review"
+          input_dir: "{OUT}/intermediate/{DUT}/inputs"
+          output_dir: "{OUT}/intermediate/{DUT}/completion-validation"
+          environment_dir: "{OUT}/intermediate/{DUT}/environment"
           phase: plan
   - name: coverpoints file generation and testplan optimization
     desc: "生成覆盖点文件，并优化测试计划"
@@ -467,7 +472,7 @@ stage:
     checker:
       - name: act4_native_plan_check
         clss: ACT4NativeAssetsChecker
-        args:
+        args: &privileged_plan_view
           suite: "{DUT}"
           kind: privileged
           input_dir: "{OUT}/intermediate/{DUT}/inputs"
@@ -529,8 +534,10 @@ stage:
       - "第1步：阅读 DeveloperGuide 的 normative-rule---coverpoint-mapping 章节。使用当前版本转换工具（若存在），否则按现有案例生成 `{OUT}/intermediate/{DUT}/coverpoints/norm/{DUT}.yaml`；不得把某个脚本名当作稳定接口。"
       - "第2步：以 `{DUT}.csv` 限定 suite 边界，以所选 specification 决定语义，以 norm-rules.json 的 name 决定 rule ID；依据实际 coverage 文件展开一个 logical coverpoint 对应的全部主 coverpoint/cross。"
       - "第3步：运行 mapping checker 并修复：每条目标 rule 至少映射一次，目标必须真实存在且可追溯，主 coverage 目标不得遗漏，YAML 不得含跨 suite rule、占位符或空值；辅助 coverpoint 不参与 原生计划 目标集合比较。"
+      - "对冻结来源明确分配给其他测试计划的请求，在原生行填写 `status: Deferred to <外部计划>. <原因>` 并保留来源与规则；每个关联规则都须有 `OUT-OF-SCOPE: <精确点名> <原因>`。同名活动请求仍须有真实覆盖符号，不要手工修改派生 CSV。"
       - "第4步：AI 审查 mapping schema、mapping-to-coverage 和 normative semantics，写入累计审查报告。"
     reference_files:
+      - "guide_doc/act4_checker_guide/act4_native_assets_checker.md"
       - "guide_doc/act4_template/privileged_coverpoints_template.md"
       - "guide_doc/act4_checker_guide/act4_asset_checker.md"
       - "guide_doc/act4_checker_guide/act4_ai_review_checker.md"
@@ -538,6 +545,9 @@ stage:
       - "{OUT}/intermediate/{DUT}/coverpoints/norm/{DUT}.yaml"
       - "{OUT}/intermediate/{DUT}/reports/{DUT}_ai_review.yaml"
     checker:
+      - name: act4_mapping_plan_view
+        clss: ACT4NativeAssetsChecker
+        args: *privileged_plan_view
       - name: act4_norm_mapping_asset_check
         clss: "ACT4AssetChecker"
         args:
@@ -626,6 +636,7 @@ stage:
       - "提交本阶段前用原生 testgen 生成全部正式 .S。对基线审查中每个非可选 build 配置，在工作副本用其选择参数执行原生 act --dry-run，指定 --workdir work_itgen_{DUT}，准备各配置的派生扩展。检查 {OUT}/intermediate/{DUT}/reports/native-selection/test-assets.json：每个必验配置保留选中、排除和理由，所有选中集合的并集必须覆盖全部正式源。预检不编译或运行 ELF，不作为执行证据。"
       - "在补全验收前同步实现清单中需要新增/修复的参数映射、CTP 章节及配套资产；不能等到贡献整理阶段才第一次创建这些必需输入。依赖仓库修改独立验证，不混入 ACT suite 源码。"
       - "目标：生成 privileged test generator，并检查它与已有 coverage 设计是否一致"
+      - "从零编写的 Python 生成器按 guide_doc/act4_asset_authoring_guide.md section 3 加文件头署名；不要把署名写入生成的 .S 或为已有文件补署名。"
       - "第1步：重点阅读 riscv-arch-test/docs/DeveloperGuide.md 中的 special-generators 章节和 adding-new-privileged-tests 章节，并阅读当前 riscv-arch-test 的 privileged tests 相关约束"
       - "第2步：按 guide_doc/act4_template/privileged_test_generator_template.md section 1 核对本轮原生源码与文档接口，并在已有审查记录中保留返回类型、chunk、拆分与 writer 的证据。共用编写约定见 guide_doc/act4_asset_authoring_guide.md section 3。"
       - "第3步：根据之前生成的覆盖点文件({DUT}_coverage.svh和{DUT}_coverage_init.svh)和规则到覆盖点映射文件({DUT}.yaml)，生成{DUT}的privileged test generator，写入 asset_contract.yaml 的 extension_sources 所列实际原生扩展路径（遵循当前注册入口），生成时需要注意："
@@ -655,6 +666,7 @@ stage:
       - "第7步：对 decision=experimental 的 profile，在 `{OUT}/intermediate/{DUT}/experimental/` 尽量生成可复核的 generator fragment、assembly candidate、辅助配置或分析，逐项登记 validation_status、limitations 和 promotion_requirements。实验内容不得被正式 generator 注册，不得写入 riscv-arch-test/tests/priv/{DUT}，也不得为了使其可构建而修改受保护对象。"
     reference_files:
       - "guide_doc/act4_template/privileged_test_generator_template.md"
+      - "guide_doc/act4_checker_guide/act4_native_assets_checker.md"
       - "guide_doc/act4_checker_guide/act4_test_asset_checker.md"
       - "guide_doc/act4_asset_authoring_guide.md"
       - "guide_doc/act4_checker_guide/act4_asset_checker.md"
@@ -676,6 +688,9 @@ stage:
       - "{OUT}/intermediate/{DUT}/reports/{DUT}_file_manifest.yaml"
       - "{OUT}/intermediate/{DUT}/reports/{DUT}_switch_capability_audit.yaml"
     checker:
+      - name: act4_generator_plan_view
+        clss: ACT4NativeAssetsChecker
+        args: *privileged_plan_view
       - name: act4_generator_asset_check
         clss: "ACT4AssetChecker"
         args:
@@ -1130,7 +1145,7 @@ stage:
     desc: "在干净贡献副本中复核原生生成、文档和所选运行配置"
     task:
       - "若发现已审源码需要修改，返回 review_repair 更新复验，再从 verify_completed_capabilities 继续。"
-      - "先完成 contribution_set 和 asset_contract.yaml，调用 Check(stage_args={action: validate, timeout: 3600})。工具在隔离副本中只应用贡献集，执行原生生成一致性、源码 hooks、参数名核验、CTP 渲染、所选配置构建与最终 ELF 执行。"
+      - "先完成 contribution_set 和 asset_contract.yaml，调用 Check(stage_args={action: validate, timeout: 3600})。先在隔离副本检查源码 hooks、原生生成一致性、参数名和目标 CTP；失败即修复并重试，通过后才构建 ELF、运行模型和采集覆盖。"
       - "查看 native-validation 的真实日志。源码、生成文件不同步或运行失败必须修复；更新贡献集/配置后重新 validate。工具不可用保留 limitation，不能改写为通过。准备结束后不带参数 Complete。"
     reference_files: ["guide_doc/act4_checker_guide/act4_native_validation_checker.md", "guide_doc/act4_generation_guide.md"]
     checker:

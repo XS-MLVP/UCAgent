@@ -1,6 +1,7 @@
 """Turn missing generation capabilities into verified implementation work, not suite exclusions."""
 
 import json
+from itertools import islice
 from pathlib import Path
 import re
 import time
@@ -54,7 +55,7 @@ class ACT4GenerationCompletionChecker(ACT4EnvironmentChecker):
                 raise ValueError("completion_plan.yaml requires schema_version=1, suite, requested_scope and nonempty items")
             areas, identities, artifacts, limitations, commands = set(), set(), {}, [], []
             if self.phase == "generated":
-                witnesses, unmet = check_finding_plan(self, plan, self.review_dir, verify=True, freeze=False)
+                witnesses, unmet, _ = check_finding_plan(self, plan, self.review_dir, verify=True, freeze=False)
                 return True, {"witness_sources": sorted(witnesses), "missing_witnesses": unmet, "measured_coverage": "not assessed"}
             for item in plan["items"]:
                 if not isinstance(item, dict):
@@ -133,8 +134,9 @@ class ACT4GenerationCompletionChecker(ACT4EnvironmentChecker):
             summary = {"requested_scope": plan["requested_scope"], "items": len(identities),
                        "scope_complete": not any(item["reason"] != "commercial_license" for item in limitations),
                        "limitations": limitations}
+            probes = {}
             if self.review_dir:
-                witnesses, unmet = check_finding_plan(self, plan, self.review_dir, self.phase == "verify", is_complete and self.phase == "plan")
+                witnesses, unmet, probes = check_finding_plan(self, plan, self.review_dir, self.phase == "verify", is_complete and self.phase == "plan")
                 artifacts.update(witnesses)
                 if unmet:
                     summary["scope_complete"] = False
@@ -153,6 +155,7 @@ class ACT4GenerationCompletionChecker(ACT4EnvironmentChecker):
             environment_dir = safe_path(workspace, self.environment_dir)
             environment = prepared_environment(environment_dir, self.smanager_get_value)
             basis = {"plan": sha256(plan_path), "inputs": sha256(inputs / "receipt.json"), "artifacts": artifacts,
+                     **({'finding_revision': self.smanager_get_value(f'act4_finding_plan:{self.review_dir}')['digest']} if self.review_dir else {}),
                      "validators": validation_implementations(ACT4GenerationCompletionChecker, check_finding_plan, execute, prepared_environment, read_generation_inputs),
                      "environment": sha256(environment_dir / "receipt.json")}
             directory = safe_path(workspace, self.output_dir)
@@ -168,6 +171,14 @@ class ACT4GenerationCompletionChecker(ACT4EnvironmentChecker):
                         raise ValueError(f"Completion validation stopped before {name}; inspect logs and retry")
                     log = directory / f"{name}.log"
                     result = execute(argv, cwd, log, max(1, int(deadline - time.monotonic())), self._track, environment)
+                    if name in probes and result['status'] == 'passed':
+                        identity, expected = probes[name]
+                        with log.open(encoding='utf-8', errors='replace') as stream:
+                            records = (line.removeprefix('ACT4-OBSERVED: ').rstrip('\r\n')[:81] for line in stream if line.startswith('ACT4-OBSERVED: '))
+                            observed = list(islice(records, 2))
+                        result['observed'] = observed
+                        if observed != [expected]:
+                            result.update(status='failed', reason=f'{identity}: expected exactly one ACT4-OBSERVED: {expected}')
                     results.append({"name": name, **result, "log": log.name, "sha256": sha256(log)})
                 current = {name: sha256(safe_path(workspace, name)) for name in artifacts}
                 if current != artifacts or sha256(plan_path) != basis["plan"]:
@@ -182,6 +193,13 @@ class ACT4GenerationCompletionChecker(ACT4EnvironmentChecker):
             for result in data["results"]:
                 if sha256(safe_path(directory, result["log"])) != result["sha256"]:
                     raise ValueError(f"Completion evidence changed: {result['name']}")
+            for result in data['results']:
+                if result['name'] in probes and result['status'] != 'passed':
+                    identity, expected = probes[result['name']]
+                    return False, {'error_code': 'act4_generation_completion', 'failure_key': f"{identity}:{result['name']}",
+                        'error': f"{identity}: parameter probe failed; see {result['log']}", 'artifact': f"{self.output_dir}/{result['log']}",
+                        'expected': expected, 'observed': result.get('observed', result['status']),
+                        'next_action': 'Inspect this case and repair the native consumer or its measurement. Keep the frozen expectations and rerun Check(stage_args={"action":"validate"}).'}
             failures = [result["name"] for result in data["results"] if result["status"] != "passed"]
             if failures:
                 raise ValueError(f"Completion checks failed or unavailable: {failures}; repair/install the noncommercial dependency and retry")

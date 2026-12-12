@@ -125,10 +125,15 @@ def reviewed_generation(workspace: Path, settings: dict, get_value) -> dict:
     content = accepted.read_bytes() if accepted.is_file() else b''
     if not content or hashlib.sha256(content).hexdigest() != state.get('final_snapshot'):
         raise ValueError('Complete review_repair before validating the contribution')
+    final = json.loads(content)
+    audit = safe_path(workspace, review_dir + '/review-accepted.json')
+    if (not audit.is_file() or sha256(audit) != state.get('audit_snapshot')
+            or final.get('audit_snapshot') != state['audit_snapshot']):
+        raise ValueError('Complete review_repair against the current accepted audit before validating the contribution')
     working = safe_path(workspace, 'riscv-arch-test')
     if tree_state(working, git_source_files(working)) != state.get('generation_snapshot'):
         raise ValueError('Sources changed after post-generation review. Return to review_repair for fresh after evidence, then validate the reviewed sources.')
-    return json.loads(content)
+    return final
 
 
 def replace_snapshot_file(source: Path | None, destination: Path) -> None:

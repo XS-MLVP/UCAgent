@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 import yaml
 
 from .act4_environment_checker import ACT4EnvironmentChecker
+from ..attribution import APPLICATION_LINK
 from ..environment import prepared_environment
 from ..generation_inputs import load_rules, read_generation_inputs
 from ..resources import clone_local, git_text
@@ -557,7 +558,8 @@ class ACT4AssetChecklistChecker(ACT4EnvironmentChecker):
                     verify_output(path, facts["format"])
                 if sha256(path) != facts["sha256"]:
                     raise ValueError(f"Validation evidence changed: {relative}")
-            rows = ["", "## Asset checklist", "", "| Asset | Actions | Verification | Scope / follow-up | Evidence / patches |",
+            rows = ["", "## Asset checklist", "", f"Primary contribution tool: {APPLICATION_LINK}. Reused inputs retain their original attribution.", "",
+                    "| Asset | Actions | Verification | Scope / follow-up | Evidence / patches |",
                     "| --- | --- | --- | --- | --- |"]
             unresolved = []
             for category, (label, _) in CATEGORIES.items():
