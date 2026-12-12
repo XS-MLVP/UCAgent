@@ -68,8 +68,7 @@ class AgentTaskPanel(TaskPanel):
         snapshot = self._clock_snapshot
         mission = snapshot.get("mission")
         if mission:
-            live = snapshot.get("connected") and (snapshot.get("role") != "sub"
-                or snapshot.get("status") in {"running", "validating", "cancelling"})
+            live = snapshot.get("connected") and snapshot.get("status") in {"running", "validating", "cancelling"}
             delta = max(0, time.monotonic() - self._clock_received) if live else 0
             self.query_one("#task-list", Static).update(Text.from_ansi("\n".join(format_mission(
                 mission, use_skills=snapshot.get("use_skills", False), elapsed_delta=delta))))

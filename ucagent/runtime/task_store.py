@@ -659,6 +659,10 @@ def import_super(checkpoint_path):
         state = document.get("multi_agent")
         if not isinstance(state, dict) or "version" in state:
             raise ValueError("Expected an unversioned Super checkpoint; refusing to replace current state")
+        missing = {"previous_result", "pending_submission", "resume_required"} - state.keys()
+        if missing:
+            raise ValueError("Super checkpoint lacks restart acceptance evidence: " + ", ".join(sorted(missing))
+                             + ". Keep the checkpoint and history; start an independent task to revalidate the workspace.")
         workers = {}
         for key, index in state["worker_budgets"].items():
             if type(index) is not int or not 0 <= index < len(state["budgets"]):

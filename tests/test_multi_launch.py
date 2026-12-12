@@ -56,7 +56,8 @@ def test_idle_multi_has_global_only_and_no_business_resources(tmp_path, source):
     assert load_global_settings(prepared.cfg).allowed_workflows == []
 
 
-def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
+@pytest.mark.parametrize("continuation", [False, True])
+def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continuation):
     """Preserve explicit task constraints while launching a non-recursive Super."""
     example = yaml.safe_load((ROOT / "docs/examples/multi-agent.yaml").read_text())
     launch = request(tmp_path, "Adder",
@@ -84,6 +85,8 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
            "execution_config": child_launch_config(prepared.cfg),
            "applications": ["toffee-ut:ut"], "application_sources": [str(ROOT / "ucagent/applications/ToffeeUT")], "dut_name": "Adder",
            "config": str(tmp_path / "launch.yaml"), "instruction": launch.initial_instruction}
+    if continuation:
+        req["execution_config"]["overrides"].append({"multi.super.launch.loop": False})
     req = server._managed_launch_request(req)
     argv, _ = server._build_ucagent_command(req, {"workspace_dir": str(child), "dut_name": "Adder"},
                                           {"host": "127.0.0.1", "port": 8765, "password": "test-cmd"})
@@ -106,7 +109,10 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path):
     assert load_settings(child_prepared.cfg, child).roles["worker"].backend == "langchain"
     assert child_prepared.cfg.get_value("multi.super.delegation.limits.worker_tool_calls") == 17
     assert child_prepared.cfg.get_value("skill.use_skill") is False
-    assert child_plan.interface == "none" and "loop 'Keep exact instruction'" in child_plan.commands
+    assert child_plan.interface == "none"
+    assert ("loop 'Keep exact instruction'" in child_plan.commands) is not continuation
+    if continuation:
+        assert not child_plan.default_model and not child_plan.model_requested
 
 
 @pytest.mark.parametrize("flags, configured, expected", [

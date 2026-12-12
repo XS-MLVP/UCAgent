@@ -8,6 +8,46 @@ from ucagent.runtime.agent_view import label_sub_agents, project_task_status
 from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
 
 
+_WORKER_TERMINAL_STATES = frozenset({"verified", "failed", "cancelled", "completed", "needs_attention"})
+_WORKER_PRESENTATION_FIELDS = ("mission", "statistics", "backend", "tools", "changed_files", "use_skills")
+_WORKER_SUMMARY_FIELDS = ("state", "status", "attempt", "stage_index", "execution_started_at",
+                          "sub_sequence", "final", "partial", "warnings", "display_name")
+
+
+def _merge_worker_history(live, history, *, parent_ended):
+    """Reconcile lifecycle summaries without discarding same-worker display details."""
+    rows = {(child.get("client_id"), child["worker_id"]): child for child in live}
+    for saved in history:
+        key = (saved.get("client_id"), saved["worker_id"])
+        current = rows.get(key)
+        if current is None:
+            rows[key] = {**saved, "historical": True, "readonly": True, "connected": False}
+            continue
+
+        live_attempt = int(current.get("attempt") or 1)
+        saved_attempt = int(saved.get("attempt") or 1)
+        live_state = current.get("state", current.get("status"))
+        saved_state = saved.get("state", saved.get("status"))
+        live_terminal = live_state in _WORKER_TERMINAL_STATES
+        saved_terminal = saved_state in _WORKER_TERMINAL_STATES
+        prefer_saved = (saved_attempt > live_attempt
+                        or (saved_attempt == live_attempt and saved_terminal and not live_terminal)
+                        or (saved_attempt == live_attempt and saved_terminal and live_terminal and parent_ended))
+        if not prefer_saved:
+            continue
+
+        merged = dict(current)
+        if saved_attempt > live_attempt:
+            # Details belong to the old attempt. The selected Sub page can fetch the newer attempt.
+            for field in _WORKER_PRESENTATION_FIELDS:
+                merged.pop(field, None)
+        for field in _WORKER_SUMMARY_FIELDS:
+            if field in saved and saved[field] is not None:
+                merged[field] = saved[field]
+        rows[key] = merged
+    return list(rows.values())
+
+
 class SuperAgentView:
     """Read and control one stable Master task through the public API."""
 
@@ -80,10 +120,8 @@ class SuperAgentView:
         if history.get("has_more") or history.get("has_previous"):
             page_keys = {(child["client_id"], child["worker_id"]) for child in history["workers"]}
             live = [child for child in live if (child.get("client_id", row["client_id"]), child["worker_id"]) in page_keys]
-        keys = {(child.get("client_id", row["client_id"]), child["worker_id"]) for child in live}
-        archived = [{**child, "historical": True, "readonly": True, "connected": False}
-                    for child in history["workers"] if (child["client_id"], child["worker_id"]) not in keys]
-        row["children"] = label_sub_agents(live + archived)
+        row["children"] = label_sub_agents(_merge_worker_history(
+            live, history["workers"], parent_ended=row.get("process_status") in {"stopped", "failed"}))
         row["workers_has_more"] = self.workers_more
         row["workers_has_previous"] = self.workers_previous
         return self._project_snapshot(row)

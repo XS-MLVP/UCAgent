@@ -85,7 +85,14 @@ def test_delegated_subtree_statistics_and_final_state(tmp_path):
             assert snapshot["statistics"]["Tool Calls"] == sum(counts.values())
         assert all(r["is_completed"] for r in final["mission"]["stages"])
         assert not any(r["is_hot"] for r in final["tools"])
-        assert final["statistics"]["Run Time"] == service.worker_snapshots()[worker_id]["statistics"]["Run Time"]
+        assert "time_label" not in final["mission"]
+        final_times = {row["name"]: row["time_cost_seconds"] for row in final["mission"]["stages"]}
+        live_times = {row["name"]: row["time_cost_seconds"] for row in live[-1]["mission"]["stages"]}
+        assert final_times["parent"] >= live_times["parent"]
+        assert final_times["child0"] == live_times["child0"]
+        assert final_times["child1"] == live_times["child1"]
+        run_time = float(final["statistics"]["Run Time"].removesuffix("s"))
+        assert final_times["parent"] == pytest.approx(run_time, abs=0.1)
     finally:
         service.close(5)
         agent._startup_cleanup.close()

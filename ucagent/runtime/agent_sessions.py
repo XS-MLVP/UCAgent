@@ -434,8 +434,12 @@ class AgentSessions:
                 key = hashlib.sha256(f"{self.root}:continue:{task_id}:{row['client_id']}:{continuation['control_id']}".encode()).hexdigest()
                 from ucagent.core.agent.settings import child_launch_config
                 parent_cfg = getattr(getattr(self.service, "agent", None), "cfg", None)
+                execution_config = child_launch_config(parent_cfg) if parent_cfg is not None else {"layers": [], "overrides": []}
+                # Admit this continuation through recover/resume after registration, so its
+                # instruction and any restored human gate precede the first planning turn.
+                execution_config["overrides"].append({"multi.super.launch.loop": False})
                 task = self.client.relaunch({"task_id": task_id,
-                    "execution_config": child_launch_config(parent_cfg) if parent_cfg is not None else {"layers": [], "overrides": []}, "expected_client_id": row["client_id"],
+                    "execution_config": execution_config, "expected_client_id": row["client_id"],
                     "submission_key": key, "request_id": continuation["request_id"],
                     "retry_preparation": bool(preparation and preparation.get("status") != "ready"),
                     "owner_session_id": str(self.root), "resources": profile.resources,

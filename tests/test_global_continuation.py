@@ -37,6 +37,8 @@ def test_exited_continue_follows_relaunch_through_restored_pause(runtime):
     task_id, row = paused(runtime, stopped=True)
     result = runtime.continue_super(task_id, "Fixed the missing file", request_id="user-continue", control_id="resume-1")
     assert result["action"] == "starting" and result["continuation"]["status"] == "pending"
+    launch = runtime.client.calls[-1][2]
+    assert launch["execution_config"]["overrides"][-1] == {"multi.super.launch.loop": False}
     assert result["workspace_dir"] == row["workspace_dir"]
     runtime.continue_super(task_id, request_id="duplicate-click")
     runtime.tick()

@@ -62,7 +62,10 @@ def project_worker_status(worker, task):
     row.setdefault("state", row.get("status", "unknown"))
     row["status"] = {"submitted": "validating"}.get(row.get("status"), row.get("status", "unknown"))
     row.setdefault("client_id", task.get("client_id"))
-    row.setdefault("execution_started_at", task.get("started_at") or task.get("created_at") or 0)
+    if not row.get("execution_started_at"):
+        started = task.get("started_at") or task.get("created_at")
+        if started:
+            row["execution_started_at"] = started
     if task.get("process_status") in {"stopped", "failed"}:
         active = row.get("status") in {"queued", "validating", "running", "cancelling"}
         if active:
@@ -198,7 +201,8 @@ def runtime_agent_display(host, task, *, final=False):
                 "client_id": agent.cfg.get_value("agent_run.client_id"), "status": view["state"]})
     label_sub_agents(children)
     for stage in stages:
-        stage["time_running"] = False if final else bool(stage.get("time_start") and not stage.get("time_end"))
+        stage["time_running"] = (not final and not (multi and multi.issue)
+                                 and bool(stage.get("time_start") and not stage.get("time_end")))
     return {"task_id": agent.cfg.get_value("agent_run.task_id"),
             "client_id": agent.cfg.get_value("agent_run.client_id"),
             "captured_at": time.time(), "revision": time.time_ns(), "final": final,

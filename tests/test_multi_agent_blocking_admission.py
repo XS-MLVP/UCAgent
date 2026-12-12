@@ -438,8 +438,15 @@ def test_unchanged_recovery_plan_rejected_atomically_and_history_survives_restar
         saved = next(iter(restored_service._task_budgets.values()))
         assert saved.recovery_history == history
         assert saved.attempts == 1
-        with pytest.raises(RecoveryPlanRequired):
+        totals = dict(restored_service._totals)
+        with pytest.raises(RuntimeError, match="recovery"):
             restored_service.submit({"plan_id": "new-id", "tasks": [{"instruction": "Produce output"}]})
+        assert restored_service._totals == totals and not restored_service.plans
+        # Restart preserves the unchanged-plan policy as well as the new shutdown gate.
+        with pytest.raises(RecoveryPlanRequired):
+            restored_service.validate_recovery_plan(record.spec, saved.recovery_history)
+        restored_service.recover({"issue_id": restored_service.issue["id"]}, start=False)
+        assert saved.attempts == 1 and saved.recovery_history == history
         def finish_work(worker):
             """The revised task inherits verified recovery context and the original budget."""
             assert worker.get_current_tips()["recovery_history"] == history

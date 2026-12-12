@@ -272,9 +272,12 @@ class RecoveryControl:
         return error
 
     def set_issue(self, kind, summary, next_action, *, source="runtime", task_id=None,
-                  evidence=None, budget=None, conditions=None, checks=None, category=None, diagnostic=None):
+                  evidence=None, budget=None, conditions=None, checks=None, category=None, diagnostic=None,
+                  capture_files=True):
         """Publish one actionable interruption after writers have drained."""
         with self._cv:
+            if kind == "operator" and task_id is None:
+                task_id = self._pending_submission
             self.issue = {"id": uuid4().hex, "kind": kind, "summary": summary,
                           "next_action": next_action, "source": source, "task_id": task_id,
                           "stage_index": self.agent.stage_manager.stage_index, "handling": ISSUE_POLICIES[kind]["handling"],
@@ -286,9 +289,12 @@ class RecoveryControl:
             if diagnostic:
                 self.issue["diagnostic"] = copy.deepcopy(diagnostic)
             self._paused_at = time.monotonic()
-            self._accepted_at_pause = {}
-            self._accepted_at_pause, file_errors = self.accepted_files()
-            self.issue["checks"].extend(file_errors[:20])
+            if capture_files:
+                self._accepted_at_pause = {}
+                self._accepted_at_pause, file_errors = self.accepted_files()
+                self.issue["checks"].extend(file_errors[:20])
+            for stage in self.agent.stage_manager.stages:
+                stage.pause_timing()
             self.workflow_state = "paused" if kind == "operator" else "waiting_human"
             self.agent._need_human = True
             self.emit("workflow_attention", issue=copy.deepcopy(self.issue))
@@ -489,18 +495,23 @@ class RecoveryControl:
                                               **({"revalidation": revalidation} if revalidation else {})})
                 self._recovered.add(issue["id"])
                 self.issue = None
+                if changed:
+                    self._pending_submission = None
                 self._paused_at = None
+                for stage in self.agent.stage_manager.stages:
+                    stage.resume_timing()
                 self._pending_budget = None
                 self._pending_execution_issue = None
                 self.agent._need_human = False
                 self._supervisor_question = None
-                if request.message.strip():
-                    self.queue_instruction(request.message)
-                resumed_key = self._queue_missing_submission(target) if target and not changed else None
-                self.emit("workflow_resumed", issue_id=issue["id"], grant=additions)
-            if start:
+                resumed_key = None
                 try:
-                    return self.start_workflow(_admitted=True)
+                    if request.message.strip():
+                        self.queue_instruction(request.message)
+                    resumed_key = self._queue_missing_submission(target) if target and not changed else None
+                    self.emit("workflow_resumed", issue_id=issue["id"], grant=additions)
+                    if start:
+                        return self.start_workflow(_admitted=True)
                 except Exception:
                     # No worker can start while this lock is held. Roll back only the queued lease.
                     if resumed_key is not None:
