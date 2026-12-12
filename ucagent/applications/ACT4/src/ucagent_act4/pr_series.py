@@ -11,7 +11,9 @@ import tempfile
 
 import yaml
 
+from .attribution import SOURCE_MARKER
 from .generation_run import render_report_section
+from .pr_message import render_pr_message
 from .run_config import RunConfigLoader
 from .xiangshan_bundle import safe_path, sha256
 
@@ -45,6 +47,7 @@ def draft_series(workspace, output, suite, *, prepare):
                '', '## PR index', '']
     products = {}
     evidence_files = set()
+    marked_paths = []
     if entries:
         if 'source_changes' not in accepted:
             raise ValueError('review/final-accepted.json lacks accepted issue-to-path evidence; repeat review_repair before preparing PR drafts')
@@ -59,17 +62,18 @@ def draft_series(workspace, output, suite, *, prepare):
         native = json.loads(safe_path(base, 'native-validation/receipt.json').read_bytes())
         checks = {row['name']: row['status'] for row in native['results']}
         addressed = {}
+        titles = {}
         section += [f'Apply drafts **in numbered order** on the imported baseline (upstream `{provenance["upstream_head"]}` '
                     'plus selected inputs). Each draft is based on its predecessors. [Aggregate diff](changes.patch) is an alternative, not another PR. '
                     'Patch application was checked for each step. Native results refer to the complete series, not standalone PR test runs.', '']
         with tempfile.TemporaryDirectory(prefix='act4-pr-index-') as directory:
-            def git(*args, data=None):
+            def git(*args, data=None, ok_codes=(0,)):
                 """Operate only on disposable Git objects and the index, without checkout or inherited Git overrides."""
                 env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
                 env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull, LC_ALL='C')
                 result = subprocess.run(['git', '--literal-pathspecs', *args], cwd=directory, env=env,
                                         input=data, capture_output=True, timeout=60)
-                if result.returncode:
+                if result.returncode not in ok_codes:
                     raise ValueError(f'{context}: {result.stderr.decode(errors="replace")[:800]}')
                 return result.stdout
 
@@ -92,8 +96,13 @@ def draft_series(workspace, output, suite, *, prepare):
                 if not isinstance(entry, dict) or not fields <= entry.keys() or entry.keys() - fields - {'partial', 'related'}:
                     raise ValueError(f'{context}: require issue, title, body, paths and checks; optional partial and related')
                 issue, title, body = (entry[key] for key in ('issue', 'title', 'body'))
-                if not all(isinstance(value, str) and value.strip() for value in (issue, title, body)) or len(title.splitlines()) != 1:
-                    raise ValueError(f'{context}: give one issue ID, a single-line submission title and a nonempty rationale')
+                if not isinstance(issue, str) or not issue.strip():
+                    raise ValueError(f'{context}: give one accepted issue ID')
+                message = render_pr_message(title, body, context)
+                claim = title.strip().casefold()
+                if claim in titles:
+                    raise ValueError(f'{context}: title repeats {titles[claim]}; describe each independent claim or combine the same fix')
+                titles[claim] = label
                 paths, jobs = entry['paths'], entry['checks']
                 for values, allowed, field in ((paths, changed, 'paths'), (jobs, checks, 'checks')):
                     if (not isinstance(values, list) or not values or not all(isinstance(value, str) and value in allowed for value in values)
@@ -154,11 +163,13 @@ def draft_series(workspace, output, suite, *, prepare):
                 patch_name, message_name = f'prs/{label}/changes.patch', f'prs/{label}/message.md'
                 products[patch_name] = git('diff', '--binary', '--no-renames', previous, current) if partial else patch
                 results = ', '.join(f'{job}: {checks[job]}' for job in jobs)
-                products[message_name] = (f'{title.strip()}\n\n{body.strip()}\n\nValidation (combined series, not standalone): {results}.\n').encode()
+                products[message_name] = message.encode()
                 section += [f'### {label}: {title.strip()}', '', f'**{issue}** · [Patch]({patch_name}) · [Submission message]({message_name})', '',
                             f'[{issue} evidence]({source_link}): {" ".join(evidence.split())}', '',
                             f'Patch replay: applied on {"the imported baseline" if number == 1 else f"PR-{number-1:02d}"}; {size}.', '',
                             f'[Combined native validation]({prefix}native-validation/receipt.json): {results}.', '']
+                if sum(map(int, re.findall(r'(\d+) (?:insertion|deletion)', size))) >= 100:
+                    section += ['Review size: aim for fewer than 100 changed lines. Split independent claims, but keep the tests with their behavior.', '']
                 previous = current
             if previous != target:
                 missed = git('diff', '--name-only', '--no-renames', previous, target).decode().splitlines()
@@ -169,8 +180,21 @@ def draft_series(workspace, output, suite, *, prepare):
                 missing = set(change['paths']).difference(*(addressed.get(issue, set()) for issue in change['issues']))
                 if missing:
                     raise ValueError(f'pr-series/plan.yaml: assign {sorted(missing)} to a draft for the reviewed change {change["issues"]}')
+            marker_line = f'^[[:blank:]]*#[[:blank:]]+{SOURCE_MARKER}([^[:alnum:]_]|$)'
+            matches = git('grep', '--cached', '-I', '-l', '-z', '-E', '-e', marker_line, ok_codes=(0, 1))
+            marked_paths = sorted(filter(None, matches.decode().split('\0')))
     else:
         section.append('No ACT4 source changes: no upstream PR is proposed. See the asset checklist for reused inputs or independent dependency patches.')
+
+    section += ['', '## Source attribution review', '']
+    if marked_paths:
+        section += [f'These reviewed ACT4 files contain `{SOURCE_MARKER}` (ACT4-relative paths; see `sources/` in the review package):', '',
+                    *(f'- `{name}`' for name in marked_paths), '',
+                    'Before submission, decide **per file** from the final contribution: keep `Generated by UCAgent` if UCAgent was the primary author, '
+                    'or `Assisted by UCAgent` if a human was the primary author and used UCAgent assistance. Keep the application link. '
+                    'Make the choice on the submission branch and revalidate the changed patch; this package records the reviewed draft.']
+    else:
+        section.append(f'No reviewed ACT4 source file contains `{SOURCE_MARKER}`; no attribution choice is needed.')
 
     report_path = safe_path(root, 'final.md')
     report_bytes = report_path.read_bytes()

@@ -10,7 +10,10 @@ import zipfile
 import pytest
 import yaml
 
+from ucagent_act4.attribution import PR_COAUTHOR, SOURCE_COMMENT
+from ucagent_act4.delivery_preflight import ACT4DeliveryPreflight
 from ucagent_act4.checkers.act4_review_package_checker import ACT4ReviewPackageChecker
+from ucagent_act4.pr_message import render_pr_message
 
 
 AGGREGATE = (b'diff --git a/generator.py b/generator.py\n--- a/generator.py\n+++ b/generator.py\n'
@@ -19,6 +22,10 @@ AGGREGATE = (b'diff --git a/generator.py b/generator.py\n--- a/generator.py\n+++
 FIRST = (b'diff --git a/generator.py b/generator.py\n--- a/generator.py\n+++ b/generator.py\n'
          b'@@ -1,2 +1,2 @@\n-old\n+current\n unchecked\n' + AGGREGATE[AGGREGATE.index(b'diff --git a/gone.S'):])
 REPORT = '\n# H report\n\n<!-- ACT4 pr_series -->\n<!-- /ACT4 pr_series -->\n\n## Executive conclusion\n\nScope and limitations.\n'
+VALUE_BODY = {'problem': 'generator.py emits values without checking them.', 'cause': 'generator.py:2 skips the comparison.',
+              'changes': ['Read the emitted value.', 'Compare it with the expected value.', 'Report mismatches.'],
+              'impact': 'Value checks only; the input format is unchanged.', 'reproduce': 'make spike EXTENSIONS=H',
+              'conflicts': 'Open PRs not checked; compare value-check changes before submitting.'}
 
 
 @pytest.fixture
@@ -61,9 +68,13 @@ def inputs(tmp_path):
         'baseline': 'act4-inputs', 'upstream_head': 'a' * 40}}}))
     (base / 'pr-series').mkdir()
     (base / 'pr-series/plan.yaml').write_text(yaml.safe_dump({'prs': [
-        {'issue': 'F1', 'title': 'Drop obsolete generator input', 'body': 'Read the current input and remove the old source.',
+        {'issue': 'F1', 'title': 'testgen: Drop obsolete generator input',
+         'body': {'problem': 'generator.py still reads the retired input.', 'cause': 'generator.py:1 names the old source.',
+                  'changes': ['Select the current input.', 'Stop reading the retired source.', 'Delete gone.S.'],
+                  'impact': 'Input selection only; emitted values are unchanged.', 'reproduce': 'make spike EXTENSIONS=H',
+                  'conflicts': 'Open PRs not checked; compare generator input changes before submitting.'},
          'checks': ['regeneration'], 'paths': ['generator.py', 'gone.S'], 'partial': True},
-        {'issue': 'I2', 'title': 'Check generated values', 'body': 'Check the emitted value to expose mismatches.',
+        {'issue': 'I2', 'title': 'testgen: Check generated values', 'body': VALUE_BODY,
          'checks': ['run_0'], 'paths': ['generator.py']},
     ]}))
     (base / 'pr-series/PR-01.patch').write_bytes(FIRST)
@@ -89,6 +100,8 @@ def test_review_package_is_scoped_reproducible_and_readable(inputs):
     with zipfile.ZipFile(package) as archive:
         members = set(archive.namelist())
         assert archive.testzip() is None
+        assert 'LINKS.md' in archive.read('README.md').decode()
+        assert 'Offline: [prs/PR-01/message.md]' in archive.read('LINKS.md').decode()
         assert {'sources/generator.py', 'dependency-patches/model.patch', 'final.md', 'changes.patch',
                 'intermediate/H/review-results/final.md', 'intermediate/H/reports/design_review.md'} <= members
         assert archive.read('sources/generator.py') == b'current\nchecked\n'
@@ -101,6 +114,11 @@ def test_review_package_is_scoped_reproducible_and_readable(inputs):
         shutil.copytree(checkout.parent / 'act4-inputs', destination)
         subprocess.run(['git', 'init', '-q', str(destination)], check=True)
         for label in ('PR-01', 'PR-02'):
+            message = archive.read(f'prs/{label}/message.md').decode()
+            trailer = 'Co-authored-by: UnityChip verfication AI-Agent<unitychip@bosc.ac.cn>'
+            assert message.endswith('\n\n' + trailer + '\n') and message.count(trailer) == 1
+            assert subprocess.check_output(['git', 'interpret-trailers', '--parse'], input=message, text=True) == trailer + '\n'
+            assert 'run_0' not in message and 'regeneration: passed' not in message
             for item in ('changes.patch', 'message.md'):
                 name = f'prs/{label}/{item}'
                 assert f']({name})' in report and archive.read(name) == (root / name).read_bytes()
@@ -109,7 +127,10 @@ def test_review_package_is_scoped_reproducible_and_readable(inputs):
                 assert (destination / 'generator.py').read_bytes() == b'current\nunchecked\n'
         assert (destination / 'generator.py').read_bytes() == (checkout / 'generator.py').read_bytes()
         assert not (destination / 'gone.S').exists()
-        assert archive.read('prs/PR-02/message.md').startswith(b'Check generated values\n\nCheck the emitted value')
+        assert archive.read('prs/PR-02/message.md').decode().split('\n\n') == [
+            'testgen: Check generated values', VALUE_BODY['problem'], f'Cause: {VALUE_BODY["cause"]}',
+            '- Read the emitted value.\n- Compare it with the expected value.\n- Report mismatches.',
+            f'Scope: {VALUE_BODY["impact"]}\nReproduce: `make spike EXTENSIONS=H`', f'Conflicts: {VALUE_BODY["conflicts"]}', trailer + '\n']
         assert not any(name.endswith(('stale.patch', 'gone.S', '.dat', '.elf', '.zip')) for name in members)
         assert b'gone.S' in archive.read('README.md')
         sums = archive.read('SHA256SUMS').decode().splitlines()
@@ -118,6 +139,122 @@ def test_review_package_is_scoped_reproducible_and_readable(inputs):
     ok, result = checker.do_check(is_complete=True)
     assert ok, result
     assert package.read_bytes() == snapshot
+
+
+def test_link_index_distinguishes_retained_files_and_rejects_broken_core_links(inputs):
+    """Do not copy raw evidence or replace a good archive when a required link breaks."""
+    root, base, _, checker = inputs
+    report = root / 'final.md'
+    with report.open('a') as stream:
+        stream.write('\n[raw](intermediate/H/native-validation/raw.dat)\n\n[optional](dependency-patches/absent/)\n')
+    ok, result = checker.do_check()
+    assert ok, result
+    archive = Path(result['archive'])
+    with zipfile.ZipFile(archive) as bundle:
+        index = bundle.read('LINKS.md').decode()
+        assert 'Workspace only: `intermediate/H/native-validation/raw.dat`' in index
+        assert hashlib.sha256((base / 'native-validation/raw.dat').read_bytes()).hexdigest() in index
+        assert 'not present' in index
+        assert 'intermediate/H/native-validation/raw.dat' not in bundle.namelist()
+        assert bundle.read('final.md') == report.read_bytes()
+    before = archive.read_bytes()
+    with report.open('a') as stream:
+        stream.write('\n[missing draft](prs/PR-99/message.md)\n')
+    ok, failure = checker.do_check()
+    assert not ok and 'required offline link' in failure['error'] and archive.read_bytes() == before
+
+
+def test_report_lists_marked_postimages_not_deleted_or_unreviewed_files(inputs):
+    """Review only surviving source headers in the accepted patch, including CRLF and large indivisible drafts."""
+    root, base, checkout, checker = inputs
+    name = 'generators/testgen/scripts/values.py'
+    header = SOURCE_COMMENT.encode() + b'\r\n'
+    content = header + b''.join(f'value_{index} = {index}\n'.encode() for index in range(99))
+    (checkout / name).parent.mkdir(parents=True)
+    (checkout / name).write_bytes(content)
+    (checkout / 'unreviewed.py').write_bytes(header)
+    (checkout.parent / 'act4-inputs/gone.S').write_bytes(header + b'old\n')
+    deletion = b'@@ -1,2 +0,0 @@\n-' + header + b'-old\n'
+    added = f'diff --git a/{name} b/{name}\nnew file mode 100644\n--- /dev/null\n+++ b/{name}\n@@ -0,0 +1,100 @@\n'.encode()
+    change = AGGREGATE.replace(b'@@ -1 +0,0 @@\n-old\n', deletion) + added + b''.join(b'+' + line for line in content.splitlines(keepends=True))
+    (root / 'changes.patch').write_bytes(change)
+    (base / 'pr-series/PR-01.patch').write_bytes(FIRST.replace(b'@@ -1 +0,0 @@\n-old\n', deletion))
+    accepted = base / 'review/final-accepted.json'
+    data = json.loads(accepted.read_bytes())
+    data['changed_paths'].append(name)
+    data['source_changes'][1]['paths'].append(name)
+    accepted.write_text(json.dumps({**data, 'patch_sha256': hashlib.sha256(change).hexdigest()}))
+    plan_path = base / 'pr-series/plan.yaml'
+    plan = yaml.safe_load(plan_path.read_bytes())
+    plan['prs'][1]['paths'].append(name)
+    plan_path.write_text(yaml.safe_dump(plan))
+    receipt = base / 'native-validation/receipt.json'
+    data = json.loads(receipt.read_bytes())
+    data['basis']['sources'][name] = hashlib.sha256(content).hexdigest()
+    receipt.write_text(json.dumps(data))
+    prepare = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
+    assert prepare.do_check()[0]
+    ok, result = checker.do_check()
+    assert ok, result
+    with zipfile.ZipFile(result['archive']) as archive:
+        report = archive.read('final.md').decode()
+        assert report == (root / 'final.md').read_text() and 'Review size:' in report
+        section = report.split('## Source attribution review\n', 1)[1].split('<!-- /ACT4 pr_series -->', 1)[0]
+        assert [row for row in section.splitlines() if row.startswith('- ')] == [f'- `{name}`']
+        assert 'Generated by UCAgent' in section and 'Assisted by UCAgent' in section
+        assert archive.read('sources/' + name) == content
+
+
+@pytest.mark.parametrize(('overrides', 'expected'), [
+    ({'cause': 'The check is missing.'}, 'file:line'), ({'cause': 'generator.py:0'}, 'file:line'),
+    ({'changes': ['One.', 'Two.']}, '3–5'), ({'changes': list('abcdef')}, '3–5'),
+    ({'changes': ['One.', 'one.', 'Three.']}, 'distinct'), ({'reproduce': 'make spike\nmake coverage'}, 'one nonempty'),
+    ({'impact': '90% of cases.'}, 'numerator/denominator'), ({'impact': 'Signed-off-by: Reviewer'}, 'remove trailers'),
+    ({'conflicts': ''}, 'conflicts'), ({'unexpected': 'extra'}, 'body must map'),
+])
+def test_invalid_submission_details(overrides, expected):
+    """Reject ambiguous, unverifiable or misattributed message fields before drafting."""
+    with pytest.raises(ValueError, match=expected):
+        render_pr_message('testgen: Check values', {**VALUE_BODY, **overrides}, 'PR-02')
+
+
+def test_submission_title_anchors_and_character_budget():
+    """Count the rendered body including its trailer, not the title or the raw YAML."""
+    title = 'Coverage: Count checked values'
+    body = {**VALUE_BODY, 'cause': 'norm:value-check requires comparison.', 'impact': '9/10 = 90% of cases are checked.'}
+    for invalid in ('Count checked values', 'Coverage: ', 'Coverage: Count\nvalues'):
+        with pytest.raises(ValueError, match='title'):
+            render_pr_message(invalid, body, 'PR-02')
+    text = render_pr_message(title, body, 'PR-02').split('\n\n', 1)[1].rstrip('\n')
+    body['impact'] += 'x' * (1000 - len(text))
+    assert len(render_pr_message(title, body, 'PR-02').split('\n\n', 1)[1].rstrip('\n')) == 1000
+    body['impact'] += 'x'
+    with pytest.raises(ValueError, match='1001-character body'):
+        render_pr_message(title, body, 'PR-02')
+
+
+@pytest.mark.parametrize('privileged', [True, False])
+def test_delivery_preflight_collects_independent_actionable_missing_inputs(inputs, privileged):
+    """Return all independently detectable requirements for the selected workflow without writes."""
+    root, base, _, checker = inputs
+    accepted = base / 'review/final-accepted.json'
+    accepted.write_text(json.dumps({**json.loads(accepted.read_bytes()), 'summary': 'Retained review summary.'}))
+    partial = base / 'pr-series/PR-01.patch'
+    partial.unlink()
+    plan_path = base / 'pr-series/plan.yaml'
+    plan = yaml.safe_load(plan_path.read_bytes())
+    del plan['prs'][0]['body']['conflicts']
+    plan_path.write_text(yaml.safe_dump(plan))
+    tool = ACT4DeliveryPreflight(workspace=checker.workspace, output='runs/assets', suite='H', privileged=privileged)
+    before = (root / 'final.md').read_bytes()
+    result = tool.invoke({})
+    paths = [issue['artifact'] for issue in result['issues']]
+    assert not result['ready_for_check'] and 'final.md' in paths and 'intermediate/H/pr-series/PR-01.patch' in paths
+    assert any(item['artifact'].endswith('pr-series/plan.yaml') and 'PR-01' in item['next_action'] and 'conflicts' in item['next_action']
+               for item in result['issues'])
+    assert ('intermediate/H/reports/H_ai_review.yaml' in paths) is privileged
+    assert 'final.md' in result['hash_after_render'] and any(item['path'] == 'prs/PR-02/changes.patch' for item in result['generated_by_check'])
+    assert (root / 'final.md').read_bytes() == before and not partial.exists()
 
 
 @pytest.mark.parametrize('dependency_only', [False, True])
@@ -140,6 +277,7 @@ def test_review_package_empty_contribution(inputs, dependency_only):
         assert not any(name.startswith(('prs/', 'sources/')) for name in archive.namelist())
         assert ('dependency-patches/model.patch' in archive.namelist()) == dependency_only
         assert b'no upstream PR' in archive.read('final.md')
+        assert b'no attribution choice is needed' in archive.read('final.md')
 
 
 @pytest.mark.parametrize('problem', ['source', 'patch', 'dependency', 'deletion', 'report', 'symlink', 'traversal', 'draft', 'message', 'index'])
@@ -179,7 +317,8 @@ def test_invalid_inputs_do_not_publish_or_replace_archive(inputs, problem):
     ('missing_plan', 'plan.yaml'), ('unknown_job', 'checks'), ('unrelated_path', 'source_changes'),
     ('bad_base', 'PR-01'), ('empty_pr', 'empty patch'), ('temporary_edit', 'temporary edit'),
     ('incomplete', 'remaining differences'), ('missing_finding', 'remaining fixed source findings'),
-    ('wrong_members', 'expected'), ('no_message', 'rationale'), ('markers', 'marker'),
+    ('wrong_members', 'expected'), ('no_message', 'body must map'), ('markers', 'marker'),
+    ('repeated_credit', 'remove trailers'), ('duplicate_claim', 'title repeats PR-01'),
 ])
 def test_bad_pr_plans_cannot_replace_a_verified_handoff(inputs, problem, expected):
     """Reject unsupported scopes, fabricated evidence and non-equivalent splits before replacing reviewed output."""
@@ -211,6 +350,10 @@ def test_bad_pr_plans_cannot_replace_a_verified_handoff(inputs, problem, expecte
         first['paths'] = ['generator.py']
     elif problem == 'no_message':
         last['body'] = ''
+    elif problem == 'repeated_credit':
+        last['body']['conflicts'] = PR_COAUTHOR
+    elif problem == 'duplicate_claim':
+        last['title'] = first['title'].upper()
     elif problem == 'markers':
         (root / 'final.md').write_text('# H report\n\nNo PR index\n')
     plan_path.write_text(yaml.safe_dump(plan))

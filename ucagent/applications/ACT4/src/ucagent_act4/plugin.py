@@ -86,5 +86,5 @@ def get_plugin() -> Plugin:
             ),
         ),
         requires_ucagent=">=2.0.0,<3.0.0",
-        python_requirements=("PyYAML>=6,<7", "jsonschema>=4.18,<5"),
+        python_requirements=("PyYAML>=6,<7", "jsonschema>=4.18,<5", "markdown-it-py>=3,<5"),
     )

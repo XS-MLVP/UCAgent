@@ -23,6 +23,7 @@ from ucagent.core.plugins import (
 )
 from ucagent import Config
 from ucagent import VerifyAgent
+from ucagent.interfaces.server.api_mcp import _collect_mcp_tools
 
 
 def test_plugin_descriptor_and_resources_validate() -> None:
@@ -276,8 +277,24 @@ def test_agent_starts_with_complete_workflow(
         assert manual_checker.manual_root == expected_manual
         assert agent.cfg.un_write_dirs == ["guide_doc", "act4-inputs", "act4-inputs-dependencies"]
         assert agent.cfg.write_dirs == ["act4_assets", "riscv-arch-test", "capabilities"]
+        with pytest.raises(ValueError, match='Required workflow MCP tools.*EditTextFile'):
+            _collect_mcp_tools(agent, no_file_ops=True)
+        exposed = {tool.name: tool for tool in _collect_mcp_tools(agent, no_file_ops=False)}
+        plan = 'act4_assets/intermediate/Sstc/review/isa-plan.yaml'
+        (workspace / plan).parent.mkdir(parents=True, exist_ok=True)
+        status_args = {'action': 'status', 'document': 'isa-plan'}
+        assert 'EditTextFile' in exposed['ACT4ReviewDocument'].invoke(status_args)['next_action']
+        early_update = exposed['ACT4ReviewDocument'].invoke({'action': 'update', 'document': 'isa-plan'})
+        assert not early_update['ok'] and 'EditTextFile' in early_update['next_action']
+        exposed['EditTextFile'].invoke({'path': plan, 'content': 'suite: Sstc\n'})
+        assert (workspace / plan).read_text() == 'suite: Sstc\n'
+        assert 'Call Check' in exposed['ACT4ReviewDocument'].invoke(status_args)['next_action']
+        protected = 'act4-inputs/isa-plan.yaml'
+        (workspace / protected).parent.mkdir(exist_ok=True)
+        exposed['EditTextFile'].invoke({'path': protected, 'content': 'suite: Sstc\n'})
+        assert not (workspace / protected).exists()
         assert agent.cfg.template == ""
-        assert [tool.name for tool in agent.tool_list_plugin] == ["ACT4ReviewDocument", "ACT4Resources"]
+        assert [tool.name for tool in agent.tool_list_plugin] == ["ACT4ReviewDocument", "ACT4DeliveryPreflight", "ACT4Resources"]
         assert all(tool.generation for tool in agent.tool_list_plugin if tool.name == "ACT4Resources")
         assert '"test_suite": "Sstc"' in agent.workflow_template_context["ACT4_SUITE_SCOPE"]
         assert "{ACT4_SUITE_SCOPE}" not in agent.cfg.mission.prompt.system

@@ -21,6 +21,7 @@ from .checkers.act4_review_checker import (
     TOPICS, CitationValidationError, experiment_sources, read_review_quote,
     review_citation_sources, safe_path,
 )
+from .delivery_preflight import ACT4DeliveryPreflight
 
 
 class ReviewDocumentArgs(BaseModel):
@@ -346,4 +347,5 @@ def create_review_tools(context: PluginContext) -> list[UCTool]:
     suite = context.cfg.get_value("_temp_cfg")["DUT"]
     return [ACT4ReviewDocument(workspace=str(context.workspace), suite=suite,
         review_dir=f"{context.output_dir}/intermediate/{suite}/review", write_dirs=list(context.write_dirs),
-        un_write_dirs=list(context.un_write_dirs))]
+        un_write_dirs=list(context.un_write_dirs)), ACT4DeliveryPreflight(workspace=str(context.workspace),
+        output=context.output_dir, suite=suite, privileged=context.cfg.get_value('template_overwrite.PROJECT') == 'act4_priv_suite_generate')]
