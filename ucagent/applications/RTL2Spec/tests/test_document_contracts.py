@@ -5,6 +5,7 @@ import json
 import pytest
 
 from conftest import RTL, draft
+from rtl2spec.contracts import contract_rows, validate_contract
 from rtl2spec.documents import ARTIFACT_TEXT, GUIDES, QUALITY_TEMPLATE, TEMPLATE, document_sections, artifact_paths, generate_port_scaffold, markdown_tokens, update_metadata
 from rtl2spec.generic_evidence import generate_generic, record_generic_related_sources, validate_generic_evidence
 from rtl2spec.review import prepare_review
@@ -22,6 +23,20 @@ def documents(tmp_path):
     record_generic_related_sources(tmp_path, "Sbuffer", "Generic", ["helper.sv"])
     draft(tmp_path)
     return tmp_path
+
+
+def test_plan_status_diagnostic_uses_its_own_physical_line(documents):
+    """Report a plan edit against the plan's physical coordinates."""
+    design, plan, report = artifact_paths(documents, 'Sbuffer')
+    plan_text = plan.read_text()
+    row = contract_rows(plan_text)['coverage'][0]
+    lines = plan_text.splitlines()
+    lines[row['line'] - 1] = lines[row['line'] - 1].replace(row['cells'][8], 'Pass', 1)
+    manifest, ports = validate_generic_evidence(documents, 'Sbuffer', 'Generic')
+    issues = validate_contract(documents, 'Sbuffer', manifest, ports, design.read_text(),
+                               '\n'.join(lines), report.read_text(), 'outputs')
+    assert any(issue['rule'] == 'STATUS_VALUE' and issue['artifact'] == f'outputs/{plan.name}'
+               and issue['line'] == row['line'] for issue in issues)
 
 
 def test_metadata_preserves_other_hashes_and_three_column_tables(documents):

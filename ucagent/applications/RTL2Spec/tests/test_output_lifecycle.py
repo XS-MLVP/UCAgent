@@ -183,6 +183,24 @@ def test_scaffold_preserves_drafts_and_only_fills_missing_files(command, workspa
     assert design.read_bytes() == b"author's revision\r\n" and report.read_bytes() == b""
 
 
+def test_analysis_scaffold_restores_missing_plan_only(hierarchy_workspace, capture_evidence):
+    """Restore the missing companion with its backlink and preserve both existing drafts."""
+    from rtl2spec.documents import artifact_paths, scaffold_documents
+    from rtl2spec.fmagent_workflow import FMAgentAnalysisSettings
+
+    root = hierarchy_workspace
+    capture_evidence(settings=FMAgentAnalysisSettings())
+    assert scaffold_documents(root, 'Sbuffer', 'DefaultConfig')['ok']
+    design, plan, report = artifact_paths(root, 'Sbuffer')
+    design.write_bytes(design.read_bytes() + b'\r\nExisting edit.\r\n')
+    authored = (design.read_bytes(), report.read_bytes())
+    plan.unlink()
+    result = scaffold_documents(root, 'Sbuffer', 'DefaultConfig')
+    assert result['created'] == [f'outputs/{plan.name}']
+    assert authored == (design.read_bytes(), report.read_bytes())
+    assert f']({design.name})' in plan.read_text()
+
+
 @pytest.mark.parametrize("conflict", ["symlink", "directory", "protected"])
 def test_scaffold_preflights_all_three_destinations(command, workspace, conflict):
     from rtl2spec.documents import artifact_paths

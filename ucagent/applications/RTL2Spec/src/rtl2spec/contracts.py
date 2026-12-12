@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlsplit
 
 from . import documents
 from .documents import ARTIFACT_TEXT, ID_RE, document_sections, markdown_rows, markdown_tokens, prose_text, port_locations
-from .evidence import local_path
+from .evidence import XIANGSHAN_SCHEMA_VERSION, local_path
 from .registers import check_registers
 from .interface_definitions import check_document_interfaces, verified_definition
 
@@ -71,6 +71,16 @@ def contract_rows(text: str) -> dict[str, list[dict]]:
         header = expected[offset]['header'] if len(expected) > offset else None
         result[key] = [row for table in actual.get(title, []) if table['header'] == header for row in table['rows']]
     return result
+
+
+def analysis_evidence_files(manifest: dict) -> set[str]:
+    """List the extra files recorded by a validated XiangShan analysis manifest."""
+    if manifest.get('schema_version') != XIANGSHAN_SCHEMA_VERSION or 'source_baseline' in manifest:
+        return set()
+    files = {manifest['fmagent_handoff'], manifest['fmagent_ports_summary']}
+    for module in manifest['modules']:
+        files.update({module['rtl_source'], f"{module['rtl_name']}.preprocessed.sv", module['ports_file']})
+    return files
 
 
 def source_locations(value: str, artifact: Path, root: Path) -> list[tuple[str, int, int]]:
@@ -353,6 +363,7 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
 
     registered = {f'{output_dir}/evidence/{module}.sv', f'{output_dir}/evidence/ports.csv', f'{output_dir}/evidence/manifest.json'}
     registered.update(s['path'] for s in manifest['related_sources'])
+    registered.update(f'{output_dir}/evidence/{name}' for name in analysis_evidence_files(manifest))
     if 'source_baseline' in manifest:
         registered.update(s['path'] for s in manifest['source_state']['files'])
         registered.update({f'{output_dir}/evidence/{module}.preprocessed.sv', f'{output_dir}/evidence/source_map.json'})

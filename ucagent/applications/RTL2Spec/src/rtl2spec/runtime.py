@@ -286,6 +286,7 @@ def main() -> int:
             "scaffold",
             "review",
             "finalize",
+            "fill_ports",
             "cache-check",
             "generic_preflight",
             "generic_evidence",
@@ -307,6 +308,7 @@ def main() -> int:
     parser.add_argument("--related-module", action="append", default=[])
     parser.add_argument("--related-file", action="append", default=[])
     parser.add_argument("--analysis", type=json.loads, help=argparse.SUPPRESS)
+    parser.add_argument("--port-rules-file")
     args = parser.parse_args()
     generic = args.action.startswith("generic_")
     related_action = "generic_related_sources" if generic else "related_sources"
@@ -329,17 +331,28 @@ def main() -> int:
     try:
         if args.action == "cache-check":
             check_cache(root, args.rtl, args.module, args.config)
-        elif args.action.removeprefix("generic_") in {"ports", "scaffold", "review", "finalize"}:
-            from .documents import generate_port_scaffold, scaffold_documents
+        elif args.action.removeprefix("generic_") in {"ports", "scaffold", "review", "finalize", "fill_ports"}:
+            from .documents import fill_port_table, generate_port_scaffold, scaffold_documents
             from .review import prepare_review, finalize
 
             action = args.action.removeprefix("generic_")
             if action == "ports":
                 path = generate_port_scaffold(root, args.module, args.config, generic=generic, output_dir=args.output)
                 result = {"ok": True, "artifact": str(path.relative_to(root))}
+            elif action == 'fill_ports':
+                result = fill_port_table(root, args.module, args.config, output_dir=args.output, port_rules_file=args.port_rules_file)
             else:
+                options = {}
+                if not generic and args.analysis is not None:
+                    if action == 'review':
+                        from .fmagent_workflow import FMAgentAnalysisSettings
+
+                        options['analysis'] = FMAgentAnalysisSettings.model_validate(args.analysis)
+                    elif action == 'finalize':
+                        options['analysis'] = True
                 operation = {"scaffold": scaffold_documents, "review": prepare_review, "finalize": finalize}[action]
-                options = {'export_figures': args.export_figures} if action == 'finalize' else {}
+                if action == 'finalize':
+                    options['export_figures'] = args.export_figures
                 result = operation(root, args.module, args.config, generic=generic, output_dir=args.output, **options)
             print(json.dumps(result, ensure_ascii=False))
             return 0 if result["ok"] else 1

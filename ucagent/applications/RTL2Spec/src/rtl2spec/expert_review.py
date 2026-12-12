@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import quote
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from .contracts import source_locations
+from .contracts import analysis_evidence_files, source_locations
 from .documents import markdown_tokens
 from .evidence import digest, read_json, receipt
 from .figures import atlas
@@ -72,7 +72,8 @@ def source_files(root: Path, module: str, output_dir: str, manifest: dict) -> di
     return hashes
 
 
-def reading_guide(module: str, output_dir: str, record: dict, manifest: dict, review: dict) -> bytes:
+def reading_guide(module: str, output_dir: str, record: dict, manifest: dict, review: dict,
+                  packaged_sources: set[str] | None = None) -> bytes:
     """Index the actual module baseline and review items without inventing functional claims."""
     folder = quote(output_dir, safe='/')
     baseline = manifest.get('xiangshan_commit') or manifest['source_baseline']
@@ -80,6 +81,16 @@ def reading_guide(module: str, output_dir: str, record: dict, manifest: dict, re
     limitation = '生成不完整，请先核对 OPEN-GENERATION-PARTIAL。' if manifest['generation_status'] == 'partial' else ''
     definition = manifest.get('interface_definition')
     interface_note = f" 对照[用户接口定义]({quote(definition['path'])})复核附录 A 的接口规则和逐信号属性，优先确认缺少实现依据的开放项。" if definition else ''
+    analysis_note = ''
+    if analysis_evidence_files(manifest):
+        evidence = f'{folder}/evidence'
+        extras = [f'\n[模块层次与 Scala 映射]({evidence}/{manifest["fmagent_handoff"]})及[端口摘要]({evidence}/{manifest["fmagent_ports_summary"]})记录了本次分析的输入。']
+        for item in manifest['modules']:
+            name = item['rtl_name']
+            path = item['scala']['path']
+            if path and path not in (packaged_sources or set()):
+                extras.append(f'- [{name} RTL]({evidence}/{item["rtl_source"]})对应香山提交 `{baseline}` 的 `{path}`。该 Scala 源码用于定位模块声明与生成上下文，可从该提交查阅。')
+        analysis_note = '\n'.join(extras) + '\n'
     return f"""
 # {module} 专家评审包
 
@@ -90,7 +101,7 @@ def reading_guide(module: str, output_dir: str, record: dict, manifest: dict, re
 1. 先读[设计文档]({folder}/{module}_design_document_zh.md)的摘要、行为和开放项。请重点核对接受条件、优先级和逐拍时序。
 2. 在[验证计划]({folder}/{module}_verification_plan_zh.md)中按行为编号核对检查点、覆盖与场景。计划项不代表已执行。
 3. 再看[质量报告]({folder}/{module}_document_quality_review.md)和[逐项复核]({folder}/semantic_review.json)。反馈请给出行为编号、源码行和反例。
-4. 对照[模块 RTL]({folder}/evidence/{module}.sv)、[端口表]({folder}/evidence/ports.csv)及[证据清单]({folder}/evidence/manifest.json)。源码行号以解压目录为根。{interface_note}
+4. 对照[模块 RTL]({folder}/evidence/{module}.sv)、[端口表]({folder}/evidence/ports.csv)及[证据清单]({folder}/evidence/manifest.json)。源码行号以解压目录为根。{interface_note}{analysis_note}
 
 [文档验收记录]({folder}/validation.json)仅证明文档和证据通过本次检查，不代表硬件功能签核。仿真：{record['simulation']}；形式化：{record['formal']}；语义证明：{record['semantic_proof']}。
 
@@ -120,18 +131,20 @@ def publish_bundle(root: Path, module: str, output_dir: str, accepted: bytes, ch
                'evidence/ports.md', f'evidence/{module}.sv'}
     if 'source_baseline' in manifest:
         allowed.update({'evidence/source_map.json', f'evidence/{module}.preprocessed.sv'})
+    allowed.update(f'evidence/{name}' for name in analysis_evidence_files(manifest))
     if signed.keys() - allowed:
         raise ValueError(f'Unexpected expert review evidence: {sorted(signed.keys() - allowed)}; move unrelated files out of evidence and rerun finalize')
     hashes = {f'{output_dir}/{relative}': expected for relative, expected in signed.items()}
     validation_hash = hashlib.sha256(accepted).hexdigest()
-    hashes.update(source_files(root, module, output_dir, manifest))
+    sources = source_files(root, module, output_dir, manifest)
+    hashes.update(sources)
     if 'interface_definition' in manifest:
         definition = manifest['interface_definition']
         hashes[definition['path']] = definition['sha256']
     with tempfile.TemporaryDirectory(dir=archive.parent) as temporary:
         staged = Path(temporary) / archive.name
         with ZipFile(staged, 'w', ZIP_DEFLATED) as bundle:
-            guide = reading_guide(module, output_dir, record, manifest, accepted_json('semantic_review.json'))
+            guide = reading_guide(module, output_dir, record, manifest, accepted_json('semantic_review.json'), set(sources))
             if export_figures:
                 design_name = f'{module}_design_document_zh.md'
                 design = workspace_file(root, f'{output_dir}/{design_name}').read_bytes()

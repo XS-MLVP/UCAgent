@@ -231,7 +231,37 @@ def constant_decodes(text: str, module: str, overrides: dict | None) -> dict:
     return found
 
 
-def assignment_facts(text: str, module: str) -> list[dict]:
+def state_drive_lines(text: str, module: str) -> set[int]:
+    """Locate assignments and instance connections in the selected active module."""
+    slang, tree = syntax_tree(text)
+    lines = set()
+    kind = slang.SyntaxKind
+
+    def collect_line(part):
+        if isinstance(part, slang.Token) and part.rawText:
+            lines.add(slang_source_line(tree, part.location))
+
+    def visit(node):
+        if not isinstance(node, slang.SyntaxNode):
+            return
+        if node.kind == kind.Declarator:
+            if node.parent.kind not in {kind.NetDeclaration, kind.DataDeclaration} or node.initializer is None:
+                return
+        elif node.kind == kind.NamedPortConnection:
+            if node.expr is None and node.openParen.kind == slang.TokenKind.OpenParenthesis:
+                return
+        elif not (node.kind.name.endswith('AssignmentExpression') and hasattr(node, 'left')) and node.kind not in {
+            kind.OrderedPortConnection, kind.WildcardPortConnection,
+        }:
+            return
+        node.visit(collect_line)
+
+    for declaration in module_declarations(slang, tree, module):
+        declaration.visit(visit)
+    return lines
+
+
+def assignment_facts(text: str, module: str, *, analysis: bool = False, reset_port: str | None = None) -> list[dict]:
     """Extract assignments with exact guards/events, excluding unsupported control scopes."""
     # Re-preprocessing authored evidence without its compilation-unit macro
     # state could turn an inactive branch into a fact about the selected build.
@@ -244,7 +274,20 @@ def assignment_facts(text: str, module: str) -> list[dict]:
 
     def visit(node):
         """Inspect assignment nodes while preserving their enclosing process conditions."""
-        if not isinstance(node, slang.SyntaxNode) or node.kind not in {
+        if not isinstance(node, slang.SyntaxNode):
+            return
+        if analysis and node.kind == slang.SyntaxKind.NetDeclaration:
+            owner = node.parent
+            if (owner.kind == slang.SyntaxKind.ModuleDeclaration and owner.header.name.valueText == module
+                    and node.delay is None):
+                for decl in node.declarators:
+                    if isinstance(decl, slang.SyntaxNode) and decl.initializer is not None:
+                        facts.append({"lhs": decl.name.valueText, "rhs": str(decl.initializer.expr).strip(),
+                                      "operator": "=", "process": "continuous", "event": None, "guards": [],
+                                      "start_line": slang_source_line(tree, decl.sourceRange.start),
+                                      "end_line": slang_source_line(tree, decl.sourceRange.end)})
+            return
+        if node.kind not in {
             slang.SyntaxKind.AssignmentExpression, slang.SyntaxKind.NonblockingAssignmentExpression,
         }:
             return
@@ -254,6 +297,9 @@ def assignment_facts(text: str, module: str) -> list[dict]:
         guards = []
         event = None
         event_edge = None
+        edge_triggered = False
+        event_line = None
+        event_guard_depth = 0
         process = None
         while parent is not None:
             kind = parent.kind
@@ -284,10 +330,16 @@ def assignment_facts(text: str, module: str) -> list[dict]:
                             event_signals.append(child)
 
                     parent.timingControl.visit(collect_event_signal)
-                    if len(event_signals) != 1:
+                    edges = [str(signal.edge).strip() for signal in event_signals]
+                    if len(edges) != 1 and not (analysis and len(edges) > 1 and guards
+                                                and all(edge in {'posedge', 'negedge', 'edge'} for edge in edges)):
                         return
-                    event_edge = str(event_signals[0].edge).strip()
+                    event_edge = edges[0]
+                    edge_triggered = all(edge in {'posedge', 'negedge'} for edge in edges)
                 event = str(parent.timingControl).strip()
+                if reset_port is not None:
+                    event_line = slang_source_line(tree, parent.timingControl.sourceRange.start)
+                    event_guard_depth = len(guards)
             elif kind in {slang.SyntaxKind.AlwaysBlock, slang.SyntaxKind.AlwaysFFBlock,
                           slang.SyntaxKind.AlwaysCombBlock, slang.SyntaxKind.AlwaysLatchBlock}:
                 process = str(parent.keyword).strip()
@@ -304,10 +356,16 @@ def assignment_facts(text: str, module: str) -> list[dict]:
                     return
                 start = tree.sourceManager.getLineNumber(node.sourceRange.start)
                 end = tree.sourceManager.getLineNumber(node.sourceRange.end)
-                facts.append({"lhs": str(node.left).strip(), "rhs": str(node.right).strip(),
-                              "operator": node.operatorToken.rawText, "process": process,
-                              "event": event, "guards": list(reversed(guards)),
-                              "start_line": start, "end_line": end})
+                fact = {"lhs": str(node.left).strip(), "rhs": str(node.right).strip(),
+                        "operator": node.operatorToken.rawText, "process": process,
+                        "event": event, "guards": list(reversed(guards)),
+                        "start_line": start, "end_line": end}
+                if event_line is not None:
+                    fact.update(event_line=event_line, event_guard_depth=len(guards) - event_guard_depth,
+                                direct_target=(node.left.identifier.valueText
+                                               if node.left.kind == slang.SyntaxKind.IdentifierName else None),
+                                edge_triggered=edge_triggered and process in {'always', 'always_ff'})
+                facts.append(fact)
                 return
             elif kind not in {slang.SyntaxKind.ExpressionStatement, slang.SyntaxKind.SequentialBlockStatement,
                               slang.SyntaxKind.ElseClause}:
@@ -350,3 +408,61 @@ def port_shape(port: dict) -> str:
     """Serialize direction, packed element width and any fixed unpacked dimensions."""
     direction = {"input": "I", "output": "O", "inout": "IO"}[port["direction"]]
     return f"{direction}/{port['width']}" + port.get("unpacked_range", "")
+
+
+def has_reset_port(ports: list[dict], name: str) -> bool:
+    """Identify the configured input by its exact RTL name."""
+    return any(port['name'] == name and port['direction'] == 'input' for port in ports)
+
+
+def reset_mode(fact: dict, name: str) -> str | None:
+    """Classify an outer reset branch with a clock edge and optional matching reset edge."""
+    if (fact['process'] not in {'always', 'always_ff'} or not fact['event'] or not fact['guards']
+            or fact['guards'][0]['branch'] != 'then' or fact.get('event_guard_depth')):
+        return None
+    condition = expression_tokens(fact['guards'][0]['condition'])
+    if condition not in {(name,), ('!', name), ('~', name)}:
+        return None
+    polarity = 'high' if condition == (name,) else 'low'
+    edges = {'posedge': 'high', 'negedge': 'low'}
+    event = expression_tokens(fact['event'], event=True)
+    match event:
+        case ('@', '(', edge, clock, ')') if edge in edges and clock != name:
+            return f'sync_active_{polarity}'
+        case ('@', '(', edge, first, 'or' | ',', other, second, ')') if (
+            edge in edges and other in edges and first != second and name in (first, second)
+            and edges[edge if first == name else other] == polarity
+        ):
+            return f'async_active_{polarity}'
+    return None
+
+
+def observe_reset(text: str, module: str, ports: list[dict], path: str, name: str) -> dict:
+    """Describe supported reset idioms observed in the captured XiangShan root view."""
+    present = has_reset_port(ports, name)
+    result = {'port': name, 'has_reset_port': present, 'status': 'no_reset_port', 'samples': [], 'evidence_lines': []}
+    if not present:
+        result['reason'] = 'missing_input'
+        return result
+    port = next(port for port in ports if port['name'] == name)
+    if port['width'] != 1 or any(port.get(key) for key in ('range', 'packed_dimensions', 'unpacked_range')):
+        result.update(status='undetermined', reason='reset_input_is_not_scalar')
+        return result
+    samples = {}
+    try:
+        for fact in assignment_facts(text, module, analysis=True, reset_port=name):
+            if (not fact.get('event_line') or not fact['guards'] or fact['guards'][0]['branch'] != 'then'
+                    or name not in expression_tokens(fact['guards'][0]['condition'])):
+                continue
+            mode = reset_mode(fact, name) or 'undetermined'
+            samples.setdefault(mode, {'mode': mode, 'event': fact['event'][:160],
+                                      'condition': fact['guards'][0]['condition'][:80],
+                                      'evidence': {'path': path, 'start_line': fact['event_line'], 'end_line': fact['end_line']}})
+    except ValueError:
+        result.update(status='undetermined', reason='cannot_extract_assignments')
+        return result
+    result['status'] = ('mixed' if len(samples.keys() - {'undetermined'}) > 1 else
+                        'undetermined' if 'undetermined' in samples else next(iter(samples), 'unobserved_in_top'))
+    result['samples'] = list(samples.values())
+    result['evidence_lines'] = [sample['evidence'] for sample in samples.values()]
+    return result

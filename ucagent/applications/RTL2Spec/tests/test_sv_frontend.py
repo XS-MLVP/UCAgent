@@ -339,3 +339,20 @@ def test_fact_expressions_cannot_inject_other_constructs(value, event):
     """A fact field must contain exactly one expression or event control."""
     with pytest.raises(ValueError):
         sv_frontend.expression_tokens(value, event=event)
+def test_analysis_assignments_are_opt_in():
+    """Use the same guarded double-edge and wire initializer in both parser modes."""
+    from rtl2spec.sv_frontend import assignment_facts
+
+    text = '''module Example(input clock, reset, input data);
+logic q;
+always_ff @(posedge clock or posedge reset)
+  if (reset) q <= 1'b0;
+  else q <= data;
+wire from_q = q;
+wire explicit_assign;
+assign explicit_assign = q;
+endmodule
+'''
+    assert [fact['lhs'] for fact in assignment_facts(text, 'Example')] == ['explicit_assign']
+    assert [fact['lhs'] for fact in assignment_facts(text, 'Example', analysis=True)] == [
+        'q', 'q', 'from_q', 'explicit_assign']

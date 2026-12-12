@@ -12,9 +12,9 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator
 
 from ucagent import PluginContext
 from ucagent.util.file_policy import is_file_writeable, wildcard_entry_overlaps, write_entry_has_wildcards
@@ -106,6 +106,24 @@ class RTL2SpecCommandArgs(BaseModel):
         return values
 
 
+class RTL2SpecAnalysisCommandArgs(RTL2SpecCommandArgs):
+    """Expose the Appendix A action only in the XiangShan analysis workflow."""
+
+    action: Literal[*get_args(RTL2SpecCommandArgs.model_fields['action'].annotation), 'fill_ports'] = Field(
+        description=RTL2SpecCommandArgs.model_fields['action'].description
+        + ' fill_ports writes the canonical Appendix A table using verified ports and interface mappings.'
+    )
+    port_rules_file: str | None = Field(default=None, description='For fill_ports, a workspace-relative POSIX path. Defaults to {OUT}/port_mapping.json.')
+
+    @field_validator('port_rules_file')
+    @classmethod
+    def check_rules_path(cls, value: str | None, info: ValidationInfo) -> str | None:
+        """Allow a custom mapping only on the workspace-local fill_ports action."""
+        if value is not None and info.data.get('action') != 'fill_ports':
+            raise ValueError('port_rules_file is only valid with fill_ports')
+        return value
+
+
 class RTL2SpecCommand(UCTool):
     """Run the plugin's packaged commands with bounded output and progress."""
 
@@ -135,15 +153,17 @@ class RTL2SpecCommand(UCTool):
         config: str = "DefaultConfig",
         related_modules: list[str] | None = None,
         related_files: list[str] | None = None,
+        port_rules_file: str | None = None,
     ) -> dict:
         """Validate paths/policy, execute one fixed action, and return bounded diagnostics."""
         try:
-            args = RTL2SpecCommandArgs(
+            args = self.args_schema(
                 action=action,
                 module=module,
                 config=config,
                 related_modules=related_modules or [],
                 related_files=related_files or [],
+                **({'port_rules_file': port_rules_file} if port_rules_file is not None else {}),
             )
         except ValidationError:
             return {
@@ -232,6 +252,8 @@ class RTL2SpecCommand(UCTool):
             targets += documents
         elif action in {"ports", "generic_ports"}:
             targets.append(evidence + "/ports.md")
+        elif action == 'fill_ports':
+            targets.append(documents[0])
         elif action in {"review", "generic_review"}:
             targets.append(self.output_dir + "/semantic_review.json")
         elif action in {"finalize", "generic_finalize"}:
@@ -336,8 +358,14 @@ class RTL2SpecCommand(UCTool):
         ]
         if self.export_figures and action in {'finalize', 'generic_finalize'}:
             command.append('--export-figures')
-        if action in {'preflight', 'evidence', 'validate', 'lint'} and self.analysis is not None:
+        if action in {'preflight', 'evidence', 'review', 'validate', 'lint', 'finalize', 'fill_ports'} and self.analysis is not None:
             command.extend(["--analysis", self.analysis.model_dump_json(by_alias=True)])
+        if port_rules_file is not None:
+            if '\x00' in port_rules_file:
+                return {"ok": False, "error_code": "INVALID_ARGUMENTS",
+                        "error": "port_rules_file cannot contain NUL",
+                        "next_action": "Pass a workspace-relative POSIX path to fill_ports."}
+            command.append(f'--port-rules-file={port_rules_file}')
         for related in args.related_modules:
             command.extend(["--related-module", related])
         for related in args.related_files:
@@ -414,6 +442,9 @@ class RTL2SpecCommand(UCTool):
             **output,
         }
         result["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        if result['ok'] and action == 'review' and self.analysis is not None:
+            review = json.loads(result['stdout'])
+            result.update({key: review[key] for key in ('reset_observation', 'next_action')})
         if not result["ok"]:
             result.update(
                 error_code="COMMAND_TIMEOUT"

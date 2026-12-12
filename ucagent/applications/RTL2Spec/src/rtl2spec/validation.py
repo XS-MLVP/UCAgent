@@ -382,7 +382,7 @@ def validate(
                     })
             if phase in {"review", "final"}:
                 artifact = f"{output_dir}/semantic_review.json"
-                validate_review(root, module, manifest, output_dir)
+                validate_review(root, module, manifest, output_dir, ports=ports)
             if phase == "final" and check_acceptance_record:
                 artifact = f"{output_dir}/validation.json"
                 validate_acceptance(root, module, config, output_dir)

@@ -21,6 +21,9 @@ from .evidence import DEFAULT_MAX_DEPTH, DEFAULT_MAX_MODULES, output_root
 from . import fmagent, fmagent_config
 
 
+ANALYSIS_WORKFLOW = "xiangshan-fmagent-analysis"
+
+
 class ScalaMapping(BaseModel):
     """Identify a Scala declaration in a workspace-relative XiangShan source file."""
 

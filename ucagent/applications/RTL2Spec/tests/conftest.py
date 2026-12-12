@@ -263,9 +263,9 @@ OPEN-FORMAL-01 保持 Open；本 fixture 不声称已经完成 formal。
 
 
 def complete_review(root: Path, module: str = "Sbuffer", config: str = "DefaultConfig", *,
-                    generic: bool = False, output_dir: str = "outputs") -> None:
+                    generic: bool = False, output_dir: str = "outputs", analysis=None) -> None:
     """Fill explicit synthetic review records for the fixture's combinational assignment."""
-    prepare_review(root, module, config, generic=generic, output_dir=output_dir)
+    prepare_review(root, module, config, generic=generic, output_dir=output_dir, analysis=analysis)
     path = root / output_dir / "semantic_review.json"
     value = json.loads(path.read_text())
     rtl = (root / output_dir / "evidence" / f"{module}.sv").read_text()

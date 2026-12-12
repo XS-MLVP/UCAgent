@@ -116,6 +116,8 @@ def capture_generic(generic_command: RTL2SpecCommand, root: Path) -> None:
     for action in ("generic_lint", "generic_finalize"):
         result = generic_command._run(action, "GenericBlock", config="Generic")
         assert result["ok"], result
+    record = json.loads((root / generic_command.output_dir / 'validation.json').read_bytes())
+    assert record['workflow'] == 'generic-design-document'
 
 
 def test_generic_workflow_is_registered() -> None:

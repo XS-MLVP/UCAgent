@@ -13,11 +13,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .documents import ARTIFACT_TEXT, artifact_paths, document_sections, prose_text, template_version, markdown_tokens
-from .evidence import digest, local_path, output_root, read_json, receipt, validate_evidence
+from .evidence import XIANGSHAN_SCHEMA_VERSION, digest, local_path, output_root, read_json, receipt, validate_evidence
 from .generic_evidence import validate_generic_evidence
 from .expert_review import publish_bundle, workspace_file
 from .contracts import contract_rows, ids as reference_ids, ID_RE, source_locations
-from .sv_frontend import assignment_facts, expression_tokens
+from .sv_frontend import assignment_facts, expression_tokens, observe_reset
+from .fmagent_workflow import ANALYSIS_WORKFLOW, FMAgentAnalysisSettings
 
 ASPECTS = (
     "acceptance", "storage_backpressure", "bypass", "configuration",
@@ -150,7 +151,9 @@ def _ranges_overlap(left_start: int, left_end: int, right_start: int, right_end:
 def validate_behavior_facts(root: Path, behaviors: list[dict], baseline: dict, target: Path,
                             open_states: dict[str, str] | None = None,
                             evidence_ranges: dict[str, list[tuple[str, int, int]]] | None = None,
-                            check_ranges: dict[str, dict[str, list[tuple[str, int, int]]]] | None = None) -> None:
+                            check_ranges: dict[str, dict[str, list[tuple[str, int, int]]]] | None = None,
+                            *, analysis: bool = False, source_modules: dict[str, str] | None = None,
+                            source_views: dict[str, str] | None = None) -> None:
     """Validate exact assignment guards/events against parsed HDL, never prose or comments."""
     require_open_reference = open_states is not None
     open_states = open_states or {}
@@ -216,11 +219,12 @@ def validate_behavior_facts(root: Path, behaviors: list[dict], baseline: dict, t
                 if Path(path).suffix.lower() not in {".sv", ".v", ".vh", ".svh"}:
                     raise ValueError(f"{location}: facts require HDL evidence; cite the captured RTL view")
                 if path not in inventories:
-                    text = local_path(root, path).read_text(encoding="utf-8")
+                    view = (source_views or {}).get(path, path)
+                    text = local_path(root, view).read_text(encoding="utf-8")
                     try:
                         inventories[path] = (text.splitlines(), [
                             {**candidate, "projection": assignment_projection(candidate)}
-                            for candidate in assignment_facts(text, baseline["module"])
+                            for candidate in assignment_facts(text, (source_modules or {}).get(path, baseline['module']), analysis=analysis)
                         ])
                     except ValueError as exc:
                         raise ValueError(f"{location}: cannot extract assignment facts from {path}: {str(exc)[:2000]}") from exc
@@ -236,7 +240,7 @@ def validate_behavior_facts(root: Path, behaviors: list[dict], baseline: dict, t
                 if not matched:
                     raise ValueError(f"{location}: assignment, guard or event contradicts the cited RTL; repair the fact and cite its entire assignment")
                 if evidence_ranges is not None and not any(
-                    evidence_path == path
+                    (source_views or {}).get(evidence_path, evidence_path) == (source_views or {}).get(path, path)
                     and _ranges_overlap(start, end, evidence_start, evidence_end)
                     for evidence_path, evidence_start, evidence_end in evidence_ranges[behavior.get("id")]
                 ):
@@ -250,6 +254,10 @@ def review_sources(root: Path, manifest: dict, output_dir: str) -> dict[str, str
     if "source_baseline" in manifest:
         sources[manifest["rtl_source"]] = manifest["rtl_sha256"]
         sources[f"{output_dir}/evidence/{manifest['module']}.preprocessed.sv"] = manifest["preprocessed_sha256"]
+    elif manifest.get('schema_version') == XIANGSHAN_SCHEMA_VERSION:
+        for record in manifest['modules']:
+            sources[f'{output_dir}/evidence/{record["rtl_source"]}'] = record['rtl_sha256']
+            sources[f'{output_dir}/evidence/{record["rtl_name"]}.preprocessed.sv'] = record['preprocessed_sha256']
     for name, expected in sources.items():
         if digest(local_path(root, name)) != expected:
             raise ValueError(f"Source changed while preparing or validating review: {name}; restore the captured evidence or regenerate it in a fresh output directory")
@@ -257,13 +265,16 @@ def review_sources(root: Path, manifest: dict, output_dir: str) -> dict[str, str
 
 
 def prepare_review(root: Path, module: str, config: str, *, generic: bool = False,
-                   output_dir: str = "outputs") -> dict:
+                   output_dir: str = "outputs", analysis: FMAgentAnalysisSettings | None = None) -> dict:
     """Prepare a signed review baseline and preserve answers for unchanged behaviors."""
     folder = output_root(root, output_dir)
     manifest_path = local_path(root, folder / "evidence/manifest.json")
     manifest_hash = digest(manifest_path)
-    validator = validate_generic_evidence if generic else validate_evidence
-    manifest, _ = validator(root, module, config, output_dir)
+    if generic:
+        manifest, ports = validate_generic_evidence(root, module, config, output_dir)
+    else:
+        manifest, ports = validate_evidence(root, module, config, output_dir,
+                                           expected_schema=XIANGSHAN_SCHEMA_VERSION if analysis else 2)
     design, plan, _ = artifact_paths(root, module, output_dir)
     target = local_path(root, folder / "semantic_review.json")
     previous_bytes = target.read_bytes() if target.exists() else None
@@ -280,8 +291,26 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
         "sources": review_sources(root, manifest, output_dir),
         "behavior_fingerprints": fingerprints,
     }
+    response = {}
+    state_records = {}
+    if analysis is not None:
+        from .review_states import state_baseline
+
+        view = f'{output_dir}/evidence/{module}.preprocessed.sv'
+        observation = observe_reset(local_path(root, view).read_text(encoding='utf-8'), module, ports, view,
+                                    analysis.review_reset_port)
+        action = 'Read guide_doc/fmagent_analysis_guide.md and check the reset observation against the cited RTL.'
+        if analysis.review_states:
+            baseline.update(state_baseline(design_text, analysis.review_reset_port))
+            state_records['states'] = []
+            if observation['has_reset_port']:
+                action += ' Complete the Appendix B states records.'
+            else:
+                observation['state_check_skipped'] = f'No input named {analysis.review_reset_port!r} in captured RTL.'
+        response.update(reset_observation=observation, next_action=action)
     previous_baseline = {}
     previous_behaviors = {}
+    same_states = False
     if previous_bytes is not None:
         previous = json.loads(previous_bytes)
         if not isinstance(previous, dict):
@@ -299,9 +328,10 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
                 or any(item.get("fingerprint") != previous_fingerprints[item["id"]] for item in records)):
             raise ValueError(f"{target}: expected unique behavior records matching the signed fingerprints; repair their IDs/fingerprints before running review")
         previous_behaviors = {item["id"]: item for item in records}
-        if {k: v for k, v in previous_baseline.items() if k != "signature"} == baseline:
+        same_states = ('states' not in state_records or isinstance(previous.get('states'), list))
+        if {k: v for k, v in previous_baseline.items() if k != "signature"} == baseline and same_states:
             return {"ok": True, "artifact": str(target.relative_to(root)), "preserved": True,
-                    "preserved_behaviors": len(ids), "changed_behaviors": [], "changed_count": 0}
+                    "preserved_behaviors": len(ids), "changed_behaviors": [], "changed_count": 0, **response}
     manifest_unchanged = (
         isinstance(previous_baseline, dict)
         and previous_baseline.get("module") == module
@@ -335,8 +365,11 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
                               }})
     value = {
         "schema_version": REVIEW_SCHEMA_VERSION, "baseline": receipt(root, baseline, sign=True),
-        "behaviors": behaviors,
+        "behaviors": behaviors, **state_records,
     }
+    if ('states' in state_records and manifest_unchanged and same_states
+            and all(previous_baseline.get(key) == baseline[key] for key in ('state_fingerprint', 'state_reset_port'))):
+        value['states'] = previous['states']
     if (digest(design) != baseline["document_sha256"] or digest(plan) != baseline["verification_plan_sha256"] or digest(manifest_path) != manifest_hash
             or review_sources(root, manifest, output_dir) != baseline["sources"]
             or (target.read_bytes() if target.exists() else None) != previous_bytes):
@@ -345,20 +378,25 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
     return {"ok": True, "artifact": str(target.relative_to(root)), "behaviors": len(ids),
             "preserved_behaviors": preserved,
             "changed_behaviors": changed[:12], "changed_count": len(changed),
-            "next_action": f"Read {target.relative_to(root)} for all pending P-* items, then guide_doc/source_review_guide.md and the cited RTL; complete their structured facts and review checks."}
+            "next_action": f"Read {target.relative_to(root)} for all pending P-* items, then guide_doc/source_review_guide.md and the cited RTL; complete their structured facts and review checks."
+                           + (' ' + response['next_action'] if response else ''),
+            **({'reset_observation': response['reset_observation']} if response else {})}
 
 
-def validate_review(root: Path, module: str, manifest: dict, output_dir: str) -> None:
+def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *, ports: list[dict]) -> None:
     """Check review coverage, source locations and freshness without claiming semantic proof."""
     folder = output_root(root, output_dir)
     target = local_path(root, folder / "semantic_review.json")
     value = read_json(target)
     design, plan, _ = artifact_paths(root, module, output_dir)
-    text = design.read_text(encoding="utf-8") + "\n\n" + plan.read_text(encoding="utf-8")
+    design_text = design.read_text(encoding="utf-8")
+    text = design_text + "\n\n" + plan.read_text(encoding="utf-8")
     baseline = value.get("baseline")
     if value.get("schema_version") != REVIEW_SCHEMA_VERSION or not isinstance(baseline, dict):
         raise ValueError(f"{target}: expected schema_version={REVIEW_SCHEMA_VERSION} and a tool-created baseline; run review")
     receipt(root, baseline)
+    analysis = manifest.get('schema_version') == XIANGSHAN_SCHEMA_VERSION and 'source_baseline' not in manifest
+    check_states = analysis and 'state_fingerprint' in baseline
     ids = behavior_ids(text)
     if not ids or len(ids) != len(set(ids)):
         raise ValueError(f"{target}: define unique P-* behavior headings before review")
@@ -368,6 +406,10 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str) ->
                 "manifest_sha256": digest(local_path(root, folder / "evidence/manifest.json")),
                 "sources": review_sources(root, manifest, output_dir),
                 "behavior_fingerprints": fingerprints}
+    if check_states:
+        from .review_states import state_baseline, validate_states
+
+        expected.update(state_baseline(design_text, baseline['state_reset_port']))
     if {k: v for k, v in baseline.items() if k != "signature"} != expected:
         raise ValueError(f"{target}: stale review after document/source changes; run review to refresh changed behaviors")
     behaviors = value.get("behaviors")
@@ -412,7 +454,13 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str) ->
             ]
             for aspect, check in checks.items() if isinstance(check, dict)
         }
-    validate_behavior_facts(root, behaviors, baseline, target, open_states, behavior_evidence, behavior_check_ranges)
+    source_modules = {f'{output_dir}/evidence/{item["rtl_name"]}{suffix}': item['rtl_name']
+                      for item in manifest['modules'] for suffix in ('.sv', '.preprocessed.sv')} if analysis else None
+    validate_behavior_facts(root, behaviors, baseline, target, open_states, behavior_evidence, behavior_check_ranges,
+                            analysis=analysis, source_modules=source_modules)
+    if check_states:
+        validate_states(root, module, output_dir, baseline, design, design_text, target, value.get('states'), ports,
+                        source_modules)
     plans = {row['cells'][2]: row['cells'] for row in tables['plan']}
     for behavior in behaviors:
         for aspect, check in behavior["checks"].items():
@@ -463,7 +511,7 @@ def acceptance_hashes(root: Path, module: str, output_dir: str) -> dict[str, str
 
 
 def finalize(root: Path, module: str, config: str, *, generic: bool = False,
-             output_dir: str = "outputs", export_figures: bool = False) -> dict:
+             output_dir: str = "outputs", analysis: bool = False, export_figures: bool = False) -> dict:
     """Run acceptance once, publish the report block and sign exact final artifact hashes."""
     from .validation import validate
     from . import __version__
@@ -480,7 +528,7 @@ def finalize(root: Path, module: str, config: str, *, generic: bool = False,
     if hashlib.sha256(original).hexdigest() != before[report_name]:
         raise ValueError("Artifacts changed during final validation; preserve edits and rerun finalize")
     result = validate(root, module, config, "final", generic=generic, output_dir=output_dir,
-                      check_acceptance_record=False)
+                      check_acceptance_record=False, analysis=analysis)
     if not result["ok"]:
         return result
     if acceptance_hashes(root, module, output_dir) != before:
@@ -504,7 +552,7 @@ def finalize(root: Path, module: str, config: str, *, generic: bool = False,
     check_artifacts()
     record = receipt(root, {
         "schema_version": 1, "module": module, "config": config,
-        "workflow": "generic-design-document" if generic else "xiangshan-design-document",
+        "workflow": ANALYSIS_WORKFLOW if analysis else "generic-design-document" if generic else "xiangshan-design-document",
         "plugin_version": __version__, "template_version": template_version(),
         "completed_at": datetime.now(timezone.utc).isoformat(),
         "checks": result, "semantic_proof": "Unrun", "simulation": "Unrun", "formal": "Unrun",

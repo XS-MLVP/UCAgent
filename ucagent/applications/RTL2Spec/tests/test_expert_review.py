@@ -118,6 +118,21 @@ def test_xiangshan_registered_and_cited_sources(command, workspace):
         dut_source, (project / 'src/main/scala/top/Configs.scala').as_posix(), (project / 'LICENSE').as_posix()}
 
 
+def test_analysis_scala_source_selection_matches_document_references(hierarchy_workspace, capture_evidence):
+    """Keep handoff Scala external until a document actually cites that source."""
+    from rtl2spec.expert_review import source_files
+    from rtl2spec.fmagent_workflow import FMAgentAnalysisSettings
+
+    root = hierarchy_workspace
+    manifest = capture_evidence(settings=FMAgentAnalysisSettings())
+    draft(root)
+    path = manifest['modules'][0]['scala']['path']
+    assert path and path not in source_files(root, 'Sbuffer', 'outputs', manifest)
+    _, plan, _ = artifact_paths(root, 'Sbuffer')
+    plan.write_text(plan.read_text() + f'\nRelated Scala `{path}:1`.\n')
+    assert path in source_files(root, 'Sbuffer', 'outputs', manifest)
+
+
 @pytest.mark.parametrize('defect', ['missing', 'edited', 'old_zip_and_binding', 'forged_binding'])
 def test_final_gate_requires_current_expert_zip(artifacts, defect):
     """A valid document receipt alone cannot authorize a missing or substituted archive."""
