@@ -231,8 +231,9 @@ def test_subtree_pause_preserves_accepted_child_and_resumes_remaining_work(tmp_p
         agent._startup_cleanup.close()
 
 
+@pytest.mark.parametrize("restart", [False, True])
 @pytest.mark.parametrize("interruptions", [1, 2])
-def test_final_submission_is_recovered_without_reexecuting_completed_children(tmp_path, monkeypatch, interruptions):
+def test_final_submission_is_recovered_without_reexecuting_completed_children(tmp_path, monkeypatch, interruptions, restart):
     """A missing final submission is recovered under a fresh lease before acceptance."""
     agent = make_agent(tmp_path, stages=[stage("spec", stage=[stage("last", output_files=["out/result.md"])])])
     install_planner(agent, monkeypatch)
@@ -261,6 +262,14 @@ def test_final_submission_is_recovered_without_reexecuting_completed_children(tm
             assert service.issue["id"] not in seen
             seen.add(service.issue["id"])
             request = {"issue_id": service.issue["id"], "action": "resume"}
+            if restart:
+                agent._startup_cleanup.close()
+                agent = make_agent(tmp_path, no_history=False,
+                    stages=[stage("spec", stage=[stage("last", output_files=["out/result.md"])])])
+                install_planner(agent, monkeypatch)
+                service = agent.multi_agent
+                service.runner_factory = run
+                assert service._scheduler is None
             if len(starts) >= service.settings.limits.task_max_attempts:
                 request.update(action="grant", grant={"task_max_attempts": 1})
             service.recover(request)

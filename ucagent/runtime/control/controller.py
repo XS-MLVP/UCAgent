@@ -303,7 +303,8 @@ class Controller:
             row["can_edit_flags"] = index > manager.stage_index and not stage.is_completed()
             if not include_outcomes:
                 row["time_cost_seconds"] = stage.get_time_cost()
-                row["time_running"] = stage.time_start is not None and stage.time_end is None
+                row["time_running"] = (stage.time_start is not None and stage.time_end is None
+                                       and stage.time_paused_at is None)
             if include_outcomes:
                 row["outcome"] = public_data(stage.get_stage_outcome()) if index <= manager.stage_index else None
         return {"mission_name": self.agent.cfg.get_value("mission.name", "None"), "current_index": manager.stage_index,

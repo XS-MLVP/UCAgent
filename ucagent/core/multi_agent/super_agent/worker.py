@@ -456,9 +456,14 @@ class WorkerSession:
                 self._checked_stage = None
                 self._checked_args = None
                 stage_index = self.stage_manager.stage_index
-                result = driver.complete_substage(r.lease, arguments["step_token"],
-                    arguments.get("timeout") or self.cfg.get_value("agent.call_time_out", 300), arguments.get("stage_args"),
-                    actor=self.message_sender)
+                with self.stage_manager.progress_update():
+                    result = driver.complete_substage(r.lease, arguments["step_token"],
+                        arguments.get("timeout") or self.cfg.get_value("agent.call_time_out", 300), arguments.get("stage_args"),
+                        actor=self.message_sender)
+                    next_stage_index = self.stage_manager.stage_index
+                    if next_stage_index != stage_index:
+                        self.display.advance_stage(stage_index, next_stage_index)
+                    self.service.save_state()
                 progressed = self.service.observe_batch_progress(r, result)
                 if self.service.observe_checker_result(r, result, stage_index=stage_index, progressed=progressed):
                     raise ExecutionCircuitOpen("checker_repeat", r.key)

@@ -45,7 +45,9 @@ def test_completed_projection_matches_live_and_survives_reopen(tmp_path):
         for field in ('mission', 'statistics', 'tools', 'backend', 'changed_files'):
             assert ended[field] == live[field]
         assert format_mission(ended['mission']) == format_mission(live['mission'])
-        assert '02m 08s' in format_mission(ended['mission'])[0]
+        rendered = format_mission(ended['mission'])[0]
+        assert '02m 08s' in rendered
+        assert 'Stage total' not in rendered and 'Run Time' not in rendered
         assert 'mission' not in task_summary(task)
         assert 'display_snapshot' not in task_summary(task)
     finally:
@@ -489,6 +491,41 @@ def test_live_summary_preserves_saved_worker_and_super_page_membership():
     assert [c['worker_id'] for c in view.snapshot()['children']] == ['stage-001-prepare-sub-001']
 
 
+@pytest.mark.parametrize(('process_status', 'live_attempt', 'live_status', 'saved_attempt', 'saved_status',
+                          'expected_attempt', 'expected_status', 'keep_mission'), [
+    ('stopped', 1, 'running', 1, 'verified', 1, 'verified', True),
+    ('stopped', 1, 'running', 2, 'verified', 2, 'verified', False),
+    ('running', 2, 'running', 1, 'verified', 2, 'running', True),
+])
+def test_worker_history_reconciles_stale_display_child(process_status, live_attempt, live_status, saved_attempt,
+                                                       saved_status, expected_attempt, expected_status, keep_mission):
+    """A stale display cannot hide a newer worker attempt or its terminal result."""
+    from ucagent.runtime.agent_view import project_task_status
+
+    worker_id = 'stage-001-build-sub-001'
+    task = {'task_id': 'task', 'client_id': 'run', 'process_status': process_status,
+            'task_outcome': 'failed' if process_status == 'stopped' else None,
+            'cmd_api': {'status': 'stopped' if process_status == 'stopped' else 'running'}}
+    stale = {'worker_id': worker_id, 'client_id': 'run', 'attempt': live_attempt, 'status': live_status,
+             'stage_index': 0, 'mission': {'stages': [{'index': 0, 'name': 'build'}]}}
+    saved_display = display(task, final=process_status == 'stopped')
+    saved_display['children'] = [stale]
+    history = [{'worker_id': worker_id, 'client_id': 'run', 'attempt': saved_attempt,
+                'state': saved_status, 'status': saved_status, 'stage_index': 0,
+                'final': saved_status in {'verified', 'failed', 'cancelled'}, 'partial': False,
+                'display_name': '1-build-1'}]
+    provider = SimpleNamespace(
+        agent_status=lambda _: project_task_status({**task, 'display_snapshot': saved_display}),
+        client=SimpleNamespace(request=lambda *args, **kwargs: {
+            'workers': copy.deepcopy(history), 'cursor': 'first', 'has_more': False, 'has_previous': False}))
+
+    child = SuperAgentView(provider, 'task').snapshot()['children'][0]
+    assert child['attempt'] == expected_attempt
+    assert child['state'] == expected_status
+    assert child['status'] == expected_status
+    assert ('mission' in child) is keep_mission
+
+
 @pytest.mark.parametrize('endpoint', ['children', 'workers'])
 def test_unknown_worker_cursor_requests_first_page(managed, endpoint):
     """A stale or foreign page cursor returns an actionable client error."""
@@ -543,3 +580,85 @@ def test_live_snapshot_and_archive_share_sub_identity(tmp_path, paged):
         assert runtime_agent_snapshot(host)["children"][0]["client_id"] == "run"
     finally:
         store.db.close()
+
+
+def test_live_worker_restart_timestamp_is_filled_before_merging_history():
+    """A host-only projection cannot pin a restarted worker at timestamp zero."""
+    from ucagent.runtime.agent_view import project_worker_status, project_task_status, label_sub_agents
+    current = {"worker_id": "stage-001-build-sub-003", "client_id": "new", "status": "running"}
+    current = project_worker_status(current, {"execution": "running"})
+    assert "execution_started_at" not in current
+    # Also reconcile a cached snapshot from the initial metadata-free projection.
+    current["execution_started_at"] = 0
+    task = {"task_id": "task", "client_id": "new", "started_at": 200,
+            "process_status": "running", "children": [current]}
+    row = project_task_status(task)
+    assert row["children"][0]["execution_started_at"] == 200
+    old = {"worker_id": "stage-001-build-sub-002", "client_id": "old",
+           "status": "cancelled", "execution_started_at": 100}
+    for status in ("running", "verified"):
+        row["children"][0]["status"] = status
+        children = label_sub_agents([row["children"][0], old])
+        assert [child["display_name"] for child in children] == ["1-build-2", "1-build-3"]
+    assert project_worker_status(old, task)["execution_started_at"] == 100
+
+
+def test_sub_stage_times_track_each_worker_stage_and_freeze_at_finish(tmp_path):
+    """A Sub's stage rows use its own Run Time intervals, even after the parent refreshes them."""
+    from ucagent.core.multi_agent.super_agent.view import WorkerDisplay, scope_mission
+
+    class Stage:
+        def __init__(self, name, total):
+            self.name = name
+            self.total = total
+            self.fail_count = 0
+            self.skill_list = []
+            self.time_start = 1
+            self.time_end = 2
+            self.time_paused_at = None
+
+        def title(self):
+            return self.name
+
+        def is_completed(self):
+            return True
+
+        def is_skipped(self):
+            return False
+
+        def get_time_cost(self):
+            return self.total
+
+    stages = [Stage('first', 300), Stage('second', 600), Stage('parent', 900)]
+    manager = SimpleNamespace(stages=stages, stage_index=0,
+        cfg=SimpleNamespace(mission=SimpleNamespace(name='Mission')))
+    record = SimpleNamespace(lease=SimpleNamespace(root=stages[2], steps=(stages[0], stages[1])),
+        budget=SimpleNamespace(backend_turns=0), started=10.0, split=False, spec=None)
+    worker = SimpleNamespace(record=record, stage_manager=manager, workspace=str(tmp_path))
+    display = WorkerDisplay(worker)
+    try:
+        display.start()
+        assert display.active_stage_index == 0 and display.stage_started_at == 10.0
+        assert display._stage_time_costs(15.0) == {0: 5.0, 2: 5.0}
+        display.advance_stage(0, 1, at=15.0)
+        assert display._stage_time_costs(19.0) == {0: 5.0, 1: 4.0, 2: 9.0}
+        display.advance_stage(1, 2, at=20.0)
+        manager.stage_index = 2
+        display.ended_at = 22.0
+        sub_times = display._stage_time_costs(100.0)
+        assert sub_times == {0: 5.0, 1: 5.0, 2: 12.0}
+
+        super_mission = scope_mission(manager, stages)
+        sub_mission = scope_mission(manager, stages, time_costs=sub_times)
+        assert [row['time_cost_seconds'] for row in super_mission['stages']] == [300, 600, 900]
+        assert [row['time_cost_seconds'] for row in sub_mission['stages']] == [5.0, 5.0, 12.0]
+        assert not any(row['time_running'] for row in sub_mission['stages'])
+        assert 'time_label' not in sub_mission
+        assert [row['time_cost'] for row in sub_mission['stages']] == ['05s', '05s', '12s']
+        rendered = '\n'.join(format_mission(sub_mission))
+        assert all(value in rendered for value in ('05s', '12s'))
+        assert 'Stage total' not in rendered and 'Run Time' not in rendered
+    finally:
+        if display.baseline is not None:
+            display._cleanup()
+            display._cleanup.detach()
