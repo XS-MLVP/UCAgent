@@ -1,5 +1,6 @@
 """Behavioral bounds for display polling, backlog retention and full result access."""
 
+import sqlite3
 import threading
 from types import SimpleNamespace
 
@@ -10,9 +11,10 @@ from rich.text import Text
 from test_runtime_operations import runtime
 from test_runtime_stage_control import build_runtime
 from test_console_runtime import console
-from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView
+from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentView
 from ucagent.interfaces.terminal.tui.widgets.messages_panel import MessagesPanel
 from ucagent.runtime.control.commands import COMMAND_ORIGIN
+from ucagent.runtime.control.controller import ControlError
 from ucagent.runtime.output import OutputBuffer
 from ucagent.util.text_buffer import DISPLAY_CHARS, OMITTED, TextBuffer
 
@@ -123,35 +125,45 @@ def test_console_replay_cursor_survives_history_eviction(console):
     assert console.render_console_since(cursor) == "> status\nready\n"
 
 
-def test_completed_payload_spills_but_explicit_queries_remain_complete(runtime, monkeypatch):
+def test_completed_payload_spills_but_explicit_queries_remain_complete(runtime):
     """Metadata polling and bounded notices never load archived multi-megabyte payloads."""
     _, owner, session = runtime
     payload = {"evidence": "x" * (5 * 1024 * 1024), "last": "intact"}
     accepted = owner.record_result("evidence", payload, session_id=session.id)
-    assert owner._records[accepted["id"]].result is None
-    assert owner._archive._rolled
-    with monkeypatch.context() as patch:
-        patch.setattr(owner._archive, "read", lambda *args: pytest.fail("Polling read archived results"))
+    assert accepted["id"] not in owner._records
+
+    def metadata_only(action, table, column, database, source):
+        """Reject payload reads while exercising metadata-only polling."""
+        if action == sqlite3.SQLITE_READ and table == "completed" and column == "payload":
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    owner._archive.set_authorizer(metadata_only)
+    try:
         assert owner.list(active=True, details=False) == []
+        assert [row["id"] for row in owner.list(details=False)] == [accepted["id"]]
         cursor, rows = owner.completed_since(session_id=session.id, max_payload_bytes=65536)
         assert rows[0]["result"]["operation_id"] == accepted["id"]
+        assert rows[0]["display_omitted"] is True
         assert owner.completed_since(cursor, session_id=session.id) == (cursor, [])
+    finally:
+        owner._archive.set_authorizer(None)
     assert owner.get(accepted["id"])["result"] == payload
     assert owner.wait(accepted["id"], 0)["result"] == payload
 
 
-def test_archive_failure_retains_real_result(runtime, monkeypatch, caplog):
-    """Storage failure is visible and cannot erase an otherwise successful operation."""
+def test_archive_failure_retains_real_result(runtime, caplog):
+    """Storage failure retains evidence, reports failure and stops further admission."""
     _, owner, _ = runtime
-
-    def full_disk(*args):
-        """Simulate a temporary filesystem that cannot accept another write."""
-        raise OSError("disk full")
-
-    monkeypatch.setattr(owner._archive, "write", full_disk)
+    owner._archive.execute("CREATE TRIGGER fail_history BEFORE INSERT ON completed "
+                           "BEGIN SELECT RAISE(ABORT, 'disk full'); END")
     row = owner.record_result("evidence", {"proof": "intact"})
     assert owner.get(row["id"])["result"] == {"proof": "intact"}
-    assert row["state"] == "succeeded" and "retaining its result" in caplog.text
+    assert row["state"] == "failed" and row["error"]["code"] == "history_write_failed"
+    assert "admission stopped" in caplog.text
+    assert not owner._accepting
+    with pytest.raises(ControlError, match="history is unavailable"):
+        owner.record_result("next", {})
 
 
 def test_completion_cursor_tracks_finish_order(runtime):
@@ -189,15 +201,24 @@ def test_remote_events_reuse_snapshot_but_refresh_execution_identity():
         requests.append(path)
         return {"data": [], "cursor": 0, "generation": client_id}
 
-    view = SuperAgentView(SimpleNamespace(agent_status=status, client=SimpleNamespace(cmd=cmd)), "task")
+    history_requests = []
+
+    def request(method, path, *, params):
+        """Serve bounded worker history without querying live execution status."""
+        assert (method, path, params) == ("GET", "/api/task/task/workers", {"after": "", "before": "", "limit": 50})
+        history_requests.append(path)
+        return {"workers": [], "cursor": "", "has_more": False}
+
+    view = SuperAgentView(SimpleNamespace(agent_status=status,
+        client=SimpleNamespace(cmd=cmd, request=request)), "task")
     assert view.snapshot()["stream_id"].endswith("/one")
     view.events_since(view="combined")
     view.events_since(view="system")
-    assert len(statuses) == 1 and requests == ["events", "events"]
+    assert len(statuses) == len(history_requests) == 1 and requests == ["events", "events"]
     client_id = "two"
     assert view.snapshot()["stream_id"].endswith("/two")
     view.events_since()
-    assert len(statuses) == 2
+    assert len(statuses) == len(history_requests) == 2
 
 
 @pytest.mark.asyncio
@@ -212,8 +233,8 @@ async def test_remote_stage_clock_advances_without_new_snapshot_and_stops_when_d
         panel = app.screen.task_panel
         snapshot = {"connected": True, "mission": {"mission_name": "Clock", "current_index": 1,
             "stages": [
-                {"index": 0, "title": "done", "time_cost": "01s", "time_cost_seconds": 1, "time_running": False},
-                {"index": 1, "title": "running", "time_cost": "01s", "time_cost_seconds": 1, "time_running": True}]}}
+                {"index": 0, "title": "done", "fail_count": 0, "time_cost": "01s", "time_cost_seconds": 1, "time_running": False},
+                {"index": 1, "title": "running", "fail_count": 0, "time_cost": "01s", "time_cost_seconds": 1, "time_running": True}]}}
         panel.update_snapshot(snapshot)
         panel._clock_received -= 2.1
         panel.update_clock()
@@ -263,7 +284,8 @@ def test_large_completion_notice_keeps_mission_formatter_out_of_bounded_placehol
         COMMAND_ORIGIN.reset(token)
     console.host.operations.wait(row["id"], 2)
     notice = console.completed_output()
-    assert "Large result retained" in notice and row["id"] in notice
+    assert "Read the operation by ID for its full result." in notice and row["id"] in notice
+    assert console.host.operations.get(row["id"])["result"]["stages"][0]["title"] == "x" * 70000
     assert len(notice) < 1000
 
 
@@ -273,8 +295,12 @@ def test_archiving_preserves_command_error_mappings(runtime):
     error = {"reason": "evidence missing"}
     row = owner.record_result("evidence", None, error=error)
     assert row["state"] == "failed" and row["error"] == error
-    assert owner._records[row["id"]].done.is_set()
+    assert row["id"] not in owner._records
+    assert owner.get(row["id"])["error"] == error
     assert owner.wait(row["id"], 0)["error"] == error
+    cursor, completed = owner.completed_since()
+    assert len(completed) == 1 and completed[0]["error"] == error
+    assert owner.completed_since(cursor) == (cursor, [])
 
 
 @pytest.mark.asyncio
@@ -301,7 +327,6 @@ async def test_initial_state_messages_and_input_do_not_wait_for_live_status(sub,
     """A blocked live query cannot hold the Screen pump, first messages or later streaming."""
     import asyncio
     from textual.widgets import Input, Static
-    from ucagent.interfaces.terminal.tui.agent_view import SubAgentView
     from ucagent.interfaces.terminal.tui.global_app import AttachApp
     from ucagent.runtime.events import EventBuffer
     from ucagent.util.output import AGENT_ACTOR
@@ -331,8 +356,14 @@ async def test_initial_state_messages_and_input_do_not_wait_for_live_status(sub,
             generation=params.get("generation"), worker_id=params["worker_id"],
             worker_attempt=params.get("worker_attempt"))
 
-    parent = SuperAgentView(SimpleNamespace(agent_status=status, client=SimpleNamespace(cmd=cmd)),
-                            "task", snapshot=state if seeded else None)
+    def request(method, path, *, params):
+        """Serve the worker history page after the blocked live refresh finishes."""
+        assert (method, path, params) == ("GET", "/api/task/task/workers", {"after": "", "before": "", "limit": 50})
+        return {"workers": [], "cursor": "", "has_more": False}
+
+    parent = SuperAgentView(SimpleNamespace(agent_status=status,
+        client=SimpleNamespace(cmd=cmd, request=request,
+            worker_status=lambda task, worker, client: status(task))), "task", snapshot=state if seeded else None)
     view = SubAgentView(parent, "target") if sub else parent
     token = AGENT_ACTOR.set({"worker_id": "target", "worker_attempt": 1} if sub else None)
     try:
@@ -364,3 +395,53 @@ async def test_initial_state_messages_and_input_do_not_wait_for_live_status(sub,
             release.set()
     finally:
         release.set()
+
+
+@pytest.mark.parametrize("listed", [False, True])
+def test_sub_initial_snapshot_preserves_pinned_history_without_live_query(listed):
+    """First paint loads the exact historical worker even when the parent has relaunched."""
+    historical = {"worker_id": "same-id", "client_id": "old", "attempt": 2,
+                  "historical": True, "status": "verified", "state": "verified", "summary": "Original evidence"}
+    current = {"worker_id": "same-id", "client_id": "new", "attempt": 1, "status": "running"}
+    reads, requests = [], []
+
+    def status(task_id, *, live=True):
+        """Allow saved parent state only, without borrowing the new worker's identity."""
+        assert task_id == "task" and not live
+        reads.append(live)
+        return {"client_id": "new", "cmd_api": {"status": "running"},
+                "children": [historical, current] if listed else [current]}
+
+    def request(method, path):
+        """Retrieve the pinned archive record instead of querying the replacement worker."""
+        assert (method, path) == ("GET", "/api/task/task/worker/old/same-id")
+        requests.append(path)
+        return {"worker": historical}
+
+    parent = SuperAgentView(SimpleNamespace(agent_status=status,
+        client=SimpleNamespace(request=request)), "task")
+    view = SubAgentView(parent, "same-id", client_id="old")
+    snapshot = view.initial_snapshot()
+    assert snapshot["stream_id"] == "task/old/same-id/2"
+    assert snapshot["summary"] == "Original evidence"
+    assert snapshot["historical"] and snapshot["readonly"] and not snapshot["connected"]
+    assert view.initial_snapshot() == snapshot
+    assert reads == [False] and len(requests) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("removed", ["#console-input", "#console-output"])
+async def test_console_timer_stops_rendering_when_descendants_unmount(console, removed):
+    """A queued timer must not consume output after either rendering child disappears."""
+    from ucagent.interfaces.terminal.tui.app import VerifyApp
+    from ucagent.interfaces.terminal.tui.widgets.console import ConsoleWidget
+
+    app = VerifyApp(console)
+    async with app.run_test():
+        widget = app.query_one(ConsoleWidget)
+        await widget.query_one(removed).remove()
+        assert widget._input.is_attached
+        widget.queue_output("Retain pending output\n")
+        widget._tick()
+        assert widget._batch_queue.snapshot() == "Retain pending output\n"
+    assert console.tui_console_state.pending_text == "Retain pending output\n"

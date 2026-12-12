@@ -227,9 +227,9 @@ def test_agent_starts_with_complete_workflow(
     workspace.mkdir()
     expected_manual = "riscv-isa-manual"
     overrides = [
-        {"backend.key_name": "blank"},
+        {"common.agent.backend.key_name": "blank"},
         {"skill.use_skill": skill_enabled},
-        {"langfuse.enable": False},
+        {"common.agent.langfuse.enable": False},
     ]
     if manual_setting != "default":
         monkeypatch.setenv("ACT4_MANUAL_ROOT", str(tmp_path / "external manual"))
@@ -244,7 +244,7 @@ def test_agent_starts_with_complete_workflow(
         dut_name="Sstc",
         output="act4_assets",
         workflow_config_file=str(workflow.config_file),
-        plugin_workflow=f"{loaded.plugin.name}:{workflow.name}",
+        applications=[f"{loaded.plugin.name}:{workflow.name}"],
         plugins=[loaded],
         template_context_factory=workflow.template_context_factory,
         plugin_guide_doc_paths=[str(path) for path in workflow.guide_doc_paths],
@@ -311,7 +311,7 @@ def test_agent_starts_with_complete_workflow(
         assert not (guide / "dut_fixture.md").exists()
         assert not (workspace / "act4_assets/tests").exists()
         assert agent.cfg.skill.use_skill is skill_enabled
-        assert agent.cfg.loop_settings.max_stalled_rounds == 3
+        assert agent.cfg.single.direct.max_stalled_rounds == 3
         input_task = "\n".join(next(stage.task for stage in agent.cfg.stage if stage.name == "prepare_generation_inputs"))
         assert "discover" in input_task and "extend" in input_task and "manual_exclusions" in input_task
         assert "Skill" not in input_task and ".ucagent/skills" not in input_task

@@ -417,8 +417,7 @@ stage:
     WORKFLOW_WORKSPACE ?= $(CURDIR)，并让 run/run_inc/run_tui/smoke 使用 $(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)
     启动 UCAgent。不得写成 $(UCAGENT) ./ $(TARGET)，不得建立根目录 TARGET 软链接，不得要求用户输入包含
     data/__init__.py 或 Python/DUT 包。run、run_inc 和 run_tui 必须依赖 prepare_runtime。
-  - 第4步：修改 {TEST_WORKFLOW_ROOT}/config.yaml，保留 workflow/paths/model/loop_settings/checkers/guide_docs
-    等骨架元数据，并补充 UCAgent 可运行的 mission、template、stage、write_dirs、un_write_dirs、tools.RunTestCases。
+  - 第4步：修改 {TEST_WORKFLOW_ROOT}/config.yaml，保留 workflow/paths/model/checkers/guide_docs 等骨架元数据与 common.agent.loop_settings 执行配置，并补充 UCAgent 可运行的 mission、template、stage、write_dirs、un_write_dirs、tools.RunTestCases。
     tools 顶层必须是 mapping，但 tools.GeneratedTools 必须是由 name/spec/file/enabled 记录组成的 list，禁止改成以工具名为键的
     mapping；该列表由 WorkflowToolGenerator(update_config=true) 维护。
     un_write_dirs 必须设为空列表 []。生成的工作流不得设置任何写保护目录（子工作流被强制停止时权限无法恢复，

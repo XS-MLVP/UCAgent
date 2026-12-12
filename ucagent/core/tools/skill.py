@@ -554,6 +554,19 @@ class RunSkillScript(UCTool):
             except ValueError as e:
                 return f"Command {index} invalid: failed to parse args: {e}"
 
+            # A bundled writer must use this caller's resolved authority, not a
+            # workspace-wide snapshot that can be broader than a worker's role.
+            env.pop("UCAGENT_SKILL_CONTEXT", None)
+            if self.agent is not None and getattr(self.agent, "cfg", None) is not None:
+                cfg = self.agent.cfg
+                policy_method = getattr(self.agent, "file_access_policy", None)
+                policy = (policy_method() if callable(policy_method) else {
+                    "write_dirs": list(cfg.get_value("write_dirs", [])),
+                    "un_write_dirs": list(cfg.get_value("un_write_dirs", [])),
+                })
+                env["UCAGENT_SKILL_CONTEXT"] = json.dumps({
+                    **policy, "tools": [tool.name for tool in getattr(self.agent, "test_tools", [])],
+                })
             runner = _get_script_runner(self.workspace, script_path)
             argv = [runner, script_path, *parsed_args]
             try:

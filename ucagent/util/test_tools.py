@@ -1,9 +1,9 @@
 #coding=utf-8
 """Framework self-location helpers for the running ucagent installation."""
 
-import os
+from pathlib import Path
 
 
 def ucagent_lib_path():
-    """return ucagent lib path"""
-    return os.path.abspath(__file__).split(os.sep + "ucagent" + os.sep)[0]
+    """Return the exact import root of the loaded package, regardless of ancestor names."""
+    return str(Path(__file__).resolve().parents[2])

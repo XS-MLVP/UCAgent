@@ -113,9 +113,9 @@ def test_cancellation_closes_real_provider_connection(stalled_http, responses, s
 def test_quit_cancels_actual_worker_graph_and_deduplicates_requests(tmp_path, stalled_http):
     """Runtime shutdown reaches the worker HTTP request and preserves uncompleted stage state."""
     agent = make_agent(tmp_path, config_overrides={
-        "openai.api_mode": "chat_completions", "openai.model_name": "test-model",
-        "openai.openai_api_key": "test-only", "openai.openai_api_base": stalled_http.url,
-        "openai.max_retries": 0})
+        "common.agent.openai.api_mode": "chat_completions", "common.agent.openai.model_name": "test-model",
+        "common.agent.openai.openai_api_key": "test-only", "common.agent.openai.openai_api_base": stalled_http.url,
+        "common.agent.openai.max_retries": 0})
     host = RuntimeHost(agent, shutdown_timeout=1)
     host.start()
     agent.multi_agent.submit({"plan_id": "waiting", "tasks": [{"id": "read", "instruction": "Wait for model"}]})
@@ -143,9 +143,9 @@ def test_quit_cancels_actual_worker_graph_and_deduplicates_requests(tmp_path, st
 def test_super_or_startup_probe_is_cancellable(tmp_path, stalled_http, mode):
     """Quit also interrupts the first protocol probe or a managed Super request."""
     agent = make_agent(tmp_path, config_overrides={
-        "backend.key_name": "langchain", "openai.api_mode": mode,
-        "openai.model_name": "test-model", "openai.openai_api_key": "test-only",
-        "openai.openai_api_base": stalled_http.url, "openai.max_retries": 0})
+        "common.agent.backend.key_name": "langchain", "common.agent.openai.api_mode": mode,
+        "common.agent.openai.model_name": "test-model", "common.agent.openai.openai_api_key": "test-only",
+        "common.agent.openai.openai_api_base": stalled_http.url, "common.agent.openai.max_retries": 0})
     host = RuntimeHost(agent, shutdown_timeout=1)
     host.start()
     operation = host.operations.submit("super", lambda ctx: agent.one_loop(), model=True)
@@ -227,11 +227,19 @@ def test_total_grace_deadline_does_not_reset_and_pending_work_is_visible(tmp_pat
     runtime.manager.save_stage_info.assert_called_once()
 
 
-def test_blocking_cleanup_does_not_hide_grace_expiry_or_disable_force(tmp_path):
+def test_blocking_cleanup_does_not_hide_grace_expiry_or_disable_force(tmp_path, monkeypatch):
     """A slow exporter/cleanup reports its owner and leaves the force action available."""
     forced = Mock()
     host, runtime = make_host(tmp_path, shutdown_timeout=0.04, force_exit=forced)
     entered, release = threading.Event(), threading.Event()
+    reported = threading.Event()
+    report_expiry = host._shutdown_expired
+
+    def report_during_exporter_cleanup():
+        """Deliver the timer callback while the exporter owns cleanup, even after a slow save."""
+        if entered.wait(3):
+            report_expiry()
+            reported.set()
 
     def slow_exporter():
         """Hold a cleanup callback after all task execution has drained."""
@@ -240,14 +248,15 @@ def test_blocking_cleanup_does_not_hide_grace_expiry_or_disable_force(tmp_path):
         assert release.wait(3)
         runtime.agent._cleanup_activity = None
 
+    monkeypatch.setattr(host, "_shutdown_expired", report_during_exporter_cleanup)
     host.add_cleanup(slow_exporter)
     host.start()
     try:
         host.request_shutdown()
-        assert entered.wait(1)
-        assert host.wait(0.1)["instance"] == "closing"
+        assert reported.wait(3), "Expected the grace timer to report the blocked exporter"
+        assert host.snapshot()["instance"] == "closing"
         assert host.shutdown_status()["pending"] == ["Langfuse shutdown"]
-        assert "Langfuse shutdown" in "\n".join(host.output.get_lines())
+        assert "grace period expired; waiting for: Langfuse shutdown." in "\n".join(host.output.get_lines())
         host.registry.execute("q force", runtime.session)
         forced.assert_called_once_with(130)
     finally:
@@ -375,10 +384,10 @@ def test_stream_cancellation_closes_connection_after_first_token(stalled_http):
 
 def test_quit_cancels_all_parallel_model_connections(tmp_path, stalled_http):
     """All parallel worker requests stop, rather than only the latest model session."""
-    agent = make_agent(tmp_path, max_workers=2, config_overrides={
-        "openai.api_mode": "chat_completions", "openai.model_name": "test-model",
-        "openai.openai_api_key": "test-only", "openai.openai_api_base": stalled_http.url,
-        "openai.max_retries": 0})
+    agent = make_agent(tmp_path, max_subagents=2, config_overrides={
+        "common.agent.openai.api_mode": "chat_completions", "common.agent.openai.model_name": "test-model",
+        "common.agent.openai.openai_api_key": "test-only", "common.agent.openai.openai_api_base": stalled_http.url,
+        "common.agent.openai.max_retries": 0})
     host = RuntimeHost(agent, shutdown_timeout=1)
     host.start()
     agent.multi_agent.submit({"plan_id": "parallel", "scope": "task", "tasks": [

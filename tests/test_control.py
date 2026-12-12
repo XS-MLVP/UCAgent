@@ -17,6 +17,7 @@ from ucagent.runtime.control.controller import Controller, ControlError, public_
 from ucagent.core.stage.vmanager import StageManager
 from ucagent.core.stage.vstage import VerifyStage
 from ucagent.core.tools.fileops import CopyFile
+from ucagent.core.agent.settings import resolve_agent_config
 from ucagent.util.config import Config
 from ucagent.util.diff_ops import get_latest_commit_hash
 
@@ -146,12 +147,7 @@ def control(tmp_path):
     """Assemble real stages and a file tool in an isolated temporary workspace."""
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "source.txt").write_text("source content", encoding="utf-8")
-    cfg = Config({"mission": {"name": "test mission", "prompt": {"tips": {
-        "always": ["always one", "always two"], "random": ["random one"]}}},
-        "skill": {"use_skill": False}, "hist_ignore_pattern": [],
-        "write_dirs": ["out"], "un_write_dirs": [],
-        "conversation_summary": {"max_keep_msgs": 20},
-        "vibe_coding": {"short_prompts": {"inspect": "inspect the result"}}})
+    cfg = resolve_agent_config(Config({'mission': {'name': 'test mission', 'prompt': {'tips': {'always': ['always one', 'always two'], 'random': ['random one']}}}, 'skill': {'use_skill': False}, 'hist_ignore_pattern': [], 'write_dirs': ['out'], 'un_write_dirs': [], 'common': {'agent': {'conversation_summary': {'max_keep_msgs': 20}}}, 'vibe_coding': {'short_prompts': {'inspect': 'inspect the result'}}}), "single").un_freeze()
     cfg._temp_cfg = {"OUT": "out"}
     stages = [VerifyStage(cfg, str(tmp_path), f"stage-{i}", "description", ["task"], [], [], [], ["out/*.txt"])
               for i in range(2)]

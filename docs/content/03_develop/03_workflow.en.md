@@ -35,7 +35,7 @@ For new verification, use `ucagent toffee-ut`. The table below shows ToffeeUT's 
 | 19 | `record_and_report_bugs` | Executing |
 | 20 | `follow_up_failed_cases` | Runs when `runtime_options.ut_case_followup` is `reproduce` or `fix` |
 
-Human environment-spec review, human environment-implementation review, and Mock stages are controlled by `runtime_options.ut_human_env_spec_review`, `runtime_options.ut_human_env_review`, and `runtime_options.ut_mock_components`; all default to false. Without documents, derived requirements remain inferred/open; a stage's presence or skipped status is not proof of verification. After loading their plugins, select Formal, Vibe, and Increment with `--workflow formal:formal`, `unittest:vibe`, and `unittest:incremental`. Their acceptance settings differ from the table above.
+Human environment-spec review, human environment-implementation review, and Mock stages are controlled by `runtime_options.ut_human_env_spec_review`, `runtime_options.ut_human_env_review`, and `runtime_options.ut_mock_components`; all default to false. Without documents, derived requirements remain inferred/open; a stage's presence or skipped status is not proof of verification. After loading their plugins, select Formal, Vibe, and Increment with `--application formal:formal`, `unittest:vibe`, and `unittest:incremental`. Their acceptance settings differ from the table above.
 
 ## 2. Stage Fields
 
@@ -85,14 +85,16 @@ Configuration is loaded in the following order, with later layers overriding ear
 1. `ucagent/setting.yaml`
 2. `~/.ucagent/setting.yaml`
 3. `ucagent/core/locales/<lang>.yaml`
-4. Task workflow baseline, selected explicitly or resolved from the `workflow` selector. It extends the framework mission prompts.
+4. Task workflow baseline, selected explicitly or resolved from the `applications` selectors. It extends the framework mission prompts.
 5. Workspace `./.ucagent/setting.yaml`
 6. File specified by `--config` (defaults to `config.yaml` if omitted)
 7. CLI arguments and `--override`
 
-When selecting a plugin workflow, its configuration baseline is inserted after the language default configuration and before the workspace configuration; see [Plugin Development and Release](09_plugins.md). The project configuration search scope includes the current startup directory, `~/.ucagent/`, `ucagent/launcher/presets/<lang>/`, and the repository root; relative `--config` paths are not default relative to the workspace.
+When selecting an application workflow, its configuration baseline is inserted after the language default configuration and before the workspace configuration; see [Plugin Development and Release](09_plugins.md). User configuration is searched in the startup directory, `~/.ucagent/`, and the packaged `ucagent/launcher/presets/<lang>/`, in that order. Relative `--config` paths are not workspace-relative. When `--config` is omitted and no `config.yaml` exists, the other configuration layers are sufficient. An explicitly requested file must exist. Source and installed runtimes use these same rules without searching the package parent; pass an explicit path to configuration stored elsewhere.
 
 Later configuration layers replace each list as a whole. Use `ref` and `expand` below to build a complete list from reusable stages.
+
+The project root is resolved before workspace configuration discovery; its default is `<launch cwd>/workspace`. Explicit `--config` paths retain the search rules above. `{WORKSPACE}` in an executing workflow remains its actual execution directory: the project root for single and the Super workspace for multi. Changing the project root does not rename `{OUT}`. See [Project Workspaces](../02_usage/15_workspaces.md).
 
 Common template variables:
 
@@ -141,7 +143,7 @@ stage:
 - `$(ref: file.yaml::key.path)` preserves the target's YAML type. Use it as a mapping value or a list item. A list target occupies one position as a single value.
 - `$(expand: file.yaml::key.path)` splices the target list's items into the enclosing list in order, one level deep. An empty list removes the placeholder item.
 - Separate mapping keys with dots and use zero-based list indexes, as in `stages.review[0].name`. Write each directive as a complete YAML scalar. Quote the scalar and use the other quote style for parameter strings inside it.
-- `./` and `../` resolve from the declaring file's directory. Other relative paths try that directory first, then the startup directory, `~/.ucagent/`, the launch presets for the current language, and the repository root. Absolute paths are also supported.
+- `./` and `../` resolve from the declaring file's directory. Other relative paths try that directory first, then the startup directory, `~/.ucagent/`, and the launch presets for the current language. Absolute paths are also supported.
 - `$(expand: app1:workflows/shared.yaml::stages.review)` reads from the `Plugin.root` of application `app1`. Application IDs use the selected applications and the existing discovery rules for installed entry points and `plugin.search_paths`. Files and symlinks must stay inside the application root. A reference reads configuration data. The caller selects which workflows, tools, and runtime hooks to activate. Include shared YAML files as package data when publishing an application.
 - Append `NAME=value` parameters to override template values for the reference. Values use YAML types. For example, `CC=123` is an integer, `CC="123"` is a string, and `PORTS=[clk, rst]` is a list. Each right-hand side uses the caller's context, so `SOURCE={DUT}, DUT=Mux` keeps the original DUT in `SOURCE`. The resulting context applies to the filename, key path, target content, and nested references. `DUT=Mux` changes only that reference's rendering.
 - The loader substitutes environment variables, renders templates, then selects and combines the fragments. Workspace, `--config`, and CLI overrides retain their usual precedence. An indexed override such as `stage[1]` sees the expanded list.
@@ -202,12 +204,12 @@ The functional line mapping stage has additional constraints: `file_list` is the
 
 ## 7. Custom Workflows
 
-Do not modify `default.yaml` directly within the package. Instead, copy the complete `stage` list that needs modification in the project configuration, or use `--override` for targeted temporary overrides:
+Do not modify the workflow YAML directly within the package. Instead, copy the complete `stage` list that needs modification in the project configuration, or use `--override` for targeted temporary overrides:
 
 ```bash
 ucagent <workspace> <DUT> \
   --config config.yaml \
-  --override 'runtime_options.need_ref_model=True'
+  --override 'runtime_options.ut_reference_model=True'
 ```
 
 When adding a new stage, provide the task, reference document, output, and Checker simultaneously; if the stage requires skills, ensure that the same goal can still be achieved using standard tools and Checker when skills are disabled. Stage-specific skills, guide_doc, templates, and scripts collectively form the runtime contract, and any change at any layer should be tested synchronously.
@@ -220,7 +222,7 @@ The workspace `.ucagent/` directory and all its contents are read-only to the Ag
 
 ## 9. Loop Stall Protection
 
-`loop_settings.max_stalled_rounds` accepts a nonnegative integer, defaults to `18`, and can be disabled with `0`. It detects stalls after each completed model round: repeated identical explicit Checker diagnostics in the same stage accumulate, as do rounds with no new Check/Complete and no changes to task files in the output directory. A normal CLI exit or read-only file activity does not count as progress.
+`single.direct.max_stalled_rounds` accepts a nonnegative integer, defaults to `0`, and can be disabled with `0`. It detects stalls after each completed model round: repeated identical explicit Checker diagnostics in the same stage accumulate, as do rounds with no new Check/Complete and no changes to task files in the output directory. A normal CLI exit or read-only file activity does not count as progress.
 
 A stage transition, a new passing check, or batch progress resets the counter; a changed explicit diagnostic starts a new count at `1`. Without a new check, creating, modifying, or deleting an output task file also resets it. File changes use path, size, and modification time; hidden directories, symlinks, caches, logs, temporary files, and waveform data do not count as progress. If a new check still returns the same diagnostic, writing a file does not cancel that failure.
 

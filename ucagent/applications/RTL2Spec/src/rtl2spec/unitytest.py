@@ -14,9 +14,8 @@ from .launch import LaunchSettings, UnityTestSettings, build_command
 from .unitytest_prepare import handoff_documents, prepare_hardware
 
 SHARED_CONFIG_KEYS = (
-    "backend", "model_type", "openai", "anthropic", "google_genai", "embed",
-    "langfuse", "conversation_summary", "rate_limiter", "cmd_timeout",
-    "loop_settings", "lang", "runtime_options",
+    "common.agent", "single.agent", "single.direct", "single.launch",
+    "multi.global.agent", "multi.super.agent", "multi.sub.agent", "lang", "runtime_options",
 )
 
 
@@ -78,12 +77,17 @@ def continue_to_unitytest(config_file: Path, settings: LaunchSettings,
     runtime_dir = verification / ".rtl2spec-unitytest"
     runtime_dir.mkdir(mode=0o700)
     downstream_config = runtime_dir / "config.yaml"
-    shared = {key: cfg.get_value(key) for key in SHARED_CONFIG_KEYS if cfg.get_value(key) is not None}
-    shared = {key: value.as_dict() if hasattr(value, "as_dict") else value for key, value in shared.items()}
+    from ucagent import Config
+    shared_cfg = Config({"common": {}, "single": {}, "multi": {}})
+    for key in SHARED_CONFIG_KEYS:
+        value = cfg.get_value(key)
+        if value is not None:
+            shared_cfg.set_value(key, value.as_dict() if hasattr(value, "as_dict") else value)
+    shared = shared_cfg.as_dict()
     with open(downstream_config, "x", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
         yaml.safe_dump(shared, stream)
-    command = [sys.executable, "-P", "-m", "ucagent", str(verification), settings.module,
-               "--config", str(downstream_config), "--workflow", "unittest:unittest", "--no-history", "--mcp-server",
+    command = [sys.executable, "-P", "-m", "ucagent", "unittest", str(verification), settings.module,
+               "--config", str(downstream_config), "--workflow", "unittest", "--no-history", "--mcp-server",
                "--loop", "--exit-on-completion", "--mcp-server-port", "-1"]
     os.execv(sys.executable, command)
     return 0

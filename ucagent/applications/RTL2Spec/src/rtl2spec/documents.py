@@ -21,6 +21,7 @@ ARTIFACT_TEXT = json.loads(TEMPLATE.with_name("artifact_templates.json").read_te
 FIELDS = ARTIFACT_TEXT["metadata_fields"]
 MARKDOWN = MarkdownIt("commonmark").enable("table")
 METADATA_RE = re.compile(r"<!-- rtl2spec: (.*?) -->", re.S)
+ID_RE = re.compile(r'(?<![\w-])(?:FG|FC|CK|P|E|COV|CASE|OPEN|IO|PARAM|STATE|CHANGE)-[A-Z0-9]+(?:-[A-Z0-9]+)*(?![\w-])')
 RELATED_SOURCES_START = "<!-- rtl2spec-related-sources:start -->"
 RELATED_SOURCES_END = "<!-- rtl2spec-related-sources:end -->"
 

@@ -175,7 +175,7 @@ next_action: 验证侧对齐本节点两个出队握手与 monitor 样本，以�
 
 新工程可从 `docs/bugs/issue_template.md` 起稿；已登记工程也可直接按上例维护，无需重新建骨架。
 
-首次调用 `UTProject(action="export_case", report="docs/bugs/open/BUG-001-CASE-001-短背压后第二条重复/report.md", markdown=...)`，把上例这种完整 Markdown（含 `kind: issue`）传入 `markdown`，不要先建目标目录或写 `report.md`。只传 `report` 可复核已发布的材料，不重写。给设计直接发送返回的 CASE 目录：`report.md` 链接本例 `original.log` 和原波形（如有）。波形未登记、已缺失、已采集但未分析、来自其他运行或不适用，须分别说明；不拿日志代替采样沿。机器回执只留在工程 `results/`。
+首次调用 `UTProject(action="export_case", report="docs/bugs/open/BUG-001-CASE-001-短背压后第二条重复/report.md", markdown=...)`，把上例这种完整 Markdown（含 `kind: issue`）传入 `markdown`，不要先建目标目录或写 `report.md`。正式 `docs/bugs/open/`、`docs/bugs/closed/` 中的材料通过专用工具发布和复核；通用文件工具拒绝修改或清空原件。只传 `report` 可复核已发布的材料，不重写。给设计直接发送返回的 CASE 目录：`report.md` 链接本例 `original.log` 和原波形（如有）。波形未登记、已缺失、已采集但未分析、来自其他运行或不适用，须分别说明；不拿日志代替采样沿。机器回执只留在工程 `results/`。
 
 `UTProject(action="summary")` 在 `docs/README.md` 逐例链接在册报告，例如 `[BUG-001-CASE-001：短背压后第二条重复](bugs/open/BUG-001-CASE-001-短背压后第二条重复/report.md)`。人工说明补充范围和下一步，不需再维护一份失败清单。若任务启用了后续处理，按 `guide_doc/ut_bug_review.md` 使用 `ReviewUTCase` 把验收后的记录追加到本例目录。已存在的历史报告和交付不得覆盖；若工具提示归属冲突，请操作者裁定。
 

@@ -13,7 +13,7 @@ export OPENAI_API_KEY="<api_key>"
 export OPENAI_API_BASE="https://<provider>/v1"
 ```
 
-You can also modify fields such as `openai.model_name` in the project's `config.yaml`, or specify a different configuration file using `--config <path>`. For configuration priority, see [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables); for model environment variables, see [Parameter Description](./03_option.md).
+You can also modify fields such as `common.agent.openai.model_name` in the project's `config.yaml`, or specify a different configuration file using `--config <path>`. For configuration priority, see [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables); for model environment variables, see [Parameter Description](./03_option.md).
 
 ### How to use `--no-embed-tools`?
 
@@ -27,9 +27,21 @@ Embedded tools are not a prerequisite for standard file tools or testing tools.
 
 ## Execution and Recovery
 
+### How do I run independent projects?
+
+Use a different workspace path, for example `make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B`. An omitted workspace defaults to `./workspace`. For multi, name the existing source in the conversation; changing only `multi.global.policy.root` does not create another project. Web **Projects** supports both single and multi with the same layout. Single projects do not receive a `task-*` wrapper. See [Project Workspaces](15_workspaces.md).
+
+### Why does startup report an active controller or a project identity conflict?
+
+The same project cannot run two single/Global controllers. Stop its existing CLI/Web execution before resuming, or select a different workspace. Keep the declared mode and single DUT when reopening. Do not delete locks or edit project identity files to bypass the error.
+
 ### UCAgent exited midway, how to recover?
 
 First, confirm that the old UCAgent and any external Code Agent have exited, then restart with the same workspace, DUT, and configuration. Enter `status` to confirm the current phase, then enter `loop` or let the external Agent continue. Do not delete `.ucagent/` or output artifacts unless you explicitly intend to start over.
+
+### How do I run long verification tasks?
+
+Use a configured CLI backend and follow [Global Agent](13_global_agent.md) to launch, log, and continue tasks. Use [Web Master](07_web_master.md) for remote management. Closing the browser does not stop managed tasks, but Global's `/quit` stops child processes. For your own client, follow the [custom CLI backend example](https://github.com/XS-MLVP/UCAgent/blob/main/examples/CustomBackend/README.md) and verify session resumption and MCP configuration.
 
 ### What to do if a Check fails?
 
@@ -46,7 +58,7 @@ These `tool_invoke` calls also use the model-operation slot. If active work caus
 
 `config.yaml` is a project configuration file, not a file necessarily provided by pip installation. You can:
 
-- Create your own `config.yaml` in the workspace and pass `--config config.yaml`;
+- Create `<workspace>/config.yaml` and pass `--config <workspace>/config.yaml`, or put project settings in `<workspace>/.ucagent/setting.yaml`;
 - Use the configuration and Makefile from the source repository;
 - Omit `--config` to use the layered default configuration.
 
@@ -82,3 +94,7 @@ Check the following settings when connecting a client manually.
 4. For remote scenarios, `--mcp-server-host`, firewall, and permissions allow the connection.
 
 Built-in CLI backends start a private MCP endpoint for the session. If endpoint setup or client configuration validation fails, check the backend error for that session.
+
+### How do I customize stages or tools?
+
+See [Workflow Configuration](../03_develop/03_workflow.md) for stages, [Custom Tools](../03_develop/05_customize.md) for new tools, and the [Tool Reference](../03_develop/06_tool_list.md) for available capabilities. Use [Application and Plugin Development](../03_develop/09_plugins.md) to package independently distributed extensions.

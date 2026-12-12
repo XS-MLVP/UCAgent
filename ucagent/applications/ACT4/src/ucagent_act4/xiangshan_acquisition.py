@@ -186,8 +186,7 @@ class XiangShanAcquisition:
         configuration = attempt / ".ucagent/act4-run.yaml"
         configuration.parent.mkdir(parents=True, exist_ok=True)
         configuration.write_text(yaml.safe_dump(ucagent_config(settings), sort_keys=False), encoding="utf-8")
-        argv = [sys.executable, "-m", "ucagent", "act4", str(attempt), job["suite"],
-                "--workflow", workflow_name,
+        argv = [sys.executable, "-m", "ucagent", f"act4:{workflow_name}", str(attempt), job["suite"],
                 "--config", str(configuration),
                 "--output", "act4_assets", "--backend", backend, "--loop", "--exit-on-completion",
                 "--loop-msg", "Read handoff-request.json and guide_doc/act4_asset_authoring_guide.md. "

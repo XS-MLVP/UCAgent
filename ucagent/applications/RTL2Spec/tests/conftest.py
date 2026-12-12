@@ -51,10 +51,6 @@ def forbid_real_workflow_processes(monkeypatch):
     def guarded_popen(command, *args, **kwargs):
         """Allow local tools and CLI help, never an actual model-backed mission."""
         arguments = command if isinstance(command, (list, tuple)) else [str(command)]
-        if (os.environ.get("RTL2SPEC_TEST_OPENCODE") == "1"
-                and "test_opencode_denies_shell_and_external_paths" in os.environ.get("PYTEST_CURRENT_TEST", "")
-                and arguments and Path(str(arguments[0])).name == "opencode"):
-            return original_popen(command, *args, **kwargs)
         agent_command = any(Path(str(argument)).name in {"codex", "opencode", "ucagent", "rtl2spec"} for argument in arguments)
         if agent_command and "--help" not in arguments:
             pytest.fail(f"Real agent process forbidden in tests: {arguments[:5]}")

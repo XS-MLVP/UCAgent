@@ -1,21 +1,20 @@
 """Resolve the task configuration and workflow resource contract used by Agent construction."""
 
 from dataclasses import dataclass
-import json
 import os
 from pathlib import Path
 import random
 from typing import Callable
 
 from ucagent.core.plugins import (
-    collect_plugin_resources, configured_plugin_search_paths, load_plugin, load_plugins,
-    load_pointer_workflow_plugin, resolve_application_workflow, resolve_plugin_workflow, validate_workflow_dependencies,
+    collect_plugin_resources, configured_application_selectors, configured_plugin_search_paths, load_plugin, load_plugins,
+    load_pointer_workflow_plugin, pinned_application_sources, resolve_application_selection, validate_workflow_dependencies,
     resolve_guide_doc_copy_policy, resolve_plugin_guide_doc_copy_policy,
     resolve_workflow_template_context,
 )
 from ucagent.util.config import Config, get_config, resolve_workflow_pointer_path, discovery_overrides
 from ucagent.util.config_references import (
-    CONFIG_APPLICATION_SOURCES_ENV, ConfigFileRender, ConfigReferenceError, is_reference,
+    ConfigFileRender, ConfigReferenceError, is_reference,
 )
 from ucagent.util.functions import render_config_value
 from ucagent.version import __version__
@@ -31,7 +30,7 @@ class TaskConfiguration:
     output: str
     plugins: tuple
     workflow_config_file: str | None
-    plugin_workflow: str | None
+    workflow_ref: str | None
     guide_doc_paths: tuple[str, ...]
     skill_paths: tuple[tuple[str, str], ...]
     template_dir: str | None
@@ -42,13 +41,16 @@ class TaskConfiguration:
     initial_workflow: str | None = None
     project_root: str | None = None
     global_catalog: object | None = None
+    applications: tuple[str, ...] = ()
+    initial_applications: tuple[str, ...] = ()
+    initial_plugins: tuple[str, ...] = ()
 
 
 def resolve_task_configuration(workspace, dut_name, output=None, config_file=None, cfg_override=None,
-        *, plugin_selectors=(), plugins=None, workflow_config_file=None, plugin_workflow=None,
+        *, plugin_selectors=None, plugins=None, workflow_config_file=None, applications=None,
         plugin_guide_doc_paths=(), plugin_skill_paths=(), template_dir=None, template_target=None,
         template_context_factory=None, plugin_runtime_config_keys=(), seed=None,
-        configuration_workspace=None, application=None, config_applications=()):
+        configuration_workspace=None, config_applications=()):
     """Select a workflow once, then resolve configuration and the resource manifest."""
     workspace = os.path.abspath(workspace)
     configuration_workspace = configuration_workspace or workspace
@@ -56,58 +58,65 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     from ucagent.core.multi_agent.mode import agent_role
     role = agent_role(discovery)
     discovery.update_template({"WORKSPACE": configuration_workspace, "DUT": dut_name, "OUT": output or ""})
-    if application:
-        search_paths = configured_plugin_search_paths(discovery)
-        check_dependencies = role != "global"
-        plugins = [*(plugins or ()), *load_plugins(
-            plugin_selectors, search_paths=search_paths, check_dependencies=check_dependencies,
-        )]
-        plugin_selectors = ()
-        app = next((item for item in plugins if item.plugin.name == application), None)
-        if app is None:
-            app = load_plugin(application, search_paths=search_paths, check_dependencies=check_dependencies)
-            plugins.append(app)
-        workflow = resolve_application_workflow(app, plugin_workflow)
-        plugin_workflow = f"{app.plugin.name}:{workflow.name}"
-    initial_workflow = None
+    search_paths = configured_plugin_search_paths(discovery)
+    loaded = list(plugins or ())
+    selectors = plugin_selectors if plugin_selectors is not None else discovery.get_value("plugin.selectors", [])
+    if not isinstance(selectors, (list, tuple)):
+        raise ValueError("plugin.selectors must be a list of plugin IDs or project paths")
+    for item in load_plugins(selectors, search_paths=search_paths, check_dependencies=role != "global"):
+        if item.plugin.kind != "plugin":
+            raise ValueError(f"{item.plugin.name!r} is an application; select it with --application {item.plugin.name}")
+        if any(previous.plugin.name == item.plugin.name for previous in loaded):
+            raise ValueError(f"Extension {item.plugin.name!r} was selected more than once")
+        loaded.append(item)
+    # Global's discovered catalog is not a request to run its default business application.
+    workflow_config_file = workflow_config_file or discovery.get_value("workflow_config_file", None)
+    configured_apps = configured_application_selectors(
+        discovery, skip_default=workflow_config_file is not None or role == "global")
+    app_selectors = applications if applications is not None else configured_apps
     global_catalog = None
+    candidates = loaded
     if role == "global":
         from ucagent.core.multi_agent.global_agent.catalog import GlobalWorkflowCatalog
-        global_catalog = GlobalWorkflowCatalog(discovery, selectors=plugin_selectors, plugins=plugins or ())
-        if plugin_workflow:
-            initial_workflow = global_catalog.resolve(plugin_workflow).ref
+        global_catalog = GlobalWorkflowCatalog(discovery, plugins=loaded)
+        candidates = list(global_catalog.plugins.values())
+    app_loaded, selected = resolve_application_selection(
+        app_selectors, candidates, search_paths=search_paths, check_dependencies=role != "global")
+    loaded.extend(item for item in app_loaded if not any(existing.plugin.name == item.plugin.name for existing in loaded))
+    workflow_ref = f"{selected[0].plugin.name}:{selected[1].name}" if selected else None
+    canonical_applications = tuple(workflow_ref if selected and item.plugin.name == selected[0].plugin.name
+                                   else item.plugin.name for item in app_loaded)
+    initial_workflow = None
+    initial_applications, initial_plugins = (), ()
+    if role == "global":
+        initial_applications = canonical_applications
+        initial_plugins = tuple(str(Path(item.source).resolve()) if item.python_import_root is not None else item.selector
+                                for item in loaded if item.plugin.kind == "plugin")
+        if workflow_ref:
+            initial_workflow = global_catalog.resolve(workflow_ref).ref
         normalized = [str(Path(item.selector).resolve()) if Path(item.selector).exists() else item.selector
                       for item in global_catalog.plugins.values()]
         workflow_config_file = str(Path(__file__).resolve().parents[1] / "multi_agent" / "global_agent" / "workflow.yaml")
         cfg_override = list(cfg_override or []) if isinstance(cfg_override, list) else [cfg_override or {}]
         cfg_override.append({
-            "global_agent.plugin_selectors": normalized,
-            "workflow": workflow_config_file,
+            "multi.global.policy.application_selectors": normalized,
+            "applications": [],
             "stage": [], "manager_tools": [], "template": None,
             "output": "mission", "write_dirs": ["mission"],
             "skill.use_skill": False, "ex_tools": [],
             "runtime_options.required_mcp_tools": [],
         })
-        plugins, plugin_selectors, plugin_workflow = (), (), None
+        loaded, selected, workflow_ref, canonical_applications = [], None, None, ()
         plugin_guide_doc_paths, plugin_skill_paths, plugin_runtime_config_keys = (), (), ()
         template_dir = template_target = template_context_factory = output = None
-    loaded = list(plugins or ())
-    if plugin_selectors:
-        loaded.extend(load_plugins(plugin_selectors, search_paths=configured_plugin_search_paths(discovery)))
-    if plugin_workflow and ":" in plugin_workflow:
-        owner = plugin_workflow.strip().split(":", 1)[0]
-        if owner and not any(item.plugin.name == owner for item in loaded):
-            loaded.append(load_plugin(owner, search_paths=configured_plugin_search_paths(discovery)))
-    selected = resolve_plugin_workflow(loaded, plugin_workflow) if plugin_workflow else None
-    if selected is None:
-        selector = workflow_config_file or discovery.get_value("workflow", None)
-        if selector is not None:
-            if not isinstance(selector, str) or not selector.strip():
-                raise ValueError("workflow must be a non-empty selector or null")
-            workflow_config_file = resolve_workflow_pointer_path(selector, discovery.get_value("lang", "zh"))
-            if not Path(workflow_config_file).is_file():
-                raise FileNotFoundError(f"Default workflow config file '{workflow_config_file}' was not found.")
+    elif workflow_config_file is not None:
+        workflow_config_file = resolve_workflow_pointer_path(workflow_config_file, discovery.get_value("lang", "zh"))
+        if selected is not None and Path(workflow_config_file).resolve() != selected[1].config_file.resolve():
+            raise ValueError("workflow_config_file conflicts with the selected application workflow")
+        if selected is None:
             selected = load_pointer_workflow_plugin(workflow_config_file, loaded)
+            if selected:
+                canonical_applications = (f"{selected[0].plugin.name}:{selected[1].name}",)
     keys = [key for item in loaded for key in item.plugin.runtime_config_keys]
     keys.extend(plugin_runtime_config_keys or ())
     if selected is not None:
@@ -116,9 +125,9 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
         if workflow.template_dir is not None and template_dir is not None:
             expected = str(workflow.template_dir.parent.resolve())
             if os.path.realpath(template_dir) != expected:
-                raise ValueError("plugin workflow template_dir and --template-dir are mutually exclusive")
+                raise ValueError("application workflow template_dir and --template-dir are mutually exclusive")
         workflow_config_file = str(workflow.config_file)
-        plugin_workflow = f"{owner.plugin.name}:{workflow.name}"
+        workflow_ref = f"{owner.plugin.name}:{workflow.name}"
         keys.extend(workflow.runtime_config_keys)
         if workflow.template_dir is not None:
             template_dir = str(workflow.template_dir.parent)
@@ -129,20 +138,22 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     skills = tuple(dict.fromkeys((name, os.path.realpath(p)) for name, p in [*skills, *(plugin_skill_paths or ())]))
     # Catalog providers supply configuration data without activating runtime contributions.
     sources = {item.plugin.name: item for item in [*config_applications, *loaded]}
-    pinned_sources = {}
-    if discovery.get_value("agent_run.role") == "super":
-        pinned_sources = json.loads(os.environ.get(CONFIG_APPLICATION_SOURCES_ENV, "{}"))
+    pinned_sources = pinned_application_sources()
 
     def application_root(name):
         """Resolve data providers without activating their runtime contributions."""
         if name not in sources:
-            sources[name] = load_plugin(pinned_sources.get(name, name), search_paths=configured_plugin_search_paths(discovery),
-                                       check_dependencies=False)
+            sources[name] = load_plugin(pinned_sources.get(name, name),
+                search_paths=() if name in pinned_sources else configured_plugin_search_paths(discovery),
+                check_dependencies=False)
         plugin = sources[name].plugin
         if plugin.name != name or plugin.kind != "application":
             raise ConfigReferenceError(f"{name!r} does not resolve to an application with that ID")
         return plugin.root
 
+    cfg_override = list(cfg_override or []) if isinstance(cfg_override, list) else [cfg_override or {}]
+    cfg_override.append({"applications": list(canonical_applications),
+                         "plugin.selectors": [item.selector for item in loaded if item.plugin.kind == "plugin"]})
     # Read selection data without expanding fragments before their task context exists.
     bootstrap = ConfigFileRender(discover=True)
     overrides = cfg_override if isinstance(cfg_override, list) else [cfg_override or {}]
@@ -191,7 +202,15 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
         resolved_values = cfg.template_overwrite.as_dict()
         resolved_values.update(context)
         cfg.update_template(resolved_values)
+    from ucagent.core.agent.settings import resolve_agent_config, validate_scopes
+    sections = tuple(name for item in [*loaded, *sources.values(),
+                     *(global_catalog.plugins.values() if global_catalog is not None else ())]
+                     for name in item.plugin.config_sections)
+    object.__setattr__(cfg, "_plugin_config_sections", sections)
+    validate_scopes(cfg, config_sections=sections)
+    cfg = resolve_agent_config(cfg)
     cfg.un_freeze()
+    cfg.applications = list(canonical_applications)
     cfg.seed = seed if seed is not None else random.randint(1, 999999)
     cfg._temp_cfg = values
     cfg.freeze()
@@ -204,7 +223,7 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     resolve_guide_doc_copy_policy(cfg)
     resolve_plugin_guide_doc_copy_policy(cfg)
     return TaskConfiguration(cfg, workspace, dut_name, output, tuple(loaded), workflow_config_file,
-        plugin_workflow, docs, skills, template_dir, template_target, template_context_factory,
+        workflow_ref, docs, skills, template_dir, template_target, template_context_factory,
         context, tuple(dict.fromkeys(keys)), initial_workflow,
-        cfg.get_value("global_agent.project_root") if agent_role(cfg) == "global" else None, global_catalog)
+        cfg.get_value("multi.global.policy.project_root") if agent_role(cfg) == "global" else None, global_catalog, canonical_applications, initial_applications, initial_plugins)
 

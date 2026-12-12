@@ -88,7 +88,7 @@ def test_launcher_dry_run_and_immutable_configuration(tmp_path, monkeypatch, cap
         assert json.loads(output) == banner and "must-not-appear-in-banner" not in output
         assert argv == command
         parsed = get_args(argv[1:])
-        assert parsed.application == "act4" and parsed.workflow == workflow
+        assert parsed.applications == [f"act4:{workflow}"]
         assert parsed.backend == "codex" and parsed.loop and parsed.exit_on_completion
         assert parsed.mcp_server and not parsed.mcp_server_no_file_tools
         assert parsed.export_cmd_api == '127.0.0.1:0' and parsed.as_master is None

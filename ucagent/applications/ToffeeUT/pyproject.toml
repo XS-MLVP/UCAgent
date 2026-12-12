@@ -30,7 +30,7 @@ where = ["src"]
 namespaces = false
 
 [tool.setuptools.package-data]
-toffee_ut = ["workflows/*.yaml", "guide_doc/*.md", "skills/**/*.md", "skills/**/*.txt", "templates/**/*"]
+toffee_ut = ["workflows/*.yaml", "guide_doc/*.md", "skills/**/*.md", "skills/**/*.txt", "skills/**/*.py", "templates/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

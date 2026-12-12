@@ -1,6 +1,6 @@
 # CustomChecker 示例配置文件
 
-workflow: ucagent/applications/UnitTest/src/unit_test/workflows/unittest.yaml
+applications: [unittest]
 
 mission:
   name: "讲关于{DUT}的笑话"

@@ -8,10 +8,11 @@ Master 用于创建、启动和监控多个验证任务。浏览器面板负责�
 源码仓库中：
 
 ```bash
-# 临时 Master 工作区
+
+# 默认持久 Master 工作区 ./workspace
 make as_master
 
-# 指定或使用默认持久化工作区（默认 /tmp/ucagent_master）
+# 指定或使用默认持久化工作区（默认 ./workspace）
 make as_master_persist
 ```
 
@@ -23,6 +24,12 @@ ucagent --as-master-persist --as-master
 ```
 
 `--as-master-persist` 必须和 `--as-master` 一起使用。默认 Master 地址来自 `master_api` 配置，通常是 `http://127.0.0.1:8800`；需要保护面板时加 `--as-master-password <password>`，需要限制客户端注册时加 `--as-master-key <key>`。
+
+### 打开 single 或 multi 项目
+
+从首页进入 **Projects**，填写 workspace；新项目选择 single/multi，已有项目选择 **Read existing project**，依次点击 **Create / open project** 和 **Start / resume**。single 需要填写 DUT。停止 Web 执行后，可通过 CLI 使用同一路径续跑。项目入口当前使用本地进程；输入准备、路径范围和参数保存规则见[项目工作区](../02_usage/15_workspaces.md)。
+
+以下 Launch 流程适用于需要上传和编译 DUT 的任务；在 Projects 打开已有项目不会重复执行准备流程。
 
 ## 4.2 创建并编译任务
 

@@ -6,6 +6,7 @@ from ucagent.launcher.workspace import prepare_workspace
 from ucagent.util.log import init_log_logger, init_msg_logger
 from ucagent.util.config import resolve_user_config_file, get_config, discovery_overrides
 from ucagent.core.multi_agent.mode import agent_role
+from ucagent.util.project import project_path, declare_project, read_project
 from pathlib import Path
 import os
 
@@ -14,33 +15,58 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
     """Resolve workspace, workflow, configuration and launch plan once for application assembly."""
     options = dict(request.task_options)
     options["workspace"] = prepare_workspace(
-        options["workspace"], options["dut_name"], request.workspace_base,
+        options.get("workspace") or str(project_path()), options["dut_name"], request.workspace_base,
         temporary_prefix=request.temporary_prefix, create_workspace=request.create_workspace,
         create_dut=request.create_dut, cleanup=cleanup,
     )
-    configuration_workspace = options["workspace"]
+    configuration_workspace = str(project_path(options["workspace"]))
+    options["workspace"] = configuration_workspace
     discovery = get_config(options.get("config_file"), discovery_overrides(options.get("cfg_override")),
                            configuration_workspace, discovery=True)
-    if agent_role(discovery) == "global":
-        project = Path(configuration_workspace).resolve()
-        base = Path(discovery.get_value("global_agent.root") or project / ".ucagent/master_db/global_sessions")
+    project = Path(configuration_workspace)
+    role = agent_role(discovery)
+    if not request.master and discovery.get_value("agent_run.role") is None and not request.emulate_config:
+        if cleanup is not None:
+            from ucagent.util.persistence import DirectoryLease
+            lease = DirectoryLease(project / ".ucagent/controller.lock")
+            cleanup.callback(lease.close)
+        declare_project(project, "multi" if role == "global" else "single", options["dut_name"])
+    if role == "global" or request.master:
+        roots = discovery.get_value("multi.global.policy.workspace_roots", [])
+        if roots == []:
+            saved = read_project(project) or {}
+            roots = saved.get("launch", {}).get("override", {}).get("multi.global.policy.workspace_roots")
+            roots = roots or [str(Path.cwd().resolve())]
+            overrides = options.get("cfg_override")
+            overrides = list(overrides) if isinstance(overrides, list) else [overrides or {}]
+            overrides.append({"multi.global.policy.workspace_roots": roots})
+            options["cfg_override"] = overrides
+    if request.master:
+        options["workspace"] = str(project / ".ucagent/master")
+        Path(options["workspace"]).mkdir(parents=True, exist_ok=True)
+    if role == "global":
+        base = Path(discovery.get_value("multi.global.policy.root") or project / "output")
         if not base.is_absolute():
             base = project / base
-        session = base.resolve() / "default"
+        base = base.resolve()
+        if base == project or not base.is_relative_to(project):
+            raise ValueError("Global output root must be a subdirectory of the project workspace")
+        session = base / "default"
         global_workspace = session / "global"
-        if cleanup is not None and not request.emulate_config:
-            from ucagent.util.persistence import DirectoryLease
-            lease = DirectoryLease(session / "controller.lock")
-            cleanup.callback(lease.close)
         global_workspace.mkdir(parents=True, exist_ok=True)
         overrides = options.get("cfg_override")
         overrides = list(overrides) if isinstance(overrides, list) else [overrides or {}]
-        overrides.append({"global_agent.project_root": str(project), "global_agent.root": str(base.resolve())})
+        overrides.append({"multi.global.policy.project_root": str(project), "multi.global.policy.root": str(base.resolve())})
         options.update(workspace=str(global_workspace), cfg_override=overrides)
     # Resolve the workspace before opening log files inside it.
     if request.log_file or request.msg_file or request.log:
-        log_file = str(Path(request.log_file or "log/ucagent-log.log").resolve())
-        msg_file = str(Path(request.msg_file or "log/ucagent-msg.log").resolve())
+        log_dir = project / "log"
+        if request.master:
+            log_dir /= "master"
+        elif role == "global":
+            log_dir /= "global"
+        log_file = str((project / request.log_file).resolve() if request.log_file else log_dir / "ucagent-log.log")
+        msg_file = str((project / request.msg_file).resolve() if request.msg_file else log_dir / "ucagent-msg.log")
         if log_file == msg_file:
             raise ValueError("System and message logs must use different files")
         multi = discovery.get_value("runtime_options.agent_mode", "single") == "multi"
@@ -49,7 +75,7 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
             (init_log_logger, get_log_logger, log_file), (init_msg_logger, get_msg_logger, msg_file),
         ):
             initialize(log_file=path, split_agents=multi)
-            if multi and cleanup is not None:
+            if cleanup is not None:
                 for handler in get_logger().handlers:
                     cleanup.callback(handler.close)
                     cleanup.callback(get_logger().removeHandler, handler)
@@ -61,25 +87,54 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         options["workspace"], options["dut_name"], options.get("output"),
         options.get("config_file"), options.get("cfg_override"),
         plugin_selectors=request.plugin_selectors, configuration_workspace=configuration_workspace,
-        application=request.application,
+        applications=request.applications if request.applications is not None else options.get("applications"),
         **{key: options[key] for key in (
-            "plugins", "workflow_config_file", "plugin_workflow", "plugin_guide_doc_paths",
+            "plugins", "workflow_config_file", "plugin_guide_doc_paths",
             "plugin_skill_paths", "template_dir", "template_target", "template_context_factory",
             "plugin_runtime_config_keys", "seed",
         ) if key in options},
     )
-    if agent_role(prepared.cfg) == "global":
-        options["config_file"] = resolve_user_config_file(
+    if not request.master and discovery.get_value("agent_run.role") is None and not request.emulate_config:
+        config_path = resolve_user_config_file(
             options.get("config_file"), os.path.expanduser("~"), prepared.cfg.get_value("lang", "zh"))
+        selected = prepared.initial_applications if role == "global" else prepared.applications
+        project_launch = {"backend": prepared.cfg.get_value("agent.backend.key_name"),
+                          "applications": list(selected)}
+        if config_path:
+            project_launch["config"] = str(Path(config_path).resolve())
+        if role == "global":
+            project_launch["override"] = {
+                "multi.global.policy.root": str(base),
+                "multi.global.policy.workspace_roots": [str((project / path).resolve())
+                    for path in prepared.cfg.get_value("multi.global.policy.workspace_roots", [])],
+            }
+            options["config_file"] = config_path
+        elif options.get("output") is not None:
+            project_launch["output"] = options["output"]
+        declare_project(project, "multi" if role == "global" else "single", options["dut_name"],
+                        launch=project_launch)
+    from ucagent.core.agent.settings import launch_settings
+    from ucagent.core.backends import get_backend_class
+    launch = launch_settings(prepared.cfg)
+    if options.get("no_embed_tools") is None:
+        options["no_embed_tools"] = launch.no_embed_tools
+    if options["no_embed_tools"] is None:
+        options["no_embed_tools"] = (prepared.cfg.get_value("runtime_options.agent_mode") == "single"
+                                      or not get_backend_class(prepared.cfg).capabilities.model_rounds)
+    from dataclasses import replace
+    prepared = replace(prepared, project_root=str(project))
+    options["initial_workflow"] = prepared.initial_workflow
+    request = replace(request, task_options=options)
     plan = build_launch_plan(request, prepared.cfg)
     options.update(
         template_dir=prepared.template_dir, plugins=list(prepared.plugins),
         plugin_guide_doc_paths=list(prepared.guide_doc_paths),
         plugin_skill_paths=list(prepared.skill_paths),
         workflow_config_file=prepared.workflow_config_file,
-        plugin_workflow=prepared.plugin_workflow, template_target=prepared.template_target,
+        applications=list(prepared.applications), template_target=prepared.template_target,
         template_context_factory=prepared.template_context_factory,
         plugin_runtime_config_keys=list(prepared.runtime_config_keys),
         _task_configuration=prepared,
     )
+    options.pop("initial_workflow", None)
     return prepared, plan, options

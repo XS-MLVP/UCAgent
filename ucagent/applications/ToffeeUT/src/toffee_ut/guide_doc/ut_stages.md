@@ -67,6 +67,9 @@ manifest 构建身份；仅写 rtl 分类或登记其他 native DUT 不足以通
 不要求定向 API 验收前完成未选中的后续模板。
 API 定向执行不额外要求完整回归、覆盖达标或关闭无关残余；最终交付门禁保持不变。
 
+条目较多时可按 `guide_doc/ut_batch_writing.md` 使用 `UTBatchWrite` 批量维护结构化记录；
+覆盖零点可直接从当前证据展开。Skill 不启用时也可使用，写入不替代分析和 Check。
+
 ## 结构化设计规格
 
 在既有 `kind: design` 块中增加 `behavior_groups` 与 `checkpoints`，不要另建运行前计划：

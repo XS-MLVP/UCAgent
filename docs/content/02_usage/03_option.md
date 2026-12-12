@@ -7,11 +7,14 @@ UCAgent 的使用方式为：
 
 ```bash
 ucagent [application] <workspace> <dut_name> [options]
+ucagent [workspace] --agent-mode multi [options]
+ucagent [workspace] --as-master [options]
 ucagent attach <session_dir> --agent <agent_id>
-ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> --workspace <dir> --dut <name>
+ucagent clean-project [--workspace <project-dir>]
+ucagent prepare-workspace --application <app[:workflow]> --source <dir> --workspace <dir> --dut <name>
 ```
 
-新建直接任务默认选择 `toffee-ut:ut`，也可用 `ucagent toffee-ut <workspace> <dut>` 显式选择。使用 `ucagent --list-apps` 查看可用应用。`prepare-workspace` 要求所选工作流声明了工作区准备钩子。工作目录与应用或子命令同名时，使用带 `./` 的路径消除歧义。
+新建直接任务默认选择 `toffee-ut:ut`，也可用 `ucagent toffee-ut <workspace> <dut>` 显式选择。使用 `ucagent --list-apps` 查看可用应用。`prepare-workspace` 要求所选工作流声明了工作区准备钩子。工作目录与应用或子命令同名时，使用带 `./` 的路径消除歧义。`clean-project` 完整删除一个已停止的项目，默认目录为 `workspace/`，详见[项目清理](15_workspaces.md#清理项目与开发缓存)。
 
 ## 输入与输出
 
@@ -32,7 +35,7 @@ ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> 
 
 | 参数      | 必填 | 说明                                                         | 示例     |
 | :-------- | :--: | :----------------------------------------------------------- | :------- |
-| workspace | 普通任务必填；multi 可省略 | 工作目录，也可传本地 `.tar.gz` 或 HTTP(S) 压缩包 URL；multi 省略时以当前目录为项目范围 | ./output |
+| workspace | 位置参数；交互 multi/Master 可省略 | 项目工作区，也可传本地 `.tar.gz` 或 HTTP(S) 压缩包 URL；省略时使用启动目录下的 `workspace/` | ./workspace |
 | dut | 普通任务必填；交互 multi 可省略 | DUT 名称；multi 的直接任务启动需指定 | Adder |
 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
@@ -45,9 +48,10 @@ ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | --config                |      | path                       | 无         | 配置文件路径，如 `--config config.yaml`                         |
-| --plugin                |      | name/path（可多次）        | []         | 激活已安装插件 ID 或本地插件项目路径                            |
-| --workflow              |      | [app:]workflow             | 无         | 选择应用声明的工作流。完整标识会同时选中应用，例如 `toffee-ut:ut` |
+| --plugin | | id/path（可多次） | 配置值 | 加载无工作流的普通插件 |
+| --application | | app[:workflow]（可多次） | 配置值 | 加载应用；单应用可用默认流程，多应用须显式指定唯一流程 |
 | --override              |      | A.B.C=VALUE[,X.Y=VAL2,...] | 无         | 以点号路径覆盖配置，可重复使用；值按 Python 字面量解析，布尔值写 `True/False`，未解析的值作为字符串 |
+| --explain-config | | current/single/global/super/sub | current | 显示指定作用域的最终 Agent 配置及来源，隐藏敏感值，不启动执行 |
 
 ### 执行与模型
 
@@ -56,13 +60,13 @@ ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> 
 | --interaction-mode   | -im  | standard/enhanced/advanced | standard | 交互模式；enhanced 含规划与记忆管理，advanced 含自适应策略    |
 | --seed               |      | int                        | 随机     | 随机种子（未指定则自动随机）                                  |
 | --sys-tips           |      | str                        | 空       | 覆盖系统提示词                                                |
-| --loop               | -l   | flag                       | 关闭     | 初始化时提交自动执行循环（可配合 --loop-msg） |
+| --loop / --no-loop   | -l   | flag                       | 关闭     | 初始化时提交自动执行循环（可配合 --loop-msg） |
 | --loop-msg           |      | str                        | 空       | 进入循环时注入的首条消息                                      |
 | --agent-mode | | single / multi | 未指定 | 选择单 Agent 或 Global→Super→Sub 三层模式；覆盖配置。详见[多 Agent](11_multi_agent.md)与 [Global Agent](13_global_agent.md) |
-| --max-subagents | | int | 未指定 | 每个 Super 的 Sub 并发上限，范围 0—128 |
+| --max-subagents | | int | 未指定 | 每个 Super 的 Sub 并发上限，范围 1—128 |
 | --backend               |      | str                        | 无         | 指定后端（覆盖配置文件设置）                                    |
 | --icmd               |      | str（可多次）              | []       | 启动时执行的初始命令，可多次使用                              |
-| --exit-on-completion | -eoc | flag                       | 关闭     | 在当前模式的任务收尾条件满足后自动退出；multi 条件见 [Global Agent](13_global_agent.md) |
+| --exit-on-completion / --no-exit-on-completion | -eoc | flag                       | 关闭     | 在当前模式的任务收尾条件满足后自动退出；multi 条件见 [Global Agent](13_global_agent.md) |
 
 ### 界面与显示
 
@@ -77,8 +81,8 @@ ucagent prepare-workspace --app <id_or_path> [--workflow <name>] --source <dir> 
 `--web-console` 提供独立 Web 会话；`--web-terminal` 可与本地终端同时使用。例如：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --tui --web-console '127.0.0.1:8000 mysecret'
-ucagent toffee-ut output/toffee_Adder Adder --human --web-terminal '127.0.0.1:8818 mysecret'
+ucagent toffee-ut workspace/Adder Adder --tui --web-console '127.0.0.1:8000 mysecret'
+ucagent toffee-ut workspace/Adder Adder --human --web-terminal '127.0.0.1:8818 mysecret'
 ```
 
 Master 的 Dashboard、Launch、Task 和 Agent 页面见 [Web Master 使用指南](07_web_master.md)。
@@ -108,8 +112,8 @@ Master 的 Dashboard、Launch、Task 和 Agent 页面见 [Web Master 使用指�
 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| --force-todo     | -fp  | flag      | 否     | 在 standard 模式下也启用 ToDo 工具，并在每轮提示中附带 ToDo 信息 |
-| --use-todo-tools | -utt | flag      | 否     | 启用 ToDo 相关工具（不限于 standard 模式）                       |
+| --force-todo / --no-force-todo     | -fp  | flag      | 否     | 在 standard 模式下也启用 ToDo 工具，并在每轮提示中附带 ToDo 信息 |
+| --use-todo-tools / --no-use-todo-tools | -utt | flag      | 否     | 启用 ToDo 相关工具（不限于 standard 模式）                       |
 | --use-skill / --no-use-skill | | flag                       | 开启       | 显式启用/关闭技能 SKILL；未指定时使用配置值，内置配置默认开启 |
 | --extra-skill-path      |      | path                       | 无         | 除默认 SKILL 外，额外使用指定路径下的 SKILL；不能与 `--no-use-skill` 同时使用 |
 | --ex-tools       | -et  | name1[,name2...] | 无     | 逗号分隔的外部工具类名列表（如：SqThink），可多次使用 |
@@ -138,15 +142,15 @@ ToDo 工具用于记录计划，不替代阶段验收。步骤索引从 1 开始
 | --client-id         |      | str           | 无     | 连接 Master 时使用的客户端标识（配合 --master 使用）              |
 | --as-master-key     |      | str           | 无     | 客户端注册时需提供的访问密钥（配合 --as-master 使用）             |
 | --as-master-password|      | str           | 无     | HTTP Basic Auth 密码保护 Master API（配合 --as-master 使用）      |
-| --as-master-persist |      | [path]         | /tmp/ucagent_master | Master 使用持久化工作区目录（配合 --as-master 使用）   |
+| --as-master-persist |      | [path]         | ./workspace | 指定 Master 的持久管理目录（配合 --as-master 使用）   |
 
 ### 日志与记录
 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | --log      |      | flag      | 否     | 启用日志                         |
-| --log-file |      | path      | 自动   | 日志输出文件（未指定则使用默认） |
-| --msg-file |      | path      | 自动   | 消息日志文件（未指定则使用默认） |
+| --log-file |      | path      | 自动   | 日志输出文件；相对路径按项目根解析 |
+| --msg-file |      | path      | 自动   | 消息日志文件；相对路径按项目根解析 |
 
 ### 检查与管理操作
 
@@ -167,29 +171,29 @@ ToDo 工具用于记录计划，不替代阶段验收。步骤索引从 1 开始
 直接运行已准备的 DUT：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --backend langchain --tui --loop
+ucagent toffee-ut workspace/Adder Adder --backend langchain --tui --loop
 ```
 
 使用命令行后端，通过 MCP 调用验证工具：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --backend opencode \
+ucagent toffee-ut workspace/Adder Adder --backend opencode \
   --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
 临时覆盖配置：
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --config config.yaml \
+ucagent toffee-ut workspace/Adder Adder --config config.yaml \
   --override 'runtime_options.ut_reference_model=True' \
-  --override 'conversation_summary.max_tokens=16384'
+  --override 'common.agent.conversation_summary.max_tokens=16384'
 ```
 
 `--override` 在 YAML 加载后处理，取值可使用 Python 字面量（如 `True` 或 `['toffee-ut:ut']`）。在 shell 中为整个 `键=值` 参数加引号；多个覆盖项可分别传入。YAML 布尔值写作 `true/false`。配置优先级和列表替换规则见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)。
 
 ??? note "兼容已有 UnitTest 工程"
 
-    UCAgent 2.0.0 的裸命令默认选择 `unittest:unittest`。继续旧工程时，使用 `ucagent unittest <workspace> <dut>` 并沿用原配置和输出目录（通常为 `unit_test/`，报告另在 `uc_test_report/`）。旧阶段进度不会交给别的工作流续跑。源码仓库的 `make test_Adder` 等 Picker/UnitTest 配方见 [UnitTest 使用说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)。
+    UCAgent 2.0.0 的裸命令默认选择 `unittest:unittest`。继续旧工程时，使用 `ucagent unittest <workspace> <dut>` 并沿用原配置和输出目录（通常为 `unit_test/`，报告另在 `uc_test_report/`）。旧阶段进度不会交给别的工作流续跑。源码仓库显式选择 UnitTest 的配方（如 `make test_Adder APPLICATION=unittest:unittest`）见 [UnitTest 使用说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)。
 
 ## 环境变量说明
 
@@ -274,7 +278,7 @@ UCAgent 支持通过环境变量配置各类参数。环境变量用于覆盖内
 | `HUMAN_CHECK_CK` | 验证复杂 DUT 时是否开启检测点人工检查 | `false` |
 | `UC_ENV_CMD_BACKEND_EX_ARGS` | 命令行后端执行时的额外参数 | 无 |
 
-`loop_settings.max_stalled_rounds` 默认为 `18`，控制 `--loop` 的连续停滞轮数；设为 `0` 可关闭，或用 `--override loop_settings.max_stalled_rounds=VALUE` 覆盖。计数与恢复规则见[循环停滞保护](../03_develop/03_workflow.md#9-循环停滞保护)。
+`single.direct.max_stalled_rounds` 默认为 `18`，控制 `--loop` 的连续停滞轮数；设为 `0` 可关闭，或用 `--override single.direct.max_stalled_rounds=VALUE` 覆盖。计数与恢复规则见[循环停滞保护](../03_develop/03_workflow.md#9-循环停滞保护)。
 
 ### 测试工具配置
 

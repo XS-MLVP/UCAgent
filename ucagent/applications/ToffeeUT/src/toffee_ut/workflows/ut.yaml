@@ -1,10 +1,6 @@
 output: ut_project
 template: null
-call_time_out: 3660
 manager_tools: [RunToffee]
-loop_settings:
-  autonomous_stage_work: true
-  max_stalled_rounds: 2
 runtime_options:
   ut_task: ""
   ut_task_stages: null
@@ -29,16 +25,6 @@ un_write_dirs: ['{GUIDE_DOC}', inputs, '{DUT}_RTL', .ucagent/toffee_ut.key]
 tools:
   ignore_tools: [WorkDiff, WorkCommit, RunBashCommand]
   selected_tools: []
-multi_agent:
-  default_role: toffee_ut_runner
-  stage_roles: {follow_up_failed_cases: toffee_case_reviewer}
-  roles:
-    toffee_ut_runner:
-      system: 按当前 UT 阶段使用项目、编译、运行和证据工具。保留实际失败，按阶段检查结果提交。
-      allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, UTProject, BuildToffeeDUT, RunToffee, WaveInfo, CoverageInfo, StageWork, RunSkillScript]
-    toffee_case_reviewer:
-      system: 只用 ReviewUTCase 管理复现和修复，不调用 shell，不修改原工程。逐例核对首错和修后结果。
-      allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, WaveInfo, ReviewUTCase]
 guide_doc:
   enable: true
   core_copy_policy:
@@ -52,6 +38,7 @@ guide_doc:
     ignore: []
 skill:
   general_skill_list:
+    - ext/toffee-ut/artifact-batch-writing
     - ext/toffee-ut/requirements-boundary
     - ext/toffee-ut/observation-precision
     - ext/toffee-ut/behavior-equivalence
@@ -77,6 +64,7 @@ mission:
       当前输入准备路径为 {DOCUMENT_MODE}。有文档时核对版本与缺口，不为符合 RTL 擅改要求；没有文档时从源码与上下游补建候选规格，区分 confirmed/inferred/open。仅从 RTL 推断的结果不能成为独立正确性证明。
       confirmed 仅引用启动时已提供且未变化的独立输入文件；HTTP(S) 地址或本轮自写文档不能独立确认要求。缺来源时保留 inferred/open 和 next_action，请用户提供资料后重启；先调用 UTProject(action="inspect")。
       设计阶段定义要求、检查方案和未决项；实现阶段接通环境、判据与采样；执行和复核阶段才核对实际节点及同轮证据。不要提前宣称未执行场景已通过，也不要为前阶段验收另建演示 DUT。
+      结构化条目较多时按 guide_doc/ut_batch_writing.md 使用 UTBatchWrite 预览并批量合入；覆盖零点由 coverage 参数从当前证据展开，不手抄全部 selector。Skill 启用且可用时可选 ext/toffee-ut/artifact-batch-writing；未启用时直接用同一普通工具。写入后仍按当前阶段 Check，不能用临时测试执行文档写入。
       资料盘点、建骨架、编译、测试和汇总由 UTProject、BuildToffeeDUT、RunToffee 执行，不用 Skill 脚本重复实现。不能用临时测试修改文档或伪造报告。
       按 guide_doc/ut_methods.md 选择当前问题的方法；Skill 可用时选用相关方法，不必每轮全读。不可用或被禁用时，直接按本阶段任务与 guide_doc 完成相同要求，不停止、不降低验收。Skill 和待审参考不授权扩大任务、改变覆盖目标、启用被跳过阶段或执行升级迁移。
       测试只描述事务场景；优先复用 Toffee 的 Driver、Monitor、Scoreboard 和覆盖能力，明确采样、独立 expected 和结束义务，不把目录完整、bin 命中、退出码 0 当作设计正确。
@@ -768,6 +756,7 @@ stage:
   desc: 原生行覆盖复盘与补缺
   task:
   - 用 UTProject(action="runs") 查已发布全量，通过 CoverageInfo 查看物理行、分支和翻转。全量缺失、不适用或必需计数未采集时，确认输入和采集后直接调用 RunToffee() 获取完整证据；无需覆盖或审阅先通过。已有适用完整证据可复用，旧 run 仅供对比，最终验收用当前完整运行。
+  - 零点较多时先读 guide_doc/ut_batch_writing.md，使用 UTBatchWrite 的 coverage 批量展开当前零点并合入处置；gap_reason 只登记待分析，不算完成语义复核。先 preview 核对摘要，再按版本 apply，无需为写审阅重跑。
   - 按 guide_doc/ut_coverage.md 在 {OUT}/docs/reviews/{DUT}-stage-evidence.md 处置所有已采集指标的零点。gap 表示必验缺口，justified 表示有依据的不适用；optional 只用于有项目依据的非必验缺口，且对应指标达到配置阈值才可保留。多构建精确区分 build，组理由须适用于每个点。
   - 同类缺口合批。第一次改用例前，用当前全量盘点同一用例、字段族或数据路径的可做缺口，划定涉及的构建和 RTL 行范围。在现有 StageWork 或阶段日志分列预期新命中、影响到的旧命中、需另行处理的项及依据。
   - 补用例默认用 RunToffee(targets=[精确节点])。用 CoverageInfo(view="delta", run=...) 分别查受影响范围的行、分支和翻转，继续处理必验缺口及未达目标。需要当前全量时调用 RunToffee()；可按 guide_doc/ut_coverage.md 可选提交 coverage_batch 核验本批声明。显式声明不成立须修正；pending_coverage 和 unmet_coverage_targets 是后续工作提示，不阻止全量。真实 FAIL 保留原判，纯审阅复用已有回执。
@@ -852,3 +841,26 @@ stage:
   - name: followup_gate
     clss: ToffeeUTFollowupChecker
     args: {project: '{OUT}', dut: '{DUT}'}
+
+common:
+  agent:
+    call_time_out: 3660
+
+single:
+  direct:
+    autonomous_stage_work: true
+    max_stalled_rounds: 2
+
+multi:
+  super:
+    delegation:
+      default_role: toffee_ut_runner
+      stage_roles: {follow_up_failed_cases: toffee_case_reviewer}
+  sub:
+    roles:
+      toffee_ut_runner:
+        system: 按当前 UT 阶段使用项目、编译、运行和证据工具。保留实际失败，按阶段检查结果提交。
+        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, UTProject, BuildToffeeDUT, RunToffee, WaveInfo, CoverageInfo, UTBatchWrite, StageWork, RunSkillScript]
+      toffee_case_reviewer:
+        system: 只用 ReviewUTCase 管理复现和修复，不调用 shell，不修改原工程。逐例核对首错和修后结果。
+        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, WaveInfo, ReviewUTCase]

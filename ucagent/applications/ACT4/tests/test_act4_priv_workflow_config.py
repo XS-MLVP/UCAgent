@@ -68,10 +68,10 @@ def test_stall_budget_is_scoped_to_generation_workflows() -> None:
     for workflow in get_plugin().workflows:
         data = yaml.load(workflow.config_file.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
         if workflow.name.endswith("suite-generation"):
-            assert data["loop_settings"]["max_stalled_rounds"] == 3
+            assert data["single"]["direct"]["max_stalled_rounds"] == 3
             assert "source-plan.yaml" not in workflow.config_file.read_text()
         else:
-            assert data.get("loop_settings", {}).get("max_stalled_rounds") != 3
+            assert data.get("single", {}).get("direct", {}).get("max_stalled_rounds") != 3
 
 
 def test_composite_generation_has_no_single_filename_completion_gate() -> None:

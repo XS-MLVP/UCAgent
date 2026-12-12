@@ -15,6 +15,8 @@
 
 确定性检查从草稿阶段启用。完整字段、状态与引用规则见[生成指南](../src/rtl2spec/guide_doc/generation_guide.md#确定性验收规则)。规则允许多对多追溯、共享接口、有理由的不适用项及额外说明表；检查通过不代表实现语义或硬件功能正确。
 
+软件寄存器映射的适用性、偏移/位段/复位值的校验范围及复杂译码处理见[生成指南：软件寄存器映射](../src/rtl2spec/guide_doc/generation_guide.md#软件寄存器映射)。[宽计数器完整示例](../src/rtl2spec/guide_doc/counter_example.md)展示同址读写不同义、跨字节快照和提交到到期的周期计算。
+
 ## 启动配置
 
 `rtl2spec --config rtl2spec.yaml` 读取 YAML 中的 `rtl2spec` 区块选择工作区、模块和工作流，其余区块按 UCAgent 的配置层级加载。模板随插件安装，可用 `rtl2spec --init generic` 或 `rtl2spec --init xiangshan` 导出；`--config` 同时指定导出目标，已有文件不会被覆盖。配置文件缺失、YAML 格式错误或启动字段无效时，命令会报错并以非零状态退出。
@@ -30,13 +32,13 @@
 | `rtl2spec.source` | reuse 的文档输出目录，相对 YAML 文件解析；不作为硬件来源 |
 | `unitytest.enabled` | 严格布尔值，默认 `false`；接续独立的 `unittest:unittest` 验证 |
 | `unitytest.workspace` | 默认 `verification`，相对上游 workspace 解析，也支持绝对路径和 `~` |
-| `backend.key_name` | UCAgent 后端；两个模板均使用 `codex` |
+| `common.agent.backend.key_name` | UCAgent 后端；两个模板均使用 `codex` |
 | `template_overwrite.GENERIC_CONFIG` | 通用 RTL 的文档配置标签；实际编译选项仍来自输入目录中的 `rtl2spec.json` |
 | `template_overwrite.XS_CONFIG` | 香山生成时使用的配置类名 |
 
 启动配置中直接写明的配置标签覆盖工作流的环境变量默认值，不需要额外 export。可在同一 YAML 中增加 UCAgent 支持的配置区块；`rtl2spec` 和 `unitytest` 区块只接受上表中的对应启动字段。选择不同模块或不同参数时分别保存配置，并使用独立的工作区或输出目录。
 
-启动器使用当前 Python 环境执行原有 `ucagent` CLI，固定启用 `--no-history` 和 `--mcp-server-no-file-tools`，使新任务从第一阶段开始并通过 UCAgent 工具读写文件。配置文件放在输入目录之外，避免被作为 DUT 源码捕获；它与工作区可以分别存放。
+启动器使用当前 Python 环境执行 `ucagent rtl2spec <workspace> <module> --workflow <workflow>`，固定启用 `--no-history` 和 `--mcp-server-no-file-tools`，使新任务从第一阶段开始并通过 UCAgent 工具读写文件。配置文件放在输入目录之外，避免被作为 DUT 源码捕获；它与工作区可以分别存放。
 
 ## 轻量文档包导出
 
@@ -52,9 +54,9 @@
 
 ## 完整 UnityTest 接续
 
-导出与接续均关闭时保持原有 exec 启动行为；任一开启时，上游通过 `--loop --exit-on-completion` 作为子进程运行一次，完成后按开关导出、准备硬件和文档，最后可通过 `--workflow unittest:unittest` 启动下游验证。导出与接续依据本次更新的 `.ucagent/ucagent_info.json` 中明确的 `all_completed` 和 DUT 信息；仅存在文档或退出码为 1 不代表完成。上游原始退出状态会打印保留，实际失败不会导出或启动验证。
+导出与接续均关闭时保持原有 exec 启动行为；任一开启时，上游通过 `--loop --exit-on-completion` 作为子进程运行一次，完成后按开关导出、准备硬件和文档，最后可通过 `ucagent unittest <workspace> <module> --workflow unittest` 启动下游验证。导出与接续依据本次更新的 `.ucagent/ucagent_info.json` 中明确的 `all_completed` 和 DUT 信息；仅存在文档或退出码为 1 不代表完成。上游原始退出状态会打印保留，实际失败不会导出或启动验证。
 
-下游不加载 RTL2Spec 插件 workflow，也不继承上游 mission、stage、template、工具选择、目录权限及文档专用覆盖。共享的已解析配置为 backend、model_type、openai、anthropic、google_genai、embed、langfuse、conversation_summary、rate_limiter、cmd_timeout、loop_settings、lang 和 runtime_options；其他下游配置继续使用 UCAgent 原生配置层级。共享配置存放于验证目录 `.rtl2spec-unitytest/config.yaml`，权限为仅当前用户可读写，可能含服务凭据，请勿公开上传。CLI 原样继承进程环境，不加载 `.env`；FM-Agent 自身已有的环境处理保持。
+下游不加载 RTL2Spec 插件 workflow，也不继承上游 mission、stage、template、工具选择、目录权限及文档专用覆盖。共享配置为 common.agent、single.agent/direct/launch、multi.global/super/sub.agent、lang 和 runtime_options；各 Agent 的连接、上下文、限流和超时均在 agent 字段内解析；其他下游配置继续使用 UCAgent 原生配置层级。共享配置存放于验证目录 `.rtl2spec-unitytest/config.yaml`，权限为仅当前用户可读写，可能含服务凭据，请勿公开上传。CLI 原样继承进程环境，不加载 `.env`；FM-Agent 自身已有的环境处理保持。
 
 硬件输入来自当前工程。香山 fresh 直接读取 `.cache/generation-{DUT}.json` 的 RTL 路径及同目录 `filelist.f`，不再次调用生成脚本、不猜测缓存。整体 reuse 只在当前结果缺少可用 RTL/filelist 时调用一次既有入口。参数、模块或工作区不匹配时停止诊断。Generic 保留 `rtl2spec.json` 中的顺序、include、宏和参数；picker 的 slang 解析和仿真使用同一编译集合。
 
@@ -107,7 +109,7 @@ FM-Agent 的 spec/info 会登记为原四阶段的必读参考。证据阶段完
 
 ## 后端配置
 
-在启动 YAML 中修改 `backend.key_name` 并添加该后端所需的 UCAgent 配置。使用其他后端时，先配置并验证同等权限限制；后端权限验证方法见[开发与验证](development.md#开发与验证)。
+在启动 YAML 中修改 `common.agent.backend.key_name` 并添加该后端所需的 UCAgent 配置。使用其他后端时，先配置并验证同等权限限制；后端权限验证方法见[开发与验证](development.md#开发与验证)。
 
 ## 插件工具
 
@@ -148,11 +150,11 @@ RTL2SpecCommand(action="generic_related_sources", module="GenericBlock", config=
 
 通用工作流的 `related_files` 必须是 `inputs/GenericBlock/` 下的相对 POSIX 路径；工具会拒绝绝对路径、路径穿越、重复路径和顶层 RTL。输入目录发生变化后，旧 evidence 会失效，必须选择空的输出目录并重新开始一轮生成。
 
-单次工具调用默认上限为 3660 秒。只加载 `--plugin` 可复用工具和 Checker；选择 `--workflow` 才会启用文档工作流并复制 guide_doc。修改插件资源后必须重新启动工作流，重新加载工作流 YAML 并更新工作区中的 guide_doc。
+单次工具调用默认上限为 3660 秒。将 `--application rtl2spec` 与另一个显式 `应用ID:工作流名` 组合可复用公共工具和 Checker；选择 `--application rtl2spec:generic-design-document` 可运行文档工作流。修改插件资源后必须重新启动工作流，重新加载工作流 YAML 并更新工作区中的 guide_doc。
 
 ## 常见问题
 
-- **找不到插件或同名冲突**：确认 pip 与 ucagent 使用同一 Python 环境；源码调试使用 `--plugin /绝对路径/UCAgent/ucagent/applications/RTL2Spec`。
+- **找不到插件或同名冲突**：确认 pip 与 ucagent 使用同一 Python 环境；源码调试使用 `--application rtl2spec --override 'plugin.search_paths=["/绝对路径/UCAgent/ucagent/applications/RTL2Spec"]'。
 - **环境检查失败**：XiangShan 工作流按诊断补齐工具或子模块，确认模块及配置 class 名正确；通用工作流检查 `inputs/{DUT}/rtl2spec.json` 指定的文件顺序、include、宏和参数；未提供配置时需要唯一顶层源文件。完整输入例见[通用输入指南](../src/rtl2spec/guide_doc/generic_generation_guide.md)。选择 XiangShan 工作流时要求 Bash、Git、Curl、Make 的 `--version` 能正常执行，通用工作流不依赖这组 XiangShan 工具链。
 - **工具不可见**：检查 `tools.selected_tools` 与 `tools.ignore_tools`，勿屏蔽工作流所需工具。
 - **验收失败**：按 `Check` 指出的文件和位置修复；按诊断选择草稿修订、metadata、review 或 finalize。损坏的 manifest 或越界软链接修复为有效签名证据后，可以直接重新 Check，不需要靠重启清除失败状态。`stale review` 表示文档/源码已变化，须重新复核；`stale acceptance` 表示交付物已变化，须重新验收。输入配置变化后应选择空输出目录重新捕获证据。

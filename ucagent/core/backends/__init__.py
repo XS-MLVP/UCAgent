@@ -11,9 +11,11 @@ from ucagent.util.config import Config
 def get_backend_class(cfg: Config) -> type[AgentBackendBase]:
     """Resolve the configured backend class without constructing a model client."""
     from importlib import import_module
-    backend = cfg.backend.get_value(cfg.backend.key_name, None)
+    from ucagent.core.agent.settings import execution_config
+    cfg = execution_config(cfg)
+    backend = cfg.agent.backend.get_value(cfg.agent.backend.key_name, None)
     if backend is None:
-        raise ValueError(f"Backend configuration for '{cfg.backend.key_name}' not found.")
+        raise ValueError(f"Backend configuration for '{cfg.agent.backend.key_name}' not found.")
     path = backend.get_value("clss", "ucagent.core.backends.langchain.UCAgentLangChainBackend")
     module_name, class_name = path.rsplit(".", 1)
     backend_class = getattr(import_module(module_name), class_name)
@@ -23,12 +25,16 @@ def get_backend_class(cfg: Config) -> type[AgentBackendBase]:
 
 
 def _backend_options(cfg):
-    options = cfg.backend.get_value(cfg.backend.key_name).get_value("args", {})
+    from ucagent.core.agent.settings import execution_config
+    cfg = execution_config(cfg)
+    options = cfg.agent.backend.get_value(cfg.agent.backend.key_name).get_value("args", {})
     return options.as_dict() if isinstance(options, Config) else options
 
 
 def run_backend_startup(workspace, cfg: Config):
     """Prepare shared CLI configuration before any session uses the backend."""
+    from ucagent.core.agent.settings import execution_config
+    cfg = execution_config(cfg)
     backend_class = get_backend_class(cfg)
     if issubclass(backend_class, UCAgentCmdLineBackend):
         backend_class.run_startup(workspace, cfg, **_backend_options(cfg))
@@ -36,4 +42,6 @@ def run_backend_startup(workspace, cfg: Config):
 
 def get_backend(vagent, cfg: Config) -> AgentBackendBase:
     """Construct the exact backend declared by the resolved configuration."""
+    from ucagent.core.agent.settings import execution_config
+    cfg = execution_config(cfg)
     return get_backend_class(cfg)(vagent, cfg, **_backend_options(cfg))

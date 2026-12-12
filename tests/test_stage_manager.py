@@ -2683,3 +2683,62 @@ def _bare_manager():
     manager._progress_updates = 0
     manager._progress_dirty = False
     return manager
+
+
+def test_verified_remaining_work_prevents_premature_escalation():
+    """Decreasing same-scope work is progress; equal, regressing or oscillating counts are not."""
+    manager = _bare_manager()
+    summary = {"error_code": "unfinished", "location": "output", "next_action": "Continue"}
+    for remaining in range(20, 0, -1):
+        result = manager._escalate_repeated_failure(0, {**summary, "progress": {"scope": "stable", "remaining": remaining}})
+        assert "repeat_failure_count" not in result
+    for remaining in [2, 1] * 4:
+        result = manager._escalate_repeated_failure(0, {**summary, "progress": {"scope": "stable", "remaining": remaining}})
+    assert result["repeat_failure_count"] == 9
+    assert "repeat_failure_count" not in manager._escalate_repeated_failure(
+        0, {**summary, "progress": {"scope": "stable", "remaining": 0}})
+
+
+@pytest.mark.parametrize("progress", [None, {}, {"scope": "x", "remaining": True},
+                                     {"scope": "x", "remaining": -1}, {"scope": "x", "remaining": "1"}])
+def test_unverified_or_invalid_progress_cannot_reset_stagnation(progress):
+    """Only a well-formed Checker progress observation can affect the loop counter."""
+    manager = _bare_manager()
+    for _ in range(8):
+        result = manager._escalate_repeated_failure(0, {"error_code": "stuck", "next_action": "Repair", "progress": progress})
+    assert result["repeat_failure_count"] == 8
+
+
+def test_progress_scope_changes_do_not_reset_stagnation():
+    """Switching measurement scopes does not manufacture a reduction of outstanding work."""
+    manager = _bare_manager()
+    for index in range(8):
+        result = manager._escalate_repeated_failure(0, {"error_code": "stuck", "next_action": "Repair",
+            "progress": {"scope": f"new-scope-{index}", "remaining": 8 - index}})
+    assert result["repeat_failure_count"] == 8
+
+
+@pytest.mark.parametrize("changed", [{"checker_name": "second"}, {"checker_class": "OtherChecker"},
+                                     {"failure_key": "other-logical-task"}])
+def test_distinct_checker_or_failure_key_is_not_an_identical_failure(changed):
+    """Different gates and explicit logical task identities have separate failure streaks."""
+    manager = _bare_manager()
+    summary = {"checker_name": "first", "checker_class": "FileChecker", "artifact": "out/first.md",
+               "error_code": "incomplete", "next_action": "Repair"}
+    for _ in range(7):
+        manager._escalate_repeated_failure(0, summary)
+    result = manager._escalate_repeated_failure(0, {**summary, **changed})
+    assert "repeat_failure_count" not in result
+
+
+@pytest.mark.parametrize("with_progress", [False, True])
+def test_changing_evidence_paths_does_not_reset_stagnation(with_progress):
+    """Fresh report files cannot make an unchanged failure or unchanged work count healthy."""
+    manager = _bare_manager()
+    for index in range(12):
+        summary = {"checker_name": "coverage", "error_code": "incomplete",
+                   "artifact": f"results/run-{index}/manifest.json", "next_action": "Cover missing bins"}
+        if with_progress:
+            summary["progress"] = {"scope": "coverage-goals", "remaining": 5}
+        result = manager._escalate_repeated_failure(0, summary)
+    assert result["repeat_failure_count"] == 12

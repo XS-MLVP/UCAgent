@@ -65,7 +65,7 @@ REQUIRED_CONFIG_FIELDS = [
     "workflow",
     "paths",
     "model",
-    "loop_settings",
+    "common",
     "tools",
     "checkers",
     "guide_docs",
@@ -114,6 +114,9 @@ def validate_build_config(data: dict[str, Any]) -> None:
                 "BUILD-CFG-003",
                 f"字段类型错误 {key}: 期望 {expected_type.__name__}, 实际 {type(value).__name__}",
             )
+
+    if "loop_settings" in data["config"]:
+        raise WorkflowBuildError("BUILD-CFG-003", "循环策略必须声明在 config.common.agent.loop_settings")
 
     if not data["workflow"]["name"].strip():
         raise WorkflowBuildError("BUILD-CFG-002", "缺少必需字段 workflow.name")
@@ -926,7 +929,7 @@ def generate_runtime_config(data: dict[str, Any]) -> str:
             "tool_tests_dir": ".workflow/tool_tests",
         },
         "model": raw_config.get("model", {"provider": "openai-compatible", "name": "default-model"}),
-        "loop_settings": raw_config.get("loop_settings", {"max_loop_retry": 5, "retry_delay_start": 3}),
+        "common": raw_config.get("common", {"agent": {"loop_settings": {"max_loop_retry": 5, "retry_delay_start": 3}}}),
         "tools": tools,
         "checkers": raw_config.get("checkers", []),
         "guide_docs": raw_config.get("guide_docs", ["guide_doc/overview.md"]),
@@ -1488,7 +1491,7 @@ import sys
 from pathlib import Path
 import yaml
 
-REQUIRED_FIELDS = ["workflow", "paths", "model", "loop_settings", "tools", "checkers", "guide_docs", "mission", "stage"]
+REQUIRED_FIELDS = ["workflow", "paths", "model", "common", "tools", "checkers", "guide_docs", "mission", "stage"]
 KNOWN_EXTENSIONLESS_FILES = {"Makefile", "Dockerfile", "requirements"}
 PLACEHOLDER_RE = re.compile(r"(?<!\{)\{([A-Za-z_][A-Za-z0-9_]*)\}(?!\})")
 BUILTIN_PLACEHOLDERS = {"DUT", "OUT", "Version"}

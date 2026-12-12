@@ -10,6 +10,9 @@ import shlex
 import subprocess
 import threading
 import time
+import tempfile
+from contextlib import ExitStack
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from ucagent.util.log import warning
 
@@ -45,16 +48,26 @@ class LaunchRuntimeMixin:
         else:
             stdout_log = open(task["stdout_log_path"], "a", encoding="utf-8", buffering=1)
             stderr_log = open(task["stderr_log_path"], "a", encoding="utf-8", buffering=1)
-        proc = subprocess.Popen(
-            task["resolved_command"],
-            cwd=task["workspace_dir"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
-            env=env,
-            start_new_session=True,
-        )
+        with ExitStack() as resources:
+            descriptors = ()
+            if task.get("role") == "super":
+                context = task["cli_args_structured"]["launch_config"]
+                stream = resources.enter_context(tempfile.TemporaryFile(mode="w+b"))
+                stream.write(json.dumps(context).encode("utf-8"))
+                stream.seek(0)
+                descriptors = (stream.fileno(),)
+                env = {**env, "UCAGENT_LAUNCH_CONFIG_FD": str(stream.fileno())}
+            proc = subprocess.Popen(
+                task["resolved_command"],
+                cwd=task["workspace_dir"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+                env=env,
+                pass_fds=descriptors,
+                start_new_session=True,
+            )
         runtime = {
             "process": proc,
             "stdout_log": stdout_log,
@@ -599,11 +612,37 @@ class LaunchRuntimeMixin:
     ) -> Dict[str, Any]:
         cfg = self._launch_cluster_config()
         use_zip_workspace = prepared.get("use_zip_workspace") is True
+        cluster_env = self._cluster_env(env, task.get("env") or {})
+        mounts = self._cluster_mounts(prepared)
+        from ucagent.core.plugins import load_plugin, pinned_application_sources
+        from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
+        sources = pinned_application_sources(cluster_env)
+        source_host = self._master_source_host_path()
+        running_source = Path(__file__).resolve().parents[4]
+        for name, selector in sources.items():
+            item = load_plugin(selector, check_dependencies=False)
+            if item.plugin.name != name or item.plugin.kind != "application":
+                raise ValueError(f"Application source for {name!r} must declare an application with that ID")
+            if item.python_import_root is None:
+                continue
+            manifest = Path(item.source).resolve()
+            sources[name] = str(manifest)
+            for root in (manifest.parent, *item.extra_python_import_roots):
+                # Preserve the absolute manifest location and relative sibling imports.
+                # Existing mounts at these paths already supply the required files.
+                if any(root.is_relative_to(Path(target)) for _, target in mounts):
+                    continue
+                host_root = root
+                if source_host and root.is_relative_to(running_source):
+                    host_root = Path(source_host) / root.relative_to(running_source)
+                mounts.append((str(host_root), str(root)))
+        if sources:
+            cluster_env[CONFIG_APPLICATION_SOURCES_ENV] = json.dumps(sources)
         context = {
             "cfg": cfg,
             "name": f"ucagent-{task['task_id']}",
-            "env": self._cluster_env(env, task.get("env") or {}),
-            "mounts": self._cluster_mounts(prepared),
+            "env": cluster_env,
+            "mounts": mounts,
             "network": str(cfg.get("docker_network") or "").strip() if mode in {"docker", "docker_swarm"} else "",
             "picker_workspace": "/tmp" if use_zip_workspace else (prepared.get("picker_workspace") or prepared["workspace_dir"]),
             "command": self._container_command(task["resolved_command"]),
@@ -734,6 +773,9 @@ class LaunchRuntimeMixin:
         for key, value in (requested_env or {}).items():
             selected[str(key)] = str(value)
         selected = _resolve_launch_env_references(selected, env)
+        from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
+        if CONFIG_APPLICATION_SOURCES_ENV in env:
+            selected[CONFIG_APPLICATION_SOURCES_ENV] = env[CONFIG_APPLICATION_SOURCES_ENV]
         selected.setdefault("PYTHONUNBUFFERED", "1")
         return selected
 

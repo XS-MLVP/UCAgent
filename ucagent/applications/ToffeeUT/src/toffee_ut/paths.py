@@ -44,7 +44,7 @@ def review_source(workspace, document, reference):
     if not isinstance(reference, str) or not reference.strip():
         raise ValueError("Cite an existing workspace file in source, optionally with a section anchor")
     source = local_path(workspace, reference.split("#", 1)[0])
-    if not source.is_file() or source.samefile(document):
+    if not source.is_file() or source.resolve() == document.resolve() or (document.exists() and source.samefile(document)):
         raise ValueError(f"Cite an existing independent source file: {reference}")
     return source
 

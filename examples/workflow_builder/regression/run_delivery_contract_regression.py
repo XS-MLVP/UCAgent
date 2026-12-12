@@ -419,6 +419,13 @@ def main() -> None:
             encoding="utf-8"
         )
     )
+    misplaced_loop = {**config_spec, "loop_settings": {"max_loop_retry": 4}}
+    try:
+        validate_config_spec(misplaced_loop)
+    except ConfigGenerationError as exc:
+        assert "common.agent.loop_settings" in str(exc)
+    else:
+        raise AssertionError("unscoped Agent loop settings must be rejected")
     config_spec["stages"][0]["reference_files"] = [
         ".//workflow/.workflow/workflow_spec.yaml"
     ]
@@ -640,6 +647,7 @@ def main() -> None:
                 "description": "regression",
             },
             "mode": "default",
+            "common": {"agent": {"loop_settings": {"max_loop_retry": 8, "retry_delay_start": 1}}},
             "mission": {"name": "regression", "prompt": {"system": "run"}},
             "write_dirs": ["{OUT}/{DUT}"],
             "stages": [
@@ -663,6 +671,8 @@ def main() -> None:
             "config.yaml",
         )
         default_config = yaml.safe_load(generated_default.read_text(encoding="utf-8"))
+        assert default_config["common"] == runtime_spec["common"]
+        assert "loop_settings" not in default_config
         planned_stage = complete_build["workflow_spec"]["stages"][0]
         generated_stage = default_config["stage"][0]
         assert generated_stage["reference_files"] == planned_stage["reference_files"]

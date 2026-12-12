@@ -37,7 +37,7 @@ class ArgRunTestCases(BaseModel):
     )
     timeout: int = Field(
         default=0,
-        description="Timeout for the test run in seconds. Zero means use default cfg.call_time_out."
+        description="Timeout for the test run in seconds. Zero means use default cfg.agent.call_time_out."
     )
     return_line_coverage: bool = Field(
         default=False,

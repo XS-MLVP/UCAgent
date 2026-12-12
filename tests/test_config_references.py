@@ -12,7 +12,7 @@ from ucagent.launcher.plan import LaunchRequest
 from ucagent.launcher.preparation import prepare_launch
 from ucagent.util.config import get_config
 from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV, ConfigFileRender, ConfigReferenceError
-from ucagent.util.functions import get_interaction_messages
+from ucagent.interfaces.cli.actions import get_interaction_messages
 
 
 @pytest.fixture(autouse=True)
@@ -44,18 +44,19 @@ groups:
     workflow = tmp_path / "workflow.yaml"
     workflow.write_text("""
 output: report
-labels:
-  "task_{DUT}": "{DUT}"
+runtime_options:
+  labels:
+    "task_{DUT}": "{DUT}"
+  flag: '$(ref: ./parts/Mux.yaml::flags.enabled)'
 stage:
   - '$(expand: ./parts/{DUT}.yaml::groups.group_{DUT}, DUT=Mux, CC=123, LABEL="fast,debug=1", PREVIOUS={DUT}, PORTS=[clk, rst])'
   - '$(ref: ./parts/Mux.yaml::groups.group_{DUT}[0], DUT=Mux, CC="123", PORTS=[data])'
-flag: '$(ref: ./parts/Mux.yaml::flags.enabled)'
 """)
     settings = tmp_path / "config.yaml"
     settings.write_text('stage[1].output: "{OUT}/override.md"\n')
     (tmp_path / "Adder").mkdir()
     args = get_args([str(tmp_path), "Adder", "--config", str(settings), "--output", "results",
-                     "--override", "workflow=" + str(workflow), "--override", "stage[2].cc=7"])
+                     "--override", "workflow_config_file=" + str(workflow), "--override", "stage[2].cc=7"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     first, second, third = prepared.cfg.stage
     assert [first.name, second.name, third.name] == ["build_Mux", "review_Mux", "build_Mux"]
@@ -65,8 +66,8 @@ flag: '$(ref: ./parts/Mux.yaml::flags.enabled)'
     assert first.previous == "Adder"
     assert second.output == "results/override.md"
     assert third.cc == 7 and third.payload == ["data"]
-    assert prepared.cfg.flag is True and prepared.dut_name == "Adder"
-    assert prepared.cfg.labels.as_dict() == {"task_{DUT}": "Adder"}
+    assert prepared.cfg.runtime_options.flag is True and prepared.dut_name == "Adder"
+    assert prepared.cfg.runtime_options.labels.as_dict() == {"task_{DUT}": "Adder"}
 
 
 @pytest.mark.parametrize("provider_source", ["environment", "catalog"])
@@ -86,7 +87,8 @@ def test_cross_application_reference_uses_factory_and_does_not_activate_provider
         return {"RESOURCE": "resource", "CUSTOM": f"{values['DUT']} {cfg.workflow_value}"}
 
     provider = LoadedPlugin(
-        Plugin("shared", "1.0", "Shared workflow.", assets, workflows=(PluginWorkflow("shared", resource),)),
+        Plugin("shared", "1.0", "Shared workflow.", assets, workflows=(PluginWorkflow("shared", resource),),
+               config_sections=("workflow_value",)),
         "/absolute/pinned/application", "test",
     )
     monkeypatch.setenv(CONFIG_APPLICATION_SOURCES_ENV, json.dumps({"shared": provider.selector}))
@@ -152,7 +154,8 @@ def test_output_reference_is_available_to_stage_render_and_workflow_factory(tmp_
 output: "$(ref: paths.yaml::output)"
 stage:
   - "$(ref: {OUT}.yaml::entry)"
-summary: "{SUMMARY}"
+runtime_options:
+  summary: "{SUMMARY}"
 """)
     (tmp_path / "paths.yaml").write_text('output: "{DUT}_reports"\n')
     (tmp_path / "Adder_reports.yaml").write_text("entry: {name: inspection}\n")
@@ -161,14 +164,14 @@ summary: "{SUMMARY}"
         template_context_factory=lambda cfg, values: {"SUMMARY": f"{cfg.stage[0].name} in {values['OUT']}"},
     )
     assert prepared.output == "Adder_reports"
-    assert prepared.cfg.summary == "inspection in Adder_reports"
+    assert prepared.cfg.runtime_options.summary == "inspection in Adder_reports"
 
 
 def test_hook_message_can_reference_static_local_data(tmp_path):
     """Load a hook prompt independently of task-only stage references."""
     config = tmp_path / "config.yaml"
     config.write_text("""
-workflow: null
+applications: []
 hooks:
   example: "$(ref: prompts.yaml::continue)"
 stage:

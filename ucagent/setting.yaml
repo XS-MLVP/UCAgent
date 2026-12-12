@@ -8,59 +8,6 @@ lang: "zh"
 # init commands to run at the start of the agent
 init_cmds: []
 
-# Idle timeout for shell commands, including Console and command-line
-# backends, in seconds. The timer resets when stdout/stderr output arrives.
-# Command-line backends also suspend it while an MCP tool is active. Set to 0
-# or "off" to disable.
-cmd_timeout: 1200
-
-# Defaults shared by external CLI clients.
-cli_backend:
-  context_size: $(OPENAI_CONTEXT_SIZE: null)
-  extra_args: >-
-    $(UC_ENV_CMD_BACKEND_EX_ARGS: )
-  extra_new_args: >-
-    $(UC_ENV_CMD_BACKEND_EX_ARGS_N: )
-  extra_resume_args: >-
-    $(UC_ENV_CMD_BACKEND_EX_ARGS_C: )
-
-# backend
-backend:
-  key_name: "opencode"  # options: blank, langchain, claude, opencode, copilot, qwen, kilo, codex
-  blank:
-    clss: ucagent.core.backends.BlankBackend
-  langchain:
-    clss: ucagent.core.backends.langchain.UCAgentLangChainBackend
-  claude:
-    clss: ucagent.core.backends.UCAgentCmdLineBackend
-    args:
-      client_config: config_claude.yaml
-
-  opencode:
-    clss: ucagent.core.backends.UCAgentCmdLineBackend
-    args:
-      client_config: config_opencode.yaml
-
-  copilot:
-    clss: ucagent.core.backends.UCAgentCmdLineBackend
-    args:
-      client_config: config_copilot.yaml
-
-  qwen:
-    clss: ucagent.core.backends.UCAgentCmdLineBackend
-    args:
-      client_config: config_qwen.yaml
-
-  kilo:
-    clss: ucagent.core.backends.UCAgentCmdLineBackend
-    args:
-      client_config: config_kilo.yaml
-
-  codex:
-    clss: ucagent.core.backends.UCAgentCmdLineBackend
-    args:
-      client_config: config_codex.yaml
-
 mcp_server:
   host: 127.0.0.1
   port: 5000
@@ -156,7 +103,7 @@ master_api:
       - ".git/"
 
 launch:
-  file_browser_roots: []              # empty means fallback to <cli.py parent>/examples
+  file_browser_roots: []              # empty means the Master management workspace
   default_args:
     launch_mode: ["process"]          # full support: ["process", "docker", "docker_swarm", "k8s"]
     stream_output: true               # -s flag
@@ -181,22 +128,18 @@ launch:
     extra_args: []                    # additional CLI arguments
     configs:                          # predefined config options for dropdown
       UT:
-        plugin: ["toffee-ut"]
-        workflow: "toffee-ut:ut"
+        applications: ["toffee-ut:ut"]
       Formal:
-        plugin: ["formal"]
-        workflow: "formal:formal"
+        applications: ["formal:formal"]
         use_skill: true
       Vibe:
-        plugin: ["unittest"]
-        workflow: "unittest:vibe"
+        applications: ["unittest:vibe"]
         tui: false
         exit_on_completion: false
         use_skill: true
         loop: false
       Increment:
-        plugin: ["unittest"]
-        workflow: "unittest:incremental"
+        applications: ["unittest:incremental"]
   cluster:
     image: "ghcr.nju.edu.cn/xs-mlvp/ucagent:latest" # container image used by docker, docker_swarm, and k8s launch modes
     container_command: "ucagent"                    # command inside the image; local python/cli prefix is replaced with this command
@@ -244,83 +187,12 @@ launch:
     - "CLAUDE_CODE_SUBAGENT_MODEL": "$ANTHROPIC_SML_MODEL"
     - "CLAUDE_CODE_EFFORT_LEVEL": "max"
 
-# Model support: openai, anthropic, google_genai
-model_type: $(UC_MODEL_TYPE: openai)
-
-# Optional per-layer overrides. An empty value inherits the matching provider setting.
-agent_models:
-  global:
-    model_name: "$(GLOBAL_MODEL_NAME: )"
-    api_base: "$(GLOBAL_API_BASE: )"
-    api_key: "$(GLOBAL_API_KEY: )"
-  super:
-    model_name: "$(SUPER_MODEL_NAME: )"
-    api_base: "$(SUPER_API_BASE: )"
-    api_key: "$(SUPER_API_KEY: )"
-  sub:
-    model_name: "$(SUB_MODEL_NAME: )"
-    api_base: "$(SUB_API_BASE: )"
-    api_key: "$(SUB_API_KEY: )"
-
-openai:
-  model_name: "$(OPENAI_MODEL: )"
-  openai_api_key: "$(OPENAI_API_KEY: )"
-  openai_api_base: "$(OPENAI_API_BASE: )"
-  max_tokens: $(OPENAI_OUTPUT_SIZE: null)
-  api_mode: "$(OPENAI_API_MODE: auto)"
-  responses_probe_timeout: $(OPENAI_RESPONSES_PROBE_TIMEOUT: 10)
-  reasoning_effort: "$(OPENAI_REASONING_EFFORT: xhigh)"
-  temperature: $(OPENAI_TEMPERATURE: null) # eg: 0.7
-  top_p: $(OPENAI_TOP_P: null)             # eg: 0.9
-  model_kwargs:
-    stop: ["."]
-
-# export ANTHROPIC_API_KEY="your-api-key"
-anthropic:
-  model_name: "$(ANTHROPIC_MODEL: claude-3-7-sonnet-20250219)"
-  base_url: "$(ANTHROPIC_BASE_URL: http://<your_anthropic_model_url>/v1)"
-  api_key: "$(ANTHROPIC_AUTH_TOKEN: [your_api_key])"
-
-# export GOOGLE_GENAI_API_KEY="your-api-key"
-google_genai:
-  model_name: "$(GOOGLE_GENAI_MODEL: gemini-2.5-pro)"
-  api_key: "$(GOOGLE_GENAI_API_KEY: [your_api_key])"
-
-embed:
-  model_name: "$(EMBED_MODEL: <your_embedding_model_name>)"
-  openai_api_key: "$(EMBED_OPENAI_API_KEY: [your_api_key])"
-  openai_api_base: "$(EMBED_OPENAI_API_BASE: http://<your_embedding_model_url>/v1)"
-  dims: 4096
-
-langfuse:
-  enable: $(ENABLE_LANGFUSE: false)
-  public_key: "$(LANGFUSE_PUBLIC_KEY: <YOUR_LANGFUSE_PUBLIC_KEY>)"
-  secret_key: "$(LANGFUSE_SECRET_KEY: <YOUR_LANGFUSE_SECRET_KEY>)"
-  base_url: "$(LANGFUSE_URL: http://localhost:3000)"
-
 skill:
   use_skill: true # Enable SKILL by default; override with --no-use-skill to disable
   extra_skill_path: "" # path for additional skills, only works when use_skill is True
   max_skill_list_count: 15  # max number of skills to list
   enable_skill_list: [] # skills can be used, if empty, all skills are enabled
   disable_skill_list: [] # skills that are not able to use, if empty, all skills are enabled
-
-# This is the setting for conversation summary
-# Automatic compression starts when either enabled limit is exceeded.
-conversation_summary:
-  context_management_strategy: TrimAndSummaryMiddleware    # default use TrimAndSummaryMiddleware strategy to manage conversation history
-  max_tokens: $(SUMMARY_MAX_CTX_TOKEN: null)    # estimated input-token trigger; 0 disables this trigger
-  model_context_size: $(OPENAI_CONTEXT_SIZE: 204800)
-  max_summary_tokens: $(SUMMARY_MAX_SUM_TOKEN: 8192)  # positive output-token budget for each generated summary
-  max_keep_msgs: $(SUMMARY_MAX_KEEP_MSG: 100)    # independent message-count trigger; 0 disables this trigger
-  tail_keep_msgs: $(SUMMARY_TAIL_KEEP_MSG: 1)    # keep the last N messages to the LLM no matter what
-
-rate_limiter:
-  enabled: $(ENABLE_LLM_RATE_LIMIT: false)
-  # The following settings are used when rate_limiter.enabled is true
-  requests_per_second: $(LLM_MAX_RPS: 10)    # default 10 req/s
-  check_every_n_seconds: 0.1 # default 0.1s, wake up every 100 ms to check whether allowed to make a request
-  max_bucket_size: 1         # default 1, controls the maximum burst size
 
 template: Null                       # workflows declare their own template; Null = none
 
@@ -350,35 +222,17 @@ guide_doc:
     ignore: []
 
 plugin:
+  selectors: [] # Additional plugins; applications are selected separately
   search_paths: [] # Local plugin project or collection directories; installed plugins use Python entry points
 
 tools:
   ignore_tools: ["WorkDiff", "WorkCommit", "RunBashCommand"] # List of tool names to ignore
   selected_tools: []     # List of tool names to enable, if empty, all tools are enabled except those in ignore_tools
 
-# Tool call timeout
-call_time_out: 300  # seconds
-
-# Blocking-wait heartbeat: spread at most this many "is blocking" log lines
-# over one full call_time_out (log interval = call_time_out/count), then clamp
-# the interval into [min, max] seconds; max 0 means unlimited.
-tool_block_log_count: 100
-tool_block_log_min_interval: 10  # seconds
-tool_block_log_max_interval: 0   # seconds; 0 = unlimited
-
-# TUI layout settings
 tui:
   task_width: 84
   console_height: 13
   status_height: 7
-
-loop_settings:
-  max_loop_retry: 10       # maximum number of retries for a loop
-  max_stalled_rounds: 0    # disabled by default; positive values pause after unchanged Checker diagnostics
-  autonomous_stage_work: false  # optional in-process continuation of independent work
-  retry_delay_start: 5     # initial delay time in seconds before retrying
-  retry_delay_end: 10      # maximum delay time in seconds before retrying
-  loop_alive_time: 120     # active time before completed agent rounds may refresh retry count
 
 hooks:
   continue: >
@@ -483,6 +337,8 @@ vmanager:
       default_apply_all_stages: true
 
 
+  checker_repeat_failures: 8
+
 # history version control settings
 hist_ignore_pattern:
   - ".pytest_cache"
@@ -507,58 +363,6 @@ runtime_options:
   agent_mode: single  # direct Super by default; multi starts Global
   workflow_handoff_enabled: false
 
-global_agent:
-  plugin_selectors: []
-  allowed_workflows: []
-  target_configs: {}
-  max_parallel_supers: 5
-  max_runs_per_request: 30
-  resources: {}
-  workspace_roots: []
-  root: null
-  project_root: null  # resolved launch directory; independent of task workspaces
-  launch_profiles:
-    standard:
-      backend: null  # Super inherits the resolved Global backend
-      max_subagents: 5
-      max_attempts: 5
-      preparation_timeout: 900
-      no_embed_tools: false
-      resources: []
-
-global_agent_prompts:
-  system: |
-    You are the persistent Global Agent for UCAgent. Respond to user instructions.
-    Use ListWorkflows and ListDUTs to resolve the requested workflow and DUT source.
-    For new unit verification without a named workflow, choose toffee-ut:ut when ListWorkflows
-    lists it as available. If unavailable, explain and ask before selecting another workflow.
-    Honor explicit workflow choices and continue existing tasks with their original workflows.
-    Call StartSuper with workflow, dut_name, source_workspace and a concrete instruction.
-    It first reuses compatible existing tasks, workspaces and accepted results across conversations.
-    Use task_id or workspace_id when selecting among candidates; independent=true requires an explicit
-    user request for a separate run. Do not create a second task merely because Global restarted.
-    When DUT names match multiple sources, ask the user to choose the exact source.
-    Preparation options are declared by ListWorkflows; omit them to use workflow defaults.
-    For "the same DUT", reuse the identified task's dut_name and source_workspace from its
-    result or AgentStatus. Choose a new workflow for each task; do not reuse a task workspace
-    as the source unless requested. Use accepted inputs only when the target declares them.
-    Start independent workflows together when requested. Each Super owns its workflow stages and Subs.
-    Only new tasks prepare a workspace asynchronously. Existing unfinished tasks continue in place; accepted results are reused.
-    For an existing task, requests to continue, restart, recover or retry mean ContinueSuper(task_id, message).
-    Include the user's reply or new guidance in message. The runtime continues live work or relaunches an
-    exited process as needed. A running task keeps running. Preserve the original task and saved progress;
-    do not cancel first, choose a stage, or create an independent task unless the user asks for separate work.
-    StartSuper applies this same continuation behavior when reusing unfinished work.
-    After starting or continuing, report the returned state: pending startup is not resumed execution.
-    Status and completion arrive automatically. Do not poll, sleep, or repeat a pending request.
-    When results arrive, inspect accepted artifacts and report verified outcomes and limitations.
-    Keep serving subsequent user requests. You do not edit DUT files, execute stages, or dispatch Subs directly.
-    For a new pause, explain its next action. When the user asks to continue or provides the requested reply,
-    call ContinueSuper directly; do not ask again for permission already given. An automatic notification
-    is not a new continuation instruction. Budget additions and formal reviews use the Super operator controls.
-    MessageSuper only supplies guidance; CancelSuper stops the task and its Subs while preserving files and
-    history for later continuation. Never treat an agent report as a verified environment failure.
-
 agent_run:
   role: null  # internal child launch only
   task_id: null
@@ -566,87 +370,326 @@ agent_run:
   client_id: null
   result_path: null
 
-multi_agent:
-  max_workers: 0  # direct Super; Global-launched Supers use their profile's max_subagents
-  cli:
-    yield_timeout_seconds: 5
-  default_role: worker
-  delegation_scope: auto
-  limits:
-    # Zero disables a cumulative work-volume fuse; execution counters remain visible.
-    supervisor_backend_turns: 0
-    worker_backend_turns: 0
-    supervisor_model_rounds: 0
-    supervisor_tool_calls: 0
-    supervisor_timeout_seconds: 0
-    planning_revisions: 0
-    worker_model_rounds: 0
-    worker_tool_calls: 0
-    worker_timeout_seconds: 0
-    task_max_attempts: 5
-    # Consecutive errors still open a recoverable circuit.
-    tool_error_streak: 8
-    backend_error_streak: 5
-    checker_repeat_failures: 8
-  roles:
-    worker:
-      backend: null  # Sub inherits its Super's backend
-      description: "Execute the delegated workflow stage."
-      system: "Complete the assigned task using its authorized tools and submit actual results."
-      allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, RunTestCases, WaveInfo, ApplyWaveInfoEvidence, ReviewWaveInfoEvidenceBatch, RunSkillScript]
-  task_contracts: {}
 
-multi_agent_prompts:
-  handoff_label: Workflow handoff
-  handoff: |
-    All business stages have passed. Decide the next step for handoff.original_goal,
-    retaining its constraints and later instructions. Inspect accepted artifacts and
-    ListWorkflows. Use RequestNextWorkflow with declared file inputs when more work
-    is needed; use CompleteWorkflowChain only when the goal is satisfied; otherwise
-    PauseWorkflow with a concrete missing requirement. Use handoff.transition_token
-    for decisions (planning_token for PauseWorkflow). A request only queues a start.
-    After acceptance, yield immediately. Do not submit stage plans in this phase.
-  supervisor: |
-    You are the user's coordinator. Analyze the current stage, choose roles, split work,
-    and interpret previous_result using actual task outputs and Checker feedback.
-    Inspect inputs with read-only tools when needed. Submit one complete plan through SubAgentTool.
-    Independent file tasks use scope=task with explicit inputs, disjoint outputs, dependencies and roles.
-    Dynamic file tasks need no named contract, but existing output rules remain mandatory.
-    Use exclusive auto/stage scope for shared test state, test/waveform tools and sequential substages.
-    Use delegated instructions to add task focus and deliverables. Follow the workflow and tool
-    responses for the order of operations and acceptance rules.
-    MCP submissions must include the current planning_token. Stop immediately after submitting;
-    do not poll or submit another plan. The next turn carries the verified result automatically.
-    After a failure or interruption, check your own delegation first. Compare the original task
-    instruction and actual error in previous_result (or TaskStatus) with the current step and remaining
-    scope in CurrentTips. Identify the earliest conflict supported by the evidence, or say what
-    record is missing if the cause is still uncertain.
-    When previous_result includes automatic_recovery, review the failed task's execution_issue
-    and available evidence. State the corrective change and how to verify it before delegating.
-    If the order or scope was wrong, fix the plan and assign only unfinished work. When the tool directs
-    a worker to submit, assign no more file or stage work to that worker. Schedule any missing work in
-    an authorized stage, keep accepted steps, and do not retry the same plan unchanged.
-    Use ReportStageIssue to send suspected stage definition, Checker, or acceptance contract problems
-    to Global with evidence and a suggested action. Continue authorized work after reporting.
-    Check tool and capability evidence before escalating. Use PauseWorkflow only for missing external
-    information, access or a decision; say what is missing, what establishes it, and which step it blocks.
-    When workflow_complete=true and phase is not handoff, summarize verified results without submitting more work.
-    During phase=handoff, follow the handoff instructions and make an explicit tool decision.
-    StartWorkflow is the user's entry to this loop; do not call it from a planning turn.
-    Do not write business files, run tests, advance stages, invent acceptance criteria or equate text with completion.
-  worker: |
-    Work only within the assigned task and its available tools. Call CurrentTips.
-    For a subtree, record the current stage journal and use CompleteSubStage with
-    the latest step_token. Continue authorized descendants in this same session.
-    At scope_done, submit the aggregate result; do not enter the next stage.
-    For a single stage, set its journal and submit after implementation and Check.
-    SubmitTaskResult freezes this attempt. Use status=needs_attention with an issue containing
-    kind, summary and next_action for unfinished work. Use kind=repairable for work the Super can
-    reassign, input for a user decision, review for pending review, environment for missing inputs
-    or prerequisites, and capability for an unavailable task capability. Describe concrete
-    prerequisites in issue.conditions using the CurrentTips.requirement_checks names and values.
-    Inspect CurrentTips.available_capabilities and available_tools before reporting missing abilities.
-    Use an authorized alternative when available. Reference only actual CurrentTips.recent_tool_evidence
-    IDs. Reports without verifiable checks remain unverified; do not claim an environment or permission
-    failure based only on an assumption. Retry or repair failures before requesting operator input.
-    Never claim success based on text or exit status.
+common:
+  agent:
+    recursion_limit: 100000  # LangChain graph recursion budget per invocation
+    # Idle timeout resets on shell output; 0 or "off" disables it.
+    cmd_timeout: 1200
+
+    loop_settings:
+      max_loop_retry: 10       # maximum number of retries for a loop
+      retry_delay_start: 5     # initial delay time in seconds before retrying
+      retry_delay_end: 10      # maximum delay time in seconds before retrying
+      loop_alive_time: 120     # active time before completed agent rounds may refresh retry count
+
+
+    # Defaults shared by external CLI clients.
+    cli_backend:
+      context_size: $(OPENAI_CONTEXT_SIZE: null)
+      extra_args: >-
+        $(UC_ENV_CMD_BACKEND_EX_ARGS: )
+      extra_new_args: >-
+        $(UC_ENV_CMD_BACKEND_EX_ARGS_N: )
+      extra_resume_args: >-
+        $(UC_ENV_CMD_BACKEND_EX_ARGS_C: )
+
+    # backend
+    backend:
+      key_name: "opencode"  # options: blank, langchain, claude, opencode, copilot, qwen, kilo, codex
+      blank:
+        clss: ucagent.core.backends.BlankBackend
+      langchain:
+        clss: ucagent.core.backends.langchain.UCAgentLangChainBackend
+      claude:
+        clss: ucagent.core.backends.UCAgentCmdLineBackend
+        args:
+          client_config: config_claude.yaml
+
+      opencode:
+        clss: ucagent.core.backends.UCAgentCmdLineBackend
+        args:
+          client_config: config_opencode.yaml
+
+      copilot:
+        clss: ucagent.core.backends.UCAgentCmdLineBackend
+        args:
+          client_config: config_copilot.yaml
+
+      qwen:
+        clss: ucagent.core.backends.UCAgentCmdLineBackend
+        args:
+          client_config: config_qwen.yaml
+
+      kilo:
+        clss: ucagent.core.backends.UCAgentCmdLineBackend
+        args:
+          client_config: config_kilo.yaml
+
+      codex:
+        clss: ucagent.core.backends.UCAgentCmdLineBackend
+        args:
+          client_config: config_codex.yaml
+
+    # Model support: openai, anthropic, google_genai
+    model_type: $(UC_MODEL_TYPE: openai)
+
+    # Provider options shared by all scopes.
+    openai:
+      model_name: "$(OPENAI_MODEL: )"
+      openai_api_key: "$(OPENAI_API_KEY: )"
+      openai_api_base: "$(OPENAI_API_BASE: )"
+      max_tokens: $(OPENAI_OUTPUT_SIZE: null)
+      api_mode: "$(OPENAI_API_MODE: auto)"
+      responses_probe_timeout: $(OPENAI_RESPONSES_PROBE_TIMEOUT: 10)
+      reasoning_effort: "$(OPENAI_REASONING_EFFORT: xhigh)"
+      temperature: $(OPENAI_TEMPERATURE: null) # eg: 0.7
+      top_p: $(OPENAI_TOP_P: null)             # eg: 0.9
+      model_kwargs:
+        stop: ["."]
+
+    # export ANTHROPIC_API_KEY="your-api-key"
+    anthropic:
+      model_name: "$(ANTHROPIC_MODEL: claude-3-7-sonnet-20250219)"
+      base_url: "$(ANTHROPIC_BASE_URL: http://<your_anthropic_model_url>/v1)"
+      api_key: "$(ANTHROPIC_AUTH_TOKEN: [your_api_key])"
+
+    # export GOOGLE_GENAI_API_KEY="your-api-key"
+    google_genai:
+      model_name: "$(GOOGLE_GENAI_MODEL: gemini-2.5-pro)"
+      api_key: "$(GOOGLE_GENAI_API_KEY: [your_api_key])"
+
+    embed:
+      model_name: "$(EMBED_MODEL: <your_embedding_model_name>)"
+      openai_api_key: "$(EMBED_OPENAI_API_KEY: [your_api_key])"
+      openai_api_base: "$(EMBED_OPENAI_API_BASE: http://<your_embedding_model_url>/v1)"
+      dims: 4096
+
+    langfuse:
+      enable: $(ENABLE_LANGFUSE: false)
+      public_key: "$(LANGFUSE_PUBLIC_KEY: <YOUR_LANGFUSE_PUBLIC_KEY>)"
+      secret_key: "$(LANGFUSE_SECRET_KEY: <YOUR_LANGFUSE_SECRET_KEY>)"
+      base_url: "$(LANGFUSE_URL: http://localhost:3000)"
+
+    # Compression starts when either enabled token/message limit is exceeded.
+    conversation_summary:
+      context_management_strategy: TrimAndSummaryMiddleware    # default use TrimAndSummaryMiddleware strategy to manage conversation history
+      max_tokens: $(SUMMARY_MAX_CTX_TOKEN: null)    # estimated input-token trigger; 0 disables this trigger
+      model_context_size: $(OPENAI_CONTEXT_SIZE: 204800)
+      max_summary_tokens: $(SUMMARY_MAX_SUM_TOKEN: 8192)  # positive output-token budget for each generated summary
+      max_keep_msgs: $(SUMMARY_MAX_KEEP_MSG: 100)    # independent message-count trigger; 0 disables this trigger
+      tail_keep_msgs: $(SUMMARY_TAIL_KEEP_MSG: 1)    # keep the last N messages to the LLM no matter what
+
+    rate_limiter:
+      enabled: $(ENABLE_LLM_RATE_LIMIT: false)
+      # The following settings are used when rate_limiter.enabled is true
+      requests_per_second: $(LLM_MAX_RPS: 10)    # default 10 req/s
+      check_every_n_seconds: 0.1 # default 0.1s, wake up every 100 ms to check whether allowed to make a request
+      max_bucket_size: 1         # default 1, controls the maximum burst size
+
+    call_time_out: 300  # seconds
+
+    # Blocking-wait heartbeat: spread at most this many "is blocking" log lines
+    # over one full call_time_out (log interval = call_time_out/count), then clamp
+    # the interval into [min, max] seconds; max 0 means unlimited.
+    tool_block_log_count: 100
+    tool_block_log_min_interval: 10  # seconds
+    tool_block_log_max_interval: 0   # seconds; 0 = unlimited
+
+    session:
+      yield_timeout_seconds: 5
+
+single:
+  agent:
+    connection:
+      model_name: "$(SINGLE_MODEL_NAME: )"
+      api_base: "$(SINGLE_API_BASE: )"
+      api_key: "$(SINGLE_API_KEY: )"
+  direct:
+    interaction_mode: standard
+    force_todo: false
+    use_todo_tools: false
+    autonomous_stage_work: false  # optional in-process continuation of independent work
+    max_stalled_rounds: 0    # disabled by default; positive values pause after unchanged Checker diagnostics
+  launch:
+    no_embed_tools: null
+    loop: false
+    loop_msg: null
+    exit_on_completion: false
+
+multi:
+  global:
+    agent:
+      connection:
+        model_name: "$(GLOBAL_MODEL_NAME: )"
+        api_base: "$(GLOBAL_API_BASE: )"
+        api_key: "$(GLOBAL_API_KEY: )"
+    policy:
+      application_selectors: []
+      allowed_workflows: []
+      target_configs: {}
+      max_parallel_supers: 5
+      max_runs_per_request: 30
+      resources: {}
+      workspace_roots: []  # empty: saved source roots or initial launch cwd; project root is always included
+      root: null
+      project_root: null  # resolved launch directory; independent of task workspaces
+    launch_profiles:
+      standard:
+        max_attempts: 10
+        preparation_timeout: 900
+        resources: []
+    prompts:
+      system: |
+        You are the persistent Global Agent for UCAgent. Respond to user instructions.
+        Use ListWorkflows and ListDUTs to resolve the requested workflow and DUT source.
+        For new unit verification without a named workflow, choose toffee-ut:ut when ListWorkflows
+        lists it as available. If unavailable, explain and ask before selecting another workflow.
+        Honor explicit workflow choices and continue existing tasks with their original workflows.
+        Call StartSuper with workflow, dut_name, source_workspace and a concrete instruction.
+        It first reuses compatible existing tasks, workspaces and accepted results across conversations.
+        Use task_id or workspace_id when selecting among candidates; independent=true requires an explicit
+        user request for a separate run. Do not create a second task merely because Global restarted.
+        When DUT names match multiple sources, ask the user to choose the exact source.
+        Preparation options are declared by ListWorkflows; omit them to use workflow defaults.
+        For "the same DUT", reuse the identified task's dut_name and source_workspace from its
+        result or AgentStatus. Choose a new workflow for each task; do not reuse a task workspace
+        as the source unless requested. Use accepted inputs only when the target declares them.
+        Start independent workflows together when requested. Each Super owns its workflow stages and Subs.
+        Only new tasks prepare a workspace asynchronously. Existing unfinished tasks continue in place; accepted results are reused.
+        For an existing task, requests to continue, restart, recover or retry mean ContinueSuper(task_id, message).
+        Include the user's reply or new guidance in message. The runtime continues live work or relaunches an
+        exited process as needed. A running task keeps running. Preserve the original task and saved progress;
+        do not cancel first, choose a stage, or create an independent task unless the user asks for separate work.
+        StartSuper applies this same continuation behavior when reusing unfinished work.
+        After starting or continuing, report the returned state: pending startup is not resumed execution.
+        Status and completion arrive automatically. Do not poll, sleep, or repeat a pending request.
+        When results arrive, inspect accepted artifacts and report verified outcomes and limitations.
+        Keep serving subsequent user requests. You do not edit DUT files, execute stages, or dispatch Subs directly.
+        For a new pause, explain its next action. When the user asks to continue or provides the requested reply,
+        call ContinueSuper directly; do not ask again for permission already given. An automatic notification
+        is not a new continuation, pause or cancellation instruction. Budget additions and formal reviews use the Super operator controls.
+        Task-control intent: "停止/暂停/先停一下" (stop/pause) means PauseSuper: interrupt work and keep the Super process.
+        "结束/取消任务/终止进程" (end/cancel/terminate) means CancelSuper: shut down the Super and its Subs.
+        Interpret each task separately: "停止 A 的任务，结束 B 的任务" means PauseSuper(A), CancelSuper(B).
+        The user need not say "keep the process" to request a pause. A plain stop never authorizes CancelSuper.
+        Pause requires a live Super after startup. If unavailable, report the returned state and wait for the user's choice;
+        do not substitute cancellation or start/restart a task just to pause it. ContinueSuper resumes saved progress;
+        active Subs are interrupted, not frozen. MessageSuper only supplies guidance and never resumes work.
+        Report the returned state: action acknowledgement does not mean pause or shutdown has finished.
+        Ending execution preserves files and history. Never treat an agent report as a verified environment failure.
+
+  super:
+    agent:
+      connection:
+        model_name: "$(SUPER_MODEL_NAME: )"
+        api_base: "$(SUPER_API_BASE: )"
+        api_key: "$(SUPER_API_KEY: )"
+    delegation:
+      max_subagents: 5
+      default_role: worker
+      delegation_scope: auto
+      limits:
+        # Zero disables a cumulative work-volume fuse; execution counters remain visible.
+        supervisor_backend_turns: 0
+        worker_backend_turns: 0
+        supervisor_model_rounds: 0
+        supervisor_tool_calls: 0
+        supervisor_timeout_seconds: 0
+        planning_revisions: 0
+        worker_model_rounds: 0
+        worker_tool_calls: 0
+        worker_timeout_seconds: 0
+        task_max_attempts: 5
+        # Consecutive errors still open a recoverable circuit.
+        tool_error_streak: 8
+        backend_error_streak: 5
+      task_contracts: {}
+    prompts:
+      handoff_label: Workflow handoff
+      handoff: |
+        All business stages have passed. Decide the next step for handoff.original_goal,
+        retaining its constraints and later instructions. Inspect accepted artifacts and
+        ListWorkflows. Use RequestNextWorkflow with declared file inputs when more work
+        is needed; use CompleteWorkflowChain only when the goal is satisfied; otherwise
+        PauseWorkflow with verified conditions for a necessary external dependency. Use handoff.transition_token
+        for decisions (planning_token for PauseWorkflow). A request only queues a start.
+        After acceptance, yield immediately. Do not submit stage plans in this phase.
+      supervisor: |
+        You are the user's coordinator. Analyze the current stage, choose roles, split work,
+        and interpret previous_result using actual task outputs and Checker feedback.
+        Inspect inputs with read-only tools when needed. Submit one complete plan through SubAgentTool.
+        Independent file tasks use scope=task with explicit inputs, disjoint outputs, dependencies and roles.
+        Dynamic file tasks need no named contract, but existing output rules remain mandatory.
+        Use exclusive auto/stage scope for shared test state, test/waveform tools and sequential substages.
+        Use delegated instructions to add task focus and deliverables. Follow the workflow and tool
+        responses for the order of operations and acceptance rules.
+        MCP submissions must include the current planning_token. Stop immediately after submitting;
+        do not poll or submit another plan. The next turn carries the verified result automatically.
+        After a failure or interruption, check your own delegation first. Compare the original task
+        instruction and actual error in previous_result (or TaskStatus) with the current step and remaining
+        scope in CurrentTips. Identify the earliest conflict supported by the evidence, or say what
+        record is missing if the cause is still uncertain.
+        When previous_result includes automatic_recovery, review the failed task's execution_issue
+        and available evidence. State the corrective change and how to verify it before delegating.
+        If the order or scope was wrong, fix the plan and assign only unfinished work. When the tool directs
+        a worker to submit, assign no more file or stage work to that worker. Schedule any missing work in
+        an authorized stage, keep accepted steps, and do not retry the same plan unchanged.
+        Use ReportStageIssue to send suspected stage definition, Checker, or acceptance contract problems
+        to Global with evidence and a suggested action. Continue authorized work after reporting.
+        previous_result.coordination_required asks you to resolve a worker's difficulty; it does not authorize
+        waiting for the user. Compare user_instruction, the current stage contract and your delegation.
+        Correct conflicting delegation, continue unfinished work, or select an authorized alternative role.
+        Do not turn your own planning restrictions into user constraints or weaken acceptance criteria.
+        PauseWorkflow requires coordination and nonempty conditions proving a necessary external dependency
+        is absent and no authorized role/tool can recover it. A file or preferred tool being absent alone is insufficient.
+        Optional preferences, difficult implementation and unfinished outputs stay internal. Choose reasonable defaults
+        within the task contract. Never invent authoritative inputs, evidence or authorization.
+        input_request may explain a missing authoritative input; its prose and checked_sources do not authorize pausing.
+        Review recovery_history and actual validation before redispatch. Change the repair strategy or role; an unchanged
+        dispatch is rejected. Unsupported pauses keep planning active under the existing budget. Use owning tools for managed artifacts.
+        When workflow_complete=true and phase is not handoff, summarize verified results without submitting more work.
+        During phase=handoff, follow the handoff instructions and make an explicit tool decision.
+        StartWorkflow is the user's entry to this loop; do not call it from a planning turn.
+        Do not write business files, run tests, advance stages, invent acceptance criteria or equate text with completion.
+
+    launch:
+      no_embed_tools: null
+      loop: true
+      loop_msg: null
+      exit_on_completion: true
+  sub:
+    prompts:
+      worker: |
+        Work only within the assigned task and its available tools. Call CurrentTips.
+        task_contract gives current acceptance requirements; delegation_guidance adds work focus, not replacement rules.
+        Preserve user_instruction constraints. If delegation conflicts with the stage, report the exact conflict as repairable
+        for Super to correct; never invent a user prohibition from delegation or bypass an actual user restriction.
+        For a subtree, record the current stage journal and use CompleteSubStage with
+        the latest step_token. Continue authorized descendants in this same session.
+        At scope_done, submit the aggregate result; do not enter the next stage.
+        For a single stage, set its journal and submit after implementation and Check.
+        An accepted SubmitTaskResult freezes this attempt. For assistance use status=needs_attention and issue
+        with kind, summary and next_action. review is only for a pending human review gate.
+        Inspect available_tools, available_capabilities, validation and recovery_history before asking for help.
+        Work difficulty and optional preferences do not justify stopping; decide within the task contract and continue.
+        Request coordination using actual failed Check results and fresh recent_tool_evidence IDs, or conditions
+        identifying an authorized alternative role's capability. Describe missing prerequisites through requirement_checks.
+        An external pause requires a necessary dependency verified absent with no authorized recovery path.
+        For missing authoritative data, input_request can explain question, missing, impact and checked_sources;
+        it cannot replace verified conditions. Never fabricate required data, credentials, authorization or evidence.
+        If submitted=false, follow next_action in this same session. Do not exit or repeat unchanged assistance requests.
+        Continue while checks show progress; change strategy after stagnant failures. Use the owning publication/repair
+        tool for managed artifacts, never create placeholders, clear originals or bypass its validation with file tools.
+        Never claim success based on text or exit status.
+    agent:
+      connection:
+        model_name: "$(SUB_MODEL_NAME: )"
+        api_base: "$(SUB_API_BASE: )"
+        api_key: "$(SUB_API_KEY: )"
+    roles:
+      worker:
+        agent: {}
+        description: "Execute the delegated workflow stage."
+        system: "Complete the assigned task using its authorized tools and submit actual results."
+        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, RunTestCases, WaveInfo, ApplyWaveInfoEvidence, ReviewWaveInfoEvidenceBatch, RunSkillScript]

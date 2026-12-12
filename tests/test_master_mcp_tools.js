@@ -99,25 +99,23 @@ for (const selector of ['toffee-ut:ut', 'formal:formal', 'unittest:vibe', 'unitt
     page.evaluate(`
       state.launchBaseConfig = {mcp_server: true};
       state.configOptions = [normalizeConfigOptionFromApi({name: 'Workflow', value: '${selector}',
-        source: 'predefined', defaults: {plugin: ['${plugin}'], workflow: '${selector}'}})];
+        source: 'predefined', defaults: {applications: ['${selector}']}})];
       document.getElementById('config-path').value = '${selector}';
       applySelectedConfigDefaults();
     `);
     for (const expression of ['collectLaunchPayload()', 'collectBatchLaunchPayload(state.batchItems[0])']) {
       const payload = page.evaluate(expression);
       assert.equal(payload.config, 'config.yaml');
-      assert.equal(payload.workflow, selector);
-      assert.deepEqual(Array.from(payload.plugin), [plugin]);
+      assert.deepEqual(Array.from(payload.applications), [selector]);
       assert.equal(payload.output, '');
     }
     for (const expression of ['buildCommandPreview()', 'state.batchMode = true; buildBatchCommandPreview()']) {
       const preview = page.evaluate(expression);
-      assert.ok(preview.includes(`--workflow ${selector}`));
-      assert.ok(preview.includes(`--plugin ${plugin}`));
+      assert.ok(preview.includes(`--application ${selector}`));
       assert.ok(!preview.includes(`--config ${selector}`));
       assert.ok(!preview.includes('--output'));
     }
-    const option = page.evaluate(`configPresetToOption('Workflow', {plugin: ['${plugin}'], workflow: '${selector}'})`);
+    const option = page.evaluate(`configPresetToOption('Workflow', {applications: ['${selector}']})`);
     assert.equal(option.value, selector);
     assert.equal(option.defaults.config, undefined);
   });
@@ -166,4 +164,33 @@ test('unset stage resumes progress and an explicit zero remains numeric', () => 
     syncRelaunchForceStageIndex();`);
   assert.equal(field.value, '');
   assert.equal(page.evaluate('collectLaunchPayload().force_stage_index'), null);
+});
+
+
+test('multiple applications survive single and batch previews and submissions', () => {
+  const page = launchPage('blank', false);
+  page.evaluate(`state.launchConfig.applications = ['unittest', 'toffee-ut:ut'];
+    renderDynamicLaunchSettings(state.launchConfig);`);
+  for (const preview of [page.evaluate('buildCommandPreview()'), page.evaluate('state.batchMode = true; buildBatchCommandPreview()')]) {
+    assert.match(preview, /--application unittest --application toffee-ut:ut/);
+    assert.ok(!preview.includes('--workflow'));
+  }
+  assert.deepEqual(Array.from(page.evaluate('collectLaunchPayload().applications')), ['unittest', 'toffee-ut:ut']);
+  assert.deepEqual(Array.from(page.evaluate('collectBatchLaunchPayload(state.batchItems[0]).applications')), ['unittest', 'toffee-ut:ut']);
+});
+
+
+test('framework-only application preset is not mistaken for a configuration filename', () => {
+  const page = launchPage('blank', false);
+  page.evaluate(`state.launchConfig.applications = []; state.launchConfig.plugin = [];
+    renderDynamicLaunchSettings(state.launchConfig);
+    state.configOptions = [configPresetToOption('Framework', {applications: []})];
+    document.getElementById('config-path').value = 'Framework';`);
+  assert.equal(page.evaluate('selectedConfigFile()'), '');
+  assert.equal(page.evaluate('mergeLaunchConfigForConfigOption(state.configOptions[0]).config'), undefined);
+  for (const preview of [page.evaluate('buildCommandPreview()'), page.evaluate('state.batchMode = true; buildBatchCommandPreview()')]) {
+    assert.ok(preview.includes('applications=[]'));
+    assert.ok(preview.includes('plugin.selectors=[]'));
+    assert.ok(!preview.includes('--config Framework'));
+  }
 });

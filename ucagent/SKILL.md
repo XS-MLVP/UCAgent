@@ -7,10 +7,10 @@ description: 帮助用户编写、校验和启动 UCAgent 工作流，或定位�
 
 ## 创建最小任务
 
-为文档生成任务创建 `task.yaml`。`workflow: null` 从框架配置开始，由这里的阶段定义任务。要扩展现有应用时，先选定应用和工作流，再用 `--config` 提供覆盖项。
+为文档生成任务创建 `task.yaml`。`applications: []` 从框架配置开始，由这里的阶段定义任务。要扩展现有应用时，先选定应用和工作流，再用 `--config` 提供覆盖项。
 
 ```yaml
-workflow: null
+applications: []
 output: docs
 write_dirs: ["{OUT}"]
 mission:
@@ -44,6 +44,8 @@ ucagent --backend blank --emulate-config --config task.yaml
 ```bash
 ucagent workspace/ DUT --config task.yaml --backend langchain --tui --loop
 ```
+
+该命令的 `workspace/` 就是 single 项目根；产物在 `workspace/docs/`，状态在 `workspace/.ucagent/`，加 `--log` 后日志在 `workspace/log/`。换 workspace 可独立运行另一项目，续跑使用原路径与 DUT。公开 multi 和 Web Projects 的布局见[项目工作区](../docs/content/02_usage/15_workspaces.md)。
 
 ## 增加验收
 

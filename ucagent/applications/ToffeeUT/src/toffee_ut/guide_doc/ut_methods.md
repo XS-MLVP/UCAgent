@@ -21,6 +21,7 @@ Skill 已启用且可用时，可调用 `ListSkill` 并读取相关方法；完�
 
 | 当前问题 | 推荐阶段 | 可选方法名称 | 无 Skill 时的直接操作与参考 |
 |---|---|---|---|
+| 结构化记录太多，如何准确合入？ | 规格/复核/覆盖 | artifact-batch-writing | 按 `guide_doc/ut_batch_writing.md` 直接使用 `UTBatchWrite`，按 ID 更新条目或展开真实覆盖零点；写入后仍 Check |
 | DUT 负责什么，哪些来源/行为还没定义？ | 规格 | requirements-boundary | 由独立要求推行为、再反查端口与状态；按 `guide_doc/ut_contracts.md` 写来源、合法域与责任移交 |
 | 内部宽于端口、断言裁剪、缺接线怎么办？ | 规格/环境 | observation-precision | 三向对照语义、源码读写者、实际端口；按 `guide_doc/ut_environment.md` 保留未证明项、关闭条件和承接方 |
 | 如何挑类别、响应结果域、历史和关键组合？ | 场景 | behavior-equivalence | 按 `guide_doc/ut_contracts.md` 建有限矩阵，选能区分正确与代表性错误的样本；未分类项明确保留 |

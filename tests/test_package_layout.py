@@ -109,7 +109,7 @@ def test_python_launch_request_preserves_explicit_workflow_input(tmp_path):
         return {"TASK_LABEL": values["DUT"]}
 
     request = LaunchRequest(task_options={"workspace": str(tmp_path), "dut_name": "DUT", "output": None,
-        "config_file": "master.yaml", "cfg_override": [{"backend.key_name": "blank"}],
+        "config_file": "master.yaml", "cfg_override": [{"common.agent.backend.key_name": "blank"}],
         "workflow_config_file": str(workflow), "template_context_factory": template_context,
         "template_target": "rendered", "no_embed_tools": True})
     prepared, plan, options = prepare_launch(request)
@@ -132,9 +132,12 @@ def test_master_and_config_emulation_remain_independent_options():
         prepared, plan, options = prepare_launch(request, cleanup=cleanup)
         assert plan.mode == "master" and "master" in plan.services
         assert not plan.default_model and not plan.model_requested
-        assert prepared.cfg.backend.key_name == "blank"
+        assert prepared.cfg.agent.backend.key_name == "blank"
         assert options["dut_name"] == "DUT_TEST"
-        assert (Path(options["workspace"]) / "DUT_TEST/__init__.py").is_file()
+        project = Path(prepared.project_root)
+        assert Path(options["workspace"]) == project / ".ucagent/master"
+        assert (project / "DUT_TEST/__init__.py").is_file()
+    assert not project.exists()
 
 
 def test_launch_logging_opens_after_workspace_source_is_ready(tmp_path, monkeypatch):
@@ -152,7 +155,7 @@ def test_launch_logging_opens_after_workspace_source_is_ready(tmp_path, monkeypa
     monkeypatch.setattr("ucagent.launcher.preparation.init_log_logger", open_log)
     monkeypatch.setattr("ucagent.launcher.preparation.init_msg_logger", open_log)
     request = LaunchRequest(task_options={"workspace": str(workspace), "dut_name": "empty", "output": None,
-        "config_file": "master.yaml", "cfg_override": [{"backend.key_name": "blank"}], "no_embed_tools": True},
+        "config_file": "master.yaml", "cfg_override": [{"common.agent.backend.key_name": "blank"}], "no_embed_tools": True},
         create_workspace=True, log=True)
     prepare_launch(request)
     assert events == ["log", "log"]
@@ -162,13 +165,13 @@ def test_core_locale_and_application_preset_have_distinct_owners(tmp_path, monke
     """Locale loading and named launch presets retain their precedence at canonical paths."""
     from ucagent.util.config import get_config
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    cfg = get_config("master.yaml", [{"backend.key_name": "blank"}], str(tmp_path))
+    cfg = get_config("master.yaml", [{"common.agent.backend.key_name": "blank"}], str(tmp_path))
     loaded = cfg.__dict__["_loaded_config_files"]
     locale = str(ROOT / "ucagent/core/locales/zh.yaml")
     preset = str(ROOT / "ucagent/launcher/presets/zh/master.yaml")
     assert locale in loaded and preset in loaded
     assert loaded.index(locale) < loaded.index(preset)
-    assert cfg.workflow is None and cfg.stage == []
+    assert cfg.applications == [] and cfg.stage == []
 
 
 def test_master_child_entrypoint_exists_in_current_package(tmp_path):
@@ -198,3 +201,70 @@ def test_plugin_discovery_group_is_independent_of_loader_module():
     assert PLUGIN_ENTRY_POINT_GROUP == "ucagent.plugins"
     metadata = tomllib.loads((ROOT / "pyproject.toml").read_text())
     assert "ucagent.applications" in metadata["tool"]["setuptools"]["package-data"]
+
+
+@pytest.mark.parametrize("config_name", [None, "only-in-package-parent.yaml"])
+def test_user_config_does_not_search_package_parent(tmp_path, monkeypatch, config_name):
+    """A checkout example or unrelated site-packages YAML cannot become task configuration."""
+    from ucagent.util import config
+    package = tmp_path / "installation" / "ucagent"
+    (package / "util").mkdir(parents=True)
+    (package.parent / (config_name or "config.yaml")).write_text("output: unexpected\n")
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    monkeypatch.setattr(config, "__file__", str(package / "util/config.py"))
+    assert config.resolve_user_config_file(config_name, str(tmp_path / "home"), "zh") is None
+
+
+def test_user_config_search_preserves_user_files_and_bundled_presets(tmp_path, monkeypatch):
+    """Local configuration wins over home settings, followed by a packaged named preset."""
+    from ucagent.util.config import resolve_user_config_file
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "home"
+    (home / ".ucagent").mkdir(parents=True)
+    user = home / ".ucagent/config.yaml"
+    user.write_text("{}\n")
+    assert Path(resolve_user_config_file(None, str(home), "zh")) == user
+    local = tmp_path / "config.yaml"
+    local.write_text("{}\n")
+    assert Path(resolve_user_config_file(None, str(home), "zh")) == local
+    preset = Path(resolve_user_config_file("master.yaml", str(home), "zh")).resolve()
+    assert preset == ROOT / "ucagent/launcher/presets/zh/master.yaml"
+
+
+@pytest.mark.parametrize("roots", [None, [], ["missing-directory"]])
+def test_master_default_browser_root_is_management_workspace(tmp_path, monkeypatch, roots):
+    """Master never creates browsing roots in its package installation."""
+    from ucagent.interfaces.server.api_master.server import MasterApiServer
+    from ucagent.util.config import Config
+    import ucagent
+    monkeypatch.chdir(tmp_path)
+    installation = tmp_path / "read-only-installation"
+    monkeypatch.setattr(ucagent, "__file__", str(installation / "ucagent/__init__.py"))
+    server = object.__new__(MasterApiServer)
+    server.workspace = str(tmp_path / "management")
+    Path(server.workspace).mkdir()
+    server.cfg = Config({"launch": {"file_browser_roots": roots}})
+    assert server._resolve_launch_roots() == [{"id": "root-1", "name": "management", "path": server.workspace}]
+    assert not installation.exists()
+
+
+def test_master_explicit_browser_roots_are_preserved(tmp_path):
+    """Operators can expose source examples or other input directories explicitly."""
+    from ucagent.interfaces.server.api_master.server import MasterApiServer
+    from ucagent.util.config import Config
+    root = tmp_path / "inputs"
+    root.mkdir()
+    server = object.__new__(MasterApiServer)
+    server.workspace = str(tmp_path / "management")
+    server.cfg = Config({"launch": {"file_browser_roots": [{"name": "RTL", "path": str(root)}]}})
+    assert server._resolve_launch_roots() == [{"id": "root-1", "name": "RTL", "path": str(root)}]
+
+
+def test_runtime_import_root_handles_ancestor_named_ucagent(tmp_path, monkeypatch):
+    """Repository and virtualenv directory names cannot truncate the running package root."""
+    from ucagent.util import test_tools
+    root = tmp_path / "ucagent" / "venv" / "site-packages"
+    monkeypatch.setattr(test_tools, "__file__", str(root / "ucagent/util/test_tools.py"))
+    assert test_tools.ucagent_lib_path() == str(root)

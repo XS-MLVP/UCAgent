@@ -57,7 +57,7 @@ nav:
   - 文档入口: index.md
   - 首页: content/00_index.md
   - 开始使用:
-      - 前置依赖安装: content/01_start/00_installation.md
+      - 安装与首次运行: content/01_start/00_installation.md
       - 运行模式总览: content/01_start/01_modes_overview.md
       - 普通模式: content/01_start/02_normal_mode.md
       - MCP接入: content/01_start/03_mcp_mode.md
@@ -65,6 +65,7 @@ nav:
       - 任务、工作区和工作流: content/01_start/05_architecture.md
       - 结果分析与流程总结: content/01_start/06_summary.md
   - 功能介绍:
+      - 项目工作区: content/02_usage/15_workspaces.md
       - 直接使用: content/02_usage/01_direct.md
       - 人机协同验证: content/02_usage/02_assit.md
       - 参数说明: content/02_usage/03_option.md
@@ -94,6 +95,7 @@ nav:
       - 检查器: content/03_develop/07_checkers.md
       - Mini 示例: content/03_develop/08_mini_example.md
       - 应用与插件开发: content/03_develop/09_plugins.md
+      - 文档构建与贡献: content/03_develop/13_documentation.md
   - 实践案例:
       - RTL2Spec 文档生成: content/04_case/00_rtl2spec.md
       - 多实例并发执行: content/04_case/01_multirun.md
@@ -164,7 +166,7 @@ plugins:
             文档入口: Documentation
             首页: Home
             开始使用: Getting Started
-            前置依赖安装: Prerequisites and Installation
+            安装与首次运行: Installation and First Run
             运行模式总览: Run Modes
             普通模式: Normal Mode
             MCP接入: MCP Integration
@@ -172,6 +174,7 @@ plugins:
             任务、工作区和工作流: Tasks, Workspaces, and Workflows
             结果分析与流程总结: Results and Workflow Summary
             功能介绍: User Guide
+            项目工作区: Project Workspaces
             直接使用: Direct Use
             人机协同验证: Human–Agent Collaboration
             参数说明: CLI Options
@@ -197,6 +200,7 @@ plugins:
             检查器: Checkers
             Mini 示例: Mini Example
             应用与插件开发: Application and Plugin Development
+            文档构建与贡献: Documentation Builds and Contributions
             实践案例: Examples
             RTL2Spec 文档生成: RTL2Spec Documentation Generation
             多实例并发执行: Concurrent Instances

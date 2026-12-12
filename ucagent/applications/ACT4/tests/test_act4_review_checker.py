@@ -19,6 +19,9 @@ from ucagent_act4 import environment
 from ucagent_act4.plugin import get_plugin
 from ucagent.core.plugins import load_plugin
 from ucagent import VerifyAgent
+from ucagent.core.stage.vmanager import StageManager
+from ucagent.core.stage.vstage import VerifyStage
+from ucagent.core.agent.configuration import resolve_task_configuration
 
 
 @pytest.fixture(autouse=True)
@@ -962,8 +965,8 @@ def test_real_complete_advances_automatically_and_resumes_repairs(tmp_path: Path
     options = dict(workspace=str(tmp_path), dut_name="H", output="reports",
         workflow_config_file=str(configuration), plugins=[loaded],
         plugin_guide_doc_paths=[str(path) for path in workflow.guide_doc_paths],
-        cfg_override=[{"backend.key_name": "blank"}, {"skill.use_skill": skill_enabled},
-                      {"langfuse.enable": False}], no_embed_tools=True, no_history=False)
+        cfg_override=[{"common.agent.backend.key_name": "blank"}, {"skill.use_skill": skill_enabled},
+                      {"common.agent.langfuse.enable": False}], no_embed_tools=True, no_history=False)
     agent = VerifyAgent(**options)
     try:
         manager = agent.stage_manager

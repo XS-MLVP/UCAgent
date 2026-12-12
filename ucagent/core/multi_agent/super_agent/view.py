@@ -5,8 +5,15 @@ import os
 from pathlib import Path
 import threading
 import time
+import sqlite3
+import weakref
+import heapq
 
 from ucagent.util.output import AGENT_ACTOR
+
+
+class WorkerSnapshotChanged(RuntimeError):
+    """A worker changed repeatedly during capture; callers must retry rather than mix attempts."""
 
 
 def worker_actor(agent, record):
@@ -55,33 +62,40 @@ class WorkerDisplay:
         self.initial_turns = worker.record.budget.backend_turns
 
     def _files(self):
-        """Scan only this worker's output scope; ignore links and runtime metadata."""
+        """Stream the worker's output scope; exclude links and runtime metadata."""
         root = Path(self.worker.workspace)
         if self.worker.record.split:
-            paths = [root / name for name in self.worker.record.spec.outputs]
+            paths = (root / name for name in self.worker.record.spec.outputs)
         else:
-            paths = []
-            for directory, dirs, files in os.walk(root):
-                dirs[:] = [name for name in dirs if name not in {
-                    ".ucagent", ".git", ".venv", "__pycache__"}
-                    and not (name.startswith(".") and name.endswith("_cache"))
-                    and not (Path(directory) / name).is_symlink()]
-                paths.extend(Path(directory) / name for name in files)
-        result = {}
+            def walk():
+                """Yield regular candidates without retaining all workspace paths."""
+                for directory, dirs, files in os.walk(root):
+                    dirs[:] = [name for name in dirs if name not in {
+                        ".ucagent", ".git", ".venv", "__pycache__"}
+                        and not (name.startswith(".") and name.endswith("_cache"))
+                        and not (Path(directory) / name).is_symlink()]
+                    for name in files:
+                        yield Path(directory) / name
+            paths = walk()
         for path in paths:
             try:
                 if path.is_symlink() or not path.is_file():
                     continue
                 stat = path.stat()
-                result[str(path.relative_to(root))] = (stat.st_mtime_ns, stat.st_size)
+                yield str(path.relative_to(root)), stat.st_mtime_ns, stat.st_size
             except OSError:
                 continue
-        return result
 
     def start(self):
-        """Capture file state immediately before the worker starts executing."""
+        """Keep exact change/deletion evidence in an ephemeral disk index, not a path dictionary."""
         with self.lock:
-            self.baseline = self._files()
+            self.baseline = sqlite3.connect("", check_same_thread=False)
+            self.baseline.execute("PRAGMA cache_size=-512")
+            self.baseline.execute("CREATE TABLE files(path TEXT PRIMARY KEY, stamp INTEGER, size INTEGER, seen INTEGER DEFAULT 0)")
+            self._cleanup = weakref.finalize(self, self.baseline.close)
+            with self.baseline:
+                self.baseline.executemany("INSERT INTO files(path,stamp,size) VALUES(?,?,?)", self._files())
+            self._scan_generation = 0
 
     def snapshot(self, *, final=False):
         """Read actual worker counters and scoped progress; scan files at most once a second."""
@@ -90,13 +104,30 @@ class WorkerDisplay:
             if final and self.ended_at is None:
                 self.ended_at = now
             if self.baseline is not None and (final or now - self.scanned_at >= 1):
-                current = self._files()
-                changed = [{"path": path, "mtime": stamp[0] / 1e9}
-                           for path, stamp in current.items() if self.baseline.get(path) != stamp]
-                changed.extend({"path": path, "mtime": time.time(), "deleted": True}
-                               for path in self.baseline.keys() - current.keys())
-                self.changed = sorted(changed, key=lambda row: row["mtime"], reverse=True)[:5]
+                self._scan_generation += 1
+                generation, changed = self._scan_generation, []
+                def retain(path, stamp, deleted=False):
+                    """Keep only the five most recent display candidates."""
+                    item = (stamp, path, deleted)
+                    if len(changed) < 5:
+                        heapq.heappush(changed, item)
+                    elif item > changed[0]:
+                        heapq.heapreplace(changed, item)
+                with self.baseline:
+                    for path, stamp, size in self._files():
+                        previous = self.baseline.execute("SELECT stamp,size FROM files WHERE path=?", (path,)).fetchone()
+                        if previous != (stamp, size):
+                            retain(path, stamp / 1e9)
+                        if previous is not None:
+                            self.baseline.execute("UPDATE files SET seen=? WHERE path=?", (generation, path))
+                    for (path,) in self.baseline.execute("SELECT path FROM files WHERE seen!=?", (generation,)):
+                        retain(path, time.time(), True)
+                self.changed = [{"path": path, "mtime": stamp, **({"deleted": True} if deleted else {})}
+                                for stamp, path, deleted in sorted(changed, reverse=True)]
                 self.scanned_at = now
+                if final:
+                    self._cleanup()
+                    self.baseline = None
             files = [{**row, "age_seconds": max(0, time.time() - row["mtime"])} for row in self.changed]
             tools = [{"name": tool.name, "call_count": tool.call_count,
                       "is_hot": False if self.ended_at else tool.is_hot()} for tool in worker.test_tools]
@@ -119,7 +150,12 @@ class WorkerDisplay:
                 usage = observed.get("usage") or observed.get("provider_usage", {}).get("all", {})
                 for key, label in (("input_tokens", "Input Tokens"), ("output_tokens", "Output Tokens")):
                     if key in usage: stats[label] = usage[key]
-            return copy.deepcopy({"mission": scope_mission(worker.stage_manager, self.stages),
+            mission = scope_mission(worker.stage_manager, self.stages)
+            if self.ended_at:
+                for stage in mission["stages"]:
+                    stage["time_running"] = False
+            return copy.deepcopy({"mission": mission, "final": bool(self.ended_at),
+                                  "captured_at": time.time(),
                                   "changed_files": files, "tools": tools, "statistics": stats,
-                                  "backend": worker.cfg.backend.key_name,
+                                  "backend": worker.cfg.agent.backend.key_name,
                                   "use_skills": worker.cfg.get_value("skill.use_skill", False)})

@@ -138,7 +138,7 @@ if __name__ == "__main__":
 
 ## 长任务与排查
 
-长任务可以在 `_run` 中调用 `self.put_alive_data(message)` 报告进度。MCP 调用需要日志推送时，可启用 `sync_block_log_to_client`。UCAgent 默认工具超时来自 `setting.yaml` 的 `call_time_out`；客户端还需配置足够的调用超时。
+长任务可以在 `_run` 中调用 `self.put_alive_data(message)` 报告进度。MCP 调用需要日志推送时，可启用 `sync_block_log_to_client`。UCAgent 默认工具超时来自 `setting.yaml` 的 `common.agent.call_time_out`；客户端还需配置足够的调用超时。
 
 工具未出现时，先检查模块导入、零参构造、`ex_tools`、忽略列表和 `args_schema`；调用失败时，再检查输入路径、权限、依赖和超时。测试应覆盖成功、缺文件、非法路径和错误输入，且验证本地调用与 MCP 转换。
 

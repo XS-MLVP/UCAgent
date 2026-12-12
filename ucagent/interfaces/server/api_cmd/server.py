@@ -159,7 +159,7 @@ class ControlApiServer:
 
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", category=DeprecationWarning, module="fastapi")
-            from fastapi import FastAPI, HTTPException, Query, Request
+            from fastapi import Body, FastAPI, HTTPException, Query, Request
             from fastapi.responses import FileResponse, HTMLResponse
         from pydantic import BaseModel, Field
         from uuid import uuid4
@@ -338,8 +338,14 @@ class ControlApiServer:
                 raise HTTPException(403, "This command cannot control the parent from a sub-workspace")
             result = self.registry.submit(line, session)
             data = result.data
-            if isinstance(data, dict) and "id" in data and "state" in data:
-                return data
+            if isinstance(data, dict) and isinstance(data.get("id"), str) and "state" in data:
+                try:
+                    return self.operations.get(data["id"])
+                except ControlError as error:
+                    if error.code != "unknown_operation":
+                        raise
+                # Guidance and other business records can also have id/state fields.
+                # Only an executor-owned record may be advertised as an operation.
             operation = self.operations.record_result(result.command, data, session_id=session.id, input_line=line)
             if not is_sub:
                 self._console_capture.events.append(
@@ -403,13 +409,41 @@ class ControlApiServer:
             if is_sub:
                 with self._lifecycle_lock:
                     sessions = {session.id for (_, root), session in self._sessions.items() if root == workspace}
-                operations = [row for row in self.operations.list(active=None if details else True, details=details)
+                operations = [row for row in self.operations.list(active=True, details=False)
                               if row["session_id"] in sessions]
                 return {"status": "ok", "data": {"instance": "historical", "execution": "idle", "operations": operations}}
             from ucagent.runtime.agent_view import runtime_agent_snapshot
-            state = runtime_agent_snapshot(self.host_control, include_outcomes=details) if self.host_control else {"instance": "ready", "execution": "idle"}
+            from ucagent.core.multi_agent.super_agent.view import WorkerSnapshotChanged
+            try:
+                state = runtime_agent_snapshot(self.host_control, include_outcomes=details) if self.host_control else {"instance": "ready", "execution": "idle"}
+            except WorkerSnapshotChanged as error:
+                raise HTTPException(503, str(error)) from error
             return {"status": "ok", "data": {**state, "operations": self.operations.list(
-                active=None if details else True, details=details)}}
+                active=True, details=False)}}
+
+        @app.get("/api/runtime/worker/{worker_id}")
+        def runtime_worker(worker_id: str, request: Request):
+            """Return one worker view through its parent's authenticated runtime boundary."""
+            if _request_workspace(request)[2]:
+                raise HTTPException(403, "Open the parent runtime to query workers")
+            from ucagent.runtime.agent_view import runtime_worker_snapshot
+            from ucagent.core.multi_agent.super_agent.view import WorkerSnapshotChanged
+            try:
+                worker = runtime_worker_snapshot(self.host_control, worker_id)
+            except KeyError:
+                raise HTTPException(404, "Worker is no longer current; read its saved history") from None
+            except WorkerSnapshotChanged as error:
+                raise HTTPException(503, str(error)) from error
+            return {"status": "ok", "data": worker}
+
+        @app.get("/api/operations", summary="Page through completed operation metadata")
+        def operation_history(request: Request, after: int = Query(default=0, ge=0),
+                              limit: int = Query(default=50, ge=1, le=100)):
+            """Return bounded completion metadata; explicit ID reads retrieve full results."""
+            if _request_workspace(request)[2]:
+                raise HTTPException(403, "Open the parent runtime to query operation history")
+            cursor, rows = self.operations.completed_since(after, limit=limit, max_payload_bytes=0)
+            return {"status": "ok", "operations": rows, "cursor": cursor, "has_more": len(rows) == limit}
 
         @app.get("/api/operations/{operation_id}")
         def operation_status(operation_id: str):
@@ -424,10 +458,15 @@ class ControlApiServer:
             return {"status": "ok", "data": control.cancel_operation(operation_id)}
 
         @app.post("/api/runtime/pause")
-        def pause_runtime(request: Request):
+        def pause_runtime(request: Request, body: dict = Body(default={})):
             """Request a safe pause instead of delivering process signals."""
             if _request_workspace(request)[2]:
                 raise HTTPException(403, "Parent runtime cannot be paused from a sub-workspace")
+            expected = body.get("expected_client_id")
+            if expected is not None and expected != control.agent.cfg.get_value("agent_run.client_id", None):
+                raise HTTPException(409, "Stale client_id; inspect task status before pausing")
+            if self.host_control.snapshot()["instance"] in {"closing", "closed", "failed"}:
+                raise HTTPException(409, "Execution is ending; inspect task status before continuing")
             return {"status": "ok", "data": self.host_control.pause()}
 
         @app.get("/api/stages/state")

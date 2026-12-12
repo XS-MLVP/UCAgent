@@ -69,7 +69,7 @@ After completing this set of documents, you should be able to confirm the follow
 
 ## Recommended Installation Order
 
-Workflow Builder requires UCAgent source code and an available Python environment. First complete [Source Installation](../../../01_start/00_installation.md#12-installing-the-ucagent-main-package), then configure this directory. When using other virtual environments, change `UCAGENT_VENV` to the actual path of that environment and confirm `PYTHON` during interactive configuration. Basic system tools can be installed according to the distribution, such as Ubuntu/Debian using:
+Workflow Builder requires UCAgent source code and an available Python environment. First complete [Source Installation](../../../01_start/00_installation.md#path-b-source-installation), then configure this directory. When using other virtual environments, change `UCAGENT_VENV` to the actual path of that environment and confirm `PYTHON` during interactive configuration. Basic system tools can be installed according to the distribution, such as Ubuntu/Debian using:
 
 ```bash
 sudo apt-get update

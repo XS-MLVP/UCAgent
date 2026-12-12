@@ -258,14 +258,16 @@ def test_saved_workspace_command_results_are_local_to_selected_workspace(api, tm
     parent = client.post("/api/cmd", json={"cmd": "pwd", "session_id": "page"}).json()
     child = client.post("/api/cmd?sub_workspace=child", json={"cmd": "pwd", "session_id": "page"}).json()
     rows = client.get("/api/runtime/status?sub_workspace=child").json()["data"]["operations"]
-    assert [row["id"] for row in rows] == [child["operation_id"]]
-    assert rows[0]["result"]["cwd"] == str(tmp_path / "child")
+    assert rows == []
+    result = client.get(f"/api/operations/{child['operation_id']}?sub_workspace=child").json()["data"]
+    assert result["result"]["cwd"] == str(tmp_path / "child")
+    assert client.get("/api/operations?sub_workspace=child").status_code == 403
     assert parent["operation_id"] != child["operation_id"]
     assert not any(row["operation_id"] == child["operation_id"] for row in host.events.read("activity")["data"])
 
 
 def test_display_status_omits_completed_payloads_but_detail_query_preserves_them(api, monkeypatch):
-    """Display polling returns active metadata; default and per-ID APIs keep full results."""
+    """Display polling returns active metadata; history is paged and ID queries retain full results."""
     client, host, runtime = api
     finished = host.operations.record_result("result", {"evidence": "intact"})
     active = client.post("/api/cmd", json={"cmd": "sleep 10"}).json()["operation_id"]
@@ -275,7 +277,6 @@ def test_display_status_omits_completed_payloads_but_detail_query_preserves_them
             for stage in runtime.manager.stages:
                 patch.setattr(stage, "get_stage_outcome", lambda: pytest.fail("Display read history"))
                 patch.setattr(stage, "task_info", lambda: pytest.fail("Display rendered prompts"))
-            patch.setattr(host.operations._archive, "read", lambda *args: pytest.fail("Display read old results"))
             data = client.get("/api/runtime/status?details=false").json()["data"]
         assert [row["id"] for row in data["operations"]] == [active]
         assert "result" not in data["operations"][0]
@@ -284,7 +285,11 @@ def test_display_status_omits_completed_payloads_but_detail_query_preserves_them
         full = client.get("/api/runtime/status").json()["data"]
         assert "outcome" in full["mission"]["stages"][0]
         assert "outcome" not in data["mission"]["stages"][0]
-        rows = full["operations"]
-        assert next(row for row in rows if row["id"] == finished["id"])["result"] == detail["result"]
+        assert [row["id"] for row in full["operations"]] == [active]
+        history = client.get("/api/operations?limit=1").json()
+        assert [row["id"] for row in history["operations"]] == [finished["id"]]
+        assert history["operations"][0]["display_omitted"]
+        assert "evidence" not in json.dumps(history)
+        assert client.get(f"/api/operations?after={history['cursor']}").json()["operations"] == []
     finally:
         host.operations.cancel(active)

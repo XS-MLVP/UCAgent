@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -61,6 +62,24 @@ def test_importing_ucagent_does_not_eagerly_load_agent_execution():
     )
 
 
+@pytest.mark.parametrize("generated_version", [None, "2.3.2.dev1"])
+def test_source_tree_runtime_is_independent_of_generated_version(tmp_path, generated_version):
+    """Version metadata left by a local build must not classify the checkout as a wheel."""
+    package = tmp_path / "ucagent"
+    package.mkdir()
+    (package / "__init__.py").touch()
+    shutil.copyfile(REPO_ROOT / "ucagent/version.py", package / "version.py")
+    for name in ("ucagent.py", "pyproject.toml"):
+        (tmp_path / name).touch()
+    if generated_version:
+        (package / "_version.py").write_text(f"__version__ = {generated_version!r}\n")
+    subprocess.run(
+        [sys.executable, "-ES", "-c", "from ucagent import version; assert version.SOURCE_TREE_RUNTIME; "
+         f"assert version.__version__ == {generated_version or '2.0.0+source.code'!r}"],
+        check=True, cwd=tmp_path,
+    )
+
+
 def test_root_api_contains_only_declared_extension_types_and_metadata():
     """Users see the supported contract without internal UI/runtime aliases."""
     expected = {
@@ -70,6 +89,7 @@ def test_root_api_contains_only_declared_extension_types_and_metadata():
         "PLUGIN_API_VERSION", "Plugin", "PluginContext", "PluginError", "PluginWorkflow",
         "PluginLaunchContext", "PluginLaunchHooks",
         "PreparationOptions", "UCTool", "WorkspacePreparation", "load_runtime_config", "to_mcp_tool",
+        "resolve_agent_config", "explain_agent_config",
         "__version__", "__author__", "__email__", "__description__", "banner", "SOURCE_TREE_RUNTIME",
     }
     assert set(ucagent.__all__) == expected

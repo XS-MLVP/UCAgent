@@ -89,10 +89,8 @@ Builder Agent 访问候选工作流时使用 `{TEST_WORKFLOW_ROOT}`，该变量�
 `workflow/`。模板替换是单次展开，不能把 `TEST_WORKFLOW_ROOT` 写成
 `"{TEST_WORKFLOW}"` 并期待二次替换；这种写法会把花括号原样带入 reference。
 外层 `config.yaml`、`inc.yaml` 和 `eval.yaml` 应直接使用规范的 workspace 相对字面值
-`workflow`。旧配置把它写成 `{OUT}/workflow`，当运行时 `OUT=./` 时会错误产生
-`.//workflow/`。这个错误前缀既不应出现在父级 reference，也绝不能写入生成工作流自己的
-config spec。子工作流运行时已经以自身目录作为 workspace，因此内部静态文件必须直接
-相对子工作流根目录引用：
+`workflow`。子工作流运行时以自身目录作为 workspace；生成的 config spec 中，
+内部静态文件必须直接相对子工作流根目录引用：
 
 ```yaml
 # 正确
@@ -169,7 +167,7 @@ Makefile 是否把 `OUT=./` 规范化为 `.`。修复后应重启父工作流并
 - `template_overwrite`（写入时合并 `INPUT_ROOT` 和 `OUTPUT_ROOT`）
 
 顶层 `checkers` 可继续保留，但阶段 Checker 注册不从旧 config 继承，而是始终由
-workflow_spec 注入。这样不会因旧配置、阶段内手写注册或生成顺序产生实现名与注册名不一致。
+workflow_spec 注入。确保实现名与注册名一致。
 
 ## 完整 Config Spec 示例
 
@@ -195,9 +193,11 @@ model:
   provider: openai-compatible
   name: default-model
 
-loop_settings:
-  max_loop_retry: 5
-  retry_delay_start: 3
+common:
+  agent:
+    loop_settings:
+      max_loop_retry: 5
+      retry_delay_start: 3
 
 guide_docs:
   - guide_doc/overview.md

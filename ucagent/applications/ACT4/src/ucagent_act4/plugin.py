@@ -42,6 +42,7 @@ def get_plugin() -> Plugin:
         root=root,
         tool_factories=(create_review_tools, create_resource_tools),
         runtime_hooks=(GenerationActivity,),
+        config_sections=("act4_run",),
         checkers=(
             ACT4AIReviewChecker,
             ACT4AssetChecker,

@@ -575,7 +575,7 @@ def test_master_http_and_ws_proxy_auth_prefix_and_credentials(cmd_server, tmp_pa
         assert registered.status_code == 200
         assert cmd_server.password not in registered.text
         master._save_db()
-        assert cmd_server.password not in Path(master._db_path).read_text()
+        assert all(cmd_server.password not in row[0] for row in master.store.db.connection.execute("SELECT data FROM records WHERE collection='agents'"))
         for path in ("/api/agents", "/api/agent/test"):
             response = client.get(path, auth=("user", master.password))
             assert response.status_code == 200

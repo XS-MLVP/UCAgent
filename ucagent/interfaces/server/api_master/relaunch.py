@@ -25,15 +25,19 @@ class RelaunchMixin:
         agent_id = str(agent_id or "").strip()
         if not agent_id:
             return None
-        matched: List[Dict[str, Any]] = []
-        with self._tasks_lock:
-            for task in self._tasks.values():
-                if str(task.get("registered_agent_id") or "").strip() == agent_id or str(task.get("client_id") or "").strip() == agent_id:
-                    matched.append(task)
-        if not matched:
-            return None
-        matched.sort(key=lambda item: item.get("created_at", 0), reverse=True)
-        return matched[0]
+        with self._tasks_lock, self.store.db.lock:
+            matched = {task["task_id"]: task for task in self._tasks.select(client=agent_id)}
+            keys = self.store.db.connection.execute(
+                "SELECT key FROM records WHERE collection='tasks' AND json_extract(data,'$.registered_agent_id')=?",
+                (agent_id,)).fetchall()
+            for (key,) in keys:
+                task = self._tasks.get(key)
+                if task and task.get("registered_agent_id") == agent_id:
+                    matched[key] = task
+            for key, task in self._tasks.dirty.items():
+                if task and task.get("registered_agent_id") == agent_id:
+                    matched[key] = task
+            return max(matched.values(), key=lambda row: row.get("created_at", 0), default=None)
 
     def _agent_cached_launch_task_id(self, agent: Dict[str, Any]) -> str:
         if not agent:
@@ -63,7 +67,7 @@ class RelaunchMixin:
 
         candidates: List[Tuple[float, str]] = []
         with self._workspaces_lock:
-            workspaces = [dict(ws) for ws in self._workspaces.values()]
+            workspaces = self.store.workspaces_for_agent(agent_id, agent_workspace)
         for ws in workspaces:
             ws_id = str(ws.get("workspace_id") or "").strip()
             ws_task_id = str(ws.get("task_id") or "").strip()
@@ -143,7 +147,7 @@ class RelaunchMixin:
 
         candidates: List[Tuple[int, float, str]] = []
         with self._workspaces_lock:
-            workspaces = [dict(ws) for ws in self._workspaces.values()]
+            workspaces = self.store.workspaces_for_agent(agent_id, agent_workspace)
         for ws in workspaces:
             ws_id = str(ws.get("workspace_id") or "").strip()
             ws_task_id = str(ws.get("task_id") or "").strip()
@@ -353,7 +357,8 @@ class RelaunchMixin:
         return {
             "exists": exists,
             "path": info_path,
-            "workflow": str(data.get("workflow") or ""),
+            "workflow_ref": str(data.get("workflow_ref") or ""),
+            **({"applications": data["applications"]} if "applications" in data else {}),
             "config_file": config_file,
             "config_arg": config_file,
             "dut_name": dut_name,
@@ -551,6 +556,7 @@ class RelaunchMixin:
                     "manual_relaunch_workspace": True,
                 }
                 self._workspaces[workspace_id] = ws
+                ws = self._workspaces[workspace_id]
                 self._normalize_workspace_locked(ws)
                 self._mark_dirty()
                 return dict(ws)
@@ -741,7 +747,7 @@ class RelaunchMixin:
         info_dut_name = str(ucagent_info.get("dut_name") or ucagent_info.get("DUT") or "").strip()
         compile_ready = compile_info.get("status") == "success"
         info_ready = bool(ucagent_info.get("exists") and info_dut_name)
-        workflow_ready = ws.get("workflow_preparation", {}).get("status") == "ready"
+        workflow_ready = bool(ws.get("project_mode")) or ws.get("workflow_preparation", {}).get("status") == "ready"
         if not compile_ready and not info_ready and not workflow_ready:
             blockers.append(
                 "The relaunch workspace has no successful DUT compile result and .ucagent/ucagent_info.json does not record DUT."

@@ -21,7 +21,7 @@ def test_review_routing_isolated_write_policy(tmp_path, monkeypatch, mode):
         'nodes':{'tests/a::test_b':{'case':'BUG-01-CASE-01-b'}},
         'rtl_inputs':{'inputs/rtl/queue.sv':'hash'}})
     loaded = LoadedPlugin(get_plugin(), 'toffee-ut', 'test')
-    config = resolve_task_configuration(str(tmp_path), 'Queue', plugins=[loaded], plugin_workflow='toffee-ut:bug_review')
+    config = resolve_task_configuration(str(tmp_path), 'Queue', plugins=[loaded], applications=['toffee-ut:bug_review'])
     cfg = config.cfg
     stages = {s.name:s for s in cfg.stage}
     assert list(stages) == ['review_intake','reproduce_and_diagnose','rebuild_and_verify_fix','publish_review']

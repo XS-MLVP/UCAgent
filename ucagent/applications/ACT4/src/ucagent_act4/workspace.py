@@ -38,7 +38,7 @@ def validate_input_paths(cfg: Any, context: Mapping[str, Any]) -> dict[str, Any]
             flag, separator, value = token.partition("=")
             if flag in {"--loop", "--exit-on-completion", "--mcp-server", "--mcp-server-no-file-tools", "--no-history"}:
                 arguments[flag] = True
-            elif flag in {"--backend", "--plugin", "--workflow", "--config", "--mcp-server-port"} and (separator or index + 1 < len(sys.argv)):
+            elif flag in {"--backend", "--plugin", "--config", "--mcp-server-port"} and (separator or index + 1 < len(sys.argv)):
                 arguments[flag] = value if separator else sys.argv[index + 1]
         print(json.dumps({"configuration": settings, "arguments": arguments}, ensure_ascii=False, indent=2), flush=True)
     setting = settings["upstream"]["manual_root"]

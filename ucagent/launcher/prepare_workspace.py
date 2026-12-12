@@ -3,14 +3,19 @@ from pathlib import Path
 import tempfile
 from uuid import uuid4
 
-from ucagent.core.plugins import load_plugin, resolve_application_workflow
+from ucagent.util.persistence import directory_scope
+
+from ucagent.core.plugins import configured_plugin_search_paths, resolve_application_selection
+from ucagent.util.config import get_config
 from ucagent.runtime.workspace_preparation import PreparationJob
 
 
-def prepare_workflow_workspace(*, application, workflow=None, source, workspace, dut, options=None, timeout=900):
+def prepare_workflow_workspace(*, application, source, workspace, dut, options=None, timeout=900):
     """Prepare in a temporary sibling, then publish with reversible backups of replaced assets."""
-    loaded = load_plugin(application)
-    selected = resolve_application_workflow(loaded, workflow)
+    discovery = get_config(workspace=str(source), discovery=True)
+    discovery.update_template({"WORKSPACE": str(Path(source).resolve()), "DUT": dut, "OUT": ""})
+    _, (loaded, selected) = resolve_application_selection(
+        [application], search_paths=configured_plugin_search_paths(discovery))
     if selected.prepare_workspace is None:
         raise ValueError(f"Application {loaded.plugin.name!r} has no preparation hook for workflow {selected.name!r}")
     source, target = Path(source).resolve(), Path(workspace).resolve()
@@ -19,7 +24,7 @@ def prepare_workflow_workspace(*, application, workflow=None, source, workspace,
     if not (target / ".ucagent").resolve().is_relative_to(target):
         raise ValueError("Destination runtime directory must stay inside the workspace")
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".ucagent-prepare-", dir=target.parent) as temporary:
+    with directory_scope(target), tempfile.TemporaryDirectory(prefix=".ucagent-prepare-", dir=target.parent) as temporary:
         prepared = Path(temporary) / "workspace"
         job = PreparationJob(selected, source, prepared, dut, options or {},
                              timeout=timeout, progress=print, cache=target)

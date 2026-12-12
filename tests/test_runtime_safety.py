@@ -141,6 +141,8 @@ def test_shutdown_retries_failing_owners_without_losing_supervisor(tmp_path, own
 
 def test_global_cancel_failure_retains_task_for_shutdown_retry(global_runtime, monkeypatch):
     """A failed Master stop remains retryable until the owned task actually drains."""
+    clock = [0.0]
+    monkeypatch.setattr("ucagent.runtime.agent_sessions.time", SimpleNamespace(monotonic=lambda: clock[0]))
     task_id = start(global_runtime)["task_id"]
     global_runtime.owns_master = True
     reference = global_runtime.references[task_id].copy()
@@ -150,17 +152,21 @@ def test_global_cancel_failure_retains_task_for_shutdown_retry(global_runtime, m
     monkeypatch.setattr(global_runtime.client, "stop_task", stop_task)
     with pytest.raises(RuntimeError, match="cancel failed"):
         global_runtime.close()
-    stop_task.assert_called_once_with(task_id)
+    stop_task.assert_called_once_with(task_id, expected_client_id=row["client_id"])
     assert global_runtime.references[task_id] == reference
     assert global_runtime.has_active()
 
     stop_task.side_effect = None
     stop_task.return_value = dict(row, process_status="stopping")
     assert global_runtime.close() == {"closed": False}
+    assert stop_task.call_count == 1
+    clock[0] = .5
+    assert global_runtime.close() == {"closed": False}
     assert stop_task.call_count == 2
     assert global_runtime.has_active()
 
     row["process_status"] = "stopped"
+    clock[0] = 1.0
     assert global_runtime.close() == {"closed": True}
     assert stop_task.call_count == 2
     assert not global_runtime.has_active()

@@ -161,7 +161,7 @@ def run_settings(cfg) -> dict | None:
 
 def ucagent_config(settings: dict) -> dict:
     """Project resolved run choices into the native UCAgent configuration layer."""
-    return {"act4_run": settings, "loop_settings": {"max_stalled_rounds": settings["limits"]["stalled_rounds"]},
+    return {"act4_run": settings, "single": {"direct": {"max_stalled_rounds": settings["limits"]["stalled_rounds"]}},
             "skill": {"use_skill": settings["runtime"]["use_skill"]}}
 
 
@@ -181,7 +181,7 @@ def main(argv=None) -> int:
             raise ValueError("Run configuration must not be written through symlinks")
         if not native.exists() and any((native.parent / name).exists() for name in ("ucagent_info.json", "runtime_config.json")):
             raise ValueError("Workspace contains a run without this generation configuration; use a new workspace")
-        command = ["ucagent", "act4", str(workspace), settings["suite"], "--workflow", settings["workflow"],
+        command = ["ucagent", f"act4:{settings['workflow']}", str(workspace), settings["suite"],
                    "--config", str(native), "--output", settings["output"], "--backend", "codex",
                    "--mcp-server", "--mcp-server-port", str(settings["runtime"]["mcp_port"]), "--loop", "--exit-on-completion"]
         if not args.no_dashboard:

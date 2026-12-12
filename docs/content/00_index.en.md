@@ -52,6 +52,8 @@ Read [Master mode](./01_start/04_master_mode.md) when you need to manage multipl
 
 ### User Guide
 
+- **[Project Workspaces](./02_usage/15_workspaces.md)**: Choose independent project roots and use the same single/multi layouts from CLI and Web.
+
 - **[Direct use](./02_usage/01_direct.md)**: run locally with the LangChain backend.
 - **[Human–agent collaboration](./02_usage/02_assit.md)**: pause, inspect, repair, and resume verification.
 - **[CLI options](./02_usage/03_option.md)**: command-line arguments and environment variables.

@@ -69,7 +69,20 @@ tmux attach-session -t ucagent_multi
 
 Do not rely on a fixed `sleep 10` to determine if a task is ready; use logs, port checks, or Agent status confirmation. When stopping, terminate the corresponding process in the pane first, then close the tmux session.
 
+### Independent Global Projects
+
+Start these commands in separate terminals, then name the source to verify in each conversation (for example, `examples/Adder`). No manual copy into the project roots is needed:
+
+```bash
+make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_A
+make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B
+```
+
+Each root owns `.ucagent/`, `output/` and `log/`. Stopping A leaves B running; each project may have its own `task-000001`. Reusing a workspace resumes it and does not start another independent project. Changing only the output root cannot bypass the same-project controller lock. See [Project Workspaces](../02_usage/15_workspaces.md).
+
 ## 5. Master Multi-Tasking
+
+Use **Projects** to register independent single/multi roots and start/resume or stop each project. Project execution currently uses local processes. Use **Launch** below when preparing uploaded DUT inputs or choosing container executors.
 
 When the number of tasks is large, start a Master and let the Launch page create an independent workspace for each task, then launch sub-Agents via `process`, Docker, Docker Swarm, or Kubernetes. The Master's `master_api.max_task_count` controls the number of concurrent tasks; exceeding this limit puts tasks into a waiting queue.
 

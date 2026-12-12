@@ -53,8 +53,8 @@ def module_lines(text: str, module: str) -> list[int]:
     return lines
 
 
-def typed_ports(text: str, module: str, overrides: dict | None = None) -> list[dict]:
-    """Elaborate one selected top and return exact fixed-size integral port shapes."""
+def elaborated_top(text: str, module: str, overrides: dict | None):
+    """Resolve one top in the specified parameter context, retaining its compilation and source map."""
     slang, tree = syntax_tree(text)
     options = slang.CompilationOptions()
     options.topModules = {module}
@@ -70,7 +70,12 @@ def typed_ports(text: str, module: str, overrides: dict | None = None) -> list[d
         raise ValueError("SystemVerilog elaboration failed: " + details[:2000])
     if len(tops) != 1 or tops[0].body.definition.name != module:
         raise ValueError(f"Expected exactly one top module {module}; select its compilation files")
-    body = tops[0].body
+    return slang, tree, compilation, tops[0].body
+
+
+def typed_ports(text: str, module: str, overrides: dict | None = None) -> list[dict]:
+    """Elaborate one selected top and return exact fixed-size integral port shapes."""
+    slang, tree, compilation, body = elaborated_top(text, module, overrides)
     nonansi_ranges = {}
 
     def collect_port_declarations(node):
@@ -141,6 +146,64 @@ def typed_ports(text: str, module: str, overrides: dict | None = None) -> list[d
                       "header_line": header_start,
                       "header_end_line": header_end})
     return ports
+
+
+def constant_decodes(text: str, module: str, overrides: dict | None) -> dict:
+    """Index whole-input constant tests in direct selects, positive guards and ordinary case labels."""
+    directives = re.sub(r'"(?:\\.|[^"\\])*"', '""', strip_comments(text))
+    if '`' in re.sub(r'(?m)^[ \t]*`(?:timescale|default_nettype|celldefine|endcelldefine)\b[^\n]*', '', directives):
+        return {}
+    slang, tree, compilation, body = elaborated_top(text, module, overrides)
+    inputs = {port.internalSymbol: port.name for port in body.portList if port.direction == slang.ArgumentDirection.In}
+    found = {}
+
+    def record(address, constant, location):
+        """Bind only a full input (not a slice or cast) to an elaborated, known integer."""
+        while isinstance(address, slang.ConversionExpression) and address.isImplicit and address.operand.type.bitWidth <= address.type.bitWidth:
+            address = address.operand
+        value = constant.constant
+        if not isinstance(address, slang.NamedValueExpression) or address.symbol not in inputs or value is None:
+            return
+        if isinstance(value.value, slang.SVInt) and not value.value.hasUnknown:
+            start = slang_source_line(tree, location.start)
+            end = slang_source_line(tree, location.end)
+            found.setdefault(inputs[address.symbol], []).append((start, end, int(value.value)))
+
+    def collect(node):
+        """Ignore other instances, inactive generate branches, and non-dispatch expressions."""
+        if isinstance(node, slang.Symbol) and node.kind not in {
+            slang.SymbolKind.InstanceBody, slang.SymbolKind.GenerateBlock, slang.SymbolKind.GenerateBlockArray,
+            slang.SymbolKind.ProceduralBlock, slang.SymbolKind.StatementBlock, slang.SymbolKind.ContinuousAssign,
+        }:
+            return slang.VisitAction.Skip
+        if isinstance(node, slang.GenerateBlockSymbol) and node.isUninstantiated:
+            return slang.VisitAction.Skip
+        if isinstance(node, slang.ProceduralBlockSymbol) and node.procedureKind in {
+            slang.ProceduralBlockKind.Initial, slang.ProceduralBlockKind.Final,
+        }:
+            return slang.VisitAction.Skip
+        if isinstance(node, slang.CaseStatement) and node.condition == slang.CaseStatementCondition.Normal:
+            for group in node.items:
+                for label in group.expressions:
+                    record(node.expr, label, label.sourceRange)
+        if isinstance(node, (slang.ConditionalStatement, slang.ConditionalExpression)):
+            pending = [condition.expr for condition in node.conditions if condition.pattern is None]
+        elif isinstance(node, slang.ContinuousAssignSymbol) and isinstance(node.assignment, slang.AssignmentExpression):
+            pending = [node.assignment.right]
+        else:
+            return
+        while pending:
+            expr = pending.pop()
+            if not isinstance(expr, slang.BinaryExpression):
+                continue
+            if expr.op == slang.BinaryOperator.LogicalAnd:
+                pending.extend((expr.left, expr.right))
+            elif expr.op == slang.BinaryOperator.Equality:
+                record(expr.left, expr.right, expr.sourceRange)
+                record(expr.right, expr.left, expr.sourceRange)
+
+    body.visit(collect)
+    return found
 
 
 def assignment_facts(text: str, module: str) -> list[dict]:

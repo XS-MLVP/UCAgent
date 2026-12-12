@@ -21,12 +21,12 @@ def paused(runtime, *, stopped=False):
 def test_live_continue_recovers_once_without_relaunch(runtime):
     """User repairs and replies go to the displayed pause, with no process replacement."""
     task_id, row = paused(runtime)
-    result = runtime.continue_super(task_id, "The environment is repaired", request_id="user-continue")
+    result = runtime.continue_super(task_id, "The environment is repaired", request_id="user-continue", control_id="resume-1")
     assert result["continuation"]["status"] == "succeeded" and result["execution"] == "running"
     assert result["client_id"] == "client-1"
     assert runtime.client.calls[-1][1:] == ("recover", {
         "issue_id": "original-pause", "action": "reply", "message": "The environment is repaired"})
-    runtime.continue_super(task_id, request_id="user-continue")
+    runtime.continue_super(task_id, "The environment is repaired", request_id="user-continue", control_id="resume-1")
     runtime.tick()
     assert len([c for c in runtime.client.calls if c[1] == "recover"]) == 1
     assert not any(c[1] == "/api/relaunch" for c in runtime.client.calls)
@@ -35,7 +35,7 @@ def test_live_continue_recovers_once_without_relaunch(runtime):
 def test_exited_continue_follows_relaunch_through_restored_pause(runtime):
     """One user request covers process startup and the original saved interruption."""
     task_id, row = paused(runtime, stopped=True)
-    result = runtime.continue_super(task_id, "Fixed the missing file", request_id="user-continue")
+    result = runtime.continue_super(task_id, "Fixed the missing file", request_id="user-continue", control_id="resume-1")
     assert result["action"] == "starting" and result["continuation"]["status"] == "pending"
     assert result["workspace_dir"] == row["workspace_dir"]
     runtime.continue_super(task_id, request_id="duplicate-click")
@@ -56,7 +56,7 @@ def test_exited_continue_follows_relaunch_through_restored_pause(runtime):
     assert len(notices) == 1 and '"status": "succeeded"' in notices[0]
     row.update(execution="waiting_human", recovery={"issue": {"id": "new-problem", "kind": "input"}})
     runtime.tick()
-    runtime.continue_super(task_id, request_id="user-continue")
+    runtime.continue_super(task_id, "Fixed the missing file", request_id="user-continue", control_id="resume-1")
     assert len([c for c in runtime.client.calls if c[1] == "recover"]) == 1
     assert len(notices) == 2 and "new-problem" in notices[-1]
 

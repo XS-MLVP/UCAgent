@@ -27,7 +27,7 @@ def prepare(tmp_path, monkeypatch, workflow="ut", **options):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     return resolve_task_configuration(
         str(tmp_path), "Block", plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")],
-        plugin_workflow=f"toffee-ut:{workflow}", cfg_override=[options])
+        applications=[f"toffee-ut:{workflow}"], cfg_override=[options])
 
 
 @pytest.mark.parametrize("skills", [False, True])
@@ -53,8 +53,8 @@ def test_adoption_accepts_unregistered_project_and_has_no_execution_tools(tmp_pa
     assert all(not stage.skill_list for stage in stages)
     save_ucagent_info(str(tmp_path), {"stage_index": 10})
     agent = VerifyAgent(workspace=str(tmp_path), dut_name="Block", output="ut_project",
-        plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")], plugin_workflow="toffee-ut:adopt",
-        cfg_override=[{"backend.key_name": "blank", "langfuse.enable": False, "skill.use_skill": skills}],
+        plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")], applications=["toffee-ut:adopt"],
+        cfg_override=[{"common.agent.backend.key_name": "blank", "common.agent.langfuse.enable": False, "skill.use_skill": skills}],
         no_embed_tools=True, no_history=True)
     try:
         assert agent.stage_manager.get_current_stage().name == "adoption_task_scope"

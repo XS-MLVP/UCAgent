@@ -9,11 +9,11 @@ In the source code repository:
 
 ```bash
 
-# Temporary Master workspace
+# Persistent Master workspace ./workspace
 
 make as_master
 
-# Specify or use the default persistent workspace (default /tmp/ucagent_master)
+# Specify or use the default persistent workspace (default ./workspace)
 
 make as_master_persist
 ```
@@ -26,6 +26,12 @@ ucagent --as-master-persist --as-master
 ```
 
 `--as-master-persist` must be used together with `--as-master`. The default Master address comes from the `master_api` configuration, typically `http://127.0.0.1:8800`; add `--as-master-password <password>` to protect the panel, and add `--as-master-key <key>` to restrict client registration.
+
+### Open a Single or Multi Project
+
+Open **Projects** from the dashboard. Enter a workspace, select single/multi for a new project or **Read existing project** for an existing one, then **Create / open project** and **Start / resume**. Single needs a DUT name. Use the same project path when resuming from CLI after stopping Web execution. Project launches currently use local processes; see [Project Workspaces](../02_usage/15_workspaces.md) for input preparation, path boundaries and saved settings.
+
+The following Launch workflow is for uploading and compiling DUT inputs. Opening an existing project in Projects does not repeat that preparation.
 
 ## 4.2 Creating and Compiling Tasks
 

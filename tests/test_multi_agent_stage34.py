@@ -172,7 +172,7 @@ def test_graph_limit_configuration_is_preserved_and_failure_is_logged(tmp_path, 
     monkeypatch.setattr(backend_module, "get_chat_model", lambda *args, **kwargs:
                         ContextModel(choose=lambda model, messages: call("CurrentTips")))
     monkeypatch.setattr(backend_module, "negotiate_openai_api_mode", lambda cfg, **kwargs: None)
-    value = make_agent(tmp_path, config_overrides={"recursion_limit": 10},
+    value = make_agent(tmp_path, config_overrides={"common.agent.recursion_limit": 10},
                        limits={"task_max_attempts": 1, "worker_model_rounds": 80})
     value.message_echo = lambda *args, **kwargs: None
     try:

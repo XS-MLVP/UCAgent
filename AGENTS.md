@@ -62,7 +62,7 @@ and fabricated evidence from being accepted.
 - `ucagent/util/waveform_viewer.py`: signed waveform metadata/link protocol and
   workspace-safe paths; toffee session discovery lives in UnitTest's WaveInfo.
 - `ucagent/applications/`: independent workflow applications. Use the application ID
-  as the CLI prefix, `--workflow` to select a workflow, and `--list-apps` to discover
+  as the CLI prefix, `--application app-ID:workflow-name` to select a workflow, and `--list-apps` to discover
   application IDs. Each application registers through the plugin protocol and keeps
   its code, workflows, guide_doc, templates, skills, dependencies and tests together.
   UnitTest owns verification-domain helpers imported as `unit_test.*` and
@@ -142,16 +142,11 @@ Configuration is loaded in this order:
 1. `ucagent/setting.yaml`
 2. `~/.ucagent/setting.yaml`
 3. `ucagent/core/locales/<lang>.yaml`
-4. the task workflow baseline: an explicitly selected plugin workflow, or the
-   default task workflow the launcher resolved from the `workflow` selector
-   (resolved relative to core/locales first, then to the repository
-   root; currently
-    `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml`; a
-   `<importable-module>:<relative-path>` selector resolves inside an installed
-   plugin package for pip-installed setups); `mission.prompt.system` and
-   `mission.prompt.tips.*` append to the framework layer's values, and a
-   selected plugin workflow replaces the resolved default workflow entirely
-   instead of stacking underneath it
+4. the task workflow baseline resolved from `applications` (default: `toffee-ut:ut`),
+   or an explicitly supplied `workflow_config_file`; `mission.prompt.system` and
+   `mission.prompt.tips.*` append to the framework layer's values. An explicitly
+   selected workflow replaces the default workflow entirely instead of stacking
+   underneath it.
 5. workspace `.ucagent/setting.yaml`
 6. the explicitly selected config file, usually `config.yaml`
 7. CLI/config overrides
@@ -170,18 +165,17 @@ Important rules:
   Reading configuration from an application does not activate its workflow or
   runtime extensions. Keep startup selection data available before task
   references are expanded.
-- The task workflow layer appends mission prompts instead of replacing them.
-  `workflow` is launcher-side selection data: the cli resolves it at startup
-  (any later layer — workspace settings, `--config`, overrides — may redefine
-  or null it; null means framework-only, e.g. master mode) and passes the file
-  as the workflow baseline; get_config never interprets the key, so library
-  callers resolve it themselves via `resolve_default_task_workflow`. Both the
-  resolved default workflow and a selected plugin workflow extend the
-  framework layer's `mission.prompt.system` (joined by a blank line) and
-  `mission.prompt.tips` lists; a selected plugin workflow replaces the default
-  workflow entirely (so plugin workflows declare their own tool, runtime,
-  skill, output, and template settings). Workspace settings, `--config` files,
-  and overrides replace these keys normally.
+- `applications` is the startup selection list. A single bare application uses its
+  default workflow; multiple applications require exactly one explicit `app:workflow`.
+  Other applications contribute only application-level capabilities. Application
+  prefixes normalize to `--application`; CLI application lists replace configured lists.
+  `applications: []` means framework-only. `--plugin` / `plugin.selectors` select
+  ordinary extensions without workflows. Local application IDs resolve through
+  `plugin.search_paths`. Global catalog sources use `multi.global.policy.application_selectors`.
+  Task configuration loads the selected workflow as an independent baseline and
+  appends mission prompts; later user layers replace keys normally.
+  `workflow_ref` identifies the resolved workflow; `workflow_config_file` is the
+  separate file-baseline interface and must not conflict with application selection.
 - `{DUT}`, `{OUT}`, `{WORKSPACE}`, and other template values are rendered after
   config loading. Do not confuse template substitution with environment
   substitution.

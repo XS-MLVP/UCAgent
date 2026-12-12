@@ -14,8 +14,7 @@
 ```bash
 ACT4_WORKSPACE="$PWD/output/xiangshan-Vector"
 mkdir -p "$ACT4_WORKSPACE"
-ucagent act4 "$ACT4_WORKSPACE" Vector \
-  --workflow xiangshan-v3-handoff \
+ucagent act4:xiangshan-v3-handoff "$ACT4_WORKSPACE" Vector \
   --export-cmd-api 127.0.0.1:0 \
   --output act4_xiangshan --backend codex --mcp-server-no-file-tools --loop --exit-on-completion
 ```

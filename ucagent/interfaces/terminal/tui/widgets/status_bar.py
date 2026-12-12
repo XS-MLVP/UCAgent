@@ -27,7 +27,7 @@ class StatusBar(Horizontal):
         """Update status bar content."""
         console = self.app.frontend
         stats = console.agent.status_info()
-        backend_type = console.agent.cfg.get_value("backend.key_name", "unknown")
+        backend_type = console.agent.cfg.get_value("agent.backend.key_name", "unknown")
 
         fields = [
             ("Run Time", stats.get("Run Time", "-")),

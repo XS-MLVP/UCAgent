@@ -342,8 +342,9 @@ def test_workflow_config_precedence_and_runtime_export(
         runtime_config_keys=["design_with_ppa.min_optimization_iterations"],
         launch_context={
             "config_file": str(explicit),
-            "plugin_selectors": ["design-with-ppa"],
-            "plugin_workflow": "design-with-ppa:unit-design-tdd",
+            "applications": ["design-with-ppa:unit-design-tdd"],
+            "plugin_selectors": [],
+            "workflow_ref": "design-with-ppa:unit-design-tdd",
             "workflow_config_file": str(workflow),
         },
     )
@@ -352,8 +353,9 @@ def test_workflow_config_precedence_and_runtime_export(
     }
     assert runtime["launch_context"] == {
         "config_file": str(explicit),
-        "plugin_selectors": ["design-with-ppa"],
-        "plugin_workflow": "design-with-ppa:unit-design-tdd",
+        "applications": ["design-with-ppa:unit-design-tdd"],
+        "plugin_selectors": [],
+        "workflow_ref": "design-with-ppa:unit-design-tdd",
         "workflow_config_file": str(workflow),
     }
 
@@ -442,8 +444,8 @@ def test_workflow_uses_ordered_tdd_substages_without_exposing_builder() -> None:
         PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
     )
     workflow = load_yaml_with_env_vars(workflow_path)
-    plugin_workflow = get_plugin().workflows[0]
-    assert plugin_workflow.template_context_factory is build_rtl_template_context
+    selected_workflow = get_plugin().workflows[0]
+    assert selected_workflow.template_context_factory is build_rtl_template_context
     assert "design_observation_contract.md" in workflow["guide_doc"][
         "plugin_copy_policy"
     ]["retain"]

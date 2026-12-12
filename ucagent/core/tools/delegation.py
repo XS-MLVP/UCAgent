@@ -6,6 +6,8 @@ from pydantic import Field
 
 from ucagent.core.multi_agent.super_agent.contracts import StrictModel, TaskPlan
 from ucagent.core.tools.uctool import UCTool
+from ucagent.core.multi_agent.super_agent.recovery import InputRequest, RecoveryPlanRequired
+from ucagent.core.multi_agent.super_agent.requirements import Requirement
 
 
 class NoArgs(StrictModel):
@@ -24,6 +26,15 @@ class StatusArgs(StrictModel):
     plan_id: str | None = None
 
 
+class HistoryArgs(StrictModel):
+    """Read a bounded history page or an exact archived entry."""
+
+    kind: Literal["workers", "plans", "instructions", "recovery"]
+    after: str = Field(default="", description="Cursor returned by the previous history page.")
+    limit: int = Field(default=20, ge=1, le=100)
+    entry_id: str | None = Field(default=None, description="Exact entry ID for a full detail read.")
+
+
 class WaitArgs(PlanArgs):
     """Bound a poll independently of the worker runtime budget."""
 
@@ -37,12 +48,19 @@ class WorkflowArgs(StrictModel):
 
 
 class PauseArgs(StrictModel):
-    """Report missing information or a decision requiring the user."""
+    """Request a pause for a runtime-verified necessary external dependency."""
 
-    reason: str = Field(min_length=1, max_length=8000)
+    reason: str = Field(min_length=1, max_length=2000)
     planning_token: str | None = None
     kind: Literal["input", "environment", "capability"] = "input"
     next_action: str = Field(default="Reply with the missing information or decision.", min_length=1, max_length=2000)
+
+    task_id: str | None = Field(default=None, description="Current stopped worker whose actual validation and capabilities should be inspected.")
+    conditions: list[Requirement] = Field(default_factory=list, max_length=20, description="Nonempty registered conditions are required for an admitted pause; necessity and absence are verified by runtime.")
+    evidence_ids: list[str] = Field(default_factory=list, max_length=20)
+    input_request: InputRequest | None = Field(default=None, description="Explain the required authoritative input; this explanation alone never authorizes pausing.")
+    coordination: str = Field(min_length=1, max_length=2000, pattern=r"\S", description=
+        "Explain why correcting delegation, continuing work or using another authorized role cannot resolve this prerequisite.")
 
 
 class StageIssueArgs(StrictModel):
@@ -73,12 +91,19 @@ class SupervisorTool(UCTool):
         try:
             result = self._dispatch(kwargs)
         except Exception as error:
-            if self.service.observe_supervisor_failure(
-                    "supervisor_tool", error=error, phase=self.action):
+            category = ("supervisor_recovery" if isinstance(error, RecoveryPlanRequired)
+                        or (self.action == "pause_workflow" and isinstance(error, ValueError)) else "supervisor_tool")
+            if self.service.observe_supervisor_failure(category, error=error, phase=self.action):
                 from ucagent.core.multi_agent.super_agent.recovery import ExecutionCircuitOpen
-                raise ExecutionCircuitOpen("supervisor_tool") from error
+                raise ExecutionCircuitOpen(category) from error
+            if isinstance(error, RecoveryPlanRequired):
+                return {"accepted": False, "error_code": "RECOVERY_PLAN_REQUIRED", "next_action": str(error)}
+            if self.action == "pause_workflow" and isinstance(error, ValueError):
+                return {"paused": False, "error_code": "PAUSE_NOT_JUSTIFIED", "next_action": str(error)}
             raise
         self.service.observe_supervisor_success("supervisor_tool")
+        if self.action in {"submit", "pause_workflow"} and result.get("accepted") is not False:
+            self.service.observe_supervisor_success("supervisor_recovery")
         return result
 
     def _dispatch(self, kwargs):
@@ -89,6 +114,8 @@ class SupervisorTool(UCTool):
             try:
                 return self.service.submit(kwargs)
             except ValueError as exc:
+                if isinstance(exc, RecoveryPlanRequired):
+                    raise
                 if self.service.planning is None:
                     raise
                 return {"accepted": False, "error": str(exc),
@@ -123,14 +150,15 @@ def supervisor_tools(agent):
              for tool in agent.test_tools if tool.name in readonly]
     definitions = [
         ("SubAgentTool", "Submit one plan and end this planning turn when accepted. Workers start after the turn ends. Use auto for continuous substages in one worker. See CurrentTips.delegation before narrowing scope.", TaskPlan, "submit"),
-        ("TaskStatus", "Read task results and authoritative validation status.", StatusArgs, "status"),
+        ("TaskStatus", "Read current task results or one named plan. Older records are available through TaskHistory.", StatusArgs, "status"),
+        ("TaskHistory", "Read archived worker results, plans, operator guidance or recovery decisions. Follow the cursor when has_more is true.", HistoryArgs, "history"),
         ("WaitTasks", "Check a submitted plan. Returns immediately while an accepted planning turn ends. Otherwise waits up to 60 seconds.", WaitArgs, "wait"),
         ("CancelTask", "Cancel a plan; capacity is retained until its workers exit.", PlanArgs, "cancel"),
         ("ListAgentRoles", "List configured worker roles and their available capabilities.", NoArgs, "roles"),
         ("CurrentTips", "Read the active stage and trusted split-task acceptance contracts.", NoArgs, "tips"),
         ("ReportStageIssue", "Report a suspected stage definition, Checker, or contract problem to Global and continue authorized work.", StageIssueArgs, "report_stage_issue"),
         ("StartWorkflow", "Start the configured Super model's planning/execution loop. Requires a non-blank supervisor backend.", WorkflowArgs, "start_workflow"),
-        ("PauseWorkflow", "Stop planning and ask the user for missing information or a decision.", PauseArgs, "pause_workflow"),
+        ("PauseWorkflow", "Request an external pause after checking delegation and authorized alternatives. Supply conditions whose necessity and absence can be verified from the task contract, actual Checker result or a registered trusted probe. A missing preference or self-reported difficulty is not an external dependency. Unsupported requests keep planning active.", PauseArgs, "pause_workflow"),
     ]
     if getattr(agent, "workflow_handoff_settings", None) is not None:
         from ucagent.core.workflow.contracts import NextWorkflow, EndChain

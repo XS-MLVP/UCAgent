@@ -17,6 +17,9 @@ Global 的目录和文件含义见 [状态与证据索引](13_global_agent.md)�
 
 | 现象或证据 | 定位 | 下一步 |
 | --- | --- | --- |
+| `Directory already has an active controller` | 项目已有写入者 | 停止原 CLI/Web 执行或换 workspace，不删除锁文件 |
+| 项目模式/DUT 冲突或身份提示 relocated | 启动路径与保存的项目身份不符 | 使用原路径和原模式/DUT 续跑，或准备新项目 |
+| Global 找不到指定源码 | 检查保存的来源根及路径歧义 | 用 ListDUTs 查看搜索根，指定准确来源路径或配置允许的根，无需手动复制 DUT |
 | 服务或交互界面打开，但没有执行操作 | 可能正在等待明确请求 | single 检查是否提交 `loop` / `continue`；Global 检查用户消息是否已接收及其操作状态，不反复重复提交 |
 | 配置解析、插件发现、工作流准备失败 | 尚未进入正常模型执行 | 根据首个错误检查插件、工作流、输入路径和准备日志；不要先更换模型 |
 | `Required workflow MCP tools are unavailable` | 业务 MCP 工具集合预检失败 | 检查完整文件工具开关、过滤配置和插件注册，按 [MCP 接入](../01_start/03_mcp_mode.md) 修复 |

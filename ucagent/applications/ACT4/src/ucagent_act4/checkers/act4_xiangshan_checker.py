@@ -569,7 +569,7 @@ class ACT4XiangShanChecker(Checker):
                 if self.phase == "scope":
                     return True, {"module": self.suite, "features": len(self.scope["features"]), "next_action": "Complete scope selection, prepare the environment, then acquire only missing assets."}
                 if action == "synthesize":
-                    backend = self.cfg.get_value("backend.key_name", "") if self.cfg is not None else ""
+                    backend = self.cfg.get_value("agent.backend.key_name", "") if self.cfg is not None else ""
                     acquisition.synthesize(self.scope, generation_id, backend, timeout)
                     return True, {"next_action": "Inspect the completed generation assets and import only the missing parts through input.yaml."}
                 self.import_roots = acquisition.import_roots(self.scope)

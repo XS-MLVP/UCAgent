@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from ucagent import Plugin, PluginWorkflow
+from ucagent import Plugin, PluginWorkflow, resolve_agent_config
 from .preparation import prepare_toffee_workspace
 
 from . import __version__
@@ -32,7 +32,7 @@ def _prepare_case_workflow(cfg, context, mode):
     authorization = cfg.get_value('runtime_options.ut_authorize_fix', False)
     if type(authorization) is not bool or (mode == 'fix') != authorization:
         raise ValueError('试修需由操作者选 toffee-ut:fix 并设置 ut_authorize_fix=true；review 不接受试修授权。')
-    if cfg.get_value('backend.key_name') not in {'langchain', 'blank', 'opencode'}:
+    if resolve_agent_config(cfg).get_value('agent.backend.key_name') not in {'langchain', 'blank', 'opencode'}:
         raise ValueError('此工作流需要只暴露 UCA 工具的后端：LangChain 或 UCA 配置的 OpenCode。')
     timeout = cfg.get_value('runtime_options.ut_timeout', 1200)
     if type(timeout) is not int or not 1 <= timeout <= 3600:
@@ -124,7 +124,7 @@ def prepare_workflow(cfg, context):
             or any(not isinstance(n, str) or "::" not in n for n in nodes) or len(set(nodes)) != len(nodes)):
         raise ValueError("ut_followup_cases must list distinct exact nodeids with case follow-up enabled")
     if followup != 'none':
-        if cfg.get_value('backend.key_name') not in {'langchain', 'blank', 'opencode'}:
+        if resolve_agent_config(cfg).get_value('agent.backend.key_name') not in {'langchain', 'blank', 'opencode'}:
             raise ValueError('UT case follow-up requires LangChain or the UCA OpenCode backend')
         cfg.set_value('tools.mcp_only', True)
         # UT retains its authoring tools; neither those tools nor the case tail

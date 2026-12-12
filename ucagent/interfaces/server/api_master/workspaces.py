@@ -282,6 +282,7 @@ class WorkspaceMixin:
         }
         with self._workspaces_lock:
             self._workspaces[workspace_id] = ws
+            ws = self._workspaces[workspace_id]
         self._save_db()
         return ws
 
@@ -449,131 +450,74 @@ class WorkspaceMixin:
                 warning(f"Skip launch status update for unmarked launched workspace path '{ws_dir}'")
 
     def _cleanup_stale_workspaces(self) -> int:
-        base_root = self.workspace
-        cleaned = 0
-        now = _now()
-        with self._tasks_lock:
-            task_ids = set(self._tasks.keys())
-            task_workspace_ids = {
-                str(task.get("workspace_id") or "").strip()
-                for task in self._tasks.values()
-                if str(task.get("workspace_id") or "").strip()
-            }
-        with self._compile_runtime_lock:
-            running_compile_ids = {
-                workspace_id
-                for workspace_id, runtime in self._compile_runtime.items()
-                if runtime.get("status") == "running"
-            }
-        stale_workspace_ids: List[Tuple[str, str]] = []
-        with self._workspaces_lock:
-            for workspace_id, ws in list(self._workspaces.items()):
+        """Inspect bounded cleanup batches; launched history never enters periodic traversal."""
+        cleaned, now = 0, _now()
+        cursor = getattr(self, "_cleanup_cursor", "")
+        with self._workspace_cleanup_lock, self._launch_lock:
+            rows = list(self._workspaces.select(after=cursor, limit=50,
+                status=("reserved", "active", "released", "pending", "unknown")))
+            self._cleanup_cursor = rows[-1]["workspace_id"] if len(rows) == 50 else ""
+            for ws in rows:
+                workspace_id = ws["workspace_id"]
                 self._normalize_workspace_locked(ws)
-                if ws.get("manual_relaunch_workspace"):
-                    continue
-                task_id = str(ws.get("task_id") or "").strip()
-                launched = (
-                    ws.get("launch_status") == "launched"
-                    or workspace_id in task_workspace_ids
-                    or task_id in task_ids
-                )
-                if launched or workspace_id in running_compile_ids:
+                if (ws.get("manual_relaunch_workspace") or ws.get("launch_status") == "launched"
+                        or ws.get("task_id") in self._tasks
+                        or next(self._tasks.keys_where(workspace=workspace_id, limit=1), None)
+                        or self._compile_runtime.get(workspace_id, {}).get("status") == "running"):
                     continue
                 last_seen = float(ws.get("last_seen") or ws.get("created_at") or 0)
-                released = ws.get("launch_status") == "released"
-                if not released and now - last_seen <= _LAUNCH_STATUS_EXPIRE_SECONDS:
+                if ws.get("launch_status") != "released" and now - last_seen <= _LAUNCH_STATUS_EXPIRE_SECONDS:
                     continue
-                stale_workspace_ids.append((workspace_id, str(ws.get("workspace_dir") or "")))
-        for workspace_id, ws_dir in stale_workspace_ids:
-            with self._workspace_cleanup_lock:
-                with self._tasks_lock:
-                    task_ids = set(self._tasks.keys())
-                    task_workspace_ids = {
-                        str(task.get("workspace_id") or "").strip()
-                        for task in self._tasks.values()
-                        if str(task.get("workspace_id") or "").strip()
-                    }
-                with self._compile_runtime_lock:
-                    running_compile_ids = {
-                        wid
-                        for wid, runtime in self._compile_runtime.items()
-                        if runtime.get("status") == "running"
-                    }
-                with self._workspaces_lock:
-                    ws = self._workspaces.get(workspace_id)
-                    if ws is None:
-                        continue
-                    self._normalize_workspace_locked(ws)
-                    if ws.get("manual_relaunch_workspace"):
-                        continue
-                    task_id = str(ws.get("task_id") or "").strip()
-                    launched = (
-                        ws.get("launch_status") == "launched"
-                        or workspace_id in task_workspace_ids
-                        or task_id in task_ids
-                    )
-                    last_seen = float(ws.get("last_seen") or ws.get("created_at") or 0)
-                    released = ws.get("launch_status") == "released"
-                    if (
-                        launched
-                        or workspace_id in running_compile_ids
-                        or (not released and now - last_seen <= _LAUNCH_STATUS_EXPIRE_SECONDS)
-                    ):
-                        continue
-                    ws_dir = str(ws.get("workspace_dir") or ws_dir)
-                removed = False
-                if ws_dir and os.path.isdir(ws_dir):
-                    if not self._launch_tmp_marker_matches(workspace_id, ws_dir):
-                        warning(f"Skip unmarked stale launch workspace cleanup path '{ws_dir}'")
+                directory = str(ws.get("workspace_dir") or "")
+                if directory and os.path.isdir(directory):
+                    if not self._launch_tmp_marker_matches(workspace_id, directory):
+                        warning(f"Skip unmarked stale launch workspace cleanup path '{directory}'")
                         continue
                     try:
-                        shutil.rmtree(ws_dir)
-                        removed = True
-                    except OSError as exc:
-                        warning(f"Failed to clean stale launch workspace '{ws_dir}': {exc}")
+                        shutil.rmtree(directory)
+                    except OSError as error:
+                        warning(f"Failed to clean stale launch workspace '{directory}': {error}")
                         continue
-                else:
-                    removed = True
-                if removed:
-                    with self._workspaces_lock:
-                        self._workspaces.pop(workspace_id, None)
-                    with self._compile_runtime_lock:
-                        self._compile_runtime.pop(workspace_id, None)
-                    cleaned += 1
-                    self._mark_dirty()
-        if os.path.isdir(base_root):
-            known_dirs = set()
-            with self._workspaces_lock:
-                known_dirs = {
-                    os.path.abspath(str(ws.get("workspace_dir") or ""))
-                    for ws in self._workspaces.values()
-                    if ws.get("workspace_dir")
-                }
-            with self._tasks_lock:
-                known_dirs.update(
-                    os.path.abspath(str(task.get("workspace_dir") or ""))
-                    for task in self._tasks.values()
-                    if task.get("workspace_dir")
-                )
-            for entry in os.listdir(base_root):
-                ws_dir = os.path.abspath(os.path.join(base_root, entry))
-                if ws_dir in known_dirs or not os.path.isdir(ws_dir):
+                del self._workspaces[workspace_id]
+                self._compile_runtime.pop(workspace_id, None)
+                cleaned += 1
+                self._mark_dirty()
+            # A scandir iterator retains a directory handle, not all historical paths.
+            if not os.path.isdir(self.workspace):
+                return cleaned
+            if getattr(self, "_orphan_scan", None) is None:
+                self._orphan_scan = os.scandir(self.workspace)
+            for _ in range(50):
+                entry = next(self._orphan_scan, None)
+                if entry is None:
+                    self._orphan_scan.close()
+                    self._orphan_scan = None
+                    break
+                if not entry.is_dir(follow_symlinks=False):
                     continue
-                marker = self._read_launch_tmp_marker(ws_dir)
-                marker_workspace_id = str(marker.get("workspace_id") or "").strip()
-                if not marker_workspace_id or not self._launch_tmp_marker_matches(marker_workspace_id, ws_dir):
+                directory = os.path.abspath(entry.path)
+                marker = self._read_launch_tmp_marker(directory)
+                identifier = str(marker.get("workspace_id") or "").strip()
+                if not identifier or identifier in self._workspaces or identifier in self._tasks:
                     continue
-                status = self._read_launch_status(ws_dir)
-                status_val = status.get("status", "unknown")
-                updated_at = status.get("updated_at", 0)
-                if status_val == "launched":
+                if not self._launch_tmp_marker_matches(identifier, directory):
                     continue
-                if status_val == "released" or now - updated_at > _LAUNCH_STATUS_EXPIRE_SECONDS:
+                # A workspace may have a different ID after explicit import.
+                with self.store.db.lock:
+                    known = self.store.db.connection.execute(
+                        "SELECT 1 FROM records WHERE collection IN ('tasks','workspaces') "
+                        "AND json_extract(data,'$.workspace_dir')=? LIMIT 1", (directory,)).fetchone()
+                if known:
+                    continue
+                status = self._read_launch_status(directory)
+                if status.get("status") == "launched":
+                    continue
+                if status.get("status") == "released" or now - status.get("updated_at", 0) > _LAUNCH_STATUS_EXPIRE_SECONDS:
                     try:
-                        shutil.rmtree(ws_dir)
+                        shutil.rmtree(directory)
                         cleaned += 1
-                    except OSError as exc:
-                        warning(f"Failed to clean stale launch workspace '{ws_dir}': {exc}")
+                    except OSError as error:
+                        warning(f"Failed to clean stale launch workspace '{directory}': {error}")
         return cleaned
 
     def _write_launch_status(self, ws_dir: str, status: str, workspace_id: str = "", task_id: str = "") -> None:

@@ -48,7 +48,8 @@ class WorkflowEvidence:
                 raise ValueError("Workflow has no final exit heartbeat")
             req = task["cli_args_structured"]
             ws = workspace
-            spec = SuperSpec(task_id=task["task_id"], workflow=req["workflow"], plugin=req["plugin"],
+            spec = SuperSpec(task_id=task["task_id"], workflow=req["workflow"], applications=req["applications"],
+                             application_sources=req.get("application_sources", []),
                              instruction=req["instruction"], dut_name=req["dut_name"])
             archive = history / "accepted"
             if archive.exists() and json.loads((archive / "receipt.json").read_text()) != receipt.model_dump():

@@ -118,7 +118,7 @@ def test_command_backend_uses_private_mcp_after_final_config(tmp_path):
     from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     config = tmp_path / "launch.yaml"
-    config.write_text("workflow: null\nbackend:\n  key_name: claude\n")
+    config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: claude\n')
     args = _parse_args(str(tmp_path), "DUT", "--config", str(config))
     _, plan, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert plan.backend == "claude" and plan.model_requested and "mcp" not in plan.services

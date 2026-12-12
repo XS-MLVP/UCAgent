@@ -32,6 +32,8 @@ class UCAgentLangChainBackend(AgentBackendBase):
 
     def __init__(self, vagent, config, **kwargs):
         """Create local message/context state without constructing model clients."""
+        from ucagent.core.agent.settings import execution_config
+        config = execution_config(config) if config is not None else config
         super().__init__(vagent, config, **kwargs)
         self.message_statistic = MessageStatistic()
         self.cb_stream_output = TokenSpeedCallbackHandler()
@@ -83,7 +85,7 @@ class UCAgentLangChainBackend(AgentBackendBase):
             if self._prepare_error is not None:
                 raise self._prepare_error
             try:
-                if self.config.get_value("model_type", "openai") == "openai":
+                if self.config.get_value("agent.model_type", "openai") == "openai":
                     self.openai_api_mode = negotiate_openai_api_mode(self.config, invoke=self.requests.invoke)
                 self.model = get_chat_model(
                     self.config, [self.cb_stream_output, self.cb_runtime_output],
@@ -398,7 +400,7 @@ class UCAgentLangChainBackend(AgentBackendBase):
         """Attach the session callback and optional worker correlation to every graph run."""
         work_config = {
             "configurable": {"thread_id": f"{self.vagent.thread_id}"},
-            "recursion_limit": self.config.get_value("recursion_limit", 100000),
+            "recursion_limit": self.config.get_value("agent.recursion_limit", 100000),
         }
         if self.vagent.langfuse_enable:
             work_config["callbacks"] = [self.vagent.langfuse_handler]
@@ -416,16 +418,16 @@ class UCAgentLangChainBackend(AgentBackendBase):
     def model_name(self):
         """Describe the selected model without preparing it for status queries."""
         if self.model is None:
-            provider = self.config.get_value("model_type", "openai")
-            return self.config.get_value(f"{provider}.model_name", "unconfigured")
+            provider = self.config.get_value("agent.model_type", "openai")
+            return self.config.get_value(f"agent.{provider}.model_name", "unconfigured")
         # ChatOpenAI stores the name as `model_name`; ChatAnthropic uses `model`.
         return getattr(self.model, "model_name", None) or getattr(self.model, "model", "unknown")
 
     def temperature(self):
         """Read configured temperature until a prepared model is available."""
         if self.model is None:
-            provider = self.config.get_value("model_type", "openai")
-            return self.config.get_value(f"{provider}.temperature", None)
+            provider = self.config.get_value("agent.model_type", "openai")
+            return self.config.get_value(f"agent.{provider}.temperature", None)
         return self.model.temperature
 
     def get_statistics(self):

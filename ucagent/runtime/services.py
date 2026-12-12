@@ -362,6 +362,10 @@ class ServiceManager:
             client = self.client_factory(master_url, payload=self.heartbeat_payload,
                                   workspace=self.agent.workspace, cfg=self.agent.cfg, agent_id=agent_id or self.agent_id,
                                   interval=interval, reconnect_interval=reconnect_interval, access_key=access_key)
+            multi = getattr(self.agent, "multi_agent", None)
+            if multi is not None and self.agent.cfg.get_value("agent_run.task_id", None):
+                client.worker_updates = multi.worker_updates
+                client.worker_ack = multi.acknowledge_workers
             self._clients[master_url] = client
             ok, message = client.start()
             return {"ok": ok, "url": master_url, "message": message}
@@ -483,6 +487,50 @@ class ServiceManager:
         result["web_console"] = public_data(getattr(self.agent, "web_console_session_info", None))
         return result
 
+    def capture_display(self, *, final=False, task=None):
+        """Persist the latest managed presentation before sending it or releasing runtime objects."""
+        import copy
+        from pathlib import Path
+        from ucagent.util.persistence import atomic_json
+        from ucagent.runtime.agent_view import runtime_agent_display
+        runtime = getattr(self.agent, "runtime_host", None)
+        if runtime is None or not self.agent.cfg.get_value("agent_run.task_id", None):
+            return None
+        with self._lock:
+            previous = getattr(self, "_display_snapshot", None)
+            if previous and previous["final"]:
+                return copy.deepcopy(previous)
+            task = task or self.controller.task_status()
+            observation = {"mission_name": task["mission_name"], "task_index": task["task_index"],
+                "stages": [{key: value for key, value in stage.items() if key != "time_cost"}
+                           for stage in task["task_list"]["stage_list"]]}
+            multi = getattr(self.agent, "multi_agent", None)
+            if multi:
+                with multi._cv:
+                    observation["children"] = [(record.key, record.state, record.attempt) for record in multi.records.values()]
+            now = time.monotonic()
+            # Heartbeats keep cheap lifecycle facts current. Full presentation is a periodic
+            # checkpoint, or an immediate capture at stage/worker transitions and shutdown.
+            if (previous and not final and observation == self._display_observation
+                    and now - self._display_captured_at < 30):
+                return copy.deepcopy(previous)
+            try:
+                display = runtime_agent_display(runtime, task, final=final)
+                fields = set(display) - {"revision", "captured_at"}
+                if previous and all(previous.get(key) == display[key] for key in fields):
+                    self._display_observation, self._display_captured_at = observation, now
+                    return copy.deepcopy(previous)
+                path = Path(self.agent.workspace) / ".ucagent" / "display" / (display["client_id"] + ".json")
+                atomic_json(path, display, private=True)
+                self._display_observation, self._display_captured_at = observation, now
+                self._display_snapshot = display
+                return copy.deepcopy(display)
+            except Exception as error:
+                # Display is optional evidence of presentation, never of task success.
+                # Return the unchanged revision so Master cannot confuse it with a final capture.
+                runtime.record_warning("display", error)
+                return copy.deepcopy(previous)
+
     def heartbeat_payload(self):
         """Build the existing Master registration contract from injected control and services."""
         from ucagent.util.functions import fmt_time_deta, load_ucagent_info
@@ -512,9 +560,7 @@ class ServiceManager:
                 **(agent_meta if isinstance(agent_meta, dict) else {})}
         runtime = getattr(self.agent, "runtime_host", None)
         multi = getattr(self.agent, "multi_agent", None)
-        execution = runtime.snapshot().get("execution") if runtime else "idle"
-        if multi and multi.issue:
-            execution = "waiting_human"
+        execution = runtime.snapshot()["execution"] if runtime else multi.execution_state if multi else "idle"
         owner = multi if multi is not None else (runtime.operations if runtime else None)
         if owner and getattr(owner, "execution_admitting", False):
             execution = "resuming"
@@ -524,10 +570,11 @@ class ServiceManager:
         managed_state = {"execution": execution, "workers_drained": drained,
                          "reservation": getattr(owner, "execution_reservation", None)}
         if runtime and self.agent.cfg.has_attr("agent_run") and self.agent.cfg.get_value("agent_run.task_id"):
-            from ucagent.runtime.agent_view import runtime_agent_snapshot
-            managed_state["snapshot"] = runtime_agent_snapshot(runtime)
+            from ucagent.runtime.agent_view import runtime_agent_summary
+            managed_state["snapshot"] = runtime_agent_summary(runtime)
         mission = f"Mission: {task['mission_name']}\nStage: {current_name} ({index}/{len(rows)})"
-        return {"host": local_ip(), "version": __version__,
+        return {"display_snapshot": self.capture_display(task=task),
+                "host": local_ip(), "version": __version__,
                 "cmd_api_tcp": f"http://{cmd['host']}:{cmd['port']}" if cmd.get("tcp") else "",
                 "cmd_api_sock": cmd.get("sock") or "",
                 "cmd_api_password": server.password if cmd else "",

@@ -192,7 +192,7 @@ Common Make targets and variables:
 | `UCAGENT_MASTER_SOURCE` | Empty | Optional manager source tree mounted at `/UCAgent` |
 | `ARGS` | Empty | Additional UCAgent arguments appended to the Master CLI |
 
-The default persistent directory is `/tmp/ucagent_master` on the manager. For a
+This deployment target explicitly sets `SWARM_MASTER_PERSIST`; its default is `/tmp/ucagent_master` on the manager. It overrides the bare CLI default `./workspace`. Web Projects launches local processes; use Launch for Swarm tasks. For a
 long-running deployment, use a dedicated directory:
 
 ```bash

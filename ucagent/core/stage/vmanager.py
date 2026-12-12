@@ -341,7 +341,7 @@ class ArgsDoCheck(BaseModel):
         default=0,
         description=(
             "Timeout in seconds for this Check/Complete call. Zero means use "
-            "default cfg.call_time_out. The same budget may also be granted "
+            "default cfg.agent.call_time_out. The same budget may also be granted "
             "as a timeout field inside stage_args; the larger value wins."
         )
     )
@@ -518,7 +518,8 @@ class StageManager(object):
         self.manager_tool_registry = dict(manager_tool_registry or {})
         self.agent = agent
         self.stage_work = (StageWork(workspace, agent.dut_name)
-                           if cfg.has_attr("loop_settings") and cfg.get_value("loop_settings.autonomous_stage_work", False)
+                           if cfg.get_value("runtime_options.agent_mode", "single") == "single"
+                           and cfg.get_value("single.direct.autonomous_stage_work", False)
                            and getattr(agent, "multi_agent_settings", None) is None else None)
         self.completion_callback = None
         self.tool_read_text = tool_read_text
@@ -1350,23 +1351,23 @@ class StageManager(object):
             return True
         return False
 
-    # Same-signature failure streak that triggers an escalation note.  A
-    # repeated identical failure means incremental edits are not converging;
-    # the agent needs to be pushed back to first principles or to reporting
-    # a structural conflict instead of continuing to guess.
+    # Count stagnant diagnostics; verified reduction of remaining work is progress.
     REPEAT_FAILURE_ESCALATION_THRESHOLD = 8
 
     def _escalate_repeated_failure(self, stage_index, failure_summary):
         """Return the failure summary with an escalation note when looping.
 
-        Tracks consecutive failures carrying the same error_code and location
-        on one stage.  From the threshold-th repetition onward the diagnostic
-        gains an explicit stop-and-rethink instruction.
+        Only Checker-authored progress for a stable scope can reset a same-signature
+        streak. The best remaining count survives oscillations and missing measurements.
+        Progress never changes stage acceptance or execution budgets.
         """
 
         if not isinstance(failure_summary, dict):
             return failure_summary
+        # Artifact paths may identify fresh run evidence for the same unresolved problem.
         signature = (
+            failure_summary.get("checker_name"),
+            failure_summary.get("checker_class"),
             failure_summary.get("error_code"),
             failure_summary.get("location"),
             failure_summary.get("failure_key"),
@@ -1376,10 +1377,18 @@ class StageManager(object):
             state = self._repeat_failure_state = {}
         previous = state.get(stage_index)
         if previous is not None and previous[0] == signature:
-            count = previous[1] + 1
+            count, best = previous[1] + 1, previous[2].copy()
         else:
-            count = 1
-        state[stage_index] = (signature, count)
+            count, best = 1, {}
+        progress = failure_summary.get("progress")
+        if (isinstance(progress, dict) and isinstance(progress.get("scope"), str)
+                and progress["scope"].strip() and len(progress["scope"]) <= 200
+                and type(progress.get("remaining")) is int and progress["remaining"] >= 0):
+            scope, remaining = progress["scope"], progress["remaining"]
+            if scope in best and remaining < best[scope]:
+                count = 1
+            best[scope] = min(remaining, best.get(scope, remaining))
+        state[stage_index] = (signature, count, best)
         agent = getattr(self, "agent", None)
         budget = getattr(agent, "_max_stalled_rounds", 0)
         if (failure_summary.get("progress_requires_check") is True and failure_summary.get("failure_key")
@@ -1395,7 +1404,7 @@ class StageManager(object):
         get_value = getattr(cfg, "get_value", None)
         if callable(get_value):
             threshold = get_value(
-                "multi_agent.limits.checker_repeat_failures", threshold
+                "vmanager.checker_repeat_failures", threshold
             )
         if not isinstance(threshold, int) or isinstance(threshold, bool) or threshold < 1:
             threshold = self.REPEAT_FAILURE_ESCALATION_THRESHOLD
@@ -1403,13 +1412,10 @@ class StageManager(object):
             return failure_summary
         escalation = (
             f"ESCALATION: this exact failure (same error_code and location) has "
-            f"now repeated {count} times. Stop making small edits to the same "
-            "spot. Re-derive the complete behavior table from README/Spec "
-            "(encodings, widths, thresholds, and timing) and compare it against "
-            "the implementation in one pass; if the authority itself is "
-            "ambiguous or the two contracts cannot both be satisfied, write "
-            "that structural conflict to the stage journal with the exact "
-            "evidence instead of guessing again."
+            f"now repeated {count} times without verified progress. Review the current "
+            "task requirements, attempted repairs and available tools. Change the repair "
+            "strategy or request coordination with the exact conflicting requirements "
+            "and evidence. This diagnostic does not establish a missing external prerequisite."
         )
         result = copy.deepcopy(failure_summary)
         result["repeat_failure_count"] = count
@@ -1760,7 +1766,6 @@ class StageManager(object):
             info.update({
                 "mission_name": self.agent.cfg.mission.name,
                 "dut_name": getattr(self.agent, "dut_name", ""),
-                "workflow": getattr(self.agent, "plugin_workflow", ""),
                 "task_id": self.agent.cfg.get_value("agent_run.task_id") if self.agent.cfg.has_attr("agent_run") else None,
                 "workspace_id": self.agent.cfg.get_value("agent_run.workspace_id") if self.agent.cfg.has_attr("agent_run") else None,
                 "DUT": getattr(self.agent, "dut_name", ""),

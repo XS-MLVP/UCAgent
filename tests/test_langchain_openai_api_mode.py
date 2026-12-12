@@ -8,6 +8,7 @@ from langchain_openai import ChatOpenAI
 
 from ucagent.core.backends.langchain.content import message_display_text
 from ucagent.util.config import Config, load_yaml_with_env_vars
+from ucagent.core.agent.settings import resolve_agent_config
 from ucagent.util.models import get_chat_model_openai, negotiate_openai_api_mode
 
 
@@ -19,27 +20,19 @@ class _ProbeError(Exception):
 
 
 def _config(api_mode="auto", probe_timeout=10):
-    return Config(
-        {
-            "seed": 42,
-            "openai": {
-                "model_name": "test-model",
-                "openai_api_key": "test-key",
-                "openai_api_base": "https://example.test/v1",
-                "api_mode": api_mode,
-                "responses_probe_timeout": probe_timeout,
-                "reasoning_effort": "xhigh",
-                "top_p": 0.9,
-                "model_kwargs": {"stop": ["END"]},
-            },
-        }
+    cfg = Config(
+        {'seed': 42, 'common': {'agent': {'openai': {'model_name': 'test-model', 'openai_api_key': 'test-key', 'openai_api_base': 'https://example.test/v1', 'api_mode': api_mode, 'responses_probe_timeout': probe_timeout, 'reasoning_effort': 'xhigh', 'top_p': 0.9, 'model_kwargs': {'stop': ['END']}}}}}
     )
+
+    cfg = resolve_agent_config(cfg)
+    cfg.un_freeze()
+    return cfg
 
 
 def test_auto_mode_prefers_responses_and_uses_a_bounded_probe(monkeypatch):
     calls = []
     cfg = _config(probe_timeout=3.5)
-    cfg.openai.request_timeout = 99
+    cfg.agent.openai.request_timeout = 99
 
     class _FakeChatOpenAI:
         def __init__(self, **kwargs):
@@ -184,7 +177,7 @@ def test_configured_chat_completions_skips_the_probe(monkeypatch):
 
 @pytest.mark.parametrize("api_mode", ["invalid", "", None, True])
 def test_invalid_api_mode_fails_before_model_construction(api_mode):
-    with pytest.raises(ValueError, match="openai.api_mode"):
+    with pytest.raises(ValueError, match="agent.openai.api_mode"):
         negotiate_openai_api_mode(_config(api_mode=api_mode))
 
 
@@ -275,7 +268,7 @@ def test_responses_reasoning_effort_preserves_other_reasoning_options(monkeypatc
 
     monkeypatch.setattr("langchain_openai.ChatOpenAI", _FakeChatOpenAI)
     cfg = _config()
-    cfg.openai.reasoning = {"summary": "auto", "effort": "low"}
+    cfg.agent.openai.reasoning = {"summary": "auto", "effort": "low"}
 
     get_chat_model_openai(
         cfg,
@@ -312,7 +305,7 @@ def test_default_openai_mode_environment_values_parse(monkeypatch):
     monkeypatch.delenv("OPENAI_RESPONSES_PROBE_TIMEOUT", raising=False)
     monkeypatch.delenv("OPENAI_REASONING_EFFORT", raising=False)
 
-    defaults = load_yaml_with_env_vars(setting_path)["openai"]
+    defaults = load_yaml_with_env_vars(setting_path)["common"]["agent"]["openai"]
     assert defaults["api_mode"] == "auto"
     assert defaults["responses_probe_timeout"] == 10
     assert defaults["reasoning_effort"] == "xhigh"
@@ -320,7 +313,7 @@ def test_default_openai_mode_environment_values_parse(monkeypatch):
     monkeypatch.setenv("OPENAI_API_MODE", "chat_completions")
     monkeypatch.setenv("OPENAI_RESPONSES_PROBE_TIMEOUT", "2.5")
     monkeypatch.setenv("OPENAI_REASONING_EFFORT", "vendor-deep-think")
-    overridden = load_yaml_with_env_vars(setting_path)["openai"]
+    overridden = load_yaml_with_env_vars(setting_path)["common"]["agent"]["openai"]
     assert overridden["api_mode"] == "chat_completions"
     assert overridden["responses_probe_timeout"] == 2.5
     assert overridden["reasoning_effort"] == "vendor-deep-think"

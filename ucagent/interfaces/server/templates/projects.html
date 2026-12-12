@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UCAgent Projects</title>
+<style>
+body{font:15px system-ui,sans-serif;background:#10151f;color:#e3e9f4;margin:0}main{max-width:1080px;margin:40px auto;padding:0 24px}a{color:#8cbaff}form,article{padding:24px;margin:20px 0;background:#192231;border:1px solid #344257;border-radius:12px}form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}label{display:grid;gap:8px}input,select,button{font:inherit;padding:10px;border-radius:6px;border:1px solid #52627a;background:#10151f;color:inherit}button{cursor:pointer;background:#254d84}button:disabled{opacity:.5;cursor:wait}p{line-height:1.6}pre{white-space:pre-wrap;overflow-wrap:anywhere}#notice{white-space:pre-wrap;color:#ffd28a}article nav{display:flex;gap:14px;align-items:center;flex-wrap:wrap}.wide{grid-column:1/-1}@media(max-width:600px){form{grid-template-columns:1fr}}
+</style>
+</head>
+<body><main>
+<a href="/">← Dashboard</a>
+<h1>Projects</h1>
+<p>Each workspace owns its configuration, progress, outputs and logs. Single runs directly in the project; multi starts a Global that manages tasks inside the project. Closing this page leaves execution running.</p>
+<form id="project-form">
+<label class="wide">Workspace<input name="workspace" required placeholder="project-A or an allowed absolute directory"></label>
+<label>Mode<select name="mode"><option value="">Read existing project</option><option value="single">single</option><option value="multi">multi</option></select></label>
+<label>DUT<input name="dut" placeholder="Required for a single workflow"></label>
+<label>Application / workflow<input name="application" placeholder="e.g. toffee-ut:ut"></label>
+<label>Backend<input name="backend" placeholder="Use configured backend"></label>
+<label class="wide">Configuration file<input name="config" placeholder="Optional; absolute or relative to this project"></label>
+<label class="wide">Instruction<input name="instruction" placeholder="Optional initial request"></label>
+<button class="wide" type="submit">Create / open project</button>
+</form>
+<p id="notice" role="status"></p>
+<div id="projects"></div>
+</main>
+<script>
+'use strict';
+const form = document.getElementById('project-form');
+const notice = document.getElementById('notice');
+let refreshing = false;
+/** Call the authenticated project/task API and retain actionable errors. */
+async function api(path, body) {
+  const response = await fetch(path, body === undefined ? {} : {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail || data));
+  return data;
+}
+/** Collect only explicit operator launch choices; omitted settings remain saved. */
+function launchOptions() {
+  const fields = new FormData(form), options = {};
+  for (const [field, key] of [['dut','dut_name'],['backend','backend'],['config','config'],['instruction','loop_msg']]) {
+    const value = fields.get(field).trim();
+    if (value) options[key] = value;
+  }
+  if (fields.get('application').trim()) options.applications = [fields.get('application').trim()];
+  return options;
+}
+/** Disable duplicate submissions while a requested action is pending. */
+async function action(button, operation) {
+  button.disabled = true;
+  try { await operation(); notice.textContent = ''; await refreshProjects(); }
+  catch (error) { notice.textContent = error.message; }
+  finally { button.disabled = false; }
+}
+/** Render registered projects using text nodes and their current execution status. */
+async function refreshProjects() {
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    const data = await api('/api/projects'), container = document.getElementById('projects');
+    container.replaceChildren();
+    for (const project of data.projects) {
+      const article = document.createElement('article'), title = document.createElement('h2');
+      title.textContent = project.workspace;
+      const summary = document.createElement('p');
+      summary.textContent = `${project.mode} · ${project.error || project.task?.process_status || 'Ready'}${project.dut ? ' · ' + project.dut : ''}`;
+      const nav = document.createElement('nav'), start = document.createElement('button');
+      start.textContent = 'Start / resume';
+      start.disabled = Boolean(project.error);
+      start.onclick = () => action(start, () => api(`/api/projects/${encodeURIComponent(project.project_id)}/start`, launchOptions()));
+      nav.append(start);
+      if (project.task) {
+        const taskId = project.task.task_id;
+        const stop = document.createElement('button');
+        stop.textContent = 'Stop project';
+        stop.onclick = () => action(stop, () => api(`/api/task/${encodeURIComponent(taskId)}/stop`, {}));
+        const details = document.createElement('a');
+        details.textContent = 'Execution and logs'; details.href = `/task/?task_id=${encodeURIComponent(taskId)}`;
+        nav.append(stop, details);
+        if (project.task.web_console?.enabled) {
+          const consoleLink = document.createElement('a');
+          consoleLink.textContent = 'Open console'; consoleLink.href = `/task/${encodeURIComponent(taskId)}/web-console/`;
+          nav.append(consoleLink);
+        }
+      }
+      article.append(title, summary, nav); container.append(article);
+    }
+  } catch (error) { notice.textContent = error.message; }
+  finally { refreshing = false; }
+}
+form.onsubmit = event => {
+  event.preventDefault();
+  const fields = new FormData(form), body = {workspace: fields.get('workspace').trim()};
+  if (fields.get('mode')) body.mode = fields.get('mode');
+  if (fields.get('dut').trim()) body.dut = fields.get('dut').trim();
+  action(form.querySelector('button'), () => api('/api/projects', body));
+};
+refreshProjects();
+setInterval(() => { if (!document.hidden) refreshProjects(); }, 5000);
+</script></body></html>

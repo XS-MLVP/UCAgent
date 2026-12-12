@@ -18,7 +18,7 @@ DASHBOARD_WORKSPACE ?= $(VERILOG_WORKSPACE)
 PLUGIN ?= $(CURDIR)
 BACKEND ?= opencode
 PORT ?= 8000
-DF_ARGS ?= -hm --tui --override call_time_out=36000 --override cmd_timeout=36000
+DF_ARGS ?= -hm --tui --override common.agent.call_time_out=36000 --override common.agent.cmd_timeout=36000
 ARGS ?=
 CHISEL_JAVA_HOME ?= $(HOME)/.local/share/ucagent-toolchains/jdk-17
 MILL ?= mill
@@ -134,15 +134,15 @@ prepare-repo-demo-source:
 
 run-repo: validate check-deps prepare-repo-case
 	SOURCE_PATH="$(SOURCE_PATH)" PATH="$(PYTHON_BIN_DIR):$${PATH}" $(UCAGENT) "$(REPO_WORKSPACE)" "$(CASE)" \
-		--plugin "$(PLUGIN)" \
-		--workflow design-with-ppa:repo-module-tdd \
+		--override 'plugin.search_paths=["$(PLUGIN)"]' \
+		--application design-with-ppa:repo-module-tdd \
 		--backend "$(BACKEND)" --mcp-server-no-file-tools --output "$(OUTPUT)" \
 		--stream-output --loop $(DF_ARGS) $(ARGS)
 
 run: validate check-deps prepare-verilog-case
 	PATH="$(PYTHON_BIN_DIR):$${PATH}" $(UCAGENT) "$(VERILOG_WORKSPACE)" "$(CASE)" \
-		--plugin "$(PLUGIN)" \
-		--workflow design-with-ppa:unit-design-tdd \
+		--override 'plugin.search_paths=["$(PLUGIN)"]' \
+		--application design-with-ppa:unit-design-tdd \
 		--backend "$(BACKEND)" \
 		--mcp-server-no-file-tools \
 		--output "$(OUTPUT)" \
@@ -159,8 +159,8 @@ chisel-toolchain:
 
 run-chisel: validate check-deps chisel-toolchain prepare-chisel-case
 	PATH="$(PYTHON_BIN_DIR):$${PATH}" JAVA_HOME="$(CHISEL_JAVA_HOME)" $(UCAGENT) "$(CHISEL_WORKSPACE)" "$(CASE)" \
-		--plugin "$(PLUGIN)" \
-		--workflow design-with-ppa:unit-design-tdd \
+		--override 'plugin.search_paths=["$(PLUGIN)"]' \
+		--application design-with-ppa:unit-design-tdd \
 		--backend "$(BACKEND)" \
 		--mcp-server-no-file-tools \
 		--output "$(OUTPUT)" \

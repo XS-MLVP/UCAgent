@@ -48,7 +48,7 @@ bash ucagent/applications/RTL2Spec/scripts/install.sh --python python --fmagent-
 
 ## 轻量文档包导出
 
-默认将全部 specs 和 DUT 设计文档原样平铺到 `<workspace>/<DUT>_Doc/`，保留原 outputs；设置 `rtl2spec.export_docs: false` 可关闭。旧配置省略该字段也会开启导出，与 UnityTest 开关独立。
+默认将全部 specs 和 DUT 设计文档原样平铺到 `<workspace>/<DUT>_Doc/`，保留原 outputs；设置 `rtl2spec.export_docs: false` 可关闭。该字段默认开启，与 UnityTest 开关独立。
 
 仅导出已有文档时，设置 `rtl2spec.mode: reuse`、`rtl2spec.source: ../previous-workspace/outputs`，保持 `unitytest.enabled: false`，无需工程、硬件工具或模型环境。文档包可用于原生 `examples/<DUT>/Doc/`；硬件与验证由用户准备。路径与冲突规则见[参考手册](docs/reference.md#轻量文档包导出)。
 
@@ -96,8 +96,10 @@ unitytest:
   enabled: false
   workspace: verification
 
-backend:
-  key_name: codex                      # [已配置的后端]
+common:
+  agent:
+    backend:
+      key_name: codex                      # [已配置的后端]
 
 template_overwrite:
   GENERIC_CONFIG: Generic              # [文档配置标签]
@@ -176,8 +178,10 @@ unitytest:
   enabled: false
   workspace: verification
 
-backend:
-  key_name: codex                        # [已配置的后端]
+common:
+  agent:
+    backend:
+      key_name: codex                        # [已配置的后端]
 
 template_overwrite:
   XS_CONFIG: DefaultConfig              # [香山配置类名]

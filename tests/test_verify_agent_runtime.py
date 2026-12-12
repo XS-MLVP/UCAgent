@@ -161,7 +161,7 @@ def test_default_config_disables_stalled_checker_pause():
 
     config = load_yaml_with_env_vars(config_path)
 
-    assert config["loop_settings"]["max_stalled_rounds"] == 0
+    assert config["single"]["direct"]["max_stalled_rounds"] == 0
 
 
 def test_swarm_launch_does_not_force_human_check():

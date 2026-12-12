@@ -9,12 +9,12 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from . import documents
-from .documents import ARTIFACT_TEXT, document_sections, markdown_rows, markdown_tokens, prose_text, port_locations
+from .documents import ARTIFACT_TEXT, ID_RE, document_sections, markdown_rows, markdown_tokens, prose_text, port_locations
 from .evidence import local_path
+from .registers import check_registers
 
 CONTRACT = ARTIFACT_TEXT['contract']
 SECTIONS = CONTRACT['sections']
-ID_RE = re.compile(r'(?<![\w-])(?:FG|FC|CK|P|E|COV|CASE|OPEN|IO|PARAM|STATE|CHANGE)-[A-Z0-9]+(?:-[A-Z0-9]+)*(?![\w-])')
 LOCATION_RE = re.compile(r'(.+\.(?:sv|v|vh|svh|scala|csv|json|md)):(\d+)(?:-(\d+))?$', re.I)
 
 
@@ -357,9 +357,20 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
                         raise ValueError(f'Invalid or empty source range: {name}:{start}-{end}')
             except (OSError, ValueError) as exc:
                 fail('SOURCE_LOCATION', str(exc), line, target=target)
+    evidence_locations = {}
     for row in rows['evidence']:
-        if not source_locations(row['source_cells'][2], root / artifact, root):
-            fail('EVIDENCE_LOCATION', f'{row["cells"][0]} needs a local source path and line range', row['line'])
+        identifier = row['cells'][0]
+        try:
+            evidence_locations[identifier] = source_locations(row['source_cells'][2], root / artifact, root)
+        except ValueError:
+            continue
+        if not evidence_locations[identifier]:
+            fail('EVIDENCE_LOCATION', f'{identifier} needs a local source path and line range', row['line'])
+
+    scope_header = template_tables[SECTIONS['control']][1]['header']
+    scope_rows = [row for table in tables.get(SECTIONS['control'], []) if table['header'] == scope_header for row in table['rows']]
+    check_registers(root, module, manifest, ports, output_dir, scope_rows, tables.get(SECTIONS['parameters'], []),
+                    evidence_locations, open_states, fail)
 
     # This workflow has no execution-evidence producer. Authored success cannot certify a run.
     state_sets = {'coverage': (8, {'Planned','Unrun','Open','Blocked','NotApplicable'}),

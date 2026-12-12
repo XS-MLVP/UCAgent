@@ -1,10 +1,12 @@
 
 # Web Master User Guide
 
+See [Project Workspaces](15_workspaces.md) for shared CLI, single/multi and Web project rules.
+
 This document provides the complete operational workflow for UCAgent Web Master:
 
 1. Access the Master dashboard to view Agent status
-2. Create and compile tasks on the Launch page
+2. Create/open single or multi projects in Projects, or upload and compile DUT tasks in Launch
 3. Manage task lifecycle on the Task page
 4. Perform batch stage operations and review results on the Agent page
 
@@ -30,7 +32,7 @@ Master retains a local Console for executing Master API, task, terminal, status,
 
 ```bash
 
-# Source repository: temporary workspace
+# Source repository: persistent ./workspace by default
 
 make as_master
 
@@ -68,9 +70,15 @@ When Master and child Agents should run in Docker Swarm, follow the [Docker Swar
 to prepare a 2- or 3-node cluster, then run `make swarm_master` on a manager. The
 target starts Master Web and sets `docker_swarm` as the Launch page's default mode.
 
+### Projects and Launch
+
+**Projects** creates, opens and resumes single/multi projects using the same directories as CLI. The complete form and API contract is in [Project Workspaces](15_workspaces.md). Project processes use local execution; the **Launch** upload/compile flow retains its configured process/container executors. Choose Projects to reopen an existing CLI project without copying it.
+
+A management root can register several project roots. Each multi project uses its own Master database; task IDs belong to that database, so two projects may both contain `task-000001`. Web process stdout/stderr are stored under the project’s `log/web/<client_id>/`.
+
 ### Sharing Management with Multi
 
-One Master writes each management root. Multi connects to it and reuses `/api/tasks`, `/api/relaunch`, stop, CMD control and events; Web displays the same tasks. New tasks receive persistent sequential IDs such as `task-000001`, and completed records remain available. In-place relaunch retains `task_id/workspace_id`, uses a new `client_id`, and preserves logs and accepted artifacts under `.ucagent/master_db/task_history/`.
+One Master writes each management root. Multi connects to it and reuses `/api/tasks`, `/api/relaunch`, stop, CMD control and events; Web displays the same tasks. New tasks receive persistent sequential IDs such as `task-000001`, and completed records remain available. In-place relaunch retains `task_id/workspace_id`, uses a new `client_id`, and preserves preparation logs and accepted artifacts under `.ucagent/master_db/task_history/`; see [Global Agent](13_global_agent.md) for Global/Super/Sub text log locations.
 
 The shared queue still enforces the physical `master_api.max_task_count` limit. Multi additionally declares session execution capacity and named resources; paused work releases execution capacity only after its writers drain. See [Global Agent](13_global_agent.md) for default sessions, reuse decisions and capability differences.
 
@@ -79,14 +87,46 @@ The shared queue still enforces the physical `master_api.max_task_count` limit. 
 Prepare a ToffeeUT workspace as shown in [Normal Mode](../01_start/02_normal_mode.md). When Master requires a registration key:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --master 127.0.0.1:8800 your_key
+ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800 your_key
 ```
 
 When no registration key is configured:
 
 ```bash
-ucagent toffee-ut output/toffee_Adder Adder --master 127.0.0.1:8800
+ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800
 ```
+
+### 2.3 Single-host container startup
+
+Run on a host with Docker installed. These commands publish the management port only on localhost and persist projects in the host's `web_management/` directory, which remains after the container exits:
+
+```bash
+mkdir -p web_management  # Create host storage for projects and execution records
+docker run --init -it --rm -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800  # Start Master inside the container
+```
+
+Visit `http://localhost:8800`. Container paths are rooted at `/workspaces`; place DUT inputs in the host mount directory or upload them through Launch. Configure model clients inside the container; host login state is not available unless mounted.
+
+If child Agents use an API model, export model variables on the host as described in [Direct Usage](01_direct.md#1-configure-the-model), then use this command instead of the `docker run` above. Bare variable names after `-e` let Docker read the current environment:
+
+```bash
+docker run --init -it --rm -e OPENAI_API_BASE -e OPENAI_API_KEY -e OPENAI_MODEL -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --backend langchain  # Pass API settings to child Agents
+```
+
+Alternatively, create `~/.ucagent_docker_env` and replace the placeholders below. Unlike a shell configuration, it must omit `export`, and comments must be on separate lines:
+
+```dotenv
+OPENAI_MODEL=<model_name>
+OPENAI_API_KEY=<your_key>
+OPENAI_API_BASE=https://<provider>/v1
+# Optionally add OPENAI_CONTEXT_SIZE and OPENAI_OUTPUT_SIZE to suit the model
+```
+
+```bash
+docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --backend langchain  # Load child-Agent API settings from a file
+```
+
+Choose either `-e` or `--env-file`. Keep credential files private and out of version control. If `ghcr.io` is inaccessible, you can try `ghcr.nju.edu.cn/xs-mlvp/ucagent:latest`, the mirror used in the project's Make configuration; availability depends on the mirror. For multiple hosts, see [Docker Swarm Deployment](11_docker_swarm.md).
 
 ---
 
@@ -117,16 +157,17 @@ Recommendations:
 
 ### 4.1 Standard Workflow
 
+File browsing defaults to the Master management workspace. Set `launch.file_browser_roots` to expose other input directories, including a source checkout's examples. Neither source nor installed execution creates browsing directories in the UCAgent installation.
+
 1. Create a Launch Workspace
 2. Upload or import RTL/Spec/Requirement/Config files
 3. Mark the main RTL and parse modules
 4. Select the DUT name, module, and Picker simulator, then execute compilation
 5. Check the command preview and launch the hosted task
 
-Built-in presets use `plugin` / `workflow`: UT selects `toffee-ut:ut`, Formal
+Built-in presets use `applications`: UT selects `toffee-ut:ut`, Formal
 selects `formal:formal`, Vibe selects `unittest:vibe`, and Increment selects
-`unittest:incremental`. They select independent baselines through `--plugin` and
-`--workflow`, not workflow identifiers passed as `--config` files. Separately
+`unittest:incremental`. They select independent baselines through `--application`, not workflow identifiers passed as `--config` files. Separately
 selected YAML remains a user configuration override. Leave output blank to use the
 workflow default. Formal requires its plugin; Vibe/Increment require the legacy UnitTest
 environment. Preset selection does not install or mix these dependencies.
@@ -155,6 +196,8 @@ Launch defaults to `mcp_server: true` and `mcp_server_no_file_tools: false`, sta
 Task workflows can declare required MCP tool names in `runtime_options.required_mcp_tools`; the default empty list adds no requirements. Before MCP starts, the final tool set is checked, and missing tools produce a diagnostic with recovery instructions. UnitTest's unittest, incremental, and vibe workflows require `ReadTextFile`, `EditTextFile`, `ReplaceStringInFile`, and `DeleteTextLines`, so they cannot use MCP with file tools disabled. Multi-agent supervisor MCP endpoints expose tools according to delegation permissions and do not apply this task-workflow list.
 
 These defaults affect newly launched tasks only. For an existing task, pause execution, stop MCP in that task's own Console, and restart it with `start_mcp_server` on the original host/port without `--no-file-ops`. Confirm that `mcp_server_status` reports `no_file_ops` as false, then reconnect the client and rediscover tools before continuing. Refreshing the Launch page alone does not update a running task's tool list.
+
+Docker, Docker Swarm, and Kubernetes launches retain the application providers resolved by Master. Local application projects and additional Python import directories declared in their manifests are mounted at the same absolute paths inside the container; existing mounts covering those paths are reused. With `UCAGENT_MASTER_SOURCE`, mount sources for repository applications are translated to that host checkout. Execution nodes must have access to those host directories, and images must still contain application dependencies. Installed applications continue to resolve by ID inside the image.
 
 ### 4.2 Best Practices
 
@@ -305,3 +348,8 @@ This is usually due to registration delay or proxy chain issues; first check the
 
 1. TUI: Local quick debugging, fine-grained command operations
 2. Web: Centralized management, multi-task operations, remote collaboration
+
+
+### Paged History and Long Runs
+
+Tasks and the waiting queue use server cursors, with at most 100 entries per page. Queue reordering changes only the current contiguous window. The task detail Executions / Subs actions page through archived runs and workers, opening exact execution-scoped details. Dashboard search and pagination run server-side; background refreshes no longer download all history. Management records live in `.ucagent/master_db/management.sqlite3`. Existing JSON data requires explicit offline import; see [architecture](../03_develop/12_multi_agent_architecture.en.md#history-storage-and-resource-bounds).

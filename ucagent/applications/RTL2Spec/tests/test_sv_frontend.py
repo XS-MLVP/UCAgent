@@ -13,6 +13,45 @@ from rtl2spec.validation import validate_ports
 from rtl2spec.verilog import VerilogPreprocessor
 
 
+def test_constant_decode_uses_selected_instance_and_parameter_values():
+    """Direct if/case facts come from active design logic, never tests, strings or masked addresses."""
+    source = '''module Block #(parameter OFF=1, USE=1)(input logic [3:0] addr, input logic en, output logic ready);
+if (USE) begin
+  always_comb begin
+    ready = 0;
+    if (en && OFF == addr) ready = 1;
+    case (addr)
+      4'h6: ready = 1;
+      default: ;
+    endcase
+    if ((addr & 3) == 2) ready = 1;
+    if (!(addr == 7)) ready = 1;
+    casez (addr) 4'b1???: ready = 1; default: ; endcase
+  end
+end else assign ready = (addr == 8) ? en : 0;
+initial if (addr == 9) $display("addr == 10");
+// if (addr == 11) ready = 0;
+endmodule'''
+    assert sv_frontend.constant_decodes(source, 'Block', {'OFF': 5}) == {'addr': [(5, 5, 5), (7, 7, 6)]}
+    assert sv_frontend.constant_decodes(source, 'Block', {'USE': 0}) == {'addr': [(14, 14, 8)]}
+
+
+def test_unresolved_preprocessor_context_is_not_decode_evidence():
+    """Never derive a numeric byte offset by guessing which conditional branch was captured."""
+    assert sv_frontend.constant_decodes('`ifdef FEATURE\n`endif\n', 'Top', {}) == {}
+
+
+def test_continuous_select_is_a_positive_whole_port_comparison():
+    """Accept a gated constant select, not a negation, disjunction or address slice."""
+    source = '''module Decode(input [3:0] addr, input en, output sel, negated, either, aliased);
+assign sel = en && addr == 3;
+assign negated = !(addr == 5);
+assign either = en || addr == 7;
+assign aliased = addr[1:0] == 1;
+endmodule'''
+    assert sv_frontend.constant_decodes(source, 'Decode', {}) == {'addr': [(2, 2, 3)]}
+
+
 def test_missing_frontend_has_install_diagnostic(monkeypatch):
     """Missing optional plugin dependencies must fail before returning any HDL facts."""
     original = sv_frontend.importlib.import_module

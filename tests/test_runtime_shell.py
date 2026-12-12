@@ -18,6 +18,7 @@ from ucagent.runtime.operations import OperationContext, OperationExecutor
 from ucagent.util.config import Config
 import ucagent.util.functions as runtime_functions
 from ucagent.util.functions import run_shell_process
+from ucagent.core.agent.settings import resolve_agent_config
 
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="Managed process groups require POSIX")
@@ -35,7 +36,7 @@ class Agent:
         """Create an isolated domain owner with finite command defaults."""
         self.workspace = str(workspace)
         self.output_dir = str(workspace)
-        self.cfg = Config({"cmd_timeout": 2})
+        self.cfg = resolve_agent_config(Config({"common": {"agent": {"cmd_timeout": 2}}}), "single")
         self.test_tools = []
         self._break = False
         self.messages = []

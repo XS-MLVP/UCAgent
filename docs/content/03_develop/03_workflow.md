@@ -35,7 +35,7 @@
 | 19 | `record_and_report_bugs` | 执行 |
 | 20 | `follow_up_failed_cases` | `runtime_options.ut_case_followup` 为 `reproduce` 或 `fix` 时执行 |
 
-人工环境规格审核、人工环境实现审核和 Mock 阶段分别由 `runtime_options.ut_human_env_spec_review`、`runtime_options.ut_human_env_review`、`runtime_options.ut_mock_components` 控制，默认关闭。没有文档时生成的候选要求保持 inferred/open；阶段存在或被跳过不代表已验证。Formal、Vibe、Increment 是插件工作流（加载对应插件后分别经 `--workflow formal:formal`、`unittest:vibe`、`unittest:incremental` 选用），不能套用上表的验收配置。
+人工环境规格审核、人工环境实现审核和 Mock 阶段分别由 `runtime_options.ut_human_env_spec_review`、`runtime_options.ut_human_env_review`、`runtime_options.ut_mock_components` 控制，默认关闭。没有文档时生成的候选要求保持 inferred/open；阶段存在或被跳过不代表已验证。Formal、Vibe、Increment 是应用工作流（分别经 `--application formal:formal`、`unittest:vibe`、`unittest:incremental` 选用），不能套用上表的验收配置。
 
 ## 2. 阶段字段
 
@@ -85,14 +85,18 @@ stage:
 1. `ucagent/setting.yaml`
 2. `~/.ucagent/setting.yaml`
 3. `ucagent/core/locales/<lang>.yaml`
-4. 任务工作流基线：显式选择的插件工作流，或启动时由 `workflow` 指针解析出的默认任务工作流（mission 提示追加而非替换；不传则纯框架运行）
+4. 任务工作流基线：由 `applications` 选择的应用工作流（mission 提示追加而非替换；空列表表示纯框架运行）
 5. 工作区 `./.ucagent/setting.yaml`
 6. `--config` 指定的文件（未指定时会查找 `config.yaml`）
 7. CLI 参数和 `--override`
 
-`workflow` 指针是启动期选择数据，由 `ucagent` 命令在启动时解析：任何后层（工作区配置、`--config`、`--override`）都可以重定义或置空它，置空即纯框架运行（master 模式即此形态）；配置装配本身不解释该键，直接调用 `get_config` 的库代码需自行解析（用 `resolve_default_task_workflow`）并把结果作为任务工作流传入。显式选择插件工作流时，其基线替换默认工作流（不是叠加在其下）、插在语言默认配置之后、工作区配置之前，详见[插件开发与发布](09_plugins.md)。项目配置的查找范围包括当前启动目录、`~/.ucagent/`、`ucagent/launcher/presets/<lang>/` 和仓库根目录；相对 `--config` 路径并非默认相对于 workspace。
+用户配置按启动目录、`~/.ucagent/`、包内 `ucagent/launcher/presets/<lang>/` 的顺序查找；相对 `--config` 路径不以工作区为基准。未指定 `--config` 且找不到 `config.yaml` 时，直接使用其他配置层。显式指定的文件必须存在。源码与安装包使用相同的搜索规则，不额外搜索包的父目录；需要读取其他位置的配置时传入明确路径。
+
+`applications` 是启动期应用选择列表，详细规则见[应用选择与组合](09_plugins.md#应用选择与组合)。框架默认 `[toffee-ut]`，空列表表示纯框架运行。选中工作流作为独立基线加载，后层配置继续按上述顺序覆盖。库调用可使用 `resolve_task_configuration(..., applications=["toffee-ut:ut"])`；直接加载 YAML 的接口使用 `workflow_config_file`。
 
 列表字段（尤其是 `stage`、`checker`、`reference_files`）由后层整体替换。需要复用已有阶段时，可以用下文的 `ref` 和 `expand` 组成所需的完整列表。
+
+项目根在发现工作区配置前确定，默认 `<启动目录>/workspace`；显式 `--config` 仍遵循上述搜索规则。运行中的工作流 `{WORKSPACE}` 指实际执行目录：single 为项目根，multi 为 Super 工作区。更换项目根不会改变 `{OUT}` 的名称。详见[项目工作区](../02_usage/15_workspaces.md)。
 
 常用模板变量：
 
@@ -141,7 +145,7 @@ stage:
 - `$(ref: 文件.yaml::键路径)` 保留目标的 YAML 类型，适用于映射值和列表项。若目标是列表，`ref` 将它作为一个值放入当前位置。
 - `$(expand: 文件.yaml::键路径)` 在列表中使用，将目标列表的元素按原顺序插入当前位置，展开一层。空列表会移除该占位项。
 - 键路径用点分隔映射键，用从零开始的索引访问列表，例如 `stages.review[0].name`。每条指令占据一个完整的 YAML 标量。给指令加上 YAML 引号，指令内部的字符串可以用另一种引号。
-- `./` 和 `../` 从声明该指令的文件目录解析。普通相对路径先查该目录，再查启动目录、`~/.ucagent/`、当前语言的启动预设目录和仓库根目录。也支持绝对路径。
+- `./` 和 `../` 从声明该指令的文件目录解析。普通相对路径先查该目录，再查启动目录、`~/.ucagent/` 和当前语言的启动预设目录。也支持绝对路径。
 - `$(expand: app1:workflows/shared.yaml::stages.review)` 从应用 `app1` 的 `Plugin.root` 读取。应用 ID 复用已选应用、安装入口点和 `plugin.search_paths` 的发现机制。路径和符号链接必须留在该应用根目录内。引用只读取配置，应用的工作流、工具和运行时 hook 由调用方另行选择。应用发布时应把引用文件作为包数据安装。
 - 在目标后追加 `NAME=value` 可覆盖本次渲染。值按 YAML 解析，例如 `CC=123` 为整数、`CC="123"` 为字符串、`PORTS=[clk, rst]` 为列表。参数右值都在调用方上下文中求值，例如 `SOURCE={DUT}, DUT=Mux` 使 `SOURCE` 保留调用方的 DUT。覆盖后的值用于文件名、键路径、目标内容和目标中的嵌套引用。示例中的 `DUT=Mux` 只影响该引用的渲染。
 - 加载时先替换环境变量，再渲染模板，随后取值和组合。工作区、`--config` 和 CLI 覆盖仍按原顺序生效。对 `stage[1]` 的按索引覆盖使用展开后的下标。
@@ -200,12 +204,12 @@ checker:
 
 ## 7. 自定义工作流
 
-不要直接修改包内的 `default.yaml`。在项目配置中复制需要改动的完整 `stage` 列表，或使用 `--override` 做小范围临时覆盖：
+不要直接修改包内的工作流 YAML。在项目配置中复制需要改动的完整 `stage` 列表，或使用 `--override` 做小范围临时覆盖：
 
 ```bash
 ucagent <workspace> <DUT> \
   --config config.yaml \
-  --override 'runtime_options.need_ref_model=True'
+  --override 'runtime_options.ut_reference_model=True'
 ```
 
 新增阶段时同时提供任务、参考文档、输出和 Checker；如果阶段需要技能，确保禁用技能时仍能用普通工具和 Checker 完成同一目标。阶段专属技能、guide_doc、模板和脚本共同构成运行时契约，任何一层改动后都应同步测试。
@@ -218,7 +222,7 @@ ucagent <workspace> <DUT> \
 
 ## 9. 循环停滞保护
 
-`loop_settings.max_stalled_rounds` 是非负整数，默认 `18`，设为 `0` 可关闭。它在每个已结束的模型轮次后检测停滞：同一阶段反复返回相同 Checker 显式诊断会累计；没有新 Check/Complete 且输出目录内任务文件没有变化的轮次也会累计，即使命令行后端正常退出或模型只读取了文件。
+`single.direct.max_stalled_rounds` 是非负整数，默认 `0`，设为 `0` 可关闭。它在每个已结束的模型轮次后检测停滞：同一阶段反复返回相同 Checker 显式诊断会累计；没有新 Check/Complete 且输出目录内任务文件没有变化的轮次也会累计，即使命令行后端正常退出或模型只读取了文件。
 
 阶段切换、新检查通过或批次推进会清零；显式诊断变化从 `1` 重新计数。没有新检查时，输出任务文件的创建、修改或删除也会清零。文件变化根据路径、大小和修改时间判断；隐藏目录、符号链接、缓存、日志、临时文件及波形数据不作为进展。若新检查仍返回相同诊断，写入文件本身不会抵消该次失败。
 
