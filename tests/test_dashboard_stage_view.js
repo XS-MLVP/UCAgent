@@ -36,6 +36,18 @@ const stages = [
   {index:3, title:'Later', is_completed:false},
 ];
 
+test('Activity distinguishes a live service from a failed model and an outstanding check', async () => {
+  const activity = {service:'ready', loop:'failed', reason:'rate_limited', check:'Check',
+    last_activity_at:1, next_action:'Wait for the current check.'};
+  const view = page(agentHtml, 'async function fetchRuntimeActivity()', 'async function fetchRuntimeStatus()', {
+    _subWorkspace:'', apiFetch:async () => ({data:activity}),
+  });
+  await view.run('fetchRuntimeActivity()');
+  const text = view.elements['#runtime-activity'].textContent;
+  assert.match(text, /Service: ready · Model: failed \(rate_limited\) · Check: Check/);
+  assert.match(text, /Wait for the current check/);
+});
+
 for (const saved of [false, true]) {
   test(`Agent ${saved ? 'saved' : 'live'} view displays stage state and metadata`, async () => {
     const p = page(agentHtml, 'async function fetchMission()', '\nfunction getOutcomeShowCount', {

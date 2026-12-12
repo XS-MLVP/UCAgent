@@ -15,6 +15,7 @@ import logging
 from tempfile import SpooledTemporaryFile
 from pathlib import Path
 import random
+import re
 import shlex
 import threading
 import time
@@ -97,6 +98,7 @@ class OperationRecord:
 
     archive: tuple[int, int] | None = None
     error_summary: dict | None = None
+    failure_kind: str | None = None
 
     def snapshot(self, *, details=True):
         """Return detached metadata, optionally including in-memory result payloads."""
@@ -430,6 +432,9 @@ class OperationExecutor:
             with self._lock:
                 # A model transport can return before an in-flight MCP check ends.
                 # Condition.wait releases this lock so the tool can finish normally.
+                if record.model and error:
+                    message = str(error.get('message', '')).lower()
+                    record.failure_kind = 'rate_limited' if re.search(r'\b429\b|too many requests', message) else 'model_error'
                 while record.model and self.stages is not None and self.stages._active is not None:
                     self.stages._idle.wait()
                 record.result = result
@@ -445,6 +450,17 @@ class OperationExecutor:
                                        session_id=record.session_id, level="ERROR" if error else "INFO")
                 self._finish_record(record)
             self.on_change()
+
+    def model_activity(self):
+        """Inspect the model slot and validation reservation without opening archived model output."""
+        with self._lock:
+            record = next((row for row in reversed(self._records.values()) if row.model), None)
+            mutation = self.stages._active if self.stages else None
+            return {'loop': ('failed' if record.failure_kind else record.state) if record else 'idle',
+                    'reason': record.failure_kind if record else None,
+                    'operation_id': record.id if record else None,
+                    'last_activity_at': (record.finished_at or record.started_at or record.created_at) if record else None,
+                    'check': 'validation' if mutation and mutation[1] == 'validation' else None}
 
     def record_result(self, command, result, *, error=None, session_id=None, input_line=None):
         """Give an already completed synchronous command the same queryable result contract."""

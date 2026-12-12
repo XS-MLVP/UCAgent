@@ -42,6 +42,26 @@ def test_submission_status_and_cancellation_follow_real_operation(api):
     assert client.post("/api/interrupt").status_code == 404
 
 
+def test_activity_reports_live_service_after_model_failure_and_pending_check(api):
+    """A failed loop and a live validation must never look like an actively working model."""
+    client, host, runtime = api
+
+    def limited(context):
+        """Simulate a provider refusal after the loop's retry budget is spent."""
+        raise RuntimeError('429 Too Many Requests: private upstream detail')
+
+    operation = host.operations.submit('loop', limited, model=True)
+    assert host.operations.wait(operation['id'], 2)['state'] == 'failed'
+    activity = client.get('/api/runtime/activity').json()['data']
+    assert (activity['service'], activity['loop'], activity['reason']) == ('ready', 'failed', 'rate_limited')
+    assert activity['last_activity_at'] > 0 and 'submit loop once' in activity['next_action']
+    assert 'private upstream detail' not in str(activity)
+    with runtime.owner.stages.mutation('validation'):
+        checking = client.get('/api/runtime/activity').json()['data']
+        assert checking['check'] == 'validation' and 'Wait' in checking['next_action']
+    assert client.get('/api/runtime/activity').json()['data']['check'] is None
+
+
 def test_failures_authentication_and_unknown_commands_are_explicit(api):
     """A failed shell stays failed, and unknown input never reaches the shell."""
     client, host, _ = api

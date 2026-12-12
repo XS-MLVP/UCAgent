@@ -1348,7 +1348,9 @@ def create_plugin_runtime_hooks(plugins: Sequence[LoadedPlugin]) -> list[Any]:
 
     A hook factory takes no arguments; the returned object may duck-type
     ``snapshot_sections(cfg)``, ``validate_runtime_snapshot(data)``, and
-    ``on_stage_start(workspace)``. For autonomous StageWork, an optional
+    ``on_stage_start(workspace)``. An optional ``runtime_activity_sink(cfg, workspace)``
+    returns a callback for changed, non-secret live execution summaries, or None.
+    For autonomous StageWork, an optional
     ``stage_work_handoff_blocker(manager)`` runs before an external-input
     pause or a completed-stage exit. It must be read-only and return None
     (no objection) or a nonempty continuation instruction. A veto is subject

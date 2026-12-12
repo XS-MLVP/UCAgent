@@ -360,7 +360,7 @@ def get_plugin():
 | `skill_paths` | 插件激活且 Skill 功能开启时复制的 Skill 集合目录 |
 | `workflows` | 可选择的完整配置入口及该工作流专属资源 |
 | `manager_tools` | 扩展可由工作流选择的阶段管理工具 |
-| `runtime_hooks` | 显式提供配置快照与阶段开始 hook |
+| `runtime_hooks` | 提供配置快照、阶段开始或只读运行活动观察。可选 `runtime_activity_sink(cfg, workspace)` 返回回调或 `None`；回调只接收发生变化的服务、模型和检查活动摘要，不能用作验收证据。 |
 | `command_factories` | 向实例共享注册表贡献 Console/TUI/HTTP 命令 |
 | `launch_hooks` | 通过 `PluginLaunchHooks` 提供自定义帮助和启动前回调 |
 
