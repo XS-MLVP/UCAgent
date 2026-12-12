@@ -15,10 +15,37 @@ import threading
 import time
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .evidence import output_root
+from .evidence import DEFAULT_MAX_DEPTH, DEFAULT_MAX_MODULES, output_root
 from . import fmagent, fmagent_config
+
+
+class ScalaMapping(BaseModel):
+    """Identify a Scala declaration in a workspace-relative XiangShan source file."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    path: str = Field(min_length=1)
+    class_name: str = Field(alias="class", min_length=1)
+
+
+class FMAgentAnalysisSettings(BaseModel):
+    """Configure hierarchy capture and analysis-specific review."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    max_depth: int = Field(default=DEFAULT_MAX_DEPTH, ge=0)
+    max_modules: int = Field(default=DEFAULT_MAX_MODULES, ge=1)
+    scala_map: dict[str, ScalaMapping] = Field(default_factory=dict)
+    review_states: bool = True
+    review_reset_port: str = "reset"
+
+    @field_validator("review_reset_port")
+    @classmethod
+    def nonblank_reset_port(cls, value: str) -> str:
+        """Reject an empty port name before starting any work."""
+        if not value.strip():
+            raise ValueError("review_reset_port must be nonempty")
+        return value
 
 
 class FMAgentSettings(BaseModel):

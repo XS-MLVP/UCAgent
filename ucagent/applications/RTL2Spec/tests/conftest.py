@@ -21,6 +21,7 @@ for _entry in (_REPO_ROOT, _PLUGIN_SRC):
 import pytest
 
 from rtl2spec.documents import artifact_paths, generate_port_scaffold
+from rtl2spec.evidence import read_json
 from rtl2spec.tools import RTL2SpecCommand
 from rtl2spec.review import prepare_review
 
@@ -34,6 +35,13 @@ module Sbuffer (
 assign io_result = io_data;
 endmodule
 """
+STATE_RTL = RTL.replace('endmodule', """logic ready_q, status_q;
+always_ff @(posedge clock or posedge reset)
+  if (reset) ready_q <= 1'b0;
+  else ready_q <= io_data[0];
+always_ff @(posedge clock) status_q <= io_data[1];
+wire flag = ready_q | status_q;
+endmodule""")
 
 
 def executable(path: Path, text: str) -> None:
@@ -113,11 +121,69 @@ count = Path(os.environ['RTL2SPEC_WORKSPACE']) / '.cache/compiler-calls'
 count.write_text(str(int(count.read_text()) + 1) if count.exists() else '1')
 time.sleep(float(os.environ.get('RTL2SPEC_TEST_DELAY', '0')))
 if not os.environ.get('RTL2SPEC_TEST_NO_RTL'):
-    (target / 'Sbuffer.sv').write_text({RTL!r})
+    rtl = {RTL!r}
+    if os.environ.get('RTL2SPEC_TEST_HIERARCHY'):
+        rtl = rtl.replace('endmodule', 'Child a();\\nChild b();\\nendmodule')
+        (target / 'Child.sv').write_text(os.environ.get('RTL2SPEC_TEST_CHILD_RTL',
+                                                     'module Child; Leaf grandchild(); endmodule\\n'))
+        (target / 'Leaf.sv').write_text('module Leaf; endmodule\\n')
+        (target / 'source-files.f').write_text('Sbuffer.sv Child.sv Leaf.sv\\n')
+    if os.environ.get('RTL2SPEC_TEST_STATE_RTL'):
+        rtl = os.environ['RTL2SPEC_TEST_STATE_RTL']
+        if rtl == '1':
+            rtl = {STATE_RTL!r}
+    macro = os.environ.get('RTL2SPEC_TEST_FUNCTION_MACRO')
+    if macro:
+        definition = '`define PASS(x) x\\n'
+        if macro != '1':
+            header = target / 'defs.svh'
+            if macro == 'header':
+                header.write_text(definition)
+                with header.open('a') as stream:
+                    stream.write('`define PORT_MSB 7\\n')
+                rtl = rtl.replace('[7:0]', '[`PORT_MSB:0]')
+            elif macro in ('external', 'linked'):
+                (target.parent / 'defs.svh').write_text(definition)
+                if macro == 'linked':
+                    header.symlink_to('../defs.svh')
+            include = '../defs.svh' if macro == 'external' else 'defs.svh'
+            definition = '`include "' + include + '"\\n'
+        rtl = definition + rtl.replace('assign io_result = io_data;', 'assign io_result = `PASS(io_data);')
+    zero_ports = os.environ.get('RTL2SPEC_TEST_ZERO_PORTS')
+    if zero_ports:
+        empty = 'module Sbuffer; endmodule\\n'
+        rtl = '`ifdef UNUSED\\n' + rtl + '`else\\n' + empty + '`endif\\n' if zero_ports == 'conditional' else empty
+    if os.environ.get('RTL2SPEC_TEST_INVALID_RTL_BODY'):
+        rtl = rtl.replace('assign io_result = io_data;', 'assign io_result = ;')
+    (target / 'Sbuffer.sv').write_text(rtl)
+    if os.environ.get('RTL2SPEC_TEST_FILELIST'):
+        (target / 'filelist.f').write_text('Sbuffer.sv\\n')
 sys.exit(int(os.environ.get('RTL2SPEC_TEST_RC', '0')))
 ''',
     )
     return root
+
+
+@pytest.fixture
+def hierarchy_workspace(workspace, monkeypatch):
+    """Capture a repeated child and a depth-two grandchild through the compiler stub."""
+    monkeypatch.setenv("RTL2SPEC_TEST_HIERARCHY", "1")
+    return workspace
+
+
+@pytest.fixture
+def capture_evidence(hierarchy_workspace):
+    """Run the public evidence action with a selectable output and capture settings."""
+    def capture(output="outputs", settings=None):
+        """Return the manifest produced by the packaged command."""
+        root = hierarchy_workspace
+        tool = RTL2SpecCommand(workspace=str(root), output_dir=output,
+                               write_dirs=[output, ".cache", "third_party/XiangShan"], analysis=settings)
+        result = tool._run("evidence", "Sbuffer")
+        assert result["ok"], json.dumps(result, ensure_ascii=False, indent=2)
+        return read_json(root / output / "evidence/manifest.json")
+
+    return capture
 
 
 @pytest.fixture

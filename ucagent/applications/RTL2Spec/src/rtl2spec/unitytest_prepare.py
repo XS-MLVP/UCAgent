@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .evidence import local_path, read_json
 from .generic_evidence import generic_input_preflight
-from .runtime import SCRIPTS
+from .runtime import SCRIPTS, preflight_environment
 
 
 def handoff_documents(source: Path, destination: Path, module: str) -> None:
@@ -50,7 +50,7 @@ def run_logged(command: list[str], cwd: Path, log: Path, *, env: dict | None = N
 
 
 def generation_inputs(workspace: Path, module: str, config: str, fresh: bool,
-                      logs: Path) -> tuple[Path, Path]:
+                      logs: Path, *, scala_map: object = None) -> tuple[Path, Path]:
     """Use the current explicit generation result, invoking its entry at most once for reuse."""
     result_path = local_path(workspace, f".cache/generation-{module}.json")
     available = False
@@ -67,7 +67,10 @@ def generation_inputs(workspace: Path, module: str, config: str, fresh: bool,
         if fresh:
             raise ValueError(f"Fresh mission has no usable generation result/filelist: {result_path}")
         result_path.parent.mkdir(parents=True, exist_ok=True)
-        env = dict(os.environ, RTL2SPEC_WORKSPACE=str(workspace), XIANGSHAN_ROOT=str(workspace / "third_party/XiangShan"),
+        if scala_map is not None and not isinstance(scala_map, dict):
+            raise ValueError('fmagent.analysis.scala_map must map RTL modules to Scala declarations')
+        env = preflight_environment(workspace, module, {'scala_map': scala_map or {}})
+        env.update(RTL2SPEC_WORKSPACE=str(workspace), XIANGSHAN_ROOT=str(workspace / "third_party/XiangShan"),
                    RTL2SPEC_CACHE=str(workspace / ".cache"), RTL2SPEC_PYTHON=sys.executable)
         run_logged(["bash", str(SCRIPTS / "generate_rtl.sh"), "--module", module, "--config", config,
                     "--result", str(result_path)], workspace, logs / "generation.log", env=env)
@@ -103,7 +106,7 @@ def parameter_template(parameters: dict, module: str, directory: Path) -> Path:
 
 
 def prepare_hardware(workspace: Path, verification: Path, source: Path, module: str,
-                     config: str, *, generic: bool, fresh: bool) -> None:
+                     config: str, *, generic: bool, fresh: bool, scala_map: object = None) -> None:
     """Build only Verilator/FST, keeping full compilation inputs out of analysis scope."""
     for tool in ("picker", "verilator"):
         if not shutil.which(tool):
@@ -129,7 +132,7 @@ def prepare_hardware(workspace: Path, verification: Path, source: Path, module: 
         filelist.write_text("\n".join(lines) + "\n", encoding="utf-8")
         parameters = compilation["parameters"]
     else:
-        rtl, filelist = generation_inputs(workspace, module, config, fresh, logs)
+        rtl, filelist = generation_inputs(workspace, module, config, fresh, logs, scala_map=scala_map)
         base = workspace
         manifest = source / "evidence/manifest.json"
         related = read_json(manifest).get("related_sources", []) if manifest.is_file() else []

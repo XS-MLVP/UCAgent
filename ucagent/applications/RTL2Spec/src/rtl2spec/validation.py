@@ -120,6 +120,7 @@ def validate(
     output_dir: str = "outputs",
     check_acceptance_record: bool = True,
     export_figures: bool = False,
+    analysis: bool = False,
 ) -> dict:
     """Validate current phase artifacts; the publisher may check final content before issuing a receipt."""
     errors: list[dict] = []
@@ -127,9 +128,14 @@ def validate(
     artifact = f"{output_dir}/evidence/manifest.json"
     metadata_action = "generic_metadata" if generic else "metadata"
     try:
-        evidence_validator = validate_generic_evidence if generic else validate_evidence
         source_field = "source_baseline" if generic else "xiangshan_commit"
-        manifest, ports = evidence_validator(root, module, config, output_dir)
+        if generic:
+            manifest, ports = validate_generic_evidence(root, module, config, output_dir)
+        else:
+            from .evidence import XIANGSHAN_SCHEMA_VERSION
+
+            manifest, ports = validate_evidence(root, module, config, output_dir,
+                                               expected_schema=XIANGSHAN_SCHEMA_VERSION if analysis else 2)
         if manifest["generation_status"] == "partial":
             warnings.append(
                 "RTL generation was partial; document the downstream failure and limit conclusions to the available module RTL."

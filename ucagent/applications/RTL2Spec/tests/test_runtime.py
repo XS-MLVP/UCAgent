@@ -680,6 +680,7 @@ def test_cached_status_cannot_be_upgraded_by_editing_logs(
     """Unsigned ancillary cache files cannot turn partial generation into success."""
     monkeypatch.setenv("RTL2SPEC_TEST_RC", "7")
     assert command._run("evidence", "Sbuffer")["ok"]
+    fresh = read_json(workspace / "outputs/evidence/manifest.json")
     folder = next((workspace / ".cache/rtl").iterdir())
     (folder / "generation.exit-code").write_text("0\n")
     (folder / "tool_versions.json").write_text('{"java": "fabricated"}')
@@ -689,6 +690,7 @@ def test_cached_status_cannot_be_upgraded_by_editing_logs(
     manifest = read_json(workspace / "outputs/evidence/manifest.json")
     assert manifest["generation_status"] == "partial"
     assert manifest["tool_versions"]["java"] != "fabricated"
+    assert all(manifest[key] == fresh[key] for key in ("generation_status", "command", "generator_flags", "tool_versions"))
     assert (workspace / ".cache/compiler-calls").read_text() == "1"
 
 

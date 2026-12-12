@@ -181,6 +181,44 @@ def test_fresh_missing_generation_stops_without_rebuild(tmp_path, monkeypatch):
         generation_inputs(tmp_path, "Block", "Custom", True, tmp_path)
 
 
+def test_xiangshan_reuse_clears_inherited_scala_override(workspace, monkeypatch):
+    """Document reuse runs the shipped preflight and stops before compiling a missing class."""
+    source = workspace / "third_party/XiangShan"
+    (source / "src/main/scala/Sbuffer.scala").write_text("class BufferImpl\n")
+    subprocess.run([
+        "git", "-C", str(source), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "commit", "-qam", "Declare only BufferImpl",
+    ], check=True, capture_output=True)
+    monkeypatch.setenv("RTL2SPEC_PREFLIGHT_SCALA_CLASS", "NoSuchClass")
+    logs = workspace / "logs"
+    logs.mkdir()
+
+    with pytest.raises(ValueError, match="Command exited 1; preserved log:"):
+        generation_inputs(workspace, "Sbuffer", "DefaultConfig", False, logs)
+    assert "Chisel class not found under src/main/scala: Sbuffer" in (logs / "generation.log").read_text()
+    assert not (workspace / ".cache/compiler-calls").exists()
+
+
+def test_analysis_reuse_rebuild_uses_only_top_scala_mapping(workspace, monkeypatch):
+    """Use the top mapping when the actual generator must rebuild the hardware."""
+    project = workspace / 'third_party/XiangShan'
+    scala = project / 'src/main/scala/Sbuffer.scala'
+    scala.write_text('class BufferImpl\n')
+    subprocess.run(['git', '-C', str(project), '-c', 'user.name=Fixture', '-c',
+                    'user.email=fixture@example.invalid', 'commit', '-qam', 'Map DUT class'],
+                   check=True, capture_output=True)
+    monkeypatch.setenv('RTL2SPEC_PREFLIGHT_SCALA_CLASS', 'IgnoredClass')
+    monkeypatch.setenv('RTL2SPEC_TEST_FILELIST', '1')
+    logs = workspace / 'logs'
+    logs.mkdir()
+    rtl, filelist = generation_inputs(workspace, 'Sbuffer', 'DefaultConfig', False, logs, scala_map={
+        'Sbuffer': {'path': scala.relative_to(workspace).as_posix(), 'class': 'BufferImpl'},
+        'Child': 'unused',
+    })
+    assert rtl.is_file() and filelist.is_file()
+    assert (workspace / '.cache/compiler-calls').read_text() == '1'
+
+
 @pytest.mark.parametrize("failure", ["picker", "example", None])
 def test_generic_native_preparation_and_failure_logs(tmp_path, monkeypatch, failure):
     """File order/include/macros and FST survive; failures keep artifacts without retries."""

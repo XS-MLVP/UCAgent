@@ -29,28 +29,53 @@ def syntax_tree(text: str):
     if "`" in text:
         from .verilog import VerilogPreprocessor
 
-        text = VerilogPreprocessor().process(text)[0]
-    tree = slang.SyntaxTree.fromText(text)
+        tree = slang.SyntaxTree.fromText(VerilogPreprocessor().process(text)[0])
+    else:
+        tree = slang.SyntaxTree.fromText(text)
+    check_syntax(slang, tree)
+    return slang, tree
+
+
+def check_syntax(slang, tree) -> None:
+    """Report bounded syntax diagnostics from the current compilation unit."""
     errors = [item for item in tree.diagnostics if item.isError()]
     if errors:
         details = slang.DiagnosticEngine.reportAll(tree.sourceManager, errors[:5])
         raise ValueError("Invalid SystemVerilog source: " + details[:2000])
-    return slang, tree
+
+
+def module_declarations(slang, tree, module: str) -> list:
+    """Find active declarations for the selected module."""
+    declarations = []
+
+    def visit(node):
+        """Collect matching module declarations from the syntax tree."""
+        if (isinstance(node, slang.SyntaxNode) and node.kind == slang.SyntaxKind.ModuleDeclaration
+                and node.header.name.valueText == module):
+            declarations.append(node)
+
+    tree.root.visit(visit)
+    return declarations
 
 
 def module_lines(text: str, module: str) -> list[int]:
     """Locate actual module declarations, excluding comments and string literals."""
     slang, tree = syntax_tree(text)
-    lines = []
+    return [slang_source_line(tree, node.sourceRange.start) for node in module_declarations(slang, tree, module)]
 
-    def visit(node):
-        """Collect the selected module's declaration lines from the syntax tree."""
-        if (isinstance(node, slang.SyntaxNode) and node.kind == slang.SyntaxKind.ModuleDeclaration
-                and node.header.name.valueText == module):
-            lines.append(tree.sourceManager.getLineNumber(node.sourceRange.start))
 
-    tree.root.visit(visit)
-    return lines
+def active_module_header(slang, tree, module: str) -> str:
+    """Render the header only after verifying the module has a unique active declaration."""
+    declarations = module_declarations(slang, tree, module)
+    if len(declarations) != 1:
+        raise ValueError(f"expected exactly one definition of {module}, found {len(declarations)}")
+    printer = slang.SyntaxPrinter()
+    printer.setIncludeComments(False)
+    printer.setIncludeDirectives(False)
+    printer.setIncludeSkipped(False)
+    printer.setExpandMacros(True)
+    printer.print(declarations[0].header)
+    return printer.str().strip()
 
 
 def elaborated_top(text: str, module: str, overrides: dict | None):

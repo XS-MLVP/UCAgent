@@ -24,6 +24,7 @@ from .documents import artifact_paths
 from .expert_review import bundle_name
 from .figures import export_enabled
 from .evidence import local_path, output_root
+from .fmagent_workflow import FMAgentAnalysisSettings
 
 
 class RTL2SpecCommandArgs(BaseModel):
@@ -124,6 +125,8 @@ class RTL2SpecCommand(UCTool):
     write_dirs: list[str] = Field(default_factory=list)
     un_write_dirs: list[str] = Field(default_factory=list)
     command_timeout: int = Field(default=3600, gt=0)
+
+    analysis: FMAgentAnalysisSettings | None = None
 
     def _run(
         self,
@@ -333,6 +336,8 @@ class RTL2SpecCommand(UCTool):
         ]
         if self.export_figures and action in {'finalize', 'generic_finalize'}:
             command.append('--export-figures')
+        if action in {'preflight', 'evidence', 'validate', 'lint'} and self.analysis is not None:
+            command.extend(["--analysis", self.analysis.model_dump_json(by_alias=True)])
         for related in args.related_modules:
             command.extend(["--related-module", related])
         for related in args.related_files:
