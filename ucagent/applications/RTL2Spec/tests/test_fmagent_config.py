@@ -11,6 +11,13 @@ from rtl2spec import fmagent_config
 from rtl2spec.fmagent_config import bind_paths, plugin_source_root, resolve_paths
 
 
+def test_official_default_pin():
+    """Identify the default acquisition target without contacting it."""
+    assert fmagent_config.DEFAULT_REPO == "https://github.com/fmagent-project/FM-Agent"
+    assert fmagent_config.DEFAULT_BRANCH == "main"
+    assert fmagent_config.DEFAULT_COMMIT == "6544919f9cbcbcc6aba75cc56edc05a6d0901b4f"
+
+
 @pytest.fixture
 def local_plugin(tmp_path, monkeypatch):
     """Isolate all local configuration writes from the actual plugin source checkout."""
