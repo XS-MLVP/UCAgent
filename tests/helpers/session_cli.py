@@ -199,23 +199,6 @@ async def main():
                     emit("turn.completed", usage={"input_tokens": 10, "output_tokens": 4})
                     return
                 tips = await call("CurrentTips")
-                if "--relay-fixture" in options:
-                    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-                    from relay_fakes import decision, sub_action
-                    if "SubAgentTool" in names:
-                        name, arguments = decision(tips)
-                        await call(name, **arguments)
-                    else:
-                        source = ""
-                        for index in range(6):
-                            name, arguments = sub_action(index, tips, source)
-                            result = await call(name, **arguments)
-                            if index == 1:
-                                source = str(result)
-                            if name == "Check":
-                                assert result["check_pass"], result
-                    emit("turn.completed", usage={"input_tokens": 10, "output_tokens": 4})
-                    return
                 if "SubAgentTool" in names:
                     assert not names & {"EditTextFile", "Complete", "SubmitTaskResult"}
                     if any(flag in options for flag in ("--pause-fixture", "--restart-fixture")) and not Path("operator-ready.txt").is_file():

@@ -809,3 +809,58 @@ def test_stop_still_terminates_when_rejected_or_explicitly_forced(managed, monke
         response = client.post(f"/api/task/{task['task_id']}/stop", auth=('', 'operator-test'), json={'force': force})
         assert response.status_code == 200, response.text
     assert terminated == [force]
+
+
+@pytest.mark.parametrize("upstream", ["accepted", "unaccepted", "tampered", "missing_input"])
+def test_followup_workflow_uses_only_accepted_input_snapshots(managed, tmp_path, upstream):
+    """Prepare a distinct workflow with verified read-only inputs; reject incomplete or altered evidence."""
+    from uuid import uuid4
+
+    server, request = managed
+    source = prepare(server, request)
+    if upstream != "unaccepted":
+        target, _ = complete(server, source)
+        target.write_text("later workspace edits")
+        if upstream == "tampered":
+            accepted, _ = server._accepted_artifact(source["task_id"], source["client_id"], "out/result.txt")
+            accepted.chmod(0o644)
+            accepted.write_text("tampered")
+
+    plugin = tmp_path / "consumer"
+    plugin.mkdir()
+    module = "consumer_" + uuid4().hex
+    (plugin / "ucagent-plugin.toml").write_text(
+        f'schema_version = 1\nname = "evidence-consumer"\nentry = "{module}:get_plugin"\npython_path = "."\n')
+    (plugin / (module + ".py")).write_text('''
+from pathlib import Path
+from ucagent import Plugin, PluginWorkflow
+
+def get_plugin():
+    root = Path(__file__).parent
+    return Plugin(name="evidence-consumer", version="1.0", description="Consume accepted evidence", root=root,
+        workflows=(PluginWorkflow(name="consume", config_file=root / "workflow.yaml",
+            inputs={"inputs/evidence.txt": "Accepted upstream evidence"}),))
+''')
+    (plugin / "workflow.yaml").write_text("output: result\nstage: []\n")
+    followup = {**copy.deepcopy(request), "workflow": "evidence-consumer:consume",
+                "applications": ["evidence-consumer:consume"], "application_sources": [str(plugin)],
+                "submission_key": "consume-1", "inputs": {"inputs/evidence.txt": {
+                    "task_id": source["task_id"], "client_id": source["client_id"], "path": "out/result.txt"}}}
+    if upstream == "missing_input":
+        followup["inputs"] = {}
+    if upstream != "accepted":
+        error, message = {"unaccepted": (FileNotFoundError, "receipt.json"),
+                          "tampered": (ValueError, "digest"),
+                          "missing_input": (ValueError, "exactly these inputs")}[upstream]
+        with pytest.raises(error, match=message):
+            server._run_task_launch(followup)
+        assert len(server._tasks) == 1 and len(server._workspaces) == 1
+        return
+
+    successor = prepare(server, followup)
+    copied = Path(server._get_workspace(successor["workspace_id"])["picker_workspace"]) / "inputs/evidence.txt"
+    assert successor["task_id"] != source["task_id"]
+    assert successor["workspace_id"] != source["workspace_id"]
+    assert copied.read_text() == "evidence" and copied.stat().st_mode & 0o222 == 0
+    assert server._run_task_launch(followup)["task_id"] == successor["task_id"]
+    assert len(server._tasks) == 2 and len(server._workspaces) == 2

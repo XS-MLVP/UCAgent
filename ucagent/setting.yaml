@@ -347,7 +347,6 @@ vibe_coding:
 runtime_options:
   required_mcp_tools: []  # exact tool names required by a single-agent workflow MCP endpoint
   agent_mode: single  # direct Super by default; multi starts Global
-  workflow_handoff_enabled: false
 
 agent_run:
   agent_role: null  # internal child launch only
@@ -624,21 +623,10 @@ multi:
         input_request may explain a missing authoritative input; its prose and checked_sources do not authorize pausing.
         Review recovery_history and actual validation before redispatch. Change the repair strategy or profile; an unchanged
         dispatch is rejected. Unsupported pauses keep planning active under the existing budget. Use owning tools for managed artifacts.
-        When workflow_complete=true and phase is not handoff, summarize verified results without submitting more work.
-        During phase=handoff, follow the handoff instructions and make an explicit tool decision.
+        When workflow_complete=true, summarize verified results without submitting more work.
         StartWorkflow is the user's entry to this loop; do not call it from a planning turn.
         Do not write business files, run tests, advance stages, invent acceptance criteria or equate text with completion.
 
-    prompts:
-      handoff_label: Workflow handoff
-      handoff: |
-        All business stages have passed. Decide the next step for handoff.original_goal,
-        retaining its constraints and later instructions. Inspect accepted artifacts and
-        ListWorkflows. Use RequestNextWorkflow with declared file inputs when more work
-        is needed; use CompleteWorkflowChain only when the goal is satisfied; otherwise
-        PauseWorkflow with verified conditions for a necessary external dependency. Use handoff.transition_token
-        for decisions (planning_token for PauseWorkflow). A request only queues a start.
-        After acceptance, yield immediately. Do not submit stage plans in this phase.
     launch:
       no_embed_tools: null
       loop: true

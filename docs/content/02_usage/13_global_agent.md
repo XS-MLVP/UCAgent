@@ -25,7 +25,7 @@ Global 会准备任务工作区并启动 Super。可以在侧栏选择任务查�
 
 未点名工作流的新单元验证，Global 优先选择可用的 `toffee-ut:ut`。继续已有任务时沿用原工作流；未要求另开独立任务时，优先复用唯一兼容任务，有多个候选时会询问。源码目录须位于项目目录或已配置的来源根目录内。
 
-`--agent-mode multi` 与 `--as-master` 是两种宿主入口，不能放在同一条启动命令中。Multi 自动连接同一项目正在运行的 Master；没有时启动同一 Master 服务。Web 与 Multi 共享任务、工作区、队列和控制接口。跨工作流选择由 Global 负责；不能在公开入口启用 `workflow_handoff_enabled`。Super 通过内部角色启动，只负责当前工作流。
+`--agent-mode multi` 与 `--as-master` 是两种宿主入口，不能放在同一条启动命令中。Multi 自动连接同一项目正在运行的 Master；没有时启动同一 Master 服务。Web 与 Multi 共享任务、工作区、队列和控制接口。跨工作流选择由 Global 负责。Super 通过内部角色启动，只负责当前工作流。
 
 ## 配置工作流目录
 
@@ -270,7 +270,7 @@ Global 任务树每页最多 50 个摘要，`/next`、`/first` 切换页面；�
 
 Global 任务树、Super 页面和 Sub 页面共用主状态 `status` 的展示规则。排队统一展示为 `queued`，
 Master 的进程字段仍保留 `waiting`。Super 进程存活时，
-主状态反映实际执行情况：`idle`、`running`、`pausing`、`paused`、`waiting_human`、`handoff`、
+主状态反映实际执行情况：`idle`、`running`、`pausing`、`paused`、`waiting_human`、
 `completed` 或 `failed`，不会仅因进程存活就显示 `running`。启动、关闭及进程终态优先于
 历史执行快照。`process_status` 单独表达进程生命周期，`evidence_status` 单独表达证据验收。
 

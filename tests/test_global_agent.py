@@ -614,3 +614,27 @@ def test_initial_task_composition_survives_submission_and_affects_reuse(runtime)
     submitted.update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
     second = runtime.start_initial_task(workflow="p:produce", dut_name="dut")
     assert second["task_id"] != first["task_id"]
+
+
+def test_followup_inputs_and_task_identity_survive_global_reopen(runtime):
+    """A downstream Super retains exact accepted input identities without duplicating either task."""
+    source = start(runtime)
+    runtime.client.rows[source["task_id"]].update(
+        process_status="stopped", task_outcome="succeeded", evidence_status="accepted")
+    inputs = {"inputs/a.txt": {"task_id": source["task_id"], "client_id": source["client_id"],
+                               "path": "out/result.txt"}}
+    request = SuperRequest(workflow="p:merge", dut_name="dut", source_workspace=str(runtime.workspace),
+                           instruction="Consume the accepted evidence", inputs=inputs)
+    successor = runtime.start_super(request, request_id="request")
+    assert successor["task_id"] != source["task_id"]
+    submitted = [body for method, endpoint, body in runtime.client.calls if endpoint == "/api/tasks"]
+    assert len(submitted) == 2 and submitted[-1]["inputs"] == inputs
+    runtime.client.rows[successor["task_id"]]["process_status"] = "running"
+    restored = AgentSessions(runtime.service, runtime.workspace, client=runtime.client)
+    try:
+        resumed = restored.start_super(request, request_id="reopened")
+        assert resumed["task_id"] == successor["task_id"]
+        assert resumed["workspace_id"] == successor["workspace_id"]
+        assert len([call for call in runtime.client.calls if call[1] == "/api/tasks"]) == 2
+    finally:
+        restored.close()

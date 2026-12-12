@@ -160,14 +160,6 @@ def supervisor_tools(agent):
         ("StartWorkflow", "Start the configured Super model's planning/execution loop. Requires a non-blank supervisor backend.", WorkflowArgs, "start_workflow"),
         ("PauseWorkflow", "Request an external pause after checking delegation and authorized alternatives. Supply conditions whose necessity and absence can be verified from the task contract, actual Checker result or a registered trusted probe. A missing preference or self-reported difficulty is not an external dependency. Unsupported requests keep planning active.", PauseArgs, "pause_workflow"),
     ]
-    if getattr(agent, "workflow_handoff_settings", None) is not None:
-        from ucagent.core.workflow.contracts import NextWorkflow, EndChain
-        definitions.extend([
-            ("ListWorkflows", "List permitted successor workflows and required inputs.", NoArgs, "list_workflows"),
-            ("RequestNextWorkflow", "Request a successor during handoff. Accepted means queued; yield after success.", NextWorkflow, "request_next_workflow"),
-            ("CompleteWorkflowChain", "End the chain after accepted deliverables satisfy the original goal.", EndChain, "complete_workflow_chain"),
-            ("WorkflowTransitionStatus", "Inspect chain progress and lifecycle errors without advancing it.", NoArgs, "workflow_transition_status"),
-        ])
     return tools + [SupervisorTool(name=name, description=description, args_schema=schema,
                                   service=agent.multi_agent, action=action)
                     for name, description, schema, action in definitions]

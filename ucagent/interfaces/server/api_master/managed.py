@@ -200,7 +200,7 @@ class ManagedWorkflowMixin:
         else:
             req["use_skill"] = profile.task["skill.use_skill"]
         req.pop("extra_skill_path", None)
-        override.update({"runtime_options.agent_mode": "multi", "runtime_options.workflow_handoff_enabled": False,
+        override.update({"runtime_options.agent_mode": "multi",
                          "agent_run.agent_role": "super", "agent_run.task_id": req["task_id"],
                          "agent_run.workspace_id": req["workspace_id"], "agent_run.client_id": req["client_id"],
                          "agent_run.result_path": str(history / "run_result.json")})

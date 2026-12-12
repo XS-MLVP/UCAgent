@@ -164,8 +164,6 @@ def prepare_task(agent, options):
     agent.global_catalog = prepared.global_catalog
     from ucagent.core.multi_agent.super_agent.contracts import load_settings
     agent.multi_agent_settings = load_settings(agent.cfg, agent.workspace)
-    from ucagent.core.workflow.contracts import load_handoff_settings
-    agent.workflow_handoff_settings = load_handoff_settings(agent.cfg)
     from ucagent.core.multi_agent.global_agent.session_contracts import load_global_settings
     agent.global_agent_settings = load_global_settings(agent.cfg)
     agent_run_id = agent.cfg.get_value("agent_run.task_id", None)
@@ -345,8 +343,7 @@ def assemble_tools(agent, options):
     conflicting_plugin_names = sorted((tool.name for tool in agent.tool_list_plugin if tool.name in non_plugin_names))
     if conflicting_plugin_names:
         raise ValueError(f'Plugin tool names conflict with registered UCAgent tools: {conflicting_plugin_names}')
-    if not getattr(options, '_defer_workspace_activation', False):
-        os.environ['UCAGENT_WORKSPACE'] = agent.workspace
+    os.environ['UCAGENT_WORKSPACE'] = agent.workspace
     agent.planning_tools = []
     agent.force_todo = options.force_todo
     if options.interaction_mode == 'standard' and options.force_todo or options.use_todo_tools:

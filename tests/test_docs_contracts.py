@@ -184,3 +184,18 @@ def test_multi_examples_validate_current_profiles_and_task_references(locale):
         plan = TaskPlan.model_validate(document)
         assert plan.tasks[0].task_ref == "work"
         assert plan.tasks[0].profile == "analyst"
+
+
+@pytest.mark.parametrize("locale", ("", ".en"))
+def test_workflow_chaining_example_uses_current_super_input_contract(locale):
+    """The documented input mapping pins an accepted task execution using the public schema."""
+    import json
+    from ucagent.core.multi_agent.global_agent.session_contracts import SuperRequest
+
+    source = (CONTENT / f"02_usage/12_workflow_handoff{locale}.md").read_text()
+    example = re.search(r"```json\n(.*?)```", source, re.DOTALL)
+    assert example
+    request = SuperRequest.model_validate(json.loads(example[1]))
+    assert set(request.inputs) == {"inputs/payload.json"}
+    reference = request.inputs["inputs/payload.json"]
+    assert reference.task_id and reference.client_id and reference.path == "result_a/payload.json"

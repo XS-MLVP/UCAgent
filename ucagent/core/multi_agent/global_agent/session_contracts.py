@@ -1,9 +1,10 @@
 """Strict contracts for long-lived Global sessions and on-demand Supers."""
 from __future__ import annotations
 
+from pathlib import PurePosixPath
 from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from ucagent.core.workflow.contracts import canonical_file
 from ucagent.core.agent.settings import AgentSettings, LaunchSettings, agent_patch
 from ucagent.core.multi_agent.super_agent.contracts import DelegationSettings
 
@@ -11,9 +12,19 @@ ID_PATTERN = r"^[A-Za-z0-9_-]{1,80}$"
 TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled"})
 PROTECTED_OVERRIDES = frozenset({
     "applications", "workflow_config_file", "plugin", "plugin.selectors", "runtime_options", "runtime_options.agent_mode", "agent_run", "agent_run.agent_role",
-    "runtime_options.workflow_handoff_enabled", "agent_run.task_id", "agent_run.client_id", "agent_run.workspace_id",
+    "agent_run.task_id", "agent_run.client_id", "agent_run.workspace_id",
     "agent_run.result_path", "agent_run.session_dir",
 })
+
+def canonical_file(value, *, inputs_only=False):
+    """Return a canonical relative file path, excluding credentials and framework resources."""
+    path = PurePosixPath(value)
+    if (not value or "\\" in value or path.is_absolute() or path.as_posix() != value
+            or ".." in path.parts or not path.parts or any(p.startswith(".") for p in path.parts)
+            or path.parts[0] == "guide_doc" or (inputs_only and (len(path.parts) < 2 or path.parts[0] != "inputs"))):
+        raise ValueError("Use canonical relative data files; target files must be under inputs/")
+    return path
+
 
 class StrictContract(BaseModel):
     """Reject undeclared fields and coercion at the shared task boundary."""
@@ -137,8 +148,6 @@ def load_global_settings(cfg):
     from ucagent.core.multi_agent.mode import agent_role
     if agent_role(cfg) != "global":
         return None
-    if cfg.get_value("runtime_options.workflow_handoff_enabled", False):
-        raise ValueError("Multi workflow chaining belongs to Global; disable workflow_handoff_enabled")
     import copy
     raw = cfg.get_value("multi.global.policy", {})
     raw = copy.deepcopy(raw.as_dict() if hasattr(raw, "as_dict") else raw)
