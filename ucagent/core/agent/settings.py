@@ -314,7 +314,12 @@ def resolve_agent_config(cfg, scope=None, *, role_agent=None):
         raise ValueError("Sub agent settings do not support loop_settings or embed")
     data = cfg.as_dict()
     data.pop("agent", None)
-    result = Config(deepcopy(data))
+    data = deepcopy(data)
+    result = Config()
+    # Task template values are a plain mapping used by stage and checker code.
+    if "_temp_cfg" in data:
+        result._temp_cfg = data.pop("_temp_cfg")
+    result.from_dict(data)
     paths = ["common.agent"]
     if scope == "single":
         paths.append("single.agent")
