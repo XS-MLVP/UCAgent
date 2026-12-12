@@ -479,7 +479,11 @@ def create_tools(context: PluginContext) -> list[UCTool]:
 
     launch = load_runtime_config(str(context.workspace)).get("launch_context") or {}
     selector = launch.get("workflow_ref")
-    if selector not in {f"rtl2spec:{workflow.name}" for workflow in get_plugin().workflows}:
+    applications = launch.get("applications", [])
+    # The core records the owner by its qualified workflow and additional apps by bare ID.
+    additional = ("rtl2spec" in applications and selector in applications
+                  and ":" in selector and not selector.startswith("rtl2spec:"))
+    if not additional and selector not in {f"rtl2spec:{workflow.name}" for workflow in get_plugin().workflows}:
         raise ValueError(f"launch_context.workflow_ref must identify an RTL2Spec workflow; found {selector!r}")
     analysis = settings_from_cfg(context.cfg, selector) if selector == ANALYSIS_REF else None
     return [

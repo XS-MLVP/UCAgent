@@ -185,6 +185,32 @@ def test_direct_entry_rejects_explicit_analysis_partition(workspace, selected):
         launch(workspace, workflow=f"rtl2spec:{selected}", config=[{"fmagent": {"analysis": {}}}])
 
 
+@pytest.mark.parametrize("fmagent", [{"mode": "reuse"}, {"mode": "reuse", "enabled": False}])
+def test_analysis_launcher_validates_resolved_fmagent_settings(workspace, tmp_path, monkeypatch, fmagent):
+    """Use the workflow default and reject an explicit false after resolving the same YAML."""
+    from ucagent.interfaces.cli.arguments import get_args
+
+    config = tmp_path / "analysis.yaml"
+    config.write_text(yaml.safe_dump({
+        "rtl2spec": {"workspace": str(workspace), "module": "Sbuffer", "workflow": ANALYSIS_WORKFLOW,
+                     "export_docs": False},
+        "fmagent": fmagent,
+    }))
+    calls = []
+    monkeypatch.setattr("rtl2spec.launch.os.execv", lambda executable, command: calls.append(command))
+    assert launch_main(["--config", str(config)]) == 0
+    (command,) = calls
+    args = get_args(command[4:])
+    assert args.applications == [SELECTOR]
+    if fmagent.get("enabled") is False:
+        with pytest.raises(ValueError, match="requires fmagent.enabled: true"):
+            launch(workspace, workflow=args.applications[0], config_file=args.config, no_history=args.no_history)
+    else:
+        agent = launch(workspace, workflow=args.applications[0], config_file=args.config, no_history=args.no_history)
+        settings = fmagent_workflow.settings_from_cfg(agent.cfg, SELECTOR)
+        assert (settings.enabled, settings.mode, settings.submodule) == (True, "reuse", ".")
+
+
 @pytest.mark.parametrize('entry', ['yaml', 'position', 'option'])
 def test_run_probes_on_first_evidence(hierarchy_workspace, tmp_path, monkeypatch, entry):
     """Send no external requests until the evidence action and stop before compile on a bad version."""

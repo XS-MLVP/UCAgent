@@ -11,7 +11,7 @@ import pytest
 
 from rtl2spec.plugin import get_plugin
 from rtl2spec.checkers import RTL2SpecArtifactsChecker
-from rtl2spec.tools import RTL2SpecCommand, create_tools
+from rtl2spec.tools import RTL2SpecCommand, RTL2SpecCommandArgs, create_tools
 from ucagent.core.plugins import (
     LoadedPlugin,
     collect_plugin_resources,
@@ -26,7 +26,7 @@ from ucagent import (
     PluginError,
 )
 import ucagent
-from ucagent import to_mcp_tool
+from ucagent import VerifyAgent, load_runtime_config, to_mcp_tool
 from ucagent.util.file_policy import is_file_writeable
 from ucagent.util.functions import get_tools_from_cfg
 
@@ -283,11 +283,37 @@ def test_registered_tool_obeys_agent_and_mcp_filters(tmp_path, runtime_snapshot,
     assert [to_mcp_tool(tool).name for tool in tools] == expected
 
 
-@pytest.mark.parametrize("selector", [None, "rtl2spec:unknown", "unittest:unittest"])
-def test_factory_requires_known_workflow_ref(tmp_path, runtime_snapshot, selector):
+def test_rtl2spec_can_contribute_tools_to_another_application(tmp_path, monkeypatch):
+    """Assemble the ordinary RTL2Spec tool under another application's workflow."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    plugin = get_plugin()
+    applications = ["toffee-ut:ut", "rtl2spec"]
+    agent = VerifyAgent(
+        workspace=str(tmp_path / "work"), dut_name="Sbuffer", output="outputs",
+        applications=applications, plugins=[LoadedPlugin(plugin, plugin.name, "test")],
+        no_history=True, no_embed_tools=True,
+        cfg_override=[{"common.agent.backend.key_name": "blank"}, {"common.agent.langfuse.enable": False},
+                      {"skill.use_skill": False}],
+    )
+    launch = load_runtime_config(str(tmp_path / "work"))["launch_context"]
+    assert launch["applications"] == applications
+    assert launch["workflow_ref"] == "toffee-ut:ut"
+    assert agent.stage_manager.stage_index == 0
+    tool = next(tool for tool in agent.test_tools if tool.name == "RTL2SpecCommand")
+    assert tool.args_schema is RTL2SpecCommandArgs
+    assert tool.analysis is None and not tool.probe_fmagent_analysis
+
+
+@pytest.mark.parametrize("selector,applications", [
+    (None, ["toffee-ut:ut", "rtl2spec"]),
+    ("rtl2spec:unknown", ["rtl2spec:unknown"]),
+    ("unittest:unittest", ["rtl2spec:xiangshan-design-document"]),
+    ("unittest:unittest", ["toffee-ut:ut", "rtl2spec"]),
+])
+def test_factory_requires_known_workflow_ref(tmp_path, runtime_snapshot, selector, applications):
     """Reject missing or unknown launch identity before choosing a tool schema."""
     snapshot = json.loads(runtime_snapshot.read_text())
-    snapshot['launch_context']['workflow_ref'] = selector
+    snapshot['launch_context'].update(workflow_ref=selector, applications=applications)
     runtime_snapshot.write_text(json.dumps(snapshot))
     context = PluginContext(tmp_path, "outputs", ("outputs",), (), None, get_plugin().root)
     with pytest.raises(ValueError, match=r"launch_context\.workflow_ref"):

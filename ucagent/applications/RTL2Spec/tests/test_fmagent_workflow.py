@@ -31,7 +31,7 @@ def run_reuse(project):
 
 
 @pytest.mark.parametrize("value", [{"enabled": "false"}, {"resume": 1}, {"isolate": 0},
-                                   {"root": "/old"}, {"python": "/old"}, {"mode": "other"},
+                                   {"root": "/old"}, {"python": "/old"}, {"mode": "other"}, {"analysis": {}},
                                    {"mode": "reuse", "resume": True}, {"mode": "reuse", "isolate": True},
                                    {"submodule": "../escape"}, {"submodule": "/absolute"}, {"submodule": ""}])
 def test_strict_settings(value):
@@ -179,7 +179,7 @@ sys.exit(''' + str(exit_code) + ''')
 def test_analysis_subprocess_handoff_and_migration(hierarchy_workspace, capture_evidence, native_stub, monkeypatch, exit_code):
     """Pass verified handoff bytes only to analysis and preserve all native output on failure."""
     root = hierarchy_workspace
-    settings = workflow.FMAgentSettings(enabled=True)
+    settings = workflow.settings_for_workflow({"enabled": True}, workflow.ANALYSIS_REF)
     capture_evidence(settings=settings.analysis)
     monkeypatch.setenv("RTL2SPEC_FMAGENT_HANDOFF", "/inherited/invalid.json")
     (native_stub / "main.py").write_text('''import json, os, pathlib, sys

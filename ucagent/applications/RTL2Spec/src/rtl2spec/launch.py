@@ -50,7 +50,8 @@ def read_settings(config_file: Path, *, for_launch: bool = False) -> tuple[dict,
     unitytest = UnityTestSettings.model_validate(data.get("unitytest", {}))
     fmagent = data.get("fmagent", {})
     selector = f"rtl2spec:{select_workflow(settings.workflow, fmagent)}"
-    if settings.mode == "run" or for_launch:
+    # The analysis preparation hook validates settings after workflow defaults are applied.
+    if settings.workflow != ANALYSIS_WORKFLOW and (settings.mode == "run" or for_launch):
         settings_for_workflow(fmagent, selector)
     else:
         check_analysis_selector(fmagent, selector)
