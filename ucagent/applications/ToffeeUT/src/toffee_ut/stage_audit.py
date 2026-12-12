@@ -29,6 +29,25 @@ def requires_random_review(cfg):
         and not stage.get_value("ignore", False) for stage in cfg.get_value("stage", []))
 
 
+def _not_implemented_raise_lines(node, *, in_abstract=False):
+    """Yield lines that raise NotImplementedError outside abstract function bodies."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        in_abstract = any(
+            (isinstance(decorator, ast.Name) and decorator.id == "abstractmethod")
+            or (isinstance(decorator, ast.Attribute) and decorator.attr == "abstractmethod")
+            for decorator in node.decorator_list
+        )
+    elif isinstance(node, ast.ClassDef):
+        in_abstract = False
+    if isinstance(node, ast.Raise) and not in_abstract:
+        exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+        match exc:
+            case ast.Name(id="NotImplementedError") | ast.Attribute(attr="NotImplementedError"):
+                yield node.lineno
+    for child in ast.iter_child_nodes(node):
+        yield from _not_implemented_raise_lines(child, in_abstract=in_abstract)
+
+
 def _validate_functional_failures(workspace, dut, project, checked, requirements, scenarios, cases):
     """Reject vacuous cases and require native identity plus current attribution for RTL FAILs."""
     from .audit import scan_current_issues
@@ -235,9 +254,26 @@ def audit_restored_phase(workspace, dut, project, phase, *, line_coverage_requir
                 if phase in {"bundle", "environment_impl", "api"}:
                     from .paths import verification_sources
                     paths = [path for path in verification_sources(root, layout['bench']) if 'tests' not in path.relative_to(root).parts]
-                    if not paths or any("NotImplementedError" in path.read_text() for path in paths):
-                        raise ValueError("Complete the DUT environment; unimplemented methods cannot pass this stage")
-                    trees = [ast.parse(path.read_text()) for path in paths]
+                    message = "Complete the DUT environment; unimplemented methods cannot pass this stage"
+                    if not paths:
+                        raise ValueError(message)
+                    trees = []
+                    locations = []
+                    for path in paths:
+                        relative = path.relative_to(root).as_posix()
+                        try:
+                            tree = ast.parse(path.read_text(), filename=relative)
+                        except SyntaxError as error:
+                            location = f"{relative}:{error.lineno}" if error.lineno is not None else relative
+                            raise ValueError(f"Invalid Python syntax at {location}: {error.msg}") from error
+                        trees.append(tree)
+                        locations.extend((relative, line) for line in _not_implemented_raise_lines(tree))
+                    if locations:
+                        locations.sort()
+                        details = ", ".join(f"{relative}:{line}" for relative, line in locations[:5])
+                        if len(locations) > 5:
+                            details += f", ... (+{len(locations) - 5} more)"
+                        raise ValueError(f"{message} (NotImplementedError raised at {details})")
                     if phase == "environment_impl":
                         base = audit_project(workspace, dut, project, "environment")
                         if not base["ok"]:

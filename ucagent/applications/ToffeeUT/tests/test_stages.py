@@ -151,6 +151,104 @@ def test_original_wrapper_coverage_and_selftest_gates_reject_pure_python_pass(pr
     assert not audit_project(project, "Block", phase="env_selftest")["ok"]
 
 
+@pytest.mark.parametrize("phase", ["bundle", "environment_impl", "api"])
+def test_environment_gate_allows_not_implemented_references_and_abstract_methods(project, phase):
+    """Only concrete raises should block the environment stages."""
+    env = project / "ut_project/testbenches/block/env.py"
+    env.write_text('''"""NotImplementedError can be documented here."""
+import abc
+import builtins
+from abc import abstractmethod
+from toffee import Bundle
+
+# NotImplementedError can also be mentioned in comments.
+MESSAGE = "NotImplementedError"
+
+class DUTPorts(Bundle):
+    pass
+
+class Environment(abc.ABC):
+    @abstractmethod
+    def transaction(self):
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    async def receive(self):
+        if self:
+            raise builtins.NotImplementedError()
+
+    def __enter__(self):
+        return self
+
+    def report(self, error):
+        try:
+            return isinstance(error, NotImplementedError)
+        except NotImplementedError:
+            return False
+''')
+    result = audit_project(project, "Block", phase=phase)
+    assert result["ok"], result
+
+
+@pytest.mark.parametrize("phase", ["bundle", "environment_impl", "api"])
+@pytest.mark.parametrize("exception", ["NotImplementedError", 'NotImplementedError("msg")',
+                                       "builtins.NotImplementedError", "builtins.NotImplementedError()"])
+def test_environment_gate_reports_not_implemented_raise(project, phase, exception):
+    """Report a concrete raise with its project-relative file and line."""
+    relative = "testbenches/block/env.py"
+    (project / "ut_project" / relative).write_text(f"import builtins\n\ndef transaction():\n    raise {exception}\n")
+    result = audit_project(project, "Block", phase=phase)
+    assert not result["ok"]
+    assert result["error"] == (
+        "Complete the DUT environment; unimplemented methods cannot pass this stage"
+        f" (NotImplementedError raised at {relative}:4)"
+    )
+
+
+def test_environment_gate_checks_nested_and_sibling_concrete_methods(project):
+    """An abstract decorator applies only within its own function scope."""
+    bench = project / "ut_project/testbenches/block"
+    (bench / "env.py").write_text('''from abc import abstractmethod
+
+class Environment:
+    @abstractmethod
+    def transaction(self):
+        def helper():
+            raise NotImplementedError
+        raise NotImplementedError
+
+    async def receive(self):
+        raise NotImplementedError
+''')
+    result = audit_project(project, "Block", phase="api")
+    assert not result["ok"]
+    assert result["error"].endswith(" (NotImplementedError raised at testbenches/block/env.py:7, testbenches/block/env.py:11)")
+
+
+def test_environment_gate_sorts_and_limits_not_implemented_locations(project):
+    """Order locations by path and numeric line before limiting the diagnostic."""
+    bench = project / "ut_project/testbenches/block"
+    (bench / "env.py").write_text("raise NotImplementedError\n" * 3)
+    helpers = bench / "drivers"
+    helpers.mkdir()
+    (helpers / "helper.py").write_text("\nraise NotImplementedError\n" + "\n" * 7 + "raise NotImplementedError\n" * 3)
+    result = audit_project(project, "Block", phase="api")
+    assert not result["ok"]
+    assert result["error"].endswith(
+        " (NotImplementedError raised at testbenches/block/drivers/helper.py:2, "
+        "testbenches/block/drivers/helper.py:10, testbenches/block/drivers/helper.py:11, "
+        "testbenches/block/drivers/helper.py:12, testbenches/block/env.py:1, ... (+2 more))"
+    )
+
+
+def test_environment_gate_reports_python_syntax_location(project):
+    """Return a structured stage error identifying the invalid source line."""
+    (project / "ut_project/testbenches/block/env.py").write_text("import abc\ndef broken(:\n")
+    result = audit_project(project, "Block", phase="bundle")
+    assert not result["ok"] and result["error_code"] == "UT_STAGE_EVIDENCE_MISSING"
+    assert result["error"].startswith("Invalid Python syntax at testbenches/block/env.py:2:")
+
+
 @pytest.mark.parametrize("skills", [False, True])
 def test_coverage_stage_accepts_toffee_managed_sampling(project, contract_writer, monkeypatch, skills, attach_batch_checker):
     """Run the rendered gates for a declared group with no manual sample call."""
