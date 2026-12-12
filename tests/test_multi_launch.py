@@ -149,13 +149,6 @@ def test_global_is_not_a_public_mode():
     with pytest.raises(SystemExit): get_args(["workspace", "--agent-mode", "global"])
 
 
-def test_global_cannot_enable_internal_handoff(tmp_path):
-    """Prevent the public root from enabling a second workflow orchestrator."""
-    launch = request(tmp_path, "--agent-mode", "multi",
-                     config={"runtime_options": {"workflow_handoff_enabled": True}})
-    with pytest.raises(ValueError, match="belongs to Global"): prepare_launch(launch)
-
-
 @pytest.mark.parametrize("key", ["multi_agent_enabled", "global_agent_enabled"])
 @pytest.mark.parametrize("value", [True, False, None])
 def test_replaced_mode_fields_are_rejected(tmp_path, key, value):

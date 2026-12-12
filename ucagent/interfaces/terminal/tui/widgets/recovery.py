@@ -31,7 +31,7 @@ def status_label(state):
         "validating": "Validating", "verified": "Verified", "completed": "Execution complete", "succeeded": "Succeeded",
         "needs_attention": "Needs Super attention",
         "failed": "Failed", "cancelling": "Cancelling", "cancelled": "Cancelled", "stopping": "Ending execution",
-        "stopped": "Execution ended", "interrupted": "Interrupted", "handoff": "Switching workflow",
+        "stopped": "Execution ended", "interrupted": "Interrupted",
         "unknown": "Unknown",
     }.get(state, state)
 

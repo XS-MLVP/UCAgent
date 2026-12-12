@@ -64,7 +64,6 @@ class VerifyAgent:
         plugin_runtime_config_keys: Optional[List[str]] = None,
         *,
         _task_configuration=None,
-        _defer_workspace_activation=False,
         _run_backend_startup=True,
     ):
         """Construct a task through the shared preparation and component assembly path."""

@@ -42,7 +42,7 @@ plugin:
 
 附加应用只贡献应用级能力，如 Tool、Checker、公共 guide_doc、Skill、命令和 hook；它的工作流 YAML、阶段、模板、专属资源及依赖不跟随激活。公共能力必须满足自己的配置和依赖要求；工具仍受当前任务的工具筛选规则约束。贡献的名称须与内置能力和其他已启用扩展区分。
 
-内部 `workflow_ref` 是解析后的完整身份（例如 `toffee-ut:ut`），用于恢复校验与跨应用交接，不是额外的用户配置。`workflow_config_file` 是独立文件基线接口，不能与不同的应用工作流同时选择。Global 的 `multi.global.policy.application_selectors` 用于目录来源，不是应用执行列表；只有具体任务选择才适用唯一工作流规则。
+内部 `workflow_ref` 是解析后的完整身份（例如 `toffee-ut:ut`），用于恢复校验和 Global 任务结果校验，不是额外的用户配置。`workflow_config_file` 是独立文件基线接口，不能与不同的应用工作流同时选择。Global 的 `multi.global.policy.application_selectors` 用于目录来源，不是应用执行列表；只有具体任务选择才适用唯一工作流规则。
 
 ## Python 导入与公共接口
 

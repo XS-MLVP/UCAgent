@@ -30,7 +30,7 @@ Global 宿主：持久对话、目录、任务复用与结果通知
 | `ucagent/core/multi_agent/super_agent/sub.py` | Sub 工具绑定、输入输出边界和提交前条件 |
 | `ucagent/core/agent/session.py` / `ucagent/core/backends/cmdline.py` | 后端执行会话、客户端端点/配置/进程生命周期 |
 
-应用层连接这些现有组件并注入端点和启动能力；核心模块不导入运行层或界面层来创建网络服务。公开 multi 的跨工作流选择属于 Global；`core/workflow/` 中的内部接力引擎不参与这条公开启动链，见 [工作流接力](../02_usage/12_workflow_handoff.md)。
+应用层连接这些现有组件并注入端点和启动能力；核心模块不导入运行层或界面层来创建网络服务。multi 的跨工作流选择属于 Global，见 [工作流接力](../02_usage/12_workflow_handoff.md)。
 
 ## 项目路径与所有权
 

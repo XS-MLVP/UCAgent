@@ -170,7 +170,6 @@ class MultiAgentService(RecoveryControl):
         self._instruction = agent.cfg.get_value("multi.super.launch.loop_msg", None)
         self.operator_instructions = []
         self._supervisor_question = None
-        self.handoff = None
         self.init_recovery()
         self.execution_gate = lambda: None
         self._restored_sub_budgets = {}
@@ -283,7 +282,7 @@ class MultiAgentService(RecoveryControl):
                      "stage_issues": list(self._stage_issues.values()), "instructions": self.operator_instructions,
                      "instruction": self._instruction, "accepted_at_pause": self._accepted_at_pause,
                      "previous_result": previous_result, "pending_submission": self._pending_submission,
-                     "resume_required": self.workflow_state not in {"idle", "completed", "handoff"}
+                     "resume_required": self.workflow_state not in {"idle", "completed"}
                          or self.has_active(),
                      "supervisor_failure_streaks": self._supervisor_failure_streaks,
                      "replanned_execution_failures": list(self._replanned_execution_failures)}
@@ -556,9 +555,6 @@ class MultiAgentService(RecoveryControl):
                         {"backend": self.agent.cfg.agent.backend.key_name, "session_id": self.agent.session_id.hex})
             event = {"event": kind, "time": time.time(), **identity, **data}
             self._events.append(event)
-            if self.handoff is not None and kind in {"plan_submitted", "task_started", "task_finished", "scope_validated"}:
-                self.handoff.chain.event("workflow_" + kind, run_id=self.handoff.run["run_id"],
-                    **{key: value for key, value in event.items() if key not in {"event", "time"}})
             from .view import sub_output
             with sub_output(self.agent, record) if record is not None else nullcontext():
                 log_msg("multi_agent " + json.dumps(event, ensure_ascii=False, default=str))
@@ -1019,7 +1015,7 @@ class MultiAgentService(RecoveryControl):
             workflow.join(max(0, deadline - time.monotonic()))
         with self._cv:
             closed = not self.has_active()
-            if (closed and self.issue is None and self.workflow_state not in {"completed", "handoff"}
+            if (closed and self.issue is None and self.workflow_state != "completed"
                     and (self._totals["plans"] or self._instruction or self.agent.stage_manager.stage_index)):
                 latest = next(reversed(self.plans.values()), None)
                 target = (latest["tasks"][0] if latest and latest["state"] != "completed"
@@ -1258,9 +1254,6 @@ class MultiAgentService(RecoveryControl):
                     stage_args=records[0].result.get("stage_args") if len(records) == 1 else None)
                 for record in records:
                     self.observe_batch_progress(record, result)
-                if (result.get("complete") and self.handoff is not None
-                        and all(stage.is_completed() or stage.is_skipped() for stage in self.agent.stage_manager.stages)):
-                    self.handoff.record_artifacts()
         except Exception as exc:
             result = {"complete": False, "error": str(exc)}
         from .view import scope_mission
@@ -1324,7 +1317,6 @@ class MultiAgentService(RecoveryControl):
                             "stage": "One sub checks all batches of the current step, records required Skill evidence "
                                      "and a journal, then calls SubmitTaskResult.",
                             "task": "Independent file artifacts only; no Check, Skill or stage journal tools."}},
-                    "handoff": self.handoff.context(self.planning["token"] if self.planning and self.planning.get("handoff") else None) if self.handoff else None,
                     "stage": self.agent.stage_manager.get_current_tips() if current is not None else None,
                     "stage_index": self.agent.stage_manager.stage_index,
                     "stage_name": getattr(current, "name", None),
@@ -1345,54 +1337,6 @@ class MultiAgentService(RecoveryControl):
                                     "Configured output rules and final stage Checker remain mandatory. "
                                     "Tests and shared protocol state require exclusive scope. "
                                     "Continuous subtree steps use auto/subtree, not separate stage plans."}
-
-    def validate_handoff(self, token):
-        """Authorize only the active completed Super's explicit handoff turn."""
-        turn = self.planning
-        if turn and turn.get("handoff") and turn["submitted"]:
-            if (self._closed or self.agent._need_break or self._workflow_stop.is_set()
-                or (turn["deadline"] is not None and time.monotonic() >= turn["deadline"])):
-                raise PermissionError("Supervisor handoff was cancelled or expired")
-        else:
-            self.validate_planning()
-        if (self.handoff is None or not self.planning.get("handoff")
-                or self.handoff.run is not self.handoff.chain.current
-                or token != self.planning["token"]):
-            raise PermissionError("Use the current Super handoff transition_token")
-        if self.planning["paused"]:
-            raise PermissionError("Handoff turn is paused")
-
-    def list_workflows(self):
-        """List trusted candidate metadata without loading tools into this Agent."""
-        if self.handoff is None:
-            raise RuntimeError("Workflow handoff runtime is not attached")
-        return self.handoff.chain.candidates(self.handoff.run)
-
-    def workflow_transition_status(self):
-        """Provide detached chain status for this run's control endpoint."""
-        if self.handoff is None:
-            raise RuntimeError("Workflow handoff runtime is not attached")
-        return self.handoff.chain.view()
-
-    def request_next_workflow(self, **arguments):
-        """Accept a structured peer request and yield without starting a candidate inline."""
-        from ucagent.core.workflow.contracts import NextWorkflow
-        request = NextWorkflow.model_validate(arguments)
-        with self._cv:
-            self.validate_handoff(request.transition_token)
-            result = self.handoff.chain.accept(self.handoff.run, request)
-            self.planning["submitted"] = result["transition_id"]
-            return result
-
-    def complete_workflow_chain(self, **arguments):
-        """Record a final Super decision after real business acceptance."""
-        from ucagent.core.workflow.contracts import EndChain
-        request = EndChain.model_validate(arguments)
-        with self._cv:
-            self.validate_handoff(request.transition_token)
-            result = self.handoff.chain.accept(self.handoff.run, request)
-            self.planning["submitted"] = result["transition_id"]
-            return result
 
     def validate_planning(self, token=None, *, submitting=False):
         """Fence stale callbacks, cancelled turns and extra submissions across both transports."""
@@ -1419,18 +1363,14 @@ class MultiAgentService(RecoveryControl):
         with self._cv:
             if self.planning is None:
                 return
-            if self.planning.get("chat") and action not in {"read", "status", "tips", "profiles", "list_workflows", "workflow_transition_status"}:
+            if self.planning.get("chat") and action not in {"read", "status", "tips", "profiles"}:
                 raise PermissionError("Chat is read-only; use the workflow controls to change execution")
             owned = PLANNING_OWNER.get() == self.planning["token"]
-            if action in {"status", "wait", "cancel", "workflow_transition_status"} and not owned:
-                return
-            if self.planning["submitted"] and self.planning.get("handoff") and action in {"request_next_workflow", "complete_workflow_chain"}:
+            if action in {"status", "wait", "cancel"} and not owned:
                 return
             self.validate_planning()
             if self.planning["submitted"] or self.planning["paused"]:
                 raise PermissionError("Planning turn already submitted; wait for its result")
-            if self.planning.get("handoff"):
-                self.handoff.chain.charge(self.handoff.run, "tool_calls")
             self.planning["calls"] += 1
             self.save_state()
             limit = self.supervisor_limit("super_tool_calls")
@@ -1443,11 +1383,7 @@ class MultiAgentService(RecoveryControl):
         """Admit an external wait only after the same factual checks used for Sub reports."""
         from .recovery import IssueReport
         with self._cv:
-            handoff = self.planning and self.planning.get("handoff")
-            if handoff:
-                self.validate_handoff(planning_token or PLANNING_OWNER.get())
-            else:
-                self.validate_planning(planning_token, submitting=True)
+            self.validate_planning(planning_token, submitting=True)
             record = self.records.get(sub_id) if sub_id else None
             if sub_id and (record is None or record.lease.expected_index != self.agent.stage_manager.stage_index
                             or record.state not in TERMINAL):
@@ -1462,9 +1398,6 @@ class MultiAgentService(RecoveryControl):
             if decision["disposition"] != "external":
                 raise ValueError(decision["next_action"] +
                                  (" Available profiles: " + ", ".join(decision["available_profiles"]) if decision.get("available_profiles") else ""))
-            if handoff:
-                self.handoff.chain.state["status"] = "paused"
-                self.handoff.chain.save()
             self.planning["paused"] = reason
             self._supervisor_question = decision["next_action"]
             self.set_issue(kind, reason, decision["next_action"], source="super_report", sub_id=sub_id,
@@ -1507,8 +1440,6 @@ class MultiAgentService(RecoveryControl):
         with self._cv:
             self.validate_planning()
             turn = self.planning
-            if turn.get("handoff"):
-                self.handoff.chain.charge(self.handoff.run, "backend_turns")
             turn["backend_turns"] = turn.get("backend_turns", 0) + 1
             self.save_state()
             limit = self.supervisor_limit("super_backend_turns")
@@ -1534,7 +1465,7 @@ class MultiAgentService(RecoveryControl):
         """A successful control tool, not provider text, decides whether Super must yield."""
         return bool(self.planning and (self.planning["submitted"] or self.planning["paused"]))
 
-    def plan_turn(self, *, final=False, handoff=False, chat=None):
+    def plan_turn(self, *, final=False, chat=None):
         """Run one real bounded Super model turn; only its tools may produce a plan."""
         from ucagent.core.backends.blank import BlankBackend
         if isinstance(self.agent.backend, BlankBackend):
@@ -1558,12 +1489,7 @@ class MultiAgentService(RecoveryControl):
                     "deadline": time.monotonic() + remaining if remaining is not None else None, "chat": chat is not None,
                     "backend_turns": usage.get("backend_turns", 0), "rounds": usage.get("rounds", 0),
                     "calls": usage.get("calls", 0), "submitted": None, "paused": None,
-                    "final": final or handoff, "handoff": handoff}
-            if handoff:
-                deadline = self.handoff.run["decision"]["deadline"]
-                remaining = self.handoff.chain.settings.decision_limits.timeout_seconds if deadline is None else max(0, deadline - time.time())
-                handoff_deadline = time.monotonic() + remaining
-                turn["deadline"] = min(turn["deadline"], handoff_deadline) if turn["deadline"] is not None else handoff_deadline
+                    "final": final}
             self.planning = turn
         token = PLANNING_OWNER.set(turn["token"])
         failed = True
@@ -1572,16 +1498,12 @@ class MultiAgentService(RecoveryControl):
             context = {**self.planning_context(), "user_instruction": self._instruction,
                        "operator_guidance": [{"id": row["id"], "message": row["message"][:1000], "truncated": len(row["message"]) > 1000} for row in self.operator_instructions[-10:]],
                        "earlier_guidance": "Use TaskHistory(kind='instructions', entry_id=ID) to read truncated guidance in full before acting; use a history page for earlier guidance when relevant.",
-                       "previous_result": self._feedback, "workflow_complete": final or handoff,
-                       "phase": "handoff" if handoff else "business",
-                       "phase_label": self.agent.cfg.get_value("multi.super.prompts.handoff_label", "Workflow handoff") if handoff else None}
+                       "previous_result": self._feedback, "workflow_complete": final, "phase": "business"}
             from .display import planning_message
             prompt = self.agent._default_system_prompt
             if chat is not None:
                 prompt = "Answer the user about the current task. This is a read-only conversation: do not dispatch, pause, cancel or advance work. Explain verified facts and distinguish reports from evidence."
                 context.update(user_instruction=chat, recovery=self.recovery_status(), phase="chat")
-            if handoff:
-                prompt += "\n\n" + self.agent.cfg.get_value("multi.super.prompts.handoff", "")
             messages = [self.agent.backend.get_system_message(prompt),
                         self.agent.backend.get_human_message(json.dumps(context, ensure_ascii=False, default=str),
                                                              display_text=planning_message(context))]
@@ -1595,8 +1517,7 @@ class MultiAgentService(RecoveryControl):
                 if chat is not None or final or turn["submitted"] or turn["paused"] or self.agent.is_break():
                     break
                 # A text-only turn does not surrender the planning lease or reset budgets.
-                context["continuation"] = ("Choose RequestNextWorkflow, CompleteWorkflowChain or PauseWorkflow." if handoff else
-                                           "Continue this planning turn: submit SubAgentTool or PauseWorkflow.")
+                context["continuation"] = "Continue this planning turn: submit SubAgentTool or PauseWorkflow."
                 messages = [self.agent.backend.get_human_message(
                     json.dumps(context, ensure_ascii=False, default=str), display_text=context["continuation"])]
             if turn["deadline"] is not None and time.monotonic() >= turn["deadline"]:
@@ -1613,7 +1534,7 @@ class MultiAgentService(RecoveryControl):
                         and not self.agent._need_break):
                     limit = self.supervisor_limit("super_timeout_seconds")
                     self.interrupt_budget("super_timeout_seconds", limit, limit)
-                if failed and turn["submitted"] and not handoff:
+                if failed and turn["submitted"]:
                     self.cancel(turn["submitted"], stop_workflow=False)
                 if chat is None:
                     now = self._paused_at if self._paused_at is not None else time.monotonic()
@@ -1676,12 +1597,6 @@ class MultiAgentService(RecoveryControl):
                     self._instruction = message
                 elif message != self._instruction and message.strip():
                     self.queue_instruction(message)
-                if self.handoff is not None:
-                    if not self.handoff.chain.state["goal"]:
-                        self.handoff.chain.state["goal"] = message
-                    elif message != self.handoff.chain.state["goal"]:
-                        self.handoff.chain.state["instructions"].append(message)
-                    self.handoff.chain.save()
                 if self._supervisor_question is not None:
                     self.agent._need_human = False
                     self._supervisor_question = None
@@ -1701,10 +1616,7 @@ class MultiAgentService(RecoveryControl):
             if not self._closed and (self.agent.is_break() or self._workflow_stop.is_set()):
                 self.set_issue("operator", "Execution was interrupted.", "Continue when ready.")
                 return self.status()
-            self.workflow_state = "paused" if self.agent.is_break() or self._closed or (self.handoff and self.handoff.run["business_status"] == "completed") else "failed"
-            if self.handoff:
-                self.handoff.chain.state["status"] = "paused"
-                self.handoff.chain.save()
+            self.workflow_state = "paused" if self.agent.is_break() or self._closed else "failed"
             self.emit("workflow_failed", error=str(exc))
             return self.status()
         finally:
@@ -1843,22 +1755,6 @@ class MultiAgentService(RecoveryControl):
                         return self.status()
                     self.workflow_state = "failed"
                     self.emit("workflow_completion_rejected", error="The last delegated scope was not accepted")
-                    return self.status()
-                if getattr(self.agent, "workflow_handoff_settings", None) is not None:
-                    if self.handoff is None:
-                        raise RuntimeError("Workflow handoff requires an application-owned executor")
-                    if (not all(stage.is_completed() or stage.is_skipped() for stage in self.agent.stage_manager.stages) or self._running or self._validating
-                            or self.driver.active_lease is not None or getattr(self.agent, "_need_human", False)):
-                        raise RuntimeError("Workflow handoff is waiting for business acceptance and writer teardown")
-                    self.agent.stage_manager.save_stage_info()
-                    if latest is None and self.handoff.run["business_status"] != "completed":
-                        self.handoff.record_artifacts()
-                    self.handoff.run["business_status"] = "completed"
-                    self.handoff.chain.save()
-                    # An accepted decision survives model return/cancellation; only runtime may consume it.
-                    if self.handoff.run["transition"] is None:
-                        self.plan_turn(handoff=True)
-                    self.workflow_state = "handoff" if self.handoff.run["transition"] else "waiting_human"
                     return self.status()
                 self.plan_turn(final=True)
                 if self.agent.is_break() or self._closed:

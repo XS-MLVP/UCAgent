@@ -19,7 +19,7 @@ CONFIG_SECTIONS = frozenset({
     "lang", "launch", "markdown", "master_api", "mcp_server", "multi", "plugin", "runtime_options",
     "single", "skill", "template", "template_overwrite", "tools", "tui", "un_write_dirs", "vibe_coding",
     "vmanager", "write_dirs", "mission", "applications", "workflow_config_file", "output", "stage", "manager_tools", "include",
-    "stage_groups", "stages", "seed", "_temp_cfg", "ex_tools", "workflow_handoff",
+    "stage_groups", "stages", "seed", "_temp_cfg", "ex_tools",
 })
 
 
@@ -171,8 +171,7 @@ def validate_scopes(cfg, *, config_sections=()):
         "common": {"agent"}, "single": {"agent", "direct", "launch"},
         "multi": {"global", "super", "sub"},
         "multi.global": {"agent", "policy", "launch_profiles", "prompts", "launch"},
-        "multi.super": {"agent", "delegation", "prompt", "prompts", "launch"},
-        "multi.super.prompts": {"handoff", "handoff_label"},
+        "multi.super": {"agent", "delegation", "prompt", "launch"},
         "multi.sub": {"agent", "profiles", "prompt"},
         "agent_run": {"agent_role", "task_id", "workspace_id", "client_id", "result_path", "session_dir"},
     }

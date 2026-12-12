@@ -68,3 +68,11 @@ def test_shared_override_literals_roundtrip(value):
     from ucagent.interfaces.cli.arguments import get_override_dict
     parsed = get_override_dict(f"sample={value!r},next=True")
     assert parsed == {"sample": value, "next": True}
+
+
+@pytest.mark.parametrize("source", ["../outside", "/absolute", "out//file", ".ucagent/state", "guide_doc/a", "out/../a", "out\\file"])
+def test_accepted_input_references_reject_unsafe_source_paths(source):
+    """Only canonical business artifacts can be named as upstream inputs."""
+    with pytest.raises(ValidationError):
+        SuperRequest(workflow="try:prepare", instruction="Consume accepted evidence",
+                     inputs={"inputs/a.json": {"task_id": "task-1", "client_id": "client-1", "path": source}})

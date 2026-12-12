@@ -23,8 +23,7 @@ def business_configuration_digest(config, override, workspace, workflow_config_f
     if renderer.has_references:
         from ucagent.core.agent.configuration import resolve_task_configuration
         # Use the task resolver for reference/factory semantics, without starting subs.
-        overrides.append({"runtime_options.agent_mode": "multi", "agent_run.agent_role": "super",
-                          "runtime_options.workflow_handoff_enabled": False})
+        overrides.append({"runtime_options.agent_mode": "multi", "agent_run.agent_role": "super"})
         names = {selector.split(":", 1)[0] for selector in applications}
         cfg = resolve_task_configuration(
             workspace, dut_name, config_file=config, cfg_override=overrides,
@@ -41,7 +40,6 @@ def business_configuration_digest(config, override, workspace, workflow_config_f
         data["vmanager"] = {key: value for key, value in data["vmanager"].items()
                             if key != "checker_repeat_failures"}
     options = dict(data.get("runtime_options", {}))
-    for key in ("agent_mode", "workflow_handoff_enabled"):
-        options.pop(key, None)
+    options.pop("agent_mode", None)
     data["runtime_options"] = options
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()

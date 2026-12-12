@@ -30,7 +30,7 @@ This is a responsibility tree, not one Python process per role. Super is a separ
 | `ucagent/core/multi_agent/super_agent/sub.py` | Sub tool binding, input/output boundaries, and submission prerequisites |
 | `ucagent/core/agent/session.py` / `ucagent/core/backends/cmdline.py` | Backend sessions and client endpoint/configuration/process lifecycle |
 
-The application connects these components and injects endpoint and launcher capabilities; core does not import runtime or interfaces to construct network services. Global owns public multi workflow selection; the internal engine in `core/workflow/` is not part of this public startup chain. See [Workflow Handoff](../02_usage/12_workflow_handoff.md).
+The application connects these components and injects endpoint and launcher capabilities; core does not import runtime or interfaces to construct network services. Global owns multi workflow selection. See [Workflow Handoff](../02_usage/12_workflow_handoff.md).
 
 ## Project Paths and Ownership
 

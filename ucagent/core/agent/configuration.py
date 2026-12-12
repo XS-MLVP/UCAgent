@@ -216,8 +216,6 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     cfg.freeze()
     from ucagent.core.multi_agent.super_agent.contracts import load_settings
     load_settings(cfg, workspace)
-    from ucagent.core.workflow.contracts import load_handoff_settings
-    load_handoff_settings(cfg)
     from ucagent.core.multi_agent.global_agent.session_contracts import load_global_settings
     load_global_settings(cfg)
     resolve_guide_doc_copy_policy(cfg)

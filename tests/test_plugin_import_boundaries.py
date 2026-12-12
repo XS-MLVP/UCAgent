@@ -124,19 +124,19 @@ def test_internal_plugin_dependencies_are_rejected(source):
 def test_maintained_plugin_sources_use_supported_interfaces():
     """Plugin implementations and copied scripts use the same public contract."""
     failures = []
-    for folder in (ROOT / "ucagent/applications", ROOT / "tests/fixtures/workflow_relay/plugins"):
-        for path in folder.rglob("*.py"):
-            relative = path.relative_to(folder)
-            if "tests" in relative.parts or path.is_symlink():
-                continue
-            source = path.read_text()
-            try:
-                errors = plugin_import_errors(source)
-            except SyntaxError:
-                # Rendered templates are exercised by the owning plugin's tests.
-                assert "templates" in relative.parts and "{{" in source, path
-                continue
-            failures.extend(f"{path.relative_to(ROOT)}:{error}" for error in errors)
+    folder = ROOT / "ucagent/applications"
+    for path in folder.rglob("*.py"):
+        relative = path.relative_to(folder)
+        if "tests" in relative.parts or path.is_symlink():
+            continue
+        source = path.read_text()
+        try:
+            errors = plugin_import_errors(source)
+        except SyntaxError:
+            # Rendered templates are exercised by the owning plugin's tests.
+            assert "templates" in relative.parts and "{{" in source, path
+            continue
+        failures.extend(f"{path.relative_to(ROOT)}:{error}" for error in errors)
     assert not failures, "\n".join(failures)
 
 

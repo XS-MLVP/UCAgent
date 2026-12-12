@@ -44,9 +44,6 @@ def run_application(request: LaunchRequest):
                 if prepared.cfg.get_value("agent_run.result_path", None):
                     raise PluginError(f"Plugin {plugin.name!r} before_launch must return None for a managed Super run")
                 return exit_code
-            if prepared.cfg.get_value("runtime_options.workflow_handoff_enabled", False):
-                from ucagent.launcher.workflow_handoff import run_workflow_application
-                return run_workflow_application(request, prepared, plan, agent_options)
 
         from ucagent.core.agent.execution import VerifyAgent
         from ucagent.runtime.host import RuntimeHost

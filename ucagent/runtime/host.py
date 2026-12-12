@@ -39,7 +39,6 @@ class RuntimeHost:
         self.force_exit = force_exit
         self.mode = mode
         self.exit_on_completion = exit_on_completion
-        self.workflow_chain_owned = False
         self.shutdown_timeout = lifecycle_timeout(shutdown_timeout)
         self.instance_state = "starting"
         self.execution_state = "idle"
@@ -366,7 +365,7 @@ class RuntimeHost:
                     if self.task_outcome != "completed" and not (execution == "idle" and self.execution_state == "failed"):
                         self.execution_state = execution
                         self.task_outcome = "failed" if execution == "failed" else None
-            if (not getattr(self, "agent_sessions", None) and not self.workflow_chain_owned and self.mode == "once" and self._model_finished and not self.startup.active
+            if (not getattr(self, "agent_sessions", None) and self.mode == "once" and self._model_finished and not self.startup.active
                     and self.execution_state in {"idle", "failed"}
                     and not (getattr(self.agent, "multi_agent", None) and self.agent.multi_agent.has_active())
                     and not any(row["model"] and row["state"] not in TERMINAL_STATES for row in records)):
@@ -382,7 +381,7 @@ class RuntimeHost:
                 self.task_outcome = "blocked"
                 self.request_shutdown("human_review_unavailable", exit_code=2)
             elif (self.stop_reason in {"checker_stall", "human_input_required"} and self.mode == "once"
-                  and not self.workflow_chain_owned and not self.startup.active and not active_models):
+                  and not self.startup.active and not active_models):
                 self.task_outcome = "blocked"
                 self.request_shutdown(self.stop_reason, exit_code=2)
 

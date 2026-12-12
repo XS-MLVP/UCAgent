@@ -1,7 +1,7 @@
 
 # 架构与工作原理
 
-工作流定义 Agent 的任务、阶段和验收标准。Agent 调用工具产生结果，阶段管理器用 Checker 验收产物。下列目录均位于 `ucagent/`：`core/` 实现 Agent，`launcher/` 负责启动，`runtime/` 托管实例，`interfaces/` 提供交互界面和网络接入。
+UCAgent 通过工作流定义任务，由 Agent 和工具执行，通过阶段与 Checker 验收产物。目录按现有能力的职责组织：`core/` 是完整 Agent，`launcher/` 负责启动，`runtime/` 托管实例，`interfaces/` 提供人机和网络接入。
 
 ## 目录职责
 
@@ -13,8 +13,7 @@
 | `core/stage/` | 阶段推进、Check/Complete、历史、人工及模型审核 |
 | `core/checkers/` | Checker 生命周期、诊断与 BatchTask |
 | `core/multi_agent/` | Global/Super/Sub 角色契约、委派、授权及验收协调 |
-| `core/workflow/` | 内部工作流接力的契约与链状态 |
-| `core/tools/` | 通用文件、Shell、规划、记忆、上下文和技能工具 |
+| `core/tools/` | 完整的通用文件、Shell、规划、记忆、上下文和技能工具 |
 | `core/workspace/` | 任务文档、模板、技能、指令文件与权限恢复 |
 | `core/plugins.py` | 插件声明、发现、校验与能力注册 |
 | `core/locales/` | 框架语言配置，中文默认配置为 `zh.yaml` |
@@ -24,47 +23,47 @@
 | `runtime/control/` | Controller、命令参数与分派、插件命令注册 |
 | `interfaces/cli/` | CLI 语法、管理操作和启动数据转换 |
 | `interfaces/terminal/` | Console 与结果展示，`tui/` 提供可视化终端 |
-| `interfaces/server/` | HTTP、MCP、Master、Web Terminal、页面、静态资源和波形查看器接入 |
-| `applications/` | 独立应用及其工作流、指导文档、模板、技能和领域实现 |
+| `interfaces/server/` | HTTP、MCP、Master、Web Terminal、页面、静态资源和查看器转换 |
+| `applications/` | 独立工作流项目及其文档、模板、技能和领域实现 |
 | `util/` | 配置加载、文件策略、日志等共享基础能力 |
 
-`core/` 包含具体后端和工具。`ucagent/setting.yaml` 提供框架默认配置；应用负责声明各自工作流的阶段、产物目录和资源。核心根据选中的工作流准备任务资源。
+`core/` 包含完整 Agent 实现，包括具体后端和工具，并非只有抽象接口。插件资源仍随工作流保存，核心准备逻辑按同一任务契约选择并落地。根目录 `setting.yaml` 保留跨层全局默认配置。
 
 ## 目录依赖方向
 
-实线表示主要源码依赖，虚线表示核心通过插件机制发现、加载应用。启动层选择服务和界面实现并注入运行时。
+下图箭头表示主要源码依赖方向，不表示运行时回调。应用层选择并连接现有具体实现，不引入新的执行框架。
 
 ```mermaid
 flowchart TB
-    LAUNCHER["launcher/<br/>启动准备与组装"] --> IFACE["interfaces/<br/>CLI、终端和网络接入"]
-    LAUNCHER --> RUNTIME["runtime/<br/>控制、调度与生命周期"]
-    LAUNCHER --> CORE["core/<br/>完整 Agent 能力"]
-    CORE -. 动态加载 .-> APPS["applications/<br/>工作流应用"]
+    APP["launcher/<br/>启动准备与组装"] --> IFACE["interfaces/<br/>CLI、终端和网络接入"]
+    APP --> RUNTIME["runtime/<br/>控制、调度与生命周期"]
+    APP --> CORE["core/<br/>完整 Agent 能力"]
+    APP --> PLUGINS["applications/<br/>具体工作流项目"]
     IFACE --> RUNTIME
     IFACE --> CORE
     RUNTIME --> CORE
-    APPS --> CORE
+    PLUGINS --> CORE
     CORE --> UTIL["util/<br/>公共基础能力"]
-    LAUNCHER --> UTIL
+    APP --> UTIL
     RUNTIME --> UTIL
     IFACE --> UTIL
 ```
 
 `tests/test_dependency_boundaries.py` 检查图中的包依赖边界，覆盖绝对导入、相对导入和函数内导入。检查针对包边界，允许动态加载插件。
 
-服务构造器和结果格式化回调由启动层或界面层传入，共享会话无需导入界面层。核心负责加载插件；运行控制层负责注册插件命令。
+服务构造器由应用层传入。运行会话由终端或应用调用者提供结果格式化回调，因此共享会话状态不导入前端。插件命令声明由运行控制层注册，核心插件加载器不依赖运行控制实现。
 
 ## 从启动到执行与退出
 
-1. 已安装的 `ucagent`、`python -m ucagent` 和源码入口 `python3 ucagent.py` 均调用 `ucagent.launcher.entry:main`。入口解析 CLI 参数，并在构造 Agent 前处理管理请求。
+1. `ucagent`、`python -m ucagent` 和源码 `ucagent.py` 均进入 `launcher/entry.py`，由它调用 CLI 解析，并在构造 Agent 前处理管理请求。
 2. CLI 转换得到启动数据。`launcher` 建立 `LaunchRequest`，准备工作区和日志，再调用核心任务配置。`core/locales/<语言>.yaml` 提供框架提示词，`launcher/presets/<语言>/` 提供启动预设。[配置优先级](03_workflow.md#3-配置加载和模板变量)
-3. `core/agent/construction.py` 准备选定工作流的资源，构造阶段、工具、后端和执行状态。Python 调用者可用 `from ucagent import VerifyAgent` 直接走同一套 Agent 构造逻辑。
-4. 启动层创建 RuntimeHost 和会话，传入服务构造器与展示回调，由运行时负责清理。MCP 和其他已请求的服务就绪后，才执行任务的启动命令。
-5. 启动命令按顺序执行。若使用 TUI，运行时等界面就绪后再执行这些命令。无界面、无服务的普通任务默认执行；服务和交互模式等待明确的模型执行指令，例如 `--loop` 或 Console 的 `loop`。
+3. `core/agent/construction.py` 准备选定工作流资源，构造阶段、工具、后端和执行状态。Python 调用者通过 `from ucagent import VerifyAgent` 使用同一路径，不需要导入应用启动层。
+4. 应用层创建 RuntimeHost 和会话，传入具体服务构造器与展示回调，再交接清理责任。MCP 和其他要求的服务就绪后，才执行用户或模型启动命令。
+5. 初始命令保留顺序。TUI 就绪释放显示门闩，命令仍由运行时执行。无界面、无服务的普通任务默认执行；服务和交互启动等待明确模型工作请求。
 6. 运行时调度 Agent；后端调用工具，阶段工具进入同一 StageManager 和 Checker。HTTP 控制运行实例，MCP 暴露同一任务工具；MCP 调用不自动生成 HTTP 操作 ID。
 7. TUI 脱离不关闭任务。实例关闭时等待操作与服务清理，保存状态并恢复资源；工作区内共享库符号链接的真实目标恢复原始权限。
 
-LangChain 在首次执行模型任务前准备模型；命令行后端用运行时提供的 MCP 端点配置客户端。查询和确定性工具不初始化主模型；显式启用的嵌入或审核模型仍需各自的配置。具体用法见[运行控制](../02_usage/10_runtime_control.md)。
+LangChain 在首次模型工作前准备模型；命令行后端根据已就绪的 MCP 端点准备配置。查询和确定性工具不准备主模型；显式启用的 embedding、审核能力仍保留各自要求。具体用法见[运行控制](../02_usage/10_runtime_control.md)。
 
 ## 阶段执行循环
 
@@ -75,27 +74,27 @@ flowchart TD
     A[进入当前阶段] --> B[读取任务与参考文件]
     B --> C[调用工具并生成产物]
     C --> D{Check 或 Complete}
-    D --> E[执行适用的阶段与产物检查]
+    D --> E[检查引用、输出与 Checker]
     E --> F{检查通过？}
     F -- 否 --> G[根据诊断修复]
     G --> C
     F -- Check --> H[返回检查结果或下一批任务]
     H --> C
-    F -- Complete --> I{适用的审核已通过？}
+    F -- Complete --> I{最终验收与阶段门禁通过？}
     I -- 否 --> G
     I -- 是 --> J{还有阶段？}
     J -- 是 --> A
     J -- 否 --> K[工作流完成]
 ```
 
-`Check` 只检查当前阶段，批量 Checker 可以在一批通过后提供下一批。`Complete` 会执行最终检查，无需先调用一次 `Check`。技能的“无适用工作”分支另要求当前 `Check` 通过，详见[技能](../02_usage/08_skill.md)。
+`Check` 不推进阶段，但批量 Checker 可以在检查通过后切换到下一批。`Complete` 会自行执行最终检查；普通阶段不要求先调用一次 `Check`。技能的“无适用工作”分支另要求当前 `Check` 通过，详见[技能](../02_usage/08_skill.md)。
 
 ## 阶段如何验收
 
-- `reference_files` 声明需要阅读的参考文件；`ReadTextFile` 登记阅读记录。外部客户端自行读取文件不会登记。
-- `checker` 按配置顺序执行，首个失败即结束本轮 Checker 检查。
-- `output_files` 中的每个路径模式都必须匹配到工作区中的产物。Checker 通过后核对输出路径。
-- 调用 `Complete` 前，用 `SetCurrentStageJournal` 记录阶段日志。`Complete` 同时校验适用的技能记录、模型审核和人工审核。
+- `reference_files` 声明需要阅读的参考文件。阅读记录由 `ReadTextFile` 工具产生；外部客户端自己的文件读取不会登记该记录。
+- `output_files` 声明必须存在的输出路径或模式。文件存在只是第一道条件，内容规则由 Checker 验证。
+- `checker` 按配置顺序执行，遇到第一个失败就返回诊断。
+- `Complete` 还需要满足当前阶段适用的技能与人工审核要求。
 
 Checker 不会因为 Agent 声称“已完成”而自动通过。自定义 Checker 应验证可观察的事实，并在失败时返回具体位置、期望条件和下一步。生命周期和批次规则见[自定义 Checker](07_checkers.md)。
 
@@ -105,19 +104,19 @@ Checker 不会因为 Agent 声称“已完成”而自动通过。自定义 Chec
 - 取消采用协作机制，操作实际结束后才释放模型槽位。关闭由 `RuntimeHost` 发起，等待操作清理后保存状态、同步工作区、关闭服务并恢复资源；前端卸载不承担这些职责。
 - `StageCoordinator` 协调阶段写入并维护 `control_revision`；人工审核和阶段开关按观察到的版本提交，拒绝冲突和过期操作。审核通过并继续时，先保存审核结果，再提交后续执行。
 - Check/Complete 的业务规则仍属于 `StageManager` / `VerifyStage`。协调层不会绕过 Checker、阅读记录、阶段日志、技能或人工审核门禁。
-- 阶段状态、历史与工具证据各自持久化，运行时操作记录和输出缓冲主要在内存中。进程重启后不能恢复一条正在执行的长操作；终端会话记录和多 Agent 的会话接入由各自机制管理。
+- 阶段状态、历史与工具证据沿用各自保存机制。操作记录、输出缓冲主要在内存中；当前不提供进程重启后的长操作恢复、统一决策事件回放或远程 TUI 重新连接。
 
-插件可注册工具、Checker、资源、阶段钩子和命令；命令扩展见[插件开发](09_plugins.md#运行控制命令)。后端按配置加载，接口服务由启动层装配。
+插件通过显式贡献接口提供工具、Checker、资源、阶段 hook 和命令；命令扩展见[插件开发](09_plugins.md#运行控制命令)。backend 仍按配置加载类，服务装配也保留专门入口，不能把当前实现描述为所有能力均已使用同一种插件契约。
 
 ## 公开 API 与角色装配
 
 `ucagent/api.py` 的 `PUBLIC_API_NAMES` 取自 `_EXPORTS` 的全部键，列出根包按需加载的公开扩展接口。依赖边界检查将这些名称解析到其定义模块。[公开接口清单](09_plugins.md#python-导入与公共接口)
 
-构造 Agent 时按角色选择工具和服务：single 保留业务工具；Global 使用工作流目录、启动和结果工具；Super 使用委派工具，由获准的 Sub 使用业务工具。进程启动、MCP 端点和界面能力由启动层注入。公开 multi 的跨工作流编排由 Global 负责；可选的内部接力分支见[工作流接力](../02_usage/12_workflow_handoff.md)。
+普通装配路径在构造 Agent 时按角色选择工具和服务：single 保留业务工具；Global 使用目录、启动和结果工具；Super 使用委派工具，业务工具交给授权 Sub。应用层再注入进程启动、MCP 端点和界面能力，核心不反向导入这些接入实现。multi 的跨工作流编排由 Global 负责，见 [工作流接力](../02_usage/12_workflow_handoff.md)。
 
 ## 配置和资源的边界
 
-工作流配置加载后会渲染 `{DUT}`、`{OUT}` 等变量。guide_doc 指导文件按原文复制；工作区初始模板则渲染后写入。`reference_files` 只声明需要阅读的文件。两类资源的编写方式见[模板文件与生成产物](04_template.md)。
+工作流配置中的 `{DUT}`、`{OUT}` 等变量，在配置加载后渲染。guide_doc 是运行时需要阅读的文件；初始模板通过模板渲染过程复制到工作区。不能仅因文件列在 `reference_files` 中，就假定文件正文也会进行变量替换。两类资源的编写方式见[模板文件与生成产物](04_template.md)。
 
 技能可以加速任务，但关闭技能或缺少技能目录时，阶段仍必须具备完整任务说明、普通工具路径和相同的验收标准。
 

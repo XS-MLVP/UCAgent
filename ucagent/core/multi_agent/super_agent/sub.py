@@ -268,7 +268,6 @@ class SubSession:
         submission = self.submission_state()
         return {**scope,
                 "submission": submission, "next_action": submission["next_action"],
-                "handoff_inputs": self.service.handoff.run["input_manifest"] if self.service.handoff else [],
                 "file_access": self.file_access_policy(),
                 "available_tools": (["CurrentTips", "SubmitTaskResult"] if scope["scope_done"]
                                     else list(self.record.available_tools)),

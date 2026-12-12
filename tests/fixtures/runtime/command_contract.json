@@ -461,7 +461,8 @@
     },
     "B08": {
       "planned_new_tests": [
-        "tests/test_plugin_commands.py"
+        "tests/test_plugin_commands.py",
+        "ucagent/applications/UnitTest/tests/test_waveform_replay_operation.py"
       ],
       "status": "agent_verified_pass",
       "test_execution": "235 passed; 54 passed",
@@ -2517,19 +2518,19 @@
       "name": "waveform_replay",
       "source_symbol": "do_waveform_replay",
       "source_kind": "method",
-      "disposition": "remove",
-      "canonical_name": null,
-      "owner": null,
+      "disposition": "preserve",
+      "canonical_name": "waveform_replay",
+      "owner": "ucagent/applications/UnitTest/src/unit_test/operations/waveform_replay.py",
       "batch": "B08",
       "target_tests": [
-        "tests/test_commands.py"
+        "ucagent/applications/UnitTest/tests/test_waveform_replay_operation.py"
       ],
       "entrypoints": [
         "console",
         "tui",
         "http_commands"
       ],
-      "contract": "Retire this application command with UnitTest. Inspect and verify case evidence with ToffeeUT tools.",
+      "contract": "Preserve classification, evidence replay, bounded reanalysis and record invalidation in UnitTest.",
       "symbol_reference_files": []
     }
   ],
@@ -3397,11 +3398,7 @@
     "excluded_files": [
       "tests/test_runtime_contract.py"
     ],
-    "excluded_directories": [
-      "ucagent/applications/UnitTest/docs",
-      "ucagent/plugins"
-    ],
-    "exclusion_reason": "The validator and UnitTest archive contain historical identifiers. JSON fixtures, local plugin caches, and generated/dependency directories are not current source consumers.",
+    "exclusion_reason": "The inventory validator itself contains historical identifiers; JSON fixtures are outside scanned suffixes. Generated/dependency directories are not source consumers.",
     "patterns": {
       "pdb_type": "\\b(?:VerifyPDB|verify_pdb|vpdb|pdb_instance)\\b",
       "pdb_service": "\\bPdb(?:McpServer|CmdApiServer|WebTermServer|MasterApiServer|MasterClient)\\b",
@@ -3509,28 +3506,6 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "docs/content/01_start/06_summary.en.md",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/01_start/06_summary.md",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
       "path": "docs/content/02_usage/01_direct.en.md",
       "markers": [
         "business_command"
@@ -3577,28 +3552,6 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "docs/content/02_usage/03_option.en.md",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/02_usage/03_option.md",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
       "path": "docs/content/02_usage/04_tui.en.md",
       "markers": [
         "pdb_mention",
@@ -3635,28 +3588,6 @@
     },
     {
       "path": "docs/content/02_usage/05_faq.md",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/02_usage/06_llm_check.en.md",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/02_usage/06_llm_check.md",
       "markers": [
         "business_command"
       ],
@@ -3829,7 +3760,6 @@
     {
       "path": "docs/content/04_case/03_workflow_builder/02_usage/07_agent_prompts.en.md",
       "markers": [
-        "business_command",
         "pdb_type"
       ],
       "batches": [
@@ -3841,7 +3771,6 @@
     {
       "path": "docs/content/04_case/03_workflow_builder/02_usage/07_agent_prompts.md",
       "markers": [
-        "business_command",
         "pdb_type"
       ],
       "batches": [
@@ -4320,6 +4249,87 @@
       ],
       "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/applications/UnitTest/src/unit_test/checkers/file_markdown.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/applications/UnitTest/src/unit_test/checkers/recorder.py",
+      "markers": [
+        "pdb_attribute",
+        "pdb_mention"
+      ],
+      "batches": [
+        "B04"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "ucagent/applications/UnitTest/src/unit_test/checkers/static_bug.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/applications/UnitTest/src/unit_test/checkers/toffee_report.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/applications/UnitTest/src/unit_test/waveform.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B08"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/applications/UnitTest/tests/test_recorder.py",
+      "markers": [
+        "pdb_mention",
+        "pdb_service"
+      ],
+      "batches": [
+        "B04"
+      ],
+      "kind": "test",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "ucagent/applications/UnitTest/tests/test_toffee_report_waveform_analysis.py",
+      "markers": [
+        "pdb_type",
+        "pdb_mention",
+        "business_command"
+      ],
+      "batches": [
+        "B08"
+      ],
+      "kind": "test",
+      "review_scope": "migrate_dependency_or_documentation"
     },
     {
       "path": "ucagent/runtime/operations.py",
@@ -4807,6 +4817,39 @@
       "review_scope": "inspect_command_usage"
     },
     {
+      "path": "ucagent/applications/UnitTest/src/unit_test/plugin.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B08"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/applications/UnitTest/src/unit_test/operations/waveform_replay.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B08"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/applications/UnitTest/tests/test_waveform_replay_operation.py",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B08"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "tests/test_plugin_commands.py",
       "markers": [
         "business_command"
@@ -5032,39 +5075,6 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "docs/content/02_usage/12_workflow_handoff.md",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/02_usage/14_troubleshooting.en.md",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/02_usage/14_troubleshooting.md",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
       "path": "docs/content/02_usage/13_global_agent.en.md",
       "markers": [
         "business_command"
@@ -5126,17 +5136,6 @@
       ],
       "batches": [
         "B07"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/runtime/workflow_control.py",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B02"
       ],
       "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage"
@@ -5354,7 +5353,7 @@
       "review_note": "cmd_timeout is a shared downstream configuration key, not debugger control."
     },
     {
-      "path": "ucagent/applications/RTL2Spec/src/rtl2spec/verification.py",
+      "path": "ucagent/applications/RTL2Spec/src/rtl2spec/unitytest.py",
       "markers": [
         "business_command"
       ],
@@ -5364,13 +5363,6 @@
       "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage",
       "review_note": "cmd_timeout is forwarded in resolved downstream launch configuration."
-    },
-    {
-      "path": "examples/RandomTC/README.md",
-      "markers": ["business_command"],
-      "batches": ["B08"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
     },
     {
       "path": "ucagent/core/agent/settings.py",
@@ -5537,97 +5529,6 @@
       "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage",
       "review_note": "Project persisted changed-files display data for Super/Sub pages."
-    },
-    {
-      "path": "docs/content/01_start/04_master_mode.en.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/01_start/04_master_mode.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/01_multirun.en.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/01_multirun.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/02_batchrun.en.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/02_batchrun.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/03_workflow_builder/02_usage/03_build_workflow.en.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/03_workflow_builder/02_usage/03_build_workflow.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "examples/BatchRun/README.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "examples/Gencov/GenCov/USAGE.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "examples/MiniWorkflow/README.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "examples/MultiRun/README.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "examples/ToffeeUT/README.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
     }
   ],
   "test_migrations": [
@@ -6174,10 +6075,13 @@
             "test_manager_tool_registry_dedupes_the_same_class",
             "test_manager_tool_registry_rejects_name_collision",
             "test_manager_tool_registry_rejects_non_class_contribution",
-            "test_plugin_summary_and_registry_validate_manager_tools",
             "test_runtime_hooks_instantiate_once_per_class",
             "test_runtime_hooks_reject_same_name_different_class",
             "test_plugin_summary_lists_manager_tools_and_hooks",
+            "test_test_protocol_hook_contributes_snapshot_sections",
+            "test_test_protocol_hook_contributes_nothing_without_test_dir",
+            "test_test_protocol_hook_validates_report_pointer_contract",
+            "test_test_protocol_hook_clears_report_on_stage_start",
             "test_runtime_config_merges_hook_sections",
             "test_runtime_config_rejects_hook_reserved_key",
             "test_runtime_config_rejects_hook_duplicate_section_key",
@@ -6199,7 +6103,6 @@
           "contract": "Preserve optional plugin contributions and import/namespace boundaries; add command contributions without test-domain leakage.",
           "tests": [
             "test_local_project_and_collection_search_load_the_same_plugin",
-            "test_declared_manager_tool_must_be_unique_in_task",
             "test_local_plugin_import_root_is_available_to_test_subprocesses",
             "test_plugin_import_root_is_available_to_stage_checker_pytest",
             "test_configured_search_paths_require_a_list_of_existing_directories",
@@ -6218,7 +6121,6 @@
             "test_guide_doc_copy_policy_validates_actions_and_relative_paths",
             "test_plugin_guide_doc_copy_policy_selects_contributed_documents",
             "test_plugin_skill_roots_require_valid_skill_contracts",
-            "test_workflow_skills_are_scoped_to_declared_distribution_files",
             "test_plugin_skill_roots_cannot_overwrite_the_same_runtime_target",
             "test_tool_factories_receive_plugin_root_and_enforce_unique_uctools",
             "test_tool_factories_receive_resolved_dut_name",
@@ -6272,6 +6174,7 @@
           "target_file": "tests/test_stage_manager.py",
           "contract": "Preserve all stage, checker, batch, skill and evidence-gate assertions; add shared mutation coordination.",
           "tests": [
+            "test_run_test_cases_contract_rejects_non_test_scripts",
             "test_set_skill_usage_contract_describes_observed_evidence_only",
             "test_force_stage_rewind_truncates_loaded_stage_progress",
             "test_force_stage_rewind_rejects_changed_workflow_before_clearing_progress",
@@ -6309,7 +6212,6 @@
             "test_verify_stage_checker_diagnostic_precedes_missing_output_gate",
             "test_output_gate_reports_all_resolved_patterns_and_matches",
             "test_output_gate_complete_failure_names_complete_as_next_action",
-            "test_filtered_skills_are_optional_only_for_non_forced_stages",
             "test_optional_skill_usage_does_not_block_check_or_complete",
             "test_stage_without_configured_skills_skips_skill_usage_gate",
             "test_status_omits_skill_list_for_stage_without_configured_skills",
@@ -6330,7 +6232,7 @@
             "test_set_skill_usage_requires_check_for_current_forced_evidence",
             "test_set_skill_usage_requires_reason_for_no_applicable_outcome",
             "test_skill_usage_restore_accepts_only_current_evidence_contract",
-            "test_stage_activation_invalidates_plugin_transient_result",
+            "test_stage_activation_invalidates_previous_current_test_report",
             "test_set_skill_usage_rejects_unobserved_claims",
             "test_stage_manager_warns_on_undeclared_stage_args",
             "test_compact_check_result_dedupes_action_and_keeps_ignored_args",
@@ -6351,7 +6253,6 @@
           "contract": "Retain journal-before-validation ordering, human approval, skill readiness diagnostics and distinct checker failure identities.",
           "tests": [
             "test_complete_missing_journal_skips_validation_and_preserves_state",
-            "test_disabling_pass_review_after_rejection_keeps_the_human_gate",
             "test_complete_with_journal_still_requires_human_approval",
             "test_check_success_prompts_for_missing_journal",
             "test_skill_readiness_diagnostic_keeps_successful_check_intact",
@@ -6904,7 +6805,6 @@
     },
     {
       "source_file": "ucagent/applications/UnitTest/tests/test_recorder.py",
-      "application_retirement": "The UnitTest recorder protocol is retired; ToffeeUT links each CASE to its run and exact pytest node.",
       "coverage": "all_test_functions",
       "groups": [
         {
@@ -6973,7 +6873,6 @@
     },
     {
       "source_file": "ucagent/applications/UnitTest/tests/test_toffee_report_waveform_analysis.py",
-      "application_retirement": "UnitTest report and replay contracts are retired; ToffeeUT has its own run and waveform evidence tests.",
       "coverage": "all_test_functions",
       "groups": [
         {
@@ -7098,9 +6997,6 @@
     "tests/test_master_runtime.py",
     "tests/test_cli_argument_dependencies.py"
   ],
-  "retired_test_destinations": {
-    "ucagent/applications/UnitTest/tests/test_waveform_replay_operation.py": "These tests covered the retired UnitTest Console command; ToffeeUT validates replay through its per-case review workflow."
-  },
   "behavior_changes": [
     {
       "id": "unknown_command",
@@ -7128,6 +7024,14 @@
     }
   ],
   "additional_connections": [
+    {
+      "file": "ucagent/applications/UnitTest/src/unit_test/checkers/recorder.py",
+      "batch": "B04",
+      "contract": "Record publication reads master clients through agent.pdb; inject the same connection interface used for workspace synchronization.",
+      "tests": [
+        "ucagent/applications/UnitTest/tests/test_recorder.py"
+      ]
+    },
     {
       "file": "ucagent/scripts/ucagent-client/scripts/ucagent_client.py",
       "batch": "B06",

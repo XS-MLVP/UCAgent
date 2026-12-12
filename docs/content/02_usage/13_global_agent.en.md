@@ -24,7 +24,7 @@ Global prepares a task workspace and starts a Super. Select the task in the side
 
 For a new unit-verification request without a named workflow, Global prefers `toffee-ut:ut` when it is available. Existing tasks continue with their original workflows. Unless you request a separate task, Global reuses a unique compatible task and asks you to choose when several match. The source directory must be inside the project or a configured source root.
 
-`--agent-mode multi` and `--as-master` select different hosts and cannot share one launch command. Multi connects to the running same-project Master or starts the same Master service. Web and Multi share tasks, workspaces, queue and control APIs. Global owns cross-workflow selection; the public entry cannot enable `workflow_handoff_enabled`. Super starts through an internal role and handles only its current workflow.
+`--agent-mode multi` and `--as-master` select different hosts and cannot share one launch command. Multi connects to the running same-project Master or starts the same Master service. Web and Multi share tasks, workspaces, queue and control APIs. Global owns cross-workflow selection. Super starts through an internal role and handles only its current workflow.
 
 ## Configuring the Workflow Catalog
 
@@ -269,7 +269,7 @@ See [Multi-Agent architecture](../03_develop/12_multi_agent_architecture.en.md#h
 
 Global trees, Super pages and Sub pages share one primary `status` vocabulary. Queued work uses
 `queued`, while Master retains process `waiting`. For a live Super,
-`status` follows execution (`idle`, `running`, `pausing`, `paused`, `waiting_human`, `handoff`,
+`status` follows execution (`idle`, `running`, `pausing`, `paused`, `waiting_human`,
 `completed`, `failed`); it does not simply repeat process `running`. Startup, shutdown and terminal
 process facts take precedence over stale execution snapshots. Process state remains separate in
 `process_status`, and evidence acceptance remains in `evidence_status`.
