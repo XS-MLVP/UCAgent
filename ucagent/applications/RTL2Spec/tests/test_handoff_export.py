@@ -1,14 +1,105 @@
 """Exercise real launch selection, byte-preserving export and expert bundle publication."""
 
 import json
+import os
+import sys
+from types import SimpleNamespace
 from zipfile import ZipFile
 
+import pytest
+
 from conftest import complete_review, draft
+from rtl2spec import unitytest
 from rtl2spec.checkers import RTL2SpecArtifactsChecker
 from rtl2spec.documents import artifact_paths, scaffold_documents, update_metadata
 from rtl2spec.fmagent_workflow import FMAgentAnalysisSettings
+from rtl2spec.launch import main
 from rtl2spec.tools import RTL2SpecCommand
 from test_expert_review import check_offline_bundle
+from test_unitytest import documents, fake_picker, launch_config
+
+
+@pytest.mark.parametrize('mode,export,downstream', [('run', True, True), ('reuse', True, True),
+                                                  ('reuse', True, False), ('reuse', False, True)])
+def test_analysis_launch_hands_off_only_two_documents(tmp_path, monkeypatch, mode, export, downstream):
+    """Use the actual launch entry while replacing the mission and external hardware processes."""
+    root = tmp_path / 'workspace'
+    source = root / 'outputs' if mode == 'run' else tmp_path / 'saved'
+    documents(source, specs=mode == 'reuse')
+    settings = launch_config(tmp_path, rtl2spec={'workspace': 'workspace', 'module': 'Block',
+        'workflow': 'xiangshan-fmagent-analysis', 'mode': mode, 'source': 'saved', 'export_docs': export},
+        unitytest={'enabled': downstream}, template_overwrite={'XS_CONFIG': 'DefaultConfig'},
+        fmagent={'enabled': True, 'mode': 'reuse'})
+    calls = []
+
+    def completed(command, **kwargs):
+        """Publish a fake current completion result without starting the upstream agent."""
+        calls.append(command)
+        state = root / '.ucagent/ucagent_info.json'
+        state.parent.mkdir()
+        state.write_text(json.dumps({'all_completed': True, 'dut_name': 'Block', 'stages_info': [True]}))
+        return SimpleNamespace(returncode=0)
+
+    execs = []
+    built = []
+    monkeypatch.setattr(unitytest.subprocess, 'run', completed)
+    monkeypatch.setattr(unitytest, 'prepare_hardware', lambda *args, **kwargs: built.append(kwargs))
+    monkeypatch.setattr(os, 'execv', lambda executable, command: execs.append(command))
+    assert main(['--config', str(settings)]) == 0
+    assert bool(calls) == (mode == 'run')
+    assert bool(built) == bool(execs) == downstream
+    if mode == 'run':
+        assert calls[0][4] == 'rtl2spec:xiangshan-fmagent-analysis'
+        assert not (source / 'specs').exists()
+    if downstream:
+        assert execs[0][4] == 'unittest:unittest'
+    expected = {path.name: path.read_bytes() for path in source.glob('Block_*.md')}
+    for parent, enabled in ((root, export), (root / 'verification', downstream)):
+        output = parent / 'Block_Doc'
+        assert output.exists() == enabled
+        if enabled:
+            assert {path.name: path.read_bytes() for path in output.iterdir()} == expected
+
+
+@pytest.mark.parametrize('missing', ['design_document', 'verification_plan'])
+def test_analysis_reuse_stops_before_hardware_for_missing_body(tmp_path, monkeypatch, missing):
+    """Missing either authored body prevents downstream hardware work."""
+    source = tmp_path / 'saved'
+    documents(source)
+    (source / f'Block_{missing}_zh.md').unlink()
+    settings = launch_config(tmp_path, rtl2spec={'workspace': 'workspace', 'module': 'Block',
+        'workflow': 'xiangshan-fmagent-analysis', 'mode': 'reuse', 'source': 'saved', 'export_docs': False})
+    monkeypatch.setattr(unitytest, 'prepare_hardware', lambda *args, **kwargs: pytest.fail('hardware started'))
+    with pytest.raises(SystemExit) as exc:
+        main(['--config', str(settings)])
+    assert exc.value.code == 2
+    assert not (tmp_path / 'workspace').exists()
+
+
+def test_analysis_document_reuse_with_existing_hardware_ignores_capture_settings(tmp_path, monkeypatch):
+    """Reuse existing RTL through hardware preparation and reach the downstream entrypoint."""
+    root = tmp_path / 'workspace'
+    rtl = root / '.cache/current/split/Block.sv'
+    rtl.parent.mkdir(parents=True)
+    rtl.write_text('module Block; endmodule\n')
+    (rtl.parent / 'filelist.f').write_text('Block.sv\n')
+    (root / '.cache/generation-Block.json').write_text(json.dumps({
+        'rtl': str(rtl), 'command': 'generator --config DefaultConfig',
+    }))
+    source = tmp_path / 'saved'
+    documents(source)
+    settings = launch_config(tmp_path, rtl2spec={'workspace': 'workspace', 'module': 'Block',
+        'workflow': 'xiangshan-fmagent-analysis', 'mode': 'reuse', 'source': 'saved'},
+        template_overwrite={'XS_CONFIG': 'DefaultConfig'}, fmagent={'analysis': {'max_depth': 'unused', 'scala_map': 'unused'}})
+    calls = fake_picker(monkeypatch)
+    execs = []
+    monkeypatch.setattr(os, 'execv', lambda executable, command: execs.append(command))
+    assert main(['--config', str(settings)]) == 0
+    assert [command[0] for command, _ in calls] == ['picker', sys.executable]
+    assert len(execs) == 1 and execs[0][4] == 'unittest:unittest'
+    for directory in (root, root / 'verification'):
+        assert {p.name: p.read_bytes() for p in (directory / 'Block_Doc').iterdir()} == {
+            p.name: p.read_bytes() for p in source.glob('Block_*.md')}
 
 
 def test_analysis_bundle_and_final_checker(hierarchy_workspace, capture_evidence):

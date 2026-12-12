@@ -8,8 +8,8 @@ from . import __version__
 from .checkers import RTL2SpecArtifactsChecker, RTL2SpecGenericArtifactsChecker
 from .documents import require_clean_output
 from .figures import export_enabled
-from .fmagent_checker import RTL2SpecFMAgentPrepareChecker, RTL2SpecFMAgentExportChecker
-from .fmagent_workflow import settings_from_cfg, workflow_paths
+from .fmagent_checker import RTL2SpecFMAgentAnalysisChecker, RTL2SpecFMAgentPrepareChecker, RTL2SpecFMAgentExportChecker
+from .fmagent_workflow import ANALYSIS_REF, ANALYSIS_WORKFLOW, settings_from_cfg, workflow_paths
 from .tools import RTL2SpecCommandArgs, create_tools
 
 
@@ -25,7 +25,8 @@ def prepare_generation(cfg, context: dict) -> dict:
 def validate_fmagent_selection(cfg, context: dict, kind: str, enabled: bool) -> None:
     """Enforce explicit workflow selection and protect native outputs only when enabled."""
     export_enabled(cfg)
-    settings = settings_from_cfg(cfg)
+    selector = f"rtl2spec:{kind}-design-document" + ("-fmagent" if enabled else "")
+    settings = settings_from_cfg(cfg, selector)
     if settings.enabled != enabled:
         raise ValueError("fmagent.enabled must match the selected -fmagent workflow; use the original workflow when disabled")
     if enabled:
@@ -37,6 +38,18 @@ def prepare_fmagent_generation(cfg, context: dict) -> dict:
     validate_fmagent_selection(cfg, context, "xiangshan", True)
     RTL2SpecCommandArgs(action="preflight", module=context["DUT"])
     require_clean_output(Path(context["WORKSPACE"]), context["OUT"])
+    return {}
+
+
+def prepare_analysis_generation(cfg, context: dict) -> dict:
+    """Protect analysis outputs using the workflow selected by the core loader."""
+    export_enabled(cfg)
+    settings_from_cfg(cfg, ANALYSIS_REF)
+    module = context["DUT"]
+    RTL2SpecCommandArgs(action="preflight", module=module)
+    root = Path(context["WORKSPACE"])
+    workflow_paths(root, module, context["OUT"], "xiangshan")
+    require_clean_output(root, context["OUT"])
     return {}
 
 
@@ -76,7 +89,8 @@ def get_plugin() -> Plugin:
         python_requirements=("markdown-it-py>=3,<5", "pyslang>=9.1,<10"),
         tool_factories=(create_tools,),
         checkers=(RTL2SpecArtifactsChecker, RTL2SpecGenericArtifactsChecker,
-                  RTL2SpecFMAgentPrepareChecker, RTL2SpecFMAgentExportChecker),
+                  RTL2SpecFMAgentPrepareChecker, RTL2SpecFMAgentExportChecker,
+                  RTL2SpecFMAgentAnalysisChecker),
         assets=(root / "scripts", root / "templates", root / "assets"),
         workflows=(
             PluginWorkflow(
@@ -118,4 +132,8 @@ def get_plugin() -> Plugin:
                             template_context_factory=(prepare_generic_fmagent_generation if workflow.name.startswith("generic")
                                                       else prepare_fmagent_generation))
                     for workflow in plugin.workflows)
-    return replace(plugin, workflows=plugin.workflows + enabled)
+    analysis = replace(plugin.workflows[0], name=ANALYSIS_WORKFLOW,
+                       config_file=root / "workflows" / "xiangshan_fmagent_analysis.yaml",
+                       purpose="Use FM-Agent module analysis to inform both XiangShan documents.",
+                       template_context_factory=prepare_analysis_generation)
+    return replace(plugin, workflows=plugin.workflows + enabled + (analysis,))

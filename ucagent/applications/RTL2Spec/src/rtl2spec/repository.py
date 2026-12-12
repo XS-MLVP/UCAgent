@@ -79,12 +79,15 @@ def main() -> int:
         "guide_doc/xiangshan_input_guide.md",
         "guide_doc/source_review_guide.md",
         "guide_doc/finalization_guide.md",
+        "guide_doc/fmagent_analysis_guide.md",
         "assets/artifact_templates.json",
         "skills/interface-transactions/SKILL.md",
         "skills/behavior-to-checks/SKILL.md",
         "skills/evidence-figures/SKILL.md",
         "workflows/xiangshan_design_document.yaml",
+        "workflows/xiangshan_fmagent_analysis.yaml",
         "workflows/generic_design_document.yaml",
+        "launch_configs/xiangshan_fmagent_analysis.yaml",
     ):
         if not (resources / relative).is_file():
             errors.append(f"missing plugin resource: {relative}")

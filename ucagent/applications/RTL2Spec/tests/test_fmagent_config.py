@@ -9,6 +9,7 @@ import tomllib
 
 from rtl2spec import fmagent_config
 from rtl2spec.fmagent_config import bind_paths, plugin_source_root, resolve_paths
+from rtl2spec.fmagent_workflow import FMAgentAnalysisRunSettings
 
 
 def test_official_default_pin():
@@ -16,6 +17,22 @@ def test_official_default_pin():
     assert fmagent_config.DEFAULT_REPO == "https://github.com/fmagent-project/FM-Agent"
     assert fmagent_config.DEFAULT_BRANCH == "main"
     assert fmagent_config.DEFAULT_COMMIT == "6544919f9cbcbcc6aba75cc56edc05a6d0901b4f"
+
+
+@pytest.mark.parametrize("analysis", [{"max_depth": -1}, {"max_depth": True}, {"max_modules": 0},
+                                      {"max_modules": "24"}, {"review_states": 1},
+                                      {"review_reset_port": " "}, {"scala_map": {"Top": {"class": "Top"}}}])
+def test_analysis_settings_validation(analysis):
+    """Apply strict capture and review settings inside the nested partition."""
+    with pytest.raises(ValueError, match="analysis"):
+        FMAgentAnalysisRunSettings.model_validate({"analysis": analysis})
+
+
+def test_analysis_settings_defaults():
+    """Decouple absent config from the immutable capture and review defaults."""
+    assert FMAgentAnalysisRunSettings().analysis.model_dump() == {
+        "max_depth": 2, "max_modules": 24, "scala_map": {}, "review_states": True, "review_reset_port": "reset",
+    }
 
 
 @pytest.fixture

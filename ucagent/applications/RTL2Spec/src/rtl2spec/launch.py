@@ -13,8 +13,11 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from .fmagent_workflow import FMAgentSettings
 from .evidence import output_root
+from .fmagent_workflow import ANALYSIS_WORKFLOW, check_analysis_selector, settings_for_workflow
+
+INIT_TEMPLATES = {"generic": "generic.yaml", "xiangshan": "xiangshan.yaml",
+                  ANALYSIS_WORKFLOW: "xiangshan_fmagent_analysis.yaml"}
 
 
 class LaunchSettings(BaseModel):
@@ -23,7 +26,7 @@ class LaunchSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     workspace: str = Field(min_length=1)
     module: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
-    workflow: Literal["generic-design-document", "xiangshan-design-document"]
+    workflow: Literal["generic-design-document", "xiangshan-design-document", "xiangshan-fmagent-analysis"]
     output: str = Field(default="outputs", min_length=1)
     mode: Literal["run", "reuse"] = "run"
     export_docs: bool = True
@@ -38,24 +41,36 @@ class UnityTestSettings(BaseModel):
     workspace: str = Field(default="verification", min_length=1)
 
 
-def read_settings(config_file: Path) -> tuple[dict, LaunchSettings, UnityTestSettings]:
+def read_settings(config_file: Path, *, for_launch: bool = False) -> tuple[dict, LaunchSettings, UnityTestSettings]:
     """Validate launch switches without resolving optional FM-Agent execution settings."""
     data = yaml.safe_load(config_file.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or "rtl2spec" not in data:
         raise ValueError("Expected a YAML mapping with an rtl2spec section; create one with --init")
     settings = LaunchSettings.model_validate(data["rtl2spec"])
     unitytest = UnityTestSettings.model_validate(data.get("unitytest", {}))
+    fmagent = data.get("fmagent", {})
+    selector = f"rtl2spec:{select_workflow(settings.workflow, fmagent)}"
+    if settings.mode == "run" or for_launch:
+        settings_for_workflow(fmagent, selector)
+    else:
+        check_analysis_selector(fmagent, selector)
     if settings.mode == "reuse" and (not settings.source or not (settings.export_docs or unitytest.enabled)):
         raise ValueError("rtl2spec.mode reuse requires source and export_docs or unitytest.enabled")
     return data, settings, unitytest
 
 
+def select_workflow(workflow: str, fmagent) -> str:
+    """Select the analysis workflow explicitly or enable specification preparation."""
+    if workflow == ANALYSIS_WORKFLOW:
+        return ANALYSIS_WORKFLOW
+    return workflow + ("-fmagent" if isinstance(fmagent, dict) and fmagent.get("enabled") is True else "")
+
+
 def build_command(config_file: Path) -> list[str]:
     """Resolve startup paths relative to the YAML and preserve UCAgent's config loader."""
     config_file = config_file.expanduser().resolve(strict=True)
-    data, settings, _ = read_settings(config_file)
-    fmagent = FMAgentSettings.model_validate(data.get("fmagent", {}))
-    workflow = settings.workflow + ("-fmagent" if fmagent.enabled else "")
+    data, settings, _ = read_settings(config_file, for_launch=True)
+    workflow = select_workflow(settings.workflow, data.get("fmagent", {}))
     workspace = Path(settings.workspace).expanduser()
     if not workspace.is_absolute():
         workspace = config_file.parent / workspace
@@ -76,11 +91,11 @@ def main(argv: list[str] | None = None) -> int:
         return fmagent_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__, prog="rtl2spec", epilog="FM-Agent management: rtl2spec fmagent {fetch,install,bind,status} --help")
     parser.add_argument("--config", type=Path, default=Path("rtl2spec.yaml"), help="Run configuration (default: rtl2spec.yaml)")
-    parser.add_argument("--init", choices=("generic", "xiangshan"), help="Write a bundled configuration template without overwriting files")
+    parser.add_argument("--init", choices=INIT_TEMPLATES, help="Write a bundled configuration template without overwriting files")
     args = parser.parse_args(argv)
     try:
         if args.init:
-            template = Path(__file__).parent / "launch_configs" / f"{args.init}.yaml"
+            template = Path(__file__).parent / "launch_configs" / INIT_TEMPLATES[args.init]
             content = template.read_text(encoding="utf-8")
             target = args.config.expanduser()
             with target.open("x", encoding="utf-8") as stream:

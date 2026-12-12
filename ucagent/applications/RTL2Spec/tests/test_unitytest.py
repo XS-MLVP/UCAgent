@@ -25,6 +25,20 @@ def documents(root, module="Block", specs=True):
     (root / "ignored_info.md").write_text("not handed off")
 
 
+@pytest.mark.parametrize('selector', ['generic-design-document', 'xiangshan-design-document'])
+def test_specification_reuse_exports_original_specs_and_both_bodies(tmp_path, selector):
+    """Preserve the legacy handoff set when the resolved selector enables FM-Agent specs."""
+    source = tmp_path / 'saved'
+    documents(source)
+    settings = launch_config(tmp_path, rtl2spec={'workspace': 'workspace', 'module': 'Block',
+        'workflow': selector, 'mode': 'reuse', 'source': 'saved'}, unitytest={'enabled': False},
+        fmagent={'enabled': True})
+    assert main(['--config', str(settings)]) == 0
+    destination = tmp_path / 'workspace/Block_Doc'
+    expected = {path.name: path.read_bytes() for path in (*source.glob('Block_*.md'), *source.rglob('*_spec.md'))}
+    assert {path.name: path.read_bytes() for path in destination.iterdir()} == expected
+
+
 def generic(root, parameters=None):
     """Prepare the real Generic parser with ordered sources, include and macro settings."""
     base = root / "inputs/Block"

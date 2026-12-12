@@ -14,17 +14,16 @@ import time
 from pathlib import Path
 from typing import Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, ValidationInfo, field_validator
 
-from ucagent import PluginContext
+from ucagent import PluginContext, UCTool, load_runtime_config
 from ucagent.util.file_policy import is_file_writeable, wildcard_entry_overlaps, write_entry_has_wildcards
-from ucagent import UCTool
 
 from .documents import artifact_paths
 from .expert_review import bundle_name
 from .figures import export_enabled
 from .evidence import local_path, output_root
-from .fmagent_workflow import FMAgentAnalysisSettings
+from .fmagent_workflow import ANALYSIS_REF, FMAgentAnalysisSettings, probe_analysis_version, settings_from_cfg
 
 
 class RTL2SpecCommandArgs(BaseModel):
@@ -143,8 +142,10 @@ class RTL2SpecCommand(UCTool):
     write_dirs: list[str] = Field(default_factory=list)
     un_write_dirs: list[str] = Field(default_factory=list)
     command_timeout: int = Field(default=3600, gt=0)
-
     analysis: FMAgentAnalysisSettings | None = None
+    probe_fmagent_analysis: bool = False
+    _analysis_prechecked: bool = PrivateAttr(default=False)
+    _analysis_probe_failure: dict | None = PrivateAttr(default=None)
 
     def _run(
         self,
@@ -343,6 +344,13 @@ class RTL2SpecCommand(UCTool):
                     "next_action": "Stop and ask the user to package/archive and clear the selected output directory, or select a new --output and restart.",
                 }
 
+        if action == "evidence" and self.probe_fmagent_analysis:
+            if not self._analysis_prechecked:
+                self._analysis_probe_failure = probe_analysis_version()
+                self._analysis_prechecked = True
+            if self._analysis_probe_failure is not None:
+                return self._analysis_probe_failure.copy()
+
         command = [
             sys.executable,
             "-P",
@@ -467,6 +475,13 @@ class RTL2SpecCommand(UCTool):
 
 def create_tools(context: PluginContext) -> list[UCTool]:
     """Bind the tool to the active workspace and its resolved write policy."""
+    from .plugin import get_plugin
+
+    launch = load_runtime_config(str(context.workspace)).get("launch_context") or {}
+    selector = launch.get("workflow_ref")
+    if selector not in {f"rtl2spec:{workflow.name}" for workflow in get_plugin().workflows}:
+        raise ValueError(f"launch_context.workflow_ref must identify an RTL2Spec workflow; found {selector!r}")
+    analysis = settings_from_cfg(context.cfg, selector) if selector == ANALYSIS_REF else None
     return [
         RTL2SpecCommand(
             workspace=str(context.workspace),
@@ -475,5 +490,8 @@ def create_tools(context: PluginContext) -> list[UCTool]:
             write_dirs=list(context.write_dirs),
             un_write_dirs=list(context.un_write_dirs),
             call_time_out=3660,
+            args_schema=RTL2SpecAnalysisCommandArgs if analysis else RTL2SpecCommandArgs,
+            analysis=analysis.analysis if analysis else None,
+            probe_fmagent_analysis=analysis is not None and analysis.mode == "run",
         )
     ]

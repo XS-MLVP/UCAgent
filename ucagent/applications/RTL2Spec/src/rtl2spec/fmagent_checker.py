@@ -4,10 +4,11 @@ from pathlib import Path
 
 from ucagent import Checker
 
-from .fmagent_workflow import export_specs, prepare, settings_from_cfg
+from .fmagent_workflow import ANALYSIS_REF, export_specs, prepare, run_analysis, settings_from_cfg
 
 
 CONSUMER_STAGES = ("inspect_and_capture_evidence", "draft_design_document", "review_source_semantics", "validate_and_finalize")
+ANALYSIS_STAGES = ("inspect_and_generate_evidence", "run_fmagent_analysis", *CONSUMER_STAGES[1:])
 
 
 class RTL2SpecFMAgentPrepareChecker(Checker):
@@ -107,3 +108,70 @@ class RTL2SpecFMAgentExportChecker(Checker):
             return True, self._result
         return False, self._result or {"error_code": "FMAGENT_EXPORT_INCOMPLETE", "error": f"Export is {self._state}",
                                       "next_action": "Enter the draft stage after successful preparation and evidence capture."}
+
+
+class RTL2SpecFMAgentAnalysisChecker(Checker):
+    """Run analysis after evidence capture and require its references downstream."""
+
+    def __init__(self, module: str, config: str = "DefaultConfig", output_dir: str = "outputs", cfg=None):
+        """Store configuration and initialize the one-shot analysis state."""
+        super().__init__()
+        self.cfg = cfg
+        self.module, self.config, self.output_dir = module, config, output_dir
+        self._state, self._prepared, self._failure = "not_started", None, None
+        self._diagnostic = None
+
+    def set_stage_manager(self, manager):
+        """Require the evidence and analysis stages to run in order from a fresh start."""
+        super().set_stage_manager(manager)
+        names = tuple(stage.name for stage in manager.stages)
+        if names != ANALYSIS_STAGES or manager.stages[1] is not self.stage:
+            raise ValueError(f"FM-Agent analysis requires stages {ANALYSIS_STAGES} with its checker in run_fmagent_analysis")
+        # At explicit zero, saved progress may already have been truncated.
+        if (any(stage.is_skipped() for stage in manager.stages[:2])
+                or manager.stage_index != 0 or manager.force_stage_index != 0
+                or {0, 1}.intersection(manager.stage_skip_list or [])
+                or (manager.force_stage_index_explicit and manager._saved_info_truncated_by_force)):
+            raise ValueError("Evidence and run_fmagent_analysis cannot be bypassed; start a new task with --no-history and no stage skip/force")
+        return self
+
+    def on_init(self):
+        """Execute once on entry, preserving the result and downstream read status on reentry."""
+        if self._state == "not_started":
+            self._state = "running"
+            try:
+                settings = settings_from_cfg(self.cfg, ANALYSIS_REF)
+                self._prepared = run_analysis(Path(self.workspace), self.module, self.config, self.output_dir, settings)
+                for stage in self.stage_manager.stages[2:]:
+                    stage.add_reference_files(self._prepared["references"])
+                self._state = "ready"
+            except BaseException as exc:
+                self._state = "cancelled" if isinstance(exc, KeyboardInterrupt) else "failed"
+                self._failure = exc
+                self._diagnostic = {
+                    "error_code": "FMAGENT_ANALYSIS_FAILED", "error": str(exc),
+                    "details": getattr(exc, "__notes__", []),
+                    "next_action": f"Preserve {self.output_dir}/evidence and {self.output_dir}-fmagent. "
+                                   "Ask the operator to resolve the failure before starting a new task with empty outputs.",
+                }
+                raise
+        if self._state != "ready":
+            raise RuntimeError(f"FM-Agent analysis {self._state}; no automatic retry") from self._failure
+        return super().on_init()
+
+    def get_template_data(self):
+        """Report only cached analysis status and reference counts."""
+        prepared = self._prepared or {}
+        return {"fmagent_state": self._state,
+                "fmagent_analysis_count": len(prepared.get("analysis_cards", [])),
+                "fmagent_constraints_count": len(prepared.get("constraints", [])),
+                "fmagent_domain_context_count": len(prepared.get("domain_context", []))}
+
+    def do_check(self, is_complete=False, **kwargs):
+        """Confirm completion of the automatic analysis step and report its references."""
+        if self._state == "ready":
+            return True, self.get_template_data()
+        return False, self._diagnostic or {
+            "error_code": "FMAGENT_ANALYSIS_INCOMPLETE", "error": f"Analysis is {self._state}",
+            "next_action": "Complete evidence generation and enter run_fmagent_analysis.",
+        }

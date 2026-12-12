@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 
 from .evidence import output_root
+from .fmagent_workflow import ANALYSIS_WORKFLOW
 from .launch import LaunchSettings, UnityTestSettings, build_command
 from .unitytest_prepare import handoff_documents, prepare_hardware
 
@@ -28,6 +29,8 @@ def continue_to_unitytest(config_file: Path, settings: LaunchSettings,
     source = output if settings.mode == "run" else (config_file.parent / Path(settings.source).expanduser()).resolve()
     verification = (workspace / Path(unitytest.workspace).expanduser()).resolve()
     destination = workspace / f"{settings.module}_Doc"
+    analysis = settings.workflow == ANALYSIS_WORKFLOW
+    document_options = {'include_specs': False} if analysis else {}
     if settings.export_docs:
         resolved_destination = destination.resolve()
         for protected in (source, output, verification):
@@ -57,8 +60,14 @@ def continue_to_unitytest(config_file: Path, settings: LaunchSettings,
             return result.returncode or 1
         print(f"RTL2Spec completed (upstream exit status {result.returncode})", flush=True)
 
+    if analysis:
+        # Require both deliverables before export or hardware preparation.
+        for suffix in ('design_document_zh', 'verification_plan_zh'):
+            path = source / f'{settings.module}_{suffix}.md'
+            if not path.is_file():
+                raise ValueError(f'Document source is not a file: {path}')
     if settings.export_docs:
-        handoff_documents(source, destination, settings.module)
+        handoff_documents(source, destination, settings.module, **document_options)
         print(f"RTL2Spec documents: {source} -> {destination}", flush=True)
     if not unitytest.enabled:
         return 0
@@ -71,9 +80,14 @@ def continue_to_unitytest(config_file: Path, settings: LaunchSettings,
     config = cfg.get_value(f"template_overwrite.{field}")
     if not isinstance(config, str) or not config:
         raise ValueError(f"Missing resolved template_overwrite.{field}")
+    hardware_options = {}
+    if analysis:
+        analysis_config = getattr(cfg.get_value('fmagent'), 'analysis', None)
+        scala_map = getattr(analysis_config, 'scala_map', None)
+        hardware_options['scala_map'] = scala_map.as_dict() if hasattr(scala_map, 'as_dict') else scala_map
     prepare_hardware(workspace, verification, source, settings.module, config,
-                     generic=settings.workflow.startswith("generic"), fresh=settings.mode == "run")
-    handoff_documents(source, verification / f"{settings.module}_Doc", settings.module)
+                     generic=settings.workflow.startswith("generic"), fresh=settings.mode == "run", **hardware_options)
+    handoff_documents(source, verification / f"{settings.module}_Doc", settings.module, **document_options)
     runtime_dir = verification / ".rtl2spec-unitytest"
     runtime_dir.mkdir(mode=0o700)
     downstream_config = runtime_dir / "config.yaml"

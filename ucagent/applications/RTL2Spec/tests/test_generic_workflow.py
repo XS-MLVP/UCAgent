@@ -129,6 +129,7 @@ def test_generic_workflow_is_registered() -> None:
         "generic-design-document",
         "xiangshan-design-document-fmagent",
         "generic-design-document-fmagent",
+        "xiangshan-fmagent-analysis",
     ]
     assert plugin.workflows[1].config_file.name == "generic_design_document.yaml"
     assert any(

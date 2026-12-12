@@ -16,14 +16,15 @@ from .generic_evidence import generic_input_preflight
 from .runtime import SCRIPTS, preflight_environment
 
 
-def handoff_documents(source: Path, destination: Path, module: str) -> None:
+def handoff_documents(source: Path, destination: Path, module: str, *, include_specs: bool = True) -> None:
     """Preflight all flattened names and conflicts before copying any document bytes."""
     if destination.is_symlink() or destination.exists() and not destination.is_dir():
         raise ValueError(f"Document directory conflict: {destination}")
     design = source / f"{module}_design_document_zh.md"
     if not design.is_file():
         raise ValueError(f"Missing design document: {design}")
-    documents = [*sorted((source / "specs").rglob("*_spec.md")), design, source / f"{module}_verification_plan_zh.md"]
+    specs = sorted((source / 'specs').rglob('*_spec.md')) if include_specs else []
+    documents = [*specs, design, source / f"{module}_verification_plan_zh.md"]
     copies = {}
     for path in documents:
         if not path.is_file():

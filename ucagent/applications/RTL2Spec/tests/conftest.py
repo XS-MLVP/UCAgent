@@ -100,6 +100,8 @@ def workspace(tmp_path, monkeypatch):
         subprocess.run(
             ["git", "-C", str(source), *args], check=True, capture_output=True
         )
+    with (source / ".git/info/exclude").open("a") as exclude:
+        exclude.write("\n/fm_agent/\n/.codegraph/\n")
     java = root / ".cache/fake-jdk/bin/java"
     executable(java, "#!/bin/sh\necho 'openjdk version \"17-fixture\"' >&2\n")
     monkeypatch.setenv("JAVA_HOME", str(java.parent.parent))

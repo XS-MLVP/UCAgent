@@ -175,6 +175,43 @@ sys.exit(''' + str(exit_code) + ''')
     assert "stub pipeline" in (native / "pipeline.log").read_text()
 
 
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_analysis_subprocess_handoff_and_migration(hierarchy_workspace, capture_evidence, native_stub, monkeypatch, exit_code):
+    """Pass verified handoff bytes only to analysis and preserve all native output on failure."""
+    root = hierarchy_workspace
+    settings = workflow.FMAgentSettings(enabled=True)
+    capture_evidence(settings=settings.analysis)
+    monkeypatch.setenv("RTL2SPEC_FMAGENT_HANDOFF", "/inherited/invalid.json")
+    (native_stub / "main.py").write_text('''import json, os, pathlib, sys
+project = pathlib.Path(sys.argv[1])
+handoff = pathlib.Path(os.environ['RTL2SPEC_FMAGENT_HANDOFF'])
+runtime = project / 'fm_agent'
+(runtime / 'extracted_functions').mkdir(parents=True)
+(runtime / 'extracted_functions/Sbuffer_analysis.md').write_bytes(b'analysis card')
+(runtime / 'extracted_functions/Sbuffer_constraints.md').write_bytes(b'constraints')
+(project / '.codegraph').mkdir()
+(runtime / 'invocation.json').write_text(json.dumps({'handoff': str(handoff), 'args': sys.argv[2:]}))
+assert json.loads(handoff.read_bytes())['root_module'] == 'Sbuffer'
+print('native-analysis fixture')
+sys.exit(''' + str(exit_code) + ''')
+''')
+    if exit_code:
+        with pytest.raises(RuntimeError, match="status 7"):
+            workflow.run_analysis(root, "Sbuffer", "DefaultConfig", "outputs", settings)
+    else:
+        result = workflow.run_analysis(root, "Sbuffer", "DefaultConfig", "outputs", settings)
+        assert len(result["references"]) == 2
+    native = root / "outputs-fmagent"
+    evidence = root / "outputs/evidence"
+    assert json.loads((native / "fm_agent/invocation.json").read_bytes()) == {
+        "handoff": str(evidence / "fmagent_handoff.json"),
+        "args": ["--plugin", "chip", "--only-spec", "--domain-knowledge", str(evidence / "fmagent_ports_summary.md")],
+    }
+    assert (native / ".codegraph").is_dir()
+    assert "native-analysis fixture" in (native / "pipeline.log").read_text()
+    assert not (root / "third_party/XiangShan/fm_agent").exists()
+
+
 @pytest.mark.parametrize("kind,language,source_name,source_text", [
     ("xiangshan", "chisel", "Top.scala", "class Top extends Module { val io = IO(new Bundle {}) }"),
     ("generic", "verilog", "Top.sv", "module Top; endmodule"),

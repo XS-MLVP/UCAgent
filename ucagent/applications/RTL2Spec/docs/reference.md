@@ -11,7 +11,7 @@
 
 同一次运行中可继续修订草稿、同步 metadata 和验收。设计图源保留在设计文档中。启动新一轮生成前选择空的输出目录，或由用户自行归档并清理旧产物，插件不会自动打包、删除或覆盖旧文件。
 
-两条工作流都使用 UCAgent 的 `--output` 目录（工作流中为 `{OUT}`）：设计文档、验证计划和质量报告位于目录根部，RTL、端口清单/骨架和 `manifest.json` 位于其 `evidence/` 子目录；复核记录与最终验收记录位于目录根部，调用耗时位于 `logs/actions.jsonl`，阶段起止时间与总耗时位于 `logs/stages.jsonl`。工具、阶段参考文件和验收均使用同一目录；完整布局见 [README](../README.md#查看生成结果)。
+各工作流都使用 UCAgent 的 `--output` 目录（工作流中为 `{OUT}`）。设计文档、验证计划、质量报告和各类复核验收记录位于目录根部，RTL、端口清单和 `manifest.json` 位于 `evidence/`。调用及阶段耗时记录在 `logs/`。完整布局见 [README](../README.md#查看生成结果)。
 
 确定性检查从草稿阶段启用。完整字段、状态与引用规则见[设计文档自查](../src/rtl2spec/guide_doc/design_document_guide.md#设计文档自查)和[计划追溯与签核自查](../src/rtl2spec/guide_doc/verification_plan_guide.md#追溯与签核自查)。规则允许多对多追溯、共享接口、有理由的不适用项及额外说明表；检查通过不代表实现语义或硬件功能正确。
 
@@ -19,20 +19,20 @@
 
 ## 启动配置
 
-`rtl2spec --config rtl2spec.yaml` 读取 YAML 中的 `rtl2spec` 区块选择工作区、模块和工作流，其余区块按 UCAgent 的配置层级加载。模板随插件安装，可用 `rtl2spec --init generic` 或 `rtl2spec --init xiangshan` 导出；`--config` 同时指定导出目标，已有文件不会被覆盖。配置文件缺失、YAML 格式错误或启动字段无效时，命令会报错并以非零状态退出。
+`rtl2spec --config rtl2spec.yaml` 读取 YAML 中的 `rtl2spec` 区块选择工作区、模块和工作流，其余区块按 UCAgent 的配置层级加载。用 `rtl2spec --init` 选择 `generic`、`xiangshan` 或 `xiangshan-fmagent-analysis` 模板。`--config` 同时指定导出目标，已有文件会保留。配置文件缺失、YAML 格式错误或启动字段无效时，命令会报错并以非零状态退出。
 
 | 字段 | 用途 |
 | --- | --- |
 | `rtl2spec.workspace` | 必填。工作区路径；相对路径以 YAML 所在目录为基准，支持绝对路径和 `~` |
 | `rtl2spec.module` | 必填。精确顶层模块名 |
-| `rtl2spec.workflow` | 必填。`generic-design-document` 或 `xiangshan-design-document` |
+| `rtl2spec.workflow` | 必填。`generic-design-document`、`xiangshan-design-document` 或 `xiangshan-fmagent-analysis` |
 | `rtl2spec.output` | 默认 `outputs`。工作区内的空目录或尚不存在的目录 |
 | `rtl2spec.mode` | 默认 `run`；`reuse` 跳过整个上游生成，须提供 source 且导出或 unitytest 至少开启一项 |
 | `rtl2spec.export_docs` | 严格布尔值，默认 `true`；额外平铺导出到固定 `<workspace>/<DUT>_Doc/` |
 | `rtl2spec.source` | reuse 的文档输出目录，相对 YAML 文件解析；不作为硬件来源 |
 | `unitytest.enabled` | 严格布尔值，默认 `false`；接续独立的 `unittest:unittest` 验证 |
 | `unitytest.workspace` | 默认 `verification`，相对上游 workspace 解析，也支持绝对路径和 `~` |
-| `common.agent.backend.key_name` | UCAgent 后端；两个模板均使用 `codex` |
+| `common.agent.backend.key_name` | UCAgent 后端。内置模板使用 `codex` |
 | `skill.use_skill` | 在启动 YAML 顶层写 `skill: {use_skill: false}` 可关闭可选分析方法；采证、起草、复核及最终验收照常执行 |
 | `template_overwrite.GENERIC_CONFIG` | 通用 RTL 的文档配置标签；实际编译选项仍来自输入目录中的 `rtl2spec.json` |
 | `template_overwrite.XS_CONFIG` | 香山生成时使用的配置类名 |
@@ -61,7 +61,7 @@
 
 导出规则：
 
-- 递归选取 `specs/**/*_spec.md` 和必需的 `<DUT>_design_document_zh.md`、`<DUT>_verification_plan_zh.md`，按原文件名、原字节平铺；零 spec 和空 spec 允许，其他产物不导出。
+- `xiangshan-fmagent-analysis` 导出必需的 `<DUT>_design_document_zh.md` 和 `<DUT>_verification_plan_zh.md`，包括 `source` 中留有 specs 的 reuse。其余流程还递归选取 `specs/**/*_spec.md`，零 spec 和空 spec 允许。按原文件名和原字节平铺。
 - 来源同名即失败；目标同名同内容则保留，不同内容或类型冲突则失败。全部预检后复制，不覆盖冲突、不清理其他文件、不自动重试或回滚。
 - 导出目录不得与 source、outputs 或 verification 双向重叠。成功打印来源和目标，纯导出返回 0。
 
@@ -79,7 +79,7 @@ Generic 参数覆盖使用 picker 的 `--sflag` 传给 slang；由于原生导�
 
 验证目录包含 `{DUT}/`（Python DUT 包和导出示例）、`{DUT}_RTL/`（保持相对结构的分析源码）、`{DUT}_Doc/`（平铺文档）、`unit_test/`、`uc_test_report/` 和独立 `.ucagent/`。完整编译集合通过 filelist 传给 picker，不等于默认静态分析集合：Generic 仅列入配置明确列出的源文件；香山仅列入目标 RTL 及上游 evidence manifest 登记的相关源码，并从当前工程取文件。不新增依赖发现器。
 
-准备使用 Verilator、原生 mem_direct 访问和 FST，编译后执行导出 `example.py` 检查基本可运行性。`{DUT}/README.md` 提供目标、配置和文档路径，保留原有说明和 Generic 输入 README。全部 specs 与两份文档按原字节交接，不复制 info、报告、日志或 JSON；无 spec 时仍可继续，任一必需文档缺失则停止。同名来源或已有目标内容冲突在复制前报告，不能覆盖。已有 DUT 包、准备记录或运行状态需更换验证工作区；失败保留 `.rtl2spec-preparation/` 日志和部分产物，不自动重试。
+准备使用 Verilator、原生 mem_direct 访问和 FST，编译后执行导出 `example.py` 检查基本可运行性。`{DUT}/README.md` 提供目标、配置和文档路径，保留原有说明和 Generic 输入 README。下游使用同一轻量导出规则，任一必需文档缺失则停止。已有 DUT 包、准备记录或运行状态需更换验证工作区。失败时保留 `.rtl2spec-preparation/` 日志和部分产物。
 
 ## FM-Agent 管理
 
@@ -108,7 +108,7 @@ python = "/absolute/path/to/FM-Agent/.venv/bin/python"
 
 源码 `scripts/install.sh` 先用 `--python` 指定的 Python（默认 `python3`，需含 pip）安装插件声明依赖，再用同一环境顺序执行 fetch/install/bind。可用 `--skip-fetch`、`--skip-install`、`--skip-bind` 跳过对应动作；三个全跳过时只装插件。脚本支持 `--fmagent-root`、`--fmagent-python`、`--repo`、`--branch`，其中 `--fmagent-python` 要求 `--skip-install`，用于绑定已有解释器。跳过 fetch 时，install/bind 要求已有源码。脚本显示本次选定的路径，安装成功后保存 root 和其 `.venv/bin/python`；跳过安装时保存选定的已有解释器。使用 `--skip-bind` 可保持原绑定。失败时保留已完成步骤。原生安装的网络及用户工具/配置影响按 FM-Agent 文档处理。
 
-`--init generic/xiangshan` 只导出任务模板，已有文件不覆盖，不解析路径或探测 FM-Agent 环境。模板不含 root/python，路径选项仅保留在管理子命令中。
+`--init` 仅导出任务模板。FM-Agent 路径由管理子命令处理。
 
 ### 可选自动规格准备
 
@@ -121,6 +121,24 @@ Generic 输入位于 `inputs/{DUT}/`，包含 RTL 和 `rtl2spec.json`；XiangSha
 FM-Agent 的 spec/info 会登记为原四阶段的必读参考。证据阶段完成后，系统把所有 `*_spec.md` 按原层级和字节复制到 `{OUT}/specs/`；info 保留在完整运行副本中，作为可选参考。没有 spec 时仍创建空目录并继续，不检查正文质量或模块覆盖，也不修订规格内容。
 
 输入、配置、权限、进程、迁移或复制失败会阻止后续阶段并保留已有数据，不自动回迁、删除或重试。Generic 的 `inputs/` 父目录保持只读；fresh 运行若需在该目录下创建 FM-Agent 原生归档，可能因权限失败。按运行日志处理输入布局后再启动；不自动放宽权限或切换 reuse。
+
+### 香山 FM-Agent 分析
+
+用 `rtl2spec --init xiangshan-fmagent-analysis` 创建模板，准备 `third_party/XiangShan` 后以 `rtl2spec --config` 启动。阶段顺序为层次化采证、FM-Agent 分析、草稿、源码复核、最终验收。分析卡和约束保留在 `{OUT}-fmagent/`；本流程不生成 `{OUT}/specs/`。最终验收生成专家包，包含两份正文、质量报告、根及子模块 RTL、预处理视图、端口清单和 FM-Agent 交接资料。
+
+| `fmagent.analysis` 字段 | 默认值与用途 |
+| --- | --- |
+| `max_depth` | `2`。DUT 为第 0 层，记录超出范围的实例 |
+| `max_modules` | `24`。捕获模块上限，超过时停止 |
+| `scala_map` | `{}`。按 RTL 模块名指定 `path` 和 `class`，路径相对工作区且位于香山 Scala 源码目录 |
+| `review_states` | `true`。对附录 B 的公开状态检查复位记录 |
+| `review_reset_port` | `reset`。精确匹配的 RTL 复位输入名，缺少该输入时记录跳过原因 |
+
+`fmagent.mode: run` 需要已绑定的 `chip >= V0.2`。`fmagent.mode: reuse` 使用工程中与当前证据匹配的原生 `fm_agent/`，检查保存的交接快照，无需加载 FM-Agent 环境。将生成目录和已有 `.codegraph/` 加入工程本地 Git 排除规则，保持工程源码工作树干净。`rtl2spec.mode: reuse` 则只从 `source` 取已有双正文，跳过全部生成阶段，适用于独立导出或接续验证。
+
+默认获取的 `6544919f` 含 `chip V0.2`。香山与 Generic 规格流程仍执行 `chip --only-spec` 规格分支，原生目录新增模式记录，S1 按 `phases.json` 续跑，依赖标题优先精确匹配，跨模式续跑会报错。已有显式来源和绑定继续生效。
+
+升级到新的编译回执后，所有香山流程（包括普通香山）会因旧回执失效重编一次。之后，保持源码、配置和 RTL 编译结果一致时，跨模式切换只重捕获各自的证据。分析运行应从证据阶段开始。输入或分析快照不匹配时，保留失败目录与日志，修正来源后选择空输出目录重新开始。文档问题按行号修订并重跑 `review`、`lint` 和 `finalize`。映射格式和状态记录示例见[分析指南](../src/rtl2spec/guide_doc/fmagent_analysis_guide.md)。
 
 ## 后端配置
 

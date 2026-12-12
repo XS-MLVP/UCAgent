@@ -405,6 +405,8 @@ def validate(
                 f"Run RTL2SpecCommand(action='{action_prefix}review', module='{module}', config='{config}') "
                 "to prepare the current baseline; repair the listed P-*/check using guide_doc/source_review_guide.md and the actual source, then rerun Check."
             )
+            if analysis:
+                issue['next_action'] += ' See guide_doc/fmagent_analysis_guide.md for reset and Appendix B records.'
         elif artifact in {f"{output_dir}/validation.json", f"{output_dir}/{bundle_name(module)}"}:
             issue["next_action"] = (
                 f"Run RTL2SpecCommand(action='{action_prefix}finalize', module='{module}', config='{config}') "

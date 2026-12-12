@@ -47,9 +47,20 @@ bash ucagent/applications/RTL2Spec/scripts/install.sh --python python --fmagent-
 
 四个下游阶段分别读取原生资料中的 spec/info。进入草稿阶段时自动向 `{OUT}/specs/` 原样导出全部发现的 `*_spec.md`，保持原层级、文件名和字节，info 仅保留为可选参考。没有 spec 时创建空目录；不要求正文非空、格式或模块覆盖，不生成占位 spec，也不修订其正文。中文文档的原验收保持，specs 不纳入其质量签核。完整配置、直接 UCAgent 入口和失败处理见[参考手册](docs/reference.md)。
 
+## 香山 FM-Agent 分析
+
+按[香山示例](#示例二香山example-sbuffer)准备工作区和工程，使用以下模板启动分析流程。生成模式需要已绑定的 FM-Agent `chip V0.2` 或更新版本。
+
+```bash
+rtl2spec --init xiangshan-fmagent-analysis --config analysis.yaml
+rtl2spec --config analysis.yaml
+```
+
+启动前按需编辑模块、构建配置和 `fmagent.analysis`。采证后先准备模块分析卡和约束，再生成设计文档、验证计划和专家评审包。复用分析资料、仅导出既有双文档以及失败恢复见[香山 FM-Agent 分析参考](docs/reference.md#香山-fm-agent-分析)。
+
 ## 轻量文档包导出
 
-默认将全部 specs 和 DUT 设计文档、验证计划原样平铺到 `<workspace>/<DUT>_Doc/`，保留原 outputs。设置 `rtl2spec.export_docs: false` 可关闭导出，与 UnityTest 开关独立。
+默认将 DUT 设计文档和验证计划原样平铺到 `<workspace>/<DUT>_Doc/`，规格流程也会带入已有 specs。`rtl2spec.export_docs: false` 关闭这处导出，专家评审包和 UnityTest 开关独立。
 
 仅导出已有文档时，设置 `rtl2spec.mode: reuse`、`rtl2spec.source: ../previous-workspace/outputs`，保持 `unitytest.enabled: false`，无需工程、硬件工具或模型环境。文档包可用于原生 `examples/<DUT>/Doc/`；硬件与验证由用户准备。路径与冲突规则见[参考手册](docs/reference.md#轻量文档包导出)。
 
@@ -59,9 +70,9 @@ bash ucagent/applications/RTL2Spec/scripts/install.sh --python python --fmagent-
 
 `unitytest.workspace` 默认是上游工作区内的 `verification`；请选择无既有 DUT 包、准备记录或验证状态的新目录。Generic 继续使用现有 `rtl2spec.json` 的文件顺序、include、宏和参数。香山使用本次生成结果和完整生成器 filelist，不重复调用生成入口。
 
-复用已有文档并接续验证时，将 `rtl2spec.mode` 改为 `reuse` 并设置 `rtl2spec.source` 为旧输出目录，同时设置 `unitytest.enabled: true`。`source` 相对 YAML 解析，只提供文档；硬件仍来自当前 workspace 的输入工程。此模式跳过整个生成 mission，忽略 FM-Agent 配置和环境，与 `fmagent.mode: reuse` 不同。
+复用已有文档并接续验证时，将 `rtl2spec.mode` 改为 `reuse` 并设置 `rtl2spec.source` 为旧输出目录，同时设置 `unitytest.enabled: true`。`source` 相对 YAML 解析，只提供文档。硬件仍来自当前工作区的输入工程。此模式跳过整个文档生成流程，无需 FM-Agent 环境。香山分析流程若需要补编译，会使用已配置的顶层 Scala 映射。
 
-下游 `{DUT}_Doc/` 包含全部 `specs/` 中递归发现的 `*_spec.md` 及 DUT 设计文档、验证计划，平铺且字节原样；不按模块选择，不新增 spec 数量或质量门槛。同名冲突、构建或示例失败均停止并保留现场，不覆盖、不自动重试。配置隔离、参数支持条件和运行布局见[接续参考](docs/reference.md#完整-unitytest-接续)。
+下游 `{DUT}_Doc/` 使用与轻量导出相同的文档选集，按原字节平铺。同名冲突、构建或示例失败均停止并保留现场。配置隔离、参数支持条件和运行布局见[接续参考](docs/reference.md#完整-unitytest-接续)。
 
 ## 示例一：通用 RTL（Example: GenericBlock）
 
