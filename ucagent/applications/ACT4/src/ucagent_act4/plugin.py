@@ -18,6 +18,7 @@ from .checkers.act4_environment_checker import ACT4EnvironmentChecker
 from .workspace import validate_input_paths, validate_xiangshan_paths
 from .review_tools import create_review_tools
 from .resource_tools import create_resource_tools
+from .run_status import GenerationActivity
 from .checkers.act4_resource_checker import ACT4ResourceChecker
 from .checkers.act4_generation_inputs_checker import ACT4GenerationInputsChecker
 from .checkers.act4_native_assets_checker import ACT4NativeAssetsChecker
@@ -40,6 +41,8 @@ def get_plugin() -> Plugin:
         ),
         root=root,
         tool_factories=(create_review_tools, create_resource_tools),
+        runtime_hooks=(GenerationActivity,),
+        config_sections=("act4_run",),
         checkers=(
             ACT4AIReviewChecker,
             ACT4AssetChecker,
@@ -84,5 +87,5 @@ def get_plugin() -> Plugin:
             ),
         ),
         requires_ucagent=">=2.0.0,<3.0.0",
-        python_requirements=("PyYAML>=6,<7", "jsonschema>=4.18,<5"),
+        python_requirements=("PyYAML>=6,<7", "jsonschema>=4.18,<5", "markdown-it-py>=3,<5"),
     )

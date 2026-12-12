@@ -6,15 +6,27 @@ import re
 
 import yaml
 
+from ucagent_act4.attribution import SOURCE_COMMENT
 from ucagent_act4.checkers.act4_file_manifest_checker import ACT4FileManifestChecker
 from ucagent_act4.checkers.act4_final_report_checker import ACT4FinalReportChecker
 from ucagent_act4.checkers.act4_test_asset_checker import ACT4TestAssetChecker
 from ucagent_act4.checkers import act4_asset_consistency
 from ucagent_act4.plugin import get_plugin
+from ucagent_act4.pr_message import render_pr_message
 from ucagent_act4.test_headers import inspect_test_header
 
 
 GUIDES = Path(__file__).resolve().parents[1] / "src/ucagent_act4/guide_doc"
+
+
+def test_documented_pr_plan_renders_submission_messages() -> None:
+    """Ensure both steps in the shared split-plan example produce valid upstream-facing messages."""
+    guide = (GUIDES / 'act4_checker_guide/act4_review_package_checker.md').read_text(encoding='utf-8')
+    plan = yaml.safe_load(re.search(r'```yaml\n(.*?)```', guide, re.DOTALL).group(1))['prs']
+    assert len(plan) == 2 and plan[0]['partial'] and set(plan[0]['paths']).intersection(plan[1]['paths'])
+    for entry in plan:
+        message = render_pr_message(entry['title'], entry['body'], entry['issue'])
+        assert message.splitlines()[-1] in guide
 
 
 def test_shared_authoring_header_is_a_complete_native_example() -> None:
@@ -24,6 +36,9 @@ def test_shared_authoring_header_is_a_complete_native_example() -> None:
     assert len(examples) == 1
     result = inspect_test_header(examples[0], "documented-example.S")
     assert not result["findings"], result
+    assert SOURCE_COMMENT in guide.splitlines() and SOURCE_COMMENT not in examples[0]
+    template = GUIDES / 'act4_template/privileged_test_generator_template.md'
+    assert SOURCE_COMMENT in template.read_text(encoding='utf-8').splitlines()
     assert result["metadata"]["REQUIRED_EXTENSIONS"][-1] == ["Sm", "U"]
     assert result["metadata"]["params"]["NUM_PMP_ENTRIES"] == ">0"
 

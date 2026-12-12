@@ -141,8 +141,8 @@ def test_invalid_target_stops_real_initialization(tmp_path, monkeypatch, workflo
     with pytest.raises(PluginError, match="Invalid ACT4 Test Suite"):
         VerifyAgent(
             workspace=str(tmp_path), dut_name="UnknownSuite", output="results",
-            workflow_config_file=str(workflow.config_file), plugins=[loaded],
-            plugin_workflow=f"act4:{workflow_name}", template_context_factory=workflow.template_context_factory,
+            workflow_config_file=str(workflow.config_file), applications=[f"act4:{workflow_name}"], plugins=[loaded],
+            template_context_factory=workflow.template_context_factory,
             cfg_override=[{"common.agent.backend.key_name": "blank"}, {"skill.use_skill": skill_enabled}, {"common.agent.langfuse.enable": False}],
             no_embed_tools=True, no_history=True,
         )

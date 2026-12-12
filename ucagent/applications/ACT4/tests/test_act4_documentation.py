@@ -20,6 +20,7 @@ def test_readme_has_one_agent_request_instead_of_shell_setup() -> None:
     request = requests[0]
     assert "ucagent/applications/ACT4/docs/agent-run.md" in request
     assert "codex" in request
+    assert "监看地址" in request
     assert "privileged-suite-generation" in request and "Sstc" in request
     assert len(re.findall(r"【[^】]+】", request)) == 5
     assert "```bash" not in text
@@ -39,18 +40,23 @@ def test_workflow_launch_examples_start_codex_and_exit_after_completion(document
     text = (PROJECT / document).read_text(encoding="utf-8")
     examples = re.findall(r"```bash\n(.*?)\n```", text, flags=re.DOTALL)
     commands = [line for example in examples for line in example.replace("\\\n", " ").splitlines()
-                if "--workflow" in line]
+                if "--workflow" in line or "act4:" in line]
     assert commands or "act4-run " in text or "run-configuration.md" in text or "act4_run_guide.md" in text
     for command in commands:
         assert "--backend codex" in command
         assert "--loop" in command
         assert "--exit-on-completion" in command
-        assert "--mcp-server-no-file-tools" in command
         arguments = shlex.split(command)
         monkeypatch.setattr("sys.argv", arguments[arguments.index("ucagent"):])
         parsed = get_args()
         assert parsed.backend == "codex"
-        assert parsed.mcp_server_no_file_tools and parsed.loop and parsed.exit_on_completion
+        assert parsed.loop and parsed.exit_on_completion
+        if parsed.applications == ["act4:xiangshan-v3-handoff"]:
+            assert parsed.mcp_server_no_file_tools
+        else:
+            assert parsed.mcp_server and not parsed.mcp_server_no_file_tools
+        if document == 'docs/xiangshan.md':
+            assert parsed.export_cmd_api == '127.0.0.1:0' and parsed.as_master is None
 
 
 def test_documentation_links_resolve_after_moving_setup_and_targets() -> None:

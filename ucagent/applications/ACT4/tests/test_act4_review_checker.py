@@ -163,6 +163,7 @@ class ReviewHarness:
             if label == "after":
                 finding.setdefault("repair_progress", {"fixed": "validated", "dismissed": "not_applicable"}.get(finding.get("status"), "designing"))
             finding.setdefault("classification", "confirmed_defect")
+            finding.setdefault('parameter_pair', [])
             finding.setdefault("diagnosis", "repair_ready")
             prefix = "baseline" if label == "before" else "candidate"
             physical = (self.output / prefix / "generators/H.py").read_text().splitlines()

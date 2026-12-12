@@ -16,6 +16,7 @@ import sqlite3
 import weakref
 from pathlib import Path
 import random
+import re
 import shlex
 import threading
 import time
@@ -99,6 +100,7 @@ class OperationRecord:
     archive: int | None = None
     completion_sequence: int = 0
     error_summary: dict | None = None
+    failure_kind: str | None = None
 
     def snapshot(self, *, details=True):
         """Return detached metadata, optionally including in-memory result payloads."""
@@ -109,7 +111,7 @@ class OperationRecord:
                             "created_at": self.created_at,
                             "started_at": self.started_at, "finished_at": self.finished_at,
                             "attempts": self.attempts, "cancel_requested": self.cancel.is_set(),
-                            "output_truncated": self.output_truncated}
+                            "output_truncated": self.output_truncated, "failure_kind": self.failure_kind}
         if details:
             row.update(result=self.result, error=self.error, stdout=self.stdout, stderr=self.stderr)
         return public_data(row)
@@ -445,6 +447,9 @@ class OperationExecutor:
             with self._lock:
                 # A model transport can return before an in-flight MCP check ends.
                 # Condition.wait releases this lock so the tool can finish normally.
+                if record.model and error:
+                    message = str(error.get('message', '')).lower()
+                    record.failure_kind = 'rate_limited' if re.search(r'\b429\b|too many requests', message) else 'model_error'
                 while record.model and self.stages is not None and self.stages._active is not None:
                     self.stages._idle.wait()
                 record.result = result
@@ -460,6 +465,28 @@ class OperationExecutor:
                                        session_id=record.session_id, level="ERROR" if error else "INFO")
                 self._finish_record(record)
             self.on_change()
+
+    def model_activity(self):
+        """Inspect the model slot and validation reservation without opening archived model output."""
+        with self._lock:
+            record = next((row for row in reversed(self._records.values()) if row.model), None)
+            mutation = self.stages._active if self.stages else None
+            if record is not None:
+                loop = 'failed' if record.failure_kind else record.state
+                reason = record.failure_kind
+                operation_id = record.id
+                last_activity_at = record.finished_at or record.started_at or record.created_at
+            else:
+                row = self._archive.execute(
+                    "SELECT id, metadata FROM completed WHERE model=1 ORDER BY seq DESC LIMIT 1").fetchone()
+                metadata = json.loads(row[1]) if row else {}
+                loop = 'failed' if metadata.get('failure_kind') else metadata.get('state', 'idle')
+                reason = metadata.get('failure_kind')
+                operation_id = row[0] if row else None
+                last_activity_at = metadata.get('finished_at') or metadata.get('started_at') or metadata.get('created_at')
+            return {'loop': loop, 'reason': reason, 'operation_id': operation_id,
+                    'last_activity_at': last_activity_at,
+                    'check': 'validation' if mutation and mutation[1] == 'validation' else None}
 
     def record_result(self, command, result, *, error=None, session_id=None, input_line=None):
         """Give an already completed synchronous command the same queryable result contract."""

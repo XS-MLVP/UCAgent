@@ -57,6 +57,12 @@ class RuntimeHost:
         self._thread = None
         self._steps = set()
         self._controls = set()
+        self._activity_sinks = []
+        for hook in getattr(agent, 'plugin_runtime_hooks', ()):
+            factory = getattr(hook, 'runtime_activity_sink', None)
+            if factory and (sink := factory(agent.cfg, agent.workspace)) is not None:
+                self._activity_sinks.append(sink)
+        self._last_activity = None
         self._completion_cursor = 0
         self._model_finished = False
         from ucagent.util.log import multi_log_settings
@@ -225,6 +231,44 @@ class RuntimeHost:
                                         and time.monotonic() >= self._shutdown_deadline
                                         and not self._closed.is_set()}})
 
+    def activity(self):
+        """Report service, model and check activity independently; elapsed silence is not failure."""
+        activity = self.operations.model_activity()
+        times = [activity['last_activity_at'] or 0]
+        for tool in getattr(self.agent, 'test_tools', ()):
+            times.append(getattr(tool, 'last_call_time', 0) or 0)
+            if tool.name in {'Check', 'Complete'} and tool.is_busy():
+                activity['check'] = tool.name
+        state = self.snapshot()
+        if state['task_outcome'] == 'completed':
+            action = 'Mission completed.'
+        elif activity['check']:
+            action = 'Wait for the current check; do not submit another Check or loop.'
+        elif activity['loop'] == 'failed':
+            action = ('Confirm the rate limit has cleared, then submit loop once in this workspace.'
+                      if activity['reason'] == 'rate_limited' else
+                      'Inspect the failed operation, resolve its cause, then resume in this workspace.')
+        elif activity['loop'] in {'queued', 'running'}:
+            action = 'Wait for the active model operation.'
+        elif state['execution'] == 'waiting_human':
+            action = 'Review the pending human input request.'
+        else:
+            action = 'No active model loop. Inspect the last validation before resuming in this workspace.'
+        return {**activity, 'service': state['instance'], 'last_activity_at': max(times) or None, 'next_action': action}
+
+    def _publish_activity(self):
+        """Notify opt-in observers only when their operational view changes."""
+        if not self._activity_sinks:
+            return
+        try:
+            current = self.activity()
+            if current != self._last_activity:
+                for sink in self._activity_sinks:
+                    sink(current)
+                self._last_activity = current
+        except Exception as error:
+            logging.getLogger(__name__).warning('Unable to publish runtime activity: %s', error)
+
     def pause(self):
         """Prevent future rounds; the current call keeps its model reservation."""
         with self._lock:
@@ -321,7 +365,9 @@ class RuntimeHost:
     def _supervise(self):
         """Observe operation boundaries and process cleanup on a dedicated owner thread."""
         while not self._closed.is_set():
-            self._wake.wait()
+            if not self._wake.wait(2 if self._activity_sinks else None):
+                self._publish_activity()
+                continue
             self._wake.clear()
             if self._close_requested:
                 try:
@@ -385,6 +431,7 @@ class RuntimeHost:
                   and not self.workflow_chain_owned and not self.startup.active and not active_models):
                 self.task_outcome = "blocked"
                 self.request_shutdown(self.stop_reason, exit_code=2)
+            self._publish_activity()
 
     def record_warning(self, step, error):
         """Retain nonessential presentation or telemetry failures without changing execution results."""
@@ -505,6 +552,7 @@ class RuntimeHost:
                 self.exit_code = self.exit_code or 1
             self.instance_state = "failed" if self.errors else "closed"
         self._shutdown_phase = "done"
+        self._publish_activity()
         if self._shutdown_timer is not None:
             self._shutdown_timer.cancel()
         self.output.emit("Shutdown complete.\n")

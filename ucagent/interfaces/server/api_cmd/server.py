@@ -32,6 +32,7 @@ class ControlApiServer:
     GET  /api/status                   - Structured agent status (?sub_workspace=...)
     GET  /api/server_info              - Running servers info (cmd_api, master_api, mcp)
     GET  /api/runtime/status           - Instance, execution and operation state
+    GET  /api/runtime/activity         - Live service, model loop and in-flight validation, without mission history
     GET  /api/tasks                    - Task list (?sub_worspace=...)
     GET  /api/task/{index}             - Task detail (?sub_worspace=...)
     GET  /api/mission                  - Mission overview (raw ANSI; ?strip_ansi=true to strip&sub_worspace=...)
@@ -394,6 +395,12 @@ class ControlApiServer:
                 return {"status": "ok", "data": self.services.server_info()}
             except Exception as exc:
                 raise HTTPException(status_code=500, detail=str(exc))
+
+        @app.get('/api/runtime/activity', summary='Lightweight service, model and validation activity')
+        def runtime_activity(request: Request):
+            """Avoid loading mission history or waiting for an in-flight stage checker."""
+            _, _, is_sub = _request_workspace(request)
+            return {'status': 'ok', 'data': self.host_control.activity() if self.host_control and not is_sub else None}
 
         @app.get("/api/runtime/status", summary="Runtime and operation state")
         def runtime_status(request: Request, details: bool = True):

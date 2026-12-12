@@ -65,6 +65,10 @@ checks.inputs 列验证脚本及其实际源码、fixture、配置依赖；只�
 映射检查应断言具体规则与覆盖点的对应，执行检查应核对该配置和非零产物，不能复用一个全局通过计数。
 计划 Complete 后不要改判据；可以补充真实产物与检查，不能删换已接受的制品或执行验收命令。在生成器修复后重新生成并在原生验证阶段重验。已获准部分交付的缺失见证仍列入 `missing_witnesses`，不可报 fixed。
 
+若正式复审更新了 `review/review-accepted.json`，回到 `plan_missing_capabilities`。保留原 F 编号、验收项、范围、配置、用例见证与原命令，逐项补入新增 finding；原配置与用例只能增加。先 Check 核对，再 Complete 确认新版计划。即使计划文本未变，也须针对本次审查重新收集修复后证据并执行原生和补全验证；旧版结果不是本轮通过的证据。
+
+初审 `parameter_pair` 非空时，给对应 finding 写 `parameter_probe`。`parameters` 与初审顺序相同；`on_off`、`off_on` 是规范要求的两个不同观察值（各一个短标识符）。在对应 item 中用同一探针、工作目录和输入执行两次，命令仅末尾的 `参数=true 参数=false` 和反向取值不同。将实际被测原生文件列入 `artifacts` 与 `inputs`，并把相对于命令工作目录的文件路径作为参数传给探针。从该消费者读取实测结果，只输出一条 `ACT4-OBSERVED: 实测值` 记录；不要根据命令参数回显预期。保留正常配置回归，不必穷举其他参数或新增全套 Sail 配置。没有独立参数对的 finding 不加 `parameter_probe`。
+
 下面是完整结构示例，展示一个小型指令 suite 的补全计划，不是已执行的测试证据。
 `verify_assets.py`、模型、配置和测试也由本轮任务实际实现并核验；示例路径不能当作已有文件。
 
@@ -82,6 +86,12 @@ finding_checks:
         label: example_add_boundary
         stimulus: ['add x8, *']
         observation: ['RVTEST_SIGUPD(*x8*)']
+  F2:
+    item: coverage
+    kind: artifact
+    configs: []
+    cases: []
+    parameter_probe: {parameters: [RESULT_DETAIL, AUX_DETAIL], on_off: detailed, off_on: zero}
 items:
   - id: source
     area: specification
@@ -103,7 +113,16 @@ items:
     scope: Planned operand and outcome bins
     rationale: Generate native coverage and verify each planned target exists
     artifacts: [riscv-arch-test/coverpoints/unpriv/Example_coverage.svh]
-    checks: [{argv: [python, verify_assets.py, coverage], cwd: ., inputs: [verify_assets.py]}]
+    checks:
+      - argv: [python, verify_assets.py, coverage]
+        cwd: .
+        inputs: [verify_assets.py]
+      - argv: [python, sample_bin.py, riscv-arch-test/coverpoints/unpriv/Example_coverage.svh, RESULT_DETAIL=true, AUX_DETAIL=false]
+        cwd: .
+        inputs: [sample_bin.py, riscv-arch-test/coverpoints/unpriv/Example_coverage.svh]
+      - argv: [python, sample_bin.py, riscv-arch-test/coverpoints/unpriv/Example_coverage.svh, RESULT_DETAIL=false, AUX_DETAIL=true]
+        cwd: .
+        inputs: [sample_bin.py, riscv-arch-test/coverpoints/unpriv/Example_coverage.svh]
   - id: rules
     area: norm_mapping
     action: generate

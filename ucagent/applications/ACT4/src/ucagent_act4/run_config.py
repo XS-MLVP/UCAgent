@@ -170,6 +170,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
     parser.add_argument("--print-command", action="store_true", help="Validate configuration and show the command without starting UCAgent")
+    parser.add_argument("--no-dashboard", action="store_true", help="Do not start the local UCAgent web dashboard for this invocation")
     args = parser.parse_args(argv)
     try:
         source = args.config.expanduser().resolve()
@@ -180,9 +181,11 @@ def main(argv=None) -> int:
             raise ValueError("Run configuration must not be written through symlinks")
         if not native.exists() and any((native.parent / name).exists() for name in ("ucagent_info.json", "runtime_config.json")):
             raise ValueError("Workspace contains a run without this generation configuration; use a new workspace")
-        command = ["ucagent", "act4", str(workspace), settings["suite"], "--workflow", settings["workflow"],
+        command = ["ucagent", f"act4:{settings['workflow']}", str(workspace), settings["suite"],
                    "--config", str(native), "--output", settings["output"], "--backend", "codex",
-                   "--mcp-server-no-file-tools", "--mcp-server-port", str(settings["runtime"]["mcp_port"]), "--loop", "--exit-on-completion"]
+                   "--mcp-server", "--mcp-server-port", str(settings["runtime"]["mcp_port"]), "--loop", "--exit-on-completion"]
+        if not args.no_dashboard:
+            command.extend(["--export-cmd-api", "127.0.0.1:0"])
         print(json.dumps({"configuration": settings, "command": command, "input_file": str(source)}, ensure_ascii=False, indent=2), flush=True)
         if args.print_command:
             return 0
@@ -196,6 +199,7 @@ def main(argv=None) -> int:
                 raise ValueError("A generation run already owns this workspace; use act4-status") from error
             if native.exists() and native.read_text(encoding="utf-8") != content:
                 raise ValueError("Run configuration changed in an existing workspace; choose a new workspace")
+            safe_path(workspace, '.ucagent/act4-activity.json').unlink(missing_ok=True)
             native.write_text(content, encoding="utf-8")
             return subprocess.call(command, env={**os.environ, "ACT4_ANNOUNCED_CONFIG": str(native)}, pass_fds=(stream.fileno(),))
     except (OSError, ValueError, TypeError, PluginError, yaml.YAMLError) as error:

@@ -11,10 +11,13 @@ import time
 import pytest
 import yaml
 
+from ucagent_act4.attribution import SOURCE_COMMENT
 from ucagent_act4.checkers.act4_generation_run_checker import ACT4GenerationRunChecker
+from ucagent_act4.checkers.act4_generation_completion_checker import ACT4GenerationCompletionChecker, AREAS
 from ucagent_act4.checkers.act4_asset_checklist_checker import ACT4AssetChecklistChecker, source_state
 from ucagent_act4.checkers.act4_generation_review_checker import ACT4GenerationReviewChecker
 from ucagent_act4.checkers import act4_generation_run_checker as generation_run
+from ucagent_act4.finding_acceptance import check_finding_plan
 from ucagent_act4.generation_run import clone_source_snapshot, git_source_files, import_receipt, replace_snapshot_file, reserve_build_workdir
 from ucagent_act4.plugin import get_plugin
 from ucagent_act4.resources import git_text
@@ -77,6 +80,23 @@ class GenerationHarness(ReviewHarness):
         """Execute source import rather than manufacturing an import receipt."""
         (self.inputs / "selection.yaml").write_text(yaml.safe_dump(self.selection))
         return self.run_checker().do_check(action="import")
+
+    def freeze_review_plan(self):
+        """Bind the fixture's reviewed source to a real finding-plan revision before final review."""
+        base = self.output.parent.relative_to(self.root).as_posix()
+        source = 'riscv-arch-test/generators/H.py'
+        plan = {'schema_version': 1, 'suite': 'H', 'requested_scope': 'Native fixture source review',
+                'items': [{'id': area, 'area': area, 'action': 'reuse', 'scope': 'Inspect the fixture source',
+                           'rationale': 'Review the imported fixture', 'artifacts': [source],
+                           'checks': [{'argv': [sys.executable, '-m', 'py_compile', source], 'cwd': '.', 'inputs': [source]}]}
+                          for area in sorted(AREAS)],
+                'finding_checks': {'F1': {'item': 'generator', 'kind': 'artifact', 'configs': [], 'cases': []}}}
+        (self.output.parent / 'completion_plan.yaml').write_text(yaml.safe_dump(plan))
+        (self.output.parent / 'asset_contract.yaml').write_text('suite: H\nvalidation_configs: []\n')
+        checker = ACT4GenerationCompletionChecker('H', base + '/completion_plan.yaml', base + '/inputs',
+                                                   base + '/completion-validation', base + '/environment', review_dir=base + '/review')
+        checker.set_workspace(str(self.root)).set_stage_manager(self.manager)
+        check_finding_plan(checker, plan, checker.review_dir, verify=False, freeze=True)
 
 
 def test_import_waits_for_independent_plan_and_freezes_selection(tmp_path):
@@ -445,6 +465,7 @@ def test_repair_excluded_reference_without_changing_baseline_or_fabricating_patc
     review["semantic_review"] = harness.assess(review)
     harness.write("review.yaml", review)
     assert harness.checker("audit").do_check(is_complete=True)[0]
+    harness.freeze_review_plan()
     before = (harness.output / "evidence-before.json").read_bytes()
     review["scope_repairs"] = {"F1": {"isa-fixture.adoc": [[1, 2]]}}
     harness.write("review.yaml", review)
@@ -483,12 +504,18 @@ def test_integrated_review_uses_generated_sources_and_empty_patch(tmp_path, modi
     else:
         (harness.root / "riscv-arch-test/generators/H.py").write_text('"""Native H generator fixture."""\nVALUE = 2\n')
     assert harness.checker("audit").do_check(is_complete=True)[0]
+    harness.freeze_review_plan()
     passed, result = harness.checker("repair").do_check(run_commands=True)
     assert passed, result
     harness.write_final({"schema_version": 1, "suite": "H", "summary": "Validated fixture source disposition",
         "findings": [{"id": "F1", "status": "fixed" if modify else "deferred", "reason": "Fixture disposition", "next_action": "Inspect the remaining fixture semantic gap", "evidence": ["evidence-after.json"]}],
         "ci_passed": True, "remaining_risks": ["Synthetic fixture does not prove ISA semantics"], "coverage_changes": [], "traceability": []})
     if modify:
+        plan_key = 'act4_finding_plan:reports/intermediate/H/review'
+        pin = harness.data.pop(plan_key)
+        passed, result = harness.checker('final').do_check(is_complete=True)
+        assert not passed and 'Complete plan_missing_capabilities' in result['error']
+        harness.data[plan_key] = pin
         candidate = harness.output / "candidate/generators/H.py"
         candidate.write_text('"""Native H generator fixture."""\nVALUE = 3\n')
         passed, result = harness.checker("final").do_check(is_complete=True)
@@ -570,6 +597,25 @@ def test_planned_generation_does_not_require_an_invented_defect(tmp_path):
     harness.write("review.yaml", review)
     passed, result = harness.checker("repair").do_check()
     assert not passed and "accepted ISA requirements" in result["error"]
+
+
+def test_generation_review_returns_actionable_source_credit_error(tmp_path):
+    harness = GenerationHarness(tmp_path)
+    assert harness.import_sources()[0]
+    review = harness.audit()
+    native = 'generators/testgen/src/testgen/priv/extensions/New.py'
+    path = harness.root / 'riscv-arch-test' / native
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('def test_generator():\n    return 42\n')
+    review['changes'][0]['paths'] = [native]
+    harness.write('review.yaml', review)
+    passed, result = harness.checker('repair').do_check()
+    assert not passed and result['error_code'] == 'act4_source_attribution', result
+    assert result['artifact'] == f'riscv-arch-test/{native}'
+    assert SOURCE_COMMENT in result['next_action']
+    path.write_text(SOURCE_COMMENT + '\n' + path.read_text())
+    passed, result = harness.checker('repair').do_check()
+    assert passed, result
 
 
 def test_shared_source_requires_compatible_category_policies(tmp_path):

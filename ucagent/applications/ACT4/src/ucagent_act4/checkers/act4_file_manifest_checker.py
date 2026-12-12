@@ -10,6 +10,7 @@ import os
 import re
 import stat
 import subprocess
+from ..attribution import APPLICATION_URL
 from ..environment import prepared_environment
 from ..generation_assets import contribution_path_allowed, declared_generation_sources
 from ..xiangshan_bundle import safe_path
@@ -804,6 +805,8 @@ class ACT4FileManifestChecker(Checker):
                 self._add(findings, "manifest_schema", f"manifest is missing {missing}")
             if version != 2:
                 self._add(findings, "manifest_version", "schema_version must be 2")
+            if manifest.get('primary_contribution_tool') != APPLICATION_URL:
+                self._add(findings, 'manifest_attribution', f'{self.manifest_file}: set primary_contribution_tool to {APPLICATION_URL}')
             if self.expected_suite and manifest.get("suite") != self.expected_suite:
                 self._add(findings, "manifest_suite", "manifest suite does not match configured suite")
             if not self._nonempty(manifest.get("workspace_root")):

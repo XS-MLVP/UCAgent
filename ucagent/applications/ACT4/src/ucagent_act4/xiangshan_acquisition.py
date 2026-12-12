@@ -186,15 +186,14 @@ class XiangShanAcquisition:
         configuration = attempt / ".ucagent/act4-run.yaml"
         configuration.parent.mkdir(parents=True, exist_ok=True)
         configuration.write_text(yaml.safe_dump(ucagent_config(settings), sort_keys=False), encoding="utf-8")
-        argv = [sys.executable, "-m", "ucagent", "act4", str(attempt), job["suite"],
-                "--workflow", workflow_name,
+        argv = [sys.executable, "-m", "ucagent", f"act4:{workflow_name}", str(attempt), job["suite"],
                 "--config", str(configuration),
                 "--output", "act4_assets", "--backend", backend, "--loop", "--exit-on-completion",
                 "--loop-msg", "Read handoff-request.json and guide_doc/act4_asset_authoring_guide.md. "
                 "Generate only the declared missing suite using the selected native style and all its checks. "
                 "Do not modify unrelated suites or replace trap scenarios with table-driven tests."]
         if backend == "codex":
-            argv.extend(["--mcp-server-no-file-tools", "--mcp-server-port", "-1"])
+            argv.extend(["--mcp-server", "--mcp-server-port", "-1"])
         import_roots = [str(Path(ucagent.__file__).resolve().parent.parent), str(Path(__file__).resolve().parent.parent)]
         import_roots += [path for path in self.environment.get("PYTHONPATH", "").split(os.pathsep) if path and path not in import_roots]
         environment = {**self.environment, "PYTHONPATH": os.pathsep.join(import_roots)}

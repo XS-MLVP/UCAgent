@@ -14,10 +14,12 @@
 ```bash
 ACT4_WORKSPACE="$PWD/output/xiangshan-Vector"
 mkdir -p "$ACT4_WORKSPACE"
-ucagent act4 "$ACT4_WORKSPACE" Vector \
-  --workflow xiangshan-v3-handoff \
+ucagent act4:xiangshan-v3-handoff "$ACT4_WORKSPACE" Vector \
+  --export-cmd-api 127.0.0.1:0 \
   --output act4_xiangshan --backend codex --mcp-server-no-file-tools --loop --exit-on-completion
 ```
+
+监看地址与远程访问见[网页监看](run-configuration.md#网页监看)。只为顶层交付任务打开面板；不需要网页时从上面的命令移除 `--export-cmd-api 127.0.0.1:0`。
 
 在任务描述中说明希望覆盖的功能和已知目标约束。向量模块不会直接等同于 Vx：工作流应检查
 整数、浮点、访存及适用的状态/异常相关资产，并逐项说明选择、排除和未交付内容。

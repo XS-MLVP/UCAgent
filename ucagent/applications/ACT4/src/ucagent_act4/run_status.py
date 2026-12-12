@@ -8,9 +8,21 @@ from pathlib import Path
 import re
 
 import yaml
+from ucagent.util.functions import save_json_file
 
 from .finding_acceptance import finding_outcome
 from .xiangshan_bundle import safe_path, sha256
+
+
+class GenerationActivity:
+    """Publish the task service's read-only operational view for an ACT4 launch."""
+
+    def runtime_activity_sink(self, cfg, workspace):
+        """Publish only the owning generation instance's operational status, never checker evidence."""
+        if not cfg.has_attr('act4_run') or cfg.get_value('act4_run.workspace') != str(Path(workspace).resolve()):
+            return None
+        path = safe_path(Path(workspace), '.ucagent/act4-activity.json')
+        return lambda activity: save_json_file(str(path), activity)
 
 
 def read_status(workspace: Path) -> dict:
@@ -41,6 +53,14 @@ def read_status(workspace: Path) -> dict:
               "stage": stage.get("task", {}).get("title"), "last_validation": event,
               "current_blocker": (event.get("diagnostic") if event and event.get("stage_index") == index and not event.get("passed") else None),
               "configs": {}}
+    activity_file = safe_path(runtime, 'act4-activity.json')
+    activity = json.loads(activity_file.read_bytes()) if activity_file.is_file() else {}
+    if process != 'running':
+        activity.update(service=process, loop='stopped' if process == 'stopped' else 'unknown', check=None,
+                        next_action='Mission completed.' if result['all_completed'] else 'Verify ownership, then resume the same run configuration.')
+    activity['last_activity_at'] = max(activity.get('last_activity_at') or 0, (event or {}).get('time') or 0, info.get('time_end') or 0) or None
+    result['activity'] = {'service': 'unknown', 'loop': 'unknown', 'check': None, 'last_activity_at': None,
+                          'reason': None, 'operation_id': None, 'next_action': 'No live execution snapshot yet; inspect the task service.', **activity}
     reports = safe_path(workspace, f"{config['output']}/intermediate/{config['suite']}/reports")
     data = info.get("stage_data", {})
     review_dir = f"{config['output']}/intermediate/{config['suite']}/review"
@@ -57,8 +77,11 @@ def read_status(workspace: Path) -> dict:
             progress = json.loads(progress_path.read_bytes())
             if hashlib.sha256(json.dumps(progress, sort_keys=True).encode()).hexdigest() == state[f'progress-{phase}']:
                 result['review_progress'] = {key: progress[key] for key in ('phase', 'total', 'fresh', 'reused', 'remaining')}
-    if trusted and review.is_file() and sha256(review) == trusted:
-        result["finding_outcome"] = finding_outcome(json.loads(review.read_bytes())["findings"])
+    audit = state.get('audit_snapshot')
+    if audit and trusted and review.is_file() and sha256(review) == trusted:
+        final = json.loads(review.read_bytes())
+        if final.get('audit_snapshot') == audit:
+            result["finding_outcome"] = finding_outcome(final['findings'])
     paths = [safe_path(reports, f"{directory}/test-assets.json") for directory in ("native-selection", "act4_test_asset_check", "contribution-test-assets")]
     for path in sorted((path for path in paths if path.is_file()), key=lambda path: path.stat().st_mtime_ns):
         report = json.loads(path.read_bytes())
@@ -79,8 +102,9 @@ def read_status(workspace: Path) -> dict:
     validation = safe_path(reports, f"{config['suite']}_validation_state.yaml")
     native = safe_path(reports.parent, "native-validation")
     receipt = safe_path(native, "receipt.json")
-    if receipt.is_file() and data.get(f"act4_native_validation:{native}") == sha256(receipt):
-        jobs = {job["name"]: job for job in json.loads(receipt.read_bytes())["results"]}
+    if audit and receipt.is_file() and data.get(f"act4_native_validation:{native}") == sha256(receipt):
+        validation_data = json.loads(receipt.read_bytes())
+        jobs = {job['name']: job for job in validation_data['results']} if validation_data.get('basis', {}).get('audit_snapshot') == audit else {}
         for name, job in jobs.items():
             if name.startswith('coverage_') and job.get('config'):
                 entry = result['configs'].setdefault(job['config'], {})

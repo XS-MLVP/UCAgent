@@ -267,6 +267,8 @@ boundary 判断必须引用被排除范围内的原文，确认不适用时使�
 source 任务同时需要义务清单关联和原文判断；point 任务同时需要 traceability 和定义行判断。
 已有有效记录继续保留，但记录删除、来源变化或证据失效后必须重新校验，不能凭进度数字跳过。
 
+证据更新或 Check 报引文失效时，先调用 `ACT4ReviewDocument(action="preflight", document="final")`（审计阶段用 `document="review"`）。它只读扫描已写的引文，返回失效总数、首批记录及来源行。核对原文并重新判断受影响的结论；用 `update` 提交路径、行号与观察，省略 `quote` 即可精确提取。修完一批再查。预检通过不代表语义正确，也不能只改证据摘要后跳过正式 Check。
+
 用 `ACT4ReviewDocument(action="quote", citations=[{"path": "baseline/generators/H.py", "lines": [1, 2],
 "observation": "这两行说明的具体事实"}])` 提取原文。每次最多 12 处，每处最多 100 行。
 工具验证保留来源的字节后填入 quote，避免手工抄写缩进、引号和换行。
@@ -338,6 +340,8 @@ confirmed_defect 在尚未 fixed 时，其 finding 判断仍应为 issues/confir
 `resources`、`restoration`、`next_action`（均为非空说明），`paths`（精确候选修改路径）、
 `validation_jobs`（已声明任务 ID）及 `basis`（精确引用）。尚未确定路径或验证入口时列表可为空，
 但 repair_ready 时必须非空。未知条件写具体调查动作，不猜测预期值。
+
+在生成工作流的初审中，每个非 `not_a_defect` finding 还要说明 `parameter_pair`。若要区分两个独立布尔参数是否接错，在 finding 上按 `[应控制观察值的参数, 可能误用的参数]` 列出原生名称，并从规范说明异值组合的预期；无此问题写 `[]`。同为开启的两个 max 配置不能区分开关接错。补全计划的执行示例见 `guide_doc/act4_checker_guide/act4_generation_completion_checker.md`。
 
 例如针对 CSR 测试缺口，先从规范和目标配置确定合法写值，设计能区分不同指令效果的初值与操作，
 说明签名比较及 CSR 恢复方法，再补生成器和覆盖；不因编译通过就宣称验证了指令语义。
@@ -837,7 +841,7 @@ mapping、用例、CI 或历史报告。未知目标能力以条件形式列出�
 ISA 原文须放在输入资产目录之外，不能把输入目录内的计划或说明文件声明为独立 ISA 来源。
 这能降低既有资产对本轮推理的引导，但不保证模型没有先验知识，也不证明初稿完整或正确。
 
-用普通文件工具创建 isa-plan.yaml，填写 schema_version、suite、target_context、reference_files、
+用 `EditTextFile` 创建 `isa-plan.yaml`，填写 schema_version、suite、target_context、reference_files、
 reference_scope、limitations；requirements 和 source_reviews 先写 []。普通 Check 保存
 isa-references 原文并生成 isa-plan-context.json，然后提示补齐设计。来源按行分块，包含选区和
 排除区；排除理由也要引用原文核对。不要只凭目录标题断定某段没有验证义务。

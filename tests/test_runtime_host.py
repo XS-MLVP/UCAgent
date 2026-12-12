@@ -2,6 +2,7 @@
 
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -28,6 +29,35 @@ def wait_state(host, expected):
     while host.snapshot()["execution"] != expected:
         assert time.monotonic() < deadline, host.snapshot()
         threading.Event().wait(0.01)
+
+
+def test_activity_sink_observes_failure_without_dashboard_or_restart(tmp_path):
+    """Offline observers receive the same operation result without starting any HTTP service."""
+    runtime = build_runtime(tmp_path)
+    received, limited = [], threading.Event()
+
+    def observe(activity):
+        """Signal only when the terminal model failure is visible to the offline consumer."""
+        received.append(activity)
+        if activity['loop'] == 'failed':
+            limited.set()
+
+    def fail(context):
+        """Exhaust a single model operation without affecting the ready runtime service."""
+        raise RuntimeError('429 Too Many Requests')
+
+    runtime.agent.plugin_runtime_hooks = [SimpleNamespace(runtime_activity_sink=lambda cfg, workspace: observe)]
+    host = RuntimeHost(runtime.agent, controller=runtime.control, operations=runtime.owner)
+    host.start()
+    try:
+        operation = host.operations.submit('loop', fail, model=True)
+        assert host.operations.wait(operation['id'], 2)['state'] == 'failed'
+        assert limited.wait(3) and received[-1] == host.activity()
+        assert received[-1]['service'] == 'ready' and received[-1]['reason'] == 'rate_limited'
+        assert len(host.operations.list()) == 1
+    finally:
+        host.request_shutdown()
+        host.wait(3)
 
 
 def test_waiting_human_persists_blocked_without_review_entry(tmp_path):

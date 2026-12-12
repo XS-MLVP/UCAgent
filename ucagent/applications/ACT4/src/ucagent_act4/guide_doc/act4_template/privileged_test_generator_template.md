@@ -42,12 +42,14 @@ registry、writer、通用 template、tests/env 和既有 target config 保持�
 
 ## 3. TestChunk 生命周期
 
-下面只展示控制结构，是伪代码，不是可注册运行的测试；省略号必须换成实际激励与观测。
+下面以从零编写的生成器为例展示控制结构；若修改已有文件，不添加示例中的署名。伪代码不可直接注册运行，省略号必须换成实际激励与观测。
 当前 API 接受 `Sequence[TestChunk]`，可具体返回 `list[TestChunk]` 或 tuple；限定模块名和字符串形式的类型注解也合法。
 同一 suite 可注册多个不同生成函数，各 entry 保留自己的 metadata。静态解析无法追踪的 helper
 或类型别名作为待复核项，通过原生生成验证，不以“未看见”直接推断实现错误。
 
 ```python
+
+# Generated/Assisted by UCAgent（https://github.com/XS-MLVP/UCAgent/tree/main/ucagent/applications/ACT4）
 from collections.abc import Sequence
 from testgen.data.state import TestData
 from testgen.data.test_chunk import TestChunk

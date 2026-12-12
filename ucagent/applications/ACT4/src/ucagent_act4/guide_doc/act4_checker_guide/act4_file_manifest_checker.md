@@ -20,6 +20,7 @@
 
 1. 验证 manifest v2 顶层、files 和 change_events schema、枚举、必填说明及 workspace
    containment；稳定文件重算 SHA-256，deleted/mutable/self-referential 情况执行专门规则。
+   顶层 `primary_contribution_tool` 填下例的 UCAgent ACT4 地址，标识本轮贡献的主要工具；每项 `origin` 仍写实际来源，不能把复用资产归为本轮原创。
 2. `contribution_set` 与 `category: contribution_source` 做精确集合相等比较；提交路径必须
    在配置的 `act4_root` 内；`.S` 按固定 Git 的 tracked/ignore 规则判断，禁止 ignored 汇编、work/cache/venv、ELF、signature、results 和日志进入
    PR 源码集合。只对贡献集检查显式依赖：复用 Python 私有导入/路径/环境检查，并对照
@@ -92,6 +93,7 @@ self-referential 清单本身不填写内容 hash。稳定的 baseline 和产物
 
 ```yaml
 schema_version: 2
+primary_contribution_tool: https://github.com/XS-MLVP/UCAgent/tree/main/ucagent/applications/ACT4
 suite: H
 workspace_root: .
 baseline:

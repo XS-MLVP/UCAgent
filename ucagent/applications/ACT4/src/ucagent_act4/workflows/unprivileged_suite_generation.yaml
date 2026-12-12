@@ -2,6 +2,9 @@ single:
   direct:
     max_stalled_rounds: 3
 
+runtime_options:
+  required_mcp_tools: [ReadTextFile, EditTextFile]
+
 template_overwrite:
   PROJECT: act4_unprivileged_generate
   DOC_GEN_LANG: English
@@ -14,6 +17,7 @@ mission:
       suite 资产按类别执行 improve/regenerate；共享输入一律 repair_only，只有复现既有缺陷才改，不为清单制造改动。重生成忽略该类别旧设计，但保留 ISA、框架接口及跨类别依赖。
       独立设计验收前不读已有资产及旧报告；导入后只读选定的工作副本，不能借补丁或历史报告绕过重生成边界。
       本轮 Test Suite 范围：{ACT4_SUITE_SCOPE}。按原名、说明及全部来源行定位规范；CLI 标识不等于原生文件名。
+      各阶段只验收目标、所含子计划和它们实际使用或本次改动影响的依赖；不构建整本 CTP，也不要求修复无关 suite 的既有错误。
       组合目标先明确各部分的规范和原生入口；缺现成资产是补全任务，不能据此拒绝目标或缩小范围。
       为 {DUT} 生成可贡献给 ACT 的表驱动指令测试资产。遵循 guide_doc/act4_generation_guide.md
       和 guide_doc/act4_asset_authoring_guide.md。此路线仅用于不发生 trap 的指令测试；
@@ -22,7 +26,7 @@ mission:
       先独立设计、导入来源并审查基线，再修改独立 riscv-arch-test 副本。每次 shell 命令先
       source {OUT}/intermediate/{DUT}/environment/activate.sh。禁止修改共享资源和规范原文。
       使用 CurrentTips、StageJournal 维护本阶段计划，通过 Check 和 Complete 推进。技能不是前提。
-      在资产修改前记录原始 HEAD 和受保护文件基线，持续维护 schema_version=2 的 file manifest，
+      在资产修改前记录原始 HEAD 和受保护文件基线，持续维护含 primary_contribution_tool 的 schema_version=2 file manifest，
       格式见 guide_doc/act4_checker_guide/act4_file_manifest_checker.md。阶段记录分别使用
       01_coverpoints、04_generator、06_contribution、07_final_report。
       根据 asset_contract.yaml 扩展原生模板、generator、formatter、decoder 和独立新配置，不改签名或
@@ -65,7 +69,7 @@ stage:
     task:
       - "遵守 guide_doc/act4_run_guide.md：本阶段是生成流程的内置审查；重生成类别的旧设计不能作为输入。"
       - 第一步：读取 guide_doc/act4_extension_review_guide.md section 10，调用 Check 探测可选工具。此阶段不读取既有测试资产、CI 和旧审查报告。
-      - 第二步：用普通文件工具创建 {OUT}/intermediate/{DUT}/review/isa-plan.yaml，填写 suite、运行配置中的 target_context（逐字使用 {ACT4_TARGET_CONTEXT}）、ISA 原文 reference_files 和 reference_scope。
+      - 第二步：用 EditTextFile 创建 {OUT}/intermediate/{DUT}/review/isa-plan.yaml，填写 suite、运行配置中的 target_context（逐字使用 {ACT4_TARGET_CONTEXT}）、ISA 原文 reference_files 和 reference_scope。
         requirements、source_reviews 先写空列表，limitations 如实说明范围或输入缺失。普通 Check 生成 isa-plan-context.json 和只读 isa-references 后提示补齐设计。
       - 第三步：仅阅读这些 ISA 来源及用户范围，为每条规则独立设计 I<number> 条目，写 requirement、applicability、stimulus、observation 和准确 basis。
         主动考虑正常行为、异常、边界值、特权级、XLEN、扩展依赖和状态切换；适用性未知时写明条件，不按已有用例决定是否需要测试。
@@ -124,6 +128,7 @@ stage:
       - 第一步：读取已验收的 isa-plan.yaml；读取 guide_doc/act4_extension_review_guide.md 和 environment.json；此时才阅读输入目录 README、DeveloperGuide、
         .github/workflows、规范和该 extension 的资产，确定当前版本的审查契约与原生验证入口。
       - 阅读 guide_doc/act4_asset_authoring_guide.md，按原生路线审查生成 API、testcase 关联、signature、恢复与 header 筛选条件；把发现写入既有 findings，不新建重复报告。test_headers 预检失败是待核验事实，不等于 RTL Bug；合法筛选造成未运行须与缺陷区分。
+      - '每个未排除的 finding 填 parameter_pair：若观察可能误用另一个独立布尔开关，按 [应控制结果的参数, 可能误用的参数] 填真实名称，否则填 []。'
       - 第二步：盘点 act4-inputs 下已有资产；Git 输入记录实际 HEAD 和 dirty 输入，本地目录记录路径和文件快照，不虚构上游提交。
         scope 中所有资产、共享背景和命令来源路径均相对于该输入目录；缺失的依赖或验证入口如实记录，不把本地验证声称为完整上游 CI。
       - 第三步：创建 {OUT}/intermediate/{DUT}/review/scope.yaml，逐项填写 test_plans、coverage、generators、
@@ -206,6 +211,8 @@ stage:
     desc: 从规范确定范围，把缺失资产与免费验证能力转成实施任务
     task:
       - "在 completion_plan.yaml 的 finding_checks 中逐项绑定已验收的 F-ID、配置、验收项和同一用例内的刺激及观察序列；非行为项使用对应的文档或原生执行检查。格式见 guide_doc/act4_checker_guide/act4_generation_completion_checker.md。"
+      - "对非空 parameter_pair，冻结 parameter_probe 的相反取值、不同预期与两条真实消费者检查；同值的 max 配置只用于回归。"
+      - "正式复审后保留原 F-ID、判据与命令，补齐新 finding。Check 核对后 Complete 确认新版计划；重新收集修复后证据并执行原生和补全验证。"
       - "先阅读 guide_doc/act4_checker_guide/act4_asset_checklist_checker.md，创建 {OUT}/intermediate/{DUT}/asset_checklist.yaml。对九类资产按 scope 分别选择 reference/reuse/generate/repair/report/not_applicable；登记所有导入的工作仓库及新增的独立干净 Git 仓库，首次 Check 在任何源码修改前冻结基线。规范原文和共享依赖缺失只记录限制，不改共享来源，也不将它们误当作每轮必须重写的内容。"
       - "共享输入（Norm Rules、UDB/Params、RVVI、RVMODEL Macros、Sail）只用 repair_only：未使用可 not_applicable，仅读固定来源用 reference，实测复用用 reuse；缺失或疑似问题 report。只有已选原件有可复现缺陷才 repair，先按指南登记基线失败及同一检查的修后通过条件。suite 的规则映射不是 Norm Rules 原文。"
       - "阅读 guide_doc/act4_checker_guide/act4_generation_completion_checker.md。按用户原始 Test Suite 名称定位规范与原生入口；明确别名、组合范围、SEW、XLEN 和依赖，不因没有同名文件而排除。"
@@ -213,16 +220,6 @@ stage:
       - "先独立从规范形成完整测试意图，再对照既有资产寻找缺项。建立 asset_contract.yaml，声明实际 extension_sources、native_suites 和必要 source_request_map。允许修复已有生成器、共享/子目录源码和配套 priv CSV；已有资产不限制规范内的新增范围。共享源码需列影响对象及回归命令。Check 后 Complete。"
     reference_files: ["guide_doc/act4_checker_guide/act4_generation_completion_checker.md", "guide_doc/act4_generation_guide.md", "guide_doc/act4_checker_guide/act4_asset_checklist_checker.md"]
     checker:
-      - name: generation_completion_plan
-        clss: ACT4GenerationCompletionChecker
-        args:
-          suite: "{DUT}"
-          plan_file: "{OUT}/intermediate/{DUT}/completion_plan.yaml"
-          review_dir: "{OUT}/intermediate/{DUT}/review"
-          input_dir: "{OUT}/intermediate/{DUT}/inputs"
-          output_dir: "{OUT}/intermediate/{DUT}/completion-validation"
-          environment_dir: "{OUT}/intermediate/{DUT}/environment"
-          phase: plan
       - name: nine_asset_plan
         clss: ACT4AssetChecklistChecker
         args:
@@ -232,6 +229,16 @@ stage:
           environment_dir: "{OUT}/intermediate/{DUT}/environment"
           output_dir: "{OUT}/intermediate/{DUT}/asset-validation"
           patch_dir: "{OUT}/dependency-patches"
+          phase: plan
+      - name: generation_completion_plan
+        clss: ACT4GenerationCompletionChecker
+        args:
+          suite: "{DUT}"
+          plan_file: "{OUT}/intermediate/{DUT}/completion_plan.yaml"
+          review_dir: "{OUT}/intermediate/{DUT}/review"
+          input_dir: "{OUT}/intermediate/{DUT}/inputs"
+          output_dir: "{OUT}/intermediate/{DUT}/completion-validation"
+          environment_dir: "{OUT}/intermediate/{DUT}/environment"
           phase: plan
   - name: instruction_plan
     desc: 建立指令、XLEN、覆盖点与变体矩阵
@@ -254,6 +261,7 @@ stage:
     desc: 实现原生生成链并补齐规则、参数和 CTP
     task:
       - "按 guide_doc/act4_asset_authoring_guide.md section 3 核对原生扩展点和共享消费者，再实现本 suite 所需的 template、generator、formatter 或 decoder。"
+      - "从零编写的 Python 生成器和 formatter 按 guide_doc/act4_asset_authoring_guide.md section 3 加文件头署名；不要改写原生输出的 .S、SV 或给已有文件补署名。"
       - "按 asset_contract.yaml 的 native_suites 运行原生 make tests EXTENSIONS=<逗号分隔入口> EXCLUDE_EXTENSIONS=，检查对应 coverage 文件 以及 tests/rv32i、tests/rv64i（E 使用 rv32e/rv64e） 下实际生成的汇编；逐条核对非空、自检、签名更新及 coverpoint 注释。禁止手改生成结果。"
       - "创建 coverpoints/norm/{DUT}.yaml；有 ISA/UDB 参数时创建 coverpoints/param/{DUT}.yaml，无参数需说明依据。更新真实 CTP 章节的 plan/norm includes。创建 asset_contract.yaml，列明参数、章节、extension_sources 和适用 native validation_configs。"
       - "参考 guide_doc/act4_template/native_asset_design_template.md，在 reports/design_review.md 按指令/coverpoint 记录规则、可区分错误实现的激励与观察、实现依据、共享消费者回归及未验证范围；按 guide_doc/act4_asset_authoring_guide.md section 4 核对生成 header。Check 后修复，再 Complete。"
@@ -385,7 +393,7 @@ stage:
     task:
       - "若发现已审源码需要修改，返回 review_repair 更新复验，再从 verify_completed_capabilities 继续。"
       - '调用 Check(stage_args={"action":"validate","timeout":3600})，根据具体日志修复后重跑。不要在隔离验证副本修改文件；回到源资产修改，并更新贡献集与 hash。普通 Check 通过后 Complete。'
-      - "检查生成一致性、hooks、UDB 参数、CTP、各配置编译和运行结果。缺工具不能标成通过，零 ELF 不能当成功，模型支持范围不能替代生成范围。"
+      - "先检查源码 hooks、生成一致性、UDB 参数和目标 CTP；失败即修复并重试，通过后才构建 ELF、运行模型和采集覆盖。缺工具不能标成通过，零 ELF 不能当成功。"
     reference_files: ["guide_doc/act4_checker_guide/act4_native_validation_checker.md"]
     checker:
       - name: native_contribution_validation
@@ -401,7 +409,8 @@ stage:
   - name: generate_final_human_report
     desc: 输出可读摘要和可贡献的 patch
     task:
-      - "报告标题后单独放 <!-- ACT4 pr_series --> 和 <!-- /ACT4 pr_series --> 两行。按 guide_doc/act4_checker_guide/act4_review_package_checker.md 将已验收的 ACT 改动按问题拆成有序 PR，编写 intermediate/{DUT}/pr-series/plan.yaml（相对输出目录）。同一文件的不同修复按需提供中间差异。Check 生成每个 PR 的 patch、英文提交 message，并在报告中填入阅读说明、PR 索引和各项证据；无改动不建 PR，不自动提交或推送。"
+      - '先调用 ACT4DeliveryPreflight()，按 evidence、author 的顺序处理列出的独立缺项，再普通 Check 生成草案。报告与补丁稳定后才登记摘要；预检不替代验收。'
+      - "报告标题后单独放 <!-- ACT4 pr_series --> 和 <!-- /ACT4 pr_series --> 两行。按 guide_doc/act4_checker_guide/act4_review_package_checker.md 编写 intermediate/{DUT}/pr-series/plan.yaml（相对输出目录）：每个 PR 一个可独立评审的主张，英文组件标题及五段正文，同文件的独立改动按需提供中间差异。Check 生成每片补丁和带共同作者的 message，并在报告列出 PR 证据和需专家逐文件确认的署名；确认后再记报告哈希。无改动不建 PR，不自动提交或推送。"
       - "在 final.md 摘要后为 checklist、policies、scope_completion、generation_result 分别预留独立标记行，例如 <!-- ACT4 checklist --> 与 <!-- /ACT4 checklist -->。普通 Check 从当前验收收据填入四段内容。填好后记录 final.md 的最终 SHA-256。"
       - "分别报告运行结束、已修复、本地未完成、外部待验证、各配置实跑数和实测覆盖；写出当前验收的 Finding scope 汇总行。"
       - "根目录 final.md 先概述检查、生成、修复、未解决项及原因和所需协助；纳入 review/final-accepted.json 的摘要，链接 intermediate/{DUT}/review-results/final.md。Check 后将 asset-inputs/policies.md 的来源策略表完整可见地放入 final.md；保留九类资产结果 checklist。无需变更时允许空 changes.patch，不能制造修改。"

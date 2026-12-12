@@ -210,7 +210,7 @@ def test_document_tool_initializes_and_upserts_exact_citations(document_tool) ->
     assert not harness.checker("audit").do_check(is_complete=True)[0]
     assert not tool.invoke({"action": "update", "expected_sha256": status["sha256"], "changes": {"summary": "stale overwrite"}})["ok"]
     schema = to_mcp_tool(tool).parameters
-    assert schema["properties"]["action"]["enum"] == ["status", "initialize", "quote", "update", "context", "reuse"]
+    assert schema["properties"]["action"]["enum"] == ["status", "initialize", "quote", "preflight", "update", "context", "reuse"]
 
 
 @pytest.mark.parametrize("defect", ["escape", "stale_source", "bad_quote", "too_many_lines", "boolean_lines", "self_reference", "protected", "symlink", "duplicate_ids"])

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from collections import deque
 import fnmatch
 import hashlib
 import io
@@ -14,7 +15,7 @@ import subprocess
 import yaml
 from jsonschema import Draft202012Validator
 
-from .checkers.act4_asset_consistency import parse_mapping_targets, scan_systemverilog
+from .checkers.act4_asset_consistency import missing_request_waivers, parse_mapping_targets, scan_systemverilog
 from .generation_inputs import load_rules, native_plan_path
 from .test_headers import inspect_test_header
 from .xiangshan_bundle import safe_path
@@ -53,7 +54,7 @@ def declared_generation_sources(root: Path, contract: dict) -> list[str]:
 
 
 def plan_records(path: Path, kind: str, suite: str, schema: Path | None = None,
-                 *, source: bool = False, allow_empty: bool = False) -> dict[str, dict]:
+                 *, source: bool = False, allow_empty: bool = False, occurrences: dict | None = None) -> dict[str, dict]:
     """Read native plan identities without confusing instruction columns and privileged rows."""
     native_plan_path(suite, kind)
     records = {}
@@ -80,6 +81,8 @@ def plan_records(path: Path, kind: str, suite: str, schema: Path | None = None,
                     if not isinstance(entry.get(field), str) or not entry[field].strip():
                         raise ValueError(f"{path}: {entry['name']} needs an explanatory {field} in each scenario row")
             for name in names:
+                if occurrences is not None:
+                    occurrences.setdefault(name, []).append(entry)
                 if name in records:
                     for field, value in entry.items():
                         previous = records[name].get(field)
@@ -119,6 +122,16 @@ def plan_records(path: Path, kind: str, suite: str, schema: Path | None = None,
     return records
 
 
+def deferred_scope(identity: str, status: str) -> str | None:
+    """Leave ordinary native statuses active; an explicit deferral must name its owner and reason."""
+    if not status.casefold().startswith("deferred"):
+        return None
+    match = re.fullmatch(r"Deferred to ([A-Za-z][\w-]*)\.\s+\S.*", status, re.DOTALL)
+    if not match:
+        raise ValueError(f"{identity}: use 'Deferred to <scope>. <reason>' for an external request")
+    return match[1]
+
+
 def contribution_path_allowed(root: Path, relative: str, *, allow_missing: bool = False) -> bool:
     """Allow upstream-tracked/trackable tests, never ignored assembly or build evidence."""
     path = safe_path(root, relative)
@@ -152,14 +165,17 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
     if not isinstance(contract, dict):
         raise ValueError(f"{contract_path}: require an asset contract mapping")
     records, original, identities = {}, {}, {}
+    source_rows, final_rows = {}, {}
     source_plans = prepared["source_plans"]
     if source_plans.keys() - set(plans):
         raise ValueError("Native plans must retain every captured source plan")
     for native_path in plans:
         plan = safe_path(root, native_path)
-        captured = plan_records(safe_path(inputs, source_plans[native_path]), kind, plan.stem, source=True) if native_path in source_plans else {}
+        captured = plan_records(safe_path(inputs, source_plans[native_path]), kind, plan.stem, source=True,
+                                occurrences=source_rows.setdefault(native_path, {})) if native_path in source_plans else {}
         current = plan_records(plan, kind, plan.stem, inputs / "testplan.schema.json" if kind == "privileged" else None,
-                               allow_empty=native_path in source_plans and not captured)
+                               allow_empty=native_path in source_plans and not captured,
+                               occurrences=final_rows.setdefault(native_path, {}))
         for name, record in captured.items():
             original[f"{native_path}#{name}"] = record
         for name, record in current.items():
@@ -193,7 +209,26 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
                     or len(selected) != len(set(selected)) or set(selected) - rules.keys()):
                 raise ValueError(f"{native_path}: {name} must reference distinct captured normative rules")
             source_items = [old for old in original if identity in request_map.get(old, [old])]
-            row = projected.setdefault(name, {"source_items": set(), "source_requests": set(),
+            scopes = {deferred_scope(identity, str(item.get("status", "")).strip()) for item in final_rows[native_path][name]}
+            disposition = "coverpoint"
+            if len(scopes) != 1:
+                raise ValueError(f"{identity}: separate active scenarios and scenarios with different external owners")
+            scope = scopes.pop()
+            if scope is not None:
+                if scope in {suite, Path(native_path).stem}:
+                    raise ValueError(f"{identity}: the deferred scope must be an external testplan")
+                if not source_items:
+                    raise ValueError(f"{identity}: deferral requires a captured source request assigning it to an external testplan")
+                for old in source_items:
+                    old_path, old_name = old.rsplit("#", 1)
+                    for item in source_rows[old_path][old_name]:
+                        owner = deferred_scope(old, str(item.get("status", "")).strip())
+                        delegated = owner == scope if owner else re.fullmatch(
+                            r"Should be added in [\w-]+ testplan(?: when [^\n]+)?\.?", str(item.get("notes", "")).strip(), re.IGNORECASE)
+                        if not delegated or set(item.get("rules") or []) - set(selected):
+                            raise ValueError(f"{identity}: preserve the captured rules and external testplan assignment for {old}; otherwise keep it active")
+                disposition = "deferred"
+            row = projected.setdefault((name, disposition), {"source_items": set(), "source_requests": set(),
                                               "plan_requests": set(), "normative_rules": set()})
             row["source_items"].update("src_" + hashlib.sha256(json.dumps([old, identity]).encode()).hexdigest()
                                        for old in source_items)
@@ -205,9 +240,9 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
             writer = csv.DictWriter(buffer, fieldnames=["source_items", "coverpoint", "normative_rules", "disposition",
                                                        "source_requests", "plan_requests"])
             writer.writeheader()
-            writer.writerows({"coverpoint": name, "disposition": "coverpoint",
+            writer.writerows({"coverpoint": name, "disposition": disposition,
                               **{field: json.dumps(sorted(values)) for field, values in row.items()}}
-                             for name, row in projected.items())
+                             for (name, disposition), row in projected.items())
             normalized_csv.parent.mkdir(parents=True, exist_ok=True)
             normalized_csv.write_text(buffer.getvalue(), encoding="utf-8")
     if human_plan is not None:
@@ -228,6 +263,7 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
     if not isinstance(mapping, dict) or not isinstance(mapping.get("normative_rule_definitions"), list):
         raise ValueError(f"{mapping_path}: require native normative_rule_definitions")
     mapped_rules, target_points = set(), set()
+    rule_waivers = {}
     for entry in mapping["normative_rule_definitions"]:
         if not isinstance(entry, dict) or set(entry) not in ({"name", "coverpoint"}, {"names", "coverpoint"}):
             raise ValueError(f"{mapping_path}: use native name/names and coverpoint entries")
@@ -240,7 +276,8 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
         if not isinstance(targets, list) or not targets or any(not isinstance(target, str) or not target.strip() for target in targets):
             raise ValueError(f"{mapping_path}: each rule needs coverage targets or an explicit native explanation")
         mapped_rules.update(names)
-        parsed_targets, _ = parse_mapping_targets(targets)
+        parsed_targets, waivers = parse_mapping_targets(targets)
+        rule_waivers.update(dict.fromkeys(names, waivers))
         target_points.update(target["coverpoint"] for target in parsed_targets
                              if re.fullmatch(r"(?:cp|cr|cmp)_\w+", target["coverpoint"]))
     if not mapped_rules:
@@ -250,6 +287,9 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
         raise ValueError(f"{mapping_path}: source-bound pending rules require native untagged_upstream tracking: {sorted(pending)}")
     result["pending_rules"] = sorted(pending)
     if kind == "privileged":
+        for (name, disposition), row in projected.items():
+            if disposition == "deferred" and (missing := missing_request_waivers(name, row["normative_rules"], rule_waivers)):
+                raise ValueError(f"{mapping_path}: {name} needs an OUT-OF-SCOPE waiver naming the point and reason for each rule: {missing}")
         plan_rules = {rule for record in records.values() for rule in record["rules"]}
         if plan_rules - mapped_rules:
             raise ValueError(f"{mapping_path}: native plan rules absent from mapping: {sorted(plan_rules - mapped_rules)}")
@@ -298,19 +338,22 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
             raise ValueError("CTP source entries must be native docs/ctp/src/*.adoc paths")
         chapters.append(safe_path(root, name).read_text(encoding="utf-8"))
     combined = "\n".join(chapters)
-    reachable, pending = set(), ["docs/ctp/src/ctp.adoc"]
-    while pending:
-        name = pending.pop()
-        if name in reachable:
-            continue
-        reachable.add(name)
+    entry = "docs/ctp/src/ctp.adoc"
+    parents, pending = {entry: None}, deque([entry])
+    requested = set(ctp_sources)
+    while pending and requested - parents.keys():
+        name = pending.popleft()
         chapter = safe_path(root, name)
-        for include in re.findall(r"(?m)^include::([^\n\[{}]+)\[", chapter.read_text(encoding="utf-8")):
+        for include in re.findall(r"(?m)^include::([^\n\[{}]+)\[", chapter.read_text(encoding="utf-8", errors="replace")):
             target = (chapter.parent / include).resolve()
             if target.is_relative_to(root / "docs/ctp/src") and target.suffix == ".adoc" and target.is_file():
-                pending.append(target.relative_to(root).as_posix())
-    if set(ctp_sources) - reachable:
-        raise ValueError(f"CTP chapters are not included from docs/ctp/src/ctp.adoc: {sorted(set(ctp_sources) - reachable)}")
+                relative = target.relative_to(root).as_posix()
+                if relative not in parents:
+                    parents[relative] = name
+                    pending.append(relative)
+    missing_chapters = requested - parents.keys()
+    if missing_chapters:
+        raise ValueError(f"CTP chapters are not included from {entry}: {sorted(missing_chapters)}")
     for table in [*(f"{Path(name).stem}.adoc" for name in plans), f"{suite}_norm_rules.adoc"]:
         if not re.search(r"(?m)^include::[^\n]*[/}]" + re.escape(table) + r"\[", combined):
             raise ValueError(f"CTP sources do not include {table}; integrate the native generated tables")
@@ -319,7 +362,12 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
         if "_parameters.adoc" not in consumer and f"{suite}_parameters.adoc" not in combined:
             raise ValueError("Include the parameter table in CTP or use its native norm-table include")
     result["required_sources"].extend(ctp_sources)
-    result["ctp_dependencies"] = sorted(reachable)
+    dependencies = set()
+    for name in ctp_sources:
+        while name is not None and name not in dependencies:
+            dependencies.add(name)
+            name = parents[name]
+    result["ctp_dependencies"] = sorted(dependencies)
     extension_sources = declared_generation_sources(root, contract)
     for name in extension_sources:
         if not contribution_path_allowed(root, name):

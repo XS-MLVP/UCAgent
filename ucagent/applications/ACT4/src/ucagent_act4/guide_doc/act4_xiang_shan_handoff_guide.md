@@ -92,8 +92,7 @@ table 对应 `unprivileged-suite-generation`。保留执行日志、完成记录
 
 ```bash
 ACT4_INPUT_ROOT=local-assets/Sstc \
-ucagent act4 "$ACT4_WORKSPACE" Timer \
-  --workflow xiangshan-v3-handoff \
+ucagent act4:xiangshan-v3-handoff "$ACT4_WORKSPACE" Timer \
   --output act4_xiangshan --backend codex --mcp-server-no-file-tools --loop --exit-on-completion
 ```
 

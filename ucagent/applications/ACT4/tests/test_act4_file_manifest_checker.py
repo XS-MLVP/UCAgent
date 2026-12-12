@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from ucagent_act4.attribution import APPLICATION_URL
 from ucagent_act4.checkers.act4_file_manifest_checker import ACT4FileManifestChecker
 
 
@@ -33,6 +34,7 @@ def _manifest(tmp_path: Path, baseline_entries: list[dict] | None = None) -> dic
     manifest_path = tmp_path / "out" / "manifest.yaml"
     base = {
         "schema_version": 2,
+        "primary_contribution_tool": APPLICATION_URL,
         "suite": "H",
         "workspace_root": str(tmp_path),
         "baseline": {
@@ -118,6 +120,19 @@ def _checker(tmp_path: Path, **kwargs) -> ACT4FileManifestChecker:
 
 def test_checker_provides_ucagent_description() -> None:
     assert ACT4FileManifestChecker.do_check.__doc__
+
+
+@pytest.mark.parametrize('value', [None, 'UCAgent'])
+def test_manifest_requires_canonical_primary_tool(tmp_path, value):
+    manifest = _manifest(tmp_path)
+    if value is None:
+        del manifest['primary_contribution_tool']
+    else:
+        manifest['primary_contribution_tool'] = value
+    _write_manifest(tmp_path, manifest)
+    passed, report = _checker(tmp_path).do_check()
+    assert not passed
+    assert any(item['check'] == 'manifest_attribution' and APPLICATION_URL in item['message'] for item in report['findings'])
 
 
 def test_valid_v2_manifest_and_inventory_pass(tmp_path: Path) -> None:

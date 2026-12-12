@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from ucagent_act4.attribution import APPLICATION_LINK
 from ucagent_act4.checkers import act4_asset_checklist_checker as checklist
 from ucagent_act4.run_config import resolve_run_config
 
@@ -119,6 +120,7 @@ def test_reuse_has_real_compatibility_evidence_and_exact_final_checklist(scope):
     assert result["categories"] == 9 and result["scope_complete"]
     table = (scope.root / "out/validation/checklist.md").read_text()
     assert table.count("reused: 1") == 9
+    assert f'Primary contribution tool: {APPLICATION_LINK}. Reused inputs retain their original attribution.' in table
     (scope.root / "out/final.md").write_text("\n# Report\n" + table)
     assert scope.checker("verify", "out/final.md").do_check(is_complete=True)[0]
     (scope.root / "out/final.md").write_text(table.replace("reused: 1", "repaired: 1", 1))

@@ -3,11 +3,47 @@
 import hashlib
 import json
 from pathlib import Path
+import posixpath
 import tempfile
+from urllib.parse import quote, unquote, urlsplit
 import zipfile
 
+from markdown_it import MarkdownIt
+
 from .pr_series import draft_series
-from .xiangshan_bundle import safe_path
+from .xiangshan_bundle import safe_path, sha256
+
+
+def link_index(root, reports, members, required):
+    """Index local Markdown destinations without changing signed report bytes or copying raw evidence."""
+    parser = MarkdownIt('commonmark').enable('table')
+    rows = ['\n# Evidence links\n', 'Paths are relative to the extracted package or the original output directory. SHA-256 identifies workspace-only files at packaging time.']
+    hashes = {}
+    for report, text in reports.items():
+        targets = set()
+        for token in parser.parse(text):
+            for child in token.children or []:
+                if child.type not in {'link_open', 'image'}:
+                    continue
+                url = urlsplit(child.attrGet('href') or child.attrGet('src') or '')
+                if url.scheme or url.netloc or not url.path:
+                    continue
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(report), unquote(url.path)))
+                safe_path(root, target)
+                targets.add(target)
+        rows.append(f'\n## {report}\n')
+        for target in sorted(targets):
+            display = quote(target, safe='/._-')
+            if target in members or any(name.startswith(target + '/') for name in members):
+                rows.append(f'- Offline: [{display}]({display})')
+            elif target in required or target.startswith('prs/') or report == 'README.md':
+                raise ValueError(f'{report}: required offline link is not in the package: {target}')
+            else:
+                path = safe_path(root, target)
+                if target not in hashes:
+                    hashes[target] = sha256(path) if path.is_file() else 'directory' if path.is_dir() else 'not present'
+                rows.append(f'- Workspace only: `{display}` — {hashes[target]}')
+    return '\n'.join(rows) + '\n'
 
 
 def publish_review_package(workspace: Path, output: str, suite: str) -> Path:
@@ -72,12 +108,19 @@ def publish_review_package(workspace: Path, output: str, suite: str) -> Path:
               'coverage databases are not bundled. Verify extracted files with `sha256sum -c SHA256SUMS`.\n')
     if deleted:
         readme += '\nDeleted ACT4 files (see patch):\n\n' + ''.join(f'- `{name}`\n' for name in sorted(deleted))
+    readme += '\nSee the [evidence link index](LINKS.md) before following original report links: offline entries open here; workspace-only entries identify the retained evidence.\n'
+    detail = prefix + 'review-results/final.md'
+    report_bytes = files['final.md'].read_bytes()
+    reports = {'README.md': readme, 'final.md': report_bytes.decode('utf-8'), detail: files[detail].read_text(encoding='utf-8')}
+    expected['final.md'] = hashlib.sha256(report_bytes).hexdigest()
+    generated = {'README.md': readme, 'LINKS.md': link_index(root, reports, set(files) | {'README.md', 'LINKS.md', 'SHA256SUMS'},
+                 {'final.md', 'changes.patch', detail, prefix + 'native-validation/receipt.json', prefix + 'review/final-accepted.json'})}
     with tempfile.NamedTemporaryFile(dir=root, prefix='.expert-review-', delete=False) as stream:
         temporary = Path(stream.name)
     try:
         with zipfile.ZipFile(temporary, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
             checksums = []
-            for name in ['README.md', *sorted(files), 'SHA256SUMS']:
+            for name in [*generated, *sorted(files), 'SHA256SUMS']:
                 info = zipfile.ZipInfo(name)
                 info.compress_type = zipfile.ZIP_DEFLATED
                 digest = hashlib.sha256()
@@ -91,7 +134,7 @@ def publish_review_package(workspace: Path, output: str, suite: str) -> Path:
                                 member.write(block)
                                 digest.update(block)
                     else:
-                        data = (readme if name == 'README.md' else ''.join(checksums)).encode('utf-8')
+                        data = (generated[name] if name in generated else ''.join(checksums)).encode('utf-8')
                         member.write(data)
                         digest.update(data)
                 actual = digest.hexdigest()

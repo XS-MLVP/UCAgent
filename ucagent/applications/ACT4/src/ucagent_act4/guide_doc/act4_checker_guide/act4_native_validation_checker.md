@@ -14,8 +14,8 @@ Complete()
 ```
 
 原生命令在临时独立副本执行，仅加入 contribution_set，日志和 receipt 留在
-`native-validation/`。包括 make tests 的生成一致性、prek、必要的 UDB 查询、CTP 构建、
-选定 native configs 的 ELF 编译和运行。完整输入与报告示例见
+`native-validation/`。先检查源码 hooks、`make tests` 生成一致性、必要的 UDB 查询和目标 CTP 渲染。
+首次失败就停止预检；收据中 `preflight_passed: false` 表示本次没有启动 ELF 编译、模型运行或覆盖率采集，不要引用旧日志当作本轮结果。修复后重新 `validate`，全部预检通过才执行所选配置。完整输入与报告示例见
 `guide_doc/act4_generation_guide.md section 6` 和
 `guide_doc/act4_generation_guide.md section 7`。
 
@@ -28,8 +28,7 @@ Complete()
 商业覆盖工具的可选性单独记录，不免除原生生成、hooks、CTP、编译与运行。
 所选配置通过不代表全部 CI、可选覆盖或真实 DUT 认证通过。
 UDB 查询结果在 `udb_parameters.log`，诊断在 `udb_parameters.stderr.log`；参数缺失、重复、输出无效或命令失败仍须修复。
-CTP 默认构建整书。仅当范围外未修改的映射在独立冻结基线复现相同缺规则错误，且本轮没有更改文档或共享 CTP 工具时，才可验收套件表格。
-这要求重新生成计划表、规则表和适用的参数表，按原章节的 include 使用原生构建渲染 HTML 和 PDF。查看 `ctp_baseline.log`、`ctp_suite_render.log` 和两份渲染产物；在报告中保留 `ctp` 限制，不得声称整书通过。其他错误或缺失渲染依赖仍然阻塞。
+CTP 读取 `native_plans`，以及目标、子计划和选定原生入口的规则与参数映射。检查声明章节引用的目标表格并渲染 HTML 和 PDF，不构建整本 CTP 文档。日志为 `ctp_testplans.log`、`ctp_suite_tables.log` 和 `ctp_suite_render.log`；有参数映射时另有 `ctp_suite_parameters.log`。
 普通 Check/Complete 仅核验当前贡献、环境和日志，修改后需重跑 validate。
 最终报告需引用收据，且 generation_result 与实际结果一致；人工签署和维护者审批始终独立。
 

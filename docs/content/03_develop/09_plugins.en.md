@@ -353,7 +353,7 @@ All `Plugin` capability fields default to empty:
 | `skill_paths` | Copies the Skill collection directory when the plugin is activated and Skill functionality is enabled |
 | `workflows` | Optional complete configuration entry points and workflow-specific resources |
 | `manager_tools` | Contribute stage manager tools selectable by workflows |
-| `runtime_hooks` | Explicitly contribute configuration snapshot and stage-start hooks |
+| `runtime_hooks` | Contribute configuration snapshots, stage-start hooks or read-only activity observers. Optional `runtime_activity_sink(cfg, workspace)` returns a callback or `None`; callbacks receive changed service, model and validation activity summaries, not acceptance evidence. |
 | `command_factories` | Contribute Console/TUI/HTTP commands to the instance's shared registry |
 | `launch_hooks` | Contribute custom help and a startup callback through `PluginLaunchHooks` |
 

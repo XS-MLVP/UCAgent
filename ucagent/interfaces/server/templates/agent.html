@@ -542,6 +542,7 @@ pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
         <button class="con-btn" id="console-chat-btn" onclick="toggleConsoleChatMode()" disabled title="Enable chat mode (Shift+C when idle)">Chat</button>
         <button class="con-btn cdanger" onclick="clearConsole()">Clear</button>
       </div>
+      <div id="runtime-activity" aria-live="polite"></div>
       <div id="runtime-running">
         <span id="runtime-running-label">running:</span>
         <span id="runtime-running-cmds"></span>
@@ -2846,7 +2847,20 @@ function _setRuntimeBusy(busy, inTui) {
   }
 }
 
+async function fetchRuntimeActivity() {
+  const workspace = _subWorkspace;
+  const element = qs("#runtime-activity");
+  try {
+    const {data} = await apiFetch("/api/runtime/activity");
+    if (workspace !== _subWorkspace) return;
+    element.textContent = data ? `Service: ${data.service} · Model: ${data.loop}${data.reason ? ' (' + data.reason + ')' : ''} · Check: ${data.check || 'none'} · Last activity: ${data.last_activity_at ? new Date(data.last_activity_at * 1000).toLocaleTimeString() : 'unknown'} · ${data.next_action}` : '';
+  } catch (error) {
+    if (workspace === _subWorkspace) element.textContent = 'Live activity unavailable.';
+  }
+}
+
 async function fetchRuntimeStatus() {
+  fetchRuntimeActivity();
   const workspace=_subWorkspace;
   try {
     const j = await apiFetch("/api/runtime/status");

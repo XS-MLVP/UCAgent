@@ -17,7 +17,7 @@ from .act4_environment_checker import ACT4EnvironmentChecker
 from ..environment import prepared_environment
 from ..generation_assets import contribution_path_allowed, validate_native_assets
 from ..generation_inputs import native_plan_path, read_generation_inputs
-from ..native_ctp import missing_ctp_rules, validate_ctp_scope
+from ..native_ctp import validate_ctp_scope
 from ..native_coverage import measure_config
 from ..resources import clone_local, git_text
 from ..generation_run import clone_source_snapshot, import_receipt, permission_diagnostic, render_report_section, replace_snapshot_file, reviewed_generation, validation_implementations
@@ -52,8 +52,7 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
             root = safe_path(workspace, self.act4_root)
             settings = run_settings(getattr(self, "cfg", None))
             imported = import_receipt(workspace, settings, self.smanager_get_value) if settings else None
-            if settings:
-                reviewed_generation(workspace, settings, self.smanager_get_value)
+            review = reviewed_generation(workspace, settings, self.smanager_get_value) if settings else None
             input_baseline = safe_path(workspace, imported["repositories"]["act4"]["baseline"]) if imported else None
             inputs = safe_path(workspace, self.input_dir)
             prepared = read_generation_inputs(inputs, self.smanager_get_value)
@@ -143,6 +142,7 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
             environment_dir = safe_path(workspace, self.environment_dir)
             environment = prepared_environment(environment_dir, self.smanager_get_value)
             basis = {"sources": sources, "contract_sha256": sha256(contract_file),
+                     **({'audit_snapshot': review['audit_snapshot']} if review is not None else {}),
                      "validators": validation_implementations(ACT4NativeValidationChecker, udb_parameter_names, validate_native_assets,
                          clone_source_snapshot, read_generation_inputs, measure_config, validate_ctp_scope, execute, prepared_environment),
                      "input_receipt": sha256(inputs / "receipt.json"), "head": prepared["act4"]["head"],
@@ -163,45 +163,32 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                 with tempfile.TemporaryDirectory(prefix="act4-native-") as temporary:
                     checkout = Path(temporary) / "act4"
 
-                    def clone_baseline(target):
-                        """Recreate the same pinned input, including its authenticated source overlay."""
-                        if input_baseline:
-                            clone_source_snapshot(input_baseline, target, directory, deadline, self._track,
-                                                  baseline_files=imported["repositories"]["act4"]["baseline_state"]["files"])
-                        else:
-                            clone_local(root, target, directory, deadline, self._track)
-                            git_text(target, "checkout", "--detach", basis["head"])
-
-                    clone_baseline(checkout)
+                    if input_baseline:
+                        clone_source_snapshot(input_baseline, checkout, directory, deadline, self._track,
+                                              baseline_files=imported["repositories"]["act4"]["baseline_state"]["files"])
+                    else:
+                        clone_local(root, checkout, directory, deadline, self._track)
+                        git_text(checkout, "checkout", "--detach", basis["head"])
                     for name in sources:
                         target = safe_path(checkout, name)
                         replace_snapshot_file(safe_path(root, name) if sources[name] is not None else None, target)
                     git_text(checkout, "add", "--all")
+                    submitted_tree = git_text(checkout, 'write-tree')
                     clean_env = {name: value for name, value in environment.items()
                                  if name not in {"PYTHONPATH", "VIRTUAL_ENV"} and not name.startswith(("ITGEN", "UCAGENT"))}
                     clean_env["PATH"] = ":".join(part for part in clean_env.get("PATH", "").split(":")
                                                 if not Path(part).is_relative_to(root))
                     clean_env["MISE_TRUSTED_CONFIG_PATHS"] = str(checkout)
                     clean_env["MISE_CEILING_PATHS"] = str(checkout.parent)
+                    hook_sources = [name for name, value in sources.items() if value is not None] or assets["required_sources"]
                     commands = [
+                        ("source_hooks", ["mise", "exec", "--", "prek", "run", "--files", *hook_sources], checkout),
                         ("regeneration", ["make", "tests", f"EXTENSIONS={','.join(assets['native_suites'])}", "EXCLUDE_EXTENSIONS=", "WORKDIR=work_native"], checkout),
                     ]
-                    hook_sources = [name for name, value in sources.items() if value is not None] or assets["required_sources"]
-                    commands.append(("source_hooks", ["mise", "exec", "--", "prek", "run", "--files", *hook_sources], checkout))
                     if assets["parameters"]["status"] == "required":
                         commands.append(("udb_parameters", ["bundle", "exec", "udb", "list", "parameters", "-f", "json"],
                                          safe_path(checkout, "framework/src/act/data")))
-                    published = inputs / 'published-norm-rules.json'
-                    rules_arg = f"NORM_RULES_URL={published.as_uri()}"
-                    commands.append(("ctp", ["make", "-C", "docs/ctp", rules_arg], checkout))
-                    for index, config in enumerate(configs):
-                        commands.append((f"build_{index}", ["make", "elfs", f"CONFIG_FILES={config}", f"EXTENSIONS={','.join(assets['native_suites'])}",
-                                                            "EXCLUDE_EXTENSIONS=", "WORKDIR=work_native", "DEBUG=True"], checkout))
-                        run_command = safe_path(checkout, str(Path(config).parent / "run_cmd.txt"))
-                        if not run_command.is_file() or not run_command.read_text().strip():
-                            raise ValueError(f"Selected config has no native run_cmd.txt: {config}")
-                        elf_dir = f"work_native/{Path(config).parent.name}/elfs"
-                        commands.append((f"run_{index}", [sys.executable, "run_tests.py", run_command.read_text().strip(), elf_dir], checkout))
+
                     def run(name, argv, cwd):
                         """Execute within the shared time budget, binding both output streams when required."""
                         log = safe_path(directory, f"{name}.log")
@@ -220,8 +207,7 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                             result = {"status": "failed", "reason": "Zero final ELFs selected; a vacuous run is not a pass"}
                             log.write_text(result["reason"], encoding="utf-8")
                         else:
-                            env = {**clean_env, "MISE_TRUSTED_CONFIG_PATHS": str(cwd)} if name == "ctp_baseline" else clean_env
-                            result = execute(argv, cwd, log, max(1, int(deadline - time.monotonic())), self._track, env=env,
+                            result = execute(argv, cwd, log, max(1, int(deadline - time.monotonic())), self._track, env=clean_env,
                                              **({"stderr_log": stderr} if stderr else {}))
                         if stderr:
                             result.update(stderr_log=stderr.name, stderr_sha256=sha256(stderr))
@@ -230,8 +216,12 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                     for name, argv, cwd in commands:
                         result = run(name, argv, cwd)
                         results.append(result)
+                        if name == "source_hooks":
+                            modified = git_text(checkout, "diff", "--name-only", submitted_tree).splitlines()
+                            if modified:
+                                result.update(status="failed", reason="Apply hook changes to the contribution sources", files=modified[:40])
                         if result["status"] == "passed" and name == "regeneration":
-                            changed = git_text(checkout, "diff", "--name-only", "--", "tests", "coverpoints")
+                            changed = git_text(checkout, "diff", "--name-only", submitted_tree, "--", "tests", "coverpoints")
                             untracked = git_text(checkout, "ls-files", "--others", "--exclude-standard", "--", "tests", "coverpoints")
                             if changed or untracked:
                                 result.update(status="failed", reason="Commit native regenerated files with their generators",
@@ -243,38 +233,49 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                                     raise ValueError(f"Unknown UDB parameters: {sorted(unknown)}")
                             except ValueError as error:
                                 result.update(status="failed", reason=f"Invalid UDB query output: {error}")
-                        if name == "ctp" and result["status"] == "failed":
-                            missing = missing_ctp_rules(directory / result["log"], checkout)
-                            if missing:
-                                result["missing_rules"] = missing
-                            affected = {f"coverpoints/norm/{filename}" for filename in missing}
-                            suite_names = {self.suite, *assets["native_suites"], *(Path(plan).stem for plan in assets["native_plans"])}
-                            if (missing and not any(Path(name).stem in suite_names or Path(name).stem.startswith(self.suite + "_") for name in missing)
-                                    and affected.isdisjoint(sources) and affected.isdisjoint(assets["required_sources"])
-                                    and all(path in assets["required_sources"] or path.startswith("tests/") for path in sources)
-                                    and not any(path.startswith(("docs/", "generators/ctp/")) for path in sources)):
-                                baseline = Path(temporary) / "baseline"
-                                try:
-                                    clone_baseline(baseline)
-                                    validate_ctp_scope(checkout, baseline, self.suite, assets, contract["ctp_sources"], published,
-                                                       directory, run, results)
-                                except (ValueError, OSError, subprocess.SubprocessError) as error:
-                                    result["reason"] = f"Could not verify suite CTP scope: {error}"
-                    tools = json.loads((environment_dir / 'receipt.json').read_bytes())['tools']
-                    for index, config in enumerate(configs):
-                        if not config.startswith('config/sail/'):
-                            continue
-                        if not all(tools.get(tool, {}).get('status') == 'ready' for tool in ('verilator', 'verilator_coverage')):
-                            results.append({'name': f'coverage_{index}', 'config': config, 'status': 'coverage_unavailable',
-                                            'reason': f'{config}: no compatible Verilator pair; prepare the tools and revalidate. No measured bins.'})
-                            continue
-                        results.append(measure_config(checkout, directory, index, config, assets['native_suites'], run))
-                    modified = git_text(checkout, "diff", "--name-only").splitlines()
-                    if modified:
-                        results.append({"name": "source_integrity", "status": "failed", "reason": "Native hooks changed submitted sources",
-                                        "files": modified[:40]})
-                data["validation_complete"] = all(item["status"] in {"passed", "baseline_limited", "coverage_unavailable"} for item in results)
-                data["source_limitations"].extend(item["reason"] for item in results if item["status"] in {"baseline_limited", "coverage_unavailable"})
+                        if result['status'] != 'passed':
+                            break
+                    else:
+                        try:
+                            validate_ctp_scope(checkout, self.suite, self.kind, assets, contract['ctp_sources'],
+                                               inputs / 'published-norm-rules.json', directory, run, results)
+                        except PermissionError:
+                            raise
+                        except (ValueError, OSError, subprocess.SubprocessError) as error:
+                            log = safe_path(directory, 'ctp_scope.log')
+                            log.write_text(str(error)[:2000], encoding='utf-8')
+                            results.append({'name': 'ctp_scope', 'status': 'failed', 'reason': str(error)[:2000],
+                                            'log': log.name, 'sha256': sha256(log)})
+
+                    def check_integrity():
+                        modified = git_text(checkout, 'diff', '--name-only', submitted_tree).splitlines()
+                        if modified:
+                            results.append({'name': 'source_integrity', 'status': 'failed', 'reason': 'Native validation changed tracked sources', 'files': modified[:40]})
+
+                    if all(item['status'] == 'passed' for item in results):
+                        check_integrity()
+                    data['preflight_passed'] = all(item['status'] == 'passed' for item in results)
+                    if data['preflight_passed']:
+                        tools = json.loads((environment_dir / 'receipt.json').read_bytes())['tools']
+                        for index, config in enumerate(configs):
+                            run_command = safe_path(checkout, str(Path(config).parent / 'run_cmd.txt')).read_text().strip()
+                            if not run_command:
+                                raise ValueError(f'Selected config has no native run_cmd.txt: {config}')
+                            results.append(run(f'build_{index}', ['make', 'elfs', f'CONFIG_FILES={config}',
+                                f"EXTENSIONS={','.join(assets['native_suites'])}", 'EXCLUDE_EXTENSIONS=', 'WORKDIR=work_native', 'DEBUG=True'], checkout))
+                            elf_dir = f'work_native/{Path(config).parent.name}/elfs'
+                            results.append(run(f'run_{index}', [sys.executable, 'run_tests.py', run_command, elf_dir], checkout))
+                        for index, config in enumerate(configs):
+                            if not config.startswith('config/sail/'):
+                                continue
+                            if not all(tools.get(tool, {}).get('status') == 'ready' for tool in ('verilator', 'verilator_coverage')):
+                                results.append({'name': f'coverage_{index}', 'config': config, 'status': 'coverage_unavailable',
+                                                'reason': f'{config}: no compatible Verilator pair; prepare the tools and revalidate. No measured bins.'})
+                                continue
+                            results.append(measure_config(checkout, directory, index, config, assets['native_suites'], run))
+                        check_integrity()
+                data["validation_complete"] = all(item["status"] in {"passed", "coverage_unavailable"} for item in results)
+                data["source_limitations"].extend(item["reason"] for item in results if item["status"] == "coverage_unavailable")
                 write_json(receipt, data)
                 self.smanager_set_value(key, sha256(receipt))
             if not receipt.is_file() or self.smanager_get_value(key, None) != sha256(receipt):
@@ -292,18 +293,18 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                 for filename, digest in result.get("outputs", {}).items():
                     if sha256(safe_path(directory, filename)) != digest:
                         raise ValueError(f"Native evidence changed: {filename}")
-            failures = [result for result in data["results"] if result["status"] not in {"passed", "baseline_limited", "coverage_unavailable"}]
+            failures = [result for result in data["results"] if result["status"] not in {"passed", "coverage_unavailable"}]
             if failures:
-                details = [{key: str(item[key])[:500] for key in ("name", "status", "reason", "log", "stderr_log", "missing_rules") if key in item}
+                details = [{key: str(item[key])[:500] for key in ("name", "status", "reason", "log", "stderr_log", "files", "changed", "untracked") if key in item}
                            for item in failures[:8]]
                 repair = failures[0]
-                if repair["name"] == "ctp":
-                    repair = next((item for item in failures if item["name"].startswith("ctp_")), repair)
                 log = (repair.get("stderr_log") if repair.get("exit_code") != 0 else None) or repair.get("log", "receipt.json")
                 if repair['name'].startswith('coverage_'):
                     log = next((name for name in repair.get('outputs', {}) if name.endswith('.log')), log)
-                advice = ("Compare with the frozen input; do not remove rule references to force a full CTP pass."
-                          if repair["name"] == "ctp" else "Repair the named native input or tool, not the frozen baseline.")
+                advice = ("Repair the selected suite's plan, rule mapping, parameter table, chapter include, or CTP tool."
+                          if repair["name"].startswith("ctp_") else "Repair the named native input or tool.")
+                if not data['preflight_passed']:
+                    advice += ' No ELF build, model run or coverage measurement was started.'
                 return False, {"error_code": "act4_native_validation", "error": f"Native validation failed: {', '.join(item['name'] for item in failures)}",
                                "artifact": f"{self.output_dir}/{log}", "observed": details, "failure_key": f"{repair['name']}:{repair['status']}",
                                "location": log, "progress_requires_check": repair['status'] == 'unavailable' or repair['name'] == 'udb_parameters',
