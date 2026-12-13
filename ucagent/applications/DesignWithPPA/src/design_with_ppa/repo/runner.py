@@ -254,7 +254,7 @@ def main() -> None:
         result["initial_native_tick"] = result["waveform_alignment"]["native_start_tick"]
         result["raw_waveform"] = result["waveform"]
         result["waveform"] = activity.relative_to(root).as_posix()
-        # Native dumps only feed the sealed activity projection; their identity
+        # Native dumps only feed the recorded activity projection; their identity
         # is preserved in waveform_alignment (raw_sha256). Remove the raw and
         # any temporary converted copy so a measured workspace never
         # accumulates large waveforms.

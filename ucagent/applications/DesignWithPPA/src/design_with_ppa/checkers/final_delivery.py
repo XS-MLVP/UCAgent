@@ -39,6 +39,7 @@ from .common import (
     _contract_identity,
     _hash_rows,
     _rows_sha256,
+    _test_source_rows,
     _validated_file_rows,
     _validated_input_identity,
 )
@@ -658,6 +659,19 @@ class DesignFinalDeliveryChecker(Checker):
         rtl_dut_identity = runtime._validate_workspace_python_dut(workspace, rtl_manifest)
         source_rows = _hash_rows(workspace, test_files)
         source_hash = _rows_sha256(source_rows)
+        if not Path(self.ledger_file).name.startswith(".consistency-placeholder") and self.rtl_manifest_file:
+            optimization_state = load_json(workspace / ".ucagent" / "design_with_ppa" / "state.json")
+            bound_ledger = _load_bound_ledger(workspace, optimization_state, self.ledger_file)
+            best_iteration = optimization_state.get("best_iteration")
+            best_record = next((record for record in bound_ledger.get("records", [])
+                                if record.get("iteration") == best_iteration
+                                and (record.get("kind") == "base" or record.get("accepted") is True)), None)
+            if best_record is None:
+                raise ValueError("best ledger record is missing for final test provenance")
+            current_contract_sources = _test_source_rows(workspace, test_dir)
+            if (current_contract_sources != best_record.get("test_sources")
+                    or _rows_sha256(current_contract_sources) != best_record.get("test_sources_sha256")):
+                raise ValueError("final test source identity differs from the best accepted ledger record")
         backend_results: dict[str, dict[str, Any]] = {}
         final_report_path: Path | None = None
         final_report_hash: str | None = None
@@ -679,7 +693,7 @@ class DesignFinalDeliveryChecker(Checker):
                 backend,
                 self.timeout,
                 [
-                    "--ucagent-report-dir=uc_test_report",
+                    "--design-report-dir=uc_test_report",
                 ],
                 test_files=test_files,
                 rtl_dut_identity=dut_identity,

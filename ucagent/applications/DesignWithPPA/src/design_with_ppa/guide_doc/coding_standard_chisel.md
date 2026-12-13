@@ -1,7 +1,7 @@
 
 # Chisel 7 编码建议规范
 
-本规范用于 DesignWithPPA 工作流选择 `chisel` 作为 RTL 源语言时的实现。目标是让设计语义明确、可综合、容易用同一套 Python/RTL UT 验证，并在多轮 PPA 优化中保持可比较。它是建议规范，不作为强制风格门禁：应优先遵循；当设计 Spec、外部 IP、目标技术或实测 PPA 需要其他写法时，可以有意偏离，并在源码附近使用 `RTL-GUIDE-DEVIATION` 说明理由、范围和验证依据。偏离不会降低功能、综合、性能或 PPA 门禁。
+本规范用于 DesignWithPPA 工作流选择 `chisel` 作为 RTL 源语言时的实现。目标是让设计语义明确、可综合，便于在 Python reference 和 RTL 上运行同一套单元测试，并在多轮 PPA 优化中保持可比较。它是建议规范，不作为强制风格门禁：应优先遵循；当设计 Spec、外部 IP、目标技术或实测 PPA 需要其他写法时，可以有意偏离，并在源码附近使用 `RTL-GUIDE-DEVIATION` 说明理由、范围和验证依据。偏离不会降低功能、综合、性能或 PPA 门禁。
 
 ## 固定语言合同
 
@@ -19,7 +19,7 @@ Chisel 大版本间 API 和编译插件不保证兼容。源码只按本合同�
 
 ## 注释结构（建议）
 
-注释用于让接口、时序和数值意图在 Chisel elaboration 与后续优化中保持可读；它是建议规范，不是独立的 Checker 门禁，也不能替代 Python executable spec、UT 或 PPA 证据。每个主要 Scala 源文件和 Module 建议包含：
+注释用于让接口、时序和数值意图在 Chisel elaboration 与后续优化中保持可读；它是建议规范，不是独立的 Checker 门禁，也不能替代 Python executable spec、单元测试或 PPA 证据。每个主要 Scala 源文件和 Module 建议包含：
 
 - 文件或 ScalaDoc 模块说明：功能目的、总体数据流、组合/时序性质，以及本模块不负责的边界。
 - `class`/构造参数说明：参数含义、单位、合法范围、默认值和对生成硬件资源、latency 的影响。
@@ -188,12 +188,12 @@ class FourLaneTop extends Module {
 
 ## Reset、时钟和 CDC
 
-- `Module` 的 `clock`/`reset` 语义必须与 architecture 一致。默认同步 reset 设计使用 `RegInit`；异步 reset 必须显式使用 `AsyncReset` 或 `.asAsyncReset`，并让 architecture/UT 覆盖 assertion 和 release。
+- `Module` 的 `clock`/`reset` 语义必须与 architecture 一致。默认同步 reset 设计使用 `RegInit`；异步 reset 必须显式使用 `AsyncReset` 或 `.asAsyncReset`，并在 architecture 和单元测试中覆盖 assertion 和 release。
 - 自定义 clock/reset 域用 `withClockAndReset`，作用域尽量小。不要通过普通逻辑生成或门控 clock。
 - clock enable 写成寄存器更新条件；不要用 `Bool` 与 `Clock` 做组合逻辑。
 - 默认单时钟域。单 bit 同步器、异步 FIFO 和 handshake CDC 必须采用明确结构；不得逐 bit 同步多 bit bus。
 - `RawModule` 中每个寄存器必须位于明确的 `withClockAndReset` 或 `withClock` 上下文。
-- reset 后外部可见控制状态和 valid 必须确定。未 reset 的大数据寄存器只能在 valid 严格屏蔽且 UT 证明不会泄漏时使用。
+- reset 后外部可见控制状态和 valid 必须确定。未 reset 的大数据寄存器只能在 valid 严格屏蔽且单元测试证明不会泄漏时使用。
 
 ```scala
 class ExplicitClockDomain extends RawModule {
@@ -216,7 +216,7 @@ class ExplicitClockDomain extends RawModule {
 
 - ready/valid 在同一 cycle 同时为真时才接受 transaction。stall 时 valid、payload 和未完成 transaction 状态保持稳定。
 - 可使用 `chisel3.util.Decoupled`，也可显式端口；architecture 和 Python API 必须使用同一 transaction 定义。
-- 每一级流水同时推进 data、valid 和关联 metadata。修改流水级数时同步更新 latency、reference cycle 状态、CK 和性能 TC。
+- 每一级流水同时推进 data、valid 和关联 metadata。基线前核对约定的 latency；优化候选须在同一已确定的接口、时序约束和测试工作负载下验证。
 - 不形成跨模块组合 ready 环。需要断开时使用寄存器或经过验证的 queue/skid-buffer 结构。
 - `Queue` 的 depth、pipe/flow 行为是功能合同的一部分，不能只为 PPA 临时修改而不更新测试。
 
@@ -266,7 +266,7 @@ Scala `if` 处理 elaboration 常量；硬件条件必须使用 `when` 或 `Mux`
 
 ## PPA 友好的处理
 
-- 先保证同套 Python/RTL UT 全通过，再根据报告中的关键路径、cell 类型和功耗热点做单一假设的有界修改。
+- 先让同一套单元测试在 Python reference 和 RTL 上分别全部通过，再根据报告中的关键路径、cell 类型和功耗热点检验一个有界假设。
 - 用精确位宽减少面积和翻转；避免为了方便把所有中间量扩大为 32/64 bit。
 - 大型 `Vec` 动态索引、宽 `MuxLookup`、优先级链、变量乘除和动态移位会形成明显 mux/关键路径，应通过报告确认。
 - 并行 lane 提升吞吐但增加面积/功耗；共享运算器降低面积但可能增加 latency 或降低 throughput。任何权衡都必须满足硬门槛与接受门禁规则（保护类别内指标不得回退，至少一项指标改善）。

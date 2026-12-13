@@ -5,11 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 from ucagent import Checker
-from unit_test.checkers.file_linemap import (
-    _line_block_base,
-    line_map_check_one_file,
-)
-from unit_test.checkers import UnityChipBatchCheckerFileLineMap
+from design_with_ppa.checkers.line_map_contract import _line_block_base, line_map_check_one_file
+from design_with_ppa.checkers.line_map_contract import SourceLineMapBatchChecker
 
 from ..contracts import (
     resolve_workspace_path,
@@ -20,7 +17,7 @@ from .common import (
     _exception_contract_diagnostic,
     _is_batch_progress,
 )
-from unit_test.doc_marks import get_doc_marks
+from design_with_ppa.doc_marks import get_doc_marks
 
 
 class DesignLineMapReferenceChecker(Checker):
@@ -143,7 +140,7 @@ class DesignLineMapReferenceChecker(Checker):
         }
 
 
-class DesignSpecLineMapBatchChecker(UnityChipBatchCheckerFileLineMap):
+class DesignSpecLineMapBatchChecker(SourceLineMapBatchChecker):
     """Count every currently valid Spec line block, including later batches."""
 
     def do_check(self, timeout: int = 0, is_complete: bool = False, **kwargs: Any):

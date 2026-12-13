@@ -748,7 +748,7 @@ class PerformanceArtifactChecker(Checker):
                 "performance_tests_timeout",
                 f"Performance pytest exceeded {self.timeout} seconds.",
                 (
-                    "Run the performance nodes individually with RunTestCases to locate the "
+                    "Run the performance nodes individually with RunDesignTests to locate the "
                     "first nonterminating stimulus. Bound all protocol waits with max_cycles "
                     "and repair that test/API/env or selected RTL behavior, then call Check "
                     "again. Increase the configured timeout only after every individual node "

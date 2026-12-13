@@ -165,7 +165,7 @@ def _render_coverage(hierarchy: list[tuple[str, str, str]], dut: str) -> str:
     lines = [
         f'"""FG/FC/CK functional coverage for {dut}."""',
         "",
-        "from unit_test.coverage import CovGroup",
+        "from design_with_ppa.checkpoint_coverage import CovGroup",
         "",
         "",
         "def get_coverage_groups(env):",

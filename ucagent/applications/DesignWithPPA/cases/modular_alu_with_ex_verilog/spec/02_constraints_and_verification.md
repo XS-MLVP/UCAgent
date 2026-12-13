@@ -1,3 +1,4 @@
+
 # Constraints and verification
 
 There is no clock, reset, latch, state, or handshake. Every output must have a

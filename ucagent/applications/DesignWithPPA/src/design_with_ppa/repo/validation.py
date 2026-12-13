@@ -22,10 +22,9 @@ from ..ppa import AnalyzePPA, AnalyzePPAArgs, resolve_ppa_config
 from ..optimization_log import changed_files, write_optimization_log, write_source_diff
 from .build import prepare_unit
 from .common import RepoPaths, inside, run_command, selected_path, tree_identity
-from .evidence import seal, unseal
 from .models import Candidate, Interface, Recipe, TaskContract, Workload, read_model, validate_python
 from .snapshot import materialize, snapshot_repository
-from unit_test.doc_marks import get_doc_marks
+from design_with_ppa.doc_marks import get_doc_marks
 
 
 def module_checkpoints(paths: RepoPaths) -> list[str]:
@@ -94,6 +93,29 @@ def child_environment() -> dict:
     return env
 
 
+def run_module_tests(paths: RepoPaths, record: dict) -> str:
+    """Require passing managed results for every annotated test file on the selected build."""
+    from ..checkers.test_outcomes import parse_test_case_location
+    from ..managed_testing import ManagedDesignRun
+
+    tests = inside(paths.edit, 'tests', exists=True)
+    runner = ManagedDesignRun()
+    runner.set_workspace(paths.workspace)
+    selected = paths.state / 'records' / f"{record['iteration']:06d}.json"
+    report, stdout, stderr = runner.do(tests, timeout=900, pytest_ex_env={'REPO_TC_RECORD': str(selected)},
+                                       return_stdout=True, return_stderr=True, publish=False)
+    outcomes = report.get('tests', {}).get('test_cases', {})
+    if (not report['run_test_success'] or report['execution']['pytest_returncode'] != 0
+            or not outcomes or set(outcomes.values()) != {'PASSED'}):
+        raise ValueError(f"Every repository test must pass on {selected.name}; see {report['execution']['run']}. "
+                         f"{stdout[-1600:]} {stderr[-400:]}")
+    executed = {parse_test_case_location(location, str(paths.workspace))[0] for location in outcomes}
+    missing = [p.name for p in tests.glob('test_*.py') if p.relative_to(paths.workspace).as_posix() not in executed]
+    if missing:
+        raise ValueError(f"No test executed for annotated files: {missing[:12]}")
+    return stdout[-2000:]
+
+
 def reference_check(paths: RepoPaths) -> dict:
     """Execute deterministic reference examples in a disposable copy without RTL."""
 
@@ -120,11 +142,11 @@ def current_identity(paths: RepoPaths) -> str:
 
 
 def validated_records(paths: RepoPaths) -> list[dict]:
-    """Load authentic records and reject altered complete version snapshots."""
+    """Load measurement records and reject changed version snapshots."""
 
     records = []
     for artifact in sorted((paths.state / "records").glob("*.json")):
-        record = unseal(paths, artifact)
+        record = load_json(artifact)
         stored = inside(paths.state, record["snapshot"], exists=True)
         if tree_identity(stored) != record["snapshot_files"]:
             raise ValueError(f"Saved variant snapshot changed: {record['variant_id']}")
@@ -208,7 +230,7 @@ def validate_unit(paths: RepoPaths, *, baseline: bool = False, persist: bool = T
         "evidence": f"attempts/{attempt_id}.json",
     } if persist else None
     if persist:
-        atomic_json(attempt_path, seal(paths, attempt))
+        atomic_json(attempt_path, attempt)
         write_repo_optimization_log(paths, records)
     try:
         paths.run.mkdir(parents=True, exist_ok=True)
@@ -330,9 +352,9 @@ def validate_unit(paths: RepoPaths, *, baseline: bool = False, persist: bool = T
             record["snapshot_files"] = tree_identity(saved)
             if previous:
                 record["source_diff"] = candidate.variant_id + ".diff"
-            atomic_json(paths.state / "records" / f"{len(records):06d}.json", seal(paths, record))
+            atomic_json(paths.state / "records" / f"{len(records):06d}.json", record)
             attempt["decision"] = "measured"
-            atomic_json(attempt_path, seal(paths, attempt))
+            atomic_json(attempt_path, attempt)
             write_repo_optimization_log(paths, [*records, record])
         return record
     except Exception as exc:
@@ -344,7 +366,7 @@ def validate_unit(paths: RepoPaths, *, baseline: bool = False, persist: bool = T
 
             attempt["reason"] = (_public_evidence_error(str(exc))[:1200] +
                                  " Repair the current Check/RunRepoValidation diagnostic and retry this candidate.")
-            atomic_json(attempt_path, seal(paths, attempt))
+            atomic_json(attempt_path, attempt)
             write_repo_optimization_log(paths, validated_records(paths))
         raise
 
@@ -399,7 +421,7 @@ def write_repo_optimization_log(paths: RepoPaths, records: list[dict]) -> None:
             write_source_diff(inside(paths.edit, "reports/" + record["source_diff"]), before_files, after_files)
         atomic_json(inside(paths.edit, "reports/" + record["variant_id"] + ".json"), record)
     for artifact in sorted((paths.state / "attempts").glob("*.json")):
-        attempt = unseal(paths, artifact)
+        attempt = load_json(artifact)
         public = inside(paths.edit, "reports/" + attempt["evidence"])
         atomic_json(public, attempt)
         if attempt["decision"] != "measured":

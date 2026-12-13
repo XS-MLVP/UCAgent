@@ -365,7 +365,7 @@ def test_workflow_config_precedence_and_runtime_export(
     cfg.un_freeze()
     cfg.update_template({"DUT": "dut", "OUT": "output"})
     cfg.freeze()
-    assert cfg.get_value("un_write_dirs") == ["output/tests/conftest.py"]
+    assert cfg.get_value("un_write_dirs") == ["output/tests/conftest.py", "output/tests/test_utils.py"]
 
     # The plugin must teach its agent the reserved full_output escalation:
     # compact diagnostics by default, complete output only on request.
@@ -731,7 +731,7 @@ def test_workflow_uses_ordered_tdd_substages_without_exposing_builder() -> None:
         rtl_regression_task
     )
     assert "不要把测试期望改成 RTL 的错误输出" in rtl_regression_task
-    assert "RunTestCases 只验证 Python" in rtl_regression_task
+    assert "RunDesignTests 只验证 Python" in rtl_regression_task
     assert rtl_stages["rtl_shared_regression"]["skill_list"] == [
         "ext/design-with-ppa/rtl-tdd-backend"
     ]
@@ -849,7 +849,7 @@ def test_workflow_keeps_ppa_tool_available_and_requires_selected_language_only()
         for stage in workflow["stage"][0]["stage"]
         if stage["name"] == "design_spec_line_mapping"
     )
-    assert "guide_doc/dut_line_func_map.md" in line_map_stage["reference_files"]
+    assert "guide_doc/design_spec_line_map.md" in line_map_stage["reference_files"]
     assert "单行也写成 `10-10`" in "\n".join(line_map_stage["task"])
     python_stage_by_name = {
         stage["name"]: stage for stage in workflow["stage"][1]["stage"]
@@ -1190,7 +1190,7 @@ def test_workflow_routes_python_execution_without_exposing_process_details() -> 
     ]
     combined = "\n".join(path.read_text(encoding="utf-8") for path in runtime_files)
 
-    assert "RunTestCases" in combined
+    assert "RunDesignTests" in combined
     assert "target 相对 `{OUT}/tests`" in combined
     assert "`python -c`" in combined
     assert "不得直接 import" in combined
@@ -1232,6 +1232,11 @@ def test_workflow_constructs_with_optional_skills(
     cfg.set_value("skill.use_skill", skills_enabled)
     cfg._temp_cfg = _template_context("output", str(tmp_path))
     cfg.update_template(cfg._temp_cfg)
+    role = cfg.multi.super.delegation.default_role
+    allowed = cfg.get_value(f"multi.sub.roles.{role}.allowed_tools")
+    assert {"RunDesignTests", "RunDesignConsistency", "AnalyzePPA", "InspectDesignWaveform"} <= set(allowed)
+    assert not {"RunToffee", "RunRepoValidation"}.intersection(allowed)
+    assert "unittest_" not in cfg.mission.prompt.system
     plugin = get_plugin()
     registry = {checker.__name__: checker for checker in plugin.checkers}
     stages = parse_vstage(
@@ -1253,14 +1258,12 @@ def test_workflow_constructs_with_optional_skills(
     )
     assert functional_checker.cfg is cfg
     assert functional_checker.extra_kwargs["cfg"] is cfg
-    required_stage_skills = {
+    optional_stage_skills = {
         "design_spec_line_mapping": "ext/design-with-ppa/spec-line-mapping",
         "functional_coverage_structure": "ext/design-with-ppa/shared-ut-structure",
         "functional_coverage_checkpoints": "ext/design-with-ppa/shared-ut-structure",
         "shared_test_templates": "ext/design-with-ppa/shared-ut-structure",
         "performance_test_authoring": "ext/design-with-ppa/performance-tc-scaffold",
-    }
-    optional_stage_skills = {
         "rtl_implementation_and_validation": "ext/design-with-ppa/rtl-tdd-backend",
         "rtl_shared_regression": "ext/design-with-ppa/rtl-tdd-backend",
         "ppa_candidate_optimization": "ext/design-with-ppa/ppa-iteration-analysis",
@@ -1272,13 +1275,9 @@ def test_workflow_constructs_with_optional_skills(
     }
     expected_stage_skills = {
         name: [skill]
-        for name, skill in {**required_stage_skills, **optional_stage_skills}.items()
+        for name, skill in optional_stage_skills.items()
     }
     assert observed_stage_skills == (expected_stage_skills if skills_enabled else {})
-    for stage_name, skill_name in required_stage_skills.items():
-        stage = next(item for item in flattened if item.name == stage_name)
-        assert list(stage.skill_list) == ([skill_name] if skills_enabled else [])
-        assert stage.force_use_skill is True
     for stage_name in optional_stage_skills:
         stage = next(item for item in flattened if item.name == stage_name)
         assert stage.force_use_skill is False
@@ -1349,6 +1348,7 @@ def test_workflow_constructs_chisel_specific_source_gate(tmp_path: Path) -> None
     assert "Picker" not in public_text
     assert "build.sc" not in public_text
     assert "guide_doc/source_validation_chisel.md" in public_text
+    assert "guide_doc/rtl_line_coverage.md" not in public_text
     guide_policy = resolve_plugin_guide_doc_copy_policy(cfg)
     assert guide_policy.action_for("coding_standard_chisel.md") == "retain"
     assert guide_policy.action_for("coding_standard_verilog.md") == "ignore"

@@ -17,10 +17,10 @@
 ## TDD 顺序
 
 1. 稳定 architecture 与 FG/FC/CK。
-2. Python executable spec 和统一 UT 全部通过。
-3. {{RTL_LANGUAGE}} 源码通过 Check/Complete 运行同一套 UT。
+2. 受管 pytest 在 Python reference 上运行共享单元测试，全部通过。
+3. Check/Complete 对 {{RTL_LANGUAGE}} 构建的 RTL 独立运行同一套单元测试，全部通过。
 4. 建立性能合同、波形和 base PPA。
-5. 按 Pareto 接受门禁（保护类别内指标不得回退，至少一项指标改善）迭代并交付最后 accepted RTL。
+5. 按 Pareto 接受门禁（保护类别内指标不得回退，至少一项指标改善）迭代，恢复并复验最佳 accepted RTL。
 
 ## Final RTL synchronization
 

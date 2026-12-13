@@ -5,7 +5,7 @@ description: Use accepted PPA metrics to choose one bounded source optimization 
 
 # PPA Iteration Analysis
 
-Start from the accepted iteration, remaining candidate count, single base-normalized PPA score, classified PPA diffs, area composition and power composition returned by `CurrentTips` or the latest `Check`. Select one dominant hotspot that can be changed directly in the current RTL language. The score ranks only accepted versions; a high diagnostic score on a rejected version never overrides a regression inside the protected no-regression categories.
+Start from the accepted iteration, remaining candidate count, base-normalized PPA score, metric comparisons, and area and power breakdowns from `CurrentTips` or the latest `Check`. Select one hotspot that can be changed directly in the current RTL language. Use the score for diagnosis; acceptance and best-version selection use the protected metric categories and the rules in `guide_doc/ppa_optimization.md`.
 
 Record one bounded hypothesis in `{OUT}/reports/ppa/candidate_hypothesis.yaml` with exactly `iteration`, `hypothesis`, `target_hotspot`, and `expected_metrics`. An ordinary PPA candidate changes only the selected-language source, then calls `Check` to rerun the same functional and performance TC sets and return the PPA comparison. Do not edit reports or curve data produced by Check/Complete.
 

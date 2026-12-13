@@ -1,3 +1,4 @@
+
 # Performance measurement
 
 This combinational design has no clock. Performance tests must use more than
