@@ -209,7 +209,7 @@ def test_tampered_metadata_is_rejected_on_all_viewing_surfaces(tmp_path, service
     result = client.post('/api/waveform/metadata', json={'waveform_file': meta[:-5]})
     assert result.status_code == 422
     assert result.json()['detail']['error_code'] == 'WAVEFORM_METADATA_INTEGRITY_FAILED'
-    assert 'WaveInfo' in result.json()['detail']['next_action']
+    assert 'reopen the waveform' in result.json()['detail']['next_action']
     assert (tmp_path / meta).read_text() == modified
     assert server._xpra.created == []
 

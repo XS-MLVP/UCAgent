@@ -118,10 +118,10 @@ class WaveformLaunch:
                             "Regenerate the exact waveform and its viewing metadata; then open the newly generated link.") from None
         except WaveformMetadataIntegrityError as error:
             raise XpraError(422, "WAVEFORM_METADATA_INTEGRITY_FAILED", str(error),
-                            "Rerun final WaveInfo and ApplyWaveInfoEvidence; for ordinary viewing remove the modified JSON and reopen its waveform.") from None
+                            "Regenerate the viewer link from the original recording, or remove the modified metadata and reopen the waveform.") from None
         except (ValueError, OSError) as error:
             raise XpraError(422, "WAVEFORM_METADATA_INVALID", str(error),
-                            "Regenerate metadata using WaveInfo; for ordinary viewing remove the invalid JSON and reopen its waveform.") from None
+                            "Remove the invalid metadata and reopen the original waveform from the workspace browser.") from None
 
     def viewer(self, payload):
         """Select only the configured handler for the actual waveform suffix."""
@@ -226,7 +226,7 @@ def register_waveform_routes(app, server, request_workspace):
             raise XpraError(404, "WAVEFORM_FILE_MISSING", str(error), "Select an existing waveform in this workspace.") from None
         except WaveformMetadataIntegrityError as error:
             raise XpraError(422, "WAVEFORM_METADATA_INTEGRITY_FAILED", str(error),
-                            "Rerun final WaveInfo and ApplyWaveInfoEvidence; for ordinary viewing remove the modified JSON and reopen its waveform.") from None
+                            "Regenerate the viewer link from the original recording, or remove the modified metadata and reopen the waveform.") from None
         except (ValueError, OSError) as error:
             raise XpraError(422, "WAVEFORM_METADATA_CREATE_FAILED", str(error), "Correct the waveform path or metadata write permissions.") from None
 
