@@ -5,9 +5,7 @@
 
 使用 `--backend langchain` 时，UCAgent 在一个终端内直接连接模型，并在进程内绑定验证工具。
 
-本文用 `toffee-ut:ut` 验证已选定的 DUT，默认输出到 `<workspace>/ut_project/`。
-
-## 1. 配置模型
+## 1. 配置模型 {#1-配置模型}
 
 推荐使用环境变量：
 
@@ -79,35 +77,28 @@ ucagent toffee-ut workspace/Adder Adder --agent-mode single \
 常用参数：
 
 - `--config <path>`：指定项目配置；不指定时使用分层默认配置。
-- `--output <name>`：修改工作区下的输出目录；ToffeeUT 默认使用 `ut_project`。
-- `--human` / `-hm`：启动人工可干预模式。
-- `--tui`：打开 TUI；不使用 TUI 时可用 `--web-console` 或 `--web-terminal`。
-- `--skip <index>`、`--unskip <index>`：按运行时阶段索引控制阶段；索引以 `status`/`hmcheck_list` 显示为准。
-- `--no-write <path ...>`：禁止写入工作区内已存在的文件或目录；通配符路径可用于不存在的目标。安全限制详见[参数说明](./03_option.md)。
+- `--output <name>`：修改工作区下的输出目录；本例默认使用 `ut_project`。
+- `--human` / `-hm`：打开普通交互 Console；阶段是否需要人工审核由阶段设置决定。
+- `--tui`：打开终端界面。浏览器入口见[界面与显示选项](./03_option.md#界面与显示)。
+- `--skip <index>`、`--unskip <index>`：按运行时索引跳过或恢复阶段；用 `task_status` 查看阶段索引。
+- `--no-write <path ...>`：保护工作区内的路径；相对路径以启动目录为基准。详见[参数说明](./03_option.md)。
 
 ## 4. TUI 中的常用动作
 
 ```text
-status
+task_status
 current_tips
-loop
 ```
 
-阶段失败时，先等待当前操作结束，阅读 Checker 返回的具体文件和下一步，修复后逐条调用并等待结果：
+需要人工处理阶段失败时，先暂停并等待当前操作结束。按 Checker 诊断修复，再逐条调用并等待结果。`Check` 通过后记录阶段日志，再调用 `Complete`：
 
 ```text
 tool_invoke Check
+tool_invoke SetCurrentStageJournal {"journal":"已修复检查报告中的问题，并通过 Check","mode":"append"}
 tool_invoke Complete
 ```
 
-如果检查没有输出，先查看日志；若仍有活动模型/工具操作，用 `Ctrl+C` 或 [HTTP 操作取消](10_runtime_control.md)请求取消并等待结束。下列工具调用同样占用模型操作槽位，忙碌时会被拒绝：
-
-```text
-tool_invoke StdCheck {"lines":-1}
-tool_invoke KillCheck
-```
-
-完整命令参考见[人机协同验证](./02_assit.md)和[TUI](./04_tui.md)。
+如果检查没有输出，先查看日志；若仍有活动模型或工具操作，用 `Ctrl+C` 或 [HTTP 操作接口](10_runtime_control.md#4-http-查询和控制)请求取消并等待结束。参考文件、技能证据和人工审核等完成条件，以及检查诊断命令，见[人机协同验证](./02_assit.md)。
 
 ### 模型请求失败与重试
 

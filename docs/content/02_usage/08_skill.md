@@ -19,22 +19,26 @@ skill:
   use_skill: false
 ```
 
-`--extra-skill-path <path>` 追加自定义技能并启用技能支持，不能与 `--no-use-skill` 同时使用。初始化时，技能复制到工作区 `.ucagent/skills/`，额外技能位于其中的 `ext/`。工具读取和运行的是工作区副本；修改源码中的技能后，需要重启并重新复制，才会使用新内容。
+`--extra-skill-path <path>` 添加自定义技能集合并启用技能支持，不能与 `--no-use-skill` 同时使用。初始化时，工作流提供的技能复制到 `.ucagent/skills/ext/<应用 ID>/`，额外集合的内容复制到 `.ucagent/skills/ext/`。工具读取和运行工作区副本；修改来源后重启 UCAgent，让它重新复制文件。
 
 ## 阶段技能与通用技能
 
-阶段配置示例：
+给自定义阶段配置 `toffee-ut:ut` 提供的需求分析技能，例如：
 
 ```yaml
 stage:
-  - name: static_analysis
-    desc: "分析静态缺陷候选"
+  - name: extract_requirements
+    desc: "提取可验证的设计需求"
     task:
-      - "阅读源码和需求，按 guide_doc/dut_bug_analysis.md 完成静态分析"
+      - "阅读输入规格，按 guide_doc/ut_contracts.md 登记独立需求"
+    reference_files:
+      - guide_doc/ut_contracts.md
     skill_list:
-      - unittest/static-bug-analysis
+      - ext/toffee-ut/requirements-boundary
     force_use_skill: true
 ```
+
+此示例展示一条阶段定义。现有工作流的 `stage` 列表不能通过另一份不完整的列表局部覆盖；要调整已定义阶段，见[工作流配置](../03_develop/03_workflow.md)。`toffee-ut:ut` 自带阶段的技能为可选，仍按同一份 `guide_doc/ut_contracts.md` 验收。
 
 | 配置 | 使用要求 |
 | --- | --- |
@@ -54,8 +58,8 @@ stage:
 2. 用 UCAgent 的 `ReadTextFile` 读取返回的工作区 `SKILL.md` 路径。
 3. 按技能方法执行任务；需要脚本时，通过 `RunSkillScript` 执行。
 4. 调用 `Check` 校验当前产物。
-5. 当前 `Check` 通过后，调用 `SetSkillUsage` 确认使用情况。
-6. 调用 `Complete` 完成阶段。
+5. 当前 `Check` 通过后，调用 `SetSkillUsage`，在一次调用中提交该阶段所有强制技能的使用情况。
+6. 用 `SetCurrentStageJournal` 记录阶段工作，再调用 `Complete`。
 
 `ListSkill` 和 `ReadTextFile` 分别产生真实的 list/read 记录；`RunSkillScript` 整次调用成功后登记脚本使用。`SetSkillUsage` 不能通过模型声明补造这些记录。它可以在 list/read 和当前通过的 `Check` 均具备后，确认已执行的文本方法。
 
@@ -64,7 +68,7 @@ stage:
 ```json
 {
   "skill_usage": {
-    "unittest/static-bug-analysis": {
+    "ext/toffee-ut/requirements-boundary": {
       "list": true,
       "read": true,
       "use": true
@@ -84,14 +88,14 @@ stage:
 | `RunSkillScript` | 顺序执行已列出的技能脚本，全部成功后登记使用 |
 | `SetSkillUsage` | 验证并保存当前阶段专用技能的证据 |
 
-`ListSkill` 优先列出全部阶段技能，再按 `skill.max_skill_list_count` 限制补充通用技能；阶段技能不会因该上限被截断。技能标识是相对于工作区技能根目录的路径，例如 `unittest/static-bug-analysis`。
+`ListSkill` 先列出可用的阶段技能，再从 `skill.general_skill_list` 补入可用通用技能。`skill.max_skill_list_count`（默认 `15`，`0` 表示不限）按总条数限制补入通用技能，不截断阶段技能。技能标识相对 `.ucagent/skills/`，例如 `ext/toffee-ut/requirements-boundary`。若 `<path>/analysis/SKILL.md` 由 `--extra-skill-path <path>` 加载，将 `ext/analysis` 加入相应的 `skill_list` 或 `skill.general_skill_list`，使其出现在 `ListSkill` 结果中。
 
-`RunSkillScript.commands` 是非空数组，每项为三个字符串：`[skill_name, script_filename, args]`。脚本名不含目录或 runner。假设自定义技能 `example/analysis` 已列出脚本 `analyze.py`，调用形式为：
+`RunSkillScript.commands` 是非空数组，每项为三个字符串：`[skill_name, script_filename, args]`。脚本名不含目录或 runner；没有脚本参数时以空字符串作为第三项。若上述 `ext/analysis` 已列出脚本 `analyze.py`，调用形式为：
 
 ```json
 {
   "commands": [
-    ["example/analysis", "analyze.py", "--input 'input.md'"]
+    ["ext/analysis", "analyze.py", "--input 'input.md'"]
   ]
 }
 ```
@@ -135,7 +139,7 @@ metadata:
 说明允许写入的路径、完整产物格式和失败后的修复步骤。
 ```
 
-- `name`：不超过 64 个字符，只使用小写字母、数字和连字符，并满足命名校验。
+- `name`：与技能目录名一致，最多 64 个字符；用小写字母和数字，片段之间可用单个连字符。
 - `description`：说明适用任务，最多 1024 字符；超长部分会被截断。描述帮助 Agent 选择技能，不会自动触发脚本。
 - `metadata`：可选的字符串键值映射；运行时会将键和值转换为字符串。
 
@@ -148,7 +152,7 @@ metadata:
 - `.py` 使用运行 UCAgent 的 Python 解释器；`.sh`、`.bash` 使用 Bash。
 - 其他脚本在 `scripts/script_runner.json` 中以 `{"filename": "executable"}` 指定单一可执行程序，不能附带 runner 参数。
 - 环境中的 `DUT`、`OUT` 来自 `.ucagent/runtime_config.json` 的已解析配置。
-- `RunSkillScript` 读取快照中的 `ucagent_python_path`，将其放在子进程 `PYTHONPATH` 首位，去重并保留其他导入路径。
+- `RunSkillScript` 将快照中的 `ucagent_python_path` 放在子进程 `PYTHONPATH` 首位，其次是存在的 `plugin_python_paths`，再保留其余不重复的导入路径。
 
 Python 技能脚本需要导入 `ucagent` 时，通过 `RunSkillScript` 执行。脚本用 `load_runtime_config(workspace)` 读取运行配置，不要重新解释原始功能环境变量，或从复制后的脚本位置猜测 UCAgent 源码目录。快照中的导入路径缺失、非绝对路径或已失效时，重启 UCAgent 重新生成快照。
 

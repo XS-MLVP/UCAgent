@@ -23,7 +23,7 @@ ucagent --as-master --export-cmd-api
 ucagent --as-master-persist --as-master
 ```
 
-`--as-master-persist` 必须和 `--as-master` 一起使用。默认 Master 地址来自 `master_api` 配置，通常是 `http://127.0.0.1:8800`；需要保护面板时加 `--as-master-password <password>`，需要限制客户端注册时加 `--as-master-key <key>`。
+`--as-master-persist` 必须和 `--as-master` 一起使用。Master 按 `master_api` 配置绑定地址，默认监听 `0.0.0.0:8800`，本机浏览器访问 `http://127.0.0.1:8800`。可在 `--as-master` 后指定监听地址。需要保护面板时加 `--as-master-password <password>`，需要限制客户端注册时加 `--as-master-key <key>`。
 
 ### 打开 single 或 multi 项目
 
@@ -35,8 +35,8 @@ ucagent --as-master-persist --as-master
 
 1. 在浏览器打开 Master 地址，进入 **Launch**。
 2. 创建工作区并上传 RTL、README 或其他需求文件。
-3. 标记一个 **Main RTL**（也可以提供 filelist），标记验证需求文件为 **Verification Needs**。
-4. 选择顶层模块，点击 **Compile**。编译由 picker 完成，语法或参数错误需要根据 Compile Console 修复。
+3. 标记一个 **Main RTL** 或提供 `.f` 文件列表，并将验证需求文件标为 **Verification Needs**。
+4. 选择或输入顶层模块，选择 **Picker Simulator**，再点击 **Compile DUT**。按 **Compile Console** 中的日志修复编译错误；仿真器及其依赖见[仿真器指南](../02_usage/15_simulators.md)。
 
 标签和页面字段会随版本变化；以当前页面的必填提示和命令预览为准。编译成功只表示 DUT 包生成成功，不代表验证已经完成。
 
@@ -44,12 +44,12 @@ ucagent --as-master-persist --as-master
 
 在 **Launch Settings** 中选择：
 
-- **Config Path**：新单元验证选择 `UT`（`toffee-ut:ut`）。
+- **Config Path**：新建单元测试任务时选择 `UT`（`toffee-ut:ut`）。
 - **Backend**：默认来自 `launch.default_args.backend`，当前为 `opencode`；也可以选择 `langchain`、`codex` 等已配置后端。
-- **Launch Mode**：默认 `process`，也支持 Docker、Docker Swarm 和 Kubernetes（需要相应环境）。
+- **Launch Mode**：默认只启用 `process`。Docker、Docker Swarm 和 Kubernetes 还需要在 `launch.default_args.launch_mode` 中启用相应模式，并准备对应环境。
 - **CLI Flags**：按需开启 TUI、流式输出或完成后退出。
 
-把模型相关环境变量填入 **Environment Variables**。子 Agent 的配置方式见 [Web Master 使用指南](../02_usage/07_web_master.md)。点击 **Launch Task** 后，Master 拉起子 Agent 并等待其通过 `--master` 注册。
+在 **Environment Variables** 中填写所选后端需要的变量，删除不使用的空行。子 Agent 的配置方式见 [Web Master 使用指南](../02_usage/07_web_master.md)。核对 **Resolved Command Preview** 后，点击 **Launch Task**；Master 拉起子 Agent 并等待其通过 `--master` 注册。
 
 ## 4.4 监控和复盘
 

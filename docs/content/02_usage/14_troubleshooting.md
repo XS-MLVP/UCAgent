@@ -6,12 +6,12 @@
 ## 先保存最小现场
 
 - 记录版本/提交、完整启动命令、backend、工作流和错误发生的时间；命令中的凭据必须脱敏。
-- single 记录工作区、运行时阶段索引、`status` 和当前 Checker 诊断；阶段编号随工作流变化，不要只报告“阶段 16”。
+- single 记录工作区、`task_status` 中的阶段名称与索引、`status` 的运行统计和当前 Checker 诊断；阶段编号随工作流变化。
 - multi 记录 session、`task_id`、`client_id`、`AgentStatus` 的错误和恢复详情；Sub 还要关联父 Super 和任务 ID。
 - 保存最后一次成功操作、首个明确错误，以及该次 client 的输出路径。不要只截取最后一句模型回复。
 - 不要先删除 `.ucagent`、改写 checkpoint 或重用旧回执。不要公开完整配置、`connection.json`、API key、MCP token 或客户端登录文件。
 
-Global 的目录和文件含义见 [状态与证据索引](13_global_agent.md)。single 的操作查询和取消见 [运行控制](10_runtime_control.md)。
+Global 的目录和文件含义见[状态与证据索引](13_global_agent.md#状态与证据索引)。single 的操作查询和取消见[运行控制](10_runtime_control.md#4-http-查询和控制)。可以按原启动参数加 `--explain-config` 核对 Agent 设置和来源；该命令不启动模型或服务。
 
 ## 按失败层次检查
 
@@ -27,7 +27,7 @@ Global 的目录和文件含义见 [状态与证据索引](13_global_agent.md)�
 | `Configured CLI executable is unavailable` | 外部客户端不可执行或不在该进程 PATH 中 | 在同一启动环境检查可执行文件路径，不只确认另一个终端能运行 |
 | `CLI probe requires...`、probe 超时或非 JSON 输出 | 客户端启动前探测失败 | 检查配置的探测命令、返回格式和超时；避免将探测命令与真实模型调用混淆 |
 | CLI 非零退出，或请求日志明确报告连接/认证错误 | 后端执行失败 | 检查该角色私有会话的 `stderr.log`、`stdout.log`，再根据实际错误处理连接、鉴权或客户端配置 |
-| Checker 失败但模型仍可调用工具 | 业务验收失败 | 按结构化诊断的 `error_code`、artifact、observed/expected、`next_action` 修复，不把基础设施错误登记为 DUT Bug |
+| Checker 失败但模型仍可调用工具 | 阶段验收失败 | 按 `failure_summary` 修复；无摘要时读原始 Checker 结果。单元测试的设施错误需修复和复验，不归为 DUT 缺陷 |
 | `ready` 提交被拒绝 | 批次、子阶段或收尾证据未完成 | 继续当前 Sub；按 `CurrentTips.submission` 完成检查、Skill 或 journal，不为下一批重新建 Sub |
 | Super 等待审核、预算或外部条件 | 可恢复的暂停，不一定是崩溃 | 按 [多 Agent 的暂停与恢复](11_multi_agent.md#分类处理暂停与恢复) 使用明确的恢复入口 |
 | 已提交、正在取消或 CLI 已退出，但任务未成功 | 执行退出、产物校验或最终收尾尚未完成/失败 | 确认工具与进程已经停止，再检查产物摘要和运行回执；不要用零退出码代替 Checker 验收 |
@@ -39,7 +39,7 @@ MCP 服务 ready 只证明端点启动，不保证后端认证成功；客户端
 1. 确认当前角色和失败层次。Global 调度状态、Super 执行状态、阶段状态和 HTTP operation 状态不是同一个状态机。
 2. 存活实例先查实时状态；离线分析按同一个 task_id/client_id 关联快照、日志和回执。文件可能来自最后一次刷新，不能单凭修改时间认定进程仍在工作。
 3. 业务阶段失败先读 Checker 的有界诊断，再读相应原始输出。`Check` 推进批次不等于阶段完成，Sub 提交也不等于最终验收通过。
-4. multi 的 CLI 原始输出保存在每个角色的私有会话中；其路径和业务 cwd 不同，参见 [外部执行](11_multi_agent.md)。不要把 Global、Super 和 Sub 的客户端 session ID 混用。
+4. multi 的 CLI 原始输出保存在每个角色的私有会话中，路径与业务工作目录不同。见[外部执行、取消与输出](11_multi_agent.md#外部执行取消与输出)。用各角色自己的客户端 session ID 关联日志。
 5. 回执存在仍需经过框架的身份、client、阶段与文件摘要复核；不要通过手改 JSON 或复制别次回执“恢复成功”。
 
 ## 恢复方式的边界
@@ -62,8 +62,8 @@ MCP 服务 ready 只证明端点启动，不保证后端认证成功；客户端
 
 TUI 刷新和显示保留范围见 [TUI](04_tui.md)。界面中的省略提示不代表验证证据被删除；任务阶段、验收和取消规则保持原有含义。
 
-- 操作结果使用最多 4 MiB 的内存暂存，超过后转存实例私有的临时文件；按操作 ID 查询仍返回完整数据。序列化或显式读取大结果仍需要瞬时内存。操作身份和生命周期元数据仍保留在内存中，数量会随运行增长。临时文件不提供跨进程恢复。
+- 已完成操作的元数据与结果写入当前实例的临时 SQLite 归档。用 `GET /api/operations` 分页查元数据，再按 ID 查询某次操作的结果。序列化和读取大结果仍占用瞬时内存；操作历史不跨进程恢复。
 - LangChain 使用官方 SQLite 检查点组件，历史快照和未完成写入保存在私有临时数据库中，保留当前实例的恢复链；当前上下文本身仍需内存。退出后删除临时数据库，不新增跨进程恢复能力。该项仅影响 LangChain 后端，代价是额外磁盘空间和 I/O。
-- UnitTest 的 pytest stdout/stderr 直接写入工作区 `.ucagent/test_logs/pytest-*/`；独立调用 RunPyTest 时使用测试目录下的同一路径。`last_execution.stdout_log` / `stderr_log` 给出完整文件位置。请求返回日志时，各流只返回末尾 64 KiB，截断时附完整路径。完整日志仍参与调用失败诊断；超时、收集错误和报告验收不会因显示截断而变成成功。日志保留在磁盘，需由操作者按需要归档或清理。
+- 单元测试的 `RunToffee` 结果以工程相对路径 `results/<run-id>/` 标识本轮运行。进入该目录查看 `stdout.log`、`stderr.log` 和（如果生成）`cases.json`；默认工程根目录是 `ut_project/`，若用 `--output` 则进入指定目录。原生覆盖工具的错误以同轮诊断指出的日志为准。
 
-修改后需重启 UCAgent 才能使用新实现。若复杂 DUT 仍慢，应同时采样父进程、pytest/仿真器等子进程的 CPU、内存和磁盘 I/O，并关联具体阶段；显示层优化不能保证减少模型等待、编译、仿真或波形分析耗时。临时目录位于内存文件系统时，转存也会消耗系统内存；磁盘空间不足会产生明确的存储错误，操作结果归档失败时会保留内存副本并记录错误。
+若任务仍慢，可同时检查 UCAgent、pytest 和仿真器的 CPU、内存和磁盘 I/O，并关联具体阶段，区分模型等待、编译、仿真、波形分析与界面显示。若操作报告 `history_write_failed`，运行时会保留当次结果并停止接收新操作；处理存储问题后重启。

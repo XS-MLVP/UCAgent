@@ -7,29 +7,29 @@ Checker 会检查哪些条件；它们本身不是测试结果，也不能替代
 
 ## 工作区中的相关目录
 
-以 `output/` 为工作区、显式选择 UnitTest 工作流的输出目录 `unit_test/` 为例：
+以 `output/` 为工作区、`toffee-ut:ut` 默认的单元测试工程 `ut_project/` 为例。下图展示初始化和运行后常见的目录：
 
 ```text
 output/
 ├── <DUT>/                  # DUT 源码、README 和输入资料
 ├── guide_doc/              # 运行时复制的指导文档
-├── unit_test/             # 工作流生成的文档、测试和覆盖率定义
-│   └── tests/              # pytest/toffee 测试文件
-├── uc_test_report/         # 测试工具生成的报告（如果运行了测试）
+├── ut_project/             # Toffee 验证工程
+│   ├── docs/               # 设计与验证规格、逐例缺陷、交付总结
+│   ├── dut/                # Picker 原生 DUT
+│   ├── env/                # DUT 环境
+│   ├── tests/              # pytest/Toffee 用例
+│   └── results/            # RunToffee 托管运行的报告与证据
 └── .ucagent/               # 运行配置快照、历史和状态
 ```
 
-`--output` 可以改变 `unit_test/` 的目录名。具体文件由当前配置的阶段、模板和 Checker
-决定，因此不要把某个示例中的完整文件树当作所有工作流的固定输出。
+`--output` 可指定工作区内的工作流产物目录。具体文件由所选工作流和任务生成；已有工程的布局以项目登记为准。
 
 ## guide_doc 和模板的区别
 
 ### guide_doc
 
-`guide_doc/` 中的文件是运行时参考资料，通常来自
-选定工作流插件的文档目录，或自定义的 `--guide-doc-path`。阶段可以通过
-`reference_files` 声明需要阅读的文件；在 `Complete` 前，必须满足该阶段的引用文件和
-输出文件门禁。`--guide-doc-path` 目录定义基础文档集合（多次指定目录时最后一个生效），文件参数按文件名追加；插件文档再按文档复制策略合入。
+`guide_doc/` 中的文件是运行时参考资料，由激活的应用和插件贡献，也可通过
+`--guide-doc-path` 提供。目录参数定义基础文档集合（多个目录取最后一个），文件参数按文件名加入该集合；插件文档再按[文档复制策略](09_plugins.md#guide-doc-copy-policies)合入。阶段通过 `reference_files` 声明要用 `ReadTextFile` 阅读的文件。
 
 guide_doc 应写清以下内容：
 
@@ -39,29 +39,19 @@ guide_doc 应写清以下内容：
 - 失败时如何检查输入、修复产物并重新调用 `Check`。
 
 运行时路径始终以工作区为根。例如在提示词中引用文件时写
-`guide_doc/dut_test_case.md section 3`，不要写本仓库的绝对路径。
+`guide_doc/ut_environment.md`，不要写本仓库的绝对路径。
 
 ### 生成模板
 
-模板是复制或渲染到工作区的初始文件，由选定工作流提供模板目录；自定义模板可用 `--template-dir` 指定目录，
-用 `--template-overwrite` 覆盖已存在的目标。模板覆盖配置通过
-`--template-cfg-override <yaml>` 传入；它只负责模板变量，不会改变阶段 Checker 的
-判定规则。
+声明工作区模板的工作流会在启动时渲染模板文件名和文本内容。自定义工作流可设置 `template: report`，并传入 `--template-dir ./templates`；渲染器会查找 `./templates/report/`。已声明模板目录的应用工作流不能用 `--template-dir` 换成另一个目录。
+
+目标目录已存在时默认跳过渲染；`--template-overwrite` 会重新渲染。设有 `template_target` 时只覆盖模板提供的文件；未指定目标时，渲染器按模板目录名定位并替换整个目标目录。`--template-cfg-override <yaml-file>` 接收模板变量的 YAML 映射，只覆盖文件渲染使用的值，阶段配置和 Checker 规则不受影响。
+
+`toffee-ut:ut` 声明 `template: null`。新工程由 `UTProject(action="scaffold")` 调用 Toffee 初始化，并补齐应用提供的规格模板和运行配置；已有工程的文件会保留。
 
 ## 常见产物
 
-显式选择的 UnitTest 工作流通常会在 `unit_test/` 生成以下几类内容，是否出现取决于当前
-阶段是否启用：
-
-- `*_basic_info.md`、`*_verification_needs_and_plan.md`：DUT 信息、验证需求和计划；
-- `*_functions_and_checks.md`：FG/FC/CK 功能模型，供测试和覆盖率定义引用；
-- `tests/*_api.py`、`tests/test_*.py`：测试接口、夹具和测试用例；
-- `*_function_coverage_def.py`：功能覆盖组、覆盖点和采样定义；
-- `*_line_coverage_analysis.md`：行覆盖结果和补测分析（需要配置对应阶段）；
-- `*_bug_analysis.md`、`*_test_summary.md`：Bug 证据和测试总结（需要配置对应阶段）。
-
-`uc_test_report/` 通常由 `RunUnityChipTest` 或项目自己的 Make 目标生成，可能包含
-HTML 和 JSON 报告。只有实际运行测试后，才能把报告中的通过率和覆盖率当作结果。
+单元测试工程的规格位于 `docs/spec/design/` 和 `docs/spec/verification/`，逐例缺陷与复现、试修记录位于 `docs/bugs/`，覆盖率审阅等工作记录在 `docs/reviews/`。已有 Toffee 工程可按 `workspace.json` 的登记在 `testbenches/<testbench>/` 下组织环境和测试；名称不必与 DUT 名相同。`RunToffee` 将新运行的报告、覆盖率和可用波形写入 `results/<run-id>/`，详见[仿真器与运行结果](../02_usage/15_simulators.md)。
 
 ## 如何添加一个自定义 guide_doc
 
@@ -74,9 +64,10 @@ MyWorkflow/
 └── config.yaml
 ```
 
-在阶段中声明它：
+以下是在 `config.yaml` 中直接定义阶段的纯框架示例：
 
 ```yaml
+applications: []
 stage:
   - name: analyze_project
     desc: "分析项目"
@@ -85,12 +76,17 @@ stage:
     output_files:
       - "{OUT}/{DUT}_analysis.md"
     task:
-      - "读取 guide_doc/project_analysis_guide.md"
+      - "用 ReadTextFile 阅读 guide_doc/project_analysis_guide.md"
       - "将分析结果写入 {OUT}/{DUT}_analysis.md"
 ```
 
-阶段配置中的路径相对于工作区；`{DUT}`、`{OUT}` 等模板变量在配置解析后替换。引用文件
-不存在、没有被读取或输出文件没有生成时，阶段检查会失败，并返回需要修复的路径。
+假设 `MyWorkflow/workspace/Calculator/` 已准备好项目资料，在 `MyWorkflow/` 中运行：
+
+```bash
+ucagent ./workspace Calculator --config ./config.yaml --guide-doc-path ./guide_doc
+```
+
+阶段路径相对于工作区；`{DUT}`、`{OUT}` 等变量由配置解析器渲染。已匹配的参考文件未登记读取，或输出模式没有匹配到文件时，阶段检查会报告相应路径。请确认指南已复制到工作区；`reference_files` 中未匹配的模式不会让检查失败。
 
 ## 编写模板的建议
 

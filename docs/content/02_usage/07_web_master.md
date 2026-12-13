@@ -55,8 +55,9 @@ ucagent --as-master-persist --as-master --as-master-password "your_password"
 ```
 
 该密码同时保护 HTTP 页面和四个 task/agent 的终端、Web Console WebSocket 代理；
-代理先验证 Master 凭据，再使用子 Agent 凭据连接上游。未设置密码仍为无认证模式，
+代理先验证 Master 凭据，再使用子 Agent 凭据连接上游。未设置密码时页面和代理不要求登录，
 不要把无密码 Master 暴露到不可信网络。
+如需为心跳注册设置密钥，在 Master 端使用 `--as-master-key <key>`，各 Agent 用 `--master <host:port> <key>` 注册。
 
 Master 启动本身不要求模型地址、API Key 或模型名称。若需要从 Launch 页面启动子 Agent，可在 Master 进程环境中配置模型变量；它们只用于构造子 Agent 的启动环境。
 
@@ -80,7 +81,7 @@ Master Web 并将 Launch 页默认模式设置为 `docker_swarm`。
 
 ### 2.2 连接 Agent 到 Master
 
-按[普通模式](../01_start/02_normal_mode.md)准备 ToffeeUT 工作区。Master 要求注册密钥时：
+按[普通模式](../01_start/02_normal_mode.md)准备单元测试工作区。Master 要求注册密钥时：
 
 ```bash
 ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800 your_key
@@ -157,15 +158,12 @@ docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8
 
 1. 创建 Launch Workspace
 2. 上传或导入 RTL/Spec/Requirement/Config 文件
-3. 标记主 RTL 并解析模块
+3. 标记 **Main RTL**（或添加 `.f` 文件列表）和 **Verification Needs**，解析或手动填写顶层模块
 4. 选择 DUT 名称、模块与 Picker 仿真器后执行编译
 5. 检查命令预览并启动托管任务
 
-内置选择项使用 `applications`：UT 为 `toffee-ut:ut`，Formal 为
-`formal:formal`，Vibe 为 `unittest:vibe`，Increment 为 `unittest:incremental`。
-它们通过 `--application` 选择独立基线，不把工作流标识当作 `--config` 文件。
-另选 YAML 仍作为用户配置；产物目录留空时采用工作流默认值。Formal 需安装对应插件，
-Vibe/Increment 需旧版 UnitTest 环境，选择预设不会自动安装或混合依赖。
+内置预设使用 `applications`：**UT**（单元测试）选择 `toffee-ut:ut`，**Formal** 选择 `formal:formal`。
+通过 `--application` 选择工作流基线，另选 YAML 作为用户配置。产物目录留空时采用工作流默认值。使用 **Formal** 时，先安装对应应用和 FormalMC，在 **Output Directory** 填写 `formal_test`，并确认命令预览包含 `--output formal_test`。
 
 编译区的 **Picker Simulator** 使用横向单选勾选项，按 `launch.default_args.simulator` 列表顺序显示，默认勾选第一个可用仿真器。默认优先级为 `[verilator, vcs, gsim, uvs]`；例如优先使用 VCS，可配置：
 
@@ -177,18 +175,18 @@ launch:
 
 列表必须非空、名称不能重复，只显示并自动选择列表中配置的仿真器。页面根据 Master 进程的 `PATH` 检测 `picker` 与各仿真器可执行程序；不可用项置灰禁选，悬停显示原因，点击 **Refresh** 可重新检测。刷新会保留仍可用的手动选择；当前选择不可用时，改选优先级最高的可用项。全部不可用时不勾选任何项，并禁用编译。编译在 Master 环境执行；许可证和工具链是否就绪以编译日志为准。
 
-| 仿真器 | 自动波形后缀 | 访问模式 |
+| 仿真器 | 编译时自动配置的波形后缀 | 访问模式 |
 | --- | --- | --- |
-| Verilator | `.fst` | MEM_DIRECT（`--rw 1`） |
-| GSim | `.fst` | DPI（`--rw 0`） |
-| VCS | `.fsdb` | DPI（`--rw 0`） |
-| UVS | `.usdb` | DPI（`--rw 0`） |
+| Verilator | `.fst` | `--rw mem_direct` |
+| GSim | 无；当前 Picker wrapper 未接通录制 | `--rw mem_direct` |
+| VCS | `.fsdb` | `--rw dpi` |
+| UVS | `.usdb` | `--rw dpi` |
 
-仿真器选择适用于单任务和批量编译。批量运行期间，每个编译与启动请求均使用开始时勾选的仿真器。切换仿真器后须重新编译才能启动任务。任务启动与 Relaunch 复用已有编译产物记录的仿真器，不再检测编译工具是否可用。单任务 YAML 导入使用顶层 `simulator: vcs`，编译 API 使用字符串请求字段 `simulator`，省略时按配置顺序选择第一个可用项；批量任务统一使用表单选择。附加 `picker_args` 用于其他参数，不能覆盖 `--sim`、`--rw` / `--access-mode` 或 `-w` / `--wave_file_name`。
+仿真器选择适用于单任务和批量编译。批量运行期间，每个编译与启动请求均使用开始时勾选的仿真器。切换仿真器后须重新编译才能启动任务。任务启动与 Relaunch 复用已有编译产物记录的仿真器，不再检测编译工具是否可用。单任务 YAML 导入使用顶层 `simulator: vcs`，编译 API 使用字符串请求字段 `simulator`，省略时按配置顺序选择第一个可用项；批量任务统一使用表单选择。附加 `picker_args` 不能覆盖仿真器、访问模式、波形文件名或目标名称。各后端输入与配置见[单元测试仿真器指南](15_simulators.md)。
 
 Launch 默认设置 `mcp_server: true`、`mcp_server_no_file_tools: false`，为新任务启动包含文件工具的 MCP；实际工具仍受工作流注册、`tools.ignore_tools` / `tools.selected_tools` 和文件权限约束。切换 backend、生成命令预览与提交单个或批量任务均保留文件工具开关的当前选择。
 
-普通任务工作流可以用 `runtime_options.required_mcp_tools` 声明必需的 MCP 工具名列表，默认空列表表示没有额外要求。MCP 启动前检查最终工具集合；缺失必需工具时返回缺失项与恢复方式。UnitTest 的 unittest、incremental、vibe 工作流要求 `ReadTextFile`、`EditTextFile`、`ReplaceStringInFile`、`DeleteTextLines`，因此不能使用禁用文件工具的 MCP 模式。多 Agent 监督器的 MCP 端点按委派权限提供工具，不套用业务工作流的这份清单。
+普通任务工作流可以用 `runtime_options.required_mcp_tools` 声明必需的 MCP 工具名列表，默认空列表表示没有额外要求。MCP 启动前检查最终工具集合；缺失必需工具时返回缺失项与恢复方式。多 Agent 监督器的 MCP 端点按委派权限提供工具，不套用业务工作流的这份清单。
 
 默认配置只影响新启动的任务。已有任务需先暂停执行，在该任务自己的 Console 中停止 MCP，再使用 `start_mcp_server`（不带 `--no-file-ops`）按原 host/port 启动；确认 `mcp_server_status` 的 `no_file_ops` 为 false，并让客户端重新连接、发现工具后继续。仅刷新 Launch 页面不会更新运行中任务的工具列表。
 
@@ -282,11 +280,11 @@ Web 与 TUI 可以同时显示模型消息，打开或关闭 TUI 不会使 Web �
 
 ---
 
-### 6.4 报告与波形同步
+### 6.5 报告与波形同步
 
-使用压缩工作区启动任务时，`master_api.sync_workspace.on_stage_complete` 和 `on_exit` 默认在阶段完成及退出时将工作区同步回 Master。默认过滤规则不按后缀排除 `.vdb`、`.fsdb`，但仍排除测试数据和报告目录（`{OUT}/tests/data/`、`uc_test_report/`）；这些目录中的文件仍会被过滤，不受后缀影响。同机运行并查看结果时，按[使用 VCS 验证与查看结果](10_vcs.md)关闭压缩工作区模式。
+使用压缩工作区启动任务时，子 Agent 的 `master_api.sync_workspace.on_stage_complete` 和 `on_exit` 默认在阶段完成及退出时将工作区同步回 Master。默认规则保留单元测试结果目录（默认为 `ut_project/results/`）与 Picker 原生数据库，排除缓存等临时文件。依赖原运行路径的情形见 [VCS 查看指南](10_vcs.md)和 [UVS 配置](15_simulators.md#uvs)。
 
-`master_api.sync_workspace.ignore_patterns` 同时用于工作区打包下载和回传。自定义列表会完整替换默认列表；排除 DUT 数据库会影响子任务的覆盖率收集，排除 `unity_test/tests/data/` 或 `uc_test_report/` 会使 Master 端缺少报告及其引用的波形。修改配置后需重新加载相关服务/任务，已经被过滤的文件不会自动恢复。工作区跨路径复制后的波形查看元数据还须通过验签，不能以手工修改签名绕过校验。
+`master_api.sync_workspace.ignore_patterns` 在 Master 端用于打包下载，在子 Agent 端用于打包回传；两端各用自己的生效配置。自定义列表会完整替换默认列表；排除 DUT 数据库会影响子任务的覆盖率收集，排除结果目录会使 Master 端缺少报告及其引用的波形。修改配置后需重新加载相关服务/任务，已经被过滤的文件不会自动恢复。
 
 ---
 
@@ -296,6 +294,8 @@ Web 与 TUI 可以同时显示模型消息，打开或关闭 TUI 不会使 Web �
 
 1. web-console：浏览器控制台模式（独立 Web 入口）
 2. web-terminal：Web 终端模式（可与本地终端并行）
+
+需要同时保留本地交互时，选择 `--web-terminal`。[Xpra](09_web_xpra.md) 使用独立连接，可与任一种终端模式共用。
 
 ### 7.2 多会话建议
 

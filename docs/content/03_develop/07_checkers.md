@@ -1,14 +1,12 @@
 
 # 自定义 Checker
 
-Checker 是阶段的确定性验收门。Agent 生成或修改产物后可调用 `Check` 获取反馈；所有 Checker、引用文件
-和输出文件门禁通过后，`Complete` 才能推进阶段。Checker 只负责验证事实，不能把“看起来
-完成”当作通过。
+Checker 是阶段的确定性验收门。Agent 生成或修改产物后可调用 `Check` 获取反馈。
+`Complete` 会重新检查当前产物，并在适用的阶段门禁全部通过后推进。Checker 应以可核对的证据判定是否通过。
 
 ## 什么时候需要自定义 Checker
 
-内置 Checker 适合常见的 Markdown、文件、测试、覆盖率和批任务检查。需要验证业务规则时，
-可以编写自定义 Checker，例如：
+框架提供通用的 `Checker`、`BashScriptChecker` 和 `BatchTask`；工作流所需的 Markdown 格式、单元测试和覆盖率检查由各应用声明。需要验证新的业务规则时，可以编写自定义 Checker，例如：
 
 - 文档必须包含指定标题和字段；
 - 生成的配置必须引用现有文件；
@@ -18,14 +16,20 @@ Checker 是阶段的确定性验收门。Agent 生成或修改产物后可调用
 Checker 应检查可观察的文件、配置或命令结果。不要只相信 Agent 在文档中写出的进度标记，
 也不要为了让阶段通过而放宽测试断言。
 
+### 从阶段目标写到验收规则
+
+设计验证阶段时，先说清楚要验证什么、在哪里观察、凭什么判定，再搭环境、跑用例。例如，“指定用例在本次构建上复现了原首错”需要原节点、本次构建和两次首错；两份日志都写 `FAIL` 仍可能是不同的问题。读者应能顺着规则看出：它适用哪些对象，缺哪份证据会失败，通过又证明了什么。文件解析、节点归属和构建匹配可由证据模块提供；是否接受这些事实，由规则决定。
+
+诊断紧邻失败条件，说明发现了什么、为什么影响本阶段、接下来修哪份材料。若允许复用、豁免或空集合通过，在对应分支写明成立的条件。测试至少包含一个相似但不合格的反例；对已有规则做可读性重构时，还要核对诊断字段、先报哪个错误，以及 `Check` 和 `Complete` 的行为。
+
 ## 生命周期
 
-`VerifyStage` 创建 Checker 时会把配置中的 `args` 和当前 `cfg` 传入构造函数，然后设置
-workspace 和 stage。Stage Manager 之后才会注入；因此：
+`VerifyStage` 创建 Checker 时把配置中的 `args` 和当前 `cfg` 传给构造函数，然后调用
+`set_extra`、`set_workspace` 和 `set_stage`。`StageManager` 恢复阶段元数据后才绑定到 Checker，进入阶段时再调用 `on_init()`：
 
 1. `__init__` 必须先调用 `super().__init__()`，只保存参数并创建轻量对象；
-2. 依赖 workspace、stage、Stage Manager 或文件扫描的初始化放到 `on_init()`；
-3. `do_check` 执行实时验证，返回 `(bool, result)`；
+2. 在 `on_init()` 中准备依赖工作区或阶段的状态，完成后调用 `super().on_init()`；
+3. `do_check(is_complete=False, **kwargs)` 执行实时验证，返回 `(bool, result)`，结果可用字符串、字典或列表表示；
 4. `get_template_data()` 只能返回缓存状态，不能扫描文件、推进批次或写 checkpoint；
 5. 每个重写的 `do_check` 都必须有有意义的 docstring，因为它会显示在阶段信息中。
 
@@ -40,15 +44,11 @@ from ucagent import Checker
 class FileExistsChecker(Checker):
     """检查工作区内的目标文件是否存在。"""
 
-    def __init__(self, path: str, **kwargs):
+    def __init__(self, path: str, *, need_human_check: bool = False, **kwargs):
         """Store the artifact path and optional human-review setting."""
         super().__init__()
         self.path = path
-        self.set_human_check_needed(kwargs.get("need_human_check", False))
-
-    def on_init(self):
-        """准备阶段相关的缓存状态。"""
-        return super().on_init()
+        self.set_human_check_needed(need_human_check)
 
     def do_check(self, is_complete=False, **kwargs) -> tuple[bool, object]:
         """检查目标文件，并返回通过结果或结构化诊断。"""
@@ -77,7 +77,7 @@ class FileExistsChecker(Checker):
 ## 配置 Checker
 
 阶段配置通过 `clss` 指定类，`args` 传给构造函数，`extra_args` 在实例化后通过
-`set_extra` 设置。短名优先匹配已加载插件的 Checker 注册表，再查找 `ucagent.core.checkers`；插件短名依赖提供方已加载。自定义类也可以使用完整导入路径：
+`set_extra` 设置新属性。短名优先匹配已加载插件的 Checker 注册表，再查找 `ucagent.core.checkers`；插件短名依赖提供方已加载。以下使用 [Mini 示例](08_mini_example.md)的 `my_checkers` 模块；该模块所在目录须在 `PYTHONPATH` 中：
 
 ~~~yaml
 stage:
@@ -89,7 +89,7 @@ stage:
       - "{OUT}/{DUT}_documentation.md"
     checker:
       - name: required_sections
-        clss: "examples.MiniWorkflow.my_checkers.RequiredSectionsChecker"
+        clss: "my_checkers.RequiredSectionsChecker"
         args:
           file_path: "{OUT}/{DUT}_documentation.md"
           required_sections:
@@ -98,7 +98,7 @@ stage:
           need_human_check: false
 ~~~
 
-配置中的 `args` 会自动附带当前 `cfg`；自定义构造函数用 `**kwargs` 接收它或其他可选参数。
+框架传入当前 `cfg`，自定义构造函数可显式接收，也可像上面的实现一样用 `**kwargs` 接收。
 列表字段按层整体替换，复制配置时要写出完整的 Checker 列表。
 
 ## 诊断结果
@@ -114,7 +114,7 @@ stage:
 return False, {
     "error_code": "DOCUMENT_TOO_SHORT",
     "error": "the document contains 450 words; at least 500 are required",
-    "artifact": "unit_test/Adder_analysis.md",
+    "artifact": "documents/Adder_analysis.md",
     "observed": {"word_count": 450},
     "expected": {"minimum_word_count": 500},
     "next_action": "add at least 50 words of relevant content, then call Check",
@@ -124,29 +124,30 @@ return False, {
 如果结果还需要保留命令的原始输出，把有界诊断放在 `diagnostic` 字段中，并把原始输出限制
 在合理大小。不要从普通的 `error`、`details`、`STDOUT` 或 `STDERR` 字段猜测失败摘要；
 阶段管理会保留没有完整诊断的原始结果。调用方可以在 `stage_args` 中传
-`{"full_output": true}`，要求同时返回原始结果。
+`{"full_output": true}`，请求完整检查结果。
 
-`do_check` 的 `is_complete` 参数用于区分中间 `Check` 和最终 `Complete`。不要在 `Check`
-中提前声明所有批次完成，也不要把中间进度当作最终验证。
+`do_check` 的 `is_complete` 参数默认是 `False`，`Complete` 由框架传入 `True`；调用方不能在 `stage_args` 中设置它。Checker 用 `accepted_stage_args` 声明自己读取的业务参数名；没有任何门禁声明的键会在工具结果中提示为未使用。`full_output` 和 `timeout` 是框架控制字段，无需在 Checker 中声明。
 
 Checker 可在显式诊断中附加 `progress: {"scope": "稳定的任务或批次标识", "remaining": 12}`。
 `scope` 为非空且不超过 200 字符的字符串，`remaining` 为非负整数，必须由当前输入和已验证产物计算。
-同一诊断和范围的剩余量降到历史最低值时才重置连续无进展次数；换范围、回退后再恢复、模型自报完成或普通错误文本不算进展。
-该字段不改变 Check/Complete 验收，也不重置执行预算。
-重复失败按 Checker 身份、`error_code`、`location` 和 `failure_key` 区分；`artifact` 仅定位证据，运行目录变化不会清空计数。需要区分独立问题时提供稳定的 `location` 或 `failure_key`，不要用运行编号作为问题身份。
+在同一失败诊断下，某个已记录范围的剩余量低于此前最小值时，阶段管理器重置重复失败计数。仅切换范围、回退后恢复到旧值或模型自报完成不算进展。这个字段不改变 Check/Complete 验收或模型执行预算。
+用于重复失败提示的身份由 Checker 名称和类、`error_code`、`location` 与 `failure_key` 决定；`artifact` 仅定位证据。`location` 和 `failure_key` 应稳定，避免用不断变化的运行编号。这个计数用于 `vmanager.checker_repeat_failures`，与[模型轮次停滞保护](03_workflow.md#9-循环停滞保护)的计数不同。
 
-必要输入或能力缺失时，显式诊断可附加 `prerequisites: [{"kind": "file_exists", "value": "inputs/spec.md"}]`。它声明当前失败确实依赖该条件，不能照抄模型的 `stage_args`；运行时仍会独立探测条件是否缺失、是否有授权工具或其他角色能恢复。可使用已注册的条件类型，列表最多 20 项。`tool_available` 或 `capability_available` 必须对应任务真正必需的工具/能力，不能代表偏好。仅当前实际失败检查的声明有效；通过检查或切换阶段后不能沿用旧声明。不要把普通输出缺失或实现困难包装成外部依赖。
+必要输入或能力缺失时，显式诊断可附加 `prerequisites: [{"kind": "file_exists", "value": "inputs/spec.md"}]`。它声明当前失败确实依赖该条件，不能照抄模型的 `stage_args`；multi 的恢复流程会独立探测条件是否缺失、是否有授权工具或其他角色能恢复。可使用已注册的条件类型，列表最多 20 项。`tool_available` 或 `capability_available` 必须对应任务真正必需的工具或能力。仅当前实际失败检查的声明有效；通过检查或切换阶段后不能沿用旧声明。普通输出缺失或实现困难不构成外部依赖。
 
 ## 批量 Checker
 
 需要分批处理测试用例、功能点或行映射时，使用 `BatchTask`，不要另写 checkpoint
 和批次状态机：
 
-`BatchTask` 从 `ucagent.core.checkers.base` 导入。完成输入与产物校验、同步任务列表后，调用：
+从根包导入 `BatchTask`（`from ucagent import BatchTask`）。在 `do_check` 中校验输入与产物、得出当前任务列表后，同步状态并推进批次：
 
 ~~~python
+note_msg = []
+self.batch_task.sync_source_task(current_source_tasks, note_msg, "source tasks changed")
+self.batch_task.sync_gen_task(current_generated_tasks, note_msg, "generated tasks changed")
 return self.batch_task.do_complete(
-    note_msg=[],
+    note_msg=note_msg,
     is_complete=is_complete,
     fail_source_msg="generate artifacts for the missing source items",
     fail_gen_msg="remove generated items that are absent from the source",
@@ -160,21 +161,18 @@ return self.batch_task.do_complete(
 - 保留并同步 `source_task_list`、`gen_task_list`、`tbd_task_list` 和 `cmp_task_list`；
 - 把源文件当作事实来源，checkpoint 只用于恢复；
 - 源数据改变时移除或标记过期任务；未知、重复或伪造的进度必须失败；
-- 用 `do_complete()` 完成批次转换，它会保存进度并在批次通过时重置连续失败计数；
+- 用 `do_complete()` 完成批次转换。当前批通过且还有下一批时，它保存进度、重置阶段连续失败计数，并返回未完成状态与下一批提示；
 - 空源列表、无效路径和不完整产物都要返回明确诊断。
 
 批次恢复使用工作流进度文件中所属阶段的 `meta_data.batches`。框架先恢复阶段元数据，再绑定 StageManager，最后初始化 Checker；独立调用 Checker 时也须遵循该顺序。重同步后确需显式保存时调用 `BatchTask.save_state()`，正常批次转换由 `do_complete()` 保存。两者均使用 StageManager 的统一写入入口，遵循自定义进度文件名，不另建批次文件。
 
-功能行映射还要求 `file_list` 是唯一文件集合，不把 `guide_doc` 当作映射目标；每个非空物理
-行都要有 FG/FC/CK 或有理由的 `IGNORE`，一个映射块最多 100 行。
+行映射格式取决于工作流。DesignWithPPA 的 `unit-design-tdd` 用 `file_list` 选取源文件，不纳入运行指南；每个非空物理行对应 `FG-*/FC-*/CK-*` 或带理由的 `IGNORE/FC-*/CK-*`（见运行时 `guide_doc/design_spec_line_map.md`）。ToffeeUT 按实际输入盘点映射至 checkpoint ID 或带理由的 `IGNORE`（见运行时 `guide_doc/ut_stages.md`）。两者都要求单个映射区间不超过 100 个物理行。
 
 ## 人工检查和阶段门禁
 
-Checker 可以通过 `set_human_check_needed(True)` 请求人工检查；这会让阶段在 Checker
-通过后等待人工操作。阶段的 `reference_files`、`output_files` 和技能门禁由 Stage Manager
-统一处理，Checker 不应重复实现这些门禁。
+Checker 可以在构造函数中用 `set_human_check_needed(True)` 请求人工检查；`VerifyStage` 创建时会据此启用阶段人工审核。阶段的参考文件读取、输出匹配和技能门禁由阶段引擎处理。对于必须存在的输入，Checker 仍应检查其存在性，因为未匹配的 `reference_files` 模式不会产生阅读门禁。
 
-技能门禁只在技能支持启用且当前阶段的 `skill_list` 非空时生效。`force_use_skill: false`
+`Complete` 的技能门禁只在技能支持启用且当前阶段的 `skill_list` 非空时生效。`force_use_skill: false`
 会让该阶段技能可选；`general_skill_list` 不会进入阶段强制门禁。技能关闭时，Checker 必须
 仍能用普通工具和现有产物完成相同验证。
 

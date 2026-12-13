@@ -18,7 +18,7 @@
 
 ## 普通模式
 
-普通模式下，一个 UCAgent 进程驱动一个验证任务。按[普通模式](02_normal_mode.md)准备 RTL、规格和工作区后，显式选择 ToffeeUT：
+普通模式下，一个 UCAgent 进程驱动一个验证任务。按[普通模式](02_normal_mode.md)准备 RTL、规格和工作区后，启动单元测试：
 
 ```bash
 ucagent toffee-ut workspace/Adder Adder --agent-mode single \
@@ -27,15 +27,15 @@ ucagent toffee-ut workspace/Adder Adder --agent-mode single \
 
 ### 后端选择（--backend）
 
-普通模式通过 `--backend=<name>` 选择驱动验证的大模型后端，后端列表定义于 `ucagent/setting.yaml` 的 `backend:` 段，目前内置：
+普通模式通过 `--backend=<name>` 选择驱动验证的大模型后端。内置模型后端定义在 `ucagent/setting.yaml` 的 `common.agent.backend` 中：
 
 - `langchain` 通过 LangChain 库直连大模型并绑定进程内工具。
-- `opencode`（默认）、`codex`、`claude`、`copilot`、`qwen`、`kilo` 使用私有 MCP 端点。`ucagent/setting.yaml` 中的 backend 条目选择对应的客户端配置。
-- 当前不支持的后端，可参照相同格式在 `ucagent/setting.yaml` 中自行添加。
+- `opencode`（默认）、`codex`、`claude`、`copilot`、`qwen`、`kilo` 使用各自的命令行客户端配置。
+- 其他后端可参照内置条目，在用户配置的 `common.agent.backend` 中添加。
 
 命令行后端会为会话启动私有 MCP 端点；`--mcp-server` 另外为独立客户端启用监听。详见 [MCP 接入](03_mcp_mode.md)。
 
-在上述交互启动命令中，`--loop`（`-l`）在初始化时提交自动执行循环；省略它且没有其他启动任务命令时，等待手动输入 `loop`。无本地界面的服务启动默认行为见[运行控制](../02_usage/10_runtime_control.md)。
+上述交互示例默认等待手动输入 `loop`。加上 `--loop`（`-l`）可在启动时提交自动执行循环。无本地界面的服务启动默认行为见[运行控制](../02_usage/10_runtime_control.md)。
 
 以 opencode 为例的完整步骤（安装、LLM API 配置、启动）见 [MCP 接入](03_mcp_mode.md)；手动启动 MCP Server、再从另一个终端连接的方式也在该章。LangChain 直连的模型配置见[直接使用](../02_usage/01_direct.md)。
 
@@ -49,13 +49,13 @@ ucagent toffee-ut workspace/Adder Adder --agent-mode single \
 
 - **Agent 仪表盘**：启动参数 `--export-cmd-api`，或启动后在 Console/TUI 控制台执行 `cmd_api_start`，浏览器打开 `http://127.0.0.1:8765`。可查看阶段进度、任务与工具状态，切换阶段 HM/Skip 等人工审核开关，管理工作区文件，并通过 Chat 模式直接与所配置的大模型对话。该入口不要求先进入 TUI。
 - **`--web-console`**：在浏览器中托管完整的命令行/TUI 会话（默认 `localhost:8000`）。
-- **`--web-terminal`**：Web 终端与本地终端并行使用（默认 `127.0.0.1:8818`）。
+- **`--web-terminal`**：Web 终端与本地终端并行使用，默认在 `localhost` 上从 `8000` 起选择可用端口。
 
 各参数细节见[参数说明](../02_usage/03_option.md)。
 
 ## Master 模式
 
-Master 用于管理多个验证任务；浏览器面板（默认 `http://127.0.0.1:8800`）负责工作区、RTL 编译、任务下发和运行监控。子 Agent 由 Master 按 Launch Mode（`process`、`docker`、`docker_swarm` 或 `k8s`）拉起，并通过 `--master` 回连注册。
+Master 用于管理多个验证任务；浏览器面板（本机访问 `http://127.0.0.1:8800`）负责工作区、RTL 编译、任务下发和运行监控。任务 Agent 由 Master 按所选 Launch Mode 拉起，并通过 `--master` 回连注册。
 
 源码仓库中启动 Master：
 

@@ -6,7 +6,7 @@ MCP 接入有两种用法：
 1. **命令行后端（推荐）**：用 `--backend=opencode`、`--backend=codex` 等启动 UCAgent。UCAgent 启动 MCP Server、渲染客户端配置并调用外部 Code Agent，通常只需一个终端。
 2. **手动双终端**：只启动 UCAgent MCP Server，再在另一个终端手动启动 MCP 客户端，适合调试连接和交互流程。
 
-普通模式的 LangChain 后端不需要 MCP。本页用 ToffeeUT 演示两种接入方式；用 `--mcp-server` 启动的独立监听默认在 `http://127.0.0.1:5000/mcp`，并开放工作流使用的文件工具。
+普通模式的 LangChain 后端不需要 MCP。本页用单元测试演示两种接入方式；用 `--mcp-server` 启动的独立监听默认在 `http://127.0.0.1:5000/mcp`，并开放工作流使用的文件工具。
 
 ## 3.1 前置准备
 
@@ -22,25 +22,25 @@ MCP 接入有两种用法：
 export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 ```
 
-启动 ToffeeUT 和 OpenCode：
+启动单元测试和 OpenCode：
 
 ```bash
 ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
-命令行后端在模型工作前启动私有的认证 MCP 端点。需要独立客户端手动连接时，使用 `--mcp-server` 另外开放监听。客户端配置位于 `ucagent/core/backends/assets`。
+命令行后端在模型工作前启动私有的认证 MCP 端点。示例中的 `--mcp-server` 另外为手动接入的客户端开放监听，`--mcp-server-port -1` 为该监听自动分配可用端口。客户端配置位于 `ucagent/core/backends/assets`。
 
-## 3.3 手动双终端接入（以 Codex 为例）
+## 3.3 手动双终端接入（以 Codex 为例） {#33-手动双终端接入以-codex-为例}
 
-终端 A 打开 ToffeeUT 和 MCP Server，等待终端 B 连接：
+在终端 A 启动单元测试任务和 MCP Server，等待终端 B 连接：
 
 ```bash
 ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend codex --no-embed-tools --mcp-server --tui
 ```
 
-不进入 `loop` 时，UCAgent 等待终端 B 的客户端调用工具。Codex 的登录和模型配置需在终端 B 完成，见其客户端文档。
+按上述命令启动后，保持终端 A 等待，不要在其中输入 `loop`。Codex 使用终端 B 的登录和模型配置，见 [Codex 文档](https://developers.openai.com/codex/extend/mcp)。
 
 只提供工具服务时，可省略 `--tui`。未指定 `--loop` 或其他模型执行命令时，服务等待客户端连接，不创建或探测主模型。显式启用的 embedding、审核等能力仍需各自的配置，见[运行控制](../02_usage/10_runtime_control.md)。
 
@@ -66,17 +66,17 @@ codex
 客户端启动后，先让它读取角色和任务信息，再执行当前阶段。例如：
 
 ```text
-请通过工具 RoleInfo 获取角色信息，然后读取当前任务所需文件并完成验证。使用 UCAgent 的 ReadTextFile 读取阶段 reference_files，以登记阅读记录；所有文件操作必须留在当前工作区内。
+请通过 RoleInfo 获取角色信息，再用 CurrentTips 查看当前阶段。用 UCAgent 的 ReadTextFile 阅读并登记阶段的 reference_files，再按阶段要求完成验证。所有文件操作必须留在当前工作区内。
 ```
 
-如果 Code Agent 暂停，先在终端 A 查看 `status`、`current_tips`，修复问题后在客户端输入继续提示。MCP 客户端的配置格式各不相同，请以客户端文档为准，只需把地址指向 `/mcp` 端点。
+如果 Code Agent 暂停，先在终端 A 查看 `task_status`、`current_tips`，修复问题后在客户端输入继续提示。MCP 客户端的配置格式各不相同，请以客户端文档为准，只需把地址指向 `/mcp` 端点。
 
 ## 3.4 端口、权限与安全
 
 - single 中，`--mcp-server-no-file-tools` 省略文件操作工具组，仍保留基础 `ReadTextFile`、阶段和已注册的扩展工具。仅在最终工具集合满足工作流要求时可用；客户端原生工具不会计入 MCP 工具集合。
 - `--mcp-server` 额外暴露文件操作工具组。`--no-write` 限制 UCAgent 工具的写入；客户端自身的文件工具需单独配置权限。
-- 远程访问时显式设置 `--mcp-server-host`，同时在网络层限制来源；默认 `127.0.0.1` 只允许本机连接。
-- 端点地址、端口和客户端超时必须一致；连接失败时先检查 UCAgent 日志和端口占用，再检查客户端配置。
+- 独立监听不要求认证，默认绑定 `127.0.0.1`。远程访问时显式设置 `--mcp-server-host`，并在网络层限制来源。
+- 客户端 URL 要与服务端的主机、端口和 `/mcp` 路径匹配；连接失败时先检查 UCAgent 日志和端口占用，再检查客户端配置。
 
 MCP 调用共享当前实例的工具和阶段规则，但不等于 Console/HTTP 命令提交，不自动获得运行控制 API 的操作 ID。当前入口与取消边界见[运行控制](../02_usage/10_runtime_control.md)。
 
@@ -84,7 +84,7 @@ MCP 调用共享当前实例的工具和阶段规则，但不等于 Console/HTTP
 
 ## 3.5 停止与重新启动服务
 
-在 Console 或 TUI 控制台使用 `stop_mcp_server` 停止 MCP，使用 `mcp_server_status` 查询状态，再通过 `start_mcp_server [host] [port]` 重新启动。停止时会主动结束本服务的空闲 SSE 通知连接，其他 MCP 实例的连接不受影响；正在执行的工具请求仍按 HTTP 优雅关闭时限等待完成。该时限为 60 秒，超过时限的请求仍会被取消并记录超时错误。
+在 Console 或 TUI 控制台使用 `stop_mcp_server` 停止独立 MCP 监听，使用 `mcp_server_status` 查询状态，再通过 `start_mcp_server [host] [port]` 重新启动。停止时会主动结束本服务的空闲 SSE 通知连接，其他 MCP 实例的连接不受影响；正在执行的工具请求仍按 HTTP 优雅关闭时限等待完成。该时限为 60 秒，超过时限的请求仍会被取消并记录超时错误。
 
 停止命令默认等待后台线程 5 秒。线程尚未退出时，命令明确返回 `still shutting down` 并保留服务状态，此时不能启动替代实例；等待当前调用结束后，再查询状态或重试 `stop_mcp_server`。只有线程实际退出才报告停止成功。启动超时后仍在清理的服务也保留相同的查询与停止入口。
 

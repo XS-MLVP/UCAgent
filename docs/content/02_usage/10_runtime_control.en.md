@@ -30,9 +30,9 @@ ucagent toffee-ut workspace/Adder Adder --human --tui --loop \
   --export-cmd-api 127.0.0.1:8765
 ```
 
-Choose one of these launch methods. Running `ucagent` again creates another instance rather than attaching to the existing task.
+Choose one launch method. Running `ucagent` again creates another instance. Stop the services individually with `stop_mcp_server` and `cmd_api_stop`. Once a status command reports `state: ready`, its `endpoint` contains the actual listening address and port.
 
-Interactive and HTTP/MCP service launches wait for explicit work: use `--loop`, a model command in `--icmd`/`init_cmds`, or a runtime command such as `continue`. Without an interface or service, a normal task still runs automatically. Status queries and deterministic tool calls do not prepare the main model. `blank` rejects model execution; enabled embedding, model review, and failure suggestions still require their own configuration. A tool or Checker may independently require a model.
+Interactive and HTTP/MCP service launches in single mode wait for work by default. Enter `loop` or `continue` once the interface is ready, or request model work at startup via `--loop` or a model command in `--icmd` / `init_cmds`. An ordinary task with no interface or service executes automatically even when no startup loop is configured. Status queries and deterministic tool calls do not prepare the main model. `blank` rejects model execution. Enabled embedding, model review, and failure suggestions still need their own configuration; a tool or Checker may also require a model.
 
 ## 2. Commands, Arguments, and Long Operations
 
@@ -41,6 +41,7 @@ Ordinary task commands in Console, TUI, and HTTP share a registry. Use `help` to
 ```text
 help loop
 status
+task_status
 tool_list Check
 tool_invoke Check
 tool_invoke StdCheck {"lines":-1}
@@ -82,16 +83,18 @@ Closing the terminal or sending EOF is different from leaving TUI. After Console
 
 The `Exit` tool reports mission completion. Interactive and service modes can retain the instance for inspection; `--exit-on-completion` requests shutdown on completion. A run without interactive or service interfaces uses its own one-shot exit policy.
 
-## 4. HTTP Queries and Control
+## 4. HTTP Queries and Control {#4-http-queries-and-control}
 
 `--export-cmd-api` or `cmd_api_start` exposes the same Agent's dashboard and command API. The API works independently of TUI; closing a browser does not shut down the instance. If a service password is configured, add `-u ':<password>'` to the following `curl` commands.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/cmds` | List registered commands |
+| `GET /api/cmds` | List command names; use `prefix` to request completions |
+| `GET /api/help` | Read command signatures and help; use `cmd` to select a command |
 | `POST /api/cmd` | Submit a command and return an `operation_id` |
 | `POST /api/cmds/batch` | Execute commands in order, waiting for each command and continuation children, and record individual results |
-| `GET /api/runtime/status` | Read instance state, execution state, task outcome, and operations; `?details=false` includes only active operation summaries for display polling |
+| `GET /api/runtime/status` | Read instance, execution, and stage status, task outcome, and active operation summaries; `?details=false` omits stage artifact details |
+| `GET /api/operations` | Page through completed operation metadata; pass the returned `cursor` as `after` on the next request |
 | `GET /api/operations/{operation_id}` | Read an operation's state, result, error, and cancellation flag |
 | `POST /api/operations/{operation_id}/cancel` | Request cancellation of an operation and its children |
 | `POST /api/runtime/pause` | Request cooperative pause; the current call may still need to finish |
@@ -119,7 +122,7 @@ curl -s -X POST "http://127.0.0.1:8765/api/operations/<operation_id>/cancel"
 
 Replace `<operation_id>` with the actual ID. Reuse `session_id` for the same interaction session to preserve state such as `cd`; omitting it creates a new session identifier for each request. Optional `cwd` must name an existing directory inside the current workspace. Submit `confirmed: true` only for a shell operation you have confirmed.
 
-Stage writes require the latest observed `control_revision` as `expected_revision`. A review request contains `index`, `expected_revision`, `approved`, and `message`, with optional `resume`. A flag update contains `indices`, `expected_revision`, and the flags to change. On `stale_revision`, read stage state again and confirm it before resubmitting. On `busy`, wait or cancel conflicting work instead of blindly overwriting state.
+Stage writes require the latest observed `control_revision` as `expected_revision`. A review request contains `index`, `expected_revision`, and `approved`, with optional `message`. Set `resume: true` only to continue after approval. A flag update contains `indices`, `expected_revision`, and the flags to change: `hmcheck_needed`, `skip`, `llm_fail_suggestion`, or `llm_pass_suggestion`. For the two LLM flags, `null` restores inheritance. On `stale_revision`, reread and confirm stage state; on `busy`, wait or cancel conflicting work.
 
 HTTP rejects display commands. Sub-workspace views also cannot control the parent through command or cancellation endpoints. MCP tool calls do not automatically receive these HTTP operation IDs; see [Architecture](../03_develop/02_architecture.md) for interface boundaries.
 

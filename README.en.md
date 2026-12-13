@@ -134,9 +134,6 @@ The package bundles these common workflows:
 | Workflow | Purpose |
 | --- | --- |
 | `toffee-ut:ut` | Full UT verification for a new DUT |
-| `unittest:unittest` | UnitTest's testing, coverage, and bug analysis pipeline |
-| `unittest:incremental` | Extend verification in an existing UnitTest test workspace |
-| `unittest:vibe` | Lightweight coding or investigation tasks |
 
 The current source defaults new single tasks to `toffee-ut:ut`, unless user configuration overrides it; consult the installed release's help when using pip. Global chooses a workflow from your request; the requests above explicitly select ToffeeUT.
 
@@ -148,6 +145,8 @@ make test_Adder APPLICATION=toffee-ut:ut  # Run Adder with the ToffeeUT workflow
 
 Extensions such as Formal, RTL2Spec, DesignWithPPA, and ACT4 are provided in the source repository, not in the framework wheel. See the [workflow guide](https://ucagent.open-verify.cc/en/content/01_start/05_architecture/) for other workflows and their input requirements.
 
+From a source checkout, run the [unit test regression examples](https://github.com/XS-MLVP/UCAgent/blob/main/examples/ToffeeUT/README.md) without a model. See the [simulator guide](https://ucagent.open-verify.cc/en/content/02_usage/15_simulators/) for setup and report locations, or the [UnitTest migration notes (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) for existing projects.
+
 ## Inspect results and continue tasks
 
 The paths below apply to the ToffeeUT examples with default directories and are relative to the directory where you launch UCAgent. Other workflows or custom workspace and output settings may use different paths:
@@ -157,7 +156,7 @@ The paths below apply to the ToffeeUT examples with default directories and are 
 
 Within that directory, `docs/` holds specifications and delivery reports, `tests/` holds tests, and `results/` holds execution records and coverage. See [Results analysis](https://ucagent.open-verify.cc/en/content/01_start/06_summary/).
 
-In Global, enter “Continue task task-000001” with the actual task ID to resume a paused task. In a single-task console, use `status` for progress and `loop` to continue.
+In Global, enter “Continue task task-000001” with the actual task ID to resume a paused task. In a single-task console, use `task_status` for progress and `loop` to continue.
 
 Reusing a workspace resumes its project. To create another project, pip users can run `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`; source users can run `make multi MULTI_WORKSPACE=workspace_B`.
 
@@ -190,7 +189,7 @@ Stage colors: the default text color means pending, 🔴 red marks the current s
 
 In the **Global conversation**, describe tasks directly, or enter `/agents` for Agent status and `/help` for commands. `/quit` exits Global and stops its child processes.
 
-In a **single-task or Super Console**, use `status` for progress, `tool_list` to list tools, `loop` to continue, and `help` for commands. In a single-task TUI, `q` returns to the ordinary Console, and `tui` reopens the interface. Use `shutdown` to stop the entire single-task instance.
+In a **single-task or Super Console**, use `task_status` for progress, `tool_list` to list tools, `loop` to continue, and `help` for commands. In a single-task TUI, `q` returns to the ordinary Console, and `tui` reopens the interface. Use `shutdown` to stop the entire single-task instance.
 
 See the [TUI guide](https://ucagent.open-verify.cc/en/content/02_usage/04_tui/) and [Global Agent guide](https://ucagent.open-verify.cc/en/content/02_usage/13_global_agent/) for more controls.
 

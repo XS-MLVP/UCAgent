@@ -25,7 +25,7 @@ ucagent --as-master --export-cmd-api
 ucagent --as-master-persist --as-master
 ```
 
-`--as-master-persist` must be used together with `--as-master`. The default Master address comes from the `master_api` configuration, typically `http://127.0.0.1:8800`; add `--as-master-password <password>` to protect the panel, and add `--as-master-key <key>` to restrict client registration.
+`--as-master-persist` must be used together with `--as-master`. The `master_api` configuration binds Master to `0.0.0.0:8800` by default; open `http://127.0.0.1:8800` from a local browser. To change the listener address, specify it after `--as-master`. Add `--as-master-password <password>` to protect the panel and `--as-master-key <key>` to restrict client registration.
 
 ### Open a Single or Multi Project
 
@@ -37,8 +37,8 @@ The following Launch workflow is for uploading and compiling DUT inputs. Opening
 
 1. Open the Master address in a browser and navigate to **Launch**.
 2. Create a workspace and upload RTL, README, or other requirement files.
-3. Mark one **Main RTL** (you may also provide a filelist) and mark the verification requirement file as **Verification Needs**.
-4. Select the top-level module and click **Compile**. Compilation is performed by the picker; syntax or parameter errors must be fixed based on the Compile Console.
+3. Tag one file as **Main RTL** or provide a `.f` filelist, and tag the verification requirements file as **Verification Needs**.
+4. Select or enter the top-level module, choose a **Picker Simulator**, and click **Compile DUT**. Use the **Compile Console** logs to fix build errors; see the [simulator guide](../02_usage/15_simulators.md) for simulator requirements.
 
 Labels and page fields may vary by version; refer to the current page's required field prompts and command preview. A successful compilation only indicates that the DUT package was generated successfully; it does not imply that verification is complete.
 
@@ -46,12 +46,12 @@ Labels and page fields may vary by version; refer to the current page's required
 
 Select the following in **Launch Settings**:
 
-- **Config Path**: Select `UT` (`toffee-ut:ut`) for new unit verification.
+- **Config Path**: Select `UT` (`toffee-ut:ut`) to start a unit testing task.
 - **Backend**: Defaults to `launch.default_args.backend`, currently `opencode`; you may also select configured backends such as `langchain` or `codex`.
-- **Launch Mode**: Defaults to `process`; Docker, Docker Swarm, and Kubernetes are also supported (requiring the corresponding environments).
+- **Launch Mode**: Only `process` is enabled by default. For Docker, Docker Swarm, or Kubernetes, enable the corresponding mode in `launch.default_args.launch_mode` and prepare its environment.
 - **CLI Flags**: Enable TUI, streaming output, or exit-after-completion as needed.
 
-Fill in model-related environment variables in **Environment Variables**. See the [Web Master User Guide](../02_usage/07_web_master.md) for sub-Agent configuration details. After clicking **Launch Task**, Master starts the sub-Agent and waits for it to register via `--master`.
+In **Environment Variables**, fill in the selected backend's required variables and remove unused empty rows. See the [Web Master User Guide](../02_usage/07_web_master.md) for child Agent configuration. Check **Resolved Command Preview**, then click **Launch Task**. Master starts the child Agent and waits for it to register via `--master`.
 
 ## 4.4 Monitoring and Review
 

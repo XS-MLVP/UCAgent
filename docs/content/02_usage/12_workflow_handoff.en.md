@@ -14,26 +14,28 @@ flowchart LR
     B --> V
 ```
 
-Users do not need to submit a DAG. Independent workflows may start in parallel; a workflow depending on upstream artifacts may start only after upstream acceptance succeeds. Every workflow is subject to Global's catalog, launch profiles, concurrency limits, and request budgets. See [Global Agent](13_global_agent.md) for configuration.
+Users do not need to submit a DAG. Independent workflows may run in parallel when concurrency and resource limits allow it. A workflow that needs upstream artifacts can start only after upstream acceptance. All launches are subject to the workflow catalog, launch profiles, and request budgets. See [Global Agent](13_global_agent.en.md) for configuration.
 
 ## Artifact Handoff
 
-When calling `StartSuper`, Global uses `inputs` to specify the target's declared input paths and their sources. For example:
+Global calls `StartSuper` with the target `workflow` and maps its declared input paths to files in an accepted upstream snapshot using `inputs`. The example uses the test plugin `relay-sink:consume` to illustrate the arguments; it is not a built-in workflow. In an actual call, get the input declarations from `ListWorkflows`, and the accepted execution's `task_id`, `client_id`, and relative artifact path from `AgentStatus` or `AgentHistory`.
 
 ```json
 {
-  "workflow_ref": "relay-sink:consume",
+  "workflow": "relay-sink:consume",
+  "dut_name": "Relay",
+  "source_workspace": "rtl/Relay",
   "instruction": "Increment the validated value and check the result.",
   "inputs": {
     "inputs/payload.json": {
-      "agent_id": "super-source",
-      "attempt": 1,
+      "task_id": "task-000001",
+      "client_id": "example-accepted-client",
       "path": "result_a/payload.json"
     }
   }
 }
 ```
 
-The input mapping must exactly match the target workflow's declarations. Sources must be accepted files from a successful attempt. Digests are rechecked during copying, and the target uses read-only copies in an independent workspace. Invalid or modified artifacts cannot serve as inputs. A `StartSuper` response means only that the task was accepted for execution; final success still depends on workflow Checkers and the run receipt.
+The mapping keys must exactly match the file paths the target workflow declares under `inputs/`. `source_workspace` still selects the DUT source directory. The upstream file is copied from the accepted snapshot into the new task workspace, with its SHA-256 verified during copying; the target uses a read-only copy. Later edits in the upstream business workspace do not change the accepted version. Handoff is rejected if the snapshot is missing or its digest no longer matches. `StartSuper` admitting a new task only means it has been queued. Success depends on [Master acceptance](13_global_agent.en.md#acceptance-and-history).
 
-The public `multi` entry does not enable `runtime_options.workflow_handoff_enabled`. The embedded internal Super's handoff engine does not participate in this three-tier launch chain. Its test record is documented in [Internal Handoff Engine Validation](../03_develop/11_workflow_handoff_validation.md).
+The public `multi` entry rejects `runtime_options.workflow_handoff_enabled: true`. The internal handoff engine that replaces Supers within a single process is a separate execution path; see the [November 13, 2026 validation record](../03_develop/11_workflow_handoff_validation.en.md).

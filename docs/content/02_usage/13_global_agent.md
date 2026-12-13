@@ -21,15 +21,15 @@ ucagent --agent-mode multi --backend opencode --tui --log
 
 > 对 Adder 进行 ToffeeUT 验证。
 
-Global 会准备任务工作区并启动 Super。可以在侧栏选择任务查看进度；ToffeeUT 的报告和运行证据位于任务工作区的 `ut_project/`，参见[结果分析](../01_start/06_summary.md)。其他 ToffeeUT 工作流和已有工程操作见[用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。命令行直接提交任务或使用源码仓库的 Make 入口，见[多 Agent 启动](11_multi_agent.md)。
+Global 会准备任务工作区并启动 Super。可以在侧栏选择任务查看进度；本例的报告和运行证据位于任务工作区的 `ut_project/`，参见[结果分析](../01_start/06_summary.md)。工作流选择和已有工程的操作见[单元测试工作流指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。命令行直接提交任务或使用源码仓库的 Make 入口，见[多 Agent 启动](11_multi_agent.md)。
 
-未点名工作流的新单元验证，Global 优先选择可用的 `toffee-ut:ut`。继续已有任务时沿用原工作流；未要求另开独立任务时，优先复用唯一兼容任务，有多个候选时会询问。源码目录须位于项目目录或已配置的来源根目录内。
+新建单元测试任务时，若未指定工作流，Global 默认优先选择可用的 `toffee-ut:ut`；不可用时先询问再选其他工作流。继续已有任务时沿用原工作流；未要求另开独立任务时，优先复用唯一兼容任务，有多个候选时会询问。源码目录须位于项目目录或已配置的来源根目录内。
 
-`--agent-mode multi` 与 `--as-master` 是两种宿主入口，不能放在同一条启动命令中。Multi 自动连接同一项目正在运行的 Master；没有时启动同一 Master 服务。Web 与 Multi 共享任务、工作区、队列和控制接口。跨工作流选择由 Global 负责；不能在公开入口启用 `workflow_handoff_enabled`。Super 通过内部角色启动，只负责当前工作流。
+`--agent-mode multi` 与 `--as-master` 是不同的宿主入口，不能放在同一条启动命令中。Multi 自动连接同一项目正在运行的本地 Master，没有时才启动管理服务。Web 与 Multi 共享任务、工作区、队列和控制接口。独立启动管理服务见 [Web Master 使用指南](07_web_master.md)；跨工作流编排见[工作流接力](12_workflow_handoff.md)。
 
 ## 配置工作流目录
 
-如果要让项目只接收 ToffeeUT 任务，可用下面的 YAML 限制工作流目录。也可叠加到已有配置文件中。
+将下面的 YAML 合并到项目配置，可将目录限制到默认单元测试工作流，并为示例设置较小的并发与启动额度。
 
 ```yaml
 multi:
@@ -54,7 +54,7 @@ multi:
 ```
 
 - 启动时发现安装的插件、仓库内插件及 `plugin.search_paths` 中的插件；`multi.global.policy.application_selectors` 可显式指定来源并消除同名冲突。目录发现会导入插件声明，不激活业务工具或阶段；只配置可信插件路径。单个插件加载失败不会阻止其他插件使用。
-- `allowed_workflows` 留空表示全部发现的工作流；非空则显式限制为指定的 `application-ID:workflow-name`。目录列出用途、输入、输出、准备参数及不可用原因。UCAgent wheel 内置 UnitTest 和 ToffeeUT，Formal 等插件须已安装或位于配置的搜索路径。新增插件后重启 Global 重新发现。
+- `allowed_workflows` 留空表示全部发现的工作流；非空则显式限制为指定的 `application-ID:workflow-name`。目录列出用途、输入、输出、准备参数及不可用原因。UCAgent wheel 内置单元测试工作流，Formal 等插件须已安装或位于配置的搜索路径。新增插件后重启 Global 重新发现。
 - Profile 用 `super.agent` 覆盖执行设置、`super.delegation` 覆盖调度设置、`super.launch` 覆盖启动行为；省略的字段继承。详见[参数归属、继承和覆盖](11_multi_agent.md#参数归属继承和覆盖)。
 - `launch_profiles` 是操作者定义的启动参数。Global 选择名称，不提供任意 shell、argv 或配置覆盖。目录查询不会返回 profile 的秘密配置值。
 - 子级配置文件优先级为 `target_configs[workflow]`、profile 的 `config`、Global 启动配置。CLI 的任务配置覆盖、输出目录和显式 Skill 开关传给子级；启动模式与进程身份由框架固定。
@@ -74,7 +74,7 @@ multi:
 ```text
 <project>/output/
   default/                  # 持久 Global 会话
-    session.json / inbox.json
+    session.json / session.sqlite3 / inbox.json
     global/                 # Global 控制器工作区
   task-000001/workspace/     # 新 Super 的业务工作区
   task-000002/workspace/
@@ -100,7 +100,7 @@ multi:
 
 仅打开 Global 不会恢复暂停任务。明确续跑时使用本次用户指令；通用启动文本不会充当待回复问题的答案，审核和预算决定仍走人工控制。
 
-`--exit-on-completion` 等待已接收请求和结果通知处理结束、所有 Super 进入终态、Global 没有活动模型操作后才退出，并根据请求处理与任务结果设置退出码。Sub 提交或某个 Super 结束不会直接结束 Global。未启用时，完成后继续等待用户消息；挂起且仍存活的任务需要先按恢复规则处理。
+`--exit-on-completion` 等待已接收请求和结果通知处理结束、Global 跟踪的任务均进入终态且没有活动模型操作后退出；请求处理或任务失败时返回非零退出码。挂起且仍存活的任务需要先处理。省略此选项时，任务完成后继续等待用户消息。
 
 已入队的启动声明保存在 Master 的私有启动材料中；配置通过匿名文件描述符传给子进程，不进入 argv 或普通任务 JSON。`private_launch` 目录权限为 0700，材料文件为 0600，任务与历史记录仅保存引用；备份及恢复需包含这些材料，缺失时明确失败。历史任务仍引用的材料会保留，其余材料随持久化清理。`ContinueSuper` 创建新进程时使用当前 Global 的执行声明和显式覆盖，任务身份与业务恢复校验保持一致；这不会修改已运行的 Super。
 
@@ -108,17 +108,15 @@ multi:
 
 `ListDUTs` 有界扫描项目和额外来源根目录（最多三层子目录、2000 个目录、返回 200 个候选），识别原始 RTL 与 `<DUT>_RTL` 工作区；不会扫描隐藏运行目录。更深层或非 RTL 任务可显式提供 `dut_name` 和 `source_workspace`。路径必须在允许范围内；禁止使用 Global 运行状态目录作为输入。
 
-`StartSuper` 按任务解析 DUT、工作流和准备参数。进程状态使用 `waiting → preparing → starting → running → stopped/failed`；`task_outcome` 和 `evidence_status` 另外表示业务结果与证据验收；准备阶段占用并发和 profile 资源配额。界面显示 DUT、工作流及准备进度。取消会终止准备命令；准备失败不会启动 Super。`ContinueSuper` 根据准备状态自动重试：先将部分文件保存在该次 client 的 `preparation/` 历史中，再准备同一 task/workspace；不会覆盖已运行任务的业务成果。profile 的 `preparation_timeout` 限制准备总时长，默认 900 秒。
+`StartSuper` 按任务解析 DUT、工作流和准备参数。新任务的正常进程路径是 `waiting → preparing → waiting → starting → running → stopped`，准备好后回到队列等待执行。停止期间可能显示 `stopping`，执行器状态无法确认时为 `unknown`；失败可能进入 `failed`。`task_outcome` 和 `evidence_status` 单独记录业务结果与证据验收。准备阶段占用并发和 profile 资源，界面显示其进度。取消会终止准备命令；准备失败不会启动 Super。`ContinueSuper` 重试准备时会先将部分文件移到旧 `client_id` 的 `preparation/` 历史，再准备同一个任务工作区。profile 的 `preparation_timeout` 默认 900 秒（允许 1–86400 秒）。
 
-- `toffee-ut:ut` 将原始 DUT 来源整理到 `<DUT>/`，保留 README、RTL 和 include 相对路径；已有 ToffeeUT 工程保持布局。先盘点并初始化工程，再由 `BuildToffeeDUT` 调用 Picker/Verilator，原生包位于 `{OUT}/dut/<DUT>/`。输入盘点也能识别平铺工作区根目录的 `<DUT>.v/.sv` 与 README。
-- `formal:formal` 从原始 RTL 或工作区的 `<DUT>_RTL` 整理 `<DUT>/`，不继承 UT 测试和模拟器接口。执行所需 EDA 工具仍须由操作者配置。
-- 未声明准备钩子的工作流安全复制指定源目录；例如增量 UT 应选择已有测试工作区。复制排除 `.ucagent`、`.git`、虚拟环境等，拒绝越界文件链接和目录链接。
+- `toffee-ut:ut` 将原始 DUT 来源整理到 `<DUT>/`，保留 README、RTL 和 include 相对路径；已采用该工作流的工程保持原布局。先盘点并初始化工程，再由 `BuildToffeeDUT` 使用 Picker 和所选后端编译，原生包位于 `{OUT}/dut/<DUT>/`。见[单元测试仿真器指南](15_simulators.md)。
+- `formal:formal` 从原始 RTL 或工作区的 `<DUT>_RTL` 整理 `<DUT>/`，不继承单元测试用例和模拟器接口。执行所需 EDA 工具仍须由操作者配置。
+- 未声明准备钩子的工作流安全复制指定源目录；例如增量单元测试应选择已有测试工作区。复制排除 `.ucagent`、`.git`、虚拟环境等，拒绝越界文件链接和目录链接。
 
 Master 为每次执行独立保存 `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log`，不受 `--log`、`--log-file`、`--msg-file` 控制。准备阶段输出及失败详情可在 Web 任务日志或 Super TUI Console 查看；API 使用 `/api/task/<task_id>/logs?channel=preparation&client_id=<client_id>`，加 `download=true` 下载完整文件。重试使用新的 client 目录，保留原日志。Global 的失败通知包含准备阶段、命令退出码和日志位置。
 
-??? note "兼容已有 UnitTest 工程"
-
-    继续旧任务时，显式指定原来使用的 `unittest:unittest`、`unittest:incremental` 或 `unittest:vibe`。如果配置了 `allowed_workflows`，先将对应工作流加入列表。有关旧工程的工作区准备和启动，见 [UnitTest 使用说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)。
+对于从旧 UnitTest 工程迁入的任务，按[迁移说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)准备输入，并确认 `allowed_workflows` 允许 `toffee-ut:ut`。
 
 ## 两种界面与导航
 
@@ -128,7 +126,7 @@ Global 对话区与右侧 Agent 树之间的分隔条可用鼠标拖动，也可
 
 Super 和 Sub 都使用原有执行 TUI：左侧 Mission、右侧 Messages、下方 Console 和底部状态栏，保留分隔条拖动、命令历史与名称补全。Super 展示阶段、文件变更、工具调用和 Sub 列表；Sub 展示所属工作流、任务指令、状态、结果及自身消息。页面切换不会取消任务，各页面独立保留消息、输入草稿、历史和分区大小。
 
-Agent 树和 Sub 页面标题使用 `序号-阶段英文名`，例如 `1-parse_specification`、`2-check_interfaces`；嵌套阶段使用实际委派子阶段的英文名。Sub 结束后的 `Result` 追加到 Message 末尾，消息回放完成后显示一次，左侧继续保留错误和产物信息。
+Agent 树和 Sub 页面标题使用 `阶段序号-阶段名-Sub 序号`，例如 `2-check_interfaces-1` 和 `2-check_interfaces-2`；阶段名取派发时的工作流阶段 `name`。标题与工具使用的 `worker_id` 形式不同。Sub 结束后的 `Result` 在消息回放完成后追加到 Messages 末尾一次，左侧继续保留错误和产物信息。
 
 Super 原地续跑后，Agent 树保留之前执行的 Sub；历史页面只读，启用日志时可读取原执行的消息文本日志。Master 重启后也可恢复这些记录；尚未完成的旧 Sub 标为 `interrupted`。
 
@@ -151,9 +149,9 @@ Console 保留滚动位置和自动跟随状态。`clear` / Shift-Right 只清�
 | `/cancel TASK_ID` | 结束本次执行，关闭 Super 及其 Subs |
 | `/continue TASK_ID` | 保留已保存进度，继续原任务 |
 | `/help` | 查看 Global 界面命令 |
-| `/quit` | 退出 Global 宿主并回收子进程 |
+| `/quit` | 退出 Global 宿主；按下文的 Master 所有权规则处理运行中的任务 |
 | Ctrl-Q | 从 Global TUI 返回 Console，任务继续 |
-| Escape 或 `/back` | 从 Agent 页面返回上一级；优先关闭帮助、补全或 Console 翻页模式 |
+| Escape、`/back` 或点击 `ESC Back` | 从 Agent 页面返回上一级；优先关闭帮助、补全或 Console 翻页模式 |
 | Ctrl-Left/Right 或 Ctrl-H/L | 调整 Global 左右分区；在 Super/Sub 页面调整左右分区 |
 | Ctrl-Up/Down 或 Ctrl-K/J | 在 Super/Sub 页面调整上下分区 |
 | F1 / Ctrl-T | 在 Super/Sub 页面查看快捷键 / 选择主题 |
@@ -187,13 +185,13 @@ attach 连接已有运行实例，不创建 Agent 或重跑工作流。关闭查
 | CancelSuper | 结束本次执行，关闭 Super 及其 Subs，保留文件和历史 |
 | ReadAgentArtifact | 有界读取已验收产物，复核文件摘要 |
 
-完成结果包含 `dut_name` 和 `source_workspace`，供“同一个 DUT”的后续任务明确复用。不同工作流默认从相同源文件独立准备；不会自动把上一任务整个目录当作新输入。完成结果自动进入 Global 后续对话，无需模型反复调用状态工具等待。需要串联工作流时，Global 等上游产物验收后再决定后续启动；inputs 使用 `task_id`、`client_id`、`path` 指向已验收产物，并复制到目标 `inputs/` 路径。
+用 `AgentStatus` 的 `dut_name` 和 `source_workspace` 继续处理“同一个 DUT”。不同工作流可从相同源文件独立准备，不会自动将上个任务的整个目录当作输入。完成结果自动进入 Global 后续对话，无需模型轮询状态。显式传递已验收产物见[工作流接力](12_workflow_handoff.md#产物交接)。
 
 ## 验收与历史
 
-Super 成功需要正常退出、有效的运行回执、正确的 task/workspace/client 身份、完成的阶段以及匹配的输出文件和摘要。阶段结果遵循工作流既有的完成及允许跳过语义；业务正确性由对应 Checker 判断。Global 不能通过回复文字提前宣布运行成功。
+Master 在 Super 退出后核验零退出码、最终退出心跳、运行回执和任务/工作区/执行身份，并复核完成阶段及产物摘要。阶段结果遵循工作流的完成及允许跳过语义，业务正确性由对应 Checker 判断。工作流声明了输出时，必须验收这些文件；未声明时从工作流产物目录收集符合路径约束的普通文件。
 
-ReadAgentArtifact 默认返回最多 64 KiB，单次上限 1 MiB。验收时将产物复制到不可变历史快照；业务目录继续修改不影响已经验收的那一版。读取和下游输入复制均重新校验快照摘要。
+`ReadAgentArtifact` 默认读取前 64 KiB 并按 UTF-8 返回文本，`max_bytes` 上限为 1 MiB。验收时将产物复制到历史快照；业务目录继续修改不影响已验收版本。读取和下游输入复制均重新校验快照摘要。
 
 任务在 Web 中删除后，Global 会通知一次并关闭该引用，继续处理其他任务。原执行历史保留，可以通过 Master 的任务历史接口查询。
 
@@ -209,10 +207,10 @@ ReadAgentArtifact 默认返回最多 64 KiB，单次上限 1 MiB。验收时将�
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` | 新任务准备日志 |
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/` | 每次执行的验收产物与日志文件；历史状态在 management.sqlite3 中索引保存 |
 | 该次历史的 `accepted/` | 已验收回执与产物快照 |
-| `<multi.global.policy.root>/<task_id>/workspace/.ucagent/ucagent_info.json` | 任务统一进度：阶段与批次状态、Super 预算、待处理事项和指导（默认文件名） |
-| `<multi.global.policy.root>/<task_id>/workspace/` | 原地续跑的业务工作区 |
+| 业务工作区下的 `.ucagent/ucagent_info.json` | 任务统一进度：阶段与批次状态、Super 预算、待处理事项和指导（默认文件名） |
+| 新任务默认位于 `<multi.global.policy.root>/<task_id>/workspace/` | 原地续跑使用 Master 记录的工作区路径 |
 
-全局业务身份不再包含 `attempt`。Super 内部 Worker 的 attempt 是执行预算计数，仍然保留；实际 Sub ID 由框架统一生成 `stage-NNN-<阶段名>-sub-NNN`，规则及计划内依赖引用见 [Multi-Agent 委派契约](11_multi_agent.md)。事件复用 `id/time/generation/cursor/gap`；关闭并重新连接视图不会改变业务身份。
+`task_id` 标识业务任务，`workspace_id` 标识工作区，`client_id` 标识某次 Super 执行。`attempt` 是同一 Sub 的尝试计数，不用于识别 Super 执行；实际 `worker_id` 使用 `stage-NNN-<阶段名>-sub-NNN`，见 [Sub 委派契约](11_multi_agent.md#规划连续执行与验收)。
 
 Master 异常退出时，无法恢复的准备作业明确标记为失败并保留部分资产；无法确认退出码的执行不能验收成功。未知容器状态继续占用工作区。预算、待审核和待回复事项不会因换进程而自动批准。排障时关联同一个 `task_id/client_id`，见 [运行排障](14_troubleshooting.md)。受限的 `connection.json` 包含连接凭据，不应复制到问题报告。
 
@@ -259,9 +257,9 @@ Sub 列表及历史分页按阶段、执行启动时间、Sub 序号排序；旧
 
 ## 长时间运行与历史查询
 
-Global 任务树每页最多 50 个摘要，`/next`、`/first` 切换页面；普通刷新读取变更游标。打开 Super 后再读取 Sub 详情与历史，Super 页的 `/workers-next`、`/workers-first` 切换历史页。隐藏详情页暂停轮询，保留最近两个隐藏页的草稿和显示位置；更早页面释放，重新打开时重新加载。输入历史最多保留 100 条。
+Global 任务树每页最多 50 个摘要，使用树底部的分页控件或 `/next`、`/previous`、`/first` 切换页面；普通刷新读取变更游标。Super 页使用 Sub 树内的历史分页，也支持 `/workers-next`、`/workers-previous`、`/workers-first`。隐藏详情页暂停轮询；释放的页面仍可在当前 TUI 会话内恢复草稿和显示位置。输入历史最多保留 100 条。
 
-`ListAgents(after="", limit=50)` 返回 `cursor`、`has_more`。`AgentHistory(task_id=..., kind="executions")` 查询执行历史；`kind="workers"` 查询 Sub 历史。指定 `client_id` 读取某次执行，进一步指定 `worker_id` 读取一个 Sub 的完整结果。当前任务摘要不再携带全部旧执行、Sub 正文或日志。
+`ListAgents(after="", limit=50)` 返回 `cursor`、`has_more`，单次最多 100 条。`AgentHistory(task_id=..., kind="executions")` 查询执行历史；`kind="workers"` 查询 Sub 历史，默认每页 20 条，最多 100 条。传入 `client_id` 查询某次执行；同时指定 `kind="workers"` 和 `worker_id` 可查询一个已归档的 Sub 详情。任务摘要只提供当前导航所需信息。
 
 旧管理数据需要停机后显式导入；操作步骤和资源边界见 [Multi-Agent 开发架构](../03_develop/12_multi_agent_architecture.md#历史存储与资源边界)。这些改动不减少验收要求，也不因归档重置请求预算或通知去重记录。
 

@@ -5,7 +5,7 @@ After completing the onboarding process, you can understand UCAgent through four
 
 ## Input Materials
 
-ToffeeUT uses RTL and independent requirement documents, then simulates through a Picker-exported DUT Python package. Use `BuildToffeeDUT` during the workflow or register an existing package in the configuration. Starting `ucagent` alone does not mean compilation or verification has completed.
+Unit testing uses RTL and independent requirement documents, then simulates through a Picker-exported DUT Python package. Use `BuildToffeeDUT` during the workflow or register an existing package in the configuration. Starting `ucagent` alone does not mean compilation or verification has completed.
 
 `<workspace>/<DUT>/README.md` should describe the interfaces, timing, functionality, and verification goals. If the requirements are incomplete, the materials should be supplemented first to avoid letting the Agent guess the design behavior. Custom documentation workflows can use other types of inputs and do not necessarily require a DUT package.
 
@@ -19,7 +19,7 @@ workspace/                  # single project root
 ├── guide_doc/              # Runtime guidance documents
 ├── ut_project/             # Current verification project
 │   ├── docs/               # Specifications, reviews, and delivery reports
-│   ├── dut/                # Generated native DUT package
+│   ├── dut/Adder/          # Generated native DUT package
 │   ├── tests/              # Verification tests
 │   └── results/            # Actual execution reports and receipts
 ├── log/                    # Text logs when enabled
@@ -39,7 +39,6 @@ An application is the unit of installation and discovery, and can provide multip
 ```bash
 ucagent --list-apps
 ucagent toffee-ut --help
-ucagent unittest --help
 ```
 
 The current source defaults new single tasks to `toffee-ut:ut`, unless user configuration overrides it. For an explicit first run, use `ucagent toffee-ut ...`; consult the installed release's help and available workflows when using pip. An application prefix selects its default workflow. The two commands below are equivalent, assuming `workspace/Adder` was prepared using [Normal mode](02_normal_mode.md):
@@ -58,25 +57,22 @@ An explicit workflow replaces the default; it does not run the default UT before
 
 ### First verification and existing projects
 
-The framework wheel bundles ToffeeUT and UnitTest. They have different input and artifact contracts, so changing workflows is not a seamless continuation of the same task.
+The framework wheel bundles ToffeeUT.
 
 | Selector | Task and required inputs |
 | --- | --- |
 | `toffee-ut:ut` | Start here for new verification: provide RTL, design requirements, and verification goals; covers planning, specifications and checkpoints, environment and tests, native builds and simulation, coverage review, and delivery |
-| `unittest:unittest` | The full UnitTest pipeline; prepare a DUT package and specifications following this application's requirements to generate its test, coverage, and bug analysis artifacts |
-| `unittest:incremental` | Incremental verification in an existing UnitTest test workspace; requires tests and related artifacts, rather than bare RTL for a first run |
-| `unittest:vibe` | Lightweight coding or investigation; does not constitute acceptance of a complete UT verification project |
 
 ToffeeUT also provides these entry points beyond its main workflow; they are not prerequisites for a first run:
 
 | Selector | Prerequisites and boundaries |
 | --- | --- |
 | `toffee-ut:adopt` | Inventory task-relevant assets in an existing project, propose scope and revalidation, and await human confirmation; does not build or run tests |
-| `toffee-ut:review` | Requires an existing signed run and registered failing CASE; reruns the original tests and records review without changing RTL |
+| `toffee-ut:review` | Requires an existing run record and registered failing CASE; reruns the original tests and records review without changing RTL |
 | `toffee-ut:fix` | Requires an accepted reproduction record and explicit operator authorization; tries a fix and revalidation in an isolated copy, without replacing full regression |
 | `toffee-ut:bug_review` | Prepare an independent debugging workspace from reports; requires `toffee-ut prepare-review` from the standalone plugin environment, which the framework's beginner installation path does not provide |
 
-Follow the [ToffeeUT user guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md) for input preparation and stage-history handling for these entry points. For UnitTest inputs, see the [UnitTest guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md). Prefer separate workspaces for new tasks using different workflows; retain the original workflow, DUT, and output directory when continuing a task.
+Follow the [ToffeeUT user guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md) for input preparation and stage-history handling for these entry points. For existing UnitTest projects, see the [migration guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md). Prefer separate workspaces for new tasks using different workflows; retain the original workflow, DUT, and output directory when continuing a task.
 
 ### Extension applications and Global selection
 
@@ -87,7 +83,7 @@ Global is the natural-language task entry point. Opening it does not immediately
 ## Configuration and Launch Entry Points
 
 - `ucagent/setting.yaml` provides global default settings for the backend, tools, and launch.
-- Language configurations provide workflows and task prompts for the corresponding language.
+- The framework's language configuration provides shared prompts and the default application. The selected application supplies the workflow baseline.
 - User configuration, workspace configuration, project `--config`, and CLI overrides collectively determine the configuration for the current run; see [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for the loading order.
 - The `Makefile` in the source repository encapsulates workspace preparation and CLI commands; after installation via pip, the `ucagent` command can be used directly.
 

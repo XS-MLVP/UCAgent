@@ -3,13 +3,13 @@
 
 The CMD WebUI can display server-side graphical applications in the browser via Xpra, or run interactive commands through a graphical terminal. The **Xpra** button on the Agent Dashboard opens the session management page; clicking **Create session** opens the creation dialog; the **Open** link for each session directly opens the application display page. The display page uses the UCAgent interface, reusing the protocol and rendering libraries of the official HTML5 client, and no longer displays the official connection form.
 
-Sessions belong to the CMD service that created them. They do not discover, take over, or delete Xpra sessions started by other users or services on the same machine. Web Terminal, Web Console, and Xpra use independent connections and can run simultaneously.
+Sessions belong to the CMD service that created them. They do not discover, take over, or delete Xpra sessions started by other users or services on the same machine. Xpra connects independently and can run alongside either terminal mode started by the same Agent.
 
 ## Installation and Startup Requirements
 
-Install the Xpra server, X11 service support, a virtual display program (such as Xvfb), and the official `xpra-html5` client in the environment where the CMD service runs. Console mode also requires a graphical terminal, which defaults to `xterm`. Real integration verification uses Xpra 6.5.5 as the baseline.
+Install the Xpra server, X11 support, a virtual display program such as Xvfb, and the official [xpra-html5](https://github.com/Xpra-org/xpra-html5) client assets where the CMD service runs. Console mode also requires a graphical terminal, which defaults to `xterm`. The server must support `seamless` mode and HTML5 over a private Unix socket. Integration tests use the locally installed version.
 
-The CMD service and target applications can be deployed on Linux hosts or Docker containers that have the above dependencies. Users access the session management page and application display page via a browser. Direct connection and Master proxy access have been verified on macOS using Chrome and WebKit.
+The CMD service and applications can run on Linux hosts or Docker containers with these dependencies. Users open the session manager and display page in a browser. Browser regression tests support Chromium and WebKit and can also use an installed Chrome to test direct and Master-proxied access.
 
 The CMD service can still start if Xpra is missing, and other APIs remain available. The management page will display prompts indicating missing programs or resources. The `status` endpoint checks executables, versions, and explicitly configured resource paths; when actually creating a session, it further checks whether the server and HTML5 service can start.
 
@@ -25,7 +25,7 @@ Some browsers do not include the page's Basic authentication header in the WebSo
 
 ## Configuration
 
-Place the following settings in the UCAgent configuration file; fields are read from the currently effective configuration, and the CMD service must be restarted after modifications:
+Place the following settings in the UCAgent configuration file. The CMD service uses the resolved configuration; restart the UCAgent process running CMD after editing the file:
 
 ```yaml
 cmd_api:
@@ -79,7 +79,7 @@ cmd_api:
 | `executable` | Xpra program name or executable file path |
 | `max_sessions` | Number of simultaneously active sessions, default 5; must be a positive integer |
 | `terminal_command` | List of startup arguments for the Console graphical terminal, followed by the appended application command and its arguments |
-| `html_dir` | Official HTML5 resource directory, must contain `index.html`; `null` uses Xpra's built-in resources |
+| `html_dir` | Official HTML5 asset directory; must contain `index.html`. With `null`, Xpra looks for the installed assets |
 | `startup_timeout` | Seconds to wait for the HTML5 service to be ready, must be a positive number |
 | `shutdown_timeout` | Seconds to wait for the associated Xpra to stop normally, forcibly reclaims after timeout |
 | `presets` | List of shortcut buttons for the creation form; `[]` hides all buttons. A custom list completely replaces the default list |
@@ -98,7 +98,7 @@ Each `presets` entry includes required `label` (button text) and `command`; othe
 
 Preset parameters are sent to the browser via the authenticated API for user viewing and editing. Do not put API keys, tokens, or passwords in preset commands or `env`; set the required credentials in the CMD runtime environment, and let child processes inherit them. Shortcut buttons do not modify the Code Agent's login configuration or approval options.
 
-The preset list can still be read even if Xpra or the target CLI is missing. If the format is invalid, the page displays a configuration error, and the manual creation form remains available. Restart the CMD service after modifying the configuration.
+The preset list can still be read even if Xpra or the target CLI is missing. If the format is invalid, the page displays a configuration error, and the manual creation form remains available.
 
 ## API
 
@@ -140,7 +140,7 @@ Creating a Console session uses the same interface and fields, for example:
 }
 ```
 
-`command` is required; `mode` defaults to `gui`, `name` defaults to the startup program name, `cwd` defaults to the workspace root directory, and `env` defaults to an empty object. The working directory must exist and be located within the workspace; symbolic links cannot point to external directories.
+`command` is required and `mode` defaults to `gui`. If `name` is empty, it uses the executable name (the configured graphical terminal in Console mode). `cwd` defaults to the workspace root and `env` to an empty object. The working directory must exist inside the workspace, including after resolving symlinks.
 
 Commands are split into arguments by quotes and do not automatically interpret shell expressions. When pipes, redirections, or shell initialization are needed, explicitly submit `bash -lc 'your command'`. Console mode appends the split arguments after `terminal_command`; GUI mode directly starts the application.
 
@@ -148,11 +148,11 @@ Sessions include `id`, `name`, `mode`, `command`, `cwd`, `idle_timeout`, `status
 
 ## Coverage reports and Xpra
 
-Open the current UnitTest run's `uc_test_report/index.html` in the UCAgent workspace browser. The Verdi and UVS buttons open existing native coverage databases through Xpra. Install the corresponding viewer in the CMD service environment. Verilator line coverage opens directly from the report.
+Open `vendor-coverage.html` from `RunToffee` in the UCAgent workspace browser, then follow its native viewer link to `native-viewers.html`. The Verdi and UVS buttons start `verdi` and `uvd` via Xpra using the database paths recorded when the report was generated. The CMD service needs the corresponding executable and access to those absolute paths. Verilator line coverage is visible directly in `coverage.html`.
 
 ## Display Page Operations
 
-Clicking **Open** launches the application directly. The Console defaults to filling the available display area, while the GUI retains the application's own window size and adjustment capabilities. The top bar displays the actual connection status and provides **Reconnect**, **Full screen**, **Sessions**, **Exit**, and a window switch list; minimized applications can be restored via the window list.
+Clicking **Open** connects to the running application. The Console defaults to filling the available display area, while the GUI retains the application's own window size and adjustment capabilities. The top bar displays the actual connection status and provides **Reconnect**, **Full screen**, **Sessions**, **Exit**, and a window switch list; minimized applications can be restored via the window list.
 
 In the Console, drag the mouse to select text, then right-click to choose **Copy selection** to copy to the local clipboard; right-click to choose **Paste** to paste local clipboard text into the terminal. Support for `⌘C` / `⌘V` and `Ctrl+Shift+C` / `Ctrl+Shift+V` is also available; ordinary `Ctrl+C` remains for terminal interruption. Opening a menu does not change the current selection, and the copy button is unavailable when no text is selected.
 
@@ -207,9 +207,9 @@ When accessing via an existing Master CMD proxy, prepend `/task/{task_id}/cmd` o
 /agent/{agent_id}/cmd/api/xpra/sessions/{id}/view
 ```
 
-The management page, HTML5 resources, and WebSocket use the same proxy prefix. The browser uses Master authentication, providing corresponding credentials for the upstream CMD connection to Master. HTTPS pages automatically use WSS; when deployed behind an external reverse proxy, WebSocket Upgrade should continue to be allowed.
+The management page, HTML5 assets, and WebSocket use the same proxy prefix. The browser authenticates to Master, and Master supplies the child Agent's credentials to the upstream CMD service. HTTPS pages automatically use WSS; allow WebSocket Upgrade on any external reverse proxy.
 
-Agents update CMD proxy credentials to the connected Master via actual registration and heartbeat; Master uses these in memory for HTTP/WebSocket forwarding and does not return or save this password in the Agent list, details, or persisted Agent snapshots. Master credentials are restored by new heartbeats after Master restart.
+Agents send CMD proxy credentials to the connected Master during registration and heartbeats. Master keeps them in memory for HTTP/WebSocket forwarding, without including them in the Agent list, details, or persisted Agent snapshots. After Master restarts, new heartbeats restore the upstream CMD credentials.
 
 Existing terminals maintain an independent `/ws` service; Master maintains `/terminal/ws` and `/web-console/ws`. Xpra uses `/api/xpra/sessions/{id}/client/` under CMD; deleting, refreshing, or reconnecting Xpra does not take over the terminal connection nor terminate the terminal process.
 
@@ -221,4 +221,4 @@ In a Linux environment with the project's full dependencies, picker, Verilator, 
 UCAGENT_RUN_XPRA_INTEGRATION=1 python -m pytest -q tests/test_api_xpra_full_runtime.py
 ```
 
-The test first exports and compiles a real DUT package from Adder RTL using picker and Verilator, then loads the default verification workflow via the formal CLI, verifying coexistence of Web Terminal, Web Console modes, and CMD API/Xpra. It checks real Console command execution, terminal input/output, Master authentication proxy after actual heartbeat registration, GUI/Console session creation/deletion, and process cleanup after normal UCAgent exit. Web Terminal and Web Console for the same Agent follow the mutual exclusion limits of the CLI; tests can be run separately across multiple Agents. The test uses the project's built-in `blank` backend, does not initiate model requests, and does not replace Agent, Console, or workflow objects. This test is skipped unless explicitly enabled; standard unit tests do not require local Xpra server installation.
+The test builds a real DUT package from Adder RTL using Picker and Verilator, then loads the default workflow via the UCAgent CLI. It checks CMD API and Xpra alongside each terminal mode in turn, including Console commands, terminal input/output, authenticated Master proxying after heartbeat registration, GUI and Console session creation and deletion, and cleanup on exit. The test uses the built-in `blank` backend and makes no model requests. It is opt-in; unit tests do not require a local Xpra server.

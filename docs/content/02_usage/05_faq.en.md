@@ -5,7 +5,7 @@
 
 ### How to switch models?
 
-You can temporarily switch models using environment variables:
+When using LangChain with OpenAI or a compatible provider, you can switch models using environment variables:
 
 ```bash
 export OPENAI_MODEL="<model_name>"
@@ -13,17 +13,17 @@ export OPENAI_API_KEY="<api_key>"
 export OPENAI_API_BASE="https://<provider>/v1"
 ```
 
-You can also modify fields such as `common.agent.openai.model_name` in the project's `config.yaml`, or specify a different configuration file using `--config <path>`. For configuration priority, see [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables); for model environment variables, see [Parameter Description](./03_option.md).
+Edit `common.agent.openai.model_name` and related fields in the project's `config.yaml`, or select another file with `--config <path>`. See [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for precedence and the [CLI options](./03_option.md) for model environment variables. If you launched an external MCP client manually, configure its model in that client.
 
 ### How to use `--no-embed-tools`?
 
-The current CLI disables embedded/retrieval tools by default. Writing `--no-embed-tools` bare or passing `true` both disable the tools; to enable them, use:
+The built-in configuration disables embedding and retrieval tools in single mode. A bare `--no-embed-tools` or `--no-embed-tools true` disables them. After configuring an embedding model, enable them explicitly with:
 
 ```bash
 --no-embed-tools false
 ```
 
-Embedded tools are not a prerequisite for standard file tools or testing tools.
+Embedding tools are not a prerequisite for ordinary file tools or test tools.
 
 ## Execution and Recovery
 
@@ -37,7 +37,7 @@ The same project cannot run two single/Global controllers. Stop its existing CLI
 
 ### UCAgent exited midway, how to recover?
 
-First, confirm that the old UCAgent and any external Code Agent have exited, then restart with the same workspace, DUT, and configuration. Enter `status` to confirm the current phase, then enter `loop` or let the external Agent continue. Do not delete `.ucagent/` or output artifacts unless you explicitly intend to start over.
+Confirm that the old UCAgent and any external Code Agent have exited. Restart with the same workspace, DUT, workflow, and configuration. Enter `task_status` to check the restored stage, then enter `loop` or let the external Agent resume. See [Recovery Principles](02_assit.md#8-recovery-principles) for details.
 
 ### How do I run long verification tasks?
 
@@ -45,26 +45,25 @@ Use a configured CLI backend and follow [Global Agent](13_global_agent.md) to la
 
 ### What to do if a Check fails?
 
-First, read the `artifact`, `location`, `observed`, `expected`, and `next_action` returned by the Checker. If necessary, use:
+Read the Checker's `error_code`, `next_action`, and any artifact location in `failure_summary`. If there is no structured summary, inspect the raw Checker result. To request full output, run the check again:
 
 ```text
-tool_invoke StdCheck {"lines":-1}
-tool_invoke KillCheck
+tool_invoke Check {"stage_args":{"full_output":true}}
 ```
 
-These `tool_invoke` calls also use the model-operation slot. If active work causes `busy`, cancel the relevant operation with `Ctrl+C` or the [HTTP API](10_runtime_control.md) and wait for it to end. After fixing, re-run the tests, `Check`, and `Complete`. Test infrastructure failures should be fixed to Pass first; only reproducible DUT failures with correct assertions should be recorded as Bugs.
+If active work causes `busy`, cancel the relevant operation with `Ctrl+C` or the [HTTP operation API](10_runtime_control.md#4-http-queries-and-control) and wait for it to end. After fixing the issue, run the tests and `Check`, record the stage journal, then run `Complete`. For any required human review, follow [Human-in-the-Loop Verification](02_assit.md).
 
 ### Why is `config.yaml` not found at startup?
 
-`config.yaml` is a project configuration file, not a file necessarily provided by pip installation. You can:
+Pip installation does not necessarily include a project `config.yaml`. Without `--config`, UCAgent looks for `config.yaml` in the launch directory and its other default search paths, then uses the other configuration layers if the file is absent. An explicitly named file must exist. You can:
 
 - Create `<workspace>/config.yaml` and pass `--config <workspace>/config.yaml`, or put project settings in `<workspace>/.ucagent/setting.yaml`;
 - Use the configuration and Makefile from the source repository;
-- Omit `--config` to use the layered default configuration.
+- Put automatically loaded workspace settings in `<workspace>/.ucagent/setting.yaml`.
 
 ### Why is `--no-write` not taking effect?
 
-The target must be located within the workspace. Regular files or directories must already exist; wildcard paths can match targets that have not yet been created. This option restricts UCAgent tool writes but does not prevent you from manually modifying files in an external shell.
+UCAgent resolves `--no-write` paths from the launch directory and requires targets to be inside the workspace. A non-glob path must already exist. To protect future paths that match a pattern, quote the glob so UCAgent receives it. At startup this option restricts tool writes and applies filesystem read-only protection to matching existing files; normal shutdown restores their original modes.
 
 ## Tools and Terminology
 
@@ -80,7 +79,7 @@ First use `ReadTextFile` to get the current content. For concurrent protection, 
 
 ### How to distinguish between CK, TC, and Bug?
 
-CK stands for functional check point, and TC stands for test case. Dynamic Bug entries should be associated with accurate FG/FC/CK and the failing TC; test infrastructure failures should not be recorded as DUT Bugs.
+CK stands for a functional checkpoint and TC for a test case. In `toffee-ut:ut`, checkpoints are in the design specification's `checkpoints`. Follow the workspace's `guide_doc/ut_results.md` to preserve the exact pytest node ID, its run, and CASE evidence for each failing node. Classify infrastructure failures as verification issues, fix them, and rerun. A DUT defect requires a confirmed independent requirement and waveform evidence from the same run.
 
 ### How to troubleshoot MCP connection failures?
 
@@ -88,10 +87,9 @@ If no model call started or a task stopped, first use [Runtime Troubleshooting](
 
 Check the following settings when connecting a client manually.
 
-1. MCP started successfully; UnitTest requires `--mcp-server`, not `--mcp-server-no-file-tools`. See [MCP Integration](../01_start/03_mcp_mode.md) for required-tool validation;
-2. The client address is `http://<host>:<port>/mcp`;
-3. The client port matches `--mcp-server-port`;
-4. For remote scenarios, `--mcp-server-host`, firewall, and permissions allow the connection.
+1. Use `mcp_server_status` to verify that the listener is ready. For workflows that need file tools, such as `toffee-ut:ut`, use `--mcp-server`. See [MCP Integration](../01_start/03_mcp_mode.md) for tool requirements.
+2. Use `http://<host>:<port>/mcp` with the actual listening port. It may differ from the launch example when using `--mcp-server-port -1` or when the default port is occupied.
+3. For remote clients, check the bind address (`--mcp-server-host`), firewall, and access permissions.
 
 Built-in CLI backends start a private MCP endpoint for the session. If endpoint setup or client configuration validation fails, check the backend error for that session.
 
