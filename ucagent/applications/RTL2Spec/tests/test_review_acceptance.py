@@ -168,9 +168,9 @@ endmodule
     assert facts[1]["rhs"] == "data & mask" and facts[1]["process"] == "continuous"
 
 
-@pytest.mark.parametrize("artifact", ["report", "review", "receipt", "missing"])
-def test_final_gate_rejects_changed_or_forged_acceptance(artifacts, artifact):
-    """Final completion checks the signed receipt and each final artifact digest."""
+@pytest.mark.parametrize("artifact", ["report", "review", "receipt", "checks", "scope", "missing"])
+def test_final_gate_rejects_inconsistent_acceptance(artifacts, artifact):
+    """Final completion checks the acceptance result, scope and published artifacts."""
     path = artifacts / "outputs/validation.json"
     if artifact == "report":
         path = artifact_paths(artifacts, "Sbuffer")[1]
@@ -180,9 +180,14 @@ def test_final_gate_rejects_changed_or_forged_acceptance(artifacts, artifact):
         value = json.loads(path.read_text())
         value["behaviors"][0]["checks"]["acceptance"]["conclusion"] += " Additional review."
         path.write_text(json.dumps(value))
-    elif artifact == "receipt":
+    elif artifact in {"receipt", "checks", "scope"}:
         value = json.loads(path.read_text())
-        value["artifact_sha256"] = {}
+        if artifact == "receipt":
+            value["artifact_sha256"] = {}
+        elif artifact == "checks":
+            value["checks"]["ok"] = False
+        else:
+            value["simulation"] = "Pass"
         path.write_text(json.dumps(value))
     else:
         path.unlink()
@@ -206,7 +211,7 @@ def test_finalization_publishes_report_and_receipt_once(artifacts, command):
     assert not any(key in log[-1] for key in ("stdout", "stderr", "api_key"))
 
 
-def test_concurrent_change_is_never_signed(artifacts, monkeypatch):
+def test_concurrent_change_blocks_acceptance(artifacts, monkeypatch):
     """A document edit arriving during checks prevents publication of new acceptance."""
     import rtl2spec.validation as validation
     original = validation.validate
@@ -226,8 +231,8 @@ def test_concurrent_change_is_never_signed(artifacts, monkeypatch):
     assert receipt.read_bytes() == before
 
 
-def test_report_change_after_validation_is_never_signed(artifacts, monkeypatch):
-    """A report changed after the checked hashes cannot become a new signed baseline."""
+def test_report_change_after_validation_blocks_acceptance(artifacts, monkeypatch):
+    """A concurrent report edit cannot become the new acceptance baseline."""
     import rtl2spec.review as review
 
     _, report = artifact_paths(artifacts, "Sbuffer")
@@ -281,7 +286,7 @@ def test_report_edit_during_assembly_is_preserved(artifacts, monkeypatch):
     assert target.read_bytes() == before
 
 
-@pytest.mark.parametrize("timing", ["signing", "serialization"])
+@pytest.mark.parametrize("timing", ["staging", "serialization"])
 @pytest.mark.parametrize("artifact", ["design", "report", "review", "evidence", "receipt", "new_receipt", "new_evidence"])
 def test_finalize_rechecks_inputs_before_receipt_publication(artifacts, monkeypatch, timing, artifact):
     """Late input edits or competing receipts block publication and preserve external content."""
@@ -304,20 +309,19 @@ def test_finalize_rechecks_inputs_before_receipt_publication(artifacts, monkeypa
     path = paths[artifact]
     external = b"\nConcurrent external edit.\n"
     changed = False
-    original_receipt = review.receipt
+    original_write = review.write_record
     original_dump = review.json.dump
 
-    def edit_when_signing(root, value, **kwargs):
-        """Modify an input after all report checks but before the signed JSON is staged."""
+    def edit_before_staging(destination, value, **kwargs):
+        """Modify an input after all report checks but before the JSON is staged."""
         nonlocal changed
-        result = original_receipt(root, value, **kwargs)
-        if timing == "signing" and kwargs.get("sign"):
+        if timing == "staging" and destination == target:
             path.write_bytes(external)
             changed = True
-        return result
+        return original_write(destination, value, **kwargs)
 
     def edit_when_serializing(value, *args, **kwargs):
-        """Modify an input after the signed receipt has been serialized to its temporary file."""
+        """Modify an input after the receipt has been serialized to its temporary file."""
         nonlocal changed
         result = original_dump(value, *args, **kwargs)
         if timing == "serialization" and "artifact_sha256" in value:
@@ -325,7 +329,7 @@ def test_finalize_rechecks_inputs_before_receipt_publication(artifacts, monkeypa
             changed = True
         return result
 
-    monkeypatch.setattr(review, "receipt", edit_when_signing)
+    monkeypatch.setattr(review, "write_record", edit_before_staging)
     monkeypatch.setattr(review.json, "dump", edit_when_serializing)
     with pytest.raises(ValueError, match="changed"):
         finalize(artifacts, "Sbuffer", "DefaultConfig")

@@ -5,7 +5,7 @@
 
 ## 工作流与验收
 
-文档生成分为四个阶段：捕获或生成 RTL 证据、编写文档、源码语义复核、最终验收。XiangShan 工作流的实现结论来自 Chisel/Scala 源码与同 commit、同配置的 RTL；通用工作流的结论来自 `inputs/{DUT}/` 中已捕获并签名的 Verilog/SystemVerilog 源码。可选需求说明用于核对设计意图，无法确认的内容保留为 `OPEN-*`。
+文档生成分为四个阶段：捕获或生成 RTL 证据、编写文档、源码语义复核、最终验收。XiangShan 工作流的实现结论来自 Chisel/Scala 源码与同 commit、同配置的 RTL；通用工作流的结论来自 `inputs/{DUT}/` 中已捕获的 Verilog/SystemVerilog 源码。可选需求说明用于核对设计意图，无法确认的内容保留为 `OPEN-*`。
 
 设计文档必须遵循模板规定的固定输出顺序：文档摘要、设计概览、功能行为、验证策略与 Testplan、形式化属性契约、Sign-off 与开放项、附录 A 至附录 E。正文按职责与边界、事务模型、数据/控制通路、资源冲突、时序与状态组织；验证策略记录采样工件，形式化契约记录 harness 边界，Sign-off 和场景使用结构化表格；完整扁平 I/O、参数、源码路径和证据集中在附录。完整要求见[生成指南](../src/rtl2spec/guide_doc/generation_guide.md)和[文档模板](../src/rtl2spec/guide_doc/chip_design_document_template_zh.md)。
 
@@ -27,18 +27,20 @@
 | `rtl2spec.module` | 必填。精确顶层模块名 |
 | `rtl2spec.workflow` | 必填。`generic-design-document` 或 `xiangshan-design-document` |
 | `rtl2spec.output` | 默认 `outputs`。工作区内的空目录或尚不存在的目录 |
-| `rtl2spec.mode` | 默认 `run`；`reuse` 跳过整个上游生成，须提供 source 且导出或 unitytest 至少开启一项 |
+| `rtl2spec.mode` | 默认 `run`；`reuse` 跳过整个上游生成，须提供 `rtl2spec.source`，并至少开启 `rtl2spec.export_docs` 或 `toffee_ut.enabled` |
 | `rtl2spec.export_docs` | 严格布尔值，默认 `true`；额外平铺导出到固定 `<workspace>/<DUT>_Doc/` |
-| `rtl2spec.source` | reuse 的文档输出目录，相对 YAML 文件解析；不作为硬件来源 |
-| `unitytest.enabled` | 严格布尔值，默认 `false`；接续独立的 `unittest:unittest` 验证 |
-| `unitytest.workspace` | 默认 `verification`，相对上游 workspace 解析，也支持绝对路径和 `~` |
+| `rtl2spec.source` | `reuse` 的文档输出目录，相对 YAML 文件解析，也支持绝对路径和 `~`；硬件从当前工作区获取 |
+| `toffee_ut.enabled` | 严格布尔值，默认 `false`；接续独立的 `toffee-ut:ut` 单元测试 |
+| `toffee_ut.workspace` | 默认 `verification`，相对上游 workspace 解析，也支持绝对路径和 `~` |
 | `common.agent.backend.key_name` | UCAgent 后端；两个模板均使用 `codex` |
 | `template_overwrite.GENERIC_CONFIG` | 通用 RTL 的文档配置标签；实际编译选项仍来自输入目录中的 `rtl2spec.json` |
 | `template_overwrite.XS_CONFIG` | 香山生成时使用的配置类名 |
 
-启动配置中直接写明的配置标签覆盖工作流的环境变量默认值，不需要额外 export。可在同一 YAML 中增加 UCAgent 支持的配置区块；`rtl2spec` 和 `unitytest` 区块只接受上表中的对应启动字段。选择不同模块或不同参数时分别保存配置，并使用独立的工作区或输出目录。
+启动配置中直接写明的配置标签覆盖工作流的环境变量默认值，不需要额外 export。可在同一 YAML 中增加 UCAgent 支持的配置区块；`rtl2spec` 和 `toffee_ut` 区块只接受上表中的对应启动字段。选择不同模块或不同参数时分别保存配置，并使用独立的工作区或输出目录。
 
-启动器使用当前 Python 环境执行 `ucagent rtl2spec <workspace> <module> --workflow <workflow>`，固定启用 `--no-history` 和 `--mcp-server-no-file-tools`，使新任务从第一阶段开始并通过 UCAgent 工具读写文件。配置文件放在输入目录之外，避免被作为 DUT 源码捕获；它与工作区可以分别存放。
+启动器使用当前 Python 环境执行 `ucagent <workspace> <module> --application rtl2spec:<workflow> --config <yaml> --output <output> --no-history --mcp-server-no-file-tools`。启用 `fmagent.enabled` 时，自动为工作流 ID 加 `-fmagent` 后缀。配置文件放在输入目录之外，避免被作为 DUT 源码捕获；它与工作区可以分别存放。
+
+直接调用 UCAgent 可单独运行文档工作流；`rtl2spec` / `toffee_ut` 启动字段中的 `workspace`、`output`、`mode`、导出及接续开关由 `rtl2spec --config` 入口处理。直接运行时用命令行指定工作区、模块和输出目录；若需 FM-Agent，显式选择相应的 `-fmagent` 工作流并启用 `fmagent.enabled`。
 
 ## 轻量文档包导出
 
@@ -50,21 +52,27 @@
 - 来源同名即失败；目标同名同内容则保留，不同内容或类型冲突则失败。全部预检后复制，不覆盖冲突、不清理其他文件、不自动重试或回滚。
 - 导出目录不得与 source、outputs 或 verification 双向重叠。成功打印来源和目标，纯导出返回 0。
 
-导出与 UnityTest 独立：都开启时先导出，再接续验证；导出失败阻断接续，后续失败保留文档包。都关闭时 run 保持原仅生成行为，reuse 报配置错误。
+导出与单元测试接续独立：都开启时先导出，再准备并启动验证；导出失败阻断接续，后续失败保留文档包。都关闭时 `run` 仅生成文档，`reuse` 报配置错误。
 
-## 完整 UnityTest 接续
+## 单元测试接续
 
-导出与接续均关闭时保持原有 exec 启动行为；任一开启时，上游通过 `--loop --exit-on-completion` 作为子进程运行一次，完成后按开关导出、准备硬件和文档，最后可通过 `ucagent unittest <workspace> <module> --workflow unittest` 启动下游验证。导出与接续依据本次更新的 `.ucagent/ucagent_info.json` 中明确的 `all_completed` 和 DUT 信息；仅存在文档或退出码为 1 不代表完成。上游原始退出状态会打印保留，实际失败不会导出或启动验证。
+`rtl2spec.mode: run` 下，导出与接续均关闭时直接启动文档工作流；任一开启时，上游以 `--loop --exit-on-completion` 在子进程中运行。只有上游退出状态为 0 或 1，并且本次更新的 `.ucagent/ucagent_info.json` 为同一 DUT、含阶段记录且 `all_completed: true`，才进入导出或接续。接续会在验证工作区以 `--application toffee-ut:ut --mcp-server --loop --exit-on-completion` 运行下游任务。`rtl2spec.mode: reuse` 则直接使用源文档，跳过上游工作流及完成记录检查。
 
-下游不加载 RTL2Spec 插件 workflow，也不继承上游 mission、stage、template、工具选择、目录权限及文档专用覆盖。共享配置为 common.agent、single.agent/direct/launch、multi.global/super/sub.agent、lang 和 runtime_options；各 Agent 的连接、上下文、限流和超时均在 agent 字段内解析；其他下游配置继续使用 UCAgent 原生配置层级。共享配置存放于验证目录 `.rtl2spec-unitytest/config.yaml`，权限为仅当前用户可读写，可能含服务凭据，请勿公开上传。CLI 原样继承进程环境，不加载 `.env`；FM-Agent 自身已有的环境处理保持。
+下游使用独立的 `toffee-ut:ut`。共享配置为 `common.agent`、`single.agent`、显式配置的 `single.direct` 和 `single.launch`、`multi.global.agent`、`multi.super.agent`、`multi.sub.agent`、`lang` 和 `runtime_options`。共享配置存放于验证目录 `.rtl2spec-toffee-ut/config.yaml`，权限为仅当前用户可读写，可能含服务凭据。RTL2Spec 启动器继承进程环境，不为接续读取 `.env`。
 
 硬件输入来自当前工程。香山 fresh 直接读取 `.cache/generation-{DUT}.json` 的 RTL 路径及同目录 `filelist.f`，不再次调用生成脚本、不猜测缓存。整体 reuse 只在当前结果缺少可用 RTL/filelist 时调用一次既有入口。参数、模块或工作区不匹配时停止诊断。Generic 保留 `rtl2spec.json` 中的顺序、include、宏和参数；picker 的 slang 解析和仿真使用同一编译集合。
 
-Generic 参数覆盖使用 picker 的 `--sflag` 传给 slang；由于原生导出顶层包裹了 DUT，非空 parameters 还通过本次工作区内的模板副本向单个原生 DUT 实例写入确定性 `defparam`。模板由 picker `export --help` 广告的 `--sdir` 默认目录定位，要求原生 `lib/top.sv` 中保留唯一的 `{{__INNER_MODULES__}}` 标记；同时对副本 `lib/Makefile` 中唯一的原生 mem_direct `--source_dir` 模板参数补引号，以保留含空格路径。支持标记不满足时停止，不能静默使用默认参数。无参数时不复制或改写模板；安装模板和用户硬件均保持不变。
+Generic 参数由 Picker 的 `--rtl-param NAME=VALUE` 同时应用于前端解析和生成的 DUT 包。`runtime_options.ut_simulator` 可选 `verilator`（默认）、`vcs` 和 `uvs`，`picker` 与所选仿真器必须位于 `PATH`。接续只接受 SystemVerilog 编译输入；FIRRTL/GSim 直接使用 `toffee-ut:ut`。后端配置见[仿真器指南](../../../../docs/content/02_usage/15_simulators.md)。
 
-验证目录包含 `{DUT}/`（Python DUT 包和导出示例）、`{DUT}_RTL/`（保持相对结构的分析源码）、`{DUT}_Doc/`（平铺文档）、`unit_test/`、`uc_test_report/` 和独立 `.ucagent/`。完整编译集合通过 filelist 传给 picker，不等于默认静态分析集合：Generic 仅列入配置明确列出的源文件；香山仅列入目标 RTL 及上游 evidence manifest 登记的相关源码，并从当前工程取文件。不新增依赖发现器。
+接续在新工作区执行完整验证。启动器在上游运行或文档导出前检查以下 `runtime_options`：
 
-准备使用 Verilator、原生 mem_direct 访问和 FST，编译后执行导出 `example.py` 检查基本可运行性。`{DUT}/README.md` 提供目标、配置和文档路径，保留原有说明和 Generic 输入 README。全部 specs 与设计文档按原字节交接，不复制 info、报告、日志或 JSON；无 spec 时仍可继续，设计文档缺失则停止。同名来源或已有目标内容冲突在复制前报告，不能覆盖。已有 DUT 包、准备记录或运行状态需更换验证工作区；失败保留 `.rtl2spec-preparation/` 日志和部分产物，不自动重试。
+- `ut_documents` 默认登记 `{DUT}_Doc` 和 `{DUT}/README.md`，也可只登记 `{DUT}_Doc`；`ut_document_mode` 允许 `auto` 或 `provided`，交接时固定为 `provided`。`ut_rtl_dirs` 仅登记 `{DUT}_RTL`。不要用空列表或其他目录替换这些输入。
+- 留空 `ut_task`，不要指定 `ut_task_stages`、`ut_dut_package` 或 `ut_native_build_recipe`。如需限定任务或阶段，请单独启动 ToffeeUT。参考模型、Mock、种子、并行度等兼容配置会传给下游。
+- UVS 不支持 `ut_line_coverage: true`；关闭行覆盖时不能指定非空的 `ut_native_coverage_thresholds` 百分比表。开启 `ut_case_followup` 需选择 `langchain`、`blank` 或 `opencode` 后端。模块名不能是 `shared`（忽略大小写）、`ut_project` 或 `guide_doc`。
+
+验证目录包含 `{DUT}/`（Python DUT 包）、`{DUT}_RTL/`（保持相对结构的分析源码）、`{DUT}_Doc/`（平铺文档）及独立 `.ucagent/`。启动器在交接前静态核对 Picker 包中的 `DUT{DUT}` 类、`SIMULATOR` 声明和同名 `libUT{DUT}.so` 的 ELF 标识。下游通过 `RunToffee` 执行用例，结果在 `ut_project/results/<run-id>/`。完整编译集合通过 filelist 传给 Picker；Generic 的静态分析集合是配置列出的源文件，香山则使用目标 RTL 及上游 evidence manifest 登记的相关源码。工具探测会在 PATH 前加入当前 Python 可执行文件所在目录，Picker 与所选仿真器都按这份子进程 PATH 检查。包生成后，独立 Python 子进程会导入实际 wrapper 并动态加载原生库；商业仿真运行时未就绪时会保留导入日志并停止接续。
+
+`{DUT}/README.md` 提供目标、配置和文档路径，保留原有说明和 Generic 输入 README。全部 specs 与设计文档按原字节交接；无 spec 时仍可继续，设计文档缺失则停止。已有 DUT 包、准备记录或运行状态时请选择新验证工作区；构建失败保留 `.rtl2spec-preparation/` 日志和部分产物。
 
 ## FM-Agent 管理
 
@@ -77,7 +85,7 @@ Generic 参数覆盖使用 picker 的 `--sflag` 传给 slang；由于原生导�
 | `rtl2spec fmagent bind` | `--fmagent-root`、`--fmagent-python`；仅保存路径，可绑定尚未准备依赖的源码并提醒；缺源码报错 |
 | `rtl2spec fmagent status` | `--fmagent-root`、`--fmagent-python`；显示路径及来源，本地短时检查源码、解释器、Python 导入和原生配置 |
 
-`status` 就绪返回 0，环境未就绪返回 1，参数/本地 TOML 错误返回 2。它不验证模型凭据或外部工具是否可执行。fetch 的来源/提交/分支差异只作本地提醒：默认目录按默认值或显式值比较，自定义目录仅比较显式值；不修改 remote、切换已有 checkout 的分支或清理用户改动。新建 checkout 使用默认官方来源时固定上述提交；显式 `--branch` 或其他 `--repo` 使用所选分支（未指定分支时为 `main`），不应用默认提交，不登记 submodule。
+`status` 检查 FM-Agent 自己的 Python 3.12+、依赖导入及原生配置，不验证模型凭据或外部工具是否可执行。就绪返回 0，环境未就绪返回 1，参数/本地 TOML 错误返回 2。fetch 的来源/提交/分支差异只作本地提醒：默认目录按默认值或显式值比较，自定义目录仅比较显式值；不修改 remote、切换已有 checkout 的分支或清理用户改动。新建 checkout 使用默认官方来源时固定上述提交；显式 `--branch` 或其他 `--repo` 使用所选分支（未指定分支时为 `main`），不应用默认提交，不登记 submodule。
 
 管理命令（独立 `bind` 除外）共用路径选择：**显式参数 > 进程环境 > 插件本地 TOML > 默认值**。环境变量为 `RTL2SPEC_FMAGENT_ROOT`、`RTL2SPEC_FMAGENT_PYTHON`；不读取任何 `.env` 来选择这些路径。路径支持 `~` 和相对路径并转为绝对路径，空字符串按未提供处理。Python 默认选定 root 下的 `.venv/bin/python`，只能由 root 同层或更高层的 Python 覆盖；例如环境 root 不继承 TOML Python，显式 root 不继承环境 Python。
 
@@ -103,7 +111,7 @@ Generic 输入位于 `inputs/{DUT}/`，包含 RTL 和 `rtl2spec.json`；XiangSha
 
 启用后阶段顺序为准备、证据、草稿、源码复核和验收。准备结束时，项目中的 `fm_agent/` 与存在的 `.codegraph/` 永久迁至 `{OUT}-fmagent/`，不自动搬回。`{OUT}` 和 `{OUT}-fmagent` 必须为空或不存在，并位于输入项目及 Git 仓库之外。下一次 reuse 前，操作者手动将旧 `fm_agent/` 复制回输入项目，并使用新的空输出目录。
 
-FM-Agent 的 spec/info 会登记为原四阶段的必读参考。证据阶段完成后，系统把所有 `*_spec.md` 按原层级和字节复制到 `{OUT}/specs/`；info 保留在完整运行副本中，作为可选参考。没有 spec 时仍创建空目录并继续，不检查正文质量或模块覆盖，也不修订规格内容。
+准备完成后，四个下游阶段分别将实际发现的 spec 和 info 列为须读取的参考文件。info 可缺省；已有文件仍需按阶段读取。进入草稿阶段时，系统把所有 `*_spec.md` 按原层级和字节复制到 `{OUT}/specs/`；info 留在完整运行副本中。没有 spec 时仍创建空目录并继续，不检查正文质量或模块覆盖，也不修订规格内容。
 
 输入、配置、权限、进程、迁移或复制失败会阻止后续阶段并保留已有数据，不自动回迁、删除或重试。Generic 的 `inputs/` 父目录保持只读；fresh 运行若需在该目录下创建 FM-Agent 原生归档，可能因权限失败。按运行日志处理输入布局后再启动；不自动放宽权限或切换 reuse。
 
@@ -118,7 +126,7 @@ UCAgent 在工作流中调用 `RTL2SpecCommand`，并通过 `Check`、`Complete`
 | 香山 action | 通用 action | 用途 |
 | --- | --- | --- |
 | `preflight` | `generic_preflight` | 单独诊断输入、配置和所需环境；证据操作已包含预检，无需重复执行 |
-| `evidence` | `generic_evidence` | 生成或捕获 RTL、端口和签名证据；通用输入同时记录预处理配置与源码映射 |
+| `evidence` | `generic_evidence` | 生成或捕获 RTL、端口和源码摘要；通用输入同时记录预处理配置与源码映射 |
 | `related_sources` | `generic_related_sources` | 登记确实参考的相关 Scala 模块或输入文件 |
 | `ports` | `generic_ports` | 根据当前证据生成附录 A 辅助骨架 `evidence/ports.md`，补充逻辑分组和协议后用于写作 |
 | `metadata` | `generic_metadata` | 按字段/证据条目更新事实，保留无关文字和各源文件自己的摘要 |
@@ -157,6 +165,6 @@ RTL2SpecCommand(action="generic_related_sources", module="GenericBlock", config=
 - **找不到插件或同名冲突**：确认 pip 与 ucagent 使用同一 Python 环境；源码调试使用 `--application rtl2spec --override 'plugin.search_paths=["/绝对路径/UCAgent/ucagent/applications/RTL2Spec"]'。
 - **环境检查失败**：XiangShan 工作流按诊断补齐工具或子模块，确认模块及配置 class 名正确；通用工作流检查 `inputs/{DUT}/rtl2spec.json` 指定的文件顺序、include、宏和参数；未提供配置时需要唯一顶层源文件。完整输入例见[通用输入指南](../src/rtl2spec/guide_doc/generic_generation_guide.md)。选择 XiangShan 工作流时要求 Bash、Git、Curl、Make 的 `--version` 能正常执行，通用工作流不依赖这组 XiangShan 工具链。
 - **工具不可见**：检查 `tools.selected_tools` 与 `tools.ignore_tools`，勿屏蔽工作流所需工具。
-- **验收失败**：按 `Check` 指出的文件和位置修复；按诊断选择草稿修订、metadata、review 或 finalize。损坏的 manifest 或越界软链接修复为有效签名证据后，可以直接重新 Check，不需要靠重启清除失败状态。`stale review` 表示文档/源码已变化，须重新复核；`stale acceptance` 表示交付物已变化，须重新验收。输入配置变化后应选择空输出目录重新捕获证据。
+- **验收失败**：按 `Check` 指出的文件和位置修复；按诊断选择草稿修订、metadata、review 或 finalize。修复损坏的 manifest 或越界软链接后，可以直接重新 Check，不需要靠重启清除失败状态。`stale review` 表示文档/源码已变化，须重新复核；`stale acceptance` 表示交付物已变化，须重新验收。输入配置变化后应选择空输出目录重新捕获证据。
 - **相关模块证据缺失**：XiangShan 工作流先读取实际支撑结论的 Scala 模块，再执行 `related_sources`；通用工作流先读取 `inputs/{DUT}/` 下的源码，再执行 `generic_related_sources`。在正文引用生成的 `E-REL-*`，并把它加入附录 C。不要仅因为文件存在就把它列为参考文件。
 - **修改插件资源后仍使用旧内容**：重新启动工作流并重新生成工作区的运行资源。

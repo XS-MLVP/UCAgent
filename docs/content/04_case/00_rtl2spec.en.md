@@ -1,21 +1,24 @@
 
 # RTL2Spec Documentation Generation
 
-RTL2Spec is an on-demand UCAgent plugin located in `ucagent/applications/RTL2Spec/`. The current workflow targets the XiangShan module, combining Chisel/Scala source code with the corresponding RTL generated in the same commit and configuration, to deliver Chinese design and functional verification point documentation and quality reports.
+RTL2Spec is a separately installable UCAgent application in `ucagent/applications/RTL2Spec/`. It produces a Chinese design document, functional checkpoints, a test plan, and a quality report from either XiangShan Chisel/Scala source and RTL generated at the same commit and configuration, or user-supplied Verilog/SystemVerilog.
 
-The workflow consists of three stages:
+The default documentation workflow has four stages:
 
-1. **Generate Evidence**: Check the tool environment and source code, generate RTL, port lists, and an evidence list.
-2. **Write Documentation**: Organize module behavior, interfaces, and verification plans according to templates; content that cannot be confirmed is retained as `OPEN-*`.
-3. **Acceptance**: Preserve the Mermaid source and verify the consistency of the document structure, evidence, and references.
+1. **Collect evidence**: Check the inputs, generate or capture RTL, and record the ports and input baseline.
+2. **Write the document**: Use the template to describe module behavior, interfaces, and verification plans. Record unresolved questions as `OPEN-*`.
+3. **Review against source**: Check each behavior, source reference, and test plan entry against the source, and record findings and evidence gaps.
+4. **Finalize**: Check that the document structure, evidence, and references agree, and record the current deliverables. Mermaid diagrams stay in Markdown.
 
-To begin, install UCAgent, then install the plugin from the repository root directory:
+RTL2Spec requires Python 3.11+ and UCAgent `>=2.0.0,<3.0.0`. Install UCAgent first, then install the application from the repository root in the same Python environment. FM-Agent is optional for documentation generation:
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec
 ucagent --validate-plugin rtl2spec
 ```
 
-Complete input preparation, Sbuffer execution examples, output paths, and environment requirements are centrally maintained in the [RTL2Spec README](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md). After document acceptance passes, human review of design intent is still required; it does not represent SVA compilation or formal proof success.
+Use `rtl2spec --init generic` or `rtl2spec --init xiangshan` to write a task YAML. Prepare the inputs and edit the configuration, then run `rtl2spec --config rtl2spec.yaml`.
 
-For extending the plugin, refer to [Plugin Development and Release](../03_develop/09_plugins.md).
+See the [RTL2Spec README](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) for input preparation, the GenericBlock and Sbuffer examples, optional FM-Agent setup, and output paths. Document acceptance still calls for human review of design intent; it does not establish successful simulation, SVA compilation, or formal proof. For an optional unit testing handoff, set `toffee_ut.enabled: true` in the launch YAML. RTL2Spec prepares and starts the independent `toffee-ut:ut` workflow. Select `formal:formal` separately for formal verification.
+
+For extending the application, see [Plugin Development and Release](../03_develop/09_plugins.md).

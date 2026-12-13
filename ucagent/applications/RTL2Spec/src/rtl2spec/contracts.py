@@ -11,6 +11,7 @@ from urllib.parse import unquote, urlsplit
 from . import documents
 from .documents import ARTIFACT_TEXT, ID_RE, document_sections, markdown_rows, markdown_tokens, prose_text, port_locations
 from .evidence import local_path
+from .generic_evidence import GENERIC_SCHEMA_VERSION
 from .registers import check_registers
 
 CONTRACT = ARTIFACT_TEXT['contract']
@@ -314,7 +315,8 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
         if name in logical:
             fail('INTERFACE_DUPLICATE', f'Duplicate logical interface: {name}', row['line'])
         logical[name] = row
-    locations = port_locations(root, module, ports, generic='source_baseline' in manifest, output_dir=output_dir)
+    generic = manifest['schema_version'] == GENERIC_SCHEMA_VERSION
+    locations = port_locations(root, module, ports, generic=generic, output_dir=output_dir)
     for row in rows['ports']:
         c = row['cells']
         if c[1] not in logical:
@@ -328,7 +330,7 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
 
     registered = {f'{output_dir}/evidence/{module}.sv', f'{output_dir}/evidence/ports.csv', f'{output_dir}/evidence/manifest.json'}
     registered.update(s['path'] for s in manifest['related_sources'])
-    if 'source_baseline' in manifest:
+    if generic:
         registered.update(s['path'] for s in manifest['source_state']['files'])
         registered.update({f'{output_dir}/evidence/{module}.preprocessed.sv', f'{output_dir}/evidence/source_map.json'})
     source_cache = {}
@@ -346,7 +348,7 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
                     normalized = path.relative_to(root).as_posix()
                     if normalized not in source_cache:
                         allowed = normalized in registered
-                        if not allowed and 'xiangshan_commit' in manifest and normalized.startswith('third_party/XiangShan/'):
+                        if not allowed and not generic and normalized.startswith('third_party/XiangShan/'):
                             relative = path.relative_to(root / 'third_party/XiangShan').as_posix()
                             allowed = subprocess.run(['git', '-C', str(root/'third_party/XiangShan'), 'ls-files', '--error-unmatch', '--', relative], capture_output=True).returncode == 0
                         if not allowed:

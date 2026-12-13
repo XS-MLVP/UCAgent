@@ -7,7 +7,7 @@
 
 ## 可选模块规格交付
 
-启用自动模块规格准备时，草稿阶段已将发现的全部 `*_spec.md` 原样复制到 `{OUT}/specs/`，保留相对 `extracted_functions/` 的层级、文件名和字节。info 仅为可选参考，留在 `{OUT}-fmagent/fm_agent/`；四阶段资料引用也保持指向该原生副本。没有 spec 时保留空的 specs 目录，不生成占位文件；空白或任意正文不会触发内容门槛，不修订其正文。
+启用自动模块规格准备时，草稿阶段已将发现的全部 `*_spec.md` 原样复制到 `{OUT}/specs/`，保留相对 `extracted_functions/` 的层级、文件名和字节。四阶段参考清单指向 `{OUT}-fmagent/fm_agent/` 原生副本；有 info 时须读取，但不随 spec 另行复制。没有 spec 时保留空的 specs 目录，不生成占位文件；空白或任意正文不会触发内容门槛，不修订其正文。
 
 此交付不属于 validation.json 或质量报告的 spec 一致性签核，原中文文档验收标准不变。关闭准备功能时不创建 specs。启用后的附加完整目录示例：
 

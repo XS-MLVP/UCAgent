@@ -51,7 +51,7 @@ class RTL2SpecCommandArgs(BaseModel):
         description="preflight/evidence operate on XiangShan; generic_preflight/generic_evidence "
         "capture Verilog/SystemVerilog under inputs/{module}; metadata, validate and lint "
         "operate on the matching workflow. ports generates the exact I/O scaffold; review prepares source-review records; "
-        "finalize validates, updates the report and signs validation.json. validate checks a draft; lint also checks review records. "
+        "finalize validates, updates the report and writes validation.json. validate checks a draft; lint also checks review records. "
         "related_sources records XiangShan Scala evidence; "
         "generic_related_sources records input file evidence. Mermaid diagrams remain in Markdown."
     )
@@ -236,7 +236,6 @@ class RTL2SpecCommand(UCTool):
             evidence,
             f"inputs/{module}",
             "third_party/XiangShan",
-            ".ucagent/.rtl2spec_receipt_key",
         ]:
             if not (workspace / name).resolve().is_relative_to(workspace):
                 return {

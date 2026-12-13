@@ -60,7 +60,7 @@ def test_checker_reports_non_utf8_manifest_without_crashing(tmp_path):
 @pytest.mark.parametrize("generic", [False, True])
 @pytest.mark.parametrize("damage", ["encoding", "json", "related_path", "manifest_link", "output_link"])
 def test_checker_recovers_after_input_repair(artifacts, tmp_path, generic, damage):
-    """The same checker must reject current damage and accept restored signed artifacts."""
+    """The same checker must reject current damage and accept restored artifacts."""
     root = artifacts
     checker_type = RTL2SpecArtifactsChecker
     if generic:
@@ -124,7 +124,7 @@ def test_new_generation_requires_clean_output_directories(artifacts, command):
 
 
 def test_user_archival_allows_regeneration_with_verified_cache(artifacts, command):
-    """After user archival, reuse attested RTL but regenerate any corrupted cache."""
+    """After user archival, reuse matching RTL but regenerate a stale cache."""
     archive = artifacts / "archive"
     archive.mkdir()
     (artifacts / "outputs").rename(archive / "outputs")
@@ -137,7 +137,7 @@ def test_user_archival_allows_regeneration_with_verified_cache(artifacts, comman
         assert result["ok"], result
     (artifacts / "outputs").rename(archive / "second-outputs")
     cached_rtl = next((artifacts / ".cache/rtl").glob("*/split/Sbuffer.sv"))
-    cached_rtl.write_text(cached_rtl.read_text() + "\n// Unattested change\n")
+    cached_rtl.write_text(cached_rtl.read_text() + "\n// Changed cache contents\n")
     result = command._run("evidence", "Sbuffer")
     assert result["ok"], result
     assert (artifacts / ".cache/compiler-calls").read_text() == "2"
@@ -168,7 +168,7 @@ def test_new_output_directory_preserves_previous_run(artifacts, command):
     assert result["error_code"] == "WRITE_POLICY_DENIED"
 
 
-def test_related_sources_are_signed_and_reported(artifacts, command):
+def test_related_sources_are_recorded_and_reported(artifacts, command):
     """Related Scala source is recorded with a stable location/hash and surfaced in the report."""
     source = prepare_related_source(artifacts, command)
     result = command._run(
@@ -215,7 +215,7 @@ def test_related_source_can_be_context_only(artifacts, command):
         "rtl",
         "source",
         "config",
-        "receipt",
+        "rtl_digest",
         "template",
         "empty",
         "reference",
@@ -245,8 +245,11 @@ def test_invalid_artifacts_fail_with_diagnostics(artifacts, target):
         )
     elif target == "config":
         config = "TestConfig"
-    elif target == "receipt":
-        (root / ".ucagent/.rtl2spec_receipt_key").unlink()
+    elif target == "rtl_digest":
+        manifest = evidence / "manifest.json"
+        data = json.loads(manifest.read_text())
+        data["rtl_sha256"] = "0" * 64
+        manifest.write_text(json.dumps(data))
     elif target == "template":
         design.write_text(
             design.read_text().replace(
@@ -652,14 +655,19 @@ def test_resolved_workflow_parameters(monkeypatch, config):
         assert stage["checker"][0]["args"]["config"] == "{XS_CONFIG}"
 
 
-def test_cached_status_cannot_be_upgraded_by_editing_logs(
-    command, workspace, monkeypatch
+@pytest.mark.parametrize('modified', ['log', 'receipt'])
+def test_cached_status_cannot_be_upgraded_by_editing_one_record(
+    command, workspace, monkeypatch, modified
 ):
-    """Unsigned ancillary cache files cannot turn partial generation into success."""
+    """Ancillary cache files cannot turn partial generation into success."""
     monkeypatch.setenv("RTL2SPEC_TEST_RC", "7")
     assert command._run("evidence", "Sbuffer")["ok"]
     folder = next((workspace / ".cache/rtl").iterdir())
-    (folder / "generation.exit-code").write_text("0\n")
+    if modified == 'log':
+        (folder / "generation.exit-code").write_text("0\n")
+    else:
+        path = folder / 'Sbuffer.receipt.json'
+        path.write_text(json.dumps({**read_json(path), 'generation_status': 'success'}))
     (folder / "tool_versions.json").write_text('{"java": "fabricated"}')
     (workspace / "outputs").rename(workspace / "archived-output")
     result = command._run("evidence", "Sbuffer")

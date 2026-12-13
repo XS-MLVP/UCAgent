@@ -11,7 +11,7 @@
 | Python 发行包 | `ucagent-rtl2spec` |
 | 插件 ID | `rtl2spec` |
 | Python 导入包 | `rtl2spec` |
-| 工作流 ID | `xiangshan-design-document`, `generic-design-document` |
+| 工作流 ID | `xiangshan-design-document`、`generic-design-document`，以及两者的 `-fmagent` 变体 |
 
 ```text
 UCAgent/ucagent/applications/RTL2Spec/
@@ -38,7 +38,8 @@ UCAgent/ucagent/applications/RTL2Spec/
 | --- | --- |
 | `__init__.py`、`plugin.py` | 插件版本、能力和依赖声明，启动前检查输出目录 |
 | `tools.py` | 工具参数、工作区权限、子进程和超时管理 |
-| `launch.py` | 从用户 YAML 解析启动参数，将同一文件交给 UCAgent 加载；导出动态路径模板并分派管理命令 |
+| `launch.py` | 从 YAML 解析启动参数，将同一文件交给 UCAgent 加载；导出随包任务模板并分派管理命令 |
+| `verification.py`、`verification_prepare.py` | 文档导出、DUT 包准备、配置隔离与 `toffee-ut:ut` 接续 |
 | `fmagent_config.py`、`fmagent.py` | 保留来源定位、分层路径与 TOML 更新；独立 fetch/install/bind/status，运行阶段仅复用路径解析、环境隔离及本地就绪检查 |
 | `fmagent_workflow.py`、`fmagent_checker.py` | resolved cfg 严格任务选项，自动 run/reuse、进程组停止、不覆盖永久迁出、一次发现和集中 references；草稿初始化一次性原字节 spec 导出，不设置内容门禁 |
 | `checkers.py` | 阶段验收入口，调用 `validation.py` |
@@ -55,7 +56,7 @@ UCAgent/ucagent/applications/RTL2Spec/
 
 ## 修改约定
 
-- UCAgent 兼容范围使用 `>=2.0.0,<3.0.0`，在发行包依赖与 `requires_ucagent` 中同步维护；升级上限前验证对应核心版本。
+- 发行包依赖与 `requires_ucagent` 均声明 `UCAgent>=2.0.0,<3.0.0`。安装态核心会执行运行时版本检查；直接运行核心检出源码时不按版本字符串拒绝加载。单元测试接续还依赖当前核心提供的 `toffee-ut:ut`、Picker 编译接口与所选仿真器支持。使用同一检出版本验证，以免将声明的版本范围误当成下游的实机兼容矩阵。
 - 格式或行为变化时，同步工作流、guide_doc、模板、Checker 和相关测试；阶段所需规范文件列入 `reference_files`。修改资源后用新工作区验证。
 - 写作规则统一维护在[生成指南](../src/rtl2spec/guide_doc/generation_guide.md)和[文档模板](../src/rtl2spec/guide_doc/chip_design_document_template_zh.md)。模板版本独立于插件版本，使用 SemVer。
 - `tests/fixtures/design_document.md` 是合成 RTL 的独立完整样例。模板结构变化时同步审阅样例；测试样例随 sdist 发布；运行指南中的完整教学例与其保持结构一致。
@@ -76,7 +77,7 @@ make template-check
 git diff --check
 ```
 
-`make` 显式从插件目录的 `src` 加载代码。测试使用临时源码夹具，无需下载 XiangShan；`template-check` 只解析模板的 Markdown 和 Mermaid 围栏，不需要 Node.js、浏览器或网络。影响生成行为时，还需选一个真实模块在干净工作区验证。端口展开与赋值事实测试调用真实 pyslang，不用正则或模拟解析器代替。
+`make` 使用 `python3`，请从装有核心和开发依赖的环境调用。它显式从插件目录的 `src` 加载代码。测试使用临时源码夹具，无需下载 XiangShan；`template-check` 只解析模板的 Markdown 和 Mermaid 围栏，不需要 Node.js、浏览器或网络。影响生成行为时，还需选一个真实模块在干净工作区验证。端口展开与赋值事实测试调用真实 pyslang。
 
 按改动风险选择测试，提交前运行完整插件测试：
 
@@ -84,11 +85,12 @@ git diff --check
 | --- | --- |
 | 端口、编译输入与事实提取 | `test_sv_frontend.py`、`test_compilation_inputs.py`：类型、参数、宏/include、非 ANSI 声明位置、条件/事件匹配及不支持的语法范围 |
 | 文档和质量报告 | `test_document_contracts.py`、`test_document_structure.py`、`test_deterministic_contract.py`：完整样例、端口映射、表格追溯、唯一报告标题、空区块拒绝 |
-| 复核与验收 | `test_review_acceptance.py`、`test_incremental_review.py`：两种事实状态的引用关联、七类 checks、依赖失效、答案保留、并发修改及签名 |
+| 复核与验收 | `test_review_acceptance.py`、`test_incremental_review.py`：两种事实状态的引用关联、七类 checks、依赖失效、答案保留、并发修改与工件变更检测 |
 | 阶段和工作区 | `test_runtime.py`、`test_generic_workflow.py`、`test_output_lifecycle.py`、`test_ucagent_plugin.py`：两套工作流、Skill 开关、独立输出、损坏 manifest/越界软链接的诊断及修复后重试 |
 | 文件配置启动 | `test_launch.py`：两套模板、真实 CLI 和配置加载、相对路径、无覆盖导出、默认配置启动及非法输入拒绝 |
 | FM-Agent 管理 | `test_fmagent_config.py`、`test_fmagent.py`、`test_install_script.py`、`test_launch_fmagent.py`：分层配对、TOML 保留、本地 Git、原生调用桩、skip 编排、init隔离和exec选路 |
 | 自动规格准备 | `test_fmagent_workflow.py`、`test_fmagent_checker.py`：原生CLI桩、真实进程组取消、永久迁出、路径/权限/部分失败、真实blank VerifyAgent阶段与ReadTextFile gate、证据后导出和零/空spec |
+| 单元测试接续 | `test_verification.py`：`run` / `reuse` 分支、平铺冲突、Picker 参数和仿真器选择、下游配置与工作区隔离 |
 
 修改后端权限或升级 UCAgent/OpenCode 时，在 UCAgent 仓库根目录运行框架的实机测试：
 
@@ -113,7 +115,7 @@ python -I -m pytest -q --import-mode=append -o pythonpath=''
 
 检查 wheel 中的 `sv_frontend.py`、`guide_doc/artifact_templates.json`、全部运行指南和四份工作流均存在，安装后可以加载。通过 `python -I` 运行测试可避免源码目录和 `PYTHONPATH` 遮蔽已安装的包；测试仍须使用 sdist 携带的完整 fixtures。构建和安装测试应在临时环境执行，不覆盖正在使用的 UCAgent 环境。
 
-插件的文档工作流资源支持 wheel；FM-Agent 管理与动态路径模板另要求保留本地源码，安装态通过 `direct_url.json` 定位该来源。独立 wheel 不支持这些源码管理功能，不从当前目录猜测来源。`tomlkit` 仅用于保留本地 TOML 注释和其他内容。
+文档工作流与 `rtl2spec --init` 模板均随 wheel 分发。FM-Agent 管理另需从保留的本地源码安装，安装态通过 `direct_url.json` 定位该来源。独立 wheel 不提供这些源码管理功能。`tomlkit` 用于保留本地 TOML 的注释和其他内容。
 
 插件沿用 UCAgent 根目录的 [Apache-2.0 许可证](https://github.com/XS-MLVP/UCAgent/blob/main/LICENSE)；发行包包含构建时复制的许可证和版权声明。打包规则见 [UCAgent 插件开发文档](https://github.com/XS-MLVP/UCAgent/blob/main/docs/content/03_develop/09_plugins.md#发行包中的许可证)。
 
@@ -121,4 +123,4 @@ python -I -m pytest -q --import-mode=append -o pythonpath=''
 
 Coverage 方法参考 Verification Academy《Coverage Cookbook》（2013-08-21 快照），适用原则见[生成指南](../src/rtl2spec/guide_doc/generation_guide.md#写作与验收约束)。引入外部材料时记录来源与用途，并确认许可和再分发条件。
 
-设计文档字段参考了 [XS-MLVP/spec_generator 的 chip-design-document 模板](https://github.com/XS-MLVP/spec_generator/blob/feat/chip-dv-spec-workflow/templates/chip-design-document/chip_design_document_template_zh.md)，仅吸收职责边界、事务模型、验证架构、形式化执行条件和场景字段；RTL2Spec 自有的 evidence、相关模块签名、Mermaid-only 输出和固定附录契约仍以本插件模板为准。
+设计文档字段参考了 [XS-MLVP/spec_generator 的 chip-design-document 模板](https://github.com/XS-MLVP/spec_generator/blob/feat/chip-dv-spec-workflow/templates/chip-design-document/chip_design_document_template_zh.md)，仅吸收职责边界、事务模型、验证架构、形式化执行条件和场景字段；RTL2Spec 自有的 evidence、相关模块源码记录、Mermaid-only 输出和固定附录契约仍以本插件模板为准。
