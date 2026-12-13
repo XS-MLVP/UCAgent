@@ -1,7 +1,7 @@
 
 # Custom Tools
 
-Tools provide the capabilities required for an Agent to execute tasks, such as parsing files, statistical analysis, running simulations, or accessing domain services. It is recommended to inherit `UCTool` to obtain call counting, timeout handling, progress feedback, and MCP conversion support; acceptance rules are located in [Checker](07_checkers.md).
+Tools let an Agent parse files, compute statistics, run simulations, or call domain services. Extend `UCTool` for call counting, timeouts, progress updates, and MCP conversion. Put artifact validation rules in [Checkers](07_checkers.md).
 
 ## A Runnable Tool
 
@@ -32,7 +32,7 @@ class HelloTool(UCTool):
         return {"greeting": f"Hello, {who}!"}
 ```
 
-Tools should have a unique `name`, a clear `description`, and an `args_schema` with field descriptions. Returning strings or structured data is acceptable; however, if the Agent needs to continue using fields, a dictionary should be returned as a priority. Do not perform actual tasks in the constructor.
+Give each tool a unique `name`, a clear `description`, and an `args_schema` that describes each field. Return a dictionary if the Agent needs to reuse individual fields. Keep task execution out of the constructor.
 
 ## Registration and Invocation
 
@@ -43,11 +43,11 @@ ex_tools:
   - my_tools.HelloTool
 ```
 
-Temporary registration can be done using `--ex-tools my_tools.HelloTool`. Both configuration and CLI external tools are assembled; the `ex_tools` list across configuration files still follows the overall replacement rule. Tool classes or factories must support zero-argument invocation.
+To register a tool for one launch, pass `--ex-tools my_tools.HelloTool`. Tools from the CLI are added to the ones in the resolved configuration; between configuration files, a later `ex_tools` list replaces the entire earlier list. Tool classes and factories must be callable without arguments.
 
-Built-in short names are exported from `ucagent.core.tools` and are currently maintained via lazy export mapping in `ucagent/core/tools/__init__.py`. Project tools typically use the full module path. When runtime context, package resources, or independent distribution are required, use [plugins](09_plugins.md).
+The lazy export mapping in `ucagent/core/tools/__init__.py` defines short names for built-in tools. Use full import paths for project tools. Use [plugins](09_plugins.md) when a tool needs runtime context, package resources, or independent distribution.
 
-Local testing:
+Run this unit test where `my_tools` is importable to verify local calls and MCP conversion:
 
 ```python
 from my_tools import HelloTool
@@ -59,11 +59,16 @@ mcp_tool = to_mcp_tool(tool)
 assert mcp_tool.name == "Hello"
 ```
 
-After startup, you can view tools using `tool_list` and invoke them using `tool_invoke Hello {"who":"UCAgent"}`.
+After starting a task with the tool registered, inspect and call it in the Console or TUI:
+
+```text
+tool_list Hello
+tool_invoke Hello {"who":"UCAgent"}
+```
 
 ## File Paths and Permissions
 
-File tools should use the path and permission validation from `BaseReadWrite` to avoid relying on the current process directory or calling `os.path.abspath()` directly on user input:
+Use the task workspace as the root for file tools and validate paths and permissions with `BaseReadWrite`:
 
 ```python
 """Example workspace-aware text statistics tool."""
@@ -99,21 +104,21 @@ class TextLength(UCTool, BaseReadWrite):
         return {"path": path, "characters": len(text)}
 ```
 
-The example above also requires initializing the workspace context and cannot be used directly as a zero-argument `ex_tools`. For independent testing, first execute `tool = TextLength()`, then call `tool.init_base_rw(workspace, write_dirs=[], un_write_dirs=[])`. It is recommended to use the [plugin tool factory](09_plugins.md) for formal extensions to receive the workspace and read/write strategy to complete initialization; standard `ex_tools` assemblers do not automatically inject these values.
+`TextLength` needs workspace context before use. To test it on its own, create `tool = TextLength()` and call `tool.init_base_rw(workspace, write_dirs=[], un_write_dirs=[])` with an existing workspace path. To integrate it with a workflow, initialize it in a [plugin tool factory](09_plugins.md) using the provided workspace and read/write policy. `ex_tools` does not inject those values.
 
-`get_real_path` resolves workspace-relative paths; `check_file` validates the file and returns `(ok, error, real_path)`. Write tools must use `check_file(path, for_write=True, allow_missing=True)` and handle parent directories, existing files, and rollback on failure. Do not bypass configured writable or no-write directories.
+`get_real_path` resolves workspace-relative paths. `check_file` validates a path and returns `(ok, error, real_path)`. Write tools pass `for_write=True` to enforce the write policy, and pass `allow_missing=True` if they support creating files. Path validation does not create files; the tool must handle parent directories, existing files, and rollback on failure.
 
 ## Exposure via MCP
 
-The `to_mcp_tool` function requires `args_schema` to be a Pydantic `BaseModel` and does not support LangChain injected arguments. Once added to the external tools list, the tool will be exposed via UCAgent's MCP Server:
+`to_mcp_tool` requires `args_schema` to be a subclass of Pydantic `BaseModel` and does not support LangChain-injected arguments. In single mode, MCP exposes registered external tools that pass the workflow's tool filters:
 
 - `--mcp-server`: Includes the file operations tool group.
 - `--mcp-server-no-file-tools`: Omits this group; the basic `ReadTextFile` and external tools are still exposed, so custom tools must adhere to permissions themselves.
-- Default endpoint: `http://127.0.0.1:5000/mcp`, where the address is controlled by the MCP host/port parameters.
+- The default endpoint is `http://127.0.0.1:5000/mcp`. Use `--mcp-server-host` or `--mcp-server-port` to change it.
 
 The console can also execute `start_mcp_server [host] [port]`. Use `--mcp-server-no-file-tools` or `start_mcp_server --no-file-ops [host] [port]` only when the workflow does not require the omitted tools; see [MCP Integration](../01_start/03_mcp_mode.md) for validation rules.
 
-The following example uses the MCP SDK installed as a dependency of UCAgent, without needing to install the `fastmcp` client package separately:
+Start MCP for a task with `Hello` registered, then connect with the MCP SDK installed with UCAgent:
 
 ```python
 """Call the Hello tool on a running UCAgent MCP server."""
@@ -138,8 +143,8 @@ if __name__ == "__main__":
 
 ## Long Tasks and Debugging
 
-Long tasks can report progress by calling `self.put_alive_data(message)` within `_run`. For MCP calls requiring log pushing, `sync_block_log_to_client` can be enabled. The default tool timeout in UCAgent comes from `common.agent.call_time_out` in `setting.yaml`; the client also needs to configure sufficient call timeouts.
+Long-running tools can call `self.put_alive_data(message)` from `_run` to report progress. To send logs to the MCP client, pass `sync_block_log_to_client=True` when creating the tool. The default tool timeout comes from `common.agent.call_time_out` in `ucagent/setting.yaml`. Configure the MCP client with a long enough call timeout as well.
 
-If a tool is not found, first check module imports, zero-argument construction, `ex_tools`, ignore lists, and `args_schema`. If a call fails, then check input paths, permissions, dependencies, and timeouts. Tests should cover success, missing files, invalid paths, and erroneous inputs, verifying both local invocation and MCP conversion.
+If a tool is missing, check its import path, zero-argument construction, `ex_tools`, tool filters, and `args_schema`. If a call fails, check paths, permissions, dependencies, and timeouts. Test a successful call, missing files, paths outside the workspace, and invalid inputs. Verify local calls and MCP conversion.
 
 For tool implementations in a complete workflow, see [Mini Example](08_mini_example.md); context and delivery methods for independent extensions are covered in [Plugin Development and Release](09_plugins.md).

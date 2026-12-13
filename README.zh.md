@@ -134,9 +134,6 @@ make test_Adder  # 准备 workspace/Adder 并自动开始 Adder 单任务验证
 | 工作流 | 用途 |
 | --- | --- |
 | `toffee-ut:ut` | 新 DUT 的完整 UT 验证 |
-| `unittest:unittest` | UnitTest 的测试、覆盖率和 Bug 分析流程 |
-| `unittest:incremental` | 在已有 UnitTest 测试工作区中补充验证 |
-| `unittest:vibe` | 轻量编码或调查任务 |
 
 当前源码的新单任务默认加载 `toffee-ut:ut`，用户配置可覆盖；pip 发布版以安装后的帮助为准。Global 根据对话选择工作流，以上请求明确使用 ToffeeUT。
 
@@ -148,6 +145,8 @@ make test_Adder APPLICATION=toffee-ut:ut  # 显式选择 ToffeeUT 工作流运�
 
 Formal、RTL2Spec、DesignWithPPA、ACT4 等扩展在源码仓库中提供，不随框架 wheel 分发。其他工作流及其输入要求见[工作流指南](https://ucagent.open-verify.cc/content/01_start/05_architecture/)。
 
+在源码仓库中无需模型即可运行[单元测试回归示例](examples/ToffeeUT/README.md)。仿真器配置和报告位置见[仿真器指南](https://ucagent.open-verify.cc/content/02_usage/15_simulators/)；旧工程见 [UnitTest 迁移说明](ucagent/applications/UnitTest/README.md)。
+
 ## 查看结果与继续任务
 
 以下以默认目录下的 ToffeeUT 示例为准，路径均相对于启动命令时所在的目录；选择其他工作流或自定义工作区、输出目录时，以实际配置为准：
@@ -157,7 +156,7 @@ Formal、RTL2Spec、DesignWithPPA、ACT4 等扩展在源码仓库中提供，不
 
 其中 `docs/` 保存规格与交付报告，`tests/` 保存测试，`results/` 保存运行记录和覆盖率。详细说明见[结果分析](https://ucagent.open-verify.cc/content/01_start/06_summary/)。
 
-Global 中输入“继续任务 task-000001”（替换为实际任务 ID）可恢复暂停任务。单任务控制台使用 `status` 查看进度，`loop` 继续。
+Global 中输入“继续任务 task-000001”（替换为实际任务 ID）可恢复暂停任务。单任务控制台使用 `task_status` 查看进度，`loop` 继续。
 
 相同 workspace 用于恢复原项目。另建项目可指定新目录：pip 使用 `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`；源码使用 `make multi MULTI_WORKSPACE=workspace_B`。
 
@@ -190,7 +189,7 @@ Global 中输入“继续任务 task-000001”（替换为实际任务 ID）可�
 
 在 **Global 对话框**中直接描述任务，也可输入 `/agents` 查看 Agent 状态、`/help` 查看命令。输入 `/quit` 退出 Global 并回收子进程。
 
-在 **单任务或 Super 的 Console** 中，`status` 查看状态，`tool_list` 列出工具，`loop` 继续任务，`help` 查看命令。单任务 TUI 中输入 `q` 返回普通 Console，输入 `tui` 可重新进入界面；结束整个单任务实例使用 `shutdown`。
+在 **单任务或 Super 的 Console** 中，`task_status` 查看阶段进度，`status` 查看运行统计，`tool_list` 列出工具，`loop` 继续任务，`help` 查看命令。单任务 TUI 中输入 `q` 返回普通 Console，输入 `tui` 可重新进入界面；结束整个单任务实例使用 `shutdown`。
 
 更多操作见 [TUI 使用说明](https://ucagent.open-verify.cc/content/02_usage/04_tui/)和 [Global Agent 指南](https://ucagent.open-verify.cc/content/02_usage/13_global_agent/)。
 

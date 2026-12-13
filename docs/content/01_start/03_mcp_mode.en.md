@@ -6,7 +6,7 @@ MCP integration has two usage modes:
 1. **Command-line backend (recommended)**: Launch UCAgent using `--backend=opencode`, `--backend=codex`, etc. UCAgent starts the MCP Server, renders the client configuration, and invokes the external Code Agent, typically requiring only one terminal.
 2. **Manual dual-terminal**: Start only the UCAgent MCP Server, then manually start the MCP client in another terminal. This is suitable for debugging connection and interaction flows.
 
-The LangChain backend in normal mode does not require MCP. This page uses ToffeeUT for both integration methods. The standalone listener opened by `--mcp-server` defaults to `http://127.0.0.1:5000/mcp` and provides the workflow's file tools.
+The LangChain backend in normal mode does not require MCP. This page demonstrates both integration methods with a unit testing task. The standalone listener opened by `--mcp-server` defaults to `http://127.0.0.1:5000/mcp` and provides the workflow's file tools.
 
 ## 3.1 Prerequisites
 
@@ -16,31 +16,31 @@ Prepare Adder's RTL, specifications, and `workspace/Adder/` workspace as shown i
 
 ## 3.2 Using the Command-line Backend
 
-First [install OpenCode V2](00_installation.en.md), then configure its model and credentials as described in the [OpenCode provider guide](https://opencode.ai/v2/docs/providers). UCAgent uses OpenCode's model configuration; to select a model explicitly:
+First [install OpenCode V2](00_installation.md#3-configure-the-model-backend), then configure its provider and credentials as described in the [OpenCode provider guide](https://opencode.ai/docs/providers). With no UCAgent model overrides, the backend uses OpenCode's configuration. To select a model explicitly, pass the `provider/model` ID shown in OpenCode:
 
 ```bash
 export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 ```
 
-Start ToffeeUT with OpenCode:
+Start unit testing with OpenCode:
 
 ```bash
 ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
-The CLI backend starts a private authenticated MCP endpoint before model work. Use `--mcp-server` to additionally expose a listener for manually connected clients. Client profiles live under `ucagent/core/backends/assets`.
+The CLI backend starts a private authenticated MCP endpoint before model work. In the example, `--mcp-server` opens an additional listener for manually connected clients, and `--mcp-server-port -1` assigns it an available port. Client profiles live under `ucagent/core/backends/assets`.
 
-## 3.3 Manual Dual-Terminal Integration (Using Codex as an Example)
+## 3.3 Manual Dual-Terminal Integration (Using Codex as an Example) {#33-manual-dual-terminal-integration-using-codex-as-an-example}
 
-In Terminal A, start ToffeeUT and the MCP Server, then wait for Terminal B to connect:
+In Terminal A, start the unit testing task and its MCP Server, then wait for Terminal B to connect:
 
 ```bash
 ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend codex --no-embed-tools --mcp-server --tui
 ```
 
-When not entering `loop`, UCAgent waits for the client in Terminal B to call tools. Codex login and model configuration must be completed in Terminal B; see its client documentation.
+Leave Terminal A waiting after the command above, without entering `loop`. Codex uses the login and model configuration in Terminal B; see the [Codex documentation](https://developers.openai.com/codex/extend/mcp).
 
 For a tool-only service, omit `--tui`. Without `--loop` or an explicit model command, the service waits for clients and does not create or probe the main model. Enabled embedding/review capabilities retain their requirements; see [Runtime Control](../02_usage/10_runtime_control.md).
 
@@ -66,17 +66,17 @@ codex
 After the client starts, ask it to read the role and task information before executing the current stage. For example:
 
 ```text
-Please use the RoleInfo tool to get role information, then read the files required for the current task and complete verification. Use UCAgent's ReadTextFile to read the phase reference_files to register reading records; all file operations must remain within the current workspace.
+Use RoleInfo to get role information, then CurrentTips to identify the current stage. Use UCAgent's ReadTextFile to read the stage's reference_files so the reads are recorded, then complete the stage's verification work. Keep all file operations within the current workspace.
 ```
 
-If the Code Agent pauses, first check `status` and `current_tips` in Terminal A, fix the issues, and then enter a continuation prompt in the client. MCP client configuration formats vary; please refer to the client documentation. You only need to point the address to the `/mcp` endpoint.
+If the Code Agent pauses, first check `task_status` and `current_tips` in Terminal A, fix the issues, and then enter a continuation prompt in the client. MCP client configuration formats vary; please refer to the client documentation. You only need to point the address to the `/mcp` endpoint.
 
 ## 3.4 Ports, Permissions, and Security
 
 - In single mode, `--mcp-server-no-file-tools` omits the file operation group but retains basic `ReadTextFile`, stage, and registered extension tools. It is usable only when the final tool set meets workflow requirements; native client tools do not count as MCP tools.
 - `--mcp-server` additionally exposes the file operation tool group. `--no-write` restricts writes by UCAgent tools; permissions for the client's own file tools must be configured separately.
-- For remote access, explicitly set `--mcp-server-host` and restrict sources at the network layer; the default `127.0.0.1` only allows local connections.
-- The endpoint address, port, and client timeout must be consistent; if the connection fails, first check UCAgent logs and port usage, then check the client configuration.
+- The standalone listener does not require authentication and binds to `127.0.0.1` by default. For remote access, explicitly set `--mcp-server-host` and restrict access at the network layer.
+- The client URL must match the listener's host, port, and `/mcp` path. If the connection fails, first check UCAgent logs and port usage, then check the client configuration.
 
 MCP calls share the instance's tools and stage rules, but are not Console/HTTP command submissions and do not automatically receive runtime API operation IDs. See [Runtime Control](../02_usage/10_runtime_control.md) for interface and cancellation boundaries.
 
@@ -84,7 +84,7 @@ Task workflows can declare required tools through `runtime_options.required_mcp_
 
 ## 3.5 Stopping and restarting the service
 
-Use `stop_mcp_server` in the Console or TUI console to stop MCP, inspect it with `mcp_server_status`, and restart with `start_mcp_server [host] [port]`. Shutdown actively closes this service's idle SSE notification connections without affecting other MCP instances. Active tool requests can finish within the 60-second HTTP graceful shutdown deadline. Requests exceeding that deadline are still cancelled and logged as timeout errors.
+Use `stop_mcp_server` in the Console or TUI console to stop the standalone MCP listener, inspect it with `mcp_server_status`, and restart with `start_mcp_server [host] [port]`. Shutdown actively closes this service's idle SSE notification connections without affecting other MCP instances. Active tool requests can finish within the 60-second HTTP graceful shutdown deadline. Requests exceeding that deadline are still cancelled and logged as timeout errors.
 
 The stop command waits up to five seconds for the background thread. If the thread remains alive, the command reports `still shutting down` and retains service ownership, preventing a replacement instance from starting. Wait for active calls to finish, then query status or retry `stop_mcp_server`. Success is reported only after the thread exits. A timed-out startup whose cleanup is still pending retains the same status and stop controls.
 

@@ -3,36 +3,35 @@
 
 UCAgent 按扩展提供的能力区分两种项目。
 
-- **Application（应用）** 声明至少一个 `Plugin.workflows`，为完整任务提供工作流入口，例如 `unittest` 和 `formal`。可以用 `ucagent <app-id>` 启动。
+- **Application（应用）** 声明至少一个 `Plugin.workflows`，为完整任务提供工作流入口，例如 `toffee-ut` 和 `formal`。可以用 `ucagent <app-id>` 启动。
 - **Plugin（插件）** 的 `Plugin.workflows` 为空，通过 `--plugin <id-or-path>` 接入任务，提供 Tool、Checker、Skill、guide_doc、命令或 hook 等能力。应用也可以贡献这些能力。
 
 两类项目共用 `Plugin` 描述符、`ucagent.plugins` entry point 和本地 `ucagent-plugin.toml` 清单。安装后通过 entry point 发现，源码开发时也可以配置搜索路径。Global 从发现的扩展声明建立工作流目录，实际任务激活所选的扩展及其工作流所属应用。
 
-显式 `--plugin <ID>` 优先解析已安装发行包与配置的搜索路径；两者均无匹配时，
-才按清单在框架随附的 `ucagent/applications/` 集合中查找，不依赖当前工作目录。
+按 ID 选择应用或插件时，加载器先查已安装发行包和配置的搜索路径，两个来源同时匹配会报歧义。两者均无匹配时，才查找框架安装目录或源码树中的 `ucagent/applications/` 集合。
 
 `ucagent/applications/RTL2Spec/` 提供文档生成应用，`ucagent/applications/DesignWithPPA/` 展示自定义
 Tool、Checker、模板、Skill 与工作流的组合。
 
 应用可以用 `Plugin(default_workflow="review", ...)` 指定默认工作流，值必须是该应用在 `workflows` 中声明的工作流名。启动应用和 `prepare-workspace --application` 优先使用选择器中的显式工作流名，其次使用声明的默认工作流，再依次选择与应用 ID 同名的工作流和首个声明的工作流。运行 `prepare-workspace` 时，所选工作流须声明 `PluginWorkflow.prepare_workspace`。`--validate-plugin` 的 `default_workflow` 字段显示实际生效的默认工作流名。
 
-## 应用选择与组合
+## 应用选择与组合 { #application-selection }
 
 `--application` 可重复，值为应用 ID 或 `应用ID:工作流名`。一个裸应用使用其默认工作流；多个应用必须且只能有一个值显式指定工作流，其他应用只提供公共能力。参数顺序不决定工作流归属。重复应用、空工作流名和多个工作流入口均报错。
 
 ```bash
 ucagent ./workspace Adder --application toffee-ut
-ucagent ./workspace Adder --application toffee-ut:ut --application unittest
-ucagent toffee-ut:ut ./workspace Adder --application unittest
+ucagent ./workspace Adder --application toffee-ut:ut --application formal
+ucagent toffee-ut:ut ./workspace Adder --application formal
 ```
 
-最后两条等价：应用前缀转换为一个 `--application`，没有额外优先权。因此 `ucagent toffee-ut ./workspace Adder --application unittest` 缺少唯一的显式工作流，会报错。`--plugin` 只加载没有工作流的普通插件，应用应通过 `--application` 加载。
+当 Formal 可被发现时（例如已经安装），最后两条等价：应用前缀转换为一个 `--application`，没有额外优先权。`--plugin` 只加载没有工作流的普通插件，应用通过 `--application` 加载。
 
 配置使用同一种选择器列表：
 
 ```yaml
 applications:
-  - unittest
+  - formal
   - toffee-ut:ut
 plugin:
   selectors: []
@@ -41,7 +40,7 @@ plugin:
 
 `plugin.search_paths` 提供本地应用与插件项目或集合目录；发现不等于激活。应用选择器使用清单中的 ID，本地源码通过搜索路径定位。CLI 提供的 application 列表整体替换配置中的 `applications`；CLI 插件列表同样替换 `plugin.selectors`。`applications: []` 表示不加载业务工作流，框架默认列表为 `[toffee-ut]`。
 
-附加应用只贡献应用级 Tool、Checker、公共 guide_doc、Skill 和 hook，不加载它的工作流 YAML、阶段、模板和流程专属资源或依赖。公共能力必须满足自己的配置和依赖要求；工具仍受当前任务工具筛选规则约束。冲突应报错，不按列表顺序覆盖。
+附加应用只贡献应用级能力，如 Tool、Checker、公共 guide_doc、Skill、命令和 hook；它的工作流 YAML、阶段、模板、专属资源及依赖不跟随激活。公共能力必须满足自己的配置和依赖要求；工具仍受当前任务的工具筛选规则约束。名称冲突会报错。
 
 内部 `workflow_ref` 是解析后的完整身份（例如 `toffee-ut:ut`），用于恢复校验与跨应用交接，不是额外的用户配置。`workflow_config_file` 是独立文件基线接口，不能与不同的应用工作流同时选择。Global 的 `multi.global.policy.application_selectors` 用于目录来源，不是应用执行列表；只有具体任务选择才适用唯一工作流规则。
 
@@ -79,7 +78,8 @@ from ucagent.util.log import info, warning
 | :--- | :--- |
 | `ucagent.core.checkers` | `BashScriptChecker`, `BatchTask`, `Checker` |
 | `ucagent.core.checkers.base` | `format_stage_args_examples` |
-| `ucagent.core.workspace.preparation` | `rtl_source`、`picker_export_command` |
+| `ucagent.core.plugins` | `load_plugin`（加载依赖应用的 Python 能力，不激活其工作流） |
+| `ucagent.core.workspace.preparation` | `rtl_source`、`picker_export_command`、`PICKER_SIMULATORS`、`simulator_rw_mode` |
 | `ucagent.util.config` | `get_config` |
 | `ucagent.util.diff_ops` | `append_ignore_file`, `get_current_branch`, `get_dirty_files`, `get_untracked_files`, `git_add_and_commit`, `has_untracked_files`, `init_git_repo`, `is_dirty`, `new_branch` |
 | `ucagent.util.file_policy` | `deepest_matching_write_entry`, `is_file_writeable`, `wildcard_entry_overlaps`, `write_entry_has_wildcards` |
@@ -93,11 +93,8 @@ from ucagent.util.log import info, warning
 插件不得复制锁或在导入时创建替代锁。`functions`、`diff_ops` 等模块可以通过
 模块别名调用表中函数，但模块导入不代表其全部属性都受支持。
 
-依赖内部根包转发的代码需要迁移：例如 `from ucagent import info` 改为
-`from ucagent.util.log import info`，波形路径函数使用
-`ucagent.util.waveform_viewer.resolve_workspace_path` 的原始名字。
-`RuntimeHost`、`Console` 和私有界面组件不再从根包导出；框架实现与内部测试
-应从所属模块导入，插件应使用公开的扩展协议。不会保留猜测子模块的导入回退。
+例如日志函数使用 `from ucagent.util.log import info`，波形路径函数使用
+`ucagent.util.waveform_viewer.resolve_workspace_path`。`RuntimeHost`、`Console` 和私有界面组件属于框架内部实现；插件应使用公开的扩展协议。
 
 插件模板、Skill 源脚本和生成 Python 的字符串遵守同一约定。
 `tests/test_plugin_import_boundaries.py` 检查实际插件源码和支持名单，
@@ -107,10 +104,9 @@ from ucagent.util.log import info, warning
 ## 同仓维护的内置与可选插件
 
 同仓插件维护在 `ucagent/applications/` 下（插件加载器即 `ucagent/core/plugins.py`）。
-发行口径分两类：框架 wheel 把 ToffeeUT 和 UnitTest（含共享库 `common`）作为 package data 一并
-打入（由 `pyproject.toml` 的 `ucagent.applications` package-data 键、`packages.find`
-exclude 与 `MANIFEST.in` prune 共同圈定范围）。
-UnitTest 和 ToffeeUT 随框架安装并使用 Toffee 2。其余插件不随核心安装，作为独立发行包按需发布。无论哪种口径，插件的
+框架 wheel 将 ToffeeUT 作为 package data 随框架发布（由 `pyproject.toml` 的 `ucagent.applications`
+package-data 键、`packages.find` 的 exclude 与 `MANIFEST.in` 的 prune 共同圈定范围）。
+其余插件作为独立发行包按需发布。无论哪种口径，插件的
 日常开发都应限定在自己的目录中：依赖、入口、配置、资源、测试和维护命令均由插件
 管理，不向核心的依赖清单、默认配置或 Tool/Checker 导出表添加插件内容。
 
@@ -127,17 +123,17 @@ UnitTest 和 ToffeeUT 随框架安装并使用 Toffee 2。其余插件不随核�
 使用同一提交的 UCAgent 在本地执行插件验证；新增插件无需添加根目录 CI workflow。
 只有公共插件接口或仓库级基础设施发生变化时，才需要同步修改对应核心文件。
 
-当前同仓插件如下。各插件的运行依赖、案例及维护命令见对应 README：
+当前同仓应用如下。各应用的运行依赖、案例及维护命令见对应 README：
 
-| 项目 | 插件 ID / 工作流 | 主要用途 |
+| 项目 | 应用选择器 | 主要用途 |
 | :--- | :--- | :--- |
-| [unittest](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) | `unittest:unittest` / `unittest:incremental` / `unittest:vibe` | UnitTest 工程的全量验证、增量验证和 Vibe 协作 |
-| [formal](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/Formal/README.md) | `formal:formal` | SystemVerilog Assertions 形式化验证（规划/SVA/环境/覆盖率/反例/报告） |
-| [DesignWithPPA](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/DesignWithPPA/README.md) | `design-with-ppa:unit-design-tdd` | 测试驱动 RTL 设计与 PPA 优化 |
-| [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` | 基于 XiangShan 源码和生成 RTL 的证据，交付中文设计与功能检测点文档 |
+| [ToffeeUT](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/README.md) | `toffee-ut:ut` / `toffee-ut:adopt` / `toffee-ut:review` / `toffee-ut:fix` / `toffee-ut:bug_review` | DUT 单元测试、接手现有工程、逐例复核和试修、独立调试 |
+| [Formal](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/Formal/README.md) | `formal:formal` | 基于 SystemVerilog Assertions 的形式化验证 |
+| [DesignWithPPA](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/DesignWithPPA/README.md) | `design-with-ppa:unit-design-tdd` / `design-with-ppa:repo-module-tdd` | 测试驱动 RTL 设计与 PPA 优化 |
+| [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` / `rtl2spec:generic-design-document` 及各自的 `-fmagent` 变体 | 根据 XiangShan 或通用 RTL 工程的证据生成设计与功能检查点文档 |
+| [ACT4](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/README.md) | `act4:privileged-suite-generation` / `act4:unprivileged-suite-generation` / `act4:xiangshan-v3-handoff` | RISC-V ACT4 测试资产生成、验收与交接 |
 
-UnitTest 及其共享库 `common` 已随核心包内置，无需单独安装。其余插件先安装核心，
-再从 UCAgent 仓库根目录按需安装，例如：
+ToffeeUT 无需单独安装。其余插件先安装核心，再从 UCAgent 仓库根目录按需安装，例如：
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec
@@ -153,17 +149,13 @@ ucagent --validate-plugin rtl2spec
 引用，不要求每个插件各放一套同名文件；CLA、CCLA 同样沿用仓库约定。第三方代码或资产
 随附的许可证与归属声明仍需保留。
 
-插件专属内容留在插件目录：`README.md` 只介绍安装和使用；实现结构、测试与打包命令
-写入 `docs/development.md`，工作流细节、工具接口和问题排查等内容按需放在 `docs/`。
-插件专属技术说明不写入根目录的通用政策文件。
+按读者要完成的任务安排文档。`README.md` 给首次使用者：怎样启动、怎样找到结果。操作者的续跑、配置与排障放在应用的 `docs/`；维护者查入口、改规则、运行测试和打包时读 `docs/development.md`。可参考 [Diátaxis](https://diataxis.fr/) 区分教程、操作、参考和解释，不必为小插件凑齐四份文件。
+
+`guide_doc/`、阶段提示和工具诊断写给正在执行任务的 Agent：列出当前要用的输入、动作、产物、验收条件和缺证据时的下一步。保留可以直接使用的完整工件示例。开发过程、旧协议对照、未实现的提案和机器安装记录不属于运行指南；同一规范只在一处维护，其他文档给链接。
 
 ### 发行包中的许可证
 
-同仓插件采用根目录 `LICENSE` 的 Apache-2.0 许可，发行包 metadata 必须与之保持一致。
-源码仓库只维护根目录的许可证和版权声明；插件的 `setup.py` 在 setuptools 构建期间复制
-根目录 `LICENSE`、`NOTICE.md`，构建结束后清理临时副本。sdist 包含这两个文件及构建脚本；
-从解压的 sdist 构建 wheel 时使用随包副本，无需访问 UCAgent 仓库。wheel 将副本存放在
-`.dist-info/licenses/` 中。RTL2Spec 和 DesignWithPPA 的 `setup.py` 提供了实际示例。
+发行包的许可 metadata 必须与所包含的代码和资产一致。以沿用根目录 Apache-2.0 许可的 RTL2Spec 和 DesignWithPPA 为例，`setup.py` 在 setuptools 构建期间复制根目录 `LICENSE`、`NOTICE.md`，构建结束后清理临时副本。sdist 包含这两个文件和构建脚本，从解压的 sdist 构建 wheel 时可直接使用随包副本。wheel 将副本存放在 `.dist-info/licenses/` 中。随包分发采用其他许可证的文件时，还须保留其许可和归属信息。
 
 在插件的 `pyproject.toml` 中声明：
 
@@ -231,6 +223,20 @@ DesignWithPPA/
 同仓插件遵守相同结构，项目根位于 `ucagent/applications/<项目目录>/`。加载器按清单定位项目，
 不依赖父目录名称。标准结构不要求保留空目录。
 
+### 按变更原因划分模块
+
+[ISO/IEC 25010 的模块性](https://www.iso.org/standard/78176.html)关注一处改动会波及多少其他组件。可用下面三个问题检验项目结构；示例目录树不是加载协议。
+
+| 设计问题 | 在扩展里的做法 |
+|---|---|
+| 哪两件事会因不同原因而改变？（[Parnas：信息隐藏](https://doi.org/10.1145/361598.361623)） | 阶段顺序和提示归工作流，验收判据归业务规则，解析文件或取得执行证据归相应的业务模块。改变报告的读取方式，不应迫使每个 Checker 改写判据。 |
+| 调用者为回答一个业务问题，需要知道多少细节？（[Ousterhout：深模块](https://web.stanford.edu/~ouster/cgi-bin/cs190-winter18/lecture.php?topic=modularDesign)） | 给出能直接回答问题的接口，如“此条执行属于哪个构建”。让读取方处理路径、版本和来源校验。只有一项简单判断时直接写在规则里，无需再包一层类。 |
+| 同一个决定要手工同步几次？（[DRY：同一项知识只维护一份](https://media.pragprog.com/titles/tpp20/dry.pdf)） | 阶段 Checker、工具和离线命令若要作同一判断，应调用同一条规则。两个工作流都读同一份报告，不代表它们有同样的写权限或通过条件。 |
+
+复用框架已有的阶段管理、批次处理和工具接口。另一个应用碰巧处理同一种文件时，先核对它认定成功的条件；只共用适用的证据读取方法，不必连同它的整套工作流和权限一起搬过来。
+
+用命令或业务对象给入口命名。若一个应用有多个工作流，各自的启动代码可以与同名 YAML 放在一起，由 `plugin.py` 显式登记；纯工具插件不需要工作流目录。请第一次接手的人从工作流名或工具名找实现，再举一个“看似通过、实际不该放行”的例子。前者检验是否找得到，后者检验规则能否读懂。[如何写一条可核对的 Checker 规则](07_checkers.md#从阶段目标写到验收规则)
+
 ## 本地引导清单
 
 源码态项目根目录必须包含 `ucagent-plugin.toml`：
@@ -247,23 +253,25 @@ python_path = "src"
 - `schema_version`：当前必须为 `1`；
 - `name`：稳定插件 ID，必须和 provider 返回的 `Plugin.name` 完全一致；
 - `entry`：`module.path:provider` 形式的 provider；
-- `python_path`：相对项目根目录的 Python 导入根。
+- `python_path`：Python 导入根，接受一个非空路径或非空路径列表。第一项必须在当前项目根内，供 provider 导入；后续项可指向依赖项目（如 `../OtherApplication/src`）。相对路径以当前项目根为基准。
 
 清单和 `python_path` 仅用于本地源码加载。安装后的 wheel 使用发行包 entry point，
 不依赖本地清单，但 wheel 中可以保留同一份项目清单用于源码开发和审查。
 
 ## 安装态自动发现
 
-插件的 `pyproject.toml` 必须注册 `ucagent.plugins` entry point：
+以下是 DesignWithPPA 当前 `pyproject.toml` 的 metadata 摘录，用于展示 `ucagent.plugins` entry point。开发自己的插件时，应替换为该项目的发行包名称、版本号和依赖范围：
 
 ```toml
 [project]
 name = "ucagent-design-with-ppa"
-version = "0.2.0"
+version = "0.4.7"
 requires-python = ">=3.11"
 dependencies = [
-  "UCAgent>=2.0.0,<3.0.0",
+  "UCAgent>=2.4.0,<3.0.0",
+  "uc-toffee[runner]>=2.4,<3",
   "vcdvcd>=2.3.5,<3.0.0",
+  "pylibfst>=0.2.1,<0.3.0",
 ]
 
 [project.entry-points."ucagent.plugins"]
@@ -280,16 +288,17 @@ design-with-ppa = "design_with_ppa.plugin:get_plugin"
 python3 -m pip install ./ucagent/applications/DesignWithPPA
 ucagent --list-plugins
 ucagent --validate-plugin design-with-ppa
-ucagent <workspace> <dut> --application design-with-ppa
 ```
+
+启动设计任务前，按上表中 DesignWithPPA 的 README 准备工作区及对应流程的外部工具。
 
 `--list-plugins` 列出可发现的应用和插件，每行用 Tab 分隔 ID、类型（`application` 或 `plugin`）和简介。简介来自 `Plugin.description`，折叠为单行并限制在 80 个字符内。截断处显示 `...`。
 `--list-apps` 使用同样的格式，只列出应用。两个命令都会加载 provider 读取描述符，跳过依赖可用性检查。provider 的标准输出和加载失败诊断会写入 stderr。
-`--validate-plugin <id-or-path>` 校验所选扩展的 API、UCAgent 版本、Python 依赖、外部命令和资源，JSON 输出包含 `kind` 和已声明的 `launch_hooks`。
+`--validate-plugin <id-or-path>` 校验所选扩展的 API、UCAgent 版本、资源以及扩展级的 Python 依赖和外部命令。工作流级依赖会列在 JSON 的 `workflows` 中，实际选择该工作流时才检查。JSON 还包含 `kind` 和已声明的 `launch_hooks`。
 
 ## 源码态配置搜索
 
-不安装插件时，在任一正常配置层增加 `plugin.search_paths`：
+使用源码项目时，在用户设置、工作区设置或 `--config` 等启动配置中设置 `plugin.search_paths`；应用工作流基线只有选定应用后才加载：
 
 ```yaml
 plugin:
@@ -312,20 +321,21 @@ plugin:
 
 Master/Global 启动子任务时会传递已解析的应用来源，本地来源固定为绝对清单路径。子任务沿用该来源，不会因工作目录改变或已安装的同名应用而重新选择。仅作为配置引用来源的应用不会因此激活工作流或运行时扩展。
 
-通过搜索路径加载源码应用；如果同 ID 也已安装，需要先消除来源冲突：
+从仓库根目录使用源码应用。以下将 DesignWithPPA 的默认案例准备到 `./workspace`；按 ID 启动前，先消除该 ID 的安装态与源码搜索路径冲突。
 
 ```bash
-ucagent --validate-plugin /opt/ucagent-ucagent/ucagent/applications/DesignWithPPA
-ucagent <workspace> <dut> \
-  --application design-with-ppa --override 'plugin.search_paths=["/opt/ucagent-ucagent/ucagent/applications/DesignWithPPA"]'
+ucagent --validate-plugin ./ucagent/applications/DesignWithPPA
+make -C ucagent/applications/DesignWithPPA prepare-verilog-case VERILOG_WORKSPACE="$PWD/workspace"
+ucagent ./workspace LowPrecisionMatMul2x2 \
+  --application design-with-ppa --override 'plugin.search_paths=["./ucagent/applications/DesignWithPPA"]'
 ```
 
-使用稳定 ID 的配置示例：
+如果 `./config.yaml` 的 `plugin.search_paths` 已包含 `./ucagent/applications/DesignWithPPA`，也可用该配置查找并启动：
 
 ```bash
-ucagent --config config.yaml --list-plugins
-ucagent <workspace> <dut> \
-  --config config.yaml \
+ucagent ./workspace LowPrecisionMatMul2x2 --config ./config.yaml --list-plugins
+ucagent ./workspace LowPrecisionMatMul2x2 \
+  --config ./config.yaml \
   --application design-with-ppa
 ```
 
@@ -334,47 +344,25 @@ ucagent <workspace> <dut> \
 
 ## Provider 与运行时上下文
 
-Provider 返回 `ucagent.core.plugins.Plugin`：
+Provider 返回根包公开的 `Plugin` 描述符。例如，下面展示了 DesignWithPPA 工厂创建 `AnalyzePPA` 的调用；实际 provider 通过 `tool_factories=(create_tools,)` 注册工厂，并在同一描述符中注册工作流和其他能力。
 
 ```python
-from pathlib import Path
+from ucagent import PluginContext
 
-from ucagent import CommandRequirement, Plugin, PluginContext
-
-from .checkers import TimingBudgetChecker
-from .my_tool import MyTool
+from .ppa import AnalyzePPA, resolve_ppa_config
 
 
-def create_tools(context: PluginContext):
+def create_tools(context: PluginContext) -> list[AnalyzePPA]:
+    """Bind the area, timing, and power tool to this task."""
     return [
-        MyTool(
+        AnalyzePPA(
             workspace=str(context.workspace),
             output_dir=context.output_dir,
             write_dirs=list(context.write_dirs),
             un_write_dirs=list(context.un_write_dirs),
+            analysis_config=resolve_ppa_config(context.cfg),
         )
     ]
-
-
-def get_plugin():
-    root = Path(__file__).resolve().parent
-    return Plugin(
-        name="design-with-ppa",
-        version="0.2.0",
-        description="Pre-layout PPA analysis and design workflows.",
-        root=root,
-        tool_factories=(create_tools,),
-        checkers=(TimingBudgetChecker,),
-        guide_doc_paths=(root / "guide_doc",),
-        skill_paths=(root / "skills",),
-        requires_ucagent=">=2.0.0,<3.0.0",
-        python_requirements=("vcdvcd>=2.3.5,<3.0.0",),
-        command_requirements=(
-            CommandRequirement("Yosys", ("yosys",)),
-            CommandRequirement("OpenSTA", ("sta", "opensta")),
-        ),
-        assets=(root / "assets" / "reference.lib",),
-    )
 ```
 
 `Plugin` 的能力字段均默认为空：
@@ -386,19 +374,22 @@ def get_plugin():
 | `guide_doc_paths` | 插件激活时合入 runtime `guide_doc` 的文件或目录 |
 | `skill_paths` | 插件激活且 Skill 功能开启时复制的 Skill 集合目录 |
 | `workflows` | 可选择的完整配置入口及该工作流专属资源 |
-| `manager_tools` | 扩展可由工作流选择的阶段管理工具 |
-| `runtime_hooks` | 显式提供配置快照与阶段开始 hook |
+| `manager_tools` | 注册可无参实例化的 `ManagerTool` 子类，由框架调用 `bind(manager)` 绑定当前任务 |
+| `runtime_hooks` | 注册运行期 hook 工厂，可提供快照、阶段开始等扩展点 |
 | `command_factories` | 向实例共享注册表贡献 Console/TUI/HTTP 命令 |
 | `launch_hooks` | 通过 `PluginLaunchHooks` 提供自定义帮助和启动前回调 |
 
 允许所有能力字段为空，便于先发布和验证插件的 metadata、依赖及资产合同，再逐步增加
 能力。实际发行版本应至少提供一种对用户有用的能力或资产。
 
+阶段管理工具仅在工作流 YAML 的 `manager_tools` 列表按工具名声明后启用。例如 ToffeeUT 注册 `RunToffee`，`toffee-ut:ut` 的 YAML 使用 `manager_tools: [RunToffee]`。
+
 `PluginContext` 在配置解析完成后传给工具工厂，包含：
 
 | 字段 | 合同 |
 | :--- | :--- |
 | `workspace` | 当前 workspace 的绝对 `Path` |
+| `dut_name` | 当前任务的 DUT 名 |
 | `output_dir` | 相对 workspace 的输出目录 |
 | `write_dirs` | 最终解析的可写目录元组 |
 | `un_write_dirs` | 最终解析的禁止写目录元组 |
@@ -406,7 +397,7 @@ def get_plugin():
 | `plugin_root` | 当前插件 provider 包目录的绝对 `Path` |
 
 工具必须继承 `UCTool`，使用 Pydantic `BaseModel` 作为 `args_schema`，并遵守 workspace
-路径和读写策略。一个工厂可以返回一个工具或工具列表。UCAgent 会拒绝非 `UCTool`、
+路径和读写策略。一个工厂可以返回一个工具、列表或元组。UCAgent 会拒绝非 `UCTool`、
 插件间同名工具以及和核心/外部工具同名的工具。插件工具进入 Agent 与 MCP 的同一标准
 过滤流程，因此 `tools.ignore_tools` 和 `tools.selected_tools` 都会生效。
 
@@ -430,7 +421,7 @@ def get_plugin():
 
 启动回调按扩展激活顺序同步执行。任一回调返回退出码或抛出异常后，启动器停止调用后续回调并清理临时 workspace 等启动资源。启动回调仅用于启动器的真实任务启动，包括 Global 为所选工作流启动的 Super 进程。托管 Super 的回调须返回 `None`，使框架能完成验证并交付结果。`runtime_hooks` 负责配置快照和阶段开始等已进入运行期的扩展点。
 
-下例展示在启动前读取自定义 YAML 配置并列出 DUT 目录内容。`inventory.only` 为 `true` 时，CLI 打印后退出。
+下例是无工作流的 `inventory` 插件。用 `--plugin` 激活后，启动 hook 读取 YAML 中声明的 `inventory` 配置域并列出 DUT 目录内容。`inventory.only` 为 `true` 时，CLI 打印后退出。
 
 ```python
 from pathlib import Path
@@ -459,6 +450,7 @@ def get_plugin() -> Plugin:
         version="1.0.0",
         description="List DUT workspace contents before launching a task.",
         root=Path(__file__).resolve().parent,
+        config_sections=("inventory",),
         launch_hooks=PluginLaunchHooks(cli_help=cli_help, before_launch=before_launch),
     )
 ```
@@ -493,24 +485,26 @@ def create_commands(controller):
 
 在插件已有的 `Plugin(...)` 声明中加入 `command_factories=(create_commands,)`。插件激活后，用户可以执行 `help project_stage`、`project_stage 2`，HTTP `/api/cmd` 也使用同一声明。传入 `handler` 时，`owner` 标记职责；省略 `handler` 则要求运行层已经注入同名执行器，不会自动创建执行器。
 
-耗时且不占模型槽位的普通处理可声明 `blocking=True`，由注册表提交到共享执行器。需要模型互斥、进度和取消上下文的命令，应显式向共享执行器提交操作，使用 `context.checkpoint()` 等取消边界，并返回可序列化结果；不要自行管理线程或操作 TUI 对象。`CommandSpec.model=True` 是调度元数据，不会单独完成模型槽位预留；实现还需在提交操作时指定 `model=True`。当前参考实现是 UnitTest 的 `operations/waveform_replay.py` 中的 `waveform_commands`。
+耗时且不占模型槽位的普通处理可声明 `blocking=True`，由注册表提交到共享执行器。需要模型互斥、进度和取消上下文的命令，应显式向共享执行器提交操作，使用 `context.checkpoint()` 等取消边界，并返回可序列化结果；不要自行管理线程或操作 TUI 对象。`CommandSpec.model=True` 是调度元数据，不会单独完成模型槽位预留；实现还需在提交操作时指定 `model=True`。
 
 命令贡献不会自动成为 MCP Tool。需要 MCP 暴露时另用 `tool_factories` / 阶段管理工具契约；两种入口可以调用同一业务实现，不能绕过 Check/Complete 门禁。运行层归属见[架构与工作原理](02_architecture.md)，调用方式见[运行控制](../02_usage/10_runtime_control.md)。
 
 ## Checker
 
-`checkers` 中的每一项必须是 `ucagent.core.checkers.base.Checker` 的子类。激活插件后，任意
-正常配置文件都可以通过类的短名引用它，不要求配置属于该插件的工作流：
+`checkers` 中的每一项必须是根包公开的 `Checker` 的子类。激活提供方后，阶段可以用短类名引用它，即使运行的工作流属于另一个应用。以下使用 DesignWithPPA 注册的 Checker：
 
 ```yaml
 stage:
-  - name: timing_budget
-    desc: Check the timing budget
-    task: []
+  - name: check_report
+    desc: Check the Markdown report
+    task: ["Generate the Markdown report with real line breaks and blank lines around headings"]
+    output_files: ["{OUT}/report.md"]
     checker:
-      - name: timing_budget_check
-        clss: TimingBudgetChecker
-        args: {}
+      - name: report_format
+        clss: DesignMarkdownFileFormatChecker
+        args:
+          markdown_file_list: "{OUT}/report.md"
+          no_line_break: true
 ```
 
 UCAgent 会显式地把插件 Checker 注册表传给阶段解析器，不会把类写入全局
@@ -521,7 +515,7 @@ Checker 同名。完整 dotted path 仍可用于普通可导入类，但正式�
 ### 隔离执行生成代码
 
 Checker 不得在 UCAgent 主进程中导入或执行 workspace 生成的 Python 模块。需要验证
-Python DUT、coverage definition、测试配置或其他生成代码时，应使用 `RunTestCases`；
+Python DUT、覆盖定义或测试配置时，在 ToffeeUT 使用 `RunToffee`；
 若必须检查仅能通过执行获得的结构，则使用有超时、输出上限和副作用隔离的子进程。
 
 使用 `python -I` 启动隔离子进程时，不能依赖 `PYTHONPATH`：isolated mode 会忽略该
@@ -558,42 +552,38 @@ Skill 始终是可选能力。最终配置 `skill.use_skill: false` 或 CLI `--n
 guide_doc 或工作流。插件级 guide_doc 仍会正常加载。阶段配置通过
 `ext/<plugin-id>/<skill-relative-path>` 引用已复制的插件 Skill。
 
-### 组合核心 guide_doc
+### guide_doc 复制策略 { #guide-doc-copy-policies }
 
-插件或插件工作流可以在自己的配置 YAML 中通过 `guide_doc.core_copy_policy` 精确选择如何
-复用当前语言默认配置提供的 `guide_doc` 文件：
+框架不随语言配置附带基础 `guide_doc`。如通过 `--guide-doc-path` 提供了基础文档，应用和插件可在配置 YAML 中使用 `guide_doc.core_copy_policy` 将它们与扩展文档组合。下面假定基础文档包含 `common.md`、`interface.md` 和 `obsolete.md`，扩展提供替换用的 `interface.md`：
 
 ```yaml
 guide_doc:
   core_copy_policy:
     default_action: ignore
     retain:
-      - dut_fixture.md
-      - dut_test_case.md
+      - common.md
     override:
-      - dut_api_instruction.md
+      - interface.md
     ignore:
-      - dut_bug_analysis.md
+      - obsolete.md
 ```
 
 四个字段必须同时存在，含义如下：
 
 | 字段 | 行为 |
 | :--- | :--- |
-| `default_action` | 未在列表中出现的核心文档默认执行 `retain` 或 `ignore` |
-| `retain` | 复制并保留核心文档；插件提供内容不同的同路径文件时启动失败 |
-| `override` | 不复制该核心文档，改为复制插件提供的同路径文件；插件未提供时启动失败 |
-| `ignore` | 不复制该核心文档；插件也不得提供同路径文件 |
+| `default_action` | 未在列表中出现的基础文档执行 `retain` 或 `ignore` |
+| `retain` | 目标不存在时复制基础文档；插件保留的同路径文件若内容不同，启动失败 |
+| `override` | 使用插件文档替换基础文档；插件须提供并保留同路径文件 |
+| `ignore` | 不复制基础文档，并移除工作区中同路径的旧副本；插件不得保留同路径文档 |
 
-列表项是相对于当前语言默认 `guide_doc` 根目录的精确 POSIX 文件路径。路径必须使用规范
+列表项是相对于 `guide_doc` 根目录的精确 POSIX 文件路径。路径必须使用规范
 形式，不能是绝对路径，不能含 `..`、反斜杠、前后空白或重复项；三个动作列表也不能
-相交。显式列出的路径必须确实存在于当前语言默认文档中。插件新增且不与核心重名的文档
-无需列入策略，会照常复制。
+相交。显式列出的路径必须出现在所选基础文档集合中。插件文档若没有同路径的基础文档，则仅由下述插件文档策略选择。
 
 该配置跟随普通配置分层规则：插件工作流 YAML 可以声明默认组合，workspace 配置、显式
 `--config` 和 CLI `--override` 可以继续覆盖它。列表采用完整替换语义，因此覆盖某个动作
-列表时应给出该层需要的完整列表。未声明策略时，核心默认值等价于全部 `retain`，保持普通
-工作流的原有行为。
+列表时应给出该层需要的完整列表。默认保留所有基础文档。
 
 插件自身贡献的文档可通过 `guide_doc.plugin_copy_policy` 选择。该策略适合按最终配置只公开
 当前工作流需要的语言或目标文档；模板变量会在策略解析前完成替换：
@@ -604,58 +594,59 @@ guide_doc:
     default_action: ignore
     retain:
       - "{RTL_CODING_GUIDE_FILE}"
-      - shared_test_contract.md
+      - design_ut_contract.md
     ignore: []
 ```
 
-三个字段必须同时存在。`default_action` 及显式动作只能是 `retain` 或 `ignore`；路径规则与
-核心策略相同，并且显式路径必须由当前已激活插件实际提供。`ignore` 还会删除 workspace 中
-同路径的旧插件文档，防止切换配置后继续读取过期资源。插件与核心同路径文档是否替换仍由
-`guide_doc.core_copy_policy` 的 `retain/override/ignore` 决定。
+示例中的文件名来自 DesignWithPPA。三个字段必须同时存在。`default_action` 及显式动作只能是 `retain` 或 `ignore`；路径规则与基础文档策略相同，显式路径必须由已激活扩展实际提供。若没有同路径的基础文档，`ignore` 还会移除工作区中该路径的旧插件文档。两者同路径时，保留的插件文档须符合 `guide_doc.core_copy_policy`。
 
 ## 工作流及其专属资源
 
-插件可以声明一个或多个 `PluginWorkflow`，把工作流和发行包绑定。同一插件内的多条工作流
-共享插件的检查器与资产（如 `ucagent/applications/UnitTest` 提供 `unittest`、`incremental`、`vibe`
-三条工作流）；兄弟工作流之间同样是整体替换关系，因此每条工作流都要自带完整的工具、
-运行时和 Skill 声明（自足基线）：
+应用通过 `Plugin.workflows` 声明一个或多个 `PluginWorkflow`。同一应用的工作流共享应用级 Checker 和资产，但每次仅加载所选工作流的 YAML 及专属资源。下例摘自 DesignWithPPA 的工作流声明；对应的 `unit_design_tdd.yaml` 设置 `template: unit_design`：
 
 ```python
+from pathlib import Path
+
 from ucagent import CommandRequirement, PluginWorkflow
 
+from .rtl import build_rtl_template_context
+
+root = Path(__file__).resolve().parent
 workflow = PluginWorkflow(
     name="unit-design-tdd",
     config_file=root / "workflows" / "unit_design_tdd.yaml",
     guide_doc_paths=(root / "guide_doc",),
     template_dir=root / "templates" / "unit_design",
     template_target="{OUT}",
-    template_context_factory=build_template_context,
+    template_context_factory=build_rtl_template_context,
     skill_paths=(root / "skills",),
-    command_requirements=(CommandRequirement("Picker", ("picker",)),),
+    command_requirements=(
+        CommandRequirement("Picker", ("picker",), version_args=("--version",), required_subcommands=("export",)),
+    ),
     runtime_config_keys=("design_with_ppa.max_optimization_iterations",),
 )
 ```
 
-调用时先激活插件，再选择工作流：
+用前面准备的案例和项目配置启动，通过 `--application` 同时激活应用和选择工作流：
 
 ```bash
-ucagent <workspace> <dut> \
+ucagent ./workspace LowPrecisionMatMul2x2 \
   --application design-with-ppa:unit-design-tdd \
-  --config config.yaml
+  --config ./config.yaml
 ```
 
 `--application` 和 `--config` 可以同时使用。工作流配置为独立基线层；优先级为核心全局、用户全局、语言默认、所选工作流、workspace 设置、显式配置及 CLI 覆盖。所选工作流整体替换默认流程。运行快照的 `launch_context` 保存 `config_file`、`applications`、普通 `plugin_selectors`、`workflow_ref` 和 `workflow_config_file`；插件声明的非秘密标量单独写入 `plugin_options`。
 
 插件通过 `Plugin(config_sections=("design_with_ppa",), ...)` 声明顶层业务配置域。名称必须为不重复的小写字母、数字、下划线标识符，首字符为字母；未声明的顶层配置字段在启动时拒绝。此字段属于 `Plugin`，仅声明配置归属，不自动导出到 runtime snapshot。配置数据提供方也可声明这些域，不需要激活运行扩展。
 
-`PluginWorkflow` 的资源和依赖字段都可选：
+`PluginWorkflow` 必须有 `name` 和 `config_file`；其他资源和依赖字段按需声明：
 
 | 字段 | 工作流选择后的合同 |
 | :--- | :--- |
 | `config_file` | 独立工作流配置层；必须是插件根内的 YAML 文件 |
 | `guide_doc_paths` | 追加该工作流专属 runtime guide_doc |
-| `template_dir` | 该工作流模板源目录 |
-| `template_target` | workspace 相对目标模板，例如 `{OUT}`；不得解析为 workspace 根、逃逸路径或与只读路径重叠 |
+| `template_dir` | 该工作流的模板源目录；由工作流 YAML 的 `template` 选择实际模板 |
+| `template_target` | workspace 相对目标模板，例如 `{OUT}`；不得解析为 workspace 根、逃逸路径或与只读目录重叠 |
 | `template_context_factory` | 可选受信任函数；根据最终配置与核心模板上下文返回额外模板变量，不能覆盖 `DUT`、`OUT`、`WORKSPACE` 等核心值 |
 | `skill_paths` | Skill 启用时追加的可选工作流 Skill 集合 |
 | `python_requirements` | 仅选择该工作流时检查的 Python 依赖 |
@@ -677,9 +668,7 @@ ucagent <workspace> <dut> \
 启动失败。插件与核心文档同名时按照 `guide_doc.core_copy_policy` 处理；未显式允许
 `override` 时不会静默覆盖。完全相同的保留文件允许幂等复用。插件 Skill 是可选加速路径：
 `--no-use-skill` 下不复制 Skill，工作流提示、工具和 Checker 仍必须提供完整的非 Skill
-路径并保持同一验收标准。指定 `template_target` 时，渲染器只合入并渲染该模板源拥有的
-文件，不会遍历或重写目标目录中的其他既有产物，也会在写入前拒绝目标与 `{DUT}` 等
-最终 `un_write_dirs` 中的具体只读路径重叠。
+路径并保持同一验收标准。指定 `template_target` 时，渲染器只处理模板提供的文件，写入前会检查目标与 `un_write_dirs` 中只读目录或通配模式的重叠。可在初始化时渲染目标内单独列为只读的具体文件，随后由写入策略保护。渲染与覆盖选项见[模板文件](04_template.md)。
 
 `template_context_factory(cfg, base_context)` 在最终配置层合并后、阶段与模板渲染前调用。
 它适合由已解析的语言、目标平台等配置同时选择提示变量、模板文件名和模板内容。返回值
@@ -694,6 +683,8 @@ ucagent <workspace> <dut> \
 design_with_ppa = [
   "assets/*.lib",
   "assets/*.md",
+  "assets/*.json",
+  "assets/*.txt",
   "workflows/*.yaml",
   "guide_doc/*.md",
   "templates/**/*",
@@ -731,7 +722,7 @@ python3 -m venv /tmp/design-with-ppa-verify
 /tmp/design-with-ppa-verify/bin/python -m pip install ucagent/applications/DesignWithPPA/dist/ucagent_design_with_ppa-*.whl
 /tmp/design-with-ppa-verify/bin/ucagent --list-plugins
 /tmp/design-with-ppa-verify/bin/ucagent --validate-plugin design-with-ppa
-/tmp/design-with-ppa-verify/bin/ucagent <workspace> <dut> \
+/tmp/design-with-ppa-verify/bin/ucagent ./workspace LowPrecisionMatMul2x2 \
   --application design-with-ppa:unit-design-tdd
 ```
 
@@ -747,75 +738,46 @@ python3 -m venv /tmp/design-with-ppa-verify
 8. 每个 Tool 通过直接调用、失败边界、MCP schema 转换和工具过滤测试；
 9. 每个 Checker 通过类型校验、短名解析、生命周期及名称冲突测试；
 10. 独立 guide_doc、Skill 和工作流分别在不提供其他能力时经过激活测试；
-11. 每个工作流在 Skill 启用、显式禁用及 Skill 目录不存在时都能完成；
+11. 每个工作流在 Skill 启用时可完成，显式禁用且工作区 `.ucagent/skills/` 不存在时仍可完成；
 12. 安装态测试从 wheel 运行，不依赖仓库内的 `src` 路径；
 13. 发布新版本后，用 `python3 -m pip install --upgrade <发行包或 wheel 路径>` 更新，
     再运行 `ucagent --validate-plugin <插件 ID>`。
 
 ## 常见失败
 
-- `available=[]`：插件未安装，且最终配置的 `plugin.search_paths` 未包含项目或父目录；
+- `UCAgent plugin was not found`：检查扩展 ID、安装环境和最终的 `plugin.search_paths`；错误中的 `available` 列出已发现的 ID；
 - `manifest name ... does not match`：本地清单 ID 与 provider 的 `Plugin.name` 不一致；
 - `requires Python package`：当前 UCAgent Python 环境缺少插件依赖或版本不满足；
 - `requires command`：外部分析工具不在当前进程的 `PATH`；
-- `resource must remain inside plugin root`：provider 声明了包外路径或逃逸符号链接；
+- `must remain inside plugin root`：provider 声明了包外路径或逃逸符号链接；
 - `selector is ambiguous`：多个 entry point、本地插件或工作流使用了冲突名称；错误会列出
   候选 distribution 或清单路径，应卸载、移除搜索路径或显式使用唯一源码项目路径；
 - `Duplicate plugin Checker name`：两个已激活插件声明了同名 Checker；
 - `conflicts with a core Checker`：插件 Checker 类名占用了核心 Checker 短名；
-- 工具不在 Agent/MCP：确认已传 `--plugin`，再检查最终的 `tools.ignore_tools` 与
-  `tools.selected_tools`。
+- 工具不在 Agent/MCP：确认提供方已通过 `--plugin` 或 `--application` 激活；阶段管理工具还须由工作流声明。再检查 `tools.ignore_tools` 和 `tools.selected_tools`。
 
 ## 运行工作流的开放契约
 
-以下要求分为通用原则和 UnitTest 领域示例。资源准备、后端权限及清理边界适用于插件开发；FG/FC/CK、行映射、coverage predicate、Bug 文档和 toffee 报告规则属于 UnitTest 及显式复用它的工作流，不是所有插件的必选协议。通用批次引擎是 `BatchTask`，见 [自定义 Checker](07_checkers.md)；复用领域实现时应声明插件依赖，而不是从核心包寻找这些类。
+资源准备、后端权限和清理边界适用于插件开发。行映射、功能覆盖、缺陷文档等属于各业务工作流。通用批次引擎是 `BatchTask`，见[自定义 Checker](07_checkers.md)；复用领域实现时应声明插件依赖。
 
-插件工作流必须把 LLM 实际需要遵守的规范文件列入当前阶段的 `reference_files`，不能
-只依赖失败后的错误提示。例如使用行映射 Checker 时，阶段必须同时提供
-`guide_doc/dut_line_func_map.md` 和当前生成的功能合同；任务提示还应明确单行物理范围也
-使用完整的 `start-end`，例如 `10-10`，不能写成单个数字 `10`。规范文件缺失会让能力较弱
-的模型反复试错，也会把本可避免的格式错误计入阶段失败。
+插件工作流必须把当前阶段需要遵守的规范列入 `reference_files`。例如检查输入规格行映射时，应同时提供格式指南和当前映射依据。
 
-阶段配置、模板上下文和能力依赖在 UCAgent 启动阶段一次性解析并复制到运行 workspace。
-修改插件 YAML、guide_doc 或模板后，必须重新启动工作流并重新生成 workspace；运行中的
-Agent 不会热加载这些文件。恢复或重试时要检查生成文件与当前解析配置的来源、哈希和
-语言选择是否一致，不能把旧 workspace 的产物当作新配置的证据。
+UCAgent 启动时解析阶段配置和模板上下文、检查依赖并准备工作区资源。修改插件 YAML、guide_doc 或模板后须重启。重启时按实际需要更新模板产物；保留已有工程时，应核对当前配置及其证据的来源、哈希和语言选择是否一致。
 
 命令行 backend 可能自带 shell、文件浏览和外部目录读取能力，不能只靠系统提示要求模型
 遵守 workspace 边界。工作流若要求测试、转换或分析只能由受信任 Tool/Checker 执行，
-backend 配置必须同时禁用原生 shell 并拒绝 workspace 外路径；读写当前 workspace 仍使用
-backend 的受限文件工具，测试与外部命令使用公开 MCP Tool。应通过真实 backend 会话验证
+backend 配置必须同时禁用原生 shell 并拒绝 workspace 外路径。工作区文件按任务权限通过受限工具读写；需要登记阶段参考文件读取时，使用 `ReadTextFile`。测试与外部命令使用公开 MCP Tool。应通过真实 backend 会话验证
 被禁用能力确实返回拒绝，而不是仅验证配置文件包含对应字段。
 
-批处理 Checker 的阶段文档会被模型反复编辑。每次精化或补充说明后，必须在完整文档上
-检查 FG/FC/CK ID 全局唯一、父子路径和行映射引用闭合；不能把同一个 CK 的新描述追加到
-另一个 FC 下，也不能只检查当前 batch 而忽略已完成批次。提交 `refined` 进度时只允许
-使用当前 `CurrentTips` 给出的完整 CK 路径，完成后重新获取下一批。
+以 DesignWithPPA 的 `unit-design-tdd` 为例，精化时应在完整文档上检查 FG/FC/CK ID 的唯一性、父子路径和行映射引用。`stage_args.refined` 使用规范的完整 CK 路径；`CurrentTips` 列出优先处理的批次。具体格式见该工作流的 `guide_doc/design_ut_contract.md`。
 
-批处理模板还必须区分“覆盖模型已声明 CK”和“测试函数已关联 CK”两类证据。覆盖组通常在
-模板阶段之前一次性声明全部 CK，但这不代表全部模板已经生成。当前 Check 只要求历史已完成
-项和 `CurrentTips` 当前批次存在真实测试关联；未来批次可以暂未关联，也不得提前关联并跳过
-批次。源文档或测试关联变化时，应从当前文件和测试报告重新同步进度，而不能把覆盖声明或
-旧 checkpoint 当成完成证据。
+覆盖模型声明 CK 和测试函数关联 CK 是两种证据。测试模板阶段核对真实关联及占位断言；`Check` 验证当前批次，也核验并保留提前完成的有效模板。源文档或测试关联变化时，从当前文件和测试报告重新同步进度。
 
-coverage predicate 本身也是独立证据，不能用 bin 名称存在来代替“条件已实现”。需要分批
-实现 predicate 的工作流应在结构阶段为完整 CK 集写入唯一的显式 false 占位；实现阶段通过
-AST 或等价源码证据区分占位与非恒定 predicate，只允许替换 `CurrentTips` 当前批次。恒真
-callable、提前实现未来批次、已完成项回退为占位都必须拒绝。源码门禁只能证明条件已编写；
-predicate 是否可达以及是否与真实刺激匹配，仍要由随后隔离执行的 pytest coverage hit 证明。
+覆盖模型结构阶段为功能 CK 声明显式的 `lambda _env: False` 占位。predicate 实现阶段优先完成当前批，已实现且合规的其他批次 predicate 可计入进度。Checker 区分占位、有效实现和恒真条件；占位没有实现信用，恒真条件无效。predicate 的可达性仍靠后续 pytest 的实际覆盖命中验证。
 
-复用 UnitTest 插件的批处理 Checker 时，先确认它的“报告通过”语义是否与插件工作流一致。验证工作流
-可以保留由正确测试暴露的 DUT Bug，而设计生成工作流通常要求当前测试全部 Pass；两者不能
-共用同一个最终报告判定。需要不同语义时，应继承
-`UnityChipCheckerBatchTestsImplementation`，通过 `_validate_current_batch_report(report)`
-只替换当前批次的报告门禁，并继续复用它的源码重同步、精确节点执行、checkpoint 和批次推进
-状态机。若工作流不使用 Bug 文档，还应让 `_cached_document_preflight(target_tests)` 返回
-`None`，不能让无关的 Bug 文档预检阻塞测试批次。报告门禁必须只检查本次精确节点的状态、
-CK 关联和命中证据；完整覆盖模型中未由本批次执行的其他 CK 是局部报告中的正常未命中，
-不能据此拒绝当前批次。门禁失败时不得调用批次完成或持久化进度，并应覆盖“拒绝后重建
-Checker 仍从同一批开始”的回归测试。
+复用 Toffee 的运行结果时，各工作流仍按自己的规则验收：ToffeeUT 单元测试保留经证据确认的 DUT FAIL；DesignWithPPA 的 Python 参考模型和 RTL 回归分别要求全量通过。批次门禁应核对精确节点的状态、关联和命中证据；未验证的工作不能计为完成，重建 Checker 后仍应保留未完成项。
 
-批量实现 Python 测试时必须原位修改 `CurrentTips` 指定的已有模板函数，不能在文件前后追加
+在 DesignWithPPA 中批量实现 Python 测试时，原位修改已有模板函数，不能在文件前后追加
 同名 `def`。每次写入后应对整个测试文件做 AST 级顶层函数名唯一性检查，并确认
 `mark_function` 引用的正是该唯一函数；否则后定义会覆盖模块属性，pytest 收集、覆盖关联和
 LLM 看到的实现可能指向不同函数，真实实现也可能被旧占位断言隐藏。
@@ -838,8 +800,8 @@ LLM 看到的实现可能指向不同函数，真实实现也可能被旧占位�
 
 ## 工作流工作区准备
 
-`PluginWorkflow.prepare_workspace` 可选声明一个接收 `WorkspacePreparation` 的准备函数。`preparation_schema` 必须继承 `PreparationOptions`（严格 Pydantic 校验）；Global 通过 `ListWorkflows` 暴露该参数结构。未声明钩子时，运行时安全复制指定源工作区。
+`PluginWorkflow.prepare_workspace` 可选声明一个接收 `WorkspacePreparation` 的准备函数。若配置 `preparation_schema`，它须继承 `PreparationOptions`（严格 Pydantic 校验）且同时声明准备函数。Global 通过 `ListWorkflows` 暴露参数结构；Global 准备任务且未声明钩子时，运行时安全复制指定源工作区。
 
-上下文提供 `source`、全新 `workspace`、`dut_name`、校验后的 `options`、`progress(text)`、`check_cancelled()` 和 `run_command(argv, cwd=...)`。使用 `copy(source, destination)` 进行可取消复制；只写目标目录、保留原始来源，在循环中检查取消，子命令统一通过提供的 runner 执行。失败直接抛出异常；准备函数不能创建 Agent 或标记验证阶段完成。准备成功只允许启动 Super，验证仍由原有 Check/Complete 把关。
+上下文提供 `source`、全新 `workspace`、`dut_name`、校验后的 `options`、`progress(text)`、`check_cancelled()` 和 `run_command(argv, cwd=...)`。使用上下文的 `copy(source, destination)` 进行可取消复制；只写目标目录，在循环中检查取消，通过提供的 runner 执行命令。失败时抛出异常。准备只生成工作区；验证仍由原有 Check/Complete 把关。
 
-Global 在 Super profile 的超时和资源配额下异步执行准备；Make 准备入口复用同一钩子。UnitTest、Formal 各自的 `preparation.py` 是实现示例，框架不按插件名称分支。测试需覆盖成功、非法参数、来源边界、失败、取消和重试。运行行为见 [Global 指南](../02_usage/13_global_agent.md)。
+Global 在 Super profile 的超时和资源配额下异步执行准备；Make 使用 `ucagent prepare-workspace` 调用同一钩子。实现示例见 ToffeeUT 的 `prepare_toffee_workspace` 和 Formal 的 `prepare_formal`。测试需覆盖成功、非法参数、来源边界、失败、取消和重试。运行行为见 [Global 指南](../02_usage/13_global_agent.md)。

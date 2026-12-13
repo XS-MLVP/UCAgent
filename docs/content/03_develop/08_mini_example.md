@@ -1,7 +1,7 @@
 
 # Mini 示例
 
-`examples/MiniWorkflow/` 是一个可运行的两阶段工作流：第一阶段分析 Calculator 的 README，第二阶段生成项目文档。它展示了配置、外部工具、guide_doc 和自定义 Checker 的最小组合。
+`examples/MiniWorkflow/` 用两个阶段展示自定义工作流：第一个阶段读取 Calculator 的 README 并写出分析，第二个阶段用这份分析编写使用文档。示例只处理 Markdown，不依赖 RTL 编译或仿真。
 
 ## 1. 目录和输入
 
@@ -17,7 +17,7 @@ examples/MiniWorkflow/
 └── Makefile
 ```
 
-`mini.yaml` 使用当前工作流字段：`ex_tools`、`template_overwrite`、`mission`、`stage`、`reference_files`、`output_files` 和 `checker`。启动命令使用 `output/` 作为 workspace，未传 `--output`，阶段产物实际位于 `examples/MiniWorkflow/output/unit_test/`。更改输出目录时应传 `--output <name>`，并用当前阶段信息确认路径。
+`mini.yaml` 中的 `applications: []` 让任务直接使用框架，`output: documents` 指定产物目录。Makefile 使用 `output/` 作为工作区，因此产物默认位于 `examples/MiniWorkflow/output/documents/`。需要更改产物目录时，可在 `ARGS` 中加 `--output <name>`。
 
 ## 2. 运行
 
@@ -27,19 +27,19 @@ examples/MiniWorkflow/
 python -m pip install -e .
 cd examples/MiniWorkflow
 make test
-make run ARGS="--loop"
+make run ARGS="--backend langchain --loop"
 ```
 
-`pip install -e .` 为此示例安装 `ucagent` 命令，使其能在子目录运行。`make test` 只检查自定义工具和 Checker 是否可以导入。`make run` 会清理并创建 `output/`，复制 Calculator，再启动 UCAgent：
+`pip install -e .` 为此示例安装 `ucagent` 命令，使其能在子目录运行。`make test` 会在仓库内装配真实阶段并检查 Markdown 格式门禁。`make run` 会清理并创建 `output/`，复制 Calculator，再启动 UCAgent：
 
 ```bash
-PYTHONPATH=. ucagent ./output/ Calculator \
+PYTHONPATH=. python3 ../../ucagent.py ./output/ Calculator \
   --config ./mini.yaml \
   --guide-doc-path ./guide_doc/ \
-  -s -hm --tui --loop
+  -s -hm --tui --backend langchain --loop
 ```
 
-`--loop` 使普通模式立即执行；只运行 `make run` 时会停在 TUI，输入 `loop` 才开始。`PYTHONPATH=.` 用于导入当前目录的 `my_tools` 和 `my_checkers`，Makefile 会自动设置。
+保留 `--backend langchain` 并省略 `--loop` 时，可在 TUI 中输入 `loop` 开始。`PYTHONPATH=.` 用于导入当前目录的 `my_tools` 和 `my_checkers`，Makefile 会自动加入该路径。
 
 需要使用外部 Code Agent 时，改用：
 
@@ -49,61 +49,63 @@ make run ARGS="--mcp-server --backend=codex"
 
 该命令不自动进入模型循环。另一个终端先进入 `examples/MiniWorkflow/output/`，再按 [MCP 接入](../01_start/03_mcp_mode.md#33-手动双终端接入以-codex-为例)配置并启动 Codex。Mini 的任务要求使用 `EditTextFile`，因此这里启用完整 MCP 文件工具。
 
-也可以把整个 `MiniWorkflow/` 复制到其他目录后运行；已安装的 UCAgent 会通过 `ucagent` 命令启动，自定义工具和 Checker 从当前示例目录导入。
-
-示例工作流默认不需要嵌入工具；当前 CLI 的 `--no-embed-tools` 默认已经是 `true`，无需重复添加该参数。
+也可以把整个 `MiniWorkflow/` 复制到其他目录后用 Makefile 运行。若找不到仓库的 `ucagent.py`，Makefile 会调用已安装的 `ucagent`。
 
 ## 3. 工作流做了什么
 
 阶段 `analyze_project`：
 
 1. 读取 `Calculator/README.md` 和 `guide_doc/project_analysis_guide.md`；
-2. 生成 `unit_test/Calculator_analysis.md`（相对于 workspace）；
+2. 生成 `documents/Calculator_analysis.md`（相对于 workspace）；
 3. 使用 `CountWords` 提供统计信息；
-4. 用字数和 Markdown 格式 Checker 验收。
+4. 用 `WordCountChecker` 验收 500–2000 字，用 `MarkdownFormatChecker` 检查是否有误写成字面量 `\n` 的换行。
 
 阶段 `generate_documentation`：
 
 1. 读取分析文档和 `guide_doc/documentation_template.md`；
-2. 生成 `unit_test/Calculator_documentation.md`（相对于 workspace）；
-3. 使用 `ExtractSections` 检查章节；
-4. 用字数、必需章节和 Markdown 格式 Checker 验收。
+2. 生成 `documents/Calculator_documentation.md`（相对于 workspace）；
+3. 使用 `ExtractSections` 查看标题层级；
+4. 用 `WordCountChecker` 验收 800–3000 字，用 `RequiredSectionsChecker` 检查「项目概述」「功能说明」「技术架构」「使用方法」四个二级标题，再用 `MarkdownFormatChecker` 检查换行。
 
-阶段完成都必须经过 `Check`/`Complete`。Checker 失败时，先按返回的文件和字段修复，再重试。
+用 `ReadTextFile` 读取必需参考文件，用 `EditTextFile` 写入产物。可用 `Check` 预检，按返回的诊断修复；每个阶段都要先用 `SetCurrentStageJournal` 记录日志，再调用 `Complete` 验收并推进。
 
 ## 4. 查看结果
 
 ```bash
-cat output/unit_test/Calculator_analysis.md
-cat output/unit_test/Calculator_documentation.md
+cat output/documents/Calculator_analysis.md
+cat output/documents/Calculator_documentation.md
 ```
 
-实际字数和内容由模型输出决定，不能把示例中的字数范围当作所有工作流的通用要求。
+本例的字数按中文字符与英文单词的总和计算；各阶段的通过范围由 `mini.yaml` 中的 Checker 参数指定。
 
 ## 5. 修改示例
 
 ### 增加阶段
 
-在 `mini.yaml` 的 `stage` 列表中追加完整阶段：
+例如，在 `mini.yaml` 的 `stage` 列表末尾追加一段，复用上一阶段的产物：
 
 ```yaml
-- name: generate_api_docs
-  desc: "生成 API 文档"
+- name: summarize_documentation
+  desc: "总结项目文档"
   task:
-    - "读取已有分析和模板，生成 {OUT}/{PROJECT}_api.md"
+    - "使用 ReadTextFile 读取 {OUT}/{PROJECT}_documentation.md"
+    - "使用 EditTextFile 写入 {OUT}/{PROJECT}_summary.md"
+    - "使用 SetCurrentStageJournal 记录阶段日志后调用 Complete"
+  reference_files:
+    - "{OUT}/{PROJECT}_documentation.md"
   output_files:
-    - "{OUT}/{PROJECT}_api.md"
+    - "{OUT}/{PROJECT}_summary.md"
 ```
 
-需要可靠验收时，再为该阶段添加 Checker。
+这个阶段会核对参考文件的阅读记录和输出路径。要检查摘要字数或内容，再添加相应的 Checker。
 
 ### 增加工具
 
-在 `my_tools.py` 中定义继承 `UCTool` 的类，用 Pydantic `args_schema` 描述参数，然后在 `mini.yaml` 的 `ex_tools` 中注册完整导入路径。工具必须只访问工作区允许的路径。
+在 `my_tools.py` 中定义继承 `UCTool` 的类，用 Pydantic 模型定义 `args_schema`，然后在 `mini.yaml` 的 `ex_tools` 中注册完整导入路径。新文件工具应使用工作区路径和读写策略，见[定制工具](05_customize.md#文件路径与权限)。
 
 ### 增加 Checker
 
-在 `my_checkers.py` 中继承 `Checker`，构造函数先调用 `super().__init__()`，在 `do_check` 中返回 `(bool, result)`。失败结果应包含稳定的 `error_code`、具体 `error` 和 `next_action`。
+在 `my_checkers.py` 中继承 `Checker`。构造函数先调用 `super().__init__()`，并能接收框架传入的 `cfg`（如使用 `**kwargs`）。在 `do_check` 中返回 `(bool, result)`，失败结果应包含稳定的 `error_code`、具体的 `error` 和 `next_action`。最后在阶段的 `checker` 列表中填入类的导入路径和参数。
 
 ## 6. 进一步学习
 

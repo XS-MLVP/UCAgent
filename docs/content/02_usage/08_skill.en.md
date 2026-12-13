@@ -19,22 +19,26 @@ skill:
   use_skill: false
 ```
 
-`--extra-skill-path <path>` appends custom skills and enables skill support; it cannot be used simultaneously with `--no-use-skill`. During initialization, skills are copied to the workspace `.ucagent/skills/`, with additional skills located in the `ext/` subdirectory. Tools read and execute the workspace copies; after modifying skills in the source code, you must restart and re-copy them to use the new content.
+`--extra-skill-path <path>` adds a custom skill collection and enables skill support. It cannot be combined with `--no-use-skill`. At initialization, workflow skills are copied to `.ucagent/skills/ext/<application-id>/` and the contents of the extra collection to `.ucagent/skills/ext/`. Tools use these workspace copies; restart UCAgent after editing the source so it recopies the files.
 
 ## Stage Skills and General Skills
 
-Example stage configuration:
+For example, a custom stage can use the requirements skill provided by `toffee-ut:ut`:
 
 ```yaml
 stage:
-  - name: static_analysis
-    desc: "Analyze static defect candidates"
+  - name: extract_requirements
+    desc: "Extract verifiable requirements"
     task:
-      - "Read source code and requirements, complete static analysis according to guide_doc/dut_bug_analysis.md"
+      - "Read the input specification and register independent requirements using guide_doc/ut_contracts.md"
+    reference_files:
+      - guide_doc/ut_contracts.md
     skill_list:
-      - unittest/static-bug-analysis
+      - ext/toffee-ut/requirements-boundary
     force_use_skill: true
 ```
+
+This example shows one stage definition. Replacing a workflow's `stage` list with a partial list does not patch individual stages; see [Workflow Configuration](../03_develop/03_workflow.md) to adjust an existing stage. The stages built into `toffee-ut:ut` use optional skills and validate requirements against the same `guide_doc/ut_contracts.md`.
 
 | Configuration | Usage Requirement |
 | --- | --- |
@@ -54,8 +58,8 @@ Mandatory stage skills are used in the following order:
 2. Use UCAgent's `ReadTextFile` to read the returned workspace `SKILL.md` path.
 3. Execute the task according to the skill method; if scripts are needed, execute them via `RunSkillScript`.
 4. Call `Check` to verify the current artifact.
-5. After the current `Check` passes, call `SetSkillUsage` to confirm usage.
-6. Call `Complete` to finish the stage.
+5. After the current `Check` passes, submit evidence for all mandatory skills in that stage in one `SetSkillUsage` call.
+6. Use `SetCurrentStageJournal` to record the stage work, then call `Complete`.
 
 `ListSkill` and `ReadTextFile` generate real list/read records respectively; `RunSkillScript` registers script usage only after the entire call succeeds. `SetSkillUsage` cannot fabricate these records via model declaration. It can confirm executed text methods only after both list/read records and a currently passing `Check` are present.
 
@@ -64,7 +68,7 @@ When a method has been applied, the tool parameters for `SetSkillUsage` are as f
 ```json
 {
   "skill_usage": {
-    "unittest/static-bug-analysis": {
+    "ext/toffee-ut/requirements-boundary": {
       "list": true,
       "read": true,
       "use": true
@@ -84,14 +88,14 @@ If the current stage has no objects for skills to process, after executing its n
 | `RunSkillScript` | Executes listed skill scripts sequentially; registers usage only if all succeed |
 | `SetSkillUsage` | Validates and saves evidence for current stage-specific skills |
 
-`ListSkill` prioritizes listing all stage skills, then supplements with general skills limited by `skill.max_skill_list_count`; stage skills are not truncated by this limit. Skill identifiers are paths relative to the workspace skill root directory, e.g., `unittest/static-bug-analysis`.
+`ListSkill` lists available stage skills first, then adds available skills from `skill.general_skill_list`. The total limit `skill.max_skill_list_count` (default: `15`; `0` means unlimited) only limits the general skills added. Identifiers are relative to `.ucagent/skills/`, for example `ext/toffee-ut/requirements-boundary`. If you load `<path>/analysis/SKILL.md` with `--extra-skill-path <path>`, add `ext/analysis` to the appropriate `skill_list` or `skill.general_skill_list` to include it in `ListSkill`.
 
-`RunSkillScript.commands` is a non-empty array, where each item is a tuple of three strings: `[skill_name, script_filename, args]`. Script names do not include directories or runners. Assuming a custom skill `example/analysis` has listed the script `analyze.py`, the call format is:
+`RunSkillScript.commands` is a nonempty array of three-string arrays: `[skill_name, script_filename, args]`. Use a filename without a directory or runner, and an empty string for `args` if there are no arguments. If `ext/analysis` above lists `analyze.py`, use:
 
 ```json
 {
   "commands": [
-    ["example/analysis", "analyze.py", "--input 'input.md'"]
+    ["ext/analysis", "analyze.py", "--input 'input.md'"]
   ]
 }
 ```
@@ -135,7 +139,7 @@ Describe which materials to read, how to analyze, when to call scripts, and how 
 Describe allowed write paths, complete artifact formats, and remediation steps after failure.
 ```
 
-- `name`: No more than 64 characters, using only lowercase letters, digits, and hyphens, and must satisfy naming validation.
+- `name`: Match the skill's directory name, up to 64 characters. Use lowercase letters and digits, with single hyphens between segments.
 - `description`: Describes applicable tasks, up to 1024 characters; excess content is truncated. The description helps the Agent select skills but does not automatically trigger scripts.
 - `metadata`: Optional string key-value mapping; keys and values are converted to strings at runtime.
 
@@ -148,7 +152,7 @@ Script processes use the DUT workspace as the current directory. `RunSkillScript
 - `.py` files use the Python interpreter running UCAgent; `.sh` and `.bash` files use Bash.
 - Other scripts specify a single executable program in `scripts/script_runner.json` as `{"filename": "executable"}`; runner arguments are not allowed.
 - Environment variables `DUT` and `OUT` come from the resolved configuration in `.ucagent/runtime_config.json`.
-- `RunSkillScript` reads `ucagent_python_path` from the snapshot, places it at the beginning of the subprocess `PYTHONPATH`, deduplicates, and preserves other import paths.
+- `RunSkillScript` starts the subprocess `PYTHONPATH` with the snapshot's `ucagent_python_path`, followed by `plugin_python_paths` when present and the remaining nonduplicate import paths.
 
 Python skill scripts that need to import `ucagent` must be executed via `RunSkillScript`. Scripts should use `load_runtime_config(workspace)` to read runtime configuration; do not re-interpret original functional environment variables or guess the UCAgent source directory from the copied script location. If import paths in the snapshot are missing, non-absolute, or invalid, restart UCAgent to regenerate the snapshot.
 

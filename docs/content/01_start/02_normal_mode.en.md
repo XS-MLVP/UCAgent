@@ -5,7 +5,7 @@ This chapter starts a `toffee-ut:ut` verification task directly with a single ag
 
 This chapter uses a 64-bit adder example where the `sum` bit width is intentionally truncated. The example is used to illustrate the workflow; actual projects should replace it with their own RTL and verification requirements.
 
-## 2.1 Prepare the DUT
+## 2.1 Prepare the DUT {#21-prepare-the-dut}
 
 Create the RTL input directory in the project directory:
 
@@ -45,7 +45,7 @@ Verify a 64-bit unsigned combinational adder with no clock and no reset.
 
 The RTL here intentionally provides one fewer bit for `sum` to demonstrate detecting inconsistencies with the specification. In actual projects, interfaces, timing, and constraints should be clearly documented; the README is a workflow input, and the Agent should not be allowed to guess the specification on its own.
 
-## 2.2 Prepare the ToffeeUT Workspace
+## 2.2 Prepare the Unit Testing Workspace
 
 In this command, `--source` is the original input directory, `--workspace` is the prepared task directory, and `--dut` is the DUT name: `Adder`, `workspace/Adder`, and `Adder` respectively. After installing the prerequisites, run this from the project directory:
 
@@ -54,7 +54,7 @@ ucagent prepare-workspace --application toffee-ut:ut \
   --source Adder --workspace workspace/Adder --dut Adder
 ```
 
-To use the bundled example instead, run the command from the source repository root and replace `--source Adder` with `--source examples/Adder`. The prepared workspace contains:
+To use the bundled example instead, run the command from the source repository root and replace `--source Adder` with `--source examples/Adder`. With the files created above, the prepared workspace looks like this:
 
 ```text
 workspace/Adder/
@@ -63,11 +63,11 @@ workspace/Adder/
     └── README.md
 ```
 
-Preparation preserves the RTL, specifications, and relative include paths. ToffeeUT inventories inputs, initializes the project, then invokes Picker and Verilator through `BuildToffeeDUT` during the build stage. For a complex DUT, register its specifications and build recipe using `--config`; workflow purposes and task recipes are in the [ToffeeUT user guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md).
+Preparation preserves the RTL, specifications, and relative include paths. The unit testing workflow inventories inputs, initializes the project, then invokes Picker and Verilator through `BuildToffeeDUT` during the build stage. For a complex DUT, use `--config <file>` to register its specifications and build recipe. See the [simulator guide](../02_usage/15_simulators.md) for build configuration and the [unit testing workflow guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md) for task recipes.
 
 ## 2.3 Configure the Model
 
-If you already configured a model and authentication in OpenCode, reuse those settings. For an OpenAI-compatible service, you can also configure the connection through environment variables:
+If you already configured OpenCode's provider and default model as described in the [installation guide](00_installation.md#3-configure-the-model-backend), reuse those settings. For an OpenAI-compatible service, you can also configure the connection through UCAgent environment variables:
 
 ```bash
 export OPENAI_MODEL="<model_name>"
@@ -77,13 +77,7 @@ export OPENAI_API_BASE="https://<provider>/v1"
 
 You can also write `common.agent.openai.model_name`, `common.agent.openai.openai_api_key`, and `common.agent.openai.openai_api_base` in `config.yaml`. See [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for configuration loading order and override rules.
 
-The built-in configuration treats `--no-embed-tools` as enabled by default, meaning embedded/retrieval tools are disabled. If you need to use these tools, pass it explicitly:
-
-```bash
---no-embed-tools false
-```
-
-This only affects embedded tools, not regular file and test tools.
+In `single` mode, embedding-based search tools are disabled by default. If you have configured an embedding model and need those tools, add `--no-embed-tools false`. Regular file and test tools are unaffected.
 
 ## 2.4 Start Verification
 
@@ -98,7 +92,7 @@ ucagent toffee-ut workspace/Adder Adder --agent-mode single \
 
 ## 2.5 Intervention During Execution
 
-Type `status` at the bottom of the TUI to view the phase status, and type `current_tips` to view guidance for the current phase. To intervene, press `Ctrl+C` to request foreground cancellation and wait for it to finish. Repair files or the environment, run `tool_invoke Check`, then wait for its result before entering `loop`. See [Human-in-the-Loop Verification](../02_usage/02_assit.md) and [TUI](../02_usage/04_tui.md) for complete commands and the human review process.
+Type `task_status` at the bottom of the TUI to view the phase status, and type `current_tips` to view guidance for the current phase. To intervene, press `Ctrl+C` to request foreground cancellation and wait for it to finish. Repair files or the environment, run `tool_invoke Check`, then wait for its result before entering `loop`. See [Human-in-the-Loop Verification](../02_usage/02_assit.md) and [TUI](../02_usage/04_tui.md) for complete commands and the human review process.
 
 ## 2.6 Result Locations
 

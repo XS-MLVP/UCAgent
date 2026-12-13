@@ -1,7 +1,7 @@
 
 # 结果分析与流程总结
 
-验证完成后，请同时查看阶段状态、测试报告和生成文件。某个阶段显示完成，只表示该阶段的 Checker 通过；DUT 是否存在缺陷仍要结合测试断言、失败日志和 Bug 证据判断。
+验证完成后，请同时查看阶段状态、测试报告和生成文件。阶段完成表示该阶段的检查和适用的审核已通过；DUT 是否存在缺陷仍要结合测试断言、失败日志和 Bug 证据判断。
 
 ## 工作区结构
 
@@ -25,19 +25,20 @@ workspace/Adder/
 
 - `guide_doc/`：运行时参考文档和格式示例。它指导 Agent 编写产物，不是测试结果，也不应作为验证证据。
 - `ut_project/docs/spec/`：设计依据、验证范围、场景与检查点。
-- `ut_project/results/`：构建日志、真实测试运行与签名回执。每轮测试的 `cases.json` 记录逐例结果；覆盖文件和波形以回执实际登记为准。
-- `ut_project/docs/README.md` 与 `ut_project/docs/delivery-summary.json`：交付阶段生成的总览和机器可读摘要。
+- `ut_project/results/build-*/`：每次原生构建的配方、结果和日志。
+- `ut_project/results/<run-id>/`：每轮测试的日志和工件。查看 `receipt.json` 确认运行条件、输入版本和波形，查看 `cases.json` 获取逐例结果，查看 `manifest.json` 定位覆盖文件。
+- `ut_project/docs/README.md` 与 `ut_project/docs/delivery-summary.json`：交付阶段更新的总览和生成的机器可读摘要。
 - `.ucagent/runtime_config.json`：已解析的非敏感运行配置，供 Skill 和其他运行时脚本读取；不要把 API Key 写入其中。
 
-详细目录与证据归属见 [ToffeeUT 用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。
+详细目录与证据归属见[单元测试工作流指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。
 
 ## 推荐的复盘顺序
 
-1. 查看 `status`，确认是否还有未完成或跳过的阶段。
-2. 打开本次运行目录的 `receipt.json` 和 `cases.json`，确认用例范围，区分测试设施失败和可复现的 DUT 失败。
+1. 查看 `task_status`，确认是否还有未完成或跳过的阶段。
+2. 用 `UTProject(action="runs")` 找到已发布的全量或相关定向运行，打开对应的 `receipt.json` 和 `cases.json`，确认用例范围，区分测试设施失败和可复现的 DUT 失败。
 3. 对每个失败用例回到测试代码、RTL 和规格，检查输入、断言、日志以及必要的波形证据。
 4. 核对交付总结和 `ut_project/docs/bugs/open/` 下实际登记的失败案例。
-5. 修复后重新运行相关测试并调用 `Check`；需要回补时使用 `GoToStage` 回到已到达的阶段。
+5. 需要回补时，用 `GoToStage` 回到已到达且未跳过的相关阶段。修复后通过 `RunToffee` 复验并调用 `Check`；改动 RTL 或构建输入时，先按[构建指南](../02_usage/15_simulators.md)重建 DUT 包。
 
 ## 准备自己的任务
 
@@ -50,7 +51,7 @@ workspace/Adder/
     └── README.md
 ```
 
-`<DUT>` 目录还可以包含辅助 RTL、include 文件、参考模型和其他需求文档。按[普通模式](02_normal_mode.md)准备工作区后，用 `ucagent toffee-ut` 启动。需要从对话发起时，参见 [Global Agent](../02_usage/13_global_agent.md)。
+`<DUT>` 目录还可以包含辅助 RTL、include 文件、参考模型和其他需求文档。按[普通模式](02_normal_mode.md)准备工作区后，用 `ucagent toffee-ut <workspace> <DUT>` 启动。需要从对话发起时，参见 [Global Agent](../02_usage/13_global_agent.md)。
 
 ## 验证质量与交付
 

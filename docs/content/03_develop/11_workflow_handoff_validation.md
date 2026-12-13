@@ -1,7 +1,7 @@
 
 # 工作流接力验证记录
 
-日期：2026-11-13。对应 H1–H5 实现；用户原有 `config.yaml` 修改保留，工作树未提交。以下记录针对嵌入式内部 Super 的接力引擎，测试通过内部角色构造实例。公开 `multi` 的跨工作流编排由 Global 负责，见[工作流接力](../02_usage/12_workflow_handoff.md)。
+日期：2026-11-13。以下是 H1–H5 实现当天的历史验证记录，测试通过内部角色在同一宿主进程内启动和切换 Super。当时保留了用户原有的 `config.yaml` 修改，工作树未提交。当前公开 `multi` 由 Global 编排多个独立 Super 任务，走 [工作流接力](../02_usage/12_workflow_handoff.md) 所述路径；本页记录不用于证明该入口或当前版本的生产工作流已通过验证。
 
 ## 实施批次
 
@@ -13,7 +13,7 @@
 | H4 | 原子链记录、独占锁、输入快照、配置/源码指纹、检查点恢复、应用级控制端点和旧请求栅栏 | `tests/test_workflow_checkpoint.py`；恢复场景、HTTP 和浏览器回归 |
 | H5 | 两个独立本地插件、真实 Agent/Checker 闭环、真实 CLI/MCP 传输、实际模型自测 | `tests/test_workflow_relay.py`；下方在线证据 |
 
-## 自动化结果
+## 当日自动化结果
 
 - 受影响框架的定向回归：**315 passed，1 skipped**。覆盖工作流接力、multi-agent、worker 上下文、Host/关闭、初始化、操作调度、插件、CLI sessions、cmdline backend、依赖方向、HTTP 控制和运行时文本。跳过项是默认不联网的真实模型自测，已经单独启用执行。
 - 最终功能、MCP 同回合重放、TUI、显示与 Host 补充验证：**91 passed，1 skipped**。
@@ -21,7 +21,7 @@
 - 公共 HTTP 在途写入收拢和交接期间拒绝业务写入的最终回归：**38 passed，1 skipped**。以上测试集合存在重叠，不累计宣称为不同用例总数。
 - 浏览器：`tests/test_workflow_control.js` 与现有 `tests/test_dashboard_stage_view.js` 均通过。验证写请求携带原 run 身份，后台轮询发现 B 后不能把旧编辑提交给 B。
 - 全部修改/新增 Python 编译、修改 YAML 解析及 `git diff --check` 通过。
-- 当前环境没有 MkDocs 依赖，因此未执行 strict 文档构建；未为此安装或改动依赖。
+- 当天的验证环境没有 MkDocs 依赖，因此未执行 strict 文档构建；未为此安装或改动依赖。
 
 离线测试使用可控模型，但生产 Agent 构造、插件加载器、Sub 工具、Checker 和交接执行器保持真实。CLI 测试实际启动子进程并使用会话 MCP；它验证传输和生命周期，不作为真实模型推理的替代。
 
@@ -31,13 +31,24 @@
 
 ## 真实模型证据
 
-单独运行：
+当日单独启用真实模型测试时使用的命令：
 
 ```bash
 UCAGENT_RELAY_ONLINE=1 .venv/bin/python -m pytest -q tests/test_workflow_relay.py::test_configured_real_model_relay --basetemp=/tmp/ucagent-relay-evidence-final
 ```
 
-结果：**1 passed in 49.44s**。使用当前配置的实际模型连接，未替换模型决策。完整保留的临时目录为 `/tmp/ucagent-relay-evidence-final/test_configured_real_model_rel0/`。经过字段筛选、无凭据和决策 token 的结构化记录随文档保存：[workflow_handoff_evidence.json](workflow_handoff_evidence.json)。
+结果：**1 passed in 49.44s**。使用当时配置的实际模型连接，未替换模型决策。该次运行的临时目录为 `/tmp/ucagent-relay-evidence-final/test_configured_real_model_rel0/`。经过字段筛选、无凭据和决策 token 的结构化记录随文档保存：[workflow_handoff_evidence.json](workflow_handoff_evidence.json)。
+
+上面的临时目录只记录当时运行的位置，不是固定工作区。复跑命令时请为 `--basetemp` 使用新的空目录，避免清理或覆盖现有数据。
+
+例如：
+
+```bash
+test_basetemp="$(mktemp -d)"
+UCAGENT_RELAY_ONLINE=1 .venv/bin/python -m pytest -q \
+  tests/test_workflow_relay.py::test_configured_real_model_relay \
+  --basetemp="$test_basetemp"
+```
 
 | 项目 | 实测结果 |
 | --- | --- |
@@ -55,4 +66,4 @@ UCAGENT_RELAY_ONLINE=1 .venv/bin/python -m pytest -q tests/test_workflow_relay.p
 | 最终结果 | `value=8` |
 | 输入 SHA-256 | `1b58b6620fe6c9f8b3ba5427f71e14357f7810fed05cbf3fe5a10a10450ab5d7`，与结果 `source_sha256` 一致 |
 
-没有凭两个小插件宣布生产 DUT/EDA 工作流已经通过接力验证。跨 backend、共享可写工作区、并行分支、完整 Sub 队列恢复和无法确认旧进程状态的硬崩溃自动恢复仍不支持。后者会拒绝启动，保留检查点供操作员核对。
+这次验证仅覆盖两个小插件。当天的内部引擎不支持跨 backend 交接、共享可写工作区、并行分支、完整 Sub 队列恢复，以及无法确认旧进程状态时的硬崩溃自动恢复。最后一种情形会拒绝启动，保留检查点供操作员核对。

@@ -11,7 +11,6 @@
 - 可访问的模型服务：通过 OpenCode 或直接 API 连接，按下文选择一种方式。
 - RTL 和独立需求资料：至少说明顶层模块、接口、时序、预期行为和验证范围。没有示例时可使用[普通模式的 Adder](02_normal_mode.md#21-准备-dut)。
 
-Python 包可安装不代表原生仿真依赖也支持同一平台和 Python 版本。若使用下文 Linux x86-64 的预编译工具组合，可优先建立 Python 3.11/3.12 虚拟环境；其他环境按 Picker 安装说明准备。
 
 ## 2. 安装 UCAgent：二选一
 
@@ -27,7 +26,9 @@ ucagent --version
 ucagent --list-apps
 ```
 
-如需指定 Python 版本，将 `python3` 换成已安装的 `python3.11` 或 `python3.12`。用 `python -m pip install --upgrade UCAgent` 升级。新终端中重新执行 `source ~/.venvs/ucagent/bin/activate`。
+用 `python -m pip install --upgrade UCAgent` 升级。新终端中重新执行 `source ~/.venvs/ucagent/bin/activate`。
+
+运行单元测试示例前，确认 `ucagent --list-apps` 列出了 `toffee-ut`。如果已安装的发布版没有该应用，请按下方步骤在独立环境中从源码安装。
 
 ### 路径 B：源码安装
 
@@ -46,7 +47,7 @@ python -m pip install .
 
 ### 安装包与工作流的关系
 
-框架 wheel 内置 ToffeeUT 和 UnitTest，并安装 `uc-toffee[runner]>=2.4,<3` 及其所需的 `uc-xcomm` 和 pytest 运行依赖。Formal、RTL2Spec、DesignWithPPA、ACT4 不随框架 wheel 分发；源码中的扩展也有各自的依赖要求。
+当前源码构建的框架 wheel 内置 ToffeeUT，并安装兼容的运行依赖。Formal、RTL2Spec、DesignWithPPA、ACT4 不随框架 wheel 分发；源码中的扩展也有各自的依赖要求。
 
 `python -m ucagent --list-apps` 列出当前环境发现的应用，`python -m ucagent toffee-ut --help` 查看应用帮助。当前源码的新单任务默认使用 `toffee-ut:ut`（用户配置可覆盖），pip 发布版以安装后的帮助为准；首次运行显式选择 ToffeeUT。显式选择、其他工作流的输入要求见[任务、工作区和工作流](05_architecture.md)。
 
@@ -54,10 +55,9 @@ python -m pip install .
 
 本文的首次运行使用 OpenCode，需先安装并配置它；选择 [LangChain 直接连接 API](../02_usage/01_direct.md) 时不需要安装外部 Code Agent。
 
-[Global 上手](../02_usage/13_global_agent.md)使用 OpenCode V2。可用 npm 安装，或选用 [OpenCode 官方安装方式](https://opencode.ai/docs/)：
+[Global 上手](../02_usage/13_global_agent.md)使用 OpenCode V2。请按 [OpenCode 官方安装方式](https://opencode.ai/docs/)安装，并检查版本：
 
 ```bash
-npm install -g @opencode/cli@2.0.30
 opencode --version
 ```
 
@@ -67,11 +67,13 @@ UCAgent 当前内置的命令行后端包括 `claude`、`opencode`、`copilot`�
 
 ## 4. RTL 构建与仿真
 
-编译 RTL 需要 Picker、Verilator（含 `verilator_coverage`）、CMake、Make、C++ 编译器及匹配当前 Python 的开发头文件。以下方法使用 Linux x86-64 的预编译包；配套的 `uc-xcomm 2.0.2` wheel 支持 CPython 3.11 和 3.12。在安装 UCAgent 的同一个虚拟环境中安装 Picker：
+编译 RTL 需要 Picker、Verilator（含 `verilator_coverage`）、CMake、Make、C++ 编译器及匹配当前 Python 的开发头文件。在安装 UCAgent 的同一个虚拟环境中安装 Picker：
 
 ```bash
-python -m pip install "uc-picker==3.0.2"
+python -m pip install uc-picker
 ```
+
+在 Linux x86-64 上使用预编译工具时，建议选用 CPython 3.11 或 3.12。请确认 Picker 和 xcomm 均提供适配当前平台和解释器的安装包。
 
 `uc-picker` 会安装 SWIG，其他构建工具由系统提供。其他平台的安装方式、工具版本要求及 Python 绑定见 [Picker 安装指南](https://github.com/XS-MLVP/picker/blob/master/doc/zh/guides/installation.md)。使用已有原生 DUT 包时，包须匹配当前 Python 和 xcomm ABI；纯文档类的 [Mini 示例](../03_develop/08_mini_example.md) 无需安装原生构建工具。
 

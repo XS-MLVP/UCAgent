@@ -3,8 +3,8 @@
 
 The UCAgent Checker first uses deterministic rules to verify stage artifacts. The optional LLM Check provides two types of assistance on top of this:
 
-- **Fail Refinement**: After a stage `Check` fails, it analyzes the current diagnosis and provides repair suggestions.
-- **Pass Check**: After the Checker passes before stage completion, an independent model reviews the results; the review model must call `ApproveStagePass` to approve the stage.
+- **Fail Refinement**: Suggests repairs after repeated structured failures from `Check` or `Complete`.
+- **Pass Check**: After deterministic validation passes in `Complete`, a separately configured model reviews the stage. When the review returns normally, the stage needs an affirmative `ApproveStagePass` decision to advance.
 
 Both features are disabled by default. They do not replace the Checker, nor do they automatically convert test infrastructure failures into DUT Bugs.
 
@@ -28,7 +28,7 @@ export PASS_SUGGESTION_API_KEY="<api_key>"
 export PASS_SUGGESTION_API_BASE="https://<provider>/v1"
 ```
 
-It is recommended to use a model or API quota different from the main model to distinguish between verification execution and result review. The API parameters for Fail and Pass are configured independently; if using `launch.default_env` in `ucagent/setting.yaml`, sub-Agents can also inherit these variables.
+Fail and Pass each have their own OpenAI-compatible connection settings and can use a different model or quota from the main model. For environment variables in Master-managed tasks, configure `launch.default_env` as described in the [Web Master Guide](07_web_master.md).
 
 The same configuration can be written into the project YAML:
 
@@ -64,18 +64,18 @@ The `enable` field in the configuration file can also use environment variable p
 
 ### Fail Refinement
 
-When the Checker for the current stage returns a structured failure diagnosis, and Fail Refinement is enabled for that stage, UCAgent accumulates the count of consecutive failures. By default, the suggestion model is called only after 3 consecutive failures; before reaching the threshold, the regular Checker results are retained. A successful Check resets the consecutive failure count to zero.
+When Fail Refinement is enabled and `Check` or `Complete` returns a `failure_summary`, the model is called once consecutive failures reach `min_fail_count` (default: `3`). Passing validation or making batch progress resets the consecutive failure count; moving to the next batch does not trigger a suggestion. To inspect the raw result, set `stage_args.full_output: true`; that failure response skips Fail Refinement.
 
-The suggestion model receives the current stage task and failure report, and can use read-only inspection tools to read relevant files. It returns an `action` suggestion, and the Agent still needs to apply the suggested fix and re-run `Check`.
+The suggestion model receives the current task and failure report and can inspect files with read-only tools. Suggestions appear in `action`. Use the original `failure_summary` to verify and repair the issue, then rerun `Check`.
 
 ### Pass Check
 
 When the Checker in the `Complete` path passes, and Pass Check is enabled for the current stage, UCAgent passes the stage task, check results, and stage Diff to the review model. The review model needs to:
 
-- Return specific repair suggestions and reject approval if issues are found;
-- Call `ApproveStagePass(pass_or_not=true)` if there are no issues.
+- If it finds problems, give specific repair suggestions and submit `{"pass_or_not": false}` to `ApproveStagePass`.
+- If it finds no problems, submit `{"pass_or_not": true}` to `ApproveStagePass`.
 
-If approval is not obtained, the stage will not proceed. Each Pass Check trigger results in a model call, so it is recommended to use it only for critical stages such as specification, coverage, test implementation, or Bug reporting.
+If the review returns normally without approval, `Complete` leaves the stage in place. If generating the review raises an exception, the runtime logs `Generate pass suggestion failed` and lets a stage that passed deterministic validation proceed to the remaining gates, including any human review. Configure [required human review](02_assit.md#4-forced-human-review) when a human decision must be recorded.
 
 ## 3. Stage Filtering
 
@@ -83,22 +83,24 @@ Each suggestion configuration supports:
 
 | Field | Function |
 | --- | --- |
-| `bypass_stages` | Always skips the listed stages; highest priority |
-| `target_stages` | If non-empty, enables the feature only for the listed stages |
-| `default_apply_all_stages` | Whether to apply to all stages when `target_stages` is empty; defaults to `true` |
+| `bypass_stages` | Exclude listed stages from the global filter; takes precedence over `target_stages` |
+| `target_stages` | If nonempty, exclude unlisted stages; an empty list imposes no target restriction |
+| `default_apply_all_stages` | Apply review to stages that passed the filters above. Defaults to `true` and must remain `true` when using `target_stages` |
 
-The evaluation order is: first check `bypass_stages`, then `target_stages`, and finally `default_apply_all_stages`. You can also toggle LFail/LPass per stage on the running Agent page; stage-level settings override the global filtering results.
+Once the feature is enabled, a stage's `need_fail_llm_suggestion` or `need_pass_llm_suggestion` overrides these filters. Use LFail/LPass on the Agent page, or inspect or set the flags with `lmcheck_fset <index> [true/false/None]` and `lmcheck_pset <index> [true/false/None]` in the Console. `None` restores the global filter. Stage flags cannot start an unconfigured review model.
 
-Example:
+For example, to enable Pass Check just for source review of the specification and test implementation in `toffee-ut:ut`, select those stages and configure the model as in section 1:
 
 ```yaml
-check_pass_refinement:
-  enable: true
-  target_stages: [functional_specification_analysis, comprehensive_verification_and_bug_analysis]
-  default_apply_all_stages: false
+vmanager:
+  llm_suggestion:
+    check_pass_refinement:
+      enable: true
+      target_stages: [functional_specification_review, test_case_implementation_in_batch]
+      default_apply_all_stages: true
 ```
 
-Stage names must use the `name` from the current configuration, not the page title or stage index.
+Use the `name` of a stage that actually runs in the current workflow, as shown by `task_status`. A group that only contains substages does not match its children.
 
 ## 4. Common Parameters
 
@@ -115,10 +117,10 @@ Stage names must use the `name` from the current configuration, not the page tit
 
 ## 5. Troubleshooting and Cost
 
-- No suggestion output: First check `ENABLE_LLM_*_SUGGESTION`, the corresponding model variables, and the API address, then confirm that the current stage is not filtered out.
+- No suggestion output: Check `ENABLE_LLM_*_SUGGESTION` or the explicit YAML `enable` value, the corresponding model variables, and the API address. Use `lmcheck_flist` / `lmcheck_plist` to verify the effective flag for the current stage.
 - Fail suggestion does not appear immediately: By default, 3 consecutive failures are required; you can adjust `min_fail_count`, but do not use it to mask unresolved Checker failures.
-- Pass Check does not proceed: Check the review model's return value to confirm it called `ApproveStagePass(true)` when there were no issues; fix the issues and re-run `Complete`.
-- Suggestion model calls increase latency and cost. Prioritize enabling it for critical stages, and set reasonable API timeouts and context summary thresholds.
+- Pass Check does not proceed: If the review withheld approval, read the reason, fix the issue, and retry `Complete`. For reviewer errors, inspect the runtime logs for connection or configuration problems.
+- Suggestions and reviews add model calls, latency, and cost. Enable them for selected stages and set summary thresholds for the model's context window.
 - Regular Checker results are always the source of truth. LLM suggestions can only help locate issues; they cannot replace tests, source code, reports, or waveform evidence.
 
 Configuration fields and default values are subject to the current version of `ucagent/setting.yaml`; to modify the implementation or add new review strategies, refer to `ucagent/core/stage/llm_suggestion/` and [Workflow Configuration](../03_develop/03_workflow.md).

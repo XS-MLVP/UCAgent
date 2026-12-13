@@ -30,9 +30,9 @@ ucagent toffee-ut workspace/Adder Adder --human --tui --loop \
   --export-cmd-api 127.0.0.1:8765
 ```
 
-上面两种启动方式二选一。再次执行 `ucagent` 会创建另一个实例，不会连接到已有任务。
+上面两种启动方式二选一。再次执行 `ucagent` 会创建另一个实例。服务可以分别用 `stop_mcp_server` 和 `cmd_api_stop` 停止；状态命令返回 `state: ready` 后，从 `endpoint` 查看实际监听地址和端口。
 
-交互启动和 HTTP/MCP 服务启动均等待明确的执行请求：使用 `--loop`、`--icmd`/`init_cmds` 中的模型命令，或启动后提交 `continue` 等命令。无界面、无服务的普通任务仍默认自动执行。状态查询和确定性工具调用不准备主模型。`blank` 会拒绝模型执行；显式启用的 embedding、模型审核和失败建议仍需各自的配置，工具或 Checker 也可能有独立模型依赖。
+single 的交互启动和 HTTP/MCP 服务启动默认等待执行请求。按需在入口就绪后输入 `loop` 或 `continue`，或在启动时使用 `--loop`、`--icmd` / `init_cmds` 中的模型命令。无界面、无服务的普通任务默认自动执行，即使没有配置启动循环。状态查询和确定性工具调用不准备主模型。`blank` 会拒绝模型执行；嵌入、模型评审和失败建议若启用，仍需各自的配置，工具或 Checker 也可能有独立模型依赖。
 
 ## 2. 命令、参数和长操作
 
@@ -41,6 +41,7 @@ Console、TUI 和 HTTP 的普通任务命令使用同一份注册表。用 `help
 ```text
 help loop
 status
+task_status
 tool_list Check
 tool_invoke Check
 tool_invoke StdCheck {"lines":-1}
@@ -82,16 +83,18 @@ shell ls -l
 
 `Exit` 工具通知任务完成；交互或服务模式默认仍可保留实例供查看结果，`--exit-on-completion` 才要求完成后关闭。无交互、无服务的单次执行按自身完成策略退出。
 
-## 4. HTTP 查询和控制
+## 4. HTTP 查询和控制 {#4-http-查询和控制}
 
 `--export-cmd-api` 或 `cmd_api_start` 提供同一个 Agent 的网页和命令 API。API 不依赖 TUI 是否打开；浏览器关闭也不会关闭实例。设置了服务密码时，以下 `curl` 命令需添加 `-u ':<password>'`。
 
 | 接口 | 用途 |
 | --- | --- |
-| `GET /api/cmds` | 查询已注册命令 |
+| `GET /api/cmds` | 查询命令名，可用 `prefix` 请求补全 |
+| `GET /api/help` | 查看命令签名和帮助，可传 `cmd` 指定命令 |
 | `POST /api/cmd` | 提交命令，返回 `operation_id` |
 | `POST /api/cmds/batch` | 按顺序执行命令，等待每条命令及后续子操作结束，并记录各条结果 |
-| `GET /api/runtime/status` | 查询实例状态、执行状态、任务结果和操作列表；`?details=false` 只附活动操作摘要，供界面轮询 |
+| `GET /api/runtime/status` | 查询实例、执行和阶段状态、任务结果与活动操作摘要；`?details=false` 省略阶段产物详情 |
+| `GET /api/operations` | 分页查询已完成操作的元数据；用返回的 `cursor` 作为下次请求的 `after` |
 | `GET /api/operations/{operation_id}` | 查询某个操作的状态、结果、错误与取消标志 |
 | `POST /api/operations/{operation_id}/cancel` | 请求取消该操作及其子操作 |
 | `POST /api/runtime/pause` | 请求协作暂停，当前调用可能仍需完成 |
@@ -119,7 +122,7 @@ curl -s -X POST "http://127.0.0.1:8765/api/operations/<operation_id>/cancel"
 
 将 `<operation_id>` 替换为实际 ID。客户端应为同一交互会话复用 `session_id`，以保留 `cd` 等会话状态；未传该字段时，每次请求生成新会话标识。可选 `cwd` 必须指向当前工作区内已存在的目录。确实需要执行已确认的 shell 操作时，提交 `confirmed: true`。
 
-阶段写操作需要传入刚读取的 `control_revision`，字段名为 `expected_revision`。例如，审核请求包含 `index`、`expected_revision`、`approved`、`message`，可选 `resume`；批量开关更新包含 `indices`、`expected_revision` 和要修改的开关。遇到 `stale_revision` 时重新读取阶段状态，确认后再提交；遇到 `busy` 时先等待或取消冲突操作，不要盲目覆盖。
+阶段写操作需要传入刚读取的 `control_revision`，字段名为 `expected_revision`。审核请求包含 `index`、`expected_revision`、`approved`，可选 `message`；`resume: true` 仅用于批准后继续。批量更新包含 `indices`、`expected_revision` 和要修改的开关：`hmcheck_needed`、`skip`、`llm_fail_suggestion` 或 `llm_pass_suggestion`，其中两项 LLM 开关可传 `null` 恢复继承配置。遇到 `stale_revision` 时重新读取阶段状态并确认；遇到 `busy` 时先等待或取消冲突操作。
 
 HTTP 的显示命令会被拒绝；子工作区视图也不能通过命令或取消接口控制父工作区。MCP 工具调用不自动获得这些 HTTP 操作 ID；有关入口边界见[架构与工作原理](../03_develop/02_architecture.md)。
 

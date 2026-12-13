@@ -1,18 +1,18 @@
 # Workflow Handoff Validation Record
 
-Date: November 13, 2026. This record covers the H1–H5 implementation; the user's existing `config.yaml` changes were preserved and the worktree was left uncommitted. The results below concern the embedded internal Super's handoff engine, with test instances constructed through internal roles. Global owns cross-workflow orchestration in public `multi` mode; see [Workflow Handoff](../02_usage/12_workflow_handoff.md).
+Date: November 13, 2026. This is the historical validation record for H1–H5. The tests used internal roles to start and switch Supers within one host process. The user's existing `config.yaml` changes were preserved and the worktree was left uncommitted at the time. The current public `multi` entry uses Global to coordinate independent Super tasks, as described in [Workflow Handoff](../02_usage/12_workflow_handoff.en.md). This record does not validate that entry point or current production workflows.
 
 ## Implementation Batches
 
 | Batch | Implemented scope | Validation |
 | --- | --- | --- |
-| H1 | Generic workflow contracts, catalog, input mappings, independent configuration inheritance, separation of declarations from active registries | `tests/test_workflow_contracts.py`; plugin regressions |
+| H1 | Candidate metadata, strict policy, exact input mappings, independent configuration inheritance, separation of declarations from active registries | `tests/test_workflow_contracts.py`; plugin regressions |
 | H2 | Independent handoff turn in the same Super, decision tools, run/token authorization, cumulative budgets, business acceptance gates | `tests/test_workflow_decisions.py`; multi-agent regressions |
 | H3 | Passive handoff executor, complete successor-instance factory, ready/commit/retire/activate barriers, preserving A on failure | `tests/test_workflow_runtime.py`; Host, backend, and initialization regressions |
 | H4 | Atomic chain records, exclusive locks, input snapshots, configuration/source fingerprints, checkpoint recovery, application-level control endpoints, and stale-request fencing | `tests/test_workflow_checkpoint.py`; recovery scenarios, HTTP, and browser regressions |
 | H5 | Two independent local plugins, real Agent/Checker execution, real CLI/MCP transport, and a real-model self-test | `tests/test_workflow_relay.py`; online evidence below |
 
-## Automated Results
+## Automated Results from That Run
 
 - Targeted affected-framework regressions: **315 passed, 1 skipped**. These cover workflow handoff, multi-agent, worker context, Host/shutdown, initialization, operation scheduling, plugins, CLI sessions, cmdline backend, dependency direction, HTTP control, and runtime text. The skipped test is the real-model self-test, which is offline by default and was separately enabled and run.
 - Final functional, same-turn MCP replay, TUI, display, and Host checks: **91 passed, 1 skipped**.
@@ -30,13 +30,24 @@ Failure coverage includes invalid policies/paths/inputs, undeclared source files
 
 ## Real-Model Evidence
 
-Run separately:
+Command used to opt into the real-model test that day:
 
 ```bash
 UCAGENT_RELAY_ONLINE=1 .venv/bin/python -m pytest -q tests/test_workflow_relay.py::test_configured_real_model_relay --basetemp=/tmp/ucagent-relay-evidence-final
 ```
 
-Result: **1 passed in 49.44s**. This used the actual configured model connection without replacing model decisions. The retained temporary directory was `/tmp/ucagent-relay-evidence-final/test_configured_real_model_rel0/`. A field-filtered structured record without credentials or decision tokens is included with this document: [workflow_handoff_evidence.json](workflow_handoff_evidence.json).
+Result: **1 passed in 49.44s**. The run used the model connection configured at the time without replacing model decisions. Its temporary directory was `/tmp/ucagent-relay-evidence-final/test_configured_real_model_rel0/`. A field-filtered structured record without credentials or decision tokens is included with this document: [workflow_handoff_evidence.json](workflow_handoff_evidence.json).
+
+That temporary directory records the location used at the time; it is not a fixed workspace. For a rerun, pass a new empty directory to `--basetemp` to avoid clearing or overwriting existing data.
+
+For example:
+
+```bash
+test_basetemp="$(mktemp -d)"
+UCAGENT_RELAY_ONLINE=1 .venv/bin/python -m pytest -q \
+  tests/test_workflow_relay.py::test_configured_real_model_relay \
+  --basetemp="$test_basetemp"
+```
 
 | Item | Observed result |
 | --- | --- |
@@ -54,4 +65,4 @@ Result: **1 passed in 49.44s**. This used the actual configured model connection
 | Final result | `value=8` |
 | Input SHA-256 | `1b58b6620fe6c9f8b3ba5427f71e14357f7810fed05cbf3fe5a10a10450ab5d7`, matching result `source_sha256` |
 
-These two small plugins do not establish that production DUT/EDA workflows have passed handoff validation. Cross-backend handoff, shared writable workspaces, parallel branches, complete Sub queue recovery, and automatic hard-crash recovery when old-process state cannot be confirmed remain unsupported. The last case refuses startup and preserves the checkpoint for operator inspection.
+The validation covered only two small plugins. At the time, the internal engine did not support cross-backend handoff, shared writable workspaces, parallel branches, full Sub queue recovery, or automatic recovery from a hard crash when the old process state could not be confirmed. In that last case, it refused startup and preserved the checkpoint for the operator to inspect.

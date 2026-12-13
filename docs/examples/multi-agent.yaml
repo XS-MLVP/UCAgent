@@ -1,6 +1,6 @@
 # Interactive: ucagent ./workspace --config docs/examples/multi-agent.yaml
 # Direct task: ucagent toffee-ut ./workspace Adder --config docs/examples/multi-agent.yaml
-# Configure model credentials separately.
+# Run from the repository root with the intended workspace and configured backends.
 runtime_options: {agent_mode: multi}
 common:
   agent:
@@ -20,6 +20,8 @@ multi:
             no_embed_tools: true
   sub:
     roles:
+      # Applies to tasks assigned the built-in worker role.
+      # The unit testing workflow defaults to its own toffee_ut_runner role.
       worker:
         agent:
           backend: {key_name: langchain}

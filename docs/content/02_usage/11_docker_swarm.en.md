@@ -3,8 +3,8 @@
 
 This guide prepares a 2- or 3-node Docker Swarm cluster and starts the UCAgent
 Master Web service with `make/master.mk`. Master runs as a Swarm service, and
-verification tasks launched from the Master Web Launch page run as Swarm job
-services.
+verification tasks launched from the Master Web Launch page run as single-instance
+`replicated-job` services. This mode requires [Docker Engine API 1.41 or later](https://docs.docker.com/reference/api/engine/version-history/#v141-api-changes).
 
 The examples use Linux hosts and Docker Engine. Docker Desktop, Colima, and a
 remote Docker context can use the same Make targets, but Docker socket mounts,
@@ -19,6 +19,8 @@ The example uses three hosts. With two hosts, omit the `swarm-worker-2` steps.
 | `swarm-manager-1` | `192.168.10.11` | manager | Run `make swarm_master` and host Master Web |
 | `swarm-worker-1` | `192.168.10.12` | worker | Run verification jobs launched by Master Web |
 | `swarm-worker-2` | `192.168.10.13` | worker | Optional second job node |
+
+The addresses in the table and commands below are examples. Replace them with the actual addresses reachable between your nodes.
 
 All nodes must reach one another by hostname or IP and use compatible Docker
 Engine versions. The task image must be pullable by every node where a task may
@@ -108,8 +110,9 @@ ID                            HOSTNAME         STATUS  AVAILABILITY  MANAGER STA
 
 Fix Docker service or node-to-node networking before continuing if a node is
 `Down` or `Drain`. Tasks have no node constraint by default, so a verification
-job may run on any available worker or manager. To constrain tasks, add valid
-`docker service create` arguments to `launch.cluster.swarm_extra_args`.
+job may run on any available worker or manager. To constrain jobs, add arguments
+such as `--constraint` to `launch.cluster.swarm_extra_args` in Master's configuration.
+This option requires the Docker CLI in the Master container; the Python Docker SDK path does not apply it.
 
 ## 4. Prepare the image, environment, and source path
 
@@ -125,13 +128,10 @@ export OPENAI_API_KEY="<api-key>"
 export OPENAI_MODEL="<model-name>"
 ```
 
-For an Anthropic-compatible endpoint, set these explicitly if needed:
-
-```bash
-export ANTHROPIC_BASE_URL="$OPENAI_API_BASE"
-export ANTHROPIC_AUTH_TOKEN="$OPENAI_API_KEY"
-export ANTHROPIC_MODEL="$OPENAI_MODEL"
-```
+For the built-in `claude` backend, set the three variables above to the URL,
+credentials, and model for your Anthropic-compatible service. The backend
+uses them to configure the Claude CLI. To set them per task, use
+**Environment Variables** in Launch.
 
 These variables are used when Master constructs the launch environment for child
 Agents. The selected backend must be authenticated inside the child Agent container.
@@ -145,12 +145,11 @@ Master container from the current source tree, provide the source directory:
 make swarm_master UCAGENT_MASTER_SOURCE=/path/to/UCAgent
 ```
 
-The directory is mounted as `/UCAgent` and Master starts with
-`python3 /UCAgent/ucagent/__main__.py`. The Master service is constrained to a
-manager, so this path must exist on that manager; it is not copied to workers.
-The image must also contain Python dependencies compatible with the current
-source. An older image with newer source can repeatedly restart due to missing
-modules. Do not set this variable when using the published image.
+The directory is mounted as `/UCAgent` in both Master and child task containers.
+Both start with `python3 /UCAgent/ucagent/__main__.py`. The Master service is
+constrained to managers; the same host source path must also exist on every node
+that can run a child task. The image must contain Python dependencies compatible
+with that source. Leave this variable unset to use the published image as-is.
 
 ## 5. Start Swarm Master Web
 
@@ -167,11 +166,11 @@ The target will:
 3. Pull `SWARM_IMAGE` for every mutable tag, or when a fixed digest is not present locally.
 4. Create a single-replica `ucagent_master` service constrained to a manager.
 5. Mount `/var/run/docker.sock` and `SWARM_MASTER_PERSIST` into the Master container.
-6. Listen on `0.0.0.0:8800` and override the default task launch mode to `docker_swarm`.
+6. Listen on and publish port `8800` by default, and set the default task launch mode to `docker_swarm`.
 
-`make swarm_master` waits for both a 1/1 service and a response from the Master
-API at the browser address. If it fails, inspect `docker service ps` and
-`docker service logs` for startup errors.
+`make swarm_master` waits for a 1/1 service and probes `/api/launch/config` at the
+browser address. HTTP 200 or 401 confirms the service is responding. If it fails,
+inspect `docker service ps` and `docker service logs` for startup errors.
 
 Common Make targets and variables:
 
@@ -184,12 +183,12 @@ Common Make targets and variables:
 | `SWARM_IMAGE` | `ghcr.nju.edu.cn/xs-mlvp/ucagent:latest` | Image used by Master and child Agents |
 | `SWARM_NETWORK` | `ucagent_net` | Name of the attachable overlay network |
 | `SWARM_MASTER_SERVICE` | `ucagent_master` | Master service name and internal callback address |
-| `SWARM_MASTER_PORT` | `8800` | Published Master Web port |
+| `SWARM_MASTER_PORT` | `8800` | Master Web listener port in the container and published port |
 | `SWARM_MASTER_PERSIST` | `/tmp/ucagent_master` | Persistent directory on the manager |
 | `SWARM_MASTER_HOST` | Auto-detected | Hostname or IP used for the HTTP readiness check and browser access |
 | `SWARM_MASTER_WAIT_SECONDS` | `300` | Positive integer seconds to wait for a 1/1 service and a responding Master API |
 | `SWARM_DOCKER_SOCK` | `/var/run/docker.sock` | Docker socket used to create child Agent services |
-| `UCAGENT_MASTER_SOURCE` | Empty | Optional manager source tree mounted at `/UCAgent` |
+| `UCAGENT_MASTER_SOURCE` | Empty | Optional host source tree mounted at `/UCAgent` in Master and child tasks |
 | `ARGS` | Empty | Additional UCAgent arguments appended to the Master CLI |
 
 This deployment target explicitly sets `SWARM_MASTER_PERSIST`; its default is `/tmp/ucagent_master` on the manager. It overrides the bare CLI default `./workspace`. Web Projects launches local processes; use Launch for Swarm tasks. For a
@@ -220,7 +219,7 @@ make swarm_master \
   ARGS="--override launch.default_args.backend=codex --override launch.default_args.mcp_server_no_file_tools=True"
 ```
 
-Non-LangChain backends such as `codex` communicate with child Agents through MCP. This enables MCP without exposing file tools.
+This example selects `codex` for child Agents. It keeps Launch's default MCP service enabled and turns off its file tools. The CLI and its credentials must be available inside each task container.
 
 On success, the command prints two kinds of address:
 
@@ -228,10 +227,15 @@ On success, the command prints two kinds of address:
 - `http://192.168.10.11:8800` is the browser address; use the actual manager address printed by the command.
 
 Open the browser address. The Launch page will have `Docker Swarm` selected by
-default. Create a workspace, upload RTL, complete Compile, and click
+default. Create a workspace, import RTL and verification requirements, complete Compile, and click
 **Launch Task** to create a Swarm job named like `ucagent-<task-id>`. The child
 Agent registers with Master through `ucagent_master:8800`; the image and overlay
 network must be available on the node that receives the job.
+
+Compilation runs in the Master container and tests run in the child task container.
+By default the task downloads a workspace archive from Master. With shared workspaces,
+all eligible nodes must access the same data at the same absolute path. For UVS, which
+needs the original compile path, see the [simulator guide](15_simulators.en.md#uvs).
 
 ## 6. Inspect services and tasks
 
@@ -247,8 +251,9 @@ After Master Web starts a task, use the service name shown in the task details:
 
 ```bash
 docker service ls --filter name=ucagent-
-docker service ps ucagent-<task-id> --no-trunc
-docker service logs -f ucagent-<task-id>
+task_service=ucagent-task-000001  # Replace with the name in Task details.
+docker service ps "$task_service" --no-trunc
+docker service logs -f "$task_service"
 ```
 
 If a task does not reach running, inspect the full `docker service ps` error,
@@ -267,7 +272,8 @@ name; the persistent directory is not removed. To remove only this walkthrough's
 task and Master services:
 
 ```bash
-docker service rm ucagent-<task-id>
+task_service=ucagent-task-000001  # Replace with this walkthrough's actual service name.
+docker service rm "$task_service"
 docker service rm ucagent_master
 ```
 
@@ -323,9 +329,10 @@ docker service ps ucagent_master --no-trunc
 docker service logs ucagent_master
 ```
 
-If `UCAGENT_MASTER_SOURCE` is set, confirm that the manager path still exists.
-For extra local tools or directories, declare `extra_mounts` in the Launch cluster
-configuration and make the source path identical on every possible task node.
+If `UCAGENT_MASTER_SOURCE` is set, check for the same checkout path on the task node.
+For extra local tools or directories, declare `source` and `target` in Master's
+`launch.cluster.extra_mounts`. The source path must be visible to the Master process
+and exist on every eligible task node.
 
 ### The child Agent registers but verification stages do not advance
 
@@ -339,8 +346,9 @@ not establish that a model call or stage validation has completed.
 Rerun with a manager address reachable from the browser:
 
 ```bash
-make swarm_master SWARM_MASTER_HOST=<browser-reachable-manager-ip-or-dns>
+make swarm_master SWARM_MASTER_HOST=192.168.10.11
 ```
 
-Check host firewall and cloud security rules for TCP `8800`. `127.0.0.1` works
-only when the browser and Docker manager are on the same host.
+Substitute an address the browser can reach and check host firewall and cloud
+security rules for TCP `8800`. Use `127.0.0.1` only if the published port is
+reachable on the browser host's loopback interface.

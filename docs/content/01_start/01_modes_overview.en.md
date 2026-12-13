@@ -18,7 +18,7 @@ Distinguish execution organization, task management, interfaces, and backends; t
 
 ## Normal Mode
 
-In normal mode, one UCAgent process drives a verification task. After preparing RTL, specifications, and the workspace as shown in [Normal Mode](02_normal_mode.md), select ToffeeUT explicitly:
+In normal mode, one UCAgent process drives a verification task. After preparing RTL, specifications, and the workspace as shown in [Normal Mode](02_normal_mode.md), start unit testing:
 
 ```bash
 ucagent toffee-ut workspace/Adder Adder --agent-mode single \
@@ -27,15 +27,15 @@ ucagent toffee-ut workspace/Adder Adder --agent-mode single \
 
 ### Backend Selection (--backend)
 
-Normal mode uses `--backend=<name>` to select the large language model backend that drives the verification. The backend list is defined in the `backend:` section of `ucagent/setting.yaml`. Currently built-in options include:
+Normal mode uses `--backend=<name>` to select the model backend that drives verification. The built-in model backends are configured under `common.agent.backend` in `ucagent/setting.yaml`:
 
 - `langchain` connects directly to the model and binds in-process tools.
-- `opencode` (default), `codex`, `claude`, `copilot`, `qwen`, and `kilo` use private MCP endpoints. The backend entries in `ucagent/setting.yaml` select their client configurations.
-- For currently unsupported backends, you can add them yourself in `ucagent/setting.yaml` by referring to the same format.
+- `opencode` (default), `codex`, `claude`, `copilot`, `qwen`, and `kilo` each use their own command-line client configuration.
+- To add another backend, follow the built-in entries in the `common.agent.backend` section of your user configuration.
 
 Command-line backends start a private MCP endpoint for each session. `--mcp-server` also starts a listener for standalone clients. See [MCP Integration](03_mcp_mode.md).
 
-In the interactive launches above, `--loop` (`-l`) submits the automatic execution loop during initialization. Without it or another startup task command, the instance waits for manual `loop` input. See [Runtime Control](../02_usage/10_runtime_control.md) for defaults when launching services without a local interface.
+The interactive example above waits for manual `loop` input by default. Add `--loop` (`-l`) to submit the execution loop at startup. See [Runtime Control](../02_usage/10_runtime_control.md) for defaults when launching services without a local interface.
 
 See [MCP Integration](03_mcp_mode.md) for the complete steps (installation, LLM API configuration, startup) using opencode as an example; the method of manually starting the MCP Server and connecting from another terminal is also covered in that chapter. See [Direct Usage](../02_usage/01_direct.md) for model configuration for direct LangChain connection.
 
@@ -49,13 +49,13 @@ Normal mode can complete interaction without relying on the terminal. There are 
 
 - **Agent Dashboard**: Use the startup parameter `--export-cmd-api`, or execute `cmd_api_start` in the Console/TUI console after startup, then open `http://127.0.0.1:8765` in the browser. You can view stage progress, task and tool status, toggle human review switches for stage HM/Skip, manage workspace files, and directly chat with the configured large model via Chat mode. This entry point does not require entering TUI first.
 - **`--web-console`**: Hosts a complete command-line/TUI session in the browser (default `localhost:8000`).
-- **`--web-terminal`**: Uses a Web terminal in parallel with the local terminal (default `127.0.0.1:8818`).
+- **`--web-terminal`**: Uses a web terminal alongside the local terminal. By default it selects an available port on `localhost`, starting at `8000`.
 
 See [Parameter Description](../02_usage/03_option.md) for details on each parameter.
 
 ## Master Mode
 
-Master is used to manage multiple verification tasks; the browser panel (default `http://127.0.0.1:8800`) is responsible for workspace management, RTL compilation, task dispatch, and execution monitoring. Sub-Agents are launched by Master according to the Launch Mode (`process`, `docker`, `docker_swarm`, or `k8s`) and register back via `--master`.
+Master manages multiple verification tasks. Its browser panel (local access at `http://127.0.0.1:8800`) handles workspace management, RTL compilation, task dispatch, and monitoring. Master starts task agents with the selected Launch Mode, and they register via `--master`.
 
 Start Master from the source repository:
 

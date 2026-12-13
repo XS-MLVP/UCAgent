@@ -3,8 +3,8 @@
 
 UCAgent 的 Checker 先用确定性规则检查阶段产物。可选的 LLM Check 在此基础上提供两类辅助：
 
-- **Fail Refinement**：阶段 `Check` 失败后，分析当前诊断并给出修复建议。
-- **Pass Check**：阶段完成前的 Checker 通过后，再让一个独立的模型评审结果；评审模型必须调用 `ApproveStagePass` 才会批准阶段。
+- **Fail Refinement**：在 `Check` 或 `Complete` 返回结构化失败诊断时，按失败次数提供修复建议。
+- **Pass Check**：`Complete` 中的确定性校验通过后，用单独配置的模型评审阶段结果。评审正常返回时，阶段需要 `ApproveStagePass` 的肯定结果才能继续。
 
 两项功能默认关闭。它们不会替代 Checker，也不会把测试基础设施失败自动变成 DUT Bug。
 
@@ -28,7 +28,7 @@ export PASS_SUGGESTION_API_KEY="<api_key>"
 export PASS_SUGGESTION_API_BASE="https://<provider>/v1"
 ```
 
-建议使用与主模型不同的模型或 API 配额，以便区分验证执行和结果评审。Fail 和 Pass 的 API 参数分别独立配置；如果使用 `ucagent/setting.yaml` 中的 `launch.default_env`，也可以让子 Agent 继承这些变量。
+Fail 和 Pass 分别配置自己的 OpenAI 兼容接口，可以选用与主模型不同的模型或配额。Master 托管任务的环境变量通过 `launch.default_env` 配置，见 [Web Master 使用指南](07_web_master.md)。
 
 同样的配置可以写入项目 YAML：
 
@@ -64,18 +64,18 @@ vmanager:
 
 ### Fail Refinement
 
-当当前阶段的 Checker 返回结构化失败诊断，并且该阶段启用了 Fail Refinement 时，UCAgent 会累计连续失败次数。默认连续失败 3 次后才调用建议模型；在达到阈值前保留普通 Checker 结果。一次成功的 Check 会清零连续失败计数。
+当启用了 Fail Refinement，且 `Check` 或 `Complete` 返回可用的 `failure_summary` 时，连续失败达到 `min_fail_count`（默认 `3`）才调用建议模型。检查通过或批次取得进展会重置连续失败计数；仅推进到下一批不会触发建议。需要看原始结果时可传 `stage_args.full_output: true`，该失败结果不会经过 Fail Refinement。
 
-建议模型收到当前阶段任务和失败报告，可以使用只读检查工具读取相关文件。它返回的是 `action` 建议，Agent 仍需要按建议修复并重新 `Check`。
+建议模型收到当前阶段任务和失败报告，可以使用只读工具检查相关文件。建议显示在 `action` 中；按原有 `failure_summary` 核实并修复问题，再运行 `Check`。
 
 ### Pass Check
 
 当 `Complete` 路径中的 Checker 通过，且当前阶段启用了 Pass Check 时，UCAgent 把阶段任务、检查结果和阶段 Diff 交给评审模型。评审模型需要：
 
-- 发现问题时返回具体修复建议，并拒绝批准；
-- 没有问题时调用 `ApproveStagePass(pass_or_not=true)`。
+- 发现问题时给出具体修复建议，并用 `ApproveStagePass` 提交 `{"pass_or_not": false}`。
+- 没有问题时用 `ApproveStagePass` 提交 `{"pass_or_not": true}`。
 
-未获得批准时，阶段不会推进。Pass Check 每次触发都会产生一次模型调用，因此只建议用于规格、覆盖率、测试实现或 Bug 报告等关键阶段。
+评审正常返回但未批准时，`Complete` 不推进阶段。若生成评审时抛出异常，运行时会记录 `Generate pass suggestion failed`，并允许通过确定性校验的阶段继续进入后续流程（仍需满足人工审核等条件）。需要保证有人审核时，配置[强制人工审核](02_assit.md#4-强制人工审核)。
 
 ## 3. 阶段过滤
 
@@ -83,22 +83,24 @@ vmanager:
 
 | 字段 | 作用 |
 | --- | --- |
-| `bypass_stages` | 始终跳过列出的阶段，优先级最高 |
-| `target_stages` | 非空时只在列出的阶段启用 |
-| `default_apply_all_stages` | `target_stages` 为空时，是否应用于所有阶段；默认 `true` |
+| `bypass_stages` | 全局筛选中排除列出的阶段，优先于 `target_stages` |
+| `target_stages` | 非空时排除未列出的阶段；留空时不按目标列表筛选 |
+| `default_apply_all_stages` | 对通过上述筛选的阶段应用评审；默认为 `true`，有 `target_stages` 时也需保持 `true` |
 
-判断顺序是：先看 `bypass_stages`，再看 `target_stages`，最后看 `default_apply_all_stages`。也可以在运行中的 Agent 页面按阶段切换 LFail/LPass，阶段级设置会覆盖全局过滤结果。
+在功能整体启用后，阶段的 `need_fail_llm_suggestion` 或 `need_pass_llm_suggestion` 会覆盖上述筛选。可在 Agent 页面切换 LFail/LPass，或在 Console 中用 `lmcheck_fset <index> [true/false/None]` 和 `lmcheck_pset <index> [true/false/None]` 查看或设置。`None` 恢复按全局配置筛选；阶段开关不能启用未配置的评审模型。
 
-示例：
+例如，仅在 `toffee-ut:ut` 的规格来源复核和测试实现阶段启用 Pass Check（模型连接仍按第 1 节配置）：
 
 ```yaml
-check_pass_refinement:
-  enable: true
-  target_stages: [functional_specification_analysis, comprehensive_verification_and_bug_analysis]
-  default_apply_all_stages: false
+vmanager:
+  llm_suggestion:
+    check_pass_refinement:
+      enable: true
+      target_stages: [functional_specification_review, test_case_implementation_in_batch]
+      default_apply_all_stages: true
 ```
 
-阶段名称必须使用当前配置中的 `name`，不是页面标题或阶段索引。
+筛选列表使用当前工作流中实际运行阶段的 `name`，例如用 `task_status` 查看；只有子阶段的分组名不会匹配这些子阶段。
 
 ## 4. 常用参数
 
@@ -115,10 +117,10 @@ check_pass_refinement:
 
 ## 5. 排障和成本
 
-- 没有建议输出：先检查 `ENABLE_LLM_*_SUGGESTION`、对应的模型变量和 API 地址，再确认当前阶段没有被过滤。
+- 没有建议输出：先检查 `ENABLE_LLM_*_SUGGESTION` 或 YAML 的显式 `enable`、对应的模型变量和 API 地址，再用 `lmcheck_flist` / `lmcheck_plist` 确认当前阶段的有效开关。
 - Fail 建议没有立即出现：默认要连续失败 3 次；可调整 `min_fail_count`，但不要用它掩盖未修复的 Checker 失败。
-- Pass Check 不推进：查看评审模型返回，确认它在没有问题时调用了 `ApproveStagePass(true)`；修复问题后重新 `Complete`。
-- 建议模型调用会增加延迟和费用。优先对关键阶段启用，并设置合理的 API 超时和上下文摘要阈值。
+- Pass Check 不推进：若评审未批准，读取评审理由，修复问题后重新 `Complete`；若评审模型报错，检查运行日志中的连接或配置错误。
+- 建议与评审会增加模型调用、延迟和费用。可只对关键阶段启用，并按模型上下文设置摘要阈值。
 - 普通 Checker 结果始终是事实来源。LLM 建议只能帮助定位，不能替代测试、源码、报告和波形证据。
 
 配置字段和默认值以 `ucagent/setting.yaml` 当前版本为准；需要修改实现或增加新的评审策略时，参见 `ucagent/core/stage/llm_suggestion/` 及[工作流配置](../03_develop/03_workflow.md)。

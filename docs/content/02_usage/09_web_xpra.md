@@ -3,13 +3,13 @@
 
 CMD WebUI 可以通过 Xpra 在浏览器中显示服务端的图形应用，也可以通过图形终端运行交互式命令。Agent Dashboard 的 **Xpra** 按钮打开会话管理页；点击 **Create session** 弹出创建窗口；每个会话的 **Open** 链接直接打开应用显示页。显示页使用 UCAgent 的界面，复用官方 HTML5 客户端的协议和渲染库，不再展示官方的连接表单。
 
-会话属于创建它的 CMD 服务，不会发现、接管或删除同机其他用户或服务启动的 Xpra 会话。Web Terminal、Web Console 与 Xpra 使用独立连接，可以同时运行。
+会话属于创建它的 CMD 服务，不会发现、接管或删除同机其他用户或服务启动的 Xpra 会话。Xpra 连接独立于 Web Terminal 和 Web Console，可与同一个 Agent 启动的任一种终端模式共用。
 
 ## 安装与启动条件
 
-在运行 CMD 服务的环境中安装 Xpra 服务端、X11 服务支持、虚拟显示程序（如 Xvfb）及官方 `xpra-html5` 客户端。Console 模式还需要图形终端，默认是 `xterm`。真实集成验证以 Xpra 6.5.5 为基线。
+在运行 CMD 服务的环境中安装 Xpra 服务端、X11 服务支持、虚拟显示程序（如 Xvfb）及官方 [xpra-html5](https://github.com/Xpra-org/xpra-html5) 客户端资源。Console 模式还需要图形终端，默认是 `xterm`。服务端需支持 `seamless` 模式和私有 Unix socket 上的 HTML5 服务；集成测试使用本机安装的版本。
 
-CMD 服务和目标应用可部署在具备上述依赖的 Linux 主机或 Docker 容器中，用户通过浏览器访问会话管理页和应用显示页。已在 macOS 上使用 Chrome 和 WebKit 验证直连及 Master 代理访问。
+CMD 服务和目标应用可部署在具备上述依赖的 Linux 主机或 Docker 容器中，用户通过浏览器访问会话管理页和应用显示页。浏览器回归测试支持 Chromium 和 WebKit，也可指定本机的 Chrome 验证直连及 Master 代理访问。
 
 CMD 服务缺少 Xpra 时仍可启动，其他 API 继续可用。管理页会显示缺少程序或资源的提示。`status` 接口检查可执行程序、版本及显式配置的资源路径；实际创建会话时进一步检查服务端和 HTML5 服务是否能够启动。
 
@@ -25,7 +25,7 @@ cmd_api_start --passwd your-password
 
 ## 配置
 
-将以下设置放入 UCAgent 配置文件；字段从当前生效的配置读取，修改后重启 CMD 服务：
+将以下设置放入 UCAgent 配置文件；字段从当前生效的配置读取，修改文件后重启运行 CMD 服务的 UCAgent：
 
 ```yaml
 cmd_api:
@@ -79,7 +79,7 @@ cmd_api:
 | `executable` | Xpra 程序名或可执行文件路径 |
 | `max_sessions` | 同时活动的会话数，默认 5；必须为正整数 |
 | `terminal_command` | Console 的图形终端启动参数列表，随后追加应用命令及其参数 |
-| `html_dir` | 官方 HTML5 资源目录，必须包含 `index.html`；`null` 使用 Xpra 自带资源 |
+| `html_dir` | 官方 HTML5 资源目录，必须包含 `index.html`；`null` 让 Xpra 从安装环境查找资源 |
 | `startup_timeout` | 等待 HTML5 服务就绪的秒数，必须为正数 |
 | `shutdown_timeout` | 等待所属 Xpra 正常停止的秒数，超时后强制回收 |
 | `presets` | 创建表单的快捷按钮列表；`[]` 隐藏全部按钮。自定义列表会完整替换默认列表 |
@@ -98,7 +98,7 @@ Xpra 使用私有临时目录和 Unix socket，不另外开放 Xpra TCP 端口�
 
 预设参数会通过认证后的 API 发送给浏览器，供用户查看和编辑。不要在预设命令或 `env` 中放入 API 密钥、令牌或密码；在 CMD 运行环境中设置所需凭据，由子进程继承。快捷按钮不会修改 Code Agent 的登录配置或审批选项。
 
-预设列表即使在缺少 Xpra 或目标 CLI 时仍可读取。格式无效时，页面显示配置错误，手动创建表单继续可用。修改配置后重启 CMD 服务。
+预设列表即使在缺少 Xpra 或目标 CLI 时仍可读取。格式无效时，页面显示配置错误，手动创建表单继续可用。
 
 ## API
 
@@ -140,7 +140,7 @@ curl -u :your-password \
 }
 ```
 
-`command` 必填；`mode` 默认为 `gui`，`name` 默认采用启动程序名称，`cwd` 默认是 workspace 根目录，`env` 默认是空对象。工作目录必须存在且位于 workspace 内，符号链接不能指向外部目录。
+`command` 必填；`mode` 默认为 `gui`，`name` 留空时使用启动程序名称（Console 模式为配置的图形终端）。`cwd` 默认是工作区根目录，`env` 默认是空对象。工作目录必须存在且位于工作区内，符号链接不能指向外部目录。
 
 命令按引号拆分为参数，不自动解释 shell 表达式。需要管道、重定向或 shell 初始化时明确提交 `bash -lc 'your command'`。Console 模式将拆分后的参数追加到 `terminal_command` 后；GUI 模式直接启动应用。
 
@@ -148,7 +148,7 @@ curl -u :your-password \
 
 ## 覆盖率报告与 Xpra
 
-从 UCAgent 工作区浏览器打开本次 UnitTest 的 `uc_test_report/index.html`。报告中的 Verdi 和 UVS 按钮通过 Xpra 打开已有的原生覆盖率数据库。相应查看器须安装在 CMD 服务所在环境中。Verilator 行覆盖率可直接在报告中查看。
+从 UCAgent 工作区浏览器打开 `RunToffee` 返回的 `vendor-coverage.html`，再通过原生查看器链接进入 `native-viewers.html`。Verdi 和 UVS 按钮分别通过 Xpra 启动 `verdi` 和 `uvd`，使用生成报告时记录的数据库绝对路径。CMD 服务环境须安装相应查看器，并能访问这些路径。Verilator 行覆盖率直接在 `coverage.html` 中查看。
 
 ## 显示页操作
 
@@ -221,4 +221,4 @@ Agent 通过实际注册和心跳向所连接的 Master 更新 CMD 代理凭据�
 UCAGENT_RUN_XPRA_INTEGRATION=1 python -m pytest -q tests/test_api_xpra_full_runtime.py
 ```
 
-测试先用 picker 和 Verilator 从 Adder RTL 导出并编译真实 DUT 包，再通过正式 CLI 加载默认验证工作流，分别验证 Web Terminal、Web Console 模式与 CMD API、Xpra 的共存。它检查真实 Console 命令执行、终端输入输出、实际心跳注册后的 Master 认证代理、GUI/Console 会话创建删除，以及正常退出 UCAgent 后的所属进程清理。同一个 Agent 的 Web Terminal 和 Web Console 沿用 CLI 原有的互斥限制；可在多个 Agent 中分别运行。测试使用项目自带的 `blank` 后端，不发起模型请求；不会替换 Agent、Console 或工作流对象。未显式启用时跳过此测试，普通单元测试不要求本机安装 Xpra 服务端。
+测试先用 Picker 和 Verilator 从 Adder RTL 导出并编译真实 DUT 包，再通过 UCAgent CLI 加载默认工作流，分别验证 Web Terminal、Web Console 模式与 CMD API、Xpra 的共存。它检查真实 Console 命令执行、终端输入输出、实际心跳注册后的 Master 认证代理、GUI/Console 会话创建删除，以及正常退出 UCAgent 后的所属进程清理。测试使用项目自带的 `blank` 后端，不发起模型请求；未显式启用时跳过此测试，普通单元测试不要求本机安装 Xpra 服务端。

@@ -1,39 +1,42 @@
 
 # Getting Started with Custom Development
 
-Creating a workflow typically requires four types of resources:
+Start with one stage: have the Agent read Calculator's README, write an analysis, and validate it with a Checker. Workflows commonly use four kinds of resources:
 
-- **Workflow Configuration**: Defines stage order, tasks, reference files, outputs, and Checkers;
-- **Tools**: Enable the Agent to read, compute, test, or invoke domain services;
-- **guide_doc/Templates**: Specify output structure, tags, and evidence formats;
-- **Checker**: Accept stage artifacts using deterministic rules.
+- **Workflow configuration:** Defines stages, tasks, reference files, outputs, and Checkers.
+- **Tools:** Let the Agent read files, compute results, run tests, or call domain services.
+- **Guide documents and templates:** Specify output structure, tags, and evidence formats.
+- **Checkers:** Validate stage artifacts using deterministic rules.
 
-It is recommended to first run the [Mini Example](08_mini_example.md), then replace the Calculator in the example with your own input.
+The single-stage configuration below uses the inputs, tools, and guide from the [Mini Example](08_mini_example.md).
 
 ## 1. Minimum Directory Structure
 
 ```text
-MyWorkflow/
-├── guide_doc/
-├── mini.yaml
+examples/MiniWorkflow/
+├── Calculator/README.md
+├── guide_doc/project_analysis_guide.md
 ├── my_tools.py
 ├── my_checkers.py
-├── __init__.py
-└── README.md
+└── quickstart.yaml          # Create this file using the configuration below
 ```
 
-The `Makefile` is optional and is responsible only for preparing the workspace and constructing the startup command.
+Create `quickstart.yaml`. The tools, Checker, and input files are already in the repository.
 
 ## 2. Workflow Configuration
 
-Below is the minimal structure consistent with the current parser:
+Save this configuration as `examples/MiniWorkflow/quickstart.yaml`:
 
 ```yaml
+applications: []
+output: documents
+
 ex_tools:
   - "my_tools.CountWords"
 
 template_overwrite:
   PROJECT: "Calculator"
+  DOC_GEN_LANG: "中文"
 
 mission:
   name: "{PROJECT} Document Generation"
@@ -44,76 +47,72 @@ stage:
   - name: analyze_project
     desc: "Analyze project"
     task:
-      - "Read {PROJECT}/README.md"
-      - "Write {OUT}/{PROJECT}_analysis.md"
+      - "Use ReadTextFile to read {PROJECT}/README.md and guide_doc/project_analysis_guide.md"
+      - "Use EditTextFile to write the analysis in {DOC_GEN_LANG} to {OUT}/{PROJECT}_analysis.md"
+      - "Use CountWords to verify the length, then record a journal with SetCurrentStageJournal and call Complete"
     reference_files:
+      - "{PROJECT}/README.md"
       - "guide_doc/project_analysis_guide.md"
     output_files:
       - "{OUT}/{PROJECT}_analysis.md"
     checker:
-      - name: markdown_check
-        clss: "UnityChipCheckerMarkdownFileFormat"
+      - name: word_count_check
+        clss: "my_checkers.WordCountChecker"
         args:
-          markdown_file_list: "{OUT}/{PROJECT}_analysis.md"
-          no_line_break: true
-    skill_list: []
-    force_use_skill: false
+          file_path: "{OUT}/{PROJECT}_analysis.md"
+          word_min: 500
+          word_max: 2000
 ```
 
 Field descriptions:
 
-- `ex_tools` registers the full import path of external tool classes;
-- `template_overwrite` provides custom template values such as `{PROJECT}`; the output directory is specified via the CLI option `--output`;
-- `mission.prompt.system` is the global system prompt;
-- `stage` is a list of stages executed in order; stages can nest `stage` sub-stages;
-- `reference_files` and `output_files` use relative paths within the workspace;
-- `checker[].args` are passed to the Checker constructor, while `extra_args` are used to add new attributes after instantiation and cannot override existing attributes;
-- `skill_list` enters the stage skill gatekeeper only if skills are enabled and the list is non-empty. Skills are forced by default; set `force_use_skill: false` to make them optional.
+- `applications: []` uses the framework without loading the default unit testing application.
+- `ex_tools` lists the full import paths of external tool classes.
+- `template_overwrite` supplies custom values such as `{PROJECT}`. `output` sets the workspace-relative artifact directory represented by `{OUT}`; `--output` overrides it.
+- `mission.prompt.system` provides a system prompt for the whole task.
+- `stage` lists stages in execution order. A stage can contain its own nested `stage` list.
+- `reference_files` and `output_files` use paths relative to the workspace. Use `ReadTextFile` to register reads of required references.
+- `checker[].args` supplies arguments to the Checker constructor. The framework also passes the resolved configuration as `cfg`. `extra_args` adds new attributes after construction and cannot overwrite existing ones.
 
 Configuration loading and list replacement rules are documented in [Workflow Configuration](03_workflow.md).
 
 ## 3. Providing Tools
 
-The `my_tools.CountWords` in the example configuration must be an importable, zero-argument instantiable tool class. It is recommended to inherit from `UCTool`, define parameters using Pydantic `BaseModel`, and implement the real `_run` behavior.
+The example's `my_tools.CountWords` can be imported and instantiated without arguments. To write a tool, extend `UCTool`, define arguments with a Pydantic `BaseModel`, and implement the tool's behavior in `_run`.
 
-First, refer to the complete implementation in [Customize Tools](05_customize.md) to verify local invocation and MCP schema conversion, then register it in `ex_tools`. If only tasks and documentation specifications need adjustment, existing tools can be used without creating new tool classes.
+Use [Custom Tools](05_customize.md) to verify local calls and MCP schema conversion before registering the tool in `ex_tools`. If you only need to change tasks and document formats, reuse the existing tools.
 
-## 4. Defining Acceptance
+## 4. Define Validation Rules
 
-The above Markdown Checker validates format; if tasks also require word count, specific sections, or business rules, corresponding Checkers must be added. The Mini Example provides `WordCountChecker` and `RequiredSectionsChecker`.
+The example writes the analysis in Chinese, as requested by the configuration and the accompanying guide. `WordCountChecker` accepts 500–2,000 counted units, adding Chinese characters and English words. Add other Checkers for required headings or domain rules, such as Mini's `RequiredSectionsChecker`.
 
-Custom Checkers must validate real artifacts and clearly indicate location, expected conditions, and remediation actions upon failure. A complete, usable file existence check example is available in [Custom Checker](07_checkers.md); do not use placeholder implementations that unconditionally return `True` to accept a stage.
+Custom Checkers must validate real artifacts and report where the problem is, what was expected, and how to fix it. See [Custom Checkers](07_checkers.md) for a working file existence check. A placeholder that always returns `True` cannot validate a stage.
 
 ## 5. Writing guide_doc and Skills
 
-guide_doc should describe the complete format and examples that the Agent must produce at the current stage, using runtime relative paths, such as `guide_doc/project_analysis_guide.md`. If skills are used:
+Document the stage's required artifact format and include a complete example. Refer to guides by their runtime-relative paths, such as `guide_doc/project_analysis_guide.md`. If you use skills:
 
 - The first line of `SKILL.md` must be `---`, and the frontmatter must contain at least `name` and `description`;
 - Scripts are placed in `scripts/` and executed via `RunSkillScript`;
-- `RunSkillScript` loads `ucagent_python_path` from the runtime snapshot to prepare import paths for Python scripts; scripts read the already-parsed runtime configuration;
-- If a skill is disabled or its directory does not exist, the stage must still be completable using ordinary tools and Checkers.
+- `RunSkillScript` configures Python imports to use the same UCAgent package as the running task. Scripts can read the resolved runtime configuration with `load_runtime_config(workspace)`;
+- If skills are enabled and the stage has a nonempty `skill_list`, `Complete` requires Skill usage evidence by default. Set `force_use_skill: false` to make the skills optional. The stage must still be completable with ordinary tools and Checkers when skills are disabled or their directory is missing.
 
-## 6. Launching Custom Workflow
+## 6. Run the Workflow
 
-Taking `examples/MiniWorkflow` as an example, the startup commands are:
+[Install from source](../01_start/00_installation.md#path-b-source-installation) and [configure a model](../02_usage/01_direct.md#1-configure-the-model) for LangChain. After saving `quickstart.yaml`, run this from the repository root:
 
 ```bash
 cd examples/MiniWorkflow
 make test
-make run ARGS="--loop"
+mkdir -p quickstart_workspace
+cp -r Calculator quickstart_workspace/
+cd quickstart_workspace
+PYTHONPATH=.. python3 ../../../ucagent.py . Calculator \
+  --config ../quickstart.yaml \
+  --guide-doc-path ../guide_doc/ \
+  --backend langchain --tui --loop
 ```
 
-Equivalent core command:
+`make test` assembles the real stages, registers the example tools and Checkers, and checks the Markdown format gate. `PYTHONPATH=..` makes `my_tools` and `my_checkers` importable from outside the workspace, and `--guide-doc-path` brings the guide files into the workspace. The analysis is written to `quickstart_workspace/documents/Calculator_analysis.md`.
 
-```bash
-PYTHONPATH=. ucagent ./output/ Calculator \
-  --config ./mini.yaml \
-  --guide-doc-path ./guide_doc/ \
-  -s -hm --tui --loop
-```
-
-First, configure the model according to [Direct Usage](../02_usage/01_direct.md#1-configure-the-model). `PYTHONPATH=.` makes `my_tools` and `my_checkers` in the current directory importable; `--guide-doc-path` specifies the custom guide_doc. The Makefile cleans and prepares `output/`; before manually executing the core command, `Calculator/` must also be copied into the workspace.
-
-When execution requires an external Code Agent, use `make run ARGS="--mcp-server --backend=codex"`, then connect according to [MCP Access](../01_start/03_mcp_mode.md#33-manual-dual-terminal-integration-using-codex-as-an-example). Here, full file tools are enabled to satisfy the `EditTextFile` requirement in the Mini task.
-
-After launch, use `status`, `current_tips`, and `tool_list` to check the task; stages must pass `Check`/`Complete` upon completion. For more complete configurations, see [Mini Example](08_mini_example.md).
+After launch, use `task_status`, `current_tips`, and `tool_list` to inspect progress and tools. Use `Check` to validate work in progress. After recording the stage journal, call `Complete` for final validation. For the two-stage configuration and external Code Agent setup, see the [Mini Example](08_mini_example.md).

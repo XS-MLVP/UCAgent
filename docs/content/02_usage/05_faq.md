@@ -5,7 +5,7 @@
 
 ### 如何切换模型？
 
-可用环境变量临时切换：
+使用 LangChain 的 OpenAI 或兼容接口时，可用环境变量临时切换：
 
 ```bash
 export OPENAI_MODEL="<model_name>"
@@ -13,11 +13,11 @@ export OPENAI_API_KEY="<api_key>"
 export OPENAI_API_BASE="https://<provider>/v1"
 ```
 
-也可以在项目 `config.yaml` 中修改 `common.agent.openai.model_name` 等字段，或用 `--config <path>` 指定另一份配置。配置优先级见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)；模型环境变量见[参数说明](./03_option.md)。
+也可以修改项目 `config.yaml` 中的 `common.agent.openai.model_name` 等字段，或用 `--config <path>` 指定另一份配置。配置优先级见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)；模型环境变量见[参数说明](./03_option.md)。手动启动的外部 MCP 客户端在客户端配置模型。
 
 ### `--no-embed-tools` 应该怎么用？
 
-当前 CLI 默认已经禁用嵌入/检索工具。裸写 `--no-embed-tools` 或传 `true` 都是禁用；需要开启时使用：
+single 模式在内置配置下禁用嵌入/检索工具。裸写 `--no-embed-tools` 或传 `true` 都会禁用；配置好嵌入模型后，可显式开启：
 
 ```bash
 --no-embed-tools false
@@ -37,7 +37,7 @@ export OPENAI_API_BASE="https://<provider>/v1"
 
 ### UCAgent 中途退出，如何恢复？
 
-先确认旧的 UCAgent 和外部 Code Agent 都已退出，再用相同 workspace、DUT 和配置重新启动。输入 `status` 确认阶段后，再输入 `loop` 或让外部 Agent 继续。除非明确要重新开始，不要删除 `.ucagent/` 或输出产物。
+确认旧的 UCAgent 和外部 Code Agent 已退出后，用相同工作区、DUT、工作流和配置重启。输入 `task_status` 确认恢复到的阶段，再输入 `loop` 或让外部 Agent 继续。详见[恢复原则](02_assit.md#8-恢复原则)。
 
 ### 如何运行长时间验证？
 
@@ -45,26 +45,25 @@ export OPENAI_API_BASE="https://<provider>/v1"
 
 ### Check 失败怎么办？
 
-先读取 Checker 返回的 `artifact`、`location`、`observed`、`expected` 和 `next_action`。必要时使用：
+先查看 `failure_summary` 中 Checker 提供的 `error_code`、`next_action` 和工件位置等信息。没有结构化摘要时直接读原始 Checker 结果。如需完整结果，可重新检查：
 
 ```text
-tool_invoke StdCheck {"lines":-1}
-tool_invoke KillCheck
+tool_invoke Check {"stage_args":{"full_output":true}}
 ```
 
-这些 `tool_invoke` 调用也占用模型操作槽位；若当前操作仍在运行并返回 `busy`，应先通过 `Ctrl+C` 或 [HTTP 接口](10_runtime_control.md)取消对应操作并等待结束。修复后重新运行测试、`Check` 和 `Complete`。测试基础设施失败应先修复到 Pass；可复现且断言正确的 DUT 失败才记录为 Bug。
+若当前操作仍在运行并返回 `busy`，先用 `Ctrl+C` 或 [HTTP 操作接口](10_runtime_control.md#4-http-查询和控制)取消对应操作并等待结束。修复后逐条执行测试、`Check`、记录阶段日志和 `Complete`，需要人工审核时按[人机协同验证](02_assit.md)处理。
 
 ### 为什么启动时找不到 `config.yaml`？
 
-`config.yaml` 是项目配置文件，不是 pip 安装必然提供的文件。可以：
+pip 安装不一定附带项目 `config.yaml`。未传 `--config` 时，UCAgent 会在启动目录及默认搜索路径查找 `config.yaml`；找不到时，继续使用其他配置层。显式指定的文件找不到时会报错。可以：
 
 - 创建 `<workspace>/config.yaml`，并显式传 `--config <workspace>/config.yaml`；也可把项目设置写入 `<workspace>/.ucagent/setting.yaml`；
 - 使用源码仓库中的配置和 Makefile；
-- 不传 `--config`，使用分层默认配置。
+- 把自动加载的工作区设置写入 `<workspace>/.ucagent/setting.yaml`。
 
 ### `--no-write` 为什么不生效？
 
-目标必须位于 workspace 内。普通文件或目录需要已经存在；通配符路径可以匹配尚未创建的目标。该选项限制 UCAgent 工具写入，不会阻止你在外部 shell 中手动修改文件。
+UCAgent 相对启动目录解析 `--no-write`，目标必须位于工作区内。普通文件或目录必须已存在；若要保护命中模式的将来路径，请给 glob 加引号，让 UCAgent 处理。启动时，该选项既限制工具写入，也对匹配的现有文件应用文件系统只读保护；实例正常关闭时恢复原权限。
 
 ## 工具和术语
 
@@ -80,7 +79,7 @@ tool_invoke KillCheck
 
 ### 如何区分 CK、TC 和 Bug？
 
-CK 表示功能检测点，TC 表示测试用例。动态 Bug 条目应同时关联准确的 FG/FC/CK 和失败 TC；测试基础设施失败不应记录为 DUT Bug。
+CK 表示功能检测点，TC 表示测试用例。在 `toffee-ut:ut` 中，检测点见设计规格的 `checkpoints`。按工作区 `guide_doc/ut_results.md` 为每个失败节点保留精确 pytest node ID、同轮运行和 CASE 证据。设施失败归为验证问题并修复复验；认定 DUT 缺陷需要独立已确认的要求及同轮波形证据。
 
 ### MCP 连接失败怎么排查？
 
@@ -88,10 +87,9 @@ CK 表示功能检测点，TC 表示测试用例。动态 Bug 条目应同时关
 
 手动连接客户端时，检查以下设置。
 
-1. MCP 已成功启动；UnitTest 使用 `--mcp-server`，不能使用 `--mcp-server-no-file-tools`。必需工具校验见 [MCP 接入](../01_start/03_mcp_mode.md)；
-2. 客户端地址是 `http://<host>:<port>/mcp`；
-3. 客户端端口和 `--mcp-server-port` 一致；
-4. 远程场景的 `--mcp-server-host`、防火墙和权限允许连接。
+1. 用 `mcp_server_status` 确认服务就绪。需要文件工具的工作流（例如 `toffee-ut:ut`）使用 `--mcp-server`；配置要求见 [MCP 接入](../01_start/03_mcp_mode.md)。
+2. 客户端连接 `http://<host>:<port>/mcp`，其中端口取服务实际监听值。使用 `--mcp-server-port -1` 或默认端口被占用时，实际端口可能与启动示例不同。
+3. 远程连接时确认监听地址（`--mcp-server-host`）、防火墙和访问权限。
 
 内置命令行后端自动使用私有 MCP 端点。若端点或客户端配置校验失败，查看该会话的后端错误。
 

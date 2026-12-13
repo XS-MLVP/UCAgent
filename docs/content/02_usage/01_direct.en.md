@@ -5,9 +5,7 @@ See [Project Workspaces](15_workspaces.md) for shared CLI, single/multi and Web 
 
 Use `--backend langchain` to connect UCAgent directly to a model in one terminal. This backend binds the verification tools in process.
 
-This guide runs `toffee-ut:ut` for a selected DUT. Its default output is `<workspace>/ut_project/`.
-
-## 1. Configure the Model
+## 1. Configure the Model {#1-configure-the-model}
 
 Environment variables are recommended:
 
@@ -79,35 +77,28 @@ If you omit `--loop`, enter `loop` in the TUI to start.
 Common parameters:
 
 - `--config <path>`: Specifies the project configuration; if not specified, the hierarchical default configuration is used.
-- `--output <name>`: Changes the output directory under the workspace. ToffeeUT defaults to `ut_project`.
-- `--human` / `-hm`: Starts human-intervention mode.
-- `--tui`: Opens the TUI; if not using the TUI, you can use `--web-console` or `--web-terminal`.
-- `--skip <index>`, `--unskip <index>`: Controls stages by runtime stage index; the index is based on what is displayed in `status`/`hmcheck_list`.
-- `--no-write <path ...>`: Prohibits writing to existing files or directories within the workspace; wildcard paths can be used for non-existent targets. See [Parameter Description](./03_option.md) for security restrictions.
+- `--output <name>`: Changes the output directory under the workspace. This example defaults to `ut_project`.
+- `--human` / `-hm`: Opens the ordinary interactive Console. Stage settings determine whether human review is required.
+- `--tui`: Opens the terminal UI. See [interface and display options](./03_option.md#interface-and-display) for browser access.
+- `--skip <index>`, `--unskip <index>`: Skip or restore a stage by its runtime index. Use `task_status` to look up the index.
+- `--no-write <path ...>`: Protects paths inside the workspace. Relative paths are resolved from the launch directory. See [CLI options](./03_option.md) for details.
 
 ## 4. Common Actions in the TUI
 
 ```text
-status
+task_status
 current_tips
-loop
 ```
 
-When a stage fails, wait for the active operation to end, inspect the files and next steps reported by the Checker, repair them, then invoke each command and wait for its result:
+To intervene after a stage failure, pause and wait for active work to finish. Fix the issue reported by the Checker, then run each command and wait for its result. When `Check` passes, record the stage journal before calling `Complete`:
 
 ```text
 tool_invoke Check
+tool_invoke SetCurrentStageJournal {"journal":"Fixed the reported issue and passed Check","mode":"append"}
 tool_invoke Complete
 ```
 
-If a check has no output, inspect the logs. Cancel active model/tool work with `Ctrl+C` or the [HTTP operation API](10_runtime_control.md) and wait for it to end. The following tool calls also use the model-operation slot and are rejected while it is busy:
-
-```text
-tool_invoke StdCheck {"lines":-1}
-tool_invoke KillCheck
-```
-
-For a complete command reference, see [Human-Machine Collaborative Verification](./02_assit.md) and [TUI](./04_tui.md).
+If a check has no output, inspect the logs. Request cancellation of active model or tool work with `Ctrl+C` or the [HTTP operation API](10_runtime_control.md#4-http-queries-and-control) and wait for it to end. See [Human-in-the-Loop Verification](./02_assit.md) for completion requirements such as reference files, skill evidence, and human review, and for check diagnostics.
 
 ### Model Request Failures and Retries
 

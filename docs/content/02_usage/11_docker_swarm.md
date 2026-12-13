@@ -3,8 +3,8 @@
 
 本文说明如何准备一个 2-3 节点的 Docker Swarm 集群，并使用仓库中的
 `make/master.mk` 启动 UCAgent Master Web。Master 本身作为一个 Swarm service
-运行；从 Master Web 的 Launch 页面创建的验证任务也会作为 Swarm job service
-运行。
+运行；从 Master Web 的 Launch 页面创建的验证任务作为单实例 `replicated-job`
+运行，需要支持该模式的 [Docker Engine API 1.41 或更新版本](https://docs.docker.com/reference/api/engine/version-history/#v141-api-changes)。
 
 本文假设使用 Linux 主机和 Docker Engine。Docker Desktop、Colima 或其他远程
 Docker context 也可以使用同一组 Make 目标，但挂载 Docker socket、持久化目录
@@ -19,6 +19,8 @@ Docker context 也可以使用同一组 Make 目标，但挂载 Docker socket、
 | `swarm-manager-1` | `192.168.10.11` | manager | 执行 `make swarm_master`，运行 Master Web |
 | `swarm-worker-1` | `192.168.10.12` | worker | 运行 Master Web 启动的验证 job |
 | `swarm-worker-2` | `192.168.10.13` | worker | 可选的第二个验证节点 |
+
+表中的地址及下文命令均为示例；运行前请替换为各节点实际可互通的地址。
 
 所有节点必须能够通过主机名或 IP 互相访问，并使用兼容的 Docker Engine 版本。
 验证任务使用的镜像必须能被每个可能运行任务的节点拉取。默认镜像是
@@ -106,8 +108,8 @@ ID                            HOSTNAME         STATUS  AVAILABILITY  MANAGER STA
 
 如果节点处于 `Down` 或 `Drain`，先修复 Docker 服务和节点间网络，再继续部署。
 验证任务默认没有节点约束，因此可被调度到任一可用 worker 或 manager；若需要
-限制任务节点，可在项目配置的 `launch.cluster.swarm_extra_args` 中增加合法的
-`docker service create` 参数。
+限制任务节点，可在 Master 配置的 `launch.cluster.swarm_extra_args` 中加入
+`--constraint` 等 `docker service create` 参数。该选项要求 Master 容器内有 Docker CLI；Python Docker SDK 路径不应用这些参数。
 
 ## 4. 准备镜像、环境变量和源码路径
 
@@ -122,13 +124,9 @@ export OPENAI_API_KEY="<api-key>"
 export OPENAI_MODEL="<model-name>"
 ```
 
-如果使用 Anthropic 兼容入口，也可以显式设置：
-
-```bash
-export ANTHROPIC_BASE_URL="$OPENAI_API_BASE"
-export ANTHROPIC_AUTH_TOKEN="$OPENAI_API_KEY"
-export ANTHROPIC_MODEL="$OPENAI_MODEL"
-```
+如果子 Agent 选择内置 `claude` backend，请将上述三项设为 Anthropic 兼容服务的
+地址、凭据和模型；该 backend 从这三项生成 Claude CLI 的模型环境。可在 Launch 的
+**Environment Variables** 中为单个任务设置这些值。
 
 这些变量用于 Master 从 Launch 页面构造子 Agent 的启动环境。
 所选 backend 的认证必须在子 Agent 容器内可用；仅在 manager 主机上登录
@@ -141,10 +139,10 @@ export ANTHROPIC_MODEL="$OPENAI_MODEL"
 make swarm_master UCAGENT_MASTER_SOURCE=/path/to/UCAgent
 ```
 
-此目录会以 `/UCAgent` 挂载到 Master 容器，并通过 `python3 /UCAgent/ucagent/__main__.py`
-启动。Master service 被固定到 manager，因此该路径必须在 manager 上存在；它
-不会自动复制到 worker。镜像还必须包含与当前源码兼容的 Python 依赖；旧镜像
-挂载新源码可能因缺失模块而反复重启。使用已发布镜像时不要设置这个变量。
+源码以 `/UCAgent` 挂载到 Master 和子任务容器，二者都通过
+`python3 /UCAgent/ucagent/__main__.py` 启动。Master service 只调度到 manager；
+同一个宿主机源码路径也须存在于每个可运行子任务的节点上。镜像还须包含与源码匹配
+的 Python 依赖。使用已发布镜像时可省略这个变量。
 
 ## 5. 启动 Swarm Master Web
 
@@ -161,10 +159,11 @@ make swarm_master
 3. 拉取 `SWARM_IMAGE`（可变 tag 每次拉取，固定 digest 只在本机不存在时拉取）。
 4. 在 manager 节点创建单副本 `ucagent_master` service。
 5. 将 `/var/run/docker.sock` 和 `SWARM_MASTER_PERSIST` 挂载到 Master 容器。
-6. 监听 `0.0.0.0:8800`，并把默认任务启动模式覆盖为 `docker_swarm`。
+6. 默认监听并发布 `8800`，并把默认任务启动模式覆盖为 `docker_swarm`。
 
-`make swarm_master` 会等待 service 达到 1/1 且 Master API 对浏览器地址作出
-响应；如果失败，使用 `docker service ps` 和 `docker service logs` 检查启动错误。
+`make swarm_master` 会等待 service 达到 1/1，并在浏览器地址探测 `/api/launch/config`。
+HTTP 200 或 401 均表示服务已响应；如果失败，使用 `docker service ps` 和
+`docker service logs` 检查启动错误。
 
 常用 Make 目标和变量如下：
 
@@ -177,12 +176,12 @@ make swarm_master
 | `SWARM_IMAGE` | `ghcr.nju.edu.cn/xs-mlvp/ucagent:latest` | Master 和子 Agent 使用的容器镜像 |
 | `SWARM_NETWORK` | `ucagent_net` | attachable overlay 网络名 |
 | `SWARM_MASTER_SERVICE` | `ucagent_master` | Master service 名称和容器内回连地址 |
-| `SWARM_MASTER_PORT` | `8800` | Master Web 发布端口 |
+| `SWARM_MASTER_PORT` | `8800` | Master Web 容器内监听端口和发布端口 |
 | `SWARM_MASTER_PERSIST` | `/tmp/ucagent_master` | manager 上的持久化目录 |
 | `SWARM_MASTER_HOST` | 自动推导 | HTTP 就绪探测和浏览器访问使用的主机名或 IP |
 | `SWARM_MASTER_WAIT_SECONDS` | `300` | 等待 service 达到 1/1 且 Master API 响应的秒数；正整数 |
 | `SWARM_DOCKER_SOCK` | `/var/run/docker.sock` | Master 创建子 Agent service 使用的 Docker socket |
-| `UCAGENT_MASTER_SOURCE` | 空 | 可选的 manager 源码目录，挂载为 `/UCAgent` |
+| `UCAGENT_MASTER_SOURCE` | 空 | 可选的宿主机源码目录，挂载到 Master 和子任务的 `/UCAgent` |
 | `ARGS` | 空 | 追加到 Master CLI 的 UCAgent 参数 |
 
 该部署目标显式传入 `SWARM_MASTER_PERSIST`，默认是 manager 上的 `/tmp/ucagent_master`，覆盖裸 CLI 的 `./workspace` 默认值。Web Projects 使用本地进程；Swarm 任务使用 Launch。建议为长期运行指定专用
@@ -212,7 +211,7 @@ make swarm_master \
   ARGS="--override launch.default_args.backend=codex --override launch.default_args.mcp_server_no_file_tools=True"
 ```
 
-`codex` 等非 LangChain backend 需要通过 MCP 与子 Agent 通信；这里启用不暴露文件工具的 MCP 服务。
+这个示例选择 `codex` 作为子 Agent 的 backend；保留 Launch 默认启用的 MCP，关闭其中的文件工具。所选 CLI 及其认证须在任务容器内可用。
 
 命令成功后会打印两种地址：
 
@@ -220,9 +219,13 @@ make swarm_master \
 - `http://192.168.10.11:8800`：浏览器访问地址，应使用实际输出的 manager 地址。
 
 打开浏览器访问后，Master Web 的 Launch 页面默认会选择 `Docker Swarm`。创建
-工作区、上传 RTL、完成 Compile，再点击 **Launch Task**，即可创建一个名称类似
+工作区、导入 RTL 和验证需求、完成 Compile，再点击 **Launch Task**，即可创建一个名称类似
 `ucagent-<task-id>` 的 Swarm job。子 Agent 通过 `ucagent_master:8800` 注册回
 Master；任务镜像和 overlay 网络必须在调度到的节点上可用。
+
+编译在 Master 容器内执行，运行在子任务容器内执行。默认从 Master 下载压缩工作区；
+使用共享工作区时，各可调度节点须以同一绝对路径访问同一份数据。需要原编译路径的
+UVS 请参照[仿真器指南](15_simulators.md#uvs)。
 
 ## 6. 验证 service 和任务
 
@@ -238,8 +241,9 @@ Master Web 启动任务后，使用任务详情中的 service 名称检查子 Ag
 
 ```bash
 docker service ls --filter name=ucagent-
-docker service ps ucagent-<task-id> --no-trunc
-docker service logs -f ucagent-<task-id>
+task_service=ucagent-task-000001  # 替换为任务详情中的实际名称
+docker service ps "$task_service" --no-trunc
+docker service logs -f "$task_service"
 ```
 
 若任务没有达到运行状态，先查看 `docker service ps ... --no-trunc` 的错误，再
@@ -256,7 +260,8 @@ service 达到 1/1、子 Agent 注册成功只说明部署链路可用；完整�
 目录不会被 Makefile 删除。只清理本次演练的任务和 Master service：
 
 ```bash
-docker service rm ucagent-<task-id>
+task_service=ucagent-task-000001  # 替换为本次演练的实际 service 名称
+docker service rm "$task_service"
 docker service rm ucagent_master
 ```
 
@@ -311,9 +316,9 @@ docker service ps ucagent_master --no-trunc
 docker service logs ucagent_master
 ```
 
-如果使用了 `UCAGENT_MASTER_SOURCE`，确认 manager 上的路径仍然存在。若任务需要
-访问额外的本地工具或目录，在 Launch cluster 配置中声明 `extra_mounts`，并确保
-每个可能的节点都有相同的源路径。
+如果使用了 `UCAGENT_MASTER_SOURCE`，确认任务节点上有同一路径的源码。若任务需要
+访问额外的本地工具或目录，在 Master 的 `launch.cluster.extra_mounts` 中声明
+`source` 和 `target`；来源路径须能被 Master 进程看到，并存在于每个可能的任务节点。
 
 ### 子 Agent 已注册，但验证阶段没有推进
 
@@ -326,8 +331,8 @@ docker service logs ucagent_master
 使用 manager 的可达 IP 或 DNS 重新执行：
 
 ```bash
-make swarm_master SWARM_MASTER_HOST=<browser-reachable-manager-ip-or-dns>
+make swarm_master SWARM_MASTER_HOST=192.168.10.11
 ```
 
-检查主机防火墙和云安全组是否放行 TCP `8800`。`127.0.0.1` 只适用于浏览器与
-Docker manager 在同一台主机上的情况。
+将地址换成浏览器可达的地址，并检查主机防火墙和云安全组是否放行 TCP `8800`。
+只有在发布端口可从浏览器主机的本地回环访问时才使用 `127.0.0.1`。
