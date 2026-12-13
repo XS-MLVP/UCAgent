@@ -7,15 +7,15 @@ When verifying multiple DUTs simultaneously, give each instance a separate works
 
 | Mode | Model Connection | Suitable Scenario |
 | --- | --- | --- |
-| Standard Mode Concurrent | Each UCAgent uses the LangChain backend | Running multiple tasks locally via script or tmux |
-| Command-line Backend Concurrent | Each instance uses an independent MCP port and invokes the Code Agent | Tasks requiring an external Agent |
+| Concurrent normal mode | Each UCAgent uses the LangChain backend | Running multiple tasks locally via script or tmux |
+| Concurrent CLI backends | Each instance uses an independent MCP port and invokes a code agent | Tasks requiring an external agent |
 | Master | A single Master manages multiple sub-Agents | Centralized scheduling, queueing, and web monitoring requirements |
 
 Running multiple instances simply splits tasks; it does not alter the stages or Checker semantics of individual tasks.
 
 ## 2. Standard Mode: Independent Workspaces
 
-Prepare a separate ToffeeUT workspace for each DUT as shown in [Normal Mode](../01_start/02_normal_mode.md):
+Prepare a separate unit testing workspace for each DUT as shown in [Normal Mode](../01_start/02_normal_mode.md), and configure the model for LangChain:
 
 ```text
 workspaces/
@@ -36,7 +36,7 @@ Each task writes to its own `ut_project/`. Production scripts should record the 
 
 ## 3. MCP/Code Agent Concurrent Execution
 
-Built-in CLI backends allocate a private session directory and MCP endpoint for each task.
+Built-in CLI backends allocate a private session directory and MCP endpoint for each task. The commands below require an installed and configured OpenCode client.
 
 Example:
 
@@ -48,21 +48,17 @@ ucagent toffee-ut workspaces/mux Mux \
   --backend opencode --tui --loop
 ```
 
-If you launch clients separately, add `--mcp-server --mcp-server-port -1` to each instance and connect to its assigned MCP port.
+If an external client drives the task, use `--backend blank --mcp-server --mcp-server-port -1` for each instance, omit `--loop`, then connect to the `/mcp` URL in its startup log. See [MCP Integration](../01_start/03_mcp_mode.md).
 
 ## 4. Managing Sessions with tmux
 
 You can place each instance in a separate tmux pane:
 
 ```bash
-tmux new-session -d -s ucagent_multi
-
-tmux send-keys -t ucagent_multi:0.0 \
-  'ucagent toffee-ut workspaces/adder Adder --tui --loop' C-m
-
-tmux split-window -h -t ucagent_multi:0.0
-tmux send-keys -t ucagent_multi:0.1 \
-  'ucagent toffee-ut workspaces/mux Mux --tui --loop' C-m
+tmux new-session -d -s ucagent_multi -c "$PWD" \
+  'ucagent toffee-ut workspaces/adder Adder --backend langchain --tui --loop'
+tmux split-window -h -t ucagent_multi -c "$PWD" \
+  'ucagent toffee-ut workspaces/mux Mux --backend langchain --tui --loop'
 
 tmux attach-session -t ucagent_multi
 ```
@@ -95,4 +91,4 @@ The Master is suitable for centralized status and log viewing; tasks should stil
 - **Task Stuck in Waiting**: Check the Master's concurrency limit and Launch Queue; in standard mode, check processes, logs, and model API rate limits.
 - **Client Cannot Connect**: Confirm that UCAgent has started with the corresponding MCP parameters, the client uses the `/mcp` endpoint, and the host/port match the permissions.
 
-See [Batch Execution](02_batchrun.md) for batch processing and hook-driven unattended workflows; it is not recommended to copy unverified client-specific scripts from this page.
+See [Batch Execution](02_batchrun.md) for batch processing and hook-driven unattended workflows.

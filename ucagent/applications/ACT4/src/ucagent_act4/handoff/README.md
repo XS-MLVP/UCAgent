@@ -42,7 +42,7 @@ manifest.json      文件校验、目标和工具信息，供脚本读取
 AI 记录、重复报告或构建缓存；这些保存在交付方插件输出中。
 接收方执行命令后产生的日志和中间结果统一放在 `local/`，不修改交付产物。
 
-直接运行只需 Python 3.11+ 和匹配的 Kunminghu V3 SimTop `emu`。
+直接运行需要 Python 3.11+ 和匹配的 Kunminghu V3 SimTop `emu`。以下 Make 入口还需要 Make；可用 `python3 handoff.py --help` 查看对应的 Python 命令。
 工具版本和实际硬件配置应与交付方核对；本包不编译香山模拟器。
 
 本次构建记录的工具版本：
@@ -60,7 +60,7 @@ make setup TIMEOUT=3600
 
 `setup` 复用匹配版本的现有工具，缺失工具按交付的安装配方安装到 `local/tools/`，
 无需 UCAgent，不改系统目录。安装可能需要网络、主机架构匹配和现有基础命令；
-没有安装配方或探测不通过时，查看 `local/setup/` 的具体诊断，把团队提供的工具加入 PATH 后重试。
+没有安装配方或探测不通过时，从 `local/environment.json` 查看各工具的状态及 `local/setup/` 日志路径，把团队提供的工具加入 PATH 后重试。
 ACT 的 Python 依赖通过锁文件在重建时同步。只检查 emu 可用性可用
 `make doctor EMU=/path/to/emu`；此检查不证明硬件版本或测试执行通过。
 
@@ -74,8 +74,7 @@ make run EMU=/path/to/emu TIMEOUT=14400
 
 省略 TEST 运行全部交付程序。TEST 使用 `make list` 中完整的 ACT `.S` 路径，
 不是 coverpoint ID，也不是内部 testcase ID。一个程序内的 ACT 测试序列保持完整。
-脚本向 emu 传入 `-i ELF --no-diff -C 周期上限`，按 ACT 自检查和 GOOD TRAP 判定，
-不运行 NEMU 差分。非零退出、BAD TRAP、SIGRUN、超时或周期上限均不会被当作通过。
+脚本向 emu 传入 `-i ELF --no-diff -C 周期上限`，要求出现 ACT 的 `RVCP-SUMMARY: TEST PASSED` 和香山的 `HIT GOOD TRAP`。非零退出、BAD TRAP、SIGRUN、超时或周期上限均不会被当作通过。
 
 运行摘要写入 `local/run-result.json`，其中逐程序记录结果和相应日志路径。
 可用 `CYCLES=...` 调整单程序周期上限，`TIMEOUT=...` 调整整次运行时间预算。
@@ -94,8 +93,8 @@ make run TEST=@@EXAMPLE@@ EMU=/path/to/emu LOCAL=1
 每次重建都会在独立副本中按原生 ACT 流程生成中间 ELF、运行 Sail 得到预期值、
 再编译最终自检查 ELF，同时导出 bin 和反汇编。不要把 `.sig.elf` 用作最终测试。
 产物位于 `local/elf/`、`local/bin/`、`local/disass/`；最新构建结果为 `local/build-result.json`。
-`LOCAL=1` 只运行最新成功重建包含的程序，失败时不会回退到旧 ELF。
-不加 LOCAL 始终指原始交付产物。`make disass TEST=...` 也通过重建导出对应反汇编。
+`LOCAL=1` 要求最近一次构建成功且包含所选程序，失败时不会回退到旧 ELF。
+不加 `LOCAL` 时校验交付文件并运行原始 ELF。`make disass TEST=...` 也通过重建导出对应反汇编。
 
 ## 5. 修改和定位问题
 

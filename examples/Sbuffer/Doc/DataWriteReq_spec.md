@@ -23,6 +23,8 @@
 
 ## Chisel Source Files
 
+The `DataWriteReq` bundle is defined in [`../Sbuffer.scala`](../Sbuffer.scala). References to `DataWriteReq.scala` are from the split sources used to produce this specification; the bundle is not a standalone RTL module in this example.
+
 File list:
 - `DataWriteReq.scala:1-9`: Top-level DataWriteReq Bundle definition. Single class with five fields: wvec, mask, data, vwordOffset, wline. Extends SbufferBundle for parameter inheritance.
 

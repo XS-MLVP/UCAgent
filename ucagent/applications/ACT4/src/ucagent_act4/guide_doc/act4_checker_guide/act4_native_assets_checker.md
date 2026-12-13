@@ -1,5 +1,5 @@
 
-# ACT4NativeAssetsChecker
+# 原生计划与资产验收
 
 检查原生资产类别是否齐备，不把本地分析文档当作可贡献资产。
 
@@ -9,10 +9,10 @@
 `guide_doc/act4_generation_guide.md section 3` 至
 `guide_doc/act4_generation_guide.md section 5`。
 
-- plan 阶段：冻结的空计划、重复场景和描述性名称允许补全；完成后的计划必须有有效请求，
+- 原生计划验收：冻结的空计划、重复场景和描述性名称允许补全；完成后的计划必须有有效请求，
   逐个检查 native_plans，source_request_map 使用原生路径#请求名保留重命名前的场景，自动派生阅读视图。
   已有纯说明成员可为空，但整个集合必须有真实测试点；不同文件的同名点不能相互替代。
-- assets 阶段：核对公开或原文绑定规则、待发布跟踪、参数与 effect、CTP、coverage 及真实生成源码。
+- 原生资产验收：核对公开或原文绑定规则、待发布跟踪、参数与 effect、CTP、coverage 及真实生成源码。
 - 非特权用 Instruction/Type/ExtraExtensions 区分变体；EFFEW 作为元数据，SEW 模板由原生
   生成及隔离重生成验证。native_suites 列实际展开入口，输出检查包含 rv32i/rv64i/rv32e/rv64e。
 - extension_sources 支持已有、共享和子目录生成器，以及新建原生配置；不改已有目标配置。
@@ -21,7 +21,7 @@
 
 ## 操作与边界
 
-修改原生源文件后调用 Check，再 Complete，不传业务参数；可通过 timeout 调整调用预算。不要修改派生 CSV/Markdown。
+修改原生源文件后调用 `Check`，再调用 `Complete`；需要调整调用预算时，可以使用正整数 `timeout`（秒）。不要修改派生 CSV/Markdown；场景型派生视图在 `{OUT}/intermediate/{DUT}/`。
 错误会给出具体文件和字段；修复缺项或引用，而不是删除源请求、编造 rule 或乱写不适用。
 存在某类文件不能证明语义正确；必须继续核对设计并执行原生消费者，完整验证要求见
 `guide_doc/act4_checker_guide/act4_native_validation_checker.md`。

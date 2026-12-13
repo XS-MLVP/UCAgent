@@ -1,7 +1,7 @@
 
 # 可选 Test Suite 目标
 
-两个生成工作流的运行配置 `suite`必须使用下表
+两个生成工作流的运行配置 `suite` 必须使用下表
 **Test Suite** 列中代码格式的命令行目标（CLI target），大小写精确匹配。
 原名与命令行目标不同时，在同一单元格换行补充原名。`xiangshan-v3-handoff` 仍按香山模块选择，不受此列表限制。
 这些目标来自 [ACT 进度表的 Test Suite 列](https://docs.google.com/spreadsheets/d/1EuG4LV1TQDx4wTzYDWEAvq0fwaWjNuxenwDARZmrN-E/edit?gid=0#gid=0)。

@@ -3,8 +3,8 @@
 
 生成、review 修复和香山补缺共用本指南。先读固定 ACT checkout 的 `docs/DeveloperGuide.md`，
 再核对相关原生源码；文档与实际接口不同，记录具体差异，不凭扩展名字或历史经验推断。
-本指南不替代 ISA 原文，也不要求创建额外报告。设计写入当前工作流已有的
-design_review、AI review 或 repair_plan；香山仅把适用的设计与限制带入 TESTS.md。
+设计写入当前工作流已有的产物：表驱动生成用 `{OUT}/intermediate/{DUT}/reports/design_review.md`，
+场景型生成用当前阶段的计划和 AI review，已有资产修复用 `review.yaml` 的 `repair_plan`。香山的设计和限制写入 `traceability.yaml`，交付时汇入 `TESTS.md`。
 
 ## 1. 按测试结构选择路线
 
@@ -98,8 +98,8 @@ NEEDS_SIGNATURE 在所选版本的原生解析器支持时使用；默认 true�
    `.sig.elf` 是中间阶段；运行日志与最终结果必须对应当前源文件和目标配置。
 4. 功能 coverage 需真实 trace 和覆盖数据库读回；优先按 Sail 配置分别执行原生 Verilator 命令。所有适用后端不可用时保留验证限制，
    不阻塞无关的生成、lint、编译和参考模型验证，也不声称已测覆盖率。
-5. 调试用该版本 run_tests.py 支持的 DEBUG 与 trace/summary 分离选项，避免 trace 淹没
-   RVCP-SUMMARY；把日志留在 intermediate，不复制到最终交付包。工具未支持的选项不猜用。
+5. 调试前查该版本 `run_tests.py --help`，使用实际支持的调试、trace 和 summary 选项，保持
+   `RVCP-SUMMARY` 可核查；把完整日志留在工作区，不复制到交付包。
 
 原生 hooks、CTP 构建与所选配置通过，不等于上游完整 CI、维护者批准或真实 DUT 认证。
 贡献 patch 的源码政策、规则/参数映射、CTP 和提交要求见 `guide_doc/act4_generation_guide.md`；

@@ -4,7 +4,7 @@
 `xiangshan-v3-handoff` 接受香山模块名及用户描述，例如向量模块 `Vector`、访存模块 `LSU`。
 工作流自行分析该模块的架构可观察功能，映射到一个或多个 ACT suite 或其中的具体部分，
 优先复用 riscv-arch-test 的现成资产，再考虑本地补充和缺口生成。
-最终输出带设计说明、逐用例 coverpoint/norm rule 追溯关系的 `.S` 与自检 ELF。
+最终输出带设计说明及逐用例 coverpoint/norm rule 追溯关系的 `.S`，以及成功构建的自检 ELF。
 目标为 Kunminghu V3 单 hart SimTop 整核环境，不能把 ELF 直接作为独立向量、CSR 或 LSU 接口 testbench。
 
 ## 启动与输入
@@ -14,12 +14,12 @@
 ```bash
 ACT4_WORKSPACE="$PWD/output/xiangshan-Vector"
 mkdir -p "$ACT4_WORKSPACE"
-ucagent act4 "$ACT4_WORKSPACE" Vector \
-  --workflow xiangshan-v3-handoff \
+ucagent "$ACT4_WORKSPACE" Vector \
+  --application act4:xiangshan-v3-handoff \
   --output act4_xiangshan --backend codex --mcp-server-no-file-tools --loop --exit-on-completion
 ```
 
-在任务描述中说明希望覆盖的功能和已知目标约束。向量模块不会直接等同于 Vx：工作流应检查
+可用 `--loop-msg` 传入希望覆盖的功能和已知目标约束。向量模块不直接等同于 `Vx`：工作流应检查
 整数、浮点、访存及适用的状态/异常相关资产，并逐项说明选择、排除和未交付内容。
 
 可提供以下工作区相对目录或外部绝对目录，已有输入保持只读且不自动切换提交：
@@ -32,7 +32,7 @@ ucagent act4 "$ACT4_WORKSPACE" Vector \
 | `ACT4_MANUAL_ROOT` | `riscv-isa-manual` | norm rule 原文及新 suite 生成规范 |
 
 默认 checkout 缺失时，`prepare_resources` 按 [共享资源规则](environment.md) 先复用再下载；实际位置记录在
-`intermediate/<模块>/resources/receipt.json` 和 `handoff/acquisition-paths.json`。显式指定但缺失的非默认目录会报错，不擅自替换用户版本。
+`<OUT>/intermediate/<模块>/resources/receipt.json` 和 `<OUT>/intermediate/<模块>/handoff/acquisition-paths.json`。显式指定但缺失的非默认目录会报错；Git 输入的 HEAD 必须与对应 ref 匹配，流程不切换提交。
 需联网下载时保留失败日志；可提供完整本地 checkout 后重新运行。输入和输出目录不得重叠。
 
 本地补充示例：设置 `ACT4_INPUT_ROOT=local-assets/vector`，其余启动参数不变。
@@ -56,13 +56,13 @@ ucagent act4 "$ACT4_WORKSPACE" Vector \
 依据原生测试结构与 trap 需求判断，不仅依据 ISA 特权类别；两者都须满足自己的规范、
 原生资产及全部阶段验收，并保留原生验证收据。已有实现先用对应生成入口的 improve 策略修复，不覆盖输入。
 原生接口不支持的缺口与微架构场景列为 unavailable，不通过删改生成门槛伪装补全。
-生成子流程需要已配置的模型后端及额度。它自动创建统一运行配置，job 的 suite 必须是目录中的 Test Suite；
-用户不需为香山交付另填生成 YAML，后续源码副本由生成流程按自己的阶段准备。
+生成子流程需要已配置的模型后端及额度。它自动创建[生成运行配置](run-configuration.md)，job 的 suite 必须是目录中的 Test Suite；
+用户不需另填生成 YAML。当前源码的 `synthesize` 子进程也受[生成启动限制](run-configuration.md#启动和复用)影响，会因 `--workflow` 被拒绝。保留 `<OUT>/intermediate/<模块>/handoff/generation/<ID>/<attempt>/workflow.log` 并报告缺口。复用上游或本地资产不调用该子流程。
 
 ## 报告与文件说明
 
 根目录 `<OUT>/final.md` 是本轮摘要；交付目录为 `<OUT>/delivery/`，压缩包为 `<OUT>/<模块>-kunminghu-v3.tar.gz`。
-包内仅保留两个人工阅读入口：`README.md` 操作指南与 `TESTS.md` 测试索引。
+解压后进入归档内的 `<模块>-kunminghu-v3/` 目录。`README.md` 是操作指南，`TESTS.md` 是测试索引。
 指南说明环境准备、批量/单程序编译运行、修改后重建、阅读报告和定位失败；索引提供程序总表、
 逐 testcase 设计、coverpoint 反向关系和 norm rule 解释，功能范围与缺口仅用于导航。
 
@@ -89,10 +89,10 @@ make run TEST=priv/Sstc/example.S EMU=/path/to/matching/emu LOCAL=1
 TEST 使用实际 `make list` 中的完整 ACT 程序路径。省略 TEST 为批量操作；不将内部 coverpoint
 或 testcase 截成独立程序。setup 复用兼容工具或安装到 local/tools/，仍需满足网络与宿主机条件。
 重建按原生 ACT 流程重新生成 Sail 参考结果，同时生成 ELF/bin/disass。
-接收方新增日志、中间文件和构建产物均位于 local/；LOCAL=1 只运行最新成功重建，默认运行原交付 ELF。
+接收方新增日志、中间文件和构建产物均位于 `local/`；`LOCAL=1` 要求最近一次构建成功且包含所选程序。默认从文件完整的原交付包运行原始 ELF。
 修改 src/ 或 config/ 后使用 `make build TEST=... MODIFIED=1`，原设计映射和执行证据失效并明确标记需复核。
 
-运行现成 ELF 需要 Python 3.11+ 和匹配 emu，不需要 UCAgent、Sail 或商业仿真器。
+运行现成 ELF 需要 Python 3.11+ 和匹配 emu；使用上述 Make 入口还需要 Make，或直接运行包内 `python3 handoff.py --help` 查看同等入口。此路径不需要 UCAgent、Sail 或商业仿真器。
 状态严格区分 `source_only`、`built_not_run`、`emulator_passed`、`emulator_failed`。
 没有 emu 时可以交付，但必须说明尚未运行 RTL。环境规则见 [环境说明](environment.md)，
 完整产物格式见 [运行指南](../src/ucagent_act4/guide_doc/act4_xiang_shan_handoff_guide.md)。

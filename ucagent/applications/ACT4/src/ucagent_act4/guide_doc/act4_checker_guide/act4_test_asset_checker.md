@@ -1,23 +1,18 @@
 
-# ACT4TestAssetChecker
+# 特权生成的源码选择与签名证据
 
 ## 作用
 
-在 04_generator 先预检必验配置的源文件选择，在 05_build 验证生成/构建结果，在 06_contribution 复核贡献准备状态。构建检查要求
-每个适用于所选配置的生成 `.S` 是否具有同 stem 的最终 ELF、signature、results 和完整参考模型日志，并
-把这些证据与 XLEN、VM contract、generation scope、experimental manifest、首选模型及
+在 generator 阶段预检必验配置选择的源文件，在 build 阶段验证生成和构建结果，在贡献阶段复核准备状态。每个适用于所选配置的生成 `.S` 必须具有同名（扩展名除外）的最终 ELF、signature、results 和完整参考模型日志；将
+这些证据与 XLEN、VM contract、generation scope、experimental manifest、首选模型及
 fallback 记录对齐。
 
 ## 主要输入与输出
 
 - 输入：source/ELF/signature/results/log 的显式路径或 glob，source markers、禁止占位符、
   validation state、VM contract、experimental manifest 和多项 `require_*` gate。
-- 可从冻结 ACT4 `constants.py` 读取 privileged testcase 分文件上限。
-- `check_testcase_reachability=true` 时，检查 `.S` 中 testcase 描述符与入口标签的关联，
-  并用只读 `nm` 统计所选 ELF 中实际保留的测试标签；`nm_executable` 可指定工具路径。
-- `output_dir` 启用时写 `test-assets.json`；输出包括 artifact 计数、stem、完整运行数、
-  signature progress、XLEN evidence、generation scope、contribution state 和
-  `testcase_reachability`。
+- 按冻结 ACT4 的 `TESTCASES_PER_PRIV_FILE` 核对分文件上限；在报告中查看 testcase 描述符、入口标签及最终 ELF 保留的标签。
+- 查看 `test-assets.json` 的源文件选择、完整签名链计数、XLEN、生成范围、贡献状态及 `testcase_reachability`。
 
 ## 验收要点
 
@@ -76,8 +71,7 @@ backend 证据分开描述。
 
 ## 当前局限
 
-- checker 明确是事后静态验证器，不编译也不启动参考模型；它信任已留下的文件，只检查
-  文件结构和跨文件一致性。
+- 本检查核验现有源码选择、文件结构与跨文件一致性。用于证明重生成、构建和模型执行的实际收据仍按 `guide_doc/act4_checker_guide/act4_native_validation_checker.md` 取得。
 - 日志关键词和 record 数提供运行链完整性的格式证据，但不能独立证明每个 testcase 的架构断言都
   设计正确。当前 signature 格式缺少精确 testcase-to-slot 元数据，progress 只是启发式。
 - ELF class 只能证明位宽，不能完整证明所有链接选项、ISA 扩展或平台配置正确。
@@ -91,7 +85,7 @@ backend 证据分开描述。
 
 05/06 启用 signature/results/log、区间完整性、XLEN、模型评价、scoped VM、
 generation_scope 和实验清单检查，signature_progress_mode=warning。
-04、05、06 的 `test-assets.json` 分别在 reports 下的 `native-selection`、`act4_test_asset_check`、
+`{OUT}/intermediate/{DUT}/reports/` 下的 `test-assets.json` 分别位于 `native-selection`、`act4_test_asset_check`、
 `contribution-test-assets` 目录。`configs` 按 config_file 分列。04 的 `smoke_source` 是建议优先运行的代表源码，
 不是模型通过记录；05 验收全部必验配置，06 另外要求 contribution_ready。阶段完成以正式 Complete 为准。
 若必验构建因基线前置任务未通过而未执行，04 仍按已验收 `scope.yaml` 中该任务的选择参数预检，不删减配置。

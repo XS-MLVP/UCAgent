@@ -13,7 +13,7 @@ Norm Rules、UDB/Params、RVVI、RVMODEL Macros、Sail 是 `repair_only` 共享�
 ## 2. 来源选择和导入
 
 独立计划见 `guide_doc/act4_extension_review_guide.md section 10`。
-来源阶段调用 `Check(stage_args={"action":"discover"})`，读取
+在 `import_asset_sources` 调用 `Check(stage_args={"action":"discover"})`，读取
 `{OUT}/intermediate/{DUT}/asset-inputs/inventory.json` 的文件名清单。
 为九类资产创建同目录 `selection.yaml`：用精确原生路径列出全部相关源文件，包括待重生成文件，
 以便从本轮可读工作副本移除；没找到的类别写空 files 和有来源的理由，不编造文件。
@@ -76,7 +76,7 @@ assets:
 ```
 
 只有本地补丁时，文件条目用例如
-`{repository: act4, path: generators/testgen/src/testgen/priv/Sstc.py, local_path: changes.patch, patch_base: "<40位实际提交SHA>"}`。
+`{repository: act4, path: generators/testgen/src/testgen/priv/extensions/Sstc.py, local_path: changes.patch, patch_base: "<40位实际提交SHA>"}`。
 从原输出的 manifest/来源记录确认基线，不凭补丁正文猜测；与本轮固定提交不符就停止导入，明确所需版本。
 补丁在隔离副本先检查可应用性，只提取所选原生文件。ELF/bin-only 输入不能用作源码。
 
@@ -99,9 +99,8 @@ scope 路径相对 `act4-inputs`，但不得引用 receipt.removed 中待重生�
 
 ## 4. 最终结果
 
-根目录 `final.md` 先写验收的审查摘要：检查、生成/修复、未解决项、原因和用户需要提供的帮助。
+输出根目录 `{OUT}/final.md` 先写验收的审查摘要：检查、生成/修复、未解决项、原因和用户需要提供的帮助。
 链接 `intermediate/{DUT}/review-results/final.md` 查看逐项 finding 和证据。
-按 `asset-inputs/policies.md` 纳入完整可见的 Asset input policies 表，再保留九类实际结果 checklist。
-门禁发布相对导入基线的 `changes.patch`；无修改时为空，不是失败。依赖补丁在 `dependency-patches/`。
-日志、来源和审查过程保留在 intermediate，不复制为多份根目录报告。
+按 `guide_doc/act4_generation_guide.md section 7` 放置报告标记；普通 Check 填入 `Asset input policies`、实际结果 checklist 和两个验证结果块。
+最终阶段发布相对导入基线的 `changes.patch`，无需修改时为空；独立依赖补丁在 `dependency-patches/`。发送 `{OUT}/{DUT}-expert-review.zip` 供专家审核，完整日志和审查过程留在 `intermediate/`。
 未完成必需验证不能声明完成；商业工具缺失及外部限制须明确记录，不把“没有运行”写成通过。

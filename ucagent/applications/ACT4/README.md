@@ -12,7 +12,7 @@
 | --- | --- |
 | `privileged-suite-generation` | 从规范生成场景型测试资产，适合状态序列、异常和特权行为；[详情](docs/generation.md) |
 | `unprivileged-suite-generation` | 从规范创建或完善指令测试计划，生成无 trap 的表驱动资产；[详情](docs/generation.md#非特权指令生成) |
-| `xiangshan-v3-handoff` | 为指定香山模块选择、补全并适配 ACT 资产，交付可追溯源码和 ELF；[详情](docs/xiangshan.md) |
+| `xiangshan-v3-handoff` | 为指定香山模块选择、补全并适配整核 ACT 资产，交付可追溯源码及已成功构建的 ELF；[详情](docs/xiangshan.md) |
 
 ## 一句话开始
 
@@ -27,8 +27,8 @@
 | --- | --- |
 | **工作流** | 从上表选择一个完整工作流名。 |
 | **目标** | 两个生成工作流从 [Test Suite 目录](docs/test-suites.md) 选择，如 `Sstc`、`I`、`Vx32`；香山流程填写模块名，如 `Vector`。 |
+| **运行配置** | 两个生成流程的运行选择集中到这份 YAML；[示例与字段](docs/run-configuration.md)。香山交付使用自己的输入设置。 |
 | **工作区** | 本次任务的独立目录；恢复已有任务时填写原工作区。 |
-| **运行配置** | 两个生成流程的运行选择集中到这份 YAML；[示例与字段](docs/run-configuration.md)。 |
 | **策略** | 默认改进上游资产；可逐类指定本地输出目录或从 ISA 重生成。香山输入见其详情。 |
 
 用户不需要手动拼接 UCAgent 命令或逐个推进阶段；agent 按 [执行指南](docs/agent-run.md) 准备环境、

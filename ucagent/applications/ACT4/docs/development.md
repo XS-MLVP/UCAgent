@@ -5,8 +5,8 @@
 依赖或 checker 导出。`ucagent-plugin.toml` 支持源码加载，`pyproject.toml` 的
 `ucagent.plugins` entry point 支持安装态发现；两者指向相同 provider。
 
-发行包名为 `ucagent-act4`，Python 包名为 `ucagent_act4`，插件 ID 为 `act4`。
-三个入口使用相同的插件 ID；两个生成入口通过 `act4-run run.yaml` 启动，香山独立交付。
+发行包 `ucagent-act4` 当前版本为 `0.1.0`，Python 包名为 `ucagent_act4`。声明的依赖范围是 Python `>=3.11`、UCAgent `>=2.0.0,<3.0.0`；版本范围不代替 CLI 兼容性验证。
+三个入口使用应用 ID `act4`；两个生成入口的 `act4-run run.yaml` 及其当前启动限制见[运行配置](run-configuration.md#启动和复用)，香山独立交付。
 
 ```text
 ucagent/applications/ACT4/
@@ -48,9 +48,8 @@ PYTHONPATH=ucagent/applications/ACT4/src:. python -m pytest ucagent/applications
 
 ## 资源和注册
 
-- `plugin.py` 声明四个独立工作流、各自的 checker、依赖和 guide_doc。
-- `workflows/privileged_suite_generation.yaml` 保留 ITGen 七个资产阶段及其验收规则，
-  使用插件 registry 的 checker 短名。
+- `plugin.py` 注册两个生成工作流和一个香山交付工作流，以及相应的 checker、依赖和 `guide_doc`。
+- `workflows/privileged_suite_generation.yaml` 和 `workflows/unprivileged_suite_generation.yaml` 将基线审查和修复纳入生成，分别有 17 和 14 个阶段；`workflows/xiangshan_v3_handoff.yaml` 有 7 个阶段。YAML 以注册短名引用 checker。
 - `checkers/` 包含原生输入/资产/验证、资产一致性、审查、switch、manifest 和最终报告校验。
 - `guide_doc/` 包含运行指南、checker 说明和阶段填写模板，仅在选择本工作流后复制。
 - 各阶段 `reference_files` 列出当前模板及所用 gate 的说明，保留原有 ACT4 原生输入。
@@ -65,14 +64,12 @@ PYTHONPATH=ucagent/applications/ACT4/src:. python -m pytest ucagent/applications
 `itgen/checker/act4_*.py` 与相应指南及测试。原有 `work_itgen_<Suite>` 构建目录名继续使用。
 checker 使用包内导入，所有 Checker 构造函数调用核心基类初始化，不依赖
 `sys.path` 注入、ITGen checkout 或顶层模块别名。
-特权生成工作流为 11 阶段，新增独立的 8 阶段非特权指令生成工作流。原生输入、资产和隔离验证由 GenerationInputs、NativeAssets、NativeValidation 共同检查；特权 VM/签名门槛保留。资源 checker 固定共享输入，环境 checker 记录并复验工具，
+原生输入、资产和隔离验证由 GenerationInputs、NativeAssets、NativeValidation 共同检查；场景型生成另有 VM/签名门槛。资源 checker 固定共享输入，环境 checker 记录并复验工具，
 原生验证只在子进程环境中信任本次临时 checkout 的 mise 配置，不放宽全局信任路径，也不要求为每个临时副本手工执行 trust。
 后续执行使用校验过的持久/临时工具 PATH。插件特有适配为
 checker 短名注册、manual 路径配置和静态规范引用；生成器独立性校验另外拒绝
 `ucagent_act4` 私有导入/路径及 `ACT4_MANUAL_ROOT`，允许 ACT4 原生输入。
-应用依赖 UCAgent 的 2.x 公共插件接口，版本范围为 `>=2.0.0,<3.0.0`。
 
-`xiangshan-v3-handoff` 只追加注册，生成与 review 的配置和工具启用条件不变。
 `ACT4XiangShanChecker` 管理范围选择、输入、目标、构建、交付五个阶段，另有资源和环境准备，完整运行契约见
 `guide_doc/act4_xiang_shan_handoff_guide.md`。输入可为无 Git 的本地目录；匹配 ACT 框架、
 用户输入资产与 checkout 在输出目录之外；缺省输入缺失时，由 `resources.py` 在共享缓存中复用或取得固定版本。
@@ -143,7 +140,7 @@ hardlinks 或反向链接；生成文件不反写 baseline/candidate。每项命
 矩阵通过 `needs` 排序并传播前置失败；每个 target 声明 environment lane，公开工具探测失败时
 运行声明的安装命令并复验。安装只使用输出下的 tools 目录。商业工具以 optional_tool 声明，
 不提供安装流程；不可用时只跳过依赖它的可选 job，必要 job 不得依赖可选 job。
-可选 lane 未执行时完整 ci_passed 仍为 false，报告独立计算必要验证结果，允许如实完成审查。
+可选 lane 未执行时完整 `ci_passed` 仍为 `false`，报告独立计算必要验证结果，允许如实完成审查。
 build 依赖 generation，执行依赖同 target 的非空 ELF 构建产物，
 模型结果按原生格式核对通过数等于输入 ELF 数；零测试、空产物和 signature-only 结果均失败。
 日志、产物和候选内容变化会使证据失效。静态结果与 measured coverage 分开，通用门禁
@@ -223,17 +220,13 @@ validation-plan 核对原生 ci.yaml 排除项及最终 run_cmd，已知偏离�
 ## 源码与安装态
 
 在仓库根目录执行 Python 会优先导入当前 checkout，不一定使用环境中已安装的核心。
-缺少生成的 `ucagent/_version.py` 时，源码版本显示 `2.0.0+source.code`，会跳过插件的
-`requires_ucagent` 版本检查。验证发行版兼容性时，使用带构建版本元数据的 UCAgent。
+缺少生成的 `ucagent/_version.py` 时，源码版本显示 `2.0.0+source.code`。核心在源码树运行时跳过 `requires_ucagent` 检查，即使可编辑安装已生成版本文件。验证发行版兼容性需从仓库外运行非可编辑安装的核心，记录 `ucagent --version`，并用 `ucagent --validate-plugin act4` 确认实际应用来源。
 
-开发当前核心与插件时，先在仓库根目录执行一次 `python3 -m pip install -e .`，再安装
-插件开发依赖。该步骤由构建系统生成核心版本，不要手写 `_version.py`、修改版本门槛
-或在测试中伪造通过。检查 `python3 -c 'from ucagent.version import __version__; print(__version__)'`
-后再执行下面的源码校验。
+共同开发核心和应用时，在仓库根目录运行 `python3 -m pip install -e .`，再安装
+插件开发依赖。用 `python3 -m ucagent --validate-plugin ./ucagent/applications/ACT4` 核对源码。源码核心可从仓库中的 `ucagent/applications/` 发现 `act4`；用安装态核心加载未安装的源码应用时，在核心配置的 `plugin.search_paths` 中指定 ACT4 源码目录。避免让同一个 `act4` ID 同时命中已安装发行包和显式源码搜索路径。
 
-只验证已安装核心时，应在仓库外运行 `ucagent --validate-plugin`，以绝对路径加载
-本插件；测试同样使用绝对路径，并加 `--import-mode=importlib`，避免仓库根目录
-进入导入路径。记录实际使用的核心版本，不把安装态回归说成当前核心源码回归。
+单独验证已安装核心与当前 ACT4 源码的组合时，在仓库外运行 `ucagent --validate-plugin /absolute/path/to/UCAgent/ucagent/applications/ACT4`。
+运行测试同样使用绝对测试路径及 `--import-mode=importlib`，并确认 Python 实际导入的是预期核心。`ucagent --validate-plugin` 只校验注册和依赖；需要核对操作命令时使用 `ucagent --help`、`act4-run --help` 和 `act4-status --help`。
 
 ## 脚本入口
 
@@ -301,9 +294,9 @@ python3 ucagent.py --validate-plugin ./ucagent/applications/ACT4
 PYTHONPATH=ucagent/applications/ACT4/src python3 -m pytest -q ucagent/applications/ACT4/tests
 ```
 
-`make test` 使用临时工作区和合成资产，检查成功与失败边界，不联网生成真实 suite。
-阶段启动测试使用 UCAgent blank backend，验证 Skill 开启/关闭时均能装配完整工作流，
-并验证 manual 路径覆盖、guide_doc 复制与目录策略。
+`make test` 在临时工作区使用合成资产运行单元测试和工作流回归，检查成功与失败边界，不联网生成真实 suite。
+阶段启动测试使用 UCAgent blank backend，覆盖两种 Skill 设置、manual 路径选择、guide_doc 复制与目录策略。
+当前生成工作流启动测试会遇到[运行配置所列的核心接口不匹配](run-configuration.md#启动和复用)；目录的初始化测试还使用了核心不再接受的 `plugin_workflow` 参数。应用注册校验通过不代表这些测试已通过。
 路径测试覆盖输出越界、符号链接越界、输出与 ACT4 重叠及外部只读 manual；manifest
 测试覆盖已有 suite generator、重复基线路径与缺失/错误的对象身份字段；最终报告
 测试区分 YAML 布尔值与数值，避免 `1`/`0` 冒充 readiness。

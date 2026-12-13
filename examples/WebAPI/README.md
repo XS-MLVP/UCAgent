@@ -6,7 +6,7 @@ UCAgent 内置了两套独立的 Web API 服务，均基于 FastAPI + uvicorn，
 | 服务 | 命令 | 默认地址 | 用途 |
 |------|------|---------|------|
 | **CMD API** | `cmd_api_start` | `http://127.0.0.1:8765` | 单 Agent 控制与查询 |
-| **Master API** | `master_api_start` | `http://0.0.0.0:8800` | 多 Agent 集中监控面板 |
+| **Master API** | `master_api_start` | `0.0.0.0:8800` | 多 Agent 集中管理；本机浏览器访问 `http://127.0.0.1:8800` |
 
 ---
 
@@ -24,49 +24,59 @@ cmd_api_start --sock none              # 仅 TCP，不启用 Socket
 cmd_api_start --no-tcp                 # 仅 Unix Socket
 ```
 
-或通过命令行在启动时自动执行：
+也可用 `--export-cmd-api` 随 Agent 启动。在本仓库根目录准备本例的单元测试工作区：
 
 ```bash
-ucagent workspace/ dut.v -icmd "cmd_api_start"
+ucagent prepare-workspace --application toffee-ut:ut \
+  --source examples/Adder --workspace output/webapi_Adder --dut Adder
+ucagent toffee-ut output/webapi_Adder Adder --human --backend blank --export-cmd-api
 ```
+
+`Adder` 是工作区中的 DUT 名称。此示例只使用控制 API。
 
 ### 查看状态 / 停止
 
 ```
-cmd_api_status    # 显示监听地址及文档链接
+cmd_api_status    # 显示实际 TCP 和 Unix socket 监听地址
 cmd_api_stop      # 停止服务
 ```
+
+需要认证时，可用 `cmd_api_start --passwd your-password` 启动；`curl` 使用 `-u :your-password` 访问受保护的接口，包括通过 Unix socket 的请求。
 
 ### 可用接口
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/api/status` | Agent 运行状态 |
-| GET | `/api/tasks` | 任务列表 |
-| GET | `/api/task/<index>` | 指定任务详情 |
-| GET | `/api/mission` | Mission 进度（原始 ANSI；`?strip_ansi=true` 可去除） |
-| GET | `/api/cmds[?prefix=]` | 可用 PDB 命令列表 |
+| GET | `/api/tasks` | 当前阶段与阶段列表 |
+| GET | `/api/task/{index}` | 指定阶段详情 |
+| GET | `/api/mission` | JSON 形式的 Mission 进度（`?strip_ansi=true` 去掉阶段文本中的 ANSI 颜色） |
+| GET | `/api/cmds[?prefix=]` | 已注册命令及补全候选 |
 | GET | `/api/help[?cmd=]` | 指定命令的帮助文档 |
 | GET | `/api/tools` | 工具列表 |
 | GET | `/api/changed_files[?count=10]` | 最近修改的输出文件 |
-| POST | `/api/cmd` | 入队单条命令 `{"cmd": "..."}` |
-| POST | `/api/cmds/batch` | 批量入队命令 `{"cmds": [...]}` |
+| POST | `/api/cmd` | 提交单条命令 `{"cmd": "..."}`，返回 `operation_id` |
+| POST | `/api/cmds/batch` | 按顺序执行命令 `{"cmds": [...]}`，返回批次 `operation_id` |
+| GET | `/api/operations/{operation_id}` | 查询操作状态、结果或错误 |
 | GET | `/docs` | Swagger UI（交互式文档） |
 
 ### 使用 Unix Socket 访问
 
 ```bash
+# 使用 cmd_api_status 返回的实际 sock 路径；下例是 8765 端口的默认路径
+sock=/tmp/ucagent_cmd_8765.sock
+
 # 查询 Agent 状态
-curl --unix-socket /tmp/ucagent_cmd.sock http://localhost/api/status
+curl --unix-socket "$sock" http://localhost/api/status
 
 # 发送命令
-curl --unix-socket /tmp/ucagent_cmd.sock \
+curl --unix-socket "$sock" \
      -X POST http://localhost/api/cmd \
      -H 'Content-Type: application/json' \
-     -d '{"cmd": "master_api_list"}'
+     -d '{"cmd": "pwd"}'
 
 # 查看 Swagger 文档
-curl --unix-socket /tmp/ucagent_cmd.sock http://localhost/docs
+curl --unix-socket "$sock" http://localhost/docs
 ```
 
 ### 使用 TCP 访问
@@ -75,7 +85,7 @@ curl --unix-socket /tmp/ucagent_cmd.sock http://localhost/docs
 # 获取 Mission 进度（带 ANSI 颜色）
 curl http://127.0.0.1:8765/api/mission
 
-# 获取 Mission 进度（纯文本）
+# 获取 Mission 进度（去除 ANSI 颜色，仍返回 JSON）
 curl "http://127.0.0.1:8765/api/mission?strip_ansi=true"
 
 # 批量发送命令
@@ -84,11 +94,13 @@ curl -X POST http://127.0.0.1:8765/api/cmds/batch \
      -d '{"cmds": ["ls", "pwd"]}'
 ```
 
+将命令响应中的 `operation_id` 代入 `GET /api/operations/{operation_id}` 查看执行结果。
+
 ---
 
 ## 二、Master API Server — 多 Agent 集中管理
 
-Master 是一个独立的聚合服务：多个 Agent 通过心跳注册到同一个 Master，Master 提供统一的 Web 面板实时查看所有 Agent 的状态。
+多个 Agent 通过心跳注册到同一个 Master，Master 提供统一的 Web 面板查看状态并管理任务。任务创建、权限和代理访问见 [Web Master 使用指南](../../docs/content/02_usage/07_web_master.md)。
 
 ### 架构
 
@@ -146,9 +158,9 @@ Master 启动后，在浏览器访问 `http://<host>:8800/` 即可看到实时 W
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/` | Web 面板（HTML） |
-| GET | `/api/agents` | 所有 Agent（`?include_offline=true`，`?strip_ansi=false`） |
+| GET | `/api/agents` | 分页 Agent 列表（`page`、`page_size`、`q`；`include_offline` 和 `strip_ansi` 默认 `true`） |
 | GET | `/api/agent/{id}` | 单个 Agent 详情 |
-| DELETE | `/api/agent/{id}` | 删除 Agent（下次心跳时客户端会收到通知） |
+| DELETE | `/api/agent/{id}` | 删除 Agent；默认阻止原客户端通过后续心跳重新注册，传 `?block_rejoin=false` 可允许 |
 | POST | `/api/register` | Agent 注册 / 心跳（由客户端自动调用） |
 | GET | `/docs` | Swagger UI |
 
@@ -157,10 +169,12 @@ Master 启动后，在浏览器访问 `http://<host>:8800/` 即可看到实时 W
 在任意 UCAgent 终端中（本地 Master 在线则自动使用）：
 
 ```
-master_api_list            # 仅在线 Agent
-master_api_list --all      # 包含离线 Agent
+master_api_list            # 查询在线 Agent 的第一页
+master_api_list --all      # 查询第一页，包含离线 Agent
 master_api_list --master http://192.168.1.10:8800   # 查询远程 Master
 ```
+
+查询开启密码保护的远程 Master 时，加 `--passwd`；需要换页时使用 `/api/agents` 的分页参数。
 
 ---
 
@@ -178,10 +192,11 @@ connect_master_to 127.0.0.1 --id my-agent # 指定 Agent ID
 命令行参数形式（启动 UCAgent 时自动连接）：
 
 ```bash
-ucagent workspace/ dut.v --master 192.168.1.10:8800
+ucagent toffee-ut output/webapi_Adder Adder --human --backend blank \
+  --master 192.168.1.10:8800
 ```
 
-> `--master host[:port]` 等价于在启动后执行 `connect_master_to host [port]`。
+使用注册密钥时，写成 `--master host[:port] access_key`，控制台对应 `connect_master_to host [port] --key access_key`。
 
 断开连接：
 
@@ -189,7 +204,7 @@ ucagent workspace/ dut.v --master 192.168.1.10:8800
 connect_master_close
 ```
 
-**删除后重连**：如果 Agent 在 Master 面板中被手动删除，再次执行 `connect_master_to`（或 `--master`）时，客户端会自动以 `force=True` 方式重新注册，Master 将解除黑名单并接受该 Agent。
+**删除后重连**：如果 Agent 被手动取消注册，再执行 `connect_master_to` 或重启并传入 `--master`，客户端会显式重新注册。
 
 ---
 
@@ -198,10 +213,10 @@ connect_master_close
 Master 服务端会在终端打印带时间戳的运行日志：
 
 ```
-[Master 2026-03-04 15:00:00] Agent 'desktop-xxx' joined  host=172.27.101.55
-[Master 2026-03-04 15:02:00] Agent 'desktop-xxx' removed by operator
-[Master 2026-03-04 15:03:10] Agent 'desktop-xxx' went offline  (no heartbeat for 42s, host=172.27.101.55)
-[Master 2026-03-04 15:04:00] Agent 'desktop-xxx' rejoined  host=172.27.101.55
+[Master 2026-03-04 15:00:00] Agent 'desktop-xxx' rejoined host=172.27.101.55
+[Master 2026-03-04 15:02:00] Agent 'desktop-xxx' went offline (no heartbeat for 42s, host=172.27.101.55)
+[Master 2026-03-04 15:03:10] Agent 'desktop-xxx' unregistered by operator
+[Master 2026-03-04 15:04:00] Agent 'desktop-xxx' rejoined host=172.27.101.55
 ```
 
 ---
@@ -210,9 +225,11 @@ Master 服务端会在终端打印带时间戳的运行日志：
 
 ### 场景 A：单机调试，通过 REST 控制 Agent
 
+使用第一节准备的工作区。
+
 ```bash
 # 启动 Agent 并自动开启 CMD API
-ucagent workspace/ my_dut.v -icmd "cmd_api_start"
+ucagent toffee-ut output/webapi_Adder Adder --human --backend blank --export-cmd-api
 
 # 另一个终端：查询 Mission 进度
 curl http://127.0.0.1:8765/api/mission
@@ -220,31 +237,29 @@ curl http://127.0.0.1:8765/api/mission
 # 发送命令
 curl -X POST http://127.0.0.1:8765/api/cmd \
      -H 'Content-Type: application/json' \
-     -d '{"cmd": "master_api_list"}'
+     -d '{"cmd": "status"}'
 ```
 
 ### 场景 B：多机分布式，统一监控
 
 ```bash
-# 机器 A（监控机）：单独运行 Master（不跑验证任务）
-ucagent --as-master
+# 机器 A：启动监听 8800 的 Master，保护管理页面和注册接口
+ucagent --as-master 0.0.0.0:8800 --as-master-password your-password --as-master-key your-key
 
-# 指定监听地址（让验证机能访问）
-ucagent --as-master 0.0.0.0:8800
-
-# 机器 B/C/D（验证机）：运行验证任务并连接 Master
-ucagent workspace_b/ dut.v --master 192.168.1.10:8800
-ucagent workspace_c/ dut.v --master 192.168.1.10:8800
+# 每台验证机用各自准备好的工作区连接 Master；替换地址为机器 A 的实际地址
+ucagent toffee-ut output/webapi_Adder Adder --human --backend blank \
+  --export-cmd-api '0.0.0.0:8765 child-password' --master 192.168.1.10:8800 your-key
 
 # 在浏览器打开面板
 # http://192.168.1.10:8800/
 ```
 
-### 场景 C：单机多任务，Master 与 Agent 在同一进程
+### 场景 C：同一 Agent 进程启动 Master API
 
 ```bash
-# Agent 自己既是 Master 又是 Client
-ucagent workspace/ dut.v -icmd "master_api_start" -icmd "connect_master_to 127.0.0.1"
+# 使用第一节准备的工作区，从启动命令开启服务并连接
+ucagent toffee-ut output/webapi_Adder Adder --human --backend blank \
+  --icmd "master_api_start" --icmd "connect_master_to 127.0.0.1"
 
 # 或分两步在 UCAgent 终端输入
 master_api_start

@@ -28,13 +28,13 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml --print-command
 act4-run ucagent/applications/ACT4/examples/generation.yaml
 ```
 
-启动前按 [AI agent 执行指南](agent-run.md) 准备 UCAgent、插件及模型认证。
-最终输出在配置的 workspace/output 下；恢复时使用相同配置，新策略使用新工作区。
+先运行预检，并按[启动和复用](run-configuration.md#启动和复用)确认输出参数与核心 CLI 匹配，再执行第二条命令。
+最终输出在配置的 `<workspace>/<output>/` 下；恢复时使用相同配置，新策略使用新工作区。
 
 ### 非特权指令生成
 
-在同一配置格式中选择 workflow: unprivileged-suite-generation，并设置相应 suite。
-权威计划是原生 testplans CSV，包括 XLEN、ExtraExtensions 和 coverpoint/variant。
+在同一配置格式中选择 `workflow: unprivileged-suite-generation`，并设置相应 `suite`。
+权威计划是原生 testplans CSV，其中 `RV32`、`RV64` 列标识适用 XLEN，`ExtraExtensions` 区分额外扩展，coverpoint 列声明所需覆盖点及变体。
 场景型入口使用原生 YAML 及状态序列生成器；两条路线都可复用、修复或重生成已有资产。
 
 ## 3. 工作流与产物
@@ -56,11 +56,11 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml
 
 | 路径 | 内容 |
 | --- | --- |
-| `<OUT>/intermediate/<Suite>/` | CSV、人类 testplan、coverage 草稿、VM/resource 和 coverage intent 契约 |
+| `<OUT>/intermediate/<Suite>/` | 原生资产契约；场景型路线另保存派生 CSV、人类 testplan、coverage 草稿、VM/resource 和 coverage intent |
 | `<OUT>/intermediate/<Suite>/inputs/` | 原生计划、规范、规则 JSON 和固定来源收据 |
 | `<OUT>/intermediate/<Suite>/completion_plan.yaml` | 用户范围到原生入口、各类缺项的实施与验证计划 |
 | `<OUT>/intermediate/<Suite>/completion-validation/` | 补全任务的实际命令结果、日志和可复核收据 |
-| `<OUT>/intermediate/<Suite>/capabilities/` | 新模型、激励/观察适配器、独立框架增强及其回归；不混入 suite 补丁 |
+| `capabilities/<name>/` | 工作区内供本轮实现的模型、激励/观察适配器或独立框架增强；其独立验证证据由补全计划引用，补丁不混入 ACT suite 补丁 |
 | `<OUT>/final.md` | 人工复核入口、结论、复现命令及限制 |
 | `<OUT>/changes.patch` | 相对本轮输入基线的 ACT 贡献差异，包含纳入贡献集的新增、修改和删除。复用原文件且无需改动时可为空。 |
 | `<OUT>/<Suite>-expert-review.zip` | 可离线阅读的审核包，含报告、补丁、改后源码和关键收据。原始日志和覆盖数据库保留在工作区。 |
@@ -71,8 +71,8 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml
 | `<OUT>/intermediate/<Suite>/reports/` | 累积 AI review、validation state、基线、switch audit、file manifest 和 checker 报告 |
 | `<OUT>/intermediate/<Suite>/experimental/` | 与正式生成链隔离的实验资产 |
 | `riscv-arch-test/coverpoints/{priv,unpriv,norm,param}/` | 正式 coverage/init 和 normative mapping |
-| `asset_contract.yaml` 的 `extension_sources` 所列原生路径 | 正式 generator、模板等；允许已有、共享、子目录实现及独立新配置 |
-| `riscv-arch-test/tests/` | 场景型生成汇编位于 `priv/<Suite>/`。表驱动路线按目标生成到 `rv32i/`、`rv64i/` 或对应的 `rv32e/`、`rv64e/`。 |
+| `<OUT>/intermediate/<Suite>/asset_contract.yaml` 中的 `extension_sources` 所列原生路径 | 正式 generator、模板等；允许已有、共享、子目录实现及独立新配置 |
+| `riscv-arch-test/tests/` | 场景型生成汇编位于 `priv/<原生 suite>/`。表驱动路线按目标生成到 `rv32i/`、`rv64i/` 或对应的 `rv32e/`、`rv64e/`。 |
 | `riscv-arch-test/work_itgen_<Suite>/` | 特权流程的独立构建目录。未跟踪的 ELF、签名和日志保留作证据，不进入源码审查或 PR；已受 Git 跟踪的文件仍参与审查。请勿将贡献源码放在此目录。 |
 
 ### 专家如何审核
@@ -81,7 +81,7 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml
 
 1. 解压后从 `README.md` 进入 `final.md`，确认输入基线、贡献范围、九类资产的处理结果和验证限制。在解压目录运行 `sha256sum -c SHA256SUMS` 可核对文件完整性。
 2. 看 `final.md` 开头的 Reading guide 和 PR index：逐项核对问题、补丁、可直接使用的提交说明及其关联证据。按编号从导入基线依次应用；有共享文件也可拆分。根 `changes.patch` 与整组最终结果等价，不要再叠加应用。原生验证是整组结果，不代表每片独立跑过 CI。`sources/` 提供改后源码，其他仓库的补丁仍在 `dependency-patches/`。插件不代为提交、签名或创建远程 PR。
-3. 在包内 `intermediate/<Suite>/review-results/final.md` 逐项核对发现和修复，在同级 `native-validation/receipt.json` 查看各配置实际执行的任务。模型运行通过数按 ELF 计，覆盖率按测量目标和 bin 计。
+3. 在包内 `intermediate/<Suite>/review-results/final.md` 逐项核对发现和修复，在 `intermediate/<Suite>/native-validation/receipt.json` 查看各配置实际执行的任务。模型运行通过数按 ELF 计，覆盖率按测量目标和 bin 计。
 4. 在 `intermediate/<Suite>/review/final-accepted.json` 查看留存的生成文件摘要和 `coverage_delta`。`compared` 分列共同 bin 的命中变化（`gained`、`lost`）和定义变化（`added`、`removed`）。`unverified` 给出无法比较的原因，即使候选版本已采集覆盖率也可能出现。需要追查单次实验时，到完整工作区的 `<OUT>/intermediate/<Suite>/review/evidence-experiment-<ID>.json` 查看。
 
 修改已审源码时从 `review_repair` 复验。只改最终报告时使用普通 `Check`，按源码、配置、工具和验证器身份核对已有收据。

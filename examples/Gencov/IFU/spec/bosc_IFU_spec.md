@@ -1,7 +1,7 @@
 
 # bosc_IFU 规格说明文档
 
-> 本模板用于指导编写 `bosc_IFU` 芯片验证对象的规格说明书。请按照每个小节的提示补充内容，保持技术语言准确、条理清晰、便于验证复用。若某项内容不存在，请显式写明"无"或"暂缺"，不要删除章节。
+> 本规格基于 V3 设计。本文标题中的 `bosc_IFU` 是规格名；本例 Verilog 顶层为 [`bosc_Ifu`](../rtl/bosc_Ifu.sv)。各子模块说明及待确认项用于理解设计和安排验证，端口绑定请核对实际 Verilog。
 
 ## 简介
 
@@ -9,7 +9,7 @@
 
   IFU处于供指链路的下游，其处理延迟直接影响整个前端的取指响应能力，尤其在发生重定向（如分支预测错误）时，IFU的执行周期会成为恢复路径的关键延迟点。
 
-- **版本信息**：规格版本 V3，基于文档 AS-IFU-V3.md
+- **版本信息**：规格版本 V3，基于 [AS-IFU-V3.md](../doc/AS-IFU-V3.md)
 
 - **设计目标**：
   - 完整功能：指令切分、定界、预译码、预译码检查
@@ -36,14 +36,13 @@
 
 ## RTL源文件
 
-对涉及文件进行简要说明。
+Chisel 源码位于 [`../chisel/`](../chisel)；以下类名对应设计层次。
 
-文件列表：
-- `bosc_IFU/chisel/Abstracts.scala` 基础抽象类定义
+- [`Abstracts.scala`](../chisel/Abstracts.scala) 基础抽象类定义
   - `abstract class IfuBundle` - IFU数据Bundle基类，继承自FrontendBundle和HasIfuParameters
   - `abstract class IfuModule` - IFU模块基类，继承自FrontendModule和HasIfuParameters
 
-- `bosc_IFU/chisel/Bundles.scala` IFU核心数据结构定义
+- [`Bundles.scala`](../chisel/Bundles.scala) IFU核心数据结构定义
   - `PreDecodeFaultType` - 预译码错误类型枚举（7种错误类型）
   - `LastHalfEntry` - 跨预测块边界的半条RVI指令记录
   - `InstrIndexEntry` - 指令索引条目
@@ -55,61 +54,61 @@
   - `IfuRedirectInternal` - IFU内部重定向信息
   - `InstrCompactBundle` - 指令紧密排列数据结构
 
-- `bosc_IFU/chisel/Ifu.scala` IFU主TOP模块
+- [`Ifu.scala`](../chisel/Ifu.scala) IFU主TOP模块
   - 3级流水线（S0-S3）
   - 包含所有子模块实例化和连接
   - 实现顶层状态控制和数据通路
 
-- `bosc_IFU/chisel/InstrBoundary.scala` 指令定界模块
+- [`InstrBoundary.scala`](../chisel/InstrBoundary.scala) 指令定界模块
   - 确定每条指令的位置
   - 使用多路推断再合并拼接策略
 
-- `bosc_IFU/chisel/InstrCompact.scala` 指令紧密排列模块
+- [`InstrCompact.scala`](../chisel/InstrCompact.scala) 指令紧密排列模块
   - 将稀疏分布的有效指令信息进行紧密排列
   - 优化IBuffer入队时序
 
-- `bosc_IFU/chisel/PreDecode.scala` 预译码模块
+- [`PreDecode.scala`](../chisel/PreDecode.scala) 预译码模块
   - 对有效指令码进行预译码
   - 生成CFI指令类型、分支信息、jumpOffset
 
-- `bosc_IFU/chisel/PredChecker.scala` 预译码检查模块
+- [`PredChecker.scala`](../chisel/PredChecker.scala) 预译码检查模块
   - 检查预测错误，及时纠正
   - 包含两级流水（S1和S2）
 
-- `bosc_IFU/chisel/IfuUncacheUnit.scala` Uncache处理单元
+- [`IfuUncacheUnit.scala`](../chisel/IfuUncacheUnit.scala) Uncache处理单元
   - 从uncache总线提取指令
   - 判断并阻止MMIO指令的推测执行
   - 处理跨页情况
 
-- `bosc_IFU/chisel/FrontendTrigger.scala` 触发器模块
+- [`FrontendTrigger.scala`](../chisel/FrontendTrigger.scala) 触发器模块
   - 支持调试模式下的触发器设置
   - PC匹配（预译码和指令数据使用待补充）
 
-- `bosc_IFU/chisel/RvcExpander.scala` RVC扩展模块
+- [`RvcExpander.scala`](../chisel/RvcExpander.scala) RVC扩展模块
   - 将C指令转换为I指令
   - 检查C指令合法性
 
-- `bosc_IFU/chisel/Helpers.scala` 辅助工具trait
+- [`Helpers.scala`](../chisel/Helpers.scala) 辅助工具trait
   - PreDecodeHelper：预译码辅助函数
   - IfuHelper：IFU辅助函数
 
-- `bosc_IFU/chisel/Parameters.scala` 参数定义
+- [`Parameters.scala`](../chisel/Parameters.scala) 参数定义
   - IfuParameters：IFU参数
   - HasIfuParameters：IFU参数trait
 
-- `bosc_IFU/chisel/IfuPerfAnalysis.scala` 性能分析模块
+- [`IfuPerfAnalysis.scala`](../chisel/IfuPerfAnalysis.scala) 性能分析模块
   - 收集各种性能计数器
   - Top-Down性能分析
   - Debug数据库支持
 
-- `bosc_IFU/chisel/F3PreDecode.scala` 预译码模块（未使用）
+- [`F3PreDecode.scala`](../chisel/F3PreDecode.scala) 预译码模块（未使用）
   - 注释说明似乎未使用，可能后续删除
 
 ## 顶层接口概览
 
-- **模块名称**：`bosc_IFU` 顶层实体名/模块名（class Ifu）
+- **模块名称**：Verilog 为 `bosc_Ifu`；Chisel 为 `class Ifu`。
 
-- **端口列表**：
+- **Chisel 接口分组**（展开后的端口名见 Verilog）：
 
   | 信号组 | 方向 | 描述 |
   | ------ | ---- | ---- |
@@ -665,31 +664,31 @@ InstrBoundary模块负责确定每条指令的位置，输入输出信号包括�
 
 负责指令定界，确定每条指令的位置。通过标记指令的开头（instrValid序列）和末尾（instrEndVec序列），支持两路推断再合并拼接的优化策略。
 
-具体请参考文档 `unity_test/bosc_IFU_spec_InstrBoundary.md`
+具体请参考 [InstrBoundary 规格](bosc_IFU_spec_InstrBoundary.md)。
 
 #### PreDecoder组件
 
 负责预译码，生成CFI指令类型、分支信息、jumpOffset等。包含RvcExpander子模块，将C指令转换为I指令。
 
-具体请参考文档 `unity_test/bosc_IFU_spec_PreDecoder.md`
+具体请参考 [PreDecoder 规格](bosc_IFU_spec_PreDecoder.md)。
 
 #### PredChecker组件
 
 负责预译码检查，及时发现并纠正预测错误，包括预测方向检查和目的地址检查。采用两级流水线结构，Stage 1检测remask fault并调整预测块范围，Stage 2准备重定向信息。
 
-具体请参考文档 `unity_test/bosc_IFU_spec_PredChecker.md`
+具体请参考 [PredChecker 规格](bosc_IFU_spec_PredChecker.md)。
 
 #### Uncache组件
 
 负责从uncache总线提取指令，判断并阻止MMIO指令的推测执行，处理跨页情况。采用4状态FSM实现（Idle、WaitLastCommit、SendReq、WaitResp）。
 
-具体请参考文档 `unity_test/bosc_IFU_spec_Uncache.md`
+具体请参考 [Uncache 规格](bosc_IFU_spec_Uncache.md)。
 
 #### Trigger组件
 
 负责调试模式下的触发器设置，配合后端Trigger模块实现断点调试。支持4个tdata寄存器，基于PC匹配，支持timing、chain、action等触发控制。
 
-具体请参考文档 `unity_test/bosc_IFU_spec_Trigger.md`
+具体请参考 [Trigger 规格](bosc_IFU_spec_Trigger.md)。
 
 ### 状态机与时序
 

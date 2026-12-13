@@ -27,6 +27,8 @@
 
 ## Chisel Source Files
 
+The `SbufferEntryState` bundle and its helper methods are defined in [`../Sbuffer.scala`](../Sbuffer.scala). References to `SbufferEntryState.scala` are from the split sources used to produce this specification. Testing the bundle in isolation requires a Chisel wrapper; its methods are not ports on the supplied Sbuffer RTL.
+
 A single file defines the SbufferEntryState Bundle type and its helper methods.
 
 File list:

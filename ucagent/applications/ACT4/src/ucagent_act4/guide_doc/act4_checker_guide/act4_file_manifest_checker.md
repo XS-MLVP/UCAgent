@@ -1,11 +1,10 @@
 
-# ACT4FileManifestChecker
+# 文件清单与受保护对象
 
 ## 作用
 
-该 checker 负责两类硬 gate：资产账本完整性，以及 ACT4 protected framework integrity。
-阶段 01 建立初始基线；04、05、06、07 在首次写入、生成构建、贡献整理和最终报告后重复
-比较。它还保证 contribution set 只包含实际 PR 源码，不混入生成测试和构建证据。
+首次修改 ACT 资产前建立基线，再在生成、构建、贡献整理和最终报告时更新清单。
+清单保存到 `{OUT}/intermediate/{DUT}/reports/{DUT}_file_manifest.yaml`；基线快照保存到同目录的 `{DUT}_act4_baseline.yaml`。贡献集依据所选 ACT 版本的 Git 规则收录源码，排除构建证据。
 
 ## 主要输入与输出
 
@@ -13,8 +12,7 @@
   patterns，以及 `integrity_only` / `require_contribution_set`。
 - 输出：manifested files、inventory files、change events、contribution sources、protected
   changes 和 findings。
-- 该 checker 不落盘自身结果，避免“checker 输出改变 manifest，manifest 又需重算”的
-  递归；工作流应先登记其他输出，最后运行 completeness check。
+- 先登记已生成的检查结果，再运行最终完整性检查；此项检查只在 `Check` 返回结果。
 
 ## 提交前检查
 
@@ -57,14 +55,10 @@
 
 `manifest_snapshot_inventory`：修正指出的重复路径或缺失/错误身份字段，依据首次写入前
 保存的真实记录填写，不能用当前修改后的内容重建历史。
-`manifest_suite_generator_exists`：当前是新 suite 工作流，选择基线中不存在的 suite，
-不要覆盖已有 generator。若已产生违规写入，保留证据并报告阻塞。
+已存在的 suite generator 可以复用或修复。先依据实际来源和 `asset_contract.yaml` 的 `extension_sources` 核对变更范围，补齐变更记录；若写入无关或受保护代码，保留真实 `policy_violation`。
 其他 findings 给出具体文件；先修正资产或清单，再调用 `Check`。
 
-01/04 使用 integrity_only，不等于检查了完整 files/change_events；
-05 同时有 integrity-only 和 inventory 实例；06/07 启用 require_contribution_set。
-inventory 只检查 actual - manifested 的遗漏，额外合法条目可保留；不是双向集合完全相等。
-当前配置 inventory 未枚举 references 子树，不代表冻结参考副本可从工作流要求中省略。
+特权 coverpoints 和 generator 阶段复核受保护对象；build 阶段另查产物清单；贡献和最终报告阶段要求贡献文件分类与 `contribution_set` 一致。按本轮工作流归档必要引用，即使没有出现在某项清单检查的路径范围内。
 
 事件不是连续 hash 链或可信时间日志；checker 不证明 baseline 确实在首次写入前生成，
 也不证明每次修改都记录。默认链接脚本模式针对 link.ld 等指定名称，不会自动识别全部

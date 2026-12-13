@@ -37,7 +37,7 @@
 对涉及文件进行简要说明。
 
 文件列表：
-- `bosc_IFU/chisel/FrontendTrigger.scala` FrontendTrigger模块主文件
+- [`FrontendTrigger.scala`](../chisel/FrontendTrigger.scala) FrontendTrigger 模块主文件
   - `class FrontendTrigger` - 前端触发器模块主类
   - `class FrontendTriggerIO` - 前端触发器模块接口
 

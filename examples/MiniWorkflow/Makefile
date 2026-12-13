@@ -48,8 +48,8 @@ run: clean init
 		-s -hm --tui $(ARGS)
 
 test:
-	@echo "测试自定义工具..."
-	@python3 -c "from my_tools import CountWords, ExtractSections; print('工具导入成功')"
-	@echo "测试自定义检查器..."
-	@python3 -c "from my_checkers import WordCountChecker, RequiredSectionsChecker; print('检查器导入成功')"
-	@echo "所有测试通过!"
+ifdef UCAGENT_PY
+	cd ../.. && python3 -m pytest -q tests/test_directed_examples.py::test_mini_workflow_assembly
+else
+	python3 -c "from my_tools import CountWords, ExtractSections; from my_checkers import MarkdownFormatChecker, WordCountChecker, RequiredSectionsChecker"
+endif

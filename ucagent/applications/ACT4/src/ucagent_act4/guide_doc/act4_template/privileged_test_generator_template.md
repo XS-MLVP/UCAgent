@@ -30,10 +30,10 @@ registry、writer、通用 template、tests/env 和既有 target config 保持�
 
 | 参数 | 填写依据 | 审查点 |
 | --- | --- | --- |
-| suite key | CTP 精确名称 | 大小写与路径一致 |
+| suite key | `asset_contract.yaml` 中对应的原生入口 | 与当前 registry 与原生计划中的标识一致 |
 | required_extensions | 每条实际指令/CSR 和目标配置 | 使用当前 registry 参数类型 |
 | march_extensions | 当前 API 的 MARCH 派生规则 | 只补充实际需要的 ISA |
-| params | 当前 registry API | 不照搬旧版参数结构 |
+| params | 当前 registry API | 使用本轮目标的实际 UDB 约束 |
 | extra_defines | 已审计 suite opt-in 原生入口 | 不伪造 `*_SUPPORTED` 或 `RVTEST_SELFCHECK` |
 | testcases_per_file | 冻结 constants 源码及 testcase 成本 | 显式正整数，不高于当前上限 |
 
@@ -42,7 +42,7 @@ registry、writer、通用 template、tests/env 和既有 target config 保持�
 
 ## 3. TestChunk 生命周期
 
-下面只展示控制结构，是伪代码，不是可注册运行的测试；省略号必须换成实际激励与观测。
+先读冻结 ACT checkout 的 `generators/testgen/src/testgen/priv/extensions/ExceptionsSm.py`，对照完整原生 generator。下面仅说明 chunk 的接法；实际测试必须使用本轮规则确定注册参数、激励、观测和恢复序列。
 当前 API 接受 `Sequence[TestChunk]`，可具体返回 `list[TestChunk]` 或 tuple；限定模块名和字符串形式的类型注解也合法。
 同一 suite 可注册多个不同生成函数，各 entry 保留自己的 metadata。静态解析无法追踪的 helper
 或类型别名作为待复核项，通过原生生成验证，不以“未看见”直接推断实现错误。
@@ -54,9 +54,8 @@ from testgen.data.test_chunk import TestChunk
 from testgen.priv.registry import add_priv_test_generator
 
 
-# 填入已审计的 suite key、required_extensions、testcases_per_file 等参数。
+# 在此加入带已审计参数的注册装饰器。
 
-# @add_priv_test_generator(...)
 def make_suite(test_data: TestData) -> Sequence[TestChunk]:
     test_chunks: list[TestChunk] = []
     tc = test_data.begin_test_chunk()
@@ -110,7 +109,7 @@ code。不能只调用它以满足静态 linkage。begin/end 会保存 signature
 
 AI 在编写 generator 时依据 contract 选择并落实 profile，不从 suite 名推测 Sv39 或 guest execution。
 contract 是设计和审查输入；ACT4 generator 不得读取或探测它、JSON projection、
-AI review、manifest 或 `unity_test/`，也不得导入 ITGen、UCAgent 或 `ucagent_act4`。
+AI review、manifest 或 `{OUT}/` 下的过程资产，也不得导入 ITGen、UCAgent 或 `ucagent_act4`。
 文件缺失时跳过的可选加载同样不允许。必要参数和序列写入 generator，审查状态、契约 hash
 和一致性检查保留在 suite 的审查资产中。
 允许 ACT4 原生 API、仓库资源及注册参数；profile 注释由测试语义确定。

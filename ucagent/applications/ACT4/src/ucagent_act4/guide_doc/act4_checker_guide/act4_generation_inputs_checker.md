@@ -1,11 +1,11 @@
 
-# ACT4GenerationInputsChecker
+# 准备原生计划和规范输入
 
 准备本轮原生 testplan、规范原文、公开规则与待发布条款绑定；用于两种生成工作流。
 
 ## 操作
 
-先完成资源与环境阶段。预览候选，用 ACT4Resources list/read 确认实际规范路径，然后调用：
+完成资源准备、独立 ISA 计划、来源导入和环境准备后，在 `prepare_generation_inputs` 预览候选。用 `ACT4Resources` 的 `list`、`read` 核对实际规范路径，按下列顺序准备：
 
 ```text
 Check(stage_args={"action":"discover"})
@@ -15,7 +15,7 @@ Check()
 Complete()
 ```
 
-该示例仅适合 Sstc；完整产物契约和其他 suite 的选择方法见
+示例只演示一条 Sstc 原文路径；实际调用补齐本轮候选及排除理由。准备的文件及收据位于 `{OUT}/intermediate/{DUT}/inputs/`，完整契约见
 `guide_doc/act4_generation_guide.md section 2`。原生计划不存在允许 new_suite，
 但所选原文必须来自记录的 manual HEAD。规则 name/text 来自公开 JSON，或由 bind_rules
 逐字绑定到冻结原文；后者明确标为待发布规则。独立规范不要求位于 src/。

@@ -2,9 +2,7 @@
 
 # ACT4 Privileged 验证与交付模板
 
-适用阶段：05_build、06_contribution、07_final_report。
-本模板连接已有 generator 与最终人类报告，不执行命令、不预设通过。
-完整 schema 和 required check names 以`workflows/privileged_suite_generation.yaml`为准。
+适用阶段：构建、贡献准备和最终报告。按当前阶段任务填写实际命令、源码及证据，不将示例结论视为通过。
 
 ## 1. 首选模型与实际命令
 
@@ -12,45 +10,56 @@
 依据是本轮 ACT4 README/test_config、UDB 与实际版本探测；不能从历史 suite 成败推导。
 executable 保存 `ref_model_exe` 原始值，config_file 保存命令中 CONFIG_FILES 原值。
 
-以下仅是命令形式；配置路径必须先确认且开关必须已审计：
+在 `riscv-arch-test/` 下，按以下命令形式执行；先确认配置路径、suite 和开关实际适用：
 
 ```sh
-WORKDIR=work_itgen_{DUT} CONFIG_FILES=<actual-config>/test_config.yaml EXTENSIONS={DUT} CLEAN_INTERMEDIATES= make
-WORKDIR=work_itgen_{DUT} CONFIG_FILES=<actual-sail-config>/test_config.yaml COVERAGE_SIMULATOR=verilator EXTENSIONS={DUT} make coverage
+make WORKDIR=work_itgen_Sstc CONFIG_FILES=config/sail/sail-rv64-max/test_config.yaml EXTENSIONS=Sstc CLEAN_INTERMEDIATES=
+make coverage WORKDIR=work_itgen_Sstc CONFIG_FILES=config/sail/sail-rv64-max/test_config.yaml COVERAGE_SIMULATOR=verilator EXTENSIONS=Sstc
 ```
 
 按 Sail 配置分别记录实测 hit/total 和未命中项，区分未测量与零命中。商业后端不是先决条件。新鲜工作树可注明后跳过清理；
 重跑时先确认本版本原生清理入口，只清理本 suite WORKDIR，再由原生 testgen 重新生成 .S。
 
-## 2. validation state 填写提纲
+## 2. 完整 validation state 示例
 
-下面是待填写的未完成状态草稿。它刻意不会通过 build gate；执行后按真实证据更新。
+写入 `{OUT}/intermediate/{DUT}/reports/{DUT}_validation_state.yaml`。下例假定所选配置的签名构建已成功、正式目标已生成且覆盖工具不可用；使用本轮实际命令、文件与结果，不预填通过。
 
 ```yaml
-source_generated: false
-supported_xlens: [64]  # 待核对 target 与 contract
+source_generated: true
+supported_xlens: [64]
 self_checking:
-  model: "待填写实际模型"
-  executable: "待填写 ref_model_exe 原值"
-  config_file: "待填写 CONFIG_FILES 原值"
-  passed: false
-  command: ""
+  model: sail
+  executable: sail_riscv_sim
+  config_file: config/sail/sail-rv64-max/test_config.yaml
+  passed: true
+  command: &build make WORKDIR=work_itgen_Sstc CONFIG_FILES=config/sail/sail-rv64-max/test_config.yaml EXTENSIONS=Sstc CLEAN_INTERMEDIATES=
 sail_coverage:
   passed: false
   command: ""
-  blocked_reason: "尚未评估当前 coverage 管线"
+  blocked_reason: No compatible Verilator compiler and reader were available in the prepared environment.
 generation_scope:
-  status: complete  # 必须由最终三个集合推导，不能作为通过承诺
-  generated_targets: []
+  status: complete
+  generated_targets: [cp_timer_access]
   partial_targets: []
   blocked_targets: []
 reference_model_evaluation:
   preferred:
-    model: "待填写并在运行前冻结"
-    executable: "待填写"
-    config_file: "待填写"
-    selection_basis: []
-  attempts: []
+    model: sail
+    executable: sail_riscv_sim
+    config_file: config/sail/sail-rv64-max/test_config.yaml
+    selection_basis: [The selected native configuration and UDB support the requested timer access.]
+  attempts:
+    - model: sail
+      executable: sail_riscv_sim
+      config_file: config/sail/sail-rv64-max/test_config.yaml
+      command: *build
+      status: passed
+      tested_targets: [cp_timer_access]
+      passed_targets: [cp_timer_access]
+      failed_targets: []
+      failure_class: none
+      evidence: [work_itgen_Sstc/sail-rv64-max/build/priv/Sstc/Sstc-00.sig.log]
+      diagnoses: []
   fallback:
     used: false
     model: null
@@ -58,13 +67,10 @@ reference_model_evaluation:
     scope_reduction: false
     affected_targets: []
     evidence: []
-contribution_ready: false
+contribution_ready: true
 ```
 
-attempts 每次实际运行或因 tool/version/config 无法运行都单列，包含：
-`model/executable/config_file/command/status/tested_targets/passed_targets/failed_targets/
-failure_class/evidence/diagnoses`。status 为 passed、failed 或 not_run；失败分类取配置枚举。
-passed attempt 不得带 failed_targets；未知根因不能触发 fallback。
+`attempts` 为每次实测或无法运行单列一项，字段同上例。`passed` 使用 `failure_class: none` 且没有失败目标；`not_run` 使用 `tool_unavailable`、`version_mismatch` 或 `configuration_mismatch`。目标失败用 `test_asset_defect`、`framework_gap`、`model_capability_gap` 或 `unknown`。根因未知时先调查，不能触发 fallback。
 同一 attempt 内同一 target 的 diagnosis outcome 不得冲突；不同 attempt 可随修复和重跑
 更新诊断，按记录顺序使用该目标最近的 diagnosis outcome 对照最终范围，不删除历史证据。
 
@@ -83,7 +89,6 @@ blocked 子场景的子集；blocked_targets 是没有 allowed profile 的正式
 混淆。若 partial 或 blocked 非空则 status 为 partial。experimental 不进入这些集合。
 因此 complete 只描述正式生成范围；子场景缺失和实验限制继续记录在现有 VM contract、
 experimental manifest 和 AI review，self_checking 与 sail_coverage 分别报告验证状态。
-无需为这些维度增加字段或检查步骤，experimental 和 coverage 不可用仍按已有规则处理。
 
 ## 3. 每个测试的证据表
 
@@ -104,7 +109,7 @@ signature/results 格式和区间检查均无 error 的链路，不表示最终 
 
 ## 4. AI review、manifest 与检查器顺序
 
-05-07 同样使用[工作流指南第 4.2 节](../act4_privileged_suite_workflow_guide.md)的共用约定：
+构建、贡献准备和最终报告继续遵循 `guide_doc/act4_privileged_suite_workflow_guide.md section 4.2`：
 读完当前阶段依赖后，在 stage journal 中明确工作项、依赖、操作/路径、产物、现有验收
 依据与进度，再按项执行。完成工作项、调整方案或发生失败时更新实际证据与下一步；
 复用已有报告中的完整命令和日志，不另建计划文件或增加检查。
@@ -128,69 +133,10 @@ manifest 自身 sha256_after=null，hash_note 写 self-referential；最终报�
 受保护对象比较只证明当前与基线一致；已发生后恢复的关键写入仍要记录 policy_violation。
 先运行会落盘的 checker、登记其真实输出，再执行最终 completeness，避免遗漏新报告。
 
-05 的顺序是 TestAsset -> Switch -> integrity-only -> manifest -> AIReview；
-06 是 TestAsset(readiness) -> AIReview -> manifest(completeness)；
-07 是 AIReview -> FinalReport -> manifest(completeness)。将 Check 反馈和修复关联到现有
-工作项，Complete 前保存完整的当前 journal，汇总实际结果、计划偏差和交接限制，再调用
-Complete。检查通过的版本与最终交付文件须一致；不预写 Complete 的成功结果。
+将 `Check` 反馈和修复关联到现有工作项。贡献集进入 `validate_native_contribution` 后，按 `guide_doc/act4_checker_guide/act4_native_validation_checker.md` 取得原生收据；最终核对时用同一份证据。`Complete` 前保存当前 journal，汇总实际结果、计划偏差和交接限制，不预写阶段通过。
 
-## 5. 最终报告提纲
+## 5. 最终报告
 
-输出 `{OUT}/final.md`，采用以下九个固定标题。
-下方用四反引号包住模板，保留最终 Markdown 内部的 YAML fence：
+按 `guide_doc/act4_checker_guide/act4_final_report_checker.md` 的完整特权报告示例保存 `{OUT}/final.md`，引用本轮实际状态、原生收据及审查结果。`Workflow summary` 和 `Evidence chronology` 汇总 stage journal：列出主要结果、计划偏差及仍有效的限制。`Reproduction` 给出已执行命令、工作目录、版本和预期产物；另行列出建议复验。
 
-````markdown
-
-# {DUT} Final Summary
-
-<!-- ACT4 pr_series -->
-<!-- /ACT4 pr_series -->
-
-## Executive conclusion
-
-填写本次 scope、可贡献性与关键限制；不预设 passed。
-
-## Final validation state
-
-从最终 validation state 复制真实值，替换下面的待填字符串与布尔值。
-`source_contribution_ready` 必须为 YAML 布尔值 `true` 或 `false`，不能写成数值或字符串。
-```yaml
-source_contribution_ready: false
-generation_scope_status: complete
-```
-
-## Workflow summary
-
-从 AllStageJournal 和当前 journal 汇总 01-07 的计划目标、实际结果、主要偏差与遗留限制，
-引用工作项 ID 及已有证据。只写已实际执行的内容，不把计划或待执行的 Complete 写成完成。
-
-## Report index
-
-用相对 Markdown 链接列出每份权威文件的用途、阶段、当前/历史身份。
-
-## Coverage scope
-
-分别说明 source generation、参考模型运行、RVVI trace、UCDB/VDB 及 DUT 执行状态。
-
-## Evidence chronology
-
-旧报告如被新实现取代，标为 historical/superseded 并链接对应新证据。
-重要计划调整说明原因、处置和影响，保留关键失败证据；没有事前计划的旧记录注明恢复时整理。
-
-## Limitations and non-claims
-
-列出未运行、未证明、partial/blocked/experimental 范围和影响。
-
-## Human inspector checklist
-
-给出阅读顺序、需要人工确认的语义/边界、复现入口。
-
-## Reproduction
-
-仅列实际执行的完整命令、工作目录、版本和预期产物；建议命令另标未执行。
-````
-
-Report index 至少链接 validation state、AI review、manifest、switch audit、原生输入及 native-validation 收据、
-VM contract、experimental manifest 和实际 `reports/act4_*_check/*.json`。
-不虚构未落盘 checker JSON，也不重复要求同一个 checker 的 Markdown 副本。
-最终全部验收通过后更新 journal 的执行结果与剩余事项，再调用 Complete；全部阶段完成后 Exit。
+普通 `Check` 填好报告各段后，确认内容稳定，再登记 `final.md` 的 SHA-256、更新当前 journal 并调用 `Complete`。全部阶段完成后交付审核包。

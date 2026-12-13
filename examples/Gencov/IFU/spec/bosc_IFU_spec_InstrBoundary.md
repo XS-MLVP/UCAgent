@@ -32,7 +32,7 @@
 对涉及文件进行简要说明。
 
 文件列表：
-- `bosc_IFU/chisel/InstrBoundary.scala` InstrBoundary模块主文件
+- [`InstrBoundary.scala`](../chisel/InstrBoundary.scala) InstrBoundary 模块主文件
   - `class InstrBoundary` - 指令定界模块主类
   - `class InstrBoundaryIO` - 指令定界模块接口
   - `class InstrBoundaryReq` - 请求Bundle

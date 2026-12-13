@@ -26,8 +26,8 @@
   不能丢掉原场景。配套 `testplans/priv/*.csv` 同样要保留和补齐。
 - `extension_sources` 列实际修改的生成器，包括已有、共享和子目录实现；不强制复制为同名
   顶层文件。共享扩展点修改必须列出其他消费者和相应回归。
-- ACT 通用执行环境、签名、验收逻辑不能为了测试通过而修改。确需增强它们时，在
-  `intermediate/<Suite>/capabilities/` 生成独立补丁、最小复现和回归，使用独立副本验证。
+- ACT 通用执行环境、签名、验收逻辑不能为了测试通过而修改。确需增强它们时，使用独立副本验证，在
+  `{OUT}/intermediate/{DUT}/capabilities/` 保存增强补丁、最小复现及回归。导入的依赖工作副本位于工作区的 `capabilities/<name>/`。
   这不是“只写建议”：可以生成和验证增强代码，但必须与 suite 的贡献补丁分开，
   原生 suite 验证未通过时不能宣称该增强已集成或当前工作流已完整完成。
 
@@ -38,7 +38,7 @@
 Sail 的缺项隐含在泛化模型项里。必要报告项同步这里的实际外部限制；无关范围可以报告而不
 扩张本轮任务。资产类型验收与实施步骤验收共同决定结论，不能用其中之一替代另一项。
 
-在 `intermediate/<Suite>/completion_plan.yaml` 覆盖以下 area：
+在 `{OUT}/intermediate/{DUT}/completion_plan.yaml` 覆盖以下 area：
 `specification`、`testplan`、`coverage`、`norm_mapping`、`parameters`、`ctp`、`generator`、
 `build`、`reference_model`、`stimulus`、`observation`。一个 area 可有多个工作项。
 
@@ -49,8 +49,8 @@ Sail 的缺项隐含在泛化模型项里。必要报告项同步这里的实际
   不能用它替代规范、测试计划、生成器、运行和观察等核心工作。
 - `commercial_optional`：额外记录 `tool: questa|vcs|xcelium`，checks 为空。仅免除相应商业运行，
   不免除覆盖源码、测试生成、编译及可用的非商业验证。
-- `external_input`：额外提供 `reason_code: target_information|specification_ambiguity|permission|physical_device`
-  和具体 `request`，artifacts 指向已完成的调查证据；不能用来表示缺 Python 生成器或免费工具。
+- `external_input`：额外提供 `reason_code: target_information|specification_ambiguity|permission|physical_device|upstream_coordination`
+  和具体 `request`；`artifacts` 指向已完成的调查证据。`upstream_coordination` 只适用于 `specification`、`parameters`、`reference_model`、`stimulus` 或 `observation`。不能用来表示缺 Python 生成器或免费工具。
 
 所有 artifacts、checks.inputs 和检查 cwd 都是工作区内的明确相对路径，不使用通配符和软链接。
 checks.inputs 列验证脚本及其实际源码、fixture、配置依赖；只读依赖必须完整，日志等检查输出不能列入。
@@ -89,77 +89,77 @@ items:
     scope: Instruction definition and arithmetic width
     rationale: Pinned original text supplies behavior and constraints
     artifacts: [act4_assets/intermediate/Example/inputs/manual/src/example.adoc]
-    checks: [{argv: [python, verify_assets.py, source], cwd: ., inputs: [verify_assets.py]}]
+    checks: [{argv: [python, verify_assets.py, source], cwd: ., inputs: [verify_assets.py, act4_assets/intermediate/Example/inputs/manual/src/example.adoc]}]
   - id: plan
     area: testplan
     action: generate
     scope: All operand and width partitions
     rationale: Build the plan independently from the specification
     artifacts: [riscv-arch-test/testplans/Example.csv]
-    checks: [{argv: [python, verify_assets.py, plan], cwd: ., inputs: [verify_assets.py]}]
+    checks: [{argv: [python, verify_assets.py, plan], cwd: ., inputs: [verify_assets.py, riscv-arch-test/testplans/Example.csv]}]
   - id: coverage
     area: coverage
     action: generate
     scope: Planned operand and outcome bins
     rationale: Generate native coverage and verify each planned target exists
     artifacts: [riscv-arch-test/coverpoints/unpriv/Example_coverage.svh]
-    checks: [{argv: [python, verify_assets.py, coverage], cwd: ., inputs: [verify_assets.py]}]
+    checks: [{argv: [python, verify_assets.py, coverage], cwd: ., inputs: [verify_assets.py, riscv-arch-test/coverpoints/unpriv/Example_coverage.svh]}]
   - id: rules
     area: norm_mapping
     action: generate
     scope: Every behavioral rule and coverage target
     rationale: Preserve source-bound traceability
     artifacts: [riscv-arch-test/coverpoints/norm/Example.yaml]
-    checks: [{argv: [python, verify_assets.py, mapping], cwd: ., inputs: [verify_assets.py]}]
+    checks: [{argv: [python, verify_assets.py, mapping], cwd: ., inputs: [verify_assets.py, riscv-arch-test/coverpoints/norm/Example.yaml]}]
   - id: parameters
     area: parameters
     action: generate
     scope: MXLEN controls operand width
     rationale: XLEN affects both test selection and expected results
     artifacts: [riscv-arch-test/coverpoints/param/Example.yaml]
-    checks: [{argv: [python, verify_assets.py, parameters], cwd: ., inputs: [verify_assets.py]}]
+    checks: [{argv: [python, verify_assets.py, parameters], cwd: ., inputs: [verify_assets.py, riscv-arch-test/coverpoints/param/Example.yaml]}]
   - id: ctp
     area: ctp
     action: generate
     scope: Reachable plan and normative tables
     rationale: Expose the complete plan through the native CTP
     artifacts: [riscv-arch-test/docs/ctp/src/example.adoc]
-    checks: [{argv: [python, verify_assets.py, ctp], cwd: ., inputs: [verify_assets.py]}]
+    checks: [{argv: [python, verify_assets.py, ctp], cwd: ., inputs: [verify_assets.py, riscv-arch-test/docs/ctp/src/example.adoc]}]
   - id: generator
     area: generator
     action: generate
     scope: Operand edge cases and expected signature updates
     rationale: Implement the missing native coverpoint generator
     artifacts: [riscv-arch-test/generators/testgen/src/testgen/coverpoints/example.py]
-    checks: [{argv: [python, verify_assets.py, generator], cwd: ., inputs: [verify_assets.py]}]
+    checks: [{argv: [python, verify_assets.py, generator], cwd: ., inputs: [verify_assets.py, riscv-arch-test/generators/testgen/src/testgen/coverpoints/example.py]}]
   - id: build
     area: build
     action: reuse
     scope: Compile nonempty RV32 and RV64 test selections
     rationale: Use installed compilers and native configuration
     artifacts: [riscv-arch-test/Makefile]
-    checks: [{argv: [python, verify_assets.py, build], cwd: ., inputs: [verify_assets.py]}]
+    checks: [{argv: [python, verify_assets.py, build], cwd: ., inputs: [verify_assets.py, riscv-arch-test/Makefile]}]
   - id: oracle
     area: reference_model
     action: generate
     scope: Independently checked arithmetic results
     rationale: Validate the new oracle with manual edge cases and mutation tests
     artifacts: [act4_assets/intermediate/Example/capabilities/reference.py]
-    checks: [{argv: [python, verify_assets.py, reference], cwd: ., inputs: [verify_assets.py]}]
+    checks: [{argv: [python, verify_assets.py, reference], cwd: ., inputs: [verify_assets.py, act4_assets/intermediate/Example/capabilities/reference.py]}]
   - id: stimulus
     area: stimulus
     action: reuse
     scope: Registers initialized through native assembly
     rationale: No external bus driver is needed for this instruction
     artifacts: [riscv-arch-test/tests/rv64i/Example/Example-add-00.S]
-    checks: [{argv: [python, verify_assets.py, stimulus], cwd: ., inputs: [verify_assets.py]}]
+    checks: [{argv: [python, verify_assets.py, stimulus], cwd: ., inputs: [verify_assets.py, riscv-arch-test/tests/rv64i/Example/Example-add-00.S]}]
   - id: observation
     area: observation
     action: reuse
     scope: Destination values observed through native signatures
     rationale: Verify both expected passes and deliberately incorrect results
     artifacts: [act4_assets/intermediate/Example/capabilities/test_observation.py]
-    checks: [{argv: [python, verify_assets.py, observation], cwd: ., inputs: [verify_assets.py]}]
+    checks: [{argv: [python, verify_assets.py, observation], cwd: ., inputs: [verify_assets.py, act4_assets/intermediate/Example/capabilities/test_observation.py]}]
 ```
 
 ## 4. 执行与交付
@@ -175,7 +175,7 @@ Complete()
 验证命令实际执行，日志、来源摘要和结果写入 `completion-validation/`。免费依赖缺失或
 检查失败必须修复，不能改成商业可选。文件、计划或环境变化后重新验证。
 
-最终 `final.md` 先用自然语言解释成果和限制，再放与验证结果完全一致的 `scope_completion`：
+最终 `final.md` 先用自然语言解释成果和限制，再按 `guide_doc/act4_generation_guide.md section 7` 预留 `scope_completion` 段；`Check` 从当前收据写入结果。上述计划全部验证通过时，该段形式如下：
 
 ```yaml
 scope_completion:

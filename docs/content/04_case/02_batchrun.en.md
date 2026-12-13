@@ -5,27 +5,17 @@ The core of batching is for a task to exit upon completion, then start the next 
 
 ## 1. Automatic Exit
 
-Add the following when starting UCAgent:
+Start UCAgent with `--exit-on-completion` (short form `-eoc`). After the workflow passes its checks and the agent successfully calls `Exit`, the process exits automatically.
 
-```bash
---exit-on-completion
-
-# Short form
-
--eoc
-```
-
-This option exits the process when the workflow passes its checks and the Agent successfully calls `Exit`. Batch scripts should also check the exit code, stage status, and actual artifacts.
-
-After preparing separate workspaces as described in [Normal Mode](../01_start/02_normal_mode.md), run ToffeeUT tasks sequentially:
+Prepare separate workspaces and configure the backend as described in [Normal Mode](../01_start/02_normal_mode.md), then run the unit testing tasks in sequence. These commands use OpenCode:
 
 ```bash
 set -e
-ucagent toffee-ut workspaces/adder Adder --tui --loop --exit-on-completion
-ucagent toffee-ut workspaces/mux Mux --tui --loop --exit-on-completion
+ucagent toffee-ut workspaces/adder Adder --backend opencode --tui --loop --exit-on-completion
+ucagent toffee-ut workspaces/mux Mux --backend opencode --tui --loop --exit-on-completion
 ```
 
-Run with different workspaces; do not `rm -rf output` inside the loop while directories are still in use. When restarting, explicitly select a new workspace for the current task or clean its dedicated directory according to project conventions.
+`set -e` only checks the process exit code. To advance only after a task passes its checks, use the Make example below or check stage status and actual artifacts in your script.
 
 ## 2. Source Repository Example
 
@@ -37,8 +27,8 @@ Run with different workspaces; do not `rm -rf output` inside the loop while dire
 
 MCP batching typically involves two terminals:
 
-1. Start `ucagent toffee-ut` with `--backend blank --mcp-server --exit-on-completion` so the client can use the workflow and file tools over MCP.
-2. Code Agent connects to `/mcp` and, at each stop, retrieves the next prompt via the hook and sends it to the client.
+1. Start `ucagent toffee-ut <workspace> <DUT>` with `--backend blank --mcp-server --mcp-server-port -1 --exit-on-completion` so the client can use the workflow and file tools over MCP.
+2. Connect the code agent to the `/mcp` URL in the startup log. At each stop, its hook retrieves the next prompt.
 
 Run this command from the current task's workspace.
 
@@ -48,14 +38,13 @@ ucagent --hook-message 'continue|quit'
 
 The format of `--hook-message` is `[config_file.yaml::]continue_key[|stop_key]`:
 
-- Without a file, it reads from the `hooks` in the current layered configuration;
-- `continue` and `quit` are default keys in the built-in configuration;
-- You can also write `config.yaml::my_continue|my_stop` to read custom YAML keys;
-- The command only outputs the prompt and does not send messages or operate tmux.
+- Environment variables with the same names take precedence over the configured `hooks` values. `continue` and `quit` are built-in keys; the default exit prompt is `/quit`.
+- Pass `'/absolute/path/to/config.yaml::my_continue|my_stop'` to explicitly load the task's custom prompts.
+- The command reads the workspace's task status. It prints the continue prompt while the task is active, prints the stop prompt after the agent calls `Exit`, and exits successfully with no output while waiting for human review. The client hook handles the output.
 
-In shell hooks, correctly quote prompts containing spaces and explicitly specify the target tmux pane. Hook schemas and timeout units differ across Code Agents; refer to client documentation.
+In shell hooks, quote prompts containing spaces and specify the target pane if forwarding through tmux. Hook schemas and timeout units differ across Code Agents; refer to your client's documentation.
 
-Example command to add MCP for Claude Code:
+Example command to add MCP for Claude Code (replace `5000` with the port in the startup log):
 
 ```bash
 claude mcp add --transport http ucagent http://127.0.0.1:5000/mcp
