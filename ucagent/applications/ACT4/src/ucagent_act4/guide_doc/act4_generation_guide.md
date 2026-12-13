@@ -12,7 +12,7 @@
 | privileged-suite-generation | `native_plans` 中的 `testplans/priv/*.yaml` | 特权状态、异常、CSR、VM 资源及 suite generator |
 | unprivileged-suite-generation | `native_plans` 中的 `testplans/*.csv` | 指令 × XLEN × coverpoint/variant、覆盖模板、formatter、decoder |
 
-两者都先准备资源、环境和固定输入，再生成、检查原生资产，最后在独立副本只应用贡献集验证。
+两者都先固定资源、完成独立 ISA 计划并导入所选来源，再准备环境和原生输入。基线审查后实施生成或修复，复验后在独立副本只应用贡献集验证。
 已有计划不是禁止补充的上限；以对应 ISA 为依据补漏，但不得默默删除已有请求或缩减 XLEN。
 特权流程保留 `guide_doc/act4_privileged_suite_workflow_guide.md` 的 VM、参考模型与签名验收。
 不发生 trap 的表驱动指令测试不需要虚构 VM 契约或 priv generator。路线按测试结构而非
@@ -21,8 +21,7 @@ ISA 类别选择，规则见 `guide_doc/act4_asset_authoring_guide.md section 1`
 
 ## 2. 准备输入
 
-先预览原生计划和规范候选，再用 ACT4Resources list/read 逐一阅读；带候选 manual_files
-再次 discover，补查这些原文和原生计划直接引用的章节及扩展。完整 Sstc 操作示例：
+在 `prepare_generation_inputs` 先预览原生计划和规范候选，再用 `ACT4Resources` 的 `list`、`read` 逐一阅读；带候选 `manual_files` 再次 `discover`，补查这些原文和原生计划直接引用的章节及扩展。Sstc 操作顺序示例：
 
 ```text
 Check(stage_args={"action":"discover"})
@@ -216,22 +215,21 @@ File manifest 完整格式见 `guide_doc/act4_checker_guide/act4_file_manifest_c
 
 原生验证阶段调用 `Check(stage_args={"action":"validate","timeout":3600})`，再普通 Check
 和 Complete。真实执行包括生成一致性、源码 hooks、需要时 UDB 参数查询、CTP 构建、选定
-native configs 的编译与执行。隔离副本只包含固定 ACT 和 contribution_set；未变更的原生
+所选原生配置的编译与执行。验证在本轮导入基线的隔离副本上应用 `contribution_set`；未变更的原生
 依赖可以直接复用，不需重复交付。日志和收据留在 `native-validation/`。
 
-失败或零 ELF 阻止验收；原生消费者所需的免费工具必须安装或补齐后重试。
-商业覆盖工具可选，其未执行结果明确记为 limitation，不能记为通过。普通 Check 只核验
+必需步骤失败或零 ELF 阻止验收；缺免费工具时补齐后重试。兼容覆盖工具缺失和范围内 CTP 表格的验收条件见 `guide_doc/act4_checker_guide/act4_native_validation_checker.md`。
+商业覆盖工具可选，其未执行结果明确记为 limitation，不能记为通过。普通 `Check` 只核验
 当前源码、输入、环境及证据，不重复运行命令。修改这些内容后必须重新验证。不得将
 AI 自审、签名生成或模型运行通过解释为真实 DUT 已认证、覆盖率 100% 或上游 CI 全通过。
 
 ## 7. 最终报告
 
-`final.md` 是唯一总结入口，标题后展示阅读说明及各 PR 的问题、分片、提交说明与证据。`changes.patch` 是等价的总差异，不是额外的 PR。按 `guide_doc/act4_checker_guide/act4_review_package_checker.md` 准备问题拆分计划。
-摘要后原样加入 `intermediate/<Suite>/asset-validation/checklist.md` 的九类资产 checklist，
-包含范围、动作、实际验证状态及未修复问题的下一步。需要时链接独立 dependency-patches，
-不得将仅报告或依赖尚未集成的内容写为已验证。表格字段和完整清单见
-`guide_doc/act4_checker_guide/act4_asset_checklist_checker.md`。
-以下为最小完整非特权报告的结构示例，实际 suite、文件、结果和限制必须来自本轮：
+保存 `{OUT}/final.md`。在标题后为 `pr_series`、在摘要后为 `checklist`、`policies`、`scope_completion` 和 `generation_result` 分别保留一对独占行的标记。普通 `Check` 从当前验收证据填入各段；先核对内容，再登记最终报告的 SHA-256。
+
+摘要纳入 `review/final-accepted.json` 的实际审查结论并链接逐项报告。`policies` 段会带入 `Finding scope` 汇总；正文说明已修复、仍待处理及需要的外部协助，逐配置列出实际运行 ELF 数和实测覆盖。按 `guide_doc/act4_checker_guide/act4_review_package_checker.md` 准备按问题拆分的 PR；`changes.patch` 是等价的总差异。独立依赖补丁单独链接，仅报告或未集成的内容不得写为已验证。
+
+以下为表驱动报告的完整待验收稿。示例假定所选配置的生成与运行通过；使用本轮实际 suite、审查摘要、文件、结果和限制：
 
 ```markdown
 
@@ -242,32 +240,31 @@ AI 自审、签名生成或模型运行通过解释为真实 DUT 已认证、覆
 
 ## Executive conclusion
 
-Generated the instruction plan, coverage and test sources, rule mapping and CTP integration.
-Native validation passed for the selected configuration. Maintainer review and contributor signing remain human work.
+Generated the add instruction plan, rule mapping, coverage, tests and CTP integration.
+Post-generation review confirmed that the selected native RV32 and RV64 configurations exercise the planned add cases. No hardware execution is claimed.
 
-## Asset checklist
+<!-- ACT4 checklist -->
+<!-- /ACT4 checklist -->
 
-| Asset | Actions | Verification | Scope / follow-up | Evidence / patches |
-| --- | --- | --- | --- | --- |
-| Norm Rules | reused: 1 | 1 checked; 0 reported, not verified | norm_rules: Example rules — Existing published rules match the pinned manual | [validation](intermediate/Example/asset-validation/receipt.json) |
-| UDB/Params | reused: 1 | 1 checked; 0 reported, not verified | udb_params: MXLEN — Existing parameter definition and mapping apply | [validation](intermediate/Example/asset-validation/receipt.json) |
-| RVVI | reused: 1 | 1 checked; 0 reported, not verified | rvvi: Selected architectural trace — Existing fields convey the observed result | [validation](intermediate/Example/asset-validation/receipt.json) |
-| RVMODEL Macros | reused: 1 | 1 checked; 0 reported, not verified | rvmodel_macros: Selected target adapter — Existing macros provide required events | [validation](intermediate/Example/asset-validation/receipt.json) |
-| Testplan | generated: 1 | 1 checked; 0 reported, not verified | testplan: Example operand and width matrix — Generated from the original rules | [validation](intermediate/Example/asset-validation/receipt.json) |
-| CTP | generated: 1 | 1 checked; 0 reported, not verified | ctp: Example chapter — Native plan and rule tables integrated | [validation](intermediate/Example/asset-validation/receipt.json) |
-| Coverpoints | generated: 1 | 1 checked; 0 reported, not verified | coverpoints: Example operand partitions — Known stimuli distinguish required outcomes | [validation](intermediate/Example/asset-validation/receipt.json) |
-| Sail | reused: 1 | 1 checked; 0 reported, not verified | sail: Selected model release — Existing implementation passed the selected smoke cases | [validation](intermediate/Example/asset-validation/receipt.json) |
-| Tests | generated: 1 | 1 checked; 0 reported, not verified | tests: Example self-checking generator — Native generation and selected target execution passed | [validation](intermediate/Example/asset-validation/receipt.json) |
+<!-- ACT4 policies -->
+<!-- /ACT4 policies -->
+
+<!-- ACT4 scope_completion -->
+<!-- /ACT4 scope_completion -->
+
+<!-- ACT4 generation_result -->
+<!-- /ACT4 generation_result -->
 
 ## Coverage scope
 
-The plan selects add on RV32 and RV64. Execution covered only the selected RV64 configuration;
-RV32 execution and hardware coverage are not claimed.
+The selected RV32 and RV64 configurations produced and ran the expected self-checking ELFs.
+No Sail configuration was selected, so this run reports no measured Sail bins.
 
 ## Report index
 
 - [Prepared inputs](intermediate/Example/inputs/receipt.json)
 - [Environment](intermediate/Example/environment/summary.md)
+- [Post-generation review](intermediate/Example/review-results/final.md)
 - [Native validation](intermediate/Example/native-validation/receipt.json)
 - [Design review](intermediate/Example/reports/design_review.md)
 - [Manifest](intermediate/Example/reports/Example_file_manifest.yaml)
@@ -279,11 +276,11 @@ The contributor must arrange licensing review, DCO sign-off, commit signing and 
 
 ## Reproduction
 
-Apply changes.patch to the recorded ACT commit, prepare its pinned dependencies, then use the native commands
-and selected configurations recorded in the validation receipt. Modify generator sources, not generated assembly.
+Reconstruct the imported baseline from the recorded upstream commit and selected local inputs before applying
+`changes.patch`. Prepare the pinned dependencies and use the commands and configurations in the native receipt.
 ```
 
-在最终报告中另加且仅加一个 YAML fence，内容必须与真实 native receipt 完全相同：
+`generation_result` 段在验收后包含一个 YAML fence；该段由实际原生收据生成，不额外手抄一份。成功运行的示例：
 
 ```yaml
 generation_result:
@@ -298,25 +295,10 @@ generation_result:
     - Contributor DCO sign-off and cryptographic commit signature
 ```
 
-`validation_complete` 仅表示本次贡献范围已通过验证，不代表未选配置或可选 coverage 已验证。
-逐个选定 Sail 配置引用 `native-validation/receipt.json` 的 `coverage_<序号>`，并链接其读回日志。在 Coverage scope 中写出本次新增或修复覆盖点的命中数/总数、配置差异和剩余缺口；`passed` 表示数据库可读，不代表 100% 命中。工具对不可用时将对应 `coverage_<序号>` 列入 `limitations`，保留 `coverage_unavailable` 原因，不能宣称已测量。
+`validation_complete` 表示本轮原生验收通过；`baseline_limited`、`coverage_unavailable` 可带限制通过，不表示对应步骤完整执行。所选配置的结果不代表未选配置已验证。
+逐个选定 Sail 配置引用 `native-validation/receipt.json` 的 `coverage_<序号>`，有读回报告时链接其日志。在 `Coverage scope` 中写出本次新增或修复覆盖点的命中数/总数、配置差异和剩余缺口。`passed` 表示覆盖成功采集并读回；工具对不可用时 `limitations` 列出对应的 `coverage_<序号>`，保留 `coverage_unavailable` 原因。
 若原生收据标记 CTP 为 `baseline_limited`，较窄的套件表格 HTML/PDF 已通过，整书仍失败；在 `limitations` 中保留 `ctp`，并原样保留收据的 `source_limitations`。不得修改冻结规则来消除此限制。
 source_limitations 保留输入收据的来源边界，包括发布版本与原文独立、非文本规则需核对图表等。
-必需步骤失败时为 false，并在 limitations 中列其真实步骤名，同时在人类摘要中说明原因和
-恢复办法。特权报告还保留其 validation state 与专用章节，不能用此汇总代替签名或范围验收。
+必需步骤失败时，原生收据的 `validation_complete` 为 `false`。按真实日志说明原因和恢复办法，修复后重新验证才可完成最终阶段。特权报告还保留其 validation state 与专用章节。
 
-在 `final.md` 的摘要后为以下四段各保留一对独占行的标记。普通 `Check` 从已验证的收据填入内容。先完成报告正文与这些段落，再记录最终文件哈希。
-
-```markdown
-<!-- ACT4 checklist -->
-<!-- /ACT4 checklist -->
-
-<!-- ACT4 policies -->
-<!-- /ACT4 policies -->
-
-<!-- ACT4 scope_completion -->
-<!-- /ACT4 scope_completion -->
-
-<!-- ACT4 generation_result -->
-<!-- /ACT4 generation_result -->
-```
+`checklist`、`policies` 和 `scope_completion` 分别使用 `asset-validation/checklist.md`、`asset-inputs/policies.md`、`completion-validation/receipt.json` 中的实际结果。报告小节不能重复填充；必需工作若仅报告为未完成，`scope_completion` 不得声称范围完整。

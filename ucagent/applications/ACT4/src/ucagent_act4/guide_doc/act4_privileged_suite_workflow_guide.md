@@ -1,13 +1,7 @@
 
 # ACT4 Privileged Suite 生成工作流指南
 
-本文面向 ACT4 privileged suite 的资产作者、系统验证工程师和 reviewer，解释
-`privileged_suite_generation.yaml` 如何把一份覆盖计划逐步变成可追溯、可复现、可贡献的
-ACT4 测试资产。初学者可以按章节顺序阅读；熟悉 ACT4 的工程师可直接查看第 4 节的
-阶段门禁、第 15 节的 checker 矩阵和第 18 节的交付检查表。
-
-对应配置文件：
-`workflows/privileged_suite_generation.yaml`
+在场景型生成工作流中，将独立 ISA 计划转为可追溯的 ACT4 源资产，保存构建、运行和覆盖证据。用 `guide_doc/act4_privileged_suite_workflow_guide.md section 4` 定位当前阶段，用 `guide_doc/act4_privileged_suite_workflow_guide.md section 18` 核对交付材料。
 
 本文是工作流的阅读指南，不替代 RISC-V 规范、ACT4 Developer Guide 或当前
 `riscv-arch-test` 源码。ACT4 会演进；凡是接口、工具版本或命令行为与本文示例
@@ -19,17 +13,11 @@ ACT4 测试资产。初学者可以按章节顺序阅读；熟悉 ACT4 的工程
 - 最终入口为 `{OUT}/final.md`，索引 `{OUT}/prs/` 的逐问题补丁、提交说明和证据；`{OUT}/changes.patch` 保留整组差异；
 - [当前 ACT4 checker 总览](act4_checker_guide/README.md)；
 - [阶段设计模板](act4_template/README.md)：coverage、generator、VM/resource、验证与交付；
-- `workflows/privileged_suite_generation.yaml`；
-- 各 checker 的实现位于 `ucagent_act4/checkers/act4_*.py`，其单元测试位于
-  `ucagent/applications/ACT4/tests/test_act4_*.py`。
 
 本文所说的“通过”始终是某个明确 gate 在其证据边界内通过，不是对完整 ISA
 certification、外部 DUT 或人工审批的统称。
 
-选择插件工作流后，本指南和阶段填写模板自动复制到工作区 `guide_doc/`，
-不加载 UCAgent 通用指南，也不渲染输出代码模板。按阶段显式阅读这些资料；更新文档
-不会自动改变任务提示或 checker 参数。本文描述现有配置与实现，具体测试接口仍以
-每轮冻结 ACT4 为准。
+读取 `CurrentTips` 所列的当前阶段资料，再查本轮实际产物。
 
 ## 1. 先理解要解决的问题
 
@@ -69,15 +57,16 @@ ACT4 Python generator -> 自动生成 .S -> 构建 ELF
 
 ### 1.1 权威状态与历史证据
 
-工作流会产生多份报告，它们的职责并不相同：
+除了 `{OUT}/final.md`，下列路径均相对 `{OUT}/intermediate/{DUT}/`：
 
 | 状态问题 | 权威文件 | 说明 |
 | --- | --- | --- |
-| 最终是否可贡献、生成范围、参考模型结果 | `{DUT}_validation_state.yaml` | build 后的最终机器状态 |
-| 每阶段审查结论与限制 | `{DUT}_ai_review.yaml` | 只追加当前阶段，保留历史判断 |
-| 使用了哪些开关、由谁定义、是否允许 | `{DUT}_switch_capability_audit.yaml` | 必须先于相关生成/构建动作更新 |
+| 签名构建、生成范围与贡献准备状态 | `reports/{DUT}_validation_state.yaml` | 来自本轮特权构建 |
+| 每阶段审查结论与限制 | `reports/{DUT}_ai_review.yaml` | 只追加当前阶段，保留历史判断 |
+| 使用了哪些开关、由谁定义、是否允许 | `reports/{DUT}_switch_capability_audit.yaml` | 在相关生成或构建前更新 |
 | profile、地址域和 VM 资源 | `{DUT}_vm_resource_contract.yaml` | generator 的资源契约，不是运行结果 |
-| 贡献源码、证据文件和框架完整性 | `{DUT}_file_manifest.yaml` | 最终 inventory 与贡献边界 |
+| 贡献源码、证据文件和框架完整性 | `reports/{DUT}_file_manifest.yaml` | 最终清单与贡献边界 |
+| 隔离重生成、编译、最终 ELF 执行和实际覆盖 | `native-validation/receipt.json` | 只报告实际验证的配置、命令和产物 |
 | 人类最终入口 | `{OUT}/final.md` | 索引并解释权威状态，不另造状态 |
 
 较早阶段出现“尚未运行”是当时的真实状态。后续证据完成后，最终报告必须明确标注
@@ -162,12 +151,11 @@ ACT4 privileged test 通常不是手工维护大量 `.S`，而是由 Python gene
 
 - `.sig` 是参考模型导出的原始 signature 数据。
 - `.results` 是 ACT4 处理后的结果表示。
-- `.sig.log` 记录完整参考模型运行，应包含对应测试的 SIGRUN、signature 区间、粒度
-  和唯一成功终态。
+- `.sig.log` 记录参考模型运行，保留对应测试的 SIGRUN、signature 区间和唯一成功终态。若日志未回显粒度，按 `guide_doc/act4_checker_guide/act4_test_asset_checker.md` 用同配置最终 ELF 核对。
 - `.elf` 是最终可交给 DUT/testbench 的可执行文件。
 - `.sig.elf` 是构建过程中的特定中间产物，不能与最终 `.elf` 混为一谈。
 
-本工作流要求每个生成源、最终 ELF、signature、results 和完整日志可按 stem 配对。
+对每个必验配置，只给适用于该配置的源码配对该配置的 ELF、signature、results 和完整日志。所有正式源码至少被一个必验配置选中。
 编译器退出码为 0 仍不足以代替这套运行证据。
 
 ### 2.6 Self-checking、参考模型和 coverage backend
@@ -213,7 +201,7 @@ G-stage：GPA --hgatp--> PA
 | --- | --- | --- |
 | RISC-V 规范 | 指令/CSR 语义、异常、地址翻译顺序 | 使用本轮复制的规范与 规则 JSON |
 | 当前 ACT4 | registry API、TestChunk、构建目标、配置字段 | 使用冻结 Git HEAD 的源码和 Developer Guide |
-| 本插件工作流 | 环境准备、七个资产阶段、保护基线、人类 testplan、证据 schema | 使用当前 YAML 和 checker |
+| 本工作流 | 环境准备、资产审查、保护基线、人类 testplan、证据格式 | 核对当前阶段任务和运行指南 |
 
 工作流不会假设 ACT4 接口永远不变。每轮都先冻结 Git HEAD，再从该版本读取：
 
@@ -227,24 +215,21 @@ G-stage：GPA --hgatp--> PA
 
 ## 4. 工作流总览
 
-工作流先准备资源、环境和原生输入，再规划并验证缺项补全，运行七个资产阶段和原生贡献验证，
-共 17 阶段，包含独立 ISA 计划、来源导入、基线审查和生成后复验。补全工作遵循 `guide_doc/act4_checker_guide/act4_generation_completion_checker.md`。
-环境准备契约见
-`guide_doc/act4_environment_guide.md`。每个资产阶段先阅读相关资料、在当前 stage journal 中制定工作计划，
-再按计划生产或更新资产并记录进度，由现有 checker 验证后进入下一阶段。
+工作流共 17 个阶段。先准备资源、独立 ISA 计划和来源导入，再准备工具环境及原生输入，完成基线审查和缺项规划。下表的 01–07 是 AI review 段落 ID，不是阶段位置：01–05 完成场景型资产和签名构建，之后完成 `review_repair` 复验及 `verify_completed_capabilities`，再执行 06、`validate_native_contribution` 和 07。
+
+环境准备见 `guide_doc/act4_environment_guide.md`，缺项规划和验证见 `guide_doc/act4_checker_guide/act4_generation_completion_checker.md`。在当前 stage journal 制定工作计划并记录进度。
 
 | 阶段 | 核心问题 | 关键输出 | 完成门禁 |
 | --- | --- | --- | --- |
 | 01 coverpoints | 原生计划和 coverage 是否可追溯 | 原生 YAML、派生 CSV/Markdown、coverage、baseline | native plan、coverage、switch、baseline、AI review 均一致 |
 | 02 norm mapping | 每条规范 rule 是否映射到真实 coverage 目标 | `coverpoints/norm/{DUT}.yaml` | rule、target、bin/cross 路径集合闭合 |
 | 03 VM resources | 每个 consumer 需要什么环境，哪些可正式生成 | VM contract、experimental manifest | profile、能力和地址资源按子场景闭合 |
-| 04 generator | 当前 ACT4 API 能否表达所有允许目标 | `priv/extensions/{DUT}.py` | API、target linkage、split、审计与框架完整性通过 |
+| 04 generator | 当前 ACT4 API 能否表达所有允许目标 | `asset_contract.yaml` 所列原生生成器源码 | API、target linkage、split、审计与框架完整性通过 |
 | 05 build | 生成源码能否形成完整参考模型证据链 | `.S`、ELF、sig、results、sig.log、validation state | stem/XLEN/signature/model/scope 一致且完整 |
 | 06 contribution | PR 源码与验证证据是否被正确分离 | contribution set、完整 manifest | 贡献状态、inventory、历史 review、完整性通过 |
-| 07 final report | reviewer 能否从一个入口复核最终状态 | 最终 Markdown 报告 | 报告、AI review、manifest 三个 checker 通过 |
+| 07 final report | reviewer 能否从一个入口复核最终状态 | 最终报告、补丁、专家审核包 | 当前收据与报告一致，AI review、manifest 及审核包通过验收 |
 
-阶段 gate 是单向的：`Check` 只给出当前阶段反馈，不推进状态；修复后由 `Complete`
-重新执行完整检查并推进。每个阶段都必须更新同一份 AI review。首次 ACT4 写操作前完成
+`Check` 返回当前阶段反馈，可执行该阶段的明确操作或推进审查批次；调用 `Complete` 通过整段验收后才进入下一阶段。七个资产和报告审查段维护同一份 AI review。首次 ACT4 写操作前完成
 baseline；首次写入后的 04、生成/构建后的 05、贡献整理后的 06 和最终报告后的 07 必须
 重新验证 protected framework integrity。
 
@@ -262,8 +247,7 @@ baseline；首次写入后的 04、生成/构建后的 05、贡献整理后的 0
 首个失败，并分析 suite-local resource、positive subset、native entrypoint 和
 generation-vs-validation scope；fallback 只能改变验证后端，不能删除已生成目标。
 
-每阶段都更新同一份 `{DUT}_ai_review.yaml`，只新增或更新当前阶段，不能改写已经完成
-的阶段。检查项必须区分：
+七个资产和报告审查段共用一份 `{DUT}_ai_review.yaml`，只新增或更新当前审查段，保留已经完成的记录。检查项必须区分：
 
 - `status`：实际结果是 passed、warning、blocked 还是 not_run；
 - `confidence`：证据是 confirmed、inferred 还是 unverified；
@@ -294,7 +278,7 @@ specification 和 规则 JSON 快照后，再细化 testplan/coverage 实现项�
 ```markdown
 Stage: <当前阶段名>
 Goal / scope: <当前目标、target/profile 和相关写入边界>
-Workflow outline: <仅首阶段简述七阶段目标、主要产物和依赖；后续引用交接>
+Workflow outline: <首次记录资产阶段的目标、主要产物和依赖；后续引用交接>
 
 | ID | Input / dependency | Action / paths | Output / existing acceptance | Status | Actual result / evidence |
 | --- | --- | --- | --- | --- | --- |
@@ -332,7 +316,7 @@ Next: <下一个依赖已满足的工作项和具体动作>
 `Evidence chronology` 中概括计划与实际结果的差异、调整原因、处置和剩余影响；引用
 工作项 ID 及已有证据，不复制整份台账，也不预写尚未发生的 Complete 结果。
 
-## 5. 阶段 01：从 CTP 到可读 testplan 和 coverage
+## 5. 01 coverpoints：维护原生计划并设计覆盖点
 
 ### 5.1 先冻结 ACT4 基线
 
@@ -349,7 +333,7 @@ SHA-256 使用 64 位小写十六进制值。完整填写示例见
 Git status 记录的是起点背景，不要求仓库绝对干净。已有非关键改动不会自动失败；
 受保护对象在本轮发生内容、路径、类型或权限变化才是硬阻塞。
 
-同时创建：
+在 `{OUT}/intermediate/{DUT}/reports/` 创建：
 
 - `{DUT}_act4_baseline.yaml`：受保护对象快照；
 - `{DUT}_file_manifest.yaml`：资产与变更事件账本；
@@ -434,7 +418,7 @@ selected_target:
   XLEN: 64
 ```
 
-`selected_target` 是唯一字段；`target` 无效。XLEN 必须与实际 test config/UDB 一致。
+`selected_target.XLEN` 必须与实际 test config/UDB 一致；完整示例及无页表分支见 `guide_doc/act4_template/privileged_vm_resource_template.md section 1`。
 
 ### 7.2 profile 的粒度
 
@@ -470,7 +454,7 @@ resource mode 只能是：
 标记 blocked 前必须依次评估：suite-local `.data/.bss` 或汇编能否实现、是否有不依赖
 受保护服务的正向子集、是否存在已审计原生入口、缺失项是否只影响运行/coverage。
 
-实验资产只能放在 `unity_test/{DUT}/experimental/`，不能注册到正式 generator，不能
+实验资产只能放在 `{OUT}/intermediate/{DUT}/experimental/`，不能注册到正式 generator，不能
 进入主流程 `.S`、ELF pairing、`generation_scope` 或 `contribution_ready`。升级时必须
 更新审计和 contract，再由正式 generator 重新生成，不能直接复制实验 `.S`。
 
@@ -517,13 +501,13 @@ suite。
 - 预期 trap 的 handler 和返回路径；
 - 入口与结束时的特权模式；
 - reference-model argv；
-- `# MARCH: rv${XLEN}...` 与 contract/ELF class 是否一致。
+- 原生测试头的 `MARCH` 与 contract/ELF 位宽是否一致（格式见 `guide_doc/act4_asset_authoring_guide.md section 4`）。
 
 CI 的编译器和模型也是预检输入。先读取冻结版本的 workflow、本地 action、工具约束、
 pre-commit 配置以及实际存在的 CI 配置发现入口，确定会选择本 suite 的配置。
 如果这些配置同时使用 GCC 和 Clang，就分别检查；GCC 接受的 CSR 别名可能被 Clang
 在汇编阶段拒绝，不能因此删掉原本用于测试非法指令异常的负向用例。工具版本与
-CI 不同的本地结果只能作为补充证据。完整贡献前复现见第 10.1 节。
+CI 不同的本地结果只能作为补充证据。所选配置的复现见 `guide_doc/act4_privileged_suite_workflow_guide.md section 10.1`。
 
 ### 9.2 清理和重新生成
 
@@ -537,14 +521,11 @@ header/footer 和 signature 结构，不能人工拆分。
 
 ### 9.3 构建 self-checking ELF
 
-命令形态为：
+在 `riscv-arch-test/` 中使用本轮实际配置。以下是 H 的命令形式示例：
 
 ```bash
-WORKDIR=work_itgen_H \
-CONFIG_FILES=<config>/test_config.yaml \
-EXTENSIONS=H \
-CLEAN_INTERMEDIATES= \
-make
+make WORKDIR=work_itgen_H CONFIG_FILES=config/sail/sail-rv64-max/test_config.yaml \
+  EXTENSIONS=H CLEAN_INTERMEDIATES=
 ```
 
 实际 suite、配置和额外参数必须来自本轮审计。不能启用
@@ -594,10 +575,8 @@ Sail/RVVI coverage。若发现互斥值域是生成器错误，必须修复 gene
 对每个适用 Sail 配置单独运行原生验证，以实际工作目录保存数据库、读回报告和失败日志：
 
 ```bash
-WORKDIR=work_itgen_H \
-CONFIG_FILES=<sail-config>/test_config.yaml COVERAGE_SIMULATOR=verilator \
-EXTENSIONS=H \
-make coverage
+make coverage WORKDIR=work_itgen_H CONFIG_FILES=config/sail/sail-rv64-max/test_config.yaml \
+  COVERAGE_SIMULATOR=verilator EXTENSIONS=H
 ```
 
 未执行时不要创建
@@ -605,8 +584,8 @@ make coverage
 
 ### 9.5 validation state
 
-阶段输出 `{DUT}_validation_state.yaml`。完整填写提纲见
-[验证与交付模板](act4_template/privileged_validation_handoff_template.md)，不能省略
+阶段输出 `{OUT}/intermediate/{DUT}/reports/{DUT}_validation_state.yaml`。完整示例见
+[`guide_doc/act4_template/privileged_validation_handoff_template.md section 2`](act4_template/privileged_validation_handoff_template.md#2-完整-validation-state-示例)，不能省略
 当前配置要求的 `reference_model_evaluation`：
 
 | 字段 | 内容与判定 |
@@ -647,7 +626,7 @@ self-checking 证据的资产保留这一 limitation。unknown 失败不能触�
 这一阶段不通过“复制最终文件”修补结果，而是核对整个证据链：
 
 - `.S` 是否都来自正式 generator；
-- 每个 `.S` 是否有匹配的最终 `.elf/.sig/.results/.sig.log`；
+- 每个适用于所选配置的 `.S` 是否在该配置下有匹配的最终 `.elf/.sig/.results/.sig.log`；
 - allowed profile 是否都有 testcase；
 - blocked/partial 是否与 VM contract 和 generation scope 精确一致；
 - coverage、mapping、generator 是否仍满足 checker；
@@ -676,7 +655,7 @@ XLEN 和 test_config，写入 asset_contract.validation_configs。不能仅按�
 本阶段的 local_ci_reproduction 区分已完成证据与下一阶段待执行工作：已发现且未修复的
 suite 错误阻塞；尚未执行的验证记 not_run 和 limitation，不能预填 passed。
 
-随后在 validate_native_contribution 阶段运行 Check(action=validate)。它只将贡献集应用到
+随后在 `validate_native_contribution` 阶段运行 `Check(stage_args={"action":"validate","timeout":3600})`。它只将贡献集应用到
 固定 HEAD 的临时副本，检查生成结果同步、源码 hooks、UDB 参数、CTP 渲染、选定配置的
 编译和最终 ELF 执行。所有源代码变化、hooks 改写或零 ELF 均不可当作通过；根据具体日志
 回到原生源文件修复，更新 manifest/hash 后重跑。不要另建重复的手工验证副本。
@@ -688,7 +667,7 @@ suite 错误阻塞；尚未执行的验证记 not_run 和 limitation，不能预
 
 ## 11. 阶段 07：最终人类报告
 
-最终 Markdown 不是把日志拼在一起，而是面向 reviewer 的索引和结论。稳定章节包括：
+按 `guide_doc/act4_checker_guide/act4_final_report_checker.md` 的完整示例填写 `{OUT}/final.md`，引用当前证据。稳定章节包括：
 
 - Executive conclusion；
 - Final validation state；
@@ -727,11 +706,11 @@ Evidence chronology 解释早期报告和最终状态的时间关系。旧结论
 - `generators/coverage/**`、`generators/ctp/**`；
 - `tests/env/**`；
 - `Makefile`、`run_tests.py`、`pyproject.toml`、`uv.lock`、`.mise.toml`；
-- `config/**`；
+- 既有 `config/**`；
 - 既有链接脚本、`rvmodel_macros.h`、`sail.json`；
 - 通用 trap/setup/signature、registry、template 和 target configuration。
 
-禁止的动作不仅是修改内容，还包括新增受保护对象、删除、移动、重命名、改变文件
+允许 `asset_contract.yaml` 中声明的原生扩展源码和独立新配置，具体入口见 `guide_doc/act4_generation_guide.md section 4`。禁止的动作不仅是修改受保护内容，还包括新增受保护对象、删除、移动、重命名、改变文件
 类型和 chmod。即使随后恢复字节，也必须记录 policy violation，本轮不能宣称可贡献。
 
 这不意味着不能使用开关。允许的控制项必须走当前 ACT4 已有入口：
@@ -740,7 +719,7 @@ Evidence chronology 解释早期报告和最终状态的时间关系。旧结论
 | --- | --- |
 | runtime selection | 命令行传入 `CONFIG_FILES`、`EXTENSIONS`、`WORKDIR` 等 |
 | suite opt-in | 本 suite generator 的注册参数或 extra defines |
-| suite 规则 JSON | 当前 registry API |
+| suite metadata | 当前 registry API：扩展、MARCH、参数及分文件设置 |
 | build owned | 由 ACT4 build 自己控制 |
 | DUT capability | UDB/派生配置或 DUT config 声明 |
 | DUT adapter | 独立配置并通过当前 test_config 接口选择 |
@@ -801,7 +780,7 @@ file manifest 约束。原生贡献验证额外确认只应用交付文件后能
 | --- | --- | --- |
 | 规则索引不完整 | 标签未发布或独立规范尚未收录 | 绑定固定原文并追踪待补标签，不伪造正式 ID；继续生成 |
 | 原生请求丢失 | 修改计划时删除了原覆盖目标 | 恢复来源请求，保留测试范围 |
-| 人类 testplan 漂移 | 只改了机器 CSV | 同步 Markdown 的表、rule 和详细小节 |
+| 机器 CSV 或人类 testplan 漂移 | 直接编辑派生视图 | 修改原生计划，再用 `Check` 派生两份视图 |
 | rule 不存在 | 从 prose 猜了 ID | 从所选 规则 JSON 的 name 取值 |
 | mapping 找不到 symbol | 名称、covergroup 或 cross 不真实 | 对照实际 coverage 文件修复，不启用旧别名 |
 | 编译成功但无 sig.log | 只做了 compile 或中间文件被清理 | 用真实参考模型完整构建，保留中间证据 |
@@ -814,20 +793,15 @@ file manifest 约束。原生贡献验证额外确认只应用交付文件后能
 
 第一次参与时，按以下顺序阅读：
 
-1. 本指南，建立概念和证据层次。
-2. 当前 `privileged_suite_generation.yaml`，查看精确 schema 和 checker 参数。
+1. `CurrentTips` 的阶段任务及 `reference_files`，确认本轮产物和验收格式。
+2. 已准备的输入收据和所选原生计划，了解当前范围。
 3. 冻结 HEAD 的 ACT4 `README.md` 与 `docs/DeveloperGuide.md`。
 4. 相似 privileged suite 的 coverage、mapping 和 generator。
 5. 当前 target 的 test config、UDB、DUT adapter 和 env 预处理顺序。
 6. 选中的 RISC-V specification 与 norm-rules.json。
 
-典型入口是：
-
-```bash
-act4-run /absolute/path/run.yaml
-```
-
-执行时按第 4.2 节在当前 stage journal 制定计划、逐项记录和恢复进度；使用 Check 获取
+由操作者按照仓库 `ucagent/applications/ACT4/docs/run-configuration.md` 启动生成任务。
+执行时按 `guide_doc/act4_privileged_suite_workflow_guide.md section 4.2` 在当前 stage journal 制定计划、逐项记录和恢复进度；使用 Check 获取
 判定和反馈（部分 checker 会写报告），把修复关联到工作项。更新 journal 的结果与交接后，
 使用 Complete 再次验证并推进。不要绕过失败阶段直接填“通过”，也不要把工具超时
 写成测试成功。

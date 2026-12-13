@@ -7,16 +7,24 @@
 
 ## 启动和复用
 
-安装或更新本插件后运行：
+安装或更新 ACT4 后，先预检配置和生成的启动参数：
 
 ```bash
 act4-run ucagent/applications/ACT4/examples/generation.yaml --print-command
+```
+
+每次 `act4-run` 首先打印本轮解析后的配置（含九类策略、来源、限制、工作区）和实际启动参数，不打印 UCAgent 全局配置或认证环境。`--print-command` 打印同一份 JSON，不创建工作区、不启动模型。
+也可用 `python -m ucagent_act4.run_config <run.yaml> --print-command` 调用同一入口。未安装 ACT4 时，从仓库根目录运行模块命令并设置 `PYTHONPATH=ucagent/applications/ACT4/src`。请核对 `command` 与同一环境中 `ucagent --help` 的参数。
+
+**当前源码的启动限制：** `act4-run` 仍传入 `--workflow`，当前核心要求 `--application act4:<工作流名>`，因此两个生成流程都会在参数解析时退出。核心配置校验也会拒绝应用未声明的 `act4_run` 段（`Unknown configuration sections: act4_run`）。需要使用启动参数及配置声明均与核心匹配的 ACT4 版本。配置预检成功不代表任务已启动；运行 YAML 中的 `workflow` 字段仍然有效。
+
+ACT4 与核心匹配后执行：
+
+```bash
 act4-run ucagent/applications/ACT4/examples/generation.yaml
 act4-status /absolute/path/to/workspace
 ```
 
-每次 `act4-run` 首先打印本轮解析后的配置（含九类策略、来源、限制、工作区）和实际启动参数，不打印 UCAgent 全局配置或认证环境。`--print-command` 打印同一份 JSON，不创建工作区、不启动模型。
-也可用 `python -m ucagent_act4.run_config <run.yaml>` 调用同一入口。
 启动器固定使用 Codex 后端、MCP、自动循环和完成退出；模型认证沿用 UCAgent 的设置，配置文件不放密钥。
 工作区保存解析后的 `.ucagent/act4-run.yaml`。恢复时使用同一配置；修改目标、来源、策略或限制时换新工作区，
 不要编辑旧运行的证据来强行续跑。配置中选择分支只代表版本选择策略，实际提交由资源阶段固定并记录；
@@ -26,7 +34,7 @@ act4-status /absolute/path/to/workspace
 
 ## 读取运行进度
 
-将工作区传给只读命令，例如 `act4-status output/act4-Zicfiss`。同一入口也可用 `python -m ucagent_act4.run_status <workspace>` 调用。
+将含有 `.ucagent/act4-run.yaml` 的生成工作区传给只读命令，例如 `act4-status output/act4-Zicfiss`。同一入口也可用 `python -m ucagent_act4.run_status <workspace>` 调用。香山工作区不使用该命令。
 
 | 想确认什么 | 查看哪些字段 |
 | --- | --- |
@@ -46,12 +54,12 @@ act4-status /absolute/path/to/workspace
 | `workspace` | 独立运行目录；相对路径以 YAML 所在目录为基准 |
 | `output` | 工作区内结果目录，默认 `act4_assets`，不能覆盖源码或配置目录 |
 | `target_context` | 用户的范围、目标及假设；独立 ISA 计划原样保留 |
-| `upstream` | ACT/规范根目录和版本、共享缓存位置；默认根目录名由资源阶段解析为共享来源 |
+| `upstream` | `act4_root` / `manual_root`、`act4_ref` / `manual_ref`、`cache_root`；非默认的来源或缓存相对路径以 YAML 所在目录为基准 |
 | `defaults` | suite 资产默认 `mode: improve`、`source: upstream`、`on_missing: generate`；不覆盖共享输入保护 |
 | `assets` | 九类资产的覆盖配置，未写类别继承默认值 |
-| `limits` | 连续无进展暂停轮数、每轮实验总次数、实验总秒数；不是模型 token 预算 |
+| `limits` | `stalled_rounds`：连续无进展轮数（默认 3，范围 1–100）；`experiments`：本轮实验次数（默认 6，范围 1–50）；`experiment_seconds`：本轮实验累计秒数（默认 1800，范围 1–3600） |
 | `accepted_partial_findings` | 默认 `[]`。只在操作方有意按指定 F-ID 部分交付时填写（如 `[F8]`），不豁免证据要求、不把缺项计为修复；不要把跨运行的同编号当作同一问题。 |
-| `runtime` | `use_skill` 为布尔值；`mcp_port: -1` 自动选择端口，也可指定 1..65535 |
+| `runtime` | `use_skill` 为布尔值（默认 `false`）；`mcp_port: -1` 自动选择端口（默认），也可指定 1–65535 |
 
 九类键为 `norm_rules`、`udb_params`、`rvvi`、`rvmodel_macros`、`testplan`、`ctp`、`coverpoints`、`sail`、`tests`。
 未知键、无效目标和含糊策略会报错，不悄悄忽略。显式来源目录必须和工作区分离，不允许软链接路径。
@@ -80,7 +88,7 @@ assets:
 - `improve`：对于 testplan、CTP、coverpoints、tests，在选定来源上检查、补缺或修复；原内容正确时可以完全不改，最终补丁可以为空。
 - `regenerate`：从 ISA 重新设计这一类别，不读取该类别既有测试设计；不填写 `source/path/on_missing`。
   ISA、公共框架 API 和其他类别不是应被忘掉的内容，必须继续核对依赖及一致性。
-- `source: local`：agent 在该目录内定位对应 suite 和类别的原生源码，不要求用户给具体文件名。
+- `source: local`：`path` 指向已存在的目录，相对路径以 YAML 所在目录为基准。agent 在该目录内定位对应 suite 和类别的原生源码。
   默认找不到即报错；只有显式 `on_missing: generate` 才转为新生成，不能静默改成上游来源。
 - 本地目录可包含源码或补丁。只有 patch 时必须有确切基线，且与选定上游提交一致；在隔离副本
   验证应用补丁后，只导入所选类别的源文件。原目录不改；ELF/bin 不能替代可编辑源资产。

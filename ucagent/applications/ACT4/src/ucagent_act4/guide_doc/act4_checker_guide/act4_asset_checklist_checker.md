@@ -8,12 +8,12 @@ Coverpoints、Sail、Tests。已有内容优先复用；缺少且本轮需要的
 及真实外部阻塞可以报告。不要为填满表格重写正确源码，也不要将缺失的免费软件或可生成源码
 当作外部阻塞。Skill 不是执行条件。
 
-1. 在 plan_missing_capabilities 中创建 `intermediate/<Suite>/asset_checklist.yaml`。
+1. 在 `plan_missing_capabilities` 创建 `{OUT}/intermediate/{DUT}/asset_checklist.yaml`。
    逐类遵守本轮 improve/regenerate 策略，见 `guide_doc/act4_run_guide.md`；导入仓库必须全部登记。
    导入的本地改动是本轮基线，不是本轮修复；重生成不能填 reuse。无需改动允许原样验收。
    `repositories` 包含独立可写的 ACT Git 副本 `act4`；需要修改规范、UDB、RVVI、模型或
-   通用平台支持时，先在工作区准备各自固定版本的独立干净 Git 副本，并登记路径。
-   不修改共享来源，不把已有未提交修改作为基线。首次普通 `Check()` 在任何源码更改前执行，
+   通用平台支持时，登记对应的工作区 Git 副本。
+   独立准备的仓库须干净；已导入仓库以本轮冻结的导入内容为基线，不能另纳入未登记修改。首次普通 `Check()` 在任何源码更改前执行，
    然后 `Complete()`。该清单与 completion_plan 分别描述贡献类型和实施步骤，须保持一致。
 2. 按清单实现。一个类别可有多个 item，例如 Sail、Spike、Wally 的宏分别列项；已有部分
    与新增部分分开，不能以一个平台通过代表其他平台。源树中每一项新增、修改、删除、mode
@@ -23,8 +23,7 @@ Coverpoints、Sail、Tests。已有内容优先复用；缺少且本轮需要的
    不编辑隔离副本、日志或收据来修复问题，回到源资产修正后重新验证。
    重验前撤下上次生成且未被改动的依赖补丁，全部验证通过后才重新交付；不会覆盖自行修改
    或同名的其他补丁。若需保留这些补丁，先移到其他位置。
-4. 将 `asset-validation/checklist.md` 的整个 `Asset checklist` 章节放到最终报告摘要之后，
-   不改变状态或计数。详细证据仍留在 intermediate；原生 ACT 的 `changes.patch` 独立生成。
+4. 按 `guide_doc/act4_generation_guide.md section 7` 在最终报告预留 `checklist` 段；`Check` 填入 `asset-validation/checklist.md` 的整个 `Asset checklist` 章节。详细证据留在 `intermediate/`，原生 ACT 的 `changes.patch` 独立生成。
    最终普通 Check/Complete 复核当前来源及证据，不重复执行模型或编译命令。
 
 计划通过后不得更换仓库范围、HEAD 或独立预期来源。新增仓库需求应在修改前重新开始输入
@@ -47,7 +46,7 @@ scope 写清子行为、位宽、目标和平台，reason 说明依据，不写�
 
 在生成工作流中，Norm Rules、UDB/Params、RVVI、RVMODEL Macros、Sail 只允许修复有证据的既有输入，不能 generate。缺失、范围外或怀疑错误用 report/not_applicable，不得把不可用的共享能力计作通过。仅需引用时用 reference；需要声称实测兼容时仍用 reuse。规则原文与 suite 的规则到覆盖点映射是不同资产。
 
-确需 repair 时，先在未改基线上复现，列出已选择的原文件，在原有 oracle 中增设 `baseline_failure: {check_index: 0, exit_code: 4, message: "实际失败输出中的具体诊断"}`。索引从 0 起，指向同一项内能检出缺陷的类别专属正向检查（如 schema、semantic 或 runtime），不强制语义测试来证明格式错误，输入包括待修原件和独立预期来源。规划阶段的 Check 在隔离的原基线上核对该非零退出码和诊断原文，验证阶段再对候选运行同一检查并要求通过；超时、启动失败或另一条命令的失败不能替代。无此证据不发布修复补丁。
+修复 `repair_only` 共享输入时，先在未改基线上复现，列出已选择的原文件，并在 `oracle` 中填写 `baseline_failure: {check_index: 0, exit_code: 4, message: "实际失败输出中的具体诊断"}`。索引从 0 起，指向同一项内能检出缺陷的类别专属正向检查（如 schema、semantic 或 runtime），输入包括待修原件和独立预期来源。规划阶段的 Check 在隔离的原基线上核对该非零退出码和诊断原文，验证阶段对候选运行同一检查并要求通过；超时、启动失败或另一条命令的失败不能替代。
 
 报告的 reason_code 为 `outside_scope`、`external_input`、`commercial_license` 或
 `upstream_coordination`。required=true 不能使用 outside_scope；必要项未完成时在最终报告

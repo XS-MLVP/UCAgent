@@ -42,6 +42,8 @@
 
 ## Chisel Source Files
 
+These are source references from the FM-Agent analysis. The supplied Chisel definitions are consolidated in [`../Sbuffer.scala`](../Sbuffer.scala). For a test of the checked-in elaboration, see the [Sbuffer example interface](../README.md) and [`../Sbuffer.v`](../Sbuffer.v); Chisel-only ports and internal state below are not necessarily observable from that DUT.
+
 The Sbuffer module and its supporting types are defined across several files in the extracted source directory.
 
 File list:
@@ -79,7 +81,7 @@ File list:
   | forward | Vec Flipped bundle | Vec(LoadPipelineWidth, Flipped(LoadForwardQueryIO)) | valid=0 | Load forwarding query ports. Input: vaddr, paddr, valid. Output per port: forwardMask, forwardData, forwardMaskFast, matchInvalid, dataInvalid, addrInvalid. Source: `Sbuffer.scala:9, 592-660`. |
   | sqempty | input | Bool() | N/A | Store queue is empty signal from LSU. Used for flush completion detection. Source: `Sbuffer.scala:10`. |
   | sbempty | output | Bool() | 1 (after reset, when buffer empty) | Store buffer is empty. Registered via GatedValidRegNext from empty condition. Source: `Sbuffer.scala:11, 360`. |
-  | flush | Flipped bundle | Flipped(SbufferFlushBundle) | valid=0, empty=1 | Flush handshake. valid is Output (external drives), empty is Input (Sbuffer drives). When valid asserted, Sbuffer enters drain mode and asserts empty when done. Source: `Sbuffer.scala:12, 361`. |
+  | flush | Flipped bundle | Flipped(SbufferFlushBundle) | drive valid=0; expect empty=1 when the queues are empty | At the Sbuffer boundary, `valid` is an input and `empty` is an output. When `valid` is asserted, Sbuffer enters drain mode and asserts `empty` when done. Source: `Sbuffer.scala:12, 361`. |
   | csrCtrl | Flipped bundle | Flipped(CustomCSRCtrlIO) | N/A | CSR control interface including sbuffer_threshold for eviction triggering. |
   | store_prefetch | Vec Decoupled output | Vec(StorePipelineWidth, DecoupledIO(StorePrefetchReq)) | valid=0 | Prefetch requests to DCache. Fields: paddr, vaddr. Source: `Sbuffer.scala:14, 214-231`. |
   | memSetPattenDetected | input | Bool() | N/A | Memory set pattern detected signal fed to store prefetcher. Source: `Sbuffer.scala:15, 233`. |
@@ -432,7 +434,7 @@ When DCache signals a replay for an entry, the entry's w_timeout flag is set and
 
 #### Component SbufferData
 
-SbufferData provides byte-level data and per-byte mask storage for all StoreBufferSize entries, organized as [entry][CacheLineVWords][VDataBytes]. Sbuffer writes to SbufferData through `writeReq` ports (ValidIO, no backpressure) during enqueue stage s2 and clears masks through `maskFlushReq` ports on DCache write completion. Sbuffer reads `dataOut` and `maskOut` combinatorially for DCache eviction data/mask generation and load forwarding. Sbuffer expects writes to be visible two cycles after the write request (2-cycle registered write pipeline), unconditional acceptance of ValidIO transactions, and all data/mask values reset to zero/false after reset. For details, refer to the document `SbufferData_spec.md`. Source: `Sbuffer.scala:20-21, 29-30, 281-306, 507-508, 550-553, 618-625`.
+SbufferData stores data and byte masks for all StoreBufferSize entries, organized as [entry][CacheLineVWords][VDataBytes]. Sbuffer submits writes through `writeReq` (ValidIO, no backpressure) and clears masks on DCache write completion through `maskFlushReq`. It reads `dataOut` and `maskOut` combinatorially for eviction and load forwarding. Writes are visible two cycles after the write request. See [SbufferData's specification](SbufferData_spec.md) for the expected reset values and the discrepancy in the supplied RTL.
 
 #### Component StorePfWrapper
 
@@ -497,7 +499,7 @@ StorePfWrapper is an optional store prefetch unit that trains on store address p
   - `io.dcache.req.valid = false`.
   - `io.sbempty = true` (after GatedValidRegNext of empty condition, Sbuffer is empty at reset).
   - `io.flush.empty = true` (after GatedValidRegNext, empty && sqempty).
-  - SbufferData resets to all data bytes 0 and all mask bits false.
+  - SbufferData is expected to reset all data bytes to `0x00` and all mask bits to false. Verify the payload reset separately from the mask; the current implementation has the discrepancy described in [SbufferData's specification](SbufferData_spec.md).
   - All PLRU state resets to initial (determined by ValidPseudoLRU implementation).
   - All forward outputs (`forwardMask`, `forwardData`, `forwardMaskFast`, `matchInvalid`, `dataInvalid`) reset to appropriate initial values.
 - **Error Reporting**: 

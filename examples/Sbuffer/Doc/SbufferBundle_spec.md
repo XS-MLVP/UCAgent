@@ -26,6 +26,8 @@
 
 ## Chisel Source Files
 
+The base `SbufferBundle` class is defined in [`../Sbuffer.scala`](../Sbuffer.scala). References to `SbufferBundle.scala` are from the split sources used to produce this specification; the class is not a standalone RTL module in this example.
+
 A single file defines the SbufferBundle class. This is a pure class declaration with no fields, no methods, and no instantiations.
 
 File list:

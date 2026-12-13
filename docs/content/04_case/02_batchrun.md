@@ -5,25 +5,17 @@
 
 ## 1. 自动退出
 
-启动 UCAgent 时加入：
+启动 UCAgent 时加入 `--exit-on-completion`（简写 `-eoc`）。Agent 通过验收并成功调用 `Exit` 后，进程会自动退出。
 
-```bash
---exit-on-completion
-# 简写
--eoc
-```
-
-Agent 通过验收并成功调用 `Exit` 时，此选项会结束进程。批处理脚本还需检查退出码、阶段状态和实际产物。
-
-按[普通模式](../01_start/02_normal_mode.md)准备各自的工作区后，串行执行 ToffeeUT：
+按[普通模式](../01_start/02_normal_mode.md)准备各自的工作区并配置后端，然后串行执行单元测试。以下命令使用 OpenCode：
 
 ```bash
 set -e
-ucagent toffee-ut workspaces/adder Adder --tui --loop --exit-on-completion
-ucagent toffee-ut workspaces/mux Mux --tui --loop --exit-on-completion
+ucagent toffee-ut workspaces/adder Adder --backend opencode --tui --loop --exit-on-completion
+ucagent toffee-ut workspaces/mux Mux --backend opencode --tui --loop --exit-on-completion
 ```
 
-用不同 workspace 运行；不要在循环中 `rm -rf output` 清理仍在使用的目录。需要重新开始时，显式为当前任务选择新的 workspace 或按项目约定清理其专属目录。
+`set -e` 只检查进程退出码。需要在任务通过验收后才运行下一个任务时，使用下方 Make 示例，或在自己的脚本中另行检查阶段状态与实际产物。
 
 ## 2. 源码仓库示例
 
@@ -35,8 +27,8 @@ ucagent toffee-ut workspaces/mux Mux --tui --loop --exit-on-completion
 
 MCP 批处理通常有两个终端：
 
-1. 启动 `ucagent toffee-ut` 时传入 `--backend blank --mcp-server --exit-on-completion`，由客户端通过 MCP 使用验证和文件工具；
-2. Code Agent 连接 `/mcp`，在每轮停止时通过 hook 获取下一条提示并发送到客户端。
+1. 启动 `ucagent toffee-ut <workspace> <DUT>` 时传入 `--backend blank --mcp-server --mcp-server-port -1 --exit-on-completion`，由客户端通过 MCP 使用验证和文件工具；
+2. Code Agent 连接启动日志中的 `/mcp` 地址，在每轮停止时通过 hook 获取下一条提示。
 
 在当前任务的 workspace 内运行：
 
@@ -46,14 +38,13 @@ ucagent --hook-message 'continue|quit'
 
 `--hook-message` 的格式是 `[config_file.yaml::]continue_key[|stop_key]`：
 
-- 不带文件时，从当前分层配置的 `hooks` 读取；
-- `continue` 和 `quit` 是内置配置中的默认键；
-- 也可以写 `config.yaml::my_continue|my_stop` 读取自定义 YAML 键；
-- 命令只输出提示词，不会发送消息或操作 tmux。
+- 同名环境变量优先于配置中的 `hooks`；`continue` 和 `quit` 是内置键，默认的退出提示为 `/quit`；
+- 用 `'/absolute/path/to/config.yaml::my_continue|my_stop'` 显式加载任务的自定义提示词；
+- 命令按工作区的任务状态返回提示：运行中返回继续提示，Agent 调用 `Exit` 后返回退出提示，等待人工审核时成功退出且无输出。命令只输出提示词，由客户端的 hook 消费。
 
-在 shell hook 中应正确引用包含空格的提示词，并显式指定目标 tmux pane。不同 Code Agent 的 hook schema 和 timeout 单位不同，请以客户端文档为准。
+在 shell hook 中应正确引用包含空格的提示词；通过 tmux 转发时，显式指定目标 pane。不同 Code Agent 的 hook schema 和 timeout 单位不同，请以客户端文档为准。
 
-Claude Code 的 MCP 添加命令示例：
+Claude Code 的 MCP 添加命令示例（将 `5000` 替换为启动日志中的实际端口）：
 
 ```bash
 claude mcp add --transport http ucagent http://127.0.0.1:5000/mcp

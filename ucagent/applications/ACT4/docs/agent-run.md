@@ -1,15 +1,15 @@
 
 # AI agent 执行指南
 
-本文供接收 README 一句话任务的 AI agent 使用。你的职责是准备启动条件、实际调用 UCAgent、
-跟踪任务并交付结果，不是绕过 UCAgent 的阶段和检查自行写一套资产后宣称工作流完成。
+本文供接收 README 一句话任务的 AI agent 使用。准备启动条件，调用 UCAgent 完成各阶段和检查，
+跟踪任务并交付结果。
 
 ## 1. 解析用户请求
 
 从用户的话中取得工作流、目标、工作区和输入来源。先定位当前 UCAgent 仓库，所有相对路径都转换为
 明确的实际路径；不要假定终端当前目录就是仓库根目录。
 
-| 工作流 | 目标 | 默认输出目录 | 详细说明 |
+| 工作流 | 目标 | 示例输出目录 | 详细说明 |
 | --- | --- | --- | --- |
 | `privileged-suite-generation` | Test Suite | `act4_assets` | [场景型生成](generation.md) |
 | `unprivileged-suite-generation` | Test Suite | `act4_assets` | [表驱动指令生成](generation.md#非特权指令生成) |
@@ -18,7 +18,7 @@
 两个生成工作流的目标必须取自 [Test Suite 目录](test-suites.md)，使用代码格式的标识并精确匹配大小写。
 CLI 标识不是原生文件名；组合目标需保留完整范围。生成路线按是否需要 trap 或非规则状态序列选择，
 不能仅凭扩展名称判断；发现用户指定的路线不适合时，解释原因并确认切换，不擅自缩减测试内容。
-香山目标不受该目录限制，但交付的是整核架构测试资产，不是独立微架构模块的接口级 UT。
+香山模块名不受该目录限制；交付资产在整核 SimTop 上运行，不能直接用于独立微架构模块的接口级单元测试。
 
 生成流程先按 [配置指南](run-configuration.md) 创建或复用运行 YAML，落实每类来源与处理策略。
 默认改进上游、缺失则生成；不要求用户预先填写源文件清单或命令。香山仍使用其独立输入配置。
@@ -29,31 +29,30 @@ CLI 标识不是原生文件名；组合目标需保留完整范围。生成路�
 外层 agent 负责启动和观察，UCAgent 调用 Codex CLI 推进内部阶段。因此即使用 OpenCode 发起任务，
 也必须先确认 Codex CLI 在 UCAgent 的 PATH 中可用，并已配置可用的模型访问。
 
-需要 Python 3.11+、UCAgent `>=2.0.0,<3.0.0`、ACT4 插件及 Git。优先复用已有兼容 Python 环境，
+需要 Python 3.11+、兼容的 UCAgent、可发现的 `act4` 应用及 Git。优先复用已有兼容 Python 环境，
 缺失时在专用虚拟环境中安装；不要为了执行任务替换系统 Python 或直接升级全局环境。
 以下命令从 UCAgent 仓库根目录、在选定 Python 环境内执行；已有兼容安装可跳过对应安装步骤：
 
 ```bash
 python3 -m pip install .
 python3 -m pip install ./ucagent/applications/ACT4
+ucagent --version
 ucagent --list-apps
 ucagent --validate-plugin act4
 command -v codex
 codex --version
 ```
 
-使用当前源码时，可通过 `--plugin /absolute/path/to/UCAgent/ucagent/applications/ACT4` 加载，避免意外运行旧安装版本。
-要验证安装版本的兼容性，应使用带构建版本元数据的核心，见
-[源码与安装态](development.md#源码与安装态)。插件注册本身不下载编译器或参考模型。
+确认 `act4` 列为 application。核对源码时使用 `ucagent --validate-plugin ./ucagent/applications/ACT4`；
+该命令只校验指定源码；`act4-run`、`act4-status` 由安装包提供，等价源码入口见[运行配置](run-configuration.md)。安装态版本及源码发现规则见
+[源码与安装态](development.md#源码与安装态)。应用注册校验不下载编译器或参考模型。
 
 模型认证由用户或运行环境提供；需要登录、授权或额度补充时明确请求帮助，不读取或打印密钥。
-检查 `ucagent/setting.yaml` 及用户覆盖中的 Codex 后端命令和执行权限；仓库默认命令含 `--yolo`，
-应在用户授权的受控环境中运行，不把工作流目录约束当作操作系统沙箱。
-不要擅自覆盖用户的全局 Codex 配置、扩大权限或购买商业工具许可。
+检查 UCAgent 的 Codex 客户端配置（仓库默认值在 `ucagent/core/backends/assets/config_codex.yaml`）及用户覆盖。普通会话默认 `workspace-write`、`approval_policy=never`；工具的实际执行权限还取决于启动环境和 MCP。不要通过覆盖用户配置或扩大权限绕过阻塞。
 
 ## 3. 实际启动 UCAgent
 
-生成任务使用统一入口，不再拼接环境变量：
+生成任务使用统一配置。先按[启动和复用](run-configuration.md#启动和复用)检查启动器与核心的 CLI 是否匹配，再运行：
 
 ```bash
 act4-run /absolute/path/run.yaml --print-command
@@ -73,7 +72,7 @@ act4-run /absolute/path/run.yaml
 
 ## 4. 跟踪、恢复和完成判定
 
-- 用 `act4-status <工作区>` 查看阶段、审查批次和最近正式 Check/Complete，结合最新日志区分正常长任务、等待输入、模型失败、阶段验证失败与已完成。字段说明见[读取运行进度](run-configuration.md#读取运行进度)。
+- 两个生成工作流用 `act4-status <工作区>` 查看阶段、审查批次及最近正式 Check/Complete；字段说明见[读取运行进度](run-configuration.md#读取运行进度)。香山直接查看本轮 UCAgent 终端日志和阶段输出。结合日志区分正常长任务、等待输入、模型失败、阶段验证失败与已完成。
   正在运行只能报告进度，不能报告已经生成完毕。
 - 阶段由 UCAgent 内部使用 `CurrentTips`、`Check`、`Complete` 推进并维护 journal。
   不替它编辑完成标记、不使用强制跳阶段参数、不伪造命令日志或修改校验来掩盖失败。
@@ -94,8 +93,8 @@ act4-run /absolute/path/run.yaml
 先用几句话解释完成了什么、修复或生成了什么、仍有哪些限制及需要用户协助的事项，再给实际文件路径：
 
 - 两个生成工作流均交付 `<工作区>/<输出目录>/<Suite>-expert-review.zip`，并在同目录保留 `final.md` 和 `changes.patch`。包内文件与审阅顺序见[专家如何审核](generation.md#专家如何审核)。
-- 香山交付：报告中列出的实际交付目录及压缩包，并说明接收方操作指南的位置。
-- 计划、日志、验证证据位于输出中的 `intermediate/`，只在解释结论时引用，不重复打包给接收方。
+- 香山交付：`<工作区>/<输出目录>/final.md`、`delivery/` 和 `<模块>-kunminghu-v3.tar.gz`。`delivery/README.md` 是接收方操作指南。
+- 完整计划、日志和验证记录在输出的 `intermediate/`；审核包只携带供复核所需的文件和收据。
 
-区分“资产生成/修复完成”“本地原生验证通过”“商业 coverage 已验证”和“真实 DUT 已运行”。
+区分“资产生成或修复完成”“本地原生验证通过”“覆盖率已实测”和“真实 DUT 已运行”。
 未执行某项验证就明确写未验证；表格状态、模型口头判断和成功安装工具都不能替代运行证据。

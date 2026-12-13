@@ -1,7 +1,7 @@
 
 # 专家审核包
 
-最终报告、补丁及证据检查通过后，Check 或 Complete 自动在 `{OUT}/{DUT}-expert-review.zip` 发布审核包，无需另行收集文件。只发送最终阶段完成时的包。包是可离线阅读的快照，不是可直接运行的仓库，也不改变验证范围。
+在 `generate_final_human_report`，`Check` 或 `Complete` 通过后自动发布 `{OUT}/{DUT}-expert-review.zip`。最终阶段完成后发送此包供离线审核；复跑原生命令仍使用固定版本的 ACT checkout。
 
 ## 准备按问题拆分的 PR
 
@@ -31,7 +31,7 @@ prs:
     checks: [run_0, coverage_0]
 ```
 
-`issue` 和 `paths` 从 `intermediate/{DUT}/review/final-accepted.json` 的 `source_changes` 选择，覆盖每项实际变更。保留部分交付时要说明未解决项，不得称为已修复。`checks` 选择 `native-validation/receipt.json` 的 `results[].name`，不得填写希望得到的状态。`title` 和 `body` 使用投稿所需的英文，分别作标题和正文，写清问题与解决方法，不冒签 DCO。顺序就是应用顺序：首项相对导入基线，后续项相对前序结果。默认自动提取所列文件**尚未纳入前序 PR** 的全部差异。
+`issue` 和 `paths` 从 `intermediate/{DUT}/review/final-accepted.json` 的 `source_changes` 选择，覆盖每项实际变更。保留部分交付时要说明未解决项，不得称为已修复。`checks` 使用 `intermediate/{DUT}/native-validation/receipt.json` 的 `results[].name`，不填写希望得到的状态。`title` 和 `body` 使用英文，标题为单行，正文写清问题及解决方法，不冒签 DCO。首项相对导入基线，后续项相对前序结果；默认提取所列文件尚未纳入前序 PR 的差异。
 
 若一次修复同时解决多个 finding，且已验收记录具有相同的 `root_cause_key` 并关联同一修改路径，可在主问题下填写 `related: [F2]`，不为完全相同的修复再造补丁。仅仅改到同一个文件不是合并理由。
 

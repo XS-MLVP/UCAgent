@@ -15,7 +15,7 @@
 
 ## 2. 普通模式：独立 workspace
 
-按[普通模式](../01_start/02_normal_mode.md)为每个 DUT 准备独立的 ToffeeUT 工作区：
+按[普通模式](../01_start/02_normal_mode.md)为每个 DUT 准备独立的单元测试工作区，并配置 LangChain 使用的模型：
 
 ```text
 workspaces/
@@ -36,7 +36,7 @@ ucagent toffee-ut workspaces/mux Mux --backend langchain --tui --loop
 
 ## 3. MCP/Code Agent 并发
 
-内置命令行后端在各自的工作区内创建独立的会话目录，并自动分配私有 MCP 端点。
+内置命令行后端在各自的工作区内创建独立的会话目录，并自动分配私有 MCP 端点。以下命令需要已安装并配置 OpenCode。
 
 示例：
 
@@ -48,21 +48,17 @@ ucagent toffee-ut workspaces/mux Mux \
   --backend opencode --tui --loop
 ```
 
-如果客户端由你单独启动，为每个实例加 `--mcp-server --mcp-server-port -1`，再连接该实例实际分配的 MCP 端口。
+如果由外部客户端驱动任务，使用 `--backend blank --mcp-server --mcp-server-port -1` 启动每个实例，省略 `--loop`，再连接启动日志显示的 `/mcp` 地址。参见 [MCP 接入](../01_start/03_mcp_mode.md)。
 
 ## 4. 用 tmux 管理会话
 
 可以把每个实例放到一个 tmux pane：
 
 ```bash
-tmux new-session -d -s ucagent_multi
-
-tmux send-keys -t ucagent_multi:0.0 \
-  'ucagent toffee-ut workspaces/adder Adder --tui --loop' C-m
-
-tmux split-window -h -t ucagent_multi:0.0
-tmux send-keys -t ucagent_multi:0.1 \
-  'ucagent toffee-ut workspaces/mux Mux --tui --loop' C-m
+tmux new-session -d -s ucagent_multi -c "$PWD" \
+  'ucagent toffee-ut workspaces/adder Adder --backend langchain --tui --loop'
+tmux split-window -h -t ucagent_multi -c "$PWD" \
+  'ucagent toffee-ut workspaces/mux Mux --backend langchain --tui --loop'
 
 tmux attach-session -t ucagent_multi
 ```
@@ -95,4 +91,4 @@ Master 适合集中查看状态和日志；任务仍应使用独立的输出、�
 - **任务停在等待**：查看 Master 的并发上限和 Launch Queue；普通模式则检查进程、日志和模型 API 限流。
 - **客户端无法连接**：确认 UCAgent 已启动对应 MCP 参数，客户端使用 `/mcp` 端点，且 host/port 与权限一致。
 
-批处理和 Hook 驱动的无人值守流程见[批处理执行](02_batchrun.md)；不建议从本页复制未经验证的客户端专属脚本。
+批处理和 Hook 驱动的无人值守流程见[批处理执行](02_batchrun.md)。

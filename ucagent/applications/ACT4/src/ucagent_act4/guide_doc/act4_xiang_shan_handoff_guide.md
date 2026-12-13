@@ -5,13 +5,13 @@
 生成带逐用例设计说明和规范追溯关系的源码与自检 ELF 包。默认目标为
 kunminghu-v3 的单 hart SimTop；不能将 ELF 直接交给独立 CSR/MMU/LSU 模块充当接口激励。
 优先交付可运行 ELF；没有本地香山模拟器时明确标为已构建、未运行，不阻塞交付。
-工作流不依赖 Skill、Questa、VCS、Xcelium，也不自动构建整个香山工程。先在 handoff_scope
-准备源码、确定功能与上游范围，然后 `prepare_environment` 准备 uv、RISC-V 编译器、Sail 等工具；
+工作流不依赖 Skill 或商业仿真器，也不构建香山 emu。先完成 `prepare_resources`，在 `handoff_scope`
+确定功能与上游范围，然后 `prepare_environment` 准备 uv、RISC-V 编译器、Sail 等工具；
 位置、复用及验证规则见 `guide_doc/act4_environment_guide.md`。
 
 ## 1. 选择输入与原生生成
 
-用户可以提供以下工作区相对目录，已有输入均只读：
+用户可以提供以下工作区相对目录或外部绝对目录，已有输入均只读：
 
 - `ACT4_INPUT_ROOT`：包含已有模块资产的 ACT checkout 或本地生成目录，默认 `riscv-arch-test`。
 - `ACT4_FRAMEWORK_ROOT`：与资产版本匹配的完整 ACT checkout，默认 `riscv-arch-test`。
@@ -20,8 +20,8 @@ kunminghu-v3 的单 hart SimTop；不能将 ELF 直接交给独立 CSR/MMU/LSU �
 
 用户的 `{DUT}` 是香山模块标识，例如 Vector，不必等于 ACT suite 名。先完成
 `guide_doc/act4_resources_guide.md` 的 prepare_resources，复用共享 checkout。
-通过 ACT4Resources 的 list/read 读取输入；acquisition-paths.json 记录实际来源，不自行复制整个仓库。
-已有用户目录不会被更新到别的提交，显式指定但不存在的非默认路径需要补齐。
+通过 `ACT4Resources` 的 `list`/`read` 读取输入；`{OUT}/intermediate/{DUT}/handoff/acquisition-paths.json` 记录实际来源。
+已有目录不会切换提交。显式指定的非默认路径必须存在，Git checkout 的 HEAD 需匹配本轮选定 ref。
 
 阅读香山模块的源码、ISA 依赖和用户范围，拆分架构可观察功能，再调用
 `Check(stage_args={"action":"discover","queries":["Vx","Vf","Vls"]})`。
@@ -78,24 +78,17 @@ generation_jobs:
 scope 通过后，在 inputs 阶段调用
 `Check(stage_args={"action":"synthesize","generation_id":"G1","timeout":7200})`。
 它在输出内的独立 clone 运行所选工作流：scenario 对应 `privileged-suite-generation`，
-table 对应 `unprivileged-suite-generation`。保留执行日志、完成记录、原生验证收据和文件指纹。
+table 对应 `unprivileged-suite-generation`。源码处理和验收沿用 `guide_doc/act4_run_guide.md`；保留执行日志、完成记录、原生验证收据和文件指纹。
 只有所选工作流全部阶段正常完成且未跳过、相应原生资产和报告齐全，才允许 generated:G1 导入；
 实际只导入本轮缺项涉及文件。已有实现不得覆盖，需增量修改时使用对应生成入口的 improve 策略后重新交付。
 原生接口不支持或微架构测试写 unavailable，说明后续需求，不降低生成门槛。
-无模型后端、缺规范或生成失败需保留真实原因。
+若生成未完成，读取 `{OUT}/intermediate/{DUT}/handoff/generation/<任务ID>/<本次尝试>/workflow.log`；缺规范或模型、参数解析失败等都保留实际诊断。向操作者报告受影响范围和恢复动作，未验收的产物不能导入。
 
-输入目录无需 Git；香山源码需要 Git 提交身份。三个路径不能越出工作区、使用符号链接、与输出重叠。
-可以将已有源码复制到工作区，保留正常文件权限；不要修改原始源文件或为了只读而 chmod 输入。
+本地补充资产可为无 Git 的目录；香山引用必须来自可核验的 Git 提交。工作区相对输入不能越界，任何输入路径都不能经过符号链接或与输出重叠。
+保留正常文件权限及原始源码。
 依赖框架必须匹配资产使用的 ACT API，不自动把旧生成器转换成另一版本。
 
-调用示例，`ACT4_WORKSPACE` 指已经准备好上述目录的工作区：
-
-```bash
-ACT4_INPUT_ROOT=local-assets/Sstc \
-ucagent act4 "$ACT4_WORKSPACE" Timer \
-  --workflow xiangshan-v3-handoff \
-  --output act4_xiangshan --backend codex --mcp-server-no-file-tools --loop --exit-on-completion
-```
+启动由操作者完成；命令和运行条件见仓库 `ucagent/applications/ACT4/docs/xiangshan.md`。当前阶段直接使用已准备好的输入。
 
 以下所有文档写在 `{OUT}/intermediate/{DUT}/handoff/`。创建完整的 `input.yaml`：
 
@@ -310,8 +303,8 @@ path 相对隔离副本的 `tests/`。`include` 是预期产生一个最终 ELF 
 元数据头。非签名测试只有该头中明确声明 `NEEDS_SIGNATURE: false`
 时才不要求 Sail signature；普通测试默认要求完整签名流程。
 
-调用 `Check(stage_args={"action":"adapt"})`，检查生成的 `bundle/build-plan.json`、
-`target-evidence.json` 和隔离的 `selected-tests/`。修改目标后重新 adapt 会使旧构建、运行与
+按 `guide_doc/act4_xiang_shan_handoff_guide.md section 5` 先生成用例清单并完成 `traceability.yaml`，再调用 `Check(stage_args={"action":"adapt"})`。
+检查 `bundle/build-plan.json`、`bundle/target-evidence.json` 和 `bundle/act4/selected-tests/`。修改目标后重新 adapt 会使旧构建、运行与
 交付证据失效，必须重新 build；原始资产不变。不要直接编辑 bundle 内的冻结文件。
 
 ## 3. 构建与可选运行
@@ -386,7 +379,7 @@ out/
 不向 delivery/ 或压缩包复制生产日志、signature、.results、中间 ELF、AI 生成记录、
 重复原始测试源码、逐 ELF 报告、traceability.json 或其他审计收据；保留在 bundle/ 或插件输出。
 许可证和构建必需的文件需要保留。source_only 不交付半成品 ELF/bin/disass。
-归档按明确清单生成并在异目录核验，不依赖原工作区或 UCAgent。
+归档按明确清单生成并在异目录核验，不依赖原工作区或 UCAgent。接收方解压后进入 `<模块>-kunminghu-v3/`。
 
 TESTS.md 包含 ACT 程序总表、功能范围与缺口、每个 testcase 的设计、coverpoint 反向索引
 和 norm rule 解释。功能分类不改变 ACT 的测试结构；静态映射不代表实测覆盖命中。
@@ -407,9 +400,9 @@ make run EMU=/path/to/matching/emu TIMEOUT=14400
 
 TEST 是完整 ACT 程序路径；省略时选择全部程序，不接受内部 testcase/coverpoint ID 作为独立程序。
 setup 复用匹配工具或按交付配方安装到 local/tools/，缺少基础命令、网络或平台不匹配时报告具体缺项。
-运行交付 ELF 只需 Python 3.11+ 与匹配 emu，不需要 Sail、编译器、UCAgent 或商业模拟器。
+运行交付 ELF 需要 Python 3.11+ 与匹配 emu；可用 Make 或直接调用 `python3 handoff.py run --emu /path/to/matching/emu`。
 接收方日志和构建中间结果进入 local/，新产物位于 local/elf、local/bin、local/disass。
-默认运行原交付 ELF；LOCAL=1 只运行最新成功重建的选择，不回退到旧产物。
+默认校验交付文件并运行原交付 ELF；`LOCAL=1` 要求最近一次构建成功且包含该程序，不回退到旧产物。
 
 允许接收方修改 src/ 或 config/ 后使用 `make build TEST=... MODIFIED=1`。
 重新生成 Sail 预期值，并标记原映射需复核；不能沿用旧运行结论，也不能修改 framework/。
@@ -518,7 +511,7 @@ ACT 原生 testcase 标签可能使用模板名，而实际 SV 点名展开了 S
 不能虚构规则 ID、把 TODO 变成规则或把推导关系说成上游映射。无法建立关系就保留缺口，
 不要把该用例作为已完成追溯的资产悄悄交付。
 
-adapt 统一生成 traceability.json 与 selected-tests 的注释，保留原始 tests 字节不变。
+`adapt` 生成 `bundle/traceability.json` 及 `bundle/act4/selected-tests/` 的注释，保留原始 `bundle/act4/tests/`。
 文件顶部说明测试目的、前置条件、执行和检查过程、限制、涉及 coverpoints/norm rules；
 每个 testcase 前写设计、激励和预期。保持原 ACT 的路径、标签和 testcase→coverpoint 关系，
 不能按香山物理模块重命名、拆分用例。功能列表只作导航。

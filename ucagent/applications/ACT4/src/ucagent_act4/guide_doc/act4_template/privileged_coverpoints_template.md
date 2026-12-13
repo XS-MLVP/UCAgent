@@ -8,7 +8,7 @@
 ## 1. 输入与计划
 
 读取本轮 inputs/ 中固定原生计划、规范原文及 norm-rules.json，记录 ACT HEAD 和首次写入前
-基线。创建或完善 `testplans/priv/{DUT}.yaml`，使用原生 schema。每行填写功能目标、刺激、
+基线。创建或完善收据 `native_plans` 列出的实际 `testplans/priv/` 文件，保留各子计划并使用原生 schema。每行填写功能目标、刺激、
 预期、检查方式和正式 rules，不能删除原生 source 请求。参考邻近 suite 仅用于规范内补漏。
 
 ## 2. 产物与派生视图
@@ -16,7 +16,7 @@
 Check 派生 `{DUT}.csv` 和 `{DUT}_testplan.md`；不要手写或修改这两份视图。
 coverage/init 草稿位于 `{OUT}/intermediate/{DUT}/coverpoints/priv/`；填写 coverage intent、
 `{DUT}_normative_rules.csv`、`reports/plan_manual_sv_mapping.md`、coverage gaps、基线、
-switch audit 和 AI review。阶段 04 按新 suite 政策将审查后的 coverage/mapping 复制到 ACT。
+switch audit 和 AI review。在 generator 阶段把已审查的 coverage/init 和 norm mapping 同步到可写 ACT 副本，按实际新增或修复更新清单。
 
 ## 3. 观察模型设计表
 
@@ -38,7 +38,7 @@ switch audit 和 AI review。阶段 04 按新 suite 政策将审查后的 covera
 
 ## 4. coverage intent
 
-写入 `{DUT}_coverage_intent.yaml`。下面是结构示例，所有 target/member 名都待替换：
+写入 `{OUT}/intermediate/{DUT}/{DUT}_coverage_intent.yaml`。下面是单个 cross 的完整示例，target 和 member 名需与本轮真实 SV 一致：
 
 ```yaml
 schema_version: 1
@@ -64,11 +64,12 @@ targets:
 `{DUT}_normative_rules.csv` 的列是 `Normative Rule,Rule Text,Coverpoints`，
 rule 集合与优化 CSV 一致；路径指向真实生成的 covergroup/target。
 
-阶段 02 的 mapping 形状如下，rule 名和 target 都是待替换示意：
+把映射写入 `{OUT}/intermediate/{DUT}/coverpoints/norm/{DUT}.yaml`。下例演示单条规则，使用本轮真实规则名与目标替换：
+
 ```yaml
 normative_rule_definitions:
   - name: rule_from_norm-rules.json
-    coverpoint: "{DUT}_cg/cp_operation_context"
+    coverpoint: ["{DUT}_cg/cp_operation_context"]
 ```
 
 以当前 DeveloperGuide 和 checker 支持的路径语法展开一对多 target。
@@ -85,9 +86,8 @@ normative_rule_definitions:
 
 ## 6. 阶段检查与交接
 
-阶段 01 使用 CTPReference、ManualReference、Asset、SwitchCapability、Manifest
-(integrity_only)、AIReview；阶段 02 使用 Asset、AIReview。
-必需 check 名从配置逐字读取。Check 可能生成报告文件，应登记其输出；
+覆盖点阶段核对原生计划、规范来源、覆盖意图、开关审计、基线及阶段审查；映射阶段核对规则和覆盖目标并更新阶段审查。
+按阶段任务填写必需检查名。`Check` 生成报告后登记实际输出；
 Complete 再验证后推进。静态通过不代表 SV 已编译或 coverage bins 已命中。
 
 交接给 generator 的是：已冻结请求、规则映射、观察模型、coverage intent 和具体缺口。

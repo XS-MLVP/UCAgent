@@ -1,11 +1,11 @@
 
 # ACT4 已有 Extension 审查与自动修复
 
-目标是增量审查和优化已有测试资产，而不是为新 suite 生成一套替代资产。输入为用户提供或共享缓存中的
-独立 Git clone 或用户指定的本地模块资产目录，以及只读 ISA 规范；支持 privileged/unprivileged 资产。
+两个生成工作流都先按 ISA 独立设计，再审查导入基线，实施增量修复或计划内的新生成，最后复验。
+输入为固定版本 ACT checkout、按类别选用的本地资产及只读 ISA 规范；支持 privileged/unprivileged 资产。
 两个生成入口共同使用本审查契约；来源和写入边界见 `guide_doc/act4_run_guide.md`。
 最终报告 `{OUT}/final.md` 和补丁 `{OUT}/changes.patch` 放在输出根目录；其余审查资料位于
-`{OUT}/intermediate/{DUT}/review/`，原始资产始终不修改。
+`{OUT}/intermediate/{DUT}/review/` 和 `review-results/`，原始资产始终不修改。
 不要求在线 CTP 必须有 Google Sheet；现有计划、CTP、规范和当前版本的源码共同确定边界。
 Skill 不参与必需流程。
 
@@ -14,11 +14,9 @@ Skill 不参与必需流程。
 任务中的 `ACT4_SUITE_SCOPE` 提供原始 Test Suite 名称、说明和来源行，用于确定 ISA 范围，
 不直接决定输入资产路径。保留同名条目的全部来源范围；独立计划不参考进度状态推断已有测试或覆盖。
 
-先运行 `prepare_resources`，通过 `ACT4Resources` 浏览共享输入并保留选定 ISA 引用，详见
-`guide_doc/act4_resources_guide.md`；再运行 `prepare_environment`，详见 `guide_doc/act4_environment_guide.md`；工具摘要位于
-`{OUT}/intermediate/{DUT}/environment/summary.md`。之后按 `review_plan → review_audit → review_repair` 自动推进。先按
-`guide_doc/act4_extension_review_guide.md section 10` 仅用 ISA 和用户范围形成独立测试设计，
-Complete 冻结后才能读取已有 CTP、coverage、generator、用例、mapping、CI 和旧报告。
+先完成 `prepare_resources`，按 `guide_doc/act4_resources_guide.md` 读取并保留选定 ISA 原文。
+在 `review_plan` 仅用 ISA 和用户范围独立设计，见 `guide_doc/act4_extension_review_guide.md section 10`。
+Complete 冻结之后依次进行 `import_asset_sources`、`prepare_environment`、`prepare_generation_inputs`，再在 `review_audit` 审查已选的 CTP、coverage、generator、用例、mapping 和 CI。工具摘要位于 `{OUT}/intermediate/{DUT}/environment/summary.md`。
 审查阶段包含范围盘点与基线验证，修复阶段包含复验与最终报告。
 进入 `review_plan` 后立即调用 Check，即使还没有 isa-plan.yaml，也会生成 `environment.json`，
 记录 Questa、VCS、Xcelium 的路径发现和实际 covergroup 编译/仿真结果。缺少程序为 not_found，
@@ -31,7 +29,7 @@ scope 校验返回 `errors` 时，一起修复其中各项 `field`，再调用 C
 已有未提交变更属于本轮基线，不得擅自丢弃；忽略目录中的必要输入也须列入 assets。
 Git 输入的所有子模块必须预先初始化。不要使用到输入目录外的符号链接、绝对符号链接或共享工作树。
 本地目录完整保存文件快照，不虚构 HEAD；使用仅包含该模块及所需共享依赖的专用输入目录。
-资产、context_files、命令 source/cwd 均相对于输入根目录，补丁也相对于该目录。
+资产、`context_files`、命令 `source` 和 `cwd` 均使用相对于导入基线 `act4-inputs/` 的路径；候选命令保持同一目录布局，补丁也以导入内容为基准。
 目录内必须提供真实验证入口或说明不可执行的 lane；缺少 CI 布局不会被推断成上游 CI 通过。
 冻结后核对实际版本及本地变更，区分上游已有资产与另外保留的本地输入。
 更新输入版本后创建新的审查输出，重新发现资产、读取 CI 和验证工具要求；旧结论不适用于新提交。
@@ -312,7 +310,7 @@ expected_sha256 为空，并按下方完整示例提供文档字段。若其他�
 规范完整性或覆盖点质量的总审查标为 passed 时，必须引用冻结的 `references/` 原文。
 推断不能写成确认通过；AI 不能证明未运行的 CI 成功，也不能把源码标签升级为实测命中。
 报告顶层 checks 不能在相关 AI 判断仍为 issues/unverified 时写 passed。
-证据重收集后使用新 digest；仅按 guide_doc/act4_extension_review_guide.md 第 8 节复用获准的未变判断，
+证据重收集后使用新 digest；仅按 `guide_doc/act4_extension_review_guide.md section 8` 复用获准的未变判断，
 其余重新审查。普通 Check 校验现有判断，不额外调用模型。
 
 ## 2. 自动修复与最终报告
@@ -345,8 +343,8 @@ confirmed_defect 在尚未 fixed 时，其 finding 判断仍应为 issues/confir
 先评估 suite-local 实现、可运行子集、已有原生入口，以及缺失工具是否只影响验证。
 只补本轮问题涉及的资产，不重跑完整资产生成流程、不覆盖已有 suite、不擅改共享基础设施。
 
-每个 change 必须关联 confirmed_defect 且 repair_ready 的 findings，声明确切文件路径、
-动作、风险和复验 job IDs。只修改这些声明路径；没有发现允许 `findings: []`、`changes: []`。
+修复类 change 关联 `confirmed_defect` 且 `repair_ready` 的 findings；计划内的新生成可用 `findings: []`，并以 `requirements` 引用非空的已验收 I 编号。
+每项都声明确切的文件路径、动作、风险和复验 job IDs。只修改这些声明路径；没有问题也无需生成时允许 `findings: []`、`changes: []`。
 有发现但缺少规范、预期行为、配置或复现证据等必要信息时，在 recommendation 中说明
 缺失信息、待确认根因、补齐动作和风险，不猜测修复。只把有充分依据的修复列入 changes，
 其余 finding 保留到最终报告；所有问题都无法安全修复时 changes 可为空。
@@ -411,12 +409,11 @@ dismissed 用于经过调查排除的疑点，必须 classification 为 not_a_de
 修改项引用 candidate 中的源码，删除项引用 baseline；可同时引用基线进行前后比较。
 fixed finding 的 AI 复核必须为 passed/confirmed，仍为 issues/unverified 的结论不能称为已修复。
 所有未解决的语义疑点及推断也须写入 remaining_risks，即使命令均通过也不能省略。
-Check 在 `{OUT}/` 生成 `final.md` 和 `changes.patch`，包含原始审查、前后验证、逐项处置、精确变更、
+`review_repair` 验收后，在 `{OUT}/intermediate/{DUT}/review-results/` 生成 `final.md` 和 `changes.patch`，包含原始审查、前后验证、逐项处置、精确变更、
 未修复原因、后续动作及风险。修复阶段 Complete 要求这些报告通过校验；已完整披露的
 未修复项允许交付，无可安全修复项时输出空补丁。补丁支持 UTF-8 文本源码及模式变更，
 不支持二进制或符号链接变更。
-由人类应用到原始 checkout，应用前 `git apply --check` 并确认 HEAD/dirty baseline，应用后
-再跑原生 CI；不能把隔离副本验证当成远端 GitHub CI 已通过。
+输出根目录的 `final.md` 与 `changes.patch` 在最终报告阶段发布。应用前重建本轮实际导入基线并运行 `git apply --check`；应用后按目标版本运行所需原生验证。隔离副本的验收不代表远端 GitHub CI 通过。
 
 ## 3. 完整规范示例
 
@@ -803,7 +800,7 @@ ELF/签名等声明产物。实验引用可通过 ACT4ReviewDocument quote/updat
 按 success_criterion 阅读产物、解释结果，然后更新 repair_plan、investigation；正式修复仍须
 更新 changes/post_assets、修改 riscv-arch-test、Check 同步 candidate 并取得独立 after 证据。
 
-默认本轮最多执行 6 次实验，累计实验时间上限 1800 秒；需要调整时交由操作员修改工作流额度。
+默认本轮最多执行 6 次实验，累计实验时间上限 1800 秒；以本轮运行配置的 `limits.experiments`、`limits.experiment_seconds` 为准。
 每个 ID 只能执行一次，完成或中断后用新 ID
 重试，防止覆盖历史证据。达到预算可诚实交付部分成果，next_action 写精确续跑步骤；experiments
 用量必须与实际记录一致。普通 Check 和文档修改不会重新执行实验。

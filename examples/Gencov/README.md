@@ -9,17 +9,4 @@
 - `GenCov/`：配置模板、一致性检查脚本与覆盖骨架。
 - `Makefile`：示例启动入口。
 
-### 使用方式
-
-```bash
-# 初始化工作区（默认输出到 ../../output）
-make -C examples/Gencov init_IFU
-
-# 以API方式运行UCAgent生成覆盖
-make -C examples/Gencov gencov_IFU
-
-# 以MCP方式运行UCAgent
-make -C examples/Gencov gencov_mcp_IFU
-```
-
-更多说明请参考 `examples/Gencov/GenCov/USAGE.md`。
+从仓库根目录按 [GenCov 使用说明](GenCov/USAGE.md) 准备独立工作区，再选择 API 或 MCP 入口。该示例通过自定义工作流生成 SystemVerilog 覆盖代码并核对 HVP 标签。

@@ -1,5 +1,4 @@
 
-
 ### 添加自定义工具
 
 自定义工具允许你在 UCAgent 的流程中插入特定业务逻辑。下面的步骤概括了从编写到验证的完整流程，确保工具可被代理自动发现并调用。
@@ -7,9 +6,8 @@
 #### 开发要求
 
 创建工具类时需要：
-- 继承 `ucagent.core.tools.uctool.UCTool`，以获得统一的初始化和参数校验逻辑
-- 实现 `_run` 方法，在其中编写具体行为；方法应返回字符串或约定的数据结构
-- 可选地参考 LangChain 的 [BaseTool 文档](https://langchain-doc.readthedocs.io/en/latest/modules/agents/examples/custom_tools.html#subclassing-the-basetool-class) 获取更丰富的设计范式
+- 从 `ucagent` 导入并继承 `UCTool`，设置唯一的 `name` 和明确的 `description`。
+- 实现 `_run` 并返回字符串或结构化数据。有入参时，用 Pydantic `BaseModel` 声明 `args_schema`。
 
 #### 示例实现
 
@@ -17,7 +15,7 @@
 #coding=utf-8
 """Custom tools for UCAgent."""
 
-from ucagent.core.tools.uctool import UCTool
+from ucagent import UCTool
 
 
 class MyCustomTool(UCTool):
@@ -26,30 +24,22 @@ class MyCustomTool(UCTool):
     description: str = "This tool performs a custom operation defined by the user."
 
     def _run(self, run_manager=None) -> str:
-        # Implement the custom logic here
+        """Return a sample result for a call with no arguments."""
         return "MyCustomTool has been executed successfully."
 ```
 
-将工具保存为 Python 文件后，可通过 `-app` 与 `-et` 参数加载。例如：
-
-```bash
-ucagent -app path_to_python_file -et my_tools.MyCustomTool
-```
-
-其中：
-- `path_to_python_file` 指向包含 `MyCustomTool` 类定义的脚本
-- `my_tools.MyCustomTool` 为模块路径 + 类名，便于框架定位工具
-
 #### 测试与验证
 
-在当前目录中执行：
+在本目录用新工作区加载 [`my_tools.py`](my_tools.py)。本例只测试工具注册，使用框架模式并显式设置空阶段列表，无需 DUT 或模型配置：
 
-#### 测试
-
-在本目录下运行：
 ```bash
-make mcp_tool
+workspace=$(mktemp -d)
+ucagent "$workspace" demo --override 'applications=[]' --override 'stage=[]' --backend blank --tui \
+  --append-py-path "$PWD" --ex-tools my_tools.MyCustomTool
 ```
-执行成功后，启动 TUI 并打开工具面板，确认列表中出现 `MyCustomTool`。若工具未显示，检查模块路径是否正确、虚拟环境是否加载，以及 `_run` 方法是否抛出异常。
 
-可通过命令`tool_invoke MyCustomTool`进行调用测试。
+`--append-py-path`（`-app`）加入 Python 模块搜索目录，`--ex-tools`（`-et`）按模块路径和类名加载工具。
+
+在 TUI 控制台执行 `tool_list MyCustomTool` 确认工具已注册，再执行 `tool_invoke MyCustomTool`，应返回 `MyCustomTool has been executed successfully.`。需要通过 MCP 调用时，启动命令另加 `--mcp-server-no-file-tools --mcp-server-port -1`，并连接启动日志显示的 `/mcp` 地址。
+
+本目录的旧 [Makefile](Makefile) 会清空 `output/` 下的非隐藏内容，且未显式关闭默认工作流；单独验证工具时使用以上命令。带参数的工具示例见[定制工具指南](../../docs/content/03_develop/05_customize.md)。
