@@ -193,8 +193,10 @@ def test_single_client_and_idle_timeout_server_contract(manager, idle_timeout):
     session = manager.create(sys.executable, idle_timeout=idle_timeout)
     assert session["idle_timeout"] == idle_timeout
     assert manager.list()["sessions"][0]["idle_timeout"] == idle_timeout
-    details = manager.get(session["id"])
-    arguments = json.loads(next(line[len("SERVER_ARGS:"):] for line in details["log_tail"] if line.startswith("SERVER_ARGS:")))
+    # The socket can be ready before the log reader publishes the launch arguments.
+    line = _wait_for(lambda: next((line for line in manager.get(session["id"])["log_tail"]
+                                   if line.startswith("SERVER_ARGS:")), None))
+    arguments = json.loads(line.removeprefix("SERVER_ARGS:"))
     assert "--sharing=no" in arguments
     assert "--lock=no" in arguments
     assert "--exit-with-client=no" in arguments

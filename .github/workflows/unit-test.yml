@@ -55,8 +55,12 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e . pytest build 'setuptools>=80' setuptools-scm wheel
 
-      - name: Run unit tests
-        run: make unittest PYTHON=python
+      - name: Run framework tests
+        run: python -m pytest -q -ra -n 3 --dist=loadfile --durations=10 tests
+
+      - name: Run JavaScript tests
+        if: matrix.python-version == '3.12'
+        run: node --test tests/test_*.js
 
   toffee-ut:
     name: ToffeeUT workflow tests (Python ${{ matrix.python-version }})
@@ -83,6 +87,7 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           TOFFEE_UT_EXPECTED_SRC: ${{ github.workspace }}/ucagent/applications/ToffeeUT/src
+          TOFFEE_UT_STRESS: ${{ github.event_name != 'pull_request' && matrix.python-version == '3.12' && '1' || '0' }}
         run: |
           export PYTHONPATH="$GITHUB_WORKSPACE:$TOFFEE_UT_EXPECTED_SRC"
-          python -m pytest -q -ra ucagent/applications/ToffeeUT/tests
+          python -m pytest -q -ra -n 3 --dist=loadfile --durations=10 ucagent/applications/ToffeeUT/tests

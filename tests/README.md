@@ -1,9 +1,24 @@
 
 # Test dependencies
 
-The unit-test CI workflow installs UCAgent and pytest on Ubuntu with Python 3.11
-and 3.12, sets up Node.js 22, then runs `make unittest PYTHON=python`. The Python command
-includes `-ra` so skipped-test reasons appear in the CI log.
+CI runs the framework and ToffeeUT suites separately on Ubuntu with Python 3.11
+and 3.12. Each job uses three pytest-xdist workers, keeps each file on one worker,
+and reports skipped tests and the ten slowest steps. The Node.js 22 suite runs once.
+`make unittest PYTHON=python` runs the framework and JavaScript suites locally.
+
+To reproduce the parallel Python jobs from the repository root:
+
+```sh
+python -m pytest -q -ra -n 3 --dist=loadfile --durations=10 tests
+export TOFFEE_UT_EXPECTED_SRC="$PWD/ucagent/applications/ToffeeUT/src"
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD:$TOFFEE_UT_EXPECTED_SRC" \
+  python -m pytest -q -ra -n 3 --dist=loadfile --durations=10 ucagent/applications/ToffeeUT/tests
+```
+
+For ToffeeUT, `TOFFEE_UT_STRESS=1` expands the coverage fixtures to 32,000 review
+rows and 500,000 counters. CI uses this scale on Python 3.12 for pushes to `main`
+and manual runs. Pull requests exercise the same bounds and review checks with
+512 rows and 32,768 counters.
 
 Install the project dependencies before running tests. Missing required Python
 dependencies remain installation errors. Optional external runtimes are checked
