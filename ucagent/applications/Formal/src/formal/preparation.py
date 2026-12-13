@@ -9,7 +9,7 @@ def prepare_formal(ctx):
     target.mkdir()
     ctx.progress("Preparing Formal RTL and documentation")
     for path in sorted(root.iterdir()):
-        if path.name.startswith('.') or path.name in {"__pycache__", "unit_test", "uc_test_report", "formal_test", ctx.dut_name}:
+        if path.name.startswith('.') or path.name in {"__pycache__", "unit_test", "ut_project", "uc_test_report", "formal_test", ctx.dut_name}:
             continue
         if path.is_dir() or path.suffix in {".v", ".sv", ".vh", ".svh", ".txt", ".md", ".tcl", ".sdc"}:
             ctx.copy(path, target / path.name)

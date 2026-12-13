@@ -1,29 +1,47 @@
 # Formal
 
-`Formal` 是面向 UCAgent 的可安装插件，提供基于 SystemVerilog Assertions 的形式化验证工作流：验证规划与功能规格（FG/FC/CK）、SVA 属性实现、验证环境渲染与调试、覆盖率分析、反例测试、Bug 报告与验证总结。工作流资产（`workflows/formal.yaml`、`templates/formal_test`、`skills/`、`guide_doc/`）随包分发，技能以 `ext/formal/<skill>` 进入工作区。
+Formal 是独立的 UCAgent 应用，提供基于 SystemVerilog Assertions（SVA）的验证规划、功能检测点、属性实现、FormalMC 运行、覆盖率分析、Bug 报告与验证总结。执行单元测试请选 `toffee-ut:ut`；Formal 不需要旧 UnitTest，也不会启动单元测试工作流。
 
-Python 发行包名为 `ucagent-formal`，插件 ID 为 `formal`，要求 Python 3.11 及以上。
+Python 发行包名为 `ucagent-formal`，应用 ID 为 `formal`，工作流为 `formal:formal`。包要求 Python 3.11+，对 `UCAgent` 未声明版本范围；建议核心与 Formal 使用同一检出版本，不要据此推断旧版核心也兼容。
 
-## 构建与安装
+## 安装与依赖
 
-从源码构建并安装：
+从 UCAgent 仓库根目录执行。源码模式会发现仓库内的应用，无需单独安装 Formal：
 
 ```bash
-cd ucagent/applications/Formal
-python3 -m pip install build
-python3 -m build .
-python3 -m pip install dist/ucagent_formal-0.1.0-py3-none-any.whl
+python3 -m pip install .
+python3 -m ucagent --validate-plugin formal
+```
+
+若要在仓库之外用已安装的 `ucagent`，在同一 Python 环境中安装应用（UCAgent 核心 wheel 不包含 Formal）：
+
+```bash
+python3 -m pip install ./ucagent/applications/Formal
 ucagent --validate-plugin formal
 ```
 
+`--validate-plugin` 只验证应用能否加载。执行 SVA 证明需要另行准备华大九天 FormalMC（可执行文件 `FormalMC` 在 `PATH` 上，厂商授权和运行环境可用）。Python 包和仓库的 Docker 镜像均不提供 FormalMC。自动渲染阶段调用 `python3`，请保证它指向已装好 UCAgent 及其依赖的环境。
+
 ## 选用方式
 
-```bash
-# 源码树内直接选择（本仓库示例运行方式，见 Makefile 的 formal_% 目标）
-ucagent <workspace> <DUT> --application formal:formal --output formal_test
+从仓库根目录使用样例 `Adder`（默认输出到 `workspace/formal_Adder/formal_test/`）：
 
-# 按应用 ID 启动
-ucagent formal <workspace> <DUT> --output formal_test
+```bash
+make formal_Adder
 ```
 
-也可在任务配置中设置 `applications: [formal:formal]` 选择本工作流。
+直接启动时，先准备一个新工作区。以下命令使用已安装的 Formal 应用，源码模式在仓库根目录把 `ucagent` 替换为 `python3 -m ucagent` 即可：
+
+```bash
+ucagent prepare-workspace --application formal:formal --source /path/to/Adder-rtl \
+  --workspace ./formal-workspace --dut Adder
+ucagent formal ./formal-workspace Adder --output formal_test --tui
+```
+
+`ucagent formal ...` 等价于 `ucagent ... --application formal:formal`；也可在任务配置中设置 `applications: ["formal:formal"]`。请显式使用 `--output formal_test`：当前模板与检查器使用 `formal_test/`，仅改变 `--output` 不会迁移这些文件。
+
+在任务配置中设置 `skill.use_skill: false` 可关闭技能。按阶段提示和 `guide_doc/`，用 `ReadTextFile`、`ReplaceStringInFile` 或 `EditTextFile` 维护 `formal_test/.formal_records.yaml`，通过 `Check` 查看生成结果和诊断，记录阶段日志后调用 `Complete`。启用技能时按当前阶段列出的技能完成使用记录；两种方式的产物和证明要求相同。
+
+基本信息阶段须从当前 `basic_info` 成功生成 `02_<DUT>_basic_info.md`。完整字段列表和可直接套用的 YAML 结构见 [basic_info 记录契约](src/formal/guide_doc/basic_info.md)。功能分组时登记 `spec.parameters` 与 `spec.whitebox_signals`，分组、功能点和检测点检查均要求保留 `FG-API` 和 `FG-COVERAGE`。
+
+输入目录内应提供同名顶层 Verilog/SystemVerilog 文件和完整依赖；自动环境渲染从顶层文件读取 ANSI 风格的端口声明。已有设计文档可作为参考；用 `prepare-workspace` 准备 Formal 时，源工作区根目录的 `<DUT>_Doc/` 会复制到新工作区的 `<DUT>/Doc/`。仍须提供可独立编译的 RTL。RTL2Spec 的单元测试接续不会替你创建 Formal 任务。[Formal 示例](../../../examples/Formal/README.md)说明 MCP 接入和实际交付物。

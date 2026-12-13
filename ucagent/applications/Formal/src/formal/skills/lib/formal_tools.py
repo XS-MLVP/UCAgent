@@ -533,7 +533,8 @@ def _indent_string(s: str, width: int, first: bool = False) -> str:
 
 STYLE_PREFIX_MAP = {"assume": "M_CK_", "comb": "A_CK_", "seq": "A_CK_", "cover": "C_CK_"}
 
-def _render_to_file(template_name: str, context: dict, output_path: str) -> None:
+def _render_to_file(template_name: str, context: dict, output_path: str) -> bool:
+    """Report success only after writing a nonempty document from this invocation."""
     try:
         # Templates are now stored privately in lib/templates
         lib_dir = os.path.dirname(os.path.abspath(__file__))
@@ -542,7 +543,7 @@ def _render_to_file(template_name: str, context: dict, output_path: str) -> None
         if not os.path.exists(tp):
             from ucagent.util.log import error
             error(f"Template not found at {tp}")
-            return
+            return False
 
         with open(tp, 'r', encoding='utf-8') as f:
             template_content = f.read()
@@ -562,18 +563,23 @@ def _render_to_file(template_name: str, context: dict, output_path: str) -> None
         
         template = env.from_string(template_content)
         rendered = ensure_markdown_heading_spacing(template.render(**context))
+        if not rendered.strip():
+            raise ValueError("Rendered document is empty")
         with open(output_path, 'w', encoding='utf-8') as f:
             f.write(rendered)
+        return True
     except Exception as e:
         from ucagent.util.log import error
         error(f"Failed to render template {template_name}: {e}")
+        return False
 
-def generate_spec_doc(records: FormalRecords, op: str) -> None:
+def generate_spec_doc(records: FormalRecords, op: str) -> bool:
+    """Render the current validated function groups and report publication success."""
     context = {
         "DUT": records.dut,
         "function_groups": records.spec.function_groups if records.spec else []
     }
-    _render_to_file("functions_and_checks.md", context, op)
+    return _render_to_file("functions_and_checks.md", context, op)
 
 def generate_planning_doc(records: FormalRecords, op: str) -> None:
     context = {
@@ -582,12 +588,13 @@ def generate_planning_doc(records: FormalRecords, op: str) -> None:
     }
     _render_to_file("verification_needs_and_plan.md", context, op)
 
-def generate_basic_info_doc(records: FormalRecords, op: str) -> None:
+def generate_basic_info_doc(records: FormalRecords, op: str) -> bool:
+    """Render the current DUT description and report publication success."""
     context = {
         "DUT": records.dut,
         "basic_info": records.basic_info or {},
     }
-    _render_to_file("basic_info.md", context, op)
+    return _render_to_file("basic_info.md", context, op)
 
 def generate_env_analysis_doc(records: FormalRecords, lp: dict, op: str) -> None:
     summary_items = [

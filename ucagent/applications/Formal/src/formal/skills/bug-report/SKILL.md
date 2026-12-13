@@ -13,43 +13,33 @@ Markdown 排版契约：本技能生成、维护或展示的任何 Markdown 中�
 
 > **文档格式与归因方法参见 `guide_doc/bug_report.md`**
 
-执行说明：
-- 在本工作流中，请优先通过 `RunSkillScript` 调用技能脚本
-- 不要假设宿主 `python3` 环境具备所有依赖
-- `04_{DUT}_bug_report.md` 是派生产物，不要直接编辑
+`04_{DUT}_bug_report.md` 是派生产物；用脚本或文本工具更新 `{OUT}/.formal_records.yaml` 的 `bugs`。
 
 ## 步骤
 
 ### 1. 生成 Bug 骨架
 
-Bug 骨架由 Checker 根据 `.formal_records.yaml.analysis.fa_entries` 中标记为 `RTL_BUG` 的属性自动生成。
-你不需要手动运行初始化脚本。
+调用 `Check`，根据 `analysis.fa_entries` 中标记为 `RTL_BUG` 的属性生成 Bug 骨架。
 
 ### 2. 查看待填写条目
 
-```bash
-python3 .ucagent/skills/ext/formal/bug-report/scripts/update_bug.py -action show
+```python
+RunSkillScript(commands=[["ext/formal/bug-report", "update_bug.py", "-action show"]])
 ```
 
 ### 3. 填写 Bug 详情
 
-**禁止直接编辑 YAML**，使用 `RunSkillScript` 调用脚本：
+使用实际的 BG、FG、FC 和反例填写记录。以下示例给出脚本参数；也可用文本工具填写相同 YAML 字段：
 
-```bash
-python3 .ucagent/skills/ext/formal/bug-report/scripts/update_bug.py \
-  -id BG-FORMAL-001 \
-  -fg_id FG-ARITHMETIC \
-  -fc_id FC-ADD-BASIC \
-  -rtl_file Adder/Adder.v \
-  -rtl_line 10 \
-  -description "sum 位宽错误导致加法结果不完整" \
-  -root_cause "output [WIDTH-2:0] sum 位宽参数错误" \
-  -trigger "当 a + b + cin >= 2^63 时触发" \
-  -expected "sum[63:0] 输出完整的 64 位加法结果" \
-  -actual "sum[62:0] 仅输出 63 位" \
-  -fix "将 Adder.v 第 10 行改为 output [WIDTH-1:0] sum" \
-  -severity HIGH \
-  -confidence HIGH
+```python
+RunSkillScript(commands=[[
+    "ext/formal/bug-report", "update_bug.py",
+    "-id BG-FORMAL-001 -fg_id FG-ARITHMETIC -fc_id FC-ADD "
+    "-rtl_file Adder/Adder.v -rtl_line 9 -description '算术结果位宽不足' "
+    "-root_cause 'sum 声明少一位' -trigger 'a=2^63-1, b=0, cin=1' "
+    "-expected 'sum=2^63, cout=0' -actual 'sum=0, cout=1' "
+    "-fix '把 sum 改为 [WIDTH-1:0] 并重验' -severity HIGH -confidence HIGH",
+]])
 ```
 
 **severity 枚举值：** `HIGH` / `MEDIUM` / `LOW`
@@ -57,7 +47,7 @@ python3 .ucagent/skills/ext/formal/bug-report/scripts/update_bug.py \
 
 ### 4. 完成后调用 Check
 
-Checker 验证所有字段已填写（非 `[LLM-TODO]`），通过后自动重建 `04_{DUT}_bug_report.md`。
+检查条目是否覆盖所有确认的 `RTL_BUG`，确认报告的定位、归因、预期和实测值完整。存在 `RTL_BUG` 时通过后渲染 `04_{DUT}_bug_report.md`。
 
 ## 核心规则
 

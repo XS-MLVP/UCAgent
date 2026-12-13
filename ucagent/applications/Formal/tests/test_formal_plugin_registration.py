@@ -4,6 +4,9 @@
 from pathlib import Path
 import sys
 
+import pytest
+import yaml
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from ucagent.core.plugins import (
@@ -102,3 +105,141 @@ def test_formal_workflow_mission_appends_to_framework_layer(tmp_path, monkeypatc
     assert cfg.get_value("template") == "formal_test"
     assert cfg.get_value("skill.use_skill") is True
     assert cfg.get_value("tools.RunTestCases", "absent") == "absent"
+    import re
+
+    guide = PLUGIN_PATH / "src/formal/guide_doc/basic_info.md"
+    text = guide.read_text(encoding="utf-8")
+    snippet = re.search(r"```yaml\n(.*?)\n```", text, re.DOTALL)
+    assert snippet
+    contract = yaml.safe_load(snippet.group(1))["basic_info"]
+    assert set(contract) == {"module_type", "is_top", "design_type", "ports", "parameters",
+                             "core_functions", "correctness_requirements", "clock_reset", "architecture",
+                             "parameter_impact", "special_units", "env_config_notes", "conclusion"}
+    assert ("guide_doc/basic_info.md" in WORKFLOW_CONFIG.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("skills", [False, True])
+def test_formal_stage_tasks_and_planning_without_script_dependency(tmp_path, monkeypatch, skills):
+    """Render every stage and exercise real planning validation and completion gates."""
+    from ucagent import VerifyAgent
+    from ucagent.runtime.host import RuntimeHost
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("UCAGENT_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("OUT", "formal_test")
+    monkeypatch.setenv("CEX_CHECK", "false")
+    (tmp_path / "Block").mkdir()
+    (tmp_path / "Block/README.md").write_text("Invert a to produce b.\n")
+    (tmp_path / "Block/Block.sv").write_text("module Block(input a, output b); assign b=~a; endmodule\n")
+    agent = VerifyAgent(workspace=str(tmp_path), dut_name="Block", output="formal_test",
+        plugins=[load_plugin(str(PLUGIN_PATH))], applications=["formal:formal"],
+        cfg_override=[{"common.agent.backend.key_name": "blank"}, {"skill.use_skill": skills},
+                      {"common.agent.langfuse.enable": False},
+                      {"vmanager.llm_suggestion.check_fail_refinement.enable": False},
+                      {"vmanager.llm_suggestion.check_pass_refinement.enable": False}],
+        no_embed_tools=True, no_history=True)
+    try:
+        manager = agent.stage_manager
+        stage = manager.get_current_stage()
+        assert (tmp_path / ".ucagent/skills").exists() == skills
+        assert ("skill_list" in stage.task_info()) == skills
+        assert bool(agent.tool_skill) == skills
+        tasks = {item.name: str(item.task_info()) for item in manager.stages}
+        assert "spec.function_groups" in tasks["check_point_design"]
+        assert all(key in tasks["dut_function_grouping"] for key in ("spec.parameters", "spec.whitebox_signals"))
+        assert all(key in tasks["dut_function_understanding"] for key in ("architecture", "special_units", "env_config_notes"))
+        assert "guide_doc/env_analysis.md" in tasks["environment_debugging_iteration"]
+        assert "formal_test/tests/test_Block_counterexample.py" in tasks["counterexample_python_testgen"]
+        assert "planning.project_overview" in tasks[stage.name]
+        if not skills:
+            for token in ("ext/formal", "RunSkillScript", "update_", "首要行动", "{OUT}", "{DUT}"):
+                assert token not in str(tasks)
+        passed, diagnostic = stage.checker[0].do_check()
+        assert not passed and "ReplaceStringInFile" in diagnostic["suggestion"]
+        path = tmp_path / "formal_test/.formal_records.yaml"
+        records = yaml.safe_load(path.read_text())
+        records["planning"] = dict(project_overview="One-bit inverter", design_spec_analysis={},
+            complexity={"state_space": "combinational"}, verification_scope={"included": ["b == ~a"]},
+            strategy=["Prove both polarities"], deliverables=["SVA"],
+            risks=[{"risk": "Vacuity", "mitigation": "Cover each input"}])
+        edited = agent.get_tool_by_name("EditTextFile").invoke({
+            "path": "formal_test/.formal_records.yaml", "content": yaml.safe_dump(records)})
+        assert yaml.safe_load(path.read_text()) == records, edited
+        manager.set_current_stage_journal("Planned inverter checks for both input values.")
+        assert stage.checker[0].do_check()[0]
+        assert "One-bit inverter" in (path.parent / "01_Block_verification_needs_and_plan.md").read_text()
+        stage.refresh_reference_files()
+        for name in stage.reference_files:
+            agent.tool_read_text._run(path=name)
+        assert all(stage.reference_files.values()), stage.reference_files
+        result = manager.complete(timeout=20)
+        if skills:
+            assert not result.get("complete") and "SetSkillUsage" in str(result)
+        else:
+            assert result.get("complete"), str(result)
+            stage = manager.get_current_stage()
+            assert stage.name == "dut_function_understanding"
+            for name in stage.reference_files:
+                agent.tool_read_text._run(path=name)
+            manager.set_current_stage_journal("Reviewed combinational inverter interface and architecture.")
+            report = path.parent / "02_Block_basic_info.md"
+            placeholder = report.read_bytes()
+            basic = records["basic_info"] = dict(module_type="inverter", design_type="combinational", is_top=True,
+                conclusion="The output is the inverse of the input.", parameters=[], parameter_impact=[],
+                ports={"inputs": [dict(name="a", width=1, signal_type="data", desc="input")],
+                       "outputs": [dict(name="b", width=1, signal_type="data", desc="inverse")]},
+                clock_reset={"clock_count": 0, "clock_signal": "", "clock_type": "none", "cdc_note": "none",
+                             "reset_signal": "", "reset_type": "none", "reset_init_state": "not applicable"},
+                core_functions=["invert a"], correctness_requirements=["b == ~a"],
+                special_units={"arithmetic": [], "storage": []},
+                env_config_notes={"clock_constraints": [], "reset_sequence": "none", "input_constraints": []})
+            path.write_text(yaml.safe_dump(records))
+            result = manager.complete(timeout=20)
+            assert not result.get("complete") and "basic_info.architecture" in str(result), result
+            assert report.read_bytes() == placeholder
+            from formal.skills.lib import formal_tools
+            render = formal_tools._render_to_file
+            monkeypatch.setattr(formal_tools, "_render_to_file", lambda *args: False)
+            basic["architecture"] = {"ascii_diagram": "a -> NOT -> b", "datapath": "inverter", "control_logic": "none"}
+            path.write_text(yaml.safe_dump(records))
+            report.write_text("old successful report")
+            result = manager.complete(timeout=20)
+            assert not result.get("complete") and "Could not render" in str(result), result
+            monkeypatch.setattr(formal_tools, "_render_to_file", render)
+            path.write_text(yaml.safe_dump(records))
+            result = manager.complete(timeout=20)
+            assert result.get("complete"), result
+            assert "a -> NOT -> b" in report.read_text()
+            assert not (tmp_path / ".ucagent/skills").exists()
+    finally:
+        host = RuntimeHost(agent)
+        host.start()
+        host.request_shutdown()
+        assert host.wait(5)["instance"] == "closed"
+
+
+@pytest.mark.parametrize("level", ["fg", "fc", "ck"])
+def test_spec_stages_require_both_exact_group_ids(tmp_path, monkeypatch, level):
+    """Check mandatory groups on each live read, including edits after grouping."""
+    from formal.checkers import FormalSpecJsonChecker
+
+    monkeypatch.setenv("UCAGENT_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("OUT", "formal_test")
+    checker = FormalSpecJsonChecker("Block", check_level=level)
+    path = tmp_path / "formal_test/.formal_records.yaml"
+    path.parent.mkdir()
+    groups = [dict(id=f"FG-{name}", functions=[dict(id=f"FC-{name}", check_points=[
+        dict(id=f"CK-{name}", description="Legal input", style=style)])])
+        for name, style in (("API", "Assume"), ("COVERAGE", "Cover"))]
+    for group in groups:
+        original = group["id"]
+        group["id"] += "-OTHER"
+        path.write_text(yaml.safe_dump(dict(dut="Block", spec=dict(function_groups=groups))))
+        passed, result = checker.do_check()
+        assert not passed and original in result["details"]
+        group["id"] = original
+    path.write_text(yaml.safe_dump(dict(dut="Block", spec=dict(function_groups=groups))))
+    assert checker.do_check()[0]
+    if level == "ck":
+        assert "<FG-COVERAGE>" in Path(checker.paths.spec).read_text()
