@@ -149,7 +149,7 @@ def prepare_task(agent, options):
         raise ValueError(
             f"Workspace progress belongs to {saved_workflow!r}, but this launch selected "
             f"{prepared.workflow_ref or prepared.workflow_config_file or 'no application workflow'!r}. "
-            f"Continue with --application {saved_workflow}, or use a separate workspace for new work."
+            "Use a separate workspace for new work, or reopen this workspace with the workflow and UCAgent version that created it."
         )
     force_stage_index_explicit = options.force_stage_index is not None
     if not force_stage_index_explicit:

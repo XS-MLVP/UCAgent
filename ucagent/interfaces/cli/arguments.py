@@ -144,7 +144,7 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
     if prog == "ucagent":
         examples = ("The default workflow for a new direct task is toffee-ut:ut.\n"
                     "Subcommands: attach, prepare-workspace, clean-project. Use --list-apps to list applications.\n\n"
-                    + examples + "\n  %(prog)s unittest workspace Adder"
+                    + examples + "\n  %(prog)s toffee-ut workspace Adder"
                     "\n  %(prog)s --as-master\n  %(prog)s --list-apps")
     parser = _TaskArgumentParser(
         application=application,
@@ -395,7 +395,7 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
         metavar="[host[:port]][ password]",
         help=(
             "Start Web Terminal server (terminal_api_start) at agent startup. "
-            "Bare '--web-terminal' uses defaults (127.0.0.1:8818, no auth). "
+            "Bare '--web-terminal' uses defaults (localhost:8000, no auth). "
             "Use '--web-terminal [host[:port]] [password]' to customize address "
             "and optionally enable HTTP Basic Auth. "
             "e.g. --web-terminal '0.0.0.0:8818 mysecret' "
@@ -776,4 +776,3 @@ def get_args(argv=None) -> argparse.Namespace:
     args.override = merged_override
     args.meta = get_meta_dict(args.meta)
     return args
-

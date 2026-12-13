@@ -35,12 +35,12 @@ def test_application_prefix_selects_global_startup_task(tmp_path):
     (tmp_path / "plugins").mkdir()
     config = tmp_path / "config.yaml"
     config.write_text('plugin:\n  search_paths: ["{WORKSPACE}/plugins"]\n')
-    args = get_args(["unittest", str(tmp_path), "DUT", "--config", str(config),
+    args = get_args(["toffee-ut", str(tmp_path), "DUT", "--config", str(config),
                      "--agent-mode", "multi", "--loop-msg", "Verify the DUT"])
     request = LaunchRequest(**parse_launch_options(args))
     prepared, _, _ = prepare_launch(request)
 
-    assert prepared.initial_workflow == "unittest:unittest"
+    assert prepared.initial_workflow == "toffee-ut:ut"
     assert request.initial_instruction == "Verify the DUT"
     assert not any(command.startswith("chat ") for command in request.commands)
 
@@ -87,7 +87,7 @@ def test_documented_policy_limits_catalog_to_toffeeut(backend, external):
 @pytest.mark.parametrize("target,workflow,interface", [
     ("multi", None, "--tui"), ("multi_tui", None, "--tui"),
     ("multi_interactive", None, "--human"),
-    ("multi", "unittest:unittest", "--tui"), ("multi", "formal:formal", "--tui"),
+    ("multi", "toffee-ut:ut", "--tui"), ("multi", "formal:formal", "--tui"),
 ])
 def test_make_entry_contract(target, workflow, interface, tmp_path, monkeypatch):
     """One entry selects any initial workflow without restricting later requests."""
