@@ -8,10 +8,10 @@ import sys
 import pytest
 import yaml
 
-from toffee_ut.project import inspect_inputs, scaffold
-from toffee_ut.paths import digest, write_json
-from toffee_ut.sources import capture_source_documents, record_source_documents
-from toffee_ut.runner import runtime_info
+from toffee_ut.workspace.project_setup import inspect_inputs, scaffold
+from toffee_ut.workspace.paths import digest, file_revision, write_json
+from toffee_ut.workspace.spec_sources import capture_source_documents, record_source_documents
+from toffee_ut.simulation.pytest_runner import runtime_info
 
 
 def write_contract(path, data):
@@ -58,7 +58,7 @@ def project(tmp_path):
 
 @pytest.fixture
 def checked_evidence(project, monkeypatch):
-    """Inject typed audit input, not a runnable or signed claim of real native execution."""
+    """Inject typed audit input, not a runnable claim of real native execution."""
     from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
     root = project / "ut_project"
     write_json(root / "results/input_inventory.json", inspect_inputs(
@@ -67,8 +67,8 @@ def checked_evidence(project, monkeypatch):
         "kind": "static_review", "dut": "Block",
         "sources": [{"path": "inputs/Block.sv",
                      "review": "One-line inventory fixture has no actual simulator logic"}], "candidates": []})
-    from toffee_ut.layout import project_layout
-    from toffee_ut.source_review import source_review
+    from toffee_ut.workspace.layout import project_layout
+    from toffee_ut.workspace.source_review import source_review
 
     review = source_review(project, project_layout(project, "Block", "ut_project"), "Block", "static", record=True)
     assert set(review["completed"]) == set(review["paths"]), review
@@ -87,40 +87,55 @@ def checked_evidence(project, monkeypatch):
     native.parent.mkdir(parents=True, exist_ok=True)
     native.write_bytes(b"# SystemC::Coverage-3\nC '\x01f\x02inputs/Block.sv\x01l\x021\x01page\x02v_line' 1\n")
     data = {"record": {"dut": "Block", "run": "results/unit-audit-only", "full_selection": True,
-                        "seed": 17, "runtime": runtime_info(), "signature": "unit-audit-input-not-a-real-receipt", "line_coverage_required": False,
+                        "seed": 17, "runtime": runtime_info(), "schema_version": 3, "line_coverage_required": False,
                         "files": {}},
             "cases": {"cases": {node: {"phases": phases, "scenarios": ["S1"], "selftest": False,
                                        "native_duts": [{"class": "DUTBlock", "source": str(source)}], "status": "PASS"}}},
              "manifest": {"artifacts": [{"kind": "native", "path": str(native), "sha256": digest(native),
                                          "build": {"name": "DUTBlock", "build_id": "unit-only", "files": {str(source): "unit-only"}}},
                                          {"kind": "functional", "path": str(coverage), "sha256": digest(coverage)}]}}
-    monkeypatch.setattr("toffee_ut.audit.current_run", lambda *args, **kwargs: data)
-    monkeypatch.setattr("toffee_ut.stage_audit.current_case_runs", lambda *_, **kwargs: [(data, data["cases"]["cases"])])
-    monkeypatch.setattr("toffee_ut.checkers.current_case_runs", lambda *_, **kwargs: [(data, data["cases"]["cases"])])
+    monkeypatch.setattr("toffee_ut.verification_report.summary.current_run", lambda *args, **kwargs: data)
+    monkeypatch.setattr("toffee_ut.checkers.rules.execution.current_case_runs", lambda *_, **kwargs: [(data, data["cases"]["cases"])])
     return data
 
 
 @pytest.fixture
+def publish_full(project):
+    """Publish synthetic per-run files through the same DUT index as managed executions."""
+    from toffee_ut.simulation.run_state import edit_run_state, finish_run
+
+    def publish(record):
+        """Bind an existing fixture's full selection to its run ID."""
+        dut, run = record['dut'], record['run']
+        with edit_run_state(project, 'ut_project', dut) as state:
+            state['sequence'] += 1
+            record['order'] = state['sequence']
+            state['latest'] = {'run': run, 'order': record['order'], 'status': 'running'}
+        finish_run(project, 'ut_project', dut, run, record['order'], record['seed'], {}, full=True, receipt=record)
+
+    return publish
+
+
+@pytest.fixture
 def audit_case_writer(project):
-    """Sign a typed audit fixture without claiming that any synthetic DUT was compiled or run."""
-    from toffee_ut.case_history import origin_path, original_receipt
-    from toffee_ut.runner import _signature
+    """Publish a typed audit fixture without claiming that a synthetic DUT actually ran."""
+    from toffee_ut.failure_review.publication_records import origin_path, original_receipt
 
     root = project / 'ut_project'
     prose = (root / 'docs/bugs/issue_template.md').read_text().split('\n## 机器关联', 1)[0]
 
     def write_case(path, issue):
-        from toffee_ut.audit import current_run
+        """Attach a minimal reader report and log to this fixture's run."""
+        from toffee_ut.verification_report.summary import current_run
 
         assert path.name == 'report.md'
-        _signature(project, {}, create=True)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(prose)
         log = path.with_name('original.log')
         log.write_text('Synthetic audit diagnostic\n')
         files = {p.name: digest(p) for p in (path, log)}
         record = {**current_run(project, 'ut_project')['record'], 'run': issue['run']}
-        receipt = original_receipt(project, 'ut_project', 'Block', path, record, issue, files, 'fixture-only')
+        receipt = original_receipt('ut_project', 'Block', path, record, issue, files, 'fixture-only')
         write_json(origin_path(root, path), receipt)
         return path
 
@@ -167,7 +182,7 @@ b0011 #
             vcd.unlink()
         case = checked_evidence["cases"]["cases"][node]
         case.setdefault("waveforms", []).append({"path": relative, "native_dut": case["native_duts"][0]})
-        checked_evidence["record"].setdefault("waveforms", {})[relative] = digest(path)
+        checked_evidence["record"].setdefault("waveforms", {})[relative] = list(file_revision(path))
         return {"nodeid": node, "waveform": relative, "at_time": 5,
                 "signal_groups": {"inputs": ["TOP.request"], "outputs": ["TOP.response"], "clocks": ["TOP.clk"]},
                 "values": {"TOP.clk": "1", "TOP.request": "1", "TOP.response": "10xz"},

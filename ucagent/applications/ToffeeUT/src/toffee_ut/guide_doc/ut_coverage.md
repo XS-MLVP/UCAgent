@@ -36,18 +36,20 @@ def queue_execution(backend, clock, busy):
 
 env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出。用同轮 `RunToffee` 的功能覆盖 JSON
 核对 `queue.activity` 的实际采样和 bin 计数。自检辅助组用 `capture=False`，可以通过 `report()`
-做局部断言。Runner 在 `selftest` 的 fixture、用例和清理期间暂停受管功能采样，原生采集照常进行。
+做局部断言。`selftest` 的 fixture、用例和清理期间暂停受管功能采样；不要把自检与真实 DUT 的功能命中合算。
 复核同轮汇总中正式组的命中与辅助组的隔离。
 
 每个 bin 至少要给合法激励入口、真实采样沿和比较器/断言。功能 bin 的 reached、
 场景标记、实际字段 checked 是三个不同的证据层级，不能互相替代。自检里反转预期
 或输入映射的错误控制须在承诺的比较点失败，而不是仅 setup error。环境和 DUT 构建
-要与本轮运行收据关联。
-在覆盖代码中用 `description` 或同等字符串保留准确的 checkpoint ID，供分批检查核对。
+要与本轮运行记录关联。
+
+在覆盖点或覆盖组的 `description`、声明式覆盖类的 docstring 中标注准确的 checkpoint ID。
+普通常量、注释和日志里的字符串不算覆盖定义。定义阶段不要求环境已接线。集成时，核对同一个覆盖组实例是否已经绑定并登记到 `Execution`，或由手工调用或回调执行 `sample()`。跨模块路径只能看出接口时，留到实际运行核对采样字段和 bin 计数。
 
 ## 功能覆盖达标
 
-从当前签名全量的 `RunToffee` 结果取 `coverage_reports.functional`，按组查看未达目标的覆盖点和交叉。
+从当前全量 `RunToffee` 结果取 `coverage_reports.functional`，按组查看未达目标的覆盖点和交叉。
 默认目标是 100%；任务另有约定时按各组和覆盖项的 `goal` 核对。缺少报告或覆盖组、未达目标、
 报告采集不完整或有非法命中，都不能完成「按功能点补充测试」。综合复核和最终交付按届时最新的有效全量重查。
 定位未命中的 bin，补合法激励及独立比较，先定向复验受影响用例，再发布一次新全量。报告未采集时先检查正式组的
@@ -55,27 +57,29 @@ env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出
 
 ## 原生覆盖与不适用
 
-用 `CoverageInfo()` 读取已发布全量的原生覆盖。要看定向覆盖，传 `RunToffee` 返回的 `run`。
-原生依据是 manifest 登记的 `native/<build-id>/coverage.dat`。`line` 按构建和源文件投影行、分支
-记录的起始行及源码行段。同一物理行出现多次时取最大计数，任一点命中即覆盖该行。
-使用工具返回的实际零点分析适用配置。分别说明缺用例、不可达、出本层责任或观测受限的依据、
-承接、影响和下一实验。补用例后先定向验证。
+用 `CoverageInfo()` 读取当前全量的原生覆盖；查询定向覆盖时传 `RunToffee` 返回的 `run`。按所选仿真器解读结果：
 
-`CoverageInfo(metric="branch")` 和 `CoverageInfo(metric="toggle")` 分别查看独立计数。
-分支和翻转保留各自原始点。`metrics.line.missing_builds` 列出缺少完整行数据的构建。
-未采集时保留 `not_collected`。功能 bin、原生计数和测试判定各用实际证据。
-原生覆盖按零点处置验收。当前构建下不可达、配置未启用或由合同规定为常量的点，有独立依据
+- **Verilator**：`line` 对行、分支的源码行段按构建和源文件投影，同一物理行取最大计数。`CoverageInfo(metric="branch")` 和 `CoverageInfo(metric="toggle")` 分别给出精确原生点。
+- **VCS**：`line` 总量使用厂商累计语句统计；工具列出可唯一定位至源码行的未命中项。分支、翻转可返回累计数；`metrics.<metric>.unlocated` 是无法定位到源码的未命中数量，不能为这些项填写 selector。低于适用阈值时依据厂商报告补测，再取新全量。
+- **UVS / GSim**：跳过原生行覆盖阶段。UVS 原生指标见 `RunToffee` 返回的厂商报告（如有）；GSim 不提供原生代码覆盖。两者仍按实际运行检查功能覆盖。
+
+行覆盖关闭时，`review.state=not_required`，无需补行覆盖复盘。`RunToffee` 返回 `vendor_coverage_error`
+表示可选厂商报告不可用。保留本轮实际用例判定，请操作者检查报告处理日志。修复后如需重新生成报告，调用
+`RunToffee(refresh=true)` 执行新的全量。必需报告处理失败时，先让操作者修复再重跑。取消的运行不能作为本轮证据。
+
+`metrics.line.missing_builds` 列出缺少行数据的构建；未采集时保留 `not_collected`。
+使用工具返回的实际零点说明缺用例、不可达、出本层责任或观测受限的依据、承接、影响和下一实验。当前构建下不可达、配置未启用或由合同规定为常量的点，有独立依据
 即可登记为 `justified`，原始计数和百分比照实保留。缺数据、缺复核和任何 `gap` 仍阻止阶段及
 必需的最终覆盖验收。
 
 ## 可配置的原生覆盖阈值
 
-`runtime_options.ut_native_coverage_thresholds` 默认使用 `default`：行覆盖 90%、分支覆盖 90%、
+`runtime_options.ut_native_coverage_thresholds` 默认使用 `default`：行覆盖 99%、分支覆盖 99%、
 翻转覆盖 90%。行覆盖仍要求采集；默认分支和翻转目标只用于本轮采集到的指标。操作者可用映射替换
 默认目标，例如 `{line: 95, branch: 90}`（数值范围 0 到 100）；显式设置的指标缺计数时阻止验收，
-映射中未列的指标继续逐项处置缺口。设为 `null` 可取消所有比例目标，沿用逐项验收。
+映射中未列的指标继续逐项处置缺口。设为 `null` 可取消所有比例目标，沿用逐项验收；没有比例目标时，未定位的累计缺口也须交接。启用行覆盖后，先用 `RunToffee()` 获取按本次要求采集的全量。
 
-`CoverageInfo` 的 `metrics` 保留原始统计；`targets` 按各指标的精确点汇总各构建，显示阈值、
+`CoverageInfo` 的 `metrics` 保留原始统计；`targets` 汇总各构建，显示阈值、
 排除 `justified` 后的有效覆盖率、排除点数与剩余可选缺口。有效覆盖率是命中数除以采集点数减去
 有依据的 `justified` 点数。全部采集点都有不适用依据时，该指标为 `not_applicable`；缺计数时
 为 `not_collected`。
@@ -89,12 +93,15 @@ env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出
 `RunToffee()` 可直接取得当前完整运行证据。覆盖未达标、审阅未完成、没有可比基线或新增节点
 尚未定向运行，都不阻止全量执行。输入、seed、构建或运行环境变化，以及必需计数或运行工件缺失时，
 可用该调用重新建立全量。已有满足本次请求的完整证据时，工具返回 `reused: true` 并保留原判；
-只查询计数或修订审阅时直接复用。真实 `FAIL` 保留失败，不为启动全量改成 PASS。
+只查询计数或修订审阅时直接复用。若旧运行工件损坏，保留原件，用 `RunToffee(refresh=true)` 独立执行新的全量。真实 `FAIL` 保留失败，不为启动全量改成 PASS。
 
 先用已发布全量圈定同一行为、字段族或数据路径涉及的 RTL 范围，在现有阶段日志列出可补的
 零点、应保持的旧命中及有依据需另行处理的项。补用例和试激励时，优先用
 `RunToffee(targets=["项目相对路径::实际节点"])` 定向执行受影响的节点；需要当前完整证据时调用
 `RunToffee()`。随机和原生覆盖改动可合批，合批不限制取得中间全量证据。
+
+使用 VCS 时，`CoverageInfo` 的原生报告是累计统计。定向复验用例行为后，用 `RunToffee()`
+取得新全量，再对照报告审阅可定位的缺口。以下精确点差分和 `coverage_batch` 只适用于 Verilator。
 
 用 `CoverageInfo(view="delta", run="results/<定向-run>", metric="line", source="rtl/queue.sv", line=42, end_line=49)`
 核对这段 RTL 的基线零点和定向计数；对该范围已采集的 `branch`、`toggle` 分别查询。
@@ -105,7 +112,7 @@ env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出
 `disposition: optional`。这些信息用于决定补测工作，最终以完整运行的实际计数验收。
 
 需要在全量前核验本批覆盖声明时，可选传入 `coverage_batch`：`baseline` 是
-`UTProject(action="runs")` 显示的 `full`，`targeted` 是本批签名定向；两份证据须同 DUT、构建和
+`UTProject(action="runs")` 显示的 `full_run`，`targeted` 是本批定向运行；两份记录须同 DUT、构建和
 请求 seed。定向须基于当前输入执行精确节点，包含真实 DUT 用例且完整结束；PASS 和真实 FAIL
 均可提供计数证据，FAIL 的归因和验收要求仍须满足。
 
@@ -130,11 +137,11 @@ Check/Complete 仍要求当前适用的完整运行、必需指标的实际计�
 ## 自主交接清单（不是覆盖验收）
 
 已到达且启用原生覆盖阶段，或已到达交付阶段时，使用
-`{OUT}/docs/reviews/{DUT}-handoff-inventory.md` 对账当前签名全量和余项。
+`{OUT}/docs/reviews/{DUT}-handoff-inventory.md` 对账当前全量运行和余项。
 先核对覆盖审阅、报告/缺口清单及设施首错，再登记；没有独立预期的点不可补造。
-只改文档不跑仿真。`review_stale`、`selector_mismatch` 和未审零点应先复用签名回执修审阅。
+只改文档不跑仿真。`review_stale`、`selector_mismatch` 和未审零点应先复用当前运行记录修审阅。
 在 Markdown 的 YAML 围栏内记录清单。事项的 `source` 使用工作区相对路径，可带 `#章节`。
-`run` 使用签名回执中的项目相对路径 `results/...`。
+`run` 使用运行记录中的项目相对路径 `results/...`。
 
 ````markdown
 
@@ -172,21 +179,22 @@ items:
 ````
 
 - `id` 与本任务中唯一的 `StageWork` id 一致。`ready`（独立可做）和 `stalled`（验证侧无进展）都写 `next_action`；`done` 写 `result`、引用完成证据并与 `StageWork(done)` 对账；`external` 写具体 `owner/missing_input/impact`，与 `StageWork(human)` 对账。不把设施修复或“下一轮 UCA”作为外部依赖。
-- 用 `native_gaps` 引用 `CoverageInfo` 的 `review.gaps` 所列阻塞项。每项写 `metric`、`build`、`source` 和 `line`。分支或翻转再写原样的 `point` 或 `group`，与当前审阅一致。每个阻塞项只由一个事项承接；达阈值的 `optional` 留在覆盖报告中。无缺口的事项和 `done` 项省略 `native_gaps`。
+- 用 `native_gaps` 引用当前覆盖审阅的阻塞项。`CoverageInfo.review.gaps` 只预览前 12 项；更多条目按本轮 `line_coverage.uncovered` 核对。每项写 `metric`、`build`、`source` 和 `line`；分支或翻转再写原样的 `point` 或 `group`。每个阻塞项只由一个事项承接；达阈值的 `optional` 留在覆盖报告中。无缺口的事项和 `done` 项省略 `native_gaps`。
+- `review.aggregate_gaps` 中没有源码坐标的累计缺口，交接时按指标登记，例如 `native_gaps: [{metric: line, group: {scope: aggregate}}]`。这只分配后续工作，不为未定位的点补造行号或排除理由。
 - 原生审阅只证明缺口存在，不是这些组都需要外部输入的独立证据。给 `external` 项指定 `native_gaps` 时，引用能说明该项受哪个外部规格、权限或决定限制的独立材料，不把同一份原生审阅当作唯一的 `source`。把未构造的合法测试、验证环境缺功能和已确认需设计方修复的问题分别登记；不能用一个覆盖收尾决定承接混合缺口。
-- 清单用当前回执及审阅核对，不凭 `StageWork(review)` 或报告销项。不确定如何处理且无具体外部输入时按验证侧停滞保留，不重复试同一路。`items: []` 只适用于确已复核且无余项的范围；保留历史清单/报告和旧回执，不改签。
+- 清单用当前运行记录及审阅核对，不凭 `StageWork(review)` 或报告销项。不确定如何处理且无具体外部输入时按验证侧停滞保留，不重复试同一路。`items: []` 只适用于确已复核且无余项的范围；保留历史清单/报告和旧回执，不覆盖旧记录。
 
 条目较多时可按 `guide_doc/ut_batch_writing.md` 使用 `UTBatchWrite` 批量维护结构化记录；
 覆盖零点可直接从当前证据展开。Skill 不启用时也可使用，写入不替代分析和 Check。
 
 ## 原生零点选择器
 
-`CoverageInfo(run="results/<run-id>")` 查询指定运行，核对签名、所查覆盖数据、构建和输入。
+`CoverageInfo(run="results/<run-id>")` 查询指定运行，核对运行记录、覆盖数据、构建和输入。
 结果中的 `full_selection` 表明是否跑了完整选择。可显式读取 `UTProject(action="runs")` 列出
 的 `full_run` 或 `comparison_run` 作补测基线；`comparison_baseline: true` 表示只能用来对比。
-当前验收使用适用的 `full`。最近定向中断时，通过返回的运行目录排查该次尝试。
+当前验收使用仍适用的 `full_run`。最近定向中断时，通过 `latest_attempt` 指向的运行目录排查该次尝试。
 
-`docs/spec` 是签名输入。最终用例、场景、判据或规格有必要变更时，先合并这些变更，再跑一次正式全量；
+`docs/spec` 是运行输入。最终用例、场景、判据或规格有必要变更时，先合并这些变更，再跑一次正式全量；
 全量后把 run ID、实际计数、结果和附带复核写在 `docs/reviews` 或交付报告，不回填 `docs/spec`。
 否则仅写入新 run ID 也会让该 run 过期，并形成「写回编号 → 回执过期 → 再跑」的循环。
 
@@ -198,15 +206,15 @@ branch 同样查询；line 的目录项仍是一条物理行，不允许合并�
 `line` 筛选任一视图，例如 `CoverageInfo(metric="toggle", build="<actual-build-id>",
 source="rtl/queue.sv", line=42)`；`view="delta"` 还可以加 `end_line` 查一段 RTL。
 不支持 glob，也不规范化 source 拼写。
-分页仅控制返回量，不改变计数或审阅范围。无有效 source/line 的目录项不提供组 selector，
-仍可用精确 point 处置。
+分页仅控制返回量，不改变计数或审阅范围。没有正行号的分支或翻转条目不能用组 selector；
+仍有非空 `source` 时，可用工具返回的 `line` 和精确 `point`。若来源字段缺失，先排查采集和构建，不能补造路径。
 错误诊断中的超长身份仅显示有界预览，未复核总数不变；不要把诊断预览当作 selector，
 精确身份仍从 points/groups 查询取得。预览不改变原始值的匹配或审阅范围。
 
 `uncovered` 只使用以下两种表示，二者可混用但不能重叠：
 
-- **精确点**：`source`、`line`、`status: gap/justified/optional`、非空 `reason`；物理行省略
-  `metric` 即表示 `line`。branch/toggle 必须带 `metric` 和工具原样返回的 `point`。
+- **精确点**：`source`、`line`、`status: gap/justified/optional`、非空 `reason`；物理行可省略
+  `metric`，branch/toggle 必须带 `metric` 和工具原样返回的 `point`。
 - **显式位置组**：仅 branch/toggle，复制目录的 `selector`，即 `metric`、`source`、
   正整数 `line`、`group: {scope: source-line}`，再写 `status` 和 `reason`。它仅覆盖
   当前 run、对应 build 和该位置的全部**零计数点**，不覆盖命中点或其他位置。
@@ -224,7 +232,7 @@ source="rtl/queue.sv", line=42)`；`view="delta"` 还可以加 `end_line` 查一
 
 ## 完整复核示例
 
-示例使用当轮签名运行和实际来源。每项 `justified` 需有支持该处置的独立合同。
+示例使用当轮运行记录和实际来源。每项 `justified` 需有支持该处置的独立合同。
 
 ````markdown
 

@@ -3,8 +3,8 @@ template: null
 manager_tools: []
 runtime_options:
   ut_review_session: true
-write_dirs: []  # Filled with the selected CASE files when the signed plan is loaded.
-un_write_dirs: ['.ucagent/toffee_ut.key', handoff, guide_doc, review-plan.json]
+write_dirs: []  # Filled with the selected CASE files when the recorded plan is loaded.
+un_write_dirs: [handoff, guide_doc, review-plan.json]
 tools:
   ignore_tools: [RunBashCommand, WorkDiff, WorkCommit, RunToffee, UTProject, BuildToffeeDUT, WaveInfo, CoverageInfo]
 guide_doc:
@@ -14,43 +14,59 @@ guide_doc:
 skill:
   general_skill_list: []
 mission:
-  name: '{DUT} Bug Review'
+  name: '{DUT} 独立复核'
   prompt:
     system: |
-      本次为独立复核会话，模式 {REVIEW_MODE}。handoff/ 是 UT 初判；baseline/{REVIEW_PROJECT} 是原测试和原构建。选择的用例为：
+      这是一个独立复核会话，模式为 {REVIEW_MODE}。handoff/ 里是 UT 的初判，baseline/{REVIEW_PROJECT} 是原测试和原构建，这次选中的用例是
       {REVIEW_CASES}
-      按 guide_doc/ut_bug_review.md 对应模式的模板写。引用原缺陷报告，只补这次查到的事实；用规范里的术语和实际信号名，说清哪一拍、哪个值不对。仅 fix 模式可在 candidate/ 修改以下已登记的 RTL 并重新编译 DUT：
+      按 guide_doc/ut_bug_review.md 里对应模式的模板写。引用原缺陷报告，只补这次查到的事实，用规范里的术语和实际信号名，说清哪一拍、哪个值不对。只有 fix 模式能在 candidate/ 里改下面这些已登记的 RTL 并重新编译 DUT。
       {REVIEW_RTL}
-      原始断言、模型、fixture 和种子必须保持。每阶段核对实际运行，已运行可直接检查，不为补充文字重跑。
+      原来的断言、模型、fixture 和种子都要保持。每阶段都核对实际运行，已经跑过的直接检查，不为补文字再跑一遍。
     tips:
-      always: ['用实际构建和逐例运行结果区分原 FAIL、复现结果和候选修后结果；定向通过只对所选用例有效。']
+      always: ['用实际构建和逐例运行结果区分原 FAIL、复现结果和候选修后结果。定向通过只对所选用例有效。']
       random: []
 stage:
   - name: review_intake
-    desc: 接收 UT 初判与原始用例
-    task: ['核对 handoff/、原签名运行与精确 nodeid，读 baseline/ 中适用的规格和测试。']
-    reference_files: [guide_doc/ut_bug_review.md]
-    checker: [{name: intake_gate, clss: ToffeeUTReviewChecker, args: {phase: intake}}]
-  - name: reproduce_and_diagnose
-    desc: 用原版 DUT 复现并复核模型、激励与采样
+    desc: 接收 UT 初判与原版用例
     task:
-      - '调用 ReviewCase(action="reproduce")，分别在所选 CASE 的 report.md 旁写 reproduce.md，只记录本例。对照原首错与本次实测；核对规格、模型、激励和采样，说明判断依据。没看到同一个错误就写“本次未复现”，先遇到别的错误则说明发生在哪里。'
+      - 核实交接材料里的原始报告、测试节点和构建是否指向同一次失败。后续复现才有可靠的参照。
+      - 核对 handoff/、原始运行和精确 nodeid，读 baseline/ 里适用的规格和测试。
+    reference_files: [guide_doc/ut_bug_review.md]
+    checker: [{name: intake_gate, clss: ToffeeUTReviewIntakeChecker, args: {phase: intake}}]
+  - name: reproduce_and_diagnose
+    desc: 复现原版失败并核对模型、激励和采样
+    task:
+      - 在原版 DUT 上重跑选定用例，比较两次最先出错的位置和值。再查激励、模型和采样，判断问题出在设计还是测试环境。
+      - '调用 ReviewCase(action="reproduce")，在每个所选 CASE 的 report.md 旁边写 reproduce.md，只记本例。对照原首错和这次的实测结果，核对规格、模型、激励和采样，把判断依据写清楚。没看到同一个错误就写“本次未复现”，如果先遇到别的错误，说明它出在哪里。'
       - '写好后用 ReviewCase(action="check_format", nodeid=..., document="reproduce") 检查文件名、标题和本例字段，再调用 Check。'
     reference_files: [guide_doc/ut_bug_review.md]
-    checker: [{name: reproduction_gate, clss: ToffeeUTReviewChecker, args: {phase: reproduce}}]
+    checker: [{name: reproduction_gate, clss: ToffeeUTReviewReproduceChecker, args: {phase: reproduce}}]
   - name: rebuild_and_verify_fix
-    desc: 尝试 RTL 修复、重建并复跑原 FAIL
-    task: ['确认是 RTL 错误后，在 candidate/ 修改对应 RTL，调用 ReviewCase(action="fix") 重新编译并重跑原例。保留实际 diff、构建记录和每例的运行结果；区分编译失败、原错误仍在、出现新错误。模型或采样有错时不要改 RTL。']
-    reference_files: [guide_doc/ut_bug_review.md]
-    checker: [{name: rebuilt_fix_gate, clss: ToffeeUTReviewChecker, args: {phase: fix}}]
-  - name: publish_review
-    desc: 交付复现或修复复验结论
+    desc: 试修 RTL 重建后复跑原失败
     task:
-      - '仅复现或无需改 RTL 时交付各例的 reproduce.md。尝试修复时，在各自 CASE 目录写 fix.md：直接贴出实际补丁中与本例有关的改动，给出重编的 DUT、原例修前和修后实测；写清原本正确的情况是否仍通过，还有哪些没测。共用 BUG 号即可，各例不互链修复记录。'
+      - 对已确认的 RTL 问题在授权副本上尝试修复，重新编译并运行原用例。这样才能查明首错是否消失，有没有冒出新的错误。
+      - 确认是 RTL 错误后，在 candidate/ 改对应 RTL，调用 ReviewCase(action="fix") 重新编译并重跑原例。保留实际 diff、构建记录和每例的运行结果，分清编译失败、原错误还在、出现新错误。模型或采样有问题时不要改 RTL。
+    reference_files: [guide_doc/ut_bug_review.md]
+    checker: [{name: rebuilt_fix_gate, clss: ToffeeUTReviewFixChecker, args: {phase: fix}}]
+  - name: publish_review
+    desc: 交付各例的复现或修复结论
+    task:
+      - 为每个选定用例交付复现结论。有试修的再附实际改动和复验结果，让设计人员能查回原始证据并决定下一步。
+      - '只做复现或不需要改 RTL 时，交付各例的 reproduce.md。尝试修复时，在各自 CASE 目录写 fix.md，直接贴出实际补丁里和本例有关的改动，给出重编后的 DUT、原例修前和修后的实测，写清原本正确的情况是否还通过，还有哪些没测。共用 BUG 号即可，各例之间不互链修复记录。'
       - '有 fix.md 时用 ReviewCase(action="check_format", nodeid=..., document="fix") 检查文件名、标题和本例字段，再调用 Check。'
     reference_files: [guide_doc/ut_bug_review.md]
-    checker: [{name: review_result_gate, clss: ToffeeUTReviewChecker, args: {phase: publish}}]
+    checker: [{name: review_result_gate, clss: ToffeeUTReviewPublishChecker, args: {phase: publish}}]
 
 common:
   agent:
     call_time_out: 7500
+
+multi:
+  super:
+    delegation:
+      default_role: toffee_bug_reviewer
+  sub:
+    roles:
+      toffee_bug_reviewer:
+        system: "Use ReviewCase to reproduce the original failure and validate authorized candidate edits. Write only the selected review notes and permitted candidate files."
+        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, ReviewCase]

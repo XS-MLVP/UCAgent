@@ -36,7 +36,7 @@ metadata:
 ## 产出与状态边界
 
 在既有验证规格的范围章节维护：`id / 行为或类 / 缺口类别 / 影响 / 证据 / 承接与下一动作 /
-是否阻塞 / 接受依据或待决状态`。真实缺陷进入 `docs/bugs/`，不另建运行前残余 JSON。
+是否阻塞 / 接受依据或待决状态`。实际运行、计数和复核写入 `docs/reviews/` 或交付报告，保持运行输入不变。失败 CASE 按 `guide_doc/ut_results.md` 登记。
 
 - **已执行但依据不足**：可用 `@pytest.mark.uncertain(reason=..., reference=...)` 声明；
   检查仍正常执行，UNCERTAIN 不计 PASS，真实 FAIL/ERROR 优先。引用可选，退出码 0 不表示

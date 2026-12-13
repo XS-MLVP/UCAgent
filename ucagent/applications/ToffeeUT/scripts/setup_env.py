@@ -34,7 +34,7 @@ def main():
         [str(python), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"], text=True
     ).strip()
     (Path(location) / "ucagent-source.pth").write_text(str(source) + "\n")
-    subprocess.run([str(python), "-c", "from toffee_ut.runner import runtime_info; print(runtime_info())"], check=True)
+    subprocess.run([str(python), "-c", "from toffee_ut.simulation.pytest_runner import runtime_info; print(runtime_info())"], check=True)
     print(f"Ready: {python} -m ucagent --validate-plugin {plugin}")
 
 

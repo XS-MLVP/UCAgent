@@ -1,0 +1,127 @@
+"""Apply the selected phase rule to the verification project and resolved task options."""
+
+from dataclasses import dataclass, replace
+from functools import cached_property
+
+from ..workspace.layout import project_layout
+from .results import CONTRACT_ERRORS, exception_failure, failure, internal_failure, success
+
+
+@dataclass(frozen=True)
+class StageCheckContext:
+    """Lazily resolve the inputs used by one phase check.
+
+    Resolve specifications only when requested: checking a package or fixture
+    must not implicitly require a later scenario plan.
+    """
+
+    workspace: str
+    project: str
+    dut: str
+    phase: str
+    line_coverage_required: bool | None = None
+    thresholds: dict | str | None = None
+    seed: int | None = None
+    random_required: bool = False
+    build_options: dict | None = None
+    enabled_stages: frozenset[str] | None = None
+
+    @classmethod
+    def from_config(cls, workspace, project, dut, phase, cfg):
+        """Apply identical task options to stage Check/Complete and tool audits."""
+        if cfg is None:
+            return cls(workspace, project, dut, phase)
+        from ..simulation.native_coverage import configured_thresholds
+        from ..simulation.pytest_runner import configured_seed
+
+        needs_random = phase in {"review", "final"} and any(
+            stage.name == "generate_random_test_cases" and not stage.get_value("skip", False)
+            and not stage.get_value("ignore", False) for stage in cfg.get_value("stage", []))
+        enabled_stages = None
+        if cfg.get_value('runtime_options.ut_task_stages', None) is not None:
+            remaining = list(cfg.get_value('stage', []))
+            enabled = set()
+            while remaining:
+                stage = remaining.pop()
+                if not (stage.get_value('skip', False) or stage.get_value('ignore', False)):
+                    if stage.get_value('checker', []):
+                        enabled.add(stage.name)
+                    remaining.extend(stage.get_value('stage', []))
+            enabled_stages = frozenset(enabled)
+        line_coverage = cfg.get_value("runtime_options.ut_line_coverage", None)
+        thresholds = configured_thresholds(cfg)
+        seed = configured_seed(cfg)
+        build_options = None
+        if phase in {"wrapper", "final"}:
+            from ..tools.build_toffee_dut import registered_build_options
+
+            build_options = registered_build_options(cfg)
+        return cls(workspace, project, dut, phase, line_coverage_required=line_coverage, thresholds=thresholds,
+                   seed=seed, random_required=needs_random, enabled_stages=enabled_stages, build_options=build_options)
+
+    @cached_property
+    def layout(self):
+        """Return the registered project and testbench paths."""
+        return project_layout(self.workspace, self.dut, self.project)
+
+    @property
+    def root(self):
+        """Return the project root shared by file-oriented stage checks."""
+        return self.layout["root"]
+
+    @cached_property
+    def requirements(self):
+        """Load and validate the design requirements when a stage needs them."""
+        from ..workspace.specifications import contracts
+
+        return contracts(self.workspace, self.dut, self.project)[1]
+
+    @cached_property
+    def design(self):
+        """Read the maintained design contract for the selected DUT."""
+        from ..workspace.specifications import read_spec
+
+        return read_spec(self.root / self.layout["design_spec"], "design", self.dut)
+
+    @cached_property
+    def scenarios(self):
+        """Return scenario obligations after validating them against requirements."""
+        from ..workspace.specifications import verification_plan
+
+        return verification_plan(self.root, self.dut, self.requirements)
+
+    def audit(self, phase: str) -> dict:
+        """Evaluate an explicit prerequisite in the same task and policy context."""
+        return replace(self, phase=phase).check()
+
+    def success(self, **details) -> dict:
+        """Return one machine-readable success result for this exact phase."""
+        return success(self.phase, **details)
+
+    def failure(self, error_code: str, error: str, next_action: str, **details) -> dict:
+        """Return one structured, actionable failure without inferring evidence."""
+        return failure(self.phase, error_code, error, next_action, **details)
+
+    def check(self) -> dict:
+        """Dispatch one rule, translating missing or malformed inputs into a bounded diagnostic."""
+        from .rules import PHASE_MODULE, stage_rule
+
+        if self.phase not in PHASE_MODULE:
+            return self.failure("UT_ARTIFACT_INVALID", f"没有名为 {self.phase!r} 的项目检查。",
+                                "从 UTProject(action='audit') 列出的阶段中选择 phase。")
+        rule = stage_rule(self.phase)
+        try:
+            result = rule(self)
+        except CONTRACT_ERRORS as error:
+            return exception_failure(self.phase, "UT_STAGE_EVIDENCE_MISSING", error, artifact=self.project)
+        except Exception as error:
+            return internal_failure(self.phase, error)
+        return {**result, "phase": self.phase}
+
+
+def audit_project(workspace, dut, project="ut_project", phase="tests", *, line_coverage_required=None,
+                  build_options=None, thresholds=None, random_required=False, seed=None):
+    """Apply the requested phase rule with the supplied execution and coverage policy."""
+    return StageCheckContext(workspace, project, dut, phase, line_coverage_required=line_coverage_required,
+                             thresholds=thresholds, seed=seed, random_required=random_required,
+                             build_options=build_options).check()

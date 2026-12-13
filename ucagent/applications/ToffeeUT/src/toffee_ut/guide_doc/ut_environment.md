@@ -25,7 +25,7 @@
 | 异步流水提交 | `AsyncDriver.submit(request)` 或 `scoreboard.submit(request)` 返回句柄；调用方定义响应义务 |
 | 快照观察 | `SamplingMonitor(trigger, capture=...)` 的 `capture` 同步读取不可变快照。把 DUT 写入和 Driver 提交留给驱动路径 |
 | 直接比较 | `Scoreboard("name").check(expected=..., actual=...)` |
-| 关联与结束 | `Scoreboard.bind(execution, ...)` 显式指定时钟、匹配方式和响应预算。退出前显式调用 `finish(timeout_cycles=..., observe_cycles=...)` 校验事务守恒 |
+| 关联与结束 | `Scoreboard.bind(execution, ...)` 显式指定 driver、monitor、时钟、匹配方式和响应预算。退出前 `await scoreboard.finish(timeout_cycles=..., observe_cycles=...)` 校验事务守恒 |
 | 功能覆盖 | 直接信号按相位绑定给 `Execution(coverage=[...])`；事务快照在唯一消费路径采样。见 `guide_doc/ut_coverage.md` |
 | 组件释放 | 独立组件可用 `Execution(backend, drivers=[...], monitors=[...])` 登记。每个组件只登记一次，已绑定的 Scoreboard 由 Execution 先关闭 |
 
@@ -36,14 +36,34 @@
 
 ## 原生 DUT 与 seed
 
-新工程的 native_dut fixture 显式调用 `toffee_register_dut(dut)`，并把 seed 放入原生
-构造参数。已有工程可沿用直接返回 DUT、带 dut 的环境或 `_instances` 工厂的 fixture；
-会提前释放的工厂对象仍需显式登记。每个真实用例必须能关联到同次运行的 DUT 构建，
-不能用另一个自检的原生覆盖冒充。
+在根 fixture 中使用本轮编译的包，每例创建 DUT，在复位或驱动前调用 `toffee_register_dut(dut)`，最后调用 `Finish()`。已有 fixture 若直接返回 DUT 或持有 DUT 的环境，工具可识别其中的实例；需要录制复位在内的完整窗口、或工厂会提前释放实例时，应在推进仿真前显式登记。每个真实用例关联自己的原生构建。
 
-`RunToffee(seed=...)` 传递请求种子；已有 fixture 还需核对它确实使用该值。收据里有
-requested_seed 不证明原生构造器实际采用了该 seed，不据此声称多 seed 已生效。
-直接 `toffee run` 时模板 seed 默认 1。
+根 `conftest.py` 可用 `pytest_plugins` 登记工程内的 fixture 模块。正常和异常路径都要释放实例，可使用 `finally`、`request.addfinalizer`、上下文管理器或拥有实例的依赖 fixture。工厂按运行条件选择构造器时，用 `RunToffee(targets=["实际使用该 fixture 的节点"])` 核对这个 fixture 返回的原生类、包来源和构建。其他 fixture 或用例自行登记的实例不能代替它。
+
+使用 VCS 原生覆盖时，通过 `DUTClass(*toffee_ut_sim_args(DUTClass, *sim_args))` 构造；同一 fixture 可在其他后端用该调用传递参数。`toffee_ut_sim_args` 由 `RunToffee` 的受管执行提供。
+
+在 fixture 用 `request.config.getoption("toffee_ut_seed")` 读取本轮种子。仅在实际把它传给后端构造器时，追加 `request.node.user_properties.append(("toffee_ut_seed", seed))`，使运行保留 `declared_native_seed`。随机和可比较的试修需要核对这项声明；请求或声明值仍不能单独证明仿真器已采用该种子。以下是 Picker Verilator DUT 的 fixture 示例，导入和构造参数须与实际包匹配：
+
+```python
+import pytest
+
+from ut_project.dut.Queue import DUTQueue
+
+
+@pytest.fixture
+def native_dut(request, toffee_register_dut, toffee_ut_sim_args):
+    """Own and register this test's DUT before the environment resets it."""
+    seed = request.config.getoption("toffee_ut_seed")
+    dut = DUTQueue(*toffee_ut_sim_args(DUTQueue, f"+verilator+seed+{seed}"))
+    try:
+        toffee_register_dut(dut)
+        request.node.user_properties.append(("toffee_ut_seed", seed))
+        yield dut
+    finally:
+        dut.Finish()
+```
+
+fixture 阶段的 `Check` 核对根 `conftest.py` 的注册、公开名称（含 `@pytest.fixture(name="native_dut")`）以及 fixture 交给用例的对象。`evidence="declaration"`、`cleanup="unverified"` 表示声明已核对，资源释放尚未实测。要证明正常或异常退出后释放了实例，用专门自检观察该实例的 `Finish` 等调用；单凭 pytest teardown 通过无法判断。
 
 ## 完整用例示例
 
@@ -84,6 +104,8 @@ async def test_order_after_backpressure(env):
 `@pytest.mark.modelcheck`，上游替身自检 `@pytest.mark.mockcheck`；真实 DUT 基础事务
 API 用例 `@pytest.mark.api`，约束随机场景 `@pytest.mark.random` 并保留实际 seed 接线。
 这些标记只能分类真实执行节点，不能自动证明已检查语义或原生构造器用了请求 seed。
+分批 Mock 自检时，让测试文件名或用例名能识别完整组件名，例如 `mock_bus.py` 对应
+`test_mock_bus`。`test_mock_ab` 不覆盖另一个名为 `mock_a` 的组件。只计本任务 seed 的结果。
 辅助覆盖组显式 `capture=False`，这样自检期间仍能做局部采样和断言。通过 `report()` 检查
 局部命中，通过同次 `RunToffee` 的功能覆盖 JSON 核对自动汇总的组。
 

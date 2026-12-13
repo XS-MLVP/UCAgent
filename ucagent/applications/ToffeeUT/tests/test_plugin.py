@@ -1,21 +1,24 @@
 """Exercise real UCAgent configuration, resources, tools and skill-independent stage gates."""
 
+from importlib import import_module
 from pathlib import Path
 import re
 import json
 import site
+import subprocess
+import sys
 import tomllib
 
 import pytest
 import yaml
 from packaging.requirements import Requirement
 
-from toffee_ut.audit import summarize
-from toffee_ut.coverage import configured_thresholds
+from toffee_ut.verification_report.summary import summarize
+from toffee_ut.simulation.native_coverage import configured_thresholds
 from toffee_ut.plugin import get_plugin
 from toffee_ut.tools import BuildToffeeDUT, CoverageInfo, RunToffee, UTProject, UTBatchWrite
-from toffee_ut.waveform import WaveInfo
-from toffee_ut.sources import capture_source_documents, record_source_documents
+from toffee_ut.tools.wave_info import WaveInfo
+from toffee_ut.workspace.spec_sources import capture_source_documents, record_source_documents
 from ucagent import VerifyAgent
 from ucagent.core.agent.configuration import resolve_task_configuration
 from ucagent.core.plugins import LoadedPlugin, load_plugin, validate_plugin
@@ -26,6 +29,44 @@ from ucagent.util.config import Config, _merge_config_file
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_offline_cli_loads_rules_independently_of_ucagent_checkers(tmp_path):
+    """Reading the audit catalog must not load agent adapters until a caller asks for a Checker."""
+    script = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import toffee_ut.cli
+from toffee_ut import checkers
+from toffee_ut.checkers.project_audit import StageCheckContext
+from toffee_ut.checkers.rules import stage_rule
+assert callable(stage_rule('plan'))
+from ucagent.util.config import Config
+for cfg in (None, Config({'runtime_options': {}})):
+    StageCheckContext.from_config('.', 'project', 'Block', 'fixture', cfg)
+    assert 'toffee_ut.tools' not in sys.modules
+assert 'toffee_ut.checkers.phases' not in sys.modules
+assert 'ucagent.core.checkers.base' not in sys.modules
+assert set(checkers.__all__) <= set(dir(checkers))
+from toffee_ut.checkers import ToffeeUTChecker
+from toffee_ut.checkers.phases import ToffeeUTChecker as defined_checker
+assert ToffeeUTChecker is defined_checker
+"""
+    subprocess.run([sys.executable, '-B', '-c', script, str(ROOT / 'src')], cwd=tmp_path, check=True)
+
+
+def test_workflow_selectors_resolve_to_their_own_entry_and_stage_file():
+    """Keep every selectable workflow paired with its own preparation, stages and resources."""
+    plugin = validate_plugin(get_plugin())
+    assert plugin.default_workflow_name == 'ut'
+    assert [w.name for w in plugin.workflows] == ['ut', 'review', 'fix', 'adopt', 'bug_review']
+    for workflow in plugin.workflows:
+        entry = import_module(f'toffee_ut.workflows.{workflow.name}')
+        assert workflow.template_context_factory is entry.prepare_context
+        assert workflow.config_file == Path(entry.__file__).with_suffix('.yaml')
+        assert workflow.guide_doc_paths == (plugin.root / 'guide_doc',)
+        assert workflow.skill_paths == ((plugin.root / 'skills',) if workflow.name in {'ut', 'adopt'} else ())
+        assert callable(workflow.prepare_workspace) == (workflow.name == 'ut')
 
 
 def test_descriptor_manifest_packaging_and_mcp_contracts(tmp_path):
@@ -39,8 +80,7 @@ def test_descriptor_manifest_packaging_and_mcp_contracts(tmp_path):
     reader_specs = []
     for requirements in (metadata["dependencies"], plugin.python_requirements, (ROOT / "requirements.txt").read_text().splitlines()):
         packages = {item.name: item.specifier for item in map(Requirement, requirements)}
-        assert "wavekit" not in packages
-        reader_specs.append(packages["pywellen"])
+        reader_specs.append((packages["pywellen"], packages["wavekit"]))
     assert reader_specs[0] == reader_specs[1] == reader_specs[2]
     cfg = Config({"runtime_options": {}, "write_dirs": ["ut_project"], "un_write_dirs": []})
     for cls in (UTProject, BuildToffeeDUT, WaveInfo, CoverageInfo, UTBatchWrite):
@@ -49,6 +89,38 @@ def test_descriptor_manifest_packaging_and_mcp_contracts(tmp_path):
         assert schema["additionalProperties"] is False
     assert to_mcp_tool(RunToffee()).parameters["additionalProperties"] is False
     assert not any("unit_test" in str(value) for value in plugin.python_requirements)
+
+
+def test_precompiled_simulator_requires_unambiguous_selection(tmp_path, monkeypatch):
+    """Never default a supplied unclassified package to Verilator or import it."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
+    package = tmp_path / 'compiled'
+    package.mkdir()
+    entry = package / '__init__.py'
+    entry.write_text("raise AssertionError()\nclass Other:\n    SIMULATOR = 'vcs'\nclass DUTBlock: pass\n")
+    options = {'runtime_options.ut_dut_package': 'compiled'}
+    def resolve():
+        """Resolve the real workflow with the staged native package."""
+        return resolve_task_configuration(str(tmp_path), 'Block', plugins=[LoadedPlugin(get_plugin(), 'toffee-ut', 'test')],
+                                          applications=['toffee-ut:ut'], cfg_override=[options])
+    with pytest.raises(ValueError, match='ut_simulator'):
+        resolve()
+    options['runtime_options.ut_native_build_recipe'] = {'source_file': 'inputs/Block.sv'}
+    with pytest.raises(ValueError, match='ut_simulator'):
+        resolve()
+    options['runtime_options.ut_native_build_recipe']['simulator'] = 'vcs'
+    assert resolve().cfg.runtime_options.ut_simulator == 'vcs'
+    del options['runtime_options.ut_native_build_recipe']
+    options['runtime_options.ut_simulator'] = 'uvs'
+    result = resolve()
+    assert '已提供' in result.template_context['UT_NATIVE_BUILD_GUIDANCE']
+    assert result.cfg.runtime_options.ut_line_coverage is False
+    entry.write_text("class DUTBlock:\n    SIMULATOR: str = 'gsim'\n")
+    with pytest.raises(ValueError, match='disagree'):
+        resolve()
+    del options['runtime_options.ut_simulator']
+    assert resolve().cfg.runtime_options.ut_simulator == 'gsim'
 
 
 @pytest.mark.parametrize("documents", [True, False])
@@ -81,26 +153,20 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
     ]
     assert list(stages) == original + ['follow_up_failed_cases']
     assert stages['follow_up_failed_cases'].skip
-    old_workflow = _merge_config_file(
-        Config(), ROOT.parent / "UnitTest/src/unit_test/workflows/unittest.yaml", []
+    workflow = _merge_config_file(
+        Config(), ROOT / "src/toffee_ut/workflows/ut.yaml", []
     ).as_dict()
     def stage_names(items):
         """Yield every nested name to detect missing or silently merged stages."""
         for item in items:
             yield item.name
             yield from stage_names(item.get_value("stage", []))
-    def old_names(items):
-        """Yield original stage IDs without checking legacy tools or implementation."""
+    def declared_names(items):
+        """Yield the current workflow's declared IDs in order."""
         for item in items:
             yield item["name"]
-            yield from old_names(item.get("stage", []))
-    expected = list(old_names(old_workflow["stage"])) + ['follow_up_failed_cases']
-    at = expected.index("functional_line_mapping_gap_analysis")
-    expected[at:at + 1] = ["functional_source_review", "functional_line_mapping_gap_analysis",
-                            "functional_specification_review"]
-    at = expected.index("line_coverage_analysis_and_improvement")
-    expected[at:at + 2] = reversed(expected[at:at + 2])
-    assert list(stage_names(result.cfg.stage)) == expected
+            yield from declared_names(item.get("stage", []))
+    assert list(stage_names(result.cfg.stage)) == list(declared_names(workflow["stage"]))
     assert result.cfg.get_value("runtime_options.ut_document_mode") == ("provided" if documents else "derive")
     assert result.template_context["DESIGN_SPEC"] == "ut_project/docs/spec/design/Block.md"
     assert result.cfg.manager_tools == ["RunToffee"]
@@ -120,13 +186,24 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
         for item in items:
             yield item
             yield from all_stages(item.get_value("stage", []))
-    from toffee_ut.stage_audit import RESTORED_PHASES
+    from toffee_ut.checkers import ToffeeUTBatchChecker, ToffeeUTChecker
+    from toffee_ut.checkers.rules import PHASE_MODULE, stage_rule
+    from toffee_ut.tools import ProjectArgs
+    registered = {cls.__name__: cls for cls in loaded.plugin.checkers}
+    assert set(ProjectArgs.model_json_schema()['properties']['phase']['enum']) == set(PHASE_MODULE)
     for stage in all_stages(result.cfg.stage):
         checkers = stage.checker if stage.has_attr("checker") else []
-        assert all(row.clss in {"ToffeeUTChecker", "ToffeeUTBatchChecker", "ToffeeUTFollowupChecker", "HumanChecker"}
-                   for row in checkers)
-        assert all(row.args.phase in RESTORED_PHASES | {"inputs", "design", "plan", "environment", "tests", "triage", "final"}
-                   for row in checkers if row.clss in {"ToffeeUTChecker", "ToffeeUTBatchChecker"})
+        for row in checkers:
+            if row.clss == "HumanChecker":
+                continue
+            cls = registered[row.clss]
+            if issubclass(cls, ToffeeUTChecker):
+                assert cls is not ToffeeUTChecker
+                assert row.args.phase in cls.accepted_phases
+                assert callable(stage_rule(row.args.phase))
+                if issubclass(cls, ToffeeUTBatchChecker):
+                    action, guide = cls.phase_actions[row.args.phase]
+                    assert action and guide in stage.reference_files
         if stage.has_attr("skill_list"):
             assert stage.force_use_skill is False
             assert set(stage.skill_list) <= available
@@ -187,7 +264,7 @@ def test_reopened_workflow_does_not_map_its_own_design_spec(tmp_path, monkeypatc
     specification = next(stage for stage in result.cfg.stage if stage.name == "functional_specification_analysis")
     review = next(stage for stage in specification.stage if stage.name == "functional_source_review")
     mapping, checks = review.stage
-    assert mapping.skip and checks.checker[0].args.phase == "checkpoints"
+    assert mapping.skip and checks.checker[0].args.phase == "specification_review"
     assert result.cfg.runtime_options.ut_document_mode == "derive"
     assert inventory.read_text() == saved
 
@@ -205,6 +282,7 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
         plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")], applications=["toffee-ut:ut"],
         cfg_override=[{"common.agent.backend.key_name": "blank"}, {"skill.use_skill": skills}, {"common.agent.langfuse.enable": False},
                       {"runtime_options.ut_rtl_dirs": ["inputs/Block.sv"]},
+                      {"runtime_options.ut_simulator": "verilator"},
                       {"runtime_options.ut_documents": ["inputs/interface.md"]},
                       {"vmanager.llm_suggestion.check_fail_refinement.enable": False},
                       {"vmanager.llm_suggestion.check_pass_refinement.enable": False}],
@@ -216,14 +294,15 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
         assert "划定涉及的构建和 RTL 行范围" in coverage_tasks
         assert "补用例默认用 RunToffee(targets=[精确节点])" in coverage_tasks
         assert 'CoverageInfo(view="delta", run=...)' in coverage_tasks
-        assert "继续处理必验缺口及未达目标" in coverage_tasks
-        assert "无需覆盖或审阅先通过" in coverage_tasks
+        assert "VCS 用 RunToffee() 获取新全量" in coverage_tasks
+        assert "继续处理必验缺口及未达目标的指标" in coverage_tasks
+        assert "不必等覆盖或审阅阶段先通过" in coverage_tasks
         assert "可选提交 coverage_batch" in coverage_tasks
-        assert "不阻止全量" in coverage_tasks
-        assert "只复核变动和受影响的审阅条目" in coverage_tasks
+        assert "不阻止全量运行" in coverage_tasks
+        assert "审阅只复核变动和受影响条目" in coverage_tasks
         assert "{OUT}" not in coverage_tasks and "{DUT}" not in coverage_tasks
         full_tasks = "\n".join(stages["comprehensive_verification_and_bug_analysis"].task())
-        assert "完整选择" in full_tasks and "复用 full" in full_tasks
+        assert "完整选择" in full_tasks and "复用已有的完整运行" in full_tasks
         assert (project / "guide_doc/ut_contracts.md").is_file()
         assert (project / "guide_doc/ut_methods.md").is_file()
         skill_root = project / ".ucagent/skills"
@@ -321,9 +400,10 @@ def test_root_project_can_be_scaffolded_without_a_root_template_target(tmp_path,
 
 def test_guide_examples_obey_the_actual_contract_parser(tmp_path, checked_evidence, project):
     """Complete maintained guide examples are executable contract fixtures rather than fragments."""
-    from toffee_ut.audit import audit_project, read_spec
-    from toffee_ut.case_pack import parse_case_submission, validate_case_links
-    from toffee_ut.project import scaffold
+    from toffee_ut.workspace.specifications import read_spec
+    from toffee_ut.checkers.project_audit import audit_project
+    from toffee_ut.failure_review.report_documents import parse_case_submission, validate_case_links
+    from toffee_ut.workspace.project_setup import scaffold
     package = ROOT / "src/toffee_ut"
     guide = (package / "guide_doc/ut_contracts.md").read_text()
     examples = re.findall(r"````markdown\n(.*?)^````$", guide, re.M | re.S)

@@ -24,7 +24,7 @@ license: MPL-2.0
 | 输出采样 | SamplingMonitor / 协议 Monitor | 相位、有效、解码、不可变值 | 无界队列、无丢拍诊断的采样器 |
 | 关联与响应检查 | Agent / Scoreboard | 独立模型、key、延迟、比较 | expected 队列和独立超时实现 |
 | 功能覆盖 | CoverGroupDef 等 | 覆盖语义和目标 | 手写另一份 JSON 计数 |
-| 原生覆盖 | toffee run / RunToffee | 构建、映射、口径 | 手写或伪造收据 |
+| 原生覆盖 | `RunToffee`、`CoverageInfo`，见 `guide_doc/ut_coverage.md` | 构建、映射、后端口径 | 手写或伪造收据 |
 | 证据不足的已执行用例 | uncertain 标记 | 原因和追溯 | 把缺证据写成 PASS |
 
 ## 选型步骤

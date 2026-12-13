@@ -1,50 +1,48 @@
 
-# 分阶段的验证工件与门禁
+# 各阶段要交付的验证证据
 
 ## 阶段顺序与已有工程
 
-`toffee-ut:ut` 逐项保留原工作流的 20 个顶层职责和相应的子阶段。阶段不因缺文档而
-合并：`runtime_options.ut_document_mode=provided` 时复核现有独立规格，`derive` 时只
-写 `inferred`/`open` 候选，直到取得独立依据才可写 `confirmed`。已有 schema2 工程使用
-原 `workspace.json`、`ucv.json`、fixture 和测试，不创建平行实现。
+`toffee-ut:ut` 有 21 个顶层阶段及相应子阶段，最后一阶段按任务启用。`ut_document_mode`
+默认 `auto`：发现规格时按 `provided` 复核资料；没有时按 `derive` 从实际输入推导候选，
+没有独立依据的要求保持 `inferred` 或 `open`。已有 schema 2 工程沿用其登记和测试。
 首次接手局部任务可先使用 `toffee-ut:adopt`，格式见 `guide_doc/ut_adoption.md`。
 主流程默认仍为完整配置；显式 `ut_task` 与 `ut_task_stages` 只选择本次工作时，
 不要求认证所有未涉及阶段，也不把它们算作完成。所选检查依赖未满足时报告并确认，
 不要自动扩大任务或放松验收；只选子阶段不包含父阶段汇总工作。
-未发现可逐物理行审阅的原始文档时，只跳过逐行映射；规格复核仍核对功能点、检查点与
-现有依据。补充文本规格后重新启动并执行逐行映射。PDF 可作为需求来源，但
-不能按二进制字节生成物理文本行号；先提供可追溯的 `.md`、`.txt` 或 `.rst` 文本版本。
+逐行映射只处理原始 `.md`、`.txt` 和 `.rst` 文本。PDF 可以作为需求来源，但不按二进制内容生成行号。没有可映射文本时只跳过逐行映射，规格复核仍核对功能点、检查点与现有依据。需要映射 PDF 中的要求时，请操作者提供可追溯的文本版本并重新启动任务。
 
-`runtime_options.ut_line_coverage` 默认 `true`，原生行覆盖必须有当前数据与逐缺口复核，
-不会因为未采集而自动跳过。只有本次任务明确不要求时才显式关闭或在任务选择中不涉及。
+`runtime_options.ut_line_coverage` 默认随仿真器决定：Verilator 和 VCS 启用原生行覆盖，
+GSim 和 UVS 不支持此阶段。启用后必须有当前数据并复核可定位缺口，具体口径见 `guide_doc/ut_coverage.md`。
 `ut_reference_model`、`ut_mock_components`、`ut_human_env_spec_review` 和
-`ut_human_env_review` 默认 `false`；如任务需要在运行前显式启用。所有阶段节点保留。
+`ut_human_env_review` 默认 `false`；如任务需要，请操作者在运行前启用。
 启用人工阶段时还需要实际人工审核，文本记录不代替批准。
 
-职责与主要机器验收如下；每阶段都要运行 `Check`，修复诊断后才 `Complete`。Skill 可选，
-不用它仍按 guide_doc、现有资料、代码和真实运行完成相同义务。
+以下按 YAML 次序列出主要职责。各执行阶段调用 `Check`，修复诊断、记录阶段日志，再
+调用 `Complete`。Skill 可选，关闭时按参考文件、代码和实际证据完成同样的检查。
 
 | 阶段 | 对应产物与实际验收 |
 |---|---|
 | 需求分析与规划 | `UTProject inspect/scaffold` 的输入盘点与可继续维护的设计规格 |
 | DUT 功能理解 | 有来源的要求、已登记 DUT 环境、接口/位宽/时序缺口 |
-| 功能规格分析 | `behavior_groups`、`checkpoints`、原始文档物理行映射与规格复核记录 |
+| 功能规格分析 | 先核对行为分组及可判定的功能承诺，再设计每条要求的激励、观察和比较；有原始文本时复用已核对版本的物理行映射，复核其中是否遗漏独立承诺 |
 | 规格细化 | 验证规格中完整的类别 × 结果域矩阵与场景处置 |
 | 静态 Bug 分析 | `guide_doc/ut_static_review.md` 的逐文件 RTL 分析及候选 |
-| DUT 创建与 fixture | 真实 DUT 包、根 fixture、注册与生命周期；不认纯 Python 替身为 RTL |
-| 覆盖组、覆盖点与批量检查 | 按 `guide_doc/ut_coverage.md` 建有语义的 bin 和观察路径 |
+| DUT 创建与 fixture | 创建阶段核对当前包和构建依据；fixture 阶段核对根注册、公开名称和声明的返回值。父阶段核对该入口与目标 DUT 包的关联。fixture 检查不证明实例已取得或释放；实际运行和专门自检另行核对 |
+| 覆盖组、覆盖点与批量检查 | 以设计 checkpoint ID 核对相应点或组的定义；父阶段核对采样接线。按 `guide_doc/ut_coverage.md` 在执行阶段查看本轮实际计数 |
 | 环境及子阶段 | Bundle、唯一驱动、监视器、env 和有区分性的独立自检；Mock/人工审核依任务启用 |
 | 事务 API | 定义实际接受/完成而非 raw pins 的入口 |
-| 模型与模型 fixture | 独立答案或性质、模型自检，不照抄实现 |
+| 参考模型、模型 fixture（两个阶段） | 启用时实现独立答案或性质与模型自检，不照抄 RTL |
 | API 功能测试 | 带真实原生 DUT 注册的定向结果 |
 | 模板 | 每个 active 场景有测试入口，未实现模板不能意外 PASS |
-| 全面测试与分批实现 | 真正执行比较和完成义务，保留原始 FAIL |
+| 全面测试与分批实现 | 分批核对本任务 seed 下各 active 场景的 DUT 节点；父阶段再核对完整选择、归因和晚于全量的同条件定向结果 |
 | 用例复核 | 逐需求回查断言、合法域和实际执行；当前完整运行的功能覆盖按 `guide_doc/ut_coverage.md` 达标 |
 | 静态候选动态验证 | 每个候选给当前证据、缺证据或反证，不把静态怀疑称作动态缺陷 |
-| 原生覆盖提升 | 用 CoverageInfo 审阅签名原生计数的零点、责任及补例，缺少行计数时排查采集 |
-| 约束随机 | 适用时用真实 DUT 与可复现 seed；不适用给明确理由 |
-| 全局复核 | 核对完整选择、问题分类、残余和同轮原件，重查功能覆盖目标 |
-| Bug 归档 | `UTProject summary` 生成报告；`rtl` 问题逐节点校验 WaveInfo 观察和根因分析，阶段完成仍需功能覆盖达标 |
+| 约束随机 | 每个声明场景给出已测节点或不适用理由，核对真实 DUT 和所用种子 |
+| 原生覆盖提升 | 用 `CoverageInfo` 审阅本轮原生覆盖；缺少行计数时排查采集 |
+| 全局复核 | 对账规格矩阵的必验 `gap`、完整选择、后续定向冲突和问题分类，按本次任务复核覆盖与残余 |
+| 缺陷归档 | `UTProject(action="summary")` 生成报告；`rtl` 问题逐节点校验 `WaveInfo` 观察和根因分析，阶段完成仍需功能覆盖达标 |
+| 失败用例后续处理 (`follow_up_failed_cases`) | `ut_case_followup` 为 `reproduce` 或 `fix` 时，用 `ReviewUTCase(action="list")` 核对选择，按 `guide_doc/ut_bug_review.md` 逐例交付。本轮未选中失败时无需建立 CASE |
 
 模板阶段可以保留显式失败入口；进入实现验收后，测试体仅含立即 `pytest.fail(...)`、
 `assert False`、`raise AssertionError(...)`、`pass`、常量断言或 `return None`（可带说明文档）的已知空模板不能获得
@@ -61,11 +59,9 @@ API 功能与随机阶段可接受 PASS，或保留经核验的原始 call 阶�
 `guide_doc/ut_results.md`、`guide_doc/ut_waveform.md` 为每个问题节点提供通过验证的
 可从原波形读回的信号取值及事件级分析。失败节点的实际 native class/source 还须匹配本 DUT 的
 manifest 构建身份；仅写 rtl 分类或登记其他 native DUT 不足以通过。角色、随机场景
-和 seed 条件不变，原始 FAIL 不改为 PASS。ERROR、INCOMPLETE、未确认或缺证据的 FAIL
+和 seed 也要逐项核对。ERROR、INCOMPLETE、未确认或缺证据的 FAIL
 不能使用此接受路径，已知设施错误须先修复；环境、模型和 Mock 自检仍须整体 PASS。
-当前失败节点仍须通过已知空模板检查，问题归因记录不能替代场景实现；只核对本次节点，
-不要求定向 API 验收前完成未选中的后续模板。
-API 定向执行不额外要求完整回归、覆盖达标或关闭无关残余；最终交付门禁保持不变。
+定向 API 验收只核对本次节点，不要求先完成其他模板或全量回归。
 
 条目较多时可按 `guide_doc/ut_batch_writing.md` 使用 `UTBatchWrite` 批量维护结构化记录；
 覆盖零点可直接从当前证据展开。Skill 不启用时也可使用，写入不替代分析和 Check。
@@ -89,13 +85,13 @@ checkpoints:
     comparison: 与独立输入 FIFO 按身份、payload 和顺序比较，并结清在途条目
 ```
 
-这只是新增字段的形状；完整 `kind: design` 工件和 `basis` 状态见
+完整 `kind: design` 工件和 `basis` 状态见
 `guide_doc/ut_contracts.md` 的完整设计规格示例。每个要求都需要行为归属和检查点，
-源码行映射只能指向已声明的检查点。
+原始规格的物理行映射指向已声明的检查点，或使用下述 `IGNORE`。
 
-已有非空输入文档时，在 `docs/spec/verification/<DUT>-line-map.md` 中按实际盘点路径
+盘点到非空文本原文时，在 `docs/spec/verification/<DUT>-line-map.md` 中按实际路径
 记录每条非空物理行；映射可指检查点 ID 或 `IGNORE` 并说明理由。一次区间不超过 100
-物理行。内容变化时按实际原文重审相应文件的映射与行号。没有输入文档时核对设计依据即可。
+物理行。内容变化时按实际原文重审相应文件的映射与行号。没有可映射文本时直接核对设计依据。
 
 完整行映射示例使用本轮盘点的来源路径和实际行号。
 
@@ -123,9 +119,9 @@ sources:
 ```
 ````
 
-先完成逐行映射，再在规格复核子阶段对照原文、功能要求和检查点，检查引用的含义是否一致、
+完成适用的逐行映射后，在规格复核子阶段对照原文、功能要求和检查点，检查引用的含义是否一致、
 一段原文里的独立要求是否都已纳入检查方案。修正后同步受影响的引用，在阶段日志记录核对范围、
-修正和未确认项。首次提交映射后调用 `Check`。如果它列出版本已变的来源，先按提示刷新盘点，
+修正和未确认项。首次提交映射后调用 `Check`。原始文档变更后，先请操作者确认新版本并重启任务，再用 `UTProject(action="inspect")` 盘点，
 读取并复核对应文件，修正受影响行，再调用 `Check(stage_args={"reviewed_sources":["inputs/queue-interface.md"]})`。
 只提交已复核的路径。同样的行号仍适用时，可以保留该条映射。
 
@@ -133,7 +129,7 @@ sources:
 
 环境、补充测试、覆盖、随机和最终复核写到既有工程
 `docs/reviews/<DUT>-stage-evidence.md`。`source` 引用实际的工作区文件，可带 `#章节`。
-引用以当轮签名运行、具体用例及覆盖计数为依据，记录观察与下一步。
+引用以当轮运行、具体用例及覆盖计数为依据，记录观察与下一步。
 
 完整示例中的路径、运行与观察应使用本任务实际完成的复核内容。
 
@@ -169,9 +165,9 @@ reviews:
 ```
 ````
 
-同一条目可记录 `env_spec_review`、`env_review`、`line_coverage`、`random`、`review`。
+在 `reviews` 下为适用阶段分别填写 `env_spec_review`、`env_review`、`refine_tests`、`line_coverage`、`random` 或 `review` 条目。每条写明 `observation`、`source` 和 `next_action`。
 人工复核阶段默认跳过，只有明确启用才需真实人工反馈；不得仅写评语即声称人工已批准。
-`refine_tests`、`line_coverage` 和综合 `review` 使用当前签名运行的 `run`。`refine_tests` 的
+`refine_tests`、`line_coverage` 和综合 `review` 使用当前运行记录的 `run`。`refine_tests` 的
 `observation` 记录逐场景断言与完成义务的复核结果。随机阶段按当前运行中的实际节点核对。
 
 随机阶段的 `random` 条目对每个已声明场景增加 `strategies`；`not-applicable` 需
@@ -180,9 +176,9 @@ reviews:
 随机和原生覆盖一起收尾时，先定向运行随机场景，`random` 条目省略 `run`，由当前 `nodeid`
 的适用运行对账；合批全量发布后复核实际节点和 seed。
 原生覆盖阶段的 `line_coverage` 条目增加 `uncovered` 数组。本轮 `CoverageInfo` 返回的
-每个零计数物理行记录 `source`、`line`、`status` 与独立 `reason`。`optional` 只能按
+每个可定位的零计数物理行记录 `source`、`line`、`status` 与独立 `reason`。`optional` 只能按
 `guide_doc/ut_coverage.md` 的项目依据及阈值处置，必验零点用 `gap`。
-全部已采集 branch/toggle 零点也需处置，可用精确 `metric/point`，或显式
+`CoverageInfo` 返回的 branch/toggle 零点也需处置，可用精确 `metric/point`，或显式
 `metric/source/line/group: {scope: source-line}` 组。先用
 `CoverageInfo(metric="toggle", view="groups")` 的分页目录取得真实零点数及 selector，
 再按 `guide_doc/ut_coverage.md` 的完整合同和示例审阅，不需先将所有 point 读入上下文。
