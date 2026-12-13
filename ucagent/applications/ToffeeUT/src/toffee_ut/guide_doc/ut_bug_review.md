@@ -3,19 +3,23 @@
 
 ## 在长期工程中复核或试修
 
-在 `review`、`fix` 或 UT 的后续阶段，先调用 `ReviewUTCase(action="list")` 查看本次要处理的 CASE。所有后续调用都用返回的完整 `nodeid`。不用自己建目录或调用 CLI。
+在 `toffee-ut:review` 的 `reproduce_cases`、`toffee-ut:fix` 的 `verify_candidate_cases` 或 `toffee-ut:ut` 的 `follow_up_failed_cases` 阶段，先调用 `ReviewUTCase(action="list")`。后续操作使用返回的完整 `nodeid`（含参数 ID）。按可用证据复核或试修，由工具准备副本。
+
+独立复核列出的 `docs/bugs/closed/` 档案仅供读取原件，不再复跑或追加记录。
 
 沿用原报告目录的 `BUG-<编号>-CASE-<编号>-<描述>`，在 `report.md` 同目录使用 `reproduce.md` 或 `fix.md`。标题使用 `list` 返回的 `reproduce_title` 或 `fix_title`，标题前后各留一行空行。录入前可把草稿交给 `ReviewUTCase(action="check_format", document="reproduce" 或 "fix", nodeid=..., markdown=...)`，由工具返回应使用的路径和标题。录入、发布以及阶段验收仍会检查实际记录。
 
-1. **原版复核**：已验收的复现直接复用。其余调用 `reproduce` 用原 DUT、原测试、原种子复跑。查看本例原诊断和复跑结果，按模板用 `record_reproduction` 提交 Markdown。`refs` 从返回的 `review_root` 起算，如 `baseline/ut_project/...`；`replay_run` 由工具填写。调用 `publish_reproduction` 交付，不建 `fix.md`。
-2. **授权试修**：只处理已核验的 RTL 复现。调用 `prepare_fix` 取得 `candidate_directory` 和 `editable_rtl`；先读相关候选，再用 `edit_rtl` 指定 `source`、唯一的 `old` 与 `new`。用 `fix` 按原配方重编并复验原用例。编译并复验完成后，用 `record_fix` 提交本例预期和未测范围；工具附实际 diff，不手抄。缺构建记录或运行没完成时保留实际诊断，不填写已复验。
+1. **原版复核**：`toffee-ut:review` 或单元测试后续阶段复用已验收的复现；其余调用 `reproduce` 用原 DUT、原测试、原种子复跑。查看本例原诊断和实际结果，用 `record_reproduction` 提交 Markdown。`refs` 从返回的 `review_root` 起算，如 `baseline/ut_project/...`；`replay_run` 由工具填写。调用 `publish_reproduction` 交付。
+2. **授权试修**：`toffee-ut:fix` 直接使用已验收的同一 RTL 首错复现；单元测试后续阶段先完成原版复核再继续。须具备可核验原构建配方及种子证据。调用 `prepare_fix` 取得 `candidate_directory` 和 `editable_rtl`；先读候选文件，再用 `edit_rtl` 指定 `source`、唯一的 `old` 与 `new`。调用 `fix` 按原配方重编并复验原用例，完成后用 `record_fix` 提交预期与未测范围。工具附实际 diff。缺构建记录或运行未完成时保留诊断。
 3. **发布**：`publish` 验收试修，也可只发布复核。记录追加到 `list` 中 `report.md` 所在目录。仅复现新增 `reproduce.md`、`reproduce.log`；试修验收后追加 `fix.md`、`fix.log` 和 `candidate.diff`。只链接本例交付文件，不链接临时副本或其他 CASE。原版报告、波形、运行文件不改；流程 YAML 不交付。不同的已有记录不能覆盖。
 
-如果确实要说明复跑波形，先用 `ReviewUTCase(action="replay_wave", nodeid=..., wave={...})` 读取本次复跑的原波形。`wave` 使用 `WaveInfo` 的参数（不填 `test_case_name` 或 `run`）；在 YAML 的本例字段中附上 `waveform_evidence`，格式同缺陷报告。要说明某个边沿，查看沿前沿后的时钟值，不把单点电平当边沿。只查日志时，把测试代码的采样方式和日志实际证明的首错分开写；明确说本次没有用波形核对采样沿，不写“测得同一上升沿／下降沿”。
+仅在 `toffee-ut:review` 或 `toffee-ut:ut` 的复核阶段重放原版波形；`toffee-ut:fix` 使用已验收的复现。复核时，若执行副本中的本次复跑波形可用，用 `ReviewUTCase(action="replay_wave", nodeid=..., wave={...})` 读取。`wave` 使用 `WaveInfo` 的信号和窗口参数（不填 `nodeid`、`test_case_name` 或 `run`）。引用观察时，在 YAML 的本例字段下填 `waveform_evidence` 列表：写 `nodeid`、返回的 `waveform` 和 `signal_groups`、所选事件的 `at_time` 和全部 `values`（位串加引号），再用 `analysis` 解释它们与独立要求的关系。判断边沿要看沿前沿后的值。只查日志时，分别写代码定义的采样方式、实际首错及本次未核对采样沿的限制。
+
+GSim 试修只可编辑原构建记录绑定、且列在 `editable_rtl` 中的单一 `.fir` 输入。原 DUT 不支持录制时，明确标出缺失的观察，不能用推测补写波形证据。
 
 ## 独立调试任务 `bug_review`
 
-已有独立复核工作区时，`handoff/` 保存 UT 初判，`baseline/` 是原版的复现副本。使用 `ReviewCase` 和文件工具，按 CurrentTips 处理所选用例。下方的正文和字段与任务内复核共用。
+`toffee-ut:bug_review` 在已准备的独立工作区运行。`handoff/<原 run-id>/<CASE>/` 保存单元测试初判；`baseline/` 是原版复现副本。先调用 `ReviewCase(action="reproduce")`，再把以下复核记录写到 `handoff/` 内各自报告旁。这个工作流不提供复跑波形查询；只引用来源明确的已有观察，日志不足以证明本轮采样沿。
 
 在原报告旁保存记录后，用 `ReviewCase(action="check_format", nodeid=..., document="reproduce" 或 "fix")` 检查。两个标题分别为 `# <BUG 编号>-<CASE 编号> <模块> 问题复核记录` 和 `# <BUG 编号>-<CASE 编号> <模块> 修复验证记录`，编号与原报告目录一致，无需带目录中的描述。格式检查只读文件，可在等待仿真结果时使用。
 
@@ -35,7 +39,7 @@
 
 ```yaml
 kind: review_decision
-replay_run: <复跑工具返回的 run>
+replay_run: baseline/ut_project/results/toy-replay
 cases:
   testbenches/queue/tests/test_fifo.py::test_order:
     verdict: rtl
@@ -49,32 +53,41 @@ cases:
 ```
 ````
 
-仅复现时到这里结束，不建空的 `fix.md`。任务内提交可省略模板中的 `replay_run`；独立 Bug Review 手写文件时保留。
+仅复现时到这里结束，不建空的 `fix.md`。用 `ReviewUTCase` 提交可省略 `replay_run`；用 `ReviewCase` 独立调试时，填 `reproduce` 返回的实际 `run`。
 
 ## 《修复验证记录》：同目录的 `fix.md`（尝试修复时）
 
-只改已复现且确认为 RTL 错误的用例所涉及的 RTL。若同组有模型错误或原因未明的用例，另为确认是 RTL 错误的用例准备修复工作区。在 `candidate/` 修改后调用 `ReviewCase(action="fix")`，用原构建参数重新编译 DUT，再用同一种子跑原用例、模型和断言。
+只改已复现且确认为 RTL 错误的用例所涉及的 RTL。独立调试时，若同一选择中有模型错误或原因未明的用例，只为确认是 RTL 错误的用例准备另一个试修工作区。在允许的 `candidate/` 路径修改后调用 `ReviewCase(action="fix")`，用返回的 `run`、`statuses` 和 `patch` 写本例 `fix.md`。以下接续 Queue 教学示例；按本次实测替换示例值。
 
 ````markdown
 
 # BUG-001-CASE-001 Queue 修复验证记录
 
-**改了哪里：** <文件、行号；原来怎么算，现在怎么算。受管流程会附实际编译的 diff。>
+**改了哪里：** `inputs/queue.sv:42` 的读指针更新只依赖有效出队握手。实际编译补丁中与本例相关的改动如下：
+
+```diff
+-    if (out_valid && out_ready && advance_request) rd_ptr <= rd_ptr + 1'b1;
++    if (out_valid && out_ready) rd_ptr <= rd_ptr + 1'b1;
+```
 
 | 原用例及输入条件 | 旧 DUT 实测 | 修后预期 | 重编后实测 |
 |---|---|---|---|
-| <CASE、原 nodeid、触发条件> | <第一处错误及实测值> | <原断言应见的值> | <本例 PASS 或 FAIL、首次不符处或确认通过的断言、修后日志链接> |
-| <原本正确、应保持不变的对照条件> | <原实测值或未测> | <应保持的行为> | <实测值及出处；没跑就写“未测”> |
+| `testbenches/queue/tests/test_fifo.py::test_order`，两次入队后连续出队 | 第二次出队仍读到 `0x31` | 依次读到 `0x31`、`0x52` | 定向 PASS，两次比较均与独立 FIFO 一致 |
+| 出队背压期间无握手 | 未测 | 读指针保持，尚未消费的条目不变 | 未测 |
 
-**结论：** <本例的原错误是否还在？有没有出现新错误？还有哪些输入没测？是否跑过全量回归？>
+**结论：** 原节点未再出现重复读，同一节点未见其他错误；背压对照未测，未执行全量回归。
 
 ```yaml
 kind: review_result
-expected: <用原断言应见的信号值或事务结果>
-scope: <本次跑了哪些原例和对照，还有哪些没测>
+nodeid: testbenches/queue/tests/test_fifo.py::test_order
+outcome: targeted_pass
+replay_run: baseline/ut_project/results/toy-replay
+fix_run: attempts/fix-example/work/ut_project/results/toy-fix
+expected: 两次有效出队按入队顺序返回 0x31、0x52，原断言保持不变
+scope: 只复验原 test_order 节点；背压对照和全量回归未执行
 ```
 ````
 
 同一 BUG 下各例都能独立阅读。即使改的是同一行，也在本例的 `fix.md` 写明，不链接共用修复记录。无需改 RTL，就在 `reproduce.md` 说清原因。编译或运行未完成时保留工具诊断，不作正式试修交付。
 
-`record_fix` 的运行号、nodeid 和实际结果由工具填入。独立调试 `bug_review` 手写文件时，还需填 `nodeid`、`outcome`（本例通过为 `targeted_pass`，仍失败为 `still_failing`）、`replay_run`、`fix_run`，并引用本次实际补丁。
+独立调试的 `outcome` 按本例实际结果填 `targeted_pass` 或 `still_failing`。若用 `ReviewUTCase(action="record_fix", nodeid=..., markdown=...)` 在原工程内提交，同样写明改动、修前和修后实测及未测范围，YAML 只需 `kind: review_result`、`expected` 和 `scope`；工具填入运行号、nodeid、实际结果和已编译的 diff。

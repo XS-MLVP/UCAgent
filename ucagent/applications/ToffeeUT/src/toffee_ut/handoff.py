@@ -1,4 +1,4 @@
-"""Decide whether signed UT work can be handed off, independently of acceptance."""
+"""Decide whether recorded UT work can be handed off, independently of acceptance."""
 
 import json
 from pathlib import Path
@@ -6,15 +6,25 @@ import re
 
 import yaml
 
-from .audit import read_spec
+from .workspace.specifications import read_spec
 from .checkers import ToffeeUTChecker
-from .coverage import configured_thresholds, coverage_data
-from .paths import file_revision, local_path, review_source
-from .runner import RunNotApplicable, configured_seed, current_run
-from .stage_checks.line_coverage import check_review
+from .simulation.native_coverage import configured_thresholds, coverage_data
+from .workspace.paths import file_revision, local_path, review_source
+from .simulation.pytest_runner import RunNotApplicable, configured_seed, current_run
+from .checkers.rules.line_coverage import check_review
+
+
+_TASK_FIELDS = {
+    'ready': ('next_action',),
+    'stalled': ('next_action',),
+    'external': ('owner', 'missing_input', 'impact'),
+    'done': ('result',),
+}
+_STAGE_WORK_STATE = {'external': 'human', 'done': 'done'}
 
 
 def _text(row, field):
+    """Read one required nonempty text field from the handoff inventory."""
     value = row.get(field)
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"Missing nonempty {field}")
@@ -29,7 +39,7 @@ def _read_tasks(workspace, path, dut, run, gaps, *, native_review):
     if set(table) - {"kind", "dut", "schema_version", "run", "scope_review", "items"}:
         raise ValueError("Inventory uses kind, dut, schema_version, run, scope_review and items")
     if table.get("run") != run:
-        raise ValueError(f"Inventory run must exactly match the signed project-relative value: {run}")
+        raise ValueError(f"Inventory run must exactly match the recorded project-relative value: {run}")
     _text(table, "scope_review")
     if not isinstance(table.get("items"), list):
         raise ValueError("Inventory needs an explicit items list")
@@ -45,10 +55,9 @@ def _read_tasks(workspace, path, dut, run, gaps, *, native_review):
         item_id, state = _text(row, "id"), _text(row, "state")
         if item_id in tasks or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,79}", item_id):
             raise ValueError(f"Duplicate or invalid StageWork id: {item_id}")
-        if state not in {"ready", "stalled", "external", "done"}:
+        if state not in _TASK_FIELDS:
             raise ValueError(f"{item_id}: invalid state")
-        required = ("owner", "missing_input", "impact") if state == "external" else (
-            ("result",) if state == "done" else ("next_action",))
+        required = _TASK_FIELDS[state]
         if set(row) - {"id", "state", "source", "observation", "native_gaps", *required}:
             raise ValueError(f"{item_id}: use only the fields for {state} in guide_doc/ut_coverage.md")
         evidence = review_source(workspace, path, _text(row, "source"))
@@ -70,7 +79,7 @@ def _read_tasks(workspace, path, dut, run, gaps, *, native_review):
             if identity in claimed:
                 raise ValueError(f"{item_id}: the same native gap is assigned more than once")
             claimed.add(identity)
-        tasks[item_id] = row
+        tasks[item_id] = {**row, "state": state}
     return tasks, len(current_gaps - claimed)
 
 
@@ -100,11 +109,9 @@ class ToffeeUTHandoff:
         except (FileNotFoundError, RunNotApplicable):
             checked = None
         except (ValueError, KeyError, TypeError, OSError) as error:
-            return (f"当前回执无法校验（{type(error).__name__}）。先定位签名、工件或路径问题，"
+            return (f"无法读取当前运行记录（{str(error)[:200]}）。先定位工件或路径问题，"
                     "保留旧原件；不盲目重跑，也不当作缺设计输入。")
-        if checked is not None and checked["record"]["dut"] != dut:
-            return "当前签名回执不属于此 DUT。核对项目路径和原件，不把设施问题交给设计。"
-        if checked is None or not checked["record"]["full_selection"]:
+        if checked is None:
             return ("当前完整运行证据缺失或不适用。确认输入、seed 和构建后调用 RunToffee() 获取全量；"
                     "无需先完成覆盖审阅，也无需 coverage_batch。环境不可执行时保留日志并报告具体问题。")
         run = checked["record"]["run"]
@@ -115,7 +122,7 @@ class ToffeeUTHandoff:
             try:
                 revision = file_revision(review) if review.is_file() else None
                 coverage = coverage_data(workspace, project, dut, checked,
-                                         thresholds=configured_thresholds(native.cfg))
+                                         thresholds=configured_thresholds(native.cfg), line_coverage_required=True)
             except (ValueError, KeyError, TypeError, OSError) as error:
                 return f"{run} 的原生覆盖工件无法读取（{str(error)[:200]}）；先用 CoverageInfo 核对原件。"
             result = check_review(run, coverage["review"], targets=coverage["targets"])
@@ -123,7 +130,9 @@ class ToffeeUTHandoff:
             if not result["ok"] and kind != "coverage_gaps":
                 return (f"{run} 原生覆盖复核：{kind}。{result.get('location', '')} "
                         f"{result['next_action']} 按上述动作处理证据；纯审阅修订无需重跑。")
-            gaps = coverage["review"]["gaps"]
+            gaps = list(coverage['review']['gaps'])
+            gaps.extend({'metric': metric, 'group': {'scope': 'aggregate'}}
+                        for metric in coverage['review'].get('aggregate_gaps', ()))
 
         relative = (Path(project) / f"docs/reviews/{dut}-handoff-inventory.md").as_posix()
         path = local_path(workspace, relative)
@@ -149,7 +158,7 @@ class ToffeeUTHandoff:
             if row["state"] == "stalled":
                 return (f"{run} 验证侧事项 {item_id} 尚停滞（{row['source']}）。"
                         f"未试过时可换办法：{row['next_action']}。没有新证据不要重试或改列 human。")
-            expected = "human" if row["state"] == "external" else "done"
+            expected = _STAGE_WORK_STATE[row["state"]]
             if states.get(item_id) != [expected]:
                 return f"{run} 的 {item_id} 与 StageWork 对不上；按当前证据核对，不凭报告销项。"
         for item in view["human"]:

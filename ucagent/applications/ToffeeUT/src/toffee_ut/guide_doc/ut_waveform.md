@@ -3,24 +3,24 @@
 
 ## 获取实际观察
 
-`RunToffee` 默认采集登记的原生 DUT 波形，不推进额外时钟、不改变引脚写入方式。
-每个用例的 fixture 各自创建和复位 DUT，在仿真推进前登记，并在正常或异常路径收尾。
-如果多个用例共用同一个 DUT 实例，工具会提示修正 fixture 后定向补采。
+`RunToffee` 默认请求采集功能用例的原生 DUT 波形。波形是否可用取决于 DUT 包是否支持录制并实际写出。
+每个用例的 fixture 各自创建 DUT，在复位或驱动前用 `toffee_register_dut(dut)` 登记，并在收尾调用 `Finish()`。
+多个用例共用一个 DUT 实例时，先修正 fixture 再定向补采。
 没有可用观察时工具报告具体缺口，不把缺波形变成 PASS。需要补采时才重跑对应选择；
-仅修改分析说明、已有有效原件时不要重新仿真。`waveforms=false` 明确不采集波形，
-因此不能用这次运行完成需要波形证据的根因确认。
+仅修改分析说明、已有有效原件时无需仿真。`RunToffee(waveforms=false)` 不要求波形；新执行不采集，复用已有全量时也只能查询该运行实际录制的波形。无原件时保留失败并报告缺口；若工具提示读取环境不可用，请操作者修复后重试 `WaveInfo`。
 
-先调用 `WaveInfo(test_case_name="<exact-nodeid>")`，查看实际信号目录、记录范围及
-可选波形。一个节点存在多个 DUT 观察时，用返回的 `waveform` 路径明确选择，不猜测。
+先调用 `WaveInfo(test_case_name="<exact-nodeid>")`。若提示有多份录制，从候选路径中选定目标 DUT，
+补传 `waveform` 后重试，再查看实际信号目录和记录范围。
 默认查询该用例仍适用的 `delta`，也可复用 `full` 中仍适用的录制。`latest_case_attempt` 标明
 本例最近一次未完成的尝试，返回的 `run` 对应实际录制。复核某一轮的 Bug 时，传报告对应的
-`run="results/<run-id>"`。显式选择的归档需要匹配当前输入。已知层次时用具体的 `signal_query` 或直接查
-精确信号和窄时间窗。
-然后传 `signal_groups` 和明确的 `begin_time`、`end_time` 取得完整事件窗口：
+`run="results/<run-id>"`。显式选择的归档需要匹配当前输入；只查询实际执行的功能节点。
+可按层次用 `signal_query` 筛选目录，并用 `signal_offset`、`signal_limit` 分页。然后传 `signal_groups`
+和明确的 `begin_time`（含）、`end_time`（不含）取得事件窗口：
 
 ```json
 {
   "test_case_name": "testbenches/queue/tests/test_response.py::test_order",
+  "run": "results/toy-wave",
   "signal_groups": {
     "clocks": ["TOP.clk"],
     "inputs": ["TOP.in_valid", "TOP.in_data", "TOP.out_ready"],
@@ -32,15 +32,12 @@
 }
 ```
 
-信号名和窗口必须来自本次实际目录。无时钟 DUT 的 `clocks` 用空数组。窗口时间是
-波形时间戳，不是测试日志里的周期号；先以真实时钟、握手和事务身份对齐，再分析首个
-错误。输出保留 X/Z，不能把未知值当零。结果过多时缩小窗口或相关信号，不能将截断
-数据作为完整证据。
+以上运行、信号和时间是教学算例；替换成工具返回的实际值。`inputs`、`outputs` 各至少填一个信号，全组最多 32 个互不重复的精确路径；无时钟 DUT 的 `clocks` 用空数组。窗口使用波形时间戳；以真实时钟变化、有效条件及事务身份对齐日志周期。输出保留 X/Z，未知值不能当零。超过事件上限时缩小窗口或减少信号后重试。
 
 ## 分析与工件
 
 原始 FAIL 保留。先排除非法刺激、采样/完成、比较和独立 oracle 错误，再判断 DUT
-是否违反已确认要求。每个 `rtl` 节点在 `waveform_evidence` 中引用本例的 `waveform` 路径、
+是否违反已确认要求。每个 `rtl` 节点在 `waveform_evidence` 中填写精确 `nodeid` 和 `waveform` 路径、
 实际 `signal_groups` 和关键时刻 `at_time`；从返回的 `timeline` 选择该时刻的一行，将该行所有
 `values` 原样写为带引号的位串，保留前导零和 x/z。正文和 `analysis` 说明这些值为何违反独立要求。
 验收时直接从本轮登记的原始波形读回这些值；原件缺失、归属不符或值不同，就不能确认。
@@ -132,7 +129,7 @@
 
 ## 13. 参考信息
 
-`results/toy-wave`；`testbenches/queue/tests/test_response.py::test_order`；需求 `Q-ORDER`；原件 `results/toy-wave/waveforms/main/queue.fst`。
+`results/toy-wave`；`testbenches/queue/tests/test_response.py::test_order`；需求 `Q-ORDER`；原件 `results/toy-wave/waveforms/main/dut-0.fst`。
 
 ## 机器关联
 
@@ -147,7 +144,7 @@ evidence: call 第二笔比较失败，同轮窗口中的第二次出队握手�
 next_action: 设计侧核对恢复后首次消费的指针更新使能，验证侧在修后构建复跑原节点及无背压控制
 waveform_evidence:
   - nodeid: testbenches/queue/tests/test_response.py::test_order
-    waveform: results/toy-wave/waveforms/main/queue.fst
+    waveform: results/toy-wave/waveforms/main/dut-0.fst
     at_time: 120
     signal_groups:
       clocks: [TOP.clk]

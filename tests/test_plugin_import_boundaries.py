@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MODULE_API = {
     "ucagent.core.checkers": {"Checker", "BatchTask", "BashScriptChecker"},
     "ucagent.core.checkers.base": {"format_stage_args_examples"},
-    "ucagent.core.workspace.preparation": {"rtl_source", "picker_export_command"},
+    "ucagent.core.plugins": {"load_plugin"},
+    "ucagent.core.workspace.preparation": {"rtl_source", "picker_export_command", "PICKER_SIMULATORS", "simulator_rw_mode"},
     "ucagent.util.config": {"get_config"},
     "ucagent.util.diff_ops": {
         "append_ignore_file", "get_current_branch", "get_dirty_files", "get_untracked_files",

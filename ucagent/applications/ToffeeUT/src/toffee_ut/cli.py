@@ -3,16 +3,19 @@
 import argparse
 import json
 from pathlib import Path
+from typing import get_args
 
 import yaml
 
-from .audit import audit_project, summarize
-from .case_pack import export_case
-from .paths import local_path, write_json
-from .project import check_layout, has_layout, inspect_inputs, scaffold
-from .runner import run_tests
-from .sources import capture_source_documents, record_source_documents
-from .stage_audit import RESTORED_PHASES
+from .checkers.project_audit import audit_project
+from .verification_report.summary import summarize
+from .failure_review.report_documents import export_case
+from .workspace.paths import local_path, write_json
+from .workspace.project_setup import check_layout, has_layout, inspect_inputs, scaffold
+from .simulation.dut_build import Simulator
+from .simulation.pytest_runner import run_tests
+from .workspace.spec_sources import capture_source_documents, record_source_documents
+from .checkers.rules import PHASE_MODULE
 
 
 def main(argv=None):
@@ -30,8 +33,9 @@ def main(argv=None):
     parser.add_argument("--markdown-file", type=Path, help="Draft containing kind: issue for a new export-case; omit for a read-only recheck")
     parser.add_argument("--output", type=Path, help="New isolated workspace for prepare-review only")
     parser.add_argument("--review-mode", choices=["reproduce", "fix"], help="Mode of a new review workspace (default: reproduce)")
-    parser.add_argument("--phase", default="tests", choices=["inputs", "design", "plan", "environment", "tests", "triage", "final", *sorted(RESTORED_PHASES)])
+    parser.add_argument("--phase", default="tests", choices=sorted(PHASE_MODULE))
     parser.add_argument("--target", action="append")
+    parser.add_argument("--simulator", choices=get_args(Simulator), help="Backend for run when the native package lacks a static SIMULATOR declaration")
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=1200)
     args = parser.parse_args(argv)
@@ -47,6 +51,8 @@ def main(argv=None):
         parser.error('--markdown-file applies only to export-case')
     if args.review_mode and args.action != 'prepare-review':
         parser.error('--review-mode applies only to prepare-review')
+    if args.simulator and args.action != 'run':
+        parser.error('--simulator applies only to run')
     try:
         if args.action == "inspect":
             root = local_path(args.workspace, args.project, allow_root=True)
@@ -54,19 +60,20 @@ def main(argv=None):
                 check_layout(root)
             result = inspect_inputs(args.workspace, args.dut, args.project, args.document, args.rtl_dir, args.mode)
             record_source_documents(args.workspace, args.dut, args.project,
-                                    capture_source_documents(args.workspace, args.dut, args.project, args.document))
+                                    capture_source_documents(args.workspace, args.dut, args.project, inventory=result))
             write_json(local_path(args.workspace, (Path(args.project) / "results/input_inventory.json").as_posix()), result)
         elif args.action == "scaffold":
             result = scaffold(args.workspace, args.dut, args.project, args.native_package)
         elif args.action == "audit":
             result = audit_project(args.workspace, args.dut, args.project, args.phase)
         elif args.action == "run":
-            result = run_tests(args.workspace, args.dut, args.project, args.target, workers=args.workers, timeout=args.timeout)
+            result = run_tests(args.workspace, args.dut, args.project, args.target, workers=args.workers,
+                               timeout=args.timeout, simulator=args.simulator)
         elif args.action == "export-case":
             markdown = args.markdown_file.read_text(encoding='utf-8') if args.markdown_file else None
             result = export_case(args.workspace, args.project, args.dut, args.report[0].as_posix(), markdown)
         elif args.action == 'prepare-review':
-            from .review_intake import prepare_review
+            from .failure_review.review_workspace import prepare_review
             result = prepare_review(args.workspace, args.project, args.dut, args.report, args.output, args.review_mode or 'reproduce')
         else:
             result = summarize(args.workspace, args.dut, args.project)

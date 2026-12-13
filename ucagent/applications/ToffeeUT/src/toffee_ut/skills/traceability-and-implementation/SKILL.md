@@ -39,7 +39,7 @@ metadata:
 
 ## 产出：一条可审计记录
 
-以下是验证规格正文中的追溯记录，不是另一套必填 JSON 或替代合同块：
+以下是在 `docs/reviews/` 维护的追溯记录示例，关联已有规格和运行，不替代合同块。写入本轮 run/nodeid 时保持 `docs/spec/` 输入不变：
 
 ```yaml
 requirement_id: R-ORDER

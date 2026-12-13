@@ -6,7 +6,7 @@ runtime_options:
   ut_authorize_fix: false
   ut_timeout: 1200
 write_dirs: ['{OUT}/docs/bugs/open', '{OUT}/results/case-reviews']
-un_write_dirs: [guide_doc, .ucagent/toffee_ut.key]
+un_write_dirs: [guide_doc]
 guide_doc:
   enable: true
   core_copy_policy: {default_action: ignore, retain: [], override: [], ignore: []}
@@ -15,19 +15,20 @@ mission:
   name: '{DUT} CASE 授权试修'
   prompt:
     system: |
-      本次授权仅限下列 CASE 的候选 RTL 试修和复验，不改原 RTL、规格、断言或缺陷状态。
+      这次只授权对下面这些 CASE 做候选 RTL 试修和复验。原 RTL、规格、断言和缺陷状态都不改。
       {UT_REVIEW_SELECTION}
-      使用 ReviewUTCase 和 guide_doc/ut_bug_review.md。只使用已经验收的原版复现，不再盲跑原 DUT。定向结果不等于全量通过。
+      用 ReviewUTCase 和 guide_doc/ut_bug_review.md。只拿已经验收的原版复现来试修，不再盲跑原 DUT。定向结果通过不等于全量通过。
 stage:
   - name: verify_candidate_cases
-    desc: 仅修改隔离副本的 RTL，重编并逐例交付复验
+    desc: 在隔离副本里修改 RTL，重编并逐例复验
     task:
-      - '用 ReviewUTCase(action="list") 核对所选 CASE。已有验收的候选记录则复用；否则用 prepare_fix 取得候选输入和可改的 RTL 范围。'
-      - '阅读相应 RTL、首错和原断言，再用 edit_rtl 和 fix 试修、重编。每例用 record_fix、publish 记录实际结果和未测范围；工具会附实际编译的 diff。'
-      - '提交新记录前用 ReviewUTCase(action="check_format", document="fix", nodeid=..., markdown=...) 核对文件名、标题和本例字段。录入与发布时同样检查格式。'
-      - '调用 Check 并写阶段日志，再完成本步。编译或运行未完成时保留诊断，不填写定向通过或关闭缺陷。'
+      - 在获准的 RTL 副本上试修，用同一用例比较修前和修后的结果。这样能判断改动是否消除了本例最先出现的错误。
+      - '先用 ReviewUTCase(action="list") 核对所选 CASE。已有验收过的候选记录就复用，没有就用 prepare_fix 拿到候选输入和可改的 RTL 范围。'
+      - '读相应 RTL、首错和原断言，再用 edit_rtl 和 fix 做试修、重编。每例用 record_fix、publish 记录实际结果和没测到的范围，工具会附上实际编译的 diff。'
+      - '提交新记录前，先用 ReviewUTCase(action="check_format", document="fix", nodeid=..., markdown=...) 核对文件名、标题和本例字段，录入和发布时一样要检查格式。'
+      - '调用 Check 并写阶段日志，再完成这一步。编译或运行没走完就保留诊断，不填定向通过，也不关闭缺陷。'
     reference_files: [guide_doc/ut_bug_review.md]
-    checker: [{name: case_candidate_gate, clss: ToffeeUTFollowupChecker, args: {project: '{OUT}', dut: '{DUT}'}}]
+    checker: [{name: case_candidate_gate, clss: ToffeeUTCandidateFixChecker, args: {project: '{OUT}', dut: '{DUT}'}}]
 
 common:
   agent:
@@ -40,5 +41,5 @@ multi:
   sub:
     roles:
       toffee_case_reviewer:
-        system: "Use ReviewUTCase to validate the selected cases and submit verified results."
+        system: "用 ReviewUTCase 核验所选 CASE，提交核对过的结果。"
         allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, ReviewUTCase]

@@ -100,12 +100,12 @@ reviews:
 
 `kind="stage_evidence"` 时用 coverage 参数维护 `reviews.line_coverage`，不要通过 updates
 手写原生零点集合。先用 `UTProject(action="runs")` 和 `CoverageInfo` 核对当前有效完整运行。
-工具在本地读取所有真实零点，按物理行输出 line，按合法 source-line 组输出 branch/toggle，
-理由不同的同位置点保留精确 point；只返回数量和状态摘要，避免把几万条记录送回对话。
+工具读取当前可定位的零点，按物理行输出 line，按合法 source-line 组输出 branch/toggle，
+理由不同的同位置点保留精确 point。VCS 的累计未命中中仅可定位的 `line` 项有选择器；工具不会为不可定位的缺口合成选择器。预览返回数量和状态摘要。
 
 coverage 参数包括：
 
-- run：当前 full 的精确 `results/...` 路径。与当前全量不一致时拒绝写入。
+- run：`UTProject(action="runs")` 返回的 `full_run`，即当前全量的精确 `results/...` 路径。
 - source、observation、next_action：本次处置依据、真实核对范围和下一步。
 - gap_reason：可选。明确用于登记**尚待分析**的剩余零点，全部保持 gap；省略时这些点仍未审阅。
   填满清单不代表分析完成，更不代表覆盖通过。

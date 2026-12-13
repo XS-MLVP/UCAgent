@@ -39,13 +39,9 @@ Skill 已启用且可用时，可调用 `ListSkill` 并读取相关方法；完�
   一致性检查在既有规格与自检内维护。自检只证明账目一致，不证明语义完整或场景已经 checked。
 - `rtl-verification-soundness`：执行/复核导航，附 P01–P12 历史问题速查；历史案例不作为
   当前 DUT 的运行或波形证据。
-- `ucv4xs-workflow`：仅在本次真实工程属于 ucv4xs 时，核对已有基线、配方、完整 RTL/闭包
-  与 UT 的边界。独立 UT 不强加该仓库的外层目录或构建流程。
+- `ucv4xs-workflow`：仅在本次真实工程属于 ucv4xs 时，核对基线、配方、完整 RTL/闭包与单元测试的边界。
 
-上述方法都可按问题选用，不要求重复记录 Skill 使用来代替真实工件。待审的依赖升级、
-fixture 集中、框架选型、迁移边界四篇参考保留在
-`.ucagent/skills/ext/toffee-ut/ucv4xs-workflow/references/pending/`；不是独立 Skill 或阶段
-要求，不授权升级、迁移、删除或发布。源案例只提供经验，不能复制历史 PASS 或假定已复现。
+历史案例用于选择下一步实验。本次 DUT 的结论须引用本次工程、用例和证据。
 
 ## Skill 不可用时
 

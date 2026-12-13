@@ -5,7 +5,7 @@ runtime_options:
   ut_task: ""
   ut_task_stages: null
 write_dirs: ['{OUT}/docs/reviews/{DUT}-adoption.md']
-un_write_dirs: ['{GUIDE_DOC}', .ucagent/toffee_ut.key]
+un_write_dirs: ['{GUIDE_DOC}']
 tools:
   ignore_tools: [WorkDiff, WorkCommit, RunBashCommand, UTProject, BuildToffeeDUT, RunToffee, WaveInfo, CoverageInfo]
   selected_tools: []
@@ -23,55 +23,58 @@ guide_doc:
 skill:
   general_skill_list: []
 mission:
-  name: '{DUT} task adoption'
+  name: '{DUT} 任务接入'
   prompt:
     system: |
-      你正在接入 {OUT} 中的已有项目，先明确这一次用户希望处理什么，再确定相关工作范围；不是对全部已有阶段做准入认证。
-      本次任务数据：{UT_TASK}。先调用 CurrentTips，按 guide_doc/ut_adoption.md 维护 {ADOPTION_REPORT}，其他工程文件只读，不覆盖已有规格、fixture、用例或验证报告，不用文件工具编辑阶段历史。
-      盘点只覆盖本次任务相关的资料、代码和证据；不调用 scaffold、构建或仿真，不要求全量基线，不为缺少统一布局而迁移工程。历史 PASS、文件存在和接入完成均不等于当前验证通过。
-      阶段选择来自本次任务，不使用固定可跳过名单；可以只重做一个子阶段。先复用现有正确成果；缺必要依赖时说明影响、建议动作及需用户决定之处，不自行扩大范围。
-      报告使用现有工件路径；重验建议区分代码变化、RTL/构建变化和仅分析说明，不把所有接入变成全量回归。Skill 可用时仅按问题参考，不可用时直接按当前任务与 Guide 完成，不改变标准。
-      每阶段调用 Check、记录 SetCurrentStageJournal 后 Complete；最后向用户展示任务范围、所选阶段和复验建议，等待实际人工确认。接入只交接，不自动切换工作流、标记主流程完成或执行生成配置。
-      以下是主流程可选择的稳定阶段名，选父阶段包括其已启用子阶段；选子阶段不授权父阶段汇总及无关兄弟阶段。选择次序不重排原流程：
+      你在接手 {OUT} 里的一个已有项目，先弄清这次用户想处理什么，再定下要动哪一块，不是给全部已有阶段做一轮准入认证。
+      这次要处理的是 {UT_TASK}。先调用 CurrentTips，按 guide_doc/ut_adoption.md 维护 {ADOPTION_REPORT}。其他工程文件只读，已有的规格、fixture、用例和验证报告都不覆盖，也不拿文件工具改阶段历史。
+      盘点只看这次任务涉及的资料、代码和证据，不调用 scaffold、构建或仿真，不要求先有全量基线，也不因为目录不统一就迁移工程。历史 PASS、文件存在、接入做完，都不等于当前已经验证通过。
+      阶段安排从这次任务出发，不用一张固定的可跳过名单，也可以只重做一个子阶段。先复用已经正确的成果。缺必要依赖时说明影响、建议怎么做、哪一步要用户决定，不自己扩大范围。
+      报告沿用现有工件路径。复验建议要分清代码改动、RTL 或构建变化、以及只是补分析说明，不把每次接入都变成全量回归。Skill 可用时只作为问题相关的参考，不可用时按当前任务和 Guide 完成同样的事，标准不变。
+      每阶段先 Check，再记录 SetCurrentStageJournal，然后 Complete。最后向用户说明任务范围、所选阶段和复验建议，等用户实际确认。接入只负责交接，不自动切换工作流，不把主流程标成完成，也不执行生成的配置。
+      下面是主流程可选的稳定阶段名。选父阶段会连同它已启用的子阶段一起做。只选子阶段时，不做父阶段的汇总门禁，也不碰无关的兄弟阶段。选择次序不改变原流程顺序。
       {UT_STAGE_CATALOG}
     tips:
       always:
-        - 有文件不等于已经验证；不在本次范围不等于通过，依赖冲突交用户决定。
+        - 有文件不等于已经验证。不在本次范围不等于通过，依赖冲突交用户决定。
       random: []
 stage:
   - name: adoption_task_scope
     desc: 明确本次任务与验收边界
     task:
-      - '阅读 guide_doc/ut_adoption.md，依据本轮用户请求在 {ADOPTION_REPORT} 写 task、acceptance 和 out_of_scope，使用 kind: task_adoption；保持原任务，不默认补完全部 DUT 验证。'
-      - 用户已明确要处理的文件、失败节点和现象直接记录；目标有歧义或需要扩大任务时先询问，不靠现有工程完成度反推本次授权。
+      - 跟需求方说清这次要解决的问题、怎样算完成、哪些事留到以后。这样接手已有工程时，双方对工作范围有同一份约定。
+      - '先读 guide_doc/ut_adoption.md，再按这轮用户请求在 {ADOPTION_REPORT} 里写清 task、acceptance 和 out_of_scope，并用 kind: task_adoption 标明这是任务接入。'
+      - 用户已经说清要处理哪些文件、哪个失败节点和什么现象，就直接记下来。目标有歧义或需要扩大任务时先问，不要靠现有工程的完成度反推这次能干多少。
     reference_files: [guide_doc/ut_adoption.md]
     output_files: ['{ADOPTION_REPORT}']
     checker:
       - name: task_scope_check
-        clss: ToffeeUTAdoptionChecker
+        clss: ToffeeUTAdoptionTaskChecker
         args: {phase: task, project: '{OUT}', dut: '{DUT}'}
   - name: adoption_related_assets
-    desc: 盘点相关成果与必要依赖
+    desc: 盘点相关成果和必要依赖
     task:
-      - 只读本任务涉及的规格、环境、测试或历史原件，在同一报告 assets 中引用实际工作区文件；按 reuse、inspect、repair 说明用途与证据限制，不为无关阶段补材料。
-      - 把缺少的前提和范围冲突写入 dependencies；没有可用文件时也可以如实记录缺失原因，不伪造当前执行、不要求先建完整环境或取得全量 PASS。
+      - 查明现有规格、代码和运行记录中哪些可以沿用，哪些需要重查。发现依赖缺失时写清影响，便于估计本次任务还需补多少工作。
+      - 只读这次任务涉及的规格、环境、测试或历史原件，在同一个报告的 assets 里引用实际工作区文件，用 reuse、inspect、repair 说明用途和证据限制。不为无关阶段补材料。
+      - 把缺少的前提和范围冲突写进 dependencies。没有可用文件时如实记录缺失原因，不伪造当前执行，也不要求先建完整环境或拿到全量 PASS。
     reference_files: [guide_doc/ut_adoption.md]
     output_files: ['{ADOPTION_REPORT}']
     checker:
       - name: related_assets_check
-        clss: ToffeeUTAdoptionChecker
+        clss: ToffeeUTAdoptionAssetChecker
         args: {phase: inventory, project: '{OUT}', dut: '{DUT}'}
   - name: adoption_stage_handoff
     desc: 提出阶段选择并交用户确认
     task:
-      - 在 selected_stages 提出本次需要处理的主流程阶段名，不列固定安全名单，也不要求每个旧阶段有完成结论；在 revalidation 写清必要复验或无需新执行的原因。
-      - 向用户展示任务、复用/修复对象、所选阶段、依赖和复验建议；按 guide_doc/ut_adoption.md 给出 ut_task 与 ut_task_stages 配置建议，不自动启用可选模块或绕过当前检查。
-      - 等待实际人工批准后完成接入。切换到主流程须由操作者停止当前实例、保留需要的旧进度并显式不加载另一流程的阶段历史；不要用接入文件伪造或迁移主流程完成记录。
+      - 把建议执行的阶段、需要复验的用例和未解决的问题交给用户决定。确认后接手人知道从哪一步开始，也清楚这次获准改什么。
+      - 在 selected_stages 里提出这次要处理的主流程阶段，不列固定安全名单，也不要求每个旧阶段都有完成结论。在 revalidation 里写清需要复验什么，或者为什么不用新跑。
+      - 向用户展示任务、要复用或修复的对象、所选阶段、依赖和复验建议，并按 guide_doc/ut_adoption.md 给出 ut_task 和 ut_task_stages 的配置建议。不自动启用可选模块，也不绕过当前检查。
+      - 等用户实际批准后再完成接入。切换主流程要由操作者停掉当前实例，保留需要的旧进度，并明确不加载另一套流程的阶段历史。不要用接入文件伪造或迁移主流程的完成记录。
     reference_files: [guide_doc/ut_adoption.md]
     output_files: ['{ADOPTION_REPORT}']
     checker:
       - name: stage_handoff_check
-        clss: ToffeeUTAdoptionChecker
+        clss: ToffeeUTAdoptionHandoffChecker
         args: {phase: handoff, project: '{OUT}', dut: '{DUT}'}
       - name: scope_confirmation
         clss: HumanChecker

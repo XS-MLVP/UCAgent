@@ -33,8 +33,7 @@ DUT 名称。共享文档可有其他 DUT 的块，但本 DUT 的同类块只能
 
 ## 完整设计规格示例
 
-下例的 `inputs/queue-interface.md` 是本次实际提供的独立接口合同，不是插件生成的
-证明。标题和章节可按业务调整，结构化字段和 ID 关联必须保持准确。
+示例假定操作者提供了独立的 `inputs/queue-interface.md`。在实际工程中引用本次提供的资料；标题和章节可按业务调整，结构化字段和 ID 关联必须保持准确。
 
 ````markdown
 
@@ -106,11 +105,10 @@ payload 可从实际输出端口完整观察。Q-RESET 未确认，不计入通�
 oracle 来源和 completion；正文补充观察点、禁止副作用、checker/模型位置及覆盖 bin。
 需要多个需求时拆成明确关联的场景，不使用含义不明的“其他”兜底。
 
-矩阵逐格区分 pass/fail/gap/na/out-of-domain；已运行的结果引用 run/nodeid，gap 写缺什么
-与怎么补，na/出域写依据与承接，尚未分类的输入/字段/历史单列。结果域只取本合同适用项。
+矩阵逐格说明计划、缺口或不适用；gap 写缺什么与怎么补，na/出域写依据与承接，尚未分类的
+输入、字段和历史单列。结果域只取本合同适用项。实际 PASS/FAIL 留在 `docs/reviews/` 或交付报告，引用同轮 run/nodeid；写入 `docs/spec/` 会改变该运行的输入。
 关键样本应让正确规则与代表性错误产生不同观察，不能仅靠用例标题声称覆盖优先级。
-在验证规格的 `behavior_matrix` 中逐场景记录 `scenario`、`outcome` 和
-`status: planned/gap/na/out-of-domain`；后面三种要有 `reason`，未执行的计划不标 PASS。
+在验证规格的 `behavior_matrix` 中为每个场景记录至少一个 `outcome`；同一场景的结果名不可重复。每项写 `scenario`、`outcome` 和 `status: planned/gap/na/out-of-domain`；`planned` 只用于 `active` 场景，后面三种要有 `reason`。
 新增类别/结果域时，同步现有 coverage 实现和 tests 内的一致性自检；机械检查由代码完成，
 通过只证明资料关联一致，不证明 oracle、实际比较或行为全集正确。
 
@@ -129,10 +127,10 @@ oracle 来源和 completion；正文补充观察点、禁止副作用、checker/
 顺序行为分空队列、单条、连续条目与背压后恢复；本次先实现单条和背压顺序。以下是规划的端口事务：生产者在 `in_valid=1` 时送 `in_data`，仅在上升沿 `in_valid && in_ready` 时记为接受。消费者可先保持 `out_ready=0`；恢复后，在每个 `out_valid && out_ready` 的上升沿比较 `out_data` 与最早未交付的条目。这些是待执行的条件，不是波形观察。
 expected 来自输入历史和接口 FIFO 合同，不读取 DUT 内部队列作为答案。
 
-| 行为族 × 结果域 | 正常完成 | 复位取消 |
-|---|---|---|
-| 顺序入队/出队 | gap：Q-ONE/Q-BACKPRESSURE 待接入真实运行与比较 | na：复位历史由下一行单列 |
-| 在途复位 | gap：复位后新条目的顺序须在合同确认后补例 | gap：Q-RESET-OUTSTANDING 待确认终态与生效沿 |
+| 行为族 × 结果域 | 单条正常完成 | 背压后的有序完成 | 在途复位取消 |
+|---|---|---|---|
+| 顺序入队/出队 | `planned`：Q-ONE | `planned`：Q-BACKPRESSURE | — |
+| 在途复位 | — | — | `gap`：Q-RESET-OUTSTANDING 待确认终态与生效沿 |
 
 当前示例不包含其他上游事务族，不能据此声明完整范围；新增项必须重新分类，而非放入
 “其他”。一致性自检对账行为族、结果域、场景 ID 及实际 collection，不以自检 PASS 代替仿真。
@@ -183,8 +181,7 @@ tests/test_response.py 调用环境事务 API。checker 使用独立输入历史
 
 ## 退出与残余
 
-全部 active 场景应真实执行，保留原生 DUT 和覆盖产物。Q-RESET-OUTSTANDING 在确认
-前保持未证明；结果不能写为整个 Queue 已通过。
+全部 active 场景应真实执行，保留原生 DUT 和覆盖产物。Q-RESET-OUTSTANDING 在确认前保持未证明。空队列行为以及复位后新条目的顺序仍需展开，结果不能写为整个 Queue 已通过。
 ````
 
 实现测试时使用 `@pytest.mark.scenario("Q-ONE")` 关联 ID。标签只能声明关联；

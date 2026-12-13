@@ -1,6 +1,6 @@
 ---
 name: package-layout
-description: 在 testbenches 的六职责中组织事务、端口绑定、唯一驱动、逐拍监视、独立比较和 agent API；先复用 Toffee，再用调用链与负对照验收，不把目录或别名整理当作事务抽象完成。
+description: 按工程登记的六种职责组织事务、端口绑定、唯一驱动、逐拍监视、独立比较和 agent API；先复用 Toffee，再用调用链与负对照验收，不把目录或别名整理当作事务抽象完成。
 metadata:
   source: ucv4xs/skills/execution/package-layout.md
   source_sha256: 3fe43f6db32ae35614e1a70722e032105c32a79d4e3a3e3b207f54ffe4acfd59
@@ -28,7 +28,7 @@ metadata:
 | 输出采样 | SamplingMonitor 的 lossless/latest、溢出诊断及事件时间 | 有效条件、解码、不可变快照 |
 | 装配与关联比较 | Agent、Scoreboard 的 FIFO/key/固定延迟关联 | 参考模型、比较规则与多接口语义 |
 | 功能覆盖 | `guide_doc/ut_coverage.md` 中的信号绑定、覆盖定义或事务采样 | 实际采样语义、bin 和目标 |
-| 原生覆盖收集 | toffee run；工作流内由 RunToffee 调用 | 实际构建、RTL 映射与报告口径 |
+| 原生覆盖收集 | `RunToffee` 与 `CoverageInfo`，见 `guide_doc/ut_coverage.md` | 实际构建、RTL 映射与报告口径 |
 | 事务类型、合法域、独立答案 | 工程合同与实现 | 不由框架猜测 |
 
 先核对当前版本的公开接口；缺能力才自建，并在工程 docs 写清不适用项、保留/缺少的行为、
@@ -36,7 +36,7 @@ metadata:
 
 ## 目录与归属
 
-骨架和路径检查交给 `UTProject`；单文件/同名包按复杂度选择，不创建空壳：
+骨架和路径检查交给 `UTProject`。新建单 DUT 工程使用 `guide_doc/ut_project.md` 的平铺布局；下面是已有分组工程的职责示例。单文件或同名包按复杂度选择：
 
 ```text
 <project>/

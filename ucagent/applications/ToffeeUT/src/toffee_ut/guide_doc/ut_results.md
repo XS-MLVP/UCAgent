@@ -4,26 +4,18 @@
 ## 使用真实结果
 
 `RunToffee()` 执行当前 DUT 的声明测试及 shared 自检。传精确 `targets`、`keyword` 或
-`markers` 做定向测试，结果进入相应用例的 `delta`。用 `UTProject(action="runs")` 查看已发布的
-`full`、最新尝试和最近的定向结果。交付报告使用 `full`。改动稳定后或进入全量阶段需要新证据时，
+`markers` 做定向测试，`delta` 按完整 `nodeid` 和 `seed` 分别保留结果。不同种子的 PASS 不能替代原种子的失败。用 `UTProject(action="runs")` 查看已发布的
+`full_run`（已发布全量）、`latest_attempt` 和最近的定向结果。交付报告使用当前有效的全量。改动稳定后或进入全量阶段需要新证据时，
 调用 `RunToffee()` 取得完整证据；适用的已有全量会返回 `reused: true`。覆盖补测可按
-`guide_doc/ut_coverage.md` 的“原生覆盖补测与全量执行”可选提交批次声明，缺口和审阅不阻止执行。全量发布后，工具
-收起开跑前已有的同种子定向项，并删除已被替代且没有引用的旧运行目录。覆盖对比
-保留最近一次基线，CASE 和审阅引用的运行继续可读。中断记在最近尝试中，先前仍适用的结果可复用。
+`guide_doc/ut_coverage.md` 的“原生覆盖补测与全量执行”可选提交批次声明。有缺口也可执行全量。引用实际 `run` 和完整 `nodeid`；中断时查看最新尝试和日志，不把中断当成已发布的全量。
 
 每次实际执行的结果保存在新的 `results/<run-id>/`：cases.json 保留精确 nodeid 和 setup/call/
 teardown，manifest.json 列真实覆盖产物。总日志、JUnit 和覆盖网页供排查，验收使用
 实际用例结果、覆盖数据和引用的波形。完整跑完且有 FAIL 的全量仍会发布，报告保留失败。
-`RunToffee` 返回实际生成的 `coverage_reports.html` 和 `coverage_reports.functional` 路径（如有）。
+`RunToffee` 在 `coverage_reports` 中返回实际生成的覆盖报告路径，例如 `functional`、`html`、`vendor_html` 或 `native_viewers`。完成写入并归属本节点的波形才记入 `cases.json`，按 `guide_doc/ut_waveform.md` 查询。
 `uncertain` 最多列出 12 个证据不足的节点及原因。`uncertain_total` 给出总数，完整明细见同轮 `cases.json`。
 
-cases 的阶段可附 `captured_diagnostics`，仅保存 pytest 当前阶段标准 Captured stdout/
-stderr/log 原始文本，顺序和重复段不变；不是新检查接口，不解析文本为比较、完成或种子
-证明。成功用例也可保留诊断；捕获关闭、没有输出或字段缺失均不证明已检查或没有行为。
-每段最多保留前 6000 个 Unicode 字符（Python 字符串码点计数），每阶段总共最多 12000
-字符、12 段；空段也占段数。`original_chars`、`retained_chars`、`truncated` 标明每段裁剪；
-`omitted_sections`/`omitted_chars` 统计完全省略的标准文本段及其原始字符数，不含已保留段
-的裁剪尾部。限额及计数单位写入同一可选字段，不改变判定或问题归因；不得回填历史收据。
+在 `cases.json` 的出错阶段查 `captured_diagnostics`，可看到该阶段捕获的 stdout、stderr 和日志。`original_chars`、`retained_chars`、`truncated` 表明该段是否截断，`omitted_sections`、`omitted_chars` 表明另有多少段和字符被省略。引用首错时写明看到的内容及缺口；日志中的预期值、完成提示或种子声明不能替代独立比较和观察。成功用例也可能有日志，没有输出不能推出没有行为。
 
 | 判定 | 处置 |
 |---|---|
@@ -31,7 +23,8 @@ stderr/log 原始文本，顺序和重复段不变；不是新检查接口，不
 | FAIL / ERROR | 保留真实失败；先修复设施、采样、oracle 和输入合法性错误 |
 | XPASS / XFAIL / SKIP | 审查标记原因，不能当作功能 PASS |
 | UNCERTAIN | 用例真实执行且检查通过，但依据不足；不计 PASS，通常仍返回退出码 0 |
-| 运行中断/证据不完整 | 修复后重跑，不能改标 UNCERTAIN |
+| INCOMPLETE | 运行阶段不完整，不能导出 CASE 或改标 UNCERTAIN；检查 `RUN_INCOMPLETE` 诊断，修复后重跑至各阶段完整 |
+| 运行中断 | 从 `latest_attempt` 和日志定位；中断的尝试不能替代当前可用的全量运行 |
 
 需要 UNCERTAIN 时使用 `@pytest.mark.uncertain(reason="...", reference="...")`；
 真实断言失败和清理错误仍优先成为 FAIL/ERROR。不可观察或未运行的范围留在规格中，
@@ -39,11 +32,11 @@ stderr/log 原始文本，顺序和重复段不变；不是新检查接口，不
 
 ## 在 `docs/bugs/open/` 写给接手者的缺陷报告
 
-从当前签名运行的失败清单逐个核对，保留参数化后完整的 nodeid 和实际阶段。接手者只读
+从当前运行记录中的失败清单逐个核对，保留参数化后完整的 nodeid 和实际阶段。接手者只读
 Markdown 正文就应能了解复现条件、指出首错、决定谁做什么。提交时附 `kind: issue` YAML
 绑定证据，正式 `report.md` 不含机器关联块。一句“详见日志”、一张汇总表或一大段 YAML 都不能代替分析。
 
-正式 CASE 报告以 `docs/bugs/issue_template.md` 为版式标准：一个文题、四项题录（项目/版本、主题、依据、报告状态）、十三个编号章节。沿用 KMH-V2 的概述、字段摘要、架构、正常语义、RTL、触发、意图边界、影响、根因、修复与对比的顺序，最后列结论和参考。保留摘要七行原名和次序；适用性受限时写明原因，不删节、改名或将正文折叠到验证附录。第 11 节把修前实测、修后预期与修后实测分列。第 13 节由工具添加本例日志和原波形的链接（有才附）。正文的本地链接只指向本目录内实际交付的文件；工程里的规格、源码和签名原件用路径或编号引用，不写跨目录链接。
+正式 CASE 报告以 `docs/bugs/issue_template.md` 为版式标准：一个文题、四项题录（项目/版本、主题、依据、报告状态）、十三个编号章节。沿用 KMH-V2 的概述、字段摘要、架构、正常语义、RTL、触发、意图边界、影响、根因、修复与对比的顺序，最后列结论和参考。保留摘要七行原名和次序；适用性受限时写明原因，不删节、改名或将正文折叠到验证附录。第 11 节把修前实测、修后预期与修后实测分列。第 13 节由工具添加本例日志和原波形的链接（有才附）。正文的本地链接只指向本目录内实际交付的文件；工程里的规格、源码和原运行记录用路径或编号引用，不写跨目录链接。
 
 **从设计人员的第一步写起。** 对 DUT 功能失败，先给出模块/实例、输入端口及配置、事件的有效条件、预期与实测的输出。贴出受验 RTL 中决定这个结果的几行（工程相对路径和行号，标清当前实现或候选修法），用本笔具体数值解释判断为何走错。用带单位的波形时间区分组合误判、寄存器采样与顶层后果；列一次层次前缀，数组索引、lane、packed 字段写全。没有 ready 的事件口不能写成握手；接口激励不证明片外/上层事务也实际发生。黑盒、信号没有导出或仿真前失败时，交代证据止于哪里，不强行编造内部代码。复跑命令、nodeid、日志放在硬件经过之后。
 
@@ -55,7 +48,7 @@ Markdown 正文就应能了解复现条件、指出首错、决定谁做什么�
 | 谁受影响，现有证据排除了什么？ | 给出已观察的用例/行为和相邻对照；区分事实、仍可能的解释、没有测到的配置/边界。没有做过对照就说没有。 |
 | 现在如何处理，怎样才可关闭？ | 保留 raw 判定，说明 open 状态和分类依据；列出验证侧可做的下一实验，以及设计/接口侧在什么条件下需提供什么。给出原节点和邻近控制的复验标准；做过才引用新 run 和结果。 |
 
-**一例一档。** 当前签名 run 的每个失败 nodeid（含参数 ID，也含设施自检失败）各自发布到 `docs/bugs/open/BUG-001-CASE-001-具体症状/report.md`；`nodeids` 只列该节点。一个节点挂多个场景仍只有一档。目录名中 BUG、CASE 编号各用至少两位十进制数字，描述非空、不带空白。编号按 DUT 工程管理，分配前查 open/closed。同一 CASE 的复现和试修留在原目录；不能改绑原 run，也不能用前一轮波形分析当前失败。
+**一例一档。** 当前运行记录中的 `FAIL`、`ERROR` 或 `XPASS` 节点（含参数化及设施自检）逐例核对；交付时保留每个失败节点的 `docs/bugs/open/BUG-001-CASE-001-具体症状/report.md`。`nodeids` 只列该节点，一个节点挂多个场景仍只有一档。目录名中 BUG、CASE 编号各用至少两位十进制数字，描述非空、不带空白。编号按 DUT 工程管理，分配前查 open/closed。同一 CASE 的复现和试修留在原目录；不能改绑原 run，也不能用前一轮波形分析当前失败。设施错误须修复复验，建立 CASE 不替代修复。
 
 疑似同源只共享 BUG 号。例如短背压和长背压分别用 `BUG-001-CASE-001-短背压后第二条重复/`、`BUG-001-CASE-002-长背压后第二条重复/`。本例的合法输入、首错、独立判据、波形或缺口和复验结果各写各的。分组不是根因裁定；根因尚不清楚时允许暂用独立 BUG 号。静态候选另在 `docs/reviews/<DUT>-static-review.md` 维护。
 
@@ -181,8 +174,8 @@ next_action: 验证侧对齐本节点两个出队握手与 monitor 样本，以�
 
 ## 生成交付报告
 
-`docs/README.md` 是交付入口。调用 `UTProject(action="summary")` 从当前有效运行更新生成
-内容。人工说明写在生成区外，先写可交付什么、哪些条件仍未达到，再链接到对应问题与
+`docs/README.md` 是交付入口，`docs/delivery-summary.json` 保存机器摘要。调用 `UTProject(action="summary")` 从当前有效全量更新两者。
+人工说明写在生成区外，先写可交付什么、哪些条件仍未达到，再链接到对应问题与
 原件。从报告出发，`bugs/open/` 指向详细分析，`../results/` 指向同轮证据。保留工具的
 机器产物和链接；不要在正文粘贴全量 JSON、原始日志、收据或手写生成区。
 
@@ -193,12 +186,17 @@ next_action: 验证侧对齐本节点两个出队握手与 monitor 样本，以�
 completion、标签和 call 通过不能证明已实际比较或逐条结清；请求与声明的种子不证明原生
 种子生效。功能覆盖命中不能代替此类证明，first/last metadata 也不是完整的逐例归因。
 
+生成区的 Scope and evidence gaps 还会单列当前 active 场景下 behavior_matrix 中仍为 gap 的
+必验结果域；Bug / issue records 会单列与正式 full 同源、同构建、同种子的定向 FAIL 冲突。
+这两类内容使 Delivery status 不能为 PASS：先补足必验缺口或按提示取得覆盖同一选择的新
+full，再重新 summary。定向结果不并入 full 计数，也不能替代全量选择；无关的定向 PASS 不
+要求重跑全量。
+
 例如，上述 Queue 在交付入口的人工说明可以只写：「背压恢复后的第二次出队尚不能验收。
 短背压、长背压的比较器都记到重复值。BUG-001 下 CASE-001、CASE-002 两篇报告分别记录自己的复现和首错。验证侧先核对引脚和 monitor；根因数待定。」
 
 下面是另一份**合成输入**的完整交付入口：Block 的一个用例通过，但 R1 仅有推断依据，
-所以整体验收仍是 INCOMPLETE。生成区由 `summary` 写入，不是待填写的模板。这里的路径、
-数据和签名没有证据效力，实际任务应跟随本次工具生成的链接。
+所以整体验收仍是 INCOMPLETE。生成区由 `summary` 写入，不是待填写的模板。这里的路径和数据是合成示例，实际任务应跟随本次工具生成的链接。
 
 ````markdown
 
@@ -282,7 +280,6 @@ First section preview (Captured stdout call; retained/original chars: 13/13; tru
 - Recorded selection: keyword: ; markers: ; targets: testbenches/block/tests
 - Recorded exit code: 0 (not a hardware verdict)
 - Source-map identity: files: 3; sha256: synthetic-source-map-digest
-- Receipt signature: synthetic-not-a-real-receipt
 
 The receipt and manifest retain source hashes and build identities. Equal requested or declared seeds do not establish identical native stimulus across versions.
 
