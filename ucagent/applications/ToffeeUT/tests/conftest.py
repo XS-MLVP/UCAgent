@@ -1,5 +1,6 @@
 """Temporary, pure-Python contract fixtures; these tests make no hardware PASS claim."""
 
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,6 +13,12 @@ from toffee_ut.workspace.project_setup import inspect_inputs, scaffold
 from toffee_ut.workspace.paths import digest, file_revision, write_json
 from toffee_ut.workspace.spec_sources import capture_source_documents, record_source_documents
 from toffee_ut.simulation.pytest_runner import runtime_info
+
+
+@pytest.fixture(scope='session')
+def coverage_stress():
+    """Use production-scale coverage inputs on demand with the same assertions as the small fixtures."""
+    return os.environ.get('TOFFEE_UT_STRESS') == '1'
 
 
 def write_contract(path, data):

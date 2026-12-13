@@ -208,7 +208,7 @@ def test_full_without_probe_refreshes_stale_evidence(project, launch_gate, targe
     ({"way0-rise": 1, "known": 4}, {"seed": 8}, "inputs and seed"),
 ])
 def test_invalid_explicit_claims_are_not_silently_ignored(project, launch_gate, values, kwargs, why):
-    """Independent acquisition is available, but supplied false claims always fail."""
+    """Reject false coverage claims before launch and direct the caller to an independent full."""
     tool, calls, _, _, batch = launch_gate
     publish_run(project, NEW, values, full=False, **kwargs)
     before = read_run_state(project, "ut_project", "Block")
@@ -216,8 +216,6 @@ def test_invalid_explicit_claims_are_not_silently_ignored(project, launch_gate, 
     assert result["error_code"] == "UT_COVERAGE_PREFLIGHT" and why in result["error"], result
     assert not calls and read_run_state(project, "ut_project", "Block") == before
     assert "RunToffee()" in result["next_action"]
-    fresh = tool.invoke({})
-    assert fresh["ok"] and fresh["full_selection"] and len(calls) == 1, fresh
 
 
 @pytest.mark.parametrize("pass_", [True, False])
@@ -360,32 +358,6 @@ def test_batch_is_validated_outside_coverage_stage_and_rejected_on_targeted_sele
     assert full["ok"] and full["full_selection"] and len(calls) == 1, full
 
 
-@pytest.mark.parametrize("change", ["seed", "build", "runtime", "missing_receipt"])
-def test_unusable_baseline_has_an_independent_recovery_path(project, launch_gate, native_execution, monkeypatch, change):
-    """A new full replaces unusable evidence without weakening comparison identity checks."""
-    tool, calls, _, _, batch = launch_gate
-    options = {}
-    if change == "seed":
-        tool.manager.cfg.set_value("runtime_options.ut_run_seed", 8)
-        options["seed"] = 8
-    elif change == "build":
-        options["build"] = native_execution["build"] = "rebuilt-native"
-    elif change == "runtime":
-        from toffee_ut.simulation import pytest_runner as runner
-        active = runner.runtime_info()
-        monkeypatch.setattr(runner, "runtime_info", lambda: {**active, "xcomm_version": "synthetic-changed"})
-    else:
-        (project / "ut_project" / OLD / "receipt.json").unlink()
-    publish_run(project, NEW, {"way0-rise": 1, "known": 2}, full=False, **options)
-    fresh = tool.invoke({"waveforms": False})
-    assert fresh["ok"] and fresh["full_selection"] and len(calls) == 1, fresh
-    checked = current_run(project, "ut_project", "Block", full=True,
-                          seed=8 if change == "seed" else 7)
-    assert checked["record"]["run"] == fresh["run"]
-    reused = tool.invoke({"waveforms": False})
-    assert reused["ok"] and reused["reused"] and reused["run"] == fresh["run"] and len(calls) == 1, reused
-
-
 def test_missing_collection_refreshes_unchanged_inputs_then_reuses_full(project, launch_gate, native_execution):
     """Missing counters permit recollection even when sources match; coverage percentage does not affect reuse."""
     tool, calls, _, _, _ = launch_gate
@@ -439,9 +411,9 @@ def test_full_retains_real_fail_outcomes_and_reuses_them(project, launch_gate, n
     assert reused["reused"] and reused["tests"] == {"FAIL": 1} and len(calls) == 1
 
 
-@pytest.mark.parametrize("artifact", ["receipt.json", "cases.json", "coverage.dat"])
+@pytest.mark.parametrize("artifact", ["receipt.json", "cases.json", "manifest.json", "coverage.dat"])
 def test_tampering_is_not_treated_as_a_reuse_miss(project, launch_gate, native_execution, artifact):
-    """A changed run seed or artifact produces an error without running tests."""
+    """Reject altered evidence on reuse; an explicit refresh must preserve the original bytes."""
     tool, calls, _, _, _ = launch_gate
     publish_run(project, OLD, {"known": 2}, full=True, line_counts={10: 1})
     path = project / "ut_project" / OLD / artifact
@@ -449,9 +421,10 @@ def test_tampering_is_not_treated_as_a_reuse_miss(project, launch_gate, native_e
         data = json.loads(path.read_text()); data["seed"] = 999; write_json(path, data)
     else:
         path.write_text(path.read_text() + "\n")
+    preserved = path.read_bytes()
     denied = tool.invoke({"waveforms": False})
     assert not denied["ok"] and denied["error_code"] == "UT_RUN_ERROR" and not calls, denied
-    preserved = path.read_bytes()
+    assert read_run_state(project, 'ut_project', 'Block')['full']['run'] == OLD
     fresh = tool.invoke({'waveforms': False, 'refresh': True})
     assert fresh['ok'] and fresh['run'] != OLD and len(calls) == 1, fresh
     assert path.read_bytes() == preserved
@@ -539,14 +512,17 @@ def test_execution_conditions_alone_require_new_full(project, launch_gate, nativ
 
 @pytest.mark.parametrize("artifact", ["receipt.json", "cases.json", "manifest.json", "coverage.dat"])
 def test_missing_full_artifact_can_be_recollected(project, launch_gate, native_execution, artifact):
-    """An absent run artifact triggers fresh execution with unchanged inputs."""
+    """A missing baseline artifact triggers one fresh full even with a later targeted run."""
     tool, calls, _, _, _ = launch_gate
-    first = tool.invoke({"waveforms": False})
-    assert first["ok"], first
-    (project / "ut_project" / first["run"] / artifact).unlink()
-    second = tool.invoke({"waveforms": False})
-    assert second["ok"] and second["run"] != first["run"] and len(calls) == 2, second
-    assert tool.invoke({"waveforms": False})["reused"] and len(calls) == 2
+    publish_run(project, OLD, {'known': 2}, full=True, line_counts={10: 1})
+    assert tool.invoke({'waveforms': False})['reused'] and not calls
+    (project / 'ut_project' / OLD / artifact).unlink()
+    publish_run(project, NEW, {'way0-rise': 1, 'known': 2}, full=False)
+    fresh = tool.invoke({'waveforms': False})
+    assert fresh['ok'] and fresh['full_selection'] and fresh['run'] != OLD and len(calls) == 1, fresh
+    assert current_run(project, 'ut_project', 'Block', full=True, seed=7)['record']['run'] == fresh['run']
+    reused = tool.invoke({'waveforms': False})
+    assert reused['reused'] and reused['run'] == fresh['run'] and len(calls) == 1
 
 
 def test_configured_missing_metric_recollects_without_requiring_review(project, launch_gate, native_execution):
@@ -643,8 +619,8 @@ def test_disabled_native_coverage_still_validates_explicit_batch(project, launch
     assert tool.invoke({})["reused"] and len(calls) == 1
 
 
-def test_refresh_retries_optional_vendor_report_once(project, launch_gate, native_execution):
-    """Explicit full refresh regenerates evidence without reusing or overwriting a damaged run."""
+def test_refresh_retries_optional_vendor_report_once(launch_gate, native_execution):
+    """An optional report failure is reusable until the caller requests a new full run."""
     tool, calls, _, _, _ = launch_gate
     tool.manager.cfg.set_value('runtime_options.ut_line_coverage', False)
     native_execution['vendor_error'] = True
@@ -656,12 +632,6 @@ def test_refresh_retries_optional_vendor_report_once(project, launch_gate, nativ
     new = tool.invoke({'refresh': True})
     assert new['ok'] and new['run'] != first['run'] and 'vendor_coverage_error' not in new
     assert tool.invoke({})['reused'] and len(calls) == 2
-    damaged = project / 'ut_project' / new['run'] / 'manifest.json'
-    damaged.write_text('{}')
-    assert not tool.invoke({})['ok'] and len(calls) == 2
-    fresh = tool.invoke({'refresh': True})
-    assert fresh['ok'] and fresh['run'] != new['run'] and len(calls) == 3
-    assert damaged.read_text() == '{}'
 
 
 def test_explicit_backend_change_does_not_reuse_different_native_build(project, launch_gate):

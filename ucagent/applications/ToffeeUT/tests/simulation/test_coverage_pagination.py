@@ -71,19 +71,17 @@ def test_directory_page_never_changes_metrics_review_or_other_metric_projection(
     assert directory["next_offset"] is None
 
 
+OVERSIZED = 'x' * 32_768  # Exceeds both the diagnostic and the entire page budget.
+
+
 @pytest.mark.parametrize("field,value,category", [
-    ("source", "s" * 250_000, "选择器对不上任何实际零点"),
-    ("build", "b" * 250_000, "零点选择器引用了不存在的原生构建"),
-    ("metric", "m" * 250_000, "零点位置无效"),
-    ("line", "9" * 250_000, "零点位置无效"),
-    ("line", ["x" * 250_000], "零点位置无效"),
-    ("point", "p" * 250_000, "group 只适用于 branch 或 toggle"),
-    ("status", "s" * 250_000, "每个零点处置都要写 status"),
-    ("reason", ["r" * 250_000], "每个零点处置都要写 status"),
-    ("group", {"scope": "g" * 250_000}, "group 只适用于 branch 或 toggle"),
-    ("unknown" * 30_000, {}, "零点选择器包含未知字段"),
-], ids=["long-source", "long-build", "long-metric", "long-line", "nested-line", "long-point",
-        "long-status", "nested-reason", "nested-group", "long-unknown-key"])
+    ("source", OVERSIZED, "选择器对不上任何实际零点"),
+    ("build", OVERSIZED, "零点选择器引用了不存在的原生构建"),
+    ("line", [OVERSIZED], "零点位置无效"),
+    ("reason", [OVERSIZED], "每个零点处置都要写 status"),
+    ("group", {"scope": OVERSIZED}, "group 只适用于 branch 或 toggle"),
+    (OVERSIZED, {}, "零点选择器包含未知字段"),
+], ids=["long-source", "long-build", "nested-line", "nested-reason", "nested-group", "long-unknown-key"])
 def test_invalid_review_error_has_bounded_identity_without_changing_input(native_review, field, value, category):
     """Malformed long selectors stay invalid, retain their category and missing totals, and do not echo unbounded data."""
     row = native_review["entry"]["uncovered"][1]

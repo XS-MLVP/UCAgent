@@ -446,9 +446,8 @@ def test_waveinfo_verifies_only_selected_recording_and_reuses_time_bounds(projec
         validate_waveform_evidence(project, "ut_project", "Block", checked, [sample["nodeid"]], [sample])
 
 
-@pytest.mark.parametrize('mode', ['unsupported', 'partial', 'query_error'])
-def test_same_class_waveform_capability_and_instance_selection(project, mode):
-    """Keep failed captures distinct from unsupported recording and require explicit instance selection."""
+def test_same_class_waveform_capability_and_instance_selection(project):
+    """Distinguish per-instance capture failures across parameterized nodes in a single run."""
     from toffee_ut.simulation.waveform import _selected_waveform
 
     root = project / 'ut_project'
@@ -470,28 +469,28 @@ class DUTBlock:
         Path(path).write_text('test recording')
     def Finish(self): pass
 ''')
-    (root / 'testbenches/block/tests/test_contract.py').write_text(f'''import pytest
+    (root / 'testbenches/block/tests/test_contract.py').write_text('''import pytest
 from ut_project.dut.Block import DUTBlock
-@pytest.fixture
-def devices():
-    return [DUTBlock('ok'), DUTBlock({mode!r})]
+@pytest.fixture(params=['unsupported', 'partial', 'query_error'])
+def devices(request):
+    return [DUTBlock('ok'), DUTBlock(request.param)]
 def test_pair(devices):
     assert len(devices) == 2
 ''')
     result = run_tests(project, 'Block')
-    assert result['ok'], result
+    assert result['ok'] and result['tests'] == {'PASS': 3}, result
     checked = current_run(project, 'ut_project')
-    (node, case), = checked['cases']['cases'].items()
-    first, second = case['native_duts']
-    assert first['instance'] != second['instance']
-    assert second['waveform_supported'] is {'unsupported': False, 'partial': True, 'query_error': None}[mode]
-    if mode == 'unsupported':
-        assert not case['waveforms'] and len(case['waveform_errors']) >= 3
-    else:
-        assert not case['waveforms'] and len(case['waveform_errors']) == 3
-    args = WaveArgs(test_case_name=node)
-    with pytest.raises(ValueError, match='Multiple DUT instances'):
-        _selected_waveform(project, 'ut_project', 'Block', checked, args)
+    for mode, supported in [('unsupported', False), ('partial', True), ('query_error', None)]:
+        node = f'testbenches/block/tests/test_contract.py::test_pair[{mode}]'
+        case = checked['cases']['cases'][node]
+        first, second = case['native_duts']
+        assert first['instance'] != second['instance']
+        assert second['waveform_supported'] is supported, node
+        assert not case['waveforms']
+        errors = len(case['waveform_errors'])
+        assert (errors >= 3 if mode == 'unsupported' else errors == 3), node
+        with pytest.raises(ValueError, match='Multiple DUT instances'):
+            _selected_waveform(project, 'ut_project', 'Block', checked, WaveArgs(test_case_name=node))
 
 
 def test_slotted_wrapper_no_capture_keeps_one_identity(project):

@@ -895,16 +895,25 @@ class Environment(abc.ABC):
 
 
 @pytest.mark.parametrize('phase', ['bundle', 'environment_impl', 'api'])
-@pytest.mark.parametrize('exception', ['NotImplementedError', 'NotImplementedError("msg")',
-                                       'builtins.NotImplementedError', 'builtins.NotImplementedError()'])
-def test_environment_gate_reports_not_implemented_raise(tmp_path, phase, exception):
-    """Report a concrete raise with its project-relative file and line."""
+def test_environment_gate_reports_not_implemented_raise(tmp_path, phase):
+    """Report every concrete raise, including qualified names and constructors, in source order."""
     ctx = _make_ctx(tmp_path, phase=phase)
-    _write(ctx, 'env.py', f'import builtins\n\ndef transaction():\n    raise {exception}\n')
+    _write(ctx, 'env.py', '''import builtins
+
+def transaction():
+    raise NotImplementedError
+def send():
+    raise NotImplementedError("msg")
+def receive():
+    raise builtins.NotImplementedError
+def check():
+    raise builtins.NotImplementedError()
+''')
     result = getattr(checks, phase)(ctx)
     _assert_failure(result, phase)
     assert 'NotImplementedError' in result['error'] and 'env.py:4' in result['error']
     assert result['artifact'] == 'env.py' and result['line'] == 4
+    assert result['observed']['locations'] == ['env.py:4', 'env.py:6', 'env.py:8', 'env.py:10']
 
 
 def test_environment_gate_checks_nested_and_sibling_concrete_methods(tmp_path):

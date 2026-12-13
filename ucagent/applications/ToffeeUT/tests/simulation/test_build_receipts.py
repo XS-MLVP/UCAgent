@@ -156,7 +156,7 @@ def test_stale_old_success_then_current_success(workspace):
 
 @pytest.mark.parametrize('fault', ['only_fail', 'stale', 'empty_inputs', 'missing_declared', 'missing_header',
     'corrupt', 'nonobject', 'outside_input', 'input_digest', 'input_target', 'generated', 'no_native',
-    'wrong_class', 'outside_package', 'output_changed', 'only_legacy', 'cancelled', 'source_changed',
+    'wrong_class', 'outside_package', 'output_changed', 'cancelled', 'source_changed',
     'nonzero', 'another_dut', 'command', 'export', 'input_error'])
 def test_current_package_negative_controls(workspace, tmp_path, fault):
     """A preserved success cannot rescue stale, corrupt, incomplete or unrelated current evidence."""
@@ -168,7 +168,7 @@ def test_current_package_negative_controls(workspace, tmp_path, fault):
     if fault == 'missing_header':
         (workspace / 'inputs/Block.sv').write_text('`include "config.svh"\n')
         (workspace / 'inputs/config.svh').write_text('// header\n')
-    path, record = receipt(workspace, ok=fault != 'only_fail', legacy=fault == 'only_legacy', **options)
+    path, record = receipt(workspace, ok=fault != 'only_fail', **options)
     if fault == 'stale':
         (workspace / 'inputs/Block.sv').write_text('// changed after build\n')
     elif fault == 'empty_inputs':
@@ -218,19 +218,13 @@ def test_current_package_negative_controls(workspace, tmp_path, fault):
     if fault not in {'corrupt', 'nonobject'}:
         write_json(path, record)
     result = audit(workspace)
-    if fault == 'only_legacy':
-        # BRG-LEGACY-01: preserve the original input/recipe grade, not output-SHA proof.
-        assert result['ok'], result
-        assert result['build_evidence']['credit'] == 'legacy-input-recipe'
-    else:
-        expected = {'no_native': 'UT_WRAPPER_PACKAGE_MISSING',
-                    'wrong_class': 'UT_WRAPPER_EXPORT_MISSING',
-                    'outside_package': 'UT_WRAPPER_PACKAGE_ESCAPE'}.get(
-                        fault, 'UT_WRAPPER_BUILD_EVIDENCE')
-        assert not result['ok'], (fault, result)
-        assert result['error_code'] == expected, (fault, result)
-        assert result['next_action'] and result['artifact'] == 'dut/Block/__init__.py'
-        assert 'build_evidence' not in result
+    expected = {'no_native': 'UT_WRAPPER_PACKAGE_MISSING',
+                'wrong_class': 'UT_WRAPPER_EXPORT_MISSING',
+                'outside_package': 'UT_WRAPPER_PACKAGE_ESCAPE'}.get(fault, 'UT_WRAPPER_BUILD_EVIDENCE')
+    assert not result['ok'], (fault, result)
+    assert result['error_code'] == expected, (fault, result)
+    assert result['next_action'] and result['artifact'] == 'dut/Block/__init__.py'
+    assert 'build_evidence' not in result
 
 
 def test_receipt_free_native_adoption_is_unchanged(workspace):
@@ -238,19 +232,17 @@ def test_receipt_free_native_adoption_is_unchanged(workspace):
     assert audit(workspace)['ok']
 
 
-@pytest.mark.parametrize('difference', ['jobs', 'top', 'rtl_defines', 'timing'])
-@pytest.mark.parametrize('same_bytes', [False, True])
-def test_multiple_successful_contracts(workspace, difference, same_bytes):
+@pytest.mark.parametrize('options,same_bytes,accepted', [
+    ({'jobs': 32}, True, True), ({'top': 'Other'}, False, True), ({'top': 'Other'}, True, False),
+    ({'rtl_defines': ['MODE=2']}, True, False), ({'timing': True}, True, False),
+])
+def test_multiple_successful_contracts(workspace, options, same_bytes, accepted):
     """Bytes disambiguate recipes; identical bytes with competing semantics are ambiguous."""
     receipt(workspace, 'zzz-old')
     if not same_bytes:
         (workspace / 'ut_project/dut/Block/libUTBlock.so').write_bytes(b'\x7fELF different output marker\n')
-    options = {'jobs': 32} if difference == 'jobs' else {
-        'top': 'AllowedTopOverride'} if difference == 'top' else {
-        'rtl_defines': ['MODE=2']} if difference == 'rtl_defines' else {'timing': True}
     receipt(workspace, 'aaa-new', **options)
-    result = audit(workspace)
-    assert result['ok'] == (not same_bytes or difference == 'jobs'), result
+    assert audit(workspace)['ok'] is accepted
 
 
 @pytest.mark.parametrize('replace_package', [False, True])

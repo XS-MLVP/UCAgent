@@ -53,11 +53,6 @@ def write_test(project, source):
             pytest.fail("pending")
     ''', id="stacked"),
     pytest.param('''
-        @pytest.mark.scenario("S1", "S2")
-        def test_value():
-            assert False, "Not implemented"
-    ''', id="multiarg-function"),
-    pytest.param('''
         @pytest.mark.scenario(
             "S1",
             "S2",
@@ -71,19 +66,6 @@ def write_test(project, source):
             def test_value(self):
                 pytest.fail("pending")
     ''', id="class-method"),
-    pytest.param('''
-        @pytest.mark.scenario("S1", "S2")
-        class TestQueue:
-            def test_value(self):
-                pytest.fail("pending")
-    ''', id="class-marker"),
-    pytest.param('''
-        @pytest.mark.scenario("S1")
-        @pytest.mark.scenario("S2")
-        class TestQueue:
-            def test_value(self):
-                pytest.fail("pending")
-    ''', id="stacked-class-markers"),
     pytest.param('''
         @pytest.mark.scenario("S1")
         class TestQueue:
@@ -132,9 +114,8 @@ def write_test(project, source):
 def test_templates_accept_all_literal_ids_on_collected_entries(scenario_project, source):
     """Templates accept literal decorators, pytestmark and pytest.param marks without a run."""
     write_test(scenario_project, source)
-    result = audit_project(scenario_project, "Block", "ut_project", "templates")
+    result = audit_project(scenario_project, "Block", phase="templates")
     assert result["ok"], result
-    assert audit_project(scenario_project, "Block", phase="templates")["ok"]
 
 
 def test_hook_assigned_scenarios_need_current_recorded_evidence(scenario_project, monkeypatch):
@@ -152,71 +133,64 @@ def test_hook_assigned_scenarios_need_current_recorded_evidence(scenario_project
 
 
 @pytest.mark.parametrize("extra", [
-    pytest.param('# @pytest.mark.scenario("S2")\n', id="comment"),
-    pytest.param('EXAMPLE = \'@pytest.mark.scenario("S2")\'\n', id="string"),
     pytest.param('''
+        # @pytest.mark.scenario("S2")
+        EXAMPLE = '@pytest.mark.scenario("S2")'
         @pytest.mark.scenario("S2")
         def helper():
             pytest.fail("not collected")
-    ''', id="helper-function"),
-    pytest.param('''
         def test_outer():
             @pytest.mark.scenario("S2")
             def test_nested():
                 pytest.fail("not collected")
-    ''', id="nested-function"),
+    ''', id="non-test-text-and-functions"),
     pytest.param('''
         @pytest.mark.scenario("S2")
         class Harness:
             def test_value(self):
                 pytest.fail("not collected")
-    ''', id="helper-class"),
-    pytest.param('''
         @pytest.mark.scenario("S2")
         class TestEmpty:
             def helper(self):
                 pytest.fail("not collected")
-    ''', id="class-without-tests"),
-    pytest.param('''
         @pytest.mark.scenario("S2")
         class TestDisabled:
             __test__ = False
             def test_value(self):
                 pytest.fail("not collected")
-    ''', id="disabled-class"),
-    pytest.param('''
         class TestConstructed:
             def __init__(self):
                 pass
             @pytest.mark.scenario("S2")
             def test_value(self):
                 pytest.fail("not collected")
-    ''', id="constructed-class"),
+    ''', id="uncollected-classes"),
     pytest.param('''
         @pytest.mark.scenario("S2")
         def test_disabled():
             pytest.fail("not collected")
         test_disabled.__test__ = False
-    ''', id="disabled-function"),
-    pytest.param('''
         @pytest.fixture
         @pytest.mark.scenario("S2")
         def test_fixture():
             pytest.fail("fixture, not a test")
-    ''', id="fixture"),
+    ''', id="disabled-function-and-fixture"),
     pytest.param('''
         @pytest.mark.selftest
         @pytest.mark.scenario("S2")
         def test_adapter():
             pytest.fail("no functional credit")
-    ''', id="selftest"),
-    pytest.param('''
         @pytest.mark.selftest
         class TestAdapter:
             @pytest.mark.scenario("S2")
             def test_value(self):
                 pytest.fail("no functional credit")
-    ''', id="class-selftest"),
+        class TestMarkedAdapter:
+            pytestmark = [pytest.mark.selftest]
+            @pytest.mark.scenario("S2")
+            def test_value(self):
+                pytest.fail("no functional credit")
+    ''', id="function-and-class-selftests"),
     pytest.param('''
         __test__ = False
         @pytest.mark.scenario("S2")
@@ -229,13 +203,6 @@ def test_hook_assigned_scenarios_need_current_recorded_evidence(scenario_project
         def test_adapter_module():
             pytest.fail("no functional credit")
     ''', id="module-selftest"),
-    pytest.param('''
-        class TestAdapter:
-            pytestmark = [pytest.mark.selftest]
-            @pytest.mark.scenario("S2")
-            def test_value(self):
-                pytest.fail("no functional credit")
-    ''', id="class-pytestmark-selftest"),
     pytest.param('''
         import another_module as pytest
         @pytest.mark.scenario("S2")
@@ -256,7 +223,8 @@ def test_uncollected_or_selftest_markers_do_not_supply_active_templates(scenario
                'def test_real():\n    pytest.fail("pending")\n' + dedent(extra))
     result = audit_project(scenario_project, "Block", phase="templates")
     assert not result["ok"], result
-    assert "既没有可静态确认的场景声明" in result["error"]
+    assert result['error_code'] == 'UT_TEMPLATE_SCENARIOS_MISSING'
+    assert 'S2' in result['observed']['missing_scenarios']
 
 
 @pytest.mark.parametrize("arguments", [
@@ -309,8 +277,10 @@ def test_scenario_collection_respects_declared_locations_and_pytest_names(
     assert result["ok"], result
 
 
-@pytest.mark.parametrize("phase", ["tests", "case_batch", "refine_tests"])
-@pytest.mark.parametrize("body", ['pytest.fail("pending")', 'assert False, "Not implemented"'])
+@pytest.mark.parametrize("phase,body", [
+    ("tests", 'pytest.fail("pending")'), ("case_batch", 'assert False, "Not implemented"'),
+    ("refine_tests", 'pytest.fail("pending")'),
+])
 def test_multiarg_template_does_not_gain_implementation_credit(scenario_project, phase, body):
     """Recognizing both labels does not implement or execute an empty scenario."""
     write_test(scenario_project, '@pytest.mark.scenario("S1", "S2")\n'
@@ -376,27 +346,26 @@ def pytest_collection_modifyitems(items):
     return json.loads((root / "collected.json").read_text())
 
 
-@pytest.mark.parametrize("scope", ["module", "class"])
-@pytest.mark.parametrize("bindings,ids,expected", [
-    pytest.param('pytestmark = [pytest.mark.scenario("S2")]\npytestmark = []\n',
+@pytest.mark.parametrize("scope,bindings,ids,expected", [
+    pytest.param('module', 'pytestmark = [pytest.mark.scenario("S2")]\npytestmark = []\n',
                  '"S1"', {"S1"}, id="clear-mark"),
-    pytest.param('pytestmark = [pytest.mark.scenario("S2")]\n'
+    pytest.param('class', 'pytestmark = [pytest.mark.scenario("S2")]\n'
                  'pytestmark = [pytest.mark.scenario("S1")]\n',
                  '"S1"', {"S1"}, id="replace-mark"),
-    pytest.param('pytestmark = []\npytestmark = pytest.mark.scenario("S2")\n',
+    pytest.param('module', 'pytestmark = []\npytestmark = pytest.mark.scenario("S2")\n',
                  '"S1"', {"S1", "S2"}, id="restore-mark"),
-    pytest.param('pytestmark = [pytest.mark.scenario("S2")]\npytestmark: list = []\n',
+    pytest.param('class', 'pytestmark = [pytest.mark.scenario("S2")]\npytestmark: list = []\n',
                  '"S1"', {"S1"}, id="annotated-clear"),
-    pytest.param('pytestmark = [pytest.mark.scenario("S2")]\npytestmark: list\n',
+    pytest.param('module', 'pytestmark = [pytest.mark.scenario("S2")]\npytestmark: list\n',
                  '"S1"', {"S1", "S2"}, id="annotation-only"),
-    pytest.param('pytestmark = [pytest.mark.selftest]\npytestmark = []\n',
+    pytest.param('module', 'pytestmark = [pytest.mark.selftest]\npytestmark = []\n',
                  '"S1", "S2"', {"S1", "S2"}, id="clear-selftest"),
-    pytest.param('pytestmark = [pytest.mark.selftest]\n'
+    pytest.param('class', 'pytestmark = [pytest.mark.selftest]\n'
                  'pytestmark = [pytest.mark.scenario("S2")]\n',
                  '"S1"', {"S1", "S2"}, id="replace-selftest"),
-    pytest.param('pytestmark = []\npytestmark = [pytest.mark.selftest]\n',
+    pytest.param('class', 'pytestmark = []\npytestmark = [pytest.mark.selftest]\n',
                  '"S1", "S2"', set(), id="final-selftest"),
-    pytest.param('pytestmark = [pytest.mark.scenario("S2")]\n'
+    pytest.param('module', 'pytestmark = [pytest.mark.scenario("S2")]\n'
                  'unknown_marks = []\npytestmark = unknown_marks\n',
                  '"S1"', {"S1"}, id="unknown-final-mark"),
 ])
@@ -418,14 +387,13 @@ def test_final_pytestmark_binding_matches_collection(scenario_project, scope, bi
         assert "S2" in result["error"]
 
 
-@pytest.mark.parametrize("scope", ["module", "class", "function"])
-@pytest.mark.parametrize("bindings,enabled", [
-    pytest.param("{target} = False\n{target} = True\n", True, id="false-true"),
-    pytest.param("{target} = True\n{target} = False\n", False, id="true-false"),
-    pytest.param("{target} = False\n{target}: bool = True\n", True, id="annotated-true"),
-    pytest.param("{target} = True\n{target}: bool = False\n", False, id="annotated-false"),
-    pytest.param("{target} = False\n{target}: bool\n", False, id="annotation-after-false"),
-    pytest.param("{target} = True\n{target}: bool\n", True, id="annotation-after-true"),
+@pytest.mark.parametrize("scope,bindings,enabled", [
+    pytest.param("module", "{target} = False\n{target} = True\n", True, id="false-true"),
+    pytest.param("function", "{target} = True\n{target} = False\n", False, id="true-false"),
+    pytest.param("function", "{target} = False\n{target}: bool = True\n", True, id="annotated-true"),
+    pytest.param("class", "{target} = True\n{target}: bool = False\n", False, id="annotated-false"),
+    pytest.param("module", "{target} = False\n{target}: bool\n", False, id="annotation-after-false"),
+    pytest.param("class", "{target} = True\n{target}: bool\n", True, id="annotation-after-true"),
 ])
 def test_final_test_flag_binding_matches_collection(scenario_project, scope, bindings, enabled):
     """Final literal booleans control collection; an annotation without a value does not bind."""

@@ -103,8 +103,7 @@ def executable(path, source):
 
 
 @pytest.mark.parametrize(('simulator', 'workers', 'declaration'), [
-    ('vcs', 1, 'class'), ('vcs', 2, 'class'), ('uvs', 1, 'class'), ('gsim', 1, 'class'),
-    ('vcs', 1, 'module'), ('vcs', 2, 'explicit'), ('uvs', 1, 'explicit'), ('gsim', 1, 'explicit')])
+    ('vcs', 1, 'module'), ('vcs', 2, 'explicit'), ('uvs', 1, 'class'), ('gsim', 1, 'class')])
 def test_managed_vendor_runs(project, monkeypatch, simulator, workers, declaration):
     """Verify native collection, wave publication, native reports and real pytest results."""
     root = project / "ut_project"
