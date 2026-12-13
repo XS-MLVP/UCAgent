@@ -1,105 +1,36 @@
 
-# {DUT} 形式化验证环境 (Checker Module) 模板指南
 
-本指南展示 Checker 模块的代码骨架结构、端口声明规范和时钟块定义。
-在验证环境中，所有 SVA 断言都会被注入到这个模块的对应区域中。
+# {DUT} 形式化验证环境 (Checker Module) 指南
 
-## 模块定义
+用 `{OUT}/.formal_records.yaml` 的 `basic_info.clock_reset`、`spec.parameters`、`spec.whitebox_signals` 和每个 CK 的 `sva_body` 定义验证环境。调用 `Check` 后核对 `tests/{DUT}_checker.sv`、`tests/{DUT}_wrapper.sv` 和 `tests/{DUT}_formal.tcl`；需要修正时更新 YAML，生成文件会随检查重建。
+
+## 完整 Checker 示例
+
+以寄存器 `SampleReg` 为例，端口为 `clk`、`rst_n`、`en`、`d`、`q`。规格要求非复位时，采样到 `en` 的边沿把 `d` 锁存到 `q`。在 `CK-SAMPLE-DATA` 的 `sva_body` 中填写这一条属性的正文；`property ... endproperty` 与 `A_CK_SAMPLE_DATA` 由工作流生成：
 
 ```systemverilog
-module {DUT}_checker (
-    // AI 将根据 {OUT}/{DUT}_basic_info.md 自动填充端口
-    input clk,
-    input rst_n,
-    // DUT 接口信号
-    input [31:0] data_in,
-    input valid_in,
-    input ready_out
-    // ... 其他信号
+module SampleReg_checker (
+  input clk,
+  input rst_n,
+  input en,
+  input d,
+  input q
 );
 
-    // 默认时钟块定义 (用于 SVA)
-    default clocking cb @(posedge clk);
-    endclocking
-
-    // ==========================================
-    // 1. 辅助逻辑 (Auxiliary Logic)
-    // ==========================================
-    // AI 将在此处注入状态跟踪、计数器等辅助性质的逻辑代码
-    // <UCAgent-Inject-Aux-Logic>
-    
-    // logic [3:0] cnt;
-    // always_ff @(posedge clk or negedge rst_n) begin
-    //     if (!rst_n) cnt <= 0;
-    //     else if (valid_in && ready_out) cnt <= cnt + 1;
-    // end
-    
-    // </UCAgent-Inject-Aux-Logic>
-
-
-    // ==========================================
-    // 2. 约束 (Assumptions)
-    // ==========================================
-    // AI 将在此处注入所有 <PROP_TYPE: assume> 类型的属性
-    // <UCAgent-Inject-Assumptions>
-
-    // 【重要】如果设计使用符号化索引 (fv_idx)，必须添加以下约束：
-    // 1. 符号化索引稳定性约束 - 防止索引在验证过程中漂移
-    // property CK_FV_IDX_STABLE;
-    //   @(posedge clk) disable iff (!rst_n)
-    //   $stable(fv_idx);
-    // endproperty
-    // M_CK_FV_IDX_STABLE: assume property (CK_FV_IDX_STABLE);
-    //
-    // 2. 符号化索引范围约束 - 防止索引越界访问数组
-    // property CK_FV_IDX_VALID;
-    //   @(posedge clk)  // 注意：不要使用 disable iff，确保复位期间也有效
-    //   fv_idx < NUM_PORTS;  // 替换 NUM_PORTS 为实际的数组大小参数
-    // endproperty
-    // M_CK_FV_IDX_VALID: assume property (CK_FV_IDX_VALID);
-
-    // </UCAgent-Inject-Assumptions>
-
-
-    // ==========================================
-    // 3. 断言 (Assertions) - Safety & Liveness
-    // ==========================================
-    // AI 将在此处注入所有 <PROP_TYPE: assert> 类型的属性
-    // <UCAgent-Inject-Assertions>
-
-    // </UCAgent-Inject-Assertions>
-
-
-    // ==========================================
-    // 4. 覆盖点 (Covers)
-    // ==========================================
-    // AI 将在此处注入所有 <PROP_TYPE: cover> 类型的属性
-    // <UCAgent-Inject-Covers>
-
-    // </UCAgent-Inject-Covers>
+  // 使能时采样输入。
+  // Style: Seq
+  property CK_SAMPLE_DATA;
+    @(posedge clk) disable iff (!rst_n)
+    en |=> (q == $past(d));
+  endproperty
+  A_CK_SAMPLE_DATA: assert property (CK_SAMPLE_DATA);
 
 endmodule
-
-
 ```
 
 ## 注意事项
 
-1. **端口列表**: Checker 的端口列表应与 DUT 的接口保持一致，AI 会尝试自动同步。
-2. **时钟与复位**: Checker 模块必须包含时钟和复位信号。
-3. **注入锚点**: 请勿修改或删除 `<UCAgent-Inject-...>` 注释块，它们是 AI 工作的关键。
-4. **语法兼容性**:
-   - 避免使用对表达式进行位选择的语法，如 `(a + b)[WIDTH-1:0]`
-   - 使用单行属性语法，如 `assert property (prop) else $error(...)`
-   - 避免参数化的位宽选择 `[WIDTH-1:0]`
-   - 确保所有信号都有明确的驱动源
-   - 使用 `{signal1, signal2}` 连接符进行信号拼接
-   - 避免在属性中使用复杂的参数化表达式
-   - 不支持 `$global_clock`，考虑使用简单的边沿检测
-5. **组合逻辑设计注意事项**:
-   - 对于组合逻辑DUT（无时钟），仍需要定义时钟信号用于SVA时序属性，通常使用默认时钟或在TCL脚本中定义
-   - 组合逻辑的输入变化会立即反映到输出，因此SVA应验证输入输出之间的函数关系
-   - 组合逻辑属性通常使用直接等式比较而非时序操作符，如 `assert property ({cout, sum} == a + b + cin)` 而非 `{input_signals} |-> {output_signals}`
-   - 对于纯组合逻辑，可使用 `assert property (@(posedge clk) disable iff (!rst_n) ...)` 语法，FormalMC会处理组合逻辑时序
-   - 组合逻辑的属性验证重点关注功能正确性，如 `output == function(input)`
-   - 由于组合逻辑是即时响应的，验证重点是输入输出的函数映射关系，而非时序关系
+1. **端口列表**：核对 Checker 的观察端口和 Wrapper 的连接是否反映 RTL 名称、位宽和参数。需要观察内部寄存器时，在 `spec.whitebox_signals` 添加实际存在的信号声明。
+2. **时钟与复位**：使用设计实际的时钟、复位与采样边沿。不要依赖默认时钟或默认复位块已生成；为时序属性明确写出采样事件，按性质决定是否屏蔽复位。验证复位本身时不能用同一复位信号禁用属性。
+3. **组合逻辑**：无时钟和复位的 DUT 不虚构端口。使用直接的函数关系检查，在脚本校验阶段确认工具可求解该表达式。独立参考表达式应按规格选定宽度，避免把有缺陷的 DUT 输出宽度当作运算宽度。
+4. **属性编写**：用 `guide_doc/sva_property.md` 中与 `style` 对应的形式；采用符号化索引时同时处理稳定性、范围和已知值约束。

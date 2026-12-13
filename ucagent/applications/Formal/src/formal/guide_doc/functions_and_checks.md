@@ -1,4 +1,5 @@
 
+
 # DUT 功能点与检测点描述指南 (Formal Verification Edition)
 
 ## 概述
@@ -7,19 +8,19 @@
 
 ### 核心原则与设计指南
 
-**1. 对应性原则**：本文档中定义的每一个 `<CK-...>` 检测点都必须在最终的 SVA 代码中得到实现。它是 SVA 编写的**唯一直接依据**。
+**1. 对应性原则**：在 `{OUT}/.formal_records.yaml` 的 `spec.function_groups[].functions[].check_points[]` 定义每个检测点。每个 `<CK-...>` 都需实现对应 SVA。`03_{DUT}_functions_and_checks.md` 是检查通过后渲染的输出。
 
 **2. 独立性原则**：检测点之间应尽可能独立，避免逻辑交叉覆盖，确保 Bug 定位的精准性。
 
 **3. 高质量形式化断言设计指南 (Design Philosophy)**：
-   - **全状态空间覆盖 (State Space Completeness)**：不同于动态仿真，Formal 验证覆盖所有可能的输入序列。因此，必须精确定义合法输入的边界（Assume），防止伪反例。
+   - **输入空间与证明边界**：属性结论受实际参数、复位、环境约束和求解结果限制。精确定义合法输入（Assume），核对关键场景可达，超时或未决不得记为通过。
    - **完备性 (Check Completeness)**：
      - **Safety (安全性)**：坏事永远不发生（例如：FIFO 永不溢出，One-hot 信号永不多选）。
      - **Liveness (活性)**：好事最终会发生（例如：请求最终被响应）。
    - **正负向结合 (Positive & Negative)**：
      - **正向**：在特定条件下，状态**必须**发生变化（例如：写使能 -> 计数器+1）。
      - **负向 (Frame Conditions)**：在非特定条件下，状态**必须**保持不变（例如：无写使能 -> 计数器 $stable）。这是 Formal 发现隐蔽 Bug 的利器。
-   - **X 态悲观 (X-Pessimism)**：必须显式验证关键控制信号（如 Valid, Ready, Grant, State）在任何时候都不为 X 态。
+   - **X 态**：当模型支持相关未知值语义时，按协议检查关键控制信号的值域。说明合法输入为何必须已知；不要用 assume 限制待验证的输出。
 
 ## 文档结构层次
 
@@ -49,19 +50,20 @@ DUT整体功能
 
 
 **重要提醒**：
-- checker工具正是通过这些标签进行规范检测的，标签格式必须严格遵循规范。
+- 在 YAML 中填写 `FG-`、`FC-`、`CK-` 标识，渲染的 Markdown 会为它们加上 `<` 和 `>`。每组至少有一个 FC，每个 FC 至少有一个 CK；使用唯一标识。
 - 检查点`<CK-{check-point-name}>` 之间需要尽可能的独立，不要出现对应功能交叉覆盖，以免后续出现bug导致覆盖率分析变得困难。
 
 ## 强制性要求：定义属性风格 (Style)
 
-在定义每个 `<CK-...>` 时，必须紧随其后用括号注明其**属性风格**。这直接指导大模型如何生成代码。
+定义每个 CK 时，在 YAML 的 `style` 字段中写一种属性风格；输出自动显示为 `(Style: ...)`。
 
 **可用风格标签：**
-- **`(Style: Comb)`**: **组合逻辑断言**。描述永恒成立的逻辑等式（Invariant）。代码中**严禁**包含时钟边沿触发或时序操作符（如 `|->`, `##`, `$past`）。
+- **`(Style: Comb)`**: **组合逻辑断言**。描述同一采样点的逻辑等式（Invariant），优先使用直接等式或布尔条件，不使用跨周期操作符（如 `##`、`$past`、`|=>`）。
 - **`(Style: Seq)`**: **时序逻辑断言**。描述跨周期的行为、状态转移或时序协议。代码中**必须**包含时钟 (`@(posedge clk)`) 和时序操作符。
-- **`(Style: Cover)`**: **可达性证明**。用于证明关键状态（如 Error、Full）是可达的，以及环境约束（Assume）没有导致验证环境过约束（Over-constrained）。
+- **`(Style: Cover)`**: **可达性检查**。用于检查设计和当前约束是否允许关键状态或触发条件到达；单条 Cover 命中只说明该场景可达。
 - **`(Style: Assume)`**: **环境约束**。定义 DUT 输入端口的合法行为。这是 Formal 验证的基石，错误的 Assume 会导致验证结果无效。
-- **`(Style: Symbolic)`**: **符号化验证扩展**。专门针对多条目存储（如 FIFO、RAM、Register File）。标记该断言**必须**通过 `fv_idx`（符号化索引）和 `fv_mon_...` 信号来验证阵列的任意单元。通常与其他风格结合，如 `(Style: Seq, Symbolic)`。
+
+符号化索引是实现方法。需要时在 `description` 和 `sva_body` 描述或实现，并按 `guide_doc/sva_property.md` 添加 `fv_idx` 约束；`style` 仍用上述四种之一。
 
 ### Style 类型与 SVA 意图映射
 
@@ -71,120 +73,26 @@ DUT整体功能
 | Seq | assert | `A_CK_` | 时序逻辑断言，必须含时钟和时序操作符 |
 | Cover | cover | `C_CK_` | 可达性证明，验证状态可达 |
 | Assume | assume | `M_CK_` | 环境约束，约束输入信号行为 |
-| Symbolic | (配合上述) | (同上) | 符号化索引扩展，需使用 fv_idx |
 
 ### 格式要求（正确 vs 错误示例）
 
-✅ **正确格式**：
-```markdown
-<CK-ADD-BASIC-WIDTH-CHECK> (Style: Comb) 验证结果位宽正确性：{cout, sum} == a + b + cin
-<CK-ENV-INPUT-KNOWN> (Style: Assume) 假设输入信号无 X 态
-<CK-COVER-FULL-STATE> (Style: Cover) 证明 Full 状态可达
-```
-
-❌ **错误格式（将被 Checker 拒绝）**：
-```markdown
-<CK-ADD-BASIC-WIDTH-CHECK>  <!-- 缺少 (Style: ...) 标注 -->
-<CK-ADD-BASIC-WIDTH-CHECK> Style: Comb  <!-- 缺少括号 -->
-<CK_ADD_BASIC> (Style: Comb)  <!-- 文档侧应使用横杠 CK- 而非下划线 CK_ -->
+```yaml
+check_points:
+  - id: CK-ADD-BASIC-WIDTH-CHECK
+    style: Comb
+    description: 按规格的 WIDTH 位结果和独立进位检查完整加法关系。
 ```
 
 ### 强制功能组声明
 
-每份功能点与检测点文档**必须**包含以下两个功能组：
+在 `{OUT}/.formal_records.yaml` 中用 `spec.parameters` 记录本次参数名到值的映射，用 `spec.whitebox_signals` 列出所需内部观察信号的完整声明，例如 `logic [WIDTH-1:0] internal_state`。无参数或内部观察时分别保留空映射和空列表。从分组阶段开始，`spec.function_groups` 必须保留以下两个准确的 `id`，不含尖括号：
 
 1. **`<FG-API>`** — 环境假设与约束，包含所有 `(Style: Assume)` 的检测点。
-   至少包含复位假设和关键输入信号约束。
+   有时钟或复位时说明实际启动约束；仅约束合法环境，不凭空给组合 DUT 添加复位。
 2. **`<FG-COVERAGE>`** — 可达性覆盖检查，包含所有 `(Style: Cover)` 的检测点。
-   至少包含关键状态标志位（如 Full、Empty、Error）的可达性证明。
+   选择当前 DUT 实际具有的关键状态或边界输入。
 
-## 标准文档格式
-
-### 文档模板
-
-```markdown
-
-# {DUT名称} 功能点与检测点描述
-
-## DUT 整体功能描述
-
-[这里描述DUT的整体功能，包括：]
-- 主要用途和应用场景
-- 输入输出接口说明
-- 关键性能指标
-- 工作原理概述
-
-### 端口接口说明
-
-- 输入端口：[端口名称、位宽、功能描述]
-- 输出端口：[端口名称、位宽、功能描述]
-- 控制信号：[控制信号说明]
-
-### 状态机与时序
-
-- **状态机列表**：
-
-- **状态转移条件**：
-
-- **时序行为**：
-
-## 功能分组与检测点
-
-### 功能分组A
-
-<FG-GROUP-A>
-
-[功能分组的整体描述，说明该分组包含的功能范围]
-
-#### 具体功能A1
-
-<FC-FUNCTION-A1>
-
-[详细描述功能A1的具体实现、输入输出关系、预期行为等]
-
-**检测点：**
-- <CK-CHECK-A1-1> **(Style: Comb/Seq/Cover/Assume)** [具体的检测条件和判断标准]
-- <CK-CHECK-A1-2> **(Style: Comb/Seq/Cover/Assume)** [具体的检测条件和判断标准]
-- ...
-
-#### 具体功能A2
-
-<FC-FUNCTION-A2>
-
-[功能A2的描述...]
-
-**检测点：**
-- <CK-CHECK-A2-1> **(Style: Comb/Seq/Cover/Assume)** [具体的检测条件和判断标准]
-- ...
-
-### 功能分组B
-
-<FG-GROUP-B>
-
-[继续下一个功能分组...]
-```
-
-### 标签放置规范
-
-**✅ 正确的标签放置**
-```markdown
-
-### 具体功能1
-
-<FC-FUNC1>
-
-功能描述内容...
-```
-
-**❌ 错误的标签放置**
-```markdown
-
-### 具体功能1 <FC-FUNC1>
-
-功能描述内容...
-```
-
-标签应独立成行，与标题之间用空行分隔，避免在Markdown预览时可见。
+Markdown 由 `Check` 在规格阶段渲染。FG 和 FC 标签单独成行，CK 标签、Style 和说明位于检测点列表；见下方完整产物示例。
 
 ## 命名规范和最佳实践
 
@@ -235,7 +143,7 @@ DUT整体功能
 
 - **目的**: 证明“只有该改的地方改了，其他地方都没动”。这是发现地址译码错误、数组越写、意外覆盖等 Bug 的关键。
 - **模式**: 结合条件蕴含与 `$stable`。
-- **示例**: `<CK-DATA-STABILITY> (Style: Seq, Symbolic) 验证非目标地址稳定性：当写入地址不等于 fv_idx 时，$stable(fv_mon_data)。`
+- **示例**: `<CK-DATA-STABILITY> (Style: Seq)`：当写入另一地址时，符号化索引 `fv_idx` 观察的 `fv_mon_data` 保持稳定。
 
 ### 模式 2：强制可达性与过约束检查 (Reachability & Sanity)
 
@@ -277,36 +185,23 @@ DUT整体功能
 
 - `<CK-FIFO-OVERFLOW>` (Style: Seq): 安全性检查，当 Full 时写请求必须被阻塞或忽略，且写指针不动。
 - `<CK-FIFO-UNDERFLOW>` (Style: Seq): 安全性检查，当 Empty 时读请求无效，读指针不动。
-- `<CK-FIFO-ORDERING>` (Style: Seq, Symbolic): 数据完整性检查，写入的数据必须按顺序读出，值不变。
+- `<CK-FIFO-ORDERING>` (Style: Seq)：用符号化索引或记分板核对出队数据与对应入队记录，检查顺序及数据完整性。
 
-#### 必要分组
+## 完整示例：同步 FIFO
 
-在所有功能点与检测点描述文档中，必须要有以下分组：
+本例针对一个 16 深度、32 位数据的同步 FIFO；`flush` 优先于普通读写，所有读写在时钟上升沿采样。下列是渲染后的示例，填写时在 YAML 中定义其分组和检测点。
 
-<FG-API> # 测试API分组，对DUT验证时需要用到的标准API
+```markdown
 
-## 完整示例：同步 FIFO (Formal Verification Edition)
+# SyncFifo 功能点与检测点描述
 
-### 设计规格
+## DUT 整体功能描述
 
-一个深度为 16，数据位宽 32 位的同步 FIFO。支持 Flush 功能。
-
-### 端口接口说明
-
-- `clk, rst_n`: 系统时钟与复位
-- `push, pop`: 写请求，读请求
-- `wdata`: 写数据 [31:0]
-- `rdata`: 读数据 [31:0]
-- `full, empty`: 状态标志
-- `flush`: 清空信号
+> 本文档由 `.formal_records.yaml` 自动生成，请勿手动编辑。
+>
+> DUT 接口和功能概览见 `02_SyncFifo_basic_info.md`。
 
 ---
-
-### 状态机与时序
-
-(此处无复杂状态机，主要为读写指针逻辑)
-- 指针逻辑：循环队列，位宽 5bit (含折叠位) 或 4bit + 标志位。
-- 时序：读写均为时钟上升沿触发。
 
 ## 功能分组与检测点
 
@@ -319,7 +214,7 @@ DUT整体功能
 <FC-INPUT-ASSUME>
 
 **检测点：**
-- <CK-API-RST-LEGAL> **(Style: Assume)** 假设复位信号有效（初始复位）：`initial assert(!rst_n)`。
+- <CK-API-RST-LEGAL> **(Style: Assume)** 依接口规定从一次有效的低电平复位采样进入正常运行。
 - <CK-API-INPUT-KNOWN> **(Style: Assume)** 假设关键控制信号无 X 态：`!$isunknown({push, pop, flush})`。
 
 ### 2. 核心控制逻辑
@@ -339,10 +234,12 @@ DUT整体功能
 <FC-POINTERS>
 
 **检测点：**
-- <CK-CNT-INC> **(Style: Seq)** 验证计数器加：`(!full && push && !pop) |=> cnt == $past(cnt) + 1`。
-- <CK-CNT-DEC> **(Style: Seq)** 验证计数器减：`(!empty && pop && !push) |=> cnt == $past(cnt) - 1`。
-- <CK-CNT-STABLE> **(Style: Seq)** 验证计数器保持：`(!push && !pop) || (push && pop) |=> cnt == $past(cnt)` (注意：需处理 full/empty 边界)。
+- <CK-CNT-INC> **(Style: Seq)** 非复位、非 flush 且只接受写入时，占用下一拍加一。
+- <CK-CNT-DEC> **(Style: Seq)** 非复位、非 flush 且只接受读取时，占用下一拍减一。
+- <CK-CNT-STABLE> **(Style: Seq)** 非复位、非 flush 时，实际接受的入队数与出队数相同则占用保持；满空边界分别确定实际接受条件。
 - <CK-FLUSH-RESET> **(Style: Seq)** 验证清空：`flush |=> (cnt == 0 && wr_ptr == 0 && rd_ptr == 0)`。
+
+---
 
 ### 3. 数据完整性 (Symbolic)
 
@@ -353,11 +250,10 @@ DUT整体功能
 <FC-DATA-PATH>
 
 **检测点：**
-- <CK-FIFO-ORDERING> **(Style: Seq, Symbolic)** 验证数据先入先出：
-  `push && wdata == fv_data && !full |-> ##[1:$] (pop && rdata == fv_data)` 
-  *(注：这是高级 Liveness 属性，更推荐用 Scoreboard 逻辑或符号化索引)*。
-- <CK-MEM-STABILITY> **(Style: Seq, Symbolic)** 验证非写入地址数据保持：
-  `(push && wr_ptr != fv_idx) |=> $stable(mem[fv_idx])`。
+- <CK-FIFO-ORDERING> **(Style: Seq)** 记录实际接受的入队顺序；未被 flush 取消的请求出队时，检查对应数据及顺序。
+- <CK-MEM-STABILITY> **(Style: Seq)** 非复位、非 flush 时，当实际写地址不等于符号化索引，检查所观察单元的数据保持。
+
+---
 
 ### 4. 安全性与异常
 
@@ -368,8 +264,10 @@ DUT整体功能
 <FC-OVERFLOW-PROTECT>
 
 **检测点：**
-- <CK-NO-OVERFLOW> **(Style: Seq)** 验证写保护：`full && push |=> $stable(wr_ptr) && $stable(mem)`。
-- <CK-NO-UNDERFLOW> **(Style: Seq)** 验证读保护：`empty && pop |=> $stable(rd_ptr)`。
+- <CK-NO-OVERFLOW> **(Style: Seq)** 非复位、非 flush 时，满且写请求不被接受则写指针和存储保持。
+- <CK-NO-UNDERFLOW> **(Style: Seq)** 非复位、非 flush 时，空且读请求不被接受则读指针保持。
+
+---
 
 ### 5. 可达性证明
 
@@ -383,6 +281,9 @@ DUT整体功能
 - <CK-COVER-FULL> **(Style: Cover)** 证明 Full 状态可达。
 - <CK-COVER-FLUSH-WHEN-FULL> **(Style: Cover)** 证明在满状态下可以 Flush。
 - <CK-COVER-WRAP-AROUND> **(Style: Cover)** 证明指针可以回绕（Wrap around）。
+
+---
+```
 
 ## 质量检查清单
 
@@ -402,7 +303,7 @@ DUT整体功能
 
 ### 可测试性检查
 
-- [ ] 检测点可以通过测试用例验证
+- [ ] 每个检测点都可写成对应的 SVA 属性
 - [ ] 检测条件明确可判断
 - [ ] 边界条件和异常情况已考虑
 - [ ] 测试数据可以设计

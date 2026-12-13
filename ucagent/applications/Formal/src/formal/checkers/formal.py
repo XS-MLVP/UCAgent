@@ -140,7 +140,7 @@ class PlanningStructureChecker(BaseFormalChecker):
         if not records or not records.planning:
             return self._fail(
                 "❌ planning data missing in .formal_records.yaml",
-                suggestion="Use formal/plan skill to fill the planning section.",
+                suggestion="Fill planning in .formal_records.yaml using ReplaceStringInFile.",
             )
 
         planning = records.planning
@@ -176,17 +176,66 @@ class BasicInfoStructureChecker(BaseFormalChecker):
         if not records or not records.basic_info:
             return self._fail(
                 "❌ basic_info data missing in .formal_records.yaml",
-                suggestion="Use formal/basic-info skill to fill the basic_info section.",
+                suggestion="Fill basic_info in .formal_records.yaml using ReplaceStringInFile.",
             )
 
         basic_info = records.basic_info
         errors = []
+        mapping_keys = ("ports", "clock_reset", "architecture", "special_units", "env_config_notes")
+        for key in mapping_keys:
+            if not isinstance(basic_info.get(key), dict):
+                errors.append(f"basic_info.{key} must be a mapping")
+        list_keys = ("core_functions", "correctness_requirements", "parameters", "parameter_impact")
+        for key in list_keys:
+            if not isinstance(basic_info.get(key), list):
+                errors.append(f"basic_info.{key} must be a list")
+            elif any(not isinstance(item, str) for item in basic_info[key]):
+                errors.append(f"basic_info.{key} items must be strings")
+        if errors:
+            return self._fail("Incomplete basic_info in .formal_records.yaml", "\n".join(errors),
+                              "Fill the listed mappings using the current stage field list, then retry Check.")
         if not str(basic_info.get("module_type", "")).strip():
             errors.append("module_type is empty")
         if not (basic_info.get("ports", {}) or {}).get("inputs"):
             errors.append("ports.inputs is empty")
         if not (basic_info.get("ports", {}) or {}).get("outputs"):
             errors.append("ports.outputs is empty")
+        if type(basic_info.get("is_top")) is not bool:
+            errors.append("is_top must be a boolean")
+        if not str(basic_info.get("design_type", "")).strip() or not str(basic_info.get("conclusion", "")).strip():
+            errors.append("design_type and conclusion must be nonempty strings")
+        for direction in ("inputs", "outputs"):
+            ports = basic_info["ports"].get(direction)
+            if not isinstance(ports, list) or any(
+                    not isinstance(port, dict) or any(not str(port.get(field, "")).strip()
+                    for field in ("name", "width", "signal_type", "desc")) for port in ports):
+                errors.append(f"ports.{direction} must be a list of complete port mappings")
+        for key in ("ascii_diagram", "datapath", "control_logic"):
+            if not isinstance(basic_info["architecture"].get(key), str) or not basic_info["architecture"][key].strip():
+                errors.append(f"architecture.{key} must be a nonempty string")
+        for kind in ("arithmetic", "storage"):
+            units = basic_info["special_units"].get(kind)
+            if not isinstance(units, list) or any(
+                    not isinstance(item, dict) or not str(item.get("unit_type", "")).strip()
+                    or type(item.get("exists")) is not bool or not isinstance(item.get("note"), str)
+                    for item in units):
+                errors.append(f"special_units.{kind} must be a list of unit_type/exists/note mappings")
+        notes = basic_info["env_config_notes"]
+        for key in ("clock_constraints", "input_constraints"):
+            if not isinstance(notes.get(key), list) or any(not isinstance(item, str) for item in notes[key]):
+                errors.append(f"env_config_notes.{key} must be a string list")
+        if not isinstance(notes.get("reset_sequence"), str):
+            errors.append("env_config_notes.reset_sequence must be a string")
+        clock_reset = basic_info["clock_reset"]
+        if type(clock_reset.get("clock_count")) is not int or not isinstance(clock_reset.get("clock_signal"), str):
+            errors.append("clock_reset.clock_count and clock_signal must be provided")
+        if any(not isinstance(clock_reset.get(key), str) for key in
+               ("clock_type", "cdc_note", "reset_signal", "reset_type", "reset_init_state")):
+            errors.append("clock_reset clock_type/cdc_note/reset_signal/reset_type/reset_init_state must be strings")
+        for index, parameter in enumerate(basic_info["parameters"]):
+            if not isinstance(parameter, dict) or any(not str(parameter.get(key, "")).strip()
+                    for key in ("name", "default", "range", "desc")):
+                errors.append(f"parameters[{index}] must contain name/default/range/desc")
         clock_reset = (basic_info.get("clock_reset", {}) or {})
         clock_count = str(clock_reset.get("clock_count", "")).strip()
         if clock_count and clock_count != "0" and not str(clock_reset.get("clock_signal", "")).strip():
@@ -202,7 +251,9 @@ class BasicInfoStructureChecker(BaseFormalChecker):
                 details="\n".join(f"  - {e}" for e in errors),
             )
 
-        generate_basic_info_doc(records, self.paths.basic_info)
+        if not generate_basic_info_doc(records, self.paths.basic_info):
+            return self._fail(f"Could not render {os.path.basename(self.paths.basic_info)}",
+                              suggestion="Check basic_info field types in .formal_records.yaml and output permissions, then retry Check.")
         info(f"Auto-generated basic info doc: {self.paths.basic_info}")
         return self._pass("✅ Basic info section is complete and rendered.")
 
@@ -224,17 +275,14 @@ class FormalSpecJsonChecker(BaseFormalChecker):
         if not os.path.exists(records_path):
             return self._fail(
                 f"❌ .formal_records.yaml not found at {records_path}",
-                suggestion=(
-                    "Use RunSkillScript to call update_spec.py to create spec entries. "
-                    "See func-spec skill for details."
-                ),
+                suggestion="Restore .formal_records.yaml and fill spec.function_groups per guide_doc/functions_and_checks.md.",
             )
 
         records = load_records(records_path)
         if not records or not records.spec:
             return self._fail(
                 "❌ Spec structure missing in .formal_records.yaml",
-                suggestion="Use update_spec.py -action add_fg to create function groups.",
+                suggestion="Add spec.function_groups to .formal_records.yaml per guide_doc/functions_and_checks.md.",
             )
 
         groups = records.spec.function_groups
@@ -293,12 +341,9 @@ class FormalSpecJsonChecker(BaseFormalChecker):
                     # Count CKs for display even if not validating
                     ck_count += len(fc.check_points)
 
-        # FG-API is required at ck level
-        if self._check_level == "ck":
-            if not any(fid.startswith("FG-API") for fid in fg_ids):
-                errors.append(
-                    "Missing required 'FG-API' function group (environment constraints)."
-                )
+        for required in ("FG-API", "FG-COVERAGE"):
+            if required not in fg_ids:
+                errors.append(f"Add the required '{required}' group to spec.function_groups in .formal_records.yaml.")
 
         self._counts = {"fg": len(fg_ids), "fc": fc_count, "ck": ck_count}
 
@@ -310,12 +355,10 @@ class FormalSpecJsonChecker(BaseFormalChecker):
 
         # Auto-generate Spec Markdown doc only at ck level (final sub-stage)
         if self._check_level == "ck":
-            try:
-                from formal.skills.lib.formal_tools import generate_spec_doc
-                generate_spec_doc(records, self.paths.spec)
-                info(f"Auto-generated spec doc: {self.paths.spec}")
-            except Exception as e:
-                info(f"Warning: Could not auto-generate spec doc: {e}")
+            from formal.skills.lib.formal_tools import generate_spec_doc
+            if not generate_spec_doc(records, self.paths.spec):
+                return self._fail(f"Could not render {os.path.basename(self.paths.spec)}",
+                                  suggestion="Check spec.function_groups and output permissions, then retry Check.")
 
         level_label = {"fg": "FG", "fc": "FG+FC", "ck": "FG+FC+CK"}[self._check_level]
         return self._pass(
@@ -371,7 +414,7 @@ class PropertyStructureChecker(BaseFormalChecker):
             return self._fail(
                 f"❌ SVA Implementation incomplete ({implemented_count}/{ck_count} implemented)",
                 details="\n".join(f"  - {e}" for e in errors),
-                suggestion="Use 'update_sva_body.py' skill to fill 'sva_body' for each checkpoint in YAML."
+                suggestion="Fill each check_points[].sva_body in .formal_records.yaml per guide_doc/sva_property.md."
             )
 
         # All CKs have implementation in YAML -> Trigger Rendering
@@ -1203,7 +1246,7 @@ class FormalSummaryChecker(BaseFormalChecker):
         if not records or not records.summary:
             return self._fail(
                 "❌ summary data missing in .formal_records.yaml",
-                suggestion="Use formal/summary skill to fill the summary section.",
+                suggestion="Fill summary in .formal_records.yaml using ReplaceStringInFile.",
             )
 
         summary = records.summary

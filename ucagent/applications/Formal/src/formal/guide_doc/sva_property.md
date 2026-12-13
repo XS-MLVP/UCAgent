@@ -1,9 +1,10 @@
 
+
 # SVA 属性编码规范与参考
 
 本文档是 SVA 代码编写的**领域知识参考**。包含编码原则、各 Style 代码模板、高级验证模式和常见错误清单。
 
-> 工作流程请参见 `sva-property-generation` 技能。
+在 `{OUT}/.formal_records.yaml` 的对应 CK 中填写 `sva_body`，只写 `property` 内的正文，包含末尾的分号。若技能可用，可用 `ext/formal/sva-gen` 的 `update_sva_body.py`；也可用文本工具修改该字段。下文完整属性展示渲染后的形态。
 
 注意: 对于规划文档中的每一个检测点 `<CK-...>` 在实现时都要有一个属性与他对应 `property CK_...;`
 
@@ -13,8 +14,7 @@
 
 ### 原则 1：杜绝无效的“占位符”断言
 
-- **强制规则**: **严禁**生成如 `... |-> 1'b1;` 的占位符断言。如果你无法为检查点编写有意义的逻辑，必须生成 `TODO` 注释。
-- **正确示例**: `// TODO: <CK-COMPLEX-ALGO> requires a complex reference model and is not auto-generated.`
+- **完成条件**：每个 CK 都需要非占位的 `sva_body`。缺少必要输入或独立规格时，说明待解决的问题；不能用 `1'b1;`、`[LLM-TODO]` 或只有注释的属性代替验证。
 
 ### 原则 2：精确断言标志位 (Flags)
 
@@ -35,7 +35,7 @@
     | 场景              | 结果  | 备注                       |
     | ----------------- | ----- | -------------------------- |
     | `x` op `NaN`      | `NaN` | `op`为任何运算             |
-    | `x` cmp `NaN`     | `false` | `cmp`为任何比较            |
+    | `x` 与 `NaN` 比较 | unordered | 例如普通等于为假、普通不等于为真；以 DUT 的比较操作及异常语义为准 |
     | `非零 / 0`        | `Inf` | 符号位由二者符号异或决定   |
     | `0 / 0`           | `NaN` |                            |
     | `Inf / Inf`       | `NaN` |                            |
@@ -61,7 +61,7 @@
 
 ### Comb 风格禁止项
 
-以下时序操作符在 `(Style: Comb)` 属性中**严禁**使用（Checker 会自动检测）：
+`Comb` 用于检查同一采样点，属性正文不应依赖以下跨时序操作：
 
 - ❌ `##` — 时序延迟操作符
 - ❌ `$past()` — 历史值函数
@@ -78,32 +78,28 @@
 ### 2.1 组合逻辑模板 (Style: Comb)
 
 **适用**: 纯组合逻辑检查，不依赖时序历史。
-**禁止**: 严禁使用 `@(posedge clk)`, `##`, `$rose`, `$past`。
+无 DUT 时钟时不要引用虚构的信号；优先写直接等式。下例检查一位组合反相器：
 
 ```systemverilog
-// <CK-NAME>
-// 描述: {从规划文档中提取描述}
-property CK_NAME;
-  // 逻辑: 前提条件 |-> 预期结果 (无时钟，无时序操作符)
-  {TRIGGER_CONDITION} |-> {EXPECTED_BEHAVIOR};
+// <CK-INVERTER-RESULT>
+property CK_INVERTER_RESULT;
+  (out_bit == ~in_bit);
 endproperty
-A_CK_NAME: assert property (CK_NAME);
+A_CK_INVERTER_RESULT: assert property (CK_INVERTER_RESULT);
 ```
 
 ### 2.2 时序逻辑模板 (Style: Seq)
 
 **适用**: 需要跨周期检查、状态机跳转、寄存器更新等。
-**必须**: 包含时钟定义和复位逻辑。
+写明实际采样事件；若设计有复位，明确复位在该性质中的作用。下例检查带使能的寄存器更新：
 
 ```systemverilog
-// <CK-NAME>
-// 描述: {从规划文档中提取描述}
-property CK_NAME;
+// <CK-SAMPLE-DATA>
+property CK_SAMPLE_DATA;
   @(posedge clk) disable iff (!rst_n)
-  // 逻辑: 前提 |-> 结果
-  {TRIGGER_CONDITION} |-> {EXPECTED_BEHAVIOR};
+  en |=> (q == $past(d));
 endproperty
-A_CK_NAME: assert property (CK_NAME);
+A_CK_SAMPLE_DATA: assert property (CK_SAMPLE_DATA);
 ```
 
 ### 2.3 覆盖属性模板 (Style: Cover)
@@ -111,12 +107,12 @@ A_CK_NAME: assert property (CK_NAME);
 **适用**: 验证场景是否可达，或者特定序列是否发生。
 
 ```systemverilog
-// <CK-NAME>
-property CK_NAME;
+// <CK-SAMPLE-ENABLED>
+property CK_SAMPLE_ENABLED;
   @(posedge clk) disable iff (!rst_n)
-  {SCENARIO_EXPRESSION};
+  (en && d);
 endproperty
-C_CK_NAME: cover property (CK_NAME);
+C_CK_SAMPLE_ENABLED: cover property (CK_SAMPLE_ENABLED);
 ```
 
 ### 2.4 环境约束模板 (Style: Assume)
@@ -124,13 +120,12 @@ C_CK_NAME: cover property (CK_NAME);
 **适用**: 约束输入激励，排除非法输入组合。
 
 ```systemverilog
-// <CK-NAME>
-property CK_NAME;
-  @(posedge clk)
-  // 逻辑: 限制输入信号的行为
-  {CONSTRAINT_EXPRESSION};
+// <CK-UPSTREAM-HOLD>：仅当协议要求上游保持输入时使用
+property CK_UPSTREAM_HOLD;
+  @(posedge clk) disable iff (!rst_n)
+  (valid_in && !ready_out) |=> (valid_in && $stable(data_in));
 endproperty
-M_CK_NAME: assume property (CK_NAME);
+M_CK_UPSTREAM_HOLD: assume property (CK_UPSTREAM_HOLD);
 ```
 
 ---
@@ -170,8 +165,7 @@ M_CK_FV_IDX_KNOWN: assume property (CK_FV_IDX_KNOWN);
 **适用**: 验证存储阵列的数据更新。
 
 ```systemverilog
-// 正向: 仅当地址匹配且写使能时，数据更新
-// 负向: 当地址不匹配时，数据保持稳定
+// 负向：没有向所观察地址写入时，该单元保持稳定
 property CK_MEM_UPDATE;
   @(posedge clk) disable iff (!rst_n)
   ((write_en && addr != fv_idx) || !write_en) |=> $stable(fv_mon_data);
@@ -181,7 +175,7 @@ A_CK_MEM_UPDATE: assert property (CK_MEM_UPDATE);
 
 ### 3.3 握手协议稳定性 (Handshake Stability)
 
-**适用**: Valid/Ready 协议。
+**适用**：Valid/Ready 协议。输入生产者的保持义务可建模为 `assume`；若生产者是 DUT，应检查该义务（`assert`）。
 
 ```systemverilog
 // Valid 建立后，在 Ready 到来前必须保持稳定
@@ -224,15 +218,15 @@ A_CK_REQ_EVENTUALLY_GRANTED: assert property (CK_REQ_EVENTUALLY_GRANTED);
 **使用场景**：FIFO 不会永久满/空、仲裁器请求最终被响应、状态机不会死锁。
 
 **注意事项**：
-- `s_eventually` 在无界模型检查中可能导致引擎超时。对于简单设计可跳过。
-- 如果引擎返回 `UNDETERMINED`，可能需要添加公平性约束（fairness constraint）来保证环境的活性假设。
+- `s_eventually` 可能导致引擎超时。记录未完成的验证范围；仅当规格存在响应上界时，才用该上界写有界性质。
+- 未决时核对求解设置、状态空间和外部前提。公平性约束必须来自独立的环境义务，不能为了让属性通过而假定 DUT 最终会响应。
 - 对于纯组合逻辑设计（如 Adder），Liveness 不适用。
 
 ---
 
 ## 3.6 Assume 约束的禁忌（过约束防范）
 
-所有 assume 都必须来源于 spec 文档 (`03_{DUT}_functions_and_checks.md`) 中标注为 `(Style: Assume)` 的检测点。
+所有 assume 都对应 `spec` 内声明为 `style: Assume` 的检测点，并说明独立输入要求或符号化选择的依据。
 
 ### 常见的过约束错误（绝对禁止）
 
@@ -251,7 +245,7 @@ A_CK_REQ_EVENTUALLY_GRANTED: assert property (CK_REQ_EVENTUALLY_GRANTED);
 
 ### 4.1 强制白盒验证 (White-box Verification)
 
-**必须**通过 Wrapper 引出 DUT 内部状态，不要仅依赖 IO。
+当检查需要内部观察时，在 `spec.whitebox_signals` 声明实际信号，由 Wrapper 连接。能直接从 I/O 判定的性质仍用 I/O 独立验证。
 - **FIFO**: 引出 `readPtr`, `writePtr`, `count`, `empty`, `full`。
 - **FSM**: 引出 `state`, `next_state`。
 
@@ -281,7 +275,8 @@ A_CK_REQ_EVENTUALLY_GRANTED: assert property (CK_REQ_EVENTUALLY_GRANTED);
 
 ## 5. 最终质量自检 (Final QA)
 
-1.  **Style: Comb 检查**: 确认没有使用 `@(posedge ...)`, `##`, `$past` 等时序语法。
-2.  **Style: Seq 检查**: 确认包含了时钟和复位逻辑。
+1.  **Style: Comb 检查**: 确认只比较同一采样点的结果。
+2.  **Style: Seq 检查**: 确认采样边沿和适用的复位条件符合规格。
 3.  **占位符检查**: 确认没有 `|-> 1'b1`。
-4.  **命名一致性**: SVA 属性名必须与 `<CK-...>` 标签完全一致。
+4.  **命名一致性**: 按 `CK-NAME` → `CK_NAME` 与 `A_CK_NAME` / `M_CK_NAME` / `C_CK_NAME` 的映射核对。
+5.  **覆盖边界**：用 `Check` 检查实现完整性与生成文件；属性的编译和求解结论以后续 FormalMC 结果为准。

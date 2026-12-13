@@ -1,52 +1,49 @@
 
 # Formal Verification with UCAgent
 
-UCAgent Formal 是一个基于大语言模型驱动的自动化形式化验证框架，能够自动完成从 RTL 分析到 SVA 生成、工具执行和 Bug 报告的全流程验证。底层形式化引擎使用**形式化属性验证工具 FormalMC**（华大九天），它通过将 RTL 建模为自动机并遍历全状态空间来检验断言，具备业界领先的引擎和验证策略。
+本目录提供 `formal:formal` 的 DUT 输入示例。Formal 使用华大九天 **FormalMC** 检查 SVA 属性，并根据当前 RTL、属性、时钟复位和环境约束整理覆盖率与反例。结论只适用于本次验证的配置与假设；执行 DUT 单元测试应选 `toffee-ut:ut`。
 
-## 📋 目录
+## 目录
 
 - [快速开始](#快速开始)
 - [工作流程](#工作流程)
 - [生成产物说明](#生成产物说明)
 - [使用示例](#使用示例)
-- [配置说明](#配置说明)
+- [参考文档](#参考文档)
 
-## 🚀 快速开始
+## 快速开始
 
-### 使用 Docker 环境（推荐）
+### 准备环境
 
-Docker 环境已包含 UCAgent 所有必需的验证工具（Verilator、SWIG、Python、Node.js、npm 等）：
+本地运行按 [Formal 安装说明](../../ucagent/applications/Formal/README.md#安装与依赖)准备同一个 Python 环境，以及可在 `PATH` 上执行的 `FormalMC` 和厂商授权。示例也可在 UCAgent Docker 镜像内运行；镜像包含仓库源码和常用工具，需自行在容器内提供匹配的 FormalMC 及其授权环境。
 
-#### 步骤 1：启动 Docker 容器
+例如，使用包含当前应用的镜像启动容器：
 
 ```bash
-# 拉取镜像
 docker pull ghcr.io/xs-mlvp/ucagent:latest
 
 docker run -it --rm --name ucagent-server \
-  -w /workspace/UCAgent/examples/Formal \
-  --network host \
+  -w /workspace/UCAgent \
   ghcr.io/xs-mlvp/ucagent:latest
 ```
 
-#### 步骤 2：在容器内启动 MCP Server
+启动容器后先完成 FormalMC 的工具与授权配置；以下 Make 命令都在 UCAgent 仓库根目录运行。
+
+### 从 TUI 或外部 Code Agent 启动
+
+使用 UCAgent 已配置的后端时，运行 `make formal_Adder` 打开 TUI，输入 `loop` 开始执行。使用外部 Code Agent 时，固定本次 MCP 端口并开启控制面板：
 
 ```bash
-
-# 初始化并启动 MCP Server（以 Adder 为例）
-make -C ../.. formal_Adder ARGS="--mcp-server --export-cmd-api"
-# MCP Server 启动在 http://127.0.0.1:5000/mcp
-# 此终端会持续运行，保持不动
+make formal_Adder ARGS="--backend blank --no-loop --mcp-server --mcp-server-port 5000 --export-cmd-api"
 ```
 
-#### 步骤 3：安装配置并启动 Code Agent
+保持 UCAgent 运行。在另一个终端启动已配好模型的 Code Agent，并连接 `http://127.0.0.1:5000/mcp`；形式化检查可能耗时较长，按任务调整客户端超时。在 Docker 中使用 `docker exec -it ucagent-server bash` 进入同一个容器再启动 Code Agent：
 
 ```bash
-# 在宿主机新开一个终端，exec 进入同一个容器
-docker exec -it ucagent-server bash
+cd workspace/formal_Adder
 ```
 
-根据需要选择并安装合适的 Code Agent，配置 MCP Server 地址后启动：
+支持 MCP 的客户端例如：
 
 - [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/)
 - [Claude Code](https://claude.com/product/claude-code)
@@ -55,12 +52,12 @@ docker exec -it ucagent-server bash
 
 MCP Server 地址：`http://localhost:5000/mcp`，超时建议设置 300 秒以上。
 
-之后进入 `/workspace/UCAgent/workspace/formal_Adder` 目录，启动 Code Agent，输入如下提示词：
+在上面的工作区中启动 Code Agent，输入如下提示词：
 > 请通过工具 `RoleInfo` 获取你的角色信息和基本指导，然后完成任务。请使用工具 `ReadTextFile` 读取文件。你需要在当前工作目录进行文件操作，不要超出该目录。
 
 ### WebUI 界面
 
-UCAgent 启动后会在 `localhost:8765` 提供 Web 界面，方便实时监控验证任务进度和查看执行日志。
+显式启用 `--export-cmd-api` 时，控制面板默认在 UCAgent 进程所在环境的 `http://127.0.0.1:8765/`，可查看任务进度、执行日志和工作区文件。上面的 Docker 命令没有发布端口，两个回环地址都指容器内部。若要从宿主机浏览器查看面板，创建容器时在镜像名前加 `-p 127.0.0.1:8765:8765`，并在容器内把 Make 参数中的 `--export-cmd-api` 改为 `--export-cmd-api 0.0.0.0:8765`。Code Agent 仍在容器内连接 MCP。下图是界面示意，实际内容取决于本次产物和可用查看器。
 
 ![UCAgent WebUI](../../.github/assets/formal_webui.png)
 
@@ -72,170 +69,107 @@ UCAgent 启动后会在 `localhost:8765` 提供 Web 界面，方便实时监控�
 
 ![波形查看](../../.github/assets/formal_wave_preview.png)
 
-### 本地部署环境
+## 工作流程
 
-如果不使用 docker 环境，则需要手动安装所需依赖（Python 3.11+, Verilator, Node.js, 形式化验证工具等）：
-
-```bash
-# 1. 安装 UCAgent 及其依赖
-pip install -e ../../
-
-# 2. 安装 Formal 特定依赖
-pip install -r requirements.txt
-
-# 3. 运行验证
-make -C ../.. formal_Adder ARGS="--mcp-server --export-cmd-api"
-
-# 3. 安装并配置 Code Agent
-# 其他步骤同上
-```
-
-## 🔄 工作流程
-
-Formal Agent 将验证任务分解为 11 个自动化阶段：
+`formal:formal` 配有 11 个顶层阶段，其中两个默认跳过。功能规格阶段另分 FG、FC、CK 三个子阶段。
 
 | 阶段 | 名称 | 说明 |
 |:---:|------|------|
 | 1 | 需求分析与规划 | 理解设计范围，制定验证策略 |
 | 2 | DUT 功能理解 | 解析 RTL 接口、时钟域、内部结构 |
 | 3 | 功能规格分析 | 分解为功能组 `<FG>`、功能点 `<FC>`、检测点 `<CK>` |
-| 4 | 静态 Bug 分析 | 逐批次审查 RTL 源码，排查设计缺陷 |
-| 5 | 验证环境生成 | 生成 Checker + Wrapper，实现白盒信号可见 |
-| 6 | SVA 属性生成 | 将每个 `<CK>` 转换为对应的 SVA 代码 |
-| 7 | 脚本生成与执行 | 自动生成形式化验证工具 TCL 脚本并执行 |
-| 8 | 环境调试 | 迭代消除 TRIVIALLY_TRUE 等环境问题 |
-| 9 | 覆盖率分析 | 基于 COI 覆盖率优化断言完备性 |
-| 10 | 反例测试生成 | 根据 [RTL_BUG] 反例生成 Python 引脚级测试用例 |
-| 11 | Bug 分析与报告 | 分析反例，定位根因，生成修复建议 |
+| 4 | SVA 属性实现 | 实现各个 `<CK>` 对应的属性，渲染 checker 与 wrapper |
+| 5 | 验证脚本校验 | 渲染环境并运行 FormalMC，检查有效结果和 blackbox |
+| 6 | 环境调试 | 分析 `TRIVIALLY_TRUE` 和 `FALSE`，修复约束、连接或属性问题 |
+| 7 | 覆盖率分析 | 根据 COI 报告补充属性，核对 Nets COI 阈值 |
+| 8 | 反例测试编写（可选） | 为 `RTL_BUG` 编写 Python 引脚级复现脚本；本阶段检查代码结构，不运行仿真 |
+| 9 | Bug 分析与报告 | 分析反例，定位根因，记录修复建议 |
+| 10 | 静态候选关联（可选） | 关联已有的静态分析条目与经分析确认的形式化缺陷 |
+| 11 | 验证总结 | 汇总属性结果、COI 覆盖率、缺陷和未验证范围 |
 
-## 📦 生成产物说明
+`CEX_CHECK=false` 才启用反例测试阶段；`IGNORE_STATIC_CHECK=false` 才启用静态关联阶段，该阶段需要已有 `{OUT}/04_{DUT}_static_bug_analysis.md`。单次属性 `FALSE` 是待分析的反例，须排除环境或属性问题后才能记录为 `RTL_BUG`。
 
-运行验证后，会在 `output/unit_test/` 目录下生成以下文件：
+## 生成产物说明
+
+使用 Make 示例时，`{OUT}` 默认为仓库根目录下的 `workspace/formal_<DUT>/formal_test/`。以下文件随各阶段生成；`{OUT}/.formal_records.yaml` 保存规划、规格、运行记录和分析数据，派生文档及 SVA/Tcl 由工作流渲染。
 
 ### 分析文档
 
 ```
-output/unit_test/
+formal_test/
 ├── 01_{DUT}_verification_needs_and_plan.md  # 验证需求与规划文档
 ├── 02_{DUT}_basic_info.md                   # DUT 基础信息（接口定义、时钟域等）
 ├── 03_{DUT}_functions_and_checks.md         # 功能点与检测点详细描述
-├── 04_{DUT}_bug_report.md                   # Bug 分析报告（失败属性的根因分析）
-└── 05_{DUT}_formal_summary.md               # 验证总结报告（覆盖率、结果汇总）
+├── 04_{DUT}_bug_report.md                   # 有 RTL_BUG 时的缺陷报告
+├── 05_{DUT}_formal_summary.md               # 验证总结报告（覆盖率、结果汇总）
+└── 07_{DUT}_env_analysis.md                 # 异常属性与环境分析
 ```
 
 **说明**：
 - `01` 文档包含验证范围定义、关键目标和验证策略
 - `02` 文档记录 DUT 的端口信号、时钟复位行为和内部结构分析
 - `03` 文档采用 `<FG>`（功能组）→ `<FC>`（功能点）→ `<CK>`（检测点）的层次化结构描述
-- `04` 文档对每个失败的属性提供反例分析、根因定位和修复建议
+- `04` 文档对确认由 RTL 缺陷导致的失败属性给出反例分析、根因定位和修复建议
 - `05` 文档总结验证覆盖度、通过/失败属性统计和遗留问题
 
 ### 验证代码与结果
 
 ```
-output/unit_test/tests/
+formal_test/tests/
 ├── {DUT}_checker.sv       # SVA 属性文件（Assertion/Assume/Cover）
 ├── {DUT}_wrapper.sv       # DUT 包装器（实例化 DUT 和 Checker）
-├── {DUT}_formal.tcl       # 形式化验证工具脚本（AVIS/JasperGold）
-├── avis.log              # 验证结果日志（各属性 PASS/FAIL 状态）
-└── avis/                 # 验证工具输出目录
-    ├── rtl.stems         # 反例波形文件索引
-    └── checker_inst.*/   # 每个失败属性的反例详情
+├── {DUT}_formal.tcl       # FormalMC 执行脚本
+├── avis.log               # 属性结果和工具诊断
+└── avis/
+    └── fanin.rep          # COI 覆盖率和未覆盖信号
 ```
 
 **说明**：
 - `{DUT}_checker.sv` 包含所有 SVA 断言，按 `A_CK_*`（断言）、`M_CK_*`（假设）、`C_CK_*`（覆盖）命名
 - `{DUT}_wrapper.sv` 将 DUT 和 Checker 连接，提供白盒信号访问能力
 - `{DUT}_formal.tcl` 配置工具参数（时钟、复位、超时、验证目标等）
-- `avis.log` 示例结果：
-  ```
-  Property                 Result          含义
-  --------------------------------------------------
-  A_CK_FLUSH_GPF_RESET    FALSE           ❌ 发现反例（Flush 优先级错误）
-  A_CK_READ_PTR_INC       PASS            ✅ 属性通过验证
-  C_CK_BYPASS_HIT         PASS            ✅ 覆盖率达到
-  M_CK_RESET_VALID        TRIVIALLY_TRUE  ⚠️ 环境假设未被激活
-  ```
+- `avis.log` 中 `TRUE` 表示断言在本次模型与约束下成立，`FALSE` 表示断言有反例；Cover 成功表示目标场景存在可达路径。`TRIVIALLY_TRUE` 需排查触发条件、约束和信号连接。
 
-## 📝 使用示例
+## 使用示例
 
 ### 示例 1：验证 Adder（加法器）
 
 ```bash
-# 初始化并验证
-make -C ../.. formal_Adder ARGS="--mcp-server --export-cmd-api"
-
-# 启动code agent
-
-# 输入初始提示词
-
-# 查看验证结果
-cat ../../workspace/formal_Adder/formal_test/tests/avis.log
+make formal_Adder
 ```
 
-**预期产物**：
-- 6-10 条算术属性（溢出检查、结果正确性）
-- 2-4 条环境约束（输入有效性）
-- 2-3 条覆盖属性（边界条件可达性）
+执行到脚本校验阶段后可查看 FormalMC 结果：
+
+```bash
+cat workspace/formal_Adder/formal_test/tests/avis.log
+```
+
+此 DUT 的规格要求 `sum` 保留完整的 `WIDTH` 位，而给定 RTL 的端口少一位。检查完整加法关系与进位边界，保留能够暴露该偏差的属性。示例不规定属性数量。
 
 ### 示例 2：添加新的测试任务
 
 ```bash
 # 1. 准备设计文件
-mkdir -p MyDesign
-cp /path/to/MyDesign.v MyDesign/                    # 准备rtl
-cp /path/to/MyDesignREADME.md MyDesign/README.md    # 准备规格说明文档
+mkdir -p examples/Formal/MyDesign
+cp /path/to/MyDesign.v examples/Formal/MyDesign/
+cp /path/to/MyDesignREADME.md examples/Formal/MyDesign/README.md
 
 # 2. 运行验证
-make -C ../.. formal_MyDesign ARGS="--mcp-server --export-cmd-api"
+make formal_MyDesign
 
 # 3. 查看生成的验证环境
-ls -la ../../workspace/formal_MyDesign/formal_test/tests/
+ls -la workspace/formal_MyDesign/formal_test/tests/
 ```
 
-## ⚙️ 配置说明
+目录名、`--dut` 和 RTL 顶层模块名须一致；`traffic/` 的规格只描述 `farm_control`，而 RTL 文件内没有 `module traffic`。若要验证农场控制器，另建输入目录，复制 `traffic.v` 并命名为 `farm_control.v`，以 `farm_control` 准备并启动独立任务。原样例保留其固定接口及验证意图；当前自动环境渲染使用 ANSI 端口声明，该样例的旧式端口声明需在另备输入中整理后再使用。
 
-### `formal.yaml` 核心配置项
+## 参考文档
 
-```yaml
-# 自定义工具
-ex_tools:
-  - "examples.Formal.scripts.formal_tools.GenerateChecker"
-  - "examples.Formal.scripts.formal_tools.GenerateFormalScript"
-
-# 模板变量
-template_overwrite:
-  DOC_GEN_LANG: "中文"           # 文档语言
-  RTL_PATH: "{DUT}"              # RTL 源码路径
-  FILE_PATH: "output/{DUT}"      # 工作目录
-  OUT_PATH: "output/{OUT}"       # 输出目录
-
-# 只读目录（禁止修改）
-un_write_dirs:
-  - "{DUT}/"
-  - "guide_doc/"
-
-# 指导文档路径
-guide_doc_path: "./FormalDoc/"
-
-# 验证任务配置
-mission:
-  name: "{DUT} 形式化验证任务"
-  prompt:
-    system: |
-      你是一名顶尖的形式化验证架构师...
-      核心技术栈：
-        - 符号化索引 (fv_idx)
-        - 活性证明 (Liveness)
-        - 覆盖率驱动 (Cover)
-```
-
-## 📚 参考文档
-
-- [形式化验证指南](./FormalDoc/) - 详细的风格指南和模板
+- [Formal 工作流配置](../../ucagent/applications/Formal/src/formal/workflows/formal.yaml)
+- [形式化验证指南源码](../../ucagent/applications/Formal/src/formal/guide_doc/)：选择 `formal:formal` 启动时复制到任务工作区的 `guide_doc/`
 - [UCAgent 文档](../../docs/) - 完整框架文档
 
-## 🤝 贡献
+## 贡献
 
 欢迎提交 Issue 和 Pull Request！
 

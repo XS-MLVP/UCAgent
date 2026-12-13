@@ -8,11 +8,11 @@
 - **被测模块**: {{ DUT }}
 - **核心功能**: {{ summary.core_function or "" }}
 - **工具引擎**: FormalMC
-- **测试结果**: {{ summary.overall_result or "" }}
+- **属性验证结果**: {{ summary.overall_result or "" }}
 
 ## 2. 断言与属性统计
 
-| 属性类型 | 提取自 Checker (总数) | Log (Pass) | Log (Fail) | Log (Trivially_True) | 覆盖率(Cover) |
+| 属性类型 | 规格属性总数 | Log (Pass) | Log (Fail) | Log (Trivially_True) | 覆盖率(Cover) |
 |----------|-----------------------|------------|------------|----------------------|---------------|
 | Assume   | {{ summary.stats.assume_total or 0 }} | 无数据 | 无数据 | 无数据 | - |
 | SVA (CK) | {{ summary.stats.sva_total or 0 }} | {{ summary.stats.assert_pass or 0 }} | {{ summary.stats.assert_fail or 0 }} | {{ summary.stats.assert_tt or 0 }} | - |

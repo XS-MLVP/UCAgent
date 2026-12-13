@@ -1,17 +1,18 @@
 
+
 # 环境分析领域知识参考
 
 > **本文档是环境调试阶段（environment_debugging_iteration）的领域知识参考。**
 >
-> - **数据写入方式**: 通过 `env_analysis.py -mode init` 生成骨架，再用 `update_analysis.py` 逐条填写分析字段，数据存储在 `.formal_records.yaml` 的 `analysis` 字段中。
-> - **Checker 校验**: `EnvironmentAnalysisChecker` 对 **avis.log** 和 **.formal_records.yaml** 进行双源校验，确保所有异常属性都被充分分析。
-> - **文档自动生成**: Checker 通过后自动从 JSON 生成 `07_{DUT}_env_analysis.md`，**无需手动编写 Markdown**。
+> - **数据写入**：先调用 `Check`，工作流按最近一次运行结果在 `{OUT}/.formal_records.yaml` 的 `analysis` 中补齐骨架。用文本工具或 `ext/formal/sva-audit` 的 `update_analysis.py` 填写。
+> - **证据**：结合实际 `avis.log`、反例、生成的属性、输入约束和 RTL；用 `run_results` 对照当前记录。不能用分类标记代替证据。
+> - **输出**：检查通过后渲染 `07_{DUT}_env_analysis.md`。
 
 ---
 
 ## TRIVIALLY_TRUE 根因分类
 
-TRIVIALLY_TRUE 表示属性在给定约束下永远为真，完全丧失验证价值。必须为每个 TT 属性选择一个根因分类：
+`TRIVIALLY_TRUE` 需判断属性是否因前提不可达、信号为常量、连接错误或设计特性而平凡成立，并说明对验证范围的影响。为每个 TT 属性选择根因：
 
 | 根因 | 含义 | 典型场景 |
 |------|------|----------|
@@ -27,7 +28,7 @@ TRIVIALLY_TRUE 表示属性在给定约束下永远为真，完全丧失验证�
 | `FIXED` | 已修改 assume/wrapper/checker，属性不再为 TRIVIALLY_TRUE |
 | `ACCEPTED` | 经分析确认为设计预期或不影响验证完整性，标注原因后放行 |
 
-> ⚠️ ACCEPTED 比例不得超过 Checker 配置的阈值（默认 50%），超过说明环境整体过约束。
+当前 `formal:formal` 把 `ACCEPTED` 比例上限设为 100%。即使检查允许，也只在有证据的情况下接受，并说明未覆盖的场景；优先处置可修复的过约束。
 
 ---
 
@@ -47,10 +48,10 @@ FALSE 属性
       └─ 检查反例中的输入激励是否是合法的输入组合
           ├─ 输入不合法（现实中不可能出现的输入组合）
           │   └─ 说明 assume 约束不足 → ENV_PENDING
-          │       → 在 checker.sv 中添加 assume → 重跑 → ENV_FIXED
+          │       → 按独立协议修正 YAML 中的 assume → 重建与重跑 → ENV_FIXED
           │
           └─ 输入合法（现实场景可能出现）
-              └─ 检查 RTL 输出是否符合规格
+              └─ 检查 RTL 输出是否符合独立规格
                   ├─ RTL 输出错误 → RTL_BUG
                   └─ RTL 输出正确（断言本身写错了）→ 修改断言 → 重跑
 ```
@@ -68,4 +69,49 @@ FALSE 属性
 
 - 查看反例中的输入信号值，问自己：在真实硬件运行中，这组输入能同时出现吗？
 - 如果涉及协议（如 AXI），检查是否违反了协议时序约束。
-- 如果不确定，先加一个 cover property 检验该输入组合是否可达。
+- 如果不确定，用 Cover 检查该输入是否可达，并核对结论是否依赖当前约束或求解预算；Cover 未命中本身不证明不可达。
+
+## 完整报告示例
+
+以下以 Adder 的构造数据展示输出形态；本次归因与统计以实际运行与 YAML 为准。
+
+```markdown
+
+# Adder 形式化验证环境分析报告
+
+> 本文档由 `.formal_records.yaml` 自动生成，请勿手动编辑。
+
+---
+
+## 1. 验证结果概览
+
+此表用于环境异常分析；核对完整属性结果及工具诊断请见 `tests/avis.log`。
+
+| 类型 | 数量 |
+|------|------|
+| Assert Pass | 0 |
+| Assert TRIVIALLY_TRUE | 0 |
+| Assert Fail | 1 |
+| Cover Pass | 0 |
+| Cover Fail | 0 |
+
+---
+
+## 2. TRIVIALLY_TRUE 属性分析
+
+> 共 0 个 TRIVIALLY_TRUE 属性需要分析。
+
+---
+
+## 3. FALSE 属性分析
+
+> 共 1 个 FALSE 属性需要分析。
+
+### <FA-001> A_CK_SUM_WIDTH
+
+- **属性名**: A_CK_SUM_WIDTH
+- **属性类型**: assert
+- **解决状态**: RTL_BUG
+- **反例/分析**: 默认 WIDTH=64 时，a=2^63-1、b=0、cin=1。规格的 64 位结果为 2^63，当前 63 位 sum 输出 0。
+- **修复说明**: 建议扩展 sum 到 WIDTH 位，重新核对低位结果及独立进位。
+```

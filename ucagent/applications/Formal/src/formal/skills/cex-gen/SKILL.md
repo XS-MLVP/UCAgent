@@ -1,38 +1,24 @@
 ---
 name: cex-gen
-description: 自动解析环境分析文档和 wrapper.sv，为每个 RTL_BUG 生成 Python 测试函数框架，LLM 填写引脚驱动和断言逻辑。
+description: 根据 RTL_BUG 反例编写 Python 引脚级复现用例，并检查属性和测试函数的对应。
 ---
 
 # 反例测试用例生成
 
 ## 概述
 
-自动化生成 `{OUT}/tests/test_{DUT}_counterexample.py`，每个 RTL_BUG 对应一个测试函数框架（含 DUT 初始化、复位序列），LLM 只需在 `[LLM-TODO]` 处填写引脚驱动和断言。
-
-执行说明：
-- 在本工作流中，请优先通过 `RunSkillScript` 调用技能脚本
-- 不要假设宿主 `python3` 环境具备所有依赖
-- 该阶段当前仍会产出需要人工/LLM补充的 Python 测试代码
+启用反例阶段后，交付 `{OUT}/tests/test_{DUT}_counterexample.py`。本阶段检查测试代码，实际仿真由操作者在准备好对应 DUT 包后执行。
 
 ## 步骤
 
-### 1. 生成测试文件框架
+### 1. 读取已分类缺陷
 
-使用 `RunSkillScript` 工具执行以下命令生成测试文件骨架：
-
-```bash
-python3 .ucagent/skills/ext/formal/cex-gen/scripts/init_test_file.py
-```
-
-工具会自动从分析文档提取 RTL_BUG，从 wrapper.sv 识别时钟/复位端口，生成完整测试文件框架。
+从 `{OUT}/.formal_records.yaml` 的 `analysis.fa_entries` 读取 `resolution: RTL_BUG` 的属性。查看 `avis.log` 及反例轨迹，对照 RTL 端口、采样时序和规格。
 
 ### 2. 填写测试逻辑
 
-对于每个测试函数中的 `[LLM-TODO]`：读取 avis.log 反例信息 + RTL 源码，填写引脚驱动和 assert 断言。
+使用 `EditTextFile` 创建文件。每个属性编写一个 `test_cex_*` 函数，例如 `A_CK_SUM_WIDTH` 对应 `test_cex_ck_sum_width`。按 `guide_doc/counterexample.md` 的完整示例添加真实的驱动和断言，并在 `finally` 中调用 `dut.Finish()`。若无 `RTL_BUG`，创建仅含说明注释的文件。
 
-### 3. 完成后调用 Complete
+### 3. 检查并完成
 
-## 核心规则
-
-1. 每个函数至少一个 assert，末尾调用 `dut.Finish()`
-2. 若无 RTL_BUG，生成注释文件即可
+调用 `Check` 确认文件、函数和断言齐全，按当前阶段的技能状态与日志要求完成后调用 `Complete`。缺少仿真证据时，不得把代码结构通过当作复现成功。
