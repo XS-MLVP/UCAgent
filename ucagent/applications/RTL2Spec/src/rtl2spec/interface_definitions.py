@@ -168,7 +168,7 @@ def check_signal_attributes(definition, tables, port_map, rtl_ids, gaps, fail):
     declared = {(port, key): value for _, port, key, value in definition.signal_attributes()} if definition else {}
     seen = set()
     if len(tables) > 1:
-        fail('SIGNAL_ATTRIBUTE', 'Merge the signal attribute rows into one Appendix A table', tables[1]['line'])
+        fail('SIGNAL_ATTRIBUTE', 'Merge the signal attribute rows into one Signal Descriptions table', tables[1]['line'])
     for table in tables:
         if not table['rows']:
             fail('SIGNAL_ATTRIBUTE', 'Fill the signal attribute table or remove it when there are no attributes', table['line'])
@@ -199,11 +199,11 @@ def check_signal_attributes(definition, tables, port_map, rtl_ids, gaps, fail):
                     action += f', or track the discrepancy in an active OPEN-* naming {label}'
                 fail('SIGNAL_ATTRIBUTE_FINDING', f'{label}: {action}', row['line'])
     for port, attribute in sorted(declared.keys() - seen):
-        fail('SIGNAL_ATTRIBUTE', f'{port}.{attribute}: restore the missing Appendix A row from ports.md', port_map.get(port, {}).get('line', 1))
+        fail('SIGNAL_ATTRIBUTE', f'{port}.{attribute}: restore the missing Signal Descriptions row from ports.md', port_map.get(port, {}).get('line', 1))
 
 
 def check_document_interfaces(definition, rows, contract_tables, attribute_tables, rtl_ids, fail):
-    """Check exact Appendix A mappings and account for each supplied rule once."""
+    """Check exact Signal Descriptions mappings and account for each supplied rule once."""
     port_map = {row['cells'][6]: row for row in rows['ports']}
     gaps = {row['cells'][0]: row['cells'][1] for row in rows['open'] if row['cells'][4] in {'Open', 'Deferred'}}
     check_signal_attributes(definition, attribute_tables, port_map, rtl_ids, gaps, fail)
@@ -230,7 +230,7 @@ def check_document_interfaces(definition, rows, contract_tables, attribute_table
         for rule in interface.rules:
             expected[interface.name, rule] = contract_cells(interface, rule)
     if len(contract_tables) != 1:
-        fail('INTERFACE_DEFINITION', 'Appendix A needs exactly one user requirements table; use the table from ports.md')
+        fail('INTERFACE_DEFINITION', 'Signal Descriptions needs exactly one user requirements table; use the table from ports.md')
         return
     table = contract_tables[0]
     for row in table['rows']:

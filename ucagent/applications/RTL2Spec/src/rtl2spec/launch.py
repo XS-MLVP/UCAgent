@@ -14,7 +14,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from .evidence import output_root
-from .fmagent_workflow import ANALYSIS_WORKFLOW, check_analysis_selector, settings_for_workflow
+from .fmagent_workflow import ANALYSIS_WORKFLOW, FMAgentSettings, check_analysis_selector
 
 INIT_TEMPLATES = {"generic": "generic.yaml", "xiangshan": "xiangshan.yaml",
                   ANALYSIS_WORKFLOW: "xiangshan_fmagent_analysis.yaml"}
@@ -41,37 +41,28 @@ class UnityTestSettings(BaseModel):
     workspace: str = Field(default="verification", min_length=1)
 
 
-def read_settings(config_file: Path, *, for_launch: bool = False) -> tuple[dict, LaunchSettings, UnityTestSettings]:
+def read_settings(config_file: Path) -> tuple[dict, LaunchSettings, UnityTestSettings]:
     """Validate launch switches without resolving optional FM-Agent execution settings."""
     data = yaml.safe_load(config_file.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or "rtl2spec" not in data:
         raise ValueError("Expected a YAML mapping with an rtl2spec section; create one with --init")
     settings = LaunchSettings.model_validate(data["rtl2spec"])
     unitytest = UnityTestSettings.model_validate(data.get("unitytest", {}))
-    fmagent = data.get("fmagent", {})
-    selector = f"rtl2spec:{select_workflow(settings.workflow, fmagent)}"
-    # The analysis preparation hook validates settings after workflow defaults are applied.
-    if settings.workflow != ANALYSIS_WORKFLOW and (settings.mode == "run" or for_launch):
-        settings_for_workflow(fmagent, selector)
-    else:
-        check_analysis_selector(fmagent, selector)
+    check_analysis_selector(data.get("fmagent", {}), f"rtl2spec:{settings.workflow}")
     if settings.mode == "reuse" and (not settings.source or not (settings.export_docs or unitytest.enabled)):
         raise ValueError("rtl2spec.mode reuse requires source and export_docs or unitytest.enabled")
     return data, settings, unitytest
 
 
-def select_workflow(workflow: str, fmagent) -> str:
-    """Select the analysis workflow explicitly or enable specification preparation."""
-    if workflow == ANALYSIS_WORKFLOW:
-        return ANALYSIS_WORKFLOW
-    return workflow + ("-fmagent" if isinstance(fmagent, dict) and fmagent.get("enabled") is True else "")
-
-
 def build_command(config_file: Path) -> list[str]:
     """Resolve startup paths relative to the YAML and preserve UCAgent's config loader."""
     config_file = config_file.expanduser().resolve(strict=True)
-    data, settings, _ = read_settings(config_file, for_launch=True)
-    workflow = select_workflow(settings.workflow, data.get("fmagent", {}))
+    data, settings, _ = read_settings(config_file)
+    workflow = settings.workflow
+    if workflow != ANALYSIS_WORKFLOW:
+        fmagent = FMAgentSettings.model_validate(data.get("fmagent", {}))
+        if fmagent.enabled:
+            workflow += "-fmagent"
     workspace = Path(settings.workspace).expanduser()
     if not workspace.is_absolute():
         workspace = config_file.parent / workspace

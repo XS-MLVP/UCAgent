@@ -20,7 +20,7 @@ def test_init_exports_only_task_settings(tmp_path, monkeypatch, profile):
     template = Path(__file__).resolve().parents[1] / f"src/rtl2spec/launch_configs/{profile}.yaml"
     assert target.read_bytes() == template.read_bytes()
     assert yaml.safe_load(target.read_text())["fmagent"] == {
-        "enabled": False, "mode": "run", "resume": False, "isolate": False,
+        "enabled": True, "mode": "run", "resume": False, "isolate": False,
         "submodule": "." if profile == "generic" else "src/main/scala/xiangshan/mem/sbuffer"}
 
 
@@ -52,6 +52,17 @@ def test_exec_routing_never_probes_environment(tmp_path, monkeypatch, profile, e
     command = commands[0]
     assert command[4] == f"rtl2spec:{profile}-design-document" + ("-fmagent" if enabled else "")
     assert "--no-history" in command
+
+
+@pytest.mark.parametrize("fmagent", [None, {}, {"mode": "reuse"}])
+def test_generation_uses_enabled_default(tmp_path, fmagent):
+    """Missing optional settings leave specification preparation enabled."""
+    target = tmp_path / "launch.yaml"
+    data = {"rtl2spec": {"workspace": "work", "module": "Top", "workflow": "xiangshan-design-document"}}
+    if fmagent is not None:
+        data["fmagent"] = fmagent
+    target.write_text(yaml.safe_dump(data))
+    assert build_command(target)[4] == "rtl2spec:xiangshan-design-document-fmagent"
 
 
 @pytest.mark.parametrize("settings", [{"enabled": "true"}, {"root": "/old"}, {"mode": "reuse", "resume": True}])
@@ -107,8 +118,7 @@ def test_launcher_rejects_analysis_settings_on_other_workflows(tmp_path, profile
     target = tmp_path / "launch.yaml"
     target.write_text(yaml.safe_dump({"rtl2spec": {"workspace": "work", "module": "Top", "workflow": selector},
                                      "fmagent": {"enabled": enabled, "analysis": {"max_depth": 2}}}))
-    actual = selector + ("-fmagent" if enabled else "")
-    with pytest.raises(ValueError, match=rf"{actual} conflicts with fmagent\.analysis"):
+    with pytest.raises(ValueError, match=rf"{selector} conflicts with fmagent\.analysis"):
         build_command(target)
 
 

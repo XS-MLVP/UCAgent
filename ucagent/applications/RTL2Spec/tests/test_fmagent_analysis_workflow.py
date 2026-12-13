@@ -16,6 +16,7 @@ from rtl2spec.fmagent_workflow import ANALYSIS_WORKFLOW
 from rtl2spec.launch import build_command, main as launch_main
 from rtl2spec.tools import RTL2SpecCommandArgs
 from rtl2spec.plugin import get_plugin
+from rtl2spec.validation import validate
 from ucagent import VerifyAgent, load_runtime_config
 from ucagent.core.plugins import LoadedPlugin
 from ucagent.util.functions import save_ucagent_info
@@ -114,9 +115,6 @@ def test_analysis_evidence_reuse_and_downstream_references(hierarchy_workspace, 
     draft(root)
     design, _, _ = artifact_paths(root, 'Sbuffer')
     text = design.read_text()
-    before, tail = text.split('```mermaid\n', 1)
-    _, after = tail.split('```', 1)
-    text = before + '```rtl-events\n{"events":[["T0","input","sample"],["T1","output","check"]]}\n```' + after
     mappings = {}
     for row in markdown_rows(text):
         cells = row['cells']
@@ -129,6 +127,12 @@ def test_analysis_evidence_reuse_and_downstream_references(hierarchy_workspace, 
     for action in ('fill_ports', 'metadata'):
         result = tool._run(action, 'Sbuffer')
         assert result['ok'], result
+    if not skill:
+        text = design.read_text()
+        design.write_text(text.replace('| FIG-FORWARD-RESET |', '| FIG-FORWARD-NORMAL |'))
+        result = validate(root, 'Sbuffer', 'DefaultConfig', 'draft', analysis=True)
+        assert any(issue['rule'] == 'XS_SCENARIO_PAIR' for issue in result['observed']), result
+        design.write_text(text)
     for index, stage in enumerate(stages[2:], 2):
         if index == 3:
             result = tool._run('review', 'Sbuffer')
@@ -146,8 +150,9 @@ def test_analysis_evidence_reuse_and_downstream_references(hierarchy_workspace, 
     assert not (root / "outputs/specs").exists()
     with ZipFile(root / 'outputs/Sbuffer_ExpertReview.zip') as bundle:
         figures = {name for name in bundle.namelist() if name.startswith('figures/')}
-        assert figures == ({'figures/README.md', 'figures/FIG-FORWARD.svg',
-                            'figures/FIG-FORWARD.events.json'} if skill else set())
+        assert figures == ({'figures/README.md', 'figures/FIG-FORWARD.svg', 'figures/FIG-FORWARD.mmd',
+                            'figures/FIG-FORWARD-NORMAL.svg', 'figures/FIG-FORWARD-NORMAL.events.json',
+                            'figures/FIG-FORWARD-RESET.svg', 'figures/FIG-FORWARD-RESET.events.json'} if skill else set())
 
 
 @pytest.mark.parametrize("scenario", ["skip-evidence", "skip-analysis", "force", "negative-force", "saved", "rewind", "saved-skip", "other-workflow"])

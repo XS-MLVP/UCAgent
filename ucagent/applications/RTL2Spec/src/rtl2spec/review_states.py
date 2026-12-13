@@ -4,29 +4,17 @@ import hashlib
 import json
 from pathlib import Path
 
-from .contracts import SECTIONS, contract_rows, ids, source_locations
-from .documents import document_sections, markdown_tokens
+from .contracts import contract_rows, ids, source_locations
+from .documents import markdown_tokens
 from .evidence import local_path
 from .review import assignment_projection, validate_behavior_facts
 from .sv_frontend import assignment_facts, expression_tokens, has_reset_port, reset_mode, state_drive_lines
 
 
 def state_tables(text: str) -> tuple[list[dict], list[dict], list[dict]]:
-    """Select only the design's Appendix B state table and top-level open items."""
-    sections = document_sections(text)
-    parents = {}
-    heading = None
-    for section in sections:
-        if section['level'] <= 2:
-            heading = section['title'] if section['level'] == 2 else None
-        parents[section['line']] = (heading, section['level'], section['title'])
+    """Select the canonical public state, open item and evidence tables."""
     tables = contract_rows(text)
-    rows = {}
-    for key in ('states', 'open'):
-        expected = ('附录 B：参数、编码、状态与复位', 3, SECTIONS[key]) if key == 'states' else (SECTIONS[key], 2, SECTIONS[key])
-        rows[key] = [row for row in tables[key] if next(
-            (parents[line] for line in reversed(parents) if line < row['line']), None) == expected]
-    return rows['states'], rows['open'], tables['evidence']
+    return tables['states'], tables['open'], tables['evidence']
 
 
 def state_baseline(text: str, reset_port: str) -> dict:
@@ -56,7 +44,7 @@ def validate_states(root: Path, module: str, output_dir: str, baseline: dict, de
     rows, opens, evidence = state_tables(text)
     by_id = {row['cells'][0]: row for row in rows}
     if len(by_id) != len(rows):
-        raise ValueError(f'{design}: duplicate Appendix B state IDs')
+        raise ValueError(f'{design}: duplicate public state IDs')
     records = {}
     for index, state in enumerate(states):
         if not isinstance(state, dict) or set(state) != {'id', 'register', 'reset'} or not isinstance(state['id'], str):
@@ -66,7 +54,7 @@ def validate_states(root: Path, module: str, output_dir: str, baseline: dict, de
             raise ValueError(f'{target}: duplicate or unknown state ID {identifier} in {design}')
         records[identifier] = state
     if missing := by_id.keys() - records.keys():
-        raise ValueError(f'{target}: missing Appendix B state records from {design}: {", ".join(sorted(missing))}')
+        raise ValueError(f'{target}: missing public state records from {design}: {", ".join(sorted(missing))}')
 
     open_states = {row['cells'][0]: row['cells'][4] for row in opens}
     locations = {row['cells'][0]: source_locations(row['source_cells'][2], design, root) for row in evidence}

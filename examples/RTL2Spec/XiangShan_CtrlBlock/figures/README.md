@@ -26,3 +26,19 @@
 条件：DefaultConfig，孤立异常，无复位或其他重定向干扰，T0 为 ROB 发起拍。结论：各观察点分拍生效；未列拍点不代表低电平，这是 RTL 推导而非实测波形。
 
 依据：P-REDIRECT, E-PIPE-REDIRECT, E-SRC-REDIRECT, E-ISSUE-OUT, E-RTL-REDIRECT。[查看图源](FIG-ROB-FLUSH.events.json)
+
+## FIG-DISPATCH-READY：正常时哪一步才算发射队列接受？
+
+![正常时哪一步才算发射队列接受？](FIG-DISPATCH-READY.svg)
+
+条件：DefaultConfig，单条非融合整数操作，无冲刷，目标队列就绪。结论：入口和发射队列接受是独立观察点；间隔不写固定拍数，本图为 RTL 推导。
+
+依据：P-DISPATCH, E-SRC-INPUT, E-PIPE-DISPATCH, E-ISSUE-OUT。[查看图源](FIG-DISPATCH-READY.events.json)
+
+## FIG-DISPATCH-WAIT：就绪撤销后，什么时候才可以记账？
+
+![就绪撤销后，什么时候才可以记账？](FIG-DISPATCH-WAIT.svg)
+
+条件：同类操作，无冲刷，整数队列先不可接受再恢复资源；不假定选择不变。结论：未就绪不算接受，恢复资源也不等同完成；未知等待无固定拍数，本图为 RTL 推导。
+
+依据：P-DISPATCH, E-PIPE-DISPATCH, E-ISSUE-OUT。[查看图源](FIG-DISPATCH-WAIT.events.json)

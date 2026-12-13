@@ -26,7 +26,7 @@ from .documents import (
     template_version,
     prose_text,
     validate_structure,
-    appendix_rows,
+    signal_port_rows,
     markdown_rows,
     document_sections,
     markdown_tokens,
@@ -77,16 +77,16 @@ def validate_quality_report(text: str) -> list[dict]:
 
 
 def validate_ports(text: str, ports: list[dict]) -> list[dict]:
-    """Require exactly one correctly sized/directed Appendix A row per actual port."""
+    """Require exactly one correctly sized/directed Signal Descriptions row per actual port."""
     expected = {p["name"]: p for p in ports}
     seen = set()
     ids = set()
     errors = []
-    for row in appendix_rows(text):
+    for row in signal_port_rows(text):
         cells = [c.strip("` ") for c in row["cells"]]
         issue = None
         if len(cells) != 9:
-            issue = "interface row must have all 9 Appendix A columns"
+            issue = "interface row must have all 9 Signal Descriptions columns"
         elif cells[0] in ids:
             issue = f"duplicate interface ID: {cells[0]}"
         elif cells[6] not in expected:
@@ -106,7 +106,7 @@ def validate_ports(text: str, ports: list[dict]) -> list[dict]:
     if missing:
         errors.append({"error": "unmapped RTL ports", "count": len(missing), "ports": missing[:12]})
     for error in errors:
-        error["next_action"] = "Reconcile Appendix A with evidence/ports.csv; use the ports action to regenerate its scaffold."
+        error["next_action"] = "Reconcile Signal Descriptions with evidence/ports.csv; use the ports action to regenerate its scaffold."
     return errors
 
 
@@ -306,8 +306,15 @@ def validate(
             prose = prose_text(texts[0] + "\n\n" + texts[1])
             related_sources = manifest["related_sources"]
             related_ids = {source["evidence_id"] for source in related_sources}
-            errors.extend(validate_contract(root, module, manifest, ports, *texts, output_dir))
-            definitions = {row["cells"][0] for row in contract_rows(texts[0])["evidence"]}
+            errors.extend(validate_contract(root, module, manifest, ports, *texts, output_dir, figures=figures))
+            design_rows = contract_rows(texts[0])
+            counts = [row for row in design_rows['control'] if row['cells'][0] == '设计图数']
+            if [row['cells'][1] for row in counts] != [str(len(figures))]:
+                errors.append({'artifact': artifact, 'rule': 'FIGURE_COUNT', 'line': counts[0]['line'] if counts else 1,
+                               'error': f'范围与文档控制 must have one 设计图数 row counting only the {len(figures)} evidence-linked figures',
+                               'next_action': 'Reconcile the figure sources and captions, exclude 待专家补图 and references, then update 设计图数 and rerun Check.'})
+            cited_rows = design_rows['evidence']
+            definitions = {row['cells'][0] for row in cited_rows}
             unknown_related = sorted(
                 tag
                 for tag in set(ID_RE.findall(prose))
@@ -321,7 +328,6 @@ def validate(
                         "next_action": "Record each cited related module with related_sources, or remove the unsupported E-REL citation.",
                     }
                 )
-            cited_rows = contract_rows(texts[0])["evidence"]
             citation_lines = prose.splitlines()
             for row in cited_rows:
                 citation_lines[row["line"] - 1] = ""
@@ -335,13 +341,13 @@ def validate(
                 # A related source may have been read for context and retained
                 # in the run report without supporting a final document claim.
                 # Only a source cited by the document body must be defined in
-                # Appendix C; the report remains the complete read-source audit.
+                # the traceability appendix; the report remains the complete read-source audit.
                 if cited_by_body and evidence_id not in definitions:
                     errors.append(
                         {
                             "artifact": artifact,
-                            "error": f"cited related source evidence {evidence_id} is missing from Appendix C",
-                            "next_action": "Add an Appendix C evidence row for the cited related source, including its source path and hash.",
+                            "error": f"cited related source evidence {evidence_id} is missing from the traceability appendix",
+                            "next_action": "Add the cited source path and hash to the evidence table in the traceability appendix.",
                         }
                     )
                 if cited_by_body:
@@ -350,7 +356,7 @@ def validate(
                     if not any(source["path"] in " ".join(row) and source["sha256"] in " ".join(row) for row in rows):
                         errors.append({"artifact": artifact,
                                        "error": f"{evidence_id}: evidence row must identify its own registered path and source hash",
-                                       "next_action": f"Correct its Appendix C row, then run {metadata_action}."})
+                                       "next_action": f"Correct the evidence row in the traceability appendix, then run {metadata_action}."})
                 if not (
                     RELATED_SOURCES_START in report_text
                     and RELATED_SOURCES_END in report_text
@@ -406,7 +412,7 @@ def validate(
                 "to prepare the current baseline; repair the listed P-*/check using guide_doc/source_review_guide.md and the actual source, then rerun Check."
             )
             if analysis:
-                issue['next_action'] += ' See guide_doc/fmagent_analysis_guide.md for reset and Appendix B records.'
+                issue['next_action'] += ' See guide_doc/fmagent_analysis_guide.md for public state and reset records.'
         elif artifact in {f"{output_dir}/validation.json", f"{output_dir}/{bundle_name(module)}"}:
             issue["next_action"] = (
                 f"Run RTL2SpecCommand(action='{action_prefix}finalize', module='{module}', config='{config}') "

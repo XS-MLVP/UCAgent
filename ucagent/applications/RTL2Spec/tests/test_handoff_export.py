@@ -118,7 +118,7 @@ def test_analysis_bundle_and_final_checker(hierarchy_workspace, capture_evidence
     update_metadata(root, 'Sbuffer', 'DefaultConfig')
     complete_review(root, analysis=analysis)
     response = command._run('review', 'Sbuffer')
-    assert response['ok'] and 'reset_observation' in response and 'Appendix B' in response['next_action']
+    assert response['ok'] and 'reset_observation' in response and 'public states' in response['next_action']
     result = command._run('finalize', 'Sbuffer')
     assert result['ok'], result
     members = check_offline_bundle(root, 'outputs', root / 'unpacked')

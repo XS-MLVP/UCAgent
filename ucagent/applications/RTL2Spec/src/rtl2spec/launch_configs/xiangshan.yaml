@@ -17,7 +17,7 @@ template_overwrite:
   XS_CONFIG: DefaultConfig
 
 fmagent:
-  enabled: false
+  enabled: true
   mode: run
   resume: false
   isolate: false

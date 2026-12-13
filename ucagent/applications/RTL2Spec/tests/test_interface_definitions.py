@@ -54,12 +54,12 @@ def test_optional_interfaces_end_to_end(workspace, command, generic):
     table = table.replace('`PD_IO` | `用户定义` | E-RTL-01：组合输出取当前输入。',
                           '`PD_IO` | `用户定义` | OPEN-DOMAIN：需集成方提供域映射。')
     text = design.read_text().replace('连续输入，无握手', 'AXI4-Stream (未指定) / 上游发送方').replace(
-        '连续输出，无背压', '自定义 / 错误收集器').replace('## 附录 B', table + '\n\n## 附录 B')
+        '连续输出，无背压', '自定义 / 错误收集器').replace('## 寄存器说明', table + '\n\n## 寄存器说明')
     text = text.replace('测试激励 / DUT', '上游发送方 / DUT').replace('DUT / 检查器', 'DUT / 错误收集器')
     assert '| `input.data` | `接收上游数据供组合转发` |' in scaffold
     text = text.replace('提供需组合转发的数据', '接收上游数据供组合转发')
-    design.write_text(text.replace('\n\n## 附录 A', '\n| `OPEN-SENDER-01` | input.data 未见发送端 | 环境假设 | 核对上游实现 | Open |\n'
-                                   '| `OPEN-DOMAIN` | io_result.power_domain 缺电源域资料 | 域归属 | 确认域映射 | Open |\n\n## 附录 A'))
+    design.write_text(text.replace('\n\n### 范围与文档控制', '\n| `OPEN-SENDER-01` | input.data 未见发送端 | 环境假设 | 核对上游实现 | Open |\n'
+                                   '| `OPEN-DOMAIN` | io_result.power_domain 缺电源域资料 | 域归属 | 确认域映射 | Open |\n\n### 范围与文档控制'))
     update_metadata(workspace, 'Sbuffer', config, generic=generic)
     original = design.read_text()
 

@@ -1,4 +1,4 @@
-"""Exercise Appendix A replacement against signed analysis evidence and user declarations."""
+"""Exercise the signal port index against signed analysis evidence and user declarations."""
 
 import json
 import re
@@ -6,7 +6,8 @@ import re
 import pytest
 
 from conftest import draft
-from rtl2spec.documents import ARTIFACT_TEXT, appendix_rows, artifact_paths, fill_port_table
+from rtl2spec.contracts import SECTIONS
+from rtl2spec.documents import ARTIFACT_TEXT, artifact_paths, fill_port_table, signal_port_rows
 from rtl2spec.fmagent_workflow import FMAgentAnalysisSettings
 from rtl2spec.tools import RTL2SpecAnalysisCommandArgs, RTL2SpecCommand
 
@@ -35,8 +36,8 @@ def test_splice_only_the_direct_canonical_table(port_draft, layout):
     empty = '\n'.join(table.splitlines()[:2]) + '\n'
     aux = '\n| field | result |\n| --- | --- |\n| untouched | reviewed |\n\n'
     replacements = {'missing': '', 'empty': empty, 'existing': table,
-                    'nested': '### Nested\n\n' + empty, 'multiple': table + '\n### Nested\n\n' + empty,
-                    'same_title': f'### {ARTIFACT_TEXT["appendix_title"]}\n\n' + empty}
+                    'nested': '#### Nested\n\n' + empty, 'multiple': table + '\n#### Nested\n\n' + empty,
+                    'same_title': f'#### {SECTIONS["ports"]}\n\n' + empty}
     text = text.replace(table, replacements[layout] + aux)
     design.write_bytes(text.replace('\n', '\r\n').encode())
     before = [item.read_bytes() for item in (design, plan, report)]
@@ -48,7 +49,7 @@ def test_splice_only_the_direct_canonical_table(port_draft, layout):
         return
     result = fill_port_table(root, 'Sbuffer', 'DefaultConfig')
     assert result['port_count'] == 4
-    rows = appendix_rows(design.read_text())
+    rows = signal_port_rows(design.read_text())
     assert [row['cells'][6] for row in rows] == ['`clock`', '`reset`', '`io_data`', '`io_result`']
     assert rows[-1]['cells'][7] == '`a | b`'
     assert aux.replace('\n', '\r\n').encode() in design.read_bytes()
@@ -56,6 +57,20 @@ def test_splice_only_the_direct_canonical_table(port_draft, layout):
     filled = design.read_bytes()
     fill_port_table(root, 'Sbuffer', 'DefaultConfig')
     assert design.read_bytes() == filled
+
+
+def test_duplicate_peer_headings_preserve_draft(port_draft):
+    """Reject two port index headings at the same level before inserting a table."""
+    root, (design, _, _) = port_draft
+    heading = f'### {SECTIONS["ports"]}'
+    text = design.read_text().replace(heading, f'{heading}\n\n{heading}', 1)
+    first, second = [line for line, value in enumerate(text.splitlines(), 1) if value == heading]
+    original = text.replace('\n', '\r\n').encode()
+    design.write_bytes(original)
+
+    with pytest.raises(ValueError, match=rf'design_document_zh\.md:{first}, {second}: ambiguous'):
+        fill_port_table(root, 'Sbuffer', 'DefaultConfig')
+    assert design.read_bytes() == original
 
 
 def test_factory_action_custom_path_and_write_policy(port_draft):
@@ -110,6 +125,6 @@ def test_user_declarations_win_and_conflicts_preserve_bytes(hierarchy_workspace,
         assert design.read_bytes() == original
     else:
         fill_port_table(root, 'Sbuffer', 'DefaultConfig')
-        rows = appendix_rows(design.read_text())
+        rows = signal_port_rows(design.read_text())
         assert [row['cells'][6] for row in rows] == ['`io_result`', '`clock`', '`reset`', '`io_data`']
         assert rows[0]['cells'][2:3] == ['`data | flag`']

@@ -1,7 +1,7 @@
 
 # GenericBlock 验证计划
 
-> 模板结构版本：v10.0.0
+> 模板结构版本：v13.0.0
 
 适用范围、接口、行为、开放项和证据索引见同一基线的[设计文档](GenericBlock_design_document_zh.md)。
 
@@ -90,13 +90,13 @@
 
 | 项目 | 状态 | 依据 |
 | --- | --- | --- |
-| I/O mapping | Pass | 5 个端口均与附录 A 的名称、方向和位宽相符。E-RTL-02 |
+| I/O mapping | Pass | 5 个端口均与信号说明的名称、方向和位宽相符。E-RTL-02 |
 | Testplan | Review | P-REGISTER-UPDATE 与 FC/CK/COV/CASE 已追溯。未执行动态检查 |
 | Formal / assertion | Unrun | `OPEN-VERIFY-01` |
 | Regression / coverage | Unrun | `OPEN-VERIFY-01` |
 | 当前文档状态 | Review | 本版供 Generic 配置的接口和行为评审。签核缺口见上表 |
 
-## 附录 D：CK 追溯矩阵
+## 附录 A：CK 追溯矩阵
 
 ### 功能组与 FC
 
@@ -115,7 +115,7 @@
 | `CK-HOLD` | `FC-REGISTER-UPDATE` | 未使能时保持前值 | Assert | Planned | `CASE-BOUNDARY`、`CASE-RESET-PRIORITY` | `COV-HOLD` | OPEN |
 | `CK-COVER-RESET-ENABLE` | `FC-REGISTER-UPDATE` | 复位与使能同高条件可达 | Cover | Planned | `CASE-RESET-PRIORITY` | `COV-RESET-PRIORITY` | OPEN |
 
-## 附录 E：场景视角 Test Case
+## 附录 B：场景视角 Test Case
 
 ### CASE-NORMAL：同步写入与连续更新
 
@@ -159,4 +159,4 @@
 
 **验收标准**：沿间脉冲全程保持，跨沿复位清零。释放后的首沿可保持或写入，结果取决于该沿写使能。见 P-REGISTER-UPDATE、CK-RESET-PRIORITY、CK-COVER-RESET-ENABLE、COV-RESET-PRIORITY。
 
-<!-- rtl2spec: {"config": "Generic", "date": "2026-12-11", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v10.0.0"} -->
+<!-- rtl2spec: {"config": "Generic", "date": "2026-12-13", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v13.0.0"} -->

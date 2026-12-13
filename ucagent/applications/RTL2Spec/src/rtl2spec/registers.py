@@ -21,7 +21,7 @@ def check_registers(root, module, manifest, ports, output_dir, scope_rows, table
     schema = ARTIFACT_TEXT['contract']['register_map']
     scopes = [row for row in scope_rows if row['cells'][0] == schema['scope']]
     if len(scopes) != 1:
-        fail('REGISTER_SCOPE', f"Declare one {schema['scope']} row with Present or None and its E-* basis in Appendix C")
+        fail('REGISTER_SCOPE', f"Declare one {schema['scope']} row with Present or None and its E-* basis in 寄存器说明")
         return
     _, status, basis = scopes[0]['cells']
     explanation = ID_RE.sub('', basis)
@@ -35,7 +35,7 @@ def check_registers(root, module, manifest, ports, output_dir, scope_rows, table
         header = schema[key]
         matches = [table for table in tables if table['header'] == header]
         if len(matches) != int(present) or (present and not matches[0]['rows']):
-            fail('REGISTER_TABLE', f"{status}: expected {int(present)} populated Appendix B table with header: {' | '.join(header)}", scopes[0]['line'])
+            fail('REGISTER_TABLE', f"{status}: expected {int(present)} populated table in 寄存器说明 with header: {' | '.join(header)}", scopes[0]['line'])
             return
         selected[key] = matches[0]['rows'] if present else []
     if not present:

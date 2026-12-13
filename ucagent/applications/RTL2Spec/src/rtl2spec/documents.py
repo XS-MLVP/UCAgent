@@ -62,13 +62,13 @@ def markdown_rows(text: str) -> list[dict]:
     return rows
 
 
-def appendix_rows(text: str) -> list[dict]:
-    """Return Appendix A interface rows with their exact original cell contents."""
+def signal_port_rows(text: str) -> list[dict]:
+    """Return Signal Descriptions interface rows with their exact original cell contents."""
     sections = document_sections(text)
-    section = next((s for s in sections if s["title"] == ARTIFACT_TEXT["appendix_title"]), None)
+    section = next((s for s in sections if s["title"] == ARTIFACT_TEXT["contract"]["sections"]["ports"]), None)
     if section is None:
         return []
-    end = next((s["line"] for s in sections if s["line"] > section["line"] and s["level"] <= 2), len(text.splitlines()) + 1)
+    end = next((s["line"] for s in sections if s["line"] > section["line"] and s["level"] <= section['level']), len(text.splitlines()) + 1)
     rows = []
     port_table = False
     for row in markdown_rows(text):
@@ -118,6 +118,7 @@ def document_sections(text: str, *, template: bool = False) -> list[dict]:
     tokens = markdown_tokens(text)
     sections = []
     repeated = None
+    optional = False
     for index, token in enumerate(tokens):
         if template and token.type == "html_block":
             marker = re.fullmatch(
@@ -125,6 +126,8 @@ def document_sections(text: str, *, template: bool = False) -> list[dict]:
             )
             if marker:
                 repeated = int(marker.group(1))
+            if token.content.strip() == '<!-- STRUCTURE: optional -->':
+                optional = True
         if token.type == "heading_open" and token.level == 0:
             title = "".join(
                 child.content
@@ -145,7 +148,7 @@ def document_sections(text: str, *, template: bool = False) -> list[dict]:
                     repeat=intrinsic_repeat or repeated is not None,
                     minimum=(
                         0
-                        if title.startswith("CASE-[NAME]")
+                        if optional or title.startswith("CASE-[NAME]")
                         else 1
                         if repeated is None
                         else repeated
@@ -153,6 +156,7 @@ def document_sections(text: str, *, template: bool = False) -> list[dict]:
                 )
             )
             repeated = None
+            optional = False
         elif token.type == "table_open" and token.level == 0:
             if not sections:
                 sections.append(
@@ -311,7 +315,7 @@ def require_clean_output(root: Path, output_dir: str = "outputs") -> None:
 
 def generate_port_scaffold(root: Path, module: str, config: str, *, generic: bool = False,
                            output_dir: str = "outputs") -> Path:
-    """Generate an Appendix A drafting aid from verified ports, leaving only prose to fill."""
+    """Generate a Signal Descriptions drafting aid from verified ports, leaving only prose to fill."""
     validator = validate_generic_evidence if generic else validate_evidence
     manifest, ports = validator(root, module, config, output_dir)
     definition = verified_definition(root, module, manifest) if 'interface_definition' in manifest else None
@@ -373,7 +377,7 @@ def validate_port_mapping(value: object, location: str, *, rule: bool) -> None:
 
 def fill_port_table(root: Path, module: str, config: str, *, output_dir: str = 'outputs',
                     port_rules_file: str | None = None) -> dict:
-    """Atomically replace the canonical Appendix A port table from verified evidence."""
+    """Atomically replace the canonical signal port table from verified evidence."""
     from .contracts import SECTIONS, contract_rows
     from .expert_review import workspace_file
     from .interface_definitions import unique_object
@@ -420,15 +424,21 @@ def fill_port_table(root: Path, module: str, config: str, *, output_dir: str = '
     original = target.read_bytes()
     text = original.decode('utf-8')
     sections = document_sections(text)
-    title = ARTIFACT_TEXT['appendix_title']
-    section = next((item for item in sections if item['level'] == 2 and item['title'] == title), None)
+    title = SECTIONS['ports']
+    section = next((item for item in sections if item['title'] == title), None)
     if section is None:
-        raise ValueError(f'{artifact}: missing Appendix A heading; run scaffold or restore the heading')
+        raise ValueError(f'{artifact}: missing {title} heading; run scaffold or restore the heading')
+    heading_lines = [str(item['line']) for item in sections
+                     if item['title'] == title and item['level'] == section['level']]
+    if len(heading_lines) > 1:
+        locations = ', '.join(heading_lines)
+        raise ValueError(f'{artifact}:{locations}: ambiguous {title} headings; keep one canonical heading')
     lines = re.findall(r'[^\r\n]*(?:\r\n|\n|\r)|[^\r\n]+$', text)
     tokens = markdown_tokens(text)
     heading = next(token for token in tokens if token.type == 'heading_open' and token.map[0] == section['line'] - 1)
     start = heading.map[1]
-    end = next((item['line'] - 1 for item in sections if item['line'] > section['line'] and item['level'] <= 2), len(lines))
+    end = next((item['line'] - 1 for item in sections
+                if item['line'] > section['line'] and item['level'] <= section['level']), len(lines))
     header = ARTIFACT_TEXT['port_header']
     header_lines = {row['line'] for row in markdown_rows(text) if row['header'] and row['cells'] == header}
     tables = [token for token in tokens if token.type == 'table_open' and token.level == 0
@@ -436,7 +446,7 @@ def fill_port_table(root: Path, module: str, config: str, *, output_dir: str = '
     owner = next((item for item in reversed(sections) if item['line'] <= tables[0].map[0]), None) if tables else None
     if len(tables) > 1 or tables and owner is not section:
         locations = ', '.join(str(table.map[0] + 1) for table in tables)
-        raise ValueError(f'{artifact}:{locations}: ambiguous Appendix A port table; keep one canonical table directly under Appendix A')
+        raise ValueError(f'{artifact}:{locations}: ambiguous signal port table; keep one canonical table directly under {title}')
 
     interfaces = {row['cells'][0] for row in contract_rows(text)['interfaces']}
     fields = ('logical_interface', 'source_field', 'protocol')

@@ -23,7 +23,6 @@ stage[0].output_files[5:0]: '{OUT}/evidence/fmagent_ports_summary.md'
 stage[0].task[6:0]: 读取交接文件和端口摘要，使用已捕获的模块 RTL 核对实例与端口。
 stage[2].reference_files[5:0]: guide_doc/fmagent_analysis_guide.md
 stage[3].reference_files[6:0]: guide_doc/fmagent_analysis_guide.md
-stage[2].task[4]: 逐组说明接口用途，保留用户提供的 purpose。按 guide_doc/fmagent_analysis_guide.md 定义逻辑接口和端口规则并调用 fill_ports，填写附录 A 的映射。按 guide_doc/interface_definition.md 逐项核对用户规则和信号属性，填写实现 E-* 或待确认的 OPEN-*。
-stage[2].task[7]: 按 guide_doc/design_document_guide.md 填写 {OUT}/{DUT}_design_document_zh.md，删除模板说明和占位符。正文按 P-* 定义职责、激励、结果、时序、边界及配置行为。核对附录 A 的端口名称、方向和位宽与本次构建完全一致。
+stage[2].task[4]: 逐组说明接口用途，保留用户提供的 purpose。按 guide_doc/fmagent_analysis_guide.md 定义逻辑接口和端口规则并调用 fill_ports，填写信号说明中的分组信号与端口索引。按 guide_doc/interface_definition.md 逐项核对用户规则和信号属性，填写实现 E-* 或待确认的 OPEN-*。
 stage[2].task[1:0]: 读取分析卡、约束和领域上下文，用本次捕获的实现核实相关结论。
-stage[3].task[5:0]: 按 guide_doc/fmagent_analysis_guide.md 核实附录 B 公开状态的直接驱动与复位。review 启用状态核验时，按其结果填写 semantic_review.json 的 states 并核对相应开放项。
+stage[3].task[5:0]: 按 guide_doc/fmagent_analysis_guide.md 核实集成注意事项中公开状态的直接驱动与复位。review 启用状态核验时，按其结果填写 semantic_review.json 的 states 并核对相应开放项。

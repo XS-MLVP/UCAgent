@@ -4,8 +4,8 @@
   "config": "DefaultConfig",
   "workflow": "xiangshan-design-document",
   "plugin_version": "0.7.0",
-  "template_version": "v10.0.0",
-  "completed_at": "2026-12-11T10:07:01.571706+00:00",
+  "template_version": "v13.0.0",
+  "completed_at": "2026-12-13T04:53:42.136818+00:00",
   "checks": {
     "ok": true,
     "phase": "final",
@@ -15,14 +15,14 @@
   "simulation": "Unrun",
   "formal": "Unrun",
   "artifact_sha256": {
-    "CtrlBlock_design_document_zh.md": "8176ea767228474b293a2d7dbe12939dba249d928ed85ee2bf9c869bde769591",
-    "CtrlBlock_document_quality_review.md": "cf523eaf1d1525681da8c3e3749b9fb820ad48869baa408c6f93fd4ae48ea5ac",
-    "CtrlBlock_verification_plan_zh.md": "90380922e1395273e6fe387028b8d229f44fb8e62d39732a14f6b9d1e1284a05",
+    "CtrlBlock_design_document_zh.md": "4da2317f7ba1b7f682d11ccb00a9f5748640948174c4dcba779dde9bec53d4c6",
+    "CtrlBlock_document_quality_review.md": "21b24a8d2a55a3a18a379854308e90b06c395c06099a5a8116c78f92f2ed2dfc",
+    "CtrlBlock_verification_plan_zh.md": "e8bc695f4566aee889f12738b4b1bfa2ac3ea4338ae5e055a57293a416424836",
     "evidence/CtrlBlock.sv": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa",
     "evidence/manifest.json": "86ce2964c7ed387a2fc85f9d6bbd2968dfe3ccd8836bffbca7d5411147104f17",
     "evidence/ports.csv": "1ee2c6bcb50c7a9ae9b7ee1392232e3799808a8407fe76ce3c9e6957d7726c2a",
-    "evidence/ports.md": "bbdc4ec3ee26e2b826dd8e8eee0c760c2f8411f46fd53342fe732c7649aa4c6b",
-    "semantic_review.json": "8a67dd22d22cd3d05e4c778e79450b0e8068c5965b6ea1eeea8dd29552fa669c"
+    "evidence/ports.md": "f61a9e1121756e7ce586172c8a6492b4551b3aa0fe85d9de4f131005af2f25ab",
+    "semantic_review.json": "58229e7343df723140fdbb5b0d7305923537a46ced96212be41684521c010d42"
   },
-  "signature": "acf14600a07f2a85e66fcde1fb0cfbd1793db750ba84f9486060c263c27082a1"
+  "signature": "15a770ad693e7e2098151547214a6c9b8f9244b988a83d18ad9497d84e94ab82"
 }

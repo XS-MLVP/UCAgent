@@ -106,11 +106,11 @@ class RTL2SpecCommandArgs(BaseModel):
 
 
 class RTL2SpecAnalysisCommandArgs(RTL2SpecCommandArgs):
-    """Expose the Appendix A action only in the XiangShan analysis workflow."""
+    """Expose the signal port table action only in the XiangShan analysis workflow."""
 
     action: Literal[*get_args(RTL2SpecCommandArgs.model_fields['action'].annotation), 'fill_ports'] = Field(
         description=RTL2SpecCommandArgs.model_fields['action'].description
-        + ' fill_ports writes the canonical Appendix A table using verified ports and interface mappings.'
+        + ' fill_ports writes the canonical signal port index using verified ports and interface mappings.'
     )
     port_rules_file: str | None = Field(default=None, description='For fill_ports, a workspace-relative POSIX path. Defaults to {OUT}/port_mapping.json.')
 

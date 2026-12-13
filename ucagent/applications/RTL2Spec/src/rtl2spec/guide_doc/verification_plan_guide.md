@@ -5,19 +5,30 @@
 
 ## 从行为写检查点
 
-若设计图帮助定位采样点，引用原 `FIG-*` 编号，写明哪个事件触发、何时比较、禁止推断哪些周期；不重画图，不以示意图替代 RTL 依据或仿真结果。
+若设计图帮助定位采样点，引用原 `FIG-*` 编号，写明哪个事件触发、何时比较、禁止推断哪些周期；不重画图，不以示意图替代 RTL 依据或仿真结果。设计文档中的“待专家补图”还不是图；如它影响某个检查，只引用其 `OPEN-*` 并注明依赖的资料，不当作已有图号或执行证据。
 
 1. 按风险列出验证目标、优先级、观察者及采样时刻。在“功能分组”定义 `FG-*` 与 `FC-*`；在 Testplan 每行定义一个 `CK-*`（包括 Cover），给出关联 FC、P、激励、可判定的预期结果、覆盖/场景和关闭条件。用端口和事务历史描述采样，不把内部控制 FSM 当作激励或完成事件。
 2. 区分接受、等待、结果消费和取消。完成分箱按有效握手采样；等待或饥饿分箱按有效等待条件采样，不能要求同时完成握手。只在对应检查通过时计入覆盖。这是采样规则，不是已采集的覆盖率。
-3. 分开写环境 Assume、设计 Assert 和可达性 Cover；即使未实现也要说明适用条件、预期观测或限制。验证策略与这三个段落均需有实质说明。附录 E 的场景写参与者、前置条件、动作、观察和验收标准；需要寄存器时引用设计文档附录 B 的字段，不重复定义地址。
+3. 分开写环境 Assume、设计 Assert 和可达性 Cover；即使未实现也要说明适用条件、预期观测或限制。验证策略与这三个段落均需有实质说明。附录 B 的场景写参与者、前置条件、动作、观察和验收标准；需要寄存器时引用设计文档寄存器说明的字段，不重复定义地址。
 
 ## 追溯与签核自查
 
 - 每个设计行为至少关联一个检查，或在设计行为中引用仍为 Open/Deferred 的 `OPEN-*` 解释规划缺口。不要求每个行为都有独立恢复场景、formal 属性或覆盖项。发现行为缺证时回到设计文档登记，再引用该项，不另编一套编号。
-- `COV-*` 在 Coverage Summary、`CASE-*` 在场景标题定义。一个检查可关联多个行为、场景和覆盖项。附录 D 中 FC 的分组和行为、CK 的 FC/CASE/COV 要与 Testplan 一致；Testplan 行号从 1 开始，可写 `1,3-5`。例如下方的 `P-FORWARD` 由 `CK-EVENT-RESULT` 检查，组合输出稳定且等值检查通过后才采样 `COV-NORMAL`。
+- `COV-*` 在 Coverage Summary、`CASE-*` 在场景标题定义。一个检查可关联多个行为、场景和覆盖项。附录 A 中 FC 的分组和行为、CK 的 FC/CASE/COV 要与 Testplan 一致；Testplan 行号从 1 开始，可写 `1,3-5`。例如下方的 `P-FORWARD` 由 `CK-EVENT-RESULT` 检查，组合输出稳定且等值检查通过后才采样 `COV-NORMAL`。
 - 本工作流没有运行仿真、formal、综合或覆盖统计。Coverage 状态使用 Planned、Unrun、Open、Blocked 或 NotApplicable；属性/CK 实现状态使用 Planned、Implemented、Unrun、Blocked 或 NotApplicable，签核使用 OPEN、Blocked 或 NotApplicable。NotApplicable 必须有相邻的适用性说明；Implemented 仅表示已写实现，不表示已编译或通过。正式属性类型为 Assume、Assert 或 Cover。
 - 验证计划保留全部签核行。Formal / assertion 和 Regression / coverage 使用 Unrun、Open、Blocked、Planned 或有说明的 NotApplicable。I/O mapping、Testplan 等文档检查可以 Pass；文档状态可为 Draft、Review、Frozen，但 Frozen 不代表硬件验证完成。质量报告若重复记录状态，使用 `项目 | 状态 | 依据`（英文可用 `Item | Status | Evidence`）表，并与验证计划一致。Proved、Covered、验证 Pass/Closed 等声明不能由自述文字或文件名证明。
 - 删除模板注释和占位符，保留规范表头、列顺序及标题前后空行。两份草稿就绪后按 guide_doc/quality_review_guide.md 另写质量报告。运行 metadata/generic_metadata 同步基线；需要诊断时运行 validate/generic_validate，再按 guide_doc/source_review_guide.md 逐项复核。
+
+## 香山场景复现
+
+在正式文档的“验证架构与采样点”内，按设计文档中的 `正常`、`对照` 顺序填写下表。沿用两张设计时序图的图号，不复写图源。每行写清建立什么历史、改变哪个输入、在什么边界采样、怎样判定接受/未接受；用对应的已定义 CASE 和属于该 CASE、该行为的 Testplan CK 串起判据。两个场景可以共用一个 CASE，但其激励和预期必须能分别复现。
+
+| 场景 | 图号 | 驱动与前置条件 | 采样点与预期 | CASE 与 CK |
+| --- | --- | --- | --- | --- |
+| 正常 | FIG-ISSUE-READY | 复位后送入一笔不被取消的操作，在选中通道有效的采样沿让下游就绪 | 同沿对该通道记一次接受，比较有效载荷 | CASE-ISSUE、CK-ISSUE |
+| 对照 | FIG-ISSUE-WAIT | 保持相同输入场景，在选中通道有效时先撤销就绪，再允许接受 | 未就绪的沿不记账；恢复后只在同时有效与就绪的沿判定接受 | CASE-ISSUE、CK-ISSUE |
+
+未实测的观察点是预期，不能拿时序图、编译结果或规格准备结果作为测试通过或覆盖关闭的依据。
 
 ## 完整验证计划示例
 
@@ -29,7 +40,7 @@
 
 # ExampleBlock 验证计划
 
-> 模板结构版本：v10.0.0
+> 模板结构版本：v13.0.0
 
 适用范围、接口、行为、开放项和证据索引见同一基线的[设计文档](ExampleBlock_design_document_zh.md)。
 
@@ -128,7 +139,7 @@ CK-COVER-BOUNDARY：在组合等值关系成立时分别到达全零和全一输
 | Regression / coverage | Unrun | `OPEN-FORMAL-01` |
 | 当前文档状态 | Draft | `OPEN-FORMAL-01` |
 
-## 附录 D：CK 追溯矩阵
+## 附录 A：CK 追溯矩阵
 
 ### 功能组与 FC
 
@@ -147,7 +158,7 @@ CK-COVER-BOUNDARY：在组合等值关系成立时分别到达全零和全一输
 | `CK-RECOVERY` | `FC-RECOVERY` | 数据一致 | Assert/Seq | Planned | `CASE-RECOVERY` | `COV-RECOVERY` | OPEN |
 | `CK-COVER-BOUNDARY` | `FC-BEHAVIOR` | 全零和全一可达 | Cover | Planned | `CASE-BOUNDARY` | `COV-BOUNDARY` | OPEN |
 
-## 附录 E：场景视角 Test Case
+## 附录 B：场景视角 Test Case
 
 
 ### CASE-NORMAL：转发数据

@@ -1,9 +1,9 @@
 
 # [DUT] 验证计划
 
-> 模板结构版本：v10.0.0
+> 模板结构版本：v13.0.0
 
-<!-- 输出 {OUT}/{DUT}_verification_plan_zh.md。按 guide_doc/verification_plan_guide.md 写作，开头链接同目录的设计文档。引用其中的 P-*、E-*、OPEN-* 和逻辑接口，不复制其附录 A–C。用公开可观察事件写检查和场景；不把内部控制 FSM 作为采样点。删除模板说明。 -->
+<!-- 输出 {OUT}/{DUT}_verification_plan_zh.md。按 guide_doc/verification_plan_guide.md 写作，开头链接同目录的设计文档。引用其中的 P-*、E-*、OPEN-* 和逻辑接口，不复制其端口、参数或证据表。用公开可观察事件写检查和场景；不把内部控制 FSM 作为采样点。删除模板说明。 -->
 
 [配套设计文档](design_document_zh.md)
 
@@ -21,7 +21,7 @@
 
 ### 验证架构与采样点
 
-<!-- GENERATOR: 对需要图解的场景，引用设计文档已定义的 FIG- 图号，说明何时采样、比较什么、什么情况不检查，不复制图源。 -->
+<!-- GENERATOR: 对需要图解的场景，引用设计文档已定义的 FIG- 图号，说明何时采样、比较什么、什么情况不检查，不复制图源。待专家补图只引用其 OPEN-*，不作为波形或执行证据。 -->
 
 <!-- GENERATOR: 描述验证组件的职责和可复核工件，不把验证环境实现细节写成 DUT 设计事实。 -->
 
@@ -31,6 +31,8 @@
 | `monitor` | [采集接受、完成、取消事件] | [逻辑接口 / 状态] | [事件或 transaction] |
 | `checker` | [比较结果、顺序和错误] | [monitor / reference] | [检查工件] |
 | `formal harness` | [定义时钟、复位、约束和观察范围] | [DUT / assumptions] | [属性编译或证明工件] |
+
+<!-- CONDITIONAL: 香山流程在此加正常与对照场景复现表，逐项链接设计图和 Testplan 的 CASE/CK，格式见 guide_doc/verification_plan_guide.md 的香山场景复现小节。 -->
 
 ### 功能分组
 
@@ -103,13 +105,13 @@
 
 | 项目 | 状态 | 依据 |
 | --- | --- | --- |
-| I/O mapping | [Pass / Blocked] | [设计文档附录 A 的证据或开放项] |
+| I/O mapping | [Pass / Blocked] | [设计文档信号说明的证据或开放项] |
 | Testplan | [Pass / Review] | [FC / CK 追溯] |
 | Formal / assertion | [Unrun / Open / Blocked / Planned / NotApplicable 及理由] | [编译、证明或 OPEN-*] |
 | Regression / coverage | [Unrun / Open / Blocked / Planned / NotApplicable 及理由] | [测试或覆盖工件] |
 | 当前文档状态 | [Draft / Review / Frozen] | [质量报告或 OPEN-*] |
 
-## 附录 D：CK 追溯矩阵
+## 附录 A：CK 追溯矩阵
 
 ### 功能组与 FC
 
@@ -128,7 +130,7 @@
 | `CK-RECOVERY` | `FC-RECOVERY` | [目标] | Assert/Seq | Planned | `CASE-RECOVERY` | `COV-RECOVERY` | OPEN |
 | `CK-COVER-BOUNDARY` | `FC-BEHAVIOR` | [目标] | Cover | Planned | `CASE-BOUNDARY` | `COV-BOUNDARY` | OPEN |
 
-## 附录 E：场景视角 Test Case
+## 附录 B：场景视角 Test Case
 
 <!-- GENERATOR: 场景只描述参与者动作、前置条件、阶段结果和验收标准；功能算法只引用设计文档中的 P-*，不在这里重新定义。CASE-NORMAL、CASE-BOUNDARY 和 CASE-RECOVERY 按 DUT 实际能力和本次覆盖范围选择，不适用时删除对应段并在范围或开放项中说明。 -->
 
@@ -136,7 +138,7 @@
 
 ### CASE-NORMAL：[正常场景]
 
-<!-- CONDITIONAL: 若软件或上游必须按顺序操作，给出适用配置、初始条件及可执行步骤：步骤｜软件/上游动作｜等什么事件｜应观察什么。用寄存器/字段名引用设计文档附录 B，不重复地址定义。有可验证的误用时，在边界场景对照仅改变一个条件的结果。 -->
+<!-- CONDITIONAL: 若软件或上游必须按顺序操作，给出适用配置、初始条件及可执行步骤：步骤｜软件/上游动作｜等什么事件｜应观察什么。用寄存器/字段名引用设计文档参数说明，不重复地址定义。有可验证的误用时，在边界场景对照仅改变一个条件的结果。 -->
 
 | 参与者 | 前置条件 | 输入 | 预期输出 | 关联 FC / CK |
 | --- | --- | --- | --- | --- |

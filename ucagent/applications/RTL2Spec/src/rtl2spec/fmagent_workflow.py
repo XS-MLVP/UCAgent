@@ -57,7 +57,7 @@ class FMAgentSettings(BaseModel):
     """Accept only the current task-level FM-Agent switches."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    enabled: bool = False
+    enabled: bool = True
     mode: Literal["run", "reuse"] = "run"
     resume: bool = False
     isolate: bool = False

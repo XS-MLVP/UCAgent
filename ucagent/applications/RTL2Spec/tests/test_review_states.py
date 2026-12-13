@@ -33,15 +33,15 @@ def publish_analysis(root, capture_evidence, *, flag_citation=None):
     none = next(i for i, line in enumerate(lines, 1) if 'status_q <=' in line)
     flag = next(i for i, line in enumerate(lines, 1) if 'wire flag' in line)
     text = design.read_text().replace('没有公开状态或协议编码，本表不适用，依据 E-RTL-01；复位电平不改变输出关系。',
-        '附录列出本次可观察的编码。')
+        '下表列出本次可观察的编码。')
     open_item = ('| OPEN-STATE-03 | flag 由 ready_q 与 status_q 的组合逻辑共同驱动 | 复位期间的编码 | '
                  '核对两个寄存器的取样与复位时序 | Open |')
-    text = text.replace('\n\n## 附录 A：', f'\n{open_item}\n\n## 附录 A：')
-    text = text.replace('| --- | --- | --- | --- | --- | --- |\n\n附录列出',
+    text = text.replace('\n\n### 范围与文档控制', f'\n{open_item}\n\n### 范围与文档控制')
+    text = text.replace('| --- | --- | --- | --- | --- | --- |\n\n下表列出',
         '| --- | --- | --- | --- | --- | --- |\n'
         "| STATE-01 | ready | 接受 | 再取样 | `1'b0` | E-STATE-01 |\n"
         '| STATE-02 | status | 取样 | 再取样 | 无复位 | E-STATE-02 |\n'
-        '| STATE-03 | flag | 组合 | 输入改变 | OPEN-STATE-03 | E-STATE-03 / OPEN-STATE-03 |\n\n附录列出')
+        '| STATE-03 | flag | 组合 | 输入改变 | OPEN-STATE-03 | E-STATE-03 / OPEN-STATE-03 |\n\n下表列出')
     citations = (f'{view}:{reset}', f'{view}:{none}', flag_citation or f'{view}:{flag}')
     text = text.replace('| `E-RTL-01` | RTL/ports', ''.join(
         f'| E-STATE-{index:02d} | RTL | `{citation}` | fixture | 状态驱动 |\n'
@@ -77,7 +77,7 @@ def test_signed_states_and_reset_observation(published_analysis):
     before = target.read_bytes()
     result = prepare_review(root, 'Sbuffer', 'DefaultConfig', analysis=FMAgentAnalysisSettings())
     assert result['reset_observation']['status'] == 'async_active_high'
-    assert 'Appendix B' in result['next_action']
+    assert 'public states' in result['next_action']
     assert result['preserved'] and target.read_bytes() == before
     baseline = json.loads(before)['baseline']
     assert baseline['state_reset_port'] == 'reset'
@@ -150,7 +150,7 @@ def test_changed_settings_apply_only_when_review_is_rerun(published_analysis):
     tool = RTL2SpecCommand(workspace=str(root), write_dirs=['outputs'], analysis=changed)
     for action in ('lint', 'finalize'):
         result = tool._run(action, 'Sbuffer')
-        assert not result['ok'] and 'missing Appendix B state records' in result['stdout']
+        assert not result['ok'] and 'missing public state records' in result['stdout']
     assert not validate(root, 'Sbuffer', 'DefaultConfig', 'review', analysis=True)['ok']
     assert not finalize(root, 'Sbuffer', 'DefaultConfig', analysis=True)['ok']
     result = prepare_review(root, 'Sbuffer', 'DefaultConfig', analysis=FMAgentAnalysisSettings(review_reset_port='absent'))
@@ -162,14 +162,15 @@ def test_changed_settings_apply_only_when_review_is_rerun(published_analysis):
     assert 'state_fingerprint' not in json.loads(target.read_bytes())['baseline']
 
 
-def test_state_tables_use_design_heading_ownership(published_analysis):
-    """Ignore a matching state or open table outside its canonical design heading."""
+def test_state_tables_use_canonical_v13_sections(published_analysis):
+    """Read the actual state and open IDs from the v13 design sections."""
     _, _, _, (design, _, _), _ = published_analysis
     text = design.read_text()
     states, opens, _ = state_tables(text)
-    assert len(states) == 3 and len(opens) == 2
-    states, opens, _ = state_tables(text.replace('## 附录 B：参数、编码、状态与复位', '## Other')
-                                     .replace('## 开放项', '### 开放项'))
+    assert [row['cells'][0] for row in states] == ['STATE-01', 'STATE-02', 'STATE-03']
+    assert [row['cells'][0] for row in opens] == ['OPEN-FORMAL-01', 'OPEN-STATE-03']
+    states, opens, _ = state_tables(text.replace('### 编码、状态与复位', '### Other state')
+                                     .replace('### 开放项', '### Other open'))
     assert states == opens == []
 
 

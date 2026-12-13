@@ -8,12 +8,43 @@ from xml.etree import ElementTree as XML
 import pytest
 
 from rtl2spec.documents import markdown_tokens
+from rtl2spec.contracts import check_figure_gaps, tables_by_section
 from rtl2spec.figures import atlas, check_plan, design_figures, export_enabled, flowchart, timing_rows
 from ucagent.util.config import Config
 
 
 DESIGN = (Path(__file__).parent/'fixtures/Sbuffer_design_document_zh.md').read_text()
 CAPTION = next(line for line in DESIGN.splitlines() if line.startswith('FIG-FORWARD｜'))
+
+
+HANDOFF = '''
+### 时序与状态
+
+| 待专家补图 | 关联开放项 | 无法可靠绘制的原因 | 缺少的输入 | 专家补齐动作与验收条件 |
+| --- | --- | --- | --- | --- |
+| 跨域撤销采样图 | OPEN-DOMAIN | DUT 看不到接收时钟 | 同配置顶层连线和采样时钟约束 | 对齐两时钟并标出接收端实际采纳撤销的沿 |
+'''
+
+
+@pytest.mark.parametrize('status', ['Open', 'Deferred'])
+def test_expert_handoff_is_not_a_figure(status):
+    errors = []
+    check_figure_gaps(tables_by_section(HANDOFF), {'OPEN-DOMAIN': status}, lambda *issue: errors.append(issue))
+    assert not errors
+    assert design_figures(HANDOFF, markdown_tokens(HANDOFF)) == []
+    assert list(atlas(HANDOFF)) == ['figures/README.md']
+
+
+@pytest.mark.parametrize('original,replacement,status', [
+    ('时序与状态', '开放项', 'Open'), ('缺少的输入', '其他', 'Open'),
+    ('接收时钟', '接收时钟', 'Closed'), ('OPEN-DOMAIN', 'OPEN-UNDEFINED', 'Open'),
+    ('跨域撤销采样图', 'FIG-DOMAIN', 'Open'), ('同配置顶层连线和采样时钟约束', '', 'Open'),
+    ('DUT 看不到接收时钟', 'AI不方便生成', 'Open'), ('对齐两时钟并标出接收端实际采纳撤销的沿', '待专家补齐', 'Open'),
+])
+def test_expert_handoff_needs_local_actionable_fields(original, replacement, status):
+    errors = []
+    check_figure_gaps(tables_by_section(HANDOFF.replace(original, replacement)), {'OPEN-DOMAIN': status}, lambda *issue: errors.append(issue))
+    assert errors and errors[0][0] == 'FIGURE_GAP'
 
 
 @pytest.mark.parametrize('replacement', ['', CAPTION.replace('P-FORWARD','P-ABSENT'),

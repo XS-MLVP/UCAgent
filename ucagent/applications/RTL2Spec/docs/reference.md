@@ -7,7 +7,7 @@
 
 文档生成分为四个阶段：捕获或生成 RTL 证据、编写文档、源码语义复核、最终验收。XiangShan 工作流的实现结论来自 Chisel/Scala 源码与同 commit、同配置的 RTL；通用工作流的结论来自 `inputs/{DUT}/` 中已捕获并签名的 Verilog/SystemVerilog 源码。可选需求说明用于核对设计意图，无法确认的内容保留为 `OPEN-*`。
 
-[设计文档](../src/rtl2spec/templates/design_document_zh.md)定义行为、接口、参数、开放项和证据（附录 A–C）；[验证计划](../src/rtl2spec/templates/verification_plan_zh.md)引用相同的行为和证据 ID，定义检查点、覆盖、属性、签核、追溯与测试场景（附录 D–E）。两份文档分别核对结构，再联合核对追溯关系；质量报告独立交付。
+[设计文档](../src/rtl2spec/templates/design_document_zh.md)按产品概述、功能说明、参数说明、信号说明、寄存器说明、使用流程、验证说明和集成注意事项排列，源码证据与开放项集中在末尾附录；[验证计划](../src/rtl2spec/templates/verification_plan_zh.md)引用相同的行为和证据 ID，定义检查点、覆盖、属性、签核、追溯与测试场景。两份文档分别核对结构，再联合核对追溯关系；质量报告独立交付。
 
 同一次运行中可继续修订草稿、同步 metadata 和验收。设计图源保留在设计文档中。启动新一轮生成前选择空的输出目录，或由用户自行归档并清理旧产物，插件不会自动打包、删除或覆盖旧文件。
 
@@ -16,6 +16,8 @@
 确定性检查从草稿阶段启用。完整字段、状态与引用规则见[设计文档自查](../src/rtl2spec/guide_doc/design_document_guide.md#设计文档自查)和[计划追溯与签核自查](../src/rtl2spec/guide_doc/verification_plan_guide.md#追溯与签核自查)。规则允许多对多追溯、共享接口、有理由的不适用项及额外说明表；检查通过不代表实现语义或硬件功能正确。
 
 软件寄存器映射的适用性、偏移/位段/复位值的校验范围及复杂译码处理见[生成指南：软件寄存器映射](../src/rtl2spec/guide_doc/design_document_guide.md#软件寄存器映射)。[宽计数器完整示例](../src/rtl2spec/guide_doc/counter_example.md)展示同址读写不同义、跨字节快照和提交到到期的周期计算。
+
+香山流程在设计中提供首次接入步骤、关键子通道、同一行为的正常/对照时序和配置影响表；验证计划为成对场景给出激励、采样点和 CASE/CK。验收检查字段和引用，具体功能仍需源码复核和独立验证。可从 [CtrlBlock 输出示例](../../../../examples/RTL2Spec/XiangShan_CtrlBlock/README.md) 查看成品。
 
 ## 启动配置
 
@@ -43,7 +45,7 @@
 
 ## 可选接口定义
 
-生成前可在工作区放置 `inputs/<DUT>.interfaces.json`，无需在 YAML 中开启。每个接口可用 `purpose` 说明整组端口的用途，正文按组保留原文。端口可选填有效电平、采样或驱动时钟、边界寄存、存在条件和电源域。附录 A 将同组端口相邻列出，逐项保留用户声明及核对结果，RTL 独立观察的属性另标来源。参见[字段、完整 JSON 示例和核验规则](../src/rtl2spec/guide_doc/interface_definition.md)。生成时绑定输入原文摘要，专家评审 ZIP 包含原始 JSON，发送前请确认可共享。轻量文档复用不重新核验输入。
+生成前可在工作区放置 `inputs/<DUT>.interfaces.json`，无需在 YAML 中开启。每个接口可用 `purpose` 说明整组端口的用途，正文按组保留原文。端口可选填有效电平、采样或驱动时钟、边界寄存、存在条件和电源域。信号说明将同组端口相邻列出，逐项保留用户声明及核对结果，RTL 独立观察的属性另标来源。参见[字段、完整 JSON 示例和核验规则](../src/rtl2spec/guide_doc/interface_definition.md)。生成时绑定输入原文摘要，专家评审 ZIP 包含原始 JSON，发送前请确认可共享。轻量文档复用不重新核验输入。
 
 ## 专家评审包
 
@@ -54,6 +56,8 @@
 在运行 YAML 顶层设置 `runtime_options.rtl2spec_export_figures: true`（按随附 YAML 的嵌套结构填写）。默认 `false`：不运行绘图程序、不生成图片，也不要求安装 Node、浏览器或 Graphviz。开启后，若设计包含框图，**生成端**需能在 `PATH` 中找到 Graphviz 的 `dot`；事件和电平图只用 Python 标准库。全程离线，不把 RTL 或图源提交给在线服务。若框图渲染失败，修复后重新 finalize，不降级发布缺图包。
 
 解压专家包，从首页进 `figures/README.md` 看 SVG 和对应源文件；接收方无需绘图工具。图册只收录本次验收设计的图，不收工作区任意图片；无图时说明原因而不造图。格式、支持的 Mermaid/WaveDrom 子集和条件化时序示例见[设计文档指南](../src/rtl2spec/guide_doc/design_document_guide.md#画一张能复核的图)。
+
+需要专家提供额外连线或实测记录的图，直接在设计文档的相关小节查“待专家补图”，而不是去图册找占位图片。每行给出未关闭的开放项、缺失资料和补齐条件，详见[图表位置与补图示例](../src/rtl2spec/guide_doc/design_document_guide.md#读者在哪里需要图或表)。
 
 ## 轻量文档包导出
 
@@ -112,9 +116,9 @@ python = "/absolute/path/to/FM-Agent/.venv/bin/python"
 
 ### 可选自动规格准备
 
-设置 `fmagent.enabled: true` 后，工作流在证据阶段前自动准备 FM-Agent 规格；默认关闭时保持原四阶段。配置项为 `mode`（`run` 或 `reuse`）、`resume`、`isolate` 和项目内相对路径 `submodule`。`run` 调用原生 `chip --only-spec`，需已有 FM-Agent 环境；`reuse` 使用输入项目已有的 `fm_agent/`，不启动生成，也不需要 FM-Agent 环境。`reuse` 不接受 `resume` 或 `isolate`。`--init` 仅导出模板，不检查或写入 FM-Agent 路径。
+`rtl2spec --config` 默认在证据阶段前准备 FM-Agent 规格；显式设 `fmagent.enabled: false` 时运行四阶段，不检查 FM-Agent 环境。配置项为 `mode`（`run` 或 `reuse`）、`resume`、`isolate` 和项目内相对路径 `submodule`。`run` 调用原生 `chip --only-spec`，需已有 FM-Agent 环境；`reuse` 使用输入项目已有的 `fm_agent/`，不启动生成，也不需要 FM-Agent 环境。`reuse` 不接受 `resume` 或 `isolate`。`--init` 仅导出模板，不检查或写入 FM-Agent 路径。
 
-Generic 输入位于 `inputs/{DUT}/`，包含 RTL 和 `rtl2spec.json`；XiangShan 输入位于 `third_party/XiangShan/`，`submodule` 指向分析范围。CLI 会按 `enabled` 选择对应 workflow；直接使用 UCAgent 时，选择对应的 `*-design-document-fmagent` workflow，并在新任务中启用该配置。
+Generic 输入位于 `inputs/{DUT}/`，包含 RTL 和 `rtl2spec.json`；XiangShan 输入位于 `third_party/XiangShan/`，`submodule` 指向分析范围。CLI 按 `enabled` 选流程。直接使用 UCAgent 时，裸 `rtl2spec` 默认选 `xiangshan-design-document-fmagent`；显式选带 `-fmagent` 后缀的流程默认开启，不带后缀则默认关闭。若另有 `enabled` 配置，必须与这次选择一致。
 
 启用后阶段顺序为准备、证据、草稿、源码复核和验收。准备结束时，项目中的 `fm_agent/` 与存在的 `.codegraph/` 永久迁至 `{OUT}-fmagent/`，不自动搬回。`{OUT}` 和 `{OUT}-fmagent` 必须为空或不存在，并位于输入项目及 Git 仓库之外。下一次 reuse 前，操作者手动将旧 `fm_agent/` 复制回输入项目，并使用新的空输出目录。
 
@@ -131,7 +135,7 @@ FM-Agent 的 spec/info 会登记为原四阶段的必读参考。证据阶段完
 | `max_depth` | `2`。DUT 为第 0 层，记录超出范围的实例 |
 | `max_modules` | `24`。捕获模块上限，超过时停止 |
 | `scala_map` | `{}`。按 RTL 模块名指定 `path` 和 `class`，路径相对工作区且位于香山 Scala 源码目录 |
-| `review_states` | `true`。对附录 B 的公开状态检查复位记录 |
+| `review_states` | `true`。检查“集成注意事项”中公开状态的复位记录 |
 | `review_reset_port` | `reset`。精确匹配的 RTL 复位输入名，缺少该输入时记录跳过原因 |
 
 `fmagent.mode: run` 需要已绑定的 `chip >= V0.2`。`fmagent.mode: reuse` 使用工程中与当前证据匹配的原生 `fm_agent/`，检查保存的交接快照，无需加载 FM-Agent 环境。将生成目录和已有 `.codegraph/` 加入工程本地 Git 排除规则，保持工程源码工作树干净。`rtl2spec.mode: reuse` 则只从 `source` 取已有双正文，跳过全部生成阶段，适用于独立导出或接续验证。
@@ -153,7 +157,7 @@ UCAgent 在工作流中调用 `RTL2SpecCommand`，并通过 `Check`、`Complete`
 | `preflight` | `generic_preflight` | 单独诊断输入、配置和所需环境；证据操作已包含预检，无需重复执行 |
 | `evidence` | `generic_evidence` | 生成或捕获 RTL、端口和签名证据；通用输入同时记录预处理配置与源码映射 |
 | `related_sources` | `generic_related_sources` | 登记确实参考的相关 Scala 模块或输入文件 |
-| `ports` | `generic_ports` | 根据当前证据生成附录 A 辅助骨架 `evidence/ports.md`，补充逻辑分组和协议后用于写作 |
+| `ports` | `generic_ports` | 根据当前证据生成信号说明辅助骨架 `evidence/ports.md`，补充逻辑分组和协议后用于写作 |
 | `scaffold` | `generic_scaffold` | 校验本次证据后，从模板创建三份草稿并返回新建和保留的路径；重试只补缺失文件，不覆盖已有编辑 |
 | `metadata` | `generic_metadata` | 按字段/证据条目更新事实，保留无关文字和各源文件自己的摘要 |
 | `validate` | `generic_validate` | 草稿诊断：字段与表格、端口、追溯、源码位置、签核声明、图源格式和图注证据 |
@@ -163,7 +167,7 @@ UCAgent 在工作流中调用 `RTL2SpecCommand`，并通过 `Check`、`Complete`
 
 正常路径为 evidence → related_sources（需要时）→ ports → scaffold → 填写草稿 → metadata → 源码复核/review → finalize；各阶段记录日志后 Complete。validate/lint 用于需要诊断时，正常收尾不要求连续重复 validate、lint 和 Check。Check/Complete 始终核验当前内容；final 阶段还要求当前有效的验收记录。
 
-端口验收直接核对实际 RTL、ports.csv 和附录 A，不要求辅助骨架逐字保持原样。partial 生成在 finalize 时就必须保留 Open/Deferred 的 `OPEN-GENERATION-PARTIAL`，并在质量报告说明受限范围；不要求说明使用固定的英文关键词。检查依据与取舍见[Checker 设计](architecture.md#checker-设计)。
+端口验收直接核对实际 RTL、ports.csv 和信号说明，不要求辅助骨架逐字保持原样。partial 生成在 finalize 时就必须保留 Open/Deferred 的 `OPEN-GENERATION-PARTIAL`，并在质量报告说明受限范围；不要求说明使用固定的英文关键词。检查依据与取舍见[Checker 设计](architecture.md#checker-设计)。
 
 复核记录格式与完整例子见 [源码复核指南](../src/rtl2spec/guide_doc/source_review_guide.md)。记录证明引用和复核项完整，不证明行为已通过动态或形式化验证。finalize 后不再手工回填验收结果；若修改设计或证据，先重新 metadata/review，再 finalize。
 
@@ -180,7 +184,7 @@ RTL2SpecCommand(action="generic_evidence", module="GenericBlock", config="Generi
 RTL2SpecCommand(action="generic_related_sources", module="GenericBlock", config="Generic", related_files=["helper.sv"])
 ```
 
-将 `Helper` 替换为本次确实读取的 XiangShan Scala class 名；若它支撑文档结论，就在正文引用对应的 `E-REL-*` 并在附录 C 定义，若只用于上下文核对，则只进入质量报告，不需要在正文中伪造引用。
+将 `Helper` 替换为本次确实读取的 XiangShan Scala class 名；若它支撑文档结论，就在正文引用对应的 `E-REL-*` 并在追溯附录定义，若只用于上下文核对，则只进入质量报告，不需要在正文中伪造引用。
 
 通用工作流的 `related_files` 必须是 `inputs/GenericBlock/` 下的相对 POSIX 路径；工具会拒绝绝对路径、路径穿越、重复路径和顶层 RTL。输入目录发生变化后，旧 evidence 会失效，必须选择空的输出目录并重新开始一轮生成。
 
@@ -192,5 +196,5 @@ RTL2SpecCommand(action="generic_related_sources", module="GenericBlock", config=
 - **环境检查失败**：XiangShan 工作流按诊断补齐工具或子模块，确认模块及配置 class 名正确；通用工作流检查 `inputs/{DUT}/rtl2spec.json` 指定的文件顺序、include、宏和参数；未提供配置时需要唯一顶层源文件。完整输入例见[通用输入指南](../src/rtl2spec/guide_doc/generic_generation_guide.md)。选择 XiangShan 工作流时要求 Bash、Git、Curl、Make 的 `--version` 能正常执行，通用工作流不依赖这组 XiangShan 工具链。
 - **工具不可见**：检查 `tools.selected_tools` 与 `tools.ignore_tools`，勿屏蔽工作流所需工具。
 - **验收失败**：按 `Check` 指出的文件和位置修复；按诊断选择草稿修订、metadata、review 或 finalize。损坏的 manifest 或越界软链接修复为有效签名证据后，可以直接重新 Check，不需要靠重启清除失败状态。`stale review` 表示文档/源码已变化，须重新复核；`stale acceptance` 表示交付物已变化，须重新验收。输入配置变化后应选择空输出目录重新捕获证据。
-- **相关模块证据缺失**：XiangShan 工作流先读取实际支撑结论的 Scala 模块，再执行 `related_sources`；通用工作流先读取 `inputs/{DUT}/` 下的源码，再执行 `generic_related_sources`。在正文引用生成的 `E-REL-*`，并把它加入附录 C。不要仅因为文件存在就把它列为参考文件。
+- **相关模块证据缺失**：XiangShan 工作流先读取实际支撑结论的 Scala 模块，再执行 `related_sources`；通用工作流先读取 `inputs/{DUT}/` 下的源码，再执行 `generic_related_sources`。在正文引用生成的 `E-REL-*`，并把它加入追溯附录。不要仅因为文件存在就把它列为参考文件。
 - **修改插件资源后仍使用旧内容**：重新启动工作流并重新生成工作区的运行资源。

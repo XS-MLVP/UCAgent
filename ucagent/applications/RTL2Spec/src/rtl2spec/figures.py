@@ -43,6 +43,7 @@ class Figure:
     references: str
     kind: str
     source: str
+    line: int
 
 
 def flowchart(source: str) -> str:
@@ -128,7 +129,7 @@ def design_figures(text: str, tokens) -> list[Figure]:
         caption = CAPTION.fullmatch(lines[end]) if end < len(lines) else None
         if not caption or token.level or len(figures) >= 32 or len(token.content.encode()) > 8192:
             raise ValueError(f'line {token.map[0]+1}: use a top-level figure and its FIG- caption from guide_doc/design_document_guide.md (max 32 figures, 8 KiB each)')
-        figure = Figure(*caption.groups(), kind, token.content)
+        figure = Figure(*caption.groups(), kind, token.content, token.map[0] + 1)
         if figure.identifier in identifiers or len(figure.identifier) > 64:
             raise ValueError(f'duplicate or oversized figure ID: {figure.identifier}')
         if any(not item.strip() or len(item) > 180 or re.search(r'[<>\[\]`\\\x00-\x1f]', item)

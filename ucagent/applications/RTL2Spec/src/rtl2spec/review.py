@@ -304,7 +304,7 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
             baseline.update(state_baseline(design_text, analysis.review_reset_port))
             state_records['states'] = []
             if observation['has_reset_port']:
-                action += ' Complete the Appendix B states records.'
+                action += ' Complete the public states records in semantic_review.json.'
             else:
                 observation['state_check_skipped'] = f'No input named {analysis.review_reset_port!r} in captured RTL.'
         response.update(reset_observation=observation, next_action=action)
