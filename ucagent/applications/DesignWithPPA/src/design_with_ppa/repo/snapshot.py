@@ -8,9 +8,8 @@ import shutil
 import subprocess
 import tempfile
 
-from ..contracts import atomic_json, canonical_json_sha256
+from ..contracts import atomic_json, canonical_json_sha256, load_json
 from .common import RepoPaths, git_read, inside, relative_path, selected_path, tree_identity
-from .evidence import seal, unseal
 
 
 def export_tree(source: Path, revision: str, destination: Path, *, working: bool,
@@ -113,11 +112,11 @@ def export_tree(source: Path, revision: str, destination: Path, *, working: bool
 
 
 def snapshot_repository(paths: RepoPaths) -> dict:
-    """Import once atomically, then validate the complete cached snapshot on every use."""
+    """Import once atomically, then compare its files and settings on reuse."""
 
     manifest_path = paths.state / "source.json"
     if manifest_path.exists():
-        manifest = unseal(paths, manifest_path)
+        manifest = load_json(manifest_path)
         if manifest["settings_identity"] != paths.identity():
             raise ValueError("Source settings changed; start a new workspace for this source selection")
         if tree_identity(paths.snapshot) != manifest["files"]:
@@ -166,7 +165,7 @@ def snapshot_repository(paths: RepoPaths) -> dict:
                     "local_changes_excluded": bool(dirty) and not working,
                     "source_status": dirty.decode(errors="replace").split("\0")[:50]}
         os.replace(temporary, paths.snapshot)
-        atomic_json(manifest_path, seal(paths, manifest))
+        atomic_json(manifest_path, manifest)
         return manifest
     finally:
         if temporary.exists():

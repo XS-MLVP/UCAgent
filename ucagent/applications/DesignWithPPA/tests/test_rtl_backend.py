@@ -1012,6 +1012,7 @@ def test_chisel_source_validation_uses_only_authored_and_regression_evidence(
         {
             "schema_version": "1.4",
             "rtl_language": "chisel",
+            "top_module": "dut",
             "rtl_config": rtl_config.identity(),
             "rtl_sources": rtl_rows,
             "rtl_libraries": [],
@@ -1022,14 +1023,25 @@ def test_chisel_source_validation_uses_only_authored_and_regression_evidence(
                 "waveform_format": "fst",
             },
             "generated_content": generated_content,
+            "design_inputs": None,
+            "contracts": None,
         },
     )
     regression_path = tmp_path / "output" / "reports" / "dut_rtl_regression.json"
+    architecture_path = tmp_path / "output/dut_architecture.md"
+    architecture_path.write_text("\n# Architecture\n\n```yaml\narchitecture:\n  rtl_language: chisel\n  top_module: dut\n```\n")
     _write_json(
         regression_path,
         {
+            "schema_version": "1.0",
             "backend": "rtl",
             "status": "pass",
+            "target_test_count": 1,
+            "test_nodes": ["output/tests/test_dut_functional.py::test_contract"],
+            "python_reference_regression": "pass",
+            "rtl_manifest_sha256": sha256_file(manifest_path),
+            "design_inputs": None,
+            "contracts": None,
             "rtl_libraries": [],
             "sources": _hash_rows(
                 tmp_path,
@@ -1045,6 +1057,7 @@ def test_chisel_source_validation_uses_only_authored_and_regression_evidence(
             ".ucagent/design_with_ppa/rtl_backend_manifest.json"
         ),
         rtl_regression_file="output/reports/dut_rtl_regression.json",
+        rtl_architecture_file="output/dut_architecture.md",
         cfg=cfg,
     ).set_workspace(str(tmp_path))
 
@@ -1057,6 +1070,13 @@ def test_chisel_source_validation_uses_only_authored_and_regression_evidence(
     assert "Verilog" not in report
     assert "Picker" not in report
     assert (tmp_path / "output" / "tests" / "dut.ignore").read_text() == ""
+
+    passed, result = checker.do_check()
+    assert passed, result
+    architecture_path.write_text(architecture_path.read_text().replace("top_module: dut", "top_module: changed"))
+    passed, result = checker.do_check()
+    assert passed is False and result["error_code"] == "rtl_source_evidence_invalid"
+    assert "architecture" in result["observed"]["reason"]
 
     source.write_text(source.read_text() + "\n// current source changed\n", encoding="utf-8")
     passed, result = checker.do_check()
@@ -1101,6 +1121,7 @@ def test_chisel_source_evidence_applies_regression_test_exclusions(
         {
             "schema_version": "1.4",
             "rtl_language": "chisel",
+            "top_module": "dut",
             "rtl_config": rtl_config.identity(),
             "rtl_sources": rtl_rows,
             "rtl_libraries": [],
@@ -1108,13 +1129,23 @@ def test_chisel_source_evidence_applies_regression_test_exclusions(
             "python_dut_import": {"module": "dut", "class": "DUTdut"},
             "python_dut_builder": {"coverage": True, "waveform_format": "fst"},
             "generated_content": generated_content,
+            "design_inputs": None,
+            "contracts": None,
         },
     )
     _write_json(
         tmp_path / "output" / "reports" / "dut_rtl_regression.json",
         {
+            "schema_version": "1.0",
             "backend": "rtl",
             "status": "pass",
+            "target_test_count": 1,
+            "test_nodes": ["output/tests/test_dut_functional.py::test_contract"],
+            "python_reference_regression": "pass",
+            "rtl_manifest_sha256": sha256_file(
+                tmp_path / ".ucagent/design_with_ppa/rtl_backend_manifest.json"),
+            "design_inputs": None,
+            "contracts": None,
             "rtl_libraries": [],
             "sources": _hash_rows(
                 tmp_path,
@@ -1146,6 +1177,7 @@ def test_chisel_source_evidence_applies_regression_test_exclusions(
         rtl_manifest_file=".ucagent/design_with_ppa/rtl_backend_manifest.json",
         rtl_regression_file="output/reports/dut_rtl_regression.json",
         exclude_test_globs=("output/tests/test_dut_performance*.py",),
+        rtl_architecture_file=None,
         cfg=cfg,
     ).set_workspace(str(tmp_path))
     passed, result = filtered.do_check()

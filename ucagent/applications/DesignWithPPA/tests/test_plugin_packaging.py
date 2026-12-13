@@ -38,15 +38,18 @@ from ucagent.util.functions import render_template_dir
 
 
 
-def test_plugin_metadata_requires_dynamic_template_context_release() -> None:
-    """Package and runtime metadata must reject older incompatible UCAgent builds."""
+def test_plugin_metadata_requires_managed_toffee_runner() -> None:
+    """Both installers and plugin validation must reject hosts missing the shared runner."""
+    from packaging.requirements import Requirement
+    from packaging.specifiers import SpecifierSet
 
     plugin = get_plugin()
     project = tomllib.loads(
         (PLUGIN_SOURCE.parent / "pyproject.toml").read_text(encoding="utf-8")
     )
-    assert plugin.requires_ucagent == ">=2.0.0,<3.0.0"
-    assert "UCAgent>=2.0.0,<3.0.0" in project["project"]["dependencies"]
+    host, = (req for req in map(Requirement, project['project']['dependencies']) if req.name == 'UCAgent')
+    assert host.specifier == SpecifierSet(plugin.requires_ucagent)
+    assert '2.3.5' not in host.specifier and '2.4.0' in host.specifier and '3.0.0' not in host.specifier
     assert plugin.version == "0.4.7"
     assert project["project"]["version"] == "0.4.7"
     excluded = project["tool"]["setuptools"]["exclude-package-data"]["*"]

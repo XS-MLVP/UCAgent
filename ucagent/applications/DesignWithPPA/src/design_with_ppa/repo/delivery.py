@@ -10,14 +10,13 @@ import sys
 import tempfile
 
 from ..checkers.ppa_iteration import _primary_metric_changes, select_best_accepted_record
-from ..contracts import atomic_json, atomic_text
+from ..contracts import atomic_json, atomic_text, load_json
 from . import apply_bundle as migration
 from .build import prepare_unit
 from .common import RepoPaths, inside, run_command, tree_identity
-from .evidence import unseal
 from .models import Candidate, Interface, Recipe, TaskContract, read_model
 from .snapshot import snapshot_repository
-from .validation import (child_environment, current_identity, seal, validate_unit, validated_records,
+from .validation import (child_environment, current_identity, run_module_tests, validate_unit, validated_records,
                          write_repo_optimization_log)
 
 
@@ -62,10 +61,7 @@ def deliver(paths: RepoPaths, *, migration_script: bool = False) -> dict:
     if tests_dir.is_dir() and any(tests_dir.glob("test_*.py")):
         # Pin the TCs to the delivered variant: the Pareto best is not
         # necessarily the most recently measured record.
-        env = child_environment()
-        env["REPO_TC_RECORD"] = str(paths.state / "records" / f"{best['iteration']:06d}.json")
-        run_command([sys.executable, "-m", "pytest", "-q", str(tests_dir)],
-                    paths.workspace, 900, env=env)
+        run_module_tests(paths, best)
     candidate = read_model(paths.edit / "candidate", "candidate.yaml", Candidate)
     destination = paths.output / "repo/delivery"
     temporary = Path(tempfile.mkdtemp(prefix="delivery-", dir=paths.run))
@@ -148,7 +144,7 @@ def deliver(paths: RepoPaths, *, migration_script: bool = False) -> dict:
         for name in ("optimization_log.md", "optimization_log.html"):
             shutil.copy2(paths.edit / "reports" / name, bundle / "reports" / name)
         for artifact in sorted((paths.state / "attempts").glob("*.json")):
-            attempt = unseal(paths, artifact)
+            attempt = load_json(artifact)
             atomic_json(inside(bundle, "reports/" + attempt["evidence"]), attempt)
         atomic_text(bundle / "interface_changes.md", "\n# Interface Changes\n\n"
                     + "Baseline interface: `" + records[0]["interface"]["version"] + "`.\n\n"
@@ -157,8 +153,7 @@ def deliver(paths: RepoPaths, *, migration_script: bool = False) -> dict:
                     + "Only module unit tests and module PPA were run. The repository supplied source dependencies; "
                     + "the complete system was not built or tested.\n")
         atomic_json(bundle / "interfaces.json", {"baseline": records[0]["interface"], "delivered": best["interface"]})
-        # The human-facing summary reports only sealed measurement records, so a
-        # delivery can never narrate better numbers than it actually measured.
+        # The human-facing summary comes from measured records, not editable prose.
         contract = read_model(paths.edit, "contract.yaml", TaskContract)
         metric_rows = "\n".join(
             f"| {name} | {row['baseline']:.6g} {row['unit']} | {row['current']:.6g} {row['unit']} | "
@@ -197,7 +192,7 @@ def deliver(paths: RepoPaths, *, migration_script: bool = False) -> dict:
         receipt = {"variant_id": best["variant_id"], "input_identity": current_identity(paths),
                    "bundle_files": tree_identity(destination), "patch_rebuild_pass": True,
                    "improvement_found": improvement}
-        atomic_json(paths.state / "delivery.json", seal(paths, receipt))
+        atomic_json(paths.state / "delivery.json", receipt)
         return {"status": "pass", "delivery": destination.relative_to(paths.workspace).as_posix(), **receipt}
     finally:
         shutil.rmtree(temporary)

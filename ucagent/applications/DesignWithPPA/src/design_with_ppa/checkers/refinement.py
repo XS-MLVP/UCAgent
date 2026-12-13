@@ -5,23 +5,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 from typing import Any
-from unit_test.checkers.unit_test import (
-    BaseUnityChipCheckerTestCase,
-    UnityChipCheckerCoverageGroup,
-    UnityChipCheckerCoverageGroupBatchImplementation,
-    UnityChipCheckerDutApi,
-    UnityChipCheckerLabelStructure,
-    UnityChipCheckerTestCase,
-)
-from unit_test.checkers import (
-    UnityChipCheckerBatchTestsImplementation,
-    UnityChipCheckerLabelStructureRefine,
-    UnityChipCheckerMarkdownFileFormat,
-    UnityChipCheckerRefineTestCases,
-    UnityChipCheckerTestCaseWithLineCoverage,
-    UnityChipCheckerTestMustPass,
-    UnityChipCheckerTestTemplate,
-)
+from design_with_ppa.checkers.doc_contracts import RefineLabelsChecker, RefineTestInventoryChecker
+from design_with_ppa.checkers.test_batches_base import TestTemplateChecker
 
 from .common import (
     _actionable_checker_failure,
@@ -31,7 +16,7 @@ from .common import (
 
 
 
-class DesignTestTemplateBatchChecker(UnityChipCheckerTestTemplate):
+class DesignTestTemplateBatchChecker(TestTemplateChecker):
     """Validate all discovered templates while retaining batch-oriented guidance."""
 
     def do_check(self, timeout=0, is_complete=False, **kwargs):
@@ -153,7 +138,7 @@ def _normalize_declared_batch(batch_task: Any) -> None:
 
 
 
-class DesignLabelStructureRefineChecker(UnityChipCheckerLabelStructureRefine):
+class DesignLabelStructureRefineChecker(RefineLabelsChecker):
     """Accept valid CK review records beyond the currently suggested batch."""
 
     accepted_stage_args = ("refined",)
@@ -195,7 +180,7 @@ class DesignLabelStructureRefineChecker(UnityChipCheckerLabelStructureRefine):
 
 
 
-class DesignRefineTestCasesChecker(UnityChipCheckerRefineTestCases):
+class DesignRefineTestCasesChecker(RefineTestInventoryChecker):
     """Accept valid test-review records beyond the currently suggested CK batch."""
 
     accepted_stage_args = ("refined",)

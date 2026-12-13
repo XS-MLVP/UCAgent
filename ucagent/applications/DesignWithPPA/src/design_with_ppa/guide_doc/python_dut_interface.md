@@ -6,10 +6,9 @@ Python reference 与 RTL 测试对象必须提供相同的引脚和仿真控制�
 声明 architecture 中的全部端口；adapter 内部通过私有 `_dut.<pin>.value` 读写，并对外
 提供定宽 packed 的归一化 pin 值。signed 输入既可写负整数，也可写等宽 packed 位模式。
 
-`create_dut(backend, ReferenceClass)` 是唯一 backend 选择入口。`python` 返回新的 reference；
-`rtl` 由 Check/Complete 执行。adapter 不导入具体 DUT 实现，也不根据文件是否存在选择
-backend。公开 fixture 只有 `env`，不得声明或使用 `dut` fixture；底层 DUT 只能保留在 adapter
-私有字段中。
+模板 fixture 从受管 pytest 取得被测实现，并把选项传给 adapter。adapter 通过
+`create_dut(backend, ReferenceClass)` 创建 Python reference 或已构建的 RTL DUT。公开 fixture
+只有 `env`；底层 DUT 保留在 adapter 私有字段中。
 
 reference 文件不是永久只读产物。README、Spec、已确认的 architecture 和 FG/FC/CK 才是行为
 权威；任何阶段发现 reference 的功能、状态、reset、时序、非法输入或边界实现与这些合同不一致
@@ -18,8 +17,8 @@ RTL 门禁。不得为匹配当前 RTL 输出或让失败用例通过而修改 r
 通过而 RTL 失败，保持 reference 和 expected 不变并修复 RTL/backend。
 
 `conftest.py` 是模板渲染的只读托管文件，工作流已将它设为不可写：不要修改、重写或删除它，也不要在 `{OUT}` 或
-`{OUT}/tests` 新建 `pytest.ini`，因为改变 pytest rootdir 会改变性能合同、sidecar 和 Toffee
-报告共同使用的精确 node ID。它通过标准 pytest hook 注册托管 backend 选择器和性能 marker，
+`{OUT}/tests` 新建 `pytest.ini`。受管 pytest 使用工作区相对的精确节点 ID，性能合同、sidecar 和
+报告使用同一身份。模板通过标准 pytest hook 注册托管 backend 选择器和性能 marker，
 模板中对应的函数如下（确认其存在与调用即可，不要改写）：
 
 ```python
@@ -38,9 +37,9 @@ def pytest_configure(config):
     )
 ```
 
-本文件定义了编写 reference 和 adapter 所需的完整公共接口。只允许从
-`design_with_ppa` 导入 `PinSpec`、`ReferenceDUT` 和 `create_dut`；不需要也不得搜索
-导入包的实现源码。公开签名如下：
+本文件定义了编写 reference 和 adapter 所需的完整公共接口。reference 从 `design_with_ppa`
+导入 `PinSpec`、`ReferenceDUT`，adapter 使用 `create_dut`，并用下文的
+`prepare_native_artifact_path` 绑定证据路径。公开签名如下：
 
 ```python
 PinSpec(
@@ -188,7 +187,7 @@ from design_with_ppa import PinSpec, ReferenceDUT
 
 
 class AdderReference(ReferenceDUT):
-    """Model one-cycle valid/ready modular addition."""
+    """Expose a result one cycle after request acceptance."""
 
     PIN_SPECS = (
         PinSpec("clk_i", "input"),
@@ -205,6 +204,8 @@ class AdderReference(ReferenceDUT):
         """Initialize registered response state."""
 
         super().__init__()
+        self.accepted_valid = 0
+        self.accepted_sum = 0
         self.pending_valid = 0
         self.pending_sum = 0
         self.RefreshComb()
@@ -214,6 +215,8 @@ class AdderReference(ReferenceDUT):
 
         self.reset_pins()
         self.cycle = 0
+        self.accepted_valid = 0
+        self.accepted_sum = 0
         self.pending_valid = 0
         self.pending_sum = 0
         self.RefreshComb()
@@ -229,17 +232,23 @@ class AdderReference(ReferenceDUT):
         """Capture one accepted request at the active edge."""
 
         if self.rst_ni.value == 0:
+            self.accepted_valid = 0
+            self.accepted_sum = 0
             self.pending_valid = 0
             self.pending_sum = 0
             return
-        self.pending_valid = int(self.valid_i.value and self.ready_o.value)
-        if self.pending_valid:
-            self.pending_sum = (self.a_i.value + self.b_i.value) & 0xFF
+        self.pending_valid = self.accepted_valid
+        self.pending_sum = self.accepted_sum
+        self.accepted_valid = int(self.valid_i.value and self.ready_o.value)
+        if self.accepted_valid:
+            self.accepted_sum = (self.a_i.value + self.b_i.value) & 0xFF
 
     def _capture_model_state(self):
         """Return all state needed by CheckPoint/Restore."""
 
         return {
+            "accepted_valid": self.accepted_valid,
+            "accepted_sum": self.accepted_sum,
             "pending_valid": self.pending_valid,
             "pending_sum": self.pending_sum,
         }
@@ -247,6 +256,8 @@ class AdderReference(ReferenceDUT):
     def _restore_model_state(self, state):
         """Restore state emitted by _capture_model_state."""
 
+        self.accepted_valid = state["accepted_valid"]
+        self.accepted_sum = state["accepted_sum"]
         self.pending_valid = state["pending_valid"]
         self.pending_sum = state["pending_sum"]
 ```

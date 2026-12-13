@@ -10,6 +10,7 @@ from helpers import (
 
 from pathlib import Path
 from typing import Any
+from types import SimpleNamespace
 import pytest
 from design_with_ppa.checkers import (  # noqa: E402
     DesignAllPassBatchTestsChecker,
@@ -64,13 +65,7 @@ from design_with_ppa.checkers import (  # noqa: E402
     select_best_accepted_record,
 )
 import design_with_ppa.checkers.test_batches as test_batches_module
-from unit_test.checkers.unit_test import (  # noqa: E402
-    BaseUnityChipCheckerTestCase,
-    UnityChipCheckerTestCase,
-)
-from unit_test.checkers import (  # noqa: E402
-    UnityChipCheckerTestCaseWithLineCoverage,
-)
+from design_with_ppa.checkers.test_contracts import SharedTestChecker
 
 
 
@@ -221,9 +216,15 @@ def test_random_checker_rejects_only_unhit_marked_coverage_claims(
         "test_case_with_check_point_list": (
             {node: associated_checkpoints} if associated_checkpoints else {}
         ),
+        "node_checkpoints": ([{
+            "nodeid": "tests/test_dut_random.py::test_random_current",
+            "checkpoint_hits": {checkpoint: (0 if checkpoint in unhit_checkpoints else 1)
+                                 for checkpoint in associated_checkpoints},
+            "foreign_marks": [],
+        }] if associated_checkpoints else []),
     }
     monkeypatch.setattr(
-        BaseUnityChipCheckerTestCase,
+        SharedTestChecker,
         "do_check",
         lambda self, **kwargs: (report, "1 passed", ""),
     )
@@ -245,6 +246,10 @@ def test_random_checker_rejects_only_unhit_marked_coverage_claims(
         args_check=False,
     ).set_workspace(str(tmp_path))
     checker.batch_task.tbd_task_list = ["FG-RANDOM/FC-RANDOM/CK-CURRENT"]
+    monkeypatch.setattr(
+        test_batches_module.ManagedDesignRun, "do",
+        lambda self, *args, **kwargs: (report, "1 passed", ""),
+    )
 
     passed, result = checker.test_check()
 
@@ -255,9 +260,42 @@ def test_random_checker_rejects_only_unhit_marked_coverage_claims(
         assert result["error_code"] == expected_error_code
         observed_claims = result["observed"]["unhit_marked_checkpoints"]
         assert [claim["CK"] for claim in observed_claims] == unhit_checkpoints
-        assert observed_claims[0]["marked_by"] == [node]
+        assert observed_claims[0]["marked_by"] == ["tests/test_dut_random.py::test_random_current"]
         assert "mark_function association" in result["next_action"]
-        assert "stage_args.generated" in result["next_action"]
+
+
+def test_random_complete_rejects_static_only_mark_function(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bind_batch_checker
+) -> None:
+    """An if-False mark cannot satisfy a random CK despite successful pytest exit."""
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_dut_random.py").write_text(
+        "import random\ndef test_random_current(env):\n"
+        "    test_utils.repeat_count()\n    random.seed(test_utils.get_seed(1234))\n"
+        "    if False:\n        env.cover.mark_function('FC-RANDOM', test_random_current, ['CK-CURRENT'])\n"
+        "    assert True\n", encoding="utf-8")
+    (tmp_path / "functions.md").write_text("<FG-RANDOM>\n<FC-RANDOM>\n<CK-CURRENT>\n")
+    report = {"run_test_success": True, "tests": {"total": 1, "fails": 0,
+              "test_cases": {"tests/test_dut_random.py:2-6::test_random_current": "PASSED"}},
+              "unhit_check_point_list": ["FG-RANDOM/FC-RANDOM/CK-CURRENT"],
+              "test_function_with_no_check_point_mark": 1,
+              "node_checkpoints": [{"nodeid": "tests/test_dut_random.py::test_random_current",
+                                    "checkpoint_hits": {}, "foreign_marks": []}]}
+    monkeypatch.setattr(SharedTestChecker, "do_check", lambda self, **kwargs: (report, "1 passed", ""))
+    monkeypatch.setattr(test_batches_module, "check_has_assert_in_tc", lambda *_a, **_k: (True, "pass"))
+    monkeypatch.setattr(test_batches_module.ManagedDesignRun, "do",
+                        lambda self, *args, **kwargs: (report, "1 passed", ""))
+    checker = DesignRandomTestCasesChecker(target_test_file="tests/test_dut_random.py",
+        doc_func_check="functions.md", test_dir="tests", batch_size=1, args_check=False).set_workspace(str(tmp_path))
+    checker.set_stage(SimpleNamespace(name="deterministic_random_tests", title=lambda: "random",
+                                      reset_continue_fail_count_with_batch_pass=lambda: None))
+    bind_batch_checker(checker, data={})
+    checker.batch_task.tbd_task_list = ["FG-RANDOM/FC-RANDOM/CK-CURRENT"]
+    passed, result = checker.do_check(
+        generated={"FG-RANDOM/FC-RANDOM/CK-CURRENT": ""}, is_complete=True)
+    assert passed is False
+    assert result["error_code"] == "design_random_checkpoint_owner_invalid"
 
 
 
@@ -301,7 +339,7 @@ def test_design_batch_checker_advances_only_an_all_pass_batch(bind_batch_checker
 
         return _design_batch_report(current_checker), "", ""
 
-    monkeypatch.setattr(BaseUnityChipCheckerTestCase, "do_check", run_current_batch)
+    monkeypatch.setattr(SharedTestChecker, "do_check", run_current_batch)
 
     passed, message = checker.do_check()
 
@@ -341,7 +379,7 @@ def test_design_batch_checker_counts_passing_future_implementations(bind_batch_c
         lambda *_args, **_kwargs: (True, ""),
     )
     monkeypatch.setattr(
-        BaseUnityChipCheckerTestCase,
+        SharedTestChecker,
         "do_check",
         lambda current_checker, **_kwargs: (
             _design_batch_report(current_checker),
@@ -379,7 +417,7 @@ def test_design_batch_checker_rejects_failing_future_implementation(bind_batch_c
         lambda *_args, **_kwargs: (True, ""),
     )
     monkeypatch.setattr(
-        BaseUnityChipCheckerTestCase,
+        SharedTestChecker,
         "do_check",
         lambda current_checker, **_kwargs: (
             _design_batch_report(current_checker, status="FAILED"),
@@ -430,7 +468,7 @@ def test_design_batch_checker_keeps_tips_guidance_scoped_to_current_batch(bind_b
         lambda *_args, **_kwargs: (True, ""),
     )
     monkeypatch.setattr(
-        BaseUnityChipCheckerTestCase,
+        SharedTestChecker,
         "do_check",
         lambda current_checker, **_kwargs: (
             _design_batch_report(current_checker, status="FAILED"),
@@ -487,7 +525,7 @@ def test_design_batch_checker_allows_public_adapter_actions(bind_batch_checker,
         lambda *_args, **_kwargs: (True, ""),
     )
     monkeypatch.setattr(
-        BaseUnityChipCheckerTestCase,
+        SharedTestChecker,
         "do_check",
         lambda current_checker, **_kwargs: (
             _design_batch_report(current_checker),

@@ -52,9 +52,12 @@ Chisel 模式按相同职责划分 `.scala` 文件，类名可采用 `PeBlockRed
 
 ## 执行要求
 
+从插件源码目录运行 `make run CASE=npu_pe_core` 启动 Verilog 设计。使用 Chisel 时以
+`make run-chisel CASE=npu_pe_core` 启动同一 `unit-design-tdd` 工作流的 Chisel 模式。
+
 1. 按规格建立功能检查点与行映射，在架构文档中记录公共引脚、参数、数值语义、实现选择和有限时序上界。参考结构不应转成额外验收条件。
 2. 建立独立的位精确 Python reference 和仅经顶层引脚交互的共享测试 API，先验证独立数值向量、协议和边界行为。
-3. 使用当前任务指定的 Verilog 或 Chisel 实现电路，在 Python reference 与 RTL 上执行同套功能测试，全部通过后建立 base。
+3. 使用当前任务指定的 Verilog 或 Chisel 实现电路，通过受管 pytest 在 Python reference 与 RTL 上分别运行同一套单元测试，全部通过后建立 base。
 4. 按 `spec/04_performance_and_optimization.md` 测量固定 workload，提出并验证候选。遵循当前任务已确定的优化轮数和接受策略，记录每轮改善与代价，最终交付最后一个 accepted 版本。
 
 ## 交付要求

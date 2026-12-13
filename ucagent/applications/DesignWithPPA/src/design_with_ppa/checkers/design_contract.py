@@ -8,23 +8,9 @@ from pathlib import Path
 import re
 from typing import Any
 from ucagent import Checker
-from unit_test.checkers.unit_test import (
-    BaseUnityChipCheckerTestCase,
-    UnityChipCheckerCoverageGroup,
-    UnityChipCheckerCoverageGroupBatchImplementation,
-    UnityChipCheckerDutApi,
-    UnityChipCheckerLabelStructure,
-    UnityChipCheckerTestCase,
-)
-from unit_test.checkers import (
-    UnityChipCheckerBatchTestsImplementation,
-    UnityChipCheckerLabelStructureRefine,
-    UnityChipCheckerMarkdownFileFormat,
-    UnityChipCheckerRefineTestCases,
-    UnityChipCheckerTestCaseWithLineCoverage,
-    UnityChipCheckerTestMustPass,
-    UnityChipCheckerTestTemplate,
-)
+from design_with_ppa.checkers.test_contracts import DutApiChecker, LabelStructureChecker
+from design_with_ppa.checkers.doc_contracts import MarkdownContractChecker
+from design_with_ppa.checkers.test_batches_base import AllPassTestChecker
 from ..contracts import (
     atomic_json,
     diagnostic,
@@ -42,7 +28,7 @@ from .common import (
 
 
 
-class DesignMarkdownFileFormatChecker(UnityChipCheckerMarkdownFileFormat):
+class DesignMarkdownFileFormatChecker(MarkdownContractChecker):
     """Expose actionable Markdown diagnostics for DesignWithPPA artifacts."""
 
     def do_check(self, timeout: int = 0, **kwargs: Any):
@@ -72,7 +58,7 @@ class DesignMarkdownFileFormatChecker(UnityChipCheckerMarkdownFileFormat):
 
 
 
-class DesignLabelStructureChecker(UnityChipCheckerLabelStructure):
+class DesignLabelStructureChecker(LabelStructureChecker):
     """Expose bounded FG/FC/CK hierarchy failures with a concrete repair path."""
 
     def do_check(self, timeout: int = 0, **kwargs: Any):
@@ -100,7 +86,7 @@ class DesignLabelStructureChecker(UnityChipCheckerLabelStructure):
 
 
 
-class DesignDutApiChecker(UnityChipCheckerDutApi):
+class DesignDutApiChecker(DutApiChecker):
     """Bind public API failures to the DesignWithPPA shared-test contract."""
 
     def do_check(self, timeout: int = 0, **kwargs: Any):
@@ -132,7 +118,7 @@ class DesignDutApiChecker(UnityChipCheckerDutApi):
 
 
 
-class DesignPythonAllPassChecker(UnityChipCheckerTestMustPass):
+class DesignPythonAllPassChecker(AllPassTestChecker):
     """Require the selected Python-reference tests to pass with actionable evidence."""
 
     def do_check(self, timeout: int = 0, **kwargs: Any):
@@ -151,7 +137,7 @@ class DesignPythonAllPassChecker(UnityChipCheckerTestMustPass):
                 "and FG/FC/CK: repair the reference and affected shared artifacts when "
                 "the reference contradicts those sources; otherwise repair the test, API, "
                 "adapter, fixture, or independently derived expected value. Rerun the "
-                "exact node with RunTestCases, then call Check again. Do not skip the test, "
+                "exact node with RunDesignTests, then call Check again. Do not skip the test, "
                 "weaken its assertion, or preserve the failure as a DUT Bug."
             ),
             artifact=", ".join(self.target_file_list),

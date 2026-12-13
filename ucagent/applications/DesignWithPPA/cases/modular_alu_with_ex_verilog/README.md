@@ -1,3 +1,4 @@
+
 # modular_alu_with_ex_verilog
 
 `modular_alu_with_ex_verilog` is a small combinational Verilog design used to exercise
@@ -17,11 +18,15 @@ The implementation must be split across at least two authored output files:
 The input directory also contains `lib/ex_common.v`. This is a read-only,
 pre-existing Verilog library and is part of the case contract. It provides
 `ex_saturating_add8` and `ex_xor_reduce8`. The generated RTL must instantiate
-these library modules instead of re-implementing their logic. The workflow
-configures `modular_alu_with_ex_verilog/lib` as the RTL library path; do not copy,
-rename, modify, or emit this library under `{OUT}/rtl`.
+these library modules instead of re-implementing their logic. From the plugin
+source directory, `make run CASE=modular_alu_with_ex_verilog` selects the Verilog
+workflow and sets `design_with_ppa.rtl.library_paths` to
+`["modular_alu_with_ex_verilog/lib"]`. Supply this workspace-relative library path
+when launching the application directly. Do not copy, rename, modify, or emit
+this library under `{OUT}/rtl`.
 
 All public behavior, invalid-input policy, and performance measurement rules
 are defined by the files under `spec/`. The case input is read-only. The
-workflow writes generated Python DUTs, shared tests, RTL, waveforms, reports,
-and optimization history only to its resolved output workspace.
+workflow writes authored Python reference, shared unit tests, RTL, performance
+artifacts, and optimization reports under `{OUT}`. The unit tests must pass
+independently against the Python reference and RTL.

@@ -21,7 +21,6 @@ from design_with_ppa.plugin import create_tools, get_plugin
 from design_with_ppa.repo.apply_bundle import apply_bundle
 from design_with_ppa.repo.common import RepoPaths, git_read, inside, tree_identity
 from design_with_ppa.repo.delivery import deliver, restore_best
-from design_with_ppa.repo.evidence import unseal
 from design_with_ppa.repo.models import Interface, Recipe, validate_python
 from design_with_ppa.repo.checkers import RepoModuleChecker
 from design_with_ppa.repo.common import run_command
@@ -282,9 +281,29 @@ def test_workflow_ref_selection_preserves_old_tools(repo_case):
     context = PluginContext(paths.workspace, "design", ("design",), (), paths.cfg, Path.cwd())
     assert [t.name for t in create_tools(context)] == ["RunRepoValidation"]
     paths.cfg.set_value("design_with_ppa.repo.enabled", False)
-    assert [t.name for t in create_tools(context)] == ["AnalyzePPA", "RunDesignConsistency"]
+    assert [t.name for t in create_tools(context)] == ["AnalyzePPA", "RunDesignConsistency", "InspectDesignWaveform"]
     assert [w.name for w in get_plugin().workflows] == ["unit-design-tdd", "repo-module-tdd"]
     assert RunRepoValidationArgs.model_json_schema()["properties"]["baseline"]["default"] is False
+
+
+def test_baseline_returns_rendered_repo_dashboard(repo_case, monkeypatch):
+    """Report the same DUT-specific path the measurement renderer actually creates."""
+    from design_with_ppa.ppa.dashboard import refresh_dashboard_snapshot
+    from ucagent.util.config import save_runtime_config
+
+    def measure(paths, baseline):
+        """Render a controlled measurement through the real dashboard writer."""
+        assert baseline
+        refresh_dashboard_snapshot(str(paths.workspace), "design", {"status": "success"})
+        return {"variant_id": "baseline", "ppa_metrics": {}}
+
+    save_runtime_config(str(repo_case.workspace), repo_case.cfg)
+    monkeypatch.setattr("design_with_ppa.repo.checkers.validate_unit", measure)
+    checker = RepoModuleChecker(phase="baseline", cfg=repo_case.cfg).set_workspace(str(repo_case.workspace))
+    passed, result = checker.do_check()
+    assert passed, result
+    assert result["dashboard"] == "design/task_ppa_dashboard.html"
+    assert (repo_case.workspace / result["dashboard"]).is_file()
 
 
 def test_real_unit_baseline_candidate_delivery(repo_case):
@@ -350,7 +369,7 @@ def test_real_unit_baseline_candidate_delivery(repo_case):
     assert not (bundle / "reports/attempts/unverified.json").exists()
     assert not (bundle / "reports/attempts/external.json").exists()
     for artifact in (paths.state / "attempts").glob("*.json"):
-        attempt = unseal(paths, artifact)
+        attempt = json.loads(artifact.read_text())
         assert json.loads((bundle / "reports" / attempt["evidence"]).read_text()) == attempt
     target = paths.workspace.parent / "manual target"
     shutil.copytree(paths.source, target)
@@ -440,6 +459,48 @@ def test_cfg_ppa_analysis_depth_reaches_every_measurement(repo_case, monkeypatch
     for arguments in recorded.values():
         assert arguments.max_timing_paths == 3
         assert arguments.max_power_instances == 4
+
+
+def test_repo_test_gate_requires_executed_nodes_on_the_selected_build(repo_case, monkeypatch):
+    """Exercise the rendered fixture and real pytest subprocess without a hardware toolchain."""
+    from design_with_ppa.repo import checkers
+    from design_with_ppa.repo.validation import run_module_tests
+
+    paths = repo_case
+    tests = paths.edit / 'tests'
+    tests.mkdir()
+    template = Path(__file__).resolve().parents[1] / 'src/design_with_ppa/templates/repo_module/repo/tests/conftest.py'
+    shutil.copyfile(template, tests / 'conftest.py')
+    atomic_text(paths.edit / 'functions_and_checks.md',
+                '\n# Checks\n\n<FG-BYTE>\n\n<FC-INC>\n\n<CK-RESULT>\n\nCheck wrap.\n')
+    record = {'iteration': 0, 'run_directory': 'run/repo_module/baseline'}
+    monkeypatch.setattr(checkers, 'validated_records', lambda _: [record])
+    monkeypatch.setattr(checkers, 'write_repo_optimization_log', lambda *_: None)
+    gate = RepoModuleChecker('test_cases', cfg=paths.cfg).set_workspace(str(paths.workspace))
+    header = 'COVERS = ["FG-BYTE/FC-INC/CK-RESULT"]\n'
+    test = tests / 'test_increment.py'
+    atomic_text(test, header + 'import pytest\n@pytest.mark.skip(reason="not run")\ndef test_skip(): pass\n')
+    passed, result = gate.do_check()
+    assert not passed and 'skipped' in str(result), result
+    assert not (paths.state / 'test_gate.json').exists()
+    atomic_text(test, header + 'def test_wrap(env):\n    env.drive(a=255)\n    assert env.read("y") == 0\n')
+    atomic_json(paths.state / 'records/000000.json', record)
+    atomic_json(paths.state / 'records/000001.json', {'iteration': 1, 'run_directory': 'unused'})
+    module = paths.workspace / record['run_directory'] / 'validation/run/design_with_ppa/python-dut/unit_runtime.py'
+    atomic_text(module, '''"""Public-pin double for checking the fixture's build selection."""
+from unittest.mock import MagicMock
+def DUTUnit():
+    """Expose a controlled output and the public setup methods through a double."""
+    dut = MagicMock()
+    dut.y.value = 0
+    return dut
+''')
+    passed, result = gate.do_check()
+    assert passed and '1 passed' in result['pytest'], result
+    assert (paths.state / 'test_gate.json').is_file()
+    atomic_text(tests / 'test_empty.py', header)
+    with pytest.raises(ValueError, match='test_empty.py'):
+        run_module_tests(paths, record)
 
 
 def test_real_function_docs_coverage_and_annotated_test_cases(repo_case):
@@ -623,15 +684,12 @@ def test_native_wrapper_failure_preserves_compiler_diagnostic(tmp_path):
     assert "Traceback (most recent call last):" not in str(error.value)
 
 
-def test_source_receipt_forgery_is_rejected(repo_case):
-    """An edited snapshot manifest cannot authorize a different imported source."""
-
+def test_source_snapshot_file_change_is_rejected(repo_case):
+    """The imported source files remain matched to their recorded content identity."""
     snapshot_repository(repo_case)
-    artifact = repo_case.state / "source.json"
-    record = json.loads(artifact.read_text())
-    record["payload"]["commit"] = "forged"
-    atomic_json(artifact, record)
-    with pytest.raises(ValueError, match="Evidence changed"):
+    source = repo_case.snapshot / "rtl/unit.v"
+    source.write_text(source.read_text() + "// changed\n")
+    with pytest.raises(ValueError, match="source_snapshot changed"):
         snapshot_repository(repo_case)
 
 
@@ -653,6 +711,10 @@ def test_repo_workflow_configuration_and_stage_lifecycle(repo_case, monkeypatch,
     cfg.update_template({"OUT": "design", "DUT": "task", "WORKSPACE": str(repo_case.workspace)})
     cfg.freeze()
     assert cfg.skill.use_skill is skills_enabled
+    role = cfg.multi.super.delegation.default_role
+    allowed = cfg.get_value(f"multi.sub.roles.{role}.allowed_tools")
+    assert {"RunDesignTests", "RunRepoValidation"} <= set(allowed)
+    assert not {"RunToffee", "RunDesignConsistency", "AnalyzePPA"}.intersection(allowed)
     exported = build_runtime_config(cfg, runtime_config_keys=list(workflow.runtime_config_keys))
     assert exported["plugin_options"]["design_with_ppa.repo.source_path"] == str(repo_case.source)
     raw = load_yaml_with_env_vars(workflow.config_file)

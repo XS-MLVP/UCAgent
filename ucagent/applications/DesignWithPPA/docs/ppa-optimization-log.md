@@ -24,7 +24,7 @@ HTML 不依赖外部服务、JavaScript 库或网络资源。
 - 优化方向与具体改动假设。单元设计流程还展示目标热点和预期指标；仓库模块流程展示接口版本。
 - 通过版本文件内容身份比对得到的实际新增、修改、删除文件与前后身份；仓库模块流程同时比对文件权限。
 - 可点击的源码 diff 和完整测量证据，便于核对具体修改。单元设计 diff 位于
-  `reports/ppa/iterations/iteration-XXX.diff`；仓库模块 diff 位于 `repo/reports/{variant_id}.diff`。
+  `{OUT}/reports/ppa/iterations/iteration-XXX.diff`；仓库模块 diff 位于 `{OUT}/repo/reports/{variant_id}.diff`。
   二进制或超过 2 MB 的单文件不展开内容 diff，日志保留文件身份，diff 明确说明省略。
 - 面积、时序、功耗及功能性能指标的实测值、单位、相对比较版本与原始基线的百分比变化，
   以及每项指标的 improved、regressed 或 unchanged 判定。百分比是数值变化，改善方向由
@@ -38,7 +38,7 @@ HTML 不依赖外部服务、JavaScript 库或网络资源。
 ## 失败、重试与交付
 
 仓库模块流程从正式测量启动时记录 `started_unmeasured`。它表示尚未记录完成结果，
-进程中断后也不能把它当作已完成。构建、功能测试或分析失败时记录 `failed_unmeasured`
+进程中断后也不能把它当作已完成。测量中的构建、功能测试或分析失败时记录 `failed_unmeasured`
 及有界错误原因；这些尝试不计入有效候选轮次，不影响原有停止和最佳版本选择规则。
 修复后重试会保留失败尝试，成功测量再生成正式版本记录。
 输入格式、冻结合同或重复候选等测量前校验失败由当前工具诊断报告，不创建测量尝试。

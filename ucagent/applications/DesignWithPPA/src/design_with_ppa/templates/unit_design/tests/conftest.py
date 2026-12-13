@@ -9,7 +9,7 @@ from design_with_ppa import (
     normalize_line_coverage_source_paths,
     register_managed_test_options,
 )
-from unit_test.pytest_report import (
+from design_with_ppa.pytest_report import (
     get_file_in_tmp_dir,
     set_func_coverage,
     set_line_coverage,

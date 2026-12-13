@@ -18,18 +18,16 @@ def refresh_dashboard_snapshot(workspace: str, output_dir: str, report: dict[str
     """
 
     workspace = Path(workspace).resolve()
-    dashboard = workspace / output_dir / "design_with_ppa_dashboard.html"
-    # The DUT-specific filename takes precedence when it exists.
-    dut = ""
+    from ucagent import load_runtime_config
+
     try:
-        from ucagent import load_runtime_config
         runtime = load_runtime_config(str(workspace))
-        dut = runtime.get("DUT", "")
-    except Exception:
-        pass
-    if dut:
-        dut_dashboard = workspace / output_dir / f"{dut}_ppa_dashboard.html"
-        dashboard = dut_dashboard  # Always prefer the DUT-specific path
+    except (OSError, ValueError, RuntimeError):
+        return  # Standalone analysis may have no workflow snapshot.
+    dut = runtime.get("DUT")
+    if not dut:
+        return
+    dashboard = workspace / output_dir / f"{dut}_ppa_dashboard.html"
     snapshot_fresh = False
     if not dashboard.is_file():
         # The dashboard was deleted or never rendered: recreate it from the
@@ -40,16 +38,9 @@ def refresh_dashboard_snapshot(workspace: str, output_dir: str, report: dict[str
             / "templates"
             / "unit_design"
         )
-        if not template.is_dir() or not dut:
+        if not template.is_dir():
             return  # No template or DUT identity available; cannot rebuild.
-        out = ""
         version = ""
-        try:
-            from ucagent import load_runtime_config
-            runtime_cfg = load_runtime_config(str(workspace))
-            out = runtime_cfg.get("OUT", "")
-        except Exception:
-            pass
         try:
             from design_with_ppa import __version__ as _plugin_version
             version = str(_plugin_version)
@@ -64,7 +55,7 @@ def refresh_dashboard_snapshot(workspace: str, output_dir: str, report: dict[str
         rendered_at = _dt.now(_tz.utc).isoformat()
         rendered = env.get_template("{{DUT}}_ppa_dashboard.html").render(
             DUT=dut,
-            OUT=out or "output",
+            OUT=output_dir,
             Version=version or "1.0",
             CWD=str(workspace),
             UC_LIB_PATH="",
@@ -94,12 +85,10 @@ def refresh_dashboard_snapshot(workspace: str, output_dir: str, report: dict[str
         # data so the rebuilt dashboard renders immediately in file://
         # mode with real curves, state, and PPA results.
         snapshot = {"schema_version": "1.0"}
-        for key, rel_path in (
-            ("curve", f"{dut}_performance_curve.json"),
-            ("state", "../.ucagent/design_with_ppa/state.json"),
-            ("runtime", "../.ucagent/runtime_config.json"),
+        for key, source in (
+            ("curve", workspace / output_dir / f"{dut}_performance_curve.json"),
+            ("state", workspace / ".ucagent/design_with_ppa/state.json"),
         ):
-            source = workspace / output_dir / rel_path
             if not source.is_file():
                 continue
             try:
@@ -117,8 +106,7 @@ def refresh_dashboard_snapshot(workspace: str, output_dir: str, report: dict[str
         "status": report.get("status"),
         "summary": report.get("summary"),
     }
-    if dut:
-        snapshot["runtime"] = runtime
+    snapshot["runtime"] = runtime
     new_payload = _json.dumps(
         snapshot, ensure_ascii=False, sort_keys=True,
         separators=(",", ":"), allow_nan=False,

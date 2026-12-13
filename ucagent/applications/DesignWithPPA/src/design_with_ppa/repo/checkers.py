@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 import ast
-import sys
 import traceback
 
 from ucagent import Checker, BatchTask
 from ucagent.util.log import error
 
-from ..contracts import atomic_json, diagnostic, no_improvement_patience, optimization_limits
-from .common import RepoPaths, inside, run_command, tree_identity
+from ..checkers.common import _cfg_dut
+from ..contracts import atomic_json, diagnostic, load_json, no_improvement_patience, optimization_limits
+from .common import RepoPaths, inside, tree_identity
 from .delivery import best_record, deliver
 from .models import TaskContract, read_model
 from .snapshot import snapshot_repository
-from .validation import (child_environment, current_identity, module_checkpoints,
-                         reference_check, seal, unseal, validate_unit, validated_records,
+from .validation import (current_identity, module_checkpoints, reference_check,
+                         run_module_tests, validate_unit, validated_records,
                          write_repo_optimization_log)
 
 
@@ -83,7 +83,7 @@ class RepoModuleChecker(Checker):
                 result = validate_unit(paths, baseline=True)
                 return True, {"baseline": result["variant_id"], "ppa_metrics": result["ppa_metrics"],
                               "optimization_log": f"{paths.output.relative_to(paths.workspace)}/repo/reports/optimization_log.html",
-                              "dashboard": f"{paths.output.relative_to(paths.workspace)}/design_with_ppa_dashboard.html"}
+                              "dashboard": f"{paths.output.relative_to(paths.workspace)}/{_cfg_dut(paths.cfg)}_ppa_dashboard.html"}
             records = validated_records(paths)
             if not records:
                 raise ValueError("No measured baseline; complete the baseline stage first")
@@ -113,21 +113,20 @@ class RepoModuleChecker(Checker):
                 uncovered = [ck for ck in checkpoints if not any(ck in covers for covers in mapping.values())]
                 if uncovered:
                     raise ValueError(f"Test-case back-annotation leaves checkpoints uncovered: {uncovered}")
-                run = run_command([sys.executable, "-m", "pytest", "-q", str(tests_dir)],
-                                  paths.workspace, 900, env=child_environment())
-                atomic_json(paths.state / "test_gate.json", seal(paths, {
+                output = run_module_tests(paths, records[-1])
+                atomic_json(paths.state / "test_gate.json", {
                     "function_doc": tree_identity(inside(paths.edit, "functions_and_checks.md")),
-                    "tests": _test_sources_tree(tests_dir)}))
+                    "tests": _test_sources_tree(tests_dir)})
                 return True, {"test_cases": len(test_files), "checkpoints": len(checkpoints),
                               "tc_coverage": f"{len(checkpoints)}/{len(checkpoints)}",
-                              "pytest": run["stdout"][-2000:]}
+                              "pytest": output}
             if self.phase == "candidates":
                 gate_path = paths.state / "test_gate.json"
                 if gate_path.exists():
-                    sealed = unseal(paths, gate_path)
+                    recorded = load_json(gate_path)
                     current = {"function_doc": tree_identity(inside(paths.edit, "functions_and_checks.md")),
                                "tests": _test_sources_tree(inside(paths.edit, "tests"))}
-                    changed = [name for name in sealed if sealed[name] != current[name]]
+                    changed = [name for name in current if recorded.get(name) != current[name]]
                     if changed:
                         raise ValueError(f"Frozen test-stage artifacts changed during candidate iteration: "
                                          f"{changed}; restore them exactly, or start a new workspace")
@@ -136,13 +135,13 @@ class RepoModuleChecker(Checker):
                     raise ValueError("functions_and_checks.md no longer matches contract.yaml requirements; "
                                      "restore the frozen FG/FC/CK binding before measuring candidates")
                 identity = current_identity(paths)
-                if not any(r["input_identity"] == identity for r in records):
-                    validate_unit(paths)
+                current_record = next((r for r in records if r['input_identity'] == identity), None)
+                if current_record is None:
+                    current_record = validate_unit(paths)
                     records = validated_records(paths)
-                    tests_dir = paths.edit / "tests"
-                    if tests_dir.is_dir() and any(tests_dir.glob("test_*.py")):
-                        run_command([sys.executable, "-m", "pytest", "-q", str(tests_dir)],
-                                    paths.workspace, 900, env=child_environment())
+                # A measurement can predate a failed test run or come directly from RunRepoValidation.
+                if any((paths.edit / 'tests').glob('test_*.py')):
+                    run_module_tests(paths, current_record)
                 minimum, maximum = optimization_limits(paths.cfg)
                 patience = no_improvement_patience(paths.cfg)
                 measured = len(records) - 1
@@ -158,12 +157,12 @@ class RepoModuleChecker(Checker):
                 self.batch.sync_gen_task(generated, note, "Measured unit candidate rounds changed.")
                 return self.batch.do_complete(note, is_complete,
                                               "required by the configured candidate round limits",
-                                              "in the sealed RunRepoValidation measurement records",
+                                              "in the RunRepoValidation measurement records",
                                               " Call RunRepoValidation with a new variant_id to measure the next distinct candidate.")
             # Final evidence is cheap to recheck once delivery has been rebuilt.
             receipt_path = paths.state / "delivery.json"
             if receipt_path.exists():
-                receipt = unseal(paths, receipt_path)
+                receipt = load_json(receipt_path)
                 if (receipt["input_identity"] == current_identity(paths)
                         and receipt["variant_id"] == best_record(paths)["variant_id"]
                         and receipt["bundle_files"] == tree_identity(paths.edit / "delivery")):

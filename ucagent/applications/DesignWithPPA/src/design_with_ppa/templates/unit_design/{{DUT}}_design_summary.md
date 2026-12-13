@@ -25,7 +25,7 @@ design_summary:
 
 ## 功能结果
 
-待从 Python 和 RTL regression receipts 汇总。
+待从 Python reference 和 RTL 的回归收据汇总同一套单元测试的独立结果；最终全量收据由门禁生成。
 
 ## PPA 摘要
 
