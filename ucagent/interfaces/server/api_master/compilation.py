@@ -121,8 +121,19 @@ class CompilationMixin:
             item for item in ws.get("files", [])
             if _is_picker_f_file(item.get("stored_path") or item.get("original_name") or "")
         ]
-        if main_item is None and not f_items:
-            raise ValueError("No main Verilog file or .f file found in workspace")
+        suffix = pathlib.Path(main_item["stored_path"]).suffix.lower() if main_item else ""
+        if simulator == "gsim":
+            if suffix != ".fir":
+                raise ValueError("GSim requires one complete FIRRTL (.fir) file tagged as Main RTL")
+            if f_items or any(os.path.basename(item["stored_path"]).lower() == "filelist.txt" for item in ws.get("files", [])):
+                raise ValueError("GSim takes a single FIRRTL input without filelists")
+            unsupported = {"-c", "--coverage", "--fs", "--filelist", "--rtl-define", "--rtl-param"}
+            if any(arg.split("=", 1)[0] in unsupported for arg in picker_extra_args):
+                raise ValueError("GSim does not accept coverage, filelist, or SystemVerilog elaboration options")
+        elif suffix == ".fir":
+            raise ValueError("Select GSim for FIRRTL (.fir) input")
+        elif main_item is None and not f_items:
+            raise ValueError("No Main RTL or .f file found in workspace")
         if not str(selected_module or "").strip():
             raise ValueError("'selected_module' is required")
         # Resetting the layout destroys the package authorized by the old record.
@@ -175,9 +186,9 @@ class CompilationMixin:
                 config_path = os.path.relpath(target, root)
 
         if main_item is not None and not main_target:
-            raise ValueError("Failed to locate copied main Verilog file")
+            raise ValueError("Failed to locate copied Main RTL file")
         generated_filelist = False
-        if main_target and not filelist_path:
+        if simulator != "gsim" and main_target and not filelist_path:
             deps = [path for path in rtl_sources if os.path.abspath(path) != os.path.abspath(main_target)]
             if deps:
                 filelist_path = os.path.join(rtl_dir, "filelist.txt")
@@ -241,12 +252,12 @@ class CompilationMixin:
     def _effective_picker_args(self, picker_extra_args: Any = None) -> List[str]:
         """Resolve extra arguments while reserving simulator, access mode, and waveform options."""
         args = self._default_picker_args() if picker_extra_args is None else _normalize_arg_list(picker_extra_args)
-        reserved = {"--sim", "-w", "--wave_file_name", "--rw", "--access-mode"}
+        reserved = {"--sim", "-w", "--wave_file_name", "--rw", "--access-mode", "--tname", "--target_module_name"}
         for arg in args:
             if arg.split("=", 1)[0] in reserved or (arg.startswith("-w") and not arg.startswith("--")):
                 raise ValueError(
-                    "picker_args must not set --sim, -w/--wave_file_name, or --rw/--access-mode. "
-                    "Select 'simulator'; access mode and waveform path are set automatically."
+                    "picker_args must not set --sim, -w/--wave_file_name, --rw/--access-mode, or --tname. "
+                    "The simulator selection and DUT name determine these options."
                 )
         return args
 
