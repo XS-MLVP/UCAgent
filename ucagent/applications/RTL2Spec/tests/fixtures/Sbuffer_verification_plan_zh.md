@@ -1,7 +1,7 @@
 
 # Sbuffer 验证计划
 
-> 模板结构版本：v10.0.0
+> 模板结构版本：v13.0.0
 
 适用范围、接口、行为、开放项和证据索引见同一基线的[设计文档](Sbuffer_design_document_zh.md)。
 
@@ -25,6 +25,11 @@
 | `monitor` | 采集组合输出 | `output.data` | 输出值 |
 | `checker` | 比较输入和输出 | 输入 / 输出 | 等值检查 |
 | `formal harness` | 不适用 | N/A | 未执行 |
+
+| 场景 | 图号 | 驱动与前置条件 | 采样点与预期 | CASE 与 CK |
+| --- | --- | --- | --- | --- |
+| 正常 | FIG-FORWARD-NORMAL | 输入已知，将 input.data 从 0 改为 1 | 稳定后 output.data 为 1 | CASE-NORMAL、CK-EVENT-RESULT |
+| 对照 | FIG-FORWARD-RESET | 输入保持 1，切换 control.reset | 稳定后 output.data 仍为 1 | CASE-RECOVERY、CK-RECOVERY |
 
 ### 功能分组
 
@@ -100,7 +105,7 @@ CK-COVER-BOUNDARY：在组合等值关系成立时分别到达全零和全一输
 | Regression / coverage | Unrun | `OPEN-FORMAL-01` |
 | 当前文档状态 | Draft | `OPEN-FORMAL-01` |
 
-## 附录 D：CK 追溯矩阵
+## 附录 A：CK 追溯矩阵
 
 ### 功能组与 FC
 
@@ -119,7 +124,7 @@ CK-COVER-BOUNDARY：在组合等值关系成立时分别到达全零和全一输
 | `CK-RECOVERY` | `FC-RECOVERY` | 数据一致 | Assert/Seq | Planned | `CASE-RECOVERY` | `COV-RECOVERY` | OPEN |
 | `CK-COVER-BOUNDARY` | `FC-BEHAVIOR` | 全零和全一可达 | Cover | Planned | `CASE-BOUNDARY` | `COV-BOUNDARY` | OPEN |
 
-## 附录 E：场景视角 Test Case
+## 附录 B：场景视角 Test Case
 
 
 ### CASE-NORMAL：转发数据

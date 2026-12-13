@@ -51,13 +51,15 @@ def test_startup_rejects_old_output_before_workspace_initialization(tmp_path, re
 
 def test_empty_run_directory_and_other_runs_are_allowed(tmp_path):
     """A fresh selected run does not inspect or alter a previous run directory."""
+    from ucagent.util.config import Config
+
     (tmp_path / "selected-output").mkdir()
     other = tmp_path / "outputs/previous-run/old.md"
     other.parent.mkdir(parents=True)
     other.write_text("Other module\n")
     workflow = get_plugin().workflows[0]
     assert workflow.template_context_factory(
-        None, {"WORKSPACE": str(tmp_path), "DUT": "Sbuffer", "OUT": "selected-output"}
+        Config({"fmagent": {"enabled": False}}), {"WORKSPACE": str(tmp_path), "DUT": "Sbuffer", "OUT": "selected-output"}
     ) == {}
     assert other.read_text() == "Other module\n"
 

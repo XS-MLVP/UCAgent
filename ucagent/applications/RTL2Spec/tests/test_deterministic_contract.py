@@ -40,7 +40,7 @@ def set_cell(text, table, column, value, index=0):
 @pytest.mark.parametrize('workflow', ['xiangshan', 'generic'])
 @pytest.mark.parametrize('scaffold_state', ['missing', 'reformatted', 'different_facts'])
 def test_port_scaffold_is_only_a_drafting_aid(request, workflow, scaffold_state):
-    """A correct Appendix A can be reviewed and accepted without an exact helper file."""
+    """A correct Signal Descriptions can be reviewed and accepted without an exact helper file."""
     root = request.getfixturevalue('artifacts' if workflow == 'xiangshan' else 'current')
     generic = workflow == 'generic'
     config = 'Generic' if generic else 'DefaultConfig'
@@ -133,7 +133,7 @@ def test_structural_defects_block_acceptance(current, mutation, rule):
         text = design.read_text()
     original = text
     if mutation == 'missing_behavior_fields':
-        text = re.sub(r'(### P-FORWARD[^\n]*\n).*?(?=\n## 开放项)', r'\1\n', text, flags=re.S)
+        text = re.sub(r'(### P-FORWARD[^\n]*\n).*?(?=\n## 参数说明)', r'\1\n', text, flags=re.S)
     elif mutation == 'bare_inapplicability':
         text = re.sub(r'\*\*处理过程\*\*[^\n]+', '**处理过程**：N/A', text)
     elif mutation == 'placeholder':
@@ -197,7 +197,7 @@ def test_shared_logical_mapping_and_extra_prose_tables_are_valid(current):
 def test_many_to_many_checks_and_source_range_formats_are_valid(current):
     """Allow shared checks, scenarios and coverage without requiring one-to-one mappings."""
     design, _, _ = artifact_paths(current, 'Sbuffer')
-    text = design.read_text().replace('## 开放项', '''### P-SECOND：共同转发约束
+    text = design.read_text().replace('## 参数说明', '''### P-SECOND：共同转发约束
 
 **激励条件**：已知输入稳定。
 
@@ -213,7 +213,7 @@ def test_many_to_many_checks_and_source_range_formats_are_valid(current):
 
 **证据**：E-RTL-01。
 
-## 开放项''')
+## 参数说明''')
     design.write_text(text)
     plan = artifact_paths(current, 'Sbuffer')[1]
     text = set_cell(plan.read_text(), 'plan', 4, 'P-FORWARD, P-SECOND', 1)
@@ -292,6 +292,7 @@ def test_empty_parameter_state_and_optional_scenario_tables(current):
             lines = text.splitlines()
             del lines[row['line']-1]
             text = '\n'.join(lines)+'\n'
+    text = re.sub(r'^\| 参数 ID \| 默认值或来源[^\n]*(?:\n\|[^\n]*)+', '当前实例没有需另列的配置影响。', text, flags=re.M)
     plan = artifact_paths(current, 'Sbuffer')[1]
     plan.write_text(plan.read_text().split('### CASE-EXTRA', 1)[0])
     design.write_text(text)

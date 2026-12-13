@@ -84,6 +84,89 @@ def test_port_scaffold_contains_exact_facts(documents):
     assert "inputs/Sbuffer/top.sv:5" in text
 
 
+def test_declared_figure_count_must_exclude_expert_handoffs(documents):
+    design, _, _ = artifact_paths(documents, 'Sbuffer')
+    update_metadata(documents, 'Sbuffer', 'Generic', generic=True)
+    text = design.read_text().replace('### 时序与状态', '''### 时序与状态
+
+| 待专家补图 | 关联开放项 | 无法可靠绘制的原因 | 缺少的输入 | 专家补齐动作与验收条件 |
+| --- | --- | --- | --- | --- |
+| 复位场景见证轨迹 | OPEN-FORMAL-01 | 未运行形式化，RTL 推导不是见证 | 带复位约束的覆盖运行记录 | 专家核对采样条件、标出覆盖事件并附可重放轨迹 |''')
+    design.write_text(text)
+    assert validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)['ok']
+    design.write_text(text.replace('| 设计图数 | `3` |', '| 设计图数 | `4` |'))
+    result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
+    assert not result['ok'] and any(issue.get('rule') == 'FIGURE_COUNT' for issue in result['observed'])
+
+
+def test_xiangshan_databook_rejects_untraceable_integration_views():
+    """The XiangShan-specific review keeps integration tables evidence-linked."""
+    from types import SimpleNamespace
+    from rtl2spec.contracts import check_xiangshan_databook
+
+    def row(cells, line):
+        return {"cells": cells.split(" | "), "line": line, "raw_count": len(cells.split(" | "))}
+
+    def table(header, *rows):
+        return [{"header": header.split(" / "), "rows": list(rows)}]
+
+    tables = {
+        "初始化到首次结果": table("步骤 / 参与方 / 前置条件 / 操作 / 可观察结果 / 行为与证据",
+            row("初始化 | 测试控制 | 有效 | 建立状态 | 清除有效位 | P-FORWARD、E-RTL-01", 1),
+            row("首次输入 | 输入源 | 就绪 | 驱动 | 捕获输入 | P-FORWARD、E-RTL-01", 2),
+            row("首次观察 | 检查器 | 稳定 | 采样 | 输出相等 | P-FORWARD、E-RTL-01", 3)),
+        "子通道与对端责任": table("逻辑接口 / 子通道 / 接受或生效条件 / 采样与载荷 / 等待或取消 / DUT 保证与对端义务 / 行为与证据",
+            row("input.data | 组合直连 | 输入变化 | 组合稳定 | 无队列 | DUT 转发，检查器稳定后采样 | P-FORWARD、E-RTL-01", 4)),
+        "关键资源与冲突": table("事务或资源关系 / 触发与比较条件 / 保证顺序或优先级 / 不应推断什么 / 行为与证据",
+            row("输入与组合输出 | 驱动已知值 | 输入在组合稳定后可观察 | 不推断寄存周期 | P-FORWARD、E-RTL-01", 10)),
+        "配置对接口的影响": table("参数 ID / 默认值或来源 / 受影响的逻辑接口 / 可观察差异 / 适用范围 / 证据",
+            row("PARAM-01 | RTL 固定 | input.data | 8 位 | 当前声明 | E-RTL-01", 5)),
+        "正常与对照场景": table("场景 / 触发与观测条件 / 接受或完成判定 / 图号 / 行为与证据",
+            row("正常 | 输入变化 | 输出跟随 | FIG-NORMAL | P-FORWARD、E-RTL-01", 6),
+            row("对照 | 复位变化 | 输出不变 | FIG-RESET | P-FORWARD、E-RTL-01", 7)),
+        "验证架构与采样点": table("场景 / 图号 / 驱动与前置条件 / 采样点与预期 / CASE 与 CK",
+            row("正常 | FIG-NORMAL | 驱动输入 | 输出相等 | CASE-NORMAL、CK-RESULT", 8),
+            row("对照 | FIG-RESET | 切换复位 | 输出不变 | CASE-RECOVERY、CK-RESULT", 9)),
+    }
+    sections = [{'title': '正常与对照场景', 'line': 5}]
+    figures = [SimpleNamespace(identifier="FIG-NORMAL", kind="rtl-events", references="P-FORWARD, E-RTL-01", line=8),
+               SimpleNamespace(identifier="FIG-RESET", kind="wavedrom", references="P-FORWARD, E-RTL-01", line=9)]
+    definitions = {prefix: set(values) for prefix, values in {
+        "PARAM": ["PARAM-01"], "P": ["P-FORWARD"], "E": ["E-RTL-01"],
+        "CASE": ["CASE-NORMAL", "CASE-RECOVERY"], "CK": ["CK-RESULT"],
+    }.items()}
+    errors = []
+    check_xiangshan_databook(sections, tables, {"input.data": {}}, definitions,
+        {"CK-RESULT": {"case": {"CASE-NORMAL", "CASE-RECOVERY"}, "p": {"P-FORWARD"}}},
+        figures, lambda code, detail, line=1: errors.append(code))
+    assert errors == []
+    figures[1].line = 2
+    check_xiangshan_databook(sections, tables, {"input.data": {}}, definitions,
+        {"CK-RESULT": {"case": {"CASE-NORMAL", "CASE-RECOVERY"}, "p": {"P-FORWARD"}}},
+        figures, lambda code, detail, line=1: errors.append(code))
+    assert 'XS_SCENARIO_FIGURE' in errors
+    tables["正常与对照场景"][0]["rows"][1]["cells"][3] = "FIG-NORMAL"
+    errors = []
+    check_xiangshan_databook(sections, tables, {"input.data": {}}, definitions,
+        {"CK-RESULT": {"case": {"CASE-NORMAL", "CASE-RECOVERY"}, "p": {"P-FORWARD"}}},
+        figures, lambda code, detail, line=1: errors.append(code))
+    assert "XS_SCENARIO_PAIR" in errors and "XS_SCENARIO_TRACE" in errors
+    figures[0].references = 'E-RTL-01'
+    errors.clear()
+    check_xiangshan_databook(sections, tables, {"input.data": {}}, definitions,
+        {"CK-RESULT": {"case": {"CASE-NORMAL", "CASE-RECOVERY"}, "p": {"P-FORWARD"}}},
+        figures, lambda code, detail, line=1: errors.append(code))
+    assert "XS_SCENARIO_FIGURE" in errors
+
+
+def test_verification_chapter_links_to_its_own_plan(documents):
+    design, _, _ = artifact_paths(documents, 'Sbuffer')
+    before, chapter = design.read_text().split('## 验证说明', 1)
+    design.write_text(before + '## 验证说明' + chapter.replace('[验证计划](Sbuffer_verification_plan_zh.md)', '验证计划'))
+    result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
+    assert any(issue.get('rule') == 'VERIFICATION_PLAN_LINK' for issue in result['observed'])
+
+
 def test_runtime_guide_example_satisfies_the_draft_contract(tmp_path):
     """Complete teaching artifacts must pass draft and review against the published RTL."""
     def example(guide_name, language):

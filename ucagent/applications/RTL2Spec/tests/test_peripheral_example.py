@@ -82,6 +82,15 @@ def test_register_field_change_invalidates_source_review(peripheral_example):
     assert ids and all(previous[identifier] != current[identifier] for identifier in ids)
 
 
+def test_register_table_outside_register_chapter_fails(tmp_path, published_draft):
+    design, module = published_draft
+    text = design.read_text()
+    address_table = next(block for block in text.split('\n\n') if block.startswith('| 字节偏移 |'))
+    design.write_text(text.replace(address_table, '').replace('## 信号说明', address_table + '\n\n## 信号说明'))
+    result = validate(tmp_path, module, 'DefaultConfig', 'draft', generic=True)
+    assert any(issue.get('rule') == 'REGISTER_TABLE' for issue in result['observed'])
+
+
 def test_interleaved_logical_group_fails_without_an_interface_file(tmp_path, published_draft):
     design, module = published_draft
     lines = design.read_text().splitlines(keepends=True)

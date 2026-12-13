@@ -1,7 +1,7 @@
 
 # RTL2Spec
 
-从香山源码或 Verilog/SystemVerilog RTL 分别生成中文设计文档和验证计划，两者按行为编号关联，共享源码证据和质量报告。
+面向香山模块生成独立的中文设计文档和验证计划，两者按行为编号关联，共享源码证据和质量报告。通用 Verilog/SystemVerilog 流程可用 GenericBlock 学习如何启动和阅读产物；香山成品见 [CtrlBlock 评审示例](../../../examples/RTL2Spec/XiangShan_CtrlBlock/README.md)。
 
 ## 安装
 
@@ -47,9 +47,9 @@ bash ucagent/applications/RTL2Spec/scripts/install.sh --python python --fmagent-
 
 任务目录可以自行更换，后续 `cd` 路径保持一致。`rtl2spec --init` 在当前目录导出任务配置，不覆盖已有文件，也不检查 FM-Agent 环境或保存 root/python。下面的 YAML 示例展示任务字段。`guide_doc/`、`.ucagent/` 和输出由运行时生成，无需手工创建。
 
-## 可选 FM-Agent 模块规格
+## FM-Agent 模块规格
 
-将任务配置的 `fmagent.enabled` 改为 `true`，在证据阶段前自动准备模块规格。`mode: run` 使用已准备的 FM-Agent 环境，以原生 `chip --only-spec` 生成资料；`resume`、`isolate` 透传原生选项。`mode: reuse` 直接使用输入项目已有的 `fm_agent/`，无需 FM-Agent 环境，也不得设置 `resume: true` 或 `isolate: true`。两个模式都会将项目的 `fm_agent/` 和存在的 `.codegraph/` **永久迁至 `{OUT}-fmagent/`**，任务结束不搬回。两个输出目录须为空或不存在，且在输入项目及其 Git 仓库之外。再次 reuse 时，可手动复制旧 `fm_agent/` 回输入项目，选择新的空输出，保留旧交付副本。
+新任务默认通过 FM-Agent 准备预期规格，需要先完成安装和环境准备。不使用 FM-Agent 时，在任务 YAML 中显式设 `fmagent.enabled: false`。已有原生规格时可选择 `fmagent.mode: reuse`；操作和输出目录约束见[参考手册](docs/reference.md#可选自动规格准备)。
 
 四个下游阶段均读取实际发现的 spec/info。进入草稿阶段时自动向 `{OUT}/specs/` 原样导出全部发现的 `*_spec.md`，保持原层级、文件名和字节；info 若存在则只留在原生副本中。没有 spec 时创建空目录；不要求正文非空、格式或模块覆盖，不生成占位 spec，也不修订其正文。specs 不纳入中文文档质量签核；不同目录里的同名 spec 可保留在分层输出中，但会阻止后续平铺导出或单元测试接续。完整配置、直接 UCAgent 入口和失败处理见[参考手册](docs/reference.md)。
 
@@ -115,12 +115,14 @@ template_overwrite:
   GENERIC_CONFIG: Generic              # [文档配置标签]
 
 fmagent:
-  enabled: false
+  enabled: true
   mode: run
   resume: false
   isolate: false
   submodule: .
 ```
+
+GenericBlock 仅用于练习入口和产物。若只想从 RTL 跑通教程，可显式设 `fmagent.enabled: false`，无需准备 FM-Agent 环境。
 
 准备后的目录为：
 
@@ -205,11 +207,11 @@ template_overwrite:
   XS_CONFIG: DefaultConfig              # [香山配置类名]
 
 fmagent:
-  enabled: false
+  enabled: true
   mode: run
   resume: false
   isolate: false
-  submodule: src/main/scala/xiangshan/mem/sbuffer
+  submodule: src/main/scala/xiangshan/mem/sbuffer  # [更换目标模块时同时修改分析范围]
 ```
 
 准备后的目录为：
@@ -293,13 +295,13 @@ rtl2spec --config ~/rtl2spec-runs/generic/rtl2spec.yaml
 
 | 文件或目录 | 内容 |
 | --- | --- |
-| `[模块名]_design_document_zh.md` | 行为、接口、参数、开放项与共享证据索引。[设计模板](src/rtl2spec/templates/design_document_zh.md) · [写法与完整示例](src/rtl2spec/guide_doc/design_document_guide.md) |
+| `[模块名]_design_document_zh.md` | 以 Databook 的顺序说明产品、功能、参数、信号、寄存器、使用流程、验证范围和集成要求；附录供追溯。[设计模板](src/rtl2spec/templates/design_document_zh.md) · [写法与完整示例](src/rtl2spec/guide_doc/design_document_guide.md) |
 | `[模块名]_verification_plan_zh.md` | 检查点、覆盖、属性、签核与场景。[验证计划模板](src/rtl2spec/templates/verification_plan_zh.md) · [写法与完整示例](src/rtl2spec/guide_doc/verification_plan_guide.md) |
 | `[模块名]_document_quality_review.md` | 两份文档共用一份报告，记录复核发现、限制与自动验收结果。[质量报告模板](src/rtl2spec/templates/document_quality_review.md) · [写法与完整示例](src/rtl2spec/guide_doc/quality_review_guide.md) |
 | `semantic_review.json` | 各行为的源码复核记录 |
 | `validation.json` | 最终验收结果和文件摘要 |
 | `[模块名]_ExpertReview.zip` | 可直接发给专家的离线评审包，含两份文档、质量报告及核对用的源码和证据；`expert_review.json` 在工作区保留归档校验记录 |
-| `evidence/` | RTL、精确端口清单、输入基线；`ports.md` 提供附录 A 骨架 |
+| `evidence/` | RTL、精确端口清单、输入基线；`ports.md` 提供信号说明骨架 |
 | `logs/` | 工具调用和阶段耗时 |
 
 先读设计文档，再按行为编号对照验证计划，最后查看质量报告与验收记录。文档验收检查结构、引用和证据一致性；未执行的硬件验证保留 `Unrun`/`Open`。启用单元测试接续后，实际测试结果另见验证工作区的 `ut_project/results/`；常见报错与修复入口见[工具参考](docs/reference.md#常见问题)。

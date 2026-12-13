@@ -179,13 +179,14 @@ def test_generic_workflow_config_contains_generic_actions() -> None:
 
 def test_generic_workflow_preserves_output_lifecycle_guard(tmp_path: Path) -> None:
     """The generic workflow applies the same user-controlled archive boundary."""
+    from ucagent.util.config import Config
 
     old = tmp_path / "outputs/old.md"
     old.parent.mkdir(parents=True)
     old.write_text("old\n", encoding="utf-8")
     with pytest.raises(FileExistsError, match="package/archive"):
         get_plugin().workflows[1].template_context_factory(
-            None,
+            Config({"fmagent": {"enabled": False}}),
             {
                 "WORKSPACE": str(tmp_path),
                 "DUT": "GenericBlock",
@@ -280,7 +281,7 @@ def test_generic_document_metadata_uses_source_baseline(
 def test_generic_lint_accepts_arbitrary_port_names_mapped_in_appendix_a(
     generic_workspace: Path, generic_command: RTL2SpecCommand
 ) -> None:
-    """Appendix A supplies coverage when the body uses logical aliases."""
+    """Signal Descriptions supplies coverage when the body uses logical aliases."""
 
     source = generic_workspace / "inputs/GenericBlock/GenericBlock.sv"
     source.write_text(

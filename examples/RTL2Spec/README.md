@@ -1,7 +1,7 @@
 
 # RTL2Spec 输出示例
 
-本目录展示两种输入的交付效果：设计文档解释模块如何工作，独立的验证计划说明怎样检查这些行为。两者按行为编号相互对照，共用同一套源码、RTL 和端口证据。
+从香山 CtrlBlock 示例看正式交付，从 GenericBlock 示例学习如何运行 RTL2Spec。设计文档解释模块如何工作，独立的验证计划说明怎样检查行为。两者按行为编号相互对照，共用一套源码、RTL 和端口证据。
 
 想了解这些文档是怎么写出来的，可以对照[设计文档写作指南](../../ucagent/applications/RTL2Spec/src/rtl2spec/guide_doc/design_document_guide.md)和[验证计划写作指南](../../ucagent/applications/RTL2Spec/src/rtl2spec/guide_doc/verification_plan_guide.md)。两份指南使用同一个小模块，展示如何从一条设计行为追溯到对应的检查点和测试场景。
 
@@ -19,9 +19,9 @@
 两个示例均从空输出目录开始，依次完成采证、文档编写、源码复核和最终验收。复现时可沿用[应用启动说明](../../ucagent/applications/RTL2Spec/README.md)，在启动 YAML 的 `runtime_options` 下设置 `rtl2spec_export_figures: true`，并选用下列输入。
 
 - GenericBlock 使用 `generic-design-document`。将上表中的两个输入文件放在工作区 `inputs/GenericBlock/` 下，保留 `WIDTH=32` 参数覆盖。工作流重新预处理 RTL，按此配置导出 5 个端口。离线评审时可从包内的[采证清单](GenericBlock/outputs/evidence/manifest.json)核对编译单元与参数，复现时使用上表链接的原始参数文件。[阶段记录](GenericBlock/outputs/logs/stages.jsonl)记录四个阶段。
-- CtrlBlock 使用 `xiangshan-design-document`。将香山源码固定到 `aa6b52033add528a504bdb2c2b726100d89f070a` 并初始化子模块，将 `rtl2spec.module` 设为 `CtrlBlock`、`template_overwrite.XS_CONFIG` 设为 `DefaultConfig`。本次由 Chisel 重新生成单核 SystemVerilog，提取 2,870 个端口。[阶段记录](XiangShan_CtrlBlock/outputs/logs/stages.jsonl)和[评审入口](XiangShan_CtrlBlock/README.md)可用于核对本次输出。
+- CtrlBlock 使用 `xiangshan-design-document`。将香山源码固定到 `aa6b52033add528a504bdb2c2b726100d89f070a` 并初始化子模块，将 `rtl2spec.module` 设为 `CtrlBlock`、`template_overwrite.XS_CONFIG` 设为 `DefaultConfig`。保留原单核展开的 2,870 个端口证据，用当前流程重新验收 Databook 表格和派发对照图。详见[评审入口](XiangShan_CtrlBlock/README.md)。
 
-两组示例均使用原生工作流和 `v10.0.0` 模板。验收范围包括文档、端口、源码复核和图册。时序图表达源码推导，硬件仿真和形式化验证的状态均为 `Unrun`。详见 [GenericBlock 验收记录](GenericBlock/outputs/validation.json)和 [CtrlBlock 验收记录](XiangShan_CtrlBlock/outputs/validation.json)。
+复现仓库示例时显式设 `fmagent.enabled: false`：两份交付没有使用 FM-Agent 原生规格；新任务的默认值仍是开启。CtrlBlock 使用 `v13.0.0` 香山规格模板，GenericBlock 只示范启动和阅读成品。图示来自源码推导，仿真与形式化均为 `Unrun`。详见 [GenericBlock 验收记录](GenericBlock/outputs/validation.json)和 [CtrlBlock 验收记录](XiangShan_CtrlBlock/outputs/validation.json)。
 
 需要把材料发给专家时，完成上述工作流后，从任务工作区取出 `outputs/<模块名>_ExpertReview.zip`。同目录的 `expert_review.json` 记录本次压缩包的 SHA-256。
 

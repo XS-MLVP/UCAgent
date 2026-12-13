@@ -17,7 +17,9 @@ def test_complete_fixture_and_template_agree():
     assert validate_structure(text, "Sbuffer") == []
     plan = PLAN.read_text()
     assert validate_structure(plan, "Sbuffer", plan=True) == []
-    assert sum(section["tables"] for section in document_sections(text + "\n\n" + plan)) == 22
+    assert [section['title'] for section in document_sections(text) if section['level'] == 2] == [
+        '产品概述', '功能说明', '参数说明', '信号说明', '寄存器说明', '使用流程', '验证说明', '集成注意事项', '附录：文档控制与追溯',
+    ]
     assert validate_structure(text + "\n\n" + plan, "Sbuffer")
     assert validate_structure(text, "Sbuffer", plan=True)
     assert "<!--" not in text
@@ -39,10 +41,12 @@ def test_plan_version_must_match_design(tmp_path, monkeypatch, version):
     "original,replacement",
     [
         ("# Sbuffer 设计文档", "# Another 设计文档"),
-        ("## 文档摘要", "## 自定义摘要"),
-        ("## 文档摘要", "### 文档摘要"),
-        ("## 文档摘要", ""),
-        ("## 文档摘要", "## 文档摘要\n\n## 额外小节"),
+        ("## 产品概述", "## 自定义摘要"),
+        ("## 产品概述", "### 产品概述"),
+        ("## 产品概述", ""),
+        ("## 产品概述", "## 产品概述\n\n## 额外小节"),
+        ("#### 逻辑接口与事务约束", "### 逻辑接口与事务约束"),
+        ("#### 主数据路径", "#### 主数据路径\n\n#### 主数据路径"),
         ("### P-FORWARD：组合转发", "### P-[NAME]：[行为名称]"),
     ],
 )
@@ -67,14 +71,14 @@ def test_heading_order_is_checked():
 def test_tables_are_checked_per_section(mutation):
     """Required tables remain part of the structure contract; extra evidence tables are allowed."""
     text = FIXTURE.read_text(encoding="utf-8")
-    table = "| 参数 ID | 参数 / 派生常量 | 配置值 | 约束或裁剪 | 证据 |\n| --- | --- | --- | --- | --- |\n| `PARAM-01` | 数据宽度 | `8` | 声明常量，不是可覆盖参数 | `E-RTL-01` |"
+    table = re.search(r'^\| 范围或条件 .+\n\| [- |]+\n\| 软件寄存器映射 .+$', text, re.M)[0]
     if mutation == "missing":
         text = text.replace(table, "")
     elif mutation == "extra":
         text = text.replace(table, table + "\n\n" + table)
     elif mutation == "moved":
         text = text.replace(table, "").replace(
-            "## 附录 C：范围、文档控制、证据与版本变更", "## 附录 C：范围、文档控制、证据与版本变更\n\n" + table
+            "## 附录：文档控制与追溯", "## 附录：文档控制与追溯\n\n" + table
         )
     elif mutation == "fenced":
         text = text.replace(table, "```text\n" + table + "\n```")
@@ -97,7 +101,7 @@ def test_inapplicable_scenarios_can_be_omitted():
 
 def test_repeatable_sections_are_explicit():
     """Each document owns one repeatable entity kind."""
-    design = FIXTURE.read_text().replace("## 开放项", "### P-ZERO：零输入\n\n输入为零时输出为零。\n\n## 开放项")
+    design = FIXTURE.read_text().replace("## 参数说明", "### P-ZERO：零输入\n\n输入为零时输出为零。\n\n## 参数说明")
     plan = PLAN.read_text()
     extra = plan[plan.index("### CASE-EXTRA"):].replace("CASE-EXTRA", "CASE-ZERO")
     assert validate_structure(design, "Sbuffer") == []
@@ -126,10 +130,10 @@ def test_contract_is_loaded_from_template(tmp_path, monkeypatch):
 
     template = tmp_path / "template.md"
     template.write_text(
-        TEMPLATE.read_text(encoding="utf-8").replace("## 文档摘要", "## 新摘要"),
+        TEMPLATE.read_text(encoding="utf-8").replace("## 产品概述", "## 新摘要"),
         encoding="utf-8",
     )
     monkeypatch.setattr(documents, "TEMPLATE", template)
     text = FIXTURE.read_text(encoding="utf-8")
     assert validate_structure(text, "Sbuffer")
-    assert validate_structure(text.replace("## 文档摘要", "## 新摘要"), "Sbuffer") == []
+    assert validate_structure(text.replace("## 产品概述", "## 新摘要"), "Sbuffer") == []

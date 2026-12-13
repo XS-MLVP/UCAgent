@@ -80,7 +80,7 @@ def reading_guide(module: str, output_dir: str, record: dict, manifest: dict, re
     behaviors = '、'.join(f"`{item['id']}`" for item in review['behaviors'])
     limitation = '生成不完整，请先核对 OPEN-GENERATION-PARTIAL。' if manifest['generation_status'] == 'partial' else ''
     definition = manifest.get('interface_definition')
-    interface_note = f" 对照[用户接口定义]({quote(definition['path'])})复核附录 A 的接口规则和逐信号属性，优先确认缺少实现依据的开放项。" if definition else ''
+    interface_note = f" 对照[用户接口定义]({quote(definition['path'])})复核信号说明的接口规则和逐信号属性，优先确认缺少实现依据的开放项。" if definition else ''
     return f"""
 # {module} 专家评审包
 
@@ -88,7 +88,7 @@ def reading_guide(module: str, output_dir: str, record: dict, manifest: dict, re
 
 本次复核行为：{behaviors}。
 
-1. 先读[设计文档]({folder}/{module}_design_document_zh.md)的摘要、行为和开放项。请重点核对接受条件、优先级和逐拍时序。
+1. 先读[设计文档]({folder}/{module}_design_document_zh.md)的产品概述、功能说明和追溯附录。请核对接受条件、优先级和逐拍时序。遇到“待专家补图”，按该行提供同配置的缺失资料及验收依据；它不是已有波形或验证结果。
 2. 在[验证计划]({folder}/{module}_verification_plan_zh.md)中按行为编号核对检查点、覆盖与场景。计划项不代表已执行。
 3. 再看[质量报告]({folder}/{module}_document_quality_review.md)和[逐项复核]({folder}/semantic_review.json)。反馈请给出行为编号、源码行和反例。
 4. 对照[模块 RTL]({folder}/evidence/{module}.sv)、[端口表]({folder}/evidence/ports.csv)及[证据清单]({folder}/evidence/manifest.json)。源码行号以解压目录为根。{interface_note}
