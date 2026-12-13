@@ -2,7 +2,7 @@
 """Make the repository importable when pytest collects tests without an installed package.
 
 Bare ``pytest`` does not place the repository root on ``sys.path``, while test
-modules import ``ucagent`` (and the unittest plugin) directly. Apply the same
+modules import ``ucagent`` and ToffeeUT directly. Apply the same
 path setup the self-bootstrapping test files use so every collected module,
 including newly merged upstream tests, imports uniformly.
 """
@@ -11,9 +11,9 @@ import sys
 from pathlib import Path
 
 _REPO_ROOT = str(Path(__file__).resolve().parents[1])
-_UNITTEST_SRC = str(Path(_REPO_ROOT) / "ucagent" / "applications" / "UnitTest" / "src")
+_TOFFEE_UT_SRC = str(Path(_REPO_ROOT) / "ucagent" / "applications" / "ToffeeUT" / "src")
 
-for _entry in (_REPO_ROOT, _UNITTEST_SRC):
+for _entry in (_REPO_ROOT, _TOFFEE_UT_SRC):
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
 

@@ -13,7 +13,6 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 repo_root = os.path.abspath(os.path.join(current_dir, ".."))
 repo_package_root = os.path.join(repo_root, "ucagent")
 sys.path.insert(0, repo_root)
-sys.path.insert(0, os.path.join(repo_root, "ucagent/applications/UnitTest/src"))
 
 loaded_ucagent = sys.modules.get("ucagent")
 loaded_ucagent_path = os.path.abspath(getattr(loaded_ucagent, "__file__", "") or "")
@@ -23,7 +22,6 @@ if loaded_ucagent is not None and not loaded_ucagent_path.startswith(repo_packag
             del sys.modules[module_name]
 
 import ucagent.core.stage.vmanager as vmanager
-from unit_test.checkers.unit_test import _report_failure_message
 from ucagent.core.stage.vstage import VerifyStage
 from ucagent.core.stage.vmanager import (
     ArgsDoCheck,
@@ -33,22 +31,9 @@ from ucagent.core.stage.vmanager import (
     ToolSetCurrentStageJournal,
     ToolSetSkillUsage,
 )
-from unit_test.report_store import TestProtocolRuntimeHook
-from unit_test.test_runner import RunTestCasesManagerTool
 from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.util import functions as fc
 from ucagent.util.config import Config
-
-
-def test_run_test_cases_contract_rejects_non_test_scripts():
-    description = RunTestCasesManagerTool().description
-
-    assert "real pytest verification tests" in description
-    assert "not a Python script runner" in description
-    assert "temporary pytest test" in description
-    assert "maintenance script" in description
-    assert "file-editing tools" in description
-    assert "RunSkillScript" in description
 
 
 def test_set_skill_usage_contract_describes_observed_evidence_only():
@@ -204,7 +189,6 @@ class _RecordingCheckStage:
 def _cfg():
     """Use the resolved configuration interface required by the real stage manager."""
     return Config({
-        "tools": {"RunTestCases": {"test_dir": "tests"}},
         "mission": {"name": "mission"},
         "vmanager": {"llm_suggestion": {"check_fail_refinement": None, "check_pass_refinement": None}},
         "skill": {"use_skill": False},
@@ -799,18 +783,13 @@ def test_report_wrapper_promotes_dynamic_bug_diagnostic_to_failure_summary():
         },
         "next_action": "Repair the listed exact relations, then call Check.",
     }
-    wrapped = _report_failure_message(
-        diagnostic,
-        {"tests": {"test_cases": {}}},
-        stdout="pytest output",
-        include_stdout=True,
-    )
+    wrapped = {"diagnostic": diagnostic, "report": {"cases": {}}, "stdout": "test output"}
 
     summary = StageManager._build_failure_summary(
         SimpleNamespace(name="dynamic_bug_stage"),
         [{
             "checker_name": "dynamic_bug_check",
-            "checker_class": "UnityChipCheckerTestCase",
+            "checker_class": "ExampleChecker",
             "checked_in_last_run": True,
             "last_check_pass": False,
             "last_msg": wrapped,
@@ -818,9 +797,6 @@ def test_report_wrapper_promotes_dynamic_bug_diagnostic_to_failure_summary():
         stage_index=22,
     )
 
-    assert wrapped["diagnostic"] == diagnostic
-    assert wrapped["REPORT"] == {"tests": {"test_cases": {}}}
-    assert wrapped["STDOUT"] == "pytest output"
     assert summary["error_code"] == "ROOT_CAUSE_RELATION_INVALID"
     assert summary["details"] == diagnostic["details"]
 
@@ -1690,7 +1666,7 @@ def test_optional_skill_usage_does_not_block_check_or_complete(tmp_path):
     stage = _make_precheck_gate_stage(
         tmp_path, [_RecordingChecker(calls, "checker")]
     )
-    stage.skill_list = {"unittest/optional-skill": [False, False, False]}
+    stage.skill_list = {"example/optional-skill": [False, False, False]}
 
     check_pass, _check_info = stage._do_check()
     complete_pass, _complete_info = stage._do_check(is_complete=True)
@@ -1709,7 +1685,7 @@ def test_stage_without_configured_skills_skips_skill_usage_gate(tmp_path):
         tmp_path, [_RecordingChecker(calls, "checker")]
     )
     stage.force_use_skill = True
-    stage.cfg.skill.general_skill_list = ["unittest/general-optional"]
+    stage.cfg.skill.general_skill_list = ["example/general-optional"]
 
     check_pass, _check_info = stage._do_check()
     complete_pass, _complete_info = stage._do_check(is_complete=True)
@@ -1767,7 +1743,7 @@ def test_status_omits_skill_list_for_stage_without_configured_skills(tmp_path):
 def test_status_keeps_skill_list_for_configured_stage_skill(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
     stage.title = lambda: "skill-stage"
-    stage.skill_list = {"unittest/example": [False, False, False]}
+    stage.skill_list = {"example/example": [False, False, False]}
     stage.is_reached = lambda: False
     stage.is_skipped = lambda: False
     stage.get_time_start_str = lambda: ""
@@ -1788,12 +1764,12 @@ def test_status_keeps_skill_list_for_configured_stage_skill(tmp_path):
 
     status = manager.status()
 
-    assert status["stage_list"][0]["skill_list"] == ["unittest/example"]
+    assert status["stage_list"][0]["skill_list"] == ["example/example"]
 
 
 def test_set_skill_usage_skips_injected_stage_skills_when_support_disabled(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
-    stage.skill_list = {"unittest/required-skill": [False, False, False]}
+    stage.skill_list = {"example/required-skill": [False, False, False]}
     stage.cfg.skill.use_skill = False
     manager = _bare_manager()
     manager.stage_index = 0
@@ -1809,7 +1785,7 @@ def test_forced_skill_usage_does_not_block_intermediate_check(tmp_path):
     stage = _make_precheck_gate_stage(
         tmp_path, [_RecordingChecker(calls, "checker")]
     )
-    stage.skill_list = {"unittest/required-skill": [False, False, False]}
+    stage.skill_list = {"example/required-skill": [False, False, False]}
     stage.force_use_skill = True
 
     passed, _check_info = stage._do_check()
@@ -1822,7 +1798,7 @@ def test_skill_readiness_diagnostic_keeps_successful_check_intact(tmp_path):
     """Inspecting completion readiness cannot revoke the Check needed by SetSkillUsage."""
     calls = []
     stage = _make_precheck_gate_stage(tmp_path, [_RecordingChecker(calls, "checker")])
-    stage.skill_list = {"unittest/required-skill": [False, False, False]}
+    stage.skill_list = {"example/required-skill": [False, False, False]}
     stage.force_use_skill = True
     assert stage._do_check()[0]
     assert stage.check_pass
@@ -1843,12 +1819,12 @@ def test_forced_skill_usage_complete_failure_is_named_and_actionable(tmp_path):
         ],
     )
     stage.skill_list = {
-        "unittest/required-a": [True, False, False],
-        "unittest/required-b": [False, True, False],
+        "example/required-a": [True, False, False],
+        "example/required-b": [False, True, False],
     }
     stage.force_use_skill = True
     stage.meta_set_journal("Implementation reviewed; required Skill evidence remains incomplete")
-    stage.cfg.skill.general_skill_list = ["unittest/general-optional"]
+    stage.cfg.skill.general_skill_list = ["example/general-optional"]
     manager = _bare_manager()
     manager.stage_index = 3
     manager.stages = [None, None, None, stage]
@@ -1864,30 +1840,30 @@ def test_forced_skill_usage_complete_failure_is_named_and_actionable(tmp_path):
     assert summary["error_code"] == "SKILL_USAGE_INCOMPLETE"
     assert summary["remaining_validation_gates_not_run"] == 2
     assert summary["observed"]["incomplete_skills"] == {
-        "unittest/required-a": {"list": True, "read": False, "use": False},
-        "unittest/required-b": {"list": False, "read": True, "use": False},
+        "example/required-a": {"list": True, "read": False, "use": False},
+        "example/required-b": {"list": False, "read": True, "use": False},
     }
     assert summary["expected"]["applied_method_usage"] == {
-        "unittest/required-a": {"list": True, "read": True, "use": True},
-        "unittest/required-b": {"list": True, "read": True, "use": True},
+        "example/required-a": {"list": True, "read": True, "use": True},
+        "example/required-b": {"list": True, "read": True, "use": True},
     }
     assert summary["expected"]["no_applicable_usage"] == {
-        "unittest/required-a": {
+        "example/required-a": {
             "list": True,
             "read": True,
             "use": False,
             "reason": "Explain why this checked stage has no applicable object.",
         },
-        "unittest/required-b": {
+        "example/required-b": {
             "list": True,
             "read": True,
             "use": False,
             "reason": "Explain why this checked stage has no applicable object.",
         },
     }
-    assert "unittest/general-optional" not in str(summary)
+    assert "example/general-optional" not in str(summary)
     assert "checker" not in str(summary).lower()
-    assert 'SetSkillUsage(skill_usage={"unittest/required-a"' in summary[
+    assert 'SetSkillUsage(skill_usage={"example/required-a"' in summary[
         "next_action"
     ]
     assert "no applicable object" in summary["next_action"]
@@ -1901,7 +1877,7 @@ def test_complete_reaches_checker_after_forced_skill_usage_is_complete(tmp_path)
     stage = _make_precheck_gate_stage(
         tmp_path, [_RecordingChecker(calls, "checker")]
     )
-    stage.skill_list = {"unittest/required-skill": [True, True, True]}
+    stage.skill_list = {"example/required-skill": [True, True, True]}
     stage.force_use_skill = True
     stage.meta_data = {}
     stage.meta_set_skill_usage(stage.get_skill_usage(), validated=True)
@@ -1917,7 +1893,7 @@ def test_complete_accepts_validated_no_applicable_skill_outcome(tmp_path):
     stage = _make_precheck_gate_stage(
         tmp_path, [_RecordingChecker(calls, "checker")]
     )
-    stage.skill_list = {"unittest/dynamic-bug-recording": [True, True, False]}
+    stage.skill_list = {"example/dynamic-bug-recording": [True, True, False]}
     stage.force_use_skill = True
     stage.desc = "generic stage"
     stage.task_list = []
@@ -1925,7 +1901,7 @@ def test_complete_accepts_validated_no_applicable_skill_outcome(tmp_path):
         stage.get_skill_usage(),
         validated=True,
         reasons={
-            "unittest/dynamic-bug-recording": (
+            "example/dynamic-bug-recording": (
                 "No confirmed dynamic DUT Bug exists in this checked stage."
             )
         },
@@ -1942,7 +1918,7 @@ def test_complete_requires_set_skill_usage_validation_after_evidence(tmp_path):
     stage = _make_precheck_gate_stage(
         tmp_path, [_RecordingChecker(calls, "checker")]
     )
-    stage.skill_list = {"unittest/required-skill": [True, True, True]}
+    stage.skill_list = {"example/required-skill": [True, True, True]}
     stage.force_use_skill = True
 
     passed, check_info = stage._do_check(is_complete=True)
@@ -2027,7 +2003,7 @@ def test_invalid_direct_stage_args_uses_named_gate(tmp_path):
 def test_current_tips_distinguish_optional_and_forced_skills(tmp_path):
     stage = SimpleNamespace(
         force_use_skill=False,
-        skill_list={"unittest/example-skill": [False, False, False]},
+        skill_list={"example/example-skill": [False, False, False]},
         reference_files={},
         detail=lambda: {"name": "generic-stage"},
     )
@@ -2039,9 +2015,9 @@ def test_current_tips_distinguish_optional_and_forced_skills(tmp_path):
         {
             "skill": {
                 "no_applicable_examples": {
-                    "ext/unittest/dynamic-bug-recording": (
+                    "ext/example/dynamic-bug-recording": (
                         "For example, when no confirmed dynamic DUT Bug exists: "
-                        "{\"ext/unittest/dynamic-bug-recording\": {\"list\": true, "
+                        "{\"ext/example/dynamic-bug-recording\": {\"list\": true, "
                         "\"read\": true, \"use\": false, \"reason\": \"No confirmed "
                         "dynamic DUT Bug exists in this checked stage; no recording "
                         "action was needed.\"}}."
@@ -2073,7 +2049,7 @@ def test_current_tips_distinguish_optional_and_forced_skills(tmp_path):
     assert "No confirmed dynamic DUT Bug exists" not in forced_tips
 
     stage.skill_list = {
-        "ext/unittest/dynamic-bug-recording": [False, False, False]
+        "ext/example/dynamic-bug-recording": [False, False, False]
     }
     dynamic_bug_tips = manager.get_current_tips()
 
@@ -2086,18 +2062,18 @@ def test_passing_check_records_text_skill_use_only_after_list_and_read(tmp_path)
     stage = _make_precheck_gate_stage(
         tmp_path, [_RecordingChecker(calls, "checker")]
     )
-    stage.skill_list = {"unittest/required-skill": [False, False, False]}
+    stage.skill_list = {"example/required-skill": [False, False, False]}
     stage.force_use_skill = True
     os.makedirs(
         os.path.join(
             fc.get_workspace_skill_root(str(tmp_path)),
-            "unittest/required-skill",
+            "example/required-skill",
         )
     )
     open(
         os.path.join(
             fc.get_workspace_skill_root(str(tmp_path)),
-            "unittest/required-skill/SKILL.md",
+            "example/required-skill/SKILL.md",
         ),
         "w",
         encoding="utf-8",
@@ -2115,30 +2091,30 @@ def test_passing_check_records_text_skill_use_only_after_list_and_read(tmp_path)
     first_result = manager.check(30)
 
     assert first_result["check_pass"] is True
-    assert stage.skill_list["unittest/required-skill"] == [False, False, False]
+    assert stage.skill_list["example/required-skill"] == [False, False, False]
     assert save_calls == []
 
     stage.set_usage_skill_list(
-        "unittest/required-skill", listed=True, read=True
+        "example/required-skill", listed=True, read=True
     )
     second_result = manager.check(30)
 
     assert second_result["check_pass"] is True
-    assert stage.skill_list["unittest/required-skill"] == [True, True, False]
+    assert stage.skill_list["example/required-skill"] == [True, True, False]
     assert save_calls == []
 
     result = manager.set_current_stage_skill_usage({
-        "unittest/required-skill": {"list": True, "read": True, "use": True},
+        "example/required-skill": {"list": True, "read": True, "use": True},
     })
 
     assert result == "All required stage Skills have complete usage evidence."
-    assert stage.skill_list["unittest/required-skill"] == [True, True, True]
+    assert stage.skill_list["example/required-skill"] == [True, True, True]
     assert save_calls == [True]
 
 
 def test_skill_read_evidence_is_persisted_only_for_real_skill_directory(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
-    stage.skill_list = {"unittest/required-skill": [False, False, False]}
+    stage.skill_list = {"example/required-skill": [False, False, False]}
     stage.force_unactive = False
     save_calls = []
     manager = SimpleNamespace(
@@ -2149,38 +2125,38 @@ def test_skill_read_evidence_is_persisted_only_for_real_skill_directory(tmp_path
 
     stage.on_file_read(
         True,
-        ".ucagent/skills-shadow/unittest/required-skill/SKILL.md",
+        ".ucagent/skills-shadow/example/required-skill/SKILL.md",
         "shadow",
     )
-    assert stage.skill_list["unittest/required-skill"] == [False, False, False]
+    assert stage.skill_list["example/required-skill"] == [False, False, False]
     assert save_calls == []
 
     stage.on_file_read(
         True,
-        ".ucagent/skills/unittest/required-skill/SKILL.md",
+        ".ucagent/skills/example/required-skill/SKILL.md",
         "real",
     )
-    assert stage.skill_list["unittest/required-skill"] == [False, True, False]
+    assert stage.skill_list["example/required-skill"] == [False, True, False]
     assert save_calls == [True]
 
-    stage.skill_list["unittest/required-skill"] = [False, False, False]
+    stage.skill_list["example/required-skill"] = [False, False, False]
     stage.on_file_read(
         True,
         os.path.join(
             fc.get_workspace_skill_root(str(tmp_path)),
-            "unittest/required-skill/SKILL.md",
+            "example/required-skill/SKILL.md",
         ),
         "real absolute path",
     )
-    assert stage.skill_list["unittest/required-skill"] == [False, True, False]
+    assert stage.skill_list["example/required-skill"] == [False, True, False]
     assert save_calls == [True, True]
 
 
 def test_set_skill_usage_records_optional_non_use_without_requiring_all(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
     stage.skill_list = {
-        "unittest/used-skill": [False, False, False],
-        "unittest/unused-skill": [False, False, False],
+        "example/used-skill": [False, False, False],
+        "example/unused-skill": [False, False, False],
     }
     manager = _bare_manager()
     manager.workspace = str(tmp_path)
@@ -2188,28 +2164,28 @@ def test_set_skill_usage_records_optional_non_use_without_requiring_all(tmp_path
     manager.stages = [stage]
     manager.save_stage_info = lambda: None
     stage.set_usage_skill_list(
-        "unittest/used-skill", listed=True, read=True, used=True
+        "example/used-skill", listed=True, read=True, used=True
     )
     stage.check_pass = True
 
     result = manager.set_current_stage_skill_usage({
-        "unittest/used-skill": {"list": True, "read": True, "use": True},
+        "example/used-skill": {"list": True, "read": True, "use": True},
     })
 
     assert "Optional stage Skill usage was recorded" in result
     assert stage.skill_list == {
-        "unittest/used-skill": [True, True, True],
-        "unittest/unused-skill": [False, False, False],
+        "example/used-skill": [True, True, True],
+        "example/unused-skill": [False, False, False],
     }
 
 
 def test_set_skill_usage_accepts_complete_forced_evidence(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
-    stage.skill_list = {"unittest/required-skill": [False, False, False]}
+    stage.skill_list = {"example/required-skill": [False, False, False]}
     stage.force_use_skill = True
     skill_dir = os.path.join(
         fc.get_workspace_skill_root(str(tmp_path)),
-        "unittest/required-skill",
+        "example/required-skill",
     )
     os.makedirs(skill_dir)
     open(os.path.join(skill_dir, "SKILL.md"), "w", encoding="utf-8").close()
@@ -2220,12 +2196,12 @@ def test_set_skill_usage_accepts_complete_forced_evidence(tmp_path):
     manager.save_stage_info = lambda: None
     stage.check_pass = True
     stage.set_usage_skill_list(
-        "unittest/required-skill", listed=True, read=True
+        "example/required-skill", listed=True, read=True
     )
     stage.check_pass = True
 
     result = manager.set_current_stage_skill_usage({
-        "unittest/required-skill": {
+        "example/required-skill": {
             "list": True,
             "read": True,
             "use": False,
@@ -2238,14 +2214,14 @@ def test_set_skill_usage_accepts_complete_forced_evidence(tmp_path):
 
     assert result == (
         "All required stage Skills have complete usage evidence. "
-        "No-applicable-work was recorded for: unittest/required-skill."
+        "No-applicable-work was recorded for: example/required-skill."
     )
     assert stage.skill_list == {
-        "unittest/required-skill": [True, True, False],
+        "example/required-skill": [True, True, False],
     }
     assert stage.meta_data["skill_usage"]["validated"] is True
     assert stage.meta_data["skill_usage"]["reasons"] == {
-        "unittest/required-skill": (
+        "example/required-skill": (
             "No applicable Bug was confirmed; completed the Skill's no-Bug "
             "branch without running its script."
         )
@@ -2254,11 +2230,11 @@ def test_set_skill_usage_accepts_complete_forced_evidence(tmp_path):
 
 def test_set_skill_usage_requires_check_for_current_forced_evidence(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
-    stage.skill_list = {"unittest/required-skill": [True, True, False]}
+    stage.skill_list = {"example/required-skill": [True, True, False]}
     stage.force_use_skill = True
     skill_dir = os.path.join(
         fc.get_workspace_skill_root(str(tmp_path)),
-        "unittest/required-skill",
+        "example/required-skill",
     )
     os.makedirs(skill_dir)
     open(os.path.join(skill_dir, "SKILL.md"), "w", encoding="utf-8").close()
@@ -2268,7 +2244,7 @@ def test_set_skill_usage_requires_check_for_current_forced_evidence(tmp_path):
     manager.stages = [stage]
 
     result = manager.set_current_stage_skill_usage({
-        "unittest/required-skill": {
+        "example/required-skill": {
             "list": True,
             "read": True,
             "use": False,
@@ -2282,11 +2258,11 @@ def test_set_skill_usage_requires_check_for_current_forced_evidence(tmp_path):
 
 def test_set_skill_usage_requires_reason_for_no_applicable_outcome(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
-    stage.skill_list = {"unittest/required-skill": [True, True, False]}
+    stage.skill_list = {"example/required-skill": [True, True, False]}
     stage.force_use_skill = True
     skill_dir = os.path.join(
         fc.get_workspace_skill_root(str(tmp_path)),
-        "unittest/required-skill",
+        "example/required-skill",
     )
     os.makedirs(skill_dir)
     open(os.path.join(skill_dir, "SKILL.md"), "w", encoding="utf-8").close()
@@ -2297,7 +2273,7 @@ def test_set_skill_usage_requires_reason_for_no_applicable_outcome(tmp_path):
     stage.check_pass = True
 
     result = manager.set_current_stage_skill_usage({
-        "unittest/required-skill": {
+        "example/required-skill": {
             "list": True,
             "read": True,
             "use": False,
@@ -2310,31 +2286,31 @@ def test_set_skill_usage_requires_reason_for_no_applicable_outcome(tmp_path):
 
 def test_skill_usage_restore_accepts_only_current_evidence_contract(tmp_path):
     original = _make_precheck_gate_stage(tmp_path, [])
-    original.skill_list = {"unittest/required-skill": [True, True, False]}
+    original.skill_list = {"example/required-skill": [True, True, False]}
     original.force_use_skill = True
     original.meta_set_skill_usage(
         original.get_skill_usage(),
         validated=True,
-        reasons={"unittest/required-skill": "No applicable work remained."},
+        reasons={"example/required-skill": "No applicable work remained."},
     )
     persisted_meta = original.meta_data.copy()
 
     restored = _make_precheck_gate_stage(tmp_path, [])
-    restored.skill_list = {"unittest/required-skill": [False, False, False]}
+    restored.skill_list = {"example/required-skill": [False, False, False]}
     restored.force_use_skill = True
     restored.meta_data = persisted_meta
 
     assert restored.restore_skill_usage() is True
     assert restored.skill_list == {
-        "unittest/required-skill": [True, True, False]
+        "example/required-skill": [True, True, False]
     }
     assert restored.is_skill_usage_validated() is True
 
     stale = _make_precheck_gate_stage(tmp_path, [])
-    stale.skill_list = {"unittest/required-skill": [False, False, False]}
+    stale.skill_list = {"example/required-skill": [False, False, False]}
     stale.meta_data = {
         "skill_usage": {
-            "unittest/required-skill": {
+            "example/required-skill": {
                 "list": True,
                 "read": True,
                 "use": True,
@@ -2344,15 +2320,21 @@ def test_skill_usage_restore_accepts_only_current_evidence_contract(tmp_path):
 
     assert stale.restore_skill_usage() is False
     assert stale.skill_list == {
-        "unittest/required-skill": [False, False, False]
+        "example/required-skill": [False, False, False]
     }
     assert "skill_usage" not in stale.meta_data
 
 
-def test_stage_activation_invalidates_previous_current_test_report(tmp_path):
-    current_report = tmp_path / ".ucagent/current_test_report.json"
-    current_report.parent.mkdir()
-    current_report.write_text('{"stale": true}', encoding="utf-8")
+def test_stage_activation_invalidates_plugin_transient_result(tmp_path):
+    """Stage initialization calls the active plugin's hook with the workspace."""
+    transient = tmp_path / "example-result.json"
+    transient.write_text('{"stale": true}', encoding="utf-8")
+
+    def clear_result(workspace):
+        """Remove just this plugin's cached result before a stage starts."""
+        assert workspace == str(tmp_path)
+        transient.unlink()
+
     stage = VerifyStage.__new__(VerifyStage)
     stage.workspace = str(tmp_path)
     stage.pre_cmds = []
@@ -2362,20 +2344,21 @@ def test_stage_activation_invalidates_previous_current_test_report(tmp_path):
     stage.name = "new-stage"
     stage.reference_file_patterns = []
     stage.reference_files = {}
-    stage.vmanager = SimpleNamespace(runtime_hooks=[TestProtocolRuntimeHook()], stages=[stage], ucagent_info={})
+    stage.vmanager = SimpleNamespace(runtime_hooks=[SimpleNamespace(on_stage_start=clear_result)],
+                                     stages=[stage], ucagent_info={})
 
     stage.on_init()
 
-    assert not current_report.exists()
+    assert not transient.exists()
 
 
 def test_set_skill_usage_rejects_unobserved_claims(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
-    stage.skill_list = {"unittest/required-skill": [True, True, False]}
+    stage.skill_list = {"example/required-skill": [True, True, False]}
     stage.force_use_skill = True
     skill_dir = os.path.join(
         fc.get_workspace_skill_root(str(tmp_path)),
-        "unittest/required-skill",
+        "example/required-skill",
     )
     os.makedirs(skill_dir)
     open(os.path.join(skill_dir, "SKILL.md"), "w", encoding="utf-8").close()
@@ -2385,11 +2368,11 @@ def test_set_skill_usage_rejects_unobserved_claims(tmp_path):
     manager.stages = [stage]
 
     result = manager.set_current_stage_skill_usage({
-        "unittest/required-skill": {"list": True, "read": True, "use": True},
+        "example/required-skill": {"list": True, "read": True, "use": True},
     })
 
     assert "has not passed `Check`" in result
-    assert stage.skill_list["unittest/required-skill"] == [True, True, False]
+    assert stage.skill_list["example/required-skill"] == [True, True, False]
 
 
 def test_stage_manager_warns_on_undeclared_stage_args():

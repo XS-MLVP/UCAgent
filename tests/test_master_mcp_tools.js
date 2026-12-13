@@ -92,7 +92,7 @@ for (const backend of ['codex', 'opencode', 'claude', 'langchain', 'blank']) {
   }
 }
 
-for (const selector of ['toffee-ut:ut', 'formal:formal', 'unittest:vibe', 'unittest:incremental']) {
+for (const selector of ['toffee-ut:ut', 'formal:formal', 'toffee-ut:adopt', 'toffee-ut:review']) {
   test(`${selector}: preset selection keeps workflow separate from config`, () => {
     const page = launchPage('codex', false);
     const plugin = selector.split(':')[0];
@@ -169,14 +169,14 @@ test('unset stage resumes progress and an explicit zero remains numeric', () => 
 
 test('multiple applications survive single and batch previews and submissions', () => {
   const page = launchPage('blank', false);
-  page.evaluate(`state.launchConfig.applications = ['unittest', 'toffee-ut:ut'];
+  page.evaluate(`state.launchConfig.applications = ['formal', 'toffee-ut:ut'];
     renderDynamicLaunchSettings(state.launchConfig);`);
   for (const preview of [page.evaluate('buildCommandPreview()'), page.evaluate('state.batchMode = true; buildBatchCommandPreview()')]) {
-    assert.match(preview, /--application unittest --application toffee-ut:ut/);
+    assert.match(preview, /--application formal --application toffee-ut:ut/);
     assert.ok(!preview.includes('--workflow'));
   }
-  assert.deepEqual(Array.from(page.evaluate('collectLaunchPayload().applications')), ['unittest', 'toffee-ut:ut']);
-  assert.deepEqual(Array.from(page.evaluate('collectBatchLaunchPayload(state.batchItems[0]).applications')), ['unittest', 'toffee-ut:ut']);
+  assert.deepEqual(Array.from(page.evaluate('collectLaunchPayload().applications')), ['formal', 'toffee-ut:ut']);
+  assert.deepEqual(Array.from(page.evaluate('collectBatchLaunchPayload(state.batchItems[0]).applications')), ['formal', 'toffee-ut:ut']);
 });
 
 

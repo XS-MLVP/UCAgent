@@ -74,10 +74,10 @@ def test_default_workflow_helper_renders_workspace_search_path(sample, tmp_path,
 
 
 @pytest.mark.parametrize("saved, explicit, expected", [
-    (["toffee-ut", "unittest:vibe"], None, ["toffee-ut", "unittest:vibe"]),
+    (["formal", "toffee-ut:adopt"], None, ["formal", "toffee-ut:adopt"]),
     ([], None, []),
-    (["unittest:vibe"], ["toffee-ut:ut"], ["toffee-ut:ut"]),
-    (["unittest:vibe"], [], []),
+    (["toffee-ut:adopt"], ["toffee-ut:ut"], ["toffee-ut:ut"]),
+    (["toffee-ut:adopt"], [], []),
 ])
 def test_relaunch_recovers_saved_application_composition(tmp_path, monkeypatch, saved, explicit, expected):
     """Workspace-only relaunch preserves selection, including empty lists and explicit replacements."""
@@ -85,7 +85,7 @@ def test_relaunch_recovers_saved_application_composition(tmp_path, monkeypatch, 
     original = tmp_path / "standalone/workspace"
     (original / ".ucagent").mkdir(parents=True)
     (original / ".ucagent/ucagent_info.json").write_text(json.dumps({
-        "dut_name": "Adder", "workflow_ref": "unittest:vibe" if saved else None,
+        "dut_name": "Adder", "workflow_ref": "toffee-ut:adopt" if saved else None,
         "applications": saved, "stage_index": 1, "all_completed": False,
     }))
     ws = server._register_relaunch_workspace_from_path(str(original))
