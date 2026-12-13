@@ -27,24 +27,21 @@ def assert_diagnosis(result):
         assert len(result[field]) <= 2000
 
 
-@pytest.mark.parametrize('phase', sorted(PHASE_MODULE))
-def test_missing_inputs_explain_every_project_phase(tmp_path, phase):
-    """No public project audit may report English-only failure or claim success on absent evidence."""
-    result = audit_project(tmp_path, 'Block', phase=phase)
-    assert result['phase'] == phase
-    assert_diagnosis(result)
-
-
-def test_registered_workflow_phases_have_concrete_recovery():
-    """Auxiliary workflows share the same result contract as the project audits."""
+def test_registered_workflow_phases_have_concrete_recovery(tmp_path):
+    """Every registered phase has guidance and every project audit rejects missing evidence."""
     from toffee_ut.checkers.rules import adoption, bug_review, case_publication
 
     assert sum(map(len, PROJECT_PHASES.values())) == len(PHASE_MODULE), 'A phase has two rule modules'
     assert WORKFLOW_GUIDANCE.keys() == adoption.STAGES.keys() | bug_review.STAGES.keys() | case_publication.STAGES.keys()
     assert WORKFLOW_GUIDANCE.keys().isdisjoint(PHASE_MODULE)
-    for phase in PHASE_MODULE.keys() | WORKFLOW_GUIDANCE.keys():
+    for phase in sorted(PHASE_MODULE.keys() | WORKFLOW_GUIDANCE.keys()):
         impact, recovery = phase_guidance(phase)
         assert all(re.search(r'[\u3400-\u9fff]', text) for text in (impact, recovery)), phase
+        if phase in PHASE_MODULE:
+            (tmp_path / phase).mkdir()
+            result = audit_project(tmp_path / phase, 'Block', phase=phase)
+            assert result['phase'] == phase
+            assert_diagnosis(result)
 
 
 @pytest.mark.parametrize('checker', [

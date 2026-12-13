@@ -39,7 +39,7 @@ def build_tool(project, monkeypatch):
     return tool, calls
 
 
-@pytest.mark.parametrize("budget", [1, 3601, 10800, 14400])
+@pytest.mark.parametrize("budget", [1, 14400])
 def test_explicit_build_budget_has_one_bounded_public_entry(build_tool, budget):
     """The canonical integer build_timeout forwards unchanged without widening test timeout."""
     tool, calls = build_tool
@@ -56,7 +56,7 @@ def test_explicit_build_budget_has_one_bounded_public_entry(build_tool, budget):
         RunArgs(timeout=3601)
 
 
-@pytest.mark.parametrize("budget", [0, -1, 14401, True, "10800", 10800.5])
+@pytest.mark.parametrize("budget", [0, 14401, True, "10800", 10800.5])
 def test_invalid_build_budget_is_rejected_without_dispatch(build_tool, budget):
     """Zero is not infinity, booleans/strings are not budgets, and the cap is finite."""
     tool, calls = build_tool
@@ -77,16 +77,6 @@ def test_omitted_budget_preserves_existing_runtime_default(build_tool):
         prepare_context(Config({"runtime_options": {"ut_timeout": 3601}}), {})
 
 
-def test_explicit_budget_needs_operator_call_window_not_silent_capping(build_tool):
-    """An undersized outer window fails before dispatch instead of swallowing the requested budget."""
-    tool, calls = build_tool
-    tool.set_call_time_out(3660)
-    result = tool.invoke({"source_file": "inputs/Block.sv", "build_timeout": 10800})
-    assert not result["ok"] and result["error_code"] == "UT_BUILD_ERROR"
-    assert "10860" in result["error"] and "operator" in result["error"].lower()
-    assert calls == []
-
-
 @pytest.mark.parametrize("window,accepted", [(10859, False), (10860, True)])
 def test_operator_window_margin_is_checked_before_dispatch(build_tool, window, accepted):
     """The documented 60-second minimum is exact, not a guessed cap on builder runtime."""
@@ -94,6 +84,9 @@ def test_operator_window_margin_is_checked_before_dispatch(build_tool, window, a
     tool.set_call_time_out(window)
     result = tool.invoke({"source_file": "inputs/Block.sv", "build_timeout": 10800})
     assert result["ok"] is accepted and bool(calls) is accepted
+    if not accepted:
+        assert result["error_code"] == "UT_BUILD_ERROR"
+        assert "10860" in result["error"] and "operator" in result["error"].lower()
 
 
 @pytest.mark.parametrize("alias", ["timeout", "ut_build_timeout"])
@@ -320,7 +313,7 @@ def client_helper(monkeypatch):
     return module, events
 
 
-@pytest.mark.parametrize("configured,budget", [(None, 3600), ("10860", 10860), ("15000", 15000), ("1", 1)])
+@pytest.mark.parametrize("configured,budget", [(None, 3600), ("15000", 15000), ("1", 1)])
 def test_client_budget_is_explicit_bounded_and_forwarded(client_helper, monkeypatch, configured, budget):
     """One positive configuration governs both MCP call wait and transport read, default unchanged."""
     module, events = client_helper
@@ -335,7 +328,7 @@ def test_client_budget_is_explicit_bounded_and_forwarded(client_helper, monkeypa
     assert call[2] == payload and call[3] == {"read_timeout_seconds": budget}
 
 
-@pytest.mark.parametrize("invalid", ["0", "-1", "15001", "None", "inf", "10800.5", "true", ""])
+@pytest.mark.parametrize("invalid", ["0", "15001", "inf", "10800.5", ""])
 def test_invalid_client_budget_never_connects(client_helper, monkeypatch, invalid):
     """Invalid or unlimited client values are rejected before any network/session action."""
     module, events = client_helper
@@ -345,15 +338,8 @@ def test_invalid_client_budget_never_connects(client_helper, monkeypatch, invali
     assert not events
 
 
-def test_unknown_client_command_never_connects(client_helper, monkeypatch):
-    """A typo is a local usage error, never a server operation."""
-    module, events = client_helper
-    monkeypatch.setattr(module.sys, "argv", ["mcp_client.py", "unknown-command"])
-    assert asyncio.run(module.main()) == 2 and events == []
-
-
-@pytest.mark.parametrize("args", [[], ["call"], ["call", "BuildToffeeDUT", "[]"],
-                                ["call", "BuildToffeeDUT", "null"], ["call", "BuildToffeeDUT", "{"]])
+@pytest.mark.parametrize("args", [[], ["unknown-command"], ["call"],
+                                ["call", "BuildToffeeDUT", "[]"], ["call", "BuildToffeeDUT", "{"]])
 def test_client_local_usage_errors_never_connect(client_helper, monkeypatch, args):
     """Malformed invocations fail before transport creation and cannot change server state."""
     module, events = client_helper

@@ -14,24 +14,27 @@ from toffee_ut.tools import UTProject
 from ucagent.util.config import Config
 
 
-@pytest.mark.parametrize("body", ["pass", "assert True", "assert 1 == 1", "return None", "...",
-                                  '"Only a docstring"', "pass\n    assert True\n    return None"])
-def test_vacuous_bodies_cannot_pass_implementation_audit(project, body):
-    """Successful collection or fixture registration cannot credit an empty scenario."""
+def test_vacuous_bodies_cannot_pass_implementation_audit(project):
+    """Distinguish empty tests from delegated checks in the same project source."""
     test = project / "ut_project/testbenches/block/tests/test_contract.py"
-    test.write_text('import pytest\n@pytest.mark.scenario("S1")\ndef test_value():\n    ' + body + '\n')
+    test.write_text('''import pytest
+@pytest.mark.scenario("S1")
+def test_value():
+    pass
+    assert True
+    return None
+def test_literal(): assert 1 == 1
+def test_stub(): ...
+def test_docstring(): "Only a docstring"
+def test_helper(env): verify_response(env)
+def test_result(env, expected): assert env.result == expected
+async def test_async(env): await verify_response(env)
+def test_return(env): return check_response(env)
+''')
+    assert set(non_verifying_tests(test)) == {'test_value', 'test_literal', 'test_stub', 'test_docstring'}
     result = audit_project(project, "Block", phase="tests")
     assert not result["ok"] and result["error_code"] == "UT_TEST_UNIMPLEMENTED"
     assert "test_value" in result["error"]
-
-
-@pytest.mark.parametrize("body", ["verify_response(env)", "assert env.result == expected",
-                                  "await verify_response(env)", "return check_response(env)"])
-def test_delegated_verification_does_not_require_inline_assert(tmp_path, body):
-    """Helpers, fixtures with consumed results and asynchronous comparisons remain valid."""
-    path = tmp_path / "test_helper.py"
-    path.write_text("async def test_response(env, expected):\n    " + body + "\n")
-    assert non_verifying_tests(path) == {}
 
 
 @pytest.mark.parametrize("mutation", ["self_authored", "url", "changed_input", "forged_record", "missing_record"])

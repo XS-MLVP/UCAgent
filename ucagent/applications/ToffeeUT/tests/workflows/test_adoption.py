@@ -75,13 +75,10 @@ def test_adoption_accepts_unregistered_project_and_has_no_execution_tools(tmp_pa
 
 
 @pytest.mark.parametrize("skills", [False, True])
-@pytest.mark.parametrize("chosen,phases", [
-    (["env_fixture_implementation", "evaluate_env_fixture"], ["environment_impl", "env_selftest"]),
-    (["implemente_function_checks_in_batch"], ["coverage_checks"]),
-    (["functional_specification_review"], ["specification_review"]),
-])
-def test_explicit_child_selection_does_not_run_parent_acceptance_or_siblings(tmp_path, monkeypatch, skills, chosen, phases):
-    """Any task-selected child remains independent; omitted stages are skipped, not completed."""
+def test_explicit_child_selection_does_not_run_parent_acceptance_or_siblings(tmp_path, monkeypatch, skills):
+    """Selecting children across parents runs only those checks in workflow order."""
+    chosen = ["functional_specification_review", "implemente_function_checks_in_batch",
+              "env_fixture_implementation", "evaluate_env_fixture"]
     result = prepare(tmp_path, monkeypatch, **{
         "skill.use_skill": skills, "runtime_options.ut_task": "Repair monitor sampling",
         "runtime_options.ut_task_stages": list(reversed(chosen))})
@@ -93,7 +90,8 @@ def test_explicit_child_selection_does_not_run_parent_acceptance_or_siblings(tmp
         stages = get_root_stage(result.cfg, str(tmp_path), ReadTextFile(str(tmp_path)), registry).get_substages()
         active = [stage for stage in stages if not stage.is_skipped()]
         assert [stage.name for stage in active] == chosen
-        assert [stage.checker[0].phase for stage in active] == phases
+        assert [stage.checker[0].phase for stage in active] == [
+            "specification_review", "coverage_checks", "environment_impl", "env_selftest"]
         assert all(not stage.is_completed() for stage in stages)
         assert "Repair monitor sampling" in result.cfg.mission.prompt.system
         if not skills:

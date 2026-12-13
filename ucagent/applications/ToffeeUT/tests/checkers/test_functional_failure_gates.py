@@ -72,8 +72,7 @@ def test_same_class_from_other_package_cannot_earn_credit(functional_evidence, p
     assert data['native_coverage']['line']['found'] == 0
 
 
-@pytest.mark.parametrize("phase", ["api_tests", "random"])
-@pytest.mark.parametrize('index_only', [False, True])
+@pytest.mark.parametrize('phase,index_only', [('api_tests', False), ('random', True)])
 def test_confirmed_rtl_fail_is_executed_without_changing_raw_verdict(functional_evidence, phase, index_only):
     """Valid directed failures need no complete selection, coverage goal or residual closure."""
     evidence = functional_evidence
@@ -134,12 +133,12 @@ REJECTION_REASONS = {
 }
 
 
-@pytest.mark.parametrize("phase", ["api_tests", "random"])
-@pytest.mark.parametrize("invalid", [
-    "unconfirmed", "verification", "missing_issue", "closed_issue", "historical_issue", "other_issue_node",
-    "inferred_requirement", "missing_waveform", "missing_analysis", "wrong_value", "ERROR", "INCOMPLETE", "UNCERTAIN",
-    "missing_native", "other_native_class", "unmanifested_source", "other_manifest_class", "missing_manifest",
-    "wrong_role", "wrong_scenario", "missing_scenario", "selftest", "other_dut",
+# Both stages use the same CASE attribution rules. Exercise them once in full,
+# then check the random stage's own selection rules and its handoff to attribution.
+@pytest.mark.parametrize("phase,invalid", [
+    *(('api_tests', reason) for reason in REJECTION_REASONS),
+    *(('random', reason) for reason in ('wrong_role', 'wrong_scenario', 'selftest', 'missing_native',
+                                        'missing_manifest', 'UNCERTAIN', 'missing_issue', 'wrong_value')),
 ])
 def test_unproved_or_infrastructure_failures_are_not_functional_credit(functional_evidence, phase, invalid):
     """A raw FAIL or an issue's rtl label alone must never waive the established prerequisites."""
@@ -201,13 +200,12 @@ def test_unproved_or_infrastructure_failures_are_not_functional_credit(functiona
         evidence.validator.assert_called_once()
 
 
-@pytest.mark.parametrize('body', ['pass', 'assert True', 'return None'])
-def test_random_pass_needs_an_implemented_test(functional_evidence, body):
+def test_random_pass_needs_an_implemented_test(functional_evidence):
     """A random-only task cannot count a passing empty test with a native registration."""
     evidence = functional_evidence
     evidence.case['status'] = 'PASS'
     evidence.case['phases']['call']['outcome'] = 'passed'
-    (evidence.root / evidence.node.partition('::')[0]).write_text(f'def test_value():\n    {body}\n')
+    (evidence.root / evidence.node.partition('::')[0]).write_text('def test_value():\n    assert True\n')
     passed, result = check_gate(evidence, 'random')
     assert not passed and result['observed']['vacuous_nodes'] == [evidence.node], result
 
@@ -337,11 +335,9 @@ def test_delivery_uses_the_same_rtl_waveinfo_validation(functional_evidence):
         delivery_data(evidence.workspace, "Block", "ut_project")
 
 
-@pytest.mark.parametrize("phase", ["api_tests", "random"])
-@pytest.mark.parametrize("body", [
-    'pytest.fail("pending implementation")',
-    'assert False, "pending implementation"',
-    'raise AssertionError("pending implementation")',
+@pytest.mark.parametrize("phase,body", [
+    ('api_tests', 'pytest.fail("pending implementation")'),
+    ('random', 'assert False, "pending implementation"'),
 ])
 def test_rtl_issue_cannot_give_failure_only_templates_functional_execution_credit(functional_evidence, phase, body):
     """The RTL FAIL exception must retain the implemented-test gate's known-empty-body safeguard."""

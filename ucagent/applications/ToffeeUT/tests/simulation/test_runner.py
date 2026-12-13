@@ -94,32 +94,32 @@ def test_partial_selection_and_source_edits_cannot_reuse_full_green(project):
         current_run(project, "ut_project")
 
 
-@pytest.mark.parametrize("failure", ["no_tests", "collection", "runtime"])
-def test_failed_launch_preserves_full_and_reports_attempt(project, monkeypatch, failure):
-    """A failed attempt retains full history and any existing delta for other cases."""
+def test_failed_launch_preserves_full_and_reports_attempt(project, monkeypatch):
+    """A preflight error and subsequent incomplete attempts preserve the same full and delta."""
     full = run_tests(project, "Block")
     assert full["ok"]
     test = project / "ut_project/testbenches/block/tests/test_contract.py"
     node = test.relative_to(project / "ut_project").as_posix() + "::test_value"
     assert run_tests(project, "Block", targets=[node])["ok"]
     before = read_run_state(project, "ut_project", "Block")
-    if failure == "no_tests":
-        result = run_tests(project, "Block", keyword="does_not_exist")
-        assert not result["ok"]
-    elif failure == "collection":
-        test.write_text('raise RuntimeError("collection-time failure")\n')
-        result = run_tests(project, "Block")
-        assert not result["ok"]
-    else:
-        def unavailable():
-            """Fail before any test process starts."""
-            raise ValueError("runtime unavailable")
-        monkeypatch.setattr("toffee_ut.simulation.pytest_runner.runtime_info", unavailable)
-        with pytest.raises(ValueError):
+    def unavailable():
+        """Fail before any test process starts."""
+        raise ValueError("runtime unavailable")
+
+    with monkeypatch.context() as missing:
+        missing.setattr("toffee_ut.simulation.pytest_runner.runtime_info", unavailable)
+        with pytest.raises(ValueError, match="runtime unavailable"):
             run_tests(project, "Block")
-        assert read_run_state(project, "ut_project", "Block") == before
-        return
+    assert read_run_state(project, "ut_project", "Block") == before
+
+    assert not run_tests(project, "Block", keyword="does_not_exist")["ok"]
+    empty = read_run_state(project, "ut_project", "Block")
+    assert empty["full"] == before["full"] and empty["delta"] == before["delta"]
+    assert empty["latest"]["status"] == "RUN_INCOMPLETE"
+    test.write_text('raise RuntimeError("collection-time failure")\n')
+    assert not run_tests(project, "Block")["ok"]
     state = read_run_state(project, "ut_project", "Block")
+    assert state["latest"]["run"] != empty["latest"]["run"]
     assert state["full"] == before["full"] and state["delta"] == before["delta"]
     assert state["latest"]["status"] == "RUN_INCOMPLETE"
     with pytest.raises(ValueError, match="RUN_INCOMPLETE"):
@@ -194,23 +194,24 @@ def test_targeted_runs_and_interrupted_attempts_do_not_displace_other_seeds(proj
     assert selected['record']['run'] == failed['run'] and selected['case_attempt']['status'] == 'CANCELLED'
 
 
-@pytest.mark.parametrize('source', ['fixtures.py', 'helpers/fixtures.py'])
-def test_grouped_project_fixture_edits_invalidate_full_evidence(project, source):
+def test_grouped_project_fixture_edits_invalidate_full_evidence(project):
     """Project-level providers outside testbenches are inputs to grouped projects too."""
     from toffee_ut.simulation.pytest_runner import RunSourceStale
 
     root = project / 'ut_project'
-    provider = root / source
-    provider.parent.mkdir(exist_ok=True)
-    provider.write_text('import pytest\n@pytest.fixture\ndef flag(): return True\n')
-    module = source[:-3].replace('/', '.')
-    (root / 'conftest.py').write_text(f'from ut_project.{module} import flag\n')
+    (root / 'helpers').mkdir()
+    (root / 'helpers/fixtures.py').write_text('FLAG = True\n')
+    (root / 'fixtures.py').write_text('import pytest\nfrom .helpers.fixtures import FLAG\n'
+                                      '@pytest.fixture\ndef flag(): return FLAG\n')
+    (root / 'conftest.py').write_text('from ut_project.fixtures import flag\n')
     (root / 'testbenches/block/tests/test_contract.py').write_text('def test_case(flag): assert flag\n')
     assert run_tests(project, 'Block')['tests'] == {'PASS': 1}
-    provider.write_text(provider.read_text().replace('True', 'False'))
+    (root / 'helpers/fixtures.py').write_text('FLAG = False\n')
+    provider = root / 'fixtures.py'
+    provider.write_text(provider.read_text().replace('return FLAG', 'return bool(FLAG)'))
     with pytest.raises(RunSourceStale) as stale:
         current_run(project, 'ut_project', 'Block', full=True)
-    assert source in stale.value.changed
+    assert {'fixtures.py', 'helpers/fixtures.py'} <= set(stale.value.changed)
     assert run_tests(project, 'Block')['tests'] == {'FAIL': 1}
 
 

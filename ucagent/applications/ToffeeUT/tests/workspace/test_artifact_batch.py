@@ -248,16 +248,17 @@ def test_coverage_rejects_bad_evidence_and_scopes_without_writing(project, write
     assert not (project / 'ut_project/docs/reviews/Block-stage-evidence.md').exists()
 
 
-def test_large_coverage_batch_returns_bounded_results(project, writer, checked_evidence, native_request):
-    """More than the DCache line count is generated locally rather than returned as tool text."""
+def test_large_coverage_batch_returns_bounded_results(project, writer, checked_evidence, native_request, coverage_stress):
+    """The complete review goes to disk even when its rows would overflow the tool response."""
+    lines = 32_000 if coverage_stress else 512
     artifact = checked_evidence['manifest']['artifacts'][0]
     native = Path(artifact['path'])
-    native.write_bytes(b"# SystemC::Coverage-3\nC '\x01f\x02inputs/Block.sv\x01l\x021\x01t\x02line\x01S\x022-32000' 0\n")
+    native.write_text(f"# SystemC::Coverage-3\nC '\x01f\x02inputs/Block.sv\x01l\x021\x01t\x02line\x01S\x022-{lines}' 0\n")
     artifact['sha256'] = digest(native)
     result = apply(writer, native_request)
-    assert result['coverage']['entries'] == 32000 and len(json.dumps(result)) < 3500
+    assert result['coverage']['entries'] == lines and len(json.dumps(result)) < 3500
     path = project / result['path']
-    assert len(read_spec(path, 'stage_evidence', 'Block')['reviews']['line_coverage']['uncovered']) == 32000
+    assert len(read_spec(path, 'stage_evidence', 'Block')['reviews']['line_coverage']['uncovered']) == lines
     assert coverage_data(project, 'ut_project', 'Block', checked_evidence)['review']['unreviewed_total'] == 0
 
 

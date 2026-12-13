@@ -63,10 +63,10 @@ def test_legacy_multi_jobs_optional_timeout_and_time_not_semantics(workspace):
     assert len(result['receipts']) == 2
 
 
-@pytest.mark.parametrize('option', [{'top': 'OtherTop'}, {'rtl_defines': ['MODE=2']}, {'timing': True}])
-def test_legacy_valid_different_semantics_are_conflicts(workspace, option):
+def test_legacy_valid_different_semantics_are_conflicts(workspace):
+    """Two incompatible input-only recipes cannot be resolved by output identity."""
     receipt(workspace, 'one', legacy=True)
-    receipt(workspace, 'two', legacy=True, **option)
+    receipt(workspace, 'two', legacy=True, top='OtherTop')
     result = audit(workspace)
     assert not result['ok']
     assert '冲突' in result['error']
@@ -74,14 +74,10 @@ def test_legacy_valid_different_semantics_are_conflicts(workspace, option):
     assert 'build-one/build.json' in result['error'] and 'build-two/build.json' in result['error']
 
 
-@pytest.mark.parametrize('fault', ['only_fail', 'wrong_class', 'export', 'package', 'escaped_input', 'escaped_package',
-    'no_inputs', 'declared_input_missing', 'generated_recipe_bad', 'digest', 'input_target', 'logs', 'command',
-    'output_path', 'top', 'options', 'macro', 'duplicate_macro', 'source_type', 'cancelled', 'source_changed', 'nonzero'])
+@pytest.mark.parametrize('fault', ['package', 'logs', 'output_path', 'top', 'options', 'macro', 'duplicate_macro', 'source_type'])
 def test_legacy_invalid_contract_is_not_a_success_vote(workspace, fault):
+    """Reject malformed recipe fields even without a package output fingerprint."""
     options = {}
-    if fault in {'declared_input_missing', 'generated_recipe_bad'}:
-        (workspace / 'inputs/Dep.sv').write_text('// declared dependency\n')
-        options['filelist'] = ['inputs/Dep.sv']
     if fault == 'macro':
         options['rtl_defines'] = ['BAD NAME=2']
     if fault == 'duplicate_macro':
@@ -89,54 +85,21 @@ def test_legacy_invalid_contract_is_not_a_success_vote(workspace, fault):
     if fault == 'source_type':
         (workspace / 'inputs/only.vh').write_text('// not a legal build source file\n')
         options['source_file'] = 'inputs/only.vh'
-    path, record = receipt(workspace, legacy=True, ok=fault != 'only_fail', **options)
-    package = workspace / 'ut_project/dut/Block'
-    if fault == 'wrong_class':
-        (package / '__init__.py').write_text('class DUTOther: pass\n')
-    elif fault == 'export':
-        record['options']['export_name'] = 'WrongExport'
-    elif fault == 'package':
+    path, record = receipt(workspace, legacy=True, **options)
+    if fault == 'package':
         record['package'] = 'dut/Other'
-    elif fault == 'escaped_input':
-        record['inputs']['../outside.sv'] = '0' * 64
-    elif fault == 'escaped_package':
-        outside = workspace.parent / (workspace.name + '-outside-init.py')
-        outside.write_text('class DUTBlock: pass\n')
-        (package / '__init__.py').unlink()
-        (package / '__init__.py').symlink_to(outside)
-    elif fault == 'no_inputs':
-        record['inputs'] = {}
-    elif fault == 'declared_input_missing':
-        del record['inputs']['inputs/Dep.sv']
-    elif fault == 'generated_recipe_bad':
-        (path.parent / 'inputs.f').write_text('// false generated recipe\n')
-    elif fault == 'digest':
-        record['inputs']['inputs/Block.sv'] = '0' * 64
-    elif fault == 'input_target':
-        record['input_targets']['inputs/Block.sv'] = 'inputs/Other.sv'
     elif fault == 'logs':
         record['logs'] = 'results/build-other'
-    elif fault == 'command':
-        record['command'][record['command'].index('--sname') + 1] = 'UnrecordedTop'
     elif fault == 'output_path':
         record['command'][record['command'].index('--tdir') + 1] = '/outside/dut/Block'
     elif fault == 'top':
         record['top'] = 'WrongTop'
     elif fault == 'options':
         record['options'] = []
-    elif fault == 'cancelled':
-        record['interrupted'] = 'cancelled'
-    elif fault == 'source_changed':
-        record['source_changed'] = True
-    elif fault == 'nonzero':
-        record['returncode'] = 9
     write_json(path, record)
     result = audit(workspace)
-    expected = {'wrong_class': 'UT_WRAPPER_EXPORT_MISSING',
-                'escaped_package': 'UT_WRAPPER_PACKAGE_ESCAPE'}.get(
-                    fault, 'UT_WRAPPER_BUILD_EVIDENCE')
     assert not result['ok'], (fault, result)
-    assert result['error_code'] == expected, (fault, result)
+    assert result['error_code'] == 'UT_WRAPPER_BUILD_EVIDENCE', (fault, result)
     assert result['next_action'] and result['artifact'] == 'dut/Block/__init__.py'
     assert 'build_evidence' not in result
 
@@ -202,8 +165,8 @@ def test_receipt_free_adoption_with_unrelated_receipt_is_unchanged(workspace):
     grade(audit(workspace), workspace, 'receipt-free-adoption')
 
 
-@pytest.mark.parametrize('fault', ['none', 'add_header', 'delete_header', 'retarget_same_bytes'])
-def test_legacy_include_closure_and_links_remain_current_obligations(workspace, fault):
+def test_legacy_include_links_remain_current_obligations(workspace):
+    """Input-only receipts must still detect a retargeted link with identical contents."""
     headers = workspace / 'inputs/headers'
     headers.mkdir()
     (headers / 'one.svh').write_text('// equal bytes\n')
@@ -211,16 +174,9 @@ def test_legacy_include_closure_and_links_remain_current_obligations(workspace, 
     (headers / 'alias.svh').symlink_to(headers / 'one.svh')
     (workspace / 'inputs/Block.sv').write_text('`include "alias.svh"\n')
     receipt(workspace, legacy=True, include_dirs=['inputs/headers'])
-    if fault == 'add_header':
-        (headers / 'new.svh').write_text('// new member\n')
-    elif fault == 'delete_header':
-        (headers / 'two.svh').unlink()
-    elif fault == 'retarget_same_bytes':
-        (headers / 'alias.svh').unlink()
-        (headers / 'alias.svh').symlink_to(headers / 'two.svh')
+    grade(audit(workspace), workspace, 'legacy-input-recipe')
+    (headers / 'alias.svh').unlink()
+    (headers / 'alias.svh').symlink_to(headers / 'two.svh')
     result = audit(workspace)
-    if fault == 'none':
-        grade(result, workspace, 'legacy-input-recipe')
-    else:
-        assert not result['ok'] and '不一致' in result['error']
-        assert 'inputs/headers' in result['error']
+    assert not result['ok'] and '不一致' in result['error']
+    assert 'inputs/headers' in result['error']

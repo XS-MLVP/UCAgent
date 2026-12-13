@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import sys
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -690,13 +689,15 @@ def test_guide_compact_example_matches_the_same_review_contract(native_review):
     assert inspect_review(native_review)["review"]["state"] == "complete"
 
 
-def test_half_million_points_use_indexed_matching_and_bounded_output(native_review, monkeypatch):
+def test_indexed_matching_and_bounded_output(native_review, monkeypatch, coverage_stress):
     """Scale is enforced by lookup budgets and compact output, not fragile wall-clock limits."""
     native = native_review["native"]
+    # Even the smaller input has more points than the 128 * 192 lookup budget.
+    per_metric = 250_000 if coverage_stress else 16_384
     with native.open("wb") as stream:
         stream.write(b"# SystemC::Coverage-3\n")
-        for index in range(500_000):
-            stream.write(point_bytes("branch" if index < 250_000 else "toggle", 10 + index % 64, f"bit[{index}]"))
+        for index in range(2 * per_metric):
+            stream.write(point_bytes("branch" if index < per_metric else "toggle", 10 + index % 64, f"bit[{index}]"))
     entry = native_review["entry"]
     entry["uncovered"] = [{**entry["uncovered"][0], "line": line} for line in range(10, 74)] + [group(metric, line)
         for metric in ("branch", "toggle") for line in range(10, 74)]
@@ -724,18 +725,14 @@ def test_half_million_points_use_indexed_matching_and_bounded_output(native_revi
         return value
 
     monkeypatch.setattr(specifications, "read_spec", counted)
-    start = time.perf_counter()
     report = coverage_data(native_review["workspace"], "ut_project", "Block", native_review["fixture_run"](),
                            directory=("toggle", {}, 0, 10))
     assert lookups > 0
     assert report["review"]["state"] == "complete", report["review"]
-    assert report["branch"]["found"] == report["toggle"]["found"] == 250_000
-    assert report["directory"]["groups_total"] == 64 and report["directory"]["uncovered_total"] == 250_000
+    assert report["branch"]["found"] == report["toggle"]["found"] == per_metric
+    assert report["directory"]["groups_total"] == 64 and report["directory"]["uncovered_total"] == per_metric
     assert len(report["directory"]["groups"]) == 10
     monkeypatch.setattr("toffee_ut.tools.coverage_info.coverage_data", lambda *args, **kwargs: report)
     page = coverage_tool(native_review)._run(metric="toggle", view="groups", limit=10)
     assert page["groups_total"] == 64 and len(page["groups"]) == 10
     assert len(json.dumps(page)) < 20_000
-    import resource
-    print({"zero_points": 500_064, "review_rows": len(entry["uncovered"]), "review_lookups": lookups,
-           "elapsed_seconds": time.perf_counter() - start, "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss})
