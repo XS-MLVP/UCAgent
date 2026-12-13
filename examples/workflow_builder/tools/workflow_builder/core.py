@@ -665,7 +665,7 @@ UCAGENT ?= $(PYTHON) $(UCAGENT_HOME)/ucagent.py
 OUT ?= output
 TARGET ?=
 SMOKE_TARGET ?= {example_target}
-WORKFLOW_WORKSPACE ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+WORKFLOW_WORKSPACE ?= $(CURDIR)
 RUNTIME_DUT := $(OUT)/.runtime_targets/$(TARGET)
 SESSION ?= {session}
 SETUP_SH ?= ./ucagent_setup.sh
@@ -910,8 +910,8 @@ def generate_runtime_config(data: dict[str, Any]) -> str:
         tools = {"GeneratedTools": raw_tools}
     else:
         tools = {}
-    tools.setdefault("RunTestCases", {"test_dir": ".workflow/tool_tests/cases"})
     config = {
+        "applications": [],
         "workflow": {
             "name": workflow["name"],
             "version": workflow["version"],
@@ -1179,8 +1179,6 @@ def run(self, **kwargs) -> dict:
 
 ```yaml
 tools:
-  RunTestCases:
-    test_dir: .workflow/tool_tests/cases
   GeneratedTools:
     - name: read_text_file_tool
       spec: .workflow/tool_specs/read_text_file_tool.yaml
@@ -3121,7 +3119,7 @@ def generate_environment_schema(data: dict[str, Any]) -> str:
                     "variable": "TMUX",
                 },
                 "mcp_server_port": {
-                    "description": "MCP server port; -1 disables the optional MCP server",
+                    "description": "MCP server port. Use -1 to select an available port automatically. Setting the port does not enable MCP.",
                     "type": "integer",
                     "required": True,
                     "default": -1,

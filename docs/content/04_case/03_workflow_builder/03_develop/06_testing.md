@@ -5,7 +5,7 @@
 
 ## 二次开发目标
 
-开发者应能根据修改责任域选择最小回归、为缺陷建立先失败后通过的 fixture、把新脚本接入 regression Makefile，并记录范围外既有失败。测试重点是证明母模块的输入、输出、边界和兼容，不是通过人工修复测试工作区获得绿色返回码。
+开发者应能根据修改责任域选择最小回归、为缺陷建立先失败后通过的 fixture、把新脚本接入 regression Makefile，并记录范围外既有失败。测试应证明母模块的输入、输出、边界和当前契约；手工修补测试工作区不能代替这些验证。
 
 ## 母工作流修改入口
 
@@ -13,8 +13,11 @@
 
 ## 回归入口
 
+从 UCAgent 源码根目录进入示例，使用已安装依赖的 Python 环境。路径设置见[安装与环境问题](../04_q_and_experience/01_installation_and_environment.md)。
+
 ```bash
-cd ~/work/UCAgent/examples/workflow_builder
+cd examples/workflow_builder
+make configure-check
 make regression
 ```
 
@@ -56,7 +59,7 @@ fixture 应小、稳定、单一错误。不要依赖网络、模型随机输出
 
 ## regression Makefile 代码分析与结构
 
-`regression/Makefile` 把每类协议测试定义为独立 target，再由 `all` 聚合。根 Makefile 的 `regression` 目标显式传入 UCAgent 虚拟环境 Python，避免系统 Python 版本和依赖与项目不一致。
+`regression/Makefile` 把每类协议测试定义为独立 target，再由 `all` 聚合。根 Makefile 的 `regression` 目标传入当前 `PYTHON`，默认是 `$(UCAGENT_VENV)/bin/python`，也可由本机配置或 Make 命令行覆盖。
 
 ```make
 all: contract stability checker_descriptions requirement_templates \
@@ -73,17 +76,17 @@ contract:
 
 `run_delivery_contract_regression.py` 是范围最大的确定性测试。它构造 workflow build 数据、生成完整工作流，并检查固定交付物、Make 目标、config、环境、文档、工具、Checker 和运行契约。适合发现新增模板破坏整体结构，但断言多，失败时要定位到具体契约而不是盲目更新预期字符串。
 
-当前该脚本存在一个既有断言，要求初始任务包含“禁止调用不存在的 ListFiles”。如果源码规则已经变化而测试未同步，应单独审查究竟是实现回归还是陈旧断言。本轮文档扩充只记录它，不借机修改母任务语义。
+脚本还核对初始任务使用 `PathList` 等真实工具，并检查“禁止调用不存在的 ListFiles”措辞；当前 `config.yaml` 保留这条提示。修改任务文字时应核对这类断言的意图，避免把拼写本身当成调用证据。
 
 ## stability 与 living plan 回归
 
-`run_builder_stability_regression.py` 验证重复构建、已有文件策略和生成结果稳定性。对于基于哈希的工具生成状态，第一次与第二次运行应产生可解释的 created/skipped，而不是每次无条件重写。
+`run_builder_stability_regression.py` 验证重复构建、已有文件策略和生成结果稳定性。对于基于哈希的工具生成状态，检查首次创建、`create_only` 跳过、`refresh_scaffold` 刷新未改骨架和拒绝改动文件。
 
 `run_living_plan_regression.py` 验证实现计划的阶段标记、追加行为和前序内容保护。新增阶段名或标记语法时必须增加相应 fixture，确保后阶段不能覆盖前阶段“问题与处理”。
 
 ## Checker 与 requirements 回归
 
-`run_checker_description_regression.py` 生成 Checker 后 import 类并检查 description/docstring，能发现“源码存在但 UCAgent 报 No description”的问题。运行它必须使用项目虚拟环境，否则系统 Python 可能因 `typing.NotRequired` 或依赖版本失败，这属于测试环境错误而非 Checker 业务失败。
+`run_checker_description_regression.py` 生成 Checker 后导入类并校验说明，可发现 UCAgent 报 `No description provided` 的问题。运行时使用安装了项目依赖的 Python 3.11+；先处理解释器或缺包错误，再判断 Checker 业务规则。
 
 `run_requirement_template_contract_regression.py` 验证用户需求模板能表达可复用模板、工具、Checker、环境和文档要求。修改 guide 模板或 manifest schema 时，应增加新字段的正向示例和缺失字段负向示例。
 
@@ -98,11 +101,16 @@ contract:
 `run_review_ui_regression.py` 在临时端口启动本地服务，通过 HTTP 请求检查 meta、state、设计文件、结构编辑、审批、建议、历史恢复和删除。测试还主动请求符号链接和 `../` 越界路径，预期返回 400。
 
 ```python
-response = request("GET", "/api/design-files/workflow%2F..%2Feval%2Fsummary.json")
-assert response.status == 400
+for unsafe_path in ("workflow%2Fconfig-link.yaml", "workflow%2F..%2Feval%2Fsummary.json"):
+    try:
+        request_json(base_url, f"/api/design-files/{unsafe_path}")
+    except HTTPError as exc:
+        assert exc.code == 400
+    else:
+        raise AssertionError(f"unsafe preview unexpectedly passed: {unsafe_path}")
 ```
 
-控制台测试应在退出时关闭服务器和浏览器 profile。tmp 中 lock 被浏览器并发删除时，清理器要容忍 `FileNotFoundError`；但服务线程未停止、端口仍监听则必须失败。
+此脚本通过 Python HTTP 客户端验证本地 API，不启动浏览器；退出时应关闭服务和线程。若另做浏览器验证，应关闭浏览器再清理 profile。
 
 ## 如何编写单一变量 fixture
 
@@ -128,11 +136,11 @@ with tempfile.TemporaryDirectory() as temporary:
 
 Tool 至少需要 spec validation、source compile/import、参数模型、正常调用、边界调用、失败结构、路径逃逸和重复运行。涉及外部程序时使用可控小命令、超时和临时 cwd。网络获取工具应把下载器与业务解析分开，用本地响应 fixture 测试，不在回归中依赖公网。
 
-对生成器测试还要验证 config 注册和 generation state。修改已有文件后再次生成，断言 preserve/replace 策略符合设计。多个工具批量生成时检查注册没有丢项或重复。
+对生成器测试还要验证 config 注册和 generation state。修改已有文件后再次生成，断言 `create_only` 保留源码，`refresh_scaffold` 拒绝修改过的文件；对显式 `force_replace` 验证替换结果。多个工具批量生成时检查注册没有丢项或重复。
 
 ## Checker 测试设计
 
-Checker 每项业务规则都要有正向和单一负向证据。先测试类可 import、继承 Checker、description/docstring 非空和构造参数匹配，再调用 check。异常输入应返回 `(False, evidence)`，而不是让 runner 崩溃。
+Checker 每项业务规则都要有正向和单一负向证据。先测试类可导入、继承 `Checker`、说明及 `do_check()` docstring 非空和构造参数匹配，再执行 direct 测试。预期的无效输入应返回 `(False, evidence)`。
 
 命令 Checker测试白名单拒绝、预期返回码、非预期返回码和超时。文件 Checker 测试相对路径、绝对路径、`..`、符号链接和缺失文件。结构 Checker 测试顶层类型、字段类型、缺字段和边界值。
 
@@ -144,9 +152,9 @@ config 测试未知 placeholder、双花括号、循环覆盖、父流程路径�
 
 ## 增量与版本管理测试设计
 
-在临时 workspace 初始化 eval 文件和两个正式文件，创建批准、启动 run、stage 候选并部署。断言正式哈希、backup 哈希、applied changes、run id 和 approval mapping。然后模拟第二个文件替换失败，确认第一个回滚。最后测试恢复会保存当前版本，删除只移除目标记录。
+在临时 workspace 初始化 eval 文件和两个正式文件，创建批准、启动 run、暂存候选并部署。断言正式和备份哈希、`applied_changes`、run ID 和批准映射。可以模拟第二个文件在部署时替换失败，检查第一个回滚。分别验证恢复会保存当前版本、列表隐藏保留备份、归档删除保留元数据。
 
-部署后回归失败的状态机测试必须证明流程不会停在 pending 或重复同一命令。可以用固定失败/成功脚本和 attempt 计数模拟两次修复。
+部署后的回归失败与部署中途回滚应分开测试。用固定失败/成功脚本模拟在新 attempt 修复；另测超授权或外部阻塞时，报告和真实回执能证明本轮以失败或阻塞结束。
 
 ## 从缺陷到回归的完整例子
 
@@ -170,12 +178,12 @@ config 测试未知 placeholder、双花括号、循环覆盖、父流程路径�
 
 | 脚本 | 保护的母工作流契约 | 扩展方法 |
 | --- | --- | --- |
-| `run_builder_runtime_directory_regression.py` | Builder 创建的子工作流运行目录、Python package/import 骨架和基本路径归属 | 新增固定运行目录或 package 时，在临时 workspace 构建并 import 真实生成类，不只查文件名。 |
-| `run_builder_stability_regression.py` | 限制命令、计划追加、GuideDoc 契约、Tool 生成安全和重复构建稳定性 | 对 preserve/replace、哈希、路径或详细度算法的修改，增加首次/第二次/文件漂移三组对照。 |
+| `run_builder_runtime_directory_regression.py` | 验证 `config.common.agent.loop_settings`、拒绝未限定的配置，以及 Builder 自动创建 `.workflow/tool_tests/logs` | 涉及目录或循环配置时，在隔离工作区验证生成 YAML 和实际路径。 |
+| `run_builder_stability_regression.py` | 限制命令、计划追加、GuideDoc 契约、Tool 生成安全和重复构建稳定性 | 修改已有文件策略、哈希、路径或详细度逻辑时，比较首次、重跑与源码漂移。 |
 | `run_checker_description_regression.py` | 生成 Checker 的类 description、方法 docstring、import 和基本运行协议 | 新增 renderer/rule type 时生成该类型并真实 import，防止再出现 `No description provided` 运行失败。 |
 | `run_delivery_contract_regression.py` | 从中心设计到完整子工作流的广泛交付契约：骨架、config、Tool、Checker、GuideDoc、docs、Make 和迁移 | 只增加真正的跨组件不变量；单模块细节放入组件脚本，避免陈旧提示字符串成为伪契约。 |
 | `run_documentation_regression.py` | 本 `docs/` 信息架构、链接/图片、开发文档详细度、源码分析与动态组件清单 | 新文档加入 REQUIRED；新 stage/UCTool/Checker/GuideDoc/regression 应通过动态盘点要求对应开发文档出现类名或文件名。 |
-| `run_environment_setup_regression.py` | Workflow Builder 根 `setup.py`、`.workflow_builder/local.mk`、交互/非交互配置、命令行覆盖和秘密边界 | 为每个新环境字段测试默认、持久化、show/check、非法值和旧配置兼容。 |
+| `run_environment_setup_regression.py` | Workflow Builder 根 `setup.py`、`.workflow_builder/local.mk`、非交互配置、命令行覆盖和秘密边界 | 为新环境字段测试默认值、持久化、show/check 和非法值。 |
 | `run_evaluation_split_regression.py` | 五类评估拆分、JSON store、审批新鲜度、inc run 隔离、候选、部署、备份恢复和报告聚合 | 新 JSON 类型、批准动作、状态转移或 deploy mapping 优先加在这里，必须断言持久化结果与文件哈希。 |
 | `run_living_plan_regression.py` | `workflow_implementation_plan.md` 阶段 marker、必需章节、追加幂等与前序不覆盖 | 新阶段或计划章节要有正常追加、同阶段重试、缺 marker、重复 marker 和覆盖前序负例。 |
 | `run_requirement_template_contract_regression.py` | requirements manifest/输入 guide 模板对 Tool、Checker、环境、文档、模板和需求追踪的表达能力 | 新需求类别增加正向最小映射与单字段缺失负例，不把某业务名当通用必需项。 |
@@ -184,11 +192,10 @@ config 测试未知 placeholder、双花括号、循环覆盖、父流程路径�
 
 ## 当前 regression Makefile 与显式运行
 
-`regression/Makefile` 的 `all` 当前聚合 contract、stability、checker descriptions、requirement templates、living plan、write boundaries、evaluation split、review UI、documentation 和 environment setup。二次开发时不能只看目录中有脚本就假定它已被 `make regression` 执行；`run_builder_runtime_directory_regression.py` 必须确认是否已接入目前 Makefile，未接入时应显式运行：
+`regression/Makefile` 的 `all` 当前聚合上面 Make 片段列出的十个目标。`run_builder_runtime_directory_regression.py` 未接入 `all`，可在 Workflow Builder 根用已配置环境的 Python 单独运行：
 
 ```bash
-PYTHONPATH="$(cd ../.. && pwd):${PYTHONPATH:-}" \
-  python regression/run_builder_runtime_directory_regression.py
+python regression/run_builder_runtime_directory_regression.py
 ```
 
 如果一份脚本是必需交付门禁，正确修改是在 `regression/Makefile` 增 target 并加入 `all`，同时更新本清单；不是仅在文档告诉用户永远手动多跑一条命令。对昂贵、依赖网络/模型或专用硬件的测试，则应保留显式 target 并清楚标注不进入确定性 `all` 的原因。
@@ -206,11 +213,15 @@ with tempfile.TemporaryDirectory() as temporary:
     assert (workspace / "expected/file.yaml").is_file()
 
     break_exactly_one_rule(workspace)
-    with pytest.raises(ExpectedContractError, match="STABLE-CODE"):
+    try:
         call_public_core(workspace)
+    except ExpectedContractError as exc:
+        assert "STABLE-CODE" in str(exc)
+    else:
+        raise AssertionError("invalid input unexpectedly passed")
 ```
 
-如果项目没有使用 pytest，保持现有脚本的纯 `assert`/`main()` 风格，不要为一个用例引入新测试框架。子进程必须传参数数组、cwd、timeout、text/capture_output，断言 return code 并在失败消息中保留有限 stdout/stderr。线程、HTTP server 或浏览器进程必须在 `finally` 中关闭，不得留下端口和 profile lock。
+`regression/Makefile` 直接执行 Python 脚本；同类测试沿用 `assert`/`main()` 风格。子进程用参数数组、明确的 cwd 和超时，检查返回码并保留有限输出；退出时关闭线程、HTTP 服务或浏览器进程。
 
 ## 二次开发验收顺序
 

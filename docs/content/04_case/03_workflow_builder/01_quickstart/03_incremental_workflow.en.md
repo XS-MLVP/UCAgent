@@ -1,24 +1,24 @@
 
 # Start Incremental Workflow
 
-The incremental process handles only findings and suggestions explicitly approved by the user. New suggestions require approval before entering the current round of fixes.
+Incremental maintenance handles findings and suggestions with a current, explicit approval. Run the following commands from `examples/workflow_builder/`. Approve any new suggestion before it can enter a repair run.
 
 ## 1. Approve or Add Suggestions
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace eval-list
-make WS=~/work/ucagent_tasks/docx/workspace eval-suggest \
+make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-list
+make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-suggest \
   TITLE='Supplement DOCX font fallback explanation' \
   DESCRIPTION='User documentation should explain alternative strategies when the Linux environment lacks specified fonts'
-make WS=~/work/ucagent_tasks/docx/workspace eval-list
+make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-list
 ```
 
-Copy the full `review_id` of the entry to be processed from the `eval-list` output, replace the example values below, and approve. Findings use prefixes like `flow/...`, `tools/...`, etc.; it is recommended to use `user/...`:
+Copy the item's full `review_id` from `eval-list` and substitute it below. Findings have a report prefix such as `flow/` or `tools/`; user suggestions have the `user/` prefix:
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace eval-approve \
+make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-approve \
   ID='user/<suggestion-id>' \
-  REASON='Allow supplementing font fallback explanation in user-generated workflow documents and running document checks'
+  REASON='Allow adding font fallback instructions to the generated workflow documentation and running documentation checks'
 ```
 
 The approval reason should specify the target for modification and the acceptance criteria. Approval does not require the user to input large blocks of fix code individually, but rather authorizes the incremental process to formulate candidate solutions within a controlled scope.
@@ -26,7 +26,7 @@ The approval reason should specify the target for modification and the acceptanc
 ## 2. Start Incremental Process
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace run_inc
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run_inc
 ```
 
 The entry point assigns a new incremental run id, saving the current round's manifest, candidate files, evidence, and status under `tmp/inc_runs/<run-id>/`. Different runs cannot share a candidate directory without an identity, as this would confuse old reports, old patches, and the current approval scope.
@@ -35,9 +35,9 @@ The entry point assigns a new incremental run id, saving the current round's man
 
 ## 3. Fix and Deployment Semantics
 
-The incremental process first reads the summary, approved entries, relevant source code, and necessary documentation, then establishes a mapping for each approved item. Before modifying formal files, save the old version; run affected checks immediately after modification. After deployment, "waiting for approval" no longer blocks fixing `make check`; the only correct closure at this point is to continue fixing until regression passes, or explicitly report that a fix is impossible and stop.
+The incremental workflow maps the generated workflow, then stages and edits candidates in batches based on valid approvals. The deployer checks candidates, backs up old versions, and replaces live files. The final stage runs a static audit, the full `make check`, and relevant focused checks on the deployed `workflow/`. A failure within the original approval starts a new repair attempt without another approval. An out-of-scope failure or external blocker ends the run with a `failed` or `blocked` report. See [Incremental Repair and Version Management](../02_usage/05_incremental_updates.md) for details.
 
-Formal acceptance must include at least:
+To check the generated workflow yourself, run:
 
 ```bash
 cd ~/work/ucagent_tasks/docx/workspace/workflow
@@ -45,22 +45,23 @@ make check
 make check_example
 ```
 
-If modifying tools or Checkers, also run the corresponding fixture or tool tests. Modifying only reports without deploying files, or deploying without running checks, do not constitute completion.
+If the change affected tools or Checkers, also review their unit tests. `make check_example` checks the bundled input and is especially useful when the input contract changed.
 
 ## 4. View Results
 
 - `eval/incremental_report.json`: Current round's goals, execution status, checks, and unresolved issues.
 - `eval/applied_changes.json`: Actually deployed files, versions, and verification evidence.
-- `tmp/inc_runs/<run-id>/`: Current round's candidates and process evidence.
-- `tmp/change_history/`: Old versions of formal files and recovery records.
+- `tmp/inc_runs/current.json`: Current run ID and directory.
+- `tmp/inc_runs/<run-id>/`: This run's candidates, check receipts, and pre-deployment file backups.
+- `tmp/change_history/`: Backups made before a console restore; may also contain older archives.
 
 After completing the incremental process, re-run affected evaluation components. Old findings will not automatically become new conclusions just because files were modified. Aggregated reports can only form a true closure when reading a new round of evaluation results.
 
 ## Common Errors
 
-- No approved entries: The incremental process should end quickly and should not freely search for and fix other issues.
+- No valid approval: Record `no_change` and the verification results without deploying changes. If there is no previous deployment, the current version rejects the empty deployment manifest at acceptance. Obtain a valid approval before launching the first repair.
 - Long first-stage reading: The cognitive phase should read indexes and summaries, then read directionally according to approved goals, not scan all large documents in full.
-- `make check` failure followed by idle spinning: This is an error in the state machine termination condition; immediately enter fix and re-verification.
+- No progress after `make check` fails: Check the command receipt, whether the failure is within the approved scope, and whether the report explains a blocker.
 - Formal files read-only: The controlled deployer should handle this via temporary files in the same directory and atomic replacement, saving the old version; relying on ordinary overwrite writes is not acceptable.
 - Fix too fast: Check applied changes, source code diffs, and actual command return codes to confirm it is not just updating the report.
 
@@ -79,14 +80,16 @@ Insufficient reasons are "Agree to fix" or "Optimize all." They lack modificatio
 
 ```text
 tmp/inc_runs/<run-id>/
+├── run.json
 ├── context/
 ├── batches/<batch-id>/attempts/<attempt-id>/
-│   ├── candidates/
-│   └── evidence/
-└── history/
+│   ├── candidate/
+│   └── checks/
+├── checks/
+└── history/<change-id>/before/
 ```
 
-Different implementations may add index files, but candidates, evidence, and history must be bound to the current identity. After starting, confirm the run id in the report or CLI first to avoid mistakenly thinking the current Agent has no output after viewing the previous round's directory.
+Use `tmp/inc_runs/current.json` to identify the current `run_id` before inspecting its directory. If nothing needed to change or there was no previous file to replace, the corresponding candidate or backup will be absent.
 
 ## Acceptance Order After Deployment
 
@@ -96,7 +99,7 @@ Different implementations may add index files, but candidates, evidence, and his
 4. Confirm old version records are readable.
 5. Re-run affected evaluation components.
 
-If step 1 or step 2 fails, the incremental process should continue fixing or rollback, not declare completion first and wait for evaluation. Re-evaluation is an independent confirmation of the fix, not a replacement for deterministic regression after deployment.
+If step 1 or 2 fails, inspect the failure scope and deployment records in the report. The run has not passed. Re-evaluation independently confirms a fix; the post-deployment deterministic checks still have to pass.
 
 ## Recovery Drill
 

@@ -7,7 +7,7 @@ CJKsansfont: Noto Sans CJK SC
 
 # Workflow Builder Documentation Center
 
-This directory serves as the complete entry point for Workflow Builder usage and maintenance documentation. The responsibility of Workflow Builder is not to directly complete a specific business task, but rather to generate a UCAgent sub-workflow that can run independently, be verified, evaluated, and maintained incrementally, based on requirement documents and sample inputs provided by users. When reading the documentation, it is crucial to distinguish between two layers of objects: the "build workflow" within the current repository and the "business workflow" ultimately generated into the business workspace. Both possess a Makefile, configuration files, and execution phases, but they differ in working directories, input/output, and modification boundaries.
+Workflow Builder generates a UCAgent sub-workflow from your requirements and sample inputs. The resulting workflow can run independently and can be checked, evaluated, and updated incrementally. The Builder and the generated business workflow each have a Makefile, configurations, and stages. They work in different directories, use different inputs and outputs, and write to different locations.
 
 ![Workflow Builder Actual Runtime Interface](resource/workflow_builder_running.png)
 
@@ -17,23 +17,23 @@ This directory serves as the complete entry point for Workflow Builder usage and
 | --- | --- | --- |
 | [QuickStart](01_quickstart/00_overview.md) | First-time users | Complete generation, evaluation, incremental repair, and console approval using a DOCX workflow case |
 | [Usage](02_usage/00_overview.md) | Daily users and project leads | Input/output contracts, full commands, approvals, version management, and collaboration prompts |
-| [Develop](03_develop/00_overview.md) | Users performing secondary development on the Workflow Builder parent workflow | 24 stages, all Tools/Checkers/GuideDocs, incremental evaluation, console, regression testing, and secondary development of generated artifacts |
-| [Q&A_Experience](04_q_and_experience/00_overview.md) | Troubleshooting and long-term maintenance personnel | Issues encountered during actual runs, verification methods, repair mechanisms, and design experiences |
+| [Develop](03_develop/00_overview.md) | Workflow Builder developers | The 24 build stages, tools, Checkers, guides, evaluation and incremental maintenance, the console, regression tests, and extending generated workflows |
+| [Q&A and Experience](04_q_and_experience/00_overview.md) | Operators troubleshooting or maintaining workflows | Common problems, how to confirm and fix them, and design lessons |
 | `resource/` | Documentation maintainers | Workspace, TUI, evaluation, incremental, and console screenshots |
 
 ## Recommended Reading Path
 
-Upon first use, read the [QuickStart Overview](01_quickstart/00_overview.md), complete environment configuration, and then sequentially execute the run, evaluation, approval, and incremental processes. For long-term operation of new business, subsequently read the [Complete Usage Overview](02_usage/00_overview.md) and input/output contracts. When preparing to modify the generator, tool protocols, or Checker, enter the [Developer Documentation Overview](03_develop/00_overview.md); do not infer parent workflow rules solely by reversing-engineering a single generation artifact.
+Start with the [QuickStart Overview](01_quickstart/00_overview.md). Set up the environment, build the example, evaluate it, approve changes, and run incremental maintenance. For ongoing operation, read the [Usage Overview](02_usage/00_overview.md) and its input and output contracts. If you need to change the generator, tool contracts, or Checkers, start with the [Developer Documentation Overview](03_develop/00_overview.md) rather than inferring the Builder's rules from a single generated artifact.
 
 When processes fail continuously, show no artifact changes for extended periods, or exhibit repeated context compression, first locate the issue in [Q&A & Experience](04_q_and_experience/00_overview.md) based on the phenomenon, then decide whether to continue supervision, take over the current stage, or modify Workflow Builder. Do not directly modify the UCAgent core source code simply because a business artifact contains errors.
 
 ## Three Types of Workflows
 
 1. **Build Workflow**: Reads `<business_root_dir>/input/guide.md` and `test_input/`, generating the business workflow in `<business_root_dir>/workspace/workflow/`. The entry point is `make WS=... run`.
-2. **Evaluation Workflow**: Reviews tools, Checkers, process configurations, and environment facilities, and optionally executes expensive runtime evaluations. Reports are written to `eval/` in the workspace and do not directly modify `workflow/`.
-3. **Incremental Workflow**: Reads approved issues and user suggestions, establishes the candidate directory for this iteration, implements repairs, runs deterministic checks, deploys, and saves old versions. The entry point is `make WS=... run_inc`.
+2. **Evaluation Workflow**: `make WS=... run_eval` reviews the tools, Checkers, workflow configurations, and environment in sequence and writes reports to `eval/` in the workspace. Full execution of a business workflow uses a separate [runtime evaluation](01_quickstart/02_evaluate_workflow.md#running-evaluation) target.
+3. **Incremental Workflow**: Reads approved findings and suggestions, stages the fixes in a candidate directory, deploys them with version backups, and runs deterministic checks on the deployed `workflow/`. The entry point is `make WS=... run_inc`.
 
-Evaluation and approval, build design, incremental reports, and historical versions can be viewed and managed via the "Workflow Build and Evaluation Console". The console binds only to the local address, defaulting to port `8765`.
+Use the Workflow Build and Evaluation Console to review evaluations and approvals, build designs, incremental reports, and version history. `make WS=... eval-ui` listens on `127.0.0.1:8765` by default.
 
 ## Directory Hierarchy Terminology
 
@@ -41,7 +41,7 @@ This document uses `~/work/UCAgent` as the source directory and `~/work/ucagent_
 
 This document uses the following fixed terminology:
 
-- **Workflow Builder Directory**: The parent directory of this README, i.e., `examples/workflow_builder/`.
+- **Workflow Builder Directory**: `examples/workflow_builder/` in the source checkout. Its Makefile starts build, evaluation, and incremental runs.
 - **Business Root Directory**: For example `~/work/ucagent_tasks/docx/`, containing `input/` and `workspace/`.
 - **Build Workspace**: The `workspace/` under the business root directory, which is the location where UCAgent build, evaluation, and incremental processes run.
 - **Generated Workflow Root Directory**: The `workflow/` under the build workspace, which is the independent workflow delivered to the business user.
@@ -63,7 +63,7 @@ make configure-check
 Configuration is saved in `.workflow_builder/local.mk`, belonging only to the current machine and ignored by Git. Command-line arguments can still override defaults:
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace run
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run
 ```
 
 Agent credentials, model tokens, and other secrets must not be written to this configuration file; they should be injected via the current shell or a trusted secret management system.

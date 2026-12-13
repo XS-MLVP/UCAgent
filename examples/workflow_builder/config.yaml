@@ -1,3 +1,5 @@
+applications: []
+
 # config4.yaml - workflow_builder self-build workflow
 
 ex_tools:
@@ -10,9 +12,6 @@ ex_tools:
 - examples.workflow_builder.tools.workflow_config_generator.uc_tools.WorkflowConfigGenerator
 - examples.workflow_builder.tools.workflow_guidedoc_generator.uc_tools.WorkflowGuideDocGenerator
 - examples.workflow_builder.tools.workflow_child_supervisor.uc_tools.ChildWorkflowSupervisor
-tools:
-  RunTestCases:
-    test_dir: .workflow/tool_tests/cases
 template_overwrite:
   OUT: output
   WFGEN_DIR: wfgen
@@ -57,7 +56,7 @@ mission:
         10. 每个阶段的 reference_files 都是必须读取的输入证据；必须逐项用 ReadTextFile 精确读取配置中声明的路径，不能用搜索、替代路径、复制文件或产物字段代替。
         11. 生成或修改子工作流 config.yaml、config/inc.yaml 或可选 eval.yaml 时，每个阶段 task 至少包含 100 个有效中英文或数字字符；标点、空白、Markdown、YAML 和路径符号不计入。禁止生成重复的 config/default.yaml 或 config/empty.yaml。reference_files、output_files 和 Checker 注册必须来自 workflow_spec，不得在 config spec 中另行设计。
         12. workflow_spec 与运行配置中的 reference_files、output_files 只能声明具体文件，禁止目录和目录形状路径；reference_files 还必须能够证明是固定交付文件、用户明确必需的输入文件或前序阶段已经生成的文件，不确定是否存在的路径不得填写。
-        13. 需要运行子工作流内的 make、pytest 或批处理验证时，必须调用 WorkflowCommandRunner。只允许执行其白名单目标；Python/Shell 临时脚本必须创建在 {TEST_WORKFLOW_ROOT}/tmp/ 下，验证后删除。禁止在 wfgen、子工作流根目录、.workflow 或迁移包中创建临时脚本，也禁止用 RunTestCases 冒充子工作流 Make 验证。
+        13. 需要运行子工作流内的 make、pytest 或批处理验证时，必须调用 WorkflowCommandRunner。只允许执行其白名单目标；Python/Shell 临时脚本必须创建在 {TEST_WORKFLOW_ROOT}/tmp/ 下，验证后删除。禁止在 wfgen、子工作流根目录、.workflow 或迁移包中创建临时脚本。
         14. `.ucagent/` 是外层运行时私有状态，运行 Agent 禁止使用 PathList、ReadTextFile、EditTextFile、DeleteFile 或其他工具读取、修改、删除其中任何内容。历史权限、恢复和清理由父 Makefile 管理；`Complete` 报历史权限错误时不得自行修理 `.ucagent/history`，应保留业务产物并等待外层监督者重启。
         15. 需要判断 YAML 根类型、阶段容器、发布树洁净度或迁移 manifest 与真实包目录是否一致时，优先调用只读 WorkflowArtifactInspector；已有 inspector 或 WorkflowCommandRunner 白名单目标能够取证时，禁止另写一次性 Python/Shell 审查脚本。
         16. `.workflow/acceptance_rules.yaml` 是公开交付文件和目录的唯一权威清单。迁移、洁净度和临时部署审查必须读取该文件，不得在临时脚本、install.py 或阶段记录中另写一套必需文件清单；full/partial 的工具与 Checker 排除边界属于迁移模式安全策略，不得用 acceptance 放宽。
@@ -223,7 +222,7 @@ stage:
     Pydantic 提前拒绝。
   - 第3步：确认 Makefile 包含 check_tool_specs、check_tools、test_tools、test_mcp，且 make check
     会包含这些目标。
-  - 第4步：确认 config.yaml 中 tools 是 mapping，包含 tools.RunTestCases.test_dir；GeneratedTools
+  - 第4步：确认 config.yaml 中 tools 是 mapping；GeneratedTools
     可以为空，后续 smoke 和全量业务工具阶段会按 requirements_manifest.required_tools 注册真实工具。
   - 第5步：使用 Check 验证 run_command_tool 的 spec、实现、注册、正常 pwd 用例和拒绝 inline Python 的失败用例；缺少该基础设施工具必须失败，但不得因为缺少 read_text_file_tool/write_text_file_tool 失败。
   - 在首次调用 Check 之前，必须先完成本阶段业务工作并通过独立命令取得真实验证证据，再调用 WorkflowPlanAppender(plan_path='{WFGEN_DIR}/workflow_implementation_plan.md', stage_name='verify_tool_generation_loop', stage_record='<包含五个必需三级标题且正文充分的本阶段记录>') 追加规划；追加成功后禁止再修改前序记录或当前记录，随后才允许调用 Check。禁止用 EditTextFile 的 write/replace 模式覆盖规划。
@@ -318,8 +317,7 @@ stage:
   - 第3步：从 spec.entry.file 读取生成的工具，确认它是普通 Python 类，不绑定 MCP、LangChain 或 UCAgent。
   - 第4步：确认 run(path) 安全解析相对路径，禁止绝对路径和 ..，并返回统一结构 ok/data/errors/warnings/meta。
   - 第5步：确认工具正确实现了 spec 中声明的业务逻辑。
-  - 第6步：确认 {TEST_WORKFLOW_ROOT}/config.yaml 已把选择文件中的工具注册到 tools.GeneratedTools，且保留
-    tools.RunTestCases.test_dir。
+  - 第6步：确认 {TEST_WORKFLOW_ROOT}/config.yaml 已把选择文件中的工具注册到 tools.GeneratedTools。
   - 第7步：使用 Check 验证业务工具完整生成，确认 make check_tool_specs、make check_tools、make test_tools、make
     check 全部通过。
   - 第8步：使用 ReadTextFile 查看 .workflow/logs/tool_direct_run.log，确认 basic_test 为 PASS。
@@ -417,7 +415,7 @@ stage:
     WORKFLOW_WORKSPACE ?= $(CURDIR)，并让 run/run_inc/run_tui/smoke 使用 $(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)
     启动 UCAgent。不得写成 $(UCAGENT) ./ $(TARGET)，不得建立根目录 TARGET 软链接，不得要求用户输入包含
     data/__init__.py 或 Python/DUT 包。run、run_inc 和 run_tui 必须依赖 prepare_runtime。
-  - 第4步：修改 {TEST_WORKFLOW_ROOT}/config.yaml，保留 workflow/paths/model/checkers/guide_docs 等骨架元数据与 common.agent.loop_settings 执行配置，并补充 UCAgent 可运行的 mission、template、stage、write_dirs、un_write_dirs、tools.RunTestCases。
+  - 第4步：修改 {TEST_WORKFLOW_ROOT}/config.yaml，保留 workflow/paths/model/checkers/guide_docs 等骨架元数据与 common.agent.loop_settings 执行配置，并补充 UCAgent 可运行的 mission、template、stage、write_dirs、un_write_dirs、tools.GeneratedTools。
     tools 顶层必须是 mapping，但 tools.GeneratedTools 必须是由 name/spec/file/enabled 记录组成的 list，禁止改成以工具名为键的
     mapping；该列表由 WorkflowToolGenerator(update_config=true) 维护。
     un_write_dirs 必须设为空列表 []。生成的工作流不得设置任何写保护目录（子工作流被强制停止时权限无法恢复，
@@ -573,8 +571,7 @@ stage:
     inc 覆盖增量验证流程，eval 仅用于需求明确的独立评估。
   - reference_files 和 output_files 都只能列出具体文件，禁止目录或没有文件名后缀的目录形状路径。reference_files 还必须来自固定交付文件、runtime_contract 明确要求的用户输入文件或前序阶段的具体 output_files；无法确认必然存在的文件不要写入。目录在 task 中使用 PathList，目录型成果用 manifest、summary 或 report 文件作为输出证据，二进制产物由业务工具或 checker 验证。
   - 在写入 config spec 前，必须为 main、inc 和可选 eval 的每个 reference_files 建立逐项来源记录：标明它属于固定交付文件、runtime_contract 中 type=file 的用户输入，还是权威 workflow_spec 中严格前序阶段的 output_files，并记录具体声明位置和生产阶段。按 main、inc、eval 顺序单独处理；每批只读取当前 spec 与 workflow_spec 中相关阶段，完成后立即记录来源摘要，后续批次不得重新全文读取已完成 spec。不能写出来源、只有目录输入声明、由当前或后续阶段生成、或仅“预计会存在”的引用必须删除或改成真实证据文件。
-  - 业务阶段必须直接调用已注册工具完成产物和审查。禁止创建 output/*.py 或其他临时脚本绕过业务工具，禁止用
-    RunTestCases 代替业务阶段执行；需要复合审查时应扩展正式 inspector/checker 工具接口。
+  - 业务阶段必须直接调用已注册工具完成产物和审查。禁止创建 output/*.py 或其他临时脚本绕过业务工具；需要复合审查时应扩展正式 inspector/checker 工具接口。
   - 在首次调用 Check 之前，必须先完成本阶段业务工作并通过独立命令取得真实验证证据，再调用 WorkflowPlanAppender(plan_path='{WFGEN_DIR}/workflow_implementation_plan.md', stage_name='design_complete_runtime_configs', stage_record='<包含五个必需三级标题且正文充分的本阶段记录>') 追加规划；追加成功后禁止再修改前序记录或当前记录，随后才允许调用 Check。禁止用 EditTextFile 的 write/replace 模式覆盖规划。
   - 记录主配置、增量配置以及可选评估配置的阶段数量和差异，然后 Complete。
   reference_files:
@@ -640,9 +637,9 @@ stage:
     <smoke_tool>。expected.ok=true 的测试输入夹具必须放在 .workflow/tool_tests/cases/，禁止创建根目录 examples/，禁止依赖会在发布清理中删除的
     output/、reports/ 或 .workflow/logs/。
   - 路径必须按调用边界区分：写入子工作流 spec/config 的路径保持 .workflow/... 或 output/...，但当前外层 Builder Agent
-    调用 ReadTextFile、PathList、GetFileInfo、RunTestCases 等工具时，必须使用 {TEST_WORKFLOW_ROOT}/.workflow/... 或
+    调用 ReadTextFile、PathList、GetFileInfo 等工具时，必须使用 {TEST_WORKFLOW_ROOT}/.workflow/... 或
     {TEST_WORKFLOW_ROOT}/output/...；禁止把子工作流相对路径直接交给外层工具。
-  - 业务工具测试由 .workflow/tool_specs/*.yaml 驱动，必须在 {TEST_WORKFLOW_ROOT} 内运行 make check_tool_specs 和 make test_tools；只在全部 spec 写完后各运行一次，并只读取汇总、失败工具名和必要失败片段，禁止逐份预读全部 fixture。不得虚构 test_tool_checks.py，也不得用外层 RunTestCases/pytest 代替 tool_direct_runner。
+  - 业务工具测试由 .workflow/tool_specs/*.yaml 驱动，必须在 {TEST_WORKFLOW_ROOT} 内运行 make check_tool_specs 和 make test_tools；只在全部 spec 写完后各运行一次，并只读取汇总、失败工具名和必要失败片段，禁止逐份预读全部 fixture。不得虚构 test_tool_checks.py，也不得用外层 pytest 代替 tool_direct_runner。
   - 会创建或修改文件的测试，其输出路径必须放在 output/tool_tests/ 下；不得把输出写回只读的 docs/、tools/ 或
     .workflow/tool_tests/cases/ 输入夹具目录，以保证 direct 和 MCP 两种运行方式一致。
   - 每个业务工具的正向测试必须覆盖需求中声明的核心能力，而不是只验证返回结构。例如声明支持图片、表格、页码、格式转换或协议解析时，spec

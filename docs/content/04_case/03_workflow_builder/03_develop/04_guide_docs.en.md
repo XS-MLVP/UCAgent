@@ -11,7 +11,7 @@ Typical tasks include adding new parent stage GuideDocs, adjusting semantic chap
 
 - Root `guide_doc/`: Public and stage guidance actually loaded by the parent workflow.
 - Root `config.yaml`, evaluation/incremental YAML: GuideDoc registration and stage references.
-- `tools/workflow_guidedoc_generator/contract.py`: Stable chapter semantics and compatible headings.
+- `tools/workflow_guidedoc_generator/contract.py`: Stable section IDs and operation markers.
 - `tools/workflow_guidedoc_generator/core.py`: Spec validation, rendering, writing, and registration.
 - `tools/workflow_builder/core.py`: Fixed user document templates.
 - `regression/`: GuideDoc, delivery document, and detail regression.
@@ -60,7 +60,7 @@ Detail does not mean repeatedly saying "must be detailed." High-quality guidance
 
 The GuideDoc generator handles both stage operation guidance and final user documents, but the two document types use different contracts. Stage GuideDocs emphasize purpose, inputs, outputs, usage, execution, checks, and failure recovery; user documents emphasize effective body text length, commands, input/output, and development/maintenance information. When developers add new document types, they should first determine if it is executed by the Agent or read by humans; the same set of headers should not mechanically validate all documents.
 
-The spec should clearly define target path, document type, chapter id, heading, content, and registration stage. The `id` is stable semantics, while `heading` can be localized or adjusted in wording. Relying solely on heading text would incorrectly treat "input", "Inputs", and "input/output" as different contracts, so the current implementation retains compatible mappings.
+Set `title`, `output`, `document_type`, and each section's `id`, `heading`, and `content`. The `id` identifies the section's purpose; the display heading can be localized. Declare stage references in the workflow configuration rather than in the document spec.
 
 ## Semantic Chapter Contract Code Analysis
 
@@ -76,22 +76,23 @@ def section_id(section):
     value = section.get("id")
     if isinstance(value, str) and value.strip():
         return value.strip()
-    return LEGACY_HEADING_IDS.get(section.get("heading"), "")
+    heading = section.get("heading")
+    return LEGACY_HEADING_IDS.get(heading, "") if isinstance(heading, str) else ""
 ```
 
-Explicit `id` takes priority, ensuring Chinese heading changes do not affect validation. Only when the old spec lacks an `id` is it mapped by `heading`, providing backward compatibility. Adding new required chapters affects all existing GuideDocs, therefore requiring schema versions, default migrations, or sufficient regression; one cannot simply add a value to the tuple and expect the old workspace to pass automatically.
+An explicit `id` takes priority, so changing the display heading does not affect validation. The implementation has a fixed heading lookup for sections without an ID; use explicit IDs in new specs. When adding required sections, update the schema, examples, generator, and Checker tests together.
 
-`REQUIRED_OPERATION_MARKERS` further checks if key chapters truly describe `input/<TARGET>/`, `output/`, `make check_example`, and `make run`. It addresses the issue of "complete headings but vague content." However, markers are just minimum evidence and should not evolve into all business documents pasting the same command block.
+`operation_contract` is enabled by default for `guide_doc`. `REQUIRED_OPERATION_MARKERS` checks the `inputs`, `outputs`, and `usage` sections for paths and commands such as `input/<TARGET>/`, `input/example`, `output/`, `make check_example`, and `make run`. Turning it off skips the marker check; the seven required sections still apply. Explain the commands' results and failure recovery in the actual guidance.
 
 ## Spec Validation Code Analysis
 
 Source location: `tools/workflow_guidedoc_generator/core.py`, symbol `validate_guidedoc_specs()`.
 
-The validator first limits specs and output paths via `_safe()`, then loads the YAML mapping, distinguishing user documents from GuideDocs. For operation guidance, it builds a section id set, checks for missing or duplicate entries, content types, and markers; for user documents, it calls `_effective_prose_length()` to calculate body text after excluding code fences, headings, and formatting noise.
+The validator uses `_safe()` on the spec path, reads a YAML mapping, and checks the output directory prefix and extension against the document type. It checks GuideDocs for required, duplicate, or empty sections. For designated `user_doc` outputs it also checks marker text and prose length. `_effective_prose_length()` removes fenced code from section content and counts Latin letters, CJK characters, and digits. The actual output path is resolved with `_safe()` before writing it.
 
 This order is critical: path safety must fail before reading or writing; do not continue building Markdown if the structure is illegal; length checks should be based on actual descriptions, not YAML serialization length. If a new "source analysis" document requirement is added, check real source paths, code fences, and analysis chapters, rather than counting code characters to meet length.
 
-The validation function returns a normalized spec list for the generation stage. Developers should not read a set of unnormalized fields from the original YAML again after validation, otherwise validation and generation will diverge.
+The validator returns the checked specs. The generator also reads the original spec bytes to compute a provenance hash; rendering still uses the validated fields.
 
 ## Document Generation and Registration Code Analysis
 
@@ -101,37 +102,50 @@ The following is pseudo-code omitting implementation details; see the source abo
 
 ```text
 specs = validate_guidedoc_specs(workflow_root, spec_paths)
-for spec in specs:
-    target = _safe(root, spec["path"])
-    content = render_sections(spec["sections"])
-    _write_text(root, target, content)
-    ... update config guide_docs registration ...
+for spec_path, spec in zip(spec_paths, specs):
+    render title, GENERATED-FROM, SPEC-SHA256, and sections
+    output = _safe(root, spec["output"])
+    _write_text(root, output, rendered_markdown)
+if update_config: append guide_doc outputs to config.yaml guide_docs
 ```
 
-The generator should use atomic writes to avoid UCAgent reading a long document halfway written. Registration applies only to GuideDocs the Agent needs to load; ordinary user documents should not all be stuffed into `guide_docs`, otherwise each stage context would meaninglessly increase. Registration records must use workflow-relative file paths and be consistent with stage references.
+The generator writes `GENERATED-FROM` and `SPEC-SHA256` so Checkers can verify document provenance. With `update_config=True`, it appends only workflow-relative `guide_doc` paths to `guide_docs` or `guide_docs.GeneratedGuideDocs` in the main `config.yaml`. It does not register `user_doc` files. Check stage references separately.
 
-When multiple GuideDocs are batch-generated, it is best to validate all first before starting writes. This ensures that if the seventh spec has a format error, the first six new files and old config do not end up in a mixed state. If the current implementation cannot be transactional, the report must at least accurately list written files for failure recovery cleanup.
+A batch validates specs, writes the files in order, and then updates config. `_write_text()` writes files directly; there is no transaction across outputs. A path, write, or registration error may leave some files written, so inspect them before retrying.
 
-## Minimum Passable Structure for Stage Guidance
+## Operation Guide Spec Example
 
-The following structure only demonstrates semantics and does not represent that formal content can be this abbreviated:
+This example includes all seven required sections and the default operation markers. Delivered documents must also satisfy the stage's content and detail checks.
 
 ```yaml
-path: guide_doc/stages/prepare.md
-document_type: guidedoc
+title: Prepare Example Input
+output: guide_doc/stages/prepare.md
+document_type: guide_doc
 sections:
   - id: purpose
     heading: Purpose
-    content: Describe this stage's responsibility and explicitly excluded work.
+    content: Check the user's raw inputs before starting the workflow.
   - id: inputs
     heading: Inputs
-    content: List the files and fields available before execution and their source stages.
+    content: Read the required files under input/<TARGET>/ from the runtime contract; input/example is the bundled example.
+  - id: outputs
+    heading: Outputs
+    content: Input validation produces no business artifacts; workflow results are written under output/.
+  - id: usage
+    heading: Usage
+    content: From the workflow root, run make check_example to verify input/example, then make run TARGET=example. Other targets use input/<TARGET>/, with results under output/.
   - id: execution
     heading: Execution Steps
-    content: Specify the tools, arguments, outputs, and plan update locations in order.
+    content: Configure the local environment as described in the README, verify the required paths and JSON, and then run the example.
+  - id: checks
+    heading: Checks
+    content: A zero exit status from make check_example confirms the required sample inputs exist and JSON inputs parse.
+  - id: failure_recovery
+    heading: Failure Recovery
+    content: Use the error to identify the missing file or malformed JSON, then repeat the input check before running.
 ```
 
-Formal specs must also include `outputs`, `usage`, `checks`, `failure_recovery`, and provide sufficient detail for each tool and Checker. The minimum example should be placed immediately after the reminder that "body text must meet detail requirements" to prevent Agents from copying the example verbatim as the final document.
+In a real GuideDoc, provide the workflow's specific files, tool arguments, and Checker conditions, then use the stage Checker to verify content and registration.
 
 ## FAQ Maintenance Linkage
 
@@ -147,7 +161,7 @@ Instructions like "fully understand the entire process" in task descriptions can
 
 ## Secondary Development Case: Adding Stage Guidance to Parent Workflow
 
-Assume the addition of a "Material License Audit" stage. The developer first declares in the central workflow spec that the input is a specific material list file, the output is a license report, the Tool is the license metadata parser, and the Checker is the license status checker. The stage GuideDoc explains the source whitelist, unknown license behavior, network failure recovery, and report evidence.
+To add a material-license audit stage to a business workflow, declare the material list input, license report output, license metadata Tool, and license status Checker in the central workflow spec. Explain allowed sources, unknown licenses, network failure recovery, and report evidence in the GuideDoc. For a new parent stage, bind a specific `guide_doc/stages/` file in the parent's `config.yaml`.
 
 Adding only the GuideDoc without the central stage and Checker means the document will not be executed; adding only the config stage without a GuideDoc means the Agent will guess tool parameters; registering the entire `docs/` directory causes stage context explosion. The correct approach modifies and covers the spec, tool, Checker, GuideDoc registration, minimal fixture, and regression simultaneously.
 
@@ -177,7 +191,7 @@ All files in the table below are located in the parent workflow `guide_doc/`. Th
 | `eval_checkers.md` | Checker existence, protocol/docstring, args registration, positive/negative work, and business sufficiency | `eval_checkers.yaml`, checker audit rule ID, `eval/checkers_report.json`. |
 | `eval_flow.md` | config/inc semantics, stage handover, reference reachability, Checker realizability, and GuideDoc rationality | `eval_flow.yaml`, flow audit rule ID, `eval/flow_report.json`. |
 | `eval_env.md` | Makefile, setup.py, `ucagent_setup.sh`, requirements, portability, permissions, and ports | `eval_env.yaml`, environment audit rule ID, `eval/env_report.json`. |
-| `eval_run.md` | High-cost evaluation for the only runnable sub-workflow, explaining runtime target, timeout, stuck evidence, and termination | `eval_run.yaml`, ChildWorkflowSupervisor, runtime report, and execution assessment gate. |
+| `eval_run.md` | Separate full runtime evaluation: target, timeouts, stall evidence, and termination | `eval_run.yaml`, `ChildWorkflowSupervisor`, and `eval/run_report.json`. Static evaluations do not launch a full child workflow. |
 | `incremental_workflow_discovery.md` | Preliminary cognition of inc first stage, index priority, and reading budget | `IncrementalContextInventory`, context report Checker; avoid full-text scanning to prevent continuous compression. |
 | `incremental_execution.md` | inc run/batch/attempt, candidate copy, modification, check, deploy, regression, and termination state machine | `inc.yaml`, stager/deployer, incremental report, applied changes, and history. |
 | `incremental_evaluation.md` | Approving freshness, fixing scope, acceptance evidence for each suggestion, and closure | approvals/suggestions, IncrementalApproval/Application/Regression Checker. |
@@ -188,7 +202,7 @@ All files in the table below are located in the parent workflow `guide_doc/`. Th
 
 | Stage GuideDoc | Primary Purpose of This Stage |
 | --- | --- |
-| `stages/00_extract_requirements_and_plan.md` | Read user guide and examples, generate requirements manifest, input manifest, and detailed implementation plan, clarifying that Tools/Chekers/docs must be more specific than the user's original wording. |
+| `stages/00_extract_requirements_and_plan.md` | Read the user guide and examples; produce the requirements and input manifests and a detailed implementation plan with concrete Tool, Checker, and documentation requirements. |
 | `stages/01_design_workflow_build_config.md` | Convert requirements to central `workflow_build.yaml`, planning stages, Tools, Checkers, references, GuideDocs, and tests in advance. |
 | `stages/02_build_initial_template.md` | Invoke Builder to generate a checkable initial skeleton, not overstepping to replace subsequent business implementation. |
 | `stages/03_verify_tool_generation_loop.md` | Prove that the tool generator itself can safely generate from spec, retain/replace, and return evidence. |
@@ -201,7 +215,7 @@ All files in the table below are located in the parent workflow `guide_doc/`. Th
 | `stages/10_design_complete_runtime_configs.md` | Design full config/inc stage contracts, self-reviewing reference/output reachability, placeholders, and Tool/Checker closure. |
 | `stages/11_generate_complete_runtime_configs.md` | Generate full configuration using the config generator, running syntax, path, registration, and execution contract audits. |
 | `stages/12_design_all_business_tool_specs.md` | Design tool specs for all requirement capabilities, clarifying real algorithms, dependencies, outputs, and test mappings. |
-| `stages/13_generate_all_business_tools.md` | Batch generate tool source code and registration, allowing independent products to prepare in parallel and shared configs to submit serially. |
+| `stages/13_generate_all_business_tools.md` | Generate and register tools in dependency order, preserving completed code and implementing the remaining scaffolds. |
 | `stages/14_run_full_tool_test_suite.md` | Run syntax, direct, MCP, positive/negative fixtures, and requirement coverage in one go, fixing and re-running. |
 | `stages/15_design_all_document_specs.md` | Plan GuideDoc, README, 01–05, requirements, etc., document types, sections, detail levels, and source code analysis evidence. |
 | `stages/16_generate_all_documentation_and_dependencies.md` | Materialize documents and dependencies in batch, running the document group check for the last time to avoid repeated per-file checks. |

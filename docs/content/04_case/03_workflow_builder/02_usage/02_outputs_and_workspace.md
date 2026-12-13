@@ -11,10 +11,10 @@
 | --- | --- | --- |
 | `input/` | 本次构建输入快照 | 通常不在运行中修改 |
 | `wfgen/` | requirements、构建设计、示例 manifest、实现计划 | 由构建阶段写，控制台仅开放特定结构字段 |
-| `guide_doc/` | 母工作流公共阶段指导副本 | 不作为业务产物修改 |
+| `guide_doc/` | Builder 阶段指导文档的工作区副本 | 不作为业务产物修改 |
 | `workflow/` | 最终生成的独立业务工作流 | 构建或受控增量部署修改 |
 | `eval/` | 分项评估、审批、增量和部署报告 | 通过结构化工具或控制台修改 |
-| `res/` | 用户专业知识和建议来源 | 用户维护 |
+| `res/` | 用户专业知识 | 用户维护 |
 | `tmp/` | 临时文件、评估案例、增量候选和历史版本 | 可按规则清理 |
 | `.ucagent/` | 当前 UCAgent 历史和运行状态 | 不应手工改写 |
 
@@ -33,21 +33,21 @@
 
 ![产物常见结构](../resource/generated_workflow_structure.png)
 
-生成工作流中的 `output/` 是将来运行业务目标才产生的数据，不能在构建阶段用预制结果冒充实际运行。
+生成工作流包含 `output/` 目录。完整业务运行的结果默认写入 `output/<TARGET>/`；构建期间的工具或 MCP 验证不能代替完整业务运行的结果。
 
 ## eval 和 tmp
 
-`eval/` 保存需要长期阅读、审批和聚合的结构化记录。`tmp/` 保存可再生过程数据，但 `tmp/change_history/` 和当前有效的 `tmp/inc_runs/` 在版本管理完成前不能随意删除。清理命令必须保留被历史索引引用的文件。
+`eval/` 保存按 run 追加的分项报告以及审批和部署记录；`eval/summary.json` 聚合各分项最新的报告。评估 Agent 的工作产物默认放入 `tmp/eval_agent_outputs/`，评估 CLI 日志默认放入 `tmp/eval_logs/`。`tmp/inc_runs/` 和 `tmp/change_history/` 还包含恢复所需的历史文件，需保留。
 
-浏览器验证产生的 profile、lock 和缓存都只能位于 `tmp/ui_validation/`。退出浏览器时 lock 可能瞬间消失，清理器应容忍这种竞态，不应把警告误判为业务失败。
+`run_inc` 启动前会清除之前的 `tmp/ui_validation/`；它是浏览器验证使用的临时目录。
 
 ## 文件权限
 
-UCAgent 历史可能暂时改变快照权限，Makefile 负责恢复工作区可写状态。正式增量部署不依赖原文件本身可写，而使用备份和原子替换。用户仍应避免在流程运行时用其他编辑器同时修改相同文件。
+Builder 的 `run` 在运行与退出时恢复 `.ucagent/history/` 的用户写权限；增量入口在启动与退出时恢复 `workflow/` 的用户写权限。增量部署器会备份旧内容并原子替换正式文件。避免在流程运行时用其他编辑器修改相同文件。
 
 ## 公开与内部文件
 
-生成工作流的公开文件面向最终用户，包括 README、docs、config、Makefile、setup、requirements、工具和业务 Checker。`.workflow/` 保存 spec、内部 Checker、测试和 acceptance；开发者可以检查，但不要求普通用户手工编辑。
+生成工作流的公开文件面向最终用户，包括 README、docs、config、Makefile、setup、requirements、工具和业务 Checker。`.workflow/` 保存 spec、内部 Checker、单元测试及交付文件清单 `.workflow/acceptance_rules.yaml`。
 
 `reference_files` 与 `output_files` 是阶段契约，必须列到具体文件。reference 在阶段开始前存在，output 由本阶段产生或更新。目录结构展示应放在文档或 manifest 中，不能用目录冒充文件引用。
 
@@ -55,10 +55,10 @@ UCAgent 历史可能暂时改变快照权限，Makefile 负责恢复工作区可
 
 | 文件 | 写入者 | 用户动作 |
 | --- | --- | --- |
-| `eval/*_report.json` | 评估结构化工具 | 阅读、审批 finding |
-| `eval/user_suggestions.json` | CLI/控制台 | 新建、撤回、删除 |
+| `eval/{tools,checkers,flow,env,run}_report.json` | 评估结构化工具 | 阅读、审批 finding |
+| `eval/user_suggestions.json` | CLI/控制台 | 新建；可在控制台撤回或删除 |
 | `eval/approvals.json` | 审批 API | 批准、拒绝、暂缓 |
 | `eval/incremental_report.json` | 增量工作流 | 阅读修复状态 |
 | `eval/applied_changes.json` | 部署器 | 阅读和版本操作 |
 
-手工编辑可能破坏 revision、fingerprint 和审计。普通 clean 必须保留 input、eval、res、当前 inc run 和 change history。检查产物时还要解析 YAML/JSON、import Python 和运行 Make 目标；完整文件树不等于内容有效。
+手工编辑可能破坏 revision、fingerprint 和审计。Builder 目录中的 `make clean` 会删除构建工作区的 `.ucagent/`、生成的 `workflow/` 和其他临时内容，保留 `input/`、`wfgen/`、`eval/`、`res/`、`tmp/inc_runs/`、`tmp/change_history/`。它与生成工作流自己的 `make clean` 不同。

@@ -1,3 +1,4 @@
+
 # Workflow Builder
 
 Workflow Builder 根据用户提供的 `input/guide.md` 和 `input/test_input/` 生成可独立运行、评估和增量维护的 UCAgent 业务工作流。
@@ -10,26 +11,13 @@ make configure-check
 make help
 ```
 
-以下内容保留核心运行契约，便于已经熟悉项目的开发者快速查阅。
-
-这个目录是 `workflow_build` 的直接运行版，用来根据业务根目录中的 `input/guide.md`
-生成一个名为 `workflow` 的 UCAgent 工作流候选。根 `setup.py` 只配置
-Workflow Builder 自身的本机默认值；它不是安装器，也不替代生成工作流内部的环境配置程序。
+这里的 `setup.py` 配置 Workflow Builder 自身的本机默认值；生成的工作流有独立的环境配置入口。
 
 ## 输入与输出
 
-- 工作流名称固定为 `workflow`。
-- 需求输入固定为 `../input/guide.md`。
-- 中间规格写入 `wfgen/`。
-- 生成产物写入 `$(OUT)/workflow/`，默认 `OUT=.`。
-- 如需调整输出目录，在运行 make 时传入 `OUT=<目录>`。
-
-示例：
-
-```bash
-make run OUT=output
-make run_cli OUT=/tmp/workflow_builder_out
-```
+- 外层工作区默认为本目录下的 `workspace/`，可通过 `WS` 选择其他工作区。
+- Make 默认从与工作区同级的 `input/` 目录复制 `guide.md` 和 `test_input/` 到工作区的 `input/`；可用 `INPUT_DIR` 指定原始输入目录。
+- 中间规格写入工作区的 `wfgen/`，构建候选写入 `workflow/`。构建、评估和增量入口共用这一候选路径，使用默认 `OUT=.`。
 
 ## 环境变量
 
@@ -74,7 +62,7 @@ make regression
 tmux attach -t ucagent_workflow_builder -r
 ```
 
-退出 TUI：先 `Ctrl+C`，再输入 `q`。
+`Ctrl+C` 取消前台操作；输入 `q` 或按 `Ctrl+Q` 退出 TUI 并回到 Console。要关闭实例，使用 `shutdown`。
 
 ## 组件关系
 
@@ -98,7 +86,7 @@ regression
   -> 确定性验证上述生成器
 ```
 
-生成出来的子工作流仍可以由 `workflow_builder` 组件决定是否包含迁移能力；本目录自身只是直接运行入口，不再通过安装器部署。
+生成的子工作流包含自己的迁移入口 `install.py`。
 
 ## 评估与增量
 
@@ -108,7 +96,9 @@ regression
 `make run_eval_runtime_default` 或 `make run_eval_runtime_inc` 单独选择，
 二者共用 `eval_run.yaml`，但一轮只执行一种模式。
 
-所有 Make 入口都会创建并校验工作区根目录的 `eval/`、`res/` 和 `tmp/`。
+构建、评估和增量运行入口会创建并校验工作区根目录的 `eval/`、`res/` 和 `tmp/`。
 正式报告按 run 追加到 `eval/*.json`；`res/*.json` 由用户提供专业知识；
-fixture、日志、候选修改和运行案例只能放入 `tmp/`。增量流程只处理
+评估与增量过程的临时 fixture、日志、候选修改和运行案例放入 `tmp/`。增量流程只处理
 `eval/approvals.json` 中明确批准的 finding 或 suggestion。
+
+增量候选放在本轮的 `tmp/inc_runs/<run_id>/batches/<batch_id>/attempts/<attempt_id>/candidate/`，验证回执放在本轮 `checks/`。部署替换文件之前会把旧版本保存到 `tmp/inc_runs/<run_id>/history/<change_id>/before/<target>`；`tmp/change_history/` 保存恢复操作的备份及旧档。增量验证对部署后的 `workflow/` 做静态审计和完整 `make check`。批准范围内的失败可继续用新 attempt 修复；超出范围或遇到外部阻塞时写入 `failed` 或 `blocked` 报告并结束，保留已部署版本供复核或恢复。

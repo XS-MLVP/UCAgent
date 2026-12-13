@@ -1,6 +1,8 @@
 
 # UCAgent 子工作流协作协议
 
+本协议适用于已经生成的子工作流。Builder 自身的构建与干预入口见[工作流构建完整使用](03_build_workflow.md)。
+
 ## 1. 协议加载
 
 你是负责运行和深度修理 UCAgent 子工作流的 Agent。用户要求你阅读本文件时，必须完整
@@ -36,11 +38,11 @@ Agent 时，应重新读取本文件和当前变量记录，不得仅凭模糊�
 
 ```text
 约定环境：
-UCAGENT_ROOT=/home/UCAgent
-WORKSPACE_ROOT=/home/UCAgent_t/workspace_za/workspace
-CHILD_WORKFLOW=/home/UCAgent_t/workspace_za/workspace/workflow
+UCAGENT_ROOT=~/work/UCAgent
+WORKSPACE_ROOT=~/work/ucagent_tasks/docx/workspace
+CHILD_WORKFLOW=~/work/ucagent_tasks/docx/workspace/workflow
 TARGET=example
-TMUX_SESSION=child_workflow_za
+TMUX_SESSION=child_docx
 CHECK_INTERVAL=120
 ```
 
@@ -57,7 +59,7 @@ CHECK_INTERVAL=120
 | `CHECK_INTERVAL` | 监督检查间隔秒数，默认 120 | 可选 |
 | `FAIL_ANALYZE_THRESHOLD` | 同类失败达到多少次开始分析，默认 3 | 可选 |
 | `FAIL_STOP_THRESHOLD` | 同类失败达到多少次停止运行，默认 5 | 可选 |
-| `ENV_COMMANDS` | 启动前环境命令，默认 `ucagent_env`、`proxy_on` | 可选 |
+| `ENV_COMMANDS` | 用户指定的额外启动命令；未设置时使用生成工作流的环境入口 | 可选 |
 
 变量规则：
 
@@ -106,9 +108,9 @@ CHECK_INTERVAL=120
 1. 检查变量和当前是否已有同目标进程。
 2. 在 `CHILD_WORKFLOW` 运行 `make check`，返回非零时不启动，转入失败诊断。
 3. 创建或使用约定的 tmux session。
-4. 执行 `ENV_COMMANDS`。
+4. 如提供 `ENV_COMMANDS`，执行这些额外环境命令；生成的 Makefile 会自行调用其环境脚本。
 5. 读取 Makefile 后选择确实带 `--loop --loop-msg` 的子工作流运行入口。
-6. 使用正确 `TARGET`、`OUT` 和 TUI 参数启动。
+6. 使用正确的 `TARGET`、`OUT` 启动。模板的 `run`、`run_inc` 是非 TUI 自动循环；在 tmux 中可直接监督。
 7. 报告 attach 命令。
 8. 按 `CHECK_INTERVAL` 定期观察。
 9. 达到失败阈值时执行本协议的诊断和停止规则。
@@ -121,10 +123,10 @@ CHECK_INTERVAL=120
 
 1. 检查变量和已有进程。
 2. `make check` 必须先通过。
-3. 创建 tmux，执行环境命令。
-4. 使用不包含 `--loop`、`--loop-msg` 的 TUI/MCP 入口并启用无历史模式。
-5. 确认 MCP 实际端口。
-6. MCP 接入后首先调用 `RoleInfo`，再获取当前状态和任务。
+3. 创建 tmux，执行用户指定的环境命令（如有）。
+4. 使用不启用自动循环的手动入口。模板的 `run_tui` 和 `run_inc_tui` 自带 `--no-history`，用于从头开始；若要接管已保存的阶段，选用保留进度的入口。
+5. 确认 MCP 监听已启用。模板只给出端口选项，需在 TUI 中另行启动监听（见第 8.3 节）。
+6. 确认实际端口并接入 MCP，先调用 `RoleInfo`，再用 `Status`、`CurrentTips` 获取状态和任务。
 7. 外部 Agent 按阶段任务亲自执行，不让内部 Agent 自动 loop。
 
 `干预运行增量` 使用增量配置，但其余约定不变。
@@ -133,7 +135,7 @@ CHECK_INTERVAL=120
 
 不新建进程。连接用户已经启动的 UCAgent MCP：
 
-1. 从当前 tmux/日志确认 workspace、目标和 MCP 端口。
+1. 从当前 tmux/日志确认 workspace 和目标。先暂停自动循环并等待正在执行的操作结束；检查 MCP 是否已启动及其实际端口。
 2. 调用 `RoleInfo`。
 3. 调用状态工具确认当前 stage、reference/output、Checker 和失败次数。
 4. 按干预策略完成当前阶段。
@@ -183,13 +185,13 @@ CHECK_INTERVAL=120
 2. 对用户指出的问题和当前证据做完整生产链分析。
 3. 直接修改 `CHILD_WORKFLOW` 的责任文件。
 4. 同步源码、spec、注册、配置、fixture、Checker 和文档。
-5. 增加正例和反例。
-6. 执行专项测试和完整 `make check`，必须返回 0。
+5. 增加正例和反例单元测试。
+6. 执行受影响的单元测试和完整 `make check`，必须返回 0。
 7. 不自动重跑业务流程，等待用户说 `无历史重跑` 或 `修理并重跑`。
 
 ### 3.11 `修复当前问题`
 
-只修当前已确认根因，不扩展到其他开放问题。完成专项测试和 `make check`，但不重跑业务
+只修当前已确认根因，不扩展到其他开放问题。完成受影响的单元测试和 `make check`，但不重跑业务
 流程。若根因证据不足，先转为 `检查失败原因`。
 
 ### 3.12 `修理并重跑`
@@ -200,7 +202,7 @@ CHECK_INTERVAL=120
 
 不修改，只验证当前正式子工作流：
 
-1. 运行受影响的工具或 Checker 专项测试。
+1. 运行受影响的工具或 Checker 单元测试。
 2. 运行完整 `make check`。
 3. 必要时运行最小 smoke，但不得默认启动完整昂贵业务流程。
 4. 报告命令、cwd、返回码和失败用例。
@@ -257,7 +259,7 @@ change_history、用户明确要求保留的日志或仍在运行进程使用的
    配套设施。
 2. 可以读取 UCAgent 源码来理解框架行为，但未经用户明确授权，禁止修改
    `UCAGENT_ROOT/ucagent/` 和 `UCAGENT_ROOT/ucagent.py`。
-3. 不研究或修改母工作流的五个 `eval_*.yaml` 来代替对子工作流的分析。
+3. 以子工作流自己的配置和源码为分析对象；Builder 的 `eval_*.yaml` 不属于本协议的修理范围。
 4. 不直接修改一次运行生成的 `output/<TARGET>/` 来伪造工作流成功。应修理真正的生产者：
    子工作流配置、工具、Checker、任务说明或环境入口，然后重新运行。
 5. `WORKSPACE_ROOT/res/` 是用户维护的专业知识，默认只读，不由 Agent 自动部署。
@@ -277,13 +279,14 @@ change_history、用户明确要求保留的日志或仍在运行进程使用的
 | 文件 | 需要理解的内容 |
 |---|---|
 | `UCAGENT_ROOT/ucagent/interfaces/cli/arguments.py` | CLI 参数，特别是 loop、TUI、MCP、history、config、output、guide-doc-path |
-| `UCAGENT_ROOT/ucagent/core/agent/execution.py` | 配置初始化、模板覆盖、工具注册、权限设置和 Verify Agent 生命周期 |
+| `UCAGENT_ROOT/ucagent/core/agent/configuration.py` | 任务配置加载、模板变量和运行输出路径 |
+| `UCAGENT_ROOT/ucagent/core/agent/construction.py` | 工具注册、阶段管理器装配和读取历史进度 |
 | `UCAGENT_ROOT/ucagent/core/stage/vstage.py` | stage 创建、参考文件读取跟踪、输出文件检查、Checker 调用和 Complete 条件 |
 | `UCAGENT_ROOT/ucagent/core/stage/vmanager.py` | stage 切换、工具命令、Complete、历史同步和失败处理 |
 | `UCAGENT_ROOT/ucagent/core/checkers/base.py` | Checker 基类、返回协议和描述要求 |
 | `UCAGENT_ROOT/ucagent/core/tools/uctool.py` | RoleInfo 等 UCAgent 工具的接口与返回内容 |
 | `UCAGENT_ROOT/ucagent/core/tools/fileops.py` | Read/Edit/Write 工具以及 write_dirs/un_write_dirs 边界 |
-| `UCAGENT_ROOT/ucagent/util/config.py` | YAML 配置对象和 template_overwrite 的递归替换方式 |
+| `UCAGENT_ROOT/ucagent/util/config.py` | YAML 加载、配置合并和模板渲染 |
 | `UCAGENT_ROOT/ucagent/interfaces/server/api_mcp.py` | MCP 服务如何启动、线程生命周期和端口行为 |
 | `UCAGENT_ROOT/ucagent/interfaces/terminal/tui/app.py` | TUI 运行前提、终端显示和交互入口 |
 | `UCAGENT_ROOT/ucagent/setting.yaml` | UCAgent 默认设置及可能影响运行的全局行为 |
@@ -292,9 +295,8 @@ change_history、用户明确要求保留的日志或仍在运行进程使用的
 
 - 路径展开或 `reference_files` 跟踪异常：继续阅读 `ucagent/util/functions.py` 中模板、
   路径搜索和目录同步相关函数。
-- 历史恢复、权限或 `.ucagent/history` 异常：继续阅读 `vstage.py`、`vmanager.py` 中
-  `hist_sync`、`hist_commit` 和 UCAgent 信息保存逻辑。
-- MCP 接入问题：继续阅读 `server/api_mcp.py` 和 `control/runtime/services.py` 的服务启动部分。
+- 历史恢复、权限或 `.ucagent/history` 异常：查看 `ucagent/core/stage/vmanager.py` 中的历史同步和进度保存，以及 `ucagent/core/workspace/` 的文件权限处理。
+- MCP 接入问题：继续阅读 `ucagent/interfaces/server/api_mcp.py` 和 `ucagent/runtime/services.py` 的服务启动部分。
 - TUI 不出现或颜色异常：阅读 `tui/` 和 CLI 对 `--tui` 的处理，同时检查是否存在真实
   TTY，不要先修改业务配置。
 
@@ -306,8 +308,8 @@ change_history、用户明确要求保留的日志或仍在运行进程使用的
 依次阅读：
 1. ucagent/interfaces/cli/arguments.py 中 --loop、--loop-msg、--tui、--no-history、--mcp-server、
    --mcp-server-port、--config、--output、--guide-doc-path 的定义和传递位置。
-2. ucagent/core/agent/execution.py 中 Config 加载、template_overwrite、RoleInfo 注册、
-   write_dirs/un_write_dirs 和 stage manager 构建。
+2. ucagent/core/agent/configuration.py 中 Config 加载、template_overwrite；
+   ucagent/core/agent/construction.py 中工具注册、stage manager 构建和进度加载。
 3. ucagent/core/stage/vstage.py 中 reference_files 初始化、ReadTextFile 回调、output_files
    查找、checker 执行、fail_count、Complete 和历史状态。
 4. ucagent/core/stage/vmanager.py 中 Check/Complete/Status、stage 切换和 history commit。
@@ -357,7 +359,9 @@ CHILD_WORKFLOW/docs/05开发者文档-checkers.md
 CHILD_WORKFLOW/guide_doc/
 CHILD_WORKFLOW/config.yaml
 CHILD_WORKFLOW/config/inc.yaml
+CHILD_WORKFLOW/config/environment.schema.yaml
 CHILD_WORKFLOW/.workflow/workflow_spec.yaml
+CHILD_WORKFLOW/.workflow/acceptance_rules.yaml
 CHILD_WORKFLOW/Makefile
 CHILD_WORKFLOW/setup.py
 CHILD_WORKFLOW/ucagent_setup.sh
@@ -373,8 +377,7 @@ CHILD_WORKFLOW/input/<TARGET>/
 如果存在以下设计记忆，必须读取：
 
 ```text
-WORKSPACE_ROOT/workflow_implementation_plan.md
-CHILD_WORKFLOW/workflow_implementation_plan.md
+WORKSPACE_ROOT/wfgen/workflow_implementation_plan.md
 CHILD_WORKFLOW/.workflow/build_report.md
 ```
 
@@ -459,14 +462,14 @@ Makefile 中传入的 workspace、TARGET、OUT 和 config
 ### 7.1 定义
 
 tmux 监督策略让 **子工作流内部 Agent** 使用 loop 自动执行。外部 Agent负责启动、定期
-观察和诊断。发现同一问题持续失败后，停止运行，修理子工作流本身，再重新启动验证。
+ 观察和诊断。达到约定的失败阈值时停止并报告，再按用户指令决定是否修理或重新运行。
 
 监督模式下可以修理：
 
 - `CHILD_WORKFLOW/config.yaml`、`config/inc.yaml`
 - `CHILD_WORKFLOW/tools/`
 - `CHILD_WORKFLOW/checkers/`
-- `.workflow/tool_specs/`、`.workflow/checker_specs/`、`workflow_spec.yaml`
+- `.workflow/tool_specs/`、`.workflow/checker_specs/`、`.workflow/workflow_spec.yaml`
 - `guide_doc/`、`docs/`
 - `Makefile`、`setup.py`、`ucagent_setup.sh`、`requirements.txt`
 
@@ -486,31 +489,30 @@ tmux 监督策略让 **子工作流内部 Agent** 使用 loop 自动执行。外
 1. 已完成对 UCAgent 运行机制和子工作流合同的初步认识。
 2. cd <CHILD_WORKFLOW>。
 3. 阅读 Makefile 的 help、run、run_tui、run_inc 和环境初始化，确认准确命令。
-4. 执行 ucagent_env 和 proxy_on；若子工作流要求 source ucagent_setup.sh，由 Makefile
-   的真实合同执行，不重复猜测。
+4. 使用 Makefile 声明的环境入口。模板会加载自己的 ucagent_setup.sh 并调用其中的
+   ucagent_env 和 proxy_on；只在用户配置 ENV_COMMANDS 时运行额外命令。
 5. 先运行 make check，必须返回 0；否则先修基础检查，不启动业务流程。
 
 启动：
 - 新建唯一 tmux session。
 - 使用子工作流带 --loop/--loop-msg 的自动运行入口。
 - 指定正确 TARGET、OUT 和工作目录。
-- 保持真实 TTY/TUI；不要用 tee 或重定向替代交互终端。
+- 使用 TUI 时保留真实 TTY；非 TUI 入口也可以在 tmux 中观察。
 - 告诉用户 tmux attach 命令。
 
 监督：
-- 约每两分钟 capture 最近输出。
+- 按 CHECK_INTERVAL 抓取最近输出（默认 120 秒）。
 - 报告 stage name、stage index、耗时、fail_count、最新工具和最新 Checker 错误。
 - 0 到 2 次失败通常允许内部 Agent自行修复。
-- 同一错误连续 3 次时开始根因分析。
-- 同一错误连续 5 次、没有新证据或明显循环时停止运行。
+- 同一错误达到 FAIL_ANALYZE_THRESHOLD 时开始根因分析（默认 3 次）。
+- 同一错误达到 FAIL_STOP_THRESHOLD 或明显空转时停止并记录证据（默认 5 次）。
 
 停止后：
 - 不修改本次 output 产物。
 - 读取对应工具、Checker、spec、配置、fixture 和 UCAgent 框架相关源码。
-- 修改 CHILD_WORKFLOW 的根因文件。
-- 增加或更新子工作流自己的正例和反例。
-- 运行 make check 和专项测试，返回码必须为 0。
-- 使用无历史模式重新启动，避免从旧 stage index 继续。
+- 用户要求修理时，修改 CHILD_WORKFLOW 的根因文件，补充正例和反例单元测试。
+- 运行 make check 和受影响的单元测试，返回码必须为 0。
+- 只在用户要求重跑时启动；需要从头开始时再使用 --no-history。
 
 流程结束后，不只看 TUI。核对 .ucagent/ucagent_info.json、正式 output、Checker 结果和
 Make 命令返回码。
@@ -518,24 +520,20 @@ Make 命令返回码。
 
 ### 7.3 监督启动示例
 
-具体目标以子工作流 Makefile 为准。常见方式：
+具体目标以子工作流 Makefile 为准。以下示例假定已设置 `CHILD_WORKFLOW`，目标为 `example`：
 
 ```bash
-cd /home/peter/FDocB/UCAgent_t/workspace_za/workspace/workflow
-tmux new-session -s child_supervise
-ucagent_env
-proxy_on
-make run TARGET=<TARGET>
+tmux new-session -s child_supervise -c "$CHILD_WORKFLOW"
+# 在 tmux 中执行：
+make check && make run TARGET=example
 ```
 
-如果需要用户可见 TUI，但 `run` 是非 TUI loop，应根据子工作流 Makefile 增加一个同时
-包含 `--tui` 和 `--loop` 的监督目标，或者使用它已经提供的监督入口。不要误用无 loop
-的 `run_tui` 后声称内部 Agent 会自动执行。
+模板的 `run` 是非 TUI 自动循环。需要 TUI 时，检查子工作流是否有启动自动循环的 TUI 入口；`run_tui` 本身只启动手动 TUI。
 
 查看：
 
 ```bash
-tmux attach -t child_supervise
+tmux attach -t child_supervise -r
 tmux capture-pane -pt child_supervise -S -180
 ```
 
@@ -560,42 +558,46 @@ MCP 先调用 `RoleInfo`，再亲自执行当前 stage。这个模式适合：
 
 1. cd <CHILD_WORKFLOW>。
 2. 新建唯一 tmux session。
-3. 执行 ucagent_env 和 proxy_on。
+3. 按子工作流 Makefile 配置环境；如用户提供 ENV_COMMANDS，执行额外命令。
 4. 根据子工作流 Makefile 使用不包含 --loop 和 --loop-msg 的 TUI/MCP 入口。
    常见目标是 make run_tui TARGET=<TARGET>，但必须先读 Makefile确认。
-5. 使用 --no-history 或目标自带的无历史参数，确保从预期阶段开始。
-6. 确认 MCP 实际端口，不猜端口。
+5. 核对是否需要继续已有进度；模板的 run_tui 自带 --no-history。
+6. 启动 MCP 监听并确认实际端口，见下方启动示例。
 7. MCP 接入后第一步调用 RoleInfo，获取角色和系统提示。
-8. 再调用 Status/任务信息，确认当前 stage、reference_files、output_files、Checker
+8. 再调用 Status 和 CurrentTips，确认当前 stage、reference_files、output_files、Checker
    和 fail_count。
 9. 使用 ReadTextFile 完整读取本阶段要求的参考文件，使 UCAgent 正确记录已读状态。
 10. 按任务调用子工作流注册的业务工具，不用手工脚本冒充工具结果。
-11. 调用 SetCurrentStageJournal 保存证据，再调用 Check/Complete。
-12. 失败时读取完整 last_check_result，按结构化错误修正；不要重复同一错误调用。
+11. 调用 Check；通过后用 SetCurrentStageJournal 记录证据，再调用 Complete。
+12. 失败时读取结构化诊断，需要原始输出时在 Check 的 stage_args 中传入 full_output=true。
 13. 完成后再次读取状态，确认 stage index 已推进。
 
 干预 Agent 可以完成当前运行需要的 output 产物，因为它正在扮演子工作流内部 Agent；
 但不得绕过注册工具、Checker 和阶段合同伪造内容。若发现根因属于子工作流设计，应停止
-本次运行，修改子工作流配置、工具、Checker、spec 或文档，执行 make check 后重启。
+本次运行。用户要求修理时，修改子工作流配置、工具、Checker、spec 或文档并执行 make check；是否重启由用户指令决定。
 
 禁止修改 UCAgent 核心源码。若框架行为可疑，先基于 UCAgent 源码给出最小复现和证据，
 交给用户决定是否另开 UCAgent 修复任务。
 ```
 
-### 8.3 干预启动示例
+### 8.3 干预启动示例 {#83-干预启动示例}
 
-对于当前常见的生成工作流：
+按生成工作流的 `make help` 确认目标。以下示例从 `example` 新开一个不自动循环的 TUI：
 
 ```bash
-cd /home/peter/FDocB/UCAgent_t/workspace_za/workspace/workflow
-tmux new-session -s child_intervene
-ucagent_env
-proxy_on
-make run_tui TARGET=<TARGET>
+tmux new-session -s child_intervene -c "$CHILD_WORKFLOW"
+# 在 tmux 中执行：
+make check && make run_tui TARGET=example
 ```
 
-启动后确认 TUI 没有自动执行。如果出现自动 Agent 消息，检查最终命令是否仍包含
-`--loop` 或 `--loop-msg`。
+模板的 `run_tui` 只传递 MCP 端口参数，没有启动 MCP 监听。在 TUI 控制台执行：
+
+```text
+start_mcp_server 127.0.0.1 -1
+mcp_server_status
+```
+
+用返回的实际监听地址接入 MCP。启动后确认没有自动循环，再调用 `RoleInfo`。
 
 ---
 
@@ -624,8 +626,8 @@ make run_tui TARGET=<TARGET>
 11. 给出根因所属层：子工作流 task/Guide、配置、工具、Checker、fixture、Makefile、
     环境，或者 UCAgent 框架。
 
-相同失败达到五次且无新信息时停止进程。修理 CHILD_WORKFLOW 后运行 make check 和受影响
-专项测试，确认返回 0，再用无历史模式重启。
+相同失败达到 FAIL_STOP_THRESHOLD 且无新信息时请求关闭并确认退出。若用户要求修理，
+修改 CHILD_WORKFLOW 后运行 make check 和受影响的单元测试，确认返回 0；只有用户要求时才重启。
 ```
 
 ---
@@ -637,7 +639,7 @@ make run_tui TARGET=<TARGET>
 
 对每个问题建立完整链：
 用户输入和需求
--> config/config.inc 的阶段任务
+-> config.yaml 或 config/inc.yaml 的阶段任务
 -> 注册工具及 tool spec
 -> 中间产物
 -> Checker 源码、checker spec 和参数绑定
@@ -664,10 +666,10 @@ make run_tui TARGET=<TARGET>
 - 最小复现。
 - 根因文件和框架依据。
 - 子工作流正式源码或配置修改。
-- 对应正例与反例。
+- 对应正例与反例的单元测试。
 - 必要的 guide_doc 和 docs 开发者文档更新。
 - make check 返回 0。
-- 受影响专项测试返回 0。
+- 受影响的单元测试返回 0。
 
 不要修改 UCAgent 核心源码。不要读取母工作流 eval YAML。不要修改用户 res/。不要通过
 删除测试、降低 Checker 标准或修改 output 结果掩盖缺陷。
@@ -699,7 +701,7 @@ make run_tui TARGET=<TARGET>
 修理一个 Checker 时逐项确认：
 
 1. 类继承 UCAgent `Checker` 基类。
-2. docstring 明确描述检查对象，否则注册可能出现 “No description provided”。
+2. `do_check` 的 docstring 明确描述检查对象；UCAgent 用它生成 Checker 描述。
 3. 构造参数与 config、inc config 和 checker spec 完全一致。
 4. 每个接收参数都在 `do_check` 中实际使用，或者从合同中删除。
 5. 缺失文件、畸形 JSON/YAML/XML、空内容和权限异常都干净返回失败，不抛未处理异常。
@@ -723,9 +725,10 @@ config/environment.schema.yaml、requirements.txt 和快速启动文档。
 - make help 中声明的目标真实存在。
 - setup.py 交互、--check、--dry-run、--non-interactive 和 --set 行为一致。
 - 受控环境区块不会覆盖用户手工内容。
-- ucagent_env 和 proxy_on 在子 shell 中正确生效。
+- 本工作流 Makefile 加载自己的 ucagent_setup.sh，其中定义的 ucagent_env 和 proxy_on 正常生效。
 - UCAGENT_HOME、虚拟环境、PYTHONPATH、TARGET、OUT 和 workspace 传递正确。
-- run、run_tui、run_inc、run_inc_tui 的 loop/TUI/history 语义符合名称。
+- 模板的 run、run_inc 是非 TUI 自动循环；run_tui、run_inc_tui 是手动 TUI，且使用 --no-history。
+- MCP 端口参数不会启动监听；接管时核对监听地址和工具可用性。
 - 使用 tee 的命令真实传播底层退出码。
 - clean 只清理允许的临时区，不删除 input、output、res 或评估记录。
 - make check 的非零返回码不会被后续 grep、tee 或 shell 结构掩盖。
@@ -746,7 +749,7 @@ config/environment.schema.yaml、requirements.txt 和快速启动文档。
 3. 核对正式 output/<TARGET>/，不把 tmp 候选当正式结果。
 4. 按 config 和 workflow_spec 逐阶段核对声明产物与真实产物。
 5. 重新运行 make check，保存真实返回码；必须为 0。
-6. 运行受影响的 tool/checker 专项测试，保存真实返回码。
+6. 运行受影响的工具和 Checker 单元测试，保存真实返回码。
 7. 对最终报告中的通过数、失败数、verdict 和 JUnit/JSON/Markdown 做交叉验证。
 8. 验证用户 input 未被修改。
 9. 验证 res/ 未被 Agent 自动覆盖。
@@ -807,11 +810,11 @@ UCAgent 框架依据：
 ## 16. 不可违反的约定
 
 1. 修理对象是子工作流，不是 workflow_builder 母工作流。
-2. 不要求阅读母工作流的五个 `eval_*.yaml`。
+2. 本协议的修理范围不含 Builder 的 `eval_*.yaml`。
 3. 读取 UCAgent 源码建立认识，但未经授权不修改 UCAgent。
 4. tmux 监督模式让内部 Agent 自动 loop，外部 Agent 定期观察。
 5. tmux 干预模式移除 loop，MCP 接入后先调用 RoleInfo。
-6. 启动前执行 `ucagent_env` 和 `proxy_on`。
+6. 使用子工作流自己的环境配置；额外环境命令仅在用户提供时执行。
 7. 使用真实 TTY/TUI，不用管道伪装 TUI。
 8. 需要全新任务时使用无历史模式，避免错误恢复旧 stage。
 9. 不修改用户 input。
@@ -820,4 +823,4 @@ UCAgent 框架依据：
 12. 临时文件只进入 WORKSPACE_ROOT/tmp/。
 13. reference_files/output_files 只声明具体文件，不声明目录。
 14. 命令非零不得写成通过。
-15. 修理后必须运行子工作流自身的 make check 和专项测试。
+15. 修理后必须运行子工作流自身的 `make check` 和受影响的单元测试。

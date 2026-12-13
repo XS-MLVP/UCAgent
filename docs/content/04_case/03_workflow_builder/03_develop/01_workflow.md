@@ -21,10 +21,8 @@
 
 ```text
 input/guide.md + input/test_input/
-  -> requirements_manifest.yaml
-  -> workflow_implementation_plan.md
-  -> input_example_manifest.yaml
-  -> workflow_build.yaml
+  -> wfgen/ 下的需求清单、输入示例清单和实现计划
+  -> wfgen/workflow_build.yaml
   -> workflow/ 工具、Checker、GuideDoc、配置、文档和环境设施
   -> make check / make check_example
 ```
@@ -33,31 +31,30 @@ input/guide.md + input/test_input/
 
 ## 阶段执行
 
-根 `config.yaml` 定义母工作流阶段。每个阶段包含任务描述、参考文件、输出文件、工具和 Checker。Agent 先通过 RoleInfo 获取当前任务，再读取本阶段必要参考，调用工具生成或更新产物，最后由 Checker 验证。Checker 失败会令同一阶段重试，因此任务描述必须给出准确修复方向，避免 Agent 反复猜格式。
+根 `config.yaml` 定义母工作流阶段，并在顶层 `ex_tools` 注册工具。阶段声明任务、参考文件、输出文件和 `checker`。Agent 通过 `RoleInfo` 获取当前任务，读取参考文件并生成或更新产物，再以 `Check` 检查、以 `Complete` 请求完成。Checker 拒绝时阶段未通过；应根据返回证据修复，再次检查。
 
-一个阶段的 reference 不能指向未来阶段才生成的文件。目录也不能作为 reference 或 output 的替代，因为 UCAgent 的引用追踪、权限和存在性判断以具体文件为单位。
+`reference_files` 必须指向到达该阶段时可读的具体文件，由已存在的固定交付、运行输入的文件契约或严格前序阶段的 `output_files` 提供。`output_files` 也应列具体文件；目录型输入可在 `runtime_contract.required_input` 中声明，但不能直接用作阶段文件引用。
 
 ## 评估数据流
 
-静态评估分为 tools、checkers、flow、env 四个责任域。每个评估 Agent 读取紧凑执行指南、当前报告索引、用户资源和目标源码，然后通过结构化存储追加 checks/findings。聚合器不重新判断源码，只汇总各分项报告和审批状态。
+静态评估分为 tools、checkers、flow、env 四个责任域。每个评估 Agent 读取紧凑执行指南、当前报告索引、用户资源和目标源码，然后通过结构化存储追加 checks/findings。`aggregate_summary()` 汇总各分项最新 run 的状态和开放 findings；控制台单独读取审批。
 
 `eval_run` 是可选的昂贵运行评估，与静态评估分开。静态审查不得偷偷启动完整子工作流，运行评估也不应一次同时跑 default 和 inc 两种模式。
 
 ## 增量数据流
 
 ```text
-approvals + user suggestions
+current approvals (findings or user suggestions)
   -> start-inc-run 分配 run id
   -> 读取目标摘要和相关源码
-  -> tmp/inc_runs/<id>/ 候选
-  -> 确定性检查
-  -> 保存旧版本并原子部署
-  -> make check / 相关测试
-  -> incremental_report + applied_changes
+  -> tmp/inc_runs/<id>/batches/<batch_id>/attempts/<attempt_id>/candidate/
+  -> 校验候选与授权，备份旧版本并部署，写入 eval/applied_changes.json
+  -> 对正式文件运行静态审计、make check 和相关测试
+  -> eval/incremental_report.json
   -> 重新评估
 ```
 
-增量流程必须维护“批准条目到修改文件、检查证据”的映射。部署后不能停在 pending approval 状态；正式文件已改变时，必须继续修复回归或明确失败。版本管理解决的是可恢复性，不是再次审批已经部署的文件。
+增量流程必须维护“批准条目到修改文件、检查证据”的映射。部署后的检查若在批准范围内失败，为对应批次创建新 attempt，修复、部署并复检；若超范围或被外部依赖阻断，保留失败或阻塞报告。详见[评估与增量控制](05_evaluation_and_incremental_control.md)。
 
 ## 控制台
 
@@ -82,7 +79,7 @@ def validate_build_config(data: dict[str, Any]) -> None:
     validate_workflow_spec_contract(data)
 ```
 
-加载函数只接受 YAML mapping，避免后续代码在 list 或标量上产生难懂的属性错误。`get_nested()` 使用点路径读取必需字段，使错误能直接指出 `workflow.name` 或 `runtime_contract`。`validate_build_config()` 先验证外层形状，再检查语义约束，最后进入中心 workflow spec 验证。开发者新增字段时，应判断它是 Builder 运行不可缺少的必需字段，还是可选业务扩展；把所有字段都塞进 `REQUIRED_FIELDS` 会破坏旧设计兼容。
+加载函数只接受 YAML mapping，避免后续代码在 list 或标量上产生难懂的属性错误。`get_nested()` 使用点路径读取必需字段，使错误能直接指出 `workflow.name` 或 `runtime_contract`。`validate_build_config()` 先验证外层形状，再检查语义约束，最后进入中心 workflow spec 验证。只有 Builder 运行所需的字段才应进入 `REQUIRED_FIELDS`。
 
 根级 `tmp` 约束体现了临时文件治理：所有组件共享一个受控临时根，禁止重新引入 `.workflow/temp`。这类跨组件不变量必须在最早的中心校验中阻断，而不是依赖后期文档提醒。
 
@@ -96,7 +93,7 @@ def validate_build_config(data: dict[str, Any]) -> None:
 
 ## 物化主调用链代码分析
 
-源码位置：`tools/workflow_builder/core.py`，符号 `build_workflow()`。
+源码位置：`tools/workflow_builder/core.py`，符号 `build_workflow()`。下面省略报告初始化和错误处理：
 
 ```python
 data = load_yaml_config(config_path)
@@ -105,9 +102,15 @@ root = check_path_safety(data, base_dir)
 create_directories(root, data, report)
 for group_name in ("public", "internal"):
     for item in data["files"][group_name]:
-        content = render_file_by_template(...)
+        rel_path = item["path"]
+        if rel_path == ".workflow/build_report.md":
+            continue
+        content = render_file_by_template(rel_path, item.get("template", "empty"), data, report)
         write_file(root, rel_path, content, overwrite, report)
+ensure_runtime_example(root, data, overwrite, report)
+generate_internal_checkers(root, overwrite, report)
 generate_planned_business_checkers(root, data, overwrite, report)
+write_file(root, ".workflow/build_report.md", generate_build_report(report), True, report)
 ```
 
 顺序很重要。路径安全检查发生在任何写入之前，避免部分产物已经创建后才发现 root 越界。目录先于文件创建；公开与内部文件都通过同一模板分派和 `write_file()`，因此 overwrite、报告记录和路径边界一致。业务 Checker 在基础骨架和 config 存在后生成，因为 checker generator 需要写源码、fixture，并可能读取注册结构。
@@ -124,7 +127,7 @@ generate_planned_business_checkers(root, data, overwrite, report)
 
 ## 评估状态机代码分析
 
-源码位置：`tools/workflow_evaluation_control/core.py`，符号 `evaluation_stage_decision()`。
+源码位置：`tools/workflow_evaluation_control/core.py`，符号 `evaluation_stage_decision()`。这是未在当前评估 YAML 中注册的 `EvaluationControl` 使用的判定逻辑。现有五个评估入口各自只有一个阶段，报告与该阶段的验收由对应 YAML 定义。
 
 ```python
 if is_report:
@@ -165,7 +168,7 @@ _rollback_targets(workspace, target_root, archived)
 | `workflow_build.yaml` | 设计阶段 | Builder、各生成器、控制台 | 物化前完成中心闭合 |
 | `config.yaml` | config generator | UCAgent 默认业务流程 | 构建或批准增量时 |
 | `eval/*.json` | 结构化存储 | 控制台、聚合、增量 | 通过受控 CRUD |
-| `applied_changes.json` | deployer | 验收、版本管理 | 仅实际部署成功后 |
+| `eval/applied_changes.json` | deployer、版本管理 API | 验收、版本管理 | 部署、恢复或受控历史操作时 |
 
 这个矩阵用于判断“应该改哪个文件”。例如工具源码和 workflow build spec 不一致时，不能只编辑注册后的 config；应先决定中心设计是否改变，再重新物化或以增量报告完整记录偏差。
 
@@ -181,11 +184,11 @@ _rollback_targets(workspace, target_root, archived)
 
 这意味着新增生成步骤不能假设工作流根总为空。它应验证已有目标、采用安全覆盖策略，并在失败前不要破坏用户漂移文件。对于必须整体一致的共享文件，例如 config 注册，应先在内存生成和校验完整候选，再原子写入，而不是循环追加后在最后一项失败。
 
-UCTool 包装层应捕获已知 `WorkflowBuildError` 并返回 code/message/report；未知异常保留 traceback 给开发日志，同时向 Agent返回不含敏感内容的失败摘要。不要捕获所有异常后返回 `ok=True` 加 warning，这会让阶段 Checker面对半成品并产生误导重试。
+`WorkflowBuilder._run()` 返回文本摘要：已知 `WorkflowBuildError` 带原错误码和消息；其他异常返回 `WORKFLOW-BUILD-TOOL-001`。成功时才返回 `completed` 和创建、跳过及复制的计数。排障时结合工作区中的实际文件与 `.workflow/build_report.md`（如果已写入），不能把部分写入当作成功的交付。
 
 ## 运行契约与示例目标
 
-`runtime_contract` 连接构建设计和最终 Makefile。它定义 input root、output root、example target 和 required input。Builder据此复制 `test_input` 到业务工作流示例、生成 input/output 文档，并让 `make check_example` 检查同一契约。若某个生成器自行假设 `data/` 或固定目标名，就会与 config 和文档分叉。
+`runtime_contract` 连接构建设计与生成的 Makefile，定义输入输出约定、示例目标和必需输入。`build_workflow()` 创建初始示例；构建阶段传入 `input_example_manifest_path` 后，`WorkflowBuilder` 工具按 `copy_tree` 清单将真实样例复制到 `input/example/`。`make check_example` 检查必需路径及 JSON 输入，不执行完整业务流程。
 
 新增输入类型时，应先更新 runtime contract 和 input example manifest，再让 Builder复制实际样例，最后由 Makefile和 Checker读取同一列表。示例目标必须代表真实最小业务，不能只放空 JSON 为结构检查提供假通过。
 
@@ -197,7 +200,7 @@ UCTool 包装层应捕获已知 `WorkflowBuildError` 并返回 code/message/repo
 
 ## 主工作流 24 个阶段逐步说明
 
-下面的阶段顺序来自根 `config.yaml`，是当前母工作流的公开执行架构。`WorkflowPlanAppender` 几乎贯穿所有阶段，用于只追加当前阶段的设计记录；表中只额外列出本阶段具有代表性的工具。二次开发者修改阶段时必须同时核对 config、对应 `guide_doc/stages/`、实现计划 block、reference/output 和 Checker 参数。
+下面的阶段顺序来自根 `config.yaml`。阶段 00 创建实现计划，之后各阶段用 `WorkflowPlanAppender` 追加一条本阶段记录；24 个阶段都注册了 `living_plan_update_check`。修改阶段时同时核对 config、对应 `guide_doc/stages/`、实现计划标记、reference/output 和 Checker 参数。
 
 ### 第一组：需求与中心设计
 
@@ -213,13 +216,13 @@ UCTool 包装层应捕获已知 `WorkflowBuildError` 并返回 code/message/repo
 | 步骤 | 主要目的 | 关键工具与检查 | 二次开发注意事项 |
 | --- | --- | --- | --- |
 | `02 build_initial_template` | 使用 `WorkflowBuilder` 一次创建工作流骨架、环境设施、内部 Checker、中心业务 Checker spec/fixture 和最小公开文件。 | `WorkflowBuildOutputChecker` 检查 21 类初始输出，requirement coverage 防止骨架漏掉用户必需交付物。 | 修改 Builder 模板分派、固定目录或环境文件时更新本阶段 output 清单和构建回归。不要在后阶段补本应由骨架固定生成的文件。 |
-| `03 verify_tool_generation_loop` | 验证 Tool generator 本身能够从 spec 生成源码、注册、测试并维护 generation state，先打通通用循环再生成业务 Tool。 | 使用 `WorkflowToolGenerator`；`WorkflowToolGenerationChecker` 检查 spec、源码、注册和测试闭环。 | 新增 Tool 模板或覆盖策略先在这里用小 fixture 验证。共享注册和 generation state 必须串行写。 |
+| `03 verify_tool_generation_loop` | 用 `run_command_tool` 验证内置 Tool 的生成、注册、测试和 generation state，先打通循环再生成业务 Tool。 | 使用 `WorkflowToolGenerator`；`WorkflowToolGenerationChecker` 检查 spec、源码、注册和测试闭环。 | 新增 Tool 模板或覆盖策略先在这里用小 fixture 验证。共享注册和 generation state 必须串行写。 |
 | `04 design_smoke_business_tool_spec` | 从用户业务工具中选择最小但有代表性的 smoke Tool，设计真实参数、输出、错误和测试 spec。 | 输出 smoke tool spec 和计划记录；`WorkflowGeneratedToolChecker` 此时重点验证 spec 质量。 | 选择的 Tool 应覆盖关键库或输入格式，但不能复杂到阻塞整个母流程。修改选择规则时更新 smoke baseline 语义。 |
-| `05 implement_smoke_business_tool` | 通过 `WorkflowToolGenerator` 物化 smoke Tool，证明母生成器能产生真正可 import、可注册的业务实现。 | 输出工具源码和 generation state；Checker验证源码、注册、正常/失败调用。 | 不允许母 Agent绕过生成器手写正式源码。新增 renderer 后要在此阶段验证模板结果，而不是只测 renderer 字符串。 |
-| `06 strengthen_smoke_business_tool_tests` | 在初次实现基础上补边界、异常、重复运行和路径安全测试，防止“只有一个 happy path”伪通过。 | 更新 tool spec、case 和状态；同一 `WorkflowGeneratedToolChecker` 用 strengthened 参数检查更强覆盖。 | 强化测试应一次改变一个条件。修改强度门槛时避免要求所有业务工具具有不相关测试。 |
+| `05 implement_smoke_business_tool` | 通过 `WorkflowToolGenerator` 生成并注册骨架，再在已生成文件中补齐业务实现。 | `WorkflowGeneratedToolChecker` 检查源码、注册、`basic_test` 和 Make 检查。 | 先生成再补齐源码；新增 renderer 时要验证生成后的文件与实际调用。 |
+| `06 strengthen_smoke_business_tool_tests` | 增加第二个边界夹具和 `edge_case_test`，保留原 `basic_test`。 | 更新 spec、夹具和 generation state；`workflow_generated_tool_strengthened_check` 检查两个测试和夹具。 | 重新生成使用 `create_only`，保留已实现源码；扩展测试不能改写已冻结的用例。 |
 | `07 initialize_smoke_workflow` | 把最小工作流配置、setup、Makefile 和运行目标整合起来，运行环境预检并建立可启动 smoke workflow。 | 使用 `WorkflowEnvironmentPreflight`、必要 Tool 生成和 `ChildWorkflowSupervisor`；minimal init 与 environment setup Checker验证。 | 这里连接生成与运行环境。新增 Make 目标、环境变量或代理策略要同时改 Builder模板、schema、GuideDoc 和环境回归。 |
-| `08 verify_generated_tools_through_mcp` | 从 UCAgent 实际 MCP/adapter 边界调用生成 Tool，证明不是只能在 Python direct runner 中使用。 | 生成 MCP 测试日志/报告；`WorkflowMCPToolIntegrationChecker` 检查注册、调用和结构化结果。 | 修改 adapter、`--ex-tools` 或 MCP 参数后必须更新此阶段。不要用普通函数调用代替 MCP 集成证据。 |
-| `09 freeze_smoke_baseline` | 把已经通过的最小工具、配置、测试和环境形成 smoke baseline，作为后续全量生成的稳定参照。 | 输出 smoke manifest 和计划记录；requirement coverage 类 Checker核对 baseline。 | baseline 只冻结已验证事实，不应包含未来全部业务工具。修改字段时提供旧 manifest 兼容或迁移。 |
+| `08 verify_generated_tools_through_mcp` | 从 UCAgent 实际 MCP/adapter 边界调用生成 Tool。 | 先运行 `make test_mcp` 和 `make check`，写入 `wfgen/mcp_baseline_evidence.yaml` 并追加规划，再调用 `Check`。 | `WorkflowMCPToolIntegrationChecker` 会复测 MCP；修改 adapter、`--ex-tools` 或 MCP 参数后留存新的调用证据。 |
+| `09 freeze_smoke_baseline` | 将已经通过的最小工具、配置、测试和环境作为后续生成的基线。 | 更新 `wfgen/requirements_manifest.yaml` 和计划；`smoke_manifest_check` 核对基线。 | 只登记已验证事实，避免把尚未验证的全部业务工具写入基线。 |
 
 这一组采用“先验证生成器，再生成一个业务 Tool，再从真实边界调用”的递进设计。二次开发时不要把 03、05、08 合并成一个无法定位失败的大阶段；也不要为每个 Tool复制整套 smoke 阶段。全量工具在后面的批量阶段处理。
 
@@ -229,11 +232,11 @@ UCTool 包装层应捕获已知 `WorkflowBuildError` 并返回 code/message/repo
 | --- | --- | --- | --- |
 | `10 design_complete_runtime_configs` | 根据中心 spec 设计最终默认流程、增量流程及可选评估配置，明确所有变量、阶段、GuideDoc 和 Checker注入。 | 输出 config specs 与计划记录；本阶段主要由 living plan 保证设计追加。 | 增加 config 类型时先更新 requirements 和 workflow build schema，禁止恢复已取消的 default/empty 配置。 |
 | `11 generate_complete_runtime_configs` | 使用 `WorkflowConfigGenerator` 生成真实 YAML，并通过 `WorkflowArtifactInspector` 自审 placeholder、路径、reference 时序和注册。 | 输出 `config.yaml`、`config/inc.yaml` 等及审计；`WorkflowRuntimeConfigAuditChecker` 阻止未知变量和错误引用。 | 修改 placeholder 规则、阶段注入或 file contract 必须同时更新 config generator 的生成前和生成后校验。 |
-| `12 design_all_business_tool_specs` | 按 requirements 和实现计划为除 smoke 之外的全部业务 Tool 建立完整 spec 队列。 | 输出 tool specs/manifest 和计划记录。 | 应复用 smoke 已验证的接口模式，但每个工具仍要有业务算法、异常和测试。避免在本阶段写源码后跳过生成器。 |
-| `13 generate_all_business_tools` | 批量使用 `WorkflowToolGenerator` 生成全部业务 Tool，并一次协调共享注册和状态。 | 输出工具源码、注册与 generation state。 | 独立源码可并行规划，共享 config/state 串行提交。新增工具必须与 requirements、spec、docs 一致。 |
+| `12 design_all_business_tool_specs` | 按 `requirements_manifest.required_tools` 为所有业务 Tool 准备 spec 和测试，保留已冻结的 smoke 用例。 | 输出 `.workflow/tool_specs/<name>.yaml`、测试夹具和计划记录。 | 正向、边界和失败测试应覆盖工具的实际职责。依赖的持久输入夹具放在 `.workflow/tool_tests/cases/`。 |
+| `13 generate_all_business_tools` | 按依赖顺序逐个用 `WorkflowToolGenerator` 生成并注册，再补齐骨架的业务实现。 | 输出工具源码、注册与 generation state。 | 使用 `create_only` 保留已实现的工具。共享 config/state 串行更新。 |
 | `14 run_full_tool_test_suite` | 对所有工具运行 spec、静态 import、direct cases 和 MCP 集成，形成全量测试报告。 | 输出工具测试汇总；`full_mcp_tool_integration_check` 检查不是只测 smoke Tool。 | 修改测试 runner 时保留单工具定位信息和总返回码。不要每生成一个文件就重复全套测试。 |
 
-10–11 把“设计配置”和“生成并自审配置”分开，是为了在任何正式 YAML 写入前发现中心设计矛盾。12–14 同理先完成 Tool spec 队列，再批量物化和综合测试。若新业务只有一个 Tool，这些阶段仍应保留语义，但任务可以快速确认没有额外项，而不是生成空壳文件凑数量。
+10–11 把设计配置和生成、自审最终 YAML 分开。12–14 同理：先完成 Tool spec 队列，再逐个生成和实现，最后集中检查。若新业务只有一个 Tool，这些阶段仍按现有工具验证，无须生成额外文件凑数。
 
 ### 第四组：文档、依赖和可复用模板
 
@@ -241,35 +244,35 @@ UCTool 包装层应捕获已知 `WorkflowBuildError` 并返回 code/message/repo
 | --- | --- | --- | --- |
 | `15 design_all_document_specs` | 规划全部 GuideDoc、用户 docs、开发者源码分析和依赖说明，建立文档 spec。 | 输出 GuideDoc spec 集；`WorkflowGuideDocSpecChecker` 验证章节、路径、长度和覆盖。 | 新增文档类型应更新 guidedoc schema、生成器和文档回归。FAQ 只记录跨业务已确认经验。 |
 | `16 generate_all_documentation_and_dependencies` | 使用 `WorkflowGuideDocGenerator` 生成 GuideDoc和用户文档，同时完成 requirements/system dependency 声明。 | 输出 GuideDoc、docs、requirements；Generated GuideDoc、User Docs 和 Dependency Checker分别检查。 | 用户文档与 Agent GuideDoc不能混注册。开发者文档必须读取最终真实源码后分析，不能停留在计划模板。 |
-| `17 generate_all_reusable_templates` | 使用 `WorkflowBuilder` 的受控模板能力生成用户可复制输入模板、资源结构或业务复用文件。 | 输出 reusable template manifest/文件和计划记录。 | 模板必须来自需求，放在公开约定位置；临时 fixture不能伪装为用户模板。未知模板名必须在物化前检查。 |
+| `17 generate_all_reusable_templates` | 按 `requirements_manifest.required_templates` 写用户可复制的输入模板；清单为空时在计划记录无需生成。 | 输出需求规定的模板文件和计划记录。 | 模板只示范用户提供的原始输入，不能把 Builder 内部渲染标识符或运行派生字段当作用户输入。 |
 
 ### 第五组：发布完整性与最终需求覆盖
 
 | 步骤 | 主要目的 | 关键产物与检查 | 二次开发注意事项 |
 | --- | --- | --- | --- |
-| `18 complete_readme_and_makefile` | 汇总最终命令、输入输出、环境、测试和 tmux 目标，确保 README 与 Makefile反映实际交付。 | 更新 README、Makefile、setup相关文件和计划。 | 修改生成 Makefile target 时同时更新 README、QuickStart、环境 schema 和 acceptance。 |
-| `19 mark_feature_complete` | 在所有计划功能已物化后写 feature completeness 状态，禁止后续用“计划中”掩盖漏项。 | 输出 feature complete manifest/状态和计划记录。 | 完成状态必须来自实际文件和测试，不可仅根据阶段编号。新增交付类别要加入完成计算。 |
-| `20 verify_final_requirement_coverage` | 将最终 workflow 文件、工具、Checker、配置和文档重新映射回每条用户需求，发现遗漏或语义偏离。 | 输出最终 coverage；`WorkflowRequirementCoverageChecker` 按 final 模式检查。 | 修改 coverage 算法时保留 requirement ref 到真实文件/证据的映射，不能只比较数量。 |
+| `18 complete_readme_and_makefile` | 汇总最终命令、输入输出、环境、测试和 tmux 目标，确保文档与 Makefile 反映实际交付。 | 更新 README、`docs/01快速启动.md`、Makefile 和计划，保留环境配置区块。 | 修改生成 Makefile target 时同时更新 README、QuickStart、环境 schema 和 acceptance。 |
+| `19 mark_feature_complete` | 在组件齐全且确定性检查通过后标记功能完成。 | 更新 `requirements_manifest.yaml` 的 `milestones.feature_complete` 和计划；`release_ready` 仍为 `false`。 | 完成状态必须来自实际文件和测试，新增交付类别要加入覆盖检查。 |
+| `20 verify_final_requirement_coverage` | 将最终 workflow 文件、工具、Checker、配置和文档重新映射回每条用户需求。 | 独立预检通过后设置 `milestones.release_ready: true`，再调用 `Check`；`WorkflowRequirementCoverageChecker` 的 `final` 模式检查三个里程碑。 | `Check` 通过后才进入迁移验收，完整业务运行另行评估。 |
 
 ### 第六组：清理、迁移与外部验证
 
 | 步骤 | 主要目的 | 关键工具与检查 | 二次开发注意事项 |
 | --- | --- | --- | --- |
-| `21 clean_release_candidate` | 使用 `WorkflowArtifactInspector` 清除临时日志、浏览器 profile、缓存和未登记文件，同时保留公开交付和必要内部测试。 | 输出清理报告和计划记录。 | clean 白名单/保留规则变更要运行 write boundary；绝不删除 eval、res、input 或版本历史。 |
-| `22 prepare_and_verify_migration_packages` | 构建完整/部分迁移包及 manifest，验证包内路径、依赖和允许内容。 | 输出迁移包、manifest、检查报告；`WorkflowMigrationPackageChecker` 验证生成包。 | 部分包禁止意外包含 Tool/Checker；完整包必须覆盖环境、docs、示例和安装器。修改包格式要提供版本。 |
-| `23 verify_migrated_release` | 在隔离目标中解包、配置并验证迁移后的工作流，而不是只检查压缩包文件名。 | 输出最终迁移验证报告；同类 Migration Checker以 final 参数检查安装、路径和测试。 | 验证环境不得依赖原工作区绝对路径。新增安装步骤时更新 installer、manifest 和此阶段命令白名单。 |
+| `21 clean_release_candidate` | 清理生成目录中的临时文件，保留公开交付物和固定夹具。 | 先运行 `make check`，清理后用只读 `WorkflowArtifactInspector(action='release_tree')` 核对 `acceptance_rules.yaml`，在计划记录结果。 | 若复跑检查产生新文件，清理后再核对发布树。保留外层报告、用户输入和增量历史。 |
+| `22 prepare_and_verify_migration_packages` | 构建完整/部分迁移包及 manifest，验证包内路径、依赖和内容。 | 用 `WorkflowCommandRunner` 执行 `make package` 与 `make check_package`；`WorkflowMigrationPackageChecker` 验证生成包。 | 部分包不包含 Tool/Checker；完整包覆盖环境、文档、示例和安装器。 |
+| `23 verify_migrated_release` | 在临时部署目录验证 full 和 partial 包；两种都执行 `make check_example`，full 还执行 `make check`。 | `final_migration_package_check` 启用部署测试，验证安装、路径与测试并记录交付路径。 | 验证不得依赖原工作区的绝对路径。包内容有问题则回到阶段 22 修复。 |
 
 ## 如何二次开发一个阶段
 
-1. 在根 `config.yaml` 中确认阶段唯一职责、位置和 alias。
+1. 在根 `config.yaml` 中确认阶段职责、位置和 `name`，并核对 Checker 的 `name` 与 `clss`。
 2. 修改或新增对应 `guide_doc/stages/<index>_<name>.md`，给出工具、Checker和最小格式。
 3. 若阶段产生新的中心文件，更新 wfgen schema、设计编辑器和实现计划标记。
 4. 在 `reference_files` 中只列阶段开始前存在的文件，在 `output_files` 中只列本阶段实际写入文件。
-5. 注册适合的 Checker；新 Checker走 03 文档描述的生成和回归路径。
+5. 注册适合的 Checker；新 Checker 走 [Checker 简介](03_checkers.md)描述的生成和回归路径。
 6. 更新 living plan 规则，保证本阶段只追加自己的 block。
 7. 增加配置/GuideDoc/阶段回归，并在一个全新业务工作区验证。
 
-新增阶段后不要只观察它能否通过，还要比较前后阶段上下文是否重复、是否引入新的全量文档读取、是否可以合并到已有责任域。阶段删除则必须清理 Checker alias、GuideDoc、计划标记、reference 和所有恢复历史中的旧阶段假设。
+新增阶段后检查前后阶段是否重复读取文档，能否合并到已有阶段。删除阶段时同步修改 Checker alias、GuideDoc、计划标记、reference 和回归；使用新工作区验证新阶段结构。
 
 ## 继续阅读
 

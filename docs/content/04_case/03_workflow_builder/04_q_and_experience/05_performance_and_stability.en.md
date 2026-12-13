@@ -11,7 +11,7 @@ Recording the stage start time, the last five tool invocations, the target file 
 
 **Mechanism**: Compression only summarizes existing history. If compression triggers a task to immediately read large amounts of reports, contracts, docs, and source code, the new context will quickly exceed limits again, and the Agent may continuously build understanding without modification.
 
-**Handling**: Convert assessments and incremental tasks to index-first, responsibility queues, single target per run, and evidence-to-disk. The compression summary saves the current ID, read index, pending items, and the next action, avoiding redundant full-text insertion. GuideDoc provides a short execution version, while detailed contracts are read directionally based on the issue.
+**Handling**: Work through evaluations by area and incremental updates by approved batch. Start with indexes and read only direct dependencies. Record verified evidence, current IDs, pending items, and the next action in the run report or stage record so work can resume after compression. Keep operational guidance short and link to detailed contracts.
 
 **Prevention**: Limit single tool output, use line ranges and structured queries; do not interpret "fully understanding the process" as reading every file verbatim.
 
@@ -23,11 +23,11 @@ If the exception consistently occurs after reading a specific file, the file may
 
 ## `config.yaml` and `Makefile` appearing locked
 
-UCAgent historical snapshots may alter permissions, or another process may be processing the same workspace. File locks/read-only and model stream interruptions operate at different layers. Check `stat`, processes, history permission daemons, and actual write errors. The `Makefile` is responsible for restoring history and writable workflow status; incremental deployments use atomic replacement and do not rely on in-place writing of the original file.
+Use `stat` to inspect the target file and its parent, and check whether another process is writing to the workspace. The parent `make run` guards permissions under `.ucagent/history`; parent `make run_inc` and `run_inc_cli` try to restore owner write permission to `workflow/` on entry and exit. Deployment replaces the file from a temporary sibling, so the directory still needs to be writable. Check the actual path and command error before diagnosing a permission failure.
 
 ## Browser profile lock warning
 
-When the UI automatically exits verification, the browser deletes the `lock` in the profile, and concurrent thread cleanup may result in `ENOENT`. If only the lock in `tmp` disappears and the verification return code is normal, this is a cleanup race warning. The cleanup routine should ignore non-existent paths and delete the entire `tmp/ui_validation/` directory after stopping UI verification.
+If you run separate browser validation, browser exit can remove a profile `lock` while cleanup is inspecting it, resulting in `ENOENT`. Confirm the test exit code, that the browser exited, and that the missing path is only the lock before cleaning that validation directory. Parent `make run_inc` and `run_inc_cli` clear the outer `tmp/ui_validation/`; do not start them while a validation run uses that path.
 
 ## Performance Optimization Principles
 
@@ -45,11 +45,11 @@ Stable short requests repeatedly experiencing stream interruption within the sam
 
 ## Context Budget Practices
 
-Read only the manifest, directory, and target index in the first round; read direct source code and one layer of dependencies for each issue; limit tool results to line counts; write evidence to structured reports promptly; save completed IDs and next actions in the compression summary. Do not embed 300 lines of assessment contracts within each stage prompt.
+Start with the reference files and indexes required by the current YAML. For each issue, read the relevant implementation and direct dependencies. Bound tool output, record evidence promptly, and retain IDs and next actions so work can resume after compression.
 
 ## Batch Check Strategy
 
-When generating ten documents, complete this batch first, then run `make check_docs` once. After failure, only fix the failed files and run specific checks; perform a full check before stage completion. Tools and Checkers with independent source code can prepare in parallel, while shared configs/specs must be submitted serially. This reduces model rounds without sacrificing final evidence.
+Generate the documentation as a batch, run `make check_docs` once in the generated workflow, then complete the parent stage's document checks. Resolve failures with focused reruns before the full validation. Independent sources can be prepared in parallel; shared config and spec changes need serial updates.
 
 ## Performance Recording Table
 

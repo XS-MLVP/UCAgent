@@ -1,3 +1,4 @@
+
 # Stage 05: implement_smoke_business_tool
 
 ## 阶段目标
@@ -20,9 +21,9 @@
 4. 第3步：从 spec.entry.file 读取生成的工具，确认它是普通 Python 类，不绑定 MCP、LangChain 或 UCAgent。
 5. 第4步：确认 run(path) 安全解析相对路径，禁止绝对路径和 ..，并返回统一结构 ok/data/errors/warnings/meta。
 6. 第5步：确认工具正确实现了 spec 中声明的业务逻辑。
-7. 第6步：确认 {TEST_WORKFLOW_ROOT}/config.yaml 已把选择文件中的工具注册到 tools.GeneratedTools，且保留 tools.RunTestCases.test_dir。
-8. 第7步：使用 Check 验证业务工具完整生成，确认 make check_tool_specs、make check_tools、make test_tools、make check 全部通过。
-9. 第8步：使用 ReadTextFile 查看 .workflow/logs/tool_direct_run.log，确认 basic_test 为 PASS。
+7. 第6步：确认 {TEST_WORKFLOW_ROOT}/config.yaml 已把选择文件中的工具注册到 tools.GeneratedTools。
+8. 用 `WorkflowCommandRunner` 验证 `make check_tool_specs`、`make check_tools`、`make test_tools` 和 `make check`，取得证据后追加本阶段规划，再调用 `Check`。
+9. 使用 `ReadTextFile` 查看 `{TEST_WORKFLOW_ROOT}/.workflow/logs/tool_direct_run.log`，确认 `basic_test` 为 PASS。
 10. 第9步：使用 SetCurrentStageJournal 记录工具生成器返回信息、业务工具实现、注册和测试结果。
 11. 第10步：使用 Complete 工具完成阶段。
 
@@ -30,21 +31,7 @@
 
 本阶段最小通过版本必须同时提供真实产物、结构化验证证据和持续规划记录。不能只创建空文件或写“已完成”：
 
-```yaml
-stage: implement_smoke_business_tool
-status: passed
-artifacts:
-  - {TEST_WORKFLOW_ROOT}/config.yaml
-  - {TEST_WORKFLOW_ROOT}/.workflow/tool_specs
-  - {TEST_WORKFLOW_ROOT}/.workflow/tool_tests/cases
-  - {TEST_WORKFLOW_ROOT}/tools
-checks:
-  - name: configured_checker
-    passed: true
-    evidence: 实际日志、结构化报告或测试输出路径
-```
-
-实际文件必须采用本阶段 reference、output 和 Checker 约定的 schema；上例只展示所有阶段都必须具备的最小证据外形，不能替代业务内容。
+实现与注册示例见 `guide_doc/tool_generation_guide.md` 的「手写业务工具完整示例」和「配置注册」；本阶段只实现已选中的代表性工具。
 
 ## 常见示例
 
@@ -61,7 +48,7 @@ checks:
 | Complete 提示 reference 未读取 | 只做了搜索或读取了替代路径 | 按配置逐项调用 ReadTextFile；目录先 PathList 后逐文件读取 |
 | Checker 连续失败 | 产物只满足文件存在，没有满足字段或证据契约 | 阅读完整 Checker 返回值和本阶段最小版本，修正生成逻辑后重跑；不得删除 Checker |
 | `from_spec` 生成的工具只返回默认值 | 误把框架生成当成业务实现完成 | 保留生成器产出的路径安全、schema 和统一返回结构，使用受控文件编辑工具补齐生成文件中的实际解析或执行逻辑，再运行 direct 与 MCP 测试 |
-| `RunBashCommand(cwd='workflow')` 后 Make 仍在父 workspace 执行 | 当前运行工具没有按预期应用 `cwd`，命令因此报告 `No rule to make target` | 不修改 Makefile 目标或业务产物；使用 `make -C workflow <targets>` 显式指定目录，并以返回码和 stdout 作为证据 |
+| Make 报 `No rule to make target` | 命令在外层工作区执行 | 调用 `WorkflowCommandRunner(workflow_root='{TEST_WORKFLOW_ROOT}', command='make test_tools')`，查看 `return_code` 和输出 |
 | 规划检查失败 | 覆盖了旧内容、阶段顺序错误或记录过短 | 保留原文件，使用 WorkflowPlanAppender 追加当前唯一阶段记录 |
 | 为了通过而修改候选结果 | 把工作流缺陷误当成一次性产物问题 | 修正生成规范、工具或 Checker，并保留失败证据；禁止代替工作流手工伪造结果 |
 

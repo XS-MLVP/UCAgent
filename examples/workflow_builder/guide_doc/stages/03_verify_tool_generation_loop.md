@@ -1,3 +1,4 @@
+
 # Stage 03: verify_tool_generation_loop
 
 ## 阶段目标
@@ -19,12 +20,12 @@
 
 ## 详细执行步骤
 
-1. 第1步：调用 `WorkflowToolGenerator(mode='base', tools=['run_command_tool'], existing_policy='create_only')` 生成并注册固定的受限批处理工具。该工具是运行基础设施，不计入业务 required_tools；其 cwd 必须解析到工作流根目录内，命令必须来自白名单，必须使用 `shell=False`。Python 或 Shell batch 只能通过工作流根级 `tmp/` 内相对 `.py`/`.sh` 文件运行，且解释器命令只接受一个脚本参数；禁止 `python -c`、`bash -c`、绝对路径、`..`、命令拼接、未批准 make 目标和任意危险参数。read_text_file_tool、write_text_file_tool 仍不得无需求生成。
+1. 调用 `WorkflowToolGenerator(workflow_root='{TEST_WORKFLOW_ROOT}', mode='base', tools=['run_command_tool'], existing_policy='create_only')` 生成并注册固定基础设施，不计入业务 `required_tools`。命令、路径和脚本约束见 `guide_doc/tool_generation_guide.md` 的「base：生成已实现的基础工具」。
 2. 第2步：使用 ReadTextFile 读取 {TEST_WORKFLOW_ROOT}/.workflow/checkers/tool_spec_checker.py、tool_static_checker.py、tool_direct_runner.py、.workflow/tool_tests/run_mcp_tests.py 和 tools/mcp_adapters.py。
 3. 第2.1步：确认 tools/mcp_adapters.py 的动态 adapter 只实现 _run，不得定义 def run(self, tool_input...)，也不得在动态类字典中注册 run 函数覆盖项；必须让 BaseTool.run 负责把 _run 返回内容包装成 ToolMessage。否则生成工作流直接 make run 时会报工具返回裸字符串类型错误。 adapter 的 args_schema 字段类型必须使用 Any，避免 MCP 将 JSON 字符串预解析成 list/dict 后被 Pydantic 提前拒绝。
-4. 第3步：确认 Makefile 包含 check_tool_specs、check_tools、test_tools、test_mcp，且 make check 会包含这些目标。
-5. 第4步：确认 config.yaml 中 tools 是 mapping，包含 tools.RunTestCases.test_dir；GeneratedTools 可以为空，后续 smoke 和全量业务工具阶段会按 requirements_manifest.required_tools 注册真实工具。
-6. 第5步：使用 Check 验证 run_command_tool 已有 spec、源码、GeneratedTools 注册、正常 `pwd` 用例和拒绝 inline Python 的失败用例；缺少该基础设施工具必须失败，但不得因为缺少 read_text_file_tool/write_text_file_tool 失败。
+4. 确认 Makefile 提供 `check_tool_specs`、`check_tools`、`test_tools` 和独立 `test_mcp`；分别验证静态和直接检查，不在此阶段启动 MCP。
+5. 确认 `config.yaml` 中 `tools` 为 mapping，`tools.GeneratedTools` 已注册 `run_command_tool`。
+6. 先用 `WorkflowCommandRunner` 分别执行 `make check_tool_specs`、`make check_tools`、`make test_tools` 和 `make check`。核对固定工具的规格、源码和直接测试，包括 `pwd` 正例及拒绝内联解释器的负例。然后用 `WorkflowPlanAppender` 追加本阶段规划，再调用 `Check`。
 7. 第6步：使用 SetCurrentStageJournal 记录工具基础设施检查结果。
 8. 第7步：使用 Complete 工具完成阶段。
 
@@ -32,19 +33,7 @@
 
 本阶段最小通过版本必须同时提供真实产物、结构化验证证据和持续规划记录。不能只创建空文件或写“已完成”：
 
-```yaml
-stage: verify_tool_generation_loop
-status: passed
-artifacts:
-  - {TEST_WORKFLOW_ROOT}/.workflow/tool_specs
-  - {TEST_WORKFLOW_ROOT}/tools/mcp_adapters.py
-checks:
-  - name: configured_checker
-    passed: true
-    evidence: 实际日志、结构化报告或测试输出路径
-```
-
-实际文件必须采用本阶段 reference、output 和 Checker 约定的 schema；上例只展示所有阶段都必须具备的最小证据外形，不能替代业务内容。
+保留生成器写入的 `.workflow/tool_specs/run_command_tool.yaml` 和 `tools/run_command_tool.py`，在阶段规划中引用真实测试结果。
 
 ## 常见示例
 
@@ -63,7 +52,7 @@ checks:
 | Checker 连续失败 | 产物只满足文件存在，没有满足字段或证据契约 | 阅读完整 Checker 返回值和本阶段最小版本，修正生成逻辑后重跑；不得删除 Checker |
 | 规划检查失败 | 覆盖了旧内容、阶段顺序错误或记录过短 | 保留原文件，使用 WorkflowPlanAppender 追加当前唯一阶段记录 |
 | 为了通过而修改候选结果 | 把工作流缺陷误当成一次性产物问题 | 修正生成规范、工具或 Checker，并保留失败证据；禁止代替工作流手工伪造结果 |
-| 批处理脚本放在工作流根目录、wfgen 或 `.workflow/` | 误把正式交付目录当成临时执行区，后续清理和迁移会泄漏脚本 | 把脚本创建到 `{TEST_WORKFLOW_ROOT}/tmp/`，通过 `run_command_tool` 或外层 `WorkflowCommandRunner` 执行，完成后删除；`make clean` 必须清空 tmp 内容 |
+| 批处理脚本放在工作流根目录、wfgen 或 `.workflow/` | 临时脚本混入正式交付目录 | 把脚本创建到 `{TEST_WORKFLOW_ROOT}/tmp/`，通过外层 `WorkflowCommandRunner` 执行，完成后删除 |
 | `refresh_scaffold` 拒绝覆盖 | 当前源码摘要与生成状态不同，说明文件已人工修改或不是生成器拥有的骨架 | 保留当前源码并读取差异；业务实现使用 `create_only`，不得切换 `force_replace` 规避保护 |
 
 ## FAQ 维护规则

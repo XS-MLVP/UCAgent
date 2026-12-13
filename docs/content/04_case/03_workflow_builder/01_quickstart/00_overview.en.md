@@ -1,7 +1,7 @@
 
 # Quick Start Overview: Using the DOCX Workflow
 
-This set of documents guides users from an empty business directory to generate a UCAgent workflow that "produces DOCX documentation based on text, images, and layout requirements," then executes static evaluation, approval issues, and incremental repair, while observing the entire process through a graphical console. The case focuses on how to use the Workflow Builder and does not prescribe the unique implementation of the DOCX generation tool.
+Start with an empty business directory and generate a UCAgent workflow that produces a DOCX document from text, images, and layout requirements. Then run static evaluations, approve findings, and apply an incremental fix. The console lets you follow the process. The example illustrates how to use Workflow Builder; the DOCX generator can be implemented in different ways.
 
 ## Required Dependencies
 
@@ -9,9 +9,9 @@ This set of documents guides users from an empty business directory to generate 
 | --- | --- | --- |
 | Linux or compatible shell environment | Running Makefile, tmux, and UCAgent commands | `bash --version` |
 | GNU Make | Unified startup for build, evaluation, incremental, and console | `make --version` |
-| Python 3.11 or project-supported version | Running UCAgent, configuring programs, and console | `python3 --version` |
+| Python 3.11 or later | Running UCAgent, the setup script, and the console | `python3 --version` |
 | Installed UCAgent virtual environment | Executing actual Agent processes | `test -x "$UCAGENT_VENV/bin/python"` |
-| tmux | Supervising strategies and shared terminals | `tmux -V` |
+| tmux | Shared terminals, child-workflow supervision during builds, and runtime evaluation | `tmux -V` |
 | PyYAML and other UCAgent dependencies | Parsing configuration and structured data | Install via UCAgent's own installation method |
 
 The DOCX business workflow may ultimately use `python-docx`, Pillow, LibreOffice, or font packages, but these are business dependencies of the generation workflow and should be declared in the generated product's `requirements.txt`, `setup.py`, and documentation. Workflow Builder does not require all future business dependencies to be pre-installed before startup.
@@ -48,12 +48,13 @@ cd ~/work/UCAgent/examples/workflow_builder
 export UCAGENT_HOME="$HOME/work/UCAgent"
 export UCAGENT_VENV="$UCAGENT_HOME/.venv"
 source "$UCAGENT_VENV/bin/activate"
-python setup.py --set WS="$HOME/work/ucagent_tasks/docx/workspace"
+python setup.py --set UCAGENT_HOME="$UCAGENT_HOME" --set UCAGENT_VENV="$UCAGENT_VENV" \
+  --set PYTHON="$UCAGENT_VENV/bin/python" --set WS="$HOME/work/ucagent_tasks/docx/workspace"
 make configure-check
 make configure-show
 ```
 
-Methods for configuring model connections are described in [Direct Usage](../../../02_usage/01_direct.md#1-configure-the-model). `ucagent_env` and `proxy_on` are certain user-defined shell functions, not UCAgent commands; configured environments can be used as-is. The purpose of `setup.py` is to provide persistent native defaults for the Makefile without modifying `~/.bashrc`. The `WS=...` in the command line takes precedence over the saved default workspace.
+For model setup, see [Direct Usage](../../../02_usage/01_direct.md#1-configure-the-model). The Builder's `setup.py` saves machine-local settings in `.workflow_builder/local.mk` and does not modify `~/.bashrc`. A `WS=...` assignment on the Make command line overrides the saved workspace.
 
 ## Criteria for Successful Completion
 
@@ -78,7 +79,7 @@ cd ~/work/UCAgent
 test -x .venv/bin/python
 ```
 
-The above commands do not install model credentials for the user, nor do they automatically install LibreOffice or fonts needed for future DOCX business workflows. The `requirements.txt` of the generated workflow distinguishes between Python packages and system dependencies; install according to their documentation before actually running the business workflow.
+Install business dependencies such as LibreOffice and fonts according to the generated workflow's environment instructions before running it. Its `requirements.txt` lists the Python dependencies.
 
 ## Two Layers of Input for This Case
 
@@ -87,9 +88,9 @@ The following paths start from the business root directory `~/work/ucagent_tasks
 | Moment | User Preparation | Agent Generation |
 | --- | --- | --- |
 | Before Build | `input/guide.md`, `input/test_input/` | None |
-| During Build | Review requirements and TUI | `wfgen/`, `workflow/` |
-| Before Business Run | Copy or create `workflow/input/<TARGET>/` | Local environment configuration |
-| After Business Run | Review results | `workflow/output/<TARGET>/` |
+| During build | Review requirements and observe the TUI | `workspace/wfgen/`, `workspace/workflow/` |
+| Before a business run | Configure the generated workflow; use `example` or create `workspace/workflow/input/<TARGET>/` | None |
+| After a business run | Review results | `workspace/workflow/output/<TARGET>/` (default output root) |
 
 ## Suggested Retained Run Records
 
@@ -97,4 +98,4 @@ When running a new business for the first time, record the build start time, wor
 
 ## Quick Start Does Not Skip Acceptance
 
-The quick path still requires the generated workflow's `python setup.py --check`, `make check`, and `make check_example` to pass. The existence of DOCX files does not equal validity: the business Checker should at least be able to reopen files, verify structure, and generate reports. Evaluation and incremental processes cannot be skipped for approval and version history even if they are examples, otherwise users learn incorrect operational boundaries.
+The quick path still requires the generated workflow's `python setup.py --check`, `make check`, and `make check_example` to pass. They check the local configuration, deliverables and unit tests, and bundled example input. In a full business run, the Checker must also reopen the DOCX and verify its structure and reports.

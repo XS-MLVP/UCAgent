@@ -1,3 +1,4 @@
+
 # Stage 08: verify_generated_tools_through_mcp
 
 ## 阶段目标
@@ -15,35 +16,39 @@
 
 ## 详细执行步骤
 
-1. 第1步：使用 ReadTextFile 读取 guide_doc/tool_generation_guide.md 中的 MCP 集成测试操作协议，以及 {TEST_WORKFLOW_ROOT}/.workflow/tool_tests/run_mcp_tests.py 和 {TEST_WORKFLOW_ROOT}/tools/mcp_adapters.py。
+1. 读取 `guide_doc/tool_generation_guide.md` 的「验证和日志」，并核对测试入口及适配器。
 2. 第1.1步：复查 tools/mcp_adapters.py 的返回协议。只允许 _run 返回 JSON 字符串，禁止覆盖 BaseTool.run； 直接 UCAgent 运行依赖 BaseTool.run 自动生成 ToolMessage，MCP 测试依赖该 ToolMessage 的 text 内容解析 JSON。
 3. 第2步：确认测试职责属于当前构建 Agent：必须验证工具后再交付给未来运行生成工作流的 Agent，不能把验证责任留给下一层。
-4. 第2.1步【硬性约束】：本阶段严禁在 {TEST_WORKFLOW_ROOT} 下启动任何 TUI 会话（禁止 make run_tui、make run、make tmux 或任何 --tui 参数）。子 UCAgent 必须由 Check 工具或 make test_mcp 以 headless 模式启动。在子工作流中开 TUI 会导致 Ctrl+C 冲突和文件权限残留，直接造成 checker 失败。
-5. 第3步：使用 Check 工具触发本阶段的 checker（checker 内部会自动执行 make test_mcp，启动子 UCAgent MCP Server 并完成 list_tools 和 call_tool 验证）。如果 Check 不可用，才允许手动运行 make test_mcp，但仍禁止 TUI。
-6. 第4步：使用 ReadTextFile 读取 {TEST_WORKFLOW_ROOT}/output/mcp_test_result.log，确认 list_tools 以及 config.yaml 中当前所有启用的 GeneratedTools 均有对应的 MCP call PASS；不得写死工具数量或适配器类名。
-7. 第5步：使用 ReadTextFile 读取 {TEST_WORKFLOW_ROOT}/.workflow/logs/tool_mcp_run.log，确认请求确实进入子 UCAgent，并确认子 UCAgent 通过 q 正常退出且恢复文件权限。
-8. 第6步：MCP 测试完成后再次运行 make check，确认没有残留只读权限、端口占用或运行中子 UCAgent。
-9. 第7步：如果测试失败，必须根据两个日志修复 adapter、注册、启动参数或工具实现，然后重新运行 Check（或 make test_mcp）和 make check，直到通过。
+4. 本阶段只使用 `make test_mcp` 的无 TUI 测试入口，由它启动和关闭本地 MCP 子进程。
+5. 使用 `WorkflowCommandRunner(workflow_root='{TEST_WORKFLOW_ROOT}', command='make test_mcp')` 取得本轮证据。
+6. 读取 `{TEST_WORKFLOW_ROOT}/output/mcp_test_result.log`，核对 `list_tools` 和每份测试 spec 的 `[PASS] MCP call`，确保 `config.yaml` 中所有启用工具都有证据。
+7. 用 `ReadTextFile` 读取 `{TEST_WORKFLOW_ROOT}/.workflow/logs/tool_mcp_run.log`，确认真实请求证据。由测试入口收尾；核对未残留测试子进程及监听端口，且文件权限已恢复。
+8. MCP 测试完成后通过 `WorkflowCommandRunner` 运行 `make check`，核对清理后的工作流仍可通过整组直接检查；读取本轮 `tool_direct_run.log`。
+9. 如果测试失败，根据两个日志修复受影响的 adapter、注册、启动参数或工具实现，再用 `WorkflowCommandRunner` 重新运行 `make test_mcp` 和 `make check`。
 10. 第8步：根据真实 direct/MCP 返回和日志创建 `{WFGEN_DIR}/mcp_baseline_evidence.yaml`，至少记录工具名、direct 结果、MCP 结果、日志路径、失败摘要和生成时间。后续阶段只引用该稳定摘要，不把 Checker 临时日志声明成 reference。
-11. 第9步：使用 SetCurrentStageJournal 记录 MCP 工具发现、全部当前启用工具调用、退出清理和测试后 make check 的结果。
-12. 第10步：使用 Complete 工具完成阶段。
+11. 先用 `WorkflowPlanAppender` 追加本阶段规划，再调用 `Check`。通过后用 `SetCurrentStageJournal` 记录 MCP 工具发现、实际调用、进程清理及 `make check` 的结果，然后 `Complete`。
 
 ## 关键文件的最小可通过版本
 
-本阶段最小通过版本必须同时提供真实产物、结构化验证证据和持续规划记录。不能只创建空文件或写“已完成”：
+以下是 `{WFGEN_DIR}/mcp_baseline_evidence.yaml` 的记录示例。仅填写本轮真实工具、检查结果、日志和时间：
 
 ```yaml
-stage: verify_generated_tools_through_mcp
-status: passed
-artifacts:
-  - {WFGEN_DIR}/mcp_baseline_evidence.yaml
-checks:
-  - name: configured_checker
-    passed: true
-    evidence: 实际日志、结构化报告或测试输出路径
+generated_at: "2026-01-15T09:30:00+00:00"
+logs:
+  direct: workflow/.workflow/logs/tool_direct_run.log
+  mcp: workflow/output/mcp_test_result.log
+  mcp_server: workflow/.workflow/logs/tool_mcp_run.log
+tools:
+  - name: run_command_tool
+    direct: passed
+    mcp: passed
+  - name: json_result_collector
+    direct: passed
+    mcp: passed
+failures: []
 ```
 
-实际文件必须采用本阶段 reference、output 和 Checker 约定的 schema；上例只展示所有阶段都必须具备的最小证据外形，不能替代业务内容。
+至少覆盖 `tools.GeneratedTools` 的全部启用项；测试范围见 `guide_doc/tool_generation_guide.md` 的「配置注册」。
 
 ## 常见示例
 

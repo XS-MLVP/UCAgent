@@ -1,6 +1,8 @@
 
 # UCAgent Sub-Workflow Collaboration Protocol
 
+This protocol applies to an already generated workflow. See the [Workflow Builder usage guide](03_build_workflow.md) for the Builder's own build and intervention commands.
+
 ## 1. Protocol Loading
 
 You are the Agent responsible for running and deeply repairing UCAgent sub-workflows. When the user requests you to read this file, you must fully read it and treat the variable rules, short commands, execution strategies, repair boundaries, and acceptance criteria within it as fixed conventions for all subsequent work in this thread. Unless the user explicitly updates variables or overrides a specific convention, subsequent users only need to send short commands, and you must automatically expand them into the complete actions defined by this file, without requiring the user to repeat long prompts.
@@ -29,12 +31,12 @@ If critical variables are not yet set, report only "not set"; do not guess paths
 Users typically send content similar to the following first:
 
 ```text
-Conventions environment:
-UCAGENT_ROOT=/home/UCAgent
-WORKSPACE_ROOT=/home/UCAgent_t/workspace_za/workspace
-CHILD_WORKFLOW=/home/UCAgent_t/workspace_za/workspace/workflow
+Environment:
+UCAGENT_ROOT=~/work/UCAgent
+WORKSPACE_ROOT=~/work/ucagent_tasks/docx/workspace
+CHILD_WORKFLOW=~/work/ucagent_tasks/docx/workspace/workflow
 TARGET=example
-TMUX_SESSION=child_workflow_za
+TMUX_SESSION=child_docx
 CHECK_INTERVAL=120
 ```
 
@@ -51,7 +53,7 @@ The variables to remember are as follows:
 | `CHECK_INTERVAL` | Supervision interval in seconds, default 120 | Optional |
 | `FAIL_ANALYZE_THRESHOLD` | Number of times similar failures occur before analysis begins, default 3 | Optional |
 | `FAIL_STOP_THRESHOLD` | Number of times similar failures occur before stopping execution, default 5 | Optional |
-| `ENV_COMMANDS` | Environment commands to run before startup, default `ucagent_env`, `proxy_on` | Optional |
+| `ENV_COMMANDS` | Additional startup commands supplied by the user; otherwise use the generated workflow's own setup | Optional |
 
 Variable rules:
 
@@ -94,9 +96,9 @@ Expand into tmux supervision strategy:
 1. Check variables and whether a process for the same target already exists.
 2. In `CHILD_WORKFLOW`, run `make check`; if it returns non-zero, do not start, instead enter failure diagnosis.
 3. Create or use the agreed tmux session.
-4. Execute `ENV_COMMANDS`.
+4. Run `ENV_COMMANDS` if the user supplied any. The generated Makefile calls its own environment script.
 5. After reading Makefile, select the sub-workflow runtime entry that indeed includes `--loop --loop-msg`.
-6. Start using the correct `TARGET`, `OUT`, and TUI parameters.
+6. Start with the correct `TARGET` and `OUT`. The template's `run` and `run_inc` are non-TUI auto-loop targets that you can supervise in tmux.
 7. Report the attach command.
 8. Observe periodically according to `CHECK_INTERVAL`.
 9. When reaching the failure threshold, execute the diagnosis and stop rules defined in this protocol.
@@ -109,10 +111,10 @@ Expand into tmux intervention strategy:
 
 1. Check variables and existing processes.
 2. `make check` must pass first.
-3. Create tmux, execute environment commands.
-4. Use TUI/MCP entries not containing `--loop`, `--loop-msg`, and enable no-history mode.
-5. Confirm the actual MCP port.
-6. After MCP access, first call `RoleInfo`, then obtain current status and task.
+3. Create a tmux session and run any user-supplied environment commands.
+4. Use a manual target with no auto-loop. Template targets `run_tui` and `run_inc_tui` start from scratch with `--no-history`. Use a launch that keeps progress if you need to take over a saved stage.
+5. Confirm that MCP is listening. The template supplies only the port option; start the listener separately in the TUI (see section 8.3).
+6. Connect to the actual MCP port. Call `RoleInfo` first, then use `Status` and `CurrentTips` for the current status and task.
 7. External Agents execute stage tasks personally, preventing internal Agents from auto-looping.
 
 `Intervene in Execution Incremental` uses incremental configuration, but other conventions remain unchanged.
@@ -121,7 +123,7 @@ Expand into tmux intervention strategy:
 
 Do not create new processes. Connect to the UCAgent MCP already started by the user:
 
-1. Confirm workspace, target, and MCP port from the current tmux/log.
+1. Confirm the workspace and target from the current tmux session or log. Pause the auto-loop and wait for active work to finish. Check whether MCP is listening and confirm the actual port.
 2. Call `RoleInfo`.
 3. Call the status tool to confirm current stage, reference/output, Checker, and failure count.
 4. Complete the current stage according to the intervention strategy.
@@ -166,13 +168,13 @@ First ensure relevant runs have stopped, then:
 2. Perform complete production chain analysis on the problem pointed out by the user and current evidence.
 3. Directly modify the responsibility files in `CHILD_WORKFLOW`.
 4. Synchronize source code, spec, registration, configuration, fixture, Checker, and documentation.
-5. Add positive and negative examples.
-6. Execute specialized tests and complete `make check`; must return 0.
+5. Add positive and negative unit tests.
+6. Run the affected unit tests and the full `make check`; the commands must return 0.
 7. Do not automatically rerun the business process; wait for the user to say `No historical rerun` or `Repair and rerun`.
 
 ### 3.11 `Repair Current Issue`
 
-Only fix the confirmed root cause of the current issue, not expanding to other open issues. Complete specialized tests and `make check`, but do not rerun the business process. If root cause evidence is insufficient, first switch to `Check failure cause`.
+Fix the confirmed root cause without expanding to other open issues. Run the affected unit tests and `make check`. Rerunning the business workflow is a separate action. If the root cause is still unclear, start with `Check Failure Cause`.
 
 ### 3.12 `Repair and Rerun`
 
@@ -182,7 +184,7 @@ Execute `Deep Repair`, `Verify Repair`, and `No Historical Rerun` in sequence. S
 
 Do not modify, only verify the current formal sub-workflow:
 
-1. Run specialized tests for the affected tools or Checker.
+1. Run unit tests for the affected tools or Checkers.
 2. Run complete `make check`.
 3. Optionally run minimal smoke tests, but do not default to starting the full expensive business process.
 4. Report command, cwd, return code, and failing test cases.
@@ -232,7 +234,7 @@ Only clean temporary content in `WORKSPACE_ROOT/tmp/` allowed by the protocol. L
 
 1. The repair target is the configuration, tools, Checker, specifications, documentation, Makefile, and environment support facilities within `CHILD_WORKFLOW`.
 2. `UCAgent` source code may be read to understand framework behavior, but modification of `UCAGENT_ROOT/ucagent/` and `UCAGENT_ROOT/ucagent.py` is prohibited without explicit user authorization.
-3. Do not research or modify the five `eval_*.yaml` files of the parent workflow to replace analysis of the child workflow.
+3. Diagnose with the child workflow's own configuration and code. The Builder's `eval_*.yaml` files are outside this protocol's repair scope.
 4. Do not directly modify `output/<TARGET>/` generated by a single run to fabricate workflow success. Repair the true producers: child workflow configuration, tools, Checker, task descriptions, or environment entry points, then rerun.
 5. `WORKSPACE_ROOT/res/` contains user-maintained professional knowledge; it is read-only by default and not automatically deployed by the Agent.
 6. Temporary scripts, fixtures, logs, browser profiles, and experimental artifacts must be placed in `WORKSPACE_ROOT/tmp/`.
@@ -250,13 +252,14 @@ These files are for understanding the framework only and are not default modific
 | File | Content to Understand |
 |---|---|
 | `UCAGENT_ROOT/ucagent/interfaces/cli/arguments.py` | CLI parameters, especially loop, TUI, MCP, history, config, output, guide-doc-path |
-| `UCAGENT_ROOT/ucagent/core/agent/execution.py` | Configuration initialization, template overwrite, tool registration, permission settings, and Verify Agent lifecycle |
+| `UCAGENT_ROOT/ucagent/core/agent/configuration.py` | Task configuration loading, template values, and runtime output paths |
+| `UCAGENT_ROOT/ucagent/core/agent/construction.py` | Tool registration, stage manager assembly, and loading saved progress |
 | `UCAGENT_ROOT/ucagent/core/stage/vstage.py` | Stage creation, reference file read tracking, output file checks, Checker invocation, and Complete conditions |
 | `UCAGENT_ROOT/ucagent/core/stage/vmanager.py` | Stage switching, tool commands, Complete, history synchronization, and failure handling |
 | `UCAGENT_ROOT/ucagent/core/checkers/base.py` | Checker base class, return protocol, and description requirements |
 | `UCAGENT_ROOT/ucagent/core/tools/uctool.py` | Interfaces and return content of UCAgent tools such as RoleInfo |
 | `UCAGENT_ROOT/ucagent/core/tools/fileops.py` | Read/Edit/Write tools and write_dirs/un_write_dirs boundaries |
-| `UCAGENT_ROOT/ucagent/util/config.py` | YAML configuration objects and recursive replacement methods for template_overwrite |
+| `UCAGENT_ROOT/ucagent/util/config.py` | YAML loading, configuration merge, and template rendering |
 | `UCAGENT_ROOT/ucagent/interfaces/server/api_mcp.py` | How MCP service starts, thread lifecycle, and port behavior |
 | `UCAGENT_ROOT/ucagent/interfaces/terminal/tui/app.py` | TUI prerequisites, terminal display, and interaction entry points |
 | `UCAGENT_ROOT/ucagent/setting.yaml` | UCAgent default settings and global behaviors that may affect execution |
@@ -264,8 +267,8 @@ These files are for understanding the framework only and are not default modific
 Read specifically when encountering concrete issues:
 
 - Path expansion or `reference_files` tracking anomalies: Continue reading template, path search, and directory synchronization functions in `ucagent/util/functions.py`.
-- History recovery, permissions, or `.ucagent/history` anomalies: Continue reading `hist_sync`, `hist_commit`, and UCAgent information saving logic in `vstage.py` and `vmanager.py`.
-- MCP integration issues: Continue reading the service startup section in `server/api_mcp.py` and `control/runtime/services.py`.
+- History recovery, permissions, or `.ucagent/history` issues: See history synchronization and progress persistence in `ucagent/core/stage/vmanager.py`, and file permissions in `ucagent/core/workspace/`.
+- MCP integration issues: See service startup in `ucagent/interfaces/server/api_mcp.py` and `ucagent/runtime/services.py`.
 - TUI not appearing or color anomalies: Read `tui/` and the CLI handling of `--tui`, and check for a real TTY; do not modify business configuration first.
 
 ### 5.2 UCAgent Understanding Prompt
@@ -276,7 +279,8 @@ In this phase, read UCAgent only, do not modify source code, and do not start th
 Read in order:
 1. Definitions and passing locations of --loop, --loop-msg, --tui, --no-history, --mcp-server,
    --mcp-server-port, --config, --output, --guide-doc-path in ucagent/interfaces/cli/arguments.py.
-2. Config loading, template_overwrite, RoleInfo registration, write_dirs/un_write_dirs, and stage manager construction in ucagent/core/agent/execution.py.
+2. Config loading and template_overwrite in ucagent/core/agent/configuration.py; tool registration,
+   stage manager assembly, and progress loading in ucagent/core/agent/construction.py.
 3. reference_files initialization, ReadTextFile callback, output_files lookup, checker execution, fail_count, Complete, and history status in ucagent/core/stage/vstage.py.
 4. Check/Complete/Status, stage switching, and history commit in ucagent/core/stage/vmanager.py.
 5. Checker/RoleInfo protocols in ucagent/core/checkers/base.py and ucagent/core/tools/uctool.py.
@@ -317,15 +321,17 @@ Read the central contract and user entry points first:
 ```text
 CHILD_WORKFLOW/README.md
 CHILD_WORKFLOW/docs/README.md
-CHILD_WORKFLOW/docs/01 Quick Start.md
-CHILD_WORKFLOW/docs/02 Input/Output.md
-CHILD_WORKFLOW/docs/03 Steps and Checks.md
-CHILD_WORKFLOW/docs/04 Developer Docs-tools.md
-CHILD_WORKFLOW/docs/05 Developer Docs-checkers.md
+CHILD_WORKFLOW/docs/01快速启动.md
+CHILD_WORKFLOW/docs/02输入输出.md
+CHILD_WORKFLOW/docs/03步骤及检查.md
+CHILD_WORKFLOW/docs/04开发者文档-tools.md
+CHILD_WORKFLOW/docs/05开发者文档-checkers.md
 CHILD_WORKFLOW/guide_doc/
 CHILD_WORKFLOW/config.yaml
 CHILD_WORKFLOW/config/inc.yaml
+CHILD_WORKFLOW/config/environment.schema.yaml
 CHILD_WORKFLOW/.workflow/workflow_spec.yaml
+CHILD_WORKFLOW/.workflow/acceptance_rules.yaml
 CHILD_WORKFLOW/Makefile
 CHILD_WORKFLOW/setup.py
 CHILD_WORKFLOW/ucagent_setup.sh
@@ -341,12 +347,11 @@ CHILD_WORKFLOW/input/<TARGET>/
 If the following design memories exist, they must be read:
 
 ```text
-WORKSPACE_ROOT/workflow_implementation_plan.md
-CHILD_WORKFLOW/workflow_implementation_plan.md
+WORKSPACE_ROOT/wfgen/workflow_implementation_plan.md
 CHILD_WORKFLOW/.workflow/build_report.md
 ```
 
-The "Issues and Handling" for each stage in `workflow_implementation_plan.md` is crucial for repairing the child workflow. It explains trade-offs made during generation, which constraints are prone to failure, and the original design intent of tools/Checkers.
+The `问题与处理` (Issues and Handling) section of each stage record in `workflow_implementation_plan.md` explains design trade-offs, failure-prone constraints, and the original intent of tools and Checkers.
 
 ### 6.2 Second Round Directed Reading by Problem
 
@@ -360,7 +365,7 @@ tools/<Tool>.py
 Tool invocation stage in config.yaml or config/inc.yaml
 Tool contract in .workflow/workflow_spec.yaml
 Positive examples, negative examples, and fixtures in .workflow/tool_tests/
-docs/04 Developer Docs-tools.md
+docs/04开发者文档-tools.md
 Related guide_doc
 ```
 
@@ -371,8 +376,8 @@ checkers/<checker>.py
 .workflow/checker_specs/<Checker>.yaml
 Checker parameter binding in config.yaml and config/inc.yaml
 Checker planning in .workflow/workflow_spec.yaml
-.checker_tests/ or corresponding fixtures in .workflow/
-docs/05 Developer Docs-checkers.md
+.workflow/checker_tests/ or corresponding fixtures
+docs/05开发者文档-checkers.md
 Tools and stages producing the checked artifact
 ```
 
@@ -394,7 +399,7 @@ Key checks:
 - Whether `reference_files` are determined to exist before this stage.
 - Whether all `output_files` are specific files.
 - Whether `{OUT}`, `{DUT}`, and custom template variables are declared and not concatenated redundantly.
-- Whether default and incremental flows maintain consistent stage names.
+- Whether stages with the same name in the default and incremental workflows share the same contract.
 - Whether tool actual read/write paths match declared configurations.
 
 ### 6.3 Sub-Workflow Understanding Prompt
@@ -425,14 +430,14 @@ Output the difference between "declared behavior" and "actual behavior," and do 
 
 ### 7.1 Definition
 
-The tmux supervision strategy allows the **internal Agent** within the **sub-workflow** to execute automatically using a loop. The external Agent is responsible for starting, periodically observing, and diagnosing. After detecting the same issue failing repeatedly, it stops execution, repairs the sub-workflow itself, and then restarts for verification.
+In tmux supervision, the **child workflow's internal Agent** runs the loop. The external Agent starts it, observes progress, and diagnoses repeated failures. Stop and report at the agreed failure threshold; repair or restart only as the user requests.
 
 Under supervision, the following can be repaired:
 
 - `CHILD_WORKFLOW/config.yaml`, `config/inc.yaml`
 - `CHILD_WORKFLOW/tools/`
 - `CHILD_WORKFLOW/checkers/`
-- `.workflow/tool_specs/`, `.workflow/checker_specs/`, `workflow_spec.yaml`
+- `.workflow/tool_specs/`, `.workflow/checker_specs/`, `.workflow/workflow_spec.yaml`
 - `guide_doc/`, `docs/`
 - `Makefile`, `setup.py`, `ucagent_setup.sh`, `requirements.txt`
 
@@ -452,52 +457,50 @@ Before startup:
 1. Preliminary understanding of UCAgent operation mechanism and sub-workflow contract is completed.
 2. cd <CHILD_WORKFLOW>.
 3. Read the help, run, run_tui, run_inc commands and environment initialization in Makefile to confirm the accurate commands.
-4. Execute ucagent_env and proxy_on; if the sub-workflow requires sourcing ucagent_setup.sh, execute it via the real contract in Makefile, not by guessing.
+4. Use the environment entry point from the Makefile. The template sources its own ucagent_setup.sh and
+   calls its ucagent_env and proxy_on functions. Run additional commands only if the user supplied ENV_COMMANDS.
 5. First run make check; it must return 0. Otherwise, repair basic checks first without starting the business process.
 
 Startup:
 - Create a unique tmux session.
 - Use the automatic run entry of the sub-workflow with --loop/--loop-msg.
 - Specify the correct TARGET, OUT, and working directory.
-- Maintain a real TTY/TUI; do not replace the interactive terminal with tee or redirection.
+- Keep a real TTY when using the TUI. You can also supervise non-TUI targets in tmux.
 - Inform the user of the tmux attach command.
 
 Supervision:
-- Capture the most recent output approximately every two minutes.
+- Capture recent output at CHECK_INTERVAL (120 seconds by default).
 - Report stage name, stage index, duration, fail_count, and the latest tool and Checker errors.
 - 0 to 2 failures usually allow the internal Agent to self-repair.
-- Begin root cause analysis when the same error occurs continuously 3 times.
-- Stop execution when the same error occurs continuously 5 times, with no new evidence or obvious loops.
+- Start root-cause analysis at FAIL_ANALYZE_THRESHOLD (default: 3 identical failures).
+- Stop and record the evidence at FAIL_STOP_THRESHOLD (default: 5 identical failures) or if progress has clearly stalled.
 
 After stopping:
 - Do not modify the current output artifacts.
 - Read the corresponding tool, Checker, spec, configuration, fixture, and UCAgent framework related source code.
-- Modify the root cause file in CHILD_WORKFLOW.
-- Add or update positive and negative examples for the sub-workflow itself.
-- Run make check and specific tests; the return code must be 0.
-- Restart using a no-history mode to avoid continuing from an old stage index.
+- If the user requests a repair, fix the root cause in CHILD_WORKFLOW and add positive and negative unit tests.
+- Run make check and the affected unit tests; the commands must return 0.
+- Restart only if the user asks to rerun. Use --no-history for a fresh run.
 
 After the process ends, do not rely solely on TUI. Verify .ucagent/ucagent_info.json, formal output, Checker results, and Make command return codes.
 ```
 
 ### 7.3 Supervision Startup Example
 
-The specific target follows the sub-workflow Makefile. Common methods:
+Use the target defined by the sub-workflow's Makefile. This example assumes `CHILD_WORKFLOW` is set and the target is `example`:
 
 ```bash
-cd /home/peter/FDocB/UCAgent_t/workspace_za/workspace/workflow
-tmux new-session -s child_supervise
-ucagent_env
-proxy_on
-make run TARGET=<TARGET>
+tmux new-session -s child_supervise -c "$CHILD_WORKFLOW"
+# In tmux:
+make check && make run TARGET=example
 ```
 
-If a user-visible TUI is required but `run` is a non-TUI loop, add a supervision target in the sub-workflow Makefile that includes both `--tui` and `--loop`, or use the supervision entry it already provides. Do not misuse `run_tui` without a loop and claim the internal Agent will execute automatically.
+The template's `run` is a non-TUI auto-loop. If you need a TUI, check whether the child workflow provides a TUI target that starts the loop. `run_tui` itself starts a manual TUI.
 
 View:
 
 ```bash
-tmux attach -t child_supervise
+tmux attach -t child_supervise -r
 tmux capture-pane -pt child_supervise -S -180
 ```
 
@@ -521,38 +524,43 @@ This time, the tmux intervention strategy is adopted. The target is the sub-work
 
 1. cd <CHILD_WORKFLOW>.
 2. Create a unique tmux session.
-3. Execute ucagent_env and proxy_on.
+3. Use the environment setup defined by the child Makefile and any user-supplied ENV_COMMANDS.
 4. Use the TUI/MCP entry without --loop and --loop-msg according to the sub-workflow Makefile.
    Common targets are make run_tui TARGET=<TARGET>, but the Makefile must be read first to confirm.
-5. Use --no-history or the target's built-in no-history parameter to ensure starting from the expected stage.
-6. Confirm the actual MCP port; do not guess.
+5. Check whether to keep saved progress. The template's run_tui starts with --no-history.
+6. Start the MCP listener and confirm the actual port as shown below.
 7. After MCP access, call RoleInfo first to obtain the role and system prompt.
-8. Then call Status/task information to confirm the current stage, reference_files, output_files, Checker, and fail_count.
+8. Then call Status and CurrentTips to confirm the current stage, reference_files, output_files, Checker, and fail_count.
 9. Use ReadTextFile to fully read the reference files required for this stage, ensuring UCAgent correctly records the read status.
 10. Call the business tools registered by the sub-workflow according to the task; do not fake tool results with manual scripts.
-11. Call SetCurrentStageJournal to save evidence, then call Check/Complete.
-12. On failure, read the complete last_check_result and correct according to structured errors; do not invoke the same error repeatedly.
+11. Call Check. Once it passes, record the evidence with SetCurrentStageJournal, then call Complete.
+12. On failure, read the structured diagnostic. To get raw output, pass full_output=true inside the Check call's stage_args.
 13. After completion, read the status again to confirm the stage index has advanced.
 
 The intervention Agent can complete the output artifacts required for the current run because it is playing the role of the internal Agent of the sub-workflow;
-however, it must not bypass registered tools, Checkers, and stage contracts to forge content. If the root cause belongs to sub-workflow design, stop the current run, modify sub-workflow configuration, tools, Checkers, specs, or documentation, execute make check, and restart.
+however, it must not bypass registered tools, Checkers, and stage contracts to forge content. If the root cause is in the workflow design, stop the run. If the user asks for a repair, edit the responsible sub-workflow configuration, tool, Checker, spec, or documentation and run make check. Restart only if the user requests it.
 
 Do not modify the core UCAgent source code. If framework behavior is suspicious, first provide a minimal reproduction and evidence based on UCAgent source code, and let the user decide whether to open a separate UCAgent repair task.
 ```
 
-### 8.3 Intervention Startup Example
+### 8.3 Intervention Startup Example {#83-intervention-startup-example}
 
-For the current common generation workflow:
+Check the generated workflow's `make help` for its targets. This starts a fresh manual TUI for `example`:
 
 ```bash
-cd /home/peter/FDocB/UCAgent_t/workspace_za/workspace/workflow
-tmux new-session -s child_intervene
-ucagent_env
-proxy_on
-make run_tui TARGET=<TARGET>
+tmux new-session -s child_intervene -c "$CHILD_WORKFLOW"
+# In tmux:
+make check && make run_tui TARGET=example
 ```
 
-After startup, confirm that TUI does not execute automatically. If automatic Agent messages appear, check if the final command still contains `--loop` or `--loop-msg`.
+The template's `run_tui` sets the MCP port but does not start the listener. In the TUI console, run:
+
+```text
+start_mcp_server 127.0.0.1 -1
+mcp_server_status
+```
+
+Connect to the actual address returned by the command. Confirm auto-loop is off before calling `RoleInfo`.
 
 ---
 
@@ -578,7 +586,7 @@ Please execute the following diagnosis:
 10. When checking paths and templates, verify based on UCAgent's actual replacement model, not subjective string equivalence.
 11. Identify the root cause layer: sub-workflow task/Guide, configuration, tool, Checker, fixture, Makefile, environment, or UCAgent framework.
 
-Stop the process when the same failure reaches five times with no new information. After repairing CHILD_WORKFLOW, run make check and affected specific tests, confirm return code 0, and restart using no-history mode.
+At FAIL_STOP_THRESHOLD identical failures with no new evidence, request shutdown and confirm exit. If the user requests a repair, fix CHILD_WORKFLOW and confirm that make check and the affected unit tests return 0. Restart only if the user requests it.
 ```
 
 ## 10. Sub-Workflow Deep Repair Prompt
@@ -588,7 +596,7 @@ Perform a deep repair on the sub-workflow; do not apply one-off patches that mer
 
 Establish a complete chain for each issue:
 User input and requirements
--> stage tasks in config/config.inc
+-> stage tasks in config.yaml or config/inc.yaml
 -> registered tools and tool specs
 -> intermediate artifacts
 -> Checker source code, checker spec, and parameter binding
@@ -615,10 +623,10 @@ Each repair must include at least:
 - Minimal reproduction.
 - Root cause file and framework basis.
 - Formal sub-workflow source code or configuration modification.
-- Corresponding positive and negative examples.
+- Corresponding positive and negative unit tests.
 - Necessary guide_doc and developer documentation updates.
 - `make check` returning 0.
-- Affected specialized tests returning 0.
+- Affected unit tests returning 0.
 
 Do not modify UCAgent core source code. Do not read the parent workflow eval YAML. Do not modify user res/. Do not cover defects by deleting tests, lowering Checker standards, or modifying output results.
 ```
@@ -649,7 +657,7 @@ When repairing a sub-workflow tool, verify each item:
 When repairing a Checker, verify each item:
 
 1. The class inherits UCAgent's `Checker` base class.
-2. The docstring clearly describes the check object; otherwise, registration may result in "No description provided".
+2. The `do_check` docstring describes what it checks. UCAgent uses it to display the Checker description.
 3. Constructor parameters match config, inc config, and checker spec completely.
 4. Every received parameter is actually used in `do_check`, or removed from the contract.
 5. Missing files, malformed JSON/YAML/XML, empty content, and permission anomalies cleanly return failure without raising unhandled exceptions.
@@ -673,9 +681,10 @@ Verify:
 - Declared targets in `make help` actually exist.
 - setup.py interactions, --check, --dry-run, --non-interactive, and --set behaviors are consistent.
 - Controlled environment blocks do not overwrite user manual content.
-- ucagent_env and proxy_on take effect correctly in the sub-shell.
+- The workflow Makefile sources its own ucagent_setup.sh and calls its ucagent_env and proxy_on functions.
 - UCAGENT_HOME, virtual environment, PYTHONPATH, TARGET, OUT, and workspace are passed correctly.
-- run, run_tui, run_inc, run_inc_tui loop/TUI/history semantics match their names.
+- The template's run and run_inc are non-TUI auto-loop targets; run_tui and run_inc_tui are manual TUI targets with --no-history.
+- A port option does not start an MCP listener. Before taking over, check the actual address and available tools.
 - Commands using tee truly propagate underlying exit codes.
 - clean only removes allowed temporary areas; it does not delete input, output, res, or evaluation records.
 - Non-zero return codes from `make check` are not masked by subsequent grep, tee, or shell structures.
@@ -695,7 +704,7 @@ Perform independent acceptance after sub-workflow execution:
 3. Verify formal output/<TARGET>/; do not treat tmp candidates as formal results.
 4. Verify declared artifacts against actual artifacts stage by stage according to config and workflow_spec.
 5. Re-run `make check`, saving the actual return code; it must be 0.
-6. Run affected tool/checker specialized tests, saving the actual return code.
+6. Run the affected tool and Checker unit tests and save the actual return code.
 7. Cross-verify pass count, fail count, verdict, and JUnit/JSON/Markdown in the final report.
 8. Verify user input has not been modified.
 9. Verify res/ has not been automatically overwritten by the Agent.
@@ -756,11 +765,11 @@ Conclusion: Pass / Partial Pass / Fail / Block
 ## 16. Unbreakable Conventions
 
 1. The repair target is the sub-workflow, not the parent workflow workflow_builder.
-2. There is no requirement to read the parent workflow's five `eval_*.yaml` files.
+2. The Builder's `eval_*.yaml` files are outside this protocol's repair scope.
 3. Read UCAgent source code to establish understanding, but do not modify UCAgent without authorization.
 4. tmux supervision mode allows internal Agents to auto-loop, while external Agents observe periodically.
 5. tmux intervention mode removes the loop; after MCP access, call RoleInfo first.
-6. Execute `ucagent_env` and `proxy_on` before startup.
+6. Use the child workflow's own environment setup. Run additional environment commands only if the user supplies them.
 7. Use real TTY/TUI; do not fake TUI via pipes.
 8. Use history-less mode for new tasks to avoid erroneously restoring old stages.
 9. Do not modify user input.
@@ -769,4 +778,4 @@ Conclusion: Pass / Partial Pass / Fail / Block
 12. Temporary files must only enter `WORKSPACE_ROOT/tmp/`.
 13. reference_files/output_files declare specific files only, not directories.
 14. Non-zero commands must not be written as passed.
-15. After repair, the sub-workflow's own `make check` and specialized tests must be run.
+15. After repair, run the sub-workflow's `make check` and the affected unit tests.

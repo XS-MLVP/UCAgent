@@ -7,7 +7,7 @@ The core of Workflow Builder consists of tools, Checkers, GuideDoc, config/inc, 
 
 ## Why Implementation Plans Matter
 
-`workflow_implementation_plan.md` serves as the carrier of dialogue between preceding and subsequent stages. The initial phase should expand user requirements into more concrete tool data flows, Checker judgments, documentation, dependencies, tests, and failure recovery. Subsequent phases' "Issues and Handling" record templates are incompatible, Checker false positives, reference ordering, and design adjustments are among the most valuable evidence for optimizing the parent workflow.
+The first stage creates `wfgen/workflow_implementation_plan.md` with concrete tool data flows, Checker conditions, documentation, dependencies, tests, and recovery steps. Later stages use `WorkflowPlanAppender` to add their own records. Use the Issues and Handling section to capture Checker false positives, reference ordering problems, and design changes while preserving earlier evidence.
 
 Plans should not merely repeat user text nor stack grand designs that cannot be executed. Each plan must map to the workflow build spec, actual files, and acceptance criteria.
 
@@ -23,7 +23,7 @@ Tool plans must at least specify input, output, core algorithm, exceptions, path
 
 ## Self-Review of config and inc
 
-Review before and after generating configuration: are variables defined; are reference/output specific files; do files exist in the corresponding stage; are paths normalized; are tool and Checker registration parameters consistent; do write/un_write boundaries contradict; can stages derive input from previous stage artifacts; and could task descriptions cause the Agent to retry infinitely.
+Before and after generating `config.yaml` and `config/inc.yaml`, verify that placeholders are defined and `reference_files` and `output_files` name concrete files. References must come from available inputs or strictly earlier outputs. Check that Tools and Checkers import with matching arguments, `write_dirs` and `un_write_dirs` reflect intended permissions, and failure paths have explicit next steps.
 
 ## User Documentation Quality
 
@@ -43,11 +43,11 @@ Detailed plans focus on data flow, business algorithms, errors, tests, and exten
 
 ## Key Code Analysis Standards
 
-Developer documentation must reference real files and symbols for each component, excerpt minimal critical fragments, and explain input, control flow, return, exceptions, path boundaries, and modification impact. Pasting full source code is not analysis; listing only paths is insufficient. Business workflow-generated `docs/04` and `docs/05` apply equally.
+Developer documentation should cite real files and symbols, excerpt key code, and explain input, control flow, return values, errors, path boundaries, and the impact of changes. In `docs/04开发者文档-tools.md` and `docs/05开发者文档-checkers.md`, use the final generated tool and Checker source.
 
 ## Cross-Business Verification
 
-After fixing the parent workflow, verify with at least one new business of a different type. Observe first-stage failures, generation time, document quality, tool/Checker registration, and final `make check`. Verifying only in historical workspaces that caused problems is prone to overfitting existing files, history, and approval states.
+After fixing the parent workflow, validate at least one new use case of a different type. Observe first-stage failures, generation time, documentation quality, tool and Checker registration, and the result of `make check`. A fresh workspace helps expose assumptions about existing files, history, or approvals.
 
 ## Quality Review Output
 

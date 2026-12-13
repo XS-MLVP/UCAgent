@@ -5,7 +5,7 @@ This set of documents is intended for users preparing to perform secondary devel
 
 ## Secondary Development Goals
 
-After reading this set of documents, developers should be able to locate the actual modification entry point within the parent workflow from a requirement or defect, understand module interfaces and call relationships, design backward-compatible data structures, supplement deterministic regression, and verify generation effects using independent business validation. A single business generation failure may originate from the requirement, parent stage description, GuideDoc, generator, Checker, UCAgent runtime, or external services; parent code should only be modified after confirming the responsibility domain. Modifying the UCAgent core or manually supplementing sub-artifacts to mask problems is not acceptable.
+Use these guides to trace a requirement or defect to the relevant parent workflow code, keep data contracts consistent, add deterministic regression tests, and validate generation on an independent use case. A failure can originate in the requirements, stage task, GuideDoc, generator, Checker, UCAgent runtime, or an external service. Identify where it originates before changing the parent workflow; core workarounds or manual fixes to one set of artifacts can mask the underlying defect.
 
 We do not repeat the daily startup steps found in Usage, nor do we treat stage prompts as developer tutorials. Developers are concerned with: which YAML defines the stage, which UCTool exposes the tool, how to write core functions to files, which schemas and regressions must be synchronized, and how to ensure any future business obtains the fix.
 
@@ -42,7 +42,7 @@ Secondary development typically begins with one of four entry points. Process be
 - Business-specific filenames cannot be written to generic GuideDoc unless it is explicitly marked as an example.
 - New tools or Checkers must synchronize updates to spec, registration, tests, configuration, and generated documentation.
 - `reference_files` and `output_files` can only list files, not directories; referenced files must exist before execution in that stage.
-- All temporary files enter the workspace `tmp/`; evaluation reports enter `eval/`; user expertise enters `res/`.
+- Keep temporary scripts, intermediate evaluation evidence, and incremental candidates in the outer workspace's `tmp/`; formal evaluation reports go in `eval/`, and user-maintained domain knowledge goes in `res/`. The generated workflow has its own paths for persistent fixtures and test logs.
 - Long documents should use indexing and on-demand reading strategies; do not require the Agent to read all materials in full every round just to "establish understanding."
 
 ## Problem Statement Before Modification
@@ -51,11 +51,11 @@ It is recommended to clearly write observable symptoms, minimal reproduction com
 
 ## Completion Definition
 
-Development modification is only considered complete when all the following conditions are met: code implementation and documentation are consistent; target regressions pass; no other generators are broken; new fields have a compatibility strategy; generated artifacts can be accepted by `make check`; and during real workspace verification, no sub-workflow artifacts are hand-written by the parent Agent.
+Before completing a change, verify that implementation and documentation agree, relevant regressions pass, and generated artifacts meet the revised contract. Run `make check` in the generated workflow root. For independent validation, let the child workflow produce its own business results.
 
 ## Entry Map from Command to Source Code
 
-Developers must first clarify which layer of entry they are running. The `run`, `run_eval_*`, and `run_inc` commands in the root Makefile all start UCAgent within the business construction workspace, but the loaded configurations come respectively from `config.yaml` in the Workflow Builder root directory, evaluation configuration, and `inc.yaml`. The Makefile is responsible for preparing the workspace, copying public inputs, selecting the output root, setting `PYTHONPATH`, starting the permission daemon, and passing TUI/loop parameters. UCAgent then invokes the UCTools registered in this directory according to the stages in the configuration; these tools then enter the various generators or evaluation control modules.
+The root Makefile's `run`, `run_eval_*`, and `run_inc` targets start UCAgent in the build workspace, loading the Builder's `config.yaml`, an evaluation YAML, and `inc.yaml` respectively. These files use `applications: []` and register the example's tools through `ex_tools`. The Makefile prepares the workspace, copies shared inputs, chooses the output root, sets `PYTHONPATH`, and passes the TUI and loop options. The main `run` target also starts the history permission guard. The evaluation and incremental entry points expect `workflow/` at the workspace root by default; use the default `OUT=.` for a build you intend to evaluate or update with those entry points.
 
 Key entry points can be located using the table below:
 
@@ -64,10 +64,10 @@ Key entry points can be located using the table below:
 | Generate business workflow | `run` | `workflow_builder.core.build_workflow` and respective UCTools | `wfgen/`, `workflow/` |
 | Generate business Tool | Internal call during build stage | `workflow_tool_generator.core.generate_tools_from_specs` | `workflow/tools/`, tool registration |
 | Generate business Checker | Internal call during build stage | `workflow_checker_generator.core.generate_checkers_from_specs` | Checker, fixture, stage registration |
-| Generate configuration | Internal call during build stage | `workflow_config_generator.core.generate_config` | `workflow/config.yaml`, `config/inc.yaml` |
+| Generate configuration | Internal call during build stage | `workflow_config_generator.core.generate_config` | `workflow/config.yaml`, `workflow/config/inc.yaml` |
 | Generate GuideDoc | Internal call during build stage | `workflow_guidedoc_generator.core.generate_guidedocs` | `workflow/guide_doc/`, registration |
 | Write evaluation report | `run_eval_*` | `StructuredJsonStore`, `json_store.mutate_document` | `eval/*.json` |
-| Incremental deployment | `run_inc` | `incremental.deploy_incremental_changes` | `workflow/`, `tmp/change_history/` |
+| Incremental deployment | `run_inc` | `incremental.deploy_incremental_changes` | `workflow/`, `eval/applied_changes.json`, `tmp/inc_runs/<run_id>/history/` |
 | Console | `eval-ui` | `review_server.serve` | Update approval, suggestions, and structured design via API |
 
 If the issue occurs in generated artifacts, still trace upward along this table: which template or spec generated the artifact file, which parent stage wrote the spec, which Checker should have intercepted earlier. Fixing a single line in the last generated file might pass the current workspace, but cannot improve the next business.
@@ -86,6 +86,9 @@ class WorkflowBuildError(RuntimeError):
 @dataclass
 class BuildReport:
     workflow_name: str = ""
+    version: str = ""
+    root_path: str = ""
+    build_config_path: str = ""
     created_dirs: list[str] = field(default_factory=list)
     created_files: list[str] = field(default_factory=list)
     skipped_files: list[str] = field(default_factory=list)
@@ -93,7 +96,7 @@ class BuildReport:
     errors: list[str] = field(default_factory=list)
 ```
 
-These two types reflect the error and result boundaries of the generator. `WorkflowBuildError` uses stable error codes to distinguish issues like "configuration cannot be parsed", "path out of bounds", "Checker generation failure", etc., from ordinary Python stack traces. Callers can write the `code` into the UCTool's structured error, allowing stage tasks to obtain actionable reasons without parsing natural language. When adding new validation rules, choose an error code prefix consistent with the responsibility domain, and ensure one error code represents only one type of fix action.
+`WorkflowBuildError` uses stable codes for failures such as invalid configuration, unsafe paths, and Checker generation errors. The `WorkflowBuilder` tool returns the code and message as text. Choose codes that identify the responsible component and the kind of correction needed.
 
 `BuildReport` is not the final business report, but a change list of a materialized operation. `created_files` and `skipped_files` support determining if overwrite strategy is effective, and `warnings` are used to record non-blocking issues that need developer handling. New generation steps must append actual writes to the report; otherwise, although UCTool returns success, Agent and regression cannot confirm what was produced. Conversely, do not pre-register success before file write failure.
 
@@ -120,9 +123,9 @@ First calculate the Makefile's own directory rather than relying on the caller's
 
 ## Data Ownership and Write Boundaries
 
-The `input/` directory is the source of user requirements; the parent Agent can only copy and read from it. The `wfgen/` directory is the central design, where components are appended by responsibility during the build phase. The `workflow/` directory contains public business workflows. The `eval/` directory can only be updated via structured storage. The `res/` directory holds user expertise. The `tmp/` directory stores temporary test cases, incremental candidates, and historical versions. The write boundary is not a documentation suggestion but a security contract preventing the evaluation Agent from modifying the object being evaluated, preventing incremental Agents from exceeding their approval scope, and preventing temporary files from polluting the formal delivery.
+The build stages read requirements from `input/` and copy the example inputs. They update design files in `wfgen/` as needed and append stage records to the implementation plan. `workflow/` contains the generated workflow, `eval/` is updated through structured interfaces, `res/` contains user-maintained domain knowledge, and `tmp/` contains temporary cases, incremental candidates, and version history. Evaluation leaves the generated workflow unchanged; incremental changes to `workflow/` must stay within the approved scope.
 
-When developing new tools, first determine which ownership category it belongs to. A standard evaluation command executor cannot write to `workflow/`. A candidate stager can copy from formal files to the current run directory but cannot deploy in reverse. Only a deployer can replace formal files after verifying the approval source and candidate mapping. Merging these actions into a "universal file tool" renders approval, auditing, and rollback meaningless.
+When developing a tool, define what it reads and writes. Evaluation commands run checks in `workflow/` and keep temporary evidence in the outer `tmp/`, leaving deliverables unchanged. The stager copies selected deployed files to the current attempt. The deployer verifies approval provenance and the per-file mappings before replacing deployed files. These separate operations preserve the information needed for review, audit, and rollback.
 
 ## Complete Localization Example for a Single Defect
 
@@ -130,11 +133,11 @@ Assume the generated `config.yaml` references a non-existent `{INPUT}` in the fi
 
 The correct fix ensures that all unknown placeholders fail during the generation phase and provide the field location. The current workspace can obtain the new configuration by re-running the corresponding phase or incremental process. Acceptance is not just YAML parseability; it also includes config generator regression, delivery contract, actual `make check`, and new business builds. This process illustrates that developers fix the mechanism producing the error and the missing defense, not a string in a historical file.
 
-## Compatibility and Change Review
+## Reviewing Contract Changes
 
-When modifying public spec fields, answer whether the old workspace can continue to read them. New optional fields must have clear default values; required fields must appear simultaneously in the schema, minimal example, and migration notes. Renaming fields must provide compatible reading or a clear version gate; updating only the generator while leaving the console, Checker, and regression readers using the old name is insufficient.
+When changing public spec fields, update the schema, minimal examples, generators, console, Checkers, and regression tests to use the same format. Give optional fields explicit defaults. For invalid input, identify the field and how to correct it. Regenerate older workspace artifacts or update them through an approved incremental change.
 
-During review, check at least: input schema, generated files, configuration registration, user documentation, development documentation, error codes, regression fixtures, and incremental compatibility. A small number of lines of code does not imply a small impact scope; for example, changing the path rule for `reference_files` affects config generation, UCAgent reference tracking, evaluation, and console parsing simultaneously.
+Review the input schema, generated files, configuration registration, user and developer documentation, error codes, regression fixtures, and incremental workflow. A small change can have a wide impact: changing `reference_files` path rules can affect config generation, UCAgent reference tracking, evaluation, and console parsing.
 
 ## Extension Points Summary
 

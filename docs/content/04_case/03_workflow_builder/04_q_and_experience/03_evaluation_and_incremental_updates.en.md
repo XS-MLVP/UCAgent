@@ -3,35 +3,35 @@
 
 ## Configuration Errors Not Detected During Evaluation
 
-**Phenomenon**: For example, a phase uses a non-existent variable, references future files, or a Checker checks an error object, but the evaluation report contains no findings.
+**Symptom**: A stage uses an undefined variable, references a future file, or checks the wrong artifact, but the evaluation reports no finding.
 
 **Root Cause Types**: Evaluation guidelines list only a few surface-level rules; the evaluation Agent searches for keywords without performing phase data flow verification; the evidence budget is exhausted; or a specific component considers the issue belongs to another responsibility domain.
 
-**Remedy**: Enhance general check dimensions rather than simply adding variable names. The evaluation process should establish mappings from variable definitions to usage, phase inputs to outputs, reference existence timelines, and Checker objects to artifacts, and perform refutation. Severity should be judged based on actual impact.
+**Remedy**: Verify the latest run and its `checks` and static audit evidence in `eval/flow_report.json`, and confirm the `WS`. Trace variable definitions to uses, stage inputs to outputs, reference availability, and Checkers to the artifacts they inspect. Add a regression for a reproducible omission rather than matching a single variable name.
 
 ## How Users Approve and Propose Suggestions
 
-Users can use the console or execute `eval-approve`, `eval-reject`, `eval-defer`, and `eval-suggest`. Approval reasons should describe the allowed modification boundaries and acceptance objectives; users do not need to provide full patches. New suggestions are used when users proactively propose issues not found in the evaluation report.
+Use the console or run `make eval-list` from the parent directory with the same `WS` to find items. `make eval-approve`, `make eval-reject`, and `make eval-defer` require `ID` and `REASON`; `make eval-suggest` requires `TITLE` and `DESCRIPTION`. State the repair scope and acceptance criteria in the reason. Approve a new suggestion explicitly before running incremental maintenance.
 
 ## Incremental Phase Takes a Long Time to Read
 
-The goal of the cognitive phase is to understand the current workflow and the scope of approval for this round, not to read all tools, checkers, GuideDoc, docs, and reports in full. First, read indexes, directories, and summaries, then read directly relevant files according to the approval target. Tool outputs should also be limited to the required intervals to avoid compression followed by immediate quota exceedance.
+Check that `tmp/inc_runs/current.json` points to this run and inspect `<run_dir>/context/incremental_context_report.json`. The discovery stage reads only the core files named in `inc.yaml`; `IncrementalContextInventory` produces the file and hash index. Read detailed source per approved batch during deployment. Limit each read to the range needed to avoid restarting full scans after compression.
 
 ## Incremental Process Does Not Complete All Approvals
 
-Check the approval snapshot of the current run and the "item to modification/evidence" mapping. Completion conditions must cover every id; passing `make check` after fixing only the first item does not represent that other suggestions are complete. Entries without modifications must also record why no modification is needed and the supporting evidence.
+Compare current approvals with per-file mappings in `eval/applied_changes.json`. `all_current_approvals_deployed` lists uncovered current approval IDs. A passing `make check` alone does not prove each item was addressed. If an existing deployment needs no change, confirm its actual hashes and the current receipt.
 
 ## `make check` Fails After Deployment but Process Waits
 
-This is a serious state machine issue. After formal files are replaced, the approval status no longer acts as a gate blocking repairs. The process must continue fixing and re-verifying, or rollback and fail out. Version backups are responsible for recovery; a second round of human approval for the same approved target is not required.
+Check the `make_check` receipt in this run's `checks/`. For a failure within scope, create a new attempt from the currently deployed files, repair, deploy, and recheck without a second approval. If the failure is out of scope or externally blocked, verify that the report records `failed` or `blocked`, an open finding, `blocking_reason_code`, and `make_check_receipt`. The run does not automatically restore files on termination; use console version management if you need to restore them.
 
 ## Old Findings Remain After Fix
 
-Aggregated reports retain history. To conclude, one must re-run `eval_tools`, `eval_checkers`, `eval_flow`, or `eval_env` using the new run. Directly deleting old findings loses audit information and cannot prove the fix is effective.
+The individual reports retain past runs. Rerun the relevant `make run_eval_tools`, `make run_eval_checkers`, `make run_eval_flow`, or `make run_eval_env` with the same `WS`. After an individual evaluation target, run `make aggregate_eval` to update `eval/summary.json`. Use the new run's evidence to tell whether the issue reproduces.
 
 ## Fix Completed Abnormally Quickly
 
-Check `applied_changes.json`, formal file diffs, candidate evidence, and actual command return codes. The issue may only require minor changes, or the report may not have been deployed. Speed itself is not evidence of quality.
+Check `eval/applied_changes.json`, diffs of the deployed files, deployment receipts, and actual command exit codes. A report update may have happened without deployment. Use the files and check evidence to judge whether the fix worked.
 
 ## Evaluation Agent Continues to Fail
 
@@ -43,8 +43,8 @@ High-quality findings are reproducible, cite requirements, include source code o
 
 ## Candidate Plan and Build Plan
 
-`wfgen/workflow_implementation_plan.md` belongs to the initial build; the current candidate plan is located in `tmp/inc_runs/<id>/`. The console can display both simultaneously, but they cannot be mixed into a single system. Writing the candidate back to the build plan will pollute historical design.
+`wfgen/workflow_implementation_plan.md` is the build plan. Incremental batch plans are recorded in the current run in `eval/incremental_report.json`; candidate files live in `tmp/inc_runs/<run_id>/batches/<batch_id>/attempts/<attempt_id>/candidate/`. Confirm the run ID using `tmp/inc_runs/current.json`.
 
 ## Read-Only Formal Files and Early Termination
 
-The deployer deploys via temporary files in the same directory and `os.replace`. Standard read-only files can be handled, but if the directory is not writable or backup fails, it blocks. If the inc terminates early, compare the approval snapshot, candidate plan, incremental report, and applied changes to confirm that every approved id has a change or evidence of no modification; passing `make check` alone cannot prove all suggestions are complete.
+The deployer uses same-directory temporary files and `os.replace()`. A read-only file can still be replaced when the directory permits it; lack of directory permission or a failed backup blocks deployment. On early termination, compare current approvals, the incremental report, `eval/applied_changes.json`, and real command receipts to distinguish planning, deployment, and verification failures. `backup.path` identifies the archived file, usually under this run's `history/` directory.

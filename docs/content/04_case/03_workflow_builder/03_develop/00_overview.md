@@ -5,7 +5,7 @@
 
 ## 二次开发目标
 
-开发者阅读本组文档后，应能从一个需求或缺陷定位到母工作流中的真实修改入口，理解模块接口和调用关系，设计向后兼容的数据结构，补充确定性回归，并用独立业务验证生成效果。一次业务生成失败可能来自需求、母阶段描述、GuideDoc、生成器、Checker、UCAgent 运行时或外部服务；只有确认责任域后才修改母代码，不能用修改 UCAgent 核心或手工补子产物掩盖问题。
+开发者阅读本组文档后，应能从一个需求或缺陷定位到母工作流中的真实修改入口，理解模块接口和调用关系，统一数据契约，补充确定性回归，并用独立业务验证生成效果。一次业务生成失败可能来自需求、母阶段描述、GuideDoc、生成器、Checker、UCAgent 运行时或外部服务；只有确认责任域后才修改母代码，不能用修改 UCAgent 核心或手工补子产物掩盖问题。
 
 这里不重复 Usage 中的日常启动步骤，也不把阶段提示词当作开发者教程。开发者关心的是：阶段由哪个 YAML 定义、工具由哪个 UCTool 暴露、核心函数如何写文件、哪些 schema 和回归必须同步，以及如何让下一次任意业务都获得修复。
 
@@ -42,7 +42,7 @@
 - 业务特定文件名不能写入通用 GuideDoc，除非它只是明确标注的示例。
 - 新增工具或 Checker 必须同步更新 spec、注册、测试、配置和生成文档。
 - `reference_files` 与 `output_files` 只能列文件，不能列目录；引用文件必须在该阶段执行前确实存在。
-- 所有临时文件进入工作区 `tmp/`；评估报告进入 `eval/`；用户专业知识进入 `res/`。
+- 临时脚本、外层评估中间证据和增量候选进入工作区 `tmp/`；正式评估报告进入 `eval/`；用户专业知识进入 `res/`。生成工作流的固定测试夹具和测试日志由其自身目录契约规定。
 - 长文档要使用索引和按需读取策略，不能为了“建立认识”要求 Agent 每轮全文读取全部资料。
 
 ## 修改前的问题陈述
@@ -51,11 +51,11 @@
 
 ## 完成定义
 
-开发修改只有同时满足以下条件才算完成：代码实现与文档一致；目标回归通过；未破坏其他生成器；新字段具有兼容策略；生成产物可以由 `make check` 验收；真实工作区验证时没有由母 Agent 代替子工作流手写产物。
+完成开发修改时，应确认实现与文档一致、相关回归通过、生成器的产物符合新契约，并在生成工作流根运行 `make check`。做独立业务验证时，要让子工作流自己生成业务运行结果。
 
 ## 从命令到源码的入口地图
 
-开发者首先要明确自己运行的是哪一层入口。根 Makefile 的 `run`、`run_eval_*` 和 `run_inc` 都在业务构建工作区中启动 UCAgent，但加载的配置分别来自 Workflow Builder 根目录的 `config.yaml`、评估配置和 `inc.yaml`。Makefile 负责准备工作区、复制公共输入、选择输出根、设置 `PYTHONPATH`、启动权限守护以及传递 TUI/loop 参数。UCAgent 随后按照配置中的阶段调用本目录注册的 UCTool；这些工具再进入各生成器或评估控制模块。
+开发者首先要明确自己运行的是哪一层入口。根 Makefile 的 `run`、`run_eval_*` 和 `run_inc` 都在业务构建工作区中启动 UCAgent，但加载的配置分别来自 Workflow Builder 根目录的 `config.yaml`、评估配置和 `inc.yaml`。这些 YAML 使用 `applications: []`，通过 `ex_tools` 注册本例工具。Makefile 负责准备工作区、复制公共输入、选择输出根、设置 `PYTHONPATH` 和传递 TUI/loop 参数；主 `run` 还会启动历史权限守护。评估和增量入口默认从工作区根查找 `workflow/`，因此要串联这两步时，构建应使用默认 `OUT=.`。
 
 关键入口可以按下表定位：
 
@@ -64,10 +64,10 @@
 | 生成业务工作流 | `run` | `workflow_builder.core.build_workflow` 及各 UCTool | `wfgen/`、`workflow/` |
 | 生成业务 Tool | 构建阶段内部调用 | `workflow_tool_generator.core.generate_tools_from_specs` | `workflow/tools/`、工具注册 |
 | 生成业务 Checker | 构建阶段内部调用 | `workflow_checker_generator.core.generate_checkers_from_specs` | Checker、fixture、stage 注册 |
-| 生成配置 | 构建阶段内部调用 | `workflow_config_generator.core.generate_config` | `workflow/config.yaml`、`config/inc.yaml` |
+| 生成配置 | 构建阶段内部调用 | `workflow_config_generator.core.generate_config` | `workflow/config.yaml`、`workflow/config/inc.yaml` |
 | 生成 GuideDoc | 构建阶段内部调用 | `workflow_guidedoc_generator.core.generate_guidedocs` | `workflow/guide_doc/`、注册 |
 | 写评估报告 | `run_eval_*` | `StructuredJsonStore`、`json_store.mutate_document` | `eval/*.json` |
-| 增量部署 | `run_inc` | `incremental.deploy_incremental_changes` | `workflow/`、`tmp/change_history/` |
+| 增量部署 | `run_inc` | `incremental.deploy_incremental_changes` | `workflow/`、`eval/applied_changes.json`、`tmp/inc_runs/<run_id>/history/` |
 | 控制台 | `eval-ui` | `review_server.serve` | 通过 API 更新审批、建议和结构化设计 |
 
 如果问题发生在生成产物中，仍要沿这张表向上追溯：产物文件是哪个模板或 spec 生成的，spec 又由哪个母阶段写出，哪个 Checker 本应更早拦截。只在最后生成文件中修一行虽然可能让当前工作区通过，却不能改善下一个业务。
@@ -86,6 +86,9 @@ class WorkflowBuildError(RuntimeError):
 @dataclass
 class BuildReport:
     workflow_name: str = ""
+    version: str = ""
+    root_path: str = ""
+    build_config_path: str = ""
     created_dirs: list[str] = field(default_factory=list)
     created_files: list[str] = field(default_factory=list)
     skipped_files: list[str] = field(default_factory=list)
@@ -93,7 +96,7 @@ class BuildReport:
     errors: list[str] = field(default_factory=list)
 ```
 
-这两个类型体现了生成器的错误和结果边界。`WorkflowBuildError` 使用稳定错误码把“配置无法解析”“路径越界”“Checker 生成失败”等问题与普通 Python 堆栈区分开。调用者可以把 `code` 写入 UCTool 的结构化错误，让阶段任务获得可行动原因，而不必解析自然语言。新增验证规则时应选择与责任域一致的错误码前缀，并保持一个错误码只代表一类修复动作。
+这两个类型体现了生成器的错误和结果边界。`WorkflowBuildError` 使用稳定错误码区分“配置无法解析”“路径越界”“Checker 生成失败”等问题；`WorkflowBuilder` 工具把错误码和消息以文本返回。新增验证规则时应选择与责任域一致的错误码前缀，并保持一个错误码只代表一类修复动作。
 
 `BuildReport` 不是最终业务报告，而是一次物化操作的变更清单。`created_files` 与 `skipped_files` 支持判断 overwrite 策略是否生效，`warnings` 用于记录不阻断但需要开发者处理的问题。新增生成步骤时必须把实际写入追加到 report，否则 UCTool 虽然返回成功，Agent 和回归却无法确认产生了什么。反过来，也不能在文件写入失败前预先登记成功。
 
@@ -120,9 +123,9 @@ WS ?= $(WORKFLOW_BUILDER_HOME)/workspace
 
 ## 数据所有权与写入边界
 
-`input/` 是用户需求来源，母 Agent只能复制和读取；`wfgen/` 是中心设计，构建阶段按职责追加；`workflow/` 是公开业务工作流；`eval/` 只能通过结构化存储更新；`res/` 是用户专业知识；`tmp/` 保存临时案例、增量候选和历史版本。写入边界不是文档建议，而是防止评估 Agent修改被评估对象、增量 Agent越过审批范围以及临时文件污染正式交付的安全契约。
+`input/` 是用户需求来源，构建阶段读取其中内容并复制样例；`wfgen/` 是中心设计，构建阶段按职责更新文件，并追加实现计划的阶段记录；`workflow/` 是生成的业务工作流；`eval/` 通过结构化接口更新；`res/` 是用户维护的专业知识；`tmp/` 保存临时案例、增量候选和历史版本。评估不得修改被评对象，增量须按批准范围更新 `workflow/`。
 
-开发新工具时，应先确定它属于哪一种所有者。普通评估命令执行器不能写 `workflow/`；候选 stager 可以从正式文件复制到当前 run 目录，但不能反向部署；只有 deployer 在验证批准来源和候选映射后才能替换正式文件。将这些动作合并为一个“万能文件工具”会使审批、审计和回滚失去意义。
+开发新工具时，应先确定它的读写边界。评估命令在 `workflow/` 内执行检查，临时证据放在外层 `tmp/`，不得改写正式交付文件；候选 stager 只把指定正式文件复制到本轮 attempt；deployer 验证批准来源和逐文件映射后才可替换正式文件。将这些动作合并为一个文件工具会使审批、审计和回滚失去依据。
 
 ## 一次缺陷的完整定位示例
 
@@ -130,11 +133,11 @@ WS ?= $(WORKFLOW_BUILDER_HOME)/workspace
 
 正确修复应让未来所有未知占位符在生成阶段失败，并给出字段位置。当前工作区可以通过重新运行相应阶段或增量流程获得新配置。验收不仅是 YAML 可解析，还包括 config generator 回归、delivery contract、实际 `make check` 和新业务构建。这个过程说明：开发者修复的是产生错误的机制和缺失的防线，而不是历史文件中的一个字符串。
 
-## 兼容性和变更评审
+## 契约变更评审
 
-修改公开 spec 字段时，要回答旧工作区能否继续读取。可选新字段应有明确默认值；必选字段应在 schema、最小示例和迁移说明中同时出现。重命名字段必须提供兼容读取或明确的版本门，不能只更新生成器而让控制台、Checker 和回归读取旧名字。
+修改公开 spec 字段时，应让 schema、最小示例、生成器、控制台、Checker 和回归采用同一格式。可选字段应有明确默认值；不符合当前格式的输入应指出出错字段和修复方法。旧工作区的产物应按当前契约重新生成或在批准范围内更新。
 
-评审时至少检查：输入 schema、生成文件、配置注册、用户文档、开发文档、错误码、回归 fixture 和增量兼容。代码行数很少并不代表影响范围小，例如改变 `reference_files` 的路径规则会同时影响 config 生成、UCAgent 引用追踪、评估和控制台解析。
+评审时至少检查：输入 schema、生成文件、配置注册、用户和开发文档、错误码、回归 fixture 和增量流程。代码行数很少并不代表影响范围小，例如改变 `reference_files` 的路径规则会同时影响 config 生成、UCAgent 引用追踪、评估和控制台解析。
 
 ## 扩展点汇总
 

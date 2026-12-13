@@ -20,15 +20,15 @@ Checker 决定母阶段或生成业务阶段是否满足契约。二次开发时
 
 ## 真实生成链路
 
-Checker 的中心规划位于 `workflow_build.yaml` 的 workflow spec。构建阶段应直接从该设计生成 Checker 源码、fixture 和注册，避免等到后期再猜每个阶段需要什么检查。相关实现主要位于 `tools/workflow_checker_generator/`、`tools/workflow_builder/core.py` 和 `tools/workflow_evaluation_control/uc_checkers.py`。
+Checker 的中心规划位于 `workflow_build.yaml` 的 `workflow_spec`。Builder 从该设计物化源码和 fixture；生成正式运行配置时再注入阶段注册。从 `examples/workflow_builder/` 检索实现：
 
 ```bash
-rg -n "Checker|checker_spec|workflow_spec" workflow_builder workflow_checker_generator regression
+grep -RnE 'Checker|checker_spec|workflow_spec' tools/workflow_builder tools/workflow_checker_generator tools/workflow_evaluation_control regression
 ```
 
 ## docstring 和构造参数
 
-UCAgent 会读取 Checker 描述，因此 Checker 类必须提供非空、具体的 docstring。`"Check output"` 这类描述不能解释检查对象。docstring 应说明读取哪些文件或字段、核心通过条件和失败意义。
+UCAgent 在生成阶段信息时通过 `Checker.__str__()` 读取 `do_check()` 的 docstring；只写类的 `description` 无法补足缺失的方法文档。`do_check()` 应说明检查对象、通过条件和失败意义。生成工作流的 checker spec 还要求独立、具体的 `description`。
 
 配置注册中的参数名、必选性和默认值必须与 Python 构造函数一致。多一个参数会在实例化时失败，漏掉必需参数也会令阶段无法运行。目录参数只有在 Checker 设计明确支持目录遍历时才合理；工作流阶段的 `reference_files` 仍必须是具体文件。
 
@@ -48,7 +48,7 @@ Checker 应区分：
 
 生成的 `docs/05开发者文档-checkers.md` 必须对每个 Checker 提供真实源码和分析：
 
-1. 类定义、构造函数和 `check`/调用入口。
+1. 类定义、构造函数和 `do_check()` 调用入口。
 2. 输入路径、字段及规范化规则。
 3. 主要条件分支和错误码对应关系。
 4. 为什么这些条件能证明用户需求，而不是只证明格式存在。
@@ -83,7 +83,7 @@ Checker 描述要说明“什么证据证明什么业务条件”。例如“检
 
 源码位置：`tools/workflow_checker_generator/core.py`，符号 `_validate_spec()`。
 
-该函数先确认顶层 mapping、名称、详细描述和 entry，再验证 rule type、register、fixture 与 tests。路径必须经过 `_safe_resolve()`，测试参数必须是 mapping，`expected_pass` 必须是布尔值。重复或缺失字段应在生成源码之前失败，防止留下半套 Checker。
+`_load_yaml()` 验证顶层 mapping；`_validate_spec()` 检查名称、入口和规则或源码，随后检查测试和内联源码对应的 fixture。中心 `validate_workflow_spec_contract()` 和生成的 `.workflow/checkers/checker_spec_checker.py` 进一步检查详细描述、参数与测试形状。不要把通过生成器的局部校验当成已通过阶段注册和 direct 测试。
 
 如果 spec 提供 `source`，验证器不能因为“用户已经写了代码”就跳过结构检查。source 和 entry 仍要一致，测试仍然必需，注册参数仍需验证。规则模板和内联源码只是产生实现的两种方式，不代表不同质量标准。
 
@@ -106,9 +106,9 @@ if method is None or not ast.get_docstring(method):
     raise CheckerGenerationError(...)
 ```
 
-AST 校验比文本搜索可靠：注释中的类名不会被误认为实现，别名或属性基类可以显式处理，方法 docstring 能通过语法树取得。它仍不是运行测试，不能证明 import 依赖存在、构造参数匹配或检查逻辑正确，所以后面还需要 static checker 和 direct runner。
+AST 校验只接受顶层入口类直接继承 `Checker` 或以 `.Checker` 结尾的属性基类，并检查入口方法的 docstring。它不能证明导入依赖存在、构造参数匹配或检查逻辑正确，所以还需要 `make check_checkers` 和 `make test_checkers`。
 
-当前验证要求检查方法具有 docstring，是因为 UCAgent 和诊断工具需要说明。类级 `description` 与方法 docstring责任不同：description 面向阶段和用户解释业务检查，方法 docstring 面向维护者说明调用和返回。二者都不能为空。
+业务 `description` 说明检查验证的需求；`do_check()` docstring 是 UCAgent 阶段信息使用的检查描述。两处都应写明具体检查目的。
 
 ## 自动 fixture 生成分析
 
@@ -126,25 +126,25 @@ if rule_type == "json_required_keys":
     ]
 ```
 
-自动测试为通用规则建立最小正反样例。required keys 的负向样例只删除最后一个键，因此失败原因单一；numeric range 的负向值只越过上界；file exists 创建一个文件并保证另一路径不存在；command exit code 使用允许命令产生 0 与非 0。
+`auto_tests: true` 为规则模板生成最小正反样例，并回写该 spec 的 `tests`。required keys 的负向样例只少最后一个键；numeric range 以最小值和最大值加一对照；file exists 对照有文件和无文件。command exit code 使用 `allowed_commands` 第一项执行 Python 风格的 `-c` 片段，自动样例假定预期退出码为 `0`；其他命令或退出码应提供显式测试。内联源码需要显式 fixture 和预期通过、失败用例。
 
 自动 fixture 适合证明模板基本行为，不能替代业务 fixture。一个“字段存在” Checker 可能还需要验证字段间语义，这时应提供显式 fixture 或内联 Checker。不要不断给通用模板增加业务特例，否则模板难以理解且所有工作流都承担额外复杂度。
 
 ## 模板代码分析：JSON 必需字段
 
-源码位置：`tools/workflow_checker_generator/templates.py`，符号 `_render_json_required_keys()`。
+源码位置：`tools/workflow_checker_generator/templates.py`，符号 `_render_json_required_keys()`；下例显示生成后的检查主体片段。
 
 ```python
 target = self._resolve()
 if not target.is_file():
-    return False, {"error": "CHECKER-DATA-001: JSON result file not found"}
+    return False, {"error": "CHECKER-DATA-001: JSON result file not found", "path": self.path}
 data = json.loads(target.read_text(encoding="utf-8"))
 if not isinstance(data, dict):
-    return False, {"error": "CHECKER-DATA-002: JSON top-level must be mapping"}
+    return False, {"error": "CHECKER-DATA-002: JSON top-level must be mapping", "path": self.path}
 missing = [key for key in self.required_keys if key not in data]
 ```
 
-这里把不存在、解析/类型和字段缺失分成不同错误码，使 Agent 能采取不同修复。`_resolve()` 把 path 限制在 workspace 内，防止 Checker 借阶段参数读取任意系统文件。返回值是 `(passed, evidence)`，evidence 中保留 path 和 missing keys，而不是只返回 False。
+文件缺失、顶层非 mapping、缺必需键分别返回 `CHECKER-DATA-001`、`CHECKER-DATA-002`、`CHECKER-DATA-003`；解析等异常由 `CHECKER-DATA-999` 返回。`_resolve()` 把路径限制在 workspace 内，`(passed, evidence)` 保留路径和缺失键等证据。
 
 注意“键存在”不验证值类型或含义。若业务要求 `status == completed` 或哈希非空，必须选择更合适规则或写业务 Checker。把所有条件塞进 required keys 的描述会形成文档与实现不一致。
 
@@ -158,20 +158,20 @@ command exit code 模板只允许 `self.command[0]` 出现在 `allowed_commands`
 
 ## 注册代码分析
 
-源码位置：`tools/workflow_checker_generator/core.py`，符号 `_register_checker()`。
+源码位置：`tools/workflow_checker_generator/core.py`，符号 `_register_checker()`；下例省略了校验和文件写入。
 
 ```python
 expected = {
     "name": spec["name"],
-    "clss": f"{module_path}.{spec['entry']['class_name']}",
+    "clss": f"{Path(spec['entry']['file']).with_suffix('').as_posix().replace('/', '.')}.{spec['entry']['class_name']}",
     "args": args if isinstance(args, dict) else {},
 }
-existing = next(item for item in checker_list if item.get("name") == spec["name"])
+existing = next((item for item in checker_list if isinstance(item, dict) and item.get("name") == spec["name"]), None)
 ```
 
 UCAgent 配置字段使用 `clss`，不是通常拼写的 `class`。生成器负责从文件路径去掉 `.py`、把斜杠转为点，再拼接类名。手工注册很容易漏掉这一细节。已有同名项被更新而不是重复追加，保证阶段调用顺序稳定。
 
-注册前查找目标 stage；stage 不存在必须失败，不能退回第一个阶段。`args` 需要与 Checker `__init__` 一致。评估流程应 import 类、检查签名并尝试实例化，才能发现 config 多传或少传参数。
+注册写入主 `config.yaml` 的 `stage[].checker`。独立生成器省略 `register.stage` 时取第一阶段，显式配置的阶段不存在则返回 `CHECKER-GEN-CFG-003`。中心工作流应显式绑定使用阶段。`args` 需用导入、签名核对和实例化测试验证。
 
 ## Checker 物化主链
 
@@ -179,7 +179,7 @@ UCAgent 配置字段使用 `clss`，不是通常拼写的 `class`。生成器负
 
 主链依次解析每份 spec、结构校验、生成自动测试、写显式 fixture、选择内联 source 或模板 renderer、写 Checker 源码，最后可选注册。每个动作更新 `CheckerGenerationReport`。任何一步失败都应指出当前 spec，避免批量生成时不知道哪项出错。
 
-Builder 调用时通常设置 `update_config=False`，因为中心阶段契约之后由 config generator统一注入；独立维护工具则可以注册。开发者修改该开关语义时要检查是否产生重复注册或缺失注册。
+Builder 固定传 `update_config=False`，由 config generator 后续统一注入中心阶段契约；独立生成器可以选择注册到 `config.yaml`。修改开关语义时应检查重复和缺失注册。
 
 ## 二次开发案例：扩展业务 Checker 生成能力
 
@@ -191,7 +191,7 @@ DOCX 工作流的 `DocumentIntegrityChecker` 需要证明输出不是仅有 `.do
 
 ## 误报诊断方法
 
-遇到阶段连续失败时，先用 Checker 注册参数在独立 direct runner 中复现。然后依次检查：输入是否在当前阶段已经生成；路径规范化后是否相同；可选文件是否被强制；fixture 是否代表当前 schema；Checker 自己是否捕获了 import/解析异常；失败证据是否对应实际分支。
+遇到阶段连续失败时，先用 `make test_checkers` 复查 spec 用例，再以阶段注册的 `args` 和实际文件复现。依次检查输入是否已生成、路径是否一致、可选文件是否误设为必需、fixture 是否符合当前 schema，以及错误来自导入、解析还是实际业务条件。
 
 曾出现 `.//workflow/x` 与 `workflow/x` 按字符串比较误判，这类问题应在路径生成和比较层规范化，而不是要求 Agent按某个奇怪字符串读取。也曾出现“最新快照版本必须总等于当前版本”在批内更新阶段误报，应把条件限定为相同章节或相同检查点语义。
 
@@ -210,7 +210,7 @@ Checker 回归必须同时证明该通过的通过、该失败的失败。只跑
 
 ## 母构建 Checker 完整索引
 
-以下类定义在 `tools/workflow_builder/uc_checkers.py`。大部分类继承 `WorkflowBuildConfigChecker`，共享 workspace 路径规范化、YAML/JSON 读取和证据结构，但每个类的业务证明对象不同。
+以下类定义在 `tools/workflow_builder/uc_checkers.py`。大部分类继承 `WorkflowBuildConfigChecker`，共享 workspace 路径与证据处理。`WorkflowGeneratedCheckerChecker`、`WorkflowGeneratedConfigChecker` 和 `WorkflowBusinessToolGenerationChecker` 在当前主 `config.yaml` 中没有注册；其余主流程绑定见下方 alias 表。
 
 | Checker 类 | 检查对象 | 主要失败意义 | 二次开发注意 |
 | --- | --- | --- | --- |
@@ -221,7 +221,7 @@ Checker 回归必须同时证明该通过的通过、该失败的失败。只跑
 | `WorkflowEnvironmentSetupChecker` | 生成的 Makefile、`ucagent_setup.sh`、`setup.py`、schema 和 requirements | 子工作流不可移植或配置无法生效 | 要区分 Python 依赖与非 Python 注释安装说明，测试 dry-run 与重复执行。 |
 | `WorkflowMCPToolIntegrationChecker` | 工具源码、config 注册、import、参数和直接/MCP 调用 | 工具文件存在但 UCAgent 不可用 | 新返回结构或 adapter 必须同时改 direct 和 MCP 证据。 |
 | `WorkflowGeneratedCheckerChecker` | 生成 Checker 源码、docstring、fixture、注册和正反运行 | Checker 无法加载、参数错或判定无效 | 必须防止无条件通过，同时不用未来产物误报当前阶段。 |
-| `WorkflowGeneratedConfigChecker` | 生成 config/inc 的语法、必需字段与基本注册 | 运行配置不可加载 | 新 schema 字段需先定义兼容默认，再改生成器和此 Checker。 |
+| `WorkflowGeneratedConfigChecker` | 生成 config/inc 的语法、必需字段与基本注册 | 运行配置不可加载 | 配置字段改动应同步生成器与该 Checker。 |
 | `WorkflowRuntimeConfigAuditChecker` | 阶段 reference/output 具体文件、可达性、占位符、Tool/Checker/GuideDoc 闭包 | 配置能解析却会在运行时卡死或读不到文件 | 路径比较要规范化；reference/output 禁止目录；不得只为某个 `{INPUT}` 表象写特例。 |
 | `WorkflowGeneratedGuideDocChecker` | 生成 GuideDoc 的语义章节、操作证据、注册与详细度 | Agent 虽能读文档却无法依步骤执行 | 标题多语言应通过稳定 section id 处理，不要硬编码中文标题。 |
 | `WorkflowMigrationPackageChecker` | 迁移包文件清单、相对路径、哈希、可解压与迁移后检查 | 开发机成功但交付到新系统失败 | 必须在新临时根验证，不可因绝对路径偶然存在而通过。 |
@@ -241,7 +241,7 @@ Checker 回归必须同时证明该通过的通过、该失败的失败。只跑
 
 | Checker 类 | 作用 | 二次开发重点 |
 | --- | --- | --- |
-| `EvaluationJsonReportChecker` | 验证指定 eval 报告 run 的 schema、status、checks、findings、metrics 与本轮身份 | 新增字段必须为旧 run 提供兼容默认，不能只查 JSON 可解析。 |
+| `EvaluationJsonReportChecker` | 验证指定 eval 报告 run 的 schema、status、checks、findings、metrics 与本轮身份 | 报告契约变化时同步 schema、模板与校验，不能只检查 JSON 可解析。 |
 | `EvaluationGuideCoverageChecker` | 验证评估/增量 GuideDoc 是否覆盖必需规则、严重度和执行约束 | 新 check id 需同步 GuideDoc 和 coverage 清单，但不应要求每阶段读取全部长文。 |
 | `StaticAuditCoverageChecker` | 确认静态审计覆盖本评估域所有必需规则 | 应对比 rule id 和实际 evidence，不能用一个“审计成功”布尔值代替。 |
 | `IncrementalAuditCoverageChecker` | 确认增量阶段已做批准新鲜度、候选、边界、部署与回归审计 | 修改状态机后必须同步审计规则，防止正式文件已替换却等待再批准。 |
@@ -250,7 +250,7 @@ Checker 回归必须同时证明该通过的通过、该失败的失败。只跑
 | `EvaluationStageGateChecker` | 检查评估阶段是否只执行允许操作、写入正确报告并满足完成门槛 | 更改 eval 职责拆分时同步 gate，避免 eval_tools 越界评估环境或启动子流程。 |
 | `EvaluationEvidenceChecker` | 检查 finding/check 的证据是否指向具体文件、符号、命令或结果 | 没有证据的判断不能用于欺骗用户“已满足需求”；证据路径必须可追踪且不越界。 |
 | `IncrementalApplicationChecker` | 验证 approved target 到 candidate mapping、部署记录、哈希、备份和未完成项映射 | 只生成候选计划不等于已修复；必须核对正式文件结果。 |
-| `IncrementalRegressionChecker` | 在 application 证据上额外要求正式 `make check` 及相关目标成功 | 回归失败时不得因已部署而转 pending；应继续在原批准范围修复或回滚。 |
+| `IncrementalRegressionChecker` | 核对部署记录、配置语法和正式 `make check` 回执的路径及指纹 | 非零时只接受具备对应回执与 open finding 的超授权或外部阻塞报告，返回 `repair_succeeded: false`。 |
 
 ## 配置 alias 与实现类映射
 
@@ -276,9 +276,9 @@ Checker 回归必须同时证明该通过的通过、该失败的失败。只跑
 | `WorkflowDependencyChecker` | `generated_dependency_check` |
 | `WorkflowMigrationPackageChecker` | `generated_migration_package_check`、`final_migration_package_check` |
 
-`inc.yaml` 中，`generated_workflow_context_complete` 映射 `IncrementalContextReportChecker`；`approved_changes_deployed` 映射 `IncrementalApplicationChecker`；`applied_changes_have_approval` 和 `all_current_approvals_deployed` 映射 `IncrementalApprovalChecker`；`incremental_report_complete` 映射 `EvaluationJsonReportChecker`；`incremental_guide_complete` 映射 `EvaluationGuideCoverageChecker`；`incremental_static_audit_covered` 映射 `IncrementalAuditCoverageChecker`；`incremental_make_check_passed` 映射 `IncrementalRegressionChecker`。
+`inc.yaml` 中，`generated_workflow_context_complete` 映射 `IncrementalContextReportChecker`；`approved_changes_deployed` 映射 `IncrementalApplicationChecker`；`applied_changes_have_approval`（部署阶段）和 `all_current_approvals_deployed`（最终阶段）映射 `IncrementalApprovalChecker`；`incremental_report_complete` 映射 `EvaluationJsonReportChecker`；`incremental_guide_complete` 映射 `EvaluationGuideCoverageChecker`；`incremental_static_audit_covered` 映射 `IncrementalAuditCoverageChecker`；`incremental_make_check_passed` 映射 `IncrementalRegressionChecker`。
 
-各 `eval_*.yaml` 的报告 alias `tools_report_complete`、`checkers_report_complete`、`flow_report_complete`、`env_report_complete`、`run_report_complete` 映射 `EvaluationJsonReportChecker`；指导 alias `tools_guide_complete`、`checkers_guide_complete`、`flow_guide_complete`、`env_guide_complete`、`run_guide_complete` 及 `evaluation_contract_complete` 映射 `EvaluationGuideCoverageChecker`；`deterministic_audit_covered` 映射 `StaticAuditCoverageChecker`。`EvaluationStageGateChecker` 与 `EvaluationEvidenceChecker` 属于可组合门禁能力；若在配置中新注册，必须补充 alias、args 实例化和阶段证据回归。
+各 `eval_*.yaml` 的报告 alias `tools_report_complete`、`checkers_report_complete`、`flow_report_complete`、`env_report_complete`、`run_report_complete` 映射 `EvaluationJsonReportChecker`；指导 alias `tools_guide_complete`、`checkers_guide_complete`、`flow_guide_complete`、`env_guide_complete`、`run_guide_complete` 映射 `EvaluationGuideCoverageChecker`。仅 `eval_flow.yaml` 另注册 `evaluation_contract_complete`（`EvaluationGuideCoverageChecker`）与 `deterministic_audit_covered`（`StaticAuditCoverageChecker`）。`EvaluationStageGateChecker` 与 `EvaluationEvidenceChecker` 当前未注册于七份母流程 YAML。
 
 ## 修改 Checker 的标准步骤
 

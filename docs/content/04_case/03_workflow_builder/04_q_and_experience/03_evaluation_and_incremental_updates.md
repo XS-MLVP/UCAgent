@@ -7,31 +7,31 @@
 
 **原因类型**：评估指导只列少量表面规则；评估 Agent 只搜索关键字没有进行阶段数据流核对；证据预算耗尽；某分项认为问题属于其他责任域。
 
-**处理**：增强通用检查维度而不是只增加某个变量名。流程评估应建立变量定义到使用、阶段输入到输出、引用存在时间、Checker 对象到产物的映射，并执行反证。严重程度根据实际影响判断。
+**处理**：先核对 `eval/flow_report.json` 的最新 run、`checks` 和静态审计证据，以及使用的 `WS`。检查变量定义与使用、阶段输入与输出、引用时序、Checker 与产物的对应关系；能稳定复现的漏报应补通用回归，而不是硬编码某个变量名。
 
 ## 用户怎样批准和提出建议
 
-可以使用控制台，也可以执行 `eval-approve`、`eval-reject`、`eval-defer` 和 `eval-suggest`。批准理由写允许的修改边界和验收目的，不需要用户提供完整补丁。新增 suggestion 用于用户主动提出评估报告中没有的问题。
+通过控制台，或在母目录用同一 `WS` 执行 `make eval-list` 查看条目；`make eval-approve`、`make eval-reject`、`make eval-defer` 需传 `ID` 与 `REASON`，`make eval-suggest` 需 `TITLE` 与 `DESCRIPTION`。批准理由写修改边界与验收目的。新 suggestion 创建后仍须明确批准才进入增量。
 
 ## 增量第一阶段读了很久
 
-认知阶段的目标是理解当前工作流和本轮批准范围，不是全文读取全部 tools、checkers、GuideDoc、docs 和报告。应先读索引、目录和摘要，再按批准目标读取直接相关文件。每次工具输出也要限制到需要的区间，避免压缩后立刻再次超限。
+确认 `tmp/inc_runs/current.json` 指向当前轮，并查看 `<run_dir>/context/incremental_context_report.json`。认知阶段只读 `inc.yaml` 指定的核心文件，由 `IncrementalContextInventory` 生成固定路径和哈希索引；详细源码在部署阶段按批准批次读取。只取当前任务需要的区间，避免压缩后重复全文扫描。
 
 ## 增量流程没有完成全部审批
 
-检查当前 run 的批准快照和“条目到修改/证据”映射。完成条件必须覆盖每个 id；只修第一项后 `make check` 通过不能代表其他建议已完成。没有修改的条目也要记录为什么无需修改及证据。
+检查有效批准与 `eval/applied_changes.json` 的逐文件映射；`all_current_approvals_deployed` 会列出未覆盖的当前批准 ID。一项 `make check` 通过不能证明所有审批都已落实。若已有部署无需更改，核对实际哈希和本轮回执。
 
 ## 部署后 `make check` 失败但流程等待
 
-这是严重状态机问题。正式文件已经替换后，批准状态不再是阻止修理的门。流程必须继续修复并再验证，或回滚并失败退出。版本备份负责恢复，不需要为同一已批准目标进行第二轮人工审批。
+核对本轮 `checks/` 中 `make_check` 回执。失败仍在批准范围内时，从当前正式文件新建 attempt、修复、部署并复检，无须再次批准。超出批准范围或外部依赖阻塞时，检查报告是否为 `failed` 或 `blocked`，并包含 open finding、`blocking_reason_code` 和 `make_check_receipt`。本轮结束时不会自动恢复旧文件；如需恢复，使用控制台的版本管理。
 
 ## 修复后旧 finding 仍在
 
-聚合报告保留历史。需要重新运行 `eval_tools`、`eval_checkers`、`eval_flow` 或 `eval_env`，用新 run 形成结论。直接删除旧 finding 会损失审计信息，也不能证明修复有效。
+历史 run 保留在分项报告。修复后用相同的 `WS` 重跑对应的 `make run_eval_tools`、`make run_eval_checkers`、`make run_eval_flow` 或 `make run_eval_env`；选择单项时，再运行 `make aggregate_eval` 更新 `eval/summary.json`。以新 run 的证据判断问题是否仍复现。
 
 ## 修复得异常快
 
-查看 `applied_changes.json`、正式文件差异、候选证据和真实命令返回码。可能是问题只需小改，也可能只更新了报告没有部署。速度本身不是质量证据。
+查看 `eval/applied_changes.json`、正式文件差异、本轮部署回执和命令返回码。只更新报告不代表已部署；判断是否修复应看实际文件和检查证据。
 
 ## 评估 Agent连续失败
 
@@ -43,8 +43,8 @@
 
 ## 候选计划与构建计划
 
-`wfgen/workflow_implementation_plan.md` 属于初次构建；当前 candidate plan 位于 `tmp/inc_runs/<id>/`。控制台可以同时展示，但不能混为一套系统。把候选写回构建计划会污染历史设计。
+`wfgen/workflow_implementation_plan.md` 属于初次构建；增量批次清单写入 `eval/incremental_report.json` 的当前 run，候选文件位于 `tmp/inc_runs/<run_id>/batches/<batch_id>/attempts/<attempt_id>/candidate/`。检查报告时先用 `tmp/inc_runs/current.json` 确认 run ID。
 
 ## 只读正式文件与提前结束
 
-deployer 通过同目录临时文件和 `os.replace` 部署，普通只读文件可处理，目录不可写或备份失败仍阻断。若 inc 提前结束，比较 approval snapshot、candidate plan、incremental report 和 applied changes，确认每个批准 id 都有变更或无修改证据；`make check` 通过不能单独证明所有建议完成。
+deployer 通过同目录临时文件和 `os.replace()` 部署；文件本身只读不妨碍替换，但目录权限或备份失败会阻断。若提前结束，结合当前批准、增量报告、`eval/applied_changes.json` 和实际命令回执定位停在计划、部署还是验证。部署旧版路径记录在 `backup.path`，通常位于本轮 `history/`。

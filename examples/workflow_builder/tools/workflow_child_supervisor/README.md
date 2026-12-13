@@ -1,19 +1,23 @@
+
 # Child Workflow Supervisor
 
-`ChildWorkflowSupervisor` lets the outer workflow_build Agent start and observe a
-generated workflow without blocking on one long command.
+`ChildWorkflowSupervisor` starts and observes a generated workflow in a separate
+tmux session. The build uses it for a short smoke startup; `eval_run.yaml` uses
+it for the requested default or incremental run.
 
 ## Actions
 
-- `start`: creates a unique tmux session and returns `run_id` plus a read-only attach command.
+- `start`: takes `workflow_root`, the input `target` and a `make_target`, and returns `run_id` plus a read-only attach command. Use `run_tui` for default or `run_inc_tui` for incremental evaluation.
 - `status`: returns current child stage, elapsed time, failure count, and session state.
-- `capture`: returns recent terminal output from the child Agent window.
+- `capture`: returns recent terminal output from the child Agent window (`capture_lines`, default 120).
 - `list`: lists recorded child runs.
-- `stop`: gracefully stops the child and restores workflow write permissions.
+- `stop`: requests cancellation, exits the TUI, closes the tmux session, and restores owner write permissions. Check the returned status and confirm whether the child session ended.
+
+Pass the same `workflow_root` and returned `run_id` to `status`, `capture`, and `stop`.
 
 Each session has three windows:
 
-- `agent`: the real child UCAgent TUI.
+- `agent`: the child UCAgent command, with TUI when requested.
 - `status`: a two-second status display based on `.ucagent/ucagent_info.json`.
 - `logs`: live terminal log output.
 
@@ -29,8 +33,10 @@ Input validation reads
 `runtime_contract.required_input` entries, including directories and JSON
 syntax. No input filename is hard-coded.
 
-Human observers attach without taking control:
+Human observers can run the read-only `observe_command` returned by `start` or `status`. With the returned session name in `SESSION`:
 
 ```bash
-tmux attach -t <session> -r
+tmux attach -t "$SESSION" -r
 ```
+
+In an interactive session, `Ctrl+C` cancels the foreground operation, `q` or `Ctrl+Q` exits the TUI, and `shutdown` closes the instance.

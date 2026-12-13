@@ -5,7 +5,7 @@ This guide instructs users on secondary development of the parent workflow evalu
 
 ## Secondary Development Goals
 
-Typical tasks include adding report types or check IDs, adjusting severity rules, adding approval actions, modifying incremental run/batch/attempt, extending candidate stagers/deployers, changing backup recovery policies, or adding console pages or structured edit files. All extensions must maintain backward JSON readability, traceable approval sources, rollable formal documents, and restricted API paths.
+Typical changes include adding report types or check IDs, changing severity rules or approval actions, extending candidate staging and deployment, adjusting backup recovery, or adding console editors. Keep JSON contracts consistent, approval sources traceable, deployed files recoverable, and API paths restricted.
 
 ## Parent Workflow Modification Entry Points
 
@@ -19,27 +19,27 @@ Typical tasks include adding report types or check IDs, adjusting severity rules
 
 ## Report Model
 
-Evaluation components write check results and findings to `eval/`. User approvals and suggestions possess stable IDs, status, reasons, timestamps, and sources. Aggregated reports retain history across different runs; old findings cannot represent modified new evaluation results.
+Each evaluation stores checks and findings by run in `eval/*_report.json`. `eval/summary.json` summarizes only the latest run of each evaluation; consult the individual reports for history. Approvals and suggestions have stable IDs, status, and provenance. Approval decisions also record a reason and time.
 
-Structured files must be created, updated, read, or deleted via the storage interface. When extending fields, provide default values and migration reads to prevent console crashes due to missing fields in old workspaces. Deleting entries is an explicit API; versioned deletions must also synchronize management of corresponding historical files and references.
+Use the structured interfaces to read and modify reports and approvals. When extending fields, update the schema, validation, templates, and console. Hiding a version in the console and deleting its archived file are separate operations; see [Restore and Delete History](#restore-and-delete-history).
 
 ## Incremental Run Identity
 
-Each `run_inc` invocation first calls `start-inc-run`, generating a unique ID and `tmp/inc_runs/<id>/`. All approvals snapshots, candidate files, check records, deployment lists, and final states for this round are associated with this ID. The Agent can only read candidates from the current run and cannot treat previous round residues as approved modifications.
+`run_inc` and `run_inc_cli` call `start-inc-run` to create `tmp/inc_runs/<run_id>/`, its `run.json`, and the `current.json` pointer. Candidates, receipts, and deployment evidence use this run ID. Each deployment must still validate current approvals rather than relying on an old report or candidate.
 
 ## Candidates and Deployment
 
-The parent workflow should provide controlled tools to copy formal files to the current candidate directory. Modifications occur in the candidate replica; subsequent runs perform syntax, fixture, and related Make checks. The deployer creates temporary files in the same filesystem, saves old versions, and atomically replaces formal files, even if the original file is not writable in-place.
+`IncrementalCandidateStager` copies deployed files into the current attempt's `candidate/` directory. The deployer validates candidates and their projected effects, archives old versions, and replaces deployed files atomically using same-directory temporary files. The final static audit, `make check`, and affected tests run against deployed `workflow/` files.
 
-Old versions are saved to `tmp/change_history/`, with index records containing original paths, backup paths, hashes, timestamps, run IDs, and recovery status. Recovery is also a controlled atomic deployment; deleting history records must be explicitly triggered by the user.
+Deployment backups are stored at `tmp/inc_runs/<run_id>/history/<change_id>/before/<target>`. `eval/applied_changes.json` records the target, backup, hash, timestamp, and run ID. An explicit restore archives the displaced current version under `tmp/change_history/<restore_id>/before/<target>`, where older archives may also exist.
 
 ## State Machine Termination Conditions
 
-- No approved targets: normal quick termination.
-- Candidate check failure: continue fixing candidates; do not deploy.
-- Deployed but `make check` failure: immediately continue fixing or rollback; do not wait for new approvals.
-- All approved targets have changes and evidence, regression passed: complete.
-- Unable to fix within approved scope: report blocking reasons and incomplete mappings, then fail exit.
+- No valid approvals: the execution contract calls for `no_change` and no new scope. Revalidate any previous deployment whose files have not drifted. The current deployment Checker rejects an empty `eval/applied_changes.json` deployment list.
+- Deployment validation rejects a candidate: correct it or record the blocker without replacing deployed files.
+- The deployed workflow fails `make check` within scope: start a new attempt, stage the current files, repair, deploy, and rerun audit and regression. There is no fixed retry count.
+- The deployed workflow passes regression and targeted checks: record `fix_applied_pending_recheck` for a later evaluation.
+- Failure requires authorization outside scope or an external dependency: record `failed` or `blocked`, an open finding, and the actual command receipt, then end the run. This branch does not automatically roll back.
 
 Repeated execution of the same failed command with unchanged state, files, and evidence constitutes a spin loop; the cycle should stop and enter an explicit fix or block branch.
 
@@ -49,20 +49,20 @@ The backend entry point is located at `tools/workflow_evaluation_control/review_
 
 ## Testing Priorities
 
-- Concurrent report writes do not lose data.
-- Old format files are readable and migratable.
+- Report history is retained by run, and stale `expected_revision` values are rejected.
+- Current-format documents load, and validation errors identify the issue.
 - Unapproved entries cannot enter incremental snapshots.
 - Two incremental runs do not share candidates.
 - Old versions are saved before deployment; hashes match after recovery.
-- Deleting version entries maintains files and indices.
+- Hiding a version preserves files and audit history; deleting an archive retains audit metadata.
 - Illegal paths, symlinks, and out-of-bounds targets are rejected.
 - Failed post-deployment regressions do not remain pending.
 
 ## Structured File Model
 
-Evaluation control uses a fixed allowlist to manage `eval/` and `res/`. Each document possesses a format version, revision, and specific collection: evaluation reports use `runs`, approvals and suggestions use `items`, deployment records use `entries`, and audits use `events`. When the Agent calls tools, pass individual records, not entire JSON documents, to avoid overwriting all history with a single error.
+Evaluation control uses a fixed allowlist for `eval/` and `res/`. Documents carry `schema_version` and `revision`. CRUD collections are `runs` for evaluation and incremental reports, `items` for approvals and suggestions, `entries` for deployments, and `events` for audits. The Agent writes individual records. User resources are read-only inputs.
 
-Report runs contain run ID, contract version, status, timestamp, target revision, checks, findings, and metrics. Findings include stable ID/fingerprint, severity, evidence, impact, and suggestions. Approvals are bound to the source report, run ID, source ID, and fingerprint; if the source finding content changes, old approvals are no longer current.
+A report run includes `run_id`, `contract_version`, `status`, timestamps, `checks`, and `findings`, and can include target details and `metrics`. A finding has a stable ID, fingerprint, severity, evidence, impact, and recommendation. Approval records retain the source report, run ID, item ID, and fingerprint. Freshness depends on the current source item's fingerprint.
 
 ## JSON Load and Validation Code Analysis
 
@@ -90,7 +90,7 @@ os.fsync(stream.fileno())
 os.replace(temporary, path)
 ```
 
-Temporary files are uniformly placed in the root `tmp/`, flushed and fsynced after writing, then atomically replaced with `os.replace()`. The function temporarily restores parent directory and target user write permissions, then restores parent directory mode and removes group/other write bits on eval files after completion. This prevents half-written JSON and explains why direct editors might see files as read-only.
+The store writes temporary JSON under `tmp/json_store/`, flushes and fsyncs, then uses `os.replace()`. It temporarily adds owner write permission to the parent directory and old file, restores the directory mode, and clears group/other write bits on `eval/` files except `eval/user_suggestions.json`. Atomic replacement prevents readers from seeing a partially written JSON file.
 
 Read-only is not "permanently locked": controlled storage and deployers can update via directory-level atomic replacement. Developers cannot globally `chmod -R 777` for convenience, as this would break audit boundaries. Exception branches must clean up temporary files and restore permissions.
 
@@ -98,21 +98,21 @@ Read-only is not "permanently locked": controlled storage and deployers can upda
 
 Source location: `tools/workflow_evaluation_control/json_store.py`, symbol `mutate_document()`.
 
-`expected_revision` implements optimistic concurrency control. After the console reads the revision and submits edits, if the evaluation Agent has updated the document in the meantime, the server rejects the old draft, preventing post-write overwriting pre-write. Create rejects duplicate IDs; update/delete require record existence; upsert explicitly allows both.
+A caller can pass `expected_revision`; the store rejects it if it differs from the loaded `revision`. Create rejects duplicate IDs, update and delete require an existing record, and upsert handles both cases. The design editor uses a file fingerprint instead, as described below.
 
-Each successful mutation increments the revision, performs atomic write, and appends audit. List/get returns deep copies to prevent callers from modifying in-memory objects and bypassing persistence. When adding batch operations, they must still complete under a single lock and single revision; looping single API calls can lead to partial success.
+A successful mutation increments the revision, replaces the document atomically, and then appends an audit entry; list and get return deep copies. `mutate_document()` does not lock the entire read–modify–write-and-audit sequence or provide a transaction across files. Test concurrent updates and partial failures when designing batch operations.
 
 ## Approval Freshness Analysis
 
 Source location: `tools/workflow_evaluation_control/approvals.py`, symbols `_fingerprint()`, `decide_item()`, and `approval_is_current()`.
 
-The fingerprint is calculated based on the stable business content of findings/suggestions, not just the ID. Approval records store the source run and fingerprint; during incremental deployment, the current source object is re-read and compared. If the evaluation regenerates the same ID but the problem content changes, the user must re-approve.
+`_fingerprint()` uses an explicit `fingerprint` when present and otherwise hashes the sorted JSON with SHA-256. An approval records source run and fingerprint; `approval_is_current()` compares the fingerprint with the current source item. Even when the ID is unchanged, a missing item or changed fingerprint requires renewed approval.
 
 Approve, reject, and defer are user decisions; the Agent cannot approve its own findings. Default responses reduce input, but the console must allow user modification. Batch approvals apply only to user-selected records, saving sources for each item, avoiding an untraceable "big approval" for specific issues.
 
 ## Incremental Candidates and Run Identity
 
-Each `start-inc-run` generates a run ID, below which batches and attempts are established. Candidate stagers only allow copying explicitly targeted files from `workflow/` to the current attempt's candidate directory, recording source hashes. The Agent modifies candidates, not formal files, ensuring check failures do not pollute the public workflow.
+A batch groups related approvals and an attempt is a revision of that batch. Copies go in `tmp/inc_runs/<run_id>/batches/<batch_id>/attempts/<attempt_id>/candidate/`, with a sibling `checks/` directory. The final audit and receipts use the run-level `checks/`. The stager copies explicitly selected files and records their hashes; the deployer verifies per-file authorization.
 
 Run ID resolves issues with old candidate mixing; batch represents a group of related approvals; attempt represents retry fixes within the same batch. Reports, candidates, evidence, and history must carry these identities. A single long-lived `tmp/candidate/` directory covering all rounds cannot be used.
 
@@ -120,15 +120,18 @@ Run ID resolves issues with old candidate mixing; batch represents a group of re
 
 Source location: `tools/workflow_evaluation_control/incremental.py`, symbol `deploy_incremental_changes()`.
 
-The deployer first validates `workflow_root`, mapping, change ID, fixed manifest path, current run, and current approvals. Each mapping must include source, target, approval IDs, and rationale, with all approvals within the current authorization set. It then executes projected semantics, preventing candidates from introducing new deterministic high-risk findings.
+The deployer validates `workflow_root`, mappings, change ID, the fixed manifest path, run identity, and current approvals. Each mapping has a workspace-relative `source`, workflow-relative `target`, `approval_ids`, and a `rationale` of at least 20 characters. Every approval passed to a deployment must authorize at least one file mapping. A projected audit rejects newly introduced deterministic high-risk findings.
 
 ```python
 approved = {
-    item["id"]: item for item in approvals["items"]
-    if approval_is_current(workspace, item)
+    str(item["id"]): item
+    for item in approvals["items"]
+    if item.get("id") and approval_is_current(workspace, item)
 }
-if any(item not in approved for item in approval_ids):
-    raise IncrementalDeploymentError(...)
+if not approval_ids or any(item not in approved for item in approval_ids):
+    raise IncrementalDeploymentError(
+        "every deployment requires a current provenance-bound approval; legacy or stale approvals must be renewed"
+    )
 ```
 
 This check prevents old approvals, forged IDs, or changed findings from being deployed. Mappings must also reference covering approvals, allowing applied changes to answer "why this file is allowed to be modified".
@@ -139,23 +142,23 @@ Source location: `tools/workflow_evaluation_control/incremental.py`, symbols `_a
 
 `_atomic_copy()` creates a temporary file in the target parent directory, uses `copy2` to preserve metadata, and then `os.replace`. The original target can be a read-only file because it is not written in-place. `_archive_target()` saves the pre-replacement file to a relative path under the current `history/before` and computes the SHA-256 hash; the new file records `existed=False`.
 
-When a batch deployment fails midway, rollback restores existing files in reverse order and deletes files added in the current run. Reverse order is critical because subsequent targets may depend on preceding directories or configurations. Rollback should also record failures; if rollback itself fails, the report must be escalated to a critical state and cannot return a standard deployment failure.
+If a file or record write fails during deployment, the code attempts to restore existing files and remove newly added files in reverse order. Once deployment succeeds, a later `make check` failure is handled by the incremental workflow, outside this automatic rollback branch.
 
 ## Restore and Delete History
 
-`restore_incremental_backup()` searches records, verifies backup paths are within the allowed history root, checks hashes, and saves the current formal version before restoration. This allows users to undo restoration after restoring an older version. `delete_incremental_backup()` only responds to explicit user actions, updates the index, and deletes unreferenced backups.
+`restore_incremental_backup()` looks up the record, verifies the history root and hash, and backs up the currently deployed file before restoring the archived bytes. `delete_incremental_backup()` checks the selected archive's path and hash and removes its bytes, retaining the original path and hash plus the deletion time and reason.
 
-Version records are immutable by default for Agents to support auditing; user deletion in the console is an explicit, controlled management action. Frontend buttons, backend APIs, reference checks, and file deletion must all be implemented together; removing only the UI entry would leave orphaned files.
+`delete_repair_items()` marks versions with `console_deleted_at` and adds audit entries. This hides them from the console version list while preserving deployed files and backups. Deleting the archived file is a separate action. Both require a reason; test records and on-disk files for each operation.
 
 ## Incremental State Machine and make check
 
-If a candidate check fails, continue fixing the candidate; if `make check` fails on the formal version after successful deployment, continue fixing or rollback. At this point, do not wait for new approval, as the target is already authorized by the current approval and formal files have already changed. Only rollback and report a need for new decision if the fix requires going beyond the original approval scope.
+`verify_and_report_increment` checks the deployed workflow with `StaticEvaluationAudit` and `EvaluationCommandRunner(command='make_check')`. The receipt records the exit code, output tails, and workflow fingerprint. For an out-of-scope failure or external blocker, record `blocking_reason_code` (`outside_approved_scope` or `external_execution_block`), `make_check_receipt`, and an open finding. `IncrementalRegressionChecker` accepts this termination with `repair_succeeded: false` if deployment evidence is valid, the deployed YAML parses, and the receipt matches the current file fingerprint.
 
 Anti-loop conditions should compare state, candidate hash, check return code, and new evidence. If the same command is executed consecutively and none of these values change, the process should enter a fix or block state, no longer treating stage prompts as new requests for repeated verification.
 
 ## Console Backend and Structure Editing
 
-`review_server.py` binds the workspace to the handler, exposing only fixed APIs. `design_editor.py` provides editor schemas, drafts, cross-file validation, and save functionality by file type. The browser can only edit allowed fields; the server re-reads the original revision, applies the draft, validates all candidates, and then atomically saves.
+`review_server.py` binds fixed endpoints to the workspace. `design_editor.py` provides schemas, drafts, cross-file validation, and saving for allowlisted files. The server rechecks the file SHA-256 before saving and replaces each file atomically. `running` or `invalid` state blocks saves, and a fingerprint conflict returns HTTP 400 with `revision conflict`.
 
 The workflow file tree reading API must also restrict paths, symbolic links, size, and binary types. Files without a fixed schema display raw text only; guessing fields for a pretty interface and writing back is not allowed. When adding monitored files, simultaneously update the whitelist, artifact parser, frontend renderer, and API regression tests.
 
@@ -171,11 +174,11 @@ The evaluation suite uses five independent YAML files. Splitting them limits rea
 
 | Configuration & Stage | Input/Output | Must Check | Explicitly Prohibited |
 | --- | --- | --- | --- |
-| `eval_tools.yaml` / `evaluate_tool_contracts` | Read tool source, register, spec, fixture, requirements, and `res/`; write `eval/tools_report.json` | Verify all tools exist, comply with UCTool protocol, config correctly registered, source contains real business logic, fixtures/direct calls prove availability, requirements cover user needs | Do not start sub-workflows, do not modify `workflow/`, do not declare tools available just because files exist. |
+| `eval_tools.yaml` / `evaluate_tool_contracts` | Read tool source, registration, specs, fixtures, requirements, and `res/`; write `eval/tools_report.json` | Verify tool coverage, registration and adapter compliance with UCAgent's calling contract, business logic against specs, and behavior and requirement coverage through fixtures and direct calls | Do not start sub-workflows, modify `workflow/`, or treat file existence as proof that tools work. |
 | `eval_checkers.yaml` / `evaluate_checker_contracts` | Read Checker source, config args, fixture, stage product contracts, and `res/`; write `eval/checkers_report.json` | Checker exists, protocol/docstring, class import, constructor args match registration, positive examples pass and single-negative fails, determines if proof of requirement, does not reference future files or form unpassable thresholds | Do not lower business semantics to make existing products pass, do not directly modify Checkers. |
 | `eval_flow.yaml` / `evaluate_flow_contracts` | Read config/inc, workflow spec, Tool/Checker/GuideDoc index, and requirements; write `eval/flow_report.json` | YAML parsing is just the start; also check placeholder declarations, reference/output specifics and timeliness, Tool/Checker/GuideDoc loadability, stage outputs support subsequent stages, documents match real signatures | Do not just search for `{INPUT}` patterns; check all undeclared variables and closure references; do not start sub-processes. |
 | `eval_env.yaml` / `evaluate_environment_contracts` | Read Makefile, setup.py, `ucagent_setup.sh`, requirements, schema, and environment docs; write `eval/env_report.json` | Make targets and variable priorities, setup controlled updates, requirements distinguish Python/non-Python, paths portable, secrets not written to disk, port conflicts resolvable, permissions do not block atomic replacement | Do not treat local absolute paths as portable, do not modify user `res/checkers.json` without authorization. |
-| `eval_run.yaml` / `evaluate_requested_runtime` | Read user-specified runtime target, inputs, and existing static evidence; write independent runtime report | Use `ChildWorkflowSupervisor` to start specified sub-process, record stage, duration, failure, product changes, stuck, and termination evidence | Do not start high-cost business flows by default with `run_eval`, do not wait indefinitely without timeout/termination policies. |
+| `eval_run.yaml` / `evaluate_requested_runtime` | Read `eval/run_request.json`, target input, and static evidence; write `eval/run_report.json` | Use `ChildWorkflowSupervisor` to start the requested child workflow and record stage, duration, failures, artifact changes, stalls, and termination. | `run_eval` does not start runtime evaluation; run `run_eval_runtime_default` or `run_eval_runtime_inc` separately. |
 
 Severity ordering is: issues preventing UCAgent startup, infinite retries, destructive/out-of-bounds replacement of formal files, or inability to rollback are highest risk; products deviating from user semantics while claiming completion follow closely; deterministic check failures, missing critical evidence, and non-reproducible installs are high/medium risk; text not affecting results and optional improvements are low risk.
 
@@ -183,16 +186,16 @@ Severity ordering is: issues preventing UCAgent startup, infinite retries, destr
 
 | `inc.yaml` stage | Primary Input | Tools & Products | Checker & Pass Semantics |
 | --- | --- | --- | --- |
-| `understand_generated_workflow` | Current inc run ID, approved finding/suggestion snapshot, sub-workflow index, `res/` index, and direct dependencies | `IncrementalContextInventory` produces a budgeted context report, `StructuredJsonStore` records this run's state; read list and targets first, then source as needed | `generated_workflow_context_complete` only proves sufficient preliminary understanding to plan this fix, does not require reading all docs/tools/checkers in full. |
-| `plan_approved_changes` | Current approval snapshot, context report, source file hashes, and related requirements | Build candidate plans for this run/batch/attempt, mapping each change to approval ID, source, target, reason, implementation, and acceptance commands; use stager to copy formal files | `applied_changes_have_approval` checks that plans and subsequent records only reference current approvals; unapproved suggestions cannot be mixed in. |
-| `deploy_approved_changes` | Current attempt candidate, mapping, approval snapshot, candidate check evidence | Use generator or controlled editing to update candidates; after passing checks, `IncrementalChangeDeployer` backs up old versions and deploys atomically, writing `applied_changes.json` and history | `approved_changes_deployed`, `all_current_approvals_deployed` require a deployed/skipped/blocked mapping for each current approval; passing is not granted just by generating a plan. |
-| `verify_and_report_increment` | Formal files, applied changes, history, this run's check commands, and all approval acceptance conditions | Run `make check` and related targets on formal sub-workflows; on failure, immediately return to candidate fix or rollback; on pass, write `incremental_report.json` with acceptance evidence | `incremental_make_check_passed`, `incremental_report_complete`, `incremental_guide_complete`, `incremental_static_audit_covered` jointly prove formal products pass, reports are complete, and no out-of-bounds changes occurred. |
+| `understand_generated_workflow` | `tmp/inc_runs/current.json`, configs, fixed contracts, current approvals, and deployment records | `IncrementalContextInventory` creates, updates, and validates `<run_dir>/context/incremental_context_report.json`. | `generated_workflow_context_complete` checks the run directory, context report, and evidence for the fixed files. A full source scan is unnecessary. |
+| `plan_approved_changes` | Current approvals, context report, and relevant structured records | Write a compact batch list to `eval/incremental_report.json`: batch ID, approvals, target component, affected file categories, and targeted checks. | No Checker is registered for this stage. Staging and detailed source reading happen later. |
+| `deploy_approved_changes` | Current approvals, batch plan, and related source, specs, registrations, tests, and documentation | Use `IncrementalCandidateStager` to copy existing files, edit candidates, then have `IncrementalChangeDeployer` validate the mappings, back up, and deploy files. It writes `eval/applied_changes.json`. | `approved_changes_deployed` verifies deployment evidence; `applied_changes_have_approval` verifies authorization and coverage of current approvals. |
+| `verify_and_report_increment` | Deployed files, `eval/applied_changes.json`, and this run's checks and approval conditions | Run static audit, `make check`, and targeted tests on the deployed files. Retry or record termination evidence, then write `eval/incremental_report.json`. | `incremental_make_check_passed` checks receipts; `incremental_report_complete`, `incremental_guide_complete`, `incremental_static_audit_covered`, and `all_current_approvals_deployed` verify reporting, guidance, audit, and authorization. |
 
-Approval authorizes "the scope of fixes for the target issue," not "asking again for each file replacement." If formal files deployed after regression fail, iterative fixes within the same scope do not require new approvals, but each replacement must save versions and evidence. Changes to other unauthorized files require rollback or a report for new approval.
+Approval defines the repair scope. Repeated repairs in that scope do not require another approval, but every replacement needs version and evidence records. If the repair requires work outside scope, record a failed or blocked run and wait for a new approval.
 
 ## Console Subsystem Secondary Development Map
 
-The "Workflow Construction and Evaluation Console" has three types of data interfaces: evaluation and approval are structured JSON CRUD; construction design is field-level draft editing for YAML with fixed schemas, full-text read-only for unstructured Markdown; version management is restore and explicit delete for change history. These three cannot be merged into a single "turn any file into a JSON form" API.
+The console provides evaluation and approval, build design, and version management. Build design edits allowlisted fields in three YAML files and the five sections of the latest stage record in `wfgen/workflow_implementation_plan.md`; the stage name and index are read-only. Other files without an editor contract are view-only. Version management separates restore, list hiding, and archive deletion.
 
 `review_server.py` handles HTTP routing, workspace binding, error codes, and static resources; `json_store.py` and `approvals.py` manage evaluation data; `design_editor.py` manages editor schemas, drafts, and cross-validation for `wfgen/input_example_manifest.yaml`, `wfgen/workflow_build.yaml`, `wfgen/requirements_manifest.yaml`, and other allowed fields; artifact reader parses implementation plan markers, YAML outlines, JSON reports, and the `workflow/` file tree. The server must re-verify every save; it cannot trust that the browser has already performed word count and cross-file checks.
 

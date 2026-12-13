@@ -11,7 +11,7 @@
 
 - 根 `guide_doc/`：母流程实际加载的公共和阶段指导。
 - 根 `config.yaml`、评估/增量 YAML：GuideDoc 注册和阶段引用。
-- `tools/workflow_guidedoc_generator/contract.py`：稳定章节语义与兼容标题。
+- `tools/workflow_guidedoc_generator/contract.py`：稳定的章节 ID 与操作说明标记。
 - `tools/workflow_guidedoc_generator/core.py`：spec 校验、渲染、写入和注册。
 - `tools/workflow_builder/core.py`：固定用户文档模板。
 - `regression/`：GuideDoc、交付文档和详细度回归。
@@ -60,7 +60,7 @@ FAQ 条目建议包含症状、真正原因、错误做法、正确处理和适�
 
 GuideDoc generator 同时处理阶段操作指导和最终用户文档，但两类文档使用不同契约。阶段 GuideDoc 强调 purpose、inputs、outputs、usage、execution、checks 和 failure recovery；用户文档强调有效正文长度、命令、输入输出和开发维护信息。开发者新增文档类型时，应先判断它由 Agent执行还是由人阅读，不能用同一组标题机械校验所有文档。
 
-spec 应明确目标路径、文档类型、章节 id、heading、content 和注册阶段。`id` 是稳定语义，heading 可以中文化或调整措辞。只依靠标题文本会让“输入”“Inputs”“输入输出”被错误视为不同契约，因此当前实现保留兼容映射。
+spec 应明确 `title`、`output`、`document_type` 及各章节的 `id`、`heading`、`content`。`id` 表示语义，`heading` 可以本地化；阶段引用在工作流配置中声明，不是文档 spec 的注册字段。
 
 ## 语义章节契约代码分析
 
@@ -76,22 +76,23 @@ def section_id(section):
     value = section.get("id")
     if isinstance(value, str) and value.strip():
         return value.strip()
-    return LEGACY_HEADING_IDS.get(section.get("heading"), "")
+    heading = section.get("heading")
+    return LEGACY_HEADING_IDS.get(heading, "") if isinstance(heading, str) else ""
 ```
 
-显式 id 优先，使中文标题变更不影响验证。旧 spec 没有 id 时才按 heading 映射，提供向后兼容。新增必需章节会影响所有既有 GuideDoc，因此需要 schema 版本、默认迁移或充分回归；不能直接向 tuple 添加一个值并期望旧工作区自动通过。
+显式 `id` 优先，使显示标题变更不影响验证。现有实现对没有显式 `id` 的章节有固定标题映射；新 spec 应始终使用显式 `id`。新增必需章节时同步修改 schema、示例、生成器和 Checker 回归。
 
-`REQUIRED_OPERATION_MARKERS` 进一步检查关键章节是否真正说明 `input/<TARGET>/`、`output/`、`make check_example` 和 `make run`。它解决“标题齐全但正文空泛”的问题。不过 marker 只是最低证据，不应演变成所有业务文档都粘贴同一段命令。
+`operation_contract` 默认对 `guide_doc` 启用。`REQUIRED_OPERATION_MARKERS` 分别检查 `inputs`、`outputs`、`usage` 中的路径和命令标记，如 `input/<TARGET>/`、`input/example`、`output/`、`make check_example` 和 `make run`。关闭操作契约只跳过这些标记，七个必需章节仍须齐全。实际指导还要说明命令的结果和失败恢复。
 
 ## spec 验证代码分析
 
 源码位置：`tools/workflow_guidedoc_generator/core.py`，符号 `validate_guidedoc_specs()`。
 
-验证器先通过 `_safe()` 限制 spec 和输出路径，再加载 YAML mapping，区分 user document 与 GuideDoc。对操作指导，它建立 section id 集合、检查缺失或重复、内容类型和 marker；对用户文档，调用 `_effective_prose_length()` 排除代码围栏、标题和格式噪声后计算正文。
+验证器先用 `_safe()` 限制 spec 路径并读取 YAML mapping，再检查 `output` 的类型目录与扩展名。对 `guide_doc` 检查必需章节、重复和空内容；对固定 `user_doc` 还检查标记与有效正文，`_effective_prose_length()` 从章节 `content` 中排除围栏代码，统计中英文和数字字符。实际输出在写入前再由 `_safe()` 解析。
 
 这种顺序很重要：路径不安全应在读取或写入前失败；结构不合法时不要继续拼 Markdown；长度检查应基于实际说明而不是 YAML 序列化长度。若新增“源码分析”文档要求，应检查真实源码路径、代码围栏和分析章节，而不是把代码字符计入正文凑长度。
 
-验证函数返回规范化 spec 列表供生成阶段使用。开发者不应在验证后再次从原始 YAML 读取一套未经规范化的字段，否则验证和生成会出现差异。
+验证函数返回已检查的 spec 列表供生成阶段使用。生成器还读取原始 spec 字节计算来源哈希；字段仍以校验后的对象为准。
 
 ## 文档生成与注册代码分析
 
@@ -101,37 +102,50 @@ def section_id(section):
 
 ```text
 specs = validate_guidedoc_specs(workflow_root, spec_paths)
-for spec in specs:
-    target = _safe(root, spec["path"])
-    content = render_sections(spec["sections"])
-    _write_text(root, target, content)
-    ... update config guide_docs registration ...
+for spec_path, spec in zip(spec_paths, specs):
+    render title, GENERATED-FROM, SPEC-SHA256, and sections
+    output = _safe(root, spec["output"])
+    _write_text(root, output, rendered_markdown)
+if update_config: append guide_doc outputs to config.yaml guide_docs
 ```
 
-生成器应使用原子写入，避免长文档写到一半时被 UCAgent 读取。注册只适用于 Agent需要加载的 GuideDoc；普通用户文档不应全部塞入 `guide_docs`，否则每个阶段上下文都会无意义增大。注册记录必须使用 workflow-relative 文件路径，并与阶段引用一致。
+生成器写入 `GENERATED-FROM` 与 `SPEC-SHA256`，便于 Checker 核对来源和产物。`update_config=True` 时只将 `guide_doc` 的相对路径追加到主 `config.yaml` 的 `guide_docs` 或 `guide_docs.GeneratedGuideDocs`；`user_doc` 不参与注册。阶段引用仍需核对配置。
 
-当多个 GuideDoc 批量生成时，最好先全部验证，再开始写入。这样第七份 spec 格式错误不会留下前六份新文件和旧 config 的混合状态。若当前实现不能事务化，report 至少要准确列出已写文件，供失败恢复清理。
+批量生成先验证 spec，再逐个写入，最后更新配置。当前 `_write_text()` 使用普通文件写入，输出解析、写入或注册失败时可能留下部分产物；修复后检查现有文件并重新生成。
 
-## 阶段指导的最小可通过结构
+## 生成 GuideDoc 的操作说明示例
 
-以下结构只展示语义，不代表正式内容可以如此简略：
+以下示例包含生成器所需的七个章节和默认操作标记；正式交付还应满足对应阶段的内容和详细度检查。
 
 ```yaml
-path: guide_doc/stages/prepare.md
-document_type: guidedoc
+title: 准备示例输入
+output: guide_doc/stages/prepare.md
+document_type: guide_doc
 sections:
   - id: purpose
     heading: 目的
-    content: 说明本阶段完成的唯一责任和明确不处理的内容。
+    content: 核对用户提供的原始输入，确认工作流可开始执行。
   - id: inputs
     heading: 输入
-    content: 列出执行前存在的具体文件、字段及来源阶段。
+    content: 读取 input/<TARGET>/ 下运行契约要求的文件；input/example 是随包示例。
+  - id: outputs
+    heading: 输出
+    content: 输入预检不生成业务结果；运行结果写入 output/。
+  - id: usage
+    heading: 使用方法
+    content: 在工作流根运行 make check_example 核验 input/example，再执行 make run TARGET=example。其他目标用 input/<TARGET>/，结果在 output/。
   - id: execution
     heading: 执行步骤
-    content: 按顺序说明工具、参数、输出和计划追加位置。
+    content: 按 README 完成本机配置，核对必需路径和 JSON，再运行示例。
+  - id: checks
+    heading: 检查
+    content: make check_example 返回零，说明必需输入齐备且 JSON 可解析。
+  - id: failure_recovery
+    heading: 失败恢复
+    content: 依据报错补齐确切文件或修正 JSON；通过示例检查后再执行工作流。
 ```
 
-正式 spec 还要包含 outputs、usage、checks、failure_recovery，并给每个工具和 Checker 足够细节。最小示例应紧邻“正文必须满足详细度”的提醒，防止 Agent把示例原样复制为最终文档。
+实际 GuideDoc 应列出当前业务的具体文件、工具参数和 Checker 判定，再用阶段 Checker 验证内容与注册。
 
 ## FAQ 的维护链路
 
@@ -147,7 +161,7 @@ GuideDoc 的目标是减少 Agent决策成本，不是增加阅读仪式。一�
 
 ## 二次开发案例：为母工作流增加阶段指导
 
-假设新增“素材许可证审查”阶段。开发者先在中心 workflow spec 声明输入为具体素材清单文件、输出为许可证报告、Tool 为许可证元数据解析器、Checker 为许可状态检查。阶段 GuideDoc 解释来源白名单、未知许可证行为、网络失败恢复和报告证据。
+以给业务工作流增加“素材许可证审查”阶段为例：在中心 workflow spec 声明输入为具体素材清单文件、输出为许可证报告、Tool 为许可证元数据解析器、Checker 为许可状态检查。阶段 GuideDoc 解释来源白名单、未知许可证行为、网络失败恢复和报告证据。若新增的是母阶段，则在母 `config.yaml` 绑定 `guide_doc/stages/` 下的具体文件。
 
 如果只增加 GuideDoc 而没有中心阶段和 Checker，文档不会被执行；如果只增加 config 阶段没有 GuideDoc，Agent会猜测工具参数；如果注册整个 `docs/` 目录，阶段上下文会爆炸。正确修改同时覆盖 spec、工具、Checker、GuideDoc 注册、最小 fixture 和回归。
 
@@ -177,7 +191,7 @@ GuideDoc 的目标是减少 Agent决策成本，不是增加阅读仪式。一�
 | `eval_checkers.md` | Checker 存在、协议/docstring、args 注册、正反工作与业务充分性 | `eval_checkers.yaml`、checker audit rule id、`eval/checkers_report.json`。 |
 | `eval_flow.md` | config/inc 语义、阶段衔接、引用可达、Checker 可实现性和 GuideDoc 合理性 | `eval_flow.yaml`、flow audit rule id、`eval/flow_report.json`。 |
 | `eval_env.md` | Makefile、setup.py、`ucagent_setup.sh`、requirements、可移植性、权限和端口 | `eval_env.yaml`、environment audit rule id、`eval/env_report.json`。 |
-| `eval_run.md` | 唯一可启动子工作流的高成本评估，说明 runtime target、超时、卡住证据和终止 | `eval_run.yaml`、ChildWorkflowSupervisor、runtime report 与运行评估门禁。 |
+| `eval_run.md` | 独立的完整业务运行评估，说明目标、超时、卡住证据和终止 | `eval_run.yaml`、`ChildWorkflowSupervisor`、`eval/run_report.json`。静态评估入口不启动完整子流程。 |
 | `incremental_workflow_discovery.md` | inc 第一阶段的初步认知、索引优先和阅读预算 | `IncrementalContextInventory`、context report Checker；避免全文扫描导致连续压缩。 |
 | `incremental_execution.md` | inc run/batch/attempt、候选复制、修改、检查、部署、回归和终止状态机 | `inc.yaml`、stager/deployer、incremental report、applied changes 和 history。 |
 | `incremental_evaluation.md` | 批准新鲜度、修复范围、每条建议的验收证据与闭环 | approvals/suggestions、IncrementalApproval/Application/Regression Checker。 |
@@ -201,7 +215,7 @@ GuideDoc 的目标是减少 Agent决策成本，不是增加阅读仪式。一�
 | `stages/10_design_complete_runtime_configs.md` | 设计全量 config/inc 阶段契约，自审 reference/output 可达、占位符、Tool/Checker 闭包。 |
 | `stages/11_generate_complete_runtime_configs.md` | 用 config generator 生成全量配置，运行语法、路径、注册和运行契约审计。 |
 | `stages/12_design_all_business_tool_specs.md` | 为所有需求能力设计工具 spec，明确真实算法、依赖、输出和测试映射。 |
-| `stages/13_generate_all_business_tools.md` | 批量生成工具源码与注册，允许独立产物并行准备、共享 config 串行提交。 |
+| `stages/13_generate_all_business_tools.md` | 按依赖逐个生成和注册工具；保留已实现的源码并补齐其余骨架。 |
 | `stages/14_run_full_tool_test_suite.md` | 一次性运行语法、direct、MCP、正反 fixture 和需求覆盖，修复后再重跑。 |
 | `stages/15_design_all_document_specs.md` | 规划 GuideDoc、README、01–05、requirements 等文档的类型、章节、详细度和源码分析证据。 |
 | `stages/16_generate_all_documentation_and_dependencies.md` | 批量物化文档和依赖，最后一次运行文档组检查，避免逐文件反复检查。 |

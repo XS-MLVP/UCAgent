@@ -11,10 +11,10 @@ The `workspace/` directory under the business root saves design, final workflow,
 | --- | --- | --- |
 | `input/` | Snapshot of input for this build | Usually not modified during runtime |
 | `wfgen/` | requirements, build design, example manifest, implementation plan | Written during build phase; console only exposes specific structure fields |
-| `guide_doc/` | Public stage guide copy for master workflow | Not modified as a business artifact |
+| `guide_doc/` | Workspace copy of the Builder's stage guides | Not modified as a business artifact |
 | `workflow/` | Final generated independent business workflow | Modified during build or controlled incremental deployment |
 | `eval/` | Component evaluation, approval, incremental, and deployment reports | Modified via structured tools or console |
-| `res/` | Source of user expertise and suggestions | Maintained by user |
+| `res/` | User-provided domain knowledge | Maintained by the user |
 | `tmp/` | Temporary files, evaluation cases, incremental candidates, and historical versions | Can be cleaned according to rules |
 | `.ucagent/` | Current UCAgent history and runtime state | Should not be manually rewritten |
 
@@ -33,21 +33,21 @@ Typical outputs include `config.yaml`, `config/inc.yaml`, `tools/`, `checkers/`,
 
 ![Common Output Structure](../resource/generated_workflow_structure.png)
 
-The `output/` directory within the generated workflow contains data that is only produced when the business goal is executed in the future; it cannot be substituted with pre-built results during the build phase.
+The generated workflow includes an `output/` directory. A complete business run writes its results to `output/<TARGET>/` by default. Tool and MCP checks during the build do not constitute the results of a full run.
 
 ## eval and tmp
 
-The `eval/` directory stores structured records that need long-term reading, approval, and aggregation. The `tmp/` directory stores reproducible process data, but `tmp/change_history/` and the currently valid `tmp/inc_runs/` must not be deleted until version management is complete. Cleanup commands must retain files referenced by historical indexes.
+`eval/` stores per-run reports, approvals, and deployment records. `eval/summary.json` aggregates the latest report of each type. Evaluation Agent work goes to `tmp/eval_agent_outputs/` and evaluation CLI logs go to `tmp/eval_logs/` by default. Keep `tmp/inc_runs/` and `tmp/change_history/`, which contain files needed for restoration.
 
-Browser validation profiles, locks, and caches generated are restricted to `tmp/ui_validation/`. When the browser exits, locks may vanish instantly; the cleaner must tolerate this race condition and should not misinterpret warnings as business failures.
+Before an incremental run starts, `run_inc` clears `tmp/ui_validation/`, a temporary directory for browser validation.
 
 ## File Permissions
 
-UCAgent history may temporarily alter snapshot permissions, while the Makefile restores the writable state of the workspace. Formal incremental deployments do not rely on the original files being writable; instead, they use backups and atomic replacement. Users should still avoid simultaneously editing the same files with other editors during workflow execution.
+The Builder's `run` restores user write permissions on `.ucagent/history/` during the run and on exit. The incremental targets restore user write permissions on `workflow/` at startup and exit. The incremental deployer backs up old contents and replaces live files atomically. Avoid editing the same files while a workflow is running.
 
 ## Public and Internal Files
 
-Public files of the generated workflow are intended for end users, including README, docs, config, Makefile, setup, requirements, tools, and business Checkers. The `.workflow/` directory stores specs, internal Checkers, tests, and acceptance criteria; developers may inspect them, but ordinary users are not required to manually edit them.
+Public files of the generated workflow include the README, docs, configs, Makefile, setup, requirements, tools, and business Checkers. `.workflow/` contains specs, internal Checkers, unit tests, and the list of required deliverables in `.workflow/acceptance_rules.yaml`.
 
 `reference_files` and `output_files` represent stage contracts and must be listed with specific filenames. References must exist before the stage begins, while outputs are produced or updated by the current stage. Directory structure displays should be placed in documentation or manifests; directories cannot be used to impersonate file references.
 
@@ -55,10 +55,10 @@ Public files of the generated workflow are intended for end users, including REA
 
 | File | Writer | User Action |
 | --- | --- | --- |
-| `eval/*_report.json` | Evaluation structured tool | Read, approve findings |
-| `eval/user_suggestions.json` | CLI/Console | Create, retract, delete |
-| `eval/approvals.json` | Approval API | Approve, reject, suspend |
+| `eval/{tools,checkers,flow,env,run}_report.json` | Structured evaluation tool | Read, approve findings |
+| `eval/user_suggestions.json` | CLI or console | Create; withdraw or delete in the console |
+| `eval/approvals.json` | Approval API | Approve, reject, defer |
 | `eval/incremental_report.json` | Incremental workflow | Read repair status |
 | `eval/applied_changes.json` | Deployer | Read and version operations |
 
-Manual editing may break revisions, fingerprints, and audit trails. Standard clean operations must preserve `input`, `eval`, `res`, the current inc run, and change history. When checking outputs, YAML/JSON must be parsed, Python imports executed, and Make targets run; a complete file tree does not guarantee valid content.
+Manual edits can break revisions, fingerprints, and audit trails. `make clean` in the Builder directory removes the build workspace's `.ucagent/`, generated `workflow/`, and disposable temporary contents. It preserves `input/`, `wfgen/`, `eval/`, `res/`, `tmp/inc_runs/`, and `tmp/change_history/`. The generated workflow has its own `make clean` target.

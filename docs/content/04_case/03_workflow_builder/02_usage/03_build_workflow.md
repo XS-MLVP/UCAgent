@@ -4,40 +4,42 @@
 ## 启动前
 
 ```bash
+BUSINESS_ROOT="$HOME/work/ucagent_tasks/docx"
+WS="$BUSINESS_ROOT/workspace"
 cd ~/work/UCAgent/examples/workflow_builder
 make configure-check
 make help
-test -f <business-root>/input/guide.md
-test -d <business-root>/input/test_input
+test -f "$BUSINESS_ROOT/input/guide.md"
+test -d "$BUSINESS_ROOT/input/test_input"
 ```
 
-确认没有另一个进程正在同一工作区运行构建或增量流程。不同业务应使用不同的 `WS` 和 tmux session，避免 MCP 端口、历史和产物互相污染。
+确认同一工作区没有其他构建、评估或增量进程。并行构建时，为各业务使用独立的 `WS`、tmux 会话和 `MCP_SERVER_PORT`。`run` 默认监听 `127.0.0.1:5000`；临时并行运行可用 `MCP_SERVER_PORT=-1` 自动分配端口，再从启动信息确认实际端口。
 
 ## tmux 监督策略
 
 监督策略让 UCAgent 内部 Agent 自动 loop。用户或外部 Agent 观察 TUI，连续失败时检查原因，只修改母工作流中真正有问题的规则，然后重启或续跑。入口：
 
 ```bash
-make WS=<business-root>/workspace run
+make WS="$WS" run
 ```
 
-默认 `RUN_LOOP_ARGS` 包含 `--loop --loop-msg`。判断阶段是否仍在工作时，应结合 TUI 工具调用、目标文件时间戳和阶段失败计数，不能只看已经等待了多少分钟。
+默认 `RUN_LOOP_ARGS` 包含 `--loop --loop-msg`。需要共享终端时，在 tmux 内执行上述命令。Builder 的 `session` 目标也能启动 TUI，但会替换同名会话，且只向内层 Make 命令传递工作区和 `OUT`；临时指定端口或其他参数时，直接在 tmux 内启动可保留这些参数。判断进度时结合 TUI 工具调用、文件时间戳和阶段失败次数。
 
 ## tmux 干预策略
 
-干预策略不让内部 Agent 自动执行，而由外部 Agent 通过 MCP 获取 RoleInfo 和任务、完成当前阶段。入口：
+干预策略关闭默认自动循环，由外部 Agent 通过 MCP 获取 `RoleInfo`、`Status` 和 `CurrentTips`，完成当前阶段。入口：
 
 ```bash
-make WS=<business-root>/workspace run RUN_LOOP_ARGS=
+make WS="$WS" run RUN_LOOP_ARGS=
 ```
 
 干预者仍必须遵循阶段任务和 Checker，不能绕过流程直接替整个业务工作流生成所有文件。适合定位难以从 TUI 理解的阶段失败，不适合长期代替工作流运行。
 
 ## 历史与续跑
 
-默认运行保留 `.ucagent` 历史，因此停止后可以从现有阶段继续。只有明确需要全新评估或用户要求无历史运行时才使用相应参数或清理状态。不要在用户希望续跑时擅自添加 `--no-history`。
+`run` 默认读取 `.ucagent/` 的已保存进度，停止后可从当前阶段续跑。`run_cli` 自带 `--no-history`；评估入口会重新创建 `.ucagent/`，因此在需要续跑构建时不能用这两个入口代替 `run`。
 
-如果需求或中心 spec 已发生破坏性变化，旧阶段历史可能不再可信，应先备份报告和计划，再清理工作区重建，而不是让 Agent 在互相矛盾的上下文中继续。
+如果需求或中心 spec 已发生不兼容变化，旧阶段进度可能不再适用。保留原工作区的报告和计划，另用干净的工作区重建。
 
 ## 失败诊断顺序
 
@@ -55,7 +57,7 @@ make WS=<business-root>/workspace run RUN_LOOP_ARGS=
 主流程结束后检查设计和产物映射、工具和 Checker 注册、文档、环境、示例以及：
 
 ```bash
-cd <business-root>/workspace/workflow
+cd "$WS/workflow"
 python setup.py --check
 make check
 make check_example
@@ -65,13 +67,20 @@ make check_example
 
 ## 环境启动方式
 
-持久化方式适合重复使用：运行根 `python setup.py`，Make 自动加载本地值。临时方式适合一次实验：在 Make 命令行同时传入 `UCAGENT_HOME`、`UCAGENT_VENV`、`PYTHON` 和 `WS`。tmux 新 session 不一定继承 shell function，因此应检查实际 Python、代理和 Token。
+要保存配置，在 Builder 目录运行 `python setup.py`。临时运行可以绕过保存的配置，显式给出源码、Python 和 `WS`，例如：
+
+```bash
+make LOCAL_CONFIG=/dev/null UCAGENT_HOME="$HOME/work/UCAgent" \
+  PYTHON="$HOME/work/UCAgent/.venv/bin/python" WS="$WS" run
+```
+
+未显式设置 `PYTHON` 时，它默认取 `$UCAGENT_VENV/bin/python`。Builder 不调用自定义 shell 函数；在启动 Make 的终端中确认模型凭据和所需代理已配置。
 
 ## 监督频率和干预阈值
 
 正常阶段每两分钟查看阶段、失败数、最近调用和产物变化。一次失败通常让 Agent自修；连续三次同根因可开始定向检查；五次以上或长时间无状态变化属于明显异常。阈值不是机械终止条件，长转换可以合理，但必须有工具或文件证据。
 
-干预前保存 TUI 最后输出和任务。MCP接管时先 RoleInfo，只完成当前阶段并接受同一 Checker验收。修母规则后默认续用历史，除非用户明确要求全新运行。
+干预前保存 TUI 最后输出和任务。MCP 接管时先调用 `RoleInfo`，只完成当前阶段并接受相同的 Checker 验收。重启时先确认修改后的规则与保留的阶段进度是否兼容。
 
 ## 质量与恢复
 

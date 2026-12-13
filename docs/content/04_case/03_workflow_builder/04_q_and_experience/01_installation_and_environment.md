@@ -7,49 +7,49 @@
 
 **影响**：工作流无法启动，属于运行前阻断问题。
 
-**确认方法**：
+**确认方法**：在源码检出的 `examples/workflow_builder/` 中运行：
 
 ```bash
-python setup.py --show
-python setup.py --check
-test -f "$UCAGENT_HOME/ucagent.py"
-test -x "$UCAGENT_VENV/bin/python"
+make configure-check
+make configure-show
 ```
 
-**处理步骤**：重新运行根目录 `python setup.py`，配置实际的 UCAgent 源码和虚拟环境路径。命令行临时覆盖可以用于验证，但长期值应保存到本地配置。不要把某台机器的绝对路径写进公共 config 或 GuideDoc。
+**处理步骤**：如只有 PyPI 安装，请先按[源码安装](../../../01_start/00_installation.md#路径-b源码安装)取得仓库和 Python 3.11+ 环境；母 Makefile 用 `$(PYTHON) $(UCAGENT_HOME)/ucagent.py` 启动并导入仓库中的示例。用 `make configure` 设置源路径 `UCAGENT_HOME`、虚拟环境 `UCAGENT_VENV`、实际解释器 `PYTHON` 和 `WS`。如果只更改 UCAgent 路径，同时检查已保存的 `UCAGENT_VENV`、`PYTHON` 是否仍指向旧环境。
 
-**预防**：迁移机器后先执行 `make configure-check`，再启动业务工作区。
+**预防**：迁移机器后先执行 `make configure-check`。这个检查验证本机路径和设置；若仍有导入失败，用显示出的 `PYTHON` 运行源码根的 `ucagent.py --help`，确认依赖安装到了同一环境。
 
 ## `ucagent_env` 与 setup.py 是什么关系
 
-`ucagent_env` 通常是用户 shell 中已有的函数，用于激活 PATH、PYTHON 和 PYTHONPATH。Workflow Builder 根 `setup.py` 则把 Makefile 需要的本机默认路径保存到 `.workflow_builder/local.mk`。二者可以并存；setup.py 不写 `~/.bashrc`，也不会让环境变量永久进入父 shell。
+母工作流不要求预先定义 `ucagent_env` 或 `proxy_on`。根 `setup.py` 只保存 `.workflow_builder/local.mk`，不安装依赖、不修改 `~/.bashrc`，也不改变父 shell。生成工作流的运行目标会从自己的 `ucagent_setup.sh` 加载这两个函数。
 
-生成工作流根目录下还会有另一个 `workflow/setup.py`，它配置的是业务工作流运行环境。执行前必须通过 `pwd` 区分两个程序。
+在生成工作流根运行 `make configure` 会调用另一份 `setup.py`，读取 `config/environment.schema.yaml` 并更新本机值及 Makefile、`ucagent_setup.sh` 的标记区块。执行前用 `pwd` 核对当前目录。
 
 ## 代理启用后仍连接失败
 
-**可能原因**：代理地址错误、凭据缺失、服务端断流、继承了不兼容的 `ALL_PROXY`、模型请求过大或代理本身不稳定。
+**可能原因**：地址或凭据不正确、tmux 会话环境与启动 shell 不同，或模型服务、超时和代理链路出现断流。
 
-**确认方法**：检查当前进程实际继承的 `HTTP_PROXY`、`HTTPS_PROXY` 和 `ALL_PROXY`；用相同环境进行短请求；比较不经过代理时的结果。不要仅因为换了网络后仍失败，就断言与请求大小或服务端无关。
+**确认方法**：在实际启动上下文（包括 tmux 窗格）检查 HTTP/HTTPS 大小写环境变量、`ALL_PROXY` 和 `NO_PROXY`。加载本机配置时，`WORKFLOW_BUILDER_PROXY_ENABLED=1` 导出 HTTP/HTTPS 变量并取消 `ALL_PROXY`/`all_proxy`；关闭则不向 Make 任务传这些代理变量。比较同一环境的短请求与直连结果，分享诊断时隐藏凭据。
 
-本地配置拒绝保存 URL 内嵌凭据。需要认证时，在当前 shell 或秘密管理系统中设置，不要写入版本库和文档截图。
+生成工作流使用自己的 `WORKFLOW_BUILD_PROXY_ENABLED`。其 `proxy_on` 总是清除 `ALL_PROXY`/`all_proxy`；关闭时保留已经继承的 HTTP/HTTPS 变量。
+
+不要把认证 URL 写入本机配置或截图。使用有认证的代理时，确认运行时的凭据注入方式确实可由实际进程继承；仅在父 shell 导出同名变量可能被 `local.mk` 覆盖。
 
 ## 端口或工具依赖缺失
 
-MCP 和控制台端口必须为 1 到 65535。tmux、LibreOffice、Verilator 等系统工具要用各自版本命令检查。业务工具缺失应由生成工作流的 `requirements.txt` 和环境文档报告，不能由 Workflow Builder 安装未知系统包。
+母 `setup.py` 的 `MCP_SERVER_PORT` 和 `EVAL_UI_PORT` 接受 1 到 65535；UCAgent CLI 的 `--mcp-server-port -1` 则表示自动选端口，是否启动服务由 MCP 开关决定。用 `tmux -V` 核对会话与子流程监督依赖。LibreOffice、Verilator 等仅在业务需要时安装，版本和安装要求以生成工作流的 `requirements.txt` 与环境文档为准。
 
 ## 虚拟环境与系统 Python 混用
 
-**现象**：同一回归通过根 `make regression` 可以运行，直接 `python3` 却因 `typing.NotRequired`、langgraph 或缺包失败。
+**现象**：根 `make regression` 能运行，直接 `python3` 却因 `typing.NotRequired`、langgraph 或缺包失败。
 
-**确认方法**：比较 `which python3`、`$UCAGENT_VENV/bin/python --version` 和两者 `sys.path`。根回归会传 venv Python，手工进入 regression 后可能退回系统解释器。
+**确认方法**：比较 `command -v python3`、`make configure-show` 显示的 `PYTHON` 及两者的版本和 `sys.path`。`configure-show` 只显示设置，不向当前 shell 导出变量；根回归传入实际 `PYTHON`，直接运行子 Makefile 则默认用 `python3`。
 
-**处理**：显式执行 `make -C regression PYTHON="$UCAGENT_VENV/bin/python" <target>`。不要因为解释器依赖错误修改业务 Checker。
+**处理**：从 Builder 根运行 `make -C regression PYTHON=/path/to/venv/bin/python checker_descriptions`，将示例路径替换为实际 `PYTHON`。解释器错误不要求改业务 Checker。
 
 ## 本地配置没有生效
 
-使用 `make configure-show` 检查保存值，再以 `make -n WS=... run` 观察展开。命令行变量优先于本地配置；本地文件被手工破坏时重新运行 `python setup.py`，不要直接修 Make 语法。
+使用 `make configure-show` 检查保存值，再以 `make -n WS=/path/to/workspace run` 查看 Make 实际使用的路径。命令行优先于本机配置；`.workflow_builder/local.mk` 的赋值又优先于同名环境变量。若本机配置损坏，用 `make configure` 或 `python3 setup.py --non-interactive --set KEY=VALUE` 修正。
 
 ## 代理凭据与业务依赖
 
-setup 拒绝保存带账号密码的代理 URL。秘密通过运行时环境注入，并确保 tmux继承；共享日志前清除 Token 和认证 URL。“命令存在”只证明安装，不证明版本和功能满足要求，业务 setup/check 还应验证版本和关键能力。
+启用代理时，母 setup 校验 HTTP(S) URL 并拒绝内嵌凭据。Token 等秘密通过运行时注入，确保 tmux 中的实际进程可用；共享日志前去除 Token 和认证 URL。业务依赖还要验证版本与实际能力。

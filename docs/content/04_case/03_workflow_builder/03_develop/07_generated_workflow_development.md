@@ -25,16 +25,16 @@
 | --- | --- | --- |
 | `config.yaml` | 主运行阶段、任务、reference/output、Tool、Checker 和 GuideDoc 注册 | stage 顺序、文件可达性、参数签名、GuideDoc、Make run/check 和 flow evaluation。 |
 | `config/inc.yaml` 或同等增量配置 | 业务内容的续写/更新流程，不是 Workflow Builder 的外层 `inc.yaml` | 业务状态、版本、输入契约、Checker 和用户文档。 |
-| `tools/` | 业务 Tool、参数模型、共享运行库和 MCP adapters | tool spec、config `ex_tools`、fixture/tests、requirements、GuideDoc 和 `docs/04开发者文档-tools.md`。 |
-| Checker 源码目录 | 业务不变量、输出完整性和阶段验收 | checker spec、config `checkers`、args、fixture/tests、GuideDoc 和 `docs/05开发者文档-checkers.md`。 |
+| `tools/` | 业务 Python Tool、共享运行库和 `tools/mcp_adapters.py` | tool spec、`config.yaml` 的 `tools.GeneratedTools`、Makefile 的 `--ex-tools`、fixture/tests、requirements、GuideDoc 和 `docs/04开发者文档-tools.md`。 |
+| `checkers/` | 业务不变量、输出完整性和阶段验收 | checker spec、配置中的 `stage[].checker`、args、fixture/tests、GuideDoc 和 `docs/05开发者文档-checkers.md`。 |
 | `.workflow/` | 生成器 spec、fixture、生成状态和确定性测试支撑，属于可维护元数据 | 修改真实源码时同步中心 spec 和 state 策略，避免下次 generator 运行覆盖或跳过。 |
 | `guide_doc/` | 子 Agent 的阶段操作指导、业务约束和失败恢复 | config guide_docs、Tool/Checker 真实签名、输入输出与业务知识索引。 |
 | `docs/` | 人类用户和后续开发者文档 | README 目录、快速启动、输入输出、阶段检查、Tool/Checker 真实源码分析。 |
 | `knowledge_base/` 或业务知识目录 | 工作流交付的通用业务知识，可由 Agent 按索引读取 | 索引、来源/许可、版本、GuideDoc 读取策略和相关 Checker；不要把全库注入每阶段。 |
 | `Makefile`、`setup.py`、`ucagent_setup.sh`、`requirements.txt` | 运行入口、跨系统配置、受控环境更新和依赖安装 | 环境 schema、变量优先级、Make help/check/test/migration、非 Python 安装注释和 eval_env。 |
-| `input/<TARGET>/` | 业务用户每次运行提供的数据、需求与可选专业知识 | 输入 schema、快速启动样例、缺失文件错误和路径边界；Tool 不得反写用户输入。 |
+| `input/<TARGET>/` | 业务用户每次运行提供的数据、需求与可选专业知识 | `TARGET` 不能为空，只允许 ASCII 字母、数字和下划线；样例为 `input/example/`，Tool 不得反写用户输入。 |
 | `output/` | 业务运行结果和结构化中间产物 | output contract、原子写入、哈希/可解析验证、Checker 和清理策略。 |
-| `tmp/` | 唯一允许存放调试、浏览器 profile、下载缓存、候选案例和临时输出的根 | 运行开始/结束清理、并发 lock 容错和需要保留的版本历史；不得清除尚在使用的 profile。 |
+| `tmp/` | 产物内的临时脚本、调试和缓存目录 | 固定 fixture 放 `.workflow/*_tests/cases/`；外层增量候选与归档位于构建工作区的 `tmp/`。 |
 
 ## Builder 生成边界的代码分析
 
@@ -44,6 +44,9 @@
 @dataclass
 class BuildReport:
     workflow_name: str = ""
+    version: str = ""
+    root_path: str = ""
+    build_config_path: str = ""
     created_dirs: list[str] = field(default_factory=list)
     created_files: list[str] = field(default_factory=list)
     skipped_files: list[str] = field(default_factory=list)
@@ -51,11 +54,11 @@ class BuildReport:
     errors: list[str] = field(default_factory=list)
 ```
 
-一个已经由用户修改的产物被标记 skipped，通常表示 preserve 策略正在保护它，不是生成器一定失败。若需让 spec 更新重新生效，应使用生成器支持的 replace 或增量候选部署，先保存旧版并运行回归。不要删除整个 `.workflow/` 来强迫生成，那会一并丢失 spec、fixture 和漂移证据。
+Builder 按 `root.overwrite` 决定是否跳过已有文件；Tool 生成器按 `existing_policy` 保护源码（见[生成状态与覆盖策略](02_tools.md#生成状态与覆盖策略)）。更新 spec 后先比较当前源码和生成状态，保留旧版，再选择修订源码或受控增量部署。删除 `.workflow/` 会丢失 spec、fixture 和生成基线。
 
 ## Tool 产物的扩展步骤
 
-修改工具前，先在 `.workflow/tool_specs/` 或产物实际的中心 spec 目录找到该工具。如果 spec 存在，它应是名称、描述、入参、输出、错误、实现、注册和测试的共同源；先改 spec，再通过产物中的生成器或 Workflow Builder 增量流程更新真实源码。若该产物没有保留可重放 spec，需在修改记录中明确这是手工维护文件，避免未来 generator 误覆盖。
+修改工具前，先在 `.workflow/tool_specs/` 找到该工具的接口与用例。业务实现保存在 `entry.file`，`WorkflowToolGenerator` 位于母工作流源码，`from_spec` 只生成骨架。修改既有工具时要同步 spec、实现和测试；如通过外层增量流程更新，在受控候选中改动。新增工具按 spec 建立骨架，并补齐业务逻辑和注册。
 
 每个 Tool 的稳定返回应让后续阶段不需要解析终端文字：
 
@@ -69,13 +72,13 @@ return {
 }
 ```
 
-新增参数时同步 Args/Pydantic 模型、Tool 签名、spec input schema、config 注册、GuideDoc 调用示例和正反 fixture。新增输出时同步 output schema、后续 reference、Checker 和文档。引入第三方库时同步 `requirements.txt`；引入 Verilator、FFmpeg、LibreOffice 等非 Python 工具时，在 requirements 中以注释说明 Linux/macOS 安装命令、版本确认和不存在时的失败/降级行为。
+新增参数时同步 Python 方法、`inputs`、动态 MCP 参数、config 注册、GuideDoc 调用示例和正反 fixture。新增输出时同步输出 schema、后续引用、Checker 和文档。引入第三方库时同步 `requirements.txt`；引入 Verilator、FFmpeg、LibreOffice 等非 Python 工具时，在 requirements 中以注释说明适用平台的安装命令、版本确认和缺失时的行为。
 
 工具写入必须限制在明确的 output/state/tmp 根，对路径先 `resolve()` 再检查归属。涉及网络获取素材时，需把域名白名单、协议、响应大小、MIME、重定向、许可记录和缓存放在可检查契约中；不应把“可以从网上寻找”实现成任意 URL 下载器。
 
 ## Checker 产物的扩展步骤
 
-新 Checker 必须回答一个可验证命题，例如“输出 JSON 可解析，所有必需记录有稳定 id，且错误总数与摘要一致”，而不是“检查输出”。类 docstring 说明检查对象和通过条件，方法 docstring 说明调用与返回。构造参数只接受 workflow-relative 路径和结构化阈值，config 中 args 必须与签名精确一致。
+新 Checker 应验证可观察条件，例如“输出 JSON 可解析，所有必需记录有稳定 ID，且错误总数与摘要一致”。用 `do_check()` 的 docstring 描述检查对象和通过条件，确保 `stage[].checker` 的 `clss` 和 `args` 与实际入口和签名一致。文件参数使用工作区相对路径。
 
 检查方法推荐返回 `(passed, evidence)`，evidence 包含错误码、目标路径、失败字段/规则和有限上下文。文件不存在、不可解析、结构错、业务语义错和 Checker 自身异常应可区分。每项规则至少有一个正向 fixture 和一个只破坏该规则的负向 fixture。空壳 `return True` 不应通过全部测试。
 
@@ -97,15 +100,15 @@ GuideDoc 面向执行子工作流的 Agent，应说明本阶段目标、具体�
 
 ## 环境、Makefile 与 setup 的扩展步骤
 
-生成工作流的 `setup.py` 应读自己的环境 schema，交互式定义或更新本机值，再受控更新 Makefile 或 `ucagent_setup.sh` 的标记区块。默认用户应能运行它，但秘密、Token 和代理凭据不应落入可提交文件。Make 变量优先级通常是命令行最高、本机配置其次、`?=` 代码默认最后，修改 include 顺序前必须用 dry-run 确认。
+生成工作流在自己的根目录执行 `make configure` 和 `make configure-check`。`setup.py` 读取 `config/environment.schema.yaml`，以 `--config` 或 `--set` 接收本机值，将非敏感项写入 `.workflow/local/environment.yaml`，并更新 Makefile 与 `ucagent_setup.sh` 的标记区块。生成的 Make 变量用 `?=`，可被命令行或预先定义的环境变量覆盖；`.workflow_builder/local.mk` 是外层配置，不适用于这里。
 
 新增外部命令时，同步 environment schema、setup 提示和验证、requirements 注释、Make 变量/目标、Tool 白名单、Checker 安装探测、QuickStart 与 eval_env。外部命令必须用参数数组执行，设置 cwd、timeout 和输出上限，不把用户输入拼成 shell。一个业务需要并行生成多个独立产物时，可以并行执行不相交的写集；config、注册、共享 state 和聚合报告必须串行提交。
 
 ## 评估与增量交付的兼容
 
-子工作流产物的二次开发完成后，应先运行自身 `make check`、`make test_tools` 和相关业务样例，再从外层 Workflow Builder 运行对应 `eval_tools`、`eval_checkers`、`eval_flow` 或 `eval_env`。评估报告不修改产物，用户在控制台批准 finding 或提出 suggestion 后，外层 `inc.yaml` 才在本轮候选目录修改、检查、备份和部署。正式文件的原子部署入口是 `IncrementalChangeDeployer`，普通文件工具和评估 Agent 不得代替它写入 `workflow/`。
+二次开发后，先在产物根运行 `make check` 和 `make check_example`；`make test_tools` 已包含于 `make check` 中，也可单独排障。需要验证实际 MCP 调用时执行 `make test_mcp`。产物仍位于构建工作区根的 `workflow/` 时，可从外层根运行对应 `make run_eval_tools`、`make run_eval_checkers`、`make run_eval_flow` 或 `make run_eval_env`，用同一 `WS`。需要增量修复时，先批准 finding 或 suggestion，再用 `make run_inc`。候选由 `IncrementalChangeDeployer` 按批准范围部署，最终检查在正式 `workflow/` 上执行。
 
-如果人工二次开发绕过增量部署器直接修了产物，后续 inc 仍可以工作，但开发者必须将当前文件视为新基线，检查 generator state 与 spec 是否漂移，并自行提供 Git 或另一个版本备份。不能把外层 `tmp/change_history/` 当成永久版本库；它用于增量部署恢复，用户仍应用 Git 管理长期业务源码。
+人工修改正式产物后，检查 generation state、spec、回归和历史哈希是否仍一致；不要改写旧哈希来掩盖差异。部署旧版保存在外层 `tmp/inc_runs/<run_id>/history/`，恢复操作的备份则进入 `tmp/change_history/`。这些档案用于恢复，用 Git 等独立方式管理长期源码。
 
 ## 一次产物二次开发的完整顺序
 
@@ -119,7 +122,7 @@ GuideDoc 面向执行子工作流的 Agent，应说明本阶段目标、具体�
 
 ## 失败、回滚与回归策略
 
-语法失败、Tool 直接调用失败、Checker 负例误通过、config 引用不可达和正式 `make check` 失败都不能被文档或报告中的“已知问题”替代。候选尚未部署时，继续修候选；已部署且同一批准范围内可修时，保存新一版旧文件后继续修复；需要超出批准范围时，回滚或报告需新批准。不得在已部署回归失败时停在 pending 并无限重复同一命令。
+语法、直接调用、Checker 反例和引用失败都需要具体证据。正式 `make check` 若在批准范围内失败，从当前正式文件创建新 attempt 并重新部署；若超范围或受外部依赖阻断，记录失败或阻塞与命令回执。这个终止分支不会自动恢复旧版，显式恢复见[评估与增量控制](05_evaluation_and_incremental_control.md#恢复与删除历史)。
 
 产物级回归至少包含：全部 Python 源码编译；YAML/JSON 可解析与 schema；每个 Tool 的正常、边界、失败、路径和重复运行；每个 Checker 的 import、args、正例和单错负例；阶段引用闭包；GuideDoc 与真实签名；Make dry-run/check；setup 首次、重复、非法值和命令行覆盖；迁移到新根后的最小运行。外部依赖不存在要清楚标记 skip/unavailable，不伪装为业务成功。
 

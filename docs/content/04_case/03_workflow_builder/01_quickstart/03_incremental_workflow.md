@@ -1,22 +1,22 @@
 
 # 启动增量工作流
 
-增量流程只处理用户明确批准的 finding 和 suggestion。新增建议后仍需批准，才会进入本轮修复范围。
+增量流程只处理用户明确批准且批准仍有效的 finding 和 suggestion。以下命令在 `examples/workflow_builder/` 执行。新增建议后仍需批准，才会进入本轮修复范围。
 
 ## 1. 审批或新增建议
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace eval-list
-make WS=~/work/ucagent_tasks/docx/workspace eval-suggest \
+make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-list
+make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-suggest \
   TITLE='补充 DOCX 字体回退说明' \
   DESCRIPTION='用户文档应解释 Linux 环境缺少指定字体时的替代策略'
-make WS=~/work/ucagent_tasks/docx/workspace eval-list
+make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-list
 ```
 
 从 `eval-list` 输出中复制要处理条目的完整 `review_id`，替换下面的示例值后批准。Finding 使用 `flow/...`、`tools/...` 等前缀；建议使用 `user/...`：
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace eval-approve \
+make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-approve \
   ID='user/<suggestion-id>' \
   REASON='允许补充生成工作流用户文档中的字体回退说明，并运行文档检查'
 ```
@@ -26,7 +26,7 @@ make WS=~/work/ucagent_tasks/docx/workspace eval-approve \
 ## 2. 启动增量流程
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace run_inc
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run_inc
 ```
 
 入口会分配新的增量 run id，在 `tmp/inc_runs/<run-id>/` 下保存本轮清单、候选文件、证据和状态。不同运行不能共用一个没有身份的候选目录，否则旧报告、旧补丁和当前审批范围会混淆。
@@ -35,9 +35,9 @@ make WS=~/work/ucagent_tasks/docx/workspace run_inc
 
 ## 3. 修复和部署语义
 
-增量流程先读取摘要、已批准条目、相关源码和必要文档，随后为每项批准内容建立映射。正式文件修改前应保存旧版本，修改后立即运行受影响的检查。部署发生后，不再用“等待批准”阻止修复 `make check`；此时唯一正确的闭环是继续修理直到回归通过，或者明确报告无法修复并停止。
+增量流程先建立工作流索引，按有效批准分批次暂存和修复候选。部署器预检后保存旧版本并替换正式文件。最终阶段对正式 `workflow/` 运行静态审计、完整 `make check` 和受影响的专项检查。如果失败仍属于原批准范围，流程会开始新的修复尝试，无需再次批准。失败超出批准范围或被外部条件阻塞时，流程记录 `failed` 或 `blocked` 后结束本轮。详见[增量修复与版本管理](../02_usage/05_incremental_updates.md)。
 
-正式验收至少包括：
+如需在终端复核生成工作流，可执行：
 
 ```bash
 cd ~/work/ucagent_tasks/docx/workspace/workflow
@@ -45,22 +45,23 @@ make check
 make check_example
 ```
 
-如果修改工具或 Checker，还要运行相应 fixture 或工具测试。只修改报告、不部署文件，或者部署后不运行检查，都不算完成。
+如果修改了工具或 Checker，还需核对相应单元测试。`make check_example` 可用于复核示例输入，尤其是改动影响输入契约时。
 
 ## 4. 查看结果
 
 - `eval/incremental_report.json`：本轮目标、执行状态、检查和未解决问题。
 - `eval/applied_changes.json`：实际部署的文件、版本和验证证据。
-- `tmp/inc_runs/<run-id>/`：本轮候选和过程证据。
-- `tmp/change_history/`：正式文件旧版本和恢复记录。
+- `tmp/inc_runs/current.json`：当前运行的 ID 和目录。
+- `tmp/inc_runs/<run-id>/`：本轮候选、检查回执和部署前的文件备份。
+- `tmp/change_history/`：控制台恢复前的备份，也可能包含较早的归档。
 
 完成增量后应重新运行受影响的评估分项，旧 finding 不会因为文件被修改而自动成为新结论。聚合报告只有读取到新一轮评估结果，才能形成真正闭环。
 
 ## 常见错误
 
-- 没有已批准条目：增量流程应快速结束，不应自由寻找并修复其他问题。
+- 没有有效批准：记录 `no_change` 及核验结果，不部署修改。若此前没有部署记录，当前版本会因部署清单为空而卡在验收；首次修复应在取得有效批准后启动。
 - 第一阶段阅读很久：认知阶段应读索引和摘要，再按批准目标定向读取，不能全文扫描所有大文档。
-- `make check` 失败后空转：这是状态机终止条件错误，应立即进入修复和再验证。
+- `make check` 失败后没有进展：查看本轮命令回执、失败原因是否仍属批准范围，以及报告是否已给出阻塞原因。
 - 正式文件只读：受控部署器应通过同目录临时文件和原子替换处理，并保存旧版本；不能依赖普通覆盖写入。
 - 修复过快：检查 applied changes、源码差异和真实命令返回码，确认不是只更新报告。
 
@@ -79,14 +80,16 @@ make check_example
 
 ```text
 tmp/inc_runs/<run-id>/
+├── run.json
 ├── context/
 ├── batches/<batch-id>/attempts/<attempt-id>/
-│   ├── candidates/
-│   └── evidence/
-└── history/
+│   ├── candidate/
+│   └── checks/
+├── checks/
+└── history/<change-id>/before/
 ```
 
-不同实现可能增加索引文件，但候选、证据和历史必须绑定当前身份。启动后先在报告或 CLI 确认 run id，避免查看上一轮目录后误以为当前 Agent没有产物。
+启动后先从 `tmp/inc_runs/current.json` 确认本轮 `run_id`，再查看对应目录。没有改动或没有被替换的旧文件时，不会有相应候选或备份。
 
 ## 部署后的验收顺序
 
@@ -96,7 +99,7 @@ tmp/inc_runs/<run-id>/
 4. 确认旧版本记录可读取。
 5. 重新运行受影响评估分项。
 
-如果第 1 或第 2 步失败，增量流程应继续修复或回滚，不能先宣称完成再等待评估。重新评估是对修复的独立确认，不替代部署后的确定性回归。
+如果第 1 或第 2 步失败，先检查报告中的失败范围和部署记录；本轮不能算通过。重新评估用于独立确认修复，部署后的确定性回归仍须通过。
 
 ## 恢复演练
 

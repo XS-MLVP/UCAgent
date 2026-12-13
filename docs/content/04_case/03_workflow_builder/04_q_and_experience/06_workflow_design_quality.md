@@ -7,7 +7,7 @@ Workflow Builder 的核心是工具、Checker、GuideDoc、config/inc 和用户�
 
 ## 实现计划为什么重要
 
-`workflow_implementation_plan.md` 是前后阶段对话载体。首阶段应把用户需求扩展为更具体的工具数据流、Checker 判定、文档、依赖、测试和失败恢复。后续阶段的“问题与处理”记录模板不兼容、Checker 误报、引用时序和设计调整，是优化母工作流最有价值的证据之一。
+`wfgen/workflow_implementation_plan.md` 在首阶段建立，把用户需求扩展为工具数据流、Checker 判定、文档、依赖、测试和失败恢复。后续阶段用 `WorkflowPlanAppender` 追加自己的记录，在“问题与处理”记录 Checker 误报、引用时序和设计调整，保留前序证据。
 
 计划不能只重复用户原文，也不能堆叠不会执行的宏大设计。每项计划要映射到 workflow build spec、实际文件和验收。
 
@@ -23,7 +23,7 @@ Workflow Builder 的核心是工具、Checker、GuideDoc、config/inc 和用户�
 
 ## config 和 inc 自审
 
-生成配置前后都要审查：变量是否定义；reference/output 是否为具体文件；文件在对应阶段是否已存在；路径规范化；工具与 Checker 注册参数一致；write/un_write 边界不矛盾；阶段是否能从上一阶段产物得到输入；任务描述是否可能让 Agent无限重试。
+生成 `config.yaml`、`config/inc.yaml` 前后都要审查：占位符是否定义；`reference_files` 和 `output_files` 是否为具体文件；引用是否来自该阶段可用的输入或严格前序产物；Tool 与 Checker 是否可导入、参数是否匹配；`write_dirs` 与 `un_write_dirs` 是否符合写入边界；失败是否有明确处理路径。
 
 ## 用户文档质量
 
@@ -43,7 +43,7 @@ Workflow Builder 的核心是工具、Checker、GuideDoc、config/inc 和用户�
 
 ## 关键代码分析标准
 
-开发者文档每个组件引用真实文件和符号，摘录最小关键片段，解释输入、控制流、返回、异常、路径边界和修改影响。粘贴完整源码不算分析；只列路径也不够。业务工作流生成的 `docs/04` 和 `docs/05` 同样适用。
+开发者文档应引用真实文件和符号，摘录关键片段并解释输入、控制流、返回、异常、路径边界和修改影响。生成工作流的 `docs/04开发者文档-tools.md` 和 `docs/05开发者文档-checkers.md` 应以最终工具与 Checker 源码为准。
 
 ## 跨业务验证
 

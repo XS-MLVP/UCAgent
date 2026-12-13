@@ -7,7 +7,7 @@ Tool 是母工作流向 UCAgent 暴露的确定性能力，也是母工作流生
 
 ## 二次开发目标
 
-适合在本子系统完成的任务包括：增加通用工具模板、扩展 tool spec schema、修改 preserve/replace 策略、增强路径安全、调整 config 注册、增加工具测试基线或修复生成状态。业务专有算法若只服务一个生成工作流，应由中心 spec 提供内联源码或业务模板，不应硬编码进所有工作流共享的母生成器。
+适合在本子系统完成的任务包括：增加通用工具模板、扩展 tool spec schema、调整已有文件策略、增强路径安全、调整 config 注册、增加工具测试基线或修复生成状态。专有业务算法由 tool spec 描述，并在生成的 Python 骨架内实现；`from_spec` 不读取内联业务源码。
 
 ## 母工作流修改入口
 
@@ -22,12 +22,12 @@ Tool 是母工作流向 UCAgent 暴露的确定性能力，也是母工作流生
 
 ## 真实生成链路
 
-工具生成入口位于 `tools/workflow_tool_generator/`。中心 `workflow_build.yaml` 中的 tool spec 先声明名称、目的、参数、输出、错误、调用阶段和测试，再由生成器写入业务工作流的 `tools/` 并更新注册。母构建器的核心协调逻辑位于 `tools/workflow_builder/core.py`；该文件也生成通用环境、README 和固定骨架。
+工具生成入口位于 `tools/workflow_tool_generator/`。中心设计和需求清单规划工具职责，独立的 `.workflow/tool_specs/<name>.yaml` 再定义名称、参数、输出、错误和测试。生成器从这些 spec 生成 `tools/` 下的 Python 骨架并更新注册。母构建器 `tools/workflow_builder/core.py` 负责通用环境、README 和工程骨架。
 
-开发者调整工具协议时，应同时搜索：
+从 `examples/workflow_builder/` 搜索工具协议：
 
 ```bash
-rg -n "tool_spec|GeneratedTools|tools\." workflow_builder workflow_tool_generator regression
+grep -RnE 'tool_spec|GeneratedTools|tools\.' tools/workflow_builder tools/workflow_tool_generator regression
 ```
 
 不要只修改某次 `workspace_x/workspace/workflow/tools/` 的生成结果，那不会改善下一次构建。
@@ -81,9 +81,9 @@ Tool 只能在业务工作流允许的目录写入。构建过程的临时数据
 
 ## Tool spec 到源码的完整数据流
 
-业务工具不是直接根据自然语言写入 `tools/`。首阶段先在 requirements manifest 和实现计划中明确工具责任，设计阶段再把稳定字段写入中心 tool spec。生成器读取 spec、验证路径和接口、渲染源码、更新注册并保存生成状态。最终业务 config 通过动态适配器向 UCAgent 暴露工具。
+首阶段先在 requirements manifest 和实现计划中明确工具责任，设计阶段再编写各工具 spec。生成器验证 spec、生成骨架并保存生成状态，按需更新 `config.yaml`。业务阶段先生成再补齐真实算法；启动时由 `tools/mcp_adapters.py` 读取 spec，生成 UCTool 适配类并通过 `--ex-tools` 暴露给 UCAgent。
 
-一个可维护 spec 至少需要名称、描述、入口文件、类名、输入 schema、输出 schema、错误、调用阶段、实现模板或内联源码、测试和已有文件策略。描述必须回答工具在业务流程中解决什么问题，不能只复述类名。输入字段需要类型、必选性和含义；输出字段要能让后续 Agent 与 Checker稳定读取。
+一个可维护的 spec 应说明名称、描述、`entry.file`、`entry.class_name`、`entry.method`、`inputs`、`outputs`、错误和测试。调用阶段及业务算法应能追溯到设计；`existing_policy` 是生成器调用参数。输入字段需要类型、必选性和含义；输出字段应能被后续 Agent 与 Checker 稳定消费。
 
 ## 路径安全代码分析
 
@@ -91,16 +91,17 @@ Tool 只能在业务工作流允许的目录写入。构建过程的临时数据
 
 ```python
 def _safe_resolve(root: Path, rel_path: str) -> Path:
-    candidate = Path(rel_path)
-    if candidate.is_absolute() or ".." in candidate.parts:
-        raise ToolGenerationError(...)
-    target = (root / candidate).resolve()
-    if target != root and root not in target.parents:
-        raise ToolGenerationError(...)
+    path = Path(rel_path)
+    if path.is_absolute() or ".." in path.parts or not rel_path:
+        raise ToolGenerationError("TOOL-GEN-PATH-001", f"unsafe relative path: {rel_path}")
+    resolved_root = root.resolve()
+    target = (resolved_root / path).resolve()
+    if target != resolved_root and not str(target).startswith(str(resolved_root) + "/"):
+        raise ToolGenerationError("TOOL-GEN-PATH-002", f"path outside workflow root: {rel_path}")
     return target
 ```
 
-第一层拒绝绝对路径和显式 `..`，第二层在 `resolve()` 后检查真实父目录，因此符号链接或路径规范化也不能逃出工作流根。所有 spec、生成文件、配置和测试路径都应走这一入口。新增“复制资源”之类的工具时，不能在自己的分支重新用字符串前缀判断，因为 `/root/workflow-old` 可能错误匹配 `/root/workflow`。
+此函数拒绝空路径、绝对路径和显式 `..`；解析符号链接后，以带分隔符的根路径前缀检查归属，避免 `/root/workflow-old` 被当作 `/root/workflow` 的子目录。`spec_paths` 还可以是解析后仍在工作流根内的绝对路径，由 `_resolve_existing_under_root()` 检查。生成文件和运行参数各自仍需校验路径。
 
 路径安全验证只证明生成器写入位置安全，不等于生成出来的业务工具运行时安全。运行时工具仍需对用户传入路径相对于业务 workspace 重新规范化，并限制允许读写根。
 
@@ -108,28 +109,27 @@ def _safe_resolve(root: Path, rel_path: str) -> Path:
 
 源码位置：`tools/workflow_tool_generator/core.py`，符号 `_load_generation_state()`、`_write_generated_file()` 和 `_normalize_existing_policy()`。
 
-生成器保存文件内容哈希和测试基线，用于区分三种情况：文件仍是上一轮生成内容、文件已经被用户或增量流程修改、文件第一次出现。已有文件策略不能只用一个布尔 `overwrite` 表达，因为自动覆盖手工维护代码可能造成数据丢失，而一律 skip 又会让 spec 更新永远不生效。
+生成器在 `.workflow/tool_generation_state.yaml` 保存文件 `generated_sha256` 和按测试名冻结的测试基线。`create_only`（默认）保留已有文件；`refresh_scaffold` 只替换哈希匹配的已跟踪骨架，拒绝修改过或未跟踪的文件；`force_replace` 显式替换。构建阶段保护已实现的业务源码，应使用 `create_only`；扩充测试时只追加用例，不能删除或改写已冻结用例。
 
 以下为省略实现细节的伪代码，完整实现见上述源码。
 
 ```text
 policy = _normalize_existing_policy(existing_policy, overwrite)
-if target.exists() and policy == "preserve":
-    report.skipped_files.append(relative)
-    return
-...
-state["files"][relative] = {"sha256": _sha256_text(content), ...}
+if target exists and policy is create_only: record skipped_files
+if target exists and policy is refresh_scaffold: require matching generated_sha256
+write generated source
+record files[rel_path]["generated_sha256"]
 ```
 
-开发者增加策略时必须定义：目标不存在、目标与上次哈希一致、目标已漂移、强制覆盖分别如何处理；report 如何记录；失败是否留下新的 state。状态文件必须在实际写入成功后更新，并采用安全持久化，不能先记录新哈希再写文件。
+增加策略时要定义目标不存在、哈希匹配、已漂移和显式替换时的行为及报告。源码写入成功才更新内存中的哈希；一批结束后保存状态，再更新 config。三者不是一笔事务，失败后应核对实际文件与状态再重试。
 
 ## spec 校验代码分析
 
 源码位置：`tools/workflow_tool_generator/core.py`，符号 `_validate_tool_spec()`。
 
-该函数检查 spec 顶层 mapping、工具名、描述、入口文件和类、输入输出、实现类型与测试。验证顺序应先结构后语义：如果 `entry` 不是 mapping，不应继续读取 `entry.file`。工具描述、参数说明和错误契约属于可维护接口，而不是可选装饰。
+`_load_tool_spec()` 验证顶层 mapping，`_validate_tool_spec()` 再检查名称、`entry`、`tools/` 下的入口路径、`inputs` 列表、`outputs.required_keys` 及非空 `tests`。描述、字段说明和业务用例质量要继续用生成工作流的 spec 检查及测试验证；通过 core 校验只说明规格可用于生成。
 
-spec 中声明内联源码时还应进行 Python AST 或编译检查，并确认入口类真实存在。模板工具则由 `render_tool_from_spec()` 生成，但同样要在写入后通过 tool static checker 和 direct runner，防止模板字符串语法正确但运行协议错误。
+生成后用 `make check_tools` 检查实际类和源码，再用 `make test_tools` 直接执行 spec 用例。两者分别发现语法、接口和行为问题。
 
 ## 通用模板渲染代码分析
 
@@ -137,23 +137,20 @@ spec 中声明内联源码时还应进行 Python AST 或编译检查，并确认
 
 ```python
 def render_tool_from_spec(spec):
-    template = spec.get("template")
-    if template in BUILTIN_RENDERERS:
-        return BUILTIN_RENDERERS[template](spec)
     return _render_generic_tool(spec)
 ```
 
-输入 spec 先被转换为 Pydantic/JSON schema 所需的字段，再写入生成类。输出 schema 不是运行结果本身，而是 Agent 和测试理解 `data` 结构的契约。通用工具模板必须保留 `ok/data/errors/warnings/meta` 的结构，否则上层 Agent 无法统一判断失败。
+`_render_generic_tool()` 把 spec 的输入和输出写成普通 Python 类的 `input_schema`、`output_schema`；Pydantic 参数模型由 MCP 适配层建立。业务返回须保留 `ok/data/errors/warnings/meta`。内置工具另由 `generate_tools()` 从 `BUILTIN_TOOLS` 选择，不经过此函数。
 
-生成类中业务主体如果只是占位 `NotImplemented` 或无条件成功，静态语法可能通过，但工具不可用。因此中心计划应尽量使用明确模板或提供真实实现源码，并由 direct runner 用正反案例调用。新增模板时应把模板名加入允许集合、实现 renderer、增加 fixture、记录 requirements，并更新开发者文档。
+通用骨架只提供基础路径检查、文本读取和默认值。若必需业务数据仍由 `_default_value()` 填充，构建阶段必须补齐实现，并用 direct runner 跑正反用例。扩展内置模板时，同步更新 `BUILTIN_TOOLS`、fixture、需求映射和开发者文档。
 
 ## 注册流程代码分析
 
 源码位置：`tools/workflow_tool_generator/core.py`，符号 `_tool_record_from_spec()` 与 `_register_tool_records()`。
 
-注册记录把 spec 入口转成运行时可加载的模块类路径，并保留工具名、描述、参数 schema 和来源 spec。生成器应批量收集 records 后一次更新 config，避免多个并行工具生成同时覆盖注册文件。
+注册项包含 `name`、`spec`、`file`、`enabled`，通常位于主 `config.yaml` 的 `tools.GeneratedTools`，不保存描述或参数模型。生成器收集本批记录后更新 config；`mcp_adapters.py` 从 spec 的入口文件、类名和方法生成运行时适配类。
 
-注册必须满足三方一致：Python 类名和入口文件存在；config 中记录的类路径可 import；工具参数模型与 spec 输入字段一致。仅在 `tools/` 创建文件但没有注册，UCAgent 不会调用；只注册不存在的文件则会在启动或首次使用时失败。
+验收同时核对 spec、实现和注册：`file` 和入口类应存在并可导入，适配层参数应与 `inputs` 一致。运行时由生成的 Makefile 将适配类通过 `--ex-tools` 传给 UCAgent；单有 `tools.GeneratedTools` 记录不能证明 MCP 可调用。
 
 批量注册还要处理同名工具。重复名称通常应更新同一记录或明确失败，不能静默生成两个顺序依赖的记录。修改注册结构时要同时检查 `tools/mcp_adapters.py`、tool spec checker、静态 runner 和评估工具注册审查。
 
@@ -161,22 +158,22 @@ def render_tool_from_spec(spec):
 
 源码位置：`tools/workflow_tool_generator/uc_tools.py`，符号 `WorkflowToolGeneratorArgs` 与 `WorkflowToolGenerator`。
 
-参数模型负责把 Agent 传入的 JSON 转为稳定 Python 类型。真正的 `run()` 应只做参数归一化、调用 core、捕获 `ToolGenerationError` 并返回结构化结果，不在包装层复制业务生成逻辑。这样 CLI、回归和 UCTool 可以共享同一个 core。
+参数模型负责校验 Agent 传入的 JSON。`WorkflowToolGenerator._run()` 归一化参数，并按 `mode='base'` 或 `mode='from_spec'` 调用 core。它返回文本统计或带错误码的消息；下面的结构化结果是给生成后的业务 Tool 用的。CLI、回归和 UCTool 共用 core。
 
 包装层 docstring 会成为 UCAgent 看到的工具说明，必须写出生成位置、spec 要求、覆盖策略和返回内容。参数默认值要谨慎：把 `overwrite=True` 作为默认值可能让 Agent 在没有意识到的情况下覆盖用户维护代码。
 
 ## 结构化错误设计
 
-推荐失败结果：
+生成的业务 Tool 可按以下方式返回业务失败（示例错误码）：
 
 ```python
 {
     "ok": False,
     "data": {},
     "errors": [{
-        "code": "TOOL-GEN-SPEC-004",
-        "message": "entry.file must be workflow-relative",
-        "location": ".workflow/tool_specs/BuildDoc.yaml:entry.file",
+        "code": "DOCX-INPUT-001",
+        "message": "Required source document is missing",
+        "location": "input/example/source.md",
     }],
     "warnings": [],
     "meta": {"generated": [], "skipped": []},
@@ -187,7 +184,7 @@ def render_tool_from_spec(spec):
 
 ## 二次开发案例：让母生成器支持新的业务 Tool
 
-假设要让母工作流稳定生成 DOCX 业务所需的 `DocumentStructurePlanner`。二次开发者首先判断现有 generic renderer 是否足够；如果足够，只需增强母阶段的 spec 规划和校验，不新增公共模板。如果多个业务都会复用结构规划算法，才在 `templates.py` 增加模板 renderer，并在 core 允许该模板名。tool spec 定义 `content_path`、`requirements_path` 和 `assets_index_path`，输出 `plan_path`、章节数量和 warnings。
+以 DOCX 工作流的 `DocumentStructurePlanner` 为例：tool spec 定义 `content_path`、`requirements_path` 和 `assets_index_path`，输出 `plan_path`、章节数量和 warnings。用通用生成器创建并注册骨架，再把章节规划算法写入该文件。只有多个业务复用稳定算法时才考虑扩展公共生成器；当前 `from_spec` 不按 `template` 字段分派 renderer。
 
 生成后要验证：缺正文返回稳定错误；未知标题层级形成 warning；资源引用没有路径逃逸；两次相同输入得到稳定计划；注册类可 import；正向 fixture 包含标题、列表和图片，负向 fixture 只缺一个必需文件。GuideDoc 说明调用顺序和失败恢复，`docs/04开发者文档-tools.md` 引用真实规划算法源码。
 
@@ -203,14 +200,14 @@ def render_tool_from_spec(spec):
 
 | 修改 | 必须检查 |
 | --- | --- |
-| 新增 spec 字段 | schema、校验、模板、控制台视图、旧 spec 默认值 |
+| 新增 spec 字段 | schema、校验、模板、控制台视图、可选字段的默认值 |
 | 修改路径规则 | safe resolve、符号链接、绝对路径、Windows/Posix 表达、写入边界回归 |
 | 修改返回结构 | UCTool、Agent 指导、direct runner、评估工具可用性检查 |
-| 修改覆盖策略 | generation state、哈希、用户漂移、重复运行和增量兼容 |
+| 修改覆盖策略 | generation state、哈希、用户修改、重复运行和增量流程 |
 | 新增模板 | renderer、requirements、正反 fixture、注册和开发者文档 |
 | 修改注册 | import 测试、MCP adapter、config generator 和 eval_tools |
 
-目标测试通过后还要运行总回归。真实业务验证时应让子 Agent 调用生成工具完成阶段，开发者不能手工放置最终工具后把 Checker 通过当作生成器成功。
+目标测试通过后还要运行总回归。验证母流程时检查它确实调用生成器后完成业务源码；验证子流程时由它调用生成工具并产出业务结果。开发者手工放置最终文件不能证明生成链路可用。
 
 ## 母工作流 UCTool 完整清单
 
@@ -220,38 +217,35 @@ def render_tool_from_spec(spec):
 | --- | --- | --- | --- |
 | `WorkflowBuilder` | `tools/workflow_builder/uc_tools.py` | 主 `config.yaml` | 读取中心构建设计，物化子工作流骨架、固定配套文件和报告；是构建 core 的受控入口。 |
 | `WorkflowCommandRunner` | `tools/workflow_builder/uc_tools.py` | 主 `config.yaml` | 在构建工作区内运行白名单命令，限制 cwd、超时、参数和输出；不应演变为任意 shell。 |
-| `WorkflowArtifactInspector` | `tools/workflow_builder/uc_tools.py` | 主 `config.yaml` | 结构化查询文件、目录树、摘要和局部内容，用于证据收集；只读且要限制大小。 |
-| `WorkflowEnvironmentPreflight` | `tools/workflow_builder/uc_tools.py` | 主 `config.yaml` | 检查 Python、Make、UCAgent、路径、依赖和可选外部命令，输出可区分“缺失”与“可选跳过”的环境报告。 |
+| `WorkflowArtifactInspector` | `tools/workflow_builder/uc_tools.py` | 主 `config.yaml` | 只读操作 `yaml_summary`、`release_tree`、`migration_manifest`，提供配置、发布树与迁移包的结构化证据。 |
+| `WorkflowEnvironmentPreflight` | `tools/workflow_builder/uc_tools.py` | 主 `config.yaml` | 报告当前 Python、UCAgent 源码/venv、缺失的环境文件和代理问题；可检查 tmux 全局代理变量。 |
 | `WorkflowPlanAppender` | `tools/workflow_builder/uc_tools.py` | 主 `config.yaml` | 以阶段标记追加实施计划，保留前序阶段内容；负责 living plan 的不覆盖约束。 |
-| `WorkflowToolGenerator` | `tools/workflow_tool_generator/uc_tools.py` | 主流程和 `inc.yaml` | 验证 tool spec，生成业务 Tool 源码、fixture、测试和注册，维护生成状态与覆盖策略。 |
-| `WorkflowCheckerGenerator` | `tools/workflow_checker_generator/uc_tools.py` | `inc.yaml` | 从 checker spec 生成或更新 Checker、fixture 和注册；主构建中部分 Checker 也可由 Builder 直接物化。 |
-| `WorkflowConfigGenerator` | `tools/workflow_config_generator/uc_tools.py` | 主流程和 `inc.yaml` | 根据 workflow spec 生成或更新 `config.yaml` 与 `inc.yaml`，注入 Tool、Checker、GuideDoc 和阶段契约。 |
+| `WorkflowToolGenerator` | `tools/workflow_tool_generator/uc_tools.py` | 主流程和 `inc.yaml` | 生成指定的内置 Tool 或从 spec 生成业务骨架，按需更新注册，维护已有文件策略与测试基线。业务 fixture 和测试由阶段编写。 |
+| `WorkflowCheckerGenerator` | `tools/workflow_checker_generator/uc_tools.py` | `inc.yaml` | 从 checker spec 生成源码、fixture，并可注册；主构建由 Builder 直接调用 checker generator 的 core。 |
+| `WorkflowConfigGenerator` | `tools/workflow_config_generator/uc_tools.py` | 主流程和 `inc.yaml` | 从 config spec 生成 `config.yaml`、`config/inc.yaml` 等配置，按中心 workflow spec 注入阶段文件和 Checker 契约。 |
 | `WorkflowGuideDocGenerator` | `tools/workflow_guidedoc_generator/uc_tools.py` | 主流程和 `inc.yaml` | 验证文档 spec，生成 GuideDoc 和用户/开发者文档，只对 Agent 需要的指导执行注册。 |
 | `ChildWorkflowSupervisor` | `tools/workflow_child_supervisor/uc_tools.py` | 主流程有限验证和 `eval_run.yaml` | 通过独立 tmux session 启动、查询、截取或停止子工作流，返回 run id 和可观察状态；不应在静态 eval_tools/checkers/flow/env 中注册。 |
 | `IncrementalContextInventory` | `tools/workflow_evaluation_control/uc_tools.py` | `inc.yaml` | 在受控阅读预算下盘点子工作流、报告、批准和资源，产生本轮认知索引而非复制全文。 |
-| `StructuredJsonStore` | `tools/workflow_evaluation_control/uc_tools.py` | 全部评估和 `inc.yaml` | 对允许的 `eval/*.json` 与 `res/*.json` 执行带 schema、revision 和审计的 CRUD；是结构化文件的唯一常规写入通道。 |
+| `StructuredJsonStore` | `tools/workflow_evaluation_control/uc_tools.py` | 全部评估和 `inc.yaml` | 读取允许清单内的 `eval/` 与 `res/` JSON；对指定 `eval/` 记录执行带 schema、revision 和审计的 CRUD。 |
 | `EvaluationCommandRunner` | `tools/workflow_evaluation_control/uc_tools.py` | 全部静态评估和 `inc.yaml` | 运行评估/回归白名单命令，保存返回码和截断证据；不允许静态评估通过它启动子工作流。 |
-| `StaticEvaluationAudit` | `tools/workflow_evaluation_control/uc_tools.py` | 全部评估和 `inc.yaml` | 对 Tool、Checker、config、GuideDoc、环境和写入边界执行确定性审计，输出规则 id 和证据。 |
-| `EvaluationControl` | `tools/workflow_evaluation_control/uc_tools.py` | 控制 API/兼容入口 | 封装聚合、批准、建议和增量运行控制；当前并非所有 YAML 的 `ex_tools` 都注册它，修改时不能假定 Agent 必然可见。 |
-| `IncrementalCandidateStager` | `tools/workflow_evaluation_control/uc_tools.py` | `inc.yaml` | 把正式 `workflow/` 中获批准目标安全复制到当前 run/batch/attempt 候选目录，并记录源哈希。 |
-| `IncrementalChangeDeployer` | `tools/workflow_evaluation_control/uc_tools.py` | `inc.yaml` | 验证候选映射与当前批准，备份旧版，原子替换正式文件，失败时回滚并写 `applied_changes.json`。 |
-| `ReadTextFileMCPTool` | `tools/workflow_builder/core.py` | 生成的子工作流 MCP | 读取业务工作区内文本，带路径边界和分段参数；它是生成源模板，不是母 Agent 构建阶段的普通工具。 |
-| `WriteTextFileMCPTool` | `tools/workflow_builder/core.py` | 生成的子工作流 MCP | 在业务允许根内写文本，需维持输出和临时文件边界。 |
-| `RunCommandMCPTool` | `tools/workflow_builder/core.py` | 生成的子工作流 MCP | 为子工作流提供有限命令执行；允许集合应由业务设计与环境配置决定。 |
+| `StaticEvaluationAudit` | `tools/workflow_evaluation_control/uc_tools.py` | 全部评估和 `inc.yaml` | 静态解析配置、引用和 Python 源码契约，输出规则 ID 和证据；不导入生成代码，也不启动子工作流。 |
+| `EvaluationControl` | `tools/workflow_evaluation_control/uc_tools.py` | 当前七份 YAML 均未注册 | 管理独立控制 YAML 的 run/skip/block/terminate 状态；审批、建议和聚合另有结构化接口。 |
+| `IncrementalCandidateStager` | `tools/workflow_evaluation_control/uc_tools.py` | `inc.yaml` | 把指定的 `workflow/` 正式文件复制到当前 run/batch/attempt 的候选目录并记录源哈希；部署时才验证逐文件批准。 |
+| `IncrementalChangeDeployer` | `tools/workflow_evaluation_control/uc_tools.py` | `inc.yaml` | 验证候选映射与当前批准，备份旧版，原子替换正式文件并登记 `eval/applied_changes.json`；部署中途失败则尝试回滚。 |
 
 ## 构建控制工具的二次开发
 
-`WorkflowBuilder` 的参数层只应接收 workspace-relative 设计路径、覆盖策略和可选阶段范围，真正物化必须委托 `tools/workflow_builder/core.py`。增加一类固定交付物时，需同时改 BuildReport、初始骨架、requirements manifest 覆盖、delivery contract 和产物二次开发文档。不能在 `run()` 内临时写一份未被 core 记录的文件。
+`WorkflowBuilder` 接收 `build_config_path`、可选 `base_dir` 和 `input_example_manifest_path`；覆盖由构建设计的 `root.overwrite` 决定。物化逻辑在 `tools/workflow_builder/core.py`。增加固定交付物时，同步骨架、BuildReport、需求覆盖、交付回归和产物文档。
 
 `WorkflowCommandRunner` 与 `EvaluationCommandRunner` 的名称相近，权限却不同。前者服务于构建工作区的生成和检查，后者服务于评估证据与增量回归。增加允许命令时必须在对应执行器的白名单增加精确参数规则，不能因为一处需要 `make check` 就允许任意 `make <target>`。回归要包含非白名单、超时、越界 cwd、非零返回码和输出过长。
 
-`WorkflowArtifactInspector` 用于减少 Agent 为建立认识而全文扫描。新增查询类型时，应返回文件数、大小、哈希、匹配项和截断标记，而不是无上限展开内容。`WorkflowEnvironmentPreflight` 的检查项应同时声明 required/optional、确认命令和安装建议；不能把可选 Verilator 缺失与 Python 无法启动设为同级阻断。
+`WorkflowArtifactInspector` 用结构化结果替代全量文本扫描；新增查询也应限制输出。`WorkflowEnvironmentPreflight` 是只读诊断，不检查实际业务命令版本或安装依赖。扩充环境检查时应区分必需项和可选项。
 
-`WorkflowPlanAppender` 必须使用稳定的 begin/end marker 查找当前阶段区块，并拒绝覆盖其他阶段。扩展计划字段时，要检查旧计划无新字段的兼容读取、同阶段重试的幂等性和 `WorkflowLivingPlanChecker` 的对应规则。
+`WorkflowPlanAppender` 使用阶段 begin/end 标记与前缀 SHA-256 链保护历史记录。修改计划格式时，要检查同阶段重试、对前序记录的改写与 `WorkflowLivingPlanChecker` 的对应行为。
 
 ## 四类生成器 Tool 的二次开发
 
-`WorkflowToolGenerator`、`WorkflowCheckerGenerator`、`WorkflowConfigGenerator` 和 `WorkflowGuideDocGenerator` 使用相同的包装原则：Pydantic Args 保证 Agent JSON 的基本类型，core 完成路径规范化和业务验证，UCTool 将预期异常转换为结构化失败。如果新字段只加到 Args 却没有传入 core，Agent 会误以为参数已生效；如果只改 core，Agent 又无法构造该参数。
+`WorkflowToolGenerator`、`WorkflowCheckerGenerator`、`WorkflowConfigGenerator` 和 `WorkflowGuideDocGenerator` 使用相同的包装方式：Pydantic Args 校验 Agent 输入类型，core 完成路径规范化和业务验证，UCTool 返回完成摘要或带错误码的文本。新增参数时需同时更新 Args 和 core 调用。
 
 四类生成器的交付不同：Tool generator 维护工具源码与生成哈希；Checker generator 还需物化正反 fixture；Config generator 要做跨文件引用闭包、占位符和阶段连接审计；GuideDoc generator 需区分 Agent GuideDoc 与人类文档。不应抽象一个只会“读 spec 然后写文件”的通用生成器，因为这会丢失各自的语义校验。
 
@@ -259,25 +253,25 @@ def render_tool_from_spec(spec):
 
 `IncrementalContextInventory` 的产物应是“可导航的认知清单”：配置阶段、工具/检查器索引、目标 finding、直接依赖和按需阅读顺序。它不应将 `docs/`、全部源码和历史报告嵌入一份大报告。扩展盘点项时要设置每文件和总字节预算，并保留 `truncated` 证据，避免评估/增量 Agent 连续压缩后重复读取。
 
-`StructuredJsonStore` 的公开操作包括 list/get/create/update/upsert/delete，必须由 relative document id 选择固定 schema。增加一份结构化文件需要同步 `json_store.py` 允许清单、初始文档、collection/id 规则、CLI、review API、UI 和回归。不能让 Agent 通过 WriteTextFile 绕过 revision 直接覆盖 JSON。
+`StructuredJsonStore` 的 `get_document` 可读取允许的资源；`list`、`get`、`create`、`update`、`upsert`、`delete` 只适用于定义了记录集合的文档。增加结构化文件时，同步 `json_store.py` 的允许清单、初始文档、集合和 ID 规则，以及相应 CLI、控制台和回归。
 
-`StaticEvaluationAudit` 返回的每条规则应有稳定 id、scope、passed、severity、evidence 和 remediation。新规则必须属于正确评估域，并提供最小正反 fixture。`EvaluationControl` 若作为新 Agent 入口注册，需要明确它与 CLI/review server 重叠的权限，避免同一批准操作出现三种不一致实现。
+`StaticEvaluationAudit` 输出 `checks` 和 `findings`；新增发现应包含稳定 `rule_id`、严重程度、文件位置和可行动建议，并提供最小正反 fixture。`EvaluationControl` 处理分阶段运行决策，不负责批准；新增注册时要说明由哪些阶段读取和更新控制状态。
 
 `IncrementalCandidateStager` 与 `IncrementalChangeDeployer` 必须分开。Stager 只复制正式文件到本轮候选并记哈希，Deployer 才能验证批准、备份和原子替换。把两者合并会让候选尚未检查就污染正式文件。修改 mapping 格式时要同步 incremental report、applied changes、历史索引、控制台和 rollback 测试。
 
 `ChildWorkflowSupervisor` 的 `start/status/capture/list/stop` 操作由 `tools/workflow_child_supervisor/core.py` 实现，只允许 `run_tui`、`run`、`run_inc` 和 `run_inc_tui` 等明确 Make target。增加 target 时必须先确定它不会绕过评估成本门禁，并为 session 命名、run metadata、启动失败、超时、停止和残留 tmux 清理增加回归。修改 capture 时要继续限制行数，不把整个长期 TUI 日志返回 Agent 上下文。
 
-## 生成产物内置 MCP Tool
+## 生成产物的 MCP 适配器
 
-`ReadTextFileMCPTool`、`WriteTextFileMCPTool` 和 `RunCommandMCPTool` 定义在 `tools/workflow_builder/core.py` 的生成源中。开发者修改它们时，需要同时阅读生成后的 `tools/mcp_adapters.py`、config 注册、安全边界和 `make test_tools`。它们是子工作流最低级能力，不能因为业务 Tool 不够完整就放开任意命令或越界写入。
+`tools/workflow_builder/mcp_templates.py` 中的 `MCP_TOOL_ADAPTERS` 是 `tools/mcp_adapters.py` 的实际模板。它按 spec 动态生成 `<ToolToken>MCPTool`，以 `entry.file`、`class_name` 和 `method` 加载并调用业务类；`ADAPTER_CLASS_NAMES` 提供 `--ex-tools` 使用的类名列表。`core.py` 中的固定 `ReadTextFileMCPTool`、`WriteTextFileMCPTool` 和 `RunCommandMCPTool` 属于已被该模板替代的内嵌定义。
 
-这三个类出现在 Builder 源码中，但运行在生成的子工作流中。因此修改后不仅要跑母代码编译，还要生成一个全新业务工作流，从生成目录 import 类并执行越界负例。只在 Builder 源码中 AST 成功不能证明模板字符串生成后可运行。
+修改适配模板后，在生成目录运行 `make test_tools` 验证 direct 用例，并用 `make test_mcp` 验证通过真实 UCAgent MCP 服务调用。后者为每个 spec 选一个 `expected.ok: true` 试例，反例和路径边界仍由 direct 测试覆盖。
 
 ## 新增或修改 UCTool 的标准步骤
 
 1. 先在上表中确定工具属于母构建、生成器、评估增量还是子产物，明确其可读根、可写根和调用者。
 2. 在对应 `uc_tools.py` 增加或修改 Args 模型和具体 Tool，保持 docstring、默认值、core 参数和结构化返回一致。
-3. 在 core 实现路径校验、业务逻辑和原子写入，不把大段逻辑放在 UCTool `run()` 里。
+3. 在 core 实现路径校验、业务逻辑和安全写入，不把大段逻辑放在 UCTool `_run()` 里。
 4. 只在真正需要它的 YAML `ex_tools` 注册，然后更新该阶段 GuideDoc 中的参数来源、输出、失败恢复和 Checker 证据。
 5. 增加 Args 校验、直接调用、越界路径、重复执行、部分失败和配置注册回归，再运行相关组件回归与总回归。
 

@@ -39,7 +39,7 @@ Tools are responsible for parsing requirements, planning document structure, gen
 
 ## Documentation and Environment
 
-Provide complete user documentation, developer documentation, `requirements.txt`, `setup.py`, `Makefile`, sample inputs, and `make check/check_example/run` entry points.
+Provide complete user and developer documentation, `requirements.txt`, `setup.py`, a `Makefile`, sample inputs, and the `make check`, `make check_example`, and `make run` entry points.
 ```
 
 This version is only for explaining the minimum structure. Formal requirements should specify tool inputs/outputs, exception handling, Checker evidence, and business acceptance criteria item by item; otherwise, the Agent will need to make numerous design decisions during the initial phase.
@@ -56,7 +56,7 @@ test_input/
     └── architecture.png
 ```
 
-The body text must include at least one level-2 heading, paragraphs, lists, a table, and an image reference. Document requirements should specify Chinese font fallback, page size, behavior when images are missing, and output filename. This allows the generator to plan meaningful tool testing and Checker fixtures.
+Include at least one level-two heading, paragraphs, a list, a table, and an image reference. The requirements should specify Chinese font fallback, page size, behavior when images are missing, and the output filename. The generator uses these details to design unit tests and fixtures for the tools and Checkers.
 
 When using the sample body text below, you can copy the document screenshot as `assets/architecture.png`:
 
@@ -74,23 +74,23 @@ test -f ~/work/ucagent_tasks/docx/input/guide.md
 test -d ~/work/ucagent_tasks/docx/input/test_input
 ```
 
-If not using local configuration, you must explicitly pass the source, Python, and workspace paths to Make; passing only `WS` is insufficient. Do not start the environment check until it passes. Whether an agent is required depends on the model service; do not write tokens into `guide.md` or `.workflow_builder/local.mk`.
+If you have no saved configuration and the defaults do not apply, pass the paths explicitly as described in [Environment Startup Methods](../02_usage/03_build_workflow.md#environment-startup-methods). Start once the environment check passes. Whether you need a network proxy depends on the model service. Keep tokens out of `guide.md` and `.workflow_builder/local.mk`.
 
 ## 4. Start Supervised Mode
 
 Launch the TUI directly:
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace run
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run
 ```
 
-The `run` target defaults to `--loop`, allowing the Agent to automatically retrieve and continue tasks. When observing in a shared tmux session, you can use the `session` target from the Makefile, or create your own tmux session and execute the same command within it. In supervised mode, do not generate business files for the Agent; after consecutive failures, locate the parent workflow contract, guide documentation, or Checker issues.
+The `run` target defaults to `--loop`, so the Agent works through tasks automatically. To watch from another terminal, run the same command in tmux as shown below. Let the Agent generate the business files. If it fails repeatedly, inspect the Builder's workflow contract, guide, and Checker.
 
 ![Workflow Builder Runtime Interface](../resource/workflow_builder_running.png)
 
 ## 5. Observe Progress
 
-Normally, `workspace/wfgen/workflow_implementation_plan.md` appears first, followed by the requirements manifest, input sample manifest, workflow build spec, and finally the materialization of `workspace/workflow/`. Stage records in the plan file can only be appended with content from the current stage; they must not overwrite previous stages.
+The first stage writes `requirements_manifest.yaml`, `input_example_manifest.yaml`, and `workflow_implementation_plan.md` under `workspace/wfgen/`. The second stage produces `workflow_build.yaml`. The Builder then creates a scaffold at `workspace/workflow/` and fills it out. Each stage appends its own plan record and preserves earlier records.
 
 Check periodically:
 
@@ -110,12 +110,12 @@ make check
 make check_example
 ```
 
-The generated `setup.py` and `Makefile` for the workflow itself reside in `workspace/workflow/`; they are distinct from the environment configuration files in the Workflow Builder root directory. When failures occur, retain the full exit code and logs; do not declare completion based solely on the existence of an output file.
+These commands use the generated workflow's own `setup.py` and Makefile. If you have not configured the generated workflow, run `make configure` there first. `make check` runs static checks and unit tests; `make check_example` checks the bundled input. The build also validates tool calls through local MCP. To run the entire business workflow, choose [runtime evaluation](02_evaluate_workflow.md#running-evaluation) or run `make run TARGET=example` in the generated workflow. If a check fails, keep the exit code and logs.
 
 ## Common Failures
 
 - `missing guide file`: `WS` should point to the `workspace/` directory under the business root, not the business root itself.
-- TUI did not start automatically: Confirm you used `make ... run` and that `RUN_LOOP_ARGS` was not cleared.
+- TUI did not start automatically: Confirm you used the Builder's `run` target and did not clear `RUN_LOOP_ARGS`.
 - Restoring old stages: This is historical `.ucagent` behavior; whether to clear history depends on whether the current run requires resuming.
 - Referenced file missing: Check if the workflow build spec incorrectly references future files as current references.
 - Repeated stage failures: First examine the Checker's accurate description in the TUI, then check the "Issues and Fixes" section of `workflow_implementation_plan.md`.
@@ -152,10 +152,13 @@ This document explains the workspace, generation, evaluation, and incremental re
 
 ## tmux Startup and Viewing
 
-When another terminal is used for read-only observation:
+Start the build in tmux, then attach from another terminal in read-only mode:
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace session
+tmux new-session -s ucagent_workflow_builder -c "$HOME/work/UCAgent/examples/workflow_builder"
+# In tmux:
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run
+# In another terminal:
 tmux attach -t ucagent_workflow_builder -r
 ```
 
