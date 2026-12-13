@@ -17,10 +17,10 @@ _Add a brief bullet list describing the key changes._
 
 Describe how you tested the changes, including commands run or screenshots if relevant.
 
-```
+```sh
 # examples:
-pytest
-make docs
+make unittest PYTHON=python
+mkdocs build -f mkdocs.yml --strict
 ```
 
 ## Checklist
@@ -31,4 +31,4 @@ make docs
 - [ ] I agree that this contribution will be released under the project's open-source license (see `LICENSE`).
 - [ ] I agree to follow the repository's Code of Conduct.
 
-For PRs targeting `main`, apply exactly one [version label](versioning.md): `release:patch`, `release:minor`, or `release:major`.
+For PRs targeting `main`, apply exactly one [version label](https://github.com/XS-MLVP/UCAgent/blob/main/.github/versioning.md): `release:patch`, `release:minor`, or `release:major`.

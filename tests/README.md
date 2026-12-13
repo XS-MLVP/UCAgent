@@ -2,7 +2,7 @@
 # Test dependencies
 
 The unit-test CI workflow installs UCAgent and pytest on Ubuntu with Python 3.11
-and 3.12, sets up Node.js 22, then runs `make unitytest`. The Python command
+and 3.12, sets up Node.js 22, then runs `make unittest PYTHON=python`. The Python command
 includes `-ra` so skipped-test reasons appear in the CI log.
 
 Install the project dependencies before running tests. Missing required Python

@@ -12,7 +12,6 @@ The `main` branch receives security updates on a best-effort basis. Older tags o
   - Description of the vulnerability and potential impact.
   - Steps to reproduce or proof-of-concept code.
   - Any known mitigations or workarounds.
-- You can also request a private security advisory through GitHub (Security → Advisories → Report a vulnerability) if you prefer to coordinate disclosure within the GitHub platform.
 
 We aim to acknowledge reports within **3 business days** and keep you informed about triage progress and remediation timelines.
 
