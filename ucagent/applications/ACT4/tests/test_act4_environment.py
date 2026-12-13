@@ -9,6 +9,8 @@ import time
 import pytest
 import yaml
 
+from workflow_support import read_workflow
+
 from ucagent_act4 import environment
 from ucagent_act4.plugin import get_plugin
 
@@ -265,7 +267,7 @@ def test_environment_guide_plan_example_matches_checker_contract(tmp_path) -> No
 def test_every_workflow_prepares_environment_before_asset_execution() -> None:
     """Allow read-only XiangShan scope discovery before tool setup; keep generation/review unchanged."""
     for workflow in get_plugin().workflows:
-        config = yaml.safe_load(workflow.config_file.read_text(encoding="utf-8"))
+        config = read_workflow(workflow.config_file)
         first = config["stage"][2 if workflow.name == "xiangshan-v3-handoff" else 3]
         assert first["name"] == "prepare_environment"
         gate = first["checker"][0]

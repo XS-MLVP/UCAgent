@@ -33,7 +33,7 @@ mission:
       在进行功能点描述时，一定需要做到结构化呈现。
       你会通过CurrentTips工具获取当前任务的最新提示信息。
       你会通过Check工具判断当前阶段的完成情况，通过Complete工具完成当前阶段进入下一个阶段，直到所有任务都完成。
-      配套工作流指南、验收说明和阶段填写模板已复制到 guide_doc；先阅读当前阶段 reference_files 中的规范，规范与接口结论仍以本轮冻结的 ACT4 和 ISA manual 为准。
+      先读当前阶段 reference_files 中的指南与验收说明；规范与接口结论以本轮冻结的 ACT4 和 ISA manual 为准。
       按阶段顺序完成资源准备、独立计划、来源导入、环境和生成输入准备。后续每次 shell 命令先 source {OUT}/intermediate/{DUT}/environment/activate.sh；
       工具版本以当前 ACT4 的依赖清单、CI 安装规则为准，不重复下载安装已通过复验的工具。
       最终报告引用 environment/summary.md，区分环境准备结果、原生验证结果和未验证限制。
@@ -120,52 +120,9 @@ mission:
 
       全阶段区分 ACT4 贡献源码与 ITGen 本地过程资产：coverage、norm mapping、generator、CTP 的必要依赖必须来自 ACT4 原生环境或同次贡献源码；不得依赖本地契约、审查报告、私有辅助脚本、验证配置或已有 work 产物。本地工具和 checker 可以正常使用这些过程资产，不能把面向贡献文件的独立性要求扩大为禁止本地辅助文件。
 
-      第一阶段创建 {OUT}/intermediate/{DUT}/reports/{DUT}_file_manifest.yaml 记录基线；04_generator、05_build、06_contribution 和 07_final_report 再更新贡献源码、生成测试、最终 ELF/signature/results、每个测试用于证明完整参考模型运行的 `.sig.log`、内部契约、辅助配置、报告和 checker 输出。02/03 阶段不单独更新 manifest，其输出在最终清单统一登记。`.venv/**`、`work_itgen_{DUT}/**` 中未作为通过证据的文件、缓存和中间日志/stamp 不进入 manifest；会被交付或作为通过证据的 `.S`、`.sig`、`.results`、`.sig.log` 和最终 `.elf` 仍逐文件登记。清单 schema：
-        schema_version: 2
-        primary_contribution_tool: https://github.com/XS-MLVP/UCAgent/tree/main/ucagent/applications/ACT4
-        suite: <DUT>
-        workspace_root: <当前 workspace 相对或绝对路径>
-        baseline:
-          method: git | sha256_snapshot
-          git_head: <存在则填写，否则 null>
-          preexisting_changes: [<写操作前实际 git status，仅作运行背景记录>]
-          status_command: <实际执行的 git status --porcelain 或等价命令>
-          status_recorded: true | false
-          baseline_inventory: <受保护对象的 YAML 快照；files 每项含 path、type(file|symlink)、mode(八进制字符串) 与 sha256>
-        contribution_set: [<PR 中实际提交且不依赖本地中间文件的 ACT4 源文件路径；必须与 category=contribution_source 完全一致。生成 .S 按固定 Git tracked/ignore 规则决定，禁止 ignored 汇编、.sig/.results/.sig.log/.elf/.sig.elf 和 work 产物>]
-        files:
-          - path: <相对 workspace 的文件路径>
-            action: created | generated | copied | modified | deleted
-            category: contribution_source | generated_test | build_artifact | tool_artifact | internal_asset | report | checker_output | auxiliary_config | unclassified
-            stage: <01_coverpoints..07_final_report>
-            content_summary: <文件内容或本次修改的具体摘要；不得只写 updated>
-            origin: <生成器、源文件、命令或工具>
-            reason: <为何创建或变更该文件>
-            diff_summary: <action 为 modified/deleted 时必填具体变更；否则为 null>
-            diff_evidence: <补丁、diff 或命令证据；不适用时为 null>
-            existed_before: true | false
-            sha256_before: <原有文件必填；新文件为 null>
-            sha256_after: <最终内容稳定时填写；仍由 checker 更新的报告可为 null 并说明>
-            hash_note: <字段始终存在；sha256_after 非 null 时为 null，sha256_after 为 null 时必须解释原因；manifest 自身必须说明 self-referential>
-        change_events:
-          - path: <相对 workspace 的文件路径>
-            event: created | generated | copied | modified | restored | deleted | policy_violation
-            stage: <01_coverpoints..07_final_report>
-            timestamp: <ISO-8601；不可得时为 null>
-            sha256_before: <事件前 hash；不存在则 null>
-            sha256_after: <事件后 hash；删除则 null>
-            content_summary: <本次事件具体改变了什么>
-            reason: <为何发生该事件>
-            evidence: <实际命令、diff 或报告>
-        framework_integrity:
-          protected_files_modified: [<相对 ACT4 的受保护既有对象；正常必须 []>]
-          protected_files_deleted: [<正常必须 []>]
-          protected_type_or_mode_changed: [<正常必须 []>]
-          policy_violations: [<任何已发生的关键代码写入事件；无则 []>]
-          verification_command: <实际使用的比较命令>
-          passed: true | false
-      protected framework checker 在 01_coverpoints 验证初始基线，然后只在首次向 ACT4 写入贡献资产后的 04_generator、执行生成/构建后的 05_build、06_contribution 和 07_final_report 最终检查运行。它只比较受保护对象的内容、类型、mode 和路径；非关键对象和新增产物不扫描 hash、不逐项告警。禁止通过 checkout、reset、反向补丁或复制原文件掩盖关键代码写入；若已知本流程曾触碰受保护对象，即使字节随后恢复，也必须记录 policy_violation，当前运行不得标为可贡献。
-      {DUT}_file_manifest.yaml 对自身的 sha256_after 必须为 null，并在 hash_note 说明 self-referential manifest。最终 checker 只比较核心交付与证据集合和 files.path；工具与中间构建树不参与差集。
+      在 01_coverpoints 首次写入前冻结基线并创建 {OUT}/intermediate/{DUT}/reports/{DUT}_file_manifest.yaml。
+      在 04_generator、05_build、06_contribution 和 07_final_report 更新同一份清单；02/03 的产物在最终清单统一登记。
+      字段、贡献集边界及完整示例见 guide_doc/act4_checker_guide/act4_file_manifest_checker.md。不得重建基线或恢复文件来隐瞒违规写入。
     tips:
       allways:
         - "阶段任务执行步骤":
@@ -254,36 +211,8 @@ stage:
           materialize: false
           inputs: {act4: "{ACT4_ACT_ROOT}", manual: "{ACT4_MANUAL_ROOT}"}
           refs: {act4: "{ACT4_ACT_REF}", manual: "{ACT4_MANUAL_REF}"}
-  - name: review_plan
-    desc: 仅依据 ISA 和用户范围独立设计验证计划，冻结后再接触已有资产
-    task:
-      - "遵守 guide_doc/act4_run_guide.md：本阶段是生成流程的内置审查；重生成类别的旧设计不能作为输入。"
-      - 第一步：读取 guide_doc/act4_extension_review_guide.md section 10，调用 Check 探测可选工具。此阶段不读取既有测试资产、CI 和旧审查报告。
-      - 第二步：用 EditTextFile 创建 {OUT}/intermediate/{DUT}/review/isa-plan.yaml，填写 suite、运行配置中的 target_context（逐字使用 {ACT4_TARGET_CONTEXT}）、ISA 原文 reference_files 和 reference_scope。
-        requirements、source_reviews 先写空列表，limitations 如实说明范围或输入缺失。普通 Check 生成 isa-plan-context.json 和只读 isa-references 后提示补齐设计。
-      - 第三步：仅阅读这些 ISA 来源及用户范围，为每条规则独立设计 I<number> 条目，写 requirement、applicability、stimulus、observation 和准确 basis。
-        主动考虑正常行为、异常、边界值、特权级、XLEN、扩展依赖和状态切换；适用性未知时写明条件，不按已有用例决定是否需要测试。
-      - 第四步：逐项填写 source_reviews，将每个来源区块映射到 requirements；无测试义务或排除部分提供来源和理由。
-        可用 ACT4ReviewDocument(document='isa-plan', action='quote'/'update') 获取引文并更新自己的判断，或直接编辑同一格式；不得以工具生成结果代替设计。
-      - 第五步：Check 通过后 Complete，冻结 isa-plan-accepted.json。之后才能进入资产盘点、现有计划比较与 CI 执行计划核对。
-        无可用 ISA 原文时明确 limitations，允许带限制继续资产审查，不得声称完成独立语义设计或证明覆盖完整；缺失项不能凭空编造。
-      - 要求：此处的计划回答“应测什么、如何触发、观察什么”，不是 scope.jobs 的命令列表；保留独立初稿以减少既有资产引导，但不能声称模型已忘记先验知识。
-    reference_files: ["guide_doc/act4_extension_review_guide.md"]
-    checker:
-      - name: review_isa_design
-        clss: ACT4ReviewChecker
-        args: {phase: plan, suite: "{DUT}", review_dir: "{OUT}/intermediate/{DUT}/review", result_dir: "{OUT}/intermediate/{DUT}/review-results", act4_root: act4-inputs, generation_root: riscv-arch-test}
-  - name: import_asset_sources
-    desc: 按运行配置选择九类资产，冻结只读来源并创建可修改副本
-    task:
-      - '阅读 guide_doc/act4_run_guide.md。Check(stage_args={"action":"discover"}) 列出候选文件；按九类策略定位相关原生文件，创建 {OUT}/intermediate/{DUT}/asset-inputs/selection.yaml。不读取重生成类别的旧内容。'
-      - "本地输入按配置目录寻找原生源码或有确切基线的 patch，不改原目录。歧义、缺源或共享路径冲突必须解决；不静默换用网上资产。依赖仓库先固定到 intermediate/{DUT}/dependency-sources。"
-      - 'Check(stage_args={"action":"import"}) 冻结来源、移除待重生成旧文件，再 Complete。后续只编辑 riscv-arch-test 和 capabilities，不改 act4-inputs、原本地来源及 receipt。'
-    reference_files: ["guide_doc/act4_run_guide.md", "guide_doc/act4_checker_guide/act4_generation_run_checker.md"]
-    checker:
-      - name: generation_source_inputs
-        clss: ACT4GenerationRunChecker
-        args: {suite: "{DUT}", output: "{OUT}", phase: inputs}
+  - '$(ref: ./generation_stages.yaml::stages.review_plan)'
+  - '$(ref: ./generation_stages.yaml::stages.import_asset_sources)'
   - name: prepare_environment
     desc: 探测、安装并复验可复用工具
     task:
@@ -436,6 +365,8 @@ stage:
           environment_dir: "{OUT}/intermediate/{DUT}/environment"
           phase: plan
   - name: coverpoints file generation and testplan optimization
+    skill_list: ["ext/act4/rule-to-coverpoint"]
+    force_use_skill: false
     desc: "生成覆盖点文件，并优化测试计划"
     task:
       - "目标：以用户请求范围及规范原文为边界，已有资产用于复用和补全，依据所选 manual 原文和规则 JSON 重建测试计划并生成 coverage 资产。"
@@ -448,9 +379,11 @@ stage:
       - "第5A步：同时生成 `{OUT}/intermediate/{DUT}/{DUT}_coverage_intent.yaml`，固定顶层 schema 为 `schema_version: 1`、`suite: {DUT}`、`supported_xlens: [32|64,...]` 和 `targets`。每个 target 记录 covergroup、target_kind(coverpoint|cross)，并至少用一种可静态验证的约束描述实际意图：cross 使用 required_cross_members，普通 coverpoint 可使用 required_bins 或 required_expression_terms，存在 RV32/RV64 条件编译时才使用 required_conditions（如 `ifdef:UDB_MXLEN_64`）。只声明由 原生计划/manual 直接要求的 selector、operation、state/value 和 observed outcome，不得为满足 schema 人为添加 cross/guard，也不得加入动态 hit 预期或无关通用维度。"
       - "第5B步：生成 {OUT}/intermediate/{DUT}/{DUT}_normative_rules.csv，包含 `Normative Rule`、`Rule Text`、`Coverpoints` 三列。rule 集合必须与优化 CSV 完全一致，ID 和 Rule Text 分别来自经核验 norm-rules.json 的 name/text 并核对原文；待发布规则在原生映射中增加 untagged_upstream，不宣称为公开正式 ID，Coverpoints 使用实际生成的 ACT4 路径并覆盖全部 logical coverpoint；不得强制单一 covergroup 命名。记录原生规则与规范行号，供人工复核。"
       - "第6步：AI 自动审查 CTP 来源、suite 边界、normative 来源、coverage 结构和语义依据，将已确认、推断和未验证内容分别记录到 `{OUT}/intermediate/{DUT}/reports/{DUT}_ai_review.yaml`。"
+      - "可选用 rule-to-coverpoint Skill 对照正反例；未启用时按 guide_doc/act4_asset_authoring_guide.md section 2 从规则推导刺激、观察点和可区分的错误实现，将结论写入本阶段已有产物。"
     reference_files:
+      - "guide_doc/act4_asset_authoring_guide.md"
       - "guide_doc/act4_privileged_suite_workflow_guide.md"
-      - "guide_doc/act4_template/privileged_coverpoints_template.md"
+      - "guide_doc/design/privileged_coverpoints.md"
       - "guide_doc/act4_checker_guide/act4_native_assets_checker.md"
       - "guide_doc/act4_generation_guide.md"
       - "guide_doc/act4_checker_guide/act4_asset_checker.md"
@@ -541,7 +474,7 @@ stage:
       - "第4步：AI 审查 mapping schema、mapping-to-coverage 和 normative semantics，写入累计审查报告。"
     reference_files:
       - "guide_doc/act4_checker_guide/act4_native_assets_checker.md"
-      - "guide_doc/act4_template/privileged_coverpoints_template.md"
+      - "guide_doc/design/privileged_coverpoints.md"
       - "guide_doc/act4_checker_guide/act4_asset_checker.md"
       - "guide_doc/act4_checker_guide/act4_ai_review_checker.md"
     output_files:
@@ -601,7 +534,7 @@ stage:
       - "第10步：AI 自动审查 VM 需求判定、资源证据和 profile 闭环，无法从目标配置证明的地址或能力必须标为 inferred/unverified，写入 `{OUT}/intermediate/{DUT}/reports/{DUT}_ai_review.yaml`。"
       - "第11步：创建或更新 `{OUT}/intermediate/{DUT}/experimental/{DUT}_experimental_assets.yaml`。对只缺运行/coverage 环境而仍可静态生成的 profile，尽量生成隔离候选和升级条件；对确实没有实验项的情况写 `assets: []`，不生成占位源码或空日志。"
     reference_files:
-      - "guide_doc/act4_template/privileged_vm_resource_template.md"
+      - "guide_doc/design/privileged_vm_resource.md"
       - "guide_doc/act4_checker_guide/act4_switch_capability_checker.md"
       - "guide_doc/act4_checker_guide/act4_ai_review_checker.md"
       - "riscv-arch-test/tests/env/rvtest_setup.h"
@@ -641,10 +574,10 @@ stage:
       - "目标：生成 privileged test generator，并检查它与已有 coverage 设计是否一致"
       - "从零编写的 Python 生成器按 guide_doc/act4_asset_authoring_guide.md section 3 加文件头署名；不要把署名写入生成的 .S 或为已有文件补署名。"
       - "第1步：重点阅读 riscv-arch-test/docs/DeveloperGuide.md 中的 special-generators 章节和 adding-new-privileged-tests 章节，并阅读当前 riscv-arch-test 的 privileged tests 相关约束"
-      - "第2步：按 guide_doc/act4_template/privileged_test_generator_template.md section 1 核对本轮原生源码与文档接口，并在已有审查记录中保留返回类型、chunk、拆分与 writer 的证据。共用编写约定见 guide_doc/act4_asset_authoring_guide.md section 3。"
+      - "第2步：按 guide_doc/design/privileged_test_generator.md section 1 核对本轮原生源码与文档接口，并在已有审查记录中保留返回类型、chunk、拆分与 writer 的证据。共用编写约定见 guide_doc/act4_asset_authoring_guide.md section 3。"
       - "第3步：根据之前生成的覆盖点文件({DUT}_coverage.svh和{DUT}_coverage_init.svh)和规则到覆盖点映射文件({DUT}.yaml)，生成{DUT}的privileged test generator，写入 asset_contract.yaml 的 extension_sources 所列实际原生扩展路径（遵循当前注册入口），生成时需要注意："
       - "  - 在生成/构建前，将已审查的 `{OUT}/intermediate/{DUT}/coverpoints/priv/{DUT}_coverage.svh`、`{DUT}_coverage_init.svh` 和 `{OUT}/intermediate/{DUT}/coverpoints/norm/{DUT}.yaml` 同步到 ACT4 工作副本；允许补齐已有 suite 资产，保留源计划的测试意图。内容与内部正式资产逐字节一致，按实际新增或修改登记事件，不因目标已有文件而阻塞。"
-      - "  - 按 guide_doc/act4_template/privileged_test_generator_template.md section 3 和 guide_doc/act4_template/privileged_test_generator_template.md section 4 实现注册入口、TestChunk、testcase 标签、寄存器、signature 与 trap 恢复，不手写 writer 的 header/footer。"
+      - "  - 按 guide_doc/design/privileged_test_generator.md section 3 和 guide_doc/design/privileged_test_generator.md section 4 实现注册入口、TestChunk、testcase 标签、寄存器、signature 与 trap 恢复，不手写 writer 的 header/footer。"
       - "  - 当前 registry 若允许同一 suite 的多个 generator entry，应按各 entry 的独立 metadata 和分文件索引使用；不能仅因 suite key 相同判为重复注册。显式分文件阈值和贡献边界是本工作流的组织规则，不得称为 ACT4 对所有 suite 的通用限制。"
       - "  - generator 的结构要围绕 coverage 文件组织：一个主 coverpoint / cross 对应一个 helper 或一组 helper，helper 负责构造前置状态、指令序列和 signature 更新；每个 coverpoint 开始处使用 `comment_banner(...)`"
       - "  - 贡献给 ACT4 的 generator 必须独立于 ITGen：不得导入 ITGen/UCAgent 模块，不得读取或探测 unity_test、内部 VM contract、JSON projection、AI review、manifest 等工作区资产，也不得借助工作区路径或 ITGen 环境变量加载它们；即使文件不存在时可跳过的可选加载也不允许。由 AI 在编写 generator 时依据契约落实必要的测试参数和序列，生成阶段的契约/hash/decision/profile 一致性检查留在 ITGen checker 或辅助工具中。允许使用冻结 ACT4 的原生 API、仓库资源及注册参数；如保留 profile 注释，其值须由 generator 自身的测试语义确定，不随外部审查文件变化。"
@@ -668,7 +601,7 @@ stage:
       - "第6步：更新 file manifest，逐项记录本阶段新建 generator 及其内容摘要，并复核 framework_integrity。若任何命令已经触碰受保护的 ACT4 关键对象，即使随后恢复也必须 blocked；非关键变化和新增产物不进入完整性判断。"
       - "第7步：对 decision=experimental 的 profile，在 `{OUT}/intermediate/{DUT}/experimental/` 尽量生成可复核的 generator fragment、assembly candidate、辅助配置或分析，逐项登记 validation_status、limitations 和 promotion_requirements。实验内容不得被正式 generator 注册，不得写入 riscv-arch-test/tests/priv/{DUT}，也不得为了使其可构建而修改受保护对象。"
     reference_files:
-      - "guide_doc/act4_template/privileged_test_generator_template.md"
+      - "guide_doc/design/privileged_test_generator.md"
       - "guide_doc/act4_checker_guide/act4_native_assets_checker.md"
       - "guide_doc/act4_checker_guide/act4_test_asset_checker.md"
       - "guide_doc/act4_asset_authoring_guide.md"
@@ -789,7 +722,7 @@ stage:
       - "第6步：AI 自动审查并使用 checker 要求的精确 check 名：`generated_assets`、`self_checking_evidence`、`reference_model_coverage`、`vm_runtime_readiness`、`switch_capability_consistency`、`file_manifest_update`、`framework_integrity`，写入 `{OUT}/intermediate/{DUT}/reports/{DUT}_ai_review.yaml`。signature/results 与 ELF pairing 证据归入 self_checking_evidence；未运行的 Sail coverage/DUT execution 必须明确记录为 limitation。"
       - "第7步：实验目录只做尽力而为的静态检查或可用环境下的独立构建，不加入 `EXTENSIONS={DUT}` 的正式构建输入。将状态更新为 static_checked/build_blocked/runtime_blocked/coverage_blocked；失败只更新清单 limitation 和 promotion_requirements，不创建占位 ELF/signature/results，也不改变主流程 validation_state.generation_scope。"
     reference_files:
-      - "guide_doc/act4_template/privileged_validation_handoff_template.md"
+      - "guide_doc/design/privileged_validation_handoff.md"
       - "guide_doc/act4_checker_guide/act4_generation_completion_checker.md"
       - "guide_doc/act4_checker_guide/act4_test_asset_checker.md"
       - "guide_doc/act4_checker_guide/act4_switch_capability_checker.md"
@@ -914,59 +847,7 @@ stage:
             - "03_vm_resources"
             - "04_generator"
 
-  - name: review_repair
-    desc: 修复有充分依据的问题，复验并交付最终报告及补丁
-    task:
-      - "先补齐 completion_plan.yaml 中的 generate 项，再做修复审查。本地未完成项必须先按退回的 F-ID 定向修复，再重新生成并验证；排除一种替代方法不等于无法实现。仅接受实际外部限制、有证据的预算耗尽或操作方明确接受的部分范围。"
-      - "源码唯一编辑位置为 riscv-arch-test；普通 Check 同步审查 candidate，不能直接编辑 candidate。先将生成路径、依赖和计划变更登记到 review.changes/post_assets，再 Check。九类依赖另由 asset_checklist 验证；审查后的源码修改必须重新验证。"
-      - "遵守 guide_doc/act4_run_guide.md：本阶段是生成流程的内置审查；重生成类别的旧设计不能作为输入。"
-      - 第一步：调用 Check 准备 candidate；此时提示缺少修复后证据或 final.yaml 时，按以下步骤继续。
-      - 第二步：在 riscv-arch-test 中修复 review.changes 声明且有充分依据的问题；修复生成器后，用原生入口重新生成 .S。
-        复用 guide_doc/act4_asset_authoring_guide.md 和 guide_doc/act4_template/native_asset_design_template.md 的设计问题，填入既有 repair_plan，不另跑整套生成、不额外复制设计报告。
-        对尚无完整方案的 confirmed_defect，先按 repair_plan 核查已有 helper、目标能力和可观察结果，形成最小实验方案。
-        依次评估 suite-local 实现、可运行子集、已有原生入口、缺失能力是否只影响验证；更新实际调查证据后再决定修复或暂缓。
-        不能将“尚未编写测试”当作外部阻塞；保留未经验证的资产，不弱化正式修改的 repair_ready 要求。
-        在 review.yaml 声明 experiments 后，调用 Check(stage_args={"experiment":{"action":"prepare","id":"E1"}})，
-        只修改返回的实验副本和允许路径，再调用 action=run。它自动执行所选 jobs 及依赖，保留输入、日志和产物。
-        查看 experiments.json 与 evidence-experiment-E1.json；对照 success_criterion 更新 investigation，不能用实验成功代替正式 candidate 的复验。
-      - '比较每次实验的 coverage_delta，按目标、特权组和 bin 核查 lost/gained 及 added/removed。保留正式验证时间，用 Check(stage_args={"run_commands": true}) 对选定源码做全量复验。只改报告使用普通 Check。'
-      - 第四步：阅读 evidence-after.json，对修改的源码、受影响义务及剩余静态疑点重新进行语义审查，
-        为 final.yaml 准备本轮证据。
-      - 要求（修改与执行）：只编辑 review.changes 声明的 paths，不手工修改生成用例或弱化断言/coverage 掩盖缺陷；
-        不得修改 CI 命令来规避失败。命令只在隔离副本中执行。
-      - 要求（复核与范围）：初审判断不能替代修复后的复核。
-        唯一可复用的是 reuse-final.json 列出的依赖未变记录；在 final 普通 Check 后，
-        用 ACT4ReviewDocument(action='reuse', document='final', expected_sha256=当前摘要) 引用它们。
-        finding/change 必须重新判断；任何源码、配置、执行结果或产物变化导致依赖不明时，保守重审，不手工复制初审结论。
-        新发现的问题先更新 review.yaml 中的证据、修复计划及 post_assets，再 Check 校验；证据不足时保留待修复项。
-      - 第五步：按 guide_doc/act4_extension_review_guide.md 创建 final.yaml，逐项交代所有 finding 的
-        fixed/deferred/not_fixed/dismissed 状态、classification、diagnosis、investigation、证据和 reason；
-        未修复项填写 blocker 的具体缺项、影响、未解决原因、owner 和 next_action，需要用户协助时才写 request 与 reason_user_needed。
-        stop_reason 区分 external_dependency、unfinished_work、budget_exhausted；外部阻塞必须对四种替代路径提供实际依据，不能用未完成设计冒充不可修复。
-        unfinished_work 是定向修复队列，不是结束理由；只有启动配置明确接受该 ID 的局部交付才可保留这一状态。
-        预算停止记录限额、实际用量和来源，next_action 给出可直接续跑的动作；允许诚实交付部分成果，不要求无限试错。
-      - 第六步：完成 semantic_review 中全部 after.review_tasks，另逐项审核 finding:<ID> 和 change:<确切变更路径>，
-        引用修改后源码并比较基线，删除项引用基线。使用 ACT4ReviewDocument(document="final") 更新记录；
-        普通 Check 返回 progress-final.json 当前批次，逐批复核，不为报告缺项反复重跑验证命令。
-      - 第七步：将未解决的语义疑点、推断及验证限制全部列入 remaining_risks，汇总修复前后证据、
-        每个目标的 CI 结果、coverpoint 覆盖变化、精确变更和应用补丁后的复验要求；保留原有 obligation ID 和全部独立 ISA 计划项的对照，更新映射和结论。
-      - 要求（摘要）：summary 用清晰的自然语言先说明检查了什么、发现什么、修复什么、还剩什么及原因；
-        区分真实资产问题、扫描限制和环境限制；写明具体用户协助或无需用户输入，不以任务计数或原始日志开篇。
-        每个 final finding 的 repair_progress 独立描述实施进度；有候选实现不等于验证通过。
-        共享问题可用稳定 root_cause_key 关联，但各模块的适用性、修复与验证证据分别保留。
-      - 第八步：调用 Check 生成 intermediate/{DUT}/review-results/ 中的报告和补丁；正式验收在本阶段之后执行，根目录最终报告在交付阶段汇总。
-        没有可安全修复的问题时允许空补丁；仅经验证的外部限制、预算停止或操作方明确接受的延期可作为部分交付。
-      - 要求（复核证据）：semantic_review 使用 after 的 review_digest。
-        finding 标为 fixed 时，其复核判断必须 passed/confirmed，且关联复验 jobs 均通过。
-      - 要求（结论与输入）：不得把环境限制当 DUT Bug，或把未执行 CI 标为通过；原始输入保持不变。
-    reference_files: ["guide_doc/act4_extension_review_guide.md", "guide_doc/act4_asset_authoring_guide.md", "guide_doc/act4_template/native_asset_design_template.md"]
-    checker:
-      - name: review_candidate_changes
-        clss: ACT4GenerationReviewChecker
-        args: {phase: repair, suite: "{DUT}", review_dir: "{OUT}/intermediate/{DUT}/review", result_dir: "{OUT}/intermediate/{DUT}/review-results", act4_root: act4-inputs, generation_root: riscv-arch-test}
-      - name: review_final_report
-        clss: ACT4GenerationReviewChecker
-        args: {phase: final, suite: "{DUT}", review_dir: "{OUT}/intermediate/{DUT}/review", result_dir: "{OUT}/intermediate/{DUT}/review-results", act4_root: act4-inputs, generation_root: riscv-arch-test}
+  - '$(ref: ./generation_stages.yaml::stages.review_repair)'
   - name: verify_completed_capabilities
     desc: 验证已审查的资产和免费验证能力
     task:
@@ -1020,7 +901,7 @@ stage:
     reference_files:
       - "guide_doc/act4_generation_guide.md"
       - "guide_doc/act4_checker_guide/act4_native_assets_checker.md"
-      - "guide_doc/act4_template/privileged_validation_handoff_template.md"
+      - "guide_doc/design/privileged_validation_handoff.md"
       - "guide_doc/act4_checker_guide/act4_test_asset_checker.md"
       - "guide_doc/act4_checker_guide/act4_file_manifest_checker.md"
       - "guide_doc/act4_checker_guide/act4_ai_review_checker.md"
@@ -1194,7 +1075,7 @@ stage:
       - "guide_doc/act4_checker_guide/act4_native_validation_checker.md"
       - "guide_doc/act4_checker_guide/act4_generation_completion_checker.md"
       - "guide_doc/act4_checker_guide/act4_asset_checklist_checker.md"
-      - "guide_doc/act4_template/privileged_validation_handoff_template.md"
+      - "guide_doc/design/privileged_validation_handoff.md"
       - "guide_doc/act4_checker_guide/act4_final_report_checker.md"
       - "guide_doc/act4_checker_guide/act4_file_manifest_checker.md"
       - "guide_doc/act4_checker_guide/act4_ai_review_checker.md"

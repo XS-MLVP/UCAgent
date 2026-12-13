@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# ACT4 Privileged 验证与交付模板
+# ACT4 Privileged 验证与交付指南
 
 适用阶段：05_build、06_contribution、07_final_report。
-本模板连接已有 generator 与最终人类报告，不执行命令、不预设通过。
+按实际生成与验证结果填写最终报告，不将本指南的示例当作已执行证据。
 完整 schema 和 required check names 以`workflows/privileged_suite_generation.yaml`为准。
 
 ## 1. 首选模型与实际命令

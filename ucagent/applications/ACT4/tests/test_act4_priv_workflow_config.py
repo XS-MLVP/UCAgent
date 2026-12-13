@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from workflow_support import read_workflow
+
 from ucagent_act4.checkers.act4_ai_review_checker import ACT4AIReviewChecker
 from ucagent_act4.plugin import get_plugin
 
@@ -38,8 +40,8 @@ UniqueKeyLoader.add_constructor(
 
 
 def _load_workflow():
-    """Read the privileged workflow while checking mapping uniqueness."""
-    return yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
+    """Read the privileged workflow with its shared stages in place."""
+    return read_workflow(WORKFLOW)
 
 
 def _checker(stage, name):
@@ -49,6 +51,8 @@ def _checker(stage, name):
 
 def test_priv_workflow_has_unique_keys_and_environment_preparation_first() -> None:
     """Require resource/environment/input preparation before asset work."""
+    for path in WORKFLOW.parent.glob("*.yaml"):
+        yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
     workflow = _load_workflow()
     stages = workflow["stage"]
 
@@ -291,7 +295,7 @@ def test_native_inputs_and_validation_are_gated():
     assert _checker(stages[-3], "act4_native_contribution_assets")["args"]["kind"] == "privileged"
     for name in ('privileged_suite_generation.yaml', 'unprivileged_suite_generation.yaml'):
         workflow_file = WORKFLOW.with_name(name)
-        assert [stage['name'] for stage in yaml.safe_load(workflow_file.read_bytes())['stage'][-5:]] == [
+        assert [stage['name'] for stage in read_workflow(workflow_file)['stage'][-5:]] == [
             'review_repair', 'verify_completed_capabilities', 'prepare_to_contribute', 'validate_native_contribution', 'generate_final_human_report']
     for stage in stages:
         for reference in stage["reference_files"]:

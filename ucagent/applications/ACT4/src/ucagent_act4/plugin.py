@@ -6,6 +6,7 @@ from ucagent import Plugin, PluginWorkflow
 
 from . import __version__
 from .checkers.act4_ai_review_checker import ACT4AIReviewChecker
+from .checkers.act4_design_review_checker import ACT4DesignReviewChecker
 from .checkers.act4_asset_checker import ACT4AssetChecker
 from .checkers.act4_file_manifest_checker import ACT4FileManifestChecker
 from .checkers.act4_final_report_checker import ACT4FinalReportChecker
@@ -45,6 +46,7 @@ def get_plugin() -> Plugin:
         config_sections=("act4_run",),
         checkers=(
             ACT4AIReviewChecker,
+            ACT4DesignReviewChecker,
             ACT4AssetChecker,
             ACT4FileManifestChecker,
             ACT4FinalReportChecker,
@@ -68,6 +70,7 @@ def get_plugin() -> Plugin:
                 name="privileged-suite-generation",
                 purpose="Generate and validate scenario-driven ACT4 assets for stateful, trap and privilege behavior.",
                 config_file=root / "workflows" / "privileged_suite_generation.yaml",
+                skill_paths=(root / "skills",),
                 guide_doc_paths=(root / "guide_doc",),
                 template_context_factory=validate_input_paths,
             ),
@@ -82,6 +85,9 @@ def get_plugin() -> Plugin:
                 name="unprivileged-suite-generation",
                 purpose="Generate and validate table-driven ACT4 instruction tests from an ISA test plan.",
                 config_file=root / "workflows" / "unprivileged_suite_generation.yaml",
+                skill_paths=(root / "skills",),
+                template_dir=root / "templates" / "instruction_design",
+                template_target="{OUT}/intermediate/{DUT}/reports",
                 guide_doc_paths=(root / "guide_doc",),
                 template_context_factory=validate_input_paths,
             ),

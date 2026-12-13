@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# ACT4 Privileged Coverpoints 设计模板
+# ACT4 Privileged Coverpoints 设计指南
 
 适用 01_coverpoints 和 02_norm_mapping。完整原生计划、输入和资产契约示例见
 `guide_doc/act4_generation_guide.md section 2` 至 `guide_doc/act4_generation_guide.md section 5`。
@@ -91,4 +91,4 @@ normative_rule_definitions:
 Complete 再验证后推进。静态通过不代表 SV 已编译或 coverage bins 已命中。
 
 交接给 generator 的是：已冻结请求、规则映射、观察模型、coverage intent 和具体缺口。
-后续按[VM 模板](privileged_vm_resource_template.md)建立 consumer 资源契约。
+后续按 [VM 资源指南](privileged_vm_resource.md)建立 consumer 资源契约。

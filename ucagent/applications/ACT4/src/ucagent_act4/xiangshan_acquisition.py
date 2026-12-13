@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextvars import Context
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import uuid
 import yaml
 import ucagent
 from ucagent import PluginError
+from ucagent.util.config import get_config
 
 from . import xiangshan_bundle as bundle
 from .run_config import resolve_run_config, ucagent_config
@@ -25,6 +27,27 @@ GENERATION_WORKFLOWS = {
     "scenario": "privileged-suite-generation",
     "table": "unprivileged-suite-generation",
 }
+
+
+def _required_generation_stages(workflow_name: str) -> list[str]:
+    """Resolve the packaged child baseline, not the handoff's managed-launch overrides."""
+    workflow_file = Path(__file__).parent / "workflows" / f"{workflow_name.replace('-', '_')}.yaml"
+    return [stage.name for stage in Context().run(get_config, config_file=workflow_file).stage]
+
+
+def _completed_generation_stages(records, expected: list[str]) -> bool:
+    """Match each child status to its numbered stage in the selected workflow."""
+    if not expected or not isinstance(records, dict) or len(records) != len(expected):
+        return False
+    for index, name in enumerate(expected):
+        stage = records.get(str(index))
+        if not isinstance(stage, dict) or not isinstance(stage.get("task"), dict):
+            return False
+        title = stage["task"].get("title")
+        if (not isinstance(title, str) or not title.startswith(f"{index + 1}-{name}-") or
+                stage.get("is_completed") is not True or stage.get("check_pass") is not True or stage.get("is_skipped") is not False):
+            return False
+    return True
 
 
 def upstream_files(root: Path, searchable: bool = True) -> dict:
@@ -197,6 +220,7 @@ class XiangShanAcquisition:
         import_roots = [str(Path(ucagent.__file__).resolve().parent.parent), str(Path(__file__).resolve().parent.parent)]
         import_roots += [path for path in self.environment.get("PYTHONPATH", "").split(os.pathsep) if path and path not in import_roots]
         environment = {**self.environment, "PYTHONPATH": os.pathsep.join(import_roots)}
+        expected_stages = _required_generation_stages(workflow_name)
         remaining = int(deadline - time.monotonic())
         if remaining < 1:
             raise ValueError("Gap generation budget exhausted while preparing its isolated clone")
@@ -206,15 +230,9 @@ class XiangShanAcquisition:
         if result["status"] != "passed" or not info_path.is_file():
             raise ValueError(f"Gap generation did not finish; preserve {attempt / 'workflow.log'} and report this gap, not a successful source")
         info = json.loads(info_path.read_text(encoding="utf-8"))
-        workflow_file = Path(__file__).parent / "workflows" / f"{workflow_name.replace('-', '_')}.yaml"
-        workflow = yaml.safe_load(workflow_file.read_text(encoding="utf-8"))
-        stages = [stage for _, stage in sorted(info.get("stages_info", {}).items(), key=lambda item: int(item[0]))]
         if (info.get("all_completed") is not True or info.get("DUT") != job["suite"]
                 or info.get("workflow") != workflow_id
-                or len(stages) != len(workflow["stage"])
-                or any(not stage.get("task", {}).get("title", "").startswith(f"{index + 1}-{expected['name']}-")
-                       for index, (stage, expected) in enumerate(zip(stages, workflow["stage"])))
-                or any(stage.get("is_completed") is not True or stage.get("check_pass") is not True or stage.get("is_skipped") for stage in stages)):
+                or not _completed_generation_stages(info.get("stages_info"), expected_stages)):
             raise ValueError("Generation process exited without completing all required stages; do not import its unfinished assets")
         files = upstream_files(checkout, searchable=False)
         suite = job["suite"]

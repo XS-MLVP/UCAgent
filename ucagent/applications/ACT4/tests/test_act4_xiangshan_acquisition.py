@@ -7,6 +7,9 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from workflow_support import read_workflow
+
+from ucagent.util.config import LAUNCH_CONFIG
 from ucagent_act4 import xiangshan_bundle as bundle
 from ucagent_act4 import xiangshan_acquisition
 from ucagent_act4.plugin import get_plugin
@@ -18,6 +21,20 @@ from test_act4_xiangshan_handoff import HandoffHarness
 def harness(tmp_path, monkeypatch):
     """Provide canonical module-selection documents and independent local/upstream trees."""
     return HandoffHarness(tmp_path, monkeypatch)
+
+
+def test_handoff_overrides_cannot_substitute_child_stages(tmp_path, monkeypatch):
+    """Read the installed generation workflow, never the caller's stage overrides or cwd config."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('HOME', str(tmp_path))
+    (tmp_path / 'config.yaml').write_text('stage: []\n')
+    token = LAUNCH_CONFIG.set({'layers': [], 'overrides': [{'stage': [{'name': 'substituted'}]}]})
+    try:
+        stages = xiangshan_acquisition._required_generation_stages('unprivileged-suite-generation')
+    finally:
+        LAUNCH_CONFIG.reset(token)
+    assert len(stages) == 14 and stages[1:3] == ['review_plan', 'import_asset_sources']
+    assert stages[-5] == 'review_repair'
 
 
 @pytest.mark.parametrize("mutation", ["no_search", "new_upstream_file", "unread_candidates", "fake_quote", "complete_local", "complete_generate", "unknown_job", "unknown_query"])
@@ -79,7 +96,7 @@ def test_discovery_is_a_real_catalog_and_normal_check_does_not_refetch(harness, 
     assert harness.checker("scope").do_check(is_complete=True)[0]
 
 
-@pytest.mark.parametrize("outcome", ["passed", "failed", "timeout", "skipped", "incomplete", "wrong_workflow", "missing_assets", "missing_report", "wrong_suite"])
+@pytest.mark.parametrize("outcome", ["passed", "failed", "timeout", "skipped", "incomplete", "wrong_workflow", "missing_stage", "wrong_stage", "missing_assets", "missing_report", "wrong_suite"])
 @pytest.mark.parametrize("style", ["scenario", "table"])
 def test_gap_generation_runs_existing_workflow_and_requires_completed_stages(harness, monkeypatch, outcome, style):
     """Invoke a private child workflow and reject failed, skipped, interrupted or substituted completion."""
@@ -97,7 +114,7 @@ def test_gap_generation_runs_existing_workflow_and_requires_completed_stages(har
     workflow_name = xiangshan_acquisition.GENERATION_WORKFLOWS[style]
     workflow_id = f"act4:{workflow_name}"
     workflow_path = next(entry.config_file for entry in get_plugin().workflows if entry.name == workflow_name)
-    workflow = yaml.safe_load(workflow_path.read_text())
+    workflow = read_workflow(workflow_path)
     calls = []
 
     def child(argv, cwd, log, timeout, process_started, environment):
@@ -125,6 +142,10 @@ def test_gap_generation_runs_existing_workflow_and_requires_completed_stages(har
                 "stages_info": stages}
         if outcome == "wrong_workflow":
             info["workflow"] = "act4:unrelated-workflow"
+        if outcome == "missing_stage":
+            del stages['1']
+        if outcome == "wrong_stage":
+            stages['1']['task']['title'] = '2-unrelated-stage-fixture'
         bundle.write_json(cwd / ".ucagent/ucagent_info.json", info)
         directory = "priv" if style == "scenario" else "rv64"
         assembly = cwd / f"riscv-arch-test/tests/{directory}/H/new.S"

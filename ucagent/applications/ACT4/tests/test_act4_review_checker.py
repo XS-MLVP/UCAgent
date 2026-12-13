@@ -12,6 +12,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from workflow_support import read_workflow
+
 from ucagent_act4.checkers.act4_review_checker import ACT4ReviewChecker, ASSET_KINDS
 from ucagent_act4.checkers import act4_review_checker
 from ucagent_act4.checkers.act4_asset_checker import ACT4AssetChecker
@@ -949,7 +951,7 @@ def test_real_complete_advances_automatically_and_resumes_repairs(tmp_path: Path
         harness.write("review.yaml", review)
     loaded = load_plugin(str(Path(__file__).resolve().parents[1]))
     workflow = next(item for item in loaded.plugin.workflows if item.name == "privileged-suite-generation")
-    definition = yaml.safe_load(workflow.config_file.read_text())
+    definition = read_workflow(workflow.config_file)
     stages = {stage["name"]: stage for stage in definition["stage"]}
     selected = [stages[name] for name in ("prepare_resources", "prepare_environment", "review_plan", "review_audit", "review_repair")]
     for stage in selected:

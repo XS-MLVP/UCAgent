@@ -1,10 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# ACT4 Privileged Test Generator 设计模板
+# ACT4 Privileged Test Generator 设计指南
 
 适用阶段：04_generator；生成源码和运行证据在 05_build 检查。
-先读[模板说明](README.md)、[VM 模板](privileged_vm_resource_template.md)与
-[验证交付模板](privileged_validation_handoff_template.md)。
+需要核对资源或交付边界时，参见 [VM 资源指南](privileged_vm_resource.md)和[验证交付指南](privileged_validation_handoff.md)。
 
 ## 1. 冻结接口与写入边界
 

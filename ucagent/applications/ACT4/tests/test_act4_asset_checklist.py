@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from workflow_support import read_workflow
+
 from ucagent_act4.attribution import APPLICATION_LINK
 from ucagent_act4.checkers import act4_asset_checklist_checker as checklist
 from ucagent_act4.run_config import resolve_run_config
@@ -525,7 +527,7 @@ def test_checklist_is_wired_only_into_generation_and_keeps_all_existing_stages()
     from ucagent_act4.plugin import get_plugin
 
     for workflow in get_plugin().workflows:
-        stages = yaml.safe_load(workflow.config_file.read_text())["stage"]
+        stages = read_workflow(workflow.config_file)["stage"]
         gates = [(stage["name"], gate) for stage in stages for gate in stage["checker"]
                  if gate["clss"] == "ACT4AssetChecklistChecker"]
         if workflow.name.endswith("suite-generation"):

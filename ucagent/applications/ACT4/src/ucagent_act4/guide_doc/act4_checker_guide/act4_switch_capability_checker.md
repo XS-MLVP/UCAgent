@@ -59,4 +59,4 @@ sail_rvvi_coverage_backend 三项 capability；01 没有该固定名称列表。
 
 `framework_blocked` 且如实填 none action、affected_profiles、blocked_reason 可通过 audit gate。
 checker 不扫描 generator 或预处理输出来证明实际动作都遵守审计；消费者范围和四项替代
-分析继续在 [VM contract](../act4_template/privileged_vm_resource_template.md) 中落实。
+分析继续在 [VM contract](../design/privileged_vm_resource.md) 中落实。

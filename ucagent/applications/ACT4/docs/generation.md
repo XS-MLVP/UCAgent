@@ -6,7 +6,7 @@
 中的 ZicsrF 等非规则化非特权测试也可采用 priv-style。两者共享资源准备、规范快照和原生贡献验收，但不强行共用
 测试计划格式或 generator。已有模块通过同一生成入口进行 [增量审查和修复](review.md)。
 共用编写约定在运行时 `guide_doc/act4_asset_authoring_guide.md`，设计记录示例在
-`guide_doc/act4_template/native_asset_design_template.md`；不需要启用 Skill。
+`guide_doc/design/native_asset_design_example.md`。启用 `runtime.use_skill` 后，两条路线的计划阶段可选用 `ext/act4/rule-to-coverpoint`；关闭不改变产物或验收。
 先按 [AI agent 执行指南](agent-run.md) 检查 UCAgent、插件和 Codex 启动条件，再按本文执行。
 
 按进度表 Test Suite 列指定需求时，参考 [规范驱动补全说明](support-boundaries.md)
@@ -34,7 +34,7 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml
 ### 非特权指令生成
 
 在同一配置格式中选择 workflow: unprivileged-suite-generation，并设置相应 suite。
-权威计划是原生 testplans CSV，包括 XLEN、ExtraExtensions 和 coverpoint/variant。
+权威计划是原生 testplans CSV，包括 XLEN、ExtraExtensions 和 coverpoint/variant。新工作区会在 `{OUT}/intermediate/{DUT}/reports/design_review.md` 初始化空骨架；正常恢复不会覆盖已有记录。如果报告目录已存在但缺此文件，在实现阶段按设计示例创建。骨架本身不是已完成的报告。
 场景型入口使用原生 YAML 及状态序列生成器；两条路线都可复用、修复或重生成已有资产。
 
 ## 3. 工作流与产物

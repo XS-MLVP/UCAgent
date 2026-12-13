@@ -18,6 +18,10 @@
 
 ## 提交前检查
 
+`files[].action` 取 `created/generated/copied/modified/deleted`；`category` 取 `contribution_source/generated_test/build_artifact/tool_artifact/internal_asset/report/checker_output/auxiliary_config/unclassified`。修改或删除既有文件时填写 `diff_summary`、`diff_evidence` 和原始摘要；不能用改动后的内容反推基线。
+
+`stage` 使用实际发生变更的 `01_coverpoints`、`02_norm_mapping`、`03_vm_resources`、`04_generator`、`05_build`、`06_contribution` 或 `07_final_report`。`change_events[].event` 使用上述 action 或 `restored/policy_violation`。事件字段见完整示例；`timestamp` 使用 ISO-8601，不可得填 null。没有事件才用空列表。
+
 1. 验证 manifest v2 顶层、files 和 change_events schema、枚举、必填说明及 workspace
    containment；稳定文件重算 SHA-256，deleted/mutable/self-referential 情况执行专门规则。
    顶层 `primary_contribution_tool` 填下例的 UCAgent ACT4 地址，标识本轮贡献的主要工具；每项 `origin` 仍写实际来源，不能把复用资产归为本轮原创。
@@ -144,7 +148,16 @@ files:
     sha256_before: null
     sha256_after: null
     hash_note: self-referential manifest
-change_events: []
+change_events:
+  - path: act4_assets/artifact.txt
+    event: created
+    stage: 01_coverpoints
+    timestamp: null
+    sha256_before: null
+    sha256_after: 38e2f84393baeb97ad9debdb0b096d4cceb12d9fc4204df0f351eb4fe919962f
+    content_summary: Wrote the initial example asset
+    reason: Record the first asset against the frozen baseline
+    evidence: sha256sum act4_assets/artifact.txt
 framework_integrity:
   protected_files_modified: []
   protected_files_deleted: []

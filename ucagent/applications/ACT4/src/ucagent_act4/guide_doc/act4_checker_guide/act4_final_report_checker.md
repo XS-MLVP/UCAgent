@@ -45,7 +45,7 @@ validation state 的 contribution readiness 和 generation scope。
 
 额外非必需链接不存在、外部 URL 无效、锚点错误，当前算法不做通用链接健康检查。
 标题存在不证明 chronology/non-claims 段落充分。可按
-[最终报告提纲](../act4_template/privileged_validation_handoff_template.md)填写并独立复核内容。
+[最终报告提纲](../design/privileged_validation_handoff.md)填写并独立复核内容。
 
 ## 完整报告示例
 

@@ -26,8 +26,9 @@ design_review、AI review 或 repair_plan；香山仅把适用的设计与限制
 逐项回答：规则及条件是什么、用什么状态和操作触发、观察什么结果、如何区分错误实现、
 如何恢复环境、哪些参数改变适用性。把规则关联到实际 covergroup/coverpoint，再关联到
 testcase descriptor、生成的 .S 和目标配置，而不是仅在多个文件中重复相同名称。
-`guide_doc/act4_template/native_asset_design_template.md` 给出完整的设计记录示例；
+`guide_doc/design/native_asset_design_example.md` 给出完整的设计记录示例；
 其中设计不代表已执行证据，实际文件和行号须从本轮输入获取。
+表驱动路线的 `reports/design_review.md` 以 `<Suite> native asset design record` 为一级标题，保持示例的四个二级标题和五列表头。三个叙述章节写实际范围、实现和验证边界；规则表按目标逐行填写五列，不留空。报告结构通过检查不代表规则已验证或覆盖已命中。
 
 coverage 的采样表达式要能观察意图，不能把“执行过指令”当作“所有结果均正确”。
 反过来，signature 检查通过也不证明覆盖点的每个 bin 都命中。组合场景不一定都有独立
@@ -64,7 +65,7 @@ norm tag，但必须说明来源与意图，不能发明规则编号。实现参
 生成草案时保留 `Generated/Assisted` 两个选项，不替专家选择。导入、复制、修复或在原路径重新生成的既有文件不新增这行；保留原作者和许可证。不把注释写进模板、注册元数据、`.S`、生成的 SV 或其他测试输出。其他贡献在清单和 PR 中说明。
 
 特权/场景型的 VM、CSR、guard、实验和 AI review 字段仍按
-`guide_doc/act4_template/privileged_test_generator_template.md` 执行，不因共用本指南而省略。
+`guide_doc/design/privileged_test_generator.md` 执行，不因共用本指南而省略。
 
 ## 4. 测试头决定哪些目标会运行测试
 

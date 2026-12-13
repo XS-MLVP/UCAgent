@@ -14,7 +14,9 @@ ucagent/applications/ACT4/
     plugin.py            插件注册
     checkers/            验收与确定性分析
     workflows/           三个工作流配置
-    guide_doc/           运行指南与模板
+    guide_doc/           运行契约、设计指南与完整示例
+    skills/              可选的规范到 coverpoint 设计方法
+    templates/           表驱动路线的设计记录空骨架
     scripts/             独立命令与接收方脚本
     handoff/             交付 README 和 Makefile 模板
     *.py                 资源、环境、生成和交付共用库
@@ -48,14 +50,14 @@ PYTHONPATH=ucagent/applications/ACT4/src:. python -m pytest ucagent/applications
 
 ## 资源和注册
 
-- `plugin.py` 声明四个独立工作流、各自的 checker、依赖和 guide_doc。
+- `plugin.py` 按工作流声明资源：两条生成路线共享设计 Skill，只有表驱动路线渲染设计记录；香山交付不加载两者。
 - `workflows/privileged_suite_generation.yaml` 保留 ITGen 七个资产阶段及其验收规则，
   使用插件 registry 的 checker 短名。
 - `checkers/` 包含原生输入/资产/验证、资产一致性、审查、switch、manifest 和最终报告校验。
-- `guide_doc/` 包含运行指南、checker 说明和阶段填写模板，仅在选择本工作流后复制。
-- 各阶段 `reference_files` 列出当前模板及所用 gate 的说明，保留原有 ACT4 原生输入。
+- `workflows/generation_stages.yaml` 只保存两条生成路线完全一致的独立计划、来源导入和修复阶段；入口 YAML 决定顺序和路线专属门槛。
+- `guide_doc/` 是关闭 Skill 时仍完整的运行契约。各阶段的 `reference_files` 指向当期必读说明，而不是将完整 schema 重复放入系统提示。
 - `guide_doc/act4_asset_authoring_guide.md` 集中维护生成机制、原生 API、测试选择和验证边界；
-  `act4_template/native_asset_design_template.md` 复用设计问题，不增加重复运行报告。
+  `design/native_asset_design_example.md` 复用设计问题，不增加重复运行报告。
   必需知识不放在可选 Skill 中；工作流只保留阶段动作和验收入口。
 - `test_headers.py` 为生成、review 和香山适配提供同一语法预检，保留 YAML 缩进并报告所有
   字段问题。它不执行输入源码、不替代固定版本 ACT 的 UDB 筛选和构建。
@@ -65,7 +67,7 @@ PYTHONPATH=ucagent/applications/ACT4/src:. python -m pytest ucagent/applications
 `itgen/checker/act4_*.py` 与相应指南及测试。原有 `work_itgen_<Suite>` 构建目录名继续使用。
 checker 使用包内导入，所有 Checker 构造函数调用核心基类初始化，不依赖
 `sys.path` 注入、ITGen checkout 或顶层模块别名。
-特权生成工作流为 11 阶段，新增独立的 8 阶段非特权指令生成工作流。原生输入、资产和隔离验证由 GenerationInputs、NativeAssets、NativeValidation 共同检查；特权 VM/签名门槛保留。资源 checker 固定共享输入，环境 checker 记录并复验工具，
+原生输入、资产和隔离验证由 GenerationInputs、NativeAssets、NativeValidation 共同检查；特权 VM/签名门槛保留。资源 checker 固定共享输入，环境 checker 记录并复验工具，
 原生验证只在子进程环境中信任本次临时 checkout 的 mise 配置，不放宽全局信任路径，也不要求为每个临时副本手工执行 trust。
 后续执行使用校验过的持久/临时工具 PATH。插件特有适配为
 checker 短名注册、manual 路径配置和静态规范引用；生成器独立性校验另外拒绝

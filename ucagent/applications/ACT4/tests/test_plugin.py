@@ -6,7 +6,8 @@ from pathlib import Path
 import tomllib
 
 import pytest
-import yaml
+
+from workflow_support import read_workflow
 
 from ucagent_act4.checkers.act4_generation_completion_checker import ACT4GenerationCompletionChecker
 from ucagent_act4.plugin import get_plugin
@@ -38,15 +39,17 @@ def test_plugin_descriptor_and_resources_validate() -> None:
     loaded = LoadedPlugin(plugin, plugin.name, "test")
     assert collect_plugin_resources([loaded]) == ([], [])
     docs, skills = collect_plugin_resources([loaded], (loaded, plugin.workflows[0]))
-    assert skills == []
+    assert skills == [(plugin.name, plugin.root / 'skills')]
     assert docs == [plugin.workflows[0].guide_doc_paths[0]]
+    handoff = next(item for item in plugin.workflows if item.name == 'xiangshan-v3-handoff')
+    assert not collect_plugin_resources([loaded], (loaded, handoff))[1] and handoff.template_dir is None
 
 
 def test_workflow_checker_arguments_construct_with_plugin_registry() -> None:
     """Construct all stage gates through the plugin's registered short names."""
     plugin = validate_plugin(get_plugin(), check_dependencies=False)
     workflow = plugin.workflows[0]
-    config = yaml.safe_load(workflow.config_file.read_text(encoding="utf-8"))
+    config = read_workflow(workflow.config_file)
     registry = create_plugin_checker_registry(
         [LoadedPlugin(plugin, plugin.name, "test")]
     )
@@ -63,7 +66,7 @@ def test_workflow_checker_arguments_construct_with_plugin_registry() -> None:
 def test_workflow_checker_names_are_plugin_short_names() -> None:
     """Keep the workflow independent of file-based checker import paths."""
     workflow = Path(get_plugin().workflows[0].config_file)
-    config = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+    config = read_workflow(workflow)
     classes = {
         checker["clss"]
         for stage in config["stage"]
@@ -93,21 +96,21 @@ def test_workflow_checker_names_are_plugin_short_names() -> None:
 def test_stages_reference_bundled_contracts() -> None:
     """Expose each gate's rules and the current artifact template before generation."""
     plugin = get_plugin()
-    workflow = yaml.safe_load(plugin.workflows[0].config_file.read_text(encoding="utf-8"))
+    workflow = read_workflow(plugin.workflows[0].config_file)
     templates = [
-        "privileged_coverpoints_template.md",
-        "privileged_coverpoints_template.md",
-        "privileged_vm_resource_template.md",
-        "privileged_test_generator_template.md",
-        "privileged_validation_handoff_template.md",
-        "privileged_validation_handoff_template.md",
-        "privileged_validation_handoff_template.md",
+        "privileged_coverpoints.md",
+        "privileged_coverpoints.md",
+        "privileged_vm_resource.md",
+        "privileged_test_generator.md",
+        "privileged_validation_handoff.md",
+        "privileged_validation_handoff.md",
+        "privileged_validation_handoff.md",
     ]
     asset_stages = [stage for stage in workflow["stage"][3:]
                     if stage["name"] not in {"prepare_environment", "prepare_generation_inputs", "review_audit", "review_repair", "validate_native_contribution", "plan_missing_capabilities", "verify_completed_capabilities"}]
     for stage, template in zip(asset_stages, templates, strict=True):
         references = stage["reference_files"]
-        assert f"guide_doc/act4_template/{template}" in references
+        assert f"guide_doc/design/{template}" in references
         for gate in stage["checker"]:
             checker = next(entry for entry in plugin.checkers if entry.__name__ == gate['clss'])
             guide_name = checker.__module__.rsplit('.', 1)[-1]
@@ -189,7 +192,7 @@ def test_workflow_startup_allows_environment_stage_to_prepare_tools(monkeypatch)
     plugin = get_plugin()
     for workflow in plugin.workflows:
         validate_workflow_dependencies(plugin.name, workflow)
-        config = yaml.safe_load(workflow.config_file.read_text(encoding="utf-8"))
+        config = read_workflow(workflow.config_file)
         preparation_index = 2 if workflow.name == "xiangshan-v3-handoff" else 3
         assert config["stage"][preparation_index]["name"] == "prepare_environment"
 
@@ -223,6 +226,8 @@ def test_agent_starts_with_complete_workflow(
     monkeypatch.delenv("ACT4_MANUAL_ROOT", raising=False)
     loaded = load_plugin(str(Path(__file__).resolve().parents[1]))
     workflow = next(item for item in loaded.plugin.workflows if item.name == workflow_name)
+    table = workflow_name == "unprivileged-suite-generation"
+    suite = "Zba" if table else "Sstc"
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     expected_manual = "riscv-isa-manual"
@@ -236,12 +241,12 @@ def test_agent_starts_with_complete_workflow(
         expected_manual = "riscv-isa-manual"
     if manual_setting == "override":
         expected_manual = str(tmp_path / "override manual")
-    settings = resolve_run_config({"schema_version": 1, "suite": "Sstc", "workflow": workflow_name,
+    settings = resolve_run_config({"schema_version": 1, "suite": suite, "workflow": workflow_name,
         "workspace": str(workspace), "upstream": {"manual_root": expected_manual}}, tmp_path)
     overrides.append({"act4_run": settings})
-    agent = VerifyAgent(
+    options = dict(
         workspace=str(workspace),
-        dut_name="Sstc",
+        dut_name=suite,
         output="act4_assets",
         workflow_config_file=str(workflow.config_file),
         applications=[f"{loaded.plugin.name}:{workflow.name}"],
@@ -252,18 +257,19 @@ def test_agent_starts_with_complete_workflow(
         no_embed_tools=True,
         no_history=True,
     )
+    agent = VerifyAgent(**options)
     try:
         stages = agent.stage_manager.stages
         review_gates = [checker for stage in stages for checker in stage.checker
                         if type(checker).__name__ == 'ACT4GenerationReviewChecker']
         assert [checker.phase for checker in review_gates] == ['audit', 'repair', 'final']
-        expected_stages, expected_checkers = (17, 48) if workflow_name == "privileged-suite-generation" else (14, 24)
+        expected_stages, expected_checkers = (14, 26) if table else (17, 48)
         assert stages[-1].checker[-1].__class__.__name__ == 'ACT4ReviewPackageChecker'
         gates = [(type(item).__name__, getattr(item, 'phase', None)) for item in stages[-1].checker]
         assert gates.index(('ACT4GenerationRunChecker', 'final')) < gates.index(('ACT4ReviewPackageChecker', 'prepare'))
         assert gates.index(('ACT4ReviewPackageChecker', 'prepare')) < gates.index(('ACT4FinalReportChecker', None))
         assert gates[-1] == ('ACT4ReviewPackageChecker', 'publish')
-        assert 'act4_assets/Sstc-expert-review.zip' in stages[-1].output_files
+        assert f'act4_assets/{suite}-expert-review.zip' in stages[-1].output_files
         assert len(stages) == expected_stages
         assert len([checker for stage in stages for checker in stage.checker]) == expected_checkers
         assert [checker.phase for stage in stages for checker in stage.checker if isinstance(checker, ACT4GenerationCompletionChecker)] == ["plan", "generated", "verify", "verify"]
@@ -280,30 +286,30 @@ def test_agent_starts_with_complete_workflow(
         with pytest.raises(ValueError, match='Required workflow MCP tools.*EditTextFile'):
             _collect_mcp_tools(agent, no_file_ops=True)
         exposed = {tool.name: tool for tool in _collect_mcp_tools(agent, no_file_ops=False)}
-        plan = 'act4_assets/intermediate/Sstc/review/isa-plan.yaml'
+        plan = f'act4_assets/intermediate/{suite}/review/isa-plan.yaml'
         (workspace / plan).parent.mkdir(parents=True, exist_ok=True)
         status_args = {'action': 'status', 'document': 'isa-plan'}
         assert 'EditTextFile' in exposed['ACT4ReviewDocument'].invoke(status_args)['next_action']
         early_update = exposed['ACT4ReviewDocument'].invoke({'action': 'update', 'document': 'isa-plan'})
         assert not early_update['ok'] and 'EditTextFile' in early_update['next_action']
-        exposed['EditTextFile'].invoke({'path': plan, 'content': 'suite: Sstc\n'})
-        assert (workspace / plan).read_text() == 'suite: Sstc\n'
+        exposed['EditTextFile'].invoke({'path': plan, 'content': f'suite: {suite}\n'})
+        assert (workspace / plan).read_text() == f'suite: {suite}\n'
         assert 'Call Check' in exposed['ACT4ReviewDocument'].invoke(status_args)['next_action']
         protected = 'act4-inputs/isa-plan.yaml'
         (workspace / protected).parent.mkdir(exist_ok=True)
         exposed['EditTextFile'].invoke({'path': protected, 'content': 'suite: Sstc\n'})
         assert not (workspace / protected).exists()
-        assert agent.cfg.template == ""
+        assert agent.cfg.template == ("instruction_design" if table else "")
         assert [tool.name for tool in agent.tool_list_plugin] == ["ACT4ReviewDocument", "ACT4DeliveryPreflight", "ACT4Resources"]
         assert all(tool.generation for tool in agent.tool_list_plugin if tool.name == "ACT4Resources")
-        assert '"test_suite": "Sstc"' in agent.workflow_template_context["ACT4_SUITE_SCOPE"]
+        assert f'"test_suite": "{suite}"' in agent.workflow_template_context["ACT4_SUITE_SCOPE"]
         assert "{ACT4_SUITE_SCOPE}" not in agent.cfg.mission.prompt.system
-        assert '"test_suite": "Sstc"' in agent.cfg.mission.prompt.system
+        assert f'"test_suite": "{suite}"' in agent.cfg.mission.prompt.system
         guide = workspace / "guide_doc"
         assert (guide / "act4_privileged_suite_workflow_guide.md").is_file()
-        assert (guide / "act4_template/README.md").is_file()
+        assert (guide / "design/README.md").is_file()
         assert (guide / "act4_asset_authoring_guide.md").is_file()
-        assert (guide / "act4_template/native_asset_design_template.md").is_file()
+        assert (guide / "design/native_asset_design_example.md").is_file()
         for stage in agent.cfg.stage:
             for reference in stage.reference_files:
                 if reference.startswith("guide_doc/"):
@@ -315,11 +321,29 @@ def test_agent_starts_with_complete_workflow(
         input_task = "\n".join(next(stage.task for stage in agent.cfg.stage if stage.name == "prepare_generation_inputs"))
         assert "discover" in input_task and "extend" in input_task and "manual_exclusions" in input_task
         assert "Skill" not in input_task and ".ucagent/skills" not in input_task
+        skill = 'ext/act4/rule-to-coverpoint'
+        assert (workspace / '.ucagent/skills' / skill / 'SKILL.md').is_file() is skill_enabled
+        assert [stage.name for stage in stages if skill in stage.skill_list] == (
+            [('instruction_plan' if table else 'coverpoints file generation and testplan optimization')] if skill_enabled else [])
         if not skill_enabled:
             assert not (workspace / ".ucagent/skills").exists()
-            assert not any(stage.get_value("skill_list", []) for stage in agent.cfg.stage)
+        report = workspace / f'act4_assets/intermediate/{suite}/reports/design_review.md'
+        assert report.is_file() is table
+        if table:
+            assert f'# {suite} native asset design record' in report.read_text()
+            gates = [checker for stage in stages for checker in stage.checker if type(checker).__name__ == 'ACT4DesignReviewChecker']
+            assert len(gates) == 2 and all(not gate.do_check(is_complete=True)[0] for gate in gates)
+            completed = (guide / 'design/native_asset_design_example.md').read_text()
+            report.write_text(completed)
+            assert all(gate.do_check(is_complete=True)[0] for gate in gates)
     finally:
         agent._startup_cleanup.close()
+    if table and manual_setting == 'default':
+        resumed = VerifyAgent(**options)
+        try:
+            assert report.read_text() == completed
+        finally:
+            resumed._startup_cleanup.close()
 
 
 def configured_generation(workspace, output="act4_assets", manual="riscv-isa-manual"):

@@ -1,5 +1,5 @@
 
-# Native asset design record
+# Zba native asset design record
 
 This completed example illustrates one Zba sh1add scenario, not the entire suite.
 It is a design example, not execution evidence. For generation, adapt these sections into

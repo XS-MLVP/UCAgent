@@ -115,7 +115,7 @@ generation_scope 和实验清单检查，signature_progress_mode=warning。
 - sail_coverage.passed 的一致性检查不读取 UCDB/VDB 来证明命中；coverage 与 signature
   可以选择不同模型，仍须分别保留真实命令与证据，不能把 signature 通过写成 coverage 命中。
 
-使用[验证模板](../act4_template/privileged_validation_handoff_template.md)保留原始执行证据，
+使用[验证模板](../design/privileged_validation_handoff.md)保留原始执行证据，
 区分 signature ELF 运行、最终 ELF 生成和 DUT 执行。
 
 ## 完整参考运行记录示例
@@ -150,5 +150,5 @@ SUCCESS
 
 该链证明格式与区间记录数一致，不证明最终 ELF 已在 DUT 上执行，也不证明动态 coverage。
 validation state 的完整字段按
-`guide_doc/act4_template/privileged_validation_handoff_template.md` 填写，最终报告按
+`guide_doc/design/privileged_validation_handoff.md` 填写，最终报告按
 `guide_doc/act4_checker_guide/act4_final_report_checker.md` 的完整示例组织。

@@ -76,5 +76,5 @@ TestChunk API、自动拆分及 mapping linkage。
 
 intent 由作者声明，checker 不从规范推导 selector/operation/outcome 的正确性；
 同时写错 SV 和 intent 仍可能通过。AST lifecycle 检查不能证明所有执行路径返回 TestChunk，
-也不能完整验证 CSR 数据流。静态检查须结合[generator 模板](../act4_template/privileged_test_generator_template.md)
+也不能完整验证 CSR 数据流。静态检查须结合[generator 模板](../design/privileged_test_generator.md)
 要求的源码和运行审查。

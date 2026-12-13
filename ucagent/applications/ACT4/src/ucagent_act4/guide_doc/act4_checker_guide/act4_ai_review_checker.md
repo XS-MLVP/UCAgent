@@ -61,5 +61,5 @@ blocking issue 彼此一致。
 仍使阶段属于阻塞，不能用它表示可选 coverage 未运行。
 
 commands/evidence 为报告声明，不会执行或核验其历史；reviewer=ai 约束也不扫描整个自然语言
-报告中的“人工审批”表述。与[验证交付模板](../act4_template/privileged_validation_handoff_template.md)
+报告中的“人工审批”表述。与[验证交付模板](../design/privileged_validation_handoff.md)
 中的真实命令和其他 checker 证据共同审查。

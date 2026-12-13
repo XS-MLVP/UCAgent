@@ -6,6 +6,8 @@ import re
 
 import yaml
 
+from workflow_support import read_workflow
+
 from ucagent_act4.attribution import SOURCE_COMMENT
 from ucagent_act4.checkers.act4_file_manifest_checker import ACT4FileManifestChecker
 from ucagent_act4.checkers.act4_final_report_checker import ACT4FinalReportChecker
@@ -37,7 +39,7 @@ def test_shared_authoring_header_is_a_complete_native_example() -> None:
     result = inspect_test_header(examples[0], "documented-example.S")
     assert not result["findings"], result
     assert SOURCE_COMMENT in guide.splitlines() and SOURCE_COMMENT not in examples[0]
-    template = GUIDES / 'act4_template/privileged_test_generator_template.md'
+    template = GUIDES / 'design/privileged_test_generator.md'
     assert SOURCE_COMMENT in template.read_text(encoding='utf-8').splitlines()
     assert result["metadata"]["REQUIRED_EXTENSIONS"][-1] == ["Sm", "U"]
     assert result["metadata"]["params"]["NUM_PMP_ENTRIES"] == ">0"
@@ -47,11 +49,12 @@ def test_all_workflows_expose_shared_guidance_without_skills() -> None:
     """Share the task contract while keeping the independent review plan free of asset guidance."""
     shared = "guide_doc/act4_asset_authoring_guide.md"
     for workflow in get_plugin().workflows:
-        config = yaml.safe_load(workflow.config_file.read_text(encoding="utf-8"))
+        config = read_workflow(workflow.config_file)
         assert any(shared in stage.get("reference_files", []) for stage in config["stage"])
-        assert not any(stage.get("skill_list") for stage in config["stage"])
-        assert not workflow.skill_paths
-        assert (workflow.guide_doc_paths[0] / "act4_template/native_asset_design_template.md").is_file()
+        recommendations = [stage for stage in config["stage"] if stage.get("skill_list")]
+        assert all(stage["force_use_skill"] is False and shared in stage["reference_files"] for stage in recommendations)
+        assert bool(recommendations) == bool(workflow.skill_paths) == workflow.name.endswith("suite-generation")
+        assert (workflow.guide_doc_paths[0] / "design/native_asset_design_example.md").is_file()
         if workflow.name.endswith("suite-generation"):
             plan = next(stage for stage in config["stage"] if stage["name"] == "review_plan")
             assert shared not in plan["reference_files"]
@@ -60,11 +63,11 @@ def test_all_workflows_expose_shared_guidance_without_skills() -> None:
 def test_runtime_heading_spacing() -> None:
     """Keep runtime Markdown headings separated even inside fenced examples."""
     violations = []
-    for path in GUIDES.rglob("*.md"):
+    for path in (path for folder in (GUIDES, GUIDES.parent / 'skills', GUIDES.parent / 'templates') for path in folder.rglob('*.md')):
         lines = path.read_text(encoding="utf-8").splitlines()
         for index, line in enumerate(lines):
             if re.match(r"^#{1,6}\s", line) and (index == 0 or lines[index - 1].strip()):
-                violations.append(f"{path.relative_to(GUIDES)}:{index + 1}")
+                violations.append(f"{path.relative_to(GUIDES.parent)}:{index + 1}")
     assert not violations, violations
 
 
@@ -122,7 +125,7 @@ def test_final_report_guide_complete_example(tmp_path: Path) -> None:
     report_path.write_text(report_text, encoding="utf-8")
     manifest = state.parent / "H_file_manifest.yaml"
     manifest.write_text(yaml.safe_dump({"baseline": {"git_head": None}, "files": [], "contribution_set": []}), encoding="utf-8")
-    workflow = yaml.safe_load(get_plugin().workflows[0].config_file.read_text(encoding="utf-8"))
+    workflow = read_workflow(get_plugin().workflows[0].config_file)
     gate = next(
         gate for gate in workflow["stage"][-1]["checker"]
         if gate["clss"] == "ACT4FinalReportChecker"

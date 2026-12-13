@@ -18,7 +18,7 @@ ACT4 测试资产。初学者可以按章节顺序阅读；熟悉 ACT4 的工程
 - 先完成 `guide_doc/act4_resources_guide.md` 的资源准备，再准备工具环境；共享规范用 ACT4Resources 读取，写操作仅使用独立 ACT checkout；
 - 最终入口为 `{OUT}/final.md`，索引 `{OUT}/prs/` 的逐问题补丁、提交说明和证据；`{OUT}/changes.patch` 保留整组差异；
 - [当前 ACT4 checker 总览](act4_checker_guide/README.md)；
-- [阶段设计模板](act4_template/README.md)：coverage、generator、VM/resource、验证与交付；
+- [阶段设计指南](design/README.md)：coverage、generator、VM/resource、验证与交付；
 - `workflows/privileged_suite_generation.yaml`；
 - 各 checker 的实现位于 `ucagent_act4/checkers/act4_*.py`，其单元测试位于
   `ucagent/applications/ACT4/tests/test_act4_*.py`。
@@ -26,7 +26,7 @@ ACT4 测试资产。初学者可以按章节顺序阅读；熟悉 ACT4 的工程
 本文所说的“通过”始终是某个明确 gate 在其证据边界内通过，不是对完整 ISA
 certification、外部 DUT 或人工审批的统称。
 
-选择插件工作流后，本指南和阶段填写模板自动复制到工作区 `guide_doc/`，
+选择本工作流后，本指南和阶段设计参考自动复制到工作区 `guide_doc/`，
 不加载 UCAgent 通用指南，也不渲染输出代码模板。按阶段显式阅读这些资料；更新文档
 不会自动改变任务提示或 checker 参数。本文描述现有配置与实现，具体测试接口仍以
 每轮冻结 ACT4 为准。
@@ -606,7 +606,7 @@ make coverage
 ### 9.5 validation state
 
 阶段输出 `{DUT}_validation_state.yaml`。完整填写提纲见
-[验证与交付模板](act4_template/privileged_validation_handoff_template.md)，不能省略
+[验证与交付模板](design/privileged_validation_handoff.md)，不能省略
 当前配置要求的 `reference_model_evaluation`：
 
 | 字段 | 内容与判定 |
