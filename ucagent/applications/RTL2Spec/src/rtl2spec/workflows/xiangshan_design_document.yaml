@@ -1,6 +1,11 @@
 template: null
 template_overwrite:
   XS_CONFIG: '$(XIANGSHAN_CONFIG: DefaultConfig)'
+multi:
+  sub:
+    roles:
+      worker:
+        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, RTL2SpecCommand]
 tools:
   selected_tools:
   - RoleInfo
@@ -33,7 +38,6 @@ write_dirs:
 un_write_dirs:
 - '{GUIDE_DOC}'
 - inputs
-- .ucagent/.rtl2spec_receipt_key
 - third_party/XiangShan/src/main/scala
 guide_doc:
   enable: true

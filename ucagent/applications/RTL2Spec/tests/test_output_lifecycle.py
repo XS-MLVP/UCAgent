@@ -131,7 +131,6 @@ def test_output_arriving_during_compilation_is_preserved(workspace, monkeypatch)
         generate(workspace, "Sbuffer", "DefaultConfig")
     assert old.read_text() == "External document\n"
     assert not (workspace / "outputs/evidence").exists()
-    assert not (workspace / ".ucagent/.rtl2spec_receipt_key").exists()
 
 
 @pytest.mark.parametrize("field,value", [("version", "v1.0.0"), ("change_type", "Patch"), ("summary", "Update")])

@@ -111,15 +111,15 @@ def test_prepare_preserves_unaffected_answers_and_removes_deleted_behavior(artif
     assert [b["id"] for b in json.loads(path.read_text())["behaviors"]] == ["P-FORWARD"]
 
 
-@pytest.mark.parametrize("defect", ["schema", "signature", "unknown", "duplicate", "fingerprint"])
-def test_invalid_previous_review_is_never_resigned(artifacts, defect):
-    """Forged baseline or behavior identity must fail before a fresh baseline is published."""
+@pytest.mark.parametrize("defect", ["schema", "baseline", "unknown", "duplicate", "fingerprint"])
+def test_invalid_previous_review_is_never_reused(artifacts, defect):
+    """An incomplete baseline or inconsistent behavior identity cannot authorize reuse."""
     path = artifacts / "outputs/semantic_review.json"
     value = json.loads(path.read_text())
     if defect == "schema":
         value["schema_version"] = 0
-    elif defect == "signature":
-        value["baseline"]["document_sha256"] = "forged"
+    elif defect == "baseline":
+        del value["baseline"]["behavior_fingerprints"]
     elif defect == "unknown":
         value["behaviors"][0]["id"] = "P-UNKNOWN"
     elif defect == "duplicate":
@@ -142,20 +142,20 @@ def test_concurrent_review_inputs_preserve_external_edit(artifacts, monkeypatch,
     paths = {"design": design, "manifest": artifacts / "outputs/evidence/manifest.json",
              "source": artifacts / "outputs/evidence/Sbuffer.sv", "review": review_path}
     before = review_path.read_bytes()
-    original_receipt = review.receipt
+    original_sources = review.review_sources
     changed = []
 
-    def edit_when_signing(root, value, **kwargs):
-        """Model an external edit after the previous answers were read."""
-        result = original_receipt(root, value, **kwargs)
-        if kwargs.get("sign"):
+    def edit_after_capture(*args, **kwargs):
+        """Model an external edit after the source baseline was captured."""
+        result = original_sources(*args, **kwargs)
+        if not changed:
             path = paths[target]
             external = path.read_bytes() + b"\nConcurrent external edit.\n"
             path.write_bytes(external)
             changed.append(external)
         return result
 
-    monkeypatch.setattr(review, "receipt", edit_when_signing)
+    monkeypatch.setattr(review, "review_sources", edit_after_capture)
     with pytest.raises(ValueError, match="changed while preparing"):
         review.prepare_review(artifacts, "Sbuffer", "DefaultConfig")
     assert paths[target].read_bytes() == changed[0]
@@ -163,7 +163,7 @@ def test_concurrent_review_inputs_preserve_external_edit(artifacts, monkeypatch,
 
 
 def test_source_change_between_validation_and_baseline_is_rejected(artifacts, monkeypatch):
-    """The new baseline must not sign source bytes different from the already checked manifest."""
+    """The baseline must reference the same source bytes as the checked manifest."""
     original = review.validate_evidence
     target = artifacts / "outputs/semantic_review.json"
     before = target.read_bytes()

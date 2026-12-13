@@ -1,15 +1,18 @@
-"""Prepare picker inputs and byte-preserving document handoff for default UnityTest."""
+"""Prepare Picker inputs and a byte-preserving document handoff for ToffeeUT."""
 
 from __future__ import annotations
 
 import json
+import ast
 import os
-import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+from ucagent.core.workspace.preparation import picker_export_command
 
 from .evidence import local_path, read_json
 from .generic_evidence import generic_input_preflight
@@ -75,42 +78,21 @@ def generation_inputs(workspace: Path, module: str, config: str, fresh: bool,
     return rtl, filelist
 
 
-def parameter_template(parameters: dict, module: str, directory: Path) -> Path:
-    """Copy the picker-advertised template and override the single native DUT instance."""
-    result = subprocess.run(["picker", "export", "--help"], capture_output=True, text=True, check=True)
-    match = re.search(r"--sdir,--source_dir\s+TEXT\s+\[([^\]\n]+)\]", result.stdout)
-    if not match:
-        raise ValueError("picker does not advertise its --sdir template directory; cannot apply parameters")
-    source = Path(match[1])
-    top = source / "lib/top.sv"
-    if not top.is_file():
-        raise ValueError(f"picker template is missing: {top}")
-    original = top.read_bytes()
-    marker = b"{{__INNER_MODULES__}}"
-    if original.count(marker) != 1:
-        raise ValueError(f"Unsupported picker top template: {top}")
-    makefile = source / "lib/Makefile"
-    make_original = makefile.read_bytes()
-    source_argument = b"--source_dir {{__GENERATOR_TEMPLATE_PATH__}}/mem_direct"
-    if make_original.count(source_argument) != 1:
-        raise ValueError(f"Unsupported picker mem_direct template: {makefile}")
-    shutil.copytree(source, directory)
-    (directory / "lib/Makefile").write_bytes(make_original.replace(
-        source_argument, b'--source_dir "{{__GENERATOR_TEMPLATE_PATH__}}/mem_direct"'))
-    overrides = "\n".join(f"defparam {module}.{name} = {value};" for name, value in parameters.items())
-    (directory / "lib/top.sv").write_bytes(original.replace(marker, marker + b"\n\n" + overrides.encode()))
-    return directory
-
-
 def prepare_hardware(workspace: Path, verification: Path, source: Path, module: str,
-                     config: str, *, generic: bool, fresh: bool) -> None:
-    """Build only Verilator/FST, keeping full compilation inputs out of analysis scope."""
-    for tool in ("picker", "verilator"):
-        if not shutil.which(tool):
+                     config: str, *, generic: bool, fresh: bool, simulator="verilator") -> None:
+    """Build the selected SystemVerilog backend, preserving the original compilation inputs."""
+    if simulator not in ("verilator", "vcs", "uvs"):
+        raise ValueError("RTL2Spec hands off SystemVerilog to verilator/vcs/uvs; use ToffeeUT directly for GSim FIRRTL inputs")
+    environment = os.environ.copy()
+    environment["PATH"] = str(Path(sys.executable).parent) + os.pathsep + environment.get("PATH", "")
+    if sys.prefix != sys.base_prefix:
+        environment["VIRTUAL_ENV"] = sys.prefix
+    for tool in ("picker", simulator):
+        if not shutil.which(tool, path=environment["PATH"]):
             raise ValueError(f"Required executable not found in PATH: {tool}")
     logs = verification / ".rtl2spec-preparation"
     if logs.exists() or logs.is_symlink():
-        raise ValueError(f"Existing preparation: {logs}; preserve it and choose a new UnityTest workspace")
+        raise ValueError(f"Existing preparation: {logs}; preserve it and choose a new ToffeeUT workspace")
     analysis = verification / f"{module}_RTL"
     if analysis.is_symlink():
         raise ValueError(f"Analysis directory is redirected: {analysis}")
@@ -148,24 +130,54 @@ def prepare_hardware(workspace: Path, verification: Path, source: Path, module: 
         if not target.exists():
             with target.open("xb") as stream:
                 stream.write(path.read_bytes())
-    command = ["picker", "export", "--fs", str(filelist), "--sim", "verilator", "--rw", "1", "--sname", module,
-               "--tdir", str(verification) + os.sep, "-c", "-w", str(verification / module / f"{module}.fst")]
-    if parameters:
-        template = parameter_template(parameters, module, logs / "picker-template")
-        command += ["--sdir", str(template)]
-        for name, value in parameters.items():
-            command += [f"--sflag=-G{name}={value}"]
-    environment = os.environ.copy()
-    environment["PATH"] = str(Path(sys.executable).parent) + os.pathsep + environment.get("PATH", "")
-    if sys.prefix != sys.base_prefix:
-        environment["VIRTUAL_ENV"] = sys.prefix
+    command = picker_export_command(verification, module, module, "", simulator, filelist_path=filelist)
+    for name, value in parameters.items():
+        command.extend(["--rtl-param", f"{name}={value}"])
     run_logged(command, workspace, logs / "picker.log", env=environment)
     package = verification / module
     readme = package / "README.md"
+    entry, library = package / "__init__.py", package / f"libUT{module}.so"
+    failure = f"Expected Picker DUT{module} ({simulator}) and {library}; inspect {logs / 'picker.log'}"
+    if (any(path.is_symlink() for path in (package, entry, library, readme))
+            or not entry.is_file() or not library.is_file()):
+        raise ValueError(failure)
+    try:
+        wrapper_tree = ast.parse(entry.read_text(encoding="utf-8"), filename=str(entry))
+    except (OSError, SyntaxError) as error:
+        raise ValueError(f"{failure}: invalid Picker wrapper") from error
+    classes = [node for node in wrapper_tree.body
+               if isinstance(node, ast.ClassDef) and node.name == f"DUT{module}"]
+    class_assignments = [node.value for cls in classes for node in cls.body
+                         if isinstance(node, (ast.Assign, ast.AnnAssign))
+                         and any(isinstance(target, ast.Name) and target.id == "SIMULATOR"
+                                 for target in (node.targets if isinstance(node, ast.Assign) else [node.target]))]
+    module_assignments = [node.value for node in wrapper_tree.body
+                          if isinstance(node, (ast.Assign, ast.AnnAssign))
+                          and any(isinstance(target, ast.Name) and target.id == "SIMULATOR"
+                                  for target in (node.targets if isinstance(node, ast.Assign) else [node.target]))]
+    selected_assignment = (class_assignments[-1] if class_assignments else
+                           module_assignments[-1] if module_assignments else None)
+    declared_simulator = (selected_assignment.value if isinstance(selected_assignment, ast.Constant)
+                          and isinstance(selected_assignment.value, str) else None)
+    if len(classes) != 1 or declared_simulator != simulator:
+        raise ValueError(f"{failure}: static SIMULATOR declaration does not match selected backend")
+    # An early exit from wrapper initialization is not a successful import.
+    log = logs / "package-import.log"
+    probe = [sys.executable, "-P", "-B", str(Path(__file__).with_name("package_probe.py")),
+             str(package), simulator]
+    with log.open("xb") as stream, tempfile.TemporaryFile() as receipt:
+        try:
+            result = subprocess.run([*probe, str(receipt.fileno())], cwd=verification, env=environment,
+                                    pass_fds=(receipt.fileno(),), stdout=stream, stderr=subprocess.STDOUT,
+                                    check=False, timeout=60)
+        except subprocess.TimeoutExpired as error:
+            raise ValueError(f"Picker package import timed out. Inspect {log}") from error
+        receipt.seek(0)
+        if result.returncode or receipt.read(3) != b"OK":
+            raise ValueError(f"{failure} and {log}")
     requirement = f"\n# {module}\n\nTarget: {module}\n\nConfiguration: {config}\n\nDocuments: ../{module}_Doc/\n\nAnalysis sources: ../{module}_RTL/\n".encode()
     with readme.open("ab") as stream:
         stream.write(requirement)
     if generic and (base / "README.md").is_file():
         with readme.open("ab") as stream:
             stream.write(b"\n\n" + (base / "README.md").read_bytes())
-    run_logged([sys.executable, str(package / "example.py")], package, logs / "example.log")

@@ -33,7 +33,7 @@
 
 ## 完整记录示例
 
-下例展示单个组合行为的完整记录。摘要、行为指纹和签名为演示值，实际 baseline 必须使用 review 为本次工件生成的值，不能复制演示值。
+下例展示单个组合行为的完整记录。摘要和行为指纹为演示值，实际 baseline 必须使用 review 为本次工件生成的值，不能复制演示值。
 
 ```json
 {
@@ -48,8 +48,7 @@
     },
     "behavior_fingerprints": {
       "P-FORWARD": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-    },
-    "signature": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
   },
   "behaviors": [
     {

@@ -4,11 +4,8 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import hmac
 import json
-import os
 import re
-import secrets
 import subprocess
 from pathlib import Path
 
@@ -18,6 +15,11 @@ PORT_RE = re.compile(
 )
 MODULE_DECL_RE_TEMPLATE = r"^\s*(?:(?:abstract|case|final|sealed|private|protected)\s+)*(?:class|object|trait)\s+{name}\b"
 RELATED_SOURCES_KEY = "related_sources"
+COMMON_MANIFEST_FIELDS = {
+    'schema_version', 'generated_at', 'module', 'config', 'source_state', 'generation_status',
+    'command', 'generator_flags', 'tool_versions', RELATED_SOURCES_KEY, 'rtl_source', 'rtl_sha256',
+    'port_count', 'port_counts', 'ports_file',
+}
 
 
 def parse_ports(text: str, module: str) -> list[dict[str, object]]:
@@ -152,41 +154,6 @@ def collect_related_sources(
     return records
 
 
-def receipt(root: Path, value: dict, *, sign: bool = False) -> dict:
-    """Sign tool-owned evidence, or verify it without creating missing keys."""
-    key_file = local_path(root, ".ucagent/.rtl2spec_receipt_key")
-    if sign and not key_file.exists():
-        key_file.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            descriptor = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(secrets.token_bytes(32))
-    try:
-        key = key_file.read_bytes()
-    except OSError as exc:
-        raise ValueError(
-            "tool receipt key missing; regenerate evidence with RTL2SpecCommand"
-        ) from exc
-    if len(key) != 32:
-        raise ValueError(
-            "invalid tool receipt key; restore the workspace runtime state"
-        )
-    payload = {k: v for k, v in value.items() if k != "signature"}
-    signature = hmac.new(
-        key,
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode(),
-        hashlib.sha256,
-    ).hexdigest()
-    if not sign and not hmac.compare_digest(signature, str(value.get("signature", ""))):
-        raise ValueError(
-            "invalid tool receipt; regenerate the affected evidence with RTL2SpecCommand"
-        )
-    return {**payload, "signature": signature}
-
-
 def source_state(root: Path) -> dict:
     """Identify a clean XiangShan checkout, including all initialized submodules."""
     source = local_path(root, "third_party/XiangShan")
@@ -225,12 +192,11 @@ def validate_evidence(
     """Recompute source identity, RTL hash, and ports instead of trusting authored text."""
     folder = local_path(root, output_root(root, output_dir) / "evidence")
     manifest = read_json(local_path(root, folder / "manifest.json"))
-    receipt(root, manifest)
     if (
         manifest.get("schema_version"),
         manifest.get("module"),
         manifest.get("config"),
-    ) != (2, module, config):
+    ) != (2, module, config) or manifest.keys() != COMMON_MANIFEST_FIELDS | {'xiangshan_commit'}:
         raise ValueError(
             f"{folder}/manifest.json: expected schema 2, module {module}, config {config}"
         )
@@ -266,6 +232,8 @@ def validate_evidence(
             "then restart generation"
         )
     rtl = local_path(root, folder / f"{module}.sv")
+    if manifest['rtl_source'] != rtl.name or manifest['ports_file'] != 'ports.csv':
+        raise ValueError(f'{folder}/manifest.json: expected {rtl.name} and ports.csv; regenerate evidence')
     if not rtl.is_file() or digest(rtl) != manifest.get("rtl_sha256"):
         raise ValueError(
             f"{rtl}: actual RTL is missing or its hash changed; regenerate evidence"
