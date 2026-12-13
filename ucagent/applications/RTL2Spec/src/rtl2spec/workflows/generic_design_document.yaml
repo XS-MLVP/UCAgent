@@ -1,4 +1,6 @@
 template: null
+fmagent:
+  enabled: false
 runtime_options:
   rtl2spec_export_figures: false
 template_overwrite:
@@ -57,7 +59,7 @@ mission:
       使用 RTL2SpecCommand 的 generic_evidence、generic_related_sources、generic_ports、generic_metadata、generic_review、generic_finalize
       操作。generic_preflight 用于独立排查输入；generic_validate 用于草稿诊断，generic_lint 用于复核记录诊断；正常收尾只需 generic_finalize 后 Complete，失败时再按诊断修订。
 
-      正文区分入口接受、目标接受和响应消费；逐项确认存储、旁路、实时配置、复位和环境假设。正文逻辑接口名可以独立于 RTL 名称，附录 A 必须精确映射 ports.csv 每个端口及其方向/位宽。
+      正文区分入口接受、目标接受和响应消费；逐项确认存储、旁路、实时配置、复位和环境假设。正文逻辑接口名可以独立于 RTL 名称，信号说明必须精确映射 ports.csv 每个端口及其方向/位宽。
 
       开始前确认 {OUT} 无旧产物；已有产物需按用户授权清理或另选输出目录。同一次运行允许修订本次文档。不得修改 DUT 输入源码、guide_doc 或检查脚本；无法确认的内容登记 OPEN-*。
 
@@ -100,12 +102,13 @@ stage:
   - 按 guide_doc/design_document_guide.md 的“画一张能复核的图”选择边界、通路或单事务图；简单直连可不画。计划只引用图号并说明采样与判定。启用 Skill 时可参考 evidence-figures，否则直接按该指南操作。
   - 若启用 Skill，可用 ListSkill 和 ReadTextFile 参考行为到检查点的方法；否则直接按 guide_doc/verification_plan_guide.md 将行为对应到检查、场景与覆盖。
   - 有架构依据时，先说明 DUT 在系统中的位置、对端、功能组职责和责任边界；只有 RTL 时只描述可证实的逻辑接口，不猜系统连接。仅依据权威定义或用户声明填写标准协议，列出本设计支持与不支持的特性；多阶段事务写清正常、等待、失败和恢复分支。
-  - 正文逐组说明接口用途，已提供 purpose 时保留原文。仅有 RTL 的接口按实际驱动和采样关系归组。附录 A 的端口映射表中每组端口连续排列，保留 IO-ID 和证据位置。按 guide_doc/interface_definition.md 逐项核对接口规则和信号属性，填写实现 E-* 或待确认的 OPEN-*。
+  - 正文逐组说明接口用途，已提供 purpose 时保留原文。仅有 RTL 的接口按实际驱动和采样关系归组。信号说明的端口映射表中每组端口连续排列，保留 IO-ID 和证据位置。按 guide_doc/interface_definition.md 逐项核对接口规则和信号属性，填写实现 E-* 或待确认的 OPEN-*。
   - 有软件寄存器、等待事务或配置门控时，按 guide_doc/peripheral_example.md 的适用部分写字段访问、逐拍结果、集成责任及操作步骤；不从示例推断 DUT 能力。
-  - 在附录 C 声明软件寄存器映射是否适用；有分次访问、计数边界时，参照 guide_doc/counter_example.md 核对快照、提交沿及定量算例。
-  - 按 guide_doc/design_document_guide.md 填写 {OUT}/{DUT}_design_document_zh.md，删除模板说明和占位符；正文按 P-* 定义职责、激励、结果、时序、边界及配置行为。附录 A 的端口名称、方向和位宽须与本次构建完全一致。
+  - 按产品概述、功能说明、参数说明、信号说明、寄存器说明、使用流程、验证说明、集成注意事项的顺序编写，开放项和证据集中在追溯附录。在“寄存器说明”裁定有无软件地址空间；有分次访问、计数边界时，参照 guide_doc/counter_example.md 核对快照、提交沿及定量算例。
+  - 按 guide_doc/design_document_guide.md 填写 {OUT}/{DUT}_design_document_zh.md，删除模板说明和占位符；功能说明按 P-* 定义职责、激励、结果、时序、边界及配置行为。信号说明的端口名称、方向和位宽须与本次构建完全一致。
   - 按 guide_doc/verification_plan_guide.md 单独填写 {OUT}/{DUT}_verification_plan_zh.md，写验证策略、检查点、覆盖、属性、签核和测试场景；用 P-*、E-* 和 OPEN-* 引用设计文档，不重复制表。
   - 对照两份草稿：每个 P-* 有对应 CK 或明确的未关闭规划缺口；E-*、OPEN-* 回指设计文档的唯一条目，签核状态与实际执行一致。
+  - 按 guide_doc/design_document_guide.md 的“读者在哪里需要图或表”将图表放在对应子节。值得画但证据不足的视图就地登记专家补图，写明关联开放项、原因、所缺输入和专家验收动作；简单逻辑不必强行配图。
   - 逐个接口区分握手边界、资源占用和释放；明确旁路触发、配置锁存/实时属性、复位恢复及环境假设；Testplan、Coverage 和场景与 P-* 一致。等待/空选择覆盖按有效等待条件采样，不要求不存在的完成握手。
   - 按 guide_doc/quality_review_guide.md 生成 {OUT}/{DUT}_document_quality_review.md，完整填写输入基线、源码复核发现、结构化事实统计、OPEN 与限制、未执行验证、验收范围；只记录实际工具结果，未执行的验证保持 Unrun/Open。
   - 执行 RTL2SpecCommand(action='generic_metadata', module='{DUT}', config='{GENERIC_CONFIG}')；需要草稿诊断时调用 generic_validate。

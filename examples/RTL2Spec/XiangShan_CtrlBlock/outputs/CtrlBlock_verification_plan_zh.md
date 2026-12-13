@@ -1,7 +1,7 @@
 
 # CtrlBlock 验证计划
 
-> 模板结构版本：v10.0.0
+> 模板结构版本：v13.0.0
 
 适用范围、接口、行为、开放项和证据索引见同一基线的[设计文档](CtrlBlock_design_document_zh.md)。
 
@@ -23,6 +23,13 @@
 | 监视器 | 分别采集接受、提交和撤销 | 各接口有效位与标识 | 有效数据稳定时 |
 | 计分板 | 区分存活和取消的事务 | ROB/FTQ 标识、优先级和延迟 | 按来源和目标周期比较 |
 | 形式化环境 | 列出假设、界定可见性 | 单个实例与必要内部观察点 | 尚未运行 |
+
+以下为最小联调计划，不是运行记录。两轮均使用含译码、重命名与派发子模块的同配置环境，提供合法的其他资源反馈并屏蔽干扰性重定向；使用信号说明的「前端交换」和「发射队列」定位物理端口。
+
+| 场景 | 图号 | 驱动与前置条件 | 采样点与预期 | CASE 与 CK |
+| --- | --- | --- | --- | --- |
+| 正常 | FIG-DISPATCH-READY | 先建立复位历史。在前端槽 0 送一个非融合整数加立即数操作（如 `0x00100093`），其余槽无效；整数队列反馈可接收 | 在主时钟采样沿分别记录入口接受与发射队列有效且就绪；对后者核对操作标识且只记一次，不等同提交 | CASE-NORMAL、CK-DISPATCH |
+| 对照 | FIG-DISPATCH-WAIT | 重建相同初始状态和指令，先用整数队列就绪反馈阻止该类操作被接受，再恢复就绪；避免其他请求竞争 | 受阻期间不应在该队列记接受；解除后只有所选通道真正握手才记账，检查操作未重复，不为等待设固定拍数 | CASE-NORMAL、CK-DISPATCH |
 
 ### 功能分组
 
@@ -101,7 +108,7 @@
 | Regression / coverage | Unrun | OPEN-RUN |
 | 当前文档状态 | Draft | 评审用设计规格，不是硬件签核 |
 
-## 附录 D：CK 追溯矩阵
+## 附录 A：CK 追溯矩阵
 
 ### 功能组与 FC
 
@@ -125,7 +132,7 @@
 | CK-RESOLVE | FC-RESOLVE | 有效时同 lane 比较 FTQ 指针、分支结果与目标 | Seq | Planned | CASE-NORMAL | COV-RESOLVE | OPEN |
 | CK-LSQ | FC-LSQ | 分别施加 LQ/SQ 恢复停顿，按对应指针和分配记录检查 | Seq | Planned | CASE-BOUNDARY | COV-LSQ | OPEN |
 
-## 附录 E：场景视角 Test Case
+## 附录 B：场景视角 Test Case
 
 ### CASE-NORMAL：正常分派与分支解析
 
@@ -154,4 +161,4 @@
 
 **操作与验收**：先建立正常输入和复位历史；每轮仅改变表中的竞争或握手条件，用对应检查逐拍核对。未经执行，此处不记录通过次数。
 
-<!-- rtl2spec: {"config": "DefaultConfig", "date": "2026-12-11", "generation_status": "success", "module": "CtrlBlock", "rtl_sha256": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa", "template_version": "v10.0.0", "xiangshan_commit": "aa6b52033add528a504bdb2c2b726100d89f070a"} -->
+<!-- rtl2spec: {"config": "DefaultConfig", "date": "2026-12-13", "generation_status": "success", "module": "CtrlBlock", "rtl_sha256": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa", "template_version": "v13.0.0", "xiangshan_commit": "aa6b52033add528a504bdb2c2b726100d89f070a"} -->

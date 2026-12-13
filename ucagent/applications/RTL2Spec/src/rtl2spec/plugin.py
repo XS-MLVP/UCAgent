@@ -27,7 +27,7 @@ def validate_fmagent_selection(cfg, context: dict, kind: str, enabled: bool) -> 
     export_enabled(cfg)
     settings = settings_from_cfg(cfg)
     if settings.enabled != enabled:
-        raise ValueError("fmagent.enabled must match the selected -fmagent workflow; use the original workflow when disabled")
+        raise ValueError("fmagent.enabled must match the selected workflow; select the -fmagent workflow when enabled or the workflow without that suffix when disabled")
     if enabled:
         workflow_paths(Path(context["WORKSPACE"]), context["DUT"], context["OUT"], kind)
 
@@ -118,4 +118,4 @@ def get_plugin() -> Plugin:
                             template_context_factory=(prepare_generic_fmagent_generation if workflow.name.startswith("generic")
                                                       else prepare_fmagent_generation))
                     for workflow in plugin.workflows)
-    return replace(plugin, workflows=plugin.workflows + enabled)
+    return replace(plugin, workflows=plugin.workflows + enabled, default_workflow="xiangshan-design-document-fmagent")

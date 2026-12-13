@@ -7,7 +7,13 @@
 
 ## 建议阅读顺序
 
+在[时序与状态](outputs/CtrlBlock_design_document_zh.md#时序与状态)可以看到两种不同的材料：孤立 ROB 冲刷图由 RTL 推导；多路重定向竞争的跨模块实测图则标为“待专家补图”，该处列出了 `OPEN-HIER` 所缺的联调记录和补图条件。
+
 先用[接口边界图](figures/FIG-BOUNDARY.svg)辨认谁提供指令、谁接收微操作、谁接收重定向，再用[派发通路图](figures/FIG-DISPATCH.svg)追踪一条普通指令。核对延迟时，打开[孤立 ROB 异常冲刷时序图](figures/FIG-ROB-FLUSH.svg)，从 T0 跟到 FTQ 的 T5 通知。[图册](figures/README.md)保留了这次专家包中的图源、适用条件和证据编号。
+
+想复现第一次派发，可以直接跳到[使用流程](outputs/CtrlBlock_design_document_zh.md#使用流程)，无需翻过 2,870 行端口表。按[数据与控制通路](outputs/CtrlBlock_design_document_zh.md#数据与控制通路)定位握手，并排看[队列就绪](figures/FIG-DISPATCH-READY.svg)与[队列受阻](figures/FIG-DISPATCH-WAIT.svg)。[验证架构与采样点](outputs/CtrlBlock_verification_plan_zh.md#验证架构与采样点)用相同图号给出两轮激励和 `CK-DISPATCH` 的判定条件。
+
+核对集成时，先读[参数说明](outputs/CtrlBlock_design_document_zh.md#参数说明)确认当前配置，再查[信号说明](outputs/CtrlBlock_design_document_zh.md#信号说明)定位物理端口；[集成注意事项](outputs/CtrlBlock_design_document_zh.md#集成注意事项)解释为什么不能把前端容量、发射队列接受和 ROB 退休当成同一个事件。
 
 1. [模块导读](reference/CtrlBlock_模块导读.md)：先看模块边界和 ROB 冲刷逐拍示例。
 2. [完整设计规格](outputs/CtrlBlock_design_document_zh.md)：按 `P-INPUT`、`P-DISPATCH`、`P-REDIRECT`、`P-COMMIT`、`P-RESOLVE`、`P-LSQ` 查阅六类行为及其观察点。
@@ -27,4 +33,4 @@
 
 [文档验收记录](outputs/validation.json)绑定两份文档、质量报告、语义复核和共享证据。需要发送 ZIP 时，按[示例复现说明](../README.md#本次生成与复现)运行工作流，从任务工作区取出 `outputs/CtrlBlock_ExpertReview.zip`。文档结构、端口和复核记录通过检查，**不表示硬件功能通过验证**。`OPEN-HIER`：跨子模块行为尚未证明；`OPEN-RUN`：未运行仿真或形式化验证。导读中的测试场景是建议，不是测试结果。
 
-在本示例目录执行 `sha256sum -c SHA256SUMS` 可核对仓库中的评审材料，包括[本次生成的四阶段记录](outputs/logs/stages.jsonl)。单独收到 ZIP 时，解压后在包根目录执行同一命令，核对包内文档、证据、图源及引用到的 Scala 文件。随附[上游许可证](third_party/XiangShan/LICENSE)。
+在本示例目录执行 `sha256sum -c SHA256SUMS` 可核对仓库中的评审材料。[四阶段记录](outputs/logs/stages.jsonl)和[工具记录](outputs/logs/actions.jsonl)保留原采证和先前评审的历史。本次沿用同一构建证据，按新目录同步文档、复核并重新打包，以[最终验收记录](outputs/validation.json)为准。单独收到 ZIP 时，解压后在包根目录执行同一命令核对包内文件。随附[上游许可证](third_party/XiangShan/LICENSE)。

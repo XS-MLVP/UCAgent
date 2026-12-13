@@ -699,7 +699,7 @@ def test_stage_gates_template_structure(artifacts, phase, defect):
     path = artifact_paths(artifacts, "Sbuffer")[0]
     text = path.read_text(encoding="utf-8")
     if defect == "heading":
-        text = text.replace("## 文档摘要", "## 自定义标题")
+        text = text.replace("## 产品概述", "## 自定义标题")
     else:
         text = text.replace(
             "| 参数 ID | 参数 / 派生常量 | 配置值 | 约束或裁剪 | 证据 |\n| --- | --- | --- | --- | --- |\n| `PARAM-01` | 数据宽度 | `8` | 声明常量，不是可覆盖参数 | `E-RTL-01` |", ""

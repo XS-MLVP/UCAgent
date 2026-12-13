@@ -62,13 +62,13 @@ def markdown_rows(text: str) -> list[dict]:
     return rows
 
 
-def appendix_rows(text: str) -> list[dict]:
-    """Return Appendix A interface rows with their exact original cell contents."""
+def signal_port_rows(text: str) -> list[dict]:
+    """Return Signal Descriptions interface rows with their exact original cell contents."""
     sections = document_sections(text)
-    section = next((s for s in sections if s["title"] == ARTIFACT_TEXT["appendix_title"]), None)
+    section = next((s for s in sections if s["title"] == ARTIFACT_TEXT["contract"]["sections"]["ports"]), None)
     if section is None:
         return []
-    end = next((s["line"] for s in sections if s["line"] > section["line"] and s["level"] <= 2), len(text.splitlines()) + 1)
+    end = next((s["line"] for s in sections if s["line"] > section["line"] and s["level"] <= section['level']), len(text.splitlines()) + 1)
     rows = []
     port_table = False
     for row in markdown_rows(text):
@@ -118,6 +118,7 @@ def document_sections(text: str, *, template: bool = False) -> list[dict]:
     tokens = markdown_tokens(text)
     sections = []
     repeated = None
+    optional = False
     for index, token in enumerate(tokens):
         if template and token.type == "html_block":
             marker = re.fullmatch(
@@ -125,6 +126,8 @@ def document_sections(text: str, *, template: bool = False) -> list[dict]:
             )
             if marker:
                 repeated = int(marker.group(1))
+            if token.content.strip() == '<!-- STRUCTURE: optional -->':
+                optional = True
         if token.type == "heading_open" and token.level == 0:
             title = "".join(
                 child.content
@@ -145,7 +148,7 @@ def document_sections(text: str, *, template: bool = False) -> list[dict]:
                     repeat=intrinsic_repeat or repeated is not None,
                     minimum=(
                         0
-                        if title.startswith("CASE-[NAME]")
+                        if optional or title.startswith("CASE-[NAME]")
                         else 1
                         if repeated is None
                         else repeated
@@ -153,6 +156,7 @@ def document_sections(text: str, *, template: bool = False) -> list[dict]:
                 )
             )
             repeated = None
+            optional = False
         elif token.type == "table_open" and token.level == 0:
             if not sections:
                 sections.append(
@@ -311,7 +315,7 @@ def require_clean_output(root: Path, output_dir: str = "outputs") -> None:
 
 def generate_port_scaffold(root: Path, module: str, config: str, *, generic: bool = False,
                            output_dir: str = "outputs") -> Path:
-    """Generate an Appendix A drafting aid from verified ports, leaving only prose to fill."""
+    """Generate a Signal Descriptions drafting aid from verified ports, leaving only prose to fill."""
     validator = validate_generic_evidence if generic else validate_evidence
     manifest, ports = validator(root, module, config, output_dir)
     definition = verified_definition(root, module, manifest) if 'interface_definition' in manifest else None

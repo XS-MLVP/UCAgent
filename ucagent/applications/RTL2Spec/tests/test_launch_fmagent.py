@@ -19,7 +19,7 @@ def test_init_exports_only_task_settings(tmp_path, monkeypatch, profile):
     template = Path(__file__).resolve().parents[1] / f"src/rtl2spec/launch_configs/{profile}.yaml"
     assert target.read_bytes() == template.read_bytes()
     assert yaml.safe_load(target.read_text())["fmagent"] == {
-        "enabled": False, "mode": "run", "resume": False, "isolate": False,
+        "enabled": True, "mode": "run", "resume": False, "isolate": False,
         "submodule": "." if profile == "generic" else "src/main/scala/xiangshan/mem/sbuffer"}
 
 

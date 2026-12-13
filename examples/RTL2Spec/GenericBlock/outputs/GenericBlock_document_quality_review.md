@@ -53,11 +53,11 @@ The current document may cite these source files with the listed evidence IDs.
 
 | Evidence ID | Module | Source location | Source SHA-256 | Document references |
 | --- | --- | --- | --- | --- |
-| E-REL-A63E93E7094D | rtl2spec.json | `inputs/GenericBlock/rtl2spec.json:1` | `84ee98184d1ab25d16bbfec7a40ba397146f841196265eee1de32edfb7e8a076` | GenericBlock_design_document_zh.md lines 119, 174, 205, 207, 216, 220 |
+| E-REL-A63E93E7094D | rtl2spec.json | `inputs/GenericBlock/rtl2spec.json:1` | `84ee98184d1ab25d16bbfec7a40ba397146f841196265eee1de32edfb7e8a076` | GenericBlock_design_document_zh.md lines 115, 123, 225, 227, 235, 239 |
 
 <!-- rtl2spec-related-sources:end -->
 
-<!-- rtl2spec: {"config": "Generic", "date": "2026-12-11", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v10.0.0"} -->
+<!-- rtl2spec: {"config": "Generic", "date": "2026-12-13", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v13.0.0"} -->
 
 <!-- rtl2spec-acceptance:start -->
 
@@ -67,7 +67,7 @@ The current document may cite these source files with the listed evidence IDs.
 
 | 检查项 | 结果 | 说明 |
 | --- | --- | --- |
-| 结构与精确端口 | Pass | 附录端口与当前 RTL 证据逐项一致 |
+| 结构与精确端口 | Pass | 信号说明中的端口与当前 RTL 证据逐项一致 |
 | 源码复核记录 | Pass | 每个 P-* 的结构化事实或不适用理由、复核项、引用与当前文档/源码摘要一致 |
 | 动态验证与形式化 | Unrun | 本工作流未运行综合、仿真、回归、SVA 或 formal |
 

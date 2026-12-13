@@ -3,9 +3,9 @@
   "baseline": {
     "module": "GenericBlock",
     "config": "Generic",
-    "document_sha256": "987b0285d283983f3e1973be0831d3e2f5b779449724abe161d1cedd67940cb1",
-    "verification_plan_sha256": "9e2aeacd1b03064b26f7a8c040ce1ab35e4b03cab0f92e001a4a2cb5d285c39a",
-    "manifest_sha256": "714ff04c4b17cb1ccdb04c31f0926b539be4b4cc1b8a0ce35e31748685ce6629",
+    "document_sha256": "c226fd6d18d3032f0510f9155716bd379bd1edcff10ece4d5a5adc5b73d100d6",
+    "verification_plan_sha256": "361f810ccd05f2578baa4b01b2dd4925699ae03517c168e82df4d7b6ef50b7eb",
+    "manifest_sha256": "06040591625e3bd519a1f89e5f836f57a33e35b1974eba60b3259cc2798e18da",
     "sources": {
       "outputs/evidence/GenericBlock.sv": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6",
       "inputs/GenericBlock/rtl2spec.json": "84ee98184d1ab25d16bbfec7a40ba397146f841196265eee1de32edfb7e8a076",
@@ -13,14 +13,14 @@
       "outputs/evidence/GenericBlock.preprocessed.sv": "f9b6e9d0e58bfe42d7cc048ea122ef1953ce2ac01c2e6ede9de1ed5c9e286d42"
     },
     "behavior_fingerprints": {
-      "P-REGISTER-UPDATE": "7b0a9b6711cee3c1e3ad434e759b4b17c8292063e6713df24db0450123051f5f"
+      "P-REGISTER-UPDATE": "39986afac9c5f249dcf783e7d89e599832373c1fceb83dff88d78f170ae09dc3"
     },
-    "signature": "201d10e8d3eca2dae86b921188e4259a1d4a86ecca3ad1fc1dc20fc27158712b"
+    "signature": "17436c3bffa0b3263ab15e42fc6185328db75375c578bff5aa7d4bcf6d928fa7"
   },
   "behaviors": [
     {
       "id": "P-REGISTER-UPDATE",
-      "fingerprint": "7b0a9b6711cee3c1e3ad434e759b4b17c8292063e6713df24db0450123051f5f",
+      "fingerprint": "39986afac9c5f249dcf783e7d89e599832373c1fceb83dff88d78f170ae09dc3",
       "fact_status": "asserted",
       "facts": [
         {
@@ -170,7 +170,7 @@
         },
         "verification_plan": {
           "status": "reviewed",
-          "conclusion": "CK-INPUT-KNOWN 约束本沿参与判定的输入。CK-WRITE-ACCEPT 与 CK-HOLD 分别比较采样输入和已知前值，COV-WRITE 与 COV-HOLD 按相应条件计数。CK-RESET-PRIORITY 区分沿间脉冲与跨沿清零，CK-COVER-RESET-ENABLE 覆盖复位压过同沿写入。COV-RESET-PRIORITY 仅在对应结果符合预期后计数。对照 FIG-REGISTER-EDGES，在 T1、T2、T3 的更新后分别检查写入、保持与复位优先，计分板比较整个字。",
+          "conclusion": "CK-INPUT-KNOWN 约束本沿参与判定的输入。CK-WRITE-ACCEPT 与 CK-HOLD 分别比较采样输入和已知前值，COV-WRITE 与 COV-HOLD 按相应条件计数。CK-RESET-PRIORITY 区分沿间脉冲与跨沿清零，CK-COVER-RESET-ENABLE 覆盖复位压过同沿写入。COV-RESET-PRIORITY 仅在对应结果符合预期后计数。",
           "evidence": [
             {
               "path": "outputs/evidence/GenericBlock.sv",

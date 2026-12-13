@@ -73,6 +73,29 @@ def contract_rows(text: str) -> dict[str, list[dict]]:
     return result
 
 
+def check_figure_gaps(tables, open_states, fail) -> None:
+    """Check local expert handoffs without turning an outstanding request into a figure."""
+    header = CONTRACT['figure_gap_header']
+    locations = {'职责与边界', '系统上下文', '数据与控制通路', '主数据路径', '时序与状态', '正常与对照场景', '初始化到首次结果', '集成注意事项'}
+    titles = set()
+    for section, section_tables in tables.items():
+        for table in section_tables:
+            columns = table['header']
+            if header[0] not in columns and not set(header[2:]).issubset(columns):
+                continue
+            if (section not in locations and not section.startswith('P-')) or columns != header or not table['rows']:
+                fail('FIGURE_GAP', 'Put a populated 待专家补图 table at the relevant design discussion, using the five canonical columns', table['line'])
+                continue
+            for row in table['rows']:
+                title, open_id, *details = row['cells']
+                if (row['raw_count'] != len(header) or bare_value(title) or title in titles or 'FIG-' in title
+                        or not re.fullmatch(r'OPEN-[A-Z0-9]+(?:-[A-Z0-9]+)*', open_id)
+                        or open_states.get(open_id) not in {'Open', 'Deferred'}
+                        or any(bare_value(value) or value in {'AI不方便生成', '缺少资料', '待专家补齐'} for value in details)):
+                    fail('FIGURE_GAP', 'Name the missing view (not a FIG ID), cite one active OPEN ID, and specify the reason, missing input and expert acceptance action', row['line'])
+                titles.add(title)
+
+
 def source_locations(value: str, artifact: Path, root: Path) -> list[tuple[str, int, int]]:
     """Parse inline path:line[-line] and local Markdown #Lline[-Lline] references."""
     found = []
@@ -98,8 +121,93 @@ def source_locations(value: str, artifact: Path, root: Path) -> list[tuple[str, 
     return list(dict.fromkeys(found))
 
 
+def check_xiangshan_databook(sections, tables, logical, definitions, plans, figures, fail) -> None:
+    """Link the XiangShan integration views to the canonical design and plan."""
+    def require_table(section, header):
+        header = header.split(' / ')
+        matching = [table for table in tables.get(section, []) if table['header'] == header]
+        if len(matching) != 1 or not matching[0]['rows']:
+            line = next((item['line'] for item in sections if item['title'] == section), 1)
+            fail('XS_DATABOOK_TABLE', f'{section}: add one nonempty table: {" | ".join(header)}', line)
+            return []
+        valid = []
+        for row in matching[0]['rows']:
+            if row['raw_count'] != len(header) or any(bare_value(cell) for cell in row['cells']):
+                fail('XS_DATABOOK_FIELDS', f'{section}: fill every field; explain what is inapplicable or cite an OPEN item', row['line'])
+            else:
+                valid.append(row)
+        return valid
+
+    def references(row, value, prefix):
+        found = ids(value, prefix)
+        if not found or not found <= set(definitions[prefix]):
+            fail('XS_DATABOOK_REFERENCE', f'Cite defined {prefix} IDs in the evidence or trace field', row['line'])
+        return found
+
+    steps = require_table('初始化到首次结果', '步骤 / 参与方 / 前置条件 / 操作 / 可观察结果 / 行为与证据')
+    if steps and [row['cells'][0] for row in steps] != ['初始化', '首次输入', '首次观察']:
+        fail('XS_BRINGUP_ORDER', 'Use 初始化, 首次输入, 首次观察 in this order', steps[0]['line'])
+
+    channels = require_table('子通道与对端责任', '逻辑接口 / 子通道 / 接受或生效条件 / 采样与载荷 / 等待或取消 / DUT 保证与对端义务 / 行为与证据')
+    seen = set()
+    for row in channels:
+        group, channel = row['cells'][:2]
+        if group not in logical or (group, channel) in seen:
+            fail('XS_CHANNEL_MAPPING', 'Use a defined logical interface and a distinct subchannel name within that interface', row['line'])
+        seen.add((group, channel))
+    for row in steps + channels:
+        references(row, row['cells'][-1], 'P')
+        references(row, row['cells'][-1], 'E')
+
+    effects = require_table('配置对接口的影响', '参数 ID / 默认值或来源 / 受影响的逻辑接口 / 可观察差异 / 适用范围 / 证据')
+    seen = set()
+    for row in effects:
+        parameter, _, interfaces, *_ = row['cells']
+        if parameter not in definitions['PARAM'] or parameter in seen:
+            fail('XS_CONFIG_MAPPING', 'Use a distinct PARAM ID from the current configuration table', row['line'])
+        seen.add(parameter)
+        if interfaces != '无外部接口变化' and any(name.strip() not in logical for name in interfaces.split('、')):
+            fail('XS_CONFIG_MAPPING', 'List defined logical interfaces separated by 、, or use 无外部接口变化', row['line'])
+        references(row, row['cells'][-1], 'E')
+
+    ordering = require_table('关键资源与冲突', '事务或资源关系 / 触发与比较条件 / 保证顺序或优先级 / 不应推断什么 / 行为与证据')
+    for row in ordering:
+        references(row, row['cells'][-1], 'P')
+        references(row, row['cells'][-1], 'E')
+
+    comparisons = require_table('正常与对照场景', '场景 / 触发与观测条件 / 接受或完成判定 / 图号 / 行为与证据')
+    timing = {figure.identifier: figure for figure in figures if figure.kind in {'rtl-events', 'wavedrom'}}
+    compared = {}
+    for row in comparisons:
+        name, _, _, figure_id, source = row['cells']
+        behaviors = references(row, source, 'P')
+        references(row, source, 'E')
+        if (len(behaviors) != 1 or figure_id not in timing
+                or not behaviors <= ids(timing[figure_id].references, 'P')):
+            fail('XS_SCENARIO_FIGURE', 'Use one focal P ID and a design timing figure citing that behavior', row['line'])
+        elif next((section['title'] for section in reversed(sections) if section['line'] < timing[figure_id].line), '') != '正常与对照场景':
+            fail('XS_SCENARIO_FIGURE', 'Place the two timing figures beside the comparison table in 正常与对照场景', row['line'])
+        compared[name] = (figure_id, behaviors)
+    roles = ['正常', '对照']
+    if comparisons and ([row['cells'][0] for row in comparisons] != roles or
+                        compared['正常'][0] == compared['对照'][0] or compared['正常'][1] != compared['对照'][1]):
+        fail('XS_SCENARIO_PAIR', 'Compare 正常 and 对照 in order, with distinct timing figures for the same behavior', comparisons[0]['line'])
+
+    reproductions = require_table('验证架构与采样点', '场景 / 图号 / 驱动与前置条件 / 采样点与预期 / CASE 与 CK')
+    if reproductions and [row['cells'][0] for row in reproductions] != roles:
+        fail('XS_SCENARIO_PAIR', 'Give one reproduction row each for 正常 and 对照 in design order', reproductions[0]['line'])
+    for row in reproductions:
+        name, figure_id, _, _, trace = row['cells']
+        cases, checks = references(row, trace, 'CASE'), references(row, trace, 'CK')
+        expected_figure, behaviors = compared.get(name, ('', set()))
+        if (figure_id != expected_figure or len(cases) != 1 or not behaviors or
+                any(check not in plans or not cases <= plans[check]['case'] or not behaviors <= plans[check]['p']
+                    for check in checks)):
+            fail('XS_SCENARIO_TRACE', 'Use the matching design figure and a CASE/CK pair for that behavior in Testplan', row['line'])
+
+
 def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict], design: str,
-                      plan: str, report: str, output_dir: str) -> list[dict]:
+                      plan: str, report: str, output_dir: str, *, figures=()) -> list[dict]:
     """Reject objective omissions and contradictions without judging natural-language truth."""
     errors = []
     artifact = f'{output_dir}/{module}_design_document_zh.md'
@@ -129,12 +237,10 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
     def section_body(section: dict) -> tuple[str, int]:
         """Return one heading's body and its first body line, excluding child sections."""
         index = sections.index(section)
-        end = next(
-            (candidate['line'] - 1 for candidate in sections[index + 1:]
-             if candidate['level'] <= section['level']),
-            len(lines),
-        )
+        end = sections[index + 1]['line'] - 1 if index + 1 < len(sections) else len(lines)
         return '\n'.join(lines[section['line']:end]), section['line'] + 1
+
+    check_figure_gaps(tables, open_states, fail)
 
     def has_substantive_prose(body: str) -> bool:
         """Accept prose or reasoned list items while excluding tables and syntax-only lines."""
@@ -160,6 +266,11 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
         body, line = section_body(section)
         if not has_substantive_prose(body):
             fail('REQUIRED_PROSE', f"{required['title']}: {required['description']}", line)
+        if section['title'] == '验证说明':
+            links = {child.attrGet('href') for token in markdown_tokens(body) for child in token.children or []
+                     if child.type == 'link_open'}
+            if f'{module}_verification_plan_zh.md' not in links:
+                fail('VERIFICATION_PLAN_LINK', f'Link to {module}_verification_plan_zh.md from 验证说明', line)
 
     # Headers come from the same template used by the writer, not a second schema.
     for section in sections:
@@ -175,7 +286,7 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
                         fail('TABLE_FIELDS', 'Each row needs the canonical column count and nonempty cells; explain inapplicability instead of leaving cells empty', row['line'])
 
     # Known template placeholders are rejected; HDL indexes and arbitrary brackets are valid.
-    placeholders = set(re.findall(r'\[[^\[\]\n]+\]', prose_text(template_text)))
+    placeholders = set(re.findall(r'\[[^\[\]\n]+\](?!\()', prose_text(template_text)))
     placeholders.update(CONTRACT['template_placeholders'])
     for target, text in pages:
         for index, line in enumerate(prose_text(text).splitlines(), 1):
@@ -331,6 +442,8 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
         if name in logical:
             fail('INTERFACE_DUPLICATE', f'Duplicate logical interface: {name}', row['line'])
         logical[name] = row
+    if 'xiangshan_commit' in manifest:
+        check_xiangshan_databook(sections, tables, logical, definitions, plans, figures, fail)
     locations = port_locations(root, module, ports, generic='source_baseline' in manifest, output_dir=output_dir)
     seen_groups = set()
     previous_group = None
@@ -339,13 +452,13 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
         group = c[1]
         if group != previous_group:
             if group in seen_groups:
-                fail('PORT_GROUP_ORDER', f'{c[6]}: move this row next to the other {group} ports in Appendix A, keeping its IO-ID and evidence', row['line'])
+                fail('PORT_GROUP_ORDER', f'{c[6]}: move this row next to the other {group} ports in Signal Descriptions, keeping its IO-ID and evidence', row['line'])
             seen_groups.add(group)
             previous_group = group
         if group not in logical:
             fail('INTERFACE_UNDEFINED', f'{c[0]}: logical interface is not defined in the interface table', row['line'])
         if c[5] != 'Generated':
-            fail('PORT_STATE', f'{c[0]}: current RTL ports must use Generated; describe elision in Appendix B', row['line'])
+            fail('PORT_STATE', f'{c[0]}: current RTL ports must use Generated; describe elision in Parameter Descriptions', row['line'])
         cited = source_locations(row['source_cells'][3], root / artifact, root)
         if c[6] in locations and not any(path == expected_path and start <= at <= end
                 for path, start, end in cited for expected_path, at in locations[c[6]]):
@@ -400,16 +513,24 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
         for table in section_tables:
             if table['header'] == ARTIFACT_TEXT['signal_attribute_header']:
                 if title != SECTIONS['ports']:
-                    fail('SIGNAL_ATTRIBUTE', 'Move the signal attribute table into Appendix A', table['line'])
+                    fail('SIGNAL_ATTRIBUTE', 'Move the signal attribute table into Signal Descriptions', table['line'])
                 else:
                     attribute_tables.append(table)
     rtl_ids = {identifier for identifier, locations in evidence_locations.items()
                if any(Path(path).suffix.lower() in {'.sv', '.v', '.vh', '.svh', '.scala'} for path, _, _ in locations)}
     check_document_interfaces(definition, rows, contract_tables, attribute_tables, rtl_ids, fail)
 
-    scope_header = template_tables[SECTIONS['control']][1]['header']
-    scope_rows = [row for table in tables.get(SECTIONS['control'], []) if table['header'] == scope_header for row in table['rows']]
-    check_registers(root, module, manifest, ports, output_dir, scope_rows, tables.get(SECTIONS['parameters'], []),
+    register_schema = CONTRACT['register_map']
+    register_tables = []
+    for title, section_tables in tables.items():
+        for table in section_tables:
+            for kind, location in [('addresses', '地址映射'), ('fields', '字段与访问效果')]:
+                if table['header'] == register_schema[kind]:
+                    if title != location:
+                        fail('REGISTER_TABLE', f'Move the software register table into {location}', table['line'])
+                    else:
+                        register_tables.append(table)
+    check_registers(root, module, manifest, ports, output_dir, rows['registers'], register_tables,
                     evidence_locations, open_states, fail)
 
     # This workflow has no execution-evidence producer. Authored success cannot certify a run.

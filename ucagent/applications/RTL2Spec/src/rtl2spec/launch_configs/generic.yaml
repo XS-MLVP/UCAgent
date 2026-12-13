@@ -17,7 +17,7 @@ template_overwrite:
   GENERIC_CONFIG: Generic
 
 fmagent:
-  enabled: false
+  enabled: true
   mode: run
   resume: false
   isolate: false

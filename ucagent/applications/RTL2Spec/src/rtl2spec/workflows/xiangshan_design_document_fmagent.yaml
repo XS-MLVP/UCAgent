@@ -1,4 +1,6 @@
 include: xiangshan_design_document.yaml
+fmagent:
+  enabled: true
 stage[0:0]:
   name: prepare_fmagent
   desc: 自动准备模块规格
