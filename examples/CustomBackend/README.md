@@ -1,7 +1,7 @@
 
 ## 自定义 CLI 后端
 
-为已安装的客户端编写一份 YAML，并在启动配置中注册。内置的 Codex、OpenCode、Claude、Copilot、Qwen 和 Kilo 配置位于 [`ucagent/core/backends/assets`](../../ucagent/core/backends/assets)。
+为客户端编写一份 YAML，并在启动配置中注册。内置的 Codex、OpenCode、Claude、Copilot、Qwen 和 Kilo 配置位于 `ucagent/core/backends/assets`。
 
 ```yaml
 common:
@@ -37,4 +37,4 @@ output:
 
 UCAgent 将文件渲染到私有会话目录，并经标准输入发送提示词。使用会话返回的 ID 构造续接命令。并行运行前，验证客户端按各会话的 MCP 配置启用正确的工具，并关闭会话范围外的原生工具。
 
-把注册配置合并到任务 YAML，再用 `--config <任务配置文件> --backend my_client` 启动。也可以用 `multi.sub.roles.<role>.agent.backend.key_name` 为指定 Sub 角色设置后端。
+`--backend my_client` 选择当前 Agent 的后端。可以用 `multi.sub.profiles.<profile>.agent.backend.key_name` 为指定 Sub profile设置后端。
