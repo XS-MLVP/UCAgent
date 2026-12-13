@@ -7,7 +7,7 @@ This directory compiles common issues encountered in Workflow Builder during rea
 
 | Document | Primary Issues |
 | --- | --- |
-| [Installation and Environment Issues](01_installation_and_environment.md) | UCAgent paths, virtual environments, agents, dependencies, and local configuration |
+| [Installation and Environment Issues](01_installation_and_environment.md) | UCAgent paths, virtual environments, proxies, dependencies, and local configuration |
 | [Runtime and Stage Failures](02_runtime_and_stage_failures.md) | TUI, history, Checker, references, continuous retries, and stage hangs |
 | [Evaluation, Approval, and Incremental Updates](03_evaluation_and_incremental_updates.md) | Report omissions, approvals, candidates, idle loops, deployment, and closure |
 | [Console and Ports](04_console_and_ports.md) | Port conflicts, exits, filtering, editing, and version deletion |
@@ -47,4 +47,4 @@ When recording return codes, preserve the command and `cwd`; when recording file
 
 ## Severity and Public Experience
 
-Address issues that prevent startup, infinite loops, destruction of formal files, or false completion first, followed by core requirement deviations and unavailability of key tools, then edge cases and experience. For a single business issue, write an implementation plan first; only after cross-business reproduction or proof of a universal defect in code should it enter the public FAQ, with deterministic regression tests added.
+Prioritize startup failures, endless loops, damage to deployed files, and false completion, then unmet core requirements and unavailable tools. Record an issue from a single run in that run's implementation plan. Add it to the shared FAQ once it reproduces in another use case or the code confirms a general defect, and add a deterministic regression when applicable.

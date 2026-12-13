@@ -1,7 +1,7 @@
 
 # 输入契约
 
-Workflow Builder 的业务输入位于业务根目录下的 `input/`。该目录由用户维护，Makefile 在启动时复制到构建工作区的 `workspace/input/`。复制后的工作区输入是本次运行快照，修改源输入后需要重新启动相应流程才能保证一致。
+Workflow Builder 的业务输入默认位于 `WS` 的同级 `input/`，由用户维护。启动构建、评估或增量流程时，Makefile 把源目录复制到构建工作区的 `input/`。复制会覆盖同名文件，但不会移除源目录中已删除的旧文件；移除或重命名输入后重新构建时，使用干净的构建工作区。
 
 ## 必需结构
 
@@ -12,7 +12,7 @@ Workflow Builder 的业务输入位于业务根目录下的 `input/`。该目录
     └── test_input/
 ```
 
-`guide.md` 是唯一固定需求入口。`test_input/` 必须是目录，可以包含多个文件和子目录；其中内容应代表一个最小但完整的真实业务案例。
+`guide.md` 是固定的需求入口。`test_input/` 必须是目录，可以包含多个文件和子目录；其中内容应代表一个最小但完整的业务案例。若源目录不在默认位置，可以通过 Make 的 `INPUT_DIR` 指定包含这两个入口的目录。
 
 ## guide.md 应包含的内容
 
@@ -35,7 +35,7 @@ Workflow Builder 的业务输入位于业务根目录下的 `input/`。该目录
 
 ## res 专业知识
 
-评估和增量使用的用户专业知识位于构建工作区 `res/`，不是源 `input/` 的替代。典型内容包括领域验收规则、已知工具限制、组织规范和用户判断。初始化程序会创建结构化文件，Agent 只能读取或通过允许的结构化工具访问，不能伪造用户知识。
+评估和增量使用构建工作区 `res/` 中的用户专业知识。初始化程序会创建 `res/common.json` 和按评估类型命名的 JSON；共有领域规则、工具限制、组织规范等可写入 `res/common.json`。这些文件由用户维护，评估和增量 Agent 只读。构建需求与示例仍分别放在源 `input/guide.md` 和 `input/test_input/`。
 
 ## 输入变更
 
@@ -44,9 +44,10 @@ Workflow Builder 的业务输入位于业务根目录下的 `input/`。该目录
 ## 输入自检
 
 ```bash
-test -f <business-root>/input/guide.md
-test -d <business-root>/input/test_input
-find <business-root>/input -type l -print
+BUSINESS_ROOT="$HOME/work/ucagent_tasks/docx"
+test -f "$BUSINESS_ROOT/input/guide.md"
+test -d "$BUSINESS_ROOT/input/test_input"
+find "$BUSINESS_ROOT/input" -type l -print
 ```
 
 不建议输入包含指向业务根目录外的符号链接。需求中的示例路径应使用相对业务路径，不写某台机器的绝对路径。

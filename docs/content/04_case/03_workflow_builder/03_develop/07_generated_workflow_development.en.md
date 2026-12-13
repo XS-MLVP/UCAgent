@@ -25,16 +25,16 @@ Different businesses can add directories, but standard artifacts typically inclu
 | --- | --- | --- |
 | `config.yaml` | Main execution stages, tasks, reference/output, Tool, Checker, and GuideDoc registration | Stage order, file accessibility, parameter signatures, GuideDoc, Make run/check and flow evaluation. |
 | `config/inc.yaml` or equivalent incremental config | Business content extension/update process, not the Workflow Builder's outer `inc.yaml` | Business state, version, input contract, Checker, and user documentation. |
-| `tools/` | Business Tools, parameter models, shared runtime libraries, and MCP adapters | Tool spec, config `ex_tools`, fixtures/tests, requirements, GuideDoc, and `docs/04开发者文档-tools.md`. |
-| Checker source directory | Business invariants, output integrity, and stage acceptance | Checker spec, config `checkers`, args, fixtures/tests, GuideDoc, and `docs/05开发者文档-checkers.md`. |
+| `tools/` | Python business Tools, shared libraries, and `tools/mcp_adapters.py` | Tool spec, `tools.GeneratedTools` in `config.yaml`, Makefile `--ex-tools`, fixtures/tests, requirements, GuideDoc, and `docs/04开发者文档-tools.md`. |
+| `checkers/` | Business invariants, output integrity, and stage acceptance | Checker spec, `stage[].checker` in the config, args, fixtures/tests, GuideDoc, and `docs/05开发者文档-checkers.md`. |
 | `.workflow/` | Generator spec, fixtures, generation state, and deterministic test support; belongs to maintainable metadata | Sync central spec and state strategy when modifying real source code to avoid generator overwriting or skipping next run. |
 | `guide_doc/` | Sub-agent stage operation guidance, business constraints, and failure recovery | Config guide_docs, real Tool/Checker signatures, input/output and business knowledge indexing. |
 | `docs/` | Documentation for human users and subsequent developers | README directory, quick start, input/output, stage checks, and real source code analysis for Tools/Checkers. |
 | `knowledge_base/` or business knowledge directory | General business knowledge delivered by the workflow, readable by Agent via index | Index, source/license, version, GuideDoc read strategy, and related Checkers; do not inject the full database into every stage. |
 | `Makefile`, `setup.py`, `ucagent_setup.sh`, `requirements.txt` | Runtime entry, cross-system configuration, controlled environment updates, and dependency installation | Environment schema, variable precedence, Make help/check/test/migration, non-Python installation notes, and eval_env. |
-| `input/<TARGET>/` | Data, requirements, and optional domain knowledge provided by business users for each run | Input schema, quick start examples, missing file errors, and path boundaries; Tools must not overwrite user input. |
+| `input/<TARGET>/` | Data, requirements, and optional domain knowledge supplied for a run | `TARGET` must be nonempty and use ASCII letters, digits, and underscores. The bundled target is `input/example/`. Tools must preserve user inputs. |
 | `output/` | Business run results and structured intermediate artifacts | Output contract, atomic writes, hash/parsable verification, Checker, and cleanup strategy. |
-| `tmp/` | The only allowed root for storing debug info, browser profiles, download caches, candidate cases, and temporary outputs | Cleanup at run start/end, concurrency lock fault tolerance, and version history to retain; do not clear profiles in use. |
+| `tmp/` | Temporary scripts, diagnostics, and caches in the generated workflow | Persistent fixtures go in `.workflow/*_tests/cases/`; outer incremental candidates and archives go in the build workspace's `tmp/`. |
 
 ## Code Analysis of Builder Generation Boundaries
 
@@ -44,6 +44,9 @@ The parent workflow's `tools/workflow_builder/core.py` uses `BuildReport` to rec
 @dataclass
 class BuildReport:
     workflow_name: str = ""
+    version: str = ""
+    root_path: str = ""
+    build_config_path: str = ""
     created_dirs: list[str] = field(default_factory=list)
     created_files: list[str] = field(default_factory=list)
     skipped_files: list[str] = field(default_factory=list)
@@ -51,11 +54,11 @@ class BuildReport:
     errors: list[str] = field(default_factory=list)
 ```
 
-An artifact already modified by the user is marked as skipped, typically indicating that the preserve strategy is protecting it, not that the generator failed. To make spec updates take effect, use the generator's supported replace or incremental candidate deployment, saving the old version first and running regression tests. Do not delete the entire `.workflow/` to force generation, as this will also lose specs, fixtures, and drift evidence.
+The Builder uses `root.overwrite` to decide whether to skip existing files. The tool generator uses `existing_policy`; see [Generation State and Overwrite Strategy](02_tools.md#generation-state-and-overwrite-strategy). After changing a spec, compare the current source with generation state and save the old version before editing or deploying through incremental maintenance. Deleting `.workflow/` removes specs, fixtures, and generation baselines.
 
 ## Tool Artifact Extension Steps
 
-Before modifying a tool, locate it in `.workflow/tool_specs/` or the artifact's actual central spec directory. If a spec exists, it should be the single source of truth for name, description, inputs, outputs, errors, implementation, registration, and tests; modify the spec first, then update the real source code via the generator in the artifact or the Workflow Builder incremental process. If the artifact does not retain a replayable spec, explicitly mark the modified file as manually maintained in the modification record to prevent future generator overwrites.
+Find the tool's interface and cases in `.workflow/tool_specs/`; its business implementation is in `entry.file`. `WorkflowToolGenerator` lives in the parent source, and `from_spec` generates a scaffold. For an existing tool, update the spec, implementation, and tests together, using a staged candidate if working through the outer incremental workflow. For a new tool, generate a scaffold from the spec, then complete the business logic and registration.
 
 Each Tool's stable return should allow subsequent stages to avoid parsing terminal text:
 
@@ -69,13 +72,13 @@ return {
 }
 ```
 
-When adding parameters, sync Args/Pydantic models, Tool signatures, spec input schemas, config registration, GuideDoc call examples, and positive/negative fixtures. When adding outputs, sync output schemas, subsequent references, Checkers, and documentation. When introducing third-party libraries, sync `requirements.txt`. When introducing non-Python tools like Verilator, FFmpeg, or LibreOffice, document Linux/macOS installation commands, version verification, and failure/degradation behavior in the requirements comments.
+When adding parameters, update the Python method, `inputs`, derived MCP arguments, config registration, GuideDoc examples, and positive and negative fixtures. For new outputs, update schemas, downstream references, Checkers, and docs. List third-party libraries in `requirements.txt`. For non-Python tools such as Verilator, FFmpeg, or LibreOffice, use requirements comments to document installation on supported platforms, version checks, and behavior when unavailable.
 
 Tool writes must be restricted to explicit `output/state/tmp` roots, with paths normalized using `resolve()` and ownership checked before writing. When involving network resource acquisition, place domain whitelists, protocols, response sizes, MIME types, redirects, license records, and caches in the checkable contract; do not implement "searchable online" as an arbitrary URL downloader.
 
 ## Checker Artifact Extension Steps
 
-New Checkers must answer a verifiable proposition, such as "the output JSON is parseable, all required records have stable IDs, and the total error count matches the summary," rather than just "checking the output." Class docstrings should describe the check object and pass conditions; method docstrings should describe calls and returns. Construct parameters should only accept workflow-relative paths and structured thresholds; config args must exactly match signatures.
+A new Checker should establish observable conditions: for example, the output JSON parses, every required record has a stable ID, and the total error count matches the summary. Describe the object and pass conditions in the `do_check()` docstring. Match `stage[].checker`'s `clss` and `args` to the actual entry point and signature, and use workspace-relative paths for file arguments.
 
 Check methods are recommended to return `(passed, evidence)`, where evidence includes error codes, target paths, failed fields/rules, and limited context. File not found, unparsable, structural errors, business semantic errors, and Checker self-exceptions should be distinguishable. Each rule must have at least one positive fixture and one negative fixture that breaks only that rule. Placeholder implementations using unconditional `return True` must not pass all tests.
 
@@ -97,15 +100,15 @@ The Knowledge Base stores general professional knowledge required by sub-workflo
 
 ## Environment, Makefile, and setup Extension Steps
 
-The generated workflow's `setup.py` should read its own environment schema, interactively define or update local values, then controlled update markers in the Makefile or `ucagent_setup.sh`. Default users should be able to run it, but secrets, tokens, and agent credentials should not fall into commit-able files. Make variable priority is typically command line highest, local configuration second, and `?=` code default last; modify include order only after confirming with dry-run.
+Run `make configure` and `make configure-check` in the generated workflow root. Its `setup.py` reads `config/environment.schema.yaml`, takes overrides with `--config` or `--set`, saves non-secret values to `.workflow/local/environment.yaml`, and updates marked regions in the Makefile and `ucagent_setup.sh`. Generated Make variables use `?=`, so command-line assignments or pre-existing environment variables can override them. `.workflow_builder/local.mk` configures the parent Builder only.
 
 When adding external commands, synchronize environment schema, setup prompts and verification, requirements comments, Make variables/targets, Tool whitelist, Checker installation probe, QuickStart, and eval_env. External commands must be executed with parameter arrays, setting cwd, timeout, and output limits, never concatenating user input into a shell. When a business needs to generate multiple independent products in parallel, disjoint write sets can be executed in parallel; config, registration, shared state, and aggregated reports must be submitted serially.
 
 ## Compatibility of Evaluation and Incremental Delivery
 
-After secondary development of sub-workflow outputs is complete, first run its own `make check`, `make test_tools`, and relevant business examples, then run corresponding `eval_tools`, `eval_checkers`, `eval_flow`, or `eval_env` from the outer Workflow Builder. Evaluation reports do not modify outputs; only after the user approves findings in the console or proposes suggestions does the outer `inc.yaml` modify, check, backup, and deploy in the current candidate directory. The atomic deployment entry for formal files is `IncrementalChangeDeployer`; ordinary file tools and evaluation Agents must not replace it in writing to `workflow/`.
+After extending a generated workflow, run `make check` and `make check_example` in its root. `make check` includes `make test_tools`, which can also be run separately. Run `make test_mcp` when verifying actual MCP calls. If the artifact is still under `workflow/` at the build workspace root, run the corresponding `make run_eval_tools`, `make run_eval_checkers`, `make run_eval_flow`, or `make run_eval_env` from the outer Builder root with the same `WS`. Approve findings or suggestions before running `make run_inc`. `IncrementalChangeDeployer` deploys within the approved scope, and final checks run against the deployed `workflow/`.
 
-If human secondary development bypasses the incremental deployer to directly modify outputs, subsequent incs can still work, but developers must treat the current file as a new baseline, check generator state and spec for drift, and provide their own Git or another version backup. Do not treat the outer `tmp/change_history/` as a permanent version library; it is used for incremental deployment recovery, and users should still manage long-term business source code with Git.
+After direct edits to deployed files, compare generation state, specs, regression results, and recorded hashes. Preserve the recorded hashes as evidence of drift. In the outer workspace, deployment archives are under `tmp/inc_runs/<run_id>/history/`, and backups from restores are under `tmp/change_history/`. Use Git or another independent system for long-term source history.
 
 ## Complete Order of Secondary Development on One Product
 
@@ -119,7 +122,7 @@ If human secondary development bypasses the incremental deployer to directly mod
 
 ## Failure, Rollback, and Regression Strategies
 
-Syntax failures, Tool direct call failures, Checker negative example false passes, unreachable config references, and formal `make check` failures cannot be replaced by "known issues" in docs or reports. For candidates not yet deployed, continue fixing the candidate; if deployed and within the same approval scope, save a new version of old files before continuing fixes; if exceeding the approval scope, rollback or report needing new approval. Do not stop at pending when a deployed regression fails and infinitely repeat the same command.
+Record concrete evidence of syntax, direct-call, Checker negative-case, or reference failures. If the deployed workflow fails `make check` within scope, start a new attempt from the deployed files and redeploy after repair. If the failure requires work outside scope or an unavailable external dependency, record the failed or blocked result and command receipt. That termination branch does not automatically restore old files; see [Evaluation and Incremental Control](05_evaluation_and_incremental_control.md#restore-and-delete-history) for explicit restores.
 
 Product-level regression must include: full Python source compilation; YAML/JSON parseable and schema-valid; each Tool's normal, boundary, failure, path, and repeated runs; each Checker's import, args, positive examples, and single-error negative examples; stage reference closure; GuideDoc with real signatures; Make dry-run/check; setup first, repeated, invalid values, and command-line override; minimum run after migrating to new root. External dependencies that do not exist must be clearly marked skip/unavailable, not disguised as business success.
 

@@ -15,6 +15,7 @@
 | high | 核心工具或 Checker 不可用；主路径产物错误；配置阶段无法衔接；make check 必然失败 |
 | medium | 边界输入处理错误、开发维护困难、非主路径文档与实现不一致 |
 | low | 不影响正确性的可读性、提示或局部体验问题 |
+| info | 不构成当前缺陷的观察项 |
 
 严重程度必须基于影响和可达性，不能因为规则文字中出现“必须”就全部判为 critical。
 
@@ -30,27 +31,42 @@
 - **删除**：移除无效或不再需要的记录，不等同于“已修复”。
 - **新增建议**：用户直接提出没有来自评估 Agent 的改进需求。
 
-可以用 CLI 或控制台批量操作。批量批准前确认条目修改边界一致；默认审批理由只是起点，关键业务决策仍应补充。
+可用 `make eval-review` 交互审批，用 `make eval-list` 查看条目，或用 `make eval-approve`、`make eval-reject`、`make eval-defer` 对单项操作并传入 `ID` 和 `REASON`。控制台支持批量操作；仅在条目修复范围一致时批量批准，并补充必要的业务决策。
 
 ## 闭环
 
 增量修改结束后，重新运行受影响的评估分项。聚合器保留旧 run，因此需要根据新 run 的 finding 状态判断当前质量。旧 finding 文本仍存在并不表示修复失败，也不能在没有新评估时自动标记已验证。
 
-## finding 结构示例
+## Finding 结构示例
+
+下面是评估报告 `findings` 数组中的一项；来源 run 由外层运行记录保存：
 
 ```json
 {
-  "id": "FLOW-REFERENCE-001",
+  "id": "flow-first-stage-reference",
+  "fingerprint": "flow-first-stage-reference-to-report",
+  "rule_id": "FLOW-PROVENANCE",
   "severity": "high",
-  "title": "阶段引用执行前不存在的文件",
-  "expected": "reference_files 只包含开始前存在的具体文件",
-  "actual": "第一阶段引用 workflow/output/report.json",
-  "evidence": [{"path": "workflow/config.yaml", "location": "stage[0].reference_files"}],
-  "recommendation": "修正中心阶段设计并增加未来引用负向回归"
+  "category": "flow",
+  "component": "workflow/config.yaml",
+  "title": "第一阶段引用尚未生成的报告",
+  "description": "第一阶段要求读取由下一阶段生成的报告。",
+  "expected": "reference_files 只引用阶段开始前存在的具体文件。",
+  "actual": "stage[0] 引用了 stage[1] 才生成的 output/report.json。",
+  "severity_reason": "首次运行没有这份报告，主流程无法推进。",
+  "confidence": "confirmed",
+  "requirement_refs": ["guide_doc/eval_flow.md:FLOW-PROVENANCE"],
+  "evidence": [
+    {"kind": "source", "path": "workflow/config.yaml", "location": "stage[0].reference_files", "observation": "output/report.json 首次出现在 stage[1].output_files。"}
+  ],
+  "impact": "首次运行不能完成第一阶段。",
+  "recommendation": "同步修正中心规范和运行配置，并补充未来阶段引用的反例。",
+  "repro": ["比对 stage[0].reference_files 和 stage[1].output_files。"],
+  "status": "open"
 }
 ```
 
-id 应在同类问题间稳定，fingerprint 绑定具体内容。evidence 写观察事实，不能混入未经证明的推断。recommendation 要限定修复位置和验收，而不是笼统“优化流程”。
+`id` 稳定标识同一问题，`fingerprint` 绑定具体内容；静态审计的 `rule_id` 保留规则原名。`evidence` 写观察事实，`recommendation` 要限定修复位置和验收。评估工作流要求报告中的说明使用中文，字段名、路径和规则 ID 保持原文。
 
 ## 审批前检查
 
@@ -60,4 +76,4 @@ id 应在同类问题间稳定，fingerprint 绑定具体内容。evidence 写�
 
 ## 重新评估策略
 
-工具修改运行 `eval_tools`，Checker修改运行 `eval_checkers`，config/GuideDoc/docs 修改运行 `eval_flow`，Makefile/setup/依赖修改运行 `eval_env`。跨域修改运行所有受影响分项；只有真实运行风险才额外执行昂贵 `eval_run`。
+在 Builder 目录使用相应的 Make 目标：工具用 `run_eval_tools`，Checker 用 `run_eval_checkers`，配置、指导文档和用户文档用 `run_eval_flow`，Makefile、环境脚本和依赖用 `run_eval_env`。跨域修改复评所有受影响分项。需要验证实际运行时，单独使用 `run_eval_runtime_default` 或 `run_eval_runtime_inc`。

@@ -1,3 +1,4 @@
+
 # Stage 15: design_all_document_specs
 
 ## 阶段目标
@@ -18,7 +19,7 @@
 1. 先读取 requirements_manifest.required_guidedocs、required_user_docs、required_tools、required_checkers、config.yaml 和 {WFGEN_DIR}/guidedoc_spec_schema.yaml，建立每批最多 3 份文档的队列。当前批只读取对应阶段名称、注册摘要和输出契约；完成 spec 与覆盖摘要后才进入下一批，禁止重新全文读取已完成文档的设计信息。
 2. 为当前批 required_guidedoc 和 required_user_doc 创建单一 YAML 文档 spec；使用 document_type、title、output、sections 和可选 operation_contract。guide_doc 输出到 guide_doc/ 并注册，user_doc 输出到 docs/ 且不得注册。
 3. required_guidedoc 中的 stage/stages/scope 是文档覆盖契约。每个非豁免业务阶段必须被至少一份 GuideDoc 覆盖； 对复杂步骤要生成独立的阶段文档，例如 guide_doc/<stage_name>.md，而不是把所有步骤塞进 operation.md。
-4. 每份 GuideDoc 必须包含 Purpose、Inputs、Outputs、Usage、Execution、Checks、Failure Recovery。只有 operation_contract=true 的操作文档强制包含 TARGET、input/<TARGET>/、input/example、output/、make check_example 和 make run，技术文档不得机械重复快速启动内容。
+4. 每份 GuideDoc 使用 `purpose`、`inputs`、`outputs`、`usage`、`execution`、`checks`、`failure_recovery` 七个语义 ID，并使用中文展示标题。`operation_contract: false` 仅对技术指导关闭操作标记要求。
 5. 固定生成 docs/README.md、docs/01快速启动.md、docs/02输入输出.md、docs/03步骤及检查.md、docs/04开发者文档-tools.md、docs/05开发者文档-checkers.md，并按需求增加其他用户文档。快速启动和输入输出文档必须说明 make configure、make configure-check、setup.py 非交互参数、本机配置位置及敏感值不落盘规则。每份 docs 文档至少 200 个有效正文字符。
 5.1 用户文档必须遵循固定格式契约：README 包含文档地图和快速入口；快速启动包含 make configure、make check 和 make run；输入输出包含 input/<TARGET>/、output/<TARGET>/、metadata/ 和 checksums.sha256；步骤文档解释阶段、工具和 Checker；两份开发者文档必须包含真实源码、关键代码分析和测试说明。禁止 TODO、TBD、待补充和空章节。用户输入契约必须与 runtime_contract、Makefile 和 config 一致，metadata/ 与 checksums.sha256 的必需性不得在不同文档中出现冲突。
 6. 本阶段只设计开发者文档的覆盖结构和源码映射。docs/04开发者文档-tools.md 必须覆盖 requirements_manifest.required_tools 与 config.tools.GeneratedTools 中全部启用工具，包括固定的 run_command_tool；docs/05开发者文档-checkers.md 必须覆盖 requirements_manifest.required_checkers 与 `.workflow/workflow_spec.yaml.checkers` 实际注册项的并集，包括基础设施 Checker。每个组件建立包含准确名称的二级至六级 Markdown 标题，并准备至少 100 个有效正文字符的设计摘要。
@@ -34,12 +35,13 @@
 硬下限由下一阶段补齐并验收：
 
 ````markdown
+
 ## ExactRegisteredComponentName
 
 **实现文件**：`tools/example.py`
 **入口类**：`ExampleTool`
 **入口函数**：`run`
-**设计摘要**：说明组件职责、上下游数据和下一阶段必须分析的关键分支、异常、扩展点、测试与联动修改范围，至少 100 个有效正文字符。
+**设计摘要**：本工具读取用户提交的资源目录和文件清单，逐项统计有效记录并写出当前目标的摘要。报告阶段消费摘要中的来源路径、记录总数和错误列表。下一阶段需分析输入路径解析、空文件和重复条目判定、异常是否保留原输入，以及失败时回执如何传给 Checker。新增支持的原料格式时，需同步更新工具规格、注册参数、正反夹具和报告消费逻辑。
 ````
 
 `class_name` 和 `method` 为空时不能虚构，应先检查注册或 spec 是否缺失。Stage 15 的
@@ -49,18 +51,7 @@
 
 本阶段最小通过版本必须同时提供真实产物、结构化验证证据和持续规划记录。不能只创建空文件或写“已完成”：
 
-```yaml
-stage: design_all_document_specs
-status: passed
-artifacts:
-  - {TEST_WORKFLOW_ROOT}/.workflow/guidedoc_specs
-checks:
-  - name: configured_checker
-    passed: true
-    evidence: 实际日志、结构化报告或测试输出路径
-```
-
-实际文件必须采用本阶段 reference、output 和 Checker 约定的 schema；上例只展示所有阶段都必须具备的最小证据外形，不能替代业务内容。
+本阶段交付文档规格。全量文档结构用 `guide_doc/guide_doc_generation_guide.md` 的「完整 Spec 示例」，每个开发者文档组件使用上面的设计摘要格式和真实注册值。
 
 ## 常见示例
 

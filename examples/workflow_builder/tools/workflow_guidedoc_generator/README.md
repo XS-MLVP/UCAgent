@@ -1,3 +1,4 @@
+
 # Workflow GuideDoc Generator
 
 ## 作用
@@ -15,36 +16,42 @@
 ## Spec 示例
 
 ```yaml
-title: "Operation Guide"
+document_type: guide_doc
+operation_contract: true
+title: "文档处理操作指南"
 output: "guide_doc/operation.md"
 sections:
   - id: purpose
     heading: "目的"
-    content: "说明工作流解决的问题。"
+    content: "统计输入文档的段落，生成结果报告。"
   - id: inputs
     heading: "输入"
-    content: "说明 input/<TARGET>/ 的必需内容和 input/example/。"
+    content: "输入文件为 input/<TARGET>/document.txt，示例见 input/example/。"
   - id: outputs
     heading: "输出"
-    content: "说明所有结果均写入 output/。"
+    content: "结果写入 output/<TARGET>/report.md。"
   - id: usage
     heading: "使用方法"
-    content: "给出 TARGET 选择方式和可直接执行的检查、运行命令。"
+    content: |
+      TARGET 对应 input/<TARGET>/ 下的目标目录。使用 input/example/ 中的示例：
+      先执行 `make check_example`，再执行 `make run TARGET=example`，结果写入 `output/example/`。
   - id: execution
     heading: "执行步骤"
-    content: "说明运行和验证命令。"
+    content: "读取目标的 document.txt，统计段落并生成报告。"
   - id: checks
     heading: "检查"
-    content: "说明成功判定和检查命令。"
+    content: "确认报告中的段落数与输入文档一致。"
   - id: failure_recovery
     heading: "失败恢复"
-    content: "说明日志位置和修复流程。"
+    content: "若输入校验失败，检查目标名与 document.txt 路径，再重试。"
 ```
 
 ## CLI
 
+将上例保存为候选工作流的 `.workflow/guidedoc_specs/operation.yaml` 后，从仓库根目录执行：
+
 ```bash
-python -m examples.workflow_builder.tools.workflow_guidedoc_generator.cli <workflow_root> \
+python -m examples.workflow_builder.tools.workflow_guidedoc_generator.cli examples/workflow_builder/workspace/workflow \
   --from-spec .workflow/guidedoc_specs/operation.yaml
 ```
 
@@ -61,22 +68,21 @@ python -m examples.workflow_builder.tools.workflow_guidedoc_generator.cli <workf
 ## 内容设计建议
 
 每份 GuideDoc 必须完整包含语义 ID `purpose`、`inputs`、`outputs`、`usage`、`execution`、
-`checks` 和 `failure_recovery`，且每节内容非空；`heading` 可以使用中文展示标题。旧英文
-heading 可兼容读取，但新 spec 必须显式写出 ID。尤其是 `usage` 必须给出可直接执行
+`checks` 和 `failure_recovery`，且每节内容非空；在 `id` 中显式填写语义 ID，在 `heading`
+中填写展示标题。操作类 GuideDoc 的 `usage` 必须给出可直接执行
 的命令、目标选择方式、输入位置和输出位置。不要只复述功能名称；应让首次接触该
 工作流的人和下层 Agent 都能据此完成任务、验证结果并定位失败。
 
-生成器会强制检查操作契约：`Inputs` 必须说明 `input/<TARGET>/` 和
+操作契约启用时，`inputs` 必须说明 `input/<TARGET>/` 和
 `input/example/`，`Outputs` 必须说明 `output/`，`Usage` 必须同时说明 `TARGET`、
 上述目录、`make check_example` 和 `make run`。
 
 ## 验证
 
-生成后检查文档存在、章节完整，并确认 `config.yaml` 的 `guide_docs` 包含该路径。最终应启动 UCAgent，确认文档可以被读取。
+生成后运行 `make check_docs`，检查产物和章节；如果开启注册，确认 GuideDoc 路径出现在 `config.yaml` 的 `guide_docs` 中。
 
 固定用户文档还必须满足格式契约：README 提供文档地图和快速入口，快速启动提供
 `make configure`、`make check`、`make run`，输入输出文档覆盖
 `input/<TARGET>/`、`output/<TARGET>/`、`metadata/` 和 `checksums.sha256`，步骤文档覆盖阶段、工具和
-Checker，工具与 Checker 开发文档包含真实源码、关键代码分析和测试说明。固定用户文档禁止出现
-TODO、TBD、待补充或空章节；生成器会在调用前拒绝不满足契约的 spec，生成后的
-`.workflow/checkers/guidedoc_basic_checker.py` 会再次检查实际 Markdown。
+Checker，工具与 Checker 开发文档包含真实源码、关键代码分析和测试说明。生成器检查固定关键词和正文长度，
+生成后 `make check_docs` 校验实际 Markdown，包括空章节和占位文本。

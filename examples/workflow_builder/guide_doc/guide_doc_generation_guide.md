@@ -1,3 +1,4 @@
+
 # GuideDoc 生成规范
 
 ## 概述
@@ -8,7 +9,7 @@ Agent 使用的 `guide_doc/*.md` 或用户使用的 `docs/*.md`。只有 GuideDo
 
 ## GuideDoc Spec 格式
 
-每份 spec 位于 `.workflow/guidedoc_specs/<name>.yaml`，必须包含三个根级字段：
+每份 spec 位于 `.workflow/guidedoc_specs/<name>.yaml`，必须包含 `title`、`output` 和 `sections`；其结构如下：
 
 ```yaml
 title: "文档标题"
@@ -26,8 +27,8 @@ sections:
 
 关键约束：
 
-- `document_type` 为 `guide_doc` 或 `user_doc`，省略时兼容为 `guide_doc`
-- `operation_contract` 只控制 GuideDoc 是否强制标准运行命令
+- `document_type` 为 `guide_doc`（默认）或 `user_doc`
+- `operation_contract` 控制 GuideDoc 是否强制标准输入输出和运行命令；GuideDoc 默认启用
 - `sections` 是由稳定语义 `id`、展示用 `heading` 和 `content` 组成的列表（禁止 mapping）
 - 操作类 GuideDoc 使用固定英文语义 ID，`heading` 必须采用适合用户阅读的中文标题
 - `guide_doc` 输出到 `guide_doc/`，`user_doc` 输出到 `docs/`
@@ -58,7 +59,7 @@ required_guidedocs:
 
 ## GuideDoc 强制 7 章节
 
-每份操作类 GuideDoc 必须包含以下章节（非空）：
+每份 GuideDoc 必须包含以下章节（非空）；`user_doc` 采用对应用户文档的自有章节：
 
 | 章节 | 说明 |
 |------|------|
@@ -72,7 +73,7 @@ required_guidedocs:
 
 ## 操作契约标记
 
-只有 `operation_contract: true` 的 GuideDoc，其 `Usage` 章节必须显式包含以下关键词：
+启用操作契约的 GuideDoc，`usage` 章节必须显式包含以下关键词：
 
 - `TARGET` — 目标选择变量
 - `input/<TARGET>/` — 输入目录路径
@@ -81,13 +82,15 @@ required_guidedocs:
 - `make check_example` — 示例检查命令
 - `make run` — 运行命令
 
-`Inputs` 章节必须包含 `input/<TARGET>/` 和 `input/example`。
+`inputs` 章节必须包含 `input/<TARGET>/` 和 `input/example`。
 
-`Outputs` 章节必须包含 `output/`。
+`outputs` 章节必须包含 `output/`。
 
 ## 完整 Spec 示例
 
 ```yaml
+document_type: guide_doc
+operation_contract: true
 title: "文档处理工作流操作指南"
 output: "guide_doc/operation.md"
 sections:
@@ -103,9 +106,9 @@ sections:
   - id: outputs
     heading: "输出"
     content: |
-      所有生成结果写入 `output/`：
-      - `output/analysis.json` — 分析结果
-      - `output/report.md` — 处理报告
+      所有生成结果写入 `output/<TARGET>/`：
+      - `analysis.json` — 分析结果
+      - `report.md` — 处理报告
   - id: usage
     heading: "使用方法"
     content: |
@@ -122,18 +125,18 @@ sections:
     heading: "执行步骤"
     content: |
       运行前先执行 `make check`，确认所有基础检查通过。
-      然后执行 `make check_input TARGET=<name>` 验证输入完整性。
-      最后执行 `make run TARGET=<name>` 启动工作流。
+      以 `my_doc` 为例，执行 `make check_input TARGET=my_doc` 验证输入，
+      再执行 `make run TARGET=my_doc` 启动工作流。
   - id: checks
     heading: "检查"
     content: |
       确认 `make check` 全部通过。
-      确认 `output/analysis.json` 和 `output/report.md` 生成且非空。
+      对 `TARGET=my_doc`，确认 `output/my_doc/analysis.json` 和 `output/my_doc/report.md` 均已生成且非空。
   - id: failure_recovery
     heading: "失败恢复"
     content: |
       查看 `.workflow/logs/` 下的日志定位失败原因。
-      修复输入或配置后重新运行 `make check` 和 `make run`。
+      修复输入或配置后重新运行 `make check` 和 `make run TARGET=my_doc`。
 ```
 
 ## 配置注册
@@ -150,22 +153,21 @@ guide_docs:
 
 ## 批量生成与上下文预算
 
-文档阶段必须将 spec 编写和 Markdown 生成分成两个明确阶段。先按每批 3-4 个组件读取注册信息、真实源码和 fixture，立即把完整章节写入对应的开发者文档 spec；下一批只读取 spec 中的标题和完成状态，禁止因为上下文压缩而重新读取已经完成组件的源码。两个开发者文档 spec 的全部组件完成后，才调用一次 `WorkflowGuideDocGenerator`，并将全部受影响的 `spec_paths` 一次传入。正常流程不得按组件或按单份文档调用生成器，也不得在每个 spec 写入后运行 `make check_docs`。
+把 spec 设计与生成分开。最终写作时按每批 3–4 个组件读取注册信息、源码和直接夹具；同一 spec 各小节串行写入。下一批只读取已有章节的标题和完成状态。全部组件完成后，将这些 `spec_paths` 一次交给 `WorkflowGuideDocGenerator`。
 
 生成器完成后只运行一次 `make check_docs` 并读取结构化结果。若检查失败，只针对报告中的组件修正 spec，再调用一次生成器并重新检查；不得直接编辑生成 Markdown，也不得为修复一个组件重新读取全部工具和 Checker 源码。建议在 spec 中保留准确的组件标题、实现路径、入口和源码围栏作为持久化完成账本，使后续上下文压缩不会导致重复扫描。
 
 ## 用户文档长度与逐组件统计
 
-所有 `docs/*.md` 的 spec 都应在生成前写出足够详细的正文。固定用户文档的硬性要求是每份至少
-200 个有效正文字符。`docs/04开发者文档-tools.md` 和
+所有 `docs/*.md` 的 spec 都应在生成前写出足够详细的正文。固定用户文档每份至少 200 个有效正文字符；
+两份开发者文档每份至少 300 个，且另有逐组件要求。`docs/04开发者文档-tools.md` 和
 `docs/05开发者文档-checkers.md` 还有逐组件要求：必须分别为
 `requirements_manifest.required_tools` 与实际启用工具的并集，以及
 `requirements_manifest.required_checkers` 与 `.workflow/workflow_spec.yaml.checkers` 实际注册项的并集中每个名称建立独立的
 二级至六级 Markdown 标题，而且标题必须包含准确的 manifest 名称。
 
-逐组件检查器只截取“当前组件标题之后、下一个二级至六级标题之前”的内容进行统计。文档总览、
-其他组件的长篇内容和标题本身都不会补足当前组件的长度；代码围栏、空白和标点也不能作为有效
-说明。每个组件至少 300 个有效正文字符，硬性下限为 300 个有效正文字符。为避免 Markdown 标记和代码片段被过滤后刚好
+每个组件正文写在当前标题与下一个二级至六级标题之间。文档总览、其他组件文字、标题或源码片段不能代替正文。
+每个组件至少 300 个有效正文字符。为避免 Markdown 标记和代码片段被过滤后刚好
 低于下限，编写 spec 时应以每个组件至少 500 个有效中文正文字符为目标。
 
 开发者文档必须先阅读已经生成的 `tools/`、`checkers/`、注册配置、测试脚本和 fixture，再进行

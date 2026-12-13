@@ -1,3 +1,4 @@
+
 # Stage 16: generate_all_documentation_and_dependencies
 
 ## 阶段目标
@@ -9,37 +10,24 @@
 必须逐项使用 `ReadTextFile` 读取配置声明的 reference_files；目录输入应先用 `PathList` 获取真实文件，再逐个读取。不得用搜索结果、自然语言总结或候选产物代替引用证据。
 
 - `{WFGEN_DIR}/requirements_manifest.yaml`
-- `{TEST_WORKFLOW_ROOT}/.workflow/guidedoc_specs/*.yaml`
 - `guide_doc/guide_doc_generation_guide.md`
+
+用 `PathList` 枚举 `{TEST_WORKFLOW_ROOT}/.workflow/guidedoc_specs/`，分批读取需要处理的具体文件。
 
 ## 详细执行步骤
 
 1. 先按文档依赖分组并建立组件完成清单。每批最多处理 3-4 个工具或 Checker；本批只读取本批注册信息、源码和 fixture，完成后立即写入对应开发者文档 spec。后续批次只读取两个 spec 中的标题和完成状态，禁止因上下文压缩重新读取已完成批次的源码。
-2. 允许同一批中对不同组件并行读取和分析，也允许并行写入不同组件的 spec 区块；不得同时写同一 spec 区块、config.yaml、requirements.txt、共享清单或实现计划。每个批次完成后先从 spec 核对组件标题、路径、class_name、method、源码围栏和正文长度，再进入下一批。
+2. 可并行读取、分析不同组件；对同一文件的写入串行。每批从 spec 核对组件标题、路径、class_name、method、源码围栏和正文长度，再进入下一批。
 3. 所有组件必须完成真实源码证据：每个章节正文以至少 500 个有效中文字符为目标并满足 300 个有效正文字符硬下限；必须分析实现文件、入口、关键代码、调用路径、字段、分支、异常、扩展点和测试。代码围栏只能逐字复制真实实现中连续 2-6 行非注释有效源码，不能使用伪代码、省略号、跨段拼接或 spec 推测。
-4. 两个开发者文档 spec 全部完成后，**只调用一次** `WorkflowGuideDocGenerator`，传入全部受影响 spec_paths 和 `update_config=true`，生成全部 guide_doc 与 docs 文档并更新注册。正常流程禁止按组件、按 spec 或按文档重复调用生成器。
-5. 生成全部文档后只运行一次 `make check_docs`，读取完整结构化结果，再调用 Check；无需搜索 Builder checker 源码，也不得调用 ChildWorkflowSupervisor。只有检查失败时，才修正对应 spec、重新调用一次生成器并重新运行一次 `make check_docs`。
-5.1 生成器调用前先执行确定性的 spec 预检，一次性检查用户文档固定格式、契约标记、禁止占位词和最小正文长度；预检失败时不得调用生成器。预检通过后仍须由 `make check_docs` 检查实际 Markdown 与 runtime_contract、Makefile、config 的一致性，避免只验证 spec 不验证产物。
-6. 根据 required_python_dependencies 生成 requirements.txt；required_system_dependencies 以注释说明安装方式，并同步生成环境配置 GuideDoc。生成器写入的 `GENERATED-FROM` 与 `SPEC-SHA256` 必须在生成后读取确认；禁止直接编辑生成 Markdown。
+4. 所有 spec 完成并核对后，只调用一次 `WorkflowGuideDocGenerator`，指定 `workflow_root='{TEST_WORKFLOW_ROOT}'`、全部待生成 spec 的子工作流相对路径 `spec_paths`、`update_config=true`。
+5. 调用生成器前，先核查 spec 的固定格式、契约标记和有效正文；同时按清单准备 `requirements.txt`，系统依赖用注释说明安装方式。
+6. 生成后核对 `GENERATED-FROM`、`SPEC-SHA256`、实际 Markdown 和注册结果。用 `WorkflowCommandRunner` 执行 `make check_docs`，将结果写入规划再调用 `Check`。失败时只修相关 spec 并重新生成、验证，不直接编辑生成的 Markdown。
 
 ## 关键文件的最小可通过版本
 
 本阶段最小通过版本必须同时提供真实产物、结构化验证证据和持续规划记录。不能只创建空文件或写“已完成”：
 
-```yaml
-stage: generate_all_documentation_and_dependencies
-status: passed
-artifacts:
-  - {TEST_WORKFLOW_ROOT}/guide_doc
-  - {TEST_WORKFLOW_ROOT}/docs
-  - {TEST_WORKFLOW_ROOT}/requirements.txt
-checks:
-  - name: configured_checker
-    passed: true
-    evidence: 实际日志、结构化报告或测试输出路径
-```
-
-实际文件必须采用本阶段 reference、output 和 Checker 约定的 schema；上例只展示所有阶段都必须具备的最小证据外形，不能替代业务内容。
+交付 `guide_doc/`、`docs/` 和 `requirements.txt`；按 `guide_doc/guide_doc_generation_guide.md` 的「完整 Spec 示例」和「固定组件标签」逐项核对。只注册生成的 GuideDoc。
 
 ## 常见示例
 

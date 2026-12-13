@@ -1,11 +1,12 @@
+
 # 环境与配套设施评估详细指导
 
 ## 文档目的
-本指导用于执行可审计的工作流评估。规则不是关键词搜索清单，而是从声明、实现、调用、产物、检查和用户需求建立闭环。
-评估者必须读取完整文件和上下文，不能根据搜索片段直接下结论，也不能为通过评估而修改被评估工程。
-每条规则都要保留可复现证据。无法获得证据时使用 blocked 或 suspected，不允许猜测通过。
+
+本文件是环境静态评估的离线规则目录；实际执行见 `guide_doc/evaluation_execution.md` 的「环境评估」。检查当前环境入口及其直接依赖，通过 `EvaluationCommandRunner` 执行允许的检查。
 
 ## 严重程度
+
 - critical：导致UCAgent无法启动、必然卡死、无限重试、破坏文件、越界访问、泄漏秘密或用假成功掩盖整体失败。
 - high：核心用户需求没有实现、关键工具不可用、关键Checker漏检、重要产物错误或工作流欺骗用户已经完成。
 - medium：部分覆盖不足、可恢复契约错误、限定环境的兼容问题或具有条件性的错误结果风险。
@@ -13,25 +14,27 @@
 - info：经过核实的观察项，不构成当前缺陷。
 
 ## 证据与反证
+
 - confirmed必须有确定性复现或能直接证明结论的源码与数据流证据。
 - probable至少需要两项相互独立的证据，并明确尚未完成的验证。
-- suspected只进入待确认记录，不得直接成为正式finding。
+- `suspected` 只可记录为 `info` 级观察项。
 - 每个candidate finding提交前都要尝试寻找合法替代解释，并重读精确源码、配置字段和调用方。
 - 检查通过也要记录对象、方法和证据，禁止只写“已检查”。
 
 ## 最小可通过报告
+
 - contract_version必须为2。
 - checks必须包含本评估类型全部强制ID。
 - 每个check必须包含id、status、summary和非空evidence。
 - finding必须包含expected、actual、severity_reason、confidence、requirement_refs和结构化evidence。
 - source证据至少包含kind、path、location、observation；command证据至少包含kind、command、returncode、observation。
 - artifact证据至少包含kind、path、observation；timeline证据至少包含kind、time、observation。
-- 任一critical/high或强制检查失败时报告状态必须为failed。
-- 仅有medium/low时状态使用passed_with_findings。
-- 证据不足时状态使用blocked。
+- 报告终态按 `guide_doc/evaluation_contract.md` 的「报告字段与终态」判定。
 
 ## 规则目录
+
 ### 01. ENV-MAKE：Make入口不可用
+
 - ENV-MAKE检查对象：目标、依赖、变量、工作目录和返回码。
 - ENV-MAKE风险说明：如果该规则失败，可能出现“用户命令无法启动正确流程”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-MAKE使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -47,6 +50,7 @@
 - ENV-MAKE修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 02. ENV-SETUP：环境配置程序不可用
+
 - ENV-SETUP检查对象：setup.py首次配置、更新、校验和幂等性。
 - ENV-SETUP风险说明：如果该规则失败，可能出现“无法迁移或重复运行破坏环境”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-SETUP使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -62,6 +66,7 @@
 - ENV-SETUP修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 03. ENV-SHELL：环境脚本不安全
+
 - ENV-SHELL检查对象：ucagent_setup.sh语法、受控块和重复source。
 - ENV-SHELL风险说明：如果该规则失败，可能出现“覆盖用户内容、执行失败或重复污染”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-SHELL使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -77,6 +82,7 @@
 - ENV-SHELL修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 04. ENV-DEPENDENCIES：依赖声明不完整
+
 - ENV-DEPENDENCIES检查对象：requirements.txt和非Python安装注释。
 - ENV-DEPENDENCIES风险说明：如果该规则失败，可能出现“缺包或外部命令导致运行失败”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-DEPENDENCIES使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -92,6 +98,7 @@
 - ENV-DEPENDENCIES修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 05. ENV-TOOLCHAIN：外部工具链不可用
+
 - ENV-TOOLCHAIN检查对象：Verilator、编译器、make和版本检查。
 - ENV-TOOLCHAIN风险说明：如果该规则失败，可能出现“仿真或编译阶段无法执行”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-TOOLCHAIN使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -107,6 +114,7 @@
 - ENV-TOOLCHAIN修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 06. ENV-PATHS：环境路径不可移植
+
 - ENV-PATHS检查对象：绝对路径、用户名、HOME和相对基准。
 - ENV-PATHS风险说明：如果该规则失败，可能出现“换机器或换工作区即失败”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-PATHS使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -122,6 +130,7 @@
 - ENV-PATHS修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 07. ENV-TEMP：临时目录边界错误
+
 - ENV-TEMP检查对象：tmp、缓存、日志、fixture和案例。
 - ENV-TEMP风险说明：如果该规则失败，可能出现“临时文件污染正式交付”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-TEMP使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -137,6 +146,7 @@
 - ENV-TEMP修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 08. ENV-CLEAN：清理目标具有破坏性
+
 - ENV-CLEAN检查对象：input、eval、res、tmp和输出。
 - ENV-CLEAN风险说明：如果该规则失败，可能出现“clean删除用户输入或历史报告”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-CLEAN使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -152,6 +162,7 @@
 - ENV-CLEAN修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 09. ENV-PORTABILITY：系统兼容性不足
+
 - ENV-PORTABILITY检查对象：Linux发行版、shell、Python和命令差异。
 - ENV-PORTABILITY风险说明：如果该规则失败，可能出现“支持范围内平台无法安装运行”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-PORTABILITY使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -167,6 +178,7 @@
 - ENV-PORTABILITY修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 10. ENV-SECRETS：敏感配置泄漏
+
 - ENV-SECRETS检查对象：令牌、代理、用户名、主机和环境转储。
 - ENV-SECRETS风险说明：如果该规则失败，可能出现“秘密进入脚本、报告或迁移包”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-SECRETS使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -182,6 +194,7 @@
 - ENV-SECRETS修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 11. ENV-CHALLENGE：环境发现缺少反证
+
 - ENV-CHALLENGE检查对象：明确支持矩阵、配置覆盖和用户约束。
 - ENV-CHALLENGE风险说明：如果该规则失败，可能出现“把已声明的平台限制误报为缺陷”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-CHALLENGE使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -197,6 +210,7 @@
 - ENV-CHALLENGE修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 12. ENV-MAKE-001：工作区变量未传递
+
 - ENV-MAKE-001检查对象：WS、WFB_WORKSPACE、TARGET、OUT和子make。
 - ENV-MAKE-001风险说明：如果该规则失败，可能出现“流程运行在错误目录”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-MAKE-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -212,6 +226,7 @@
 - ENV-MAKE-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 13. ENV-MAKE-002：TUI参数组合错误
+
 - ENV-MAKE-002检查对象：--tui、--loop、--no-history和mcp端口。
 - ENV-MAKE-002风险说明：如果该规则失败，可能出现“界面消失或流程没有自动开始”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-MAKE-002使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -227,6 +242,7 @@
 - ENV-MAKE-002修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 14. ENV-MAKE-003：目标依赖产生副作用
+
 - ENV-MAKE-003检查对象：prepare、eval、clean和session依赖。
 - ENV-MAKE-003风险说明：如果该规则失败，可能出现“只查看报告也重置运行状态”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-MAKE-003使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -242,6 +258,7 @@
 - ENV-MAKE-003修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 15. ENV-SETUP-001：配置更新覆盖手工内容
+
 - ENV-SETUP-001检查对象：受控标记和文件重写策略。
 - ENV-SETUP-001风险说明：如果该规则失败，可能出现“用户自定义设置丢失”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-SETUP-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -257,6 +274,7 @@
 - ENV-SETUP-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 16. ENV-SETUP-002：无交互环境永久等待
+
 - ENV-SETUP-002检查对象：isatty、默认值和非交互模式。
 - ENV-SETUP-002风险说明：如果该规则失败，可能出现“CI或远程运行卡死”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-SETUP-002使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -272,6 +290,7 @@
 - ENV-SETUP-002修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 17. ENV-SCHEMA-001：环境schema与程序漂移
+
 - ENV-SCHEMA-001检查对象：字段、类型、默认值和必填性。
 - ENV-SCHEMA-001风险说明：如果该规则失败，可能出现“setup写出的配置无法被Make使用”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-SCHEMA-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -287,6 +306,7 @@
 - ENV-SCHEMA-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 18. ENV-REQ-001：标准库错误列为依赖
+
 - ENV-REQ-001检查对象：Python import与包分发名称。
 - ENV-REQ-001风险说明：如果该规则失败，可能出现“安装命令失败或误导用户”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-REQ-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -302,6 +322,7 @@
 - ENV-REQ-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 19. ENV-REQ-002：非Python依赖缺安装方法
+
 - ENV-REQ-002检查对象：系统包名和发行版命令。
 - ENV-REQ-002风险说明：如果该规则失败，可能出现“用户无法准备仿真环境”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-REQ-002使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -317,6 +338,7 @@
 - ENV-REQ-002修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 20. ENV-SHELL-001：shell语法或引用错误
+
 - ENV-SHELL-001检查对象：路径空格、变量展开和set选项。
 - ENV-SHELL-001风险说明：如果该规则失败，可能出现“source后环境错误或脚本中断”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-SHELL-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -332,6 +354,7 @@
 - ENV-SHELL-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 21. ENV-SHELL-002：受控区块重复
+
 - ENV-SHELL-002检查对象：开始结束标记和更新算法。
 - ENV-SHELL-002风险说明：如果该规则失败，可能出现“每次setup追加重复变量”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-SHELL-002使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -347,6 +370,7 @@
 - ENV-SHELL-002修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 22. ENV-CLEAN-001：tmp没有彻底清空
+
 - ENV-CLEAN-001检查对象：日志、案例、缓存和候选。
 - ENV-CLEAN-001风险说明：如果该规则失败，可能出现“旧状态污染新评估”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-CLEAN-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -362,6 +386,7 @@
 - ENV-CLEAN-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 23. ENV-CLEAN-002：清理越过符号链接
+
 - ENV-CLEAN-002检查对象：find、rm和路径解析。
 - ENV-CLEAN-002风险说明：如果该规则失败，可能出现“删除工作区外内容”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-CLEAN-002使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -377,6 +402,7 @@
 - ENV-CLEAN-002修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 24. ENV-MIGRATE-001：迁移包包含本机状态
+
 - ENV-MIGRATE-001检查对象：绝对路径、日志、缓存、eval历史和秘密。
 - ENV-MIGRATE-001风险说明：如果该规则失败，可能出现“交付不可复现或泄漏数据”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-MIGRATE-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -392,6 +418,7 @@
 - ENV-MIGRATE-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 25. ENV-PROXY-001：代理状态未传递
+
 - ENV-PROXY-001检查对象：父shell、tmux和子进程环境。
 - ENV-PROXY-001风险说明：如果该规则失败，可能出现“联网依赖在会话内失败”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-PROXY-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -407,6 +434,7 @@
 - ENV-PROXY-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 26. ENV-CONCURRENT-001：并发会话互相覆盖
+
 - ENV-CONCURRENT-001检查对象：tmux名称、端口、日志和状态目录。
 - ENV-CONCURRENT-001风险说明：如果该规则失败，可能出现“两个评估破坏彼此结果”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-CONCURRENT-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -422,6 +450,7 @@
 - ENV-CONCURRENT-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 27. ENV-RETURN-001：命令返回码被忽略
+
 - ENV-RETURN-001检查对象：Make recipe管道和tee。
 - ENV-RETURN-001风险说明：如果该规则失败，可能出现“底层失败但目标返回成功”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-RETURN-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -437,6 +466,7 @@
 - ENV-RETURN-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 28. ENV-COLOR-001：终端能力配置不一致
+
 - ENV-COLOR-001检查对象：TERM、COLORTERM和FORCE_COLOR。
 - ENV-COLOR-001风险说明：如果该规则失败，可能出现“TUI可读性或绘制异常”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - ENV-COLOR-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -452,6 +482,7 @@
 - ENV-COLOR-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ## 报告提交前复核
+
 - 重新计算强制规则ID集合，缺一项都不能提交为通过。
 - 对每条高危发现执行反证，并确认严重程度理由与真实影响一致。
 - 检查报告状态是否由checks和findings推导，而不是由评估者主观选择。

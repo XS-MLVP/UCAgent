@@ -9,9 +9,9 @@
 | --- | --- | --- |
 | Linux 或兼容 shell 环境 | Makefile、tmux 和 UCAgent 命令运行 | `bash --version` |
 | GNU Make | 统一启动构建、评估、增量和控制台 | `make --version` |
-| Python 3.11 或项目支持版本 | 运行 UCAgent、配置程序和控制台 | `python3 --version` |
+| Python 3.11 或更新版本 | 运行 UCAgent、配置程序和控制台 | `python3 --version` |
 | 已安装的 UCAgent 虚拟环境 | 执行实际 Agent 流程 | `test -x "$UCAGENT_VENV/bin/python"` |
-| tmux | 监督策略和共享终端 | `tmux -V` |
+| tmux | 共享终端、构建阶段的子工作流监督和运行评估 | `tmux -V` |
 | PyYAML 等 UCAgent 依赖 | 解析配置和结构化数据 | 使用 UCAgent 自身安装方式安装 |
 
 DOCX 业务工作流最终可能使用 `python-docx`、Pillow、LibreOffice 或字体包，但这些属于生成工作流的业务依赖，应由生成产物的 `requirements.txt`、`setup.py` 和文档声明。Workflow Builder 启动前不要求预装所有未来业务依赖。
@@ -48,12 +48,13 @@ cd ~/work/UCAgent/examples/workflow_builder
 export UCAGENT_HOME="$HOME/work/UCAgent"
 export UCAGENT_VENV="$UCAGENT_HOME/.venv"
 source "$UCAGENT_VENV/bin/activate"
-python setup.py --set WS="$HOME/work/ucagent_tasks/docx/workspace"
+python setup.py --set UCAGENT_HOME="$UCAGENT_HOME" --set UCAGENT_VENV="$UCAGENT_VENV" \
+  --set PYTHON="$UCAGENT_VENV/bin/python" --set WS="$HOME/work/ucagent_tasks/docx/workspace"
 make configure-check
 make configure-show
 ```
 
-配置模型连接的方法见[直接使用](../../../02_usage/01_direct.md#1-配置模型)。`ucagent_env`、`proxy_on` 是某些用户自定义的 shell 函数，不是 UCAgent 命令；已配置的环境可以继续使用。`setup.py` 的作用是给 Makefile 提供持久化的本机默认值，不会修改 `~/.bashrc`。命令行中的 `WS=...` 优先级高于保存的默认工作区。
+配置模型连接的方法见[直接使用](../../../02_usage/01_direct.md#1-配置模型)。Builder 的 `setup.py` 把本机配置保存到 `.workflow_builder/local.mk`，不修改 `~/.bashrc`。后续运行时，Make 命令行的 `WS=...` 优先于保存的默认工作区。
 
 ## 成功完成的判定
 
@@ -78,7 +79,7 @@ cd ~/work/UCAgent
 test -x .venv/bin/python
 ```
 
-上面命令不替用户安装模型凭据，也不自动安装 DOCX 业务未来需要的 LibreOffice 或字体。生成工作流的 `requirements.txt` 会区分 Python 包和系统依赖；真正运行业务工作流前再按其文档安装。
+LibreOffice、字体等业务依赖在运行业务工作流前按生成工作流的环境说明安装；其中的 `requirements.txt` 列出 Python 依赖。
 
 ## 本案例的两层输入
 
@@ -87,9 +88,9 @@ test -x .venv/bin/python
 | 时刻 | 用户准备 | Agent 生成 |
 | --- | --- | --- |
 | 构建前 | `input/guide.md`、`input/test_input/` | 无 |
-| 构建中 | 审查需求和 TUI | `wfgen/`、`workflow/` |
-| 业务运行前 | 复制或创建 `workflow/input/<TARGET>/` | 环境本地配置 |
-| 业务运行后 | 审查结果 | `workflow/output/<TARGET>/` |
+| 构建中 | 审查需求和 TUI | `workspace/wfgen/`、`workspace/workflow/` |
+| 业务运行前 | 配置生成工作流；使用 `example`，或创建 `workspace/workflow/input/<TARGET>/` | 无 |
+| 业务运行后 | 审查结果 | `workspace/workflow/output/<TARGET>/`（默认输出根目录） |
 
 ## 建议保留的运行记录
 
@@ -97,4 +98,4 @@ test -x .venv/bin/python
 
 ## 快速启动不代表跳过验收
 
-快速路径仍然要求生成工作流的 `python setup.py --check`、`make check` 和 `make check_example` 通过。DOCX 文件存在不等于有效：业务 Checker 至少应能重新打开文件、验证结构和报告。评估与增量也不能因为是示例而省略审批和版本历史，否则用户学到的是错误操作边界。
+快速路径仍然要求生成工作流的 `python setup.py --check`、`make check` 和 `make check_example` 通过。这些命令检查本机配置、交付物和单元测试，以及示例输入；完整业务运行中的 DOCX 还要由业务 Checker 重新打开并验证结构和报告。

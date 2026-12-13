@@ -1,8 +1,9 @@
+
 # Stage 00: extract_requirements_and_plan
 
 ## 阶段目标
 
-提取完整需求清单、输入示例契约和工作流实现计划。本文件是维护者根据历史运行经验维护的静态指导，不由运行中的 Agent 修改。执行阶段时必须先读取本文件，再处理业务产物。
+提取完整需求清单、输入示例契约和工作流实现计划。先读 `{DESC_FILE}`，再读本阶段指导。
 
 ## 前置输入与边界
 
@@ -12,17 +13,17 @@
 
 ## 详细执行步骤
 
-1. 第1步（必须首先执行）：只调用 ReadTextFile 读取 {DESC_FILE}。{DESC_FILE} 是唯一需求入口，禁止读取、引用或复制 wfgen/guide.md。如果尚未成功读取 {DESC_FILE}，禁止读取其他参考文档、禁止 SearchText、禁止 RunTestCases、禁止 Check。
+1. 首先调用 `ReadTextFile` 读取 `{DESC_FILE}`（唯一需求入口），成功后再读取本阶段指导和其他正文输入。
 2. 第1.1步：确认已经读取 {DESC_FILE} 后，调用当前 MCP 实际提供的 PathList(path='{TEST_INPUT_DIR}', depth=-1) 和 GetFileInfo 建立示例输入的完整路径、类型与大小清单；禁止调用不存在的 ListFiles。prepare_input 已保证 {TEST_INPUT_DIR}/ 存在；如果 PathList 报告不存在，必须报告外层输入准备错误并停止本阶段，禁止误判为“用户未提供示例”或回退 self_contained。只读取运行契约要求的文本文件、示例入口和其直接引用；知识库、大型文本、素材说明和代码按相关性每批最多两个文件读取并立即写入摘要，不能为了清单完整性而全文读取所有文件。{TEST_INPUT_DIR} 是只读用户输入，禁止创建、修改或补写其中任何内容。
 3. 第1.2步：{DESC_FILE} 是唯一需求来源；本文件只是只读流程指导，不能作为业务需求或覆盖证据。另有动态只读输入目录 {TEST_INPUT_DIR}/。禁止读取 wfgen/guide.md、tools/workflow_builder/uc_checkers.py、guide_doc/stage_check_guide.md、workflow_build_schema.yaml 或 workflow_build_yaml_guide.md；构建配置的 schema 和模板规则由下一阶段负责，避免需求规划与实现细节互相污染。
 4. 第2步：创建 {WFGEN_DIR}/requirements_manifest.yaml，完整列出 required_stages、required_tools、required_checkers、required_guidedocs、required_user_docs、required_templates、required_configs、required_make_targets、required_deliverables、required_python_dependencies、required_system_dependencies 和 minimum_counts；不得只提取 smoke 子集。required_tools 先列出当前需求明确需要的业务工具，后续若发现合理的新工具需求，允许同步更新 manifest、实现计划、spec、配置注册、测试和开发者文档，不得只留下游离源码。required_user_docs 固定至少包含 docs/README.md、docs/01快速启动.md、docs/02输入输出.md、docs/03步骤及检查.md、docs/04开发者文档-tools.md 和 docs/05开发者文档-checkers.md；禁止生成已取消的 quickstart.md 或 QUICKSTART.md。required_configs 固定包含 config.yaml 和 config/inc.yaml；只有需求确实需要独立评估流程时才加入 eval.yaml，禁止加入 config/default.yaml 或 config/empty.yaml。required_make_targets 固定包含 help、configure、configure-check、check、check_config、check_inc_config、check_example、test_tools、test_checkers、test_mcp、plan、run、run_inc、clean 和 package。
 5. 第3步：manifest 的 source_requirement、requirement_sections、section_coverage、全部 required_*、minimum_counts 和 milestones 必须直接位于 YAML 根级，禁止放入 metadata 或其他包装字段。
-6. 第4步：requirement_sections 必须是非空列表，每项使用字符串或包含 name 的对象；section_coverage 必须是根级映射，并为 requirement_sections 中每个同名章节提供非空证据列表。交付类 required_* 必须存在且为列表，每项使用字符串或包含 name/path 的对象。required_stages 每项必须是包含非空 name、label、config 的 mapping；config 是该阶段真实注册位置，必须逐字匹配 required_configs 中某个 path。标准流程写 config.yaml，独立评估流程写 config/eval.yaml，增量流程写 config/inc.yaml；即使标准阶段可以被最终 Checker 默认分配到 config.yaml，也禁止省略 config 依赖隐式默认值。required_user_docs、required_configs 和 required_deliverables 每项必须是包含 path 的 mapping，禁止使用说明文字、数量摘要或笼统名称冒充文件路径；required_templates 只列最终用户可复用模板的交付路径，不是 files.*[].template 的 Builder 模板标识符，需求没有用户模板时必须为空列表；required_python_dependencies 和 required_system_dependencies 必须存在且为列表，没有额外系统依赖时后者允许为空。required_deliverables 至少包含 README.md、setup.py、config/environment.schema.yaml、requirements.txt、ucagent_setup.sh、Makefile、install.py、.install/README.md、.install/manifest.json、上述六份 docs、config.yaml 和 config/inc.yaml。minimum_counts 不得自行降低固定契约：user_docs 至少 6、configs 至少 2、make_targets 至少 14、deliverables 至少 17；其他计数必须忠实反映需求。
+6. `requirement_sections` 为非空列表；`section_coverage` 为同名章节到非空证据列表的映射。`required_stages` 每项使用非空 `name`、`label` 和 `config`，其中 `config` 必须逐字匹配 `required_configs` 已声明的路径。主流程使用 `config.yaml`，增量使用 `config/inc.yaml`，按需评估时使用生成阶段交付的 `eval.yaml`。`required_user_docs`、`required_configs` 和 `required_deliverables` 的每项均用 `{path: ...}`。参考完整示例列出固定交付物和依赖；`minimum_counts` 的 `user_docs`、`configs`、`make_targets`、`deliverables` 最低分别为 6、2、15、17，其他计数依真实需求填写。
 7. 第5步：source_requirement 必须严格写成 {DESC_FILE}，禁止写 wfgen/guide.md 或其他需求路径；逐个需求章节列出其对应的阶段、工具、checker、GuideDoc、模板或交付物，任何章节都不得无覆盖证据。required_make_targets 还必须包含 check_config 和 check_inc_config，并在 minimum_counts.make_targets 中按实际清单计数。
 8. 第5.1步：required_guidedocs 每项必须是 mapping，至少包含 path，并用 stage、stages 或 scope 声明它覆盖的步骤。总览文档可写 scope=all；复杂工作流中每个非豁免业务阶段必须至少有一份 stage-specific GuideDoc，禁止只用 overview.md/operation.md 覆盖全部阶段。stage 必须是 required_stages 中某项的 精确 name；stages 必须是这些 name 组成的 YAML 列表，禁止填写中文显示名、逗号拼接字符串或阶段说明。 一份业务 GuideDoc 可以通过 stages 同时覆盖多个相关阶段，不要求每阶段单独创建一份文档。禁止把 WFB 自身的 guide_doc/tool_generation.md 或 guide_doc/checker_generation.md 作为子工作流默认 GuideDoc； 只有需求明确要求面向最终使用者的工具扩展或 checker 扩展说明时，才允许生成对应业务文档。 无论业务类型如何，都必须包含 guide_doc/environment_setup.md，并以 scope=environment 说明它用于跨系统配置， 但该文档不能替代任何业务阶段的 stage-specific GuideDoc。
 9. 第6步：单独提取输入语义与派生责任。需求中描述为原始内容、原始数据、素材、可用资源或参考资料的输入，只能作为运行时原料；不得把页数、结构、设计参数、分析结论、资源选择或其他应由工作流产生的派生信息反向加入用户输入格式。
 10. 第6.1步：把每个必需用户输入原样写入 runtime_contract.required_input。文件使用 path/type=file，可附 example_content；目录使用 path/type=directory。禁止固定添加 data/__init__.py、DUT、RTL 或其他与当前需求无关的输入。
-11. 第6.2步：创建 {WFGEN_DIR}/input_example_manifest.yaml，专门描述 bundled example 的来源和复制规则。若 {TEST_INPUT_DIR}/ 存在，source_dir 必须是 {TEST_INPUT_DIR}，target_dir 必须是 input/example，copy_mode 必须是 copy_tree； required_input 必须与 runtime_contract.required_input 在语义和类型上对齐，但路径必须相对于 source_dir： runtime_contract 中的 input/<TARGET>/requirements.md 和 input/<TARGET>/rtl 分别写成 requirements.md 和 rtl，禁止原样复制 input/<TARGET>/ 前缀，也禁止重复 source_dir 前缀。 如果 runtime_contract.required_input 中的任何文件 内部引用了其他文件路径（例如 JSON 中的 path 字段、Markdown 中的图片链接），必须在 resource_paths 中声明这些 路径的映射关系。若 declared 路径是运行时格式（例如 input/<TARGET>/x.png），而 test_input 下实际文件位于其他 相对路径（例如 source/x.png），resource_paths 每项使用 mapping，字段为 `declared_path`（运行时路径）和 `source_path`（相对于 source_dir 的内部路径，例如 rtl/counter.v，禁止重复写 input/test_input/rtl/counter.v 或 source_dir 自身前缀）。注意：不要假设输入文件一定叫 resource.json；文件存在性和名称以 runtime_contract.required_input 为准。若不存在 test_input，才允许声明 copy_mode=self_contained，并说明每个示例文件的生成内容。
+11. 创建 `{WFGEN_DIR}/input_example_manifest.yaml`，声明 `source_dir: input/test_input`、`target_dir: input/example` 和 `copy_mode: copy_tree`。`required_input` 按源目录相对路径列出本次需求规定的文件和目录。`resource_paths` 中 `declared_path` 保留每条资源引用原文，`source_path` 使用相对于 source_dir 的内部路径；它只用于验证引用，复制不重定位资源。输入缺失或引用不符时记录具体问题并停止，保留原始材料。仓库随附示例见 `guide_doc/workflow_build_yaml_guide.md` 的「输入示例复制契约」。
 12. 第7步：manifest 增加 milestones：smoke_ready=false、feature_complete=false、release_ready=false；最终阶段会逐项更新。
 13. 第7.1步：创建 {WFGEN_DIR}/workflow_implementation_plan.md，必须包含工作流概述、输入输出契约、阶段设计、工具设计、Checker设计、GuideDoc设计、用户文档设计、环境配置设计、运行模式与依赖。计划不是复述用户需求，而要把用户描述扩展成可直接实施的工程设计：明确数据流、阶段依赖、文件协议、工具调用链、Checker 判定链、失败传播和测试策略，并标出由需求推导出的技术决策。每个 required_stage 必须使用包含其精确英文 name 的三级标题建立独立段落，正文至少包含 200 个有效中英文或数字字符，并逐字出现“目的、输入、输出、失败”四个标记；段内必须引用至少一个 requirements_manifest 已声明的精确工具名和 Checker 名。每个 required_tool 以及固定基础设施 `run_command_tool` 都使用含精确工具名的三级标题，正文至少 300 个有效字符，必须覆盖作用、使用阶段、输入、输出、失败、实现文件或入口类、调用链、核心逻辑或算法、测试与扩展点。每个 Checker 使用含精确 Checker 名的三级标题，正文至少 300 个有效字符，必须覆盖使用阶段、检查对象、结构化检查内容、通过条件、失败条件、实现文件和入口类或 do_check、关键分支、异常与失败传播、正反 fixture、回归测试和扩展点。
 14. 第7.2步：实现计划的逐组件解析非常严格。解析器从包含精确组件名称的三级标题之后开始取正文，并在遇到下一个二至六级标题时立即结束。因此阶段、工具或 Checker 的正文内部禁止使用 `##`、`###`、`####`、`#####` 或 `######` 子标题，内部结构必须使用 `**关键分支**：...` 这类加粗行内标记或普通段落。Checker 标记必须逐字命中以下别名之一：“使用阶段/绑定阶段”“检查对象”“检查内容/验证内容/结构化字段/证据字段”“通过条件”“失败条件”“实现文件/入口类/do_check”“关键分支/判定流程/检查流程”“异常/错误处理/失败传播”“测试/fixture/回归”“扩展点/调整方式/可配置”。例如“关键判定分支”虽然语义接近，但不包含连续的“关键分支”，不能作为必需标记。禁止只把用户原话拆成段落，禁止用通用模板替代具体字段、函数、证据和判断。有效字符只统计中英文和数字，Markdown 标记、标点、空白和路径分隔符不提供可靠余量；正文应超过硬下限至少 50 个有效字符。
@@ -33,17 +34,21 @@
 
 ## 关键文件的最小可通过版本
 
-`requirements_manifest.yaml` 至少需要根级需求来源、章节覆盖、全部 required_*、固定最低数量、运行时输入契约和三个里程碑；路径型交付必须使用 mapping：
+`requirements_manifest.yaml` 示例：这个工作流有一个主阶段和一个增量复核阶段，两者共用业务工具和 Checker。输入示例另存 `input_example_manifest.yaml`：
 
 ```yaml
 source_requirement: input/guide.md
 requirement_sections: ["1. 目标"]
 section_coverage:
   "1. 目标": ["stage:analyze", "checker:ResultChecker"]
-required_stages: [{name: analyze, label: 分析, config: config.yaml}]
+required_stages:
+  - {name: analyze, label: 分析, config: config.yaml}
+  - {name: recheck, label: 复核, config: config/inc.yaml}
 required_tools: [{name: AnalyzeTool}]
 required_checkers: [{name: ResultChecker}]
-required_guidedocs: [{path: guide_doc/analyze.md, stage: analyze}]
+required_guidedocs:
+  - {path: guide_doc/analyze.md, stages: [analyze, recheck]}
+  - {path: guide_doc/environment_setup.md, scope: environment}
 required_user_docs:
   - {path: docs/README.md}
   - {path: docs/01快速启动.md}
@@ -55,24 +60,47 @@ required_templates: []
 required_configs:
   - {path: config.yaml}
   - {path: config/inc.yaml}
+required_python_dependencies: []
+required_system_dependencies: []
+required_make_targets:
+  [help, configure, configure-check, check, check_config, check_inc_config, check_example,
+   test_tools, test_checkers, test_mcp, plan, run, run_inc, clean, package]
+required_deliverables:
+  - {path: README.md}
+  - {path: setup.py}
+  - {path: config/environment.schema.yaml}
+  - {path: requirements.txt}
+  - {path: ucagent_setup.sh}
+  - {path: Makefile}
+  - {path: install.py}
+  - {path: .install/README.md}
+  - {path: .install/manifest.json}
+  - {path: docs/README.md}
+  - {path: docs/01快速启动.md}
+  - {path: docs/02输入输出.md}
+  - {path: docs/03步骤及检查.md}
+  - {path: docs/04开发者文档-tools.md}
+  - {path: docs/05开发者文档-checkers.md}
+  - {path: config.yaml}
+  - {path: config/inc.yaml}
 minimum_counts: {user_docs: 6, configs: 2, make_targets: 15, deliverables: 17}
 milestones: {smoke_ready: false, feature_complete: false, release_ready: false}
 ```
 
-存在标准、评估和增量三种运行配置时，阶段必须显式绑定到真实配置文件。下面是常见的多配置片段；`config/eval.yaml` 只有在需求确实要求独立评估流程时才加入 `required_configs`：
+需要独立评估时，把其实际配置文件和对应阶段加入清单：
 
 ```yaml
 required_stages:
   - {name: create_content, label: 生成内容, config: config.yaml}
-  - {name: evaluate_content, label: 评估内容, config: config/eval.yaml}
+  - {name: evaluate_content, label: 评估内容, config: eval.yaml}
   - {name: update_content, label: 增量修改, config: config/inc.yaml}
 required_configs:
   - {path: config.yaml}
-  - {path: config/eval.yaml}
+  - {path: eval.yaml}
   - {path: config/inc.yaml}
 ```
 
-`input_example_manifest.yaml` 的路径必须相对于 source_dir：
+该文本分析示例只需要一份 `requirements.md`，没有引用其他资源，对应的 `input_example_manifest.yaml` 为：
 
 ```yaml
 source_dir: input/test_input
@@ -80,14 +108,13 @@ target_dir: input/example
 copy_mode: copy_tree
 required_input:
   - {path: requirements.md, type: file}
-  - {path: rtl, type: directory}
-resource_paths:
-  - {declared_path: input/example/rtl/dut.sv, source_path: rtl/dut.sv}
+resource_paths: []
 ```
 
-`workflow_implementation_plan.md` 必须先给出完整架构基线，再通过 `WorkflowPlanAppender` 添加 Stage 00 记录。下面是 manifest 只包含 `analyze`、`AnalyzeTool` 和 `ResultChecker` 时的最小可通过写法。真实任务必须为 manifest 中的每一个阶段、工具和 Checker 复制并定制对应组件段落；不能只保留本例中的三个组件。示例正文已展示硬性标记，但实际生成时仍应重新统计有效字符，并让阶段超过 250、工具和 Checker 超过 350 个有效字符，以免路径、Markdown 和标点被过滤后低于 200/300 的硬下限。
+`workflow_implementation_plan.md` 必须先给出完整架构基线，再通过 `WorkflowPlanAppender` 添加 Stage 00 记录。下面展示前述文本分析工作流的规划正文；实际任务为每个阶段、工具和 Checker 编写对应段落并核对字符数和标记。
 
 ```markdown
+
 # 工作流实现计划
 
 ## 工作流概述
@@ -103,6 +130,10 @@ resource_paths:
 ### analyze
 
 **目的**：把原始需求转换为可验证的结构化分析，而不是复述需求或假设用户已经提供分析结论。**输入**：读取 `input/<TARGET>/requirements.md`，先确认它是普通非空文件，再把路径和输出位置传给 `AnalyzeTool`。**执行与工具绑定**：调用 `AnalyzeTool` 解析章节、约束和验收条件，统一返回状态、数据、警告、错误与元信息；禁止临时脚本绕过正式工具。**输出**：生成 `{OUT}/{DUT}/analysis.json`，记录来源摘要、章节映射、结论字段和诊断信息。**Checker 绑定**：调用 `ResultChecker` 读取真实 JSON，检查来源、字段、状态与结论是否一致。**失败**：输入缺失、路径逃逸、解析异常、输出未落盘、字段缺失或 Checker 失败都阻止阶段完成；重试时保留原始输入并覆盖同一目标下的派生结果，不能伪造 passed。
+
+### recheck
+
+**目的**：重新验证当前输入对应的分析结果，识别更改来源文件后仍误用旧结果的情况。**输入**：读取当前 `input/<TARGET>/requirements.md`，核对其来源与验收条件；重新调用已注册的 `AnalyzeTool` 生成当前目标的分析结果，不直接信任上一次运行留下的摘要。**输出**：将本轮产生的结构化报告写入 `{OUT}/{DUT}/analysis.json`，记录真实来源路径和 SHA256，并交给 `ResultChecker` 验证字段、来源一致性和分析内容。**失败**：如输入不可读、摘要与当前内容不符、分析未落盘或 Checker 拒绝，保留可定位的证据并停止当前阶段；确认输入和当前目标后重试，不修改原始需求，也不替换为其他目标的结果。
 
 ## 工具设计
 
@@ -122,11 +153,16 @@ resource_paths:
 
 ## GuideDoc设计
 
-生成 `guide_doc/analyze.md`，说明输入契约、AnalyzeTool 的执行顺序、ResultChecker 的检查字段、通过证据和失败恢复；另生成环境配置文档，说明跨系统依赖探测与 setup.py 更新方法。
+生成 `guide_doc/analyze.md`，说明两个分析阶段的输入、工具顺序、Checker 证据和失败恢复；在 `guide_doc/environment_setup.md` 说明跨系统依赖探测与 `setup.py` 更新方法。
 
 ## 用户文档设计
 
-生成六份固定用户文档。快速启动说明示例输入与运行命令，输入输出文档区分用户原料和工作流派生文件，步骤文档解释 analyze 与 ResultChecker，开发者文档分别分析真实工具和 Checker 源码。
+- `docs/README.md`：给出文档地图和快速启动入口。
+- `docs/01快速启动.md`：从示例输入开始，说明环境配置、检查与运行命令。
+- `docs/02输入输出.md`：区分用户原料与分析 JSON，说明路径、字段和来源摘要。
+- `docs/03步骤及检查.md`：说明 `analyze`、`recheck`、工具和 `ResultChecker` 的职责、通过条件及失败处理。
+- `docs/04开发者文档-tools.md`：分析实际工具源码、参数、异常和正反测试。
+- `docs/05开发者文档-checkers.md`：说明 Checker 的绑定、判定、来源核对和回归测试。
 
 ## 环境配置设计
 
@@ -165,7 +201,7 @@ WorkflowPlanAppender(
 |---|---|---|
 | Complete 提示 reference 未读取 | 只做了搜索或读取了替代路径 | 按配置逐项调用 ReadTextFile；目录先 PathList 后逐文件读取 |
 | Checker 连续失败 | 产物只满足文件存在，没有满足字段或证据契约 | 阅读完整 Checker 返回值和本阶段最小版本，修正生成逻辑后重跑；不得删除 Checker |
-| 最终覆盖检查把评估或增量阶段报告为 `config.yaml:stage_name` 缺失，但阶段实际存在于 `config/eval.yaml` 或 `config/inc.yaml` | `requirements_manifest.required_stages` 只写了 name/label，遗漏 config；Checker 无法知道阶段归属并按旧兼容逻辑默认查询 config.yaml | 不要复制阶段到 config.yaml。回到 Stage 0 清单，为每个阶段补充具体 config，并确认该路径逐字存在于 required_configs；重新运行 manifest Check，必须在进入构建阶段前消除此类错误 |
+| 清单报告 `required_stage_config_errors` | 阶段缺少 `config` 或路径不在 `required_configs` 中 | 为每个阶段填入真实配置路径，复核 `required_configs` 后重新调用 `Check` |
 | 实现计划连续多轮报告 `stage_detail_errors`、`tool_detail_errors` 或 `checker_detail_errors` | 初始规划没有按逐段解析契约一次写全，常见遗漏是阶段不足 200 字、工具或 Checker 不足 300 字、标题缺精确英文名、组件正文缺精确标记 | 按 manifest 建立阶段、工具、Checker 三张清单；仿照最小可通过示例逐项使用三级标题和加粗行内标记，正文预留至少 50 个有效字符余量，再调用 Check |
 | Checker 明明写了详细内容，仍报告缺少关键分支、异常、测试或扩展点 | 在组件正文中使用了 `#### 关键分支` 等二至六级子标题，解析器在该标题前已经截断；或者只写了不被接受的“关键判定分支” | 删除组件内部所有二至六级标题，改成 `**关键分支**：`、`**异常与失败传播**：`、`**正反 fixture 与测试**：`、`**扩展点**：`；必须使用指导列出的精确别名 |
 | `living_plan_update_check` 报告 `previous-content SHA256 does not match` | 调用 WorkflowPlanAppender 后又编辑、格式化或重写了记录前面的架构正文；SHA 覆盖记录前的每一个字节 | 若当前阶段尚未通过，只完整删除末尾的当前阶段记录，修正架构正文后重新调用 Appender；不得手填摘要，不得修改任何已通过阶段记录 |

@@ -1,8 +1,9 @@
-# Makefile 架构原理与调整指南
+
+# 生成工作流的 Makefile
 
 ## 1. 整体设计
 
-CWF（子工作流）的 Makefile 由 MWF（母工作流）的 WorkflowBuilder 自动生成。Makefile 是连接用户输入、UCAgent 运行时和 config.yaml 配置的枢纽。理解它的变量体系和目标依赖链是正确调整工作流行为的基础。
+本文件说明 `workflow/` 中由 `WorkflowBuilder` 生成的 Makefile。检查或修改启动入口时，保留输入校验、工作区定位、配置绑定及工具注册。
 
 ## 2. 核心变量体系
 
@@ -23,24 +24,14 @@ output/.runtime_targets/   RUNTIME_DUT           →     prepare_runtime
 |------|--------|------|
 | `TARGET` | (空，必须显式传入) | 纯目标名，例如 `example`。也是 UCAgent 的 `{DUT}` 值 |
 | `OUT` | `output` | 输出根目录，对应 UCAgent 的 `{OUT}` |
-| `WORKFLOW_WORKSPACE` | `$(CURDIR)` | 当前工作流根目录，作为 UCAgent 的 workspace 参数 |
+| `WORKFLOW_WORKSPACE` | `$(CURDIR)` | 子工作流根目录，作为 UCAgent 的 workspace 参数；从子工作流根目录运行 Make |
 | `RUNTIME_DUT` | `$(OUT)/.runtime_targets/$(TARGET)` | 隐藏的运行时 Python 包路径，仅 `prepare_runtime` 使用 |
 | `SMOKE_TARGET` | `example` | smoke 测试专用目标名 |
-| `MCP_SERVER_PORT` | `-1` (不启动) | MCP 服务端口，`-1` 表示禁用 |
+| `MCP_SERVER_PORT` | `-1` | 仅配置端口；启用 MCP 后，`-1` 表示自动分配 |
 
-### 2.2 TARGET vs RUNTIME_DUT 的分离
+### 2.2 运行目标和运行包路径
 
-这是 2026-07 修复的核心设计决策：**TARGET 是纯目标名，RUNTIME_DUT 是隐藏的运行时路径，两者分离。**
-
-修复前的问题：
-```
-RUNTIME_DUT = output/.runtime_targets/example
-DUT = output/.runtime_targets/example    (传入 UCAgent)
-{OUT}/{DUT} = output/output/.runtime_targets/example  ← 双重嵌套！
-```
-
-修复后：
-```
+```text
 WORKFLOW_WORKSPACE = /path/to/workflow       (传入 UCAgent workspace)
 TARGET = example
 DUT = example                            (传入 UCAgent)
@@ -63,18 +54,20 @@ make run / run_tui / smoke / run_inc
 
 ```makefile
 check_target:
-    @case "$(TARGET)" in ""|*[!A-Za-z0-9_]*) echo "unsafe TARGET"; exit 2;; esac
+	@case "$(TARGET)" in ""|*[!A-Za-z0-9_]*) echo "unsafe or empty TARGET: $(TARGET)"; exit 2;; esac
 ```
 
 拒绝空值和含特殊字符的 TARGET。所有需要 TARGET 的目标都通过 `prepare_input` 间接依赖它。
 
 ### 3.2 prepare_input
 
+示例业务需要 `resource.json` 与 `suggestion.md` 时，规则如下：
+
 ```makefile
 prepare_input: check_target
-    @test -f "input/$(TARGET)/resource.json" || ...
-    @test -f "input/$(TARGET)/suggestion.md" || ...
-    @$(PYTHON) -m json.tool "input/$(TARGET)/resource.json" >/dev/null
+	@test -f "input/$(TARGET)/resource.json" || { echo "missing input/$(TARGET)/resource.json"; exit 1; }
+	@test -f "input/$(TARGET)/suggestion.md" || { echo "missing input/$(TARGET)/suggestion.md"; exit 1; }
+	@$(PYTHON) -m json.tool "input/$(TARGET)/resource.json" >/dev/null
 ```
 
 校验 `input/<TARGET>/` 下的必需文件存在且格式正确。必需文件列表由 `runtime_contract.required_input` 定义。
@@ -83,9 +76,8 @@ prepare_input: check_target
 
 ```makefile
 prepare_runtime: prepare_input
-    @runtime="$(RUNTIME_DUT)"; \
-    mkdir -p "$$runtime"; \
-    touch "$$runtime/__init__.py"
+	@runtime="$(RUNTIME_DUT)"; \
+	mkdir -p "$$runtime" && touch "$$runtime/__init__.py"
 ```
 
 在 `output/.runtime_targets/<TARGET>/` 下创建隐藏的 `__init__.py`。该目录不在用户可见的输出路径上，仅用于满足 Python 包导入需求。
@@ -107,7 +99,7 @@ check: check_config check_inc_config check_layout check_docs check_tool_specs ch
        test_tools check_checker_specs check_checkers test_checkers check_package
 ```
 
-每个 `check_*` / `test_*` 目标都有对应的 Python checker 脚本在 `.workflow/checkers/` 下。checker 目标可以单独运行，例如：
+`make check` 运行语法、布局、文档、spec、工具和 Checker 的直接检查，以及 `install.py --check`。`make test_mcp` 是独立入口；构建阶段的 MCP 验证另行运行。可单独运行检查目标：
 
 ```bash
 make check_tool_specs       # 只检查 tool spec 格式
@@ -122,13 +114,13 @@ make check                  # 全量检查
 ```
 Makefile                    UCAgent 命令行                    Config 模板
 ────────                    ──────────────                    ──────────
-TARGET=example      →       ./ $(TARGET)              →       {DUT} = example
+TARGET=example      →       $(WORKFLOW_WORKSPACE) $(TARGET) → {DUT} = example
 OUT=output          →       --output $(OUT)           →       {OUT} = output
 
 Config 中使用:
   {OUT}/{DUT}          = output/example
   input/{DUT}/...      = input/example/...
-  tmp/...                 = 根级一次性临时文件，make clean 后清空
+  tmp/...           = 构建验证使用的根级临时区，make clean 后清空
 ```
 
 ### 4.2 template_overwrite 的作用
@@ -141,7 +133,7 @@ template_overwrite:
   OUTPUT_ROOT: '{OUT}/{DUT}'    # 阶段中可用 {OUTPUT_ROOT}
 ```
 
-变量解析顺序：`template_overwrite` → 命令行参数 → UCAgent 内置默认值。
+先用本次命令行与配置解析 `{DUT}`、`{OUT}` 等内建值，再将 `template_overwrite` 中的自定义变量展开到任务与文件路径。自定义变量可以引用内建变量；不要让一个自定义变量依赖另一个自定义变量。
 
 ### 4.3 生成工具的动态注册
 
@@ -151,7 +143,7 @@ GENERATED_TOOLS_CMD := $(PYTHON) -c \
    print(','.join('tools.mcp_adapters.' + name for name in ADAPTER_CLASS_NAMES))"
 ```
 
-运行时动态读取 `tools/mcp_adapters.py` 中注册的适配器类名，通过 `--ex-tools` 传入 UCAgent。新增工具只需更新 adapter，无需修改 Makefile。
+运行时动态读取 `tools/mcp_adapters.py` 提供的适配器类名，通过 `--ex-tools` 传入 UCAgent。新增工具时用 `WorkflowToolGenerator` 更新 spec、源码和 `config.yaml` 的 `tools.GeneratedTools`；保持通用 adapter 和 Makefile 的动态发现方式。
 
 `tools/mcp_adapters.py` 同时用于两种场景：
 
@@ -176,40 +168,15 @@ Python、代理、tmux 以及工作流声明的额外系统工具。`make config
 
 ### 5.2 添加新 make 目标
 
-在 `workflow_build.yaml` 的 `makefile.targets` 中添加目标名，Builder 会生成骨架。具体实现需要在 Builder 的 `generate_makefile()` 函数中补充。
+将交付要求加入需求清单，在生成的 Makefile 中编写实际目标及依赖。`makefile.targets` 只声明预期目标，不会自动生成自定义目标的 recipe。
 
 ### 5.3 修改 UCAgent 启动参数
 
-所有运行目标 (`run`, `run_tui`, `smoke`, `run_inc`) 共享相同的 UCAgent 参数模式：
-
-```
-$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) \
-    --config ./config.yaml \        # 入口配置
-    --output $(OUT) \               # 输出根目录
-    --guide-doc-path ./guide_doc/ \  # 指导文档路径
-    --append-py-path . \            # 添加 CWF 根目录到 Python path
-    --ex-tools "$$generated_tools" \  # 动态注册生成工具
-    --mcp-server-port $(MCP_SERVER_PORT) \
-    -s -hm --no-embed-tools ...
-```
+运行目标使用 `$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)`，并按上表传入 `--config`。各目标同时传入 `--output $(OUT)`、`--guide-doc-path ./guide_doc/`、`--append-py-path .` 和动态 `--ex-tools`，以及 `-s` 和 `--mcp-server-port $(MCP_SERVER_PORT)`。`-s` 仅启用流式输出。需要显式启动 MCP 服务时，另加 `--mcp-server`；独立的 `make test_mcp` 使用 `--mcp-server-no-file-tools`。交互目标使用 `--tui`；非交互目标由 `--loop` 和 `--exit-on-completion` 控制。
 
 `WORKFLOW_WORKSPACE` 必须默认等于 `$(CURDIR)`。禁止写成 `$(UCAGENT) ./ $(TARGET)`；当 Makefile 被外层脚本、tmux 或其他目录调用时，`./` 的含义可能漂移，最终验收会把它判为运行契约错误。
 
 需要调整时（例如添加额外的 Python path、修改 loop 行为），直接编辑对应目标的 recipe，但必须保持 `$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)` 这个参数顺序。
-
-### 5.4 调整 TARGET 校验规则
-
-`check_target` 使用 shell case 模式匹配。如果 TARGET 需要支持更多字符（如连字符），修改 case 模式：
-
-```makefile
-# 原始：仅字母数字下划线
-@case "$(TARGET)" in ""|*[!A-Za-z0-9_]*) ...;; esac
-
-# 修改后：允许连字符
-@case "$(TARGET)" in ""|*[!A-Za-z0-9_-]*) ...;; esac
-```
-
-注意：TARGET 会作为 UCAgent 的 DUT 参数、文件路径和目录名使用，扩大字符集可能引入路径安全问题。
 
 ## 6. 常见问题
 
@@ -225,9 +192,9 @@ $(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) \
 
 **症状**：`make check` 报告 checker_specs 或 config 检查失败。
 
-**原因**：`make check` 依赖 `.workflow/` 下的 specs 和 checkers。如果这些由生成器按需创建，在清理后需要重新生成。
+**原因**：测试或配置可能依赖运行日志、缓存、临时目录等被清理的内容。
 
-**修复**：先运行相关生成器重建 specs，再运行 `make check`。
+**修复**：确认 `make clean` 保留源码、spec 和持久 fixture；让测试从持久 fixture 重建运行证据，再运行 `make check`。
 
 ### 6.3 MCP 测试失败
 
@@ -236,9 +203,9 @@ $(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) \
 **原因**：可能端口被占用、UCAgent 启动超时、或 adapter 注册不完整。
 
 **修复**：
-1. 检查 `lsof -i :<port>` 确认端口空闲
-2. 确认 `tools/mcp_adapters.py` 的 `ADAPTER_CLASS_NAMES` 包含所有已生成工具
-3. 手动运行 `make smoke` 确认 UCAgent 基本启动正常
+1. 查看本轮 `.workflow/logs/tool_mcp_run.log`，区分端口绑定、启动环境与注册错误。
+2. 确认 `tools/mcp_adapters.py` 可以加载交付的工具 spec 和实现。
+3. 用 `WorkflowCommandRunner(workflow_root='workflow', command='make test_mcp')` 重新验证。
 
 ### 6.4 run_inc 找不到输入
 
@@ -246,7 +213,7 @@ $(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) \
 
 **原因**：`run_inc` 使用与 `run` 相同的 TARGET 和输入目录，增量工作流期望输入已存在。
 
-**修复**：增量工作流的 TARGET 必须与主工作流一致。增量修改的上下文在 `evaluation/` 目录下，不改变 `input/<TARGET>/`。
+**修复**：选择已有 `input/<TARGET>/` 的目标，使用 `make check_input TARGET=example` 等命令核对所需输入。该命令验证的是子工作流的输入；外层增量修复使用 `eval/approvals.json` 和本轮运行目录。
 
 ### 6.5 output/ 目录被 Agent 写入了脚本等非产物文件
 
@@ -257,11 +224,6 @@ $(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) \
 **根本预防**：收窄 `write_dirs` 到 `{OUT}/{DUT}`，让 UCAgent 只能在目标子目录下写文件：
 
 ```yaml
-# 错误：允许在 output/ 下任意写
-write_dirs:
-  - output
-
-# 正确：只允许在 output/<TARGET>/ 下写
 write_dirs:
   - '{OUT}/{DUT}'
 ```
@@ -278,20 +240,20 @@ write_dirs:
 
 结果为 `output/output/.runtime_targets/example/`。
 
-**修复**：保持 DUT 为纯目标名 `$(TARGET)`，详见第 2.2 节「TARGET vs RUNTIME_DUT 的分离」。
+**修复**：按 `guide_doc/makefile_architecture_guide.md` 的「运行目标和运行包路径」传递纯目标名 `$(TARGET)`。
 
 ## 7. write_dirs 约束原理
 
 ### 7.1 为什么 write_dirs 很重要
 
-UCAgent 的 `write_dirs` 不是建议，而是硬约束。Agent 只能在这些目录（及其子目录）下创建和修改文件。配合 `un_write_dirs`，形成「允许写入」与「禁止写入」的双层沙盒：
+生成的业务配置只允许文件工具写当前目标目录。`un_write_dirs` 固定为空列表：
 
-```
-write_dirs:  [{OUT}/{DUT}]     → 只能写 output/example/
-un_write_dirs: [tools/, ...]   → 禁止写 tools/ 等源码目录
+```yaml
+write_dirs: ['{OUT}/{DUT}']
+un_write_dirs: []
 ```
 
-Agent 在收到写文件指令时，UCAgent 框架会检查目标路径是否在 `write_dirs` 内且不在 `un_write_dirs` 内。越界写入会被框架拒绝。
+外层 Builder 的一次性验证脚本使用候选根级 `tmp/`，由 `WorkflowCommandRunner` 执行后清理；这与业务配置的文件写入范围分开。
 
 ### 7.2 Agent Improvisation 的触发条件
 

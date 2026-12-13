@@ -1,3 +1,4 @@
+
 # Stage 02: build_initial_template
 
 ## 阶段目标
@@ -15,8 +16,8 @@
 
 1. 第1步：使用 ReadTextFile 读取 {BUILD_CONFIG} 和 {WFGEN_DIR}/input_example_manifest.yaml，再用 PathList 与 GetFileInfo 建立 {TEST_INPUT_DIR} 的完整文件清单。只读取 runtime_contract.required_input 中的文本文件及其直接引用；二进制、大型文件和无关知识材料只核验路径、类型、大小和 Builder 的复制摘要，禁止为复制验证而全文读取所有输入。
 2. 第2步：调用 WorkflowBuilder(build_config_path='{BUILD_CONFIG}', base_dir='{OUT}', input_example_manifest_path='{WFGEN_DIR}/input_example_manifest.yaml')。Builder 先创建结构骨架，再按 manifest 的 copy_tree 规则执行二进制原样复制。禁止用 ReadTextFile 加 EditTextFile 重建源文件，否则会改变末尾换行或其他字节。
-3. 第2.1步（关键）：检查 WorkflowBuilder 返回的 copied_example_files 数量。用源和目标的 PathList/GetFileInfo 清单逐项确认全部源文件在 {TEST_WORKFLOW_ROOT}/input/example/ 保持相对路径、类型、大小与复制摘要一致；仅对 runtime_contract 的文本入口做内容读取。resource_paths 只决定落点，不允许改写正文。源目录对应位置不得残留空 JSON、占位文字、示例提示或 rtl/README.md。
-4. 第2.2步（关键）：覆盖完成后，读取 {TEST_WORKFLOW_ROOT}/input/example/ 下的每个 runtime_contract.required_input 文件，核对其中引用的相对路径真实存在且不逃逸目录。若引用不对应，应回到 input_example_manifest 的 resource_paths 修正复制落点并重新调用 Builder，禁止修改复制后的用户源文件。
+3. 查看 `WorkflowBuilder` 返回的 `copied_example_files`，用 `PathList` 和 `GetFileInfo` 比对来源与 `{TEST_WORKFLOW_ROOT}/input/example/` 下的相对路径、类型、大小。`resource_paths` 用于核对引用；复制始终保留源树的相对路径和字节。
+4. 只读取必需的文本入口，核对其直接引用的资源确实在示例目录内。若用户输入的引用与原树布局不符，报告具体路径并请提供正确的输入，不能通过改写示例或资源映射掩盖。
 5. 第3步：检查 WorkflowBuilder 工具返回信息，确认 root 为 {TEST_WORKFLOW_ROOT}。
 6. 第4步：确认 {TEST_WORKFLOW_ROOT}/Makefile、docs/01快速启动.md、requirements.txt、config.yaml、guide_doc/overview.md、 guide_doc/operation.md、input/example/README.md 和 .workflow/build_report.md 已生成； 逐项确认 runtime_contract.required_input 中声明的每个文件和目录在 input/example/ 下 真实存在；逐项确认 workflow_spec.checkers 已生成对应 `.workflow/checker_specs/*.yaml`、 `checkers/*.py` 和显式正反 fixture；然后运行 make check_example、make check_checker_specs、 make check_checkers 和 make test_checkers 验证。
 7. 第5步：使用 SetCurrentStageJournal 记录 WorkflowBuilder 返回信息、test_input 复制结果、 required_input 文件路径核对结果和 make check_example 的输出。
@@ -26,22 +27,7 @@
 
 本阶段最小通过版本必须同时提供真实产物、结构化验证证据和持续规划记录。不能只创建空文件或写“已完成”：
 
-```yaml
-stage: build_initial_template
-status: passed
-artifacts:
-  - {TEST_WORKFLOW_ROOT}/Makefile
-  - {TEST_WORKFLOW_ROOT}/docs/01快速启动.md
-  - {TEST_WORKFLOW_ROOT}/requirements.txt
-  - {TEST_WORKFLOW_ROOT}/input/example/README.md
-  - {TEST_WORKFLOW_ROOT}/config.yaml
-checks:
-  - name: configured_checker
-    passed: true
-    evidence: 实际日志、结构化报告或测试输出路径
-```
-
-实际文件必须采用本阶段 reference、output 和 Checker 约定的 schema；上例只展示所有阶段都必须具备的最小证据外形，不能替代业务内容。
+候选包含 `Makefile`、`docs/01快速启动.md`、`requirements.txt`、`config.yaml`、`input/example/` 及生成的 Checker 和夹具。按 `guide_doc/stages/README.md` 的「阶段记录示例」记录复制验证、`make check_example` 和 Checker 测试结果。
 
 ## 常见示例
 

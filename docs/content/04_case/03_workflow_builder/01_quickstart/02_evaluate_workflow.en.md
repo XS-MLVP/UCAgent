@@ -1,7 +1,7 @@
 
 # Start Evaluation Workflow
 
-The evaluation process is used to independently review generated business workflows. Static evaluation must not modify `workflow/` and should not trigger full sub-workflows solely to prove issues. Running an evaluation incurs high costs and must be explicitly chosen by the user.
+Evaluation independently reviews a generated business workflow. Static evaluations read `workflow/` and can run allowlisted deterministic checks. To launch the full generated workflow, explicitly select a runtime evaluation.
 
 ## Evaluation Prerequisites
 
@@ -11,28 +11,28 @@ cd ~/work/UCAgent/examples/workflow_builder
 python setup.py --check
 ```
 
-The workspace must contain `eval/`, `res/`, and `tmp/`. The Make entry will initialize structured files, but professional knowledge in `res/` must be provided by the user; the evaluation Agent must not pretend the user has written professional judgment.
+The Make targets initialize `eval/`, `res/`, and `tmp/` in the workspace. Supply any domain knowledge in `res/` yourself. Evaluation targets recreate the Builder workspace's `.ucagent/`, so finish any build or incremental run in that workspace first and back up any runtime state or logs you need to keep.
 
 ## Component Execution
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace run_eval_tools
-make WS=~/work/ucagent_tasks/docx/workspace run_eval_checkers
-make WS=~/work/ucagent_tasks/docx/workspace run_eval_flow
-make WS=~/work/ucagent_tasks/docx/workspace run_eval_env
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_tools
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_checkers
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_flow
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_env
 ```
 
 The four responsibilities are:
 
 - `eval_tools`: Existence, UCAgent registration syntax, callability, error structure, and business requirement coverage.
-- `eval_checkers`: Source code, docstrings, constructor arguments, registration consistency, positive and negative fixtures, and decision semantics.
-- `eval_flow`: `config/inc` configuration, stage handoffs, references and output files, GuideDoc, and user documentation.
-- `eval_env`: Makefile, setup.py for generating workflows, shell, dependencies, paths, ports, and migration capabilities.
+- `eval_checkers`: Source code, `do_check` docstrings, constructor arguments, registration, real producer-to-Checker behavior, and positive and negative fixtures.
+- `eval_flow`: Workflow configurations such as `config.yaml` and `config/inc.yaml`, stage handoffs, references and outputs, guides, and user documentation.
+- `eval_env`: The generated workflow's Makefile, `setup.py`, shell setup, dependencies, paths, ports, and migration support.
 
 Alternatively, run them sequentially and aggregate:
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace run_eval
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval
 ```
 
 ## Running Evaluation
@@ -40,21 +40,21 @@ make WS=~/work/ucagent_tasks/docx/workspace run_eval
 Only choose the following when static checks cannot answer whether the "actual process is stuck or the output is usable":
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace run_eval_runtime_default
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_runtime_default
 ```
 
-Incremental run mode uses `run_eval_runtime_inc`. Evaluate only one run mode at a time to avoid mixing costs, logs, and conclusions.
+Use `run_eval_runtime_inc` for incremental runtime evaluation. These targets use `input/example/` in the generated workflow and select `default` or `inc`, respectively. Both append to `eval/run_report.json`. They execute the selected workflow and may write runtime state and business outputs there. Use the Builder's `run_inc` target to repair the generated workflow itself.
 
 ## Reading Results
 
 Reports are located in the `eval/` directory of the build workspace. Aggregation commands are:
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace aggregate_eval
-make WS=~/work/ucagent_tasks/docx/workspace eval-list
+make WS="$HOME/work/ucagent_tasks/docx/workspace" aggregate_eval
+make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-list
 ```
 
-A valid finding must include a stable id, severity, object, evidence, impact, recommendation, and source run. Issues that prevent UCAgent from starting, cause the process to hang, result in erroneous deployment, or corrupt formal documents have the highest priority; reporting unmet requirements as successful also constitutes a high risk.
+A valid finding has a stable ID, severity, affected component, evidence, impact, and recommendation, and is stored under its evaluation run. Prioritize problems that prevent startup, hang the workflow, cause a bad deployment, or damage live files. Reporting unmet requirements as successful is also a serious problem.
 
 ![Evaluation Workflow Running Interface](../resource/evaluation_workflow_running.png)
 
@@ -67,7 +67,7 @@ The evaluation Agent's own consecutive failures do not necessarily indicate a pr
 | Component | Minimum Evidence Required |
 | --- | --- |
 | tools | spec, source entry, registration record, one successful call and one failed call |
-| checkers | spec, class/docstring, constructor arguments, positive/negative fixtures, stage registration |
+| checkers | spec, class and `do_check` docstring, constructor arguments, stage binding, real producer artifact, and reachable negative case |
 | flow | variable definitions and usage, stage input/output mapping, specific reference files, GuideDoc |
 | env | Make variable passing, setup check, dependency declaration, path and port checks |
 
@@ -75,7 +75,7 @@ Evaluation cannot search only for class names just because source files are long
 
 ## Report Status Judgment
 
-`passed` indicates that all mandatory checks have evidence and no blocking findings exist; `failed` indicates confirmed issues violating the contract; `blocked` indicates evaluation cannot be completed due to missing targets, dependencies, or user knowledge. Network interruptions or Agent call errors belong to evaluation run failures and should not be written as high findings in the evaluated workflow.
+`passed` means all mandatory checks passed and there are no outstanding defects; `info` observations can still be present. `passed_with_findings` indicates only outstanding `medium` or `low` findings. `failed` indicates a failed or skipped mandatory check, or an outstanding `critical` or `high` finding. A blocked check takes precedence and produces `blocked`, for example when a target, dependency, or domain decision is missing. An interruption or tool error in the evaluation Agent does not itself establish a `high` finding in the evaluated workflow.
 
 A finding's recommendation should be scoped to the fix. For example, stating "block and add negative fixture in unknown placeholder validation in config generator" is more suitable for approval and incremental implementation than "optimize config".
 

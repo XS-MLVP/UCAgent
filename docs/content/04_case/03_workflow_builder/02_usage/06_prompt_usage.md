@@ -1,47 +1,47 @@
 
 # 提示词使用方法
 
-[07_agent_prompts.md](07_agent_prompts.md) 是用户与协作 Agent 的长期操作协议。它不负责生成业务提示词，而是预先约定环境变量、UCAgent 认识、tmux 监督和干预策略、短指令、诊断方法和不可违反的修改边界。
+[子工作流协作协议](07_agent_prompts.md) 用于运行和维护已生成的子工作流。它约定路径、tmux 监督与 MCP 接管、短指令、诊断和修改边界。若要运行 Builder 自己的构建流程，请见[工作流构建完整使用](03_build_workflow.md)。
 
 ## 首次使用
 
-新会话开始时，先告诉 Agent 本次环境变量，例如：
+新会话开始时，先给出协议使用的路径和参数，例如：
 
 ```text
-UCAGENT_HOME=~/work/UCAgent
-WORKFLOW_BUILDER_HOME=~/work/UCAgent/examples/workflow_builder
-BUSINESS_ROOT=~/work/ucagent_tasks/docx
-WFB_WORKSPACE=~/work/ucagent_tasks/docx/workspace
-TMUX_SESSION=ucagent_workflow_builder
+UCAGENT_ROOT=~/work/UCAgent
+WORKSPACE_ROOT=~/work/ucagent_tasks/docx/workspace
+CHILD_WORKFLOW=~/work/ucagent_tasks/docx/workspace/workflow
+TARGET=example
+TMUX_SESSION=child_docx
 ```
 
 然后给出：
 
 ```text
-请完整阅读同目录的 [07_agent_prompts.md](07_agent_prompts.md)，牢记其中的环境变量、短指令、监督策略、干预策略和修改边界。完成后建立认识。
+请完整阅读同目录的 07_agent_prompts.md，记住路径、短指令、监督策略、干预策略和修改边界。读完后建立认识。
 ```
 
 Agent 应先确认路径、阅读 UCAgent 的关键入口和子工作流中心设计，再接受后续简短指令。
 
 ## 常用短指令
 
-- `监督运行`：启动自动 loop TUI，按固定间隔观察，连续失败时定位原因。
-- `干预运行`：关闭自动 loop，通过 MCP 获取角色和当前任务逐步完成。
+- `监督运行`：启动生成工作流的自动循环入口，按约定间隔观察，连续失败时定位原因。
+- `干预运行`：启动手动 TUI，通过 MCP 获取角色和当前任务并逐步完成。
 - `继续监督`：保持现有策略，不重新启动、不清历史。
 - `查看状态`：报告阶段、失败次数、最新工具调用和产物变化。
 - `检查失败原因`：从 Checker、日志、引用、上下文和外部错误区分根因。
-- `深度修理`：修改子工作流或母工作流中得到证据的问题并运行验证。
+- `深度修理`：修复子工作流中已有证据的问题并运行验证。
 - `检查产物`：审查实际生成文件，不代替子工作流补产物。
 
 短指令只在协议已经加载、环境变量已经约定后才有稳定含义。新 Agent 或压缩后丢失关键上下文时，应重新给出环境摘要和当前状态，而不是假设其保留上一个会话记忆。
 
 ## 监督与干预的切换
 
-监督模式默认使用 Makefile 的 `--loop`。切换到干预模式前先在当前 UCAgent 中执行 `shutdown` 并确认进程退出（TUI 的 `q` 只退出界面），避免两个 Agent 同时处理一个阶段；随后使用 `RUN_LOOP_ARGS=` 启动。干预结束恢复监督时，也应先确认当前阶段和历史状态，不要创建第二个并发会话。
+监督模式使用生成工作流的自动循环入口，模板为 `run` 或 `run_inc`。若要接管正在运行的阶段，先暂停自动循环并等待当前操作结束，再接入同一实例。若要改用新的手动实例，对原进程执行 `shutdown` 并确认退出后再启动。模板的手动入口 `run_tui` 和 `run_inc_tui` 自带 `--no-history`，适合从头开始。启动 MCP 的方法见[干预启动示例](07_agent_prompts.md#83-干预启动示例)。
 
 ## 提示词使用边界
 
-协议中的路径是变量，不应硬编码某个历史工作区。Agent 只能修改用户允许的子工作流或 `workflow_builder` 范围，不能擅自修改 UCAgent 核心。监督的目的是真实检验工作流，因此除干预模式的当前任务外，不得直接代写业务产物。
+协议的修理范围是用户指定的 `CHILD_WORKFLOW`。监督时让子工作流生成业务产物；干预时按当前阶段的工具和 Checker 契约处理产物。
 
 ## 状态交接
 
@@ -50,13 +50,13 @@ Agent 应先确认路径、阅读 UCAgent 的关键入口和子工作流中心�
 ## 首次加载确认模板
 
 ```text
-已加载协议。当前 UCAGENT_HOME=...，WORKFLOW_BUILDER_HOME=...，
-BUSINESS_ROOT=...，WFB_WORKSPACE=...，TMUX_SESSION=...。
+已加载协议。当前 UCAGENT_ROOT=...，WORKSPACE_ROOT=...，
+CHILD_WORKFLOW=...，TARGET=...，TMUX_SESSION=...。
 我只修改允许范围；监督模式不代写子工作流产物；连续失败时先取证。
-下一步建立 UCAgent 入口、母配置、中心设计和当前状态的初步认识。
+下一步建立 UCAgent 入口、子工作流配置、中心设计和当前状态的初步认识。
 ```
 
-用户应检查 Agent复述的路径，特别是 `BUSINESS_ROOT` 与 `WFB_WORKSPACE`。错一层会导致 Make从错误 sibling input 复制需求。
+核对 Agent 复述的 `WORKSPACE_ROOT`、`CHILD_WORKFLOW` 和 `TARGET`。子工作流实际读取 `CHILD_WORKFLOW/input/<TARGET>/`，与 Builder 的源需求目录不同。
 
 ## 压缩后的恢复提示
 
@@ -67,10 +67,10 @@ BUSINESS_ROOT=...，WFB_WORKSPACE=...，TMUX_SESSION=...。
 不要重新全文读取全部文档；按当前错误读取直接相关文件。
 ```
 
-若 Agent明显忘记固定边界，再读取协议相关章节，不必每次重载全部 800 行。
+若 Agent 丢失关键约定，重新读取协议和当前变量记录，再按问题定向读取相关资料。
 
 ## 指令优先级和报告质量
 
-最新用户指令优先；`停止运行` 立即停止；`继续监督` 不重启；`修理并重跑` 才包含修改和重新启动；`查看状态` 只读。组合指令按安全停止、分析修改、验证启动执行。
+最新用户指令优先。`停止运行` 请求正常关闭并确认退出；`继续监督` 不重启；`修理并重跑` 包含修改、验证和重新启动；`查看状态` 只读。
 
 状态报告要区分事实与判断。“stage 3 失败 5 次、错误相同、mtime 未变”是事实；“Checker可能过严”是待验证判断。没有证据时不能直接宣称网络或模型问题。

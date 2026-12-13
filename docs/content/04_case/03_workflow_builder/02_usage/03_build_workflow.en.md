@@ -4,40 +4,42 @@
 ## Pre-Start
 
 ```bash
+BUSINESS_ROOT="$HOME/work/ucagent_tasks/docx"
+WS="$BUSINESS_ROOT/workspace"
 cd ~/work/UCAgent/examples/workflow_builder
 make configure-check
 make help
-test -f <business-root>/input/guide.md
-test -d <business-root>/input/test_input
+test -f "$BUSINESS_ROOT/input/guide.md"
+test -d "$BUSINESS_ROOT/input/test_input"
 ```
 
-Ensure no other process is running a build or incremental workflow in the same workspace. Different business units should use distinct `WS` and tmux sessions to prevent contamination of MCP ports, history, and artifacts.
+Check that no build, evaluation, or incremental process is active in the same workspace. For parallel builds, use separate `WS` values, tmux sessions, and `MCP_SERVER_PORT` values. `run` listens on `127.0.0.1:5000` by default. For temporary parallel runs, use `MCP_SERVER_PORT=-1` to allocate a port automatically and read the actual port from the startup output.
 
 ## tmux Supervision Strategy
 
 The supervision strategy allows the internal Agent within UCAgent to automatically loop. Users or external Agents observe the TUI, check for causes upon consecutive failures, modify only the rules in the parent workflow that are genuinely problematic, and then restart or resume the run. Entry point:
 
 ```bash
-make WS=<business-root>/workspace run
+make WS="$WS" run
 ```
 
-By default, `RUN_LOOP_ARGS` includes `--loop --loop-msg`. When determining if a stage is still active, combine TUI tool invocations, target file timestamps, and stage failure counts; do not rely solely on the elapsed waiting time.
+`RUN_LOOP_ARGS` includes `--loop --loop-msg` by default. Run the command above inside tmux to share the terminal. The Builder's `session` target also starts the TUI, but it replaces a same-named session and forwards only the workspace and `OUT` to the inner Make command. Run Make directly inside tmux to retain temporary options such as the MCP port. Track progress using TUI tool calls, artifact timestamps, and stage failure counts.
 
 ## tmux Intervention Strategy
 
-The intervention strategy prevents the internal Agent from executing automatically, instead having an external Agent retrieve RoleInfo and tasks via MCP to complete the current stage. Entry point:
+Intervention turns off the default auto-loop. An external Agent retrieves `RoleInfo`, `Status`, and `CurrentTips` over MCP and works on the current stage. Start with:
 
 ```bash
-make WS=<business-root>/workspace run RUN_LOOP_ARGS=
+make WS="$WS" run RUN_LOOP_ARGS=
 ```
 
 The intervener must still adhere to stage tasks and the Checker; they cannot bypass the process to generate all workflow files directly. This approach is suitable for diagnosing stage failures that are difficult to understand from the TUI but is not appropriate for long-term replacement of workflow execution.
 
 ## History and Resume
 
-By default, execution retains `.ucagent` history, allowing resumption from the current stage after stopping. Use corresponding parameters or clean the state only when a fresh evaluation is explicitly required or when the user requests no history. Do not add `--no-history` when the user intends to resume.
+`run` loads saved progress from `.ucagent/` by default, so it can resume from the current stage. `run_cli` uses `--no-history`, and the evaluation targets recreate `.ucagent/`. Use `run` if you need to resume a build.
 
-If requirements or the central spec have undergone destructive changes, old stage history may no longer be reliable. Backup reports and plans before cleaning the workspace and rebuilding, rather than allowing the Agent to continue within contradictory contexts.
+If the requirements or central spec change incompatibly, earlier stage progress may no longer apply. Preserve the reports and plan in the existing workspace, and rebuild in a fresh workspace.
 
 ## Failure Diagnosis Order
 
@@ -48,14 +50,14 @@ If requirements or the central spec have undergone destructive changes, old stag
 5. Confirm the parent rule issue, then modify the common source rather than just the workspace copy.
 6. Run relevant deterministic regression tests, then resume from the current stage.
 
-Network streaming exceptions and business Checker failures must be separated. `incomplete chunked read` indicates the model response stream did not fully terminate, but frequent occurrences in large context stages should also check if the request is too large or if agent/service limits are the cause; do not simply attribute it to a single cause.
+Separate model streaming errors from business Checker failures. `incomplete chunked read` means the model response stream ended prematurely. If it recurs on large requests, check request size, network proxy behavior, and service limits before assigning a cause.
 
 ## Completion Acceptance
 
 After the main process completes, verify design and artifact mapping, tool and Checker registration, documentation, environment, examples, and:
 
 ```bash
-cd <business-root>/workspace/workflow
+cd "$WS/workflow"
 python setup.py --check
 make check
 make check_example
@@ -65,13 +67,20 @@ If commands fail, the build cannot be considered successful. Do not claim the wo
 
 ## Environment Startup Methods
 
-Persistent methods are suitable for repeated use: run the root `python setup.py`, and Make automatically loads local values. Temporary methods are suitable for single experiments: pass `UCAGENT_HOME`, `UCAGENT_VENV`, `PYTHON`, and `WS` simultaneously in the Make command line. New tmux sessions do not necessarily inherit shell functions, so verify the actual Python, agent, and Token.
+To save configuration, run `python setup.py` from the Builder directory. For a one-off run, you can bypass saved settings and specify the source checkout, Python, and `WS` explicitly:
+
+```bash
+make LOCAL_CONFIG=/dev/null UCAGENT_HOME="$HOME/work/UCAgent" \
+  PYTHON="$HOME/work/UCAgent/.venv/bin/python" WS="$WS" run
+```
+
+If you omit `PYTHON`, it defaults to `$UCAGENT_VENV/bin/python`. The Builder does not call custom shell functions. Check that the shell launching Make has the required model credentials and proxy configuration.
 
 ## Supervision Frequency and Intervention Thresholds
 
 Check stages, failure counts, recent invocations, and artifact changes every two minutes during normal stages. A single failure typically allows the Agent to self-correct; three consecutive failures with the same root cause warrant targeted checks; five or more failures or prolonged lack of state changes indicate obvious anomalies. Thresholds are not mechanical termination conditions; long transitions are reasonable but must have tool or file evidence.
 
-Before intervening, save the last TUI output and task. When MCP takes over, first retrieve RoleInfo, complete only the current stage, and accept the same Checker for validation. After modifying parent rules, history is used by default unless the user explicitly requests a fresh run.
+Before intervening, save the last TUI output and task. Call `RoleInfo` first, work on the current stage, and use the same Checkers for acceptance. Before restarting, check that saved stage progress is compatible with any changes to the build rules.
 
 ## Quality and Recovery
 

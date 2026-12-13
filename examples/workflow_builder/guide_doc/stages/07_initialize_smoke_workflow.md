@@ -1,3 +1,4 @@
+
 # Stage 07: initialize_smoke_workflow
 
 ## 阶段目标
@@ -17,39 +18,23 @@
 ## 详细执行步骤
 
 1. 第1步：使用 ReadTextFile 读取 {TEST_WORKFLOW_ROOT}/Makefile、{TEST_WORKFLOW_ROOT}/config.yaml、{TEST_WORKFLOW_ROOT}/README.md、{TEST_WORKFLOW_ROOT}/docs/01快速启动.md、{TEST_WORKFLOW_ROOT}/guide_doc/overview.md。
-2. 第2步：确认 {TEST_WORKFLOW_ROOT}/setup.py、config/environment.schema.yaml 和 ucagent_setup.sh 已由 Builder 创建。setup.py 必须支持交互配置以及 --set、--config、--check、--dry-run、--non-interactive，并把非敏感本机值保存到 .workflow/local/environment.yaml；Makefile 与 ucagent_setup.sh 必须各包含唯一的 setup.py 受控环境区块。 schema 内置 UCAgent、Python、代理、tmux 基础项，并允许按目标工作流增加 Verilator、Yosys 等业务系统工具。随后调用 `WorkflowEnvironmentPreflight`，同时检查当前进程与 tmux 全局代理、Python、UCAGENT_HOME、UCAGENT_VENV 和四个环境交付文件。
+2. 确认候选含 `setup.py`、`config/environment.schema.yaml`、`ucagent_setup.sh` 和 Makefile。环境设置由 `setup.py` 根据 schema 更新；非敏感本机值存入 `.workflow/local/environment.yaml`。调用 `WorkflowEnvironmentPreflight(workflow_root='{TEST_WORKFLOW_ROOT}', include_tmux=true)` 核对 Python、UCAgent 路径和进程、tmux 代理环境。
 3. 第3步：修改 {TEST_WORKFLOW_ROOT}/Makefile，保留 configure/configure-check/check/check_config/check_inc_config/check_layout/check_docs/clean， 并新增真正可用的 run、session、tmux 目标；禁止删除或手工改写 setup.py 管理的受控区块。
 4. 第3.1步：Makefile 必须提供 check_target、prepare_input 和 prepare_runtime。prepare_input 只校验 runtime_contract.required_input；prepare_runtime 在 output/.runtime_targets/<TARGET>/ 创建 UCAgent 所需的隐藏 __init__.py；该隐藏路径只能供运行时包初始化使用，禁止作为 UCAgent 的 workspace 或 DUT 参数。Makefile 必须定义 WORKFLOW_WORKSPACE ?= $(CURDIR)，并让 run/run_inc/run_tui/smoke 使用 $(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) 启动 UCAgent。不得写成 $(UCAGENT) ./ $(TARGET)，不得建立根目录 TARGET 软链接，不得要求用户输入包含 data/__init__.py 或 Python/DUT 包。run、run_inc 和 run_tui 必须依赖 prepare_runtime。
-5. 第4步：修改 {TEST_WORKFLOW_ROOT}/config.yaml，保留 workflow/paths/model/checkers/guide_docs 等骨架元数据与 common.agent.loop_settings 执行配置，并补充 UCAgent 可运行的 mission、template、stage、write_dirs、un_write_dirs、tools.RunTestCases。 tools 顶层必须是 mapping，但 tools.GeneratedTools 必须是由 name/spec/file/enabled 记录组成的 list，禁止改成以工具名为键的 mapping；该列表由 WorkflowToolGenerator(update_config=true) 维护。 un_write_dirs 必须设为空列表 []。生成的工作流不得设置任何写保护目录（子工作流被强制停止时权限无法恢复， 会导致后续 make check/smoke/package 全部失败）；写保护由最终用户自行配置。注意 tools 必须是 mapping，不能是 list；工具注册放在 tools.GeneratedTools。
+5. 第4步：修改 {TEST_WORKFLOW_ROOT}/config.yaml，保留 workflow/paths/model/checkers/guide_docs 等骨架元数据与 common.agent.loop_settings 执行配置，并补充 UCAgent 可运行的 mission、template、stage、write_dirs、un_write_dirs、tools.GeneratedTools。 tools 顶层必须是 mapping，但 tools.GeneratedTools 必须是由 name/spec/file/enabled 记录组成的 list，禁止改成以工具名为键的 mapping；该列表由 WorkflowToolGenerator(update_config=true) 维护。 un_write_dirs 必须设为空列表 []。生成的工作流不得设置任何写保护目录（子工作流被强制停止时权限无法恢复， 会导致后续 make check/smoke/package 全部失败）；写保护由最终用户自行配置。注意 tools 必须是 mapping，不能是 list；工具注册放在 tools.GeneratedTools。
 6. 第5步：确认 Makefile 的 run 目标会先 source ./ucagent_setup.sh，再执行 ucagent_env 和 proxy_on，然后通过 $(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) 启动 UCAgent，且 --output 指向 output。run/run_inc/run_tui/smoke 必须从 tools.mcp_adapters.ADAPTER_CLASS_NAMES 动态生成 --ex-tools 参数，确保 config.tools.GeneratedTools 在真实运行 Agent 中可见；不得只在 make test_mcp 中注册工具。
-7. 第6步：仅在 {TEST_WORKFLOW_ROOT} 目录内运行 make check 和 make check_example，确认 bundled example 输入与基础检查通过。禁止在当前外层 workspace 根目录直接执行 make run TARGET=example，以免递归启动 workflow_build 自身。阻塞式运行验证统一放到后续 ChildWorkflowSupervisor 步骤。该阶段只验证基础架构，不能标记 feature_complete。
+7. 通过 `WorkflowCommandRunner` 分别执行 `make check` 和 `make check_example`，确认示例输入与基础检查通过。启动验证由下一步的 `ChildWorkflowSupervisor` 执行；不在外层调用子工作流的运行目标。
 8. 第7步：调用 ChildWorkflowSupervisor(action='start', workflow_root='{TEST_WORKFLOW_ROOT}', target='example', make_target='run_tui', auto_loop=true) 启动生成工作流，记录 run_id、observe_command 和 terminal_log。注意 target 是运行时输入目录名，必须是 example；禁止把 make 目标 check_example 当作 target。
-9. 第8步：启动后使用 ChildWorkflowSupervisor(action='status' 或 'capture') 进行简要观察；总观察时间控制在 60 秒左右，只验证工作流能启动、进入阶段并持续运行，不要求完整跑完。
-10. 第9步：约 60 秒后调用 ChildWorkflowSupervisor(action='stop', workflow_root='{TEST_WORKFLOW_ROOT}', run_id='<前一步返回的 run_id>') 主动停止子工作流，确认权限恢复。
-11. 第10步：如果 UCAgent 已启动，手动读取 README.md 和 guide_doc/overview.md，设置阶段日志并 Complete；退出时先 Ctrl+C 再 q。
-12. 第11步：使用 SetCurrentStageJournal 记录初始化结果、运行命令、ChildWorkflowSupervisor 观察结果和是否成功启动。
-13. 第12步：使用 Complete 工具完成阶段。
+9. 启动后使用 `ChildWorkflowSupervisor` 的 `status` 或 `capture`，传入同一 `workflow_root` 和返回的 `run_id`。观察约 60 秒，确认子工作流能进入 smoke 阶段；子流程按当前任务读取 README 和概览。
+10. 对本次 `run_id` 调用 `ChildWorkflowSupervisor(action='stop', workflow_root='{TEST_WORKFLOW_ROOT}', run_id=...)`，确认会话结束并核对权限。
+11. 人工干预时，`Ctrl+C` 取消前台操作，`q` 或 `Ctrl+Q` 退出 TUI，`shutdown` 关闭实例。使用工具监督的流程仍应通过 `stop` 收尾。
+12. 用 `WorkflowPlanAppender` 追加本阶段规划，再调用 `Check`。通过后用 `SetCurrentStageJournal` 记录初始化、检查、启动观察和收尾结果，最后 `Complete`。
 
 ## 关键文件的最小可通过版本
 
 本阶段最小通过版本必须同时提供真实产物、结构化验证证据和持续规划记录。不能只创建空文件或写“已完成”：
 
-```yaml
-stage: initialize_smoke_workflow
-status: passed
-artifacts:
-  - {TEST_WORKFLOW_ROOT}/setup.py
-  - {TEST_WORKFLOW_ROOT}/config/environment.schema.yaml
-  - {TEST_WORKFLOW_ROOT}/ucagent_setup.sh
-  - {TEST_WORKFLOW_ROOT}/Makefile
-  - {TEST_WORKFLOW_ROOT}/config.yaml
-checks:
-  - name: configured_checker
-    passed: true
-    evidence: 实际日志、结构化报告或测试输出路径
-```
-
-实际文件必须采用本阶段 reference、output 和 Checker 约定的 schema；上例只展示所有阶段都必须具备的最小证据外形，不能替代业务内容。
+保留 `setup.py`、环境 schema、`ucagent_setup.sh`、Makefile 和 smoke 配置。按 `guide_doc/stages/README.md` 的「阶段记录示例」记录 `run_id`、进入的阶段及停止结果。
 
 ## 常见示例
 
@@ -66,7 +51,7 @@ checks:
 |---|---|---|
 | Complete 提示 reference 未读取 | 只做了搜索或读取了替代路径 | 按配置逐项调用 ReadTextFile；目录先 PathList 后逐文件读取 |
 | Checker 连续失败 | 产物只满足文件存在，没有满足字段或证据契约 | 阅读完整 Checker 返回值和本阶段最小版本，修正生成逻辑后重跑；不得删除 Checker |
-| 子 UCAgent 启动时报 `httpx Unknown scheme`，但当前 shell 看不到异常代理 | tmux 全局或父进程仍注入 `ALL_PROXY=socks://...`，局部 `tmux show-environment` 输出不足以证明子进程环境 | 调用 `WorkflowEnvironmentPreflight(include_tmux=true)`；必要时结合 `/proc/<pane_pid>/environ` 复核。修正生成的 `proxy_on`，确保在 disabled 早退前清理 `all_proxy/ALL_PROXY`，再重新预检和启动 |
+| 子工作流报告代理协议不受支持 | 进程或 tmux 全局环境继承了无效代理 | 调用 `WorkflowEnvironmentPreflight(workflow_root='{TEST_WORKFLOW_ROOT}', include_tmux=true)` 定位来源，修正生成工作流的环境入口后重新预检 |
 | 环境预检只报告 UCAGENT_HOME/UCAGENT_VENV warning | 当前外层进程未显式导出变量，但生成工作流的 setup.py 仍可配置有效路径 | warning 不等于失败；以 `missing_workflow_files`、`proxy_issues` 和 `setup.py --check` 为准。不得把本机绝对路径硬编码进 acceptance 或迁移包 |
 | 规划检查失败 | 覆盖了旧内容、阶段顺序错误或记录过短 | 保留原文件，使用 WorkflowPlanAppender 追加当前唯一阶段记录 |
 | 为了通过而修改候选结果 | 把工作流缺陷误当成一次性产物问题 | 修正生成规范、工具或 Checker，并保留失败证据；禁止代替工作流手工伪造结果 |

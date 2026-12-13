@@ -1,19 +1,18 @@
+
 # 阶段检查说明
 
-本文档按里程碑逐一说明主配置中 24 个阶段的 Checker 配置、判断逻辑和修复指引。
+本文件按 `config.yaml` 的零基阶段下标列出检查对象、证据和修复入口。除明确标记的 Make 入口外，通过 `Check` 查看当前阶段的 Checker 结果。
 
 每个阶段还必须通过 `WorkflowLivingPlanChecker`：Stage 0 创建
 `wfgen/workflow_implementation_plan.md` 的完整架构基线，Stage 0-23 依次使用
 `WorkflowPlanAppender` 追加唯一执行记录。记录必须包含阶段目标、决策与变更、产物与
-验证证据、问题与处理、后续约束，并满足有效正文长度及前序内容 SHA256 链。阶段专属
-的最小文件版本、常见示例和历史问题见 `guide_doc/stages/`；该目录只由维护者维护，
-运行 Agent 只读。
+验证证据、问题与处理、后续约束，并满足有效正文长度及前序内容 SHA256 链。阶段专属示例见 [阶段指导索引](stages/README.md)。
 
 ## 运行协议 FAQ
 
 | 现象 | 已确认根因 | 正确处理 |
 |---|---|---|
-| 业务 Checker 已通过，但 `Complete` 报 `.ucagent/history/... Permission denied` | 历史同步使用 `copy2` 保留了受管源文件的只读模式；仅在启动前 chmod 不够，因为运行中再次复制仍会恢复只读位。这不是候选工作流业务失败 | 不修改 Checker、候选结果或 UCAgent 源码。父 Makefile 必须在 `make run` 生命周期内启动 `history_permissions` 守护，并在退出时停止。运行 Agent 禁止读取、修改或删除 `.ucagent/history`；历史内容和 Git 元数据必须保留 |
+| 业务检查通过但 `Complete` 报 `.ucagent/history/... Permission denied` | 外层历史快照不可写 | 保留业务产物，请操作者通过 `make run` 重启；运行 Agent 不读写外层 `.ucagent/` |
 | 当前阶段聚合 Check 只报告 living plan 缺记录 | 当前阶段唯一记录尚未通过 WorkflowPlanAppender 追加，LivingPlanChecker 按顺序先终止 | 先运行阶段规定的确定性 Make/测试入口收集证据，追加包含五个标题的当前记录，再调用聚合 Check |
 | 修改维护者 guide_doc 后，workspace 仍显示旧内容 | 启动入口没有同步静态指导，已有副本不会自动刷新 | 修复父 Makefile 的 `prepare_input` 同步并重启；不得在运行中直接编辑 workspace 内的静态 FAQ |
 
@@ -21,7 +20,7 @@
 
 ## 里程碑 1：需求提取与工程模板
 
-### Stage 1 — extract_requirements_and_plan
+### Stage 00 — extract_requirements_and_plan
 
 | 项目 | 内容 |
 |------|------|
@@ -33,16 +32,16 @@
 | 维度 | 说明 |
 |------|------|
 | **检查对象** | `{WFGEN_DIR}/requirements_manifest.yaml` |
-| **通过条件** | manifest 包含全部必需列表；`source_requirement` 指向需求文档；每个需求章节都有证据；每个 required_stages 条目都用 `{name, label, config}` 显式绑定 required_configs 中的具体文件；GuideDoc 使用 required_stages 的精确 `name` 建立阶段覆盖；六份 docs、`config.yaml` 与 `config/inc.yaml`、13 个 Make 目标和固定环境/迁移交付路径齐全；eval.yaml 仅按需加入 |
+| **通过条件** | manifest 包含全部必需列表；`source_requirement` 指向需求文档；每个需求章节都有证据；每个 `required_stages` 条目用 `{name, label, config}` 显式绑定 `required_configs` 中的具体文件；GuideDoc 按精确阶段名声明覆盖；六份 docs、`config.yaml` 与 `config/inc.yaml`、15 个 Make 目标和固定环境/迁移交付路径齐全 |
 | **失败条件** | 必需列表缺失或为空；阶段缺少 name、label 或 config；config 未在 required_configs 声明；章节无证据；minimum_counts 低于固定下限；GuideDoc 阶段遗漏；用户文档、配置或交付项使用说明文字而非 `{path: ...}`；出现已取消的 quickstart.md |
-| **修复** | 只修正需求清单；标准、评估、增量阶段分别绑定 `config.yaml`、`config/eval.yaml`、`config/inc.yaml`，禁止依赖缺省配置；一份 GuideDoc 可用 `stages` 列表覆盖多个阶段，不需要为每个阶段创建独立文件 |
+| **修复** | 在需求清单中把主流程、增量流程绑定到 `config.yaml`、`config/inc.yaml`，按需把评估阶段绑定到实际交付的 `eval.yaml`；一份 GuideDoc 可用 `stages` 覆盖多个相关阶段 |
 
 **Checker 2：workflow_implementation_plan_check**
 
 | 维度 | 说明 |
 |------|------|
 | **检查对象** | `workflow_implementation_plan.md` + `requirements_manifest.yaml` |
-| **通过条件** | 九类设计章节齐全，正文不少于 1000 个有效字符，并覆盖 manifest 的阶段、工具、Checker、GuideDoc 和用户文档 |
+| **通过条件** | 九类设计章节齐全，正文不少于 1000 个有效字符；每个阶段正文至少 200 字符，每个业务工具、`run_command_tool` 及 Checker 至少 300 字符，并满足 `guide_doc/stages/00_extract_requirements_and_plan.md` 的逐组件标记 |
 | **失败条件** | 缺少设计章节或 manifest 组件；正文过短；没有说明目的、输入、输出、职责、验证内容或失败处理 |
 | **修复** | 更新计划使其与已冻结 manifest 一致；标题空格以及“职责/作用”“验证内容/检查内容”等等价表述均可接受 |
 
@@ -57,7 +56,7 @@
 
 ---
 
-### Stage 2 — design_workflow_build_config
+### Stage 01 — design_workflow_build_config
 
 | 项目 | 内容 |
 |------|------|
@@ -84,7 +83,7 @@
 
 ---
 
-### Stage 3 — build_initial_template
+### Stage 02 — build_initial_template
 
 | 项目 | 内容 |
 |------|------|
@@ -104,7 +103,7 @@
 
 ## 里程碑 2：Smoke 基线
 
-### Stage 4 — verify_tool_generation_loop
+### Stage 03 — verify_tool_generation_loop
 
 | 项目 | 内容 |
 |------|------|
@@ -114,13 +113,13 @@
 | 维度 | 说明 |
 |------|------|
 | **检查对象** | `{TEST_WORKFLOW_ROOT}/` 的工具 spec/checker/runner/MCP 测试基础设施和当前已注册工具 |
-| **通过条件** | Makefile 包含 `check_tool_specs`/`check_tools`/`test_tools`/`test_mcp` 且 `check` 依赖它们；config.yaml 中 `tools` 是 mapping 且保留 `RunTestCases.test_dir`；当前已注册工具均有 spec、实现和测试；`make check_tool_specs`/`check_tools`/`test_tools`/`check` 全部 exit 0 |
-| **失败条件** | Makefile 目标缺失；config.tools 结构错误；当前注册工具缺 spec/实现/测试；无需求依据却生成 read_text_file_tool/write_text_file_tool/run_command_tool |
+| **通过条件** | Makefile 有 `check_tool_specs`、`check_tools`、`test_tools` 和独立的 `test_mcp`；`tools` 为 mapping；已注册工具都有规格、实现与测试；`make check_tool_specs`、`make check_tools`、`make test_tools` 和 `make check` 返回零 |
+| **失败条件** | Make 目标缺失，`tools` 结构错误，已注册工具缺少产物，或缺少固定基础设施 `run_command_tool` |
 | **修复** | 固定基础设施只生成 `run_command_tool`；业务工具先从 `requirements_manifest.required_tools` 设计 smoke spec，再用 `from_spec` 和 `existing_policy=create_only` 生成并验证 |
 
 ---
 
-### Stage 5 — design_smoke_business_tool_spec
+### Stage 04 — design_smoke_business_tool_spec
 
 | 项目 | 内容 |
 |------|------|
@@ -136,7 +135,7 @@
 
 ---
 
-### Stage 6 — implement_smoke_business_tool
+### Stage 05 — implement_smoke_business_tool
 
 | 项目 | 内容 |
 |------|------|
@@ -148,11 +147,11 @@
 | **检查对象** | 生成的 `tools/<tool>.py` 和 `config.yaml` |
 | **通过条件** | 工具文件存在；包含 `class`/`input_schema`/`output_schema`/`def run`/`_safe_resolve`；`data_required_keys` 完整；`config.yaml` 中已注册到 `GeneratedTools`；`make check_tool_specs`/`check_tools`/`test_tools`/`check` 全部通过 |
 | **失败条件** | 工具文件缺失或内容不完整；未注册；make 目标失败 |
-| **修复** | 确认 `WorkflowToolGenerator(mode="from_spec")` 调用成功；检查 `tool_direct_run.log` 定位失败用例 |
+| **修复** | 通过 `WorkflowToolGenerator` 的 `from_spec` 模式传入候选根目录和实际规格路径；检查 `tool_direct_run.log` 定位失败用例 |
 
 ---
 
-### Stage 7 — strengthen_smoke_business_tool_tests
+### Stage 06 — strengthen_smoke_business_tool_tests
 
 | 项目 | 内容 |
 |------|------|
@@ -169,23 +168,23 @@
 
 ---
 
-### Stage 8 — initialize_smoke_workflow
+### Stage 07 — initialize_smoke_workflow
 
 | 项目 | 内容 |
 |------|------|
 | **目标** | 完善 Makefile/config，启动子 UCAgent 验证 |
-| **Checker** | `WorkflowMinimalInitChecker` |
+| **Checker** | `workflow_minimal_init_check` 和 `workflow_environment_setup_check` |
 
 | 维度 | 说明 |
 |------|------|
 | **检查对象** | `{TEST_WORKFLOW_ROOT}/` 的运行时就绪状态 |
-| **通过条件** | `setup.py`、`config/environment.schema.yaml` 和 `ucagent_setup.sh` 存在；环境程序支持交互与 `--set`/`--config`/`--check`/`--dry-run`/`--non-interactive`，Makefile 和 shell 各有唯一受控区块，临时执行两次结果幂等；Makefile 包含 `configure:`/`configure-check:`/`run:`/`prepare_input:`/`prepare_runtime:`/`check_input:`/`check_example:`/`smoke:`/`session:`/`tmux:`/`test_mcp:`，定义 `WORKFLOW_WORKSPACE ?= $(CURDIR)`，所有运行目标使用 `$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)`，动态传入 `tools.mcp_adapters` 的 `--ex-tools`，并引用 `ucagent_env`/`proxy_on`/`--config`/`--output`/`--guide-doc-path`/`--append-py-path`/`--loop`/`--exit-on-completion`；用户输入不要求 `data/__init__.py`，隐藏运行包位于 `output/.runtime_targets/` 且不得作为 UCAgent workspace 或 DUT 参数；`config.yaml` 包含 `mission`/`stage`/`template`/`write_dirs`/`un_write_dirs`/`tools.RunTestCases`，其中 `tools` 是 mapping 而 `tools.GeneratedTools` 是记录 list；`runtime_contract` 验证通过；`make check_example` 和 `make check` exit 0 |
+| **通过条件** | `setup.py`、`config/environment.schema.yaml` 和 `ucagent_setup.sh` 存在；环境程序支持交互与 `--set`/`--config`/`--check`/`--dry-run`/`--non-interactive`，Makefile 和 shell 各有唯一受控区块，临时执行两次结果幂等；Makefile 包含 `configure:`/`configure-check:`/`run:`/`prepare_input:`/`prepare_runtime:`/`check_input:`/`check_example:`/`smoke:`/`session:`/`tmux:`/`test_mcp:`，定义 `WORKFLOW_WORKSPACE ?= $(CURDIR)`，所有运行目标使用 `$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)`，动态传入 `tools.mcp_adapters` 的 `--ex-tools`，并引用 `ucagent_env`/`proxy_on`/`--config`/`--output`/`--guide-doc-path`/`--append-py-path`/`--loop`/`--exit-on-completion`；用户输入不要求 `data/__init__.py`，隐藏运行包位于 `output/.runtime_targets/` 且不得作为 UCAgent workspace 或 DUT 参数；`config.yaml` 包含 `applications: []` 和 `mission`/`stage`/`template`/`write_dirs`/`un_write_dirs`，其中 `tools` 是 mapping 而 `tools.GeneratedTools` 是记录 list；`runtime_contract` 验证通过；`make check_example` 和 `make check` exit 0 |
 | **失败条件** | 任一必需文件/脚本内容/Makefile 目标/config 字段缺失；runtime_contract 任意项失败 |
-| **修复** | 按 task 描述补充 `setup.py`、environment schema、`ucagent_setup.sh`、Makefile 和 config.yaml；只修改环境受控区块，注意 `un_write_dirs` 写具体子目录而非 `.workflow/` |
+| **修复** | 按 `guide_doc/stages/07_initialize_smoke_workflow.md` 修复入口；用 `setup.py` 更新其受控区块，生成配置保持 `un_write_dirs: []` |
 
 ---
 
-### Stage 9 — verify_generated_tools_through_mcp
+### Stage 08 — verify_generated_tools_through_mcp
 
 | 项目 | 内容 |
 |------|------|
@@ -195,14 +194,14 @@
 | 维度 | 说明 |
 |------|------|
 | **检查对象** | `output/mcp_test_result.log` + `.workflow/logs/tool_mcp_run.log` |
-| **通过条件** | `make test_mcp` exit 0；日志包含 4 条 `[PASS]`（list_tools + 3 个工具调用）；MCP server 日志包含工具注册和调用记录（`create MCP server`、`CallToolRequest` 等）；`tools/mcp_adapters.py` 只实现 `_run`，不覆盖 `BaseTool.run`，不注册 `"run": run`；MCP 测试后 `make check` 仍通过 |
+| **通过条件** | `make test_mcp` 返回零；结果包含 `list_tools` 与每个启用的 `GeneratedTools` 的 `[PASS] MCP call`；服务日志确认实际调用；测试后的 `make check` 仍通过 |
 | **失败条件** | mcp_test_result 缺少 PASS 行；server 日志缺少调用记录；测试后 make check 失败（权限/端口残留）；adapter 返回裸 `str` 导致直接运行报 `Tool <name> returned unexpected type: <class 'str'>` |
 | **修复** | 检查 `tools/mcp_adapters.py` 和 `.workflow/tool_tests/run_mcp_tests.py`；确认子 UCAgent 使用动态端口；adapter 保持 WFB 模板：`_run` 返回 JSON 字符串，`BaseTool.run` 负责包装 `ToolMessage` |
-| **产物顺序** | 本阶段 `output_files` 必须为空。`WorkflowMCPToolIntegrationChecker` 会先执行 `make test_mcp`，再读取并验证 `output/mcp_test_result.log` 与 `.workflow/logs/tool_mcp_run.log`；如果把这些派生日志声明为阶段前置输出，UCAgent 会在调用 checker 前因日志不存在而失败。 |
+| **产物顺序** | 先通过 `WorkflowCommandRunner` 获取测试证据，写入 `{WFGEN_DIR}/mcp_baseline_evidence.yaml` 并追加阶段规划，再调用 `Check`。两份运行日志由测试生成，不声明为阶段输出。 |
 
 ---
 
-### Stage 10 — freeze_smoke_baseline
+### Stage 09 — freeze_smoke_baseline
 
 | 项目 | 内容 |
 |------|------|
@@ -214,34 +213,34 @@
 | **检查对象** | `requirements_manifest.yaml` 的里程碑字段 |
 | **通过条件** | manifest 结构完整；`milestones.smoke_ready=true` |
 | **失败条件** | manifest 不完整或 smoke_ready 不为 true |
-| **修复** | 确认 Stage 3-8 全部通过后更新 manifest |
+| **修复** | 使用 Stage 08 的稳定证据摘要验证当前 smoke 基线，再更新 manifest |
 
 ---
 
 ## 里程碑 3：补齐全部业务组件
 
-### Stage 11 — design_complete_runtime_configs
+### Stage 10 — design_complete_runtime_configs
 
 | 项目 | 内容 |
 |------|------|
 | **目标** | 设计 main/inc 配置 spec，并按需设计独立 eval spec |
-| **Checker** | 无显式 Checker（后续 Stage 11 的 `WorkflowConfigGenerator` 执行严格校验） |
+| **Checker** | `living_plan_update_check`；Stage 11 复核生成的配置 |
 
 | 维度 | 说明 |
 |------|------|
-| **检查对象** | `{TEST_WORKFLOW_ROOT}/.workflow/config_spec.yaml` |
+| **检查对象** | `{TEST_WORKFLOW_ROOT}/.workflow/config_specs/main.yaml`、`inc.yaml`，按需增加 `eval.yaml` |
 | **通过条件** | YAML 有效；阶段名唯一；main/inc 及可选 eval 每个 task 有效正文至少 100；阶段存在于 workflow_spec；不覆盖其引用、输出或 Checker 规划；引用和输出只使用具体文件 |
 | **失败条件** | task 有效长度不足；占位符、write_dirs 或路径非法；阶段未规划；显式契约与 workflow_spec 冲突 |
 | **修复** | 在 config spec 增加具体输入、操作、工具、产物、检查与恢复说明；业务契约必须回到 workflow_build.yaml 修改 |
 
 ---
 
-### Stage 12 — generate_complete_runtime_configs
+### Stage 11 — generate_complete_runtime_configs
 
 | 项目 | 内容 |
 |------|------|
-| **目标** | 调用 `WorkflowConfigGenerator` 生成 `config/*.yaml` |
-| **Checker** | `WorkflowConfigGenerator` 内置校验（`validate_config_spec`） |
+| **目标** | 调用 `WorkflowConfigGenerator` 生成 `config.yaml`、`config/inc.yaml` 和按需的 `eval.yaml` |
+| **Checker** | `runtime_config_reference_audit` 核对最终配置与引用来源 |
 
 | 维度 | 说明 |
 |------|------|
@@ -252,12 +251,12 @@
 
 ---
 
-### Stage 13 — design_all_business_tool_specs
+### Stage 12 — design_all_business_tool_specs
 
 | 项目 | 内容 |
 |------|------|
 | **目标** | 为全部业务工具设计 specs |
-| **Checker** | 本阶段用 `make check_tool_specs`（Stage 3 checker 的相同逻辑） |
+| **Checker** | `living_plan_update_check`；用 `WorkflowCommandRunner` 执行 `make check_tool_specs` |
 
 | 维度 | 说明 |
 |------|------|
@@ -268,40 +267,40 @@
 
 ---
 
-### Stage 14 — generate_all_business_tools
+### Stage 13 — generate_all_business_tools
 
 | 项目 | 内容 |
 |------|------|
 | **目标** | 批量生成全部业务工具 |
-| **Checker** | `WorkflowToolGenerationChecker` 的子集（make check_tools + make test_tools） |
+| **Checker** | `living_plan_update_check`；用 `WorkflowCommandRunner` 执行 `make check_tools` 和 `make test_tools` |
 
 | 维度 | 说明 |
 |------|------|
 | **检查对象** | 全部 `tools/*.py` |
-| **通过条件** | 每个 `required_tool` 有对应实现文件；源码完整；**业务工具的 data 字段在 direct runner 日志中返回真实计算值（非骨架默认值 0/False/[]/""）**；`make check_tools`/`test_tools` 通过 |
+| **通过条件** | 每个所需工具有实现，`make check_tools` 和 `make test_tools` 通过；另按有效输入核对真实业务数据与落盘产物。direct runner 日志只提供测试结论，不能证明具体业务字段值 |
 | **失败条件** | 工具缺失；源码不完整；**data 字段全为默认值（说明生成器只产了空壳，需手写实现）**；测试失败 |
 | **修复** | `WorkflowToolGenerator` 生成框架 → 手动补全业务逻辑 → `make test_tools` 验证 |
 
 ---
 
-### Stage 15 — run_full_tool_test_suite
+### Stage 14 — run_full_tool_test_suite
 
 | 项目 | 内容 |
 |------|------|
 | **目标** | 全量 static/direct/MCP 测试 |
-| **Checker** | `WorkflowToolGenerationChecker` + `WorkflowMCPToolIntegrationChecker`（通过 make 目标触发） |
+| **Checker** | `full_mcp_tool_integration_check`；独立执行工具规格、静态、直接和 MCP 测试收集规划证据 |
 
 | 维度 | 说明 |
 |------|------|
 | **检查对象** | 全部工具的测试结果 |
-| **通过条件** | `make check_tool_specs`/`check_tools`/`test_tools`/`test_mcp`/`check` 全部 exit 0；每个 `required_tool` 在 `tool_direct_run.log` 中正向测试 PASS；**业务工具 data 字段值非默认值（非 0/False/[]/""）**；在 `mcp_test_result.log` 中被 MCP 发现并调用成功；`tools/mcp_adapters.py` 不覆盖 `BaseTool.run` |
+| **通过条件** | 工具规格、静态检查、直接测试、MCP 测试和收尾后的 `make check` 均通过。每份工具 spec 有直接正例及 MCP 调用证据，至少涵盖全部启用工具；MCP 正例的 `data_required_keys` 不能全是默认值，真实业务结论另与产物核对 |
 | **失败条件** | 任一 make 目标失败；有工具未被 MCP 发现或调用失败；adapter 覆盖 `run()` 或注册 `"run": run`，导致直接 UCAgent 运行返回裸 `str` |
 | **修复** | 读取 `tool_direct_run.log` 和 `tool_mcp_run.log`，逐个定位并修复失败的工具 |
-| **产物顺序** | 与 Stage 8 相同，MCP 日志由 checker 执行 `make test_mcp` 后生成，不得作为调用 checker 之前必须存在的 `output_files`。 |
+| **产物顺序** | 先取得独立命令及日志证据，再追加规划并调用 `Check`；运行日志不是阶段必填输出 |
 
 ---
 
-### Stage 16 — design_all_document_specs
+### Stage 15 — design_all_document_specs
 
 | 项目 | 内容 |
 |------|------|
@@ -317,7 +316,7 @@
 
 ---
 
-### Stage 17 — generate_all_documentation_and_dependencies
+### Stage 16 — generate_all_documentation_and_dependencies
 
 | 项目 | 内容 |
 |------|------|
@@ -333,12 +332,12 @@
 
 ---
 
-### Stage 18 — generate_all_reusable_templates
+### Stage 17 — generate_all_reusable_templates
 
 | 项目 | 内容 |
 |------|------|
 | **目标** | 生成模板文件 |
-| **Checker** | 无显式 checker（存在性和非空由后续需求覆盖检查验证） |
+| **Checker** | `living_plan_update_check`；模板路径由 Stage 20 的需求覆盖验证 |
 
 | 维度 | 说明 |
 |------|------|
@@ -347,7 +346,7 @@
 
 ---
 
-### Stage 19 — complete_readme_and_makefile
+### Stage 18 — complete_readme_and_makefile
 
 | 项目 | 内容 |
 |------|------|
@@ -365,12 +364,12 @@
 
 ## 里程碑 4：最终验证
 
-### Stage 20 — mark_feature_complete
+### Stage 19 — mark_feature_complete
 
 | 项目 | 内容 |
 |------|------|
 | **目标** | 更新 `feature_complete=true` |
-| **Checker** | 无显式 Checker（由 Stage 20 验证） |
+| **Checker** | `living_plan_update_check`；最终覆盖在 Stage 20 验证 |
 
 | 维度 | 说明 |
 |------|------|
@@ -379,7 +378,7 @@
 
 ---
 
-### Stage 21 — verify_final_requirement_coverage
+### Stage 20 — verify_final_requirement_coverage
 
 | 项目 | 内容 |
 |------|------|
@@ -389,7 +388,7 @@
 | 维度 | 说明 |
 |------|------|
 | **检查对象** | `requirements_manifest.yaml` + 生成工作流全部文件 |
-| **通过条件** | manifest 中所有阶段、工具、Checker、GuideDoc、用户文档、依赖、模板、配置和交付物均存在并满足各自 Checker；四份运行配置不含父工作流路径前缀；只有 operation_contract=true 的 GuideDoc 强制操作标记；runtime_contract 与里程碑通过 |
+| **通过条件** | manifest 中各阶段、工具、Checker、文档、依赖、模板、配置和交付物均存在并满足检查；主、增量与按需的评估配置无外层路径前缀；runtime_contract 及里程碑通过 |
 | **失败条件** | 任一 required 项缺失（报告格式：`config/path.yaml:stage_name`）；`parent_workflow_path_leaks` 非空；`runtime_contract` 失败；`smoke_ready` 或 `feature_complete` 不为 true |
 | **修复** | 根据错误报告的缺失项逐项补充；若报告 `parent_workflow_path_leaks`，回到对应 `.workflow/config_specs/*.yaml` 删除父级 `workflow/` 前缀并重新生成全部配置 |
 
@@ -397,21 +396,21 @@
 
 ## 里程碑 5：清理与迁移
 
-### Stage 22 — clean_release_candidate
+### Stage 21 — clean_release_candidate
 
 | 项目 | 内容 |
 |------|------|
 | **目标** | 清理运行产物、缓存和日志 |
-| **Checker** | 无显式 Checker（由 Stage 22 的 `WorkflowMigrationPackageChecker` 验证洁净度） |
+| **Checker** | `living_plan_update_check`；清理后的发布树用 `WorkflowArtifactInspector` 核对 |
 
 | 维度 | 说明 |
 |------|------|
-| **通过条件** | `.ucagent`/`__pycache__`/`.pytest_cache`/`.workflow/logs` 运行日志/`output` 运行产物已删除；根级 `tmp/` 已清空且目录保留；`output/` 空目录保留；`input/example/` 完整可运行；测试夹具日志保留 |
-| **修复** | 对遗漏的缓存/日志/产物文件手动删除 |
+| **通过条件** | `make check` 和需求覆盖证据在清理前取得，清理后的 `release_tree` 无必需路径缺失或运行残留；保留候选的空 `tmp/`、`output/`、明确要求的占位文件、完整示例与测试夹具 |
+| **修复** | 按 `guide_doc/stages/21_clean_release_candidate.md` 清理运行产物后重做只读树检查 |
 
 ---
 
-### Stage 23 — prepare_and_verify_migration_packages
+### Stage 22 — prepare_and_verify_migration_packages
 
 | 项目 | 内容 |
 |------|------|
@@ -423,11 +422,11 @@
 | **检查对象** | `.install/manifest.json` + `.install/packages/full/` + `.install/packages/partial/` |
 | **通过条件** | manifest 包含 full 和 partial；partial 排除工具/Checker实现与内部测试，full 保留它们；两种包都保留 requirements.txt、完整 docs、input/example 和空 output；Stage 22 检查包结构，Stage 23 执行临时部署验证 |
 | **失败条件** | 模式边界破坏（partial 含工具/checker）；洁净化失败（含缓存/日志/产物）；部署后 check 失败 |
-| **修复** | 重新运行 `install.py --prepare both --force`；手动清理残留文件 |
+| **修复** | 修正候选清洁度或打包边界；通过 `WorkflowCommandRunner` 重跑 `make package`、`make check_package`，再核对包清单 |
 
 ---
 
-### Stage 24 — verify_migrated_release
+### Stage 23 — verify_migrated_release
 
 | 项目 | 内容 |
 |------|------|

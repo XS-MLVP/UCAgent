@@ -1,3 +1,4 @@
+
 # Stage 20: verify_final_requirement_coverage
 
 ## 阶段目标
@@ -14,25 +15,21 @@
 ## 详细执行步骤
 
 1. 读取 requirements_manifest、确定性 checker 汇总和各测试命令的 PASS/FAIL 摘要，确认 smoke_ready、feature_complete 已为 true。不得全文读取全部 fixture、工具源码或历史日志；只有失败项才读取对应失败片段，并按组件小批次修复。
-2. 运行最终需求覆盖检查；缺失阶段以 config/path.yaml:stage_name 报告，必须在对应配置的根级 stage 中修复。修复任何缺失 checker spec、工具、文档、模板、配置、Makefile 目标或交付物。
-3. 全部确定性覆盖检查通过后将 manifest.milestones.release_ready 更新为 true；该标记表示构建候选可迁移，不代替 eval.yaml 的完整运行验收。再次执行 Check 并 Complete。
+2. 按清单核对完整交付，在候选目录通过 `WorkflowCommandRunner` 运行 `make check`，记录真实证据。引用的阶段须存在于清单指明的配置文件的根级 `stage`，其他组件和交付物也须一致。
+3. 预检通过后设置 `milestones.release_ready: true`，用 `WorkflowPlanAppender` 追加规划，再调用 `Check`。`final_requirement_coverage` 要求三个里程碑均为 `true`；其失败时按报告修复，未通过 `Check` 不视为可迁移。通过后写 journal 并 `Complete`。完整运行验收由外层 `eval_run.yaml` 负责。
 
 ## 关键文件的最小可通过版本
 
 本阶段最小通过版本必须同时提供真实产物、结构化验证证据和持续规划记录。不能只创建空文件或写“已完成”：
 
-```yaml
-stage: verify_final_requirement_coverage
-status: passed
-artifacts:
-  - {WFGEN_DIR}/requirements_manifest.yaml
-checks:
-  - name: configured_checker
-    passed: true
-    evidence: 实际日志、结构化报告或测试输出路径
-```
+沿用 `guide_doc/stages/00_extract_requirements_and_plan.md` 的完整清单；此时通过的 `milestones` 为：
 
-实际文件必须采用本阶段 reference、output 和 Checker 约定的 schema；上例只展示所有阶段都必须具备的最小证据外形，不能替代业务内容。
+```yaml
+milestones:
+  smoke_ready: true
+  feature_complete: true
+  release_ready: true
+```
 
 ## 常见示例
 

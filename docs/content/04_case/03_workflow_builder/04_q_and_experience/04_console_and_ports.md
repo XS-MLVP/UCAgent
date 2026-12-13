@@ -3,7 +3,7 @@
 
 ## `Address already in use`
 
-**现象**：启动 `eval-ui` 时提示 `127.0.0.1:8765` 已被使用。
+**现象**：运行 `make eval-ui` 时提示默认地址 `127.0.0.1:8765` 已被占用。
 
 **原因**：同一端口已经有控制台或其他程序监听。HTTP 服务不能重复绑定同一地址端口。
 
@@ -16,7 +16,7 @@ ss -ltnp | grep ':8765'
 lsof -nP -iTCP:8765 -sTCP:LISTEN
 ```
 
-如果已有正确工作区的控制台，直接打开它；如果需要并行控制台，设置 `EVAL_UI_PORT=8766`。不要让 Makefile自动杀死未知进程。
+服务会先探测已有控制台的 `/api/meta`。若它服务同一工作区，命令打印已有地址并退出，可以直接打开。若是另一工作区或其他程序，选择空闲端口，例如 `make eval-ui WS=/path/to/workspace EVAL_UI_PORT=8766`。
 
 ## 审批完成后怎样释放端口
 
@@ -24,7 +24,7 @@ lsof -nP -iTCP:8765 -sTCP:LISTEN
 
 ## 找不到计划或报告
 
-控制台以启动时传入的 `WS` 为根，读取 `wfgen/workflow_implementation_plan.md`、三个 YAML manifest、`eval/incremental_report.json` 和 `eval/applied_changes.json`。不要从 Workflow Builder 源码目录或生成工作流内部寻找这些构建设计文件。
+控制台根是 Makefile 的 `WFB_WORKSPACE`，默认取 `WS`。从该工作区查找 `wfgen/workflow_implementation_plan.md`、`wfgen/{requirements_manifest,input_example_manifest,workflow_build}.yaml`、`eval/incremental_report.json` 和 `eval/applied_changes.json`，不要从 Builder 源码或生成的 `workflow/` 内寻找这些外层文件。
 
 ## 构建设计页面结构不正确
 
@@ -32,24 +32,24 @@ lsof -nP -iTCP:8765 -sTCP:LISTEN
 
 ## 删除版本记录提示不可变
 
-版本记录默认不可被 Agent 静默修改，但用户在版本管理界面发起的显式删除应被允许。后端需要校验用户动作、记录 id 和引用关系，删除索引及无人引用的备份。仅改前端隐藏错误不会改变后端不可变策略。
+版本列表的删除会留下隐藏标记和审计，不动正式文件与归档。历史归档的删除是另一项操作，要求理由并核对备份路径与哈希；文件删除后保留路径、哈希和删除信息，不能再通过该记录恢复。若删除失败，查看所选版本是否原本有归档、文件是否仍在且哈希匹配。
 
 ## 结构化编辑怎样生效
 
-页面编辑的是允许字段的草稿，只有点击保存才发送。后端重新校验类型、正文长度、引用、计算字段和并发版本，再原子写入。未保存离开页面应提示，原始文件不能通过通用文本接口任意改写。
+构建设计可编辑三个 YAML 的允许字段和实现计划末条阶段记录的正文。校验可以先于保存；只有保存会写文件。后端重新校验字段、正文、跨文件引用及 SHA-256；状态为 `running` 或 `invalid` 时禁止保存，应先停止实例或修复状态，然后刷新。
 
 ## 页面空白或数据来自错误工作区
 
-先请求 `/api/meta`，核对返回 workspace 与启动命令。浏览器旧标签可能仍连接另一个端口；控制台名字相同不代表工作区相同。再检查 `/api/state` 和后台 HTTP 状态。不要通过修改前端标题掩盖后端根路径错误。
+先请求 `/api/meta`，核对 `result.service` 是 `workflow-evaluation-review`，并比较 `result.workspace` 与启动命令。浏览器旧标签可能还连着另一端口。再检查 `/api/state` 和后台 HTTP 状态。
 
 ## revision conflict
 
-用户打开设计文件后，后台 Agent可能更新同一文件。保存时 revision/hash 不一致应拒绝，并要求重新加载合并。直接覆盖会丢失 Agent新阶段记录。确认冲突时保存当前草稿到用户可见区域，但不能绕过校验写原始文件。
+`revision conflict` 表示文件 SHA-256 已与打开草稿时不同；保存 API 返回 HTTP 400。先保留未提交的内容，刷新并比较新版本，再重新应用需要的字段。不要覆盖 Agent 新追加的阶段记录。
 
 ## 筛选和批量操作
 
-筛选只影响展示，不改变状态。批量审批必须使用当前筛选后用户显式选择的 id，不能把隐藏记录一并提交。批准、暂缓、拒绝和未审批是互斥视图维度，已审批是上层集合。操作后刷新并核对每项 source id。
+批量审批提交已选 ID。搜索或切换严重程度可能只隐藏已选项，不会清除选择；若只审批当前筛选结果，先清空选择，再勾选可见记录。已审批包含批准、拒绝、暂缓；未审批表示没有决定。提交后刷新并核对各条目的决定。
 
 ## 后台进程管理
 
-启动终端按 Ctrl+C 是首选退出方式。终端丢失时用 `ss` 找 PID，再核对命令行和 workspace 后发送 TERM。不要使用宽泛 `pkill python`。服务退出后确认端口释放，并检查没有残留浏览器验证进程。
+启动终端按 `Ctrl+C` 是首选退出方式。终端丢失时用 `ss` 或 `lsof` 找 PID，核对命令行和工作区后发送 `TERM`。退出后确认该控制台的端口释放；浏览器标签本身不会停止服务。

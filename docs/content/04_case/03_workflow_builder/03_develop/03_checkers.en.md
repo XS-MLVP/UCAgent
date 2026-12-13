@@ -20,21 +20,22 @@ Typical tasks include adding generic rule types, enhancing AST/docstring validat
 
 ## Real Generation Pipeline
 
-The center planning for Checkers is located in the workflow spec within `workflow_build.yaml`. The build stage should directly generate Checker source code, fixtures, and registration from this design, avoiding the need to guess what each stage requires later. Related implementations are primarily located in `tools/workflow_checker_generator/`, `tools/workflow_builder/core.py`, and `tools/workflow_evaluation_control/uc_checkers.py`.
+Checkers are planned under `workflow_spec` in `workflow_build.yaml`. The Builder creates the source and fixtures from that design; the config generator injects the stage registrations when it writes the final runtime configs. Search the implementation from `examples/workflow_builder/`:
 
 ```bash
-rg -n "Checker|checker_spec|workflow_spec" workflow_builder workflow_checker_generator regression
+grep -RnE 'Checker|checker_spec|workflow_spec' tools/workflow_builder tools/workflow_checker_generator tools/workflow_evaluation_control regression
 ```
 
 ## Docstring and Construction Parameters
 
-UCAgent reads the Checker description; therefore, Checker classes must provide non-empty, specific docstrings. Descriptions like `"Check output"` do not explain the check object. The docstring should specify which files or fields are read, the core pass conditions, and the meaning of failure.
+UCAgent uses `Checker.__str__()` to read the `do_check()` docstring for stage information. A class-level `description` cannot substitute for a missing method docstring. Explain what is checked, when it passes, and what a failure means. The generated workflow's Checker spec also requires a separate, specific `description`.
 
 Parameter names, required status, and default values in the configuration registration must match the Python constructor exactly. Adding an extra parameter will cause instantiation to fail, while missing required parameters will prevent the stage from running. Directory parameters are only reasonable when the Checker design explicitly supports directory traversal; workflow stage `reference_files` must remain specific files.
 
 ## Judgment Semantics
 
 Checkers should distinguish between:
+
 - Files that do not exist or cannot be parsed.
 - Missing or incorrectly typed structural fields.
 - Correct structure but unsatisfied business semantics.
@@ -47,7 +48,7 @@ Optional inputs should not be treated as mandatory files in early stages. Versio
 
 The generated `docs/05开发者文档-checkers.md` must provide real source code and analysis for each Checker:
 
-1. Class definition, constructor, and `check`/entry call points.
+1. Class definition, constructor, and the `do_check()` entry point.
 2. Input paths, fields, and normalization rules.
 3. Major conditional branches and error code mappings.
 4. Why these conditions prove user requirements rather than merely proving format existence.
@@ -70,7 +71,7 @@ Severity is not a decoration arbitrarily decided by the Checker. Issues that blo
 - Add instantiation tests and parameter registration consistency tests.
 - Provide positive and negative evidence for each business rule.
 - Verify that Checker self-exceptions do not masquerade as business failures.
-- Run Checkers to generate regression and related full-process checks.
+- Run Checker generation regressions and relevant workflow checks.
 
 ## Central Role of Checker Spec
 
@@ -78,11 +79,11 @@ The Checker spec is the common source for judgment implementation, fixtures, tes
 
 Checker descriptions must explain "what evidence proves what business condition." For example, a "Check report" has no object, fields, or failure meaning; only "read `validation_report.json`'s `status`, `missing_assets`, and `output_sha256`, confirming DOCX is parseable and no required assets are missing" is sufficient to guide the Agent and evaluator.
 
-## AST and Docstring Validation Code Analysis
+## Spec Validation
 
 Source location: `tools/workflow_checker_generator/core.py`, symbol `_validate_spec()`.
 
-This function first confirms the top-level mapping, name, detailed description, and entry, then validates rule type, register, fixtures, and tests. Paths must pass `_safe_resolve()`, test parameters must be mappings, and `expected_pass` must be a boolean. Duplicate or missing fields should fail before source generation to prevent leaving half-finished Checkers.
+`_load_yaml()` checks the top-level mapping. `_validate_spec()` checks the name, entry, rules or source, tests, and fixtures for inline source. The Builder's `validate_workflow_spec_contract()` and generated `.workflow/checkers/checker_spec_checker.py` also check description, argument, and test contracts. Passing the generator's checks does not establish that stage registration or direct tests pass.
 
 If the spec provides `source`, the validator cannot skip structural checks just because "the user has written code." Source and entry must still align, tests are still required, and registration parameters still need validation. Rule templates and inline source are just two ways to produce implementation and do not represent different quality standards.
 
@@ -105,9 +106,9 @@ if method is None or not ast.get_docstring(method):
     raise CheckerGenerationError(...)
 ```
 
-AST validation is more reliable than text search: class names in comments are not mistaken for implementation, aliases or base class attributes can be explicitly handled, and method docstrings can be obtained from the syntax tree. It still does not run tests, cannot prove import dependencies exist, construction parameters match, or check logic is correct, so a static checker and direct runner are still needed afterwards.
+AST validation requires the top-level entry class to inherit directly from `Checker` or a base attribute ending in `.Checker`, and checks the entry method for a docstring. It cannot establish that imports resolve, constructor arguments match, or the logic is correct. Follow it with `make check_checkers` and `make test_checkers`.
 
-Current validation requirements check that methods have docstrings because UCAgent and diagnostic tools need explanations. Class-level `description` and method docstring responsibilities differ: `description` explains business checks to the stage and user, while method docstring explains calls and returns to maintainers. Neither can be empty.
+The business `description` states what requirement is checked. The `do_check()` docstring supplies the check description UCAgent uses in stage information. Make the purpose concrete in both places.
 
 ## Automatic Fixture Generation Analysis
 
@@ -125,25 +126,25 @@ if rule_type == "json_required_keys":
     ]
 ```
 
-Automatic tests establish minimal positive and negative examples for generic rules. The negative example for required keys deletes only the last key, resulting in a single failure reason; the negative value for numeric ranges exceeds only the upper bound; `file exists` creates a file and ensures another path does not exist; `command exit code` uses an allowed command to produce 0 and non-0.
+`auto_tests: true` creates minimal positive and negative cases for a rule template and writes `tests` back to the spec. The required-keys case removes the last key; the numeric-range cases use the minimum and maximum plus one; the file case compares present and missing paths. The command rule calls the first `allowed_commands` entry with Python-style `-c` snippets and assumes an expected exit code of `0`. Supply explicit cases for other commands or exit codes. Inline source needs explicit fixtures and both passing and failing cases.
 
 Automatic fixtures are suitable for proving basic template behavior but cannot replace business fixtures. A "field exists" Checker might still need to validate semantic relationships between fields; in such cases, an explicit fixture or inline Checker should be provided. Do not continuously add business-specific examples to generic templates, as this makes templates difficult to understand and imposes additional complexity on all workflows.
 
 ## Template Code Analysis: JSON Required Fields
 
-Source location: `tools/workflow_checker_generator/templates.py`, symbol `_render_json_required_keys()`.
+Source location: `tools/workflow_checker_generator/templates.py`, symbol `_render_json_required_keys()`. This excerpt shows the rendered check body.
 
 ```python
 target = self._resolve()
 if not target.is_file():
-    return False, {"error": "CHECKER-DATA-001: JSON result file not found"}
+    return False, {"error": "CHECKER-DATA-001: JSON result file not found", "path": self.path}
 data = json.loads(target.read_text(encoding="utf-8"))
 if not isinstance(data, dict):
-    return False, {"error": "CHECKER-DATA-002: JSON top-level must be mapping"}
+    return False, {"error": "CHECKER-DATA-002: JSON top-level must be mapping", "path": self.path}
 missing = [key for key in self.required_keys if key not in data]
 ```
 
-This code separates errors for missing files, parsing/type issues, and missing fields, allowing the Agent to take different remediation actions. `_resolve()` restricts the path to within the workspace, preventing the Checker from reading arbitrary system files via stage parameters. The return value is `(passed, evidence)`, where the evidence retains the path and missing keys rather than simply returning `False`.
+Missing files, a non-mapping JSON root, and missing keys return `CHECKER-DATA-001`, `CHECKER-DATA-002`, and `CHECKER-DATA-003` respectively. Parse errors and other exceptions return `CHECKER-DATA-999`. `_resolve()` keeps paths in the workspace. The `(passed, evidence)` result includes evidence such as the path and missing keys.
 
 Note that "key exists" does not verify value type or meaning. If business logic requires `status == completed` or a non-empty hash, a more suitable rule should be selected or a business-specific Checker written. Stuffing all conditions into the description of `required_keys` creates inconsistency between documentation and implementation.
 
@@ -157,20 +158,20 @@ Command whitelists need to be precise to executable programs, but verifying only
 
 ## Registration Code Analysis
 
-Source location: `tools/workflow_checker_generator/core.py`, symbol `_register_checker()`.
+Source location: `tools/workflow_checker_generator/core.py`, symbol `_register_checker()`. This excerpt omits validation and file writes.
 
 ```python
 expected = {
     "name": spec["name"],
-    "clss": f"{module_path}.{spec['entry']['class_name']}",
+    "clss": f"{Path(spec['entry']['file']).with_suffix('').as_posix().replace('/', '.')}.{spec['entry']['class_name']}",
     "args": args if isinstance(args, dict) else {},
 }
-existing = next(item for item in checker_list if item.get("name") == spec["name"])
+existing = next((item for item in checker_list if isinstance(item, dict) and item.get("name") == spec["name"]), None)
 ```
 
 UCAgent configuration fields use `clss` instead of the usual spelling `class`. The generator is responsible for removing `.py` from file paths, converting slashes to dots, and then concatenating the class name. Manual registration easily misses this detail. Existing items with the same name are updated rather than appended repeatedly, ensuring stable stage invocation order.
 
-The target stage is looked up before registration; if the stage does not exist, it must fail and cannot revert to the first stage. `args` must align with the Checker's `__init__`. The evaluation process should import the class, check the signature, and attempt instantiation to discover if the config passes or misses parameters.
+Registration writes `stage[].checker` in the main `config.yaml`. The standalone generator defaults to the first stage when `register.stage` is absent; it returns `CHECKER-GEN-CFG-003` if the specified stage does not exist. The central workflow should bind stages explicitly. Test imports, signatures, and instantiation to verify `args`.
 
 ## Checker Materialization Main Chain
 
@@ -178,7 +179,7 @@ Source location: `tools/workflow_checker_generator/core.py`, symbol `generate_ch
 
 The main chain parses each spec sequentially, performs structural validation, generates automated tests, writes explicit fixtures, selects inline source or template renderer, writes Checker source code, and optionally registers. Each action updates the `CheckerGenerationReport`. Any failure should point to the current spec to avoid ambiguity during batch generation regarding which item failed.
 
-When `Builder` is invoked, `update_config=False` is typically used because the central stage contract injects configuration uniformly via the config generator; independent tools can register. Developers modifying the semantics of this switch must check for duplicate or missing registrations.
+The Builder passes `update_config=False`; the config generator injects the central stage contracts later. The standalone generator can register in `config.yaml`. When changing the option, check for missing or duplicate registrations.
 
 ## Secondary Development Case: Extending Business Checker Generation Capabilities
 
@@ -190,7 +191,7 @@ If "page header must contain version" is added later, the requirement reference,
 
 ## False Positive Diagnosis Methods
 
-When encountering consecutive stage failures, first reproduce the Checker registration parameters in an independent direct runner. Then check sequentially: whether the input is already generated in the current stage; whether paths normalize to the same value; whether optional files are forced; whether the fixture represents the current schema; whether the Checker itself catches import/parsing exceptions; and whether the failure evidence corresponds to the actual branch.
+For repeated stage failures, first rerun the spec cases with `make test_checkers`, then reproduce with the stage's registered `args` and actual files. Check whether inputs already exist, paths agree, optional files were treated as required, and fixtures match the current schema. Determine whether the failure came from import, parsing, or a business condition.
 
 Issues like `.//workflow/x` vs `workflow/x` being incorrectly judged by string comparison have occurred; such problems should be normalized at the path generation and comparison layer, not by requiring the Agent to read a strange string. Issues like "latest snapshot version must always equal current version" causing false positives during batch updates within the same phase should be limited to the same chapter or same checkpoint semantics.
 
@@ -209,7 +210,7 @@ Checker regression must simultaneously prove that passing cases pass and failing
 
 ## Parent Builder Checker Complete Index
 
-The following class definitions are in `tools/workflow_builder/uc_checkers.py`. Most classes inherit `WorkflowBuildConfigChecker`, sharing workspace path normalization, YAML/JSON reading, and evidence structure, but each class has a different business proof object.
+These classes are defined in `tools/workflow_builder/uc_checkers.py`. Most inherit workspace path and evidence handling from `WorkflowBuildConfigChecker`. `WorkflowGeneratedCheckerChecker`, `WorkflowGeneratedConfigChecker`, and `WorkflowBusinessToolGenerationChecker` are not registered in the current main `config.yaml`; see the alias table for active bindings.
 
 | Checker Class | Check Object | Primary Failure Meaning | Secondary Dev Note |
 | --- | --- | --- | --- |
@@ -220,7 +221,7 @@ The following class definitions are in `tools/workflow_builder/uc_checkers.py`. 
 | `WorkflowEnvironmentSetupChecker` | Generated Makefile, `ucagent_setup.sh`, `setup.py`, schema, and requirements | Sub-workflow not portable or config ineffective | Distinguish Python dependencies from non-Python installation notes; test dry-run and repeated execution. |
 | `WorkflowMCPToolIntegrationChecker` | Tool source code, config registration, import, parameters, and direct/MCP calls | Tool file exists but UCAgent unavailable | New return structures or adapters must change both direct and MCP evidence. |
 | `WorkflowGeneratedCheckerChecker` | Generated Checker source code, docstring, fixture, registration, and positive/negative runs | Checker cannot load, parameters wrong, or judgment invalid | Prevent unconditional pass while avoiding false positives from future products in current stages. |
-| `WorkflowGeneratedConfigChecker` | Syntax, required fields, and basic registration of generated config/inc | Runtime configuration unloadable | New schema fields must define compatible defaults before modifying generator and this Checker. |
+| `WorkflowGeneratedConfigChecker` | Syntax, required fields, and basic registration of generated config/inc | Runtime configuration cannot load | Update the generator and Checker together when config fields change. |
 | `WorkflowRuntimeConfigAuditChecker` | Stage reference/output specific files, reachability, placeholders, Tool/Checker/GuideDoc closures | Config parses but hangs at runtime or cannot read files | Normalize path comparisons; reference/output directories prohibited; do not write exceptions for specific `{INPUT}` appearances. |
 | `WorkflowGeneratedGuideDocChecker` | Semantic chapters, operation evidence, registration, and detail level of generated GuideDoc | Agent can read docs but cannot execute steps | Handle multi-language titles via stable section IDs; do not hardcode Chinese titles. |
 | `WorkflowMigrationPackageChecker` | Migration package file list, relative paths, hashes, extractability, and post-migration checks | Success on dev machine but fails on new system delivery | Must verify in new temporary root; do not pass due to accidental absolute path existence. |
@@ -240,7 +241,7 @@ The following class definitions are located in `tools/workflow_evaluation_contro
 
 | Checker Class | Purpose | Secondary Development Focus |
 | --- | --- | --- |
-| `EvaluationJsonReportChecker` | Validates the schema, status, checks, findings, metrics, and run identity of a specified eval report | New fields must provide backward-compatible defaults for old runs; JSON parsing alone is insufficient. |
+| `EvaluationJsonReportChecker` | Validates the schema, status, checks, findings, metrics, and run identity of a specified eval report | Update the schema, templates, and checks together when the report contract changes. |
 | `EvaluationGuideCoverageChecker` | Validates whether the eval/incremental GuideDoc covers required rules, severity levels, and execution constraints | New check IDs must synchronize with both the GuideDoc and the coverage list, but full long-form document reading per stage should not be required. |
 | `StaticAuditCoverageChecker` | Confirms that static audit coverage includes all required rules within this evaluation domain | Must compare rule IDs against actual evidence; a single "audit success" boolean value is insufficient. |
 | `IncrementalAuditCoverageChecker` | Confirms that the incremental phase has performed approval freshness, candidate, boundary, deployment, and regression audits | Audit rules must be synchronized after modifying the state machine to prevent scenarios where formal documents are replaced while awaiting re-approval. |
@@ -249,7 +250,7 @@ The following class definitions are located in `tools/workflow_evaluation_contro
 | `EvaluationStageGateChecker` | Checks whether the evaluation stage only executes allowed operations, writes reports correctly, and meets completion thresholds | When changing eval responsibility splitting, the gate must be synchronized to prevent `eval_tools` from exceeding boundaries or starting sub-processes in the evaluation environment. |
 | `EvaluationEvidenceChecker` | Checks whether evidence for findings/checks points to specific files, symbols, commands, or results | Judgments without evidence cannot be used to deceive users into believing requirements are met; evidence paths must be traceable and non-invasive. |
 | `IncrementalApplicationChecker` | Validates the mapping from approved targets to candidates, deployment records, hashes, backups, and incomplete item mappings | Generating a candidate plan is not equivalent to fixing; formal file results must be verified. |
-| `IncrementalRegressionChecker` | Requires formal `make check` and related target success on top of application evidence | Regression failures must not be converted to pending solely due to deployment; they should continue to be fixed or rolled back within the original approval scope. |
+| `IncrementalRegressionChecker` | Checks deployment records, config syntax, and the deployed workflow's `make check` receipt and fingerprint | A nonzero exit is accepted as termination only with a matching receipt, an open finding and an authorization or external execution blocker; the result sets `repair_succeeded: false`. |
 
 ## Configuration Alias and Implementation Class Mapping
 
@@ -275,9 +276,9 @@ The Checker `name` in the configuration is a stage semantic alias, while `clss` 
 | `WorkflowDependencyChecker` | `generated_dependency_check` |
 | `WorkflowMigrationPackageChecker` | `generated_migration_package_check`, `final_migration_package_check` |
 
-In `inc.yaml`, `generated_workflow_context_complete` maps to `IncrementalContextReportChecker`; `approved_changes_deployed` maps to `IncrementalApplicationChecker`; `applied_changes_have_approval` and `all_current_approvals_deployed` map to `IncrementalApprovalChecker`; `incremental_report_complete` maps to `EvaluationJsonReportChecker`; `incremental_guide_complete` maps to `EvaluationGuideCoverageChecker`; `incremental_static_audit_covered` maps to `IncrementalAuditCoverageChecker`; and `incremental_make_check_passed` maps to `IncrementalRegressionChecker`.
+In `inc.yaml`, `generated_workflow_context_complete` maps to `IncrementalContextReportChecker`; `approved_changes_deployed` maps to `IncrementalApplicationChecker`; `applied_changes_have_approval` (deployment) and `all_current_approvals_deployed` (final stage) map to `IncrementalApprovalChecker`; `incremental_report_complete` maps to `EvaluationJsonReportChecker`; `incremental_guide_complete` maps to `EvaluationGuideCoverageChecker`; `incremental_static_audit_covered` maps to `IncrementalAuditCoverageChecker`; and `incremental_make_check_passed` maps to `IncrementalRegressionChecker`.
 
-In each `eval_*.yaml`, report aliases `tools_report_complete`, `checkers_report_complete`, `flow_report_complete`, `env_report_complete`, and `run_report_complete` map to `EvaluationJsonReportChecker`; guide aliases `tools_guide_complete`, `checkers_guide_complete`, `flow_guide_complete`, `env_guide_complete`, `run_guide_complete`, and `evaluation_contract_complete` map to `EvaluationGuideCoverageChecker`; and `deterministic_audit_covered` maps to `StaticAuditCoverageChecker`. `EvaluationStageGateChecker` and `EvaluationEvidenceChecker` belong to composable gate capabilities; if newly registered in the configuration, they must supplement alias, args instantiation, and stage evidence regression.
+Across the `eval_*.yaml` files, report aliases `tools_report_complete`, `checkers_report_complete`, `flow_report_complete`, `env_report_complete`, and `run_report_complete` map to `EvaluationJsonReportChecker`. Guide aliases `tools_guide_complete`, `checkers_guide_complete`, `flow_guide_complete`, `env_guide_complete`, and `run_guide_complete` map to `EvaluationGuideCoverageChecker`. Only `eval_flow.yaml` also registers `evaluation_contract_complete` (`EvaluationGuideCoverageChecker`) and `deterministic_audit_covered` (`StaticAuditCoverageChecker`). `EvaluationStageGateChecker` and `EvaluationEvidenceChecker` are not registered in the seven current parent YAMLs.
 
 ## Standard Steps for Modifying Checkers
 

@@ -7,49 +7,49 @@
 
 **Impact**: Workflows cannot start; this is a blocking issue that must be resolved before execution.
 
-**Verification Method**:
+**Verification**: Run these commands from the source checkout's `examples/workflow_builder/` directory:
 
 ```bash
-python setup.py --show
-python setup.py --check
-test -f "$UCAGENT_HOME/ucagent.py"
-test -x "$UCAGENT_VENV/bin/python"
+make configure-check
+make configure-show
 ```
 
-**Resolution Steps**: Re-run `python setup.py` in the root directory to configure the actual UCAgent source and virtual environment paths. Command-line overrides can be used temporarily for validation, but permanent values should be saved in local configuration. Do not write absolute paths from a specific machine into the public config or GuideDoc.
+**Resolution**: If you only installed the PyPI package, follow [Install from source](../../../01_start/00_installation.md#path-b-source-installation) to get the checkout and Python 3.11+ environment. The parent Makefile invokes `$(PYTHON) $(UCAGENT_HOME)/ucagent.py` and imports the examples from that checkout. Run `make configure` and set `UCAGENT_HOME`, `UCAGENT_VENV`, `PYTHON`, and `WS`. After moving the source path, verify the saved `UCAGENT_VENV` and `PYTHON` do not still point to the old environment.
 
-**Prevention**: After migrating machines, run `make configure-check` in the root directory before starting the business workspace.
+**Prevention**: After migrating machines, run `make configure-check`. It verifies paths and local settings. For persistent import errors, use the reported `PYTHON` to run `ucagent.py --help` from the source root and verify dependencies were installed in that environment.
 
 ## Relationship between `ucagent_env` and setup.py
 
-`ucagent_env` is typically a function already present in the user's shell, used to activate PATH, PYTHON, and PYTHONPATH. The Workflow Builder root `setup.py` saves the native default paths required by the Makefile into `.workflow_builder/local.mk`. These two can coexist; `setup.py` does not write to `~/.bashrc`, so it does not permanently inject environment variables into the parent shell.
+The parent workflow does not require shell functions named `ucagent_env` or `proxy_on`. Its `setup.py` only saves `.workflow_builder/local.mk`; it does not install dependencies, edit `~/.bashrc`, or change the parent shell. Generated workflow run targets source their own `ucagent_setup.sh` for these two functions.
 
-Another `setup.py` located in the workflow root directory (`workflow/setup.py`) configures the business workflow execution environment. Before execution, it is necessary to distinguish between the two programs using `pwd`.
+`make configure` in the generated workflow calls a different `setup.py`. It reads `config/environment.schema.yaml` and updates local values and marked blocks in the Makefile and `ucagent_setup.sh`. Use `pwd` to confirm which directory you are configuring.
 
 ## Connection Failures After Proxy Enablement
 
-**Possible Causes**: Incorrect proxy address, missing credentials, server disconnection, inherited incompatible `ALL_PROXY`, oversized model requests, or proxy instability.
+**Possible causes**: Incorrect proxy address or credentials, a tmux session using a different environment, model service disconnections, timeouts, or proxy instability.
 
-**Verification Method**: Check the `HTTP_PROXY`, `HTTPS_PROXY`, and `ALL_PROXY` actually inherited by the current process; perform a short request using the same environment; compare results with and without the proxy. Do not assume the issue is unrelated to request size or the server simply because the network changed.
+**Verification**: Check the uppercase and lowercase HTTP/HTTPS proxy variables, `ALL_PROXY`, and `NO_PROXY` in the actual launch environment, including the tmux pane. When local config is loaded with `WORKFLOW_BUILDER_PROXY_ENABLED=1`, Make exports the HTTP/HTTPS variables and unexports `ALL_PROXY` and `all_proxy`; when disabled, it unexports HTTP/HTTPS proxy variables as well. Compare a short request in the same environment with a direct connection. Redact credentials before sharing diagnostics.
 
-Local configuration rejects saving URLs with embedded credentials. When authentication is required, set it in the current shell or a secrets management system; do not write it to the version control system or document screenshots.
+The generated workflow uses its own `WORKFLOW_BUILD_PROXY_ENABLED`. Its `proxy_on` always unsets `ALL_PROXY` and `all_proxy`; when disabled, it leaves inherited HTTP/HTTPS variables in place.
 
-## Missing Ports or Tool Dependencies
+Keep authenticated URLs out of local configuration and screenshots. If authentication is required, verify that runtime credentials reach the actual process: `local.mk` can override variables exported by the parent shell.
 
-MCP and console ports must be between 1 and 65535. System tools like tmux, LibreOffice, and Verilator must be checked using their respective version commands. Missing business tools should be reported by the `requirements.txt` and environment documentation generated when creating the workflow, not by Workflow Builder attempting to install unknown system packages.
+## Invalid Ports or Missing System Tools
+
+The parent's `setup.py` accepts `MCP_SERVER_PORT` and `EVAL_UI_PORT` values from 1 to 65535. UCAgent's `--mcp-server-port -1` selects an available port automatically; an MCP service flag controls whether it starts. Use `tmux -V` to verify the session and child supervision dependency. Install LibreOffice, Verilator, or similar commands only when required by the generated workflow's `requirements.txt` and environment documentation.
 
 ## Mixing Virtual Environment and System Python
 
 **Symptom**: A regression can run via the root `make regression`, but direct `python3` fails due to `typing.NotRequired`, langgraph, or missing packages.
 
-**Verification Method**: Compare `which python3`, `$UCAGENT_VENV/bin/python --version`, and the `sys.path` of both. The root regression passes the venv Python, but manually entering the regression directory may revert to the system interpreter.
+**Verification**: Compare `command -v python3` and the `PYTHON` reported by `make configure-show`, including their versions and `sys.path`. `configure-show` displays settings without exporting them to your shell. The root regression passes its effective `PYTHON`; the regression Makefile defaults to `python3` when invoked directly.
 
-**Resolution**: Explicitly execute `make -C regression PYTHON="$UCAGENT_VENV/bin/python" <target>`. Do not modify business Checkers based on interpreter dependency errors.
+**Resolution**: From the Builder root, run `make -C regression PYTHON=/path/to/venv/bin/python checker_descriptions`, replacing the example path with the actual `PYTHON`. An interpreter error does not require a Checker change.
 
 ## Local Configuration Not Taking Effect
 
-Use `make configure-show` to check saved values, then observe expansion with `make -n WS=... run`. Command-line variables take precedence over local configuration; if local files are manually corrupted, re-run `python setup.py` rather than directly editing Make syntax.
+Use `make configure-show` to inspect saved values and `make -n WS=/path/to/workspace run` to see the paths Make will use. Command-line assignments override local configuration, whose assignments in `.workflow_builder/local.mk` override corresponding environment variables. Fix invalid local settings with `make configure` or `python3 setup.py --non-interactive --set KEY=VALUE`.
 
 ## Proxy Credentials and Business Dependencies
 
-`setup` rejects saving proxy URLs containing account and password. Secrets are injected via the runtime environment and must ensure tmux inheritance. Clear tokens and authentication URLs before sharing logs. "Command exists" only proves installation, not that the version and functionality meet requirements; business setup/check should also verify version and key capabilities.
+When proxy support is enabled, the parent setup validates HTTP(S) URLs and rejects embedded credentials. Supply secrets such as tokens at runtime and verify that tmux processes receive them. Remove tokens and authenticated URLs from shared logs. Check the version and capabilities of business dependencies in addition to their presence.

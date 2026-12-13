@@ -1,7 +1,7 @@
 
 # Input Contract
 
-The business inputs for Workflow Builder reside in the `input/` directory under the business root. This directory is maintained by the user, and the Makefile copies it to `workspace/input/` in the build workspace upon startup. The copied workspace inputs represent a snapshot of the current run; modifying the source inputs requires restarting the relevant workflow to ensure consistency.
+By default, the user maintains the source `input/` directory next to `WS`. At the start of a build, evaluation, or incremental run, the Makefile copies it to `input/` inside the build workspace. The copy overwrites matching files but leaves files that were removed from the source. Rebuild in a fresh workspace after deleting or renaming source inputs.
 
 ## Required Structure
 
@@ -12,12 +12,12 @@ The business inputs for Workflow Builder reside in the `input/` directory under 
     └── test_input/
 ```
 
-`guide.md` is the single fixed entry point. `test_input/` must be a directory that can contain multiple files and subdirectories; its contents should represent a minimal but complete real-world business case.
+`guide.md` is the fixed requirements entry point. `test_input/` must be a directory and may contain multiple files and subdirectories. Include a minimal but complete business example. If inputs are stored elsewhere, set Make's `INPUT_DIR` to the directory containing these two entries.
 
 ## Contents of guide.md
 
 1. Workflow objectives and explicitly excluded actions.
-2. Paths, formats, required fields, and constraints for each user input.
+2. Paths, formats, required or optional status, and constraints for each user input.
 3. Paths, formats, and acceptance criteria for each public output.
 4. Expected stages, parameters, results, exceptions, and examples for tools.
 5. Expected check objects, evidence, pass/fail conditions for the Checker.
@@ -35,7 +35,7 @@ Binary assets should be small, publicly shareable files; text should use UTF-8. 
 
 ## res Knowledge Base
 
-User knowledge used for evaluation and incremental processing resides in the `res/` directory within the build workspace, not as a replacement for the source `input/`. Typical content includes domain acceptance rules, known tool limitations, organizational standards, and user judgment. The initialization program creates structured files; the Agent can only read or access via allowed structured tools, not fabricate user knowledge.
+Evaluation and incremental maintenance use domain knowledge from `res/` in the build workspace. Initialization creates `res/common.json` and a JSON file for each evaluation type. Shared domain rules, tool limitations, or organizational standards can go in `res/common.json`. The user maintains these files; the evaluation and incremental Agents read them. The build requirements and examples still belong in the source `input/guide.md` and `input/test_input/`.
 
 ## Input Changes
 
@@ -44,9 +44,10 @@ Modifying `guide.md` during the build causes inconsistencies between the require
 ## Input Self-Check
 
 ```bash
-test -f <business-root>/input/guide.md
-test -d <business-root>/input/test_input
-find <business-root>/input -type l -print
+BUSINESS_ROOT="$HOME/work/ucagent_tasks/docx"
+test -f "$BUSINESS_ROOT/input/guide.md"
+test -d "$BUSINESS_ROOT/input/test_input"
+find "$BUSINESS_ROOT/input" -type l -print
 ```
 
 It is not recommended for inputs to contain symbolic links pointing outside the business root. Example paths in requirements should use relative business paths, avoiding absolute paths specific to a particular machine.

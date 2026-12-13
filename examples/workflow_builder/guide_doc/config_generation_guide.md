@@ -1,12 +1,13 @@
+
 # 配置文件生成规范
 
 ## 概述
 
-`WorkflowConfigGenerator` 将结构化 `.workflow/config_spec.yaml` 转换为最终 UCAgent 可执行的 `config.yaml`。业务阶段的 `reference_files`、`output_files` 和 Checker 注册以 `.workflow/workflow_spec.yaml` 为唯一事实源，配置 spec 负责详细 task 和运行参数，不能重新设计这些契约。
+`WorkflowConfigGenerator` 将 `.workflow/config_specs/` 下的规格转换为 UCAgent 运行配置。业务阶段的 `reference_files`、`output_files` 和 Checker 绑定由 `.workflow/workflow_spec.yaml` 提供；config spec 描述详细 task 和运行参数。
 
 ## Config Spec 格式
 
-`.workflow/config_spec.yaml` 必须包含以下根级字段：
+每份 config spec 必须声明 `workflow`、`mode`、`mission` 和 `stages`。最小结构如下，可提交的实例见 `guide_doc/config_generation_guide.md` 的「完整 Config Spec 示例」：
 
 ```yaml
 workflow:              # 工作流基本信息
@@ -27,11 +28,10 @@ stages:                # 阶段列表
   - name: stage_name
     desc: "阶段描述"
     task:
-      - "任务步骤1"
-      - "任务步骤2"
+      - "在这里描述输入、工具、产物和失败处理，至少 100 个有效字符。"
 ```
 
-生成主配置和 `inc` 时，生成器按阶段名从 `.workflow/workflow_spec.yaml` 注入
+生成 `default`、`inc` 和可选 `eval` 配置时，生成器按阶段名从 `.workflow/workflow_spec.yaml` 注入
 `reference_files`、`output_files` 和 `checker`。config spec 可以省略这三个字段；
 若显式写出，则必须与权威规划完全一致，否则返回 `CONFIG-GEN-SPEC-018`。
 
@@ -42,12 +42,10 @@ stages:                # 阶段列表
 UCAgent 运行时变量必须使用**单层花括号**：
 
 ```yaml
-# ✅ 正确
 INPUT_ROOT: input/{DUT}
-
-# ❌ 错误 — 生成器会拒绝
-INPUT_ROOT: input/{{DUT}}
 ```
+
+双层花括号（如 `input/{{DUT}}`）会被生成器拒绝。
 
 ### write_dirs 必须为 ["{OUT}/{DUT}"]
 
@@ -60,9 +58,9 @@ write_dirs:
 
 生成器会拒绝任何其他值。
 
-### 禁止 MWF 运行时值泄漏
+### 使用子工作流自己的运行时路径
 
-config spec 面向将来运行的 CWF，不能写入当前 WFB/MWF 的运行时值。下面都是错误：
+config spec 的路径相对于生成的工作流。下面示范需要修复的外层目标名和固定输出路径：
 
 ```yaml
 task:
@@ -72,12 +70,12 @@ template_overwrite:
   OUTPUT_ROOT: output/{DUT}
 ```
 
-必须改为 CWF 运行时变量：
+使用子工作流的运行时变量：
 
 ```yaml
 task:
   - "读取 input/{DUT}/resource.json"
-  - "将最终业务结果写入 {OUT}/{DUT}/result.json；一次性中间结果只能写入根级 tmp/"
+  - "将业务结果与运行中的临时产物写入 {OUT}/{DUT}/"
 template_overwrite:
   INPUT_ROOT: input/{DUT}
   OUTPUT_ROOT: '{OUT}/{DUT}'
@@ -85,11 +83,8 @@ template_overwrite:
 
 ### 子工作流根目录边界
 
-Builder Agent 访问候选工作流时使用 `{TEST_WORKFLOW_ROOT}`，该变量必须直接展开为
-`workflow/`。模板替换是单次展开，不能把 `TEST_WORKFLOW_ROOT` 写成
-`"{TEST_WORKFLOW}"` 并期待二次替换；这种写法会把花括号原样带入 reference。
-外层 `config.yaml`、`inc.yaml` 和 `eval.yaml` 应直接使用规范的 workspace 相对字面值
-`workflow`。子工作流运行时以自身目录作为 workspace；生成的 config spec 中，
+Builder Agent 读取构建候选时使用 `{TEST_WORKFLOW_ROOT}/`，即外层工作区的 `workflow/`。
+子工作流运行时以自身目录作为 workspace；生成的 config spec 中，
 内部静态文件必须直接相对子工作流根目录引用：
 
 ```yaml
@@ -109,21 +104,18 @@ workspace 后面，解析成 `<child-root>/workflow/...`，从而指向不存在
 必须在 `.workflow/config_specs/*.yaml` 中消除该前缀，再调用
 `WorkflowConfigGenerator` 重新生成；不得只修最终 `config.yaml`。
 
-可观察到大量 `No files found ... {TEST_WORKFLOW}/...` 时，先检查
-`template_overwrite.TEST_WORKFLOW_ROOT` 是否仍含 `{`；看到 `.//workflow/...` 时，再检查
-Makefile 是否把 `OUT=./` 规范化为 `.`。修复后应重启父工作流并通过 `CurrentTips`
-确认 reference 精确显示为 `workflow/...`，不能仅凭两个路径在文件系统上等价就认为问题消失，
-因为引用追踪会按配置中的路径字符串记录读取证据。
+模板值先展开内建变量，再展开自定义变量。例如 `INPUT_ROOT: input/{DUT}` 可供任务使用
+`{INPUT_ROOT}/request.md`，不要再拼接 `{DUT}`，也不要让一个自定义变量依赖另一个自定义变量。
 
 ### 运行模式与文件
 
 | 模式 | 说明 | 约束 |
 |------|------|------|
 | `default` | 根级 `config.yaml` 主工作流 | 包含所有业务阶段，不生成 `config/default.yaml` |
-| `inc` | 增量修改工作流 | 包含增量验证阶段 |
+| `inc` | `config/inc.yaml` | 包含增量验证阶段 |
+| `eval` | 可选独立评估配置 | 输出路径与 manifest 中该阶段的 `config` 完全一致 |
 
-独立 `eval.yaml` 是可选的，只有当前业务确实需要独立运行验收时才生成并登记。禁止生成
-重复的 `config/default.yaml` 和无业务价值的 `config/empty.yaml`。
+只有当前业务确实需要独立评估时才生成并登记 `eval` 配置；本例的生成阶段使用根级 `eval.yaml`。
 
 ### 阶段约束
 
@@ -138,7 +130,7 @@ Makefile 是否把 `OUT=./` 规范化为 `.`。修复后应重启父工作流并
 
 ### 生成前后的引用自审
 
-配置语法正确不代表引用契约正确。设计 config spec 前以及生成最终 YAML 后，都必须对每个
+设计 config spec 前以及生成最终 YAML 后，必须对每个
 `reference_files` 做逐项来源审查，至少记录配置、阶段、原始路径、来源类别、声明位置或生产阶段和
 审查结论。允许的来源只有三类：
 
@@ -153,15 +145,14 @@ Makefile 是否把 `OUT=./` 规范化为 `.`。修复后应重启父工作流并
 
 只在 task、示例、工具描述或自然语言计划中出现的路径没有生产者证据。拼写相近、扩展名不同、
 占位符展开后重复目录、父工作流前缀和“预计运行时会生成”也都必须判定失败。发现问题时应先修正
-权威 workflow_spec 和相应 config spec，再重新调用 `WorkflowConfigGenerator`；不得只修最终
-`config.yaml`。最后调用 `WorkflowRuntimeConfigAuditChecker`，以其
-`static_audit_findings` 和 `unproven_reference_files` 为空作为通过条件。
+权威 workflow_spec 和相应 config spec，再重新调用 `WorkflowConfigGenerator`；不得只修最终 `config.yaml`。
+在 `generate_complete_runtime_configs` 阶段追加规划记录后调用 `Check`，查看 `runtime_config_reference_audit`，确认其 `static_audit_findings` 和 `unproven_reference_files` 为空。
 
 ## 注册与规划来源
 
-默认 `preserve_registrations=true`，生成器从已有 `config.yaml` 保留：
+默认 `preserve_registrations=true`，未在 spec 指定的注册从已有目标配置文件保留：
 
-- `tools`（包括 `RunTestCases` 和 `GeneratedTools`）
+- `tools`（包括 `GeneratedTools`）
 - `guide_docs`
 - `paths`
 - `template_overwrite`（写入时合并 `INPUT_ROOT` 和 `OUTPUT_ROOT`）
@@ -206,34 +197,30 @@ stages:
   - name: read_input
     desc: "读取输入文档"
     task:
-      - "使用 ReadTextFile 读取 input/{DUT}/document.txt"
-      - "记录文档基本信息"
+      - "使用 ReadTextFile 完整读取 input/{DUT}/document.txt，记录精确输入路径并核对内容非空。随后调用已注册的 document_inventory，将字节数、首个非空段落和来源校验值写入 {OUT}/{DUT}/inventory.json。确认来源和记录一致后交给本阶段 Checker；发现缺失、空内容或编码错误时，报告输入路径和具体原因并停止。"
 
   - name: analyze_content
     desc: "分析文档内容"
     task:
-      - "统计文档行数、字数"
-      - "提取关键段落"
+      - "读取 {OUT}/{DUT}/inventory.json 和该记录声明的原始文本，核对来源校验值。调用已注册的 document_analyzer，统计行数和字数并提取关键段落，将计算结果和来源路径写入 {OUT}/{DUT}/analysis.json。检查统计值非负且段落确实来自原文；来源不匹配时刷新上游记录，解析失败时说明具体字段。"
 
   - name: generate_report
     desc: "生成处理报告"
     task:
-      - "基于分析结果生成 Markdown 报告"
+      - "读取已通过检查的 {OUT}/{DUT}/analysis.json。调用已注册的 document_report，将统计、代表段落及来源路径写入 {OUT}/{DUT}/report.md。对照分析数据逐项复核报告中的数字和摘录，发现报告为空、引用无来源或内容与分析不一致时，重跑报告生成并保留 Checker 的字段级结果。"
 ```
 
 上述三个阶段必须已在 `.workflow/workflow_spec.yaml` 中存在，并在那里声明各自的
-引用文件、输出文件和 Checker 绑定。
+引用文件、输出文件和 Checker 绑定。示例中的三个业务工具必须已注册。
 
 ## 验证
 
-生成后至少执行：
+使用子工作流的 Make 目标做语法检查。例如：
 
-```bash
-python .workflow/checkers/config_syntax_checker.py config.yaml
-make check
+```text
+WorkflowCommandRunner(workflow_root='{TEST_WORKFLOW_ROOT}', command='make check_config')
+WorkflowCommandRunner(workflow_root='{TEST_WORKFLOW_ROOT}', command='make check_inc_config')
 ```
 
-CLI 调用应显式或默认使用
-`--workflow-spec .workflow/workflow_spec.yaml`。确认阶段名一致、每个 main/inc task
-有效长度至少 100，并确认引用、输出及 Checker 注册与 workflow_spec 完全一致，同时
-确认不存在 `config/default.yaml` 或 `config/empty.yaml`。
+调用 `WorkflowConfigGenerator` 时指定 `workflow_spec_path='.workflow/workflow_spec.yaml'`。
+确认阶段名一致、每个 task 至少 100 个有效字符，引用、输出及 Checker 绑定和 workflow_spec 完全一致。

@@ -17,8 +17,8 @@ CJKsansfont: Noto Sans CJK SC
 | --- | --- | --- |
 | [QuickStart](01_quickstart/00_overview.md) | 第一次运行的用户 | 用一个 DOCX 工作流案例完成生成、评估、增量修复和控制台审批 |
 | [Usage](02_usage/00_overview.md) | 日常使用者和项目负责人 | 输入输出契约、完整命令、审批、版本管理和协作提示词 |
-| [Develop](03_develop/00_overview.md) | 对 Workflow Builder 母工作流进行二次开发的用户 | 24 阶段、全部 Tool/Checker/GuideDoc、评估增量、控制台、回归测试和生成产物二次开发 |
-| [Q&A_Experience](04_q_and_experience/00_overview.md) | 排障和长期维护人员 | 真实运行中出现过的问题、确认方法、修复手段和设计经验 |
+| [Develop](03_develop/00_overview.md) | Workflow Builder 的开发者 | 24 个构建阶段、工具、Checker、指导文档、评估与增量、控制台、回归测试和生成工作流的二次开发 |
+| [Q&A 与经验](04_q_and_experience/00_overview.md) | 排障和长期维护人员 | 常见问题、确认方法、修复手段和设计经验 |
 | `resource/` | 文档维护者 | 工作区、TUI、评估、增量和控制台截图 |
 
 ## 推荐阅读路线
@@ -30,10 +30,10 @@ CJKsansfont: Noto Sans CJK SC
 ## 三类工作流
 
 1. **构建工作流**：读取 `<业务根目录>/input/guide.md` 和 `test_input/`，在 `<业务根目录>/workspace/workflow/` 生成业务工作流。入口为 `make WS=... run`。
-2. **评估工作流**：分别审查工具、Checker、流程配置、环境设施，并可选择执行昂贵的运行评估。报告写入工作区的 `eval/`，不会直接修改 `workflow/`。
-3. **增量工作流**：读取已审批问题和用户建议，建立本次候选目录，实施修复、运行确定性检查、部署并保存旧版本。入口为 `make WS=... run_inc`。
+2. **评估工作流**：`make WS=... run_eval` 依次静态审查工具、Checker、流程配置和环境，报告写入工作区的 `eval/`。完整业务运行由单独的[运行评估](01_quickstart/02_evaluate_workflow.md#运行评估)入口启动。
+3. **增量工作流**：读取已批准的问题和建议，在本次候选目录实施修复，受控部署并保存旧版本，再对正式 `workflow/` 运行确定性检查。入口为 `make WS=... run_inc`。
 
-评估与审批、构建设计、增量报告和历史版本可以通过“工作流构建与评估控制台”查看和管理。控制台只绑定本机地址，默认端口为 `8765`。
+评估与审批、构建设计、增量报告和历史版本可以通过“工作流构建与评估控制台”查看和管理。`make WS=... eval-ui` 默认监听 `127.0.0.1:8765`。
 
 ## 目录层级术语
 
@@ -41,7 +41,7 @@ CJKsansfont: Noto Sans CJK SC
 
 本文档使用以下固定术语：
 
-- **Workflow Builder 目录**：本 README 的上级目录，即 `examples/workflow_builder/`。
+- **Workflow Builder 目录**：源码仓库中的 `examples/workflow_builder/`，包含构建、评估和增量的入口 Makefile。
 - **业务根目录**：例如 `~/work/ucagent_tasks/docx/`，包含 `input/` 和 `workspace/`。
 - **构建工作区**：业务根目录下的 `workspace/`，是运行 UCAgent 构建、评估和增量流程的位置。
 - **生成工作流根目录**：构建工作区下的 `workflow/`，是最终交付给业务用户的独立工作流。
@@ -63,7 +63,7 @@ make configure-check
 配置保存在 `.workflow_builder/local.mk`，仅属于当前机器并被 Git 忽略。命令行参数仍可覆盖默认值：
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace run
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run
 ```
 
 代理凭据、模型 Token 等秘密不得写入该配置文件，应通过当前 shell 或可信的秘密管理系统注入。
