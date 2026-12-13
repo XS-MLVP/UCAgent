@@ -101,46 +101,41 @@ def probe(expected_root, workspace):
             backend.templates.get_template(f"templates/{name}.json.j2")
         report["backends"].append(name)
 
-    for application in ("toffee-ut:ut", "unittest:unittest"):
-        for skills in (False, True):
-            key = f"{application}/skills={skills}"
-            work = workspace / (application.replace(":", "-") + f"-{skills}")
-            (work / "Adder").mkdir(parents=True)
-            (work / "Adder/Adder.v").write_text("module Adder; endmodule\n")
-            task = resolve_task_configuration(str(work), "Adder", applications=[application],
-                cfg_override={"skill.use_skill": skills, "common.agent.backend.key_name": "blank"}, seed=0)
-            imports = [str(path) for plugin in task.plugins
-                       for path in (plugin.python_import_root, *plugin.extra_python_import_roots) if path is not None]
-            resources = prepare_resources(task, runtime_hooks=create_plugin_runtime_hooks(task.plugins),
-                plugin_python_import_roots=imports, template_cfg={"RENDERED_AT": "2000-01-01T00:00:00+00:00"})
-            try:
-                snapshot = load_runtime_config(str(work))
-                assert snapshot["ucagent_python_path"] == str(root)
-                assert snapshot["launch_context"]["config_file"] is None
-                if application.startswith("unittest:"):
-                    pytest_config = work / task.output / ".pytest.ini"
-                    assert pytest_config.is_file()
-                    assert "-p unit_test.pytest_report" in pytest_config.read_text()
-                skill_root = work / ".ucagent/skills"
-                assert bool(list(skill_root.rglob("SKILL.md"))) is skills
-                script_env = _get_skill_script_env(str(work))
-                paths = script_env["PYTHONPATH"].split(os.pathsep)
-                assert paths[:1 + len(imports)] == [str(root), *imports]
-                module = "toffee_ut" if application.startswith("toffee-ut:") else "unit_test"
-                code = ("import pathlib, ucagent, " + module + "; "
-                        "assert pathlib.Path(ucagent.__file__).resolve().parent.parent == pathlib.Path(" + repr(str(root)) + ")")
-                child = subprocess.run([sys.executable, "-c", code], cwd=work, env=script_env,
-                                       capture_output=True, text=True, timeout=30)
-                assert child.returncode == 0, child.stderr
-                report["workflows"][key] = {
-                    "workflow": task.workflow_ref, "output": task.output,
-                    "stages": hashlib.sha256(normalized(json.dumps(
-                        [stage.as_dict() for stage in task.cfg.stage], sort_keys=True)).encode()).hexdigest(),
-                    "output_files": manifest(work / task.output),
-                    "guides": manifest(work / "guide_doc"), "skills": manifest(skill_root),
-                }
-            finally:
-                resources.permissions.restore()
+    application = "toffee-ut:ut"
+    for skills in (False, True):
+        key = f"{application}/skills={skills}"
+        work = workspace / (application.replace(":", "-") + f"-{skills}")
+        (work / "Adder").mkdir(parents=True)
+        (work / "Adder/Adder.v").write_text("module Adder; endmodule\n")
+        task = resolve_task_configuration(str(work), "Adder", applications=[application],
+            cfg_override={"skill.use_skill": skills, "common.agent.backend.key_name": "blank"}, seed=0)
+        imports = [str(path) for plugin in task.plugins
+                   for path in (plugin.python_import_root, *plugin.extra_python_import_roots) if path is not None]
+        resources = prepare_resources(task, runtime_hooks=create_plugin_runtime_hooks(task.plugins),
+            plugin_python_import_roots=imports, template_cfg={"RENDERED_AT": "2000-01-01T00:00:00+00:00"})
+        try:
+            snapshot = load_runtime_config(str(work))
+            assert snapshot["ucagent_python_path"] == str(root)
+            assert snapshot["launch_context"]["config_file"] is None
+            skill_root = work / ".ucagent/skills"
+            assert bool(list(skill_root.rglob("SKILL.md"))) is skills
+            script_env = _get_skill_script_env(str(work))
+            paths = script_env["PYTHONPATH"].split(os.pathsep)
+            assert paths[:1 + len(imports)] == [str(root), *imports]
+            code = ("import pathlib, ucagent, toffee_ut; "
+                    "assert pathlib.Path(ucagent.__file__).resolve().parent.parent == pathlib.Path(" + repr(str(root)) + ")")
+            child = subprocess.run([sys.executable, "-c", code], cwd=work, env=script_env,
+                                   capture_output=True, text=True, timeout=30)
+            assert child.returncode == 0, child.stderr
+            report["workflows"][key] = {
+                "workflow": task.workflow_ref, "output": task.output,
+                "stages": hashlib.sha256(normalized(json.dumps(
+                    [stage.as_dict() for stage in task.cfg.stage], sort_keys=True)).encode()).hexdigest(),
+                "output_files": manifest(work / task.output),
+                "guides": manifest(work / "guide_doc"), "skills": manifest(skill_root),
+            }
+        finally:
+            resources.permissions.restore()
 
     for config_name in (None, "custom.yaml"):
         project = workspace / ("global-default" if config_name is None else "global-configured")

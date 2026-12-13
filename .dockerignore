@@ -50,6 +50,7 @@ docs/
 *.md
 !README.en.md
 !README.zh.md
+!NOTICE.md
 
 # Test outputs
 output/
