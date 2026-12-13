@@ -1325,6 +1325,60 @@ async def test_super_completion_keeps_all_display_sections(global_session):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('poll,refresh,hide', [
+    ('initial_snapshot', 'refresh_snapshot', False),
+    ('snapshot', 'refresh_snapshot', False),
+    ('snapshot', 'refresh_view', False),
+    ('snapshot', 'refresh_snapshot', True),
+])
+async def test_explicit_refresh_after_inflight_poll(global_session, monkeypatch, poll, refresh, hide):
+    """A queued refresh observes teardown if still visible, and never fetches for a hidden page."""
+    import threading
+
+    frontend, runtime, _ = global_session
+    task = start(runtime)['task_id']
+    saved_output(runtime, task)
+    app = GlobalApp(frontend)
+    view = SuperAgentView(runtime, task)
+    original = getattr(view, poll)
+    captured, release = threading.Event(), threading.Event()
+    reads = []
+
+    def hold_first_result():
+        """Hold exactly the first response after it has read the old process state."""
+        result = original()
+        reads.append(result['readonly'])
+        if len(reads) == 1:
+            captured.set()
+            assert release.wait(5)
+        return result
+
+    monkeypatch.setattr(view, poll, hold_first_result)
+    async with app.run_test(size=(120, 38)) as pilot:
+        app.open_view(view)
+        try:
+            assert await asyncio.to_thread(captured.wait, 3)
+            page = app.screen
+            page.snapshot_timer.stop()
+            page.start_refresh()  # A redundant timer tick must not queue an extra read.
+            runtime.client.rows[task].update(process_status='stopped', task_outcome='succeeded',
+                                             cmd_api={'status': 'stopped'})
+            requested = asyncio.create_task(getattr(page, refresh)())
+            await asyncio.sleep(0)  # Dispatch the request while the first response is held.
+            assert not requested.done()
+            if hide:
+                page.action_back()
+                await pilot.pause()
+                assert app.screen is not page
+        finally:
+            release.set()
+        await requested
+        assert reads == ([False] if hide or poll == 'initial_snapshot' else [False, True])
+        assert page.snapshot_data['readonly'] is not hide
+        assert page.snapshot_data['connected'] is hide
+
+
+@pytest.mark.asyncio
 async def test_global_pagination_lives_under_tree_and_only_when_needed(global_session):
     """Pagination uses only the tree column and works by mouse and keyboard in both directions."""
     from copy import deepcopy

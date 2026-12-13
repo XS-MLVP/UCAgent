@@ -207,7 +207,7 @@ class AgentScreen(Screen):
         self.history = []
         self.history_index = 0
         self.refreshing = False
-        self.snapshot_refreshing = False
+        self._snapshot_lock = asyncio.Lock()
         self.events_refreshing = False
         self.history_loaded_stream = None
         self.saved_logs = None
@@ -244,7 +244,7 @@ class AgentScreen(Screen):
         if cached:
             self.apply_snapshot(cached)
         self.view_timer = self.set_interval(.25, self.refresh_events)
-        self.snapshot_timer = self.set_interval(1.0, self.refresh_view)
+        self.snapshot_timer = self.set_interval(1.0, self.start_refresh)
         self.call_after_refresh(self.start_refresh)
 
     def on_screen_suspend(self):
@@ -309,8 +309,8 @@ class AgentScreen(Screen):
                 self.call_after_refresh(widget.scroll_to, x=x, y=y, animate=False)
 
     def start_refresh(self):
-        """Run network work outside the Screen message pump so first paint and input can proceed."""
-        self.run_worker(self.refresh_view(), group="view-refresh")
+        """Keep periodic status I/O out of the Screen message pump."""
+        self.run_worker(self.refresh_view(poll=True), group="view-refresh")
 
     def start_event_refresh(self):
         """Continue a backlog after painting, without awaiting I/O inside a Screen callback."""
@@ -366,39 +366,50 @@ class AgentScreen(Screen):
             self.task_panel.update_snapshot({**self.snapshot_data, "connected": False, "readonly": True})
             self.title_panel.update(Text(f"{self.title_text} | disconnected: {error}"))
 
-    async def refresh_view(self):
+    def _is_current_page(self):
+        """Only the visible, attached page may fetch or paint a snapshot."""
+        return (self.is_mounted and self.messages_panel.is_attached and bool(self.app.screen_stack)
+                and self.app.screen_stack[-1] is self)
+
+    async def refresh_view(self, *, poll=False):
         """Load saved facts first, then let live status and event delivery proceed independently."""
-        if (self.refreshing or not self.is_mounted or not self.app.screen_stack
-                or self.app.screen_stack[-1] is not self):
+        if not self._is_current_page():
+            return
+        # Mount and resume can both schedule workers before either one starts.
+        if poll and (self.refreshing or self._snapshot_lock.locked()):
+            return
+        if self.refreshing:
+            # Paging or recovery may have changed the view since the active poll started.
+            await self.refresh_snapshot()
             return
         self.refreshing = True
         try:
             if not self.snapshot_data:
-                initial = getattr(self.view, "initial_snapshot", self.view.snapshot)
-                snapshot = await asyncio.to_thread(initial)
-                if not self.messages_panel.is_attached:
-                    return
-                self.apply_snapshot(snapshot)
+                async with self._snapshot_lock:
+                    initial = getattr(self.view, "initial_snapshot", self.view.snapshot)
+                    snapshot = await asyncio.to_thread(initial)
+                    if not self._is_current_page():
+                        return
+                    self.apply_snapshot(snapshot)
             await asyncio.gather(self.refresh_snapshot(), self.refresh_events())
         except Exception as error:
-            self.show_refresh_error(error)
+            if self._is_current_page():
+                self.show_refresh_error(error)
         finally:
             self.refreshing = False
 
     async def refresh_snapshot(self):
-        """Poll telemetry separately so slow file statistics cannot block message delivery."""
-        if (self.snapshot_refreshing or not self.is_mounted or not self.snapshot_data
-                or not self.app.screen_stack or self.app.screen_stack[-1] is not self):
-            return
-        self.snapshot_refreshing = True
-        try:
-            snapshot = await asyncio.to_thread(self.view.snapshot)
-            if self.messages_panel.is_attached and self.app.screen_stack[-1] is self:
-                self.apply_snapshot(snapshot)
-        except Exception as error:
-            self.show_refresh_error(error)
-        finally:
-            self.snapshot_refreshing = False
+        """Read after any older poll finishes, independently of message delivery."""
+        async with self._snapshot_lock:
+            if not self._is_current_page() or not self.snapshot_data:
+                return
+            try:
+                snapshot = await asyncio.to_thread(self.view.snapshot)
+                if self._is_current_page():
+                    self.apply_snapshot(snapshot)
+            except Exception as error:
+                if self._is_current_page():
+                    self.show_refresh_error(error)
 
     async def refresh_events(self):
         """Load recent actor-scoped events and drain subsequent pages without a status-query barrier."""
