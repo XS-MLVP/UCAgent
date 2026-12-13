@@ -1,12 +1,9 @@
 
 ### Adder 64位加法器
 
-输入 a, b, cin 输出 sum，cout
-实现 sum = a + b + cin
-cin是进位输入
-cout是进位输出
+输入 `a`、`b` 和输出 `sum` 各为 `WIDTH` 位（默认 64），`cin` 和 `cout` 各为 1 位。`{cout, sum}` 为 `a + b + cin` 的 `WIDTH+1` 位结果，`cout` 是最高位。
 
-支持有符号加法，通过输入信号 signed_mode 进行控制，signed_mode 为1时为有符号加，为0时为无符号加法。
+`signed_mode` 为 `1` 时对 `a`、`b` 做符号扩展；其他值按无符号运算，对它们做零扩展。`cin` 始终作为 0 或 1 参与运算。
 
 ### 验证目标
 
