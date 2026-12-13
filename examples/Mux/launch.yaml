@@ -4,8 +4,8 @@
 task_name: Mux
 dut: Mux
 module: Mux
-output: unit_test
+output: ut_project
 
 files:
   main_rtl: Mux.v
-  requirement: unit_test/Mux_verification_needs_and_plan.md
+  requirement: README.md
