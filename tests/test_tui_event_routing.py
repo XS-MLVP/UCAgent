@@ -75,10 +75,10 @@ async def test_real_page_routes_once_and_preserves_original_format(tmp_path, sub
     from ucagent.util.output import AGENT_ACTOR
     events = EventBuffer()
     expected = {}
-    for sub in (None, "sub-1", "sub-2"):
-        token = AGENT_ACTOR.set({"sub_id": sub, "sub_attempt": 1, "agent_role": "sub"} if sub else None)
-        who = sub or "super"
-        sender = "Sub:" + who if sub else "Super:" + who
+    for sub_id in (None, "sub-1", "sub-2"):
+        token = AGENT_ACTOR.set({"sub_id": sub_id, "sub_attempt": 1, "agent_role": "sub"} if sub_id else None)
+        who = sub_id or "super"
+        sender = "Sub:" + who if sub_id else "Super:" + who
         texts = ["\n" + f" Human Message · {sender} ".center(80, "=") + "\n\nshort display\n",
                  "\n" + f" AI Message · {sender} ".center(80, "=") + "\n\n" + who + " ANSWER ",
                  "TAIL\n", "\nTool Calls:\n  ReadTextFile (call-1)\n    Args:\n      path: file.txt\n",
