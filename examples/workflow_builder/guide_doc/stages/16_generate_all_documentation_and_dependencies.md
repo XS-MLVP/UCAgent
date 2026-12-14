@@ -35,7 +35,7 @@
 
 ## Checker 与通过条件
 
-- `generated_guidedoc_check`：必须读取真实 artifact 并满足配置及本指导规定的结构化契约。
+- `generated_guidedoc_check`：每份必需的 GuideDoc 都要注册。按 `guide_doc/guide_doc_generation_guide.md` 为七个语义 `id` 分别生成 spec 中的中文标题和非空正文；若返回 `missing_sections`，按所列路径和 ID 修正规格后重新生成。
 - `generated_user_docs_check`：必须读取真实 artifact 并满足配置及本指导规定的结构化契约。
 - `generated_dependency_check`：必须读取真实 artifact 并满足配置及本指导规定的结构化契约。
 

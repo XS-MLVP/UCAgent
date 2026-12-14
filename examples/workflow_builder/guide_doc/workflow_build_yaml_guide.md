@@ -29,7 +29,7 @@ acceptance:
 `root: {path: workflow, overwrite: false}`），不要添加 `./`，不要写成
 `output/...`，也绝对不能根据 `workflow.name` 推导目录名。`workflow.name` 是产品名称，
 `root.path` 是当前 Builder 的固定交付目录，两者没有相等关系。外层工作流调用
-`WorkflowBuilder` 时传 `base_dir="{OUT}"`。默认 `OUT=.`，候选应位于工作区的 `workflow/`；
+`WorkflowBuilder` 时传 `base_dir="."`。候选应位于工作区的 `workflow/`，与 `wfgen/` 同级；
 构建前须通过 Stage 01 的 `workflow_build_config_check`。
 
 `acceptance` 是必需根级字段，不能省略。它会被 Builder 转换为 `.workflow/acceptance_rules.yaml`，供生成工作流的 `make check` 做目录和文件验收。最小格式如下：
@@ -48,6 +48,7 @@ acceptance:
     - docs/05开发者文档-checkers.md
     - config.yaml
     - config/inc.yaml
+    - input/README.md
     - input/example/README.md
   required_public_dirs:
     - input
@@ -58,7 +59,7 @@ acceptance:
     - tmp
 ```
 
-如果 `runtime_contract.required_input` 声明了必需输入文件，必须把对应的 `input/example/<path>` 加入 `acceptance.required_public_files`；如果声明了必需输入目录，必须把对应的 `input/example/<path>` 加入 `acceptance.required_public_dirs`。
+在 `files.public` 声明 `{path: input/README.md, template: input_readme}` 生成输入说明。如果 `runtime_contract.required_input` 声明了必需输入文件，必须把对应的 `input/example/<path>` 加入 `acceptance.required_public_files`；如果声明了必需输入目录，必须把对应的 `input/example/<path>` 加入 `acceptance.required_public_dirs`。
 
 ## 运行时输入契约
 
@@ -146,6 +147,7 @@ files:
     - {path: install.py, template: workflow_installer}
     - {path: .install/README.md, template: workflow_install_readme}
     - {path: .install/manifest.json, template: workflow_install_manifest}
+    - {path: input/README.md, template: input_readme}
     - {path: docs/README.md, template: docs_readme}
     - {path: docs/01快速启动.md, template: docs_quickstart}
     - {path: docs/02输入输出.md, template: docs_input_output}
@@ -268,6 +270,7 @@ acceptance:
     - docs/03步骤及检查.md
     - docs/04开发者文档-tools.md
     - docs/05开发者文档-checkers.md
+    - input/README.md
     - input/example/README.md
     - input/example/requirements.md
   required_public_dirs: [input, input/example, output, docs, guide_doc, tmp]
@@ -425,7 +428,7 @@ resource_paths:
 
 - 禁止使用未知模板名。
 - 禁止让模板生成空的 `config/*.yaml`、GuideDoc 或模板文件。
-- 禁止把 `root.path` 写到 `{OUT}` 之外。
+- `root.path` 必须为工作区相对路径 `workflow`。
 - 禁止生成根目录 `examples/`；测试夹具放在 `.workflow/tool_tests/cases/` 或 `.workflow/checker_tests/cases/`，用户可运行示例放在 `input/example/`。
 - 禁止把运行输入绑定到 `data/__init__.py`、DUT、RTL 或其他固定领域结构。
 - 禁止在第 1 阶段只覆盖 smoke 子集；`workflow_build.yaml` 必须覆盖完整 manifest。

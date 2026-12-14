@@ -23,12 +23,12 @@ Different businesses can add directories, but standard artifacts typically inclu
 
 | Artifact Component | Ownership and Role | Primary Coupling on Modification |
 | --- | --- | --- |
-| `config.yaml` | Main execution stages, tasks, reference/output, Tool, Checker, and GuideDoc registration | Stage order, file accessibility, parameter signatures, GuideDoc, Make run/check and flow evaluation. |
+| `config.yaml` | Main execution stages, tasks, reference/output, Tool, Checker, and GuideDoc registration | Keep `applications: []` to avoid loading the default unit test workflow. Check stage order, paths, argument signatures, and runtime checks. |
 | `config/inc.yaml` or equivalent incremental config | Business content extension/update process, not the Workflow Builder's outer `inc.yaml` | Business state, version, input contract, Checker, and user documentation. |
 | `tools/` | Python business Tools, shared libraries, and `tools/mcp_adapters.py` | Tool spec, `tools.GeneratedTools` in `config.yaml`, Makefile `--ex-tools`, fixtures/tests, requirements, GuideDoc, and `docs/04开发者文档-tools.md`. |
 | `checkers/` | Business invariants, output integrity, and stage acceptance | Checker spec, `stage[].checker` in the config, args, fixtures/tests, GuideDoc, and `docs/05开发者文档-checkers.md`. |
 | `.workflow/` | Generator spec, fixtures, generation state, and deterministic test support; belongs to maintainable metadata | Sync central spec and state strategy when modifying real source code to avoid generator overwriting or skipping next run. |
-| `guide_doc/` | Sub-agent stage operation guidance, business constraints, and failure recovery | Config guide_docs, real Tool/Checker signatures, input/output and business knowledge indexing. |
+| `guide_doc/` | Sub-agent stage operation guidance, business constraints, and failure recovery | `runtime_options.guide_docs`, real Tool/Checker signatures, input/output and business knowledge indexing. |
 | `docs/` | Documentation for human users and subsequent developers | README directory, quick start, input/output, stage checks, and real source code analysis for Tools/Checkers. |
 | `knowledge_base/` or business knowledge directory | General business knowledge delivered by the workflow, readable by Agent via index | Index, source/license, version, GuideDoc read strategy, and related Checkers; do not inject the full database into every stage. |
 | `Makefile`, `setup.py`, `ucagent_setup.sh`, `requirements.txt` | Runtime entry, cross-system configuration, controlled environment updates, and dependency installation | Environment schema, variable precedence, Make help/check/test/migration, non-Python installation notes, and eval_env. |

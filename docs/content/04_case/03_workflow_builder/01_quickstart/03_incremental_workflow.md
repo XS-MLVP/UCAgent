@@ -50,9 +50,9 @@ make check_example
 ## 4. 查看结果
 
 - `eval/incremental_report.json`：本轮目标、执行状态、检查和未解决问题。
-- `eval/applied_changes.json`：实际部署的文件、版本和验证证据。
+- `eval/applied_changes.json`：已部署的目标路径、文件哈希、授权和备份位置。
 - `tmp/inc_runs/current.json`：当前运行的 ID 和目录。
-- `tmp/inc_runs/<run-id>/`：本轮候选、检查回执和部署前的文件备份。
+- `tmp/inc_runs/<run-id>/`：本轮候选和部署前的文件备份；在 `checks/` 中核对检查命令的回执。
 - `tmp/change_history/`：控制台恢复前的备份，也可能包含较早的归档。
 
 完成增量后应重新运行受影响的评估分项，旧 finding 不会因为文件被修改而自动成为新结论。聚合报告只有读取到新一轮评估结果，才能形成真正闭环。

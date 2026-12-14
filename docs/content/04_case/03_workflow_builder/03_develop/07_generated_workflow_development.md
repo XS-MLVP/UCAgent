@@ -23,12 +23,12 @@
 
 | 产物组件 | 所有权与作用 | 修改时的主要联动 |
 | --- | --- | --- |
-| `config.yaml` | 主运行阶段、任务、reference/output、Tool、Checker 和 GuideDoc 注册 | stage 顺序、文件可达性、参数签名、GuideDoc、Make run/check 和 flow evaluation。 |
+| `config.yaml` | 主运行阶段、任务、reference/output、Tool、Checker 和 GuideDoc 注册 | 保留 `applications: []`，避免加载默认单测工作流；核对阶段顺序、引用路径、参数签名和运行检查。 |
 | `config/inc.yaml` 或同等增量配置 | 业务内容的续写/更新流程，不是 Workflow Builder 的外层 `inc.yaml` | 业务状态、版本、输入契约、Checker 和用户文档。 |
 | `tools/` | 业务 Python Tool、共享运行库和 `tools/mcp_adapters.py` | tool spec、`config.yaml` 的 `tools.GeneratedTools`、Makefile 的 `--ex-tools`、fixture/tests、requirements、GuideDoc 和 `docs/04开发者文档-tools.md`。 |
 | `checkers/` | 业务不变量、输出完整性和阶段验收 | checker spec、配置中的 `stage[].checker`、args、fixture/tests、GuideDoc 和 `docs/05开发者文档-checkers.md`。 |
 | `.workflow/` | 生成器 spec、fixture、生成状态和确定性测试支撑，属于可维护元数据 | 修改真实源码时同步中心 spec 和 state 策略，避免下次 generator 运行覆盖或跳过。 |
-| `guide_doc/` | 子 Agent 的阶段操作指导、业务约束和失败恢复 | config guide_docs、Tool/Checker 真实签名、输入输出与业务知识索引。 |
+| `guide_doc/` | 子 Agent 的阶段操作指导、业务约束和失败恢复 | `runtime_options.guide_docs`、Tool/Checker 真实签名、输入输出与业务知识索引。 |
 | `docs/` | 人类用户和后续开发者文档 | README 目录、快速启动、输入输出、阶段检查、Tool/Checker 真实源码分析。 |
 | `knowledge_base/` 或业务知识目录 | 工作流交付的通用业务知识，可由 Agent 按索引读取 | 索引、来源/许可、版本、GuideDoc 读取策略和相关 Checker；不要把全库注入每阶段。 |
 | `Makefile`、`setup.py`、`ucagent_setup.sh`、`requirements.txt` | 运行入口、跨系统配置、受控环境更新和依赖安装 | 环境 schema、变量优先级、Make help/check/test/migration、非 Python 安装注释和 eval_env。 |

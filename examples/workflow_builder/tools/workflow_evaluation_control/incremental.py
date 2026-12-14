@@ -256,6 +256,7 @@ def deploy_incremental_changes(
         raise IncrementalDeploymentError(f"history directory already exists for change_id: {change_id}")
 
     cited_by_mappings: set[str] = set()
+    targets: set[Path] = set()
     validated_mappings: list[
         tuple[Path, Path, list[str], str, dict[str, Any] | None]
     ] = []
@@ -302,6 +303,10 @@ def deploy_incremental_changes(
             )
         target = _resolve_under(target_root, target_text, f"mapping {index} target")
         canonical_target = target.relative_to(target_root).as_posix()
+        # Each target has one backup slot. A second write would replace the original backup.
+        if target in targets:
+            raise IncrementalDeploymentError(f"mapping {index} has duplicate target: {canonical_target}")
+        targets.add(target)
         prior_entry = None
         prior_change = None
         for prior_entry in reversed(applied_document.get("entries", [])):

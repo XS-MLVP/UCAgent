@@ -48,7 +48,7 @@ cd ~/work/UCAgent/examples/workflow_builder
 export UCAGENT_HOME="$HOME/work/UCAgent"
 export UCAGENT_VENV="$UCAGENT_HOME/.venv"
 source "$UCAGENT_VENV/bin/activate"
-python setup.py --set UCAGENT_HOME="$UCAGENT_HOME" --set UCAGENT_VENV="$UCAGENT_VENV" \
+python setup.py --non-interactive --set UCAGENT_HOME="$UCAGENT_HOME" --set UCAGENT_VENV="$UCAGENT_VENV" \
   --set PYTHON="$UCAGENT_VENV/bin/python" --set WS="$HOME/work/ucagent_tasks/docx/workspace"
 make configure-check
 make configure-show
@@ -98,4 +98,4 @@ When running a new business for the first time, record the build start time, wor
 
 ## Quick Start Does Not Skip Acceptance
 
-The quick path still requires the generated workflow's `python setup.py --check`, `make check`, and `make check_example` to pass. They check the local configuration, deliverables and unit tests, and bundled example input. In a full business run, the Checker must also reopen the DOCX and verify its structure and reports.
+Change to `~/work/ucagent_tasks/docx/workspace/workflow` and run `make configure` on first use. The generated workflow stores `.workflow/local/environment.yaml` separately from the Builder's `.workflow_builder/local.mk`. Follow the [post-build checks](01_build_workflow.md#6-post-build-verification) in order: `make configure-check`, `make check`, then `make check_example`. In a full business run, the Checker must also reopen the DOCX and verify its structure and reports.

@@ -48,7 +48,7 @@ cd ~/work/UCAgent/examples/workflow_builder
 export UCAGENT_HOME="$HOME/work/UCAgent"
 export UCAGENT_VENV="$UCAGENT_HOME/.venv"
 source "$UCAGENT_VENV/bin/activate"
-python setup.py --set UCAGENT_HOME="$UCAGENT_HOME" --set UCAGENT_VENV="$UCAGENT_VENV" \
+python setup.py --non-interactive --set UCAGENT_HOME="$UCAGENT_HOME" --set UCAGENT_VENV="$UCAGENT_VENV" \
   --set PYTHON="$UCAGENT_VENV/bin/python" --set WS="$HOME/work/ucagent_tasks/docx/workspace"
 make configure-check
 make configure-show
@@ -98,4 +98,4 @@ LibreOffice、字体等业务依赖在运行业务工作流前按生成工作流
 
 ## 快速启动不代表跳过验收
 
-快速路径仍然要求生成工作流的 `python setup.py --check`、`make check` 和 `make check_example` 通过。这些命令检查本机配置、交付物和单元测试，以及示例输入；完整业务运行中的 DOCX 还要由业务 Checker 重新打开并验证结构和报告。
+进入 `~/work/ucagent_tasks/docx/workspace/workflow`，首次使用时执行 `make configure`。生成工作流的 `.workflow/local/environment.yaml` 与 Builder 的 `.workflow_builder/local.mk` 分开保存。接着按[构建后的检查](01_build_workflow.md#6-构建结束后的检查)依次执行 `make configure-check`、`make check` 和 `make check_example`。完整业务运行还需由 Checker 重新打开 DOCX 并验证结构和报告。

@@ -52,4 +52,4 @@ make configure-show
 
 ## 代理凭据与业务依赖
 
-启用代理时，母 setup 校验 HTTP(S) URL 并拒绝内嵌凭据。Token 等秘密通过运行时注入，确保 tmux 中的实际进程可用；共享日志前去除 Token 和认证 URL。业务依赖还要验证版本与实际能力。
+Builder 不会把环境中含用户信息的代理 URL 作为配置默认值。即使关闭代理，`make configure` 也拒绝保存含凭据的 URL。若运行时需要认证代理，可用 `make LOCAL_CONFIG=/dev/null` 并显式传入路径，见[环境启动方式](../02_usage/03_build_workflow.md#环境启动方式)。检查 tmux 中的实际进程能否使用所需的运行时设置；共享日志前去除 Token 和认证 URL。业务依赖还要验证版本与实际能力。

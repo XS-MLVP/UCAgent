@@ -13,7 +13,7 @@ test -f "$BUSINESS_ROOT/input/guide.md"
 test -d "$BUSINESS_ROOT/input/test_input"
 ```
 
-Check that no build, evaluation, or incremental process is active in the same workspace. For parallel builds, use separate `WS` values, tmux sessions, and `MCP_SERVER_PORT` values. `run` listens on `127.0.0.1:5000` by default. For temporary parallel runs, use `MCP_SERVER_PORT=-1` to allocate a port automatically and read the actual port from the startup output.
+Check that no build, evaluation, or incremental process is active in the same workspace. For parallel builds, give each instance a separate `WS` and tmux session. Assign different `MCP_SERVER_PORT` values or set `MCP_SERVER_PORT=-1` on every instance for automatic allocation. By default `run` explicitly requests `127.0.0.1:5000` and fails if that port is busy. Run `mcp_server_status` in the TUI and, once `state` is `ready`, append `/mcp` to `endpoint.url` for the client.
 
 ## tmux Supervision Strategy
 
@@ -23,7 +23,7 @@ The supervision strategy allows the internal Agent within UCAgent to automatical
 make WS="$WS" run
 ```
 
-`RUN_LOOP_ARGS` includes `--loop --loop-msg` by default. Run the command above inside tmux to share the terminal. The Builder's `session` target also starts the TUI, but it replaces a same-named session and forwards only the workspace and `OUT` to the inner Make command. Run Make directly inside tmux to retain temporary options such as the MCP port. Track progress using TUI tool calls, artifact timestamps, and stage failure counts.
+`RUN_LOOP_ARGS` includes `--loop --loop-msg` by default. The Builder's `session` target replaces a same-named session and forwards `WS`, `WFB_WORKSPACE`, `INPUT_DIR`, `OUT`, and the MCP listener host and port to the inner Make command. Run the command above directly inside tmux to override loop settings. Track progress using TUI tool calls, artifact timestamps, and stage failure counts.
 
 ## tmux Intervention Strategy
 
@@ -37,7 +37,7 @@ The intervener must still adhere to stage tasks and the Checker; they cannot byp
 
 ## History and Resume
 
-`run` loads saved progress from `.ucagent/` by default, so it can resume from the current stage. `run_cli` uses `--no-history`, and the evaluation targets recreate `.ucagent/`. Use `run` if you need to resume a build.
+Use `run` with the same workspace to resume from `.ucagent/`. `run_cli` passes `--no-history`, skipping saved progress but still writing new progress. Evaluation targets recreate `.ucagent/`; `make clean` deletes both `.ucagent/` and the generated `workflow/`. Back up those directories first if you need to keep the build state.
 
 If the requirements or central spec change incompatibly, earlier stage progress may no longer apply. Preserve the reports and plan in the existing workspace, and rebuild in a fresh workspace.
 
@@ -54,27 +54,27 @@ Separate model streaming errors from business Checker failures. `incomplete chun
 
 ## Completion Acceptance
 
-After the main process completes, verify design and artifact mapping, tool and Checker registration, documentation, environment, examples, and:
+After the main process completes, verify the mapping between design and artifacts, tool and Checker registration, documentation, and examples. Check the generated workflow with these commands. Skip the first command if it is already configured:
 
 ```bash
-cd "$WS/workflow"
-python setup.py --check
-make check
-make check_example
+make -C "$WS/workflow" configure
+make -C "$WS/workflow" configure-check
+make -C "$WS/workflow" check
+make -C "$WS/workflow" check_example
 ```
 
 If commands fail, the build cannot be considered successful. Do not claim the workflow itself has passed tests by manually fixing artifacts after supervision; the parent workflow must be corrected and verified with a new run.
 
 ## Environment Startup Methods
 
-To save configuration, run `python setup.py` from the Builder directory. For a one-off run, you can bypass saved settings and specify the source checkout, Python, and `WS` explicitly:
+To save configuration, run `make configure` from the Builder directory. For a one-off run, you can bypass saved settings and specify the source checkout, Python, and `WS` explicitly:
 
 ```bash
 make LOCAL_CONFIG=/dev/null UCAGENT_HOME="$HOME/work/UCAgent" \
   PYTHON="$HOME/work/UCAgent/.venv/bin/python" WS="$WS" run
 ```
 
-If you omit `PYTHON`, it defaults to `$UCAGENT_VENV/bin/python`. The Builder does not call custom shell functions. Check that the shell launching Make has the required model credentials and proxy configuration.
+If you omit `PYTHON`, it defaults to `$UCAGENT_VENV/bin/python`. The Builder and the generated workflow have separate machine-local settings; see [evaluation prerequisites](../01_quickstart/02_evaluate_workflow.md#evaluation-prerequisites). The Builder does not call custom shell functions. Check that the shell launching Make has the required model credentials and proxy configuration.
 
 ## Supervision Frequency and Intervention Thresholds
 

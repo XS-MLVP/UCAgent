@@ -106,6 +106,64 @@ def test_increment_rejects_unsafe_paths(tmp_path, isolated_make, override):
     assert not (tmp_path / 'workspace').exists()
 
 
+def test_builder_starts_and_creates_a_sibling_candidate(tmp_path, isolated_make, monkeypatch):
+    """Start with Make's actual output scope and build the candidate without pre-creating its root."""
+    import yaml
+
+    example = ROOT / 'examples/workflow_builder'
+    monkeypatch.delenv('OUT', raising=False)
+    monkeypatch.setenv('UCAGENT_WORKSPACE', str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    recipe = subprocess.check_output(['make', '-n', '-C', str(example), 'run', 'LOCAL_CONFIG=/dev/null',
+                                      f'UCAGENT_HOME={ROOT}', f'WS={tmp_path}'], text=True, timeout=10)
+    output, = [line.split()[1] for line in recipe.splitlines() if line.strip().startswith('--output ')]
+    monkeypatch.setenv('UCAGENT_OUTPUT', output)
+    shutil.copytree(example / 'wfgen', tmp_path / 'wfgen')
+    agent = VerifyAgent(str(tmp_path), 'workflow', output, config_file=str(example / 'config.yaml'),
+                        guide_doc_path=[str(example / 'guide_doc')], no_embed_tools=True,
+                        cfg_override=[{'common.agent.backend.key_name': 'blank'},
+                                      {'common.agent.langfuse.enable': False}])
+    try:
+        assert (tmp_path / '.ucagent/history/wfgen/workflow_build_schema.yaml').is_file()
+        assert not (tmp_path / 'workflow').exists()
+        stages = {stage.name: stage for stage in agent.stage_manager.stages}
+        assert "base_dir='.'" in str(stages['build_initial_template'].task())
+        assert 'wfgen/workflow/' not in str(stages['design_complete_runtime_configs'].task())
+        spec = yaml.safe_load((example / 'tools/workflow_builder/test_data/workflow_build.yaml').read_text())
+        spec['root'] = {'path': 'workflow', 'overwrite': False}
+        (tmp_path / 'wfgen/workflow_build.yaml').write_text(yaml.safe_dump(spec, allow_unicode=True))
+        tool = agent.get_tool_by_name('WorkflowBuilder')
+        args = {'build_config_path': 'wfgen/workflow_build.yaml'}
+        assert 'WorkflowBuilder completed' in tool.invoke(args)
+        assert (tmp_path / 'workflow/config.yaml').is_file()
+        assert 'PATH-004' in tool.invoke({**args, 'base_dir': '.'})
+    finally:
+        agent._startup_cleanup.close()
+
+
+def test_builder_sessions_use_the_requested_business_workspace(tmp_path, isolated_make, monkeypatch):
+    """Run the inner Make commands from the session directory with different local defaults."""
+    for name in ('WS', 'WFB_WORKSPACE', 'INPUT_DIR', 'WORKFLOW_BUILDER_HOME'):
+        monkeypatch.delenv(name, raising=False)
+    workspace = tmp_path / 'business/workspace'
+    workspace.mkdir(parents=True)
+    (tmp_path / 'Makefile').write_text(
+        'WS ?= /other/workspace\nWFB_WORKSPACE ?= $(WS)\nINPUT_DIR ?= $(abspath $(WS)/../input)\n'
+        'run run_cli run_inc run_eval:\n\t@echo "$@ $(WS) $(WFB_WORKSPACE) $(INPUT_DIR) $(MCP_SERVER_PORT)"\n')
+    for target, inner in [('session', 'run'), ('session_cli', 'run_cli'),
+                          ('session_inc', 'run_inc'), ('session_eval', 'run_eval')]:
+        inputs = tmp_path / 'custom' if target == 'session_cli' else workspace.parent / 'input'
+        args = ['make', '-n', '-C', str(ROOT / 'examples/workflow_builder'), target, 'LOCAL_CONFIG=/dev/null',
+                f'WORKFLOW_BUILDER_HOME={tmp_path}', f'WS={workspace}', 'MCP_SERVER_PORT=-1']
+        if target == 'session_cli':
+            args.append(f'INPUT_DIR={inputs}')
+        recipe = subprocess.check_output(args, text=True, timeout=10)
+        command, = [shlex.split(line)[-2] for line in recipe.splitlines()
+                    if line.startswith('tmux send-keys ') and 'make -f ' in line]
+        result = subprocess.check_output(shlex.split(command), cwd=workspace, text=True, timeout=10)
+        assert result.strip() == f'{inner} {workspace} {workspace} {inputs} -1'
+
+
 @pytest.mark.parametrize('custom', [False, True])
 def test_generated_workflow_launches(tmp_path, isolated_make, monkeypatch, custom):
     """Make must resolve child workspaces in the selected directory and keep streams distinct from MCP."""

@@ -106,10 +106,10 @@ for spec_path, spec in zip(spec_paths, specs):
     render title, GENERATED-FROM, SPEC-SHA256, and sections
     output = _safe(root, spec["output"])
     _write_text(root, output, rendered_markdown)
-if update_config: append guide_doc outputs to config.yaml guide_docs
+if update_config: append guide_doc outputs to config.yaml runtime_options.guide_docs
 ```
 
-The generator writes `GENERATED-FROM` and `SPEC-SHA256` so Checkers can verify document provenance. With `update_config=True`, it appends only workflow-relative `guide_doc` paths to `guide_docs` or `guide_docs.GeneratedGuideDocs` in the main `config.yaml`. It does not register `user_doc` files. Check stage references separately.
+The generator writes `GENERATED-FROM` and `SPEC-SHA256` so Checkers can verify document provenance. With `update_config=True`, it appends only workflow-relative `guide_doc` paths to `runtime_options.guide_docs` in the main `config.yaml`. It does not register `user_doc` files. Check stage references separately.
 
 A batch validates specs, writes the files in order, and then updates config. `_write_text()` writes files directly; there is no transaction across outputs. A path, write, or registration error may leave some files written, so inspect them before retrying.
 

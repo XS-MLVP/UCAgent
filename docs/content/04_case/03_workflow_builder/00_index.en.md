@@ -56,7 +56,7 @@ For first-time use, run:
 ```bash
 cd ~/work/UCAgent/examples/workflow_builder
 export UCAGENT_HOME="$HOME/work/UCAgent"
-python setup.py
+make configure
 make configure-check
 ```
 

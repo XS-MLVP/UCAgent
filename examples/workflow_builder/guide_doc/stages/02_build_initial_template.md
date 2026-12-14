@@ -15,11 +15,11 @@
 ## 详细执行步骤
 
 1. 第1步：使用 ReadTextFile 读取 {BUILD_CONFIG} 和 {WFGEN_DIR}/input_example_manifest.yaml，再用 PathList 与 GetFileInfo 建立 {TEST_INPUT_DIR} 的完整文件清单。只读取 runtime_contract.required_input 中的文本文件及其直接引用；二进制、大型文件和无关知识材料只核验路径、类型、大小和 Builder 的复制摘要，禁止为复制验证而全文读取所有输入。
-2. 第2步：调用 WorkflowBuilder(build_config_path='{BUILD_CONFIG}', base_dir='{OUT}', input_example_manifest_path='{WFGEN_DIR}/input_example_manifest.yaml')。Builder 先创建结构骨架，再按 manifest 的 copy_tree 规则执行二进制原样复制。禁止用 ReadTextFile 加 EditTextFile 重建源文件，否则会改变末尾换行或其他字节。
+2. 第2步：调用 WorkflowBuilder(build_config_path='{BUILD_CONFIG}', base_dir='.', input_example_manifest_path='{WFGEN_DIR}/input_example_manifest.yaml')。Builder 先创建结构骨架，再按 manifest 的 copy_tree 规则执行二进制原样复制。禁止用 ReadTextFile 加 EditTextFile 重建源文件，否则会改变末尾换行或其他字节。
 3. 查看 `WorkflowBuilder` 返回的 `copied_example_files`，用 `PathList` 和 `GetFileInfo` 比对来源与 `{TEST_WORKFLOW_ROOT}/input/example/` 下的相对路径、类型、大小。`resource_paths` 用于核对引用；复制始终保留源树的相对路径和字节。
 4. 只读取必需的文本入口，核对其直接引用的资源确实在示例目录内。若用户输入的引用与原树布局不符，报告具体路径并请提供正确的输入，不能通过改写示例或资源映射掩盖。
 5. 第3步：检查 WorkflowBuilder 工具返回信息，确认 root 为 {TEST_WORKFLOW_ROOT}。
-6. 第4步：确认 {TEST_WORKFLOW_ROOT}/Makefile、docs/01快速启动.md、requirements.txt、config.yaml、guide_doc/overview.md、 guide_doc/operation.md、input/example/README.md 和 .workflow/build_report.md 已生成； 逐项确认 runtime_contract.required_input 中声明的每个文件和目录在 input/example/ 下 真实存在；逐项确认 workflow_spec.checkers 已生成对应 `.workflow/checker_specs/*.yaml`、 `checkers/*.py` 和显式正反 fixture；然后运行 make check_example、make check_checker_specs、 make check_checkers 和 make test_checkers 验证。
+6. 第4步：确认 {TEST_WORKFLOW_ROOT}/Makefile、docs/01快速启动.md、requirements.txt、config.yaml、guide_doc/overview.md、guide_doc/operation.md（或规划的业务阶段指南）、input/README.md、input/example/README.md 和 .workflow/build_report.md 已生成；逐项确认 runtime_contract.required_input 中声明的每个文件和目录在 input/example/ 下真实存在；逐项确认 workflow_spec.checkers 已生成对应 `.workflow/checker_specs/*.yaml`、`checkers/*.py` 和显式正反 fixture；然后运行 make check_example、make check_checker_specs、make check_checkers 和 make test_checkers 验证。
 7. 第5步：使用 SetCurrentStageJournal 记录 WorkflowBuilder 返回信息、test_input 复制结果、 required_input 文件路径核对结果和 make check_example 的输出。
 8. 第6步：使用 Complete 工具完成阶段。
 

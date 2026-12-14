@@ -164,7 +164,7 @@
 | **通过条件** | spec 中的测试用例数量 ≥ 上个阶段；所有新增测试用例在 `tool_direct_run.log` 中为 PASS；所有 make 目标通过 |
 | **失败条件** | 测试用例未增加；新测试失败 |
 | **修复** | 创建更多测试夹具并追加 spec.tests；直接增强现有业务源码。只可用 `create_only` 检查注册，禁止重新生成覆盖人工实现 |
-| **写入边界** | 顶层 `write_dirs` 必须显式包含 `{TEST_WORKFLOW}`，不能只依赖运行时可能展开为 `.` 的 `{OUT}`。本阶段的 `output_files` 必须声明选择文件、`.workflow/tool_specs/`、`.workflow/tool_tests/cases/`、`tools/` 与 `config.yaml`，保证 `workflow/...` 和 `.//workflow/...` 两种等价相对路径不会得到不同权限结果。 |
+| **写入边界** | 顶层 `write_dirs` 只允许 `wfgen/` 和 `workflow/`。本阶段的 `output_files` 必须声明选择文件、`.workflow/tool_specs/`、`.workflow/tool_tests/cases/`、`tools/` 与 `config.yaml` 中的具体产物。 |
 
 ---
 

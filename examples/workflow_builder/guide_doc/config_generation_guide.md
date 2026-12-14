@@ -153,12 +153,10 @@ workspace 后面，解析成 `<child-root>/workflow/...`，从而指向不存在
 默认 `preserve_registrations=true`，未在 spec 指定的注册从已有目标配置文件保留：
 
 - `tools`（包括 `GeneratedTools`）
-- `guide_docs`
-- `paths`
+- `runtime_options.guide_docs`（来自 spec 的 `guide_docs`）
 - `template_overwrite`（写入时合并 `INPUT_ROOT` 和 `OUTPUT_ROOT`）
 
-顶层 `checkers` 可继续保留，但阶段 Checker 注册不从旧 config 继承，而是始终由
-workflow_spec 注入。确保实现名与注册名一致。
+生成配置使用 `applications: []`。`runtime_options.workflow_mode` 取自 spec 的 `mode`（`empty`、`default`、`inc` 或 `eval`）；工作流身份、目录和模型描述保留在规格中。阶段 Checker 由 workflow_spec 注入 `stage[].checker`，确保实现名与注册名一致。
 
 ## 完整 Config Spec 示例
 

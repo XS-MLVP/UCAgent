@@ -7,7 +7,7 @@
 
 ## 输入
 
-Builder 从外层工作区读取 `input/guide.md` 和 `input/test_input/`。使用 `make` 启动时，源输入从工作区同级的 `input/` 复制到工作区。默认 `OUT=.`，中间规格写入 `wfgen/`，子工作流写入 `workflow/`。收到需求后先读取 `input/guide.md`，再按 `guide_doc/stages/00_extract_requirements_and_plan.md` 枚举和核对示例输入。
+Builder 从外层工作区读取 `input/guide.md` 和 `input/test_input/`。使用 `make` 启动时，源输入从工作区同级的 `input/` 复制到工作区。中间规格写入 `wfgen/`，子工作流写入同级的 `workflow/`。收到需求后先读取 `input/guide.md`，再按 `guide_doc/stages/00_extract_requirements_and_plan.md` 枚举和核对示例输入。
 
 `runtime_contract.required_input` 是 `input/<TARGET>/` 结构的唯一事实源。每项使用
 `path`、`type: file|directory` 和可选 `example_content`，只描述用户必须提供的材料。
@@ -130,7 +130,7 @@ make regression
 - `input/example/` 必须逐项包含 `runtime_contract.required_input` 声明的文件和目录，
   文件内容应能直接运行，不能是空 JSON 或占位文本
 - `output/<TARGET>/` 包含该目标的业务结果；运行配置的 `write_dirs` 必须为 `["{OUT}/{DUT}"]`
-- `make check_input TARGET=<name>` 在启动前拒绝缺失的输入
+- `make check_input TARGET=example` 在启动前核对示例输入；换用实际目标时替换 `example`
 - `make run TARGET=<name>` 运行选定目标，无默认值
 
 UCAgent 变量使用单层花括号（如 `{DUT}`、`{OUT}`），禁止双层花括号（`{{DUT}}`）。
@@ -171,7 +171,7 @@ make configure
 make configure-check
 ```
 
-非交互部署可使用 `python setup.py --non-interactive --set KEY=VALUE`。公开声明位于
+非交互部署可使用 `python3 setup.py --non-interactive --set KEY=VALUE`。公开声明位于
 `config/environment.schema.yaml`，本机非敏感值位于 `.workflow/local/environment.yaml`；
 后者不会进入迁移包。Token、密码和带认证信息的代理地址只能通过运行时环境变量提供。
 

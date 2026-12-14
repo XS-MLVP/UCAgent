@@ -13,7 +13,7 @@ test -f "$BUSINESS_ROOT/input/guide.md"
 test -d "$BUSINESS_ROOT/input/test_input"
 ```
 
-确认同一工作区没有其他构建、评估或增量进程。并行构建时，为各业务使用独立的 `WS`、tmux 会话和 `MCP_SERVER_PORT`。`run` 默认监听 `127.0.0.1:5000`；临时并行运行可用 `MCP_SERVER_PORT=-1` 自动分配端口，再从启动信息确认实际端口。
+确认同一工作区没有其他构建、评估或增量进程。并行构建时，每个实例使用独立的 `WS` 和 tmux 会话，并分别指定不同的 `MCP_SERVER_PORT`，或都传 `MCP_SERVER_PORT=-1` 自动分配。`run` 默认显式指定 `127.0.0.1:5000`，端口被占用时启动会失败。在 TUI 输入 `mcp_server_status`，等 `state` 为 `ready` 后，用 `endpoint.url` 加 `/mcp` 连接客户端。
 
 ## tmux 监督策略
 
@@ -23,7 +23,7 @@ test -d "$BUSINESS_ROOT/input/test_input"
 make WS="$WS" run
 ```
 
-默认 `RUN_LOOP_ARGS` 包含 `--loop --loop-msg`。需要共享终端时，在 tmux 内执行上述命令。Builder 的 `session` 目标也能启动 TUI，但会替换同名会话，且只向内层 Make 命令传递工作区和 `OUT`；临时指定端口或其他参数时，直接在 tmux 内启动可保留这些参数。判断进度时结合 TUI 工具调用、文件时间戳和阶段失败次数。
+默认 `RUN_LOOP_ARGS` 包含 `--loop --loop-msg`。Builder 的 `session` 会替换同名会话，向内层 Make 传递 `WS`、`WFB_WORKSPACE`、`INPUT_DIR`、`OUT` 和 MCP 监听地址及端口。需临时覆盖循环参数时，在 tmux 内直接执行上述命令。判断进度时结合 TUI 工具调用、文件时间戳和阶段失败次数。
 
 ## tmux 干预策略
 
@@ -37,7 +37,7 @@ make WS="$WS" run RUN_LOOP_ARGS=
 
 ## 历史与续跑
 
-`run` 默认读取 `.ucagent/` 的已保存进度，停止后可从当前阶段续跑。`run_cli` 自带 `--no-history`；评估入口会重新创建 `.ucagent/`，因此在需要续跑构建时不能用这两个入口代替 `run`。
+用相同工作区执行 `run`，从 `.ucagent/` 续跑。`run_cli` 传入 `--no-history`，跳过旧进度但仍会写入新进度。评估入口会重建 `.ucagent/`，`make clean` 会删除 `.ucagent/` 和生成的 `workflow/`。如需保留构建进度，先备份这些目录。
 
 如果需求或中心 spec 已发生不兼容变化，旧阶段进度可能不再适用。保留原工作区的报告和计划，另用干净的工作区重建。
 
@@ -54,27 +54,27 @@ make WS="$WS" run RUN_LOOP_ARGS=
 
 ## 完成验收
 
-主流程结束后检查设计和产物映射、工具和 Checker 注册、文档、环境、示例以及：
+主流程结束后核对设计与产物的对应关系、工具和 Checker 注册、文档及示例。执行以下命令检查生成工作流，已配置时可省略第一条：
 
 ```bash
-cd "$WS/workflow"
-python setup.py --check
-make check
-make check_example
+make -C "$WS/workflow" configure
+make -C "$WS/workflow" configure-check
+make -C "$WS/workflow" check
+make -C "$WS/workflow" check_example
 ```
 
 如果命令失败，构建不能算成功。不要由监督者手工修产物后宣称工作流本身已经通过测试；需要修正母工作流并用新运行验证。
 
 ## 环境启动方式
 
-要保存配置，在 Builder 目录运行 `python setup.py`。临时运行可以绕过保存的配置，显式给出源码、Python 和 `WS`，例如：
+要保存配置，在 Builder 目录运行 `make configure`。临时运行可以绕过保存的配置，显式给出源码、Python 和 `WS`，例如：
 
 ```bash
 make LOCAL_CONFIG=/dev/null UCAGENT_HOME="$HOME/work/UCAgent" \
   PYTHON="$HOME/work/UCAgent/.venv/bin/python" WS="$WS" run
 ```
 
-未显式设置 `PYTHON` 时，它默认取 `$UCAGENT_VENV/bin/python`。Builder 不调用自定义 shell 函数；在启动 Make 的终端中确认模型凭据和所需代理已配置。
+未显式设置 `PYTHON` 时，它默认取 `$UCAGENT_VENV/bin/python`。Builder 与生成工作流的本机设置各自独立，见[评估前提](../01_quickstart/02_evaluate_workflow.md#评估前提)。Builder 不调用自定义 shell 函数；在启动 Make 的终端中确认模型凭据和所需代理已配置。
 
 ## 监督频率和干预阈值
 

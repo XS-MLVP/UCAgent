@@ -5,7 +5,7 @@
 
 `WorkflowGuideDocGenerator` 将结构化 `.workflow/guidedoc_specs/*.yaml` 转换为
 Agent 使用的 `guide_doc/*.md` 或用户使用的 `docs/*.md`。只有 GuideDoc 自动注册到
-`config.yaml`，用户文档不得进入运行时 `guide_docs`。
+`config.yaml`，用户文档不得进入 `runtime_options.guide_docs`。
 
 ## GuideDoc Spec 格式
 
@@ -59,7 +59,7 @@ required_guidedocs:
 
 ## GuideDoc 强制 7 章节
 
-每份 GuideDoc 必须包含以下章节（非空）；`user_doc` 采用对应用户文档的自有章节：
+每份 GuideDoc 必须包含以下章节（非空）；`user_doc` 采用对应用户文档的自有章节。`guide_doc/overview.md` 也按这七个 ID 验收，`heading` 可按业务命名。生成后运行 `make check_docs`，若报告缺少章节，核对对应 spec 的 `id`、`heading` 和正文，修正后重新生成。
 
 | 章节 | 说明 |
 |------|------|
@@ -141,12 +141,13 @@ sections:
 
 ## 配置注册
 
-生成的 GuideDoc 自动添加到 `config.yaml` 的 `guide_docs` 列表；`user_doc` 不注册：
+生成的 GuideDoc 自动添加到 `config.yaml` 的 `runtime_options.guide_docs` 列表；`user_doc` 不注册：
 
 ```yaml
-guide_docs:
-  - guide_doc/overview.md
-  - guide_doc/operation.md   # ← 自动添加
+runtime_options:
+  guide_docs:
+    - guide_doc/overview.md
+    - guide_doc/operation.md   # ← 自动添加
 ```
 
 注册是幂等的，不会重复添加已存在的路径。

@@ -5,13 +5,20 @@ Evaluation independently reviews a generated business workflow. Static evaluatio
 
 ## Evaluation Prerequisites
 
+Before the first evaluation, complete [Builder setup](00_overview.md#environment-configuration) and [generated workflow setup](01_build_workflow.md#6-post-build-verification). The Builder stores paths in `.workflow_builder/local.mk`; the generated project uses its own `.workflow/local/environment.yaml`. In a new shell, set your local paths first. These commands retain existing exports:
+
 ```bash
-test -d ~/work/ucagent_tasks/docx/workspace/workflow
-cd ~/work/UCAgent/examples/workflow_builder
-python setup.py --check
+export UCAGENT_HOME="${UCAGENT_HOME:-$HOME/work/UCAgent}"
+export UCAGENT_VENV="${UCAGENT_VENV:-$UCAGENT_HOME/.venv}"
+source "$UCAGENT_VENV/bin/activate" || exit 1
+cd "$UCAGENT_HOME/examples/workflow_builder" || exit 1
+make configure-check
+make -C "$HOME/work/ucagent_tasks/docx/workspace/workflow" configure-check
 ```
 
-The Make targets initialize `eval/`, `res/`, and `tmp/` in the workspace. Supply any domain knowledge in `res/` yourself. Evaluation targets recreate the Builder workspace's `.ucagent/`, so finish any build or incremental run in that workspace first and back up any runtime state or logs you need to keep.
+Make sure the Builder check passes first. If generated project setup fails, retain its log and exit code for environment evaluation. Static evaluation runs only allowlisted checks; runtime evaluation starts the generated project's `run_tui` or `run_inc_tui` target according to the selected mode.
+
+Evaluation targets initialize `eval/`, `res/`, and `tmp/` in the workspace. Supply any domain knowledge in `res/` yourself. They recreate the Builder workspace's `.ucagent/`, so finish any build or incremental run in that workspace first and back up any runtime state or logs you need to keep.
 
 ## Component Execution
 

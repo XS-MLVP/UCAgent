@@ -52,7 +52,7 @@ find "$workspace/wfgen" "$workspace/workflow" -type f -mmin -5 -exec ls -l {} +
 tmux capture-pane -pt "$session" -S -200
 ```
 
-The example assumes `OUT=.` and the default tmux session name. Use the actual output path and session if overridden. Keep observing while files or calls change; batch repeated reads and checks. If the model step stalls with streaming errors, check context and the service connection.
+The example uses the default tmux session name. Substitute your session name if overridden. Keep observing while files or calls change; batch repeated reads and checks. If the model step stalls with streaming errors, check context and the service connection.
 
 ## Post-Fix Re-Run
 
