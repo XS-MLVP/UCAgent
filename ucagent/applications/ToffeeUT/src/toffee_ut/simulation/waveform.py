@@ -20,7 +20,7 @@ class WaveArgs(WaveQuery):
 
     test_case_name: str = Field(description="Exact executed pytest node ID, without a TC- prefix.")
     waveform: str | None = Field(default=None, description="Select a project-relative waveform from this case's recorded waveforms; required when more than one exists.")
-    run: str | None = Field(default=None, min_length=1, description="Read an exact results/<run-id> for current inputs. Omit to use this case's delta or the full run.")
+    run: str | None = Field(default=None, min_length=1, description="Read an exact results/<run-id> for current inputs. Omit to use this case's delta or full run matching the task's fixed seed, if set.")
     at_time: int | None = Field(default=None, ge=0, strict=True, description="Choose one timestamp inside an explicit observation window to obtain an observation_id for this task.")
 
 
@@ -134,13 +134,13 @@ def _inspect_checked(workspace, project, dut, checked, args, *, inspection=False
             "waveform": relative, "test_case_name": args.test_case_name, **result}
 
 
-def inspect_waveform(workspace, project, dut, args, *, observations=None):
-    """Return a catalog page, candidate events or a bounded timeline from the requested run."""
+def inspect_waveform(workspace, project, dut, args, *, observations=None, seed=None):
+    """Inspect the explicit archive or select a current recording under the optional fixed seed."""
     if args.at_time is not None and (observations is None or not args.signal_groups or args.events or args.cycle
                                      or args.begin_time is None or args.end_time is None
                                      or not args.begin_time <= args.at_time < args.end_time):
         raise ValueError('at_time 需要在 signal_groups 的明确时间窗口内；请先完成事件定位再取样。')
-    checked = (current_run(workspace, project, dut, nodeid=args.test_case_name) if args.run is None
+    checked = (current_run(workspace, project, dut, nodeid=args.test_case_name, seed=seed) if args.run is None
                else archived_run(workspace, project, args.run))
     result = _inspect_checked(workspace, project, dut, checked, args, inspection=True)
     if args.at_time is not None:

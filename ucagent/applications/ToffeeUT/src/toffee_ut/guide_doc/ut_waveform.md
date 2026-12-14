@@ -11,7 +11,7 @@
 
 先调用 `WaveInfo(test_case_name="<exact-nodeid>")`。若提示有多份录制，从候选路径中选定目标 DUT，
 补传 `waveform` 后重试，再查看实际信号目录和记录范围。
-默认查询该用例仍适用的 `delta`，也可复用 `full` 中仍适用的录制。顶层 `run` 对应实际录制。
+省略 `run` 时，优先查询该用例仍适用的 `delta`，其次查询 `full`。任务固定了 seed 时，默认查询只选择该 seed 的运行。顶层 `run` 对应实际录制。
 默认查询若另有 `latest_case_attempt.run`，它只标明同一节点和 seed 最近未完成的尝试，不能用作录制来源。复核某一轮的 Bug 时，传报告对应的
 `run="results/<run-id>"`。显式选择的归档需要匹配当前输入；只查询实际执行的功能节点。
 可按层次用 `signal_query` 筛选目录，并用 `signal_offset`、`signal_limit` 分页。然后传 `signal_groups`

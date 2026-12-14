@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 from ucagent import UCTool
 
+from ..simulation.pytest_runner import configured_seed
 from ..simulation.waveform import Observations, WaveArgs, inspect_waveform
 from ..waveforms.readers import WaveformUnavailable, configured_readers, reader_scope
 
@@ -28,7 +29,8 @@ class WaveInfo(UCTool):
         try:
             args = WaveArgs(test_case_name=test_case_name, **kwargs)
             with reader_scope(configured_readers(self.cfg)):
-                return inspect_waveform(self.workspace, self.project, self.dut, args, observations=self.observations)
+                return inspect_waveform(self.workspace, self.project, self.dut, args,
+                                        observations=self.observations, seed=configured_seed(self.cfg))
         except WaveformUnavailable:
             return {"ok": False, "error_code": "UT_WAVEFORM_UNAVAILABLE",
                     "error": "Waveform analysis is unavailable in the current tool runtime.",
