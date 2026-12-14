@@ -1400,9 +1400,13 @@ def create_plugin_manager_tools_registry(
     """Build the selected plugins' stage manager-tool registry by tool name.
 
     The same manager-tool class may arrive through several plugins (a shared
-    library referenced by both); only a name collision between different
-    classes is an error.
+    library referenced by both). Distinct plugin classes must not share a
+    name. Task assembly checks the tools enabled for that particular task.
     """
+    if not any(loaded.plugin.manager_tools for loaded in plugins):
+        return {}
+    from ucagent.core.stage.vmanager import ManagerTool
+
     registry: dict[str, type[Any]] = {}
     owners: dict[str, str] = {}
     for loaded in plugins:
@@ -1411,13 +1415,24 @@ def create_plugin_manager_tools_registry(
                 raise PluginError(
                     f"Plugin {loaded.plugin.name!r} manager_tools must be classes"
                 )
-            # Manager tools are pydantic tools: their ``name`` only exists on
-            # instances, so read it from a throwaway unbound instance.
-            tool_name = tool_class().name
-            if not isinstance(tool_name, str) or not tool_name.strip():
+            if not issubclass(tool_class, ManagerTool):
                 raise PluginError(
                     f"Plugin {loaded.plugin.name!r} manager tool "
-                    f"{tool_class.__name__!r} has no tool name"
+                    f"{tool_class.__name__!r} must subclass ManagerTool"
+                )
+            # Manager tools are pydantic tools: their ``name`` only exists on
+            # instances, so read it from a throwaway unbound instance.
+            try:
+                tool_name = tool_class().name
+            except (TypeError, ValueError) as exc:
+                raise PluginError(
+                    f"Plugin {loaded.plugin.name!r} manager tool "
+                    f"{tool_class.__name__!r} must be constructible without arguments"
+                ) from exc
+            if not isinstance(tool_name, str) or not tool_name or tool_name != tool_name.strip():
+                raise PluginError(
+                    f"Plugin {loaded.plugin.name!r} manager tool "
+                    f"{tool_class.__name__!r} needs a nonempty name without surrounding whitespace"
                 )
             if tool_name in registry:
                 if registry[tool_name] is not tool_class:
@@ -1511,7 +1526,7 @@ def plugin_summary(loaded: LoadedPlugin) -> dict[str, Any]:
         "source": loaded.source,
         "tool_factories": len(plugin.tool_factories),
         "checkers": [checker.__name__ for checker in plugin.checkers],
-        "manager_tools": [tool_class().name for tool_class in plugin.manager_tools],
+        "manager_tools": list(create_plugin_manager_tools_registry([loaded])),
         "runtime_hooks": [factory.__name__ for factory in plugin.runtime_hooks],
         "command_factories": [factory.__name__ for factory in plugin.command_factories],
         "launch_hooks": [

@@ -123,6 +123,27 @@ def test_manager_tool_registry_rejects_non_class_contribution():
         )
 
 
+def test_plugin_summary_and_registry_validate_manager_tools():
+    """Plugin validation and task startup must reject the same invalid declarations."""
+    class RequiresArgument(_ExampleManagerTool):
+        """A required Pydantic field prevents unbound construction."""
+
+        required: str
+
+    class PaddedName(_ExampleManagerTool):
+        """A name with surrounding spaces cannot be looked up reliably."""
+
+        name: str = ' ExampleCheck '
+
+    for cls, message in [(object, 'subclass ManagerTool'), (RequiresArgument, 'without arguments'),
+                         (PaddedName, 'surrounding whitespace')]:
+        loaded = _loaded('invalid', manager_tools=(cls,))
+        with pytest.raises(PluginError, match=message):
+            plugin_summary(loaded)
+        with pytest.raises(PluginError, match=message):
+            create_plugin_manager_tools_registry([loaded])
+
+
 def test_runtime_hooks_instantiate_once_per_class():
     hooks = create_plugin_runtime_hooks(
         [

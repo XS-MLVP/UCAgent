@@ -670,6 +670,45 @@ def test_complete_missing_journal_skips_validation_and_preserves_state(full_outp
     assert manager._repeat_failure_state == {0: {"count": 2}}
 
 
+def test_disabling_pass_review_after_rejection_keeps_the_human_gate():
+    """Retry Complete with the live stage flag and keep the two approval decisions independent."""
+    class ReviewStage(_RecordingCheckStage):
+        """Use the actual per-stage model decision for a passing deterministic check."""
+        set_approved = VerifyStage.set_approved
+        get_approved = VerifyStage.get_approved
+        set_force_unactive = VerifyStage.set_force_unactive
+        meta_set_llm_pass_suggestion = VerifyStage.meta_set_llm_pass_suggestion
+
+    stage = ReviewStage()
+    stage.meta_data = {}
+    stage.need_pass_llm_suggestion = True
+    stage.task_info = lambda: 'Review the current stage'
+    stage.is_hmcheck_needed = lambda: True
+    stage.get_hmcheck_state = lambda: (None, '')
+    manager = _bare_manager()
+    manager.stage_index = 0
+    manager.stages = [stage]
+    manager.agent = SimpleNamespace(_need_human=False)
+    reviews = []
+
+    def reject(messages, reviewed):
+        """Record the model decision through the same interface as ApproveStagePass."""
+        reviews.append(reviewed)
+        manager.tool_stage_approve(False)
+        return 'Missing evidence'
+
+    manager.llm_pass_suggestion = SimpleNamespace(suggest=reject)
+    assert 'Missing evidence' in manager.complete(9)['error']
+    assert not manager.agent._need_human and not stage.get_approved()
+    stage.need_pass_llm_suggestion = False
+    retry = manager.complete(9)
+    assert not retry['complete'] and manager.agent._need_human
+    assert reviews == [stage] and len(stage.calls) == 2
+    stage.need_pass_llm_suggestion = True
+    assert 'Missing evidence' in manager.complete(9)['error']
+    assert reviews == [stage, stage]
+
+
 def test_complete_with_journal_still_requires_human_approval():
     """A recorded journal permits validation but does not authorize stage completion."""
     stage = _RecordingCheckStage()
