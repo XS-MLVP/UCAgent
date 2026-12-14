@@ -714,7 +714,9 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
         while time.monotonic() < deadline:
             closed = sessions.close()['closed'] if sessions else True
             ended = client.task(task['task_id'])
-            if closed and ended['process_status'] in {'stopped', 'failed'} and ended.get('history_complete'):
+            # Exit and final display can be visible before the workflow receipt is verified.
+            if (closed and ended['process_status'] in {'stopped', 'failed'}
+                    and ended.get('history_complete') and ended.get('task_outcome')):
                 break
             time.sleep(.1)
         assert ended['process_status'] == 'stopped', ended
@@ -724,7 +726,7 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
             queries = [params for _, path, params in shutdown_calls if path == '/api/tasks']
             assert all(isinstance(params['status'], list) for params in queries)
             assert len(queries) <= int((time.monotonic() - closing_started) / .5) + 2
-        assert ended['task_outcome'] == 'cancelled' and ended['exit_code'] != -15
+        assert ended.get('task_outcome') == 'cancelled' and ended['exit_code'] != -15, ended
         assert ended['history_complete'] and ended['display_snapshot']['final']
         assert parent.snapshot()['readonly']
         final = SubAgentView(parent, child['worker_id'], client_id=task['client_id']).initial_snapshot()
