@@ -8,11 +8,6 @@ import re
 import sys
 from uuid import uuid4
 
-import httpx2
-from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
-
-
 SESSION = None
 
 
@@ -82,6 +77,12 @@ async def main():
             print(json.dumps([{"type": "document", "info": {"mcp": {"servers": {
                 "other_agent": {"type": "remote", "url": "http://127.0.0.1:1/mcp"}}}}}]))
         return
+
+    # Version and configuration probes run in separate processes and never open MCP sessions.
+    import httpx2
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
     options = sys.argv[1:]
     assert "--last" not in options and "--continue" not in options
     if "--dialect-simple" in options:
