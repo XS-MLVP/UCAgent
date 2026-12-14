@@ -3,6 +3,7 @@
 
 
 from ucagent.core.checkers.base import Checker
+from ucagent.core.execution.sandbox import get_sandbox_executor
 from typing import Tuple
 import re
 import fnmatch
@@ -25,12 +26,14 @@ class BashScriptChecker(Checker):
         import subprocess
         try:
             _timeout = timeout if timeout > 0 else self.timeout
-            completed_process = subprocess.run(
+            agent = getattr(getattr(self.stage_manager, "agent", None), "sandbox_executor", None)
+            executor = agent or get_sandbox_executor(self.workspace or ".")
+            completed_process = executor.run(
                 self.cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 timeout=_timeout if _timeout > 0 else None,
-                text=True
+                text=True,
             )
             output = completed_process.stdout + completed_process.stderr
             for pattern, message in self.fail_pattern.items():

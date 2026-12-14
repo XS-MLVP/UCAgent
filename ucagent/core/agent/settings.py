@@ -19,7 +19,7 @@ CONFIG_SECTIONS = frozenset({
     "lang", "launch", "markdown", "master_api", "mcp_server", "multi", "plugin", "runtime_options",
     "single", "skill", "template", "template_overwrite", "tools", "tui", "un_write_dirs", "vibe_coding",
     "vmanager", "write_dirs", "mission", "applications", "workflow_config_file", "output", "stage", "manager_tools", "include",
-    "stage_groups", "stages", "seed", "_temp_cfg", "ex_tools", "workflow_handoff",
+    "stage_groups", "stages", "seed", "_temp_cfg", "ex_tools", "workflow_handoff", "sandbox",
 })
 
 
@@ -253,7 +253,7 @@ def agent_patch(value):
 def child_launch_config(cfg):
     """Carry descendant declarations and ordered startup overrides into a new child process."""
     layers = []
-    paths = ("common.agent", "multi.global.agent", "multi.super", "multi.sub")
+    paths = ("common.agent", "multi.global.agent", "multi.super", "multi.sub", "sandbox")
     for layer in cfg.__dict__.get("_config_layers", [{"source": "programmatic configuration", "kind": "file", "values": cfg.as_dict()}]):
         if layer["kind"] == "override":
             continue
@@ -268,7 +268,8 @@ def child_launch_config(cfg):
     overrides = []
     for item in cfg.__dict__.get("_explicit_overrides", []):
         selected = {key: deepcopy(value) for key, value in flatten_config_values(item).items()
-                    if key.startswith(("common.agent.", "multi.global.agent.", "multi.super.", "multi.sub."))}
+                    if key == "sandbox" or key.startswith(
+                        ("common.agent.", "multi.global.agent.", "multi.super.", "multi.sub.", "sandbox."))}
         if selected:
             overrides.append(selected)
     return {"layers": layers, "overrides": overrides}

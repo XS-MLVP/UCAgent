@@ -115,6 +115,24 @@ stage:
 
 环境变量替换发生在 YAML 加载时，例如 `$(PROJECT_LABEL: demo)`；`{DUT}` 和 `{OUT}` 等模板变量在配置解析时渲染。运行时应读取已解析的配置值。
 
+### UCAgent 验证子进程沙箱
+
+默认情况下，验证命令在本机运行。启用 `sandbox.enabled` 后，`RunBashCommand`、Skill 脚本和 Bash 检查器通过 `SandboxExecutor` 执行。应用程序自行启动的验证进程仍在本机运行。
+
+在 `~/.ucagent/setting.yaml`、工作区外的可信启动配置文件或启动覆盖项中设置沙箱。运行中的 Agent 在宿主进程内保存策略。工作区内的运行快照无法更改策略。
+
+```yaml
+sandbox:
+  enabled: true
+  backend: docker
+  image: "ghcr.nju.edu.cn/xs-mlvp/ucagent:latest"
+  network_mode: bridge
+```
+
+启用后，每个顶层命令使用一个临时容器；该命令启动的子进程沿用当前容器，避免嵌套 Docker。任务工作区以读写方式挂载；位于工作区外的 UCAgent 和已选插件 Python 源码根目录以只读方式挂载。容器根文件系统只读，临时目录使用 tmpfs，并移除 Linux capabilities。`bridge` 保留容器的出站网络访问；将 `network_mode` 设为 `none` 可禁网，`host` 可使用宿主网络。`extra_mounts` 可显式添加宿主机路径，默认只读。
+
+镜像需要预先构建或拉取到本机，并预装与当前 UCAgent 构建一致的项目依赖、pytest 和所需的编译器/仿真器。沙箱不会调用宿主机安装的可执行文件；可用 `container_path` 指定镜像内的额外工具目录。宿主环境变量默认不传入容器；许可证等确实需要的变量应逐项加入 `environment_allowlist`。插件可通过公开 API `register_sandbox_backend` 注册其他后端。当前仍在宿主机执行的边界包括 Code Agent 后端自身进程、`act4-run` 启动的 UCAgent 进程、插件发现/版本探测、应用内部管理仓库快照和索引的 Git 操作，以及 ToffeeUT 的 USDB 波形读取 CLI。通过 `RunBashCommand` 发出的命令仍交由沙箱执行。沙箱启用但 Docker daemon 或镜像不可用时，命令会失败并报告原因，不会改为本机执行。
+
 ### 组合 YAML 片段 { #yaml-fragments }
 
 将可复用的阶段放在声明文件旁的 `shared_stages.yaml` 中。目标文件以 YAML 映射为根，引用可以选取映射、列表或标量。

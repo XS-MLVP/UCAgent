@@ -54,6 +54,8 @@ The package root exports:
 
 `AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`.
 
+Use the root export `get_sandbox_executor(workspace)` to obtain the workspace’s `SandboxExecutor` and run verification commands with `run` or `popen`. For cancellation, start the process with `start_new_session=True` and call `terminate_process(process)`. Register a class implementing `SandboxBackend` with `register_sandbox_backend(name, backend)`.
+
 Version and package information retains `__version__`, `__author__`, `__email__`,
 `__description__`, `banner`, and `SOURCE_TREE_RUNTIME`. Package-location discovery
 may read `ucagent.__file__`; framework code imports version information from

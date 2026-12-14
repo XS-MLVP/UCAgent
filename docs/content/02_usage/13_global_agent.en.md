@@ -171,7 +171,7 @@ ucagent attach /absolute/path/to/session_dir --agent task-000001
 
 Attach connects to an existing instance without creating an Agent or rerunning a workflow. Closing the viewer does not stop tasks. Saved read-only status and messages remain viewable after task completion while Master is available; if Master is offline, reopen the project manager first.
 
-Same-root local Master discovery and verified local process execution are supported. Closing Global detaches from an existing external Master. When Global owns the Master, it ends referenced task executions and saves progress before closing. Reopening uses the same management space. Remote automatic discovery and managed-workflow container execution are not enabled. Workspace/process isolation is not an OS sandbox.
+Same-root local Master discovery and verified local process execution are supported. Closing Global detaches from an existing external Master. When Global owns the Master, it ends referenced task executions and saves progress before closing. Reopening uses the same management space. Remote automatic discovery and managed-workflow container execution are not enabled. Global workspace and process isolation alone are not an OS sandbox; see [Workflow Configuration](../03_develop/03_workflow.md#docker-sandbox-for-ucagent-verification-processes) for the optional Docker sandbox for UCAgent verification processes.
 
 ## Global Tools
 

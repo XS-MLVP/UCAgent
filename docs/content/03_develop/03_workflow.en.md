@@ -115,6 +115,24 @@ Common template variables:
 
 Environment variables are substituted during YAML loading, as in `$(PROJECT_LABEL: demo)`. Template variables such as `{DUT}` and `{OUT}` are rendered during configuration resolution. Use the resolved values at runtime.
 
+### Docker Sandbox for UCAgent Verification Processes
+
+Verification commands run locally by default. With `sandbox.enabled: true`, `RunBashCommand`, Skill scripts and Bash checkers run through `SandboxExecutor`. Verification processes launched directly by applications still run locally.
+
+Configure the sandbox in `~/.ucagent/setting.yaml`, a trusted startup configuration file outside the task workspace, or startup overrides. The Agent holds the policy in its host process. The workspace runtime snapshot cannot change it.
+
+```yaml
+sandbox:
+  enabled: true
+  backend: docker
+  image: "ghcr.nju.edu.cn/xs-mlvp/ucagent:latest"
+  network_mode: bridge
+```
+
+Each top-level command runs in a disposable container; child processes it starts reuse that container instead of nesting Docker. The task workspace is mounted read/write; UCAgent and selected plugin Python source roots outside that workspace are mounted read-only. The container root filesystem is read-only, `/tmp` uses tmpfs, and Linux capabilities are dropped. `bridge` allows outbound network access; set `network_mode` to `none` to disable networking or `host` to share the host network. `extra_mounts` explicitly adds host paths and defaults to read-only.
+
+Build or pull the image locally before enabling the sandbox; it must include dependencies matching the current UCAgent build, pytest, and any required compiler or simulator. `container_path` can add tool directories inside the image. Host environment variables are not forwarded by default; add only required values, such as license variables, to `environment_allowlist`. Plugins can register alternate backends through the public `register_sandbox_backend` API. Current host-side boundaries include Code Agent backend processes, the UCAgent process launched by `act4-run`, plugin discovery/version probes, application-internal Git operations for repository snapshots and index management, and the ToffeeUT USDB waveform-reader CLI. Commands issued through `RunBashCommand` still go through the sandbox. The sandbox does not call executables installed only on the host. If Docker or the configured image is unavailable, the command fails with an error instead of running locally.
+
 ### Compose YAML Fragments { #yaml-fragments }
 
 Place reusable stages in `shared_stages.yaml` alongside the declaring workflow. The target file has a YAML mapping at its root. A reference can select a mapping, list, or scalar.

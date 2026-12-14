@@ -146,6 +146,7 @@ launch:
     k8s_tolerations: []
     k8s_resources: {}
     extra_mounts: []                  # optional bind mounts, e.g. [{source: /host/path, target: /container/path}]
+
   default_env:
     - "OPENAI_MODEL"
     - "OPENAI_API_KEY"
@@ -172,6 +173,24 @@ launch:
     - "ANTHROPIC_DEFAULT_HAIKU_MODEL": "$ANTHROPIC_SML_MODEL"
     - "CLAUDE_CODE_SUBAGENT_MODEL": "$ANTHROPIC_SML_MODEL"
     - "CLAUDE_CODE_EFFORT_LEVEL": "max"
+
+# Optional isolation for UCAgent-managed verification subprocesses. The
+# external Code Agent backend continues to apply its own process permissions.
+sandbox:
+  enabled: false
+  backend: docker                       # custom backends can register through the Python API
+  image: "ghcr.nju.edu.cn/xs-mlvp/ucagent:latest"
+  network_mode: bridge                  # outbound access is allowed; use "none" to disable networking
+  python_executable: python3            # interpreter available inside the selected image
+  user: host                             # run as the host UID/GID where Docker supports it
+  read_only_rootfs: true
+  pids_limit: 512
+  memory_limit: ""
+  cpu_limit: 0
+  tmpfs_options: "rw,nosuid,nodev,size=4g,mode=1777"
+  container_path: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" # image base PATH; add tool directories as needed
+  environment_allowlist: []             # explicit host variables forwarded into verification containers
+  extra_mounts: []                       # explicit host paths only; read-only unless read_only: false
 
 skill:
   use_skill: true # Enable SKILL by default; override with --no-use-skill to disable

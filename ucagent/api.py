@@ -29,12 +29,17 @@ _EXPORTS = {
     'PluginLaunchHooks': ('ucagent.core.plugins', 'PluginLaunchHooks'),
     'PluginWorkflow': ('ucagent.core.plugins', 'PluginWorkflow'),
     'PreparationOptions': ('ucagent.core.workspace.preparation', 'PreparationOptions'),
+    'SandboxBackend': ('ucagent.core.execution.sandbox', 'SandboxBackend'),
+    'SandboxExecutor': ('ucagent.core.execution.sandbox', 'SandboxExecutor'),
     'UCTool': ('ucagent.core.tools.uctool', 'UCTool'),
     'VerifyAgent': ('ucagent.core.agent.execution', 'VerifyAgent'),
     'WorkspacePreparation': ('ucagent.core.workspace.preparation', 'WorkspacePreparation'),
     'resolve_agent_config': ('ucagent.core.agent.settings', 'resolve_agent_config'),
     'explain_agent_config': ('ucagent.core.agent.settings', 'explain_agent_config'),
     'load_runtime_config': ('ucagent.util.config', 'load_runtime_config'),
+    'get_sandbox_executor': ('ucagent.core.execution.sandbox', 'get_sandbox_executor'),
+    'terminate_process': ('ucagent.core.execution.sandbox', 'terminate_process'),
+    'register_sandbox_backend': ('ucagent.core.execution.sandbox', 'register_sandbox_backend'),
     'to_mcp_tool': ('ucagent.core.tools.uctool', 'to_mcp_tool'),
 }
 

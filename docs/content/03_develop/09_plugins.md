@@ -55,6 +55,8 @@ plugin:
 
 `AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`。
 
+插件使用根包的 `get_sandbox_executor(workspace)` 获取当前工作区的 `SandboxExecutor`，通过 `run` 或 `popen` 执行验证命令。需要取消时，使用 `start_new_session=True` 启动进程并调用 `terminate_process(process)`。用 `register_sandbox_backend(name, backend)` 注册实现 `SandboxBackend` 的后端类。
+
 版本和包信息保留 `__version__`、`__author__`、`__email__`、`__description__`、
 `banner` 和 `SOURCE_TREE_RUNTIME`。需要定位运行中的安装时，可以读取
 `ucagent.__file__`；框架内部从 `ucagent.version` 导入版本信息。

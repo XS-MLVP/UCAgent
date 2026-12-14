@@ -172,7 +172,7 @@ ucagent attach /absolute/path/to/session_dir --agent task-000001
 
 attach 连接已有运行实例，不创建 Agent 或重跑工作流。关闭查看窗口不停止任务。任务结束后，只要 Master 可用，仍可查看保存的只读状态和消息；Master 离线时需先重开项目管理服务。
 
-当前支持同根本地 Master 发现与经过验证的本地进程执行。连接已有外部 Master 时，关闭 Global 只脱离视图；Global 自己创建的 Master 则在退出前结束所引用任务的执行并保存进度。重开后继续复用同一管理空间。远程自动发现和受管工作流的容器执行尚未开放。工作区和进程隔离不等同于操作系统安全沙箱。
+当前支持同根本地 Master 发现与经过验证的本地进程执行。连接已有外部 Master 时，关闭 Global 只脱离视图；Global 自己创建的 Master 则在退出前结束所引用任务的执行并保存进度。重开后继续复用同一管理空间。远程自动发现和受管工作流的容器执行尚未开放。Global 的工作区和进程隔离本身不等同于操作系统沙箱；UCAgent 验证子进程的可选 Docker 沙箱见[工作流配置](../03_develop/03_workflow.md#ucagent-验证子进程沙箱)。
 
 ## Global 可用工具
 

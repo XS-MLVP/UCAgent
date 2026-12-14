@@ -9,6 +9,7 @@ from langchain_core.callbacks import (
     CallbackManagerForToolRun,
 )
 from pydantic import BaseModel, Field
+from ucagent.core.execution.sandbox import get_sandbox_executor
 
 import os
 import subprocess
@@ -31,6 +32,7 @@ class RunBashCommand(UCTool):
     )
     args_schema: type[BaseModel] = RunBashCommandInput
     workspace: str = Field(default=".", description="Workspace root directory.")
+    executor: object = Field(default=None, exclude=True, repr=False)
 
     def _run(self, 
              command: str, 
@@ -99,7 +101,8 @@ class RunBashCommand(UCTool):
         try:
             # Execute command
             # shell=True allows using pipes and other shell features
-            process = subprocess.run(
+            executor = self.executor or get_sandbox_executor(work_dir)
+            process = executor.run(
                 command,
                 cwd=work_dir,
                 timeout=timeout,
@@ -139,6 +142,7 @@ class RunBashCommand(UCTool):
         except Exception as e:
             return str_error(f"Execution failed: {str(e)}")
     
-    def __init__(self, workspace: str):
+    def __init__(self, workspace: str, executor=None):
         super().__init__()
         self.workspace = os.path.abspath(workspace)
+        self.executor = executor

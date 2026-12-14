@@ -90,6 +90,8 @@ def test_root_api_contains_only_declared_extension_types_and_metadata():
         "PluginLaunchContext", "PluginLaunchHooks",
         "PreparationOptions", "UCTool", "WorkspacePreparation", "load_runtime_config", "to_mcp_tool",
         "resolve_agent_config", "explain_agent_config",
+        "SandboxBackend", "SandboxExecutor", "get_sandbox_executor", "register_sandbox_backend",
+        "terminate_process",
         "__version__", "__author__", "__email__", "__description__", "banner", "SOURCE_TREE_RUNTIME",
     }
     assert set(ucagent.__all__) == expected

@@ -16,6 +16,7 @@ import yaml
 from pydantic import Field, BaseModel, field_validator
 
 import subprocess
+from ucagent.core.execution.sandbox import get_sandbox_executor
 from ucagent.core.tools.uctool import UCTool, ArgsSchema, EmptyArgs
 from ucagent.util.config import load_runtime_config
 from ucagent.util.log import warning
@@ -570,7 +571,8 @@ class RunSkillScript(UCTool):
             runner = _get_script_runner(self.workspace, script_path)
             argv = [runner, script_path, *parsed_args]
             try:
-                process = subprocess.run(
+                executor = getattr(self.agent, "sandbox_executor", None) or get_sandbox_executor(self.workspace)
+                process = executor.run(
                     argv,
                     shell=False,
                     check=True,

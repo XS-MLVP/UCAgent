@@ -937,7 +937,7 @@ def _set_config_path_value(cfg, dotted_key, value):
 
 
 def _merge_config_file(cfg, config_file, loaded_configs, renderer=None, loading_stack=None, append_keys=None,
-                       application_root=None):
+                       application_root=None, *, allow_sandbox=True):
     """
     Merge a config file into cfg, honoring include directives and load dedup.
     :param append_keys: Dotted keys whose effective str/list values after this
@@ -972,9 +972,12 @@ def _merge_config_file(cfg, config_file, loaded_configs, renderer=None, loading_
                     raise
                 continue
             _merge_config_file(cfg, include_config_file, loaded_configs, renderer, loading_stack,
-                               application_root=include_root)
+                               application_root=include_root, allow_sandbox=allow_sandbox)
 
         resolved = renderer.resolve_layer(data)
+        if not allow_sandbox and any(key == "sandbox" or key.startswith("sandbox.") for key in resolved):
+            raise ValueError("Put sandbox settings in trusted user configuration or startup overrides, "
+                             "outside the workspace configuration and its includes.")
         if renderer.discover or renderer.pending:
             # Positions only become meaningful after all list splices have been rendered.
             resolved = {
@@ -1141,14 +1144,14 @@ def get_config(
                     _set_config_path_value(cfg, dotted_key, framework_value)
         _merge_config_file(
             cfg, workflow_config_path, loaded_configs, renderer,
-            append_keys=WORKFLOW_APPEND_KEYS,
+            append_keys=WORKFLOW_APPEND_KEYS, allow_sandbox=False,
         )
 
     # 5. load workspace config
     if workspace is not None:
         cwd_setting_file = os.path.abspath(os.path.join(workspace, ".ucagent", "setting.yaml"))
         if os.path.isfile(cwd_setting_file):
-            _merge_config_file(cfg, cwd_setting_file, loaded_configs, renderer)
+            _merge_config_file(cfg, cwd_setting_file, loaded_configs, renderer, allow_sandbox=False)
         else:
             info(f"Workspace config file '{cwd_setting_file}' not found, ignore.")
 
@@ -1160,7 +1163,10 @@ def get_config(
         info(f"Default user config file '{config_file}' not found, ignore.")
     else:
         user_config_file_path = os.path.abspath(user_config_file_path)
-        _merge_config_file(cfg, user_config_file_path, loaded_configs, renderer)
+        allow_sandbox = workspace is None or not Path(user_config_file_path).resolve().is_relative_to(
+            Path(workspace).resolve()
+        )
+        _merge_config_file(cfg, user_config_file_path, loaded_configs, renderer, allow_sandbox=allow_sandbox)
 
     # 7. set override values
     if renderer.pending and cfg_override:

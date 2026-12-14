@@ -193,6 +193,16 @@ def prepare_task(agent, options):
             if loaded.python_import_root is not None else loaded.extra_python_import_roots
         )
     ]
+    from ucagent.core.execution.sandbox import SandboxExecutor, bind_workspace_executor
+    import ucagent as ucagent_package
+    ucagent_python_root = Path(ucagent_package.__file__).resolve().parents[1]
+    sandbox_settings = agent.cfg.get_value("sandbox", {})
+    agent.sandbox_executor = SandboxExecutor(
+        sandbox_settings,
+        workspace=agent.workspace,
+        python_roots=[ucagent_python_root, *plugin_python_import_roots],
+    )
+    agent._startup_cleanup.enter_context(bind_workspace_executor(agent.sandbox_executor))
     resources = prepare_resources(
         prepared, runtime_hooks=agent.plugin_runtime_hooks,
         plugin_python_import_roots=plugin_python_import_roots, config_file=agent.config_file,
@@ -323,7 +333,7 @@ def assemble_tools(agent, options):
         WorkDiff(agent.workspace),
         WorkCommit(agent.workspace),
         # bash tool
-        RunBashCommand(agent.workspace),
+        RunBashCommand(agent.workspace, executor=agent.sandbox_executor),
     ]
     agent.tool_list_task = agent.stage_manager.new_tools()
     agent.tool_list_ext = import_and_instance_tools(agent.cfg.get_value('ex_tools', []), ucagent.core.tools) + import_and_instance_tools(options.ex_tools, ucagent.core.tools) + agent.tool_skill
