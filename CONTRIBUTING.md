@@ -24,8 +24,10 @@ Thanks for your interest in contributing to UCAgent! This document explains how 
 - Update relevant documentation (README, guides, examples) when behavior or usage changes.
 
 Run `make unittest PYTHON=python` from the repository root after installing
-UCAgent, pytest, and Node.js. See [test dependencies](tests/README.md) for
-optional integrations and how CI handles unavailable tools.
+UCAgent, pytest, and Node.js. This covers the framework and JavaScript. For
+application or plugin changes, also run the affected extension's own tests.
+See [test commands and dependencies](tests/README.md) for the separate
+ToffeeUT command and optional integrations.
 
 ## Coding Standards
 

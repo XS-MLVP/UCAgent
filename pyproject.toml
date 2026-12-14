@@ -8,8 +8,11 @@ description = "UnityChip Verification Agent - AI-powered hardware verification t
 authors = [
     {name = "XS-MLVP", email = "unitychip@bosc.ac.cn"},
 ]
-license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE.md"]
+license = "Apache-2.0 AND MPL-2.0"
+license-files = [
+    "LICENSE", "NOTICE.md",
+    "ucagent/applications/ToffeeUT/src/toffee_ut/skills/ucv4xs-workflow/references/LICENSE-MPL-2.0.txt",
+]
 readme = "README.en.md"
 requires-python = ">=3.11"
 classifiers = [
