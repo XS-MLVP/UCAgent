@@ -88,7 +88,7 @@ def test_launcher_dry_run_and_immutable_configuration(tmp_path, monkeypatch, cap
         assert json.loads(output) == banner and "must-not-appear-in-banner" not in output
         assert argv == command
         parsed = get_args(argv[1:])
-        assert parsed.application == "act4" and parsed.workflow == workflow
+        assert parsed.applications == [f"act4:{workflow}"]
         assert parsed.backend == "codex" and parsed.loop and parsed.exit_on_completion
         assert parsed.mcp_server_no_file_tools
         calls.append(argv)
@@ -104,6 +104,11 @@ def test_launcher_dry_run_and_immutable_configuration(tmp_path, monkeypatch, cap
     with pytest.raises(SystemExit):
         run_config.main([str(source)])
     assert len(calls) == 2
+    from ucagent.core.agent.configuration import resolve_task_configuration
+    parsed = get_args(command[1:])
+    resolved = resolve_task_configuration(parsed.workspace, parsed.dut, config_file=parsed.config,
+                                          applications=parsed.applications, output=parsed.output)
+    assert resolved.cfg.get_value("act4_run.workflow") == workflow
 
 
 def test_workflow_mismatch_and_missing_config_fail(tmp_path):

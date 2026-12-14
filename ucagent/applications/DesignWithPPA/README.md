@@ -14,35 +14,26 @@ Python 发行包名为 `ucagent-design-with-ppa`，插件 ID 为 `design-with-pp
 
 ## 构建与安装
 
-安装已发布版本：
+使用同一检出的配套源码时，从 UCAgent 仓库根目录安装和验证。核心已声明 `uc-toffee[runner]` 和 `pylibfst`，另装 `vcdvcd`。若源码的核心版本号尚未达到应用声明的下限，这里的 `--no-deps` 可避免 pip 换成另一份核心：
 
 ```bash
-python3 -m pip install ucagent-design-with-ppa
-ucagent --list-apps
-ucagent --validate-plugin design-with-ppa
+python3 -m pip install -e . 'vcdvcd>=2.3.5,<3'
+python3 -m pip install --no-deps -e ./ucagent/applications/DesignWithPPA
+make -C ucagent/applications/DesignWithPPA validate
 ```
 
 在同一 Python 环境安装和启动 `ucagent`。安装包通过 `ucagent.plugins` 注册应用；
 启动时使用 `--application design-with-ppa:unit-design-tdd` 或 `--application design-with-ppa:repo-module-tdd`。
 
-从源码构建并安装：
+若环境中已安装符合 `UCAgent>=2.4.0,<3.0.0` 的核心，也可从仓库根目录构建并安装独立 wheel：
 
 ```bash
 cd ucagent/applications/DesignWithPPA
 python3 -m pip install build
 python3 -m build .
 python3 -m pip install dist/ucagent_design_with_ppa-*.whl
+ucagent --list-apps
 ucagent --validate-plugin design-with-ppa
-```
-
-开发尚未发布、依赖本轮 ToffeeUT 接口的版本时，在同一检出中运行框架与应用：
-
-```bash
-cd <UCAgent repository root>
-python3 -m pip install -e . 'vcdvcd>=2.3.5,<3'
-cd ucagent/applications/DesignWithPPA
-python3 -m pip install --no-deps -e .
-make validate
 ```
 
 设计工作流使用 Picker 和 Verilator 构建 RTL 仿真，使用 Yosys 做综合检查或模块接口提取。Verilog 模式的行覆盖率还需要 `verilator_coverage`；Chisel 模式使用锁定的 Chisel 7.15.0（Scala 2.13.18）、JDK 17 及 Mill 0.4.2。

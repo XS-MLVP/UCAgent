@@ -180,7 +180,7 @@ def main(argv=None) -> int:
             raise ValueError("Run configuration must not be written through symlinks")
         if not native.exists() and any((native.parent / name).exists() for name in ("ucagent_info.json", "runtime_config.json")):
             raise ValueError("Workspace contains a run without this generation configuration; use a new workspace")
-        command = ["ucagent", "act4", str(workspace), settings["suite"], "--workflow", settings["workflow"],
+        command = ["ucagent", str(workspace), settings["suite"], "--application", f"act4:{settings['workflow']}",
                    "--config", str(native), "--output", settings["output"], "--backend", "codex",
                    "--mcp-server-no-file-tools", "--mcp-server-port", str(settings["runtime"]["mcp_port"]), "--loop", "--exit-on-completion"]
         print(json.dumps({"configuration": settings, "command": command, "input_file": str(source)}, ensure_ascii=False, indent=2), flush=True)

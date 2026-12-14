@@ -71,6 +71,7 @@ from formal.skills.lib.formal_tools import (
     generate_planning_doc,
     generate_basic_info_doc,
     generate_summary_doc,
+    render_formal_environment,
     get_primary_clock_reset,
     validate_extra_config_against_design,
 )
@@ -185,7 +186,9 @@ class BasicInfoStructureChecker(BaseFormalChecker):
         for key in mapping_keys:
             if not isinstance(basic_info.get(key), dict):
                 errors.append(f"basic_info.{key} must be a mapping")
-        list_keys = ("core_functions", "correctness_requirements", "parameters", "parameter_impact")
+        if not isinstance(basic_info.get("parameters"), list):
+            errors.append("basic_info.parameters must be a list of parameter mappings")
+        list_keys = ("core_functions", "correctness_requirements", "parameter_impact")
         for key in list_keys:
             if not isinstance(basic_info.get(key), list):
                 errors.append(f"basic_info.{key} must be a list")
@@ -417,31 +420,12 @@ class PropertyStructureChecker(BaseFormalChecker):
                 suggestion="Fill each check_points[].sva_body in .formal_records.yaml per guide_doc/sva_property.md."
             )
 
-        # All CKs have implementation in YAML -> Trigger Rendering
+        if not ck_count:
+            return self._fail("No check points in .formal_records.yaml; complete the specification first.")
         try:
-            import subprocess
-            env_script = os.path.join(
-                os.path.dirname(os.path.abspath(__file__)),
-                "..", "lang", "zh", "skills", "formal", "sva-gen",
-                "scripts", "generate_formal_env.py"
-            )
-            env_script = os.path.normpath(env_script)
-            if os.path.exists(env_script):
-                result = subprocess.run(
-                    ["python3", env_script, "--mode", "full"],
-                    capture_output=True, text=True,
-                    env={**os.environ, "DUT": self.dut_name},
-                    timeout=30,
-                )
-
-                if result.returncode == 0:
-                    info(f"Successfully rendered checker/wrapper artifacts from YAML.")
-                else:
-                    return self._fail(f"Render failed: {result.stderr[:200]}")
-            else:
-                return self._fail(f"Render script not found at {env_script}")
-        except Exception as e:
-            return self._fail(f"Error during rendering: {e}")
+            render_formal_environment(self.paths, records)
+        except (OSError, ValueError) as e:
+            return self._fail(f"Error during rendering: {e}", suggestion="Check the DUT module header and .formal_records.yaml, then retry Check.")
 
         return self._pass(
             f"✅ All {ck_count} SVA properties implemented in YAML and rendered to SV files."
@@ -473,27 +457,10 @@ class ScriptGenerationChecker(BaseFormalChecker):
             )
 
         try:
-            import subprocess
-            env_script = os.path.join(
-                os.path.dirname(os.path.abspath(__file__)),
-                "..", "lang", "zh", "skills", "formal", "sva-gen",
-                "scripts", "generate_formal_env.py"
-            )
-            env_script = os.path.normpath(env_script)
-            result = subprocess.run(
-                ["python3", env_script, "--mode", "full"],
-                capture_output=True, text=True,
-                env={**os.environ, "DUT": self.dut_name},
-                timeout=30,
-            )
-            if result.returncode != 0:
-                return self._fail(
-                    "❌ Failed to render formal environment from YAML",
-                    details=result.stderr[:400] or result.stdout[:400],
-                    suggestion="Check basic_info/spec/extra_config.tcl fields in .formal_records.yaml.",
-                )
-        except Exception as e:
-            return self._fail(f"❌ Failed to render formal environment: {e}")
+            render_formal_environment(self.paths, records)
+        except (OSError, ValueError) as e:
+            return self._fail(f"❌ Failed to render formal environment: {e}",
+                              suggestion="Check the DUT module header and basic_info/spec/extra_config.tcl in .formal_records.yaml.")
 
         # --- Step 1: TCL keyword check ---
         info("📝 Step 1/2: Checking TCL script keywords...")
@@ -995,30 +962,6 @@ class CounterexampleTestgenChecker(BaseFormalChecker):
         ctx = FormalStageContext.get_or_create(self)
         rtl_bugs = ctx.get_rtl_bug_properties(analysis_path)
         info(f"Found {len(rtl_bugs)} RTL_BUG properties from analysis document")
-
-        # --- Auto Scaffolding: Counterexample test file ---
-        if rtl_bugs and not os.path.exists(test_path):
-            try:
-                import subprocess
-                cex_script = os.path.join(
-                    os.path.dirname(os.path.abspath(__file__)),
-                    "..", "lang", "zh", "skills", "formal", "cex-gen",
-                    "scripts", "init_test_file.py"
-                )
-                cex_script = os.path.normpath(cex_script)
-                if os.path.exists(cex_script):
-                    result = subprocess.run(
-                        ["python3", cex_script],
-                        capture_output=True, text=True,
-                        env={**os.environ, "DUT": self.dut_name},
-                        timeout=30,
-                    )
-                    if result.returncode == 0:
-                        info(f"🏗️ Automatically scaffolded counterexample test file: {test_path}")
-                    else:
-                        info(f"Warning: cex-gen init script returned {result.returncode}: {result.stderr[:200]}")
-            except Exception as e:
-                warning(f"Failed to auto-scaffold counterexample test file: {e}")
 
         # Step 2: Check test file existence
         if not os.path.exists(test_path):

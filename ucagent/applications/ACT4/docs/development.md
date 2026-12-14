@@ -6,7 +6,7 @@
 `ucagent.plugins` entry point 支持安装态发现；两者指向相同 provider。
 
 发行包 `ucagent-act4` 当前版本为 `0.1.0`，Python 包名为 `ucagent_act4`。声明的依赖范围是 Python `>=3.11`、UCAgent `>=2.0.0,<3.0.0`；版本范围不代替 CLI 兼容性验证。
-三个入口使用应用 ID `act4`；两个生成入口的 `act4-run run.yaml` 及其当前启动限制见[运行配置](run-configuration.md#启动和复用)，香山独立交付。
+三个入口使用应用 ID `act4`；两个生成入口的 `act4-run run.yaml` 启动与复用步骤见[运行配置](run-configuration.md#启动和复用)，香山独立交付。
 
 ```text
 ucagent/applications/ACT4/

@@ -20,7 +20,7 @@ python3 -m pip install ./ucagent/applications/Formal
 ucagent --validate-plugin formal
 ```
 
-`--validate-plugin` 只验证应用能否加载。执行 SVA 证明需要另行准备华大九天 FormalMC（可执行文件 `FormalMC` 在 `PATH` 上，厂商授权和运行环境可用）。Python 包和仓库的 Docker 镜像均不提供 FormalMC。自动渲染阶段调用 `python3`，请保证它指向已装好 UCAgent 及其依赖的环境。
+`--validate-plugin` 只验证应用能否加载。属性检查会根据 RTL 和 `.formal_records.yaml` 生成 checker、wrapper 和 TCL；执行 SVA 证明还需另行准备华大九天 FormalMC（可执行文件 `FormalMC` 在 `PATH` 上，厂商授权和运行环境可用）。Python 包和仓库的 Docker 镜像均不提供 FormalMC。
 
 ## 选用方式
 

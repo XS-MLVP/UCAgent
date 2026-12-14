@@ -84,8 +84,8 @@ stage:
   - name: handoff_scope
     desc: 从香山功能确定 ACT 范围并优先发现上游资产
     task:
-      - 阅读 guide_doc/act4_xiang_shan_handoff_guide.md section 1；资源已由 prepare_resources 准备，调用 ACT4Resources 的 list/read 分析共享源码，不再 clone。
-      - 读取 {OUT}/intermediate/{DUT}/handoff/acquisition-paths.json 中的实际路径，分析用户指定的香山模块，不把物理模块名直接当 ACT suite 名。
+      - 阅读 guide_doc/act4_xiang_shan_handoff_guide.md section 1；用 ACT4Resources(action="status") 核对 prepare_resources 准备的实际来源，再用 list/read 分析共享源码，不再 clone。
+      - 依据用户指定的香山模块拆分架构可观察功能，不把物理模块名直接当 ACT suite 名。
       - 依据模块源码、相关指令和功能别名调用 Check(stage_args={"action":"discover","queries":["功能或ISA关键词"]})；检查 discovery.json 中候选计划、覆盖定义、映射和生成器，必要时扩大查询。
       - 创建 scope.yaml，对每个架构功能记录香山依据、ACT suites/部分、实际检索、上游已具备和缺失内容、复用或补全决定。微架构场景与生成流程不支持的缺口写 unavailable 和具体原因。
       - 上游足够时只能 reuse；需补全时优先检查用户本地资产。只有确实可由生成入口创建的新 suite 缺项才声明 generation_jobs，填写 generation_style，并说明测试结构、trap 需求、原生计划和 ISA 输入的适用条件。普通 Check 后 Complete。

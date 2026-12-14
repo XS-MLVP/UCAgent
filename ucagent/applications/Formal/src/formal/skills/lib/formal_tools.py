@@ -9,6 +9,7 @@ import subprocess
 import yaml
 import time
 import hashlib
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Set, Union
 import psutil
 
@@ -57,6 +58,7 @@ __all__ = [
     "set_nested_value",
     "append_nested_value",
     "incremental_merge_checker",
+    "render_formal_environment",
     "auto_scaffold_analysis_entries",
     "auto_scaffold_bug_entries",
     "parse_signal_declaration",
@@ -562,7 +564,9 @@ def _render_to_file(template_name: str, context: dict, output_path: str) -> bool
         env.filters['indent'] = indent_filter
         
         template = env.from_string(template_content)
-        rendered = ensure_markdown_heading_spacing(template.render(**context))
+        rendered = template.render(**context)
+        if template_name.endswith('.md'):
+            rendered = ensure_markdown_heading_spacing(rendered)
         if not rendered.strip():
             raise ValueError("Rendered document is empty")
         with open(output_path, 'w', encoding='utf-8') as f:
@@ -721,6 +725,7 @@ def update_records_sva_body(records: FormalRecords, im: dict) -> bool:
     return c
 
 def incremental_merge_checker(records: FormalRecords, sv_path: str, port_info: Optional[List[Tuple[str, str]]] = None, mode: str = "full") -> str:
+    """Write the complete checker or append missing properties, returning the resulting SV source."""
     # 1. Prepare common data
     check_points_data = []
     if records.spec:
@@ -772,7 +777,8 @@ def incremental_merge_checker(records: FormalRecords, sv_path: str, port_info: O
             "reset_disable_expr": cr_ctx["reset_disable_expr"],
             "clock_reset_aliases": cr_ctx["aliases"],
         }
-        _render_to_file("tests/checker.sv", context, sv_path)
+        if not _render_to_file("tests/checker.sv", context, sv_path):
+            raise ValueError(f"Could not render {sv_path}")
         with open(sv_path, 'r', encoding='utf-8') as f: return f.read()
 
     # 3. Case: Append Mode (Stages 6-7)
@@ -805,6 +811,59 @@ def incremental_merge_checker(records: FormalRecords, sv_path: str, port_info: O
             warning(f"Could not find 'endmodule' in {sv_path}, skipping append.")
 
     return sc
+
+
+def render_formal_environment(paths: FormalPaths, records: FormalRecords, mode: str = "full") -> None:
+    """Render the checker, wrapper and TCL from the same records for stages and the optional Skill."""
+    if not records or records.dut != paths.dut:
+        raise ValueError(f"Expected records for {paths.dut} in {paths.records_yaml}")
+    root = Path(paths.rtl_dir)
+    header = re.compile(rf"\bmodule\s+{re.escape(paths.dut)}\s*(?:#\s*\(.*?\)\s*)?\((.*?)\)\s*;", re.S)
+    for path in sorted(root.glob('*.v')) + sorted(root.glob('*.sv')):
+        match = header.search(path.read_text(encoding='utf-8', errors='ignore'))
+        if match:
+            break
+    else:
+        raise ValueError(f"Cannot find the module header for {paths.dut} in {root}/*.v or *.sv")
+    ports = []
+    for definition in match.group(1).split(','):
+        declaration = ' '.join(definition.split())
+        name = re.search(r'([A-Za-z_][A-Za-z0-9_]*)$', declaration)
+        if name:
+            if not re.match(r'^(input|output|inout)\b', declaration):
+                declaration = 'input ' + declaration
+            ports.append((name[1], declaration))
+
+    os.makedirs(paths.tests, exist_ok=True)
+    incremental_merge_checker(records, paths.checker, port_info=ports, mode=mode)
+    if mode == 'full' or not os.path.exists(paths.wrapper):
+        cr = build_clock_reset_alias_context(records)
+        controls = {cr[key] for key in ('env_clock', 'env_reset', 'actual_clock', 'actual_reset')}
+        whitebox = build_whitebox_signal_context(records.spec.whitebox_signals if records.spec else None)
+        internal, connections = [], []
+        for key in ('clock', 'reset'):
+            if cr['has_' + key]:
+                connections.append(cr['env_' + key])
+        for name, declaration in ports:
+            if name not in controls:
+                signal = re.sub(r'^(input|output|inout)\s+', '', declaration)
+                internal.append(signal if re.match(r'^(logic|wire|reg)\b', signal) else 'logic ' + signal)
+                connections.append(name)
+        connections.extend(signal['name'] for signal in whitebox)
+        context = {
+            'DUT': paths.dut, 'internal_decls': internal,
+            'dut_connections': [f'.{name}({name})' for name, _ in ports],
+            'checker_connections': [f'.{name}({name})' for name in connections],
+            'parameter_items': list((records.spec.parameters or {}).items()) if records.spec else [],
+            'whitebox_signals': whitebox, 'clock_signal': cr['env_clock'], 'reset_signal': cr['env_reset'],
+            'has_clock': cr['has_clock'], 'has_reset': cr['has_reset'], 'clock_reset_aliases': cr['aliases'],
+        }
+        if not _render_to_file('tests/wrapper.sv', context, paths.wrapper):
+            raise ValueError(f'Could not render {paths.wrapper}')
+    if mode == 'full' or not os.path.exists(paths.tcl):
+        context = {'DUT': paths.dut, 'extra_config': records.extra_config, 'basic_info': records.basic_info or {}}
+        if not _render_to_file('tests/formal.tcl', context, paths.tcl):
+            raise ValueError(f'Could not render {paths.tcl}')
 
 
 
