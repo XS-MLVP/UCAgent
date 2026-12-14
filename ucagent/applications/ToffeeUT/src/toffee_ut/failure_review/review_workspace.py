@@ -8,7 +8,7 @@ import re
 import shutil
 
 from ..workspace.specifications import contracts, read_spec
-from .report_index import ISSUE_TEXT_FIELDS, case_report_identity, case_slug
+from .report_index import ISSUE_TEXT_FIELDS, case_report_identity, case_slug, validate_rtl_issue
 from ..simulation.build_receipts import (
     matches_native_build,
     native_build_records,
@@ -20,7 +20,7 @@ from .report_documents import FOLLOWUP_FILES, case_result, reader_report, write_
 from ..workspace.layout import project_layout
 from ..workspace.paths import cached_digest, direct_path as _direct, local_path, source_identity, write_json
 from ..workspace.project_setup import check_layout
-from ..simulation.pytest_runner import RunSourceStale, archived_run
+from ..simulation.pytest_runner import RunNotApplicable, RunSourceStale, archived_run
 
 
 _RTL = {'.v', '.sv', '.vh', '.svh'}
@@ -188,14 +188,19 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
                 raise ReviewUnavailable('historical_only', message + f' 原配方不可核验：{error}') from error
             if build['credit'] != 'historical-package-files':
                 raise ReviewUnavailable('historical_only', message + ' 没有可核验的原构建配方。')
-            raise ReviewUnavailable('rebuild_required', message + ' 可按原配方重建并记录新运行；不要改旧回执。')
+            raise ReviewUnavailable('rebuild_required', message + ' 请操作者从本次复核中移除此例；'
+                                    '如需重新验证，在单元测试任务按原配方重建并记录新运行，不替换原件。')
     try:
         checked = archived_run(workspace, project, run, current=True)
-    except RunSourceStale as error:
+    except RunNotApplicable as error:
         if not expected:
             raise
-        raise ReviewUnavailable('incomparable', f'{run}：原输入与当前工程不同（{", ".join(error.changed[:5])}）。'
-                                '找回原测试、规格和原 DUT；否则只能保留历史，不把新运行当作原版。') from error
+        # A managed review is pinned to the original run; a fresh full run cannot replace it.
+        if isinstance(error, RunSourceStale):
+            detail = f'原输入与当前工程不同（{", ".join(error.changed[:5])}）。找回原测试、规格和原 DUT。'
+        else:
+            detail = '执行环境或原生构建输入与原运行不同。请操作者恢复原运行环境和原 DUT 包后重试。'
+        raise ReviewUnavailable('incomparable', f'{run}：{detail}未恢复前只保留历史，不把新运行当作原版。') from error
     check_layout(root)
     record, cases = checked['record'], checked['cases']
     if expected:
@@ -324,12 +329,14 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
         raise ReviewUnavailable('incomparable', f'{run}：原配方未绑定可编辑的 RTL 输入。')
     _, requirements = contracts(workspace, dut, project)
     independent_sources = {}
+    confirmed_requirements = {}
     for row in requirements.values():
         if row['basis'] == 'confirmed':
             name = row['source'].split('#', 1)[0]
             if name not in copies:
                 raise ValueError(f'原始运行没有绑定独立来源：{name}。')
             independent_sources[name] = copies[name]
+            confirmed_requirements[row['id']] = name
     if preflight:
         for report, _, _, _, origin in selected.values():
             if not origin:
@@ -360,6 +367,15 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
         handoff = {}
         for node, (report, report_sha, folder, issue, origin) in sorted(selected.items()):
             dest = output / 'handoff' / Path(run).name / registered[node]['case']
+            if issue.get('classification') == 'rtl':
+                # A prior label cannot stand in for the original node's recorded observation.
+                try:
+                    validate_rtl_issue(workspace, dut, project, checked, requirements, issue, report)
+                except (ValueError, OSError):
+                    # Still allow an inconclusive review or a fresh verified replay observation.
+                    pass
+                else:
+                    registered[node]['rtl_requirement'] = issue['requirement']
             if origin:
                 files = origin['files']
                 dest.mkdir(parents=True)
@@ -389,6 +405,7 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
         plan = {'schema_version': 3, 'dut': dut, 'project': project, 'mode': mode, 'original_run': record['run'], 'seed': seed,
                  'nodes': registered, 'source_identity': sources,
                  'extra_inputs': extra, 'independent_sources': independent_sources,
+                 'confirmed_requirements': confirmed_requirements,
                  'line_coverage_required': record['line_coverage_required'],
                  'reports': {node: selection[1] for node, selection in selected.items()},
                 'recipe': recipe, 'rtl_inputs': rtl_inputs, 'handoff_files': handoff,
@@ -415,7 +432,8 @@ def load_review(workspace):
             or not isinstance(plan.get('dut'), str) or not plan['dut'].isidentifier()
             or type(plan.get('seed')) is not int or not 1 <= plan['seed'] < 2**31
             or type(plan.get('line_coverage_required')) is not bool or not isinstance(plan.get('extra_inputs'), list)
-            or not all(isinstance(plan.get(k), dict) for k in ('nodes', 'reports', 'source_identity', 'handoff_files', 'rtl_inputs', 'independent_sources'))
+            or not all(isinstance(plan.get(k), dict) for k in ('nodes', 'reports', 'source_identity', 'handoff_files',
+                                                               'rtl_inputs', 'independent_sources', 'confirmed_requirements'))
             or not plan['nodes'] or plan['nodes'].keys() != plan['reports'].keys() or not plan['source_identity']
             or 'recipe' not in plan or (plan['recipe'] is not None and not isinstance(plan['recipe'], dict))):
         raise ValueError(f'{path}：需要 schema_version 3、原始 run、seed、节点和来源清单；{retry}')

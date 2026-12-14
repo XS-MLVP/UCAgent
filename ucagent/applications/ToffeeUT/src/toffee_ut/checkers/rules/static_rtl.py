@@ -34,7 +34,8 @@ class _StaticReview:
             return None, ctx.failure(
                 "UT_STATIC_REVIEW_INCOMPLETE",
                 f"静态分析阶段还没有这些来源的当前 Check 记录：{missing[:12]}。{issue}".rstrip(),
-                f"逐个阅读列出的来源，并在 {path} 中记录其路径和审阅内容；格式见 guide_doc/ut_static_review.md。",
+                "若在后续阶段，用 Status 核对索引并用 GoToStage 返回 static_bug_analysis。"
+                f"逐个阅读列出的来源，在 {path} 记录路径和审阅内容，再按 guide_doc/ut_static_review.md 调用 Check。",
                 artifact=path, observed={"unreviewed_sources": missing[:12]},
                 expected="One current review entry for every inventoried RTL source")
         candidates = sources["document"].get("candidates")
@@ -101,6 +102,7 @@ def static_validation(ctx):
     review_rel = review.path
     identifiers = set()
     rtl_claims = []
+    refutations = []
     for row in review.candidates:
         if failure := review.candidate_problem(ctx, row, identifiers):
             return failure
@@ -120,7 +122,21 @@ def static_validation(ctx):
                 artifact=review_rel, observed={"candidate": row["id"]})
         if row['status'] == 'rtl':
             rtl_claims.append(row)
+        elif row['status'] == 'ruled-out':
+            refutations.append(row)
         identifiers.add(row['id'])
+
+    if refutations:
+        from ...verification_report.summary import unverified_refutations
+
+        missing = unverified_refutations(ctx.workspace, ctx.dut, ctx.project, refutations, ctx.requirements, ctx.scenarios)
+        if missing:
+            return ctx.failure(
+                'UT_STATIC_REFUTATION_MISSING', f'候选 {missing[:12]} 缺少可核对的运行反证。',
+                '按 guide_doc/ut_static_review.md 填写已确认的 requirement、可区分假设的 active scenario、当前有效的 '
+                'run 和执行此场景的原生 PASS 用例 nodeids；在 evidence 中说明实际观察和独立比较。反证不足时保留 '
+                'unconfirmed，说明原因与下一实验。然后重新 Check。',
+                artifact=review_rel, observed={'candidates': missing[:12], 'total': len(missing)})
 
     if not rtl_claims:
         return review.success(ctx)

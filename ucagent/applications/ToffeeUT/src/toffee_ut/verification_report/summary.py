@@ -3,16 +3,17 @@
 from collections import Counter
 import hashlib
 import json
+import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from ..failure_review.report_index import scan_current_issues
 from ..simulation.build_receipts import matches_native_build, native_build_records, selected_wrapper
-from ..simulation.pytest_runner import current_case_runs, current_run
+from ..simulation.pytest_runner import archived_run, current_case_runs, current_run
 from ..workspace.layout import project_layout
 from ..workspace.paths import file_revision, local_path
 from ..workspace.specifications import contracts, read_spec, verification_plan
-from ..workspace.testbench_analysis import non_verifying_cases
+from ..workspace.testbench_analysis import checkpoint_tokens, non_verifying_cases
 from .rendering import SUMMARY_JSON, machine_summary, render_summary, summary_block_slice
 
 
@@ -83,6 +84,49 @@ def targeted_conflicts(workspace, dut, project, checked):
     return sorted(conflicts, key=lambda row: (row["nodeid"], row["run"]))
 
 
+def unverified_refutations(workspace, dut, project, candidates, requirements, scenarios):
+    """Require a comparison and a current native PASS for the specific discriminating scenario."""
+    runs, missing = {}, []
+    wrapper = selected_wrapper(project_layout(workspace, dut, project))
+    for row in candidates:
+        run, nodes, requirement = row.get('run'), row.get('nodeids'), row.get('requirement')
+        scenario, evidence = row.get('scenario'), row.get('evidence')
+        # A verdict repeated as prose does not describe what was observed.
+        words = set(re.findall(r'[^\W_]+', evidence.casefold())) if isinstance(evidence, str) else set()
+        if (not words.difference({'ok', 'pass', 'passed', 'fail', 'failed', 'ruled', 'out', 'success',
+                                  '通过', '失败', '成功', '已通过', '已排除', '测试通过', '验证通过'})
+                or not isinstance(requirement, str) or requirements.get(requirement, {}).get('basis') != 'confirmed'
+                or not isinstance(scenario, str) or scenarios.get(scenario, {}).get('status') != 'active'
+                or scenarios[scenario]['requirement'] != requirement
+                or not isinstance(run, str) or not isinstance(nodes, list) or not nodes
+                or not all(isinstance(node, str) for node in nodes) or len(set(nodes)) != len(nodes)):
+            missing.append(row.get('id'))
+            continue
+        # A targeted experiment is valid too, provided its recorded inputs are still current.
+        if run not in runs:
+            try:
+                runs[run] = archived_run(workspace, project, run)
+            except (ValueError, OSError, KeyError, TypeError):
+                runs[run] = None
+        checked = runs[run]
+        if not checked or checked['record']['dut'] != dut:
+            missing.append(row.get('id'))
+            continue
+        builds = native_build_records(checked['manifest'])
+        for node in nodes:
+            case = checked['cases']['cases'].get(node)
+            if (not case or case['selftest'] or case['status'] != 'PASS'
+                    or scenario not in case['scenarios']
+                    or not any(matches_native_build(identity, build, wrapper)
+                               for identity in case['native_duts'] for build in builds)):
+                missing.append(row.get('id'))
+                break
+        else:
+            if non_verifying_cases(workspace, project, nodes):
+                missing.append(row.get('id'))
+    return missing
+
+
 def delivery_data(workspace, dut, project, *, line_coverage_required=None, thresholds=None, seed=None):
     """Compute verdict, unproved scope and classified failures without changing raw results."""
     root, requirements = contracts(workspace, dut, project)
@@ -116,9 +160,11 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
         static_candidates = [{"id": row.get("id"), "status": row.get("status"), "source": row.get("source")}
                              for row in static_review.get("candidates", [])]
         # A static RTL claim alone cannot establish a current measured failure or a clean result.
-        excluded.extend(f"static:{row.get('id')}" for row in static_review.get('candidates', [])
-                        if row.get('status') != 'ruled-out' or not isinstance(row.get('evidence'), str)
-                        or not row['evidence'].strip())
+        candidates = static_review.get('candidates', [])
+        refutations = [row for row in candidates if row.get('status') == 'ruled-out']
+        unresolved = unverified_refutations(workspace, dut, project, refutations, requirements, scenarios) if refutations else []
+        excluded.extend(f"static:{row.get('id')}" for row in candidates
+                        if row.get('status') != 'ruled-out' or row.get('id') in unresolved)
     else:
         static_candidates = []
         problems.append("static_review_missing")
@@ -151,7 +197,7 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
             problems.append('native_line_coverage_run_required')
         elif native_coverage["review"]["state"] != "complete":
             problems.append("native_line_coverage_review_" + native_coverage["review"]["state"])
-    functional_coverage = {"groups": [], "covered": False}
+    functional_coverage = {"groups": [], "covered": False, "state": "missing_report"}
     functional_artifacts = [row for row in checked["manifest"].get("artifacts", []) if row["kind"] == "functional"]
     if functional_artifacts:
         from toffee import CoverageDatabase
@@ -168,7 +214,38 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
         if file_revision(path) != revision:
             raise ValueError(f"读取功能覆盖率期间文件发生了变化，登记摘要与当前内容不一致：{path}；"
                              "请确认没有并发改写后重新汇总。")
-        functional_coverage = {"covered": report["covered"], "coverage": report["coverage"],
+        # The database percentage covers recorded groups only. Missing design
+        # checkpoints must still block delivery, even at 100% reported coverage.
+        design = read_spec(root / layout["design_spec"], "design", dut)
+        checkpoints = design.get("checkpoints", [])
+        if not isinstance(checkpoints, list) or any(not isinstance(row, dict) or not isinstance(row.get("id"), str)
+                                                    or not row["id"].strip() for row in checkpoints):
+            raise ValueError(f"{layout['design_spec']}：checkpoints 应是包含非空 id 的条目列表；"
+                             "请按 guide_doc/ut_contracts.md 修复设计检查点。")
+        required = {row["id"] for row in checkpoints}
+        recorded = set()
+        for group in report["groups"]:
+            schema = group["schema"]
+            if group["samples"]:
+                recorded.update(checkpoint_tokens(schema.get("description", "")))
+            sampled = {point["name"] for point in group["points"] if point["samples"]}
+            for definition in schema["points"]:
+                if definition["name"] in sampled:
+                    recorded.update(checkpoint_tokens(definition.get("description", "")))
+        missing_ids = sorted(required - recorded)
+        declared_groups = checked["manifest"].get("functional_groups")
+        if not report["groups"]:
+            state = "empty_report"
+        elif type(declared_groups) is not int or declared_groups != len(report["groups"]):
+            state = "group_count_mismatch"
+        elif any(not group['collection_complete'] or group['has_illegal'] for group in report['groups']):
+            state = "invalid_collection"
+        elif missing_ids:
+            state = "missing_checkpoints"
+        else:
+            state = "complete" if report["covered"] else "unmet_goals"
+        functional_coverage = {"covered": state == "complete", "state": state, "coverage": report["coverage"],
+                               "missing_checkpoints": missing_ids, "manifest_groups": declared_groups,
                                "groups": [{key: group[key] for key in ("instance", "samples", "coverage", "goal",
                                                                       "covered", "has_illegal", "collection_complete")}
                                           for group in report["groups"]]}

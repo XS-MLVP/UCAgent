@@ -38,6 +38,7 @@ stage:
     task:
       - 在原版 DUT 上重跑选定用例，比较两次最先出错的位置和值。再查激励、模型和采样，判断问题出在设计还是测试环境。
       - '调用 ReviewCase(action="reproduce")，在每个所选 CASE 的 report.md 旁边写 reproduce.md，只记本例。对照原首错和这次的实测结果，核对规格、模型、激励和采样，把判断依据写清楚。没看到同一个错误就写“本次未复现”，如果先遇到别的错误，说明它出在哪里。'
+      - '判为 rtl 时填写已确认的 requirement 和独立来源 refs，核对原 CASE 对同一要求的波形观察；仅有复跑首错、无法核验采样时写 inconclusive。'
       - '写好后用 ReviewCase(action="check_format", nodeid=..., document="reproduce") 检查文件名、标题和本例字段，再调用 Check。'
     reference_files: [guide_doc/ut_bug_review.md]
     checker: [{name: reproduction_gate, clss: ToffeeUTReviewReproduceChecker, args: {phase: reproduce}}]

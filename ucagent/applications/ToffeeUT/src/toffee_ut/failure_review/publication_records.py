@@ -15,6 +15,22 @@ from ..simulation.pytest_runner import archived_run
 CONFIRMED_RTL_DECISION = {'verdict': 'rtl', 'same_failure': True}
 
 
+class PublicationEvidenceError(ValueError):
+    """Give launch, review tools and stage checks the same recovery for incomplete publications."""
+
+    next_action = ('请保留原件并恢复完整发布材料，不要补写。若无法恢复，独立复核或试修请操作者从 '
+                   'ut_review_cases 移除此项后重启其余任务；如需重新验证，在新工作区运行，仍失败时另立 CASE。')
+    followup_action = ('请保留原件并恢复完整发布材料，不要补写。完整交付仍需逐例核对。若仅跟进其余用例，'
+                       '请操作者在原工程另设非空 ut_task、ut_task_stages: [follow_up_failed_cases]，保留获准的 '
+                       'ut_case_followup，用 ut_followup_cases 指定本轮其余功能 FAIL 的精确 nodeid。'
+                       '原问题仍未解决；如需重新验证，在新工作区运行，仍失败时另立 CASE。')
+
+    def __init__(self, problem):
+        """Include recovery in plain startup errors as well as structured diagnostics."""
+        self.problem = problem
+        super().__init__(problem + self.next_action)
+
+
 def select_history(workspace, project, dut, selectors, *, nodeid=None):
     """Resolve explicit CASE IDs against their own recorded runs, independently of latest."""
     if (not isinstance(selectors, list) or not selectors or any(not isinstance(x, str) or not x.strip() for x in selectors)
@@ -71,7 +87,7 @@ def select_history(workspace, project, dut, selectors, *, nodeid=None):
             check_origin_binding(origin, project, dut, checked['record'], path, node)
             verify_origin_files(workspace, path, origin)
             if path.with_name('original.log').read_bytes() != case_log(checked, node):
-                raise ValueError(f'{path.parent.name}/original.log 与 {run} 的 {node} 不符；请恢复原始 CASE 和运行工件。')
+                raise PublicationEvidenceError(f'{path.parent.name}/original.log 与 {run} 的 {node} 不符。')
         if node in found:
             raise ValueError(f'{path.name}：本次选择包含重复 nodeid，不同历史运行需分别复核；请去掉重复项。')
         found[node] = (checked['record'], {**issue, 'path': path.relative_to(root).as_posix(),
@@ -132,15 +148,15 @@ def _file(folder, name):
 def _read_record(path, action):
     """Require the action-specific JSON objects before reading CASE fields."""
     if not path.is_file():
-        raise ValueError(f'缺少有效的 CASE 验收记录文件：{path}；请保留原件并确认路径，不能自行新建或改名。')
+        raise PublicationEvidenceError(f'缺少有效的 CASE 验收记录文件：{path}。')
     try:
         data = json.loads(path.read_bytes())
     except ValueError as error:
-        raise ValueError(f'{path}：CASE JSON 无效；请恢复发布时的原件。') from error
+        raise PublicationEvidenceError(f'{path}：CASE JSON 无效。') from error
     fields = ('issue',) if action == 'original' else ('execution', 'decision')
     if (not isinstance(data, dict) or data.get('schema') != 2 or data.get('action') != action
             or not all(isinstance(data.get(k), dict) for k in ('case_identity', 'files', *fields))):
-        raise ValueError(f'{path}：需要 schema 2 的 {action} CASE 记录；请恢复发布时的原件。')
+        raise PublicationEvidenceError(f'{path}：需要 schema 2 的 {action} CASE 记录。')
     return data
 
 
@@ -149,8 +165,7 @@ def _verify_files(workspace, folder, files):
     for name, expected in files.items():
         target = _file(folder, name)
         if not target.is_file() or cached_digest(target) != expected:
-            raise ValueError(f'已交付 CASE 文件缺失或被改动：{target.relative_to(Path(workspace).resolve())}；'
-                             '请保留已有内容并找回原件，不能补写后继续验收。')
+            raise PublicationEvidenceError(f'已交付 CASE 文件缺失或被改动：{target.relative_to(Path(workspace).resolve())}。')
 
 
 def verify_origin_files(workspace, report, origin):
@@ -171,8 +186,7 @@ def read_origin(workspace, project, report, *, verify_files=True):
     root = local_path(workspace, project, allow_root=True)
     path = origin_path(root, report)
     if not path.is_file():
-        raise ValueError(f'{report.parent.name}：缺少原始 CASE 验收记录；'
-                         '请用 UTProject(action="export_case") 发布原件，不能用手写文件替代。')
+        raise PublicationEvidenceError(f'{report.parent.name}：缺少原始 CASE 验收记录 {path}。')
     origin = _read_record(path, 'original')
     identity = origin['case_identity']
     if (identity.get('project') != project or identity.get('case') != case_slug(report) or
@@ -181,8 +195,7 @@ def read_origin(workspace, project, report, *, verify_files=True):
             not isinstance(identity.get('nodeid'), str) or '::' not in identity['nodeid'] or
             identity['original_run'] != origin['issue'].get('run') or [identity['nodeid']] != origin['issue'].get('nodeids') or
             not {'report.md', 'original.log'} <= origin['files'].keys()):
-        raise ValueError(f'{report.parent.name}：原始 CASE 验收记录与当前项目、运行或节点不匹配；'
-                         '请保留原件并核对在册绑定，不要改记录迁就现状。')
+        raise PublicationEvidenceError(f'{report.parent.name}：原始 CASE 验收记录与当前项目、运行或节点不匹配。')
     if verify_files:
         verify_origin_files(workspace, report, origin)
     return origin
@@ -199,37 +212,35 @@ def original_receipt(project, dut, report, record, issue, files, submission_sha2
 def check_origin_binding(origin, project, dut, original, report, node):
     """Require the CASE to name the same original run record."""
     if origin['dut'] != dut or origin['case_identity'] != _identity(project, original, report, node):
-        raise ValueError(f'{case_slug(report)}：CASE 的验收记录与原运行编号不匹配；'
-                         '同名运行不能替代本 CASE，请核对原始运行和节点。')
+        raise PublicationEvidenceError(f'{case_slug(report)}：CASE 的验收记录与原运行编号不匹配，同名运行不能替代本 CASE。')
 
 
 def read_publication(workspace, project, original, row, node, action):
     """Check a publication record without depending on scratch files or trusting prose."""
     path = publication_path(workspace, project, original, row, node, action)
+    folder = case_folder(workspace, project, original, row)
     if not path.exists():
-        return None
+        # No follow-up yet is normal; reader files without their receipt are not a fresh CASE.
+        if Path(row['path']).name != 'report.md' or not any((folder / name).exists() for name in FOLLOWUP_OUTPUTS[action]):
+            return None
     data = _read_record(path, action)
     if data['case_identity'] != _identity(project, original, row['path'], node):
-        raise ValueError(f'CASE 验收记录不属于本例或已被修改：{path.name}；'
-                         '请保留原件并核对 nodeid、运行编号和报告摘要。')
+        raise PublicationEvidenceError(f'CASE 验收记录不属于本例或已被修改：{path}；请核对 {node} 和原运行编号。')
     if 'report_sha256' in row and data.get('report_sha256') != row['report_sha256']:
-        raise ValueError('在册报告与已验收复核不一致；报告已被改动或指向另一版本，'
-                         '请找回原件或重新复核，不能混用两个版本。')
-    folder = case_folder(workspace, project, original, row)
+        raise PublicationEvidenceError(f'{row["path"]}：在册报告与已验收复核不一致，报告已被改动或指向另一版本。')
     _verify_files(workspace, folder, data['files'])
     names = data['files'].keys()
     note, log, *_ = FOLLOWUP_OUTPUTS[action]
     if not {'report.md', 'original.log', note, log} <= names:
-        raise ValueError(f'CASE 验收记录缺少本例报告或日志：{path}；'
-                         f'请补齐本 nodeid 的 report.md、original.log 和本次 {action} 记录，'
-                         '不能用其他 CASE 代替。')
+        raise PublicationEvidenceError(f'CASE 验收记录缺少本例报告或日志：{path}；'
+                                       f'需要本 nodeid 的 report.md、original.log 和本次 {action} 记录。')
     for name, logfile in (('report.md', 'original.log'), (note, log)):
         prose = (folder / name).read_text(encoding='utf-8')
         if name == 'report.md':
             validate_reader_layout(prose.strip())
         validate_case_links(prose, names, logfile)
     execution, decision = data['execution'], data['decision']
-    error = f'{path}：{node} 的结论、运行或日志不一致；请恢复本例的发布记录和对应日志。'
+    error = f'{path}：{node} 的结论、运行或日志不一致。'
     if (not all(isinstance(execution.get(k), dict) and execution[k].keys() == {node}
                 for k in ('statuses', 'failures', 'phases', 'native_bound', 'native_seeds'))
             or not isinstance(execution.get('run'), str) or not re.fullmatch(r'results/[\w][\w.-]*', execution['run'])
@@ -238,7 +249,7 @@ def read_publication(workspace, project, original, row, node, action):
             or not isinstance(execution.get('secondary_failures'), dict) or not execution['secondary_failures'].keys() <= {node}
             or not isinstance(execution['secondary_failures'].get(node, {}), dict)
             or type(execution['native_bound'][node]) is not bool):
-        raise ValueError(error)
+        raise PublicationEvidenceError(error)
     status = execution['statuses'][node]
     text = (folder / log).read_text(encoding='utf-8')
     phases = {p: {'outcome': value} for p, value in execution['phases'][node].items()}
@@ -247,34 +258,42 @@ def read_publication(workspace, project, original, row, node, action):
     if (not phases or not phases.keys() <= {'setup', 'call', 'teardown'}
             or set(secondary) != set(failed[1:]) or bool(failed) != bool(execution['failures'][node])
             or not prose.endswith(publication_conclusion(decision))):
-        raise ValueError(error)
+        raise PublicationEvidenceError(error)
     for phase in failed:
         diagnostic = secondary.get(phase, execution['failures'][node])
         if not isinstance(diagnostic, str) or not diagnostic:
-            raise ValueError(error)
+            raise PublicationEvidenceError(error)
         phases[phase]['failure'] = diagnostic
     if not text.startswith(case_result(execution['run'], node, execution['seed'], status, phases) + '\n'):
-        raise ValueError(error)
+        raise PublicationEvidenceError(error)
     if action == 'reproduce':
         if (decision.keys() != CONFIRMED_RTL_DECISION.keys() or decision.get('verdict') not in ('verification', 'inconclusive', 'rtl')
                 or type(decision.get('same_failure')) is not bool
                 or (decision['same_failure'] and not failed)
                 or (decision['verdict'] == 'rtl' and (decision != CONFIRMED_RTL_DECISION or status != 'FAIL'))):
-            raise ValueError(error)
+            raise PublicationEvidenceError(error)
+        if decision['verdict'] == 'rtl':
+            basis = execution.get('rtl_basis')
+            if (not isinstance(basis, dict) or not all(isinstance(basis.get(key), str) and basis[key].strip()
+                    for key in ('requirement', 'source', 'sha256', 'wave_run'))
+                    or original['source_after'].get('workspace:' + basis['source']) != basis['sha256']
+                    or basis['wave_run'] not in (original['run'], execution['run'])
+                    or (basis['wave_run'] == original['run'] and
+                        (row.get('classification') != 'rtl' or row.get('requirement') != basis['requirement']))):
+                raise PublicationEvidenceError(f'{row["path"]}：{node} 的复核缺少与原始输入和运行一致的独立规格或波形依据，不能试修。')
     elif (decision.keys() != {'outcome', 'scope', 'expected'} or not isinstance(execution.get('build'), dict)
           or execution['build'].get('returncode') != 0 or status not in ('PASS', 'FAIL') or decision.get('outcome') != case_fix_outcome(status)
           or not execution.get('baseline_run') or not execution.get('patch_sha256')):
-        raise ValueError(error)
+        raise PublicationEvidenceError(error)
     if not text.endswith(execution_details(execution, node, execution.get('build') if action == 'fix' else None)):
-        raise ValueError(error)
+        raise PublicationEvidenceError(error)
     if action == 'fix' or decision.get('verdict') == 'rtl':
         if (not execution['native_bound'][node] or execution['native_seeds'][node] != execution['seed']
                 or execution['phases'][node] != {'setup': 'passed', 'call': 'failed' if status == 'FAIL' else 'passed',
                                                'teardown': 'passed'}):
-            raise ValueError(error)
+            raise PublicationEvidenceError(error)
     if action == 'fix' and data['files'].get('candidate.diff') != execution['patch_sha256']:
-        raise ValueError('CASE 实编补丁与复验记录不一致；请保留原补丁和记录，'
-                         '在候选副本重新复验后发布，不能只改记录。')
+        raise PublicationEvidenceError(f'{row["path"]}：CASE 实编补丁 candidate.diff 与复验记录不一致。')
     return data
 
 
@@ -285,8 +304,7 @@ def verified_publications(workspace, project, original, row, node, *, originals=
     if fixed and (not replay or replay['decision'] != CONFIRMED_RTL_DECISION
                   or fixed['execution']['baseline_run'] != replay['execution']['run']
                   or not replay['files'].items() <= fixed['files'].items()):
-        raise ValueError('候选验收记录和原版复现不对应；请核对同一运行编号和 RTL 归因，'
-                         '不能把另一次复现的修复结果算到本例。')
+        raise PublicationEvidenceError(f'{row["path"]}：候选验收记录和原版复现不对应，请核对同一运行编号和 RTL 归因。')
     current = fixed or replay
     files = current['files'] if current else originals
     # No legacy delivery yet; never create one just to validate history.
@@ -294,8 +312,7 @@ def verified_publications(workspace, project, original, row, node, *, originals=
         return replay, fixed
     folder = case_folder(workspace, project, original, row)
     if originals and not originals.items() <= files.items():
-        raise ValueError('CASE 复核文件与原始交付记录不一致；请保留原始交付，'
-                         '补齐本 nodeid 的验收记录。')
+        raise PublicationEvidenceError(f'{row["path"]}：CASE 复核文件与原始交付记录不一致。')
     if extra := sorted({p.name for p in folder.iterdir()} - files.keys()):
         raise ValueError(f'{row["path"]}：CASE 目录有未验收文件 {extra[:6]}；'
                          '请移走其他 CASE 或机器回执，保持交付只含已验收文件。')
@@ -305,6 +322,8 @@ def verified_publications(workspace, project, original, row, node, *, originals=
 def execution_details(execution, node, build):
     """Keep native and rebuild facts in the reader log when scratch runs are removed."""
     details = f"\n[native] bound={execution['native_bound'][node]} seed={execution['native_seeds'][node]}\n"
+    if 'rtl_basis' in execution:
+        details += '[rtl] ' + json.dumps(execution['rtl_basis'], ensure_ascii=False, sort_keys=True) + '\n'
     if build:
         details += (f"[baseline] {execution.get('baseline_run')}\n"
                     f"[build] {build.get('id')} returncode={build.get('returncode')}\n"

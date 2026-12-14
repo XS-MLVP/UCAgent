@@ -489,7 +489,7 @@ def test_pair(devices):
         assert not case['waveforms']
         errors = len(case['waveform_errors'])
         assert (errors >= 3 if mode == 'unsupported' else errors == 3), node
-        with pytest.raises(ValueError, match='Multiple DUT instances'):
+        with pytest.raises(ValueError, match='Multiple DUT instances.*no attributable waveform.*rerun this node'):
             _selected_waveform(project, 'ut_project', 'Block', checked, WaveArgs(test_case_name=node))
 
 

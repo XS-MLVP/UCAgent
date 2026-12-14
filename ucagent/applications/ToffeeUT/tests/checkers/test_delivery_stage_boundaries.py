@@ -406,6 +406,14 @@ def test_final_allows_honest_fail_but_blocks_conflicts(
     result = ctx.check()
     assert result["ok"] is True and result["verification_status"] == "FAIL"
 
+    # The recorded role is authoritative even without an explicit verification label.
+    failing["case_details"][NODE]["selftest"] = True
+    write_summary_files(ctx, failing)
+    result = ctx.check()
+    assert not result["ok"] and result["error_code"] == "UT_FINAL_VERIFICATION_FAILURE"
+    assert result["observed"]["failed_selftests"] == [NODE]
+    failing["case_details"][NODE]["selftest"] = False
+
     failing["targeted_conflicts"] = [{"nodeid": NODE, "run": "results/targeted", "order": 2,
                                       "status": "FAIL", "full_run": "results/run-1",
                                       "full_order": 1, "full_status": "PASS", "seed": 17}]

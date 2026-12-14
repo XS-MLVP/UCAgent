@@ -3,6 +3,8 @@
 The whole-project review audit is in delivery.py; the isolated bug_review workflow uses bug_review.py.
 """
 
+from pathlib import Path
+
 from ..results import failure, stage
 from ...failure_review.project_followup import selected_cases
 from ...failure_review.publication_records import verified_publications
@@ -33,6 +35,12 @@ def _publication_evidence(workspace, project, cases, *, phase, mode):
                        '本阶段没有选中任何 CASE；独立复核或试修必须由操作者明确选择至少一个在册失败用例。',
                        action, expected='至少一个由操作者选定的在册 CASE。')
     for node, (original, row) in cases.items():
+        # Closing a CASE preserves its old publications for reading, not for a new review.
+        if Path(row['path']).is_relative_to('docs/bugs/closed'):
+            return failure(phase, 'UT_CASE_EVIDENCE',
+                           f'{row["path"]}：{node} 已关闭，历史记录不能用于本次复核或试修验收。',
+                           '请操作者核对所选 CASE，保留关闭档案并选择需要复核的开放 CASE 后重新启动任务。',
+                           artifact=row['path'], expected='docs/bugs/open/')
         accepted, fixed = verified_publications(workspace, project, original, row, node)
         if not accepted:
             return failure(phase, 'UT_CASE_EVIDENCE',
@@ -40,6 +48,12 @@ def _publication_evidence(workspace, project, cases, *, phase, mode):
                            '无法证明本次复跑出现了同一首错。', action,
                            artifact=row['path'],
                            expected='与本 nodeid 绑定、有效的已验收复现记录。')
+        if phase == 'verify_candidate_cases' and accepted['decision']['verdict'] != 'rtl':
+            return failure(phase, 'UT_CASE_EVIDENCE',
+                           f'{row["path"]}：{node} 的已验收复现未确认 RTL 首错，不能作为独立试修交付。',
+                           '请操作者只选择已确认同一 RTL 首错的开放 CASE 后重启试修。保留其他结论，不修改候选。',
+                           artifact=row['path'], observed={'verdict': accepted['decision']['verdict']},
+                           expected={'verdict': 'rtl', 'same_failure': True})
         if mode == 'fix' and accepted['decision']['verdict'] == 'rtl' and not fixed:
             return failure(phase, 'UT_CASE_EVIDENCE',
                            f'{row["path"]}：已确认原首错在 RTL，但还没有发布经重编的候选复验；'

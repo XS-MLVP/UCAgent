@@ -45,11 +45,10 @@ GSim 和 UVS 不支持此阶段。启用后必须有当前数据并复核可定�
 | 失败用例后续处理 (`follow_up_failed_cases`) | `ut_case_followup` 为 `reproduce` 或 `fix` 时，用 `ReviewUTCase(action="list")` 核对选择，按 `guide_doc/ut_bug_review.md` 逐例交付。本轮未选中失败时无需建立 CASE |
 
 模板阶段可以保留显式失败入口；进入实现验收后，测试体仅含立即 `pytest.fail(...)`、
-`assert False`、`raise AssertionError(...)`、`pass`、常量断言或 `return None`（可带说明文档）的已知空模板不能获得
-场景实现或批次完成信用。即使 fixture 注册过 native DUT、原始结果是 FAIL，也须先
-实际实现合法刺激、比较和完成义务，不能只更名错误消息或问题分类。已执行场景后
-暴露的正确 FAIL 仍保留，不因本检查删断言或变成 PASS。该语法检查仅拒绝已知空体，
-不证明其他测试已合法驱动、使用独立 oracle 或结清全部义务，仍需语义复核。
+`assert False`、裸 `raise`、直接抛出内置异常（如 `raise NotImplementedError`）、`pass`、常量断言或 `return None` 的空模板不能计入场景实现或批次完成。
+只混用占位语句、添加说明文档或在无条件失败或返回之后写入不可达的激励也不算实现。
+单纯格式化文本（如只用内置 `str` 的 `return str(env)`）不算激励。若参数中有调用（如 `str(env.exercise_and_describe())`）、`str` 是同名 fixture 或已重新绑定，或末尾失败消息中调用了回调，要核对这些调用实际执行的激励和比较；返回一段文本本身不能证明测试已实现。
+语法检查只能拒绝已知空体。即使 fixture 注册过 native DUT、原始结果是 FAIL，也须核对实际激励、独立 oracle、比较和完成义务，不能只更名错误消息或问题分类。已执行场景后暴露的正确 FAIL 仍保留，不因本检查删断言或变成 PASS。
 文件/函数/普通类命名沿用工程 `pytest.ini` 的规则；默认同时识别 `test_*.py`、
 `*_test.py` 和 `test` 前缀函数。显式文件路径与目录采用相同实现检查，参数 ID 只作
 数据处理；明确不收集的辅助类、`__test__ = False` 类及已重绑定的错误 API 不按空模板误报。
@@ -121,9 +120,10 @@ sources:
 
 完成适用的逐行映射后，在规格复核子阶段对照原文、功能要求和检查点，检查引用的含义是否一致、
 一段原文里的独立要求是否都已纳入检查方案。修正后同步受影响的引用，在阶段日志记录核对范围、
-修正和未确认项。首次提交映射后调用 `Check`。原始文档变更后，先请操作者确认新版本并重启任务，再用 `UTProject(action="inspect")` 盘点，
-读取并复核对应文件，修正受影响行，再调用 `Check(stage_args={"reviewed_sources":["inputs/queue-interface.md"]})`。
-只提交已复核的路径。同样的行号仍适用时，可以保留该条映射。
+修正和未确认项。首次提交映射后在 `functional_line_mapping_gap_analysis` 调用 `Check`。
+
+原始文档变更后，请操作者确认新版本并重启任务，用 `UTProject(action="inspect")` 重新盘点。若已恢复到规格复核或后续阶段，先用 `Status` 查找已到达且未跳过的 `functional_line_mapping_gap_analysis`，用 `GoToStage(index=该阶段索引)` 返回。若任务范围未包含该阶段，请操作者调整范围后重启。
+在行映射阶段重读变更的原文、修正受影响行，再调用 `Check(stage_args={"reviewed_sources":["inputs/queue-interface.md"]})`。只提交已复核的路径；同样的行号仍适用时，可以保留该条映射。完成后重新核对规格及后续受影响的产物。
 
 ## 主观复核的来源
 

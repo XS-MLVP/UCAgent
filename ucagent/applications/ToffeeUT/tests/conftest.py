@@ -82,7 +82,7 @@ def checked_evidence(project, monkeypatch):
     source = root / "dut/Block/__init__.py"
     source.parent.mkdir(parents=True)
     source.write_text('"""Audit input fixture, not a native simulator."""\n')
-    definition = CoverGroupDef("checks", (CoverPointDef("result", {"matched": Bin.values(1)}),))
+    definition = CoverGroupDef("checks", (CoverPointDef("result", {"matched": Bin.values(1)}, description="C1"),))
     group = definition.instantiate("unit-audit-only", capture=False)
     group.sample({"result": 1})
     coverage = root / "results/unit-audit-only/functional-coverage.json"
@@ -98,7 +98,7 @@ def checked_evidence(project, monkeypatch):
                         "files": {}},
             "cases": {"cases": {node: {"phases": phases, "scenarios": ["S1"], "selftest": False,
                                        "native_duts": [{"class": "DUTBlock", "source": str(source)}], "status": "PASS"}}},
-             "manifest": {"artifacts": [{"kind": "native", "path": str(native), "sha256": digest(native),
+             "manifest": {"functional_groups": 1, "artifacts": [{"kind": "native", "path": str(native), "sha256": digest(native),
                                          "build": {"name": "DUTBlock", "build_id": "unit-only", "files": {str(source): "unit-only"}}},
                                          {"kind": "functional", "path": str(coverage), "sha256": digest(coverage)}]}}
     monkeypatch.setattr("toffee_ut.verification_report.summary.current_run", lambda *args, **kwargs: data)

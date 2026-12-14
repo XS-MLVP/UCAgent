@@ -134,8 +134,9 @@ def _mapping(ctx, checkpoints):
         return review, ctx.failure(
             "UT_LINE_MAP_INCOMPLETE",
             f"行映射阶段还没有这些来源的当前 Check 记录：{missing[:12]}。{issue}".rstrip(),
-            f"在 docs/spec/verification/{ctx.dut}-line-map.md 中把每个来源的非空物理行映射到已有检查点，"
-            "或给出有具体理由的 IGNORE；格式见 guide_doc/ut_stages.md。",
+            "用 Status 确认 functional_line_mapping_gap_analysis 的索引；若已进入后续阶段，用 GoToStage 返回行映射阶段。"
+            f"按 guide_doc/ut_stages.md 在 docs/spec/verification/{ctx.dut}-line-map.md 为非空行标注检查点或附理由的 IGNORE。"
+            "在行映射阶段调用 Check，来源变更时重审后按提示提交 reviewed_sources。",
             artifact=f"docs/spec/verification/{ctx.dut}-line-map.md",
             observed={"unmapped_sources": missing[:12]},
             expected="A current, nonoverlapping mapping for every inventoried text source")

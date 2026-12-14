@@ -4,7 +4,7 @@ import pytest
 
 from toffee_ut.checkers.project_audit import audit_project
 from toffee_ut.checkers import ToffeeUTExecutionBatchChecker
-from toffee_ut.workspace.testbench_analysis import failure_only_tests
+from toffee_ut.workspace.testbench_analysis import failure_only_tests, non_verifying_tests
 from toffee_ut.workspace.paths import write_json
 
 
@@ -26,15 +26,25 @@ class TestDisabled:
     __test__ = False
     def test_helper(self): pytest.fail("not collected")
 def test_argument(env): pytest.fail(env.exercise_and_describe())
+def test_format_work(env): pytest.fail(str(env.exercise_and_describe()))
+def test_format_fixture(env, str): pytest.fail(str(env))
+def test_return_work(env): return str(env.exercise_and_describe())
+def test_return_fixture(env, str): return str(env)
 async def test_await(env): pytest.fail(await env.exercise())
 def test_shadow(pytest): pytest.fail("fixture-owned API")
 def test_exception(AssertionError): raise AssertionError("fixture-owned API")
+def test_custom(NotImplementedError): raise NotImplementedError("fixture-owned API")
+def test_diagnostic(env): raise RuntimeError(env.exercise_and_describe())
+def test_cause(env): raise RuntimeError from env.explain_failure()
+def test_prefix(env): pass; pytest.fail(env.exercise_and_describe())
+def test_assertion(env): assert env.transaction_completed(); pytest.fail("mismatch")
 def test_nested():
     def test_helper(): pytest.fail("not collected")
     assert test_helper is not None
 ''')
     result = failure_only_tests(path)
     assert set(result) == {"testValue", "test_async", "TestQueue::test_pending"}
+    assert non_verifying_tests(path) == result
     assert all(type(line) is int and line > 0 for line in result.values())
 
 
@@ -58,6 +68,23 @@ def test_exception(env): raise AssertionError(env)
     '"""Scenario has not been implemented."""\n    pytest.fail(BLOCKER + " template")',
     'assert False, "blocked pending configuration"',
     'raise AssertionError("scenario not implemented")',
+    'raise NotImplementedError',
+    'raise NotImplementedError("implementation pending")',
+    'raise RuntimeError("not started") from None',
+    'raise',
+    'pass; pytest.fail("pending")',
+    'assert True; raise NotImplementedError',
+    'assert False; pytest.fail("pending")',
+    'pytest.fail("pending"); env.exercise()',
+    'pytest.fail(str(env)); env.exercise()',
+    'pytest.fail(str(env))',
+    'raise RuntimeError("case: {}".format(repr(env)))',
+    'assert False, env.message(); env.exercise()',
+    'raise RuntimeError(env.message()); env.exercise()',
+    'return None; env.exercise()',
+    'return str(env)',
+    'return f"result: {env!r}"; env.exercise()',
+    '"result: {}".format(env); pass',
 ])
 def test_fail_only_function_does_not_satisfy_implemented_test_gate(project, body):
     """Renaming a placeholder failure does not implement a functional scenario."""
@@ -119,8 +146,8 @@ def test_batch_credits_only_real_work_before_a_failure(project, checked_evidence
     """Batch credit depends on real work, including for class and parameterized node IDs."""
     path = project / "ut_project/testbenches/block/tests/test_contract.py"
     definition = 'async def test_value(env):\n'
-    body = '    await env.check_transaction()\n' if real_work else ""
-    body += '    pytest.fail("recorded failure")\n'
+    body = '    await env.check_transaction()\n' if real_work else '    pass\n    assert True\n'
+    body += '    raise NotImplementedError("recorded failure")\n' if class_method else '    pytest.fail("recorded failure")\n'
     source = 'import pytest\n@pytest.mark.scenario("S1")\n' + definition + body
     if class_method:
         source = 'import pytest\nclass TestQueue:\n' + "\n".join(

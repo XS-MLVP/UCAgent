@@ -44,7 +44,9 @@ env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出
 或输入映射的错误控制须在承诺的比较点失败，而不是仅 setup error。环境和 DUT 构建
 要与本轮运行记录关联。
 
-在覆盖点或覆盖组的 `description`、声明式覆盖类的 docstring 中标注准确的 checkpoint ID。
+在正式覆盖组或其覆盖点的 `description` 中标注准确的 checkpoint ID。声明式覆盖可用
+`@covergroup(description="C-QUEUE-ACTIVITY")` 或 `@coverpoint(description="C-QUEUE-ACTIVITY")`。
+声明式类的 docstring 可用于定义阶段核对；只有写入 `description` 的 ID 才能随运行报告交付。
 普通常量、注释和日志里的字符串不算覆盖定义。定义阶段不要求环境已接线。集成时，核对同一个覆盖组实例是否已经绑定并登记到 `Execution`，或由手工调用或回调执行 `sample()`。跨模块路径只能看出接口时，留到实际运行核对采样字段和 bin 计数。
 
 ## 功能覆盖达标
@@ -52,8 +54,12 @@ env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出
 从当前全量 `RunToffee` 结果取 `coverage_reports.functional`，按组查看未达目标的覆盖点和交叉。
 默认目标是 100%；任务另有约定时按各组和覆盖项的 `goal` 核对。缺少报告或覆盖组、未达目标、
 报告采集不完整或有非法命中，都不能完成「按功能点补充测试」。综合复核和最终交付按届时最新的有效全量重查。
-定位未命中的 bin，补合法激励及独立比较，先定向复验受影响用例，再发布一次新全量。报告未采集时先检查正式组的
-注册和采样路径。仅有测试 PASS、定向结果或原生行覆盖达标，都不能替代这道检查。
+核对 `manifest.json` 的 `functional_groups` 和报告组数，逐组核对正式采样和各组、点的 `schema` 描述；
+设计中的每个 checkpoint ID 都必须出现在实际有采样的组或点的 `description` 中，如 `C-ORDER: FIFO 顺序`。仅已登记组达到 100% 不能弥补缺失的检查点。
+若 `artifacts` 没有 `kind: functional`、报告为空或缺组，检查正式组的登记、实际采样和 `capture` 设置。
+若返回 `invalid_collection`，逐组检查 `collection_complete=false` 的采集中断和 `has_illegal=true` 的非法命中。即使百分比是 100%，也要回到原记录区分采集问题、激励越界和真实设计行为。
+若有未命中的 bin，补合法激励和独立比较。定向复验受影响用例后，用 `RunToffee(refresh=true)`
+独立执行新全量，不传筛选或 `coverage_batch`，再调用 `Check`。仅有测试 PASS、定向结果或原生行覆盖达标，都不能替代这道检查。
 
 ## 原生覆盖与不适用
 
@@ -118,7 +124,7 @@ env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出
 
 - `expect_hits` 列预期新命中的原精确零点；不声明新命中时用 `[]`，无需基线审阅先通过。
   `retain_hits` 列本批需要保持的旧命中。声明的点必须存在，且定向计数满足声明。
-- `scope` 可传入 `build/source/line/end_line`，起止行均含在内，须包含全部 `expect_hits`。
+- `scope` 是范围对象列表，每项填写 `build`、`source`、`line` 和 `end_line`，起止行均含在内，合起来须包含全部 `expect_hits`。
   省略时，核对 `expect_hits` 所在的构建和源文件；旧命中始终按 `retain_hits` 逐点检查。
 - 需要明确另批处理或外部依赖时，在 `deferred` 中按精确点写 `reason` 和支持该边界的
   `evidence`（现有工作区相对文件，可带 `#章节`）。这些点仍保留真实审阅状态。

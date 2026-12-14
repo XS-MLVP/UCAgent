@@ -96,9 +96,9 @@ toffee-coverage-report --verilator-dat DUT=/abs/run/native/build-id/coverage.dat
 
 ## Global/Master 输入准备与编译时机
 
-`toffee-ut:ut` 注册 `prepare_workspace`，由 Master 的准备队列调用。原始 DUT 来源目录复制到新工作区的 `<DUT>/`，保留 RTL、Scala、include 和文档之间的相对位置；例如 `IntegerDivider/IntegerDivider.v` 与 `IntegerDivider/README.md`。已有 `<DUT>/`、`<DUT>_RTL/` 或已登记的 Toffee 工程保持原目录结构，不重新归档。运行状态和其他受管输出使用通用复制规则排除。
+`toffee-ut:ut` 注册 `prepare_workspace`，由 Master 的准备队列调用。原始 DUT 来源目录复制到新工作区的 `<DUT>/`，保留 RTL、Scala、include 和文档之间的相对位置；例如 `IntegerDivider/IntegerDivider.v` 与 `IntegerDivider/README.md`。已有 `<DUT>/`、`<DUT>_RTL/` 或已登记的 Toffee 工程保持原目录结构。通用复制规则跳过 `.ucagent/` 等目录，但不会自动排除工程的 `results/` 和 `dut/`。全新验证应从原始 DUT 目录或不含旧运行和编译包的输入副本开始，保留原工程供追溯。
 
-默认输入盘点读取 `<DUT>/README.md`、`<DUT>/Doc/`、`<DUT>_Doc/` 等资料，以及 `<DUT>/`、`<DUT>_RTL/` 等源码。已有平铺工作区中存在 `<DUT>.v/.sv` 时，也识别根目录 README、Doc 和源码文件；不要求搬动历史任务。显式 `ut_documents/ut_rtl_dirs` 仍优先，空列表表示不自动补入文件。新原始来源嵌入 `<DUT>/` 后，显式路径和构建配方应使用新工作区的相对路径。
+首次盘点默认读取 `<DUT>/README.md`、`<DUT>/Doc/`、`<DUT>_Doc/`、工作区根的 `inputs/docs/` 等资料，以及 `<DUT>/`、`<DUT>_RTL/` 等源码。平铺工作区中存在 `<DUT>.v`、`<DUT>.sv` 或 `<DUT>.fir` 时，也识别根目录 README、Doc 和源码文件。显式 `ut_documents` 和 `ut_rtl_dirs` 分别替换整份默认列表。原始来源中的 `inputs/docs/` 复制后应在 `ut_documents` 中与其他所需资料一起登记为 `<DUT>/inputs/docs/`。构建配方也使用工作区相对路径。
 
 准备阶段整理输入。工作流通过 `UTProject(inspect/scaffold)` 建立输入清单和验证工程，再由 `BuildToffeeDUT` 按登记配方或明确的构建参数调用 Picker。原生包在 `{OUT}/dut/<DUT>/`，构建命令、日志及输入/输出摘要在 `{OUT}/results/build-*/`。
 
@@ -170,6 +170,8 @@ CLI 不经过 UCAgent 的文件写策略，使用者负责只对授权工作区�
 
 `ut_task_stages` 的名称从 `ut.yaml` 读取。只选子阶段时，祖先只作容器；没有选中的兄弟阶段和祖先的汇总检查都不执行。每个选中的阶段仍按原判据验收。切换入口和备份阶段进度见[用户指南](user-guide.md#接手已有工程或只处理部分工作)，交接报告的字段和完整样例见[接入指南](../src/toffee_ut/guide_doc/ut_adoption.md)。
 
+显式选阶段的 `ut` 按 DUT、输出目录、任务说明、所选及实际启用的阶段确定 `vmanager.progress_file`，不从完整任务恢复阶段索引和跳过状态。包含跟进阶段时还区分模式和节点集合；仅选 `follow_up_failed_cases` 时再绑定当前全量运行 ID。包含执行阶段的任务可能自行产生新全量运行，因此其续跑标识不随运行结果改变。
+
 ## 方法集合与启用范围
 
 可选方法和不依赖 Skill 的操作见[方法导航](../src/toffee_ut/guide_doc/ut_methods.md)。阶段目标、工具和验收在关闭 Skill 后同样有效。修改方法后用新工作区核对实际复制的内容。源案例用于解释方法，不能充当当前 DUT 的证据。
@@ -181,7 +183,7 @@ CLI 不经过 UCAgent 的文件写策略，使用者负责只对授权工作区�
 `results/<run-id>/receipt.json` 记录运行条件和输入版本，`cases.json` 保存逐节点的 pytest 阶段结果，`manifest.json` 列出构建和覆盖工件。复核按运行 ID 和完整 nodeid 查回原件。运行索引、复核计划和验收记录使用普通 JSON。文件摘要用于检查输入、用例结果、清单和交付文件是否变化，不证明记录来源。波形按文件版本（设备、inode、大小和时间戳）检查变更，不逐次读取整个录制文件；未体现在这些元数据中的变化可能漏检。
 
 - **全量是否完整？** `RunToffee` 在独立目录中用同一个 Toffee pytest 后端执行串行或 xdist。全量先收集精确 nodeid，再与实际执行集合对账；空集、收集错误、重复或中断都不能发布 `full`。用例判定取自 setup/call/teardown。日志、JUnit 和 `captured_diagnostics` 用于定位首错，不能从日志文本推断比较已执行或原生种子已生效。[执行回归](../tests/simulation/test_runner.py)
-- **哪些结果仍可复用？** `results/<DUT>-runs.json` 区分全量、定向和未完成的尝试。复用时核对输入、构建、种子、运行环境及请求的采集项。同一 DUT 的全量请求互斥。保留 CASE 和覆盖对比基线引用的原件；运行记录与实际工件不一致时先定位原因。
+- **哪些结果仍可复用？** `results/<DUT>-runs.json` 区分全量、定向和未完成的尝试。复用时核对输入、构建、种子、运行环境及请求的采集项。改动 `top`、宏等构建配方后，须核对新配方与包的构建证据，必要时请操作者归档旧包并重建，再用 `RunToffee(refresh=true)` 获取新全量。`reused: true` 不能证明配方变更已生效。同一 DUT 的全量请求互斥。保留 CASE 和覆盖对比基线引用的原件；运行记录与实际工件不一致时先定位原因。
 - **失败能否作为执行证据？** API 或随机功能用例要能追到相应场景和本 DUT 的构建。真实 call 失败另需有独立依据和波形的在册 RTL 问题。设施失败要修复，空模板不能凭一个 FAIL 取得实现信用。验收结果只说明该阶段所需的证据齐全，原用例仍是 FAIL。[执行阶段边界测试](../tests/checkers/test_execution_stage_boundaries.py)
 - **报告如何复查？** Markdown 与 JSON 使用同一份交付数据。缺口、排除项和原判定要如实呈现；场景标签只表示关联，同一节点不能重复计数。`summary` 只更新 `docs/README.md` 的生成区块，`final` 用当前证据核对两份报告。[报告回归](../tests/verification_report/test_reports.py) · [逐例报告与反例](examples/case-reports/README.md)
 

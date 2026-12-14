@@ -71,7 +71,7 @@ def test_coverage_batch_items_share_exact_evidence_with_both_gates(project, cont
     assert checks["phase"] == "coverage_checks" and integration["phase"] == "coverage_integration"
     assert {checks["error_code"], integration["error_code"]} == {"UT_COVERAGE_CHECKPOINTS_MISSING"}
 
-    write_model(root, "C1")
+    write_model(root, "C1: identity")
     definition = coverage_model.coverage_points(make_ctx(project, "coverage_points"))
     assert definition["ok"]
     unwired = coverage_model.coverage_batch_items(make_ctx(project, "coverage_checks"))

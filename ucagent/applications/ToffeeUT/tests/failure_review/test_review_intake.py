@@ -121,6 +121,7 @@ def test_hashes_selected_raw_failures_and_materializes_only_recorded_files(origi
     assert plan['nodes'][SECOND]['status'] == 'ERROR' and 'original teardown witness' in plan['nodes'][SECOND]['failure']
     assert plan['expected_native']['package'] == 'dut/Block'
     assert plan['source_identity'] == json.loads(original_bytes)['source_after']
+    assert plan['confirmed_requirements'] == {'R1': 'inputs/interface.md'}
     assert {p: digest(p) for p in original.rglob('*') if p.is_file()} == before
     assert not (output / 'candidate/ut_project/dut/Block').exists()
     assert (output / 'candidate/ut_project/dut/__init__.py').is_file()
@@ -188,6 +189,79 @@ def test_legacy_report_and_delivery_remain_unchanged_alongside_new_case(original
     assert {p: digest(p) for p in [old, *archive.iterdir()]} == before
 
 
+def test_followup_selection_requires_its_own_original_receipt(original, monkeypatch):
+    """A broken binding blocks the selected failure but not a separately verified sibling."""
+    from ucagent import VerifyAgent
+    from ucagent.core.plugins import LoadedPlugin
+    from toffee_ut.plugin import get_plugin
+
+    root = original / 'ut_project'
+    test = root / TEST
+    test.write_text(test.read_text() + '\ndef test_sibling():\n    assert 1 == 2\n')
+    sibling = TEST + '::test_sibling'
+    result = run_tests(original, 'Block', seed=37, line_coverage_required=False)
+    assert result['ok'] and result['tests']['FAIL'] == 2, result
+    first = report_at(original, result['run'])
+    report_at(original, result['run'], sibling, 'BUG-002-CASE-001-sibling')
+    receipt = root / 'results/case-reviews' / first.parent.name / 'original.json'
+    saved = receipt.read_bytes()
+    receipt.unlink()
+    cfg = Config({'runtime_options': {'ut_case_followup': 'reproduce', 'ut_followup_cases': [FIRST]},
+                  'write_dirs': ['ut_project']})
+    tool = ReviewUTCase(workspace=str(original), project='ut_project', dut='Block', cfg=cfg)
+    checker = ToffeeUTFollowupChecker('ut_project', 'Block', cfg).set_workspace(str(original))
+    for action in ({'action': 'list'}, {'action': 'reproduce', 'nodeid': FIRST}):
+        rejected = tool.invoke(action)
+        assert not rejected['ok'] and FIRST in rejected['error'] and 'original.json' in rejected['error'], rejected
+        assert 'ut_followup_cases' in rejected['next_action'] and 'ut_review_cases' not in rejected['next_action']
+    passed, diagnostic = checker.do_check()
+    assert not passed and diagnostic['next_action'] == rejected['next_action']
+    assert not receipt.exists()
+    assert 'ut_task_stages' in diagnostic['next_action'] and 'follow_up_failed_cases' in diagnostic['next_action']
+    monkeypatch.setenv('HOME', str(original.parent / 'home'))
+    launch = {'workspace': str(original), 'dut_name': 'Block', 'output': 'ut_project', 'no_embed_tools': True,
+              'plugins': [LoadedPlugin(get_plugin(), 'toffee-ut', 'test')], 'applications': ['toffee-ut:ut']}
+    options = {'common.agent.backend.key_name': 'blank', 'skill.use_skill': False, 'common.agent.langfuse.enable': False}
+    # Simulate an interrupted full delivery with follow-up disabled, using the real progress writer.
+    full = VerifyAgent(**launch, cfg_override=options)
+    try:
+        manager = full.stage_manager
+        manager.stage_index = next(i for i, stage in enumerate(manager.stages) if stage.name == 'record_and_report_bugs')
+        assert manager.stages[-1].name == 'follow_up_failed_cases' and manager.stages[-1].is_skipped()
+        manager.save_stage_info()
+    finally:
+        full._startup_cleanup.close()
+    progress = original / '.ucagent/ucagent_info.json'
+    before = progress.read_bytes()
+    scoped = {**options, 'runtime_options.ut_task': 'Reproduce only the intact case',
+              'runtime_options.ut_task_stages': ['follow_up_failed_cases'],
+              'runtime_options.ut_case_followup': 'reproduce', 'runtime_options.ut_followup_cases': [sibling]}
+    agent = VerifyAgent(**launch, cfg_override=scoped)
+    try:
+        assert agent.stage_manager.get_current_stage().name == 'follow_up_failed_cases'
+        listed = agent.get_tool_by_name('ReviewUTCase').invoke({'action': 'list'})
+        assert listed['ok'] and [case['nodeid'] for case in listed['cases']] == [sibling], listed
+        agent.stage_manager.get_current_stage().meta_data['reviewing'] = sibling
+        agent.stage_manager.save_stage_info()
+        assert progress.read_bytes() == before
+    finally:
+        agent._startup_cleanup.close()
+    continued = VerifyAgent(**launch, cfg_override=scoped)
+    try:
+        assert continued.stage_manager.get_current_stage().meta_data['reviewing'] == sibling
+        assert progress.read_bytes() == before
+    finally:
+        continued._startup_cleanup.close()
+    resumed = VerifyAgent(**launch, cfg_override=options)
+    try:
+        assert resumed.stage_manager.get_current_stage().name == 'record_and_report_bugs'
+        assert resumed.stage_manager.stages[-1].is_skipped()
+    finally:
+        resumed._startup_cleanup.close()
+    receipt.write_bytes(saved)
+    assert tool.invoke({'action': 'list'})['cases'][0]['nodeid'] == FIRST
+
+
 def test_followup_tool_replays_and_publishes_in_one_ut_workspace(original):
     """Exercise the agent tool through real pytest replay, without a CLI or another mission."""
     reports = failing_reports(original)
@@ -247,7 +321,11 @@ def test_followup_tool_replays_and_publishes_in_one_ut_workspace(original):
     assert result['run'].removeprefix('baseline/ut_project/') in evidence
     assert FIRST in evidence and SECOND not in evidence and 'AssertionError' in evidence
     (folder / 'reproduce.log').unlink()
-    assert not checker.do_check()[0]
+    rejected = tool.invoke({'action': 'list'})
+    assert not rejected['ok'] and 'reproduce.log' in rejected['error']
+    assert 'ut_followup_cases' in rejected['next_action'] and 'ut_review_cases' not in rejected['next_action']
+    passed, diagnostic = checker.do_check()
+    assert not passed and diagnostic['next_action'] == rejected['next_action']
     assert not tool.invoke({'action': 'publish', 'nodeid': FIRST})['ok']
     (folder / 'reproduce.log').write_text(evidence)
     assert checker.do_check()[0]
@@ -293,6 +371,26 @@ def test_standalone_review_pins_history_after_new_latest_and_distinguishes_reloc
     assert tool.invoke({'action': 'list'})['cases'][0]['availability'] == 'incomparable'
 
 
+def test_standalone_review_lists_incomparable_runtime_without_replacing_evidence(original, monkeypatch):
+    """A different runtime must not hide a registered CASE or permit a substitute replay."""
+    report, _ = failing_reports(original)
+    cfg = Config({'runtime_options': {'ut_review_standalone': True, 'ut_review_cases': [report.parent.name],
+                                      'ut_case_followup': 'reproduce'}, 'write_dirs': ['ut_project']})
+    tool = ReviewUTCase(workspace=str(original), project='ut_project', dut='Block', cfg=cfg)
+    before = report.read_bytes()
+    with monkeypatch.context() as changed:
+        changed.setattr('toffee_ut.simulation.pytest_runner.runtime_info', lambda: {})
+        listed = tool.invoke({'action': 'list'})
+        assert listed['ok'], listed
+        case, = listed['cases']
+        assert case['availability'] == 'incomparable' and case['nodeid'] == FIRST
+        assert 'RunToffee' not in case['detail']
+        rejected = tool.invoke({'action': 'reproduce', 'nodeid': FIRST})
+        assert not rejected['ok'] and 'RunToffee' not in rejected['error']
+    assert report.read_bytes() == before
+    assert tool.invoke({'action': 'list'})['cases'][0]['availability'] == 'replayable'
+
+
 def test_independent_workflow_binds_authority_and_preserves_ut_progress(original, monkeypatch):
     """Launch through the real registry; approval and CASE prerequisites are checked before creating anything."""
     from ucagent import VerifyAgent
@@ -325,9 +423,23 @@ def test_independent_workflow_binds_authority_and_preserves_ut_progress(original
         tool = agent.get_tool_by_name('ReviewUTCase')
         assert tool.invoke({'action': 'list'})['cases'][0]['availability'] == 'replayable'
         assert not tool.invoke({'action': 'prepare_fix', 'nodeid': FIRST})['ok']
+        # Reader notes without their acceptance record must not look like a new replayable CASE.
+        orphan = report.with_name('reproduce.md')
+        orphan.write_text('Preserve this delivery')
+        error = tool.invoke({'action': 'list'})
+        assert not error['ok'] and 'reproduce.json' in error['error']
+        assert 'ut_review_cases' in error['next_action'] and '重启' in error['next_action']
+        with pytest.raises(ValueError, match=r'reproduce\.json.*ut_review_cases.*重启'):
+            resolve_task_configuration(str(original), 'Block', plugins=plugin,
+                                       applications=['toffee-ut:review'], cfg_override=override)
+        assert orphan.read_text() == 'Preserve this delivery'
+        orphan.unlink()
         report.write_text(report.read_text() + '\nA different maintained report.\n')
         error = tool.invoke({'action': 'list'})
         assert not error['ok'] and '文件缺失或被改动' in error['error']
+        assert '新工作区' in error['next_action']
+        passed, diagnostic = agent.stage_manager.get_current_stage().checker[0].do_check()
+        assert not passed and diagnostic['next_action'] == error['next_action']
         agent.stage_manager.save_stage_info()
         assert ut_progress.read_bytes() == before
         assert list((original / '.ucagent').glob('toffee-ut-reproduce-*.json'))

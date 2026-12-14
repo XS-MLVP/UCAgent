@@ -5,7 +5,11 @@
 
 在 `toffee-ut:review` 的 `reproduce_cases`、`toffee-ut:fix` 的 `verify_candidate_cases` 或 `toffee-ut:ut` 的 `follow_up_failed_cases` 阶段，先调用 `ReviewUTCase(action="list")`。后续操作使用返回的完整 `nodeid`（含参数 ID）。按可用证据复核或试修，由工具准备副本。
 
-独立复核列出的 `docs/bugs/closed/` 档案仅供读取原件，不再复跑或追加记录。
+独立复核先看 `availability`：`accepted_reproduction` 可复用，`replayable` 可重跑。`incomparable` 时按 `detail` 请操作者恢复原始输入、执行环境和构建证据，再查 `list`。`historical_only`（含已关闭 CASE）仅供查阅；`rebuild_required` 需另在单元测试任务按原配方重建并记录新运行。无法复核时保留未解决原因，请操作者调整 `ut_review_cases`、仅选择可复核项后重启；不用新运行替代原件。
+
+若启动、`list` 或验收提示交付文件、验收记录、独立规格或波形依据缺失或不一致，请操作者恢复完整发布材料。无法恢复时保留原件和未解决原因，不得手写补证。需要重新验证时另选新工作区，仍失败则另立 CASE。
+
+仅需处理其他用例时，请操作者停止当前实例并限定任务范围：独立 `review`/`fix` 用 `ut_review_cases` 选择其余 CASE 编号；`ut` 在原工程另设非空 `ut_task`、`ut_task_stages: [follow_up_failed_cases]`，保留已授权的 `ut_case_followup`，用 `ut_followup_cases` 列出本轮其余功能 FAIL 的精确 nodeid。单独跟进可独立续跑。完整任务的 `record_and_report_bugs` 仍须验收所有失败节点，缩小跟进范围不能解决交付缺件。
 
 沿用原报告目录的 `BUG-<编号>-CASE-<编号>-<描述>`，在 `report.md` 同目录使用 `reproduce.md` 或 `fix.md`。标题使用 `list` 返回的 `reproduce_title` 或 `fix_title`，标题前后各留一行空行。录入前可把草稿交给 `ReviewUTCase(action="check_format", document="reproduce" 或 "fix", nodeid=..., markdown=...)`，由工具返回应使用的路径和标题。录入、发布以及阶段验收仍会检查实际记录。
 
@@ -27,7 +31,15 @@ GSim 试修只可编辑原构建记录绑定、且列在 `editable_rtl` 中的�
 
 用旧 DUT 重跑原用例后，链接 `report.md`，只补这次查清的事。两个 run 都是 FAIL，并不一定是同一个错误：要比对哪笔事务、哪个采样沿、哪个字段先错。先核对输入是否合法、模型是否按规范算预期、监视器是否在正确的沿采样，再判断问题出在哪里。用到原报告的波形时注明来自哪次运行；这次只查了日志，就写日志，不写“本次波形显示”。
 
-下面以 FIFO 为例说明写法，不是运行结果。按实际情况填写；每例保留完整 nodeid 和自己的复核结论。没再看到原首错，就写“本次未复现”；若先遇到别的错误，写出错误位置。若两种原因仍分不清，写还需看哪根信号。不把一次通过写成“没有问题”。
+`same_failure: true` 表示复跑状态、失败阶段和首错诊断与原件一致，不代表根因相同。每例按证据填写 `verdict`：
+
+- `rtl`：非自检用例使用原生原包和相同种子，setup、teardown 均通过，call 重现同一 FAIL；独立规格和实际观察排除了模型、监测和采样错误。填写已确认的 `requirement`，在 `refs` 中列出该要求的独立来源 `baseline/<source>`（去掉 `#` 及其后锚点）。只列测试文件或设计契约不够。只有已验收的 `rtl` 且 `same_failure: true` 才能用于授权试修。
+- `verification`：有具体证据定位到验证设施、模型、监测、fixture 或输入错误，写明位置和修复动作。
+- `inconclusive`：证据不足，保留原 FAIL，写明缺少的观察和下一步取证动作。未复现或先遇到其他错误时，如实记录本次结果。
+
+判为 `rtl` 时，原 CASE 必须已有本节点、同一要求下经核实的波形观察，否则需提交本次复跑的 `waveform_evidence`。`ReviewUTCase(action="reproduce", nodeid=...)` 新复跑返回的 `original_rtl_requirement` 标明可沿用的原件要求；为空或不同时，用 `replay_wave` 取得实际值。独立 `bug_review` 若缺原件观察且无法查询复跑波形，保留 `inconclusive`。两轮的信号值和时间点不能混用。
+
+以下 FIFO 示例仅说明写法。实际记录使用本例完整 nodeid 和工具返回的运行路径；不要照抄示例中的 `toy-*` 或 `fix-example`。
 
 ````markdown
 
@@ -35,29 +47,43 @@ GSim 试修只可编辑原构建记录绑定、且列在 `editable_rtl` 中的�
 
 **BUG-001-CASE-001** · [原缺陷报告](report.md)
 
-旧 DUT 重跑后，还是在第二次出队时读到第一笔数据。按 FIFO 规格，两次成功入队的数据依次是 `0x31`、`0x52`，模型也按这个顺序比较。测试按 `out_valid && out_ready` 时的上升沿比较 `out_data`；本次日志显示第二次比较期望 `0x52`、读到 `0x31`，未用复跑波形核对采样沿。还需检查第一次出队时读指针是否更新。
+旧 DUT 重跑后，第二次出队仍报同一首错。按 FIFO 规格，两次成功入队的数据依次是 `0x31`、`0x52`，模型也按这个顺序比较。测试应在 `out_valid && out_ready` 的上升沿比较 `out_data`；本次日志显示第二次比较期望 `0x52`、读到 `0x31`。尚未核对采样沿，不能区分 DUT 重发与 monitor 重采，因此保留原 FAIL，复核结论为 `inconclusive`。
 
 ```yaml
 kind: review_decision
 replay_run: baseline/ut_project/results/toy-replay
 cases:
   testbenches/queue/tests/test_fifo.py::test_order:
-    verdict: rtl
+    verdict: inconclusive
     same_failure: true
     first_mismatch: 第二次出队期望 0x52，实测 0x31，同原始 FAIL
     stimulus: 两次有效入队握手，随后连续允许出队
     oracle: FIFO 条款要求严格按已接受顺序交付；模型独立记账
     sampling: 在 out_valid 且 out_ready 的上升沿比较 out_data
     refs: [baseline/ut_project/testbenches/queue/tests/test_fifo.py, baseline/ut_project/docs/spec/design/Queue.md]
-    next_action: 核对首次握手的读指针使能
+    next_action: 核对两次出队握手沿的 out_data、读指针和 monitor 采样时刻
 ```
 ````
 
 仅复现时到这里结束，不建空的 `fix.md`。用 `ReviewUTCase` 提交可省略 `replay_run`；用 `ReviewCase` 独立调试时，填 `reproduce` 返回的实际 `run`。
 
+若原 CASE 已核实 `Q-ORDER` 的波形，且独立来源为 `inputs/fifo.md#order`，下例展示可用于试修的本例字段。正文还须指出哪些观察来自原件、哪些来自复跑，以及如何排除采样错误。
+
+```yaml
+verdict: rtl
+same_failure: true
+requirement: Q-ORDER
+refs: [baseline/inputs/fifo.md, baseline/ut_project/testbenches/queue/tests/test_fifo.py]
+first_mismatch: 原件与复跑均在第二次有效出队比较时读到 0x31，预期为 0x52
+stimulus: 顺序入队 0x31 和 0x52，随后连续两次有效出队
+oracle: 独立 FIFO 规格要求先入先出，模型在第一次交付后已移除 0x31
+sampling: 原轮波形中第二次握手沿前后数据均为 0x31，读指针未推进；复跑日志首错相同
+next_action: 核对读指针更新条件，获准后在候选副本试修
+```
+
 ## 《修复验证记录》：同目录的 `fix.md`（尝试修复时）
 
-只改已复现且确认为 RTL 错误的用例所涉及的 RTL。独立调试时，若同一选择中有模型错误或原因未明的用例，只为确认是 RTL 错误的用例准备另一个试修工作区。在允许的 `candidate/` 路径修改后调用 `ReviewCase(action="fix")`，用返回的 `run`、`statuses` 和 `patch` 写本例 `fix.md`。以下接续 Queue 教学示例；按本次实测替换示例值。
+独立调试时，若同一选择中有 `verification` 或 `inconclusive`，只为已确认的 RTL 错误准备另一个试修工作区。在允许的 `candidate/` 路径修改后调用 `ReviewCase(action="fix")`，用返回的 `run`、`statuses` 和 `patch` 写本例 `fix.md`。以下是另一种教学情形：同例原报告已有 `waveform_evidence`，结合独立规格证实首次握手后读指针未推进，且同一首错的 `rtl` 复现已验收并获得试修授权。不得将上例未核验采样沿的结论改写成 `rtl`。
 
 ````markdown
 
@@ -81,7 +107,7 @@ cases:
 kind: review_result
 nodeid: testbenches/queue/tests/test_fifo.py::test_order
 outcome: targeted_pass
-replay_run: baseline/ut_project/results/toy-replay
+replay_run: baseline/ut_project/results/toy-rtl-replay
 fix_run: attempts/fix-example/work/ut_project/results/toy-fix
 expected: 两次有效出队按入队顺序返回 0x31、0x52，原断言保持不变
 scope: 只复验原 test_order 节点；背压对照和全量回归未执行

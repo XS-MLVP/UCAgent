@@ -9,6 +9,8 @@
 调用 `RunToffee()` 取得完整证据；适用的已有全量会返回 `reused: true`。覆盖补测可按
 `guide_doc/ut_coverage.md` 的“原生覆盖补测与全量执行”可选提交批次声明。有缺口也可执行全量。引用实际 `run` 和完整 `nodeid`；中断时查看最新尝试和日志，不把中断当成已发布的全量。
 
+`error_code: UT_RUN_ERROR` 不带新 `run`。先读 `error`，按提示核对工程、输入和测试选择；运行环境不可用时请操作者修复后重试。复用全量时，若 `error` 以 `RUN_EVIDENCE_MISMATCH` 开头，核对原全量的 `receipt.json`、`cases.json` 和 `manifest.json`。新执行因证据冲突、收集失败或输入变化等返回 `RUN_INCOMPLETE` 时，按返回的 `run` 查看 `attempt.json` 和实际生成的日志，该次尝试没有已发布回执。保留原件；查清冲突后用 `RunToffee(refresh=true)` 重新取全量，不传筛选条件或 `coverage_batch`。
+
 每次实际执行的结果保存在新的 `results/<run-id>/`：cases.json 保留精确 nodeid 和 setup/call/
 teardown，manifest.json 列真实覆盖产物。总日志、JUnit 和覆盖网页供排查，验收使用
 实际用例结果、覆盖数据和引用的波形。完整跑完且有 FAIL 的全量仍会发布，报告保留失败。
@@ -20,8 +22,10 @@ teardown，manifest.json 列真实覆盖产物。总日志、JUnit 和覆盖网�
 | 判定 | 处置 |
 |---|---|
 | PASS | 本用例按当前判据通过，不等于所有行为均已证明 |
-| FAIL / ERROR | 保留真实失败；先修复设施、采样、oracle 和输入合法性错误 |
-| XPASS / XFAIL / SKIP | 审查标记原因，不能当作功能 PASS |
+| FAIL | 核对 call 首错、输入合法性、采样和独立判据；只有满足下文证据要求才能归因为 RTL |
+| ERROR | 先修复 setup 或 teardown。若 call 也失败，分别保留首错及清理诊断，修复设施后复跑原节点，再核对是否仍有 FAIL |
+| XPASS | 核对预期失败标记和真实断言，修正后复验；交付前须消除意外通过 |
+| XFAIL / SKIP | 对照测试标记和同轮 `junit.xml`、日志查明原因；不能计为功能 PASS，缺失的必验场景仍须补测 |
 | UNCERTAIN | 用例真实执行且检查通过，但依据不足；不计 PASS，通常仍返回退出码 0 |
 | INCOMPLETE | 运行阶段不完整，不能导出 CASE 或改标 UNCERTAIN；检查 `RUN_INCOMPLETE` 诊断，修复后重跑至各阶段完整 |
 | 运行中断 | 从 `latest_attempt` 和日志定位；中断的尝试不能替代当前可用的全量运行 |
@@ -54,6 +58,7 @@ Markdown 正文就应能了解复现条件、指出首错、决定谁做什么�
 
 **有根据才给修复建议。** 说明被打破的不变量、候选责任位置、为什么这一改动会改变本例首错，以及哪项观察足以推翻建议。另给一个必须保持正确的相邻输入，防止粗粒度屏蔽把用例变绿。接口合同待定或尚未区分 DUT/monitor 时，明确请谁提供哪个版本的字段定义、或做哪个最小对照；不要求猜改法。把“修前已观察 / 修后应见 / 修后实测（或未复验）”分开写。
 
+`selftest` 失败属于验证设施问题，须修复并复验通过，不能标成 RTL 缺陷或仅靠登记 CASE 交付。
 分类取 `rtl`、`verification`、`unconfirmed`、`out-of-domain` 或 `ruled-out`；没有足够
 证据时保留原失败和 `unconfirmed`，不能用分类代替根因确认。`rtl` 还须指向 confirmed
 `requirement`，按 `guide_doc/ut_waveform.md` 为**每个**失败节点引用同 run、同 DUT 的
@@ -195,7 +200,7 @@ full，再重新 summary。定向结果不并入 full 计数，也不能替代�
 例如，上述 Queue 在交付入口的人工说明可以只写：「背压恢复后的第二次出队尚不能验收。
 短背压、长背压的比较器都记到重复值。BUG-001 下 CASE-001、CASE-002 两篇报告分别记录自己的复现和首错。验证侧先核对引脚和 monitor；根因数待定。」
 
-下面是另一份**合成输入**的完整交付入口：Block 的一个用例通过，但 R1 仅有推断依据，
+下面是另一份**合成输入**的完整交付入口：Block 的一个用例通过，但 R1 仅有推断依据，且缺少功能覆盖报告，
 所以整体验收仍是 INCOMPLETE。生成区由 `summary` 写入，不是待填写的模板。这里的路径和数据是合成示例，实际任务应跟随本次工具生成的链接。
 
 ````markdown
@@ -205,7 +210,7 @@ full，再重新 summary。定向结果不并入 full 计数，也不能替代�
 ## 当前结论
 
 返回值用例在当前判据下通过；但输入与输出应保持一致这一规则尚未经接口负责人确认。
-验证侧需取得 R1 的独立依据后再核对该判据。当前没有失败节点，不建空的问题报告。
+验证侧需取得 R1 的独立依据后再核对该判据，并在新全量中补齐功能覆盖报告。当前没有失败节点，不建空的问题报告。
 
 <!-- toffee-ut-summary:start -->
 
@@ -229,7 +234,7 @@ Counts are exact pytest nodeids. Non-selftest means functional-candidate selecti
 
 - Unconfirmed requirements: R1
 
-Functional coverage target met: true. Native coverage required: false; review state: missing.
+Functional coverage target met: false. Native coverage required: false; review state: not&#95;required.
 
 | Native metric | Collection | Hit / found | Zero points | Raw | Effective | Justified | Optional gaps | Target |
 |---|---|---:|---:|---:|---:|---:|---:|---|

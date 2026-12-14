@@ -33,7 +33,7 @@ DUT 名称。共享文档可有其他 DUT 的块，但本 DUT 的同类块只能
 
 ## 完整设计规格示例
 
-示例假定操作者提供了独立的 `inputs/queue-interface.md`。在实际工程中引用本次提供的资料；标题和章节可按业务调整，结构化字段和 ID 关联必须保持准确。
+示例使用平铺工作区，唯一的独立资料已登记为 `runtime_options.ut_documents: [inputs/queue-interface.md]`。若该文件随 Queue 源目录复制，登记和下文 `source` 等引用都要改用 `Queue/inputs/queue-interface.md`。按 `guide_doc/ut_project.md` 登记全部所需资料；后补资料须重启任务，再用 `UTProject(action="inspect")` 核对。标题和章节可按业务调整，结构化字段和 ID 关联必须保持准确。
 
 ````markdown
 

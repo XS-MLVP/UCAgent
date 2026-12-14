@@ -2,8 +2,11 @@
 
 from copy import deepcopy
 import json
+from pathlib import Path
+import re
 
 import pytest
+import yaml
 
 from toffee_ut.workspace.specifications import read_spec
 from toffee_ut.checkers.project_audit import audit_project
@@ -87,7 +90,7 @@ def synthetic_report_evidence(project, contract_writer, monkeypatch):
                        "selection": {"targets": ["testbenches/block/tests"], "keyword": "", "markers": ""},
                        "returncode": 0, "source_after": source_identity(root, project), "files": {}},
              "cases": {"cases": {node: case}},
-             "manifest": {"artifacts": [{"kind": "native", "path": str(native), "sha256": digest(native), "build": {
+             "manifest": {"functional_groups": 1, "artifacts": [{"kind": "native", "path": str(native), "sha256": digest(native), "build": {
                  "name": "DUTBlock", "build_id": "synthetic-build", "files": {str(source): digest(source)}}},
                  {"kind": "functional", "path": str(coverage), "sha256": digest(coverage)}]}}
     for name, content in (("cases.json", data["cases"]), ("manifest.json", data["manifest"]),
@@ -341,6 +344,75 @@ def test_static_disposition_without_evidence_cannot_make_a_clean_summary(project
             {'id': 'C1', 'source': 'inputs/Block.sv', 'status': status}]})
     data = delivery_data(project, 'Block', 'ut_project')
     assert data['status'] == 'INCOMPLETE' and 'static:C1' in data['scope_exclusions']
+
+
+def test_static_guide_refutation_matches_the_documented_contract_and_test(tmp_path, monkeypatch):
+    """Cross-check the three Queue guide examples with a synthetic audit record, not a DUT claim."""
+    from toffee_ut.verification_report.summary import unverified_refutations
+    from toffee_ut.workspace.testbench_analysis import collected_scenarios
+
+    guide = Path(__file__).parents[2] / 'src/toffee_ut/guide_doc'
+    requirements = read_spec(guide / 'ut_contracts.md', 'design', 'Queue')['requirements']
+    scenarios = read_spec(guide / 'ut_contracts.md', 'verification', 'Queue')['scenarios']
+    examples = re.findall(r'^```yaml\n(.*?)^```$', (guide / 'ut_static_review.md').read_text(), re.M | re.S)
+    row, = [item for item in map(yaml.safe_load, examples) if item.get('status') == 'ruled-out']
+    node, = row['nodeids']
+    filename, test = node.split('::')
+    path = tmp_path / 'ut_project' / filename
+    path.parent.mkdir(parents=True)
+    code, = [block for block in re.findall(r'^```python\n(.*?)^```$', (guide / 'ut_environment.md').read_text(), re.M | re.S)
+             if f'def {test}(' in block]
+    path.write_text(code)
+    source = str(tmp_path / 'ut_project/dut/Queue/__init__.py')
+    case = {'selftest': False, 'status': 'PASS', 'scenarios': sorted(collected_scenarios(path)),
+            'native_duts': [{'class': 'DUTQueue', 'source': source}]}
+    build = {'name': 'DUTQueue', 'build_id': 'guide-fixture', 'files': {source: 'unit-only'}}
+    record = {'record': {'dut': 'Queue'}, 'cases': {'cases': {node: case}}, 'manifest': {'native_builds': [build]}}
+    monkeypatch.setattr('toffee_ut.verification_report.summary.archived_run', lambda *_: record)
+    assert not unverified_refutations(tmp_path, 'Queue', 'ut_project', [row],
+                                      {item['id']: item for item in requirements}, {item['id']: item for item in scenarios})
+
+
+def test_static_refutation_requires_the_matching_native_experiment(project, checked_evidence, contract_writer, monkeypatch):
+    """Exercise both gates with prose, a valid targeted refutation and invalid node bindings."""
+    path = project / 'ut_project/docs/reviews/Block-static-review.md'
+    review = read_spec(path, 'static_review', 'Block')
+    row = {'id': 'C1', 'source': 'inputs/Block.sv', 'line': 1, 'hypothesis': 'The response is inverted',
+           'status': 'ruled-out', 'evidence': 'The returned value matched the independent identity oracle.'}
+    review['candidates'] = [row]
+    contract_writer(path, review)
+    assert audit_project(project, 'Block', phase='static_validation')['error_code'] == 'UT_STATIC_REFUTATION_MISSING'
+    assert delivery_data(project, 'Block', 'ut_project')['status'] == 'INCOMPLETE'
+    experiment = deepcopy(checked_evidence)
+    experiment['record'].update(run='results/targeted', full_selection=False)
+    node, case = next(iter(experiment['cases']['cases'].items()))
+
+    def archived(workspace, project_name, run):
+        """Only the selected targeted run has current inputs for this fixture."""
+        if run != experiment['record']['run']:
+            raise ValueError('stale experiment')
+        return experiment
+
+    monkeypatch.setattr('toffee_ut.verification_report.summary.archived_run', archived)
+    row.update(requirement='R1', scenario='S1', run='results/targeted', nodeids=[node])
+    contract_writer(path, review)
+    assert audit_project(project, 'Block', phase='static_validation')['ok']
+    assert delivery_data(project, 'Block', 'ut_project')['status'] == 'PASS'
+    for invalid in ({'evidence': 'PASS'}, {'evidence': ' passed. '}, {'evidence': 'OK'}, {'evidence': '通过'},
+                    {'evidence': '测试通过。'}, {'evidence': 'ruled_out'}, {'scenario': 'unknown'}, {'scenario': None}):
+        contract_writer(path, {**review, 'candidates': [{**row, **invalid}]})
+        assert audit_project(project, 'Block', phase='static_validation')['error_code'] == 'UT_STATIC_REFUTATION_MISSING'
+        assert 'static:C1' in delivery_data(project, 'Block', 'ut_project')['scope_exclusions']
+    contract_writer(path, review)
+    for invalid in ({'status': 'FAIL'}, {'selftest': True}, {'native_duts': []}, {'scenarios': []}):
+        experiment['cases']['cases'][node] = {**case, **invalid}
+        assert not audit_project(project, 'Block', phase='static_validation')['ok']
+        assert 'static:C1' in delivery_data(project, 'Block', 'ut_project')['scope_exclusions']
+    experiment['cases']['cases'][node] = case
+    row['run'] = 'results/stale'
+    contract_writer(path, review)
+    assert not audit_project(project, 'Block', phase='static_validation')['ok']
+    assert delivery_data(project, 'Block', 'ut_project')['status'] == 'INCOMPLETE'
 
 
 def test_report_population_and_provenance_are_projected_without_copying_source_maps(project, synthetic_report_evidence):

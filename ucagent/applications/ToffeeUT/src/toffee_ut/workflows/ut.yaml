@@ -385,7 +385,7 @@ stage:
     desc: 定义哪些取值和组合算一次命中
     task:
     - 为关键值、边界值和必要的组合设置覆盖项，写明什么时候取值才有效。否则空闲周期的信号也可能被误算成已经发生的事务。
-    - 实现覆盖点、bin 及必要交叉。在 coverage 代码中保留 checkpoint ID，在规格或代码中关联合法激励、采样相位、有效条件与比较位置。直接信号可绑定到 Execution，派生的事务属性由真实快照采样。
+    - 实现覆盖点、bin 及必要交叉。在正式覆盖点或覆盖组的 description 中标注 checkpoint ID，使运行报告可与设计逐项核对。在规格或代码中关联合法激励、采样相位、有效条件与比较位置。直接信号可绑定到 Execution，派生的事务属性由真实快照采样。
     - 核对 goal、命中门槛、weight、ignore 和交叉范围的含义。修订错误覆盖模型须说明依据与影响，不能为获取绿色结果删项或降低目标。
     - 区分声明与命中。bin 已被定义只表示模型覆盖了这个取值，reached 与字段 checked 仍要看后续同轮运行取到的计数和比较证据。
     skill_list:
@@ -685,7 +685,7 @@ stage:
   - 为入口关联真实 scenario ID，并描述合法刺激、独立预期和完成条件。已有正确实现只核对关联，不重写。
   - 参数化用例或由 pytest 钩子生成的用例，在有当前收集或运行记录证明入口和场景关联被识别时，可以作为模板入口。
   - 新的未实现模板保留 assert False, "Not implemented" 以防意外 PASS。本阶段只建模板，批量实现阶段再移除占位； 不把模板被收集或占位失败当作 DUT 功能证据。
-  - 到批量实现验收时，不接受只含立即 pytest.fail、assert False、raise AssertionError、pass、常量断言或 return None 的空体。注册 native fixture 或把问题改为 unconfirmed，都不能替代实际场景实现； 可以调用真实执行检查的 helper，不要求把断言全部写在测试体内。
+  - 到批量实现验收时，不接受只含立即 pytest.fail、assert False、裸 raise、直接抛出内置异常（如 raise NotImplementedError）、pass、常量断言或 return None 的空体。混用占位语句、在失败或返回后添加不可达激励、注册 native fixture 或改为 unconfirmed 都不能替代场景实现。可以调用真实执行检查的 helper。
   - 合法场景真实执行后暴露的 FAIL，保留原判定和证据，不改判、不删断言。
   skill_list:
   - ext/toffee-ut/traceability-and-implementation
@@ -751,7 +751,7 @@ stage:
   task:
   - 从功能要求和本轮覆盖报告找出没有触发或没有比较的行为。补齐合法输入和独立预期，再核对新结果是否填上原来的缺口。
   - 从 {DESIGN_SPEC} 的要求与 checkpoints 以及 {VERIFICATION_SPEC} 的场景，反查当前用例的合法输入、 观察与比较位置和禁止副作用。优先补缺失的必验行为，不因为覆盖比例高就停止审查。
-  - 按 guide_doc/ut_coverage.md 查看当前全量运行的功能覆盖报告。对未达目标的组，定位覆盖点与交叉， 修正采样或补有独立比较的合法用例；功能覆盖达标后才能完成本阶段。
+  - 按 guide_doc/ut_coverage.md 核对当前全量功能覆盖报告中的正式组和全部设计 checkpoint ID。对未达目标的组，定位覆盖点与交叉，修正采样或补有独立比较的合法用例；功能覆盖达标后才能完成本阶段。
   - 代码或受验合同改变时，先按同一独立判据把同类问题合批，定向复验受影响场景。若原门禁要求新的当前完整运行， 等批次稳定后执行一次全量；已有当前有效的完整运行，或只修改审阅内容时，不另跑。
   - 按 guide_doc/ut_stages.md 在 {OUT}/docs/reviews/{DUT}-stage-evidence.md 写 refine_tests，关联当前 run 和实际来源，说明断言与完成义务的复核结果，并列出仍未验证的项。
   skill_list:
@@ -775,7 +775,7 @@ stage:
   task:
   - 回到先前记下的每个疑点，用实验、波形或反证说明它是否成立。证据不足的写清还缺什么，设计人员才能决定该改 RTL 还是继续排查。
   - 逐项复核 {OUT}/docs/reviews/{DUT}-static-review.md 的候选，核对合法可达性、独立要求和现有原件，只对能区分假设且确有必要的项安排定向实验，不要求全部候选额外做全量仿真。
-  - unconfirmed 写清缺失证据与下一实验，ruled-out 引用实际反证，out-of-domain 说明依据与承接，声称做过动态实验时给出真实 run 和 nodeid，不能靠换标签或一句评语消除残余。
+  - unconfirmed 写清缺失证据与下一实验。ruled-out 填写已确认的 requirement、能区分假设的 active scenario、当前有效的 run 和实际执行此场景的原生 PASS 用例 nodeids，在 evidence 解释实际比较如何推翻原假设。out-of-domain 说明依据与承接，不能靠换标签或一句评语消除残余。
   - 声称 rtl 根因已确认时，调用 WaveInfo 获取对应真实失败节点的信号窗口，按 guide_doc/ut_waveform.md 为候选记录 requirement、run、nodeids 和 waveform_evidence，证据不足不能改标签冒充完成。
   skill_list:
   - ext/toffee-ut/triage-and-evidence
@@ -896,6 +896,7 @@ stage:
   - 按本次授权复现问题，需要试修时再验证候选改动。每个结论都回到原用例，便于负责人判断下一步该改设计、改测试还是补证据。
   - 按 guide_doc/ut_bug_review.md 的「在长期工程中复核或试修」执行，先调用 ReviewUTCase(action="list")，没有选中的用例时直接检查，逐例调用 ReviewUTCase，不自行新建、切换工作区或启动另一个进程。
   - 用 ReviewUTCase(action="check_format", document=..., nodeid=..., markdown=...) 核对新记录的文件名、标题和本例字段，再录入并发布。
+  - 判为 rtl 时写明已确认的 requirement 和独立来源 refs。若原 CASE 无该要求的可核验波形观察，用 replay_wave 核对复跑并填 waveform_evidence；缺证据时写 inconclusive。
   - 按真实结果写复现记录，仅在 fix 模式且已确认是 RTL 错误时改候选 RTL、重编 DUT 并用原用例复验，逐例发布，不能用同一 BUG 下另一例的结果替代本例。
   reference_files: [guide_doc/ut_bug_review.md]
   checker:

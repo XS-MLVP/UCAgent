@@ -86,8 +86,14 @@ def test_review_result_tracks_actual_rebuild_and_unchanged_node(tmp_path, monkey
     folder = tmp_path/'handoff/run'/case
     first = 'AssertionError: the second response repeated the first response'
     test = node.partition('::')[0]
-    plan = dict(mode='fix', dut='Queue', project='ut_project', source_identity={test: 'fixture'}, original_run='results/run', seed=17,
+    spec = 'inputs/fifo.md'
+    (tmp_path / 'baseline/inputs').mkdir()
+    (tmp_path / 'baseline' / spec).write_text('Responses follow request order.')
+    plan = dict(mode='fix', dut='Queue', project='ut_project', original_run='results/run', seed=17,
+                source_identity={test: 'fixture', 'workspace:' + spec: 'spec'},
+                independent_sources={spec: 'spec'}, confirmed_requirements={'Q-ORDER': spec},
                 nodes={node:{'case':case,'status':'FAIL','selftest':False,'phase':'call','native_bound':True,'failure':first,
+                             'rtl_requirement': 'Q-ORDER',
                              'phases': {'call': {'outcome': 'failed', 'failure': first}}}})
     replay = dict(run='baseline/run', statuses={node:'FAIL'}, native_bound={node:True}, native_seeds={node:17}, failures={node:first},
                   phases={node:{'setup':'passed','call':'failed','teardown':'passed'}})
@@ -97,7 +103,8 @@ def test_review_result_tracks_actual_rebuild_and_unchanged_node(tmp_path, monkey
     monkeypatch.setattr('toffee_ut.tools.review_case.load_review', lambda _:plan)
     monkeypatch.setattr('toffee_ut.tools.review_case.verify_execution', lambda _, action:replay if action=='reproduce' else candidate)
     row = dict(verdict='rtl', same_failure=True, first_mismatch='Second response repeated', stimulus='Two valid requests',
-               oracle='FIFO ordered', sampling='Second rising handshake', next_action='Repair pointer', refs=[ref])
+               oracle='FIFO ordered', sampling='Second rising handshake', next_action='Repair pointer',
+               requirement='Q-ORDER', refs=[ref, 'baseline/' + spec])
     decision = dict(kind='review_decision', replay_run='baseline/run', cases={node:row})
 
     def write_note(directory, document, data):
@@ -108,7 +115,13 @@ def test_review_result_tracks_actual_rebuild_and_unchanged_node(tmp_path, monkey
         text = path.read_text().replace('# Contract', title, 1)
         path.write_text(text.replace('```yaml', 'Compared the original and replay logs.\n\n```yaml', 1))
 
+    for change in ({'refs': [ref]}, {'requirement': 'not-confirmed'}):
+        write_note(folder, 'reproduce', {**decision, 'cases': {node: {**row, **change}}})
+        assert 'requirement' in review_reproduce(tmp_path)['error']
     write_note(folder, 'reproduce', decision)
+    plan['nodes'][node]['rtl_requirement'] = 'Q-OTHER'
+    assert 'waveform_evidence' in review_reproduce(tmp_path)['error']
+    plan['nodes'][node]['rtl_requirement'] = 'Q-ORDER'
     plan['mode'] = 'reproduce'
     assert review_publish(tmp_path)['outcome'] == 'reproduction_only'
     plan['mode'] = 'fix'
