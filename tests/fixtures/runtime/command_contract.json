@@ -5537,6 +5537,97 @@
       "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage",
       "review_note": "Project persisted changed-files display data for Super/Sub pages."
+    },
+    {
+      "path": "docs/content/01_start/04_master_mode.en.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/01_start/04_master_mode.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/04_case/01_multirun.en.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/04_case/01_multirun.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/04_case/02_batchrun.en.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/04_case/02_batchrun.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/04_case/03_workflow_builder/02_usage/03_build_workflow.en.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/04_case/03_workflow_builder/02_usage/03_build_workflow.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "examples/BatchRun/README.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "examples/Gencov/GenCov/USAGE.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "examples/MiniWorkflow/README.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "examples/MultiRun/README.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "examples/ToffeeUT/README.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
     }
   ],
   "test_migrations": [
@@ -6083,6 +6174,7 @@
             "test_manager_tool_registry_dedupes_the_same_class",
             "test_manager_tool_registry_rejects_name_collision",
             "test_manager_tool_registry_rejects_non_class_contribution",
+            "test_plugin_summary_and_registry_validate_manager_tools",
             "test_runtime_hooks_instantiate_once_per_class",
             "test_runtime_hooks_reject_same_name_different_class",
             "test_plugin_summary_lists_manager_tools_and_hooks",
@@ -6107,6 +6199,7 @@
           "contract": "Preserve optional plugin contributions and import/namespace boundaries; add command contributions without test-domain leakage.",
           "tests": [
             "test_local_project_and_collection_search_load_the_same_plugin",
+            "test_declared_manager_tool_must_be_unique_in_task",
             "test_local_plugin_import_root_is_available_to_test_subprocesses",
             "test_plugin_import_root_is_available_to_stage_checker_pytest",
             "test_configured_search_paths_require_a_list_of_existing_directories",
@@ -6256,6 +6349,7 @@
           "contract": "Retain journal-before-validation ordering, human approval, skill readiness diagnostics and distinct checker failure identities.",
           "tests": [
             "test_complete_missing_journal_skips_validation_and_preserves_state",
+            "test_disabling_pass_review_after_rejection_keeps_the_human_gate",
             "test_complete_with_journal_still_requires_human_approval",
             "test_check_success_prompts_for_missing_journal",
             "test_skill_readiness_diagnostic_keeps_successful_check_intact",
