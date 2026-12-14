@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 import toffee_ut
 
-from toffee_ut.simulation.usdb import UsdbReader
-from toffee_ut.simulation.waveform import WaveArgs, _decode
+from toffee_ut.waveforms.usdb import UsdbReader
+from toffee_ut.waveforms.query import WaveQuery, _decode
 
 
 def test_usdb_dispatch_without_wavekit():
@@ -17,7 +17,7 @@ def test_usdb_dispatch_without_wavekit():
     script = """
 import sys
 sys.modules['wavekit'] = None
-from toffee_ut.simulation.usdb import UsdbReader
+from toffee_ut.waveforms.usdb import UsdbReader
 with UsdbReader('capture.USDB') as reader:
     assert reader.path == 'capture.USDB'
 assert sys.modules['wavekit'] is None
@@ -43,7 +43,7 @@ def test_stateless_context_propagates_errors():
 
 def test_missing_file_does_not_invent_data(tmp_path):
     """A missing file must fail explicitly rather than return empty metadata."""
-    from toffee_ut.simulation.usdb import UsdbRuntimeError
+    from toffee_ut.waveforms.usdb import UsdbRuntimeError
 
     reader = UsdbReader(tmp_path / "absent.usdb")
     for attribute in ("begin_time", "end_time", "top_scopes"):
@@ -56,7 +56,7 @@ def test_missing_file_does_not_invent_data(tmp_path):
 @pytest.fixture
 def cli_reader(tmp_path, monkeypatch):
     """Emulate the documented CLI reports while exercising real reader parsing."""
-    from toffee_ut.simulation import usdb as module
+    from toffee_ut.waveforms import usdb as module
 
     path = tmp_path / "capture with spaces.usdb"
     path.touch()
@@ -89,7 +89,7 @@ def test_metadata_cache_and_signal_catalog(cli_reader):
     assert [scope.full_name for scope in reader.top_scopes] == ["TOP"]
     assert sorted(reader.signals) == ["TOP.clk", "TOP.data[3:0]"]
     assert len(calls) == 3
-    page = _decode(Path(reader.path), WaveArgs(test_case_name="case", signal_query="TOP.*", signal_offset=1, signal_limit=1))
+    page = _decode(Path(reader.path), WaveQuery(signal_query="TOP.*", signal_offset=1, signal_limit=1))
     assert page["total"] == 2
     assert page["signals"] == [{"name": "TOP.data[3:0]", "width": 4}]
 
@@ -116,7 +116,7 @@ def test_value_window_preserves_four_state_and_duplicates(cli_reader):
 ])
 def test_invalid_value_reports_raise(cli_reader, output):
     """Missing blocks, malformed states, widths and timestamps cannot imply no data."""
-    from toffee_ut.simulation.usdb import UsdbRuntimeError
+    from toffee_ut.waveforms.usdb import UsdbRuntimeError
 
     reader, _, outputs = cli_reader
     signal = reader.signals["TOP.data[3:0]"]
@@ -129,7 +129,7 @@ def test_invalid_value_reports_raise(cli_reader, output):
 
 def test_hierarchy_arrays_and_escaped_names():
     """Preserve spaces, negative bounds, multidimensional arrays and packed widths."""
-    from toffee_ut.simulation.usdb import _parse_hier, UsdbRuntimeError
+    from toffee_ut.waveforms.usdb import _parse_hier, UsdbRuntimeError
 
     signals = _parse_hier(
         "Var: TOP.mem U:[0:1][-1:0] P:[7:0] Bits:8\n"
@@ -148,7 +148,7 @@ def test_hierarchy_arrays_and_escaped_names():
 
 def test_wide_values_and_foreign_descriptors(cli_reader):
     """Use Python integer precision and reject descriptors not issued by this reader."""
-    from toffee_ut.simulation import usdb as module
+    from toffee_ut.waveforms import usdb as module
 
     reader, _, outputs = cli_reader
     reader.begin_time
@@ -163,7 +163,7 @@ def test_wide_values_and_foreign_descriptors(cli_reader):
 
 def test_tool_resolution_and_environment(tmp_path, monkeypatch):
     """Search only configured homes, cache probes and preserve the operator environment."""
-    from toffee_ut.simulation import usdb as module
+    from toffee_ut.waveforms import usdb as module
     from types import SimpleNamespace
 
     broken = tmp_path / "broken" / "bin" / "usdbaccess"
@@ -193,7 +193,7 @@ def test_tool_resolution_and_environment(tmp_path, monkeypatch):
 @pytest.mark.parametrize("failure", [OSError("unavailable"), subprocess.TimeoutExpired("tool", 120)])
 def test_cli_execution_failures(monkeypatch, failure):
     """Normalize launch and timeout failures into explicit adapter errors."""
-    from toffee_ut.simulation import usdb as module
+    from toffee_ut.waveforms import usdb as module
 
     def run(*args, **kwargs):
         """Raise the requested subprocess failure."""
@@ -207,7 +207,7 @@ def test_cli_execution_failures(monkeypatch, failure):
 
 def test_invalid_metadata_and_missing_scope_report(cli_reader, monkeypatch):
     """Invalid times and absent dap reports must leave the cache unpublished."""
-    from toffee_ut.simulation import usdb as module
+    from toffee_ut.waveforms import usdb as module
 
     for output in ("", "start time: -1\nend time: 10", "start time: 10\nend time: 1"):
         with pytest.raises(module.UsdbRuntimeError):
@@ -227,7 +227,7 @@ def test_invalid_metadata_and_missing_scope_report(cli_reader, monkeypatch):
 
 def test_real_subprocess_execution_and_exit_status():
     """Exercise shell-free execution and nonzero status handling with real processes."""
-    from toffee_ut.simulation import usdb as module
+    from toffee_ut.waveforms import usdb as module
 
     code, output = module._run_tool([sys.executable, "-c", "print('report')"])
     assert code == 0 and output.strip() == "report"
@@ -301,7 +301,7 @@ def _build_usdb(tmp_path: Path, source_name: str) -> Path:
     uvs = Path(home).resolve() / "bin" / "uvs"
     if not uvs.is_file() or not os.access(uvs, os.X_OK):
         pytest.skip("no uvs executable under UVS_HOME/bin for USDB fixtures")
-    from toffee_ut.simulation.usdb import _find_tool, UsdbRuntimeError
+    from toffee_ut.waveforms.usdb import _find_tool, UsdbRuntimeError
 
     for tool in ("usdbaccess", "dap"):
         try:
@@ -340,7 +340,7 @@ def _load_xz_reader(usdb: Path) -> UsdbReader:
 
 def test_parse_info_time_bounds():
     """Extract start/end ticks from the report including its time scale field."""
-    from toffee_ut.simulation.usdb import _parse_info, UsdbRuntimeError
+    from toffee_ut.waveforms.usdb import _parse_info, UsdbRuntimeError
 
     assert _parse_info("start time: 0\nend time: 60\ntime scale: 1ns\n") == (0, 60)
     for report in ("no time fields here", "start time: 5\nend time: 2\n"):
@@ -350,7 +350,7 @@ def test_parse_info_time_bounds():
 
 def test_parse_hier_declares_ranges_and_elements():
     """Keep packed ranges and expand unpacked elements from complete CLI Var rows."""
-    from toffee_ut.simulation.usdb import _parse_hier, UsdbRuntimeError
+    from toffee_ut.waveforms.usdb import _parse_hier, UsdbRuntimeError
 
     signals = _parse_hier("\n".join([
         "banner lines",
@@ -373,7 +373,7 @@ def test_parse_hier_declares_ranges_and_elements():
 
 def test_parse_hier_multidimensional_declarations():
     """Expand merged unpacked dimensions while retaining bare multi-packed names."""
-    from toffee_ut.simulation.usdb import _parse_hier, UsdbRuntimeError
+    from toffee_ut.waveforms.usdb import _parse_hier, UsdbRuntimeError
 
     signals = _parse_hier("\n".join([
         "Var:tb.mem2 U:[0:1][0:3] P:[7:0] Bits:8 Idcode:0 Type:Reg",
@@ -391,7 +391,7 @@ def test_parse_hier_multidimensional_declarations():
 
 def test_parse_scopes_keeps_top_level_only():
     """Drop nested instances and signal rows while retaining genuine roots."""
-    from toffee_ut.simulation.usdb import _parse_scopes
+    from toffee_ut.waveforms.usdb import _parse_scopes
 
     output = "\n".join(["# header", "tb", "signal: tb.clk", "tb.d", "signal: tb.d.clk"])
     assert [scope.full_name for scope in _parse_scopes(output)] == ["tb"]
@@ -400,7 +400,7 @@ def test_parse_scopes_keeps_top_level_only():
 
 def test_parse_value_blocks_collapses_same_tick():
     """Key blocks by signal name and keep only the final state at each tick."""
-    from toffee_ut.simulation.usdb import _parse_value_blocks
+    from toffee_ut.waveforms.usdb import _parse_value_blocks
 
     blocks = _parse_value_blocks("\n".join([
         "noise header", "Signal: tb.a", "Time: 0             Value: 0x",
@@ -412,7 +412,7 @@ def test_parse_value_blocks_collapses_same_tick():
 
 def test_declared_name_expansion_forms():
     """Exercise scalar, packed and separate unpacked tokens through hierarchy parsing."""
-    from toffee_ut.simulation.usdb import _parse_hier
+    from toffee_ut.waveforms.usdb import _parse_hier
 
     for row, names in (
         ("tb.mem U:[0:2] P:[7:0]", ["tb.mem[0]", "tb.mem[1]", "tb.mem[2]"]),
@@ -426,7 +426,7 @@ def test_declared_name_expansion_forms():
 
 def test_preserve_raw_bits_and_reject_bad_width(cli_reader):
     """Preserve native X/Z bit order and reject malformed states."""
-    from toffee_ut.simulation.usdb import UsdbRuntimeError
+    from toffee_ut.waveforms.usdb import UsdbRuntimeError
 
     reader, _, outputs = cli_reader
     signal = reader.signals["TOP.data[3:0]"]
@@ -441,7 +441,7 @@ def test_preserve_raw_bits_and_reject_bad_width(cli_reader):
 
 def test_find_tool_requires_working_installation(monkeypatch):
     """Report the requested tool and searched locations when no installation works."""
-    from toffee_ut.simulation import usdb as module
+    from toffee_ut.waveforms import usdb as module
 
     monkeypatch.delenv("UVD_HOME", raising=False)
     monkeypatch.delenv("UVS_HOME", raising=False)
@@ -458,13 +458,13 @@ def test_live_xz_metadata_and_queries(tmp_path):
     assert len(reader.signals) == 10
     outz = reader.signals["tb.outz[3:0]"]
     assert (outz.full_name, outz.base_name, outz.width) == ("tb.outz[3:0]", "outz", 4)
-    args = WaveArgs(test_case_name="xz", signal_query="tb.d./[io][a-z]+/")
+    args = WaveQuery(signal_query="tb.d./[io][a-z]+/")
     assert _decode(Path(reader.path), args)["signals"] == [{"name": "tb.d.outz[3:0]", "width": 4}]
 
 
 def test_live_xz_value_changes(tmp_path):
     """Retain the state at the begin bound and exclude the exclusive end bound."""
-    from toffee_ut.simulation.usdb import UsdbRuntimeError, UsdbSignal
+    from toffee_ut.waveforms.usdb import UsdbRuntimeError, UsdbSignal
 
     reader = _load_xz_reader(_build_usdb(tmp_path, "tb_xz.sv"))
     outz = reader.signals["tb.outz[3:0]"]
@@ -529,7 +529,7 @@ def test_live_window_bounds_validation(tmp_path):
 ])
 def test_captured_uvs_bounded_value_reports(filename, expected):
     """Parse UVS2026.06.P3 samples transcribed from the operator's screenshots."""
-    from toffee_ut.simulation.usdb import _parse_value_blocks
+    from toffee_ut.waveforms.usdb import _parse_value_blocks
 
     report = (Path(__file__).parent / "fixtures" / "usdb" / filename).read_text(encoding="utf-8")
     assert _parse_value_blocks(report) == expected
@@ -537,7 +537,7 @@ def test_captured_uvs_bounded_value_reports(filename, expected):
 
 def test_captured_unbounded_clock_excerpt():
     """Collapse the duplicate initial tick in a captured prefix, not a full trace."""
-    from toffee_ut.simulation.usdb import _parse_value_blocks
+    from toffee_ut.waveforms.usdb import _parse_value_blocks
 
     path = Path(__file__).parent / "fixtures" / "usdb" / "clock_unbounded_excerpt.txt"
     rows = _parse_value_blocks(path.read_text(encoding="utf-8"))["tb.ohot.clk"]
@@ -556,7 +556,7 @@ def test_captured_unbounded_clock_excerpt():
 ])
 def test_captured_reports_through_fake_cli(tmp_path, monkeypatch, begin, end, filename, expected):
     """Send native bounds and signal lists while retaining original predecessor ticks."""
-    from toffee_ut.simulation import usdb as module
+    from toffee_ut.waveforms import usdb as module
 
     capture = tmp_path / "vista.usdb"
     capture.touch()
@@ -590,7 +590,7 @@ def test_captured_reports_through_fake_cli(tmp_path, monkeypatch, begin, end, fi
 
 def test_captured_metadata_reports():
     """Parse captured time bounds, digital types, array bounds and genuine scope roots."""
-    from toffee_ut.simulation import usdb as module
+    from toffee_ut.waveforms import usdb as module
 
     fixtures = Path(__file__).parent / "fixtures" / "usdb"
     assert module._parse_info((fixtures / "info_excerpt.txt").read_text(encoding="utf-8")) == (0, 9000170)
@@ -611,7 +611,7 @@ def test_captured_metadata_reports():
 @pytest.mark.parametrize("returncode,emit_report", [(0, True), (0, False), (2, True)])
 def test_dap_report_file_isolated_from_terminal_logs(tmp_path, monkeypatch, returncode, emit_report):
     """Read dap's default report in scratch cwd, rejecting missing reports or failed runs."""
-    from toffee_ut.simulation import usdb as module
+    from toffee_ut.waveforms import usdb as module
 
     fixtures = Path(__file__).parent / "fixtures" / "usdb"
     monkeypatch.chdir(tmp_path)
@@ -656,7 +656,7 @@ def test_dap_report_file_isolated_from_terminal_logs(tmp_path, monkeypatch, retu
 
 def test_cli_working_directory(tmp_path):
     """Pass a scratch working directory to a real child without changing the parent cwd."""
-    from toffee_ut.simulation import usdb as module
+    from toffee_ut.waveforms import usdb as module
 
     parent_cwd = Path.cwd()
     code, output = module._run_tool([sys.executable, "-c", "import os; print(os.getcwd())"], cwd=tmp_path)
@@ -667,7 +667,7 @@ def test_cli_working_directory(tmp_path):
 @pytest.mark.parametrize("home_value", [None, "", "missing-installation"])
 def test_tool_lookup_never_uses_path(tmp_path, monkeypatch, home_value):
     """Missing installation homes fail even when a same-named tool is on PATH."""
-    from toffee_ut.simulation import usdb as module
+    from toffee_ut.waveforms import usdb as module
 
     executable = tmp_path / "usdbaccess"
     executable.touch()
@@ -690,7 +690,7 @@ def test_tool_lookup_never_uses_path(tmp_path, monkeypatch, home_value):
 
 def test_tool_cache_tracks_installation_environment(tmp_path, monkeypatch):
     """A changed installation home must not return a tool cached from the previous home."""
-    from toffee_ut.simulation import usdb as module
+    from toffee_ut.waveforms import usdb as module
 
     monkeypatch.delenv("UVD_HOME", raising=False)
     monkeypatch.setattr(module, "_RESOLVED_TOOLS", {})
@@ -719,7 +719,7 @@ def test_tool_cache_tracks_installation_environment(tmp_path, monkeypatch):
 
 def test_dap_requires_explicit_uvd_home(tmp_path, monkeypatch):
     """A dap executable under UVS_HOME cannot manufacture the required UVD_HOME."""
-    from toffee_ut.simulation import usdb as module
+    from toffee_ut.waveforms import usdb as module
 
     home = tmp_path / "uvs"
     executable = home / "bin" / "dap"
@@ -735,7 +735,7 @@ def test_dap_requires_explicit_uvd_home(tmp_path, monkeypatch):
 def test_subprocess_preserves_installation_variables(tmp_path, monkeypatch):
     """Queries inherit the configured UVS/UVD roots without deriving another release."""
     import json
-    from toffee_ut.simulation import usdb as module
+    from toffee_ut.waveforms import usdb as module
 
     expected = {"UVS_HOME": str(tmp_path / "uvs"), "UVD_HOME": str(tmp_path / "uvd")}
     for key, value in expected.items():

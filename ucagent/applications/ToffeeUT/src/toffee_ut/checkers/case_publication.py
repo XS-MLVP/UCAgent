@@ -3,6 +3,7 @@
 from ucagent import Checker
 
 from .rules.case_publication import STAGES
+from ..waveforms.readers import configured_readers, reader_scope
 
 
 class ToffeeUTCasePublicationChecker(Checker):
@@ -17,7 +18,8 @@ class ToffeeUTCasePublicationChecker(Checker):
 
     def do_check(self, is_complete=False, **kwargs):
         """Verify accepted publications without replaying tests, rebuilding, or writing files."""
-        result = STAGES[self.stage_phase](self.workspace, self.project, self.dut, self.cfg)
+        with reader_scope(configured_readers(self.cfg)):
+            result = STAGES[self.stage_phase](self.workspace, self.project, self.dut, self.cfg)
         return result['ok'], result
 
 

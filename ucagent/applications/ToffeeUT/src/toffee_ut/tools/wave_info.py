@@ -1,33 +1,35 @@
 """The WaveInfo tool."""
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ucagent import UCTool
 
-from ..simulation.waveform import WaveArgs, _WaveformUnavailable, inspect_waveform
+from ..simulation.waveform import Observations, WaveArgs, inspect_waveform
+from ..waveforms.readers import WaveformUnavailable, configured_readers, reader_scope
 
 
 class WaveInfo(UCTool):
     """Expose actual signal catalogs and run-bound waveform observations."""
 
     name: str = "WaveInfo"
-    description: str = "Inspect the waveform recorded for an exact executed DUT node, optionally from an exact archived run for current inputs. Omit signal_groups to discover signals. Supply relevant signal_groups and an explicit timestamp window to obtain run-bound evidence for Bug review. This tool never runs tests or advances the DUT."
+    description: str = ("Inspect the recording of an exact executed node. Discover signals, locate candidate transitions "
+                        "with events or cycle, then sample signal_groups in [begin_time, end_time). Add at_time to "
+                        "reference one observation in export_case. Read-only; never runs tests or advances the DUT.")
     args_schema: type[BaseModel] = WaveArgs
     workspace: str
     project: str
     dut: str
     cfg: Any
+    observations: Observations = Field(default_factory=Observations, exclude=True)
 
-    def _run(self, test_case_name, waveform=None, signal_query="**", signal_offset=0, signal_limit=100,
-             signal_groups=None, begin_time=None, end_time=None, run_manager=None, run=None):
+    def _run(self, test_case_name, run_manager=None, **kwargs):
         """Validate a read-only request and return a bounded result or actionable diagnostic."""
         try:
-            args = WaveArgs(test_case_name=test_case_name, waveform=waveform, signal_query=signal_query,
-                            signal_offset=signal_offset, signal_limit=signal_limit, signal_groups=signal_groups,
-                            begin_time=begin_time, end_time=end_time, run=run)
-            return inspect_waveform(self.workspace, self.project, self.dut, args)
-        except (_WaveformUnavailable, ImportError):
+            args = WaveArgs(test_case_name=test_case_name, **kwargs)
+            with reader_scope(configured_readers(self.cfg)):
+                return inspect_waveform(self.workspace, self.project, self.dut, args, observations=self.observations)
+        except WaveformUnavailable:
             return {"ok": False, "error_code": "UT_WAVEFORM_UNAVAILABLE",
                     "error": "Waveform analysis is unavailable in the current tool runtime.",
                     "next_action": "Preserve the actual failure and ask the operator to repair the waveform tool before retrying WaveInfo."}

@@ -1,4 +1,4 @@
-"""UVD/USDB CLI adapter using usdbaccess for data and dap for scope metadata.
+"""Read UVD/USDB via usdbaccess for data and dap for scope metadata.
 
 Each query owns an independent process. Metadata is cached per reader; digital
 values retain native simulation ticks and arbitrary integer precision.

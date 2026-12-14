@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 
 import pytest
+import yaml
 
 from toffee_ut.failure_review import replay_and_rebuild as review
 from toffee_ut.failure_review.report_documents import review_note_title
@@ -302,12 +303,25 @@ def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthe
     assert not rejected['ok'] and title in rejected['error']
     assert not note.exists()
     assert tool.invoke({**record_args, 'markdown': correct})['ok']
+    observed = tool.invoke({'action': 'replay_wave', 'nodeid': NODE, 'wave': {
+        'signal_groups': {'clocks': ['TOP.clk'], 'inputs': ['TOP.valid'], 'outputs': ['TOP.data']},
+        'begin_time': 1, 'end_time': 10, 'at_time': 5}})
+    assert observed['ok'], observed
+    prose, block = correct.split('```yaml\n')
+    draft = yaml.safe_load(block.split('```')[0])
+    draft['cases'][NODE]['waveform_evidence'] = [{'observation_id': observed['observation_id'],
+                                                 'analysis': 'The replay data is 1 at the clock edge.'}]
+    ref_note = prose + '```yaml\n' + yaml.safe_dump(draft) + '```\n'
+    assert tool.invoke({**record_args, 'markdown': ref_note})['ok']
+    assert 'observation_id' not in note.read_text() and "TOP.data: '01'" in note.read_text()
     note.write_text(correct.replace("'01'", "'10'"))
     rejected = tool.invoke({'action': 'publish_reproduction', 'nodeid': NODE})
     assert not rejected['ok'] and 'TOP.data' in rejected['error'], rejected
     assert not maintained.with_name('reproduce.md').exists()
     synthetic['first_error'] = 'different comparison: 3 != 2'
     bad = review.execute_review(workspace, 'reproduce')
+    stale = tool.invoke({**record_args, 'markdown': ref_note.replace(replay['run'], bad['run'])})
+    assert not stale['ok'] and 'observation_id' in stale['error'], stale
     note.write_text(correct.replace(replay['run'], bad['run']))
     rejected = tool.invoke(args)
     assert not rejected['ok'] and '首个诊断' in rejected['error'], rejected

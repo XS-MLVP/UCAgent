@@ -1,9 +1,11 @@
 """Replay physical synthetic traces through WaveInfo and evidence gates; no DUT is built."""
 
 from copy import deepcopy
+import json
 import os
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -28,7 +30,8 @@ from ucagent.util.config import Config
 @pytest.mark.parametrize('suffix', ['usdb', 'fsdb'])
 def test_unavailable_reader_does_not_blame_capture(tmp_path, suffix, monkeypatch):
     """Reader startup failures require operator help rather than a new waveform."""
-    from toffee_ut.simulation.waveform import WaveQuery, _WaveformUnavailable, read_waveform_capture
+    from toffee_ut.waveforms.query import WaveQuery, read_waveform_capture
+    from toffee_ut.waveforms.readers import WaveformUnavailable
 
     path = tmp_path / f'fixture.{suffix}'
     path.write_bytes(b'fixture only')
@@ -40,7 +43,7 @@ def test_unavailable_reader_does_not_blame_capture(tmp_path, suffix, monkeypatch
             """Emulate an unavailable native reader installation."""
             raise RuntimeError('Failed to initialize FSDB runtime.')
         monkeypatch.setattr(wavekit, 'FsdbReader', unavailable)
-    with pytest.raises(_WaveformUnavailable, match='operator'):
+    with pytest.raises(WaveformUnavailable, match='operator'):
         read_waveform_capture(path, WaveQuery())
 
 
@@ -138,6 +141,81 @@ def reader_report():
 def case_markdown(prose, issue):
     """Build the public tool's complete proposal, without creating a maintained draft file."""
     return prose.rstrip() + '\n\n## 机器关联\n\n```yaml\n' + yaml.safe_dump(issue, sort_keys=False) + '```\n'
+
+
+@pytest.mark.parametrize('waveform_input', ['fst', 'vcd'], indirect=True)
+def test_task_observation_replays_across_readers(project, waveform_input, reader_report, monkeypatch):
+    """Task-local references expand to verified full entries; neither a changed value nor an expired id works."""
+    from toffee_ut.tools.selection import create_tools
+
+    checked, sample = waveform_input
+    cfg = Config({'runtime_options': {}, 'write_dirs': ['ut_project']})
+    context = SimpleNamespace(workspace=project, dut_name='Block', output_dir='ut_project', cfg=cfg)
+    tools = {tool.name: tool for tool in create_tools(context)}
+    other = {tool.name: tool for tool in create_tools(context)}
+    wave, publish = tools['WaveInfo'], tools['UTProject']
+    query = {'test_case_name': sample['nodeid'], 'signal_groups': sample['signal_groups'],
+             'begin_time': 4, 'end_time': 16, 'at_time': 9}
+    assert not wave.invoke({**query, 'at_time': 16})['ok']
+    assert not wave.invoke({**query, 'events': [{'event': 'change', 'signal': 'TOP.clk'}]})['ok']
+    observation = wave.invoke(query)
+    assert observation['ok'] and observation['at_time'] == 9
+    observation['timeline'][1]['values']['TOP.response'] = '0000'
+    ref = {'observation_id': observation['observation_id'], 'analysis': sample['analysis']}
+    issue = {'kind': 'issue', 'classification': 'rtl', 'run': checked['record']['run'], 'nodeids': [sample['nodeid']],
+             'requirement': 'R1', 'evidence': 'Observed unknown output', 'next_action': 'Check the reset contract',
+             'waveform_evidence': [ref]}
+    report = 'docs/bugs/open/BUG-001-CASE-001-reference/report.md'
+    args = {'action': 'export_case', 'report': report, 'markdown': case_markdown(reader_report, issue)}
+    assert not other['UTProject'].invoke(args)['ok']
+    invalid = dict(issue, waveform_evidence=[dict(ref, values={'TOP.response': '0000'})])
+    assert not publish.invoke({**args, 'markdown': case_markdown(reader_report, invalid)})['ok']
+    wrong = dict(issue, nodeids=[sample['nodeid'] + '[other]'])
+    assert 'observation_id' in publish.invoke({**args, 'markdown': case_markdown(reader_report, wrong)})['error']
+    assert not (project / 'ut_project' / report).exists()
+    monkeypatch.setitem(sys.modules, 'pywellen', None)
+    result = publish.invoke(args)
+    assert result['ok'], result
+    receipt = project / 'ut_project/results/case-reviews/BUG-001-CASE-001-reference/original.json'
+    recorded, = json.loads(receipt.read_text())['issue']['waveform_evidence']
+    assert recorded == {**sample, 'at_time': 9, 'signal_groups': {**sample['signal_groups'], 'internal': []}}
+    assert other['UTProject'].invoke({'action': 'export_case', 'report': report})['ok']
+    assert publish.invoke({'action': 'audit', 'phase': 'triage'})['ok']
+    pinned = Config({'runtime_options': {'ut_waveform_readers': {Path(sample['waveform']).suffix[1:]: ['pywellen']}},
+                     'write_dirs': []})
+    context.cfg = pinned
+    audit = next(tool for tool in create_tools(context) if tool.name == 'UTProject')
+    assert not audit.invoke({'action': 'audit', 'phase': 'triage'})['ok']
+    assert publish.invoke({'action': 'audit', 'phase': 'triage'})['ok']
+
+
+def test_viewer_requires_explicit_writable_current_observation(project, waveform_input, monkeypatch):
+    """Viewer publication respects write policy, original identity, and existing settings."""
+    from toffee_ut.tools import UTProject
+    from ucagent.util.waveform_viewer import load_waveform_metadata
+
+    monkeypatch.setenv('HOME', str(project.parent / 'home'))
+    _, sample = waveform_input
+    common = dict(workspace=str(project), dut='Block', project='ut_project')
+    wave = WaveInfo(**common, cfg=Config({'write_dirs': []}))
+    result = wave.invoke({'test_case_name': sample['nodeid'], 'signal_groups': sample['signal_groups'],
+                          'begin_time': 4, 'end_time': 16, 'at_time': 5})
+    relative = 'ut_project/' + sample['waveform'] + '.json'
+    meta = project / relative
+    args = {'action': 'focus_wave', 'observation_id': result['observation_id']}
+    denied = UTProject(**common, observations=wave.observations, cfg=Config({'write_dirs': ['ut_project/docs']}))
+    assert not denied.invoke(args)['ok'] and not meta.exists()
+    project_tool = UTProject(**common, observations=wave.observations, cfg=Config({'write_dirs': ['ut_project']}))
+    response = project_tool.invoke(args)
+    assert response['ok'] and response['url'].endswith(relative), response
+    _, payload = load_waveform_metadata(project, relative)
+    assert payload['signals'] == list(sample['values'])
+    assert (payload['start'], payload['end'], payload['cursor']) == ('4', '15', '5')
+    original = meta.read_bytes()
+    assert not project_tool.invoke(args)['ok'] and meta.read_bytes() == original
+    meta.unlink()
+    (project / 'ut_project' / sample['waveform']).write_text('changed')
+    assert not project_tool.invoke(args)['ok'] and not meta.exists()
 
 
 def test_export_design_case_verifies_original_and_preserves_existing_pack(project, waveform_input, reader_report):
@@ -303,6 +381,7 @@ def test_waveinfo_runtime_unavailable(project, waveform_input, monkeypatch):
     """A missing reader returns a task-level recovery action instead of a fabricated sample."""
     _, sample = waveform_input
     monkeypatch.setitem(sys.modules, "pywellen", None)
+    monkeypatch.setitem(sys.modules, "wavekit", None)
     tool = WaveInfo(workspace=str(project), project="ut_project", dut="Block", cfg=Config({"write_dirs": []}))
     result = tool.invoke({"test_case_name": sample["nodeid"]})
     assert not result["ok"] and result["error_code"] == "UT_WAVEFORM_UNAVAILABLE" and result["next_action"]
@@ -389,7 +468,7 @@ def test_catalog_rejects_wrong_dut_and_modified_run_seed(project, waveform_input
 def test_waveinfo_verifies_only_selected_recording_and_reuses_time_bounds(project, waveform_input, monkeypatch):
     """Catalog and sample queries share verification while strict replay still reads originals."""
     from toffee_ut.workspace import paths
-    from toffee_ut.simulation import waveform
+    from toffee_ut.waveforms import query, readers
 
     checked, sample = waveform_input
     root = project / "ut_project"
@@ -400,7 +479,7 @@ def test_waveinfo_verifies_only_selected_recording_and_reuses_time_bounds(projec
     assert current_run(project, "ut_project")["record"]["run"] == checked["record"]["run"]
     coverage.write_text("Modified coverage does not affect a waveform query")
     hashed, scanned = [], []
-    time_bounds = waveform._time_bounds
+    time_bounds = readers._time_bounds
 
     def track_hash(path):
         """Record full-content reads through the real hash implementation."""
@@ -413,7 +492,7 @@ def test_waveinfo_verifies_only_selected_recording_and_reuses_time_bounds(projec
         return time_bounds(path, file_format)
 
     monkeypatch.setattr(paths, "digest", track_hash)
-    monkeypatch.setattr(waveform, "_time_bounds", track_bounds)
+    monkeypatch.setattr(readers, "_time_bounds", track_bounds)
     tool = WaveInfo(workspace=str(project), project="ut_project", dut="Block", cfg=Config({}))
     catalog = tool.invoke({"test_case_name": sample["nodeid"]})
     assert catalog["ok"], catalog
@@ -426,7 +505,7 @@ def test_waveinfo_verifies_only_selected_recording_and_reuses_time_bounds(projec
     assert window["ok"] and window["timeline"][0]["values"] == sample["values"], window
     assert not hashed and scanned == [selected]
 
-    decode = waveform._decode
+    decode = query._decode
 
     def edit_while_reading(*args, **kwargs):
         """Change the recording after consulting the verified warm revision."""
@@ -437,7 +516,7 @@ def test_waveinfo_verifies_only_selected_recording_and_reuses_time_bounds(projec
         return result
 
     with monkeypatch.context() as during_decode:
-        during_decode.setattr(waveform, "_decode", edit_while_reading)
+        during_decode.setattr(query, "_decode", edit_while_reading)
         concurrent_edit = tool.invoke(args)
         assert not concurrent_edit["ok"] and "分析期间波形文件发生了变化" in concurrent_edit["error"]
     rejected = tool.invoke(args)

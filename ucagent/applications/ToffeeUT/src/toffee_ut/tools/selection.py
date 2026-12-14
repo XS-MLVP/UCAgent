@@ -8,7 +8,9 @@ def create_tools(context):
     from .coverage_info import CoverageInfo
     from .ut_project import UTProject
     from .wave_info import WaveInfo
+    from ..waveforms.readers import configured_readers
 
+    configured_readers(context.cfg)
     values = dict(workspace=str(context.workspace), project=context.output_dir, dut=context.dut_name, cfg=context.cfg)
     if context.cfg.get_value('runtime_options.ut_review_standalone', False):
         from .review_ut_case import ReviewUTCase
@@ -16,7 +18,8 @@ def create_tools(context):
     if context.cfg.get_value('runtime_options.ut_review_session', False):
         from .review_case import ReviewCase
         return [ReviewCase(workspace=str(context.workspace), cfg=context.cfg)]
-    tools = [UTProject(**values), BuildToffeeDUT(**values), WaveInfo(**values), CoverageInfo(**values),
+    wave = WaveInfo(**values)
+    tools = [UTProject(**values, observations=wave.observations), BuildToffeeDUT(**values), wave, CoverageInfo(**values),
              UTBatchWrite(**values)]
     if context.cfg.get_value('runtime_options.ut_case_followup', 'none') != 'none':
         from .review_ut_case import ReviewUTCase

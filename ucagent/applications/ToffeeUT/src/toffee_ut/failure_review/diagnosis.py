@@ -10,6 +10,25 @@ from .replay_and_rebuild import first_failure
 from .review_workspace import case_directory
 
 
+def diagnostic_changes(original, execution, node):
+    """Compare the same phase and exception fingerprints used for a same-failure claim."""
+    phases = ('setup', 'call', 'teardown')
+    before = [p for p in phases if original['phases'].get(p, {}).get('outcome') == 'failed']
+    after = [p for p in phases if execution['phases'][node].get(p) == 'failed']
+    prior = first_failure(original['failure'])
+    current = first_failure(execution['failures'][node])
+    changes = []
+    if before != after:
+        changes.append('failed_phases')
+    if not prior or prior != current:
+        changes.append('first_failure')
+    other = execution.get('secondary_failures', {}).get(node, {})
+    if any(not first_failure(other.get(p, '')) or first_failure(other[p]) !=
+           first_failure(original['phases'][p]['failure']) for p in before[1:]):
+        changes.append('secondary_failures')
+    return changes, f'原先：{str(prior)[:350]}；本次：{str(current)[:350]}；原失败阶段：{before}，本次失败阶段：{after}。'
+
+
 def rtl_review_basis(plan, node, decision, replay_run):
     """Bind a diagnosis to a confirmed independent source and the observation's actual run."""
     requirement = decision.get('requirement')
@@ -45,19 +64,9 @@ def review_decisions(workspace, plan, execution):
             raise ValueError(f'{node}：复跑状态 {execution["statuses"][node]} 与原始状态 '
                              f'{plan["nodes"][node]["status"]} 不一致，不能记为同一失败。')
         if row['same_failure']:
-            original = plan['nodes'][node]
-            before, after = first_failure(original['failure']), first_failure(execution['failures'][node])
-            failed_phases = [p for p in ('setup', 'call', 'teardown')
-                             if execution['phases'][node].get(p) == 'failed']
-            original_phases = [p for p in ('setup', 'call', 'teardown')
-                               if original['phases'].get(p, {}).get('outcome') == 'failed']
-            other = execution.get('secondary_failures', {}).get(node, {})
-            if (not before or before != after or failed_phases != original_phases
-                    or any(not first_failure(other.get(p, '')) or first_failure(other[p]) !=
-                           first_failure(original['phases'][p]['failure']) for p in original_phases[1:])):
-                raise ValueError(f'{node}：复跑的首个诊断与原失败不一致或不足以证明一致。'
-                                 f'原先：{str(before)[:350]}；本次：{str(after)[:350]}；'
-                                 f'原失败阶段：{original_phases}，本次失败阶段：{failed_phases}。'
+            changes, diagnostic = diagnostic_changes(plan['nodes'][node], execution, node)
+            if changes:
+                raise ValueError(f'{node}：复跑的首个诊断与原失败不一致或不足以证明一致。{diagnostic}'
                                  '分别说明原错误和本次错误，不填写 same_failure: true。')
         if row['verdict'] == 'rtl':
             original = plan['nodes'][node]

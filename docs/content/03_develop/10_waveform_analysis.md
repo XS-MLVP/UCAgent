@@ -22,19 +22,36 @@
 
 `WaveInfo` 只读取已绑定到用例的录制，不重启仿真。Bug 证据格式及复核要求由 `guide_doc/ut_waveform.md` 和 `guide_doc/ut_results.md` 定义。DesignWithPPA 的定向 RTL 检查返回 `rtl_debug.waveform` 时，将该工作区相对路径传给 `InspectDesignWaveform` 的必填参数 `waveform`。信号目录和时间窗参数相同，不传 `test_case_name` 或 `run`。
 
+目录可加 `signal_metadata=true` 读取可用的声明范围、方向、类型和枚举。按实际 HDL 索引查询单 bit 或范围，保留升序、负索引和数组维度。长录制可先传 `events: [{signal: TOP.out_valid, event: rising}]`，或 `cycle: {clock_signal: TOP.clk, logged_cycle: 11, cycle_tolerance: 1}`。两者同时给出时只匹配同一时刻的变化。候选需核对事务，再用精确窗口取证。
+
+窗口查询指定 `at_time` 后，`WaveInfo` 返回本任务内的 `observation_id`。`UTProject(action="export_case")` 可从草稿中的 `observation_id` 和 `analysis` 展开完整证据，重新核对原件后才发布。`ReviewUTCase` 的 `replay_wave` 与 `record_reproduction` 使用独立的复跑引用。每个引用表只保留最近 128 项；重启或引用失效后重新查询。静态文件与离线命令使用完整证据。
+
 ## 解码器和浏览器查看
 
 在 UCAgent 工作区文件浏览器中点击录制文件的 **Wave**。从 `WaveInfo` 返回值定位时，将工程目录加到工程相对的 `waveform` 路径前，例如 `ut_project/results/<run-id>/waveforms/main/dut-0.fst`。浏览器查看使用框架的波形元数据，与 `WaveInfo` 的用例和运行校验相互独立。
 
 | 录制 | `WaveInfo` 读取依赖 | 浏览器入口 |
 | --- | --- | --- |
-| FST / VCD | `pywellen>=0.25.7,<0.26` | Surfer |
+| FST / VCD | 默认 `pywellen>=0.25.7,<0.26`，备选 `wavekit>=0.7.0,<0.8` | Surfer |
 | FSDB | `wavekit>=0.7.0,<0.8.0` 与 Verdi `libNPI.so` | Xpra 中的 Verdi |
 | USDB | `dap` / `usdbaccess`，需配置 `UVD_HOME`，也在 `UVS_HOME/bin` 中查找 | Xpra 中的 UVD |
 
 编译和录制设置见 [单元测试：仿真器与运行结果](../02_usage/15_simulators.md)。启动 Verdi/UVD 的 CMD 服务须能够访问原录制文件和查看器；配置 [Xpra](../02_usage/09_web_xpra.md) 后再在浏览器打开。FSDB 的 NPI、许可证和设计库配置见 [VCS 指南](../02_usage/10_vcs.md)，USDB 的工具和设计库配置见 [UVS](../02_usage/15_simulators.md#uvs)。
 
+框架和应用的完整 requirements 默认安装两个读取器。单独安装 ToffeeUT 时可按需选择 `ucagent-toffee-ut[pywellen]` 或 `ucagent-toffee-ut[wavekit]`；前者用 `pylibfst` 读取 FST 的声明范围。插件加载不要求两库同时可用。运行时按格式检查版本和可导入性；仅在打开阶段读取依赖不可用时按顺序尝试下一项。解析失败、信号缺失、时间越界或原件变化都会报错，不更换文件、实例或运行。离线命令使用默认顺序。
+
+```yaml
+runtime_options:
+  ut_waveform_readers:
+    fst: [pywellen, wavekit]
+    vcd: [wavekit]
+```
+
+未指定的格式沿用默认顺序；单项固定读取器。只允许 `fst` 和 `vcd`，列表须非空且不重复。`WaveInfo`、CASE 发布、Checker、复核和 `InspectDesignWaveform` 按任务使用该策略。
+
 ## 查看入口和元数据
+
+用 `UTProject(action="focus_wave", observation_id=...)` 可显式创建聚焦原信号和时间点的链接。它会重新验证本轮观察和写权限，将半开窗口转成查看器的闭区间，保留已有同名配置。
 
 浏览器通过 `GET /api/waveform/viewers` 获取已配置的扩展名。选择录制后，它向 `POST /api/waveform/metadata` 提交工作区相对路径，例如 `{"waveform_file":"waves/a.fst"}`。服务端只在同目录没有 `a.fst.json` 时生成它，保留已有有效配置，并返回 `/wave/?meta=<工作区相对 JSON 路径>` 查看链接。每条链接固定指向实际录制，不会改用另一轮运行或另一格式。
 

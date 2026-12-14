@@ -20,7 +20,7 @@ from ucagent.util.waveform_viewer import load_waveform_metadata, resolve_workspa
 # Load the bundled application through its manifest in both source and wheel layouts.
 load_plugin(str(script_package / "applications" / "ToffeeUT"), check_dependencies=False)
 # Use the same hierarchy parser as WaveInfo without running the reader's separate dap query.
-from toffee_ut.simulation.usdb import UsdbRuntimeError, _find_tool, _parse_hier, _run_tool
+from toffee_ut.waveforms.usdb import UsdbRuntimeError, _find_tool, _parse_hier, _run_tool
 
 
 def tcl_word(value: str) -> str:

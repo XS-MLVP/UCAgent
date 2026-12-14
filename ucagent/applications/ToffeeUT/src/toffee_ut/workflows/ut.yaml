@@ -13,6 +13,7 @@ runtime_options:
   ut_simulator: null
   ut_native_build_recipe: null
   ut_run_seed: null
+  ut_waveform_readers: {}
   ut_workers: 1
   ut_timeout: 1200
   ut_reference_model: false

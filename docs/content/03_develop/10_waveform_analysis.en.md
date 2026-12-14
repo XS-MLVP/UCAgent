@@ -22,19 +22,36 @@ For example, pass the following arguments to `WaveInfo`, substituting actual nod
 
 `WaveInfo` reads the selected case recording without restarting simulation. The running workflow's `guide_doc/ut_waveform.md` and `guide_doc/ut_results.md` describe Bug evidence and review. When a targeted DesignWithPPA RTL check returns `rtl_debug.waveform`, pass that workspace-relative path as the required `waveform` argument to `InspectDesignWaveform`. Use the same signal-catalog and time-window parameters, omitting `test_case_name` and `run`.
 
+Use `signal_metadata=true` for available declaration ranges, directions, types and enums. Exact bit and slice selections follow the HDL declaration, including ascending and negative indices and array dimensions. Search long captures with `events: [{signal: TOP.out_valid, event: rising}]` or `cycle: {clock_signal: TOP.clk, logged_cycle: 11, cycle_tolerance: 1}`. Together these require a transition at the candidate edge itself. Check transaction identity and take a separate bounded observation before citing evidence.
+
+Adding `at_time` to an observation window returns a task-local `observation_id`. `UTProject(action="export_case")` can expand a draft entry containing `observation_id` and `analysis`, checking the original again before publishing full evidence. `ReviewUTCase` uses separate replay references for `replay_wave` and `record_reproduction`. Each task-local store retains its latest 128 entries. Query again after expiry or restart. Static files and offline commands require complete entries.
+
 ## Readers and browser viewers
 
 Click **Wave** on a recording in the UCAgent workspace file browser. To locate it from `WaveInfo`, prepend the project directory to its project-relative `waveform` path, for example `ut_project/results/<run-id>/waveforms/main/dut-0.fst`. Browser viewing uses framework viewer metadata, independently of `WaveInfo`'s test-case and run validation.
 
 | Recording | `WaveInfo` reader | Browser viewer |
 | --- | --- | --- |
-| FST / VCD | `pywellen>=0.25.7,<0.26` | Surfer |
+| FST / VCD | `pywellen>=0.25.7,<0.26` first, then `wavekit>=0.7.0,<0.8` | Surfer |
 | FSDB | `wavekit>=0.7.0,<0.8.0` with Verdi `libNPI.so` | Verdi via Xpra |
 | USDB | `dap` / `usdbaccess`; requires `UVD_HOME` and also searches `UVS_HOME/bin` | UVD via Xpra |
 
 See the [Unit Testing: Simulators and Run Results](../02_usage/15_simulators.md) for compilation and recording setup. The CMD service launching Verdi or UVD needs access to the original recording and the viewer. Configure [Xpra](../02_usage/09_web_xpra.md) before opening it from the browser. See the [VCS guide](../02_usage/10_vcs.md) for NPI, licensing, and FSDB databases and [UVS](../02_usage/15_simulators.md#uvs) for USDB tooling and databases.
 
+The full framework and application requirements install both readers. Standalone ToffeeUT supports `ucagent-toffee-ut[pywellen]` or `ucagent-toffee-ut[wavekit]`; the former uses `pylibfst` for FST declaration ranges. Plugin startup does not require both readers. The decoder checks versions and imports per format and falls back only for unavailable dependencies during open. Parse failures, absent signals, invalid windows or changed files are errors. No other file, instance or run is substituted. Offline commands use the default order.
+
+```yaml
+runtime_options:
+  ut_waveform_readers:
+    fst: [pywellen, wavekit]
+    vcd: [wavekit]
+```
+
+Omitted formats retain the default order; a single entry pins the reader. Only `fst` and `vcd` accept overrides, each a nonempty list without duplicates. `WaveInfo`, CASE export, checkers, replay and `InspectDesignWaveform` use this policy per task.
+
 ## Viewer Entry Points and Metadata
+
+Use `UTProject(action="focus_wave", observation_id=...)` to explicitly create a link focused on the selected signals and time. It rechecks the observation and write permissions, converts the half-open window to inclusive viewer bounds, and preserves existing viewer settings.
 
 The browser obtains configured extensions from `GET /api/waveform/viewers`. When you open a recording, it posts a workspace-relative path, for example `{"waveform_file":"waves/a.fst"}`, to `POST /api/waveform/metadata`. The service creates the sibling `a.fst.json` only if it is absent, preserves existing valid settings, and returns a viewer link at `/wave/?meta=<workspace-relative JSON path>`. Each link identifies the actual recording without substituting another run or format.
 

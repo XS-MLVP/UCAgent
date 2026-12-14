@@ -10,6 +10,8 @@ from ucagent import UCTool
 from ..verification_report.summary import summarize
 from ..failure_review.report_documents import export_case
 from ..simulation.native_coverage import configured_thresholds
+from ..simulation.waveform import Observations
+from ..waveforms.readers import configured_readers, reader_scope
 from ..workspace.layout import project_layout
 from ..workspace.paths import local_path, write_json
 from ..workspace.project_setup import check_layout, has_layout, inspect_inputs, scaffold
@@ -26,7 +28,8 @@ class ProjectArgs(BaseModel):
     """Select a deterministic operation on the active UT project."""
 
     model_config = ConfigDict(extra="forbid")
-    action: Literal["inspect", "scaffold", "audit", "summary", "runs", "export_case"] = Field(description="Inspect inputs, initialize a project, audit a phase, derive the summary, view full/delta runs, or publish one CASE.")
+    action: Literal["inspect", "scaffold", "audit", "summary", "runs", "export_case", "focus_wave"] = Field(description="Inspect inputs, initialize a project, audit a phase, derive the summary, view runs, publish one CASE, or focus the viewer on an observation.")
+    observation_id: str | None = Field(default=None, description='For focus_wave only: create a viewer link at this WaveInfo observation in the current task.')
     report: str | None = Field(default=None, description="For export_case: project-relative docs/bugs/open/BUG-…-CASE-…-description/report.md. For read-only rechecks, closed is also allowed; omit markdown.")
     markdown: str | None = Field(default=None, min_length=1, max_length=80000,
                                  description="For a new export_case: complete KMH report with its kind: issue block. Omit to recheck an already published CASE in place.")
@@ -43,6 +46,7 @@ class UTProject(UCTool):
     project: str
     dut: str
     cfg: Any
+    observations: Observations = Field(default_factory=Observations, exclude=True)
     _source_documents: dict = PrivateAttr(default_factory=dict)
 
     def __init__(self, **data):
@@ -56,12 +60,43 @@ class UTProject(UCTool):
         self._source_documents = capture_source_documents(
             self.workspace, self.dut, self.project, self.cfg.get_value("runtime_options.ut_documents", None))
 
-    def _run(self, action, phase="tests", run_manager=None, report=None, markdown=None):
+    def _run(self, action, phase="tests", run_manager=None, report=None, markdown=None, observation_id=None):
         """Dispatch a fixed operation under the configured workspace write policy."""
         try:
-            args = ProjectArgs(action=action, phase=phase, report=report, markdown=markdown)
+            args = ProjectArgs(action=action, phase=phase, report=report, markdown=markdown, observation_id=observation_id)
             if (args.report is not None) != (action == "export_case") or (args.markdown is not None and action != "export_case"):
                 raise ValueError("Provide report and optional markdown only for action=export_case")
+            if (args.observation_id is not None) != (action == 'focus_wave'):
+                raise ValueError('Provide observation_id only for action=focus_wave')
+            if action == 'focus_wave':
+                from ..simulation.waveform import WaveArgs, inspect_waveform
+                from ..workspace.paths import direct_path, file_revision
+                from ucagent.util.waveform_viewer import (WAVEFORM_METADATA_LOCK, build_waveform_metadata,
+                                                         build_waveform_viewer_url, write_waveform_metadata)
+
+                observation = self.observations.get(args.observation_id)
+                sample = observation.sample
+                at = sample['at_time']
+                query = WaveArgs(test_case_name=sample['nodeid'], run=observation.run, waveform=sample['waveform'],
+                                 signal_groups=sample['signal_groups'], begin_time=at, end_time=at + 1)
+                with reader_scope(configured_readers(self.cfg)):
+                    result = inspect_waveform(self.workspace, self.project, self.dut, query)
+                root = Path(self.workspace).resolve()
+                path = direct_path(local_path(root, (Path(self.project) / result['waveform']).as_posix()))
+                if result['timeline'][0]['values'] != sample['values'] or list(file_revision(path)) != observation.revision:
+                    raise ValueError('观察已不适用，请重新查询实际录制。')
+                meta, payload, _ = build_waveform_metadata(root, path.relative_to(root).as_posix(),
+                                                           test_case=sample['nodeid'], test_dir=root / self.project / 'tests')
+                payload.update(signals=list(sample['values']), start=str(observation.begin),
+                               end=str(observation.end - 1), cursor=str(at))
+                with WAVEFORM_METADATA_LOCK:
+                    target = direct_path(local_path(root, meta))
+                    require_writable(root, self.cfg, [target])
+                    if target.exists():
+                        raise ValueError(f'{meta} 已有查看配置，请从工作区打开并定位到时间 {at}。')
+                    write_waveform_metadata(root, meta, payload, write_dirs=self.cfg.get_value('write_dirs', []),
+                                            un_write_dirs=self.cfg.get_value('un_write_dirs', []))
+                return {'ok': True, 'url': build_waveform_viewer_url(meta), 'at_time': at, 'waveform': result['waveform']}
             if args.action == "audit":
                 return StageCheckContext.from_config(self.workspace, self.project, self.dut, args.phase, self.cfg).check()
             if args.action == "runs":
@@ -76,8 +111,10 @@ class UTProject(UCTool):
                          "case_attempts": [{key: row[key] for key in ("nodeid", "run", "status", "seed")}
                                            for row in attempts[:30]]}
             if action == "export_case":
-                return export_case(self.workspace, self.project, self.dut, args.report, args.markdown,
-                                   authorize=lambda paths, **flags: require_writable(self.workspace, self.cfg, paths, **flags))
+                with reader_scope(configured_readers(self.cfg)):
+                    return export_case(self.workspace, self.project, self.dut, args.report, args.markdown,
+                                       observations=self.observations,
+                                       authorize=lambda paths, **flags: require_writable(self.workspace, self.cfg, paths, **flags))
             if action == "scaffold":
                 return {"ok": True, **scaffold(self.workspace, self.dut, self.project,
                                                self.cfg.get_value("runtime_options.ut_dut_package", None),
@@ -96,10 +133,10 @@ class UTProject(UCTool):
                 record_source_documents(self.workspace, self.dut, self.project, self._source_documents)
                 write_json(root / "results/input_inventory.json", data)
                 return {"ok": True, **data}
-            data = summarize(self.workspace, self.dut, self.project,
-                              line_coverage_required=self.cfg.get_value("runtime_options.ut_line_coverage", None),
-                              thresholds=configured_thresholds(self.cfg),
-                              seed=configured_seed(self.cfg))
+            with reader_scope(configured_readers(self.cfg)):
+                data = summarize(self.workspace, self.dut, self.project,
+                                 line_coverage_required=self.cfg.get_value("runtime_options.ut_line_coverage", None),
+                                 thresholds=configured_thresholds(self.cfg), seed=configured_seed(self.cfg))
             return {"ok": True, "status": data["status"], "run": data["run"], "tests": data["tests"],
                     "report": f"{self.project}/docs/README.md", "machine_report": f"{self.project}/{SUMMARY_JSON}",
                     "problems": data["problems"],
