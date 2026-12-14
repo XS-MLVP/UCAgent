@@ -86,14 +86,16 @@ stage:
 1. `ucagent/setting.yaml`
 2. `~/.ucagent/setting.yaml`
 3. `ucagent/core/locales/<lang>.yaml`
-4. 任务工作流基线：由 `applications` 选择的应用工作流，或 `workflow_config_file` 指定的文件；该层追加 `mission.prompt.system` 和 `mission.prompt.tips.*`
+4. 任务工作流基线：由 `applications` 选择的应用工作流，或 `workflow_config_file` 指定的文件；该层追加 `mission.prompt.system`、`mission.prompt.tips.always` 和 `mission.prompt.tips.random`
 5. 工作区 `./.ucagent/setting.yaml`
 6. `--config` 指定的文件（未指定时会查找 `config.yaml`）
 7. CLI 参数和 `--override`
 
 用户配置按启动目录、`~/.ucagent/`、包内 `ucagent/launcher/presets/<lang>/` 的顺序查找；相对 `--config` 路径不以工作区为基准。未指定 `--config` 且找不到 `config.yaml` 时，直接使用其他配置层。显式指定的文件必须存在。源码与安装包使用相同的搜索规则，不额外搜索包的父目录；需要读取其他位置的配置时传入明确路径。
 
-`applications` 是启动期应用选择列表，详细规则见[应用选择与组合](09_plugins.md#application-selection)。框架默认 `[toffee-ut]`，空列表表示纯框架运行。选中工作流作为独立基线加载，后层配置继续按上述顺序覆盖。库调用可使用 `resolve_task_configuration(..., applications=["toffee-ut:ut"])`；直接加载 YAML 的接口使用 `workflow_config_file`。
+`applications` 是启动期应用选择列表，详见[应用选择与组合](09_plugins.md#application-selection)。语言层默认 `[toffee-ut]`。纯框架运行时，省略应用前缀和 `--application`，在工作区配置或 `--config` 文件中写 `applications: []`，或传 `--override 'applications=[]'`。显式 CLI 应用列表会替换配置列表。
+
+`workflow_config_file` 是选择文件基线的配置键或 API 参数，建议传绝对路径，不能同时选择另一应用工作流。任务启动入口和 `resolve_task_configuration` 先在 `ucagent/core/locales/` 下查找相对路径，再从 `ucagent` 包的父目录解析，并支持下文的跨应用引用。直接调用 `get_config(workflow_config_file=...)` 时，相对路径按进程当前目录解析。
 
 列表字段（尤其是 `stage`、`checker`、`reference_files`）由后层整体替换。需要复用已有阶段时，可以用下文的 `ref` 和 `expand` 组成所需的完整列表。
 

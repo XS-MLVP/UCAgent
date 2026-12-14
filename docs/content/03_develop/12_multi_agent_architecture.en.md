@@ -34,7 +34,7 @@ The `launcher` connects these components and injects the endpoint factory and ta
 
 ## Project Paths and Ownership
 
-`util/project.py` resolves the project root and reads/writes `.ucagent/project.json`. `launcher/preparation.py` retains the project controller lease until shutdown, derives execution/log paths, and passes `project_root` separately from the task workspace. Single executes at the project root; Global executes under `output/default/global/`; internal Supers retain their own task workspace without declaring another project. Source discovery and preparation exclude project logs and managed output trees.
+`util/project.py` resolves the project root and reads/writes `.ucagent/project.json`. `launcher/preparation.py` retains the project controller lease until shutdown, derives execution/log paths, and passes `project_root` separately from the task workspace. Single executes at the project root; Global executes under `output/default/global/`; internal Supers retain their own task workspace without declaring another project. Source discovery excludes project logs and managed output trees. Preparation allows an [explicitly selected task workspace](../02_usage/15_workspaces.en.md#configuration-inputs-and-logs) as the source.
 
 `api_master/projects.py` registers roots in the existing workspace store and reuses launch/relaunch and task execution. It validates the shared identity and controller lease rather than creating another scheduler. A standalone Web Master keeps management records in `.ucagent/master_db/` and its controller state in `.ucagent/master/`. This avoids writing a business project's stage checkpoint. Layouts, configuration and user-facing constraints are specified in [Project Workspaces](../02_usage/15_workspaces.md).
 

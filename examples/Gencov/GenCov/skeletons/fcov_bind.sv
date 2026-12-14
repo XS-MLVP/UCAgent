@@ -10,11 +10,12 @@
 // Bind coverage to DUT
 // TODO: fill parameter overrides and signal mapping
 // Guidance (DCache-style):
-// - Bind to the DUT top module name {DUT}.
+// - Replace RTL_TOP with the top module declared in RTL (bosc_Ifu for IFU).
+//   The directory prefix {DUT} names the coverage module, not the bind target.
 // - Map IO first, then internal signals (if needed).
 // - Internal signals should be hierarchical paths inside DUT.
 // - Keep naming consistent with {DUT}_fcov ports.
-bind {DUT} {DUT}_fcov u_{DUT}_fcov (
+bind RTL_TOP {DUT}_fcov u_{DUT}_fcov (
     .clock(clock),
     .reset(reset)
     // TODO: add port connections

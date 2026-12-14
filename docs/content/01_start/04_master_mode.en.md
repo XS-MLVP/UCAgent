@@ -22,10 +22,10 @@ Without using the Makefile:
 
 ```bash
 ucagent --as-master --export-cmd-api
-ucagent --as-master-persist --as-master
+ucagent --as-master-persist --as-master --export-cmd-api
 ```
 
-`--as-master-persist` must be used together with `--as-master`. The `master_api` configuration binds Master to `0.0.0.0:8800` by default; open `http://127.0.0.1:8800` from a local browser. To change the listener address, specify it after `--as-master`. Add `--as-master-password <password>` to protect the panel and `--as-master-key <key>` to restrict client registration.
+`--as-master-persist` must be used together with `--as-master`. Master defaults to `0.0.0.0:8800` and selects a free port if the default is busy. In a local browser, open the Master `endpoint.url` from the startup output or `master_api_status` (usually `http://127.0.0.1:8800`). To change the listener address, specify it after `--as-master`. Add `--as-master-password <password>` to protect the panel and `--as-master-key <key>` to restrict client registration.
 
 ### Open a Single or Multi Project
 
@@ -36,9 +36,9 @@ The following Launch workflow is for uploading and compiling DUT inputs. Opening
 ## 4.2 Creating and Compiling Tasks
 
 1. Open the Master address in a browser and navigate to **Launch**.
-2. Create a workspace and upload RTL, README, or other requirement files.
+2. Wait for the page to reserve a workspace. Check the **Workspace ID** and **Reserved Path**, then upload RTL, README, or other requirement files.
 3. Tag one file as **Main RTL** or provide a `.f` filelist, and tag the verification requirements file as **Verification Needs**.
-4. Select or enter the top-level module, choose a **Picker Simulator**, and click **Compile DUT**. Use the **Compile Console** logs to fix build errors; see the [simulator guide](../02_usage/15_simulators.md) for simulator requirements.
+4. Select or enter the top-level module, choose a **Picker Simulator**, and click the compile button showing the module name (for example, **Compile Adder**). Use the **Compile Console** logs to fix build errors; see the [simulator guide](../02_usage/15_simulators.md) for simulator requirements.
 
 Labels and page fields may vary by version; refer to the current page's required field prompts and command preview. A successful compilation only indicates that the DUT package was generated successfully; it does not imply that verification is complete.
 

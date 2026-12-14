@@ -37,7 +37,7 @@ The same project cannot run two single/Global controllers. Stop its existing CLI
 
 ### UCAgent exited midway, how to recover?
 
-Confirm that the old UCAgent and any external Code Agent have exited. Restart with the same workspace, DUT, workflow, and configuration. Enter `task_status` to check the restored stage, then enter `loop` or let the external Agent resume. See [Recovery Principles](02_assit.md#8-recovery-principles) for details.
+Confirm that the old UCAgent and any external Code Agent have exited. Restart with the same workspace, DUT, workflow, and configuration. If you used `--output`, pass the same value again. Enter `task_status` to check the restored stage, then enter `loop` or let the external Agent resume. See [Recovery Principles](02_assit.md#8-recovery-principles) for details.
 
 ### How do I run long verification tasks?
 

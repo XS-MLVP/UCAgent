@@ -48,7 +48,7 @@ ucagent toffee-ut workspaces/mux Mux \
   --backend opencode --tui --loop
 ```
 
-If an external client drives the task, use `--backend blank --mcp-server --mcp-server-port -1` for each instance, omit `--loop`, then connect to the `/mcp` URL in its startup log. See [MCP Integration](../01_start/03_mcp_mode.md).
+If external clients drive the tasks, start each instance with `--backend blank --no-embed-tools --mcp-server --mcp-server-port -1 --human` and omit `--loop`. Run `mcp_server_status` in each Console and append `/mcp` to that instance's `endpoint.url` for its client. See [MCP Integration](../01_start/03_mcp_mode.md).
 
 ## 4. Managing Sessions with tmux
 

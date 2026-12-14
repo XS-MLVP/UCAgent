@@ -6,10 +6,21 @@
 `RunToffee` 默认尝试为已登记、支持录制的原生 DUT 采集波形，发布到工程的 `results/<run-id>/waveforms/`（工程目录默认为 `ut_project/`）。每条用例的 fixture 在推进仿真前调用 `toffee_register_dut(dut)`，最后调用 `Finish()`。需要补采时，向 `RunToffee` 传入精确节点作为 `targets`，并设 `waveforms: true`。
 
 1. 从 `cases.json` 取得精确 pytest 节点（含参数化后缀），例如 `WaveInfo(test_case_name="testbenches/queue/tests/test_response.py::test_order")`。先查实际信号目录和时间范围；`signal_query` 支持点分路径、`*`、`**`、`{a,b}` 和 `/regex/`，`signal_offset` 和 `signal_limit` 控制分页。
-2. 如果一个用例有多份波形，按返回的工程相对路径传 `waveform`。默认读取仍适用的定向或全量运行；传 `run="results/<run-id>"` 可明确指定一轮输入仍有效的归档。
-3. 从目录选择精确信号，并传 `signal_groups`、`begin_time`（含）和 `end_time`（不含）读取一个有界窗口。时间是记录内的原生时间戳，不是日志里的周期号；用真实时钟、握手和事务身份对齐。窗口最多包含 32 个信号和 512 个事件，保留 X/Z。
+2. 默认读取仍适用的定向或全量运行；传 `run="results/<run-id>"` 可明确指定一轮输入仍有效的归档。若返回多个候选，按工程相对路径传 `waveform`。候选为空时检查 `waveform_errors`。同一用例中同一个包的多个 DUT 实例无法唯一归属，须保留原始失败，调整 fixture 使每例只用该包的一个独立实例，再定向补采。
+3. 从 `signals` 选择精确路径，传 `signal_groups` 和左闭右开窗口。以目录结果为 `catalog`，窗口必须满足 `catalog.begin_time <= begin_time < end_time <= catalog.end_time + 1`。要包含最后时刻的变化，终点取上限。使用录制时间戳，按实际时钟沿、握手和事务身份对齐日志周期。
 
-`WaveInfo` 只读取已绑定到用例的录制，不重启仿真。Bug 证据格式及复核要求由 `guide_doc/ut_waveform.md` 和 `guide_doc/ut_results.md` 定义。DesignWithPPA 的定向 RTL 检查返回 `rtl_debug.waveform` 时，以 `InspectDesignWaveform` 使用相同的信号目录和时间窗接口。
+例如，向 `WaveInfo` 传入以下参数，将节点、信号和时间替换为实际值。`inputs`、`outputs` 各至少一个信号，组合电路的 `clocks` 可为空，`internal` 可省略。各组共用最多 32 个信号，每个路径只能出现一次。`timeline` 记录窗口起点及之后的信号变化，最多 512 个时间点。同一时刻的变化合并在该行 `values` 中，保留 X/Z。
+
+```json
+{
+  "test_case_name": "testbenches/queue/tests/test_response.py::test_order",
+  "signal_groups": {"clocks": ["TOP.clk"], "inputs": ["TOP.in_data"], "outputs": ["TOP.out_data"]},
+  "begin_time": 80,
+  "end_time": 131
+}
+```
+
+`WaveInfo` 只读取已绑定到用例的录制，不重启仿真。Bug 证据格式及复核要求由 `guide_doc/ut_waveform.md` 和 `guide_doc/ut_results.md` 定义。DesignWithPPA 的定向 RTL 检查返回 `rtl_debug.waveform` 时，将该工作区相对路径传给 `InspectDesignWaveform` 的必填参数 `waveform`。信号目录和时间窗参数相同，不传 `test_case_name` 或 `run`。
 
 ## 解码器和浏览器查看
 
@@ -29,7 +40,7 @@
 
 元数据使用 `schema_version: 1`，包含同目录录制名 `waveform_file`、`signals`、`source_files` 和 `dut_python_path`。未关联源码时用空列表，未确定 DUT Python 入口时用 `null`。关联文件路径相对于 JSON 目录，解析符号链接后仍须位于工作区内。可选 `test_file`、`test_case` 保存文件和精确节点。时间窗的 `start`、`end`、`cursor` 用非负十进制字符串保存原生时间戳，避免 JavaScript 整数精度损失。元数据最多 1 MiB，信号去重后最多 64 个。
 
-工具生成的 `integrity_hmac` 绑定元数据内容和工作区相对路径；按工作区绝对路径选用服务用户 `~/.ucagent/waveform_keys/` 中的密钥。修改 JSON 或搬移工作区可能使验签失败。CMD 在分发、向 Surfer 返回配置或创建 Xpra 会话前验签。若录制仍存在而查看配置已失效，先备份并移开失效的同名 JSON，再从原录制创建普通查看入口。查看元数据不替代 `WaveInfo` 对运行、用例和录制工件的校验。
+查看服务写入元数据时生成的 `integrity_hmac` 绑定元数据内容和工作区相对路径；按工作区绝对路径选用服务用户 `~/.ucagent/waveform_keys/` 中的密钥。`WaveInfo` 不创建查看器 JSON。修改 JSON 或搬移工作区可能使验签失败。CMD 在分发、向 Surfer 返回配置或创建 Xpra 会话前验签。若录制仍存在而查看配置已失效，先备份并移开失效的同名 JSON，再从原录制创建普通查看入口。查看元数据不替代 `WaveInfo` 对运行、用例和录制工件的校验。
 
 ## 配置查看器
 

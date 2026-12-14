@@ -5,15 +5,17 @@
 
 在API模式下，不同workspace下的UCAgent是独立的，因此不同任务可以在多个终端同时运行。CLI 省略 workspace 时统一使用 `./workspace`，不要在多个终端重复省略路径来创建新项目。single/multi 和 Web Projects 的并行启动、日志和恢复规则见[多实例教程](../../docs/content/04_case/01_multirun.md)与[项目工作区](../../docs/content/02_usage/15_workspaces.md)。
 
-如果需要指定不同`API_KEY`可以通过环境变量进行传递，例如：
+从仓库根目录运行。先在各终端按[普通模式](../../docs/content/01_start/02_normal_mode.md)配置 `OPENAI_MODEL`、`OPENAI_API_BASE` 和 `OPENAI_API_KEY`，再准备并启动各自的任务：
 
 ```bash
 
 # 第一个命令行窗口
-OPENAI_API_KEY="<your_api_key>" ucagent workspace_A DUT_A --backend langchain
+ucagent prepare-workspace --application toffee-ut:ut --source examples/Adder --workspace workspace_A --dut Adder
+ucagent toffee-ut workspace_A Adder --backend langchain --tui --loop
 
 # 第二个命令行窗口
-OPENAI_API_KEY="<your_api_key>" ucagent workspace_B DUT_B --backend langchain
+ucagent prepare-workspace --application toffee-ut:ut --source examples/Mux --workspace workspace_B --dut Mux
+ucagent toffee-ut workspace_B Mux --backend langchain --tui --loop
 
 ```
 
@@ -30,7 +32,7 @@ make test_Adder CWD=workspace/multirun/adder BACKEND=blank LOOP= ARGS='--mcp-ser
 make test_Mux CWD=workspace/multirun/mux BACKEND=blank LOOP= ARGS='--mcp-server-port -1'
 ```
 
-为每个客户端配置其任务启动日志中的 `/mcp` 地址，并把客户端工作目录设为对应的 workspace。
+在每个任务的控制台输入 `mcp_server_status`。等 `state` 为 `ready` 后，将该任务的 `endpoint.url` 加上 `/mcp` 作为客户端地址，并把客户端工作目录设为对应的 workspace。
 
 停止服务并备份结果后，在仓库根目录用启动时的 `CWD` 分别清理项目。省略 `CWD` 会选中标准工作区 `workspace/Adder` 或 `workspace/Mux`。
 

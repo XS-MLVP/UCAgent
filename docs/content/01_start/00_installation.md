@@ -5,7 +5,7 @@
 
 ## 1. 系统与输入要求
 
-- Python 3.11+，Linux / macOS；以下命令使用 Bash/Zsh。
+- Linux / macOS，以下命令使用 Bash/Zsh。先用 `python3 --version` 确认 Python ≥ 3.11；若默认版本较低，创建虚拟环境时改用已安装的 `python3.11` 或更高版本。Debian/Ubuntu 若提示缺少 `ensurepip`，安装匹配的 venv 包（例如 `sudo apt install python3.11-venv`）后重新创建环境。
 - Git：用于工作区历史。
 - 内存：建议至少 4GB，RTL 编译与仿真所需内存取决于 DUT。
 - 可访问的模型服务：通过 OpenCode 或直接 API 连接，按下文选择一种方式。
@@ -90,9 +90,11 @@ picker --check
 verilator --version
 verilator_coverage --version
 cmake --version
+make --version
+c++ --version
 ```
 
-`picker --check` 需要模板和 Python/C++ 资源检查通过，其他语言可按需安装。还应单独打开 OpenCode，确认选定模型能正常对话。版本检查不替代实际编译和模型连通性检查。
+查看 `picker --check` 的逐项输出，确认模板和 Python 资源显示 `[OK]`；使用 `mem_direct` 时还要核对 C++。未使用的语言绑定可选。仅凭退出码不能确认资源齐全，该命令也不会编译 DUT。单独打开 OpenCode，确认选定模型能正常对话。Verilator 版本要求随 Picker 发布版变化，按[Picker 兼容性说明](https://github.com/XS-MLVP/picker/blob/master/doc/zh/reference/compatibility.md)匹配。
 
 - `ucagent` 找不到：pip 用户重新激活虚拟环境；源码用户在仓库根目录使用 Make 或 `python -m ucagent`。
 - 模型连接失败：核对 OpenCode 认证，或实际使用的 API 地址、模型和凭据。

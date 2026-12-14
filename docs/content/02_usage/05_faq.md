@@ -37,7 +37,7 @@ single 模式在内置配置下禁用嵌入/检索工具。裸写 `--no-embed-to
 
 ### UCAgent 中途退出，如何恢复？
 
-确认旧的 UCAgent 和外部 Code Agent 已退出后，用相同工作区、DUT、工作流和配置重启。输入 `task_status` 确认恢复到的阶段，再输入 `loop` 或让外部 Agent 继续。详见[恢复原则](02_assit.md#8-恢复原则)。
+确认旧的 UCAgent 和外部 Code Agent 已退出后，用相同工作区、DUT、工作流和配置重启。若用过 `--output`，请传入原值。输入 `task_status` 确认恢复到的阶段，再输入 `loop` 或让外部 Agent 继续。详见[恢复原则](02_assit.md#8-恢复原则)。
 
 ### 如何运行长时间验证？
 

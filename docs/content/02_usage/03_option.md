@@ -14,7 +14,13 @@ ucagent clean-project [--workspace <project-dir>]
 ucagent prepare-workspace --application <app[:workflow]> --source <dir> --workspace <dir> --dut <name>
 ```
 
-新建直接任务默认选择 `toffee-ut:ut`，也可用 `ucagent toffee-ut <workspace> <dut>` 显式选择。使用 `ucagent --list-apps` 查看可用应用。`prepare-workspace` 要求所选工作流声明了工作区准备钩子。工作目录与应用或子命令同名时，使用带 `./` 的路径消除歧义。`clean-project` 完整删除一个已停止的项目，默认目录为 `workspace/`，详见[项目清理](15_workspaces.md#清理项目与开发缓存)。
+新建直接任务默认选择 `toffee-ut:ut`，也可用 `ucagent toffee-ut <workspace> <dut>` 显式选择。使用 `ucagent --list-apps` 查看可用应用。工作目录与应用或子命令同名时，使用带 `./` 的路径消除歧义。
+
+应用前缀使用 `--list-apps` 列出的应用 ID；指定工作流用 `--application toffee-ut:ut`。未知前缀会占用工作区位置，可能导致多余参数错误。UnitTest 已退役，请按[迁移说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)准备新工作区。
+
+`prepare-workspace` 要求所选工作流声明了工作区准备钩子。`--options '<JSON 对象>'` 传入该工作流支持的准备参数（`toffee-ut:ut` 请省略或传 `{}`），`--timeout <秒数>` 设置准备超时（默认 900 秒）。
+
+`clean-project` 完整删除一个已停止的项目，默认目录为 `workspace/`，详见[项目清理](15_workspaces.md#清理项目与开发缓存)。
 
 ## 输入与输出
 
@@ -195,8 +201,6 @@ ucagent toffee-ut workspace/Adder Adder --config config.yaml \
 
 `--override` 在 YAML 加载后处理，取值可使用 Python 字面量（如 `True` 或 `['toffee-ut:ut']`）。在 shell 中为整个 `键=值` 参数加引号；多个覆盖项可分别传入。YAML 布尔值写作 `true/false`。配置优先级和列表替换规则见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)。
 
-旧工程迁移见 [UnitTest 迁移说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)。
-
 ## 环境变量说明
 
 环境变量用于解析配置中的 `$(NAME: default)` 占位符。后加载的配置文件中若给某个键写了字面值，该值会替换内置配置解析出的值。
@@ -217,6 +221,7 @@ ucagent toffee-ut workspace/Adder Adder --config config.yaml \
 | `OPENAI_TEMPERATURE` | OpenAI 模型 temperature 参数 | 未设置 |
 | `OPENAI_TOP_P` | OpenAI 模型 top_p 参数 | 未设置 |
 | `ANTHROPIC_MODEL` | Anthropic Claude 模型名称 | `claude-3-7-sonnet-20250219` |
+| `ANTHROPIC_BASE_URL` | LangChain 的 Anthropic 服务地址（`common.agent.anthropic.base_url`） | 占位地址，须改为实际服务地址 |
 | `ANTHROPIC_AUTH_TOKEN` | UCAgent 的 Anthropic API 密钥（`common.agent.anthropic.api_key`） | 无（需配置） |
 | `GOOGLE_GENAI_MODEL` | Google Gemini 模型名称 | `gemini-2.5-pro` |
 | `GOOGLE_GENAI_API_KEY` | Google 生成式 AI API 密钥 | 无（需配置） |

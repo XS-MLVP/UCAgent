@@ -89,6 +89,8 @@ Each suggestion configuration supports:
 
 Once the feature is enabled, a stage's `need_fail_llm_suggestion` or `need_pass_llm_suggestion` overrides these filters. Use LFail/LPass on the Agent page, or inspect or set the flags with `lmcheck_fset <index> [true/false/None]` and `lmcheck_pset <index> [true/false/None]` in the Console. `None` restores the global filter. Stage flags cannot start an unconfigured review model.
 
+Each `Complete` uses the current settings. If you disable Pass Check for a stage after a rejection, the next attempt still runs the Checkers and requires any mandatory human approval. The previous model decision no longer blocks advancement.
+
 For example, to enable Pass Check just for source review of the specification and test implementation in `toffee-ut:ut`, select those stages and configure the model as in section 1:
 
 ```yaml

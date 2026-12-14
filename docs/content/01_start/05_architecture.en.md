@@ -72,13 +72,13 @@ ToffeeUT also provides these entry points beyond its main workflow; they are not
 | `toffee-ut:fix` | Requires an accepted reproduction record and explicit operator authorization; tries a fix and revalidation in an isolated copy, without replacing full regression |
 | `toffee-ut:bug_review` | Prepare an independent debugging workspace from reports; requires `toffee-ut prepare-review` from the standalone plugin environment, which the framework's beginner installation path does not provide |
 
-Follow the [ToffeeUT user guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md) for input preparation and stage-history handling for these entry points. For existing UnitTest projects, see the [migration guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md). Prefer separate workspaces for new tasks using different workflows; retain the original workflow, DUT, and output directory when continuing a task.
+Resume a supported task with the same workspace, DUT, workflow, configuration, and output directory. Switching workflows starts a new task. To reuse a supported ToffeeUT project, back up progress and use `--no-history` as described in the [ToffeeUT user guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md). Retired UnitTest tasks require a new workspace; old progress and reports are for reference only. See the [migration guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md).
 
 ### Extension applications and Global selection
 
 Formal (formal verification), RTL2Spec (RTL design documentation), DesignWithPPA (design and PPA iteration), and ACT4 (RISC-V test suites) are provided in the source repository and are not distributed in the framework wheel. After installing them or configuring discovery paths, satisfy their tool requirements as well. Discovery through `--list-apps` does not mean EDA tools or models are ready; see [Applications and plugins](../03_develop/09_plugins.md) for extension installation.
 
-Global is the natural-language task entry point. Opening it does not immediately execute the default UT. Name the desired workflow in a request, such as “Use ToffeeUT to verify…”. New unit verification prefers available `toffee-ut:ut`; continuing a task retains its original workflow. See [Global Agent](../02_usage/13_global_agent.md) for catalog and task-selection rules.
+Global is the natural-language task entry point. Opening it does not immediately execute the default UT. Name the desired workflow in a request, such as “Use ToffeeUT to verify…”. New unit verification prefers available `toffee-ut:ut`; supported tasks retain their original workflow when resumed. UnitTest is retired; migrate those tasks into a new workspace using the migration guide. See [Global Agent](../02_usage/13_global_agent.md) for catalog and task-selection rules.
 
 ## Configuration and Launch Entry Points
 

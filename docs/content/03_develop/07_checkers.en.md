@@ -96,6 +96,8 @@ stage:
 
 The framework supplies the current `cfg`. Accept it explicitly or through `**kwargs` as in the Checker above. Configuration layers replace list fields wholesale, so include the entire Checker list when overriding it.
 
+If startup cannot resolve `clss`, a short name must match a class registered by an active plugin in `Plugin.checkers` or a built-in Checker. A full `module.Class` path is imported directly without registration. Check plugin selection, `--append-py-path`, and Python dependencies against the reported import path.
+
 ## Diagnosis Results
 
 Return a concise result on pass. On failure, if a fix method can be determined, return a bounded structured diagnosis containing at least:
@@ -123,7 +125,7 @@ The `is_complete` parameter in `do_check` defaults to `False`; the framework sup
 A Checker may add `progress: {"scope": "stable-task-or-batch", "remaining": 12}` to its explicit diagnostic.
 `scope` is a nonempty string of at most 200 characters; `remaining` is a nonnegative integer derived from current inputs and verified artifacts.
 When the same failure recurs and a previously recorded scope reaches a new minimum, the stage manager resets its repeated-failure count. A scope change, a return to an earlier minimum, or a model's progress claim does not reset it. This field does not change Check/Complete acceptance or model execution budgets.
-For repeated-failure notices, identity comes from the Checker name and class, `error_code`, `location`, and `failure_key`. `artifact` locates evidence. Keep `location` and `failure_key` stable across runs. This count is used by `vmanager.checker_repeat_failures` and is distinct from [model-round stall protection](03_workflow.en.md#9-loop-stall-protection).
+Repeated-failure notices use `error_code`, `location`, `failure_key`, and, when present, `checker_name` and `checker_class`. `artifact` only locates evidence. Do not assume summaries always include Checker identity. If different checks can share a location and error code, distinguish them with a stable `failure_key` rather than a changing run ID. This count is used by `vmanager.checker_repeat_failures` and is distinct from [model-round stall protection](03_workflow.en.md#9-loop-stall-protection).
 
 When a necessary input or capability is missing, an explicit diagnostic may include `prerequisites: [{"kind": "file_exists", "value": "inputs/spec.md"}]`. Declare the actual dependency of the current failure rather than copying model-supplied `stage_args`. Multi-agent recovery independently checks whether it is missing and whether authorized tools or other roles can restore it. Use registered condition kinds, with at most 20 entries. `tool_available` and `capability_available` must identify capabilities the task requires. Only the current failed check's declaration is authoritative; passing checks or stage changes invalidate it. Ordinary unfinished outputs and implementation difficulty do not establish external dependencies.
 

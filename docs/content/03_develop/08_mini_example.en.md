@@ -33,6 +33,8 @@ make run ARGS="--backend langchain --loop"
 `pip install -e .` installs the `ucagent` command for this example to use from its subdirectory. `make test` assembles the real stages from the repository root and checks the Markdown format gate. `make run` will clean and create `output/`, copy Calculator, and then start UCAgent:
 
 ```bash
+mkdir -p output/Calculator
+cp Calculator/README.md output/Calculator/
 PYTHONPATH=. python3 ../../ucagent.py ./output/ Calculator \
   --config ./mini.yaml \
   --guide-doc-path ./guide_doc/ \
@@ -65,9 +67,9 @@ Stage `generate_documentation`:
 1. Read the analysis and `guide_doc/documentation_template.md`.
 2. Write `documents/Calculator_documentation.md` relative to the workspace.
 3. Use `ExtractSections` to inspect the headings.
-4. `WordCountChecker` enforces 800–3,000 counted units. `RequiredSectionsChecker` checks for the four Chinese level-two headings: 项目概述, 功能说明, 技术架构, and 使用方法. `MarkdownFormatChecker` checks for escaped line breaks.
+4. `WordCountChecker` enforces 800–3,000 counted units. `RequiredSectionsChecker` requires each of these exact level-two headings once, in order: 项目概述, 功能说明, 技术架构, and 使用方法. `MarkdownFormatChecker` checks for escaped line breaks.
 
-Read the required references with `ReadTextFile` and write artifacts with `EditTextFile`. Use `Check` for an optional validation pass and fix any reported problems. In each stage, record the journal with `SetCurrentStageJournal`, then call `Complete` to validate the stage and advance.
+Read references with `ReadTextFile` and write artifacts with `EditTextFile`. Tool paths are relative to the task workspace. `reference_files` checks that each matching file was read. `RequiredInputsChecker` also verifies that each required file exists, is readable, and is nonempty. Fix any issues reported by `Check`. In each stage, record the journal with `SetCurrentStageJournal`, then call `Complete` to validate the stage and advance.
 
 ## 4. Viewing Results
 
@@ -106,6 +108,8 @@ In `my_tools.py`, extend `UCTool` and use a Pydantic model as `args_schema`. Reg
 ### Adding a Checker
 
 In `my_checkers.py`, extend `Checker`. Call `super().__init__()` first. The constructor must accept the framework-provided `cfg`, for example using `**kwargs`. Return `(bool, result)` from `do_check`; for failures, return a stable `error_code`, a specific `error`, and a `next_action`. Register the class import path and arguments in the stage's `checker` list.
+
+Failures from the example Checkers include a stable error code, specific artifact, and next action. Keep this structure in new failure branches, then use a failing input to verify that `Check` returns an actionable `failure_summary`.
 
 ## 6. Further Learning
 

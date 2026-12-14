@@ -140,7 +140,7 @@ Describe allowed write paths, complete artifact formats, and remediation steps a
 ```
 
 - `name`: Match the skill's directory name, up to 64 characters. Use lowercase letters and digits, with single hyphens between segments.
-- `description`: Describes applicable tasks, up to 1024 characters; excess content is truncated. The description helps the Agent select skills but does not automatically trigger scripts.
+- `description`: Describes applicable tasks in up to 1024 characters. Plugin validation rejects longer descriptions; direct runtime directory scans truncate them. The description helps the Agent select skills but does not automatically trigger scripts.
 - `metadata`: Optional string key-value mapping; keys and values are converted to strings at runtime.
 
 The body must provide executable steps and real script parameters. Mandatory format and evidence rules must also be available in stage tasks, guide_doc, and templates to avoid losing acceptance criteria when skills are disabled.

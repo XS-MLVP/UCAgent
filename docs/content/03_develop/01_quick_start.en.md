@@ -66,7 +66,7 @@ stage:
 
 Field descriptions:
 
-- `applications: []` uses the framework without loading the default unit testing application.
+- `applications: []` uses the framework without loading the default ToffeeUT application.
 - `ex_tools` lists the full import paths of external tool classes.
 - `template_overwrite` supplies custom values such as `{PROJECT}`. `output` sets the workspace-relative artifact directory represented by `{OUT}`; `--output` overrides it.
 - `mission.prompt.system` provides a system prompt for the whole task.
@@ -113,6 +113,6 @@ PYTHONPATH=.. python3 ../../../ucagent.py . Calculator \
   --backend langchain --tui --loop
 ```
 
-`make test` assembles the real stages, registers the example tools and Checkers, and checks the Markdown format gate. `PYTHONPATH=..` makes `my_tools` and `my_checkers` importable from outside the workspace, and `--guide-doc-path` brings the guide files into the workspace. The analysis is written to `quickstart_workspace/documents/Calculator_analysis.md`.
+In the repository, `make test` assembles the bundled `mini.yaml` to check the example tools, Checkers, and Markdown format gate. The subsequent `ucagent` command loads your new `quickstart.yaml`. `PYTHONPATH=..` makes `my_tools` and `my_checkers` importable from outside the workspace, and `--guide-doc-path` brings the guide files into the workspace. The analysis is written to `quickstart_workspace/documents/Calculator_analysis.md`.
 
 After launch, use `task_status`, `current_tips`, and `tool_list` to inspect progress and tools. Use `Check` to validate work in progress. After recording the stage journal, call `Complete` for final validation. For the two-stage configuration and external Code Agent setup, see the [Mini Example](08_mini_example.md).

@@ -27,7 +27,7 @@ UCAgent is an automated hardware verification agent focused on unit testing chip
 - Linux / macOS, Python 3.11+, and Git
 - At least 4GB RAM suggested; actual requirements depend on the DUT size
 - OpenCode for the examples below, installed with authentication and a model configured. See [MCP integration](https://ucagent.open-verify.cc/en/content/01_start/03_mcp_mode/) for other Code Agents.
-- Required tool: Picker([https://github.com/XS-MLVP/picker](https://github.com/XS-MLVP/picker))
+- Building Adder requires Picker, Verilator (including `verilator_coverage`), CMake, Make, a C++ compiler, and Python development headers. After activating the virtual environment below, run `python -m pip install uc-picker` in it and check the toolchain using the [installation guide](https://ucagent.open-verify.cc/en/content/01_start/00_installation/).
 
 Run these commands in Bash (run `bash` first if using another shell), with `python3` version 3.11 or newer. Set up the Code Agent and required tools above before starting verification.
 
@@ -105,7 +105,7 @@ Run all Make commands below from the repository root. In each new terminal, ente
 
 ### 2. Start verification
 
-The commands below verify the bundled 64-bit **Adder**. Its RTL is in [examples/Adder/Adder.v](examples/Adder/Adder.v), with interfaces and verification requirements in [examples/Adder/README.md](examples/Adder/README.md). Both entry points use this example.
+Both commands below verify the bundled 64-bit **Adder** in [examples/Adder/Adder.v](examples/Adder/Adder.v). Its [requirements](examples/Adder/README.md) are in Chinese and request Chinese verification artifacts. For a self-contained example with English requirements, use the [Adder tutorial](https://ucagent.open-verify.cc/en/content/01_start/02_normal_mode/).
 
 ```bash
 make multi  # Open the Global conversation and wait for a verification request
@@ -123,7 +123,7 @@ Alternatively, start single-task verification of the bundled Adder directly:
 make test_Adder  # Prepare workspace/Adder and start single-task Adder verification
 ```
 
-Both entry points use OpenCode by default. `make test_Adder` prepares the workspace and starts verification automatically. The example intentionally contains a bit-width defect to demonstrate bug detection. See `make help` for more Make options.
+Both entry points use OpenCode by default. `make test_Adder` copies inputs again without resetting stage progress. Use an empty workspace for a fresh run. To resume with existing inputs, use `make continue_Adder ARGS='--tui --loop'`. Adder has an intentional bit-width defect: check the individual results and CASE reports to distinguish a DUT failure from an installation, build, or simulator setup problem. See `make help` for more Make options.
 
 ## Workflow selection
 
@@ -179,17 +179,16 @@ Stage colors: the default text color means pending, 🔴 red marks the current s
 - `Ctrl+Left/Right`: Resize the left and right panels; you can also drag the divider.
 - `Ctrl+Up/Down`: Resize the Console in execution views.
 - `Tab`: Complete Console commands; `Up/Down`: Browse command history.
-- `PageUp / PageDown`: Page through Console output. `Esc`: Leave paging or close help; in Super/Sub views, return to the previous view.
-- `Shift+Left/Right`: Clear the input line / Console output, respectively.
+- `PageUp / PageDown`: Browse Console output. Page down to the end to resume following it. In single-task mode, `Esc` closes help first; with the input focused and help closed, it clears the draft.
 - `F1` / `Ctrl+T`: Show shortcuts / choose a theme in execution views.
-- `Ctrl+C`: Cancel the current foreground operation; keep the interface open when idle.
+- `Ctrl+C`: Cancel the active request on Global home, request foreground cancellation in a single task, or request a pause on a Super page. From a Sub, return to its parent Super first.
 - `Ctrl+Q`: Return from Global home or a single-task TUI to Console while tasks keep running; in Super/Sub views, go back.
 
 ### Common interactive commands
 
 In the **Global conversation**, describe tasks directly, or enter `/agents` for Agent status and `/help` for commands. `/quit` exits Global and stops its child processes.
 
-In a **single-task or Super Console**, use `task_status` for progress, `tool_list` to list tools, `loop` to continue, and `help` for commands. In a single-task TUI, `q` returns to the ordinary Console, and `tui` reopens the interface. Use `shutdown` to stop the entire single-task instance.
+In a **single-task or Super Console**, use `task_status` for stage progress, `status` for run statistics, `tool_list` to list tools, `loop` to continue, and `help` for commands. In a single-task TUI, `q` returns to the ordinary Console, and `tui` reopens the interface. Use `shutdown` to stop the entire single-task instance.
 
 See the [TUI guide](https://ucagent.open-verify.cc/en/content/02_usage/04_tui/) and [Global Agent guide](https://ucagent.open-verify.cc/en/content/02_usage/13_global_agent/) for more controls.
 

@@ -107,6 +107,10 @@ Queued launch declarations are stored as private Master launch material. Configu
 
 `ListDUTs` performs a bounded scan of the project and additional source roots: at most three subdirectory levels and 2,000 directories, returning up to 200 candidates. It recognizes raw RTL and `<DUT>_RTL` workspaces and does not scan hidden runtime directories. For deeper sources or non-RTL tasks, explicitly provide `dut_name` and `source_workspace`. Paths must be within allowed roots; Global's runtime-state directories cannot be inputs.
 
+For a raw `.v` or `.sv` candidate, the source is the file's containing directory. If you have `Alu/rtl/Alu.sv`, `Alu/include/`, and `Alu/README.md`, selecting only `Alu/rtl` leaves out the headers and requirements. Ask Global to “Verify `Alu` with ToffeeUT using `Alu/` as the source, including `rtl/`, `include/`, and `README.md`” (`dut_name=Alu`, `source_workspace=Alu`).
+
+If the RTL includes `defs.svh` directly, use `source_file="Alu/rtl/Alu.sv"` and `include_dirs=["Alu/include"]`. Add `top` and `filelist` as needed. Without a registered recipe, pass these arguments to `BuildToffeeDUT`. With a [build recipe](15_simulators.en.md#select-and-build-the-dut), put all inputs there and call `BuildToffeeDUT()` without arguments.
+
 `StartSuper` resolves the DUT, workflow and preparation options. A new task normally follows `waiting → preparing → waiting → starting → running → stopped`: after preparation, it returns to the queue. It can show `stopping` during shutdown, `unknown` when the executor's state cannot be confirmed, or `failed` on failure. `task_outcome` and `evidence_status` record business results and evidence separately. Preparation consumes concurrency and profile resources; its progress is visible in the UI. Cancellation terminates preparation commands, and failed preparation does not start Super. On a preparation retry, `ContinueSuper` moves partial files into the old `client_id`'s `preparation/` history before preparing the same workspace. The profile's `preparation_timeout` defaults to 900 seconds (range 1–86400 seconds).
 
 - `toffee-ut:ut` stages raw DUT sources under `<DUT>/`, preserving README, RTL, and include paths. Projects already using this workflow retain their layout. After inventory and scaffolding, `BuildToffeeDUT` uses Picker and the [selected simulator](15_simulators.en.md) to build `{OUT}/dut/<DUT>/`.
@@ -137,7 +141,7 @@ Super/Sub **Messages** shows only that Agent's model exchanges: task/guidance in
 
 The lower **Console** shows system output directly, without HTTP tabs, a System subtitle, or category switching. Tool INFO, emitted DEBUG, ordinary prints, multiline diagnostics, command output and warnings/errors retain their original format. Model terminal echoes are not repeated. HTTP events stay out of Super/Sub Console and Messages; when logging is enabled they still go to the owning Agent's system file.
 
-Console retains scrolling and following. `clear` / Shift-Right clears only the display, not files. Explicit commands and responses appear in Console; guidance appears in Messages when delivered. Global's home page retains its conversation and Agent tree; Web keeps its own live views.
+Console retains scrolling and following. `clear`, or Shift-Right while the output has focus, clears only the display, not files; with input focus, Shift-Right selects text. Explicit commands and responses appear in Console; guidance appears in Messages when delivered. Global's home page retains its conversation and Agent tree; Web keeps its own live views.
 
 | Action | Purpose |
 | --- | --- |
@@ -155,7 +159,7 @@ Console retains scrolling and following. `clear` / Shift-Right clears only the d
 | Ctrl-Up/Down or Ctrl-K/J | Resize rows on Super/Sub pages |
 | F1 / Ctrl-T | Show shortcuts / choose a theme on Super/Sub pages |
 
-The Super page accepts registered Console commands such as `status` and `task_status`, including `/status` forms. Other plain text becomes supplemental guidance delivered at a safe planning boundary. Guidance from a Sub page goes to its parent Super rather than directly rewriting a running Sub task. Ctrl-C on a Super page pauses that Super's execution while retaining its process; other Supers keep running. Pause or cancel a Sub from its parent Super page.
+The Super page accepts registered Console commands such as `status` and `task_status`, including `/status` forms. Other plain text becomes supplemental guidance delivered at a safe planning boundary. Guidance from a Sub page goes to its parent Super rather than directly rewriting a running Sub task. A Sub cannot be paused or cancelled independently. Ctrl-C on its parent Super pauses the entire Super, including its Subs; resume through Global with `ContinueSuper` or enter `loop` on the parent page. To end the whole execution, return to Global and enter `/cancel TASK_ID` or ask Global to call `CancelSuper`.
 
 ## Viewing from Another Terminal
 

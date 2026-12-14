@@ -20,10 +20,10 @@ make as_master_persist
 
 ```bash
 ucagent --as-master --export-cmd-api
-ucagent --as-master-persist --as-master
+ucagent --as-master-persist --as-master --export-cmd-api
 ```
 
-`--as-master-persist` 必须和 `--as-master` 一起使用。Master 按 `master_api` 配置绑定地址，默认监听 `0.0.0.0:8800`，本机浏览器访问 `http://127.0.0.1:8800`。可在 `--as-master` 后指定监听地址。需要保护面板时加 `--as-master-password <password>`，需要限制客户端注册时加 `--as-master-key <key>`。
+`--as-master-persist` 必须和 `--as-master` 一起使用。Master 默认监听 `0.0.0.0:8800`，默认端口被占用时会另选可用端口。在本机浏览器打开启动信息或 `master_api_status` 返回的 `endpoint.url`（通常为 `http://127.0.0.1:8800`）。可在 `--as-master` 后指定监听地址。需要保护面板时加 `--as-master-password <password>`，需要限制客户端注册时加 `--as-master-key <key>`。
 
 ### 打开 single 或 multi 项目
 
@@ -34,9 +34,9 @@ ucagent --as-master-persist --as-master
 ## 4.2 创建并编译任务
 
 1. 在浏览器打开 Master 地址，进入 **Launch**。
-2. 创建工作区并上传 RTL、README 或其他需求文件。
+2. 等页面自动预留工作区，确认 **Workspace ID** 和 **Reserved Path** 后上传 RTL、README 或其他需求文件。
 3. 标记一个 **Main RTL** 或提供 `.f` 文件列表，并将验证需求文件标为 **Verification Needs**。
-4. 选择或输入顶层模块，选择 **Picker Simulator**，再点击 **Compile DUT**。按 **Compile Console** 中的日志修复编译错误；仿真器及其依赖见[仿真器指南](../02_usage/15_simulators.md)。
+4. 选择或输入顶层模块，选择 **Picker Simulator**，再点击显示模块名的编译按钮（如 **Compile Adder**）。按 **Compile Console** 中的日志修复编译错误；仿真器及其依赖见[仿真器指南](../02_usage/15_simulators.md)。
 
 标签和页面字段会随版本变化；以当前页面的必填提示和命令预览为准。编译成功只表示 DUT 包生成成功，不代表验证已经完成。
 

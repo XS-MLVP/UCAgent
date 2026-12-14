@@ -34,7 +34,7 @@ Global 宿主：持久对话、目录、任务复用与结果通知
 
 ## 项目路径与所有权
 
-`util/project.py` 解析项目根并读写 `.ucagent/project.json`；`launcher/preparation.py` 持有项目控制锁直到退出，派生执行目录和日志路径，将 `project_root` 与任务 workspace 分开传递。single 直接使用项目根，Global 使用 `output/default/global/`，内部 Super 保留自己的任务工作区，不再声明顶层项目。源码发现和准备复制排除项目日志及受管输出树。
+`util/project.py` 解析项目根并读写 `.ucagent/project.json`；`launcher/preparation.py` 持有项目控制锁直到退出，派生执行目录和日志路径，将 `project_root` 与任务 workspace 分开传递。single 直接使用项目根，Global 使用 `output/default/global/`，内部 Super 保留自己的任务工作区，不再声明顶层项目。源码发现排除项目日志及受管输出树；准备复制时允许[显式选择已有业务工作区](../02_usage/15_workspaces.md#配置输入与日志)作为来源。
 
 `api_master/projects.py` 将项目根登记到现有工作区存储，复用 launch/relaunch 和任务执行器，校验相同的项目身份和控制锁，不另建调度器。独立 Web Master 将管理记录写入 `.ucagent/master_db/`，自己的控制状态写入 `.ucagent/master/`，避免覆盖业务项目的阶段检查点。目录、配置和使用限制以[项目工作区](../02_usage/15_workspaces.md)为准。
 

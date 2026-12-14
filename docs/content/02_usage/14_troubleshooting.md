@@ -27,7 +27,12 @@ Global 的目录和文件含义见[状态与证据索引](13_global_agent.md#状
 | `Configured CLI executable is unavailable` | 外部客户端不可执行或不在该进程 PATH 中 | 在同一启动环境检查可执行文件路径，不只确认另一个终端能运行 |
 | `CLI probe requires...`、probe 超时或非 JSON 输出 | 客户端启动前探测失败 | 检查配置的探测命令、返回格式和超时；避免将探测命令与真实模型调用混淆 |
 | CLI 非零退出，或请求日志明确报告连接/认证错误 | 后端执行失败 | 检查该角色私有会话的 `stderr.log`、`stdout.log`，再根据实际错误处理连接、鉴权或客户端配置 |
-| Checker 失败但模型仍可调用工具 | 阶段验收失败 | 按 `failure_summary` 修复；无摘要时读原始 Checker 结果。单元测试的设施错误需修复和复验，不归为 DUT 缺陷 |
+| `UT_BUILD_ERROR` | 构建参数、输入或环境检查失败，可能尚未生成日志 | 先读 `error`。若提示 `Picker is unavailable`，在启动环境中检查 `command -v picker`，按[安装指南](../01_start/00_installation.md)安装后重试；若提示缺文件，按[构建配方](15_simulators.md)核对工作区内路径 |
+| `DUT_BUILD_FAILED` | 构建未成功产出有效 DUT 包 | 按 `logs` 在工程根（默认 `ut_project/`）下找到 `results/build-*/build.json`。先看 `error`、`source_changed`、`changed_inputs` 和 `interrupted`，排除并发修改、中断或超时后，再按 `stderr.log`、`stdout.log` 首错检查工具、顶层和依赖。重建前请操作者归档残留包 |
+| `Path ... is not allowed to write` | 目标不在可写范围内 | 用 `list_rw_paths` 核对规则。在授权范围内，给 `add_write_path` 传已存在的父目录，或用 `del_un_write_path <exact-entry>` 删除误加的排除项。若仍有文件系统权限错误，再用 `protect_files_off <path>` 恢复对应权限 |
+| `overlaps protected path` | 输出目录包含受保护路径 | 用 `list_rw_paths` 核对提示中的子路径。改用不包含它的输出目录，或用 `del_un_write_path <exact-entry>` 删除误加的规则。添加父目录写权限不能解除子路径限制 |
+| Checker 失败但模型仍可调用工具 | 阶段验收失败 | 按 `failure_summary` 修复；无摘要时读原始 Checker 结果。在 `toffee-ut:ut` 主流程中，保留原件，按 `guide_doc/ut_results.md` 用 `UTProject(action="export_case", ...)` 将已确认的设施错误登记为 `verification`。修复设施后用 `RunToffee(targets=["<nodeid>"])` 复验，再跑全量 |
+| 已有 CASE 无法复核或试修 | 原件、复现或授权条件不足 | 在 `toffee-ut:review`、`toffee-ut:fix` 或已启用的 UT 后续复核阶段，用 `ReviewUTCase(action="list")` 查看本例状态，按 `guide_doc/ut_bug_review.md` 处理。保留原 CASE，不另建报告替代复现 |
 | `ready` 提交被拒绝 | 批次、子阶段或收尾证据未完成 | 继续当前 Sub；按 `CurrentTips.submission` 完成检查、Skill 或 journal，不为下一批重新建 Sub |
 | Super 等待审核、预算或外部条件 | 可恢复的暂停，不一定是崩溃 | 按 [多 Agent 的暂停与恢复](11_multi_agent.md#分类处理暂停与恢复) 使用明确的恢复入口 |
 | 已提交、正在取消或 CLI 已退出，但任务未成功 | 执行退出、产物校验或最终收尾尚未完成/失败 | 确认工具与进程已经停止，再检查产物摘要和运行回执；不要用零退出码代替 Checker 验收 |

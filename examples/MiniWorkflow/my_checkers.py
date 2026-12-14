@@ -9,6 +9,31 @@ import os
 from pathlib import Path
 import re
 from ucagent import Checker
+from my_tools import document_headings
+
+
+class RequiredInputsChecker(Checker):
+    """Require each input even when a reference pattern currently matches nothing."""
+
+    def __init__(self, files: list[str], *, cfg=None):
+        """Use the same concrete input paths as the stage's reading gate."""
+        super().__init__()
+        self.files = files
+
+    def do_check(self, **kwargs):
+        """Reject absent, unreadable or empty inputs before accepting generated prose."""
+        for name in self.files:
+            try:
+                if not Path(self.get_path(name)).read_text(encoding="utf-8").strip():
+                    raise ValueError("文件内容为空")
+            except (OSError, ValueError) as error:
+                return False, {
+                    "error_code": "REQUIRED_INPUT_UNAVAILABLE",
+                    "error": f"无法使用必读资料 {name}：{error}",
+                    "artifact": name,
+                    "next_action": "请恢复原始资料，用 ReadTextFile 重新阅读后再调用 Check。",
+                }
+        return True, {"files": self.files}
 
 
 class MarkdownFormatChecker(Checker):
@@ -24,10 +49,21 @@ class MarkdownFormatChecker(Checker):
         try:
             lines = Path(self.get_path(self.file_path)).read_text(encoding="utf-8").splitlines()
         except (OSError, UnicodeError) as error:
-            return False, {"file": self.file_path, "error": str(error)}
+            return False, {
+                "error_code": "MARKDOWN_READ_FAILED",
+                "error": f"无法读取 {self.file_path}：{error}",
+                "artifact": self.file_path,
+                "next_action": "检查工作区相对路径和文本编码，修复后重新调用 Check。",
+            }
         for number, line in enumerate(lines, 1):
             if "\\n" in line:
-                return False, {"file": self.file_path, "line": number, "error": "Use actual line breaks in Markdown."}
+                return False, {
+                    "error_code": "MARKDOWN_ESCAPED_NEWLINE",
+                    "error": "请使用真实换行，不要在 Markdown 中写字面量 \\n。",
+                    "artifact": self.file_path,
+                    "location": f"{self.file_path}:{number}",
+                    "next_action": "将此行的字面量 \\n 替换为真实换行，然后重新调用 Check。",
+                }
         return True, {"file": self.file_path}
 
 
@@ -89,8 +125,11 @@ class WordCountChecker(Checker):
         # 检查文件是否存在
         if not os.path.exists(abs_path):
             return False, {
+                "error_code": "WORD_COUNT_INPUT_MISSING",
                 "error": f"文件不存在：{self.file_path}",
-                "suggestion": "请确认文件已生成，检查文件路径是否正确",
+                "artifact": self.file_path,
+                "expected": "文档应在此工作区相对路径存在。",
+                "next_action": "在该路径创建文档，然后重新调用 Check。",
             }
 
         try:
@@ -106,22 +145,24 @@ class WordCountChecker(Checker):
             # 检查字数是否在范围内
             if total_words < self.word_min:
                 return False, {
+                    "error_code": "WORD_COUNT_BELOW_MINIMUM",
                     "error": "文档字数不足",
-                    "current_words": total_words,
-                    "required_min": self.word_min,
-                    "required_max": self.word_max,
+                    "artifact": self.file_path,
+                    "observed": {"counted_units": total_words},
+                    "expected": {"minimum": self.word_min, "maximum": self.word_max},
                     "shortage": self.word_min - total_words,
-                    "suggestion": f"当前 {total_words} 字，至少需要 {self.word_min} 字，还差 {self.word_min - total_words} 字",
+                    "next_action": f"补充至少 {self.word_min - total_words} 个相关计数单位，然后调用 Check。",
                 }
 
             if total_words > self.word_max:
                 return False, {
+                    "error_code": "WORD_COUNT_ABOVE_MAXIMUM",
                     "error": "文档字数超出限制",
-                    "current_words": total_words,
-                    "required_min": self.word_min,
-                    "required_max": self.word_max,
+                    "artifact": self.file_path,
+                    "observed": {"counted_units": total_words},
+                    "expected": {"minimum": self.word_min, "maximum": self.word_max},
                     "excess": total_words - self.word_max,
-                    "suggestion": f"当前 {total_words} 字，最多 {self.word_max} 字，超出 {total_words - self.word_max} 字",
+                    "next_action": f"删减至少 {total_words - self.word_max} 个非必要计数单位，然后调用 Check。",
                 }
 
             # 检查通过
@@ -132,9 +173,14 @@ class WordCountChecker(Checker):
                 "file_path": self.file_path,
             }
 
-        except Exception as e:
+        except (OSError, UnicodeError) as e:
             # 捕获异常，返回错误信息
-            return False, {"error": f"检查失败：{str(e)}", "file_path": self.file_path}
+            return False, {
+                "error_code": "WORD_COUNT_READ_FAILED",
+                "error": f"读取 {self.file_path} 失败：{e}",
+                "artifact": self.file_path,
+                "next_action": "检查文件编码和读取错误，修复后调用 Check。",
+            }
 
 
 class RequiredSectionsChecker(Checker):
@@ -194,8 +240,10 @@ class RequiredSectionsChecker(Checker):
         # 检查文件是否存在
         if not os.path.exists(abs_path):
             return False, {
+                "error_code": "REQUIRED_SECTIONS_INPUT_MISSING",
                 "error": f"文件不存在：{self.file_path}",
-                "suggestion": "请确认文件已生成",
+                "artifact": self.file_path,
+                "next_action": "生成或登记该工作区文件后重新调用 Check。",
             }
 
         try:
@@ -203,34 +251,18 @@ class RequiredSectionsChecker(Checker):
             with open(abs_path, "r", encoding="utf-8") as f:
                 content = f.read()
 
-            # 提取所有二级标题（## 开头的行）
-            # 正则表达式：^##\s+(.+)$
-            found_sections = []
-            for match in re.finditer(r"^##\s+(.+)$", content, re.MULTILINE):
-                section_title = match.group(1).strip()
-                found_sections.append(section_title)
-
-            # 检查每个必需章节是否存在
-            missing_sections = []
-            for required in self.required_sections:
-                # 检查是否有匹配的章节（允许部分匹配）
-                found = False
-                for found_section in found_sections:
-                    if required in found_section or found_section in required:
-                        found = True
-                        break
-
-                if not found:
-                    missing_sections.append(required)
-
-            # 如果有缺失的章节
-            if missing_sections:
+            found_sections = [title for level, title in document_headings(content) if level == 2]
+            matched = [title for title in found_sections if title in self.required_sections]
+            if matched != self.required_sections:
+                missing_sections = [name for name in self.required_sections if name not in matched]
                 return False, {
-                    "error": "文档缺少必需章节",
+                    "error_code": "REQUIRED_SECTIONS_INVALID",
+                    "error": "必需的二级标题缺失、重复或顺序错误。",
+                    "artifact": self.file_path,
                     "missing_sections": missing_sections,
                     "required_sections": self.required_sections,
-                    "found_sections": found_sections,
-                    "suggestion": f"请添加以下章节：{', '.join(missing_sections)}",
+                    "found_sections": found_sections[:12],
+                    "next_action": f"按顺序各写一次二级标题：{', '.join(self.required_sections)}，然后调用 Check。",
                 }
 
             # 检查通过
@@ -241,10 +273,15 @@ class RequiredSectionsChecker(Checker):
                 "file_path": self.file_path,
             }
 
-        except Exception as e:
+        except (OSError, UnicodeError) as e:
             # 捕获异常
-            return False, {"error": f"检查失败：{str(e)}", "file_path": self.file_path}
+            return False, {
+                "error_code": "REQUIRED_SECTIONS_READ_FAILED",
+                "error": f"读取 {self.file_path} 失败：{e}",
+                "artifact": self.file_path,
+                "next_action": "检查文件编码和读取错误，修复后调用 Check。",
+            }
 
 
 # 导出检查器类
-__all__ = ["WordCountChecker", "RequiredSectionsChecker"]
+__all__ = ["RequiredInputsChecker", "MarkdownFormatChecker", "WordCountChecker", "RequiredSectionsChecker"]

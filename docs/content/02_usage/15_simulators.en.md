@@ -19,12 +19,16 @@ Use `--application toffee-ut:ut`. With no selected backend or compiled package, 
 ```yaml
 runtime_options:
   ut_native_build_recipe:
-    simulator: vcs
-    source_file: Adder/Adder.v
-    top: Adder
+    simulator: verilator
+    source_file: Alu/rtl/Alu.sv
+    top: AluCore
+    filelist: [Alu/rtl/Decoder.sv]
+    include_dirs: [Alu/include]
 ```
 
-Inputs such as `source_file` are relative to the task workspace. Call `BuildToffeeDUT()` to use the registered recipe. You can also set `runtime_options.ut_simulator` and then supply inputs to `BuildToffeeDUT`. To reuse a compiled package, set `runtime_options.ut_dut_package` to its workspace-relative directory; any explicitly selected backend must match the package. Rebuild the DUT when switching backends.
+The example DUT is `Alu`, but the top module in the main source is `AluCore`, so the recipe sets `top` explicitly. New projects default to the DUT name. All paths are relative to the prepared task workspace. List additional `.v` or `.sv` sources individually in `filelist` and header search directories in `include_dirs`. Omit both for a single file with no extra includes.
+
+Call `BuildToffeeDUT()` without overrides to use the registered recipe. You can also set `runtime_options.ut_simulator` and then supply inputs to `BuildToffeeDUT`. To reuse a compiled package, set `runtime_options.ut_dut_package` to its workspace-relative directory; any explicitly selected simulator must match the package. After changing simulators, RTL, or build inputs, rebuild in a fresh workspace or archive the old package first. The tool does not overwrite an existing package.
 
 From [Web Master](07_web_master.md), import the RTL and specification, select a backend under **Picker Simulator**, compile, and launch with **UT**. If a backend is disabled, check the Master process's `PATH` and click **Refresh**. Compilation, execution, and viewing can run in different environments; configure the tools, libraries, and licenses where they are used.
 
