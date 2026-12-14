@@ -3,6 +3,7 @@
 from ucagent import Checker
 
 from .rules.bug_review import STAGES
+from ..waveforms.readers import configured_readers, reader_scope
 
 
 class ToffeeUTReviewChecker(Checker):
@@ -21,7 +22,8 @@ class ToffeeUTReviewChecker(Checker):
 
     def do_check(self, is_complete=False, **kwargs):
         """Compare the review narrative against immutable input and actual run/build results."""
-        result = STAGES[self.phase](self.workspace)
+        with reader_scope(configured_readers(self.cfg)):
+            result = STAGES[self.phase](self.workspace)
         return result['ok'], result
 
 

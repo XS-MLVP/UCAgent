@@ -7,6 +7,7 @@ import yaml
 from ucagent import UCTool
 
 from ..failure_review.diagnosis import review_decisions
+from ..waveforms.readers import configured_readers, reader_scope
 from ..failure_review.report_documents import parse_review_note, review_note_title
 from ..workspace.paths import local_path
 from ..failure_review.replay_and_rebuild import execute_review, verify_execution
@@ -52,7 +53,8 @@ class ReviewCase(UCTool):
             if args.action == 'fix':
                 if plan['mode'] != 'fix':
                     raise ValueError('当前工作区是复现模式，未获准编译或应用候选修改。')
-                rows = review_decisions(self.workspace, plan, verify_execution(self.workspace, 'reproduce'))
+                with reader_scope(configured_readers(self.cfg)):
+                    rows = review_decisions(self.workspace, plan, verify_execution(self.workspace, 'reproduce'))
                 if any(r['verdict'] != 'rtl' for r in rows.values()):
                     raise ValueError('试修前必须让每个选定用例都得到已复现的 RTL 归因；当前仍有用例不是 RTL 结论。')
             return execute_review(self.workspace, args.action, timeout=args.timeout, cancelled=self.is_force_exit,

@@ -17,7 +17,9 @@
 2. **授权试修**：`toffee-ut:fix` 直接使用已验收的同一 RTL 首错复现；单元测试后续阶段先完成原版复核再继续。须具备可核验原构建配方及种子证据。调用 `prepare_fix` 取得 `candidate_directory` 和 `editable_rtl`；先读候选文件，再用 `edit_rtl` 指定 `source`、唯一的 `old` 与 `new`。调用 `fix` 按原配方重编并复验原用例，完成后用 `record_fix` 提交预期与未测范围。工具附实际 diff。缺构建记录或运行未完成时保留诊断。
 3. **发布**：`publish` 验收试修，也可只发布复核。记录追加到 `list` 中 `report.md` 所在目录。仅复现新增 `reproduce.md`、`reproduce.log`；试修验收后追加 `fix.md`、`fix.log` 和 `candidate.diff`。只链接本例交付文件，不链接临时副本或其他 CASE。原版报告、波形、运行文件不改；流程 YAML 不交付。不同的已有记录不能覆盖。
 
-仅在 `toffee-ut:review` 或 `toffee-ut:ut` 的复核阶段重放原版波形；`toffee-ut:fix` 使用已验收的复现。复核时，若执行副本中的本次复跑波形可用，用 `ReviewUTCase(action="replay_wave", nodeid=..., wave={...})` 读取。`wave` 使用 `WaveInfo` 的信号和窗口参数（不填 `nodeid`、`test_case_name` 或 `run`）。引用观察时，在 YAML 的本例字段下填 `waveform_evidence` 列表：写 `nodeid`、返回的 `waveform` 和 `signal_groups`、所选事件的 `at_time` 和全部 `values`（位串加引号），再用 `analysis` 解释它们与独立要求的关系。判断边沿要看沿前沿后的值。只查日志时，分别写代码定义的采样方式、实际首错及本次未核对采样沿的限制。
+在 `toffee-ut:review` 或 `toffee-ut:ut` 的复核阶段可用 `ReviewUTCase(action="compare_batch")` 比较已选原件与已有复跑，每页最多 20 例，续页传 `case_offset=next_case_offset`。`changed` 时核对失败阶段、首错和关键取值差异。`matched` 只说明所比较的项目一致；`not_replayed`、`archived_only`、`incomparable` 分别表示尚未复跑、仅有存档、缺少可比依据。它不启动测试、不发布结论。逐例核对事务、判据及诊断后再提交。`toffee-ut:fix` 使用已验收的复现。
+
+用 `ReviewUTCase(action="replay_wave", nodeid=..., wave={...})` 读取本次复跑波形。`wave` 使用 `guide_doc/ut_waveform.md` 的信号、事件和窗口参数（不填 `nodeid`、`test_case_name` 或 `run`）。`record_reproduction` 草稿可在本例 `waveform_evidence` 中用一条 `observation_id` 和 `analysis` 引用本次复跑窗口里指定 `at_time` 得到的观察，也可填完整记录。判断边沿要看沿前沿后的值。只查日志时，分别写代码定义的采样方式、实际首错及本次未核对采样沿的限制。
 
 GSim 试修只可编辑原构建记录绑定、且列在 `editable_rtl` 中的单一 `.fir` 输入。原 DUT 不支持录制时，明确标出缺失的观察，不能用推测补写波形证据。
 

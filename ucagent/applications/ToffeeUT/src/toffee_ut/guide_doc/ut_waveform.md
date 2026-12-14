@@ -35,6 +35,26 @@
 
 以上运行、信号和时间是教学算例；替换成工具返回的实际值。`inputs`、`outputs` 各至少填一个信号，各组合计最多 32 个精确路径，每个路径只填一次；无时钟 DUT 的 `clocks` 用空数组。用真实时钟变化、有效条件及事务身份将日志周期对齐到波形时间戳。`timeline` 最多返回 512 个时间点（含窗口起点，同一时刻的变化合并），超限时缩小窗口或减少信号后重试。输出保留 X/Z，未知值不能当零。
 
+## 定位事件和日志周期
+
+目录查询可加 `signal_metadata=true` 查看可用的声明范围、方向、类型和枚举。单 bit 或位片按声明的方向和下标选取，如 `TOP.out_data[3]`、`TOP.out_data[7:4]`。数组先从目录复制完整元素路径，再选择元素中的位片。
+
+长录制先查 `events`。每个条件使用精确 `signal`，任一命中即返回，按时间合并。`change` 查变化，`rising`、`falling` 查确定的单 bit 边沿，`equals` 查进入指定值（`value` 为等宽的 `01xz` 位串），`unknown` 查从全已知进入含 x/z 的状态。初始值不算变化。可另传 `signal_groups` 查看命中时的上下文，合计最多 32 个信号。`event_limit` 默认 64、最多 100；用 `next_begin_time` 作为下一页的 `begin_time`，直到它为空。
+
+例如，已知日志周期 11、首个上升沿对应周期 0 时，可以这样查找附近的时钟沿：
+
+```json
+{
+  "test_case_name": "testbenches/queue/tests/test_response.py::test_order",
+  "run": "results/toy-wave",
+  "cycle": {"clock_signal": "TOP.clk", "clock_edge": "rising", "cycle_origin": 0, "logged_cycle": 11, "cycle_tolerance": 1}
+}
+```
+
+`cycle_origin` 是日志第 0 周期对应的边沿序号，从录制起点按真实边沿从 0 计数。容差按边沿数计算，默认 0。一起传 `events` 时只保留同一时间戳触发的候选。多个候选会提示 `insufficient_anchor`，唯一候选 `candidate_selected` 也要核对握手和事务。查稳定电平时直接查看窗口，不要用“进入该值”代替。
+
+定位后去掉 `events`、`cycle`，再用信号组和明确窗口取证。可传 `statistics=true` 查看窗口内变化次数及含 x/z 的状态数。
+
 ## 分析与工件
 
 原始 FAIL 保留。先排除非法刺激、采样/完成、比较和独立 oracle 错误，再判断 DUT
@@ -42,6 +62,16 @@
 实际 `signal_groups` 和关键时刻 `at_time`；从返回的 `timeline` 选择该时刻的一行，将该行所有
 `values` 原样写为带引号的位串，保留前导零和 x/z。正文和 `analysis` 说明这些值为何违反独立要求。
 验收时直接从本轮登记的原始波形读回这些值；原件缺失、归属不符或值不同，就不能确认。
+
+提交 `UTProject(action="export_case")` 时可省去转抄：在上述窗口查询中加 `at_time=120`，核对该时刻的值，再用以下两项作为草稿中的一条 `waveform_evidence`。工具会补齐下方完整示例中的机器字段并回读原件。时间点落在两次变化之间时使用之前保持的状态。
+
+```yaml
+waveform_evidence:
+  - observation_id: <本次 WaveInfo 返回的 observation_id>
+    analysis: 第二次握手仍交付第一条数据，违反已确认的顺序要求
+```
+
+引用仅在本次任务内有效，过期后重查同一运行。不要混填引用和手写取值。静态候选文件直接填写完整记录。需要给人查看时可显式调用 `UTProject(action="focus_wave", observation_id=...)` 获取定位链接；已有查看配置时保留它。
 
 以下是 `BUG-002-CASE-001-恢复出队时重复交付旧条目/report.md` 的**教学提交示例**：假设一个玩具 Queue 的同轮窗口已取得下述观察，演示如何写已确认
 分支。时间和数据不是 DUT 实测；真实报告只引用本例原件与实际观察。如果没有这样的窗口，按 `guide_doc/ut_results.md` 的未确认示例记录缺口。

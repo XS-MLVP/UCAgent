@@ -316,7 +316,7 @@ def _other_cases(root, report):
                 yield other, other.parent != directory
 
 
-def _write_case(workspace, project, dut, root, report, path, markdown, claimed, authorize):
+def _write_case(workspace, project, dut, root, report, path, markdown, claimed, authorize, observations):
     """Commit the original bundle and then write its external receipt, without replacing files."""
     from .publication_records import original_receipt, read_origin
 
@@ -330,6 +330,8 @@ def _write_case(workspace, project, dut, root, report, path, markdown, claimed, 
     run = issue.get('run')
     node, = issue['nodeids']
     checked = archived_run(workspace, project, run)
+    if observations is not None:
+        observations.expand(issue, checked['record'], node)
     for other, canonical in _other_cases(root, report):
         try:
             bound = (read_origin(workspace, project, other, verify_files=False)['issue'] if canonical
@@ -367,7 +369,7 @@ def _write_case(workspace, project, dut, root, report, path, markdown, claimed, 
     return saved, checked['cases']['cases'][node]['status']
 
 
-def export_case(workspace, project, dut, report, markdown=None, *, authorize=None):
+def export_case(workspace, project, dut, report, markdown=None, *, authorize=None, observations=None):
     """Publish at the official path; with no draft, recheck that same directory in place."""
     from .publication_records import check_origin_binding, origin_path, read_origin, verified_publications
 
@@ -399,7 +401,7 @@ def export_case(workspace, project, dut, report, markdown=None, *, authorize=Non
             authorize([folder, path], tree=True)
         folder.parent.mkdir(parents=True, exist_ok=True)
         with _lock_register(folder.parent):
-            saved, status = _write_case(workspace, project, dut, root, report, path, markdown, claimed, authorize)
+            saved, status = _write_case(workspace, project, dut, root, report, path, markdown, claimed, authorize, observations)
     return {'ok': True, 'report': report.relative_to(root).as_posix(), 'directory': str(folder),
             'nodeid': saved['case_identity']['nodeid'], 'run': saved['case_identity']['original_run'], 'status': status,
             'waveforms': sorted(name for name in saved['files'] if name.startswith('waveform'))}

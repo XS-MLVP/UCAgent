@@ -13,8 +13,8 @@ from typing import Any
 import yaml
 
 from ..workspace.paths import cached_digest, local_path, write_once
-from ..simulation.pytest_runner import archived_run, current_run
-from ..simulation.waveform import WaveArgs, inspect_waveform
+from ..simulation.pytest_runner import RunSourceStale, archived_run, current_run
+from ..simulation.waveform import Observations, WaveArgs, inspect_waveform, validate_waveform_evidence
 from .report_index import case_slug, scan_current_issues
 from .report_documents import (
     FOLLOWUP_OUTPUTS, MARKDOWN, case_fix_outcome, case_log, followup_link_targets,
@@ -33,7 +33,7 @@ from .publication_records import (
     select_history,
 )
 from ..workspace.specifications import contracts
-from .diagnosis import review_decisions, rtl_review_basis
+from .diagnosis import diagnostic_changes, review_decisions, rtl_review_basis
 from .replay_and_rebuild import _inputs, _require_native, execute_review, verify_execution
 from .review_workspace import ReviewUnavailable, _direct, case_directory, load_review, prepare_review
 
@@ -349,6 +349,7 @@ class CaseFollowup:
     cfg: Any
     cancelled: Callable[[], bool]
     progress: Callable[[str], None]
+    observations: Observations | None = None
 
     def execute(self, args):
         """Resolve all workspace paths in trusted code; never accept a caller-provided output directory."""
@@ -360,9 +361,79 @@ class CaseFollowup:
             raise ValueError('操作者须在启动时明确设置 ut_authorize_fix=true，不能由工具追加授权。')
         workspace = Path(self.workspace).resolve()
         node, action = args.nodeid, args.action
-        if action != 'list' and node is None:
+        if action not in {'list', 'compare_batch'} and node is None:
             raise ValueError('Select an exact nodeid returned by ReviewUTCase(action="list")')
+        if action == 'compare_batch' and (node is not None or standalone and mode == 'fix'
+                                          or any(value is not None for value in (args.markdown, args.document,
+                                                                                args.source, args.old, args.new, args.wave))):
+            raise ValueError('compare_batch 仅在复核时按本次授权范围比较，只可指定 case_offset。')
+        if action != 'compare_batch' and args.case_offset:
+            raise ValueError('case_offset 仅用于 compare_batch。')
         cases = selected_cases(workspace, self.project, self.dut, self.cfg, nodeid=None if action == 'list' else node)
+        if action == 'compare_batch':
+            # A comparison is advisory. Never start an invocation or create a review
+            # directory, lock, note or acceptance record just to inspect a batch.
+            results, archives = [], {}
+            page = sorted(cases)[args.case_offset:args.case_offset + 20]
+            for n in page:
+                original, row = cases[n]
+                run = original['run']
+                item = {'nodeid': n, 'report': row['path'], 'run': run, 'changes': []}
+                results.append(item)
+                try:
+                    if Path(row['path']).is_relative_to('docs/bugs/closed') or Path(row['path']).name != 'report.md':
+                        item.update(state='archived_only')
+                        continue
+                    root = _review_root(workspace, original, n, mode)
+                    if run not in archives:
+                        archives[run] = archived_run(workspace, self.project, run)
+                    archive = archives[run]
+                    if archive['record'] != original:
+                        raise ValueError('原始运行在复核期间发生变化，请重新选择 CASE。')
+                    accepted = read_publication(workspace, self.project, original, row, n, 'reproduce')
+                    if not root.exists():
+                        item.update(state='archived_only' if accepted else 'not_replayed')
+                        continue
+                    plan = _bound_plan(root, original, row, n, mode)
+                    execution = verify_execution(root, 'reproduce')
+                    work, checked = _review_run(root, plan, execution)
+                    replay = checked['record']['run']
+                    if accepted and accepted['execution']['run'] != replay:
+                        raise ValueError('本次复跑与已验收的复跑不是同一轮，请分别核对。')
+                    prior = plan['nodes'][n]
+                    changes, diagnostic = diagnostic_changes(prior, execution, n)
+                    item.update(replay_run=replay, changes=changes, status=execution['statuses'][n])
+                    if changes:
+                        item['diagnostic'] = diagnostic
+                    if prior['status'] != item['status']:
+                        changes.append('status')
+                    if prior['declared_native_seed'] != execution['native_seeds'][n]:
+                        changes.append('native_seed')
+                    if prior['native_bound'] != execution['native_bound'][n]:
+                        changes.append('native_binding')
+                    if row['classification'] == 'rtl':
+                        validate_waveform_evidence(workspace, self.project, self.dut, archive, [n], row['waveform_evidence'])
+                        sample, = row['waveform_evidence']
+                        at = sample['at_time']
+                        # Instance filenames can rotate. Only an unambiguous replay
+                        # capture for this exact node may be used automatically.
+                        if len(archive['cases']['cases'][n]['native_duts']) != 1:
+                            raise ValueError('原用例有多个实例，需逐例核对实例身份。')
+                        query = WaveArgs(test_case_name=n, run=replay, signal_groups=sample['signal_groups'],
+                                         begin_time=at, end_time=at + 1)
+                        observed = inspect_waveform(work, self.project, self.dut, query)['timeline'][0]['values']
+                        different = [name for name, value in sample['values'].items() if observed[name] != value]
+                        item.update(at_time=at, changed_signals=different)
+                        if different:
+                            changes.append('waveform')
+                    item['state'] = 'changed' if changes else 'matched'
+                except RunSourceStale as error:
+                    item.update(state='incomparable', changes=['inputs'], changed_inputs=list(error.changed[:12]))
+                except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as error:
+                    item.update(state='incomparable', detail=str(error)[:450])
+            end = args.case_offset + len(page)
+            return {'ok': True, 'cases': results, 'total': len(cases), 'next_case_offset': end if end < len(cases) else None,
+                    'note': 'Compare recorded observations only. Review each case and its transaction before publication.'}
         if action == 'list':
             cases_list = []
             for n, (original, row) in cases.items():
@@ -445,7 +516,7 @@ class CaseFollowup:
             work, checked = _review_run(root, plan, verify_execution(root, 'reproduce'))
             run = checked['record']['run']
             wave = WaveArgs(test_case_name=node, run=run, **(args.wave or {}))
-            return inspect_waveform(work, plan['project'], plan['dut'], wave)
+            return inspect_waveform(work, plan['project'], plan['dut'], wave, observations=self.observations)
         replay = None
         baseline = (workspace, original, row) if accepted else None
         if fix_action or (action == 'publish' and mode == 'fix' and accepted and accepted['decision']['verdict'] == 'rtl'):
@@ -482,6 +553,9 @@ class CaseFollowup:
                 raise ValueError('已交付的复核不能改写；可直接继续试修或查看原记录。')
             prose, data = parse_review_note(args.markdown, row['path'], dut, node, prefix)
             execution = verify_execution(root, prefix, baseline=baseline)
+            if prefix == 'reproduce' and self.observations is not None and 'waveform_evidence' in data['cases'][node]:
+                _, checked = _review_run(root, plan, execution)
+                self.observations.expand(data['cases'][node], checked['record'], node)
             note = _direct(folder / (prefix + '.md'))
             names = followup_link_targets((Path(p).name for p in plan['handoff_files']), prefix)
             actual_fields = {'replay_run': replay['run'] if prefix == 'fix' else execution['run']}

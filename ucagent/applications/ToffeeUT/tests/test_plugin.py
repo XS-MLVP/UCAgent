@@ -77,11 +77,13 @@ def test_descriptor_manifest_packaging_and_mcp_contracts(tmp_path):
     manifest = tomllib.loads((ROOT / "ucagent-plugin.toml").read_text())
     assert metadata["entry-points"]["ucagent.plugins"][plugin.name] == manifest["entry"]
     assert metadata["version"] == plugin.version
-    reader_specs = []
-    for requirements in (metadata["dependencies"], plugin.python_requirements, (ROOT / "requirements.txt").read_text().splitlines()):
-        packages = {item.name: item.specifier for item in map(Requirement, requirements)}
-        reader_specs.append((packages["pywellen"], packages["wavekit"]))
-    assert reader_specs[0] == reader_specs[1] == reader_specs[2]
+    from toffee_ut.waveforms.readers import READER_VERSIONS
+    required = {item.name for item in map(Requirement, [*metadata['dependencies'], *plugin.python_requirements])}
+    assert required.isdisjoint(READER_VERSIONS)
+    installed = {item.name: item.specifier for item in map(Requirement, (ROOT / 'requirements.txt').read_text().splitlines())}
+    for name, version in READER_VERSIONS.items():
+        extra = {item.name: item.specifier for item in map(Requirement, metadata['optional-dependencies'][name])}
+        assert installed[name] == extra[name] == version
     cfg = Config({"runtime_options": {}, "write_dirs": ["ut_project"], "un_write_dirs": []})
     for cls in (UTProject, BuildToffeeDUT, WaveInfo, CoverageInfo, UTBatchWrite):
         tool = cls(workspace=str(tmp_path), project="ut_project", dut="Block", cfg=cfg)
@@ -213,6 +215,8 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
 @pytest.mark.parametrize("key,value", [("ut_workers", False), ("ut_timeout", 0), ("ut_timeout", 3601), ("ut_documents", "spec.md"),
                                       ("ut_rtl_dirs", [1]), ("ut_document_mode", "guess"), ("ut_dut_package", 1),
                                       ("ut_run_seed", 0), ("ut_run_seed", 2147483648), ("ut_run_seed", True),
+                                      ("ut_waveform_readers", {"vcd": []}),
+                                      ("ut_waveform_readers", {"fst": ["wavekit", "wavekit"]}),
                                       ("ut_native_coverage_thresholds", {"line": True}),
                                       ("ut_native_coverage_thresholds", {"line": 101}),
                                       ("ut_native_coverage_thresholds", {"toggle": "98"}),
@@ -240,9 +244,11 @@ def test_valid_run_options_are_preserved(tmp_path, monkeypatch, seed, native, th
     loaded = LoadedPlugin(get_plugin(), "toffee-ut", "test")
     result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], applications=["toffee-ut:ut"],
                                         cfg_override=[{"runtime_options.ut_run_seed": seed,
+                                                       "runtime_options.ut_waveform_readers": {"fst": ["wavekit"]},
                                                        "runtime_options.ut_line_coverage": native,
                                                        "runtime_options.ut_native_coverage_thresholds": thresholds}])
     assert result.cfg.runtime_options.ut_run_seed == seed
+    assert result.cfg.runtime_options.ut_waveform_readers.as_dict() == {'fst': ['wavekit']}
     expected = (thresholds or {}) if native else {}
     assert configured_thresholds(result.cfg) == expected
 

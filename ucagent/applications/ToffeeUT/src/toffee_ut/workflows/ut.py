@@ -13,6 +13,7 @@ from ..simulation.dut_build import LINE_COVERAGE_SIMULATORS, package_entry, reso
 from ..simulation.native_coverage import configured_thresholds
 from ..simulation.pytest_runner import MAX_RUN_SEED
 from ..simulation.run_state import read_run_state
+from ..waveforms.readers import configured_readers
 from ._task_scope import stage_catalog, validate_task_selection
 from ..workspace.source_staging import prepare_toffee_workspace
 from ..tools.build_toffee_dut import registered_build
@@ -31,6 +32,7 @@ def get_workflow(root):
 
 def prepare_context(cfg, context):
     """Resolve input routing before stage construction without writing any project files."""
+    configured_readers(cfg)
     mode = cfg.get_value("runtime_options.ut_document_mode", "auto")
     documents = cfg.get_value("runtime_options.ut_documents", None)
     rtl_dirs = cfg.get_value("runtime_options.ut_rtl_dirs", None)

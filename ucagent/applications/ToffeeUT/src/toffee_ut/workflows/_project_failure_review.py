@@ -10,6 +10,7 @@ from ..failure_review.project_followup import case_bindings, check_case_start, p
 from ..failure_review.publication_records import read_publication, select_history
 from ..workspace.paths import local_path
 from ..workspace.project_setup import check_layout
+from ..waveforms.readers import configured_readers, reader_scope
 from ..workspace.write_permissions import require_writable
 
 
@@ -38,10 +39,12 @@ def prepare_case_context(cfg, context, *, mode):
     check_layout(local_path(workspace, project, allow_root=True))
     cases = select_history(workspace, project, dut, selectors)
     accepted = []
+    readers = configured_readers(cfg)
     for node, (original, row) in cases.items():
         replay = read_publication(workspace, project, original, row, node, 'reproduce')
         try:
-            state = check_case_start(workspace, project, dut, original, row, node, mode, replay)
+            with reader_scope(readers):
+                state = check_case_start(workspace, project, dut, original, row, node, mode, replay)
             if state['availability'] == 'replayable':
                 require_writable(workspace, cfg, publication_outputs(workspace, project, original, row, node, mode))
         except (ValueError, OSError) as error:

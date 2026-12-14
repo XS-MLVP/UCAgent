@@ -270,6 +270,10 @@ def test_followup_tool_replays_and_publishes_in_one_ut_workspace(original):
     checker = ToffeeUTFollowupChecker('ut_project', 'Block', cfg).set_workspace(str(original))
     listing = tool.invoke({'action': 'list'})
     assert listing['ok'] and [row['nodeid'] for row in listing['cases']] == [FIRST], listing
+    pending = tool.invoke({'action': 'compare_batch'})
+    assert pending['ok'] and [case['state'] for case in pending['cases']] == ['not_replayed'], pending
+    assert not (original / '.ucagent/toffee-ut-reviews').exists()
+    assert not tool.invoke({'action': 'compare_batch', 'nodeid': SECOND})['ok']
     assert not checker.do_check()[0]
     assert not tool.invoke({'action': 'reproduce', 'nodeid': SECOND})['ok']
     index = original / 'ut_project/results/Block-runs.json'
@@ -283,6 +287,9 @@ def test_followup_tool_replays_and_publishes_in_one_ut_workspace(original):
     finally:
         other_receipt.write_bytes(original_other)
     assert result['ok'] and result['statuses'] == {FIRST: 'FAIL'}, result
+    comparison = tool.invoke({'action': 'compare_batch'})
+    assert comparison['ok'] and comparison['cases'][0]['state'] == 'matched', comparison
+    assert comparison['cases'][0]['replay_run'] == 'results/' + Path(result['run']).name
     assert not tool.invoke({'action': 'fix', 'nodeid': FIRST})['ok']
     decision = {'kind': 'review_decision', 'cases': {FIRST: {
         'verdict': 'verification', 'same_failure': True, 'first_mismatch': 'Same assertion',
@@ -331,6 +338,7 @@ def test_followup_tool_replays_and_publishes_in_one_ut_workspace(original):
     assert checker.do_check()[0]
     shutil.rmtree(original / '.ucagent/toffee-ut-reviews')
     assert checker.do_check()[0]
+    assert tool.invoke({'action': 'compare_batch'})['cases'][0]['state'] == 'archived_only'
     assert tool.invoke({'action': 'publish', 'nodeid': FIRST}) == published
     assert export_case(original, 'ut_project', 'Block', reports[0].relative_to(original / 'ut_project').as_posix())['ok']
     (folder / 'receipt.json').write_text('{}')
@@ -369,6 +377,8 @@ def test_standalone_review_pins_history_after_new_latest_and_distinguishes_reloc
     (original / 'ut_project' / TEST).write_text('# changed verification inputs\n')
     tool = ReviewUTCase(workspace=str(original), project='ut_project', dut='Block', cfg=cfg)
     assert tool.invoke({'action': 'list'})['cases'][0]['availability'] == 'incomparable'
+    stale = tool.invoke({'action': 'compare_batch'})['cases'][0]
+    assert stale['state'] == 'incomparable' and TEST in stale['changed_inputs']
 
 
 def test_standalone_review_lists_incomparable_runtime_without_replacing_evidence(original, monkeypatch):

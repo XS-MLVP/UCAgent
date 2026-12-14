@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import re
+from typing import Any
 
 from pydantic import BaseModel, Field
 from ucagent import UCTool
@@ -11,7 +12,8 @@ from .managed_testing import toffee_backend
 
 # Direct imports also need the bundled application's import root before schema creation.
 toffee_backend()
-from toffee_ut.simulation.waveform import WaveQuery, read_waveform_capture
+from toffee_ut.waveforms.query import WaveQuery, read_waveform_capture
+from toffee_ut.waveforms.readers import configured_readers, reader_scope
 
 
 class DesignWaveformArgs(WaveQuery):
@@ -28,6 +30,7 @@ class InspectDesignWaveform(UCTool):
     args_schema: type[BaseModel] = DesignWaveformArgs
     workspace: str
     test_dir: str
+    cfg: Any = None
 
     def _run(self, waveform, run_manager=None, **kwargs):
         """Restrict reads to direct, fixture-owned waveform paths in this test directory."""
@@ -42,6 +45,7 @@ class InspectDesignWaveform(UCTool):
                     or re.fullmatch(r"[0-9a-f]{16}", parts[1]) is None or path.suffix not in {".vcd", ".fst"}):
                 raise ValueError("Use the exact retained path reported by Check in rtl_debug.waveform")
             query = WaveQuery(**kwargs)
-            return {"ok": True, "waveform": waveform, **read_waveform_capture(path, query)}
+            with reader_scope(configured_readers(self.cfg)):
+                return {"ok": True, "waveform": waveform, **read_waveform_capture(path, query)}
         except (ValueError, RuntimeError, OSError, ImportError) as error:
             return {"ok": False, "error": str(error)}

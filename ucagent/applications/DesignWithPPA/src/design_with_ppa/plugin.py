@@ -81,7 +81,7 @@ def create_tools(context: PluginContext) -> list[object]:
             un_write_dirs=list(context.un_write_dirs),
             cfg=context.cfg,
         ),
-        InspectDesignWaveform(workspace=str(context.workspace), test_dir=f"{context.output_dir}/tests"),
+        InspectDesignWaveform(workspace=str(context.workspace), test_dir=f"{context.output_dir}/tests", cfg=context.cfg),
     ]
 
 
