@@ -65,6 +65,10 @@ def native_dut(request, toffee_register_dut, toffee_ut_sim_args):
 
 fixture 阶段的 `Check` 核对根 `conftest.py` 的注册、公开名称（含 `@pytest.fixture(name="native_dut")`）以及 fixture 交给用例的对象。`evidence="declaration"`、`cleanup="unverified"` 表示声明已核对，资源释放尚未实测。要证明正常或异常退出后释放了实例，用专门自检观察该实例的 `Finish` 等调用；单凭 pytest teardown 通过无法判断。
 
+遇到 `UT_ENVIRONMENT_INPUTS_MISSING`，按提示补齐工程根 `conftest.py`、`pytest.ini`、环境源码或测试路径；`UT_ENVIRONMENT_INCOMPLETE` 表示环境源码仍有占位实现。根 `conftest.py` 要注册名为 `env` 的 fixture。遇到 `UT_ENVIRONMENT_FIXTURE_MISSING` 或 `UT_ENVIRONMENT_FIXTURE_EMPTY`，检查注册名并向用例提供实际事务环境。遇到 `UT_ENVIRONMENT_INTERACTION`，在环境源码中接通适用的驱动、观察与比较或组合求值路径。
+
+启用 Mock 时，在根 `conftest.py` 直接注册或通过 `pytest_plugins` 引入公开名含 `mock`（不区分大小写）的 fixture，例如 `mock_bus`。`UT_MOCK_FIXTURE_ROOT_MISSING` 时先补齐根 `conftest.py`；`UT_MOCK_FIXTURE_MISSING` 时核对注册方式和名称；`UT_MOCK_FIXTURE_EMPTY` 时让 fixture 返回或交出已实现的替身对象。修复后调用 `Check`；已有相关用例时，用 `RunToffee(targets=["<精确 nodeid>"])` 验证实际交互。
+
 ## 完整用例示例
 
 以下是已经完成的场景文件形状；env 的方法和 Response 字段必须由本次真实合同

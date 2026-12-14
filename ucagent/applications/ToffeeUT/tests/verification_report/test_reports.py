@@ -29,8 +29,8 @@ def report_data():
         "problems": [], "missing_scenarios": [], "unconfirmed_requirements": ["R1"], "scope_exclusions": [],
         "static_candidates": [], "unregistered_cases": [], "unclassified_failures": [], "failing_nodes": [],
         "issues": [], "scenarios": {"S1": {"scope": "active", "nodeids": [node], "outcomes": {"PASS": 1}}},
-        "functional_coverage": {"covered": True, "groups": []},
-        "native_coverage": {"required": False, "review": {"state": "missing"},
+        "functional_coverage": {"covered": False, "groups": [], "state": "missing_report"},
+        "native_coverage": {"required": False, "review": {"state": "not_required"},
                             "targets": {metric: {"threshold": None, "state": "not_collected", "effective_coverage": None,
                                                  "justified_points": 0, "optional_points": 0}
                                         for metric in ("line", "branch", "toggle")},

@@ -92,6 +92,9 @@ def parse_review_note(text, report, dut, node, document):
             raise ValueError(f'reproduce.md：请把 {node} 分类为 rtl、verification 或 inconclusive。')
         if type(row.get('same_failure')) is not bool:
             raise ValueError('reproduce.md：same_failure 必须填写 true 或 false。')
+        if row['verdict'] == 'rtl' and (not isinstance(row.get('requirement'), str) or not row['requirement'].strip()):
+            raise ValueError(f'reproduce.md：请为 {node} 的 rtl 结论填写已确认的 requirement 和对应来源 refs；'
+                             '缺少独立依据时填写 inconclusive。')
         for field in ('first_mismatch', 'stimulus', 'oracle', 'sampling', 'next_action'):
             if not isinstance(row.get(field), str) or not row[field].strip():
                 raise ValueError(f'reproduce.md：请说明 {node} 的 {field}。')
@@ -386,7 +389,7 @@ def export_case(workspace, project, dut, report, markdown=None, *, authorize=Non
         check_origin_binding(saved, project, dut, checked['record'], report, node)
         if node not in checked['cases']['cases'] or (folder / 'original.log').read_bytes() != case_log(checked, node):
             raise ValueError(f'{folder}/original.log 与 {run} 的 {node} 不符；请恢复原始 CASE 和运行工件。')
-        row = {'path': report.relative_to(root).as_posix(), 'report_sha256': saved['files']['report.md']}
+        row = {**saved['issue'], 'path': report.relative_to(root).as_posix(), 'report_sha256': saved['files']['report.md']}
         verified_publications(workspace, project, checked['record'], row, node, originals=saved['files'])
         status = checked['cases']['cases'][node]['status']
     else:

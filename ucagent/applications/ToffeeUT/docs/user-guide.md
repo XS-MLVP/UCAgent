@@ -18,7 +18,7 @@ my-project/
     └── README.md
 ```
 
-可直接沿用[普通模式中的 Adder 示例](../../../../docs/content/01_start/02_normal_mode.md)。RTL、include 文件及其相对目录结构应一并放入 DUT 资料中；规格不完整时，先补齐关键行为和合法输入条件。
+可直接沿用[普通模式中的 Adder 示例](../../../../docs/content/01_start/02_normal_mode.md)。若 RTL 放在 `rtl/` 子目录，向 Global 指明包含 `README.md`、`rtl/` 和 `include/` 的共同上级目录作为来源；直接准备时也把该目录传给 `--source`。规格不完整时，先补齐关键行为和合法输入条件。
 
 ### 用 Global 发起任务
 
@@ -30,7 +30,7 @@ ucagent --agent-mode multi --backend opencode --tui --log
 
 项目自动创建在 `my-project/workspace/`，源码保留在 `my-project/Adder/`，任务准备由 Global 完成，无需手动复制。另起项目只需更换 workspace；完整目录规则见[项目工作区](../../../../docs/content/02_usage/15_workspaces.md)。
 
-在 Global 对话中明确指定 ToffeeUT、DUT 顶层、RTL 文件和规格，例如：
+在 Global 对话中明确指定 ToffeeUT、DUT 顶层、RTL 文件和规格。以下使用平铺的 Adder 示例；若源码放在 `rtl/`，把编译路径改为 `Adder/rtl/Adder.v`：
 
 > 用 ToffeeUT 新建一个独立验证任务：用 Picker/Verilator 编译 `Adder/Adder.v`（顶层 `Adder`），按 `Adder/README.md` 验证进位和边界输入，运行仿真并生成报告。
 
@@ -67,7 +67,7 @@ make test_with_master_Adder MASTER_IP=127.0.0.1
 make continue_Adder CFG=custom.yaml BACKEND=opencode
 ```
 
-`init_<DUT>`、`test_<DUT>`、`test_multi_<DUT>` 和 `test_with_master_<DUT>` 统一使用 `APPLICATION`，默认 `toffee-ut:ut`。准备阶段从 `SRC/<DUT>`（默认 `examples/<DUT>`）复制输入到 `CWD`（默认 `workspace/<DUT>`），不提前编译；工作流通过 `BuildToffeeDUT` 构建。ToffeeUT 的准备参数 `PREPARE_OPTIONS` 默认是空 JSON 对象，不接受 `simulator` 或 `blackbox`。Verilator 是默认仿真器；需要指定仿真器、RTL、顶层、包含路径等时，在 `CFG` 中登记 `runtime_options.ut_native_build_recipe`。见[仿真器指南](../../../../docs/content/02_usage/15_simulators.md)。
+`init_<DUT>`、`test_<DUT>`、`test_multi_<DUT>` 和 `test_with_master_<DUT>` 统一使用 `APPLICATION`，默认 `toffee-ut:ut`。准备阶段将 `SRC/<DUT>`（默认 `examples/<DUT>`）中的原始输入复制到 `CWD/<DUT>/`，例如 `workspace/Adder/Adder/`。已有工程保持原布局。编译由工作流通过 `BuildToffeeDUT` 执行。ToffeeUT 的 `PREPARE_OPTIONS`（CLI 的 `--options`）只接受空 JSON 对象 `{}`，可直接省略。Verilator 是默认仿真器；需要指定仿真器、RTL、顶层、包含路径等时，在 `CFG` 中登记 `runtime_options.ut_native_build_recipe`。见[仿真器指南](../../../../docs/content/02_usage/15_simulators.md)。
 
 `continue_<DUT>` 直接打开原工作区，不再复制输入。启动和续跑应使用相同的 `CWD`、`CFG`、`APPLICATION` 和输出目录；`OUTPUT=verification` 会传入 `--output verification`，未指定时使用工作流或配置文件中的输出目录（ToffeeUT 默认 `ut_project`）。旧 UnitTest 工作区的迁移方式见 [UnitTest 迁移说明](../../UnitTest/README.md)。
 
@@ -99,7 +99,7 @@ ucagent /abs/workspace MyDUT --output ut_project \
 
 `adopt` 只盘点与本次任务有关的资料和成果，在 `ut_project/docs/reviews/<DUT>-adoption.md` 提出工作范围、依赖和复验建议，最后等待人工确认。它不初始化工程、不构建或运行测试。确认后由操作者按商定的范围另行启动 `ut`。
 
-如果该 workspace 曾用其他工作流运行，先把 `.ucagent/ucagent_info.json` 另存到 workspace 外，再传 `--no-history`。在同一 workspace 从 `adopt` 切换到 `ut` 时也要先保存当前进度并显式使用该选项；它只禁止加载旧进度，不会隔离或迁移历史，后续仍会写入本次进度。
+`adopt` 和未限定阶段的 `ut` 共用默认进度文件。在两者之间切换时，先把 `.ucagent/ucagent_info.json` 另存到 workspace 外，再传 `--no-history`。该选项只禁止加载旧进度，后续仍会写入本次进度。已退役的 UnitTest 须按[迁移说明](../../UnitTest/README.md)准备新工作区。
 
 如果任务目标和验收范围已明确，可以直接用 `ut` 的任务选择配置，不必先跑 `adopt`：
 
@@ -120,6 +120,8 @@ ucagent toffee-ut /abs/workspace MyDUT --output ut_project \
 
 `ut_task_stages` 使用 [ut.yaml](../src/toffee_ut/workflows/ut.yaml) 中的稳定阶段名，不使用界面序号。只选子阶段不会执行父阶段汇总或无关兄弟阶段。如果显式选中最终交付 `record_and_report_bugs`，仍需当前全量运行覆盖所有 active 场景，并提交与它一致的报告。只完成局部任务时，结论限于该任务。
 
+显式指定 `ut_task_stages` 后，任务进度与完整流程分开保存。续跑时沿用原工作区、DUT、输出目录、任务说明和阶段配置。改选阶段或更改任务说明会开始另一份进度。返回完整流程时恢复原启动配置即可；切换前先停止当前实例。两种任务仍共用工程文件和运行材料。
+
 有原始文本资料时，选择 `functional_specification_review` 还需同时选择 `functional_line_mapping_gap_analysis`，也可直接选择父阶段 `functional_source_review`。只有 PDF 或没有资料时，可单独选择规格复核。
 
 ### 复核一个已有失败 CASE
@@ -133,7 +135,16 @@ ucagent /abs/workspace MyDUT --output ut_project \
   --agent-mode single --backend opencode --no-embed-tools --tui --loop
 ```
 
-`review` 要求可核验的原始运行和在册 CASE。它复用已验收的复现；其余 CASE 使用原版 DUT、原用例和原种子复跑。验收后的 `reproduce.md` 和 `reproduce.log` 追加到原 CASE 目录；原 RTL、报告及失败证据保留。
+完成 `review` 时，每个选中的 CASE 都须有已验收的复现。先看 `ReviewUTCase(action="list")` 的 `availability`：
+
+- `accepted_reproduction` 可复用，`replayable` 可用原 DUT、原用例和原种子复跑。
+- `incomparable`：按 `detail` 恢复原始输入、执行环境和构建证据，再查 `list`。
+- `historical_only`：仅供查阅，包括已关闭的档案和部分无法还原的 open CASE。
+- `rebuild_required`：迁移前的运行不能在新位置复用。如需重新验证，在单元测试任务中按原配方重建并取得新运行；若仍失败，另立 CASE，保留原件。
+
+只有通过证据核对的复现才会返回 `accepted_reproduction`。若启动、`list` 或验收提示独立规格、波形依据、交付文件或验收记录缺失、被改动或不一致，保留原件，优先恢复完整的发布材料。无法恢复时，从 `ut_review_cases` 移除此项后重启其余复核；需要重新验证的，在新工作区运行原始输入和测试，仍失败时另立 CASE。不要改写已发布的结论。
+
+验收后的 `reproduce.md` 和 `reproduce.log` 追加到原 CASE 目录；原 RTL、报告及失败证据保留。复用已有记录不代表本次重新执行过测试。
 
 ### 对已确认的 RTL 问题做候选试修
 
@@ -186,6 +197,16 @@ ucagent /abs/workspace MyDUT --output ut_project \
 
 `ut_case_followup: reproduce` 只复现并交付记录；设为 `fix` 时，`toffee-ut:ut` 会先逐例复现，再对确认属于 RTL 且首错一致的 CASE 试修、重建和复验。两种设置都要求本轮有有效的全量运行记录和相应 CASE 报告；默认 `ut_followup_cases: null` 处理符合条件的本轮功能 FAIL，也可用非空列表填写精确 pytest node ID（含参数 ID）限定范围。非 RTL、未复现或构建条件不足时不会继续试修。启用后续处理或单独运行 `review`／`fix` 时，使用 UCAgent 管理的 OpenCode 或 LangChain 后端。
 
+若交付缺件或记录不一致，先保留原件并恢复完整材料。`ut_followup_cases` 只限制后续跟进，前面的 `record_and_report_bugs` 仍须验收本轮所有失败节点。无法恢复而仅需跟进其余用例时，停止当前实例，在原工作区、原 DUT 和相同 `--output` 上按[限定任务启动方式](#接手已有工程或只处理部分工作)使用以下配置。将 node ID 替换为本轮有完整材料的功能 FAIL。单独跟进按全量运行、复核模式和节点选择区分进度，不会覆盖完整任务的进度，也不代表原工程已经通过交付验收。
+
+```yaml
+runtime_options:
+  ut_task: 仅复现本轮材料完整的失败用例
+  ut_task_stages: [follow_up_failed_cases]
+  ut_case_followup: reproduce
+  ut_followup_cases: ["testbenches/queue/tests/test_response.py::test_resume[stall-1]"]
+```
+
 例如，为一次单元测试启用复现加试修：
 
 ```yaml
@@ -196,14 +217,15 @@ runtime_options:
 
 在 Multi 模式下，Super 将后续阶段交给复核 Sub。可将含上述选项的 YAML 路径配置到 `multi.global.policy.target_configs["toffee-ut:ut"]`，供 Global 启动该任务时使用；配置文件的选择顺序见 [Global 指南](../../../../docs/content/02_usage/13_global_agent.md)。未启用时默认 `none`，结束后不会再启动独立 `review`／`fix`。
 
-在 YAML 中通过 `--config` 传入选项，例如：
+通过 `--config` 传入 YAML。以下示例假定 `--source` 的原始目录有 `README.md`、`docs/interface.md` 和 `rtl/`，准备后都位于工作区的 `Adder/` 下：
 
 ```yaml
 runtime_options:
   ut_documents:
-    - docs/interface.md
+    - Adder/README.md
+    - Adder/docs/interface.md
   ut_rtl_dirs:
-    - rtl
+    - Adder/rtl
   ut_timeout: 1800
   ut_workers: 2
 ```
@@ -222,7 +244,7 @@ runtime_options:
 | `ut_project/results/<run-id>/` | 本轮运行的日志、逐例结果和实际采集的覆盖及波形；用 `RunToffee` 返回的链接查报告 |
 | `.ucagent/` | 本地任务状态和配置快照 |
 
-看报告时从本轮 `receipt.json`、`cases.json` 和当前 CASE 链接确认来源。可采集的覆盖与波形因仿真器和 DUT 包而异，见[仿真器指南](../../../../docs/content/02_usage/15_simulators.md)。
+看报告时从本轮 `receipt.json`、`cases.json` 和当前 CASE 链接确认来源。用 `cases.json` 的完整 pytest 节点 ID 调用 `WaveInfo`。指定轮次时，输入仍须匹配，`run` 取该轮 `receipt.json` 或 `RunToffee` 返回的 `results/<run-id>`。按[波形分析指南](../../../../docs/content/03_develop/10_waveform_analysis.md)查看首错窗口。可采集的覆盖与波形因仿真器和 DUT 包而异，见[仿真器指南](../../../../docs/content/02_usage/15_simulators.md)。
 
 ## 解释：工程、工作区与验证结论
 

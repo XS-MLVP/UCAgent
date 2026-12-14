@@ -100,6 +100,15 @@ def test_one_case_report_per_exact_node_with_a_shared_bug_number(project, checke
     assert "sharing a BUG number is not a root-cause" in report
     assert audit_project(project, "Block", phase="triage")["ok"]
     assert audit_project(project, "Block", phase="final")["ok"]
+    # Narrowing the optional follow-up must never repair a broken full delivery.
+    from toffee_ut.checkers.project_audit import StageCheckContext
+
+    (root / 'results/case-reviews' / first.parent.name / 'original.json').unlink()
+    cfg = Config({'runtime_options': {'ut_case_followup': 'reproduce', 'ut_followup_cases': [other]}})
+    blocked = StageCheckContext.from_config(project, 'ut_project', 'Block', 'final', cfg).check()
+    assert not blocked['ok'] and blocked['error_code'] == 'UT_TRIAGE_CASE_REPORT_INVALID', blocked
+    assert 'original.json' in blocked['observed']['problems'][0]
+    assert 'ut_review_cases' not in str(blocked) and 'ut_followup_cases' in blocked['next_action']
 
 
 def test_duplicate_current_open_classification_for_the_same_node_is_rejected(

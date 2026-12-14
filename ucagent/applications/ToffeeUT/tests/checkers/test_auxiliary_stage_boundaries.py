@@ -137,6 +137,12 @@ def test_publication_stages_require_the_stage_authorization(tmp_path, monkeypatc
                                else 'verify_candidate_cases')
     assert result['reviewed'] == [NODE]
 
+    # Both accepted files can still be read after the operator closes a CASE.
+    row['path'] = f'docs/bugs/closed/{CASE}/report.md'
+    passed, result = checker.do_check(is_complete=True)
+    assert not passed and result['error_code'] == 'UT_CASE_EVIDENCE'
+    assert result['artifact'] == row['path'] and result['next_action']
+
 
 def test_fix_publication_rejects_missing_authorization_and_delivery(tmp_path, monkeypatch):
     """A candidate fix needs operator authorization and a patch-bound accepted record."""
@@ -157,6 +163,14 @@ def test_fix_publication_rejects_missing_authorization_and_delivery(tmp_path, mo
     assert not passed and result['artifact'] == row['path']
     assert '经重编' in result['error'] and '已验收候选修复记录' in result['expected']
     assert result['impact']
+
+    for verdict in ('verification', 'inconclusive'):
+        monkeypatch.setattr(case_publication, 'verified_publications',
+                            lambda *_: ({'decision': {'verdict': verdict, 'same_failure': True}}, None))
+        passed, result = ToffeeUTCandidateFixChecker('ut_project', 'Block', cfg).set_workspace(str(tmp_path)).do_check(is_complete=True)
+        assert not passed and result['observed']['verdict'] == verdict
+        tail = Config({'runtime_options': {'ut_case_followup': 'fix'}})
+        assert case_publication.verify_followup_publications(tmp_path, 'ut_project', 'Block', tail)['ok']
 
     # A tampered or wrong-node publication surfaces its own bounded error.
     def reject(*_):

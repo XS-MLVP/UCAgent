@@ -3,19 +3,21 @@
 
 These examples run `Adder`, `Mux`, `FSM`, `ALU754` and `uart_tx` with Picker and Toffee's managed pytest runner. They exercise representative requirements and keep known RTL failures visible. They do not replace a complete verification plan.
 
-Install the checkout into the active Python environment with `python -m pip install .` so the pytest subprocess can import UCAgent from the generated workspace. Use the same environment for Picker, and make sure the selected simulator is available (Verilator by default). From the repository root:
+Install the checkout with `python -m pip install .` so the pytest subprocess can import UCAgent from the generated workspace. Run `python -m pip install uc-picker` in the same environment and check Verilator and the native toolchain using the [installation guide](../../docs/content/01_start/00_installation.en.md#4-rtl-builds-and-simulation). From the repository root, choose a DUT:
 
 ```bash
 python -m examples.ToffeeUT.run Adder --workspace output/toffee-smoke-Adder
 python -m examples.ToffeeUT.run Mux --workspace output/toffee-smoke-Mux
+python -m examples.ToffeeUT.run FSM --workspace output/toffee-smoke-FSM
+python -m examples.ToffeeUT.run ALU754 --workspace output/toffee-smoke-ALU754
 python -m examples.ToffeeUT.run uart_tx --workspace output/toffee-smoke-uart_tx
 ```
 
-Use a new workspace for each invocation. The command copies the original RTL, creates a unit test project, builds the DUT, and runs the checked-in cases without a model. Results and diagnostics are in `ut_project/results/`. The command exits nonzero if setup, build, or tests fail. Keep reproducible failures as **FAIL** with their original evidence. Do not weaken the oracle, skip vectors, or mark them `xfail` to make the command succeed. Diagnose setup or simulator errors separately.
+Use a new workspace for each invocation. The command copies the original RTL, creates a unit test project, builds the DUT, and runs the checked-in cases without a model. Results and diagnostics are in `<workspace>/ut_project/results/`, for example `output/toffee-smoke-Adder/ut_project/results/`. The command exits nonzero if setup, build, or tests fail. Keep reproducible failures as **FAIL** with their original evidence. Do not weaken the oracle, skip vectors, or mark them `xfail` to make the command succeed. Diagnose setup or simulator errors separately.
 
 ## Directed coverage and expected results
 
-On the checked-in RTL with Verilator, the following results are a comparison baseline, not a pass criterion:
+On the checked-in RTL with Verilator, every baseline below includes a FAIL, so a matching run exits **1**. Check the reported counts and the failing nodes in `<workspace>/ut_project/results/<run-id>/cases.json`; exit code 1 alone does not establish that the expected failures were reproduced.
 
 | DUT | PASS / FAIL | Stimuli and observed failures |
 | --- | --- | --- |
@@ -31,4 +33,4 @@ The UART FIFO case holds transmission disabled through 17 pushes, checks full/co
 
 For VCS or UVS, add `--simulator vcs` or `--simulator uvs` and use a configured vendor environment. See the [simulator guide](../../docs/content/02_usage/15_simulators.en.md) for dependencies and supported inputs.
 
-Use `make test_Adder` to start a separate verification task, or open the workspace created by the example script with `ucagent toffee-ut <workspace> <DUT> --backend blank --tui`. In that workspace, use `RunToffee` with an exact target node ID from the recorded results to rerun a provided case.
+After [configuring a model backend](../../docs/content/02_usage/01_direct.en.md), use `make test_Adder` to start a separate verification task. To inspect the example workspace without a model, open `ucagent toffee-ut <workspace> <DUT> --backend blank --no-embed-tools --tui`. In its Console, run `tool_invoke RunToffee {"targets":["<nodeid>"]}` with an exact pytest node ID from `cases.json`, including any parameters.

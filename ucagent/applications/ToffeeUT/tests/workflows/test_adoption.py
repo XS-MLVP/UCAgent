@@ -131,6 +131,31 @@ def test_task_can_select_late_stage_without_a_skip_whitelist(tmp_path, monkeypat
     assert active[0].checker[0].args.phase == "final"
 
 
+def test_selected_task_progress_follows_scope_and_only_pins_consumed_runs(project, monkeypatch, publish_full):
+    """New evidence must restart isolated follow-up, not a task that produces its own full run."""
+    options = {'runtime_options.ut_task': 'Check selected failures', 'runtime_options.ut_case_followup': 'reproduce',
+               'runtime_options.ut_followup_cases': ['tests/test_queue.py::test_a', 'tests/test_queue.py::test_b'],
+               'runtime_options.ut_task_stages': ['follow_up_failed_cases'], 'common.agent.backend.key_name': 'blank'}
+
+    def progress(**overrides):
+        """Resolve the progress destination using the workflow's real task options."""
+        return prepare(project, monkeypatch, **{**options, **overrides}).cfg.get_value('vmanager.progress_file')
+
+    (project / 'ut_project/results').mkdir(exist_ok=True)
+    publish_full({'dut': 'Block', 'run': 'results/first', 'seed': 37})
+    first = progress()
+    assert progress(**{'runtime_options.ut_followup_cases': list(reversed(options['runtime_options.ut_followup_cases']))}) == first
+    assert progress(**{'runtime_options.ut_followup_cases': options['runtime_options.ut_followup_cases'][:1]}) != first
+    assert progress(**{'runtime_options.ut_case_followup': 'fix'}) != first
+    assert progress(**{'runtime_options.ut_task': 'A different task'}) != first
+    stages = ['record_and_report_bugs', 'follow_up_failed_cases']
+    delivery = progress(**{'runtime_options.ut_task_stages': stages})
+    assert delivery != first
+    publish_full({'dut': 'Block', 'run': 'results/second', 'seed': 37})
+    assert progress() != first
+    assert progress(**{'runtime_options.ut_task_stages': stages[::-1]}) == delivery
+
+
 def test_parent_selection_respects_disabled_optional_children(tmp_path, monkeypatch):
     """Selecting a parent is not permission to activate Mock or human review branches."""
     result = prepare(tmp_path, monkeypatch, **{

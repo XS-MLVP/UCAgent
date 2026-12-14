@@ -69,8 +69,9 @@ def _triage_failure(ctx, data):
             "UT_TRIAGE_CASE_REPORT_INVALID",
             "当前失败节点对应的 CASE 报告存在格式或绑定问题，无法证明这些失败已被逐例记录。"
             "问题可能包括多节点共用一份报告、编号重复、历史条目被当作本轮记录等。",
-            "按当前失败的精确 nodeid 各建一份 BUG-<2+ digits>-CASE-<2+ digits>-<description>/report.md，"
-            "修正下列问题后保留旧记录作为历史，再执行 Check；不要在一条记录里合并多个失败节点。",
+            "已发布的材料缺失或不一致时，请操作者恢复原件，不得补写验收记录。尚未发布的失败节点按 "
+            "guide_doc/ut_results.md 用 UTProject(action=\"export_case\", report=..., markdown=...) 逐例发布，"
+            "再执行 Check。ut_followup_cases 只限制后续跟进，不能缩小本轮交付范围。",
             artifact=f"{ctx.project}/docs/bugs/open",
             observed={"run": data["run"], "problems": [p[:600] for p in data["issue_problems"][:8]]},
             expected="每个当前失败 nodeid 都对应一份有效、处于 open 状态的 CASE 报告。")
@@ -381,18 +382,20 @@ def final(ctx):
     open_verification_issues = [issue for issue in data['issues']
                                 if issue['state'] == 'open' and issue['classification'] == 'verification']
     failing_nodes = set(data['failing_nodes'])
-    if (any(data['tests'].get(key) for key in ('ERROR', 'XPASS'))
+    failed_selftests = sorted(node for node in failing_nodes if data['case_details'][node]['selftest'])
+    if (failed_selftests or any(data['tests'].get(key) for key in ('ERROR', 'XPASS'))
             or any(failing_nodes.intersection(issue['nodeids']) for issue in open_verification_issues)):
         return ctx.failure(
             "UT_FINAL_VERIFICATION_FAILURE",
-            "交付前仍有验证设施类失败（ERROR、XPASS 或已登记为 verification 的当前失败）；"
+            "交付前仍有验证设施类失败（selftest 失败、ERROR、XPASS 或已登记为 verification 的当前失败）；"
             "这类问题来自环境、fixture、参考模型或测试代码，不属于 DUT 缺陷，不能直接交付。",
             "修复对应的环境、fixture、oracle 或验证代码问题，重跑受影响的选择；"
-            "若失败确实是 DUT 行为，请按实际结果重新归类并补齐 CASE 证据。",
+            "用 RunToffee(refresh=true) 复验全量后再 Check。自检失败不能归因于 DUT。",
             artifact=f"{ctx.project}/{data['run']}/manifest.json",
             observed={"run": data["run"], "tests": data["tests"],
+                      "failed_selftests": failed_selftests[:12],
                       "verification_issues": [issue['path'] for issue in open_verification_issues][:12]},
-            expected="当前交付中不再有 ERROR、XPASS 或开放状态的 verification 类失败。")
+            expected="当前交付中不再有自检失败、ERROR、XPASS 或开放状态的 verification 类失败。")
     if blocker := functional_coverage_blocker(data, ctx.project, "final"):
         return blocker
 

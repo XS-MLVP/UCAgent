@@ -59,7 +59,7 @@ def validate_rtl_issue(workspace, dut, project, checked, requirements, issue, pa
     validate_waveform_evidence(workspace, project, dut, checked, nodes, issue.get("waveform_evidence"))
 
 
-def scan_current_issues(workspace, dut, project, checked, requirements, *, nodeids=None):
+def scan_current_issues(workspace, dut, project, checked, requirements, *, nodeids=None, followup=False):
     """Validate current attribution, returning valid issues and actionable case-report problems.
 
     A current failure needs a recorded CASE directory per exact nodeid. Flat records
@@ -71,9 +71,10 @@ def scan_current_issues(workspace, dut, project, checked, requirements, *, nodei
     failures = {node for node, case in cases.items()
                 if case["status"] in {"FAIL", "ERROR", "XPASS", "INCOMPLETE"}}
     bugs_root = root / "docs/bugs"
-    issues, problems = [], []
+    issues, problems, unbound = [], [], []
     registered = {}
-    from .publication_records import check_origin_binding, read_origin, verified_publications, verify_origin_files
+    from .publication_records import (PublicationEvidenceError, check_origin_binding, read_origin,
+                                      verified_publications, verify_origin_files)
 
     reports = {state: case_reports(bugs_root / state) for state in ("open", "closed")}
     identities = {}
@@ -92,8 +93,15 @@ def scan_current_issues(workspace, dut, project, checked, requirements, *, nodei
                 else:
                     issue = read_spec(direct_path(path), "issue", required=False)
             except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as error:
-                if nodeids is None:
-                    problems.append(f'{relative}：{error}')
+                if followup and isinstance(error, PublicationEvidenceError):
+                    if nodeids is None:
+                        raise
+                    # Published Markdown has no trusted node binding. Defer this error until
+                    # all intact receipts have had a chance to account for the selection.
+                    unbound.append(error.problem)
+                elif nodeids is None:
+                    detail = error.problem if isinstance(error, PublicationEvidenceError) else str(error)
+                    problems.append(f'{relative}：{detail}')
                 continue
             if issue is None:
                 # Historical notes cannot classify this workflow's current run.
@@ -131,7 +139,11 @@ def scan_current_issues(workspace, dut, project, checked, requirements, *, nodei
                     record['report_sha256'] = origin['files']['report.md']
                     verified_publications(workspace, project, checked['record'], record, nodes[0], originals=origin['files'])
                 except (ValueError, KeyError, TypeError, OSError) as error:
-                    problems.append(f'{relative}：{error}')
+                    # A follow-up needs the typed recovery; delivery still collects all issues.
+                    if followup and isinstance(error, PublicationEvidenceError):
+                        raise
+                    detail = error.problem if isinstance(error, PublicationEvidenceError) else str(error)
+                    problems.append(f'{relative}：{detail}')
                     continue
             if state == "open" and any(node in failures for node in nodes):
                 if len(nodes) != 1:
@@ -156,6 +168,9 @@ def scan_current_issues(workspace, dut, project, checked, requirements, *, nodei
             if identity is not None:
                 record.update(identity)
             issues.append(record)
+    if unbound and (missing := sorted((nodeids & failures) - registered.keys())):
+        raise PublicationEvidenceError(
+            f'{current}：未找到以下节点的有效在册 CASE：{missing[:4]}。无法核对的原始验收记录：' + ' | '.join(unbound[:4]))
     return issues, problems
 
 

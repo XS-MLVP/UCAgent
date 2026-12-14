@@ -9,7 +9,7 @@ import pytest
 
 from toffee_ut.failure_review import replay_and_rebuild as review
 from toffee_ut.failure_review.report_documents import review_note_title
-from toffee_ut.workspace.paths import digest, source_identity, write_json
+from toffee_ut.workspace.paths import digest, file_revision, source_identity, write_json
 from toffee_ut.workspace.project_setup import inspect_inputs
 from toffee_ut.simulation.pytest_runner import runtime_info
 
@@ -97,7 +97,8 @@ def test_other():
              'original_run': 'results/original',
              'reports': {NODE: digest(maintained / 'report.md')},
              'source_identity': identity, 'extra_inputs': extra,
-             'independent_sources': {name: identity[f'workspace:{name}'] for name in extra},
+              'independent_sources': {name: identity[f'workspace:{name}'] for name in extra},
+              'confirmed_requirements': {'R1': 'inputs/interface.md'},
             'line_coverage_required': False, 'handoff_files': {p.relative_to(project).as_posix(): digest(p) for p in (report, origin_log)},
             'rtl_inputs': {RTL: digest(rtl)},
             'nodes': {NODE: {'case':report.parent.name, 'status': 'FAIL', 'phase': 'call', 'selftest': False, 'native_bound': True,
@@ -173,13 +174,22 @@ def synthetic(workspace, monkeypatch):
         manifest = {'state': 'committed', 'coverage_complete': True, 'tests': {status: 1}, 'pytest_exitstatus': rc,
                     'artifacts': [{'kind': 'native', 'path': str(dat), 'sha256': digest(dat),
                                    'build': {'name': 'DUTBlock', 'build_id': 'fixture', 'files': build_files}}]}
+        waves = {}
+        if work.name == 'baseline':
+            wave = directory / 'sample.vcd'
+            wave.write_text('$timescale 1ns $end\n$scope module TOP $end\n$var wire 1 ! clk $end\n'
+                            '$var wire 1 " valid $end\n$var wire 2 # data $end\n$upscope $end\n'
+                            '$enddefinitions $end\n#0\n0!\n0"\nb00 #\n#5\n1!\n1"\nb01 #\n#10\n0!\n')
+            relative = wave.relative_to(root).as_posix()
+            cases['cases'][ident]['waveforms'] = [{'native_dut': native, 'path': relative}]
+            waves[relative] = list(file_revision(wave))
         write_json(directory / 'cases.json', cases)
         write_json(directory / 'manifest.json', manifest)
         data = {'schema_version': 3, 'files': {p.name: digest(p) for p in directory.iterdir()},
                 'source_before': expected, 'source_after': expected,
                 'extra_inputs': plan['extra_inputs'], 'dut': 'Block', 'returncode': rc, 'seed': SEED, 'runtime': runtime_info(),
                 'run': run, 'selection': {'targets': [NODE], 'keyword': opts.get('keyword', ''), 'markers': ''},
-                'full_selection': False, 'line_coverage_required': False, 'waveforms': {}}
+                'full_selection': False, 'line_coverage_required': False, 'waveforms': waves}
         write_json(directory / 'receipt.json', data)
         write_json(attempt / 'response.json', {'ok': True, 'run': run})
         return run
@@ -269,7 +279,12 @@ def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthe
     contract_writer(folder / 'reproduce.md', {'kind': 'review_decision', 'replay_run': replay['run'], 'cases': {NODE: {
         'verdict': 'rtl', 'same_failure': True, 'first_mismatch': 'Controlled witness', 'stimulus': 'Same control',
         'oracle': 'Same model', 'sampling': 'Call', 'next_action': 'Try a patch',
-        'refs': ['baseline/ut_project/' + NODE.partition('::')[0]]}}})
+        'requirement': 'R1', 'refs': ['baseline/inputs/interface.md', 'baseline/ut_project/' + NODE.partition('::')[0]],
+        'waveform_evidence': [{'nodeid': NODE, 'waveform': 'results/' + Path(replay['run']).name + '/sample.vcd',
+                               'at_time': 5, 'signal_groups': {'clocks': ['TOP.clk'], 'inputs': ['TOP.valid'],
+                                                              'outputs': ['TOP.data']},
+                               'values': {'TOP.clk': '1', 'TOP.valid': '1', 'TOP.data': '01'},
+                               'analysis': 'The controlled response was 1 on the valid edge, not 2.'}]}}})
     note = folder / 'reproduce.md'
     title = '# BUG-001-CASE-001 Block 问题复核记录'
     correct = note.read_text().replace('# Contract', title, 1).replace(
@@ -287,6 +302,10 @@ def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthe
     assert not rejected['ok'] and title in rejected['error']
     assert not note.exists()
     assert tool.invoke({**record_args, 'markdown': correct})['ok']
+    note.write_text(correct.replace("'01'", "'10'"))
+    rejected = tool.invoke({'action': 'publish_reproduction', 'nodeid': NODE})
+    assert not rejected['ok'] and 'TOP.data' in rejected['error'], rejected
+    assert not maintained.with_name('reproduce.md').exists()
     synthetic['first_error'] = 'different comparison: 3 != 2'
     bad = review.execute_review(workspace, 'reproduce')
     note.write_text(correct.replace(replay['run'], bad['run']))
@@ -294,7 +313,7 @@ def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthe
     assert not rejected['ok'] and '首个诊断' in rejected['error'], rejected
     del synthetic['first_error']
     new_replay = review.execute_review(workspace, 'reproduce')
-    note.write_text(correct.replace(replay['run'], new_replay['run']))
+    note.write_text(correct.replace(Path(replay['run']).name, Path(new_replay['run']).name))
     replay = new_replay
     accepted = tool.invoke({'action': 'publish_reproduction', 'nodeid': NODE})
     assert accepted['ok'] and accepted['outcome'] == 'reproduction_only', accepted
@@ -303,6 +322,19 @@ def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthe
     with pytest.raises((ValueError, OSError)):
         review.verify_execution(workspace, 'reproduce')
     assert tool.invoke({'action': 'reproduce', 'nodeid': NODE})['reused']
+    receipt = workspace / 'ut_project/results/case-reviews' / maintained.parent.name / 'reproduce.json'
+    saved = receipt.read_bytes()
+    for field in ('rtl_basis', 'report_sha256', 'seed'):
+        changed = json.loads(saved)
+        if field == 'report_sha256':
+            changed[field] = 'another report'
+        else:
+            del changed['execution'][field]
+        write_json(receipt, changed)
+        rejected = tool.invoke(args)
+        assert not rejected['ok'] and 'ut_followup_cases' in rejected['next_action'], rejected
+        assert '// managed edit' not in (workspace / 'candidate' / RTL).read_text()
+    receipt.write_bytes(saved)
     assert not tool.invoke({**args, 'source': 'ut_project/conftest.py'})['ok']
     assert tool.invoke(args)['ok']
     assert '// managed edit' not in (workspace / 'baseline' / RTL).read_text()

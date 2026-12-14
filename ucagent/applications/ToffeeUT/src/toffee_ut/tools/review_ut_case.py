@@ -8,6 +8,7 @@ import yaml
 from ucagent import UCTool
 
 from ..failure_review.project_followup import CaseFollowup
+from ..failure_review.publication_records import PublicationEvidenceError
 
 
 class FollowupArgs(BaseModel):
@@ -47,6 +48,10 @@ class ReviewUTCase(UCTool):
             case = CaseFollowup(self.workspace, self.project, self.dut, self.cfg,
                                 cancelled=self.is_force_exit, progress=self.stream_queue.put)
             return case.execute(args)
+        except PublicationEvidenceError as error:
+            standalone = self.cfg.get_value('runtime_options.ut_review_standalone', False)
+            return {'ok': False, 'error_code': 'UT_CASE_REVIEW', 'error': error.problem[:2400],
+                    'next_action': error.next_action if standalone else error.followup_action}
         except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as error:
             if action == 'check_format':
                 return {'ok': False, 'error_code': 'UT_REVIEW_FORMAT', 'error': str(error)[:2400],

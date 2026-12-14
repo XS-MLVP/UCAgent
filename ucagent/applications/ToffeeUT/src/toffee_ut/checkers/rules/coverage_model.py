@@ -218,14 +218,33 @@ def functional_coverage_blocker(data, project, phase):
         return None
     groups = coverage["groups"]
     unmet = [group for group in groups if not group["covered"]]
-    error = ("本次全量运行尚未达到功能覆盖率目标，未覆盖的分组不能作为通过依据。" if groups
-             else "本次全量运行没有登记任何功能覆盖率分组，无法判断功能是否被实际覆盖。")
-    next_action = ("先读取本次运行 manifest 中登记的功能覆盖率 JSON，按 guide_doc/ut_coverage.md "
-                   "修正采样位置或用合法用例补齐未覆盖的分组与取值；确认受影响用例后，"
-                   "用 RunToffee() 发布新的全量运行，再执行 Check。")
+    state = coverage.get("state")
+    missing = coverage.get("missing_checkpoints", [])
+    if state == "missing_report":
+        error = "本次全量的 manifest.json 没有登记功能覆盖报告。"
+        repair = "核对正式覆盖组是否参与真实 DUT 采样并发布结果。"
+    elif state == "empty_report":
+        error = "本次全量的功能覆盖报告没有覆盖组。"
+        repair = "检查覆盖组登记、采样入口及是否误用 capture=False。"
+    elif state == "group_count_mismatch":
+        error = f"manifest.json 的 functional_groups 缺失或与报告中的 {len(groups)} 个覆盖组不一致。"
+        repair = "保留原件，核对该轮功能覆盖的采集和汇总。"
+    elif state == "invalid_collection":
+        unmet = [group for group in groups if not group['collection_complete'] or group['has_illegal']]
+        error = "本次全量的功能覆盖采集不完整或有非法命中，覆盖率百分比不能证明达标。"
+        repair = "检查下列组的 collection_complete 和 has_illegal，定位采集中断或非法命中的条件并核对原始记录。"
+    elif state == "missing_checkpoints":
+        error = f"本次全量的功能覆盖报告缺少设计检查点：{missing[:12]}。"
+        repair = "在正式覆盖组或覆盖点的 description 标注精确 ID，核对这些组的登记和实际采样。"
+    else:
+        error = "本次全量运行尚未达到功能覆盖率目标，未覆盖的分组不能作为通过依据。"
+        repair = "读取本轮功能覆盖报告，修正采样位置或用合法用例补齐未覆盖的分组与取值。"
+    next_action = (f"{repair}按 guide_doc/ut_coverage.md 复验受影响用例，"
+                   "用 RunToffee(refresh=true) 独立执行新全量，再执行 Check。")
     return failure(phase, "UT_FUNCTIONAL_COVERAGE_INCOMPLETE", error, next_action,
                    artifact=(Path(project) / data["run"] / "manifest.json").as_posix(),
                    observed={"run": data["run"], "coverage": coverage.get("coverage"),
+                             "state": state, "missing_checkpoints": missing[:12], "missing_total": len(missing),
                              "unmet_total": len(unmet),
                              "unmet_groups": [{**group, "instance": group["instance"][:160]}
                                               for group in unmet[:12]]})

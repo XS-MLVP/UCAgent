@@ -25,6 +25,7 @@ stage:
       - 用原来的实现、条件和用例重查失败，判断这一次看到的是否是同一个错误。让设计人员知道问题能否重现，以及判断依据在哪里。
       - '先用 ReviewUTCase(action="list") 核对这次选中的用例能不能复跑。已经验收的复现直接复用。复跑不了就保留原件，把工具诊断报出来，不换用例、种子或 DUT。'
       - '剩下的用原版复跑，核对首个错误、激励、判据和采样，每例调用 record_reproduction 和 publish_reproduction 提交。'
+      - '判为 rtl 时填写 confirmed requirement 和独立来源 refs。缺少该要求的原 CASE 波形观察时，用 replay_wave 核对本次复跑，填写 waveform_evidence；缺证据时保留 inconclusive。'
       - '提交新记录前，先用 ReviewUTCase(action="check_format", document="reproduce", nodeid=..., markdown=...) 核对文件名、标题和本例字段，录入和发布时一样要检查格式。'
       - '调用 Check 并写阶段日志，再完成这一步。复现出原来的 FAIL 不代表验收失败，也不是候选修复。'
     reference_files: [guide_doc/ut_bug_review.md]

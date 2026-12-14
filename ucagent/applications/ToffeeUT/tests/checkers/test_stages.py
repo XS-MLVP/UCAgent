@@ -177,9 +177,9 @@ class ValuePoint(cov.CoverPoint[int]):
     one = cov.Bin.values(1)
 
 
-@cov.covergroup(schema_id="block.value", contract="stable-sample/v1")
+@cov.covergroup(schema_id="block.value", contract="stable-sample/v1", description="C1")
 class ValueCoverage(cov.CoverGroup[Snapshot]):
-    """C1"""
+    """Cover both observed values."""
     value = ValuePoint()
 ''')
     env = bench / "env.py"
@@ -246,6 +246,7 @@ async def test_observations():
     assert run["ok"] and run["tests"] == {"PASS": 1}, run
     report = CoverageDatabase.read_json(root / run["coverage_reports"]["functional"]).report()
     group, = report["groups"]
+    assert group["schema"]["description"] == "C1"
     assert group["sampling_backend"] == "python"
     assert group["samples"] == 2 and group["points"][0]["counts"] == {"one": 1, "zero": 1}
 
@@ -439,6 +440,8 @@ def test_case_batch_and_project_tool_use_the_same_configured_seed(
 @pytest.mark.parametrize("coverage,accepted", [
     ("missing", False), ("empty", False), ("below_goal", False),
     ("below_point_goal", False), ("complete", True), ("custom_goal", True),
+    ("missing_checkpoints", False), ("group_count_mismatch", False), ("missing_count", False),
+    ("illegal_hit", False), ("incomplete_collection", False),
 ])
 def test_functional_coverage_goals_gate_refinement_and_delivery(
     project, checked_evidence, contract_writer, coverage, accepted,
@@ -454,14 +457,25 @@ def test_functional_coverage_goals_gate_refinement_and_delivery(
     else:
         groups = []
         if coverage != "empty":
-            point = CoverPointDef("value", {"zero": Bin.values(0), "one": Bin.values(1)},
+            bins = {"zero": Bin.values(0), "one": Bin.values(1), "illegal": Bin.illegal(Bin.values(2))}
+            point = CoverPointDef("value", bins,
                                   goal=50 if coverage == "custom_goal" else 100)
             goal = 50 if coverage in {"below_point_goal", "custom_goal"} else 100
-            group = CoverGroupDef("checks", (point,), goal=goal).instantiate("block.value", capture=False)
+            description = "C10: distinct ID" if coverage == "missing_checkpoints" else "C1: identity."
+            group = CoverGroupDef("checks", (point,), goal=goal, description=description).instantiate(
+                "block.value", capture=False, illegal_policy="record")
             group.sample({"value": 0})
-            if coverage == "complete":
+            if coverage not in {"below_goal", "below_point_goal", "custom_goal"}:
                 group.sample({"value": 1})
+            if coverage == "illegal_hit":
+                group.sample({"value": 2})
+            if coverage == "incomplete_collection":
+                # Reproduce the collector's capacity-exhaustion state before Toffee seals the report.
+                group._collection_complete = False
             groups.append(group)
+        checked_evidence["manifest"]["functional_groups"] = 2 if coverage == "group_count_mismatch" else len(groups)
+        if coverage == "missing_count":
+            del checked_evidence["manifest"]["functional_groups"]
         path = Path(artifact["path"])
         CoverageDatabase(groups).write_json(path)
         artifact["sha256"] = digest(path)
@@ -483,9 +497,42 @@ def test_functional_coverage_goals_gate_refinement_and_delivery(
             if not accepted:
                 assert feedback["error_code"] == "UT_FUNCTIONAL_COVERAGE_INCOMPLETE"
                 assert feedback["observed"]["run"] == run
+                assert "RunToffee(refresh=true)" in feedback["next_action"]
+                if coverage in {"missing", "empty"}:
+                    assert feedback["observed"]["state"] == f"{coverage}_report"
+                if coverage == "missing_count":
+                    assert feedback["observed"]["state"] == "group_count_mismatch"
+                if coverage in {"illegal_hit", "incomplete_collection"}:
+                    assert feedback["observed"]["state"] == "invalid_collection"
+                    assert feedback["observed"]["coverage"] == 100.0
+                    group, = feedback["observed"]["unmet_groups"]
+                    assert group["has_illegal"] is (coverage == "illegal_hit")
+                    assert group["collection_complete"] is (coverage != "incomplete_collection")
+                if coverage in {"missing_checkpoints", "group_count_mismatch"}:
+                    assert feedback["observed"]["state"] == coverage
+                    assert feedback["observed"]["coverage"] == 100.0
+                if coverage == "missing_checkpoints":
+                    assert feedback["observed"]["missing_checkpoints"] == ["C1"]
                 if coverage in {"below_goal", "below_point_goal"}:
                     group, = feedback["observed"]["unmet_groups"]
                     assert (group["instance"], group["coverage"]) == ("block.value", 50.0)
+
+
+def test_unsampled_descriptions_do_not_supply_checkpoint_evidence(project, checked_evidence, contract_writer):
+    """A zero-goal group can meet its goals without observing the declared design checks."""
+    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
+
+    prepare_design(project, contract_writer)
+    point = CoverPointDef("value", {"zero": Bin.values(0)}, description="C1: value", goal=0)
+    group = CoverGroupDef("idle", (point,), description="C1", goal=0).instantiate("idle", capture=False)
+    assert group.covered and group.samples == 0
+    artifact, = (row for row in checked_evidence["manifest"]["artifacts"] if row["kind"] == "functional")
+    path = Path(artifact["path"])
+    CoverageDatabase([group]).write_json(path)
+    artifact["sha256"] = digest(path)
+    data = summarize(project, "Block", "ut_project")
+    assert data["status"] == "INCOMPLETE"
+    assert data["functional_coverage"]["missing_checkpoints"] == ["C1"]
 
 
 @pytest.mark.parametrize("damage,message", [

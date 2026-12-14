@@ -116,6 +116,7 @@ def test_specification_review_reuses_mapping_only_with_documents(project, contra
                                          rtl_dirs=["inputs/Block.sv"], mode="provided"))
     result = check(project, "specification_review")
     assert not result["ok"] and result["error_code"] == "UT_LINE_MAP_INCOMPLETE"
+    assert all(name in result["next_action"] for name in ("GoToStage", "functional_line_mapping_gap_analysis", "reviewed_sources"))
 
     source = Path(project) / "inputs/interface.md"
     contract_writer(Path(project) / "ut_project/docs/spec/verification/Block-line-map.md", {

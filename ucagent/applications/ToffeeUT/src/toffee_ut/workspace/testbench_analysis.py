@@ -1,6 +1,7 @@
 """Inspect test and coverage declarations without executing project code."""
 
 import ast
+import builtins
 from configparser import ConfigParser, Error as ConfigError
 from fnmatch import fnmatchcase
 from functools import lru_cache
@@ -20,7 +21,13 @@ _GROUP_BASES = {"CoverGroup", "SignalCoverGroup"}
 _POINT_BASES = {"CoverPoint", "TemporalCoverPoint", "PatternCoverPoint"}
 _DESCRIPTION_CALLS = {"CoverPointDef", "CoverGroupDef", "CoverPoint", "coverpoint", "covergroup"}
 _COVERAGE_CLASSES = _GROUP_BASES | _POINT_BASES | {"covergroup", "coverpoint"}
-_CHECKPOINT_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]*")
+# Dots and colons inside an ID are significant; trailing prose punctuation is not.
+_CHECKPOINT_TOKEN = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9_]*(?:[.:-]+[A-Za-z0-9_]+)*")
+
+
+def checkpoint_tokens(description):
+    """Use the same exact identifiers in source declarations and recorded coverage schemas."""
+    return _CHECKPOINT_TOKEN.findall(description)
 
 
 class _Source(NamedTuple):
@@ -257,11 +264,11 @@ def coverage_implementation(layout, *, check_sampling=True):
                     for keyword in node.keywords:
                         if (keyword.arg == "description" and isinstance(keyword.value, ast.Constant)
                                 and isinstance(keyword.value.value, str)):
-                            checkpoints.update(_CHECKPOINT_TOKEN.findall(keyword.value.value))
+                            checkpoints.update(checkpoint_tokens(keyword.value.value))
                 elif isinstance(node, ast.ClassDef):
                     symbols = {_toffee_symbol(item, source) for item in (*node.bases, *node.decorator_list)}
                     if symbols & _COVERAGE_CLASSES and (docstring := ast.get_docstring(node)):
-                        checkpoints.update(_CHECKPOINT_TOKEN.findall(docstring))
+                        checkpoints.update(checkpoint_tokens(docstring))
         if not check_sampling:
             continue
         handles = set()
@@ -633,34 +640,8 @@ def non_verifying_tests(path, *, project=None, tree=None, allow_failure_only=Fal
     """Locate empty/literal bodies; the template stage may keep explicit failure placeholders."""
     if tree is None:
         tree = ast.parse(Path(path).read_text(), filename=str(path))
-    declarations = list(_collected_tests(tree, collection_patterns(project)))
-    explicit = _failure_only_lines(tree, declarations)
-    result = {} if allow_failure_only else explicit
-    literal_nodes = (ast.Constant, ast.List, ast.Tuple, ast.Set, ast.Dict, ast.Load,
-                     ast.Compare, ast.cmpop, ast.BoolOp, ast.boolop, ast.UnaryOp, ast.unaryop,
-                     ast.BinOp, ast.operator)
-    for node, parents in declarations:
-        name = "::".join((*[parent.name for parent in parents], node.name))
-        if allow_failure_only and name in explicit:
-            continue
-        body = node.body[1:] if ast.get_docstring(node, clean=False) is not None else node.body
-        empty = True
-        for statement in body:
-            if isinstance(statement, ast.Pass):
-                continue
-            if isinstance(statement, ast.Assert):
-                expressions = [statement.test, *([statement.msg] if statement.msg is not None else [])]
-            elif isinstance(statement, (ast.Expr, ast.Return)):
-                expressions = [statement.value] if statement.value is not None else []
-            else:
-                empty = False
-                break
-            if any(not isinstance(item, literal_nodes) for expression in expressions for item in ast.walk(expression)):
-                empty = False
-                break
-        if empty:
-            result[name] = node.lineno
-    return result
+    empty, explicit = _placeholder_lines(tree, collection_patterns(project))
+    return empty if allow_failure_only else empty | explicit
 
 
 def non_verifying_cases(workspace, project, nodeids):
@@ -678,41 +659,80 @@ def non_verifying_cases(workspace, project, nodeids):
 
 
 def failure_only_tests(path, *, project=None):
-    """Locate tests containing only an immediate failure, excluding arbitrary call arguments."""
+    """Locate immediate failures, leaving final diagnostic callbacks to semantic review."""
     tree = ast.parse(Path(path).read_text(), filename=str(path))
-    return _failure_only_lines(tree, _collected_tests(tree, collection_patterns(project)))
+    return _placeholder_lines(tree, collection_patterns(project))[1]
 
 
-def _failure_only_lines(tree, declarations):
-    """Classify collected tests against the pytest bindings in the same parsed module."""
+def _has_callback(expressions, formatters):
+    """Recognize possible test work inside messages and returns, excluding pure formatting."""
+    for expression in expressions:
+        for item in ast.walk(expression):
+            if isinstance(item, (ast.Await, ast.Yield, ast.YieldFrom)):
+                return True
+            if not isinstance(item, ast.Call):
+                continue
+            # Visit nested arguments too: str(env.check()) can perform a comparison.
+            if isinstance(item.func, ast.Name) and item.func.id in formatters:
+                continue
+            if (isinstance(item.func, ast.Attribute) and item.func.attr in {'format', 'format_map'}
+                    and isinstance(item.func.value, ast.Constant) and isinstance(item.func.value.value, str)):
+                continue
+            return True
+    return False
+
+
+def _placeholder_lines(tree, patterns):
+    """Separate inert test bodies from explicit failures before any observable test work."""
     modules, failures, rebound, _ = _pytest_bindings(tree.body)
-    result = {}
-    for node, parents in declarations:
-        body = node.body[1:] if ast.get_docstring(node, clean=False) is not None else node.body
-        if len(body) != 1:
-            continue
-        statement = body[0]
+    literal_nodes = (ast.Constant, ast.List, ast.Tuple, ast.Set, ast.Dict, ast.Load,
+                     ast.Compare, ast.cmpop, ast.BoolOp, ast.boolop, ast.UnaryOp, ast.unaryop,
+                     ast.BinOp, ast.operator)
+    empty, explicit = {}, {}
+    for node, parents in _collected_tests(tree, patterns):
+        name = "::".join((*[parent.name for parent in parents], node.name))
         arguments = {arg.arg for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)}
         arguments.update(arg.arg for arg in (node.args.vararg, node.args.kwarg) if arg is not None)
-        call = statement.value if isinstance(statement, (ast.Expr, ast.Return)) else None
-        direct_fail = (isinstance(call, ast.Call) and (
-            isinstance(call.func, ast.Attribute) and call.func.attr == "fail"
-            and isinstance(call.func.value, ast.Name) and call.func.value.id in modules - arguments
-            or isinstance(call.func, ast.Name) and call.func.id in failures - arguments))
-        if direct_fail:
-            expressions = [*call.args, *(keyword.value for keyword in call.keywords)]
-        elif isinstance(statement, ast.Assert) and isinstance(statement.test, ast.Constant) and statement.test.value is False:
-            expressions = [statement.msg] if statement.msg is not None else []
-        elif (isinstance(statement, ast.Raise) and statement.cause is None
-              and isinstance(statement.exc, ast.Call) and isinstance(statement.exc.func, ast.Name)
-              and statement.exc.func.id == "AssertionError" and "AssertionError" not in arguments | rebound):
-            expressions = [*statement.exc.args, *(keyword.value for keyword in statement.exc.keywords)]
+        formatters = {'str', 'repr', 'ascii', 'format'} - arguments - rebound
+        for statement in node.body:
+            if isinstance(statement, ast.Pass):
+                continue
+            call = statement.value if isinstance(statement, (ast.Expr, ast.Return)) else None
+            direct_fail = (isinstance(call, ast.Call) and (
+                isinstance(call.func, ast.Attribute) and call.func.attr == "fail"
+                and isinstance(call.func.value, ast.Name) and call.func.value.id in modules - arguments
+                or isinstance(call.func, ast.Name) and call.func.id in failures - arguments))
+            if direct_fail:
+                expressions = [*call.args, *(keyword.value for keyword in call.keywords)]
+            elif (isinstance(statement, ast.Assert) and isinstance(statement.test, ast.Constant)
+                  and statement.test.value is False):
+                expressions = [statement.msg] if statement.msg is not None else []
+            elif isinstance(statement, ast.Raise):
+                exc = statement.exc
+                if exc is not None:
+                    target = exc.func if isinstance(exc, ast.Call) else exc
+                    if not isinstance(target, ast.Name) or target.id in arguments | rebound:
+                        break
+                    exception = vars(builtins).get(target.id)
+                    if not isinstance(exception, type) or not issubclass(exception, Exception):
+                        break
+                expressions = [*exc.args, *(kw.value for kw in exc.keywords)] if isinstance(exc, ast.Call) else []
+                if statement.cause is not None:
+                    expressions.append(statement.cause)
+            elif (isinstance(call, (ast.Call, ast.JoinedStr)) and not _has_callback([call], formatters)
+                  or isinstance(statement, (ast.Assert, ast.Expr, ast.Return)) and all(
+                      isinstance(item, literal_nodes) for expr in ast.iter_child_nodes(statement) for item in ast.walk(expr))):
+                if isinstance(statement, ast.Return):
+                    empty[name] = node.lineno
+                    break
+                continue
+            else:
+                break
+            # A final diagnostic callback might exercise the DUT. If the test still
+            # has statements after this failure, its remaining work is unreachable.
+            if statement is not node.body[-1] or not _has_callback(expressions, formatters):
+                explicit[name] = statement.lineno
+            break
         else:
-            continue
-        # Diagnostic callbacks might perform work; leave them to semantic
-        # review rather than inferring the absence of execution from syntax.
-        if any(isinstance(item, (ast.Call, ast.Await, ast.Yield, ast.YieldFrom))
-               for expression in expressions for item in ast.walk(expression)):
-            continue
-        result["::".join((*[parent.name for parent in parents], node.name))] = statement.lineno
-    return result
+            empty[name] = node.lineno
+    return empty, explicit

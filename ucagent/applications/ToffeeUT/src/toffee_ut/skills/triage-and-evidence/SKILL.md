@@ -45,7 +45,7 @@ metadata:
 | verification | 激励、环境、oracle 或 checker 错误有明确证据，并需修后成对复验 |
 | unconfirmed | 证据不足；给缺项和下一实验 |
 | out-of-domain | 当前层不负责，给承接层；不称系统已排除 |
-| ruled-out | 针对原假设有具体反证和适用范围，不泛化为没有其他缺陷 |
+| ruled-out | 针对原假设记录反证和适用范围；静态候选按 `guide_doc/ut_static_review.md` 关联 requirement、scenario、run 和原生 PASS 用例 nodeids |
 
 记录原假设、证明/反证、变更理由、修前/修后运行、注入层、持续检查位置和残余。
 按 `guide_doc/ut_results.md` 用 `UTProject(action="export_case", report=..., markdown=...)` 将每个失败 nodeid 发布到自己的 `docs/bugs/open/BUG-001-CASE-001-具体症状/report.md`。疑似同源只共用 BUG 号，不共用报告、波形或结论。修复方向写明能恢复哪个不变量、哪个相邻行为应保持、什么观察能否定建议；证据不足只列判别实验。定向复验不自动关闭。请求 seed 不证明 native argv 生效，收据完整不证明 oracle 独立。

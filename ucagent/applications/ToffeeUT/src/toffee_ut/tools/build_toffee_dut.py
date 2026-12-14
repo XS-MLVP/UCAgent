@@ -18,7 +18,7 @@ class BuildArgs(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     source_file: str | None = Field(default=None, description="Workspace-relative .v/.sv source (or complete .fir for GSim). Omit all arguments to use the registered recipe.")
-    top: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$", description="RTL top name; defaults to the active DUT name.")
+    top: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$", description="Top name; defaults to duts.<DUT>.top in ucv.json, then the DUT name. For GSim it must match the FIRRTL circuit.")
     simulator: Simulator | None = Field(default=None, description="Omit to use the registered recipe or task simulator; unconfigured builds use Verilator.")
     filelist: list[str] = Field(default_factory=list, description="Additional explicit workspace-relative .v/.sv dependencies.")
     jobs: int = Field(default=2, ge=1, le=32, description="Native build parallelism.")

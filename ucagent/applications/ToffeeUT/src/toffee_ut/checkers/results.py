@@ -6,6 +6,7 @@ from json import JSONDecodeError
 import yaml
 
 from .rules import phase_guidance
+from ..failure_review.publication_records import PublicationEvidenceError
 from ..workspace.spec_sources import InputChanged
 
 
@@ -32,6 +33,9 @@ def exception_failure(phase, error_code, exc, next_action=None, *, artifact=None
     raw = str(exc)
     if isinstance(exc, InputChanged):
         return failure(phase, error_code, raw, exc.next_action, **details)
+    if isinstance(exc, PublicationEvidenceError):
+        recovery = exc.followup_action if phase == 'follow_up_failed_cases' else exc.next_action
+        return failure(phase, error_code, exc.problem, recovery, **details)
     if isinstance(exc, FileNotFoundError) and exc.filename:
         message = f'找不到本阶段需要的文件 {exc.filename}。'
     elif isinstance(exc, IsADirectoryError):

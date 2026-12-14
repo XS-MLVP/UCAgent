@@ -1,5 +1,7 @@
 """Prepare the main Toffee verification workflow and its optional stages."""
 
+import hashlib
+import json
 from pathlib import Path
 
 from ucagent import PluginWorkflow
@@ -10,6 +12,7 @@ from ..workspace.project_setup import check_layout, has_layout, inspect_inputs, 
 from ..simulation.dut_build import LINE_COVERAGE_SIMULATORS, package_entry, resolve_simulator
 from ..simulation.native_coverage import configured_thresholds
 from ..simulation.pytest_runner import MAX_RUN_SEED
+from ..simulation.run_state import read_run_state
 from ._task_scope import stage_catalog, validate_task_selection
 from ..workspace.source_staging import prepare_toffee_workspace
 from ..tools.build_toffee_dut import registered_build
@@ -129,6 +132,7 @@ def prepare_context(cfg, context):
         mapping.skip = True
     if selected is not None:
         unavailable = set()
+        enabled_stages = []
 
         def find_unavailable(stages, parent_skipped=False):
             """Respect optional configuration rather than enabling hidden dependencies."""
@@ -156,6 +160,8 @@ def prepare_context(cfg, context):
                     stage.checker, stage.output_files, stage.reference_files, stage.skill_list = [], [], [], []
                     stage.task = ["Execute only the explicitly selected child stages; this container does not authorize aggregate acceptance or unrelated work."]
                 stage.skip = not enabled
+                if enabled:
+                    enabled_stages.append(stage.name)
                 active = active or enabled
             return active
 
@@ -163,8 +169,17 @@ def prepare_context(cfg, context):
         if not review.skip and mapping.skip and line_map_documents(inventory['documents']):
             raise ValueError(f'{review.name} requires current line mapping for text inputs. '
                              f'Include {mapping.name} in runtime_options.ut_task_stages or select {source_review.name}.')
-        if set(selected) == {'follow_up_failed_cases'}:
+        # Restoring the full task's index or skip flags would override the operator's scope.
+        scope = [context['DUT'], Path(context['OUT']).as_posix(), task, sorted(selected), enabled_stages]
+        if 'follow_up_failed_cases' in selected:
+            scope.extend([followup, sorted(nodes or [])])
+        if selected == ['follow_up_failed_cases']:
             cfg.set_value('tools.selected_tools', list(CASE_TOOLS))
+            # A follow-up-only task consumes a fixed full run. Other scopes may produce it.
+            baseline = read_run_state(context['WORKSPACE'], context['OUT'], context['DUT'])['full']
+            scope.append(baseline['run'] if baseline else None)
+        identity = hashlib.sha256(json.dumps(scope).encode()).hexdigest()[:24]
+        cfg.set_value('vmanager.progress_file', f'toffee-ut-task-{identity}.json')
     # Both document modes traverse the full verification lifecycle. Inferred
     # behavior stays unconfirmed; neither path silently skips a review stage.
     if Path(context["OUT"]).as_posix() == "." and cfg.get_value("write_dirs") == ["."]:

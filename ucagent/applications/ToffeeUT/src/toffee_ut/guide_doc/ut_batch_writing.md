@@ -105,7 +105,7 @@ reviews:
 
 coverage 参数包括：
 
-- run：`UTProject(action="runs")` 返回的 `full_run`，即当前全量的精确 `results/...` 路径。
+- run：填写 `UTProject(action="runs")` 的 `full_run` 所指、仍匹配当前输入和种子的全量 `results/...` 路径，不用 `comparison_run`。RTL、构建输入或配方改变时，先请操作者归档旧包，再按 `guide_doc/ut_project.md` 用 `BuildToffeeDUT` 重建。全量缺失或不再适用时，用 `RunToffee()` 取得全量；证据损坏或冲突按 `guide_doc/ut_results.md` 处理。换 run 后重新 `preview`，按下文的 `reset` 要求重建审阅。
 - source、observation、next_action：本次处置依据、真实核对范围和下一步。
 - gap_reason：可选。明确用于登记**尚待分析**的剩余零点，全部保持 gap；省略时这些点仍未审阅。
   填满清单不代表分析完成，更不代表覆盖通过。

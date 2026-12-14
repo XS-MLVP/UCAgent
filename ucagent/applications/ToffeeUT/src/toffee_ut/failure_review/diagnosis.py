@@ -10,6 +10,26 @@ from .replay_and_rebuild import first_failure
 from .review_workspace import case_directory
 
 
+def rtl_review_basis(plan, node, decision, replay_run):
+    """Bind a diagnosis to a confirmed independent source and the observation's actual run."""
+    requirement = decision.get('requirement')
+    source = plan['confirmed_requirements'].get(requirement) if isinstance(requirement, str) else None
+    if (not isinstance(source, str) or source not in plan['independent_sources']
+            or plan['source_identity'].get('workspace:' + source) != plan['independent_sources'][source]
+            or 'baseline/' + source not in decision['refs']):
+        raise ValueError(f'{node}：rtl 复核须填写已确认的 requirement，并在 refs 引用该要求的独立来源 '
+                         'baseline/<source>；不能只引用测试或 RTL。无法核实时保留 inconclusive。')
+    if decision.get('waveform_evidence'):
+        wave_run = replay_run
+    elif plan['nodes'][node].get('rtl_requirement') == requirement:
+        wave_run = plan['original_run']
+    else:
+        raise ValueError(f'{node}：原 CASE 没有此要求的可核验波形。请按 guide_doc/ut_bug_review.md 补充本次复跑的 '
+                         'waveform_evidence；缺少观察时保留 FAIL，填写 inconclusive。')
+    return {'requirement': requirement, 'source': source, 'sha256': plan['independent_sources'][source],
+            'wave_run': wave_run}
+
+
 def review_decisions(workspace, plan, execution):
     """Check that the reviewer assessed the selected invocation, each original symptom and its oracle."""
     rows = {}
@@ -61,6 +81,8 @@ def review_decisions(workspace, plan, execution):
             if not isinstance(name, str) or name not in allowed or not local_path(workspace, name).is_file():
                 raise ValueError(f'{node}：baseline 引用无效或文件不存在：{name!r}。'
                                  '只能引用本次 baseline 中已登记且在册的文件。')
+        if row['verdict'] == 'rtl':
+            rtl_review_basis(plan, node, row, execution['run'])
         if 'waveform_evidence' in row:
             baseline = Path(workspace) / 'baseline'
             run = (Path('results') / Path(execution['run']).name).as_posix()

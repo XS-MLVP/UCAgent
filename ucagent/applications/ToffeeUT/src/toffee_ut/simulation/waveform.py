@@ -74,6 +74,10 @@ def _selected_waveform(workspace, project, dut, checked, args):
     wrapper = selected_wrapper(project_layout(workspace, dut, project))
     instances = [identity for identity in case['native_duts'] if wrapper.items() <= identity.items()]
     waves = [row for row in case.get('waveforms', []) if row['native_dut'] in instances]
+    if len(instances) > 1 and not waves:
+        raise ValueError(f"Multiple DUT instances for {args.test_case_name}; no attributable waveform. "
+                         "Preserve the original result and rerun this node with one independent DUT instance "
+                         f"per package per case. Capture errors: {case.get('waveform_errors', [])[:3]}")
     if args.waveform is None and len(instances) > 1:
         raise ValueError(f"Multiple DUT instances. Specify waveform for the intended instance: "
                          f"{[row['path'] for row in waves][:12]}. Capture errors: {case.get('waveform_errors', [])[:3]}")

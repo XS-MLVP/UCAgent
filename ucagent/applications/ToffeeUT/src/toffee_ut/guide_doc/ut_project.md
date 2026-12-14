@@ -7,7 +7,9 @@
 2. 调用 `UTProject(action="scaffold")`。新工程由 Toffee 初始化；已有工程先执行 Toffee
    布局和引用检查，直接沿用原有目录、规格和 fixtures，不插入占位 Python。此时不要求已经实现环境或用例。
 3. 阅读工程内的 `results/input_inventory.json`，结合真实源码和规格确认 top、参数和可驱动/可观察接口。
-   显式配置路径缺失时请操作者修正 `ut_documents` 或 `ut_rtl_dirs`；后者可登记实际 RTL 文件或目录。
+   首次盘点默认查找 `<DUT>/README.md`、`<DUT>/Doc/`、`<DUT>_Doc/` 和工作区根的 `inputs/docs/`，RTL 来源为 `<DUT>_RTL/`、`<DUT>/` 和工程内的 `rtl/`。
+   工作区根有 `<DUT>.v`、`<DUT>.sv` 或 `<DUT>.fir` 时，默认还查找根目录的 `README.md`、`Doc/` 和源码文件。
+   `runtime_options.ut_documents` 和 `runtime_options.ut_rtl_dirs` 分别替换整份资料和 RTL 来源列表。使用工作区相对路径；例如原始来源中的 `inputs/queue-interface.md` 随 Queue 复制后是 `Queue/inputs/queue-interface.md`。请操作者把它与需要保留的资料一起登记，重启任务后重新盘点。
    输入指纹包含所选路径内的 `.v`、`.sv`、`.vh`、`.svh`、`.scala` 和 `.fir`；头文件变化也须重新盘点和复验。
 4. 按当前阶段处理已有规格或补建候选规格，格式见 `guide_doc/ut_contracts.md`。
 
@@ -77,15 +79,15 @@ fixture 注册点，不在 DUT 子目录放另一份 `conftest.py` 或 `pytest.i
 保留其他正文和其他 DUT 的内容。不能另建平行计划 JSON。
 
 新工程需要真实原生包。若已通过 `ut_dut_package` 接入，核对包的顶层、接口和任务所选仿真器，无需重建。
-没有原生包和登记配方时，对本次实际 RTL 调用 `BuildToffeeDUT(source_file="inputs/Queue.sv", top="Queue")`。已有包不覆盖；
+没有原生包和登记配方时，对本次实际 RTL 调用 `BuildToffeeDUT(source_file="Queue/Queue.sv", top="Queue")`。已有包不覆盖；
 不为验证插件而创建演示 DUT。构建输出只写入当前工程 `dut/<DUT>` 和 `results/build-*`。
 
 操作者可在 `runtime_options.ut_native_build_recipe` 登记以下构建参数。构建子阶段调用
 `BuildToffeeDUT()`：缺包则按登记配方构建；已有包须匹配输入、配方和输出哈希才能复用，
 否则保留原包和诊断。没有登记配方时，仍可显式传参。
 
-构建参数为 `simulator`（默认使用配置或 Verilator，须与预先选择的仿真器一致）、`source_file`（配方必填，工作区相对路径）、`top=None`（默认采用工程
-top）、`filelist=[]`（附加的显式 `.v/.sv` 文件）、`jobs=2`（1–32）、`timing=False`、
+构建参数为 `simulator`（默认使用配置或 Verilator，须与预先选择的仿真器一致）、`source_file`（配方必填，工作区相对路径）、`top=None`（采用工程 `ucv.json` 中 `duts.<DUT>.top`，未指定时用 DUT 名）、
+`filelist=[]`（附加的显式 `.v/.sv` 文件）、`jobs=2`（1–32）、`timing=False`、
 `build_timeout=None`（省略时沿用 `ut_timeout`；显式值为 1–14400 的整数秒）、
 `rtl_defines=[]` 和 `include_dirs=[]`。例如：
 
@@ -101,7 +103,7 @@ BuildToffeeDUT(source_file="provided/top.sv", top="top",
 超时或取消仍终止本次构建并保留原件，不据此认定 RTL 编译错误。已有部分包仍需操作者授权
 归档后才能重建，不能覆盖或绕过本工具执行构建命令。
 
-Verilator、VCS 和 UVS 使用 `.v/.sv` 顶层。GSim 使用一个完整 `.fir`，以 `circuit` 名作为顶层，不传文件列表、宏或 include。`timing=True` 仅用于 Verilator 编译含延时的 RTL。
+Verilator、VCS 和 UVS 使用 `.v/.sv` 顶层。GSim 使用一个完整 `.fir`，`top` 须与 `circuit` 名一致。若工程默认顶层不同，显式指定 `top`；不传文件列表、宏或 include。`timing=True` 仅用于 Verilator 编译含延时的 RTL。
 `rtl_defines` 每项必须是唯一的 `NAME` 或 `NAME=VALUE`，名称是字母或下划线开头的
 ASCII 标识符；拒绝空项、空值、重名和控制字符。值只接受可原样传递的单 token RTL
 字面量（例如 `WIDTH=32`、`RESET=1'b0`），不接受空白、Make/shell 展开字符或参数分隔符。
@@ -114,7 +116,7 @@ ASCII 标识符；拒绝空项、空值、重名和控制字符。值只接受�
 
 `build.json` 的工程文件以工作区为基准；`cwd` 给出执行位置，`inputs.f` 的相对引用以其所在目录为准。移动工作区后若构建身份不再适用，保留原记录并请操作者确认重建；相对路径不保证原生库可跨工作区或机器复用。
 
-`Check` 返回的 `build_evidence.credit` 说明本次能确认什么：
+遇到 `UT_BUILD_ERROR` 时先读 `error`：构建前的输入或配方错误可能还没有日志；已有包的证据冲突按下文核对回执。遇到 `DUT_BUILD_FAILED` 时，在工程下按 `logs` 找到该轮 `build.json`、`stderr.log` 和 `stdout.log`，用首个错误核对 `top`、`source_file`、`filelist` 和 `include_dirs`。登记配方或运行环境需要调整时，请操作者处理后再试。
 
 保留成功、失败、取消和超时的 `results/build-*` 原件。按工程工具的 `build_evidence` 核对当前包适用的证据和限制；另一个 DUT 的成功不能替代本 DUT 的证据。
 

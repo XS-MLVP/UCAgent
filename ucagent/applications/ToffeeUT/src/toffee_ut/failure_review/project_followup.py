@@ -22,6 +22,7 @@ from .report_documents import (
 )
 from .publication_records import (
     CONFIRMED_RTL_DECISION,
+    PublicationEvidenceError,
     accept_publication,
     case_folder,
     case_key,
@@ -32,7 +33,7 @@ from .publication_records import (
     select_history,
 )
 from ..workspace.specifications import contracts
-from .diagnosis import review_decisions
+from .diagnosis import review_decisions, rtl_review_basis
 from .replay_and_rebuild import _inputs, _require_native, execute_review, verify_execution
 from .review_workspace import ReviewUnavailable, _direct, case_directory, load_review, prepare_review
 
@@ -68,14 +69,15 @@ def _cases(workspace, project, dut, selected):
     original = checked['record']
     _, requirements = contracts(workspace, dut, project)
     issues, problems = scan_current_issues(workspace, dut, project, checked, requirements,
-                                           nodeids=None if selected is None else set(selected))
+                                           nodeids=None if selected is None else set(selected), followup=True)
     if problems:
         raise ValueError('复核前先修正当前 CASE 报告：' + ' | '.join(problems[:4]))
     failing = {node for node, row in checked['cases']['cases'].items() if row['status'] == 'FAIL' and not row['selftest']}
     cases = {row['nodeids'][0]: row for row in issues if row['state'] == 'open'
              and len(row['nodeids']) == 1 and row['nodeids'][0] in failing}
     if missing := sorted((failing if selected is None else set(selected) & failing) - cases.keys()):
-        raise ValueError(f'复核前先补齐这些当前失败用例的逐例报告：{missing[:4]}')
+        raise PublicationEvidenceError(f'{original["run"]}：未找到以下功能失败节点的有效在册 CASE：{missing[:4]}。'
+                                       '请核对 docs/bugs/open/ 下的逐例报告和原始验收记录。')
     if selected is not None:
         if not set(selected) <= cases.keys():
             raise ValueError('ut_followup_cases 的每一项都必须是当前功能失败用例的精确 nodeid；'
@@ -175,7 +177,7 @@ def check_case_start(workspace, project, dut, original, row, node, mode, accepte
     if Path(row['path']).is_relative_to('docs/bugs/closed'):
         if mode == 'fix':
             raise ValueError('已关闭的 CASE 只可读取原件，不能试修。')
-        return {'availability': 'historical_only', 'detail': 'CASE 已关闭；用 UTProject(action="export_case", report=...) 复核原件。'}
+        return {'availability': 'historical_only', 'detail': 'CASE 已关闭，只供查阅；请操作者改选开放 CASE 后重启复核。'}
     if mode == 'reproduce' and accepted:
         return {'availability': 'accepted_reproduction'}
     if mode == 'fix':
@@ -253,7 +255,7 @@ def _deliver(workspace, project, root, plan, row, node, cfg, action, execution, 
     project_root = local_path(workspace, project, allow_root=True)
     source = _direct(local_path(project_root, row['path']))
     private = root / case_directory(plan, node)
-    original = {'run': plan['original_run'], 'seed': plan['seed']}
+    original = {'run': plan['original_run'], 'seed': plan['seed'], 'source_after': plan['source_identity']}
     public = case_folder(workspace, project, original, row)
     originals = {Path(name).name: sha for name, sha in plan['handoff_files'].items()
                  if (root / name).parent == private}
@@ -303,7 +305,15 @@ def _deliver(workspace, project, root, plan, row, node, cfg, action, execution, 
             raise ValueError('本例实际编译的 diff 在发布时被修改。')
         evidence += (f' 候选构建：`{build["id"]}`；[实编改动](candidate.diff)。'
                      '只复验本例，未据此判定全量通过。')
-    log += execution_details(execution, node, build).encode()
+    # Keep the independently checked source and run binding after replay files are removed.
+    archived = {key: execution[key] for key in
+                ('statuses', 'failures', 'secondary_failures', 'phases', 'native_bound', 'native_seeds', 'seed')}
+    archived['run'] = run
+    if action == 'fix':
+        archived.update({key: execution[key] for key in ('patch_sha256', 'baseline_run')}, build=build)
+    elif decision['verdict'] == 'rtl':
+        archived['rtl_basis'] = rtl_review_basis(plan, node, decision, run)
+    log += execution_details(archived, node, build).encode()
     # Assign identities to the package from the checked run, not the writer.
     evidence += ('\n- ' + wave_status if wave_status else '') + '\n' + publication_conclusion(decision).rstrip('\n')
     outputs.update({logfile: log, name: _delivery_note(prose, available, logfile, evidence)})
@@ -323,12 +333,6 @@ def _deliver(workspace, project, root, plan, row, node, cfg, action, execution, 
     for target, data in copies.items():
         # Publish complete bytes, without replacing an existing name.
         write_once(target, data)
-    # Keep portable facts after the isolated working copies are removed.
-    archived = {key: execution[key] for key in
-                ('statuses', 'failures', 'secondary_failures', 'phases', 'native_bound', 'native_seeds', 'seed')}
-    archived['run'] = checked['record']['run']
-    if action == 'fix':
-        archived.update({key: execution[key] for key in ('patch_sha256', 'baseline_run')}, build=build)
     fields = CONFIRMED_RTL_DECISION if action == 'reproduce' else ('outcome', 'expected', 'scope')
     facts = {key: decision[key] for key in fields}
     return accept_publication(workspace, project, original, row, node, action, available | outputs.keys(),
@@ -457,6 +461,7 @@ class CaseFollowup:
                 result = execute_review(root, action, timeout=self.cfg.get_value('runtime_options.ut_timeout', 1200),
                                          cancelled=self.cancelled, progress=self.progress, baseline=baseline)
             return {**response, **result, 'editable_rtl': list(plan['rtl_inputs']) if mode == 'fix' else [],
+                    'original_rtl_requirement': plan['nodes'][node].get('rtl_requirement'),
                     'original_failure': plan['nodes'][node]['failure'],
                     'comparable_build': bool(plan['recipe'])}
         if action == 'edit_rtl':
