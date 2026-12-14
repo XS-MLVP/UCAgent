@@ -67,9 +67,11 @@ cp ~/work/UCAgent/docs/content/04_case/03_workflow_builder/resource/workflow_bui
 
 ## 3. 检查环境
 
-首次使用时先按[环境配置](00_overview.md#环境配置)保存 Builder 的源码、虚拟环境和工作区路径到 `.workflow_builder/local.mk`。新终端先重新导出 `UCAGENT_HOME` 和 `UCAGENT_VENV`，再检查本例输入：
+首次使用时先按[环境配置](00_overview.md#环境配置)保存 Builder 的源码、虚拟环境和工作区路径到 `.workflow_builder/local.mk`。在新终端中，以下命令沿用已设置的路径；若使用自定义路径，请将默认值改为配置时的路径：
 
 ```bash
+export UCAGENT_HOME="${UCAGENT_HOME:-$HOME/work/UCAgent}"
+export UCAGENT_VENV="${UCAGENT_VENV:-$UCAGENT_HOME/.venv}"
 cd "$UCAGENT_HOME/examples/workflow_builder" || exit 1
 source "$UCAGENT_VENV/bin/activate" || exit 1
 make configure-check
@@ -109,6 +111,8 @@ find ~/work/ucagent_tasks/docx/workspace/workflow -maxdepth 2 -type f | head
 生成工作流使用独立的 `.workflow/local/environment.yaml`。首次在本机配置时运行下面的 `setup.py`，它还会更新 `Makefile` 和 `ucagent_setup.sh` 的配置区。后续可跳过这条命令。
 
 ```bash
+export UCAGENT_HOME="${UCAGENT_HOME:-$HOME/work/UCAgent}"
+export UCAGENT_VENV="${UCAGENT_VENV:-$UCAGENT_HOME/.venv}"
 source "$UCAGENT_VENV/bin/activate" || exit 1
 cd ~/work/ucagent_tasks/docx/workspace/workflow || exit 1
 python3 setup.py --non-interactive --set ucagent_home="$UCAGENT_HOME" \
