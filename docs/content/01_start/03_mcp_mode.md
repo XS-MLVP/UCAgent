@@ -42,11 +42,11 @@ ucagent toffee-ut workspace/Adder Adder --agent-mode single \
 
 按上述命令启动后，保持终端 A 等待，不要在其中输入 `loop`。Codex 使用终端 B 的登录和模型配置，见 [Codex 文档](https://developers.openai.com/codex/extend/mcp)。
 
-只提供工具服务时，可省略 `--tui`。未指定 `--loop` 或其他模型执行命令时，服务等待客户端连接，不创建或探测主模型。显式启用的 embedding、审核等能力仍需各自的配置，见[运行控制](../02_usage/10_runtime_control.md)。
+要使用纯文本控制台，可将 `--tui` 换成 `--human`。两者都省略时仅启动服务，没有交互控制台。未指定 `--loop` 或其他模型执行命令时，服务等待客户端连接，不创建或探测主模型。显式启用的 embedding、审核等能力仍需各自的配置，见[运行控制](../02_usage/10_runtime_control.md)。
 
-终端 A 默认监听 `127.0.0.1:5000`。如果端口已占用，传入 `--mcp-server-port <port>`，并在客户端配置中使用同一个端口。
+在终端 A 的 TUI 或文本控制台输入 `mcp_server_status`。等 `state` 为 `ready` 后，复制 `endpoint.url`。默认端口 `5000` 被占用或指定了 `--mcp-server-port -1` 时，实际端口可能不同。
 
-终端 B 配置 Codex。手动接入时，编辑 `~/.codex/config.toml`：
+在终端 B 编辑 `~/.codex/config.toml`。将 `endpoint.url` 末尾加上 `/mcp` 作为 `url`，例如：
 
 ```toml
 [mcp_servers.ucagent]
@@ -69,13 +69,13 @@ codex
 请通过 RoleInfo 获取角色信息，再用 CurrentTips 查看当前阶段。用 UCAgent 的 ReadTextFile 阅读并登记阶段的 reference_files，再按阶段要求完成验证。所有文件操作必须留在当前工作区内。
 ```
 
-如果 Code Agent 暂停，先在终端 A 查看 `task_status`、`current_tips`，修复问题后在客户端输入继续提示。MCP 客户端的配置格式各不相同，请以客户端文档为准，只需把地址指向 `/mcp` 端点。
+`CurrentTips` 返回的阶段指导与终端 A 的 `current_tips` 一致，就确认连到了目标任务。若找不到工具或阶段不符，核对该任务的实际端口和 `/mcp` 路径，重连并刷新工具列表。执行中暂停时，在终端 A 查看 `task_status`、`current_tips`，修复问题后在客户端输入继续提示。
 
 ## 3.4 端口、权限与安全
 
 - single 中，`--mcp-server-no-file-tools` 省略文件操作工具组，仍保留基础 `ReadTextFile`、阶段和已注册的扩展工具。仅在最终工具集合满足工作流要求时可用；客户端原生工具不会计入 MCP 工具集合。
 - `--mcp-server` 额外暴露文件操作工具组。`--no-write` 限制 UCAgent 工具的写入；客户端自身的文件工具需单独配置权限。
-- 独立监听不要求认证，默认绑定 `127.0.0.1`。远程访问时显式设置 `--mcp-server-host`，并在网络层限制来源。
+- 独立监听不要求认证，默认绑定 `127.0.0.1`。远程访问时显式设置 `--mcp-server-host` 并在网络层限制来源。若绑定 `0.0.0.0`，远端客户端需将 `endpoint.url` 中的 `127.0.0.1` 换为可达的服务端地址，保留实际端口和 `/mcp` 路径。
 - 客户端 URL 要与服务端的主机、端口和 `/mcp` 路径匹配；连接失败时先检查 UCAgent 日志和端口占用，再检查客户端配置。
 
 MCP 调用共享当前实例的工具和阶段规则，但不等于 Console/HTTP 命令提交，不自动获得运行控制 API 的操作 ID。当前入口与取消边界见[运行控制](../02_usage/10_runtime_control.md)。

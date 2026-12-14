@@ -108,9 +108,13 @@ multi:
 
 `ListDUTs` 有界扫描项目和额外来源根目录（最多三层子目录、2000 个目录、返回 200 个候选），识别原始 RTL 与 `<DUT>_RTL` 工作区；不会扫描隐藏运行目录。更深层或非 RTL 任务可显式提供 `dut_name` 和 `source_workspace`。路径必须在允许范围内；禁止使用 Global 运行状态目录作为输入。
 
+原始 `.v` / `.sv` 候选使用文件所在目录作为来源。若项目有 `Alu/rtl/Alu.sv`、`Alu/include/` 和 `Alu/README.md`，只选 `Alu/rtl` 会漏掉头文件和需求。可指定“用 ToffeeUT 验证 `Alu`，来源目录用 `Alu/`，包含 `rtl/`、`include/` 和 `README.md`”（`dut_name=Alu`、`source_workspace=Alu`）。
+
+若 RTL 直接引用 `defs.svh`，构建输入包括 `source_file="Alu/rtl/Alu.sv"` 和 `include_dirs=["Alu/include"]`。按需补 `top` 和 `filelist`。未登记配方时把这些参数传给 `BuildToffeeDUT`；已登记时将全部参数写入[构建配方](15_simulators.md#选择和构建-dut)，只调用 `BuildToffeeDUT()`。
+
 `StartSuper` 按任务解析 DUT、工作流和准备参数。新任务的正常进程路径是 `waiting → preparing → waiting → starting → running → stopped`，准备好后回到队列等待执行。停止期间可能显示 `stopping`，执行器状态无法确认时为 `unknown`；失败可能进入 `failed`。`task_outcome` 和 `evidence_status` 单独记录业务结果与证据验收。准备阶段占用并发和 profile 资源，界面显示其进度。取消会终止准备命令；准备失败不会启动 Super。`ContinueSuper` 重试准备时会先将部分文件移到旧 `client_id` 的 `preparation/` 历史，再准备同一个任务工作区。profile 的 `preparation_timeout` 默认 900 秒（允许 1–86400 秒）。
 
-- `toffee-ut:ut` 将原始 DUT 来源整理到 `<DUT>/`，保留 README、RTL 和 include 相对路径；已采用该工作流的工程保持原布局。先盘点并初始化工程，再由 `BuildToffeeDUT` 使用 Picker 和所选后端编译，原生包位于 `{OUT}/dut/<DUT>/`。见[单元测试仿真器指南](15_simulators.md)。
+- `toffee-ut:ut` 将原始 DUT 来源整理到 `<DUT>/`，保留 README、RTL 和 include 相对路径；已采用该工作流的工程保持原布局。先盘点并初始化工程，再由 `BuildToffeeDUT` 使用 Picker 和所选仿真器编译，原生包位于 `{OUT}/dut/<DUT>/`。见[单元测试仿真器指南](15_simulators.md)。
 - `formal:formal` 从原始 RTL 或工作区的 `<DUT>_RTL` 整理 `<DUT>/`，不继承单元测试用例和模拟器接口。执行所需 EDA 工具仍须由操作者配置。
 - 未声明准备钩子的工作流安全复制指定源目录；例如增量单元测试应选择已有测试工作区。复制排除 `.ucagent`、`.git`、虚拟环境等，拒绝越界文件链接和目录链接。
 
@@ -138,7 +142,7 @@ Super/Sub 的 **Messages** 只展示本级模型交互：任务和指导、模�
 
 下方 **Console** 直接显示系统运行输出，没有 HTTP 页签、System 小标题或分类切换栏。保留工具 INFO、已输出的 DEBUG、普通打印、多行诊断、命令输出及警告/错误，沿用原有格式；模型终端回显不重复加入。HTTP 事件不进入 Super/Sub 的 Console 或 Messages，但启用日志时仍写入所属 Agent 的系统日志文件。
 
-Console 保留滚动位置和自动跟随状态。`clear` / Shift-Right 只清当前展示，不删除日志文件。显式命令及其响应直接显示在 Console；指导文本实际交付模型后进入 Messages。Global 首页仍展示自身对话与 Agent 树，Web 保留自己的实时视图。
+Console 保留滚动位置和自动跟随状态。`clear` 或输出区获焦时的 Shift-Right 只清当前展示，不删除日志文件；输入行获焦时 Shift-Right 用于选择文本。显式命令及其响应直接显示在 Console；指导文本实际交付模型后进入 Messages。Global 首页仍展示自身对话与 Agent 树，Web 保留自己的实时视图。
 
 | 操作 | 用途 |
 | --- | --- |
@@ -156,7 +160,7 @@ Console 保留滚动位置和自动跟随状态。`clear` / Shift-Right 只清�
 | Ctrl-Up/Down 或 Ctrl-K/J | 在 Super/Sub 页面调整上下分区 |
 | F1 / Ctrl-T | 在 Super/Sub 页面查看快捷键 / 选择主题 |
 
-Super 页面可直接输入 `status`、`task_status` 等已注册 Console 命令，也支持 `/status` 形式；其他普通文本作为补充指令，在安全的规划边界交付。Sub 页的补充指令交给父 Super，不直接改写正在运行的 Sub 任务。Super 页的 Ctrl-C 暂停该 Super 的执行并保留进程，其他 Super 继续运行；Sub 的暂停或取消在父 Super 页面执行。
+Super 页面可直接输入 `status`、`task_status` 等已注册 Console 命令，也支持 `/status` 形式；其他普通文本作为补充指令，在安全的规划边界交付。Sub 页的补充指令交给父 Super，不直接改写正在运行的 Sub 任务。Sub 不能单独暂停或取消：父 Super 页按 Ctrl-C 会暂停整个 Super（包括其 Sub），由 Global 用 `ContinueSuper` 或在父页输入 `loop` 恢复。要结束整个执行，回到 Global 输入 `/cancel TASK_ID` 或请 Global 调用 `CancelSuper`。
 
 ## 从另一终端查看
 

@@ -63,7 +63,7 @@ workspace/Adder/
     └── README.md
 ```
 
-准备命令保留 RTL、规格和相对 include 路径。单元测试工作流会先盘点输入、初始化工程，再在构建阶段通过 `BuildToffeeDUT` 调用 Picker 和 Verilator。复杂 DUT 可通过 `--config <文件>` 登记规格和构建配方，构建配置见[仿真器指南](../02_usage/15_simulators.md)；各工作流的用途和操作见[单元测试工作流指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。
+准备命令保留 RTL、规格和相对 include 路径。新工程默认用 DUT 名作为 RTL 顶层名。工作流启动后会盘点输入、初始化工程，再在构建阶段通过 `BuildToffeeDUT` 调用 Picker 和 Verilator。各工作流的用途和操作见[单元测试工作流指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。
 
 ## 2.3 配置模型
 
@@ -88,7 +88,9 @@ ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend opencode --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
-`--loop` 在 TUI 就绪后开始执行；省略它时，可以在控制台输入 `loop` 或 `loop "补充要求"`。再次打开同一任务时，使用相同的工作区、DUT 和输出目录。
+顶层名不同或需要多个源文件时，按[仿真器指南](../02_usage/15_simulators.md)登记构建配方，将 `--config <文件>` 加到上面的 `ucagent toffee-ut` 启动命令。`prepare-workspace` 不接受这个参数。
+
+`--loop` 在 TUI 就绪后开始执行；省略它时，可以在控制台输入 `loop` 或 `loop "补充要求"`。续跑时用相同的工作区、DUT、工作流、配置和输出目录重复启动命令，跳过准备步骤，以保留工作区内的输入修改。源码示例用 `make continue_Adder ARGS='--tui --loop'`，重新传入[原有 Make 参数](../02_usage/15_workspaces.md)。
 
 ## 2.5 运行中干预
 

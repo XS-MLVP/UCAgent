@@ -47,10 +47,9 @@ These limits apply to display and replay. They do not truncate model context, Ch
 - Esc:
   - Closes the help panel if it is open.
   - Returns to the latest message when the Message panel has focus.
-  - Exits pagination while browsing Console output.
-  - Clears pending text when the input line has focus.
+  - In a single task, clears the draft when the input line has focus, even while paging.
 - Tab: Focus the input or complete the command. Press repeatedly to browse candidates. Shift+Tab moves to the previous focusable widget.
-- Shift+Left: Clears the input line.
+- Shift+Left / Shift+Right: Select text when the input line has focus. With output focus, Shift+Right clears the display but does not delete log files.
 
 **Panel Resizing**
 
@@ -64,9 +63,8 @@ These limits apply to display and replay. They do not truncate model context, Ch
   - If Output is in paginated mode, scrolls the output;
   - Otherwise, used for command history navigation (places historical commands into the input line, which can be edited and executed with Enter).
 - PageUp / PageDown: Pages through the Console Output.
-- Shift+Right: Clears the Console Output.
 
-In pagination mode the input prompt shows `<Up/Down: scroll, Esc: exit>`. Press Esc to resume following the latest output.
+Press PageDown to the end to resume following the latest output and keep your draft. See [Global Agent](13_global_agent.md) for Esc behavior on Super/Sub pages.
 
 **Messages Panel Operations**
 
@@ -108,7 +106,7 @@ messages_config max_tokens 131072
 
 `status` displays the message compression status using only three compact fields: `ProviderTokens` displays server-side cumulative tokens as `input/output/total`, `Context` displays estimated tokens and message count as `current value/threshold`, and `Compression` displays the reason for the most recent compression and the size before and after. If the server does not return usage, `ProviderTokens` displays `unavailable`; use `messages_config` to view detailed configuration.
 
-Message and Console Output follow the latest content by default. Scroll manually with the mouse wheel or keyboard, then scroll to the end or press Esc to resume following.
+Messages and Console Output follow the latest content by default. After scrolling manually, scroll to the end to resume following. Check the focus before pressing Esc: it clears drafts when the input line has focus.
 
 ## Using with Web Master
 

@@ -47,10 +47,9 @@ CLI 任务输入使用与 LangChain 一致的简洁展示文本，完整任务�
 - Esc：
   - 若帮助面板已打开，关闭帮助面板；
   - Message 面板获焦时，退出手动滚动并返回末尾；
-  - Console 正在分页时，退出分页；
-  - 在输入行取消当前输入。
+  - 单任务的输入行获焦时，即使正在分页也会清空当前输入。
 - Tab：聚焦输入行，或在输入行中补全命令；连续按 Tab 可浏览候选项。Shift+Tab 切到上一个可聚焦控件。
-- Shift+Left：清空输入行。
+- 输入行获焦时，Shift+Left / Shift+Right 选择文本。输出区获焦时，Shift+Right 清除当前显示，不删除日志文件。
 
 **面板大小调整**
 
@@ -64,9 +63,8 @@ CLI 任务输入使用与 LangChain 一致的简洁展示文本，完整任务�
   - 若 Output 在分页模式，用于滚动输出；
   - 否则用于命令历史导航（将历史命令放入输入行，可编辑后回车执行）。
 - PageUp / PageDown：在 Console Output 中翻页浏览。
-- Shift+Right：清空 Console Output。
 
-分页模式下，命令输入行提示 `<Up/Down: scroll, Esc: exit>`；按 Esc 恢复跟随最新输出。
+分页时，按 PageDown 翻到末尾可恢复跟随最新输出并保留输入草稿。Super/Sub 页面的 Esc 行为见 [Global Agent](13_global_agent.md)。
 
 **Messages 面板操作**
 
@@ -108,7 +106,7 @@ messages_config max_tokens 131072
 
 `status` 只用三个紧凑字段显示消息压缩状态：`ProviderTokens` 按 `input/output/total` 显示服务端累计 token，`Context` 按 `当前值/阈值` 显示预估 token 和消息数，`Compression` 显示最近一次压缩的原因和前后规模。服务端未返回 usage 时，`ProviderTokens` 显示 `unavailable`；详细配置使用 `messages_config` 查看。
 
-Message 和 Console Output 默认跟随最新内容。用鼠标滚轮或快捷键可以手动浏览；滚动到末尾或按 Esc 即可恢复跟随。
+Messages 和 Console Output 默认跟随最新内容。手动浏览后滚动到末尾可恢复跟随。按 Esc 时先确认焦点所在：输入行获焦时会清空草稿。
 
 ## 与 Web Master 协同使用
 

@@ -19,57 +19,19 @@ UCAgent 内置了常用的 Checker，但在真实项目中往往需要额外的�
 - 实现 `do_check(self, is_complete=False, **kwargs)` 并用 docstring 说明检测目标。返回 `(通过与否, 结果)`；第一项是 `bool`，第二项可用字符串、字典或列表描述结果。
 
 
-#### 示例
-
-定义一个判断文件中是否有Jimmy字符串的检查器：
-
-```python
-#coding=utf-8
-
-from ucagent import Checker
-
-class MyChecker(Checker):
-    """Check a short text about Jimmy."""
-
-    def __init__(self, joke_file, word_count_min, word_count_max, **kwargs):
-        """Store the workspace-relative path and length limits from YAML."""
-        super().__init__()
-        self.joke_file = joke_file
-        self.word_count_min = word_count_min
-        self.word_count_max = word_count_max
-        self.set_human_check_needed(kwargs.get("need_human_check", False))
-
-    def do_check(self, is_complete=False, **kwargs) -> tuple[bool, dict]:
-        """Check that the joke mentions Jimmy and meets the length limits."""
-        joke_path = self.get_path(self.joke_file)
-        try:
-            with open(joke_path, 'r', encoding='utf-8') as f:
-                joke = f.read().strip()
-            if "jimmy" not in joke.lower():
-                return False, {"error": "The joke must mention Jimmy."}
-            if len(joke) < self.word_count_min:
-                return False, {"error": f"Joke is too short. Min word count is {self.word_count_min}."}
-            if len(joke) > self.word_count_max:
-                return False, {"error": f"Joke is too long. Max word count is {self.word_count_max}."}
-            return True, {"joke": joke}
-        except (OSError, UnicodeError) as e:
-            return False, {"error": str(e)}
-```
+[`MyChecker.do_check`](my_checker.py) 每次重读 `joke.md`，检查是否包含 `Jimmy`（不区分大小写）以及去掉首尾空白后是否为 100–200 个字符。修复指引放在 `error_code`、`error`、`artifact` 和 `next_action` 中，便于从 `failure_summary` 定位问题。
 
 ### 使用步骤
 
-1. 将上面的类实现保存为新目录中的 `my_checker.py`。仓库中的旧示例没有调用基类构造函数，直接加载会在 Checker 初始化时报错。
-2. 在 `joke.yaml` 中配置 Checker 名称及其参数，例如目标文件、最小/最大字数及是否需要人工确认。
-3. 从本目录开始，用新工作区启动 TUI 和 MCP 服务。把 `<checker_directory>` 换成第 1 步的目录：
+1. 安装 UCAgent 后，在 `examples/CustomChecker/` 用新工作区启动 TUI 和 MCP 服务：
 
     ```bash
-    example_dir="$PWD"
-    cd "<checker_directory>" || exit 1
     workspace=$(mktemp -d)
-    ucagent "$workspace" UFO --config "$example_dir/joke.yaml" --append-py-path "$PWD" \
-      --backend blank --tui --mcp-server --mcp-server-port -1
+    ucagent "$workspace" fish --config ./joke.yaml --append-py-path "$PWD" \
+      --backend blank --no-embed-tools --tui --mcp-server --mcp-server-port -1
     ```
 
-4. 在 workspace 根目录创建 `joke.md`，然后在 TUI 控制台执行 `tool_invoke Check`。根据输出结果修改 `joke.md`，验证不同输入。
+2. 在控制台执行 `tool_invoke Check`，应看到 `JOKE_UNREADABLE`。用 `mcp_server_status` 查询地址，等 `state` 为 `ready` 后，把 `endpoint.url` 加 `/mcp` 交给[外部客户端](../../docs/content/01_start/03_mcp_mode.md)。
+3. 让客户端按 `CurrentTips` 的要求用 `EditTextFile` 创建工作区根的 `joke.md`。再次调用 `Check`：缺少 Jimmy 时返回 `JOKE_CHARACTER_MISSING`，长度不符时返回 `JOKE_LENGTH`。修正后用 `SetCurrentStageJournal` 记录工作，再调用 `Complete`。
 
-本目录 Makefile 的 `mcp_joke` 会先清空 `output/` 下的非隐藏内容，并从本目录加载旧 Checker。使用上述命令可验证新实现并保留已有结果。
+`make mcp_joke` 也会加载同一示例，但会清空本目录 `output/` 下的非隐藏内容。需要保留已有结果时使用上面的临时工作区。

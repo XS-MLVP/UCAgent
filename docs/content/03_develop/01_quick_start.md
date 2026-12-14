@@ -66,7 +66,7 @@ stage:
 
 字段说明：
 
-- `applications: []` 让这个配置只使用框架，不加载默认的单元测试应用。
+- `applications: []` 让这个配置只使用框架，不加载默认应用 ToffeeUT。
 - `ex_tools` 注册外部工具类的完整导入路径。
 - `template_overwrite` 提供 `{PROJECT}` 等自定义模板值；`output` 指定工作区内的产物目录，对应 `{OUT}`，可以用 `--output` 覆盖。
 - `mission.prompt.system` 为整个任务提供系统提示。
@@ -113,6 +113,6 @@ PYTHONPATH=.. python3 ../../../ucagent.py . Calculator \
   --backend langchain --tui --loop
 ```
 
-`make test` 通过真实阶段装配验证示例工具和 Checker，并检查 Markdown 格式门禁。`PYTHONPATH=..` 让工作区外的 `my_tools` 和 `my_checkers` 可导入；`--guide-doc-path` 把指导文件带入工作区。分析文档生成在 `quickstart_workspace/documents/Calculator_analysis.md`。
+在仓库中，`make test` 装配的是自带的 `mini.yaml`，验证示例工具、Checker 和 Markdown 格式检查。后面的 `ucagent` 命令才加载新建的 `quickstart.yaml`。`PYTHONPATH=..` 让工作区外的 `my_tools` 和 `my_checkers` 可导入；`--guide-doc-path` 把指导文件带入工作区。分析文档生成在 `quickstart_workspace/documents/Calculator_analysis.md`。
 
 启动后，可用 `task_status`、`current_tips` 和 `tool_list` 查看进度和工具。`Check` 可用于预检；记录阶段日志后，用 `Complete` 执行最终验收。两阶段配置和外部 Code Agent 的连接方式见 [Mini 示例](08_mini_example.md)。

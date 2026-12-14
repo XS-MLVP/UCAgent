@@ -27,7 +27,7 @@ UCAgent 是一个基于大语言模型的自动化硬件验证 AI 代理，专�
 - Linux / macOS，Python 3.11+，Git
 - 内存建议 4GB 以上，实际需求取决于 DUT 规模
 - 本文示例使用 OpenCode，需完成安装、登录和模型配置。其他 Code Agent 的接入方式见 [MCP 文档](https://ucagent.open-verify.cc/content/01_start/03_mcp_mode/)。
-- 依赖工具：Picker([https://github.com/XS-MLVP/picker](https://github.com/XS-MLVP/picker))
+- Adder 构建需要 Picker、Verilator（含 `verilator_coverage`）、CMake、Make、C++ 编译器和 Python 开发头文件。激活下方虚拟环境后，运行 `python -m pip install uc-picker`，并按[安装指南](https://ucagent.open-verify.cc/content/01_start/00_installation/)检查工具链。
 
 以下命令在 Bash 中执行（其他 Shell 可先运行 `bash` 切换），`python3` 须为 3.11 或更高版本。先完成上述 Code Agent 和依赖工具的准备，再启动验证。
 
@@ -123,7 +123,7 @@ make multi  # 打开 Global 对话界面，等待输入验证任务
 make test_Adder  # 准备 workspace/Adder 并自动开始 Adder 单任务验证
 ```
 
-这两个入口默认使用 OpenCode。`make test_Adder` 会准备工作区并自动开始验证；示例有意保留了位宽缺陷，可用于观察缺陷发现过程。更多 Make 参数见 `make help`。
+两个入口默认使用 OpenCode。`make test_Adder` 重新复制输入但不重置阶段进度；全新验证请使用空工作区。保留现有输入续跑用 `make continue_Adder ARGS='--tui --loop'`。Adder 有意保留位宽缺陷；若用例失败，请核对逐例结果和 CASE 报告，区分 DUT 缺陷与安装、构建或仿真器配置问题。更多 Make 参数见 `make help`。
 
 ## 工作流选择
 
@@ -179,10 +179,9 @@ Global 中输入“继续任务 task-000001”（替换为实际任务 ID）可�
 - `Ctrl+左/右`：调整左右面板宽度，也可用鼠标拖动分隔条。
 - `Ctrl+上/下`：调整执行界面的 Console 高度。
 - `Tab`：补全 Console 命令；`↑/↓`：浏览命令历史。
-- `PageUp / PageDown`：翻阅 Console 输出；`Esc`：退出翻页或关闭帮助，在 Super/Sub 页面返回上一级。
-- `Shift+左/右`：分别清空输入行 / Console 输出。
+- `PageUp / PageDown`：翻阅 Console 输出，翻到末尾恢复跟随。单任务输入行获焦时，`Esc` 会清空草稿；帮助打开时先关闭帮助。
 - `F1` / `Ctrl+T`：在执行界面查看快捷键 / 切换主题。
-- `Ctrl+C`：取消当前前台操作，空闲时保留界面。
+- `Ctrl+C`：在 Global 首页取消当前请求，在单任务界面请求取消前台操作，在 Super 页面请求暂停任务。Sub 需返回所属 Super 操作。
 - `Ctrl+Q`：在首页或单任务 TUI 返回 Console，任务继续运行；在 Super/Sub 页面返回上一级。
 
 ### 常用交互命令

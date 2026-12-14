@@ -42,11 +42,11 @@ ucagent toffee-ut workspace/Adder Adder --agent-mode single \
 
 Leave Terminal A waiting after the command above, without entering `loop`. Codex uses the login and model configuration in Terminal B; see the [Codex documentation](https://developers.openai.com/codex/extend/mcp).
 
-For a tool-only service, omit `--tui`. Without `--loop` or an explicit model command, the service waits for clients and does not create or probe the main model. Enabled embedding/review capabilities retain their requirements; see [Runtime Control](../02_usage/10_runtime_control.md).
+For a text console, replace `--tui` with `--human`. Omitting both starts a service without an interactive console. Without `--loop` or an explicit model command, the service waits for clients and does not create or probe the main model. Enabled embedding/review capabilities retain their requirements; see [Runtime Control](../02_usage/10_runtime_control.md).
 
-Terminal A listens on `127.0.0.1:5000` by default. If the port is already in use, pass `--mcp-server-port <port>` and use the same port in the client configuration.
+Run `mcp_server_status` in Terminal A's TUI or text console. Once `state` is `ready`, copy `endpoint.url`. The actual port may differ if the default port `5000` is busy or you specified `--mcp-server-port -1`.
 
-Configure Codex in Terminal B. For manual integration, edit `~/.codex/config.toml`:
+In Terminal B, edit `~/.codex/config.toml`. Set `url` to the actual `endpoint.url` with `/mcp` appended, for example:
 
 ```toml
 [mcp_servers.ucagent]
@@ -69,13 +69,13 @@ After the client starts, ask it to read the role and task information before exe
 Use RoleInfo to get role information, then CurrentTips to identify the current stage. Use UCAgent's ReadTextFile to read the stage's reference_files so the reads are recorded, then complete the stage's verification work. Keep all file operations within the current workspace.
 ```
 
-If the Code Agent pauses, first check `task_status` and `current_tips` in Terminal A, fix the issues, and then enter a continuation prompt in the client. MCP client configuration formats vary; please refer to the client documentation. You only need to point the address to the `/mcp` endpoint.
+Check that `CurrentTips` returns the same stage guidance as `current_tips` in Terminal A. If tools are missing or the stage differs, check the task's actual port and `/mcp` path, reconnect, and refresh the tool list. If execution pauses, check `task_status` and `current_tips` in Terminal A, fix the problem, then ask the client to continue.
 
 ## 3.4 Ports, Permissions, and Security
 
 - In single mode, `--mcp-server-no-file-tools` omits the file operation group but retains basic `ReadTextFile`, stage, and registered extension tools. It is usable only when the final tool set meets workflow requirements; native client tools do not count as MCP tools.
 - `--mcp-server` additionally exposes the file operation tool group. `--no-write` restricts writes by UCAgent tools; permissions for the client's own file tools must be configured separately.
-- The standalone listener does not require authentication and binds to `127.0.0.1` by default. For remote access, explicitly set `--mcp-server-host` and restrict access at the network layer.
+- The standalone listener does not require authentication and binds to `127.0.0.1` by default. For remote access, explicitly set `--mcp-server-host` and restrict access at the network layer. When binding to `0.0.0.0`, remote clients must replace `127.0.0.1` in `endpoint.url` with a reachable server address, keeping the actual port and `/mcp` path.
 - The client URL must match the listener's host, port, and `/mcp` path. If the connection fails, first check UCAgent logs and port usage, then check the client configuration.
 
 MCP calls share the instance's tools and stage rules, but are not Console/HTTP command submissions and do not automatically receive runtime API operation IDs. See [Runtime Control](../02_usage/10_runtime_control.md) for interface and cancellation boundaries.

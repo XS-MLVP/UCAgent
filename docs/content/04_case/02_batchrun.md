@@ -27,8 +27,8 @@ ucagent toffee-ut workspaces/mux Mux --backend opencode --tui --loop --exit-on-c
 
 MCP 批处理通常有两个终端：
 
-1. 启动 `ucagent toffee-ut <workspace> <DUT>` 时传入 `--backend blank --mcp-server --mcp-server-port -1 --exit-on-completion`，由客户端通过 MCP 使用验证和文件工具；
-2. Code Agent 连接启动日志中的 `/mcp` 地址，在每轮停止时通过 hook 获取下一条提示。
+1. 启动 `ucagent toffee-ut <workspace> <DUT>` 时传入 `--backend blank --no-embed-tools --mcp-server --mcp-server-port -1 --human --exit-on-completion`，由客户端通过 MCP 使用验证和文件工具；
+2. 在 UCAgent 控制台输入 `mcp_server_status`，等 `state` 为 `ready` 后，将 `endpoint.url` 加上 `/mcp` 作为 Code Agent 的连接地址。每轮停止时由 hook 获取下一条提示。
 
 在当前任务的 workspace 内运行：
 
@@ -44,7 +44,7 @@ ucagent --hook-message 'continue|quit'
 
 在 shell hook 中应正确引用包含空格的提示词；通过 tmux 转发时，显式指定目标 pane。不同 Code Agent 的 hook schema 和 timeout 单位不同，请以客户端文档为准。
 
-Claude Code 的 MCP 添加命令示例（将 `5000` 替换为启动日志中的实际端口）：
+Claude Code 的 MCP 添加命令示例（将 `5000` 替换为 `endpoint.port` 的实际值）：
 
 ```bash
 claude mcp add --transport http ucagent http://127.0.0.1:5000/mcp
@@ -68,6 +68,6 @@ claude mcp add --transport http ucagent http://127.0.0.1:5000/mcp
 - **任务没有自动退出**：确认阶段全部通过、Agent 调用了 `Exit`，并传入了 `--exit-on-completion`。
 - **Hook 没有触发**：先单独运行 `ucagent --hook-message 'continue|quit'` 检查输出，再检查客户端 hook 命令、tmux pane 和权限。
 - **MCP 连接失败**：核对 `--mcp-server-port`、客户端 `/mcp` 地址、host、防火墙和客户端超时。
-- **重复执行覆盖结果**：给每次任务分配独立 workspace 或带时间戳的结果目录；不要把旧的 `output/` 当成全局临时目录。
+- **重复执行覆盖结果**：每个独立任务使用不同的 workspace，分别保存进度和 ToffeeUT 结果（默认位于各自的 `ut_project/results/`）。
 
 先跑通单个任务，再把同一命令放进批处理；需要并行而非串行时，参见[多实例并发执行](01_multirun.md)。

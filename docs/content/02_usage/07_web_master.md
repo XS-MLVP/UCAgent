@@ -154,16 +154,16 @@ docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8
 
 ### 4.1 标准流程
 
-文件浏览默认从 Master 管理工作区开始；`launch.file_browser_roots` 可指定额外输入目录。源码示例目录需要显式加入该配置。源码运行和安装包均不会在 UCAgent 安装目录中创建浏览目录。
+Launch 文件浏览默认从 Master 管理工作区开始。建议在 `launch.file_browser_roots` 中列出所需目录的绝对路径；相对路径按 Master 的启动目录解析。有效目录替换默认浏览根，若没有有效目录则仍使用管理工作区。
 
-1. 创建 Launch Workspace
-2. 上传或导入 RTL/Spec/Requirement/Config 文件
+1. 打开 **Launch**，等待自动预留工作区并核对 **Workspace ID** 和 **Reserved Path**
+2. 上传或导入 RTL/Spec/Requirement/Config 文件。普通文件按类别和文件名保存，不保留父目录。含相对引用或同名文件的工程可用 **Select On Server** 选择服务器上的 `.f` 文件列表，保留其原位置，并检查列表中的路径和 include 目录
 3. 标记 **Main RTL**（或添加 `.f` 文件列表）和 **Verification Needs**，解析或手动填写顶层模块
 4. 选择 DUT 名称、模块与 Picker 仿真器后执行编译
-5. 检查命令预览并启动托管任务
+5. 在 **Launch Settings → Config Path** 选择预设，检查命令预览并启动托管任务
 
 内置预设使用 `applications`：**UT**（单元测试）选择 `toffee-ut:ut`，**Formal** 选择 `formal:formal`。
-通过 `--application` 选择工作流基线，另选 YAML 作为用户配置。产物目录留空时采用工作流默认值。使用 **Formal** 时，先安装对应应用和 FormalMC，在 **Output Directory** 填写 `formal_test`，并确认命令预览包含 `--output formal_test`。
+命令预览用 `--application` 表示选定的工作流基线，另选 YAML 作为用户配置。产物目录留空时采用工作流默认值。使用 **Formal** 时，先安装对应应用和 FormalMC，在 **Output Directory** 填写 `formal_test`，并确认命令预览包含 `--output formal_test`。
 
 编译区的 **Picker Simulator** 使用横向单选勾选项，按 `launch.default_args.simulator` 列表顺序显示，默认勾选第一个可用仿真器。默认优先级为 `[verilator, vcs, gsim, uvs]`；例如优先使用 VCS，可配置：
 
@@ -188,7 +188,7 @@ Launch 默认设置 `mcp_server: true`、`mcp_server_no_file_tools: false`，为
 
 普通任务工作流可以用 `runtime_options.required_mcp_tools` 声明必需的 MCP 工具名列表，默认空列表表示没有额外要求。MCP 启动前检查最终工具集合；缺失必需工具时返回缺失项与恢复方式。多 Agent 监督器的 MCP 端点按委派权限提供工具，不套用业务工作流的这份清单。
 
-默认配置只影响新启动的任务。已有任务需先暂停执行，在该任务自己的 Console 中停止 MCP，再使用 `start_mcp_server`（不带 `--no-file-ops`）按原 host/port 启动；确认 `mcp_server_status` 的 `no_file_ops` 为 false，并让客户端重新连接、发现工具后继续。仅刷新 Launch 页面不会更新运行中任务的工具列表。
+默认配置只影响新启动的任务。已有任务先暂停，在任务 Console 用 `mcp_server_status` 记下当前监听主机和实际端口，再用 `stop_mcp_server` 停止 MCP。用 `start_mcp_server <host> <port>` 按原地址启动，省略 `--no-file-ops`。再次查询状态，等 `state` 为 `ready` 后按实际地址重新连接 `/mcp`，刷新客户端工具列表并确认所需的文件工具可用。
 
 Docker、Docker Swarm 和 Kubernetes 启动会保留 Master 已解析的应用来源。本地应用项目及清单声明的额外 Python 导入目录会挂载到容器中的相同绝对路径；已有覆盖这些路径的挂载会复用。使用 `UCAGENT_MASTER_SOURCE` 时，仓库内应用的挂载来源按该宿主机路径换算。运行节点必须能访问这些宿主机目录，镜像仍需安装应用依赖；安装态应用则继续按 ID 从镜像中加载。
 

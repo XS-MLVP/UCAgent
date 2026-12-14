@@ -30,7 +30,7 @@ changed_files
 
 ## 3. Checking, Fixing, and Continuing
 
-1. Confirm that the previous model or tool operation has ended. Read `failure_summary`, if present, focusing on `artifact`, `location`, `expected`, and `next_action`. If there is no summary, inspect the raw Checker result. Use `tool_invoke Check {"stage_args":{"full_output":true}}` to run a check and request its full result.
+1. Confirm that the previous operation has ended. If `Check` returns `failure_summary`, read `error_code`, `error`, and `next_action`, then use `artifact`, `location`, and `expected` when present. For `UT_BATCH_PENDING`, `observed.items` lists up to 12 missing items and `observed.remaining` is the current batch's total missing count. Use them and the cited guide to complete the batch. Without a summary, inspect the raw result. Use `tool_invoke Check {"stage_args":{"full_output":true}}` to rerun the check and request its full result.
 2. Edit the files or fix the environment. Use the `RunToffee` example below to rerun a single case if needed.
 3. Re-check:
 
@@ -38,14 +38,14 @@ changed_files
 tool_invoke Check
 ```
 
-4. After `check_pass: true`, record the stage journal and try to complete the stage. If the result only advances to the next batch, finish the remaining batches first:
+4. If `progress_summary.status` is `batch_advanced`, the batch passed. Read `success` and the next batch's `diagnostic` under `progress_summary.progress`. Handle `UT_BATCH_PENDING` as above. For `UT_SOURCE_REVIEW_PENDING`, review `observed.changed_sources` and `observed.invalid_entries`, follow `next_action`, and call `Check` again. Once `check_pass: true`, record the stage journal and try to complete the stage:
 
 ```text
 tool_invoke SetCurrentStageJournal {"journal":"Fixed the fixture; the affected tests and Check pass","mode":"append"}
 tool_invoke Complete
 ```
 
-`Complete` requires a stage journal and reruns validation for the stage. Use `ReadTextFile` if it reports unread references. If it requests skill evidence, follow the [skill usage flow](08_skill.md#usage-flow-and-evidence). For a required human review, approve it as described below, then retry `Complete`.
+`Complete` requires a stage journal and reruns validation for the stage. For unread references, call `tool_invoke ReadTextFile {"path":"<reported-path>"}` once for every workspace-relative path in `observed.unread_files`, then retry `Complete`. If skill evidence is missing, resume the Agent and have it follow the [skill usage flow](08_skill.md#usage-flow-and-evidence). For a required human review, approve it as described below, then retry `Complete`.
 
 5. Wait for the preceding tool calls to finish, then choose one way to resume the Agent loop:
 
@@ -84,7 +84,7 @@ hmcheck_pass Checked specifications and test coverage
 hmcheck_fail Need to add boundary cases
 ```
 
-After approving, retry `Complete` manually or use this command to approve and ask the Agent to continue in one step:
+Choose one of the two commands above. After rejection, enter `loop Add boundary cases and recheck` to have the Agent revise and retest. `loop` resumes execution but does not approve the stage. Confirm the rejection with `hmcheck_cstat`, approve with `hmcheck_pass`, then run `Complete`, or approve and continue in one step:
 
 ```text
 hmcheck_pass_and_continue Confirmed
@@ -156,4 +156,4 @@ Use `--web-terminal` when you need browser and local terminals at the same time.
 
 ## 8. Recovery Principles {#8-recovery-principles}
 
-UCAgent saves stage history in the workspace. After confirming that the old UCAgent and Code Agent have stopped, restart with the same workspace, DUT, workflow, and configuration. Read `task_status` and `current_tips` to confirm the restored stage and remaining work, then enter `loop` or let the external Agent continue. Keep `.ucagent/`, test reports, and workflow artifacts when recovering a task.
+UCAgent saves stage history in the workspace. After confirming that the old UCAgent and Code Agent have stopped, restart with the same workspace, DUT, workflow, configuration, and output directory. If you specified `--output`, pass the same value again to locate the original project artifacts. Read `task_status` and `current_tips` to confirm the restored stage and remaining work, then enter `loop` or let the external Agent continue. Keep `.ucagent/`, test reports, and workflow artifacts when recovering a task.

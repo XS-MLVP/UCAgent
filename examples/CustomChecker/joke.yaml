@@ -1,6 +1,7 @@
 # CustomChecker 示例配置文件
 
 applications: []
+write_dirs: [joke.md]
 
 mission:
   name: "讲关于{DUT}的笑话"
@@ -28,7 +29,7 @@ stage:
       - "笑话中必须有Jimmy这个角色"
       - "笑话内容要健康向上，适合小朋友听"
       - "笑话长度控制在100至200字以内"
-      - "将笑话写入到文件joke.md 中"
+      - "用 EditTextFile 将笑话写入工作区根目录的 joke.md，调用 Check，修正后用 SetCurrentStageJournal 记录日志，再调用 Complete"
     output_files:
       - "joke.md"
     checker:

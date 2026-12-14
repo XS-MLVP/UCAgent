@@ -101,6 +101,8 @@ stage:
 框架传入当前 `cfg`，自定义构造函数可显式接收，也可像上面的实现一样用 `**kwargs` 接收。
 列表字段按层整体替换，复制配置时要写出完整的 Checker 列表。
 
+若启动时报 `clss` 无法解析，短名称须是已激活插件通过 `Plugin.checkers` 注册的类名或框架内置名称。完整的 `module.Class` 直接按路径导入，无需注册。按报错路径检查插件选择、`--append-py-path` 和 Python 依赖。
+
 ## 诊断结果
 
 通过时返回简洁的结果。失败时，如果能确定修复方法，返回一个有界的结构化诊断，至少包含：
@@ -131,7 +133,7 @@ return False, {
 Checker 可在显式诊断中附加 `progress: {"scope": "稳定的任务或批次标识", "remaining": 12}`。
 `scope` 为非空且不超过 200 字符的字符串，`remaining` 为非负整数，必须由当前输入和已验证产物计算。
 在同一失败诊断下，某个已记录范围的剩余量低于此前最小值时，阶段管理器重置重复失败计数。仅切换范围、回退后恢复到旧值或模型自报完成不算进展。这个字段不改变 Check/Complete 验收或模型执行预算。
-用于重复失败提示的身份由 Checker 名称和类、`error_code`、`location` 与 `failure_key` 决定；`artifact` 仅定位证据。`location` 和 `failure_key` 应稳定，避免用不断变化的运行编号。这个计数用于 `vmanager.checker_repeat_failures`，与[模型轮次停滞保护](03_workflow.md#9-循环停滞保护)的计数不同。
+重复失败提示按诊断中的 `error_code`、`location`、`failure_key` 及已有的 `checker_name`、`checker_class` 区分问题；`artifact` 仅定位证据。不要假设摘要一定带有 Checker 身份。不同检查可能报告相同位置和错误码时，用稳定的 `failure_key` 区分，避免放入不断变化的运行编号。这个计数用于 `vmanager.checker_repeat_failures`，与[模型轮次停滞保护](03_workflow.md#9-循环停滞保护)的计数不同。
 
 必要输入或能力缺失时，显式诊断可附加 `prerequisites: [{"kind": "file_exists", "value": "inputs/spec.md"}]`。它声明当前失败确实依赖该条件，不能照抄模型的 `stage_args`；multi 的恢复流程会独立探测条件是否缺失、是否有授权工具或其他角色能恢复。可使用已注册的条件类型，列表最多 20 项。`tool_available` 或 `capability_available` 必须对应任务真正必需的工具或能力。仅当前实际失败检查的声明有效；通过检查或切换阶段后不能沿用旧声明。普通输出缺失或实现困难不构成外部依赖。
 

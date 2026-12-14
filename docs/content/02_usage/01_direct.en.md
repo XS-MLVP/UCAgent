@@ -57,7 +57,7 @@ common:
       dims: 4096
 ```
 
-The configuration file supports environment variable placeholders in the form `$(NAME: default)`. For the hierarchical loading order, CLI override methods, and other model providers, see [Parameter Description](./03_option.md).
+The configuration file supports environment variable placeholders in the form `$(NAME: default)`. See [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for loading order and [Parameter Description](./03_option.md) for CLI overrides and other model providers.
 
 ## 2. Prepare the Workspace
 

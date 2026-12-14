@@ -86,7 +86,7 @@ Configuration is loaded in the following order, with later layers overriding ear
 1. `ucagent/setting.yaml`
 2. `~/.ucagent/setting.yaml`
 3. `ucagent/core/locales/<lang>.yaml`
-4. Task workflow baseline, selected from `applications` or supplied through `workflow_config_file`. This layer appends `mission.prompt.system` and `mission.prompt.tips.*`.
+4. Task workflow baseline, selected from `applications` or supplied through `workflow_config_file`. This layer appends `mission.prompt.system`, `mission.prompt.tips.always`, and `mission.prompt.tips.random`.
 5. Workspace `./.ucagent/setting.yaml`
 6. File specified by `--config` (defaults to `config.yaml` if omitted)
 7. CLI arguments and `--override`
@@ -94,6 +94,10 @@ Configuration is loaded in the following order, with later layers overriding ear
 When selecting an application workflow, its configuration baseline is inserted after the language default configuration and before the workspace configuration; see [Plugin Development and Release](09_plugins.md). User configuration is searched in the startup directory, `~/.ucagent/`, and the packaged `ucagent/launcher/presets/<lang>/`, in that order. Relative `--config` paths are not workspace-relative. When `--config` is omitted and no `config.yaml` exists, the other configuration layers are sufficient. An explicitly requested file must exist. Source and installed runtimes use these same rules without searching the package parent; pass an explicit path to configuration stored elsewhere.
 
 Later configuration layers replace each list as a whole, including `stage`, `checker`, and `reference_files`. Use `ref` and `expand` below to build a complete list from reusable stages.
+
+`applications` selects applications at startup; see [Application selection and composition](09_plugins.md#application-selection). The language layer defaults to `[toffee-ut]`. For framework-only execution, omit the application prefix and `--application`, then set `applications: []` in the workspace settings or `--config` file, or pass `--override 'applications=[]'`. An explicit CLI application list replaces the configured list.
+
+`workflow_config_file` is a configuration key or API argument for selecting a file baseline. Prefer an absolute path and avoid selecting a conflicting application workflow. The task launcher and `resolve_task_configuration` search for relative paths under `ucagent/core/locales/` and then the parent of the `ucagent` package. They also support the cross-application references below. Direct calls to `get_config(workflow_config_file=...)` resolve relative paths against the current working directory.
 
 The project root is resolved before workspace configuration discovery; its default is `<launch cwd>/workspace`. Explicit `--config` paths retain the search rules above. `{WORKSPACE}` in an executing workflow remains its actual execution directory: the project root for single and the Super workspace for multi. Changing the project root does not rename `{OUT}`. See [Project Workspaces](../02_usage/15_workspaces.md).
 

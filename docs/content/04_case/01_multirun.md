@@ -48,7 +48,7 @@ ucagent toffee-ut workspaces/mux Mux \
   --backend opencode --tui --loop
 ```
 
-如果由外部客户端驱动任务，使用 `--backend blank --mcp-server --mcp-server-port -1` 启动每个实例，省略 `--loop`，再连接启动日志显示的 `/mcp` 地址。参见 [MCP 接入](../01_start/03_mcp_mode.md)。
+如果由外部客户端驱动任务，使用 `--backend blank --no-embed-tools --mcp-server --mcp-server-port -1 --human` 启动每个实例，省略 `--loop`。在各实例的控制台输入 `mcp_server_status`，将对应的 `endpoint.url` 加上 `/mcp` 后交给各自的客户端。参见 [MCP 接入](../01_start/03_mcp_mode.md)。
 
 ## 4. 用 tmux 管理会话
 

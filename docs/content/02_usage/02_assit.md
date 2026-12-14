@@ -30,7 +30,7 @@ changed_files
 
 ## 3. 检查、修复和继续
 
-1. 确认前一个模型或工具操作已结束，再阅读 `Check` 的 `failure_summary`（如有），重点看 `artifact`、`location`、`expected` 和 `next_action`。没有摘要时查看原始 Checker 结果；也可用 `tool_invoke Check {"stage_args":{"full_output":true}}` 获取该次检查的完整结果。
+1. 确认前一个模型或工具操作已结束。若 `Check` 返回 `failure_summary`，先读 `error_code`、`error` 和 `next_action`，再结合可用的 `artifact`、`location` 和 `expected` 定位问题。`UT_BATCH_PENDING` 的 `observed.items` 最多列出 12 个缺项，`observed.remaining` 是当前批次缺项总数；按当前批次和提示中的指南补齐证据。没有摘要时查看原始结果；也可用 `tool_invoke Check {"stage_args":{"full_output":true}}` 重新检查并获取完整结果。
 2. 手动编辑文件或修复环境，必要时用本页的 `RunToffee` 示例复跑单个用例。
 3. 重新检查：
 
@@ -38,14 +38,14 @@ changed_files
 tool_invoke Check
 ```
 
-4. 返回 `check_pass: true` 后记录本阶段工作，再尝试完成。若结果仅表明已推进到下一批，先完成剩余批次：
+4. 若 `progress_summary.status` 为 `batch_advanced`，说明本批已通过。查看 `progress_summary.progress` 的 `success` 和下一批 `diagnostic`。`UT_BATCH_PENDING` 按上述缺项处理；`UT_SOURCE_REVIEW_PENDING` 则核对 `observed.changed_sources` 和 `observed.invalid_entries`，按 `next_action` 重新审阅并调用 `Check`。直到 `check_pass: true` 后，才记录本阶段工作并尝试完成：
 
 ```text
 tool_invoke SetCurrentStageJournal {"journal":"已修复 fixture，相关测试和 Check 均通过","mode":"append"}
 tool_invoke Complete
 ```
 
-`Complete` 要求当前阶段已有日志，并重新执行该阶段的验收。如果提示参考文件未读，用 `ReadTextFile` 读取列出的文件；如果要求技能证据，按[技能使用流程](08_skill.md#使用流程与证据)补齐。需要人工审核时，按下节确认后再次调用 `Complete`。
+`Complete` 要求当前阶段已有日志，并重新执行该阶段的验收。如果提示参考文件未读，对 `observed.unread_files` 中的每个工作区相对路径各输入一次 `tool_invoke ReadTextFile {"path":"<reported-path>"}`，再调用 `Complete`。如果要求技能证据，让 Agent 继续执行并按[技能使用流程](08_skill.md#使用流程与证据)补齐。需要人工审核时，按下节确认后再次调用 `Complete`。
 
 5. 等待前述工具调用完成，再选择一种方式继续 Agent 循环：
 
@@ -84,7 +84,7 @@ hmcheck_pass 已检查规格和测试覆盖
 hmcheck_fail 需要补充边界用例
 ```
 
-通过后可手动重试 `Complete`；也可以用下列命令批准并请求 Agent 继续：
+以上两条命令二选一。拒绝后，输入 `loop 请补充边界用例并重新检查` 让 Agent 修改并复验。`loop` 继续运行但不会批准阶段；用 `hmcheck_cstat` 确认拒绝仍有效，通过 `hmcheck_pass` 批准后再调用 `Complete`。也可用以下命令一步批准并续跑：
 
 ```text
 hmcheck_pass_and_continue 已确认
@@ -156,4 +156,4 @@ Master 的 Dashboard、Task 和 Agent 页面可以查看日志、阶段文件和
 
 ## 8. 恢复原则 {#8-恢复原则}
 
-UCAgent 会在工作区保存阶段历史。确认旧的 UCAgent 和 Code Agent 已停止后，用相同 workspace、DUT、工作流和配置重新启动。先执行 `task_status` 与 `current_tips`，确认恢复到的阶段和剩余工作，再输入 `loop` 或让外部 Agent 继续。不要为了“恢复”直接删除 `.ucagent/`、测试报告或工作流产物。
+UCAgent 会在工作区保存阶段历史。确认旧的 UCAgent 和 Code Agent 已停止后，用相同的工作区、DUT、工作流、配置和输出目录重新启动。若上次指定了 `--output`，请再次传入原值，以便找到同一工程的产物。先执行 `task_status` 与 `current_tips`，确认恢复到的阶段和剩余工作，再输入 `loop` 或让外部 Agent 继续。恢复时保留 `.ucagent/`、测试报告和工作流产物。

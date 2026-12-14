@@ -158,16 +158,16 @@ Recommendations:
 
 ### 4.1 Standard Workflow
 
-File browsing defaults to the Master management workspace. Set `launch.file_browser_roots` to expose other input directories, including a source checkout's examples. Neither source nor installed execution creates browsing directories in the UCAgent installation.
+The Launch file browser defaults to the Master management workspace. List the required directories as absolute paths in `launch.file_browser_roots`. Relative paths resolve against Master's startup directory. Valid directories replace the default; if none are valid, the browser uses the management workspace.
 
-1. Create a Launch Workspace
-2. Upload or import RTL/Spec/Requirement/Config files
+1. Open **Launch**, wait for automatic workspace reservation, and verify the **Workspace ID** and **Reserved Path**
+2. Upload or import RTL/Spec/Requirement/Config files. Ordinary files retain only their category and basename. For relative includes or duplicate basenames, use **Select On Server** to pick a server-side `.f` filelist in place and check its paths and include directories
 3. Tag **Main RTL** (or add a `.f` filelist) and **Verification Needs**, then parse or enter the top module
 4. Select the DUT name, module, and Picker simulator, then execute compilation
-5. Check the command preview and launch the hosted task
+5. Choose a preset under **Launch Settings → Config Path**, check the command preview, and launch the hosted task
 
 Built-in presets use `applications`: **UT** (unit testing) selects `toffee-ut:ut`, and **Formal** selects `formal:formal`.
-`--application` selects the workflow baseline; optional YAML supplies user configuration. Leave output blank to use the workflow default. For **Formal**, install the application and FormalMC, enter `formal_test` in **Output Directory**, and confirm that the command preview contains `--output formal_test`.
+The command preview shows the selected workflow baseline as `--application`; optional YAML supplies user configuration. Leave output blank to use the workflow default. For **Formal**, install the application and FormalMC, enter `formal_test` in **Output Directory**, and confirm that the command preview contains `--output formal_test`.
 
 The compilation form's **Picker Simulator** displays inline radio choices in the order of the `launch.default_args.simulator` list and selects the first available simulator. The default priority is `[verilator, vcs, gsim, uvs]`. To prefer VCS, for example, configure:
 
@@ -192,7 +192,7 @@ Launch defaults to `mcp_server: true` and `mcp_server_no_file_tools: false`, sta
 
 Task workflows can declare required MCP tool names in `runtime_options.required_mcp_tools`; the default empty list adds no requirements. Before MCP starts, the final tool set is checked, and missing tools produce a diagnostic with recovery instructions. Multi-agent supervisor MCP endpoints expose tools according to delegation permissions and do not apply this task-workflow list.
 
-These defaults affect newly launched tasks only. For an existing task, pause execution, stop MCP in that task's own Console, and restart it with `start_mcp_server` on the original host/port without `--no-file-ops`. Confirm that `mcp_server_status` reports `no_file_ops` as false, then reconnect the client and rediscover tools before continuing. Refreshing the Launch page alone does not update a running task's tool list.
+These defaults affect newly launched tasks only. For an existing task, pause execution and run `mcp_server_status` in its Console to record the listening host and actual port before calling `stop_mcp_server`. Run `start_mcp_server <host> <port>` on the original address without `--no-file-ops`. Check the status again. Once `state` is `ready`, reconnect to `/mcp` at the reported address, refresh the client's tool list, and check that the required file tools are available.
 
 Docker, Docker Swarm, and Kubernetes launches retain the application providers resolved by Master. Local application projects and additional Python import directories declared in their manifests are mounted at the same absolute paths inside the container; existing mounts covering those paths are reused. With `UCAGENT_MASTER_SOURCE`, mount sources for repository applications are translated to that host checkout. Execution nodes must have access to those host directories, and images must still contain application dependencies. Installed applications continue to resolve by ID inside the image.
 

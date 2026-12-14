@@ -63,7 +63,7 @@ workspace/Adder/
     └── README.md
 ```
 
-Preparation preserves the RTL, specifications, and relative include paths. The unit testing workflow inventories inputs, initializes the project, then invokes Picker and Verilator through `BuildToffeeDUT` during the build stage. For a complex DUT, use `--config <file>` to register its specifications and build recipe. See the [simulator guide](../02_usage/15_simulators.md) for build configuration and the [unit testing workflow guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md) for task recipes.
+Preparation preserves the RTL, specifications, and relative include paths. A new project defaults the RTL top to the DUT name. Once launched, the workflow inventories inputs, initializes the project, then invokes Picker and Verilator through `BuildToffeeDUT` during the build stage. See the [unit testing workflow guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md) for task recipes.
 
 ## 2.3 Configure the Model
 
@@ -88,7 +88,9 @@ ucagent toffee-ut workspace/Adder Adder --agent-mode single \
   --backend opencode --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
-`--loop` starts execution after the TUI is ready. If you omit it, enter `loop` or `loop "additional requirements"` in the console. To reopen the same task, use the same workspace, DUT, and output directory.
+If the top name differs or you need multiple source files, register a build recipe as shown in the [simulator guide](../02_usage/15_simulators.md). Add `--config <file>` to the `ucagent toffee-ut` launch command above. `prepare-workspace` does not accept this option.
+
+`--loop` starts execution after the TUI is ready. If you omit it, enter `loop` or `loop "additional requirements"` in the console. To resume, repeat the launch command with the same workspace, DUT, workflow, configuration, and output directory. Skip preparation to preserve local input edits. For the source example, use `make continue_Adder ARGS='--tui --loop'` with your [original Make overrides](../02_usage/15_workspaces.md).
 
 ## 2.5 Intervention During Execution
 

@@ -29,7 +29,7 @@ python -m ucagent "$workspace" IFU --config examples/Gencov/GenCov/gencov.yaml \
   --backend blank --tui --no-embed-tools --mcp-server --mcp-server-port -1
 ```
 
-客户端连接启动日志中的 `/mcp` 地址。[Makefile](../Makefile) 的 `gencov_mcp_IFU` 目标会禁用 MCP 文件工具；当前工作流要求用 `ReadTextFile`/`EditTextFile` 读写文件，因此用上面的命令启动。
+在 TUI 控制台输入 `mcp_server_status`，等 `state` 为 `ready` 后，用 `endpoint.url` 加 `/mcp` 连接客户端。[Makefile](../Makefile) 的 `gencov_mcp_IFU` 目标会禁用 MCP 文件工具；当前工作流要求用 `ReadTextFile`/`EditTextFile` 读写文件，因此用上面的命令启动。
 
 ## 查看结果
 
@@ -43,4 +43,4 @@ python "$workspace/IFU/gencov/check_tp_consistency.py" \
   --cov "$workspace/coverage/IFU_fcov.sv"
 ```
 
-脚本比较两边的 `CK-` 标签集合，缺失或多出标签时返回非零。它不编译 SystemVerilog，也不验证采样逻辑。工作流中的 `IFU` 是目录和产物前缀；集成前应核对生成的 `bind` 指向 [`bosc_Ifu.sv`](../IFU/rtl/bosc_Ifu.sv) 中实际声明的模块 `bosc_Ifu`。
+脚本比较两边的 `CK-` 标签集合，缺失或多出标签时返回非零。它不编译 SystemVerilog，也不验证采样逻辑。`IFU` 是目录和产物前缀。生成初稿时将骨架中的 `RTL_TOP` 替换为 [`bosc_Ifu.sv`](../IFU/rtl/bosc_Ifu.sv) 中声明的 `bosc_Ifu`，集成前核对绑定以 `bind bosc_Ifu IFU_fcov u_IFU_fcov (` 开头。

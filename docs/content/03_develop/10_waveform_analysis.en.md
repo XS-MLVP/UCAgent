@@ -6,10 +6,21 @@
 By default, `RunToffee` attempts to record registered native DUTs that support recording. It publishes recordings under the project's `results/<run-id>/waveforms/` (the default project directory is `ut_project/`). Each case fixture calls `toffee_register_dut(dut)` before advancing simulation and calls `Finish()` at teardown. To capture again, pass the exact node in `targets` and set `waveforms: true` in the `RunToffee` request.
 
 1. Get the exact pytest node ID, including any parameter suffix, from `cases.json`. For example, call `WaveInfo(test_case_name="testbenches/queue/tests/test_response.py::test_order")` for the signal catalog and recorded time range. `signal_query` supports dotted paths, `*`, `**`, `{a,b}`, and `/regex/`; use `signal_offset` and `signal_limit` to page through results.
-2. When a case has multiple recordings, pass the returned project-relative `waveform` path. The default selects applicable targeted or full-run evidence. Pass `run="results/<run-id>"` to inspect an exact archived run with current inputs.
-3. Choose exact signal names from the catalog and pass `signal_groups`, `begin_time` (inclusive), and `end_time` (exclusive). These are native recorded timestamps; align logged cycles using actual clock transitions, handshakes, and transaction identity. A query is limited to 32 signals and 512 events. X/Z values are retained.
+2. The default selects applicable targeted or full-run evidence. Pass `run="results/<run-id>"` to inspect an exact archived run with current inputs. If multiple recordings are listed, pass the returned project-relative `waveform` path. If none are listed, check `waveform_errors`. Multiple instances of the same DUT package in one case prevent unique attribution. Preserve the original failure, use one independent instance of that package per case, and rerun the affected node to capture new evidence.
+3. Choose exact paths from `signals` and pass `signal_groups` and a half-open window. Given the catalog response `catalog`, use `catalog.begin_time <= begin_time < end_time <= catalog.end_time + 1`. Use the upper bound to include changes at the last timestamp. Use recording timestamps and map log cycles to them using actual clock edges, handshakes, and transaction identity.
 
-`WaveInfo` reads the selected case recording without restarting simulation. The running workflow's `guide_doc/ut_waveform.md` and `guide_doc/ut_results.md` describe Bug evidence and review. For a targeted DesignWithPPA RTL check that returns `rtl_debug.waveform`, `InspectDesignWaveform` uses the same signal-catalog and time-window parameters.
+For example, pass the following arguments to `WaveInfo`, substituting actual node, signal, and time values. Include at least one signal each in `inputs` and `outputs`. For combinational logic, `clocks` can be empty. `internal` is optional. Select up to 32 signals across all groups, listing each path only once. `timeline` records the initial snapshot and subsequent changes at up to 512 timestamps in total. Changes at the same time share one `values` row, preserving X/Z.
+
+```json
+{
+  "test_case_name": "testbenches/queue/tests/test_response.py::test_order",
+  "signal_groups": {"clocks": ["TOP.clk"], "inputs": ["TOP.in_data"], "outputs": ["TOP.out_data"]},
+  "begin_time": 80,
+  "end_time": 131
+}
+```
+
+`WaveInfo` reads the selected case recording without restarting simulation. The running workflow's `guide_doc/ut_waveform.md` and `guide_doc/ut_results.md` describe Bug evidence and review. When a targeted DesignWithPPA RTL check returns `rtl_debug.waveform`, pass that workspace-relative path as the required `waveform` argument to `InspectDesignWaveform`. Use the same signal-catalog and time-window parameters, omitting `test_case_name` and `run`.
 
 ## Readers and browser viewers
 
@@ -29,7 +40,7 @@ The browser obtains configured extensions from `GET /api/waveform/viewers`. When
 
 Metadata uses `schema_version: 1` and includes the sibling `waveform_file` name, `signals`, `source_files`, and `dut_python_path`. Use an empty list for unknown associated sources and `null` for an unknown DUT Python entry. File paths are relative to the JSON directory and must stay inside the workspace after resolving symlinks. Optional `test_file` and `test_case` identify the file and exact test node. When a time window is present, `start`, `end`, and `cursor` use nonnegative decimal strings in native timestamps to avoid JavaScript integer rounding. Metadata is capped at 1 MiB and 64 distinct signals.
 
-The tool-generated `integrity_hmac` binds the metadata content and workspace-relative path. The workspace's absolute path selects a key under the service user's `~/.ucagent/waveform_keys/`. Editing the JSON or moving the workspace can invalidate it. CMD verifies the signature before routing the viewer, returning Surfer settings, or creating an Xpra session. If the recording remains but its viewer metadata is invalid, back up and move aside the invalid sibling JSON before creating an ordinary viewer entry from the original recording. Viewer metadata does not replace `WaveInfo`'s verification of the run, case, and artifact.
+The viewer service generates `integrity_hmac` when writing metadata to bind its content and workspace-relative path. `WaveInfo` does not create viewer JSON. The workspace's absolute path selects a key under the service user's `~/.ucagent/waveform_keys/`. Editing the JSON or moving the workspace can invalidate it. CMD verifies the signature before routing the viewer, returning Surfer settings, or creating an Xpra session. If the recording remains but its viewer metadata is invalid, back up and move aside the invalid sibling JSON before creating an ordinary viewer entry from the original recording. Viewer metadata does not replace `WaveInfo`'s verification of the run, case, and artifact.
 
 ## Configure Viewers
 

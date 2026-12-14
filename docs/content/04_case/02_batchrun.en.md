@@ -27,8 +27,8 @@ ucagent toffee-ut workspaces/mux Mux --backend opencode --tui --loop --exit-on-c
 
 MCP batching typically involves two terminals:
 
-1. Start `ucagent toffee-ut <workspace> <DUT>` with `--backend blank --mcp-server --mcp-server-port -1 --exit-on-completion` so the client can use the workflow and file tools over MCP.
-2. Connect the code agent to the `/mcp` URL in the startup log. At each stop, its hook retrieves the next prompt.
+1. Start `ucagent toffee-ut <workspace> <DUT>` with `--backend blank --no-embed-tools --mcp-server --mcp-server-port -1 --human --exit-on-completion` so the client can use the workflow and file tools over MCP.
+2. In the UCAgent Console, run `mcp_server_status`. Once `state` is `ready`, append `/mcp` to `endpoint.url` for the code agent's connection. At each stop, its hook retrieves the next prompt.
 
 Run this command from the current task's workspace.
 
@@ -44,7 +44,7 @@ The format of `--hook-message` is `[config_file.yaml::]continue_key[|stop_key]`:
 
 In shell hooks, quote prompts containing spaces and specify the target pane if forwarding through tmux. Hook schemas and timeout units differ across Code Agents; refer to your client's documentation.
 
-Example command to add MCP for Claude Code (replace `5000` with the port in the startup log):
+Example command to add MCP for Claude Code (replace `5000` with the actual `endpoint.port`):
 
 ```bash
 claude mcp add --transport http ucagent http://127.0.0.1:5000/mcp
@@ -68,6 +68,6 @@ Batch scripts should stop or enter a clear failure queue upon encountering failu
 - **Task does not exit automatically**: Verify that all phases passed, the Agent called `Exit`, and `--exit-on-completion` was passed.
 - **Hook not triggered**: First run `ucagent --hook-message 'continue|quit'` alone to check output, then verify the client hook command, tmux pane, and permissions.
 - **MCP connection fails**: Check `--mcp-server-port`, client `/mcp` address, host, firewall, and client timeout.
-- **Repeated execution overwrites results**: Assign an independent workspace or a result directory with a timestamp to each task; do not treat old `output/` as a global temporary directory.
+- **Repeated execution overwrites results**: Give each independent task a separate workspace for its progress and ToffeeUT results (under `ut_project/results/` by default).
 
 Run a single task first, then add the same command to the batch; for parallel instead of serial execution, see [Multi-instance Concurrent Execution](01_multirun.md).

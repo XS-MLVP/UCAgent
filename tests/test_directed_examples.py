@@ -12,6 +12,7 @@ from unittest.mock import Mock
 import pytest
 
 from ucagent import VerifyAgent
+from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.runtime.host import RuntimeHost
 from ucagent.util.workspace_cleanup import clean_project
 
@@ -19,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_mini_workflow_assembly(tmp_path, monkeypatch):
-    """Resolve both stages, register the example tools, and exercise each Markdown gate."""
+    """Check the rendered reading requirements and actionable document diagnostics."""
     example = ROOT / 'examples/MiniWorkflow'
     monkeypatch.syspath_prepend(str(example))
     shutil.copytree(example / 'Calculator', tmp_path / 'Calculator')
@@ -32,18 +33,135 @@ def test_mini_workflow_assembly(tmp_path, monkeypatch):
     try:
         assert {'CountWords', 'ExtractSections'} <= {tool.name for tool in agent.test_tools}
         first, second = agent.stage_manager.stages
+        manager = agent.stage_manager
+        read = agent.get_tool_by_name('ReadTextFile')
+        read.invoke({'path': 'guide_doc/project_analysis_guide.md'})
+        failure = manager.check(0)['failure_summary']
+        assert failure['error_code'] == 'REFERENCE_FILES_UNREAD'
+        assert failure['observed']['unread_files'] == ['Calculator/README.md']
+        read.invoke({'path': 'Calculator/README.md'})
+        failure = manager.check(0)['failure_summary']
+        assert failure['error_code'] == 'WORD_COUNT_INPUT_MISSING'
+        assert failure['artifact'] == 'documents/Calculator_analysis.md'
         for stage, suffix in ((first, 'analysis'), (second, 'documentation')):
             checker, = [c for c in stage.checker if type(c).__name__ == 'MarkdownFormatChecker']
             document = tmp_path / f'documents/Calculator_{suffix}.md'
             document.parent.mkdir(exist_ok=True)
             document.write_text('first\nsecond\\nthird')
             ok, result = checker.do_check()
-            assert not ok and result['line'] == 2
+            assert not ok and result['location'] == f'documents/Calculator_{suffix}.md:2'
+            assert result['error_code'] == 'MARKDOWN_ESCAPED_NEWLINE'
             document.write_text('first\nsecond\nthird')
             assert checker.do_check()[0]
+        failure = manager.check(0)['failure_summary']
+        assert failure['error_code'] == 'WORD_COUNT_BELOW_MINIMUM'
+        assert failure['observed']['counted_units'] == 3
+        (tmp_path / 'documents/Calculator_analysis.md').write_text('word ' * 500)
+        assert manager.check(0)['check_pass']
+        inputs = tmp_path / 'Calculator'
+        inputs.rename(tmp_path / 'saved')
+        failure = manager.check(0)['failure_summary']
+        assert failure['error_code'] == 'REQUIRED_INPUT_UNAVAILABLE'
+        assert failure['artifact'] == 'Calculator/README.md'
+        (tmp_path / 'saved').rename(inputs)
+        read.invoke({'path': 'Calculator/README.md'})
+        manager.set_current_stage_journal('Reviewed the README and prepared the analysis.')
+        manager.complete(0)
+        assert manager.get_current_stage() is second
+        read.invoke({'path': 'documents/Calculator_analysis.md'})
+        read.invoke({'path': 'guide_doc/documentation_template.md'})
+        document = tmp_path / 'documents/Calculator_documentation.md'
+        template = (example / 'guide_doc/documentation_template.md').read_text()
+        canonical = template.split('```markdown\n', 1)[1].split('```', 1)[0]
+        headings = [line for line in canonical.splitlines() if line.startswith('## ')]
+        assert len(headings) == 4
+        path = {'file_path': 'documents/Calculator_documentation.md'}
+        extract = agent.get_tool_by_name('ExtractSections')
+        for replacement in (headings[0][:-1], f'```markdown\n\n{headings[0]}\n\n```', headings[1]):
+            document.write_text(canonical.replace(headings[0], replacement))
+            assert headings[0] not in extract.invoke(path)
+            failure = manager.check(1)['failure_summary']
+            assert failure['error_code'] == 'REQUIRED_SECTIONS_INVALID'
+        document.write_text(canonical)
+        extracted = extract.invoke(path)
+        assert all(heading in extracted for heading in headings)
+        assert 'Calculator_documentation.md' in agent.get_tool_by_name('CountWords').invoke(path)
+        assert manager.check(1)['check_pass']
+        for invalid in (str(document), '../outside.md'):
+            assert headings[0] not in extract.invoke({'file_path': invalid})
     finally:
         host.request_shutdown()
         assert host.wait(3)['instance'] == 'closed'
+
+
+def test_custom_checker_stage(tmp_path, monkeypatch):
+    """Exercise the documented CustomChecker through stage validation and file tools."""
+    example = ROOT / 'examples/CustomChecker'
+    monkeypatch.syspath_prepend(str(example))
+    agent = VerifyAgent(str(tmp_path), 'fish', None, config_file=str(example / 'joke.yaml'),
+                        no_embed_tools=True, no_history=True,
+                        cfg_override=[{'common.agent.backend.key_name': 'blank'},
+                                      {'common.agent.langfuse.enable': False}])
+    host = RuntimeHost(agent)
+    host.start()
+    try:
+        manager = agent.stage_manager
+        write = agent.get_tool_by_name('EditTextFile')
+        assert manager.check(0)['failure_summary']['error_code'] == 'JOKE_UNREADABLE'
+        for content, code in [('Fish', 'JOKE_CHARACTER_MISSING'), ('Jimmy', 'JOKE_LENGTH'),
+                              ('Jimmy' + 'x' * 196, 'JOKE_LENGTH')]:
+            write.invoke({'path': 'joke.md', 'content': content})
+            failure = manager.check(0)['failure_summary']
+            assert failure['error_code'] == code and failure['artifact'] == 'joke.md'
+            assert failure['next_action']
+        for length in (100, 200):
+            write.invoke({'path': 'joke.md', 'content': 'JIMMY ' + 'x' * (length - 6)})
+            assert manager.check(0)['check_pass']
+        manager.set_current_stage_journal('Verified the example stage and its length boundaries.')
+        assert manager.complete(0)['complete']
+    finally:
+        host.request_shutdown()
+        assert host.wait(3)['instance'] == 'closed'
+
+
+def test_gencov_checks_the_task_workspace_from_another_directory(tmp_path, monkeypatch):
+    """Exercise the rendered checker command with a separate launch directory and custom output."""
+    example = ROOT / 'examples/Gencov/GenCov'
+    workspace = tmp_path / 'task'
+    (workspace / 'IFU/gencov').mkdir(parents=True)
+    (workspace / 'IFU/spec').mkdir()
+    shutil.copy(example / 'check_tp_consistency.py', workspace / 'IFU/gencov')
+    (workspace / 'IFU/spec/IFU_verification_plan.hvp').write_text('feature CK-SAMPLE')
+    monkeypatch.chdir(tmp_path)
+    agent = VerifyAgent(str(workspace), 'IFU', 'checks', config_file=str(example / 'gencov.yaml'),
+                        no_embed_tools=True, no_history=True,
+                        cfg_override=[{'common.agent.backend.key_name': 'blank'},
+                                      {'common.agent.langfuse.enable': False}])
+    try:
+        stage = next(s for s in agent.stage_manager.stages if s.name == 'consistency_check')
+        checker, = [c for c in stage.checker if type(c).__name__ == 'BashScriptChecker']
+        coverage = workspace / 'checks/IFU_fcov.sv'
+        coverage.parent.mkdir(exist_ok=True)
+        coverage.write_text('// CK-OTHER')
+        assert not checker.do_check()[0]
+        assert 'CK-SAMPLE' in (coverage.parent / 'tp_consistency_report.md').read_text()
+        coverage.write_text('// CK-SAMPLE')
+        assert checker.do_check()[0]
+    finally:
+        agent._startup_cleanup.close()
+
+
+def test_custom_tool_local_and_mcp():
+    """The checked-in no-argument tool must work locally and over MCP."""
+    import asyncio
+    from examples.CustomTools.my_tools import MyCustomTool
+
+    tool = MyCustomTool()
+    expected = 'MyCustomTool has been executed successfully.'
+    assert tool.invoke({}) == expected
+    converted = to_mcp_tool(tool)
+    assert converted.parameters['properties'] == {}
+    assert asyncio.run(converted.fn()) == expected
 
 
 @pytest.fixture

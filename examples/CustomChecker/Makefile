@@ -19,6 +19,6 @@ clean:
 	rm output -rf
 
 mcp_joke: init
-	$(CMD) output/ $(DUT) --config ./joke.yaml -hm --tui --mcp-server-no-file-tools --no-embed-tools -app `pwd`
+	$(CMD) output/ $(DUT) --config ./joke.yaml --backend blank --tui --mcp-server --mcp-server-port -1 --no-embed-tools -app "$(CURDIR)"
 
 .PHONY: init clean

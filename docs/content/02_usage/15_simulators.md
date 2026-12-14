@@ -19,12 +19,16 @@
 ```yaml
 runtime_options:
   ut_native_build_recipe:
-    simulator: vcs
-    source_file: Adder/Adder.v
-    top: Adder
+    simulator: verilator
+    source_file: Alu/rtl/Alu.sv
+    top: AluCore
+    filelist: [Alu/rtl/Decoder.sv]
+    include_dirs: [Alu/include]
 ```
 
-`source_file` 等输入路径相对于任务工作区；登记配方后调用 `BuildToffeeDUT()` 即可使用它。也可通过 `runtime_options.ut_simulator` 单独选择后端，再向 `BuildToffeeDUT` 提供输入。复用已编译包时，将 `runtime_options.ut_dut_package` 设为包目录的工作区相对路径；显式配置的后端须与包一致。切换后端时重新编译 DUT。
+示例中 DUT 名是 `Alu`，主文件的顶层模块叫 `AluCore`，因此显式设置 `top`；新工程默认使用 DUT 名。所有路径相对于准备好的任务工作区。将额外的 `.v` / `.sv` 源文件逐个列入 `filelist`，把头文件搜索目录列入 `include_dirs`。单文件且无需额外头文件时可省略这两项。
+
+登记配方后调用 `BuildToffeeDUT()`，不要再传覆盖参数。也可通过 `runtime_options.ut_simulator` 单独选择仿真器，再向 `BuildToffeeDUT` 提供输入。复用已编译包时，将 `runtime_options.ut_dut_package` 设为包目录的工作区相对路径；显式配置的仿真器须与包一致。切换仿真器或修改 RTL、构建输入后，用新工作区或先归档原包再重新编译；工具不覆盖已有包。
 
 从 [Web Master](07_web_master.md) 启动时，导入 RTL 和规格，在 **Picker Simulator** 选择后端并编译，再用 **UT** 启动。后端置灰时检查 Master 进程的 `PATH`，然后点击 **Refresh**。编译、运行和查看可能在不同环境中执行；在相应环境中准备工具、动态库和许可证。
 

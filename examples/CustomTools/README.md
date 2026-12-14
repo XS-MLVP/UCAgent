@@ -7,7 +7,7 @@
 
 创建工具类时需要：
 - 从 `ucagent` 导入并继承 `UCTool`，设置唯一的 `name` 和明确的 `description`。
-- 实现 `_run` 并返回字符串或结构化数据。有入参时，用 Pydantic `BaseModel` 声明 `args_schema`。
+- 实现 `_run` 并返回字符串或结构化数据。MCP 要求 `args_schema` 是 Pydantic `BaseModel` 子类；无参数工具使用 `EmptyArgs`。
 
 #### 示例实现
 
@@ -15,13 +15,15 @@
 #coding=utf-8
 """Custom tools for UCAgent."""
 
-from ucagent import UCTool
+from pydantic import BaseModel
+from ucagent import EmptyArgs, UCTool
 
 
 class MyCustomTool(UCTool):
     """A custom tool that performs a specific task."""
     name: str = "MyCustomTool"
     description: str = "This tool performs a custom operation defined by the user."
+    args_schema: type[BaseModel] = EmptyArgs
 
     def _run(self, run_manager=None) -> str:
         """Return a sample result for a call with no arguments."""
@@ -30,7 +32,7 @@ class MyCustomTool(UCTool):
 
 #### 测试与验证
 
-在本目录用新工作区加载 [`my_tools.py`](my_tools.py)。本例只测试工具注册，使用框架模式并显式设置空阶段列表，无需 DUT 或模型配置：
+在本目录用新工作区加载 [`my_tools.py`](my_tools.py)。仓库文件可直接用于本地和 MCP 调用；无参数工具通过 `EmptyArgs` 声明 schema。以下命令使用框架模式并显式设置空阶段列表，无需 DUT 或模型配置：
 
 ```bash
 workspace=$(mktemp -d)
@@ -40,6 +42,6 @@ ucagent "$workspace" demo --override 'applications=[]' --override 'stage=[]' --b
 
 `--append-py-path`（`-app`）加入 Python 模块搜索目录，`--ex-tools`（`-et`）按模块路径和类名加载工具。
 
-在 TUI 控制台执行 `tool_list MyCustomTool` 确认工具已注册，再执行 `tool_invoke MyCustomTool`，应返回 `MyCustomTool has been executed successfully.`。需要通过 MCP 调用时，启动命令另加 `--mcp-server-no-file-tools --mcp-server-port -1`，并连接启动日志显示的 `/mcp` 地址。
+在 TUI 控制台执行 `tool_list MyCustomTool` 确认工具已注册，再执行 `tool_invoke MyCustomTool`，应返回 `MyCustomTool has been executed successfully.`。通过 MCP 调用时，启动命令另加 `--mcp-server-no-file-tools --mcp-server-port -1`。在控制台输入 `mcp_server_status`，等 `state` 为 `ready` 后，将 `endpoint.url` 加上 `/mcp` 作为客户端地址。
 
 本目录的旧 [Makefile](Makefile) 会清空 `output/` 下的非隐藏内容，且未显式关闭默认工作流；单独验证工具时使用以上命令。带参数的工具示例见[定制工具指南](../../docs/content/03_develop/05_customize.md)。

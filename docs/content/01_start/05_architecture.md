@@ -72,13 +72,13 @@ ToffeeUT 在主验证之外提供以下入口；第一次使用不必先执行�
 | `toffee-ut:fix` | 已有验收通过的复现记录，且操作者明确授权试修；在隔离副本中试修与复验，不替代全量回归 |
 | `toffee-ut:bug_review` | 从报告准备独立调试工作区；依赖独立插件环境的 `toffee-ut prepare-review`，框架主包的新手路径不提供此辅助命令 |
 
-这些入口的准备与阶段历史处理须按 [ToffeeUT 用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)执行。旧工程的迁移方式见 [UnitTest 迁移说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)。新建不同工作流任务时优先使用独立工作区；继续已有任务则保留原工作流、DUT 和输出目录。
+续跑受支持的任务时，保持工作区、DUT、工作流、配置和输出目录一致。切换工作流会开始新任务；如需复用受支持的 ToffeeUT 工程，按 [ToffeeUT 用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)备份进度并使用 `--no-history`。已退役的 UnitTest 必须按[迁移说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)在新工作区开始，旧进度和报告只供查阅。
 
 ### 扩展应用与 Global 选择
 
 Formal（形式化验证）、RTL2Spec（RTL 设计文档）、DesignWithPPA（设计与 PPA 迭代）和 ACT4（RISC-V 测试套件）在源码仓库中提供，不随框架 wheel 分发。安装或配置其发现路径后，还需满足各应用的工具要求。`--list-apps` 能发现应用，不代表已完成 EDA 工具和模型环境准备；扩展安装方式见[应用与插件](../03_develop/09_plugins.md)。
 
-Global 是自然语言任务入口，启动 Global 不会立即执行默认 UT。提交请求时可明确说“用 ToffeeUT 验证……”；新单元验证优先选择可用的 `toffee-ut:ut`，续跑沿用原任务工作流。可用目录与任务选择规则见 [Global Agent](../02_usage/13_global_agent.md)。
+Global 是自然语言任务入口，启动 Global 不会立即执行默认 UT。提交请求时可明确说“用 ToffeeUT 验证……”；新单元验证优先选择可用的 `toffee-ut:ut`，受支持任务续跑沿用原工作流。UnitTest 已退役，旧任务按迁移说明在新工作区开始。可用目录与任务选择规则见 [Global Agent](../02_usage/13_global_agent.md)。
 
 ## 配置与启动入口
 

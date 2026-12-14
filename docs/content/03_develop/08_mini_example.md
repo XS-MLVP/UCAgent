@@ -33,6 +33,8 @@ make run ARGS="--backend langchain --loop"
 `pip install -e .` 为此示例安装 `ucagent` 命令，使其能在子目录运行。`make test` 会在仓库内装配真实阶段并检查 Markdown 格式门禁。`make run` 会清理并创建 `output/`，复制 Calculator，再启动 UCAgent：
 
 ```bash
+mkdir -p output/Calculator
+cp Calculator/README.md output/Calculator/
 PYTHONPATH=. python3 ../../ucagent.py ./output/ Calculator \
   --config ./mini.yaml \
   --guide-doc-path ./guide_doc/ \
@@ -65,9 +67,9 @@ make run ARGS="--mcp-server --backend=codex"
 1. 读取分析文档和 `guide_doc/documentation_template.md`；
 2. 生成 `documents/Calculator_documentation.md`（相对于 workspace）；
 3. 使用 `ExtractSections` 查看标题层级；
-4. 用 `WordCountChecker` 验收 800–3000 字，用 `RequiredSectionsChecker` 检查「项目概述」「功能说明」「技术架构」「使用方法」四个二级标题，再用 `MarkdownFormatChecker` 检查换行。
+4. 用 `WordCountChecker` 验收 800–3000 字，用 `RequiredSectionsChecker` 按顺序精确核对「项目概述」「功能说明」「技术架构」「使用方法」四个二级标题，各出现一次，再用 `MarkdownFormatChecker` 检查换行。
 
-用 `ReadTextFile` 读取必需参考文件，用 `EditTextFile` 写入产物。可用 `Check` 预检，按返回的诊断修复；每个阶段都要先用 `SetCurrentStageJournal` 记录日志，再调用 `Complete` 验收并推进。
+用 `ReadTextFile` 读取参考文件，用 `EditTextFile` 写入产物。工具路径相对当前任务工作区。`reference_files` 核对匹配文件的阅读记录，`RequiredInputsChecker` 另行检查必读文件存在、可读且非空。按 `Check` 返回的诊断修复；每个阶段都要先用 `SetCurrentStageJournal` 记录日志，再调用 `Complete` 验收并推进。
 
 ## 4. 查看结果
 
@@ -106,6 +108,8 @@ cat output/documents/Calculator_documentation.md
 ### 增加 Checker
 
 在 `my_checkers.py` 中继承 `Checker`。构造函数先调用 `super().__init__()`，并能接收框架传入的 `cfg`（如使用 `**kwargs`）。在 `do_check` 中返回 `(bool, result)`，失败结果应包含稳定的 `error_code`、具体的 `error` 和 `next_action`。最后在阶段的 `checker` 列表中填入类的导入路径和参数。
+
+示例检查器的失败结果包含稳定错误码、具体产物和下一步动作。新增失败分支时保持同一结构，并用失败输入验证 `Check` 返回的 `failure_summary` 能指出下一步。
 
 ## 6. 进一步学习
 

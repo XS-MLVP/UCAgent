@@ -12,7 +12,7 @@ make test
 make run ARGS="--backend langchain --loop"
 ```
 
-在仓库中，`make test` 使用 pytest 在临时目录以 blank 后端装配两个阶段，检查工具注册和 Markdown 的换行判据，无需模型。独立复制本目录后，`make test` 只检查工具和检查器导入。`make run` 会重建本示例的 `output/`，复制 `Calculator/` 并启动 TUI。保留 `--backend langchain` 并省略 `--loop` 时，可在 TUI 中手动输入 `loop` 开始。
+在仓库中，`make test` 使用 pytest 在临时目录以 blank 后端装配两个阶段，检查工具、输入、字数、标题和换行，无需模型。独立复制本目录后，`make test` 只检查工具和检查器导入。`make run` 会重建本示例的 `output/`，复制 `Calculator/` 并启动 TUI。保留 `--backend langchain` 并省略 `--loop` 时，可在 TUI 中手动输入 `loop` 开始。
 
 Makefile 优先使用仓库内的 `ucagent.py`，独立复制本目录后则使用已安装的 `ucagent` 命令。它会把本目录加入 `PYTHONPATH`，供配置导入 `my_tools` 和 `my_checkers`。
 
@@ -22,7 +22,7 @@ Makefile 优先使用仓库内的 `ucagent.py`，独立复制本目录后则使�
 make run ARGS="--mcp-server --backend=codex"
 ```
 
-然后在另一个终端进入本示例的 `output/`，配置 Codex 连接 `http://127.0.0.1:5000/mcp`。需要用完整文件工具组中的 `EditTextFile` 写入产物；连接方法见 [MCP 接入](https://ucagent.open-verify.cc/content/01_start/03_mcp_mode/#33-手动双终端接入以-codex-为例)。
+在 UCAgent 控制台输入 `mcp_server_status`，等 `state` 为 `ready`，在 `endpoint.url` 末尾加 `/mcp`。在另一个终端进入本示例的 `output/`，配置 Codex 连接该地址。需要用完整文件工具组中的 `EditTextFile` 写入产物；连接方法见 [MCP 接入](https://ucagent.open-verify.cc/content/01_start/03_mcp_mode/#33-手动双终端接入以-codex-为例)。
 
 ## 阶段和结果
 
@@ -42,7 +42,7 @@ cat output/documents/Calculator_documentation.md
 
 - `mini.yaml`：`stage` 定义阶段，`checker` 定义验收；构造参数放在 `checker[].args` 中。
 - `my_tools.py`：`CountWords` 统计字数，`ExtractSections` 提取标题。
-- `my_checkers.py`：`WordCountChecker` 检查字数，`RequiredSectionsChecker` 检查必需章节，`MarkdownFormatChecker` 检查是否把换行误写成字面量 `\n`。自定义 Checker 的构造函数需要接收 `cfg`。
+- `my_checkers.py`：`RequiredInputsChecker` 核对必读资料，`WordCountChecker` 检查字数，`RequiredSectionsChecker` 按顺序精确匹配必需标题，`MarkdownFormatChecker` 检查是否把换行误写成字面量 `\n`。自定义 Checker 的构造函数需要接收 `cfg`。
 - `guide_doc/`：[项目分析指南](guide_doc/project_analysis_guide.md)和[项目文档模板](guide_doc/documentation_template.md)。
 - `Calculator/README.md`：输入项目说明。
 

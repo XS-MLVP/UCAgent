@@ -5,7 +5,7 @@ Choose either the pip release or source installation. Both share the model and R
 
 ## 1. System and input requirements
 
-- Python 3.11+, Linux / macOS; commands below use Bash/Zsh.
+- Linux / macOS; commands below use Bash/Zsh. Check `python3 --version` for Python 3.11 or newer. If the default is older, use an installed `python3.11` or newer interpreter to create the virtual environment. If Debian/Ubuntu reports missing `ensurepip`, install the matching venv package (for example, `sudo apt install python3.11-venv`) and recreate the environment.
 - Git for workspace history.
 - At least 4GB RAM is suggested; RTL compilation and simulation requirements depend on the DUT.
 - An accessible model service through OpenCode or a direct API connection; choose one method below.
@@ -90,9 +90,11 @@ picker --check
 verilator --version
 verilator_coverage --version
 cmake --version
+make --version
+c++ --version
 ```
 
-For `picker --check`, templates and Python/C++ resources must pass; other languages are optional. Open OpenCode separately and confirm the selected model can hold a conversation. Version checks do not replace an actual build or a model connection check.
+Inspect the output of `picker --check` for `[OK]` on templates and Python resources. For `mem_direct`, check C++ too. Unused language bindings are optional. The exit code alone cannot confirm that resources are present, and the command does not compile the DUT. Open OpenCode separately and confirm the selected model can hold a conversation. Verilator version requirements vary by Picker release; match them using the [Picker compatibility guide](https://github.com/XS-MLVP/picker/blob/master/doc/en/reference/compatibility.md).
 
 - Missing `ucagent`: pip users should reactivate the environment; source users can use Make or `python -m ucagent` from the repository root.
 - Model connection failure: check OpenCode authentication or the API URL, model, and credentials actually in use.

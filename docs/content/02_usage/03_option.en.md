@@ -16,7 +16,9 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 
 New direct tasks use `toffee-ut:ut` unless configured otherwise. Use `ucagent toffee-ut <workspace> <dut>` to select the application's default workflow, or `--application toffee-ut:ut` to select the exact workflow. Run `ucagent --list-apps` to see available applications. If a workspace shares its name with an application or subcommand, use a path beginning with `./`.
 
-`prepare-workspace` requires a preparation hook on the selected workflow. It accepts `--options '<JSON object>'` and `--timeout <seconds>` (default: 900). The tables below show the defaults under the built-in configuration; use `--help` for the full command syntax.
+Use an application ID from `--list-apps` as the prefix. An unknown prefix occupies the workspace position and may cause an extra-argument error. UnitTest is retired; prepare a new workspace using the [migration guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md).
+
+`prepare-workspace` requires a preparation hook on the selected workflow. It accepts `--options '<JSON object>'` (omit it or pass `{}` for `toffee-ut:ut`) and `--timeout <seconds>` (default: 900). The tables below show the defaults under the built-in configuration; use `--help` for the full command syntax.
 
 `clean-project` deletes one stopped project in full, defaulting to `workspace/`. See [Project cleanup](15_workspaces.md#cleaning-projects-and-development-caches).
 
@@ -199,8 +201,6 @@ ucagent toffee-ut workspace/Adder Adder --config config.yaml \
 
 `--override` is processed after YAML loading and accepts Python literals such as `True` or `['toffee-ut:ut']`. Quote the entire `key=value` argument in the shell; pass separate options for multiple overrides. YAML booleans use `true/false`. See [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for configuration priority and list replacement rules.
 
-For existing projects, see the [UnitTest migration notes (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md).
-
 ## Environment Variable Description
 
 Environment variables resolve `$(NAME: default)` placeholders in configuration files. A literal value in a later configuration layer replaces the resolved value from an earlier layer.
@@ -221,6 +221,7 @@ Environment variables resolve `$(NAME: default)` placeholders in configuration f
 | `OPENAI_TEMPERATURE` | OpenAI model temperature parameter | Not set |
 | `OPENAI_TOP_P` | OpenAI model top_p parameter | Not set |
 | `ANTHROPIC_MODEL` | Anthropic Claude model name | `claude-3-7-sonnet-20250219` |
+| `ANTHROPIC_BASE_URL` | Anthropic service URL for LangChain (`common.agent.anthropic.base_url`) | Placeholder; set the actual service URL |
 | `ANTHROPIC_AUTH_TOKEN` | Anthropic API key read by UCAgent (`common.agent.anthropic.api_key`) | None (must be configured) |
 | `GOOGLE_GENAI_MODEL` | Google Gemini model name | `gemini-2.5-pro` |
 | `GOOGLE_GENAI_API_KEY` | Google Generative AI API key | None (must be configured) |

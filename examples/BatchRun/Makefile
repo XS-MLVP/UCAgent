@@ -9,7 +9,7 @@ CFG ?=
 
 .PHONY: api_batch mcp_batch
 api_batch: backend_args := --backend langchain --loop
-mcp_batch: backend_args := --backend blank --mcp-server --mcp-server-host 127.0.0.1 --mcp-server-port -1
+mcp_batch: backend_args := --backend blank --mcp-server --mcp-server-host 127.0.0.1 --mcp-server-port -1 --human
 api_batch mcp_batch:
 	@mkdir -p "$(BATCH_OUTPUT)"
 	@set -eu; \
