@@ -432,6 +432,37 @@ def test_repeated_local_queries_on_read_only_workspace(project, waveform_input, 
             p.chmod(mode)
 
 
+def test_waveinfo_fixed_seed_ignores_newer_delta_for_another_seed(project, waveform_input):
+    """A targeted rerun without a recording must not hide the fixed seed's full capture."""
+    checked, sample = waveform_input
+    seed = checked["record"]["seed"]
+    node = sample["nodeid"]
+    delta = run_tests(project, "Block", targets=[node], seed=seed + 1, waveforms=False, line_coverage_required=False)
+    assert delta["ok"] and not delta["full_selection"], delta
+    cfg = Config({"seed": seed + 1, "runtime_options": {"ut_run_seed": seed}})
+    tool = WaveInfo(workspace=str(project), project="ut_project", dut="Block", cfg=cfg)
+    result = tool.invoke({"test_case_name": node, "signal_groups": sample["signal_groups"],
+                          "begin_time": 5, "end_time": 6})
+    assert result["ok"] and result["run"] == checked["record"]["run"], result
+    assert result["timeline"] == [{"time": 5, "values": sample["values"]}]
+
+
+def test_waveinfo_missing_fixed_seed_requires_explicit_archive(project, waveform_input):
+    """Only a fixed seed constrains implicit lookup, and a miss cannot issue an observation."""
+    checked, sample = waveform_input
+    other = checked["record"]["seed"] + 1
+    cfg = Config({"seed": other, "runtime_options": {"ut_run_seed": other}})
+    tool = WaveInfo(workspace=str(project), project="ut_project", dut="Block", cfg=cfg)
+    query = {"test_case_name": sample["nodeid"], "signal_groups": sample["signal_groups"],
+             "begin_time": 5, "end_time": 6, "at_time": 5}
+    missing = tool.invoke(query)
+    assert not missing["ok"] and "observation_id" not in missing, missing
+    run = checked["record"]["run"]
+    assert tool.invoke({**query, "run": run})["run"] == run
+    cfg.set_value("runtime_options.ut_run_seed", None)
+    assert tool.invoke(query)["run"] == run
+
+
 def test_waveinfo_archive_is_current_and_does_not_move_latest(project, waveform_input):
     """An explicit archived run is inspected in place and stale inputs cannot reuse it."""
     data, sample = waveform_input
