@@ -52,4 +52,4 @@ Use `make configure-show` to inspect saved values and `make -n WS=/path/to/works
 
 ## Proxy Credentials and Business Dependencies
 
-When proxy support is enabled, the parent setup validates HTTP(S) URLs and rejects embedded credentials. Supply secrets such as tokens at runtime and verify that tmux processes receive them. Remove tokens and authenticated URLs from shared logs. Check the version and capabilities of business dependencies in addition to their presence.
+The Builder skips proxy URLs with user information when reading environment defaults. Even with proxy support disabled, `make configure` rejects URLs containing credentials. For an authenticated proxy at runtime, use `make LOCAL_CONFIG=/dev/null` with explicit paths as shown in [the launch instructions](../02_usage/03_build_workflow.md#environment-startup-methods). Verify the actual tmux process receives the required runtime settings. Remove tokens and authenticated URLs from shared logs. Check the version and capabilities of business dependencies in addition to their presence.

@@ -55,7 +55,7 @@ Before completing a change, verify that implementation and documentation agree, 
 
 ## Entry Map from Command to Source Code
 
-The root Makefile's `run`, `run_eval_*`, and `run_inc` targets start UCAgent in the build workspace, loading the Builder's `config.yaml`, an evaluation YAML, and `inc.yaml` respectively. These files use `applications: []` and register the example's tools through `ex_tools`. The Makefile prepares the workspace, copies shared inputs, chooses the output root, sets `PYTHONPATH`, and passes the TUI and loop options. The main `run` target also starts the history permission guard. The evaluation and incremental entry points expect `workflow/` at the workspace root by default; use the default `OUT=.` for a build you intend to evaluate or update with those entry points.
+The root Makefile's `run`, `run_eval_*`, and `run_inc` targets start UCAgent in the build workspace, loading the Builder's `config.yaml`, an evaluation YAML, and `inc.yaml` respectively. These files use `applications: []` and register the example's tools through `ex_tools`. The Makefile prepares the workspace, copies shared inputs, sets `PYTHONPATH`, and passes the TUI and loop options. The main `run` target also starts the history permission guard. The parent uses `OUT=wfgen` by default to snapshot intermediate specifications. Keep the workspace root out of the snapshot because it contains the history directory. The initial build creates `workflow/` at the workspace root, where evaluation and incremental runs also find it.
 
 Key entry points can be located using the table below:
 

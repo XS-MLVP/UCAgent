@@ -67,14 +67,17 @@ cp ~/work/UCAgent/docs/content/04_case/03_workflow_builder/resource/workflow_bui
 
 ## 3. 检查环境
 
+首次使用时先按[环境配置](00_overview.md#环境配置)保存 Builder 的源码、虚拟环境和工作区路径到 `.workflow_builder/local.mk`。新终端先重新导出 `UCAGENT_HOME` 和 `UCAGENT_VENV`，再检查本例输入：
+
 ```bash
-cd ~/work/UCAgent/examples/workflow_builder
-python setup.py --check
+cd "$UCAGENT_HOME/examples/workflow_builder" || exit 1
+source "$UCAGENT_VENV/bin/activate" || exit 1
+make configure-check
 test -f ~/work/ucagent_tasks/docx/input/guide.md
 test -d ~/work/ucagent_tasks/docx/input/test_input
 ```
 
-未保存本机配置且默认路径不适用时，按[环境启动方式](../02_usage/03_build_workflow.md#环境启动方式)显式提供路径。环境检查通过后再启动。网络代理是否必需取决于模型服务；不要把 Token 写进 `guide.md` 或 `.workflow_builder/local.mk`。
+检查通过后再启动。网络代理是否必需取决于模型服务；不要把 Token 写进 `guide.md` 或本机路径配置。
 
 ## 4. 启动监督模式
 
@@ -103,14 +106,19 @@ find ~/work/ucagent_tasks/docx/workspace/workflow -maxdepth 2 -type f | head
 
 ## 6. 构建结束后的检查
 
+生成工作流使用独立的 `.workflow/local/environment.yaml`。首次在本机配置时运行下面的 `setup.py`，它还会更新 `Makefile` 和 `ucagent_setup.sh` 的配置区。后续可跳过这条命令。
+
 ```bash
-cd ~/work/ucagent_tasks/docx/workspace/workflow
-python setup.py --check
+source "$UCAGENT_VENV/bin/activate" || exit 1
+cd ~/work/ucagent_tasks/docx/workspace/workflow || exit 1
+python3 setup.py --non-interactive --set ucagent_home="$UCAGENT_HOME" \
+  --set ucagent_venv="$VIRTUAL_ENV" --set python="$VIRTUAL_ENV/bin/python"
+make configure-check
 make check
 make check_example
 ```
 
-这些命令使用生成工作流自己的 `setup.py` 和 Makefile。如果还没有配置生成工作流，先在同一目录执行 `make configure`。`make check` 包含静态检查和单元测试，`make check_example` 检查示例输入。构建阶段还会通过本地 MCP 验证工具调用；完整业务运行使用[运行评估](02_evaluate_workflow.md#运行评估)或生成工作流自己的 `make run TARGET=example`。检查失败时保留返回码和日志。
+`make configure-check` 执行生成工作流的 `python3 setup.py --check`。`make check` 包含静态检查和单元测试，`make check_example` 检查示例输入。构建阶段还会通过本地 MCP 验证工具调用；完整业务运行使用[运行评估](02_evaluate_workflow.md#运行评估)或生成工作流自己的 `make run TARGET=example`。检查失败时保留返回码和日志。
 
 ## 常见失败
 

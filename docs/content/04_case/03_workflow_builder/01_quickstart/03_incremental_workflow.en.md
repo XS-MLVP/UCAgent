@@ -50,9 +50,9 @@ If the change affected tools or Checkers, also review their unit tests. `make ch
 ## 4. View Results
 
 - `eval/incremental_report.json`: Current round's goals, execution status, checks, and unresolved issues.
-- `eval/applied_changes.json`: Actually deployed files, versions, and verification evidence.
+- `eval/applied_changes.json`: Deployed target paths, file hashes, approvals, and backup locations.
 - `tmp/inc_runs/current.json`: Current run ID and directory.
-- `tmp/inc_runs/<run-id>/`: This run's candidates, check receipts, and pre-deployment file backups.
+- `tmp/inc_runs/<run-id>/`: This run's candidates and pre-deployment backups. Look in `checks/` for command receipts.
 - `tmp/change_history/`: Backups made before a console restore; may also contain older archives.
 
 After completing the incremental process, re-run affected evaluation components. Old findings will not automatically become new conclusions just because files were modified. Aggregated reports can only form a true closure when reading a new round of evaluation results.

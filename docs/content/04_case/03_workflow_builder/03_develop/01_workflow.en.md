@@ -148,7 +148,7 @@ When modifying the state machine, prevent both extremes: running all expensive s
 
 Source location: `tools/workflow_evaluation_control/incremental.py`, symbol `deploy_incremental_changes()`.
 
-The deployer sequentially validates the workflow root, change id, current run/batch/attempt, approval freshness, mapped fields, candidate paths, target paths, and approval coverage. It then performs a projected semantic audit, saves each target old version, uses atomic replacement with temporary files in the same directory, and writes `applied_changes.json`. If failure occurs midway, rollback proceeds in reverse order.
+The deployer validates the workflow root, change ID, current run/batch/attempt, approval freshness, mapped fields, candidate paths, target paths, and approval coverage. Resolved targets must be unique within a deployment; combine edits to the same file into one candidate first. The deployer then audits the projected result, saves each original, replaces files atomically, and writes `applied_changes.json`. If deployment fails midway, rollback proceeds in reverse order.
 
 ```python
 backup = _archive_target(workspace, history_root, target_root, target)

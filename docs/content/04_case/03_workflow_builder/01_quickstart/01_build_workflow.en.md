@@ -67,14 +67,17 @@ cp ~/work/UCAgent/docs/content/04_case/03_workflow_builder/resource/workflow_bui
 
 ## 3. Check Environment
 
+On first use, follow [Environment Configuration](00_overview.md#environment-configuration) to save the Builder's checkout, virtual environment, and workspace paths in `.workflow_builder/local.mk`. In a new terminal, export `UCAGENT_HOME` and `UCAGENT_VENV` again before checking the sample inputs:
+
 ```bash
-cd ~/work/UCAgent/examples/workflow_builder
-python setup.py --check
+cd "$UCAGENT_HOME/examples/workflow_builder" || exit 1
+source "$UCAGENT_VENV/bin/activate" || exit 1
+make configure-check
 test -f ~/work/ucagent_tasks/docx/input/guide.md
 test -d ~/work/ucagent_tasks/docx/input/test_input
 ```
 
-If you have no saved configuration and the defaults do not apply, pass the paths explicitly as described in [Environment Startup Methods](../02_usage/03_build_workflow.md#environment-startup-methods). Start once the environment check passes. Whether you need a network proxy depends on the model service. Keep tokens out of `guide.md` and `.workflow_builder/local.mk`.
+Start once the checks pass. Whether you need a network proxy depends on the model service. Keep tokens out of `guide.md` and local path settings.
 
 ## 4. Start Supervised Mode
 
@@ -103,14 +106,19 @@ Do not terminate immediately due to a single long model call. Continuous failure
 
 ## 6. Post-Build Verification
 
+The generated workflow has its own `.workflow/local/environment.yaml`. The `setup.py` command below also updates the configuration blocks in `Makefile` and `ucagent_setup.sh`. Run it once per machine and skip it on subsequent checks.
+
 ```bash
-cd ~/work/ucagent_tasks/docx/workspace/workflow
-python setup.py --check
+source "$UCAGENT_VENV/bin/activate" || exit 1
+cd ~/work/ucagent_tasks/docx/workspace/workflow || exit 1
+python3 setup.py --non-interactive --set ucagent_home="$UCAGENT_HOME" \
+  --set ucagent_venv="$VIRTUAL_ENV" --set python="$VIRTUAL_ENV/bin/python"
+make configure-check
 make check
 make check_example
 ```
 
-These commands use the generated workflow's own `setup.py` and Makefile. If you have not configured the generated workflow, run `make configure` there first. `make check` runs static checks and unit tests; `make check_example` checks the bundled input. The build also validates tool calls through local MCP. To run the entire business workflow, choose [runtime evaluation](02_evaluate_workflow.md#running-evaluation) or run `make run TARGET=example` in the generated workflow. If a check fails, keep the exit code and logs.
+`make configure-check` runs the generated workflow's `python3 setup.py --check`. `make check` runs static checks and unit tests; `make check_example` checks the bundled input. The build also validates tool calls through local MCP. To run the entire business workflow, choose [runtime evaluation](02_evaluate_workflow.md#running-evaluation) or run `make run TARGET=example` in the generated workflow. If a check fails, keep the exit code and logs.
 
 ## Common Failures
 

@@ -148,7 +148,7 @@ else:
 
 源码位置：`tools/workflow_evaluation_control/incremental.py`，符号 `deploy_incremental_changes()`。
 
-部署器依次验证工作流根、change id、当前 run/batch/attempt、审批新鲜度、映射字段、候选路径、目标路径和审批覆盖。随后进行 projected semantic audit，保存每个目标旧版本，使用同目录临时文件原子替换，并写 `applied_changes.json`。中途失败时按逆序 rollback。
+部署器依次验证工作流根、change id、当前 run/batch/attempt、审批新鲜度、映射字段、候选路径、目标路径和审批覆盖。同一批映射中的目标路径解析后必须唯一；先把同一文件的修改合并到一个候选文件。随后进行 projected semantic audit，保存每个目标旧版本，使用同目录临时文件原子替换，并写 `applied_changes.json`。中途失败时按逆序 rollback。
 
 ```python
 backup = _archive_target(workspace, history_root, target_root, target)

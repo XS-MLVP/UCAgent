@@ -50,7 +50,7 @@ def _plan_body() -> str:
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="workflow_builder_stability_") as temp:
         root = Path(temp)
-        _write(root / "config.yaml", "tools: {}\nguide_docs: []\n")
+        _write(root / "config.yaml", "applications: []\ntools: {}\nruntime_options:\n  guide_docs: []\n")
         (root / "tmp").mkdir()
 
         initial = generate_tools(

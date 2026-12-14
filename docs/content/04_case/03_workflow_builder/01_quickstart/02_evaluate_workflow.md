@@ -5,13 +5,20 @@
 
 ## 评估前提
 
+首次评估前，确认已完成 [Builder 环境配置](00_overview.md#环境配置)和[生成工作流的本机配置](01_build_workflow.md#6-构建结束后的检查)。前者保存在 `.workflow_builder/local.mk`，后者在生成工程的 `.workflow/local/environment.yaml`。在新终端中先设置本机路径，已导出时沿用已有值：
+
 ```bash
-test -d ~/work/ucagent_tasks/docx/workspace/workflow
-cd ~/work/UCAgent/examples/workflow_builder
-python setup.py --check
+export UCAGENT_HOME="${UCAGENT_HOME:-$HOME/work/UCAgent}"
+export UCAGENT_VENV="${UCAGENT_VENV:-$UCAGENT_HOME/.venv}"
+source "$UCAGENT_VENV/bin/activate" || exit 1
+cd "$UCAGENT_HOME/examples/workflow_builder" || exit 1
+make configure-check
+make -C "$HOME/work/ucagent_tasks/docx/workspace/workflow" configure-check
 ```
 
-Make 入口会初始化工作区中的 `eval/`、`res/` 和 `tmp/`，专业知识由用户补充到 `res/`。评估目标会重新创建构建工作区的 `.ucagent/`，因此应先结束同一工作区中的构建或增量运行，并备份仍需保留的运行状态或日志。
+先确保 Builder 检查通过。生成工程配置失败时保留日志和退出码，作为环境评估依据。静态评估只运行白名单内的检查目标；运行评估按模式启动生成工程的 `run_tui` 或 `run_inc_tui`。
+
+评估入口会初始化工作区中的 `eval/`、`res/` 和 `tmp/`，专业知识由用户补充到 `res/`。评估目标会重新创建构建工作区的 `.ucagent/`，因此应先结束同一工作区中的构建或增量运行，并备份仍需保留的运行状态或日志。
 
 ## 分项运行
 

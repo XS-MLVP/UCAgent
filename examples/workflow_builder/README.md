@@ -3,10 +3,11 @@
 
 Workflow Builder 根据用户提供的 `input/guide.md` 和 `input/test_input/` 生成可独立运行、评估和增量维护的 UCAgent 业务工作流。
 
-完整文档、快速启动、开发说明和排障经验请从 **[Workflow Builder 文档](../../docs/content/04_case/03_workflow_builder/00_index.md)** 进入。首次使用建议先执行：
+完整文档、快速启动、开发说明和排障经验请从 **[Workflow Builder 文档](../../docs/content/04_case/03_workflow_builder/00_index.md)** 进入。首次使用时，在源码仓库的 `examples/workflow_builder/` 目录执行：
 
 ```bash
-python setup.py
+export UCAGENT_HOME="$(cd ../.. && pwd)"
+make configure
 make configure-check
 make help
 ```
@@ -17,11 +18,11 @@ make help
 
 - 外层工作区默认为本目录下的 `workspace/`，可通过 `WS` 选择其他工作区。
 - Make 默认从与工作区同级的 `input/` 目录复制 `guide.md` 和 `test_input/` 到工作区的 `input/`；可用 `INPUT_DIR` 指定原始输入目录。
-- 中间规格写入工作区的 `wfgen/`，构建候选写入 `workflow/`。构建、评估和增量入口共用这一候选路径，使用默认 `OUT=.`。
+- 母工作流默认以 `OUT=wfgen` 保存中间规格的历史快照。构建、评估和增量入口共用工作区根下的 `workflow/` 候选目录。
 
 ## 环境变量
 
-推荐先通过 `python setup.py` 配置本机路径，也可以直接提供环境变量并按本机习惯启用代理：
+推荐先通过 `make configure` 配置本机路径，也可以直接提供环境变量并按本机习惯启用代理：
 
 ```bash
 export UCAGENT_HOME=/path/to/UCAgent

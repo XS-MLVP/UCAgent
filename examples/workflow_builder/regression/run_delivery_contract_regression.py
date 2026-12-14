@@ -1,3 +1,5 @@
+"""Exercise the generated workflow's configuration, registration, and delivery contracts."""
+
 from __future__ import annotations
 
 import shutil
@@ -6,9 +8,13 @@ import tempfile
 import importlib.util
 import json
 import os
+import re
+import sys
 from pathlib import Path
 
 import yaml
+
+from ucagent.core.agent.configuration import resolve_task_configuration
 
 from examples.workflow_builder.tools.workflow_builder.core import (
     WorkflowBuildError,
@@ -24,6 +30,7 @@ from examples.workflow_builder.tools.workflow_builder.uc_checkers import (
     WorkflowBuildOutputChecker,
     WorkflowDependencyChecker,
     WorkflowEnvironmentSetupChecker,
+    WorkflowGeneratedConfigChecker,
     WorkflowGeneratedGuideDocChecker,
     WorkflowImplementationPlanChecker,
     WorkflowMigrationPackageChecker,
@@ -33,13 +40,14 @@ from examples.workflow_builder.tools.workflow_builder.uc_checkers import (
     WorkflowRuntimeConfigAuditChecker,
     WorkflowUserDocsChecker,
     find_parent_workflow_path_leaks,
+    validate_runtime_contract,
 )
 from examples.workflow_builder.tools.workflow_config_generator.core import (
     ConfigGenerationError,
     generate_config,
     validate_config_spec,
 )
-from examples.workflow_builder.tools.workflow_guidedoc_generator.core import generate_guidedocs
+from examples.workflow_builder.tools.workflow_guidedoc_generator.core import GuideDocGenerationError, generate_guidedocs
 from examples.workflow_builder.tools.workflow_tool_generator.core import generate_tools
 from examples.workflow_builder.tools.workflow_evaluation_control.uc_checkers import EvaluationEvidenceChecker
 
@@ -287,6 +295,7 @@ def _check_shared_inspection_and_environment_preflight() -> None:
 
 
 def main() -> None:
+    """Run the published skeleton example and delivery contracts against isolated projects."""
     _check_runtime_config_reference_audit()
     _check_migration_output_placeholders()
     _check_shared_inspection_and_environment_preflight()
@@ -368,6 +377,69 @@ def main() -> None:
     assert "source_dir: input/test_input" in workflow_build_guide
     assert "source_path: rtl/counter.v" in workflow_build_guide
     assert "不能根据 `workflow.name` 推导目录名" in workflow_build_guide
+    plans = [block for block in re.findall(r"```yaml\n(.*?)\n```", workflow_build_guide, re.S)
+             if block.startswith("workflow:\n  name:") and "\nruntime_contract:\n" in block]
+    plan, = plans
+    with tempfile.TemporaryDirectory(prefix="workflow_guide_example_") as temp:
+        workspace = Path(temp)
+        build_path = workspace / "wfgen/workflow_build.yaml"
+        _write(build_path, plan)
+        generated = Path(build_workflow(build_path, workspace).root_path)
+        ok, details = _checker(WorkflowBuildOutputChecker(str(build_path), workflow_root="workflow",
+                                                         run_make_check=False), workspace)
+        assert ok, details
+        make = ["make", "-s", f"PYTHON={sys.executable}"]
+        for path in generated.rglob("*.md"):
+            text = path.read_text(encoding="utf-8")
+            assert not text.startswith("# "), path
+            for script in re.findall(r"```bash\n(.*?)\n```", text, re.S):
+                subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+                for command in script.splitlines():
+                    if command.startswith(("make run", "make check_input")):
+                        subprocess.run([*make, "check_input", *command.split()[2:]], cwd=generated, check=True)
+        planned = subprocess.check_output([*make, "--no-print-directory", "plan"], cwd=generated, text=True)
+        assert yaml.safe_load(planned) == yaml.safe_load(plan)["workflow_spec"]["stages"]
+        subprocess.run([*make, "check", "check_example"], cwd=generated, check=True)
+        # The same checks must accept a generated overview with domain-specific display titles.
+        guide = (ROOT / "guide_doc/guide_doc_generation_guide.md").read_text(encoding="utf-8")
+        spec = yaml.safe_load(re.search(r"```yaml\n(document_type: guide_doc\n.*?)\n```", guide, re.S)[1])
+        spec["output"] = "guide_doc/overview.md"
+        usage = next(section for section in spec["sections"] if section["id"] == "usage")
+        usage["heading"] = "运行示例与目标选择"
+        spec_rel = ".workflow/guidedoc_specs/overview.yaml"
+        _write(generated / spec_rel, yaml.safe_dump(spec, allow_unicode=True))
+        overview, = generate_guidedocs(generated, [spec_rel])
+        subprocess.run([*make, "check_docs"], cwd=generated, check=True)
+        assert not validate_runtime_contract(generated)[1]["missing_overview_text"]
+        stage = next(row for row in builder_config_data["stage"] if row["name"] == "generate_all_documentation_and_dependencies")
+        entry = next(row for row in stage["checker"] if row["name"] == "generated_guidedoc_check")
+        args = {key: value.format(TEST_WORKFLOW_ROOT="workflow", WFGEN_DIR="wfgen") if isinstance(value, str) else value
+                for key, value in entry["args"].items()}
+        checker = WorkflowGeneratedGuideDocChecker(**args)
+        manifest = {"required_guidedocs": [{"path": spec["output"], "scope": "all"}]}
+        _write(workspace / args["manifest_path"], yaml.safe_dump(manifest))
+        ok, details = _checker(checker, workspace)
+        assert ok, details
+        rendered = overview.read_text(encoding="utf-8")
+        _write(overview, rendered.replace(usage["content"].strip(), ""))
+        invalid = subprocess.run([*make, "check_docs"], cwd=generated, capture_output=True, text=True)
+        assert invalid.returncode and "DOC-003" in invalid.stdout and "usage" in invalid.stdout, invalid
+        assert validate_runtime_contract(generated)[1]["missing_overview_text"] == ["usage"]
+        ok, details = _checker(checker, workspace)
+        assert not ok and details["missing_sections"] == {spec["output"]: ["usage"]}, details
+        _write(overview, rendered)
+        # The text-analysis example needs neither metadata nor checksums, but it does need its text input.
+        doc = generated / "docs/02输入输出.md"
+        valid = doc.read_text(encoding="utf-8")
+        _write(doc, valid.replace("requirements.md", "another-file.md"))
+        invalid = subprocess.run([*make, "check_docs"], cwd=generated, capture_output=True, text=True)
+        assert invalid.returncode and "requirements.md" in invalid.stdout, invalid
+        _write(doc, valid)
+        makefile = generated / "Makefile"
+        _write(makefile, makefile.read_text().replace('test -f "input/$(TARGET)/requirements.md"',
+                                                      'test -d "input/$(TARGET)/requirements.md"'))
+        invalid = subprocess.run([*make, "check_docs"], cwd=generated, capture_output=True, text=True)
+        assert invalid.returncode and "DOC-018" in invalid.stdout, invalid
     test_build_config = ROOT / "tools/workflow_builder/test_data/workflow_build.yaml"
     ok, details = _checker(
         WorkflowBuildConfigChecker(
@@ -640,6 +712,8 @@ def main() -> None:
             generated
             / ".workflow/checker_tests/cases/PlannedArtifactChecker/present.txt"
         ).is_file()
+        smoke = resolve_task_configuration(str(generated), "sample", "out", str(generated / "config.yaml"))
+        assert not smoke.applications and smoke.cfg.stage[0].name == "smoke_read_generated_docs"
         runtime_spec = {
             "workflow": {
                 "name": "test_ref_model_workflow",
@@ -671,6 +745,10 @@ def main() -> None:
             "config.yaml",
         )
         default_config = yaml.safe_load(generated_default.read_text(encoding="utf-8"))
+        assert default_config["applications"] == [], "Regeneration must not activate the default UT application"
+        direct = resolve_task_configuration(str(generated), "sample", "out", str(generated_default))
+        assert not direct.applications and direct.cfg.stage[0].name == "analyze"
+        assert direct.cfg.get_value("runtime_options.workflow_mode") == "default"
         assert default_config["common"] == runtime_spec["common"]
         assert "loop_settings" not in default_config
         planned_stage = complete_build["workflow_spec"]["stages"][0]
@@ -739,16 +817,16 @@ def main() -> None:
         guide_spec = generated / ".workflow/guidedoc_specs/operation.yaml"
         user_spec = generated / ".workflow/guidedoc_specs/user_extra.yaml"
         common_sections = [
-            {"heading": "Purpose", "content": "purpose"},
-            {"heading": "Inputs", "content": "input/<TARGET>/ and input/example"},
-            {"heading": "Outputs", "content": "output/"},
+            {"id": "purpose", "heading": "分析目的", "content": "读取业务输入并生成分析结果"},
+            {"id": "inputs", "heading": "输入材料", "content": "input/<TARGET>/ and input/example"},
+            {"id": "outputs", "heading": "产物目录", "content": "output/"},
             {
-                "heading": "Usage",
+                "id": "usage", "heading": "启动命令",
                 "content": "TARGET input/<TARGET>/ input/example output/ make check_example make run",
             },
-            {"heading": "Execution", "content": "execution"},
-            {"heading": "Checks", "content": "checks"},
-            {"heading": "Failure Recovery", "content": "recovery"},
+            {"id": "execution", "heading": "执行步骤", "content": "运行分析工具"},
+            {"id": "checks", "heading": "验收", "content": "检查分析结果"},
+            {"id": "failure_recovery", "heading": "恢复", "content": "核对输入后重试"},
         ]
         _write(
             guide_spec,
@@ -784,8 +862,33 @@ def main() -> None:
             ],
         )
         config = yaml.safe_load((generated / "config.yaml").read_text(encoding="utf-8"))
-        assert "guide_doc/operation.md" in config["guide_docs"]
-        assert "docs/06额外说明.md" not in config["guide_docs"]
+        assert "guide_doc/operation.md" in config["runtime_options"]["guide_docs"]
+        assert "docs/06额外说明.md" not in config["runtime_options"]["guide_docs"]
+        guide = generated / "guide_doc/operation.md"
+        before = guide.read_bytes()
+        guide_checker = WorkflowGeneratedGuideDocChecker(str(generated), required_docs=["guide_doc/operation.md"])
+        config_checker = WorkflowGeneratedConfigChecker(str(generated), spec_path=".workflow/config_specs/main.yaml")
+        for bad in (None, "default", {"workflow_mode": "default", "guide_docs": "guide_doc/operation.md.bak"},
+                    {"workflow_mode": "default", "guide_docs": ["guide_doc/operation.md", None]}):
+            _write(generated_config_path, yaml.safe_dump({**config, "runtime_options": bad}))
+            for checker in (guide_checker, config_checker):
+                ok, details = _checker(checker, workspace)
+                assert not ok and "runtime_options" in details["error"], details
+            assert "runtime_options" in str(validate_runtime_contract(generated)[1]["root_config_errors"])
+            guide.write_text("keep existing guide")
+            try:
+                generate_guidedocs(generated, [".workflow/guidedoc_specs/operation.yaml"])
+            except GuideDocGenerationError as exc:
+                assert "GUIDEDOC-GEN-CONFIG-001" in str(exc)
+            else:
+                raise AssertionError("Invalid registration accepted")
+            assert guide.read_text() == "keep existing guide"
+        guide.write_bytes(before)
+        _write(generated_config_path, yaml.safe_dump(config))
+        generate_config(generated, ".workflow/config_specs/main.yaml")
+        assert yaml.safe_load(generated_config_path.read_text())["runtime_options"] == config["runtime_options"]
+        assert _checker(config_checker, workspace)[0]
+        assert _checker(guide_checker, workspace)[0]
 
         manifest = {
             "required_stages": [{"name": "analyze", "config": "config.yaml"}],
@@ -807,7 +910,6 @@ def main() -> None:
             WorkflowGeneratedGuideDocChecker(
                 workflow_root=generated.relative_to(workspace).as_posix(),
                 manifest_path="wfgen/requirements_manifest.yaml",
-                required_headings=["## Purpose"],
             ),
             workspace,
         )
@@ -818,7 +920,6 @@ def main() -> None:
             WorkflowGeneratedGuideDocChecker(
                 workflow_root=generated.relative_to(workspace).as_posix(),
                 manifest_path="wfgen/requirements_manifest.yaml",
-                required_headings=["## Purpose"],
             ),
             workspace,
         )

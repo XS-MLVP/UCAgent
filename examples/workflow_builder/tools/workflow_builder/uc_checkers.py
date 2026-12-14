@@ -17,7 +17,9 @@ from typing import Any
 from ucagent import Checker
 
 from .core import (
+    REQUIRED_CONFIG_FIELDS,
     WorkflowBuildError,
+    _runtime_required_inputs,
     build_workflow,
     check_path_safety,
     load_yaml_config,
@@ -36,14 +38,32 @@ from .delivery_contract import (
     load_acceptance_contract,
 )
 try:
-    from ..workflow_guidedoc_generator.contract import REQUIRED_SECTION_IDS, section_id
+    from ..workflow_guidedoc_generator.contract import REQUIRED_SECTION_IDS, missing_guide_sections, section_id
 except ImportError:  # Direct package execution from examples/workflow_builder.
-    from examples.workflow_builder.tools.workflow_guidedoc_generator.contract import REQUIRED_SECTION_IDS, section_id
+    from examples.workflow_builder.tools.workflow_guidedoc_generator.contract import (
+        REQUIRED_SECTION_IDS, missing_guide_sections, section_id,
+    )
+
+
+def _runtime_options(config: dict[str, Any], expected_mode: str | None = None) -> dict[str, Any]:
+    """Require the generated mode and exact path list before looking up registered documents."""
+    options = config.get("runtime_options")
+    if not isinstance(options, dict):
+        raise WorkflowBuildError("CFG-003", "runtime_options must be a mapping")
+    mode = options.get("workflow_mode")
+    if mode not in ("empty", "default", "inc", "eval"):
+        raise WorkflowBuildError("CFG-003", "runtime_options.workflow_mode must be empty/default/inc/eval")
+    if expected_mode is not None and mode != expected_mode:
+        raise WorkflowBuildError("CFG-003", f"runtime_options.workflow_mode is {mode}; expected {expected_mode}")
+    docs = options.get("guide_docs")
+    if not isinstance(docs, list) or any(not isinstance(path, str) or not path.strip() for path in docs):
+        raise WorkflowBuildError("CFG-003", "runtime_options.guide_docs must be a list of nonempty paths")
+    return options
 
 
 def _render_guidedoc_spec(spec: dict[str, Any]) -> str:
     """Render a spec in memory using the same Markdown structure as the generator."""
-    lines = [f"# {spec.get('title', '')}", ""]
+    lines = ["", f"# {spec.get('title', '')}", ""]
     sections = spec.get("sections", [])
     if isinstance(sections, list):
         for section in sections:
@@ -485,21 +505,11 @@ class WorkflowBuildOutputChecker(WorkflowBuildConfigChecker):
         if not makefile.is_file():
             return None
         text = makefile.read_text(encoding="utf-8")
-        declared = {
-            str(item.get("path") if isinstance(item, dict) else item).replace("<TARGET>", "{TARGET}")
-            for item in build_config.get("runtime_contract", {}).get("required_input", [])
-        }
-        checks = {
-            "metadata": "input/$(TARGET)/metadata" in text,
-            "checksums": "input/$(TARGET)/checksums.sha256" in text,
-        }
-        missing = []
-        if checks["metadata"] and not any(path.endswith("metadata") and "directory" in str(item) for item in build_config.get("runtime_contract", {}).get("required_input", []) for path in [str(item.get("path", ""))] if isinstance(item, dict)):
-            missing.append("input/<TARGET>/metadata (directory)")
-        if checks["checksums"] and not any(path.endswith("checksums.sha256") for path in declared):
-            missing.append("input/<TARGET>/checksums.sha256 (file)")
-        if missing:
-            return {"error": "Makefile input checks are not represented in runtime_contract.required_input", "missing": missing}
+        declared = {(kind[0], path) for path, kind, _ in _runtime_required_inputs(build_config)}
+        checks = set(re.findall(r'@test -([df]) "input/\$\(TARGET\)/([^"]+)"', text))
+        if checks != declared:
+            return {"error": "Align Makefile input checks with runtime_contract.required_input",
+                    "missing": sorted(declared - checks), "extra": sorted(checks - declared)}
         return None
 
     def do_check(self, timeout=0, **kwargs) -> tuple[bool, Any]:
@@ -547,6 +557,7 @@ class WorkflowBuildOutputChecker(WorkflowBuildConfigChecker):
         canonical_checkers = [
             ".workflow/checkers/config_syntax_checker.py",
             ".workflow/checkers/layout_checker.py",
+            ".workflow/checkers/guidedoc_contract.py",
             ".workflow/checkers/guidedoc_basic_checker.py",
         ]
         empty_checkers = [rel for rel in canonical_checkers if not (root / rel).is_file() or (root / rel).stat().st_size == 0]
@@ -730,13 +741,16 @@ class WorkflowMinimalInitChecker(WorkflowBuildConfigChecker):
         config_path = root / "config.yaml"
         try:
             config = load_yaml_config(config_path)
+            _runtime_options(config)
         except WorkflowBuildError as exc:
             return False, {"error": str(exc), "config_path": str(config_path)}
 
         missing_config: list[str] = []
-        for key in ("workflow", "paths", "model", "common", "tools", "checkers", "guide_docs"):
+        for key in REQUIRED_CONFIG_FIELDS:
             if key not in config:
                 missing_config.append(key)
+        if config.get("applications") != []:
+            missing_config.append("applications: []")
         tools = config.get("tools", {})
         if not isinstance(tools, dict):
             missing_config.append("tools")
@@ -1336,10 +1350,12 @@ class WorkflowGeneratedConfigChecker(WorkflowBuildConfigChecker):
         try:
             spec = load_yaml_config(root / self.spec_path)
             config = load_yaml_config(root / "config.yaml")
+            _runtime_options(config, spec.get("mode"))
         except WorkflowBuildError as exc:
-            return False, {"error": str(exc)}
-        required = ["workflow", "paths", "model", "common", "tools", "checkers", "guide_docs", "mission", "stage"]
-        missing = [key for key in required if key not in config]
+            return False, {"error": str(exc), "config_path": "config.yaml"}
+        missing = [key for key in REQUIRED_CONFIG_FIELDS if key not in config]
+        if config.get("applications") != []:
+            missing.append("applications: []")
         expected = [item.get("name") for item in spec.get("stages", []) if isinstance(item, dict)]
         actual = [item.get("name") for item in config.get("stage", []) if isinstance(item, dict)]
         short_tasks = []
@@ -1566,75 +1582,53 @@ class WorkflowRuntimeConfigAuditChecker(WorkflowBuildConfigChecker):
 class WorkflowGeneratedGuideDocChecker(WorkflowBuildConfigChecker):
     """Validate generated guide_doc and config registration."""
 
-    def __init__(self, workflow_root: str, required_docs: list[str] | None = None, required_headings: list[str] | None = None, manifest_path: str = "", **kwargs):
-        super().__init__(kwargs.get("build_config_path", ""), **kwargs)
+    def __init__(self, workflow_root: str, required_docs: list[str] | None = None, manifest_path: str = "",
+                 *, build_config_path: str = "", need_human_check: bool = False, cfg=None):
+        """Store the requested documents or a manifest to read in the active workspace."""
+        super().__init__(build_config_path, need_human_check=need_human_check, cfg=cfg)
         self.workflow_root = workflow_root
         self.manifest_path = manifest_path
-        self.manifest: dict[str, Any] = {}
-        if required_docs is not None:
-            self.required_docs = list(required_docs)
-        elif manifest_path:
-            try:
-                manifest = load_yaml_config(self._resolve(manifest_path))
-                self.manifest = manifest
-                self.required_docs = [
-                    (d.get("path") or d.get("file") or d.get("name") or "")
-                    if isinstance(d, dict)
-                    else d
-                    for d in manifest.get("required_guidedocs", [])
-                ]
-                self.required_docs = [
-                    path for path in self.required_docs if isinstance(path, str) and path
-                ]
-            except Exception:
-                self.required_docs = []
-        else:
-            self.required_docs = []
-        self.required_headings = required_headings or []
+        self.required_docs = list(required_docs or [])
 
     def do_check(self, timeout=0, **kwargs) -> tuple[bool, Any]:
-        """Validate generated GuideDoc files, headings, and config registration."""
-        root = Path(self.workflow_root)
-        root = root.resolve() if root.is_absolute() else (self._workspace_root() / root).resolve()
-        if self.manifest_path and not self.manifest:
+        """Check each required GuideDoc's rendered sections, source, coverage and registration."""
+        root = self._resolve(self.workflow_root)
+        required = self.required_docs
+        coverage_errors = []
+        if self.manifest_path:
             try:
-                self.manifest = load_yaml_config(self._resolve(self.manifest_path))
-                self.required_docs = [
-                    path
-                    for path in WorkflowGuideDocSpecChecker._paths(
-                        self.manifest.get("required_guidedocs", []),
-                        fallback_name=False,
-                    )
-                    if path
-                ]
+                manifest = load_yaml_config(self._resolve(self.manifest_path))
             except WorkflowBuildError as exc:
                 return False, {"error": str(exc), "manifest_path": self.manifest_path}
-        config = load_yaml_config(root / "config.yaml")
-        registered = config.get("guide_docs", [])
-        missing_files = [path for path in self.required_docs if not (root / path).is_file()]
-        missing_registered = [path for path in self.required_docs if path not in registered]
-        missing_headings = {
-            path: [heading for heading in self.required_headings if heading not in (root / path).read_text(encoding="utf-8")]
-            for path in self.required_docs
-            if (root / path).is_file()
-        }
-        missing_headings = {path: items for path, items in missing_headings.items() if items}
-        coverage_errors = []
-        if self.manifest:
+            required = WorkflowGuideDocSpecChecker._paths(manifest.get("required_guidedocs"), fallback_name=False)
             checker = WorkflowGuideDocSpecChecker(self.workflow_root)
-            checker.manifest = self.manifest
+            checker.manifest = manifest
             coverage_errors = checker._manifest_doc_coverage_errors()
+        if not required:
+            return False, {"error": "Declare the required GuideDoc paths in required_guidedocs",
+                           "manifest_path": self.manifest_path}
+        try:
+            registered = _runtime_options(load_yaml_config(root / "config.yaml"))["guide_docs"]
+        except WorkflowBuildError as exc:
+            return False, {"error": str(exc), "config_path": "config.yaml"}
+        missing_files = [path for path in required if not (root / path).is_file()]
+        missing_registered = [path for path in required if path not in registered]
+        missing_sections = {
+            path: missing for path in required
+            if path not in missing_files and (missing := missing_guide_sections(root, path))
+        }
         provenance_errors = _guidedoc_provenance_errors(root)
-        if missing_files or missing_registered or missing_headings or coverage_errors or provenance_errors:
+        if missing_files or missing_registered or missing_sections or coverage_errors or provenance_errors:
             return False, {
                 "error": "generated GuideDoc validation failed",
                 "missing_files": missing_files,
                 "missing_registered": missing_registered,
-                "missing_headings": missing_headings,
+                "missing_sections": missing_sections,
                 "coverage_errors": coverage_errors,
                 "stale_generated_documents": provenance_errors,
+                "suggestion": "Check the listed paths and section IDs in .workflow/guidedoc_specs, then rerun WorkflowGuideDocGenerator with update_config=true.",
             }
-        return True, {"message": "generated guide_doc passed", "docs": self.required_docs}
+        return True, {"message": "generated guide_doc passed", "docs": required}
 
 
 class WorkflowMigrationPackageChecker(WorkflowBuildConfigChecker):
@@ -2486,12 +2480,9 @@ class WorkflowBusinessToolGenerationChecker(WorkflowToolGenerationChecker):
 
 
 def _stage_entries(config: dict[str, Any]) -> list[Any]:
+    """Read the direct task's top-level stages."""
     stages = config.get("stage")
-    if isinstance(stages, list):
-        return stages
-    workflow = config.get("workflow", {})
-    nested = workflow.get("stages") if isinstance(workflow, dict) else None
-    return nested if isinstance(nested, list) else []
+    return stages if isinstance(stages, list) else []
 
 
 _RUNTIME_SYMBOL_RE = re.compile(r"(?<!\{)\{([A-Za-z_][A-Za-z0-9_]*)\}(?!\})")
@@ -2564,7 +2555,6 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
     quickstart_path = root / "docs" / "01快速启动.md"
     quickstart = quickstart_path.read_text(encoding="utf-8") if quickstart_path.is_file() else ""
     makefile = (root / "Makefile").read_text(encoding="utf-8") if (root / "Makefile").is_file() else ""
-    overview = (root / "guide_doc" / "overview.md").read_text(encoding="utf-8") if (root / "guide_doc" / "overview.md").is_file() else ""
 
     missing_readme = []
     for line in ["TARGET=", "input/", "output/", "make check_input", "make check_example", "make run"]:
@@ -2574,9 +2564,7 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
     for line in ["input/example/", "make check", "make check_example", "make run TARGET=example", "output/"]:
         if line not in quickstart:
             missing_quickstart.append(line)
-    missing_overview = []
-    if "# 使用方法" not in overview:
-        missing_overview.append("# 使用方法")
+    missing_overview = missing_guide_sections(root, "guide_doc/overview.md", allow_scaffold=True)
     missing_makefile = []
     for line in [
         "check_target:", "prepare_input:", "prepare_runtime:", "check_input:",
@@ -2663,9 +2651,10 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
             for reference in references if isinstance(references, list) else []:
                 if isinstance(reference, str) and Path(reference).suffix.lower() in binary_reference_suffixes:
                     reference_file_errors.append(f"{cfg_rel}:{stage.get('name')}:{reference}")
-        actual_mode = cfg.get("workflow", {}).get("mode") if isinstance(cfg, dict) else None
-        if actual_mode != expected_mode:
-            mode_errors.append(f"{cfg_rel}: mode={actual_mode}, expected '{expected_mode}'")
+        try:
+            _runtime_options(cfg, expected_mode)
+        except WorkflowBuildError as exc:
+            mode_errors.append(f"{cfg_rel}: {exc.message}")
         write_dirs = cfg.get("write_dirs", []) if isinstance(cfg, dict) else []
         if write_dirs != ["{OUT}/{DUT}"]:
             output_errors.append(f"{cfg_rel}: write_dirs must be exactly [{{OUT}}/{{DUT}}]")
@@ -2684,12 +2673,11 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
     root_config_path = root / "config.yaml"
     try:
         root_config = load_yaml_config(root_config_path)
-    except WorkflowBuildError:
-        root_config_errors.append("config.yaml: missing or invalid yaml")
+        _runtime_options(root_config, "default")
+    except WorkflowBuildError as exc:
+        root_config_errors.append(f"config.yaml: {exc.message}")
         root_config = {}
     if root_config:
-        if root_config.get("workflow", {}).get("mode") != "default":
-            root_config_errors.append("config.yaml: workflow.mode must be default")
         if root_config.get("write_dirs") != ["{OUT}/{DUT}"]:
             root_config_errors.append("config.yaml: write_dirs must be exactly [{OUT}/{DUT}]")
         root_config_text = root_config_path.read_text(encoding="utf-8")
@@ -3667,15 +3655,6 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
             if value
         }
         guidedoc_markers = ("input/<TARGET>/", "input/example", "output/", "make check_example", "make run")
-        guidedoc_specs_by_output: dict[str, dict[str, Any]] = {}
-        for spec_path in (root / ".workflow" / "guidedoc_specs").glob("*.yaml"):
-            try:
-                spec = load_yaml_config(spec_path)
-            except WorkflowBuildError:
-                continue
-            output = spec.get("output") if isinstance(spec, dict) else None
-            if isinstance(output, str):
-                guidedoc_specs_by_output[output] = spec
         doc_metadata = {
             item.get("path") or item.get("file"): item
             for item in manifest.get("required_guidedocs", [])
@@ -3686,18 +3665,7 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
             if not p.is_file():
                 continue
             text = p.read_text(encoding="utf-8")
-            spec = guidedoc_specs_by_output.get(rel, {})
-            sections = spec.get("sections", []) if isinstance(spec, dict) else []
-            by_id = {
-                section_id(section): section.get("heading", "")
-                for section in sections
-                if isinstance(section, dict) and section_id(section)
-            }
-            missing_parts = [
-                f"section:{semantic_id}"
-                for semantic_id in REQUIRED_SECTION_IDS
-                if semantic_id not in by_id or f"## {by_id[semantic_id]}" not in text
-            ]
+            missing_parts = [f"section:{semantic_id}" for semantic_id in missing_guide_sections(root, rel)]
             if doc_metadata.get(rel, {}).get("operation_contract", True):
                 missing_parts.extend(f"usage:{m}" for m in guidedoc_markers if m not in text)
             if missing_parts:
@@ -4222,7 +4190,11 @@ class WorkflowUserDocsChecker(WorkflowBuildConfigChecker):
                 if length < 200:
                     short_docs[path] = length
         config_path = root / "config.yaml"
-        config = load_yaml_config(config_path) if config_path.is_file() else {}
+        try:
+            config = load_yaml_config(config_path)
+            registered = _runtime_options(config)["guide_docs"]
+        except WorkflowBuildError as exc:
+            return False, {"error": str(exc), "config_path": "config.yaml"}
         component_paths = {
             "required_tools": root / "docs/04开发者文档-tools.md",
             "required_checkers": root / "docs/05开发者文档-checkers.md",
@@ -4270,11 +4242,7 @@ class WorkflowUserDocsChecker(WorkflowBuildConfigChecker):
             missing_markers = [marker for marker in markers if marker not in text]
             if missing_markers:
                 content_errors[rel] = missing_markers
-        wrongly_registered = []
-        if config_path.is_file():
-            registered = config.get("guide_docs", [])
-            if isinstance(registered, list):
-                wrongly_registered = [path for path in registered if isinstance(path, str) and path.startswith("docs/")]
+        wrongly_registered = [path for path in registered if path.startswith("docs/")]
         provenance_errors = [
             item
             for item in _guidedoc_provenance_errors(root)

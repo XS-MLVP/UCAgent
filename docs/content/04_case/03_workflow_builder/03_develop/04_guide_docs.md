@@ -106,10 +106,10 @@ for spec_path, spec in zip(spec_paths, specs):
     render title, GENERATED-FROM, SPEC-SHA256, and sections
     output = _safe(root, spec["output"])
     _write_text(root, output, rendered_markdown)
-if update_config: append guide_doc outputs to config.yaml guide_docs
+if update_config: append guide_doc outputs to config.yaml runtime_options.guide_docs
 ```
 
-生成器写入 `GENERATED-FROM` 与 `SPEC-SHA256`，便于 Checker 核对来源和产物。`update_config=True` 时只将 `guide_doc` 的相对路径追加到主 `config.yaml` 的 `guide_docs` 或 `guide_docs.GeneratedGuideDocs`；`user_doc` 不参与注册。阶段引用仍需核对配置。
+生成器写入 `GENERATED-FROM` 与 `SPEC-SHA256`，便于 Checker 核对来源和产物。`update_config=True` 时只将 `guide_doc` 的相对路径追加到主 `config.yaml` 的 `runtime_options.guide_docs`；`user_doc` 不参与注册。阶段引用仍需核对配置。
 
 批量生成先验证 spec，再逐个写入，最后更新配置。当前 `_write_text()` 使用普通文件写入，输出解析、写入或注册失败时可能留下部分产物；修复后检查现有文件并重新生成。
 

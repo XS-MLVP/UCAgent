@@ -1,4 +1,5 @@
 applications: []
+output: wfgen
 
 # config4.yaml - workflow_builder self-build workflow
 
@@ -13,7 +14,6 @@ ex_tools:
 - examples.workflow_builder.tools.workflow_guidedoc_generator.uc_tools.WorkflowGuideDocGenerator
 - examples.workflow_builder.tools.workflow_child_supervisor.uc_tools.ChildWorkflowSupervisor
 template_overwrite:
-  OUT: output
   WFGEN_DIR: wfgen
   TEST_WORKFLOW: workflow
   TEST_WORKFLOW_ROOT: "workflow"
@@ -26,7 +26,6 @@ un_write_dirs:
 - Makefile
 write_dirs:
 - wfgen
-- "{OUT}"
 - "{TEST_WORKFLOW}"
 mission:
   name: Workflow Builder 完整工作流构建与发布流程
@@ -46,8 +45,8 @@ mission:
         0. 当前 Agent 是工作流构建与验证责任主体；不能把工具验证留给未来运行生成工作流的下一层 Agent，也不能只相信 checker 的布尔结果，必须读取测试结果和服务日志。
         1. 所有路径都相对于当前 UCAgent workspace。
         2. 不要修改工作区中不属于本次构建目标的现有文件或目录。
-        3. 所有生成产物必须在 {OUT} 或 {WFGEN_DIR} 下面。
-        4. 调用 WorkflowBuilder 时必须传 base_dir="{OUT}"。
+        3. 所有生成产物必须在 {TEST_WORKFLOW_ROOT} 或 {WFGEN_DIR} 下面。
+        4. 调用 WorkflowBuilder 时传 base_dir="."，让 root.path 相对于当前工作区。
         5. 如果 {TEST_WORKFLOW_ROOT}/ 已存在且 root.overwrite=false，先报告该问题，不要手动删除。
         6. smoke_ready 只代表基础架构可运行；只有 feature_complete 和 release_ready 均通过需求覆盖检查，才允许迁移。
         7. 每个阶段完成前必须使用 SetCurrentStageJournal 记录阶段结果，再使用 Complete。
@@ -138,7 +137,7 @@ stage:
   task:
   - 第0步：读取本阶段静态指导文档和配置列出的全部 reference_files；该指导文档由维护者维护，运行中禁止修改。
   - 第1步：使用 ReadTextFile 读取 {BUILD_CONFIG} 和 {WFGEN_DIR}/input_example_manifest.yaml，再用 PathList 与 GetFileInfo 建立 {TEST_INPUT_DIR} 的完整清单。只读取 runtime_contract.required_input 中的文本文件和直接引用；二进制、大型文件及无关知识材料只核验路径、类型、大小和复制摘要，禁止为复制验证而全文读取全部输入。
-  - 第2步：调用 WorkflowBuilder(build_config_path='{BUILD_CONFIG}', base_dir='{OUT}',
+  - 第2步：调用 WorkflowBuilder(build_config_path='{BUILD_CONFIG}', base_dir='.',
     input_example_manifest_path='{WFGEN_DIR}/input_example_manifest.yaml')。Builder 先创建结构骨架，
     再根据 copy_tree 规则执行二进制原样复制；禁止用 ReadTextFile 加 EditTextFile 重建源文件，
     否则会改变末尾换行或其他字节。
@@ -153,7 +152,7 @@ stage:
     重新调用 Builder，禁止修改复制后的用户源文件。
   - 第3步：检查 WorkflowBuilder 工具返回信息，确认 root 为 {TEST_WORKFLOW_ROOT}。
   - 第4步：确认 {TEST_WORKFLOW_ROOT}/Makefile、docs/01快速启动.md、requirements.txt、config.yaml、guide_doc/overview.md、
-    guide_doc/operation.md、input/example/README.md 和 .workflow/build_report.md 已生成；
+    guide_doc/operation.md（或规划的业务阶段指南）、input/README.md、input/example/README.md 和 .workflow/build_report.md 已生成；
     逐项确认 runtime_contract.required_input 中声明的每个文件和目录在 input/example/ 下
     真实存在；逐项确认 workflow_spec.checkers 已生成对应 `.workflow/checker_specs/*.yaml`、
     `checkers/*.py` 和显式正反 fixture；然后运行 make check_example、make check_checker_specs、
@@ -415,7 +414,8 @@ stage:
     WORKFLOW_WORKSPACE ?= $(CURDIR)，并让 run/run_inc/run_tui/smoke 使用 $(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)
     启动 UCAgent。不得写成 $(UCAGENT) ./ $(TARGET)，不得建立根目录 TARGET 软链接，不得要求用户输入包含
     data/__init__.py 或 Python/DUT 包。run、run_inc 和 run_tui 必须依赖 prepare_runtime。
-  - 第4步：修改 {TEST_WORKFLOW_ROOT}/config.yaml，保留 workflow/paths/model/checkers/guide_docs 等骨架元数据与 common.agent.loop_settings 执行配置，并补充 UCAgent 可运行的 mission、template、stage、write_dirs、un_write_dirs、tools.GeneratedTools。
+  - >-
+    第4步：修改 {TEST_WORKFLOW_ROOT}/config.yaml，保留 applications: []、runtime_options.workflow_mode、runtime_options.guide_docs 和 common.agent.loop_settings，并补充 mission、template、stage、write_dirs、un_write_dirs、tools.GeneratedTools。
     tools 顶层必须是 mapping，但 tools.GeneratedTools 必须是由 name/spec/file/enabled 记录组成的 list，禁止改成以工具名为键的
     mapping；该列表由 WorkflowToolGenerator(update_config=true) 维护。
     un_write_dirs 必须设为空列表 []。生成的工作流不得设置任何写保护目录（子工作流被强制停止时权限无法恢复，
@@ -556,16 +556,13 @@ stage:
   - 生成 config.yaml、config/inc.yaml 以及按需生成的 eval.yaml 时，每个阶段的 task 合计至少包含 100 个有效正文字符，并具体说明输入、操作顺序、调用工具、生成产物、Checker 检查内容和失败处理。禁止为了兼容旧结构再生成 config/default.yaml 或 config/empty.yaml。
   - 如果输入包含可用资源清单，配置必须把它描述为候选资源而非强制使用清单；资源选择、处理方式和新增图形需求由业务阶段决定，除非原始需求明确规定。
   - '创建 .workflow/config_specs/main.yaml 和 inc.yaml；main 声明 mode: default 并直接生成根级 config.yaml，inc 声明 mode: inc 并生成 config/inc.yaml。只有需求确实需要独立评估流程时才增加 .workflow/config_specs/eval.yaml 和根级 eval.yaml，并在 manifest、Makefile 与文档中同步登记。最终配置的阶段必须位于 YAML 根级 stage，禁止写成 workflow.stages。'
-  - 配置中的 UCAgent 变量必须使用单层花括号语法；目标名只能使用 {DUT}，输出根目录只能使用 {OUT}，禁止使用未定义的
-    {TARGET} 或双层花括号。阶段 task、reference_files、output_files 和 checker 参数中的路径必须统一写成
-    input/{DUT}/... 与 {OUT}/{DUT}/...；需要的附加路径变量通过 template_overwrite 声明。
+  - 按 guide_doc/config_generation_guide.md 的路径示例，在子工作流的 task、reference_files、output_files 和 checker 参数中保留单层花括号包裹的 DUT、OUT 变量。附加路径变量通过 template_overwrite 声明。
   - 子工作流配置中的所有路径都以生成后的 {TEST_WORKFLOW_ROOT} 自身为根。内部静态文件必须写成
     .workflow/workflow_spec.yaml、guide_doc/... 或 config/...，严禁把 Builder 访问候选目录时使用的
     {TEST_WORKFLOW_ROOT}/ 前缀复制进 config spec；尤其禁止 .//workflow/、./workflow/ 和 workflow/。
     例如外层读取 {TEST_WORKFLOW_ROOT}/.workflow/workflow_spec.yaml，写入子工作流 reference_files 时必须转换为
     .workflow/workflow_spec.yaml。
-  - 禁止把当前 WFB/MWF 的运行时值写入 CWF 配置 spec；不得出现 output/workflow_build、input/workflow_build
-    或 output/workflow_build。write_dirs 必须且只能是 ['{OUT}/{DUT}']，不得写成 [output]。
+  - 不得把外层任务的实际名称或目录写入子工作流 spec。write_dirs 只允许一个目录，按 guide_doc/config_generation_guide.md 用输出根和目标名两个占位符组成。
   - main/inc 以及可选 eval spec 必须包含明确且足够详细的 task，但不得重新发明 Checker、reference_files 或 output_files。
     这些字段由 `.workflow/workflow_spec.yaml` 的同名阶段权威注入；若 spec 显式提供，内容必须完全一致，否则生成器拒绝。
     inc 覆盖增量验证流程，eval 仅用于需求明确的独立评估。
@@ -789,14 +786,6 @@ stage:
     args:
       workflow_root: '{TEST_WORKFLOW_ROOT}'
       manifest_path: '{WFGEN_DIR}/requirements_manifest.yaml'
-      required_headings:
-      - '## Purpose'
-      - '## Inputs'
-      - '## Outputs'
-      - '## Usage'
-      - '## Execution'
-      - '## Checks'
-      - '## Failure Recovery'
   - name: generated_user_docs_check
     clss: examples.workflow_builder.tools.workflow_builder.uc_checkers.WorkflowUserDocsChecker
     args:

@@ -420,6 +420,9 @@ def _validate_generated_config(
     workflow_spec: dict[str, Any] | None,
 ) -> None:
     """Re-audit the fully merged config before writing it to disk."""
+    docs = config["runtime_options"]["guide_docs"]
+    if not isinstance(docs, list) or any(not isinstance(path, str) or not path.strip() for path in docs):
+        raise ConfigGenerationError("CONFIG-GEN-OUTPUT-007: runtime_options.guide_docs must be a list of paths")
     template_overwrite = config.get("template_overwrite", {})
     declared_symbols = (
         {"INPUT_ROOT", "OUTPUT_ROOT"}
@@ -490,6 +493,7 @@ def generate_config(
     preserve_registrations: bool = True,
     workflow_spec_path: str = ".workflow/workflow_spec.yaml",
 ) -> Path:
+    """Write a direct task configuration without leaking build-only sections into startup."""
     root = Path(workflow_root).resolve()
     spec = _load(_safe(root, spec_path))
     validate_config_spec(spec)
@@ -513,14 +517,17 @@ def generate_config(
             "OUTPUT_ROOT": "{OUT}/{DUT}",
         }
     )
+    options = existing.get("runtime_options", {})
+    if not isinstance(options, dict):
+        raise ConfigGenerationError("CONFIG-GEN-OUTPUT-007: runtime_options must be a mapping")
     config = {
-        "workflow": {**spec["workflow"], "mode": spec["mode"]},
-        "paths": spec.get("paths", existing.get("paths", {})),
-        "model": spec.get("model", existing.get("model", {"provider": "openai-compatible", "name": "default-model"})),
+        "applications": [],
+        "runtime_options": {
+            "workflow_mode": spec["mode"],
+            "guide_docs": spec.get("guide_docs", options.get("guide_docs", ["guide_doc/overview.md"])),
+        },
         "common": spec.get("common", existing.get("common", {"agent": {"loop_settings": {"max_loop_retry": 5, "retry_delay_start": 3}}})),
         "tools": spec.get("tools", existing.get("tools", {})),
-        "checkers": spec.get("checkers", existing.get("checkers", [])),
-        "guide_docs": spec.get("guide_docs", existing.get("guide_docs", ["guide_doc/overview.md"])),
         "template": spec.get("template", existing.get("template", "")),
         "template_overwrite": template_overwrite,
         "write_dirs": spec.get("write_dirs", ["{OUT}/{DUT}"]),

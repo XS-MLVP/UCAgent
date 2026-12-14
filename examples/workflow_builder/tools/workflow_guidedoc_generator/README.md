@@ -4,8 +4,9 @@
 ## 作用
 
 该组件把 `.workflow/guidedoc_specs/*.yaml` 转换为 Agent 使用的 `guide_doc/*.md`
-或用户使用的 `docs/*.md`。`guide_doc` 会加入 `config.yaml` 的 `guide_docs`，
-`user_doc` 不会注册为运行时上下文。
+或用户使用的 `docs/*.md`。开启注册时，先在 `config.yaml` 中确认 `runtime_options.guide_docs`
+是路径列表（初始可为 `[]`），每项为非空字符串。生成器只追加尚未登记的 `guide_doc` 路径，
+不注册 `user_doc`。若报 `GUIDEDOC-GEN-CONFIG-001`，修正列表后再生成。
 
 ## 原理
 
@@ -79,10 +80,10 @@ python -m examples.workflow_builder.tools.workflow_guidedoc_generator.cli exampl
 
 ## 验证
 
-生成后运行 `make check_docs`，检查产物和章节；如果开启注册，确认 GuideDoc 路径出现在 `config.yaml` 的 `guide_docs` 中。
+生成后运行 `make check_docs`，检查产物和章节；如果开启注册，确认 GuideDoc 路径出现在 `config.yaml` 的 `runtime_options.guide_docs` 中。
 
 固定用户文档还必须满足格式契约：README 提供文档地图和快速入口，快速启动提供
 `make configure`、`make check`、`make run`，输入输出文档覆盖
-`input/<TARGET>/`、`output/<TARGET>/`、`metadata/` 和 `checksums.sha256`，步骤文档覆盖阶段、工具和
+`input/<TARGET>/`、`output/<TARGET>/` 和 `runtime_contract.required_input` 声明的每项输入，步骤文档覆盖阶段、工具和
 Checker，工具与 Checker 开发文档包含真实源码、关键代码分析和测试说明。生成器检查固定关键词和正文长度，
-生成后 `make check_docs` 校验实际 Markdown，包括空章节和占位文本。
+生成后 `make check_docs` 核对实际 Markdown、必需输入和 Makefile 的文件与目录检查。只有契约声明的路径才是必需项。
