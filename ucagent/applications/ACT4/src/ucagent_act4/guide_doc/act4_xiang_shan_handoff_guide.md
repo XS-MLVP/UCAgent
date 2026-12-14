@@ -20,13 +20,13 @@ kunminghu-v3 的单 hart SimTop；不能将 ELF 直接交给独立 CSR/MMU/LSU �
 
 用户的 `{DUT}` 是香山模块标识，例如 Vector，不必等于 ACT suite 名。先完成
 `guide_doc/act4_resources_guide.md` 的 prepare_resources，复用共享 checkout。
-通过 `ACT4Resources` 的 `list`/`read` 读取输入；`{OUT}/intermediate/{DUT}/handoff/acquisition-paths.json` 记录实际来源。
+先调用 `ACT4Resources(action="status")` 核对 `resources` 中各来源的 `path`，用 `list`/`read` 读取输入。
 已有目录不会切换提交。显式指定的非默认路径必须存在，Git checkout 的 HEAD 需匹配本轮选定 ref。
 
 阅读香山模块的源码、ISA 依赖和用户范围，拆分架构可观察功能，再调用
 `Check(stage_args={"action":"discover","queries":["Vx","Vf","Vls"]})`。
 关键词仅为向量示例，必须根据模块实际情况选择，不能用固定的模块一一对应表代替判断。
-discovery.json 保留候选文件和指纹；读取匹配计划、覆盖、生成器、用例后解释哪些部分适用，
+发现完成后，`{OUT}/intermediate/{DUT}/handoff/acquisition-paths.json` 记录实际来源，`discovery.json` 保留候选文件和指纹。读取匹配计划、覆盖、生成器、用例后解释哪些部分适用，
 必要时扩大查询。没有搜索命中不等于证明上游不存在，不能只查物理模块名字就决定生成。
 
 以下是 scope.yaml 的完整示例。Timer 是用户任务名，Sstc 是判断得到的 ACT suite。

@@ -39,6 +39,7 @@ def get_plugin() -> Plugin:
             "Evidence-driven generation, review, validation, and XiangShan handoff of RISC-V ACT4 test assets."
         ),
         root=root,
+        config_sections=("act4_run",),
         tool_factories=(create_review_tools, create_resource_tools),
         checkers=(
             ACT4AIReviewChecker,

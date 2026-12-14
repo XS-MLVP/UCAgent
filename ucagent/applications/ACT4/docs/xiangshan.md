@@ -31,8 +31,9 @@ ucagent "$ACT4_WORKSPACE" Vector \
 | `ACT4_XIANGSHAN_ROOT` | `XiangShan` | Kunminghu V3 源码及目标依据 |
 | `ACT4_MANUAL_ROOT` | `riscv-isa-manual` | norm rule 原文及新 suite 生成规范 |
 
-默认 checkout 缺失时，`prepare_resources` 按 [共享资源规则](environment.md) 先复用再下载；实际位置记录在
-`<OUT>/intermediate/<模块>/resources/receipt.json` 和 `<OUT>/intermediate/<模块>/handoff/acquisition-paths.json`。显式指定但缺失的非默认目录会报错；Git 输入的 HEAD 必须与对应 ref 匹配，流程不切换提交。
+默认 checkout 缺失时，`prepare_resources` 按 [共享资源规则](environment.md) 先复用再下载。通过 `ACT4Resources(action="status")` 或
+`<OUT>/intermediate/<模块>/resources/receipt.json` 核对实际位置。进入 `handoff_scope` 并执行 `discover` 后，还可查看
+`<OUT>/intermediate/<模块>/handoff/acquisition-paths.json`。显式指定但缺失的非默认目录会报错；Git 输入的 HEAD 必须与对应 ref 匹配，流程不切换提交。
 需联网下载时保留失败日志；可提供完整本地 checkout 后重新运行。输入和输出目录不得重叠。
 
 本地补充示例：设置 `ACT4_INPUT_ROOT=local-assets/vector`，其余启动参数不变。
@@ -57,7 +58,7 @@ ucagent "$ACT4_WORKSPACE" Vector \
 原生资产及全部阶段验收，并保留原生验证收据。已有实现先用对应生成入口的 improve 策略修复，不覆盖输入。
 原生接口不支持的缺口与微架构场景列为 unavailable，不通过删改生成门槛伪装补全。
 生成子流程需要已配置的模型后端及额度。它自动创建[生成运行配置](run-configuration.md)，job 的 suite 必须是目录中的 Test Suite；
-用户不需另填生成 YAML。当前源码的 `synthesize` 子进程也受[生成启动限制](run-configuration.md#启动和复用)影响，会因 `--workflow` 被拒绝。保留 `<OUT>/intermediate/<模块>/handoff/generation/<ID>/<attempt>/workflow.log` 并报告缺口。复用上游或本地资产不调用该子流程。
+用户不需另填生成 YAML。`synthesize` 在独立目录按缺口类型启动对应的 [ACT4 生成工作流](run-configuration.md#启动和复用)。若生成未完成，保留 `<OUT>/intermediate/<模块>/handoff/generation/<ID>/<attempt>/workflow.log` 并报告缺口。复用上游或本地资产不调用该子流程。
 
 ## 报告与文件说明
 

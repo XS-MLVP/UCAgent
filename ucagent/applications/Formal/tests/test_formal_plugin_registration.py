@@ -202,6 +202,12 @@ def test_formal_stage_tasks_and_planning_without_script_dependency(tmp_path, mon
             render = formal_tools._render_to_file
             monkeypatch.setattr(formal_tools, "_render_to_file", lambda *args: False)
             basic["architecture"] = {"ascii_diagram": "a -> NOT -> b", "datapath": "inverter", "control_logic": "none"}
+            for invalid in (None, ["WIDTH"], [{"name": "WIDTH"}]):
+                basic["parameters"] = invalid
+                path.write_text(yaml.safe_dump(records))
+                ok, diagnostic = stage.checker[0].do_check()
+                assert not ok and "parameters" in str(diagnostic), diagnostic
+            basic["parameters"] = [dict(name="WIDTH", default=1, range="1-8", desc="Width of the data path")]
             path.write_text(yaml.safe_dump(records))
             report.write_text("old successful report")
             result = manager.complete(timeout=20)
@@ -211,6 +217,7 @@ def test_formal_stage_tasks_and_planning_without_script_dependency(tmp_path, mon
             result = manager.complete(timeout=20)
             assert result.get("complete"), result
             assert "a -> NOT -> b" in report.read_text()
+            assert "WIDTH" in report.read_text()
             assert not (tmp_path / ".ucagent/skills").exists()
     finally:
         host = RuntimeHost(agent)
@@ -243,3 +250,49 @@ def test_spec_stages_require_both_exact_group_ids(tmp_path, monkeypatch, level):
     assert checker.do_check()[0]
     if level == "ck":
         assert "<FG-COVERAGE>" in Path(checker.paths.spec).read_text()
+
+
+def test_formal_stages_render_from_installed_resources(tmp_path, monkeypatch):
+    """Render actual SV and TCL before invoking a controlled proof boundary, rejecting stale outputs."""
+    from formal.checkers import PropertyStructureChecker, ScriptGenerationChecker
+    from formal.skills.lib import formal_tools
+
+    monkeypatch.setenv('UCAGENT_WORKSPACE', str(tmp_path))
+    monkeypatch.setenv('OUT', 'formal_test')
+    rtl = tmp_path / 'Block/Block.sv'
+    rtl.parent.mkdir()
+    rtl.write_text('module Block(input logic a, output logic b); assign b = ~a; endmodule\n')
+    properties = PropertyStructureChecker('Block')
+    script = ScriptGenerationChecker('Block')
+    paths = properties.paths
+    records = Path(paths.records_yaml)
+    records.parent.mkdir()
+    groups = []
+    records.write_text(yaml.safe_dump(dict(dut='Block', spec=dict(function_groups=groups))))
+    assert not properties.do_check()[0]
+    groups.append(dict(id='FG-INV', functions=[dict(id='FC-INV', check_points=[dict(
+        id='CK-INV', description='Check inversion', style='Comb', sva_body='b == ~a;')])]))
+    records.write_text(yaml.safe_dump(dict(dut='Block', spec=dict(function_groups=groups))))
+    passed, diagnostic = properties.do_check()
+    assert passed, diagnostic
+    assert 'b == ~a;' in Path(paths.checker).read_text()
+    assert '.b(b)' in Path(paths.wrapper).read_text()
+    Path(paths.tcl).unlink()
+
+    def stop_before_proof(tcl, *args, **kwargs):
+        """Observe the generated script without claiming proof from a simulator."""
+        assert 'read_design -top Block_wrapper' in Path(tcl).read_text()
+        return {'success': False, 'error': 'proof not run'}
+
+    monkeypatch.setattr('formal.checkers.formal.run_formal_verification', stop_before_proof)
+    passed, diagnostic = script.do_check()
+    assert not passed and 'proof not run' in diagnostic['details']
+    render = formal_tools._render_to_file
+    for failing in ('tests/checker.sv', 'tests/wrapper.sv', 'tests/formal.tcl'):
+        monkeypatch.setattr(formal_tools, '_render_to_file',
+                            lambda name, *args: name != failing and render(name, *args))
+        for checker in (properties, script):
+            passed, diagnostic = checker.do_check()
+            assert not passed and 'Could not render' in diagnostic['error']
+    rtl.unlink()
+    assert 'module header' in properties.do_check()[1]['error']

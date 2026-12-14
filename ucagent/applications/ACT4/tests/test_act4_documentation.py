@@ -39,7 +39,7 @@ def test_workflow_launch_examples_start_codex_and_exit_after_completion(document
     text = (PROJECT / document).read_text(encoding="utf-8")
     examples = re.findall(r"```bash\n(.*?)\n```", text, flags=re.DOTALL)
     commands = [line for example in examples for line in example.replace("\\\n", " ").splitlines()
-                if "--workflow" in line]
+                if "--application act4:" in line]
     assert commands or "act4-run " in text or "run-configuration.md" in text or "act4_run_guide.md" in text
     for command in commands:
         assert "--backend codex" in command
