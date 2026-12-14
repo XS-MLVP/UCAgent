@@ -78,6 +78,10 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
             assert {Requirement("uc-toffee[runner]>=2.4,<3"), Requirement("pydantic>=2.7,<3"),
                     Requirement("markdown-it-py>=3,<5"), Requirement("wavekit>=0.7.0,<0.8")} <= requirements
             assert "ucagent/applications/ToffeeUT/src/toffee_ut/plugin.py" in names
+            references = "ucagent/applications/ToffeeUT/src/toffee_ut/skills/ucv4xs-workflow/references/"
+            assert metadata["License-Expression"] == "Apache-2.0 AND MPL-2.0"
+            assert references + "LICENSE-MPL-2.0.txt" in metadata.get_all("License-File")
+            assert references + "sources.md" in names
             # Compare complete shipped runtime trees, including hidden files, not just glob declarations.
             runtime_roots = [source / "ucagent" / path for path in (
                 "core/backends/assets", "core/locales", "launcher/presets", "scripts",

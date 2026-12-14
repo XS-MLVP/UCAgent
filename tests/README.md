@@ -29,6 +29,7 @@ before the tests that need them and produce a skip when unavailable:
 | Real Xpra runtime | Linux, working Xpra, Xvfb and xpra-html5 assets |
 | Full CLI/Xpra runtime | Also picker, Verilator, CMake, Make, a C++ compiler, SWIG, xterm, xclock and Bash |
 | Graphical waveform runtime | Also Tk in the Python interpreter running pytest |
+| ToffeeUT generated FST fixtures | `vcd2fst` on `PATH` (included with GTKWave on Debian/Ubuntu). Check `command -v vcd2fst`, then rerun the ToffeeUT suite above to see any remaining skips |
 | Browser acceptance | Playwright, the requested browser executable and its native libraries; Xpra browser tests also need the external server URL and password |
 | Coverage provider integration | Toffee's `code_coverage` and VCS provider modules; these tests use a session substitute and do not require Verdi |
 | Live USDB queries | Configured UVS simulator plus working `usdbaccess` and `dap` in the UVS/UVD installations |
