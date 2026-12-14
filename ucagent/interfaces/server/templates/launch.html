@@ -177,7 +177,7 @@
         <label class="pill switch batch-toggle"><input type="checkbox" id="batch-mode-toggle"> Batch</label>
       </div>
       <div id="workspace-status" class="status warn">Reserving a launch workspace on the master host...</div>
-      <div class="stage-note">The master reserves a task id and display path first, then creates the directory only when files are uploaded/imported or DUT compilation starts. If no browse root is configured, the server picker falls back to the <code>examples</code> directory above <code>cli.py</code>.</div>
+      <div class="stage-note">The master reserves a task id and display path first, then creates the directory only when files are uploaded/imported or DUT compilation starts. If no valid browse root is configured, the server picker uses the Master management workspace.</div>
     </div>
 
     <div class="stage-card">
@@ -1272,8 +1272,8 @@ function buildBatchCommandPreview() {
     'ucagent',
     useZipWorkspace ? '/api/workspace/<batch-task>.tar.gz' : '<batch-workspace>/workspace',
     '<yaml-dut>',
-    '--config', '<yaml/common config>',
   ];
+  if (state.batchItems.some(batchConfigForItem)) args.push('--config', '<yaml/common config>');
   const output = document.getElementById('output').value.trim();
   if (output) args.push('--output', output);
   for (const plugin of dynamicOptions.plugin || []) args.push('--plugin', plugin);
@@ -1630,7 +1630,7 @@ async function compileBatchItem(item, simulator = getSelectedSimulator()) {
 function batchConfigForItem(item) {
   const selectedConfig = selectedConfigFile();
   const itemConfig = String(item.fields?.config || '').trim();
-  return selectedConfig || itemConfig || 'config.yaml';
+  return selectedConfig || itemConfig;
 }
 
 function collectBatchLaunchPayload(item, simulator = getSelectedSimulator()) {
@@ -1650,7 +1650,7 @@ function collectBatchLaunchPayload(item, simulator = getSelectedSimulator()) {
     main_verilog_path: mainFile ? mainFile.stored_path : '',
     simulator,
     picker_args: getPickerArgs(),
-    config: batchConfigForItem(item),
+    config: batchConfigForItem(item) || undefined,
     backend: document.getElementById('backend').value.trim(),
     launch_mode: getSelectedLaunchMode(),
     output: document.getElementById('output').value.trim(),
@@ -2564,8 +2564,9 @@ function buildCommandPreview() {
     'ucagent',
     workspacePath,
     state.relaunch ? getRelaunchDutName() : (compileCurrent ? compile.dut_name : normalizeDutName(dutName)),
-    '--config', selectedConfigFile() || 'config.yaml',
   ];
+  const configFile = selectedConfigFile();
+  if (configFile) args.push('--config', configFile);
   const output = document.getElementById('output').value.trim();
   if (output) args.push('--output', output);
   if (useZipWorkspace && workspaceBase) {
@@ -3255,7 +3256,7 @@ function collectLaunchPayload() {
     main_verilog_path: state.relaunch ? (compile.main_verilog_path || '') : (mainFile ? mainFile.stored_path : ''),
     simulator: state.relaunch ? compile.simulator : getSelectedSimulator(),
     picker_args: state.relaunch ? listValue(compile.picker_extra_args || []) : getPickerArgs(),
-    config: selectedConfigFile() || 'config.yaml',
+    config: selectedConfigFile() || undefined,
     backend: document.getElementById('backend').value.trim(),
     launch_mode: getSelectedLaunchMode(),
     output: document.getElementById('output').value.trim(),

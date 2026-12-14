@@ -106,6 +106,27 @@ async def test_history_navigates_from_actual_submitted_commands(console):
 
 
 @pytest.mark.asyncio
+async def test_paging_arrows_follow_their_direction_and_preserve_input(console):
+    """Scroll the console with real arrow keys while a draft has focus."""
+    app = VerifyApp(console)
+    async with app.run_test(size=(120, 42)) as pilot:
+        entry = app.query_one('#console-input', Input)
+        entry.value = 'unfinished command'
+        panel = app.query_one('#console')
+        panel.append_output(''.join(f'line {n}\n' for n in range(150)), sync_to_console=False)
+        await pilot.pause()
+        panel.page_scroll(-30, auto_enter=True)
+        await pilot.pause()
+        log = panel._output_log()
+        start = log.scroll_y
+        assert start > 0
+        await pilot.press('up')
+        assert log.scroll_y == start - 1
+        await pilot.press('down')
+        assert log.scroll_y == start and entry.value == 'unfinished command'
+
+
+@pytest.mark.asyncio
 async def test_help_toggle_and_escape_preserve_input(console):
     """F1 mounts the docked overlay and Escape dismisses it without clearing the draft."""
     app = VerifyApp(console)

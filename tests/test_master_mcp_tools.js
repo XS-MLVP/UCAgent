@@ -105,14 +105,14 @@ for (const selector of ['toffee-ut:ut', 'formal:formal', 'toffee-ut:adopt', 'tof
     `);
     for (const expression of ['collectLaunchPayload()', 'collectBatchLaunchPayload(state.batchItems[0])']) {
       const payload = page.evaluate(expression);
-      assert.equal(payload.config, 'config.yaml');
+      assert.ok(!Object.hasOwn(JSON.parse(JSON.stringify(payload)), 'config'));
       assert.deepEqual(Array.from(payload.applications), [selector]);
       assert.equal(payload.output, '');
     }
     for (const expression of ['buildCommandPreview()', 'state.batchMode = true; buildBatchCommandPreview()']) {
       const preview = page.evaluate(expression);
       assert.ok(preview.includes(`--application ${selector}`));
-      assert.ok(!preview.includes(`--config ${selector}`));
+      assert.ok(!preview.includes('--config'));
       assert.ok(!preview.includes('--output'));
     }
     const option = page.evaluate(`configPresetToOption('Workflow', {applications: ['${selector}']})`);
@@ -120,6 +120,17 @@ for (const selector of ['toffee-ut:ut', 'formal:formal', 'toffee-ut:adopt', 'tof
     assert.equal(option.defaults.config, undefined);
   });
 }
+
+test('Launch keeps an explicit YAML override distinct from an application preset', () => {
+  const page = launchPage('blank', false);
+  page.evaluate(`state.batchItems[0].fields = {config: 'batch.yaml'}`);
+  assert.equal(page.evaluate('collectBatchLaunchPayload(state.batchItems[0]).config'), 'batch.yaml');
+  assert.ok(page.evaluate('state.batchMode = true; buildBatchCommandPreview()').includes('--config'));
+  page.evaluate('state.batchMode = false');
+  page.getElementById('config-path').value = 'user.yaml';
+  assert.equal(page.evaluate('collectLaunchPayload().config'), 'user.yaml');
+  assert.ok(page.evaluate('buildCommandPreview()').includes('--config user.yaml'));
+});
 
 test('backend change/input events and YAML import preserve a manual file-tool choice', async () => {
   const page = launchPage('codex', false);

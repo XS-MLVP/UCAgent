@@ -1,5 +1,6 @@
 """Construct Agent-owned stages, tools and backends without depending on application startup."""
 
+from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
@@ -406,7 +407,15 @@ def assemble_backend(agent, options):
             agent.context_tools = [ArbitContextSummary().bind(agent.message_manage_node)]
         else:
             warning('Context management tools are enabled but no message management node is available.')
-    agent.test_tools = fc.get_tools_from_cfg(agent.tool_list_base + agent.tool_list_plugin + agent.tool_list_file + agent.tool_list_task + agent.tool_list_ext + agent.planning_tools + agent.context_tools, agent.cfg.tools.as_dict())
+    tools = (agent.tool_list_base + agent.tool_list_plugin + agent.tool_list_file + agent.tool_list_task
+             + agent.tool_list_ext + agent.planning_tools + agent.context_tools)
+    # Only declared manager tools join this task; compare against the actual tool set.
+    if agent.stage_manager.plugin_manager_tools:
+        counts = Counter(tool.name for tool in tools)
+        conflicts = sorted({tool.name for tool in agent.stage_manager.plugin_manager_tools if counts[tool.name] > 1})
+        if conflicts:
+            raise ValueError(f'Manager tool names conflict with registered UCAgent tools: {conflicts}')
+    agent.test_tools = fc.get_tools_from_cfg(tools, agent.cfg.tools.as_dict())
     # ExitStack must drain workers before shutting down their shared trace exporter.
     agent.session_id = uuid4()
     langfuse_cfg = agent.cfg.get_value('agent.langfuse', {})

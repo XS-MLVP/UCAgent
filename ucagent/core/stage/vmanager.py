@@ -795,10 +795,14 @@ class StageManager(object):
         )
 
     def gen_pass_suggestion(self, raw_msg) -> str:
+        """Apply the current pass-review policy independently on each Complete attempt."""
         stage = self.get_current_stage()
         if stage is None:
             return raw_msg
         try:
+            # A prior rejection cannot govern a disabled review. An active reviewer
+            # resets this to False before running and must explicitly approve.
+            stage.set_approved(True)
             pass_suggestion = self.gen_llm_suggestion(
                 raw_msg,
                 stage,
@@ -1881,9 +1885,7 @@ class StageManager(object):
             ck_pass = stage.get_approved()
             if not ck_pass:
                 self._record_validation("Complete", False)
-                if isinstance(llm_msg, str):
-                    return {"complete": False, "error": "Stage Complete Fail:\n\n" + llm_msg}
-                return {"complete": False, "error": "Stage Complete Fail:\n\n" + llm_msg}
+                return {"complete": False, "error": f"Stage Complete Fail:\n\n{llm_msg}"}
         if ck_pass and stage.is_hmcheck_needed():
             hm_passed, ck_msg = stage.get_hmcheck_state()
             if hm_passed is None:

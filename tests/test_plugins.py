@@ -232,6 +232,22 @@ class _ImportProbe(ManagerTool):
             env=pytest_environment(self.paths), text=True).strip()
 
 
+@pytest.mark.parametrize('name_to_register', ['Status', 'Check', 'ReadTextFile', 'ImportProbe'])
+def test_declared_manager_tool_must_be_unique_in_task(tmp_path, name_to_register):
+    """Reject collisions with stage tools, file tools and repeated YAML declarations."""
+    class ConflictingTool(_ImportProbe):
+        """Bind a valid manager tool under the name being tested."""
+
+        name: str = name_to_register
+
+    plugin = Plugin('probe', '1.0', 'Manager probe', tmp_path, manager_tools=(ConflictingTool,))
+    declared = [name_to_register] * (2 if name_to_register == 'ImportProbe' else 1)
+    with pytest.raises(ValueError, match=f'Manager tool names conflict.*{name_to_register}'):
+        VerifyAgent(workspace=str(tmp_path), dut_name='empty', output='output', config_file='master.yaml',
+                    cfg_override=[{'common.agent.backend.key_name': 'blank'}, {'manager_tools': declared}],
+                    no_embed_tools=True, no_history=True, plugins=[LoadedPlugin(plugin, 'probe', 'test')])
+
+
 def test_local_plugin_import_root_is_available_to_test_subprocesses(
     tmp_path: Path,
 ) -> None:
