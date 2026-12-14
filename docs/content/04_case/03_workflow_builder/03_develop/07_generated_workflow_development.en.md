@@ -112,7 +112,7 @@ After direct edits to deployed files, compare generation state, specs, regressio
 
 ## Complete Order of Secondary Development on One Product
 
-1. Run existing `make check` in the product root and record the baseline, read README, input/output docs, target stage GuideDoc, and related Tool/Checker development docs, avoiding blind full-library scans without objectives.
+1. Activate the UCAgent virtual environment and enter the generated `workflow/` directory. The first time you use this project on this machine, run `make configure` and confirm the local paths. Once `make configure-check` passes, run `make check` and record the baseline. Read the README, the input/output docs, the target stage's GuideDoc, and the relevant Tool and Checker developer docs.
 2. Clearly define requirement id, current behavior, expected behavior, inputs/outputs, invariants, affected components, minimal positive/negative examples, and acceptance commands.
 3. Decide if the change belongs only to the current product or exposes a generic defect in the parent template/generator; if both are needed, fix the parent mechanism first with regression, then use incremental flow to fix historical products.
 4. Fix the central spec/manifest first, then Tools, Checkers, config, GuideDoc, docs, and requirements. Temporary test data goes only to `tmp/`; formal fixtures go to test directories specified by the contract.

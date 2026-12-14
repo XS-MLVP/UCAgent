@@ -67,9 +67,11 @@ cp ~/work/UCAgent/docs/content/04_case/03_workflow_builder/resource/workflow_bui
 
 ## 3. Check Environment
 
-On first use, follow [Environment Configuration](00_overview.md#environment-configuration) to save the Builder's checkout, virtual environment, and workspace paths in `.workflow_builder/local.mk`. In a new terminal, export `UCAGENT_HOME` and `UCAGENT_VENV` again before checking the sample inputs:
+On first use, follow [Environment Configuration](00_overview.md#environment-configuration) to save the Builder's checkout, virtual environment, and workspace paths in `.workflow_builder/local.mk`. In a new terminal, the commands below preserve existing path settings. If you use custom paths, replace the defaults with the paths you configured:
 
 ```bash
+export UCAGENT_HOME="${UCAGENT_HOME:-$HOME/work/UCAgent}"
+export UCAGENT_VENV="${UCAGENT_VENV:-$UCAGENT_HOME/.venv}"
 cd "$UCAGENT_HOME/examples/workflow_builder" || exit 1
 source "$UCAGENT_VENV/bin/activate" || exit 1
 make configure-check
@@ -109,6 +111,8 @@ Do not terminate immediately due to a single long model call. Continuous failure
 The generated workflow has its own `.workflow/local/environment.yaml`. The `setup.py` command below also updates the configuration blocks in `Makefile` and `ucagent_setup.sh`. Run it once per machine and skip it on subsequent checks.
 
 ```bash
+export UCAGENT_HOME="${UCAGENT_HOME:-$HOME/work/UCAgent}"
+export UCAGENT_VENV="${UCAGENT_VENV:-$UCAGENT_HOME/.venv}"
 source "$UCAGENT_VENV/bin/activate" || exit 1
 cd ~/work/ucagent_tasks/docx/workspace/workflow || exit 1
 python3 setup.py --non-interactive --set ucagent_home="$UCAGENT_HOME" \

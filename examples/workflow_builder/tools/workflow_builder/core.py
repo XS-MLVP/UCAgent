@@ -667,7 +667,8 @@ UCAGENT_SETUP_CMD ?= . $(SETUP_SH) && ucagent_env && proxy_on
 RUN_MSG ?= Continue current workflow until all stages complete. Write all output files under output/$(TARGET). The variable OUT is the output root (output/) and DUT is the target name ($(TARGET)); use {{OUT}}/{{DUT}} for output paths. Never reuse names or results from unrelated tasks.
 SMOKE_MSG ?= Read README.md and guide_doc/overview.md, then set current stage journal, complete the only stage, and exit.
 INC_MSG ?= Resume from saved state and continue until all stages complete.
-GENERATED_TOOLS_CMD := $(PYTHON) -c "from tools.mcp_adapters import ADAPTER_CLASS_NAMES; print(','.join('tools.mcp_adapters.' + name for name in ADAPTER_CLASS_NAMES))"
+# Defer interpreter lookup so help and configure work before the first setup.
+GENERATED_TOOLS_CMD = $(PYTHON) -c "from tools.mcp_adapters import ADAPTER_CLASS_NAMES; print(','.join('tools.mcp_adapters.' + name for name in ADAPTER_CLASS_NAMES))"
 
 help:
 \t@echo "Available targets:"

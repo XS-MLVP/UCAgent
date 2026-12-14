@@ -138,12 +138,12 @@ template_overwrite:
 ### 4.3 生成工具的动态注册
 
 ```makefile
-GENERATED_TOOLS_CMD := $(PYTHON) -c \
+GENERATED_TOOLS_CMD = $(PYTHON) -c \
   "from tools.mcp_adapters import ADAPTER_CLASS_NAMES; \
    print(','.join('tools.mcp_adapters.' + name for name in ADAPTER_CLASS_NAMES))"
 ```
 
-运行时动态读取 `tools/mcp_adapters.py` 提供的适配器类名，通过 `--ex-tools` 传入 UCAgent。新增工具时用 `WorkflowToolGenerator` 更新 spec、源码和 `config.yaml` 的 `tools.GeneratedTools`；保持通用 adapter 和 Makefile 的动态发现方式。
+用 `=` 将 `$(PYTHON)` 的展开推迟到运行目标执行时，确保首次配置前可运行 `make help` 和 `make configure`。运行时动态读取 `tools/mcp_adapters.py` 提供的适配器类名，通过 `--ex-tools` 传入 UCAgent。新增工具时用 `WorkflowToolGenerator` 更新 spec、源码和 `config.yaml` 的 `tools.GeneratedTools`；保持通用 adapter 和 Makefile 的动态发现方式。
 
 `tools/mcp_adapters.py` 同时用于两种场景：
 

@@ -388,6 +388,12 @@ def main() -> None:
         ok, details = _checker(WorkflowBuildOutputChecker(str(build_path), workflow_root="workflow",
                                                          run_make_check=False), workspace)
         assert ok, details
+        # First-use targets must work before the user has selected a workflow interpreter.
+        fresh = {"HOME": str(workspace), "PATH": os.environ["PATH"]}
+        subprocess.run(["make", "-s", "help"], cwd=generated, env=fresh, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(["make", "-n", "configure", "configure-check"], cwd=generated, env=fresh, check=True)
+        unconfigured = subprocess.run(["make", "check_config"], cwd=generated, env=fresh, capture_output=True, text=True)
+        assert unconfigured.returncode and "UCAGENT_VENV is required" in unconfigured.stderr, unconfigured
         make = ["make", "-s", f"PYTHON={sys.executable}"]
         for path in generated.rglob("*.md"):
             text = path.read_text(encoding="utf-8")

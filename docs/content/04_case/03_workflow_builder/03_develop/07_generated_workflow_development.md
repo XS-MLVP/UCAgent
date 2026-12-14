@@ -112,7 +112,7 @@ GuideDoc 面向执行子工作流的 Agent，应说明本阶段目标、具体�
 
 ## 一次产物二次开发的完整顺序
 
-1. 在产物根运行既有 `make check` 并记录基线，阅读 README、输入输出文档、目标 stage GuideDoc 与相关 Tool/Checker 开发文档，不做无目标全库扫描。
+1. 激活 UCAgent 虚拟环境，进入生成的 `workflow/` 根目录。首次在本机使用该工程时运行 `make configure`，确认本机路径。`make configure-check` 通过后，运行 `make check` 并记录基线。阅读 README、输入输出文档、目标阶段的 GuideDoc 和相关 Tool/Checker 开发文档。
 2. 写清需求 id、当前行为、预期行为、输入输出、不变量、影响组件、最小正反样例和验收命令。
 3. 决定变更只属于当前产物，还是暴露了母模板/生成器的通用缺陷；两者都需时，先修母机制并补回归，再用增量流程修历史产物。
 4. 先修中心 spec/manifest，再修 Tool、Checker、config、GuideDoc、docs 和 requirements。临时测试数据只放 `tmp/`，正式 fixture 放契约规定的测试目录。
