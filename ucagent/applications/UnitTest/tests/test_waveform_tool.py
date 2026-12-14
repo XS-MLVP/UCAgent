@@ -7,6 +7,7 @@ from __future__ import annotations
 import concurrent.futures
 import os
 from pathlib import Path
+import subprocess
 import sys
 import json
 
@@ -1261,7 +1262,7 @@ def test_real_tool_call_records_receipt_but_checker_analysis_does_not(tmp_path):
     assert len(tool.analysis_receipts) == 1
 
 
-def test_receipt_is_restored_after_tool_recreation(tmp_path):
+def test_receipt_is_restored_after_tool_recreation(tmp_path, waveform_signing_keys):
     test_dir = tmp_path / "tests"
     session = _session(test_dir, "toffee_tmp_20260814150000_000")
     _write_vcd(session, "test_receipt_resume")
@@ -1281,7 +1282,8 @@ def test_receipt_is_restored_after_tool_recreation(tmp_path):
     assert receipt_info["persistence"] == "workspace_checkpoint"
     assert receipt_info["reusable_after_restart"] is True
     assert first_tool._receipt_store_path().is_file()
-    assert first_tool._receipt_key_path().is_file()
+    assert not (tmp_path / ".ucagent/.waveinfo_receipt_key").exists()
+    assert len(list(waveform_signing_keys.glob("*.key"))) == 1
 
     resumed_tool = _tool(tmp_path, test_dir)
     restored = resumed_tool.get_analysis_receipt(receipt_id)
@@ -1316,6 +1318,77 @@ def test_receipt_is_restored_after_tool_recreation(tmp_path):
             "TOP.dut.ready",
         ],
     }
+
+
+def test_receipt_key_is_workspace_specific_and_never_imported(tmp_path, waveform_signing_keys):
+    """Only the original external key can restore receipts, even after a restart."""
+    workspace = tmp_path / "first"
+    tool = _tool(workspace, workspace / "tests")
+    receipt = tool._record_analysis_receipt({"test_case_name": "test_a"}, {}, context_files={})
+    assert receipt["reusable_after_restart"] is True
+    (key,) = waveform_signing_keys.glob("*.key")
+    assert not key.resolve().is_relative_to(workspace.resolve())
+    if os.name == "posix":
+        assert key.stat().st_mode & 0o777 == 0o600
+        assert key.parent.stat().st_mode & 0o777 == 0o700
+
+    other = tmp_path / "second"
+    _tool(other, other / "tests")._record_analysis_receipt({"test_case_name": "test_b"}, {}, context_files={})
+    assert len(list(waveform_signing_keys.glob("*.key"))) == 2
+    legacy = workspace / ".ucagent/.waveinfo_receipt_key"
+    legacy.write_text("0" * 64, encoding="ascii")
+    backup = key.rename(key.with_suffix(".saved"))
+    resumed = _tool(workspace, workspace / "tests")
+    assert resumed.get_analysis_receipt(receipt["receipt_id"]) is None
+    assert legacy.exists() and not key.exists()
+    backup.rename(key)
+    assert resumed.get_analysis_receipt(receipt["receipt_id"]) is not None
+
+
+def test_receipt_key_survives_process_restart(tmp_path, monkeypatch):
+    """A fresh interpreter can verify a receipt with the same user profile."""
+    profile = tmp_path / "profile"
+    workspace = tmp_path / "workspace"
+    monkeypatch.setattr(waveform_module, "_RECEIPT_KEY_DIRECTORY", profile / ".ucagent/waveinfo_receipt_keys")
+    tool = _tool(workspace, workspace / "tests")
+    receipt = tool._record_analysis_receipt({"test_case_name": "test_a"}, {}, context_files={})
+    roots = [Path(__file__).resolve().parents[4], Path(__file__).resolve().parents[1] / "src"]
+    env = dict(os.environ, HOME=str(profile), USERPROFILE=str(profile),
+               PYTHONPATH=os.pathsep.join(map(str, roots)))
+    script = """
+import sys
+from unit_test.waveform import WaveInfo
+tool = WaveInfo(workspace=sys.argv[1], test_dir="tests", dut_name="Demo")
+assert tool.get_analysis_receipt(sys.argv[2]) is not None
+"""
+    subprocess.run([sys.executable, "-B", "-c", script, str(workspace), receipt["receipt_id"]],
+                   env=env, check=True, timeout=30)
+
+
+def test_receipt_key_directory_inside_workspace_is_rejected(tmp_path, monkeypatch):
+    """An overlapping profile must never lead to a workspace signing key."""
+    directory = tmp_path / "keys"
+    monkeypatch.setattr(waveform_module, "_RECEIPT_KEY_DIRECTORY", directory)
+    tool = _tool(tmp_path, tmp_path / "tests")
+    receipt = tool._record_analysis_receipt({"test_case_name": "test_a"}, {}, context_files={})
+    assert receipt["persistence"] == "memory_only"
+    assert receipt["reusable_after_restart"] is False
+    assert not directory.exists()
+    assert not tool._receipt_store_path().exists()
+
+
+def test_receipt_key_corruption_does_not_replace_stored_evidence(tmp_path, waveform_signing_keys):
+    """Reject a damaged key on both reads and writes without replacing the store."""
+    tool = _tool(tmp_path, tmp_path / "tests")
+    first = tool._record_analysis_receipt({"test_case_name": "test_a"}, {}, context_files={})
+    original = tool._receipt_store_path().read_bytes()
+    (key,) = waveform_signing_keys.glob("*.key")
+    key.write_bytes(b"invalid")
+    resumed = _tool(tmp_path, tmp_path / "tests")
+    assert resumed.get_analysis_receipt(first["receipt_id"]) is None
+    second = resumed._record_analysis_receipt({"test_case_name": "test_b"}, {}, context_files={})
+    assert second["persistence"] == "memory_only"
+    assert tool._receipt_store_path().read_bytes() == original
 
 
 def test_receipt_with_multi_digit_timeline_steps_survives_json_round_trip(tmp_path):

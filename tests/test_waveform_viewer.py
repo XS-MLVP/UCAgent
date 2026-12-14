@@ -1,6 +1,7 @@
 """Portable waveform metadata, immutable link targets and containment regression tests."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -215,7 +216,8 @@ def test_unsigned_copied_or_missing_key_metadata_is_rejected(tmp_path):
         load_waveform_metadata(tmp_path, meta)
     (tmp_path / meta).write_bytes(original)
     key = next(viewer._METADATA_KEY_DIRECTORY.glob('*.key'))
-    assert key.stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":
+        assert key.stat().st_mode & 0o777 == 0o600
     assert not key.is_relative_to(tmp_path)
     key.unlink()
     with pytest.raises(WaveformMetadataIntegrityError, match='missing'):
@@ -242,6 +244,8 @@ def test_metadata_duplicate_keys_and_corrupt_content_are_not_silently_accepted(t
 @pytest.mark.parametrize('damage', ['symlink', 'public-key', 'public-directory', 'short-key'])
 def test_metadata_private_key_storage_fails_closed(tmp_path, damage):
     """Unsafe or corrupt key storage must never authorize existing viewing metadata."""
+    if os.name != "posix" and damage in {"public-key", "public-directory"}:
+        pytest.skip("Group and other permission bits require POSIX chmod")
     import ucagent.util.waveform_viewer as viewer
     meta, payload, _ = _files(tmp_path)
     write_waveform_metadata(tmp_path, meta, payload)

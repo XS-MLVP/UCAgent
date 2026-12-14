@@ -86,7 +86,7 @@ class paths remain valid.
 | `ucagent.util.log` | `debug`, `echo`, `echo_g`, `echo_r`, `echo_y`, `error`, `info`, `log_msg`, `str_error`, `str_info`, `warning` |
 | `ucagent.util.markdown` | `ensure_markdown_file_heading_spacing`, `ensure_markdown_heading_spacing` |
 | `ucagent.util.test_tools` | `ucagent_lib_path` |
-| `ucagent.util.waveform_viewer` | `WAVEFORM_METADATA_LOCK`, `WAVEFORM_VIEWER_MARKER`, `WaveformViewerProtocolError`, `build_waveform_metadata`, `build_waveform_viewer_markdown_link`, `build_waveform_viewer_url`, `normalize_waveform_viewer_payload`, `parse_waveform_viewer_markdown_link`, `resolve_workspace_path`, `validate_waveform_metadata`, `waveform_viewer_semantics`, `write_waveform_metadata` |
+| `ucagent.util.waveform_viewer` | `WAVEFORM_METADATA_LOCK`, `WAVEFORM_VIEWER_MARKER`, `WaveformViewerProtocolError`, `build_waveform_metadata`, `build_waveform_viewer_markdown_link`, `build_waveform_viewer_url`, `load_waveform_signing_key`, `normalize_waveform_viewer_payload`, `parse_waveform_viewer_markdown_link`, `resolve_workspace_path`, `validate_waveform_metadata`, `waveform_viewer_semantics`, `write_waveform_metadata` |
 
 `WAVEFORM_METADATA_LOCK` is the same shared lock in the framework and plugins;
 plugins must not copy it or create a substitute during import. Module aliases for

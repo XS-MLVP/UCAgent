@@ -87,6 +87,7 @@ from ucagent.util.waveform_viewer import (
     waveform_viewer_semantics,
     WAVEFORM_METADATA_LOCK,
     build_waveform_metadata,
+    load_waveform_signing_key,
     resolve_workspace_path,
     validate_waveform_metadata,
     write_waveform_metadata,
@@ -97,6 +98,7 @@ from ucagent import UCTool
 _DOCUMENT_WRITE_LOCK = threading.RLock()
 _RECEIPT_STORE_LOCKS = weakref.WeakValueDictionary()
 _RECEIPT_STORE_LOCKS_GUARD = threading.Lock()
+_RECEIPT_KEY_DIRECTORY = Path.home() / ".ucagent" / "waveinfo_receipt_keys"
 
 
 WaveEvent = Literal["change", "rising", "falling", "equals", "unknown"]
@@ -1056,9 +1058,6 @@ class WaveInfo(UCTool):
     _RECEIPT_STORE_RELATIVE: ClassVar[Path] = Path(
         ".ucagent/waveinfo_receipts.json"
     )
-    _RECEIPT_KEY_RELATIVE: ClassVar[Path] = Path(
-        ".ucagent/.waveinfo_receipt_key"
-    )
     _ANALYSIS_CONTEXT_SUFFIXES: ClassVar[frozenset[str]] = frozenset(
         {".py", ".v", ".vh", ".sv", ".svh", ".vhd", ".vhdl", ".scala"}
     )
@@ -1115,9 +1114,6 @@ class WaveInfo(UCTool):
     def _receipt_store_path(self) -> Path:
         return Path(self.workspace) / self._RECEIPT_STORE_RELATIVE
 
-    def _receipt_key_path(self) -> Path:
-        return Path(self.workspace) / self._RECEIPT_KEY_RELATIVE
-
     def _receipt_store_lock(self):
         store_path = os.path.realpath(self._receipt_store_path())
         with _RECEIPT_STORE_LOCKS_GUARD:
@@ -1166,35 +1162,8 @@ class WaveInfo(UCTool):
         ).encode("utf-8")
 
     def _read_receipt_key(self, *, create: bool) -> bytes | None:
-        path = self._receipt_key_path()
-        if path.exists():
-            key = bytes.fromhex(path.read_text(encoding="ascii").strip())
-            if len(key) != 32:
-                raise ValueError(f"Invalid WaveInfo receipt key length in '{path}'.")
-            try:
-                os.chmod(path, 0o600)
-            except OSError:
-                pass
-            return key
-        if not create:
-            return None
-
-        path.parent.mkdir(parents=True, exist_ok=True)
-        key = secrets.token_bytes(32)
-        try:
-            descriptor = os.open(
-                path,
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                0o600,
-            )
-        except FileExistsError:
-            return self._read_receipt_key(create=False)
-        try:
-            os.write(descriptor, key.hex().encode("ascii"))
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-        return key
+        """Never trust key material supplied by a workspace, including on upgrade."""
+        return load_waveform_signing_key(self.workspace, _RECEIPT_KEY_DIRECTORY, create=create)
 
     def _sign_receipt(self, receipt: dict[str, Any], key: bytes) -> str:
         return hmac.new(
@@ -1221,7 +1190,8 @@ class WaveInfo(UCTool):
             key = self._read_receipt_key(create=False)
         if key is None:
             warning(
-                f"Ignoring WaveInfo receipt store '{path}' because its signing key is missing."
+                f"Ignoring WaveInfo receipt store '{path}' because its signing key is missing. "
+                "Rerun WaveInfo to regenerate the affected evidence."
             )
             return []
 

@@ -37,23 +37,31 @@ class WaveformMetadataIntegrityError(WaveformViewerProtocolError):
 
 
 def _metadata_key(workspace: str | Path, *, create: bool) -> bytes:
-    """Keep workspace-scoped secrets outside served files and never recreate on reads."""
+    """Load the viewer's key independently of any WaveInfo receipts."""
+    try:
+        key = load_waveform_signing_key(workspace, _METADATA_KEY_DIRECTORY, create=create)
+    except ValueError as error:
+        raise WaveformMetadataIntegrityError(f"metadata {error}") from error
+    if key is None:
+        raise WaveformMetadataIntegrityError("metadata signing key is missing; regenerate the viewing metadata")
+    return key
+
+
+def load_waveform_signing_key(workspace: str | Path, directory: Path, *, create: bool) -> bytes | None:
+    """Use a trusted, purpose-specific directory and never create a key during verification."""
     root = Path(workspace).resolve()
-    directory = _METADATA_KEY_DIRECTORY
     if directory.resolve().is_relative_to(root) or directory.is_symlink():
-        raise WaveformMetadataIntegrityError("metadata signing keys must remain outside the workspace")
+        raise ValueError("signing keys must remain outside the workspace")
     if create:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
         info = directory.lstat()
     except FileNotFoundError:
-        raise WaveformMetadataIntegrityError("metadata signing key is missing; regenerate the viewing metadata") from None
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
-        raise WaveformMetadataIntegrityError("metadata signing directory must be owned by the running user")
-    if create:
-        os.chmod(directory, 0o700)
-    elif info.st_mode & 0o077:
-        raise WaveformMetadataIntegrityError("metadata signing directory must be private (mode 0700)")
+        return None
+    if not stat.S_ISDIR(info.st_mode) or (os.name == "posix" and info.st_uid != os.getuid()):
+        raise ValueError("signing directory must be owned by the running user")
+    if os.name == "posix" and info.st_mode & 0o077:
+        raise ValueError("signing directory must be private (mode 0700)")
     name = hashlib.sha256(os.fsencode(root)).hexdigest() + ".key"
     path = directory / name
     # Publish only a complete key so simultaneous processes never read partial bytes.
@@ -74,18 +82,25 @@ def _metadata_key(workspace: str | Path, *, create: bool) -> bytes:
                 if temporary is not None:
                     os.unlink(temporary)
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        # Windows uses the profile's ACLs and lacks O_NOFOLLOW. Check the
+        # directory entry before opening and its identity again on the handle.
+        entry = path.lstat()
+        if not stat.S_ISREG(entry.st_mode):
+            raise ValueError("signing key must be a private regular file")
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     except FileNotFoundError:
-        raise WaveformMetadataIntegrityError("metadata signing key is missing; regenerate the viewing metadata") from None
+        return None
     except OSError:
-        raise WaveformMetadataIntegrityError("metadata signing key cannot be opened as a private regular file") from None
+        raise ValueError("signing key cannot be opened as a private regular file") from None
     with os.fdopen(descriptor, "rb") as handle:
         info = os.fstat(handle.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise WaveformMetadataIntegrityError("metadata signing key must be a private regular file (mode 0600)")
+        if not stat.S_ISREG(info.st_mode) or not os.path.samestat(entry, info):
+            raise ValueError("signing key must be a regular file with a stable identity")
+        if os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
+            raise ValueError("signing key must be a private regular file (mode 0600)")
         key = handle.read(33)
     if len(key) != 32:
-        raise WaveformMetadataIntegrityError("metadata signing key is invalid; restore the private key before retrying")
+        raise ValueError("signing key is invalid; restore the private key before retrying")
     return key
 
 

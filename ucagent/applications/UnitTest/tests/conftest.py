@@ -23,6 +23,15 @@ for _entry in (_REPO_ROOT, _PLUGIN_SRC):
 from ucagent.util.config import Config, _merge_config_file
 
 
+@pytest.fixture(autouse=True)
+def waveform_signing_keys(tmp_path, monkeypatch):
+    """Keep test keys outside the workspace and the developer's profile."""
+    directory = tmp_path.parent / (tmp_path.name + "-signing")
+    monkeypatch.setattr("unit_test.waveform._RECEIPT_KEY_DIRECTORY", directory / "receipts")
+    monkeypatch.setattr("ucagent.util.waveform_viewer._METADATA_KEY_DIRECTORY", directory / "viewer")
+    return directory / "receipts"
+
+
 @pytest.fixture
 def load_workflow():
     """Load one UnitTest workflow layer with references resolved."""
