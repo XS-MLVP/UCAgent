@@ -7,7 +7,7 @@ UCAgent 主发行包自带 ToffeeUT 应用，使用 `ucagent toffee-ut <workspac
 
 运行 `python ucagent/applications/ToffeeUT/scripts/setup_env.py --venv /abs/venv` 可创建单独的插件虚拟环境。脚本使用仓库和插件的 requirements 文件安装依赖、以 editable 模式安装独立插件包，并通过 `.pth` 引用所选 UCAgent 源码。激活该环境后运行以下命令；工具和 pytest 使用同一解释器。
 
-使用 `uc-toffee[runner]>=2.4,<3`，由发布包提供 `toffee.project.check_project` 和 `init_project`。
+使用 `uc-toffee[runner]>=2.4.2,<3`，由发布包提供 `toffee.project.check_project` 和 `init_project`。
 独立复核使用同一虚拟环境的 `python -I`。把 Toffee、xcomm 和工程依赖安装到该环境，
 再验证隔离进程的导入。只通过 `PYTHONPATH` 接入 Toffee 源码会在独立复核时丢失。
 
@@ -110,6 +110,7 @@ toffee-coverage-report --verilator-dat DUT=/abs/run/native/build-id/coverage.dat
 | 入口 | 职责 |
 |---|---|
 | `UTProject(inspect)` | 真实输入发现、hash、schema2 DUT 映射与资料分流 |
+| `UTProject(action="api")` | 查询当前安装版的 `sources`，用 `topic` 读原文。长指南默认返回 `sections`，用 `section` 指定标题或编号；`symbols` 可同查至多六个签名。开启 Skill 时 `ext/toffee-ut/toffee` 直接使用安装包的官方入口，关闭时仍可查询。查询不产生 DUT 证据。 |
 | `UTProject(scaffold)` | 新布局来自 Toffee 的 `init_project`；`check_project` 核对平铺或已有分组工程。插件添加验证文档、登记和 pytest 设置。 |
 | `BuildToffeeDUT` | 结构化 timing/rtl_defines/include_dirs 编译用户 RTL，复核输入字节与配方；拒绝覆盖已有包，失败保留日志 |
 | `RunToffee` | 同一选定解释器运行实际选择，串行/xdist、取消/超时、逐例阶段和构建证据 |

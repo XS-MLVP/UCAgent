@@ -809,6 +809,22 @@ def test_wrapper_integration_reports_prerequisites_without_child_gates(tmp_path)
                     "UT_WRAPPER_INTEGRATION_FIXTURE_MISSING")
 
 
+def test_fixed_width_conflict_prompts_review_without_rejecting_other_configurations(tmp_path):
+    """Static differences warrant a control, but multiple legitimate configurations can coexist."""
+    ctx = _make_ctx(tmp_path, phase='bundle')
+    base = 'from toffee import Bundle\nports = Bundle(payload=dut.payload)\nSPEC_WIDTHS = {"payload": 16}\n'
+    _write(ctx, 'env.py', base + 'EXPORT_BITS: dict = {"payload": 15}\n')
+    result = checks.bundle(ctx)
+    assert result['ok'] and result['width_review'] == [
+        {'artifact': 'env.py', 'field': 'payload', 'declarations': [
+            {'table': 'SPEC_WIDTHS', 'line': 3, 'width': 16}, {'table': 'EXPORT_BITS', 'line': 4, 'width': 15}]}]
+    assert 'guide_doc/ut_environment.md' in result['next_action']
+    _write(ctx, 'env.py', base + 'EXPORT_BITS = {"payload": ports.sample()["payload"].width}\n')
+    assert 'width_review' not in checks.bundle(ctx)
+    _write(ctx, 'env.py', base + 'OTHER_WIDTHS = {"payload": 16}\nCOUNTS = {"payload": 15}\n')
+    assert 'width_review' not in checks.bundle(ctx)
+
+
 def test_bundle_accepts_import_aliases_and_rejects_empty_bindings(tmp_path):
     """Bundle recognition follows imports and requires at least one declared field."""
     ctx = _make_ctx(tmp_path, phase="bundle")
@@ -820,6 +836,13 @@ def test_bundle_accepts_import_aliases_and_rejects_empty_bindings(tmp_path):
     _assert_ok(result, "bundle")
     assert result["binding"] == "subclass"
 
+    _write(ctx, "env.py", 'from toffee import Bundle as Ports\ninputs = Ports.bind(dut, {"lhs": "a"})\n')
+    _assert_ok(checks.bundle(ctx), "bundle")
+    _write(ctx, "env.py", 'import toffee as t\ninputs = t.Bundle.bind(root=dut, schema={"lhs": "a"})\n')
+    _assert_ok(checks.bundle(ctx), "bundle")
+    _write(ctx, "env.py", 'from other import Bundle\ninputs = Bundle.bind(dut, {"lhs": "a"})\n')
+    _assert_failure(checks.bundle(ctx), "bundle", "UT_BUNDLE_MISSING")
+
     _write(ctx, "env.py", '"""Environment."""\nfrom toffee import Bundle\nports = Bundle()\n')
     _assert_failure(checks.bundle(ctx), "bundle", "UT_BUNDLE_EMPTY")
 
@@ -828,6 +851,9 @@ def test_bundle_accepts_import_aliases_and_rejects_empty_bindings(tmp_path):
 
 
 @pytest.mark.parametrize('source', ['ports = Bundle({})', 'ports = Bundle(path="ports")',
+                                    'ports = Bundle.bind(dut, {})', 'ports = Bundle.bind(dut, path="ports")',
+                                    'ports = Bundle.bind(dut, [])', 'ports = Bundle.bind(None, {"a": "a"})',
+                                    'ports = Bundle.bind(schema={"a": "a"})',
                                     'class Ports(Bundle):\n    width = 8',
                                     'class Ports(Bundle):\n    def __init__(self): super().__init__()'])
 def test_bundle_requires_real_constructor_fields(tmp_path, source):
