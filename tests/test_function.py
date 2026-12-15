@@ -10,6 +10,17 @@ from ucagent.util.functions import find_files_by_glob, find_files_by_regex, find
 import ucagent.util.functions as fc
 
 
+@pytest.mark.parametrize("seconds, full, abbreviated", [
+    (24 * 3600 - 1, "23:59:59", "23h 59m 59s"),
+    (24 * 3600, "24:00:00", "24h 00m 00s"),
+    (49 * 3600 + 123, "49:02:03", "49h 02m 03s"),
+])
+def test_fmt_time_deta_preserves_elapsed_hours(seconds, full, abbreviated):
+    """Elapsed durations keep complete days in both display formats."""
+    assert fc.fmt_time_deta(seconds) == full
+    assert fc.fmt_time_deta(seconds, abbr=True) == abbreviated
+
+
 def test_find_files_by_glob():
     """Test the find_files_by_glob function."""
     # Define the directory and pattern

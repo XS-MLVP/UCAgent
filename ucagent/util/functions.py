@@ -62,7 +62,7 @@ def fmt_time_deta(sec: Union[int, float, str, None], abbr: bool = False) -> str:
     sec = int(sec)
     s = sec % 60
     m = (sec // 60) % 60
-    h = (sec // 3600) % 24
+    h = sec // 3600
     deta_time = f"{h:02d}:{m:02d}:{s:02d}"
     if abbr:
         if h > 0:
