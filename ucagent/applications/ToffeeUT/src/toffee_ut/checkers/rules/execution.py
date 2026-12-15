@@ -4,6 +4,7 @@ from itertools import islice
 from pathlib import Path
 
 from ...simulation.build_receipts import identities_match_run, selected_wrapper
+from ...workspace.specifications import compared_cells, matrix_cells
 from ...workspace.testbench_analysis import (
     collect_test_files,
     collected_scenarios,
@@ -111,23 +112,25 @@ def _case_state(ctx):
     return names, cases
 
 
-def _case_items(ctx, cases):
-    """Return active scenario IDs and those whose case identity matches a recorded native build."""
+def case_batch_items(ctx, *, cases=None, missing_cells=None):
+    """Batch active scenarios, collecting missing cell IDs for targeted feedback when requested."""
+    if cases is None:
+        _, cases = _case_state(ctx)
     wrapper = selected_wrapper(ctx.layout)
-    source = sorted(name for name, row in ctx.scenarios.items() if row.get("status") == "active")
-    completed = [name for name in source
-                 if any(name in (case.get("scenarios") or ())
-                        and checked['record'].get('dut') == ctx.dut
-                        and identities_match_run(case.get('native_duts'), checked, wrapper)
-                        and case.get("status") in {"PASS", "FAIL", "UNCERTAIN"}
-                        for checked, case in cases.values())]
-    return source, completed
-
-
-def case_batch_items(ctx):
-    """Return the scenario batch source and independently completed scenario identities."""
-    _, cases = _case_state(ctx)
-    return _case_items(ctx, cases)
+    cells = matrix_cells(ctx.root, ctx.dut, ctx.scenarios, ctx.design)
+    active = {name for name, row in ctx.scenarios.items() if row['status'] == 'active'}
+    executed, compared = set(), set()
+    for checked, case in cases.values():
+        if (checked['record'].get('dut') == ctx.dut and case['status'] in {'PASS', 'FAIL', 'UNCERTAIN'}
+                and case['phases'].get('call', {}).get('outcome') in {'passed', 'failed'}
+                and identities_match_run(case.get('native_duts'), checked, wrapper)):
+            executed.update(case.get('scenarios') or ())
+            compared.update(compared_cells(cells, case))
+    # A scenario may span several nodes. Even a gap-only active scenario still needs a native run.
+    missing = {key: row['scenario'] for key, row in cells.items() if row['status'] == 'planned' and key not in compared}
+    if missing_cells is not None:
+        missing_cells.update(missing)
+    return sorted(active), sorted((active & executed).difference(missing.values()))
 
 
 def _component_link(node, component):
@@ -257,11 +260,11 @@ def case_batch(ctx):
     if not base.get("ok"):
         return {**base, "phase": phase}
     names, cases = _case_state(ctx)
-    source, completed = _case_items(ctx, cases)
+    active = {name for name, row in ctx.scenarios.items() if row['status'] == 'active'}
     # Scenario membership can be assigned by a collection hook; the current recorded case
     # already carries that runtime membership, so a missing literal entry alone is not proof.
     executed = {tag for _, case in cases.values() for tag in (case.get("scenarios") or ())}
-    missing_templates = sorted(set(source) - names - executed)
+    missing_templates = sorted(active - names - executed)
     if missing_templates:
         return ctx.failure(
             "UT_CASE_BATCH_SCENARIOS_MISSING",
@@ -296,20 +299,20 @@ def case_batch(ctx):
             observed={"unregistered_nodes": unregistered[:12], "unregistered_total": len(unregistered)},
             expected={"native_duts": "每个功能用例标识本 DUT 生成的类"},
         )
-    missing = sorted(set(source) - set(completed))
+    missing_cells = {}
+    _, completed = case_batch_items(ctx, cases=cases, missing_cells=missing_cells)
+    missing = sorted(active.difference(completed))
     if missing:
         return ctx.failure(
             "UT_CASE_BATCH_RUN_INCOMPLETE",
-            "以下 active 场景缺少当前 build 上本 DUT 原生注册的 PASS、FAIL 或 UNCERTAIN 用例："
-            + ", ".join(missing[:12])
-            + "。只有当前运行才能证明该场景真实执行，因此本批次不能完成。",
-            "用 RunToffee(targets=[...]) 在当前 build 上执行受影响场景节点并核对真实结果，然后 Check；"
-            f"阅读 {_RESULTS_GUIDE}。",
+            "以下 active 场景缺少本 DUT 的执行或必验项比较：" + ", ".join(missing[:12]),
+            "按 guide_doc/ut_contracts.md 核对场景内的 ut_check，使用本任务种子调用 RunToffee(targets=[...]) 复跑。",
             observed={"missing_scenarios": missing[:12], "missing_total": len(missing),
+                      "missing_cells": sorted(missing_cells)[:12], "missing_cells_total": len(missing_cells),
                       "seed": ctx.seed},
-            expected={"execution": "每个 active 场景都有当前同 seed 的非 selftest 原生用例"},
+            expected={"execution": "每个 active 场景都有当前同 seed 的原生功能用例，且已比较其全部 planned 单元"},
         )
-    return ctx.success(scenarios=len(source), cases=len(cases))
+    return ctx.success(scenarios=len(active), cases=len(cases))
 
 
 def rtl_failure_problem(ctx, checked, cases):

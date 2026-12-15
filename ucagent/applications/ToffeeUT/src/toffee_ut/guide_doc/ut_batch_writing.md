@@ -16,7 +16,7 @@
 |---|---|---|
 | design | requirements、behavior_groups、checkpoints | items 列表，按 id 更新完整记录 |
 | verification | scenarios | items 列表，按 id 更新完整记录 |
-| verification | behavior_matrix | items 列表，按 scenario + outcome 更新完整记录 |
+| verification | behavior_matrix | items 列表，按单元 id 更新完整记录，含 scenario、checkpoint、outcome 和 status |
 | line_map | sources | items 列表，按 path 更新该文件完整 lines 数组 |
 | static_review | sources、candidates | items 列表，分别按 path、id 更新完整记录 |
 | stage_evidence | reviews.env_spec_review、reviews.env_review、reviews.refine_tests、reviews.random、reviews.review | fields 对象，仅合入显式给出的 run/source/observation/next_action |

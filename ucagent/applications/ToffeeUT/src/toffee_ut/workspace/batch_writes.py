@@ -25,7 +25,7 @@ from ..simulation.pytest_runner import configured_seed, current_run
 # publication remain exclusively behind their existing tools.
 COLLECTIONS = {
     'design': {'requirements': ('id',), 'behavior_groups': ('id',), 'checkpoints': ('id',)},
-    'verification': {'scenarios': ('id',), 'behavior_matrix': ('scenario', 'outcome')},
+    'verification': {'scenarios': ('id',), 'behavior_matrix': ('id',)},
     'line_map': {'sources': ('path',)},
     'static_review': {'sources': ('path',), 'candidates': ('id',)},
     'stage_evidence': {'reviews.random.strategies': ('scenario',)},

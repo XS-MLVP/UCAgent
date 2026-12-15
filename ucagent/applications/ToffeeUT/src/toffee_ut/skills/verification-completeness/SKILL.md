@@ -31,7 +31,7 @@ metadata:
 缺项就不能声称本轮功能覆盖有提升，不另建计划 JSON：
 
 1. **来源映射**：能到达本 DUT 的每个指令/事务族属于本层、出域（谁承接）还是未证明。
-2. **类别 × 结果域**：按 `guide_doc/ut_contracts.md`，每行填写 `scenario` 和非空 `outcome`，每格为 `planned`、`gap`、`na`
+2. **类别 × 结果域**：按 `guide_doc/ut_contracts.md`，每行填写唯一 `id`、`scenario`、`checkpoint` 和非空 `outcome`，每格为 `planned`、`gap`、`na`
    或 `out-of-domain`；gap 写缺什么和怎么补。实际 PASS/FAIL 另在复核或报告中引用同轮 run/nodeid。结果域按当前合同选择。
 3. **未分类项**：新增但未分析的输入、字段、历史或组合明确列出，不能塞进“其他”。
 4. **可执行一致性检查**：类别/域或来源新增但无对应记录时，自检应报错。机械检查由代码

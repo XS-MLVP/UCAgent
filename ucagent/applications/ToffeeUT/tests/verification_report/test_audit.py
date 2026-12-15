@@ -74,7 +74,7 @@ def synthetic_report_evidence(project, contract_writer, monkeypatch):
     native = root / "results/report-fixture/native/coverage.dat"
     native.parent.mkdir(parents=True)
     native.write_bytes(b"# SystemC::Coverage-3\n")
-    definition = CoverGroupDef("checks", (CoverPointDef("value", {"one": Bin.values(1)}),))
+    definition = CoverGroupDef("checks", (CoverPointDef("value", {"one": Bin.values(1)}, description='[C1]'),))
     group = definition.instantiate("block.value", capture=False)
     group.sample({"value": 1})
     coverage = CoverageDatabase([group]).write_json(native.parent.parent / "functional-coverage.json")
@@ -84,6 +84,7 @@ def synthetic_report_evidence(project, contract_writer, monkeypatch):
             "status": "PASS", "selftest": False, "roles": ["api"], "declared_native_seed": 17,
             "scenarios": ["S1"], "native_duts": [{"class": "DUTBlock", "source": str(source)}],
             "waveforms": [], "waveform_errors": []}
+    case['phases']['call']['comparisons'] = {'M1': 'PASS'}
     data = {"record": {"dut": "Block", "run": "results/report-fixture", "full_selection": True,
                        "seed": 17, "schema_version": 3, "line_coverage_required": False,
                        "runtime": {"python": "/synthetic/python", "toffee_version": "synthetic"},
@@ -310,11 +311,12 @@ def test_final_rechecks_registered_build_after_the_package_changes(project, synt
     assert tool.invoke({"action": "audit", "phase": "final"}) == result
 
 
-def test_summary_binds_phases_and_multiple_case_reports_without_changing_verdicts(project, synthetic_report_evidence, audit_case_writer):
+def test_summary_binds_phases_and_multiple_case_reports_without_changing_verdicts(
+        project, synthetic_report_evidence, audit_case_writer, contract_writer):
     """Current per-node issue links and captured diagnostics stay separate from planned obligations."""
     node, case = next(iter(synthetic_report_evidence["cases"]["cases"].items()))
     case.update(status="FAIL", roles=["random"], declared_native_seed=19)
-    case["phases"]["call"].update(outcome="failed", failure="Actual captured failure | </details>")
+    case["phases"]["call"].update(outcome="failed", failure="Actual captured failure | </details>", comparisons={'M1': 'FAIL'})
     other = node + "[second]"
     synthetic_report_evidence["cases"]["cases"][other] = deepcopy(case)
     for index, failing in enumerate((node, other), 1):
@@ -331,6 +333,27 @@ def test_summary_binds_phases_and_multiple_case_reports_without_changing_verdict
     assert "Actual captured failure &#124; &lt;/details&gt;" in report
     assert "BUG / CASE" in report and "sharing a BUG number is not a root-cause" in report
     assert audit_project(project, "Block", phase="final")["ok"]
+    index = path.parent / 'bugs/Block-root-causes.md'
+    assert data['progress']['cell_results'] == {'FAIL': 1}
+    hypothesis = {'id': 'RCA-ONE', 'hypothesis': 'Shared decoder', 'evidence': 'Two traces; no pin capture',
+                  'next_action': 'Compare pins and decoded field', 'related_cases': ['BUG-001-CASE-01', 'BUG-001-CASE-02']}
+    record = {'kind': 'rca', 'dut': 'Block', 'run': data['run'], 'hypotheses': [hypothesis]}
+    for invalid in ({'run': 'results/stale'}, {'hypotheses': [{**hypothesis, 'related_cases': ['BUG-001-CASE-01']}]},
+                    {'hypotheses': [{**hypothesis, 'related_cases': ['BUG-001-CASE-01', 'BUG-001-CASE-99']}]},
+                    {'hypotheses': [{**hypothesis, 'related_cases': ['BUG-001-CASE-01'] * 2}]},
+                    {'hypotheses': [{**hypothesis, 'status': 'confirmed'}]}):
+        contract_writer(index, {**record, **invalid})
+        annotated = summarize(project, 'Block', 'ut_project')
+        assert not annotated['rca'] and annotated['rca_warnings']
+        assert {**annotated, 'rca_warnings': []} == data
+        assert audit_project(project, 'Block', phase='final')['ok']
+    contract_writer(index, record)
+    annotated = summarize(project, 'Block', 'ut_project')
+    assert annotated == {**data, 'rca': {'RCA-ONE': {**hypothesis, 'failed_checks': ['C1']}}}
+    assert 'Cross-CASE hypotheses' in path.read_text() and path.read_text().count('RCA-ONE') == 1
+    assert audit_project(project, 'Block', phase='final')['ok']
+    index.unlink()
+    assert summarize(project, 'Block', 'ut_project') == data and path.read_text() == report
     path.write_text(report.replace("Actual captured failure &#124; &lt;/details&gt;", "Invented failure", 1))
     assert not audit_project(project, "Block", phase="final")["ok"]
 
@@ -497,6 +520,8 @@ def test_unproved_scope_never_becomes_a_pass(project, checked_evidence, contract
         path = root / "docs/spec/verification/Block.md"
         data = read_spec(path, "verification", "Block")
         data["scenarios"].append({**data["scenarios"][0], "id": "S2", "status": "deferred", "reason": "Need confirmation"})
+        data['behavior_matrix'].append({**data['behavior_matrix'][0], 'id': 'M2', 'scenario': 'S2',
+                                        'status': 'gap', 'reason': 'Need confirmation'})
         contract_writer(path, data)
     elif gap == "uncertain":
         case["status"] = "UNCERTAIN"
@@ -511,6 +536,32 @@ def test_unproved_scope_never_becomes_a_pass(project, checked_evidence, contract
         checked_evidence["manifest"]["artifacts"][0]["build"]["name"] = "DUTOther"
         case["native_duts"][0]["class"] = "DUTOther"
     assert delivery_data(project, "Block", "ut_project")["status"] == "INCOMPLETE"
+
+
+def test_same_scenario_and_ck_cannot_hide_an_unreached_outcome(project, checked_evidence, contract_writer):
+    """A second planned result needs its own comparison even with full CK coverage."""
+    path = project / 'ut_project/docs/spec/verification/Block.md'
+    plan = read_spec(path, 'verification', 'Block')
+    plan['behavior_matrix'].append({**plan['behavior_matrix'][0], 'id': 'M2', 'outcome': 'zero boundary'})
+    contract_writer(path, plan)
+    assert audit_project(project, 'Block', phase='refine')['ok']
+    data = summarize(project, 'Block', 'ut_project')
+    assert data['status'] == 'INCOMPLETE' and data['functional_coverage']['coverage'] == 100
+    assert data['matrix']['M2']['comparisons'] == {} and data['checkpoints']['C1']['coverage'][0]['hit']
+    assert data['progress']['percent'] == 50 and data['progress']['cell_results'] == {'PASS': 1, 'MISSING': 1}
+    report = (project / 'ut_project/docs/README.md').read_text()
+    assert report.count('| G1 | R1 | C1 |') == 1 and '1 / 2 | INCOMPLETE |' in report
+    assert 'M2 | zero boundary | planned | —' in report and 'functional-coverage.json)' in report
+    assert audit_project(project, 'Block', phase='case_batch')['observed']['missing_cells'] == ['M2']
+    assert audit_project(project, 'Block', phase='refine_tests')['observed']['missing_cells'] == ['M2']
+    for phase in ('comprehensive', 'final'):
+        result = audit_project(project, 'Block', phase=phase)
+        assert result['error_code'] == 'UT_DELIVERY_MATRIX_GAP' and result['observed']['gaps'][0]['id'] == 'M2'
+    node, case = next(iter(checked_evidence['cases']['cases'].items()))
+    case['phases']['call']['comparisons']['M2'] = 'PASS'
+    data = summarize(project, 'Block', 'ut_project')
+    assert data['matrix']['M2']['comparisons'] == {node: 'PASS'} and data['status'] == 'PASS'
+    assert audit_project(project, 'Block', phase='final')['ok']
 
 
 def test_real_failures_remain_fail_and_require_current_open_triage(project, checked_evidence, audit_case_writer):

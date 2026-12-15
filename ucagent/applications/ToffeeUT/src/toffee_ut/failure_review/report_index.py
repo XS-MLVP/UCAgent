@@ -177,3 +177,32 @@ def scan_current_issues(workspace, dut, project, checked, requirements, *, nodei
 def current_issues(workspace, dut, project, checked, requirements, *, nodeids=None):
     """Validate current issue attribution and per-node WaveInfo evidence, optionally for selected nodes."""
     return scan_current_issues(workspace, dut, project, checked, requirements, nodeids=nodeids)[0]
+
+
+def rca_hypotheses(root, dut, run, cases):
+    """Read optional cross-CASE hypotheses; no annotation can certify a cause or alter a verdict."""
+    path = root / f'docs/bugs/{dut}-root-causes.md'
+    try:
+        if not direct_path(path).exists():
+            return {}, []
+        index = read_spec(path, 'rca', dut)
+        if index.get('run') != run or not isinstance(index.get('hypotheses'), list):
+            raise ValueError('run 必须对应当前全量，hypotheses 必须是列表。')
+    except (ValueError, OSError, yaml.YAMLError, RecursionError) as error:
+        return {}, [f'{path.name}: {str(error)[:500]}']
+    hypotheses, warnings = {}, []
+    fields = {'id', 'hypothesis', 'evidence', 'next_action'}
+    for number, row in enumerate(index['hypotheses'], 1):
+        if (not isinstance(row, dict) or row.keys() != fields | {'related_cases'}
+                or not all(isinstance(row[k], str) and row[k].strip() for k in fields)
+                or not re.fullmatch(r'RCA-[\w.-]+', row['id']) or row['id'] in hypotheses):
+            warnings.append(f'{path.name} #{number}: 需唯一 RCA- 编号、hypothesis、evidence、next_action 和 related_cases。')
+            continue
+        related = row['related_cases']
+        if (not isinstance(related, list) or len(related) < 2
+                or not all(isinstance(key, str) and key in cases for key in related)
+                or len(set(related)) != len(related)):
+            warnings.append(f'{path.name} #{number}: 请引用至少两个不同的本轮开放功能失败 CASE。')
+            continue
+        hypotheses[row['id']] = row
+    return hypotheses, warnings

@@ -52,7 +52,7 @@ def write_wiring(root, source):
 def test_coverage_batch_items_share_exact_evidence_with_both_gates(project, contract_writer):
     """A stray module string and global sampling cannot independently prove a checkpoint."""
     root = prepare_design(project, contract_writer)
-    model = write_model(root, "response identity")
+    model = write_model(root, "response identity; [C1] is deferred")
     model.write_text(model.read_text().replace(
         "from toffee import Bin, CoverGroupDef, CoverPointDef",
         'from toffee import Bin, CoverGroupDef, CoverPointDef\n\nCHECKPOINT_NOTE = "C1"'))
@@ -64,14 +64,14 @@ def test_coverage_batch_items_share_exact_evidence_with_both_gates(project, cont
     points = coverage_model.coverage_points(make_ctx(project, "coverage_points"))
     assert not points["ok"] and points["error_code"] == "UT_COVERAGE_CHECKPOINTS_MISSING"
     assert points["observed"]["missing_checkpoints"] == ["C1"]
-    assert "description" in points["next_action"] and "docstring" in points["next_action"]
+    assert "description" in points["next_action"] and "[CK-A, CK-B]" in points["next_action"]
 
     checks = coverage_model.coverage_checks(make_ctx(project, "coverage_checks"))
     integration = coverage_model.coverage_integration(make_ctx(project, "coverage_integration"))
     assert checks["phase"] == "coverage_checks" and integration["phase"] == "coverage_integration"
     assert {checks["error_code"], integration["error_code"]} == {"UT_COVERAGE_CHECKPOINTS_MISSING"}
 
-    write_model(root, "C1: identity")
+    write_model(root, "[C1] identity")
     definition = coverage_model.coverage_points(make_ctx(project, "coverage_points"))
     assert definition["ok"]
     unwired = coverage_model.coverage_batch_items(make_ctx(project, "coverage_checks"))
@@ -89,7 +89,7 @@ def test_empty_coverage_definitions_cannot_confirm_sampling(project, contract_wr
     path = root / "testbenches/block/coverage.py"
     path.write_text('"""Empty containers are not a usable coverage model."""\n'
                     "from toffee import CoverGroupDef, CoverPointDef\n\n"
-                    'POINT = CoverPointDef("value", {}, description="C1")\n'
+                    'POINT = CoverPointDef("value", {}, description="[C1]")\n'
                     'GROUP = CoverGroupDef("checks", ())\n')
     write_wiring(root, '"""Declared bind with no sampled fields."""\n'
                        "from toffee import Execution, RisingEdge\n"
@@ -111,7 +111,7 @@ def test_empty_coverage_definitions_cannot_confirm_sampling(project, contract_wr
 def test_empty_bind_fields_do_not_confirm_sampling(project, contract_writer):
     """A bind that names no sampled field is not a confirmed coverage entry."""
     root = prepare_design(project, contract_writer)
-    write_model(root, "C1")
+    write_model(root, "[C1]")
     write_wiring(root, '"""Valid group but an empty field binding."""\n'
                        "from toffee import Execution, RisingEdge\n"
                        "from ut_project.testbenches.block.coverage import GROUP\n\n"
@@ -126,7 +126,7 @@ def test_empty_bind_fields_do_not_confirm_sampling(project, contract_writer):
 def test_bind_without_any_field_is_not_confirmed_sampling(project, contract_writer):
     """Only a trigger with no fields, pins or sample does not bind any observed value."""
     root = prepare_design(project, contract_writer)
-    write_model(root, "C1")
+    write_model(root, "[C1]")
     write_wiring(root, '"""A trigger alone does not name a sampled field."""\n'
                        "from toffee import Execution, RisingEdge\n"
                        "from ut_project.testbenches.block.coverage import GROUP\n\n"
@@ -141,7 +141,7 @@ def test_bind_without_any_field_is_not_confirmed_sampling(project, contract_writ
 def test_bind_return_value_keeps_the_same_coverage_group(project, contract_writer):
     """A common `wired = group.bind(...)` alias is the same group, not an unwired object."""
     root = prepare_design(project, contract_writer)
-    write_model(root, "C1")
+    write_model(root, "[C1]")
     write_wiring(root, '"""Use the bind return value directly in Execution."""\n'
                        "from toffee import Execution, RisingEdge\n"
                        "from ut_project.testbenches.block.coverage import GROUP\n\n"
@@ -156,7 +156,7 @@ def test_bind_return_value_keeps_the_same_coverage_group(project, contract_write
 def test_cross_module_group_factory_is_declared_and_left_to_the_run(project, contract_writer):
     """A project factory in another module is not guessed as confirmed, but it is not rejected as missing either."""
     root = prepare_design(project, contract_writer)
-    write_model(root, "C1")
+    write_model(root, "[C1]")
     (root / "testbenches/block/factory.py").write_text(
         '"""Factory returning one instantiated coverage group."""\n'
         "from ut_project.testbenches.block.coverage import GROUP\n\n"
@@ -176,7 +176,7 @@ def test_cross_module_group_factory_is_declared_and_left_to_the_run(project, con
 def test_coverage_checks_accepts_declared_sampling_without_a_run(project, contract_writer, monkeypatch):
     """Definition stages read the declared model and wiring, never a current full run."""
     root = prepare_design(project, contract_writer)
-    write_model(root, "C1")
+    write_model(root, "[C1]")
     write_wiring(root, '"""Sampling wiring only; this fixture is never executed."""\n'
                        "from toffee import Execution, RisingEdge\n\n"
                        "def wire(backend, clock, value, group):\n"
@@ -198,8 +198,8 @@ def test_coverage_checks_accepts_declared_sampling_without_a_run(project, contra
     assert coverage_model.coverage_checks(make_ctx(project, "coverage_checks"))["ok"]
 
 
-def test_declarative_docstring_and_description_are_both_exact_sources(project, contract_writer):
-    """Declarative coverage class docstrings and cover point descriptions name checkpoints."""
+def test_only_explicit_declarative_point_links_supply_coverage(project, contract_writer):
+    """Neither a group's docstring nor an unrelated checkpoint ID can supply point credit."""
     root = prepare_design(project, contract_writer)
     path = root / "testbenches/block/coverage.py"
     path.write_text('''"""Declarative coverage model for the controlled fixture."""
@@ -212,6 +212,7 @@ class Snapshot:
     value: int
 
 
+@cov.coverpoint(description="[C1] value")
 class ValuePoint(cov.CoverPoint[int]):
     zero = cov.Bin.values(0)
     one = cov.Bin.values(1)
@@ -219,7 +220,7 @@ class ValuePoint(cov.CoverPoint[int]):
 
 @cov.covergroup(schema_id="block.value", contract="stable-sample/v1")
 class ValueCoverage(cov.CoverGroup[Snapshot]):
-    """C1"""
+    """[C1] group comment only"""
     value = ValuePoint()
 ''')
     write_wiring(root, '"""Register the declarative runtime with one Execution."""\n'
@@ -235,9 +236,10 @@ class ValueCoverage(cov.CoverGroup[Snapshot]):
 
     model = coverage_implementation(ctx.layout)
     assert model["checkpoints"] == {"C1"}
-    path.write_text(path.read_text().replace('"""C1"""', '"""C2"""'))
+    path.write_text(path.read_text().replace('[C1] value', '[C2] value'))
     stale = coverage_model.coverage_points(make_ctx(project, "coverage_points"))
     assert not stale["ok"] and stale["observed"]["missing_checkpoints"] == ["C1"]
+    assert stale['observed']['unknown_checkpoints'] == ['C2']
 
 
 def test_coverage_gates_keep_their_stage_order(project, contract_writer):
@@ -248,7 +250,7 @@ def test_coverage_gates_keep_their_stage_order(project, contract_writer):
     assert missing["error_code"] == "UT_COVERAGE_GROUPS_MISSING"
     assert missing["artifact"].endswith("testbenches/block/coverage.py")
 
-    write_model(root, "C1")
+    write_model(root, "[C1]")
     points = coverage_model.coverage_points(make_ctx(project, "coverage_points"))
     assert points["ok"] and points["phase"] == "coverage_points"
     checks = coverage_model.coverage_checks(make_ctx(project, "coverage_checks"))
@@ -263,7 +265,7 @@ def test_coverage_gates_keep_their_stage_order(project, contract_writer):
 def test_context_dispatch_reaches_every_configured_coverage_phase(project, contract_writer, phase):
     """Each coverage rule resolves by its existing phase name and reports that same phase."""
     root = prepare_design(project, contract_writer)
-    write_model(root, "C1")
+    write_model(root, "[C1]")
     write_wiring(root, '"""Structural sampling entry for the parent integration gate."""\n'
                        "from toffee import Execution, RisingEdge\n\n"
                        "def wire(backend, clock, value, group):\n"
@@ -276,7 +278,7 @@ def test_context_dispatch_reaches_every_configured_coverage_phase(project, contr
 def integration_result(project, contract_writer, wiring):
     """Write one model and verification source, then run the parent integration gate."""
     root = prepare_design(project, contract_writer)
-    write_model(root, "C1")
+    write_model(root, "[C1]")
     write_wiring(root, wiring)
     return coverage_model.coverage_integration(make_ctx(project, "coverage_integration"))
 
@@ -449,12 +451,13 @@ class Snapshot:
     value: int
 
 
+@cov.coverpoint(description="[C1]")
 class ValuePoint(cov.CoverPoint[int]):
     zero = cov.Bin.values(0)
 
 
 class Base(cov.CoverGroup[Snapshot]):
-    """C1"""
+    """Base for the registered group."""
 
 
 class ValueCoverage(Base):
@@ -473,7 +476,7 @@ def test_refine_tests_uses_runtime_functional_coverage_and_review(
     from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
 
     root = prepare_design(project, contract_writer)
-    write_model(root, "C1")
+    write_model(root, "[C1]")
     write_wiring(root, '"""Sampling wiring only; this fixture is never executed."""\n'
                        "from toffee import Execution\n\n"
                        "def wire(backend, group):\n"
@@ -510,7 +513,7 @@ def test_refine_tests_accepts_dynamic_scenario_membership_from_the_current_run(
         project, checked_evidence, contract_writer):
     """Parameter-assigned scenario marks come from the recorded functional case, not literal source."""
     root = prepare_design(project, contract_writer)
-    write_model(root, "C1")
+    write_model(root, "[C1]")
     write_wiring(root, '"""Sampling wiring only; this fixture is never executed."""\n'
                        "from toffee import Execution\n\n"
                        "def wire(backend, group):\n"

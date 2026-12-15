@@ -8,21 +8,23 @@
 ```python
 """One independent unsigned addition per registered DUT."""
 
-from toffee import Bin, Bundle, CombStable, CoverGroupDef, CoverPointDef, Execution, Scoreboard, XCommClockBackend
+from toffee import Bin, Bundle, CombStable, CoverGroupDef, CoverPointDef, Execution, XCommClockBackend
 
 
 CARRY = CoverGroupDef("add", (
-    CoverPointDef("cout", {"low": Bin.values(0), "high": Bin.values(1)}, description="C-CARRY"),
+    CoverPointDef("cout", {"low": Bin.values(0), "high": Bin.values(1)},
+                  description="[CK-CARRY] observed carry after combinational stabilization"),
 ))
 
 
 class AdderEnv:
     """Own the input pins and observe both outputs together."""
 
-    def __init__(self, dut, coverage):
+    def __init__(self, dut, coverage, ut_check):
         """Bind each port once; the fixture owns the native DUT."""
         self.dut = dut
         self.coverage = coverage
+        self.check = ut_check
         self.inputs = Bundle.bind(dut, {"a": "a", "b": "b", "cin": "cin"})
         self.outputs = Bundle(sum=dut.sum, cout=dut.cout)
         self.sum_width = self.outputs.sample()["sum"].width
@@ -32,7 +34,7 @@ class AdderEnv:
     def check_widths(self):
         """Report missing bits separately from functional comparisons."""
         snap = self.outputs.sample()
-        assert (snap["sum"].width, snap["cout"].width) == (64, 1)
+        self.check("M-WIDTH", expected=(64, 1), actual=(snap["sum"].width, snap["cout"].width))
 
     async def check_add(self, *, a, b, cin):
         """Check the first stable response; carry always comes from bit 64."""
@@ -51,7 +53,7 @@ class AdderEnv:
                 actual = (word.as_int(), snap["cout"].as_int())
                 self.coverage.sample({"cout": actual[1]})
                 expected_sum = expected & ((1 << 64) - 1)
-                Scoreboard("add").check(expected=(expected_sum, expected >> 64), actual=actual)
+                self.check("M-ADD", expected=(expected_sum, expected >> 64), actual=actual)
                 return actual
         finally:
             backend.close()
@@ -61,15 +63,19 @@ class AdderEnv:
 
 ```python
 @pytest.fixture
-def env(native_dut):
+def env(native_dut, ut_check):
     """Provide the public transaction interface for one real case."""
-    return AdderEnv(native_dut, CARRY.instantiate("adder"))
+    return AdderEnv(native_dut, CARRY.instantiate("adder"), ut_check)
 ```
 
-以下用例假定已登记 `S1`。位宽检查必须与事务检查一起保留。缺位时，即使期望高位恰为零、数值相等，也不能据此宣称高位已验证。真实场景保留异常；单错误自检仅在实际比较位置捕获预期的 `ScoreboardMismatch`。
+以下用例假定场景 `S1` 已登记 `M-WIDTH` 和 `M-ADD` 两个矩阵单元。位宽检查必须与事务检查一起保留。缺位时，即使期望高位恰为零、数值相等，也不能据此宣称高位已验证。真实场景保留异常；单错误自检仅在实际比较位置捕获预期的 `ScoreboardMismatch`。
+
+随机对照先选进位边界的两侧，再随机拆分操作数。每对节点使用同一任务种子，交换输入后仍各自比较完整答案。`cin` 从 0 变到 1 时，和从最大无进位值变到首次进位值。各节点独立执行，保留能定位输入方向和边界侧的参数 ID。原生 fixture 也按 `guide_doc/ut_environment.md` 传入任务种子。
 
 ```python
 """Check the interface and the arithmetic independently."""
+
+from random import Random
 
 import pytest
 
@@ -87,4 +93,20 @@ def test_output_widths(env):
 async def test_add(env, a, b, cin):
     """Check ordinary sums, the highest sum bit and the carry boundary."""
     await env.check_add(a=a, b=b, cin=cin)
+
+
+@pytest.mark.random
+@pytest.mark.asyncio
+@pytest.mark.scenario("S1")
+@pytest.mark.parametrize("swap", [False, True], ids=["small-first", "large-first"])
+@pytest.mark.parametrize("cin", [0, 1], ids=["below", "carry"])
+async def test_carry_boundary(env, request, swap, cin):
+    """Exercise both input orders on each side of the carry boundary."""
+    seed = request.config.getoption("toffee_ut_seed")
+    small = Random(seed).randrange(1, 1 << 63)
+    large = (1 << 64) - 1 - small
+    a, b = (large, small) if swap else (small, large)
+    print(f"seed={seed} a={a:#x} b={b:#x} cin={cin}")
+    actual = await env.check_add(a=a, b=b, cin=cin)
+    assert actual == ((0, 1) if cin else ((1 << 64) - 1, 0))
 ```

@@ -63,7 +63,9 @@ def report_data():
         "problems": [], "missing_scenarios": [], "unconfirmed_requirements": ["R1"],
         "scope_exclusions": [], "static_candidates": [], "unregistered_cases": [],
         "unclassified_failures": [], "failing_nodes": [], "issues": [], "issue_problems": [],
-        "matrix_gaps": [], "targeted_conflicts": [],
+        "matrix_gaps": [], "matrix": {}, "targeted_conflicts": [], "rca": {}, "rca_warnings": [],
+        "checkpoints": {}, "progress": {"groups": 0, "functions": 0, "checkpoints": 0, "checkpoint_results": {},
+                                        "planned": 0, "compared": 0, "cell_results": {}, "percent": None},
         "scenarios": {"S1": {"scope": "active", "nodeids": [NODE], "outcomes": {"PASS": 1}}},
         "functional_coverage": {"covered": True, "groups": []},
         "native_coverage": {"required": False, "review": {"state": "missing"},
@@ -168,7 +170,7 @@ def test_check_dispatches_each_delivery_phase_with_its_own_contract(
     write_stage_evidence(ctx)
     assert ctx.check()["aggregation"]["groups"]["state"] == "ok"
 
-    data["matrix_gaps"] = [{"scenario": "S1", "outcome": "reset", "reason": "Not executed"}]
+    data["matrix_gaps"] = [{"id": "M2", "checkpoint": "C1", "scenario": "S1", "status": "gap", "outcome": "reset", "reason": "Not executed"}]
     ctx = context(tmp_path, "comprehensive", design=design)
     assert ctx.check()["ok"] is True and ctx.check()["matrix_gaps"] == data["matrix_gaps"]
     ctx = context(tmp_path, "final")
@@ -225,7 +227,7 @@ def test_review_discloses_matrix_gaps_without_manufacturing_a_pass(
         monkeypatch, tmp_path, prerequisite_audits):
     """A mandatory matrix gap is actionable and cannot disappear into a passing review."""
     data = report_data()
-    data["matrix_gaps"] = [{"scenario": "S1", "outcome": "reset cancel", "reason": "Not executed"}]
+    data["matrix_gaps"] = [{"id": "M2", "checkpoint": "C1", "scenario": "S1", "status": "gap", "outcome": "reset cancel", "reason": "Not executed"}]
     delivery_fixture(monkeypatch, data)
     prerequisite_audits()
     ctx = context(tmp_path, "review", enabled_stages=frozenset({"verification_review_and_summary"}))
@@ -280,8 +282,9 @@ def test_summary_tool_reports_the_same_gap_and_coverage_policy_as_final(project,
 
     path = project / 'ut_project/docs/spec/verification/Block.md'
     plan = audit.read_spec(path, 'verification', 'Block')
-    gap = {'scenario': 'S1', 'outcome': 'reset', 'reason': 'Still needs an independent comparison.'}
-    contract_writer(path, {**plan, 'behavior_matrix': [{**gap, 'status': 'gap'}]})
+    gap = {'id': 'M2', 'checkpoint': 'C1', 'scenario': 'S1', 'status': 'gap',
+           'outcome': 'reset', 'reason': 'Still needs an independent comparison.'}
+    contract_writer(path, {**plan, 'behavior_matrix': [*plan['behavior_matrix'], gap]})
     tool = UTProject(workspace=str(project), project='ut_project', dut='Block', cfg=Config({'write_dirs': ['ut_project']}))
     summary = tool.invoke({'action': 'summary'})
     final = tool.invoke({'action': 'audit', 'phase': 'final'})
@@ -348,9 +351,12 @@ def test_targeted_conflict_requires_current_same_source_build_and_seed(monkeypat
 def test_delivery_data_surfaces_matrix_gaps_and_keeps_full_counts(monkeypatch, tmp_path):
     """Summary and review consume one status that cannot hide an active mandatory matrix gap."""
     root = tmp_path / "ut_project"
+    write_contract(root / 'docs/spec/design/Block.md', {
+        'kind': 'design', 'dut': 'Block', 'behavior_groups': [{'id': 'G1', 'requirements': ['R1']}],
+        'checkpoints': [{'id': 'C1', 'requirement': 'R1', 'comparison': 'Check cancellation after reset'}]})
     write_contract(root / "docs/spec/verification/Block.md", {
         "kind": "verification", "dut": "Block",
-        "behavior_matrix": [{"scenario": "S1", "outcome": "reset cancel", "status": "gap",
+        "behavior_matrix": [{"id": "M1", "checkpoint": "C1", "scenario": "S1", "outcome": "reset cancel", "status": "gap",
                              "reason": "Reset contract is not confirmed"}],
         "scenarios": [{"id": "S1", "requirement": "R1"}],
     })
@@ -379,10 +385,11 @@ def test_delivery_data_surfaces_matrix_gaps_and_keeps_full_counts(monkeypatch, t
     monkeypatch.setattr("toffee_ut.simulation.native_coverage.coverage_data", lambda *args, **kwargs: deepcopy(empty_native))
 
     data = audit.delivery_data(tmp_path, "Block", "ut_project")
-    assert data["matrix_gaps"] == [{"scenario": "S1", "outcome": "reset cancel",
+    assert data["matrix_gaps"] == [{"id": "M1", "checkpoint": "C1", "status": "gap", "scenario": "S1", "outcome": "reset cancel",
                                     "reason": "Reset contract is not confirmed"}]
     assert data["tests"] == {"PASS": 1}
     assert data["status"] == "INCOMPLETE"
+    assert data['progress']['percent'] is None and data['checkpoints']['C1']['status'] == 'INCOMPLETE'
     assert "- Mandatory matrix gaps:" in render_summary(data)
     assert data["targeted_conflicts"] == []
 

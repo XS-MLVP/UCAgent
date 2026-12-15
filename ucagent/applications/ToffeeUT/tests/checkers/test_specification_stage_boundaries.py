@@ -63,8 +63,7 @@ def test_dut_consumes_the_validated_contract_and_declared_bench(project, contrac
 def test_points_pass_before_checkpoint_design_exists(project, contract_writer):
     """Classification and the validated requirement fields suffice at the points stage."""
     value = design(project)
-    value["behavior_groups"] = [{"id": "G1", "behavior": "Input identity", "source": "inputs/interface.md",
-                                 "responsibility": "Block", "requirements": ["R1"]}]
+    del value['checkpoints']
     write_design(project, contract_writer, value)
     result = check(project, "points")
     assert result["ok"] and result["points"] == 1
@@ -230,7 +229,7 @@ def test_refine_requires_a_reasoned_disposition_for_every_scenario(project, cont
     """A planned matrix is not PASS, and a gap without a reason cannot complete the stage."""
     path = Path(project) / "ut_project/docs/spec/verification/Block.md"
     value = {"kind": "verification", "dut": "Block",
-             "behavior_matrix": [{"scenario": "S1", "outcome": "normal response", "status": "gap"}],
+             "behavior_matrix": [{"id": "M1", "checkpoint": "C1", "scenario": "S1", "outcome": "normal response", "status": "gap"}],
              "scenarios": [{"id": "S1", "requirement": "R1", "stimulus": "Offer one input",
                             "expected": "Same value", "oracle": "Independent fixture contract",
                             "completion": "Compare the returned value", "status": "active"}]}
@@ -245,6 +244,28 @@ def test_refine_requires_a_reasoned_disposition_for_every_scenario(project, cont
     value["behavior_matrix"][0]["scenario"] = "unknown"
     contract_writer(path, value)
     assert not check(project, "refine")["ok"]
+
+
+def test_matrix_ids_and_parentage_are_unambiguous(project, contract_writer):
+    """A cell must identify exactly one scenario and CK of the same function."""
+    value = design(project)
+    value['behavior_groups'][0]['requirements'].append('R2')
+    value['requirements'].append({**value['requirements'][0], 'id': 'R2'})
+    value['checkpoints'].append({**value['checkpoints'][0], 'id': 'C2', 'requirement': 'R2'})
+    write_design(project, contract_writer, value)
+    path = project / 'ut_project/docs/spec/verification/Block.md'
+    plan = read_spec(path, 'verification', 'Block')
+    plan['scenarios'].append({**plan['scenarios'][0], 'id': 'S2', 'requirement': 'R2'})
+    first, = plan['behavior_matrix']
+    second = {**first, 'id': 'M2', 'scenario': 'S2', 'checkpoint': 'C2'}
+    for wrong in (dict(id='M1'), dict(checkpoint='C1'), dict(checkpoint='unknown'), dict(id='')):
+        contract_writer(path, {**plan, 'behavior_matrix': [first, {**second, **wrong}]})
+        assert check(project, 'refine')['error_code'] == 'UT_REFINE_MATRIX_INVALID'
+    contract_writer(path, {**plan, 'behavior_matrix': [first, second]})
+    assert check(project, 'refine')['ok']
+    value['behavior_groups'].append({**value['behavior_groups'][0], 'id': 'G2'})
+    write_design(project, contract_writer, value)
+    assert check(project, 'groups')['error_code'] == 'UT_BEHAVIOR_GROUPS_INVALID'
 
 
 def test_static_review_does_not_need_a_scenario_plan(project, contract_writer):
