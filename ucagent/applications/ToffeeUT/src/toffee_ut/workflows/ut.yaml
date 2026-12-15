@@ -40,6 +40,7 @@ guide_doc:
     ignore: []
 skill:
   general_skill_list:
+    - ext/toffee-ut/toffee
     - ext/toffee-ut/artifact-batch-writing
     - ext/toffee-ut/requirements-boundary
     - ext/toffee-ut/observation-precision
@@ -67,6 +68,8 @@ mission:
       设计阶段交付要求和检查办法。实现阶段交付测试环境、比较器和采样代码。执行阶段用真实 DUT 逐例验证，复核时按本次运行的记录下结论。还没运行的场景标明待测。
       使用 UTProject 盘点资料、建工程和汇总结果，使用 BuildToffeeDUT 编译，使用 RunToffee 运行测试。条目多时，按 guide_doc/ut_batch_writing.md 先用 UTBatchWrite 预览，再批量写入。coverage 参数可从当前证据列出所有未命中项的 selector。写入后用 Check 核对。测试代码只执行测试，文档和报告通过相应工具维护。
       可从 guide_doc/ut_methods.md 查找适合当前问题的方法。启用 Skill 时也可以使用相应说明，例如 ext/toffee-ut/artifact-batch-writing。两种方式的验收条件相同。需要扩大任务、调整覆盖目标、启用其他阶段或迁移工程时，先确认授权范围。
+      首次写 Toffee 环境或覆盖前，若 ListSkill 可用且列出 ext/toffee-ut/toffee，先用 ReadTextFile 读其 SKILL.md。文中的相对链接指向安装包，按 UTProject(action="api") 的 sources 选 topic，不在工作区查找。也可直接按 guide_doc/ut_environment.md 和 guide_doc/ut_coverage.md 实现。示例按工程约定接入 env 和 fixture，用 RunToffee 验证。
+      查签名用 UTProject(action="api", symbols=["Bundle.sample", "Scoreboard.check"])，每次最多 6 项。若 references 含 index，可用 UTProject(action="api", topic="index") 查看主题与原文路径。长指南先返回 sections，按标题或编号取一节；已有示例足够时直接复用，不重复读整页或写接口探针。
       用例描述实际事务，驱动、采样和比较优先复用 Toffee 的 Driver、Monitor、Scoreboard 和覆盖组件。每个用例要交代预期结果从哪里来、在哪一拍比较、何时结束。覆盖计数回答的是哪些情况出现过，断言和波形才能说明这些情况的结果是否正确。
       覆盖目标按本任务约定执行，不默认要求所有指标 100%；缺口要区分缺要求、缺用例、缺观察或有依据的不适用。不得靠删 bin、降低 goal、缩小交叉或扩大排除范围取得绿色结果；必要修订须说明依据和影响，涉及验收范围变化时请用户确认。
       已实现测试不得保留 assert False 占位或放宽断言掩盖失败。验证设施错误先修复；合法输入下真实设计失败保留 FAIL 并归因。已执行但依据不足可用 uncertain；未运行或不可观察的范围在规格中写明，不能冒充 PASS。
@@ -332,6 +335,7 @@ stage:
     - 清理也可以交给 request.addfinalizer、上下文管理器或创建实例的依赖 fixture；源码要能看出用例从哪里取得 DUT。 若要确认某条退出路径确实释放了实例，可以在专门的自检中观察该实例的 Finish 调用，并保留运行记录。
     - 新构造路径把请求 seed 传给原生构造器。沿用既有 fixture 时核对真实接线，不能只记录请求值就宣称原生 seed 已生效。 此阶段不提前运行尚未实现的全部场景。
     skill_list:
+    - ext/toffee-ut/toffee
     - ext/toffee-ut/checker-and-runtime
     force_use_skill: false
     reference_files:
@@ -366,11 +370,12 @@ stage:
   - name: coverage_group_creation
     desc: 按功能组织覆盖项
     task:
-    - 把相关的观察放到一组，例如分别统计请求类型和响应类型。这样读覆盖报告的人能看出哪一类行为还没测到。
+    - 建模前，若启用 Skill 且 ListSkill 列出 ext/toffee-ut/toffee，先读其 SKILL.md；也可直接按 guide_doc/ut_coverage.md 建模。按需求分组，例如分别统计请求类型和响应类型。
     - 在 {UT_BENCH}/coverage.py 或同名包用 CoverGroupDef 或 Toffee 声明式覆盖类建模， 说明每组对应哪条要求，以及观察哪个信号或事务属性。
     - 目标采用本任务约定的 goal。辅助自检组用 capture=False 做局部采样和断言，运行时通过覆盖组的 report() 检查局部命中； 正式功能覆盖的组和计数，以同轮功能覆盖 JSON 为准。
     - 组名和 ID 要能与设计规格对应，便于后续定位。定义阶段只要求声明与规格一致，实际采样和计数留到后续运行核验。
     skill_list:
+    - ext/toffee-ut/toffee
     - ext/toffee-ut/behavior-equivalence
     force_use_skill: false
     reference_files:
@@ -390,6 +395,7 @@ stage:
     - 核对 goal、命中门槛、weight、ignore 和交叉范围的含义。修订错误覆盖模型须说明依据与影响，不能为获取绿色结果删项或降低目标。
     - 区分声明与命中。bin 已被定义只表示模型覆盖了这个取值，reached 与字段 checked 仍要看后续同轮运行取到的计数和比较证据。
     skill_list:
+    - ext/toffee-ut/toffee
     - ext/toffee-ut/traceability-and-implementation
     force_use_skill: false
     reference_files:
@@ -450,11 +456,12 @@ stage:
   - name: bundle_wrapper_design
     desc: 把测试环境的信号接到实际端口
     task:
-    - 对照端口表核对每根线的方向、位宽和驱动方。接错一根线或由两处同时驱动，都可能让用例看到与设计无关的结果。
-    - 针对本次真实导出端口实现 Bundle 的字段、方向、位宽和所有权核对。缺字段、重复驱动或 claim 冲突应报错，不静默补零。
+    - 先按 guide_doc/ut_environment.md 区分规格和实测端口。若启用 Skill 且可用，优先参考 ext/toffee-ut/toffee 的绑定和采样示例。已有接线时只核对差异。
+    - 绑定时核对端口元数据、实际方向和所有权，缺字段或驱动冲突报错。规格宽度由独立端口用例检查。若输出被裁剪，不把当前宽度写成初始化前提；用同一绑定路径接收符合规格的实现。
     - 复用已有正确绑定，观察不足时回查 {DESIGN_SPEC}。不为满足代码形状复制 shared 实现或擅自扩大导出接口。合法接入被检查拒绝时保留证据并报告。
-    - 静态检查通过后，用端口表复核方向和位宽。后续环境自检再用实际信号核对接线。
+    - 若 Check 返回 width_review，逐项复核固定位宽的依据。用实际端口核对接线，并确认恢复到规格宽度不会使环境报错。示例见 guide_doc/ut_port_width_example.md。
     skill_list:
+    - ext/toffee-ut/toffee
     - ext/toffee-ut/package-layout
     - ext/toffee-ut/observation-precision
     force_use_skill: false
@@ -543,8 +550,9 @@ stage:
     - 把驱动、监视和比较接到同一个测试环境。用例发出请求后，要能查清 DUT 何时接受、何时响应，以及响应对应哪笔请求。
     - 在 {OUT}/conftest.py 注册 env。按接口选择 Toffee 的 Driver、Monitor 和 Scoreboard，将适用组件交给同一个 Execution 管理。简单接口按合法求值检查。
     - 按合同核对实际接受、首个有效响应、相关通道同沿快照和身份、完成义务。有 Execution 时只保留一个推进者，不额外 Step，也不在收尾时 reset 或补响应清债。
-    - 设施实现与采样检查写在现有代码和必要注释中。合法域或 expected 不明确就回补规格，正负自检留到下一子阶段，不声称仅靠文件或类名已证明运行语义。
+    - 比较器按独立规格计算完整期望；按本次绑定核对采样宽度。输出缺位单列，恢复后自动比较新增可读位。覆盖分类器不得阻断完整值的比较。合法域或 expected 不明确就回补规格。
     skill_list:
+    - ext/toffee-ut/toffee
     - ext/toffee-ut/checker-and-runtime
     - ext/toffee-ut/independent-oracle
     force_use_skill: false
@@ -563,9 +571,10 @@ stage:
     - 先送入应当通过的样例，再故意改错一个字段或漏掉一次响应，观察比较器能否在预定位置报错。只跑正确样例看不出比较器有没有起作用。
     - 对关键采样、比较和完成路径编写 @pytest.mark.selftest 与 @pytest.mark.envcheck 自检。 合法控制要通过；单错误控制应让自检在约定检查点识别出预期错误，同时该自检本身仍判 PASS。
     - 用 RunToffee 定向执行这些节点并核对实际检查位置，保留用例正文中的首个错误，以及清理阶段单独出现的错误。 有标记或一个普通 PASS，不能替代正负控制。
-    - 修设施后重跑相关自检，不给每条功能要求额外生成一套故障实验。
+    - 有输出裁剪时，用规格宽度的受控快照做合法对照，再仅翻转恢复位，验证同一比较路径在字段比较处报错。自检不得断言真实 DUT 必须存在缺口；不要改 RTL 或把受控样本计入 DUT 覆盖。修设施后重跑相关节点。
     - 这些自检只证明已声明的正负控制通过，不证明覆盖了全部约定检查点，也不判断比较位置是否合适。
     skill_list:
+    - ext/toffee-ut/toffee
     - ext/toffee-ut/checker-and-runtime
     force_use_skill: false
     reference_files:
@@ -599,12 +608,13 @@ stage:
 - name: basic_api_implementation
   desc: 把常用操作封装成测试接口
   task:
-  - 给用例提供发送请求、等待响应和结束检查的统一接口，底层时序由环境负责。
+  - 给用例提供发送请求、等待响应和结束检查的统一接口，底层时序由环境负责。响应记录本次采样宽度，独立预期保留规格精度。
   - 在现有环境和事务职责内提供稳定的公共事务 API，明确发出请求、被接受、返回响应和结束这四件事的区别， 并校验合法取值范围、未知字段和缺失字段。测试不直接操作物理引脚，也不在 Execution 内额外执行 Step。
   - 依据 {VERIFICATION_SPEC} 为后续基础 API 测试确定最小合法事务和独立判据。即使可选的模型阶段关闭， 也要保留独立的预期结果；简单的固定答案或性质可以承担这一职责。
   - 本阶段只实现接口，不运行尚未实现的全部功能模板。producer 或终态合同不清时，回补规格， 不通过延长等待或缩小比较范围掩盖问题。
   - 交付时以事务源码中可调用的公共事务方法及其校验逻辑为证据；环境文件存在、类名出现或不含占位符， 只是前置条件，不能单独证明接口可用。
   skill_list:
+  - ext/toffee-ut/toffee
   - ext/toffee-ut/legal-stimulus
   force_use_skill: false
   reference_files:
@@ -625,6 +635,7 @@ stage:
   - 选取关键已知样本和能够区分错误规则的样本，留给后续模型自检使用。
   - 完成条件是 testbench 下存在非占位的独立模型或检查器实现，其它阶段的独立预期仍须保留。
   skill_list:
+  - ext/toffee-ut/toffee
   - ext/toffee-ut/independent-oracle
   force_use_skill: false
   reference_files:
@@ -645,6 +656,7 @@ stage:
   - 用 RunToffee 定向执行上述自检节点并核对真实结果。自检必须整体 PASS，且不计入 DUT 功能覆盖。 普通带标记的 PASS 不能证明判断依据独立，还要看它比较的是不是独立来源。
   - 完成条件是本阶段登记并引用的模型自检，在当前运行中全部实际执行且 PASS。 空体、常量断言或仅失败占位不算通过；任一自检失败，先修模型或 fixture 再复验。
   skill_list:
+  - ext/toffee-ut/toffee
   - ext/toffee-ut/independent-oracle
   force_use_skill: false
   reference_files:
@@ -666,6 +678,7 @@ stage:
   - 验收接受 PASS，或满足 guide_doc/ut_stages.md 功能失败证据条件的当前 RTL FAIL。后者要有场景对应的 confirmed 要求、当前 open 的 RTL 问题、每个节点都能从原始波形读回的关键时刻取值和分析， 以及本 DUT 原生构建的身份信息。
   - 证据不足或设施错误仍然阻塞，不能删除 api 标记、改成自检、放宽 expected 或跳过阶段来推进。 定向 API 验收不额外要求完整回归或覆盖达标；已知空模板不能因为挂了问题记录就算实现完成。
   skill_list:
+  - ext/toffee-ut/toffee
   - ext/toffee-ut/checker-and-runtime
   force_use_skill: false
   reference_files:
@@ -733,8 +746,9 @@ stage:
     - 收齐同类场景后，先列出受影响节点和全量预期，再用 RunToffee(targets=[...]) 定向执行这一批， 保留精确 nodeid 和实际结果。新增行为或观察限制，只同步受影响的规格和覆盖定义。
     - 每批只核对这批场景的运行结果和 DUT 构建。全部批次完成后，在本阶段汇总每个 active 场景的 PASS、FAIL 或 UNCERTAIN 结果；全量回归和全量验收仍留给父阶段。
     - 目录、源码字符串或自检不能代替本 DUT 执行。全量回归留给父阶段，不为每个批次重复完整仿真，也不手填进度。
-    - 真实执行暴露的正确 FAIL 原样保留，交给父阶段和后续归因；不把 FAIL 改判 PASS，也不删断言。 空体、仅失败占位或只注册 native fixture 都不算实现完成。
+    - 保留真实 FAIL，不删断言。逐项确认：若 DUT 满足规格，正常用例为何会通过？故障复现条件不能成为正常用例的成功条件。空体、仅失败占位或只注册 native fixture 都不算实现完成。
     skill_list:
+    - ext/toffee-ut/toffee
     - ext/toffee-ut/traceability-and-implementation
     - ext/toffee-ut/legal-stimulus
     force_use_skill: false
@@ -750,12 +764,13 @@ stage:
 - name: refine_test_cases_based_on_functional_points
   desc: 针对漏测的功能补用例
   task:
-  - 从功能要求和本轮覆盖报告找出没有触发或没有比较的行为。补齐合法输入和独立预期，再核对新结果是否填上原来的缺口。
+  - 从功能要求和本轮覆盖报告找出没有触发或没有比较的行为。复核环境、自检和覆盖是否依赖当前缺陷；合规实现应通过，恢复位单错应在比较点失败。
   - 从 {DESIGN_SPEC} 的要求与 checkpoints 以及 {VERIFICATION_SPEC} 的场景，反查当前用例的合法输入、 观察与比较位置和禁止副作用。优先补缺失的必验行为，不因为覆盖比例高就停止审查。
   - 按 guide_doc/ut_coverage.md 核对当前全量功能覆盖报告中的正式组和全部设计 checkpoint ID。对未达目标的组，定位覆盖点与交叉，修正采样或补有独立比较的合法用例；功能覆盖达标后才能完成本阶段。
   - 代码或受验合同改变时，先按同一独立判据把同类问题合批，定向复验受影响场景。若原门禁要求新的当前完整运行， 等批次稳定后执行一次全量；已有当前有效的完整运行，或只修改审阅内容时，不另跑。
   - 按 guide_doc/ut_stages.md 在 {OUT}/docs/reviews/{DUT}-stage-evidence.md 写 refine_tests，关联当前 run 和实际来源，说明断言与完成义务的复核结果，并列出仍未验证的项。
   skill_list:
+  - ext/toffee-ut/toffee
   - ext/toffee-ut/traceability-and-implementation
   force_use_skill: false
   reference_files:

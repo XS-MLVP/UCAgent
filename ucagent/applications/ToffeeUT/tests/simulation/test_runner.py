@@ -370,13 +370,14 @@ def test_runtime_rejects_legacy_metadata(monkeypatch):
         runtime_info()
 
 
-def test_runtime_rejects_toffee_23_even_with_2x_exports(monkeypatch):
-    """Reject pre-2.4 distributions before scheduling and bind xcomm to accepted evidence."""
+@pytest.mark.parametrize('unsupported', ['2.3.0', '2.4.1', '3.0.0'])
+def test_runtime_rejects_unsupported_toffee_even_with_2x_exports(monkeypatch, unsupported):
+    """Reject unsupported distributions before scheduling and bind xcomm to accepted evidence."""
     from importlib import metadata
 
     assert runtime_info()["xcomm_version"] == metadata.version("uc-xcomm")
     real_version = metadata.version
-    monkeypatch.setattr(metadata, "version", lambda name: "2.3.0" if name == "uc-toffee" else real_version(name))
+    monkeypatch.setattr(metadata, "version", lambda name: unsupported if name == "uc-toffee" else real_version(name))
     with pytest.raises(ValueError, match="不兼容"):
         runtime_info()
 

@@ -21,6 +21,7 @@ Skill 已启用且可用时，可调用 `ListSkill` 并读取相关方法；完�
 
 | 当前问题 | 推荐阶段 | 可选方法名称 | 无 Skill 时的直接操作与参考 |
 |---|---|---|---|
+| 如何使用当前 Toffee 接口？ | 覆盖/环境/实现 | toffee | `UTProject(action="api")` 列目录，`symbols` 查签名，`topic` 选原文，`section` 选章节。实际验证按 `guide_doc/ut_environment.md` |
 | 结构化记录太多，如何准确合入？ | 规格/复核/覆盖 | artifact-batch-writing | 按 `guide_doc/ut_batch_writing.md` 直接使用 `UTBatchWrite`，按 ID 更新条目或展开真实覆盖零点；写入后仍 Check |
 | DUT 负责什么，哪些来源/行为还没定义？ | 规格 | requirements-boundary | 由独立要求推行为、再反查端口与状态；按 `guide_doc/ut_contracts.md` 写来源、合法域与责任移交 |
 | 内部宽于端口、断言裁剪、缺接线怎么办？ | 规格/环境 | observation-precision | 三向对照语义、源码读写者、实际端口；按 `guide_doc/ut_environment.md` 保留未证明项、关闭条件和承接方 |

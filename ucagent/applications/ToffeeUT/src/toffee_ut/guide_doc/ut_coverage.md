@@ -8,6 +8,10 @@
 小模型用 `CoverGroupDef` 和 `CoverPointDef`；复用分桶规则或建模跨拍事件时，可用
 `toffee.declarative` 的覆盖类，包括 `SignalCoverGroup` 和 `TemporalCoverPoint`。
 
+用 `UTProject(action="api", symbols=["CoverGroupDef", "CoverPointDef", "Bin.values", "CoverGroupDef.instantiate", "CoverGroup.sample", "CoverGroup.report"])` 批量查签名。若有 `coverage-guide`，只取当前需要的章节，例如 `UTProject(action="api", topic="coverage-guide", section="定义 covergroup")`。查询不产生覆盖证据。
+
+覆盖按真实快照采样。端口恢复后不能因分类器只接受旧范围而报错，也不能要求命中缺位才通过自检。窄字段分桶的投影仅用于对应覆盖点，不得传回比较器；需要修订覆盖范围时按规格说明原因和影响。
+
 - 覆盖点直接来自信号时，按合同用 `bind(trigger=..., fields=...)` 绑定采样相位和字段，
   将组交给 `Execution(backend, coverage=[group])`。`SignalCoverGroup` 使用 `bind(pins=..., sample=...)`，
   声明式覆盖类将 `group.runtime` 交给 `Execution`。

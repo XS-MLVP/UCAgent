@@ -145,7 +145,7 @@ def wrapper_integration(ctx):
                        observed={"selected_fixture": selected.name, "export": export})
 
 
-def _source_problem(ctx, sources, code):
+def _source_problem(ctx, sources, code, *, review=None):
     """Report syntax errors or a bounded, path-then-line ordered list of concrete placeholders."""
     locations = []
     for path in sources:
@@ -158,6 +158,11 @@ def _source_problem(ctx, sources, code):
                                '修复所列文件的语法错误后重新 Check。', artifact=relative,
                                line=error.lineno, column=error.offset, detail=error.msg[:400])
         locations.extend((relative, line, marker) for line, marker in environment_sources.placeholder_lines(tree))
+        if review is not None and len(review) < 5:
+            for point in environment_sources.width_review_points(tree, relative):
+                review.append(point)
+                if len(review) == 5:
+                    break
     if not locations:
         return None
     locations.sort()
@@ -171,6 +176,16 @@ def _source_problem(ctx, sources, code):
                        line=locations[0][1], observed={'locations': shown, 'total': len(locations)})
 
 
+def _width_review(points):
+    """Keep possible multi-configuration differences advisory until controls exercise them."""
+    if not points:
+        return {}
+    return {'width_review': points,
+            'next_action': '同一字段有不同的固定位宽。核对它们是否分别属于独立规格和特定构建；'
+                           '不要把旧构建的缺位作为初始化或自检前提。用合规快照和仅恢复位翻错的对照检查比较路径，'
+                           '见 guide_doc/ut_environment.md。'}
+
+
 def bundle(ctx):
     """Require a real Toffee Bundle binding with at least one declared field."""
     environment = ctx.root / ctx.layout["environment"]
@@ -180,11 +195,12 @@ def bundle(ctx):
                            "先实现 DUT 环境，再通过 Bundle 绑定端口。",
                            artifact=artifact)
     sources = list(environment_sources.environment_paths(ctx.layout))
-    if problem := _source_problem(ctx, sources, 'UT_BUNDLE_INCOMPLETE'):
+    review = []
+    if problem := _source_problem(ctx, sources, 'UT_BUNDLE_INCOMPLETE', review=review):
         return problem
     binding = environment_sources.bundle_binding(sources)
     if binding in {'constructor', 'subclass'}:
-        return ctx.success(binding=binding, artifact=artifact)
+        return ctx.success(binding=binding, artifact=artifact, **_width_review(review))
     if binding == 'empty':
         return ctx.failure("UT_BUNDLE_EMPTY", "Bundle 构造时没有任何已声明端口字段。",
                            "在 Bundle 上声明实际 DUT 字段、方向和位宽，不要只绑定空壳。",
@@ -243,7 +259,8 @@ def environment_impl(ctx):
                            "先恢复声明的工程文件；本阶段不要求验证场景。",
                            artifact=_relative(ctx.root, environment), observed={"missing": sorted(missing)})
     sources = list(environment_sources.environment_paths(ctx.layout))
-    if problem := _source_problem(ctx, sources, 'UT_ENVIRONMENT_INCOMPLETE'):
+    review = []
+    if problem := _source_problem(ctx, sources, 'UT_ENVIRONMENT_INCOMPLETE', review=review):
         return problem
     env_fixture = next((item for item in registered_fixtures(ctx.root) if item.name == 'env'), None)
     if env_fixture is None:
@@ -257,7 +274,7 @@ def environment_impl(ctx):
                            "创建环境，并在用例结束后暴露其事务 API。",
                            artifact=_relative(ctx.root, env_fixture.path))
     if environment_sources.has_interaction(sources):
-        return ctx.success(fixture="env", artifact=_relative(ctx.root, environment))
+        return ctx.success(fixture="env", artifact=_relative(ctx.root, environment), **_width_review(review))
     return ctx.failure("UT_ENVIRONMENT_INTERACTION",
                        "没有实现 Execution、driver、monitor、scoreboard 或组合求值路径。",
                        "按本接口通过适用的 Toffee 组件或 Execution/CombStable 路径连接 DUT。",

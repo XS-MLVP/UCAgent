@@ -75,7 +75,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
             metadata_file = next(name for name in names if name.endswith(".dist-info/METADATA"))
             metadata = BytesParser().parsebytes(archive.read(metadata_file))
             requirements = set(map(Requirement, metadata.get_all("Requires-Dist", [])))
-            assert {Requirement("uc-toffee[runner]>=2.4,<3"), Requirement("pydantic>=2.7,<3"),
+            assert {Requirement("uc-toffee[runner]>=2.4.2,<3"), Requirement("pydantic>=2.7,<3"),
                     Requirement("markdown-it-py>=3,<5"), Requirement("wavekit>=0.7.0,<0.8")} <= requirements
             assert "ucagent/applications/ToffeeUT/src/toffee_ut/plugin.py" in names
             references = "ucagent/applications/ToffeeUT/src/toffee_ut/skills/ucv4xs-workflow/references/"

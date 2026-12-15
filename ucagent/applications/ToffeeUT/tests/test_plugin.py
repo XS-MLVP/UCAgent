@@ -1,6 +1,7 @@
 """Exercise real UCAgent configuration, resources, tools and skill-independent stage gates."""
 
 from importlib import import_module
+from importlib.resources import files
 from pathlib import Path
 import re
 import json
@@ -140,6 +141,7 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
                                         cfg_override=[{"skill.use_skill": skills}])
     stages = {stage.name: stage for stage in result.cfg.stage}
     available = {f"ext/toffee-ut/{path.parent.name}" for path in (ROOT / "src/toffee_ut/skills").rglob("SKILL.md")}
+    available.add('ext/toffee-ut/toffee')
     assert set(result.cfg.skill.general_skill_list) == available
     original = [
         "requirement_analysis_and_planning", "dut_function_understanding",
@@ -179,6 +181,9 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
     assert "新增、删除、修改及受影响依赖" in prompt
     assert "预期变化、不得退化项和仍未知的范围" in prompt
     assert 'UTProject(action="runs")' in prompt and "定向更新 delta" in prompt
+    assert 'UTProject(action="api", symbols=' in prompt
+    assert 'UTProject(action="api", topic="index")' in prompt
+    assert 'guide_doc/ut_environment.md' in prompt and 'guide_doc/ut_coverage.md' in prompt
     assert "同一证据引用同一原件" in prompt
     assert "不逐轮另存副本" in prompt
     assert "失败证据和已交付报告不可覆盖或删除" in prompt
@@ -194,6 +199,9 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
     registered = {cls.__name__: cls for cls in loaded.plugin.checkers}
     assert set(ProjectArgs.model_json_schema()['properties']['phase']['enum']) == set(PHASE_MODULE)
     for stage in all_stages(result.cfg.stage):
+        if stage.name in {'bundle_wrapper_design', 'env_fixture_implementation', 'basic_api_implementation',
+                          'basic_api_functional_test', 'coverage_group_creation', 'coverage_point_implementation'}:
+            assert stage.skill_list[0] == 'ext/toffee-ut/toffee'
         checkers = stage.checker if stage.has_attr("checker") else []
         for row in checkers:
             if row.clss == "HumanChecker":
@@ -314,6 +322,11 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
         skill_root = project / ".ucagent/skills"
         available = {f"ext/toffee-ut/{path.parent.name}" for path in (ROOT / "src/toffee_ut/skills").rglob("SKILL.md")}
         if skills:
+            available.add('ext/toffee-ut/toffee')
+            official = skill_root / 'ext/toffee-ut/toffee/SKILL.md'
+            assert official.read_bytes() == (files('toffee') / 'skills/toffee/SKILL.md').read_bytes()
+            assert not (official.parent / 'references').exists()
+            assert 'ext/toffee-ut/toffee/SKILL.md' in agent.get_tool_by_name('ListSkill').invoke({})
             assert {entry["name"] for entry in _scan_skills(str(project))} == available
             source = ROOT / "src/toffee_ut/skills"
             for path in source.rglob("*"):
@@ -322,6 +335,13 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
         else:
             assert not skill_root.exists()
         assert [tool.name for tool in agent.stage_manager.plugin_manager_tools] == ["RunToffee"]
+        api = agent.get_tool_by_name("UTProject").invoke({"action": "api", "symbols": ["Bundle.sample"]})
+        assert api["ok"] and "BundleValue" in api["signatures"]["Bundle.sample"]["signature"]
+        if "index" in api["references"]:
+            official = agent.get_tool_by_name("UTProject").invoke({"action": "api", "topic": "index"})
+            assert official["ok"] and official["source"] == "skills/toffee/SKILL.md"
+            assert official["sources"]["ports"] == "docs/zh/guides/data.md"
+            assert "CombStable" in official["content"]
         inspected = agent.get_tool_by_name("UTProject")._run("inspect")
         assert inspected["ok"], inspected
         assert agent.get_tool_by_name("UTProject")._run("scaffold")["ok"]

@@ -219,6 +219,30 @@ def environment_paths(layout):
         yield path
 
 
+def width_review_points(tree, artifact):
+    """Flag conflicting static port-width tables for review, not as proof of a defect."""
+    seen = {}
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
+            target = statement.targets[0]
+        elif isinstance(statement, ast.AnnAssign):
+            target = statement.target
+        else:
+            continue
+        if not isinstance(target, ast.Name) or not isinstance(statement.value, ast.Dict):
+            continue
+        if not {'width', 'widths', 'bits'} & set(target.id.lower().split('_')):
+            continue
+        for key, value in zip(statement.value.keys, statement.value.values):
+            if not (isinstance(key, ast.Constant) and isinstance(key.value, str)
+                    and isinstance(value, ast.Constant) and type(value.value) is int and value.value > 0):
+                continue
+            item = {'table': target.id, 'line': statement.lineno, 'width': value.value}
+            previous = seen.setdefault(key.value, item)
+            if previous['table'] != target.id and previous['width'] != value.value:
+                yield {'artifact': artifact, 'field': key.value, 'declarations': [previous, item]}
+
+
 def placeholder_lines(node, *, in_abstract=False):
     """Yield concrete NotImplementedError raises and unconditional-false markers by line."""
     if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -265,6 +289,18 @@ def bundle_binding(sources):
                         return 'subclass'
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
+                continue
+            if (isinstance(node.func, ast.Attribute) and node.func.attr == 'bind'
+                    and imports.toffee_symbol(node.func.value) == 'Bundle'):
+                # Bundle.bind(root, schema) declares fields in the schema, not the DUT root.
+                kwargs = {kw.arg: kw.value for kw in node.keywords}
+                root = node.args[0] if node.args else kwargs.get('root')
+                schema = node.args[1] if len(node.args) > 1 else kwargs.get('schema')
+                if (root is not None and not isinstance(root, ast.Constant)
+                        and isinstance(schema, (ast.Dict, ast.Name, ast.Attribute, ast.Call, ast.Subscript))
+                        and (not isinstance(schema, ast.Dict) or schema.keys)):
+                    return 'constructor'
+                binding = 'empty'
                 continue
             subclass = dotted_name(node.func) in subclasses
             if subclass or imports.toffee_symbol(node.func) == 'Bundle':

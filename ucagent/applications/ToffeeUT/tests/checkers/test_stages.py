@@ -18,6 +18,7 @@ from ucagent.core.agent.configuration import resolve_task_configuration
 from ucagent.core.plugins import LoadedPlugin, create_plugin_checker_registry
 from ucagent.core.stage.vstage import get_root_stage
 from ucagent.core.tools.fileops import ReadTextFile
+from ucagent.util.functions import copy_skill_files
 
 
 def prepare_design(project, contract_writer):
@@ -221,12 +222,11 @@ async def test_observations():
     monkeypatch.setenv("HOME", str(project / "home"))
     plugin = get_plugin()
     copytree(plugin.root / "guide_doc", project / "guide_doc")
-    skill_root = project / ".ucagent/skills/ext/toffee-ut"
-    if skills:
-        copytree(plugin.root / "skills", skill_root)
     plugins = [LoadedPlugin(plugin, "toffee-ut", "test")]
     resolved = resolve_task_configuration(str(project), "Block", plugins=plugins, applications=["toffee-ut:ut"],
                                           cfg_override=[{"skill.use_skill": skills}])
+    if skills:
+        copy_skill_files(resolved.cfg, str(project), resolved.skill_paths)
     stages = get_root_stage(resolved.cfg, str(project), ReadTextFile(str(project)),
                             create_plugin_checker_registry(plugins)).get_substages()
     by_name = {stage.name: stage for stage in stages}

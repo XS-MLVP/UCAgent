@@ -17,7 +17,17 @@
 6. 按身份分别记录 offered、accepted、completed、cancelled 和 outstanding。同拍
    先抓取所有相关通道快照，再更新状态；不能因等待一路响应而漏掉其他 fire。
 
+## 端口缺位时仍能复用环境
+
+把规格宽度、当前绑定读数、事务快照分开。独立端口用例按规格检查；环境初始化核对方向、所有权、包装层与本次元数据，采样宽度要与本次绑定一致。不要把首次构建的缺位宽度固化为后续初始化、比较或自检的前提。缺少必要输入、通道或真实接线不一致仍须明确报告。
+
+预期只由规格和合法输入决定。输出裁剪时保留位宽失败，比较仍可观察的字段，缺位单列未证。输出恢复时同一条路径必须自动比较恢复位。自检要能接受合规宽度、检出恢复位单错；只有故障注入对照可以要求出现特定缺口。示例见 `guide_doc/ut_port_width_example.md`。
+
 ## 直接可用的 Toffee 接口
+
+用 `UTProject(action="api", symbols=["Bundle.bind", "Bundle.drive", "Bundle.sample", "LogicValue.as_int", "Scoreboard.check"])` 批量查签名，每次最多 6 项。用 `UTProject(action="api")` 列目录。若有 `ports`，可直接用 `UTProject(action="api", topic="ports", section="Bundle")` 读绑定示例。真实接线与比较仍用 `RunToffee` 核验。
+
+`Bundle.bind(dut, {"lhs": "a", "rhs": "b"})` 将事务字段映射到真实端口。输入输出分开绑定；驱动全部输入后在合同指定相位采样。`snapshot = outputs.sample()` 返回快照，整数比较用 `snapshot["sum"].as_int()`；X/Z 须按合同处理，不能静默转零。实际可读宽度与规格要求分别核对。
 
 | 目的 | API 与注意事项 |
 |---|---|

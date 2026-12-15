@@ -27,6 +27,7 @@ def get_workflow(root):
         purpose="Verify a digital DUT from RTL and specifications using Toffee and native simulation.",
         prepare_workspace=prepare_toffee_workspace, template_context_factory=prepare_context,
         guide_doc_paths=(root / "guide_doc",), skill_paths=(root / "skills",),
+        skill_packages={"uc-toffee": "toffee"},
     )
 
 
