@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
+from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 import yaml
 
@@ -112,9 +113,16 @@ class PluginWorkflow:
     purpose: str = ""
     inputs: Mapping[str, str] = field(default_factory=dict)
     outputs: Mapping[str, str] = field(default_factory=dict)
+    skill_packages: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
         """Normalize optional catalog metadata without registering any business tools."""
+        if not isinstance(self.skill_packages, Mapping) or any(
+            not isinstance(dist, str) or not _PLUGIN_NAME_RE.fullmatch(dist)
+            or not isinstance(package, str) or not package.isidentifier()
+            for dist, package in self.skill_packages.items()
+        ):
+            raise PluginError("Workflow skill_packages must map distribution names to top-level package names")
         for name in ("inputs", "outputs"):
             value = getattr(self, name)
             if not isinstance(value, Mapping) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in value.items()):
@@ -802,6 +810,12 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
         workflow_python_requirements = _validate_python_requirements(
             owner, workflow.python_requirements, check_dependencies=False
         )
+        if workflow.skill_packages:
+            dependencies = {canonicalize_name(Requirement(req).name)
+                            for req in (*plugin.python_requirements, *workflow_python_requirements)}
+            for dist in workflow.skill_packages:
+                if canonicalize_name(dist) not in dependencies:
+                    raise PluginError(f"{owner} Skill distribution must be a declared dependency: {dist}")
         workflow_command_requirements = _validate_command_requirements(
             owner, workflow.command_requirements, check_dependencies=False
         )
@@ -847,6 +861,7 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
                     _resolve_skill_root(root, Path(path), "workflow skill")
                     for path in workflow.skill_paths
                 ),
+                skill_packages=dict(workflow.skill_packages),
                 python_requirements=workflow_python_requirements,
                 command_requirements=workflow_command_requirements,
                 template_target=workflow.template_target,
@@ -1311,6 +1326,7 @@ def load_pointer_workflow_plugin(
 def collect_plugin_resources(
     plugins: Sequence[LoadedPlugin],
     selected_workflow: tuple[LoadedPlugin, PluginWorkflow] | None = None,
+    *, include_package_skills: bool = True,
 ) -> tuple[list[Path], list[tuple[str, Path]]]:
     """Collect active plugin resources plus resources from one selected workflow."""
 
@@ -1365,6 +1381,26 @@ def collect_plugin_resources(
             workflow.guide_doc_paths,
             workflow.skill_paths,
         )
+        if include_package_skills:
+            for dist, package in workflow.skill_packages.items():
+                try:
+                    distribution = metadata.distribution(dist)
+                except metadata.PackageNotFoundError:
+                    continue
+                root = Path(distribution.locate_file(package)).resolve()
+                directory = root / 'skills'
+                if not directory.is_dir():
+                    continue
+                # A namespace shared by distributions must not contribute unrelated skills.
+                owned = {str(f) for f in distribution.files or () if str(f).startswith(f'{package}/skills/')}
+                if not any(f.endswith('/SKILL.md') and Path(distribution.locate_file(f)).is_file() for f in owned):
+                    continue
+                if directory.is_symlink() or any(
+                    p.is_symlink() or (p.is_file() and f'{package}/{p.relative_to(root).as_posix()}' not in owned)
+                    for p in directory.rglob('*')
+                ):
+                    raise PluginError(f"Unexpected resource in installed Skill collection: {directory}")
+                append_resources(loaded.plugin.name, (), (_resolve_skill_root(root, directory, 'package skill'),))
     return guide_docs, skills
 
 
@@ -1559,6 +1595,7 @@ def plugin_summary(loaded: LoadedPlugin) -> dict[str, Any]:
                 "skills": [
                     str(path.relative_to(plugin.root)) for path in workflow.skill_paths
                 ],
+                "skill_packages": dict(workflow.skill_packages),
                 "python_requirements": list(workflow.python_requirements),
                 "command_requirements": [
                     {

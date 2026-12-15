@@ -970,6 +970,45 @@ def test_plugin_skill_roots_require_valid_skill_contracts(tmp_path: Path) -> Non
         )
 
 
+def test_workflow_skills_are_scoped_to_declared_distribution_files(tmp_path, monkeypatch):
+    """Only a selected, enabled workflow may load files owned by its dependency."""
+    config = tmp_path / 'workflow.yaml'
+    config.write_text('template: ""\n')
+    with pytest.raises(PluginError, match='top-level package'):
+        PluginWorkflow('demo', config, skill_packages={'demo-lib': '../outside'})
+    workflow = PluginWorkflow('demo', config, skill_packages={'demo-lib': 'demo'})
+    base = Plugin('demo', '1.0', 'Example.', tmp_path, workflows=(workflow,))
+    with pytest.raises(PluginError, match='declared dependency'):
+        validate_plugin(base, check_dependencies=False)
+    plugin = validate_plugin(replace(base, python_requirements=('Demo_Lib>=1',)), check_dependencies=False)
+    loaded = LoadedPlugin(plugin, 'demo', 'test')
+    selected = (loaded, plugin.workflows[0])
+    site = tmp_path / 'site'
+    entry = site / 'demo/skills/sample/SKILL.md'
+    entry.parent.mkdir(parents=True)
+    entry.write_text('---\nname: sample\ndescription: Example.\n---\n')
+    dist = SimpleNamespace(files=[], locate_file=site.joinpath)
+    lookup = mock.Mock(return_value=dist)
+    monkeypatch.setattr(plugin_module.metadata, 'distribution', lookup)
+    assert collect_plugin_resources([loaded]) == ([], [])
+    assert collect_plugin_resources([loaded], selected, include_package_skills=False) == ([], [])
+    lookup.assert_not_called()
+    assert collect_plugin_resources([loaded], selected) == ([], [])
+    dist.files.append(entry.relative_to(site))
+    assert collect_plugin_resources([loaded], selected) == ([], [('demo', entry.parent.parent)])
+    extra = entry.with_name('extra.md')
+    extra.write_text('unowned')
+    with pytest.raises(PluginError, match='Unexpected resource'):
+        collect_plugin_resources([loaded], selected)
+    extra.unlink()
+    extra.symlink_to(config)
+    dist.files.append(extra.relative_to(site))
+    with pytest.raises(PluginError, match='Unexpected resource'):
+        collect_plugin_resources([loaded], selected)
+    lookup.side_effect = plugin_module.metadata.PackageNotFoundError('demo-lib')
+    assert collect_plugin_resources([loaded], selected) == ([], [])
+
+
 def test_plugin_skill_roots_cannot_overwrite_the_same_runtime_target(
     tmp_path: Path,
 ) -> None:

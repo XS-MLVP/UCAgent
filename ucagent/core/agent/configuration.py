@@ -133,9 +133,6 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
             template_dir = str(workflow.template_dir.parent)
             template_target = workflow.template_target
         template_context_factory = workflow.template_context_factory
-    docs, skills = collect_plugin_resources(loaded, selected)
-    docs = tuple(dict.fromkeys(os.path.realpath(p) for p in [*docs, *(plugin_guide_doc_paths or ())]))
-    skills = tuple(dict.fromkeys((name, os.path.realpath(p)) for name, p in [*skills, *(plugin_skill_paths or ())]))
     # Catalog providers supply configuration data without activating runtime contributions.
     sources = {item.plugin.name: item for item in [*config_applications, *loaded]}
     pinned_sources = pinned_application_sources()
@@ -209,6 +206,9 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     object.__setattr__(cfg, "_plugin_config_sections", sections)
     validate_scopes(cfg, config_sections=sections)
     cfg = resolve_agent_config(cfg)
+    docs, skills = collect_plugin_resources(loaded, selected, include_package_skills=cfg.skill.use_skill)
+    docs = tuple(dict.fromkeys(os.path.realpath(p) for p in [*docs, *(plugin_guide_doc_paths or ())]))
+    skills = tuple(dict.fromkeys((name, os.path.realpath(p)) for name, p in [*skills, *(plugin_skill_paths or ())]))
     cfg.un_freeze()
     cfg.applications = list(canonical_applications)
     cfg.seed = seed if seed is not None else random.randint(1, 999999)

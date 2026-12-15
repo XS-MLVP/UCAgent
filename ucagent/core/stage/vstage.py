@@ -134,8 +134,8 @@ class VerifyStage(object):
         self.reference_file_patterns = [reference_files] if isinstance(reference_files, str) else list(reference_files)
         self.reference_files = {}
         self.refresh_reference_files()
-        self.skill_list = self._init_skill_list(skill_list)
         self.force_use_skill = force_use_skill
+        self.skill_list = self._init_skill_list(skill_list)
         self.output_files = output_files
         self.tool_read_text = tool_read_text
         if self.tool_read_text is not None:
@@ -1339,6 +1339,8 @@ class VerifyStage(object):
             if os.path.commonpath([skill_root_abs, skill_dir]) != skill_root_abs:
                 raise ValueError(f"Stage '{self.name}' skill '{skill_name}' is outside the workspace skill directory.")
             if not os.path.isdir(skill_dir) or not os.path.isfile(os.path.join(skill_dir, "SKILL.md")):
+                if not self.force_use_skill:
+                    continue
                 raise ValueError(f"Stage '{self.name}' skill '{skill_name}' is not found in workspace.")
             validated_skill_list.append(skill_name)
 

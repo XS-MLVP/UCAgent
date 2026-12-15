@@ -702,6 +702,7 @@ ucagent ./workspace LowPrecisionMatMul2x2 \
 | `template_target` | workspace 相对目标模板，例如 `{OUT}`；不得解析为 workspace 根、逃逸路径或与只读目录重叠 |
 | `template_context_factory` | 可选受信任函数；根据最终配置与核心模板上下文返回额外模板变量，不能覆盖 `DUT`、`OUT`、`WORKSPACE` 等核心值 |
 | `skill_paths` | Skill 启用时追加的可选工作流 Skill 集合 |
+| `skill_packages` | 从声明的 Python 依赖加载原生 Skill，格式为发行包名到顶层包名的映射，如 `{"uc-toffee": "toffee"}`。只在所选工作流启用 Skill 时读取该包的 `skills/`，与本地 Skill 使用相同的插件命名空间和冲突检查。 |
 | `python_requirements` | 工作流专属的 Python 依赖 |
 | `command_requirements` | 工作流专属的外部命令能力 |
 | `runtime_config_keys` | 明确允许写入 runtime snapshot `plugin_options` 的非秘密标量路径 |
