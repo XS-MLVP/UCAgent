@@ -21,10 +21,10 @@ def toffee_project_api():
         from toffee.project import check_project, init_project
     except ImportError as error:
         raise ValueError(
-            f"Toffee 工程检查需要一致的 uc-toffee>=2.4.2,<3 环境，但导入 toffee.project 失败：{error}。"
+            f"Toffee 工程检查需要一致的 uc-toffee>=2.5.0,<3 环境，但导入 toffee.project 失败：{error}。"
             "缺少该接口就无法运行 Toffee 的结构检查，工程会绕过工程边界校验。"
             "如装有旧的 pytoffee 或 toffee-test，请先移除冲突发行版，再执行 "
-            "`python -m pip install --force-reinstall --no-cache-dir 'uc-toffee[runner]>=2.4.2,<3'`。"
+            "`python -m pip install --force-reinstall --no-cache-dir 'uc-toffee[runner]>=2.5.0,<3'`。"
         ) from error
     required = ("Agent", "Bundle", "Driver", "Monitor", "Scoreboard")
     missing = [name for name in required if not hasattr(toffee, name)]
@@ -34,7 +34,7 @@ def toffee_project_api():
             f"但实际从 {toffee.__file__} 加载的 toffee 缺少这些名字。"
             "混装的旧发行版会让工程结构检查失效或行为不一致。"
             "请移除旧的 pytoffee 或 toffee-test，再执行 "
-            "`python -m pip install --force-reinstall --no-cache-dir 'uc-toffee[runner]>=2.4.2,<3'`。"
+            "`python -m pip install --force-reinstall --no-cache-dir 'uc-toffee[runner]>=2.5.0,<3'`。"
         )
     return check_project, init_project
 

@@ -25,7 +25,7 @@ from .process import execute, pytest_command, pytest_environment
 
 
 MAX_RUN_SEED = 2**31 - 1
-SUPPORTED_TOFFEE = SpecifierSet(">=2.4.2,<3")
+SUPPORTED_TOFFEE = SpecifierSet(">=2.5.0,<3")
 
 
 def runtime_info():

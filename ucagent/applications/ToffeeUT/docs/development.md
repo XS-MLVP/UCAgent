@@ -7,7 +7,7 @@ UCAgent 主发行包自带 ToffeeUT 应用，使用 `ucagent toffee-ut <workspac
 
 运行 `python ucagent/applications/ToffeeUT/scripts/setup_env.py --venv /abs/venv` 可创建单独的插件虚拟环境。脚本使用仓库和插件的 requirements 文件安装依赖、以 editable 模式安装独立插件包，并通过 `.pth` 引用所选 UCAgent 源码。激活该环境后运行以下命令；工具和 pytest 使用同一解释器。
 
-使用 `uc-toffee[runner]>=2.4.2,<3`，由发布包提供 `toffee.project.check_project` 和 `init_project`。
+使用 `uc-toffee[runner]>=2.5.0,<3`，由发布包提供 `toffee.project.check_project` 和 `init_project`。
 独立复核使用同一虚拟环境的 `python -I`。把 Toffee、xcomm 和工程依赖安装到该环境，
 再验证隔离进程的导入。只通过 `PYTHONPATH` 接入 Toffee 源码会在独立复核时丢失。
 

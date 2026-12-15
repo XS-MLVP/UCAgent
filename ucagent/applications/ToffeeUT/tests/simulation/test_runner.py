@@ -61,10 +61,11 @@ def test_error(bad_cleanup):
     assert result["tests"] == {"PASS": 2, "UNCERTAIN": 1, "FAIL": 1, "XFAIL": 1, "XPASS": 1, "SKIP": 1, "ERROR": 1}
     checked = current_run(project, "ut_project")
     assert result["uncertain_total"] == 1 and result["uncertain"] == checked["manifest"]["uncertain"]
-    # Toffee can publish a test-only HTML report without any functional coverage.
+    # A test-only Toffee report is not evidence of functional coverage.
     assert checked["manifest"]["functional_groups"] == 0
     html = f"{result['run']}/coverage.html"
-    assert result["coverage_reports"] == ({"html": html} if (project / "ut_project" / html).is_file() else {})
+    assert result["coverage_reports"] == {"html": html}
+    assert (project / "ut_project" / html).is_file()
     assert delivery_data(project, "Block", "ut_project")["functional_coverage"]["state"] == "missing_report"
     assert checked["record"]["returncode"] == 1
     assert checked["record"]["seed"] == 37 and checked["cases"]["requested_seed"] == 37
@@ -380,7 +381,7 @@ def test_runtime_rejects_legacy_metadata(monkeypatch):
         runtime_info()
 
 
-@pytest.mark.parametrize('unsupported', ['2.3.0', '2.4.1', '3.0.0'])
+@pytest.mark.parametrize('unsupported', ['2.3.0', '2.4.2', '2.4.99', '3.0.0'])
 def test_runtime_rejects_unsupported_toffee_even_with_2x_exports(monkeypatch, unsupported):
     """Reject unsupported distributions before scheduling and bind xcomm to accepted evidence."""
     from importlib import metadata

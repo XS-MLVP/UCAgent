@@ -104,7 +104,7 @@ def pytest_configure(config):
         config.pluginmanager.register(adapter, "toffee-ut-case-evidence")
         managed = getattr(config, "_toffee_managed_coverage", None)
         if managed is not None and managed.coverage is not None:
-            # Toffee 2.4 owns Verilator DAT collection, outcomes and functional
+            # Toffee owns Verilator DAT collection, outcomes and functional
             # sampling. Intercept only Picker DUTs whose counters are not DAT.
             collector = managed.coverage.native
             discover = collector.discover
