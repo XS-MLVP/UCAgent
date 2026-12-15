@@ -47,7 +47,7 @@ def test_bundled_config_resolves_with_the_real_cli(tmp_path, monkeypatch, profil
     assert not args.plugin
     assert args.config == str(config_file)
     assert args.output == "outputs"
-    assert args.no_history and args.mcp_server_no_file_tools
+    assert args.no_history and args.mcp_server and not args.mcp_server_no_file_tools
     assert not Path(args.workspace).exists()
     from ucagent.core.agent.configuration import resolve_task_configuration
     cfg = resolve_task_configuration(args.workspace, args.dut, config_file=args.config,
@@ -199,6 +199,7 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
     """Startup config reaches actual stages and tools without relying on environment defaults."""
     from conftest import RTL
     from ucagent.interfaces.cli.arguments import get_args
+    from ucagent.interfaces.server.api_mcp import _collect_mcp_tools
     from ucagent.runtime.host import RuntimeHost
     from ucagent import VerifyAgent
 
@@ -230,7 +231,8 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
         assert len(agent.stage_manager.stages) == 4
         assert "WrongConfig" not in agent.get_default_system_prompt()
         assert "TestConfig" in agent.get_default_system_prompt()
-        tool = next(item for item in agent.test_tools if item.name == "RTL2SpecCommand")
+        tools = {t.name: t for t in _collect_mcp_tools(agent, no_file_ops=args.mcp_server_no_file_tools)}
+        tool = tools["RTL2SpecCommand"]
         assert tool.output_dir == "runs/from-config"
         action = "generic_evidence" if profile == "generic" else "evidence"
         result = tool._run(action, "Sbuffer", config="TestConfig")
@@ -244,6 +246,20 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
             agent.tool_read_text.invoke({"path": name})
         passed, result = stage.do_check(is_complete=True)
         assert passed, result
+
+        # Managed Codex sessions rely on the workflow's MCP editor for drafting.
+        editor = tools["EditTextFile"]
+        draft = f"{args.output}/Sbuffer_design_document_zh.md"
+        content = "\n# Sbuffer\n\nDraft.\n"
+        editor.invoke({"path": draft, "content": content})
+        assert (workspace / draft).read_text() == content
+
+        source = ("inputs/Sbuffer/Sbuffer.sv" if profile == "generic"
+                  else "third_party/XiangShan/src/main/scala/Sbuffer.scala")
+        original = (workspace / source).read_bytes()
+        denied = editor.invoke({"path": source, "content": content})
+        assert "not allowed to write" in denied
+        assert (workspace / source).read_bytes() == original
     finally:
         host = RuntimeHost(agent)
         host.start()
