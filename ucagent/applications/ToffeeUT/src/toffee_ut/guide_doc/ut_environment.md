@@ -17,6 +17,10 @@
 6. 按身份分别记录 offered、accepted、completed、cancelled 和 outstanding。同拍
    先抓取所有相关通道快照，再更新状态；不能因等待一路响应而漏掉其他 fire。
 
+按合同选能区分两种行为的观察时刻。例如异步复位置于两个有效沿之间，在下一有效沿前确认已生效，并在沿后复核；只在沿后读数无法区分同步与异步。测持续时间要同时观察有效标志和数据，从规定的开始时刻计数到首次退出，设置上界。空闲与有效输出同值时，不能仅凭数据电平判断结束。
+
+独立判据先用手算、规格表或另一种可信方法校准。对可能舍入的数值先覆盖可精确表示的结果，再按合同检查舍入和异常标志。对称性只能补充数值检查：两次都给出同一错误结果也可能满足对称性。
+
 ## 端口缺位时仍能复用环境
 
 把规格宽度、当前绑定读数、事务快照分开。独立端口用例按规格检查；环境初始化核对方向、所有权、包装层与本次元数据，采样宽度要与本次绑定一致。不要把首次构建的缺位宽度固化为后续初始化、比较或自检的前提。缺少必要输入、通道或真实接线不一致仍须明确报告。
@@ -34,7 +38,7 @@
 | 同步等待输入接受 | `await driver.send(request)`；接受不等于响应完成 |
 | 异步流水提交 | `AsyncDriver.submit(request)` 或 `scoreboard.submit(request)` 返回句柄；调用方定义响应义务 |
 | 快照观察 | `SamplingMonitor(trigger, capture=...)` 的 `capture` 同步读取不可变快照。把 DUT 写入和 Driver 提交留给驱动路径 |
-| 直接比较 | `Scoreboard("name").check(expected=..., actual=...)` |
+| 矩阵比较 | 在测试或 env fixture 中接收 `ut_check`，用 `ut_check("M-RESUME", expected=..., actual=...)` 执行 Toffee 比较并关联矩阵 id |
 | 关联与结束 | `Scoreboard.bind(execution, ...)` 显式指定 driver、monitor、时钟、匹配方式和响应预算。退出前 `await scoreboard.finish(timeout_cycles=..., observe_cycles=...)` 校验事务守恒 |
 | 功能覆盖 | 直接信号按相位绑定给 `Execution(coverage=[...])`；事务快照在唯一消费路径采样。见 `guide_doc/ut_coverage.md` |
 | 组件释放 | 独立组件可用 `Execution(backend, drivers=[...], monitors=[...])` 登记。每个组件只登记一次，已绑定的 Scoreboard 由 Execution 先关闭 |
@@ -91,7 +95,7 @@ import pytest
 
 
 @pytest.mark.scenario("Q-BACKPRESSURE")
-async def test_order_after_backpressure(env):
+async def test_order_after_backpressure(env, ut_check):
     """Exercise a legal pause, compare each response and settle all obligations."""
     await env.reset()
     values = [0x12, 0xA7]
@@ -100,8 +104,7 @@ async def test_order_after_backpressure(env):
     await env.backpressure(cycles=3)
     for uid, expected in enumerate(values):
         response = await env.receive(timeout_cycles=20)
-        assert response.uid == uid
-        assert response.payload == expected
+        ut_check("M-RESUME", expected=(uid, expected), actual=(response.uid, response.payload))
     await env.finish(timeout_cycles=40, observe_cycles=2)
 ```
 

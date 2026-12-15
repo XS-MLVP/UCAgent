@@ -87,6 +87,7 @@ python -m ucagent --validate-plugin ./ucagent/applications/ToffeeUT
   网页查看。`CoverageInfo` 和阶段验收读取本轮原始 DAT，额外生成的摘要只供排查。
 - 比较两轮覆盖时用相同口径重读原始计数，核对 `line_coverage.uncovered` 中受影响的条目。需要新的全量基线时调用 `RunToffee()`。
 - 自检辅助组用 `instantiate(..., capture=False)` 和 `report()` 核对本地采样。再从同次运行的 `functional-coverage.json` 核对正式组的导出和命中。共享受管组在 `selftest` 期间暂停，功能用例恢复采样。
+- Toffee 负责覆盖明细；交付主表按 CK 汇总本轮唯一必验项的实际比较，失败也计入执行进度。点、bin 和交叉的显式关联见[覆盖指南](../src/toffee_ut/guide_doc/ut_coverage.md)，独立 CASE 和可选跨例假设见[交付指南](../src/toffee_ut/guide_doc/ut_results.md)。
 
 需要离线查看 Verilator 源码覆盖详情时，从本轮 manifest 选定实际 DAT，在新的输出位置生成 Toffee 的报告站点。
 

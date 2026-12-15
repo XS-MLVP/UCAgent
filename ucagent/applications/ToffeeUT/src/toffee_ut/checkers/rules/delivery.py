@@ -33,7 +33,7 @@ def _delivery_facts(data):
     """Return the shared delivery facts used by a passing triage, review or final check."""
     return {"run": data["run"], "verification_status": data["status"], "tests": data["tests"],
             "failures": len(data["failing_nodes"]), "issues": len(data["issues"]),
-            "matrix_gaps": data.get("matrix_gaps", [])[:12],
+            "matrix_gaps": sorted(data['matrix_gaps'], key=lambda row: row['status'] != 'planned')[:12],
             "targeted_conflicts": data.get("targeted_conflicts", [])[:12]}
 
 
@@ -105,12 +105,11 @@ def _matrix_failure(ctx, data):
     """Keep a mandatory matrix gap visible as unfinished verification."""
     return ctx.failure(
         "UT_DELIVERY_MATRIX_GAP",
-        "验证矩阵中仍有 active 场景的必测单元停留在 gap，说明这些行为还没有合法的激励或独立的比较结果。",
-        "对列出的每个 gap，用合法激励和独立比较补齐证据；确实不在本轮范围时，在场景中写明理由并"
-        "明确处置方式。更新 behavior_matrix 后再执行 Check。",
+        "验证矩阵仍有必测缺口或未执行比较的 planned 单元。",
+        "按 guide_doc/ut_contracts.md 核对矩阵 id 与场景，用 ut_check 比较独立预期和实测值，复跑全量后 Check。",
         artifact=f"{ctx.project}/{ctx.layout['verification_spec']}",
         observed={"run": data["run"], "gaps": data["matrix_gaps"][:12]},
-        expected="active 场景在 behavior_matrix 中不再有状态为 gap 的单元。")
+        expected="每个 planned 单元都有当前原生比较，active 场景没有 gap。")
 
 
 def triage(ctx):
@@ -160,6 +159,8 @@ def comprehensive(ctx):
             expected="当前全量运行中不再有 ERROR 或 XPASS 结果。")
     if triaged["targeted_conflicts"]:
         return _conflict_failure(ctx, triaged)
+    if any(row['status'] == 'planned' for row in triaged['matrix_gaps']):
+        return _matrix_failure(ctx, triaged)
     return ctx.success(**{key: triaged[key] for key in (
         "run", "verification_status", "tests", "failures", "issues",
         "matrix_gaps", "targeted_conflicts")}, scope=scope,

@@ -19,15 +19,20 @@ _GROUP_CONSTRUCTORS = {"CoverGroupDef"}
 _POINT_CONSTRUCTORS = {"CoverPointDef"}
 _GROUP_BASES = {"CoverGroup", "SignalCoverGroup"}
 _POINT_BASES = {"CoverPoint", "TemporalCoverPoint", "PatternCoverPoint"}
-_DESCRIPTION_CALLS = {"CoverPointDef", "CoverGroupDef", "CoverPoint", "coverpoint", "covergroup"}
-_COVERAGE_CLASSES = _GROUP_BASES | _POINT_BASES | {"covergroup", "coverpoint"}
-# Dots and colons inside an ID are significant; trailing prose punctuation is not.
-_CHECKPOINT_TOKEN = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9_]*(?:[.:-]+[A-Za-z0-9_]+)*")
+_DESCRIPTION_CALLS = {"CoverPointDef", "CrossDef", "CoverPoint", "coverpoint", "Cross"}
 
 
-def checkpoint_tokens(description):
-    """Use the same exact identifiers in source declarations and recorded coverage schemas."""
-    return _CHECKPOINT_TOKEN.findall(description)
+def checkpoint_links(description):
+    """Read only the leading [CK-A, CK-B=bin] declaration, never IDs mentioned in prose."""
+    prefix = re.match(r'^\[([^\[\]\r\n]+)\](?=\s|$)', description)
+    links = []
+    if prefix:
+        for item in prefix[1].split(','):
+            link = re.fullmatch(r'([^\s=,]+)(?:=([^\s=,]+))?', item.strip())
+            if not link:
+                return []
+            links.append(link.groups())
+    return links
 
 
 class _Source(NamedTuple):
@@ -256,19 +261,16 @@ def coverage_implementation(layout, *, check_sampling=True):
                 elif isinstance(node, ast.ClassDef):
                     groups |= node.name in classes and _class_has_members(node)
                     points |= node.name in point_classes and _class_has_members(node)
-            # A checkpoint belongs to a cover point or coverage class, not to any
-            # incidental string in the model. Keep only the declared description
-            # and declarative coverage class docstring identities.
+            # Only point/cross descriptions survive into the corresponding Toffee item.
             for node in source.nodes:
                 if isinstance(node, ast.Call) and _toffee_symbol(node.func, source) in _DESCRIPTION_CALLS:
+                    if any(k.arg == 'weight' and isinstance(k.value, ast.Constant) and k.value.value == 0
+                           for k in node.keywords):
+                        continue
                     for keyword in node.keywords:
                         if (keyword.arg == "description" and isinstance(keyword.value, ast.Constant)
                                 and isinstance(keyword.value.value, str)):
-                            checkpoints.update(checkpoint_tokens(keyword.value.value))
-                elif isinstance(node, ast.ClassDef):
-                    symbols = {_toffee_symbol(item, source) for item in (*node.bases, *node.decorator_list)}
-                    if symbols & _COVERAGE_CLASSES and (docstring := ast.get_docstring(node)):
-                        checkpoints.update(checkpoint_tokens(docstring))
+                            checkpoints.update(key for key, _ in checkpoint_links(keyword.value.value))
         if not check_sampling:
             continue
         handles = set()

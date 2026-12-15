@@ -105,6 +105,43 @@ def render_summary(data):
     for population in ("all", "functional", "selftest"):
         counts = data["case_counts"][population]
         lines.append(f"| {_text(population)} | {_text(counts['total'])} | {_text(counts['outcomes'])} |")
+    progress = data['progress']
+    percent = f"{progress['percent']:.2f}%" if progress['planned'] else '—'
+    reports = {f"BUG-{issue['bug']}-CASE-{issue['case']}": issue['path'] for issue in issues if 'bug' in issue}
+    coverage = data['functional_coverage']
+    lines.extend(['', '### FG / FC / CK verification progress', '',
+                  f"FG: {progress['groups']}; FC: {progress['functions']}; CK: {progress['checkpoints']} "
+                  f"({_text(progress['checkpoint_results'])}).", '',
+                  f"**Compared: {progress['compared']} / {progress['planned']} planned ({percent})** · "
+                  f"{_text(progress['cell_results'])}. Each cell counts once, including failures.", '',
+                  '| FG | FC | CK | Check | Compared / planned | Result | Toffee coverage | Failed CASEs |',
+                  '|---|---|---|---|---:|---|---|---|'])
+    details = []
+    for key, point in sorted(data['checkpoints'].items(), key=lambda p: (p[1]['group'], p[1]['requirement'], p[0])):
+        links = []
+        for item in point['coverage']:
+            label = f"{item['instance']} / {item['item']}"
+            if item['bin']:
+                label += ' / ' + item['bin']
+            if not item['hit']:
+                label += ' (unhit)'
+            links.append(report_link(data, coverage['report'], label))
+        related = ', '.join(report_link(data, reports[c], c) for c in point['cases'])
+        ratio = f"{point['compared']} / {point['planned']}" if point['planned'] else '—'
+        lines.append('| ' + ' | '.join((_text(point['group']), _text(point['requirement']), _text(key),
+                     _excerpt(point['comparison'], 160), ratio, point['status'], ', '.join(links) or '—',
+                     related or '—')) + ' |')
+        details.extend(['', f"<details><summary>{_text(key)} · {_text(point['results'])}</summary>", '',
+                        '| Scenario | Cell | Outcome | Plan | Comparisons |', '|---|---|---|---|---|'])
+        for cell in point['cells']:
+            row = data['matrix'][cell]
+            results = ', '.join(case_refs([node]) + ': ' + _text(result)
+                                for node, result in sorted(row['comparisons'].items()))
+            plan = row['status'] if row['status'] == 'planned' else row['status'] + ': ' + row['reason']
+            values = (row['scenario'], cell, row['outcome'], plan)
+            details.append('| ' + ' | '.join(map(_text, values)) + ' | ' + (results or '—') + ' |')
+        details.extend(['', '</details>'])
+    lines.extend(details)
     lines.extend(["", "### Scope and evidence gaps", ""])
     gaps = [(title, data[field]) for title, field in (
         ("Problems", "problems"), ("Missing scenarios", "missing_scenarios"),
@@ -119,7 +156,8 @@ def render_summary(data):
     if not gaps and not matrix_gaps and not data["unregistered_cases"]:
         lines.append("No missing scenarios, unresolved scope or registration problems listed.")
     native = data["native_coverage"]
-    lines.extend(["", f"Functional coverage target met: {_text(data['functional_coverage']['covered'])}. "
+    score = f"{coverage['coverage']:.2f}%" if coverage.get('coverage') is not None else '—'
+    lines.extend(["", f"Toffee functional coverage: {score}. Coverage checks met: {_text(coverage['covered'])}. "
                   f"Native coverage required: {_text(native['required'])}; review state: {_text(native['review']['state'])}.",
                    "", "| Native metric | Collection | Hit / found | Zero points | Raw | Effective | Justified | Optional gaps | Target |",
                    "|---|---|---:|---:|---:|---:|---:|---:|---|"])
@@ -156,8 +194,7 @@ def render_summary(data):
                      case_refs(observed["nodeids"]) if observed["nodeids"] else "No matching call-phase candidates recorded",
                      _text(observed["outcomes"]))) + " |")
     lines.extend(["", "### Bug / issue records", "",
-                  f"Failed case count: {len(data['failing_nodes'])}. Current-run issue record count: {len(issues)}. "
-                  "Independent root-cause count: not established. Each current failure needs its own CASE report."])
+                  f"Failed case count: {len(data['failing_nodes'])}. Current-run issue record count: {len(issues)}."])
     if issues:
         lines.extend(["", "BUG numbers group suspected-related cases; sharing a BUG number is not a root-cause "
                       "claim and is not an independent root-cause count. Each current failing nodeid owns one "
@@ -182,10 +219,20 @@ def render_summary(data):
         lines.extend("- " + _text(row["nodeid"]) + " — " + _text(row["status"]) + " in "
                      + report_link(data, row["run"]) + "; full " + _text(row["full_status"]) + " in "
                      + report_link(data, row["full_run"]) for row in conflicts)
+    if data['rca_warnings']:
+        lines.extend(['', 'Ignored RCA annotations: ' + _text(data['rca_warnings'][:12])])
+    if data['rca']:
+        lines.extend(['', '### Cross-CASE hypotheses (optional RCA)', '',
+                      '| ID | Related CASEs | Failed checks | Hypothesis | Evidence and limits | Next experiment |',
+                      '|---|---|---|---|---|---|'])
+        for key, row in sorted(data['rca'].items()):
+            links = ', '.join(report_link(data, reports[c], c) for c in row['related_cases'])
+            lines.append('| ' + ' | '.join((_text(key), links, _text(row['failed_checks']), _text(row['hypothesis']),
+                                             _text(row['evidence']), _text(row['next_action']))) + ' |')
     lines.extend(["", "### Detailed cases", "",
                   "Look up the exact nodeid in " + report_link(data, data['run'] + '/cases.json', 'cases.json')
                   + " for full phase fields, capture text and truncation counts. Scenario tags refer to the "
-                  "planned contracts above. Implementation status, accepted stimulus, actual comparisons and "
+                  "planned contracts above. Implementation status, oracle independence, accepted stimulus and "
                   "per-UID completion are not established by this run receipt. Captured messages are not parsed "
                   "into comparisons, completion or effective seed evidence. Waveform links do not prove analysis "
                   "or continued file availability.", ""])

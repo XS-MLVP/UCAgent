@@ -28,16 +28,18 @@ def native_dut(request, toffee_register_dut, toffee_ut_sim_args):
 
 
 @pytest.fixture
-def verify(request):
+def verify(request, ut_check):
     """Sample exact directed scenarios and compare independent outputs with Toffee."""
     scoreboard = Scoreboard("directed example")
     bins = {name: Bin.values(i) for i, name in enumerate(request.module.CATEGORIES)}
-    coverage = CoverGroupDef("directed", (CoverPointDef("stimulus", bins),)).instantiate("scenario")
+    point = CoverPointDef("stimulus", bins, description="[CK-RESULT] stimulus at comparison")
+    coverage = CoverGroupDef("directed", (point,)).instantiate("scenario")
 
     def compare(actual, expected, category=None):
         """Count the observation and check it with the expected logical value."""
         if category is not None:
             coverage.sample({"stimulus": request.module.CATEGORIES.index(category)})
+            return ut_check(f"M-{category}", expected=expected, actual=actual)
         scoreboard.check(expected=expected, actual=actual)
 
     return compare

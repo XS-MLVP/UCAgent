@@ -8,10 +8,32 @@ from uuid import uuid4
 import weakref
 
 import pytest
+from toffee import Scoreboard, ScoreboardMismatch
 from toffee.outcomes import case_status, phase_record
 
 from .workspace.paths import write_json
 from .simulation.vendor_coverage import vcs_arguments
+
+
+_COMPARISONS = pytest.StashKey[dict[str, str]]()
+
+
+@pytest.fixture
+def ut_check(request):
+    """Compare one planned matrix cell using Toffee, preserving the first mismatch."""
+    def compare(cell, *, expected, actual):
+        """Only a comparison reached during the test call can supply cell evidence."""
+        results = request.node.stash.get(_COMPARISONS, None)
+        if results is None or not isinstance(cell, str) or not cell.strip():
+            raise ValueError('Call ut_check with a behavior_matrix id during the test call')
+        try:
+            Scoreboard(cell).check(expected=expected, actual=actual)
+        except ScoreboardMismatch:
+            results[cell] = 'FAIL'
+            raise
+        results.setdefault(cell, 'PASS')
+
+    return compare
 
 
 def _fixture_definition(fixturedef):
@@ -265,6 +287,7 @@ class CaseEvidence:
 
     def pytest_runtest_call(self, item):
         """Inspect actual fixture resources for existing suites that register automatically."""
+        item.stash[_COMPARISONS] = {}
         for name, value in item.funcargs.items():
             self.observe_native(item, value, fixture=name, definition=_definition_for(item, name))
 
@@ -331,6 +354,9 @@ class CaseEvidence:
         """Serialize scenario membership and evidence class for xdist transport."""
         outcome = yield
         report = outcome.get_result()
+        if call.when == 'call' and _COMPARISONS in item.stash:
+            report.toffee_ut_comparisons = item.stash[_COMPARISONS]
+            del item.stash[_COMPARISONS]
         scenario_ids = []
         for marker in item.iter_markers("scenario"):
             if marker.kwargs or not marker.args or any(not isinstance(value, str) or not value for value in marker.args):
@@ -352,6 +378,8 @@ class CaseEvidence:
         if report.when in row["phases"]:
             self.errors.append(f"Duplicate phase: {report.nodeid}:{report.when}")
         phase = phase_record(report)
+        if report.when == 'call' and getattr(report, 'toffee_ut_comparisons', None):
+            phase['comparisons'] = report.toffee_ut_comparisons
         capture = {"unit": "unicode_characters", "retention": "head",
                    "limits": {"section_chars": 6000, "phase_chars": 12000, "sections": 12},
                    "sections": [], "omitted_sections": 0, "omitted_chars": 0}

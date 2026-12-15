@@ -56,6 +56,7 @@ def waveform_input(project, checked_evidence, attach_wave, monkeypatch, request,
     other = node + "[other]"
     data["cases"]["cases"][other] = deepcopy(case)
     case["status"] = "FAIL"
+    case['phases']['call']['comparisons'] = {'M1': 'FAIL'}
     case["phases"]["call"]["outcome"] = "failed"
     sample = attach_wave(node, "test." + getattr(request, "param", "vcd"))
     attach_wave(other, "other.vcd")
@@ -100,7 +101,13 @@ def test_verified_observation_requires_original_wave_at_every_gate(project, wave
     contract_writer(static, review)
     assert audit_project(project, "Block", phase="static_validation")["ok"]
     assert audit_project(project, "Block", phase="triage")["ok"]
-    assert summarize(project, "Block", "ut_project")["status"] == "FAIL"
+    report = summarize(project, "Block", "ut_project")
+    assert report['status'] == 'FAIL' and not report['rca'] and not report['rca_warnings']
+    assert report['progress']['percent'] == 100 and report['progress']['cell_results'] == {'FAIL': 1}
+    assert report['checkpoints']['C1']['cases'] == ['BUG-001-CASE-001']
+    assert report['checkpoints']['C1']['status'] == 'FAIL'
+    table = (project / 'ut_project/docs/README.md').read_text().split('<details>', 1)[0]
+    assert '1 / 1 | FAIL |' in table and '[BUG-001-CASE-001](bugs/open/' in table
     assert audit_project(project, "Block", phase="final")["ok"]
     path.unlink()
     for phase in ("triage", "static_validation", "final"):

@@ -17,6 +17,8 @@ teardown，manifest.json 列真实覆盖产物。总日志、JUnit 和覆盖网�
 `RunToffee` 在 `coverage_reports` 中返回实际生成的覆盖报告路径，例如 `functional`、`html`、`vendor_html` 或 `native_viewers`。完成写入并归属本节点的波形才记入 `cases.json`，按 `guide_doc/ut_waveform.md` 查询。
 `uncertain` 最多列出 12 个证据不足的节点及原因。`uncertain_total` 给出总数，完整明细见同轮 `cases.json`。
 
+分批运行时，`Check` 列出当前场景，`missing_cells` 指出其中尚未比较的必验项。按 `guide_doc/ut_contracts.md` 核对 `ut_check` 的矩阵 id，在 `cases.json` 对应节点的 `phases.call.comparisons` 查看结果。同一场景可由多个节点共同完成；已比较的 FAIL 保留，首错挡住的其他必验项可另用节点补测。
+
 在 `cases.json` 的出错阶段查 `captured_diagnostics`，可看到该阶段捕获的 stdout、stderr 和日志。`original_chars`、`retained_chars`、`truncated` 表明该段是否截断，`omitted_sections`、`omitted_chars` 表明另有多少段和字符被省略。引用首错时写明看到的内容及缺口；日志中的预期值、完成提示或种子声明不能替代独立比较和观察。成功用例也可能有日志，没有输出不能推出没有行为。
 
 | 判定 | 处置 |
@@ -177,12 +179,39 @@ next_action: 验证侧对齐本节点两个出队握手与 monitor 样本，以�
 
 `UTProject(action="summary")` 在 `docs/README.md` 逐例链接在册报告，例如 `[BUG-001-CASE-001：短背压后第二条重复](bugs/open/BUG-001-CASE-001-短背压后第二条重复/report.md)`。人工说明补充范围和下一步，不需再维护一份失败清单。若任务启用了后续处理，按 `guide_doc/ut_bug_review.md` 使用 `ReviewUTCase` 把验收后的记录追加到本例目录。已存在的历史报告和交付不得覆盖；若工具提示归属冲突，请操作者裁定。
 
+## 可选的跨 CASE 联合分析（RCA）
+
+每份 CASE 都要能独立阅读、复现与复验，保留第 9–11 节的本例分析和不确定性。有值得联合排查的线索时，可在 `docs/bugs/<DUT>-root-causes.md` 补充假设。只引用当前全量已发布的开放功能 FAIL（`rtl` 或 `unconfirmed`），每条假设至少关联两个不同 CASE。`id` 使用唯一的 `RCA-` 编号。`evidence` 写支持与冲突证据或证据边界，`next_action` 给出区分其他解释的实验。
+
+以下是假设 Queue 另有一个长背压失败时的完整附录：
+
+~~~markdown
+
+# Queue 跨例排查假设
+
+```yaml
+kind: rca
+dut: Queue
+run: results/toy-queue
+hypotheses:
+  - id: RCA-REPEAT
+    related_cases: [BUG-001-CASE-001, BUG-001-CASE-002]
+    hypothesis: 背压解除后 monitor 可能重复消费了同一次出队。
+    evidence: 短、长背压两例第二次都读到第一笔值；尚缺独立引脚观察，不能排除 DUT 重发。
+    next_action: 分别对齐两次出队握手的引脚和 monitor 样本；若引脚已重复，转查读指针。
+```
+~~~
+
+假设可以拆分或撤销，不改变逐例判定、验证进度和复验状态，也不据此统计独立缺陷。无联合线索无需建文件。`summary` 会提示并略过过期或无效的关联；更新附录后重新汇总即可。
+
 ## 生成交付报告
 
 `docs/README.md` 是交付入口，`docs/delivery-summary.json` 保存机器摘要。调用 `UTProject(action="summary")` 从当前有效全量更新两者。
 人工说明写在生成区外，先写可交付什么、哪些条件仍未达到，再链接到对应问题与
 原件。从报告出发，`bugs/open/` 指向详细分析，`../results/` 指向同轮证据。保留工具的
 机器产物和链接；不要在正文粘贴全量 JSON、原始日志、收据或手写生成区。
+
+FG / FC / CK 主表每个 CK 一行，展开看场景、必验项及实际比较节点。`progress` 按本轮有原生比较的唯一矩阵 id 数除以 `planned` 总数；同一项重复执行只计一次，有 FAIL 就保留 FAIL。缺比较记为 `MISSING`；没有计划项时进度显示 `—`。依据未确认的 CK 即使比较通过也不算 PASS。Toffee 列链接同轮覆盖报告，`unhit` 表示该关联没有有效命中。覆盖率、比较进度和正确性判定分别阅读。
 
 核对失败清单：每个失败都能按 run/nodeid 找到问题正文，反向也能回到该节点的真实阶段
 和诊断。未归因、未执行和出域的项如实列出；未归因失败不因汇总或合并而消失。失败节点
@@ -191,8 +220,7 @@ next_action: 验证侧对齐本节点两个出队握手与 monitor 样本，以�
 completion、标签和 call 通过不能证明已实际比较或逐条结清；请求与声明的种子不证明原生
 种子生效。功能覆盖命中不能代替此类证明，first/last metadata 也不是完整的逐例归因。
 
-生成区的 Scope and evidence gaps 还会单列当前 active 场景下 behavior_matrix 中仍为 gap 的
-必验结果域；Bug / issue records 会单列与正式 full 同源、同构建、同种子的定向 FAIL 冲突。
+生成区的 Scope and evidence gaps 单列 active 场景下的 `gap` 和缺少本轮 `ut_check` 比较的 `planned` 单元；Bug / issue records 单列与正式 full 同源、同构建、同种子的定向 FAIL 冲突。
 这两类内容使 Delivery status 不能为 PASS：先补足必验缺口或按提示取得覆盖同一选择的新
 full，再重新 summary。定向结果不并入 full 计数，也不能替代全量选择；无关的定向 PASS 不
 要求重跑全量。
@@ -230,11 +258,29 @@ Counts are exact pytest nodeids. Non-selftest means functional-candidate selecti
 | functional | 1 | PASS: 1 |
 | selftest | 0 | — |
 
+### FG / FC / CK verification progress
+
+FG: 1; FC: 1; CK: 1 (UNCERTAIN: 1).
+
+**Compared: 1 / 1 planned (100.00%)** · PASS: 1. Each cell counts once, including failures.
+
+| FG | FC | CK | Check | Compared / planned | Result | Toffee coverage | Failed CASEs |
+|---|---|---|---|---:|---|---|---|
+| G1 | R1 | C1 | Compare with input | 1 / 1 | UNCERTAIN | — | — |
+
+<details><summary>C1 · PASS: 1</summary>
+
+| Scenario | Cell | Outcome | Plan | Comparisons |
+|---|---|---|---|---|
+| S1 | M1 | identity | planned | [C1](#case-1): PASS |
+
+</details>
+
 ### Scope and evidence gaps
 
 - Unconfirmed requirements: R1
 
-Functional coverage target met: false. Native coverage required: false; review state: not&#95;required.
+Toffee functional coverage: —. Coverage checks met: false. Native coverage required: false; review state: not&#95;required.
 
 | Native metric | Collection | Hit / found | Zero points | Raw | Effective | Justified | Optional gaps | Target |
 |---|---|---:|---:|---:|---:|---:|---:|---|
@@ -254,11 +300,11 @@ Maintained contracts: [design](spec/design/Block.md); [verification](spec/verifi
 
 ### Bug / issue records
 
-Failed case count: 0. Current-run issue record count: 0. Independent root-cause count: not established. Each current failure needs its own CASE report.
+Failed case count: 0. Current-run issue record count: 0.
 
 ### Detailed cases
 
-Look up the exact nodeid in [cases.json](../results/synthetic/cases.json) for full phase fields, capture text and truncation counts. Scenario tags refer to the planned contracts above. Implementation status, accepted stimulus, actual comparisons and per-UID completion are not established by this run receipt. Captured messages are not parsed into comparisons, completion or effective seed evidence. Waveform links do not prove analysis or continued file availability.
+Look up the exact nodeid in [cases.json](../results/synthetic/cases.json) for full phase fields, capture text and truncation counts. Scenario tags refer to the planned contracts above. Implementation status, oracle independence, accepted stimulus and per-UID completion are not established by this run receipt. Captured messages are not parsed into comparisons, completion or effective seed evidence. Waveform links do not prove analysis or continued file availability.
 
 <a id="case-1"></a>
 

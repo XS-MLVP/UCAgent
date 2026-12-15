@@ -20,16 +20,18 @@ import pytest
 
 @pytest.mark.scenario("S1")
 @pytest.mark.parametrize("value", [0, 1], ids=["zero", "one::exact"])
-def test_pass(value):
-    assert value in (0, 1)
+def test_pass(value, ut_check):
+    ut_check('M1', expected=value, actual=int(str(value)))
 
 @pytest.mark.uncertain(reason="Unit contract evidence pending", reference="R1")
 def test_uncertain():
     assert True
 
 @pytest.mark.uncertain(reason="Cannot hide a real failure")
-def test_fail():
-    assert 3 == 4
+def test_fail(ut_check):
+    ut_check('M1', expected=3, actual=3)
+    ut_check('M2', expected=3, actual=4)
+    ut_check('M3', expected=3, actual=3)
 
 @pytest.mark.xfail(reason="Unit test expects failure")
 def test_xfail():
@@ -63,6 +65,10 @@ def test_error(bad_cleanup):
     assert checked["record"]["returncode"] == 1
     assert checked["record"]["seed"] == 37 and checked["cases"]["requested_seed"] == 37
     assert any("[one::exact]" in node for node in checked["cases"]["cases"])
+    for case in checked['cases']['cases'].values():
+        if case['status'] in ('PASS', 'FAIL'):
+            expected = {'M1': 'PASS'} if case['status'] == 'PASS' else {'M1': 'PASS', 'M2': 'FAIL'}
+            assert case['phases']['call']['comparisons'] == expected
     error = next(row for node, row in checked["cases"]["cases"].items() if "test_error" in node)
     assert error["status"] == "ERROR" and error["phases"]["call"]["uncertain"]
 

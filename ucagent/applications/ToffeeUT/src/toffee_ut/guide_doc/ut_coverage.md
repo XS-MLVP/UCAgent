@@ -10,7 +10,18 @@
 
 用 `UTProject(action="api", symbols=["CoverGroupDef", "CoverPointDef", "Bin.values", "CoverGroupDef.instantiate", "CoverGroup.sample", "CoverGroup.report"])` 批量查签名。若有 `coverage-guide`，只取当前需要的章节，例如 `UTProject(action="api", topic="coverage-guide", section="定义 covergroup")`。查询不产生覆盖证据。
 
-覆盖按真实快照采样。端口恢复后不能因分类器只接受旧范围而报错，也不能要求命中缺位才通过自检。窄字段分桶的投影仅用于对应覆盖点，不得传回比较器；需要修订覆盖范围时按规格说明原因和影响。
+在覆盖点或组的 `description` 中说明计数来源。按验证目标选择，并不要求为每项建立四组：
+
+| 计数来源 | 可证明的事实 | 不能据此推断 |
+|---|---|---|
+| 实际激励 | 请求已驱动，或已在协议指定条件下被接受 | 计划发送就是已接受 |
+| 独立预期 | 输入历史按规格应产生哪类结果 | DUT 已输出该值 |
+| DUT 实测 | 同一事务的有效快照出现了什么 | 输出符合规格 |
+| 比较事件 | 指定字段在该检查点实际执行了比较 | 执行过就代表比较通过 |
+
+例如某配置应产生进位，预期为 1 而实测为 0：预期分桶计 1，实际输出分桶计 0，比较保留 FAIL。先保存快照和实际计数，再执行可能中止用例的断言。不能用预期值替代缺失输出；端口恢复后应能采样完整范围。覆盖用的窄字段投影不得传回比较器。
+
+建模时先问：合规 DUT 能否仅靠合法激励达到全部正式目标？协议规定的错误响应可以是必测行为。规格禁止的错值、重复或漏发由比较器判错；要保留分布时，单设 `weight=0` 的诊断点及相应诊断交叉，不要求出现违例才算达标。自检时固定合法请求只改响应，再单独移除触发条件，核对激活、实测分桶和比较是否各自正确。跨拍事务依身份对齐：未发起第二笔不能记成第二笔命中，已接受却到期未返回则要检出失败。
 
 - 覆盖点直接来自信号时，按合同用 `bind(trigger=..., fields=...)` 绑定采样相位和字段，
   将组交给 `Execution(backend, coverage=[group])`。`SignalCoverGroup` 使用 `bind(pins=..., sample=...)`，
@@ -27,7 +38,7 @@ from toffee import Bin, CoverGroupDef, CoverPointDef, Execution, RisingEdge
 
 QUEUE_ACTIVITY = CoverGroupDef("activity", (
     CoverPointDef("busy", {"idle": Bin.values(0), "busy": Bin.values(1)},
-                  description="C-QUEUE-ACTIVITY"),
+                  description="[CK-QUEUE-ACTIVITY] observed busy at the rising edge"),
 ))
 
 
@@ -48,21 +59,19 @@ env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出
 或输入映射的错误控制须在承诺的比较点失败，而不是仅 setup error。环境和 DUT 构建
 要与本轮运行记录关联。
 
-在正式覆盖组或其覆盖点的 `description` 中标注准确的 checkpoint ID。声明式覆盖可用
-`@covergroup(description="C-QUEUE-ACTIVITY")` 或 `@coverpoint(description="C-QUEUE-ACTIVITY")`。
-声明式类的 docstring 可用于定义阶段核对；只有写入 `description` 的 ID 才能随运行报告交付。
-普通常量、注释和日志里的字符串不算覆盖定义。定义阶段不要求环境已接线。集成时，核对同一个覆盖组实例是否已经绑定并登记到 `Execution`，或由手工调用或回调执行 `sample()`。跨模块路径只能看出接口时，留到实际运行核对采样字段和 bin 计数。
+只在对应覆盖点或交叉的 `description` 字面量开头声明关联，例如 `[CK-SUM, CK-CARRY] 已接受请求的操作数顺序`。方括号后用空格分隔说明。一个 CK 可关联多项，多个 CK 可共享一个点，无需重复填写 FG、FC 或测试名。只关联某个普通 bin 时，在点上写 `[CK-IDLE=idle, CK-BUSY=busy] 实测状态`。声明式覆盖使用 `@coverpoint(description="[CK-QUEUE-ACTIVITY] 实测忙闲")`。组说明、类注释和正文顺带提及的 ID 不作关联。
+
+定义阶段不要求环境已接线。集成时，核对同一个覆盖组实例是否已经绑定并登记到 `Execution`，或由手工调用或回调执行 `sample()`。跨模块路径只能看出接口时，留到实际运行核对采样字段和 bin 计数。
 
 ## 功能覆盖达标
 
 从当前全量 `RunToffee` 结果取 `coverage_reports.functional`，按组查看未达目标的覆盖点和交叉。
 默认目标是 100%；任务另有约定时按各组和覆盖项的 `goal` 核对。缺少报告或覆盖组、未达目标、
 报告采集不完整或有非法命中，都不能完成「按功能点补充测试」。综合复核和最终交付按届时最新的有效全量重查。
-核对 `manifest.json` 的 `functional_groups` 和报告组数，逐组核对正式采样和各组、点的 `schema` 描述；
-设计中的每个 checkpoint ID 都必须出现在实际有采样的组或点的 `description` 中，如 `C-ORDER: FIFO 顺序`。仅已登记组达到 100% 不能弥补缺失的检查点。
+核对 `manifest.json` 的 `functional_groups` 和报告组数。每个有独立确认依据且有 `planned` 单元的 CK 至少需要一项正式关联命中；待确认、仅有缺口或出域的 CK 保留其原有范围，不造命中。正式点或交叉需有普通 bin 达到 `at_least`，指定 bin 时只认该项。`weight=0`、仅有忽略值、默认值、未匹配值或仅设置 `goal=0` 都不能提供命中。汇总命中不能证明某个矩阵单元做过比较。
 若 `artifacts` 没有 `kind: functional`、报告为空或缺组，检查正式组的登记、实际采样和 `capture` 设置。
 若返回 `invalid_collection`，逐组检查 `collection_complete=false` 的采集中断和 `has_illegal=true` 的非法命中。即使百分比是 100%，也要回到原记录区分采集问题、激励越界和真实设计行为。
-若有未命中的 bin，补合法激励和独立比较。定向复验受影响用例后，用 `RunToffee(refresh=true)`
+若有未命中的 bin，区分未驱动、未接受、未观察和未比较，再补合法激励和独立比较。若已确认的 RTL 缺陷阻止实测命中，保留 FAIL、缺口和对应节点，不用改成预期值、删 bin 或降低目标来补齐。定向复验受影响用例后，用 `RunToffee(refresh=true)`
 独立执行新全量，不传筛选或 `coverage_batch`，再调用 `Check`。仅有测试 PASS、定向结果或原生行覆盖达标，都不能替代这道检查。
 
 ## 原生覆盖与不适用

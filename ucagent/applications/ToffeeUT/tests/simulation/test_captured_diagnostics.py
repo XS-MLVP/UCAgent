@@ -189,7 +189,7 @@ def test_summary_captured_text_is_covered_by_the_existing_full_block_gate(projec
     source.write_text('"""Never executed: capture-to-report projection fixture."""\n')
     row = adapted_phase([("Captured stdout call", "synthetic runtime message")])
     case = next(iter(checked_evidence["cases"]["cases"].values()))
-    case["phases"]["call"] = row
+    case["phases"]["call"].update(row)
     summarize(project, "Block", "ut_project")
     assert audit_project(project, "Block", phase="final")["ok"]
     path = project / "ut_project/docs/README.md"

@@ -1,6 +1,7 @@
 """Build and run the repository's small DUT regressions without a model."""
 
 import argparse
+from importlib import import_module
 import json
 from pathlib import Path
 import shutil
@@ -50,15 +51,29 @@ def main():
     layout = project_layout(workspace, dut)
     root = layout["root"]
     shutil.copyfile(Path(__file__).with_name("fixtures.py"), root / "conftest.py")
+    # The directed examples keep the entire environment in the root fixtures.
+    metadata = root / 'workspace.json'
+    registration = json.loads(metadata.read_text())
+    registration['duts'][dut]['environment'] = 'conftest.py'
+    metadata.write_text(json.dumps(registration, indent=2) + '\n')
     bench = f"{dut.lower()}_cases.py"
     test_folder = root / layout["tests"][0]
     test_folder.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(Path(__file__).with_name(bench), test_folder / f"test_{dut.lower()}.py")
+    categories = import_module(f'.{dut.lower()}_cases', __package__).CATEGORIES
     contracts = {
-        "design": {"kind": "design", "dut": dut, "requirements": [{"id": "R1", "statement": REQUIREMENTS[dut],
+        "design": {"kind": "design", "dut": dut,
+            "behavior_groups": [{"id": "FG-OUTPUT", "behavior": REQUIREMENTS[dut], "source": f"{dut}/README.md",
+                                 "responsibility": dut, "requirements": ["FC-RESULT"]}],
+            "checkpoints": [{"id": "CK-RESULT", "requirement": "FC-RESULT", "stimulus": "Directed inputs",
+                             "observation": "Public outputs", "comparison": REQUIREMENTS[dut]}],
+            "requirements": [{"id": "FC-RESULT", "statement": REQUIREMENTS[dut],
             "precondition": "Legal inputs and reset as required by the DUT specification.", "observation": "Public DUT outputs",
             "timing": "At combinational stabilization or at the specified clock edge", "source": f"{dut}/README.md", "basis": "confirmed"}]},
-        "verification": {"kind": "verification", "dut": dut, "scenarios": [{"id": "S1", "requirement": "R1",
+        "verification": {"kind": "verification", "dut": dut,
+            "behavior_matrix": [{"id": f"M-{name}", "scenario": "S1", "checkpoint": "CK-RESULT",
+                                 "outcome": name, "status": "planned"} for name in categories],
+            "scenarios": [{"id": "S1", "requirement": "FC-RESULT",
             "stimulus": "Apply the directed input vectors in the example test file", "expected": REQUIREMENTS[dut],
             "oracle": "Calculate expected outputs from the specification and input vectors",
             "completion": "Check the public outputs at each specified observation point", "status": "active"}]},

@@ -285,7 +285,7 @@ def test_reopened_workflow_does_not_map_its_own_design_spec(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("skills", [True, False])
 def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
-        project, checked_evidence, monkeypatch, skills):
+        project, checked_evidence, monkeypatch, skills, contract_writer):
     """Stage traversal rejects synthetic PASS when behavior-group evidence is absent."""
     monkeypatch.chdir(project)
     # Isolate UCAgent config, not the interpreter's existing user installation.
@@ -379,6 +379,11 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
             assert result.get("complete"), result
             completed.append(stage.name)
         assert completed == ["requirement_analysis_and_planning", "dut_function_understanding"]
+        from toffee_ut.workspace.specifications import read_spec
+        path = project / 'ut_project/docs/spec/design/Block.md'
+        design = read_spec(path, 'design', 'Block')
+        del design['behavior_groups']
+        contract_writer(path, design)
         stage = agent.stage_manager.get_current_stage()
         assert stage.name == "dut_function_grouping"
         stage.set_reference_file_status({name: "Readed" for name in stage.reference_files})
@@ -443,6 +448,7 @@ def test_guide_examples_obey_the_actual_contract_parser(tmp_path, checked_eviden
     record_source_documents(workspace, "Queue", "ut_project", capture_source_documents(
         workspace, "Queue", "ut_project", ["inputs/queue-interface.md"]))
     assert audit_project(workspace, "Queue", phase="plan")["ok"]
+    assert audit_project(workspace, 'Queue', phase='refine')['ok']
     results = (package / "guide_doc/ut_results.md").read_text()
     issue, report = re.findall(r"````markdown\n(.*?)^````$", results, re.M | re.S)
     reader, binding = parse_case_submission(issue)

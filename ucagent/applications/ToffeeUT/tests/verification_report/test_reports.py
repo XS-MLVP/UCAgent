@@ -25,6 +25,14 @@ def report_data():
     phases = {phase: {"outcome": "passed", "duration": 0.01, "wasxfail": None}
               for phase in ("setup", "call", "teardown")}
     return {
+        'matrix': {'M1': {'group': 'G1', 'requirement': 'R1', 'checkpoint': 'C1', 'scenario': 'S1',
+                          'outcome': 'identity', 'status': 'planned', 'comparisons': {node: 'PASS'}}},
+        'checkpoints': {'C1': {'group': 'G1', 'requirement': 'R1', 'comparison': 'Compare with input',
+                               'cells': ['M1'], 'cases': [], 'coverage': [], 'status': 'UNCERTAIN',
+                               'compared': 1, 'planned': 1, 'results': {'PASS': 1}}},
+        'progress': {'groups': 1, 'functions': 1, 'checkpoints': 1, 'checkpoint_results': {'UNCERTAIN': 1},
+                     'planned': 1, 'compared': 1, 'cell_results': {'PASS': 1}, 'percent': 100.0},
+        'rca': {}, 'rca_warnings': [],
         "status": "INCOMPLETE", "run": "results/synthetic", "tests": {"PASS": 1}, "full_selection": True,
         "problems": [], "missing_scenarios": [], "unconfirmed_requirements": ["R1"], "scope_exclusions": [],
         "static_candidates": [], "unregistered_cases": [], "unclassified_failures": [], "failing_nodes": [],
@@ -70,9 +78,9 @@ def test_complete_view_is_deterministic_literal_and_does_not_mutate_evidence(rep
     assert report_data == before
     assert "```json" not in text and "(delivery-summary.json)" in text
     assert json.loads(machine_summary(report_data)) == report_data
-    assert text.count("<details>") == 1
+    assert text.count("<details>") == 2
     for phrase in ("Full selection: true", "Delivery status: INCOMPLETE", "| functional | 1 |",
-                   "| selftest | 0 |", "Independent root-cause count: not established",
+                   "| selftest | 0 |", "Compared: 1 / 1 planned (100.00%)", "1 / 1 | UNCERTAIN |",
                    "planned contract", "not established by this run receipt", "per-UID",
                    "declared_native_seed: 17", "effective native seed: not proved",
                    "synthetic-build", "not a hardware verdict"):
@@ -109,7 +117,7 @@ def test_all_issue_links_and_unattributed_failures_survive_without_root_grouping
     assert human.count("identical assertion text") == 2
     assert "Not a phase diagnostic" not in human
     assert "Unattributed failing cases" in human and "-other" in human
-    assert "Independent root-cause count: not established" in human
+    assert 'RCA' not in human
     assert "inferred" in human and "../../inputs/interface.md#identity" in human
 
 
@@ -119,6 +127,7 @@ def test_diagnostics_and_contracts_cannot_inject_markdown_html_or_markers(report
     node, case = report_data["case_details"].popitem()
     report_data["case_details"][node + payload] = case
     report_data["scenarios"]["S1"]["nodeids"] = [node + payload]
+    report_data['matrix']['M1'].update(comparisons={node + payload: 'FAIL'}, outcome=payload)
     case["phases"]["call"].update(outcome="failed", failure=payload)
     report_data["contracts"]["scenarios"]["S1"]["expected"] = payload
     text = render_summary(report_data)

@@ -33,10 +33,6 @@ def prepare_design(project, contract_writer):
                               "stimulus": "Offer one input", "observation": "Accepted response",
                               "comparison": "Compare input identity with output"}]
     contract_writer(design_path, design)
-    spec_path = root / "docs/spec/verification/Block.md"
-    spec = read_spec(spec_path, "verification", "Block")
-    spec["behavior_matrix"] = [{"scenario": "S1", "outcome": "normal response", "status": "planned"}]
-    contract_writer(spec_path, spec)
     return root
 
 
@@ -48,6 +44,10 @@ def test_original_design_gates_are_separate_and_fingerprint_current_sources(proj
     write_json(root / "results/input_inventory.json", inventory)
     assert audit_project(project, "Block", phase="requirements")["ok"]
     assert audit_project(project, "Block", phase="dut")["ok"]
+    path = root / 'docs/spec/design/Block.md'
+    design = read_spec(path, 'design', 'Block')
+    del design['behavior_groups']
+    contract_writer(path, design)
     assert "behavior_groups" in audit_project(project, "Block", phase="groups")["error"]
     root = prepare_design(project, contract_writer)
     for phase in ("groups", "points", "checkpoints", "refine"):
@@ -173,12 +173,13 @@ class Snapshot:
     value: int
 
 
+@cov.coverpoint(description="[C1] value")
 class ValuePoint(cov.CoverPoint[int]):
     zero = cov.Bin.values(0)
     one = cov.Bin.values(1)
 
 
-@cov.covergroup(schema_id="block.value", contract="stable-sample/v1", description="C1")
+@cov.covergroup(schema_id="block.value", contract="stable-sample/v1")
 class ValueCoverage(cov.CoverGroup[Snapshot]):
     """Cover both observed values."""
     value = ValuePoint()
@@ -246,7 +247,7 @@ async def test_observations():
     assert run["ok"] and run["tests"] == {"PASS": 1}, run
     report = CoverageDatabase.read_json(root / run["coverage_reports"]["functional"]).report()
     group, = report["groups"]
-    assert group["schema"]["description"] == "C1"
+    assert group["schema"]["points"][0]["description"] == "[C1] value"
     assert group["sampling_backend"] == "python"
     assert group["samples"] == 2 and group["points"][0]["counts"] == {"one": 1, "zero": 1}
 
@@ -264,7 +265,7 @@ def test_outcome_matrix_requires_each_scenario_and_reasoned_gap(project, contrac
     root = prepare_design(project, contract_writer)
     path = root / "docs/spec/verification/Block.md"
     value = read_spec(path, "verification", "Block")
-    value["behavior_matrix"] = [{"scenario": "S1", "outcome": "failure", "status": "gap"}]
+    value['behavior_matrix'][0].update(outcome='failure', status='gap')
     contract_writer(path, value)
     assert "reason" in audit_project(project, "Block", phase="refine")["error"]
     value["behavior_matrix"][0]["reason"] = "Response domain not exposed; request a producer contract"
@@ -458,11 +459,11 @@ def test_functional_coverage_goals_gate_refinement_and_delivery(
         groups = []
         if coverage != "empty":
             bins = {"zero": Bin.values(0), "one": Bin.values(1), "illegal": Bin.illegal(Bin.values(2))}
-            point = CoverPointDef("value", bins,
+            description = "[C10] distinct ID" if coverage == "missing_checkpoints" else "[C1] identity."
+            point = CoverPointDef("value", bins, description=description,
                                   goal=50 if coverage == "custom_goal" else 100)
             goal = 50 if coverage in {"below_point_goal", "custom_goal"} else 100
-            description = "C10: distinct ID" if coverage == "missing_checkpoints" else "C1: identity."
-            group = CoverGroupDef("checks", (point,), goal=goal, description=description).instantiate(
+            group = CoverGroupDef("checks", (point,), goal=goal).instantiate(
                 "block.value", capture=False, illegal_policy="record")
             group.sample({"value": 0})
             if coverage not in {"below_goal", "below_point_goal", "custom_goal"}:
@@ -518,21 +519,73 @@ def test_functional_coverage_goals_gate_refinement_and_delivery(
                     assert (group["instance"], group["coverage"]) == ("block.value", 50.0)
 
 
-def test_unsampled_descriptions_do_not_supply_checkpoint_evidence(project, checked_evidence, contract_writer):
-    """A zero-goal group can meet its goals without observing the declared design checks."""
+@pytest.mark.parametrize('samples', [[], [1], [2], [0], [0, 0]],
+                         ids=['empty', 'ignored', 'unmatched', 'below-at-least', 'hit'])
+@pytest.mark.parametrize('scope', ['point', 'bin'])
+def test_checkpoint_credit_needs_an_eligible_bin_hit(project, checked_evidence, contract_writer, samples, scope):
+    """Neither a zero goal nor a sibling point's activity proves the tagged point was reached."""
     from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
 
     prepare_design(project, contract_writer)
-    point = CoverPointDef("value", {"zero": Bin.values(0)}, description="C1: value", goal=0)
-    group = CoverGroupDef("idle", (point,), description="C1", goal=0).instantiate("idle", capture=False)
-    assert group.covered and group.samples == 0
+    point = CoverPointDef('value', {'zero': Bin.values(0, at_least=2), 'skip': Bin.ignore(Bin.values(1))},
+                          description='[C1] value' if scope == 'point' else '[C1=zero] zero', goal=0)
+    points = (point, CoverPointDef('busy', {'active': Bin.values(1)}, goal=0, description='C1 not measured here'))
+    group = CoverGroupDef('idle', points, description='[C1] group only', goal=0).instantiate(
+        'idle', capture=False)
+    for sample in samples:
+        group.sample({'value': sample, 'busy': 1})
+    assert group.covered
     artifact, = (row for row in checked_evidence["manifest"]["artifacts"] if row["kind"] == "functional")
     path = Path(artifact["path"])
     CoverageDatabase([group]).write_json(path)
     artifact["sha256"] = digest(path)
     data = summarize(project, "Block", "ut_project")
-    assert data["status"] == "INCOMPLETE"
-    assert data["functional_coverage"]["missing_checkpoints"] == ["C1"]
+    if samples == [0, 0]:
+        assert data['status'] == 'PASS'
+        assert data['functional_coverage']['missing_checkpoints'] == []
+    else:
+        assert data['status'] == 'INCOMPLETE'
+        assert data['functional_coverage']['missing_checkpoints'] == ['C1']
+        result = audit_project(project, 'Block', phase='refine_tests')
+        assert result['observed']['missing_checkpoints'] == ['C1']
+        assert 'at_least' in result['next_action']
+
+
+@pytest.mark.parametrize('link,missing', [('shared', False), ('cross', False), ('bin', True), ('diagnostic', True)])
+def test_coverage_links_preserve_item_scope_and_independent_progress(project, checked_evidence, contract_writer, link, missing):
+    """Share measurements across CKs, but never substitute sibling bins or diagnostic telemetry."""
+    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase, CrossDef
+
+    root = prepare_design(project, contract_writer)
+    design_path = root / 'docs/spec/design/Block.md'
+    design = read_spec(design_path, 'design', 'Block')
+    design['checkpoints'].extend({**design['checkpoints'][0], 'id': key} for key in ('C2', 'C3'))
+    contract_writer(design_path, design)
+    plan_path = root / 'docs/spec/verification/Block.md'
+    plan = read_spec(plan_path, 'verification', 'Block')
+    cell = plan['behavior_matrix'][0]
+    plan['behavior_matrix'].extend([{**cell, 'id': 'M2', 'checkpoint': 'C2'},
+                                    {**cell, 'id': 'M3', 'checkpoint': 'C3', 'status': 'na', 'reason': 'Other mode'}])
+    contract_writer(plan_path, plan)
+    case, = checked_evidence['cases']['cases'].values()
+    case['phases']['call']['comparisons']['M2'] = 'PASS'
+    desc = {'shared': '[C1, C2]', 'bin': '[C1, C2=one]'}.get(link, '[C1]')
+    points = (CoverPointDef('x', {'zero': Bin.values(0), 'one': Bin.values(1)}, goal=50, description=desc),
+              CoverPointDef('y', {'on': Bin.values(1)}, weight=0, description='[C2]' if link == 'diagnostic' else ''))
+    cross = CrossDef('xy', ('x', 'y'), include=(('zero', 'on'),), description='[C2]' if link == 'cross' else '')
+    group = CoverGroupDef('input', points, crosses=(cross,), goal=50).instantiate('request', capture=False)
+    group.sample({'x': 0, 'y': 1})
+    assert group.covered
+    artifact, = (row for row in checked_evidence['manifest']['artifacts'] if row['kind'] == 'functional')
+    CoverageDatabase([group]).write_json(artifact['path'])
+    artifact['sha256'] = digest(artifact['path'])
+    data = summarize(project, 'Block', 'ut_project')
+    assert data['functional_coverage']['missing_checkpoints'] == (['C2'] if missing else [])
+    assert data['progress']['cell_results'] == {'PASS': 2} and data['progress']['percent'] == 100
+    assert data['checkpoints']['C3']['status'] == 'EXCLUDED'
+    assert data['checkpoints']['C2']['status'] == ('INCOMPLETE' if missing else 'PASS')
+    if link == 'cross':
+        assert data['checkpoints']['C2']['coverage'][0]['item'] == 'xy'
 
 
 @pytest.mark.parametrize("damage,message", [

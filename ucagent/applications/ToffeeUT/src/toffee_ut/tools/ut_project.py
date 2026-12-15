@@ -158,6 +158,7 @@ class UTProject(UCTool):
                     "report": f"{self.project}/docs/README.md", "machine_report": f"{self.project}/{SUMMARY_JSON}",
                     "problems": data["problems"],
                     "issue_problems": data["issue_problems"][:12],
+                    "progress": data['progress'], "rca_warnings": data['rca_warnings'][:12],
                     "unclassified_failures": data["unclassified_failures"][:12],
                     "missing_scenarios": data["missing_scenarios"][:12],
                     "matrix_gaps": data["matrix_gaps"][:12], "targeted_conflicts": data["targeted_conflicts"][:12],

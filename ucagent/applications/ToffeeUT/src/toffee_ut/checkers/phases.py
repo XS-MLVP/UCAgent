@@ -144,13 +144,13 @@ class ToffeeUTCoverageBatchChecker(ToffeeUTBatchChecker):
     """Compare planned checkpoints with coverage definitions independently of runtime sampling."""
 
     phase_actions = {
-        'coverage_checks': ('按列出的检查点核对覆盖定义，在对应点或组的说明中填写准确的 ID。',
+        'coverage_checks': ('在对应覆盖点或交叉的 description 开头用 [CK-A, CK-B] 声明本批实际检查点 ID。',
                             'guide_doc/ut_coverage.md'),
     }
     accepted_phases = tuple(phase_actions)
 
     def _current_items(self, ctx=None, **options):
-        """Return the checkpoint IDs and those associated with a coverage definition."""
+        """Return checkpoint IDs and those with a definition or an explicit scope disposition."""
         from .rules.coverage_model import coverage_batch_items
 
         items = coverage_batch_items(ctx or self.context())
@@ -161,7 +161,7 @@ class ToffeeUTExecutionBatchChecker(ToffeeUTBatchChecker):
     """Track component selftests or functional cases against current recorded executions."""
 
     phase_actions = {
-        'case_batch': ('按列出的场景补齐用例，用本任务的种子定向运行并检查实际 DUT 的结果。',
+        'case_batch': ('按 missing_cells 补齐 ut_check 比较，用本任务的种子在真实 DUT 上定向运行所列场景。',
                        'guide_doc/ut_results.md'),
         'mock_batch': ('为列出的外围替身运行相应的 mockcheck 自检，处理失败后重新运行。',
                        'guide_doc/ut_stages.md'),
@@ -172,8 +172,19 @@ class ToffeeUTExecutionBatchChecker(ToffeeUTBatchChecker):
         """Return the selected components or scenarios and their verified executions."""
         from .rules.execution import case_batch_items, mock_batch_items
 
-        items = case_batch_items if self.phase == 'case_batch' else mock_batch_items
-        return items(ctx or self.context())
+        if self.phase == 'mock_batch':
+            return mock_batch_items(ctx or self.context())
+        self.missing_cells = {}
+        return case_batch_items(ctx or self.context(), missing_cells=self.missing_cells)
+
+    def pending(self, ctx, current):
+        """Show unexecuted comparisons only for scenarios in the current batch."""
+        diagnostic = super().pending(ctx, current)
+        if self.phase == 'case_batch':
+            selected = set(current)
+            missing = sorted(key for key, name in self.missing_cells.items() if name in selected)
+            diagnostic['observed'].update(missing_cells=missing[:12], missing_cells_total=len(missing))
+        return diagnostic
 
 
 class ToffeeUTSourceBatchChecker(ToffeeUTBatchChecker):
