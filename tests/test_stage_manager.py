@@ -1700,6 +1700,19 @@ class _RecordingChecker:
         return True, "ok"
 
 
+def test_filtered_skills_are_optional_only_for_non_forced_stages(tmp_path):
+    """Missing optional skills may be filtered; required skills and path checks still apply."""
+    stage = _make_verify_stage(tmp_path, 'sample', {})
+    stage.cfg = SimpleNamespace(skill=SimpleNamespace(use_skill=True))
+    stage.force_use_skill = False
+    assert stage._init_skill_list(['ext/demo/missing']) == {}
+    with pytest.raises(ValueError, match='outside'):
+        stage._init_skill_list(['../outside'])
+    stage.force_use_skill = True
+    with pytest.raises(ValueError, match='not found'):
+        stage._init_skill_list(['ext/demo/missing'])
+
+
 def test_optional_skill_usage_does_not_block_check_or_complete(tmp_path):
     calls = []
     stage = _make_precheck_gate_stage(

@@ -648,6 +648,7 @@ Declare top-level business configuration sections with `Plugin(config_sections=(
 | `template_target` | Workspace-relative target template, e.g., `{OUT}`; must stay inside the workspace and must not be its root or overlap a read-only directory |
 | `template_context_factory` | Optional trusted function; returns additional template variables based on final configuration and core template context, cannot override core values like `DUT`, `OUT`, `WORKSPACE` |
 | `skill_paths` | Optional set of workflow Skills appended when Skills are enabled |
+| `skill_packages` | Map declared Python distributions to top-level packages, e.g. `{"uc-toffee": "toffee"}`. Only the selected workflow with Skills enabled loads their `skills/` directories, using the same plugin namespace and collision checks as local Skills. |
 | `python_requirements` | Workflow-specific Python dependencies |
 | `command_requirements` | Workflow-specific external command requirements |
 | `runtime_config_keys` | Explicitly allowed non-secret scalar paths to write into runtime snapshot `plugin_options` |
