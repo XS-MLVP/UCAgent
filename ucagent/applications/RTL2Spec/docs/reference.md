@@ -38,7 +38,7 @@
 
 启动配置中直接写明的配置标签覆盖工作流的环境变量默认值，不需要额外 export。可在同一 YAML 中增加 UCAgent 支持的配置区块；`rtl2spec` 和 `toffee_ut` 区块只接受上表中的对应启动字段。选择不同模块或不同参数时分别保存配置，并使用独立的工作区或输出目录。
 
-启动器使用当前 Python 环境执行 `ucagent <workspace> <module> --application rtl2spec:<workflow> --config <yaml> --output <output> --no-history --mcp-server-no-file-tools`。启用 `fmagent.enabled` 时，自动为工作流 ID 加 `-fmagent` 后缀。配置文件放在输入目录之外，避免被作为 DUT 源码捕获；它与工作区可以分别存放。
+启动器使用当前 Python 环境执行 `ucagent <workspace> <module> --application rtl2spec:<workflow> --config <yaml> --output <output> --no-history --mcp-server`。Codex 在只读沙箱中通过 MCP 的 `EditTextFile` 写入文档，写入范围由工作流限定。启用 `fmagent.enabled` 时，自动为工作流 ID 加 `-fmagent` 后缀。配置文件放在输入目录之外，避免被作为 DUT 源码捕获；它与工作区可以分别存放。
 
 直接调用 UCAgent 可单独运行文档工作流；`rtl2spec` / `toffee_ut` 启动字段中的 `workspace`、`output`、`mode`、导出及接续开关由 `rtl2spec --config` 入口处理。直接运行时用命令行指定工作区、模块和输出目录；若需 FM-Agent，显式选择相应的 `-fmagent` 工作流并启用 `fmagent.enabled`。
 
