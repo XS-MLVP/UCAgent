@@ -111,6 +111,32 @@ def test_prepare_preserves_unaffected_answers_and_removes_deleted_behavior(artif
     assert [b["id"] for b in json.loads(path.read_text())["behaviors"]] == ["P-FORWARD"]
 
 
+@pytest.mark.parametrize('kind', ['ck', 'case'])
+def test_plan_edits_only_invalidate_dependent_behavior(artifacts, kind):
+    """Refresh the plan digest independently and retain an unrelated behavior's answers."""
+    design, plan, _ = artifact_paths(artifacts, 'Sbuffer')
+    design.write_text(second_behavior(design.read_text()))
+    review.prepare_review(artifacts, 'Sbuffer', 'DefaultConfig')
+    target = artifacts / 'outputs/semantic_review.json'
+    before = json.loads(target.read_bytes())
+    text = plan.read_text()
+    if kind == 'ck':
+        row = contract_rows(text)['plan'][0]['line']
+        lines = text.splitlines(keepends=True)
+        lines[row - 1] = lines[row - 1].replace(' |', ' revised |', 1)
+        text = ''.join(lines)
+    else:
+        heading = next(s['title'] for s in document_sections(text) if s['title'].startswith('CASE-'))
+        text = text.replace(heading, heading + ' revised')
+    plan.write_text(text)
+    result = review.prepare_review(artifacts, 'Sbuffer', 'DefaultConfig')
+    after = json.loads(target.read_bytes())
+    assert result['changed_behaviors'] == ['P-FORWARD'] and result['preserved_behaviors'] == 1
+    assert before['baseline']['document_sha256'] == after['baseline']['document_sha256']
+    assert before['baseline']['verification_plan_sha256'] != after['baseline']['verification_plan_sha256']
+    assert before['behaviors'][1] == after['behaviors'][1]
+
+
 @pytest.mark.parametrize("defect", ["schema", "baseline", "unknown", "duplicate", "fingerprint"])
 def test_invalid_previous_review_is_never_reused(artifacts, defect):
     """An incomplete baseline or inconsistent behavior identity cannot authorize reuse."""

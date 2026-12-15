@@ -54,6 +54,22 @@ def test_scopes_inherit_by_field_without_sharing_mutable_values():
     assert cfg.get_value("multi.super.agent.openai.model_name") == "super"
 
 
+def test_resolved_config_preserves_independent_template_values():
+    """Resolving again keeps task template values as an independent dictionary."""
+    prepared = resolve_agent_config(config_with_scopes()).un_freeze()
+    prepared._temp_cfg = {"DUT": "Adder", "OUT": "unit_test", "EXTRA": ["original"]}
+    prepared.freeze()
+
+    resolved = resolve_agent_config(prepared)
+
+    assert isinstance(resolved._temp_cfg, dict)
+    assert resolved._temp_cfg.get("DUT") == "Adder"
+    assert resolved._temp_cfg.get("OUT") == "unit_test"
+    assert resolved._temp_cfg is not prepared._temp_cfg
+    resolved._temp_cfg["EXTRA"].append("runtime")
+    assert prepared._temp_cfg["EXTRA"] == ["original"]
+
+
 def test_role_and_child_process_preserve_sparse_parent_overrides(tmp_path, monkeypatch):
     """Child files override inherited declarations while untouched descendant values survive."""
     monkeypatch.setenv("HOME", str(tmp_path))

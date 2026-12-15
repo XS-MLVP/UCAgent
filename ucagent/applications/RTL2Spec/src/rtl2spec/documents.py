@@ -11,7 +11,7 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from markdown_it.rules_block.table import escapedSplit
 
-from .evidence import local_path, output_root, validate_evidence
+from .evidence import XIANGSHAN_SCHEMA_VERSION, local_path, output_root, validate_evidence
 from .generic_evidence import validate_generic_evidence
 from .sv_frontend import port_shape
 from .interface_definitions import contract_cells, markdown_cell, verified_definition
@@ -361,6 +361,140 @@ def generate_port_scaffold(root: Path, module: str, config: str, *, generic: boo
     target = local_path(root, folder / "ports.md")
     target.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return target
+
+
+def validate_port_mapping(value: object, location: str, *, rule: bool) -> None:
+    """Check the fields of an ordered rule or exact-port override."""
+    required = {'logical_interface', 'protocol'} | ({'match'} if rule else set())
+    if not isinstance(value, dict) or not required <= value.keys() or value.keys() - required - {'source_field'}:
+        raise ValueError(f'{location}: expected {sorted(required)} and optional source_field')
+    for key, cell in value.items():
+        if not isinstance(cell, str) or not cell.strip() or cell.splitlines() != [cell]:
+            raise ValueError(f'{location}.{key}: expected a nonempty single-line string')
+        if key != 'match' and ('`' in cell or '\\' in cell):
+            raise ValueError(f'{location}.{key}: use plain text without backticks or backslashes')
+
+
+def fill_port_table(root: Path, module: str, config: str, *, output_dir: str = 'outputs',
+                    port_rules_file: str | None = None) -> dict:
+    """Atomically replace the canonical signal port table from verified evidence."""
+    from .contracts import SECTIONS, contract_rows
+    from .expert_review import workspace_file
+    from .interface_definitions import unique_object
+    from .review import write_record
+
+    root = root.resolve()
+    manifest, ports = validate_evidence(root, module, config, output_dir, expected_schema=XIANGSHAN_SCHEMA_VERSION)
+    definition = verified_definition(root, module, manifest)
+    declared = {signal.name: (interface.name, signal.role, f'{interface.protocol_label} / {interface.peer}')
+                for interface in definition.interfaces for signal in interface.ports} if definition else {}
+    user_interfaces = {interface.name for interface in definition.interfaces} if definition else set()
+    rules_name = port_rules_file if port_rules_file is not None else f'{output_dir}/port_mapping.json'
+    relative = Path(rules_name)
+    if not relative.parts or relative.is_absolute() or '..' in relative.parts or '\\' in rules_name:
+        raise ValueError(f'port_rules_file must be a workspace-relative POSIX path: {rules_name!r}')
+    rules_path = local_path(root, rules_name)
+    if port_rules_file is None and not rules_path.exists() and len(declared) == len(ports):
+        data = {'rules': []}
+    else:
+        try:
+            data = json.loads(rules_path.read_bytes(), object_pairs_hook=unique_object)
+        except (OSError, ValueError) as exc:
+            raise ValueError(f'{rules_name}: {exc}') from exc
+    if (not isinstance(data, dict) or data.keys() - {'rules', 'overrides'}
+            or not isinstance(data.get('rules'), list) or not isinstance(data.get('overrides', {}), dict)):
+        raise ValueError(f'{rules_name}: expected a rules list and an optional overrides object')
+    overrides = data.get('overrides', {})
+    by_name = {port['name']: port for port in sorted(ports, key=lambda port: port['index'])}
+    for name, override in overrides.items():
+        if name not in by_name:
+            raise ValueError(f'{rules_name}: unknown override port {name}')
+        validate_port_mapping(override, f'{rules_name}:overrides[{name!r}]', rule=False)
+    compiled = []
+    for index, rule in enumerate(data['rules']):
+        location = f'{rules_name}:rules[{index}]'
+        validate_port_mapping(rule, location, rule=True)
+        try:
+            compiled.append((re.compile(rule['match']), rule))
+        except re.error as exc:
+            raise ValueError(f'{location}.match: invalid regex: {exc}') from exc
+
+    target = workspace_file(root, f'{output_dir}/{module}_{TEMPLATE.name}')
+    artifact = target.relative_to(root).as_posix()
+    original = target.read_bytes()
+    text = original.decode('utf-8')
+    sections = document_sections(text)
+    title = SECTIONS['ports']
+    section = next((item for item in sections if item['title'] == title), None)
+    if section is None:
+        raise ValueError(f'{artifact}: missing {title} heading; run scaffold or restore the heading')
+    heading_lines = [str(item['line']) for item in sections
+                     if item['title'] == title and item['level'] == section['level']]
+    if len(heading_lines) > 1:
+        locations = ', '.join(heading_lines)
+        raise ValueError(f'{artifact}:{locations}: ambiguous {title} headings; keep one canonical heading')
+    lines = re.findall(r'[^\r\n]*(?:\r\n|\n|\r)|[^\r\n]+$', text)
+    tokens = markdown_tokens(text)
+    heading = next(token for token in tokens if token.type == 'heading_open' and token.map[0] == section['line'] - 1)
+    start = heading.map[1]
+    end = next((item['line'] - 1 for item in sections
+                if item['line'] > section['line'] and item['level'] <= section['level']), len(lines))
+    header = ARTIFACT_TEXT['port_header']
+    header_lines = {row['line'] for row in markdown_rows(text) if row['header'] and row['cells'] == header}
+    tables = [token for token in tokens if token.type == 'table_open' and token.level == 0
+              and start <= token.map[0] < end and token.map[0] in header_lines]
+    owner = next((item for item in reversed(sections) if item['line'] <= tables[0].map[0]), None) if tables else None
+    if len(tables) > 1 or tables and owner is not section:
+        locations = ', '.join(str(table.map[0] + 1) for table in tables)
+        raise ValueError(f'{artifact}:{locations}: ambiguous signal port table; keep one canonical table directly under {title}')
+
+    interfaces = {row['cells'][0] for row in contract_rows(text)['interfaces']}
+    fields = ('logical_interface', 'source_field', 'protocol')
+    groups = {}
+    for name in (*declared, *(name for name in by_name if name not in declared)):
+        override = overrides.get(name)
+        if name in declared:
+            cells = declared[name]
+            if override:
+                for key, expected in zip(fields, cells):
+                    if key in override and override[key] != expected:
+                        raise ValueError(f'{rules_name}: {name}/{cells[0]}.{key} conflicts with interfaces.json')
+        else:
+            mapping = override or next((rule for pattern, rule in compiled if pattern.search(name)), None)
+            if mapping is None:
+                raise ValueError(f'{rules_name}: unmatched port {name}')
+            interface = mapping['logical_interface']
+            if interface in user_interfaces:
+                raise ValueError(f'{rules_name}: {name}.logical_interface cannot extend declared interface {interface!r}')
+            source = re.sub(r'\.([0-9]+)(?=\.|$)', r'[\1]', name.replace('_', '.'))
+            cells = (interface, mapping.get('source_field', source), mapping['protocol'])
+        if cells[0] not in interfaces:
+            raise ValueError(f'{artifact}: {name}.logical_interface {cells[0]!r} is absent from {SECTIONS["interfaces"]}')
+        groups.setdefault(cells[0], []).append((name, cells))
+
+    locations = port_locations(root, module, ports, output_dir=output_dir)
+    rendered = ['| ' + ' | '.join(header) + ' |', '| ' + ' | '.join(['---'] * 9) + ' |']
+    for group in groups.values():
+        for name, mapping in group:
+            interface, source, protocol = map(markdown_cell, mapping)
+            path, line = locations[name][0]
+            port = by_name[name]
+            cells = [f'`IO-{port["index"]:03d}`', interface, source, f'`{path}:{line}`',
+                     f'`{port_shape(port)}`', 'Generated', f'`{name}`', protocol, '`E-RTL-PORTS`']
+            rendered.append('| ' + ' | '.join(cells) + ' |')
+    eol_match = re.search(r'\r\n|\n|\r', lines[tables[0].map[0] if tables else start - 1])
+    eol = eol_match.group() if eol_match else '\n'
+    table_text = eol.join(rendered) + eol
+    if tables:
+        first, last = tables[0].map
+        lines[first:last] = [table_text]
+    else:
+        lines[start:start] = [eol if eol_match else eol * 2, table_text, eol]
+    updated = ''.join(lines)
+    if updated != text:
+        write_record(target, updated, expected_bytes=original)
+    return {'ok': True, 'artifact': artifact, 'port_count': len(ports),
+            'logical_interfaces': {name: len(group) for name, group in groups.items()}}
 
 
 def port_locations(root: Path, module: str, ports: list[dict], *, generic: bool = False,

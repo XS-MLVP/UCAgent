@@ -304,13 +304,16 @@ archive.mkdir(parents=True)
     assert snapshots
 
 
-def test_cached_prepare_failure_does_not_restart(tmp_path, monkeypatch):
+@pytest.mark.parametrize("analysis", [False, True])
+def test_cached_prepare_failure_does_not_restart(tmp_path, monkeypatch, analysis):
     """A failed first initialization remains failed on reentry or Check."""
     from types import SimpleNamespace
     from ucagent.util.config import Config
     from rtl2spec import fmagent_checker
 
-    checker = RTL2SpecFMAgentPrepareChecker("Top", "generic", cfg=Config({"fmagent": {"enabled": True}}))
+    cfg = Config({"fmagent": {"enabled": True}})
+    checker = (fmagent_checker.RTL2SpecFMAgentAnalysisChecker("Top", cfg=cfg) if analysis
+               else RTL2SpecFMAgentPrepareChecker("Top", "generic", cfg=cfg))
     checker.set_workspace(str(tmp_path))
     checker.stage_manager = SimpleNamespace(stages=[])
     calls = []
@@ -320,13 +323,13 @@ def test_cached_prepare_failure_does_not_restart(tmp_path, monkeypatch):
         calls.append(1)
         raise OSError("fixture blocked")
 
-    monkeypatch.setattr(fmagent_checker, "prepare", fail)
+    monkeypatch.setattr(fmagent_checker, "run_analysis" if analysis else "prepare", fail)
     with pytest.raises(OSError, match="fixture blocked"):
         checker.on_init()
     with pytest.raises(RuntimeError, match="no automatic retry"):
         checker.on_init()
     assert not checker.do_check()[0]
-    assert checker.do_check()[1]["error_code"] == "FMAGENT_PREPARATION_FAILED"
+    assert checker.do_check()[1]["error_code"] == ("FMAGENT_ANALYSIS_FAILED" if analysis else "FMAGENT_PREPARATION_FAILED")
     assert len(calls) == 1
 
 

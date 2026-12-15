@@ -26,6 +26,20 @@ def documents(root, module="Block", specs=True):
     (root / "ignored_info.md").write_text("not handed off")
 
 
+@pytest.mark.parametrize('selector', ['generic-design-document', 'xiangshan-design-document'])
+def test_specification_reuse_exports_original_specs_and_both_bodies(tmp_path, selector):
+    """Preserve the legacy handoff set when the resolved selector enables FM-Agent specs."""
+    source = tmp_path / 'saved'
+    documents(source)
+    settings = launch_config(tmp_path, rtl2spec={'workspace': 'workspace', 'module': 'Block',
+        'workflow': selector, 'mode': 'reuse', 'source': 'saved'}, toffee_ut={'enabled': False},
+        fmagent={'enabled': True})
+    assert main(['--config', str(settings)]) == 0
+    destination = tmp_path / 'workspace/Block_Doc'
+    expected = {path.name: path.read_bytes() for path in (*source.glob('Block_*.md'), *source.rglob('*_spec.md'))}
+    assert {path.name: path.read_bytes() for path in destination.iterdir()} == expected
+
+
 def generic(root, parameters=None):
     """Prepare the real Generic parser with ordered sources, include and macro settings."""
     base = root / "inputs/Block"
@@ -214,6 +228,44 @@ def test_fresh_missing_generation_stops_without_rebuild(tmp_path, monkeypatch):
     monkeypatch.setattr("rtl2spec.verification_prepare.subprocess.run", lambda *args, **kwargs: pytest.fail("unexpected rebuild"))
     with pytest.raises(ValueError, match="Fresh mission"):
         generation_inputs(tmp_path, "Block", "Custom", True, tmp_path)
+
+
+def test_xiangshan_reuse_clears_inherited_scala_override(workspace, monkeypatch):
+    """Document reuse runs the shipped preflight and stops before compiling a missing class."""
+    source = workspace / "third_party/XiangShan"
+    (source / "src/main/scala/Sbuffer.scala").write_text("class BufferImpl\n")
+    subprocess.run([
+        "git", "-C", str(source), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "commit", "-qam", "Declare only BufferImpl",
+    ], check=True, capture_output=True)
+    monkeypatch.setenv("RTL2SPEC_PREFLIGHT_SCALA_CLASS", "NoSuchClass")
+    logs = workspace / "logs"
+    logs.mkdir()
+
+    with pytest.raises(ValueError, match="Command exited 1; preserved log:"):
+        generation_inputs(workspace, "Sbuffer", "DefaultConfig", False, logs)
+    assert "Chisel class not found under src/main/scala: Sbuffer" in (logs / "generation.log").read_text()
+    assert not (workspace / ".cache/compiler-calls").exists()
+
+
+def test_analysis_reuse_rebuild_uses_only_top_scala_mapping(workspace, monkeypatch):
+    """Use the top mapping when the actual generator must rebuild the hardware."""
+    project = workspace / 'third_party/XiangShan'
+    scala = project / 'src/main/scala/Sbuffer.scala'
+    scala.write_text('class BufferImpl\n')
+    subprocess.run(['git', '-C', str(project), '-c', 'user.name=Fixture', '-c',
+                    'user.email=fixture@example.invalid', 'commit', '-qam', 'Map DUT class'],
+                   check=True, capture_output=True)
+    monkeypatch.setenv('RTL2SPEC_PREFLIGHT_SCALA_CLASS', 'IgnoredClass')
+    monkeypatch.setenv('RTL2SPEC_TEST_FILELIST', '1')
+    logs = workspace / 'logs'
+    logs.mkdir()
+    rtl, filelist = generation_inputs(workspace, 'Sbuffer', 'DefaultConfig', False, logs, scala_map={
+        'Sbuffer': {'path': scala.relative_to(workspace).as_posix(), 'class': 'BufferImpl'},
+        'Child': 'unused',
+    })
+    assert rtl.is_file() and filelist.is_file()
+    assert (workspace / '.cache/compiler-calls').read_text() == '1'
 
 
 @pytest.mark.parametrize("failure", ["picker", "package", "library", "class", "empty", "backend", "module-backend", "dynamic-class-simulator", "raise", "exit", "truncated", None])

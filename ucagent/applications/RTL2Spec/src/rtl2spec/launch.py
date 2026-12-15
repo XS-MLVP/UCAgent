@@ -13,8 +13,11 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from .fmagent_workflow import FMAgentSettings
 from .evidence import output_root
+from .fmagent_workflow import ANALYSIS_WORKFLOW, FMAgentSettings, check_analysis_selector
+
+INIT_TEMPLATES = {"generic": "generic.yaml", "xiangshan": "xiangshan.yaml",
+                  ANALYSIS_WORKFLOW: "xiangshan_fmagent_analysis.yaml"}
 
 
 class LaunchSettings(BaseModel):
@@ -23,7 +26,7 @@ class LaunchSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     workspace: str = Field(min_length=1)
     module: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
-    workflow: Literal["generic-design-document", "xiangshan-design-document"]
+    workflow: Literal["generic-design-document", "xiangshan-design-document", "xiangshan-fmagent-analysis"]
     output: str = Field(default="outputs", min_length=1)
     mode: Literal["run", "reuse"] = "run"
     export_docs: bool = True
@@ -47,6 +50,7 @@ def read_settings(config_file: Path) -> tuple[dict, LaunchSettings, ToffeeUTSett
     if "unitytest" in data:
         raise ValueError("The unitytest section is retired. Use toffee_ut.enabled and toffee_ut.workspace in a fresh verification workspace.")
     verification = ToffeeUTSettings.model_validate(data.get("toffee_ut", {}))
+    check_analysis_selector(data.get("fmagent", {}), f"rtl2spec:{settings.workflow}")
     if settings.mode == "reuse" and (not settings.source or not (settings.export_docs or verification.enabled)):
         raise ValueError("rtl2spec.mode reuse requires source and export_docs or toffee_ut.enabled")
     return data, settings, verification
@@ -56,8 +60,11 @@ def build_command(config_file: Path) -> list[str]:
     """Resolve startup paths relative to the YAML and preserve UCAgent's config loader."""
     config_file = config_file.expanduser().resolve(strict=True)
     data, settings, _ = read_settings(config_file)
-    fmagent = FMAgentSettings.model_validate(data.get("fmagent", {}))
-    workflow = settings.workflow + ("-fmagent" if fmagent.enabled else "")
+    workflow = settings.workflow
+    if workflow != ANALYSIS_WORKFLOW:
+        fmagent = FMAgentSettings.model_validate(data.get("fmagent", {}))
+        if fmagent.enabled:
+            workflow += "-fmagent"
     workspace = Path(settings.workspace).expanduser()
     if not workspace.is_absolute():
         workspace = config_file.parent / workspace
@@ -78,11 +85,11 @@ def main(argv: list[str] | None = None) -> int:
         return fmagent_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__, prog="rtl2spec", epilog="FM-Agent management: rtl2spec fmagent {fetch,install,bind,status} --help")
     parser.add_argument("--config", type=Path, default=Path("rtl2spec.yaml"), help="Run configuration (default: rtl2spec.yaml)")
-    parser.add_argument("--init", choices=("generic", "xiangshan"), help="Write a bundled configuration template without overwriting files")
+    parser.add_argument("--init", choices=INIT_TEMPLATES, help="Write a bundled configuration template without overwriting files")
     args = parser.parse_args(argv)
     try:
         if args.init:
-            template = Path(__file__).parent / "launch_configs" / f"{args.init}.yaml"
+            template = Path(__file__).parent / "launch_configs" / INIT_TEMPLATES[args.init]
             content = template.read_text(encoding="utf-8")
             target = args.config.expanduser()
             with target.open("x", encoding="utf-8") as stream:

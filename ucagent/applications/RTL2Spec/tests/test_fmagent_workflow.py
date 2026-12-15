@@ -1,11 +1,13 @@
 """Exercise task switches, native subprocess cleanup, preservation and raw export."""
 
 import os
+import json
 from pathlib import Path
 import signal
 import subprocess
 import sys
 import time
+import textwrap
 
 import pytest
 from pydantic import ValidationError
@@ -29,7 +31,7 @@ def run_reuse(project):
 
 
 @pytest.mark.parametrize("value", [{"enabled": "false"}, {"resume": 1}, {"isolate": 0},
-                                   {"root": "/old"}, {"python": "/old"}, {"mode": "other"},
+                                   {"root": "/old"}, {"python": "/old"}, {"mode": "other"}, {"analysis": {}},
                                    {"mode": "reuse", "resume": True}, {"mode": "reuse", "isolate": True},
                                    {"submodule": "../escape"}, {"submodule": "/absolute"}, {"submodule": ""}])
 def test_strict_settings(value):
@@ -145,13 +147,15 @@ def native_stub(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("exit_code", [0, 7])
-def test_native_command_and_failure_preservation(project, native_stub, exit_code):
+def test_native_command_and_failure_preservation(project, native_stub, exit_code, monkeypatch):
     """Forward every native option with isolated environment and preserve even failed output."""
     (project / "scope").mkdir()
+    monkeypatch.setenv("RTL2SPEC_FMAGENT_HANDOFF", "/inherited/handoff")
     (native_stub / "main.py").write_text('''import json, os, pathlib, sys
 project = pathlib.Path(sys.argv[1])
 (project / 'fm_agent').mkdir()
 (project / '.codegraph').mkdir()
+assert 'RTL2SPEC_FMAGENT_HANDOFF' not in os.environ
 (project / 'fm_agent/args.json').write_text(json.dumps({'args': sys.argv[2:], 'cwd': os.getcwd(), 'pythonpath': os.environ.get('PYTHONPATH')}))
 print('stub pipeline')
 sys.exit(''' + str(exit_code) + ''')
@@ -169,6 +173,110 @@ sys.exit(''' + str(exit_code) + ''')
                       "cwd": str(native_stub), "pythonpath": None}
     assert (native / ".codegraph").is_dir() and not (project / "fm_agent").exists()
     assert "stub pipeline" in (native / "pipeline.log").read_text()
+
+
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_analysis_subprocess_handoff_and_migration(hierarchy_workspace, capture_evidence, native_stub, monkeypatch, exit_code):
+    """Pass verified handoff bytes only to analysis and preserve all native output on failure."""
+    root = hierarchy_workspace
+    settings = workflow.settings_for_workflow({"enabled": True}, workflow.ANALYSIS_REF)
+    capture_evidence(settings=settings.analysis)
+    monkeypatch.setenv("RTL2SPEC_FMAGENT_HANDOFF", "/inherited/invalid.json")
+    (native_stub / "main.py").write_text('''import json, os, pathlib, sys
+project = pathlib.Path(sys.argv[1])
+handoff = pathlib.Path(os.environ['RTL2SPEC_FMAGENT_HANDOFF'])
+runtime = project / 'fm_agent'
+(runtime / 'extracted_functions').mkdir(parents=True)
+(runtime / 'extracted_functions/Sbuffer_analysis.md').write_bytes(b'analysis card')
+(runtime / 'extracted_functions/Sbuffer_constraints.md').write_bytes(b'constraints')
+(project / '.codegraph').mkdir()
+(runtime / 'invocation.json').write_text(json.dumps({'handoff': str(handoff), 'args': sys.argv[2:]}))
+assert json.loads(handoff.read_bytes())['root_module'] == 'Sbuffer'
+print('native-analysis fixture')
+sys.exit(''' + str(exit_code) + ''')
+''')
+    if exit_code:
+        with pytest.raises(RuntimeError, match="status 7"):
+            workflow.run_analysis(root, "Sbuffer", "DefaultConfig", "outputs", settings)
+    else:
+        result = workflow.run_analysis(root, "Sbuffer", "DefaultConfig", "outputs", settings)
+        assert len(result["references"]) == 2
+    native = root / "outputs-fmagent"
+    evidence = root / "outputs/evidence"
+    assert json.loads((native / "fm_agent/invocation.json").read_bytes()) == {
+        "handoff": str(evidence / "fmagent_handoff.json"),
+        "args": ["--plugin", "chip", "--only-spec", "--domain-knowledge", str(evidence / "fmagent_ports_summary.md")],
+    }
+    assert (native / ".codegraph").is_dir()
+    assert "native-analysis fixture" in (native / "pipeline.log").read_text()
+    assert not (root / "third_party/XiangShan/fm_agent").exists()
+
+
+@pytest.mark.parametrize("kind,language,source_name,source_text", [
+    ("xiangshan", "chisel", "Top.scala", "class Top extends Module { val io = IO(new Bundle {}) }"),
+    ("generic", "verilog", "Top.sv", "module Top; endmodule"),
+])
+def test_specification_against_local_pin(tmp_path, monkeypatch, kind, language, source_name, source_text):
+    """Exercise native configure and S1 resume with a local official source snapshot."""
+    source = os.environ.get("RTL2SPEC_TEST_FMAGENT_PIN_SOURCE")
+    if not source:
+        pytest.skip("RTL2SPEC_TEST_FMAGENT_PIN_SOURCE must name an unpacked official source snapshot")
+    source = Path(source).resolve(strict=True)
+    runner = tmp_path / "native-runner"
+    runner.mkdir()
+    bound = FMAgentPaths(root=runner, python=Path(sys.executable), root_source="test",
+                         python_source="test", local_config=tmp_path / "local.toml")
+    monkeypatch.setattr(workflow.fmagent_config, "resolve_paths", lambda: bound)
+    monkeypatch.setattr(workflow.fmagent, "local_status", lambda paths: ("ready", "fixture"))
+    monkeypatch.setenv("RTL2SPEC_FMAGENT_HANDOFF", "/inherited/handoff")
+    project = tmp_path / ("third_party/XiangShan" if kind == "xiangshan" else "inputs/Top")
+    project.mkdir(parents=True)
+    (project / source_name).write_text(source_text)
+    (runner / "main.py").write_text(textwrap.dedent(f'''\
+        import json, os, sys
+        from pathlib import Path
+        sys.path.insert(0, {str(source)!r})
+        os.environ['LLM_API_KEY'] = 'offline-fixture'
+        from plugins.chip import plugin
+        from plugins.chip.validation import find_dependency_section
+        from src import pipeline_setup
+        from src.specification import SpecificationProfileSession, bind_profile_session
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError('model invocation forbidden')
+
+        pipeline_setup.build_llm_cli_command = pipeline_setup.run_opencode_traced = forbidden
+        assert 'RTL2SPEC_FMAGENT_HANDOFF' not in os.environ
+        assert sys.argv[2:] == ['--plugin', 'chip', '--only-spec', '--resume']
+        project = Path(sys.argv[1])
+        work = project / 'fm_agent'
+        work.mkdir()
+        phase = work / 'phases.json'
+        phase.write_text(json.dumps({{
+            'languages': [{language!r}], 'file_extensions': [Path({source_name!r}).suffix.lstrip('.')],
+            'phases': [{{'phase': 1, 'name': 'Fixture', 'modules': [{{'name': 'Top', 'source_files': [{source_name!r}]}}]}}],
+        }}))
+        with bind_profile_session(SpecificationProfileSession(plugin_root=plugin.PLUGIN_ROOT)):
+            plugin.configure(str(project))
+        before = phase.stat().st_mtime_ns, phase.read_bytes()
+        plugin.generate_phase_plan(str(project))
+        assert (phase.stat().st_mtime_ns, phase.read_bytes()) == before
+        text = '# Submodule: Top\\nshort\\n# Submodule: scope.Top\\nexact\\n'
+        assert find_dependency_section(text, 'scope.Top').endswith('exact')
+        try:
+            plugin._validate_resume(str(project), work, 'analysis', None)
+        except ValueError as exc:
+            assert "Cannot resume chip mode 'spec' as 'analysis'" in str(exc)
+        else:
+            raise AssertionError('cross-mode resume accepted')
+        print('local chip mode, S1 resume, exact heading, cross-mode refusal verified')
+    '''))
+    result = workflow.prepare(tmp_path, "Top", "outputs", kind,
+                              workflow.FMAgentSettings(enabled=True, resume=True))
+    native = result["native"]
+    assert json.loads((native / "fm_agent/chip/mode.json").read_bytes()) == {"mode": "spec"}
+    log = (native / "pipeline.log").read_text()
+    assert "RESUME" in log and "cross-mode refusal verified" in log
 
 
 def test_popen_failure_moves_existing_data(project, native_stub, monkeypatch):

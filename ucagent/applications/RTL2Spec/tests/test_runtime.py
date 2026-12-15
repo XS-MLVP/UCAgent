@@ -684,6 +684,7 @@ def test_cached_status_cannot_be_upgraded_by_editing_one_record(
     """Ancillary cache files cannot turn partial generation into success."""
     monkeypatch.setenv("RTL2SPEC_TEST_RC", "7")
     assert command._run("evidence", "Sbuffer")["ok"]
+    fresh = read_json(workspace / "outputs/evidence/manifest.json")
     folder = next((workspace / ".cache/rtl").iterdir())
     if modified == 'log':
         (folder / "generation.exit-code").write_text("0\n")
@@ -697,7 +698,9 @@ def test_cached_status_cannot_be_upgraded_by_editing_one_record(
     manifest = read_json(workspace / "outputs/evidence/manifest.json")
     assert manifest["generation_status"] == "partial"
     assert manifest["tool_versions"]["java"] != "fabricated"
-    assert (workspace / ".cache/compiler-calls").read_text() == "1"
+    assert all(manifest[key] == fresh[key] for key in ("generation_status", "command", "generator_flags", "tool_versions"))
+    expected_calls = "2" if modified == "receipt" else "1"
+    assert (workspace / ".cache/compiler-calls").read_text() == expected_calls
 
 
 @pytest.mark.parametrize("phase", ["draft", "final"])

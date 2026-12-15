@@ -1,10 +1,11 @@
-"""Run optional native specification preparation and preserve its original artifacts."""
+"""Run native FM-Agent preparation or analysis and preserve the original artifacts."""
 
 from __future__ import annotations
 
 import ctypes
 import errno
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -15,10 +16,41 @@ import threading
 import time
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .evidence import output_root
+from .evidence import DEFAULT_MAX_DEPTH, DEFAULT_MAX_MODULES, XIANGSHAN_SCHEMA_VERSION, output_root, read_json, validate_evidence
+from .handoff import HANDOFF_FILENAME, PORTS_SUMMARY_FILENAME
 from . import fmagent, fmagent_config
+
+ANALYSIS_WORKFLOW = "xiangshan-fmagent-analysis"
+ANALYSIS_REF = f"rtl2spec:{ANALYSIS_WORKFLOW}"
+
+
+class ScalaMapping(BaseModel):
+    """Identify a Scala declaration in a workspace-relative XiangShan source file."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    path: str = Field(min_length=1)
+    class_name: str = Field(alias="class", min_length=1)
+
+
+class FMAgentAnalysisSettings(BaseModel):
+    """Configure hierarchy capture and analysis-specific review."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    max_depth: int = Field(default=DEFAULT_MAX_DEPTH, ge=0)
+    max_modules: int = Field(default=DEFAULT_MAX_MODULES, ge=1)
+    scala_map: dict[str, ScalaMapping] = Field(default_factory=dict)
+    review_states: bool = True
+    review_reset_port: str = "reset"
+
+    @field_validator("review_reset_port")
+    @classmethod
+    def nonblank_reset_port(cls, value: str) -> str:
+        """Reject an empty port name before starting any work."""
+        if not value.strip():
+            raise ValueError("review_reset_port must be nonempty")
+        return value
 
 
 class FMAgentSettings(BaseModel):
@@ -42,15 +74,89 @@ class FMAgentSettings(BaseModel):
         return self
 
 
-def settings_from_cfg(cfg) -> FMAgentSettings:
+class FMAgentAnalysisRunSettings(FMAgentSettings):
+    """Extend native run settings with the analysis workflow's own configuration."""
+
+    analysis: FMAgentAnalysisSettings = Field(default_factory=FMAgentAnalysisSettings)
+
+
+def check_analysis_selector(value, selector: str) -> None:
+    """Reject an explicit analysis section on another workflow before filling defaults."""
+    if (isinstance(value, dict) and "analysis" in value
+            and selector != ANALYSIS_REF):
+        raise ValueError(f"{selector} conflicts with fmagent.analysis; select {ANALYSIS_WORKFLOW}")
+
+
+def settings_for_workflow(value, selector: str) -> FMAgentSettings:
+    """Validate explicit settings against the selected workflow before filling defaults."""
+    check_analysis_selector(value, selector)
+    if selector != ANALYSIS_REF:
+        return FMAgentSettings.model_validate(value)
+    settings = FMAgentAnalysisRunSettings.model_validate(value)
+    if not settings.enabled or settings.submodule != ".":
+        raise ValueError(f'{selector} requires fmagent.enabled: true and fmagent.submodule: "."')
+    return settings
+
+
+def settings_from_cfg(cfg, selector: str | None = None) -> FMAgentSettings:
     """Read resolved runtime configuration without consulting task YAML or bindings."""
     value = cfg.get_value("fmagent", {}) if cfg is not None else {}
     if hasattr(value, "as_dict"):
         value = value.as_dict()
-    return FMAgentSettings.model_validate(value)
+    return settings_for_workflow(value, selector) if selector else FMAgentSettings.model_validate(value)
 
 
-def workflow_paths(workspace: Path, module: str, output: str, kind: str) -> tuple[Path, Path, Path]:
+def probe_analysis_version() -> dict | None:
+    """Return a diagnostic if the bound FM-Agent cannot run chip analysis."""
+    root = python = None
+    try:
+        paths = fmagent_config.resolve_paths()
+        root, python = str(paths.root), str(paths.python)
+        if not fmagent.source_present(paths.root):
+            observed = f"FM-Agent source missing/incomplete at {paths.root}"
+        elif not paths.python.is_file() or not os.access(paths.python, os.X_OK):
+            observed = f"Interpreter missing or not executable: {paths.python}"
+        else:
+            result = subprocess.run(
+                [python, str(paths.root / "main.py"), "--list-plugin"],
+                cwd=paths.root,
+                env=fmagent.isolated_environment(),
+                timeout=10,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if result.returncode:
+                observed = f"--list-plugin exited with status {result.returncode}"
+            else:
+                rows = [line.split() for line in result.stdout.splitlines()]
+                chip = [row for row in rows if row and row[0] == "chip"]
+                if len(chip) != 1:
+                    observed = f"expected one chip row, found {len(chip)}"
+                else:
+                    version = chip[0][1] if len(chip[0]) > 1 else ""
+                    match = re.fullmatch(r"V([0-9]+)\.([0-9]+)", version)
+                    if match and (int(match[1]), int(match[2])) >= (0, 2):
+                        return None
+                    observed = f"chip version {version[:120]!r}"
+    except subprocess.TimeoutExpired:
+        observed = "--list-plugin timed out after 10 seconds"
+    except (OSError, RuntimeError, ValueError) as exc:
+        observed = str(exc)
+    return {
+        "ok": False,
+        "error_code": "FMAGENT_CHIP_VERSION_UNAVAILABLE",
+        "error": "The bound FM-Agent must expose a chip plugin at V0.2 or newer.",
+        "root": root,
+        "python": python,
+        "observed": observed,
+        "expected": "V0.2 or newer",
+        "next_action": "Correct the FM-Agent root/Python binding, then restart the task.",
+    }
+
+
+def workflow_paths(workspace: Path, module: str, output: str, kind: str, *,
+                   require_empty_output: bool = True) -> tuple[Path, Path, Path]:
     """Protect outputs against input-project and actual Git-root overlap."""
     workspace = workspace.resolve()
     project = workspace / (f"inputs/{module}" if kind == "generic" else "third_party/XiangShan")
@@ -73,7 +179,8 @@ def workflow_paths(workspace: Path, module: str, output: str, kind: str) -> tupl
     for target in (folder, native):
         if target.is_relative_to(input_root) or input_root.is_relative_to(target) or target.is_relative_to(project) or project.is_relative_to(target):
             raise ValueError(f"Output overlaps input project/repository: {target}; input: {input_root}")
-        if target.exists() and (not target.is_dir() or any(target.iterdir())):
+        must_be_empty = target == native or require_empty_output
+        if target.exists() and (not target.is_dir() or (must_be_empty and any(target.iterdir()))):
             raise FileExistsError(f"Output must be absent or empty: {target}; preserve it and choose a new output")
     return project, folder, native
 
@@ -157,15 +264,10 @@ def stop_writers(process: subprocess.Popen) -> None:
     raise RuntimeError(f"FM-Agent writers may still be active (group {process.pid}); runtime data not moved")
 
 
-def prepare(workspace: Path, module: str, output: str, kind: str, settings: FMAgentSettings) -> dict:
-    """Execute run/reuse once, stop writers and permanently preserve all actual runtime data."""
-    project, folder, native = workflow_paths(workspace, module, output, kind)
-    scope = project / settings.submodule
-    if not scope.is_dir() or not scope.resolve().is_relative_to(project):
-        raise ValueError(f"submodule must resolve to a directory within {project}: {scope}")
-    validate_runtime_dirs(project)
-    command = None
-    paths = None
+def preserve_native_run(project: Path, native: Path, settings: FMAgentSettings, arguments: list[str],
+                        *, env_overrides: dict[str, str] | None = None) -> None:
+    """Run or reuse native data, stop writers, and preserve the original directories."""
+    command, cwd = None, None
     if settings.mode == "reuse":
         if not (project / "fm_agent").is_dir():
             raise ValueError(f"reuse requires existing {project / 'fm_agent'}; restore a copy manually or choose run")
@@ -174,9 +276,8 @@ def prepare(workspace: Path, module: str, output: str, kind: str, settings: FMAg
         state, detail = fmagent.local_status(paths)
         if state != "ready":
             raise ValueError(f"FM-Agent environment unavailable: {detail}; use rtl2spec fmagent fetch/install/bind/status")
-        command = [str(paths.python), str(paths.root / "main.py"), str(project), "--plugin", "chip", "--only-spec"]
-        if settings.submodule != ".":
-            command += ["--submodule", settings.submodule]
+        cwd = paths.root
+        command = [str(paths.python), str(cwd / "main.py"), str(project), *arguments]
         if settings.resume:
             command.append("--resume")
         if settings.isolate:
@@ -212,7 +313,9 @@ def prepare(workspace: Path, module: str, output: str, kind: str, settings: FMAg
                 os.fchmod(descriptor, stat.S_IMODE(mode) | stat.S_IWUSR)
         if command:
             with (native / "pipeline.log").open("xb") as log:
-                process = subprocess.Popen(command, cwd=paths.root, env=fmagent.isolated_environment(),
+                env = fmagent.isolated_environment()
+                env.update(env_overrides or {})
+                process = subprocess.Popen(command, cwd=cwd, env=env,
                                            stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
                 code = process.wait()
                 if code:
@@ -258,6 +361,19 @@ def prepare(workspace: Path, module: str, output: str, kind: str, settings: FMAg
                     failure.add_note(str(error))
     if failure is not None:
         raise failure
+
+
+def prepare(workspace: Path, module: str, output: str, kind: str, settings: FMAgentSettings) -> dict:
+    """Execute run/reuse once and collect the original specification references."""
+    project, folder, native = workflow_paths(workspace, module, output, kind)
+    scope = project / settings.submodule
+    if not scope.is_dir() or not scope.resolve().is_relative_to(project):
+        raise ValueError(f"submodule must resolve to a directory within {project}: {scope}")
+    validate_runtime_dirs(project)
+    arguments = ["--plugin", "chip", "--only-spec"]
+    if settings.submodule != ".":
+        arguments += ["--submodule", settings.submodule]
+    preserve_native_run(project, native, settings, arguments)
     extracted = native / "fm_agent/extracted_functions"
     references, specs = [], []
     if extracted.exists():
@@ -272,6 +388,61 @@ def prepare(workspace: Path, module: str, output: str, kind: str, settings: FMAg
                     specs.append(path)
     return {"project": project, "output": folder, "native": native, "extracted": extracted,
             "specs": specs, "references": references}
+
+
+def run_analysis(workspace: Path, module: str, config: str, output: str, settings: FMAgentSettings) -> dict:
+    """Run chip analysis against signed XiangShan evidence and collect native references."""
+    if settings.submodule != ".":
+        raise ValueError(f"xiangshan-fmagent-analysis takes its scope from {HANDOFF_FILENAME}; "
+                         'set fmagent.submodule: "."')
+    workspace = workspace.resolve()
+    validate_evidence(workspace, module, config, output, expected_schema=XIANGSHAN_SCHEMA_VERSION)
+    evidence = output_root(workspace, output) / "evidence"
+    handoff_path = evidence / HANDOFF_FILENAME
+    ports_summary_path = evidence / PORTS_SUMMARY_FILENAME
+    handoff = read_json(handoff_path)
+    root = next(record for record in handoff["modules"] if record["rtl_name"] == handoff["root_module"])
+    if root["scala"]["status"] == "unresolved":
+        raise ValueError(f"{handoff_path}: root module {module} needs a resolved Scala mapping; "
+                         "configure fmagent.analysis.scala_map for the root module and regenerate evidence")
+    project, folder, native = workflow_paths(workspace, module, output, "xiangshan", require_empty_output=False)
+    validate_runtime_dirs(project)
+    if settings.mode == "reuse":
+        mode = project / "fm_agent/chip/mode.json"
+        snapshot = project / "fm_agent/chip_analysis/handoff_snapshot.json"
+        for path in (mode, snapshot):
+            if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+                raise ValueError(f"FM-Agent analysis reuse requires a regular file without symlinks: {path}")
+        if read_json(mode).get("mode") != "analysis":
+            raise ValueError(f"{mode}: FM-Agent reuse requires mode 'analysis'")
+        if snapshot.read_bytes() != handoff_path.read_bytes():
+            raise ValueError(f"{snapshot}: saved handoff differs from {handoff_path}; restore the matching analysis or choose run")
+    arguments = ["--plugin", "chip", "--only-spec", "--domain-knowledge", str(ports_summary_path.resolve())]
+    preserve_native_run(project, native, settings, arguments,
+                        env_overrides={"RTL2SPEC_FMAGENT_HANDOFF": str(handoff_path.resolve())})
+
+    runtime = native / "fm_agent"
+    prompts = runtime / "spec_prompts"
+    context = prompts / "domain_context"
+    extracted = runtime / "extracted_functions"
+    if extracted.is_symlink() or (extracted.exists() and not extracted.is_dir()):
+        raise ValueError(f"Artifact root must be an ordinary directory: {extracted}")
+    domain_context, analysis_cards, constraints = [], [], []
+    for name in ("engine_overview.txt", "phase_01_types.txt"):
+        path = context / name
+        if path.is_file():
+            domain_context.append(path.relative_to(workspace).as_posix())
+    for path in sorted(extracted.rglob("*")):
+        if path.is_symlink():
+            raise ValueError(f"Artifact paths must not redirect: {path}")
+        if path.is_file():
+            if path.name.endswith("_analysis.md"):
+                analysis_cards.append(path.relative_to(workspace).as_posix())
+            elif path.name.endswith("_constraints.md"):
+                constraints.append(path.relative_to(workspace).as_posix())
+    return {"project": project, "output": folder, "native": native, "extracted": extracted,
+            "domain_context": domain_context, "analysis_cards": analysis_cards, "constraints": constraints,
+            "references": domain_context + sorted(analysis_cards + constraints)}
 
 
 def export_specs(prepared: dict) -> dict:

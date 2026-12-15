@@ -10,7 +10,7 @@ RTL2Spec 是按需安装的 UCAgent 应用。输入可以是已有的 Verilog/Sy
 3. **源码复核**：逐个行为核对实现和验证计划中的检查点。
 4. **验收**：检查两份文档、证据和引用的一致性，生成专家评审包。
 
-启用 FMAgent 时，会在这四步前增加模块规格准备阶段。接口事务分析和检查点设计可借助 Skill；不使用 Skill 也执行相同的验收。
+`generic` 和 `xiangshan` 模板默认在采证前用 FM-Agent 准备模块规格。不使用 FM-Agent 时，设置 `fmagent.enabled: false`。独立的 `xiangshan-fmagent-analysis` 工作流则在采证后分析模块层次和端口。接口事务分析和检查点设计可借助 Skill；不使用 Skill 也执行相同的验收。
 
 需要 Python 3.11+ 和 UCAgent `>=2.0.0,<3.0.0`。在同一 Python 环境中先安装 UCAgent，
 再从仓库根目录安装应用。只生成文档时无需安装 FM-Agent：

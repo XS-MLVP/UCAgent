@@ -1,6 +1,7 @@
 """Focused tests for the RTL2Spec UCAgent plugin descriptor."""
 
 from dataclasses import replace
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,7 +12,7 @@ import pytest
 
 from rtl2spec.plugin import get_plugin
 from rtl2spec.checkers import RTL2SpecArtifactsChecker
-from rtl2spec.tools import RTL2SpecCommand, create_tools
+from rtl2spec.tools import RTL2SpecCommand, RTL2SpecCommandArgs, create_tools
 from ucagent.core.plugins import (
     LoadedPlugin,
     collect_plugin_resources,
@@ -25,9 +26,26 @@ from ucagent import (
     PluginContext,
     PluginError,
 )
-from ucagent import to_mcp_tool
+import ucagent
+from ucagent import VerifyAgent, load_runtime_config, to_mcp_tool
 from ucagent.util.file_policy import is_file_writeable
 from ucagent.util.functions import get_tools_from_cfg
+
+
+@pytest.fixture
+def runtime_snapshot(tmp_path):
+    """Give factory calls the same resolved launch identity as real agent startup."""
+    path = tmp_path / ".ucagent/runtime_config.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({
+        "schema_version": 1, "DUT": "Sbuffer", "OUT": "outputs",
+        "ucagent_python_path": str(Path(ucagent.__file__).resolve().parents[1]),
+        "runtime_options": {},
+        "launch_context": {"config_file": None, "plugin_selectors": [],
+                           "applications": ["rtl2spec:xiangshan-design-document"],
+                           "workflow_ref": "rtl2spec:xiangshan-design-document", "workflow_config_file": None},
+    }))
+    return path
 
 
 def test_plugin_descriptor_validates() -> None:
@@ -41,6 +59,12 @@ def test_plugin_descriptor_validates() -> None:
     assert plugin.workflows[1].name == "generic-design-document"
     assert plugin.workflows[1].config_file.is_file()
     assert all(path.exists() for path in plugin.workflows[1].guide_doc_paths)
+    assert len(plugin.workflows) == 5
+    analysis = resolve_workflow_ref([LoadedPlugin(plugin, plugin.name, "test")],
+                                       "rtl2spec:xiangshan-fmagent-analysis")[1]
+    assert analysis.config_file.name == "xiangshan_fmagent_analysis.yaml"
+    assert analysis.guide_doc_paths == plugin.workflows[0].guide_doc_paths
+    assert analysis.skill_paths == plugin.workflows[0].skill_paths
     root = Path(__file__).resolve().parents[1]
     project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
     manifest = tomllib.loads((root / "ucagent-plugin.toml").read_text())
@@ -133,7 +157,7 @@ def test_missing_host_command_fails_at_activation(monkeypatch, command, label):
         )
 
 
-def test_factory_preserves_resolved_workspace_policy(tmp_path):
+def test_factory_preserves_resolved_workspace_policy(tmp_path, runtime_snapshot):
     """The registered tool factory must enforce the policy supplied by UCAgent."""
     context = PluginContext(
         workspace=tmp_path,
@@ -151,7 +175,7 @@ def test_factory_preserves_resolved_workspace_policy(tmp_path):
     assert tool._run("preflight", "Sbuffer")["error_code"] == "WRITE_POLICY_DENIED"
 
 
-def test_factory_enforces_wildcard_no_write_policy(tmp_path):
+def test_factory_enforces_wildcard_no_write_policy(tmp_path, runtime_snapshot):
     """Wildcard no-write entries deny the plugin write footprint like literals."""
     context = PluginContext(
         workspace=tmp_path,
@@ -165,7 +189,7 @@ def test_factory_enforces_wildcard_no_write_policy(tmp_path):
     assert tool._run("preflight", "Sbuffer")["error_code"] == "WRITE_POLICY_DENIED"
 
 
-def test_factory_enforces_wildcard_protected_children(tmp_path):
+def test_factory_enforces_wildcard_protected_children(tmp_path, runtime_snapshot):
     """A wildcard entry below a write target still blocks that target."""
     context = PluginContext(
         workspace=tmp_path,
@@ -250,7 +274,7 @@ def test_broken_command_version_fails_at_activation(monkeypatch, failure):
         ({"selected_tools": ["RTL2SpecCommand"], "ignore_tools": ["RTL2Spec*"]}, []),
     ],
 )
-def test_registered_tool_obeys_agent_and_mcp_filters(tmp_path, policy, expected):
+def test_registered_tool_obeys_agent_and_mcp_filters(tmp_path, runtime_snapshot, policy, expected):
     """The factory's tool respects selection and ignore precedence before MCP export."""
     plugin = get_plugin()
     loaded = LoadedPlugin(plugin, plugin.name, "test")
@@ -261,7 +285,7 @@ def test_registered_tool_obeys_agent_and_mcp_filters(tmp_path, policy, expected)
 
 
 @pytest.mark.parametrize("workflow", get_plugin().workflows, ids=lambda workflow: workflow.name)
-def test_stage_worker_receives_rtl_command_only_for_stage_work(tmp_path, monkeypatch, workflow):
+def test_stage_worker_receives_rtl_command_only_for_stage_work(tmp_path, monkeypatch, workflow, runtime_snapshot):
     """Exercise actual role filtering, plugin creation and split-task restrictions."""
     from ucagent.core.multi_agent.super_agent.contracts import Role, role_backend_config
     from ucagent.core.multi_agent.super_agent.worker import WorkerSession
@@ -271,6 +295,11 @@ def test_stage_worker_receives_rtl_command_only_for_stage_work(tmp_path, monkeyp
     cfg = get_config(workflow_config_file=str(workflow.config_file))
     role = Role.model_validate(cfg.multi.sub.roles.worker.as_dict())
     plugin = get_plugin()
+    object.__setattr__(cfg, '_plugin_config_sections', plugin.config_sections)
+    snapshot = json.loads(runtime_snapshot.read_text())
+    selector = f'rtl2spec:{workflow.name}'
+    snapshot['launch_context'].update(workflow_ref=selector, applications=[selector])
+    runtime_snapshot.write_text(json.dumps(snapshot))
     parent = SimpleNamespace(test_tools=[], multi_agent_business_names=set(cfg.tools.selected_tools),
                              plugins=[LoadedPlugin(plugin, plugin.name, "test")], managed_artifacts={},
                              output_dir=str(tmp_path / "outputs"), dut_name="Block")
@@ -281,9 +310,54 @@ def test_stage_worker_receives_rtl_command_only_for_stage_work(tmp_path, monkeyp
                              file_access_policy=lambda: {"write_dirs": ["outputs"], "un_write_dirs": ["inputs"]})
     tools = {tool.name: tool for tool in WorkerSession.build_tools(worker)}
     assert isinstance(tools["RTL2SpecCommand"].delegate, RTL2SpecCommand)
+    assert (tools["RTL2SpecCommand"].delegate.analysis is not None) == (workflow.name == 'xiangshan-fmagent-analysis')
     assert {"Check", "ReadTextFile", "EditTextFile"} <= tools.keys()
     record.split = True
     assert "RTL2SpecCommand" not in {tool.name for tool in WorkerSession.build_tools(worker)}
+
+
+def test_rtl2spec_can_contribute_tools_to_another_application(tmp_path, monkeypatch):
+    """Assemble the ordinary RTL2Spec tool under another application's workflow."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    plugin = get_plugin()
+    applications = ["toffee-ut:ut", "rtl2spec"]
+    agent = VerifyAgent(
+        workspace=str(tmp_path / "work"), dut_name="Sbuffer", output="outputs",
+        applications=applications, plugins=[LoadedPlugin(plugin, plugin.name, "test")],
+        no_history=True, no_embed_tools=True,
+        cfg_override=[{"common.agent.backend.key_name": "blank"}, {"common.agent.langfuse.enable": False},
+                      {"skill.use_skill": False}],
+    )
+    launch = load_runtime_config(str(tmp_path / "work"))["launch_context"]
+    assert launch["applications"] == applications
+    assert launch["workflow_ref"] == "toffee-ut:ut"
+    assert agent.stage_manager.stage_index == 0
+    tool = next(tool for tool in agent.test_tools if tool.name == "RTL2SpecCommand")
+    assert tool.args_schema is RTL2SpecCommandArgs
+    assert tool.analysis is None and not tool.probe_fmagent_analysis
+
+
+@pytest.mark.parametrize("selector,applications", [
+    (None, ["toffee-ut:ut", "rtl2spec"]),
+    ("rtl2spec:unknown", ["rtl2spec:unknown"]),
+    ("formal:formal", ["rtl2spec:xiangshan-design-document"]),
+    ("formal:formal", ["toffee-ut:ut", "rtl2spec"]),
+])
+def test_factory_requires_known_workflow_ref(tmp_path, runtime_snapshot, selector, applications):
+    """Reject missing or unknown launch identity before choosing a tool schema."""
+    snapshot = json.loads(runtime_snapshot.read_text())
+    snapshot['launch_context'].update(workflow_ref=selector, applications=applications)
+    runtime_snapshot.write_text(json.dumps(snapshot))
+    context = PluginContext(tmp_path, "outputs", ("outputs",), (), None, get_plugin().root)
+    with pytest.raises(ValueError, match=r"launch_context\.workflow_ref"):
+        create_tools(context)
+
+
+def test_factory_requires_runtime_snapshot(tmp_path):
+    """Keep the public runtime loader's actionable missing-file diagnostic."""
+    context = PluginContext(tmp_path, "outputs", ("outputs",), (), None, get_plugin().root)
+    with pytest.raises(FileNotFoundError, match="Start UCAgent"):
+        create_tools(context)
 
 
 def test_checker_registration_rejects_conflicts_without_global_mutation(monkeypatch):

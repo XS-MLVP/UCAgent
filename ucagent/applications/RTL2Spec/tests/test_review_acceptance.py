@@ -11,7 +11,7 @@ from rtl2spec.validation import validate
 
 
 def test_plan_is_required_and_independently_reviewed(artifacts):
-    """Both files must exist; changing only a plan invalidates the signed review."""
+    """Both files must exist; changing only a plan invalidates the review baseline."""
     design, plan, _ = artifact_paths(artifacts, "Sbuffer")
     original = plan.read_bytes()
     plan.unlink()
@@ -182,10 +182,16 @@ endmodule
     assert facts[1]["rhs"] == "data & mask" and facts[1]["process"] == "continuous"
 
 
-@pytest.mark.parametrize("artifact", ["report", "review", "receipt", "checks", "scope", "missing"])
+@pytest.mark.parametrize("artifact", ["design", "plan", "report", "review", "receipt", "checks", "scope", "missing"])
 def test_final_gate_rejects_inconsistent_acceptance(artifacts, artifact):
     """Final completion checks the acceptance result, scope and published artifacts."""
     path = artifacts / "outputs/validation.json"
+    if artifact in {'design', 'plan'}:
+        path = artifact_paths(artifacts, 'Sbuffer')[int(artifact == 'plan')]
+        path.write_bytes(path.read_bytes() + b'\n')
+        result = finalize(artifacts, 'Sbuffer', 'DefaultConfig')
+        assert not result['ok'] and 'stale review' in result['error']
+        return
     if artifact == "report":
         path = artifact_paths(artifacts, "Sbuffer")[2]
         path.write_text(path.read_text() + "\nChanged after acceptance.\n")
@@ -208,6 +214,16 @@ def test_final_gate_rejects_inconsistent_acceptance(artifacts, artifact):
     result = validate(artifacts, "Sbuffer", "DefaultConfig", "final")
     assert not result["ok"] and result["artifact"].endswith("validation.json"), result
     assert "action='finalize'" in result["next_action"]
+
+
+def test_quality_signoff_edits_do_not_invalidate_semantic_review(artifacts):
+    """A revised report needs final acceptance, while reviewed document records stay current."""
+    _, _, report = artifact_paths(artifacts, 'Sbuffer')
+    report.write_text(report.read_text().replace('仅覆盖文档', '本记录仅覆盖文档'))
+    assert validate(artifacts, 'Sbuffer', 'DefaultConfig', 'review')['ok']
+    result = validate(artifacts, 'Sbuffer', 'DefaultConfig', 'final')
+    assert not result['ok'] and 'stale acceptance' in result['error']
+    assert finalize(artifacts, 'Sbuffer', 'DefaultConfig')['ok']
 
 
 def test_finalization_publishes_report_and_receipt_once(artifacts, command):

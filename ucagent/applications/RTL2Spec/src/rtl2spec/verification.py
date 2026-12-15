@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 
 from .evidence import output_root
+from .fmagent_workflow import ANALYSIS_WORKFLOW
 from .launch import LaunchSettings, ToffeeUTSettings, build_command
 from .verification_prepare import handoff_documents, prepare_hardware
 
@@ -28,6 +29,7 @@ def continue_to_toffee_ut(config_file: Path, settings: LaunchSettings,
     source = output if settings.mode == "run" else (config_file.parent / Path(settings.source).expanduser()).resolve()
     verification = (workspace / Path(toffee_ut.workspace).expanduser()).resolve()
     destination = workspace / f"{settings.module}_Doc"
+    analysis = settings.workflow == ANALYSIS_WORKFLOW
     if settings.export_docs:
         resolved_destination = destination.resolve()
         for protected in (source, output, verification):
@@ -149,16 +151,25 @@ def continue_to_toffee_ut(config_file: Path, settings: LaunchSettings,
             return result.returncode or 1
         print(f"RTL2Spec completed (upstream exit status {result.returncode})", flush=True)
 
+    if analysis:
+        for suffix in ('design_document_zh', 'verification_plan_zh'):
+            path = source / f'{settings.module}_{suffix}.md'
+            if not path.is_file():
+                raise ValueError(f'Document source is not a file: {path}')
     if settings.export_docs:
-        handoff_documents(source, destination, settings.module)
+        handoff_documents(source, destination, settings.module, include_specs=not analysis)
         print(f"RTL2Spec documents: {source} -> {destination}", flush=True)
     if not toffee_ut.enabled:
         return 0
 
+    hardware_options = {}
+    if analysis:
+        scala_map = cfg.get_value('fmagent.analysis.scala_map')
+        hardware_options['scala_map'] = scala_map.as_dict() if hasattr(scala_map, 'as_dict') else scala_map
     prepare_hardware(workspace, verification, source, settings.module, config,
                      generic=settings.workflow.startswith("generic"), fresh=settings.mode == "run",
-                     simulator=simulator)
-    handoff_documents(source, verification / f"{settings.module}_Doc", settings.module)
+                     simulator=simulator, **hardware_options)
+    handoff_documents(source, verification / f"{settings.module}_Doc", settings.module, include_specs=not analysis)
     runtime_dir = verification / ".rtl2spec-toffee-ut"
     runtime_dir.mkdir(mode=0o700)
     downstream_config = runtime_dir / "config.yaml"

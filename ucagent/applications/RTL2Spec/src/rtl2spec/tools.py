@@ -12,18 +12,18 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, ValidationInfo, field_validator
 
-from ucagent import PluginContext
+from ucagent import PluginContext, UCTool, load_runtime_config
 from ucagent.util.file_policy import is_file_writeable, wildcard_entry_overlaps, write_entry_has_wildcards
-from ucagent import UCTool
 
 from .documents import artifact_paths
 from .expert_review import bundle_name
 from .figures import export_enabled
 from .evidence import local_path, output_root
+from .fmagent_workflow import ANALYSIS_REF, FMAgentAnalysisSettings, probe_analysis_version, settings_from_cfg
 
 
 class RTL2SpecCommandArgs(BaseModel):
@@ -105,6 +105,24 @@ class RTL2SpecCommandArgs(BaseModel):
         return values
 
 
+class RTL2SpecAnalysisCommandArgs(RTL2SpecCommandArgs):
+    """Expose the signal port table action only in the XiangShan analysis workflow."""
+
+    action: Literal[*get_args(RTL2SpecCommandArgs.model_fields['action'].annotation), 'fill_ports'] = Field(
+        description=RTL2SpecCommandArgs.model_fields['action'].description
+        + ' fill_ports writes the canonical signal port index using verified ports and interface mappings.'
+    )
+    port_rules_file: str | None = Field(default=None, description='For fill_ports, a workspace-relative POSIX path. Defaults to {OUT}/port_mapping.json.')
+
+    @field_validator('port_rules_file')
+    @classmethod
+    def check_rules_path(cls, value: str | None, info: ValidationInfo) -> str | None:
+        """Allow a custom mapping only on the workspace-local fill_ports action."""
+        if value is not None and info.data.get('action') != 'fill_ports':
+            raise ValueError('port_rules_file is only valid with fill_ports')
+        return value
+
+
 class RTL2SpecCommand(UCTool):
     """Run the plugin's packaged commands with bounded output and progress."""
 
@@ -124,6 +142,10 @@ class RTL2SpecCommand(UCTool):
     write_dirs: list[str] = Field(default_factory=list)
     un_write_dirs: list[str] = Field(default_factory=list)
     command_timeout: int = Field(default=3600, gt=0)
+    analysis: FMAgentAnalysisSettings | None = None
+    probe_fmagent_analysis: bool = False
+    _analysis_prechecked: bool = PrivateAttr(default=False)
+    _analysis_probe_failure: dict | None = PrivateAttr(default=None)
 
     def _run(
         self,
@@ -132,15 +154,17 @@ class RTL2SpecCommand(UCTool):
         config: str = "DefaultConfig",
         related_modules: list[str] | None = None,
         related_files: list[str] | None = None,
+        port_rules_file: str | None = None,
     ) -> dict:
         """Validate paths/policy, execute one fixed action, and return bounded diagnostics."""
         try:
-            args = RTL2SpecCommandArgs(
+            args = self.args_schema(
                 action=action,
                 module=module,
                 config=config,
                 related_modules=related_modules or [],
                 related_files=related_files or [],
+                **({'port_rules_file': port_rules_file} if port_rules_file is not None else {}),
             )
         except ValidationError:
             return {
@@ -229,6 +253,8 @@ class RTL2SpecCommand(UCTool):
             targets += documents
         elif action in {"ports", "generic_ports"}:
             targets.append(evidence + "/ports.md")
+        elif action == 'fill_ports':
+            targets.append(documents[0])
         elif action in {"review", "generic_review"}:
             targets.append(self.output_dir + "/semantic_review.json")
         elif action in {"finalize", "generic_finalize"}:
@@ -318,6 +344,13 @@ class RTL2SpecCommand(UCTool):
                     "next_action": "Stop and ask the user to package/archive and clear the selected output directory, or select a new --output and restart.",
                 }
 
+        if action == "evidence" and self.probe_fmagent_analysis:
+            if not self._analysis_prechecked:
+                self._analysis_probe_failure = probe_analysis_version()
+                self._analysis_prechecked = True
+            if self._analysis_probe_failure is not None:
+                return self._analysis_probe_failure.copy()
+
         command = [
             sys.executable,
             "-P",
@@ -333,6 +366,14 @@ class RTL2SpecCommand(UCTool):
         ]
         if self.export_figures and action in {'finalize', 'generic_finalize'}:
             command.append('--export-figures')
+        if action in {'preflight', 'evidence', 'review', 'validate', 'lint', 'finalize', 'fill_ports'} and self.analysis is not None:
+            command.extend(["--analysis", self.analysis.model_dump_json(by_alias=True)])
+        if port_rules_file is not None:
+            if '\x00' in port_rules_file:
+                return {"ok": False, "error_code": "INVALID_ARGUMENTS",
+                        "error": "port_rules_file cannot contain NUL",
+                        "next_action": "Pass a workspace-relative POSIX path to fill_ports."}
+            command.append(f'--port-rules-file={port_rules_file}')
         for related in args.related_modules:
             command.extend(["--related-module", related])
         for related in args.related_files:
@@ -409,6 +450,9 @@ class RTL2SpecCommand(UCTool):
             **output,
         }
         result["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        if result['ok'] and action == 'review' and self.analysis is not None:
+            review = json.loads(result['stdout'])
+            result.update({key: review[key] for key in ('reset_observation', 'next_action')})
         if not result["ok"]:
             result.update(
                 error_code="COMMAND_TIMEOUT"
@@ -431,6 +475,17 @@ class RTL2SpecCommand(UCTool):
 
 def create_tools(context: PluginContext) -> list[UCTool]:
     """Bind the tool to the active workspace and its resolved write policy."""
+    from .plugin import get_plugin
+
+    launch = load_runtime_config(str(context.workspace)).get("launch_context") or {}
+    selector = launch.get("workflow_ref")
+    applications = launch.get("applications", [])
+    # The core records the owner by its qualified workflow and additional apps by bare ID.
+    additional = ("rtl2spec" in applications and selector in applications
+                  and ":" in selector and not selector.startswith("rtl2spec:"))
+    if not additional and selector not in {f"rtl2spec:{workflow.name}" for workflow in get_plugin().workflows}:
+        raise ValueError(f"launch_context.workflow_ref must identify an RTL2Spec workflow; found {selector!r}")
+    analysis = settings_from_cfg(context.cfg, selector) if selector == ANALYSIS_REF else None
     return [
         RTL2SpecCommand(
             workspace=str(context.workspace),
@@ -439,5 +494,8 @@ def create_tools(context: PluginContext) -> list[UCTool]:
             write_dirs=list(context.write_dirs),
             un_write_dirs=list(context.un_write_dirs),
             call_time_out=3660,
+            args_schema=RTL2SpecAnalysisCommandArgs if analysis else RTL2SpecCommandArgs,
+            analysis=analysis.analysis if analysis else None,
+            probe_fmagent_analysis=analysis is not None and analysis.mode == "run",
         )
     ]

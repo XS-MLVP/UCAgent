@@ -120,6 +120,7 @@ def validate(
     output_dir: str = "outputs",
     check_acceptance_record: bool = True,
     export_figures: bool = False,
+    analysis: bool = False,
 ) -> dict:
     """Validate current phase artifacts; the publisher may check final content before issuing a receipt."""
     errors: list[dict] = []
@@ -127,9 +128,14 @@ def validate(
     artifact = f"{output_dir}/evidence/manifest.json"
     metadata_action = "generic_metadata" if generic else "metadata"
     try:
-        evidence_validator = validate_generic_evidence if generic else validate_evidence
         source_field = "source_baseline" if generic else "xiangshan_commit"
-        manifest, ports = evidence_validator(root, module, config, output_dir)
+        if generic:
+            manifest, ports = validate_generic_evidence(root, module, config, output_dir)
+        else:
+            from .evidence import XIANGSHAN_SCHEMA_VERSION
+
+            manifest, ports = validate_evidence(root, module, config, output_dir,
+                                               expected_schema=XIANGSHAN_SCHEMA_VERSION if analysis else 2)
         if manifest["generation_status"] == "partial":
             warnings.append(
                 "RTL generation was partial; document the downstream failure and limit conclusions to the available module RTL."
@@ -382,7 +388,7 @@ def validate(
                     })
             if phase in {"review", "final"}:
                 artifact = f"{output_dir}/semantic_review.json"
-                validate_review(root, module, manifest, output_dir)
+                validate_review(root, module, manifest, output_dir, ports=ports)
             if phase == "final" and check_acceptance_record:
                 artifact = f"{output_dir}/validation.json"
                 validate_acceptance(root, module, config, output_dir)
@@ -405,6 +411,8 @@ def validate(
                 f"Run RTL2SpecCommand(action='{action_prefix}review', module='{module}', config='{config}') "
                 "to prepare the current baseline; repair the listed P-*/check using guide_doc/source_review_guide.md and the actual source, then rerun Check."
             )
+            if analysis:
+                issue['next_action'] += ' See guide_doc/fmagent_analysis_guide.md for public state and reset records.'
         elif artifact in {f"{output_dir}/validation.json", f"{output_dir}/{bundle_name(module)}"}:
             issue["next_action"] = (
                 f"Run RTL2SpecCommand(action='{action_prefix}finalize', module='{module}', config='{config}') "

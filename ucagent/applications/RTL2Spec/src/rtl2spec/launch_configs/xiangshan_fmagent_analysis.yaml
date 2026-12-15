@@ -1,0 +1,29 @@
+rtl2spec:
+  workspace: ./xiangshan-spec-workspace
+  module: Sbuffer
+  workflow: xiangshan-fmagent-analysis
+  output: outputs
+  mode: run
+  export_docs: true
+
+toffee_ut:
+  enabled: false
+  workspace: verification
+
+runtime_options:
+  rtl2spec_export_figures: false
+
+template_overwrite:
+  XS_CONFIG: DefaultConfig
+
+fmagent:
+  enabled: true
+  mode: run
+  resume: false
+  isolate: false
+  submodule: .
+
+common:
+  agent:
+    backend:
+      key_name: codex

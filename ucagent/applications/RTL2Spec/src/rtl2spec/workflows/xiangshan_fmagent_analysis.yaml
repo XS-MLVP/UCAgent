@@ -1,0 +1,28 @@
+include: xiangshan_design_document.yaml
+fmagent:
+  enabled: true
+
+stage[1:0]:
+  name: run_fmagent_analysis
+  desc: 准备 FM-Agent 模块分析参考
+  task:
+  - FM-Agent 在本阶段开始时自动读取已核验的实例树和端口摘要。记录结果并调用 Complete。
+  checker:
+  - name: fmagent_analysis_check
+    clss: RTL2SpecFMAgentAnalysisChecker
+    args:
+      module: '{DUT}'
+      output_dir: '{OUT}'
+      config: '{XS_CONFIG}'
+stage[0].checker[0].args.evidence_schema: 4
+stage[2].checker[0].args.evidence_schema: 4
+stage[3].checker[0].args.evidence_schema: 4
+stage[4].checker[0].args.evidence_schema: 4
+stage[0].output_files[4:0]: '{OUT}/evidence/fmagent_handoff.json'
+stage[0].output_files[5:0]: '{OUT}/evidence/fmagent_ports_summary.md'
+stage[0].task[6:0]: 读取交接文件和端口摘要，使用已捕获的模块 RTL 核对实例与端口。
+stage[2].reference_files[5:0]: guide_doc/fmagent_analysis_guide.md
+stage[3].reference_files[6:0]: guide_doc/fmagent_analysis_guide.md
+stage[2].task[4]: 逐组说明接口用途，保留用户提供的 purpose。按 guide_doc/fmagent_analysis_guide.md 定义逻辑接口和端口规则并调用 fill_ports，填写信号说明中的分组信号与端口索引。按 guide_doc/interface_definition.md 逐项核对用户规则和信号属性，填写实现 E-* 或待确认的 OPEN-*。
+stage[2].task[1:0]: 读取分析卡、约束和领域上下文，用本次捕获的实现核实相关结论。
+stage[3].task[5:0]: 按 guide_doc/fmagent_analysis_guide.md 核实集成注意事项中公开状态的直接驱动与复位。review 启用状态核验时，按其结果填写 semantic_review.json 的 states 并核对相应开放项。

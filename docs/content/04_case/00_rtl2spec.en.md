@@ -10,7 +10,7 @@ The workflow has four stages:
 3. **Review against source**: Check each documented behavior against the implementation and the corresponding checks in the verification plan.
 4. **Validate and package**: Check the documents, evidence, and references together and publish the expert review archive.
 
-Enabling FMAgent adds a module-specification preparation stage before these four. Optional Skills help identify interface transactions and derive checks; the same acceptance criteria apply without them.
+The `generic` and `xiangshan` templates use FM-Agent to prepare module specifications before evidence capture by default. Set `fmagent.enabled: false` to run without FM-Agent. The separate `xiangshan-fmagent-analysis` workflow analyzes module hierarchy and ports after evidence capture. Optional Skills help identify interface transactions and derive checks; the same acceptance criteria apply without them.
 
 RTL2Spec requires Python 3.11+ and UCAgent `>=2.0.0,<3.0.0`. Install UCAgent first, then install the application from the repository root in the same Python environment. FM-Agent is optional for documentation generation:
 

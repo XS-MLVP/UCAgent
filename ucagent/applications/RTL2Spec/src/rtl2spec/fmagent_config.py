@@ -13,7 +13,7 @@ from urllib.parse import unquote, urlsplit
 
 DEFAULT_REPO = "https://github.com/fmagent-project/FM-Agent"
 DEFAULT_BRANCH = "main"
-DEFAULT_COMMIT = "716d7753b2fb699f2f979d47720f009d48dd5cf2"
+DEFAULT_COMMIT = "6544919f9cbcbcc6aba75cc56edc05a6d0901b4f"
 
 
 def plugin_source_root() -> Path:

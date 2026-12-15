@@ -7,18 +7,31 @@ import csv
 import hashlib
 import json
 import os
+import stat
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from .evidence import (
     collect_related_sources,
+    DEFAULT_MAX_DEPTH,
+    DEFAULT_MAX_MODULES,
+    PORT_FIELDS,
+    XIANGSHAN_SCHEMA_VERSION,
+    analysis_ports,
+    capture_modules,
     digest,
     local_path,
     output_root,
     parse_ports,
+    ports_file,
+    read_scala_sources,
     RELATED_SOURCES_KEY,
     read_json,
+    receipt,
+    scala_source,
+    synthesis_view,
     validate_evidence,
     source_state,
 )
@@ -29,27 +42,82 @@ from .generic_evidence import (
 )
 from .documents import require_clean_output
 from .interface_definitions import load_definition
+from .handoff import HANDOFF_FILENAME, PORTS_SUMMARY_FILENAME, PORTS_SUMMARY_VERSION, render_handoff_json, render_ports_summary
 
 SCRIPTS = Path(__file__).resolve().parent / "scripts"
+COMPILATION_RECEIPT_VERSION = 2
+COMPILATION_FIELDS = ("generation_status", "command", "generator_flags", "tool_versions")
+
+
+def split_files(root: Path, rtl: Path, module: str) -> dict[str, str]:
+    """Hash every ordinary file in the split tree without following links."""
+    rtl = root / rtl
+    if (rtl.name != f"{module}.sv" or rtl.parent.name != "split"
+            or rtl != local_path(root, rtl) or not rtl.is_file()):
+        raise ValueError(f"{rtl}: expected an ordinary module in the split directory")
+    files = {}
+
+    def fail(error):
+        """Reject an unreadable part of the compilation tree."""
+        raise error
+
+    for directory, dirs, names in os.walk(rtl.parent, onerror=fail):
+        for name in dirs + names:
+            path = Path(directory) / name
+            mode = path.lstat().st_mode
+            if stat.S_ISREG(mode):
+                files[path.relative_to(rtl.parent).as_posix()] = digest(path)
+            elif not stat.S_ISDIR(mode):
+                raise ValueError(f"{path}: split artifacts must be ordinary files and directories")
+    return files
+
+
+def write_atomically(path: Path, data: bytes) -> None:
+    """Publish a complete artifact via an atomic rename within its directory."""
+    with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(data)
+            stream.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 def check_cache(root: Path, rtl: Path, module: str, config: str) -> dict:
-    """Reuse the cached RTL only for the recorded configuration and source state."""
-    manifest = read_json(local_path(root, rtl.parent.parent / f"{module}.receipt.json"))
+    """Permit reuse only of cache bytes attested by a previous successful tool execution."""
+    rtl = root / rtl
+    path = rtl.parent.parent / f"{module}.receipt.json"
+    manifest = read_json(local_path(root, path))
+    receipt(root, manifest)
+    if manifest.get("compilation_receipt_version") != COMPILATION_RECEIPT_VERSION:
+        raise ValueError(f"{path}: unsupported compilation receipt version; rebuild the RTL cache")
+    if manifest.get("cache_dir") != path.parent.relative_to(root).as_posix():
+        raise ValueError(f"{rtl}: cached RTL receipt belongs to a different build directory")
     if (
         manifest.get("module"),
         manifest.get("config"),
-        manifest.get("rtl_sha256"),
         manifest.get("source_state"),
-    ) != (module, config, digest(local_path(root, rtl)), source_state(root)):
+    ) != (module, config, source_state(root)) or manifest.get("split_files") != split_files(root, rtl, module):
         raise ValueError(
             f"{rtl}: cached RTL receipt does not match the source/configuration/content"
         )
     return manifest
 
 
+def preflight_environment(root: Path, module: str, analysis: dict | None = None) -> dict[str, str]:
+    """Discard inherited overrides and pass only a verified Scala mapping."""
+    env = os.environ.copy()
+    env.pop("RTL2SPEC_PREFLIGHT_SCALA_CLASS", None)
+    mapping = analysis.get("scala_map", {}) if analysis is not None else {}
+    if module in mapping:
+        env["RTL2SPEC_PREFLIGHT_SCALA_CLASS"] = scala_source(root, module, mapping[module])["class"]
+    return env
+
+
 def generate(
-    root: Path, module: str, config: str, output_dir: str = "outputs"
+    root: Path, module: str, config: str, output_dir: str = "outputs", *,
+    analysis: dict | None = None,
 ) -> None:
     """Generate fresh evidence, retaining the actual RTL independently of caches."""
     require_clean_output(root, output_dir)
@@ -71,13 +139,14 @@ def generate(
             str(result_path),
         ],
         check=True,
+        env=preflight_environment(root, module, analysis),
     )
     result = read_json(result_path)
     if source_state(root) != before:
         raise ValueError(
             "third_party/XiangShan: source changed during generation; retry with stable source"
         )
-    rtl = local_path(root, result["rtl"])
+    rtl = root / result["rtl"]
     if result.get("cache_reused"):
         verified = check_cache(root, rtl, module, config)
         # Neither the cached record nor an edited exit log can upgrade a partial build.
@@ -85,14 +154,31 @@ def generate(
             result['generation_status'] = 'partial'
         for key in ("command", "generator_flags", "tool_versions"):
             result[key] = verified[key]
-    data = rtl.read_bytes()
-    ports = parse_ports(data.decode("utf-8"), module)
+        files = verified["split_files"]
+    else:
+        files = split_files(root, rtl, module)
+    root_text = rtl.read_bytes().decode("utf-8")
+    if analysis is None:
+        ports = parse_ports(root_text, module)
+    else:
+        root_view = synthesis_view(root_text)
+        ports = analysis_ports(root_view, module, rtl)
     if not ports:
         raise ValueError(f"{rtl}: generation produced no ports")
     if definition:
         definition.check_ports(ports)
-    # Recheck after the compiler returns so newly arrived output is preserved.
-    require_clean_output(root, output_dir)
+    if not result.get("cache_reused"):
+        require_clean_output(root, output_dir)
+        cache_dir = rtl.parent.parent
+        compilation = receipt(root, {
+            "compilation_receipt_version": COMPILATION_RECEIPT_VERSION,
+            "cache_dir": cache_dir.relative_to(root).as_posix(),
+            "module": module, "config": config, "source_state": before, "split_files": files,
+            **{key: result[key] for key in COMPILATION_FIELDS},
+        }, sign=True)
+        # The script may have rebuilt after a bad receipt. Replace the receipt entry itself.
+        write_atomically(cache_dir / f"{module}.receipt.json",
+                         (json.dumps(compilation, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     manifest = {
         "schema_version": 2,
         **binding,
@@ -101,13 +187,10 @@ def generate(
         "config": config,
         "source_state": before,
         "xiangshan_commit": before["commit"],
-        "generation_status": result["generation_status"],
-        "command": result["command"],
-        "generator_flags": result["generator_flags"],
-        "tool_versions": result["tool_versions"],
+        **{key: result[key] for key in COMPILATION_FIELDS},
         RELATED_SOURCES_KEY: [],
         "rtl_source": f"{module}.sv",
-        "rtl_sha256": hashlib.sha256(data).hexdigest(),
+        "rtl_sha256": files[rtl.name],
         "port_count": len(ports),
         "port_counts": {
             direction: sum(p["direction"] == direction for p in ports)
@@ -115,24 +198,60 @@ def generate(
         },
         "ports_file": "ports.csv",
     }
-    folder.mkdir(parents=True, exist_ok=True)
-    local_path(root, folder / f"{module}.sv").write_bytes(data)
-    with local_path(root, folder / "ports.csv").open(
-        "w", encoding="utf-8", newline=""
-    ) as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=["index", "direction", "name", "range", "width"],
-            lineterminator="\n",
+    tables = {module: ports}
+    texts, views = {module: root_text}, {}
+    records = []
+    exports = {}
+    if analysis is not None:
+        max_depth = analysis.get("max_depth", DEFAULT_MAX_DEPTH)
+        max_modules = analysis.get("max_modules", DEFAULT_MAX_MODULES)
+        texts, instances, depths, truncated, views = capture_modules(
+            rtl.parent, module, root_text, root_view, max_depth=max_depth, max_modules=max_modules,
         )
-        writer.writeheader()
-        writer.writerows(ports)
-    payload = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+        scala_map = analysis.get("scala_map", {})
+        scala_texts = read_scala_sources(local_path(root, "third_party/XiangShan/src/main/scala"))
+        for name in texts:
+            if name != module:
+                tables[name] = analysis_ports(views[name], name, rtl.parent / f"{name}.sv")
+            records.append({
+                "rtl_name": name, "depth": depths[name], "rtl_source": f"{name}.sv",
+                "rtl_sha256": files[f"{name}.sv"],
+                "preprocessed_sha256": hashlib.sha256(views[name]).hexdigest(),
+                "ports_file": ports_file(name, module), "port_count": len(tables[name]),
+                "scala": scala_source(root, name, scala_map.get(name), texts=scala_texts),
+            })
+        manifest.update(schema_version=XIANGSHAN_SCHEMA_VERSION, modules=records, instances=instances,
+                        max_depth=max_depth, max_modules=max_modules, scala_map=scala_map,
+                        depth_truncated_modules=truncated, fmagent_ports_summary_version=PORTS_SUMMARY_VERSION)
+        for key, filename, content in (
+            ("fmagent_handoff", HANDOFF_FILENAME, render_handoff_json(manifest)),
+            ("fmagent_ports_summary", PORTS_SUMMARY_FILENAME, render_ports_summary(manifest, tables)),
+        ):
+            manifest[key] = filename
+            manifest[f"{key}_sha256"] = hashlib.sha256(content).hexdigest()
+            exports[filename] = content
+    # Recheck after capture so newly arrived output is preserved.
+    require_clean_output(root, output_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, text in texts.items():
+        local_path(root, folder / f"{name}.sv").write_bytes(text.encode("utf-8"))
+        if name in views:
+            local_path(root, folder / f"{name}.preprocessed.sv").write_bytes(views[name])
+        with local_path(root, folder / ports_file(name, module)).open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=PORT_FIELDS, lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(tables[name])
+    for filename, content in exports.items():
+        write_atomically(folder / filename, content)
+    for record in records:
+        record["ports_sha256"] = digest(folder / record["ports_file"])
     # Publish the receipt last: interrupted writes cannot look like completed evidence.
-    local_path(root, rtl.parent.parent / f"{module}.receipt.json").write_text(
-        payload, encoding="utf-8"
-    )
-    local_path(root, folder / "manifest.json").write_text(payload, encoding="utf-8")
+    if analysis is not None:
+        manifest = receipt(root, manifest, sign=True)
+    payload = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+    write_atomically(local_path(root, folder / "manifest.json"), payload.encode("utf-8"))
+    # The signed RTL digests bind the published capture to the split compilation.
+
     validate_evidence(root, module, config, output_dir)
     print(f"Generated {folder.relative_to(root)}: {len(ports)} ports")
 
@@ -145,10 +264,11 @@ def record_related_sources(
     manifest, _ = validate_evidence(root, module, config, output_dir)
     additions = collect_related_sources(root, module, related_modules)
     manifest[RELATED_SOURCES_KEY] = additions
+    if manifest['schema_version'] == XIANGSHAN_SCHEMA_VERSION:
+        manifest = receipt(root, manifest, sign=True)
     folder = local_path(root, output_root(root, output_dir) / "evidence")
-    local_path(root, folder / "manifest.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    write_atomically(local_path(root, folder / "manifest.json"),
+                     (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     validate_evidence(root, module, config, output_dir)
     print(
         f"Recorded {len(additions)} related module source(s) in "
@@ -172,6 +292,7 @@ def main() -> int:
             "scaffold",
             "review",
             "finalize",
+            "fill_ports",
             "cache-check",
             "generic_preflight",
             "generic_evidence",
@@ -192,6 +313,8 @@ def main() -> int:
     parser.add_argument("--rtl", type=Path)
     parser.add_argument("--related-module", action="append", default=[])
     parser.add_argument("--related-file", action="append", default=[])
+    parser.add_argument("--analysis", type=json.loads, help=argparse.SUPPRESS)
+    parser.add_argument("--port-rules-file")
     args = parser.parse_args()
     generic = args.action.startswith("generic_")
     related_action = "generic_related_sources" if generic else "related_sources"
@@ -214,17 +337,28 @@ def main() -> int:
     try:
         if args.action == "cache-check":
             check_cache(root, args.rtl, args.module, args.config)
-        elif args.action.removeprefix("generic_") in {"ports", "scaffold", "review", "finalize"}:
-            from .documents import generate_port_scaffold, scaffold_documents
+        elif args.action.removeprefix("generic_") in {"ports", "scaffold", "review", "finalize", "fill_ports"}:
+            from .documents import fill_port_table, generate_port_scaffold, scaffold_documents
             from .review import prepare_review, finalize
 
             action = args.action.removeprefix("generic_")
             if action == "ports":
                 path = generate_port_scaffold(root, args.module, args.config, generic=generic, output_dir=args.output)
                 result = {"ok": True, "artifact": str(path.relative_to(root))}
+            elif action == 'fill_ports':
+                result = fill_port_table(root, args.module, args.config, output_dir=args.output, port_rules_file=args.port_rules_file)
             else:
+                options = {}
+                if not generic and args.analysis is not None:
+                    if action == 'review':
+                        from .fmagent_workflow import FMAgentAnalysisSettings
+
+                        options['analysis'] = FMAgentAnalysisSettings.model_validate(args.analysis)
+                    elif action == 'finalize':
+                        options['analysis'] = True
                 operation = {"scaffold": scaffold_documents, "review": prepare_review, "finalize": finalize}[action]
-                options = {'export_figures': args.export_figures} if action == 'finalize' else {}
+                if action == 'finalize':
+                    options['export_figures'] = args.export_figures
                 result = operation(root, args.module, args.config, generic=generic, output_dir=args.output, **options)
             print(json.dumps(result, ensure_ascii=False))
             return 0 if result["ok"] else 1
@@ -273,9 +407,10 @@ def main() -> int:
                     args.config,
                 ],
                 check=True,
+                env=preflight_environment(root, args.module, args.analysis),
             )
         elif args.action == "evidence":
-            generate(root, args.module, args.config, args.output)
+            generate(root, args.module, args.config, args.output, analysis=args.analysis)
         elif args.action == "related_sources":
             record_related_sources(
                 root, args.module, args.config, args.related_module, args.output
@@ -293,6 +428,7 @@ def main() -> int:
                 args.config,
                 "review" if args.action == "lint" else "draft",
                 output_dir=args.output,
+                analysis=args.analysis is not None,
             )
             print(json.dumps(result, ensure_ascii=False))
             return 0 if result["ok"] else 1

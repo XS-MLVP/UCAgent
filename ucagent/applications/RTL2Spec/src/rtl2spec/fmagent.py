@@ -27,8 +27,9 @@ except (Exception, SystemExit):
 
 
 def isolated_environment() -> dict[str, str]:
-    """Drop parent interpreter/Git/uv selection but retain native model configuration."""
+    """Drop inherited tool selection and task handoff while retaining model configuration."""
     environment = dict(os.environ)
+    environment.pop("RTL2SPEC_FMAGENT_HANDOFF", None)
     excluded_bins = {str(Path(value) / "bin") for key in ("VIRTUAL_ENV", "CONDA_PREFIX")
                      if (value := environment.get(key))}
     if sys.prefix != sys.base_prefix:

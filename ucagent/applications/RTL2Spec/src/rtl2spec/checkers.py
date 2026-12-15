@@ -9,7 +9,7 @@ from ucagent.util.file_policy import is_file_writeable
 from .tools import RTL2SpecCommandArgs
 from .validation import validate
 from .figures import export_enabled
-from .evidence import local_path, output_root, read_json
+from .evidence import XIANGSHAN_SCHEMA_VERSION, local_path, output_root, read_json
 from .interface_definitions import definition_path
 
 
@@ -24,6 +24,7 @@ class RTL2SpecArtifactsChecker(Checker):
         *,
         output_dir: str = "outputs",
         cfg=None,
+        evidence_schema: int = 2,
     ):
         """Store static inputs; inspect no workspace state during construction."""
         super().__init__()
@@ -33,6 +34,7 @@ class RTL2SpecArtifactsChecker(Checker):
         self.module, self.config, self.phase = module, config, phase
         self.output_dir = output_dir
         self.cfg = cfg
+        self.evidence_schema = evidence_schema
         self._timing_registered = False
 
     def on_init(self):
@@ -53,8 +55,15 @@ class RTL2SpecArtifactsChecker(Checker):
                     if not isinstance(records.get("related_sources"), list):
                         raise ValueError("manifest related_sources must be a list")
                     files.append(f"{self.output_dir}/evidence/{self.module}.sv")
-                    if "source_baseline" in records:
+                    if "source_baseline" in records or self.evidence_schema == XIANGSHAN_SCHEMA_VERSION:
                         files.append(f"{self.output_dir}/evidence/{self.module}.preprocessed.sv")
+                    if self.evidence_schema == XIANGSHAN_SCHEMA_VERSION:
+                        for record in records.get("modules", [])[1:]:
+                            if not isinstance(record, dict) or not isinstance(record.get("rtl_name"), str):
+                                continue
+                            name = record["rtl_name"]
+                            files.extend(f"{self.output_dir}/evidence/{name}{suffix}"
+                                         for suffix in (".sv", ".preprocessed.sv", ".ports.csv"))
                     for record in records["related_sources"]:
                         if not isinstance(record, dict) or not isinstance(record.get("path"), str):
                             raise ValueError("manifest related_sources contains a record without path")
@@ -64,7 +73,7 @@ class RTL2SpecArtifactsChecker(Checker):
                 relative = definition_path(self.module)
                 if (root / relative).resolve() == root / relative:
                     files.append(relative)
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError):
             # Reference discovery is best effort. The live validator diagnoses
             # damaged inputs on each Check, so repairs never leave a stale gate.
             pass
@@ -99,13 +108,15 @@ class RTL2SpecArtifactsChecker(Checker):
 
     def do_check(self, is_complete: bool = False, **kwargs) -> tuple[bool, dict]:
         """Revalidate source, evidence and artifacts; no generation or rewriting occurs during Check."""
+        root = Path(self.workspace).resolve()
         result = validate(
-            Path(self.workspace).resolve(),
+            root,
             self.module,
             self.config,
             self.phase,
             export_figures=export_enabled(self.cfg),
             output_dir=self.output_dir,
+            analysis=self.evidence_schema == XIANGSHAN_SCHEMA_VERSION,
         )
         return result["ok"], result
 
