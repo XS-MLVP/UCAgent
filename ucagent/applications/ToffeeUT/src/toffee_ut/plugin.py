@@ -25,7 +25,7 @@ def get_plugin():
         name="toffee-ut", version=__version__, root=root,
         requires_ucagent=">=2.0.0,<3.0.0",
         # Reader alternatives are checked per capture, not as cumulative startup requirements.
-        python_requirements=("uc-toffee[runner]>=2.4.2,<3", "PyYAML>=6,<7", "Jinja2>=3.1.6,<4", "markdown-it-py>=3,<5"),
+        python_requirements=("uc-toffee[runner]>=2.5.0,<3", "PyYAML>=6,<7", "Jinja2>=3.1.6,<4", "markdown-it-py>=3,<5"),
         description="Toffee 2 UT projects with document-aware preparation and deterministic automation",
         workflows=(ut.get_workflow(root), review.get_workflow(root), fix.get_workflow(root),
                    adopt.get_workflow(root), bug_review.get_workflow(root)),
