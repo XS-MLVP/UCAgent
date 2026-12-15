@@ -65,9 +65,9 @@ common:
 multi:
   super:
     delegation:
-      default_role: toffee_bug_reviewer
+      default_profile: toffee_bug_reviewer
   sub:
-    roles:
+    profiles:
       toffee_bug_reviewer:
         system: "Use ReviewCase to reproduce the original failure and validate authorized candidate edits. Write only the selected review notes and permitted candidate files."
         allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, ReviewCase]

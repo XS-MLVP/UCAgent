@@ -46,10 +46,10 @@ def test_review_routing_isolated_write_policy(tmp_path, monkeypatch, mode):
         assert not tools[0]._run('fix')['ok']
 
 
-def test_isolated_review_worker_can_run_only_review_actions(tmp_path, monkeypatch):
+def test_isolated_review_sub_can_run_only_review_actions(tmp_path, monkeypatch):
     """A delegated review can use its native case tool without the regular UT runner."""
-    from ucagent.core.multi_agent.super_agent.contracts import Role, role_backend_config
-    from ucagent.core.multi_agent.super_agent.worker import WorkerSession
+    from ucagent.core.multi_agent.super_agent.contracts import SubProfile, profile_backend_config
+    from ucagent.core.multi_agent.super_agent.sub import SubSession
 
     monkeypatch.setenv('HOME', str(tmp_path / 'home'))
     monkeypatch.setattr('toffee_ut.workflows.bug_review.load_review', lambda _: {
@@ -59,22 +59,26 @@ def test_isolated_review_worker_can_run_only_review_actions(tmp_path, monkeypatc
     workflow = Path(__file__).resolve().parents[2] / 'src/toffee_ut/workflows/bug_review.yaml'
     cfg = resolve_task_configuration(str(tmp_path), 'Queue', plugins=[loaded], applications=['toffee-ut:bug_review'],
                                      workflow_config_file=str(workflow),
-                                     cfg_override=[{'agent_run.role': 'super', 'runtime_options.agent_mode': 'multi', 'skill.use_skill': False,
+                                     cfg_override=[{'agent_run.agent_role': 'super', 'runtime_options.agent_mode': 'multi', 'skill.use_skill': False,
                                                     'runtime_options.ut_review_session': True}]).cfg
-    role = Role.model_validate(cfg.multi.sub.roles[cfg.multi.super.delegation.default_role].as_dict())
+    profile = SubProfile.model_validate(cfg.get_value('multi.sub.profiles.toffee_bug_reviewer').as_dict())
     parent = SimpleNamespace(plugins=[loaded], test_tools=create_tools(SimpleNamespace(
         workspace=tmp_path, output_dir='review', dut_name='Queue', cfg=cfg)), managed_artifacts={},
         output_dir=str(tmp_path / 'review'), dut_name='Queue', multi_agent_business_names={'ReviewCase', 'RunToffee', 'ReadTextFile', 'EditTextFile'})
-    worker = SimpleNamespace(parent=parent, cfg=role_backend_config(cfg, role), workspace=str(tmp_path),
-        record=SimpleNamespace(role=role, split=False, lease=SimpleNamespace(steps=[])), isolated=False,
-        stage_manager=SimpleNamespace(stages=[], new_tools=lambda: []),
-        file_access_policy=lambda: {'write_dirs': cfg.write_dirs, 'un_write_dirs': cfg.un_write_dirs})
-    tools = {tool.name: tool for tool in WorkerSession.build_tools(worker)}
+    sub = SubSession.__new__(SubSession)
+    sub.parent = parent
+    sub.cfg = profile_backend_config(cfg, profile)
+    sub.workspace = str(tmp_path)
+    sub.record = SimpleNamespace(profile=profile, split=False, lease=SimpleNamespace(steps=[]))
+    sub.isolated = False
+    sub.stage_manager = SimpleNamespace(stages=[], new_tools=lambda: [])
+    sub.file_access_policy = lambda: {'write_dirs': cfg.write_dirs, 'un_write_dirs': cfg.un_write_dirs}
+    tools = {tool.name: tool for tool in SubSession.build_tools(sub)}
     assert isinstance(tools['ReviewCase'].delegate, ReviewCase)
     assert {'ReadTextFile', 'EditTextFile', 'Check'} <= tools.keys()
     assert not {'ReviewUTCase', 'RunToffee', 'RunBashCommand', 'BuildToffeeDUT'} & tools.keys()
-    worker.record.split = True
-    assert 'ReviewCase' not in {tool.name for tool in WorkerSession.build_tools(worker)}
+    sub.record.split = True
+    assert 'ReviewCase' not in {tool.name for tool in SubSession.build_tools(sub)}
 
 
 def test_review_result_tracks_actual_rebuild_and_unchanged_node(tmp_path, monkeypatch, contract_writer):
