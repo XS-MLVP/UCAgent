@@ -10,6 +10,7 @@ from xml.etree import ElementTree as XML
 
 from .contracts import contract_rows
 from .documents import markdown_tokens
+from .sketches import reference_sketches, sketch_fence, sketch_svg
 
 
 FIG_ID = r'FIG-[A-Z0-9]+(?:-[A-Z0-9]+)*'
@@ -160,6 +161,8 @@ def design_figures(text: str, tokens) -> list[Figure]:
 def check_plan(tokens, figures: list[Figure]) -> None:
     known = {figure.identifier for figure in figures}
     for token in tokens:
+        if sketch_fence(token):
+            raise ValueError('keep the reference sketch beside its design handoff; cite only its OPEN- item as a dependency in the plan')
         if figure_kind(token):
             raise ValueError('keep the figure in the design document; cite its FIG- ID and sampling rule in the plan')
         if token.type == 'inline':
@@ -278,8 +281,12 @@ def captioned_svg(drawing: XML.Element, figure: Figure) -> bytes:
     return XML.tostring(canvas, encoding='utf-8', xml_declaration=True)
 
 
-def atlas(design: str) -> dict[str, bytes]:
-    figures = design_figures(design, markdown_tokens(design))
+def atlas(design: str, *, include_formal: bool = True) -> dict[str, bytes]:
+    tokens = markdown_tokens(design)
+    figures = design_figures(design, tokens) if include_formal else []
+    sketches = reference_sketches(design, tokens)
+    if not include_formal and not sketches:
+        return {}
     files = {}
     index = ['\n# 设计图册\n', '各图均由已验收的设计文档生成；图示不是仿真记录。\n']
     for figure in figures:
@@ -303,7 +310,15 @@ def atlas(design: str) -> dict[str, bytes]:
         index.extend([f'## {figure.identifier}：{figure.title}\n', f'![{figure.title}]({figure.identifier}.svg)\n',
                       f'条件：{figure.condition}。结论：{figure.conclusion}。\n',
                       f'依据：{figure.references}。[查看图源]({source_name})\n'])
-    if not figures:
+    if sketches:
+        index.extend(['## 专家参考草图（未核验，非实测）\n', '虚线表示待核问题；这些草图不计入正式设计图数。\n'])
+        for number, sketch in enumerate(sketches, 1):
+            name = f'sketches/{number:02d}-{sketch.open_id}'
+            files[f'figures/{name}.svg'] = sketch_svg(sketch)
+            files[f'figures/{name}.txt'] = sketch.source.encode()
+            index.extend([f'### {sketch.open_id}：{sketch.title}\n',
+                          f'![未核验参考草图]({name}.svg) · [查看文字图源]({name}.txt)\n'])
+    if not figures and not sketches:
         index.append('本设计文档未使用图，详情见正文。\n')
     files['figures/README.md'] = ('\n'.join(index)).encode()
     return files

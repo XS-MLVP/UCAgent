@@ -10,6 +10,7 @@ import pytest
 from rtl2spec.documents import markdown_tokens
 from rtl2spec.contracts import check_figure_gaps, tables_by_section
 from rtl2spec.figures import atlas, check_plan, design_figures, export_enabled, flowchart, timing_rows
+from rtl2spec.sketches import reference_sketches
 from ucagent.util.config import Config
 
 
@@ -25,14 +26,78 @@ HANDOFF = '''
 | 跨域撤销采样图 | OPEN-DOMAIN | DUT 看不到接收时钟 | 同配置顶层连线和采样时钟约束 | 对齐两时钟并标出接收端实际采纳撤销的沿 |
 '''
 
+SKETCH = '''```rtl-sketch
+参考草图（未核验，非实测）｜OPEN-DOMAIN｜跨域撤销采样图
+已知：输出观察点 [E-RTL-01] ┄?→ 待核：接收端如何采样？
+待核：哪个时钟域发出请求？ ┄?→ 待核：哪个接收域先观察到取消？
+```
+'''
+REGISTRY = '''
+### 开放项
+
+| ID | 缺口或问题 | 影响 | 关闭动作与所需证据 | 状态 |
+| --- | --- | --- | --- | --- |
+| OPEN-DOMAIN | 未知跨域采样 | 延迟 | 核验域约束 | Open |
+
+### 证据与版本变更
+
+| Evidence ID | 类型 | 来源位置 | Commit / 配置 | 支持内容 |
+| --- | --- | --- | --- | --- |
+| E-RTL-01 | RTL | top.sv:1 | config | 输出观察点 |
+'''
+
 
 @pytest.mark.parametrize('status', ['Open', 'Deferred'])
-def test_expert_handoff_is_not_a_figure(status):
+def test_handoff_sketch_has_editable_source_and_separate_svg(status, monkeypatch):
     errors = []
     check_figure_gaps(tables_by_section(HANDOFF), {'OPEN-DOMAIN': status}, lambda *issue: errors.append(issue))
     assert not errors
-    assert design_figures(HANDOFF, markdown_tokens(HANDOFF)) == []
-    assert list(atlas(HANDOFF)) == ['figures/README.md']
+    text = HANDOFF + '\n' + SKETCH + REGISTRY.replace('| Open |', f'| {status} |')
+    assert design_figures(text, markdown_tokens(text)) == []
+    monkeypatch.setattr(shutil, 'which', lambda name: None)
+    files = atlas(text)
+    prefix = 'figures/sketches/01-OPEN-DOMAIN'
+    assert set(files) == {'figures/README.md', prefix+'.txt', prefix+'.svg'}
+    assert files[prefix+'.txt'].decode() == SKETCH.split('\n', 1)[1].removesuffix('```\n')
+    svg = XML.fromstring(files[prefix+'.svg'])
+    assert svg.tag.endswith('}svg') and svg.findall('.//{*}path')
+    for label in ('OPEN-DOMAIN', 'E-RTL-01', '接收端如何采样', '未核验，非实测'):
+        assert label in ''.join(svg.itertext())
+    assert 'sketches/01-OPEN-DOMAIN.svg' in files['figures/README.md'].decode()
+
+
+@pytest.mark.parametrize('body', [
+    HANDOFF, SKETCH, HANDOFF + '\n### 错位\n\n' + SKETCH,
+    HANDOFF + SKETCH + '\n' + SKETCH,
+    HANDOFF + SKETCH.replace('OPEN-DOMAIN', 'OPEN-WRONG'),
+    HANDOFF + SKETCH.replace('跨域撤销采样图', '其他视图'),
+    HANDOFF + SKETCH.replace('E-RTL-01', 'E-MISSING'),
+    HANDOFF + SKETCH.replace('未核验，非实测', '实测波形'),
+    HANDOFF + SKETCH.replace('┄?→', '-->'),
+    HANDOFF + SKETCH.replace('接收端如何采样？', '接收端在T5一定采样'),
+    HANDOFF + SKETCH.replace('```rtl-sketch', '```text'),
+    HANDOFF + SKETCH.replace('```rtl-sketch', '```rtl-sketch extra'),
+])
+def test_sketch_must_be_local_distinct_and_traceable(body):
+    with pytest.raises(ValueError):
+        reference_sketches(body + REGISTRY, markdown_tokens(body + REGISTRY))
+
+
+def test_two_gaps_sharing_an_open_item_need_two_matching_diagrams():
+    table = HANDOFF + HANDOFF.splitlines()[-1].replace('跨域撤销采样图', '另一个观测点') + '\n\n'
+    other = SKETCH.replace('跨域撤销采样图', '另一个观测点')
+    text = table + SKETCH + '\n' + other + REGISTRY
+    assert len(reference_sketches(text, markdown_tokens(text))) == 2
+    for text in (table + other + '\n' + SKETCH + REGISTRY, table + SKETCH + REGISTRY,
+                 HANDOFF + SKETCH + REGISTRY.replace('| Open |', '| Closed |')):
+        with pytest.raises(ValueError):
+            reference_sketches(text, markdown_tokens(text))
+
+
+def test_plan_can_only_refer_to_the_open_dependency():
+    check_plan(markdown_tokens('待取得 OPEN-DOMAIN 的采样资料'), [])
+    with pytest.raises(ValueError, match='OPEN-'):
+        check_plan(markdown_tokens(SKETCH), [])
 
 
 @pytest.mark.parametrize('original,replacement,status', [

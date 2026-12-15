@@ -118,7 +118,7 @@ stage:
   - 按 guide_doc/verification_plan_guide.md 单独填写 {OUT}/{DUT}_verification_plan_zh.md，写验证策略、检查点、覆盖、属性、签核和测试场景；用 P-*、E-* 和 OPEN-* 引用设计文档，不重复制表。
   - 按 guide_doc/design_document_guide.md 的香山 Databook 小节填写首次接入、关键子通道、场景对照和配置影响表。优先沿关键事务说明哪一侧在何时可依赖什么，正文只用逻辑接口名，物理端口在信号说明查找。
   - 为同一关键行为画正常和对照两张时序图，并按 guide_doc/verification_plan_guide.md 的香山场景复现小节写出逐步激励和观察点，连接对应图号、CASE 和 Testplan 检查点。未知等待不画固定拍数。
-  - 按 guide_doc/design_document_guide.md 的“读者在哪里需要图或表”将图表放在对应子节。值得画但证据不足的额外视图，在正文就地登记待专家补图、原因、缺少的资料、专家验收动作及未关闭的开放项；不替代可推导的图。
+  - 按 guide_doc/design_document_guide.md 的“读者在哪里需要图或表”将图表放在对应子节。值得画但证据不足的额外视图，在正文就地登记待专家补图、原因、缺少的资料、专家验收动作及未关闭的开放项，表后逐行画 rtl-sketch 参考草图，以虚线区分已知观察点和待核问题；不替代可推导的图。
   - 对照两份草稿：每个 P-* 有对应 CK 或明确的未关闭规划缺口；E-*、OPEN-* 回指设计文档的唯一条目，签核状态与实际执行一致。
   - 逐个接口区分握手边界、资源占用和释放；明确旁路触发、配置锁存/实时属性、复位恢复及环境假设；Testplan、Coverage 和场景与 P-* 一致。等待/空选择覆盖按有效等待条件采样，不要求不存在的完成握手。
   - 按 guide_doc/quality_review_guide.md 生成 {OUT}/{DUT}_document_quality_review.md，完整填写输入基线、源码复核发现、结构化事实统计、OPEN 与限制、未执行验证、验收范围；只记录实际工具结果，未执行的验证保持 Unrun/Open。

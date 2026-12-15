@@ -57,7 +57,7 @@ The current document may cite these source files with the listed evidence IDs.
 
 <!-- rtl2spec-related-sources:end -->
 
-<!-- rtl2spec: {"config": "Generic", "date": "2026-12-13", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v13.0.0"} -->
+<!-- rtl2spec: {"config": "Generic", "date": "2026-12-15", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v14.0.0"} -->
 
 <!-- rtl2spec-acceptance:start -->
 

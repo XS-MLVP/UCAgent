@@ -1,7 +1,7 @@
 
 # CtrlBlock 设计文档
 
-> 模板结构版本：v13.0.0
+> 模板结构版本：v14.0.0
 
 配套文档：[验证计划](CtrlBlock_verification_plan_zh.md)。
 
@@ -126,6 +126,13 @@ FIG-ROB-FLUSH｜一次 ROB 异常冲刷何时到达各观察点？｜条件：De
 | 待专家补图 | 关联开放项 | 无法可靠绘制的原因 | 缺少的输入 | 专家补齐动作与验收条件 |
 | --- | --- | --- | --- | --- |
 | 多路重定向竞争时的跨模块冲刷实测时序 | OPEN-HIER | 单模块 RTL 可解释孤立冲刷的输出，却不能确定多个接收端在同一次竞争中各自接受或取消的拍点 | DefaultConfig 下带 ROB、发射队列及 FTQ 的联调记录，含时钟、复位、指令标识和各端有效条件 | 专家在同一采样沿基准上跟踪一条存活指令和一条被取消指令，标出触发、各端观察和最终去向，并附可重放的激励和记录 |
+
+```rtl-sketch
+参考草图（未核验，非实测）｜OPEN-HIER｜多路重定向竞争时的跨模块冲刷实测时序
+已知：ROB 冲刷请求进入重定向选择 [E-PIPE-REDIRECT] ┄?→ 待核：同时出现的候选中哪条事务最终被取消？
+已知：发射侧有独立冲刷输出 [E-ISSUE-OUT] ┄?→ 待核：各发射队列在哪个采样沿丢弃同一标识？
+已知：FTQ 有重定向通知 [E-SRC-REDIRECT] ┄?→ 待核：FTQ 何时采纳通知并保留哪条存活指令？
+```
 
 #### 正常与对照场景
 
@@ -3189,7 +3196,7 @@ FIG-DISPATCH-WAIT｜就绪撤销后，什么时候才可以记账？｜条件：
 
 | 项目 | 内容 |
 | --- | --- |
-| 使用模板版本 | v13.0.0 |
+| 使用模板版本 | v14.0.0 |
 | DUT / 顶层模块 | CtrlBlock |
 | Elaborated RTL 顶层 | CtrlBlock |
 | 文档状态 | Draft |
@@ -3198,7 +3205,7 @@ FIG-DISPATCH-WAIT｜就绪撤销后，什么时候才可以记账？｜条件：
 | RTL 生成状态 | success |
 | RTL 证据 | outputs/evidence/manifest.json；2870 ports |
 | 设计图数 | 5 |
-| 生成日期 | 2026-12-13 |
+| 生成日期 | 2026-12-15 |
 
 | 范围或条件 | 裁定 | 理由 / 证据 |
 | --- | --- | --- |
@@ -3255,4 +3262,4 @@ FIG-DISPATCH-WAIT｜就绪撤销后，什么时候才可以记账？｜条件：
 | CHANGE-01 | Initial | 按本次构建的 RTL 核对接口和六类行为，补入边界图并关联验证观察点 | 全篇 | E-RTL-PORTS |
 | CHANGE-02 | Review | 按 Databook 重排章节；将首次派发步骤、同配置物理端口和接入限制分别归入使用流程、信号说明和集成注意事项 | 文档结构，未改变 RTL 或验证状态 | E-RTL-PORTS、E-ISSUE-OUT、OPEN-RUN |
 
-<!-- rtl2spec: {"config": "DefaultConfig", "date": "2026-12-13", "generation_status": "success", "module": "CtrlBlock", "rtl_sha256": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa", "template_version": "v13.0.0", "xiangshan_commit": "aa6b52033add528a504bdb2c2b726100d89f070a"} -->
+<!-- rtl2spec: {"config": "DefaultConfig", "date": "2026-12-15", "generation_status": "success", "module": "CtrlBlock", "rtl_sha256": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa", "template_version": "v14.0.0", "xiangshan_commit": "aa6b52033add528a504bdb2c2b726100d89f070a"} -->

@@ -1,7 +1,7 @@
 
 # Sbuffer 设计文档
 
-> 模板结构版本：v13.0.0
+> 模板结构版本：v14.0.0
 
 配套文档：[验证计划](Sbuffer_verification_plan_zh.md)。
 
@@ -201,7 +201,7 @@ FIG-FORWARD-RESET｜切换复位是否阻断转发？｜条件：保持非零输
 
 | 项目 | 内容 |
 | --- | --- |
-| 使用模板版本 | v13.0.0 |
+| 使用模板版本 | v14.0.0 |
 | DUT / 顶层模块 | `Sbuffer` |
 | Elaborated RTL 顶层 | `Sbuffer` |
 | 文档状态 | Draft |

@@ -113,7 +113,7 @@ stage:
   - 按 guide_doc/design_document_guide.md 填写 {OUT}/{DUT}_design_document_zh.md，删除模板说明和占位符；功能说明按 P-* 定义职责、激励、结果、时序、边界及配置行为。信号说明的端口名称、方向和位宽须与本次构建完全一致。
   - 按 guide_doc/verification_plan_guide.md 单独填写 {OUT}/{DUT}_verification_plan_zh.md，写验证策略、检查点、覆盖、属性、签核和测试场景；用 P-*、E-* 和 OPEN-* 引用设计文档，不重复制表。
   - 对照两份草稿：每个 P-* 有对应 CK 或明确的未关闭规划缺口；E-*、OPEN-* 回指设计文档的唯一条目，签核状态与实际执行一致。
-  - 按 guide_doc/design_document_guide.md 的“读者在哪里需要图或表”将图表放在对应子节。值得画但证据不足的视图就地登记专家补图，写明关联开放项、原因、所缺输入和专家验收动作；简单逻辑不必强行配图。
+  - 按 guide_doc/design_document_guide.md 的“读者在哪里需要图或表”将图表放在对应子节。值得画但证据不足的视图就地登记专家补图，写明关联开放项、原因、所缺输入和专家验收动作，表后逐行画 rtl-sketch 参考草图，以虚线区分已知观察点和待核问题；简单逻辑不必强行配图。
   - 逐个接口区分握手边界、资源占用和释放；明确旁路触发、配置锁存/实时属性、复位恢复及环境假设；Testplan、Coverage 和场景与 P-* 一致。等待/空选择覆盖按有效等待条件采样，不要求不存在的完成握手。
   - 按 guide_doc/quality_review_guide.md 生成 {OUT}/{DUT}_document_quality_review.md，完整填写输入基线、源码复核发现、结构化事实统计、OPEN 与限制、未执行验证、验收范围；只记录实际工具结果，未执行的验证保持 Unrun/Open。
   - 执行 RTL2SpecCommand(action='generic_metadata', module='{DUT}', config='{GENERIC_CONFIG}')；需要草稿诊断时调用 generic_validate。

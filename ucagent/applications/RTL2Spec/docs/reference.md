@@ -55,11 +55,11 @@
 
 ### 离线图册
 
-在运行 YAML 顶层设置 `runtime_options.rtl2spec_export_figures: true`（按随附 YAML 的嵌套结构填写）。默认 `false`：不运行绘图程序、不生成图片，也不要求安装 Node、浏览器或 Graphviz。开启后，若设计包含框图，**生成端**需能在 `PATH` 中找到 Graphviz 的 `dot`；事件和电平图只用 Python 标准库。全程离线，不把 RTL 或图源提交给在线服务。若框图渲染失败，修复后重新 finalize，不降级发布缺图包。
+在运行 YAML 顶层设置 `runtime_options.rtl2spec_export_figures: true`（按随附 YAML 的嵌套结构填写）可导出正式设计图。默认 `false` 不导出正式图；若有待专家补图项，专家包仍附其参考草图 SVG 和文字图源，不需要 Node、浏览器或 Graphviz。开启正式图导出后，若设计包含框图，**生成端**需能在 `PATH` 中找到 Graphviz 的 `dot`；事件和电平图只用 Python 标准库。全程离线，不把 RTL 或图源提交给在线服务。若框图渲染失败，修复后重新 finalize，不降级发布缺图包。
 
 解压专家包，从首页进 `figures/README.md` 看 SVG 和对应源文件；接收方无需绘图工具。图册只收录本次验收设计的图，不收工作区任意图片；无图时说明原因而不造图。格式、支持的 Mermaid/WaveDrom 子集和条件化时序示例见[设计文档指南](../src/rtl2spec/guide_doc/design_document_guide.md#画一张能复核的图)。
 
-需要专家提供额外连线或实测记录的图，直接在设计文档的相关小节查“待专家补图”，而不是去图册找占位图片。每行给出未关闭的开放项、缺失资料和补齐条件，详见[图表位置与补图示例](../src/rtl2spec/guide_doc/design_document_guide.md#读者在哪里需要图或表)。
+需要专家提供额外连线或实测记录的图，直接在设计文档的相关小节查“待专家补图”。每行都有一张可直接阅读的文字草图，区分有依据的观察点与待核关系，并注明未关闭的开放项、缺失资料和补齐条件。专家包将草图及可编辑图源单列在 `figures/sketches/`，不占正式图号，详见[图表位置与补图示例](../src/rtl2spec/guide_doc/design_document_guide.md#读者在哪里需要图或表)。
 
 ## 轻量文档包导出
 

@@ -53,7 +53,7 @@ endmodule
 
 # ByteCounter 设计文档
 
-> 模板结构版本：v13.0.0
+> 模板结构版本：v14.0.0
 
 配套文档：[验证计划](ByteCounter_verification_plan_zh.md)。
 
@@ -241,7 +241,7 @@ request 在 timing 上升沿采样；复位高时读口立即返回零，复位�
 
 | 项目 | 内容 |
 | --- | --- |
-| 使用模板版本 | v13.0.0 |
+| 使用模板版本 | v14.0.0 |
 | DUT / 顶层模块 | ByteCounter |
 | Elaborated RTL 顶层 | ByteCounter |
 | 文档状态 | Draft |
@@ -284,7 +284,7 @@ request 在 timing 上升沿采样；复位高时读口立即返回零，复位�
 
 # ByteCounter 验证计划
 
-> 模板结构版本：v13.0.0
+> 模板结构版本：v14.0.0
 
 适用范围、接口、行为、开放项和证据索引见同一基线的[设计文档](ByteCounter_design_document_zh.md)。
 

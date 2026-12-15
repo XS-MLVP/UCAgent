@@ -42,3 +42,11 @@
 条件：同类操作，无冲刷，整数队列先不可接受再恢复资源；不假定选择不变。结论：未就绪不算接受，恢复资源也不等同完成；未知等待无固定拍数，本图为 RTL 推导。
 
 依据：P-DISPATCH, E-PIPE-DISPATCH, E-ISSUE-OUT。[查看图源](FIG-DISPATCH-WAIT.events.json)
+
+## 专家参考草图（未核验，非实测）
+
+虚线表示待核问题；这些草图不计入正式设计图数。
+
+### OPEN-HIER：多路重定向竞争时的跨模块冲刷实测时序
+
+![未核验参考草图](sketches/01-OPEN-HIER.svg) · [查看文字图源](sketches/01-OPEN-HIER.txt)

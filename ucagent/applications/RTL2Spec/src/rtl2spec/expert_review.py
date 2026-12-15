@@ -99,7 +99,7 @@ def reading_guide(module: str, output_dir: str, record: dict, manifest: dict, re
 
 本次复核行为：{behaviors}。
 
-1. 先读[设计文档]({folder}/{module}_design_document_zh.md)的产品概述、功能说明和追溯附录。请核对接受条件、优先级和逐拍时序。遇到“待专家补图”，按该行提供同配置的缺失资料及验收依据；它不是已有波形或验证结果。
+1. 先读[设计文档]({folder}/{module}_design_document_zh.md)的产品概述、功能说明和追溯附录。请核对接受条件、优先级和逐拍时序。遇到“待专家补图”，先读表后的参考草图：左侧标明依据或疑问，虚线通向待核问题。请用同配置资料逐条修正；草图不是实测波形或验证结果。
 2. 在[验证计划]({folder}/{module}_verification_plan_zh.md)中按行为编号核对检查点、覆盖与场景。计划项不代表已执行。
 3. 再看[质量报告]({folder}/{module}_document_quality_review.md)和[逐项复核]({folder}/semantic_review.json)。反馈请给出行为编号、源码行和反例。
 4. 对照[模块 RTL]({folder}/evidence/{module}.sv)、[端口表]({folder}/evidence/ports.csv)及[证据清单]({folder}/evidence/manifest.json)。源码行号以解压目录为根。{interface_note}{analysis_note}
@@ -146,15 +146,15 @@ def publish_bundle(root: Path, module: str, output_dir: str, accepted: bytes, ch
         staged = Path(temporary) / archive.name
         with ZipFile(staged, 'w', ZIP_DEFLATED) as bundle:
             guide = reading_guide(module, output_dir, record, manifest, accepted_json('semantic_review.json'), set(sources))
+            design_name = f'{module}_design_document_zh.md'
+            design = workspace_file(root, f'{output_dir}/{design_name}').read_bytes()
+            if hashlib.sha256(design).hexdigest() != signed[design_name]:
+                raise ValueError(f'{design_name} changed before figure export; rerun finalize')
+            figure_files = atlas(design.decode('utf-8'), include_formal=export_figures)
             if export_figures:
-                design_name = f'{module}_design_document_zh.md'
-                design = workspace_file(root, f'{output_dir}/{design_name}').read_bytes()
-                if hashlib.sha256(design).hexdigest() != signed[design_name]:
-                    raise ValueError(f'{design_name} changed before figure export; rerun finalize')
-                figure_files = atlas(design.decode('utf-8'))
                 guide += '\n[离线设计图册（SVG、图源与证据编号）](figures/README.md)\n'.encode()
-            else:
-                figure_files = {}
+            elif figure_files:
+                guide += '\n[专家参考草图（未核验，非实测；含 SVG 和可编辑图源）](figures/README.md)\n'.encode()
             bundle.writestr('README.md', guide)
             for relative, expected in sorted(hashes.items()):
                 path = workspace_file(root, relative)

@@ -68,6 +68,29 @@ def test_enabled_figure_atlas_is_bound_to_the_review_package(artifacts, monkeypa
     assert all(path.read_bytes() == value for path,value in saved.items())
 
 
+def test_default_package_includes_sketch_but_not_formal_figures(artifacts, monkeypatch):
+    design, _, _ = artifact_paths(artifacts, 'Sbuffer')
+    sketch = '''| 待专家补图 | 关联开放项 | 无法可靠绘制的原因 | 缺少的输入 | 专家补齐动作与验收条件 |
+| --- | --- | --- | --- | --- |
+| 转发数据见证 | OPEN-FORMAL-01 | 静态赋值不能给出本次见证采样值 | 当前实例的属性运行轨迹 | 对齐触发和覆盖采样并附可重放记录 |
+
+```rtl-sketch
+参考草图（未核验，非实测）｜OPEN-FORMAL-01｜转发数据见证
+已知：端口组合转发 [E-RTL-01] ┄?→ 待核：见证在哪次采样中触发覆盖？
+```'''
+    design.write_text(design.read_text().replace('### 时序与状态\n', '### 时序与状态\n\n'+sketch+'\n'))
+    complete_review(artifacts)
+    monkeypatch.setattr('rtl2spec.figures.shutil.which', lambda name: None)
+    assert finalize(artifacts, 'Sbuffer', 'DefaultConfig', export_figures=False)['ok']
+    dest = artifacts/'sketch-delivery'
+    members = check_offline_bundle(artifacts, 'outputs', dest)
+    name = 'figures/sketches/01-OPEN-FORMAL-01'
+    assert {member for member in members if member.startswith('figures/')} == {'figures/README.md', name+'.svg', name+'.txt'}
+    assert '未核验' in (dest/(name+'.svg')).read_text()
+    assert (dest/(name+'.txt')).read_text() in design.read_text()
+    assert validate(artifacts, 'Sbuffer', 'DefaultConfig', 'final')['ok']
+
+
 def test_generic_offline_bundle_with_nested_output(tmp_path):
     """Keep the actual source-map inputs, but no orphan input, private config or raw logs."""
     source = tmp_path / 'inputs/Sbuffer'

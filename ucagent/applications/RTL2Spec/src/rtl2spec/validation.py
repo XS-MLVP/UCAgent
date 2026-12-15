@@ -12,6 +12,7 @@ from .evidence import local_path, validate_evidence
 from .generic_evidence import validate_generic_evidence
 from .expert_review import bundle_name, validate_bundle
 from .figures import design_figures, check_plan
+from .sketches import reference_sketches
 from .contracts import contract_rows, validate_contract, ID_RE
 from .review import ACCEPTANCE_START, ACCEPTANCE_END, validate_review, validate_acceptance
 from .sv_frontend import port_shape
@@ -158,6 +159,7 @@ def validate(
                 try:
                     if index == 0:
                         figures = design_figures(text, tokens)
+                        reference_sketches(text, tokens)
                     elif index == 1:
                         check_plan(tokens, figures)
                 except ValueError as exc:

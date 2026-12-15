@@ -55,12 +55,12 @@ The current document may cite these modules with the listed evidence IDs.
 | --- | --- | --- | --- | --- |
 | E-REL-DEFAULTCONFIG | DefaultConfig | `third_party/XiangShan/src/main/scala/top/Configs.scala:581` | `c147b7dc0069c205c9e91e1416cce6d1e70268cbcbc52ebc3c5a207e94819b9d` | not cited yet |
 | E-REL-BACKENDINLINED | BackendInlined | `third_party/XiangShan/src/main/scala/xiangshan/backend/Backend.scala:69` | `88e153c26b3abf26ec5532fe4800df10737e29e76623d76e66876dae6208bdbc` | not cited yet |
-| E-REL-REDIRECTGENERATOR | RedirectGenerator | `third_party/XiangShan/src/main/scala/xiangshan/backend/ctrlblock/RedirectGenerator.scala:10` | `fd28ed517fb69286ef442ff401eb1787b0babd605dd05eb57572ba7b3d1329ae` | CtrlBlock_design_document_zh.md lines 195, 3223 |
+| E-REL-REDIRECTGENERATOR | RedirectGenerator | `third_party/XiangShan/src/main/scala/xiangshan/backend/ctrlblock/RedirectGenerator.scala:10` | `fd28ed517fb69286ef442ff401eb1787b0babd605dd05eb57572ba7b3d1329ae` | CtrlBlock_design_document_zh.md lines 202, 3230 |
 | E-REL-MEMCTRL | MemCtrl | `third_party/XiangShan/src/main/scala/xiangshan/backend/ctrlblock/MemCtrl.scala:12` | `7f4bb87b8d19b7eda3cb6cbfc285e3a7ea91b8b62902751e008763f2b6cab2bd` | not cited yet |
-| E-REL-FUSIONDECODER | FusionDecoder | `third_party/XiangShan/src/main/scala/xiangshan/backend/decode/FusionDecoder.scala:511` | `2cb6af53d1453639ca9a9c4c71150a81c770e66dd7dc9852218bdca19c91e91d` | CtrlBlock_design_document_zh.md lines 179, 3219 |
+| E-REL-FUSIONDECODER | FusionDecoder | `third_party/XiangShan/src/main/scala/xiangshan/backend/decode/FusionDecoder.scala:511` | `2cb6af53d1453639ca9a9c4c71150a81c770e66dd7dc9852218bdca19c91e91d` | CtrlBlock_design_document_zh.md lines 186, 3226 |
 | E-REL-SNAPSHOTPTR | SnapshotPtr | `third_party/XiangShan/src/main/scala/xiangshan/backend/rename/Snapshot.scala:10` | `464d3da8f0aa6f0f575fda839df2ad300b84922c595781372bc6fb1c96c942b3` | not cited yet |
-| E-REL-DISPATCH | Dispatch | `third_party/XiangShan/src/main/scala/xiangshan/backend/dispatch/Dispatch.scala:53` | `6e43b69ee72477c0f721f59ae4094ba0a102c7cca3f43811c33d3e220bf3cd26` | CtrlBlock_design_document_zh.md lines 179, 3221 |
-| E-REL-LSQENQCTRL | LsqEnqCtrl | `third_party/XiangShan/src/main/scala/xiangshan/mem/lsqueue/LSQWrapper.scala:351` | `4e130692cccab39069751b8270c4d1a913a55d7789cf055648788436952af86d` | CtrlBlock_design_document_zh.md lines 243, 3226 |
+| E-REL-DISPATCH | Dispatch | `third_party/XiangShan/src/main/scala/xiangshan/backend/dispatch/Dispatch.scala:53` | `6e43b69ee72477c0f721f59ae4094ba0a102c7cca3f43811c33d3e220bf3cd26` | CtrlBlock_design_document_zh.md lines 186, 3228 |
+| E-REL-LSQENQCTRL | LsqEnqCtrl | `third_party/XiangShan/src/main/scala/xiangshan/mem/lsqueue/LSQWrapper.scala:351` | `4e130692cccab39069751b8270c4d1a913a55d7789cf055648788436952af86d` | CtrlBlock_design_document_zh.md lines 250, 3233 |
 | E-REL-ROB | Rob | `third_party/XiangShan/src/main/scala/xiangshan/backend/rob/Rob.scala:54` | `262b63bea7be13d5f76cb28f76fc36110b3f7f1408fe8870db19de762b4708b5` | not cited yet |
 | E-REL-TRACE | Trace | `third_party/XiangShan/src/main/scala/xiangshan/backend/trace/Trace.scala:28` | `c5ead4190e3ef1d5c05dd31a12149ce3d732df31d41c02c1fe8bbc4ffb62dcc2` | not cited yet |
 | E-REL-TRACEBUFFER | TraceBuffer | `third_party/XiangShan/src/main/scala/xiangshan/backend/trace/TraceBuffer.scala:9` | `6fdad3985ea8ed89815942f2019a7117d3da60b6d3e39d702b7c1c0d3e328ae0` | not cited yet |
@@ -68,7 +68,7 @@ The current document may cite these modules with the listed evidence IDs.
 
 <!-- rtl2spec-related-sources:end -->
 
-<!-- rtl2spec: {"config": "DefaultConfig", "date": "2026-12-13", "generation_status": "success", "module": "CtrlBlock", "rtl_sha256": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa", "template_version": "v13.0.0", "xiangshan_commit": "aa6b52033add528a504bdb2c2b726100d89f070a"} -->
+<!-- rtl2spec: {"config": "DefaultConfig", "date": "2026-12-15", "generation_status": "success", "module": "CtrlBlock", "rtl_sha256": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa", "template_version": "v14.0.0", "xiangshan_commit": "aa6b52033add528a504bdb2c2b726100d89f070a"} -->
 
 <!-- rtl2spec-acceptance:start -->
 

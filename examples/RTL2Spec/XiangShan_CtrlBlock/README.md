@@ -7,7 +7,7 @@
 
 ## 建议阅读顺序
 
-在[时序与状态](outputs/CtrlBlock_design_document_zh.md#时序与状态)可以看到两种不同的材料：孤立 ROB 冲刷图由 RTL 推导；多路重定向竞争的跨模块实测图则标为“待专家补图”，该处列出了 `OPEN-HIER` 所缺的联调记录和补图条件。
+在[时序与状态](outputs/CtrlBlock_design_document_zh.md#时序与状态)可以对照两种图：孤立 ROB 冲刷图由 RTL 推导；[多路重定向竞争参考草图](figures/sketches/01-OPEN-HIER.svg)则用虚线把已知输出连到需要专家核对的采样问题，没有假定多个接收端的响应拍点。草图不属于五张正式设计图，`OPEN-HIER` 仍需同配置联调记录才能关闭。
 
 先用[接口边界图](figures/FIG-BOUNDARY.svg)辨认谁提供指令、谁接收微操作、谁接收重定向，再用[派发通路图](figures/FIG-DISPATCH.svg)追踪一条普通指令。核对延迟时，打开[孤立 ROB 异常冲刷时序图](figures/FIG-ROB-FLUSH.svg)，从 T0 跟到 FTQ 的 T5 通知。[图册](figures/README.md)保留了这次专家包中的图源、适用条件和证据编号。
 

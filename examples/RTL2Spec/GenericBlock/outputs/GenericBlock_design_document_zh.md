@@ -1,7 +1,7 @@
 
 # GenericBlock 设计文档
 
-> 模板结构版本：v13.0.0
+> 模板结构版本：v14.0.0
 
 配套文档：[验证计划](GenericBlock_verification_plan_zh.md)。
 
@@ -208,7 +208,7 @@ FIG-REGISTER-EDGES｜四个采样沿上，何时写入、保持或清零？｜�
 
 | 项目 | 内容 |
 | --- | --- |
-| 使用模板版本 | v13.0.0 |
+| 使用模板版本 | v14.0.0 |
 | DUT / 顶层模块 | `GenericBlock` |
 | Elaborated RTL 顶层 | `GenericBlock` |
 | 文档状态 | Review |
@@ -217,7 +217,7 @@ FIG-REGISTER-EDGES｜四个采样沿上，何时写入、保持或清零？｜�
 | RTL 生成状态 | `provided` |
 | RTL 证据 | `outputs/evidence/manifest.json`。5 ports。pyslang 9.1.0 |
 | 设计图数 | 1 |
-| 生成日期 | 2026-12-13 |
+| 生成日期 | 2026-12-15 |
 
 | 范围或条件 | 裁定 | 理由 / 证据 |
 | --- | --- | --- |
@@ -239,4 +239,4 @@ FIG-REGISTER-EDGES｜四个采样沿上，何时写入、保持或清零？｜�
 | `CHANGE-01` | Initial | 按 WIDTH=32 展开端口，补入写入、保持和复位的逐沿时序图及配套检查点 | 全部章节 | E-RTL-01、E-RTL-02、E-REL-A63E93E7094D、OPEN-ENV-01、OPEN-WIDTH-RANGE-01、OPEN-VERIFY-01 |
 | `CHANGE-02` | Review | 按 Databook 重排章节，说明首次写入步骤和同步复位接入条件；寄存值不是软件可寻址寄存器 | 使用流程、寄存器说明与集成注意事项 | E-RTL-01、E-RTL-02 |
 
-<!-- rtl2spec: {"config": "Generic", "date": "2026-12-13", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v13.0.0"} -->
+<!-- rtl2spec: {"config": "Generic", "date": "2026-12-15", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v14.0.0"} -->

@@ -106,9 +106,18 @@ def test_declared_figure_count_must_exclude_expert_handoffs(documents):
 
 | 待专家补图 | 关联开放项 | 无法可靠绘制的原因 | 缺少的输入 | 专家补齐动作与验收条件 |
 | --- | --- | --- | --- | --- |
-| 复位场景见证轨迹 | OPEN-FORMAL-01 | 未运行形式化，RTL 推导不是见证 | 带复位约束的覆盖运行记录 | 专家核对采样条件、标出覆盖事件并附可重放轨迹 |''')
+| 复位场景见证轨迹 | OPEN-FORMAL-01 | 未运行形式化，RTL 推导不是见证 | 带复位约束的覆盖运行记录 | 专家核对采样条件、标出覆盖事件并附可重放轨迹 |
+
+```rtl-sketch
+参考草图（未核验，非实测）｜OPEN-FORMAL-01｜复位场景见证轨迹
+已知：输入组合转发到输出 [E-RTL-01] ┄?→ 待核：覆盖见证在何时采样？
+```''')
     design.write_text(text)
     assert validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)['ok']
+    start = text.index('```rtl-sketch')
+    design.write_text(text[:start] + text[text.index('\n```', start)+4:])
+    result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
+    assert not result['ok'] and any('rtl-sketch' in issue.get('error', '') for issue in result['observed'])
     design.write_text(text.replace('| 设计图数 | `3` |', '| 设计图数 | `4` |'))
     result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
     assert not result['ok'] and any(issue.get('rule') == 'FIGURE_COUNT' for issue in result['observed'])

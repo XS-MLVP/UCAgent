@@ -1,7 +1,7 @@
 
 # CtrlBlock 验证计划
 
-> 模板结构版本：v13.0.0
+> 模板结构版本：v14.0.0
 
 适用范围、接口、行为、开放项和证据索引见同一基线的[设计文档](CtrlBlock_design_document_zh.md)。
 
@@ -161,4 +161,4 @@
 
 **操作与验收**：先建立正常输入和复位历史；每轮仅改变表中的竞争或握手条件，用对应检查逐拍核对。未经执行，此处不记录通过次数。
 
-<!-- rtl2spec: {"config": "DefaultConfig", "date": "2026-12-13", "generation_status": "success", "module": "CtrlBlock", "rtl_sha256": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa", "template_version": "v13.0.0", "xiangshan_commit": "aa6b52033add528a504bdb2c2b726100d89f070a"} -->
+<!-- rtl2spec: {"config": "DefaultConfig", "date": "2026-12-15", "generation_status": "success", "module": "CtrlBlock", "rtl_sha256": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa", "template_version": "v14.0.0", "xiangshan_commit": "aa6b52033add528a504bdb2c2b726100d89f070a"} -->
