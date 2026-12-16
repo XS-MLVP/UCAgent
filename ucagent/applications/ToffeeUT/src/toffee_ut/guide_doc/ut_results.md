@@ -211,11 +211,13 @@ hypotheses:
 原件。从报告出发，`bugs/open/` 指向详细分析，`../results/` 指向同轮证据。保留工具的
 机器产物和链接；不要在正文粘贴全量 JSON、原始日志、收据或手写生成区。
 
-FG / FC / CK 主表每个 CK 一行，展开看场景、必验项及实际比较节点。`progress` 按本轮有原生比较的唯一矩阵 id 数除以 `planned` 总数；同一项重复执行只计一次，有 FAIL 就保留 FAIL。缺比较记为 `MISSING`；没有计划项时进度显示 `—`。依据未确认的 CK 即使比较通过也不算 PASS。Toffee 列链接同轮覆盖报告，`unhit` 表示该关联没有有效命中。覆盖率、比较进度和正确性判定分别阅读。
+FG / FC / CK 主表每个 CK 一行，展开看场景、必验项及实际比较节点。`progress` 按本轮有原生比较的唯一矩阵 id 数除以 `planned` 总数；同一项重复执行只计一次，有 FAIL 就保留 FAIL。缺比较记为 `MISSING`；没有计划项时进度显示 `—`。Toffee 列链接同轮覆盖报告，`unhit` 表示该关联没有有效命中。
+
+只有 `na` 或 `out-of-domain` 的 CK 显示 `EXCLUDED`。其余 CK 中，实际比较失败优先；依据或比较未确认记 `UNCERTAIN`，缺比较、缺必需覆盖或仍有 `gap` 记 `INCOMPLETE`。若同一场景的原生功能用例在正文失败，却没有失败的矩阵单元，相关 CK 不能仅凭其他比较通过就判 PASS。按 `checkpoints_for_review` 查看表中链接和 `unmapped_failures`，核对逐笔判据及复现条件。场景关联只提示复核，不把该失败归给任一单元。
 
 核对失败清单：每个失败都能按 run/nodeid 找到问题正文，反向也能回到该节点的真实阶段
 和诊断。未归因、未执行和出域的项如实列出；未归因失败不因汇总或合并而消失。失败节点
-数、问题文档数和独立根因数不是同一个数。总数区分全体、非 selftest 功能候选和 selftest；
+数、问题文档数和独立根因数不是同一个数。引用 `summary` 的 `case_counts`，分别核对全体 `all`、功能候选 `functional` 和设施自检 `selftest`；
 一个 case 可对应多个场景，不按场景行数累计通过。合同里的 stimulus/expected/oracle/
 completion、标签和 call 通过不能证明已实际比较或逐条结清；请求与声明的种子不证明原生
 种子生效。功能覆盖命中不能代替此类证明，first/last metadata 也不是完整的逐例归因。

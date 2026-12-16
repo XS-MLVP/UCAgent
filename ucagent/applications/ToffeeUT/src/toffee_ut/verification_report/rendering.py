@@ -127,6 +127,9 @@ def render_summary(data):
                 label += ' (unhit)'
             links.append(report_link(data, coverage['report'], label))
         related = ', '.join(report_link(data, reports[c], c) for c in point['cases'])
+        if point['unmapped_failures']:
+            review = 'Review same-scenario failures without a failed cell: ' + case_refs(point['unmapped_failures'])
+            related = f'{related}; {review}' if related else review
         ratio = f"{point['compared']} / {point['planned']}" if point['planned'] else '—'
         lines.append('| ' + ' | '.join((_text(point['group']), _text(point['requirement']), _text(key),
                      _excerpt(point['comparison'], 160), ratio, point['status'], ', '.join(links) or '—',

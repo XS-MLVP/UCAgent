@@ -32,6 +32,7 @@ def _delivery(ctx):
 def _delivery_facts(data):
     """Return the shared delivery facts used by a passing triage, review or final check."""
     return {"run": data["run"], "verification_status": data["status"], "tests": data["tests"],
+            "checkpoints_for_review": data['checkpoints_for_review'][:12],
             "failures": len(data["failing_nodes"]), "issues": len(data["issues"]),
             "matrix_gaps": sorted(data['matrix_gaps'], key=lambda row: row['status'] != 'planned')[:12],
             "targeted_conflicts": data.get("targeted_conflicts", [])[:12]}
@@ -163,7 +164,7 @@ def comprehensive(ctx):
         return _matrix_failure(ctx, triaged)
     return ctx.success(**{key: triaged[key] for key in (
         "run", "verification_status", "tests", "failures", "issues",
-        "matrix_gaps", "targeted_conflicts")}, scope=scope,
+        "matrix_gaps", "targeted_conflicts", "checkpoints_for_review")}, scope=scope,
         note="已核对批次对账、全量范围和定向冲突；通过本检查不代表硬件行为通过。")
 
 

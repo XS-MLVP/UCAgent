@@ -167,10 +167,17 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
         point = checkpoints[row['checkpoint']]
         point['group'] = row['group']
         point['cells'].append(row['id'])
+    unmapped = {}
     for node in functional.keys() - set(native_missing) - set(vacuous):
         case = functional[node]
-        for key, result in compared_cells(matrix, case).items():
+        comparisons = compared_cells(matrix, case)
+        for key, result in comparisons.items():
             matrix[key]['comparisons'][node] = 'UNCERTAIN' if case['status'] == 'UNCERTAIN' else result
+        # A failed assertion outside ut_check warrants review, not a fabricated cell failure.
+        if (case['status'] == 'FAIL' and case['phases'].get('call', {}).get('outcome') == 'failed'
+                and 'FAIL' not in comparisons.values()):
+            for scenario in case['scenarios']:
+                unmapped.setdefault(scenario, set()).add(node)
     matrix_gaps = []
     for row in matrix.values():
         if (row['status'] == 'gap' and scenarios[row['scenario']]['status'] == 'active') or (
@@ -273,6 +280,7 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
     for key, point in checkpoints.items():
         rows = [matrix[cell] for cell in point['cells']]
         planned = [row for row in rows if row['status'] == 'planned']
+        review_nodes = sorted({node for row in planned for node in unmapped.get(row['scenario'], ())})
         results = Counter()
         for row in planned:
             values = row['comparisons'].values()
@@ -281,16 +289,18 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
         totals.update(results)
         if results['FAIL']:
             verdict = 'FAIL'
+        elif all(row['status'] in {'na', 'out-of-domain'} for row in rows):
+            verdict = 'EXCLUDED'
         elif requirements[point['requirement']]['basis'] != 'confirmed' or results['UNCERTAIN']:
             verdict = 'UNCERTAIN'
-        elif results['MISSING'] or any(row['status'] == 'gap' for row in rows) or key in missing_coverage:
+        elif review_nodes or results['MISSING'] or any(row['status'] == 'gap' for row in rows) or key in missing_coverage:
             verdict = 'INCOMPLETE'
         else:
-            verdict = 'PASS' if planned else 'EXCLUDED'
+            verdict = 'PASS'
         failed_cases = {reports[node] for row in planned for node, result in row['comparisons'].items()
                         if result == 'FAIL' and node in reports}
         point.update(status=verdict, planned=len(planned), compared=len(planned) - results['MISSING'],
-                     results=dict(results), cases=sorted(failed_cases))
+                     results=dict(results), cases=sorted(failed_cases), unmapped_failures=review_nodes)
     count = sum(totals.values())
     compared = count - totals['MISSING']
     progress = {'groups': len(design['behavior_groups']), 'functions': len(requirements), 'checkpoints': len(checkpoints),
@@ -340,6 +350,7 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
              "scope_exclusions": excluded, "static_candidates": static_candidates, "unregistered_cases": native_missing,
              "unclassified_failures": unclassified, "failing_nodes": failures, "issues": issues,
              "matrix": matrix, "checkpoints": checkpoints, "progress": progress,
+             "checkpoints_for_review": sorted(key for key, point in checkpoints.items() if point['unmapped_failures']),
              "rca": rca, "rca_warnings": rca_warnings,
             "issue_problems": issue_problems, "matrix_gaps": matrix_gaps, "targeted_conflicts": conflicts,
              "scenarios": scenario_results, "functional_coverage": functional_coverage,
