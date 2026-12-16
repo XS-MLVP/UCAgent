@@ -59,7 +59,11 @@ def test_error(bad_cleanup):
     assert result["tests"] == {"PASS": 2, "UNCERTAIN": 1, "FAIL": 1, "XFAIL": 1, "XPASS": 1, "SKIP": 1, "ERROR": 1}
     checked = current_run(project, "ut_project")
     assert result["uncertain_total"] == 1 and result["uncertain"] == checked["manifest"]["uncertain"]
-    assert result["coverage_reports"] == {}
+    assert checked["manifest"]["functional_groups"] == 0
+    html = f"{result['run']}/coverage.html"
+    expected_reports = {"html": html} if (project / "ut_project" / html).is_file() else {}
+    assert [artifact["kind"] for artifact in checked["manifest"]["artifacts"]] == list(expected_reports)
+    assert result["coverage_reports"] == expected_reports
     assert checked["record"]["returncode"] == 1
     assert checked["record"]["seed"] == 37 and checked["cases"]["requested_seed"] == 37
     assert any("[one::exact]" in node for node in checked["cases"]["cases"])
