@@ -145,7 +145,7 @@ make test_Adder APPLICATION=toffee-ut:ut  # Run Adder with the ToffeeUT workflow
 
 Extensions such as Formal, RTL2Spec, DesignWithPPA, and ACT4 are provided in the source repository, not in the framework wheel. See the [workflow guide](https://ucagent.open-verify.cc/en/content/01_start/05_architecture/) for other workflows and their input requirements.
 
-From a source checkout, run the [unit test regression examples](https://github.com/XS-MLVP/UCAgent/blob/main/examples/ToffeeUT/README.md) without a model. See the [simulator guide](https://ucagent.open-verify.cc/en/content/02_usage/15_simulators/) for setup and report locations, or the [UnitTest migration notes (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) for existing projects.
+From a source checkout, run the [unit test regression examples](https://github.com/XS-MLVP/UCAgent/blob/main/examples/ToffeeUT/README.md) without a model. See the [simulator guide](https://ucagent.open-verify.cc/en/content/02_usage/15_simulators/) for setup and report locations.
 
 ## Inspect results and continue tasks
 

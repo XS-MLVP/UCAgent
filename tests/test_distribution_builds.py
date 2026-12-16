@@ -63,7 +63,6 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
     sdist = build_artifact(source, "sdist")
     unpacked = tmp_path / "sdist"
     with tarfile.open(sdist) as archive:
-        assert all("/ucagent/applications/UnitTest/" not in name for name in archive.getnames())
         assert not any('/ToffeeUT/src/ucagent_toffee_ut.egg-info/' in name for name in archive.getnames())
         archive.extractall(unpacked, filter="data")
     rebuilt = build_artifact(next(unpacked.iterdir()), "wheel")
@@ -96,7 +95,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
                     assert member in names, f"Runtime resource missing from {wheel.name}: {member}"
                     assert archive.read(member) == file.read_bytes(), member
             assert not any(name.startswith("ucagent/applications/" + plugin + "/") for name in names
-                           for plugin in ("Formal", "DesignWithPPA", "RTL2Spec", "ACT4", "UnitTest"))
+                           for plugin in ("Formal", "DesignWithPPA", "RTL2Spec", "ACT4"))
             assert not any(name.startswith("ucagent/applications/ToffeeUT/tests/") for name in names)
             assert not any('/ToffeeUT/src/ucagent_toffee_ut.egg-info/' in name for name in names)
             assert not any("/__pycache__/" in name for name in names)
@@ -107,7 +106,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
 from pathlib import Path
 import ucagent
 from ucagent.core.agent.configuration import resolve_task_configuration
-from ucagent.core.plugins import available_plugin_names, load_plugin
+from ucagent.core.plugins import load_plugin
 from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
 from ucagent.util.config import Config
 from ucagent.util.config import load_yaml_with_env_vars, resolve_workflow_pointer_path
@@ -132,7 +131,6 @@ workspace.mkdir()
 task = resolve_task_configuration(workspace, 'DUT')
 assert task.workflow_ref == 'toffee-ut:ut' and task.output == 'ut_project'
 assert [item.plugin.name for item in task.plugins] == ['toffee-ut']
-assert 'unittest' not in available_plugin_names()
 from ucagent.interfaces.cli.arguments import get_args
 assert get_args(['toffee-ut', 'workspace', 'DUT']).applications == ['toffee-ut']
 """

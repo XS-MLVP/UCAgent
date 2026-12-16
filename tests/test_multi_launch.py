@@ -52,7 +52,7 @@ def test_idle_multi_has_global_only_and_no_business_resources(tmp_path, source):
     assert plan.interface == "tui" and not plan.default_model and not plan.model_requested
     assert prepared.initial_workflow is None and not prepared.plugins
     assert prepared.cfg.get_value("stage") == [] and prepared.template_dir is None
-    assert "unittest:unittest" in prepared.global_catalog.entries
+    assert "toffee-ut:ut" in prepared.global_catalog.entries
     assert load_global_settings(prepared.cfg).allowed_workflows == []
 
 
@@ -133,7 +133,7 @@ def test_explicit_profile_backend_and_sub_limit(tmp_path, flags, configured, exp
 
 
 @pytest.mark.parametrize("flags,error", [
-    (["--agent-mode", "multi", "--application", "unittest:unittest"], "DUT name"),
+    (["--agent-mode", "multi", "--application", "toffee-ut:ut"], "DUT name"),
     (["DUT", "--agent-mode", "single", "--max-subs", "2"], "multi-agent execution"),
     (["--agent-mode", "multi", "--max-subs", "129"], "1..128"),
     (["DUT", "--internal-super"], "agent_run.task_id"),
@@ -157,10 +157,10 @@ def test_replaced_mode_fields_are_rejected(tmp_path, key, value):
         request(tmp_path, "--agent-mode", "multi", config={"runtime_options": {key: value}})
 
 
-@pytest.mark.parametrize("allowed", ["unittest:unittest", ["unittest:incremental"]])
+@pytest.mark.parametrize("allowed", ["toffee-ut:ut", ["toffee-ut:adopt"]])
 def test_startup_workflow_obeys_catalog_policy(tmp_path, allowed):
     """Reject malformed policy and exact startup tasks outside the allowed catalog."""
-    launch = request(tmp_path, "Adder", "--agent-mode", "multi", "--application", "unittest:unittest",
+    launch = request(tmp_path, "Adder", "--agent-mode", "multi", "--application", "toffee-ut:ut",
                      config={'multi': {'global': {'policy': {'allowed_workflows': allowed}}}})
     with pytest.raises(ValueError, match="multi.global.policy.allowed_workflows"):
         prepare_launch(launch)
@@ -265,7 +265,7 @@ def test_global_discovers_toffeeut_and_explicit_workflow_alternatives_without_ac
     """The default Global catalog keeps alternative workflows without loading business tools."""
     launch = request(tmp_path, "--agent-mode", "multi")
     prepared, _, _ = prepare_launch(launch)
-    assert {"toffee-ut:ut", "unittest:unittest", "formal:formal"} <= prepared.global_catalog.entries.keys()
+    assert {"toffee-ut:ut", "toffee-ut:adopt", "formal:formal"} <= prepared.global_catalog.entries.keys()
     assert not prepared.plugins and not prepared.guide_doc_paths and not prepared.skill_paths
     assert prepared.cfg.get_value("stage") == []
 
@@ -277,7 +277,7 @@ def test_broken_discovered_plugin_does_not_block_other_workflows(tmp_path):
     (broken / "ucagent-plugin.toml").write_text("invalid = true\n")
     launch = request(tmp_path, "--agent-mode", "multi", config={"plugin": {"search_paths": [str(broken.parent)]}})
     prepared, _, _ = prepare_launch(launch)
-    assert "unittest:unittest" in prepared.global_catalog.entries
+    assert "toffee-ut:ut" in prepared.global_catalog.entries
     assert any("broken" in row["plugin"] for row in prepared.global_catalog.errors)
 
 
@@ -713,7 +713,9 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
         while time.monotonic() < deadline:
             closed = sessions.close()['closed'] if sessions else True
             ended = client.task(task['task_id'])
-            if closed and ended['process_status'] in {'stopped', 'failed'} and ended.get('history_complete'):
+            # Master finalizes the workflow outcome separately from process exit and display history.
+            if (closed and ended['process_status'] in {'stopped', 'failed'}
+                    and ended.get('history_complete') and ended.get('task_outcome')):
                 break
             time.sleep(.1)
         assert ended['process_status'] == 'stopped', ended
@@ -723,7 +725,7 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
             queries = [params for _, path, params in shutdown_calls if path == '/api/tasks']
             assert all(isinstance(params['status'], list) for params in queries)
             assert len(queries) <= int((time.monotonic() - closing_started) / .5) + 2
-        assert ended['task_outcome'] == 'cancelled' and ended['exit_code'] != -15
+        assert ended.get('task_outcome') == 'cancelled' and ended['exit_code'] != -15, ended
         assert ended['history_complete'] and ended['display_snapshot']['final']
         assert parent.snapshot()['readonly']
         final = SubAgentView(parent, child['sub_id'], client_id=task['client_id']).initial_snapshot()

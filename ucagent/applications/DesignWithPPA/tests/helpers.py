@@ -139,10 +139,6 @@ def _config(
     cfg = Config(
         {
             "design_with_ppa": design_with_ppa,
-            "runtime_options": {
-                "need_ref_model": False,
-                "mock_components_enabled": False,
-            },
             "tools": {"RunDesignTests": {"test_dir": f"{output}/tests"}},
         }
     )

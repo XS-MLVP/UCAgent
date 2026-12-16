@@ -91,7 +91,6 @@ def test_descriptor_manifest_packaging_and_mcp_contracts(tmp_path):
         schema = to_mcp_tool(tool).parameters
         assert schema["additionalProperties"] is False
     assert to_mcp_tool(RunToffee()).parameters["additionalProperties"] is False
-    assert not any("unit_test" in str(value) for value in plugin.python_requirements)
 
 
 def test_precompiled_simulator_requires_unambiguous_selection(tmp_path, monkeypatch):

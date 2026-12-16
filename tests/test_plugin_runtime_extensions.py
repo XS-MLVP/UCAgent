@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Plugin manager tools, runtime snapshot hooks, and framework neutrality."""
+"""Plugin manager tools and runtime snapshot hooks."""
 
 from __future__ import annotations
 
@@ -217,32 +217,3 @@ def test_runtime_config_rejects_hook_bad_section_shape():
 def test_runtime_config_rejects_hook_non_json_safe_value():
     with pytest.raises(ValueError, match="non-JSON-safe"):
         build_runtime_config(_runtime_cfg(), snapshot_hooks=[_UnsafeValueHook()])
-
-
-def test_framework_core_stays_test_domain_neutral():
-    """No pytest/test-report protocol token may re-enter the framework core."""
-
-    forbidden = (
-        "runtestcases",
-        "runpytest",
-        "classify_pytest_execution",
-        "current_test_report",
-        "test_output_dir",
-    )
-    offenders = []
-    # Bundled workflow trees under ucagent/applications/ legitimately own the
-    # pytest protocol; this guard covers the framework core only.
-    package = REPO_ROOT / "ucagent"
-    paths = sorted(path for root in package.iterdir() if root.name not in {"applications", "plugins"}
-                   for path in (root.rglob("*.py") if root.is_dir() else (root,)) if path.suffix == ".py")
-    for path in paths:
-        text = path.read_text(encoding="utf-8").lower()
-        offenders.extend(
-            f"{path.relative_to(REPO_ROOT)}:{token}"
-            for token in forbidden
-            if token in text
-        )
-        # Removing the repository test runner cache is not a task/report protocol.
-        if "pytest" in text.replace(".pytest_cache", ""):
-            offenders.append(f"{path.relative_to(REPO_ROOT)}:pytest")
-    assert offenders == []

@@ -56,7 +56,7 @@ def test_random_gate_uses_shipped_provider_and_live_hits(tmp_path, suite):
     """Require a real random run with the canonical helper and coverage association."""
     checker = DesignRandomTestCasesChecker(
         target_test_file="output/tests/test_dut_random*.py", test_dir="output/tests",
-        doc_func_check="contract.md", args_check=False,
+        doc_func_check="contract.md",
     ).set_workspace(str(tmp_path))
     checker.batch_task.tbd_task_list = ["FG-A/FC-B/CK-C"]
     passed, result = checker.test_check()

@@ -1,9 +1,8 @@
-"""Verify completed migration decisions, real command destinations and retained test coverage."""
+"""Verify public runtime commands, dispatch, API owners and source references."""
 
 from __future__ import annotations
 
 import ast
-from collections import Counter
 from functools import lru_cache
 import json
 import os
@@ -20,7 +19,7 @@ CONTRACT_FILE = REPOSITORY_ROOT / "tests/fixtures/runtime/command_contract.json"
 
 @pytest.fixture(scope="module")
 def contract() -> dict:
-    """Load the reviewed migration decisions without constructing any agent."""
+    """Load the public command contract without constructing any agent."""
     return json.loads(CONTRACT_FILE.read_text(encoding="utf-8"))
 
 
@@ -44,14 +43,13 @@ def _class_members(path: Path, class_name: str) -> dict[str, ast.AST]:
     return members
 
 
-def _assert_repository_path(relative: str, *, must_exist: bool) -> Path:
-    """Require a repository-local path, including for planned future test files."""
+def _assert_repository_path(relative: str) -> Path:
+    """Require an existing file inside the repository."""
     path = Path(relative)
     assert not path.is_absolute() and ".." not in path.parts, relative
     resolved = (REPOSITORY_ROOT / path).resolve()
     assert resolved.is_relative_to(REPOSITORY_ROOT), relative
-    if must_exist:
-        assert resolved.is_file(), f"Inventory references missing file: {relative}"
+    assert resolved.is_file(), f"Inventory references missing file: {relative}"
     return resolved
 
 
@@ -107,7 +105,7 @@ def test_frontend_clear_is_distinct_from_debugger_clear(contract: dict) -> None:
     assert ("tui", "clear") in keys
     for item in entries:
         members = _class_members(
-            _assert_repository_path(item["source_file"], must_exist=True), "KeyHandler"
+            _assert_repository_path(item["source_file"]), "KeyHandler"
         )
         comparisons = [node for node in ast.walk(members["process_command"])
                        if isinstance(node, ast.Compare)]
@@ -129,34 +127,29 @@ def test_python_api_inventory_matches_source(contract: dict) -> None:
 
 
 def test_inventory_destinations_and_references_are_actionable(contract: dict) -> None:
-    """Each decision identifies a valid batch, owner, consumers and planned tests."""
-    assert contract["schema_version"] == 1
-    batches = contract["batches"]
-    assert set(batches) == {f"B{number:02}" for number in range(11)}
-    planned = {path for batch in batches.values() for path in batch["planned_new_tests"]}
-    for path in planned:
-        _assert_repository_path(path, must_exist=False)
-        assert Path(path).name.startswith("test_") and path.endswith(".py"), path
-    for name, entry in contract["entrypoints"].items():
-        _assert_repository_path(entry["file"], must_exist=True)
-        assert entry["batch"] in batches, name
+    """Check the live entrypoints, implementation paths and test files."""
+    assert contract["schema_version"] == 2
+    for entry in contract["entrypoints"].values():
+        _assert_repository_path(entry["file"])
+    for item in contract["additional_commands"]:
+        _assert_repository_path(item["owner"])
+        assert item["contract"].strip()
     for section in ["commands", "inherited_commands", "frontend_commands", "python_api"]:
         for item in contract[section]:
             identity = item.get("name", item.get("source_symbol"))
-            assert item["batch"] in batches, identity
             assert item["contract"].strip(), identity
             assert item["target_tests"], identity
             if "disposition" in item:
                 assert item["disposition"] in {"preserve", "remap", "remove"}, identity
             if item["owner"] is not None:
-                _assert_repository_path(item["owner"], must_exist=False)
+                _assert_repository_path(item["owner"])
                 assert item["owner"].startswith("ucagent/"), identity
             for target in item["target_tests"]:
-                _assert_repository_path(target, must_exist=target not in planned)
+                assert _assert_repository_path(target).match("test_*.py"), identity
             for entrypoint in item.get("entrypoints", []):
                 assert entrypoint in contract["entrypoints"], identity
             for relative in item.get("symbol_reference_files", []):
-                path = _assert_repository_path(relative, must_exist=True)
+                path = _assert_repository_path(relative)
                 assert re.search(
                     r"(?<!\w)" + re.escape(item["source_symbol"]) + r"(?!\w)",
                     path.read_text(encoding="utf-8"),
@@ -200,118 +193,62 @@ def test_reference_audit_has_no_unassigned_consumers(contract: dict) -> None:
         missing = markers - set(recorded.get(relative, {}).get("markers", []))
         if missing:
             unassigned[relative] = sorted(missing)
-    assert not unassigned, f"Assign new reference files/markers to a batch: {unassigned}"
+    assert not unassigned, f"Review new command references and update reference_files: {unassigned}"
     for relative, item in recorded.items():
-        _assert_repository_path(relative, must_exist=True)
-        assert item["batches"] and set(item["batches"]) <= contract["batches"].keys(), relative
+        _assert_repository_path(relative)
         assert item["markers"] and set(item["markers"]) <= patterns.keys(), relative
         assert item["review_scope"] in {
             "inspect_command_usage", "migrate_dependency_or_documentation"
         }, relative
     for connection in contract["additional_connections"]:
         assert connection["file"] in recorded
-        assert connection["batch"] in recorded[connection["file"]]["batches"]
+        assert connection["contract"].strip()
+        for target in connection["tests"]:
+            _assert_repository_path(target)
 
 
-def test_test_migration_ledger_covers_each_baseline_test(contract: dict) -> None:
-    """Every original test function has one migration destination and rationale."""
-    planned = {path for batch in contract["batches"].values()
-               for path in batch["planned_new_tests"]}
-    files = [entry["source_file"] for entry in contract["test_migrations"]]
-    retired_destinations = contract["retired_test_destinations"]
-    for relative, reason in retired_destinations.items():
-        assert reason.strip()
-        assert not _assert_repository_path(relative, must_exist=False).exists()
-    assert len(files) == len(set(files))
-    assert set(contract["baseline_suites"]) <= set(files)
-    for entry in contract["test_migrations"]:
-        source_file = entry["source_file"]
-        if entry.get("application_retirement"):
-            assert entry["application_retirement"].strip()
-            assert not (REPOSITORY_ROOT / source_file).exists()
-            continue
-        if entry.get("retired"):
-            assert not (REPOSITORY_ROOT / source_file).exists()
-            assert set(entry["destinations"]) == set(entry["baseline_tests"])
-            for destination in entry["destinations"].values():
-                if destination["file"] in retired_destinations:
-                    continue
-                module = ast.parse((REPOSITORY_ROOT / destination["file"]).read_text())
-                names = {node.name for node in ast.walk(module) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
-                assert destination["test"] in names, destination
-            continue
-        path = _assert_repository_path(source_file, must_exist=True)
-        module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        actual = []
-        for node in module.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
-                actual.append(node.name)
-            elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-                actual.extend(node.name + "::" + child.name for child in node.body
-                              if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
-                              and child.name.startswith("test_"))
-        recorded = []
-        for group in entry["groups"]:
-            assert group["disposition"] in {"retain", "move", "adapt", "replace"}, source_file
-            assert group["batch"] in contract["batches"] and group["contract"].strip(), source_file
-            target = group["target_file"]
-            _assert_repository_path(target, must_exist=target not in planned)
-            assert group["tests"], source_file
-            if group["disposition"] == "move" and target != source_file and set(group["tests"]).isdisjoint(actual):
-                migrated = ast.parse((REPOSITORY_ROOT / target).read_text())
-                names = {node.name for node in ast.walk(migrated) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
-                assert set(group["tests"]) <= names, group
-            else:
-                recorded.extend(group["tests"])
-        assert len(recorded) == len(set(recorded)), f"Duplicate test assignments: {source_file}"
-        assert Counter(recorded) == Counter(actual), {
-            "file": source_file,
-            "unclassified": sorted(set(actual) - set(recorded)),
-            "stale": sorted(set(recorded) - set(actual)),
-        }
+def test_retired_commands_are_unresolvable(contract: dict, registry) -> None:
+    """Removed commands must fail lookup even when omitted from help."""
+    from ucagent.runtime.control.controller import ControlError
 
-
-def test_replaced_behaviors_are_not_accidentally_preserved(contract: dict) -> None:
-    """The migration cannot treat obsolete debugger behavior as acceptance criteria."""
     commands = {item["name"]: item for item in contract["commands"]}
     removed = {name for name, item in commands.items() if item["disposition"] == "remove"}
-    assert removed == {"export_agent", "export_stage_manager", "export_checker", "exit_unset", "waveform_replay"}
+    assert removed == {"export_agent", "export_stage_manager", "export_checker", "exit_unset"}
     for name in ["quit", "q", "exit", "continue", "tui"]:
         assert commands[name]["disposition"] == "remap", name
-    ledger = {
-        entry["source_file"] + "::" + name: group
-        for entry in contract["test_migrations"]
-        for group in entry["groups"] for name in group["tests"]
-    }
-    for change in contract["behavior_changes"]:
-        assert change["source_test"] in ledger, change["id"]
-        group = ledger[change["source_test"]]
-        assert group["disposition"] in {"replace", "adapt"}, change["id"]
-        assert group["batch"] == change["batch"], change["id"]
-        assert change["contract"].strip(), change["id"]
+    for name in removed:
+        with pytest.raises(ControlError) as caught:
+            registry.resolve(name)
+        assert caught.value.code == "unknown_command"
 
 
-def test_explicit_registry_covers_retained_commands_and_aliases(contract: dict) -> None:
-    """The framework exposes every retained name and omits retired commands."""
+@pytest.fixture
+def registry():
+    """Construct the product command registry without launching an agent."""
     from types import SimpleNamespace
 
     from ucagent.runtime.control.commands import create_registry
     from ucagent.runtime.control.controller import Controller
 
-    registry = create_registry(Controller(SimpleNamespace(workspace=str(REPOSITORY_ROOT))))
+    return create_registry(Controller(SimpleNamespace(workspace=str(REPOSITORY_ROOT))))
+
+
+def test_explicit_registry_covers_retained_commands_and_aliases(contract: dict, registry) -> None:
+    """Verify every public name, its canonical destination and its dispatch owner."""
     entries = [entry for section in ("commands", "inherited_commands", "frontend_commands")
                for entry in contract[section] if entry["disposition"] != "remove"]
+    entries.extend(contract["additional_commands"])
     expected = {entry["name"]: entry["canonical_name"] for entry in entries}
-    expected.update({row["name"]: row["canonical_name"] for row in contract["additional_commands"]})
+    assert len(expected) == len(entries)
     actual = {name: row["name"] for row in registry.describe() for name in [row["name"], *row["aliases"]]}
     assert actual == expected
+    dispatch = {entry["name"]: entry["dispatch"] for entry in entries
+                if entry["canonical_name"] == entry["name"]}
     for name, canonical in expected.items():
         spec = registry.resolve(name)
         assert spec is registry.resolve(canonical)
-        assert spec.handler is not None or spec.owner in {
-            "operations", "services", "stages", "host", "session", "view"
-        }
-    b01 = {entry["canonical_name"] for entry in contract["commands"] if entry["batch"] == "B01"}
-    long_business = {"tool_invoke", "messages_summary"}
-    assert all(callable(registry.resolve(name).handler) for name in b01 - long_business)
-    assert all(registry.resolve(name).owner == "operations" for name in long_business)
+        assert spec.owner == dispatch[canonical], name
+        if spec.owner in {"control", "registry"}:
+            assert callable(spec.handler), name
+        else:
+            assert spec.owner in {"operations", "services", "stages", "host", "session", "view"}

@@ -71,14 +71,7 @@ include = ["ucagent*"]
 # The bundled workflow-plugin projects under ucagent/applications/ carry their own
 # src layouts and must never be discovered as ucagent subpackages (their code
 # imports through the plugin manifest roots, not as ucagent.applications.<P>.src.*).
-exclude = [
-    "ucagent.applications.UnitTest*",
-    "ucagent.applications.Formal*",
-    "ucagent.applications.DesignWithPPA*",
-    "ucagent.applications.RTL2Spec*",
-    "ucagent.applications.ACT4*",
-    "ucagent.applications.ToffeeUT*",
-]
+exclude = ["ucagent.applications.*"]
 
 [tool.setuptools.package-data]
 ucagent = [

@@ -46,3 +46,11 @@ substitutes and continue to run without a real Xpra server. Missing-tool and
 error-diagnostic unit tests also continue to run. Once preflight succeeds,
 application assertions and unexpected runtime failures must fail the test;
 they must not be converted into skips.
+
+## Runtime command tests
+
+When a public command changes, update `fixtures/runtime/command_contract.json`
+and run `python -m pytest -q tests/test_runtime_contract.py tests/test_commands.py`.
+Each canonical command records its source file in `owner` and its registry owner
+in `dispatch`. Aliases resolve to the same command. Review new command references
+before adding their paths and markers to `reference_files`.

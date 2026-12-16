@@ -723,7 +723,6 @@ stage:
               # keep template batches small enough for the LLM context.
               batch_size: 5
               template_must_fail: true
-              args_check: false
         output_files:
           - "{OUT}/tests/test_{DUT}_*.py"
 
@@ -769,7 +768,6 @@ stage:
               batch_size: 5
               data_key: DESIGN_TEST_TEMPLATE_REPORT
               pre_report_file: "{OUT}/.DESIGN_TEST_TEMPLATE_REPORT.json"
-              args_check: false
               ret_std_out: true
               ret_std_error: true
         output_files:
@@ -852,7 +850,6 @@ stage:
               ignore_ck_prefix:
                 - "FG-PPA/"
                 - "FG-PPA-"
-              args_check: false
         output_files:
           - "{OUT}/tests/test_{DUT}_random*.py"
 
@@ -1429,7 +1426,7 @@ stage:
       - "第1步：分别同步接口/architecture、需求/功能合同和最终设计总结；每个子阶段只修改其 output_files。"
       - "第2步：文档只反映最佳 accepted RTL 的实现结构，不改变功能合同、FG/FC/CK ID、测试、性能合同、RTL 或机器报告。"
       - "第3步：绝对最后的验证子阶段自动运行 Python reference 与最终 RTL 的同一套全部 TC，保留完整 RTL Toffee HTML，并写入文档同步附录。"
-      - "第4步：任何功能失败都必须修复；不得创建、保留或引用 Bug 分析文档。"
+      - "第4步：修复所有功能失败后，重新运行全量验证并核对结果。"
     stage:
       - name: final_interface_and_architecture_docs
         desc: "最终接口、时序与 architecture 同步"
@@ -1536,12 +1533,12 @@ stage:
       - name: final_documentation_and_delivery_validation
         desc: "最终同套全 TC、Toffee 与文档身份门禁"
         task:
-          - "目标：最终交付门禁——Python reference 与最终 RTL 通过同一套全部 TC，五份最终文档与最终 RTL hash 绑定同步，确认无 Bug 分析文档后交付。"
+          - "目标：最终交付门禁——Python reference 与最终 RTL 通过同一套全部 TC，五份最终文档与最终 RTL hash 绑定同步。"
           - "第1步：调用 CurrentTips，确认前面三类最终文档已同步；本阶段不主动改写 RTL、reference、测试、性能合同、ledger、PPA、curve 或 dashboard，只运行最终证据门禁。"
           - "第2步：调用 Check。Check 自动收集同一套全部 TC，分别运行 Python reference 和最终 {RTL_LANGUAGE} backend；不需要也不得手工指定 backend。"
           - "第3步：若任一 TC 失败、两端节点集合不同或 Toffee 未覆盖全部 TC，按 STDOUT/STDERR 的首个根因修复相应源产物后重新通过受影响阶段。reference 与权威功能合同不一致时仍可修正，并重新建立失效的 Python/RTL/性能/PPA 证据；reference 已按合同通过而 RTL 失败时不得改 reference/expected，只修 RTL/backend。不得 skip、xfail 或弱化断言。"
           - "第4步：全量一致性通过后，Check 自动为五份最终文档写入 Final RTL synchronization 附录并生成 documentation sync manifest；不得手写哈希或收据。"
-          - "第5步：确认不存在任何 Bug 分析文档，最终 RTL hash 等于 best accepted 记录，final PPA 和 dashboard 可读取；Check 通过后调用 Complete。"
+          - "第5步：确认最终 RTL hash 等于 best accepted 记录，final PPA 和 dashboard 可读取；Check 通过后调用 Complete。"
         reference_files:
           - "guide_doc/design_document_sync.md"
           - "guide_doc/design_final_report.md"

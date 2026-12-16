@@ -145,7 +145,7 @@ make test_Adder APPLICATION=toffee-ut:ut  # 显式选择 ToffeeUT 工作流运�
 
 Formal、RTL2Spec、DesignWithPPA、ACT4 等扩展在源码仓库中提供，不随框架 wheel 分发。其他工作流及其输入要求见[工作流指南](https://ucagent.open-verify.cc/content/01_start/05_architecture/)。
 
-在源码仓库中无需模型即可运行[单元测试回归示例](examples/ToffeeUT/README.md)。仿真器配置和报告位置见[仿真器指南](https://ucagent.open-verify.cc/content/02_usage/15_simulators/)；旧工程见 [UnitTest 迁移说明](ucagent/applications/UnitTest/README.md)。
+在源码仓库中无需模型即可运行[单元测试回归示例](examples/ToffeeUT/README.md)。仿真器配置和报告位置见[仿真器指南](https://ucagent.open-verify.cc/content/02_usage/15_simulators/)。
 
 ## 查看结果与继续任务
 

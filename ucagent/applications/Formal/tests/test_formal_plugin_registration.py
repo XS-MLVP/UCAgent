@@ -104,7 +104,6 @@ def test_formal_workflow_mission_appends_to_framework_layer(tmp_path, monkeypatc
     assert "技能系统" in cfg.get_value("mission.prompt.skill_system")
     assert cfg.get_value("template") == "formal_test"
     assert cfg.get_value("skill.use_skill") is True
-    assert cfg.get_value("tools.RunTestCases", "absent") == "absent"
     import re
 
     guide = PLUGIN_PATH / "src/formal/guide_doc/basic_info.md"

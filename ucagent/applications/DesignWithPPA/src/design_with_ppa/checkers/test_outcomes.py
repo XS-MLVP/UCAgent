@@ -161,21 +161,6 @@ def parse_test_case_location(tc, workspace=None):
     return tc_rfile, int(a), int(b), tc_name
 
 
-def tc_list_as_loc_blocks(func_list, target_tc_prefix="", ignore_tc_prefix="", workspace=None):
-    func_file_blocks = {}
-    for tc in func_list:
-        tc_fname, (file_path, line_from, line_to) = parse_test_case_name(tc, workspace)
-        tc_name = tc_fname.split("::", 1)[-1]
-        if target_tc_prefix and not tc_name.startswith(target_tc_prefix):
-            continue
-        if ignore_tc_prefix and tc_name.startswith(ignore_tc_prefix):
-            continue
-        if file_path not in func_file_blocks:
-            func_file_blocks[file_path] = {}
-        func_file_blocks[file_path][tc] = [line_from, line_to]
-    return func_file_blocks
-
-
 def parse_test_case_name(tc, workspace=None):
     tc_rfile, line_from, line_to, tc_name = parse_test_case_location(tc, workspace)
     tc_file = tc_rfile.split("/tests/", 1)[-1]
@@ -218,9 +203,7 @@ def check_has_assert_in_tc(workspace, report, target_tc_prefix="", ignore_tc_pre
     """Check tc has assert or not"""
 
     def has_assert(text_str):
-        # Match real assertions only: full-line comments, identifier fragments
-        # like ``asserted_count``, and unittest methods such as ``assertEqual``
-        # must not satisfy the gate that the diagnostic text below promises.
+        # Ignore commented assertions and identifiers such as asserted_count.
         for line in text_str.splitlines():
             stripped = line.strip()
             if not stripped or stripped.startswith("#"):
@@ -243,11 +226,12 @@ def check_has_assert_in_tc(workspace, report, target_tc_prefix="", ignore_tc_pre
             return True, "All test cases have assert statements."
         failed_str = list_str_abbr(failed_tc)
         return False, {
-            "error": f"[Missing Assertions] The following {len(failed_tc)} test cases do not contain assert statements: {failed_str}. "
-            + "[Problem] Every test case MUST contain at least one assert statement to verify DUT behavior, otherwise it cannot be determined whether the test truly passes. "
-            + "[Solution] Add assertions in test functions, format: assert output == expected_output, 'error description'. "
-            + "You can also use 'with pytest.raises(ExpectedException): ...' to verify exceptions. "
-            + "Note: Do not use 'self.assertEqual' or other unittest methods; this framework only supports assert and pytest.raises.",
+            "error": (
+                f"[Missing Assertions] {len(failed_tc)} test cases lack assertions: {failed_str}. "
+                "Check the expected behavior in each test with a concrete assertion such as "
+                "`assert output == expected_output` or `with pytest.raises(ExpectedException):` "
+                "for an expected exception. Rerun the affected tests."
+            ),
         }
     except Exception as e:
         warning(f"check_has_assert_in_tc error: {e}")
@@ -266,8 +250,7 @@ def is_run_report_pass(report, stdout, stderr):
         "error": (
             "[Run Failed] Test execution or report generation failed. Read STDERR and "
             "STDOUT, fix the first concrete error at its reported file and line, then "
-            "rerun the same tests. Do not edit the Bug document until "
-            "run_test_success is true."
+            "rerun the same tests."
         ),
         "STDOUT": stdout,
         "STDERR": stderr,

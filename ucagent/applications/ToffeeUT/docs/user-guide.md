@@ -69,7 +69,7 @@ make continue_Adder CFG=custom.yaml BACKEND=opencode
 
 `init_<DUT>`、`test_<DUT>`、`test_multi_<DUT>` 和 `test_with_master_<DUT>` 统一使用 `APPLICATION`，默认 `toffee-ut:ut`。准备阶段将 `SRC/<DUT>`（默认 `examples/<DUT>`）中的原始输入复制到 `CWD/<DUT>/`，例如 `workspace/Adder/Adder/`。已有工程保持原布局。编译由工作流通过 `BuildToffeeDUT` 执行。ToffeeUT 的 `PREPARE_OPTIONS`（CLI 的 `--options`）只接受空 JSON 对象 `{}`，可直接省略。Verilator 是默认仿真器；需要指定仿真器、RTL、顶层、包含路径等时，在 `CFG` 中登记 `runtime_options.ut_native_build_recipe`。见[仿真器指南](../../../../docs/content/02_usage/15_simulators.md)。
 
-`continue_<DUT>` 直接打开原工作区，不再复制输入。启动和续跑应使用相同的 `CWD`、`CFG`、`APPLICATION` 和输出目录；`OUTPUT=verification` 会传入 `--output verification`，未指定时使用工作流或配置文件中的输出目录（ToffeeUT 默认 `ut_project`）。旧 UnitTest 工作区的迁移方式见 [UnitTest 迁移说明](../../UnitTest/README.md)。
+`continue_<DUT>` 直接打开原工作区，不再复制输入。启动和续跑应使用相同的 `CWD`、`CFG`、`APPLICATION` 和输出目录；`OUTPUT=verification` 会传入 `--output verification`，未指定时使用工作流或配置文件中的输出目录（ToffeeUT 默认 `ut_project`）。
 
 `make multi` 默认项目根为 `./workspace`，用 `MULTI_WORKSPACE` 切换项目；默认从启动目录及项目根发现源码；在对话中输入“对 examples/Adder 进行 ToffeeUT 验证”即可直接使用仓库示例。其他来源根可通过 `multi.global.policy.workspace_roots` 配置。它是 Global 交互入口，不指定初始任务时等待用户输入；`MULTI_TASK_WORKFLOW` 选择初始任务工作流，`MULTI_WORKFLOW` 只限制目录。`test_multi_<DUT>` 则使用 `APPLICATION` 选择初始任务，任务产物位于 Global 创建的子工作区。
 
@@ -99,7 +99,7 @@ ucagent /abs/workspace MyDUT --output ut_project \
 
 `adopt` 只盘点与本次任务有关的资料和成果，在 `ut_project/docs/reviews/<DUT>-adoption.md` 提出工作范围、依赖和复验建议，最后等待人工确认。它不初始化工程、不构建或运行测试。确认后由操作者按商定的范围另行启动 `ut`。
 
-`adopt` 和未限定阶段的 `ut` 共用默认进度文件。在两者之间切换时，先把 `.ucagent/ucagent_info.json` 另存到 workspace 外，再传 `--no-history`。该选项只禁止加载旧进度，后续仍会写入本次进度。已退役的 UnitTest 须按[迁移说明](../../UnitTest/README.md)准备新工作区。
+`adopt` 和未限定阶段的 `ut` 共用默认进度文件。在两者之间切换时，先把 `.ucagent/ucagent_info.json` 另存到 workspace 外，再传 `--no-history`。该选项只禁止加载旧进度，后续仍会写入本次进度。
 
 如果任务目标和验收范围已明确，可以直接用 `ut` 的任务选择配置，不必先跑 `adopt`：
 

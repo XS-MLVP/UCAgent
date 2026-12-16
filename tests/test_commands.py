@@ -207,7 +207,7 @@ def test_help_uses_explicit_catalog_and_aliases(registry, tmp_path):
     rows = registry.execute("help", session).data
     assert len({row["name"] for row in rows}) == len(rows)
     assert all(row["summary"] and row["owner"] for row in rows)
-    assert not {"export_agent", "p", "where", "waveform_replay"} & {row["name"] for row in rows}
+    assert not {"export_agent", "p", "where"} & {row["name"] for row in rows}
     json.dumps(rows)
 
 

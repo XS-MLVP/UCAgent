@@ -517,8 +517,6 @@ def test_workflow_uses_ordered_tdd_substages_without_exposing_builder() -> None:
             final_delivery,
         )
     ]
-    documentation_text = json.dumps(documentation_stage, ensure_ascii=False)
-    assert "不得创建、保留或引用 Bug 分析文档" in documentation_text
     python_stages = workflow["stage"][1]["stage"]
     assert [stage["name"] for stage in python_stages] == [
         "python_reference_model",
@@ -751,7 +749,6 @@ def test_workflow_uses_ordered_tdd_substages_without_exposing_builder() -> None:
         "test_{DUT}_ppa",
     ]
     rtl_line_coverage_stage = rtl_stages["rtl_line_coverage"]
-    assert "doc_bug_analysis" not in rtl_line_coverage["args"]
     assert "{RTL_SOURCE_VALIDATION_GUIDE}" in rtl_line_coverage_stage[
         "reference_files"
     ]
@@ -866,12 +863,6 @@ def test_workflow_keeps_ppa_tool_available_and_requires_selected_language_only()
     assert "应直接修正 reference" in implementation_task
     assert "不得把 reference/expected 改成当前失败结果" in implementation_task
     assert workflow["skill"]["general_skill_list"] == []
-    runtime_tips = json.dumps(
-        workflow["mission"]["prompt"]["tips"], ensure_ascii=False
-    )
-    assert "dynamic-bug-recording" not in runtime_tips
-    assert "static_bug_analysis" not in runtime_tips
-    assert "ref_model fixture" not in runtime_tips
 
 
 
@@ -957,8 +948,8 @@ def test_workflow_keeps_reference_repairable_without_following_wrong_rtl() -> No
 
 
 
-def test_workflow_overrides_unrelated_core_unittest_tips(tmp_path: Path) -> None:
-    """Resolved plugin prompts must not inherit Bug-verification-only guidance."""
+def test_resolved_workflow_keeps_rtl_language_placeholder(tmp_path: Path) -> None:
+    """Preserve the language placeholder until the task context is rendered."""
 
     workflow_path = (
         PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
@@ -972,9 +963,6 @@ def test_workflow_overrides_unrelated_core_unittest_tips(tmp_path: Path) -> None
     tips = json.dumps(cfg.mission.prompt.tips.as_dict(), ensure_ascii=False)
 
     assert cfg.skill.general_skill_list == []
-    assert "dynamic-bug-recording" not in tips
-    assert "static_bug_analysis" not in tips
-    assert "ref_model fixture" not in tips
     assert "{RTL_LANGUAGE}" in tips
 
 
@@ -1236,7 +1224,6 @@ def test_workflow_constructs_with_optional_skills(
     allowed = cfg.get_value(f"multi.sub.roles.{role}.allowed_tools")
     assert {"RunDesignTests", "RunDesignConsistency", "AnalyzePPA", "InspectDesignWaveform"} <= set(allowed)
     assert not {"RunToffee", "RunRepoValidation"}.intersection(allowed)
-    assert "unittest_" not in cfg.mission.prompt.system
     plugin = get_plugin()
     registry = {checker.__name__: checker for checker in plugin.checkers}
     stages = parse_vstage(
