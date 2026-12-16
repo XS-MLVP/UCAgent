@@ -91,22 +91,46 @@ fixture 阶段的 `Check` 核对根 `conftest.py` 的注册、公开名称（含
 ```python
 """Check two accepted entries against the independent input history."""
 
+from types import SimpleNamespace
+
 import pytest
+from toffee import ScoreboardMismatch
+
+
+def check_resume(ut_check, accepted, responses):
+    """Match every dequeued identity and value against the accepted FIFO history."""
+    observed = [(item.uid, item.payload) for item in responses]
+    ut_check("M-RESUME", expected=accepted, actual=observed)
+
+
+@pytest.mark.selftest
+@pytest.mark.envcheck
+def test_resume_comparison(ut_check):
+    """Reject reordered and duplicated responses even when the count is correct."""
+    accepted = [(0, 0x12), (1, 0xA7)]
+    first = SimpleNamespace(uid=0, payload=0x12)
+    second = SimpleNamespace(uid=1, payload=0xA7)
+    check_resume(ut_check, accepted, [first, second])
+    for wrong in ([second, first], [first, first]):
+        with pytest.raises(ScoreboardMismatch, match="M-RESUME"):
+            check_resume(ut_check, accepted, wrong)
 
 
 @pytest.mark.scenario("Q-BACKPRESSURE")
 async def test_order_after_backpressure(env, ut_check):
     """Exercise a legal pause, compare each response and settle all obligations."""
     await env.reset()
-    values = [0x12, 0xA7]
-    for uid, value in enumerate(values):
+    accepted = []
+    for uid, value in enumerate([0x12, 0xA7]):
         await env.offer(uid=uid, payload=value)
+        accepted.append((uid, value))
     await env.backpressure(cycles=3)
-    for uid, expected in enumerate(values):
-        response = await env.receive(timeout_cycles=20)
-        ut_check("M-RESUME", expected=(uid, expected), actual=(response.uid, response.payload))
+    responses = [await env.receive(timeout_cycles=20) for _ in accepted]
+    check_resume(ut_check, accepted, responses)
     await env.finish(timeout_cycles=40, observe_cycles=2)
 ```
+
+上例的 `offer` 在真实接受后返回，`receive` 返回不可变快照。仅 FIFO 合同要求按此顺序比较。允许乱序时按合同身份配对；固定时序按输入划分窗口，保留静默拍；允许等待或取消时只核对相应的时间界限和终态。
 
 不能用“等到结果等于 expected 才读”的轮询选择有利样本；应在合同规定时刻读取首个
 响应。`finish` 不得自动补响应、复位或发出尚未授权的计划来清债。
@@ -115,6 +139,7 @@ async def test_order_after_backpressure(env, ut_check):
 
 给关键 checker 做合法对照和单一错误对照：错字段、错身份、丢响应、重复响应、零
 接受或接受后不完成。错误对照应在预定检查点被识别，不能被 setup error 偶然挡住。
+把对照放在共用的采样解码、过滤或汇总之前，走与功能测试相同的路径。若合同要求逐笔对应，保持总数不变而交换归属；若要求固定时刻，保持内容不变而移动响应。只验证比较器能区分两个常量，无法发现比较前丢失的信息。
 自检使用 `@pytest.mark.selftest`，其结果不计入 DUT 功能覆盖；模块实现自检归其 tests，
 真正共享自检归 shared/tests。
 分阶段验收另按测试目标加标记：环境自检 `@pytest.mark.envcheck`，独立模型自检

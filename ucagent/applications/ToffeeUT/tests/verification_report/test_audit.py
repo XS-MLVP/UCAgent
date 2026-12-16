@@ -535,7 +535,67 @@ def test_unproved_scope_never_becomes_a_pass(project, checked_evidence, contract
     else:
         checked_evidence["manifest"]["artifacts"][0]["build"]["name"] = "DUTOther"
         case["native_duts"][0]["class"] = "DUTOther"
-    assert delivery_data(project, "Block", "ut_project")["status"] == "INCOMPLETE"
+    data = delivery_data(project, "Block", "ut_project")
+    assert data["status"] == "INCOMPLETE"
+    if gap == 'scope':
+        assert data['checkpoints']['C1']['status'] == 'INCOMPLETE' and data['progress']['percent'] == 100
+    elif gap in {'basis', 'uncertain'}:
+        assert data['checkpoints']['C1']['status'] == 'UNCERTAIN'
+
+
+def test_excluded_checkpoint_is_distinct_from_an_open_gap(project, checked_evidence, contract_writer):
+    """An out-of-scope boundary is not an unanswered DUT obligation, even with an open basis."""
+    root = project / 'ut_project/docs/spec'
+    design = read_spec(root / 'design/Block.md', 'design', 'Block')
+    design['requirements'].append({**design['requirements'][0], 'id': 'R2', 'basis': 'open',
+                                   'next_action': 'Confirm upstream reset ownership'})
+    design['behavior_groups'][0]['requirements'].append('R2')
+    design['checkpoints'].append({**design['checkpoints'][0], 'id': 'C2', 'requirement': 'R2'})
+    contract_writer(root / 'design/Block.md', design)
+    path = root / 'verification/Block.md'
+    plan = read_spec(path, 'verification', 'Block')
+    for scope, status, verdict in [('out-of-domain', 'out-of-domain', 'EXCLUDED'), ('deferred', 'gap', 'UNCERTAIN')]:
+        plan['scenarios'].append({**plan['scenarios'][0], 'id': scope, 'requirement': 'R2',
+                                  'status': scope, 'reason': 'Check reset ownership'})
+        plan['behavior_matrix'].append({'id': scope, 'scenario': scope, 'checkpoint': 'C2', 'outcome': 'reset',
+                                        'status': status, 'reason': 'Check reset ownership'})
+        contract_writer(path, plan)
+        data = delivery_data(project, 'Block', 'ut_project')
+        assert data['progress']['checkpoint_results'] == {'PASS': 1, verdict: 1}
+        assert data['progress']['planned'] == 1 and data['status'] == 'INCOMPLETE'
+
+
+@pytest.mark.parametrize('role,comparisons', [('random', {}), ('api', {'M1': 'PASS'})])
+def test_unmapped_native_failure_requires_review_without_inventing_a_cell_failure(
+        project, checked_evidence, role, comparisons):
+    """A counterexample cannot silently coexist with a clean checkpoint, regardless of test role."""
+    cases = checked_evidence['cases']['cases']
+    node, directed = next(iter(cases.items()))
+    other = f'{node}[{role}]'
+    failed = cases[other] = deepcopy(directed)
+    failed.update(status='FAIL', roles=[role])
+    failed['phases']['call'].update(outcome='failed', comparisons=comparisons, failure='Late response')
+    cases[node + '[control]'] = {**deepcopy(directed), 'selftest': True}
+    cfg = Config({'write_dirs': ['ut_project'], 'un_write_dirs': [], 'runtime_options': {'ut_line_coverage': False}})
+    result = UTProject(workspace=str(project), project='ut_project', dut='Block', cfg=cfg)._run('summary')
+    assert result['status'] == 'FAIL' and result['checkpoints_for_review'] == ['C1']
+    assert result['case_counts']['functional'] == {'total': 2, 'outcomes': {'PASS': 1, 'FAIL': 1}}
+    docs = project / 'ut_project/docs'
+    data = json.loads((docs / 'delivery-summary.json').read_text())
+    assert data['checkpoints']['C1']['unmapped_failures'] == [other]
+    assert data['checkpoints']['C1']['status'] == 'INCOMPLETE' and not data['checkpoints']['C1']['cases']
+    assert data['matrix']['M1']['comparisons'] == ({node: 'PASS', other: 'PASS'} if comparisons else {node: 'PASS'})
+    assert data['progress']['cell_results'] == {'PASS': 1} and data['progress']['percent'] == 100
+    report = (docs / 'README.md').read_text()
+    link = re.search(r'Review same-scenario failures without a failed cell: \[C(\d+)\]\(#case-\1\)', report)
+    assert link and f'<summary>C{link[1]} · FAIL ·' in report
+    failed['selftest'] = True
+    assert delivery_data(project, 'Block', 'ut_project')['checkpoints']['C1']['status'] == 'PASS'
+    failed['selftest'] = False
+    failed['phases']['call']['comparisons'] = {'M1': 'FAIL'}
+    data = delivery_data(project, 'Block', 'ut_project')
+    assert data['checkpoints']['C1']['status'] == 'FAIL' and not data['checkpoints']['C1']['unmapped_failures']
+    assert data['progress']['cell_results'] == {'FAIL': 1}
 
 
 def test_same_scenario_and_ck_cannot_hide_an_unreached_outcome(project, checked_evidence, contract_writer):

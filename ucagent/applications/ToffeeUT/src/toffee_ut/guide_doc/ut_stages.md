@@ -174,6 +174,7 @@ reviews:
 `reason`，`tested` 需当前运行中带 `@pytest.mark.random` 的真实 DUT `nodeid`，且
 原生 fixture 的已声明 seed 与请求值一致。声明值仍不能独自证明 native argv 生效。
 用实际接受和比较记录核对 `random.observation`，写出相对定向用例新增的组合、未到达的范围及原因。固定种子不等于覆盖了边界；一次失败提前中止时，未执行的样本不能算已测。组合输入示例见 `guide_doc/ut_port_width_example.md`。
+随机反例与定向用例检查同一义务时，复用同一判据和对应的 `ut_check` 单元。独立的新行为另列，不能借用相近的 id。对定向判据放过的反例，提取最小输入历史补测，复核时引用两侧节点与首次偏差。
 随机和原生覆盖一起收尾时，先定向运行随机场景，`random` 条目省略 `run`，由当前 `nodeid`
 的适用运行对账；合批全量发布后复核实际节点和 seed。
 原生覆盖阶段的 `line_coverage` 条目增加 `uncovered` 数组。本轮 `CoverageInfo` 返回的

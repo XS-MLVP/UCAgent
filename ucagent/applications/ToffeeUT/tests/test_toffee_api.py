@@ -181,6 +181,31 @@ def test_only_selected_installed_reference_is_returned(tool, monkeypatch, tmp_pa
     assert tool.invoke({**request, 'section': '4'})['error_code'] == 'UT_API_SECTION_UNAVAILABLE'
 
 
+def test_queue_guide_checks_identity_and_order_in_the_actual_receive_path(project):
+    """Run the guide controls and inject equal-count corruptions at the consumer boundary."""
+    from toffee_ut.simulation.pytest_runner import current_run, run_tests
+
+    guide = Path(__file__).parents[1] / 'src/toffee_ut/guide_doc/ut_environment.md'
+    test = project / 'ut_project/testbenches/block/tests/test_contract.py'
+    test.write_text(guide.read_text().split('```python\n')[-1].split('```')[0] + '''
+from unittest.mock import AsyncMock
+
+@pytest.fixture(params=[(0, 1), (1, 0), (0, 0)], ids=['fifo', 'reordered', 'duplicate'])
+def env(request):
+    """Deliver the same number of responses in each mode."""
+    entries = [SimpleNamespace(uid=0, payload=0x12), SimpleNamespace(uid=1, payload=0xA7)]
+    return SimpleNamespace(reset=AsyncMock(), offer=AsyncMock(), backpressure=AsyncMock(), finish=AsyncMock(),
+                           receive=AsyncMock(side_effect=[entries[i] for i in request.param]))
+''')
+    result = run_tests(project, 'Block')
+    assert result['ok'] and result['tests'] == {'PASS': 2, 'FAIL': 2}, result
+    cases = current_run(project, 'ut_project', 'Block', full=True)['cases']['cases']
+    assert {node.split('::')[-1] for node, c in cases.items() if c['selftest'] and c['status'] == 'PASS'} == {
+        'test_resume_comparison'}
+    assert {node.split('[')[-1].rstrip(']'): c['phases']['call']['comparisons']['M-RESUME']
+            for node, c in cases.items() if not c['selftest']} == {'fifo': 'PASS', 'reordered': 'FAIL', 'duplicate': 'FAIL'}
+
+
 def test_seeded_guide_exercises_both_orders_and_carry_boundaries(project):
     """Run the documented nodes with an asymmetric response stub, not a hardware verdict."""
     from toffee_ut.simulation.pytest_runner import current_run, run_tests
