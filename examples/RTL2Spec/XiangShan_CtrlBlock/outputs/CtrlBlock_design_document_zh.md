@@ -59,7 +59,7 @@ FIG-DISPATCH｜前端指令怎样到达发射队列？｜条件：DefaultConfig 
 | 前端交换 | 交换取指输入、解析、提交及重定向反馈 | 前端 / FTQ / CtrlBlock | 输入、输出 | 送指令与反馈 | 区分指令组接收、解析通知、提交通知和重定向，不能互作完成信号 |
 | 分支解析输入 | 接收分支执行结果 | 分支执行单元 / CtrlBlock | 输入 | 分支解析 | 各 lane 为 Valid 通知；valid 为零时不要消费载荷 |
 | CSR 输入 | 提供单步、融合与异常上下文 | CSR 模块 / CtrlBlock | 输入 | 运行时配置 | 单步、融合使能和异常信息不构成 MMIO 总线 |
-| 发射队列 | 向发射队列派发微操作并通知冲刷 | 整数、浮点和向量发射队列 / CtrlBlock | 输入、输出 | 派发 / 冲刷 | 微操作以各通道 ready 与 valid 同时有效接受；flush 是独立通知 |
+| 发射队列 | 向发射队列派发微操作并通知冲刷 | CtrlBlock / 整数、浮点和向量发射队列 | 输入、输出 | 派发 / 冲刷 | 按通道检查 valid，按队列检查 ready，两者同沿有效才记接受；flush 是独立通知 |
 | 访存队列反馈 | 返回访存队列释放与恢复信息 | 加载 / 存储队列 / CtrlBlock | 输入 | 出队和恢复 | 分别解释 LQ/SQ 出队、恢复指针和 stall |
 | 访存控制 | 与访存侧交换分配与 WFI 信息 | 访存侧 / CtrlBlock | 输入、输出 | 队列分配与 WFI | 分配、WFI 与实际访存返回是不同事件 |
 | 派发反馈 | 提供派发所需的资源反馈 | 调度与执行侧 / CtrlBlock | 输入 | 资源可用性 | 占用、唤醒与取消属于不同反馈，不代表 ROB 提交 |
@@ -88,7 +88,7 @@ FIG-DISPATCH｜前端指令怎样到达发射队列？｜条件：DefaultConfig 
 | 前端交换 | FTQ 分支解析 | 对应解析通道有效时通知 | 组合稳定后比较同槽指针、方向及目标；无附加寄存周期 | 无效时忽略载荷；解析不一定是误预测或重定向 | DUT 同槽转发；FTQ 仅在该槽有效时解释载荷 | P-RESOLVE、E-SRC-RESOLVE |
 | 前端交换 | FTQ 普通提交通知 | ROB 提交、至少一个提交槽有效且当拍无 ROB 冲刷 | 与来源相隔一拍；有效时采样选中的 FTQ 指针 | 冲刷抑制新普通通知，不据此抹去前一拍已产生的通知 | DUT 按槽选择；FTQ 不将其与独立的调用/返回通知合并计数 | P-COMMIT、E-SRC-COMMIT |
 | 前端交换 | FTQ 重定向通知 | FTQ 路径选中且有效时通知 | 以各来源的采样点核对目标；孤立 ROB 异常见 FIG-ROB-FLUSH | 使旧路径失效；不保证所有来源具有相同延迟 | DUT 提供选择后的目标和标志；FTQ 不把通知视作提交 | P-REDIRECT、E-SRC-REDIRECT |
-| 发射队列 | 整数、浮点和向量微操作 | 选中的队列通道在采样沿同时有效且就绪 | 核对当前通道的微操作载荷和 ROB 标识 | 未就绪时不计作接受；不假定任意背压下的固定等待或通道选择 | DUT 提供派发输出；队列提供就绪；跨模块竞争与稳定性边界见 OPEN-HIER | P-DISPATCH、E-ISSUE-OUT |
+| 发射队列 | 整数、浮点和向量微操作 | 本通道有效且所属队列就绪 | 逐通道核对微操作载荷和含环绕位的 ROB 标识 | 未就绪时不计接受；不假设等待拍数或通道选择固定 | DUT 提供逐通道有效位，队列提供分组就绪；跨模块竞争与稳定性边界见 OPEN-HIER | P-DISPATCH、E-ISSUE-OUT、E-REL-DISPATCH |
 | 发射队列 | 后端冲刷 | 所选后端重定向有效时通知 | 独立于微操作握手观察；与数据通路的再寄存版本分开 | 取消受影响的年轻操作；不能把冲刷算作一次发射 | DUT 发出所选重定向；接收方按标识判断受影响操作 | P-REDIRECT、E-ISSUE-OUT |
 
 ### 关键资源与冲突
@@ -139,7 +139,7 @@ FIG-ROB-FLUSH｜一次 ROB 异常冲刷何时到达各观察点？｜条件：De
 | 场景 | 触发与观测条件 | 接受或完成判定 | 图号 | 行为与证据 |
 | --- | --- | --- | --- | --- |
 | 正常 | 无冲刷，单条整数操作经译码及派发，目标队列提供就绪 | 入口接受和派发接受分别记账；后者是实际满足有效且就绪的采样沿 | FIG-DISPATCH-READY | P-DISPATCH、E-PIPE-DISPATCH、E-ISSUE-OUT |
-| 对照 | 同一类操作，目标队列不就绪时暂停派发选择，再恢复就绪 | 未就绪时不记该通道接受；恢复后仍等实际握手，不推断固定拍数或未证实的载荷保持 | FIG-DISPATCH-WAIT | P-DISPATCH、E-PIPE-DISPATCH、E-ISSUE-OUT |
+| 对照 | 保持同一类操作，先阻塞所有可选目标队列，再恢复就绪 | 未就绪时不记接受；恢复后仍等实际握手，不推断固定拍数或未证实的载荷保持 | FIG-DISPATCH-WAIT | P-DISPATCH、E-REL-DISPATCH、E-ISSUE-OUT |
 
 ```rtl-events
 {"events":[["入口采样沿","前端交换","记录一条已接受的有效指令"],["选源后","译码及派发","跟踪该微操作的有效与标识"],["首次共同有效沿","目标发射队列","有效且就绪，记一次接受"]]}
@@ -148,10 +148,10 @@ FIG-ROB-FLUSH｜一次 ROB 异常冲刷何时到达各观察点？｜条件：De
 FIG-DISPATCH-READY｜正常时哪一步才算发射队列接受？｜条件：DefaultConfig，单条非融合整数操作，无冲刷，目标队列就绪｜结论：入口和发射队列接受是独立观察点；间隔不写固定拍数，本图为 RTL 推导｜依据：P-DISPATCH, E-SRC-INPUT, E-PIPE-DISPATCH, E-ISSUE-OUT
 
 ```rtl-events
-{"events":[["入口采样沿","前端交换","单独记录入口接受"],["反馈阻止接受","整数发射队列","该队列没有握手，不记接受"],["就绪恢复","派发与发射队列","继续观察选中通道和操作标识"],["若发生共同有效沿","目标发射队列","仅在实际握手时记一次接受"]]}
+{"events":[["入口采样沿","前端交换","单独记录入口接受"],["候选队列均受阻","派发","记录等待，不计接受"],["队列恢复就绪","整数发射队列","仅有就绪仍不计接受"],["通道有效且组就绪","目标发射队列","按微操作标识记一次接受"]]}
 ```
 
-FIG-DISPATCH-WAIT｜就绪撤销后，什么时候才可以记账？｜条件：同类操作，无冲刷，整数队列先不可接受再恢复资源；不假定选择不变｜结论：未就绪不算接受，恢复资源也不等同完成；未知等待无固定拍数，本图为 RTL 推导｜依据：P-DISPATCH, E-PIPE-DISPATCH, E-ISSUE-OUT
+FIG-DISPATCH-WAIT｜队列恢复就绪就能记为接受吗？｜条件：单条非融合整数操作，无冲刷；可选队列先受阻再恢复，不固定选路｜结论：恢复就绪时仍须检查通道有效位；两者可以同沿成立，图中事件不代表固定拍数。本图为 RTL 推导｜依据：P-DISPATCH, E-REL-DISPATCH, E-ISSUE-OUT
 
 ### P-INPUT：前端接收与暂存
 
@@ -175,15 +175,15 @@ FIG-DISPATCH-WAIT｜就绪撤销后，什么时候才可以记账？｜条件：
 
 **处理过程**：重命名和派发分别处理槽有效、融合清除与 move；派发输出按队列类型分送，不以重命名输入脉冲代替派发成功。
 
-**输出与状态结果**：发射队列的 valid、payload 来自派发，ready 返回对应派发通道。
+**输出与状态结果**：每条微操作通道分别输出有效位和载荷。派发按队列读取组内首个入队口的就绪反馈，用它判断本组是否受阻。
 
-**时延与顺序**：只在该通道 valid 与 ready 同时为真时计一次接受；不能为入口到发射承诺固定延迟。
+**时延与顺序**：本通道有效且所属队列就绪时，按该通道记一次接受。不能把一组的就绪脉冲计作一条微操作，也不能为入口到发射承诺固定延迟。
 
-**边界与恢复**：冲刷时取消受影响的旧路径；满队列时不能将仅有 valid 的周期计作成功。
+**边界与恢复**：冲刷时取消受影响的旧路径。队列阻塞可直接抑制派发输出的有效位；只观察输出有效且队列未就绪，可能漏掉在派发端等待的操作。
 
 **配置裁剪**：单步或融合使能关闭时禁止融合；不是删除当前端口的构建时配置。
 
-**证据**：E-SRC-DISPATCH、E-RTL-DISPATCH、E-AUX-DISPATCH、E-REL-FUSIONDECODER、E-CHECK-DISPATCH-2、E-REL-DISPATCH、E-PIPE-DISPATCH、E-ISSUE-OUT。涉及子模块整体行为的判定界限见 OPEN-HIER。
+**证据**：E-SRC-DISPATCH、E-RTL-DISPATCH、E-PORT-DISPATCH、E-PORT-ISSUE-LANES、E-AUX-DISPATCH、E-REL-FUSIONDECODER、E-CHECK-DISPATCH-2、E-REL-DISPATCH、E-PIPE-DISPATCH、E-ISSUE-OUT。涉及子模块整体行为的判定界限见 OPEN-HIER。
 
 ### P-REDIRECT：重定向选择与分拍冲刷
 
@@ -229,7 +229,7 @@ FIG-DISPATCH-WAIT｜就绪撤销后，什么时候才可以记账？｜条件：
 
 **边界与恢复**：valid 低时忽略载荷，不凭旧目标判断发生新解析。
 
-**配置裁剪**：解析通道数量取自当前展开，不能从一个 lane 的例子推断所有配置。
+**配置裁剪**：本实例有 0、1、2 三路解析输入，分别接到 FTQ 的同号输出。通道数不外推至其他配置。
 
 **证据**：E-SRC-RESOLVE、E-RTL-RESOLVE、E-AUX-RESOLVE。涉及子模块整体行为的判定界限见 OPEN-HIER。
 
@@ -258,7 +258,7 @@ FIG-DISPATCH-WAIT｜就绪撤销后，什么时候才可以记账？｜条件：
 | PARAM-CORE | 香山顶层配置 | DefaultConfig / 单核 | 构建时；不由软件改写 | E-CONFIG |
 | PARAM-FUSION | 融合许可 | 受单步和融合使能控制 | 运行时门控，不表示端口消失 | E-FUSION |
 | PARAM-FRONT-LANES | 展开的前端指令输入槽 | 8 槽（0–7） | 来自当前 RTL 声明，不代表每拍都接受八条 | E-PORT-FRONT-LANES |
-| PARAM-ISSUE-LANES | 展开的发射微操作通道 | 整数 22、浮点 8、向量 8 | 按当前 RTL 的三组 valid 索引计数，不当作同时接受数 | E-PORT-ISSUE-LANES |
+| PARAM-ISSUE-LANES | 展开的发射微操作通道 | 整数 22、浮点 8、向量 8 | 共 38 条有效位，对应 11、4、4 组就绪反馈；不代表同拍吞吐量 | E-PORT-ISSUE-LANES、E-REL-DISPATCH |
 
 ### 配置对接口的影响
 
@@ -267,13 +267,15 @@ FIG-DISPATCH-WAIT｜就绪撤销后，什么时候才可以记账？｜条件：
 | PARAM-CORE | 香山顶层 DefaultConfig | 前端交换、发射队列 | 当前交付为一个核实例的端口及逻辑，不是多核汇总 | 只核对该构建 | E-CONFIG |
 | PARAM-FUSION | CSR 运行时输入，不是构建默认值 | CSR 输入、发射队列 | 控制能否融合；不增删已生成的端口 | 只核对融合许可；不以此确定吞吐 | E-FUSION |
 | PARAM-FRONT-LANES | 当前展开的前端信号索引 | 前端交换 | 槽 0 至 7 各有有效位；按前缀判断，不按端口数计接受 | 其他配置未展开 | E-PORT-FRONT-LANES |
-| PARAM-ISSUE-LANES | 当前展开的整数、浮点和向量通道索引 | 发射队列 | 分类别匹配有效和队列就绪；这些数不是同拍吞吐保证 | 其他配置未展开 | E-PORT-ISSUE-LANES |
+| PARAM-ISSUE-LANES | 当前展开的整数、浮点和向量通道索引 | 发射队列 | 各类分别从 0 起每两路为一组，按偶数索引定位就绪反馈 | 其他配置未展开 | E-PORT-ISSUE-LANES、E-REL-DISPATCH |
 
 ## 信号说明
 
 ### 分组信号与端口索引
 
 共 2870 个端口；Generated 表示本实例存在，不表示运行时一定有效。
+
+**发射队列接线示例**：整数通道 0 和 1 分别使用 `io_toIssueBlock_intUops_0_valid` 与 `io_toIssueBlock_intUops_1_valid`，共同参考 `io_toIssueBlock_intUops_0_ready`。本实例没有单独的通道 1 就绪输入。监视器应先按队列分组，再按通道采样（E-PORT-DISPATCH、E-RTL-DISPATCH、E-REL-DISPATCH）。
 
 | IO-ID | 正文逻辑接口 | 源字段 / 端口分组 | 定义位置 | 方向 / 位宽 | 配置状态 | 精确 RTL I/O | 协议 / 对端 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -3205,7 +3207,7 @@ FIG-DISPATCH-WAIT｜就绪撤销后，什么时候才可以记账？｜条件：
 | RTL 生成状态 | success |
 | RTL 证据 | outputs/evidence/manifest.json；2870 ports |
 | 设计图数 | 5 |
-| 生成日期 | 2026-12-15 |
+| 生成日期 | 2026-12-16 |
 
 | 范围或条件 | 裁定 | 理由 / 证据 |
 | --- | --- | --- |
@@ -3220,12 +3222,13 @@ FIG-DISPATCH-WAIT｜就绪撤销后，什么时候才可以记账？｜条件：
 | --- | --- | --- | --- | --- |
 | E-RTL-PORTS | RTL | `outputs/evidence/ports.csv:1-20` | aa6b5203 / DefaultConfig | 全量以同文件 2870 条端口数据及各行定义位置为准 |
 | E-PORT-FRONT-LANES | RTL | `outputs/evidence/ports.csv:6-202` | aa6b5203 / DefaultConfig | 前端有效槽位 0–7 |
-| E-PORT-ISSUE-LANES | RTL | `outputs/evidence/ports.csv:435-2048` | aa6b5203 / DefaultConfig | 三组数据通道 valid 的完整索引范围 |
+| E-PORT-ISSUE-LANES | RTL | `outputs/evidence/ports.csv:435-2048` | aa6b5203 / DefaultConfig | 整数、浮点、向量三类的 valid 与偶数索引 ready 分布 |
+| E-PORT-DISPATCH | RTL | `outputs/evidence/CtrlBlock.sv:480-512` | aa6b5203 / DefaultConfig | 首组整数通道的就绪、有效及通道 0 的 ROB 标识 |
 | E-CHECK-INPUT-1 | RTL | `outputs/evidence/CtrlBlock.sv:7534-7582` | aa6b5203 / DefaultConfig | 缓冲与前端各槽未接收条件 |
 | E-CHECK-INPUT-2 | RTL | `outputs/evidence/CtrlBlock.sv:7688-7707` | aa6b5203 / DefaultConfig | 旧缓冲与前端直接输入的选择 |
 | E-REL-FUSIONDECODER | Scala | `third_party/XiangShan/src/main/scala/xiangshan/backend/decode/FusionDecoder.scala:552-572` | aa6b5203 / DefaultConfig | 配对接受与运行时使能的采样；SHA-256 `2cb6af53d1453639ca9a9c4c71150a81c770e66dd7dc9852218bdca19c91e91d` |
 | E-CHECK-DISPATCH-2 | Scala | `third_party/XiangShan/src/main/scala/xiangshan/backend/decode/FusionDecoder.scala:625-639` | aa6b5203 / DefaultConfig | 融合结果清除相邻槽位；SHA-256 `2cb6af53d1453639ca9a9c4c71150a81c770e66dd7dc9852218bdca19c91e91d` |
-| E-REL-DISPATCH | Scala | `third_party/XiangShan/src/main/scala/xiangshan/backend/dispatch/Dispatch.scala:637-659` | aa6b5203 / DefaultConfig | 各发射目标的就绪与选择；SHA-256 `6e43b69ee72477c0f721f59ae4094ba0a102c7cca3f43811c33d3e220bf3cd26` |
+| E-REL-DISPATCH | Scala | `third_party/XiangShan/src/main/scala/xiangshan/backend/dispatch/Dispatch.scala:593-659` | aa6b5203 / DefaultConfig | 按入队宽度分组，取组首就绪并用队列阻塞条件限制输出有效；SHA-256 `6e43b69ee72477c0f721f59ae4094ba0a102c7cca3f43811c33d3e220bf3cd26` |
 | E-CHECK-REDIRECT-1 | RTL | `outputs/evidence/CtrlBlock.sv:8749-8763` | aa6b5203 / DefaultConfig | 跨周期冲刷有效的寄存 |
 | E-REL-REDIRECTGENERATOR | Scala | `third_party/XiangShan/src/main/scala/xiangshan/backend/ctrlblock/RedirectGenerator.scala:27-39` | aa6b5203 / DefaultConfig | 候选年龄、冲刷筛选与寄存；SHA-256 `fd28ed517fb69286ef442ff401eb1787b0babd605dd05eb57572ba7b3d1329ae` |
 | E-CHECK-COMMIT-1 | RTL | `outputs/evidence/CtrlBlock.sv:37405-37422` | aa6b5203 / DefaultConfig | 前端普通提交和独立逐槽反馈 |
@@ -3239,7 +3242,7 @@ FIG-DISPATCH-WAIT｜就绪撤销后，什么时候才可以记账？｜条件：
 | E-RTL-INPUT | RTL | `outputs/evidence/CtrlBlock.sv:8734-8750` | aa6b5203 / DefaultConfig | 前端接收与暂存的实现观察点 |
 | E-AUX-INPUT | RTL | `outputs/evidence/CtrlBlock.sv:37457-37458` | aa6b5203 / DefaultConfig | 前端接收与暂存的实现观察点 |
 | E-SRC-DISPATCH | Scala | `third_party/XiangShan/src/main/scala/xiangshan/backend/CtrlBlock.scala:670-701` | aa6b5203 / DefaultConfig | 重命名、融合与派发的实现观察点 |
-| E-RTL-DISPATCH | RTL | `outputs/evidence/CtrlBlock.sv:25334-25348` | aa6b5203 / DefaultConfig | 重命名、融合与派发的实现观察点 |
+| E-RTL-DISPATCH | RTL | `outputs/evidence/CtrlBlock.sv:25334-25399` | aa6b5203 / DefaultConfig | 整数通道 0、1 的有效位及组首就绪连接 |
 | E-AUX-DISPATCH | RTL | `outputs/evidence/CtrlBlock.sv:37480-37490` | aa6b5203 / DefaultConfig | 重命名、融合与派发的实现观察点 |
 | E-SRC-REDIRECT | Scala | `third_party/XiangShan/src/main/scala/xiangshan/backend/CtrlBlock.scala:403-467` | aa6b5203 / DefaultConfig | 重定向选择与分拍冲刷的实现观察点 |
 | E-PIPE-DISPATCH | Scala | `third_party/XiangShan/src/main/scala/xiangshan/backend/CtrlBlock.scala:769-786` | aa6b5203 / DefaultConfig | 重命名输出到派发的流水连接 |
@@ -3252,7 +3255,7 @@ FIG-DISPATCH-WAIT｜就绪撤销后，什么时候才可以记账？｜条件：
 | E-AUX-COMMIT | RTL | `outputs/evidence/CtrlBlock.sv:16619-16625` | aa6b5203 / DefaultConfig | 写回过滤与 FTQ 提交的实现观察点 |
 | E-SRC-RESOLVE | Scala | `third_party/XiangShan/src/main/scala/xiangshan/backend/CtrlBlock.scala:878-890` | aa6b5203 / DefaultConfig | 分支解析直接反馈的实现观察点 |
 | E-RTL-RESOLVE | RTL | `outputs/evidence/CtrlBlock.sv:37358-37373` | aa6b5203 / DefaultConfig | 分支解析直接反馈的实现观察点 |
-| E-AUX-RESOLVE | RTL | `outputs/evidence/CtrlBlock.sv:37374-37389` | aa6b5203 / DefaultConfig | 分支解析直接反馈的实现观察点 |
+| E-AUX-RESOLVE | RTL | `outputs/evidence/CtrlBlock.sv:37374-37405` | aa6b5203 / DefaultConfig | 分支解析通道 1、2 的同号转发 |
 | E-SRC-LSQ | Scala | `third_party/XiangShan/src/main/scala/xiangshan/backend/CtrlBlock.scala:817-833` | aa6b5203 / DefaultConfig | 访存队列分配与恢复的实现观察点 |
 | E-RTL-LSQ | RTL | `outputs/evidence/CtrlBlock.sv:32498-32524` | aa6b5203 / DefaultConfig | 访存队列分配与恢复的实现观察点 |
 | E-AUX-LSQ | RTL | `outputs/evidence/CtrlBlock.sv:33032-33039` | aa6b5203 / DefaultConfig | 访存队列分配与恢复的实现观察点 |
@@ -3261,5 +3264,6 @@ FIG-DISPATCH-WAIT｜就绪撤销后，什么时候才可以记账？｜条件：
 | --- | --- | --- | --- | --- |
 | CHANGE-01 | Initial | 按本次构建的 RTL 核对接口和六类行为，补入边界图并关联验证观察点 | 全篇 | E-RTL-PORTS |
 | CHANGE-02 | Review | 按 Databook 重排章节；将首次派发步骤、同配置物理端口和接入限制分别归入使用流程、信号说明和集成注意事项 | 文档结构，未改变 RTL 或验证状态 | E-RTL-PORTS、E-ISSUE-OUT、OPEN-RUN |
+| CHANGE-03 | Review | 区分逐通道有效与分组就绪，补充受阻时的采样条件和第三路解析反馈 | 派发、分支解析与对应检查点 | E-REL-DISPATCH、E-PORT-ISSUE-LANES、E-AUX-RESOLVE |
 
-<!-- rtl2spec: {"config": "DefaultConfig", "date": "2026-12-15", "generation_status": "success", "module": "CtrlBlock", "rtl_sha256": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa", "template_version": "v14.0.0", "xiangshan_commit": "aa6b52033add528a504bdb2c2b726100d89f070a"} -->
+<!-- rtl2spec: {"config": "DefaultConfig", "date": "2026-12-16", "generation_status": "success", "module": "CtrlBlock", "rtl_sha256": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa", "template_version": "v14.0.0", "xiangshan_commit": "aa6b52033add528a504bdb2c2b726100d89f070a"} -->

@@ -16,12 +16,17 @@
 
 ## 本次生成与复现
 
-两个示例均从空输出目录开始，依次完成采证、文档编写、源码复核和最终验收。复现时可沿用[应用启动说明](../../ucagent/applications/RTL2Spec/README.md)，在启动 YAML 的 `runtime_options` 下设置 `rtl2spec_export_figures: true`，并选用下列输入。
+两个示例均使用 RTL2Spec `0.7.0` 和 `v14.0.0` 模板，从空输出目录重新采证，核对源码后修订原有文档并重新验收。复现时请按[应用启动说明](../../ucagent/applications/RTL2Spec/README.md)在两个独立的任务目录中初始化配置，不要直接在本示例的 `outputs/` 上运行。
 
-- GenericBlock 使用 `generic-design-document`。将上表中的两个输入文件放在工作区 `inputs/GenericBlock/` 下，保留 `WIDTH=32` 参数覆盖。工作流重新预处理 RTL，按此配置导出 5 个端口。离线评审时可从包内的[采证清单](GenericBlock/outputs/evidence/manifest.json)核对编译单元与参数，复现时使用上表链接的原始参数文件。[阶段记录](GenericBlock/outputs/logs/stages.jsonl)记录四个阶段。
-- CtrlBlock 使用 `xiangshan-design-document`。将香山源码固定到 `aa6b52033add528a504bdb2c2b726100d89f070a` 并初始化子模块，将 `rtl2spec.module` 设为 `CtrlBlock`、`template_overwrite.XS_CONFIG` 设为 `DefaultConfig`。保留原单核展开的 2,870 个端口证据，用当前流程重新验收 Databook 表格和派发对照图。详见[评审入口](XiangShan_CtrlBlock/README.md)。
+- **GenericBlock**：运行 `rtl2spec --init generic`，将[输入文件](GenericBlock/inputs/GenericBlock/)复制到新工作区的 `inputs/GenericBlock/`，保留 `WIDTH=32`。从[采证清单](GenericBlock/outputs/evidence/manifest.json)核对 5 个端口，再按[四沿示例](GenericBlock/outputs/GenericBlock_design_document_zh.md#初始化到首次结果)比较 32 位写入、保持与复位结果。
+- **CtrlBlock**：运行 `rtl2spec --init xiangshan`，设 `rtl2spec.module: CtrlBlock`、`template_overwrite.XS_CONFIG: DefaultConfig`。在新工作区 `third_party/XiangShan/` 准备提交 `aa6b52033add528a504bdb2c2b726100d89f070a` 的完整源码及递归子模块。示例只附评审所需的源码，不能直接用于构建。本次单核重新展开得到 2,870 个端口，分组就绪与派发采样见[评审入口](XiangShan_CtrlBlock/README.md)。
 
-复现仓库示例时显式设 `fmagent.enabled: false`：两份交付没有使用 FM-Agent 原生规格；新任务的默认值仍是开启。CtrlBlock 使用 `v14.0.0` 香山规格模板，GenericBlock 只示范启动和阅读成品。图示来自源码推导，仿真与形式化均为 `Unrun`。详见 [GenericBlock 验收记录](GenericBlock/outputs/validation.json)和 [CtrlBlock 验收记录](XiangShan_CtrlBlock/outputs/validation.json)。
+在两份 `rtl2spec.yaml` 中均设置 `fmagent.enabled: false`、`runtime_options.rtl2spec_export_figures: true`，保留 `toffee_ut.enabled: false`，再分别运行 `rtl2spec --config rtl2spec.yaml`。两例仅执行采证、文档编写、源码复核和最终验收。图示来自源码推导，仿真和形式化均为 `Unrun`。
+
+| 模块 | 文档工作流 | 阶段与验收记录 |
+| --- | --- | --- |
+| GenericBlock | `generic-design-document` | [四个阶段](GenericBlock/outputs/logs/stages.jsonl) · [最终验收](GenericBlock/outputs/validation.json) |
+| CtrlBlock | `xiangshan-design-document` | [四个阶段](XiangShan_CtrlBlock/outputs/logs/stages.jsonl) · [最终验收](XiangShan_CtrlBlock/outputs/validation.json) |
 
 需要把材料发给专家时，完成上述工作流后，从任务工作区取出 `outputs/<模块名>_ExpertReview.zip`。同目录的 `expert_review.json` 记录本次压缩包的 SHA-256。
 

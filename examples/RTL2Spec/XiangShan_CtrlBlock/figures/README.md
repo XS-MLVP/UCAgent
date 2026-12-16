@@ -35,13 +35,13 @@
 
 依据：P-DISPATCH, E-SRC-INPUT, E-PIPE-DISPATCH, E-ISSUE-OUT。[查看图源](FIG-DISPATCH-READY.events.json)
 
-## FIG-DISPATCH-WAIT：就绪撤销后，什么时候才可以记账？
+## FIG-DISPATCH-WAIT：队列恢复就绪就能记为接受吗？
 
-![就绪撤销后，什么时候才可以记账？](FIG-DISPATCH-WAIT.svg)
+![队列恢复就绪就能记为接受吗？](FIG-DISPATCH-WAIT.svg)
 
-条件：同类操作，无冲刷，整数队列先不可接受再恢复资源；不假定选择不变。结论：未就绪不算接受，恢复资源也不等同完成；未知等待无固定拍数，本图为 RTL 推导。
+条件：单条非融合整数操作，无冲刷；可选队列先受阻再恢复，不固定选路。结论：恢复就绪时仍须检查通道有效位；两者可以同沿成立，图中事件不代表固定拍数。本图为 RTL 推导。
 
-依据：P-DISPATCH, E-PIPE-DISPATCH, E-ISSUE-OUT。[查看图源](FIG-DISPATCH-WAIT.events.json)
+依据：P-DISPATCH, E-REL-DISPATCH, E-ISSUE-OUT。[查看图源](FIG-DISPATCH-WAIT.events.json)
 
 ## 专家参考草图（未核验，非实测）
 

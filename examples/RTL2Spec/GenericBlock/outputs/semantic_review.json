@@ -3,9 +3,9 @@
   "baseline": {
     "module": "GenericBlock",
     "config": "Generic",
-    "document_sha256": "595821e34d17273278b995e1406a5e2c2f8590e170fbc4aa2bad4cddb47b46a8",
-    "verification_plan_sha256": "9c39cfca9fa2bf865474fe732edba25969c8a76545c23e3b5e7c0800ff2be63c",
-    "manifest_sha256": "06040591625e3bd519a1f89e5f836f57a33e35b1974eba60b3259cc2798e18da",
+    "document_sha256": "961c3f3cc5aa448bf7736ceaf4752ecc2b97f1db77f787733b45f09a98bcec3d",
+    "verification_plan_sha256": "3d440d3a30e529bf6fca08919a0dd07e47aef2607484683960e2c46d07e7acc3",
+    "manifest_sha256": "ad7cd6b450085e0d1842d49e78d15691cda89af2bf0838e5c4c1465a88de6042",
     "sources": {
       "outputs/evidence/GenericBlock.sv": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6",
       "inputs/GenericBlock/rtl2spec.json": "84ee98184d1ab25d16bbfec7a40ba397146f841196265eee1de32edfb7e8a076",
@@ -13,14 +13,13 @@
       "outputs/evidence/GenericBlock.preprocessed.sv": "f9b6e9d0e58bfe42d7cc048ea122ef1953ce2ac01c2e6ede9de1ed5c9e286d42"
     },
     "behavior_fingerprints": {
-      "P-REGISTER-UPDATE": "fc7d4b85918da858400697c1ea4480f9a1908985c5fc188c577bc5a9a0a8f705"
-    },
-    "signature": "eb515691ea95ecc90f0ed1251d277f70133348b65a56f0d63c320e73f279cff1"
+      "P-REGISTER-UPDATE": "3718ce6f90d6d5aab9d408bf70ae742371cd04131220deae470f58ded9714c66"
+    }
   },
   "behaviors": [
     {
       "id": "P-REGISTER-UPDATE",
-      "fingerprint": "fc7d4b85918da858400697c1ea4480f9a1908985c5fc188c577bc5a9a0a8f705",
+      "fingerprint": "3718ce6f90d6d5aab9d408bf70ae742371cd04131220deae470f58ded9714c66",
       "fact_status": "asserted",
       "facts": [
         {
@@ -170,7 +169,7 @@
         },
         "verification_plan": {
           "status": "reviewed",
-          "conclusion": "CK-INPUT-KNOWN 约束本沿参与判定的输入。CK-WRITE-ACCEPT 与 CK-HOLD 分别比较采样输入和已知前值，COV-WRITE 与 COV-HOLD 按相应条件计数。CK-RESET-PRIORITY 区分沿间脉冲与跨沿清零，CK-COVER-RESET-ENABLE 覆盖复位压过同沿写入。COV-RESET-PRIORITY 仅在对应结果符合预期后计数。",
+          "conclusion": "CK-INPUT-KNOWN 只约束参与判定的输入。T1 按 CK-WRITE-ACCEPT 写入 0x55555555，T2 改变输入但禁写，按 CK-HOLD 比较全字。T3 同时复位和写入，按 CK-RESET-PRIORITY 检查全零，用 CK-COVER-RESET-ENABLE 覆盖冲突。T0 输入全零，不能独自证明复位优先。COV-WRITE、COV-HOLD 和 COV-RESET-PRIORITY 分别在相应检查通过后计数，沿间复位脉冲另行监视。",
           "evidence": [
             {
               "path": "outputs/evidence/GenericBlock.sv",

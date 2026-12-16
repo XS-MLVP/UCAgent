@@ -122,7 +122,9 @@ FIG-REGISTER-EDGES｜四个采样沿上，何时写入、保持或清零？｜�
 | --- | --- | --- | --- | --- |
 | `PARAM-01` | `WIDTH` | 32 | rtl2spec.json 覆盖 RTL 默认值 8。决定 data_in 与 data_out 位宽。本次评审只覆盖 WIDTH=32。其他值的支持范围未声明。 | E-RTL-02、E-REL-A63E93E7094D |
 
-当前配置没有软件可寻址寄存器或地址译码。内部 data_out 寄存器通过逻辑输出暴露，不构成软件寄存器映射。
+### 配置对接口的影响
+
+`WIDTH` 同时决定写入数据和寄存输出的位宽。当前配置下，`register.write` 的数据与 `register.value` 都是 32 位；若漏掉参数覆盖，按源码默认值展开只能得到 8 位。复位和写使能始终各占 1 位（E-RTL-02、E-REL-A63E93E7094D）。
 
 ## 信号说明
 
@@ -168,11 +170,18 @@ FIG-REGISTER-EDGES｜四个采样沿上，何时写入、保持或清零？｜�
 
 ### 初始化到首次结果
 
-先在上升沿采样有效复位，再释放复位并使能一次写入。沿后读寄存输出；下一个沿关闭写使能，输出应保持（P-REGISTER-UPDATE、E-RTL-01）。
+按 FIG-REGISTER-EDGES 驱动四个连续上升沿。下表把图中的第 0 位扩展成完整的 32 位示例，所有输出均为非阻塞赋值生效后的预期值（P-REGISTER-UPDATE、E-RTL-01）。
+
+| 上升沿 | 复位 | 写使能 | 沿前输入数据 | 沿后寄存输出 | 判定依据 |
+| --- | --- | --- | --- | --- | --- |
+| T0 | 1 | 1 | `0x00000000` | `0x00000000` | 建立已知初值，不假定上电值 |
+| T1 | 0 | 1 | `0x55555555` | `0x55555555` | 释放复位后的首沿即可写入 |
+| T2 | 0 | 0 | `0xAAAAAAAA` | `0x55555555` | 输入逐位取反，禁写时仍保留 T1 的值 |
+| T3 | 1 | 1 | `0xFFFFFFFF` | `0x00000000` | 写入与复位冲突，复位优先 |
 
 ## 验证说明
 
-本文定义复位优先级、写入、保持和边界检查计划。未运行仿真、综合、回归、断言编译、形式化或覆盖率工具。
+图和表由 RTL 推导，未运行仿真、综合、回归、断言编译、形式化或覆盖率工具。
 
 检查点、覆盖目标和执行状态见[验证计划](GenericBlock_verification_plan_zh.md)。
 
@@ -217,7 +226,7 @@ FIG-REGISTER-EDGES｜四个采样沿上，何时写入、保持或清零？｜�
 | RTL 生成状态 | `provided` |
 | RTL 证据 | `outputs/evidence/manifest.json`。5 ports。pyslang 9.1.0 |
 | 设计图数 | 1 |
-| 生成日期 | 2026-12-15 |
+| 生成日期 | 2026-12-16 |
 
 | 范围或条件 | 裁定 | 理由 / 证据 |
 | --- | --- | --- |
@@ -238,5 +247,6 @@ FIG-REGISTER-EDGES｜四个采样沿上，何时写入、保持或清零？｜�
 | --- | --- | --- | --- | --- |
 | `CHANGE-01` | Initial | 按 WIDTH=32 展开端口，补入写入、保持和复位的逐沿时序图及配套检查点 | 全部章节 | E-RTL-01、E-RTL-02、E-REL-A63E93E7094D、OPEN-ENV-01、OPEN-WIDTH-RANGE-01、OPEN-VERIFY-01 |
 | `CHANGE-02` | Review | 按 Databook 重排章节，说明首次写入步骤和同步复位接入条件；寄存值不是软件可寻址寄存器 | 使用流程、寄存器说明与集成注意事项 | E-RTL-01、E-RTL-02 |
+| `CHANGE-03` | Review | 补充参数覆盖对接口的影响和四个采样沿的全字示例，区分初始化与复位优先级检查 | 参数说明、使用流程与验证计划 | E-RTL-01、E-RTL-02、E-REL-A63E93E7094D |
 
-<!-- rtl2spec: {"config": "Generic", "date": "2026-12-15", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v14.0.0"} -->
+<!-- rtl2spec: {"config": "Generic", "date": "2026-12-16", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v14.0.0"} -->

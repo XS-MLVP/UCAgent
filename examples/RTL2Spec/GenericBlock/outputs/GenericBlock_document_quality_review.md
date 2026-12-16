@@ -17,7 +17,7 @@
 
 配置文件将声明默认值 8 覆盖为 32。端口表给出四个输入和一个寄存输出，其中输入、输出数据各为 32 位。五个端口在本次配置中均存在，写使能控制采样，消费者读值没有副作用。软件地址译码、队列和数据旁路均不适用。见 E-RTL-02 与 E-REL-A63E93E7094D。
 
-按 RTL 第 11–16 行逐沿推导 FIG-REGISTER-EDGES：T1 写入位 0，T2 改变输入但关闭使能，T3 同时拉高使能与复位。沿后该位依次为 1、1、0。图示是静态推导，计划要求计分板比较全部 32 位。
+对照 E-RTL-01 复算 FIG-REGISTER-EDGES：T1 写入 `0x55555555`，T2 禁写并翻转所有输入位，沿后仍为 `0x55555555`。T3 若误写入则得到 `0xFFFFFFFF`，若误保持则仍为前值，正确结果为全零。三个结果可区分；只看第 0 位不能区分误写入和误保持。以上为静态推导。
 
 ## 结构化事实统计
 
@@ -53,11 +53,11 @@ The current document may cite these source files with the listed evidence IDs.
 
 | Evidence ID | Module | Source location | Source SHA-256 | Document references |
 | --- | --- | --- | --- | --- |
-| E-REL-A63E93E7094D | rtl2spec.json | `inputs/GenericBlock/rtl2spec.json:1` | `84ee98184d1ab25d16bbfec7a40ba397146f841196265eee1de32edfb7e8a076` | GenericBlock_design_document_zh.md lines 115, 123, 225, 227, 235, 239 |
+| E-REL-A63E93E7094D | rtl2spec.json | `inputs/GenericBlock/rtl2spec.json:1` | `84ee98184d1ab25d16bbfec7a40ba397146f841196265eee1de32edfb7e8a076` | GenericBlock_design_document_zh.md lines 115, 123, 127, 234, 236, 244, 248, 250 |
 
 <!-- rtl2spec-related-sources:end -->
 
-<!-- rtl2spec: {"config": "Generic", "date": "2026-12-15", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v14.0.0"} -->
+<!-- rtl2spec: {"config": "Generic", "date": "2026-12-16", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v14.0.0"} -->
 
 <!-- rtl2spec-acceptance:start -->
 

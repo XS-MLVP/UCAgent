@@ -13,13 +13,14 @@
 
 **优先级原则**
 
-- `P0`：复位优先级、有效写入后的数据一致性和未使能保持。
-- `P1`：连续写入、复位与使能同高、复位沿间变化和复位释放后的首个采样沿。
-- `P2`：补充 32 位代表性数据模式和随机值。
+- `P0`：在有效写入、禁止写入和复位三种条件下比较全部 32 位，检查沿间脉冲及复位与写使能冲突。
+- `P1`：检查采样输入是否已知，并覆盖复位与写使能同时有效的上升沿。
 
 ### 验证架构与采样点
 
-对照 FIG-REGISTER-EDGES，激励器在上升沿前驱动输入，参考模型按复位优先、其次写使能更新期望值。监视器在该沿非阻塞更新后比较全部 32 位。T1 对应 CK-WRITE-ACCEPT，T2 对应 CK-HOLD，T3 对应 CK-RESET-PRIORITY。
+按[四沿示例](GenericBlock_design_document_zh.md#初始化到首次结果)复现 FIG-REGISTER-EDGES。参考模型在上升沿先判复位，再判写使能；监视器在非阻塞更新后比较全部 32 位。
+
+T0 的输入和预期输出都是零，只能初始化模型，不能区分写入和复位。T1 用 CK-WRITE-ACCEPT 核对写入，T2 用 CK-HOLD 排除误写。T3 的前值、写入值和复位值互不相同，CK-RESET-PRIORITY 才能区分误保持、误写入和正确清零。
 
 | 组件 | 责任 | 输入 / 输出 | 采样点或工件 |
 | --- | --- | --- | --- |
@@ -159,4 +160,4 @@
 
 **验收标准**：沿间脉冲全程保持，跨沿复位清零。释放后的首沿可保持或写入，结果取决于该沿写使能。见 P-REGISTER-UPDATE、CK-RESET-PRIORITY、CK-COVER-RESET-ENABLE、COV-RESET-PRIORITY。
 
-<!-- rtl2spec: {"config": "Generic", "date": "2026-12-15", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v14.0.0"} -->
+<!-- rtl2spec: {"config": "Generic", "date": "2026-12-16", "generation_status": "provided", "module": "GenericBlock", "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6", "source_baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637", "template_version": "v14.0.0"} -->

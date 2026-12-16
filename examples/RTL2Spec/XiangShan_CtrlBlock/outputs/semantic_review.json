@@ -3,9 +3,9 @@
   "baseline": {
     "module": "CtrlBlock",
     "config": "DefaultConfig",
-    "document_sha256": "c911637ab65daaa59ed0fceb18e11e288dfade62b7c285190a629d06e6ca7202",
-    "verification_plan_sha256": "ebd4614762cf6169916047d9261c70c160f6bf658493cf67a2555b523f77e57f",
-    "manifest_sha256": "86ce2964c7ed387a2fc85f9d6bbd2968dfe3ccd8836bffbca7d5411147104f17",
+    "document_sha256": "2063c65ae1682027122032c85bb55a3b81c121b47c46e9b8244f38e6230e0d91",
+    "verification_plan_sha256": "36693ce6d5884831d089229c2c8c6ed49086e024c7d362afe59c7d994f691e4b",
+    "manifest_sha256": "74b95abfc2eac817ad15547c40e6b396b86f53ad0683f51bbc724c5c03ef48d7",
     "sources": {
       "outputs/evidence/CtrlBlock.sv": "b079ad990a9104870c6d6f6b24600c40323fa48d49a1d3fd65fc833121b69efa",
       "third_party/XiangShan/src/main/scala/top/Configs.scala": "c147b7dc0069c205c9e91e1416cce6d1e70268cbcbc52ebc3c5a207e94819b9d",
@@ -22,19 +22,18 @@
       "third_party/XiangShan/src/main/scala/xiangshan/backend/GPAMem.scala": "790d6d3c57f43f3db1037fdf9f57489c2da8dacb465381d1dc4f258e1ade280b"
     },
     "behavior_fingerprints": {
-      "P-INPUT": "0f64ed104b73e4d09a8a4aed729de1afad66044729c2da835f42340652d8f6bb",
-      "P-DISPATCH": "c4acaf8ec86b8ed1ff273d7794464fb96b5bb60ef007beeb2150705b6c27ba5b",
-      "P-REDIRECT": "7080b7629a4400eb5af8eca3bbfb5a822fda3078dd03b6e632a4d2001d72f928",
-      "P-COMMIT": "6f5538e0e08699717cf18abe7f53781545e8d22cf56d14a5c4f182dea3862091",
-      "P-RESOLVE": "60a75b762f56987141b1f95a4cda4d528223efba4bc8e545e97b5e292dbd7a2b",
-      "P-LSQ": "9bfca182dcabed138fe3142f9d533c3ac52c732697304943f6a62f4c2be67bb9"
-    },
-    "signature": "e3bf6370205de46482a3e44a328ff34e0e5b48557be8a39df364d0584725f791"
+      "P-INPUT": "f9e40ddf8bc0ec5496ce373f7b40aead9fa4c9c60912636c1269d682e906ef44",
+      "P-DISPATCH": "1793cf62e0520a99150ab2116ee60e9ba4753523273bfa85199110c9e6fe885e",
+      "P-REDIRECT": "55f11f20684ddd9e2b80a24831435620a99357cabdd23ab8fb2ad6caf9ef87dc",
+      "P-COMMIT": "941f026a5b60f27978258e43f6ae36ec8f3df9b13932200a043a7322f1c58c18",
+      "P-RESOLVE": "9f841be57398f38d03c12950f2354b015f9d20b2db43a22fdac313ecf8d8fb6c",
+      "P-LSQ": "219647b4eefce528bcba2bc483b89028d9ffb98b0770f352bef86f7030f24c77"
+    }
   },
   "behaviors": [
     {
       "id": "P-INPUT",
-      "fingerprint": "0f64ed104b73e4d09a8a4aed729de1afad66044729c2da835f42340652d8f6bb",
+      "fingerprint": "f9e40ddf8bc0ec5496ce373f7b40aead9fa4c9c60912636c1269d682e906ef44",
       "fact_status": "no_deterministic_fact",
       "facts": [],
       "checks": {
@@ -151,34 +150,44 @@
     },
     {
       "id": "P-DISPATCH",
-      "fingerprint": "c4acaf8ec86b8ed1ff273d7794464fb96b5bb60ef007beeb2150705b6c27ba5b",
+      "fingerprint": "1793cf62e0520a99150ab2116ee60e9ba4753523273bfa85199110c9e6fe885e",
       "fact_status": "no_deterministic_fact",
       "facts": [],
       "checks": {
         "acceptance": {
           "status": "reviewed",
-          "conclusion": "就绪由接收队列返回，派发 valid 和该 ready 同沿为真才记传输。",
+          "conclusion": "整数通道 0、1 分别引出 valid，队列反馈取通道 0 的 ready。采样沿按各自有效位和本组就绪判断传输，不能按就绪信号的数量记账。",
           "evidence": [
             {
               "path": "outputs/evidence/CtrlBlock.sv",
+              "start_line": 480,
+              "end_line": 512
+            },
+            {
+              "path": "outputs/evidence/CtrlBlock.sv",
               "start_line": 25334,
-              "end_line": 25348
+              "end_line": 25399
+            },
+            {
+              "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/dispatch/Dispatch.scala",
+              "start_line": 641,
+              "end_line": 653
             }
           ]
         },
         "storage_backpressure": {
           "status": "reviewed",
-          "conclusion": "各发射队列通过反向 ready 参与选择；不能以全体队列均就绪作为任一条出队的条件。",
+          "conclusion": "派发按每个队列的首个入队口读取就绪。目标受阻可以使派发输出无效，因此等待分箱应观察待派发操作和队列阻塞条件，不能要求输出 valid 持续为高。",
           "evidence": [
             {
-              "path": "outputs/evidence/CtrlBlock.sv",
-              "start_line": 25334,
-              "end_line": 25348
+              "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/dispatch/Dispatch.scala",
+              "start_line": 593,
+              "end_line": 621
             },
             {
               "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/dispatch/Dispatch.scala",
-              "start_line": 637,
-              "end_line": 659
+              "start_line": 641,
+              "end_line": 653
             }
           ]
         },
@@ -232,23 +241,38 @@
         },
         "assumptions": {
           "status": "reviewed",
-          "conclusion": "以下游自行产生的 ready 驱动背压，计分板只在握手时采样。",
+          "conclusion": "下游提供各组合法的就绪反馈；单条操作对照试验中排除融合、撤销和其他资源阻塞，记录真实选中的通道，不假设固定路由或等待拍数。",
           "evidence": [
             {
-              "path": "outputs/evidence/CtrlBlock.sv",
-              "start_line": 25334,
-              "end_line": 25348
+              "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/dispatch/Dispatch.scala",
+              "start_line": 593,
+              "end_line": 621
+            },
+            {
+              "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/dispatch/Dispatch.scala",
+              "start_line": 641,
+              "end_line": 653
             }
           ]
         },
         "verification_plan": {
           "status": "reviewed",
-          "conclusion": "用同一 ROB 标识分别跟踪各类型发射队列的有效接受；覆盖停顿后恢复。FIG-DISPATCH 的每条边表示通路，不承诺固定时延。FIG-BOUNDARY 的发射箭头只画正向载荷，对应 ready 从目标队列返回。",
+          "conclusion": "CK-DISPATCH 在握手沿按通道及含环绕位的 ROB 标识核对接受。FIG-DISPATCH-WAIT 中只恢复 ready 不计传输，COV-DISPATCH 在有待派发操作且队列阻塞时独立记录背压，不要求同拍完成。",
           "evidence": [
             {
               "path": "outputs/evidence/CtrlBlock.sv",
               "start_line": 25334,
-              "end_line": 25348
+              "end_line": 25399
+            },
+            {
+              "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/dispatch/Dispatch.scala",
+              "start_line": 593,
+              "end_line": 621
+            },
+            {
+              "path": "third_party/XiangShan/src/main/scala/xiangshan/backend/dispatch/Dispatch.scala",
+              "start_line": 641,
+              "end_line": 653
             }
           ],
           "ck_ids": [
@@ -263,7 +287,7 @@
     },
     {
       "id": "P-REDIRECT",
-      "fingerprint": "7080b7629a4400eb5af8eca3bbfb5a822fda3078dd03b6e632a4d2001d72f928",
+      "fingerprint": "55f11f20684ddd9e2b80a24831435620a99357cabdd23ab8fb2ad6caf9ef87dc",
       "fact_status": "no_deterministic_fact",
       "facts": [],
       "checks": {
@@ -380,7 +404,7 @@
     },
     {
       "id": "P-COMMIT",
-      "fingerprint": "6f5538e0e08699717cf18abe7f53781545e8d22cf56d14a5c4f182dea3862091",
+      "fingerprint": "941f026a5b60f27978258e43f6ae36ec8f3df9b13932200a043a7322f1c58c18",
       "fact_status": "no_deterministic_fact",
       "facts": [],
       "checks": {
@@ -492,7 +516,7 @@
     },
     {
       "id": "P-RESOLVE",
-      "fingerprint": "60a75b762f56987141b1f95a4cda4d528223efba4bc8e545e97b5e292dbd7a2b",
+      "fingerprint": "9f841be57398f38d03c12950f2354b015f9d20b2db43a22fdac313ecf8d8fb6c",
       "fact_status": "no_deterministic_fact",
       "facts": [],
       "checks": {
@@ -531,17 +555,12 @@
         },
         "configuration": {
           "status": "reviewed",
-          "conclusion": "lane 0 和 lane 1 分别映射，当前实例的有效端口以附录 A 为准。",
+          "conclusion": "本实例为三个解析通道（0、1、2）。每路 valid、FTQ 指针、偏移、目标和方向均由同号输入直接驱动。",
           "evidence": [
             {
               "path": "outputs/evidence/CtrlBlock.sv",
               "start_line": 37358,
-              "end_line": 37373
-            },
-            {
-              "path": "outputs/evidence/CtrlBlock.sv",
-              "start_line": 37374,
-              "end_line": 37389
+              "end_line": 37405
             }
           ]
         },
@@ -569,12 +588,12 @@
         },
         "verification_plan": {
           "status": "reviewed",
-          "conclusion": "针对预测正确和错误各激励一次；分别检查 FTQ 解析与重定向，不能用一个代替另一个。",
+          "conclusion": "CK-RESOLVE 在组合稳定后逐路比较有效位与有效载荷；用不同 FTQ 标识检查同拍多路转发，按通道分别采样 COV-RESOLVE，不以重定向是否发生代替解析。",
           "evidence": [
             {
               "path": "outputs/evidence/CtrlBlock.sv",
               "start_line": 37358,
-              "end_line": 37373
+              "end_line": 37405
             }
           ],
           "ck_ids": [
@@ -589,7 +608,7 @@
     },
     {
       "id": "P-LSQ",
-      "fingerprint": "9bfca182dcabed138fe3142f9d533c3ac52c732697304943f6a62f4c2be67bb9",
+      "fingerprint": "219647b4eefce528bcba2bc483b89028d9ffb98b0770f352bef86f7030f24c77",
       "fact_status": "no_deterministic_fact",
       "facts": [],
       "checks": {
