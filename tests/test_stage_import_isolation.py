@@ -1,10 +1,8 @@
 # -*- coding: utf-8 -*-
 """Guard the import surface of the stage package against optional model stacks.
 
-Importing ``ucagent.core.stage`` (and therefore every plugin that reuses the
-framework manager tools through ``unit_test.test_runner``) must stay
-loadable without the optional model stacks: they belong to runtime features
-such as LLM check suggestions and may be absent in a plugin-only process.
+Plugins can import ``ucagent.core.stage`` without loading optional model stacks.
+Only features such as LLM check suggestions should load those dependencies.
 """
 
 from __future__ import annotations

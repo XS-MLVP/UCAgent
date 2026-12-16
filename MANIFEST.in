@@ -1,13 +1,8 @@
-# Framework distribution contents.
-#
-# The framework bundles ToffeeUT. Other maintained applications have separate
-# distributions; historical UnitTest documentation stays in the source tree.
-prune ucagent/applications/Formal
-prune ucagent/applications/DesignWithPPA
-prune ucagent/applications/RTL2Spec
-prune ucagent/applications/ACT4
-prune ucagent/applications/ToffeeUT/tests
+# Bundle only the ToffeeUT runtime under the applications data package.
+prune ucagent/applications
+include ucagent/applications/__init__.py
+include ucagent/applications/ToffeeUT/ucagent-plugin.toml
+graft ucagent/applications/ToffeeUT/src
 prune ucagent/applications/ToffeeUT/src/*.egg-info
-prune ucagent/applications/UnitTest
 global-exclude *.py[cod]
 global-exclude __pycache__

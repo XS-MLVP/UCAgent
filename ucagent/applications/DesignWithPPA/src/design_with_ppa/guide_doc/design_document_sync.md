@@ -17,8 +17,7 @@ Spec 位于 `{DUT}`，本阶段只更新 `{OUT}` 中列出的设计文档。
 - `{OUT}/{DUT}_design_summary.md`
 
 不得修改 README、Spec、Python 测试断言、性能合同、RTL 源码、波形、sidecar、PPA 报告或 Toffee
-报告。不得创建或保留 `{OUT}/{DUT}_bug_analysis.md`、`{OUT}/{DUT}_static_bug_analysis.md` 或
-其他 Bug 分析文档；这是设计交付流程，所有 TC 都必须通过。
+报告。所有 TC 都必须通过。
 
 ## 同步内容
 
@@ -134,6 +133,6 @@ rtl_synchronization:
 
 1. 只修改五份列出的设计文档，不修改输入 README/Spec 和测试/报告机器文件。
 2. 逐项核对最终 RTL 的公共接口、时序和核心数据通路；发现旧描述就修正文档。
-3. 删除任何 Bug 分析文档，确认最终全量 Python/RTL 测试和 Toffee 报告均为 Pass。
+3. 确认最终全量 Python/RTL 测试和 Toffee 报告均为 Pass。
 4. 调用 Check，让它生成真实同步附录和 documentation sync manifest；不要手工伪造字段。
 5. Check 通过后再次调用 CurrentTips，确认没有遗留文档或全量一致性问题，再调用 Complete。

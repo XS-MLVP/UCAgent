@@ -135,12 +135,9 @@ class AllPassTestChecker(Checker):
         if nonpassing:
             return False, {
                 "error": (
-                    f"[Infrastructure Self-Test Failure] {len(nonpassing)}/{tc_total} test "
-                    "case(s) lack a passing result. AllPassTestChecker validates mock, fixture, "
-                    "or reference-model infrastructure, so every case in this stage must "
-                    "pass. Fix the verification infrastructure; do not record these failures "
-                    "as DUT Bugs. This all-Pass rule does not apply to correctly implemented "
-                    "tests that reproduce real DUT design Bugs in DUT verification stages."
+                    f"{len(nonpassing)}/{tc_total} shared tests lack a passing result. "
+                    "Inspect the failing nodes, repair the reference or test infrastructure, "
+                    "and rerun all selected tests."
                 ),
                 "nonpassing_tests": dict(list(nonpassing.items())[:10]),
                 "STD_OUT": str_out,
@@ -1040,17 +1037,16 @@ class SharedTestBatchChecker(SharedTestChecker):
 class LineCoverageTestChecker(SharedTestChecker):
 
     def __init__(self, doc_func_check=None,
-                 test_dir=None, doc_bug_analysis=None, cfg=None,
+                 test_dir=None, cfg=None,
                  min_tests=1, timeout=15, ignore_tc_prefix="", data_key=None,
                  **extra_kwargs):
         super().__init__(
-            doc_func_check,
-            test_dir,
-            doc_bug_analysis,
-            min_tests,
-            timeout,
-            ignore_tc_prefix,
-            data_key,
+            doc_func_check=doc_func_check,
+            test_dir=test_dir,
+            min_tests=min_tests,
+            timeout=timeout,
+            ignore_tc_prefix=ignore_tc_prefix,
+            data_key=data_key,
             cfg=cfg,
             **extra_kwargs,
         )

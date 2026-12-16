@@ -247,27 +247,6 @@ def test_application_prefix_selects_workflow(tmp_path, prefix, selection, workfl
     assert prepared.output == "ut_project"
 
 
-def test_default_workflow_does_not_overwrite_saved_unittest_progress(tmp_path):
-    """Starting the new default cannot resume a legacy numerical stage in the same workspace."""
-    from ucagent import VerifyAgent
-    from ucagent.interfaces.cli.options import parse_launch_options
-    from ucagent.launcher.preparation import prepare_launch
-
-    state = tmp_path / ".ucagent"
-    state.mkdir()
-    progress = state / "ucagent_info.json"
-    original = '{"workflow_ref": "unittest:unittest", "dut_name": "DUT", "stage_index": 8}'
-    progress.write_text(original)
-    config = tmp_path / "launch.yaml"
-    config.write_text("{}\n")
-    args = get_args([str(tmp_path), "DUT", "--config", str(config), "--backend", "blank"])
-    _, _, options = prepare_launch(LaunchRequest(**parse_launch_options(args)))
-    with pytest.raises(ValueError, match="Workspace progress belongs to 'unittest:unittest'.*separate workspace"):
-        VerifyAgent(**options)
-    assert progress.read_text() == original
-    assert not (state / "runtime_config.json").exists()
-
-
 def test_application_resolves_in_workspace_with_templated_plugin_paths(tmp_path, monkeypatch):
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent.launcher.preparation import prepare_launch

@@ -422,7 +422,6 @@ def test_design_random_batch_counts_valid_future_ck(bind_batch_checker, tmp_path
         test_dir="tests",
         batch_size=1,
         data_key="DESIGN_RANDOM_TEST_REPORT",
-        args_check=False,
     )
     checker.set_workspace(str(tmp_path)).set_stage(stage)
     manager = bind_batch_checker(checker, data=manager.data)

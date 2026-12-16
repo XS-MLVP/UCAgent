@@ -53,7 +53,7 @@ multi:
 ```
 
 - Startup discovers installed plugins, repository plugins, and plugins in `plugin.search_paths`. `multi.global.policy.application_selectors` can explicitly select sources and resolve name conflicts. Catalog discovery imports plugin declarations without activating business tools or stages; configure only trusted plugin paths. One plugin's loading failure does not prevent using others.
-- An empty `allowed_workflows` allows all discovered workflows; a nonempty list explicitly restricts them to the listed `application-ID:workflow-name` values. The catalog lists purposes, inputs, outputs, preparation parameters, and reasons for unavailability. The UCAgent wheel bundles UnitTest and ToffeeUT; plugins such as Formal must be installed or available in configured search paths. Restart Global after adding plugins to discover them.
+- An empty `allowed_workflows` allows all discovered workflows; a nonempty list explicitly restricts them to the listed `application-ID:workflow-name` values. The catalog lists purposes, inputs, outputs, preparation parameters, and reasons for unavailability. The UCAgent wheel bundles ToffeeUT; plugins such as Formal must be installed or available in configured search paths. Restart Global after adding plugins to discover them.
 - A profile uses `super.agent` for execution overrides, `super.delegation` for scheduling and `super.launch` for launch behavior. Omitted fields inherit. See [configuration scopes](11_multi_agent.en.md#configuration-scopes-and-precedence).
 - Operators define `launch_profiles`. Global selects a profile name rather than supplying arbitrary shell commands, argv, or configuration overrides. Catalog queries do not return secret profile values.
 - Child configuration precedence is `target_configs[workflow]`, the profile's `config`, then Global's launch configuration. CLI task overrides, output directory, and explicit Skill switches pass to children. The framework fixes launch mode and process identity.
@@ -114,10 +114,6 @@ Queued launch declarations are stored as private Master launch material. Configu
 - Workflows without a preparation hook safely copy the specified source directory. For example, incremental UT should select an existing test workspace. Copying excludes `.ucagent`, `.git`, virtual environments, and similar state, and rejects out-of-root file symlinks and directory symlinks.
 
 Master saves a separate `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` for each execution, independently of `--log`, `--log-file`, and `--msg-file`. Preparation output and failure details appear in Web Task logs and the Super TUI Console. Use `/api/task/<task_id>/logs?channel=preparation&client_id=<client_id>` to read it, or add `download=true` for the complete file. Retries use a new client directory and preserve the previous log. Global failure notifications include the preparation phase, command exit code, and log location.
-
-??? note "Compatibility with existing UnitTest projects"
-
-    To continue an older task, name its original workflow explicitly: `unittest:unittest`, `unittest:incremental`, or `unittest:vibe`. If you configured `allowed_workflows`, add that workflow to the list first. See the [UnitTest guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md) for workspace preparation and startup.
 
 ## Interfaces and Navigation
 

@@ -383,7 +383,7 @@ def test_design_dashboard_renders_as_a_relative_read_only_application(
     assert "EMBEDDED_SNAPSHOT[source.snapshotKey]" in dashboard
     assert ".ucagent/runtime_config.json" in dashboard
     assert ".ucagent/design_with_ppa/state.json" in dashboard
-    assert ".ucagent/current_test_report.json" in dashboard
+    assert 'byId("toffee-report-link").href = resource("uc_test_report/index.html").href' in dashboard
     assert "file.text()" in dashboard
     assert "webkitdirectory" in dashboard
     assert 'getContext("2d")' in dashboard
@@ -485,25 +485,6 @@ def test_design_dashboard_renders_as_a_relative_read_only_application(
             check=False,
         )
         assert result.returncode == 0, result.stderr
-
-
-
-
-def test_design_dashboard_derives_toffee_html_from_current_report() -> None:
-    """The dashboard must link to the actual Toffee directory with a safe fallback."""
-
-    dashboard = (
-        PLUGIN_SOURCE
-        / "design_with_ppa"
-        / "templates"
-        / "unit_design"
-        / "{{DUT}}_ppa_dashboard.html"
-    ).read_text(encoding="utf-8")
-
-    assert 'context.result_path' in dashboard
-    assert 'parts[parts.length - 1] = "index.html"' in dashboard
-    assert 'return "uc_test_report/index.html"' in dashboard
-    assert 'link.href = `${WORKSPACE_PREFIX}${path}`' in dashboard
 
 
 

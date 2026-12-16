@@ -73,7 +73,7 @@ def test_compiled_workspace_archive_uses_sync_workspace_ignore_patterns():
                     "ignore_patterns": [
                         "*.pyc",
                         "__pycache__",
-                        "uc_test_report/",
+                        "reports/",
                     ],
                 },
             },
@@ -82,7 +82,7 @@ def test_compiled_workspace_archive_uses_sync_workspace_ignore_patterns():
         ws = server._create_workspace()
         picker_workspace = ws["picker_workspace"]
         os.makedirs(os.path.join(picker_workspace, "pkg", "__pycache__"), exist_ok=True)
-        os.makedirs(os.path.join(picker_workspace, "uc_test_report"), exist_ok=True)
+        os.makedirs(os.path.join(picker_workspace, "reports"), exist_ok=True)
         with open(os.path.join(picker_workspace, "keep.txt"), "w", encoding="utf-8") as fh:
             fh.write("keep")
         with open(os.path.join(picker_workspace, "pkg", "keep.py"), "w", encoding="utf-8") as fh:
@@ -91,7 +91,7 @@ def test_compiled_workspace_archive_uses_sync_workspace_ignore_patterns():
             fh.write(b"ignored")
         with open(os.path.join(picker_workspace, "pkg", "__pycache__", "module.pyc"), "wb") as fh:
             fh.write(b"ignored")
-        with open(os.path.join(picker_workspace, "uc_test_report", "index.html"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(picker_workspace, "reports", "index.html"), "w", encoding="utf-8") as fh:
             fh.write("ignored")
         ws["compile"] = {
             "status": "success",
@@ -111,8 +111,8 @@ def test_compiled_workspace_archive_uses_sync_workspace_ignore_patterns():
         assert "workspace/pkg/module.pyc" not in names
         assert "workspace/pkg/__pycache__" not in names
         assert "workspace/pkg/__pycache__/module.pyc" not in names
-        assert "workspace/uc_test_report" not in names
-        assert "workspace/uc_test_report/index.html" not in names
+        assert "workspace/reports" not in names
+        assert "workspace/reports/index.html" not in names
 
 
 def test_relaunch_ucagent_info_workspace_can_be_archived_without_compile():

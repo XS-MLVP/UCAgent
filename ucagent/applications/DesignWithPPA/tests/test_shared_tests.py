@@ -131,7 +131,7 @@ def test_design_batch_checker_rejects_nonpassing_current_evidence(bind_batch_che
     associate_checkpoint: bool,
     error_code: str,
 ) -> None:
-    """Design generation must repair tests and coverage instead of recording Bugs."""
+    """Require passing tests and valid coverage evidence for the current batch."""
 
     checker, _manager = _design_batch_checker(bind_batch_checker, tmp_path, ["test_result"])
     monkeypatch.setattr(
@@ -243,7 +243,6 @@ def test_random_checker_rejects_only_unhit_marked_coverage_claims(
         doc_func_check="functions.md",
         test_dir="tests",
         batch_size=1,
-        args_check=False,
     ).set_workspace(str(tmp_path))
     checker.batch_task.tbd_task_list = ["FG-RANDOM/FC-RANDOM/CK-CURRENT"]
     monkeypatch.setattr(
@@ -254,9 +253,7 @@ def test_random_checker_rejects_only_unhit_marked_coverage_claims(
     passed, result = checker.test_check()
 
     assert passed is expected_pass, result
-    if expected_pass:
-        assert "Bug" not in str(result)
-    else:
+    if not expected_pass:
         assert result["error_code"] == expected_error_code
         observed_claims = result["observed"]["unhit_marked_checkpoints"]
         assert [claim["CK"] for claim in observed_claims] == unhit_checkpoints
@@ -287,7 +284,7 @@ def test_random_complete_rejects_static_only_mark_function(
     monkeypatch.setattr(test_batches_module.ManagedDesignRun, "do",
                         lambda self, *args, **kwargs: (report, "1 passed", ""))
     checker = DesignRandomTestCasesChecker(target_test_file="tests/test_dut_random.py",
-        doc_func_check="functions.md", test_dir="tests", batch_size=1, args_check=False).set_workspace(str(tmp_path))
+        doc_func_check="functions.md", test_dir="tests", batch_size=1).set_workspace(str(tmp_path))
     checker.set_stage(SimpleNamespace(name="deterministic_random_tests", title=lambda: "random",
                                       reset_continue_fail_count_with_batch_pass=lambda: None))
     bind_batch_checker(checker, data={})
@@ -304,7 +301,7 @@ def test_design_batch_checker_advances_only_an_all_pass_batch(bind_batch_checker
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The plugin gate must retain batch progress without reading a Bug document."""
+    """Only the passing batch advances the progress counter."""
 
     checker, _manager = _design_batch_checker(bind_batch_checker,
         tmp_path,
@@ -347,7 +344,6 @@ def test_design_batch_checker_advances_only_an_all_pass_batch(bind_batch_checker
     assert "1/2" in message["success"]
     assert checker.batch_task.gen_task_list == ["tests/test_demo.py::test_first"]
     assert checker.current_test_cases == ["tests/test_demo.py::test_second"]
-    assert not (tmp_path / "bugs.md").exists()
 
 
 

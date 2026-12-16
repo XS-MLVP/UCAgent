@@ -240,14 +240,10 @@ def test_subworkspace_creation_containment_and_command_injection(tmp_path, servi
     assert client.post('/api/waveform/metadata?sub_worspace=child',json={'waveform_file':'escape.vcd'}).status_code == 422
 
 
-@pytest.mark.parametrize('enabled', [False, True])
-def test_viewer_config_environment_and_template_resolution(monkeypatch, enabled):
-    """Resolved YAML preserves launch placeholders under representative boolean defaults."""
+def test_viewer_config_preserves_launch_placeholders():
+    """Resolving workspace templates must preserve the viewer's launch arguments."""
     from ucagent.util.config import load_yaml_with_env_vars
     root = Path(__file__).resolve().parents[1]
-    monkeypatch.setenv('NEED_REF_MODEL', str(enabled).lower())
-    monkeypatch.setenv('ENABLE_SKILL', str(enabled).lower())
-    monkeypatch.setenv('IGNORE_LLM_CALL', str(enabled).lower())
     cfg = Config(load_yaml_with_env_vars(str(root/'ucagent/setting.yaml')))
     cfg.update_template({'DUT':'Demo','OUT':'out','GUIDE_DOC':'guide_doc'})
     viewer = cfg.cmd_api.waveform_viewers.fsdb

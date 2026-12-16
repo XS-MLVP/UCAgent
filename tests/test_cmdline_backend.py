@@ -76,7 +76,7 @@ def test_client_configs_render_private_connection_and_explicit_resume(owner, nam
         owner.execution_session = SimpleNamespace(directory=Path(owner.workspace) / "session")
         cfg.set_value(f"common.agent.backend.{name}.args.extra_new_args", "--client-specific")
     owner.test_tools = [SimpleNamespace(name=tool) for tool in
-                        ("Check", "SetCurrentStageJournal", "ReviewWaveInfoEvidenceBatch",
+                        ("Check", "SetCurrentStageJournal", "ReviewPendingItems",
                          "A" * 37, "A" * 36 + "B", "Tool-1_v2")]
     backend = get_backend(owner, resolve_agent_config(cfg, "sub"))
     backend.init()

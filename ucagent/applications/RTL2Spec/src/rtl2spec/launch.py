@@ -44,8 +44,6 @@ def read_settings(config_file: Path) -> tuple[dict, LaunchSettings, ToffeeUTSett
     if not isinstance(data, dict) or "rtl2spec" not in data:
         raise ValueError("Expected a YAML mapping with an rtl2spec section; create one with --init")
     settings = LaunchSettings.model_validate(data["rtl2spec"])
-    if "unitytest" in data:
-        raise ValueError("The unitytest section is retired. Use toffee_ut.enabled and toffee_ut.workspace in a fresh verification workspace.")
     verification = ToffeeUTSettings.model_validate(data.get("toffee_ut", {}))
     if settings.mode == "reuse" and (not settings.source or not (settings.export_docs or verification.enabled)):
         raise ValueError("rtl2spec.mode reuse requires source and export_docs or toffee_ut.enabled")

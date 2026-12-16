@@ -214,30 +214,6 @@ def test_design_documentation_sync_rejects_changed_final_rtl(
 
 
 
-def test_design_documentation_sync_rejects_bug_analysis_documents(
-    tmp_path: Path,
-) -> None:
-    """Pure design delivery must not retain verification Bug-analysis artifacts."""
-
-    workspace, cfg, documents = _documentation_sync_fixture(tmp_path)
-    unwanted = workspace / "output" / "dut_bug_analysis.md"
-    unwanted.write_text("# no bugs\n", encoding="utf-8")
-    checker = DesignDocumentationSyncChecker(
-        documentation_files=[path.relative_to(workspace).as_posix() for path in documents],
-        rtl_manifest_file=".ucagent/design_with_ppa/rtl_backend_manifest.json",
-        final_validation_file="output/reports/dut_final_all_tc_validation.json",
-        sync_manifest_file="output/reports/dut_documentation_sync.json",
-        cfg=cfg,
-    ).set_workspace(str(workspace))
-
-    passed, result = checker.do_check()
-
-    assert passed is False
-    assert result["error_code"] == "design_documentation_sync_invalid"
-
-
-
-
 def test_final_delivery_rejects_tampered_final_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -658,9 +634,7 @@ def test_final_delivery_validates_dashboard_contract(
     assert snapshot["curve"]["schema_version"] == "1.3"
     assert snapshot["curve"]["selection_metric"]["best_value"] == 1.0
     dashboard_path.write_text(
-        dashboard_text.replace(
-            "deriveToffeeReportPath", "deriveTestReportPath"
-        ),
+        dashboard_text.replace('id="toffee-report-link"', 'id="broken-link"'),
         encoding="utf-8",
     )
 

@@ -406,25 +406,6 @@ class DesignDocumentationSyncChecker(Checker):
             ):
                 raise ValueError("final Toffee report does not cover all test cases")
 
-            output_root = resolve_workspace_path(workspace, resolved_output(self.cfg))
-            unwanted_bug_documents = sorted(
-                path.relative_to(workspace).as_posix()
-                for path in output_root.rglob("*")
-                if path.is_file()
-                and not path.is_symlink()
-                and (
-                    path.name.endswith("_bug_analysis.md")
-                    or path.name.endswith("_static_bug_analysis.md")
-                )
-            )
-            if unwanted_bug_documents:
-                failure_artifact = unwanted_bug_documents[0]
-                failure_location = unwanted_bug_documents[0]
-                raise ValueError(
-                    "design workflows must not publish Bug-analysis documents: "
-                    + ", ".join(unwanted_bug_documents[:20])
-                )
-
             sync_payload = {
                 "schema_version": "1.0",
                 "status": "pass",
@@ -477,7 +458,6 @@ class DesignDocumentationSyncChecker(Checker):
                     "toffee_report_sha256": toffee_report["report_sha256"],
                 },
                 "documents": document_rows,
-                "bug_documents": [],
                 "checked_at": datetime.now(timezone.utc).isoformat(),
             }
             sync_path = resolve_workspace_path(workspace, self.sync_manifest_file)
@@ -495,12 +475,6 @@ class DesignDocumentationSyncChecker(Checker):
                     "A non-empty design document describing the unchanged required function "
                     "and the final implementation/interface."
                 )
-            elif str(failure_artifact).endswith(("_bug_analysis.md", "_static_bug_analysis.md")):
-                next_action = (
-                    f"Remove {failure_artifact}; a delivered design must pass every shared TC "
-                    "and must not publish Bug-analysis artifacts. Then call Check again."
-                )
-                expected = "No *_bug_analysis.md or *_static_bug_analysis.md exists in the design output."
             elif failure_artifact == self.final_validation_file:
                 next_action = (
                     "Run RunDesignConsistency with its defaults. Start with the first reported "
@@ -1660,9 +1634,8 @@ class DesignFinalDeliveryChecker(Checker):
                     'id="ppa-score-value"',
                     ".ucagent/runtime_config.json",
                     ".ucagent/design_with_ppa/state.json",
-                    ".ucagent/current_test_report.json",
                     "uc_test_report/index.html",
-                    "deriveToffeeReportPath",
+                    'id="toffee-report-link"',
                     "file.text()",
                     "fetch(source.href",
                     'getContext("2d")',

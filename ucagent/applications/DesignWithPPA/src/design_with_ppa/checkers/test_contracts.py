@@ -16,19 +16,11 @@ import ucagent.util.functions as fc
 from collections import OrderedDict
 from design_with_ppa.checkers.contract_guidance import description_func_doc
 from design_with_ppa.checkers.formatting import list_str_abbr
-from design_with_ppa.checkers.test_outcomes import check_file_block, tc_list_as_loc_blocks
 from design_with_ppa.doc_marks import get_doc_marks, merge_file_blocks
 from design_with_ppa.managed_testing import ManagedDesignRun
 from typing import Tuple
 from ucagent import BatchTask, Checker, Config
 from ucagent.util.log import info, warning
-
-
-DEFAULT_RESERVED_TEST_FUNCTION_PREFIXES = (
-    "test_api_",
-    "test_static_",
-    "test_random_",
-)
 
 
 def _python_source_definitions(target_file, pattern, definition_type):
@@ -759,52 +751,16 @@ class CoverageGroupBatchChecker(CoverageGroupsChecker):
                                            " Please implement the check points in its related coverage groups follow the guid documents.")
 
 
-def _get_func_params_regex(source_code: str) -> list[str]:
-    """
-    Extract function parameter names from the source code of a Python function using regular expressions.
-    """
-    pattern = r'def\s+\w+\s*\(([^)]*)\)'
-    match = re.search(pattern, source_code)
-    if not match:
-        return []
-    params_str = match.group(1).strip()
-    if not params_str:
-        return []
-    params = []
-    current = ""
-    bracket_count = 0
-    for char in params_str:
-        if char == ',' and bracket_count == 0:
-            params.append(current.strip())
-            current = ""
-        else:
-            if char in '([{':
-                bracket_count += 1
-            elif char in ')]}':
-                bracket_count -= 1
-            current += char
-    if current:
-        params.append(current.strip())
-    return params
-
-
 class SharedTestChecker(Checker):
-    """
-    Checker for Unity chip test cases.
+    """Validate shared design tests against the configured stage requirements."""
 
-    This class is used to verify the test cases in Unity chip.
-    It checks if the test cases meet the specified minimum requirements.
-    """
-
-    def __init__(self, doc_func_check=None, test_dir=None, doc_bug_analysis=None, min_tests=1, timeout=15, ignore_tc_prefix="",
+    def __init__(self, doc_func_check=None, test_dir=None, min_tests=1, timeout=15, ignore_tc_prefix="",
                  data_key=None, ret_std_error=True, ret_std_out=True, batch_size=1000, need_human_check=False,
-                 args_check=False, args_pattern=None, args_test_func_prefix=None,
-                 args_error_msg=None, test_func_prefix=None, test_func_file=None,
+                 test_func_prefix=None, test_func_file=None,
                  test_func_rules=None, forbidden_test_func_prefix=None,
                  **extra_kwargs):
         super().__init__()
         self.doc_func_check = doc_func_check
-        self.doc_bug_analysis = doc_bug_analysis
         self.test_dir = test_dir
         self.min_tests = min_tests
         self.timeout = timeout
@@ -816,13 +772,6 @@ class SharedTestChecker(Checker):
         self.batch_size = batch_size
         self.run_test = ManagedDesignRun()
         self.set_human_check_needed(need_human_check)
-        self.args_check = args_check
-        self.args_pattern = args_pattern
-        self.args_test_func_prefix = args_test_func_prefix
-        self.args_error_msg = args_error_msg
-        # ``test_func_prefix`` is the naming contract for this stage.  Keep it
-        # separate from argument validation so a stage can validate names even
-        # when it does not validate fixture parameters.
         self.test_func_prefix = test_func_prefix
         self.test_func_file = test_func_file
         if (
@@ -946,40 +895,6 @@ class SharedTestChecker(Checker):
 
         return [
             {
-                "contract": "env fixture tests",
-                "file_pattern": test_pattern(f"test_{dut_name}_env_fixture.py"),
-                "prefixes": f"test_api_{dut_name}_env_",
-            },
-            {
-                "contract": "reference-model tests",
-                "file_pattern": test_pattern(
-                    f"test_{dut_name}_reference_model*.py"
-                ),
-                "prefixes": f"test_api_{dut_name}_reference_model_",
-            },
-            {
-                "contract": "Mock tests",
-                "file_pattern": test_pattern(f"test_{dut_name}_mock_*.py"),
-                "prefixes": f"test_api_{dut_name}_mock_",
-            },
-            {
-                "contract": "API tests",
-                "file_pattern": test_pattern(f"test_{dut_name}_api*.py"),
-                "prefixes": f"test_api_{dut_name}_",
-                "forbidden_prefixes": [
-                    f"test_api_{dut_name}_env_",
-                    f"test_api_{dut_name}_reference_model_",
-                    f"test_api_{dut_name}_mock_",
-                ],
-            },
-            {
-                "contract": "static-Bug tests",
-                "file_pattern": test_pattern(
-                    f"test_{dut_name}_static_verify_*.py"
-                ),
-                "prefixes": f"test_static_{dut_name}_",
-            },
-            {
                 "contract": "random tests",
                 "file_pattern": test_pattern(f"test_{dut_name}_random*.py"),
                 "prefixes": "test_random_",
@@ -988,7 +903,7 @@ class SharedTestChecker(Checker):
                 "contract": "ordinary directed tests",
                 "file_pattern": test_pattern("**/test_*.py"),
                 "prefixes": "test_",
-                "forbidden_prefixes": DEFAULT_RESERVED_TEST_FUNCTION_PREFIXES,
+                "forbidden_prefixes": ["test_random_"],
             },
         ]
 
@@ -1013,62 +928,6 @@ class SharedTestChecker(Checker):
             self.workspace,
             f"{self.test_dir.rstrip('/')}/test_*.py",
         )
-
-
-
-
-    def _check_test_func_args(self, report, str_out, str_err):
-        """
-        Check test function argument names against self.args_pattern.
-
-        For each test case in the report whose name starts with self.args_test_func_prefix
-        (or all test cases if args_test_func_prefix is None), verify that the positional
-        argument names match self.args_pattern.  For example, args_pattern=["env", "ref_model"]
-        requires position-0 to be "env" and position-1 to be "ref_model".
-
-        On failure, report["run_test_success"] is set to False and the failure reasons
-        are appended to str_err.
-        """
-        if report.get("run_test_success") is False:
-            return report, str_out, str_err
-        if not self.args_check or not self.args_pattern:
-            return report, str_out, str_err
-        test_cases = report.get("tests", {}).get("test_cases", {})
-        if not test_cases:
-            return report, str_out, str_err
-        tc_blocks = tc_list_as_loc_blocks(test_cases.keys(),
-                                             target_tc_prefix=self.args_test_func_prefix,
-                                             workspace=self.workspace)
-        failures = []
-        def check_args(func_code_str):
-            arg_list = _get_func_params_regex(func_code_str)
-            warning(f"find mis-match args: {arg_list}")
-            if len(arg_list) < len(self.args_pattern):
-                return False
-            for i, arg_pt in enumerate(self.args_pattern):
-                if not fc.match_pattern_list(arg_list[i],
-                                             arg_pt if isinstance(arg_pt, list) else [arg_pt]):
-                    return False
-            return True
-        for _, v in check_file_block(tc_blocks,
-                                        self.workspace,
-                                        check_args).items():
-            for func_name, is_pass in v.items():
-                if is_pass:
-                    continue
-                failures.append(func_name)
-        if len(failures) > 0:
-            report["run_test_success"] = False
-            max_show = 10
-            error_msg = self.args_error_msg
-            if not error_msg:
-                error_msg = f"do not match the required argument pattern {self.args_pattern}"
-            str_err  = f"Argument name check failed for {len(failures)} test functions. " + \
-                       f"The flollowing test functions have argument names that {error_msg}: {', '.join(failures[:max_show])}" + \
-                       (f", etc." if len(failures) > max_show else "") + \
-                        " Please fix the arguments of those test functions to match the required pattern."
-            str_out = ""
-        return report, str_out, str_err
 
     def do_check(self, pytest_args="", timeout=0, is_complete=False, **kw) -> Tuple[bool, str]:
         """
@@ -1114,11 +973,9 @@ class SharedTestChecker(Checker):
         if ignore_expression:
             pytest_args = pytest_args if pytest_args else ["."]
             pytest_args = ["-k", ignore_expression] + pytest_args
-        report, str_out, str_err = self.run_test.do(
+        return self.run_test.do(
             self.test_dir,
             pytest_ex_args=pytest_args,
             return_stdout=True, return_stderr=True, return_all_checks=True, timeout=timeout,
             **kw
         )
-        report, str_out, str_err = self._check_test_func_args(report, str_out, str_err)
-        return report, str_out, str_err

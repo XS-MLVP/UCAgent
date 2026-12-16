@@ -60,7 +60,7 @@ bash ucagent/applications/RTL2Spec/scripts/install.sh --python python --fmagent-
 
 ## 可选接续单元测试
 
-在 `rtl2spec --config` 使用的 YAML 中设置 `toffee_ut.enabled: true`；文档生成完成后，入口准备 DUT 包和文档并启动独立的 `toffee-ut:ut`。默认只生成并导出文档。接续前安装 Picker、Toffee 运行依赖和所选仿真器；默认 Verilator，也可经 `runtime_options.ut_simulator` 选择 `vcs` 或 `uvs`。GSim 的 FIRRTL 输入直接使用 `toffee-ut:ut`。旧 UnitTest 工作流不能调用，旧 `unitytest` 配置区块会被启动器拒绝。此接续不会启动 `formal:formal`。
+在 `rtl2spec --config` 使用的 YAML 中设置 `toffee_ut.enabled: true`；文档生成完成后，入口准备 DUT 包和文档并启动独立的 `toffee-ut:ut`。默认只生成并导出文档。接续前安装 Picker、Toffee 运行依赖和所选仿真器；默认 Verilator，也可经 `runtime_options.ut_simulator` 选择 `vcs` 或 `uvs`。GSim 的 FIRRTL 输入直接使用 `toffee-ut:ut`。此接续不会启动 `formal:formal`。
 
 `toffee_ut.workspace` 默认是上游工作区内的 `verification`；请选择无既有 DUT 包、准备记录或验证状态的新目录。Generic 继续使用现有 `rtl2spec.json` 的文件顺序、include、宏和参数。香山使用本次生成结果和完整生成器 filelist，不重复调用生成入口。
 
