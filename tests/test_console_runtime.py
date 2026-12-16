@@ -31,11 +31,23 @@ def console(tmp_path):
     assert host.wait(3)["instance"] == "closed"
 
 
+def start_foreground_sleep(session, seconds):
+    """Wait for the session's sleep worker to start before testing cancellation."""
+    import time
+
+    operation = session.execute_line(f"sleep {seconds}").data
+    deadline = time.monotonic() + 2
+    while operation["state"] == "queued" and time.monotonic() < deadline:
+        operation = session.host.operations.wait(operation["id"], 0.01)
+    assert operation["state"] == "running", operation
+    return operation
+
+
 def test_aliases_and_foreground_cancellation_are_session_local(console):
     """Cancelling a console operation leaves another session's operation running."""
     other = RuntimeSession(console.host, result_formatter=format_result, operation_formatter=format_operation)
-    first = console.execute_line("sleep 10").data
-    second = other.execute_line("sleep 10").data
+    first = start_foreground_sleep(console, 10)
+    second = start_foreground_sleep(other, 10)
     assert console.cancel_foreground()
     assert console.host.operations.wait(first["id"], 2)["state"] == "cancelled"
     assert console.host.operations.get(second["id"])["state"] == "running"
