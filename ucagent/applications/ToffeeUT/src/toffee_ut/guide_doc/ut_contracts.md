@@ -110,6 +110,7 @@ oracle 来源和 completion；正文补充观察点、禁止副作用、checker/
 输入、字段和历史单列。结果域只取本合同适用项。实际 PASS/FAIL 留在 `docs/reviews/` 或交付报告，引用同轮 run/nodeid；写入 `docs/spec/` 会改变该运行的输入。
 先问哪两种实现可能在现有样本上表现相同，再选能区分它们的合法输入。可交换运算在边界两侧交换不相等的操作数，逐次核对独立答案；非交换运算分别求值。状态机对照持续有效与撤销后再次有效，配置型接口只改变一项设置，检查相应的数据、标志或持续时间。只选合同适用项。
 `behavior_matrix` 每行写唯一稳定的 `id`、`scenario`、`checkpoint`、`outcome` 和 `status`。场景和 CK 必须属于同一 FC，每个场景和 CK 都要有处置。同一场景、同一 CK 下不同必验结果分行，不重复 `outcome`。`planned` 仅用于 `active` 场景；`gap/na/out-of-domain` 要有 `reason`。比较器注错属于 `selftest`，不列为 DUT 结果。
+`ut_check` 的第一个参数取预先列出的矩阵 `id`。同一结果可逐笔多次比较；拍号、运行时事务号放在观测或诊断里，不拼进 `id`。
 新增类别/结果域时，同步现有 coverage 实现和 tests 内的一致性自检；机械检查由代码完成，
 通过只证明资料关联一致，不证明 oracle、实际比较或行为全集正确。
 
