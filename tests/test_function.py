@@ -11,12 +11,17 @@ import ucagent.util.functions as fc
 
 
 @pytest.mark.parametrize("seconds, full, abbreviated", [
+    (0, "00:00:00", "0s"),
+    (123, "00:02:03", "2m 03s"),
+    (3723, "01:02:03", "1h 02m 03s"),
     (24 * 3600 - 1, "23:59:59", "23h 59m 59s"),
-    (24 * 3600, "24:00:00", "24h 00m 00s"),
-    (49 * 3600 + 123, "49:02:03", "49h 02m 03s"),
+    (24 * 3600, "1d 00m 00s", "1d 00m 00s"),
+    (25 * 3600 + 123, "1d 01h 02m 03s", "1d 01h 02m 03s"),
+    (48 * 3600 + 123, "2d 02m 03s", "2d 02m 03s"),
+    (49 * 3600 + 123, "2d 01h 02m 03s", "2d 01h 02m 03s"),
 ])
-def test_fmt_time_deta_preserves_elapsed_hours(seconds, full, abbreviated):
-    """Elapsed durations keep complete days in both display formats."""
+def test_fmt_time_deta_elapsed_days(seconds, full, abbreviated):
+    """Show complete days and omit zero hours in multi-day durations."""
     assert fc.fmt_time_deta(seconds) == full
     assert fc.fmt_time_deta(seconds, abbr=True) == abbreviated
 
