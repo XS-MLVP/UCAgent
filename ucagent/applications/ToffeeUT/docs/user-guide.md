@@ -144,7 +144,7 @@ ucagent /abs/workspace MyDUT --output ut_project \
 
 只有通过证据核对的复现才会返回 `accepted_reproduction`。若启动、`list` 或验收提示独立规格、波形依据、交付文件或验收记录缺失、被改动或不一致，保留原件，优先恢复完整的发布材料。无法恢复时，从 `ut_review_cases` 移除此项后重启其余复核；需要重新验证的，在新工作区运行原始输入和测试，仍失败时另立 CASE。不要改写已发布的结论。
 
-验收后的 `reproduce.md` 和 `reproduce.log` 追加到原 CASE 目录；原 RTL、报告及失败证据保留。复用已有记录不代表本次重新执行过测试。
+在 UCAgent Web 打开 `report.md`，点“打开波形并定位”可恢复原观察的信号、时间窗口和游标。验收后的 `reproduce.md` 和 `reproduce.log` 追加到原 CASE 目录；若本次提交了复跑波形观察，`reproduce.md` 会链接单独保存的复跑视图。复用已有记录不代表本次重新执行过测试。
 
 ### 对已确认的 RTL 问题做候选试修
 

@@ -23,7 +23,7 @@ def prepare_context(cfg, context):
     dirs = {node: case_directory(plan, node) for node in plan['nodes']}
     reproductions = [folder + '/reproduce.md' for folder in dirs.values()]
     fixes = [folder + '/fix.md' for folder in dirs.values()] if plan['mode'] == 'fix' else []
-    allowed = reproductions + fixes
+    allowed = [*reproductions, *fixes, 'review/waveforms']
     if plan['mode'] == 'fix':
         allowed.extend('candidate/' + name for name in plan['rtl_inputs'])
     cfg.un_freeze()

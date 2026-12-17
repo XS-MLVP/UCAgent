@@ -7,19 +7,20 @@ import hashlib
 import json
 from pathlib import Path
 import re
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import Any
 
 import yaml
 
-from ..workspace.paths import cached_digest, local_path, write_once
+from ..workspace.paths import cached_digest, local_path
 from ..simulation.pytest_runner import RunSourceStale, archived_run, current_run
 from ..simulation.waveform import Observations, WaveArgs, inspect_waveform, validate_waveform_evidence
 from .report_index import case_slug, scan_current_issues
 from .report_documents import (
     FOLLOWUP_OUTPUTS, MARKDOWN, case_fix_outcome, case_log, followup_link_targets,
-    parse_review_note, review_note_title, validate_case_links,
+    parse_review_note, publish_files, review_note_title, validate_case_links,
 )
+from .waveform_views import REPLAY_FILES, stage_waveform, view_urls
 from .publication_records import (
     CONFIRMED_RTL_DECISION,
     PublicationEvidenceError,
@@ -33,7 +34,7 @@ from .publication_records import (
     select_history,
 )
 from ..workspace.specifications import contracts
-from .diagnosis import diagnostic_changes, review_decisions, rtl_review_basis
+from .diagnosis import diagnostic_changes, replay_wave, review_decisions, rtl_review_basis
 from .replay_and_rebuild import _inputs, _require_native, execute_review, verify_execution
 from .review_workspace import ReviewUnavailable, _direct, case_directory, load_review, prepare_review
 
@@ -52,15 +53,6 @@ def _review_run(root, plan, execution):
     for _ in Path(plan['project']).parts:
         work = work.parent
     return work, archived_run(work, plan['project'], run)
-
-
-def _delivery_note(prose, names, logfile, wave_status=None):
-    """Add the checked test evidence and validate links in the final Markdown."""
-    public = prose.rstrip() + f'\n\n## 本次验证依据\n\n- [本例测试日志]({logfile})\n'
-    if wave_status:
-        public += f'- {wave_status}\n'
-    validate_case_links(public, names, logfile)
-    return public.encode('utf-8')
 
 
 def _cases(workspace, project, dut, selected):
@@ -314,29 +306,40 @@ def _deliver(workspace, project, root, plan, row, node, cfg, action, execution, 
     elif decision['verdict'] == 'rtl':
         archived['rtl_basis'] = rtl_review_basis(plan, node, decision, run)
     log += execution_details(archived, node, build).encode()
-    # Assign identities to the package from the checked run, not the writer.
-    evidence += ('\n- ' + wave_status if wave_status else '') + '\n' + publication_conclusion(decision).rstrip('\n')
-    outputs.update({logfile: log, name: _delivery_note(prose, available, logfile, evidence)})
-    require_writable(workspace, cfg, publication_outputs(workspace, project, original, row, node, action))
-    for name, sha in originals.items():
-        target = _direct(public / name)
+    paths = publication_outputs(workspace, project, original, row, node, action)
+    if entries:
+        sample, = entries
+        wave = 'reproduce' + Path(sample['waveform']).suffix.lower()
+        paths.extend([public / wave, public / (wave + '.json')])
+    elif action == 'fix':
+        # The accepted replay's optional attachments also belong to the complete fix receipt.
+        replay = read_publication(workspace, project, original, row, node, 'reproduce')
+        available.update(REPLAY_FILES.intersection(replay['files']))
+    require_writable(workspace, cfg, paths)
+    validate_case_links(prose, available, logfile)
+    for original_name, sha in originals.items():
+        target = _direct(public / original_name)
         if not target.is_file() or cached_digest(target) != sha:
             raise ValueError(f'Original material differs in {public}; preserve the existing delivery')
-    copies = {}
-    for filename, data in outputs.items():
-        target = _direct(public / filename)
-        if target.exists():
-            if not target.is_file() or target.read_bytes() != data:
-                raise ValueError(f'Existing review note differs; preserve it: {target}')
-        else:
-            copies[target] = data
-    for target, data in copies.items():
-        # Publish complete bytes, without replacing an existing name.
-        write_once(target, data)
-    fields = CONFIRMED_RTL_DECISION if action == 'reproduce' else ('outcome', 'expected', 'scope')
-    facts = {key: decision[key] for key in fields}
-    return accept_publication(workspace, project, original, row, node, action, available | outputs.keys(),
-                              archived, facts, report_sha=report_hash)
+    with TemporaryDirectory(prefix='.review-', dir=public) as temp:
+        staged, files = Path(temp), {}
+        if entries:
+            files, link = stage_waveform(work / project, checked['record'], sample['waveform'], workspace=workspace,
+                                         destination=public, staged=staged, name=wave, node=node, sample=sample)
+            wave_status += ' ' + link
+        evidence += ('\n- ' + wave_status if wave_status else '') + '\n' + publication_conclusion(decision)
+        text = prose.rstrip() + f'\n\n## 本次验证依据\n\n- [本例测试日志]({logfile})\n- {evidence}'
+        validate_case_links(text, available | files.keys(), logfile,
+                            viewers=view_urls(public.relative_to(workspace), files))
+        outputs.update({logfile: log, name: text.encode('utf-8')})
+        for filename, data in outputs.items():
+            (staged / filename).write_bytes(data)
+            files[filename] = cached_digest(staged / filename)
+        fields = CONFIRMED_RTL_DECISION if action == 'reproduce' else ('outcome', 'expected', 'scope')
+        facts = {key: decision[key] for key in fields}
+        with publish_files(staged, public, files, reuse=True):
+            return accept_publication(workspace, project, original, row, node, action, available | files.keys(),
+                                      archived, facts, report_sha=report_hash)
 
 
 @dataclass(frozen=True)
@@ -513,10 +516,7 @@ class CaseFollowup:
         folder = root / case_directory(plan, node)
         response['review_root'] = root.relative_to(workspace).as_posix()
         if action == 'replay_wave':
-            work, checked = _review_run(root, plan, verify_execution(root, 'reproduce'))
-            run = checked['record']['run']
-            wave = WaveArgs(test_case_name=node, run=run, **(args.wave or {}))
-            return inspect_waveform(work, plan['project'], plan['dut'], wave, observations=self.observations)
+            return replay_wave(root, plan, node, verify_execution(root, 'reproduce'), args.wave, self.observations)
         replay = None
         baseline = (workspace, original, row) if accepted else None
         if fix_action or (action == 'publish' and mode == 'fix' and accepted and accepted['decision']['verdict'] == 'rtl'):

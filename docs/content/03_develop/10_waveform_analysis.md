@@ -51,13 +51,17 @@ runtime_options:
 
 ## 查看入口和元数据
 
-用 `UTProject(action="focus_wave", observation_id=...)` 可显式创建聚焦原信号和时间点的链接。它会重新验证本轮观察和写权限，将半开窗口转成查看器的闭区间，保留已有同名配置。
+在 UCAgent Web 中打开 ToffeeUT 的 `report.md`，点击 **打开波形并定位**。`export_case` 把核对过的信号和窗口随 CASE 发布；例如 `[4,16)`、`at_time=9` 对应查看器的 `start=4`、`end=15`、`cursor=9`。单点观察只定位到该点。每份交付录制旁都有签名的同名 `.json`，仅保存查看配置。未附观察的录制按普通视图打开，文件浏览器的 **Wave** 按钮复用同一配置。
+
+复核时用 `replay_wave` 选取本次观察并通过 `record_reproduction` 记录。项目内发布会将 `reproduce.<扩展名>` 和对应配置加入原 CASE，`reproduce.md` 链接复跑视图。隔离复核在 `review/waveforms/<复跑 ID>/<CASE>/` 保存复跑视图。仅沿用原件观察时，从 `report.md` 打开原视图。
+
+发布前若要查看原运行，可用 `UTProject(action="focus_wave", observation_id=...)` 创建定位链接。它会重新验证本轮观察和写权限，保留已有同名配置。
 
 浏览器通过 `GET /api/waveform/viewers` 获取已配置的扩展名。选择录制后，它向 `POST /api/waveform/metadata` 提交工作区相对路径，例如 `{"waveform_file":"waves/a.fst"}`。服务端只在同目录没有 `a.fst.json` 时生成它，保留已有有效配置，并返回 `/wave/?meta=<工作区相对 JSON 路径>` 查看链接。每条链接固定指向实际录制，不会改用另一轮运行或另一格式。
 
 元数据使用 `schema_version: 1`，包含同目录录制名 `waveform_file`、`signals`、`source_files` 和 `dut_python_path`。未关联源码时用空列表，未确定 DUT Python 入口时用 `null`。关联文件路径相对于 JSON 目录，解析符号链接后仍须位于工作区内。可选 `test_file`、`test_case` 保存文件和精确节点。时间窗的 `start`、`end`、`cursor` 用非负十进制字符串保存原生时间戳，避免 JavaScript 整数精度损失。元数据最多 1 MiB，信号去重后最多 64 个。
 
-查看服务写入元数据时生成的 `integrity_hmac` 绑定元数据内容和工作区相对路径；按工作区绝对路径选用服务用户 `~/.ucagent/waveform_keys/` 中的密钥。`WaveInfo` 不创建查看器 JSON。修改 JSON 或搬移工作区可能使验签失败。CMD 在分发、向 Surfer 返回配置或创建 Xpra 会话前验签。若录制仍存在而查看配置已失效，先备份并移开失效的同名 JSON，再从原录制创建普通查看入口。查看元数据不替代 `WaveInfo` 对运行、用例和录制工件的校验。
+写入元数据时生成的 `integrity_hmac` 绑定元数据内容和工作区相对路径；按工作区绝对路径选用服务用户 `~/.ucagent/waveform_keys/` 中的密钥。`WaveInfo` 不创建查看器 JSON。CMD 在分发、向 Surfer 返回配置或创建 Xpra 会话前验签。移动目录可能使原链接和签名失效；归档后可用相对链接读取原文件。交给独立复核者时用 `prepare-review` 为新工作区生成本地链接。已发布 CASE 的配置受交付摘要保护，缺失或损坏时恢复原件。只有普通查看配置失效时，才可先备份并移开同名 JSON，再从原录制创建普通查看入口。查看元数据不替代 `WaveInfo` 对运行、用例和录制工件的校验。
 
 ## 配置查看器
 

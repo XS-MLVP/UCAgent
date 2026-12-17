@@ -59,7 +59,7 @@
 
 原始 FAIL 保留。先排除非法刺激、采样/完成、比较和独立 oracle 错误，再判断 DUT
 是否违反已确认要求。每个 `rtl` 节点在 `waveform_evidence` 中填写精确 `nodeid` 和 `waveform` 路径、
-实际 `signal_groups` 和关键时刻 `at_time`；从返回的 `timeline` 选择该时刻的一行，将该行所有
+实际 `signal_groups`、分析窗口 `begin_time`、`end_time` 和关键时刻 `at_time`。取 `timeline` 中时间不晚于该时刻的最后一行，将该行所有
 `values` 原样写为带引号的位串，保留前导零和 x/z。正文和 `analysis` 说明这些值为何违反独立要求。
 验收时直接从本轮登记的原始波形读回这些值；原件缺失、归属不符或值不同，就不能确认。
 
@@ -71,7 +71,9 @@ waveform_evidence:
     analysis: 第二次握手仍交付第一条数据，违反已确认的顺序要求
 ```
 
-引用仅在本次任务内有效，过期后重查同一运行。不要混填引用和手写取值。静态候选文件直接填写完整记录。需要给人查看时可显式调用 `UTProject(action="focus_wave", observation_id=...)` 获取定位链接；已有查看配置时保留它。
+引用仅在本次任务内有效，过期后重查同一运行。不要混填引用和手写取值。静态候选文件直接填写完整记录。
+
+发布时自动保存本例的信号、窗口和游标。从 `report.md` 的“打开波形并定位”即可复核。选择覆盖触发前态和首错后果的窗口，把游标放在首个可解释偏差。完整记录中 `begin_time` 和 `end_time` 成对提供，满足 `begin_time <= at_time < end_time`；只核对单点时可同时省略二者，仅定位到该点。若要在发布前分享原运行的视图，可调用 `UTProject(action="focus_wave", observation_id=...)`。
 
 以下是 `BUG-002-CASE-001-恢复出队时重复交付旧条目/report.md` 的**教学提交示例**：假设一个玩具 Queue 的同轮窗口已取得下述观察，演示如何写已确认
 分支。时间和数据不是 DUT 实测；真实报告只引用本例原件与实际观察。如果没有这样的窗口，按 `guide_doc/ut_results.md` 的未确认示例记录缺口。
@@ -176,6 +178,8 @@ next_action: 设计侧核对恢复后首次消费的指针更新使能，验证�
 waveform_evidence:
   - nodeid: testbenches/queue/tests/test_response.py::test_order
     waveform: results/toy-wave/waveforms/main/dut-0.fst
+    begin_time: 80
+    end_time: 131
     at_time: 120
     signal_groups:
       clocks: [TOP.clk]

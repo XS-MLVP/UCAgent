@@ -4,10 +4,18 @@ from pathlib import Path
 
 from ..workspace.paths import local_path
 from ..simulation.pytest_runner import archived_run
-from ..simulation.waveform import validate_waveform_evidence
+from ..simulation.waveform import WaveArgs, inspect_waveform, validate_waveform_evidence
 from .report_documents import parse_review_note
 from .replay_and_rebuild import first_failure
 from .review_workspace import case_directory
+
+
+def replay_wave(workspace, plan, node, execution, wave, observations):
+    """Read only the selected node of the verified baseline execution in either review workflow."""
+    if node not in plan['nodes'] or {'test_case_name', 'nodeid', 'run'}.intersection(wave or {}):
+        raise ValueError('请用选定的精确 nodeid，wave 中只填本次复跑的信号、事件或窗口参数。')
+    query = WaveArgs(test_case_name=node, run='results/' + Path(execution['run']).name, **(wave or {}))
+    return inspect_waveform(Path(workspace) / 'baseline', plan['project'], plan['dut'], query, observations=observations)
 
 
 def diagnostic_changes(original, execution, node):

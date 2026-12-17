@@ -64,7 +64,7 @@ Markdown 正文就应能了解复现条件、指出首错、决定谁做什么�
 分类取 `rtl`、`verification`、`unconfirmed`、`out-of-domain` 或 `ruled-out`；没有足够
 证据时保留原失败和 `unconfirmed`，不能用分类代替根因确认。`rtl` 还须指向 confirmed
 `requirement`，按 `guide_doc/ut_waveform.md` 为**每个**失败节点引用同 run、同 DUT 的
-原始波形、关键事件的时间与信号取值及分析。setup/teardown 设施错误不能分类为 RTL；已知验证
+原始波形、关键事件的窗口、时间与信号取值及分析。发布工具自动在报告里添加定位链接，保留核对过的信号、窗口和游标，不手写查看链接。setup/teardown 设施错误不能分类为 RTL；已知验证
 错误必须修复并复验。复验记录不改原始判定、也不自动关闭。操作者确认关闭时保留整例原件，
 将整个 CASE 目录移到 `docs/bugs/closed/`；历史 closed 不抵当前失败。
 

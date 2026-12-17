@@ -153,7 +153,7 @@ CLI 不经过 UCAgent 的文件写策略，使用者负责只对授权工作区�
 
 `failure_review/publication_records.py` 读取明确的 `results/<run-id>/receipt.json`，与 `latest` 无关。`failure_review/review_workspace.py` 在执行前核对原件和当前可比输入；工具在 `.ucagent/toffee-ut-reviews/` 开隔离副本。`failure_review/replay_and_rebuild.py` 用原包和完整 nodeid 复跑；试修时核对完整输入闭包、实编 diff、输出指纹、种子和实际判定。移动引起的绝对路径失效只保留查阅信用；不能改旧回执来恢复运行资格。
 
-`failure_review/report_documents.py` 发布四项题录、七行摘要、十三节的 `report.md`、本例 `original.log` 和已有的原波形。`ReviewUTCase` 仅复现时加 `reproduce.md`、`reproduce.log`；试修实际重编复验后才加 `fix.md`、`fix.log`、`candidate.diff`。`results/case-reviews/<CASE>/` 记录原运行、报告和各步交付文件的摘要，不随目录打包。总报告直接链接在册 `report.md`，机器摘要独立。
+`failure_review/report_documents.py` 发布四项题录、七行摘要、十三节的 `report.md`、本例 `original.log` 和已有的原波形。`ReviewUTCase` 复现时加 `reproduce.md`、`reproduce.log`，有经核验的复跑观察时另交付复跑波形。`failure_review/waveform_views.py` 为每份交付波形生成按最终路径签名的查看配置。试修实际重编复验后才加 `fix.md`、`fix.log`、`candidate.diff`。`results/case-reviews/<CASE>/` 记录原运行、报告和各步交付文件的摘要，不随目录打包。总报告直接链接在册 `report.md`，机器摘要独立。
 保留原始运行、构建记录、CASE 目录和对应的验收记录。验收后可清理 `.ucagent/toffee-ut-reviews/`，单独打开或继续试修不需要它。历史报告可留作查阅。若同一原运行/节点已经在旧档登记，先请操作者决定如何处理，不并存两份正式材料。
 
 单独 `review` / `fix` 按入口和 CASE 选择分开保存阶段进度，不读写 UT 的 `.ucagent/ucagent_info.json`。

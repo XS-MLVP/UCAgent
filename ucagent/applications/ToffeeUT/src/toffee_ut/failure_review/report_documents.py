@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import re
-from shutil import copyfile
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urlsplit
 
@@ -16,8 +15,9 @@ import yaml
 
 from ..workspace.specifications import ContractLoader, contracts, read_spec
 from .report_index import CASE_CLASSIFICATIONS, ISSUE_TEXT_FIELDS, case_id, case_reports, validate_rtl_issue
+from .waveform_views import REPLAY_FILES, WAVE_SUFFIXES, stage_waveform, view_urls
 from ..workspace.layout import project_layout
-from ..workspace.paths import cached_digest, direct_path, file_revision, local_path, write_once
+from ..workspace.paths import cached_digest, direct_path, local_path, write_once
 from ..simulation.pytest_runner import archived_run
 
 
@@ -26,7 +26,7 @@ FOLLOWUP_OUTPUTS = {
     'reproduce': ('reproduce.md', 'reproduce.log'),
     'fix': ('fix.md', 'fix.log', 'candidate.diff'),
 }
-FOLLOWUP_FILES = frozenset().union(*FOLLOWUP_OUTPUTS.values())
+FOLLOWUP_FILES = REPLAY_FILES.union(*FOLLOWUP_OUTPUTS.values())
 
 
 def followup_link_targets(originals, action):
@@ -107,8 +107,9 @@ def parse_review_note(text, report, dut, node, document):
     return '\n'.join(prose_lines), data
 
 
-def validate_case_links(prose, names, logfile):
+def validate_case_links(prose, names, logfile, *, viewers=()):
     """Accept only links to shipped files (or explicit external HTTP references)."""
+    linked_views = set()
     for block in MARKDOWN.parse(prose):
         for token in (block, *(block.children or ())):
             if token.type.startswith('html_'):
@@ -116,11 +117,16 @@ def validate_case_links(prose, names, logfile):
             href = token.attrGet('href') or token.attrGet('src')
             if not href or href.startswith('#'):
                 continue
+            if token.type == 'link_open' and href in viewers:
+                linked_views.add(href)
+                continue
             parsed = urlsplit(href)
             if parsed.scheme in ('http', 'https') and parsed.netloc:
                 continue
             if parsed.scheme or parsed.netloc or parsed.query or unquote(parsed.path).removeprefix('./') not in names:
                 raise ValueError(f'Link {href!r} is not in this CASE. Use [{logfile}]({logfile}) for the checked test output')
+    if linked_views != set(viewers):
+        raise ValueError('本例缺少已交付波形的定位链接；请核对本例记录和 Markdown 代码块是否闭合。')
 
 
 def case_result(run, node, seed, status, phases):
@@ -150,7 +156,8 @@ def case_log(checked, node, waveform_entries=()):
             lines.append(f'[{omitted} captured sections omitted in run]')
     for entry in waveform_entries:
         lines.extend(['', f"[waveform] {entry['waveform']} at {entry['at_time']}",
-                      *(f'{name}: {value}' for name, value in sorted(entry['values'].items()))])
+                      *(f'{name}: {value}' for name, value in sorted(entry['values'].items())),
+                      f"[analysis] {entry['analysis']}"])
     return ('\n'.join(lines) + '\n').encode('utf-8')
 
 
@@ -213,7 +220,6 @@ def parse_case_submission(text):
 def write_original_files(workspace, project, dut, report, prose, issue, checked, folder, *, historical=False):
     """Stage only this node's original log, checked waveform and portable report in a new directory."""
     from ..simulation.build_receipts import selected_wrapper
-    from ..simulation.waveform import waveform_revision
 
     classification = issue['classification']
     run = issue['run']
@@ -243,22 +249,13 @@ def write_original_files(workspace, project, dut, report, prose, issue, checked,
                 raise ValueError(f"Referenced RTL waveform is missing: {wave}")
             links.append(f"原轮已登记但文件缺失：`{wave}`")
             continue
-        resolved, revision = waveform_revision(root.resolve(), checked['record'], wave)
-        with resolved.open('rb') as stream:
-            header = stream.read(256)
-        extension = resolved.suffix.lower().lstrip('.')
-        if (not header or extension not in {'fst', 'vcd', 'usdb', 'fsdb'}
-                or extension == 'fst' and header[:1] not in (b'\x00', b'\xfe')
-                or extension == 'vcd' and not header.lstrip().startswith(b'$')):
-            raise ValueError(f"Unrecognized recorded waveform: {wave}")
-        name = ('waveform' if len(waves) == 1 else f'waveform-{index}') + '.' + extension
-        copyfile(resolved, folder / name)
-        if path.resolve(strict=True) != resolved or file_revision(resolved) != revision:
-            raise ValueError(f"Waveform changed while copying: {wave}")
-        files[name] = cached_digest(folder / name)
-        bundled[resolved] = name
-        links.append(f"[打开 {name}]({name})" + (f"，看时间戳 **{sample['at_time']}**" if sample else
-                     ("" if historical else '（原轮已采集，未核对采样）')))
+        name = ('waveform' if len(waves) == 1 else f'waveform-{index}') + path.suffix.lower()
+        staged, link = stage_waveform(root.resolve(), checked['record'], wave, workspace=workspace,
+                                      destination=None if historical else report.parent, staged=folder,
+                                      name=name, node=node, sample=sample)
+        files.update(staged)
+        bundled[path.resolve()] = name
+        links.append(link)
     if not links:
         links.append(('本轮自检未登记 DUT 波形。' if historical else '本例是设施自检，DUT 波形不适用。')
                      if case['selftest'] else '本轮未登记本例的 DUT 波形。')
@@ -280,11 +277,12 @@ def write_original_files(workspace, project, dut, report, prose, issue, checked,
         prose = re.sub(r'^(?P<fence>`{3,}|~{3,})[^\n]*\n.*?^(?P=fence)[ \t]*(?=\n|$)'
                        r'|\[(?P<label>[^\]\n]+)\]\((?P<target><[^>\n]+>|[^()\s]+)\)',
                        portable_link, prose, flags=re.M | re.S)
+    validate_case_links(prose, names, 'original.log')
     references = (f"- 交付波形：{'；'.join(links)}\n- 核验记录：`{case['status']}` / `{classification}`；"
                   f"`{run}`；`{node}`；[原运行的本例日志](original.log)。")
     text = f"\n{prose}\n\n{references}\n"
     validate_reader_layout(text.strip())
-    validate_case_links(text, names, 'original.log')
+    validate_case_links(text, names, 'original.log', viewers=view_urls(report.parent.relative_to(Path(workspace).resolve()), files))
     (folder / 'report.md').write_text(text, encoding='utf-8')
     (folder / 'original.log').write_bytes(case_log(checked, node))
     files.update({name: cached_digest(folder / name) for name in ('report.md', 'original.log')})
@@ -314,6 +312,27 @@ def _other_cases(root, report):
                 if case_id(other) == case_id(report):
                     raise ValueError(f'{case_id(report)} 与 {other.relative_to(root)} 的编号重复；保留已有档。')
                 yield other, other.parent != directory
+
+
+@contextmanager
+def publish_files(staged, folder, files, *, reuse=False):
+    """Publish complete files without replacement; on failure remove only links we created."""
+    linked = []
+    try:
+        for name, sha in files.items():
+            target = direct_path(folder / name)
+            if reuse and target.exists():
+                if not target.is_file() or cached_digest(target) != sha:
+                    raise ValueError(f'Existing review material differs; preserve it: {target}')
+                continue
+            os.link(staged / name, target)
+            linked.append(target)
+        yield
+    except BaseException:
+        for target in reversed(linked):
+            if not target.is_symlink() and target.is_file() and target.samefile(staged / target.name):
+                target.unlink()
+        raise
 
 
 def _write_case(workspace, project, dut, root, report, path, markdown, claimed, authorize, observations):
@@ -350,18 +369,9 @@ def _write_case(workspace, project, dut, root, report, path, markdown, claimed, 
                 authorize([folder / name for name in files] + [path])
             saved = original_receipt(project, dut, report, checked['record'], issue, files, claimed)
             payload = (json.dumps(saved, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
-            linked = []
-            try:
-                for name in files:
-                    os.link(staged / name, folder / name)
-                    linked.append(name)
+            with publish_files(staged, folder, files):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 write_once(path, payload)
-            except OSError:
-                for name in linked:
-                    if (folder / name).is_file() and (folder / name).samefile(staged / name):
-                        (folder / name).unlink()
-                raise
     except (ValueError, TypeError, KeyError, OSError, yaml.YAMLError):
         if not any(folder.iterdir()):
             folder.rmdir()
@@ -404,4 +414,6 @@ def export_case(workspace, project, dut, report, markdown=None, *, authorize=Non
             saved, status = _write_case(workspace, project, dut, root, report, path, markdown, claimed, authorize, observations)
     return {'ok': True, 'report': report.relative_to(root).as_posix(), 'directory': str(folder),
             'nodeid': saved['case_identity']['nodeid'], 'run': saved['case_identity']['original_run'], 'status': status,
-            'waveforms': sorted(name for name in saved['files'] if name.startswith('waveform'))}
+            'waveforms': sorted(name for name in saved['files'] if name.endswith(WAVE_SUFFIXES)),
+            'viewer_urls': view_urls(folder.relative_to(Path(workspace).resolve()), saved['files'])
+                           if folder.parent.name == 'open' else []}

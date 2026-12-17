@@ -15,7 +15,7 @@
 
 1. **原版复核**：`toffee-ut:review` 或单元测试后续阶段复用已验收的复现；其余调用 `reproduce` 用原 DUT、原测试、原种子复跑。查看本例原诊断和实际结果，用 `record_reproduction` 提交 Markdown。`refs` 从返回的 `review_root` 起算，如 `baseline/ut_project/...`；`replay_run` 由工具填写。调用 `publish_reproduction` 交付。
 2. **授权试修**：`toffee-ut:fix` 直接使用已验收的同一 RTL 首错复现；单元测试后续阶段先完成原版复核再继续。须具备可核验原构建配方及种子证据。调用 `prepare_fix` 取得 `candidate_directory` 和 `editable_rtl`；先读候选文件，再用 `edit_rtl` 指定 `source`、唯一的 `old` 与 `new`。调用 `fix` 按原配方重编并复验原用例，完成后用 `record_fix` 提交预期与未测范围。工具附实际 diff。缺构建记录或运行未完成时保留诊断。
-3. **发布**：`publish` 验收试修，也可只发布复核。记录追加到 `list` 中 `report.md` 所在目录。仅复现新增 `reproduce.md`、`reproduce.log`；试修验收后追加 `fix.md`、`fix.log` 和 `candidate.diff`。只链接本例交付文件，不链接临时副本或其他 CASE。原版报告、波形、运行文件不改；流程 YAML 不交付。不同的已有记录不能覆盖。
+3. **发布**：`publish` 验收试修，也可只发布复核。记录追加到 `list` 中 `report.md` 所在目录。复现新增 `reproduce.md`、`reproduce.log`；提交了经核实的复跑观察时，还会交付复跑波形，在 `reproduce.md` 自动链接本次信号、窗口和游标。试修验收后追加 `fix.md`、`fix.log` 和 `candidate.diff`。只链接本例交付文件，不链接临时副本或其他 CASE。原版报告、波形、运行文件不改；流程 YAML 不交付。不同的已有记录不能覆盖。
 
 在 `toffee-ut:review` 或 `toffee-ut:ut` 的复核阶段可用 `ReviewUTCase(action="compare_batch")` 比较已选原件与已有复跑，每页最多 20 例，续页传 `case_offset=next_case_offset`。`changed` 时核对失败阶段、首错和关键取值差异。`matched` 只说明所比较的项目一致；`not_replayed`、`archived_only`、`incomparable` 分别表示尚未复跑、仅有存档、缺少可比依据。它不启动测试、不发布结论。逐例核对事务、判据及诊断后再提交。`toffee-ut:fix` 使用已验收的复现。
 
@@ -25,7 +25,9 @@ GSim 试修只可编辑原构建记录绑定、且列在 `editable_rtl` 中的�
 
 ## 独立调试任务 `bug_review`
 
-`toffee-ut:bug_review` 在已准备的独立工作区运行。`handoff/<原 run-id>/<CASE>/` 保存单元测试初判；`baseline/` 是原版复现副本。先调用 `ReviewCase(action="reproduce")`，再把以下复核记录写到 `handoff/` 内各自报告旁。这个工作流不提供复跑波形查询；只引用来源明确的已有观察，日志不足以证明本轮采样沿。
+`toffee-ut:bug_review` 在已准备的独立工作区运行。`handoff/<原 run-id>/<CASE>/` 保存单元测试初判；`baseline/` 是原版复现副本。先调用 `ReviewCase(action="reproduce")`，再为每例保存复核记录。
+
+有复跑波形时调用 `ReviewCase(action="replay_wave", nodeid=..., wave={...})`，参数与上文相同。核对首错后，用 `ReviewCase(action="record_reproduction", nodeid=..., markdown=...)` 一次提交下方格式的完整复核记录，在该节点下附 `waveform_evidence`。工具填写 `replay_run`，在原报告旁生成 `reproduce.md`，链接本次复跑的波形视图。不要预写文件或手工拼定位链接。只引用原件观察或日志时，直接在原报告旁写 `reproduce.md`，注明本次没有核对的采样。
 
 在原报告旁保存记录后，用 `ReviewCase(action="check_format", nodeid=..., document="reproduce" 或 "fix")` 检查。两个标题分别为 `# <BUG 编号>-<CASE 编号> <模块> 问题复核记录` 和 `# <BUG 编号>-<CASE 编号> <模块> 修复验证记录`，编号与原报告目录一致，无需带目录中的描述。格式检查只读文件，可在等待仿真结果时使用。
 
@@ -39,7 +41,15 @@ GSim 试修只可编辑原构建记录绑定、且列在 `editable_rtl` 中的�
 - `verification`：有具体证据定位到验证设施、模型、监测、fixture 或输入错误，写明位置和修复动作。
 - `inconclusive`：证据不足，保留原 FAIL，写明缺少的观察和下一步取证动作。未复现或先遇到其他错误时，如实记录本次结果。
 
-判为 `rtl` 时，原 CASE 必须已有本节点、同一要求下经核实的波形观察，否则需提交本次复跑的 `waveform_evidence`。`ReviewUTCase(action="reproduce", nodeid=...)` 新复跑返回的 `original_rtl_requirement` 标明可沿用的原件要求；为空或不同时，用 `replay_wave` 取得实际值。独立 `bug_review` 若缺原件观察且无法查询复跑波形，保留 `inconclusive`。两轮的信号值和时间点不能混用。
+判为 `rtl` 时，原 CASE 必须已有本节点、同一要求下经核实的波形观察，否则需提交本次复跑的 `waveform_evidence`。`ReviewUTCase(action="reproduce", nodeid=...)` 新复跑返回的 `original_rtl_requirement` 标明可沿用的原件要求；为空或不同时，用 `replay_wave` 取得实际值。两轮的信号值和时间点不能混用。
+
+两个复核流程均可在本例节点下这样引用本次复跑的窗口。按 `guide_doc/ut_waveform.md` 选择覆盖触发前态、采样沿和首错后果的信号与时间范围，`at_time` 设为关键观察时刻。
+
+```yaml
+waveform_evidence:
+  - observation_id: <本例 replay_wave 返回的 observation_id>
+    analysis: 第二次有效出队时输出仍为第一条数据，读指针没有前进
+```
 
 以下 FIFO 示例仅说明写法。实际记录使用本例完整 nodeid 和工具返回的运行路径；不要照抄示例中的 `toy-*` 或 `fix-example`。
 
@@ -67,7 +77,7 @@ cases:
 ```
 ````
 
-仅复现时到这里结束，不建空的 `fix.md`。用 `ReviewUTCase` 提交可省略 `replay_run`；用 `ReviewCase` 独立调试时，填 `reproduce` 返回的实际 `run`。
+仅复现时到这里结束，不建空的 `fix.md`。通过 `record_reproduction` 提交可省略 `replay_run`；独立调试中直接写记录时，填 `reproduce` 返回的实际 `run`。
 
 若原 CASE 已核实 `Q-ORDER` 的波形，且独立来源为 `inputs/fifo.md#order`，下例展示可用于试修的本例字段。正文还须指出哪些观察来自原件、哪些来自复跑，以及如何排除采样错误。
 
