@@ -63,6 +63,10 @@ def fmt_time_deta(sec: Union[int, float, str, None], abbr: bool = False) -> str:
     s = sec % 60
     m = (sec // 60) % 60
     h = sec // 3600
+    if h >= 24:
+        days, hours = divmod(h, 24)
+        hour_part = f"{hours:02d}h " if hours else ""
+        return f"{days}d {hour_part}{m:02d}m {s:02d}s"
     deta_time = f"{h:02d}:{m:02d}:{s:02d}"
     if abbr:
         if h > 0:
