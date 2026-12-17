@@ -9,6 +9,8 @@ from test_global_tui import global_session, saved_output, wait_for_agent_message
 from test_master_managed import managed, prepare
 from test_multi_launch import process_fixture
 from test_display_lifecycle import display
+from ucagent.runtime.task_contracts import TaskUnavailable
+from ucagent.runtime.views.tasks import TaskViews
 from ucagent.interfaces.terminal.tui.global_app import GlobalApp
 from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView
 
@@ -101,7 +103,7 @@ def test_final_display_arrival_refreshes_history_once():
     def request(*args, **kwargs):
         """Return the subs that have reached the history service so far."""
         return {'subs': copy.deepcopy(subs), 'cursor': '', 'has_more': False}
-    provider = SimpleNamespace(client=SimpleNamespace(request=request), agent_status=lambda _: copy.deepcopy(task))
+    provider = TaskViews(SimpleNamespace(history=request, status=lambda _: copy.deepcopy(task)))
     view = SuperAgentView(provider, 'task')
     assert not view.snapshot()['children']
     subs.append({'sub_id': 'stage-001-prepare-sub-001', 'client_id': 'run', 'stage_index': 0, 'status': 'verified'})
@@ -261,10 +263,12 @@ def test_final_display_is_not_history_delivery_confirmation(managed):
         assert client.post('/api/register', headers={'X-Access-Key': 'report-test'}, json=payload).status_code == 409
 
 
-def test_history_retries_until_exit_confirmation_then_stops():
+def test_history_retries_until_exit_confirmation_then_stops(monkeypatch):
     """Late subs after a final snapshot are retried and a confirmed cache needs no reads."""
     task = {'task_id': 'task', 'client_id': 'run', 'process_status': 'stopped',
             'final': True, 'revision': 1, 'children': [], 'cmd_api': {'status': 'stopped'}}
+    now = 0
+    monkeypatch.setattr("ucagent.runtime.views.tasks.time.monotonic", lambda: now)
     subs, calls = [], []
 
     def request(*args, **kwargs):
@@ -272,16 +276,16 @@ def test_history_retries_until_exit_confirmation_then_stops():
         calls.append(kwargs)
         return {'subs': copy.deepcopy(subs), 'cursor': '', 'has_more': False}
 
-    provider = SimpleNamespace(client=SimpleNamespace(request=request), agent_status=lambda _: copy.deepcopy(task))
+    provider = TaskViews(SimpleNamespace(history=request, status=lambda _: copy.deepcopy(task)))
     view = SuperAgentView(provider, 'task')
     assert not view.snapshot()['children']
     subs.append({'sub_id': 'stage-001-prepare-sub-001', 'client_id': 'run', 'status': 'verified'})
-    view._history_at -= 6
+    now += 6
     assert view.snapshot()['children']
     task['history_complete'] = True
     assert view.snapshot()['children']
     total = len(calls)
-    view._history_at -= 60
+    now += 60
     assert view.snapshot()['children'] and len(calls) == total
 
 
@@ -317,3 +321,50 @@ async def test_global_refresh_stops_when_screen_stack_is_removed():
     """A timer firing during teardown must not access the already removed active screen."""
     app = SimpleNamespace(refreshing=False, is_mounted=True, screen_stack=[])
     await GlobalApp.refresh_global(app)
+
+
+@pytest.mark.asyncio
+async def test_scope_exit_removes_tree_row_before_failed_reload(global_session, monkeypatch):
+    """A failed page fetch must not restore a task whose authorization was revoked."""
+    frontend, runtime, _ = global_session
+    task = start(runtime)["task_id"]
+    saved_output(runtime, task)
+    app = GlobalApp(frontend)
+    async with app.run_test(size=(120, 38)) as pilot:
+        await pilot.pause()
+        await app.refresh_global()
+        assert task in app.agent_rows and task in app.child_pages
+        runtime.client.rows[task]["source_workspace"] = "/outside"
+
+        def interrupted(*args, **kwargs):
+            """Fail the page load following a successful change notification."""
+            raise TaskUnavailable("page unavailable")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(runtime.client, "task_page", interrupted)
+            await app.refresh_global()
+            assert task not in app.agent_rows and task not in app.child_pages
+            assert not app.agents_tree.root.children
+            assert app.change_cursor is None
+        await app.refresh_global()
+        assert app.change_cursor is not None and not app.agent_rows
+
+
+@pytest.mark.asyncio
+async def test_scope_exit_stops_events_and_control_on_open_page(global_session, monkeypatch):
+    """A revoked page cannot keep polling or interrupt its former execution."""
+    frontend, runtime, _ = global_session
+    task = start(runtime)["task_id"]
+    saved_output(runtime, task)
+    app = GlobalApp(frontend)
+    async with app.run_test(size=(120, 38)) as pilot:
+        app.open_agent(task)
+        await wait_for_agent_messages(pilot, task, "SUPER DETAILS")
+        page = app.screen
+        runtime.client.rows[task]["source_workspace"] = "/outside"
+        await page.refresh_snapshot()
+        assert page.snapshot_data["readonly"] and "outside" in page.snapshot_data["connection_error"]
+        monkeypatch.setattr(page.view, "events_since", lambda *a, **kw: pytest.fail("revoked events"))
+        monkeypatch.setattr(page.view, "cancel_operation", lambda: pytest.fail("revoked interruption"))
+        await page.refresh_events()
+        await page.action_interrupt()

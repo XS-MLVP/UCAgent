@@ -722,7 +722,7 @@ let _lastFileMeta = {};
 let _showFileDeleteControls = false;
 const _FILE_DELETE_CONTROLS_KEY = "ucagent-file-show-delete-controls";
 const _initialParams = new URLSearchParams(window.location.search);
-let _subWorkspace = _normalizeSubWorkspacePath(_initialParams.get("sub_worspace") || _initialParams.get("sub_workspace") || "");
+let _subWorkspace = _normalizeSubWorkspacePath(_initialParams.get("sub_workspace") || "");
 let _masterBaseUrl = "";
 let _relaunchTaskId = String(_initialParams.get("task_id") || "").trim();
 
@@ -801,9 +801,8 @@ function resetUiLayout(){
 
 function _updateSubWorkspaceUrl(){
   const url=new URL(window.location.href);
-  url.searchParams.delete("sub_workspace");
-  if(_subWorkspace)url.searchParams.set("sub_worspace",_subWorkspace);
-  else url.searchParams.delete("sub_worspace");
+  if(_subWorkspace)url.searchParams.set("sub_workspace",_subWorkspace);
+  else url.searchParams.delete("sub_workspace");
   window.history.replaceState(null,"",url.pathname+url.search+url.hash);
   _updateSubWorkspaceModeUi();
 }
@@ -840,12 +839,12 @@ function _withSubWorkspaceParam(path){
   try{
     const u=new URL(path,window.location.origin);
     if(u.origin===window.location.origin&&(u.pathname.startsWith("/api/")||u.pathname.startsWith("/workspace/")||u.pathname.startsWith("/wave/"))){
-      u.searchParams.set("sub_worspace",_subWorkspace);
+      u.searchParams.set("sub_workspace",_subWorkspace);
       return u.pathname+u.search+u.hash;
     }
   }catch(e){}
   const sep=String(path).includes("?")?"&":"?";
-  return path+sep+"sub_worspace="+encodeURIComponent(_subWorkspace);
+  return path+sep+"sub_workspace="+encodeURIComponent(_subWorkspace);
 }
 
 function _cmdApiPathPrefix(){
@@ -865,7 +864,7 @@ function _decorateWaveformViewerLinks(root){
       if(url.origin!==window.location.origin||url.pathname!=="/"+"wave/"||!url.searchParams.has("meta"))return;
       const prefix=_cmdApiPathPrefix();
       if(prefix)url.pathname=prefix+url.pathname;
-      if(_subWorkspace)url.searchParams.set("sub_worspace",_subWorkspace);
+      if(_subWorkspace)url.searchParams.set("sub_workspace",_subWorkspace);
       anchor.href=url.pathname+url.search+url.hash;
       anchor.target="_blank";
       anchor.rel="noopener noreferrer";
@@ -2026,7 +2025,7 @@ function exitSubWorkspace(){
 
 function _relaunchQueryParams(){
   const params=new URLSearchParams();
-  params.set("sub_worspace",_subWorkspace);
+  params.set("sub_workspace",_subWorkspace);
   if(_relaunchTaskId)params.set("task_id",_relaunchTaskId);
   return params;
 }
@@ -2046,7 +2045,7 @@ function _openRelaunchFrame(data){
   const params=new URLSearchParams();
   params.set("relaunch","1");
   params.set("embed","1");
-  params.set("sub_worspace",_subWorkspace);
+  params.set("sub_workspace",_subWorkspace);
   const selectedStage=_selectedStageIndexes()[0];
   if(Number.isInteger(selectedStage))params.set("force_stage_index",String(selectedStage));
   if(data&&data.task_id)params.set("task_id",data.task_id);
@@ -2826,7 +2825,7 @@ function _setRuntimeBusy(busy, inTui) {
 async function fetchRuntimeStatus() {
   const workspace=_subWorkspace;
   try {
-    const j = await apiFetch("/api/runtime/status");
+    const j = await apiFetch("/api/runtime/status?details=false");
     if(workspace!==_subWorkspace)return;
     const d = j.data || {};
     const inTui = false;

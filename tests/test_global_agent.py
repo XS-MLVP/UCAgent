@@ -11,6 +11,7 @@ from ucagent.core.multi_agent.global_agent.service import GlobalAgentService
 from ucagent.core.multi_agent.global_agent.result import verify_workflow_run_result
 from ucagent.core.tools.global_agent import global_tools
 from ucagent.core.tools.uctool import to_mcp_tool
+from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
 from ucagent.runtime.agent_sessions import AgentSessions
 from ucagent.util.persistence import DirectoryLease
 from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
@@ -31,7 +32,7 @@ class Entry:
         return {"workflow": self.ref, "purpose": "Produce", "inputs": self.workflow.inputs, "outputs": self.workflow.outputs}
 
 
-class Client:
+class Client(MasterTaskClient):
     """Record HTTP contract calls while retaining authoritative simulated Master records."""
 
     def __init__(self):
@@ -511,17 +512,16 @@ def test_deleted_task_notifies_once_and_other_tasks_continue(runtime, monkeypatc
 
 def test_global_and_attached_tui_share_projection(runtime):
     """Both views fence runtime identities and preserve accepted evidence exactly."""
-    from ucagent.interfaces.terminal.tui.agent_view import DiskRunProvider
+    from ucagent.runtime.views.tasks import TaskViews
     first = start(runtime)
     task = runtime.client.rows[first["task_id"]]
     task.update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted",
                 artifacts={"report": "verified"}, stages=[{"completed": True}],
                 runtime_snapshot={"task_id": first["task_id"], "client_id": first["client_id"],
                                   "process_status": "running", "artifacts": {}, "stages": [], "statistics": {"calls": 5}})
-    provider = DiskRunProvider.__new__(DiskRunProvider)
-    provider.client = runtime.client
-    row = runtime.agent_status(first["task_id"])
-    assert row == provider.agent_status(first["task_id"])
+    attached = TaskViews(runtime.client)
+    row, _ = runtime.task_views.super_snapshot(first["task_id"])
+    assert row == attached.super_snapshot(first["task_id"])[0]
     assert row["process_status"] == "stopped" and row["artifacts"] == {"report": "verified"}
     assert row["stages"] == [{"completed": True}] and row["statistics"] == {"calls": 5}
     task["runtime_snapshot"]["client_id"] = "another-execution"

@@ -40,8 +40,6 @@ class TaskPanel(VerticalScroll):
         """Subscribe to layout changes and refresh the detached mission snapshot."""
         self.watch(self.app, "task_width", self._apply_task_width)
         self._apply_task_width(self.app.task_width)
-        self.update_content()
-        self.set_interval(1.0, self.update_content)
 
     def _apply_task_width(self, value: int) -> None:
         """Apply the current splitter width once the widget has mounted."""
@@ -49,37 +47,28 @@ class TaskPanel(VerticalScroll):
             return
         self.styles.width = value
 
-    def update_content(self) -> None:
-        """Update panel content from Controller data."""
-        console = self.app.frontend
-        mission = console.controller.mission_info(include_outcomes=False)
-        mission_name = mission["mission_name"]
-        self.query_one("#mission-title", Static).update(mission_name)
-
-        task_lines = self._format_task_lines(mission)
-        self.query_one("#task-list", Static).update(
-            Text.from_ansi("\n".join(task_lines))
-        )
-
+    def update_snapshot(self, snapshot) -> None:
+        """Render a shared panel snapshot and schedule at most one file scan."""
+        mission = snapshot["mission"]
+        self.query_one("#mission-title", Static).update(mission["mission_name"])
+        lines = format_mission(mission, use_skills=snapshot["use_skills"])
+        self.query_one("#task-list", Static).update(Text.from_ansi("\n".join(lines)))
         if self._changed_files_worker is None or self._changed_files_worker.is_finished:
             self._changed_files_worker = self._update_changed_files()
-        self._update_tool_status()
+        tools = []
+        for row in snapshot["tools"]:
+            label = f"{row['name']}({row['call_count']})"
+            tools.append(f"[yellow]{label}[/yellow]" if row["is_hot"] else label)
+        self.query_one("#tool-status", Static).update(" ".join(tools))
         self._update_daemon_cmds()
-        self._update_status_summary()
-
-    def _format_task_lines(self, mission=None) -> list[str]:
-        """Restore the mission's visual markers from detached controller data."""
-        console = self.app.frontend
-        return format_mission(mission if mission is not None else
-                              console.controller.mission_info(include_outcomes=False),
-                              use_skills=console.agent.cfg.get_value("skill.use_skill", False))
+        self.query_one("#status-summary", Static).update(Text(format_status(snapshot["statistics"])))
 
     @work(group="changed-files", exit_on_error=False)
     async def _update_changed_files(self) -> None:
         """Scan off the UI thread, then render results on the event loop."""
         from ucagent.util.functions import fmt_time_stamp, fmt_time_deta
 
-        rows = await asyncio.to_thread(self.app.frontend.controller.changed_files, 5)
+        rows = await asyncio.to_thread(self.app.host.views.changed_files, 5)
         if not self.is_mounted:
             return
         changed_files = [(row["age_seconds"], row["mtime"], row["path"]) for row in rows]
@@ -93,22 +82,6 @@ class TaskPanel(VerticalScroll):
                 lines.append(f"{time_str}: {filename}")
 
         self.query_one("#changed-files", Static).update("\n".join(lines))
-
-    def _update_tool_status(self) -> None:
-        """Update tool call status."""
-        tool_info = []
-        for name, count, busy in [(row["name"], row["call_count"], row["is_hot"]) for row in self.app.frontend.controller.tool_list(include_schema=False)]:
-            if busy:
-                tool_info.append(f"[yellow]{name}({count})[/yellow]")
-            else:
-                tool_info.append(f"{name}({count})")
-
-        self.query_one("#tool-status", Static).update(" ".join(tool_info))
-
-    def _update_status_summary(self) -> None:
-        """Update status summary section."""
-        status_text = format_status(self.app.frontend.controller.status())
-        self.query_one("#status-summary", Static).update(Text(status_text))
 
     def _update_daemon_cmds(self) -> None:
         """Update daemon commands section."""

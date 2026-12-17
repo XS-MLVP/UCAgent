@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import pytest
 from textual.widgets import Input, Tree, Static, RichLog
+from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
+from ucagent.runtime.views.tasks import TaskViews
 from ucagent.interfaces.terminal.tui.global_app import GlobalApp, AttachApp, AgentScreen
 from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentView
 from ucagent.interfaces.terminal.tui.widgets.messages_panel import MessagesPanel
@@ -161,8 +163,10 @@ def saved_output(runtime, agent_id):
         """Serve bounded live events only from the requested running execution."""
         if task_id == agent_id and endpoint == "events":
             views = {"activity", "system"} if params.get("view", "combined") == "combined" else {params["view"]}
-            selected = [row for row in rows if row["view"] in views and row["id"] > params["after"]]
-            return {"data": selected, "cursor": selected[-1]["id"] if selected else params["after"], "gap": False}
+            selected = [row for row in rows if row["view"] in views and row["id"] > params["after"]
+                        and row.get("sub_id", "") == params["sub_id"]
+                        and row.get("sub_attempt") == params.get("sub_attempt")]
+            return {"client_id": run["client_id"], "data": selected, "cursor": selected[-1]["id"] if selected else params["after"], "gap": False}
         assert previous is not None
         return previous(task_id, endpoint, params=params)
     runtime.client.cmd = cmd
@@ -224,7 +228,7 @@ async def test_independent_super_sub_pages_and_draft(global_session):
         app.open_agent(a)
         await wait_for_agent_messages(pilot, a, "SUPER DETAILS")
         assert app.screen.query_one("#console-input", Input).value == "saved draft"
-        app.open_view(SubAgentView(SuperAgentView(runtime, a), child))
+        app.open_view(SubAgentView(SuperAgentView(runtime.task_views, a), child))
         await wait_for_agent_messages(pilot, child, "SUB DETAILS")
         text = panel_text(app.screen.query_one("#messages-panel", MessagesPanel))
         assert "SUB DETAILS" in text and "SUPER DETAILS" not in text
@@ -288,7 +292,7 @@ async def test_attach_only_opens_an_existing_view(global_session, navigation, ro
     agent_id = start(runtime)["task_id"]
     runtime.tick()
     child = saved_output(runtime, agent_id)
-    view = SuperAgentView(runtime, agent_id)
+    view = SuperAgentView(runtime.task_views, agent_id)
     if role == "sub":
         view = SubAgentView(view, child)
     app = AttachApp(view)
@@ -321,7 +325,7 @@ async def test_interrupt_targets_the_visible_agent(global_session):
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
         await pilot.pause(.2)
-        app.open_view(View(runtime, agent_id))
+        app.open_view(View(runtime.task_views, agent_id))
         await pilot.pause(.2)
         await pilot.press("ctrl+c")
         await pilot.pause(.2)
@@ -447,7 +451,7 @@ async def test_execution_history_completion_and_console_are_page_local(global_se
     app = GlobalApp(frontend)
     async with app.run_test(size=(160, 48)) as pilot:
         await pilot.pause(.3)
-        app.open_view(View(runtime, agent_id))
+        app.open_view(View(runtime.task_views, agent_id))
         await wait_for_agent_messages(pilot, agent_id, "SUPER DETAILS")
         parent = app.screen
         field = parent.query_one("#console-input", Input)
@@ -494,7 +498,7 @@ async def test_execution_help_and_theme_preserve_the_page_and_draft(global_sessi
     from ucagent.interfaces.terminal.tui.screens import ThemePickerScreen
     _, runtime, _ = global_session
     agent_id = start(runtime)["task_id"]; runtime.tick(); saved_output(runtime, agent_id)
-    app = AttachApp(SuperAgentView(runtime, agent_id))
+    app = AttachApp(SuperAgentView(runtime.task_views, agent_id))
     async with app.run_test(size=(160, 48)) as pilot:
         await pilot.pause(.3)
         page = app.screen
@@ -574,11 +578,17 @@ def test_sub_retry_changes_stream_and_filters_previous_attempt():
     from types import SimpleNamespace
     child = {"sub_id": "stage-001-prepare-sub-001", "sub_attempt": 1, "statistics": {"Tool Calls": 2}}
     events = [{"sub_id": child["sub_id"], "sub_attempt": i, "kind": "console"} for i in (1, 2)]
-    parent = SimpleNamespace(task_id="super", snapshot=lambda: {
-        "client_id": "client-1", "children": [child], "statistics": {"Tool Calls": 999}, "readonly": False, "connected": True, "stream_id": "super/client-1"},
-        events_since=lambda cursor, **kwargs: {"data": events, "cursor": 2})
-    parent.initial_snapshot = parent.snapshot
-    parent.sub_snapshot = lambda sub_id, client_id: parent.snapshot()
+    child["client_id"] = "client-1"
+    def task(task_id):
+        """Expose the current attempt with distinct parent telemetry."""
+        return {"task_id": task_id, "client_id": "client-1", "cmd_api": {"status": "running"},
+                "children": [child], "statistics": {"Tool Calls": 999}}
+    def read_events(task_id, **params):
+        """Apply the requested attempt before pagination, just like EventBuffer."""
+        return {"client_id": "client-1", "cursor": 2,
+                "data": [row for row in events if row["sub_attempt"] == params["sub_attempt"]]}
+    client = SimpleNamespace(task=task, sub_status=lambda key, *_: task(key), events_page=read_events)
+    parent = SuperAgentView(TaskViews(client), "super")
     view = SubAgentView(parent, child["sub_id"])
     first = view.snapshot()
     assert len(view.events_since()["data"]) == 1
@@ -640,7 +650,7 @@ async def test_console_preserves_draft_scroll_and_clear_without_tabs(global_sess
     _, runtime, _ = global_session
     task = start(runtime)["task_id"]
     saved_output(runtime, task)
-    app = AttachApp(SuperAgentView(runtime, task))
+    app = AttachApp(SuperAgentView(runtime.task_views, task))
     async with app.run_test(size=(140, 44)) as pilot:
         await wait_for_agent_messages(pilot, task, "SUPER DETAILS")
         page, console = app.screen, app.screen.query_one(ConsoleWidget)
@@ -681,14 +691,15 @@ async def test_console_preserves_draft_scroll_and_clear_without_tabs(global_sess
 
 def test_super_live_events_keep_generation_per_view():
     """Reading one live view cannot overwrite another view's restart cursor."""
-    from types import SimpleNamespace
     calls = []
     def cmd(task_id, endpoint, *, params):
         """Return distinct generation markers to expose cross-view coupling."""
         calls.append(dict(params))
-        return {"data": {"data": [], "cursor": params["after"], "generation": params["view"] + "-generation"}}
-    provider = SimpleNamespace(client=SimpleNamespace(cmd=cmd),
-        agent_status=lambda task, **kwargs: {"client_id": "client-1", "cmd_api": {"status": "running"}})
+        return {"client_id": "client-1", "data": [], "cursor": params["after"], "generation": params["view"] + "-generation"}
+    client = MasterTaskClient("http://unused.invalid")
+    client.cmd = cmd
+    client.task = lambda task: {"task_id": task, "client_id": "client-1", "cmd_api": {"status": "running"}}
+    provider = TaskViews(client)
     view = SuperAgentView(provider, "task-000001")
     view.events_since(0, view="activity")
     view.events_since(0, view="raw")
@@ -704,7 +715,7 @@ async def test_messages_and_console_route_each_event_once(global_session, sub):
     _, runtime, _ = global_session
     task = start(runtime)["task_id"]
     child = saved_output(runtime, task)
-    parent = SuperAgentView(runtime, task)
+    parent = SuperAgentView(runtime.task_views, task)
     app = AttachApp(SubAgentView(parent, child) if sub else parent)
     async with app.run_test(size=(140, 44)) as pilot:
         await wait_for_agent_messages(pilot, child if sub else task, "SUB DETAILS" if sub else "SUPER DETAILS")
@@ -867,8 +878,8 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
         """Only the current execution supplies live events."""
         row = {"id": 1, "sub_id": sub_id, "sub_attempt": 1, "client_id": "client-2",
                "view": "activity", "kind": "message", "source": "model", "text": "Message from client-2\n"}
-        return {"data": [row] if params["after"] == 0 and params["view"] == "activity" else [],
-                "cursor": 1, "has_more": False, "client_id": "client-2"}
+        selected = params["sub_id"] == sub_id and params["view"] == "activity" and params["after"] == 0
+        return {"data": [row] if selected else [], "cursor": 1, "has_more": False, "client_id": "client-2"}
 
     runtime.client.request = request
     runtime.client.cmd = cmd
@@ -915,7 +926,6 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
 @pytest.mark.parametrize("empty", [False, True])
 def test_sub_relaunch_between_snapshot_and_event_query_uses_original_cursor(empty):
     """A proxy switch cannot feed new-client messages or cursors into a pinned Sub page."""
-    from types import SimpleNamespace
     old_row = {"sub_id": "same-id", "sub_attempt": 1, "client_id": "old", "id": 8}
     new_row = {**old_row, "client_id": "new", "id": 500}
     requests = []
@@ -927,11 +937,13 @@ def test_sub_relaunch_between_snapshot_and_event_query_uses_original_cursor(empt
         requests.append(params)
         return {"available": False, "data": [], "cursor": params["after"]}
 
-    provider = SimpleNamespace(client=SimpleNamespace(request=unavailable,
-        cmd=lambda task, path, **kwargs: {"data": [] if empty else [new_row], "cursor": 500, "client_id": "new"}),
-        agent_status=lambda task, **kwargs: {"client_id": "old", "cmd_api": {"status": "running"},
-            "children": [{"sub_id": "same-id", "client_id": "old", "sub_attempt": 1}]})
-    provider.client.sub_status = lambda task, sub, client: provider.agent_status(task)
+    client = MasterTaskClient("http://unused.invalid")
+    client.request = unavailable
+    client.cmd = lambda task, path, **kwargs: {"data": [] if empty else [new_row], "cursor": 500, "client_id": "new"}
+    client.task = lambda task: {"task_id": task, "client_id": "old", "cmd_api": {"status": "running"},
+                                "children": [{"sub_id": "same-id", "client_id": "old", "sub_attempt": 1}]}
+    client.sub_status = lambda task, *_: client.task(task)
+    provider = TaskViews(client)
     parent = SuperAgentView(provider, "task")
     sub = SubAgentView(parent, "same-id")
     sub.snapshot()
@@ -1027,7 +1039,7 @@ async def test_offline_agent_without_logging_keeps_result_and_explains_history(g
             return {"available": False, "reason": "disabled", "message": "Logging was not enabled for this execution."}
         return prior(method, path, body=body, params=params)
     runtime.client.request = request
-    parent = SuperAgentView(runtime, task_id)
+    parent = SuperAgentView(runtime.task_views, task_id)
     app = AttachApp(SubAgentView(parent, sub_id) if sub else parent)
     async with app.run_test(size=(120, 38)) as pilot:
         await wait_for_agent_messages(pilot, sub_id if sub else task_id, "Logging was not enabled")
@@ -1056,7 +1068,7 @@ async def test_preparing_page_displays_diagnostics_then_follows_live_events(glob
             return {"available": False, "message": "Logging was not enabled"}
         return previous(method, path, body=body, params=params)
     runtime.client.request = request
-    app = AttachApp(SuperAgentView(runtime, task_id))
+    app = AttachApp(SuperAgentView(runtime.task_views, task_id))
     async with app.run_test(size=(120, 38)) as pilot:
         await wait_for_agent_messages(pilot, task_id, "Logging was not enabled")
         assert "Exporting simulator interface" in panel_text(app.screen.console_panel._output_log())
@@ -1116,7 +1128,7 @@ async def test_global_tree_preserves_expansion_across_snapshot_changes(global_se
     state = runtime.list_agents()
     for row in state["agents"]:
         row.update(runtime.agent_status(row["task_id"]))
-    monkeypatch.setattr(runtime, "list_agents", lambda *args: state)
+    monkeypatch.setattr(runtime, "list_agents", lambda *args, **kwargs: state)
     observed = set(row["task_id"] for row in state["agents"])
     def changes(after):
         """Emulate indexed display changes and explicit removals."""
@@ -1187,7 +1199,7 @@ async def test_agent_sub_tree_preserves_root_expansion_on_refresh(global_session
     task_id = start(runtime)["task_id"]
     runtime.tick()
     saved_output(runtime, task_id)
-    app = AttachApp(SuperAgentView(runtime, task_id))
+    app = AttachApp(SuperAgentView(runtime.task_views, task_id))
     async with app.run_test(size=(120, 38)) as pilot:
         await wait_for_agent_messages(pilot, task_id, "SUPER DETAILS")
         screen = app.screen
@@ -1339,7 +1351,7 @@ async def test_explicit_refresh_after_inflight_poll(global_session, monkeypatch,
     task = start(runtime)['task_id']
     saved_output(runtime, task)
     app = GlobalApp(frontend)
-    view = SuperAgentView(runtime, task)
+    view = SuperAgentView(runtime.task_views, task)
     original = getattr(view, poll)
     captured, release = threading.Event(), threading.Event()
     reads = []
@@ -1448,7 +1460,7 @@ async def test_super_sub_pagination_uses_tree_entries(global_session):
         return original(method, path, params=params, **kwargs)
 
     runtime.client.request = request
-    app = AttachApp(SuperAgentView(runtime, task))
+    app = AttachApp(SuperAgentView(runtime.task_views, task))
     async with app.run_test(size=(120, 38)) as pilot:
         await wait_for_agent_messages(pilot, task, 'SUPER DETAILS')
         screen = app.screen
@@ -1499,14 +1511,14 @@ async def test_cancelled_sub_keeps_sections_on_first_open_and_refresh(global_ses
     async with app.run_test(size=(140, 46)) as pilot:
         fields = ('#task-list', '#tool-status', '#changed-files')
         if open_before_stop:
-            app.open_view(SubAgentView(SuperAgentView(runtime, task_id), sub_id, client_id=task['client_id']))
+            app.open_view(SubAgentView(SuperAgentView(runtime.task_views, task_id), sub_id, client_id=task['client_id']))
             await wait_for_agent_messages(pilot, sub_id, 'SUB DETAILS')
             before = {field: str(app.screen.query_one(field, Static).render()) for field in fields}
         saved = {key: copy.deepcopy(task[key]) for key in ('mission', 'statistics', 'backend', 'tools', 'changed_files', 'children') if key in task}
         saved.update(task_id=task_id, client_id=task['client_id'], revision=1, final=True)
         task.update(display_snapshot=saved, process_status='stopped', task_outcome='cancelled', cmd_api={'status': 'stopped'})
         if not open_before_stop:
-            app.open_view(SubAgentView(SuperAgentView(runtime, task_id), sub_id, client_id=task['client_id']))
+            app.open_view(SubAgentView(SuperAgentView(runtime.task_views, task_id), sub_id, client_id=task['client_id']))
         await pilot.pause(.2)
         await app.screen.refresh_view()
         page = app.screen
@@ -1539,7 +1551,7 @@ async def test_global_pause_continue_and_end_have_distinct_states(global_session
         await app.refresh_global()
         node = app.query_one('#agent-tree', Tree).root.children[0]
         assert node.label.plain.startswith('Paused')
-        view = SuperAgentView(runtime, task_id)
+        view = SuperAgentView(runtime.task_views, task_id)
         assert view.snapshot()['status'] == 'paused' and not view.last_snapshot['readonly']
         app.open_view(view)
         await pilot.pause(.1)

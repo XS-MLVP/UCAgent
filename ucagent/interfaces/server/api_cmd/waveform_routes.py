@@ -236,9 +236,9 @@ def register_waveform_routes(app, server, request_workspace):
         _, _, payload = launch.metadata(meta, request)
         viewer = launch.viewer(payload)
         query = {"meta": meta}
-        sub = request.query_params.get("sub_worspace") or request.query_params.get("sub_workspace")
+        sub = request.query_params.get("sub_workspace")
         if sub:
-            query["sub_worspace"] = sub
+            query["sub_workspace"] = sub
         if isinstance(viewer, _WebViewer):
             return RedirectResponse(".." + viewer.url + "?" + urlencode(query), status_code=303,
                                     headers={"Cache-Control": "no-store"})

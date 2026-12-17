@@ -3749,21 +3749,12 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "ucagent/interfaces/terminal/tui/widgets/status_bar.py",
-      "markers": [
-        "pdb_type"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
       "path": "ucagent/interfaces/terminal/tui/widgets/task_panel.py",
       "markers": [
-        "pdb_type",
         "business_command"
       ],
       "kind": "source_or_configuration",
-      "review_scope": "migrate_dependency_or_documentation"
+      "review_scope": "inspect_command_usage"
     },
     {
       "path": "ucagent/util/config.py",
@@ -4371,7 +4362,7 @@
       "review_note": "Render stored changed-files display data through the history detail page."
     },
     {
-      "path": "ucagent/interfaces/terminal/tui/agent_view.py",
+      "path": "ucagent/runtime/views/tasks.py",
       "markers": [
         "business_command"
       ],
@@ -4509,6 +4500,30 @@
         "business_command"
       ],
       "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/runtime/views/local.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_runtime_views.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/runtime/views/contracts.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage"
     }
   ],

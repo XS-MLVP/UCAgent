@@ -29,12 +29,12 @@ async function load() {
   if (!response.ok) throw new Error(`Unable to read execution: HTTP ${response.status}`);
   const data = await response.json();
   const base = data.sub || data.task;
-  const row = {...base, ...(base.display_snapshot || {})};
-  document.getElementById('title').textContent = row.display_name || `${task} · ${sub_id || client}`;
-  document.getElementById('status').textContent = `${row.task_outcome || row.status || row.process_status} · Read-only`
+  const row = base.display_snapshot ?? base;
+  document.getElementById('title').textContent = base.display_name || `${task} · ${sub_id || client}`;
+  document.getElementById('status').textContent = `${base.task_outcome || base.status || base.process_status} · Read-only`
     + (row.captured_at ? ` · Saved ${new Date(row.captured_at * 1000).toLocaleString()}` : '')
     + (row.partial ? ' · Some historical fields are unavailable' : '');
-  const stages = row.mission?.stages || row.stages || [];
+  const stages = row.mission?.stages || base.stages || [];
   for (const stage of stages) {
     const tr = document.createElement('tr');
     for (const text of [stage.title || stage.name, stage.is_skipped ? 'Skipped' : (stage.is_completed || stage.completed) ? 'Completed' : 'Unfinished', stage.fail_count ?? 'Unavailable', stage.time_cost ?? 'Unavailable']) tr.append(element('td', text));
@@ -47,7 +47,7 @@ async function load() {
   for (const file of row.changed_files || []) document.querySelector('#files ul').append(element('li', `${file.path}${file.deleted ? ' (deleted)' : ''}`));
   if (!row.tools) document.querySelector('#tools ul').append(element('li', 'Historical tool statistics unavailable'));
   if (!row.changed_files) document.querySelector('#files ul').append(element('li', 'Historical file changes unavailable'));
-  document.getElementById('result').textContent = [row.summary, row.error].filter(Boolean).join('\n');
+  document.getElementById('result').textContent = [base.summary, base.error].filter(Boolean).join('\n');
 }
 load().catch(error => { document.getElementById('status').textContent = error.message; });
 </script></body></html>

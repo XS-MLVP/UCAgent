@@ -230,6 +230,41 @@ def test_shell_events_preserve_stream_identity_and_failure_summary(api):
     assert all(row["session_id"] == result["session_id"] for row in rows)
 
 
+def test_invalid_workspace_selector_never_defaults_to_host(api, tmp_path):
+    """Reject ambiguous links and commands before selecting a workspace or running a command."""
+    client, host, _ = api
+    (tmp_path / "child/.ucagent").mkdir(parents=True)
+    (tmp_path / "child/.ucagent/ucagent_info.json").write_text("{}")
+    params = {"sub_worspace": "child"}
+    for path in ("/", "/surfer/", "/api/runtime/status", "/api/events"):
+        response = client.get(path, params=params)
+        assert response.status_code == 400 and "sub_workspace" in response.json()["detail"]
+    for selector in (params, {**params, "sub_workspace": "child"}):
+        response = client.post("/api/cmd", params=selector, json={"cmd": "pwd"})
+        assert response.status_code == 400 and "sub_workspace" in response.json()["detail"]
+    assert not host.operations.list()
+    assert client.get("/api/runtime/status?sub_workspace=child").json()["data"]["instance"] == "historical"
+
+
+@pytest.mark.parametrize("commands, expected", [(["pwd", "ls"], "succeeded"), (["pwd", "hmcheck_pass"], "failed")])
+def test_saved_workspace_batch_results_keep_session_ownership(api, tmp_path, commands, expected):
+    """Both the batch and each result belong to the submitting workspace, including rejected commands."""
+    client, host, _ = api
+    for name in ("child", "sibling"):
+        (tmp_path / name / ".ucagent").mkdir(parents=True)
+        (tmp_path / name / ".ucagent/ucagent_info.json").write_text("{}")
+    client.post("/api/cmd?sub_workspace=sibling", json={"cmd": "pwd", "session_id": "page"}).raise_for_status()
+    response = client.post("/api/cmds/batch?sub_workspace=child", json={"cmds": commands, "session_id": "page"})
+    operation_id = response.json()["operation_id"]
+    assert host.operations.wait(operation_id, 3)["state"] == expected
+    batch = client.get(f"/api/operations/{operation_id}?sub_workspace=child").json()["data"]
+    assert batch["state"] == expected
+    assert [row["cmd"] for row in batch["result"]] == commands
+    for key in [operation_id, *(row["operation_id"] for row in batch["result"])]:
+        assert client.get(f"/api/operations/{key}?sub_workspace=child").status_code == 200
+        assert client.get(f"/api/operations/{key}?sub_workspace=sibling").status_code == 404
+
+
 def test_saved_workspace_command_results_are_local_to_selected_workspace(api, tmp_path):
     """A saved workspace's file commands stay usable without displaying parent operations."""
     client, host, _ = api
@@ -243,6 +278,8 @@ def test_saved_workspace_command_results_are_local_to_selected_workspace(api, tm
     assert result["result"]["cwd"] == str(tmp_path / "child")
     assert client.get("/api/operations?sub_workspace=child").status_code == 403
     assert parent["operation_id"] != child["operation_id"]
+    assert client.get(f"/api/operations/{parent['operation_id']}?sub_workspace=child").status_code == 404
+    assert client.get("/api/stages/state?sub_workspace=child").status_code == 403
     assert not any(row["operation_id"] == child["operation_id"] for row in host.events.read("activity")["data"])
 
 

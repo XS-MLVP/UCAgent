@@ -156,9 +156,9 @@ def test_metadata_uses_selected_subworkspace(tmp_path):
     server = _server(tmp_path)
     try:
         client = TestClient(server._app)
-        response = client.get("/wave/", params={"meta":meta,"sub_worspace":"child"}, follow_redirects=False)
+        response = client.get("/wave/", params={"meta":meta,"sub_workspace":"child"}, follow_redirects=False)
         assert response.status_code == 303
-        assert "sub_worspace=child" in response.headers["location"]
+        assert "sub_workspace=child" in response.headers["location"]
         assert client.get("/api/waveform/metadata", params={"meta":meta}).status_code == 404
     finally:
         server._running = True

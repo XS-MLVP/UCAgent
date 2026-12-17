@@ -98,6 +98,14 @@ flowchart TD
 
 Checkers verify actual artifacts and never pass solely because the Agent claims completion. Custom Checkers should check observable facts and return the failing location, expected condition, and next step. See [Custom Checkers](07_checkers.md) for lifecycle and batch rules.
 
+## Runtime Views
+
+`ucagent/runtime/views/` provides structured queries for TUI and Web clients. The interface selects a target, owns page and event cursors, schedules refreshes, and renders the results. Views reuse runtime resources and return detached data without keeping UI state.
+
+The single-agent TUI and CMD share the `LocalViews` instance at `RuntimeHost.views`. Each TUI refresh samples `panel()` once for both the task panel and the status bar. Frequent `activity()` calls read only instance and operation metadata. File scans run separately. Web requests to `/api/runtime/status?details=false` omit stage outcomes but still read changed files and Sub data.
+
+CMD resolves the saved workspace selected by `sub_workspace` once per request. CMD and Master relaunch routes reject the misspelling `sub_worspace` with HTTP 400 to prevent accidental host selection. Saved views can query individual commands, batches, and batch results only for their own workspace sessions. They cannot access the host's live events, tools, or stage control revision. Sessions drain local output while Web event cursors advance independently. See [Multi-agent architecture](12_multi_agent_architecture.en.md) for query scope across agents.
+
 ## Operation, Stage Control, and Persistence Boundaries
 
 - `OperationExecutor` tracks IDs, states, results, errors, cancellation flags, sessions, and parent/child relationships for long operations. Each instance admits one top-level model operation at a time, while status queries run concurrently without waiting for it to finish.

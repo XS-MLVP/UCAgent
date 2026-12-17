@@ -446,7 +446,7 @@ const state = {
   batchElapsedTimer: null,
   relaunchTaskId: initialParams.get('task_id') || '',
   relaunchWorkspaceId: initialParams.get('workspace_id') || '',
-  relaunchSubWorkspace: initialParams.get('sub_worspace') || initialParams.get('sub_workspace') || '',
+  relaunchSubWorkspace: initialParams.get('sub_workspace') || '',
   relaunchStatus: null,
   relaunchRecordedConfig: '',
   relaunchInfoExists: false,
@@ -3276,7 +3276,7 @@ function collectLaunchPayload() {
     payload.task_name = relaunchTaskId;
     payload.dut_name = compile.dut_name || getRelaunchDutName() || payload.dut_name;
     payload.selected_module = compile.selected_module || getRelaunchSelectedModule() || payload.selected_module || payload.dut_name;
-    payload.sub_worspace = state.relaunchSubWorkspace;
+    payload.sub_workspace = state.relaunchSubWorkspace;
   }
   return payload;
 }
@@ -3727,7 +3727,7 @@ function relaunchStatusUrl() {
   const params = new URLSearchParams();
   if (state.relaunchTaskId) params.set('task_id', state.relaunchTaskId);
   if (state.relaunchWorkspaceId) params.set('workspace_id', state.relaunchWorkspaceId);
-  if (state.relaunchSubWorkspace) params.set('sub_worspace', state.relaunchSubWorkspace);
+  if (state.relaunchSubWorkspace) params.set('sub_workspace', state.relaunchSubWorkspace);
   return `/api/relaunch/status?${params.toString()}`;
 }
 
@@ -3735,7 +3735,7 @@ function relaunchInfoSwitchUrl(targetConfig = '') {
   const params = new URLSearchParams();
   if (state.relaunchTaskId) params.set('task_id', state.relaunchTaskId);
   if (state.relaunchWorkspaceId) params.set('workspace_id', state.relaunchWorkspaceId);
-  if (state.relaunchSubWorkspace) params.set('sub_worspace', state.relaunchSubWorkspace);
+  if (state.relaunchSubWorkspace) params.set('sub_workspace', state.relaunchSubWorkspace);
   if (targetConfig) params.set('target_config', targetConfig);
   return `/api/relaunch/ucagent-info?${params.toString()}`;
 }
