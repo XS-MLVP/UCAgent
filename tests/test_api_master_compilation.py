@@ -325,6 +325,19 @@ def test_unconfigured_simulator_is_not_a_fallback(master, transport):
     assert not Path(ws["workspace_dir"]).exists()
 
 
+def test_relaunch_rejects_invalid_workspace_selector(master):
+    """A malformed workspace selector must not open a launch form or relaunch another target."""
+    server, client, _ = master
+    params = {"sub_worspace": "child", "task_id": "task-000001"}
+    for method, path in (("GET", "/launch/"), ("GET", "/api/relaunch/status"),
+                         ("DELETE", "/api/relaunch/ucagent-info"), ("POST", "/api/relaunch")):
+        response = client.request(method, path, params=params)
+        assert response.status_code == 400 and "sub_workspace" in response.json()["detail"]
+    with patch.object(server, "_run_relaunch", side_effect=AssertionError("invalid target reached launch")):
+        response = client.post("/api/relaunch", json=params)
+        assert response.status_code == 400 and "sub_workspace" in response.json()["detail"]
+
+
 @pytest.mark.parametrize("has_compile_record", [True, False])
 def test_relaunch_needs_no_compiler_availability(master, has_compile_record):
     """An existing DUT package must relaunch even when no compiler is available on the Master."""
@@ -351,7 +364,7 @@ def test_relaunch_needs_no_compiler_availability(master, has_compile_record):
         assert picker_status == "success"
         if has_compile_record:
             assert req["simulator"] == "uvs"
-        return {"task_id": workspace["task_id"], "process_status": "starting"}
+        return {"task_id": workspace["task_id"], "client_id": req["client_id"], "process_status": "starting"}
 
     with patch.object(server, "_launch_validated_task", side_effect=launch):
         response = client.post("/api/relaunch", json={"workspace_id": ws["workspace_id"], "use_zip_workspace": False})
@@ -378,7 +391,7 @@ def test_launch_reuses_recorded_simulator_without_discovery(master, simulator, t
         assert req["simulator"] == simulator
         assert compile_info["simulator"] == simulator
         assert picker_status == "success"
-        return {"task_id": workspace["task_id"], "process_status": "starting"}
+        return {"task_id": workspace["task_id"], "client_id": req["client_id"], "process_status": "starting"}
 
     with (
         patch.object(server, "_picker_simulator_options", side_effect=AssertionError("Launch must not discover compilers")),

@@ -163,6 +163,23 @@ class GlobalInbox:
             self.active = item
             self._save()
 
+    def state(self):
+        """Sample queue depth, current operation and latest outcome under one lock."""
+        with self.lock:
+            latest = self.items[-1] if self.items else None
+            return {"queued": sum(item["state"] == "queued" for item in self.items),
+                    "active_operation": self.active["operation_id"] if self.active else None,
+                    "latest": {"state": latest["state"], "error": copy.deepcopy(latest.get("error"))}
+                              if latest else None}
+
+    def cancel_turn(self, operation_id):
+        """Never transfer a delayed interrupt to the next turn."""
+        with self.lock:
+            if self.active is None or self.active["operation_id"] != operation_id:
+                return False
+            self.host.operations.cancel(operation_id)
+            return True
+
     def pending(self):
         """Report whether current or persisted deliveries still need model execution."""
         with self.lock:

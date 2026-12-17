@@ -216,6 +216,7 @@ def capture_host():
         operations=SimpleNamespace(stages=None), registry=SimpleNamespace(describe=lambda: []),
         controller=SimpleNamespace(mission_info=lambda **kw: {}, status=lambda: {},
                                   changed_files=lambda **kw: [], tool_list=lambda **kw: []))
+    host.controller.agent = host.agent
     return host, service, record
 
 

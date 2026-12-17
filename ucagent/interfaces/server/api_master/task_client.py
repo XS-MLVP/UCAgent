@@ -76,6 +76,35 @@ class MasterTaskClient:
         """Read scope-wide active counts without downloading other task pages."""
         return self.request("GET", "/api/task-counts", params={"roots": roots, "workflows": workflows})
 
+    def children_page(self, task_id, *, after="", before="", limit=50):
+        """Fetch a page of lightweight tree children with its completeness flag."""
+        return self.request("GET", f"/api/task/{task_id}/children",
+                            params={"after": after, "before": before, "limit": limit})
+
+    def events_page(self, task_id, *, client_id, live, view, after, sub_id, sub_attempt, generation):
+        """Translate cursor and stream selection into CMD or archived event parameters."""
+        params = {"view": view, "after": 0 if after is None else after, "sub_id": sub_id}
+        if after is None:
+            params["recent"] = True
+        if sub_attempt is not None:
+            params["sub_attempt"] = sub_attempt
+        if live:
+            if generation is not None:
+                params["generation"] = generation
+            return self.cmd(task_id, "events", params=params)
+        return self.request("GET", f"/api/task/{task_id}/events", params={**params, "client_id": client_id})
+
+    def log_tail(self, task_id, *, client_id, channel, sub_id, sub_attempt):
+        """Read one bounded registered actor log without a download."""
+        return self.request("GET", f"/api/task/{task_id}/logs",
+                            params={"client_id": client_id, "channel": channel,
+                                    "sub_id": sub_id, "sub_attempt": sub_attempt})
+
+    def review(self, task_id, *, index, expected_revision, message):
+        """Approve only the stage revision seen by the operator."""
+        return self.cmd(task_id, "stages/review", method="POST", body={
+            "index": index, "expected_revision": expected_revision, "message": message, "approved": True})
+
     def changes(self, after):
         """Read one batch of task changes after a persistent management cursor."""
         return self.request("GET", "/api/task-changes", params={"after": after})
@@ -91,13 +120,7 @@ class MasterTaskClient:
 
     def cmd(self, task_id, path, *, body=None, params=None, method="GET"):
         """Use the existing authenticated task proxy instead of child endpoint discovery."""
-        try:
-            return self.request(method, f"/task/{task_id}/cmd/api/{path}", body=body, params=params)
-        except TaskUnavailable as error:
-            if path != "runtime/status" or method != "GET":
-                raise
-            task = self.task(task_id)
-            return {"data": {**task.get("runtime_snapshot", {}), "connection_error": str(error)}}
+        return self.request(method, f"/task/{task_id}/cmd/api/{path}", body=body, params=params)
 
     def command(self, task_id, command):
         """Submit once; the existing session tick observes the returned operation to completion."""
@@ -106,7 +129,12 @@ class MasterTaskClient:
     def status(self, task_id):
         """Use the same live/saved projection for Global and independently attached views."""
         task = self.task(task_id)
-        state = self.cmd(task_id, "runtime/status", params={"details": "false"})["data"] if task.get("cmd_api", {}).get("status") == "running" else None
+        if task.get("cmd_api", {}).get("status") != "running":
+            return project_task_status(task)
+        try:
+            state = self.cmd(task_id, "runtime/status", params={"details": "false"})["data"]
+        except TaskUnavailable as error:
+            return {**project_task_status(task), "connection_error": str(error)}
         return project_task_status(task, state)
 
     def sub_status(self, task_id, sub_id, client_id):
@@ -123,7 +151,7 @@ class MasterTaskClient:
         child = self.history(task_id, kind="subs", client_id=client_id, sub_id=sub_id)["sub"]
         return {**project_task_status(task), "children": [child]}
 
-    def history(self, task_id, *, kind="executions", after="", limit=20, client_id="", sub_id=""):
+    def history(self, task_id, *, kind="executions", after="", before="", limit=20, client_id="", sub_id=""):
         """Read an indexed history page or one execution-scoped detail."""
         if kind == "subs":
             if sub_id and not client_id:
@@ -133,7 +161,12 @@ class MasterTaskClient:
             path = f"/api/task/{task_id}/execution/{client_id}" if client_id else f"/api/task/{task_id}/history"
         else:
             raise ValueError("History kind must be executions or subs")
-        return self.request("GET", path, params={"after": after, "limit": limit, "client_id": client_id})
+        if sub_id or (kind == "executions" and client_id):
+            return self.request("GET", path)
+        params = {"after": after, "before": before, "limit": limit}
+        if client_id:
+            params["client_id"] = client_id
+        return self.request("GET", path, params=params)
 
     def workspaces(self, source_workspace=None, *, workspace_id=""):
         """Stream explicit workspace discovery through bounded indexed pages."""

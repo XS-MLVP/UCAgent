@@ -50,6 +50,12 @@ class View:
         self.client = "client-1"
         self.fail = False
 
+    last_snapshot = None
+
+    def initial_snapshot(self):
+        """Supply the first detached page before live polling."""
+        return self.snapshot()
+
     def snapshot(self):
         """Expose enough current task identity to exercise the real detail page."""
         if self.fail:

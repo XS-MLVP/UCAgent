@@ -11,6 +11,7 @@ from ucagent.runtime.control.controller import Controller, ControlError, public_
 from ucagent.runtime.operations import OperationExecutor, TERMINAL_STATES
 from ucagent.runtime.output import OutputBuffer, MessageHandler, OUTPUT_OWNER
 from ucagent.runtime.events import EventBuffer
+from ucagent.runtime.views.local import LocalViews
 from ucagent.util.output import OUTPUT_METADATA, OUTPUT_RECORDED, OUTPUT_SINK
 from ucagent.runtime.startup import StartupCommands
 from ucagent.util.log import message
@@ -85,6 +86,7 @@ class RuntimeHost:
         agent.runtime_host = self
         agent.runtime_status_provider = self.snapshot
         self.controller.host = self
+        self.views = LocalViews(self.controller, self.operations, self.events, host=self)
         self.operations.on_change = self._wake.set
         if getattr(agent, "multi_agent", None) is not None:
             agent.multi_agent.on_change = self._wake.set

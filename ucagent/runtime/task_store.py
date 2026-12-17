@@ -10,6 +10,7 @@ from ucagent.core.multi_agent.global_agent.session_contracts import SuperProfile
 from ucagent.util.persistence import atomic_json
 from ucagent.util.record_store import RecordDatabase
 from ucagent.runtime.agent_view import DISPLAY_FIELDS, label_sub_agents, project_sub_status
+from ucagent.runtime.task_contracts import TaskNotFound
 
 
 class TaskStore:
@@ -308,6 +309,17 @@ class TaskStore:
     def execution(self, task_id, client_id):
         """Read an archived execution without scanning other tasks or runs."""
         return self.history.get(task_id + "/" + client_id)
+
+    def resolve_execution(self, task_id, client_id=None):
+        """Resolve the current or exact archived owner for detail and log queries."""
+        task = self.tasks.get(task_id)
+        if client_id and (task is None or task["client_id"] != client_id):
+            task = self.execution(task_id, client_id)
+            if task is None:
+                raise TaskNotFound("Execution not found")
+        if task is None:
+            raise TaskNotFound("Task not found")
+        return task
 
     def executions(self, task_id, *, after="", before="", limit=50):
         """Read a bounded execution page using its task/client primary-key prefix."""

@@ -444,7 +444,6 @@ class TestVerifyAppPersistence:
         app = VerifyApp(console)
         async with app.run_test():
             status_bar = app.query_one("#status-bar", StatusBar)
-            status_bar.update_content()
 
             assert "Speed: 12.35 tok/s" in status_bar._raw_text
             assert "Idle: 8.77 s" in status_bar._raw_text
@@ -455,7 +454,6 @@ class TestVerifyAppPersistence:
         app = VerifyApp(console)
         async with app.run_test():
             status_bar = app.query_one("#status-bar", StatusBar)
-            status_bar.update_content()
 
             assert "Speed: 0.00 tok/s" in status_bar._raw_text
             assert "Idle: 0.00 s" in status_bar._raw_text

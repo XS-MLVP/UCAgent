@@ -89,6 +89,7 @@ test('historical detail renders final stage metrics and escapes text through DOM
   const context = vm.createContext({document, URLSearchParams, encodeURIComponent,
     location: {search: '?task=task&client=run'},
     fetch: async () => ({ok: true, json: async () => ({task: {task_outcome: 'succeeded', display_snapshot: {
+      display_name: 'forged', task_outcome: 'failed', summary: 'forged', client_id: 'another',
       final: true, mission: {stages: [{title: '<b>Prepare</b>', fail_count: 2, time_cost: '02m 08s', is_completed: true}]},
       statistics: {'LLM': 'fixture'}, tools: [{name: 'Check', call_count: 7}], changed_files: [{path: 'out/result.txt'}]
     }}})})});
@@ -98,4 +99,6 @@ test('historical detail renders final stage metrics and escapes text through DOM
   assert.deepEqual(cells.map(cell => cell.textContent), ['<b>Prepare</b>', 'Completed', 2, '02m 08s']);
   assert.equal(nodes.get('#tools ul').children[0].textContent, 'Check (7)');
   assert.match(nodes.get('#status').textContent, /succeeded/);
+  assert.equal(nodes.get('#title').textContent, 'task · run');
+  assert.equal(nodes.get('#result').textContent, '');
 });

@@ -64,6 +64,7 @@ from ucagent.interfaces.server.api_master.routes import RoutesMixin
 from ucagent.interfaces.server.api_master.managed import ManagedWorkflowMixin
 from ucagent.runtime.task_queue import TaskQueue, ACTIVE_TASK_STATUSES, WAITING_TASK_STATUS
 from ucagent.runtime.task_store import TaskStore
+from ucagent.runtime.views.management import ManagementViews
 from ucagent.runtime.workflow_evidence import WorkflowEvidence
 
 
@@ -172,7 +173,6 @@ class MasterApiServer(
 
         try:
             self._load_db()
-            self.queue = TaskQueue([{"queue_seq": self.store.queue_sequence()}])
             self._app = self._build_app()
         except BaseException:
             self._db_lease.close()
@@ -212,6 +212,8 @@ class MasterApiServer(
             if ws.get("workflow_preparation"):
                 ws["workflow_preparation"]["status"] = "interrupted"
         self.store.flush()
+        self.queue = TaskQueue([{"queue_seq": self.store.queue_sequence()}])
+        self.views = ManagementViews(self.store, self.queue)
 
     def _save_db(self) -> None:
         """Commit changed records; historical records are never copied for a save."""
@@ -1895,17 +1897,14 @@ class MasterApiServer(
         # Keep admission manifests and private queue payloads out of query serialization.
         request = task.get("cli_args_structured", {})
         public = {key: value for key, value in task.items()
-                  if key not in {"cli_args_structured", "waiting_request", "child_access_key"}}
+                  if key not in {"cli_args_structured", "waiting_request", "child_access_key", "display_snapshot"}}
         public["cli_args_structured"] = {key: value for key, value in request.items()
                                          if key in {"workflow", "plugin", "config", "backend", "output",
                                                     "selected_module", "dut_name", "launch_mode"}}
         data = json.loads(json.dumps(public))
-        display = self.store.displays.get(str(task.get("task_id", "")) + "/" + str(task.get("client_id", "")))
+        display = self.views.presentation(task)
         if display is not None:
-            data["display_snapshot"] = copy.deepcopy(display)
-            data["display_snapshot"]["children"] = [copy.deepcopy(self.store.subs.get(
-                task["task_id"] + "/" + task["client_id"] + "/" + child["sub_id"], child))
-                for child in display.get("children", [])]
+            data["display_snapshot"] = display
         data["history_complete"] = self.store.presentation_complete(task)
         if isinstance(data.get("cmd_api"), dict):
             data["cmd_api"].pop("password", None)
@@ -2187,7 +2186,6 @@ class MasterApiServer(
                 try:
                     self.store = TaskStore(self._db_dir)
                     self._load_db()
-                    self.queue = TaskQueue([{"queue_seq": self.store.queue_sequence()}])
                 except BaseException:
                     self._db_lease.close()
                     raise

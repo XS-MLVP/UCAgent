@@ -42,8 +42,7 @@ class SessionApp(App):
         from ucagent.interfaces.terminal.tui.page_state import PageStateStore
         self.page_states = PageStateStore()
     def open_view(self, view):
-        key = view.task_id + (f"/{view.client_id}/{view.sub_id}" if isinstance(view, SubAgentView)
-                              else "/" + view.sub_id if hasattr(view, "sub_id") else "")
+        key = view.task_id + (f"/{view.client_id}/{view.sub_id}" if isinstance(view, SubAgentView) else "")
         if key not in self.pages:
             page = AgentScreen(view)
             self.pages[key] = page
@@ -88,7 +87,9 @@ class GlobalApp(SessionApp):
         super().__init__()
         self.frontend, self.host = session, session.host
         self.runtime = self.host.agent_sessions
+        self.views = self.runtime.views
         self.cursor = 0
+        self.event_generation = None
         self.tree_state = None
         self.task_cursor = ""
         self.task_before = ""
@@ -178,32 +179,40 @@ class GlobalApp(SessionApp):
             self.tree_width -= 2
 
     async def refresh_global(self):
-        if (self.refreshing or not self.is_mounted or not self.screen_stack
-                or isinstance(self.screen, AgentScreen)):
+        """Refresh the visible tree without depending on a live Master during shutdown."""
+        if self.refreshing or not self.is_mounted or not self.screen_stack:
+            return
+        if self.host.snapshot()["instance"] in {"closed", "failed"}:
+            self.exit()
+            return
+        if isinstance(self.screen, AgentScreen):
             return
         self.refreshing = True
         generation = self.page_generation
         try:
-            if self.change_cursor is not None:
-                changes = await asyncio.to_thread(self.runtime.client.changes, self.change_cursor)
+            reload_page = self.change_cursor is None
+            if not reload_page:
+                changes = await asyncio.to_thread(self.views.changes, self.change_cursor, set(self.agent_rows))
                 if generation != self.page_generation or not self.is_mounted or not self.screen_stack:
                     return
-                self.change_cursor = changes["cursor"]
-                reload_page = False
-                for change in changes["changes"]:
-                    key = change["task_id"]
-                    if change["deleted"]:
-                        self.agent_rows.pop(key, None)
-                        reload_page = True
-                    elif key in self.agent_rows:
-                        self.agent_rows[key] = self.runtime._status(change["task"])
-                    elif self.runtime._visible(change["task"]):
-                        reload_page = True
-                if reload_page:
+                reload_page = changes["reload_page"]
+                if changes["removed"]:
+                    # Revoke removed rows even if the replacement page fails to load.
+                    for key in changes["removed"]:
+                        self.agent_rows.pop(key)
+                        self.child_pages.pop(key, None)
+                        self.child_cursors.pop(key, None)
+                    for node in list(self.agents_tree.root.children):
+                        if node.data in changes["removed"]:
+                            node.remove()
                     self.change_cursor = None
-            if self.change_cursor is None:
-                state = await asyncio.to_thread(self.runtime.list_agents, self.task_cursor,
-                    **({"before": self.task_before} if self.task_before else {}))
+                    if self.tree_state:
+                        self.tree_state = [item for item in self.tree_state if item[0] not in changes["removed"]]
+                if not reload_page:
+                    self.agent_rows.update((row["task_id"], row) for row in changes["updated"])
+                    self.change_cursor = changes["cursor"]
+            if reload_page:
+                state = await asyncio.to_thread(self.views.tasks, self.task_cursor, before=self.task_before)
                 if generation != self.page_generation or not self.is_mounted or not self.screen_stack:
                     return
                 self.agent_rows = {row["task_id"]: row for row in state["agents"]}
@@ -221,12 +230,15 @@ class GlobalApp(SessionApp):
             self.query_one("#tasks-first", Button).disabled = not (self.task_cursor or self.task_before)
             state = copy.deepcopy(state)
             if time.monotonic() - self.counts_at >= 5:
-                self.counts = await asyncio.to_thread(self.runtime.agent_counts)
+                self.counts = await asyncio.to_thread(self.views.counts)
                 self.counts_at = time.monotonic()
             nodes = {node.data: node for node in self.agents_tree.root.children}
             visible = {row["task_id"] for row in state["agents"]}
-            self.child_pages = {key: value for key, value in self.child_pages.items() if key in visible}
-            self.child_cursors = {key: value for key, value in self.child_cursors.items() if key in visible}
+            replaced = {key for key, cached in self.child_pages.items()
+                        if key in visible and cached["client_id"] != self.agent_rows[key]["client_id"]}
+            retained = visible - replaced
+            self.child_pages = {key: value for key, value in self.child_pages.items() if key in retained}
+            self.child_cursors = {key: value for key, value in self.child_cursors.items() if key in retained}
             semaphore = asyncio.Semaphore(4)
             async def load_children(row, index):
                 """Bound child reads to expanded branches and keep failures local to their node."""
@@ -248,12 +260,11 @@ class GlobalApp(SessionApp):
                 async with semaphore:
                     try:
                         cached = self.child_pages.get(key)
-                        if (cached is None or cached.get("client_id") != row["client_id"]
+                        if (cached is None
                                 or cached.get("process_status") != row.get("process_status")
                                 or row.get("process_status") not in {"stopped", "failed"}
                                 or (not cached.get("complete") and time.monotonic() - cached["loaded_at"] >= 5)):
-                            data = await asyncio.to_thread(self.runtime.client.request, "GET",
-                                f"/api/task/{key}/children", params={**self.child_cursors.get(key, {}), "limit": 50})
+                            data = await asyncio.to_thread(self.views.children, row, **self.child_cursors.get(key, {}))
                             cached = {**data, "client_id": row["client_id"], "process_status": row.get("process_status"),
                                       "loaded_at": time.monotonic()}
                             if generation == self.page_generation:
@@ -268,19 +279,12 @@ class GlobalApp(SessionApp):
             await asyncio.gather(*(load_children(row, index) for index, row in enumerate(state["agents"])))
             if generation != self.page_generation:
                 return
-            page = await asyncio.to_thread(self.runtime.events.read, "activity", after=self.cursor)
-            if not self.conversation_panel.is_attached: return
-            self.cursor = page["cursor"]
+            page = await asyncio.to_thread(self.views.conversation, self.cursor, self.event_generation)
+            if not self.conversation_panel.is_attached or generation != self.page_generation:
+                return
+            self.cursor, self.event_generation = page["cursor"], page["generation"]
             panel = self.conversation_panel
             for event in page["data"]:
-                if event.get("task_id") or event.get("sub_id") or event.get("scope", "instance") != "instance":
-                    continue
-                conversational = ((event["source"] == "user" and event["kind"] == "user_input")
-                                  or (event["source"] in {"model", "backend"}
-                                      and event["kind"] in {"message", "reasoning"}
-                                      and event.get("message_role") not in {"user", "system", "tool", "tool_call"}))
-                if not conversational:
-                    continue  # Activity also contains tool logs and operation results, not just conversation.
                 # User inputs are complete messages; model events may be partial chunks.
                 text = event["text"]
                 if event["kind"] == "user_input":
@@ -329,7 +333,8 @@ class GlobalApp(SessionApp):
                 if self.tree_state is None: tree.root.expand()
                 self.tree_state = signature
                 tree.scroll_to(y=scroll_y, animate=False)
-            pending = sum(x["state"] == "queued" for x in self.runtime.inbox.items)
+            inbox = self.views.inbox_state()
+            pending = inbox["queued"]
             active = self.counts["active"]
             waiting = [a for a in state["agents"] if a["status"] == "waiting_human"]
             self.status_panel.update(Text(f"Global · {status_label(task_status(self.host.snapshot()))} | {active} active · {self.counts['waiting_human']} need attention | {pending} queued messages | /next: more tasks · /first · /help"))
@@ -337,14 +342,17 @@ class GlobalApp(SessionApp):
             if waiting:
                 selected = waiting[0]
                 notice = f"⏸ {selected.get('dut_name', '')} · {reason_label(selected.get('recovery', {}).get('issue'))}   /open {selected['task_id']} for details and recovery"
-            latest = self.runtime.inbox.items[-1] if self.runtime.inbox.items else None
+            latest = inbox["latest"]
             if latest and latest["state"] in {"failed", "interrupted"}:
                 error = latest.get("error")
                 detail = error.get("message") if isinstance(error, dict) else error
                 notice = "Global request failed: " + (detail or latest["state"])
             self.attention_panel.update(Text(notice))
-            if self.host.snapshot()["instance"] in {"closed", "failed"}: self.exit()
-        finally: self.refreshing = False
+        except (TaskUnavailable, ValueError) as error:
+            if generation == self.page_generation and self.attention_panel.is_attached:
+                self.attention_panel.update(Text(f"Task refresh failed: {error}"))
+        finally:
+            self.refreshing = False
 
     async def on_input_submitted(self, event: Input.Submitted):
         if event.input.id != "global-input": return
@@ -359,7 +367,7 @@ class GlobalApp(SessionApp):
             if text == "/help":
                 panel.append_message("/agents · /next · /previous · /first · /open TASK_ID · /pause TASK_ID · /cancel TASK_ID · /continue TASK_ID · /quit · Ctrl-Q: console · Drag divider / Ctrl-Left/Right: resize\n")
             elif text == "/agents":
-                panel.append_message(str(self.runtime.root) + "\n" + session_summary(await asyncio.to_thread(self.runtime.list_agents)) + "\n")
+                panel.append_message(str(self.runtime.root) + "\n" + session_summary(await asyncio.to_thread(self.views.tasks)) + "\n")
             elif text in {"/next", "/previous", "/first"}:
                 await self.navigate_tasks(text[1:])
             elif text.startswith("/open "):
@@ -402,7 +410,7 @@ class GlobalApp(SessionApp):
 
     def open_agent(self, task_id):
         """Open immediately from the latest tree snapshot; fetch missing facts off the UI thread."""
-        self.open_view(SuperAgentView(self.runtime, task_id, snapshot=self.agent_rows.get(task_id)))
+        self.open_view(SuperAgentView(self.runtime.task_views, task_id, snapshot=self.agent_rows.get(task_id)))
 
     def on_tree_node_selected(self, event: Tree.NodeSelected):
         if event.control.id != "agent-tree" or not event.node.data: return
@@ -415,7 +423,7 @@ class GlobalApp(SessionApp):
             self.call_later(self.refresh_global)
         elif isinstance(value, tuple):
             parent, client, child = value
-            self.open_view(SubAgentView(SuperAgentView(self.runtime, parent,
+            self.open_view(SubAgentView(SuperAgentView(self.runtime.task_views, parent,
                 snapshot=self.agent_rows.get(parent)), child, client_id=client))
         else: self.open_agent(value)
 
@@ -431,8 +439,9 @@ class GlobalApp(SessionApp):
         if isinstance(self.screen, AgentScreen):
             self.call_later(self.screen.action_interrupt)
             return
-        item = self.runtime.inbox.active
-        if item: self.host.operations.cancel(item["operation_id"])
+        operation_id = self.views.inbox_state()["active_operation"]
+        if operation_id:
+            self.runtime.cancel_turn(operation_id)
 
     def action_detach(self):
         if isinstance(self.screen, AgentScreen): self.screen.action_back()

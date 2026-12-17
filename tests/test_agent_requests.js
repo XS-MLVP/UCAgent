@@ -28,8 +28,8 @@ test('commands and edits retain body, headers and selected workspace without ext
     assert.equal(result.data, 'accepted');
   }
   assert.equal(requests.length, 2);
-  assert.equal(requests[0].url, '/api/cmd?sub_worspace=subs%2Fone');
-  assert.equal(requests[1].url, '/api/file/edit?sub_worspace=subs%2Fone');
+  assert.equal(requests[0].url, '/api/cmd?sub_workspace=subs%2Fone');
+  assert.equal(requests[1].url, '/api/file/edit?sub_workspace=subs%2Fone');
   for (const {options} of requests) {
     assert.equal(options.method, 'POST');
     assert.equal(options.body, '{}');
@@ -54,7 +54,7 @@ test('uploads send multipart data to the selected directory and refresh files', 
   });
   await vm.runInContext('doUpload()', context);
   assert.equal(requests.length, 1);
-  assert.equal(requests[0].url, '/api/file/upload?path=out%2Freports&sub_worspace=subs%2Fone');
+  assert.equal(requests[0].url, '/api/file/upload?path=out%2Freports&sub_workspace=subs%2Fone');
   assert.equal(requests[0].options.method, 'POST');
   assert.equal(await requests[0].options.body.get('file').text(), 'evidence');
   assert.equal(elements['#upload-do-btn'].disabled, false);

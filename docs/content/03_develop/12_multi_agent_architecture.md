@@ -56,6 +56,14 @@ Master 持有唯一的任务集合、启动锁和执行器，`TaskQueue` 直接�
 - 收件箱保留全部待处理输入、最近 20 条终态记录，以及每轮最多 2000 字符的最近 assistant 回复；历史记录只保留按 ID、请求和终态去重后的条目。状态保存独立于日志开关，过期输出被清理后也不会重新投递通知。
 - `EventBuffer` 只保存有界的实时事件，不负责输出归档或检查点恢复。可选文本文件由日志入口和运行时输出汇写入，按 actor 上下文分流到独立 handler，并用延迟标记避免消息、终端回显和 system/raw 重复输出；两类 multi 文件均支持轮转，Sub 结束后释放 handler。
 
+## 多 Agent 运行视图
+
+- `GlobalViews` 从当前 `AgentSessions` 读取任务树、计数和对话。初始页和增量都按工作流、源目录校验范围。任务翻页位置与变更水位分开保存，即使整批变更都被过滤，也要推进来源游标。已显示的任务移出范围后，界面移除该行并重读当前页。
+- `TaskViews` 让 Global 和独立 attach 共用 Super/Sub 详情、事件和日志查询。执行由 `task_id` 和 `client_id` 确定，Sub 还需 `sub_id` 和 `sub_attempt`。重试后不能沿用旧尝试的统计或游标。暂时断连时可冻结同一身份的上次快照并标为只读。权限失败和记录删除必须向调用方报告。
+- `ManagementViews` 绑定当前 Master 的 `TaskStore` 和 `TaskQueue`，按页读取项目下的任务、执行历史和子项。每个 Master 独立查询自己的记录。服务端仍负责认证、发布、进程探测和退出后的日志收尾。
+
+`final` 表示展示快照已结束，`partial` 表示展示数据有缺失。只要所属 Super 仍在运行，Sub 页就会继续检查是否有新尝试，即使上一次尝试已标记为 `final`。只有 Master 确认 `history_complete` 且子项加载成功后，只读 Super 页才可停止补查最终历史。展示字段不能覆盖执行身份或验收结论。
+
 ## 事件归属与展示契约
 
 消息和系统输出由生产者通过 `source`/`kind`/`message_role` 区分。Super/Sub TUI 使用 `event_display.py` 分流到 Messages 或 Console（HTTP 不展示）；Console 没有标签栏，也不会通过解析正文中的 `[INFO]` 前缀来判断归属。Sub 事件使用 `sub_id`/`sub_attempt` 标识，私有 MCP 归属对应 Sub，共享服务则归属主实例。
