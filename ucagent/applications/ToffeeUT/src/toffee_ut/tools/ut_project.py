@@ -86,7 +86,7 @@ class UTProject(UCTool):
                 return query_api(Path(self.workspace).resolve(), local_path(self.workspace, self.project, allow_root=True),
                                  args.symbols, args.topic, args.section)
             if action == 'focus_wave':
-                from ..simulation.waveform import WaveArgs, inspect_waveform
+                from ..simulation.waveform import WaveArgs, inspect_waveform, viewer_focus
                 from ..workspace.paths import direct_path, file_revision
                 from ucagent.util.waveform_viewer import (WAVEFORM_METADATA_LOCK, build_waveform_metadata,
                                                          build_waveform_viewer_url, write_waveform_metadata)
@@ -104,8 +104,7 @@ class UTProject(UCTool):
                     raise ValueError('观察已不适用，请重新查询实际录制。')
                 meta, payload, _ = build_waveform_metadata(root, path.relative_to(root).as_posix(),
                                                            test_case=sample['nodeid'], test_dir=root / self.project / 'tests')
-                payload.update(signals=list(sample['values']), start=str(observation.begin),
-                               end=str(observation.end - 1), cursor=str(at))
+                payload.update(viewer_focus(sample))
                 with WAVEFORM_METADATA_LOCK:
                     target = direct_path(local_path(root, meta))
                     require_writable(root, self.cfg, [target])

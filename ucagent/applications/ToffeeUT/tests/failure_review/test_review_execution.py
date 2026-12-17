@@ -256,6 +256,51 @@ def test_invalid_plan_points_to_repreparation(workspace, field, value):
         review.load_review(workspace)
 
 
+def test_isolated_review_publishes_only_the_verified_replay_view(workspace, synthetic):
+    """Isolated review links its own selected replay and rejects a retargeted or altered view."""
+    from ucagent.core.tools.uctool import to_mcp_tool
+    from ucagent.util.config import Config
+    from ucagent.util.waveform_viewer import load_waveform_metadata
+    from toffee_ut.checkers.rules.bug_review import review_publish
+    from toffee_ut.tools.review_case import ReviewCase
+
+    folder = 'handoff/original/BUG-001-CASE-001-test'
+    note = folder + '/reproduce.md'
+    cfg = Config({'write_dirs': [note, 'review/waveforms'], 'un_write_dirs': ['handoff', 'baseline']})
+    tool = ReviewCase(workspace=str(workspace), cfg=cfg)
+    assert 'replay_wave' in to_mcp_tool(tool).parameters['properties']['action']['enum']
+    args = {'action': 'replay_wave', 'nodeid': NODE}
+    assert not tool.invoke({**args, 'nodeid': 'other'})['ok']
+    assert not tool.invoke({**args, 'wave': {'run': 'results/not-a-replay'}})['ok']
+    assert tool.invoke(args)['signals']
+    observed = tool.invoke({**args, 'wave': {'begin_time': 1, 'end_time': 11, 'at_time': 7,
+                           'signal_groups': {'clocks': ['TOP.clk'], 'inputs': ['TOP.valid'], 'outputs': ['TOP.data']}}})
+    row = {'verdict': 'verification', 'same_failure': True, 'first_mismatch': 'Observed one instead of two',
+           'stimulus': 'One transfer', 'oracle': 'Check the fixture', 'sampling': 'After the valid edge',
+           'refs': ['baseline/inputs/interface.md'], 'next_action': 'Inspect the comparator',
+           'waveform_evidence': [{'observation_id': observed['observation_id'], 'analysis': 'One is still held.'}]}
+    draft = '\n# BUG-001-CASE-001 Block 问题复核记录\n\n[Original](report.md) compared to replay.\n\n```yaml\n'
+    draft += yaml.safe_dump({'kind': 'review_decision', 'cases': {NODE: row}}) + '```\n'
+    save = {'action': 'record_reproduction', 'nodeid': NODE, 'markdown': draft}
+    assert not ReviewCase(workspace=str(workspace), cfg=cfg).invoke(save)['ok']
+    assert not (workspace / note).exists()
+    result = tool.invoke(save)
+    assert result['ok'] and result['path'] == note, result
+    assert tool.invoke(save) == result
+    url, = result['viewer_urls']
+    meta = url.split('=', 1)[1]
+    _, payload = load_waveform_metadata(workspace, meta)
+    assert (payload['start'], payload['end'], payload['cursor']) == ('1', '10', '7')
+    text = (workspace / note).read_text()
+    assert url in text and 'observation_id' not in text and 'begin_time: 1' in text
+    assert review_publish(workspace)['ok']
+    (workspace / note).write_text(text.replace(url, '/wave/?meta=another-case.json'))
+    assert not review_publish(workspace)['ok']
+    (workspace / note).write_text(text)
+    (workspace / meta).with_suffix('').write_bytes(b'not the original trace')
+    assert not review_publish(workspace)['ok']
+
+
 def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthetic, monkeypatch, contract_writer):
     """Drive the tool against controlled native receipts, checking edit scope and reuse of old-DUT replay."""
     from toffee_ut.failure_review import project_followup as case_followup
@@ -327,12 +372,24 @@ def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthe
     assert not rejected['ok'] and '首个诊断' in rejected['error'], rejected
     del synthetic['first_error']
     new_replay = review.execute_review(workspace, 'reproduce')
-    note.write_text(correct.replace(Path(replay['run']).name, Path(new_replay['run']).name))
+    observed = tool.invoke({'action': 'replay_wave', 'nodeid': NODE, 'wave': {
+        'signal_groups': {'clocks': ['TOP.clk'], 'inputs': ['TOP.valid'], 'outputs': ['TOP.data']},
+        'begin_time': 1, 'end_time': 10, 'at_time': 6}})
+    refreshed = ref_note.replace(replay['run'], new_replay['run']).replace(
+        draft['cases'][NODE]['waveform_evidence'][0]['observation_id'], observed['observation_id'])
+    assert tool.invoke({**record_args, 'markdown': refreshed})['ok']
     replay = new_replay
     accepted = tool.invoke({'action': 'publish_reproduction', 'nodeid': NODE})
     assert accepted['ok'] and accepted['outcome'] == 'reproduction_only', accepted
     assert not (maintained.parent / 'fix.md').exists()
     shutil.rmtree(workspace / replay['run'])
+    from ucagent.util.waveform_viewer import load_waveform_metadata
+    meta = maintained.with_name('reproduce.vcd.json').relative_to(workspace).as_posix()
+    _, payload = load_waveform_metadata(workspace, meta)
+    assert (payload['start'], payload['end'], payload['cursor']) == ('1', '9', '6')
+    assert payload['signals'] == ['TOP.clk', 'TOP.valid', 'TOP.data'] and payload['test_case'] == NODE
+    assert f'](/wave/?meta={meta})' in maintained.with_name('reproduce.md').read_text()
+    assert '[analysis] The replay data is 1 at the clock edge.' in maintained.with_name('reproduce.log').read_text()
     with pytest.raises((ValueError, OSError)):
         review.verify_execution(workspace, 'reproduce')
     assert tool.invoke({'action': 'reproduce', 'nodeid': NODE})['reused']
@@ -373,7 +430,7 @@ def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthe
     assert workspace / published['delivery'] == public and not (workspace / 'ut_project/docs/case-packs').exists()
     assert maintained.read_bytes() == original_report
     assert {p.name for p in public.iterdir()} == {'report.md', 'original.log', 'reproduce.md', 'reproduce.log',
-                                                'fix.md', 'fix.log', 'candidate.diff'}
+                                                'reproduce.vcd', 'reproduce.vcd.json', 'fix.md', 'fix.log', 'candidate.diff'}
     assert '+// managed edit' in (public / 'fix.md').read_text()
     assert (public / 'candidate.diff').read_bytes() == (workspace / result['patch']).read_bytes()
     assert 'status: PASS' in (public / 'fix.log').read_text()

@@ -5,9 +5,15 @@ A fix-mode plan with no RTL diagnoses needs no rebuild. It still needs a replay 
 for each selected node. The in-project review/fix and UT tail rules are in case_publication.py.
 """
 
-from ...workspace.paths import local_path
+from pathlib import Path
+
+from ucagent.util.waveform_viewer import load_waveform_metadata
+
+from ...workspace.paths import cached_digest, direct_path, local_path
+from ...simulation.waveform import viewer_focus
 from ..results import stage
-from ...failure_review.report_documents import case_fix_outcome, parse_review_note
+from ...failure_review.report_documents import case_fix_outcome, parse_review_note, validate_case_links
+from ...failure_review.waveform_views import view_urls
 from ...failure_review.diagnosis import review_decisions
 from ...failure_review.replay_and_rebuild import verify_execution
 from ...failure_review.review_workspace import case_directory, load_review
@@ -72,9 +78,27 @@ def review_fix(workspace):
 def review_publish(workspace):
     """Check the delivered notes against the verified replay and optional rebuilt result."""
     evidence, plan, decisions, fixed = _review_outcome(workspace)
-    for node in decisions:
+    for node, decision in decisions.items():
         name = case_directory(plan, node) + '/fix.md'
         path = local_path(workspace, name)
+        if decision.get('waveform_evidence'):
+            sample, = decision['waveform_evidence']
+            folder = Path('review/waveforms') / Path(evidence['replay_run']).name / path.parent.name
+            wave = 'reproduce' + Path(sample['waveform']).suffix.lower()
+            meta = (folder / (wave + '.json')).as_posix()
+            source = local_path(workspace, f"baseline/{plan['project']}/{sample['waveform']}")
+            target = direct_path(local_path(workspace, (folder / wave).as_posix()))
+            message = f'{node}：请用 ReviewCase(action="record_reproduction") 保存本次复跑的信号和窗口。'
+            if not target.is_file() or cached_digest(source) != cached_digest(target):
+                raise ValueError(message)
+            _, payload = load_waveform_metadata(workspace, meta)
+            viewers = view_urls(folder, {wave, wave + '.json'})
+            originals = {Path(p).name for p in plan['handoff_files'] if Path(p).parent.as_posix() == case_directory(plan, node)}
+            note = path.with_name('reproduce.md').read_text(encoding='utf-8')
+            validate_case_links(note, originals, 'original.log', viewers=viewers)
+            if (payload.get('test_case') != node
+                    or any(payload.get(k) != v for k, v in viewer_focus(sample).items())):
+                raise ValueError(message)
         if not fixed:
             if path.exists():
                 raise ValueError(f'{name}：本例没有已核实的 RTL 修复执行，不能发布修复记录；'

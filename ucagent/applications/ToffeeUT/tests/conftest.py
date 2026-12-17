@@ -34,8 +34,10 @@ def contract_writer():
 
 
 @pytest.fixture
-def project(tmp_path):
+def project(tmp_path, monkeypatch):
     """Create source/contract files without a native DUT or any compilation."""
+    # The signing directory must be private and outside the test workspace.
+    monkeypatch.setattr('ucagent.util.waveform_viewer._METADATA_KEY_DIRECTORY', tmp_path.parent / 'viewer-keys')
     inputs = tmp_path / "inputs"
     inputs.mkdir()
     (inputs / "interface.md").write_text("\n# Independent test fixture contract\n\nIdentity is preserved.\n")

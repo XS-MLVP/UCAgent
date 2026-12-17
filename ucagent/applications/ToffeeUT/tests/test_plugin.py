@@ -459,7 +459,8 @@ def test_guide_examples_obey_the_actual_contract_parser(tmp_path, checked_eviden
     validate_case_links(reader, {'report.md', 'original.log', 'waveform.fst'}, 'original.log')
     observation, = rtl["waveform_evidence"]
     assert rtl["classification"] == "rtl" and rtl["nodeids"] == [observation["nodeid"]]
-    assert set(observation) == {"nodeid", "waveform", "at_time", "signal_groups", "values", "analysis"}
+    assert set(observation) == {"nodeid", "waveform", "begin_time", "end_time", "at_time", "signal_groups", "values", "analysis"}
+    assert observation['begin_time'] <= observation['at_time'] < observation['end_time']
     assert {name for group in observation["signal_groups"].values() for name in group} == set(observation["values"])
     assert all(isinstance(bits, str) and re.fullmatch("[01xz]+", bits) for bits in observation["values"].values())
     data = summarize(project, "Block", "ut_project")

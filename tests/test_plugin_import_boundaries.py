@@ -39,8 +39,8 @@ MODULE_API = {
     "ucagent.util.waveform_viewer": {
         "WAVEFORM_METADATA_LOCK", "WAVEFORM_VIEWER_MARKER", "WaveformViewerProtocolError",
         "build_waveform_metadata", "build_waveform_viewer_markdown_link", "build_waveform_viewer_url",
-        "normalize_waveform_viewer_payload", "parse_waveform_viewer_markdown_link", "resolve_workspace_path",
-        "validate_waveform_metadata", "waveform_viewer_semantics", "write_waveform_metadata",
+        "load_waveform_metadata", "normalize_waveform_viewer_payload", "parse_waveform_viewer_markdown_link", "resolve_workspace_path",
+        "serialize_waveform_metadata", "validate_waveform_metadata", "waveform_viewer_semantics", "write_waveform_metadata",
     },
 }
 ROOT_LOCATIONS = {module + "." + name for module, name in _EXPORTS.values()}

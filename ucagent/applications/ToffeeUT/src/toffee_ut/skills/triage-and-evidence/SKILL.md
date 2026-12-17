@@ -56,7 +56,7 @@ metadata:
 相应声明；真实设计失败保留 FAIL，设施错误先修复。原生判定、证据缺口和交付范围分开。
 
 跨例有共同线索时可按 `guide_doc/ut_results.md` 补充 RCA 假设、支持与冲突证据及判别实验。每份 CASE 仍须独立分析和复验。波形观察使用 WaveInfo，按
-guide_doc/ut_waveform.md 引用真实节点、信号、窗口及根因分析；缺少实际观察不能确认，
+guide_doc/ut_waveform.md 用覆盖前态和首错的窗口指定 `at_time`，提交 `observation_id` 和 `analysis`，让报告自动定位到所选信号和窗口。缺少实际观察不能确认，
 也不能把源工程历史波形当成本轮证据。
 
 源案例：`ucv4xs/docs/lessons/rtl-verification-soundness-20261026.md`（P11/P12）。
