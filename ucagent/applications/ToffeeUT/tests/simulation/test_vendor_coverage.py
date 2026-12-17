@@ -201,7 +201,7 @@ report = Path(args[-1]); (report / 'data').mkdir(parents=True)
         draft = (root / 'docs/bugs/issue_template.md').read_text().split('```yaml\n', 1)[0]
         report = 'docs/bugs/open/BUG-001-CASE-001-witness/report.md'
         bundle = export_case(project, 'ut_project', 'Block', report, draft + '```yaml\n' + yaml.safe_dump(issue) + '```\n')
-        wave = 'waveform.fsdb' if simulator == 'vcs' else 'waveform.usdb'
+        wave = 'waveform-BUG-001-CASE-001-witness' + ('.fsdb' if simulator == 'vcs' else '.usdb')
         assert bundle['waveforms'] == [wave]
         assert (root / report).with_name(wave).read_bytes() == b'placeholder for testing publication only'
         assert export_case(project, 'ut_project', 'Block', report)['waveforms'] == [wave]

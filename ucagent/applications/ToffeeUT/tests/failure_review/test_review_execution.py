@@ -289,6 +289,7 @@ def test_isolated_review_publishes_only_the_verified_replay_view(workspace, synt
     assert tool.invoke(save) == result
     url, = result['viewer_urls']
     meta = url.split('=', 1)[1]
+    assert meta.endswith('/waveform-BUG-001-CASE-001-test-reproduce.vcd.json')
     _, payload = load_waveform_metadata(workspace, meta)
     assert (payload['start'], payload['end'], payload['cursor']) == ('1', '10', '7')
     text = (workspace / note).read_text()
@@ -384,7 +385,8 @@ def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthe
     assert not (maintained.parent / 'fix.md').exists()
     shutil.rmtree(workspace / replay['run'])
     from ucagent.util.waveform_viewer import load_waveform_metadata
-    meta = maintained.with_name('reproduce.vcd.json').relative_to(workspace).as_posix()
+    wave = 'waveform-BUG-001-CASE-001-test-reproduce.vcd'
+    meta = maintained.with_name(wave + '.json').relative_to(workspace).as_posix()
     _, payload = load_waveform_metadata(workspace, meta)
     assert (payload['start'], payload['end'], payload['cursor']) == ('1', '9', '6')
     assert payload['signals'] == ['TOP.clk', 'TOP.valid', 'TOP.data'] and payload['test_case'] == NODE
@@ -430,7 +432,7 @@ def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthe
     assert workspace / published['delivery'] == public and not (workspace / 'ut_project/docs/case-packs').exists()
     assert maintained.read_bytes() == original_report
     assert {p.name for p in public.iterdir()} == {'report.md', 'original.log', 'reproduce.md', 'reproduce.log',
-                                                'reproduce.vcd', 'reproduce.vcd.json', 'fix.md', 'fix.log', 'candidate.diff'}
+                                                wave, wave + '.json', 'fix.md', 'fix.log', 'candidate.diff'}
     assert '+// managed edit' in (public / 'fix.md').read_text()
     assert (public / 'candidate.diff').read_bytes() == (workspace / result['patch']).read_bytes()
     assert 'status: PASS' in (public / 'fix.log').read_text()

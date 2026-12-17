@@ -569,12 +569,13 @@ def test_original_bundle_excludes_same_class_helper_waveforms(original):
         case['waveforms'].append({'path': relative, 'native_dut': identity})
     issue = {'classification': 'verification', 'run': run, 'nodeids': [FIRST]}
     prose = (root / 'docs/bugs/issue_template.md').read_text().split('\n## 机器关联', 1)[0]
-    folder = original / 'bundle'
+    folder = original / 'BUG-01-CASE-01-instance'
     files = write_original_files(original, 'ut_project', 'Block', folder / 'report.md', prose, issue, checked, folder)
-    assert set(files) == {'report.md', 'original.log', 'waveform.vcd', 'waveform.vcd.json'}
-    view = json.loads((folder / 'waveform.vcd.json').read_text())
+    name = 'waveform-BUG-01-CASE-01-instance.vcd'
+    assert set(files) == {'report.md', 'original.log', name, name + '.json'}
+    view = json.loads((folder / (name + '.json')).read_text())
     assert view['signals'] == [] and not {'start', 'end', 'cursor'}.intersection(view)
-    assert (folder / 'waveform.vcd').read_text() == '$comment selected $end\n'
+    assert (folder / name).read_text() == '$comment selected $end\n'
 
 
 def test_case_conflicts_and_receipts_fail_closed_without_rewriting(original, contract_writer):

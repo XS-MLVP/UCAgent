@@ -20,7 +20,7 @@ from .report_documents import (
     FOLLOWUP_OUTPUTS, MARKDOWN, case_fix_outcome, case_log, followup_link_targets,
     parse_review_note, publish_files, review_note_title, validate_case_links,
 )
-from .waveform_views import REPLAY_FILES, stage_waveform, view_urls
+from .waveform_views import replay_files, stage_waveform, view_urls, waveform_name
 from .publication_records import (
     CONFIRMED_RTL_DECISION,
     PublicationEvidenceError,
@@ -309,12 +309,12 @@ def _deliver(workspace, project, root, plan, row, node, cfg, action, execution, 
     paths = publication_outputs(workspace, project, original, row, node, action)
     if entries:
         sample, = entries
-        wave = 'reproduce' + Path(sample['waveform']).suffix.lower()
+        wave = waveform_name(public.name, Path(sample['waveform']).suffix.lower(), replay=True)
         paths.extend([public / wave, public / (wave + '.json')])
     elif action == 'fix':
         # The accepted replay's optional attachments also belong to the complete fix receipt.
         replay = read_publication(workspace, project, original, row, node, 'reproduce')
-        available.update(REPLAY_FILES.intersection(replay['files']))
+        available.update(replay_files(public.name).intersection(replay['files']))
     require_writable(workspace, cfg, paths)
     validate_case_links(prose, available, logfile)
     for original_name, sha in originals.items():

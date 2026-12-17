@@ -53,7 +53,9 @@ runtime_options:
 
 在 UCAgent Web 中打开 ToffeeUT 的 `report.md`，点击 **打开波形并定位**。`export_case` 把核对过的信号和窗口随 CASE 发布；例如 `[4,16)`、`at_time=9` 对应查看器的 `start=4`、`end=15`、`cursor=9`。单点观察只定位到该点。每份交付录制旁都有签名的同名 `.json`，仅保存查看配置。未附观察的录制按普通视图打开，文件浏览器的 **Wave** 按钮复用同一配置。
 
-复核时用 `replay_wave` 选取本次观察并通过 `record_reproduction` 记录。项目内发布会将 `reproduce.<扩展名>` 和对应配置加入原 CASE，`reproduce.md` 链接复跑视图。隔离复核在 `review/waveforms/<复跑 ID>/<CASE>/` 保存复跑视图。仅沿用原件观察时，从 `report.md` 打开原视图。
+交付的原波形名为 `waveform-<CASE 目录名>.<扩展名>`，例如 `waveform-BUG-001-CASE-001-保持3拍重复触发.fst`。同例多份录制在扩展名前加 `-1`、`-2` 等序号。超长名称保留前缀并加摘要，为同名 `.json` 预留空间。
+
+复核时用 `replay_wave` 选取本次观察并通过 `record_reproduction` 记录。项目内发布会将 `waveform-<CASE 目录名>-reproduce.<扩展名>` 和对应配置加入原 CASE，`reproduce.md` 链接复跑视图。隔离复核在 `review/waveforms/<复跑 ID>/<CASE>/` 保存复跑视图。仅沿用原件观察时，从 `report.md` 打开原视图。
 
 发布前若要查看原运行，可用 `UTProject(action="focus_wave", observation_id=...)` 创建定位链接。它会重新验证本轮观察和写权限，保留已有同名配置。
 

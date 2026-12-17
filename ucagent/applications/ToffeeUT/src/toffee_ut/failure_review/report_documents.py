@@ -15,7 +15,7 @@ import yaml
 
 from ..workspace.specifications import ContractLoader, contracts, read_spec
 from .report_index import CASE_CLASSIFICATIONS, ISSUE_TEXT_FIELDS, case_id, case_reports, validate_rtl_issue
-from .waveform_views import REPLAY_FILES, WAVE_SUFFIXES, stage_waveform, view_urls
+from .waveform_views import WAVE_SUFFIXES, stage_waveform, view_urls, waveform_name
 from ..workspace.layout import project_layout
 from ..workspace.paths import cached_digest, direct_path, local_path, write_once
 from ..simulation.pytest_runner import archived_run
@@ -26,7 +26,7 @@ FOLLOWUP_OUTPUTS = {
     'reproduce': ('reproduce.md', 'reproduce.log'),
     'fix': ('fix.md', 'fix.log', 'candidate.diff'),
 }
-FOLLOWUP_FILES = REPLAY_FILES.union(*FOLLOWUP_OUTPUTS.values())
+FOLLOWUP_FILES = frozenset().union(*FOLLOWUP_OUTPUTS.values())
 
 
 def followup_link_targets(originals, action):
@@ -249,7 +249,11 @@ def write_original_files(workspace, project, dut, report, prose, issue, checked,
                 raise ValueError(f"Referenced RTL waveform is missing: {wave}")
             links.append(f"原轮已登记但文件缺失：`{wave}`")
             continue
-        name = ('waveform' if len(waves) == 1 else f'waveform-{index}') + path.suffix.lower()
+        number = index if len(waves) > 1 else None
+        if historical:
+            name = ('waveform' if number is None else f'waveform-{number}') + path.suffix.lower()
+        else:
+            name = waveform_name(report.parent.name, path.suffix.lower(), index=number)
         staged, link = stage_waveform(root.resolve(), checked['record'], wave, workspace=workspace,
                                       destination=None if historical else report.parent, staged=folder,
                                       name=name, node=node, sample=sample)
