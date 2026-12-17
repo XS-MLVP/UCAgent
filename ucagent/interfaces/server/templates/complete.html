@@ -217,7 +217,7 @@ function _dashboardBasePath(){
 function _dashboardUrl(subPath){
   const u=new URL(_agentProxyBase||_dashboardBasePath(),window.location.origin);
   const sub=String(subPath||"").replace(/^\/+|\/+$/g,"");
-  if(sub)u.searchParams.set("sub_worspace",sub);
+  if(sub)u.searchParams.set("sub_workspace",sub);
   return _agentProxyBase?(u.origin+u.pathname+u.search):(u.pathname+u.search);
 }
 function _isMasterProxyPath(){

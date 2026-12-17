@@ -98,6 +98,14 @@ flowchart TD
 
 Checker 只认实际产出，不会仅凭 Agent 口头声明“已完成”就放行。编写自定义 Checker 时，应当检查可观测的事实，并在失败时给出出错位置、期望条件和修复建议。生命周期和批次规则见[自定义 Checker](07_checkers.md)。
 
+## 运行视图
+
+`ucagent/runtime/views/` 为 TUI 和 Web 提供结构化查询。界面负责选择目标、保存分页和事件游标、安排刷新及渲染。视图复用现有运行资源，返回可独立使用的数据，不持有界面状态。
+
+single TUI 和 CMD 共用 `RuntimeHost.views` 提供的 `LocalViews`。TUI 每轮调用一次 `panel()`，任务面板和状态栏共享阶段、统计、后端与工具摘要。高频 `activity()` 只读取实例和活动操作，文件扫描独立运行。Web 的 `/api/runtime/status?details=false` 仍会读取变更文件和 Sub，省略阶段结果。
+
+CMD 用 `sub_workspace` 选择已保存工作区，每个请求解析一次目标。CMD 请求和 Master 的任务重启请求遇到误拼的 `sub_worspace` 会返回 HTTP 400，避免误选宿主。已保存工作区只能查询本工作区会话提交的单条命令、批次及批内结果，无法读取宿主的实时事件、工具或阶段控制版本。本地输出由会话排空，Web 事件游标独立推进。多 Agent 的查询范围见[多 Agent 架构](12_multi_agent_architecture.md)。
+
 ## 操作、阶段控制与持久化边界
 
 - `OperationExecutor` 负责跟踪长操作的 ID、状态、结果、错误、取消标志、所属会话及父子关系。同一实例同一时间只允许运行一个顶层模型操作，但状态查询可以随时并发执行，无需等待操作结束。

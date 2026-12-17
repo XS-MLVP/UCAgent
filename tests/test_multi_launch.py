@@ -326,7 +326,8 @@ def test_real_process_session_switches_workflow_and_dut(process_fixture):
 def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
     """Real MCP/Sub failure, live Super transport, preflight and final accepted receipt."""
     import time
-    from ucagent.interfaces.terminal.tui.agent_view import DiskRunProvider, SuperAgentView
+    from ucagent.interfaces.cli.attach import discover_task_views
+    from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView
     workspace, plugin, config = process_fixture
     cfg = yaml.safe_load(config.read_text())
     cfg["common"]["agent"]["backend"]["fixture_multi"]["args"]["argv"].append("--pause-fixture")
@@ -358,7 +359,7 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
                 assert process.poll() is None, log.read_text()[-10000:]
                 time.sleep(.05)
             assert run and run.get("status") == "waiting_human", log.read_text()[-10000:]
-            view = SuperAgentView(DiskRunProvider(sessions[0].parent), run["task_id"])
+            view = SuperAgentView(discover_task_views(sessions[0].parent), run["task_id"])
             snapshot = view.snapshot()
             issue = snapshot["recovery"]["issue"]
             assert issue["kind"] == "environment"
@@ -641,7 +642,8 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
                 break
             time.sleep(.1)
         assert child is not None, {key: row.get(key) for key in ('process_status', 'error', 'exit_code', 'display_snapshot')}
-        provider = SimpleNamespace(client=client, agent_status=lambda key, **kwargs: client.status(key))
+        from ucagent.runtime.views.tasks import TaskViews
+        provider = TaskViews(client)
         parent = SuperAgentView(provider, task['task_id'])
         live = parent.snapshot()
         matching = [item for item in live['children'] if item['sub_id'] == child['sub_id']]

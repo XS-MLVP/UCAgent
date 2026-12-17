@@ -21,6 +21,34 @@ class TaskClient(Protocol):
         """Return a bounded task page with a continuation cursor and watermark."""
         ...
 
+    def counts(self, roots, workflows):
+        """Count active tasks within the supplied source roots and workflows."""
+        ...
+
+    def children_page(self, task_id, *, after="", before="", limit=50):
+        """Read a bounded tree page without polling child runtimes."""
+        ...
+
+    def events_page(self, task_id, *, client_id, live, view, after, sub_id, sub_attempt, generation):
+        """Read an actor's live events or its archived availability."""
+        ...
+
+    def log_tail(self, task_id, *, client_id, channel, sub_id, sub_attempt):
+        """Read one channel for an exact execution and attempt."""
+        ...
+
+    def sub_status(self, task_id, sub_id, client_id):
+        """Project a parent containing only the requested Sub."""
+        ...
+
+    def command(self, task_id, command):
+        """Submit an operator command once."""
+        ...
+
+    def review(self, task_id, *, index, expected_revision, message):
+        """Approve the selected stage at its observed control revision."""
+        ...
+
     def changes(self, after):
         """Read task changes after the supplied management cursor."""
         ...
@@ -33,7 +61,7 @@ class TaskClient(Protocol):
         """Project one task with its live runtime state when available."""
         ...
 
-    def history(self, task_id: str, *, kind: str = "executions", after: str = "", limit: int = 20,
+    def history(self, task_id: str, *, kind: str = "executions", after: str = "", before: str = "", limit: int = 20,
                 client_id: str = "", sub_id: str = "") -> dict:
         """Read one bounded execution/sub history page or exact detail."""
         ...

@@ -239,7 +239,7 @@ class AgentScreen(Screen):
         self.console_height = self.app.size.height // 2
         self.title_panel.update(Text(self.title_text))
         self.input_panel.focus_input()
-        cached = getattr(self.view, "last_snapshot", None)
+        cached = self.view.last_snapshot
         if cached:
             self.apply_snapshot(cached)
         self.view_timer = self.set_interval(.25, self.refresh_events)
@@ -362,7 +362,9 @@ class AgentScreen(Screen):
     def show_refresh_error(self, error):
         """Keep the last content visible and freeze its clock when a request fails."""
         if self.title_panel.is_attached:
-            self.task_panel.update_snapshot({**self.snapshot_data, "connected": False, "readonly": True})
+            if self.snapshot_data:
+                self.apply_snapshot({**self.snapshot_data, "connected": False, "readonly": True,
+                                     "connection_error": str(error)})
             self.title_panel.update(Text(f"{self.title_text} | disconnected: {error}"))
 
     def _is_current_page(self):
@@ -385,8 +387,7 @@ class AgentScreen(Screen):
         try:
             if not self.snapshot_data:
                 async with self._snapshot_lock:
-                    initial = getattr(self.view, "initial_snapshot", self.view.snapshot)
-                    snapshot = await asyncio.to_thread(initial)
+                    snapshot = await asyncio.to_thread(self.view.initial_snapshot)
                     if not self._is_current_page():
                         return
                     self.apply_snapshot(snapshot)
@@ -413,6 +414,7 @@ class AgentScreen(Screen):
     async def refresh_events(self):
         """Load recent actor-scoped events and drain subsequent pages without a status-query barrier."""
         if (self.events_refreshing or not self.is_mounted or not self.snapshot_data
+                or self.snapshot_data.get("connection_error")
                 or not self.app.screen_stack or self.app.screen_stack[-1] is not self
                 or (self.history_loaded_stream is not None and self.history_loaded_stream == self.stream_id)):
             return
@@ -423,9 +425,10 @@ class AgentScreen(Screen):
             pages = dict(zip(cursors, await asyncio.gather(*(
                 asyncio.to_thread(self.view.events_since, cursor, view=view)
                 for view, cursor in cursors.items()))))
-            latest = getattr(self.view, "last_snapshot", None)
-            if (not self.messages_panel.is_attached or stream_id != self.stream_id
-                    or (latest and latest.get("stream_id") != stream_id)):
+            latest = self.view.last_snapshot
+            if not self._is_current_page() or self.snapshot_data.get("connection_error"):
+                return
+            if stream_id != self.stream_id or (latest and latest.get("stream_id") != stream_id):
                 if self.messages_panel.is_attached:
                     self.call_after_refresh(self.start_event_refresh)
                 return
@@ -433,7 +436,8 @@ class AgentScreen(Screen):
             role = snapshot.get("agent_role", "super").capitalize()
             if any(page.get("available") is False for page in pages.values()):
                 logs = await asyncio.to_thread(self.view.logs)
-                if not self.messages_panel.is_attached or stream_id != self.stream_id:
+                if (not self._is_current_page() or stream_id != self.stream_id
+                        or self.snapshot_data.get("connection_error")):
                     return
                 if logs != self.saved_logs:
                     messages, system = logs["messages"], logs["system"]
@@ -494,7 +498,8 @@ class AgentScreen(Screen):
             elif snapshot.get("historical"):
                 self.history_loaded_stream = stream_id
         except Exception as error:
-            self.show_refresh_error(error)
+            if self._is_current_page() and stream_id == self.stream_id:
+                self.show_refresh_error(error)
         finally:
             self.events_refreshing = False
 
@@ -545,7 +550,7 @@ class AgentScreen(Screen):
             self.console_panel.append_output("Enter a registered command or supplemental instruction. Sub guidance goes to its Super.\n" + history_help + "Esc/back: return · Ctrl-C: pause · Ctrl-arrows: resize · F1: shortcuts\n" + ", ".join(sorted(self.command_names())) + "\n", sync_to_console=False)
             return
         try:
-            if self.snapshot_data.get("readonly"):
+            if not self.snapshot_data or self.snapshot_data.get("readonly"):
                 raise ValueError("This task view is read-only; reconnect or relaunch the task to control it")
             if snapshot := self.snapshot_data.get("recovery", {}).get("issue"):
                 verb, _, message = command.partition(" ")
@@ -589,9 +594,9 @@ class AgentScreen(Screen):
                 else:
                     result = await asyncio.to_thread(self.view.recover, request)
                 self.console_panel.append_output("Action accepted.\n", sync_to_console=False)
-                await self.refresh_view()
             except Exception as error:
                 self.console_panel.append_output(str(error) + "\n", sync_to_console=False)
+            await self.refresh_view()
         self.app.push_screen(RecoveryDialog(recovery, action), apply)
 
     async def on_tree_node_selected(self, event: Tree.NodeSelected):
@@ -616,6 +621,9 @@ class AgentScreen(Screen):
             self.app.close_agent_page()
 
     async def action_interrupt(self):
+        """Limit interruption to the displayed, controllable execution."""
+        if not self.snapshot_data or self.snapshot_data.get("readonly"):
+            return
         try:
             result = await asyncio.to_thread(self.view.cancel_operation)
             if self.console_panel.is_attached: self.console_panel.append_output(format_data(result) + "\n", sync_to_console=False)

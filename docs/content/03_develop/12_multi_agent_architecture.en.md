@@ -56,6 +56,14 @@ Persistence has these boundaries:
 - Inbox retains all pending inputs, the latest 20 terminal turns, and up to 2,000 characters of the last assistant reply per turn; historical entries keep only identity/request/state deduplication. Saving is independent of logging flags, and evicting old outputs never re-triggers notifications.
 - `EventBuffer` keeps bounded live events only, leaving output archiving and checkpoints elsewhere. Optional text logs reuse producer logging and runtime output sinks, routing by actor context to dedicated handlers with explicit deferral to avoid duplicate terminal/system/raw writes. Both multi-agent log streams rotate and release Sub handlers on teardown.
 
+## Multi-Agent Runtime Views
+
+- `GlobalViews` reads the task tree, counts, and conversation from the current `AgentSessions`. Initial pages and changes use the same workflow and source-root checks. Keep the page position separate from the change watermark. Advance the source cursor even when all changes are filtered out. Remove rows that leave the scope and reload the current page.
+- `TaskViews` serves Super and Sub details, events, and logs for both Global and standalone attach. An execution is identified by `task_id` and `client_id`. A Sub also needs `sub_id` and `sub_attempt`. Retries start with independent statistics and cursors. A temporary disconnect can freeze a previous snapshot of the same actor as read-only. Report permission failures and deleted records to the caller.
+- `ManagementViews` binds to one Master's `TaskStore` and `TaskQueue` for paged tasks, execution history, and children. Each Master reads its own records. The server retains authentication, publication, process monitoring, and log draining after exit.
+
+`final` marks the last display snapshot. `partial` indicates missing display data. While the owning Super is running, the Sub page checks for retries even if the previous attempt is marked `final`. A read-only Super page can stop fetching final history only after the Master confirms `history_complete` and children load successfully. Display fields cannot override execution identity or acceptance decisions.
+
 ## Event Attribution and Display Contract
 
 Producers tag messages and system output with `source`, `kind`, and `message_role`. Super/Sub TUI routes them to Messages or Console via `event_display.py` (HTTP is excluded, and Console has no tab bar); attribution relies on `sub_id`/`sub_attempt` and explicit service ownership rather than parsing text prefixes like `[INFO]`.

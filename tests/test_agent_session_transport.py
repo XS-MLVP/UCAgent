@@ -4,7 +4,6 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from ucagent.interfaces.server.api_cmd.server import ControlApiServer
-from ucagent.runtime.agent_view import runtime_agent_snapshot
 from ucagent.runtime.events import EventBuffer
 from ucagent.runtime.agent_events import GlobalInbox
 from ucagent.util.output import AGENT_ACTOR, output_context

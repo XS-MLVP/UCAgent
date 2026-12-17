@@ -10,6 +10,8 @@ import time
 from uuid import uuid4
 from ucagent.runtime.task_contracts import TaskClient, TaskUnavailable
 from ucagent.runtime.agent_view import project_task_status
+from ucagent.runtime.views.global_session import GlobalViews
+from ucagent.runtime.views.tasks import TaskViews
 
 from ucagent.core.multi_agent.global_agent.session_contracts import SuperRequest
 from ucagent.core.multi_agent.global_agent.duts import DUTCatalog
@@ -75,6 +77,8 @@ class AgentSessions:
         self._manifest_ready = state.get("version") == 2
         self.duts = DUTCatalog(self.workspace, self.settings.workspace_roots, self.root)
         self.inbox = GlobalInbox(host, self.root, service=service) if host else None
+        self.views = GlobalViews(self)
+        self.task_views = TaskViews(client, session=self)
         self.save()
 
     def save(self):
@@ -121,6 +125,10 @@ class AgentSessions:
             raise RuntimeError("Global conversation runtime is not attached")
         return self.inbox.submit(text)
 
+    def cancel_turn(self, operation_id):
+        """Interrupt only the Global conversation turn observed by this operator."""
+        return self.inbox.cancel_turn(operation_id)
+
     def list_duts(self, query=None):
         """Discover DUT sources independently of the currently associated tasks."""
         self._source_exclusions()
@@ -158,7 +166,10 @@ class AgentSessions:
         workflow = row.get("workflow") or self.references.get(row["task_id"], {}).get("workflow")
         if workflow not in self.catalog.entries:
             return False
-        source = Path(row.get("source_workspace") or row.get("workspace_dir", "")).resolve()
+        source = row.get("source_workspace") or row.get("workspace_dir")
+        if not source:
+            return False
+        source = Path(source).resolve()
         roots = self.duts.roots
         return any(source.is_relative_to(root) for root in roots)
 
@@ -272,8 +283,8 @@ class AgentSessions:
                 task = self.client.task(task["task_id"])
             if not allow_continue:
                 if task.get("task_outcome") == "succeeded" and task.get("evidence_status") == "accepted":
-                    return self._status(task)
-                return {**self._status(task), "accepted": False, "error_code": "USER_INSTRUCTION_REQUIRED",
+                    return self._session_status(project_task_status(task))
+                return {**self._session_status(project_task_status(task)), "accepted": False, "error_code": "USER_INSTRUCTION_REQUIRED",
                         "next_action": "Report the existing task state. A new explicit user instruction is required to continue it."}
             with self.lock:
                 if self.closed:
@@ -335,21 +346,17 @@ class AgentSessions:
         return self.client.history(task_id, kind=kind, after=after, limit=limit,
                                    client_id=client_id, sub_id=sub_id)
 
-    def agent_counts(self):
-        """Count active tasks within the same workflow and source scope as task browsing."""
-        return self.client.counts([str(root) for root in self.duts.roots], list(self.catalog.entries))
-
     def list_agents(self, after="", limit=50, *, before=""):
         """Return one authorized task-summary page with an explicit continuation cursor."""
         page = self.client.task_page(after=after, before=before, limit=limit)
         return {"session_id": self.session_id, "session_dir": str(self.root),
-                "agents": [self._status(row) for row in page["tasks"] if self._visible(row)],
+                "agents": [self._session_status(row) for row in page["tasks"] if self._visible(row)],
                 "cursor": page["cursor"], "has_more": page["has_more"], "watermark": page["watermark"],
                 "first": page.get("first", ""), "has_previous": page.get("has_previous", False)}
 
-    def _status(self, row):
-        """Apply session workflow metadata to the shared task projection."""
-        row = project_task_status(row)
+    def _session_status(self, row):
+        """Attach session metadata once to an already projected task or summary."""
+        row = dict(row)
         row["workflow"] = row.get("workflow") or self.references.get(row["task_id"], {}).get("workflow")
         continuation = self.controls.get(self.references.get(row["task_id"], {}).get("continuation_id"))
         if continuation:
@@ -360,10 +367,32 @@ class AgentSessions:
 
     def agent_status(self, task_id, *, live=True):
         """Read saved status for immediate display, or refresh the live execution projection."""
-        row = self.client.status(task_id) if live else self.client.task(task_id)
+        row = self.client.status(task_id) if live else project_task_status(self.client.task(task_id))
+        self.require_visible(row)
+        return self._session_status(row)
+
+    def require_visible(self, row):
+        """Check a Master record against this session's workflow and source scope."""
         if not self._visible(row):
             raise ValueError("Task is outside this Global workflow/source scope")
-        return self._status(row)
+
+    def agent_changes(self, after, visible_ids):
+        """Filter every change independently of the caller's current page membership."""
+        page = self.client.changes(after)
+        updated, removed = {}, set()
+        reload_page = False
+        for change in page["changes"]:
+            key = change["task_id"]
+            if change["deleted"] or not self._visible(change["task"]):
+                if key in visible_ids:
+                    removed.add(key)
+                    reload_page = True
+            elif key in visible_ids:
+                updated[key] = self._session_status(change["task"])
+            else:
+                reload_page = True
+        return {"updated": list(updated.values()), "removed": sorted(removed), "reload_page": reload_page,
+                "cursor": page["cursor"], "has_more": page["has_more"]}
 
     def _control_key(self, task_id, action, control_id):
         """Scope a durable user action to its task and verb; retries retain the same key."""
@@ -415,7 +444,7 @@ class AgentSessions:
     def _advance_continuation(self, task_id, row):
         """Advance the authorized continuation once; never recover a later interruption."""
         if self.closed:
-            return self._status(row)
+            return self._session_status(row)
         continuation = self.controls[self.references[task_id]["continuation_id"]]
         previous = dict(continuation)
         try:
@@ -449,10 +478,10 @@ class AgentSessions:
                     "config": str((self.workspace / config).resolve()) if config else None,
                     "profile": profile.model_dump(exclude_unset=True)})
                 continuation.update(client_id=task["client_id"], relaunched=True, action="starting")
-                row = self._status(task)
+                row = self._session_status(project_task_status(task))
             elif row["process_status"] == "running" and row.get("cmd_api", {}).get("status") == "running":
                 if row.get("connection_error") or row.get("instance") in {"starting", "closing"} or row.get("execution") == "pausing":
-                    return self._status(row)
+                    return self._session_status(row)
                 operation_id = continuation.get("operation_id")
                 result = None
                 if operation_id:
@@ -465,7 +494,7 @@ class AgentSessions:
                         # A workflow loop remains active for the task's lifetime; startup is enough.
                         result = {"accepted": True}
                     else:
-                        return self._status(row)
+                        return self._session_status(row)
                 else:
                     issue = row.get("recovery", {}).get("issue") or {}
                     message = continuation["message"]
@@ -485,12 +514,12 @@ class AgentSessions:
                     elif row.get("execution") == "completed":
                         continuation.update(status="succeeded", action="awaiting_result",
                             next_action="Execution finished; wait for the accepted result notification.")
-                        return self._status(row)
+                        return self._session_status(row)
                     else:
-                        return self._status(row)
+                        return self._session_status(row)
                     if isinstance(result, dict) and result.get("operation_id"):
                         continuation["operation_id"] = result["operation_id"]
-                        return self._status(row)
+                        return self._session_status(row)
                 if isinstance(result, dict) and (result.get("accepted") is False or result.get("status") == "error"):
                     raise ValueError(str(result.get("error") or result.get("message") or result))
                 if continuation["action"] == "resuming":
@@ -503,7 +532,7 @@ class AgentSessions:
         finally:
             if continuation != previous:
                 self.save()
-        return self._status(row)
+        return self._session_status(row)
 
     def pause_super(self, task_id, *, request_id="operator", control_id=None):
         """Pause one live execution and withdraw pending continuation without shutting it down."""
@@ -544,9 +573,9 @@ class AgentSessions:
                             or row.get("connection_error") or row.get("instance") in {"closing", "closed", "failed"}):
                         raise ValueError("Pause requires an available Super process. Inspect AgentStatus; wait for startup or use ContinueSuper after exit.")
                     state = self.client.pause_task(task_id, expected_client_id=row["client_id"])
-                    row = self._status(project_task_status(row, state))
+                    row = self._session_status(project_task_status(row, state))
                 else:
-                    row = self._status(self.client.stop_task(task_id, expected_client_id=row["client_id"]))
+                    row = self._session_status(project_task_status(self.client.stop_task(task_id, expected_client_id=row["client_id"])))
                 control.update(status="succeeded")
             except (ValueError, RuntimeError) as error:
                 control.update(status="blocked", error=str(error)[:2000],
@@ -592,7 +621,7 @@ class AgentSessions:
         from ucagent.runtime.task_contracts import TaskNotFound
         for task_id, reference in references:
             try:
-                rows[task_id] = self._status(self.client.task(task_id))
+                rows[task_id] = self._session_status(project_task_status(self.client.task(task_id)))
             except TaskNotFound:
                 pass
         settled = True

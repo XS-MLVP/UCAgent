@@ -317,7 +317,7 @@ class ManagedWorkflowMixin:
                 self._save_db()
                 return task
             status = self._relaunch_status(task_id=task_id, workspace_id=body.get("workspace_id", ""),
-                                           sub_workspace=body.get("sub_workspace") or body.get("sub_worspace", ""))
+                                           sub_workspace=body.get("sub_workspace", ""))
             if not status["can_relaunch"]:
                 raise ValueError(status["message"])
             req = copy.deepcopy((current or {}).get("cli_args_structured", {}))

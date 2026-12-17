@@ -21,6 +21,12 @@ class View:
                         "planning": {"used": 2, "limit": 3}, "actions": ["grant"] if kind == "budget" else ["reply"],
                         "suggested_grant": {"sub_tool_calls": 100}}}
 
+    last_snapshot = None
+
+    def initial_snapshot(self):
+        """Supply the first detached page before live polling."""
+        return self.snapshot()
+
     def snapshot(self):
         """Return detached data, as the real session transport does."""
         return copy.deepcopy(self.data)
