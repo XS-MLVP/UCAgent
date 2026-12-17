@@ -13,7 +13,7 @@ from ...workspace.paths import cached_digest, direct_path, local_path
 from ...simulation.waveform import viewer_focus
 from ..results import stage
 from ...failure_review.report_documents import case_fix_outcome, parse_review_note, validate_case_links
-from ...failure_review.waveform_views import view_urls
+from ...failure_review.waveform_views import view_urls, waveform_name
 from ...failure_review.diagnosis import review_decisions
 from ...failure_review.replay_and_rebuild import verify_execution
 from ...failure_review.review_workspace import case_directory, load_review
@@ -84,7 +84,7 @@ def review_publish(workspace):
         if decision.get('waveform_evidence'):
             sample, = decision['waveform_evidence']
             folder = Path('review/waveforms') / Path(evidence['replay_run']).name / path.parent.name
-            wave = 'reproduce' + Path(sample['waveform']).suffix.lower()
+            wave = waveform_name(path.parent.name, Path(sample['waveform']).suffix.lower(), replay=True)
             meta = (folder / (wave + '.json')).as_posix()
             source = local_path(workspace, f"baseline/{plan['project']}/{sample['waveform']}")
             target = direct_path(local_path(workspace, (folder / wave).as_posix()))

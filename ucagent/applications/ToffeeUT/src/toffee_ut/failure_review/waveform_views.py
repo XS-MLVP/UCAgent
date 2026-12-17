@@ -1,8 +1,10 @@
 """Bundle verified captures and their signed, CASE-local viewer snapshots."""
 
+from hashlib import sha256
 from pathlib import Path
 import re
 from shutil import copyfile
+from urllib.parse import quote
 
 from ucagent.util.waveform_viewer import build_waveform_viewer_url, serialize_waveform_metadata
 
@@ -11,7 +13,24 @@ from ..workspace.paths import cached_digest, file_revision, local_path
 
 
 WAVE_SUFFIXES = ('.fst', '.vcd', '.usdb', '.fsdb')
-REPLAY_FILES = frozenset('reproduce' + suffix + ending for suffix in WAVE_SUFFIXES for ending in ('', '.json'))
+
+
+def waveform_name(case, suffix, *, replay=False, index=None):
+    """Keep the CASE identity on downloaded captures and reserve room for the signed companion."""
+    marker = '-reproduce' if replay else f'-{index}' if index is not None else ''
+    limit = 255 - len(f'waveform-{marker}{suffix}.json'.encode())
+    encoded = case.encode()
+    if len(encoded) > limit:
+        # A valid directory component can be too long once the prefix and suffixes are added.
+        digest = sha256(encoded).hexdigest()[:12]
+        case = encoded[:limit - 13].decode('utf-8', errors='ignore') + '-' + digest
+    return f'waveform-{case}{marker}{suffix}'
+
+
+def replay_files(case):
+    """Allow only this CASE's replay names, including each viewer companion."""
+    names = {waveform_name(case, suffix, replay=True) for suffix in WAVE_SUFFIXES}
+    return names | {name + '.json' for name in names}
 
 
 def view_urls(directory, names):
@@ -62,4 +81,4 @@ def stage_waveform(root, record, relative, *, workspace, destination, staged, na
         link = f'[打开波形并定位]({url}){window}，时间戳 **{at}**，信号 {fence} {signals} {fence}'
     else:
         link = f'[查看波形]({url})（原轮已采集，未核对采样）'
-    return files, f'{link} · [原文件 {name}]({name})' if local_link else link
+    return files, f'{link} · [波形原文件]({quote(name, safe="")})' if local_link else link

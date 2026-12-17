@@ -456,7 +456,7 @@ def test_guide_examples_obey_the_actual_contract_parser(tmp_path, checked_eviden
     wave_guide = (package / "guide_doc/ut_waveform.md").read_text()
     confirmed, = re.findall(r"````markdown\n(.*?)^````$", wave_guide, re.M | re.S)
     reader, rtl = parse_case_submission(confirmed)
-    validate_case_links(reader, {'report.md', 'original.log', 'waveform.fst'}, 'original.log')
+    validate_case_links(reader, {'report.md', 'original.log', 'waveform-BUG-002-CASE-001-恢复出队时重复交付旧条目.fst'}, 'original.log')
     observation, = rtl["waveform_evidence"]
     assert rtl["classification"] == "rtl" and rtl["nodeids"] == [observation["nodeid"]]
     assert set(observation) == {"nodeid", "waveform", "begin_time", "end_time", "at_time", "signal_groups", "values", "analysis"}

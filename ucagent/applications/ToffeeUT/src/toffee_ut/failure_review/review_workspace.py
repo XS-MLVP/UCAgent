@@ -17,7 +17,7 @@ from ..simulation.build_receipts import (
 )
 from .publication_records import check_origin_binding, read_origin
 from .report_documents import FOLLOWUP_FILES, case_result, reader_report, write_original_files
-from .waveform_views import WAVE_SUFFIXES, case_view, view_urls
+from .waveform_views import WAVE_SUFFIXES, case_view, replay_files, view_urls
 from ..workspace.layout import project_layout
 from ..workspace.paths import cached_digest, direct_path as _direct, local_path, source_identity, write_json
 from ..workspace.project_setup import check_layout
@@ -395,7 +395,7 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
             if folder and folder != report.parent:
                 supplied = _pack_files(folder)
                 # Re-check only the original UT material; never import a previous review's conclusions.
-                for later in FOLLOWUP_FILES:
+                for later in FOLLOWUP_FILES | replay_files(folder.name):
                     supplied.pop(later, None)
                 if not origin and 'README.md' in supplied and 'report.md' not in supplied:
                     supplied['report.md'] = supplied.pop('README.md')

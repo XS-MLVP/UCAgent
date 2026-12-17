@@ -38,7 +38,7 @@ def test_review_routing_isolated_write_policy(tmp_path, monkeypatch, mode):
     assert writable('candidate/inputs/rtl/queue.sv') == (mode == 'fix')
     folder = 'handoff/run/BUG-01-CASE-01-b/'
     assert writable(folder+'reproduce.md') and writable(folder+'fix.md') == (mode == 'fix')
-    assert not any(writable(p) for p in (folder+'report.md',folder+'waveform.fst','handoff/run/other/fix.md','review-plan.json'))
+    assert not any(writable(p) for p in (folder+'report.md',folder+'waveform-BUG-01-CASE-01-b.fst','handoff/run/other/fix.md','review-plan.json'))
     assert not writable('candidate/ut_project/testbenches/model.py') and not writable('baseline/inputs/rtl/queue.sv')
     tools = create_tools(SimpleNamespace(workspace=tmp_path, output_dir='review', dut_name='Queue', cfg=cfg))
     assert [tool.name for tool in tools] == ['ReviewCase'] and cfg.manager_tools == []

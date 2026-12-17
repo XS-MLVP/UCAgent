@@ -53,7 +53,9 @@ Omitted formats retain the default order; a single entry pins the reader. Only `
 
 Open a ToffeeUT `report.md` in UCAgent Web and click **打开波形并定位** (open focused waveform). `export_case` publishes the verified signals and window with the CASE. For example, `[4,16)` with `at_time=9` opens at `start=4`, `end=15`, `cursor=9`. A point observation selects just that timestamp. The signed sibling `.json` next to each delivered capture stores viewer settings only. A capture without observations opens in the default view. The file browser's **Wave** button reuses the same settings.
 
-For a review, select the replay observation with `replay_wave` and submit it with `record_reproduction`. In-project publication adds `reproduce.<extension>` and its viewer settings to the original CASE and links the replay view from `reproduce.md`. Isolated reviews keep their replay views in `review/waveforms/<replay-id>/<CASE>/`. If the review relies solely on the original observation, open it from `report.md`.
+Published recordings use `waveform-<CASE directory name>.<extension>`, for example `waveform-BUG-001-CASE-001-repeated-pulse.fst`. Multiple captures in one CASE add `-1`, `-2`, etc. before the extension. Long names retain a prefix and a short digest to leave room for the sibling `.json`.
+
+For a review, select the replay observation with `replay_wave` and submit it with `record_reproduction`. In-project publication adds `waveform-<CASE directory name>-reproduce.<extension>` and its viewer settings to the original CASE and links the replay view from `reproduce.md`. Isolated reviews keep their replay views in `review/waveforms/<replay-id>/<CASE>/`. If the review relies solely on the original observation, open it from `report.md`.
 
 To share the run's view before publication, use `UTProject(action="focus_wave", observation_id=...)`. It rechecks the observation and write permissions and preserves existing viewer settings.
 

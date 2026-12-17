@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 import yaml
@@ -189,6 +190,7 @@ def test_task_observation_replays_across_readers(project, waveform_input, reader
     assert recorded == {**sample, 'at_time': 9, 'begin_time': 4, 'end_time': 16,
                         'signal_groups': {**sample['signal_groups'], 'internal': []}}
     name, = result['waveforms']
+    assert name == 'waveform-BUG-001-CASE-001-reference' + Path(sample['waveform']).suffix
     meta = (Path(result['directory']) / (name + '.json')).relative_to(project).as_posix()
     _, payload = load_waveform_metadata(project, meta)
     assert payload['test_case'] == sample['nodeid'] and payload['signals'] == list(sample['values'])
@@ -239,6 +241,7 @@ def test_export_design_case_verifies_original_and_preserves_existing_pack(projec
     root = project / 'ut_project'
     relative = 'docs/bugs/open/BUG-001-CASE-001-mismatch/report.md'
     report = root / relative
+    name = 'waveform-BUG-001-CASE-001-mismatch.vcd'
     issue = dict(kind='issue', run=checked['record']['run'], nodeids=[sample['nodeid']],
                  classification='rtl', requirement='R1', waveform_evidence=[sample],
                  evidence='Mismatch during request', next_action='Check the output')
@@ -247,7 +250,7 @@ def test_export_design_case_verifies_original_and_preserves_existing_pack(projec
     kwargs = dict(workspace=str(project), dut='Block', project='ut_project')
     args = dict(action='export_case', report=relative, markdown=markdown)
     for protected in ('ut_project/docs/bugs/open', 'ut_project/results/case-reviews',
-                      'ut_project/docs/bugs/open/*/waveform.vcd.json',
+                      f'ut_project/docs/bugs/open/*/{name}.json',
                       'ut_project/docs/bugs/open/*/original.log'):
         denied = UTProject(**kwargs, cfg=Config({'runtime_options': {}, 'write_dirs': ['ut_project'],
                                                'un_write_dirs': [protected]}))
@@ -255,8 +258,8 @@ def test_export_design_case_verifies_original_and_preserves_existing_pack(projec
         assert not (root / 'results/case-reviews').exists()
     tool = UTProject(**kwargs, cfg=Config({'runtime_options': {},
                                          'write_dirs':['ut_project/docs/bugs/open', 'ut_project/results/case-reviews']}))
-    for link in ('../other/original.log', '%2e%2e/waveform.vcd', 'unshipped.log',
-                 '/wave/?meta=another/waveform.vcd.json', '/wave/?meta=ut_project/' + str(Path(relative).parent) + '/waveform.vcd.json'):
+    for link in ('../other/original.log', f'%2e%2e/{name}', 'unshipped.log',
+                 f'/wave/?meta=another/{name}.json', f'/wave/?meta=ut_project/{Path(relative).parent}/{name}.json'):
         bad = {**args, 'markdown': case_markdown(reader_report + f'\n\n[无关材料]({link})', issue)}
         result = tool.invoke(bad)
         assert not result['ok'] and 'not in this CASE' in result['error']
@@ -265,15 +268,15 @@ def test_export_design_case_verifies_original_and_preserves_existing_pack(projec
     assert result['ok'], result
     dest = Path(result['directory'])
     assert dest == report.parent and result['report'] == relative and not (root / 'docs/case-packs').exists()
-    assert {p.name for p in dest.iterdir()} == {'report.md', 'waveform.vcd', 'waveform.vcd.json', 'original.log'}
-    assert result['waveforms'] == ['waveform.vcd']
-    assert (dest/'waveform.vcd').read_bytes() == wave.read_bytes()
+    assert {p.name for p in dest.iterdir()} == {'report.md', name, name + '.json', 'original.log'}
+    assert result['waveforms'] == [name]
+    assert (dest / name).read_bytes() == wave.read_bytes()
     text = (dest/'report.md').read_text()
     url, = result['viewer_urls']
     assert f'[打开波形并定位]({url})' in text and '时间戳 **5**' in text and sample['nodeid'] in text
     assert 'TOP.clk, TOP.request, TOP.response' in text
-    assert '[原文件 waveform.vcd](waveform.vcd)' in text
-    meta = dest / 'waveform.vcd.json'
+    assert f'[波形原文件]({name})' in text
+    meta = dest / (name + '.json')
     original = meta.read_bytes()
     assert json.loads(original)['cursor'] == '5'
     meta.write_bytes(original + b' ')
@@ -302,12 +305,15 @@ def test_web_open_preserves_case_and_focus(project, waveform_input, reader_repor
     from ucagent.runtime.control.controller import Controller
 
     checked, sample = waveform_input
-    report = 'docs/bugs/open/BUG-01-CASE-02-窗口[1]/report.md'
+    report = 'docs/bugs/open/BUG-01-CASE-02-窗口[1](#2)/report.md'
     issue = dict(kind='issue', run=checked['record']['run'], nodeids=[sample['nodeid']], classification='rtl',
                  requirement='R1', waveform_evidence=[dict(sample, begin_time=0, end_time=21)],
                  evidence='Mismatch at t=5', next_action='Review the reset')
     result = export_case(project, 'ut_project', 'Block', report, case_markdown(reader_report, issue))
     folder = Path(result['directory'])
+    wave = 'waveform-BUG-01-CASE-02-窗口[1](#2).vcd'
+    assert result['waveforms'] == [wave]
+    assert f']({quote(wave)})' in (folder / 'report.md').read_text()
     before = {p.name: digest(p) for p in folder.iterdir()}
     cfg = Config({'write_dirs': ['ut_project'], 'cmd_api': {'xpra': {}, 'waveform_viewers': {
         'vcd': {'kind': 'web', 'url': '/surfer/'}}}})
@@ -319,9 +325,10 @@ def test_web_open_preserves_case_and_focus(project, waveform_input, reader_repor
             assert f']({link})' in (folder / 'report.md').read_text()
             assert client.get(link, follow_redirects=False).status_code == 303
             opened = client.post('/api/waveform/metadata', json={'waveform_file':
-                (folder / 'waveform.vcd').relative_to(project).as_posix()}).json()
+                (folder / wave).relative_to(project).as_posix()}).json()
             assert opened['url'] == link
             payload = client.get('/api/waveform/metadata', params={'meta': opened['meta']}).json()
+            assert payload['waveform_file'] == wave
             assert payload['signals'] == ['TOP.clk', 'TOP.request', 'TOP.response']
             assert (payload['start'], payload['end'], payload['cursor']) == ('0', '20', '5')
     finally:
@@ -362,7 +369,7 @@ def test_handoff_rebinds_only_the_reviewers_view(project, waveform_input, reader
     prepare_review(project, 'ut_project', 'Block', [original], output)
     assert load_review(output)['nodes'][sample['nodeid']]['rtl_requirement'] == 'R1'
     copied, = (output / 'handoff').glob('*/*/report.md')
-    meta = copied.with_name('waveform.vcd.json').relative_to(output).as_posix()
+    meta = copied.with_name('waveform-BUG-01-CASE-01-response.vcd.json').relative_to(output).as_posix()
     assert f'](/wave/?meta={meta})' in copied.read_text()
     assert result['viewer_urls'][0] not in copied.read_text()
     _, payload = load_waveform_metadata(output, meta)
@@ -372,6 +379,18 @@ def test_handoff_rebinds_only_the_reviewers_view(project, waveform_input, reader
     closed.parent.parent.mkdir(exist_ok=True)
     original.rename(closed.parent)
     assert export_case(project, 'ut_project', 'Block', closed.relative_to(root).as_posix())['viewer_urls'] == []
+
+
+def test_long_case_names_leave_room_for_distinct_viewer_files(tmp_path):
+    """Two descriptions differing past the UTF-8 filename limit must still download distinctly."""
+    from toffee_ut.failure_review.waveform_views import waveform_name
+
+    case = 'BUG-001-CASE-001-' + '保持' * 39
+    names = {waveform_name(case + suffix, '.fsdb', replay=replay) for suffix in ('甲', '乙') for replay in (False, True)}
+    assert len(names) == 4
+    for name in names:
+        assert name.startswith('waveform-BUG-001-CASE-001-保持')
+        (tmp_path / (name + '.json')).touch()
 
 
 @pytest.mark.parametrize('begin,end', [(0, None), (True, 10), (0, False), (6, 10), (0, 5), (0, 22)])

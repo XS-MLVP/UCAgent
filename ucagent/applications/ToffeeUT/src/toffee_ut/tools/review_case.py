@@ -11,7 +11,7 @@ from ucagent import UCTool
 from ..failure_review.diagnosis import replay_wave, review_decisions
 from ..waveforms.readers import configured_readers, reader_scope
 from ..failure_review.report_documents import parse_review_note, publish_files, review_note_title, validate_case_links
-from ..failure_review.waveform_views import stage_waveform, view_urls
+from ..failure_review.waveform_views import stage_waveform, view_urls, waveform_name
 from ..simulation.pytest_runner import archived_run
 from ..simulation.waveform import Observations, validate_waveform_evidence
 from ..workspace.paths import direct_path, local_path, write_once
@@ -74,7 +74,7 @@ class ReviewCase(UCTool):
                     validate_waveform_evidence(root / 'baseline', plan['project'], plan['dut'], checked,
                                                [nodeid], decision.get('waveform_evidence'))
                 sample, = decision['waveform_evidence']
-                name = 'reproduce' + Path(sample['waveform']).suffix.lower()
+                name = waveform_name(folder.name, Path(sample['waveform']).suffix.lower(), replay=True)
                 note = direct_path(folder / 'reproduce.md')
                 destination = direct_path(root / 'review/waveforms' / Path(execution['run']).name / folder.name)
                 require_writable(root, self.cfg, [note, destination / name, destination / (name + '.json')])
