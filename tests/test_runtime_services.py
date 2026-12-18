@@ -104,6 +104,80 @@ def test_ready_endpoint_uses_real_port_and_repeated_start_keeps_owner(services):
         socket.create_connection(("127.0.0.1", endpoint["port"]), timeout=0.5)
 
 
+def test_cmd_api_start_opens_the_ready_dashboard_in_the_default_browser(services, monkeypatch):
+    """A successful local command opens the actual allocated HTTP endpoint in a new tab."""
+    services.command_factory = lambda **options: ControlApiServer(
+        Controller(services.agent), **options,
+    )
+    opened = []
+    messages = []
+    monkeypatch.setattr("webbrowser.open", lambda url, new, autoraise: opened.append((url, new, autoraise)) or True)
+    monkeypatch.setattr("ucagent.util.log.info", messages.append)
+
+    result = services.execute("cmd_api_start", {"argv": []}, None)
+
+    assert result["ok"], result
+    assert len(opened) == 1
+    assert opened[0] == (result["endpoint"]["url"], 2, True)
+    assert messages == [f"Opened the UCAgent web dashboard in the default browser: {result['endpoint']['url']}"]
+
+
+def test_cmd_api_start_reports_manual_url_when_browser_open_fails(services, monkeypatch):
+    """A browser launch failure leaves the service ready and prints an English recovery hint."""
+    services.command_factory = lambda **options: ControlApiServer(
+        Controller(services.agent), **options,
+    )
+    warnings = []
+    monkeypatch.setattr("webbrowser.open", lambda url, new, autoraise: False)
+    monkeypatch.setattr("ucagent.util.log.warning", warnings.append)
+
+    result = services.execute("cmd_api_start", {"argv": []}, None)
+
+    assert result["ok"], result
+    assert warnings == [
+        f"Could not open the UCAgent web dashboard automatically. Open it manually at: {result['endpoint']['url']}"
+    ]
+
+
+def test_cmd_api_start_reports_browser_exception_with_manual_url(services, monkeypatch):
+    """A browser launcher exception produces one actionable English warning."""
+    services.command_factory = lambda **options: ControlApiServer(
+        Controller(services.agent), **options,
+    )
+    warnings = []
+
+    def fail_open(*args, **kwargs):
+        """Simulate a platform browser launcher failure."""
+        raise RuntimeError("browser unavailable")
+
+    monkeypatch.setattr("webbrowser.open", fail_open)
+    monkeypatch.setattr("ucagent.util.log.warning", warnings.append)
+
+    result = services.execute("cmd_api_start", {"argv": []}, None)
+
+    assert result["ok"], result
+    assert warnings == [
+        f"Could not open the UCAgent web dashboard automatically: browser unavailable. "
+        f"Open it manually at: {result['endpoint']['url']}"
+    ]
+
+
+def test_cmd_api_start_does_not_send_unix_socket_urls_to_the_browser(services, monkeypatch):
+    """A Unix-only listener reports the required TCP setup without invoking a browser."""
+    opened = []
+    warnings = []
+    monkeypatch.setattr("webbrowser.open", lambda *args, **kwargs: opened.append(args) or True)
+    monkeypatch.setattr("ucagent.util.log.warning", warnings.append)
+
+    services._open_cmd_api_dashboard({"endpoint": {"tcp": False, "url": "unix:///tmp/ucagent.sock"}})
+
+    assert opened == []
+    assert warnings == [
+        "The UCAgent web dashboard is unavailable because CMD API has no TCP listener. "
+        "Start cmd_api_start with TCP enabled to open it in a browser."
+    ]
+
+
 def test_partial_start_failure_rolls_back_real_listener_and_preserves_occupied_port(services):
     """A later bind failure stops the earlier service without claiming the occupied socket."""
     with socket.socket() as occupied:
