@@ -607,10 +607,12 @@ class RelaunchMixin:
                     status = self._agent_status(agent)
                     if status == "exit":
                         continue
-                    if (existing_task and existing_task.get("launch_mode") == "process"
-                            and agent_id == existing_task.get("client_id") and self._task_is_finished(existing_task)
+                    # CLI discovery can archive a Web execution before its last heartbeat expires.
+                    execution = (existing_task if existing_task and existing_task.get("client_id") == agent_id
+                                 else self.store.execution(task_id, agent_id))
+                    if (execution and execution.get("launch_mode") == "process"
+                            and self._task_is_finished(execution)
                             and extra.get("pid") and not _is_pid_alive(extra["pid"])):
-                        # Actual local process exit outranks an unexpired last heartbeat.
                         continue
                     blockers.append(
                         f"Client list still contains agent '{agent_id}' related to task '{task_id}' "

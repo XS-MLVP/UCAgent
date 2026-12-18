@@ -181,11 +181,20 @@ class ProjectMixin:
                 raise ValueError("Select a registered project")
             task_id = ws["task_id"]
             current = self._tasks.get(task_id)
-            if current and not self._task_is_finished(current):
+            if current and not current.get("observed") and not self._task_is_finished(current):
                 return current
-            data = read_project(ws['workspace_dir'])
+            root = Path(ws["workspace_dir"])
+            data = read_project(root)
             if data is None:
                 raise ValueError("Project identity is missing; reopen the project")
+            if current and current.get("observed"):
+                # A CLI controller may have exited or changed since the last monitor poll.
+                owner = registration(root)
+                if owner and ("port" not in owner or owner["client_id"] != current["client_id"]):
+                    self._observe_single(root, owner, data)
+                    current = self._tasks[task_id]
+                if not self._task_is_finished(current):
+                    return current
             req = dict(options) if current else {**data.get('launch', {}), **options}
             req.update(workspace_id=project_id, task_id=task_id)
             if current:

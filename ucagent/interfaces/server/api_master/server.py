@@ -196,6 +196,10 @@ class MasterApiServer(
                 continue
             seen.add(path)
             resolved.append({"id": f"root-{len(resolved) + 1}", "name": name, "path": path})
+        if not resolved:
+            # Installed distributions may have no adjacent examples directory.
+            resolved.append({"id": "root-1", "name": os.path.basename(self.workspace) or "workspace",
+                             "path": self.workspace})
         return resolved
 
     def _add_launch_root(self, path: str) -> Dict[str, str]:

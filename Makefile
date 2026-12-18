@@ -15,7 +15,7 @@ endif
 .DEFAULT_GOAL := help
 all: unittest
 
-.PHONY: all help unittest init clean clean_cache
+.PHONY: all help unittest init
 help: ## Show grouped targets, common variables, and examples
 	@awk 'BEGIN { FS = ":.*## "; print "Usage: make <target> [VARIABLE=value ...]"; \
 		print "Replace % with the DUT name for verification, or a task ID such as task-2 for clean_%." } \
@@ -40,15 +40,9 @@ unittest: ## Run the Python and JavaScript test suites
 init: ## Install project dependencies
 	$(PYTHON) -m pip install -r requirements.txt
 
-clean: ## Force-delete the entire WORKSPACE (default workspace), then clean development caches
-	$(PYTHON) -m ucagent.util.workspace_cleanup root --workspace='$(subst ','"'"',$(WORKSPACE))'
-	$(MAKE) clean_cache
-
-clean_cache: ## Remove development caches/build outputs, preserving projects and DUT sources
-	$(PYTHON) -m ucagent.util.workspace_cleanup cache --repository '$(subst ','"'"',$(CURDIR))'
-
 # Workflow rules (keep the default target above all includes).
 include make/workspace.mk
+include make/clean.mk
 include make/master.mk
 -include docs/Makefile
 include make/formal.mk
