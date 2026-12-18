@@ -82,10 +82,10 @@ In the Global conversation, enter:
 Launching from `my-project/` above automatically creates the `workspace/` project directory. The first task's verification results are in:
 
 ```text
-my-project/workspace/task-000001/ut_project/
+my-project/workspace/task-1@Adder@toffee-ut@ut/ut_project/
 ```
 
-Inside it, `docs/` holds specifications and reports, `tests/` holds tests, and `results/` holds run records and coverage. Replace `task-000001` with the actual task ID.
+Inside it, `docs/` holds specifications and reports, `tests/` holds tests, and `results/` holds run records and coverage. Use the Super name shown in the Agent tree to locate its directory.
 
 ## Install and use from source
 
@@ -114,15 +114,15 @@ In the Global conversation, enter:
 
 > Perform ToffeeUT verification on examples/Adder.
 
-`make multi` creates `workspace/` under the repository root. The first task's results are in `workspace/task-000001/ut_project/`; use the actual task ID. While it runs, click the corresponding task (Super) in the Agent tree on the right of the Global terminal interface to view its stage progress, messages, and logs.
+`make multi` creates `workspace/` under the repository root. The first Adder task's results are in `workspace/task-1@Adder@toffee-ut@ut/ut_project/`. While it runs, click the corresponding task (Super) in the Agent tree on the right of the Global terminal interface to view its stage progress, messages, and logs.
 
 You can also run the bundled Adder directly in single-task mode:
 
 ```bash
-make test_Adder  # Prepare workspace/Adder and start single-task Adder verification
+make test_Adder  # Prepare and run a numbered Adder Single task
 ```
 
-Both entry points default to OpenCode. Note that `make test_Adder` refreshes the input files without resetting stage progress—use an empty workspace for a clean run, or run `make continue_Adder ARGS='--tui --loop'` to pick up where you left off. Because the example Adder has a deliberate bit-width bug, check individual test outcomes and CASE reports to tell a real DUT defect apart from a build or simulator issue. Run `make help` to see other Make variables.
+Both entry points use OpenCode by default. `make test_Adder` creates a new task and copies the inputs on every run. To resume, pass the full task path with `CWD`, for example `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`. Adder has an intentional bit-width defect: check the individual results and CASE reports to distinguish a DUT failure from an installation, build, or simulator setup problem. See `make help` for more Make options.
 
 ## Workflow selection
 
@@ -151,11 +151,11 @@ To diagnose build or simulation problems, run the repository's [regression scrip
 When using ToffeeUT with its default layout, results are written relative to the directory where you launched UCAgent (adjust accordingly if you pick another workflow or custom paths):
 
 - **Global tasks:** Results are in `workspace/task-*/ut_project/`.
-- **`make test_Adder`:** Results are in `workspace/Adder/ut_project/`.
+- **`make test_Adder`:** Results are in `workspace/task-N@Adder@toffee-ut@ut/ut_project/`.
 
 Within that directory, `docs/` holds specifications and delivery reports, `tests/` holds tests, and `results/` holds execution records and coverage. See [Results analysis](https://ucagent.open-verify.cc/en/content/01_start/06_summary/).
 
-In Global, enter “Continue task task-000001” with the actual task ID to resume a paused task. In a single-task console, use `task_status` for progress and `loop` to continue.
+In Global, enter “Continue task task-1” with the actual task ID to resume a paused task. In a single-task console, use `task_status` for progress and `loop` to continue.
 
 Reusing a workspace resumes its project. To create another project, pip users can run `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`; source users can run `make multi WORKSPACE=workspace_B`.
 

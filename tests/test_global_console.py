@@ -38,3 +38,27 @@ def test_global_console_formats_message_receipts_and_reserves_force(global_sessi
 
 def test_non_operation_dictionary_is_not_formatted_as_operation():
     assert '"state": "ready"' in format_result(CommandResult("custom", {"id": "task", "state": "ready"}))
+
+
+def test_stop_tasks_is_dispatched_as_a_console_command(global_session, monkeypatch):
+    frontend, runtime, _ = global_session
+    terminal = Console(frontend.host, session=frontend, output_stream=io.StringIO())
+    calls = []
+
+    class Master:
+        is_ready = True
+
+        def stop_verification_tasks(self, task_id=None):
+            calls.append(task_id)
+            return {"requested": 1, "tasks": [{"task_id": task_id or "task-2", "state": "stop_requested"}]}
+
+    master = Master()
+    monkeypatch.setattr(frontend.host.services, "get", lambda name: master if name == "master" else None)
+
+    result = terminal.execute_line("stop_tasks task-2")
+
+    assert result.command == "stop_tasks"
+    operation = frontend.host.operations.wait(result.data["id"], 2)
+    assert operation["state"] == "succeeded"
+    assert calls == ["task-2"]
+    assert not runtime.inbox.items

@@ -226,7 +226,7 @@ Master Web 启动任务后，使用任务详情中的 service 名称检查子 Ag
 
 ```bash
 docker service ls --filter name=ucagent-
-task_service=ucagent-task-000001  # 替换为任务详情中的实际名称
+task_service=ucagent-task-1  # 替换为任务详情中的实际名称
 docker service ps "$task_service" --no-trunc
 docker service logs -f "$task_service"
 ```
@@ -241,7 +241,7 @@ docker service logs -f "$task_service"
 目录不会被 Makefile 删除。只清理本次演练的任务和 Master service：
 
 ```bash
-task_service=ucagent-task-000001  # 替换为本次演练的实际 service 名称
+task_service=ucagent-task-1  # 替换为本次演练的实际 service 名称
 docker service rm "$task_service"
 docker service rm ucagent_master
 ```

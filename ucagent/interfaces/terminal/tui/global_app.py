@@ -318,11 +318,13 @@ class GlobalApp(SessionApp):
                         label += f" · {len(agent['warnings'])} warning(s)"
                     if issue:
                         label += " · " + reason_label(issue)
-                    name = agent.get("task_name") or agent.get("dut_name", "")
+                    name = agent.get("display_name") or agent.get("task_name") or agent.get("dut_name", "")
                     workflow = (agent.get("workflow") or "").rsplit(":", 1)[-1]
                     role = agent.get("agent_role", "super").capitalize()
-                    title = f"{label}{progress} · {role} · {name}" + (f" / {workflow}" if workflow else "")
-                    node = tree.root.add(Text(f"{title} · {agent['task_id']}"), data=agent["task_id"],
+                    title = f"{label}{progress} · {role} · {name}"
+                    if not agent.get("display_name"):
+                        title += (f" / {workflow}" if workflow else "") + f" · {agent['task_id']}"
+                    node = tree.root.add(Text(title), data=agent["task_id"],
                                          allow_expand=role != "Single", expand=expanded.get(agent["task_id"], True))
                     if agent["status"] == "preparing" and agent.get("preparation_progress"):
                         node.add_leaf(Text(agent["preparation_progress"]))

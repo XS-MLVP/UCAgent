@@ -32,8 +32,8 @@ Global 会自动准备任务工作区并启动 Super，你可以在右侧边栏�
 
 ## 提交后怎么跟进？
 
-1. **找任务。** 在右侧 Agents 树中选中任务，或输入 `/agents` 找到编号，再输入 `/open task-000001`（替换为实际编号）查看 Super 阶段。按 `Esc` 返回。
-2. **补充要求。** 告诉 Global 任务编号和新增要求。任务已暂停时，明确要求继续，或输入 `/continue task-000001`。等待审核或追加额度时，在 [Super 页面处理](11_multi_agent.md#分类处理暂停与恢复)。
+1. **找任务。** 在右侧 Agents 树中选中任务，或输入 `/agents` 找到编号，再输入 `/open task-1`（替换为实际编号）查看 Super 阶段。按 `Esc` 返回。
+2. **补充要求。** 告诉 Global 任务编号和新增要求。任务已暂停时，明确要求继续，或输入 `/continue task-1`。等待审核或追加额度时，在 [Super 页面处理](11_multi_agent.md#分类处理暂停与恢复)。
 3. **核对结果。** 询问任务是否通过验收、交付文件在哪里、还有哪些未解决的问题；按[验收与历史](#验收与历史)确认文件属于哪次执行。
 
 要另起一项，请明确说“新建独立任务”；有多个兼容候选时指定任务编号。要把交付文件传给另一个工作流，见[工作流接力](12_workflow_handoff.md)。
@@ -80,12 +80,10 @@ multi:
 
 关闭后重开 Global 会恢复任务关联、请求状态以及最近的用户/助手消息。之前被中断的模型调用会标为 `interrupted`（不会自动重放工具调用，且底层模型客户端的私有上下文不保证恢复）。同一管理根只允许一个 Master 写入数据库，同一项目只允许一个 Global 控制器。
 
-用 `--task-name Adder`、`MULTI_TASK_NAME=Adder` 或 `StartSuper(task_name="Adder", …)` 指定目录 `task-Adder/`。显示名和目录名可自定义，内部 `task_id` 与 `workspace_id` 仍按编号分配。控制时使用 `ListAgents` 返回的 ID。新名称创建独立任务，重复名称只复用业务身份一致的任务。目录被占用或业务身份冲突会报错。未指定名称时按原有规则匹配，新任务目录使用编号。
+用 `--task-name Adder`、`MULTI_TASK_NAME=Adder` 或 `StartSuper(task_name="Adder", …)` 指定自定义任务名。新名称创建独立任务，重复名称只复用业务身份一致的任务。名称已被不兼容的任务占用时会报错。未指定名称时按默认规则匹配。控制任务时使用 `ListAgents` 返回的 ID。目录命名见[项目工作区](15_workspaces.md)。
 
 同根 Single 与 Super 一起展示。可用 `AgentStatus(task_id, view="message")` 或 `view="console"` 获取最近最多 8192 个字符的输出。只有用户明确要求时才能暂停、继续、指导或结束 Single。Single 不占用 Global 的执行预算，不触发自动后续任务，也不影响 Global 退出。路径和示例见[项目工作区](15_workspaces.md)。
 
-- **项目根归属**：输出根必须位于项目管理根内，任务统一由项目所属 Master 管理（Web Projects 在所选项目根执行，Launch 上传/编译入口则会分配受管任务工作区）。任务编号由同一个 Master 连续递增，不会因更换输出目录而清零；已有任务按数据库记录的原路径续跑，不会自动搬迁。
-- **发现与 `--output`**：输出目录树本身不参与 DUT 自动发现、源码指纹计算或新工作区复制（显式指定已有业务工作区续跑仍会执行原有校验）。注意 `--output` 指定的是子工作流自身的产物目录，与 `multi.global.policy.root` 含义不同。
 - **服务端口**：本地 Super 的自动服务端口在监听时由操作系统分配并上报给 Master（重启会重新分配）；显式指定的端口按指定值绑定，冲突时直接报错。
 
 控制已有任务时，各个工具的语义分工明确：
@@ -95,13 +93,7 @@ multi:
 - **请求预算与去重**：一条用户请求可关联多个 Super（由 `request_id` 归属并扣减启动预算），续跑、暂停与取消按消息、任务和操作去重（重放仅返回已有结果；取消后仍可用新的明确用户指令继续原任务，且不重置请求预算或失败计数）。若旧执行仍在关闭，新的续跑会等待旧进程退出（再次取消可撤回等待）；已完成的续跑记录不会因后续结束任务而被改写。
 - **自动通知边界**：状态通知可以推进用户预先交代的后续新任务，但不会自行继续、暂停或取消现有任务（包括不能借 `StartSuper` 绕过），遇到新中断时需由用户下达新指令。Global 重启后，未完成的控制操作标为 `blocked` 不再自动重放；在界面直接输入 `/continue TASK_ID`、`/pause TASK_ID` 或 `/cancel TASK_ID` 每次均算作一次新操作。
 
-控制记录保存在会话的 `session.sqlite3` 中。如果启动时提示需要导入控制记录，请先停止 Global，再对 `<project>/output/default/`（或自定义输出根下的 `default/`）执行 `python -m ucagent.runtime.task_store import-controls <session_directory>`：命令会先备份 `session.before-controls.sqlite3`，再原子转换记录（任务、工作区和预算保持不变，也不会自动启动任务），完成后重启 Global 核对状态再手动续跑。如果报控制记录缺失，请从已验证的备份恢复会话，不要删库绕过去重。
-
-旧 Web 或独立工作区可以通过准确的 `source_workspace` 或 `workspace_id` 续跑：Master 会复用现有 relaunch 校验，核对 DUT、工作流与保存配置（无法确认兼容性时直接拒绝，不会仅凭模块同名放行）。当源文件内容（含 `.include/defs.vh` 等普通隐藏输入）、准备参数或业务配置发生变化时，旧的成功证据不再复用；若入队后输入文件又被修改，准备阶段会直接报错，请基于更新后的源文件重新提交（旧指纹算法生成的任务也需重新验证）。
-
-需要注意，仅仅打开 Global 不会自动恢复已暂停的任务。手动续跑时会先恢复 Super 状态并登记服务，再传入本次续跑指导、检查恢复条件并启动规划（避免先用旧的启动提示词盲跑一轮）；原始任务目标保留，新增要求作为补充指导，审核与预算决定仍通过人工入口处理。
-
-Global 将操作回执保存在 `global/.ucagent/session.sqlite3`。
+控制记录保存在会话的 `session.sqlite3` 中。如果启动时提示需要导入控制记录，请先停止 Global，再对 `<project>/global/.ucagent/`执行 `python -m ucagent.runtime.task_store import-controls <session_directory>`：命令会先备份 `session.before-controls.sqlite3`，再原子转换记录（任务、工作区和预算保持不变，也不会自动启动任务），完成后重启 Global 核对状态再手动续跑。如果报控制记录缺失，请从已验证的备份恢复会话，不要删库绕过去重。
 
 Single 始终保留原身份。只有 DUT、工作流、源指纹、准备参数和业务配置一致的 Super 才能复用验收证据。普通隐藏输入（如 `.include/defs.vh`）也参与指纹。入队后输入发生变化，需针对更新后的源文件重新提交。
 
@@ -170,10 +162,10 @@ Console 保留滚动位置和自动跟随状态。`clear` / Shift-Right 只清�
 参数使用项目根目录。以下示例依次连接 single、Global、Super 和 Sub，任务与 Sub 标识请按实际 Agent 树填写。
 
 ```bash
-ucagent attach workspace/Adder
+ucagent attach workspace/task-1@Adder@toffee-ut@ut
 ucagent attach workspace
-ucagent attach workspace --agent task-000001
-ucagent attach workspace --agent task-000001 --sub stage-001-prepare-sub-001
+ucagent attach workspace --agent task-1
+ucagent attach workspace --agent task-1 --sub stage-001-prepare-sub-001
 ```
 
 attach 复用已有控制进程，不启动工作流。关闭查看窗口不停止执行。进程结束后可只读查看已保存的执行。用 `--execution <execution_id>` 指定以前的项目执行，完整标识是 History 链接中的 `client` 参数。受管任务另有各自的执行与尝试标识。Global 按工作流目录和源目录范围限制可见任务。
@@ -217,8 +209,8 @@ attach 复用已有控制进程，不启动工作流。关闭查看窗口不停�
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` | 新任务准备日志 |
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/` | 每次执行的验收产物与日志文件；历史状态在 management.sqlite3 中索引保存 |
 | 该次历史的 `accepted/` | 已验收回执与产物快照 |
-| `task-<name-or-number>/.ucagent/ucagent_info.json` | 任务统一进度：阶段与批次状态、Super 预算、待处理事项和指导（默认文件名） |
-| `task-<name-or-number>/` | 原地续跑的业务工作区 |
+| `task-<N>@<DUT>@<app>@<workflow>[@<name>]/.ucagent/ucagent_info.json` | 任务统一进度：阶段与批次状态、Super 预算、待处理事项和指导（默认文件名） |
+| `task-<N>@<DUT>@<app>@<workflow>[@<name>]/` | 原地续跑的业务工作区 |
 
 全局业务身份本身不含 `attempt`：Super 内部用 `sub_attempt` 标识一次 Sub 执行，累计预算另行统计；实际 Sub ID 由框架按 `stage-NNN-<阶段名>-sub-NNN` 分配（规则与计划内引用见 [Multi-Agent 委派规范](11_multi_agent.md)）。事件使用 `id/time/generation/cursor/gap`，断开重连视图不会改变业务身份。
 
@@ -231,7 +223,7 @@ Master 异常退出后，未完成的准备工作会明确标记失败并保留�
 Global 默认将文本日志写入 `log/global/`。显式路径选择 Global 的日志文件，Super 继承文件名，在自身任务目录按执行保存。Sub 日志按尝试次数隔离。
 
 ```text
-task-Adder/log/<run_id>/<client_id>/
+task-1@Adder@toffee-ut@ut@Adder/log/<run_id>/<client_id>/
   ucagent-log.log
   ucagent-msg.log
   sub/sub-<encoded_sub_id>/attempt-<N>/

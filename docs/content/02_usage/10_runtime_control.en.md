@@ -7,10 +7,10 @@ External agents invoke tools through the MCP protocol. MCP shares the running in
 
 ## 1. Open Multiple Interfaces for One Instance
 
-If a single-mode instance is already running, enter commands directly in its Console. To try this with the [ToffeeUT example](../01_start/02_normal_mode.md), prepare `workspace/Adder/` and launch an instance:
+If a single-mode instance is already running, enter commands directly in its Console. To try this with the [ToffeeUT example](../01_start/02_normal_mode.md), prepare `workspace/task-1@Adder@toffee-ut@ut/` and launch an instance:
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --human --loop
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --human --loop
 ```
 
 Run these commands in that Console, checking each service with its status command once started:
@@ -26,7 +26,7 @@ tui
 You can then connect an MCP client to `http://127.0.0.1:5000/mcp` or open `http://127.0.0.1:8765/` in a browser. Pressing `q` in the TUI returns to the same Console, and running `tui` again reuses the local session. You can also enable all of these interfaces at startup:
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --human --tui --loop \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --human --tui --loop \
   --mcp-server --mcp-server-host 127.0.0.1 --mcp-server-port 5000 \
   --export-cmd-api 127.0.0.1:8765
 ```
@@ -158,4 +158,4 @@ Viewing stage artifacts, historical files, and diffs is read-only and does not s
 
 Switching between Console and TUI in the same process keeps the local session context, and HTTP continues serving the same instance. Stage state, history, and partial tool evidence persist to the workspace so stage work can resume after a restart.
 
-Run `ucagent attach <workspace>` locally to connect to the existing controller. It listens on loopback with a per-run credential kept in the current user’s private registry. This listener does not change once-mode, EOF or exit-on-completion behavior. Network access requires an explicitly configured service. An operation ID is valid only for its owning process. An archived transcript cannot resume an in-flight call. See [Global Agent](13_global_agent.en.md) for execution and attempt selection.
+Run `ucagent attach <workspace>` locally to connect to the existing controller. It listens on loopback with a per-run credential kept in the current user’s private registry. This listener does not change once-mode, EOF or exit-on-completion behavior. Network access requires an explicitly configured service. An operation ID is valid only for its owning process. An archived transcript cannot resume an in-flight call. See [Global Agent](13_global_agent.md) for execution and attempt selection.

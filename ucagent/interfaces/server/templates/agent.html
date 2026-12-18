@@ -338,8 +338,10 @@ textarea#edit-content{flex:1;background:var(--bg);color:var(--text);border:none;
 #view-body .file-image{max-height:540px}
 .stage-task-meta{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px}
 .stage-task-pill{display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:12px;color:var(--text-dim);font-size:11px;line-height:1.4;padding:2px 8px}
-#relaunch-modal .modal-box{width:min(980px,96vw);height:min(88vh,980px)}
-#relaunch-frame{width:100%;height:100%;border:0;background:var(--bg)}
+#relaunch-modal .modal-box{width:min(620px,96vw)}
+#relaunch-modal .modal-body{display:grid;gap:14px}
+#relaunch-modal label{display:grid;gap:6px}
+#relaunch-modal input{width:100%;padding:8px;background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:6px}
 /* ── hljs override ── */
 pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
 .console-tabs{display:flex;gap:3px;flex-wrap:wrap}
@@ -365,6 +367,7 @@ pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
 <!-- header -->
 <div id="hdr">
   <div class="logo uc-shell-brand"><span class="uc-shell-brand-mark">UC</span><span>UC<span>Agent</span></span></div>
+  <div id="super-title" hidden></div>
   <div id="status-bar"><span class="dot"></span>Loading...</div>
   <div class="sep"></div>
   <div id="uc-shell-header-actions" class="uc-shell-actions">
@@ -658,9 +661,15 @@ pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
       <h2>Relaunch Task</h2>
       <button class="modal-close" onclick="closeRelaunchDialog()">&times;</button>
     </div>
-    <div class="modal-body" style="padding:0;overflow:hidden">
-      <iframe id="relaunch-frame" title="Relaunch Task"></iframe>
+    <div class="modal-body">
+      <p id="relaunch-target"></p>
+      <label>Backend<input id="relaunch-backend" placeholder="Keep saved settings"></label>
+      <label>Configuration file<input id="relaunch-config" placeholder="Keep saved settings"></label>
+      <label>Stage index<input id="relaunch-stage" type="number" min="0" placeholder="Resume saved progress"></label>
+      <label>Instruction<input id="relaunch-instruction" placeholder="Required when reopening Super stages"></label>
+      <p id="relaunch-result" role="status"></p>
     </div>
+    <div class="modal-footer"><button class="fm-btn primary" id="relaunch-submit" onclick="submitRelaunch()">Resume task</button></div>
   </div>
 </div>
 <footer id="uc-shell-footer" class="uc-shell-footer"></footer>
@@ -1982,25 +1991,43 @@ async function _fetchRelaunchStatus(){
   return await masterFetch("/"+"api/relaunch/status?"+params.toString());
 }
 
+let _relaunchTarget = null;
+
+/** Close the task recovery form. */
 function closeRelaunchDialog(){
-  const frame=qs("#relaunch-frame");
-  if(frame)frame.removeAttribute("src");
   closeModal("relaunch-modal");
+  _relaunchTarget = null;
 }
 
-function _openRelaunchFrame(data){
-  const params=new URLSearchParams();
-  params.set("relaunch","1");
-  params.set("embed","1");
-  params.set("sub_workspace",_subWorkspace);
-  const selectedStage=_selectedStageIndexes()[0];
-  if(Number.isInteger(selectedStage))params.set("force_stage_index",String(selectedStage));
-  if(data&&data.task_id)params.set("task_id",data.task_id);
-  else if(_relaunchTaskId)params.set("task_id",_relaunchTaskId);
-  if(data&&data.workspace_id)params.set("workspace_id",data.workspace_id);
-  const frame=qs("#relaunch-frame");
-  frame.src=_masterPath("/launch/?"+params.toString());
+/** Present existing task identity and explicit execution overrides. */
+function _openRelaunchDialog(data){
+  _relaunchTarget = data;
+  qs("#relaunch-target").textContent = data.workspace.workspace_dir;
+  for(const id of ["relaunch-backend", "relaunch-config", "relaunch-instruction"])qs("#"+id).value = "";
+  const stage = _selectedStageIndexes()[0];
+  qs("#relaunch-stage").value = Number.isInteger(stage) ? String(stage) : "";
+  qs("#relaunch-result").textContent = "";
   openModal("relaunch-modal");
+}
+
+/** Resume the same task through Master, preserving execution fencing. */
+async function submitRelaunch(){
+  const button = qs("#relaunch-submit");
+  button.disabled = true;
+  try{
+    const body = {task_id:_relaunchTarget.task_id, workspace_id:_relaunchTarget.workspace_id};
+    if(_relaunchTarget.task)body.expected_client_id = _relaunchTarget.task.client_id;
+    for(const [id,key] of [["relaunch-backend","backend"],["relaunch-config","config"],["relaunch-instruction","instruction"]]){
+      const value = qs("#"+id).value.trim();
+      if(value)body[key] = value;
+    }
+    const stage = qs("#relaunch-stage").value.trim();
+    if(stage)body.force_stage_index = Number(stage);
+    const result = await masterFetch("/api/relaunch", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+    if(result.status === "failed")throw new Error(result.task.error || "Task recovery failed");
+    window.location.href = _masterPath("/task/?task_id="+encodeURIComponent(result.task.task_id));
+  }catch(error){qs("#relaunch-result").textContent = error.message;}
+  finally{button.disabled = false;}
 }
 
 async function openRelaunchDialog(){
@@ -2018,27 +2045,13 @@ async function openRelaunchDialog(){
       showErr(data.message||"Task cannot be relaunched yet. Wait for the old task to disappear and the client to exit, or remove the related records.");
       return;
     }
-    _openRelaunchFrame(data);
+    _openRelaunchDialog(data);
   }catch(e){
-    if(_masterRootUrl()&&_masterRootUrl()!=="/"){
-      _openRelaunchFrame({});
-    }else{
-      showErr(e.message||String(e));
-    }
+    showErr(e.message||String(e));
   }finally{
     if(btn){btn.disabled=false;btn.textContent=oldText||"Relaunch";}
   }
 }
-
-window.addEventListener("message",function(event){
-  const frame=qs("#relaunch-frame");
-  if(frame&&event.source!==frame.contentWindow)return;
-  const data=event.data||{};
-  if(!data||data.type!=="ucagent-task-launched")return;
-  if(data.target){
-    try{window.location.href=_masterPath(data.target);}catch(e){window.location.href=data.target;}
-  }
-});
 
 /* ── file manager ── */
 async function fetchFiles(path){
@@ -2074,7 +2087,7 @@ function _updateWorkspaceControls(meta){
   if(relaunchBtn){
     const canRelaunch=!!_subWorkspace&&!!_masterRootUrl();
     relaunchBtn.style.display=canRelaunch?"":"none";
-    relaunchBtn.title=canRelaunch?"Relaunch this completed task with the existing compiled DUT workspace":"Relaunch is available only inside a sub workspace connected to master";
+    relaunchBtn.title=canRelaunch?"Resume this task in its existing workspace":"Relaunch is available only inside a sub workspace connected to master";
   }
   if(exitBtn){
     exitBtn.style.display=_subWorkspace?"":"none";
@@ -2718,6 +2731,10 @@ async function fetchRuntimeStatus() {
     const j = await apiFetch("/api/runtime/status?details=false");
     if(workspace!==_subWorkspace)return;
     const d = j.data || {};
+    if(document.documentElement.dataset.role==="super" && d.display_name){
+      qs("#super-title").textContent=d.display_name;
+      qs("#super-title").hidden=false;
+    }
     window.renderAttention?.(d);
     if(document.documentElement.dataset.role==="sub"){
       qs("#runtime-status-badge").textContent=d.status+" · "+d.workspace_mode+" workspace";

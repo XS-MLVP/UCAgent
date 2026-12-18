@@ -34,16 +34,17 @@ class TaskStore:
                              "and start with a new management directory using agent_role, sub_id and sub_attempt.")
         self.db.connection.execute("CREATE INDEX IF NOT EXISTS launch_refs ON records(json_extract(data,'$.launch_material'))")
         self.db.connection.execute("CREATE INDEX IF NOT EXISTS record_workspace_dir ON records(collection,json_extract(data,'$.workspace_dir'))")
+        self.db.connection.execute("CREATE INDEX IF NOT EXISTS workspace_task_name ON records(collection,json_extract(data,'$.task_name'))")
         self.db.connection.execute("CREATE INDEX IF NOT EXISTS task_registered_agent ON records(collection,json_extract(data,'$.registered_agent_id'))")
         self.db.connection.execute("CREATE INDEX IF NOT EXISTS task_owner_status ON records(collection,owner,status,key)")
+        self.db.connection.execute("CREATE INDEX IF NOT EXISTS numbered_task_order ON records(collection,length(key),key)")
         self.db.connection.execute("CREATE INDEX IF NOT EXISTS queue_order ON records(collection,status,queue,key)")
         for field in ("host", "first_seen", "current_stage_index"):
             self.db.connection.execute(f"CREATE INDEX IF NOT EXISTS agent_sort_{field} ON records(collection,json_extract(data,'$.{field}'),key)")
         for name, expression in (
                 ("workspace_last_client", "json_extract(data,'$.last_launch_client_id')"),
                 ("workspace_sync_agent", "json_extract(data,'$.last_sync_back.agent_id')"),
-                ("workspace_picker", "json_extract(data,'$.picker_workspace')"),
-                ("workspace_compiled", "json_extract(data,'$.compile.picker_workspace')")):
+                ):
             self.db.connection.execute(f"CREATE INDEX IF NOT EXISTS {name} ON records(collection,{expression},key)")
         self._sub_order = ("coalesce(json_extract(data,'$.stage_index'),2147483647)",
             "coalesce(json_extract(data,'$.execution_started_at'),0)",
@@ -56,7 +57,7 @@ class TaskStore:
             index=lambda row: {"status": "exited" if row.get("client_exit") or row.get("monitor_offline") else "online", "queue": row.get("last_seen", 0)})
         self.workspaces = self.db.collection("workspaces", index=lambda row: {
             "status": row.get("launch_status", "pending"),
-            "source": row.get("workflow_preparation", {}).get("source_workspace") or row.get("picker_workspace", row.get("workspace_dir", "")),
+            "source": row.get("workflow_preparation", {}).get("source_workspace") or row.get("workspace_dir", ""),
             "workspace": row.get("workspace_dir", ""), "business": row.get("task_id", "")})
         self.removed = self.db.collection("removed")
         self.history = self.db.collection("history", encode=self.protect_launch, decode=self.restore_launch, index=self.task_index)
@@ -66,6 +67,14 @@ class TaskStore:
         self.metadata = self.db.collection("metadata")
         self.subs = self.db.collection("subs", index=lambda row: {
             "owner": row["task_id"], "client": row["client_id"], "status": row.get("status", "unknown")})
+
+    def workspace_name_in_use(self, name):
+        """Look up a custom Super name in current workspace reservations."""
+        self.flush()
+        with self.db.lock:
+            return self.db.connection.execute(
+                "SELECT 1 FROM records WHERE collection='workspaces' AND json_extract(data,'$.task_name')=? LIMIT 1",
+                (name,)).fetchone() is not None
 
     @staticmethod
     def encode_agent(row):
@@ -93,8 +102,7 @@ class TaskStore:
             root = os.path.realpath(os.path.abspath(workspace))
             parent = os.path.basename(os.path.dirname(root))
             queries.extend([("key=?", parent), ("business=?", parent),
-                ("json_extract(data,'$.picker_workspace')=?", root),
-                ("json_extract(data,'$.compile.picker_workspace')=?", root),
+                ("json_extract(data,'$.workspace_dir')=?", root),
                 ("workspace=?", os.path.dirname(root))])
         with self.db.lock:
             keys = {key for clause, value in queries for (key,) in self.db.connection.execute(
@@ -675,7 +683,7 @@ def repair_displays(directory):
                 key = task["task_id"] + "/" + task["client_id"]
                 previous = store.displays.get(key)
                 workspace = store.workspaces.get(task.get("workspace_id", ""), {})
-                source = workspace.get("picker_workspace")
+                source = workspace.get("workspace_dir")
                 local = Path(source) / ".ucagent" / "display" / (task["client_id"] + ".json") if source else None
                 if local is not None and local.is_file():
                     candidate = json.loads(local.read_text())

@@ -28,8 +28,6 @@ except ImportError:  # pragma: no cover - optional dependency checked at runtime
 
 
 _ANSI_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
-_MODULE_RE = re.compile(r"^\s*module\s+([A-Za-z_][A-Za-z0-9_$]*)\b", re.MULTILINE)
-_FIRRTL_CIRCUIT_RE = re.compile(r"^\s*circuit\s+([A-Za-z_][A-Za-z0-9_]*)\s*:", re.MULTILINE)
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"}
 _TEXT_EXTS = {
     ".txt", ".md", ".rst", ".py", ".js", ".ts", ".css", ".html", ".htm",
@@ -39,35 +37,7 @@ _TEXT_EXTS = {
     ".xml", ".csv", ".log", ".env", ".gitignore", ".makefile", ".mk",
     ".scala", ".lua", ".r", ".m", ".tex", ".bib", ".diff", ".patch",
 }
-_CATEGORY_DIRS = {
-    "main_verilog": "_launch_uploads/main_verilog",
-    "rtl_extra": "_launch_uploads/rtl_extra",
-    "source_extra": "_launch_uploads/source_extra",
-    "spec": "_launch_uploads/spec",
-    "requirement": "_launch_uploads/requirement",
-    "config": "_launch_uploads/config",
-    "misc": "_launch_uploads/misc",
-}
-_LAUNCH_STATUS_FILE = ".launch_status"
-_LAUNCH_TMP_MARKER_FILE = ".ucagent_launch_tmp"
-_LAUNCH_TMP_MARKER_MAGIC = "ucagent.launch.tmp-workspace.v1"
-_LAUNCH_STATUS_EXPIRE_SECONDS = 600
 _LAUNCH_CLEANUP_INTERVAL_SECONDS = 30
-_CATEGORY_LABELS = {
-    "main_verilog": "Main RTL",
-    "rtl_extra": "Extra RTL",
-    "source_extra": "Other Source",
-    "spec": "Spec",
-    "requirement": "Verification Needs",
-    "config": "Config",
-    "misc": "Unassigned",
-}
-_LAUNCH_YAML_EXTS = {".yaml", ".yml"}
-_FILELIST_EXTS = {".v", ".sv", ".vh", ".svh"}
-_MAIN_RTL_EXTS = _FILELIST_EXTS | {".fir"}
-_RTL_SOURCE_EXTS = _MAIN_RTL_EXTS | {".scala"}
-_PICKER_F_EXTS = {".f"}
-_RTL_SPECIAL_FILES = {"filelist.txt"}
 _PROXY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
 _LAUNCH_MODES = ("process", "docker", "docker_swarm", "k8s")
 _LAUNCH_MODE_ALIASES = {
@@ -344,12 +314,9 @@ def _parse_service_spec(spec: str, default_host: str, default_port: int) -> Tupl
 
 def _merge_launch_default_args(req: Dict[str, Any], default_args: Dict[str, Any]) -> Dict[str, Any]:
     merged = dict(default_args or {})
-    merged.pop("configs", None)
     for key, value in (req or {}).items():
         merged[key] = value
     for key, value in (default_args or {}).items():
-        if key == "configs":
-            continue
         if key not in merged:
             merged[key] = value
             continue
@@ -680,122 +647,12 @@ def _is_text_file(path: str) -> bool:
     return ext in _TEXT_EXTS
 
 
-def _is_picker_f_file(path: str) -> bool:
-    return pathlib.Path(path or "").suffix.lower() in _PICKER_F_EXTS
-
-
 def _path_is_under(root: str, path: str) -> bool:
     if not root or not path:
         return False
     root_abs = os.path.abspath(root)
     path_abs = os.path.abspath(path)
     return path_abs == root_abs or path_abs.startswith(root_abs + os.sep)
-
-
-def _category_label(category: str) -> str:
-    return _CATEGORY_LABELS.get(category, _CATEGORY_LABELS["misc"])
-
-
-def _parse_module_names(text: str, suffix: str = "") -> List[str]:
-    """Find Verilog modules or the FIRRTL circuit (the GSim top)."""
-    if suffix.lower() == ".fir":
-        circuit = _FIRRTL_CIRCUIT_RE.search(text)
-        return [circuit[1]] if circuit else []
-    seen: List[str] = []
-    for name in _MODULE_RE.findall(text):
-        if name not in seen:
-            seen.append(name)
-    return seen
-
-
-def _yaml_key(value: Any) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", str(value or "").strip().lower()).strip("_")
-
-
-def _yaml_mapping(value: Any) -> Dict[str, Any]:
-    if not isinstance(value, dict):
-        return {}
-    return {_yaml_key(key): item for key, item in value.items()}
-
-
-def _yaml_scalar(value: Any) -> str:
-    if value is None or isinstance(value, (dict, list, tuple, set)):
-        return ""
-    return str(value).strip()
-
-
-def _yaml_first_scalar(mapping: Dict[str, Any], aliases: List[str]) -> str:
-    normalized = _yaml_mapping(mapping)
-    for alias in aliases:
-        value = _yaml_scalar(normalized.get(_yaml_key(alias)))
-        if value:
-            return value
-    return ""
-
-
-def _yaml_path_values(value: Any) -> List[str]:
-    if value is None:
-        return []
-    if isinstance(value, dict):
-        mapping = _yaml_mapping(value)
-        for key in ("path", "paths", "file", "files", "filename", "name"):
-            if key in mapping:
-                return _yaml_path_values(mapping[key])
-        return []
-    if isinstance(value, (list, tuple, set)):
-        result: List[str] = []
-        for item in value:
-            result.extend(_yaml_path_values(item))
-        return result
-    text = str(value).strip()
-    return [text] if text else []
-
-
-def _yaml_arg_values(value: Any) -> List[str]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple, set)):
-        return [str(item).strip() for item in value if str(item).strip()]
-    text = str(value).strip()
-    if not text:
-        return []
-    try:
-        return shlex.split(text)
-    except ValueError:
-        return [text]
-
-
-def _launch_yaml_bucket(value: Any) -> str:
-    key = _yaml_key(value)
-    if key in {"main", "main_rtl", "main_verilog", "top", "top_rtl"}:
-        return "main"
-    if key in {"filelist", "filelists", "f", "f_filelist", "f_filelists", "picker_filelist", "picker_filelists"}:
-        return "filelist"
-    if key in {"rtl", "rtls", "rtl_extra", "verilog", "verilog_files", "source_rtl"}:
-        return "rtl"
-    if key in {"source_extra", "other_source", "sources_extra", "extra_source"}:
-        return "source_extra"
-    if key in {"requirement", "requirements", "verification", "verification_need", "verification_needs", "needs"}:
-        return "requirement"
-    if key in {"doc", "docs", "document", "documents", "documentation"}:
-        return "doc"
-    if key in {"spec", "specs", "specification", "specifications"}:
-        return "spec"
-    if key in {"config", "configs", "cfg", "config_file", "config_files"}:
-        return "config"
-    if key in {"misc", "other", "unassigned"}:
-        return "misc"
-    return ""
-
-
-def _is_rtl_workspace_file(name: str, category: str) -> bool:
-    lower_name = os.path.basename(name or "").lower()
-    suffix = pathlib.Path(lower_name).suffix.lower()
-    if category in {"main_verilog", "rtl_extra", "source_extra"}:
-        return True
-    if lower_name in _RTL_SPECIAL_FILES:
-        return True
-    return suffix in _RTL_SOURCE_EXTS or suffix in _PICKER_F_EXTS
 
 
 def _normalize_arg_list(value: Any) -> List[str]:

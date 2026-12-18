@@ -154,6 +154,21 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
             return
         self._batch_queue.append(msg)
 
+    def remove_message(self, msg: str) -> None:
+        """Remove one rendered message while retaining the rest of the transcript."""
+        self._flush_batch()
+        target = msg.rstrip("\n")
+        state = self.export_state()
+        for index, text in enumerate(state.render_history):
+            if text.plain != target:
+                continue
+            self.restore_state(MessagesPanelState(
+                render_history=state.render_history[:index] + state.render_history[index + 1:],
+                current_line_buffer=state.current_line_buffer,
+                pending_text=state.pending_text,
+            ))
+            return
+
     def export_state(self) -> MessagesPanelState:
         """Flush one bounded slice and preserve unread text for reattachment."""
         self._flush_batch()

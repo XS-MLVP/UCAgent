@@ -26,6 +26,9 @@ def run_application(request: LaunchRequest):
             return 0
     with ExitStack() as workspace_cleanup:
         prepared, plan, agent_options = prepare_launch(request, cleanup=workspace_cleanup)
+        if request.prepare_only:
+            print(prepared.workspace)
+            return 0
         request = replace(request, interface=plan.interface)
         if not request.emulate_config:
             for loaded in prepared.plugins:
@@ -126,7 +129,7 @@ def run_application(request: LaunchRequest):
                     if prepared.initial_workflow and not request.emulate_config:
                         host.agent_sessions.start_initial_task(
                             workflow=prepared.initial_workflow, task_name=request.task_name,
-                            preparation=request.preparation,
+                            preparation=request.preparation, source_workspace=request.source,
                             applications=prepared.initial_applications, plugins=prepared.initial_plugins,
                             dut_name=prepared.dut_name,
                             instruction=request.initial_instruction or prepared.cfg.get_value("multi.global.launch.loop_msg"),

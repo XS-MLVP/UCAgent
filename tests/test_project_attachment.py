@@ -10,11 +10,19 @@ from test_project_workspaces import web_projects
 from ucagent.interfaces.server.project_client import ProjectClient
 from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView
 from ucagent.runtime.events import EventBuffer
-from ucagent.runtime.project_runs import registration, run_directory
+from ucagent.runtime.project_runs import project_id, project_task_id, registration, run_directory
 from ucagent.runtime.transcript import Transcript, saved_events
 from ucagent.util.output import AGENT_ACTOR
 from ucagent.util.persistence import atomic_json
-from ucagent.util.project import declare_project
+from ucagent.util.project import allocate_task_id, declare_project, task_directory
+
+
+def single_task(parent, name):
+    """Create one declared Single using the current workspace task identity."""
+    task_id = allocate_task_id(parent)
+    root = task_directory(parent, task_id, "DUT", "toffee-ut:ut", name)
+    declare_project(root, "single", "DUT", task_id=task_id, workflow="toffee-ut:ut", task_name=name)
+    return root
 
 
 def test_project_transcript_rotation_and_attempt_isolation(tmp_path):
@@ -45,8 +53,7 @@ def test_cli_project_concurrent_clients_and_history(tmp_path, monkeypatch, web_p
     """Attach to a headless review, share receipts, reject stale actions and reopen history."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     server, browser = web_projects
-    root = Path(server.workspace) / "Adder"
-    root.mkdir()
+    root = single_task(Path(server.workspace), "Adder")
     command = cli_command(root, human=True) + ["--export-cmd-api", "127.0.0.1:0", "--exit-on-completion", "--loop"]
     log = tmp_path / "execution.log"
     with log.open("w") as output:
@@ -71,7 +78,7 @@ def test_cli_project_concurrent_clients_and_history(tmp_path, monkeypatch, web_p
             row = next(row for row in rows if row["workspace"] == str(root))
             assert row["controller"] == client.client_id
             assert "password" not in row
-            mount = f"/project/{client.task_id}/{client.client_id}/cmd/"
+            mount = f"/project/{project_id(root)}/{client.client_id}/cmd/"
             assert 'id="console-tab-message"' in browser.get(mount).text
             assert browser.get(mount.replace(client.client_id, "old") + "api/files").status_code == 409
             assert browser.post(mount + "api/cmd", json={"cmd": "pwd"}).is_success
@@ -107,12 +114,12 @@ def test_history_viewer_uses_only_copies(web_projects, tmp_path, monkeypatch):
     """No renderer launch is needed to verify authentication and the independent cwd."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     server, browser = web_projects
-    root = tmp_path / "single"
-    declare_project(root, "single", "DUT")
+    root = single_task(tmp_path, "single")
     key = server._open_project(str(root))["project_id"]
     client = "a" * 32
     saved = run_directory(root, client)
-    atomic_json(saved / "display.json", {"task_id": key, "client_id": client, "saved_files": ["out.txt"]})
+    atomic_json(saved / "display.json", {"task_id": project_task_id(root), "client_id": client,
+                "saved_files": ["out.txt"]})
     (saved / "artifacts").mkdir()
     source = saved / "artifacts/out.txt"
     source.write_text("verified copy")
@@ -164,7 +171,7 @@ async def test_offline_global_tree_opens_saved_actors_without_a_master(tmp_path,
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     root = tmp_path / "multi"
     declare_project(root, "multi")
-    execution, task, client = "b" * 32, "task-000001", "c" * 32
+    execution, task, client = "b" * 32, "task-1", "c" * 32
     saved = run_directory(root, execution)
     atomic_json(saved.parent / "owner.json", {"workspace": str(root), "client_id": execution, "role": "global"})
     summary = {"task_id": task, "client_id": client, "workflow": "test:verify", "status": "succeeded",
@@ -198,13 +205,12 @@ async def test_offline_global_tree_opens_saved_actors_without_a_master(tmp_path,
 @pytest.mark.parametrize("opened_by_master", [False, True])
 def test_web_history_survives_workspace_removal(web_projects, tmp_path, monkeypatch, opened_by_master):
     """Retained history remains visible and readable with no current project."""
-    from ucagent.runtime.project_runs import project_id, registry
+    from ucagent.runtime.project_runs import project_id, project_task_id, registry
     from ucagent.util.workspace_cleanup import clean_project
 
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     server, browser = web_projects
-    root = tmp_path / "single"
-    declare_project(root, "single", "DUT")
+    root = single_task(tmp_path, "single")
     key = project_id(root)
     if opened_by_master:
         server._open_project(str(root))
@@ -215,7 +221,7 @@ def test_web_history_survives_workspace_removal(web_projects, tmp_path, monkeypa
     events.append("Verification message")
     owner = {"workspace": str(root), "client_id": client, "role": "single"}
     atomic_json(registry() / key / "owner.json", owner)
-    atomic_json(directory / "display.json", {"task_id": key, "client_id": client,
+    atomic_json(directory / "display.json", {"task_id": project_task_id(root), "client_id": client,
                 "agent_role": "single", "readonly": True, "saved_files": ["out.txt"]})
     (directory / "artifacts").mkdir()
     (directory / "artifacts/out.txt").write_text("archived output")

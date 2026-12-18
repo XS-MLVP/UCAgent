@@ -2,9 +2,10 @@
 PYTHON ?= python3
 REPO_ROOT := $(abspath ../..)
 UCAGENT = $(PYTHON) "$(REPO_ROOT)/ucagent.py"
-BASELINE ?= ../../workspace/Adder_baseline
-WORKSPACE ?= ../../workspace/Adder_changed
-export BASELINE WORKSPACE
+PROJECT_ROOT ?= ../../workspace/increment-test
+BASELINE_NAME ?= baseline
+CHANGED_NAME ?= changed
+export PROJECT_ROOT BASELINE_NAME CHANGED_NAME
 CONFIG := $(CURDIR)/toffee_ut.yaml
 BACKEND ?= opencode
 CHECK = PYTHONPATH="$(REPO_ROOT):$${PYTHONPATH:-}" $(PYTHON) workspace.py
@@ -14,12 +15,10 @@ VERIFY = Adder --application toffee-ut:ut --config "$(CONFIG)" --backend "$(BACK
 .NOTPARALLEL:
 
 baseline resume_baseline:
-	$(CHECK) $@
-	$(UCAGENT) "$$BASELINE" $(VERIFY)
+	@task_workspace="$$($(CHECK) $@)" && $(UCAGENT) "$$task_workspace" $(VERIFY)
 
 prepare:
-	$(CHECK) prepare
+	@$(CHECK) prepare
 
 verify:
-	$(CHECK) verify
-	$(UCAGENT) "$$WORKSPACE" $(VERIFY)
+	@task_workspace="$$($(CHECK) verify)" && $(UCAGENT) "$$task_workspace" $(VERIFY)

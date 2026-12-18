@@ -256,7 +256,7 @@ def test_repair_recovers_local_final_snapshot_after_transport_failure(tmp_path):
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps(saved))
     store.tasks['task'] = task
-    store.workspaces['workspace'] = {'workspace_id': 'workspace', 'picker_workspace': str(workspace)}
+    store.workspaces['workspace'] = {'workspace_id': 'workspace', 'workspace_dir': str(workspace)}
     store.db.close()
     assert repair_displays(tmp_path / 'master') == 1
     assert repair_displays(tmp_path / 'master') == 0
@@ -565,8 +565,9 @@ def test_live_snapshot_and_archive_share_sub_identity(tmp_path, paged):
     """Real snapshot producers merge one live Sub once and keep earlier executions distinct."""
     from ucagent.runtime.agent_view import runtime_agent_snapshot
     sub_id = "stage-001-prepare-sub-001"
+    workspace = tmp_path / "task-1@DUT@toffee-ut@ut"
     task = {"task_id": "task", "client_id": "run", "process_status": "running",
-            "cmd_api": {"status": "running"}}
+            "agent_role": "super", "workspace_dir": str(workspace), "cmd_api": {"status": "running"}}
     multi = SimpleNamespace(
         sub_snapshots=lambda: {sub_id: {"sub_attempt": 2, "state": "running", "summary": "Live attempt"}},
         status=lambda: {"tasks": [{"sub_id": sub_id, "sub_attempt": 2, "state": "running"}]},
@@ -574,7 +575,7 @@ def test_live_snapshot_and_archive_share_sub_identity(tmp_path, paged):
     host = SimpleNamespace(
         events=SimpleNamespace(identity={"agent_role": "super", "task_id": "task", "client_id": "run"}),
         agent=SimpleNamespace(cfg=Config({"agent_run": {"task_id": "task", "client_id": "run"}}),
-                              multi_agent=multi),
+                              multi_agent=multi, workspace=str(workspace)),
         snapshot=lambda: {"instance": "ready", "execution": "running"},
         operations=SimpleNamespace(stages=None), registry=SimpleNamespace(describe=lambda: []),
         controller=SimpleNamespace(mission_info=lambda **kw: {}, status=lambda: {},
@@ -594,6 +595,7 @@ def test_live_snapshot_and_archive_share_sub_identity(tmp_path, paged):
             history=lambda *a, **kw: copy.deepcopy(history),
             status=lambda _: project_task_status(task, runtime_agent_snapshot(host))))
         row = SuperAgentView(provider, "task").snapshot()
+        assert row["display_name"] == runtime_agent_snapshot(host)["display_name"] == workspace.name
         children = row["children"]
         assert len(children) == 2
         live = next(child for child in children if child["client_id"] == "run")

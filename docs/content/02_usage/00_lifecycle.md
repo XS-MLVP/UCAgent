@@ -18,7 +18,7 @@
 
 **single**：在 [TUI](04_tui.md) 左侧看当前阶段，或在 Console 输入 `task_status` 查看阶段列表、`current_tips` 查看当前要求。
 
-**multi**：在 Global 中输入 `/agents`，用 `/open task-000001` 打开具体任务（替换为实际编号）。Super 负责整个工作流，Sub 负责分配给它的部分。
+**multi**：在 Global 中输入 `/agents`，用 `/open task-1` 打开具体任务（替换为实际编号）。Super 负责整个工作流，Sub 负责分配给它的部分。
 
 | 你看到了什么 | 下一步 |
 | --- | --- |
@@ -32,9 +32,9 @@
 
 在 Global 主界面操作已启动的任务：
 
-- 暂时停下：输入 `/pause task-000001`，等待状态变为 `paused`。
-- 原地继续：输入 `/continue task-000001`。重开项目后仍需明确要求继续。正式审核和额度追加在 Super 页面处理。
-- 结束本次执行：输入 `/cancel task-000001`，等待进程收尾。任务历史和文件仍然保留。
+- 暂时停下：输入 `/pause task-1`，等待状态变为 `paused`。
+- 原地继续：输入 `/continue task-1`。重开项目后仍需明确要求继续。正式审核和额度追加在 Super 页面处理。
+- 结束本次执行：输入 `/cancel task-1`，等待进程收尾。任务历史和文件仍然保留。
 
 single 中按 `Ctrl+C` 请求取消当前前台操作，等它结束后再处理，输入 `loop` 继续。`Ctrl+Q` 只从 TUI 返回 Console。关闭整个实例或从中断恢复，见[运行控制](10_runtime_control.md)。
 

@@ -162,6 +162,7 @@ def test_startup_modes_preserve_initial_command_order(tmp_path, cli_runtime, opt
 
 def test_failed_service_start_stops_startup_and_shuts_down(tmp_path, cli_runtime):
     """A failed listener never reaches model/user commands and is cleaned up."""
+    (tmp_path / "DUT").mkdir()
     with mock.patch("sys.argv", ["ucagent", str(tmp_path), "DUT", "--mcp-server"]), \
          mock.patch("ucagent.core.agent.execution.VerifyAgent"):
         cli_runtime.services.start_mcp.return_value = {"ok": False, "message": "listener failed"}
@@ -207,7 +208,7 @@ def test_grouped_help_covers_public_options_and_hides_internal_transport():
     parser = build_argument_parser()
     groups = {group.title: group for group in parser._action_groups}
     expected = {
-        "Task and workspace": {"workspace", "dut", "workspace_base", "output"},
+        "Task and workspace": {"workspace", "dut", "workspace_base", "output", "source", "prepare_only"},
         "Configuration and workflows": {"config", "override", "plugin", "applications", "explain_config"},
             "Execution and models": {"agent_mode", "task_name", "prepare_options", "max_parallel_subs", "backend", "loop", "loop_msg", "interaction_mode", "icmd", "exit_on_completion", "seed", "sys_tips"},
         "Interface and display": {"human", "tui", "stream_output", "web_console", "web_terminal"},
@@ -247,12 +248,14 @@ def test_application_prefix_selects_workflow(tmp_path, prefix, selection, workfl
     from ucagent.launcher.preparation import prepare_launch
     from toffee_ut.workspace.project_setup import scaffold
 
-    if workflow == "toffee-ut:adopt":
-        scaffold(tmp_path, "DUT")
+    scaffold(tmp_path, "DUT")
     config = tmp_path / "launch.yaml"
     config.write_text("{}\n")
-    args = get_args([*prefix, str(tmp_path), "DUT", "--config", str(config), *selection])
-    prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
+    args = get_args([*prefix, str(tmp_path), "DUT", "--config", str(config), "--emulate-config", *selection])
+    request = LaunchRequest(**parse_launch_options(args))
+    options = dict(request.task_options, workspace=str(tmp_path), dut_name="DUT")
+    prepared, _, _ = prepare_launch(LaunchRequest(**{**request.__dict__, "task_options": options,
+        "temporary_prefix": None, "emulate_config": True}))
     assert prepared.workflow_ref == workflow
     assert prepared.output == "ut_project"
 
@@ -265,12 +268,17 @@ def test_application_resolves_in_workspace_with_templated_plugin_paths(tmp_path,
     workspace = tmp_path / "toffee-ut"
     workspace.mkdir()
     (workspace / "plugins").mkdir()
+    from toffee_ut.workspace.project_setup import scaffold
+    scaffold(workspace, "DUT")
     config = tmp_path / "launch.yaml"
     config.write_text('plugin:\n  search_paths: ["{WORKSPACE}/plugins"]\n')
     plugin_path = Path(__file__).resolve().parents[1] / "ucagent/applications/ToffeeUT"
     for selection in ([], ["--override", "plugin.search_paths=" + json.dumps([str(plugin_path)])]):
-        args = get_args(["toffee-ut", str(workspace), "DUT", "--config", str(config), *selection])
-        prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
+        args = get_args(["toffee-ut", str(workspace), "DUT", "--config", str(config), "--emulate-config", *selection])
+        request = LaunchRequest(**parse_launch_options(args))
+        options = dict(request.task_options, workspace=str(workspace), dut_name="DUT")
+        prepared, _, _ = prepare_launch(LaunchRequest(**{**request.__dict__, "task_options": options,
+            "temporary_prefix": None, "emulate_config": True}))
         assert prepared.workflow_ref == "toffee-ut:ut"
         assert [item.plugin.name for item in prepared.plugins] == ["toffee-ut"]
 
@@ -282,9 +290,9 @@ def test_reserved_application_name_can_be_used_as_workspace():
 
 @pytest.mark.parametrize(("options", "selection"), [
     ([], (None, None, None)),
-    (["--agent", "task-000001"], ("task-000001", None, None)),
-    (["--agent", "task-000001", "--sub", "stage-001-check-sub-001", "--execution", "a" * 32],
-     ("task-000001", "stage-001-check-sub-001", "a" * 32)),
+    (["--agent", "task-1"], ("task-1", None, None)),
+    (["--agent", "task-1", "--sub", "stage-001-check-sub-001", "--execution", "a" * 32],
+     ("task-1", "stage-001-check-sub-001", "a" * 32)),
 ])
 def test_attach_subcommand_dispatches_parsed_values(options, selection):
     """Allow either the project itself or an actor from the selected execution."""

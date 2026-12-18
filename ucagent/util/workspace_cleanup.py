@@ -1,4 +1,4 @@
-"""Bounded deletion of stopped workspaces and repository development caches."""
+"""Delete workspace directories and repository development caches."""
 import argparse
 from contextlib import ExitStack
 import fcntl
@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 
 from ucagent.util.persistence import directory_scope
-from ucagent.util.project import read_project
+from ucagent.util.project import is_numbered_task_id, read_project, task_directories
 
 
 def _walk(root):
@@ -18,13 +18,8 @@ def _walk(root):
         raise errors[0]
 
 
-def clean_project(workspace):
-    """Delete one stopped workspace, including inputs, state, outputs and logs.
-
-    A nonempty target must have a real .ucagent directory. If declared, its
-    project identity must match. Never follow a workspace symlink or delete
-    nested independent projects. Missing targets are successful no-ops.
-    """
+def _workspace_path(workspace):
+    """Validate deletion boundaries before inspecting workspace contents."""
     if workspace is None or not str(workspace).strip():
         raise ValueError("workspace must be a non-empty path")
     supplied = Path(os.path.abspath(Path(workspace).expanduser()))
@@ -36,22 +31,58 @@ def clean_project(workspace):
             or package_root.is_relative_to(root) or (root / '.git').exists()
             or ((root / 'Makefile').is_file() and (root / 'ucagent/__init__.py').is_file())):
         raise ValueError(f"Refusing to delete a filesystem, home or repository root: {root}")
+    if root.exists() and not root.is_dir():
+        raise ValueError(f"Workspace is not a directory: {root}")
+    return root
+
+
+def clean_workspace_root(workspace):
+    """Delete the entire workspace without consulting runtime state or locks."""
+    root = _workspace_path(workspace)
     if not root.exists():
         return False
-    if not root.is_dir():
-        raise ValueError(f"Workspace is not a directory: {root}")
+    shutil.rmtree(root)
+    return True
+
+
+def clean_workspace_child(workspace, name):
+    """Delete one stopped direct child of the selected workspace."""
+    if not name or name == '..' or Path(name).name != name:
+        raise ValueError(f"Expected a single workspace directory name: {name!r}")
+    root = _workspace_path(workspace)
+    task_id = name.split("@", 1)[0]
+    if is_numbered_task_id(task_id):
+        matches = list(task_directories(root, task_id))
+        if len(matches) > 1:
+            raise ValueError(f"Multiple workspace paths for {task_id}: {', '.join(sorted(p.name for p in matches))}")
+        if matches:
+            return _clean_stopped(_workspace_path(matches[0]), require_project=False), matches[0]
+        return False, root / task_id
+    target = _workspace_path(root / name)
+    return _clean_stopped(target, require_project=False), target
+
+
+def clean_project(workspace):
+    """Delete one stopped project without deleting nested independent projects."""
+    return _clean_stopped(_workspace_path(workspace), require_project=True)
+
+
+def _clean_stopped(root, *, require_project):
+    if not root.exists():
+        return False
     with directory_scope(root, exclusive=True, create=False), ExitStack() as locks:
-        runtime = root / '.ucagent'
-        if runtime.is_symlink() or (any(root.iterdir()) and not runtime.is_dir()):
-            raise ValueError(f"Not a managed workspace: {root}; expected a real .ucagent directory")
-        if (runtime / 'project.json').is_symlink():
-            raise ValueError(f"Project identity must not be a symlink: {runtime / 'project.json'}")
-        read_project(root)  # Validate an existing identity; preparation/Master roots have none.
+        if require_project:
+            runtime = root / '.ucagent'
+            if runtime.is_symlink() or (any(root.iterdir()) and not runtime.is_dir()):
+                raise ValueError(f"Not a managed workspace: {root}; expected a real .ucagent directory")
+            if (runtime / 'project.json').is_symlink():
+                raise ValueError(f"Project identity must not be a symlink: {runtime / 'project.json'}")
+            read_project(root)  # Validate an existing identity; preparation/Master roots have none.
         # Honor runtime file leases as well as the directory gate. Hold every
         # lease until deletion finishes; never unlink a live lock inode.
         for current, directories, files in _walk(root):
             current = Path(current)
-            if current != root and '.ucagent' in directories:
+            if require_project and current != root and '.ucagent' in directories:
                 identity = current / '.ucagent/project.json'
                 if (current / "global/.ucagent/global.json").exists():
                     raise ValueError(f"Nested project must be cleaned separately first: {current}")
@@ -68,6 +99,7 @@ def clean_project(workspace):
                     fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError as error:
                     raise RuntimeError(f"Workspace is in use: {lock}; stop its controllers and tasks before cleaning") from error
+        identity = read_project(root) if (root / ".ucagent/project.json").is_file() else None
         shutil.rmtree(root)
     return True
 
@@ -117,18 +149,25 @@ def main(argv=None):
     """Provide Make with cleanup commands requiring only the Python standard library."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    project = commands.add_parser('project', help='Delete one stopped workspace in full')
-    project.add_argument('--workspace', required=True)
+    root = commands.add_parser('root', help='Force-delete the workspace root')
+    root.add_argument('--workspace', required=True)
+    child = commands.add_parser('child', help='Delete one stopped workspace child')
+    child.add_argument('--workspace', required=True)
+    child.add_argument('--name', required=True)
     cache = commands.add_parser('cache', help='Remove bounded repository development artifacts')
     cache.add_argument('--repository', required=True)
     args = parser.parse_args(argv)
     try:
-        if args.command == 'project':
-            removed = clean_project(args.workspace)
-            print(f"{'Removed workspace' if removed else 'Workspace already absent'}: {args.workspace}")
-        else:
+        if args.command == 'cache':
             for path in clean_repository_cache(args.repository):
                 print(f'Removed development artifact: {path}')
+        else:
+            if args.command == 'root':
+                removed = clean_workspace_root(args.workspace)
+                path = args.workspace
+            else:
+                removed, path = clean_workspace_child(args.workspace, args.name)
+            print(f"{'Removed workspace' if removed else 'Workspace already absent'}: {path}")
     except (OSError, ValueError, RuntimeError) as error:
         print(f'Cleanup refused or failed: {error}')
         return 1

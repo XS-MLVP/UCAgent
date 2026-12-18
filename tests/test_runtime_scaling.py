@@ -19,8 +19,8 @@ def test_history_scales_on_disk_with_bounded_polling_and_incremental_writes(tmp_
     previous = 0
     try:
         for count in (100, 1000, 10000):
-            for number in range(previous, count):
-                key = f"task-{number:06d}"
+            for number in range(previous + 1, count + 1):
+                key = f"task-{number}"
                 store.tasks[key] = {"task_id": key, "client_id": "client", "process_status": "stopped",
                                     "runtime_snapshot": {"detail": "x" * 2048}}
                 if number % 50 == 49:
@@ -53,7 +53,7 @@ def test_history_scales_on_disk_with_bounded_polling_and_incremental_writes(tmp_
         store.db.close()
         reopened = TaskStore(tmp_path)
         assert len(reopened.tasks.cache) == 0
-        assert reopened.tasks["task-000000"]["process_status"] == "stopped"
+        assert reopened.tasks["task-1"]["process_status"] == "stopped"
         assert reopened.tasks["live"]["execution"] == "paused"
         reopened.db.close()
     finally:
@@ -126,7 +126,7 @@ def test_owned_live_queries_and_queue_windows_skip_history(tmp_path):
     """Owned activity checks use a composite index; reorder never changes neighboring pages."""
     store = TaskStore(tmp_path)
     for number in range(1000):
-        key = f'task-{number:06d}'
+        key = f'task-{number}'
         store.tasks[key] = {'task_id': key, 'owner_session_id': 'session',
                             'process_status': 'waiting' if number < 250 else 'stopped', 'queue_seq': number}
         if number % 50 == 49:
@@ -142,10 +142,10 @@ def test_owned_live_queries_and_queue_windows_skip_history(tmp_path):
     ids = [row['task_id'] for row in second]
     store.reorder_window(list(reversed(ids)))
     store.flush()
-    assert [row['task_id'] for row in store.waiting(after=(99, 'task-000099'))] == list(reversed(ids))
-    assert store.tasks['task-000200']['queue_seq'] == 200
+    assert [row['task_id'] for row in store.waiting(after=(99, 'task-99'))] == list(reversed(ids))
+    assert store.tasks['task-200']['queue_seq'] == 200
     with pytest.raises(ValueError, match='contiguous'):
-        store.reorder_window(['task-000001', 'task-000003'])
+        store.reorder_window(['task-1', 'task-3'])
     store.db.close()
 
 
@@ -176,13 +176,13 @@ def test_capacity_blocked_first_page_does_not_starve_later_waiters(tmp_path, mon
     server = MasterApiServer(workspace=str(tmp_path), cfg=cfg)
     try:
         for number in range(101):
-            key = f'task-{number:06d}'
+            key = f'task-{number}'
             server._tasks[key] = {'task_id': key, 'process_status': 'waiting', 'queue_seq': number,
                                   'waiting_request': {'task_id': key, 'eligible': number == 100}}
         server._save_db()
         monkeypatch.setattr(server, '_workflow_capacity', lambda request: request['eligible'])
         monkeypatch.setattr(server, '_normalized_launch_request', lambda request: request)
-        monkeypatch.setattr(server, '_validated_launch_context', lambda request: ({}, {}, {}, {}))
+        monkeypatch.setattr(server, '_validated_launch_context', lambda request: ({}, {}))
         started = []
         def launch(request, *args):
             """Replace process creation, preserving authoritative queue state transitions."""
@@ -192,7 +192,7 @@ def test_capacity_blocked_first_page_does_not_starve_later_waiters(tmp_path, mon
         server._dispatch_waiting_tasks()
         assert started == []
         server._dispatch_waiting_tasks()
-        assert started == ['task-000100']
+        assert started == ['task-100']
     finally:
         server.stop()
 

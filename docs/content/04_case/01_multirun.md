@@ -74,7 +74,7 @@ make multi MULTI_BACKEND=opencode WORKSPACE=workspace_A
 make multi MULTI_BACKEND=opencode WORKSPACE=workspace_B
 ```
 
-每个根目录拥有自己的 `.ucagent/`、`global/`、`task-*/` 和 `log/`；停止 A 不影响 B，各项目可以分别拥有 `task-000001`。使用原 workspace 是续跑原项目，不是另建独立项目。完整规则见[项目工作区](../02_usage/15_workspaces.md)。
+每个根目录拥有自己的 `.ucagent/`、`global/`、`task-*/` 和 `log/`；停止 A 不影响 B，各项目可以分别拥有 `task-1`。使用原 workspace 是续跑原项目，不是另建独立项目。完整规则见[项目工作区](../02_usage/15_workspaces.md)。
 
 ## 5. Master 多任务
 

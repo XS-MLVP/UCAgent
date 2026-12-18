@@ -29,7 +29,7 @@ A single project cannot run two single or Global controllers at the same time. S
 
 First check whether only the interface closed or the task process also exited. If it is still running, return to the existing session.
 
-- **Global:** Reopen the original workspace, use `/agents` to find the task and enter `/continue task-000001` with your own ID. If the task needs review or more budget, [resolve the pause first](11_multi_agent.md#issue-categories-pausing-and-recovery).
+- **Global:** Reopen the original workspace, use `/agents` to find the task and enter `/continue task-1` with your own ID. If the task needs review or more budget, [resolve the pause first](11_multi_agent.md#issue-categories-pausing-and-recovery).
 - **Single:** Confirm that the previous process and any external client have stopped, then reuse the original workspace, target name, workflow, configuration, `--backend`, and `--output`. To inspect progress before resuming, launch with `--tui` or `--human` and omit `--loop`. Verify the restored stage with `task_status`, then enter `loop` or let the external client continue. See [Recovery principles](02_assit.md#8-recovery-principles).
 
 ### Will a long task continue if I close the interface?

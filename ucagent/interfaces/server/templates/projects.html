@@ -10,17 +10,13 @@ body{font:15px system-ui,sans-serif;background:#10151f;color:#e3e9f4;margin:0}ma
 <body><main>
 <a href="/">← Dashboard</a>
 <h1>Projects</h1>
-<p>Use . for the Global controller at this management root, or a child directory such as Adder for Single. Closing this page leaves execution running.</p>
+<p>Open an existing task directory or register the Global controller with . as its directory. Create new verification tasks from <a href="/launch/">Launch</a>. Closing this page leaves execution running.</p>
 <form id="project-form">
-<label class="wide">Workspace<input name="workspace" required placeholder=". for Multi, Adder for Single"></label>
-<label>Mode<select name="mode"><option value="">Read existing project</option><option value="single">single</option><option value="multi">multi</option></select></label>
-<label>DUT<input name="dut" placeholder="Required for a single workflow"></label>
-<label>Application / workflow<input name="application" placeholder="e.g. toffee-ut:ut"></label>
-<label>Super task name<input name="task_name" placeholder="Optional for Multi, e.g. Adder"></label>
+<label class="wide">Project directory<input name="workspace" required placeholder=". or task-1@Adder@toffee-ut@ut"></label>
+<label>Mode<select name="mode"><option value="">Read existing project</option><option value="multi">Global controller</option></select></label>
 <label>Backend<input name="backend" placeholder="Use configured backend"></label>
 <label class="wide">Configuration file<input name="config" placeholder="Optional; absolute or relative to this project"></label>
-<label class="wide">Instruction<input name="instruction" placeholder="Optional initial request"></label>
-<button class="wide" type="submit">Create / open project</button>
+<button class="wide" type="submit">Open project</button>
 </form>
 <p id="notice" role="status"></p>
 <div id="projects"></div>
@@ -42,11 +38,10 @@ async function api(path, body) {
 /** Collect only explicit operator launch choices; omitted settings remain saved. */
 function launchOptions() {
   const fields = new FormData(form), options = {};
-  for (const [field, key] of [['dut','dut_name'],['task_name','task_name'],['backend','backend'],['config','config'],['instruction','loop_msg']]) {
+  for (const [field, key] of [['backend','backend'],['config','config']]) {
     const value = fields.get(field).trim();
     if (value) options[key] = value;
   }
-  if (fields.get('application').trim()) options.applications = [fields.get('application').trim()];
   return options;
 }
 /** Disable duplicate submissions while a requested action is pending. */
@@ -108,7 +103,6 @@ form.onsubmit = event => {
   event.preventDefault();
   const fields = new FormData(form), body = {workspace: fields.get('workspace').trim()};
   if (fields.get('mode')) body.mode = fields.get('mode');
-  if (fields.get('dut').trim()) body.dut = fields.get('dut').trim();
   action(form.querySelector('button'), () => api('/api/projects', body));
 };
 refreshProjects();

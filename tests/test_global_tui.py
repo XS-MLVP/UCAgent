@@ -619,6 +619,7 @@ async def test_global_shows_preparation_without_changing_execution_layout(global
     """Display DUT/workflow/progress before a Super process exists."""
     frontend, runtime, _ = global_session
     agent_id = start(runtime)["task_id"]
+    name = Path(runtime.client.rows[agent_id]["workspace_dir"]).name
     runtime.client.rows[agent_id].update(process_status="preparing", preparation_progress="Exporting simulator interface")
     runtime.events.append("Exporting simulator interface", source="global", kind="preparation")
     app = GlobalApp(frontend)
@@ -630,7 +631,8 @@ async def test_global_shows_preparation_without_changing_execution_layout(global
                 pytest.fail(f"Agent {agent_id} did not appear in the Global tree")
             await pilot.pause(.02)
         node = tree.root.children[0]
-        assert "Preparing" in node.label.plain and "dut / produce" in node.label.plain
+        assert "Preparing" in node.label.plain and name in node.label.plain
+        assert node.data == agent_id
         assert node.children[0].label.plain == "Exporting simulator interface"
         assert "Exporting simulator interface" not in panel_text(app.query_one("#global-conversation", MessagesPanel))
 
@@ -715,7 +717,7 @@ def test_super_live_events_keep_generation_per_view():
     client.cmd = cmd
     client.task = lambda task: {"task_id": task, "client_id": "client-1", "cmd_api": {"status": "running"}}
     provider = TaskViews(client)
-    view = SuperAgentView(provider, "task-000001")
+    view = SuperAgentView(provider, "task-1")
     view.events_since(0, view="activity")
     view.events_since(0, view="raw")
     view.events_since(7, view="activity")
@@ -1412,13 +1414,13 @@ async def test_global_pagination_lives_under_tree_and_only_when_needed(global_se
         assert not app.query_one('#global-pages').display
         for i in range(2, 51):
             row = deepcopy(runtime.client.rows[task])
-            row['task_id'] = f'task-{i:06d}'
+            row['task_id'] = f'task-{i:03d}'
             runtime.client.rows[row['task_id']] = row
         await app.refresh_global()
         assert len(app.agent_rows) == 50
         assert not app.query_one('#global-pages').display
         row = deepcopy(runtime.client.rows[task])
-        row['task_id'] = 'task-000051'
+        row['task_id'] = 'task-51'
         runtime.client.rows[row['task_id']] = row
         await app.refresh_global()
         await pilot.pause()
@@ -1432,19 +1434,19 @@ async def test_global_pagination_lives_under_tree_and_only_when_needed(global_se
         assert conversation.region.bottom == controls.region.bottom
         await pilot.click('#tasks-next')
         await pilot.pause()
-        assert list(app.agent_rows) == ['task-000051']
+        assert list(app.agent_rows) == ['task-51']
         assert app.query_one('#tasks-next').disabled
         app.query_one('#tasks-previous').focus()
         await pilot.press('enter')
         await pilot.pause()
-        assert len(app.agent_rows) == 50 and 'task-000001' in app.agent_rows
+        assert len(app.agent_rows) == 50 and 'task-1' in app.agent_rows
         assert app.query_one('#tasks-previous').disabled
         assert controls.display
         await pilot.click('#tasks-next')
         await pilot.pause()
         await pilot.click('#tasks-first')
         await pilot.pause()
-        assert len(app.agent_rows) == 50 and 'task-000001' in app.agent_rows
+        assert len(app.agent_rows) == 50 and 'task-1' in app.agent_rows
         assert not app.task_cursor and not app.task_before
 
 

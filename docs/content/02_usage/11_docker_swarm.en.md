@@ -233,7 +233,7 @@ After Master Web starts a task, use the service name shown in the task details:
 
 ```bash
 docker service ls --filter name=ucagent-
-task_service=ucagent-task-000001  # Replace with the name in Task details.
+task_service=ucagent-task-1  # Replace with the name in Task details.
 docker service ps "$task_service" --no-trunc
 docker service logs -f "$task_service"
 ```
@@ -249,7 +249,7 @@ name; the persistent directory is not removed. To remove only this walkthrough's
 task and Master services:
 
 ```bash
-task_service=ucagent-task-000001  # Replace with this walkthrough's actual service name.
+task_service=ucagent-task-1  # Replace with this walkthrough's actual service name.
 docker service rm "$task_service"
 docker service rm ucagent_master
 ```
