@@ -3,8 +3,7 @@
 .PHONY: clean clean_cache force_workspace_cleanup
 clean: private SHELL := /bin/bash
 clean_%: private SHELL := /bin/bash
-clean: private override export CLEAN_WORKSPACE := $(value WORKSPACE)
-clean_%: private override export CLEAN_WORKSPACE := $(value WORKSPACE)
+override export CLEAN_WORKSPACE := $(value WORKSPACE)
 clean_%: private override export CLEAN_NAME = $*
 
 # Validate the normalized directory and every ancestor before allowing removal.
