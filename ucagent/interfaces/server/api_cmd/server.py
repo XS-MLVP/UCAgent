@@ -64,6 +64,7 @@ class ControlApiServer:
     GET  /wave/                        - Dispatch a metadata-based waveform viewer
     POST /api/file/upload              - Upload file (multipart)  (?path=target_dir)
     GET  /workspace/{path}             - Serve workspace files as static assets (redirects to dashboard for root)
+    GET  /view/{file_path}              - Preview a workspace file or redirect to its static URL
     GET  /static/{path}                - Serve bundled static assets
     GET  /surfer/ and /surfer/{path}   - Surfer waveform viewer (static)
     GET  /docs, /redoc                 - OpenAPI docs (Swagger UI, ReDoc)
