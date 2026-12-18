@@ -7,6 +7,7 @@ path setup the self-bootstrapping test files use so every collected module,
 including newly merged upstream tests, imports uniformly.
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -20,6 +21,15 @@ for _entry in (_REPO_ROOT, _TOFFEE_UT_SRC):
 
 import pytest
 from unittest.mock import patch
+
+
+@pytest.fixture(autouse=True)
+def bypass_loopback_proxy(monkeypatch):
+    """Keep local test servers and their subprocesses on direct loopback connections."""
+    exclusions = os.environ.get("no_proxy") or os.environ.get("NO_PROXY", "")
+    hosts = ",".join(filter(None, (exclusions, "localhost", "127.0.0.1", "::1")))
+    monkeypatch.setenv("no_proxy", hosts)
+    monkeypatch.setenv("NO_PROXY", hosts)
 
 
 @pytest.fixture

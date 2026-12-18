@@ -78,6 +78,8 @@ Projects 可以登记现有任务目录并恢复执行，Global 使用管理根�
 | `make clean_task-2@AA` | 删除同一个目录。 |
 | `make clean_cache` | 仅清理仓库开发缓存和构建产物。 |
 
+这些 Make 目标在 Linux 或 WSL 下直接运行 Bash 命令，无需 Python。请确保系统提供 GNU Make、GNU Coreutils、GNU find 和 `flock`。单独清理带有 `.ucagent/project.json` 的任务还需要 `jq` 校验任务身份。可以用 `make -n clean` 或 `make -n clean_task-2` 预览命令。
+
 `make clean` 无需确认，跳过项目登记、运行锁和文件保护。管理根内的 Master 数据、Global、全部任务、日志、输入及手工文件随目录一起删除。命令不会停止进程，仍在运行的服务可能报错或重新创建目录。删除受操作系统权限约束。若工作区删除失败，命令返回错误，缓存清理不会开始。
 
 清理任务时，`make clean_task-<序号>` 精确匹配目录第一个 `@` 前的完整编号，命令中提供的 `@` 后缀会忽略。`task-2` 不会匹配 `task-20`。同一编号对应多个目录时返回错误。其他 `make clean_<目录名>` 目标按一级目录名精确匹配。`CWD` 和 `FORMAL_CWD` 不影响清理目标。先停止该目录中的任务。清理会检查目标目录树中的运行锁。其他同级目录、根级 Master 数据和目标目录外保存的 Web 历史与产物副本都会保留，历史中依赖已删目录的文件会不可用。`make clean_cache` 是缓存专用目标。

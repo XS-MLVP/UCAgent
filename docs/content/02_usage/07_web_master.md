@@ -5,7 +5,7 @@
 
 本文给出 UCAgent Web Master 的完整操作流：
 
-1. 进入 Master 仪表盘查看 Agent 状态
+1. 进入 Master 仪表盘查看任务和客户端状态
 2. 在 Launch 选择 DUT 和 Single/Multi 模式，配置并启动任务
 3. 在 Task 页面管理任务生命周期
 4. 在 Agent 页面执行阶段批量操作与结果复盘
@@ -16,7 +16,7 @@
 
 Web Master 不只是状态展示，而是完整的任务管理入口，核心能力包括：
 
-1. Dashboard：Agent 列表、筛选、排序、分页、离线策略
+1. Dashboard 支持查看任务和客户端、筛选、排序、分页及离线清理
 2. Launch 支持 DUT 目录上传、外部目录选择、工作流和运行参数配置
 3. Task：托管任务列表、状态筛选、日志查看、停止/删除
 4. Agent：阶段快捷操作（HM/Skip/LFail/LPass）、阶段文件查看、Diff 对比
@@ -132,11 +132,12 @@ docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8
 
 ### 3.1 常用操作
 
-1. 搜索 Agent（ID/Host/Mission）
-2. 按状态过滤（online/offline）
-3. 按字段排序（last_seen/阶段位置等）
-4. 分页浏览大规模 Agent 列表
-5. 批量删除离线 Agent
+首页按任务编号展示，每个任务占一行。Master 在同一工作区发现的命令行 Single 即使已退出、从未注册心跳，也会出现在首页。当前执行有注册记录时，客户端信息显示在同一行。独立注册的客户端单独列出。
+
+1. 点击 **Task ID** 查看任务详情和历史执行。
+2. 分别查看 **Task status** 和 **Client status**。选择 **No registered client** 可筛出没有注册记录的任务，取消 **Show offline** 仍会保留这些任务。
+3. 按任务编号、DUT、工作流、客户端 ID、主机或任务描述搜索，再按最近活跃时间等字段排序和翻页。
+4. 注销客户端或清理离线记录会保留任务。没有注册记录的任务不能勾选或批量清理。
 
 状态筛选只检查当前页，搜索结果也可能受当前加载页限制。找不到某个 Agent 时，清除筛选后翻页，或去 Task 页按任务 ID 查找。不要从筛选后的空页面推断所有任务都已停止。
 
@@ -165,7 +166,7 @@ docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8
 4. 在底部 **Environment Variables** 表格编辑环境变量。默认显示三行，可增加显示数量、展开全部、添加或删除行。继承的密钥保持遮蔽显示，只有显式编辑的值才会提交为覆盖。仅配置为必填的环境变量会阻止启动；固定值和变量引用继续使用继承值。
 5. 黄色提示会列出当前缺少的 DUT 目录、RTL、Verification Needs、工作流或环境变量。补齐后核对 **Resolved Command Preview** 并点击 **Launch Task**。成功回执提供任务编号和任务页链接，失败回执显示原因。**Latest Response** 默认折叠，可展开查看回执。
 
-文件浏览默认使用安装源码旁的 `examples/`，`launch.file_browser_roots` 中的目录作为附加来源。通过 **Add Path** 添加的目录在当前 Master 进程内有效，需重启后保留的路径可写入该配置。启动时仅复制勾选的文件，保留它们在 DUT 来源目录下的相对路径，准备结果写入新任务目录。
+文件浏览默认使用安装源码旁的 `examples/`，`launch.file_browser_roots` 中的目录作为附加来源。如果这些目录都不存在，浏览器会显示 Master 工作区。通过 **Add Path** 添加的目录在当前 Master 进程内有效，需重启后保留的路径可写入该配置。启动时仅复制勾选的文件，保留它们在 DUT 来源目录下的相对路径，准备结果写入新任务目录。
 
 **Upload Files** 将本地选中的文件暂存到 Master，并自动选入 DUT 文件表。上传文件在任务准备完成或删除未启动的任务时清理。浏览器中选择一个 YAML 文件后点击 **Apply YAML Config**，页面会应用 YAML 中的启动字段和文件分类；文件路径相对于 YAML 所在的浏览根解析，必须留在该浏览根内。
 
@@ -187,7 +188,7 @@ Single 可使用配置启用的进程或容器执行器。容器执行使用相�
 
 1. 达到上限后再启动的任务进入 waiting 状态，不占用执行额度
 2. 有任务结束释放额度后，等待任务按启动顺序自动启动
-3. 等待任务只在 Task 页的 Launch Queue 面板中列出（含任务 ID、DUT、创建与入队时间等信息），主任务列表不显示等待任务
+3. 首页显示等待中的任务。在 Task 页，等待任务单独列在 Launch Queue 面板中，主任务列表不重复显示
 4. Launch Queue 面板支持拖拽或 ▲▼ 按钮调整等待任务的启动顺序，重新提交的任务排在队尾
 5. Master 页的 Waiting 统计与 TOTAL/ONLINE/OFFLINE 同级展示当前等待任务数
 6. Task 页摘要栏常驻显示当前最大并发数（`master_api.max_task_count`）

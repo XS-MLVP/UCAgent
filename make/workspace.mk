@@ -1,4 +1,4 @@
-# DUT workspace preparation, verification, and cleanup.
+# DUT workspace preparation and verification.
 
 ## DUT verification
 CWD ?= $(WORKSPACE)/$*
@@ -43,10 +43,3 @@ continue_%: ## Resume a numbered Single task by setting CWD to its task director
 		echo "Set CWD to the full task directory, for example WORKSPACE/task-1@DUT@$(subst :,@,$(APPLICATION))."; exit 2; \
 	fi
 	$(CMD) $(WORKSPACE_ARGS) $(ARGS)
-
-# Workspace cleanup
-.PHONY: force_workspace_cleanup
-force_workspace_cleanup:
-
-clean_%: force_workspace_cleanup ## Delete a stopped WORKSPACE child by name or numbered task ID
-	$(PYTHON) -m ucagent.util.workspace_cleanup child --workspace='$(subst ','"'"',$(WORKSPACE))' --name='$(subst ','"'"',$*)'

@@ -23,7 +23,7 @@ def test_superseded_dashboard_stops_network_activity(tmp_path):
 
     def is_agent_list(exchange):
         """Match the Dashboard's list refresh independently of filters."""
-        return urlsplit(exchange.url).path == "/api/agents"
+        return urlsplit(exchange.url).path == "/api/dashboard"
 
     def is_metadata(exchange):
         """Match the shared footer's separate polling request."""
@@ -40,7 +40,7 @@ def test_superseded_dashboard_stops_network_activity(tmp_path):
                 old_tab = context.new_page()
                 old_tab.clock.install()
                 old_tab.goto(master.url())
-                expect(old_tab.get_by_text("No agents found.")).to_be_visible()
+                expect(old_tab.get_by_text("No tasks or clients found.")).to_be_visible()
                 expect(old_tab.locator("#uc-shell-footer")).to_contain_text("Uptime")
 
                 # Exercise browser restoration before the next tab announces itself.
@@ -50,7 +50,7 @@ def test_superseded_dashboard_stops_network_activity(tmp_path):
                 }""")
 
                 # Hold both pollers' requests while the new tab takes over.
-                old_tab.route("**/api/agents?**", lambda route: None)
+                old_tab.route("**/api/dashboard?**", lambda route: None)
                 old_tab.route("**/api/ui-meta", lambda route: None)
                 with old_tab.expect_request(is_agent_list):
                     old_tab.get_by_role("button", name="⟳ Refresh").click()
@@ -65,7 +65,7 @@ def test_superseded_dashboard_stops_network_activity(tmp_path):
                 overlay = old_tab.get_by_role("dialog", name="Dashboard opened in another tab", exact=False)
                 expect(overlay).to_be_visible()
                 expect(old_tab.locator("header")).to_have_attribute("inert", "")
-                expect(active_tab.get_by_text("No agents found.")).to_be_visible()
+                expect(active_tab.get_by_text("No tasks or clients found.")).to_be_visible()
 
                 old_requests = []
                 old_tab.on("request", lambda request: old_requests.append(request.url))
@@ -77,7 +77,7 @@ def test_superseded_dashboard_stops_network_activity(tmp_path):
                     active_tab.clock.run_for(5000)
                 assert refresh.value.ok
 
-                old_tab.unroute("**/api/agents?**")
+                old_tab.unroute("**/api/dashboard?**")
                 old_tab.unroute("**/api/ui-meta")
                 with old_tab.expect_response(is_agent_list) as reactivated:
                     overlay.get_by_role("button", name="Reactivate this tab").click()

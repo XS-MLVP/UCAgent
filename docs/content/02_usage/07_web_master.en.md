@@ -5,7 +5,7 @@ See [Project Workspaces](15_workspaces.md) for shared CLI, single/multi and Web 
 
 This document provides the complete operational workflow for UCAgent Web Master:
 
-1. Access the Master dashboard to view Agent status
+1. View task and client status on the Master dashboard
 2. Select DUT sources and Single/Multi mode in Launch, configure settings and start tasks
 3. Manage task lifecycle on the Task page
 4. Perform batch stage operations and review results on the Agent page
@@ -16,7 +16,7 @@ This document provides the complete operational workflow for UCAgent Web Master:
 
 Web Master is not just a status display; it is a complete task management entry point. Core capabilities include:
 
-1. Dashboard: Agent list, filtering, sorting, pagination, and offline policies
+1. The dashboard lists tasks and clients and supports filtering, sorting, pagination, and offline cleanup
 2. Launch supports DUT directory uploads, external source selection, workflow selection and execution settings
 3. Task: Hosted task list, status filtering, log viewing, stop/delete
 4. Agent: Stage quick actions (HM/Skip/LFail/LPass), stage file viewing, and Diff comparison
@@ -134,11 +134,12 @@ Choose either `-e` or `--env-file`. Keep credential files private and out of ver
 
 ### 3.1 Common Operations
 
-1. Search Agents (ID/Host/Mission)
-2. Filter by status (online/offline)
-3. Sort by fields (last_seen/stage position, etc.)
-4. Paginate through large-scale Agent lists
-5. Batch delete offline Agents
+The dashboard shows one row per task. This includes Single tasks that Master discovers in the same workspace, even if they ran from the CLI and exited without registering. The current execution’s client appears on the same row when registered. Independent clients have their own rows.
+
+1. Click **Task ID** to view the task and its execution history.
+2. Read **Task status** and **Client status** separately. Select **No registered client** to find tasks without a registration. Clearing **Show offline** keeps these tasks visible.
+3. Search by task ID, DUT, workflow, client ID, host, or mission. Sort and page through the results.
+4. Unregistering clients or deleting offline registrations preserves the tasks. Tasks without registrations cannot be selected for batch cleanup.
 
 Status filters apply to the current page. Search results can also be limited to the loaded page. If an Agent is missing, clear filters and page through the list, or look up its task ID on the Task page. An empty filtered view does not mean all tasks have stopped.
 
@@ -167,7 +168,7 @@ Recommendations:
 4. Edit values in **Environment Variables**. The table initially shows three rows, with controls to adjust the visible count, expand all rows, add variables and delete rows. Inherited credentials stay masked. Only explicitly edited values are submitted as overrides. Only environment variables configured as required block launch. Literal values and references continue to use inherited values.
 5. A yellow reminder lists missing requirements such as the DUT directory, RTL source, Verification Needs file, workflow or environment variables. Complete them, review **Resolved Command Preview** and click **Launch Task**. Successful submissions display the task ID and a task link. Failed submissions show the reason. **Latest Response** is initially collapsed and can be expanded to inspect the receipt.
 
-The browser starts in the `examples/` directory beside the source installation. Directories in `launch.file_browser_roots` appear as additional roots. Paths added with **Add Path** last for the current Master process. Put paths in the configuration to retain them across restarts. Launch copies only the selected files, preserves their paths relative to the DUT source directory, and writes prepared files into a new task directory.
+The browser starts in the `examples/` directory beside the source installation. Directories in `launch.file_browser_roots` appear as additional roots. If none of these directories exist, the browser opens the Master workspace. Paths added with **Add Path** last for the current Master process. Put paths in the configuration to retain them across restarts. Launch copies only the selected files, preserves their paths relative to the DUT source directory, and writes prepared files into a new task directory.
 
 **Upload Files** stages selected local files on Master and adds them to the DUT file table. Uploaded files are removed after preparation finishes or when an unstarted task is deleted. Select one YAML file in the browser and click **Apply YAML Config** to apply its launch fields and file categories. Referenced files resolve relative to the YAML file and must remain within the selected browser root.
 
@@ -189,7 +190,7 @@ Single supports configured process and container executors. Containers mount the
 
 1. Tasks launched after reaching the limit enter the waiting state and do not occupy execution quota
 2. Once a task finishes and releases quota, waiting tasks are automatically launched in launch order
-3. Waiting tasks are only listed in the Launch Queue panel on the Task page (including task ID, DUT, creation and enqueue time, etc.); the main task list does not display waiting tasks
+3. The dashboard includes waiting tasks. On the Task page, waiting tasks appear only in the Launch Queue panel.
 4. The Launch Queue panel supports drag-and-drop or ▲▼ buttons to adjust the launch order of waiting tasks; resubmitted tasks are placed at the end of the queue
 5. The Waiting statistic on the Master page is displayed at the same level as TOTAL/ONLINE/OFFLINE to show the current number of waiting tasks
 6. The Task page summary bar persistently displays the current maximum concurrency (`master_api.max_task_count`)

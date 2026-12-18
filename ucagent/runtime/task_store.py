@@ -363,6 +363,75 @@ class TaskStore:
             self.flush()
             return failures
 
+    def dashboard_page(self, *, page, page_size, sort_by, descending, include_self, include_offline,
+                       client_status, cutoff, query):
+        """Page current tasks and independent registrations before loading their display data."""
+        # Prefer an exact execution ID. Master may also have matched a heartbeat
+        # by PID or workspace, but never reuse a previous execution's client.
+        # Unary + removes SQLite's text affinity so the registered_agent_id
+        # expression index can be used for both current and historical lookups.
+        source = """
+            WITH other_clients AS MATERIALIZED (
+                SELECT a.key, (
+                    SELECT t.key FROM records t
+                    WHERE t.collection='tasks' AND json_extract(t.data,'$.registered_agent_id')=+a.key
+                    ORDER BY json_extract(t.data,'$.created_at') DESC, t.key LIMIT 1
+                ) AS task_id
+                FROM records a WHERE a.collection='agents'
+                  AND NOT EXISTS (SELECT 1 FROM records r
+                                  WHERE r.collection IN ('tasks','history') AND r.client=a.key)
+                  AND NOT EXISTS (SELECT 1 FROM records h WHERE h.collection='history'
+                                  AND json_extract(h.data,'$.registered_agent_id')=+a.key)
+            ), items(task_id, client_id) AS (
+                SELECT t.key, CASE WHEN c.key IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM records e WHERE e.collection='agents' AND e.key=t.client
+                ) THEN c.key ELSE t.client END FROM records t
+                LEFT JOIN other_clients c ON c.task_id=t.key WHERE t.collection='tasks'
+                UNION ALL
+                SELECT NULL, key FROM other_clients WHERE task_id IS NULL
+            )
+            SELECT items.task_id, a.key AS agent_id,
+                   CASE WHEN a.key IS NULL THEN 'unregistered'
+                        WHEN a.status='online' AND a.queue>=:cutoff THEN 'online'
+                        ELSE 'offline' END AS connection
+            FROM items
+            LEFT JOIN records t ON t.collection='tasks' AND t.key=items.task_id
+            LEFT JOIN records a ON a.collection='agents' AND a.key=items.client_id
+            WHERE 1
+        """
+        params = {"cutoff": cutoff}
+        if not include_self:
+            source += " AND (a.key IS NULL OR a.key!='self')"
+        if not include_offline:
+            source += " AND connection!='offline'"
+        if client_status != "all":
+            source += " AND connection=:status"
+            params["status"] = client_status
+        if query:
+            fields = ("items.task_id", "items.client_id", "t.client", "t.dut", "t.workflow", "json_extract(t.data,'$.task_name')",
+                      "json_extract(a.data,'$.host')", "json_extract(a.data,'$.task_list.mission_name')",
+                      "json_extract(a.data,'$.current_stage_name')", "json_extract(a.data,'$.mission_info_ansi')")
+            source += " AND (" + " OR ".join(f"instr(lower({field}),:query)" for field in fields) + ")"
+            params["query"] = query.lower()
+        order = {
+            "id": "items.client_id", "host": "json_extract(a.data,'$.host')", "status": "connection",
+            "last_seen": "coalesce(a.queue,json_extract(t.data,'$.finished_at'),json_extract(t.data,'$.created_at'))",
+            "first_seen": "coalesce(json_extract(a.data,'$.first_seen'),json_extract(t.data,'$.created_at'))",
+            "current_stage_index": "coalesce(json_extract(a.data,'$.current_stage_index'),json_extract(t.data,'$.runtime_snapshot.stage_index'))",
+        }[sort_by]
+        with self.db.lock:
+            total, online, registered = self.db.connection.execute(
+                "SELECT count(*),count(*) FILTER (WHERE connection='online'),count(agent_id) FROM (" + source + ")",
+                params).fetchone()
+            pages = (total + page_size - 1) // page_size
+            page = min(page, pages or 1)
+            keys = self.db.connection.execute(
+                source + " ORDER BY " + order + (" DESC" if descending else " ASC")
+                + ",items.task_id,items.client_id LIMIT :size OFFSET :offset",
+                {**params, "size": page_size, "offset": (page - 1) * page_size}).fetchall()
+        return {"keys": keys, "page": page, "total_pages": pages, "count": total, "online_count": online,
+                "offline_count": registered - online, "unregistered_count": total - registered}
+
     def agent_page(self, *, page, page_size, sort_by, descending, include_offline, include_self, cutoff, query=""):
         """Select client keys and counts in SQLite before loading one display page."""
         order = {"id": "key", "host": "json_extract(data,'$.host')", "last_seen": "queue",

@@ -78,6 +78,8 @@ Run these commands from the repository root. They default to `workspace/`. Set `
 | `make clean_task-2@AA` | Deletes the same directory. |
 | `make clean_cache` | Removes only repository development caches and build artifacts. |
 
+These Make targets run Bash commands directly on Linux or WSL without Python. They require GNU Make, GNU Coreutils, GNU find and `flock`. Removing an individual task with a `.ucagent/project.json` file also requires `jq` to validate its identity. Preview the commands with `make -n clean` or `make -n clean_task-2`.
+
 `make clean` runs without confirmation and skips project registration, runtime locks and file protection. It removes the Master data, Global directory, all tasks, logs, inputs and manually created files in the management root. It leaves processes running, so active services may report errors or recreate directories. Operating-system permissions still apply. If workspace deletion fails, Make reports the error and skips cache cleanup.
 
 For a task, `make clean_task-<number>` matches the full numbered prefix up to the first `@`. Any supplied suffix is ignored. For example, `task-2` never matches `task-20`, and multiple directories with the same ID are an error. Other `make clean_<directory>` targets select a direct child of `WORKSPACE` by its literal name. `CWD` and `FORMAL_CWD` do not change the target. Stop tasks in the selected directory first. Cleanup checks the runtime locks in that tree. Sibling directories, root-level Master data, and Web history and artifact copies saved outside the target remain available. Files that history records reference inside the target become unavailable. `make clean_cache` is reserved for cache cleanup.
