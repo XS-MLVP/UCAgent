@@ -128,6 +128,8 @@ HTTP rejects display commands. Sub-workspace views also cannot control the paren
 
 ### Workspace files and stage history
 
+Open `/view/ut_project/docs/README.md` in a browser to use the file manager’s **View** renderer on a standalone page. URLs under `/workspace/` serve the original file, with Markdown shown as plain text. Files without a preview redirect to the original URL for the browser to handle. A Markdown path such as `../notes.md` resolves from the document’s directory, and `/notes.md` resolves from the selected workspace root. File links open in new tabs, while links to anchors within the document stay in the current preview.
+
 Web file management uses operator permissions: HTTP authentication, the selected workspace boundary, and operating-system permissions apply. LLM tool restrictions in `write_dirs/un_write_dirs` do not apply, and file permissions are never changed automatically. Operator reads, edits, and uploads do not create LLM tool-use or reference-file-read evidence. Selecting a child with `sub_workspace` confines file operations to that workspace. Uploads, renames, reads, and downloads validate final paths and symlink targets.
 
 Ordinary file deletion supports recursive deletion of selected directories, but protects the selected workspace root. Delete an entire child workspace through the dedicated sub-workspace deletion operation. Its `cleanup_parents=true` option only removes non-workspace parents that are empty after deletion; ordinary files and other workspaces in those parents are preserved.
